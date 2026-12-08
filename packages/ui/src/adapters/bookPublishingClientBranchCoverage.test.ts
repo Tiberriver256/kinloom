@@ -1,15 +1,19 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
+  doesBookSpecMatchForm,
   formatBookByteSize,
   formatBookCurrencyCents,
   formatBookJobStatusLabel,
+  formatBookTimestampLabel,
+  parseDownloadFormat,
   parseUiBookCompileResponse,
   parseUiBookEstimateResponse,
+  parseUiBookMemberStatusResponse,
   parseUiBookStatusResponse,
   parseUiBookSubmitJobResponse,
   validateUiShippingAddress,
 } from '../lib/bookPublishingModel.js';
-import { createHttpBookPublishingClient } from './bookPublishingClient.js';
+import { createHttpBookPublishingClient, createStaticBookPublishingClient } from './bookPublishingClient.js';
 
 function jsonResponse(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -142,6 +146,133 @@ describe('bookPublishingModel helpers & parsers', () => {
     expect(compiled.report.edition).toBe('private');
     expect(compiled.report.warnings).toEqual([{ code: 'W1', message: 'Check cover' }]);
   });
+
+  it('formats timestamps, matches render specs against form state, and parses multi-format member status & EPUB compile payloads', () => {
+    expect(formatBookTimestampLabel(null)).toBe('');
+    expect(formatBookTimestampLabel('   ')).toBe('');
+    expect(formatBookTimestampLabel('2026-12-07T14:35:10.000Z')).toBe('2026-12-07 14:35 UTC');
+    expect(formatBookTimestampLabel('2026-12-07')).toBe('2026-12-07');
+    expect(formatBookTimestampLabel('invalid-date')).toBe('');
+
+    expect(parseDownloadFormat('portrait-pdf')).toBe('portrait-pdf');
+    expect(parseDownloadFormat('landscape-pdf')).toBe('landscape-pdf');
+    expect(parseDownloadFormat('epub')).toBe('epub');
+    expect(parseDownloadFormat('unknown-format')).toBeUndefined();
+
+    const baseSpec = {
+      title: 'Alder Chronicle',
+      subtitle: 'Vol 1',
+      dedication: 'For readers',
+      trimPreset: 'quarto-8.5x11' as const,
+      binding: 'hardcover-casewrap-glossy' as const,
+      paperStock: '80lb-coated-white-color' as const,
+      edition: 'public' as const,
+      includeLiving: false,
+      allowLivingPortraits: false,
+      branchId: 'alder',
+      rootPersonId: '',
+      proofMarks: false,
+    };
+    const matchingForm = {
+      title: '  Alder Chronicle ',
+      subtitle: 'Vol 1 ',
+      dedication: ' For readers',
+      trimPreset: 'quarto-8.5x11' as const,
+      binding: 'hardcover-casewrap-glossy' as const,
+      paperStock: '80lb-coated-white-color' as const,
+      edition: 'public' as const,
+      includeLiving: true, // ignored on public edition
+      branchId: ' alder ',
+    };
+    expect(doesBookSpecMatchForm(baseSpec, matchingForm)).toBe(true);
+    expect(doesBookSpecMatchForm(baseSpec, { ...matchingForm, branchId: 'other' })).toBe(false);
+    expect(
+      doesBookSpecMatchForm(
+        { ...baseSpec, edition: 'private', includeLiving: true },
+        { ...matchingForm, edition: 'private', includeLiving: true }
+      )
+    ).toBe(true);
+
+    const epubCompiled = parseUiBookCompileResponse({
+      cached: true,
+      format: 'epub',
+      content_hash: 'hash-epub-1',
+      compiled_at: '2026-12-07T12:00:00.000Z',
+      spec: { edition: 'private', trimPreset: 'quarto-8.5x11', includeLiving: true },
+      renderer: 'kinloom-epub3',
+      report: { title: 'Alder Chronicle', edition: 'public' },
+      artifacts: {
+        interior_pdf_url: '',
+        cover_pdf_url: '',
+        epub_url: '/api/plugins/book-publishing/artifacts/tok_epub',
+        epub_bytes: 12345,
+        expires_at: '2026-12-07T14:00:00.000Z',
+      },
+    });
+    expect(epubCompiled.cached).toBe(true);
+    expect(epubCompiled.format).toBe('epub');
+    expect(epubCompiled.spec?.edition).toBe('private');
+    expect(epubCompiled.artifacts.epub_url).toBe('/api/plugins/book-publishing/artifacts/tok_epub');
+    expect(epubCompiled.artifacts.epub_bytes).toBe(12345);
+
+    const statusWithCached = parseUiBookStatusResponse({
+      plugin_id: 'kinloom-book-publishing',
+      active_publisher: 'mock',
+      current_content_hash: 'hash-status-1',
+      content_changed: false,
+      cached_render: {
+        content_hash: 'hash-status-1',
+        compiled_at: '2026-12-07T12:00:00.000Z',
+        format: 'portrait-pdf',
+        up_to_date: true,
+        spec: null,
+        report: { title: 'Alder Chronicle' },
+        artifacts: { interior_pdf_url: '/a.pdf', cover_pdf_url: '/b.pdf' },
+      },
+    });
+    expect(statusWithCached.current_content_hash).toBe('hash-status-1');
+    expect(statusWithCached.content_changed).toBe(false);
+    expect(statusWithCached.cached_render?.format).toBe('portrait-pdf');
+
+    const memberStatus = parseUiBookMemberStatusResponse({
+      plugin_id: 'kinloom-book-publishing',
+      pdf_available: true,
+      epub_available: true,
+      cached_render: {
+        content_hash: '', // empty content_hash rejected -> null
+        report: {},
+        artifacts: {},
+      },
+      cached_renders_by_format: {
+        'portrait-pdf': {
+          content_hash: 'hash-p1',
+          compiled_at: '2026-12-07T12:00:00.000Z',
+          format: 'portrait-pdf',
+          up_to_date: true,
+          spec: { trimPreset: 'quarto-8.5x11' },
+          report: { title: 'Alder Chronicle' },
+          artifacts: { interior_pdf_url: '/p.pdf', cover_pdf_url: '/pc.pdf' },
+        },
+        epub: {
+          content_hash: 'hash-e1',
+          compiled_at: '2026-12-07T12:00:00.000Z',
+          format: 'epub',
+          up_to_date: true,
+          spec: { trimPreset: 'quarto-8.5x11' },
+          report: { title: 'Alder Chronicle' },
+          artifacts: { epub_url: '/book.epub', epub_bytes: 9999 },
+        },
+        'landscape-pdf': { invalid: true },
+      },
+    });
+    expect(memberStatus.epub_available).toBe(true);
+    expect(memberStatus.readiness).toBeNull();
+    expect(memberStatus.branches).toEqual([]);
+    expect(memberStatus.cached_render).toBeNull();
+    expect(memberStatus.cached_renders_by_format?.['portrait-pdf']?.content_hash).toBe('hash-p1');
+    expect(memberStatus.cached_renders_by_format?.epub?.artifacts.epub_url).toBe('/book.epub');
+    expect(memberStatus.cached_renders_by_format?.['landscape-pdf']).toBeUndefined();
+  });
 });
 
 describe('createHttpBookPublishingClient', () => {
@@ -259,5 +390,331 @@ describe('createHttpBookPublishingClient', () => {
     expect(status.status).toBe('shipped');
     await expect(client.getJobStatus('j-1')).rejects.toThrow(/Missing job/);
     await expect(client.getJobStatus('j-1')).rejects.toThrow(/Invalid print job status payload/);
+  });
+
+  it('handles getStatus cached_render URL resolution, getMemberStatus, compileMemberBook, and createStaticBookPublishingClient multi-format manifests', async () => {
+    const fetchMock = vi
+      .fn<typeof fetch>()
+      // getStatus with cached_render
+      .mockResolvedValueOnce(
+        jsonResponse({
+          plugin_id: 'kinloom-book-publishing',
+          active_publisher: 'mock',
+          cached_render: {
+            content_hash: 'h1',
+            compiled_at: '2026-12-07T00:00:00.000Z',
+            up_to_date: true,
+            spec: {},
+            report: { title: 'Alder Chronicle' },
+            artifacts: {
+              interior_pdf_url: '/api/plugins/book-publishing/artifacts/i1',
+              cover_pdf_url: 'api/plugins/book-publishing/artifacts/c1',
+              interior_bytes: 100,
+              cover_bytes: 50,
+              expires_at: '2026-12-07T02:00:00.000Z',
+            },
+          },
+        })
+      )
+      // getMemberStatus: 404, 401, 403 -> null; 500 -> error; invalid json -> error; ok with cached_render + cached_renders_by_format
+      .mockResolvedValueOnce(new Response('not found', { status: 404 }))
+      .mockResolvedValueOnce(new Response('unauth', { status: 401 }))
+      .mockResolvedValueOnce(new Response('forbidden', { status: 403 }))
+      .mockResolvedValueOnce(jsonResponse({ error: { code: 'ERR', message: 'Server error' } }, 500))
+      .mockResolvedValueOnce(jsonResponse({ invalid: true }, 200))
+      .mockResolvedValueOnce(
+        jsonResponse({
+          plugin_id: 'kinloom-book-publishing',
+          pdf_available: true,
+          epub_available: true,
+          cached_render: {
+            content_hash: 'h-land',
+            compiled_at: '2026-12-07T00:00:00.000Z',
+            format: 'landscape-pdf',
+            up_to_date: true,
+            spec: { trimPreset: 'us-letter-landscape' },
+            report: { title: 'Alder Chronicle' },
+            artifacts: {
+              interior_pdf_url: '/api/plugins/book-publishing/artifacts/l-int',
+              cover_pdf_url: '/api/plugins/book-publishing/artifacts/l-cov',
+              interior_bytes: 400,
+              cover_bytes: 200,
+              expires_at: '2026-12-07T02:00:00.000Z',
+            },
+          },
+          cached_renders_by_format: {
+            epub: {
+              content_hash: 'h-epub',
+              compiled_at: '2026-12-07T00:00:00.000Z',
+              format: 'epub',
+              up_to_date: true,
+              spec: { trimPreset: 'quarto-8.5x11' },
+              report: { title: 'Alder Chronicle' },
+              artifacts: {
+                interior_pdf_url: '',
+                cover_pdf_url: '',
+                epub_url: '/api/plugins/book-publishing/artifacts/epub1',
+                epub_bytes: 900,
+                expires_at: '2026-12-07T02:00:00.000Z',
+              },
+            },
+          },
+        })
+      )
+      // getMemberStatus ok with no cached_render and no cached_renders_by_format
+      .mockResolvedValueOnce(
+        jsonResponse({
+          plugin_id: 'kinloom-book-publishing',
+          pdf_available: false,
+          epub_available: true,
+        })
+      )
+      // compileMemberBook: ok epub, !ok error, invalid payload
+      .mockResolvedValueOnce(
+        jsonResponse({
+          cached: false,
+          format: 'epub',
+          renderer: 'kinloom-epub3',
+          report: { title: 'Alder Chronicle' },
+          artifacts: {
+            interior_pdf_url: '',
+            cover_pdf_url: '',
+            epub_url: 'api/plugins/book-publishing/artifacts/epub2',
+            epub_bytes: 1200,
+            expires_at: '2026-12-07T02:00:00.000Z',
+          },
+        })
+      )
+      .mockResolvedValueOnce(jsonResponse({ error: { code: 'BAD', message: 'Member compile failed' } }, 400))
+      .mockResolvedValueOnce(jsonResponse({ invalid: true }, 200));
+
+    const client = createHttpBookPublishingClient({
+      apiBaseUrl: 'https://archive.example',
+      fetchImpl: fetchMock,
+    });
+
+    const st = await client.getStatus();
+    expect(st?.cached_render?.artifacts.interior_pdf_url).toBe(
+      'https://archive.example/api/plugins/book-publishing/artifacts/i1'
+    );
+    expect(st?.cached_render?.artifacts.cover_pdf_url).toBe(
+      'https://archive.example/api/plugins/book-publishing/artifacts/c1'
+    );
+
+    const ac = new AbortController();
+    expect(await client.getMemberStatus?.({ signal: ac.signal })).toBeNull();
+    expect(await client.getMemberStatus?.()).toBeNull();
+    expect(await client.getMemberStatus?.()).toBeNull();
+    await expect(client.getMemberStatus?.()).rejects.toThrow(/Server error/);
+    await expect(client.getMemberStatus?.()).rejects.toThrow(/Invalid member book status payload/);
+
+    const memberOk = await client.getMemberStatus?.();
+    expect(memberOk?.cached_render?.artifacts.interior_pdf_url).toBe(
+      'https://archive.example/api/plugins/book-publishing/artifacts/l-int'
+    );
+    expect(memberOk?.cached_renders_by_format?.epub?.artifacts.epub_url).toBe(
+      'https://archive.example/api/plugins/book-publishing/artifacts/epub1'
+    );
+    expect(memberOk?.cached_renders_by_format?.epub?.artifacts.interior_pdf_url).toBe('');
+
+    const memberEmpty = await client.getMemberStatus?.();
+    expect(memberEmpty?.cached_render).toBeNull();
+    expect(memberEmpty?.cached_renders_by_format).toBeUndefined();
+
+    const compiledEpub = await client.compileMemberBook?.();
+    expect(compiledEpub?.artifacts.epub_url).toBe(
+      'https://archive.example/api/plugins/book-publishing/artifacts/epub2'
+    );
+    await expect(client.compileMemberBook?.({ format: 'epub' })).rejects.toThrow(/Member compile failed/);
+    await expect(client.compileMemberBook?.({ format: 'epub' })).rejects.toThrow(
+      /Invalid member book compile payload/
+    );
+
+    // Static client: baseUrl normalization, read-only guards, multi-format manifest URL resolution, and error fallbacks
+    const staticFetch = vi
+      .fn<typeof fetch>()
+      // non-OK -> null
+      .mockResolvedValueOnce(new Response('missing', { status: 404 }))
+      // malformed JSON -> null
+      .mockResolvedValueOnce(
+        new Response('{bad', { status: 200, headers: { 'content-type': 'application/json' } })
+      )
+      // valid multi-format manifest
+      .mockResolvedValueOnce(
+        jsonResponse({
+          plugin_id: 'kinloom-book-publishing',
+          pdf_available: true,
+          epub_available: true,
+          cached_renders_by_format: {
+            'portrait-pdf': {
+              content_hash: 'sp1',
+              compiled_at: '2026-12-07T00:00:00.000Z',
+              format: 'portrait-pdf',
+              up_to_date: true,
+              spec: { trimPreset: 'quarto-8.5x11' },
+              report: { title: 'Alder Chronicle' },
+              artifacts: {
+                interior_pdf_url: '/books/portrait-interior.pdf',
+                cover_pdf_url: 'https://cdn.example/portrait-cover.pdf',
+                interior_bytes: 5000,
+                cover_bytes: 1000,
+                expires_at: '2099-12-31T00:00:00.000Z',
+              },
+            },
+            epub: {
+              content_hash: 'se1',
+              compiled_at: '2026-12-07T00:00:00.000Z',
+              format: 'epub',
+              up_to_date: true,
+              spec: { trimPreset: 'quarto-8.5x11' },
+              report: { title: 'Alder Chronicle' },
+              artifacts: {
+                interior_pdf_url: '',
+                cover_pdf_url: '',
+                epub_url: 'books/alder-kindle.epub',
+                epub_bytes: 8000,
+                expires_at: '2099-12-31T00:00:00.000Z',
+              },
+            },
+          },
+        })
+      );
+
+    const staticClient = createStaticBookPublishingClient({
+      baseUrl: '/demo-site',
+      fetchImpl: staticFetch,
+    });
+    expect(await staticClient.getStatus()).toBeNull();
+    await expect(
+      staticClient.compileBook({
+        trimPreset: 'us-letter-landscape',
+        binding: 'hardcover-casewrap-glossy',
+        paperStock: '80lb-coated-white-color',
+        edition: 'public',
+      })
+    ).rejects.toThrow(/live Kinloom server/);
+    await expect(
+      staticClient.estimateCost({
+        trimPreset: 'us-letter-landscape',
+        binding: 'hardcover-casewrap-glossy',
+        paperStock: '80lb-coated-white-color',
+        interiorPageCount: 24,
+        quantity: 1,
+        shippingLevel: 'ground',
+        shippingAddress: {
+          name: 'Sidney Jones',
+          street1: '1 Main',
+          city: 'Springfield',
+          countryCode: 'US',
+          postalCode: '62701',
+          phoneNumber: '555-0100',
+        },
+      })
+    ).rejects.toThrow(/live Kinloom server/);
+    await expect(
+      staticClient.submitPrintJob({
+        trimPreset: 'us-letter-landscape',
+        binding: 'hardcover-casewrap-glossy',
+        paperStock: '80lb-coated-white-color',
+        edition: 'public',
+        quantity: 1,
+        shippingLevel: 'ground',
+        shippingAddress: {
+          name: 'Sidney Jones',
+          street1: '1 Main',
+          city: 'Springfield',
+          countryCode: 'US',
+          postalCode: '62701',
+          phoneNumber: '555-0100',
+        },
+      })
+    ).rejects.toThrow(/live Kinloom server/);
+    await expect(staticClient.getJobStatus('j-1')).rejects.toThrow(/live Kinloom server/);
+
+    expect(await staticClient.getMemberStatus?.()).toBeNull();
+    expect(await staticClient.getMemberStatus?.()).toBeNull();
+    const staticOk = await staticClient.getMemberStatus?.();
+    expect(staticOk?.cached_renders_by_format?.['portrait-pdf']?.artifacts.interior_pdf_url).toBe(
+      '/demo-site/books/portrait-interior.pdf'
+    );
+    expect(staticOk?.cached_renders_by_format?.['portrait-pdf']?.artifacts.cover_pdf_url).toBe(
+      'https://cdn.example/portrait-cover.pdf'
+    );
+    expect(staticOk?.cached_renders_by_format?.epub?.artifacts.epub_url).toBe(
+      '/demo-site/books/alder-kindle.epub'
+    );
+
+    // Blank baseUrl normalizes to '/'
+    const rootStaticClient = createStaticBookPublishingClient({
+      baseUrl: '   ',
+      fetchImpl: vi.fn(async (url) => {
+        expect(String(url)).toBe('/books/manifest.json');
+        return new Response('missing', { status: 404 });
+      }),
+    });
+    expect(await rootStaticClient.getMemberStatus?.()).toBeNull();
+
+    // Non-Error rejection from res.json() across HTTP client methods formats String(err) cleanly
+    const badJsonResp = () =>
+      ({
+        ok: true,
+        status: 200,
+        json: async () => {
+          throw 'non-error-json-failure';
+        },
+      }) as unknown as Response;
+    const stringErrClient = createHttpBookPublishingClient({
+      fetchImpl: vi.fn(async () => badJsonResp()),
+    });
+    await expect(stringErrClient.getStatus()).rejects.toThrow(/non-error-json-failure/);
+    await expect(
+      stringErrClient.compileBook({
+        trimPreset: 'us-letter-landscape',
+        binding: 'hardcover-casewrap-glossy',
+        paperStock: '80lb-coated-white-color',
+        edition: 'public',
+      })
+    ).rejects.toThrow(/non-error-json-failure/);
+    await expect(
+      stringErrClient.estimateCost({
+        trimPreset: 'us-letter-landscape',
+        binding: 'hardcover-casewrap-glossy',
+        paperStock: '80lb-coated-white-color',
+        interiorPageCount: 24,
+        quantity: 1,
+        shippingLevel: 'ground',
+        shippingAddress: {
+          name: 'Sidney Jones',
+          street1: '1 Main',
+          city: 'Springfield',
+          countryCode: 'US',
+          postalCode: '62701',
+          phoneNumber: '555-0100',
+        },
+      })
+    ).rejects.toThrow(/non-error-json-failure/);
+    await expect(
+      stringErrClient.submitPrintJob({
+        trimPreset: 'us-letter-landscape',
+        binding: 'hardcover-casewrap-glossy',
+        paperStock: '80lb-coated-white-color',
+        edition: 'public',
+        quantity: 1,
+        shippingLevel: 'ground',
+        shippingAddress: {
+          name: 'Sidney Jones',
+          street1: '1 Main',
+          city: 'Springfield',
+          countryCode: 'US',
+          postalCode: '62701',
+          phoneNumber: '555-0100',
+        },
+      })
+    ).rejects.toThrow(/non-error-json-failure/);
+    await expect(stringErrClient.getJobStatus('j-1')).rejects.toThrow(/non-error-json-failure/);
+    await expect(stringErrClient.getMemberStatus?.()).rejects.toThrow(/non-error-json-failure/);
+    await expect(stringErrClient.compileMemberBook?.({ format: 'epub' })).rejects.toThrow(
+      /non-error-json-failure/
+    );
   });
 });

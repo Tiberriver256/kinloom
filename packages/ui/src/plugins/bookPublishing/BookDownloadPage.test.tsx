@@ -1,4 +1,5 @@
 /** @vitest-environment jsdom */
+import { compileArchive, parseKinloomConfig } from '@kinloom/core';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { MemoryRouter } from 'react-router-dom';
@@ -7,8 +8,10 @@ import {
   type BookPublishingClient,
   createStaticBookPublishingClient,
 } from '../../adapters/bookPublishingClient.js';
+import { ArchiveDataProvider } from '../../context/ArchiveDataContext.js';
 import {
   parseUiBookMemberStatusResponse,
+  type UiBookCachedRender,
   type UiBookCompileResponse,
   type UiBookMemberStatusResponse,
 } from '../../lib/bookPublishingModel.js';
@@ -418,5 +421,376 @@ describe('BookDownloadPage and IndexBookWidget (member PDF book download)', () =
     const epubLink = container.querySelector('[data-testid="member-book-download-epub"]');
     expect(epubLink?.getAttribute('href')).toBe('/api/plugins/book-publishing/artifacts/tok_epub');
     expect(epubLink?.textContent).toContain('Download Kindle EPUB');
+  });
+
+  it('auto-selects Kindle EPUB when PDF is unavailable, handles cached_renders_by_format switching, and renders load/compile error fallbacks', async () => {
+    const baseSpec = {
+      title: 'Alder Chronicle',
+      subtitle: '',
+      dedication: '',
+      trimPreset: 'quarto-8.5x11' as const,
+      binding: 'hardcover-casewrap-glossy' as const,
+      paperStock: '80lb-coated-white-color' as const,
+      edition: 'public' as const,
+      includeLiving: false,
+      allowLivingPortraits: false,
+      branchId: '',
+      rootPersonId: '',
+      proofMarks: false,
+    };
+    const epubCached: UiBookCachedRender = {
+      content_hash: 'h-epub',
+      compiled_at: '2026-12-07T00:00:00.000Z',
+      renderer: 'kinloom-epub3',
+      up_to_date: true,
+      spec: baseSpec,
+      report: makeMockCompiledResponse().report,
+      artifacts: {
+        interior_pdf_url: '',
+        cover_pdf_url: '',
+        interior_bytes: 0,
+        cover_bytes: 0,
+        epub_url: '/api/plugins/book-publishing/artifacts/tok_epub_only',
+        expires_at: '2026-12-08T00:00:00.000Z',
+      },
+    };
+    const portraitCached: UiBookCachedRender = {
+      content_hash: 'h-portrait',
+      compiled_at: '2026-12-07T00:00:00.000Z',
+      renderer: 'deterministic-pdf',
+      format: 'portrait-pdf',
+      up_to_date: true,
+      spec: baseSpec,
+      report: {
+        ...makeMockCompiledResponse().report,
+        counts: { ...makeMockCompiledResponse().report.counts, finalPageCount: 0 },
+      },
+      artifacts: makeMockCompiledResponse().artifacts,
+    };
+
+    // 1. EPUB-only mode when PDF is disabled
+    const epubOnlyClient = makeMockClient({
+      getMemberStatus: vi.fn(async () =>
+        makeMockMemberStatus({
+          pdf_available: false,
+          epub_available: true,
+          cached_render: epubCached,
+        })
+      ),
+    });
+    const epubOnlyEl = await mount(
+      <MemoryRouter>
+        <BookPublishingProvider client={epubOnlyClient}>
+          <BookDownloadPage />
+        </BookPublishingProvider>
+      </MemoryRouter>
+    );
+    expect(epubOnlyEl.querySelector('[data-testid="member-book-download-epub"]')?.getAttribute('href')).toBe(
+      '/api/plugins/book-publishing/artifacts/tok_epub_only'
+    );
+    expect(epubOnlyEl.querySelector('[data-testid="member-book-compile-btn"]')?.textContent).toBe(
+      'Rebuild Kindle EPUB'
+    );
+
+    // 2. Read-only static multi-format cached_renders_by_format switching (portrait-pdf + epub)
+    const staticMultiClient: BookPublishingClient = {
+      getStatus: vi.fn(async () => null),
+      compileBook: vi.fn(async () => makeMockCompiledResponse()),
+      estimateCost: vi.fn(async () => {
+        throw new Error('unused');
+      }),
+      submitPrintJob: vi.fn(async () => {
+        throw new Error('unused');
+      }),
+      getJobStatus: vi.fn(async () => {
+        throw new Error('unused');
+      }),
+      getMemberStatus: vi.fn(async () =>
+        makeMockMemberStatus({
+          pdf_available: true,
+          epub_available: true,
+          readiness: null,
+          cached_render: null,
+          cached_renders_by_format: {
+            'portrait-pdf': portraitCached,
+            epub: { ...epubCached, format: 'epub', artifacts: { ...epubCached.artifacts, epub_bytes: 2048 } },
+          },
+        })
+      ),
+    };
+    const multiEl = await mount(
+      <MemoryRouter>
+        <BookPublishingProvider client={staticMultiClient}>
+          <BookDownloadPage />
+        </BookPublishingProvider>
+      </MemoryRouter>
+    );
+    expect(multiEl.querySelector('[data-testid="member-book-download-interior"]')).toBeTruthy();
+    expect(multiEl.querySelector('[data-testid="member-book-format-landscape-pdf"]')).toBeNull();
+    const epubBtn = multiEl.querySelector('[data-testid="member-book-format-epub"]') as HTMLButtonElement;
+    await act(async () => {
+      epubBtn.click();
+    });
+    expect(multiEl.querySelector('[data-testid="member-book-download-epub"]')?.textContent).toContain('2 KB');
+
+    // 3. Cached portrait render inferred from quarto-8.5x11 trimPreset when format omitted
+    const { format: _omittedFormat, ...portraitWithoutFormat } = portraitCached;
+    const quartoCachedClient = makeMockClient({
+      getMemberStatus: vi.fn(async () =>
+        makeMockMemberStatus({
+          cached_render: portraitWithoutFormat,
+        })
+      ),
+    });
+    const quartoEl = await mount(
+      <MemoryRouter>
+        <BookPublishingProvider client={quartoCachedClient}>
+          <BookDownloadPage />
+        </BookPublishingProvider>
+      </MemoryRouter>
+    );
+    expect(quartoEl.querySelector('[data-testid="member-book-compile-btn"]')?.textContent).toBe(
+      'Rebuild Portrait PDF'
+    );
+
+    // 4. getMemberStatus Error and non-Error rejection show alert banners; non-Error compile rejection shows fallback
+    const loadErrClient = makeMockClient({
+      getMemberStatus: vi.fn(async () => {
+        throw new Error('Status service down');
+      }),
+    });
+    const loadErrEl = await mount(
+      <MemoryRouter>
+        <BookPublishingProvider client={loadErrClient}>
+          <BookDownloadPage />
+        </BookPublishingProvider>
+      </MemoryRouter>
+    );
+    expect(loadErrEl.querySelector('[role="alert"]')?.textContent).toContain('Status service down');
+
+    const loadStringErrClient = makeMockClient({
+      getMemberStatus: vi.fn(async () => {
+        throw 'string-failure';
+      }),
+    });
+    const loadStringErrEl = await mount(
+      <MemoryRouter>
+        <BookPublishingProvider client={loadStringErrClient}>
+          <BookDownloadPage />
+        </BookPublishingProvider>
+      </MemoryRouter>
+    );
+    expect(loadStringErrEl.querySelector('[role="alert"]')?.textContent).toContain(
+      'Unable to check book availability.'
+    );
+
+    const compileStringErrClient = makeMockClient({
+      compileMemberBook: vi.fn(async () => {
+        throw 'non-error-compile-failure';
+      }),
+    });
+    const compileStringErrEl = await mount(
+      <MemoryRouter>
+        <BookPublishingProvider client={compileStringErrClient}>
+          <BookDownloadPage />
+        </BookPublishingProvider>
+      </MemoryRouter>
+    );
+    await act(async () => {
+      (
+        compileStringErrEl.querySelector('[data-testid="member-book-compile-btn"]') as HTMLButtonElement
+      ).click();
+    });
+    expect(compileStringErrEl.querySelector('[role="alert"]')?.textContent).toContain(
+      'Could not generate the family book.'
+    );
+
+    // 5. Client without getMemberStatus renders calm not-enabled notice
+    const noMemberApiClient: BookPublishingClient = {
+      getStatus: vi.fn(async () => null),
+      compileBook: vi.fn(async () => makeMockCompiledResponse()),
+      estimateCost: vi.fn(async () => {
+        throw new Error('unused');
+      }),
+      submitPrintJob: vi.fn(async () => {
+        throw new Error('unused');
+      }),
+      getJobStatus: vi.fn(async () => {
+        throw new Error('unused');
+      }),
+    };
+    const noApiEl = await mount(
+      <MemoryRouter>
+        <BookPublishingProvider client={noMemberApiClient}>
+          <BookDownloadPage />
+        </BookPublishingProvider>
+      </MemoryRouter>
+    );
+    expect(noApiEl.textContent).toMatch(/PDF book generation has not been enabled/i);
+  });
+
+  it('handles IndexBookWidget session gating, missing readiness, and error fallbacks', async () => {
+    const siteConfig = parseKinloomConfig({
+      site: { title: 'Alder Chronicle', familyName: 'Alder', gedcomSourceName: 'ALDER_DEMO' },
+      branches: [],
+    });
+
+    // 1. Client without getMemberStatus renders null
+    const noApiClient: BookPublishingClient = {
+      getStatus: vi.fn(async () => null),
+      compileBook: vi.fn(async () => makeMockCompiledResponse()),
+      estimateCost: vi.fn(async () => {
+        throw new Error('unused');
+      }),
+      submitPrintJob: vi.fn(async () => {
+        throw new Error('unused');
+      }),
+      getJobStatus: vi.fn(async () => {
+        throw new Error('unused');
+      }),
+    };
+    const noApiEl = await mount(
+      <MemoryRouter>
+        <BookPublishingProvider client={noApiClient}>
+          <IndexBookWidget />
+        </BookPublishingProvider>
+      </MemoryRouter>
+    );
+    expect(noApiEl.querySelector('[data-testid="index-book-widget"]')).toBeNull();
+
+    // 2. Rejected getMemberStatus renders null
+    const errClient = makeMockClient({
+      getMemberStatus: vi.fn(async () => {
+        throw new Error('offline');
+      }),
+    });
+    const errEl = await mount(
+      <MemoryRouter>
+        <BookPublishingProvider client={errClient}>
+          <IndexBookWidget />
+        </BookPublishingProvider>
+      </MemoryRouter>
+    );
+    expect(errEl.querySelector('[data-testid="index-book-widget"]')).toBeNull();
+
+    // 3. Available PDF with null readiness renders subtitle without page count
+    const noReadinessClient = makeMockClient({
+      getMemberStatus: vi.fn(async () => makeMockMemberStatus({ readiness: null })),
+    });
+    const noReadinessEl = await mount(
+      <MemoryRouter>
+        <BookPublishingProvider client={noReadinessClient}>
+          <IndexBookWidget />
+        </BookPublishingProvider>
+      </MemoryRouter>
+    );
+    expect(noReadinessEl.querySelector('[data-testid="index-book-widget"]')?.textContent).toContain(
+      'Download a print-ready archival PDF edition.'
+    );
+
+    const { bundle: emptyBundle } = compileArchive({
+      people: [],
+      events: [],
+      places: [],
+      sources: [],
+      kinship: [],
+      media: [],
+      narratives: [],
+      siteConfig,
+      mode: 'public',
+      version: '0.1.0-test',
+      generatedAt: '2026-12-07T00:00:00.000Z',
+      referenceYear: 2026,
+    });
+
+    // 4. Anonymous session without canReadArchive skips getMemberStatus and renders null
+    const getMemberStatusAnon = vi.fn(async () => makeMockMemberStatus());
+    const anonEl = await mount(
+      <MemoryRouter>
+        <ArchiveDataProvider
+          siteConfig={siteConfig}
+          initialBundle={emptyBundle}
+          dataSource={{
+            loadArchive: vi.fn(async () => ({ bundle: emptyBundle, etag: null, notModified: false })),
+            loadReadings: vi.fn(async () => null),
+            getSession: vi.fn(async () => ({
+              session: {
+                authenticated: false,
+                principal_kind: 'anonymous' as const,
+                role: 'viewer' as const,
+              },
+              capabilities: {
+                canEdit: false,
+                canUploadMedia: false,
+                hasRevisionHistory: false,
+                hasTalk: false,
+                canManageSite: false,
+                canReadArchive: false,
+                hasMcp: false,
+              },
+            })),
+          }}
+          session={{
+            authenticated: false,
+            principal_kind: 'anonymous',
+            role: 'viewer',
+          }}
+          capabilities={{ canReadArchive: false }}
+        >
+          <BookPublishingProvider client={makeMockClient({ getMemberStatus: getMemberStatusAnon })}>
+            <IndexBookWidget />
+          </BookPublishingProvider>
+        </ArchiveDataProvider>
+      </MemoryRouter>
+    );
+    expect(anonEl.querySelector('[data-testid="index-book-widget"]')).toBeNull();
+    expect(getMemberStatusAnon).not.toHaveBeenCalled();
+
+    // 5. Authenticated session loads member status and renders widget
+    const authEl = await mount(
+      <MemoryRouter>
+        <ArchiveDataProvider
+          siteConfig={siteConfig}
+          initialBundle={emptyBundle}
+          dataSource={{
+            loadArchive: vi.fn(async () => ({ bundle: emptyBundle, etag: null, notModified: false })),
+            loadReadings: vi.fn(async () => null),
+            getSession: vi.fn(async () => ({
+              session: {
+                authenticated: true,
+                principal_kind: 'user' as const,
+                email: 'alex@example.com',
+                display_name: 'Alex Garcia',
+                role: 'viewer' as const,
+              },
+              capabilities: {
+                canEdit: false,
+                canUploadMedia: false,
+                hasRevisionHistory: false,
+                hasTalk: false,
+                canManageSite: false,
+                canReadArchive: true,
+                hasMcp: false,
+              },
+            })),
+          }}
+          session={{
+            authenticated: true,
+            principal_kind: 'user',
+            email: 'alex@example.com',
+            displayName: 'Alex Garcia',
+            role: 'viewer',
+          }}
+          capabilities={{ canReadArchive: true }}
+        >
+          <BookPublishingProvider client={makeMockClient()}>
+            <IndexBookWidget />
+          </BookPublishingProvider>
+        </ArchiveDataProvider>
+      </MemoryRouter>
+    );
+    expect(authEl.querySelector('[data-testid="index-book-widget-link"]')?.getAttribute('href')).toBe(
+      '/books'
+    );
   });
 });

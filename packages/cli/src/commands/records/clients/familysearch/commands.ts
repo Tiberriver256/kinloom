@@ -841,6 +841,10 @@ const OPTION_SYNONYM_MAP: Readonly<Record<string, readonly string[]>> = {
   anyyearrange: ['--event-year'],
   'year-range': ['--event-year'],
   yearrange: ['--event-year'],
+  'year-from': ['--event-year'],
+  yearfrom: ['--event-year'],
+  'year-to': ['--event-year'],
+  yearto: ['--event-year'],
   'event-date': ['--event-year'],
   'marriage-year-range': ['--event-year'],
   marriageyearrange: ['--event-year'],
@@ -925,6 +929,7 @@ const OPTION_SYNONYM_MAP: Readonly<Record<string, readonly string[]>> = {
   'exact-relative': ['--exact-relatives'],
   'exact-parents': ['--exact-relatives'],
   'catalog-id': ['--id'],
+  catalogid: ['--id'],
   titleno: ['--id'],
   frame: ['--image'],
   'image-number': ['--image'],
@@ -1027,6 +1032,10 @@ const OPTION_TYPO_HINTS: Readonly<Record<string, OptionTypoHint>> = {
   anyyearrange: { requiredFlag: '--event-year', replacement: '--event-year <YYYY-YYYY>' },
   'year-range': { requiredFlag: '--event-year', replacement: '--event-year <YYYY-YYYY>' },
   yearrange: { requiredFlag: '--event-year', replacement: '--event-year <YYYY-YYYY>' },
+  'year-from': { requiredFlag: '--event-year', replacement: '--event-year <YYYY-YYYY>' },
+  yearfrom: { requiredFlag: '--event-year', replacement: '--event-year <YYYY-YYYY>' },
+  'year-to': { requiredFlag: '--event-year', replacement: '--event-year <YYYY-YYYY>' },
+  yearto: { requiredFlag: '--event-year', replacement: '--event-year <YYYY-YYYY>' },
   'any-place': { requiredFlag: '--place', replacement: '--place <location>' },
   anyplace: { requiredFlag: '--place', replacement: '--place <location>' },
   'event-place': { requiredFlag: '--place', replacement: '--place <location>' },
@@ -1050,6 +1059,8 @@ const OPTION_TYPO_HINTS: Readonly<Record<string, OptionTypoHint>> = {
   'film-number': { requiredFlag: '--dgs', excludedFlag: '--film-number', replacement: '--dgs <DGS>' },
   filmnumber: { requiredFlag: '--dgs', excludedFlag: '--film-number', replacement: '--dgs <DGS>' },
   'film-num': { requiredFlag: '--dgs', excludedFlag: '--film-number', replacement: '--dgs <DGS>' },
+  'catalog-id': { requiredFlag: '--id', replacement: '--id <id> (or positional <id>)' },
+  catalogid: { requiredFlag: '--id', replacement: '--id <id> (or positional <id>)' },
 };
 
 function resolveTargetedOptionTypoHint(unknownFlag: string, options: readonly OptionSpec[]): string | null {

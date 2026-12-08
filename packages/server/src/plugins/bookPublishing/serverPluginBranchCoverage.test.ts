@@ -15,11 +15,14 @@ import {
   BOOK_PUBLISHING_ESTIMATE_ROUTE,
   BOOK_PUBLISHING_JOBS_ROUTE,
   BOOK_PUBLISHING_MEDIA_ROUTE,
+  BOOK_PUBLISHING_MEMBER_COMPILE_ROUTE,
+  BOOK_PUBLISHING_MEMBER_STATUS_ROUTE,
   BOOK_PUBLISHING_PLUGIN_ID,
   BOOK_PUBLISHING_STATUS_ROUTE,
   BOOK_PUBLISHING_WEBHOOK_LULU_ROUTE,
   type BookPublisherProvider,
   type BookShippingAddress,
+  type CloudflareBrowserBinding,
   computeCoverDimensionsOffline,
   createBookPublishingServerPlugin,
   createDeterministicPdfRenderer,
@@ -1437,5 +1440,643 @@ describe('BookPublishing serverPlugin behavioral edge cases and HTTP error contr
       )
     ).json()) as { cached: boolean };
     expect(cPriv2.cached).toBe(true);
+  });
+
+  it('serves member multi-format Portrait PDF, Landscape PDF, and Kindle EPUB 3.0 compile, caching, download headers, and privacy isolation', async () => {
+    const siteConfig = makeSiteConfig();
+    const portsNoPdf = createInMemoryServerPorts(siteConfig);
+    const adminCookieNoPdf = await seedAdminAndPerson(portsNoPdf);
+
+    // 1. Without a PDF renderer configured, EPUB still compiles and downloads while PDF compile returns 400
+    const epubOnlyPlugin = createBookPublishingServerPlugin({
+      artifactSigningSecret: 'member-epub-only-secret-0123456789abcd',
+    });
+    const epubOnlyServer = createKinloomServer({
+      siteConfig,
+      sessionSecret: SESSION_SECRET,
+      ports: { ...portsNoPdf, plugins: [epubOnlyPlugin] },
+    });
+    const noPdfHeaders = {
+      cookie: adminCookieNoPdf,
+      origin: 'https://archive.example',
+      'content-type': 'application/json',
+    };
+
+    // Route subpath 404 guards, invalid JSON 400, schema 422
+    expect(
+      (
+        await epubOnlyServer.fetch(
+          new Request(`https://archive.example${BOOK_PUBLISHING_MEMBER_STATUS_ROUTE}/extra`, {
+            headers: { cookie: adminCookieNoPdf },
+          })
+        )
+      ).status
+    ).toBe(404);
+    expect(
+      (
+        await epubOnlyServer.fetch(
+          new Request(`https://archive.example${BOOK_PUBLISHING_MEMBER_COMPILE_ROUTE}/extra`, {
+            method: 'POST',
+            headers: noPdfHeaders,
+            body: '{}',
+          })
+        )
+      ).status
+    ).toBe(404);
+    expect(
+      (
+        await epubOnlyServer.fetch(
+          new Request(`https://archive.example${BOOK_PUBLISHING_MEMBER_COMPILE_ROUTE}`, {
+            method: 'POST',
+            headers: noPdfHeaders,
+            body: '{bad-json',
+          })
+        )
+      ).status
+    ).toBe(400);
+    expect(
+      (
+        await epubOnlyServer.fetch(
+          new Request(`https://archive.example${BOOK_PUBLISHING_MEMBER_COMPILE_ROUTE}`, {
+            method: 'POST',
+            headers: noPdfHeaders,
+            body: JSON.stringify({ format: 'invalid-format' }),
+          })
+        )
+      ).status
+    ).toBe(422);
+
+    // Requesting Portrait PDF without renderer returns 400 PDF_RENDERER_UNCONFIGURED
+    const pdfUnconfiguredRes = await epubOnlyServer.fetch(
+      new Request(`https://archive.example${BOOK_PUBLISHING_MEMBER_COMPILE_ROUTE}`, {
+        method: 'POST',
+        headers: noPdfHeaders,
+        body: JSON.stringify({ format: 'portrait-pdf' }),
+      })
+    );
+    expect(pdfUnconfiguredRes.status).toBe(400);
+
+    // Compiling EPUB succeeds without PDF renderer
+    const epubCompile1 = (await (
+      await epubOnlyServer.fetch(
+        new Request(`https://archive.example${BOOK_PUBLISHING_MEMBER_COMPILE_ROUTE}`, {
+          method: 'POST',
+          headers: noPdfHeaders,
+          body: JSON.stringify({ format: 'epub' }),
+        })
+      )
+    ).json()) as {
+      cached: boolean;
+      format: string;
+      content_hash: string;
+      renderer: string;
+      artifacts: { epub_url: string; epub_bytes: number };
+    };
+    expect(epubCompile1.cached).toBe(false);
+    expect(epubCompile1.format).toBe('epub');
+    expect(epubCompile1.renderer).toBe('kinloom-epub3');
+    expect(epubCompile1.artifacts.epub_bytes).toBeGreaterThan(500);
+
+    // Downloading the EPUB artifact returns application/epub+zip with attachment disposition
+    const epubDownloadRes = await epubOnlyServer.fetch(
+      new Request(new URL(epubCompile1.artifacts.epub_url, 'https://archive.example').toString())
+    );
+    expect(epubDownloadRes.status).toBe(200);
+    expect(epubDownloadRes.headers.get('content-type')).toBe('application/epub+zip');
+    expect(epubDownloadRes.headers.get('content-disposition')).toMatch(/^attachment; filename=".*\.epub"$/);
+
+    // Second EPUB compile hits cache
+    const epubCompile2 = (await (
+      await epubOnlyServer.fetch(
+        new Request(`https://archive.example${BOOK_PUBLISHING_MEMBER_COMPILE_ROUTE}`, {
+          method: 'POST',
+          headers: noPdfHeaders,
+          body: JSON.stringify({ format: 'epub' }),
+        })
+      )
+    ).json()) as { cached: boolean; format: string; content_hash: string };
+    expect(epubCompile2.cached).toBe(true);
+    expect(epubCompile2.format).toBe('epub');
+    expect(epubCompile2.content_hash).toBe(epubCompile1.content_hash);
+
+    // Branch-scoped EPUB compile runs cleanly without overwriting whole-archive format cache
+    const epubBranchRes = (await (
+      await epubOnlyServer.fetch(
+        new Request(`https://archive.example${BOOK_PUBLISHING_MEMBER_COMPILE_ROUTE}`, {
+          method: 'POST',
+          headers: noPdfHeaders,
+          body: JSON.stringify({ format: 'epub', branchId: 'alder', title: 'Alder EPUB' }),
+        })
+      )
+    ).json()) as { cached: boolean; format: string; spec: { branchId: string; title: string } };
+    expect(epubBranchRes.cached).toBe(false);
+    expect(epubBranchRes.spec.branchId).toBe('alder');
+    expect(epubBranchRes.spec.title).toBe('Alder EPUB');
+
+    // Member status without PDF renderer still surfaces epub_available: true and cached_renders_by_format.epub
+    const statusNoPdf = (await (
+      await epubOnlyServer.fetch(
+        new Request(`https://archive.example${BOOK_PUBLISHING_MEMBER_STATUS_ROUTE}`, {
+          headers: { cookie: adminCookieNoPdf },
+        })
+      )
+    ).json()) as {
+      pdf_available: boolean;
+      epub_available: boolean;
+      cached_render: unknown;
+      cached_renders_by_format: Record<
+        string,
+        { up_to_date: boolean; format: string; artifacts: { epub_url: string } }
+      >;
+    };
+    expect(statusNoPdf.pdf_available).toBe(false);
+    expect(statusNoPdf.epub_available).toBe(true);
+    expect(statusNoPdf.cached_render).toBeNull();
+    expect(statusNoPdf.cached_renders_by_format['epub']?.up_to_date).toBe(true);
+    expect(statusNoPdf.cached_renders_by_format['epub']?.artifacts.epub_url).toContain(
+      BOOK_PUBLISHING_ARTIFACTS_ROUTE
+    );
+
+    // Deleting cached EPUB object invalidates manifest lookup cleanly
+    await portsNoPdf.mediaStore.delete?.(
+      `plugins/book-publishing/cache_${epubCompile1.content_hash.slice(0, 24)}_epub.epub`
+    );
+    const epubCompile3 = (await (
+      await epubOnlyServer.fetch(
+        new Request(`https://archive.example${BOOK_PUBLISHING_MEMBER_COMPILE_ROUTE}`, {
+          method: 'POST',
+          headers: noPdfHeaders,
+          body: JSON.stringify({ format: 'epub' }),
+        })
+      )
+    ).json()) as { cached: boolean };
+    expect(epubCompile3.cached).toBe(false);
+
+    // 2. With PDF renderer enabled, member can compile Portrait PDF, Landscape PDF, default trim, trade-6x9, and branch PDFs
+    const ports = createInMemoryServerPorts(siteConfig);
+    const adminCookie = await seedAdminAndPerson(ports);
+    const plugin = createBookPublishingServerPlugin({
+      pdfRenderer: createDeterministicPdfRenderer(),
+      artifactSigningSecret: 'member-multi-format-secret-0123456789',
+    });
+    const server = createKinloomServer({
+      siteConfig,
+      sessionSecret: SESSION_SECRET,
+      ports: { ...ports, plugins: [plugin] },
+    });
+    const authHeaders = {
+      cookie: adminCookie,
+      origin: 'https://archive.example',
+      'content-type': 'application/json',
+    };
+
+    const portraitRes = (await (
+      await server.fetch(
+        new Request(`https://archive.example${BOOK_PUBLISHING_MEMBER_COMPILE_ROUTE}`, {
+          method: 'POST',
+          headers: authHeaders,
+          body: JSON.stringify({ format: 'portrait-pdf' }),
+        })
+      )
+    ).json()) as { cached: boolean; spec: { trimPreset: string } };
+    expect(portraitRes.cached).toBe(false);
+    expect(portraitRes.spec.trimPreset).toBe('quarto-8.5x11');
+
+    const landscapeRes = (await (
+      await server.fetch(
+        new Request(`https://archive.example${BOOK_PUBLISHING_MEMBER_COMPILE_ROUTE}`, {
+          method: 'POST',
+          headers: authHeaders,
+          body: JSON.stringify({ format: 'landscape-pdf' }),
+        })
+      )
+    ).json()) as { cached: boolean; spec: { trimPreset: string } };
+    expect(landscapeRes.cached).toBe(false);
+    expect(landscapeRes.spec.trimPreset).toBe('us-letter-landscape');
+
+    // Empty body uses defaultTrimPreset ('us-letter-landscape') and hits cache from landscapeRes
+    const emptyBodyRes = (await (
+      await server.fetch(
+        new Request(`https://archive.example${BOOK_PUBLISHING_MEMBER_COMPILE_ROUTE}`, {
+          method: 'POST',
+          headers: authHeaders,
+          body: '',
+        })
+      )
+    ).json()) as { cached: boolean; spec: { trimPreset: string } };
+    expect(emptyBodyRes.cached).toBe(true);
+    expect(emptyBodyRes.spec.trimPreset).toBe('us-letter-landscape');
+
+    // Explicit trimPreset 'trade-6x9' with branchId compiles without overwriting whole-archive cache
+    const tradeBranchRes = (await (
+      await server.fetch(
+        new Request(`https://archive.example${BOOK_PUBLISHING_MEMBER_COMPILE_ROUTE}`, {
+          method: 'POST',
+          headers: authHeaders,
+          body: JSON.stringify({ trimPreset: 'trade-6x9', branchId: 'alder', title: 'Trade Vol' }),
+        })
+      )
+    ).json()) as { cached: boolean; spec: { trimPreset: string; branchId: string } };
+    expect(tradeBranchRes.cached).toBe(false);
+    expect(tradeBranchRes.spec.trimPreset).toBe('trade-6x9');
+    expect(tradeBranchRes.spec.branchId).toBe('alder');
+
+    // Compile EPUB as well so all 3 formats appear in member status
+    const epubMemberRes = (await (
+      await server.fetch(
+        new Request(`https://archive.example${BOOK_PUBLISHING_MEMBER_COMPILE_ROUTE}`, {
+          method: 'POST',
+          headers: authHeaders,
+          body: JSON.stringify({ format: 'epub' }),
+        })
+      )
+    ).json()) as { cached: boolean; format: string };
+    expect(epubMemberRes.cached).toBe(false);
+    expect(epubMemberRes.format).toBe('epub');
+
+    // Member status surfaces all 3 cached formats with up_to_date: true
+    const fullStatus = (await (
+      await server.fetch(
+        new Request(`https://archive.example${BOOK_PUBLISHING_MEMBER_STATUS_ROUTE}`, {
+          headers: { cookie: adminCookie },
+        })
+      )
+    ).json()) as {
+      pdf_available: boolean;
+      epub_available: boolean;
+      content_changed: boolean;
+      cached_render: { up_to_date: boolean } | null;
+      cached_renders_by_format: Record<string, { up_to_date: boolean; format: string }>;
+    };
+    expect(fullStatus.pdf_available).toBe(true);
+    expect(fullStatus.epub_available).toBe(true);
+    expect(fullStatus.cached_render).not.toBeNull();
+    expect(fullStatus.cached_renders_by_format['portrait-pdf']?.up_to_date).toBe(true);
+    expect(fullStatus.cached_renders_by_format['landscape-pdf']?.up_to_date).toBe(true);
+    expect(fullStatus.cached_renders_by_format['epub']?.up_to_date).toBe(true);
+
+    // Admin private render with includeLiving: true must NEVER leak into member cached_render
+    const privCompileRes = await server.fetch(
+      new Request(`https://archive.example${BOOK_PUBLISHING_COMPILE_ROUTE}`, {
+        method: 'POST',
+        headers: authHeaders,
+        body: JSON.stringify({ edition: 'private', includeLiving: true }),
+      })
+    );
+    expect(privCompileRes.status).toBe(200);
+    const statusAfterPrivate = (await (
+      await server.fetch(
+        new Request(`https://archive.example${BOOK_PUBLISHING_MEMBER_STATUS_ROUTE}`, {
+          headers: { cookie: adminCookie },
+        })
+      )
+    ).json()) as { cached_render: unknown; content_changed: boolean };
+    expect(statusAfterPrivate.cached_render).toBeNull();
+    expect(statusAfterPrivate.content_changed).toBe(true);
+  });
+
+  it('resolves Cloudflare Browser binding, Browser Rendering API token, unconfigured 503 errors, and invalid settings fallbacks', async () => {
+    const siteConfig = makeSiteConfig();
+
+    // 1. Unconfigured PDF renderer returns 503 on admin compile with setup guidance
+    const portsUnconf = createInMemoryServerPorts(siteConfig);
+    const cookieUnconf = await seedAdminAndPerson(portsUnconf);
+    const unconfPlugin = createBookPublishingServerPlugin();
+    const unconfServer = createKinloomServer({
+      siteConfig,
+      sessionSecret: SESSION_SECRET,
+      ports: { ...portsUnconf, plugins: [unconfPlugin] },
+    });
+    const unconfCompile = await unconfServer.fetch(
+      new Request(`https://archive.example${BOOK_PUBLISHING_COMPILE_ROUTE}`, {
+        method: 'POST',
+        headers: {
+          cookie: cookieUnconf,
+          origin: 'https://archive.example',
+          'content-type': 'application/json',
+        },
+        body: '{}',
+      })
+    );
+    expect(unconfCompile.status).toBe(503);
+    expect(await unconfCompile.text()).toContain('Cloudflare Browser Rendering is required');
+    const unconfStatus = await unconfPlugin.getStatus?.({
+      ports: portsUnconf,
+      siteConfig,
+      mode: 'private',
+    });
+    expect(unconfStatus?.detail).toContain('renderer=unconfigured');
+
+    // 2. Legacy browserBinding without quickAction returns 503 mentioning compatibility_date
+    const portsLegacyBinding = createInMemoryServerPorts(siteConfig);
+    const cookieLegacy = await seedAdminAndPerson(portsLegacyBinding);
+    const legacyBindingPlugin = createBookPublishingServerPlugin({
+      browserBinding: {} as CloudflareBrowserBinding,
+    });
+    const legacyServer = createKinloomServer({
+      siteConfig,
+      sessionSecret: SESSION_SECRET,
+      ports: { ...portsLegacyBinding, plugins: [legacyBindingPlugin] },
+    });
+    const legacyCompile = await legacyServer.fetch(
+      new Request(`https://archive.example${BOOK_PUBLISHING_COMPILE_ROUTE}`, {
+        method: 'POST',
+        headers: {
+          cookie: cookieLegacy,
+          origin: 'https://archive.example',
+          'content-type': 'application/json',
+        },
+        body: '{}',
+      })
+    );
+    expect(legacyCompile.status).toBe(503);
+    expect(await legacyCompile.text()).toContain('compatibility_date');
+
+    // 3. Native quickAction browserBinding resolves cloudflare-browser-binding in status & readonly settings
+    const quickActionBinding: CloudflareBrowserBinding = {
+      quickAction: async () => new Response(new Uint8Array([0x25, 0x50, 0x44, 0x46]), { status: 200 }),
+    };
+    const bindingPlugin = createBookPublishingServerPlugin({
+      browserBinding: quickActionBinding,
+    });
+    const bindingStatus = await bindingPlugin.getStatus?.({
+      ports: portsUnconf,
+      siteConfig,
+      mode: 'private',
+    });
+    expect(bindingStatus?.detail).toContain('renderer=cloudflare-browser-binding');
+    const bindingReadonly = await bindingPlugin.getReadonlySettings?.({
+      ports: portsUnconf,
+      siteConfig,
+      mode: 'private',
+      values: {},
+      configuredSecrets: {},
+    });
+    expect(bindingReadonly?.['pdf_renderer']).toBe('cloudflare-browser-binding');
+    expect(String(bindingReadonly?.['configured_credentials'])).toContain('env.BROWSER');
+
+    // 4. Cloudflare Account ID + API token resolves cloudflare-browser-rendering in status & readonly settings,
+    // and invalid stored enum values safely fall back to defaults
+    const apiTokenPlugin = createBookPublishingServerPlugin({
+      defaultCloudflareAccountId: 'acct-demo-1234',
+      fetchImpl: async () => new Response(new Uint8Array([0x25, 0x50, 0x44, 0x46]), { status: 200 }),
+    });
+    await portsUnconf.pluginSettingsStore?.savePluginSettings({
+      pluginId: BOOK_PUBLISHING_PLUGIN_ID,
+      values: { cloudflare_account_id: 'acct-demo-1234' },
+      secretMutations: [
+        { key: 'cloudflare_browser_api_token', action: 'set', value: 'cf-browser-token-demo' },
+      ],
+      updatedBy: 'admin@archive.example',
+      updatedAt: '2026-12-07T00:00:00.000Z',
+    });
+    const apiTokenStatus = await apiTokenPlugin.getStatus?.({
+      ports: portsUnconf,
+      siteConfig,
+      mode: 'private',
+    });
+    expect(apiTokenStatus?.detail).toContain('renderer=cloudflare-browser-rendering');
+    const apiTokenReadonly = await apiTokenPlugin.getReadonlySettings?.({
+      ports: portsUnconf,
+      siteConfig,
+      mode: 'private',
+      values: {
+        publisher_provider: 'bogus-provider',
+        environment: 'bogus-env',
+        default_trim_preset: 'bogus-trim',
+        default_binding: 'bogus-binding',
+        default_paper_stock: 'bogus-stock',
+        default_shipping_level: 'bogus-shipping',
+        contact_email: 123 as unknown as string,
+        cloudflare_account_id: 'acct-demo-1234',
+      },
+      configuredSecrets: {
+        cloudflare_browser_api_token: true,
+        lulu_client_id: true,
+        lulu_client_secret: true,
+      },
+    });
+    expect(apiTokenReadonly?.['pdf_renderer']).toBe('cloudflare-browser-rendering');
+    expect(apiTokenReadonly?.['active_publisher']).toBe('mock');
+
+    const unconfReadonly = await unconfPlugin.getReadonlySettings?.({
+      ports: portsUnconf,
+      siteConfig,
+      mode: 'private',
+      values: {},
+      configuredSecrets: {},
+    });
+    expect(unconfReadonly?.['pdf_renderer']).toBe('unconfigured');
+  });
+
+  it('handles Lulu credential validation, Lulu webhook verification across canceled/rejected/missing-status updates, and contactEmail fallback', async () => {
+    const siteConfig = makeSiteConfig();
+    const ports = createInMemoryServerPorts(siteConfig);
+    const adminCookie = await seedAdminAndPerson(ports);
+
+    // 1. Lulu provider with missing lulu_client_secret fails with 422 BOOK_PUBLISHER_CREDENTIALS_MISSING
+    await ports.pluginSettingsStore?.savePluginSettings({
+      pluginId: BOOK_PUBLISHING_PLUGIN_ID,
+      values: { publisher_provider: 'lulu', environment: 'sandbox' },
+      secretMutations: [{ key: 'lulu_client_id', action: 'set', value: 'lulu-cid-demo' }],
+      updatedBy: 'admin@archive.example',
+      updatedAt: '2026-12-07T00:00:00.000Z',
+    });
+
+    const plugin = createBookPublishingServerPlugin({
+      pdfRenderer: createDeterministicPdfRenderer(),
+      artifactSigningSecret: 'lulu-webhook-branch-secret-0123456789',
+    });
+    const server = createKinloomServer({
+      siteConfig,
+      sessionSecret: SESSION_SECRET,
+      ports: { ...ports, plugins: [plugin] },
+    });
+    const authHeaders = {
+      cookie: adminCookie,
+      origin: 'https://archive.example',
+      'content-type': 'application/json',
+    };
+
+    const missingSecretEst = await server.fetch(
+      new Request(`https://archive.example${BOOK_PUBLISHING_ESTIMATE_ROUTE}`, {
+        method: 'POST',
+        headers: authHeaders,
+        body: JSON.stringify({
+          interiorPageCount: 32,
+          quantity: 1,
+          shippingAddress: SAMPLE_ADDRESS,
+        }),
+      })
+    );
+    expect(missingSecretEst.status).toBe(422);
+
+    // 2. Configure complete Lulu credentials + webhook secret and verify signed webhooks for CANCELED, REJECTED, and omitted status/line_items
+    const webhookSecret = 'lulu-webhook-hmac-secret-demo-12345';
+    await ports.pluginSettingsStore?.savePluginSettings({
+      pluginId: BOOK_PUBLISHING_PLUGIN_ID,
+      values: { publisher_provider: 'lulu', environment: 'sandbox' },
+      secretMutations: [
+        { key: 'lulu_client_id', action: 'set', value: 'lulu-cid-demo' },
+        { key: 'lulu_client_secret', action: 'set', value: 'lulu-csec-demo-secret' },
+        { key: 'lulu_webhook_secret', action: 'set', value: webhookSecret },
+      ],
+      updatedBy: 'admin@archive.example',
+      updatedAt: '2026-12-07T00:00:00.000Z',
+    });
+
+    const sendSignedWebhook = async (payload: Record<string, unknown>) => {
+      const bodyStr = JSON.stringify(payload);
+      const sig = await signLuluWebhookHmacHex(webhookSecret, new TextEncoder().encode(bodyStr));
+      return server.fetch(
+        new Request(`https://archive.example${BOOK_PUBLISHING_WEBHOOK_LULU_ROUTE}`, {
+          method: 'POST',
+          headers: {
+            'content-type': 'application/json',
+            'lulu-hmac-sha256': sig,
+          },
+          body: bodyStr,
+        })
+      );
+    };
+
+    // Initial webhook creates job with tracking url and statusDetail
+    const wh1 = await sendSignedWebhook({
+      data: {
+        id: 'job-lulu-wh-1',
+        status: { name: 'SHIPPED', message: 'Dispatched' },
+        line_items: [{ tracking_urls: ['https://carrier.example/track/1'] }],
+      },
+    });
+    expect(wh1.status).toBe(200);
+
+    // Follow-up webhook with CANCELED string status and empty line_items preserves trackingUrls and statusDetail
+    const wh2 = await sendSignedWebhook({
+      data: {
+        id: 'job-lulu-wh-1',
+        status: 'CANCELED',
+        line_items: [{}],
+      },
+    });
+    expect(wh2.status).toBe(200);
+    const wh2Json = (await wh2.json()) as { status: string };
+    expect(wh2Json.status).toBe('canceled');
+
+    // Webhook with REJECTED status and omitted line_items
+    const wh3 = await sendSignedWebhook({
+      data: {
+        id: 'job-lulu-wh-1',
+        status: 'REJECTED',
+      },
+    });
+    expect(wh3.status).toBe(200);
+    const wh3Json = (await wh3.json()) as { status: string };
+    expect(wh3Json.status).toBe('rejected');
+
+    // Webhook with omitted status defaults to created
+    const wh4 = await sendSignedWebhook({
+      data: {
+        id: 'job-lulu-wh-2',
+      },
+    });
+    expect(wh4.status).toBe(200);
+    const wh4Json = (await wh4.json()) as { status: string };
+    expect(wh4Json.status).toBe('created');
+
+    // 3. Mock provider POST /jobs without contactEmail and blank configured contact_email returns 422 CONTACT_EMAIL_REQUIRED
+    await ports.pluginSettingsStore?.savePluginSettings({
+      pluginId: BOOK_PUBLISHING_PLUGIN_ID,
+      values: { publisher_provider: 'mock', environment: 'sandbox', contact_email: '' },
+      secretMutations: [],
+      updatedBy: 'admin@archive.example',
+      updatedAt: '2026-12-07T00:00:00.000Z',
+    });
+    const jobRes = await server.fetch(
+      new Request(`https://archive.example${BOOK_PUBLISHING_JOBS_ROUTE}`, {
+        method: 'POST',
+        headers: authHeaders,
+        body: JSON.stringify({
+          quantity: 1,
+          shippingAddress: SAMPLE_ADDRESS,
+        }),
+      })
+    );
+    expect(jobRes.status).toBe(422);
+    expect(await jobRes.text()).toContain('CONTACT_EMAIL_REQUIRED');
+
+    // 4. GET /jobs-extra (prefix match without trailing slash) returns 404
+    const jobsPrefixGet = await server.fetch(
+      new Request(`https://archive.example${BOOK_PUBLISHING_JOBS_ROUTE}-extra`, {
+        headers: { cookie: adminCookie },
+      })
+    );
+    expect(jobsPrefixGet.status).toBe(404);
+
+    // 5. Inline data: portrait URL is preserved without rewriting, and missing portrait path leaves person unchanged
+    const inlinePng =
+      'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
+    await ports.repository.commitAtomicMutations({
+      batch_id: null,
+      author: { author_id: 'seed', author_name: 'Seed', author_type: 'system_seed' },
+      nowIso: '2026-12-07T01:00:00.000Z',
+      operations: [
+        {
+          entity_type: 'person',
+          entity_id: 'p-data-uri',
+          slug: 'sidney-data',
+          action: 'create',
+          expected_parent_revision_id: null,
+          summary: 'Add person with data URI portrait',
+          has_primary_source: true,
+          before_json: null,
+          after_json: toEntityPayload({
+            id: 'p-data-uri',
+            slug: 'sidney-data',
+            full_name: 'Sidney Jones',
+            given_name: 'Sidney',
+            surname: 'Jones',
+            alt_names: [],
+            sex: 'F',
+            is_living: false,
+            lineage_group: 'direct',
+            birth_edtf: '1855',
+            death_edtf: '1920',
+            portrait_url: inlinePng,
+          }),
+        },
+        {
+          entity_type: 'person',
+          entity_id: 'p-missing-media',
+          slug: 'alex-missing',
+          action: 'create',
+          expected_parent_revision_id: null,
+          summary: 'Add person with missing portrait media',
+          has_primary_source: true,
+          before_json: null,
+          after_json: toEntityPayload({
+            id: 'p-missing-media',
+            slug: 'alex-missing',
+            full_name: 'Alex Garcia',
+            given_name: 'Alex',
+            surname: 'Garcia',
+            alt_names: [],
+            sex: 'M',
+            is_living: false,
+            lineage_group: 'direct',
+            birth_edtf: '1860',
+            death_edtf: '1925',
+            portrait_url: 'media/does-not-exist.png',
+          }),
+        },
+      ],
+    });
+    const epubWithDataUri = await server.fetch(
+      new Request(`https://archive.example${BOOK_PUBLISHING_MEMBER_COMPILE_ROUTE}`, {
+        method: 'POST',
+        headers: authHeaders,
+        body: JSON.stringify({ format: 'epub' }),
+      })
+    );
+    expect(epubWithDataUri.status).toBe(200);
   });
 });

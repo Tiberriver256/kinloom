@@ -26622,3 +26622,62 @@ describe('Between-Wave Pass #44: download --ark alias and film --film-number typ
     expect(catalogTypoJson.message).toContain('Did you mean --film-number?');
   });
 });
+
+describe('Between-Wave Pass #45: search year-from/year-to and catalog catalog-id typo hints', () => {
+  it('hints --event-year <YYYY-YYYY> for --year-from, --yearfrom, --year-to, and --yearto on search', async () => {
+    const authEnv = { KINLOOM_FAMILYSEARCH_ACCESS_TOKEN: 'fs-tok-pass45-year-hint' };
+    const fetchFail = async () => {
+      throw new Error('search year-from/year-to typo must fail locally before any network call');
+    };
+
+    for (const badFlag of ['--year-from', '--yearfrom', '--year-to', '--yearto']) {
+      const cap = makeTestContext({ env: authEnv, fetchHandler: fetchFail });
+      const res = await runFamilySearchCommand(
+        ['search', '--surname', 'Jones', badFlag, '1850', '--json'],
+        cap.ctx
+      );
+      expect(res.exitCode).toBe(2);
+      const payload = JSON.parse(cap.stdout.join('\n')) as {
+        ok: boolean;
+        error_code: string;
+        message: string;
+        hint: string;
+      };
+      expect(payload.ok).toBe(false);
+      expect(payload.error_code).toBe('INVALID_ARGUMENT');
+      expect(payload.message).toContain('Did you mean --event-year <YYYY-YYYY>?');
+      expect(payload.hint).toBe(`Use --event-year <YYYY-YYYY> instead of ${badFlag}.`);
+      expect(
+        suggestFamilySearchOption(badFlag, [
+          { key: 'eventYear', kind: 'string', flags: ['--event-year'], help: '' },
+        ])
+      ).toBe('--event-year');
+    }
+  });
+
+  it('hints --id <id> (or positional <id>) for --catalog-id and --catalogid on catalog', async () => {
+    const authEnv = { KINLOOM_FAMILYSEARCH_ACCESS_TOKEN: 'fs-tok-pass45-catalog-id-hint' };
+    const fetchFail = async () => {
+      throw new Error('catalog --catalog-id typo must fail locally before any network call');
+    };
+
+    for (const badFlag of ['--catalog-id', '--catalogid']) {
+      const cap = makeTestContext({ env: authEnv, fetchHandler: fetchFail });
+      const res = await runFamilySearchCommand(['catalog', badFlag, '123456', '--json'], cap.ctx);
+      expect(res.exitCode).toBe(2);
+      const payload = JSON.parse(cap.stdout.join('\n')) as {
+        ok: boolean;
+        error_code: string;
+        message: string;
+        hint: string;
+      };
+      expect(payload.ok).toBe(false);
+      expect(payload.error_code).toBe('INVALID_ARGUMENT');
+      expect(payload.message).toContain('Did you mean --id <id> (or positional <id>)?');
+      expect(payload.hint).toBe(`Use --id <id> (or positional <id>) instead of ${badFlag}.`);
+      expect(
+        suggestFamilySearchOption(badFlag, [{ key: 'id', kind: 'string', flags: ['--id'], help: '' }])
+      ).toBe('--id');
+    }
+  });
+});

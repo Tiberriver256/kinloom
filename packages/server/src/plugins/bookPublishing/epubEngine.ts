@@ -551,7 +551,7 @@ export async function compileArchivalBookEpub(params: {
       const birthEv = pEvents.find((ev) => ev.category === 'birth');
       const deathEv = pEvents.find((ev) => ev.category === 'death');
       if (person.birth_edtf || birthEv?.place_id) {
-        const bDate = formatArchivalDate(person.birth_edtf ?? birthEv?.edtf_date);
+        const bDate = formatArchivalDate(person.birth_edtf || birthEv?.edtf_date);
         const bPlace = birthEv?.place_id ? placesById.get(birthEv.place_id)?.name : '';
         const bVal = [bDate, bPlace].filter(Boolean).join(' — ');
         if (bVal) {
@@ -559,7 +559,7 @@ export async function compileArchivalBookEpub(params: {
         }
       }
       if (person.death_edtf || deathEv?.place_id) {
-        const dDate = formatArchivalDate(person.death_edtf ?? deathEv?.edtf_date);
+        const dDate = formatArchivalDate(person.death_edtf || deathEv?.edtf_date);
         const dPlace = deathEv?.place_id ? placesById.get(deathEv.place_id)?.name : '';
         const dVal = [dDate, dPlace].filter(Boolean).join(' — ');
         if (dVal) {
