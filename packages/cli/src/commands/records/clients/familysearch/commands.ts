@@ -1,3 +1,4 @@
+import fs from 'node:fs';
 import path from 'node:path';
 import { CliValidationError } from '../../../../errors.js';
 import {
@@ -2696,7 +2697,21 @@ export async function runDownloadSubcommand(
   });
 
   const downloaded = await transport.downloadMemory(target, offset !== undefined ? { offset } : undefined);
+  if (downloaded.bytes.length === 0) {
+    throw new FamilySearchError('IMAGE_UNAVAILABLE', `Download returned 0 bytes for '${rawTarget}'.`, {
+      exitCode: 1,
+      requiresInteractiveHuman: false,
+    });
+  }
   atomicWriteFileSync(outputPath, downloaded.bytes);
+  const writtenStat = fs.statSync(outputPath, { throwIfNoEntry: false });
+  if (!writtenStat?.isFile() || writtenStat.size !== downloaded.bytes.length) {
+    throw new FamilySearchError(
+      'TRANSPORT_ERROR',
+      `Download did not materialize expected file at '${outputPath}'.`,
+      { exitCode: 1, requiresInteractiveHuman: false }
+    );
+  }
   const extensionCheck = checkDownloadExtensionMismatch(downloaded.contentType, outputPath);
   const actualExt = path.extname(outputPath).toLowerCase();
   const extensionWarning =

@@ -106,6 +106,13 @@ export interface FamilySearchErrorOptions {
   readonly status?: number | undefined;
 }
 
+export function normalizeNonZeroExitCode(code: number | undefined, fallback = 1): number {
+  if (typeof code === 'number' && Number.isInteger(code) && code > 0) {
+    return code;
+  }
+  return fallback;
+}
+
 export class FamilySearchError extends RecordRuntimeError {
   readonly errorCode: FamilySearchErrorCode;
   readonly requiresInteractiveHuman: boolean;
@@ -121,7 +128,7 @@ export class FamilySearchError extends RecordRuntimeError {
       code === 'UNSUPPORTED_HOST'
         ? 2
         : 1;
-    super(message, options.exitCode ?? defaultExit);
+    super(message, normalizeNonZeroExitCode(options.exitCode, defaultExit));
     this.name = 'FamilySearchError';
     this.errorCode = code;
     this.requiresInteractiveHuman =

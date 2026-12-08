@@ -34,6 +34,7 @@ import {
   serializePlacesYaml,
   serializeSourcesYaml,
 } from '@kinloom/core';
+import { ZodError } from 'zod';
 import { CliValidationError } from '../errors.js';
 
 export const ARCHIVE_YAML_FILE_NAMES = [
@@ -98,21 +99,121 @@ function readOptionalFileSync(filePath: string): string | null {
   }
 }
 
+export interface ArchiveLoadIssue {
+  readonly file: string;
+  readonly kind: 'schema' | 'yaml_syntax' | 'load';
+  readonly path: string;
+  readonly code: string;
+  readonly message: string;
+}
+
+function formatArchiveLoadIssueLine(issue: ArchiveLoadIssue): string {
+  const pathPart = issue.path ? ` [${issue.path}]` : '';
+  return `${issue.file}${pathPart}: ${issue.message}`;
+}
+
+function formatArchiveLoadErrorMessage(file: string, issues: readonly ArchiveLoadIssue[]): string {
+  const hasYamlSyntax = issues.some((issue) => issue.kind === 'yaml_syntax');
+  const hasSchema = issues.some((issue) => issue.kind === 'schema');
+  const headline =
+    hasYamlSyntax && !hasSchema
+      ? `YAML syntax error in ${file}`
+      : hasSchema && !hasYamlSyntax
+        ? `Schema validation failed in ${file} (${issues.length} issue${issues.length === 1 ? '' : 's'})`
+        : `Archive load failed in ${file} (${issues.length} issue${issues.length === 1 ? '' : 's'})`;
+  if (issues.length === 0) {
+    return headline;
+  }
+  const preview = issues.slice(0, 20).map((issue) => `  - ${formatArchiveLoadIssueLine(issue)}`);
+  if (issues.length > 20) {
+    preview.push(`  ... and ${issues.length - 20} more issue(s).`);
+  }
+  return `${headline}:\n${preview.join('\n')}`;
+}
+
+export class ArchiveLoadError extends Error {
+  readonly file: string;
+  readonly issues: readonly ArchiveLoadIssue[];
+
+  constructor(file: string, issues: readonly ArchiveLoadIssue[], cause?: unknown) {
+    super(formatArchiveLoadErrorMessage(file, issues), cause !== undefined ? { cause } : undefined);
+    this.name = 'ArchiveLoadError';
+    this.file = file;
+    this.issues = issues;
+  }
+}
+
+function extractArchiveLoadIssues(file: string, err: unknown): ArchiveLoadIssue[] {
+  if (err instanceof ZodError) {
+    if (err.issues.length === 0) {
+      return [{ file, kind: 'schema', path: '', code: 'schema', message: err.message }];
+    }
+    return err.issues.map((issue) => ({
+      file,
+      kind: 'schema',
+      path: issue.path.map(String).join('.'),
+      code: issue.code,
+      message: issue.message,
+    }));
+  }
+  if (err instanceof Error && (err.name === 'YAMLParseError' || /yaml/i.test(err.name))) {
+    return [
+      {
+        file,
+        kind: 'yaml_syntax',
+        path: '',
+        code: 'yaml_syntax',
+        message: err.message,
+      },
+    ];
+  }
+  const message = err instanceof Error ? err.message : String(err);
+  return [{ file, kind: 'load', path: '', code: 'load', message }];
+}
+
 function parseLocalArchiveTexts(texts: RawLocalArchiveTexts): LocalArchiveData & {
   siteConfig: KinloomSiteConfig | null;
   enrichments: NarrativeEnrichment[];
 } {
-  return {
-    siteConfig: texts.configText ? parseKinloomConfigYaml(texts.configText) : null,
-    people: texts.peopleText ? parsePeopleYaml(texts.peopleText) : [],
-    events: texts.eventsText ? parseEventsYaml(texts.eventsText) : [],
-    places: texts.placesText ? parsePlacesYaml(texts.placesText) : [],
-    sources: texts.sourcesText ? parseSourcesYaml(texts.sourcesText) : [],
-    kinship: texts.kinshipText ? parseKinshipYaml(texts.kinshipText) : [],
-    media: texts.mediaText ? parseMediaYaml(texts.mediaText) : [],
-    narratives: texts.narrativesText ? parseNarrativesYaml(texts.narrativesText) : [],
-    enrichments: texts.enrichmentsText ? parseNarrativeEnrichmentsYaml(texts.enrichmentsText) : [],
+  const issues: ArchiveLoadIssue[] = [];
+  let firstCause: unknown;
+
+  const parseStep = <T>(file: string, text: string | null, parseFn: (raw: string) => T, fallback: T): T => {
+    if (!text) {
+      return fallback;
+    }
+    try {
+      return parseFn(text);
+    } catch (err: unknown) {
+      if (firstCause === undefined) {
+        firstCause = err;
+      }
+      issues.push(...extractArchiveLoadIssues(file, err));
+      return fallback;
+    }
   };
+
+  const result = {
+    siteConfig: parseStep('kinloom.config.yaml', texts.configText, parseKinloomConfigYaml, null),
+    people: parseStep('data/people.yaml', texts.peopleText, parsePeopleYaml, []),
+    events: parseStep('data/events.yaml', texts.eventsText, parseEventsYaml, []),
+    places: parseStep('data/places.yaml', texts.placesText, parsePlacesYaml, []),
+    sources: parseStep('data/sources.yaml', texts.sourcesText, parseSourcesYaml, []),
+    kinship: parseStep('data/kinship.yaml', texts.kinshipText, parseKinshipYaml, []),
+    media: parseStep('data/media.yaml', texts.mediaText, parseMediaYaml, []),
+    narratives: parseStep('data/narratives.yaml', texts.narrativesText, parseNarrativesYaml, []),
+    enrichments: parseStep(
+      'data/narrative_enrichments.yaml',
+      texts.enrichmentsText,
+      parseNarrativeEnrichmentsYaml,
+      []
+    ),
+  };
+
+  if (issues.length > 0) {
+    throw new ArchiveLoadError(issues[0]?.file ?? 'data/', issues, firstCause);
+  }
+  return result;
 }
 
 function resolveLocalArchiveRepoPaths(

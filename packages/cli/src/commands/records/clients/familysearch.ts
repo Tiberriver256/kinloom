@@ -27,7 +27,11 @@ import {
   runStatusSubcommand,
 } from './familysearch/commands.js';
 import { collectSecretsFromEnv, redactFamilySearchSecrets } from './familysearch/session.js';
-import { FamilySearchError, type FamilySearchOverrides } from './familysearch/types.js';
+import {
+  FamilySearchError,
+  type FamilySearchOverrides,
+  normalizeNonZeroExitCode,
+} from './familysearch/types.js';
 
 export {
   BRIDGE_ENV_IDLE_MS_VAR,
@@ -274,6 +278,7 @@ export {
   type HeadedBrowserFactory,
   type HeadedBrowserFetchResponse,
   type HeadedBrowserHandle,
+  normalizeNonZeroExitCode,
   type StoredBrowserSession,
   type StoredFamilySearchSession,
   type StoredOAuthSession,
@@ -289,10 +294,29 @@ export function createFamilySearchCommand(overrides?: FamilySearchOverrides): Re
       }
     };
     const wantsJson = args.includes('--json');
+    const stdoutErrors = new WeakSet<object>();
+    const scopedCtx = {
+      ...ctx,
+      io: {
+        stdout: (line: string): void => {
+          try {
+            ctx.io.stdout(line);
+          } catch (err: unknown) {
+            if (typeof err === 'object' && err !== null) {
+              stdoutErrors.add(err);
+            }
+            throw err;
+          }
+        },
+        stderr: (line: string): void => {
+          ctx.io.stderr(line);
+        },
+      },
+    };
 
     try {
       if (args.length === 0 || args[0] === '--help' || args[0] === '-h') {
-        return { exitCode: 0, bytesOut: emitStdout(ctx.io, renderFamilySearchRootHelp()) };
+        return { exitCode: 0, bytesOut: emitStdout(scopedCtx.io, renderFamilySearchRootHelp()) };
       }
 
       const versionInvocation = parseVersionInvocation(args);
@@ -304,7 +328,7 @@ export function createFamilySearchCommand(overrides?: FamilySearchOverrides): Re
         }
         const version = getCliPackageVersion();
         const output = versionInvocation.asJson ? JSON.stringify({ version }) : version;
-        return { exitCode: 0, bytesOut: emitStdout(ctx.io, output) };
+        return { exitCode: 0, bytesOut: emitStdout(scopedCtx.io, output) };
       }
 
       const [rawSubcmd = '', ...rest] = args;
@@ -312,42 +336,48 @@ export function createFamilySearchCommand(overrides?: FamilySearchOverrides): Re
 
       switch (subcmd) {
         case 'login':
-          return await runLoginSubcommand(rest, ctx, overrides, trackSecret);
+          return await runLoginSubcommand(rest, scopedCtx, overrides, trackSecret);
         case 'status':
-          return await runStatusSubcommand(rest, ctx, overrides, trackSecret);
+          return await runStatusSubcommand(rest, scopedCtx, overrides, trackSecret);
         case 'logout':
-          return await runLogoutSubcommand(rest, ctx);
+          return await runLogoutSubcommand(rest, scopedCtx);
         case 'disconnect':
-          return await runDisconnectSubcommand(rest, ctx);
+          return await runDisconnectSubcommand(rest, scopedCtx);
         case '_bridge':
-          return await runBridgeSubcommand(rest, ctx, overrides);
+          return await runBridgeSubcommand(rest, scopedCtx, overrides);
         case 'dossier':
-          return await runDossierSubcommand(rest, ctx, overrides, trackSecret);
+          return await runDossierSubcommand(rest, scopedCtx, overrides, trackSecret);
         case 'person':
-          return await runPersonSubcommand(rest, ctx, overrides, trackSecret);
+          return await runPersonSubcommand(rest, scopedCtx, overrides, trackSecret);
         case 'sources':
-          return await runSourcesSubcommand(rest, ctx, overrides, trackSecret);
+          return await runSourcesSubcommand(rest, scopedCtx, overrides, trackSecret);
         case 'ancestry':
-          return await runAncestrySubcommand(rest, ctx, overrides, trackSecret);
+          return await runAncestrySubcommand(rest, scopedCtx, overrides, trackSecret);
         case 'memories':
-          return await runMemoriesSubcommand(rest, ctx, overrides, trackSecret);
+          return await runMemoriesSubcommand(rest, scopedCtx, overrides, trackSecret);
         case 'download':
-          return await runDownloadSubcommand(rest, ctx, overrides, trackSecret);
+          return await runDownloadSubcommand(rest, scopedCtx, overrides, trackSecret);
         case 'film':
-          return await runFilmSubcommand(rest, ctx, overrides, trackSecret);
+          return await runFilmSubcommand(rest, scopedCtx, overrides, trackSecret);
         case 'search':
-          return await runSearchSubcommand(rest, ctx, overrides, trackSecret);
+          return await runSearchSubcommand(rest, scopedCtx, overrides, trackSecret);
         case 'record':
-          return await runRecordSubcommand(rest, ctx, overrides, trackSecret);
+          return await runRecordSubcommand(rest, scopedCtx, overrides, trackSecret);
         case 'catalog':
-          return await runCatalogSubcommand(rest, ctx, overrides, trackSecret);
+          return await runCatalogSubcommand(rest, scopedCtx, overrides, trackSecret);
         default:
           throw new CliValidationError(
             `No such command '${rawSubcmd}'. Run 'kinloom familysearch --script-help'.`
           );
       }
     } catch (err: unknown) {
-      if (!(err instanceof RecordRuntimeError) && isBrokenPipeError(err)) {
+      if (
+        !(err instanceof RecordRuntimeError) &&
+        typeof err === 'object' &&
+        err !== null &&
+        stdoutErrors.has(err) &&
+        isBrokenPipeError(err)
+      ) {
         return { exitCode: 0, bytesOut: 0 };
       }
       const secretList = [...trackedSecrets];
@@ -355,6 +385,7 @@ export function createFamilySearchCommand(overrides?: FamilySearchOverrides): Re
       const safeMessage = redactFamilySearchSecrets(rawMessage, secretList);
 
       if (err instanceof FamilySearchError) {
+        const exitCode = normalizeNonZeroExitCode(err.exitCode, 1);
         const safeHint = err.hint ? redactFamilySearchSecrets(err.hint, secretList) : undefined;
         const errorPayload = {
           ok: false as const,
@@ -367,18 +398,18 @@ export function createFamilySearchCommand(overrides?: FamilySearchOverrides): Re
         };
         if (wantsJson) {
           const bytesOut = emitJsonStdout(ctx.io, errorPayload);
-          return { exitCode: err.exitCode, bytesOut };
+          return { exitCode, bytesOut };
         }
         if (err.errorCode === 'INTERACTIVE_HUMAN_AUTH_REQUIRED') {
           ctx.io.stderr(JSON.stringify(errorPayload));
-          return { exitCode: err.exitCode, bytesOut: 0 };
+          return { exitCode, bytesOut: 0 };
         }
         ctx.io.stderr(
           safeHint
             ? `Error [${err.errorCode}]: ${safeMessage}\nHint: ${safeHint}`
             : `Error [${err.errorCode}]: ${safeMessage}`
         );
-        return { exitCode: err.exitCode, bytesOut: 0 };
+        return { exitCode, bytesOut: 0 };
       }
 
       if (err instanceof CliValidationError) {
@@ -396,6 +427,7 @@ export function createFamilySearchCommand(overrides?: FamilySearchOverrides): Re
       }
 
       if (err instanceof RecordRuntimeError) {
+        const exitCode = normalizeNonZeroExitCode(err.exitCode, 1);
         if (wantsJson) {
           const bytesOut = emitJsonStdout(ctx.io, {
             ok: false,
@@ -403,10 +435,10 @@ export function createFamilySearchCommand(overrides?: FamilySearchOverrides): Re
             requires_interactive_human: false,
             message: safeMessage,
           });
-          return { exitCode: err.exitCode, bytesOut };
+          return { exitCode, bytesOut };
         }
         ctx.io.stderr(`Error: ${safeMessage}`);
-        return { exitCode: err.exitCode, bytesOut: 0 };
+        return { exitCode, bytesOut: 0 };
       }
 
       if (wantsJson) {

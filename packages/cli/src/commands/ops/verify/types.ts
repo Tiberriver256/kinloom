@@ -14,7 +14,26 @@ import type {
   SourceRecord,
 } from '@kinloom/core';
 import type { ExecutedPluginCheckResult, KinloomCliPlugin } from '../../../plugins.js';
+import type { ArchiveLoadIssue } from '../../dataFiles.js';
 import type { TreeHygieneSummary } from '../tree-hygiene.js';
+
+export type VerifyErrorCode =
+  | 'SCHEMA_VALIDATION_ERROR'
+  | 'YAML_SYNTAX_ERROR'
+  | 'ARCHIVE_LOAD_ERROR'
+  | 'INVALID_ARGUMENT'
+  | 'VERIFY_ERROR';
+
+export interface VerifyErrorReport {
+  readonly ok: false;
+  readonly repo: string;
+  readonly duration_ms: number;
+  readonly error_code: VerifyErrorCode;
+  readonly message: string;
+  readonly issues: readonly ArchiveLoadIssue[];
+  readonly errors: readonly string[];
+  readonly warnings: readonly string[];
+}
 
 export interface VerifyCommandOptions {
   repoDir?: string;

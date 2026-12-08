@@ -24,6 +24,7 @@ import {
   BOOK_PUBLISHING_ESTIMATE_ROUTE,
   BOOK_PUBLISHING_JOBS_ROUTE,
   BOOK_PUBLISHING_MEDIA_ROUTE,
+  BOOK_PUBLISHING_MEMBER_COMPILE_ROUTE,
   BOOK_PUBLISHING_PLUGIN_ID,
   BOOK_PUBLISHING_STATUS_ROUTE,
   BOOK_PUBLISHING_WEBHOOK_LULU_ROUTE,
@@ -55,6 +56,7 @@ import {
   LULU_SANDBOX_BASE_URL,
   mapLuluStatusToBookPrintJobStatus,
   normalizeBookPageCount,
+  type PdfRendererPort,
   parseDecimalDollarsToCents,
   resolveLuluPodPackageId,
   runBookPrivacyGate,
@@ -2607,5 +2609,163 @@ describe('createBookPublishingServerPlugin off-by-default isolation, RBAC, secre
     expect(((await overflowCompile.json()) as { error: { code: string } }).error.code).toBe(
       'BOOK_PREPRESS_ERROR'
     );
+  });
+
+  it('streams NDJSON progress and classifies 429, 504 timeout, 413 OOM, and 502 renderer failures on member compile', async () => {
+    let nextRenderError: Error | null = null;
+    const flakyRenderer: PdfRendererPort = {
+      adapterKind: 'cloudflare-browser-binding',
+      async renderInterior() {
+        if (nextRenderError) {
+          throw nextRenderError;
+        }
+        return new TextEncoder().encode('%PDF-1.4\n%interior-stream\n%%EOF');
+      },
+      async renderCover() {
+        if (nextRenderError) {
+          throw nextRenderError;
+        }
+        return new TextEncoder().encode('%PDF-1.4\n%cover-stream\n%%EOF');
+      },
+    };
+
+    const { siteConfig } = makeSyntheticBundle();
+    const ports = createInMemoryServerPorts(siteConfig);
+    await seedInMemoryRepo(ports);
+    await ports.repository.upsertUser({
+      email: 'admin@archive.example',
+      display_name: 'Archive Admin',
+      role: 'admin',
+      added_by: 'system',
+      added_at: '2026-12-08T10:00:00.000Z',
+      last_login_at: '2026-12-08T10:00:00.000Z',
+    });
+    const adminCookie = await createSessionCookie({
+      clock: ports.clock,
+      email: 'admin@archive.example',
+      role: 'admin',
+      displayName: 'Archive Admin',
+    });
+    const plugin = createBookPublishingServerPlugin({
+      pdfRenderer: flakyRenderer,
+    });
+    const server = createKinloomServer({
+      siteConfig,
+      ports: { ...ports, plugins: [plugin] },
+      sessionSecret: SESSION_SECRET,
+    });
+
+    const parseNdjson = (text: string): Array<Record<string, unknown>> =>
+      text
+        .split('\n')
+        .map((line) => line.trim())
+        .filter(Boolean)
+        .map((line) => JSON.parse(line) as Record<string, unknown>);
+
+    // 1. Streamed PDF compile emits progress frames and a final result frame.
+    const pdfStreamRes = await server.fetch(
+      new Request(`https://archive.example${BOOK_PUBLISHING_MEMBER_COMPILE_ROUTE}`, {
+        method: 'POST',
+        headers: {
+          cookie: adminCookie,
+          origin: 'https://archive.example',
+          accept: 'application/x-ndjson, application/json',
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify({ format: 'portrait-pdf', title: 'Streamed Example Volume' }),
+      })
+    );
+    expect(pdfStreamRes.status).toBe(200);
+    expect(pdfStreamRes.headers.get('content-type')).toContain('application/x-ndjson');
+    const pdfFrames = parseNdjson(await pdfStreamRes.text());
+    expect(pdfFrames.some((frame) => frame['type'] === 'progress')).toBe(true);
+    const pdfResultFrame = pdfFrames.find((frame) => frame['type'] === 'result');
+    expect(pdfResultFrame).toBeDefined();
+
+    // 2. Streamed EPUB compile emits progress frames and a final result frame.
+    const epubStreamRes = await server.fetch(
+      new Request(`https://archive.example${BOOK_PUBLISHING_MEMBER_COMPILE_ROUTE}`, {
+        method: 'POST',
+        headers: {
+          cookie: adminCookie,
+          origin: 'https://archive.example',
+          accept: 'application/x-ndjson',
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify({ format: 'epub', title: 'Streamed Example EPUB' }),
+      })
+    );
+    expect(epubStreamRes.status).toBe(200);
+    const epubFrames = parseNdjson(await epubStreamRes.text());
+    expect(epubFrames.some((frame) => frame['type'] === 'result')).toBe(true);
+
+    // 3. Renderer failure classification across 429, 504 timeout, 413 OOM, and generic 502 (streamed + non-streamed).
+    const errorCases: Array<{
+      error: Error;
+      expectedStatus: number;
+      expectedCode: string;
+      streamed: boolean;
+    }> = [
+      {
+        error: new Error('HTTP 429 Too Many Requests from browser pool'),
+        expectedStatus: 429,
+        expectedCode: 'PDF_RENDERER_BUSY',
+        streamed: true,
+      },
+      {
+        error: new Error('Navigation timeout after 60000ms'),
+        expectedStatus: 504,
+        expectedCode: 'PDF_RENDER_TIMEOUT',
+        streamed: true,
+      },
+      {
+        error: new Error('HTTP 413 Payload Too Large out of memory'),
+        expectedStatus: 413,
+        expectedCode: 'BOOK_TOO_LARGE',
+        streamed: false,
+      },
+      {
+        error: new Error('unexpected renderer crash'),
+        expectedStatus: 502,
+        expectedCode: 'PDF_RENDER_FAILED',
+        streamed: false,
+      },
+    ];
+
+    for (let i = 0; i < errorCases.length; i += 1) {
+      const testCase = errorCases[i];
+      if (!testCase) continue;
+      nextRenderError = testCase.error;
+      const res = await server.fetch(
+        new Request(`https://archive.example${BOOK_PUBLISHING_MEMBER_COMPILE_ROUTE}`, {
+          method: 'POST',
+          headers: {
+            cookie: adminCookie,
+            origin: 'https://archive.example',
+            accept: testCase.streamed ? 'application/x-ndjson' : 'application/json',
+            'content-type': 'application/json',
+          },
+          body: JSON.stringify({
+            format: 'landscape-pdf',
+            title: `Failure Probe ${i}`,
+          }),
+        })
+      );
+      if (testCase.streamed) {
+        expect(res.status).toBe(200);
+        const frames = parseNdjson(await res.text());
+        const errFrame = frames.find((frame) => frame['type'] === 'error');
+        expect(errFrame).toMatchObject({
+          type: 'error',
+          status: testCase.expectedStatus,
+          code: testCase.expectedCode,
+        });
+      } else {
+        expect(res.status).toBe(testCase.expectedStatus);
+        expect(await res.json()).toMatchObject({
+          error: { code: testCase.expectedCode },
+        });
+      }
+    }
   });
 });

@@ -1,4 +1,5 @@
 import path from 'node:path';
+import { performance } from 'node:perf_hooks';
 import { type CliExitCode, CliValidationError, EXIT_ERROR, EXIT_OK } from '../errors.js';
 import { parsePackageTargetFlags, resolveSinglePackageTarget } from './packageTargetArgs.js';
 import { type CliDispatchContext, requireStringFlag, safeParseArgs, writeRenderedOutput } from './types.js';
@@ -405,49 +406,87 @@ export async function runMedia(rest: readonly string[], ctx: CliDispatchContext)
   );
 }
 
+function extractRepoFlagFromArgs(args: readonly string[], fallbackCwd: string): string {
+  for (let i = 0; i < args.length; i += 1) {
+    const arg = args[i];
+    if (arg === '--repo' && args[i + 1]) {
+      return path.resolve(args[i + 1] as string);
+    }
+    if (arg?.startsWith('--repo=')) {
+      const value = arg.slice('--repo='.length);
+      if (value.trim().length > 0) {
+        return path.resolve(value);
+      }
+    }
+  }
+  return path.resolve(fallbackCwd);
+}
+
 export async function runVerify(rest: readonly string[], ctx: CliDispatchContext): Promise<CliExitCode> {
-  const { values } = safeParseArgs({
-    args: rest,
-    allowPositionals: false,
-    options: {
-      repo: { type: 'string' },
-      'strict-hygiene': { type: 'boolean', default: false },
-      'strict-pronunciation': { type: 'boolean', default: false },
-      'strict-external-media': { type: 'boolean', default: false },
-      'strict-tracked-media': { type: 'boolean', default: false },
-      'strict-brandkit': { type: 'boolean', default: false },
-      'strict-extension-css': { type: 'boolean', default: false },
-      strict: { type: 'boolean', default: false },
-      json: { type: 'boolean', default: false },
-    },
-  });
-  const [{ runVerifyCommand }, { measureCommand }] = await Promise.all([
-    import('../commands/ops/verify.js'),
-    import('../commands/ops/telemetry.js'),
-  ]);
-  const result = await measureCommand(
-    {
-      subcmd: 'verify',
-      extractResultMeta: (res) => ({
-        exitCode: res.ok ? EXIT_OK : EXIT_ERROR,
-        bytesOut: Buffer.byteLength(res.rendered, 'utf8'),
-      }),
-    },
-    () =>
-      runVerifyCommand({
-        repoDir: values.repo ?? ctx.cwd,
-        strictHygiene: values['strict-hygiene'] || values.strict,
-        strictPronunciation: values['strict-pronunciation'] || values.strict,
-        strictExternalMedia: values['strict-external-media'] || values.strict,
-        strictTrackedMedia: values['strict-tracked-media'] || values.strict,
-        strictBrandkit: values['strict-brandkit'] || values.strict,
-        strictExtensionCss: values['strict-extension-css'] || values.strict,
-        json: values.json,
-        ...(ctx.plugins ? { plugins: ctx.plugins } : {}),
-      })
-  );
-  writeRenderedOutput(ctx.io, result.rendered);
-  return result.ok ? EXIT_OK : EXIT_ERROR;
+  const t0 = performance.now();
+  const wantsJson = rest.includes('--json');
+  let repoDir = extractRepoFlagFromArgs(rest, ctx.cwd);
+
+  try {
+    const { values } = safeParseArgs({
+      args: rest,
+      allowPositionals: false,
+      options: {
+        repo: { type: 'string' },
+        'strict-hygiene': { type: 'boolean', default: false },
+        'strict-pronunciation': { type: 'boolean', default: false },
+        'strict-external-media': { type: 'boolean', default: false },
+        'strict-tracked-media': { type: 'boolean', default: false },
+        'strict-brandkit': { type: 'boolean', default: false },
+        'strict-extension-css': { type: 'boolean', default: false },
+        strict: { type: 'boolean', default: false },
+        json: { type: 'boolean', default: false },
+      },
+    });
+    repoDir = path.resolve(values.repo ?? ctx.cwd);
+    const [{ runVerifyCommand }, { measureCommand }] = await Promise.all([
+      import('../commands/ops/verify.js'),
+      import('../commands/ops/telemetry.js'),
+    ]);
+    const result = await measureCommand(
+      {
+        subcmd: 'verify',
+        extractResultMeta: (res) => ({
+          exitCode: res.ok ? EXIT_OK : EXIT_ERROR,
+          bytesOut: Buffer.byteLength(res.rendered, 'utf8'),
+        }),
+      },
+      () =>
+        runVerifyCommand({
+          repoDir: values.repo ?? ctx.cwd,
+          strictHygiene: values['strict-hygiene'] || values.strict,
+          strictPronunciation: values['strict-pronunciation'] || values.strict,
+          strictExternalMedia: values['strict-external-media'] || values.strict,
+          strictTrackedMedia: values['strict-tracked-media'] || values.strict,
+          strictBrandkit: values['strict-brandkit'] || values.strict,
+          strictExtensionCss: values['strict-extension-css'] || values.strict,
+          json: values.json,
+          ...(ctx.plugins ? { plugins: ctx.plugins } : {}),
+        })
+    );
+    writeRenderedOutput(ctx.io, result.rendered);
+    return result.ok ? EXIT_OK : EXIT_ERROR;
+  } catch (err: unknown) {
+    const [{ buildVerifyErrorReport, formatVerifyErrorText }, { ArchiveLoadError }] = await Promise.all([
+      import('../commands/ops/verify/report.js'),
+      import('../commands/dataFiles.js'),
+    ]);
+    const report = buildVerifyErrorReport(err, repoDir, performance.now() - t0);
+    if (wantsJson) {
+      writeRenderedOutput(ctx.io, `${JSON.stringify(report, null, 2)}\n`);
+      return err instanceof CliValidationError ? err.exitCode : EXIT_ERROR;
+    }
+    if (err instanceof ArchiveLoadError) {
+      ctx.io.stderr(formatVerifyErrorText(report));
+      return EXIT_ERROR;
+    }
+    throw err;
+  }
 }
 
 export async function runStatus(rest: readonly string[], ctx: CliDispatchContext): Promise<CliExitCode> {

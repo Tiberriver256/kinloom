@@ -1,5 +1,8 @@
 import { formatDuplicateEntityIdError } from '@kinloom/core';
+import { ZodError } from 'zod';
+import { CliValidationError } from '../../../errors.js';
 import type { ExecutedPluginCheckResult } from '../../../plugins.js';
+import { ArchiveLoadError, type ArchiveLoadIssue } from '../../dataFiles.js';
 import { TREE_HYGIENE_CATEGORIES, type TreeHygieneSummary } from '../tree-hygiene.js';
 import { formatUnknownYamlKeyError } from './checks.js';
 import type {
@@ -8,6 +11,8 @@ import type {
   VerifyCommandResult,
   VerifyCompileResult,
   VerifyDuplicateIdsResult,
+  VerifyErrorCode,
+  VerifyErrorReport,
   VerifyExtensionThemeTokensResult,
   VerifyExternalMediaResult,
   VerifyLivingNamesResult,
@@ -203,4 +208,93 @@ export function formatVerifyTextReport(report: Omit<VerifyCommandResult, 'render
   }
 
   return `${lines.join('\n')}\n`;
+}
+
+function formatVerifyLoadIssueError(issue: ArchiveLoadIssue): string {
+  const prefix =
+    issue.kind === 'yaml_syntax' ? 'yaml-syntax' : issue.kind === 'schema' ? 'schema' : 'archive-load';
+  const pathSuffix = issue.path ? ` [${issue.path}]` : '';
+  return `${prefix}: ${issue.file}${pathSuffix}: ${issue.message}`;
+}
+
+export function buildVerifyErrorReport(err: unknown, repoDir: string, durationMs: number): VerifyErrorReport {
+  const safeDurationMs = Math.max(0, Math.round(durationMs));
+  if (err instanceof ArchiveLoadError) {
+    const hasYamlSyntax = err.issues.some((issue) => issue.kind === 'yaml_syntax');
+    const hasSchema = err.issues.some((issue) => issue.kind === 'schema');
+    const errorCode: VerifyErrorCode = hasYamlSyntax
+      ? 'YAML_SYNTAX_ERROR'
+      : hasSchema
+        ? 'SCHEMA_VALIDATION_ERROR'
+        : 'ARCHIVE_LOAD_ERROR';
+    const errors = err.issues.map(formatVerifyLoadIssueError);
+    return {
+      ok: false,
+      repo: repoDir,
+      duration_ms: safeDurationMs,
+      error_code: errorCode,
+      message: err.message,
+      issues: err.issues,
+      errors: errors.length > 0 ? errors : [`archive-load: ${err.message}`],
+      warnings: [],
+    };
+  }
+
+  if (err instanceof ZodError) {
+    const issues: ArchiveLoadIssue[] = err.issues.map((issue) => ({
+      file: 'archive',
+      kind: 'schema',
+      path: issue.path.map(String).join('.'),
+      code: issue.code,
+      message: issue.message,
+    }));
+    const errors = issues.length > 0 ? issues.map(formatVerifyLoadIssueError) : [`schema: ${err.message}`];
+    return {
+      ok: false,
+      repo: repoDir,
+      duration_ms: safeDurationMs,
+      error_code: 'SCHEMA_VALIDATION_ERROR',
+      message: `Schema validation failed (${issues.length} issue${issues.length === 1 ? '' : 's'})`,
+      issues,
+      errors,
+      warnings: [],
+    };
+  }
+
+  if (err instanceof CliValidationError) {
+    const errors = err.issues.length > 0 ? [err.message, ...err.issues] : [err.message];
+    return {
+      ok: false,
+      repo: repoDir,
+      duration_ms: safeDurationMs,
+      error_code: 'INVALID_ARGUMENT',
+      message: err.message,
+      issues: [],
+      errors,
+      warnings: [],
+    };
+  }
+
+  const message = err instanceof Error ? err.message : String(err);
+  return {
+    ok: false,
+    repo: repoDir,
+    duration_ms: safeDurationMs,
+    error_code: 'VERIFY_ERROR',
+    message,
+    issues: [],
+    errors: [message],
+    warnings: [],
+  };
+}
+
+export function formatVerifyErrorText(report: VerifyErrorReport): string {
+  const lines = [`Verify [FAIL] ${report.repo} (${report.duration_ms} ms)`];
+  for (const err of report.errors.slice(0, 30)) {
+    lines.push(`  ERROR: ${err}`);
+  }
+  if (report.errors.length > 30) {
+    lines.push(`  ... and ${report.errors.length - 30} more error(s).`);
+  }
+  return lines.join('\n');
 }

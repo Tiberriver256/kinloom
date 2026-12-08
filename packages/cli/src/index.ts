@@ -37,6 +37,8 @@ export {
 } from './commands/brandkit.js';
 export {
   ARCHIVE_YAML_FILE_NAMES,
+  ArchiveLoadError,
+  type ArchiveLoadIssue,
   type ArchiveYamlFileName,
   type LoadedLocalArchiveRepo,
   type LoadLocalArchiveRepoOptions,

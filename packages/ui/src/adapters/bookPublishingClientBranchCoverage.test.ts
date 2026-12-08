@@ -80,7 +80,7 @@ describe('bookPublishingModel helpers & parsers', () => {
         shipping_level: 'express',
         contact_email: 'archivist@example.org',
       },
-      branches: [{ id: 'b1' }, { id: 'b2', label: 'Stout Line' }, { bad: true }],
+      branches: [{ id: 'b1' }, { id: 'b2', label: 'Alder Line' }, { bad: true }],
       readiness: {
         included_people: 10,
         excluded_living_people: 2,
@@ -109,7 +109,7 @@ describe('bookPublishingModel helpers & parsers', () => {
     expect(status.defaults.shipping_level).toBe('express');
     expect(status.branches).toEqual([
       { id: 'b1', label: 'b1' },
-      { id: 'b2', label: 'Stout Line' },
+      { id: 'b2', label: 'Alder Line' },
     ]);
     expect(status.jobs[0]?.statusDetail).toBe('Printing');
     expect(status.jobs[0]?.trackingUrls).toEqual(['https://track.example/1']);
@@ -716,5 +716,108 @@ describe('createHttpBookPublishingClient', () => {
     await expect(stringErrClient.compileMemberBook?.({ format: 'epub' })).rejects.toThrow(
       /non-error-json-failure/
     );
+  });
+
+  it('streams NDJSON progress, result, error, and incomplete-stream responses in compileMemberBook', async () => {
+    const encoder = new TextEncoder();
+    const makeNdjsonStream = (chunks: readonly string[]): Response =>
+      new Response(
+        new ReadableStream<Uint8Array>({
+          start(controller) {
+            for (const chunk of chunks) {
+              controller.enqueue(encoder.encode(chunk));
+            }
+            controller.close();
+          },
+        }),
+        {
+          status: 200,
+          headers: { 'content-type': 'application/x-ndjson; charset=utf-8' },
+        }
+      );
+
+    const compilePayload = {
+      cached: false,
+      format: 'portrait-pdf',
+      renderer: 'cloudflare-browser-binding',
+      report: { title: 'Example Chronicle', edition: 'public' },
+      artifacts: {
+        interior_pdf_url: '/api/plugins/book-publishing/artifacts/int-1',
+        cover_pdf_url: 'api/plugins/book-publishing/artifacts/cov-1',
+        interior_bytes: 2048,
+        cover_bytes: 1024,
+        expires_at: '2026-12-08T16:00:00.000Z',
+      },
+    };
+
+    const fetchMock = vi
+      .fn<typeof fetch>()
+      // 1. Chunked progress (with & without completed/total, blank lines) + trailing result without trailing newline
+      .mockResolvedValueOnce(
+        makeNdjsonStream([
+          '\n{"type":"progress","stage":"preparing_media","percent":18,"message":"Preparing photos","completed":2,"total":4}\n',
+          '{"type":"progress"}\n',
+          `{"type":"result","data":${JSON.stringify(compilePayload)}}`,
+        ])
+      )
+      // 2. Explicit error frame
+      .mockResolvedValueOnce(
+        makeNdjsonStream([
+          '{"type":"error","status":504,"code":"PDF_RENDER_TIMEOUT","message":"Timed out rendering"}\n',
+        ])
+      )
+      // 3. Minimal error frame exercising fallback status/code/message
+      .mockResolvedValueOnce(makeNdjsonStream(['{"type":"error"}\n']))
+      // 4. Stream ending without result frame -> INCOMPLETE_STREAM
+      .mockResolvedValueOnce(
+        makeNdjsonStream(['{"type":"progress","stage":"typesetting","percent":50,"message":"Working"}\n'])
+      );
+
+    const client = createHttpBookPublishingClient({
+      apiBaseUrl: 'https://archive.example',
+      fetchImpl: fetchMock,
+    });
+
+    const events: Array<{
+      stage: string;
+      percent: number;
+      message: string;
+      completed?: number;
+      total?: number;
+    }> = [];
+    const result = await client.compileMemberBook?.(
+      { format: 'portrait-pdf' },
+      { onProgress: (evt) => events.push(evt) }
+    );
+    expect(result?.artifacts.interior_pdf_url).toBe(
+      'https://archive.example/api/plugins/book-publishing/artifacts/int-1'
+    );
+    expect(result?.artifacts.cover_pdf_url).toBe(
+      'https://archive.example/api/plugins/book-publishing/artifacts/cov-1'
+    );
+    expect(events).toEqual([
+      {
+        stage: 'preparing_media',
+        percent: 18,
+        message: 'Preparing photos',
+        completed: 2,
+        total: 4,
+      },
+      {
+        stage: 'typesetting',
+        percent: 0,
+        message: 'Generating book…',
+      },
+    ]);
+
+    await expect(
+      client.compileMemberBook?.({ format: 'portrait-pdf' }, { onProgress: () => undefined })
+    ).rejects.toThrow(/Timed out rendering/);
+    await expect(
+      client.compileMemberBook?.({ format: 'portrait-pdf' }, { onProgress: () => undefined })
+    ).rejects.toThrow(/Could not generate the family book/);
+    await expect(
+      client.compileMemberBook?.({ format: 'portrait-pdf' }, { onProgress: () => undefined })
+    ).rejects.toThrow(/stream ended before completing/);
   });
 });

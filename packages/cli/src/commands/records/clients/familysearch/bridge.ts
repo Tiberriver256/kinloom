@@ -550,7 +550,12 @@ function parseBridgeRpcResponse(rawLine: string): BridgeRpcResponse {
       kind: errObj['kind'] === 'familysearch' ? 'familysearch' : 'generic',
       message: errObj['message'],
       errorCode: rawCode && VALID_ERROR_CODES.has(rawCode) ? (rawCode as FamilySearchErrorCode) : undefined,
-      exitCode: typeof errObj['exitCode'] === 'number' ? errObj['exitCode'] : undefined,
+      exitCode:
+        typeof errObj['exitCode'] === 'number' &&
+        Number.isInteger(errObj['exitCode']) &&
+        errObj['exitCode'] > 0
+          ? errObj['exitCode']
+          : undefined,
       requiresInteractiveHuman:
         typeof errObj['requiresInteractiveHuman'] === 'boolean'
           ? errObj['requiresInteractiveHuman']

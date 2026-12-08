@@ -37,7 +37,12 @@ import {
 import { checkExtensionThemeTokens, scanCssForHardcodedColors } from './verify/extensionThemeTokens.js';
 import { loadVerifyArchive } from './verify/loader.js';
 import { findDuplicateNormalizedMediaFiles, verifyMediaFilesOnDisk } from './verify/mediaCheck.js';
-import { collectVerifyDiagnostics, formatVerifyTextReport } from './verify/report.js';
+import {
+  buildVerifyErrorReport,
+  collectVerifyDiagnostics,
+  formatVerifyErrorText,
+  formatVerifyTextReport,
+} from './verify/report.js';
 import type { VerifyCitationsResult, VerifyCommandOptions, VerifyCommandResult } from './verify/types.js';
 
 export { VERIFY_HELP } from './help.js';
@@ -50,6 +55,8 @@ export type {
   VerifyDuplicateIdsResult,
   VerifyDuplicateMediaFile,
   VerifyDuplicateMediaHash,
+  VerifyErrorCode,
+  VerifyErrorReport,
   VerifyExtensionColorHit,
   VerifyExtensionThemeTokensResult,
   VerifyExternalMediaHit,
@@ -69,6 +76,7 @@ export type {
 } from './verify/types.js';
 export {
   analyzeTreeHygiene,
+  buildVerifyErrorReport,
   checkBrandkitManifest,
   checkDuplicateEntityIds,
   checkExtensionThemeTokens,
@@ -79,6 +87,7 @@ export {
   findDuplicateResidenceSpans,
   formatAuditHygieneWarningMessage,
   formatUnknownYamlKeyError,
+  formatVerifyErrorText,
   formatVerifyTextReport,
   runDualCompileCheck,
   scanCssForHardcodedColors,
