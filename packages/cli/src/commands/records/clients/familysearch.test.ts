@@ -75,6 +75,7 @@ import {
   isPlausiblePersonalNameQuery,
   isReusableFamilySearchPageUrl,
   loadSession,
+  MAX_DIRECT_OFFSET_LINK_HOPS,
   normalizeAncestryResponse,
   normalizeCatalogFilmNumber,
   normalizeCatalogItemResponse,
@@ -105,6 +106,7 @@ import {
   parseRecordTarget,
   parseYearOrRange,
   redactFamilySearchSecrets,
+  resolveAdjacentRecordImageArkByLinks,
   resolveBrowserProfileDir,
   resolveCatalogFilmNumbers,
   resolveCdpEndpoint,
@@ -26879,5 +26881,754 @@ describe('Between-Wave Pass #46: film --ark alias and film --dgs dgs_number guar
     });
     expect(blankDgs.dgs_number).toBeNull();
     expect(blankDgs.url).toContain('rmsId=TH-1961-46100-00000-00');
+  });
+});
+
+describe('Between-Wave Pass #47: film/DAS 3:1 frame ARK extraction, multi-hop download --offset ARK resolution, and catalog --place empty hint', () => {
+  it('extracts 3:1 frame ARKs from id, links, filmState, imageData, and percent-encoded URLs while skipping prev/next links and preserving null when absent', () => {
+    expect(extractDasNodeArk({ id: '3:1:3Q9M-EXAMPLE-0001' })).toBe('ark:/61903/3:1:3Q9M-EXAMPLE-0001');
+    expect(
+      extractDasNodeArk({
+        links: {
+          prev: { href: 'https://www.familysearch.org/ark:/61903/3:1:3Q9M-EXAMPLE-PREV' },
+          next: { href: 'https://www.familysearch.org/ark:/61903/3:1:3Q9M-EXAMPLE-NEXT' },
+          self: { uri: '/ark:/61903/3:1:3Q9M-EXAMPLE-0002' },
+        },
+      })
+    ).toBe('ark:/61903/3:1:3Q9M-EXAMPLE-0002');
+    expect(
+      extractDasNodeArk({
+        links: {
+          parent: 'https://www.familysearch.org/ark:/61903/3:1:3Q9M-EXAMPLE-PARENT',
+          image:
+            'https://www.familysearch.org/records/images/image-details?arkName=3%3A1%3A3Q9M-EXAMPLE-0003',
+        },
+      })
+    ).toBe('ark:/61903/3:1:3Q9M-EXAMPLE-0003');
+    expect(
+      extractDasNodeArk({
+        links: [
+          { rel: 'next', href: 'https://www.familysearch.org/ark:/61903/3:1:3Q9M-EXAMPLE-NEXT' },
+          {
+            rel: 'self',
+            template: 'https://www.familysearch.org/ark%3A%2F61903%2F3%3A1%3A3Q9M-EXAMPLE-0004',
+          },
+        ],
+      })
+    ).toBe('ark:/61903/3:1:3Q9M-EXAMPLE-0004');
+    expect(
+      extractDasNodeArk({
+        link: [
+          { rel: 'prev', href: 'https://www.familysearch.org/ark:/61903/3:1:3Q9M-EXAMPLE-PREV' },
+          { rel: 'self', ark: '3:1:3Q9M-EXAMPLE-0005' },
+        ],
+      })
+    ).toBe('ark:/61903/3:1:3Q9M-EXAMPLE-0005');
+    expect(
+      extractDasNodeArk({
+        filmState: {
+          prevImageArk: '3:1:3Q9M-EXAMPLE-PREV',
+          imageArk: '3:1:3Q9M-EXAMPLE-0006',
+          nextImageArk: '3:1:3Q9M-EXAMPLE-NEXT',
+        },
+      })
+    ).toBe('ark:/61903/3:1:3Q9M-EXAMPLE-0006');
+    expect(
+      extractDasNodeArk({
+        data: {
+          filmState: {
+            imageData: {
+              ark: 'ark:/61903/3:1:3Q9M-EXAMPLE-0007',
+            },
+          },
+        },
+      })
+    ).toBe('ark:/61903/3:1:3Q9M-EXAMPLE-0007');
+    expect(
+      extractDasNodeArk({
+        filmGroup: {
+          digitalArtifact: {
+            url: 'https://www.familysearch.org/records/images?imageArk=3:1:3Q9M-EXAMPLE-0008',
+          },
+        },
+      })
+    ).toBe('ark:/61903/3:1:3Q9M-EXAMPLE-0008');
+    // Malformed percent encoding and links with no ARK safely return null.
+    expect(extractDasNodeArk({ url: 'https://www.familysearch.org/viewer?bad=%ZZ' })).toBeNull();
+    expect(
+      extractDasNodeArk({
+        links: [{ rel: 'self', href: 'https://www.familysearch.org/das/v2/TH-9000-00001-00001-01/dist.jpg' }],
+      })
+    ).toBeNull();
+    expect(
+      extractDasNodeArk({
+        links: {
+          prev: { href: 'https://www.familysearch.org/ark:/61903/3:1:3Q9M-EXAMPLE-PREV' },
+          self: { href: 'https://www.familysearch.org/das/v2/TH-9000-00001-00001-01' },
+        },
+      })
+    ).toBeNull();
+
+    // parseDasFilmChildrenResponse populates frame ARKs when exposed and keeps null when omitted.
+    const frames = parseDasFilmChildrenResponse(
+      {
+        children: [
+          { apid: 'TH-9000-00001-00001-01', name: '009999999_00001', order: 1, id: '3:1:3Q9M-EXAMPLE-0001' },
+          {
+            apid: 'TH-9000-00001-00001-02',
+            name: '009999999_00002',
+            order: 2,
+            filmState: { imageData: { imageArk: '3:1:3Q9M-EXAMPLE-0002' } },
+          },
+          { apid: 'TH-9000-00001-00001-03', name: '009999999_00003', order: 3 },
+        ],
+      },
+      '009999999',
+      'production'
+    );
+    expect(frames[0]).toMatchObject({
+      image_number: 1,
+      ark: 'ark:/61903/3:1:3Q9M-EXAMPLE-0001',
+      viewer_url: 'https://www.familysearch.org/ark:/61903/3:1:3Q9M-EXAMPLE-0001',
+    });
+    expect(frames[1]).toMatchObject({
+      image_number: 2,
+      ark: 'ark:/61903/3:1:3Q9M-EXAMPLE-0002',
+      viewer_url: 'https://www.familysearch.org/ark:/61903/3:1:3Q9M-EXAMPLE-0002',
+    });
+    expect(frames[2]).toMatchObject({
+      image_number: 3,
+      ark: null,
+      viewer_url: 'https://www.familysearch.org/search/film/009999999?i=2',
+    });
+
+    // assembleFilmResult propagates adjacent DAS frame ARKs to prev_image_ark / next_image_ark when waypoint nav omits them.
+    const assembled = assembleFilmResult({
+      dgsNumber: '009999999',
+      filmApid: 'TH-9000-00001-00000-00',
+      totalImages: 3,
+      start: 1,
+      limit: 3,
+      fetchedFrames: frames,
+      currentImageNumber: 2,
+      currentImageArk: 'ark:/61903/3:1:3Q9M-EXAMPLE-0002',
+      prevImageArk: null,
+      nextImageArk: null,
+      waypointImageIndex: null,
+      waypointImageCount: null,
+      env: 'production',
+      transport: 'oauth',
+    });
+    expect(assembled.prev_image_ark).toBe('ark:/61903/3:1:3Q9M-EXAMPLE-0001');
+    expect(assembled.next_image_ark).toBeNull();
+  });
+
+  it('extracts prev/next navigation ARKs from array links, relative hrefs, filmState, and imageData, and resolves multi-hop offsets safely', async () => {
+    expect(
+      extractRecordImageNavigation({
+        links: [
+          { rel: 'previous', uri: '/ark:/61903/3:1:3Q9M-EXAMPLE-0001' },
+          {
+            rel: 'next-image',
+            href: 'https://www.familysearch.org/records/images?ark=3:1:3Q9M-EXAMPLE-0003',
+          },
+        ],
+      })
+    ).toMatchObject({
+      prev_image_ark: 'ark:/61903/3:1:3Q9M-EXAMPLE-0001',
+      next_image_ark: 'ark:/61903/3:1:3Q9M-EXAMPLE-0003',
+    });
+    expect(
+      extractRecordImageNavigation({
+        link: [
+          { rel: 'prev-image', url: '3:1:3Q9M-EXAMPLE-0010' },
+          { rel: 'next', ark: '3:1:3Q9M-EXAMPLE-0012' },
+        ],
+      })
+    ).toMatchObject({
+      prev_image_ark: 'ark:/61903/3:1:3Q9M-EXAMPLE-0010',
+      next_image_ark: 'ark:/61903/3:1:3Q9M-EXAMPLE-0012',
+    });
+    expect(
+      extractRecordImageNavigation({
+        links: {
+          prev: '3:1:3Q9M-EXAMPLE-0020',
+          next: { href: 'https://www.familysearch.org/not-an-ark' },
+        },
+        filmState: {
+          nextImageArk: '3:1:3Q9M-EXAMPLE-0022',
+        },
+      })
+    ).toMatchObject({
+      prev_image_ark: 'ark:/61903/3:1:3Q9M-EXAMPLE-0020',
+      next_image_ark: 'ark:/61903/3:1:3Q9M-EXAMPLE-0022',
+    });
+    expect(
+      extractRecordImageNavigation({
+        imageData: {
+          prev_image_ark: 'ark:/61903/3:1:3Q9M-EXAMPLE-0030',
+          next_image_ark: 'ark:/61903/3:1:3Q9M-EXAMPLE-0032',
+        },
+      })
+    ).toMatchObject({
+      prev_image_ark: 'ark:/61903/3:1:3Q9M-EXAMPLE-0030',
+      next_image_ark: 'ark:/61903/3:1:3Q9M-EXAMPLE-0032',
+    });
+    expect(
+      extractRecordImageNavigation({ links: [{ rel: 'prev', href: 'https://www.familysearch.org/no-ark' }] })
+    ).toMatchObject({
+      prev_image_ark: null,
+      next_image_ark: null,
+    });
+
+    const chainMeta: Record<string, unknown> = {
+      'ark:/61903/3:1:3Q9M-EXAMPLE-0002': {
+        links: {
+          prev: { href: '/ark:/61903/3:1:3Q9M-EXAMPLE-0001' },
+          next: { href: '/ark:/61903/3:1:3Q9M-EXAMPLE-0003' },
+        },
+      },
+      'ark:/61903/3:1:3Q9M-EXAMPLE-0003': {
+        links: {
+          prev: { href: '/ark:/61903/3:1:3Q9M-EXAMPLE-0002' },
+          next: { href: '/ark:/61903/3:1:3Q9M-EXAMPLE-0004' },
+        },
+      },
+      'ark:/61903/3:1:3Q9M-EXAMPLE-LOOP': {
+        links: {
+          next: { href: '/ark:/61903/3:1:3Q9M-EXAMPLE-0001' },
+        },
+      },
+    };
+    const nav1 = extractRecordImageNavigation({
+      links: { next: { href: '/ark:/61903/3:1:3Q9M-EXAMPLE-0002' } },
+    });
+    expect(
+      await resolveAdjacentRecordImageArkByLinks({
+        initialArk: 'ark:/61903/3:1:3Q9M-EXAMPLE-0001',
+        initialNav: nav1,
+        offset: 0,
+        fetchImageMeta: async () => {
+          throw new Error('should not fetch');
+        },
+      })
+    ).toBeNull();
+    expect(
+      await resolveAdjacentRecordImageArkByLinks({
+        initialArk: 'ark:/61903/3:1:3Q9M-EXAMPLE-0001',
+        initialNav: nav1,
+        offset: MAX_DIRECT_OFFSET_LINK_HOPS + 1,
+        fetchImageMeta: async () => {
+          throw new Error('should not fetch');
+        },
+      })
+    ).toBeNull();
+    expect(
+      await resolveAdjacentRecordImageArkByLinks({
+        initialArk: 'ark:/61903/3:1:3Q9M-EXAMPLE-0001',
+        initialNav: extractRecordImageNavigation({
+          links: { next: { href: '/ark:/61903/3:1:3Q9M-EXAMPLE-0001' } },
+        }),
+        offset: 1,
+        fetchImageMeta: async () => ({}),
+      })
+    ).toBeNull();
+    expect(
+      await resolveAdjacentRecordImageArkByLinks({
+        initialArk: 'ark:/61903/3:1:3Q9M-EXAMPLE-0001',
+        initialNav: nav1,
+        offset: 3,
+        fetchImageMeta: async (ark) => chainMeta[ark] ?? {},
+      })
+    ).toBe('ark:/61903/3:1:3Q9M-EXAMPLE-0004');
+    expect(
+      await resolveAdjacentRecordImageArkByLinks({
+        initialArk: 'ark:/61903/3:1:3Q9M-EXAMPLE-0003',
+        initialNav: extractRecordImageNavigation(chainMeta['ark:/61903/3:1:3Q9M-EXAMPLE-0003']),
+        offset: -2,
+        fetchImageMeta: async (ark) => chainMeta[ark] ?? {},
+      })
+    ).toBe('ark:/61903/3:1:3Q9M-EXAMPLE-0001');
+    // Cycle returns null cleanly so caller falls back to DAS.
+    expect(
+      await resolveAdjacentRecordImageArkByLinks({
+        initialArk: 'ark:/61903/3:1:3Q9M-EXAMPLE-0001',
+        initialNav: extractRecordImageNavigation({
+          links: { next: { href: '/ark:/61903/3:1:3Q9M-EXAMPLE-LOOP' } },
+        }),
+        offset: 2,
+        fetchImageMeta: async (ark) => chainMeta[ark] ?? {},
+      })
+    ).toBeNull();
+    // Non-auth intermediate fetch error returns null to allow DAS fallback.
+    expect(
+      await resolveAdjacentRecordImageArkByLinks({
+        initialArk: 'ark:/61903/3:1:3Q9M-EXAMPLE-0001',
+        initialNav: nav1,
+        offset: 2,
+        fetchImageMeta: async () => {
+          throw new FamilySearchError('NOT_FOUND', 'missing intermediate page');
+        },
+      })
+    ).toBeNull();
+    // Auth and anti-bot errors propagate without falling back.
+    await expect(
+      resolveAdjacentRecordImageArkByLinks({
+        initialArk: 'ark:/61903/3:1:3Q9M-EXAMPLE-0001',
+        initialNav: nav1,
+        offset: 2,
+        fetchImageMeta: async () => {
+          throw new FamilySearchError('SESSION_EXPIRED', 'signed out');
+        },
+      })
+    ).rejects.toMatchObject({ errorCode: 'SESSION_EXPIRED' });
+    await expect(
+      resolveAdjacentRecordImageArkByLinks({
+        initialArk: 'ark:/61903/3:1:3Q9M-EXAMPLE-0001',
+        initialNav: nav1,
+        offset: 2,
+        fetchImageMeta: async () => {
+          throw new FamilySearchError('ANTI_BOT_CHALLENGE', 'challenge');
+        },
+      })
+    ).rejects.toMatchObject({ errorCode: 'ANTI_BOT_CHALLENGE' });
+  });
+
+  it('populates frame ARKs on film --dgs and shifted ARKs on download --ark --offset across OAuth and browser transports while keeping null when absent upstream', async () => {
+    const tmpDir = makeTempDir('kinloom-fs-pass47-film-offset-');
+    const sampleJpeg = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0xff, 0xd9]);
+
+    const makeResponse = (url: string): { status: number; ct: string; body: Buffer | string } => {
+      if (url.endsWith('/das/v2/dgs%3A009999999')) {
+        return {
+          status: 200,
+          ct: 'application/json',
+          body: JSON.stringify({ name: '009999999', apid: 'TH-9000-00001-00000-00', childCount: 5 }),
+        };
+      }
+      if (url.includes('/das/v2/dgs%3A009999999/children?pos=0&count=3')) {
+        return {
+          status: 200,
+          ct: 'application/json',
+          body: JSON.stringify({
+            children: [
+              {
+                apid: 'TH-9000-00001-00001-01',
+                name: '009999999_00001',
+                order: 1,
+                id: '3:1:3Q9M-EXAMPLE-0001',
+              },
+              {
+                apid: 'TH-9000-00001-00001-02',
+                name: '009999999_00002',
+                order: 2,
+                filmState: { imageArk: '3:1:3Q9M-EXAMPLE-0002' },
+              },
+              { apid: 'TH-9000-00001-00001-03', name: '009999999_00003', order: 3 },
+            ],
+          }),
+        };
+      }
+      if (url.endsWith('/ark:/61903/3:1:3Q9M-EXAMPLE-0001')) {
+        return {
+          status: 200,
+          ct: 'application/x-gedcomx-v1+json',
+          body: JSON.stringify({
+            apid: 'TH-9000-00001-00001-01',
+            links: {
+              next: { href: 'https://www.familysearch.org/ark:/61903/3:1:3Q9M-EXAMPLE-0002' },
+              'image-stream-image-dist': {
+                href: 'https://www.familysearch.org/das/v2/TH-9000-00001-00001-01/dist.jpg',
+              },
+            },
+          }),
+        };
+      }
+      if (url.endsWith('/ark:/61903/3:1:3Q9M-EXAMPLE-0002')) {
+        return {
+          status: 200,
+          ct: 'application/x-gedcomx-v1+json',
+          body: JSON.stringify({
+            apid: 'TH-9000-00001-00001-02',
+            links: {
+              prev: { href: 'https://www.familysearch.org/ark:/61903/3:1:3Q9M-EXAMPLE-0001' },
+              next: { href: 'https://www.familysearch.org/ark:/61903/3:1:3Q9M-EXAMPLE-0003' },
+              'image-stream-image-dist': {
+                href: 'https://www.familysearch.org/das/v2/TH-9000-00001-00001-02/dist.jpg',
+              },
+            },
+          }),
+        };
+      }
+      if (url.endsWith('/ark:/61903/3:1:3Q9M-EXAMPLE-0003')) {
+        return {
+          status: 200,
+          ct: 'application/x-gedcomx-v1+json',
+          body: JSON.stringify({
+            apid: 'TH-9000-00001-00001-03',
+            links: {
+              prev: { href: 'https://www.familysearch.org/ark:/61903/3:1:3Q9M-EXAMPLE-0002' },
+              'image-stream-image-dist': {
+                href: 'https://www.familysearch.org/das/v2/TH-9000-00001-00001-03/dist.jpg',
+              },
+            },
+          }),
+        };
+      }
+      if (url.endsWith('/ark:/61903/3:1:3Q9M-EXAMPLE-NOLINK')) {
+        return {
+          status: 200,
+          ct: 'application/x-gedcomx-v1+json',
+          body: JSON.stringify({
+            apid: 'TH-9000-00001-00001-01',
+            links: {
+              'image-stream-image-dist': {
+                href: 'https://www.familysearch.org/das/v2/TH-9000-00001-00001-01/dist.jpg',
+              },
+            },
+          }),
+        };
+      }
+      if (url.endsWith('/das/v2/TH-9000-00001-00001-01/parents')) {
+        return {
+          status: 200,
+          ct: 'application/json',
+          body: JSON.stringify({
+            parents: [
+              { nameSpace: 'dgs', parentApid: 'TH-9000-00001-00000-00', childName: '009999999_00001' },
+            ],
+          }),
+        };
+      }
+      if (url.endsWith('/das/v2/TH-9000-00001-00001-03/parents')) {
+        return {
+          status: 200,
+          ct: 'application/json',
+          body: JSON.stringify({
+            parents: [
+              { nameSpace: 'dgs', parentApid: 'TH-9000-00001-00000-00', childName: '009999999_00003' },
+            ],
+          }),
+        };
+      }
+      // DAS fallback for offset +3 (frame 4): node exposes imageData.imageArk.
+      if (url.includes('/das/v2/dgs%3A009999999/children?pos=3&count=1')) {
+        return {
+          status: 200,
+          ct: 'application/json',
+          body: JSON.stringify({
+            children: [{ apid: 'TH-9000-00001-00001-04', name: '009999999_00004', order: 4 }],
+          }),
+        };
+      }
+      if (url.endsWith('/das/v2/TH-9000-00001-00001-04')) {
+        return {
+          status: 200,
+          ct: 'application/json',
+          body: JSON.stringify({
+            apid: 'TH-9000-00001-00001-04',
+            name: '009999999_00004',
+            order: 4,
+            imageData: { imageArk: '3:1:3Q9M-EXAMPLE-0004' },
+            links: {
+              'image-stream-image-dist': {
+                href: 'https://www.familysearch.org/das/v2/TH-9000-00001-00001-04/dist.jpg',
+              },
+            },
+          }),
+        };
+      }
+      // DAS fallback for offset +4 (frame 5): genuinely omits 3:1 ARK upstream.
+      if (url.includes('/das/v2/dgs%3A009999999/children?pos=4&count=1')) {
+        return {
+          status: 200,
+          ct: 'application/json',
+          body: JSON.stringify({
+            children: [{ apid: 'TH-9000-00001-00001-05', name: '009999999_00005', order: 5 }],
+          }),
+        };
+      }
+      if (url.endsWith('/das/v2/TH-9000-00001-00001-05')) {
+        return {
+          status: 200,
+          ct: 'application/json',
+          body: JSON.stringify({
+            apid: 'TH-9000-00001-00001-05',
+            name: '009999999_00005',
+            order: 5,
+            links: {
+              'image-stream-image-dist': {
+                href: 'https://www.familysearch.org/das/v2/TH-9000-00001-00001-05/dist.jpg',
+              },
+            },
+          }),
+        };
+      }
+      if (url.includes('/dist.jpg')) {
+        return { status: 200, ct: 'image/jpeg', body: sampleJpeg };
+      }
+      return { status: 404, ct: 'text/plain', body: 'Not Found' };
+    };
+
+    const verifyTransport = async (
+      label: 'oauth' | 'browser',
+      cmd: typeof runFamilySearchCommand,
+      env: NodeJS.ProcessEnv,
+      fetchHandler?: (url: string) => Response
+    ) => {
+      const filmCap = makeTestContext({ env, ...(fetchHandler ? { fetchHandler } : {}) });
+      const filmRes = await cmd(
+        ['film', '--dgs', '009999999', '--start', '1', '--limit', '3', '--json'],
+        filmCap.ctx
+      );
+      expect(filmRes.exitCode, filmCap.stderr.join('\n')).toBe(0);
+      const filmJson = JSON.parse(filmCap.stdout.join('\n')) as {
+        dgs_number: string;
+        frames: Array<{ image_number: number; ark: string | null; viewer_url: string }>;
+      };
+      expect(filmJson.dgs_number).toBe('009999999');
+      expect(filmJson.frames[0]).toMatchObject({
+        image_number: 1,
+        ark: 'ark:/61903/3:1:3Q9M-EXAMPLE-0001',
+        viewer_url: 'https://www.familysearch.org/ark:/61903/3:1:3Q9M-EXAMPLE-0001',
+      });
+      expect(filmJson.frames[1]).toMatchObject({
+        image_number: 2,
+        ark: 'ark:/61903/3:1:3Q9M-EXAMPLE-0002',
+        viewer_url: 'https://www.familysearch.org/ark:/61903/3:1:3Q9M-EXAMPLE-0002',
+      });
+      expect(filmJson.frames[2]).toMatchObject({
+        image_number: 3,
+        ark: null,
+        viewer_url: 'https://www.familysearch.org/search/film/009999999?i=2',
+      });
+
+      // Multi-hop --offset 2 resolves shifted 3:1 ARK via next-link chain.
+      const hopCap = makeTestContext({ env, ...(fetchHandler ? { fetchHandler } : {}) });
+      const hopOut = path.join(tmpDir, `${label}-hop2.jpg`);
+      const hopRes = await cmd(
+        ['download', '--ark', 'ark:/61903/3:1:3Q9M-EXAMPLE-0001', '--offset', '2', '--out', hopOut, '--json'],
+        hopCap.ctx
+      );
+      expect(hopRes.exitCode, hopCap.stderr.join('\n')).toBe(0);
+      expect(JSON.parse(hopCap.stdout.join('\n'))).toMatchObject({
+        ok: true,
+        ark: 'ark:/61903/3:1:3Q9M-EXAMPLE-0003',
+        dgs_number: '009999999',
+        image_number: 3,
+        viewer_url: 'https://www.familysearch.org/ark:/61903/3:1:3Q9M-EXAMPLE-0003',
+        transport: label,
+      });
+
+      // DAS fallback --offset 3 extracts shifted 3:1 ARK from DAS node imageData.
+      const dasArkCap = makeTestContext({ env, ...(fetchHandler ? { fetchHandler } : {}) });
+      const dasArkOut = path.join(tmpDir, `${label}-das-ark.jpg`);
+      const dasArkRes = await cmd(
+        [
+          'download',
+          '--ark',
+          'ark:/61903/3:1:3Q9M-EXAMPLE-NOLINK',
+          '--offset',
+          '3',
+          '--out',
+          dasArkOut,
+          '--json',
+        ],
+        dasArkCap.ctx
+      );
+      expect(dasArkRes.exitCode, dasArkCap.stderr.join('\n')).toBe(0);
+      expect(JSON.parse(dasArkCap.stdout.join('\n'))).toMatchObject({
+        ok: true,
+        ark: 'ark:/61903/3:1:3Q9M-EXAMPLE-0004',
+        dgs_number: '009999999',
+        image_number: 4,
+        viewer_url: 'https://www.familysearch.org/ark:/61903/3:1:3Q9M-EXAMPLE-0004',
+        transport: label,
+      });
+
+      // DAS fallback --offset 4 honestly preserves ark: null when upstream omits 3:1 ARK.
+      const dasNullCap = makeTestContext({ env, ...(fetchHandler ? { fetchHandler } : {}) });
+      const dasNullOut = path.join(tmpDir, `${label}-das-null.jpg`);
+      const dasNullRes = await cmd(
+        [
+          'download',
+          '--ark',
+          'ark:/61903/3:1:3Q9M-EXAMPLE-NOLINK',
+          '--offset',
+          '4',
+          '--out',
+          dasNullOut,
+          '--json',
+        ],
+        dasNullCap.ctx
+      );
+      expect(dasNullRes.exitCode, dasNullCap.stderr.join('\n')).toBe(0);
+      expect(JSON.parse(dasNullCap.stdout.join('\n'))).toMatchObject({
+        ok: true,
+        ark: null,
+        dgs_number: '009999999',
+        image_number: 5,
+        viewer_url: 'https://www.familysearch.org/search/film/009999999?i=4',
+        transport: label,
+      });
+    };
+
+    const oauthEnv: NodeJS.ProcessEnv = {
+      KINLOOM_FAMILYSEARCH_CONFIG_DIR: makeTempDir('kinloom-fs-pass47-oauth-'),
+      KINLOOM_FAMILYSEARCH_ACCESS_TOKEN: 'fs-tok-pass47-oauth',
+    };
+    const oauthFetch = (url: string): Response => {
+      const r = makeResponse(url);
+      const body = typeof r.body === 'string' ? r.body : new Uint8Array(r.body);
+      return new Response(body, { status: r.status, headers: { 'content-type': r.ct } });
+    };
+    await verifyTransport('oauth', runFamilySearchCommand, oauthEnv, oauthFetch);
+
+    const browserConfigDir = makeTempDir('kinloom-fs-pass47-browser-');
+    const browserEnv: NodeJS.ProcessEnv = {
+      KINLOOM_FAMILYSEARCH_CONFIG_DIR: browserConfigDir,
+      KINLOOM_FAMILYSEARCH_NO_BRIDGE: '1',
+    };
+    saveSession(browserEnv, {
+      schema: 1,
+      mode: 'browser',
+      env: 'production',
+      profile_dir: path.join(browserConfigDir, 'profile'),
+      authenticated_at: '2026-01-01T00:00:00.000Z',
+      user: { id: 'U-47', contact_name: 'Synthetic Steward' },
+    });
+    const browserCmd = createFamilySearchCommand({
+      browserFactory: async () => ({
+        kind: 'persistent',
+        async goto(url) {
+          return { url, html: '<html>ok</html>' };
+        },
+        async currentState() {
+          return { url: 'https://www.familysearch.org/', html: '<html>ok</html>' };
+        },
+        async fetchInContext(url) {
+          const r = makeResponse(url);
+          const buf = typeof r.body === 'string' ? Buffer.from(r.body, 'utf8') : r.body;
+          return { status: r.status, url, contentType: r.ct, bodyBase64: buf.toString('base64') };
+        },
+        async close() {},
+      }),
+    });
+    await verifyTransport('browser', browserCmd, browserEnv);
+  });
+
+  it('emits an actionable hint on empty catalog --place searches and omits it when items exist, --place is absent, or --wiki is used', async () => {
+    const emptyV2Fetch = async (): Promise<Response> =>
+      new Response(JSON.stringify({ totalHits: 0, searchHits: [] }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      });
+
+    // Empty catalog --place alone (JSON)
+    const placeOnlyCap = makeTestContext({ env: {}, fetchHandler: emptyV2Fetch });
+    const placeOnlyRes = await runFamilySearchCommand(
+      ['catalog', '--place', 'Exampleville, Example County', '--json'],
+      placeOnlyCap.ctx
+    );
+    expect(placeOnlyRes.exitCode, placeOnlyCap.stderr.join('\n')).toBe(0);
+    const placeOnlyJson = JSON.parse(placeOnlyCap.stdout.join('\n')) as {
+      ok: boolean;
+      total: number;
+      items: unknown[];
+      hint?: string;
+    };
+    expect(placeOnlyJson.ok).toBe(true);
+    expect(placeOnlyJson.total).toBe(0);
+    expect(placeOnlyJson.items).toEqual([]);
+    expect(placeOnlyJson.hint).toBe(
+      'FamilySearch Catalog --place ("Exampleville, Example County") matches strict place authority headings. Retry with a broader place name (for example, county or state) or omit --place and search with --keyword alone.'
+    );
+
+    // Empty catalog --place with --keyword (JSON)
+    const placeKeywordCap = makeTestContext({ env: {}, fetchHandler: emptyV2Fetch });
+    const placeKeywordRes = await runFamilySearchCommand(
+      ['catalog', '--place', 'Exampleville, Example County', '--keyword', 'deeds', '--json'],
+      placeKeywordCap.ctx
+    );
+    expect(placeKeywordRes.exitCode, placeKeywordCap.stderr.join('\n')).toBe(0);
+    const placeKeywordJson = JSON.parse(placeKeywordCap.stdout.join('\n')) as { hint?: string };
+    expect(placeKeywordJson.hint).toContain('strict place authority headings');
+    expect(placeKeywordJson.hint).toContain('--keyword alone');
+
+    // Empty catalog --place (plain text prints Hint:)
+    const placeTextCap = makeTestContext({ env: {}, fetchHandler: emptyV2Fetch });
+    const placeTextRes = await runFamilySearchCommand(
+      ['catalog', '--place', 'Exampleville, Example County'],
+      placeTextCap.ctx
+    );
+    expect(placeTextRes.exitCode, placeTextCap.stderr.join('\n')).toBe(0);
+    expect(placeTextCap.stdout.join('\n')).toContain(
+      'Hint: FamilySearch Catalog --place ("Exampleville, Example County") matches strict place authority headings.'
+    );
+
+    // Fallback catalog shape ({ total: 0, entries: [] }) with --place also emits hint.
+    const fallbackEmpty = normalizeCatalogResponse(
+      { total: 0, entries: [] },
+      { place: 'Exampleville, Example County', wiki: false, limit: 10 },
+      'production',
+      'public'
+    );
+    expect(fallbackEmpty.hint).toContain('strict place authority headings');
+
+    // Non-empty catalog --place does NOT emit the empty-place hint.
+    const nonEmptyV2Fetch = async (): Promise<Response> =>
+      new Response(
+        JSON.stringify({
+          totalHits: 1,
+          searchHits: [
+            {
+              metadataHit: {
+                score: 10,
+                metadata: {
+                  identifier: { value: 'koha:999001' },
+                  title: 'Example County Deeds',
+                },
+              },
+            },
+          ],
+        }),
+        { status: 200, headers: { 'content-type': 'application/json' } }
+      );
+    const nonEmptyCap = makeTestContext({ env: {}, fetchHandler: nonEmptyV2Fetch });
+    const nonEmptyRes = await runFamilySearchCommand(
+      ['catalog', '--place', 'Example County', '--json'],
+      nonEmptyCap.ctx
+    );
+    expect(nonEmptyRes.exitCode, nonEmptyCap.stderr.join('\n')).toBe(0);
+    const nonEmptyJson = JSON.parse(nonEmptyCap.stdout.join('\n')) as Record<string, unknown>;
+    expect(nonEmptyJson['total']).toBe(1);
+    expect('hint' in nonEmptyJson).toBe(false);
+
+    // Empty catalog WITHOUT --place does NOT emit the empty-place hint.
+    const keywordOnlyCap = makeTestContext({ env: {}, fetchHandler: emptyV2Fetch });
+    const keywordOnlyRes = await runFamilySearchCommand(
+      ['catalog', '--keyword', 'deeds', '--json'],
+      keywordOnlyCap.ctx
+    );
+    expect(keywordOnlyRes.exitCode, keywordOnlyCap.stderr.join('\n')).toBe(0);
+    const keywordOnlyJson = JSON.parse(keywordOnlyCap.stdout.join('\n')) as Record<string, unknown>;
+    expect(keywordOnlyJson['total']).toBe(0);
+    expect('hint' in keywordOnlyJson).toBe(false);
+
+    // Empty --wiki with --place does NOT emit the Catalog authority-heading hint.
+    const emptyWiki = normalizeCatalogResponse(
+      { query: { searchinfo: { totalhits: 0 }, search: [] } },
+      { place: 'Exampleville, Example County', wiki: true, limit: 10 },
+      'production',
+      'public'
+    );
+    expect(emptyWiki.hint).toBeUndefined();
+
+    // Help and guide document the empty --place hint.
+    const helpCap = makeTestContext({ env: {} });
+    expect((await runFamilySearchCommand(['catalog', '--help'], helpCap.ctx)).exitCode).toBe(0);
+    expect(helpCap.stdout.join('\n')).toContain('strict place authority headings');
+    expect(FAMILYSEARCH_GUIDE.body).toContain('strict place authority headings');
+    expect(FAMILYSEARCH_GUIDE.body).toContain('up to 5 hops');
   });
 });

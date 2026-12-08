@@ -66,6 +66,7 @@ import {
   parseFilmTarget,
   parseMemoryDownloadTarget,
   parseRecordTarget,
+  resolveAdjacentRecordImageArkByLinks,
   resolveDasNodeDownload,
   resolveRecordImageDownload,
   validatePid,
@@ -1897,8 +1898,13 @@ export function createBrowserTransport(options: {
             });
           }
           const nav = extractRecordImageNavigation(metaJson);
-          const directAdjacentArk =
-            offset === 1 ? nav.next_image_ark : offset === -1 ? nav.prev_image_ark : null;
+          const directAdjacentArk = await resolveAdjacentRecordImageArkByLinks({
+            initialArk: target.ark,
+            initialNav: nav,
+            offset,
+            fetchImageMeta: (ark) =>
+              fetchImageMetaJson(handle, `${endpoints.webOrigin}/${ark}`, GEDCOMX_JSON_ACCEPT, ark),
+          });
           if (directAdjacentArk) {
             const adjImageId = directAdjacentArk.replace(/^ark:\/61903\//i, '');
             return downloadVerifiedRecordImageArk(handle, directAdjacentArk, adjImageId);

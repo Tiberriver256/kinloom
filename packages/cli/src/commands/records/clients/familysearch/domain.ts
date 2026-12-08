@@ -907,6 +907,145 @@ export function parseFilmTarget(raw: string, _env: FamilySearchEnv = 'production
   );
 }
 
+const NAV_PREV_LINK_RELS = ['prev', 'previous', 'prev-image', 'previous-image'] as const;
+const NAV_NEXT_LINK_RELS = ['next', 'next-image'] as const;
+const NAV_PREV_ARK_KEYS = [
+  'prevImageArk',
+  'prev_image_ark',
+  'previousImageArk',
+  'prevArk',
+  'prev_ark',
+] as const;
+const NAV_NEXT_ARK_KEYS = ['nextImageArk', 'next_image_ark', 'nextArk', 'next_ark'] as const;
+const NAV_NESTED_KEYS = ['filmState', 'imageData', 'metadata', 'data'] as const;
+const LINK_VALUE_KEYS = ['href', 'uri', 'url', 'template', 'ark'] as const;
+
+function extractNavArkCandidate(raw: unknown): string | null {
+  const text = readNonEmptyString(raw);
+  if (!text) {
+    return null;
+  }
+  const extracted = extractImageArkFromCandidate(text);
+  if (extracted) {
+    return extracted;
+  }
+  const bare = BARE_IMAGE_ARK_RE.exec(text);
+  return bare?.[1] ? `ark:/61903/${bare[1]}` : null;
+}
+
+function extractNavLinkArk(
+  root: Record<string, unknown>,
+  rels: readonly string[],
+  arkKeys: readonly string[]
+): string | null {
+  const relSet = new Set(rels);
+  const inspectEntry = (entry: unknown): string | null => {
+    const rec = readRecord(entry);
+    if (!rec) {
+      return extractNavArkCandidate(entry);
+    }
+    for (const key of LINK_VALUE_KEYS) {
+      const found = extractNavArkCandidate(rec[key]);
+      if (found) {
+        return found;
+      }
+    }
+    return null;
+  };
+
+  const rawLinks = root['links'];
+  if (Array.isArray(rawLinks)) {
+    for (const item of readRecordArray(rawLinks)) {
+      const rel = readNonEmptyString(item['rel'])?.toLowerCase();
+      if (rel && relSet.has(rel)) {
+        const found = inspectEntry(item);
+        if (found) {
+          return found;
+        }
+      }
+    }
+  } else {
+    const links = readRecord(rawLinks);
+    if (links) {
+      for (const rel of rels) {
+        const found = inspectEntry(links[rel]);
+        if (found) {
+          return found;
+        }
+      }
+    }
+  }
+
+  for (const item of readRecordArray(root['link'])) {
+    const rel = readNonEmptyString(item['rel'])?.toLowerCase();
+    if (rel && relSet.has(rel)) {
+      const found = inspectEntry(item);
+      if (found) {
+        return found;
+      }
+    }
+  }
+
+  const containers: Record<string, unknown>[] = [root];
+  for (const nestedKey of NAV_NESTED_KEYS) {
+    const nested = readRecord(root[nestedKey]);
+    if (nested) {
+      containers.push(nested);
+    }
+  }
+  for (const container of containers) {
+    for (const key of arkKeys) {
+      const found = extractNavArkCandidate(container[key]);
+      if (found) {
+        return found;
+      }
+    }
+  }
+  return null;
+}
+
+export const MAX_DIRECT_OFFSET_LINK_HOPS = 5;
+
+export async function resolveAdjacentRecordImageArkByLinks(options: {
+  readonly initialArk: string;
+  readonly initialNav: RecordImageNavigation;
+  readonly offset: number;
+  readonly fetchImageMeta: (ark: string) => Promise<unknown>;
+}): Promise<string | null> {
+  const steps = Math.abs(options.offset);
+  if (steps === 0 || steps > MAX_DIRECT_OFFSET_LINK_HOPS) {
+    return null;
+  }
+  const pickNext = (nav: RecordImageNavigation): string | null =>
+    options.offset > 0 ? nav.next_image_ark : nav.prev_image_ark;
+  let currentArk = pickNext(options.initialNav);
+  if (!currentArk || currentArk === options.initialArk) {
+    return null;
+  }
+  const visited = new Set<string>([options.initialArk, currentArk]);
+  for (let hop = 1; hop < steps; hop += 1) {
+    let stepMeta: unknown;
+    try {
+      stepMeta = await options.fetchImageMeta(currentArk);
+    } catch (err: unknown) {
+      if (
+        err instanceof FamilySearchError &&
+        (err.errorCode === 'ANTI_BOT_CHALLENGE' || err.errorCode === 'SESSION_EXPIRED')
+      ) {
+        throw err;
+      }
+      return null;
+    }
+    const nextArk = pickNext(extractRecordImageNavigation(stepMeta));
+    if (!nextArk || visited.has(nextArk)) {
+      return null;
+    }
+    visited.add(nextArk);
+    currentArk = nextArk;
+  }
+  return currentArk;
+}
+
 export function extractRecordImageNavigation(payload: unknown): RecordImageNavigation {
   const root = readRecord(payload);
   if (!root) {
@@ -920,8 +1059,6 @@ export function extractRecordImageNavigation(payload: unknown): RecordImageNavig
   }
 
   const links = readRecord(root['links']);
-  const prevHref = links ? readLinkHref(links, 'prev') : null;
-  const nextHref = links ? readLinkHref(links, 'next') : null;
   const selfLink = links ? readRecord(links['self']) : null;
   const rawOffset = selfLink ? readFiniteNumber(selfLink['offset']) : null;
   const rawResults = selfLink ? readFiniteNumber(selfLink['results']) : null;
@@ -956,8 +1093,8 @@ export function extractRecordImageNavigation(payload: unknown): RecordImageNavig
 
   return {
     apid,
-    prev_image_ark: extractImageArkFromCandidate(prevHref),
-    next_image_ark: extractImageArkFromCandidate(nextHref),
+    prev_image_ark: extractNavLinkArk(root, NAV_PREV_LINK_RELS, NAV_PREV_ARK_KEYS),
+    next_image_ark: extractNavLinkArk(root, NAV_NEXT_LINK_RELS, NAV_NEXT_ARK_KEYS),
     waypoint_image_index:
       rawOffset !== null && Number.isInteger(rawOffset) && rawOffset >= 0 ? rawOffset : null,
     waypoint_image_count:
@@ -1093,15 +1230,52 @@ const DAS_ARK_EXPLICIT_KEYS = [
   'ark',
   'imageArk',
   'image_ark',
+  'frameArk',
+  'frame_ark',
   'arkName',
+  'arkId',
+  'ark_id',
   'digitalArtifactArk',
+  'digital_artifact_ark',
+  'currentImageArk',
+  'current_image_ark',
   'pal',
   'persistentIdentifier',
   'persistentId',
+  'id',
+  'imageId',
+  'image_id',
 ] as const;
 
-const DAS_ARK_URL_KEYS = ['about', 'uri', 'url', 'webUrl', 'viewerUrl', 'id'] as const;
-const DAS_ARK_NESTED_KEYS = ['metadata', 'properties', 'artifact', 'image', 'node', 'data'] as const;
+const DAS_ARK_URL_KEYS = ['about', 'uri', 'url', 'webUrl', 'viewerUrl', 'href', 'resource'] as const;
+const DAS_ARK_NESTED_KEYS = [
+  'metadata',
+  'properties',
+  'artifact',
+  'image',
+  'node',
+  'data',
+  'filmState',
+  'imageData',
+  'imageMetadata',
+  'imageMeta',
+  'filmGroup',
+  'digitalArtifact',
+  'digital_artifact',
+  'sourceDescription',
+] as const;
+const DAS_ARK_SKIP_LINK_RELS = new Set([
+  'prev',
+  'previous',
+  'prev-image',
+  'previous-image',
+  'next',
+  'next-image',
+  'parent',
+  'parents',
+  'first',
+  'last',
+]);
 
 export function extractDasNodeArk(payload: unknown): string | null {
   let fallbackArk: string | null = null;
@@ -1127,6 +1301,27 @@ export function extractDasNodeArk(payload: unknown): string | null {
     return null;
   };
 
+  const inspectLinkEntry = (entry: unknown, rel?: string): string | null => {
+    if (rel && DAS_ARK_SKIP_LINK_RELS.has(rel.toLowerCase())) {
+      return null;
+    }
+    const linkObj = readRecord(entry);
+    if (!linkObj) {
+      return inspectString(entry, false);
+    }
+    const entryRel = readNonEmptyString(linkObj['rel']);
+    if (entryRel && DAS_ARK_SKIP_LINK_RELS.has(entryRel.toLowerCase())) {
+      return null;
+    }
+    for (const key of LINK_VALUE_KEYS) {
+      const found = inspectString(linkObj[key], key === 'ark');
+      if (found) {
+        return found;
+      }
+    }
+    return null;
+  };
+
   const inspectRecord = (record: Record<string, unknown>, depth: number): string | null => {
     for (const key of DAS_ARK_EXPLICIT_KEYS) {
       const found = inspectString(record[key], true);
@@ -1141,19 +1336,28 @@ export function extractDasNodeArk(payload: unknown): string | null {
       }
     }
 
-    const links = readRecord(record['links']);
-    if (links) {
-      for (const val of Object.values(links)) {
-        const linkObj = readRecord(val);
-        const found = inspectString(linkObj ? linkObj['href'] : val, false);
+    const rawLinks = record['links'];
+    if (Array.isArray(rawLinks)) {
+      for (const linkItem of rawLinks) {
+        const found = inspectLinkEntry(linkItem);
         if (found) {
           return found;
+        }
+      }
+    } else {
+      const links = readRecord(rawLinks);
+      if (links) {
+        for (const [rel, val] of Object.entries(links)) {
+          const found = inspectLinkEntry(val, rel);
+          if (found) {
+            return found;
+          }
         }
       }
     }
 
     for (const linkItem of readRecordArray(record['link'])) {
-      const found = inspectString(linkItem['href'], false);
+      const found = inspectLinkEntry(linkItem);
       if (found) {
         return found;
       }
@@ -1195,7 +1399,7 @@ export function extractDasNodeArk(payload: unknown): string | null {
       }
     }
 
-    if (depth < 2) {
+    if (depth < 3) {
       for (const key of DAS_ARK_NESTED_KEYS) {
         const nested = readRecord(record[key]);
         if (nested) {
@@ -1393,8 +1597,8 @@ export function assembleFilmResult(options: {
     warnings,
     current_image_number: options.currentImageNumber,
     current_image_ark: options.currentImageArk,
-    prev_image_ark: options.prevImageArk,
-    next_image_ark: options.nextImageArk,
+    prev_image_ark: options.prevImageArk ?? prevFrame?.ark ?? null,
+    next_image_ark: options.nextImageArk ?? nextFrame?.ark ?? null,
     prev_frame: prevFrame,
     next_frame: nextFrame,
     waypoint_image_index: options.waypointImageIndex,
@@ -4949,19 +5153,37 @@ function extractPrimarySearchEvent(options: {
   return { type: null, date: null, place: null };
 }
 
-const BARE_IMAGE_ARK_PARAM_RE = /(?:^|[?&])arkName=(3:1:[A-Za-z0-9._-]+)/i;
+const BARE_IMAGE_ARK_PARAM_RE = /(?:^|[?&])(?:arkName|imageArk|ark)=(3:1:[A-Za-z0-9._-]+)/i;
+
+function extractImageArkFromText(text: string): string | null {
+  const direct = IMAGE_ARK_RE.exec(text);
+  if (direct?.[1]) {
+    return direct[1];
+  }
+  const paramMatch = BARE_IMAGE_ARK_PARAM_RE.exec(text);
+  if (paramMatch?.[1]) {
+    return `ark:/61903/${paramMatch[1]}`;
+  }
+  return null;
+}
 
 function extractImageArkFromCandidate(candidate: string | null | undefined): string | null {
   if (!candidate) {
     return null;
   }
-  const direct = IMAGE_ARK_RE.exec(candidate);
-  if (direct?.[1]) {
-    return direct[1];
+  const direct = extractImageArkFromText(candidate);
+  if (direct) {
+    return direct;
   }
-  const paramMatch = BARE_IMAGE_ARK_PARAM_RE.exec(candidate);
-  if (paramMatch?.[1]) {
-    return `ark:/61903/${paramMatch[1]}`;
+  if (candidate.includes('%')) {
+    try {
+      const decoded = decodeURIComponent(candidate);
+      if (decoded !== candidate) {
+        return extractImageArkFromText(decoded);
+      }
+    } catch {
+      return null;
+    }
   }
   return null;
 }
@@ -7151,6 +7373,14 @@ function readCatalogTotalCount(
   return null;
 }
 
+function buildCatalogEmptyPlaceHint(params: FsCatalogParams, returnedCount: number): string | undefined {
+  const place = params.place?.trim();
+  if (!place || returnedCount > 0) {
+    return undefined;
+  }
+  return `FamilySearch Catalog --place ("${place}") matches strict place authority headings. Retry with a broader place name (for example, county or state) or omit --place and search with --keyword alone.`;
+}
+
 function buildCatalogTruncationHint(options: {
   readonly mode: 'catalog' | 'wiki';
   readonly shown: number;
@@ -7990,13 +8220,14 @@ export function normalizeCatalogResponse(
     const totalIsCorpusEstimate =
       !hadZeroScoreNoise && rawTotalHits !== null && hasQuery && rawTotalHits >= 2_000_000;
 
-    const catalogHint = buildCatalogTruncationHint({
-      mode: 'catalog',
-      shown: pagedItems.length,
-      total,
-      offset,
-      requestedLimit: params.limit,
-    });
+    const catalogHint =
+      buildCatalogTruncationHint({
+        mode: 'catalog',
+        shown: pagedItems.length,
+        total,
+        offset,
+        requestedLimit: params.limit,
+      }) ?? buildCatalogEmptyPlaceHint(params, pagedItems.length);
     return {
       ok: true,
       mode: 'catalog',
@@ -8067,13 +8298,14 @@ export function normalizeCatalogResponse(
     : (rawFallbackTotal ?? offset + filteredFallback.length);
   const pagedFallback = filteredFallback.slice(0, params.limit);
 
-  const fallbackHint = buildCatalogTruncationHint({
-    mode: 'catalog',
-    shown: pagedFallback.length,
-    total,
-    offset,
-    requestedLimit: params.limit,
-  });
+  const fallbackHint =
+    buildCatalogTruncationHint({
+      mode: 'catalog',
+      shown: pagedFallback.length,
+      total,
+      offset,
+      requestedLimit: params.limit,
+    }) ?? buildCatalogEmptyPlaceHint(params, pagedFallback.length);
   return {
     ok: true,
     mode: 'catalog',
