@@ -42,6 +42,7 @@ import {
   checkDownloadExtensionMismatch,
   computeDossierPrivacyWarning,
   computeDossierSourceMemoryIds,
+  extractDasFrameIdentityFromName,
   normalizeCatalogFilmNumber,
   normalizeSearchDgs,
   normalizeSearchEventType,
@@ -50,6 +51,7 @@ import {
   parseFilmTarget,
   parseRecordTarget,
   parseYearOrRange,
+  resolveDownloadFrameIdentity,
   resolveDownloadTargetWithImage,
   validateCollectionId,
   validatePid,
@@ -2495,7 +2497,7 @@ export async function runDownloadSubcommand(
             '  Viewable historical record image ARKs (ark:/61903/3:1:*, bare 3:1:*, https://www.familysearch.org/ark:/61903/3:1:*, or --ark <ARK_OR_URL>), verified against FamilySearch accessControl rights; partner-restricted or non-downloadable scans fail cleanly with IMAGE_RESTRICTED or IMAGE_UNAVAILABLE.',
             '  DAS film frame locators (dgs:<DGS>.<FRAME>, dgs:<DGS>:<FRAME>, bare dgs:<DGS> --image <N>, or --dgs <DGS> --image <N>, e.g. dgs:007621645.007621645_00143, dgs:7621645.143, dgs:7621645:143, dgs:005165796_002_M9SC-D2K:142, --dgs 005165796_002_M9SC-D2K --image 142, or dgs:007621645 --image 143) or DAS APIDs (TH-...) returned by `kinloom familysearch film`, verified against FamilySearch DAS node metadata and HTTP access controls.',
             '  Pass --offset <±N> (for example, --offset 1 for a facing ledger page or --offset -1 for the preceding page) with a 3:1 image ARK to resolve and download an adjacent frame on the same film.',
-            '  JSON output (--json) includes resolved path (and output_path), bytes, sha256, content_type, source_url, ark, dgs_number, image_number, viewer_url (null for non-ARK memory downloads), extension_mismatch, suggested_extension, and optional warning (present when extension_mismatch is true, including when --out has no file extension for a known content_type). For raw DGS/APID downloads, ark is null when FamilySearch /das/v2/ frame metadata omits a 3:1:* ARK (use dgs_number, image_number, viewer_url, and source_url to identify the downloaded frame).',
+            '  JSON output (--json) includes resolved path (and output_path), bytes, sha256, content_type, source_url, ark, dgs_number, image_number, viewer_url (null for non-ARK memory downloads), extension_mismatch, suggested_extension, and optional warning (present when extension_mismatch is true, including when --out has no file extension for a known content_type). Note: the DGS field is named dgs_number (not dgs) and the 1-indexed frame field is image_number; both are always populated for --dgs <DGS> --image <N> and dgs:<DGS>:<N> downloads alongside viewer_url. For raw DGS/APID downloads, ark is null when FamilySearch /das/v2/ frame metadata omits a 3:1:* ARK.',
           ],
         })
       ),
@@ -2634,6 +2636,13 @@ export async function runDownloadSubcommand(
       { exitCode: 2 }
     );
   }
+  const fallbackFrameIdentity =
+    parsedTarget.kind === 'das_frame_locator'
+      ? {
+          dgs_number: parsedTarget.dgsNumber,
+          image_number: extractDasFrameIdentityFromName(parsedTarget.frameName).image_number,
+        }
+      : undefined;
   const outputPath = resolveUserPathFromContext(outRaw, ctx);
   const mode = getStringOption(parsed, 'mode') as FamilySearchResolveMode;
   const cdpUrl = getStringOption(parsed, 'cdpUrl');
@@ -2657,12 +2666,13 @@ export async function runDownloadSubcommand(
         : `output path '${outputPath}' has no file extension for content type '${downloaded.contentType}' (suggested extension: ${extensionCheck.suggested_extension}; rename to '${outputPath}${extensionCheck.suggested_extension}' if needed).`
       : undefined;
   const webOrigin = FAMILYSEARCH_ENDPOINTS[transport.env].webOrigin;
+  const resolvedIdentity = resolveDownloadFrameIdentity(downloaded, fallbackFrameIdentity);
   const viewerUrl = downloaded.ark
     ? `${webOrigin}/${downloaded.ark}`
-    : downloaded.dgsNumber && downloaded.imageNumber !== null
-      ? buildFilmFrameViewerUrl(transport.env, downloaded.dgsNumber, downloaded.imageNumber)
-      : downloaded.dgsNumber
-        ? buildFilmViewerUrl(transport.env, downloaded.dgsNumber)
+    : resolvedIdentity.dgs_number && resolvedIdentity.image_number !== null
+      ? buildFilmFrameViewerUrl(transport.env, resolvedIdentity.dgs_number, resolvedIdentity.image_number)
+      : resolvedIdentity.dgs_number
+        ? buildFilmViewerUrl(transport.env, resolvedIdentity.dgs_number)
         : null;
   const result: FsDownloadResult = {
     ok: true,
@@ -2676,8 +2686,8 @@ export async function runDownloadSubcommand(
     suggested_extension: extensionCheck.suggested_extension,
     ...(extensionWarning ? { warning: extensionWarning } : {}),
     ark: downloaded.ark,
-    dgs_number: downloaded.dgsNumber,
-    image_number: downloaded.imageNumber,
+    dgs_number: resolvedIdentity.dgs_number,
+    image_number: resolvedIdentity.image_number,
     viewer_url: viewerUrl,
     transport: transport.mode,
   };
@@ -3292,7 +3302,7 @@ export async function runCatalogSubcommand(
             '  --film-number and --dgs reverse-lookup catalog items by legacy FHL microfilm number or digital film (DGS) number via +film_number:"..." in Catalog v2 (for example, --film-number 803226 or --dgs 005165796). --dgs normalizes leading zeros and strips compound waypoint suffixes.',
             '  --offset <N> paginates Catalog v2 (offset=<N>) and Research Wiki (--wiki, sroffset=<N>) search results.',
             '  Catalog v2 tokenizes leading English articles (The, A, An) in --query as required keywords and does not stem singular keywords in --query or --title (for example, "will" vs "wills" or "obituary" vs "obituaries"); 0-hit searches emit retry hints in warnings[] (including plural --title and --subject suggestions).',
-            '  Catalog --place matches strict place authority headings; 0-hit catalog searches with --place emit an actionable hint advising a broader place name or omitting --place to search with --keyword alone.',
+            '  Catalog --place matches strict place authority headings and --title matches strict catalog title phrases (which often insert bracketed locality qualifiers); 0-hit catalog searches with --place or --title emit an actionable hint advising a broader place name, a single broad word in --title, or switching to --keyword.',
             '  Catalog search resolves available_online from explicit availability fields, film/DGS metadata, or repositoryCalls ("Online" -> true; physical repositories without "Online" -> false; absent -> null).',
             '  Catalog --id exposes online_urls[] extracted from digital-book RSLINK/note links and URL metadata, returns available_online: false for CD-Rom or physical-only items with zero online_urls and zero digital films when notes indicate on-site Family History Library access only, and never downgrades a film note with a valid DGS number to available_online: false without an explicit film-level offline/microfilm-only marker (conflicting item-level "N" + DGS resolves to null).',
             '  Catalog available_online: true only indicates digital images exist in FamilySearch Catalog; /service/search/catalog/item/<ID> frequently omits per-user film viewing rights (returning digital_film_rights: null or "UNREST" even on FamilySearch Center, affiliate library, or partner-restricted reels). Verify viewing rights with `kinloom familysearch film --dgs <DGS>` before downloading raw DAS frames.',

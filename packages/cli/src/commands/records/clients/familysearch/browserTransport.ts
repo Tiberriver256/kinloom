@@ -1847,7 +1847,14 @@ export function createBrowserTransport(options: {
             requiresInteractiveHuman: false,
           });
         }
-        const frameIdentity = extractDasFrameIdentityFromNode(nodeJson, fallbackIdentity);
+        let frameIdentity = extractDasFrameIdentityFromNode(nodeJson, fallbackIdentity);
+        if (frameIdentity.dgs_number === null || frameIdentity.image_number === null) {
+          const parentIdentity = await tryResolveDasParentIdentity(handle, resolution.apid ?? dasId, label);
+          frameIdentity = {
+            dgs_number: frameIdentity.dgs_number ?? parentIdentity.dgs_number,
+            image_number: frameIdentity.image_number ?? parentIdentity.image_number,
+          };
+        }
         const resolvedDasArk = ark ?? extractDasNodeArk(nodeJson);
         return fetchDasImageBytes(
           handle,

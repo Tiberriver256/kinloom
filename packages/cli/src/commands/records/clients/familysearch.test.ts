@@ -112,6 +112,7 @@ import {
   resolveCdpEndpoint,
   resolveConfigDir,
   resolveDasNodeDownload,
+  resolveDownloadFrameIdentity,
   resolveDownloadTargetWithImage,
   resolveFamilySearchEnv,
   resolveFilmNoteOnlineAvailability,
@@ -27630,5 +27631,463 @@ describe('Between-Wave Pass #47: film/DAS 3:1 frame ARK extraction, multi-hop do
     expect(helpCap.stdout.join('\n')).toContain('strict place authority headings');
     expect(FAMILYSEARCH_GUIDE.body).toContain('strict place authority headings');
     expect(FAMILYSEARCH_GUIDE.body).toContain('up to 5 hops');
+  });
+});
+
+describe('Between-Wave Pass #48: download --dgs/--offset dgs_number & image_number guarantee and catalog --title empty hint', () => {
+  it('preserves explicit DGS/image fallbacks over sparse or 0-based DAS nodes and normalizes download frame identity', () => {
+    expect(extractDasFrameIdentityFromName('009999999_00000')).toEqual({
+      dgs_number: '009999999',
+      image_number: null,
+    });
+    expect(extractDasFrameIdentityFromName('009999999_002_M9SC-D2K')).toEqual({
+      dgs_number: null,
+      image_number: null,
+    });
+
+    // Explicit fallback DGS and 1-based image_number win over blank/0-based DAS node fields.
+    expect(
+      extractDasFrameIdentityFromNode(
+        { apid: 'TH-9999-00001-00001-05', order: 4 },
+        { dgs_number: '9999999', image_number: 5 }
+      )
+    ).toEqual({
+      dgs_number: '009999999',
+      image_number: 5,
+    });
+    expect(
+      extractDasFrameIdentityFromNode(
+        { name: '1_00005', order: 4 },
+        { dgs_number: '009999999_002_M9SC-D2K', image_number: 5 }
+      )
+    ).toEqual({
+      dgs_number: '009999999',
+      image_number: 5,
+    });
+    expect(
+      extractDasFrameIdentityFromNode(
+        { name: 'custom_name', order: 9 },
+        { dgs_number: '   ', image_number: 0 }
+      )
+    ).toEqual({
+      dgs_number: null,
+      image_number: 9,
+    });
+
+    expect(
+      resolveDownloadFrameIdentity(
+        { dgsNumber: '9999999', imageNumber: 5 },
+        { dgs_number: '001111111', image_number: 1 }
+      )
+    ).toEqual({
+      dgs_number: '009999999',
+      image_number: 5,
+    });
+    expect(
+      resolveDownloadFrameIdentity(
+        { dgsNumber: null, imageNumber: 0 },
+        { dgs_number: '009999999_002_M9SC-D2K', image_number: 7 }
+      )
+    ).toEqual({
+      dgs_number: '009999999',
+      image_number: 7,
+    });
+    expect(resolveDownloadFrameIdentity({ dgsNumber: '   ', imageNumber: null })).toEqual({
+      dgs_number: null,
+      image_number: null,
+    });
+  });
+
+  it('populates normalized dgs_number and 1-indexed image_number for --dgs/--image, 3:1 --offset, and APID downloads across OAuth and browser transports', async () => {
+    const tmpDir = makeTempDir('kinloom-fs-pass48-dl-');
+    const sampleJpeg = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0xff, 0xd9]);
+
+    const makeResponse = (url: string): { status: number; ct: string; body: string | Buffer } => {
+      if (url.endsWith('/das/v2/dgs%3A009999999.009999999_00005')) {
+        // Sparse DAS node omitting `name` and returning 0-based `order: 4`.
+        return {
+          status: 200,
+          ct: 'application/json',
+          body: JSON.stringify({
+            apid: 'TH-9999-00001-00001-05',
+            order: 4,
+            link: [
+              {
+                rel: 'stream-image-dist',
+                href: 'https://sg30p0.familysearch.org/service/records/storage/dascloud/das/v2/TH-9999-00001-00001-05/dist.jpg',
+              },
+            ],
+          }),
+        };
+      }
+      if (url.endsWith('/das/v2/dgs%3A009999999.009999999_00007')) {
+        // DAS node with non-standard name still preserves requested canonical DGS and 1-indexed image_number.
+        return {
+          status: 200,
+          ct: 'application/json',
+          body: JSON.stringify({
+            apid: 'TH-9999-00001-00001-07',
+            name: 'custom_frame_label',
+            order: 6,
+            link: [
+              {
+                rel: 'stream-image-dist',
+                href: 'https://sg30p0.familysearch.org/service/records/storage/dascloud/das/v2/TH-9999-00001-00001-07/dist.jpg',
+              },
+            ],
+          }),
+        };
+      }
+      if (url.endsWith('/ark:/61903/3:1:3Q9M-EXAMPLE-0005')) {
+        return {
+          status: 200,
+          ct: 'application/x-gedcomx-v1+json',
+          body: JSON.stringify({
+            links: {
+              'image-parents': {
+                href: 'https://www.familysearch.org/das/v2/TH-9999-00001-00001-05/parents',
+              },
+              'image-stream-image-dist': {
+                href: 'https://sg30p0.familysearch.org/service/records/storage/dascloud/das/v2/TH-9999-00001-00001-05/dist.jpg',
+              },
+            },
+          }),
+        };
+      }
+      if (url.endsWith('/das/v2/TH-9999-00001-00001-05/parents')) {
+        return {
+          status: 200,
+          ct: 'application/json',
+          body: JSON.stringify({
+            parents: [
+              { nameSpace: 'dgs', parentApid: 'TH-9999-00001-00000-00', childName: '009999999_00005' },
+            ],
+          }),
+        };
+      }
+      if (url.endsWith('/das/v2/dgs%3A009999999/children?pos=6&count=1')) {
+        return {
+          status: 200,
+          ct: 'application/json',
+          body: JSON.stringify({
+            children: [{ apid: 'TH-9999-00001-00001-07', name: '009999999_00007', order: 7 }],
+          }),
+        };
+      }
+      if (url.endsWith('/das/v2/TH-9999-00001-00001-07')) {
+        return {
+          status: 200,
+          ct: 'application/json',
+          body: JSON.stringify({
+            apid: 'TH-9999-00001-00001-07',
+            order: 6,
+            link: [
+              {
+                rel: 'stream-image-dist',
+                href: 'https://sg30p0.familysearch.org/service/records/storage/dascloud/das/v2/TH-9999-00001-00001-07/dist.jpg',
+              },
+            ],
+          }),
+        };
+      }
+      if (url.endsWith('/das/v2/TH-9999-00001-00001-08')) {
+        return {
+          status: 200,
+          ct: 'application/json',
+          body: JSON.stringify({
+            apid: 'TH-9999-00001-00001-08',
+            link: [
+              {
+                rel: 'stream-image-dist',
+                href: 'https://sg30p0.familysearch.org/service/records/storage/dascloud/das/v2/TH-9999-00001-00001-08/dist.jpg',
+              },
+            ],
+          }),
+        };
+      }
+      if (url.endsWith('/das/v2/TH-9999-00001-00001-08/parents')) {
+        return {
+          status: 200,
+          ct: 'application/json',
+          body: JSON.stringify({
+            parents: [
+              { nameSpace: 'dgs', parentApid: 'TH-9999-00001-00000-00', childName: '009999999_00008' },
+            ],
+          }),
+        };
+      }
+      if (url.endsWith('/das/v2/TH-9999-00001-00001-09')) {
+        return {
+          status: 200,
+          ct: 'application/json',
+          body: JSON.stringify({
+            apid: 'TH-9999-00001-00001-09',
+            link: [
+              {
+                rel: 'stream-image-dist',
+                href: 'https://sg30p0.familysearch.org/service/records/storage/dascloud/das/v2/TH-9999-00001-00001-09/dist.jpg',
+              },
+            ],
+          }),
+        };
+      }
+      if (url.includes('/dist.jpg')) {
+        return { status: 200, ct: 'image/jpeg', body: sampleJpeg };
+      }
+      return { status: 404, ct: 'application/json', body: JSON.stringify({ error: 'Not Found' }) };
+    };
+
+    const verifyTransport = async (
+      label: 'oauth' | 'browser',
+      cmd: typeof runFamilySearchCommand,
+      env: NodeJS.ProcessEnv,
+      fetchHandler?: (url: string) => Response
+    ) => {
+      // 1. --dgs <short> --image 5 with sparse node + 0-based order preserves canonical DGS and 1-indexed image_number.
+      const dgsCap = makeTestContext({ env, ...(fetchHandler ? { fetchHandler } : {}) });
+      const dgsOut = path.join(tmpDir, `${label}-dgs-5.jpg`);
+      const dgsRes = await cmd(
+        ['download', '--dgs', '9999999', '--image', '5', '--out', dgsOut, '--json'],
+        dgsCap.ctx
+      );
+      expect(dgsRes.exitCode, dgsCap.stderr.join('\n')).toBe(0);
+      expect(JSON.parse(dgsCap.stdout.join('\n'))).toMatchObject({
+        ok: true,
+        ark: null,
+        dgs_number: '009999999',
+        image_number: 5,
+        viewer_url: 'https://www.familysearch.org/search/film/009999999?i=4',
+        transport: label,
+      });
+
+      // 2. --dgs <compound> --image 7 with non-standard node name + 0-based order preserves canonical DGS and image_number 7.
+      const compoundCap = makeTestContext({ env, ...(fetchHandler ? { fetchHandler } : {}) });
+      const compoundOut = path.join(tmpDir, `${label}-dgs-7.jpg`);
+      const compoundRes = await cmd(
+        ['download', '--dgs', '009999999_002_M9SC-D2K', '--image', '7', '--out', compoundOut, '--json'],
+        compoundCap.ctx
+      );
+      expect(compoundRes.exitCode, compoundCap.stderr.join('\n')).toBe(0);
+      expect(JSON.parse(compoundCap.stdout.join('\n'))).toMatchObject({
+        ok: true,
+        ark: null,
+        dgs_number: '009999999',
+        image_number: 7,
+        viewer_url: 'https://www.familysearch.org/search/film/009999999?i=6',
+        transport: label,
+      });
+
+      // 3. 3:1 ARK with --offset 2 over DAS fallback preserves canonical DGS and 1-indexed shifted image_number 7 even when node has 0-based order.
+      const offsetCap = makeTestContext({ env, ...(fetchHandler ? { fetchHandler } : {}) });
+      const offsetOut = path.join(tmpDir, `${label}-offset-7.jpg`);
+      const offsetRes = await cmd(
+        [
+          'download',
+          '--ark',
+          'ark:/61903/3:1:3Q9M-EXAMPLE-0005',
+          '--offset',
+          '2',
+          '--out',
+          offsetOut,
+          '--json',
+        ],
+        offsetCap.ctx
+      );
+      expect(offsetRes.exitCode, offsetCap.stderr.join('\n')).toBe(0);
+      expect(JSON.parse(offsetCap.stdout.join('\n'))).toMatchObject({
+        ok: true,
+        ark: null,
+        dgs_number: '009999999',
+        image_number: 7,
+        viewer_url: 'https://www.familysearch.org/search/film/009999999?i=6',
+        transport: label,
+      });
+
+      // 4. APID download whose DAS node omits name resolves dgs_number/image_number via /parents.
+      const apidCap = makeTestContext({ env, ...(fetchHandler ? { fetchHandler } : {}) });
+      const apidOut = path.join(tmpDir, `${label}-apid-8.jpg`);
+      const apidRes = await cmd(
+        ['download', 'TH-9999-00001-00001-08', '--out', apidOut, '--json'],
+        apidCap.ctx
+      );
+      expect(apidRes.exitCode, apidCap.stderr.join('\n')).toBe(0);
+      expect(JSON.parse(apidCap.stdout.join('\n'))).toMatchObject({
+        ok: true,
+        ark: null,
+        dgs_number: '009999999',
+        image_number: 8,
+        viewer_url: 'https://www.familysearch.org/search/film/009999999?i=7',
+        transport: label,
+      });
+
+      // 5. APID download when /parents returns 404 still succeeds with null dgs_number/image_number.
+      const apidNoParentCap = makeTestContext({ env, ...(fetchHandler ? { fetchHandler } : {}) });
+      const apidNoParentOut = path.join(tmpDir, `${label}-apid-9.jpg`);
+      const apidNoParentRes = await cmd(
+        ['download', 'TH-9999-00001-00001-09', '--out', apidNoParentOut, '--json'],
+        apidNoParentCap.ctx
+      );
+      expect(apidNoParentRes.exitCode, apidNoParentCap.stderr.join('\n')).toBe(0);
+      expect(JSON.parse(apidNoParentCap.stdout.join('\n'))).toMatchObject({
+        ok: true,
+        ark: null,
+        dgs_number: null,
+        image_number: null,
+        viewer_url: null,
+        transport: label,
+      });
+    };
+
+    const oauthEnv: NodeJS.ProcessEnv = {
+      KINLOOM_FAMILYSEARCH_CONFIG_DIR: makeTempDir('kinloom-fs-pass48-oauth-'),
+      KINLOOM_FAMILYSEARCH_ACCESS_TOKEN: 'fs-tok-pass48-oauth',
+    };
+    const oauthFetch = (url: string): Response => {
+      const r = makeResponse(url);
+      const body = typeof r.body === 'string' ? r.body : new Uint8Array(r.body);
+      return new Response(body, { status: r.status, headers: { 'content-type': r.ct } });
+    };
+    await verifyTransport('oauth', runFamilySearchCommand, oauthEnv, oauthFetch);
+
+    const browserConfigDir = makeTempDir('kinloom-fs-pass48-browser-');
+    const browserEnv: NodeJS.ProcessEnv = {
+      KINLOOM_FAMILYSEARCH_CONFIG_DIR: browserConfigDir,
+      KINLOOM_FAMILYSEARCH_NO_BRIDGE: '1',
+    };
+    saveSession(browserEnv, {
+      schema: 1,
+      mode: 'browser',
+      env: 'production',
+      profile_dir: path.join(browserConfigDir, 'profile'),
+      authenticated_at: '2026-01-01T00:00:00.000Z',
+      user: { id: 'U-48', contact_name: 'Synthetic Steward' },
+    });
+    const browserFactory: HeadedBrowserFactory = async () => ({
+      kind: 'persistent',
+      async goto(url) {
+        return { url, html: '<html>ok</html>' };
+      },
+      async currentState() {
+        return { url: 'https://www.familysearch.org/', html: '<html>ok</html>' };
+      },
+      async fetchInContext(url) {
+        const r = makeResponse(url);
+        const buf = typeof r.body === 'string' ? Buffer.from(r.body, 'utf8') : r.body;
+        return { status: r.status, url, contentType: r.ct, bodyBase64: buf.toString('base64') };
+      },
+      async close() {},
+    });
+    const browserCmd = createFamilySearchCommand({ browserFactory });
+    await verifyTransport('browser', browserCmd, browserEnv);
+
+    // Download help and embedded guide document dgs_number and 1-indexed image_number.
+    const dlHelpCap = makeTestContext({ env: {} });
+    expect((await runFamilySearchCommand(['download', '--help'], dlHelpCap.ctx)).exitCode).toBe(0);
+    expect(dlHelpCap.stdout.join('\n')).toContain('named dgs_number (not dgs)');
+    expect(FAMILYSEARCH_GUIDE.body).toContain('named `dgs_number`, not `dgs`');
+  });
+
+  it('emits actionable empty-query hints for catalog --title and --place + --title while omitting hints when items exist, both are absent, or --wiki is used', async () => {
+    const emptyV2Fetch = async (): Promise<Response> =>
+      new Response(JSON.stringify({ totalHits: 0, searchHits: [] }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      });
+
+    // 1. Empty catalog --title alone (JSON).
+    const titleOnlyCap = makeTestContext({ env: {}, fetchHandler: emptyV2Fetch });
+    const titleOnlyRes = await runFamilySearchCommand(
+      ['catalog', '--title', 'Province deeds', '--json'],
+      titleOnlyCap.ctx
+    );
+    expect(titleOnlyRes.exitCode, titleOnlyCap.stderr.join('\n')).toBe(0);
+    const titleOnlyJson = JSON.parse(titleOnlyCap.stdout.join('\n')) as {
+      ok: boolean;
+      total: number;
+      items: unknown[];
+      hint?: string;
+    };
+    expect(titleOnlyJson.ok).toBe(true);
+    expect(titleOnlyJson.total).toBe(0);
+    expect(titleOnlyJson.items).toEqual([]);
+    expect(titleOnlyJson.hint).toBe(
+      'FamilySearch Catalog --title ("Province deeds") matches strict catalog title phrases (which often insert bracketed locality qualifiers). Retry with a single broad word in --title or switch to --keyword.'
+    );
+
+    // 2. Empty catalog --title alone (plain text prints Hint:).
+    const titleTextCap = makeTestContext({ env: {}, fetchHandler: emptyV2Fetch });
+    const titleTextRes = await runFamilySearchCommand(
+      ['catalog', '--title', 'Province deeds'],
+      titleTextCap.ctx
+    );
+    expect(titleTextRes.exitCode, titleTextCap.stderr.join('\n')).toBe(0);
+    expect(titleTextCap.stdout.join('\n')).toContain(
+      'Hint: FamilySearch Catalog --title ("Province deeds") matches strict catalog title phrases'
+    );
+
+    // 3. Empty catalog with BOTH --place and --title combines both hints.
+    const bothCap = makeTestContext({ env: {}, fetchHandler: emptyV2Fetch });
+    const bothRes = await runFamilySearchCommand(
+      ['catalog', '--place', 'Exampleville, Example County', '--title', 'Province deeds', '--json'],
+      bothCap.ctx
+    );
+    expect(bothRes.exitCode, bothCap.stderr.join('\n')).toBe(0);
+    const bothJson = JSON.parse(bothCap.stdout.join('\n')) as { hint?: string };
+    expect(bothJson.hint).toContain('strict place authority headings');
+    expect(bothJson.hint).toContain('strict catalog title phrases');
+    expect(bothJson.hint).toContain('single broad word in --title or switch to --keyword');
+
+    // 4. Fallback catalog shape ({ total: 0, entries: [] }) with --title emits the --title hint.
+    const fallbackEmptyTitle = normalizeCatalogResponse(
+      { total: 0, entries: [] },
+      { title: 'Province deeds', wiki: false, limit: 10 },
+      'production',
+      'public'
+    );
+    expect(fallbackEmptyTitle.hint).toContain('strict catalog title phrases');
+
+    // 5. Non-empty catalog --title omits the empty-query hint.
+    const nonEmptyV2Fetch = async (): Promise<Response> =>
+      new Response(
+        JSON.stringify({
+          totalHits: 1,
+          searchHits: [
+            {
+              metadataHit: {
+                score: 10,
+                metadata: {
+                  identifier: { value: 'koha:999002' },
+                  title: 'Province [Example State] deeds, 1850-1900',
+                },
+              },
+            },
+          ],
+        }),
+        { status: 200, headers: { 'content-type': 'application/json' } }
+      );
+    const nonEmptyTitleCap = makeTestContext({ env: {}, fetchHandler: nonEmptyV2Fetch });
+    const nonEmptyTitleRes = await runFamilySearchCommand(
+      ['catalog', '--title', 'deeds', '--json'],
+      nonEmptyTitleCap.ctx
+    );
+    expect(nonEmptyTitleRes.exitCode, nonEmptyTitleCap.stderr.join('\n')).toBe(0);
+    const nonEmptyTitleJson = JSON.parse(nonEmptyTitleCap.stdout.join('\n')) as Record<string, unknown>;
+    expect(nonEmptyTitleJson['total']).toBe(1);
+    expect('hint' in nonEmptyTitleJson).toBe(false);
+
+    // 6. Empty --wiki with --title omits the Catalog empty-query hint.
+    const emptyWikiTitle = normalizeCatalogResponse(
+      { query: { searchinfo: { totalhits: 0 }, search: [] } },
+      { title: 'Province deeds', wiki: true, limit: 10 },
+      'production',
+      'public'
+    );
+    expect(emptyWikiTitle.hint).toBeUndefined();
+
+    // 7. Catalog help and embedded guide document the empty --title hint.
+    const catalogHelpCap = makeTestContext({ env: {} });
+    expect((await runFamilySearchCommand(['catalog', '--help'], catalogHelpCap.ctx)).exitCode).toBe(0);
+    expect(catalogHelpCap.stdout.join('\n')).toContain('strict catalog title phrases');
+    expect(FAMILYSEARCH_GUIDE.body).toContain('strict catalog title phrases');
   });
 });

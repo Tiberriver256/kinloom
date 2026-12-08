@@ -187,6 +187,7 @@ export {
   resolveAdjacentRecordImageArkByLinks,
   resolveCatalogFilmNumbers,
   resolveDasNodeDownload,
+  resolveDownloadFrameIdentity,
   resolveDownloadTargetWithImage,
   resolveFilmNoteOnlineAvailability,
   resolveRecordImageDownload,

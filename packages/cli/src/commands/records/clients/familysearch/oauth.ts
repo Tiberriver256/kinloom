@@ -1106,7 +1106,14 @@ export function createOAuthTransport(options: {
             requiresInteractiveHuman: false,
           });
         }
-        const frameIdentity = extractDasFrameIdentityFromNode(nodeMeta, fallbackIdentity);
+        let frameIdentity = extractDasFrameIdentityFromNode(nodeMeta, fallbackIdentity);
+        if (frameIdentity.dgs_number === null || frameIdentity.image_number === null) {
+          const parentIdentity = await tryResolveDasParentIdentity(resolution.apid ?? dasId);
+          frameIdentity = {
+            dgs_number: frameIdentity.dgs_number ?? parentIdentity.dgs_number,
+            image_number: frameIdentity.image_number ?? parentIdentity.image_number,
+          };
+        }
         const resolvedDasArk = ark ?? extractDasNodeArk(nodeMeta);
         return downloadResolvedDistUrl(resolution.distUrl, resolvedDasArk, frameIdentity);
       };

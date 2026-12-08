@@ -584,6 +584,15 @@ export function extractDasFrameIdentityFromName(rawName: string | null | undefin
   };
 }
 
+function normalizeOptionalDgs(raw: string | null | undefined): string | null {
+  const trimmed = raw?.trim();
+  return trimmed ? normalizeDgsNumber(trimmed) : null;
+}
+
+function normalizeOptionalPositiveInt(value: number | null | undefined): number | null {
+  return typeof value === 'number' && Number.isInteger(value) && value >= 1 ? value : null;
+}
+
 export function extractDasFrameIdentityFromNode(
   payload: unknown,
   fallback?: DasFrameIdentity
@@ -591,11 +600,24 @@ export function extractDasFrameIdentityFromNode(
   const root = readRecord(payload);
   const name = root ? readNonEmptyString(root['name']) : null;
   const fromName = extractDasFrameIdentityFromName(name);
-  const orderRaw = root ? readFiniteNumber(root['order']) : null;
-  const fromOrder = orderRaw !== null && Number.isInteger(orderRaw) && orderRaw >= 1 ? orderRaw : null;
+  const fromOrder = normalizeOptionalPositiveInt(root ? readFiniteNumber(root['order']) : null);
+  const fallbackDgs = normalizeOptionalDgs(fallback?.dgs_number);
+  const fallbackImage = normalizeOptionalPositiveInt(fallback?.image_number);
   return {
-    dgs_number: fromName.dgs_number ?? fallback?.dgs_number ?? null,
-    image_number: fromName.image_number ?? fromOrder ?? fallback?.image_number ?? null,
+    dgs_number: fallbackDgs ?? fromName.dgs_number ?? null,
+    image_number: fromName.image_number ?? fallbackImage ?? fromOrder ?? null,
+  };
+}
+
+export function resolveDownloadFrameIdentity(
+  downloaded: { readonly dgsNumber: string | null; readonly imageNumber: number | null },
+  fallback?: DasFrameIdentity
+): DasFrameIdentity {
+  return {
+    dgs_number: normalizeOptionalDgs(downloaded.dgsNumber) ?? normalizeOptionalDgs(fallback?.dgs_number),
+    image_number:
+      normalizeOptionalPositiveInt(downloaded.imageNumber) ??
+      normalizeOptionalPositiveInt(fallback?.image_number),
   };
 }
 
@@ -7373,12 +7395,24 @@ function readCatalogTotalCount(
   return null;
 }
 
-function buildCatalogEmptyPlaceHint(params: FsCatalogParams, returnedCount: number): string | undefined {
-  const place = params.place?.trim();
-  if (!place || returnedCount > 0) {
+function buildCatalogEmptyQueryHint(params: FsCatalogParams, returnedCount: number): string | undefined {
+  if (returnedCount > 0) {
     return undefined;
   }
-  return `FamilySearch Catalog --place ("${place}") matches strict place authority headings. Retry with a broader place name (for example, county or state) or omit --place and search with --keyword alone.`;
+  const parts: string[] = [];
+  const place = params.place?.trim();
+  if (place) {
+    parts.push(
+      `FamilySearch Catalog --place ("${place}") matches strict place authority headings. Retry with a broader place name (for example, county or state) or omit --place and search with --keyword alone.`
+    );
+  }
+  const title = params.title?.trim();
+  if (title) {
+    parts.push(
+      `FamilySearch Catalog --title ("${title}") matches strict catalog title phrases (which often insert bracketed locality qualifiers). Retry with a single broad word in --title or switch to --keyword.`
+    );
+  }
+  return parts.length > 0 ? parts.join(' ') : undefined;
 }
 
 function buildCatalogTruncationHint(options: {
@@ -8227,7 +8261,7 @@ export function normalizeCatalogResponse(
         total,
         offset,
         requestedLimit: params.limit,
-      }) ?? buildCatalogEmptyPlaceHint(params, pagedItems.length);
+      }) ?? buildCatalogEmptyQueryHint(params, pagedItems.length);
     return {
       ok: true,
       mode: 'catalog',
@@ -8305,7 +8339,7 @@ export function normalizeCatalogResponse(
       total,
       offset,
       requestedLimit: params.limit,
-    }) ?? buildCatalogEmptyPlaceHint(params, pagedFallback.length);
+    }) ?? buildCatalogEmptyQueryHint(params, pagedFallback.length);
   return {
     ok: true,
     mode: 'catalog',
