@@ -1,6 +1,7 @@
 import { formatDuplicateEntityIdError } from '@kinloom/core';
 import type { ExecutedPluginCheckResult } from '../../../plugins.js';
 import { TREE_HYGIENE_CATEGORIES, type TreeHygieneSummary } from '../tree-hygiene.js';
+import { formatUnknownYamlKeyError } from './checks.js';
 import type {
   VerifyBrandkitManifestResult,
   VerifyCitationsResult,
@@ -14,10 +15,12 @@ import type {
   VerifyPlacesResult,
   VerifySsnResult,
   VerifyTrackedMediaResult,
+  VerifyUnknownKeysResult,
 } from './types.js';
 
 export function collectVerifyDiagnostics(input: {
   duplicateIds: VerifyDuplicateIdsResult;
+  unknownKeys: VerifyUnknownKeysResult;
   citations: VerifyCitationsResult;
   places: VerifyPlacesResult;
   ssn: VerifySsnResult;
@@ -65,6 +68,7 @@ export function collectVerifyDiagnostics(input: {
 
   const errors: string[] = [
     ...input.duplicateIds.duplicates.map((dup) => `duplicate-id: ${formatDuplicateEntityIdError(dup)}`),
+    ...input.unknownKeys.hits.map((hit) => `unknown-key: ${formatUnknownYamlKeyError(hit)}`),
     ...input.citations.errors.map((e) => `citations: ${e}`),
     ...input.places.invalidPlaces.map((p) => `places: '${p.id}' ${p.reason}`),
     ...input.ssn.hits.map((h) => `ssn: ${h.file}:${h.line} matched '${h.match}'`),
@@ -159,6 +163,7 @@ export function formatVerifyTextReport(report: Omit<VerifyCommandResult, 'render
     `  11. Brandkit manifest: ${brandkitManifestStatus} | present=${report.checks.brandkitManifest.manifestExists ? 'yes' : 'no'} name=${report.checks.brandkitManifest.manifestName ?? 'none'} warnings=${report.checks.brandkitManifest.warnings.length}`,
     `  12. Extension theme tokens: ${extensionThemeTokensStatus} | files=${report.checks.extensionThemeTokens.filesScanned} hits=${report.checks.extensionThemeTokens.hits.length}`,
     `  13. Duplicate entity IDs: ${report.checks.duplicateIds.ok ? 'PASS' : 'FAIL'} | duplicates=${report.checks.duplicateIds.duplicates.length}`,
+    `  14. Unknown YAML keys: ${report.checks.unknownKeys.ok ? 'PASS' : 'FAIL'} | files=${report.checks.unknownKeys.filesChecked} entries=${report.checks.unknownKeys.entriesChecked} hits=${report.checks.unknownKeys.hits.length}`,
     ...report.pluginChecks.map((pc) => {
       const pcStatus = !pc.ok ? 'FAIL' : pc.warnings.length > 0 || !pc.strictOk ? 'WARN' : 'PASS';
       return `  Plugin [${pc.pluginId}/${pc.id}] ${pc.name}: ${pcStatus} (${pc.durationMs} ms) | errors=${pc.errors.length} warnings=${pc.warnings.length}`;

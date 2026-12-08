@@ -183,7 +183,8 @@ Run full-archive invariants across local data/*.yaml files:
   11. Brandkit manifest & asset check (warns when public/site.webmanifest uses generic "Kinloom" defaults or drifts from kinloom.config.yaml site.title, or when public/favicon-light.svg or public/sw.js accent drifts; fails under --strict-brandkit or --strict)
   12. Extension stylesheet theme-token check (scans extensions/**/*.css excluding vendor/, node_modules/, and dist/ for hardcoded hex/rgb/hsl/oklch/lab colors outside var(...) fallbacks and /* kinloom-allow-color */ lines; warns unless --strict-extension-css or --strict is set)
   13. Duplicate entity ID rejection across data/people.yaml, data/places.yaml, data/sources.yaml, data/events.yaml, data/media.yaml, and data/narratives.yaml before Map or Set deduplication
-  14. Site plugin verifyChecks (auto-discovered from extensions/*/cli.{mjs,js} and kinloom.config.yaml plugins)
+  14. Unknown top-level YAML key rejection across data/people.yaml, data/places.yaml, data/sources.yaml, data/events.yaml, data/media.yaml, and data/narratives.yaml against @kinloom/core entity schemas (flags common typos such as markdown -> body_md)
+  15. Site plugin verifyChecks (auto-discovered from extensions/*/cli.{mjs,js} and kinloom.config.yaml plugins)
 
 Options:
   --repo <dir>              Archive repository root (default: current working directory)

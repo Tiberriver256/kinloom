@@ -36,8 +36,10 @@ import {
   buildSanitizedLocalEntries,
   buildTempTokenCleanupSql,
   buildTempTokenInsertSql,
+  checkUnknownYamlKeys,
   computeLifespan,
   computeSyncPlan,
+  formatUnknownYamlKeyError,
   generateTempToken,
   getTelemetryFilePath,
   indexRemoteSnapshot,
@@ -6226,6 +6228,256 @@ describe('ops/verify', () => {
     ).rejects.toThrow(/Duplicate sources id 'src_test_dup' in data\/sources\.yaml \(3 occurrences\)/);
     expect(wranglerCalls).toBe(0);
     expect(fetchCalls).toBe(0);
+  });
+
+  it('rejects unknown top-level YAML keys across all 6 entity collections with typo suggestions while examples/demo stays clean', async () => {
+    const repoDir = await createSyntheticRepo();
+
+    await writeFile(
+      path.join(repoDir, 'data', 'narratives.yaml'),
+      [
+        '- id: nar_arthur_bio',
+        '  slug: arthur-alder-bio',
+        '  kind: biography',
+        '  subject_person_id: per_arthur_alder',
+        '  title: Arthur Alder Biography',
+        '  body_md: Existing body text [[src_1880_census]].',
+        '  markdown: Silently ignored draft text.',
+        '  body: Secondary ignored body.',
+        '  person_ids:',
+        '    - per_arthur_alder',
+        '  place_ids:',
+        '    - plc_oak_county_ohio',
+        '  event_ids:',
+        '    - evt_arthur_birth',
+        '  source_ids:',
+        '    - src_1880_census',
+      ].join('\n'),
+      'utf8'
+    );
+    const existingPeopleYaml = await readFile(path.join(repoDir, 'data', 'people.yaml'), 'utf8');
+    await writeFile(
+      path.join(repoDir, 'data', 'people.yaml'),
+      `${existingPeopleYaml.trimEnd()}\n- id: per_zhang_typo\n  slug: zhang-wei-typo\n  full_name: Zhang Wei\n  given_name: Zhang\n  surname: Wei\n  name: Zhang Wei\n  is_living: false\n  birth_edtf: '1855'\n  death_edtf: '1920'\n`,
+      'utf8'
+    );
+    const existingPlacesYaml = await readFile(path.join(repoDir, 'data', 'places.yaml'), 'utf8');
+    await writeFile(
+      path.join(repoDir, 'data', 'places.yaml'),
+      `${existingPlacesYaml.trimEnd()}\n- id: plc_typo_town\n  slug: typo-town\n  name: Typo Town\n  full_name: Typo Town, Ohio\n  place_type: town\n  type: town\n  parent_id: plc_oak_county_ohio\n  lat: 40.1\n  lng: -83.1\n`,
+      'utf8'
+    );
+    const existingSourcesYaml = await readFile(path.join(repoDir, 'data', 'sources.yaml'), 'utf8');
+    await writeFile(
+      path.join(repoDir, 'data', 'sources.yaml'),
+      `${existingSourcesYaml.trimEnd()}\n- id: src_typo_record\n  citation: Synthetic County Record\n  source_type: census\n  type: census\n`,
+      'utf8'
+    );
+    const existingEventsYaml = await readFile(path.join(repoDir, 'data', 'events.yaml'), 'utf8');
+    await writeFile(
+      path.join(repoDir, 'data', 'events.yaml'),
+      `${existingEventsYaml.trimEnd()}\n- id: evt_typo_event\n  title: Synthetic Event\n  scope: personal\n  event_kind: point_event\n  edtf_date: '1880'\n  date: '1880'\n  type: point_event\n  place_id: plc_oak_county_ohio\n  participants:\n    - person_id: per_arthur_alder\n      role: subject\n  sources:\n    - source_id: src_1880_census\n      confidence: high\n`,
+      'utf8'
+    );
+    await writeFile(
+      path.join(repoDir, 'data', 'media.yaml'),
+      [
+        '- id: med_typo_scan',
+        '  kind: document_scan',
+        '  type: document_scan',
+        '  date: "1880"',
+        '  totally_unknown_key: ignored',
+        '  file: /media/arthur-census.png',
+        '  person_id: per_arthur_alder',
+        '  caption: Synthetic census scan',
+        '  source_id: src_1880_census',
+      ].join('\n'),
+      'utf8'
+    );
+
+    const verifyRes = await runVerifyCommand({ repoDir, json: true, plugins: [] });
+    expect(verifyRes.ok).toBe(false);
+    expect(verifyRes.checks.unknownKeys.ok).toBe(false);
+    expect(verifyRes.checks.unknownKeys.filesChecked).toBe(6);
+    expect(verifyRes.checks.unknownKeys.hits).toEqual([
+      {
+        collection: 'people',
+        file: 'data/people.yaml',
+        entityId: 'per_zhang_typo',
+        key: 'name',
+        suggestion: 'full_name',
+      },
+      {
+        collection: 'places',
+        file: 'data/places.yaml',
+        entityId: 'plc_typo_town',
+        key: 'type',
+        suggestion: 'place_type',
+      },
+      {
+        collection: 'sources',
+        file: 'data/sources.yaml',
+        entityId: 'src_typo_record',
+        key: 'type',
+        suggestion: 'source_type',
+      },
+      {
+        collection: 'events',
+        file: 'data/events.yaml',
+        entityId: 'evt_typo_event',
+        key: 'date',
+        suggestion: 'edtf_date',
+      },
+      {
+        collection: 'events',
+        file: 'data/events.yaml',
+        entityId: 'evt_typo_event',
+        key: 'type',
+        suggestion: 'event_kind',
+      },
+      {
+        collection: 'media',
+        file: 'data/media.yaml',
+        entityId: 'med_typo_scan',
+        key: 'date',
+        suggestion: 'date_edtf',
+      },
+      {
+        collection: 'media',
+        file: 'data/media.yaml',
+        entityId: 'med_typo_scan',
+        key: 'totally_unknown_key',
+        suggestion: null,
+      },
+      {
+        collection: 'media',
+        file: 'data/media.yaml',
+        entityId: 'med_typo_scan',
+        key: 'type',
+        suggestion: 'kind',
+      },
+      {
+        collection: 'narratives',
+        file: 'data/narratives.yaml',
+        entityId: 'nar_arthur_bio',
+        key: 'body',
+        suggestion: 'body_md',
+      },
+      {
+        collection: 'narratives',
+        file: 'data/narratives.yaml',
+        entityId: 'nar_arthur_bio',
+        key: 'markdown',
+        suggestion: 'body_md',
+      },
+    ]);
+    expect(verifyRes.errors).toContain(
+      "unknown-key: data/narratives.yaml (nar_arthur_bio): unknown top-level key 'markdown' (did you mean 'body_md'?)."
+    );
+    expect(verifyRes.errors).toContain(
+      "unknown-key: data/media.yaml (med_typo_scan): unknown top-level key 'totally_unknown_key'."
+    );
+
+    const textRes = await runVerifyCommand({ repoDir, json: false, plugins: [] });
+    expect(textRes.rendered).toContain('14. Unknown YAML keys: FAIL | files=6');
+
+    const cliOut: string[] = [];
+    const cliErr: string[] = [];
+    const cliExit = await runCli(['verify', '--repo', repoDir, '--json'], {
+      io: {
+        stdout: (line) => cliOut.push(line),
+        stderr: (line) => cliErr.push(line),
+      },
+      plugins: [],
+    });
+    expect(cliExit, cliErr.join('\n')).toBe(1);
+    const cliJson = JSON.parse(cliOut.join('\n')) as {
+      ok: boolean;
+      checks: { unknownKeys: { ok: boolean; hits: Array<{ key: string; suggestion: string | null }> } };
+      errors: string[];
+    };
+    expect(cliJson.ok).toBe(false);
+    expect(cliJson.checks.unknownKeys.ok).toBe(false);
+    expect(cliJson.checks.unknownKeys.hits).toHaveLength(10);
+
+    // Direct helper edge cases: bare filename, non-array YAML, non-record item, missing id, case-insensitive match.
+    const edgeCheck = checkUnknownYamlKeys([
+      { name: 'people.yaml', content: 'not-an-array: true\n' },
+      { name: 'narratives.yaml', content: '- "scalar-item"\n- FULL_NAME: ignored\n  Body_Md: hello\n' },
+    ]);
+    expect(edgeCheck.ok).toBe(false);
+    expect(edgeCheck.filesChecked).toBe(2);
+    expect(edgeCheck.entriesChecked).toBe(1);
+    expect(edgeCheck.hits).toEqual([
+      {
+        collection: 'narratives',
+        file: 'data/narratives.yaml',
+        entityId: '#2',
+        key: 'Body_Md',
+        suggestion: 'body_md',
+      },
+      {
+        collection: 'narratives',
+        file: 'data/narratives.yaml',
+        entityId: '#2',
+        key: 'FULL_NAME',
+        suggestion: null,
+      },
+    ]);
+    expect(formatUnknownYamlKeyError(edgeCheck.hits[0]!)).toBe(
+      "data/narratives.yaml (#2): unknown top-level key 'Body_Md' (did you mean 'body_md'?)."
+    );
+    expect(formatUnknownYamlKeyError(edgeCheck.hits[1]!)).toBe(
+      "data/narratives.yaml (#2): unknown top-level key 'FULL_NAME'."
+    );
+
+    const demoDataDir = path.resolve(process.cwd(), 'examples', 'demo', 'data');
+    const demoEntityFiles = [
+      'people.yaml',
+      'places.yaml',
+      'sources.yaml',
+      'events.yaml',
+      'media.yaml',
+      'narratives.yaml',
+    ] as const;
+    const demoYamlTexts = await Promise.all(
+      demoEntityFiles.map(async (name) => ({
+        name: `data/${name}`,
+        content: await readFile(path.join(demoDataDir, name), 'utf8'),
+      }))
+    );
+    const demoUnknownCheck = checkUnknownYamlKeys(demoYamlTexts);
+    expect(demoUnknownCheck.ok).toBe(true);
+    expect(demoUnknownCheck.filesChecked).toBe(6);
+    expect(demoUnknownCheck.entriesChecked).toBeGreaterThan(200);
+    expect(demoUnknownCheck.hits).toEqual([]);
+
+    const cleanRepo = await createSyntheticRepo();
+    await mkdir(path.join(cleanRepo, 'media'), { recursive: true });
+    await writeFile(path.join(cleanRepo, 'media', 'clara-photo.png'), makeMinimalPng(40, 40));
+    await writeFile(path.join(cleanRepo, 'media', 'arthur-census.png'), makeMinimalPng(40, 40));
+    await writeFile(
+      path.join(cleanRepo, 'data', 'media.yaml'),
+      serializeMediaYaml(
+        [
+          {
+            id: 'med_arthur_census',
+            kind: 'document_scan',
+            source_id: 'src_1880_census',
+            person_id: 'per_arthur_alder',
+            file: '/media/arthur-census.png',
+            caption: 'Arthur Alder 1880 census scan',
+          },
+        ],
+        { sortById: true }
+      ),
+      'utf8'
+    );
+    const cleanVerify = await runVerifyCommand({ repoDir: cleanRepo, json: true, plugins: [] });
+    expect(cleanVerify.ok, cleanVerify.errors.join('\n')).toBe(true);
+    expect(cleanVerify.checks.unknownKeys.ok).toBe(true);
+    expect(cleanVerify.checks.unknownKeys.hits).toEqual([]);
+    expect(cleanVerify.errors).toEqual([]);
   });
 
   it('flags a living First Surname in a public narrative and skips a deceased namesake', async () => {

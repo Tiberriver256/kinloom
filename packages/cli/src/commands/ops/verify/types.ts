@@ -1,5 +1,6 @@
 import type {
   ArchiveBundle,
+  DuplicateEntityCollection,
   DuplicateEntityIdEntry,
   KinloomSiteConfig,
   KinshipEdge,
@@ -30,6 +31,21 @@ export interface VerifyCommandOptions {
 export interface VerifyDuplicateIdsResult {
   ok: boolean;
   duplicates: DuplicateEntityIdEntry[];
+}
+
+export interface VerifyUnknownKeyHit {
+  collection: DuplicateEntityCollection;
+  file: string;
+  entityId: string;
+  key: string;
+  suggestion: string | null;
+}
+
+export interface VerifyUnknownKeysResult {
+  ok: boolean;
+  filesChecked: number;
+  entriesChecked: number;
+  hits: VerifyUnknownKeyHit[];
 }
 
 export interface VerifyCitationsResult {
@@ -170,6 +186,7 @@ export interface VerifyCommandResult {
   strictExtensionCss: boolean;
   checks: {
     duplicateIds: VerifyDuplicateIdsResult;
+    unknownKeys: VerifyUnknownKeysResult;
     citations: VerifyCitationsResult;
     places: VerifyPlacesResult;
     ssn: VerifySsnResult;

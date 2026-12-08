@@ -25,7 +25,9 @@ import {
 } from './verify/assetChecks.js';
 import {
   checkDuplicateEntityIds,
+  checkUnknownYamlKeys,
   findDuplicateResidenceSpans,
+  formatUnknownYamlKeyError,
   runDualCompileCheck,
   runDualCompileCheckWithArtifacts,
   scanPublicLivingNames,
@@ -62,17 +64,21 @@ export type {
   VerifyTrackedBinaryExtension,
   VerifyTrackedMediaFile,
   VerifyTrackedMediaResult,
+  VerifyUnknownKeyHit,
+  VerifyUnknownKeysResult,
 } from './verify/types.js';
 export {
   analyzeTreeHygiene,
   checkBrandkitManifest,
   checkDuplicateEntityIds,
   checkExtensionThemeTokens,
+  checkUnknownYamlKeys,
   diffTreeHygieneWarnings,
   extractExternalAssetHost,
   findDuplicateNormalizedMediaFiles,
   findDuplicateResidenceSpans,
   formatAuditHygieneWarningMessage,
+  formatUnknownYamlKeyError,
   formatVerifyTextReport,
   runDualCompileCheck,
   scanCssForHardcodedColors,
@@ -94,8 +100,9 @@ export async function runVerifyCommand(options: VerifyCommandOptions = {}): Prom
   const { repoDir, dataDir, siteConfig, people, events, places, sources, kinship, media, narratives } =
     archive;
 
-  // 0. Reject duplicate entity IDs across every raw collection before any Map or Set deduplication.
+  // 0. Reject duplicate entity IDs and unknown top-level YAML keys across all 6 entity collections.
   const duplicateIdsCheck = checkDuplicateEntityIds(archive);
+  const unknownKeysCheck = checkUnknownYamlKeys(archive.yamlTexts);
 
   // 1. Validate narrative inline citations against known source and media IDs.
   const sourceIds = new Set<string>();
@@ -200,6 +207,7 @@ export async function runVerifyCommand(options: VerifyCommandOptions = {}): Prom
 
   const { warnings, errors } = collectVerifyDiagnostics({
     duplicateIds: duplicateIdsCheck,
+    unknownKeys: unknownKeysCheck,
     citations,
     places: placesCheck,
     ssn: ssnCheck,
@@ -235,6 +243,7 @@ export async function runVerifyCommand(options: VerifyCommandOptions = {}): Prom
     strictExtensionCss,
     checks: {
       duplicateIds: duplicateIdsCheck,
+      unknownKeys: unknownKeysCheck,
       citations,
       places: placesCheck,
       ssn: ssnCheck,

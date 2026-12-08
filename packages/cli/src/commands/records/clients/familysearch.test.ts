@@ -24795,7 +24795,7 @@ describe('Between-Wave Pass #37: film --dgs alias and bridge idle/Allow document
     const helpCap = makeTestContext({ env: authEnv });
     expect((await runFamilySearchCommand(['film', '--help'], helpCap.ctx)).exitCode).toBe(0);
     const filmHelp = helpCap.stdout.join('\n');
-    expect(filmHelp).toContain('[<DGS_OR_3_1_ARK_OR_TH_APID> | --dgs <DGS>]');
+    expect(filmHelp).toContain('[<DGS_OR_3_1_ARK_OR_TH_APID> | --dgs <DGS> | --ark <ARK_OR_URL>]');
     expect(filmHelp).toContain('--dgs');
 
     expect(FAMILYSEARCH_GUIDE.body).toContain('film --dgs 007621645');
@@ -26679,5 +26679,205 @@ describe('Between-Wave Pass #45: search year-from/year-to and catalog catalog-id
         suggestFamilySearchOption(badFlag, [{ key: 'id', kind: 'string', flags: ['--id'], help: '' }])
       ).toBe('--id');
     }
+  });
+});
+
+describe('Between-Wave Pass #46: film --ark alias and film --dgs dgs_number guarantee', () => {
+  it('supports film --ark <ARK_OR_URL> (full ARK, bare 3:1:..., and URL), rejects conflicts, and documents --ark and dgs_number', async () => {
+    const authEnv = { KINLOOM_FAMILYSEARCH_ACCESS_TOKEN: 'fs-tok-pass46-film-ark' };
+    const requestedUrls: string[] = [];
+    const fetchHandler = async (url: string) => {
+      requestedUrls.push(url);
+      if (url.endsWith('/ark:/61903/3:1:33SQ-SYNTH-460')) {
+        return new Response(
+          JSON.stringify({
+            apid: 'TH-1961-46000-00001-01',
+            links: {
+              prev: { href: 'https://www.familysearch.org/ark:/61903/3:1:33SQ-SYNTH-459' },
+              next: { href: 'https://www.familysearch.org/ark:/61903/3:1:33SQ-SYNTH-461' },
+            },
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } }
+        );
+      }
+      if (url.endsWith('/das/v2/TH-1961-46000-00001-01/parents')) {
+        return new Response(
+          JSON.stringify({
+            parents: [
+              {
+                nameSpace: 'dgs',
+                parentApid: 'TH-1961-46000-00000-00',
+                childName: '007600460_00012',
+              },
+            ],
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } }
+        );
+      }
+      if (url.endsWith('/das/v2/dgs%3A007600460')) {
+        return new Response(
+          JSON.stringify({
+            name: '007600460',
+            apid: 'TH-1961-46000-00000-00',
+            childCount: 50,
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } }
+        );
+      }
+      if (url.includes('/das/v2/dgs%3A007600460/children')) {
+        return new Response(
+          JSON.stringify({
+            children: [
+              { apid: 'TH-1961-46000-00001-00', name: '007600460_00011', order: 11 },
+              { apid: 'TH-1961-46000-00001-01', name: '007600460_00012', order: 12 },
+              { apid: 'TH-1961-46000-00001-02', name: '007600460_00013', order: 13 },
+            ],
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } }
+        );
+      }
+      return new Response('Not Found', { status: 404 });
+    };
+
+    for (const arkInput of [
+      'ark:/61903/3:1:33SQ-SYNTH-460',
+      '3:1:33SQ-SYNTH-460',
+      'https://www.familysearch.org/ark:/61903/3:1:33SQ-SYNTH-460',
+    ]) {
+      const cap = makeTestContext({ env: authEnv, fetchHandler });
+      const res = await runFamilySearchCommand(['film', '--ark', arkInput, '--json'], cap.ctx);
+      expect(res.exitCode, cap.stderr.join('\n')).toBe(0);
+      const payload = JSON.parse(cap.stdout.join('\n')) as {
+        ok: boolean;
+        dgs_number: string | null;
+        current_image_number: number | null;
+        current_image_ark: string | null;
+        prev_image_ark: string | null;
+        next_image_ark: string | null;
+      };
+      expect(payload).toMatchObject({
+        ok: true,
+        dgs_number: '007600460',
+        current_image_number: 12,
+        current_image_ark: 'ark:/61903/3:1:33SQ-SYNTH-460',
+        prev_image_ark: 'ark:/61903/3:1:33SQ-SYNTH-459',
+        next_image_ark: 'ark:/61903/3:1:33SQ-SYNTH-461',
+      });
+    }
+
+    const callsBeforeConflicts = requestedUrls.length;
+    const conflictCases: readonly (readonly string[])[] = [
+      ['film', '--ark', 'ark:/61903/3:1:33SQ-SYNTH-460', '--dgs', '007600460', '--json'],
+      ['film', '007600460', '--ark', 'ark:/61903/3:1:33SQ-SYNTH-460', '--json'],
+      ['film', '--ark', '   ', '--json'],
+      ['film', '--ark', '007600460', '--json'],
+      ['film', '--ark', 'TH-1961-46000-00000-00', '--json'],
+    ];
+    for (const argv of conflictCases) {
+      const cap = makeTestContext({ env: authEnv, fetchHandler });
+      const res = await runFamilySearchCommand(argv, cap.ctx);
+      expect(res.exitCode).toBe(2);
+      const errJson = JSON.parse(cap.stdout.join('\n')) as { ok: boolean; error_code: string };
+      expect(errJson).toMatchObject({ ok: false, error_code: 'INVALID_ARGUMENT' });
+    }
+    expect(requestedUrls.length).toBe(callsBeforeConflicts);
+
+    const filmHelpCap = makeTestContext({ env: authEnv });
+    expect((await runFamilySearchCommand(['film', '--help'], filmHelpCap.ctx)).exitCode).toBe(0);
+    const filmHelpText = filmHelpCap.stdout.join('\n');
+    expect(filmHelpText).toContain('--ark <ARK_OR_URL>');
+    expect(filmHelpText).toContain('named dgs_number (not dgs)');
+
+    const rootHelpCap = makeTestContext({ env: authEnv });
+    expect((await runFamilySearchCommand(['--help'], rootHelpCap.ctx)).exitCode).toBe(0);
+    expect(rootHelpCap.stdout.join('\n')).toContain('--ark <ARK_OR_URL>');
+
+    expect(FAMILYSEARCH_GUIDE.body).toContain('film --ark ark:/61903/3:1:33SQ-GYBZ-R43 --json');
+    expect(FAMILYSEARCH_GUIDE.body).toContain('named `dgs_number`, not `dgs`');
+  });
+
+  it('always populates normalized dgs_number (never null) for film --dgs queries and assembleFilmResult', async () => {
+    const authEnv = { KINLOOM_FAMILYSEARCH_ACCESS_TOKEN: 'fs-tok-pass46-film-dgs' };
+    const fetchHandler = async (url: string) => {
+      if (url.endsWith('/das/v2/dgs%3A007600461')) {
+        // Deliberately omit `name` in DAS node payload to verify fallback to normalized queried DGS.
+        return new Response(
+          JSON.stringify({
+            apid: 'TH-1961-46100-00000-00',
+            childCount: 2,
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } }
+        );
+      }
+      if (url.includes('/das/v2/dgs%3A007600461/children')) {
+        return new Response(
+          JSON.stringify({
+            children: [
+              { apid: 'TH-1961-46100-00001-01', name: '007600461_00001', order: 1 },
+              { apid: 'TH-1961-46100-00001-02', name: '007600461_00002', order: 2 },
+            ],
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } }
+        );
+      }
+      return new Response('Not Found', { status: 404 });
+    };
+
+    for (const dgsInput of ['007600461', '7600461', '007600461_002_M9SC-D2K']) {
+      const cap = makeTestContext({ env: authEnv, fetchHandler });
+      const res = await runFamilySearchCommand(
+        ['film', '--dgs', dgsInput, '--limit', '2', '--json'],
+        cap.ctx
+      );
+      expect(res.exitCode, cap.stderr.join('\n')).toBe(0);
+      const payload = JSON.parse(cap.stdout.join('\n')) as {
+        ok: boolean;
+        dgs_number: string | null;
+        total_images: number;
+        frames: Array<{ locator: string }>;
+      };
+      expect(payload.ok).toBe(true);
+      expect(payload.dgs_number).toBe('007600461');
+      expect(payload.total_images).toBe(2);
+      expect(payload.frames[0]?.locator).toBe('dgs:007600461.007600461_00001');
+    }
+
+    const normalizedDirect = assembleFilmResult({
+      dgsNumber: '7600461_002_M9SC-D2K',
+      filmApid: 'TH-1961-46100-00000-00',
+      totalImages: 2,
+      start: 1,
+      limit: 2,
+      fetchedFrames: [],
+      currentImageNumber: null,
+      currentImageArk: null,
+      prevImageArk: null,
+      nextImageArk: null,
+      waypointImageIndex: null,
+      waypointImageCount: null,
+      env: 'production',
+      transport: 'oauth',
+    });
+    expect(normalizedDirect.dgs_number).toBe('007600461');
+    expect(normalizedDirect.url).toContain('imageGroupNumbers=007600461');
+
+    const blankDgs = assembleFilmResult({
+      dgsNumber: '   ',
+      filmApid: 'TH-1961-46100-00000-00',
+      totalImages: 1,
+      start: 1,
+      limit: 1,
+      fetchedFrames: [],
+      currentImageNumber: null,
+      currentImageArk: null,
+      prevImageArk: null,
+      nextImageArk: null,
+      waypointImageIndex: null,
+      waypointImageCount: null,
+      env: 'production',
+      transport: 'oauth',
+    });
+    expect(blankDgs.dgs_number).toBeNull();
+    expect(blankDgs.url).toContain('rmsId=TH-1961-46100-00000-00');
   });
 });

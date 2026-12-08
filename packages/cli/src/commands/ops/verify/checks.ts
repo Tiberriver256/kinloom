@@ -6,6 +6,7 @@ import {
   compileArchiveDual,
   compileLivingNameMatcher,
   compileLivingNamePattern,
+  type DuplicateEntityCollection,
   extractLatestEdtfYear,
   fastLocaleCompare,
   filterMediaForPrivacy,
@@ -14,16 +15,23 @@ import {
   getCurrentReferenceYear,
   type LivingNameTarget,
   type MediaItem,
+  MediaItemSchema,
   mayMatchLivingNameMatcher,
   type Narrative,
+  NarrativeSchema,
   type Place,
+  PlaceSchema,
   type PrivacyConfig,
+  parseYaml,
   type RawEvent,
+  RawEventSchema,
   type RawPerson,
+  RawPersonSchema,
   type ResidenceSpan,
   resolveEffectiveLiving,
   resolveNarrativeMaxYear,
   type SourceRecord,
+  SourceRecordSchema,
   tryValidateArchiveBundle,
 } from '@kinloom/core';
 import { auditBundlePrivacy } from '../shared/bundlePrivacy.js';
@@ -36,6 +44,8 @@ import type {
   VerifyPlacesResult,
   VerifySsnHit,
   VerifySsnResult,
+  VerifyUnknownKeyHit,
+  VerifyUnknownKeysResult,
 } from './types.js';
 
 const URL_RE = /https?:\/\/\S+/g;
@@ -63,6 +73,167 @@ export function checkDuplicateEntityIds(
     ok: duplicates.length === 0,
     duplicates,
   };
+}
+
+interface UnknownKeyCollectionSpec {
+  readonly collection: DuplicateEntityCollection;
+  readonly baseName: string;
+  readonly file: string;
+  readonly allowedKeys: ReadonlySet<string>;
+  readonly allowedByLower: ReadonlyMap<string, string>;
+  readonly typoSuggestions: Readonly<Record<string, string>>;
+}
+
+function buildUnknownKeyCollectionSpec(
+  collection: DuplicateEntityCollection,
+  baseName: string,
+  shape: Readonly<Record<string, unknown>>,
+  typoSuggestions: Readonly<Record<string, string>>
+): UnknownKeyCollectionSpec {
+  const keys = Object.keys(shape);
+  const allowedByLower = new Map<string, string>();
+  for (const key of keys) {
+    allowedByLower.set(key.toLowerCase(), key);
+  }
+  return {
+    collection,
+    baseName,
+    file: `data/${baseName}`,
+    allowedKeys: new Set(keys),
+    allowedByLower,
+    typoSuggestions,
+  };
+}
+
+const UNKNOWN_KEY_COLLECTION_SPECS: readonly UnknownKeyCollectionSpec[] = [
+  buildUnknownKeyCollectionSpec('people', 'people.yaml', RawPersonSchema.shape, {
+    name: 'full_name',
+    first_name: 'given_name',
+    last_name: 'surname',
+    birth_date: 'birth_edtf',
+    death_date: 'death_edtf',
+    living: 'is_living',
+    portrait: 'portrait_url',
+    gender: 'sex',
+  }),
+  buildUnknownKeyCollectionSpec('places', 'places.yaml', PlaceSchema.shape, {
+    type: 'place_type',
+    latitude: 'lat',
+    longitude: 'lng',
+    lon: 'lng',
+    description: 'summary',
+  }),
+  buildUnknownKeyCollectionSpec('sources', 'sources.yaml', SourceRecordSchema.shape, {
+    type: 'source_type',
+    title: 'citation',
+    link: 'url',
+  }),
+  buildUnknownKeyCollectionSpec('events', 'events.yaml', RawEventSchema.shape, {
+    type: 'event_kind',
+    kind: 'event_kind',
+    date: 'edtf_date',
+    date_edtf: 'edtf_date',
+    description: 'summary',
+    place: 'place_id',
+  }),
+  buildUnknownKeyCollectionSpec('media', 'media.yaml', MediaItemSchema.shape, {
+    type: 'kind',
+    media_type: 'kind',
+    date: 'date_edtf',
+    edtf_date: 'date_edtf',
+    path: 'file',
+    url: 'file',
+    description: 'caption',
+  }),
+  buildUnknownKeyCollectionSpec('narratives', 'narratives.yaml', NarrativeSchema.shape, {
+    markdown: 'body_md',
+    body: 'body_md',
+    content: 'body_md',
+    text: 'body_md',
+    md: 'body_md',
+    date: 'date_edtf',
+    edtf_date: 'date_edtf',
+    type: 'kind',
+    person_id: 'subject_person_id',
+  }),
+];
+
+function isPlainYamlRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+/**
+ * Inspects raw pre-filtered YAML entity files for unknown top-level keys that Zod's default
+ * `.object()` parser would silently strip. Emits only file paths, entity IDs, and key names
+ * (never field values) so living-person PII is never surfaced.
+ */
+export function checkUnknownYamlKeys(
+  yamlTexts: ReadonlyArray<{ name: string; content: string }>
+): VerifyUnknownKeysResult {
+  const textByBaseName = new Map<string, string>();
+  for (const file of yamlTexts) {
+    const slashIdx = file.name.lastIndexOf('/');
+    const baseName = slashIdx === -1 ? file.name : file.name.slice(slashIdx + 1);
+    textByBaseName.set(baseName, file.content);
+  }
+
+  let filesChecked = 0;
+  let entriesChecked = 0;
+  const hits: VerifyUnknownKeyHit[] = [];
+
+  for (const spec of UNKNOWN_KEY_COLLECTION_SPECS) {
+    const content = textByBaseName.get(spec.baseName);
+    if (content === undefined) {
+      continue;
+    }
+    filesChecked += 1;
+    const parsed = parseYaml(content);
+    if (!Array.isArray(parsed)) {
+      continue;
+    }
+    for (let i = 0; i < parsed.length; i += 1) {
+      const row = parsed[i];
+      if (!isPlainYamlRecord(row)) {
+        continue;
+      }
+      entriesChecked += 1;
+      const unknownKeys: string[] = [];
+      for (const key of Object.keys(row)) {
+        if (!spec.allowedKeys.has(key)) {
+          unknownKeys.push(key);
+        }
+      }
+      if (unknownKeys.length === 0) {
+        continue;
+      }
+      unknownKeys.sort(fastLocaleCompare);
+      const rawId = row['id'];
+      const entityId = typeof rawId === 'string' && rawId.trim().length > 0 ? rawId.trim() : `#${i + 1}`;
+      for (const key of unknownKeys) {
+        const lower = key.toLowerCase();
+        const suggestion = spec.allowedByLower.get(lower) ?? spec.typoSuggestions[lower] ?? null;
+        hits.push({
+          collection: spec.collection,
+          file: spec.file,
+          entityId,
+          key,
+          suggestion,
+        });
+      }
+    }
+  }
+
+  return {
+    ok: hits.length === 0,
+    filesChecked,
+    entriesChecked,
+    hits,
+  };
+}
+
+export function formatUnknownYamlKeyError(hit: VerifyUnknownKeyHit): string {
+  const hint = hit.suggestion ? ` (did you mean '${hit.suggestion}'?)` : '';
+  return `${hit.file} (${hit.entityId}): unknown top-level key '${hit.key}'${hint}.`;
 }
 
 export function validatePlaceCoordinates(places: readonly Place[]): VerifyPlacesResult {

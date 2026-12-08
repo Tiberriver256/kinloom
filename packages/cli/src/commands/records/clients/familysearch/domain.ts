@@ -1312,8 +1312,10 @@ export function assembleFilmResult(options: {
   readonly env: FamilySearchEnv;
   readonly transport: FamilySearchAuthMode;
 }): FsFilmResult {
-  const filmViewerUrl = options.dgsNumber
-    ? buildFilmViewerUrl(options.env, options.dgsNumber)
+  const normalizedDgs =
+    options.dgsNumber && options.dgsNumber.trim().length > 0 ? normalizeDgsNumber(options.dgsNumber) : null;
+  const filmViewerUrl = normalizedDgs
+    ? buildFilmViewerUrl(options.env, normalizedDgs)
     : buildRmsFilmViewerUrl(options.env, options.filmApid ?? '');
   const webOrigin = FAMILYSEARCH_ENDPOINTS[options.env].webOrigin;
   const annotateFrame = (frame: FsFilmFrame): FsFilmFrame => {
@@ -1331,8 +1333,8 @@ export function assembleFilmResult(options: {
     if (!assignedArk) {
       return frame;
     }
-    const frameFallbackViewerUrl = options.dgsNumber
-      ? buildFilmFrameViewerUrl(options.env, options.dgsNumber, frame.image_number)
+    const frameFallbackViewerUrl = normalizedDgs
+      ? buildFilmFrameViewerUrl(options.env, normalizedDgs, frame.image_number)
       : buildRmsFilmFrameViewerUrl(options.env, options.filmApid ?? frame.apid, frame.image_number);
     return {
       ...frame,
@@ -1380,7 +1382,7 @@ export function assembleFilmResult(options: {
 
   return {
     ok: true,
-    dgs_number: options.dgsNumber,
+    dgs_number: normalizedDgs,
     film_apid: options.filmApid,
     total_images: totalImages,
     start: options.start,
