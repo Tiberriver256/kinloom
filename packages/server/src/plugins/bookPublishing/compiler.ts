@@ -84,6 +84,7 @@ import type {
   BookTrimPresetId,
   CompiledBookDocument,
 } from './types.js';
+import { buildChronologicalChapters } from './volumePlanner.js';
 
 export { renderBookCoverHtml } from './bookStyles.js';
 
@@ -530,7 +531,10 @@ export function compileArchivalBook(params: CompileArchivalBookParams): Compiled
   };
 
   const kinship = buildKinshipIndex(redacted, scopedPeople);
-  const chapters = groupPeopleIntoChapters(scopedPeople, params.siteConfig);
+  const chapters =
+    opts.chapterGrouping === 'chronological'
+      ? buildChronologicalChapters(scopedPeople, redacted.kinship, redacted.events)
+      : groupPeopleIntoChapters(scopedPeople, params.siteConfig);
 
   // Precompute visual plates
   const generationalModel = computeGenerationalModel({

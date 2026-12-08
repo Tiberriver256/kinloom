@@ -146,6 +146,7 @@ export interface BookCompileOptions {
   readonly rootPersonId?: string | undefined;
   readonly proofMarks?: boolean | undefined;
   readonly allowExceedMaxPages?: boolean | undefined;
+  readonly chapterGrouping?: 'lineage-sections' | 'chronological' | undefined;
   readonly mediaBaseUrl?: string | undefined;
   readonly referenceYear?: number | undefined;
   readonly generatedAtIso?: string | undefined;

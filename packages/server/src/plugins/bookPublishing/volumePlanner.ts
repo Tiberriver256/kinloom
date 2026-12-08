@@ -1,11 +1,11 @@
 import type { ArchiveBundle, KinloomSiteConfig, Person } from '@kinloom/core';
-import { toRomanUpper, typographize } from './bookFormatting.js';
+import { cleanPersonDisplayName, toRomanUpper, typographize } from './bookFormatting.js';
 import type { BookCompileOptions, BookTrimPresetId } from './types.js';
 
 /**
  * Portrait 8.5 × 11 in (long-edge 11" vertical spine, 0.77:1 width-to-height ratio):
- * 340–400 pages on 60# natural cream (~0.80"–0.98" spine) gives classic heirloom
- * monograph presence without hinge strain or Worker memory pressure.
+ * 360 target / 420 max pages (~310–395 actual pages, ~0.80"–0.98" spine on 60# cream)
+ * gives classic heirloom monograph presence without hinge strain or Worker memory pressure.
  */
 export const PORTRAIT_TARGET_VOLUME_PAGES = 360;
 export const PORTRAIT_MAX_VOLUME_PAGES = 420;
@@ -14,7 +14,7 @@ export const PORTRAIT_MAX_VOLUME_PAGES = 420;
  * Landscape 11 × 8.5 in ("oblong" folio bound on the short 8.5" spine, 1.29:1 ratio):
  * Wider 11" horizontal cantilever exerts ~67% more lever-arm torque on the shorter
  * spine hinge and creates a steeper gutter dome across 22" open spreads, so landscape
- * monographs target 270–320 pages (~0.64"–0.78" spine) for flatter chart/map viewing.
+ * monographs target 280 / max 330 pages (~240–310 actual pages) for flatter viewing.
  */
 export const LANDSCAPE_TARGET_VOLUME_PAGES = 280;
 export const LANDSCAPE_MAX_VOLUME_PAGES = 330;
@@ -36,7 +36,10 @@ export function resolveVolumePageBudget(options?: {
     options?.maxVolumePages ?? (landscape ? LANDSCAPE_MAX_VOLUME_PAGES : PORTRAIT_MAX_VOLUME_PAGES);
   const targetVolumePages =
     options?.targetVolumePages ??
-    Math.min(maxVolumePages - 20, landscape ? LANDSCAPE_TARGET_VOLUME_PAGES : PORTRAIT_TARGET_VOLUME_PAGES);
+    Math.min(
+      Math.max(10, maxVolumePages - 20),
+      landscape ? LANDSCAPE_TARGET_VOLUME_PAGES : PORTRAIT_TARGET_VOLUME_PAGES
+    );
   return { targetVolumePages, maxVolumePages };
 }
 
@@ -84,18 +87,12 @@ export interface PlanArchivalBookVolumesParams {
   readonly maxVolumePages?: number | undefined;
 }
 
-interface ChapterGroup {
+export interface ChronologicalChapterSlice {
   readonly id: string;
   readonly title: string;
-  readonly people: Person[];
-}
-
-interface PlannedSegment {
-  readonly chapterId: string;
-  readonly chapterTitle: string;
-  readonly partIndex: number | null;
-  readonly partCount: number;
-  readonly people: Person[];
+  readonly subtitle: string;
+  readonly yearSpan: string;
+  readonly people: readonly Person[];
 }
 
 interface PersonMetrics {
@@ -105,37 +102,10 @@ interface PersonMetrics {
   readonly mediaIds: ReadonlySet<string>;
 }
 
-function sortPeopleChronologically(people: readonly Person[]): Person[] {
-  return [...people].sort((a, b) => {
-    const ya = a.birth_year ?? 9999;
-    const yb = b.birth_year ?? 9999;
-    if (ya !== yb) {
-      return ya - yb;
-    }
-    return a.full_name.localeCompare(b.full_name);
-  });
-}
-
-function buildEligiblePeople(bundle: ArchiveBundle, options?: BookCompileOptions): Person[] {
-  const includeLiving = Boolean(options?.includeLiving && options?.edition === 'private');
-  const branchId = options?.branchId?.trim().toLowerCase();
-  return bundle.people.filter((person) => {
-    if (!includeLiving && person.is_living) {
-      return false;
-    }
-    if (branchId && person.branch?.toLowerCase() !== branchId) {
-      return false;
-    }
-    return true;
-  });
-}
-
 /**
  * Matches a person against a configured `lineageSections` entry using `lineageGroups`
  * as the primary classifier (and `branchId` only when `lineageGroups` is empty or
  * when multiple sections share the same `lineageGroup` across different branches).
- * Prevents the first section in a single-branch archive from greedily swallowing
- * all ancestors, siblings, and spouses in that branch.
  */
 export function doesPersonMatchLineageSection(
   person: Pick<Person, 'lineage_group' | 'branch'>,
@@ -170,40 +140,282 @@ export function doesPersonMatchLineageSection(
   return Boolean(sectionBranch && personBranch === sectionBranch);
 }
 
-function buildOrderedChapters(
-  eligiblePeople: readonly Person[],
-  siteConfig: KinloomSiteConfig
-): ChapterGroup[] {
-  const chapters: ChapterGroup[] = [];
-  const assigned = new Set<string>();
-  const allSections = siteConfig.lineageSections ?? [];
+function extractEdtfYear(edtf?: string | null): number | null {
+  if (!edtf) {
+    return null;
+  }
+  const match = /\b(1[0-9]{3}|20[0-9]{2})\b/.exec(edtf);
+  return match?.[1] ? Number.parseInt(match[1], 10) : null;
+}
 
-  for (const section of allSections) {
-    const matched = eligiblePeople.filter(
-      (person) => !assigned.has(person.id) && doesPersonMatchLineageSection(person, section, allSections)
-    );
-    if (matched.length > 0) {
-      for (const person of matched) {
-        assigned.add(person.id);
-      }
-      chapters.push({
-        id: section.id,
-        title: typographize(section.title.replace(/\s*->\s*/g, ' → ')),
-        people: sortPeopleChronologically(matched),
-      });
+/**
+ * Computes an oldest-to-youngest chronological sort year for every person in an
+ * archive, inferring generation-aligned years from spouses, parents, children, or
+ * earliest dated life events when a person's exact birth year is unrecorded so
+ * undated spouses stay alongside their family in the same volume.
+ */
+export function buildChronologicalSortYears(
+  people: readonly Person[],
+  kinship: readonly ArchiveBundle['kinship'][number][],
+  events: readonly ArchiveBundle['events'][number][]
+): Map<string, number> {
+  const directYears = new Map<string, number>();
+  for (const person of people) {
+    const direct =
+      typeof person.birth_year === 'number' && Number.isFinite(person.birth_year)
+        ? person.birth_year
+        : extractEdtfYear(person.birth_edtf);
+    if (direct !== null) {
+      directYears.set(person.id, direct);
     }
   }
 
-  const unassigned = eligiblePeople.filter((person) => !assigned.has(person.id));
-  if (unassigned.length > 0) {
-    chapters.push({
-      id: chapters.length === 0 ? 'chronicle' : 'collateral-and-additional',
-      title: chapters.length === 0 ? 'Documented Family Lineage' : 'Additional & Collateral Relatives',
-      people: sortPeopleChronologically(unassigned),
-    });
+  const spousesOf = new Map<string, string[]>();
+  const parentsOf = new Map<string, string[]>();
+  const childrenOf = new Map<string, string[]>();
+  const pushEdge = (map: Map<string, string[]>, key: string, val: string): void => {
+    const list = map.get(key);
+    if (list) {
+      list.push(val);
+    } else {
+      map.set(key, [val]);
+    }
+  };
+
+  for (const edge of kinship) {
+    if (edge.relation === 'spouse') {
+      pushEdge(spousesOf, edge.from, edge.to);
+      pushEdge(spousesOf, edge.to, edge.from);
+    } else if (edge.relation === 'parent') {
+      pushEdge(parentsOf, edge.to, edge.from);
+      pushEdge(childrenOf, edge.from, edge.to);
+    }
   }
 
-  return chapters;
+  const earliestEventYear = new Map<string, number>();
+  for (const event of events) {
+    const y =
+      (typeof event.year === 'number' && Number.isFinite(event.year) ? event.year : null) ??
+      extractEdtfYear(event.edtf_date);
+    if (y === null) {
+      continue;
+    }
+    for (const pt of event.participants ?? []) {
+      const prev = earliestEventYear.get(pt.person_id);
+      if (prev === undefined || y < prev) {
+        earliestEventYear.set(pt.person_id, y);
+      }
+    }
+  }
+
+  const resolved = new Map<string, number>(directYears);
+  for (const person of people) {
+    if (resolved.has(person.id)) {
+      continue;
+    }
+    // 1. Spouse's birth year keeps married couples together in the same era/volume
+    const spouseYears = (spousesOf.get(person.id) ?? [])
+      .map((sid) => directYears.get(sid))
+      .filter((y): y is number => y !== undefined);
+    if (spouseYears.length > 0) {
+      resolved.set(person.id, Math.min(...spouseYears));
+      continue;
+    }
+    // 2. Parent birth year + 28
+    const parentYears = (parentsOf.get(person.id) ?? [])
+      .map((pid) => directYears.get(pid))
+      .filter((y): y is number => y !== undefined);
+    if (parentYears.length > 0) {
+      resolved.set(person.id, Math.max(...parentYears) + 28);
+      continue;
+    }
+    // 3. Child birth year - 28
+    const childYears = (childrenOf.get(person.id) ?? [])
+      .map((cid) => directYears.get(cid))
+      .filter((y): y is number => y !== undefined);
+    if (childYears.length > 0) {
+      resolved.set(person.id, Math.min(...childYears) - 28);
+      continue;
+    }
+    // 4. Earliest life event year or death year - 55
+    const evtY = earliestEventYear.get(person.id);
+    if (evtY !== undefined) {
+      resolved.set(person.id, evtY);
+      continue;
+    }
+    const deathY =
+      typeof person.death_year === 'number' && Number.isFinite(person.death_year)
+        ? person.death_year
+        : extractEdtfYear(person.death_edtf);
+    if (deathY !== null) {
+      resolved.set(person.id, deathY - 55);
+      continue;
+    }
+    resolved.set(person.id, 9999);
+  }
+
+  return resolved;
+}
+
+/**
+ * Sorts people strictly from oldest to youngest using resolved chronological birth/era years.
+ */
+export function sortPeopleOldestToYoungest(
+  people: readonly Person[],
+  kinship: readonly ArchiveBundle['kinship'][number][],
+  events: readonly ArchiveBundle['events'][number][]
+): { readonly sorted: Person[]; readonly sortYears: ReadonlyMap<string, number> } {
+  const sortYears = buildChronologicalSortYears(people, kinship, events);
+  const sorted = [...people].sort((a, b) => {
+    const ya = sortYears.get(a.id) ?? 9999;
+    const yb = sortYears.get(b.id) ?? 9999;
+    if (ya !== yb) {
+      return ya - yb;
+    }
+    const ea = a.birth_edtf || '9999';
+    const eb = b.birth_edtf || '9999';
+    if (ea !== eb) {
+      return ea.localeCompare(eb);
+    }
+    return a.full_name.localeCompare(b.full_name) || a.id.localeCompare(b.id);
+  });
+  return { sorted, sortYears };
+}
+
+function centuryOrdinalTitle(centuryStart: number): string {
+  const centuryNum = Math.floor(centuryStart / 100) + 1;
+  switch (centuryNum) {
+    case 15:
+      return 'Fifteenth-Century Origins';
+    case 16:
+      return 'Sixteenth-Century Origins';
+    case 17:
+      return 'Seventeenth-Century Generations';
+    case 18:
+      return 'Eighteenth-Century Generations';
+    case 19:
+      return 'Nineteenth-Century Generations';
+    case 20:
+      return 'Twentieth-Century Generations';
+    case 21:
+      return 'Twenty-First-Century Generations';
+    default:
+      return `${centuryNum}th-Century Generations`;
+  }
+}
+
+function formatKnownYearSpan(people: readonly Person[], sortYears?: ReadonlyMap<string, number>): string {
+  const explicitYears = people
+    .map(
+      (p) =>
+        (typeof p.birth_year === 'number' && Number.isFinite(p.birth_year) ? p.birth_year : null) ??
+        extractEdtfYear(p.birth_edtf)
+    )
+    .filter((y): y is number => y !== null);
+  const years =
+    explicitYears.length > 0
+      ? explicitYears
+      : people.map((p) => sortYears?.get(p.id) ?? 9999).filter((y) => y < 9999);
+  if (years.length === 0) {
+    return '';
+  }
+  const minYear = Math.min(...years);
+  const maxYear = Math.max(...years);
+  return minYear === maxYear ? `${minYear}` : `${minYear}–${maxYear}`;
+}
+
+/**
+ * Groups an already-chronological (oldest -> youngest) person list into natural
+ * century chapters (merging tiny < 3-person edge buckets into the adjacent century)
+ * so every biography inside a compiled book or volume reads smoothly in time order.
+ */
+export function buildChronologicalChapters(
+  people: readonly Person[],
+  kinship: readonly ArchiveBundle['kinship'][number][],
+  events: readonly ArchiveBundle['events'][number][]
+): ChronologicalChapterSlice[] {
+  if (people.length === 0) {
+    return [];
+  }
+  const { sorted, sortYears } = sortPeopleOldestToYoungest(people, kinship, events);
+  const buckets: { century: number; people: Person[] }[] = [];
+
+  for (const person of sorted) {
+    const y = sortYears.get(person.id) ?? 9999;
+    const century = y < 9999 ? Math.floor(y / 100) * 100 : 9900;
+    const last = buckets[buckets.length - 1];
+    if (last && last.century === century) {
+      last.people.push(person);
+    } else {
+      buckets.push({ century, people: [person] });
+    }
+  }
+
+  // Merge tiny (< 3 people) edge buckets into their neighbor so we don't emit a 1-person chapter opener
+  if (buckets.length > 1 && (buckets[0]?.people.length ?? 0) < 3 && buckets[1]) {
+    buckets[1].people = [...(buckets[0]?.people ?? []), ...buckets[1].people];
+    buckets.shift();
+  }
+  if (
+    buckets.length > 1 &&
+    (buckets[buckets.length - 1]?.people.length ?? 0) < 3 &&
+    buckets[buckets.length - 2]
+  ) {
+    const tail = buckets.pop();
+    const prev = buckets[buckets.length - 1];
+    if (tail && prev) {
+      prev.people = [...prev.people, ...tail.people];
+    }
+  }
+
+  return buckets.map((bucket, idx) => {
+    const span = formatKnownYearSpan(bucket.people, sortYears);
+    const spanMatch = /^(\d{4})–(\d{4})$/.exec(span);
+    const spansMultipleCenturies = Boolean(
+      spanMatch?.[1] &&
+        spanMatch?.[2] &&
+        Math.floor(Number.parseInt(spanMatch[1], 10) / 100) !==
+          Math.floor(Number.parseInt(spanMatch[2], 10) / 100)
+    );
+    const first = cleanPersonDisplayName(bucket.people[0]?.full_name ?? '');
+    const last = cleanPersonDisplayName(bucket.people[bucket.people.length - 1]?.full_name ?? '');
+    const baseTitle =
+      buckets.length === 1 || spansMultipleCenturies
+        ? span
+          ? `Generations of ${span}`
+          : 'Documented Family Chronicle'
+        : bucket.century === 9900
+          ? 'Additional Documented Relatives'
+          : span
+            ? `${centuryOrdinalTitle(bucket.century)} (${span})`
+            : centuryOrdinalTitle(bucket.century);
+    const subtitle =
+      first && last && first !== last
+        ? `Chronological dossiers from ${first} to ${last}`
+        : 'Chronological biographical dossiers and archival records';
+
+    return {
+      id: `era-${bucket.century === 9900 ? 'undated' : bucket.century}-${idx + 1}`,
+      title: typographize(baseTitle),
+      subtitle: typographize(subtitle),
+      yearSpan: span,
+      people: bucket.people,
+    };
+  });
+}
+
+function buildEligiblePeople(bundle: ArchiveBundle, options?: BookCompileOptions): Person[] {
+  const includeLiving = Boolean(options?.includeLiving && options?.edition === 'private');
+  const branchId = options?.branchId?.trim().toLowerCase();
+  if (!branchId) {
+    return bundle.people.filter((person) => includeLiving || !person.is_living);
+  }
+  return bundle.people.filter((person) => {
+    if (!includeLiving && person.is_living) {
+      return false;
+    }
+    return person.branch?.toLowerCase() === branchId || person.lineage_group.toLowerCase() === branchId;
+  });
 }
 
 function collectSourceRefs(refs: unknown, out: Set<string>): void {
@@ -413,11 +625,6 @@ interface SliceEstimate {
   readonly mediaCount: number;
 }
 
-/**
- * Fast, deterministic (< 1 ms) page-count estimator calibrated against real
- * Stout, Gillman, Maat, Rairdon, and Demo archive builds across both Portrait
- * (8.5 × 11 in) and Landscape (11 × 8.5 in) trim geometries.
- */
 function estimateSlicePages(
   people: readonly Person[],
   chapterCount: number,
@@ -454,7 +661,6 @@ function estimateSlicePages(
   const photoPlatePages = uniqueMedia.size * 0.08;
   const gazetteerPages = uniquePlaces.size * 0.16;
   const endnotePages = uniqueSources.size * 0.18;
-  // Landscape pages have shorter vertical column height (8.5" vs 11"), yielding ~6% more pages
   const orientationFactor = landscape ? 0.87 : 0.81;
   const rawPages = Math.round(
     (frontAndIndexOverhead + bioSum + photoPlatePages + gazetteerPages + endnotePages) * orientationFactor
@@ -467,171 +673,46 @@ function estimateSlicePages(
   };
 }
 
-function formatYearSpan(people: readonly Person[]): string {
-  const years = people
-    .map((p) => p.birth_year)
-    .filter((y): y is number => typeof y === 'number' && Number.isFinite(y));
-  if (years.length === 0) {
-    return '';
-  }
-  const minYear = Math.min(...years);
-  const maxYear = Math.max(...years);
-  return minYear === maxYear ? `${minYear}` : `${minYear}–${maxYear}`;
-}
-
-function buildSegmentSummary(segment: PlannedSegment): BookVolumeSegmentSummary {
-  const yearSpan = formatYearSpan(segment.people);
-  const label =
-    segment.partIndex !== null
-      ? `${segment.chapterTitle} (Part ${segment.partIndex} of ${segment.partCount})`
-      : segment.chapterTitle;
-  return {
-    chapterId: segment.chapterId,
-    chapterTitle: segment.chapterTitle,
-    partIndex: segment.partIndex,
-    partCount: segment.partCount,
-    label,
-    peopleCount: segment.people.length,
-    yearSpan,
-    firstPersonName: segment.people[0]?.full_name ?? '',
-    lastPersonName: segment.people[segment.people.length - 1]?.full_name ?? '',
-  };
-}
-
-/**
- * Formats an unambiguous volume subtitle where each included chapter or part keeps
- * its own era range (never attaching a single combined year range across distinct
- * lineage sections from different centuries).
- */
-function buildVolumeSubtitle(segments: readonly BookVolumeSegmentSummary[]): string {
-  if (segments.length === 0) {
+function buildChronologicalVolumeSubtitle(
+  people: readonly Person[],
+  sortYears: ReadonlyMap<string, number>
+): string {
+  if (people.length === 0) {
     return 'Archival Edition';
   }
-  if (segments.length === 1 && segments[0]) {
-    const seg = segments[0];
-    return seg.yearSpan ? `${seg.label} · ${seg.yearSpan}` : seg.label;
+  const span = formatKnownYearSpan(people, sortYears);
+  const first = cleanPersonDisplayName(people[0]?.full_name ?? '');
+  const last = cleanPersonDisplayName(people[people.length - 1]?.full_name ?? '');
+  const rangeLabel = first && last && first !== last ? `${first} to ${last}` : first;
+  if (span && rangeLabel) {
+    return typographize(`${span} · ${rangeLabel}`);
   }
-  return segments
-    .map((seg) => {
-      // Avoid redundant year span when the chapter title already embeds a parenthesized year span
-      const hasEmbeddedSpan = /\(\d{4}[–-]\d{4}\)/.test(seg.label);
-      return seg.yearSpan && !hasEmbeddedSpan ? `${seg.label} (${seg.yearSpan})` : seg.label;
-    })
-    .join(' · ');
+  return typographize(span || rangeLabel || 'Archival Edition');
 }
 
-function splitChapterIntoBalancedParts(params: {
-  readonly chapter: ChapterGroup;
-  readonly metrics: ReadonlyMap<string, PersonMetrics>;
-  readonly targetVolumePages: number;
-  readonly maxVolumePages: number;
-  readonly landscape: boolean;
-}): PlannedSegment[] {
-  const { chapter, metrics, targetVolumePages, maxVolumePages, landscape } = params;
-  const people = chapter.people;
-  if (people.length <= 1) {
-    return [
-      {
-        chapterId: chapter.id,
-        chapterTitle: chapter.title,
-        partIndex: null,
-        partCount: 1,
-        people,
-      },
-    ];
-  }
-
-  const fullEst = estimateSlicePages(people, 1, metrics, landscape).estimatedPages;
-  const weights = people.map((p) => {
-    const m = metrics.get(p.id);
-    if (!m) {
-      return 3;
-    }
-    return m.bioWeight + m.citedSourceIds.size * 0.16 + m.placeIds.size * 0.12 + m.mediaIds.size * 0.08;
-  });
-  const totalWeight = weights.reduce((sum, w) => sum + w, 0);
-  let partCount = Math.min(people.length, Math.max(2, Math.ceil((fullEst - 14) / (targetVolumePages - 18))));
-
-  for (let attempt = 0; attempt < 3; attempt++) {
-    const targetWeight = totalWeight / partCount;
-    const cuts: number[] = [0];
-    let start = 0;
-    for (let part = 0; part < partCount - 1; part++) {
-      let acc = 0;
-      let end = start;
-      const maxEnd = people.length - (partCount - 1 - part);
-      while (end < maxEnd && (acc < targetWeight || end === start)) {
-        const nextAcc = acc + (weights[end] ?? 1);
-        if (end > start && nextAcc - targetWeight > targetWeight - acc) {
-          break;
-        }
-        acc = nextAcc;
-        end += 1;
-      }
-      cuts.push(end);
-      start = end;
-    }
-    cuts.push(people.length);
-
-    for (let pass = 0; pass < 3; pass++) {
-      for (let i = 0; i < partCount - 1; i++) {
-        const leftSlice = people.slice(cuts[i], cuts[i + 1]);
-        const rightSlice = people.slice(cuts[i + 1], cuts[i + 2]);
-        const leftEst = estimateSlicePages(leftSlice, 1, metrics, landscape).estimatedPages;
-        const rightEst = estimateSlicePages(rightSlice, 1, metrics, landscape).estimatedPages;
-        if (leftEst - rightEst > 28 && leftSlice.length > 2) {
-          cuts[i + 1] = (cuts[i + 1] ?? 0) - 1;
-        } else if (rightEst - leftEst > 28 && rightSlice.length > 2) {
-          cuts[i + 1] = (cuts[i + 1] ?? 0) + 1;
-        }
-      }
-    }
-
-    let worstEst = 0;
-    for (let i = 0; i < partCount; i++) {
-      const est = estimateSlicePages(
-        people.slice(cuts[i], cuts[i + 1]),
-        1,
-        metrics,
-        landscape
-      ).estimatedPages;
-      if (est > worstEst) {
-        worstEst = est;
-      }
-    }
-
-    if (worstEst <= maxVolumePages || partCount >= people.length || attempt === 2) {
-      const segments: PlannedSegment[] = [];
-      for (let i = 0; i < partCount; i++) {
-        segments.push({
-          chapterId: chapter.id,
-          chapterTitle: chapter.title,
-          partIndex: i + 1,
-          partCount,
-          people: people.slice(cuts[i], cuts[i + 1]),
-        });
-      }
-      return segments;
-    }
-
-    partCount = Math.min(people.length, partCount + 1);
-  }
-
-  return [
-    {
-      chapterId: chapter.id,
-      chapterTitle: chapter.title,
-      partIndex: null,
-      partCount: 1,
-      people,
-    },
-  ];
+function buildVolumeSegments(
+  people: readonly Person[],
+  kinship: readonly ArchiveBundle['kinship'][number][],
+  events: readonly ArchiveBundle['events'][number][]
+): BookVolumeSegmentSummary[] {
+  const chapters = buildChronologicalChapters(people, kinship, events);
+  return chapters.map((ch) => ({
+    chapterId: ch.id,
+    chapterTitle: ch.title,
+    partIndex: null,
+    partCount: 1,
+    label: ch.title,
+    peopleCount: ch.people.length,
+    yearSpan: ch.yearSpan,
+    firstPersonName: ch.people[0]?.full_name ?? '',
+    lastPersonName: ch.people[ch.people.length - 1]?.full_name ?? '',
+  }));
 }
 
 /**
- * Deterministically plans a single- or multi-volume archival PDF set in < 20 ms,
- * using orientation-specific page budgets (340–400p for Portrait 8.5×11;
- * 270–320p for Landscape 11×8.5) and accurate lineage-section classification.
+ * Plans a single- or multi-volume archival PDF set strictly in chronological order
+ * from oldest to youngest (keeping spouses and siblings together in their historical
+ * generation), balanced to 360/420p for Portrait (8.5×11) and 280/330p for Landscape (11×8.5).
  */
 export function planArchivalBookVolumes(params: PlanArchivalBookVolumesParams): BookVolumePlan {
   const landscape = isLandscapeTrimPreset(params.options?.trimPreset);
@@ -653,24 +734,26 @@ export function planArchivalBookVolumes(params: PlanArchivalBookVolumesParams): 
     };
   }
 
-  const chapters = buildOrderedChapters(eligiblePeople, params.siteConfig);
+  const { sorted: orderedPeople, sortYears } = sortPeopleOldestToYoungest(
+    eligiblePeople,
+    params.bundle.kinship,
+    params.bundle.events
+  );
   const metrics = buildPersonMetricsMap(params.bundle);
-  const fullEstimate = estimateSlicePages(eligiblePeople, chapters.length, metrics, landscape);
+  const fullChapters = buildChronologicalChapters(orderedPeople, params.bundle.kinship, params.bundle.events);
+  const fullEstimate = estimateSlicePages(
+    orderedPeople,
+    Math.max(1, fullChapters.length),
+    metrics,
+    landscape
+  );
 
-  if (fullEstimate.estimatedPages <= maxVolumePages) {
-    const segments = chapters.map((ch) =>
-      buildSegmentSummary({
-        chapterId: ch.id,
-        chapterTitle: ch.title,
-        partIndex: null,
-        partCount: 1,
-        people: ch.people,
-      })
-    );
+  if (fullEstimate.estimatedPages <= maxVolumePages || orderedPeople.length <= 1) {
+    const segments = buildVolumeSegments(orderedPeople, params.bundle.kinship, params.bundle.events);
     return {
       isMultiVolume: false,
       totalVolumes: 1,
-      totalPeopleCount: eligiblePeople.length,
+      totalPeopleCount: orderedPeople.length,
       totalEstimatedPages: fullEstimate.estimatedPages,
       maxVolumePages,
       volumes: [
@@ -680,153 +763,167 @@ export function planArchivalBookVolumes(params: PlanArchivalBookVolumesParams): 
           romanNumeral: 'I',
           volumeKey: 'vol-1',
           title: 'Complete Edition',
-          subtitle: buildVolumeSubtitle(segments),
-          peopleCount: eligiblePeople.length,
+          subtitle: buildChronologicalVolumeSubtitle(orderedPeople, sortYears),
+          peopleCount: orderedPeople.length,
           citedSourcesCount: fullEstimate.citedSourcesCount,
           mediaCount: fullEstimate.mediaCount,
           estimatedPages: fullEstimate.estimatedPages,
-          personIds: eligiblePeople.map((p) => p.id),
+          personIds: orderedPeople.map((p) => p.id),
           segments,
         },
       ],
     };
   }
 
-  const segments: PlannedSegment[] = [];
-  for (const chapter of chapters) {
-    const chapterEst = estimateSlicePages(chapter.people, 1, metrics, landscape).estimatedPages;
-    if (chapterEst <= maxVolumePages) {
-      segments.push({
-        chapterId: chapter.id,
-        chapterTitle: chapter.title,
-        partIndex: null,
-        partCount: 1,
-        people: chapter.people,
-      });
-    } else {
-      segments.push(
-        ...splitChapterIntoBalancedParts({
-          chapter,
-          metrics,
-          targetVolumePages,
-          maxVolumePages,
-          landscape,
-        })
-      );
+  // Build spouse lookup so cut boundaries avoid splitting a husband & wife across adjacent volumes
+  const spousePairs = new Set<string>();
+  for (const edge of params.bundle.kinship) {
+    if (edge.relation === 'spouse') {
+      spousePairs.add(`${edge.from}::${edge.to}`);
+      spousePairs.add(`${edge.to}::${edge.from}`);
     }
   }
 
-  // Optimal contiguous DP partitioning:
-  // 1) Minimizes total volume count K such that every volume <= maxVolumePages
-  // 2) Among valid K-volume partitions, minimizes squared deviation so no tiny orphan volume is left at the end
-  const nSegs = segments.length;
-  const costMatrix: number[][] = Array.from({ length: nSegs }, () => Array.from({ length: nSegs }, () => 0));
-  for (let i = 0; i < nSegs; i++) {
-    for (let j = i; j < nSegs; j++) {
-      const sliceSegs = segments.slice(i, j + 1);
-      const slicePeople = sliceSegs.flatMap((seg) => seg.people);
-      const uniqueChapters = new Set(sliceSegs.map((seg) => seg.chapterId));
-      const row = costMatrix[i];
-      if (row) {
-        row[j] = estimateSlicePages(slicePeople, uniqueChapters.size, metrics, landscape).estimatedPages;
+  const weights = orderedPeople.map((p) => {
+    const m = metrics.get(p.id);
+    if (!m) {
+      return 3;
+    }
+    return m.bioWeight + m.citedSourceIds.size * 0.16 + m.placeIds.size * 0.12 + m.mediaIds.size * 0.08;
+  });
+  const totalWeight = weights.reduce((sum, w) => sum + w, 0);
+
+  let volumeCount = Math.min(
+    orderedPeople.length,
+    Math.max(2, Math.ceil((fullEstimate.estimatedPages - 14) / Math.max(12, targetVolumePages - 18)))
+  );
+
+  let finalCuts: number[] = [0, orderedPeople.length];
+
+  for (let attempt = 0; attempt < 4; attempt++) {
+    const targetW = totalWeight / volumeCount;
+    const cuts: number[] = [0];
+    let start = 0;
+    for (let v = 0; v < volumeCount - 1; v++) {
+      let acc = 0;
+      let end = start;
+      const maxEnd = orderedPeople.length - (volumeCount - 1 - v);
+      while (end < maxEnd && (acc < targetW || end === start)) {
+        const nextAcc = acc + (weights[end] ?? 1);
+        if (end > start && nextAcc - targetW > targetW - acc) {
+          break;
+        }
+        acc = nextAcc;
+        end += 1;
       }
+      cuts.push(end);
+      start = end;
     }
-  }
+    cuts.push(orderedPeople.length);
 
-  let packed: PlannedSegment[][] | null = null;
-  for (let k = 1; k <= nSegs; k++) {
-    // dp[v][idx] = best balanced score partitioning segments[0..idx-1] into v volumes
-    const INF = Number.POSITIVE_INFINITY;
-    const dp: number[][] = Array.from({ length: k + 1 }, () => Array.from({ length: nSegs + 1 }, () => INF));
-    const prevCut: number[][] = Array.from({ length: k + 1 }, () =>
-      Array.from({ length: nSegs + 1 }, () => -1)
-    );
-    if (dp[0]) {
-      dp[0][0] = 0;
-    }
-
-    const idealMean = fullEstimate.estimatedPages / k;
-    for (let v = 1; v <= k; v++) {
-      for (let end = v; end <= nSegs - (k - v); end++) {
-        for (let start = v - 1; start < end; start++) {
-          const prevScore = dp[v - 1]?.[start] ?? INF;
-          if (!Number.isFinite(prevScore)) {
-            continue;
-          }
-          const pages = costMatrix[start]?.[end - 1] ?? INF;
-          // Allow single-segment volumes even if slightly over maxVolumePages when unsplittable
-          if (pages > maxVolumePages && end - start > 1) {
-            continue;
-          }
-          if (pages > maxVolumePages && k < nSegs) {
-            continue;
-          }
-          const diff = pages - idealMean;
-          const orphanPenalty = pages < 140 ? (140 - pages) * 80 : 0;
-          const score = prevScore + diff * diff + orphanPenalty;
-          const curBest = dp[v]?.[end] ?? INF;
-          if (score < curBest) {
-            const dpRow = dp[v];
-            const cutRow = prevCut[v];
-            if (dpRow && cutRow) {
-              dpRow[end] = score;
-              cutRow[end] = start;
-            }
-          }
+    // Smooth boundaries across 6 passes using exact set-deduped volume page estimates
+    for (let pass = 0; pass < 6; pass++) {
+      for (let i = 0; i < volumeCount - 1; i++) {
+        const leftSlice = orderedPeople.slice(cuts[i], cuts[i + 1]);
+        const rightSlice = orderedPeople.slice(cuts[i + 1], cuts[i + 2]);
+        const leftEst = estimateSlicePages(leftSlice, 2, metrics, landscape).estimatedPages;
+        const rightEst = estimateSlicePages(rightSlice, 2, metrics, landscape).estimatedPages;
+        if (leftEst - rightEst > 22 && leftSlice.length > 1) {
+          cuts[i + 1] = (cuts[i + 1] ?? 0) - 1;
+        } else if (rightEst - leftEst > 22 && rightSlice.length > 1) {
+          cuts[i + 1] = (cuts[i + 1] ?? 0) + 1;
         }
       }
     }
 
-    if (Number.isFinite(dp[k]?.[nSegs] ?? INF)) {
-      const result: PlannedSegment[][] = [];
-      let curEnd = nSegs;
-      for (let v = k; v >= 1; v--) {
-        const start = prevCut[v]?.[curEnd] ?? 0;
-        result.unshift(segments.slice(start, curEnd));
-        curEnd = start;
+    // Gentle spouse-pair nudge: if the two people straddling a cut are spouses, nudge by 1 if safe
+    for (let i = 1; i < volumeCount; i++) {
+      const cutIdx = cuts[i] ?? 0;
+      const leftLast = orderedPeople[cutIdx - 1];
+      const rightFirst = orderedPeople[cutIdx];
+      if (!leftLast || !rightFirst || !spousePairs.has(`${leftLast.id}::${rightFirst.id}`)) {
+        continue;
       }
-      packed = result;
+      const leftLen = cutIdx - (cuts[i - 1] ?? 0);
+      const rightLen = (cuts[i + 1] ?? orderedPeople.length) - cutIdx;
+      if (rightLen > 1) {
+        const tryAddLeft = estimateSlicePages(
+          orderedPeople.slice(cuts[i - 1], cutIdx + 1),
+          2,
+          metrics,
+          landscape
+        ).estimatedPages;
+        if (tryAddLeft <= maxVolumePages) {
+          cuts[i] = cutIdx + 1;
+          continue;
+        }
+      }
+      if (leftLen > 1) {
+        const tryAddRight = estimateSlicePages(
+          orderedPeople.slice(cutIdx - 1, cuts[i + 1]),
+          2,
+          metrics,
+          landscape
+        ).estimatedPages;
+        if (tryAddRight <= maxVolumePages) {
+          cuts[i] = cutIdx - 1;
+        }
+      }
+    }
+
+    let worstPages = 0;
+    for (let i = 0; i < volumeCount; i++) {
+      const est = estimateSlicePages(
+        orderedPeople.slice(cuts[i], cuts[i + 1]),
+        2,
+        metrics,
+        landscape
+      ).estimatedPages;
+      if (est > worstPages) {
+        worstPages = est;
+      }
+    }
+
+    finalCuts = cuts;
+    if (worstPages <= maxVolumePages || volumeCount >= orderedPeople.length || attempt === 3) {
       break;
     }
+    volumeCount = Math.min(orderedPeople.length, volumeCount + 1);
   }
 
-  if (!packed) {
-    packed = segments.map((seg) => [seg]);
-  }
-
-  const totalVolumes = packed.length;
+  const totalVolumes = finalCuts.length - 1;
   const totalRoman = toRomanUpper(totalVolumes);
 
-  const volumes: BookVolumePlanEntry[] = packed.map((segs, idx) => {
+  const volumes: BookVolumePlanEntry[] = [];
+  for (let idx = 0; idx < totalVolumes; idx++) {
     const volumeNumber = idx + 1;
     const romanNumeral = toRomanUpper(volumeNumber);
-    const people = segs.flatMap((s) => s.people);
-    const uniqueChapterIds = new Set(segs.map((s) => s.chapterId));
-    const est = estimateSlicePages(people, uniqueChapterIds.size, metrics, landscape);
-    const segmentSummaries = segs.map(buildSegmentSummary);
+    const slicePeople = orderedPeople.slice(finalCuts[idx], finalCuts[idx + 1]);
+    const segments = buildVolumeSegments(slicePeople, params.bundle.kinship, params.bundle.events);
+    const est = estimateSlicePages(slicePeople, Math.max(1, segments.length), metrics, landscape);
 
-    return {
+    volumes.push({
       volumeNumber,
       totalVolumes,
       romanNumeral,
       volumeKey: `vol-${volumeNumber}`,
       title: totalVolumes === 1 ? 'Complete Edition' : `Volume ${romanNumeral} of ${totalRoman}`,
-      subtitle: buildVolumeSubtitle(segmentSummaries),
-      peopleCount: people.length,
+      subtitle: buildChronologicalVolumeSubtitle(slicePeople, sortYears),
+      peopleCount: slicePeople.length,
       citedSourcesCount: est.citedSourcesCount,
       mediaCount: est.mediaCount,
       estimatedPages: est.estimatedPages,
-      personIds: people.map((p) => p.id),
-      segments: segmentSummaries,
-    };
-  });
+      personIds: slicePeople.map((p) => p.id),
+      segments,
+    });
+  }
 
   const totalEstimatedPages = volumes.reduce((sum, v) => sum + v.estimatedPages, 0);
 
   return {
     isMultiVolume: totalVolumes > 1,
     totalVolumes,
-    totalPeopleCount: eligiblePeople.length,
+    totalPeopleCount: orderedPeople.length,
     totalEstimatedPages,
     maxVolumePages,
     volumes,

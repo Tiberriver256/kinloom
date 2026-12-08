@@ -2548,6 +2548,7 @@ export function createBookPublishingServerPlugin(
                   includeLiving: false,
                   allowLivingPortraits: false,
                   acknowledgeReviewFlags: true,
+                  chapterGrouping: 'chronological',
                   branchId: effectiveSpec.branchId || undefined,
                   mediaBaseUrl: ctx.url.origin,
                   imageDimensionsByFile,

@@ -147,6 +147,9 @@ export {
   type BookVolumePlan,
   type BookVolumePlanEntry,
   type BookVolumeSegmentSummary,
+  buildChronologicalChapters,
+  buildChronologicalSortYears,
+  type ChronologicalChapterSlice,
   DEFAULT_MAX_VOLUME_PAGES,
   DEFAULT_TARGET_VOLUME_PAGES,
   doesPersonMatchLineageSection,
@@ -159,4 +162,5 @@ export {
   PORTRAIT_TARGET_VOLUME_PAGES,
   planArchivalBookVolumes,
   resolveVolumePageBudget,
+  sortPeopleOldestToYoungest,
 } from './bookPublishing/volumePlanner.js';

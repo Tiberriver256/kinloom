@@ -278,7 +278,10 @@ export {
   type BookVolumePlan,
   type BookVolumePlanEntry,
   type BookVolumeSegmentSummary,
+  buildChronologicalChapters,
+  buildChronologicalSortYears,
   buildCoverDimensionsFromValues,
+  type ChronologicalChapterSlice,
   CLOUDFLARE_BROWSER_BINDING_PDF_ENDPOINT,
   CLOUDFLARE_BROWSER_QUICK_ACTION_MIN_COMPATIBILITY_DATE,
   type CloudflareBrowserBinding,
@@ -346,6 +349,7 @@ export {
   SPINE_TEXT_MIN_PAGES,
   SPINE_TEXT_MIN_WIDTH_IN,
   signLuluWebhookHmacHex,
+  sortPeopleOldestToYoungest,
   stampPdfPrepressBoxes,
   verifyLuluWebhookHmac,
 } from './plugins/bookPublishing.js';

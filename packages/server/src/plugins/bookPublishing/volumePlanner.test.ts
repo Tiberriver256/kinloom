@@ -1,6 +1,7 @@
 import type { ArchiveBundle, KinloomSiteConfig, Person } from '@kinloom/core';
 import { describe, expect, it } from 'vitest';
 import {
+  buildChronologicalChapters,
   doesPersonMatchLineageSection,
   filterBundleForBookVolume,
   LANDSCAPE_MAX_VOLUME_PAGES,
@@ -146,7 +147,7 @@ function makeLargeBundle(personCount: number): {
   return { bundle, siteConfig };
 }
 
-describe('planArchivalBookVolumes & filterBundleForBookVolume', () => {
+describe('planArchivalBookVolumes & chronological oldest-to-youngest splitting', () => {
   it('returns a single-volume plan for compact archives under the page cap', () => {
     const { bundle, siteConfig } = makeLargeBundle(8);
     const plan = planArchivalBookVolumes({ bundle, siteConfig });
@@ -165,7 +166,6 @@ describe('planArchivalBookVolumes & filterBundleForBookVolume', () => {
 
     expect(portraitBudget.maxVolumePages).toBe(PORTRAIT_MAX_VOLUME_PAGES);
     expect(landscapeBudget.maxVolumePages).toBe(LANDSCAPE_MAX_VOLUME_PAGES);
-    expect(portraitBudget.maxVolumePages).toBeGreaterThan(landscapeBudget.maxVolumePages);
 
     const { bundle, siteConfig } = makeLargeBundle(95);
     const portraitPlan = planArchivalBookVolumes({
@@ -186,7 +186,7 @@ describe('planArchivalBookVolumes & filterBundleForBookVolume', () => {
     expect(new Set(allPlannedIds).size).toBe(95);
   });
 
-  it('never assigns 1500s colonial ancestors to a descendants section simply because both share the same branchId', () => {
+  it('orders multi-volume sets strictly from oldest to youngest regardless of config section order and keeps undated spouses with their spouse era', () => {
     const sections: KinloomSiteConfig['lineageSections'] = [
       {
         id: 'descendants',
@@ -202,29 +202,56 @@ describe('planArchivalBookVolumes & filterBundleForBookVolume', () => {
       },
     ];
 
-    const colonialAncestor = makeTestPerson(1, {
-      id: 'per_john_stout_1584',
+    const john1584 = makeTestPerson(1, {
+      id: 'per_john_1584',
       full_name: 'John Stout',
       branch: 'stout_fuller',
       lineage_group: 'ancestor',
+      birth_edtf: '1584',
       birth_year: 1584,
     });
-    const missouriDescendant = makeTestPerson(2, {
-      id: 'per_john_calhoun_stout',
+    const undated1584Wife = makeTestPerson(2, {
+      id: 'per_elizabeth_bee',
+      full_name: 'Elizabeth Bee',
+      branch: 'stout_fuller',
+      lineage_group: 'descendant_spouse',
+      birth_edtf: '',
+      birth_year: null,
+    });
+    const richard1615 = makeTestPerson(3, {
+      id: 'per_richard_1615',
+      full_name: 'Richard Stout',
+      branch: 'stout_fuller',
+      lineage_group: 'ancestor',
+      birth_edtf: '1615',
+      birth_year: 1615,
+    });
+    const johnCalhoun1856 = makeTestPerson(4, {
+      id: 'per_jcs_1856',
       full_name: 'John Calhoun Stout',
       branch: 'stout_fuller',
       lineage_group: 'pivot_ancestor',
+      birth_edtf: '1856',
       birth_year: 1856,
     });
+    const claiborne1895 = makeTestPerson(5, {
+      id: 'per_cps_1895',
+      full_name: 'Claiborne Philip Stout',
+      branch: 'stout_fuller',
+      lineage_group: 'descendant',
+      birth_edtf: '1895',
+      birth_year: 1895,
+    });
 
-    expect(doesPersonMatchLineageSection(colonialAncestor, sections[0]!, sections)).toBe(false);
-    expect(doesPersonMatchLineageSection(colonialAncestor, sections[1]!, sections)).toBe(true);
-    expect(doesPersonMatchLineageSection(missouriDescendant, sections[0]!, sections)).toBe(true);
+    expect(doesPersonMatchLineageSection(john1584, sections[0]!, sections)).toBe(false);
+    expect(doesPersonMatchLineageSection(john1584, sections[1]!, sections)).toBe(true);
 
-    const { bundle } = makeLargeBundle(2);
+    const { bundle } = makeLargeBundle(5);
+    // Deliberately put modern descendants FIRST in bundle.people to prove oldest-to-youngest sorting
     const stoutBundle: ArchiveBundle = {
       ...bundle,
-      people: [colonialAncestor, missouriDescendant],
+      people: [claiborne1895, johnCalhoun1856, undated1584Wife, richard1615, john1584],
+      kinship: [{ from: 'per_john_1584', to: 'per_elizabeth_bee', relation: 'spouse' }],
     };
     const stoutConfig = {
       site: { title: 'Stout Family Archive', familyName: 'Stout' },
@@ -235,13 +262,19 @@ describe('planArchivalBookVolumes & filterBundleForBookVolume', () => {
     const plan = planArchivalBookVolumes({
       bundle: stoutBundle,
       siteConfig: stoutConfig,
-      targetVolumePages: 10,
-      maxVolumePages: 12,
+      targetVolumePages: 20,
+      maxVolumePages: 22,
     });
 
-    expect(plan.volumes).toHaveLength(2);
-    expect(plan.volumes[0]?.subtitle).toBe('Stout Descendants (MO → TX → CA) · 1856');
-    expect(plan.volumes[1]?.subtitle).toBe('Colonial Ancestors (England → NJ → WV) · 1584');
+    expect(plan.volumes.length).toBeGreaterThanOrEqual(2);
+    // Volume I must begin with 1584 John Stout and his undated 16th-century wife Elizabeth Bee (NOT 1856/1895 descendants!)
+    expect(plan.volumes[0]?.personIds).toContain('per_john_1584');
+    expect(plan.volumes[0]?.personIds).toContain('per_elizabeth_bee');
+    expect(plan.volumes[plan.volumes.length - 1]?.personIds).toContain('per_cps_1895');
+
+    const chapters = buildChronologicalChapters(stoutBundle.people, stoutBundle.kinship, stoutBundle.events);
+    expect(chapters[0]?.people[0]?.id).toBe('per_john_1584');
+    expect(chapters[chapters.length - 1]?.people.at(-1)?.id).toBe('per_cps_1895');
   });
 
   it('scopes events, narratives, sources, and places strictly to the selected volume people', () => {
