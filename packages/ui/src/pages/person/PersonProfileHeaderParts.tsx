@@ -481,10 +481,6 @@ export const PersonHeaderFamilyResidenceDisclosure: React.FC<{
     readonly expanded: boolean | null;
   }>({ personId: person.id, expanded: null });
 
-  if (toggleState.personId !== person.id) {
-    setToggleState({ personId: person.id, expanded: null });
-  }
-
   useEffect(() => {
     if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
       return;
