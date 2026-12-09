@@ -957,9 +957,13 @@
   }
 
   .bp-actions-row :global(button),
+  .bp-download-links :global(a),
   .bp-volume-card-actions :global(button),
-  .bp-volume-card-actions .bp-download-link {
+  .bp-volume-card-actions :global(a),
+  .bp-volume-card-actions .bp-download-link,
+  .bp-error-actions :global(button) {
     width: 100%;
+    box-sizing: border-box;
     justify-content: center;
   }
 }
