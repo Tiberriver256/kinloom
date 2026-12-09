@@ -463,8 +463,6 @@ export const TutorialStepStage: React.FC<TutorialStepStageProps> = ({
 
     <TutorialMediaStage
       step={activeStep}
-      stepIndex={clampedStepIndex}
-      totalSteps={activeChapter.steps.length}
       baseUrl={baseUrl}
       mediaBaseUrl={mediaBaseUrl}
       reducedMotionOverride={reducedMotionOverride}

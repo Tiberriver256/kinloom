@@ -356,13 +356,7 @@ describe('TutorialMediaStage graceful video, reduced-motion, and zero-CDN fallba
 
   it('renders HTML5 video with captions track, degrades to static slide on error, honors reduced motion, and renders card-only mode with zero media', async () => {
     const videoMount = await mountComponent(
-      <TutorialMediaStage
-        step={stepWithMedia}
-        stepIndex={0}
-        totalSteps={2}
-        baseUrl="/"
-        reducedMotionOverride={false}
-      />
+      <TutorialMediaStage step={stepWithMedia} baseUrl="/" reducedMotionOverride={false} />
     );
 
     const videoEl = videoMount.container.querySelector('video');
@@ -382,13 +376,7 @@ describe('TutorialMediaStage graceful video, reduced-motion, and zero-CDN fallba
 
     // Reduced motion -> shows static slide directly without video element
     const reducedMount = await mountComponent(
-      <TutorialMediaStage
-        step={stepWithMedia}
-        stepIndex={0}
-        totalSteps={2}
-        baseUrl="/"
-        reducedMotionOverride={true}
-      />
+      <TutorialMediaStage step={stepWithMedia} baseUrl="/" reducedMotionOverride={true} />
     );
     expect(reducedMount.container.querySelector('video')).toBeNull();
     expect(reducedMount.container.querySelector('img')?.getAttribute('alt')).toBe(
@@ -399,12 +387,7 @@ describe('TutorialMediaStage graceful video, reduced-motion, and zero-CDN fallba
 
     // Zero media -> pure archival card fallback without duplicate step badge or raw route pill
     const cardMount = await mountComponent(
-      <TutorialMediaStage
-        step={{ ...stepWithMedia, media: undefined }}
-        stepIndex={0}
-        totalSteps={2}
-        baseUrl="/"
-      />
+      <TutorialMediaStage step={{ ...stepWithMedia, media: undefined }} baseUrl="/" />
     );
     expect(cardMount.container.querySelector('[data-testid="tutorial-card-stage"]')).not.toBeNull();
     expect(cardMount.container.querySelector('video')).toBeNull();
@@ -809,8 +792,6 @@ describe('Issue #126 regressions: mobile flex-shrink, HTML5 source/image fallbac
     const mounted = await mountComponent(
       <TutorialMediaStage
         step={stepWithBothSources}
-        stepIndex={0}
-        totalSteps={2}
         baseUrl="/"
         reducedMotionOverride={false}
         onModeKindChange={(kind) => {
@@ -853,8 +834,6 @@ describe('Issue #126 regressions: mobile flex-shrink, HTML5 source/image fallbac
             posterAlt: 'WebM only visual',
           },
         }}
-        stepIndex={0}
-        totalSteps={1}
         baseUrl="/"
         reducedMotionOverride={false}
       />

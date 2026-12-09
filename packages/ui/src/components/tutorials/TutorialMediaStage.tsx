@@ -8,8 +8,6 @@ import styles from './TutorialModal.module.css';
 
 export interface TutorialMediaStageProps {
   readonly step: KinloomTutorialStep;
-  readonly stepIndex?: number | undefined;
-  readonly totalSteps?: number | undefined;
   readonly baseUrl: string;
   readonly mediaBaseUrl?: string | undefined;
   readonly reducedMotionOverride?: boolean | undefined;
