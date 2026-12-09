@@ -13,7 +13,7 @@ import { COMMAND_BAR_QUICK_ACTIONS } from '../lib/searchPreview.js';
 import { formatEventCount, KINLOOM_VOCABULARY } from '../lib/vocabulary.js';
 import { PersonPage } from '../pages/PersonPage.js';
 import { TreePage } from '../pages/TreePage.js';
-import { ExplorerTopBar, resolveOverflowNavSection } from './ExplorerTopBar.js';
+import { ExplorerTopBar, resolveOverflowNavSection, resolveSharePageContext } from './ExplorerTopBar.js';
 import { SourceReaderDrawer } from './SourceReaderDrawer.js';
 import { AuthStatusBanner, getInviteStripDismissKey } from './wiki/AuthStatusBanner.js';
 
@@ -1158,6 +1158,250 @@ describe('PersonPage biography narratives and plain-English copy', () => {
         writable: true,
         value: originalMatchMedia,
       });
+    }
+  });
+
+  it('suppresses living-person names and shows privacy cue when sharing from PersonPage or ExplorerTopBar on private archives', async () => {
+    const { bundle: privateBundle } = compileArchive({
+      siteConfig,
+      mode: 'private',
+      people: [
+        {
+          id: 'p_sidney',
+          slug: 'sidney-jones',
+          full_name: 'Sidney Jones',
+          given_name: 'Sidney',
+          surname: 'Jones',
+          alt_names: [],
+          sex: 'U',
+          is_living: true,
+          lineage_group: 'branch_member',
+          birth_edtf: '1992-05-10',
+          death_edtf: '',
+          portrait_url: null,
+        },
+        {
+          id: 'p_alex',
+          slug: 'josé-garcia',
+          full_name: 'José Garcia',
+          given_name: 'José',
+          surname: 'Garcia',
+          alt_names: [],
+          sex: 'M',
+          is_living: false,
+          lineage_group: 'pivot_ancestor',
+          birth_edtf: '1880-01-01',
+          death_edtf: '1955-06-15',
+          portrait_url: null,
+        },
+      ],
+      places: [
+        {
+          id: 'pl_oxford',
+          slug: 'oxford-ma',
+          full_name: 'Oxford, Massachusetts',
+          name: 'Oxford',
+          place_type: 'town',
+          parent_id: null,
+          lat: 42.1168,
+          lng: -71.8648,
+        },
+      ],
+      events: [],
+      sources: [],
+      kinship: [],
+    });
+
+    const peopleBySlug = new Map(privateBundle.people.map((p) => [p.slug, p]));
+    const placesBySlug = new Map(privateBundle.places.map((p) => [p.slug, p]));
+
+    expect(
+      resolveSharePageContext('archive', '/person/sidney-jones', '', peopleBySlug, placesBySlug)
+    ).toEqual({
+      targetPath: '/',
+      isLiving: false,
+    });
+    expect(
+      resolveSharePageContext('page', '/person/sidney-jones', '?tab=timeline', peopleBySlug, placesBySlug)
+    ).toEqual({
+      targetPath: '/person/sidney-jones?tab=timeline',
+      pageTitle: 'Sidney Jones',
+      isLiving: true,
+    });
+    expect(
+      resolveSharePageContext('page', '/person/jos%C3%A9-garcia', '', peopleBySlug, placesBySlug)
+    ).toEqual({
+      targetPath: '/person/jos%C3%A9-garcia',
+      pageTitle: 'José Garcia',
+      isLiving: false,
+    });
+    expect(resolveSharePageContext('page', '/place/oxford-ma', '', peopleBySlug, placesBySlug)).toEqual({
+      targetPath: '/place/oxford-ma',
+      pageTitle: 'Oxford, Massachusetts',
+      isLiving: false,
+    });
+    expect(resolveSharePageContext('page', '/person/%E0%A4%A', '', peopleBySlug, placesBySlug)).toEqual({
+      targetPath: '/person/%E0%A4%A',
+      isLiving: false,
+    });
+    expect(resolveSharePageContext('page', '/place/%E0%A4%A', '', peopleBySlug, placesBySlug)).toEqual({
+      targetPath: '/place/%E0%A4%A',
+      isLiving: false,
+    });
+    expect(resolveSharePageContext('page', '/person/unknown-slug', '', peopleBySlug, placesBySlug)).toEqual({
+      targetPath: '/person/unknown-slug',
+      isLiving: false,
+    });
+    expect(resolveSharePageContext('page', '/place/unknown-place', '', peopleBySlug, placesBySlug)).toEqual({
+      targetPath: '/place/unknown-place',
+      isLiving: false,
+    });
+    expect(resolveSharePageContext('page', '/tree', '', peopleBySlug, placesBySlug)).toEqual({
+      targetPath: '/tree',
+      isLiving: false,
+    });
+
+    const dataSource: ArchiveDataSource = {
+      loadArchive: async () => ({ bundle: privateBundle, etag: '"r1"', notModified: false }),
+      loadReadings: async () => null,
+      getOrCreatePersonalShareInvite: async ({ next } = {}) => ({
+        invite: {
+          token: 'inv_living_1',
+          label: 'Shared by Alex',
+          created_by: 'alex@example.com',
+          created_at: '2026-11-29T00:00:00Z',
+          expires_at: '2026-12-29T00:00:00Z',
+          revoked_at: null,
+          uses: 0,
+          last_used_at: null,
+        },
+        invite_url: 'https://archive.example.com/invite/inv_living_1',
+        share_url: `https://archive.example.com/invite/inv_living_1?next=${encodeURIComponent(next ?? '/')}`,
+        reused: false,
+      }),
+    };
+
+    const editorSession = {
+      authenticated: true,
+      principal_kind: 'user' as const,
+      email: 'alex@example.com',
+      displayName: 'Alex Garcia',
+      role: 'editor' as const,
+    };
+
+    // 1. Sharing a living person from PersonPage WikiActionBar suppresses full_name and displays privacy cue
+    const personView = renderIntoDom(
+      <MemoryRouter initialEntries={['/person/sidney-jones']}>
+        <ArchiveProvider
+          siteConfig={siteConfig}
+          initialBundle={privateBundle}
+          dataSource={dataSource}
+          session={editorSession}
+        >
+          <Routes>
+            <Route path="/person/:slug" element={<PersonPage />} />
+          </Routes>
+        </ArchiveProvider>
+      </MemoryRouter>
+    );
+    try {
+      const sharePageBtn = (await waitForLazySelector(
+        personView.container,
+        '[data-testid="share-page-btn"]'
+      )) as HTMLButtonElement | null;
+      expect(sharePageBtn).not.toBeNull();
+      expect(sharePageBtn?.getAttribute('aria-label')).toBe('Share this page');
+
+      await act(async () => {
+        sharePageBtn?.click();
+        await Promise.resolve();
+      });
+      const modal = await waitForLazySelector(document.body, '[data-testid="share-invite-modal"]');
+      await act(async () => {
+        await Promise.resolve();
+      });
+      expect(modal).not.toBeNull();
+      expect(modal?.textContent).toContain('Share this page');
+      expect(modal?.textContent).not.toContain('Sidney Jones');
+      expect(modal?.textContent).toContain(
+        'Includes private details for living family — share only with trusted relatives.'
+      );
+    } finally {
+      personView.unmount();
+    }
+
+    // 2. Sharing a living person from ExplorerTopBar suppresses full_name and displays privacy cue
+    const topBarLivingView = renderIntoDom(
+      <MemoryRouter initialEntries={['/person/sidney-jones']}>
+        <ArchiveProvider
+          siteConfig={siteConfig}
+          initialBundle={privateBundle}
+          dataSource={dataSource}
+          session={editorSession}
+        >
+          <ExplorerTopBar />
+        </ArchiveProvider>
+      </MemoryRouter>
+    );
+    try {
+      await act(async () => {
+        await Promise.resolve();
+      });
+      const topBarShareBtn = topBarLivingView.container.querySelector<HTMLButtonElement>(
+        '[data-testid="topbar-share-btn"]'
+      );
+      expect(topBarShareBtn).not.toBeNull();
+      await act(async () => {
+        topBarShareBtn?.click();
+        await Promise.resolve();
+      });
+      const modal = await waitForLazySelector(document.body, '[data-testid="share-invite-modal"]');
+      await act(async () => {
+        await Promise.resolve();
+      });
+      expect(modal).not.toBeNull();
+      expect(modal?.textContent).toContain('Share this page');
+      expect(modal?.textContent).not.toContain('Sidney Jones');
+      expect(modal?.textContent).toContain(
+        'Includes private details for living family — share only with trusted relatives.'
+      );
+    } finally {
+      topBarLivingView.unmount();
+    }
+
+    // 3. Sharing a place from ExplorerTopBar keeps titled copy and omits the living-family privacy cue
+    const topBarPlaceView = renderIntoDom(
+      <MemoryRouter initialEntries={['/place/oxford-ma']}>
+        <ArchiveProvider
+          siteConfig={siteConfig}
+          initialBundle={privateBundle}
+          dataSource={dataSource}
+          session={editorSession}
+        >
+          <ExplorerTopBar />
+        </ArchiveProvider>
+      </MemoryRouter>
+    );
+    try {
+      await act(async () => {
+        await Promise.resolve();
+      });
+      const topBarShareBtn = topBarPlaceView.container.querySelector<HTMLButtonElement>(
+        '[data-testid="topbar-share-btn"]'
+      );
+      await act(async () => {
+        topBarShareBtn?.click();
+        await Promise.resolve();
+      });
+      const modal = await waitForLazySelector(document.body, '[data-testid="share-invite-modal"]');
+      await act(async () => {
+        await Promise.resolve();
+      });
+      expect(modal).not.toBeNull();
+      expect(modal?.textContent).toContain('Share Oxford, Massachusetts');
+      expect(modal?.textContent).not.toContain('Includes private details for living family');
+    } finally {
+      topBarPlaceView.unmount();
     }
   });
 });

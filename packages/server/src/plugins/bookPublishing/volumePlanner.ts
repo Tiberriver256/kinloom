@@ -28,6 +28,42 @@ export const LANDSCAPE_MAX_VOLUME_PAGES = 330;
 export const DEFAULT_TARGET_VOLUME_PAGES = PORTRAIT_TARGET_VOLUME_PAGES;
 export const DEFAULT_MAX_VOLUME_PAGES = PORTRAIT_MAX_VOLUME_PAGES;
 
+/**
+ * Single-volume embedded media byte budgets so photo-rich family archives stay safely
+ * below Cloudflare Workers' 128 MiB isolate ceiling and Browser Rendering single-request
+ * PDF payload limits even when compacted page counts fit under maxVolumePages.
+ */
+export const TARGET_VOLUME_MEDIA_BYTES = 34 * 1024 * 1024;
+export const MAX_VOLUME_MEDIA_BYTES = 46 * 1024 * 1024;
+export const DEFAULT_UNPROBED_IMAGE_BYTES = 1_250_000;
+
+export function estimateRenderableImageBytes(
+  rawUri: string | null | undefined,
+  mediaBytesByFile?: Readonly<Record<string, number>>
+): number {
+  const uri = rawUri?.trim() ?? '';
+  if (!uri || !isRenderableImageUri(uri)) {
+    return 0;
+  }
+  if (uri.startsWith('data:image/')) {
+    const commaIdx = uri.indexOf(',');
+    const payloadLen = commaIdx >= 0 ? Math.max(0, uri.length - commaIdx - 1) : uri.length;
+    return Math.max(1, Math.floor((payloadLen * 3) / 4));
+  }
+  if (mediaBytesByFile) {
+    const direct = mediaBytesByFile[uri];
+    if (typeof direct === 'number' && Number.isFinite(direct) && direct >= 0) {
+      return direct;
+    }
+    const altKey = uri.startsWith('/') ? uri.slice(1) : `/${uri}`;
+    const alt = mediaBytesByFile[altKey];
+    if (typeof alt === 'number' && Number.isFinite(alt) && alt >= 0) {
+      return alt;
+    }
+  }
+  return DEFAULT_UNPROBED_IMAGE_BYTES;
+}
+
 export function isLandscapeTrimPreset(trimPreset?: BookTrimPresetId): boolean {
   if (!trimPreset) {
     return false;
@@ -95,6 +131,9 @@ export interface PlanArchivalBookVolumesParams {
   readonly options?: BookCompileOptions | undefined;
   readonly targetVolumePages?: number | undefined;
   readonly maxVolumePages?: number | undefined;
+  readonly mediaBytesByFile?: Readonly<Record<string, number>> | undefined;
+  readonly targetVolumeMediaBytes?: number | undefined;
+  readonly maxVolumeMediaBytes?: number | undefined;
 }
 
 export interface ChronologicalChapterSlice {
@@ -114,12 +153,14 @@ interface PersonMetrics {
   readonly mediaIds: ReadonlySet<string>;
   readonly proofMediaIds: ReadonlySet<string>;
   readonly exhibitionMediaIds: ReadonlySet<string>;
+  readonly renderableImageFiles: ReadonlySet<string>;
   readonly personExhibitionChunks: number;
 }
 
 interface VolumeMetricsContext {
   readonly byPerson: ReadonlyMap<string, PersonMetrics>;
   readonly sourceCharsById: ReadonlyMap<string, number>;
+  readonly imageBytesByFile: ReadonlyMap<string, number>;
 }
 
 interface TrimDensityProfile {
@@ -693,7 +734,10 @@ export function filterBundleForBookVolume(
   };
 }
 
-function buildVolumeMetricsContext(bundle: ArchiveBundle): VolumeMetricsContext {
+function buildVolumeMetricsContext(
+  bundle: ArchiveBundle,
+  mediaBytesByFile?: Readonly<Record<string, number>>
+): VolumeMetricsContext {
   const validSourceIds = new Set<string>();
   const sourceCharsById = new Map<string, number>();
   for (const source of bundle.sources) {
@@ -826,6 +870,18 @@ function buildVolumeMetricsContext(bundle: ArchiveBundle): VolumeMetricsContext 
     }
   }
 
+  const imageBytesByFile = new Map<string, number>();
+  const recordImageFile = (rawFile: string | null | undefined, outSet: Set<string>): void => {
+    const trimmed = rawFile?.trim() ?? '';
+    if (!trimmed || !isRenderableImageUri(trimmed)) {
+      return;
+    }
+    outSet.add(trimmed);
+    if (!imageBytesByFile.has(trimmed)) {
+      imageBytesByFile.set(trimmed, estimateRenderableImageBytes(trimmed, mediaBytesByFile));
+    }
+  };
+
   const byPerson = new Map<string, PersonMetrics>();
   for (const person of bundle.people) {
     const cleanProseChars = cleanProseCharsByPerson.get(person.id) ?? 0;
@@ -834,13 +890,19 @@ function buildVolumeMetricsContext(bundle: ArchiveBundle): VolumeMetricsContext 
     const allPersonMediaIds = mediaByPerson.get(person.id) ?? new Set<string>();
     const proofMediaIds = new Set<string>();
     const exhibitionMediaIds = new Set<string>();
+    const renderableImageFiles = new Set<string>();
     let skippedPrimaryCameo = false;
+
+    if (person.portrait_url) {
+      recordImageFile(person.portrait_url, renderableImageFiles);
+    }
 
     for (const mid of allPersonMediaIds) {
       const item = mediaById.get(mid);
       if (!item || !isRenderableImageUri(item.file)) {
         continue;
       }
+      recordImageFile(item.file, renderableImageFiles);
       if (item.kind === 'record_scan' || item.kind === 'document_scan' || item.kind === 'headstone') {
         proofMediaIds.add(mid);
         continue;
@@ -864,17 +926,19 @@ function buildVolumeMetricsContext(bundle: ArchiveBundle): VolumeMetricsContext 
       mediaIds: allPersonMediaIds,
       proofMediaIds,
       exhibitionMediaIds,
+      renderableImageFiles,
       personExhibitionChunks,
     });
   }
 
-  return { byPerson, sourceCharsById };
+  return { byPerson, sourceCharsById, imageBytesByFile };
 }
 
 interface SliceEstimate {
   readonly estimatedPages: number;
   readonly citedSourcesCount: number;
   readonly mediaCount: number;
+  readonly estimatedMediaBytes: number;
 }
 
 function estimateSlicePages(
@@ -884,7 +948,7 @@ function estimateSlicePages(
   density: TrimDensityProfile
 ): SliceEstimate {
   if (people.length === 0) {
-    return { estimatedPages: 0, citedSourcesCount: 0, mediaCount: 0 };
+    return { estimatedPages: 0, citedSourcesCount: 0, mediaCount: 0, estimatedMediaBytes: 0 };
   }
 
   let cleanProseSum = 0;
@@ -897,6 +961,7 @@ function estimateSlicePages(
   const uniqueMedia = new Set<string>();
   const uniqueProofMedia = new Set<string>();
   const uniqueExhibitionMedia = new Set<string>();
+  const uniqueRenderableFiles = new Set<string>();
 
   for (const person of people) {
     const m = metricsCtx.byPerson.get(person.id);
@@ -930,6 +995,14 @@ function estimateSlicePages(
     for (const mid of m.exhibitionMediaIds) {
       uniqueExhibitionMedia.add(mid);
     }
+    for (const file of m.renderableImageFiles) {
+      uniqueRenderableFiles.add(file);
+    }
+  }
+
+  let estimatedMediaBytes = 0;
+  for (const file of uniqueRenderableFiles) {
+    estimatedMediaBytes += metricsCtx.imageBytesByFile.get(file) ?? estimateRenderableImageBytes(file);
   }
 
   let citedSourceChars = 0;
@@ -974,6 +1047,7 @@ function estimateSlicePages(
     estimatedPages,
     citedSourcesCount: uniqueSources.size,
     mediaCount: uniqueMedia.size,
+    estimatedMediaBytes,
   };
 }
 
@@ -1039,12 +1113,18 @@ export function planArchivalBookVolumes(params: PlanArchivalBookVolumesParams): 
     };
   }
 
+  const maxVolumeMediaBytes = Math.max(1024, params.maxVolumeMediaBytes ?? MAX_VOLUME_MEDIA_BYTES);
+  const targetVolumeMediaBytes = Math.min(
+    maxVolumeMediaBytes,
+    Math.max(1024, params.targetVolumeMediaBytes ?? TARGET_VOLUME_MEDIA_BYTES)
+  );
+
   const { sorted: orderedPeople, sortYears } = sortPeopleOldestToYoungest(
     eligiblePeople,
     params.bundle.kinship,
     params.bundle.events
   );
-  const metricsCtx = buildVolumeMetricsContext(params.bundle);
+  const metricsCtx = buildVolumeMetricsContext(params.bundle, params.mediaBytesByFile);
   const fullChapters = buildChronologicalChapters(orderedPeople, params.bundle.kinship, params.bundle.events);
   const fullEstimate = estimateSlicePages(
     orderedPeople,
@@ -1052,8 +1132,9 @@ export function planArchivalBookVolumes(params: PlanArchivalBookVolumesParams): 
     metricsCtx,
     density
   );
+  const mediaOverflowActive = fullEstimate.estimatedMediaBytes > maxVolumeMediaBytes;
 
-  if (fullEstimate.estimatedPages <= maxVolumePages || orderedPeople.length <= 1) {
+  if ((fullEstimate.estimatedPages <= maxVolumePages && !mediaOverflowActive) || orderedPeople.length <= 1) {
     const segments = buildVolumeSegments(orderedPeople, params.bundle.kinship, params.bundle.events);
     return {
       isMultiVolume: false,
@@ -1108,12 +1189,22 @@ export function planArchivalBookVolumes(params: PlanArchivalBookVolumesParams): 
     const personEndnoteQuarto = m.citedSourceIds.size * 0.025 + personSrcChars / 4200;
     const personGazetteerQuarto = m.placeIds.size * 0.14;
     const personIndexQuarto = (1 + m.placeIds.size) * 0.026;
+    let personMediaBytes = 0;
+    if (mediaOverflowActive) {
+      for (const file of m.renderableImageFiles) {
+        personMediaBytes += metricsCtx.imageBytesByFile.get(file) ?? 0;
+      }
+    }
+    const mediaWeightEquiv = mediaOverflowActive
+      ? (personMediaBytes / targetVolumeMediaBytes) * targetVolumePages * 0.75
+      : 0;
     return (
       personBioQuarto * density.bioMultiplier +
       personPlateQuarto * density.photoPlateMultiplier +
       personEndnoteQuarto * density.endnoteMultiplier +
       personGazetteerQuarto * density.gazetteerMultiplier +
-      personIndexQuarto * density.indexMultiplier
+      personIndexQuarto * density.indexMultiplier +
+      mediaWeightEquiv
     );
   });
   const totalWeight = weights.reduce((sum, w) => sum + w, 0);
@@ -1121,13 +1212,21 @@ export function planArchivalBookVolumes(params: PlanArchivalBookVolumesParams): 
   const estimateOrderedRangePages = (startIdx: number, endIdx: number): number => {
     const slice = orderedPeople.slice(startIdx, endIdx);
     const chCount = countOrderedSliceChapters(slice, sortYears);
-    return estimateSlicePages(slice, chCount, metricsCtx, density).estimatedPages;
+    const est = estimateSlicePages(slice, chCount, metricsCtx, density);
+    if (!mediaOverflowActive) {
+      return est.estimatedPages;
+    }
+    const mediaScaledPages = Math.round((est.estimatedMediaBytes / maxVolumeMediaBytes) * maxVolumePages);
+    return Math.max(est.estimatedPages, mediaScaledPages);
   };
 
-  let volumeCount = Math.min(
-    orderedPeople.length,
-    Math.max(2, Math.ceil((fullEstimate.estimatedPages - 14) / Math.max(12, targetVolumePages - 18)))
+  const pageBasedVolumes = Math.ceil(
+    (fullEstimate.estimatedPages - 14) / Math.max(12, targetVolumePages - 18)
   );
+  const mediaBasedVolumes = mediaOverflowActive
+    ? Math.ceil(fullEstimate.estimatedMediaBytes / targetVolumeMediaBytes)
+    : 1;
+  let volumeCount = Math.min(orderedPeople.length, Math.max(2, pageBasedVolumes, mediaBasedVolumes));
 
   let finalCuts: number[] = [0, orderedPeople.length];
   const maxAttempts = Math.max(1, Math.min(16, orderedPeople.length));
@@ -1234,21 +1333,24 @@ export function planArchivalBookVolumes(params: PlanArchivalBookVolumesParams): 
       }
     }
 
-    let worstPages = 0;
+    let hasSplittableOverflow = false;
     for (let i = 0; i < volumeCount; i++) {
       const slice = orderedPeople.slice(cuts[i], cuts[i + 1]);
+      if (slice.length <= 1) {
+        continue;
+      }
       const segCount = Math.max(
         1,
         buildChronologicalChapters(slice, params.bundle.kinship, params.bundle.events).length
       );
-      const est = estimateSlicePages(slice, segCount, metricsCtx, density).estimatedPages;
-      if (est > worstPages) {
-        worstPages = est;
+      const est = estimateSlicePages(slice, segCount, metricsCtx, density);
+      if (est.estimatedPages > maxVolumePages || est.estimatedMediaBytes > maxVolumeMediaBytes) {
+        hasSplittableOverflow = true;
       }
     }
 
     finalCuts = cuts;
-    if (worstPages <= maxVolumePages || volumeCount >= orderedPeople.length || attempt === maxAttempts - 1) {
+    if (!hasSplittableOverflow || volumeCount >= orderedPeople.length || attempt === maxAttempts - 1) {
       break;
     }
     volumeCount = Math.min(orderedPeople.length, volumeCount + 1);
