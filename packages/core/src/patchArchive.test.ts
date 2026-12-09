@@ -881,6 +881,347 @@ describe('patchCompiledBundle differential equivalence', () => {
     expect(patchedFallback.pronunciations).not.toBe(initial.pronunciations);
   });
 
+  it('keeps untouched collection array references identical to previousBundle and never mutates previousBundle', () => {
+    const base = buildBaseState();
+    const initial = compileState(base, 'private', 40);
+    const snapshotBefore = structuredClone(initial);
+
+    // 1. Update a single source -> only `sources` is cloned; all other 6 collections keep reference equality
+    const updatedSource: SourceRecord = {
+      ...base.sources[0]!,
+      citation: '1880 Federal Census, Cedar County, Ohio',
+    };
+    const afterSourcePatch = patchCompiledBundle(
+      initial,
+      [
+        {
+          revision_id: 41,
+          entity_type: 'source',
+          entity_id: updatedSource.id,
+          action: 'update',
+          after_json: updatedSource as unknown as EntityPayload,
+          has_primary_source: true,
+        },
+      ],
+      TEST_CONFIG,
+      'private',
+      { generatedAt: FIXED_GENERATED_AT }
+    );
+
+    expect(afterSourcePatch.sources).not.toBe(initial.sources);
+    expect(afterSourcePatch.people).toBe(initial.people);
+    expect(afterSourcePatch.events).toBe(initial.events);
+    expect(afterSourcePatch.places).toBe(initial.places);
+    expect(afterSourcePatch.kinship).toBe(initial.kinship);
+    expect(afterSourcePatch.media).toBe(initial.media);
+    expect(afterSourcePatch.narratives).toBe(initial.narratives);
+    expect(afterSourcePatch.residence_spans).toBe(initial.residence_spans);
+    expect(afterSourcePatch.place_ancestors).toBe(initial.place_ancestors);
+
+    // 2. Update a single person's alt_names (no rename, no living transition) -> only `people` is cloned
+    const updatedPerson: RawPerson = {
+      ...base.people[0]!,
+      alt_names: ['Art Alder'],
+    };
+    const afterPersonPatch = patchCompiledBundle(
+      afterSourcePatch,
+      [
+        {
+          revision_id: 42,
+          entity_type: 'person',
+          entity_id: updatedPerson.id,
+          action: 'update',
+          after_json: updatedPerson as unknown as EntityPayload,
+          has_primary_source: true,
+        },
+      ],
+      TEST_CONFIG,
+      'private',
+      { generatedAt: FIXED_GENERATED_AT }
+    );
+
+    expect(afterPersonPatch.people).not.toBe(afterSourcePatch.people);
+    expect(afterPersonPatch.people[1]).toBe(afterSourcePatch.people[1]);
+    expect(afterPersonPatch.events).toBe(afterSourcePatch.events);
+    expect(afterPersonPatch.places).toBe(afterSourcePatch.places);
+    expect(afterPersonPatch.sources).toBe(afterSourcePatch.sources);
+    expect(afterPersonPatch.kinship).toBe(afterSourcePatch.kinship);
+    expect(afterPersonPatch.media).toBe(afterSourcePatch.media);
+    expect(afterPersonPatch.narratives).toBe(afterSourcePatch.narratives);
+
+    // 3. Deleting a non-existent narrative when narratives is undefined keeps narratives undefined
+    const withoutNarratives = compileArchive({
+      people: base.people,
+      events: base.events,
+      places: base.places,
+      sources: base.sources,
+      kinship: base.kinship,
+      media: base.media,
+      siteConfig: TEST_CONFIG,
+      mode: 'private',
+      generatedAt: FIXED_GENERATED_AT,
+      maxRevisionId: 50,
+    }).bundle;
+    expect(withoutNarratives.narratives).toBeUndefined();
+
+    const afterMissingDelete = patchCompiledBundle(
+      withoutNarratives,
+      [
+        {
+          revision_id: 51,
+          entity_type: 'narrative',
+          entity_id: 'nar_does_not_exist',
+          action: 'delete',
+          after_json: null,
+        },
+      ],
+      TEST_CONFIG,
+      'private',
+      { generatedAt: FIXED_GENERATED_AT }
+    );
+    expect(afterMissingDelete.narratives).toBeUndefined();
+    expect(afterMissingDelete.people).toBe(withoutNarratives.people);
+    expect(afterMissingDelete.events).toBe(withoutNarratives.events);
+    expect(afterMissingDelete.places).toBe(withoutNarratives.places);
+    expect(afterMissingDelete.sources).toBe(withoutNarratives.sources);
+    expect(afterMissingDelete.kinship).toBe(withoutNarratives.kinship);
+    expect(afterMissingDelete.media).toBe(withoutNarratives.media);
+
+    // Verify original bundle was never mutated in place
+    expect(initial).toEqual(snapshotBefore);
+  });
+
+  it('never mutates any element object in place across event_count, media_count, place_ancestors, and public redaction patches', () => {
+    const deepFreeze = <T>(value: T): T => {
+      if (value !== null && typeof value === 'object' && !Object.isFrozen(value)) {
+        Object.freeze(value);
+        for (const child of Object.values(value as Record<string, unknown>)) {
+          deepFreeze(child);
+        }
+      }
+      return value;
+    };
+
+    const base = buildBaseState();
+    // Add a mixed deceased event + linked narrative + source mentioning Henry Alder so transitioning Henry to living triggers redaction
+    base.events.push({
+      id: 'evt_henry_clara_1920',
+      title: 'Henry Alder visited Clara Mercer',
+      scope: 'personal',
+      event_kind: 'point_event',
+      category: 'life_milestone',
+      edtf_date: '1920-05-01',
+      place_id: 'plc_riverdale',
+      summary: 'Henry Alder met Clara Mercer in Riverdale.',
+      severity_rank: 3,
+      participants: [
+        { person_id: 'per_henry', role: 'visitor' },
+        { person_id: 'per_clara', role: 'host' },
+      ],
+      sources: [
+        {
+          source_id: 'src_1880',
+          confidence: 'high',
+          citation_detail: 'Diary of Henry Alder',
+        },
+      ],
+    });
+    base.sources.push({
+      id: 'src_henry_diary',
+      source_type: 'letter',
+      citation: 'Letters of Henry Alder, 1920',
+      author: 'Henry Alder',
+    });
+    base.narratives.push({
+      id: 'nar_henry_story',
+      slug: 'henry-story',
+      title: 'Henry Alder in Riverdale',
+      summary: 'Notes about Henry Alder.',
+      body_md: 'Henry Alder lived near Riverdale.',
+      subject_person_id: 'per_henry',
+      person_ids: ['per_henry', 'per_clara'],
+      place_ids: ['plc_riverdale'],
+      event_ids: ['evt_henry_clara_1920'],
+      source_ids: ['src_henry_diary'],
+    });
+    base.narratives.push({
+      id: 'nar_unlinked_story',
+      slug: 'unlinked-story',
+      title: 'Town notes mentioning Henry Alder',
+      summary: 'Unlinked note mentioning Henry Alder.',
+      body_md: 'Henry Alder was noted in town records.',
+      person_ids: ['per_arthur'],
+      place_ids: ['plc_riverdale'],
+      event_ids: [],
+      source_ids: [],
+    });
+
+    const initial = deepFreeze(
+      compileArchive({
+        people: base.people,
+        events: base.events,
+        places: base.places,
+        sources: base.sources,
+        kinship: base.kinship,
+        media: base.media,
+        narratives: base.narratives,
+        siteConfig: TEST_CONFIG,
+        mode: 'public',
+        generatedAt: FIXED_GENERATED_AT,
+        maxRevisionId: 100,
+      }).bundle
+    );
+    const initialSnapshot = structuredClone(initial);
+
+    // 1. Add event -> updates Arthur's event_count without mutating frozen previous Person object
+    const prevArthur = initial.people.find((p) => p.id === 'per_arthur')!;
+    const prevClara = initial.people.find((p) => p.id === 'per_clara')!;
+    const afterEvent = deepFreeze(
+      patchCompiledBundle(
+        initial,
+        [
+          {
+            revision_id: 101,
+            entity_type: 'event',
+            entity_id: 'evt_arthur_1899',
+            action: 'create',
+            after_json: {
+              id: 'evt_arthur_1899',
+              title: 'Arthur Alder deed',
+              scope: 'personal',
+              event_kind: 'point_event',
+              category: 'life_milestone',
+              edtf_date: '1899-04-01',
+              place_id: 'plc_westport',
+              summary: 'Recorded land deed.',
+              severity_rank: 3,
+              participants: [{ person_id: 'per_arthur', role: 'grantee' }],
+              sources: [],
+            } as unknown as EntityPayload,
+            has_primary_source: true,
+          },
+        ],
+        TEST_CONFIG,
+        'public',
+        { generatedAt: FIXED_GENERATED_AT }
+      )
+    );
+    const nextArthur1 = afterEvent.people.find((p) => p.id === 'per_arthur')!;
+    expect(nextArthur1).not.toBe(prevArthur);
+    expect(nextArthur1.event_count).toBe(prevArthur.event_count + 1);
+    expect(afterEvent.people.find((p) => p.id === 'per_clara')).toBe(prevClara);
+
+    // 2. Add portrait media -> updates Clara's media_count & portrait_url without mutating frozen Person object
+    const afterMedia = deepFreeze(
+      patchCompiledBundle(
+        afterEvent,
+        [
+          {
+            revision_id: 102,
+            entity_type: 'media',
+            entity_id: 'med_clara_new',
+            action: 'create',
+            after_json: {
+              id: 'med_clara_new',
+              kind: 'portrait',
+              file: '/media/clara-1899.jpg',
+              caption: 'Clara Mercer portrait',
+              person_id: 'per_clara',
+              person_ids: ['per_clara'],
+            } as unknown as EntityPayload,
+            has_primary_source: true,
+          },
+        ],
+        TEST_CONFIG,
+        'public',
+        { generatedAt: FIXED_GENERATED_AT }
+      )
+    );
+    const nextClara = afterMedia.people.find((p) => p.id === 'per_clara')!;
+    expect(nextClara).not.toBe(prevClara);
+    expect(nextClara.media_count).toBe((prevClara.media_count ?? 0) + 1);
+    expect(nextClara.portrait_url).toBe('/media/clara-1899.jpg');
+    expect(afterMedia.people.find((p) => p.id === 'per_arthur')).toBe(nextArthur1);
+
+    // 3. Reparent plc_riverdale -> updates event.place_ancestors on existing events without mutating frozen Event objects
+    const prevRiverdaleEvent = afterMedia.events.find((e) => e.id === 'evt_arthur_1880')!;
+    const prevOaktonEvent = afterMedia.events.find((e) => e.id === 'evt_arthur_1890')!;
+    const afterPlace = deepFreeze(
+      patchCompiledBundle(
+        afterMedia,
+        [
+          {
+            revision_id: 103,
+            entity_type: 'place',
+            entity_id: 'plc_riverdale',
+            action: 'update',
+            after_json: {
+              ...base.places.find((pl) => pl.id === 'plc_riverdale')!,
+              parent_id: 'plc_westport',
+            } as unknown as EntityPayload,
+            has_primary_source: true,
+          },
+        ],
+        TEST_CONFIG,
+        'public',
+        { generatedAt: FIXED_GENERATED_AT }
+      )
+    );
+    const nextRiverdaleEvent = afterPlace.events.find((e) => e.id === 'evt_arthur_1880')!;
+    expect(nextRiverdaleEvent).not.toBe(prevRiverdaleEvent);
+    expect(nextRiverdaleEvent.place_ancestors).toContain('plc_westport');
+    expect(afterPlace.events.find((e) => e.id === 'evt_arthur_1890')).toBe(prevOaktonEvent);
+
+    // 4. Transition Henry Alder to living in public mode -> redacts event, linked & unlinked narratives, and sources without mutating frozen objects
+    const prevMixedEvent = afterPlace.events.find((e) => e.id === 'evt_henry_clara_1920')!;
+    const prevLinkedNar = afterPlace.narratives?.find((n) => n.id === 'nar_henry_story');
+    const prevUnlinkedNar = afterPlace.narratives?.find((n) => n.id === 'nar_unlinked_story');
+    const prevDiarySource = afterPlace.sources.find((s) => s.id === 'src_henry_diary')!;
+    expect(prevLinkedNar).toBeDefined();
+    expect(prevUnlinkedNar).toBeDefined();
+    const afterLiving = deepFreeze(
+      patchCompiledBundle(
+        afterPlace,
+        [
+          {
+            revision_id: 104,
+            entity_type: 'person',
+            entity_id: 'per_henry',
+            action: 'update',
+            after_json: {
+              ...base.people.find((p) => p.id === 'per_henry')!,
+              is_living: true,
+              birth_edtf: '1988-05-09',
+              death_edtf: '',
+            } as unknown as EntityPayload,
+            has_primary_source: true,
+          },
+        ],
+        TEST_CONFIG,
+        'public',
+        { generatedAt: FIXED_GENERATED_AT }
+      )
+    );
+    const nextMixedEvent = afterLiving.events.find((e) => e.id === 'evt_henry_clara_1920')!;
+    const nextLinkedNar = afterLiving.narratives?.find((n) => n.id === 'nar_henry_story');
+    const nextUnlinkedNar = afterLiving.narratives?.find((n) => n.id === 'nar_unlinked_story');
+    const nextDiarySource = afterLiving.sources.find((s) => s.id === 'src_henry_diary')!;
+
+    expect(nextMixedEvent).not.toBe(prevMixedEvent);
+    expect(nextMixedEvent.title).not.toContain('Henry Alder');
+    expect(nextLinkedNar).toBeDefined();
+    expect(nextLinkedNar).not.toBe(prevLinkedNar);
+    expect(nextLinkedNar?.body_md).not.toContain('Henry Alder');
+    expect(nextUnlinkedNar).toBeDefined();
+    expect(nextUnlinkedNar).not.toBe(prevUnlinkedNar);
+    expect(nextUnlinkedNar?.body_md).not.toContain('Henry Alder');
+    expect(nextDiarySource).not.toBe(prevDiarySource);
+    expect(nextDiarySource.citation).not.toContain('Henry Alder');
+
+    // Original deeply-frozen bundle remains completely intact
+    expect(initial).toEqual(initialSnapshot);
+  });
+
   it('matches compileArchive for mixed event inserts, date-reordering updates, deletes, same-ID create-then-delete, and co-batched media', () => {
     for (const mode of ['private', 'public'] as const) {
       const base = buildBaseState();
