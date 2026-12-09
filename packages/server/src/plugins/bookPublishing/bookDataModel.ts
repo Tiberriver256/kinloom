@@ -1754,10 +1754,13 @@ export function selectInlineBiographyProofMedia(params: {
   interface CandidateProof {
     readonly media: MediaItem;
     readonly firstBlockIndex: number;
+    firstContinuationBlockIndex: number | undefined;
+    explicitPipeInOpener: boolean;
+    explicitPipeInContinuation: boolean;
     readonly footnoteNums: Set<number>;
     readonly layout: ProofPrintLayout;
     readonly aspectRatio: number;
-    readonly citedInProse: boolean;
+    citedInProse: boolean;
   }
 
   const candidatesById = new Map<string, CandidateProof>();
@@ -1766,7 +1769,8 @@ export function selectInlineBiographyProofMedia(params: {
     media: MediaItem | undefined,
     blockIdx: number,
     footnoteNum: number | undefined,
-    citedInProse: boolean
+    citedInProse: boolean,
+    explicitPipe = false
   ): void => {
     if (!media || media.id === params.cameoMediaId) return;
     if (!params.isRenderableUri(media.file)) return;
@@ -1783,6 +1787,26 @@ export function selectInlineBiographyProofMedia(params: {
     const existing = candidatesById.get(media.id);
     if (existing) {
       if (footnoteNum) existing.footnoteNums.add(footnoteNum);
+      if (citedInProse) existing.citedInProse = true;
+      if (explicitPipe) {
+        if (blockIdx < params.openingBlockCount) {
+          existing.explicitPipeInOpener = true;
+        } else {
+          if (
+            !existing.explicitPipeInContinuation ||
+            blockIdx < (existing.firstContinuationBlockIndex ?? Number.POSITIVE_INFINITY)
+          ) {
+            existing.firstContinuationBlockIndex = blockIdx;
+          }
+          existing.explicitPipeInContinuation = true;
+        }
+      } else if (
+        citedInProse &&
+        blockIdx >= params.openingBlockCount &&
+        existing.firstContinuationBlockIndex === undefined
+      ) {
+        existing.firstContinuationBlockIndex = blockIdx;
+      }
       return;
     }
 
@@ -1826,6 +1850,10 @@ export function selectInlineBiographyProofMedia(params: {
     candidatesById.set(media.id, {
       media,
       firstBlockIndex: blockIdx,
+      firstContinuationBlockIndex:
+        citedInProse && blockIdx >= params.openingBlockCount ? blockIdx : undefined,
+      explicitPipeInOpener: explicitPipe && blockIdx < params.openingBlockCount,
+      explicitPipeInContinuation: explicitPipe && blockIdx >= params.openingBlockCount,
       footnoteNums: fnSet,
       layout,
       aspectRatio,
@@ -1837,11 +1865,14 @@ export function selectInlineBiographyProofMedia(params: {
   params.blocks.forEach((blk, idx) => {
     for (const ref of blk.proofRefs) {
       if (ref.mediaId) {
-        considerMedia(params.mediaById.get(ref.mediaId), idx, ref.footnoteNum, true);
+        considerMedia(params.mediaById.get(ref.mediaId), idx, ref.footnoteNum, true, true);
       } else {
         const linked = params.mediaBySourceId.get(ref.sourceId);
         if (linked?.[0]) {
-          considerMedia(linked[0], idx, ref.footnoteNum, true);
+          const subjectMatch = params.personId
+            ? linked.find((m) => m.person_id === params.personId)
+            : undefined;
+          considerMedia(subjectMatch ?? linked[0], idx, ref.footnoteNum, true, false);
         }
       }
     }
@@ -1849,7 +1880,7 @@ export function selectInlineBiographyProofMedia(params: {
 
   // 2. Supplement with direct personMedia proof items (for biographies without inline pipe tokens)
   for (const m of params.personMedia) {
-    considerMedia(m, params.openingBlockCount, undefined, false);
+    considerMedia(m, params.openingBlockCount, undefined, false, false);
   }
 
   const allCandidates = [...candidatesById.values()];
@@ -1862,6 +1893,15 @@ export function selectInlineBiographyProofMedia(params: {
     };
   }
 
+  const contProseBlocks = params.blocks.slice(params.openingBlockCount).filter((b) => b.kind !== 'heading');
+  const contProseChars = contProseBlocks.reduce((acc, b) => acc + b.plainText.length, 0);
+  const reserveSoleExhibitForShortContinuation =
+    allCandidates.length === 1 &&
+    contProseBlocks.length > 0 &&
+    contProseChars < 1750 &&
+    allCandidates[0]?.firstContinuationBlockIndex !== undefined &&
+    !allCandidates[0]?.explicitPipeInOpener;
+
   const usedIds = new Set<string>();
   const kindCounts = new Map<string, number>();
   const markUsed = (c: CandidateProof): void => {
@@ -1873,7 +1913,7 @@ export function selectInlineBiographyProofMedia(params: {
   // 3. Opener Left-Rail Exhibit (ONLY when subject has no portrait cameo!)
   // Prefer portrait/near-square headstone or primary vital record cited in the biography.
   let openerRailRaw: CandidateProof | null = null;
-  if (!params.hasPortraitCameo) {
+  if (!params.hasPortraitCameo && !reserveSoleExhibitForShortContinuation) {
     const railCandidates = allCandidates
       .filter((c) => !usedIds.has(c.media.id) && c.aspectRatio <= 1.48)
       .toSorted((a, b) => {
@@ -1891,29 +1931,45 @@ export function selectInlineBiographyProofMedia(params: {
 
   // 4. Opener Main Exhibit: a wide/landscape proof scan directly cited in the opening paragraphs!
   let openerMainRaw: CandidateProof | null = null;
-  const openerMainCandidates = allCandidates
-    .filter((c) => !usedIds.has(c.media.id) && c.citedInProse && c.firstBlockIndex < params.openingBlockCount)
-    .toSorted((a, b) => {
-      const score = (c: CandidateProof): number =>
-        (c.layout === 'panoramic-strip' ? 25 : c.layout === 'landscape-card' ? 15 : 10) +
-        (c.media.kind === 'record_scan' || c.media.kind === 'document_scan' ? 10 : 0);
-      return score(b) - score(a);
-    });
-  openerMainRaw = openerMainCandidates[0] ?? null;
-  if (openerMainRaw) markUsed(openerMainRaw);
+  if (!reserveSoleExhibitForShortContinuation) {
+    const openerMainCandidates = allCandidates
+      .filter(
+        (c) => !usedIds.has(c.media.id) && c.citedInProse && c.firstBlockIndex < params.openingBlockCount
+      )
+      .toSorted((a, b) => {
+        const score = (c: CandidateProof): number =>
+          (c.layout === 'panoramic-strip' ? 25 : c.layout === 'landscape-card' ? 15 : 10) +
+          (c.media.kind === 'record_scan' || c.media.kind === 'document_scan' ? 10 : 0);
+        return score(b) - score(a);
+      });
+    openerMainRaw = openerMainCandidates[0] ?? null;
+    if (openerMainRaw) markUsed(openerMainRaw);
+  }
 
   // 5. Continuation Inline Exhibits: place directly after the citing paragraph, enforcing spacing & diversity!
-  const contSelectedRaw: CandidateProof[] = [];
+  const contSelectedRaw: Array<{ readonly candidate: CandidateProof; readonly anchorBlockIndex: number }> =
+    [];
   const contCandidates = allCandidates
-    .filter((c) => !usedIds.has(c.media.id) && c.firstBlockIndex >= params.openingBlockCount)
-    .toSorted((a, b) => a.firstBlockIndex - b.firstBlockIndex);
+    .filter(
+      (c) =>
+        !usedIds.has(c.media.id) &&
+        (c.firstBlockIndex >= params.openingBlockCount || c.firstContinuationBlockIndex !== undefined)
+    )
+    .map((c) => ({
+      candidate: c,
+      anchorBlockIndex:
+        c.firstBlockIndex >= params.openingBlockCount
+          ? c.firstBlockIndex
+          : (c.firstContinuationBlockIndex ?? params.openingBlockCount),
+    }))
+    .toSorted((a, b) => a.anchorBlockIndex - b.anchorBlockIndex);
 
   // Group by paragraph index so each paragraph picks at most 1 best-diverse exhibit
   const byBlock = new Map<number, CandidateProof[]>();
-  for (const c of contCandidates) {
-    const arr = byBlock.get(c.firstBlockIndex) ?? [];
-    arr.push(c);
-    byBlock.set(c.firstBlockIndex, arr);
+  for (const entry of contCandidates) {
+    const arr = byBlock.get(entry.anchorBlockIndex) ?? [];
+    arr.push(entry.candidate);
+    byBlock.set(entry.anchorBlockIndex, arr);
   }
 
   let lastExhibitBlockIdx = -10;
@@ -1938,7 +1994,7 @@ export function selectInlineBiographyProofMedia(params: {
       })[0];
     if (best) {
       markUsed(best);
-      contSelectedRaw.push(best);
+      contSelectedRaw.push({ candidate: best, anchorBlockIndex: blkIdx });
       lastExhibitBlockIdx = blkIdx;
     }
   }
@@ -1964,8 +2020,8 @@ export function selectInlineBiographyProofMedia(params: {
 
   const openerRailExhibit = openerRailRaw ? toExhibit(openerRailRaw, 'opener-rail') : null;
   const openerMainExhibit = openerMainRaw ? toExhibit(openerMainRaw, 'opener-main') : null;
-  const continuationExhibits = contSelectedRaw.map((c) =>
-    toExhibit(c, 'continuation-inline', c.firstBlockIndex)
+  const continuationExhibits = contSelectedRaw.map((entry) =>
+    toExhibit(entry.candidate, 'continuation-inline', entry.anchorBlockIndex)
   );
 
   return {
@@ -1995,27 +2051,67 @@ function extractVisibleBlockMetrics(
   };
 }
 
+function estimateUniqueProofMetaChars(
+  caption: string,
+  dateEdtf: string | null | undefined,
+  provenance: string | null | undefined
+): number {
+  const capWords = new Set(
+    caption
+      .toLowerCase()
+      .split(/[^a-z0-9]+/)
+      .filter((w) => w.length >= 4)
+  );
+  const parts: string[] = [];
+  if (dateEdtf) {
+    const yr = /(\d{4})/.exec(dateEdtf)?.[1];
+    if (yr && !caption.includes(yr)) {
+      parts.push(dateEdtf.slice(0, 10));
+    }
+  }
+  if (provenance) {
+    const cleanedProv = provenance
+      .replace(/,?\s*\b(?:IO_)?[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi, '')
+      .trim();
+    const clauses = cleanedProv
+      .split(/\s*[;,]\s*/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+    const kept = clauses.filter((cl) => {
+      const words = cl
+        .toLowerCase()
+        .split(/[^a-z0-9]+/)
+        .filter((w) => w.length >= 4);
+      if (words.length === 0) return true;
+      const overlap = words.filter((w) => capWords.has(w)).length;
+      return overlap < words.length;
+    });
+    if (kept.length > 0) {
+      parts.push(kept.join(', '));
+    }
+  }
+  return Math.min(185, parts.join(' · ').length);
+}
+
 function estimateContinuationProofPt(
   ex: SelectedInlineProofExhibit,
   geom: ContinuationGeometryConfig
 ): number {
   const rawCap = ex.media.caption || ex.media.kind.replaceAll('_', ' ');
-  const cleanCap = formatInlineProofCaption(rawCap);
-  const provChars = Math.min(
-    140,
-    (ex.media.provenance ? ex.media.provenance.length : 0) + (ex.media.date_edtf ? 12 : 0)
-  );
+  const maxCapChars = geom.isNarrowPortrait || geom.isCompactHeight ? 240 : 320;
+  const cleanCap = formatInlineProofCaption(rawCap, maxCapChars).slice(0, maxCapChars + 12);
+  const provChars = estimateUniqueProofMetaChars(cleanCap, ex.media.date_edtf, ex.media.provenance);
 
   if (ex.layout === 'panoramic-strip') {
     const ar = Math.min(6.0, Math.max(1.5, ex.aspectRatio || 2.6));
     const innerW = Math.max(160, geom.contentWidthPt - 19);
     const maxImgH = (geom.isCompactHeight ? 1.65 : 2.15) * 72;
     const imgH = Math.min(maxImgH, innerW / ar);
-    const capCharsPerLine = Math.max(24, Math.floor(innerW / 4.2));
-    const provCharsPerLine = Math.max(24, Math.floor(innerW / 4.1));
-    const provH = provChars > 0 ? Math.ceil(provChars / provCharsPerLine) * 8.4 + 1.5 : 0;
-    const capH = 3.5 + Math.max(1, Math.ceil(Math.max(12, cleanCap.length) / capCharsPerLine)) * 10.5;
-    return 35 + imgH + 18.5 + provH + capH;
+    const capCharsPerLine = Math.max(24, Math.floor(innerW / 3.65));
+    const provCharsPerLine = Math.max(24, Math.floor(innerW / 3.95));
+    const provH = provChars > 0 ? Math.ceil(provChars / provCharsPerLine) * 8.2 + 1.5 : 0;
+    const capH = 3.5 + Math.max(1, Math.ceil(Math.max(12, cleanCap.length) / capCharsPerLine)) * 10.3;
+    return 26 + imgH + 17.5 + provH + capH;
   }
 
   if (ex.layout === 'portrait-card') {
@@ -2025,12 +2121,13 @@ function estimateContinuationProofPt(
     const cssMaxH = (geom.isCompactHeight ? 2.15 : 2.85) * 72;
     const imgH = Math.min(cssMaxH, cssMaxW / ar);
     const imgW = imgH * ar;
-    const sideCapW = Math.max(38, innerW - imgW - 9);
-    const sideCharsPerLine = Math.max(9, Math.floor(sideCapW / 4.25));
-    const sideProvH = provChars > 0 ? Math.ceil(provChars / sideCharsPerLine) * 8.4 + 1.5 : 0;
-    const sideCapH = 3.5 + Math.max(1, Math.ceil(Math.max(12, cleanCap.length) / sideCharsPerLine)) * 10.5;
+    const sideCapW = Math.max(44, innerW - imgW - 9);
+    const sideCapCpl = Math.max(12, Math.floor(sideCapW / 3.65));
+    const sideProvCpl = Math.max(11, Math.floor(sideCapW / 3.95));
+    const sideProvH = provChars > 0 ? Math.ceil(provChars / sideProvCpl) * 8.2 + 1.5 : 0;
+    const sideCapH = 3.5 + Math.max(1, Math.ceil(Math.max(12, cleanCap.length) / sideCapCpl)) * 10.3;
     const sideFigH = 14 + sideProvH + sideCapH;
-    return 27 + Math.max(imgH, sideFigH);
+    return 21 + Math.max(imgH, sideFigH);
   }
 
   // `landscape-card` (`.proof-exhibit-card` stacked image + caption inside a single column)
@@ -2038,11 +2135,16 @@ function estimateContinuationProofPt(
   const innerW = Math.max(120, geom.colWidthPt - 16);
   const maxImgH = (geom.isCompactHeight ? 1.95 : 2.55) * 72;
   const imgH = Math.min(maxImgH, innerW / ar);
-  const capCharsPerLine = Math.max(22, Math.floor(innerW / 4.2));
-  const provCharsPerLine = Math.max(22, Math.floor(innerW / 4.1));
-  const provH = provChars > 0 ? Math.ceil(provChars / provCharsPerLine) * 8.4 + 1.5 : 0;
-  const capH = 3.5 + Math.max(1, Math.ceil(Math.max(12, cleanCap.length) / capCharsPerLine)) * 10.5;
-  return 26 + imgH + 18.5 + provH + capH;
+  const capCharsPerLine = Math.max(22, Math.floor(innerW / 3.65));
+  const provCharsPerLine = Math.max(22, Math.floor(innerW / 3.95));
+  const provH = provChars > 0 ? Math.ceil(provChars / provCharsPerLine) * 8.2 + 1.5 : 0;
+  const capH = 3.5 + Math.max(1, Math.ceil(Math.max(12, cleanCap.length) / capCharsPerLine)) * 10.3;
+  return 21 + imgH + 17.5 + provH + capH;
+}
+
+function resolveEffectiveContinuationCpl(geom: ContinuationGeometryConfig): number {
+  const widthBasedCpl = Math.floor(geom.colWidthPt / (geom.colCount === 1 ? 4.24 : 4.48));
+  return Math.max(geom.charsPerColLine, widthBasedCpl);
 }
 
 function simulateTwoColumnSegmentPt(
@@ -2054,8 +2156,9 @@ function simulateTwoColumnSegmentPt(
   }
   const chunks: number[] = [];
   let pendingHeadingPt = 0;
-  const lineHeightPt = 13.6;
-  const headCharsPerLine = Math.max(20, Math.floor(geom.charsPerColLine * 0.74));
+  const lineHeightPt = 13.38;
+  const effectiveCpl = resolveEffectiveContinuationCpl(geom);
+  const headCharsPerLine = Math.max(20, Math.floor(effectiveCpl * 0.72));
 
   for (let idx = 0; idx < segItems.length; idx += 1) {
     const item = segItems[idx];
@@ -2066,7 +2169,7 @@ function simulateTwoColumnSegmentPt(
     if (item.type === 'block' && item.block.kind === 'heading') {
       const topMargin = idx === 0 && pendingHeadingPt === 0 ? 0 : 9;
       const hLines = Math.max(1, Math.ceil(item.block.plainText.length / headCharsPerLine));
-      pendingHeadingPt += topMargin + hLines * 11.5 + 4;
+      pendingHeadingPt += topMargin + hLines * 11.4 + 4;
       continue;
     }
 
@@ -2077,9 +2180,9 @@ function simulateTwoColumnSegmentPt(
       );
       const qLines = Math.max(
         2,
-        Math.ceil((visibleChars + calloutCount * 4) / Math.max(28, geom.charsPerColLine - 6))
+        Math.ceil((visibleChars + calloutCount * 4) / Math.max(28, effectiveCpl - 6))
       );
-      chunks.push(pendingHeadingPt + qLines * 13.7 + 13);
+      chunks.push(pendingHeadingPt + qLines * 13.4 + 12);
       pendingHeadingPt = 0;
       continue;
     }
@@ -2089,8 +2192,8 @@ function simulateTwoColumnSegmentPt(
         item.block.html,
         item.block.plainText
       );
-      const effChars = visibleChars + (hasIndent ? 3 : 0) + calloutCount * 4;
-      const lines = Math.max(1, Math.ceil(effChars / geom.charsPerColLine));
+      const effChars = visibleChars + (hasIndent ? 3 : 0) + calloutCount * 3;
+      const lines = Math.max(1, Math.ceil(effChars / effectiveCpl));
       if (lines <= 5) {
         // `orphans: 3; widows: 3` makes <= 5-line paragraphs unsplittable across columns
         chunks.push(pendingHeadingPt + lines * lineHeightPt);
@@ -2129,7 +2232,7 @@ function simulateTwoColumnSegmentPt(
       bestTallerCol = taller;
     }
   }
-  return bestTallerCol + 6;
+  return bestTallerCol + 4;
 }
 
 /**
@@ -2149,7 +2252,8 @@ export function simulateContinuationVerticalPt(
 
   if (geom.colCount === 1) {
     let sumPt = 0;
-    const headCharsPerLine = Math.max(20, Math.floor(geom.charsPerColLine * 0.74));
+    const effectiveCpl = resolveEffectiveContinuationCpl(geom);
+    const headCharsPerLine = Math.max(20, Math.floor(effectiveCpl * 0.72));
     for (let idx = 0; idx < items.length; idx += 1) {
       const item = items[idx];
       if (!item) continue;
@@ -2160,7 +2264,7 @@ export function simulateContinuationVerticalPt(
       } else if (item.block.kind === 'heading') {
         const topMargin = idx === 0 ? 0 : 9;
         const hLines = Math.max(1, Math.ceil(item.block.plainText.length / headCharsPerLine));
-        sumPt += topMargin + hLines * 11.5 + 4;
+        sumPt += topMargin + hLines * 11.4 + 4;
       } else if (item.block.kind === 'blockquote') {
         const { visibleChars, calloutCount } = extractVisibleBlockMetrics(
           item.block.html,
@@ -2168,17 +2272,17 @@ export function simulateContinuationVerticalPt(
         );
         const qLines = Math.max(
           2,
-          Math.ceil((visibleChars + calloutCount * 4) / Math.max(28, geom.charsPerColLine - 6))
+          Math.ceil((visibleChars + calloutCount * 4) / Math.max(28, effectiveCpl - 6))
         );
-        sumPt += qLines * 13.7 + 13;
+        sumPt += qLines * 13.4 + 12;
       } else {
         const { visibleChars, calloutCount } = extractVisibleBlockMetrics(
           item.block.html,
           item.block.plainText
         );
-        const effChars = visibleChars + (hasIndent ? 3 : 0) + calloutCount * 4;
-        const lines = Math.max(1, Math.ceil(effChars / geom.charsPerColLine));
-        sumPt += lines * 13.6;
+        const effChars = visibleChars + (hasIndent ? 3 : 0) + calloutCount * 3;
+        const lines = Math.max(1, Math.ceil(effChars / effectiveCpl));
+        sumPt += lines * 13.38;
       }
     }
     return sumPt;
@@ -2204,8 +2308,8 @@ export function simulateContinuationVerticalPt(
 }
 
 const PAGE_BASE_COST = 50_000;
-const SPLIT_CITING_PROOF_PENALTY = 900;
-const CONT_EVENTS_BELOW_PROSE_HEADER_PT = 27;
+const SPLIT_CITING_PROOF_PENALTY = 650;
+const CONT_EVENTS_BELOW_PROSE_HEADER_PT = 25;
 const CONT_EVENTS_STANDALONE_HEADER_PT = 19;
 
 /**
@@ -2249,7 +2353,7 @@ export function paginateBiographyContinuationPages(params: {
     bannerPt + maxVerticalPt,
     params.contentHeightPt ?? maxVerticalPt + bannerPt + safetyPt
   );
-  const colWidthPt = params.colWidthPt ?? Math.round(charsPerColLine * 4.85);
+  const colWidthPt = params.colWidthPt ?? Math.round(charsPerColLine * (colCount === 1 ? 4.24 : 4.48));
   const contentWidthPt = params.contentWidthPt ?? (colCount === 1 ? colWidthPt : colWidthPt * 2 + 25.92);
 
   const geom: ContinuationGeometryConfig = {
@@ -2262,10 +2366,13 @@ export function paginateBiographyContinuationPages(params: {
   };
 
   const totalEvents = Math.max(0, params.overflowEventCount);
-  const defaultEventRowPt = isNarrowPortrait ? 23.5 : 19.5;
+  const defaultEventRowPt = isNarrowPortrait ? 23.0 : 19.0;
   const eventRowHeights: number[] = Array.from({ length: totalEvents }, (_, idx) => {
     const custom = params.overflowEventRowHeightsPt?.[idx];
-    return custom !== undefined && custom > 0 ? custom : defaultEventRowPt;
+    if (custom === undefined || custom <= 0) {
+      return defaultEventRowPt;
+    }
+    return custom >= 28 ? Math.max(18.1, custom - 6.5) : custom;
   });
   const evPrefix: number[] = [0];
   for (let i = 0; i < totalEvents; i += 1) {
@@ -2274,12 +2381,13 @@ export function paginateBiographyContinuationPages(params: {
 
   const pageFillCost = (usedBodyVertPt: number): number => {
     const fill = Math.min(1.2, Math.max(0, (bannerPt + usedBodyVertPt) / contentHeightPt));
-    const balancePenalty = 2_400 * (fill - 0.74) ** 2;
-    if (fill < 0.3) {
-      return 14_000 + 15_000 * (0.3 - fill) + balancePenalty;
+    const balancePenalty = 3_600 * (fill - 0.74) ** 2;
+    if (fill < 0.32) {
+      return 16_000 + 18_000 * (0.32 - fill) + balancePenalty;
     }
-    if (fill < 0.43) {
-      return 3_500 + 12_000 * (0.43 - fill) + balancePenalty;
+    if (fill < 0.49) {
+      const deficit = 0.49 - fill;
+      return 900 + 15_000 * deficit + 36_000 * deficit * deficit + balancePenalty;
     }
     return balancePenalty;
   };
@@ -2392,10 +2500,19 @@ export function paginateBiographyContinuationPages(params: {
       }
     }
 
+    const zeroStandaloneCount = partitionStandaloneEvents(0, totalEvents).slices.length;
     for (const m of candidateMs) {
+      const standalone = partitionStandaloneEvents(m, totalEvents);
+      if (m > 0 && standalone.slices.length >= zeroStandaloneCount) {
+        const firstSlice = standalone.slices[0];
+        const firstRowsPt = firstSlice ? (evPrefix[firstSlice[1]] ?? 0) - (evPrefix[firstSlice[0]] ?? 0) : 0;
+        const firstFill = (bannerPt + CONT_EVENTS_STANDALONE_HEADER_PT + firstRowsPt) / contentHeightPt;
+        if (firstFill < 0.45) {
+          continue;
+        }
+      }
       const prosePageBodyPt =
         m > 0 ? proseVertPt + CONT_EVENTS_BELOW_PROSE_HEADER_PT + (evPrefix[m] ?? 0) : proseVertPt;
-      const standalone = partitionStandaloneEvents(m, totalEvents);
       const totalCost = pageFillCost(prosePageBodyPt) + standalone.cost;
       if (!bestPlan || totalCost < bestPlan.cost) {
         bestPlan = {
@@ -2415,17 +2532,22 @@ export function paginateBiographyContinuationPages(params: {
     );
   };
 
-  // Map inline proof exhibits to their citing block index (clamping out-of-range indices safely)
+  // Map inline proof exhibits to their citing block index, advancing past section headings so
+  // `[heading, paragraph]` never splits into an orphaned `[heading, proof]` island!
   const exhibitsByBlock = new Map<number, SelectedInlineProofExhibit[]>();
   for (const ex of params.continuationExhibits) {
     const rawIdx = ex.afterBlockIndex ?? params.blockIndexOffset;
-    const clampedIdx =
+    let clampedRelIdx =
       params.continuationBlocks.length > 0
-        ? Math.min(
-            params.blockIndexOffset + params.continuationBlocks.length - 1,
-            Math.max(params.blockIndexOffset, rawIdx)
-          )
-        : params.blockIndexOffset;
+        ? Math.min(params.continuationBlocks.length - 1, Math.max(0, rawIdx - params.blockIndexOffset))
+        : 0;
+    while (
+      clampedRelIdx + 1 < params.continuationBlocks.length &&
+      params.continuationBlocks[clampedRelIdx]?.kind === 'heading'
+    ) {
+      clampedRelIdx += 1;
+    }
+    const clampedIdx = params.blockIndexOffset + clampedRelIdx;
     const arr = exhibitsByBlock.get(clampedIdx) ?? [];
     arr.push(ex);
     exhibitsByBlock.set(clampedIdx, arr);
@@ -2546,7 +2668,12 @@ export function paginateBiographyContinuationPages(params: {
         }
       }
 
-      if (b > a + 1 && (proofCount > maxProofsPerPage || panoramicCount > maxPanoramicsPerPage)) {
+      if (
+        b > a + 1 &&
+        (proofCount > maxProofsPerPage ||
+          panoramicCount > maxPanoramicsPerPage ||
+          (panoramicCount > 0 && proofCount > 2))
+      ) {
         break;
       }
 
