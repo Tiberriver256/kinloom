@@ -1104,7 +1104,22 @@ describe('createKinloomServer end-to-end HTTP transport', () => {
     expect(expiredPreviewRes.status).toBe(200);
     expect(await expiredPreviewRes.json()).toEqual({ status: 'expired', label: null, expires_at: null });
 
-    // 8. Magic-link verify unhappy paths: invalid, already-used, expired (browser 302 vs API 400 JSON)
+    // 8. Magic-link verify unhappy paths: invalid, already-used, expired (browser 303 vs API 400 JSON)
+    const buildVerifyPost = (linkUrl: string, headers: Record<string, string> = {}) => {
+      const parsed = new URL(linkUrl);
+      const token = parsed.searchParams.get('token') ?? '';
+      const next = parsed.searchParams.get('next') ?? '/';
+      return new Request(`${ORIGIN}/api/auth/magic-link/verify`, {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/x-www-form-urlencoded',
+          origin: ORIGIN,
+          ...headers,
+        },
+        body: new URLSearchParams({ token, next }).toString(),
+      });
+    };
+
     const freshMagicRes = await server.fetch(
       new Request(`${ORIGIN}/api/auth/magic-link/request`, {
         method: 'POST',
@@ -1115,19 +1130,19 @@ describe('createKinloomServer end-to-end HTTP transport', () => {
     expect(freshMagicRes.status).toBe(202);
     const usedLinkUrl =
       ports.emailSender.sentMessages[ports.emailSender.sentMessages.length - 1]!.magicLinkUrl;
-    const firstVerify = await server.fetch(new Request(usedLinkUrl, { headers: browserHtmlHeaders }));
-    expect(firstVerify.status).toBe(302);
+    const firstVerify = await server.fetch(buildVerifyPost(usedLinkUrl, browserHtmlHeaders));
+    expect(firstVerify.status).toBe(303);
     expect(firstVerify.headers.get('location')).toBe('/changes');
 
-    // Second click in browser -> MAGIC_LINK_USED, zero token leaked
-    const usedBrowserRes = await server.fetch(new Request(usedLinkUrl, { headers: browserHtmlHeaders }));
-    expect(usedBrowserRes.status).toBe(302);
+    // Second submit in browser -> MAGIC_LINK_USED, zero token leaked
+    const usedBrowserRes = await server.fetch(buildVerifyPost(usedLinkUrl, browserHtmlHeaders));
+    expect(usedBrowserRes.status).toBe(303);
     const usedLocation = usedBrowserRes.headers.get('location') ?? '';
     expect(usedLocation).toBe('/changes?auth_error=MAGIC_LINK_USED&auth_provider=magic_link');
     expect(usedLocation).not.toContain('token=');
 
-    // Second click as API caller -> 400 TOKEN_INVALID_OR_EXPIRED with details.token_status: 'used'
-    const usedApiRes = await server.fetch(new Request(usedLinkUrl));
+    // Second submit as API caller -> 400 TOKEN_INVALID_OR_EXPIRED with details.token_status: 'used'
+    const usedApiRes = await server.fetch(buildVerifyPost(usedLinkUrl));
     expect(usedApiRes.status).toBe(400);
     expect(await usedApiRes.json()).toMatchObject({
       error: { code: 'TOKEN_INVALID_OR_EXPIRED', details: { token_status: 'used' } },
@@ -1144,14 +1159,12 @@ describe('createKinloomServer end-to-end HTTP transport', () => {
     const expLinkUrl =
       ports.emailSender.sentMessages[ports.emailSender.sentMessages.length - 1]!.magicLinkUrl;
     ports.clock.advanceMs(16 * 60 * 1000);
-    const expiredMagicBrowserRes = await server.fetch(
-      new Request(expLinkUrl, { headers: browserNavHeaders })
-    );
-    expect(expiredMagicBrowserRes.status).toBe(302);
+    const expiredMagicBrowserRes = await server.fetch(buildVerifyPost(expLinkUrl, browserNavHeaders));
+    expect(expiredMagicBrowserRes.status).toBe(303);
     expect(expiredMagicBrowserRes.headers.get('location')).toBe(
       '/places?auth_error=MAGIC_LINK_EXPIRED&auth_provider=magic_link'
     );
-    const expiredMagicApiRes = await server.fetch(new Request(expLinkUrl));
+    const expiredMagicApiRes = await server.fetch(buildVerifyPost(expLinkUrl));
     expect(expiredMagicApiRes.status).toBe(400);
     expect(await expiredMagicApiRes.json()).toMatchObject({
       error: { code: 'TOKEN_INVALID_OR_EXPIRED', details: { token_status: 'expired' } },
@@ -1159,11 +1172,12 @@ describe('createKinloomServer end-to-end HTTP transport', () => {
 
     // Unknown / short magic link -> MAGIC_LINK_INVALID for browser, 400 with token_status: 'invalid' for API
     const invalidMagicBrowserRes = await server.fetch(
-      new Request(`${ORIGIN}/api/auth/magic-link/verify?token=unknown_token_12345678&next=//evil.test`, {
-        headers: browserHtmlHeaders,
-      })
+      buildVerifyPost(
+        `${ORIGIN}/api/auth/magic-link/verify?token=unknown_token_12345678&next=//evil.test`,
+        browserHtmlHeaders
+      )
     );
-    expect(invalidMagicBrowserRes.status).toBe(302);
+    expect(invalidMagicBrowserRes.status).toBe(303);
     expect(invalidMagicBrowserRes.headers.get('location')).toBe(
       '/?auth_error=MAGIC_LINK_INVALID&auth_provider=magic_link'
     );
