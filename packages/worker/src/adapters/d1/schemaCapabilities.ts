@@ -1,12 +1,21 @@
 import type { D1Database } from '../../types.js';
 
 /**
+ * Negative (`false`) capability observations expire after 30 seconds so
+ * in-place D1 migrations (`wrangler d1 migrations apply` without redeploying
+ * the Worker, or lazy migrations in tests) are picked up automatically without
+ * isolate restarts. Positive (`true`) observations are monotonic in Kinloom and
+ * remain cached for the isolate lifetime.
+ */
+export const D1_SCHEMA_CAPABILITY_NEGATIVE_TTL_MS = 30_000;
+
+/**
  * Lazily discovered per-D1Database schema capability flags.
  *
  * Each flag is tri-state:
- * - `undefined`: not yet observed for this D1Database instance
- * - `true`: migration objects verified or observed present
- * - `false`: missing-table or missing-column error observed; skip failing SQL paths
+ * - `undefined`: not yet observed (or expired negative observation) for this D1Database instance
+ * - `true`: migration objects verified or observed present (cached for isolate lifetime)
+ * - `false`: missing-table or missing-column error observed within the negative TTL window
  */
 export interface D1SchemaCapabilities {
   /** Migration 0011_revision_batches.sql (`revision_batches` table and `revisions.change_kind`/`include_in_digest`). */
@@ -19,22 +28,53 @@ export interface D1SchemaCapabilities {
 
 export type D1SchemaCapabilityKey = keyof D1SchemaCapabilities;
 
-const schemaCapabilityCaches = new WeakMap<D1Database, D1SchemaCapabilities>();
+interface D1SchemaCapabilityEntry {
+  readonly value: boolean;
+  /** Epoch ms when a negative (`false`) observation expires; `null` for monotonic `true` entries. */
+  readonly expiresAtMs: number | null;
+}
 
-export function getD1SchemaCapabilities(db: D1Database): D1SchemaCapabilities {
-  let entry = schemaCapabilityCaches.get(db);
-  if (!entry) {
-    entry = {};
-    schemaCapabilityCaches.set(db, entry);
+type D1SchemaCapabilityStore = Partial<Record<D1SchemaCapabilityKey, D1SchemaCapabilityEntry>>;
+
+const schemaCapabilityCaches = new WeakMap<D1Database, D1SchemaCapabilityStore>();
+
+function getOrCreateSchemaCapabilityStore(db: D1Database): D1SchemaCapabilityStore {
+  let store = schemaCapabilityCaches.get(db);
+  if (!store) {
+    store = {};
+    schemaCapabilityCaches.set(db, store);
   }
-  return entry;
+  return store;
 }
 
-export function getD1SchemaCapability(db: D1Database, key: D1SchemaCapabilityKey): boolean | undefined {
-  return schemaCapabilityCaches.get(db)?.[key];
+export function getD1SchemaCapability(
+  db: D1Database,
+  key: D1SchemaCapabilityKey,
+  nowMs: number = Date.now()
+): boolean | undefined {
+  const store = schemaCapabilityCaches.get(db);
+  const entry = store?.[key];
+  if (!entry) {
+    return undefined;
+  }
+  if (entry.value) {
+    return true;
+  }
+  if (entry.expiresAtMs !== null && nowMs >= entry.expiresAtMs) {
+    delete store[key];
+    return undefined;
+  }
+  return false;
 }
 
-export function setD1SchemaCapability(db: D1Database, key: D1SchemaCapabilityKey, value: boolean): void {
-  const entry = getD1SchemaCapabilities(db);
-  entry[key] = value;
+export function setD1SchemaCapability(
+  db: D1Database,
+  key: D1SchemaCapabilityKey,
+  value: boolean,
+  nowMs: number = Date.now()
+): void {
+  const store = getOrCreateSchemaCapabilityStore(db);
+  store[key] = value
+    ? { value: true, expiresAtMs: null }
+    : { value: false, expiresAtMs: nowMs + D1_SCHEMA_CAPABILITY_NEGATIVE_TTL_MS };
 }

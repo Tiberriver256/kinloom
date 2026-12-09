@@ -27,7 +27,11 @@ import {
   ensureRevisionsChangesetColumns,
 } from './autoBootstrap.js';
 import { D1EntityReadStore } from './entityReadStore.js';
-import { getD1SchemaCapability } from './schemaCapabilities.js';
+import {
+  D1_SCHEMA_CAPABILITY_NEGATIVE_TTL_MS,
+  getD1SchemaCapability,
+  setD1SchemaCapability,
+} from './schemaCapabilities.js';
 
 const THIS_DIR = path.dirname(fileURLToPath(import.meta.url));
 const MIGRATIONS_DIR = path.resolve(THIS_DIR, '..', '..', '..', 'migrations');
@@ -35,6 +39,10 @@ const MIGRATIONS_DIR = path.resolve(THIS_DIR, '..', '..', '..', 'migrations');
 const INITIAL_SQL = fs.readFileSync(path.join(MIGRATIONS_DIR, '0001_initial.sql'), 'utf8');
 const STEWARD_REVIEWS_SQL = fs.readFileSync(path.join(MIGRATIONS_DIR, '0007_steward_reviews.sql'), 'utf8');
 const REVISION_BATCHES_SQL = fs.readFileSync(path.join(MIGRATIONS_DIR, '0011_revision_batches.sql'), 'utf8');
+const MAGIC_LINK_NEXT_PATH_SQL = fs.readFileSync(
+  path.join(MIGRATIONS_DIR, '0012_magic_link_next_path.sql'),
+  'utf8'
+);
 
 async function execMigrationSql(db: D1Database, sql: string): Promise<void> {
   const withoutComments = sql
@@ -152,6 +160,7 @@ describe('D1 schema capability caching and batched duplicate checks', () => {
       PRE_0012_MAGIC: 'cap-pre-0012-magic',
       HEAL_CHANGESET: 'cap-heal-changeset',
       HEAL_MAGIC: 'cap-heal-magic',
+      TTL_RECOVERY: 'cap-ttl-recovery',
     },
   });
 
@@ -674,5 +683,139 @@ describe('D1 schema capability caching and batched duplicate checks', () => {
     });
     const loadedModern = await accessStore.getMagicLink(tokenModern);
     expect(loadedModern?.next_path).toBe('/person/alder-1');
+  });
+
+  it('expires negative capability observations after the bounded TTL so in-place D1 migrations recover automatically while positive observations stay cached', async () => {
+    const baseTimeMs = 1_796_780_000_000;
+    const rawDb = (await mf.getD1Database('TTL_RECOVERY')) as unknown as D1Database;
+
+    // 1. Unit-level TTL boundary checks on a separate D1 handle
+    const ttlStubDb = {} as D1Database;
+    setD1SchemaCapability(ttlStubDb, 'changesetSchema', false, baseTimeMs);
+    expect(
+      getD1SchemaCapability(
+        ttlStubDb,
+        'changesetSchema',
+        baseTimeMs + D1_SCHEMA_CAPABILITY_NEGATIVE_TTL_MS - 1
+      )
+    ).toBe(false);
+    expect(
+      getD1SchemaCapability(ttlStubDb, 'changesetSchema', baseTimeMs + D1_SCHEMA_CAPABILITY_NEGATIVE_TTL_MS)
+    ).toBeUndefined();
+
+    setD1SchemaCapability(ttlStubDb, 'changesetSchema', true, baseTimeMs);
+    expect(
+      getD1SchemaCapability(
+        ttlStubDb,
+        'changesetSchema',
+        baseTimeMs + D1_SCHEMA_CAPABILITY_NEGATIVE_TTL_MS * 100
+      )
+    ).toBe(true);
+
+    // 2. End-to-end in-place migration recovery on a single long-lived Miniflare D1 handle
+    await execMigrationSql(rawDb, INITIAL_SQL);
+
+    let currentNowMs = baseTimeMs;
+    const nowSpy = vi.spyOn(Date, 'now').mockImplementation(() => currentNowMs);
+    try {
+      const readStore = new D1EntityReadStore(rawDb);
+      const mutationStore = new D1AtomicMutationStore(rawDb, readStore);
+      const accessStore = new D1AccessAndTalkStore(rawDb);
+
+      // Observe missing 0007, 0011, and 0012 migrations -> all three cache as false
+      await readStore.listRevisions({ limit: 5 });
+      const legacyToken = asSha256Hex('c'.repeat(64));
+      await accessStore.insertMagicLink({
+        token_hash: legacyToken,
+        email: 'alex@example.com',
+        invite_token: null,
+        next_path: '/before-migration',
+        expires_at: '2026-12-09T00:00:00.000Z',
+        used_at: null,
+      });
+
+      expect(getD1SchemaCapability(rawDb, 'stewardReviews')).toBe(false);
+      expect(getD1SchemaCapability(rawDb, 'changesetSchema')).toBe(false);
+      expect(getD1SchemaCapability(rawDb, 'magicLinksNextPath')).toBe(false);
+
+      // Apply migrations 0007, 0011, and 0012 in-place (simulating `wrangler d1 migrations apply` without Worker redeploy)
+      await execMigrationSql(rawDb, STEWARD_REVIEWS_SQL);
+      await execMigrationSql(rawDb, REVISION_BATCHES_SQL);
+      await execMigrationSql(rawDb, MAGIC_LINK_NEXT_PATH_SQL);
+
+      // Before TTL elapses, negative cache is still active
+      currentNowMs = baseTimeMs + D1_SCHEMA_CAPABILITY_NEGATIVE_TTL_MS - 1;
+      expect(getD1SchemaCapability(rawDb, 'changesetSchema')).toBe(false);
+      expect(getD1SchemaCapability(rawDb, 'stewardReviews')).toBe(false);
+      expect(getD1SchemaCapability(rawDb, 'magicLinksNextPath')).toBe(false);
+
+      // Once negative TTL elapses, negative entries expire and re-probe succeeds against migrated schema
+      currentNowMs = baseTimeMs + D1_SCHEMA_CAPABILITY_NEGATIVE_TTL_MS;
+      expect(getD1SchemaCapability(rawDb, 'changesetSchema')).toBeUndefined();
+      expect(getD1SchemaCapability(rawDb, 'stewardReviews')).toBeUndefined();
+      expect(getD1SchemaCapability(rawDb, 'magicLinksNextPath')).toBeUndefined();
+
+      const commitRes = await mutationStore.commitAtomicMutations({
+        batch_id: asBatchId('post-migration-batch-1'),
+        author: TEST_AUTHOR,
+        nowIso: '2026-12-08T12:05:00.000Z',
+        operations: [
+          {
+            entity_type: 'place',
+            entity_id: 'plc_post_mig',
+            slug: 'post-mig-place',
+            action: 'create',
+            expected_parent_revision_id: null,
+            summary: 'Post-migration insert',
+            has_primary_source: true,
+            before_json: null,
+            after_json: { ...VALID_PLACE, id: 'plc_post_mig', slug: 'post-mig-place' },
+          },
+        ],
+        batchMetadata: {
+          batch_group_id: null,
+          change_kind: 'research',
+          title: 'Post-migration batch',
+          notes: null,
+          include_in_digest: true,
+        },
+      });
+      expect(commitRes.kind).toBe('committed');
+      expect(getD1SchemaCapability(rawDb, 'changesetSchema')).toBe(true);
+
+      // prefetchWriteContext now detects the duplicate batch_id from revision_batches
+      const prefetch = await readStore.prefetchWriteContext(
+        [{ entityType: 'place', entityId: 'plc_post_mig' }],
+        { checkBatchId: asBatchId('post-migration-batch-1') }
+      );
+      expect(prefetch.batchIdExists).toBe(true);
+
+      // listRevisions now returns change_kind and caches stewardReviews = true
+      const revisions = await readStore.listRevisions({ limit: 5 });
+      expect(revisions.items[0]?.change_kind).toBe('research');
+      expect(getD1SchemaCapability(rawDb, 'stewardReviews')).toBe(true);
+
+      // insertMagicLink / getMagicLink now persist next_path and cache magicLinksNextPath = true
+      const modernToken = asSha256Hex('d'.repeat(64));
+      await accessStore.insertMagicLink({
+        token_hash: modernToken,
+        email: 'alex@example.com',
+        invite_token: null,
+        next_path: '/after-migration',
+        expires_at: '2026-12-09T00:00:00.000Z',
+        used_at: null,
+      });
+      const loadedModern = await accessStore.getMagicLink(modernToken);
+      expect(loadedModern?.next_path).toBe('/after-migration');
+      expect(getD1SchemaCapability(rawDb, 'magicLinksNextPath')).toBe(true);
+
+      // Positive observations remain cached indefinitely even long after TTL elapses
+      currentNowMs += 3_600_000;
+      expect(getD1SchemaCapability(rawDb, 'changesetSchema')).toBe(true);
+      expect(getD1SchemaCapability(rawDb, 'stewardReviews')).toBe(true);
+      expect(getD1SchemaCapability(rawDb, 'magicLinksNextPath')).toBe(true);
+    } finally {
+      nowSpy.mockRestore();
+    }
   });
 });
