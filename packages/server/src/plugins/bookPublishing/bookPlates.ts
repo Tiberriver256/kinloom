@@ -24,6 +24,7 @@ import {
   typographize,
 } from './bookFormatting.js';
 import type { RedactedBookArchive } from './privacyGate.js';
+import type { BookTrimPresetId } from './types.js';
 
 const SERIF_FONT = "'Caladea', serif";
 const MONO_FONT = "'DejaVu Sans Mono', monospace";
@@ -1013,31 +1014,59 @@ export interface MigrationAtlasPlateResult {
 
 /**
  * Renders a museum-grade Tri-Viewport Offline Archival Migration Atlas SVG
- * authored in exact 1:1 print-point scale (viewBox="0 0 668 418", 100% flush edge-to-edge):
+ * authored in exact 1:1 print-point scale across both Landscape and Portrait trims:
+ * - Landscape (`668x418`), Portrait Quarto (`496x536`), and Portrait Trade 6x9 (`328x420`).
  * - Smooth archival-grade coastlines for North America, Great Lakes (Michigan mitten,
- *   Saginaw Bay, Traverse Bay, Straits of Mackinac), and Nordic/British Isles.
- * - Excludes generic state/country centroids from numbered hubs so every hub 1..N is a
- *   concrete historical town, township, parish, or county.
- * - Automatic Lower Michigan Detail Inset whenever >= 5 hubs cluster in Lower Michigan,
- *   eliminating marker pile-up while labeling 100% of all plotted hubs unambiguously!
- * - Neutral chronological era palette synced 1-to-1 with Gazetteer badges.
- * - Every stroke >= 0.55 pt and every glyph >= 6.2 pt at 100% print scale.
+ *   Saginaw Bay, Traverse Bay, Straits of Mackinac), Continental Western & Central Europe
+ *   (Channel coast, Belgium, Zeeland/Rhine-Meuse delta, Holland/Texel, IJsselmeer,
+ *   Friesland/Groningen, German Bight, Jutland neck, Baltic coast), and Nordic/British Isles.
+ * - Excludes generic state/country centroids and sub-municipal street/site pins so every
+ *   hub 1..N represents a concrete historical settlement, parish, township, or county.
+ * - Smart Lower Michigan Detail Inset gated on >= 5 Michigan hubs AND >= 2 non-Michigan
+ *   North American hubs, with dynamic cluster-fitted bounds and intra-panel + transatlantic arcs.
+ * - Stacked Upper North America + Lower Detail Deck on Portrait trims (`avoidInsets = []`)
+ *   and 2-row collision-free footer legend on Trade 6x9 (every stroke >= 0.55 pt, glyph >= 6.0 pt).
  */
 export function renderBookMigrationAtlasSvg(
   archive: RedactedBookArchive,
   scopedPeople: readonly Person[],
-  siteConfig: KinloomSiteConfig
+  siteConfig: KinloomSiteConfig,
+  options?: { readonly trimPreset?: BookTrimPresetId | undefined }
 ): MigrationAtlasPlateResult {
+  const trimPreset: BookTrimPresetId = options?.trimPreset ?? 'us-letter-landscape';
+  const isQuarto = trimPreset === 'quarto-8.5x11';
+  const isTrade = trimPreset === 'trade-6x9';
+  const isPortrait = isQuarto || isTrade;
+
   const personById = new Map(scopedPeople.map((p) => [p.id, p]));
   const placeById = new Map<string, Place>(archive.places.map((pl) => [pl.id, pl]));
-  const pseudoBundle = {
-    events: [...archive.events],
-    places: [...archive.places],
+  const pseudoBundle: ArchiveBundle = {
+    meta: {
+      build_mode: archive.edition ?? 'public',
+      generated_at: '',
+      counts: {
+        people: scopedPeople.length,
+        living_redacted: archive.excludedLivingPeopleCount ?? 0,
+        events: archive.events.length,
+        residence_spans: 0,
+        places: archive.places.length,
+        sources: 0,
+      },
+    },
     people: [...scopedPeople],
-  } as unknown as ArchiveBundle;
-  const rawStops = buildMigrationStops(pseudoBundle, placeById, personById, {
-    migrationEras: siteConfig.migrationEras,
-  });
+    events: [...archive.events],
+    residence_spans: [],
+    places: [...archive.places],
+    place_ancestors: {},
+    kinship: [],
+    sources: [],
+  };
+  const rawStops = buildMigrationStops(
+    pseudoBundle,
+    placeById,
+    personById,
+    siteConfig.migrationEras ? { migrationEras: siteConfig.migrationEras } : undefined
+  );
   const segments = buildPerPersonMigrationSegments(rawStops);
 
   const stopCountsByPlace = new Map<string, number>();
@@ -1055,11 +1084,6 @@ export function renderBookMigrationAtlasSvg(
     }
   }
 
-  // Exact 1:1 print-point dimensions matching the 668x418 pt live plate frame (flush left & right!)
-  const width = 668;
-  const height = 418;
-  const mainBox = { x: 0.5, y: 0.5, w: 667, h: 374 };
-
   const eraColorForYear = (yr: number): string => {
     if (yr < 1760) return INK_NAVY;
     if (yr < 1815) return INK_TERRACOTTA;
@@ -1067,11 +1091,37 @@ export function renderBookMigrationAtlasSvg(
     return INK_OCHRE;
   };
 
-  // Exclude generic state/country centroids from numbered hubs (keep towns, townships, parishes, counties)
-  const concreteStops = stops.filter(
-    (s) => s.place.place_type !== 'state' && s.place.place_type !== 'country'
-  );
-  const hubPool = concreteStops.length >= 4 ? concreteStops : stops;
+  // Exclude macro state/country centroids AND sub-municipal street/site markers from numbered hubs
+  const macroPlaceTypes: ReadonlySet<string> = new Set(['state', 'country']);
+  const subMunicipalPlaceTypes: ReadonlySet<string> = new Set([
+    'address',
+    'building',
+    'school',
+    'cemetery',
+    'church',
+    'hospital',
+    'farm',
+  ]);
+  const nonMacroStops = stops.filter((s) => !macroPlaceTypes.has((s.place.place_type ?? '').toLowerCase()));
+  const concreteStops = nonMacroStops.filter((s) => {
+    if (subMunicipalPlaceTypes.has((s.place.place_type ?? '').toLowerCase())) {
+      return false;
+    }
+    if (s.place.extensions) {
+      for (const [extKey, extVal] of Object.entries(s.place.extensions)) {
+        if (
+          (extKey === 'place_type' || extKey === 'site_kind') &&
+          typeof extVal === 'string' &&
+          subMunicipalPlaceTypes.has(extVal.toLowerCase())
+        ) {
+          return false;
+        }
+      }
+    }
+    return true;
+  });
+  const hubPool =
+    concreteStops.length >= 2 ? concreteStops : nonMacroStops.length > 0 ? nonMacroStops : stops;
 
   const hasEurope = hubPool.some((s) => s.place.lng > -20);
   const hasAmericas = hubPool.some((s) => s.place.lng <= -20);
@@ -1100,15 +1150,54 @@ export function renderBookMigrationAtlasSvg(
     rawPrimaryStops.length > 24 ? rankByFreq(rawPrimaryStops).slice(0, 24) : rawPrimaryStops
   );
 
-  // Detect dense Lower Michigan cluster (>= 5 hubs in [41.7..45.2, -87.0..-82.5]) for dedicated detail inset
+  // Detect dense Lower Michigan cluster; only split out an inset when >= 5 Michigan hubs
+  // coexist with >= 2 non-Michigan North American hubs (keeps Maat Vol 1 hubs & arcs on mainBox!)
   const isLowerMichigan = (s: (typeof stops)[number]): boolean =>
-    s.place.lat >= 41.7 && s.place.lat <= 45.2 && s.place.lng >= -87.0 && s.place.lng <= -82.5;
-  const michiganHubs = selectedPrimary.filter(isLowerMichigan);
-  const useMichiganInset = useDualViewport && michiganHubs.length >= 5;
-  const michiganHubIds = new Set(useMichiganInset ? michiganHubs.map((s) => s.place.id) : []);
-  const continentalHubs = useMichiganInset
-    ? selectedPrimary.filter((s) => !michiganHubIds.has(s.place.id))
-    : selectedPrimary;
+    s.place.lat >= 41.65 &&
+    s.place.lat <= 45.85 &&
+    s.place.lng >= -87.2 &&
+    s.place.lng <= -82.3 &&
+    !/,\s*(?:Indiana|Ohio|Illinois|Wisconsin|Ontario)\b/i.test(s.place.full_name ?? s.place.name);
+  const candidateMichiganHubs = hasAmericas ? selectedPrimary.filter(isLowerMichigan) : [];
+  const candidateMichiganIds = new Set(candidateMichiganHubs.map((s) => s.place.id));
+  const candidateContinentalHubs = selectedPrimary.filter((s) => !candidateMichiganIds.has(s.place.id));
+  const useMichiganInset = candidateMichiganHubs.length >= 5 && candidateContinentalHubs.length >= 2;
+  const michiganHubs = useMichiganInset ? candidateMichiganHubs : [];
+  const michiganHubIds = useMichiganInset ? candidateMichiganIds : new Set<string>();
+  const continentalHubs = useMichiganInset ? candidateContinentalHubs : selectedPrimary;
+
+  // Exact 1:1 print-point dimensions per trim orientation
+  const width = isQuarto ? 496 : isTrade ? 328 : 668;
+  const height = isQuarto ? 536 : isTrade ? 420 : 418;
+  const hasDetailDeck = isPortrait && (useDualViewport || useMichiganInset);
+
+  const mainBox = isPortrait
+    ? hasDetailDeck
+      ? isQuarto
+        ? { x: 0.5, y: 0.5, w: 495, h: 308 }
+        : { x: 0.5, y: 0.5, w: 327, h: 230 }
+      : { x: 0.5, y: 0.5, w: width - 1, h: height - 42 }
+    : { x: 0.5, y: 0.5, w: 667, h: 374 };
+
+  const deckY = isQuarto ? 326 : 246;
+  const deckH = isQuarto ? 182 : 140;
+  const deckGap = isTrade ? 6 : 8;
+  const portraitMiSplitW = isQuarto ? 250 : 164;
+  const portraitInsetSplitW = mainBox.w - portraitMiSplitW - deckGap;
+
+  const miInsetBox = isPortrait
+    ? useMichiganInset && useDualViewport
+      ? { x: mainBox.x, y: deckY, w: portraitMiSplitW, h: deckH }
+      : { x: mainBox.x, y: deckY, w: mainBox.w, h: deckH }
+    : useDualViewport
+      ? { x: mainBox.x + mainBox.w - 464, y: mainBox.y + mainBox.h - 146, w: 248, h: 138 }
+      : { x: mainBox.x + mainBox.w - 256, y: mainBox.y + mainBox.h - 146, w: 248, h: 138 };
+
+  const insetBox = isPortrait
+    ? useMichiganInset && useDualViewport
+      ? { x: mainBox.x + portraitMiSplitW + deckGap, y: deckY, w: portraitInsetSplitW, h: deckH }
+      : { x: mainBox.x, y: deckY, w: mainBox.w, h: deckH }
+    : { x: mainBox.x + mainBox.w - 208, y: mainBox.y + mainBox.h - 146, w: 200, h: 138 };
 
   // Number ONLY plotted hubs 1..N (1..insetCount = Trans-Atlantic Origins, rest = North America chronologically)
   const stopNumberByPlaceId = new Map<string, number>();
@@ -1118,29 +1207,69 @@ export function renderBookMigrationAtlasSvg(
     stopColorByPlaceId.set(s.place.id, eraColorForYear(earliestYearByPlace.get(s.place.id) ?? s.year));
   });
 
+  const clampWindow = (
+    rawMin: number,
+    rawMax: number,
+    minSpan: number,
+    boundMin: number,
+    boundMax: number
+  ): { min: number; max: number } => {
+    let lo = rawMin;
+    let hi = rawMax;
+    if (hi - lo < minSpan) {
+      const mid = (lo + hi) / 2;
+      lo = mid - minSpan / 2;
+      hi = mid + minSpan / 2;
+    }
+    if (lo < boundMin) {
+      hi = Math.min(boundMax, hi + (boundMin - lo));
+      lo = boundMin;
+    }
+    if (hi > boundMax) {
+      lo = Math.max(boundMin, lo - (hi - boundMax));
+      hi = boundMax;
+    }
+    return { min: lo, max: hi };
+  };
+
   const computePanelBounds = (
     panelStops: typeof stops,
-    fallback: { minLat: number; maxLat: number; minLng: number; maxLng: number }
+    fallback: { minLat: number; maxLat: number; minLng: number; maxLng: number },
+    hasOverlayInsets = false
   ) => {
     if (panelStops.length === 0) return fallback;
     const lats = panelStops.map((s) => s.place.lat);
     const lngs = panelStops.map((s) => s.place.lng);
     const latSpan = Math.max(4.0, Math.max(...lats) - Math.min(...lats));
     const lngSpan = Math.max(6.0, Math.max(...lngs) - Math.min(...lngs));
-    return {
-      minLat: Math.min(...lats) - latSpan * 0.42,
-      maxLat: Math.max(...lats) + latSpan * 0.24,
-      minLng: Math.min(...lngs) - lngSpan * 0.1,
-      maxLng: Math.max(...lngs) + lngSpan * 0.14,
-    };
+    let minLat = Math.min(...lats) - latSpan * (hasOverlayInsets ? 0.42 : 0.24);
+    let maxLat = Math.max(...lats) + latSpan * 0.24;
+    let minLng = Math.min(...lngs) - lngSpan * 0.1;
+    let maxLng = Math.max(...lngs) + lngSpan * 0.14;
+    if (maxLat - minLat < 4.5) {
+      const mid = (minLat + maxLat) / 2;
+      minLat = mid - 2.25;
+      maxLat = mid + 2.25;
+    }
+    if (maxLng - minLng < 7.0) {
+      const mid = (minLng + maxLng) / 2;
+      minLng = mid - 3.5;
+      maxLng = mid + 3.5;
+    }
+    return { minLat, maxLat, minLng, maxLng };
   };
 
-  const pBounds = computePanelBounds(selectedPrimary, {
-    minLat: 34,
-    maxLat: 45,
-    minLng: -93,
-    maxLng: -68,
-  });
+  const hasLandscapeOverlayInsets = !isPortrait && (useDualViewport || useMichiganInset);
+  const pBounds = computePanelBounds(
+    selectedPrimary,
+    {
+      minLat: 34,
+      maxLat: 45,
+      minLng: -93,
+      maxLng: -68,
+    },
+    hasLandscapeOverlayInsets
+  );
   const midLat = (pBounds.minLat + pBounds.maxLat) / 2;
   const cosLat = Math.cos((midLat * Math.PI) / 180);
 
@@ -1157,18 +1286,29 @@ export function renderBookMigrationAtlasSvg(
     const usedW = rawW * scale;
     const usedH = rawH * scale;
     const ox = box.x + (box.w - usedW) / 2;
-    const oy = box.y + (box.h - usedH) / 2;
+    const oy = box.y + (bounds.maxLat - bounds.minLat > 0 ? (box.h - usedH) / 2 : 0);
     return {
       x: ox + (lng - bounds.minLng) * c * scale,
       y: oy + (bounds.maxLat - lat) * scale,
     };
   };
 
-  // Two balanced lower-edge insets when Michigan detail is active:
-  // Lower-center: LOWER MICHIGAN DETAIL | Lower-right: TRANS-ATLANTIC ORIGINS
-  const insetBox = { x: mainBox.x + mainBox.w - 208, y: mainBox.y + mainBox.h - 146, w: 200, h: 138 };
-  const miInsetBox = { x: insetBox.x - 256, y: mainBox.y + mainBox.h - 146, w: 248, h: 138 };
-  const miBounds = { minLat: 42.0, maxLat: 45.05, minLng: -87.4, maxLng: -82.6 };
+  // Dynamic Lower Michigan bounds fitted to active Michigan hubs (0.35° lat / 0.45° lng pad, clamped)
+  const miBounds = (() => {
+    if (!useMichiganInset || michiganHubs.length === 0) {
+      return { minLat: 42.0, maxLat: 45.05, minLng: -87.4, maxLng: -82.6 };
+    }
+    const miLats = michiganHubs.map((s) => s.place.lat);
+    const miLngs = michiganHubs.map((s) => s.place.lng);
+    const latWin = clampWindow(Math.min(...miLats) - 0.35, Math.max(...miLats) + 0.35, 1.2, 41.65, 45.85);
+    const lngWin = clampWindow(Math.min(...miLngs) - 0.45, Math.max(...miLngs) + 0.45, 1.6, -87.4, -82.3);
+    return {
+      minLat: latWin.min,
+      maxLat: latWin.max,
+      minLng: lngWin.min,
+      maxLng: lngWin.max,
+    };
+  })();
 
   const rawInsetBounds = computePanelBounds(selectedInset, {
     minLat: 50,
@@ -1184,7 +1324,7 @@ export function renderBookMigrationAtlasSvg(
     maxLng: rawInsetBounds.maxLng + 3.4,
   };
 
-  // Smooth, museum-grade Natural-Earth-style coastlines (North America + Detailed Great Lakes + Nordic/UK)
+  // Smooth, museum-grade Natural-Earth-style coastlines (North America + Great Lakes + Western/Central/Nordic Europe + UK)
   const DETAILED_LANDMASSES: ReadonlyArray<{ readonly coords: ReadonlyArray<readonly [number, number]> }> = [
     // North America (smooth continental outline from BC/WA/CA/Mexico/Gulf/FL/Atlantic/St. Lawrence/Hudson Bay)
     {
@@ -1266,6 +1406,89 @@ export function renderBookMigrationAtlasSvg(
         [62.0, -94.0],
         [62.0, -132.0],
         [54.5, -130.5],
+      ],
+    },
+    // Continental Western & Central Europe (France Channel coast -> Belgium -> Zeeland/Rhine-Meuse delta
+    // -> Noord-Holland/Texel -> Zuiderzee/IJsselmeer -> Friesland/Groningen -> German Bight
+    // -> Jutland neck ~54.9°N -> Baltic coast past Gdańsk ~19.7°E -> inland southern closure)
+    {
+      coords: [
+        [43.4, -1.8],
+        [45.6, -1.2],
+        [47.2, -2.3],
+        [48.4, -4.8],
+        [48.7, -3.9],
+        [48.6, -1.6],
+        [49.7, -1.9],
+        [49.6, -1.3],
+        [49.3, -0.2],
+        [49.5, 0.1],
+        [50.0, 1.3],
+        [50.2, 1.6],
+        [50.9, 1.6],
+        [51.0, 1.9],
+        [51.05, 2.38],
+        [51.23, 2.92],
+        [51.34, 3.2],
+        [51.39, 3.38],
+        [51.52, 3.43],
+        [51.6, 3.58],
+        [51.73, 3.67],
+        [51.83, 3.87],
+        [51.91, 4.06],
+        [51.99, 4.1],
+        [52.12, 4.27],
+        [52.46, 4.55],
+        [52.78, 4.66],
+        [52.96, 4.74],
+        [53.12, 4.82],
+        [53.05, 4.94],
+        [52.9, 5.04],
+        [52.7, 5.31],
+        [52.44, 5.12],
+        [52.32, 5.24],
+        [52.38, 5.56],
+        [52.6, 5.72],
+        [52.83, 5.62],
+        [52.87, 5.35],
+        [53.18, 5.39],
+        [53.36, 5.62],
+        [53.43, 6.18],
+        [53.45, 6.76],
+        [53.33, 7.02],
+        [53.65, 7.18],
+        [53.7, 7.9],
+        [53.48, 8.18],
+        [53.58, 8.54],
+        [53.88, 8.7],
+        [53.89, 9.12],
+        [54.32, 8.6],
+        [54.65, 8.72],
+        [54.9, 8.6],
+        [54.85, 9.55],
+        [54.42, 10.2],
+        [54.44, 11.12],
+        [54.0, 10.88],
+        [54.18, 12.08],
+        [54.45, 12.68],
+        [54.62, 13.45],
+        [53.95, 14.18],
+        [54.18, 15.58],
+        [54.76, 17.55],
+        [54.62, 18.52],
+        [54.36, 18.95],
+        [54.45, 19.65],
+        [55.2, 20.8],
+        [56.5, 21.05],
+        [56.5, 24.0],
+        [54.0, 26.0],
+        [48.0, 26.0],
+        [44.0, 22.0],
+        [43.5, 13.5],
+        [44.3, 8.8],
+        [43.3, 5.4],
+        [42.5, 3.1],
+        [43.4, -1.8],
       ],
     },
     // Great Britain (smooth)
@@ -1599,9 +1822,13 @@ export function renderBookMigrationAtlasSvg(
   };
 
   // Graticules: lines inside map frame, latitude ticks neatly INSIDE left border (100% flush frame!)
+  const graticuleFontSize = isTrade ? '6.0' : '6.2';
+  const latStep = pBounds.maxLat - pBounds.minLat < 7 ? 2 : 5;
+  const lngStep =
+    pBounds.maxLng - pBounds.minLng < 9 ? 2 : isTrade && pBounds.maxLng - pBounds.minLng > 32 ? 10 : 5;
   const graticuleLines: string[] = [];
   const graticuleLabels: string[] = [];
-  for (let lat = Math.ceil(pBounds.minLat / 5) * 5; lat <= pBounds.maxLat; lat += 5) {
+  for (let lat = Math.ceil(pBounds.minLat / latStep) * latStep; lat <= pBounds.maxLat; lat += latStep) {
     const p1 = projectInBox(lat, pBounds.minLng, pBounds, mainBox);
     const p2 = projectInBox(lat, pBounds.maxLng, pBounds, mainBox);
     if (p1.y >= mainBox.y + 14 && p1.y <= mainBox.y + mainBox.h - 24) {
@@ -1609,20 +1836,21 @@ export function renderBookMigrationAtlasSvg(
         `<line x1="${mainBox.x}" y1="${p1.y.toFixed(1)}" x2="${mainBox.x + mainBox.w}" y2="${p2.y.toFixed(1)}" stroke="#CAD6DF" stroke-width="0.55" opacity="0.72" />`
       );
       graticuleLabels.push(
-        `<rect x="${(mainBox.x + 4).toFixed(1)}" y="${(p1.y - 4.8).toFixed(1)}" width="21" height="9" rx="1.2" fill="${PAPER}" fill-opacity="0.88" />`,
-        `<text x="${(mainBox.x + 6).toFixed(1)}" y="${(p1.y + 2.0).toFixed(1)}" font-family="${MONO_FONT}" font-size="6.2" fill="${INK_MUTED}">${Math.abs(lat)}°${lat >= 0 ? 'N' : 'S'}</text>`
+        `<rect x="${(mainBox.x + 3.5).toFixed(1)}" y="${(p1.y - 4.8).toFixed(1)}" width="21" height="9" rx="1.2" fill="${PAPER}" fill-opacity="0.88" />`,
+        `<text x="${(mainBox.x + 5.5).toFixed(1)}" y="${(p1.y + 2.0).toFixed(1)}" font-family="${MONO_FONT}" font-size="${graticuleFontSize}" fill="${INK_MUTED}">${Math.abs(lat)}°${lat >= 0 ? 'N' : 'S'}</text>`
       );
     }
   }
-  for (let lng = Math.ceil(pBounds.minLng / 5) * 5; lng <= pBounds.maxLng; lng += 5) {
+  const lngTickBaselineOffset = isTrade ? 9.5 : 10.5;
+  for (let lng = Math.ceil(pBounds.minLng / lngStep) * lngStep; lng <= pBounds.maxLng; lng += lngStep) {
     const p1 = projectInBox(pBounds.maxLat, lng, pBounds, mainBox);
     const p2 = projectInBox(pBounds.minLat, lng, pBounds, mainBox);
-    if (p1.x >= mainBox.x + 28 && p1.x <= mainBox.x + mainBox.w - 18) {
+    if (p1.x >= mainBox.x + 26 && p1.x <= mainBox.x + mainBox.w - 16) {
       graticuleLines.push(
         `<line x1="${p1.x.toFixed(1)}" y1="${mainBox.y}" x2="${p2.x.toFixed(1)}" y2="${mainBox.y + mainBox.h}" stroke="#CAD6DF" stroke-width="0.55" opacity="0.72" />`
       );
       graticuleLabels.push(
-        `<text x="${p1.x.toFixed(1)}" y="${mainBox.y + mainBox.h + 10.5}" text-anchor="middle" font-family="${MONO_FONT}" font-size="6.2" fill="${INK_MUTED}">${Math.abs(lng)}°${lng >= 0 ? 'E' : 'W'}</text>`
+        `<text x="${p1.x.toFixed(1)}" y="${(mainBox.y + mainBox.h + lngTickBaselineOffset).toFixed(1)}" text-anchor="middle" font-family="${MONO_FONT}" font-size="${graticuleFontSize}" fill="${INK_MUTED}">${Math.abs(lng)}°${lng >= 0 ? 'E' : 'W'}</text>`
       );
     }
   }
@@ -1676,18 +1904,22 @@ export function renderBookMigrationAtlasSvg(
     }
   };
 
-  // Project continental (non-Michigan-inset) hubs with generous repulsion so Minnesota never pinches
+  // Project continental (non-Michigan-inset) hubs; on Portrait stacked layout avoidInsets = [] so zero pins are occluded!
   const continentalProjected = continentalHubs.map((stop) => {
     const num = stopNumberByPlaceId.get(stop.place.id) ?? 1;
     const rawPos = projectInBox(stop.place.lat, stop.place.lng, pBounds, mainBox);
     const evCount = stopCountsByPlace.get(stop.place.id) ?? 1;
-    const r = Math.min(6.4, 5.4 + Math.min(1.0, evCount * 0.06));
+    const baseR = isTrade ? 5.1 : 5.4;
+    const maxR = isTrade ? 6.0 : 6.4;
+    const r = Math.min(maxR, baseR + Math.min(1.0, evCount * 0.06));
     return { stop, num, pos: { x: rawPos.x, y: rawPos.y }, r };
   });
-  const avoidInsets = [...(useDualViewport ? [insetBox] : []), ...(useMichiganInset ? [miInsetBox] : [])];
-  relaxPoints(continentalProjected, mainBox, 28, 14, 14, 4.4, avoidInsets);
+  const avoidInsets = isPortrait
+    ? []
+    : [...(useDualViewport ? [insetBox] : []), ...(useMichiganInset ? [miInsetBox] : [])];
+  relaxPoints(continentalProjected, mainBox, isTrade ? 22 : 28, 14, 14, isTrade ? 3.8 : 4.4, avoidInsets);
 
-  // Also compute Michigan centroid on main map so continental arcs connect seamlessly into the Michigan zoom box!
+  // Compute Michigan hub anchors on main map so continental arcs connect seamlessly into the Michigan zoom box
   const allPrimaryWithMainPos = [
     ...continentalProjected,
     ...(useMichiganInset
@@ -1699,7 +1931,7 @@ export function renderBookMigrationAtlasSvg(
       : []),
   ];
 
-  const primaryPosById = new Map(allPrimaryWithMainPos.map((p) => [p.stop.place.id, p.pos]));
+  const primaryById = new Map(allPrimaryWithMainPos.map((p) => [p.stop.place.id, p]));
   const nearestPrimaryHub = (lat: number, lng: number): (typeof allPrimaryWithMainPos)[number] | null => {
     let best: (typeof allPrimaryWithMainPos)[number] | null = null;
     let bestD2 = Infinity;
@@ -1719,19 +1951,66 @@ export function renderBookMigrationAtlasSvg(
     string,
     { from: { x: number; y: number }; to: { x: number; y: number }; count: number; color: string }
   >();
+  const transatlanticArcCounts = new Map<
+    string,
+    {
+      entry: { x: number; y: number };
+      to: { x: number; y: number };
+      count: number;
+      year: number;
+      color: string;
+    }
+  >();
+  const maxOpenEastY = !isPortrait && useDualViewport ? insetBox.y - 12 : mainBox.y + mainBox.h - 22;
+
   for (const seg of segments) {
     const fromEur = seg.from.place.lng > -20;
     const toEur = seg.to.place.lng > -20;
-    if (useDualViewport && (fromEur || toEur)) continue;
+    if (useDualViewport && fromEur && toEur) {
+      // Rendered inside insetBox below
+      continue;
+    }
+    if (useDualViewport && fromEur !== toEur) {
+      // Transatlantic crossing: render graceful Atlantic arrival arc into North American arrival hub on mainBox
+      const americasStop = fromEur ? seg.to : seg.from;
+      const europeStop = fromEur ? seg.from : seg.to;
+      const americasHub =
+        primaryById.get(americasStop.place.id) ??
+        nearestPrimaryHub(americasStop.place.lat, americasStop.place.lng);
+      if (!americasHub) continue;
+      const approachLat = Math.min(
+        pBounds.maxLat - 0.4,
+        americasHub.stop.place.lat +
+          Math.max(0.8, Math.min(3.2, (europeStop.place.lat - americasHub.stop.place.lat) * 0.25))
+      );
+      const rawEntry = projectInBox(approachLat, pBounds.maxLng, pBounds, mainBox);
+      const entryY = Math.max(mainBox.y + 18, Math.min(maxOpenEastY, rawEntry.y));
+      const entryX = mainBox.x + mainBox.w - 2;
+      const key = americasHub.stop.place.id;
+      const existingCrossing = transatlanticArcCounts.get(key);
+      if (existingCrossing) {
+        existingCrossing.count += 1;
+        if (seg.from.year < existingCrossing.year) {
+          existingCrossing.year = seg.from.year;
+          existingCrossing.color = eraColorForYear(seg.from.year);
+        }
+      } else {
+        transatlanticArcCounts.set(key, {
+          entry: { x: entryX, y: entryY },
+          to: americasHub.pos,
+          count: 1,
+          year: seg.from.year,
+          color: eraColorForYear(seg.from.year),
+        });
+      }
+      continue;
+    }
 
-    const fromHub = primaryPosById.has(seg.from.place.id)
-      ? (allPrimaryWithMainPos.find((p) => p.stop.place.id === seg.from.place.id) ?? null)
-      : nearestPrimaryHub(seg.from.place.lat, seg.from.place.lng);
-    const toHub = primaryPosById.has(seg.to.place.id)
-      ? (allPrimaryWithMainPos.find((p) => p.stop.place.id === seg.to.place.id) ?? null)
-      : nearestPrimaryHub(seg.to.place.lat, seg.to.place.lng);
+    const fromHub =
+      primaryById.get(seg.from.place.id) ?? nearestPrimaryHub(seg.from.place.lat, seg.from.place.lng);
+    const toHub = primaryById.get(seg.to.place.id) ?? nearestPrimaryHub(seg.to.place.lat, seg.to.place.lng);
     if (!fromHub || !toHub || fromHub.stop.place.id === toHub.stop.place.id) continue;
-    // Skip tiny internal Michigan-to-Michigan arcs on the continental scale when Michigan has its own inset
+    // Skip tiny internal Michigan-to-Michigan arcs on the continental scale ONLY when Michigan has its own active inset
     if (
       useMichiganInset &&
       michiganHubIds.has(fromHub.stop.place.id) &&
@@ -1754,27 +2033,52 @@ export function renderBookMigrationAtlasSvg(
     }
   }
 
-  const routeParts = [...arcCounts.values()].map((arc) => {
-    const dx = arc.to.x - arc.from.x;
-    const dy = arc.to.y - arc.from.y;
-    const dist = Math.hypot(dx, dy);
-    if (dist < 8) return '';
-    const lift = Math.min(24, dist * 0.13);
-    const cx = (arc.from.x + arc.to.x) / 2 - (dy / dist) * lift;
-    const cy = (arc.from.y + arc.to.y) / 2 + (dx / dist) * lift;
-    const strokeW = Math.min(2.0, Math.max(0.75, 0.72 + Math.log2(arc.count + 1) * 0.3));
-    return `<path d="M ${arc.from.x.toFixed(1)} ${arc.from.y.toFixed(1)} Q ${cx.toFixed(1)} ${cy.toFixed(1)} ${arc.to.x.toFixed(1)} ${arc.to.y.toFixed(1)}" fill="none" stroke="${arc.color}" stroke-width="${strokeW.toFixed(2)}" opacity="0.64" />`;
-  });
+  const routeParts = [
+    ...[...transatlanticArcCounts.values()].map((arc) => {
+      const dx = arc.to.x - arc.entry.x;
+      const dy = arc.to.y - arc.entry.y;
+      const dist = Math.hypot(dx, dy);
+      if (dist < 8) return '';
+      const lift = Math.min(26, dist * 0.14);
+      const cx = (arc.entry.x + arc.to.x) / 2;
+      const cy = Math.max(mainBox.y + 8, (arc.entry.y + arc.to.y) / 2 - lift);
+      const strokeW = Math.min(1.85, Math.max(0.8, 0.76 + Math.log2(arc.count + 1) * 0.28));
+      return `<path d="M ${arc.entry.x.toFixed(1)} ${arc.entry.y.toFixed(1)} Q ${cx.toFixed(1)} ${cy.toFixed(1)} ${arc.to.x.toFixed(1)} ${arc.to.y.toFixed(1)}" fill="none" stroke="${arc.color}" stroke-width="${strokeW.toFixed(2)}" stroke-dasharray="4.2 2.4" opacity="0.64" />`;
+    }),
+    ...[...arcCounts.values()].map((arc) => {
+      const dx = arc.to.x - arc.from.x;
+      const dy = arc.to.y - arc.from.y;
+      const dist = Math.hypot(dx, dy);
+      if (dist < 6) return '';
+      const lift = Math.min(24, dist * 0.13);
+      const cx = (arc.from.x + arc.to.x) / 2 - (dy / dist) * lift;
+      const cy = (arc.from.y + arc.to.y) / 2 + (dx / dist) * lift;
+      const strokeW = Math.min(2.0, Math.max(0.75, 0.72 + Math.log2(arc.count + 1) * 0.3));
+      return `<path d="M ${arc.from.x.toFixed(1)} ${arc.from.y.toFixed(1)} Q ${cx.toFixed(1)} ${cy.toFixed(1)} ${arc.to.x.toFixed(1)} ${arc.to.y.toFixed(1)}" fill="none" stroke="${arc.color}" stroke-width="${strokeW.toFixed(2)}" opacity="0.64" />`;
+    }),
+  ];
 
-  // Subtle dashed zoom-extent box over Lower Michigan on the continental map + delicate leader to Michigan inset
+  // Subtle dashed zoom-extent box over Lower Michigan on the continental map + unclipped leader to Michigan inset
   let miZoomOverlay = '';
+  let miZoomLeaderMarkup = '';
+  let miCalloutOccupied: { x0: number; y0: number; x1: number; y1: number } | null = null;
   if (useMichiganInset) {
     const nw = projectInBox(miBounds.maxLat, miBounds.minLng, pBounds, mainBox);
     const se = projectInBox(miBounds.minLat, miBounds.maxLng, pBounds, mainBox);
     const zx = nw.x;
     const zy = nw.y;
-    const zw = Math.max(16, se.x - nw.x);
-    const zh = Math.max(18, se.y - nw.y);
+    const zw = Math.max(15, se.x - nw.x);
+    const zh = Math.max(16, se.y - nw.y);
+    const calloutW = isTrade ? 58 : 62;
+    const placeCalloutLeft = zx + zw + calloutW + 6 > mainBox.x + mainBox.w;
+    const calloutX = placeCalloutLeft ? Math.max(mainBox.x + 26, zx - calloutW - 3) : zx + zw + 3;
+    const calloutY = zy + 2;
+    miCalloutOccupied = {
+      x0: Math.min(zx - 3, calloutX - 2),
+      y0: zy - 3,
+      x1: Math.max(zx + zw + 3, calloutX + calloutW + 2),
+      y1: zy + zh + 4,
+    };
     const miDots = michiganHubs
       .map((s) => {
         const p = projectInBox(s.place.lat, s.place.lng, pBounds, mainBox);
@@ -1785,10 +2089,14 @@ export function renderBookMigrationAtlasSvg(
     miZoomOverlay = `<g>
       ${miDots}
       <rect x="${zx.toFixed(1)}" y="${zy.toFixed(1)}" width="${zw.toFixed(1)}" height="${zh.toFixed(1)}" fill="none" stroke="${INK_NAVY}" stroke-width="0.75" stroke-dasharray="2.5 2" />
-      <line x1="${(zx + zw * 0.25).toFixed(1)}" y1="${(zy + zh).toFixed(1)}" x2="${(miInsetBox.x + miInsetBox.w - 28).toFixed(1)}" y2="${miInsetBox.y.toFixed(1)}" stroke="${GOLD}" stroke-width="0.65" stroke-dasharray="2.5 2" />
-      <rect x="${(zx + zw + 3).toFixed(1)}" y="${(zy + 2).toFixed(1)}" width="62" height="10" rx="1.5" fill="${PAPER}" fill-opacity="0.92" />
-      <text x="${(zx + zw + 5.5).toFixed(1)}" y="${(zy + 9.2).toFixed(1)}" font-family="${SERIF_FONT}" font-size="6.3" font-style="italic" fill="${INK_NAVY}">See Michigan inset</text>
+      <rect x="${calloutX.toFixed(1)}" y="${calloutY.toFixed(1)}" width="${calloutW}" height="10" rx="1.5" fill="${PAPER}" fill-opacity="0.92" />
+      <text x="${(calloutX + 2.5).toFixed(1)}" y="${(calloutY + 7.2).toFixed(1)}" font-family="${SERIF_FONT}" font-size="${isTrade ? '6.0' : '6.3'}" font-style="italic" fill="${INK_NAVY}">See Michigan inset</text>
     </g>`;
+    const leaderStartX = isPortrait ? zx + zw * 0.5 : zx + zw * 0.25;
+    const leaderTargetX = isPortrait
+      ? Math.max(miInsetBox.x + 20, Math.min(miInsetBox.x + miInsetBox.w - 20, leaderStartX))
+      : miInsetBox.x + miInsetBox.w - 28;
+    miZoomLeaderMarkup = `<line x1="${leaderStartX.toFixed(1)}" y1="${(zy + zh).toFixed(1)}" x2="${leaderTargetX.toFixed(1)}" y2="${miInsetBox.y.toFixed(1)}" stroke="${GOLD}" stroke-width="0.65" stroke-dasharray="2.5 2" />`;
   }
 
   interface LabelBox {
@@ -1810,17 +2118,15 @@ export function renderBookMigrationAtlasSvg(
     });
   }
   // Protect left graticule ticks & lower-left scale bar
-  occupied.push({ x0: mainBox.x, y0: mainBox.y, x1: mainBox.x + 28, y1: mainBox.y + mainBox.h });
+  occupied.push({ x0: mainBox.x, y0: mainBox.y, x1: mainBox.x + 26, y1: mainBox.y + mainBox.h });
   occupied.push({
     x0: mainBox.x + 6,
     y0: mainBox.y + mainBox.h - 32,
-    x1: mainBox.x + 150,
+    x1: mainBox.x + (isTrade ? 124 : 150),
     y1: mainBox.y + mainBox.h - 4,
   });
-  if (useMichiganInset) {
-    const nw = projectInBox(miBounds.maxLat, miBounds.minLng, pBounds, mainBox);
-    const se = projectInBox(miBounds.minLat, miBounds.maxLng, pBounds, mainBox);
-    occupied.push({ x0: nw.x - 3, y0: nw.y - 3, x1: se.x + 68, y1: se.y + 4 });
+  if (miCalloutOccupied) {
+    occupied.push(miCalloutOccupied);
   }
   for (const item of continentalProjected) {
     occupied.push({
@@ -1843,7 +2149,8 @@ export function renderBookMigrationAtlasSvg(
   ): string => {
     const pinColor = stopColorByPlaceId.get(stop.place.id) ?? eraColorForYear(stop.year);
     const rawName = typographize(restoreNordicPlaceDiacritics(stop.place.name));
-    const labelText = rawName.length > 20 ? `${rawName.slice(0, 18)}…` : rawName;
+    const maxChars = clipBox.w < 185 ? 16 : 20;
+    const labelText = rawName.length > maxChars ? `${rawName.slice(0, maxChars - 2)}…` : rawName;
     const lw = labelText.length * (labelFontSize * 0.56) + 7;
 
     const candidates: Array<{ lx: number; ly: number; anchor: 'start' | 'end' }> = [
@@ -1882,10 +2189,10 @@ export function renderBookMigrationAtlasSvg(
           ? { x0: c.lx - 2, y0: c.ly - 7.4, x1: c.lx + lw, y1: c.ly + 2.4 }
           : { x0: c.lx - lw, y0: c.ly - 7.4, x1: c.lx + 2, y1: c.ly + 2.4 };
       const inside =
-        box.x0 >= clipBox.x + 4 &&
-        box.x1 <= clipBox.x + clipBox.w - 4 &&
-        box.y0 >= clipBox.y + 4 &&
-        box.y1 <= clipBox.y + clipBox.h - 4;
+        box.x0 >= clipBox.x + 3.5 &&
+        box.x1 <= clipBox.x + clipBox.w - 3.5 &&
+        box.y0 >= clipBox.y + 3.5 &&
+        box.y1 <= clipBox.y + clipBox.h - 3.5;
       if (inside && !boxOccupied.some((o) => overlaps(o, box))) {
         boxOccupied.push(box);
         chosen = { ...c, leader: i >= forceLeaderThreshold };
@@ -1895,7 +2202,7 @@ export function renderBookMigrationAtlasSvg(
 
     // Guaranteed radial spiral fallback so NO plotted hub ever goes unlabeled inside a crowded cluster!
     if (!chosen) {
-      for (const rad of [30, 42, 56, 72]) {
+      for (const rad of [18, 24, 30, 42, 56, 72]) {
         for (let a = 0; a < 24; a += 1) {
           const theta = (a * Math.PI * 2) / 24;
           const lx = pos.x + Math.cos(theta) * rad;
@@ -1906,10 +2213,10 @@ export function renderBookMigrationAtlasSvg(
               ? { x0: lx - 2, y0: ly - 7.4, x1: lx + lw, y1: ly + 2.4 }
               : { x0: lx - lw, y0: ly - 7.4, x1: lx + 2, y1: ly + 2.4 };
           const inside =
-            box.x0 >= clipBox.x + 4 &&
-            box.x1 <= clipBox.x + clipBox.w - 4 &&
-            box.y0 >= clipBox.y + 4 &&
-            box.y1 <= clipBox.y + clipBox.h - 4;
+            box.x0 >= clipBox.x + 3.5 &&
+            box.x1 <= clipBox.x + clipBox.w - 3.5 &&
+            box.y0 >= clipBox.y + 3.5 &&
+            box.y1 <= clipBox.y + clipBox.h - 3.5;
           if (inside && !boxOccupied.some((o) => overlaps(o, box))) {
             boxOccupied.push(box);
             chosen = { lx, ly, anchor, leader: true };
@@ -1920,8 +2227,9 @@ export function renderBookMigrationAtlasSvg(
       }
     }
 
+    const pinNumFontSize = isTrade ? '6.0' : '6.2';
     const pinMarkup = `<circle cx="${pos.x.toFixed(1)}" cy="${pos.y.toFixed(1)}" r="${r.toFixed(1)}" fill="${pinColor}" stroke="${PAPER}" stroke-width="1.05" />
-      <text x="${pos.x.toFixed(1)}" y="${(pos.y + 2.2).toFixed(1)}" text-anchor="middle" font-family="${MONO_FONT}" font-size="6.2" font-weight="700" fill="${PAPER}">${stopNum}</text>`;
+      <text x="${pos.x.toFixed(1)}" y="${(pos.y + 2.1).toFixed(1)}" text-anchor="middle" font-family="${MONO_FONT}" font-size="${pinNumFontSize}" font-weight="700" fill="${PAPER}">${stopNum}</text>`;
 
     if (!chosen) {
       return `<g>${pinMarkup}</g>`;
@@ -1931,7 +2239,7 @@ export function renderBookMigrationAtlasSvg(
       ? `<line x1="${pos.x.toFixed(1)}" y1="${pos.y.toFixed(1)}" x2="${chosen.lx.toFixed(1)}" y2="${(chosen.ly - 2.2).toFixed(1)}" stroke="#64748B" stroke-width="0.55" />`
       : '';
     // Bridge halo cleanly to pin edge on direct horizontal labels so no arc peeks between circle and label!
-    const pillW = Math.max(20, lw - 2);
+    const pillW = Math.max(18, lw - 2);
     const bridgePad = !chosen.leader && Math.abs(chosen.ly - (pos.y + 2.3)) < 2 ? 4.0 : 0;
     const pillX = chosen.anchor === 'start' ? chosen.lx - 2.5 - bridgePad : chosen.lx - pillW + 2.5;
     const pillY = chosen.ly - 6.8;
@@ -1944,21 +2252,78 @@ export function renderBookMigrationAtlasSvg(
   };
 
   const primaryStopParts = continentalProjected.map(({ stop, num, pos, r }) =>
-    placeStopAndLabel(stop, num, pos, r, mainBox, occupied, 6.7)
+    placeStopAndLabel(stop, num, pos, r, mainBox, occupied, isTrade ? 6.3 : 6.7)
   );
 
-  // Dedicated LOWER MICHIGAN DETAIL INSET (100% separated pins & crisp labels!)
+  // Dedicated LOWER MICHIGAN DETAIL INSET (dynamic cluster zoom, intra-Michigan arcs, 100% separated pins!)
   let miInsetMarkup = '';
   if (useMichiganInset) {
     const miProjected = michiganHubs.map((stop) => {
       const num = stopNumberByPlaceId.get(stop.place.id) ?? 1;
       const rawPos = projectInBox(stop.place.lat, stop.place.lng, miBounds, miInsetBox);
-      return { stop, num, pos: { x: rawPos.x, y: rawPos.y }, r: 5.3 };
+      return { stop, num, pos: { x: rawPos.x, y: rawPos.y }, r: isTrade ? 5.0 : 5.3 };
     });
-    relaxPoints(miProjected, miInsetBox, 14, 22, 11, 3.6);
+    relaxPoints(miProjected, miInsetBox, isTrade ? 11 : 14, 22, 11, isTrade ? 3.1 : 3.6);
 
+    const miById = new Map(miProjected.map((p) => [p.stop.place.id, p]));
+    const miCosLat = Math.cos((((miBounds.minLat + miBounds.maxLat) / 2) * Math.PI) / 180);
+    const nearestMiHub = (lat: number, lng: number): (typeof miProjected)[number] | null => {
+      let best: (typeof miProjected)[number] | null = null;
+      let bestD2 = Infinity;
+      for (const item of miProjected) {
+        const dLat = item.stop.place.lat - lat;
+        const dLng = (item.stop.place.lng - lng) * miCosLat;
+        const d2 = dLat * dLat + dLng * dLng;
+        if (d2 < bestD2) {
+          bestD2 = d2;
+          best = item;
+        }
+      }
+      return best;
+    };
+
+    const miArcCounts = new Map<
+      string,
+      { from: { x: number; y: number }; to: { x: number; y: number }; count: number; color: string }
+    >();
+    for (const seg of segments) {
+      if (!isLowerMichigan(seg.from) || !isLowerMichigan(seg.to)) continue;
+      const fromHub = miById.get(seg.from.place.id) ?? nearestMiHub(seg.from.place.lat, seg.from.place.lng);
+      const toHub = miById.get(seg.to.place.id) ?? nearestMiHub(seg.to.place.lat, seg.to.place.lng);
+      if (!fromHub || !toHub || fromHub.stop.place.id === toHub.stop.place.id) continue;
+      const pairKey = [fromHub.stop.place.id, toHub.stop.place.id].toSorted().join('<->');
+      const existing = miArcCounts.get(pairKey);
+      if (existing) {
+        existing.count += 1;
+      } else {
+        miArcCounts.set(pairKey, {
+          from: fromHub.pos,
+          to: toHub.pos,
+          count: 1,
+          color: eraColorForYear(seg.from.year),
+        });
+      }
+    }
+    const miRouteParts = [...miArcCounts.values()].map((arc) => {
+      const dx = arc.to.x - arc.from.x;
+      const dy = arc.to.y - arc.from.y;
+      const dist = Math.hypot(dx, dy);
+      if (dist < 6) return '';
+      const lift = Math.min(15, dist * 0.14);
+      const cx = (arc.from.x + arc.to.x) / 2 - (dy / dist) * lift;
+      const cy = (arc.from.y + arc.to.y) / 2 + (dx / dist) * lift;
+      const strokeW = Math.min(1.65, Math.max(0.7, 0.68 + Math.log2(arc.count + 1) * 0.25));
+      return `<path d="M ${arc.from.x.toFixed(1)} ${arc.from.y.toFixed(1)} Q ${cx.toFixed(1)} ${cy.toFixed(1)} ${arc.to.x.toFixed(1)} ${arc.to.y.toFixed(1)}" fill="none" stroke="${arc.color}" stroke-width="${strokeW.toFixed(2)}" opacity="0.64" />`;
+    });
+
+    const miTitleW = isTrade ? 108 : 116;
     const miOccupied: LabelBox[] = [
-      { x0: miInsetBox.x + 3, y0: miInsetBox.y + 3, x1: miInsetBox.x + 124, y1: miInsetBox.y + 19 },
+      {
+        x0: miInsetBox.x + 3,
+        y0: miInsetBox.y + 3,
+        x1: miInsetBox.x + miTitleW + 6,
+        y1: miInsetBox.y + 19,
+      },
     ];
     for (const item of miProjected) {
       miOccupied.push({
@@ -1969,32 +2334,91 @@ export function renderBookMigrationAtlasSvg(
       });
     }
     const miStopParts = miProjected.map(({ stop, num, pos, r }) =>
-      placeStopAndLabel(stop, num, pos, r, miInsetBox, miOccupied, 6.3, 2)
+      placeStopAndLabel(stop, num, pos, r, miInsetBox, miOccupied, isTrade ? 6.0 : 6.3, 2)
     );
     miInsetMarkup = `<g>
       <rect x="${miInsetBox.x}" y="${miInsetBox.y}" width="${miInsetBox.w}" height="${miInsetBox.h}" fill="${SEA}" stroke="${INK_NAVY}" stroke-width="0.95" />
       <rect x="${miInsetBox.x + 2.5}" y="${miInsetBox.y + 2.5}" width="${miInsetBox.w - 5}" height="${miInsetBox.h - 5}" fill="none" stroke="${GOLD}" stroke-width="0.55" />
       <g clip-path="url(#book-atlas-mi-clip)">
         ${renderLandmassesInBox(miBounds, miInsetBox, true)}
+        ${miRouteParts.join('\n')}
         ${miStopParts.join('\n')}
       </g>
-      <rect x="${miInsetBox.x + 4}" y="${miInsetBox.y + 4}" width="116" height="13" fill="${PAPER}" opacity="0.96" />
-      <text x="${miInsetBox.x + 8}" y="${miInsetBox.y + 12.6}" font-family="${MONO_FONT}" font-size="6.2" font-weight="600" fill="${INK_NAVY}">LOWER MICHIGAN DETAIL</text>
+      <rect x="${miInsetBox.x + 4}" y="${miInsetBox.y + 4}" width="${miTitleW}" height="13" fill="${PAPER}" opacity="0.96" />
+      <text x="${miInsetBox.x + 7.5}" y="${miInsetBox.y + 12.6}" font-family="${MONO_FONT}" font-size="${isTrade ? '6.0' : '6.2'}" font-weight="600" fill="${INK_NAVY}">LOWER MICHIGAN DETAIL</text>
     </g>`;
   }
 
-  // Inset panel (TRANS-ATLANTIC ORIGINS) with wider Ostrobothnia separation & crisp leaders!
+  // Inset panel (TRANS-ATLANTIC ORIGINS) with Continental Western/Central Europe coastlines & intra-European arcs!
   let insetMarkup = '';
   if (useDualViewport) {
     const insetProjected = selectedInset.map((stop) => {
       const num = stopNumberByPlaceId.get(stop.place.id) ?? 1;
       const rawPos = projectInBox(stop.place.lat, stop.place.lng, insetBounds, insetBox);
-      return { stop, num, pos: { x: rawPos.x, y: rawPos.y }, r: 5.5 };
+      return { stop, num, pos: { x: rawPos.x, y: rawPos.y }, r: isTrade ? 5.1 : 5.5 };
     });
-    relaxPoints(insetProjected, insetBox, 14, 25, 12, 5.2);
+    relaxPoints(insetProjected, insetBox, isTrade ? 11 : 14, 24, 11, isTrade ? 4.0 : 5.2);
 
+    const insetById = new Map(insetProjected.map((p) => [p.stop.place.id, p]));
+    const insetCosLat = Math.cos((((insetBounds.minLat + insetBounds.maxLat) / 2) * Math.PI) / 180);
+    const nearestInsetHub = (lat: number, lng: number): (typeof insetProjected)[number] | null => {
+      let best: (typeof insetProjected)[number] | null = null;
+      let bestD2 = Infinity;
+      for (const item of insetProjected) {
+        const dLat = item.stop.place.lat - lat;
+        const dLng = (item.stop.place.lng - lng) * insetCosLat;
+        const d2 = dLat * dLat + dLng * dLng;
+        if (d2 < bestD2) {
+          bestD2 = d2;
+          best = item;
+        }
+      }
+      return best;
+    };
+
+    const insetArcCounts = new Map<
+      string,
+      { from: { x: number; y: number }; to: { x: number; y: number }; count: number; color: string }
+    >();
+    for (const seg of segments) {
+      if (seg.from.place.lng <= -20 || seg.to.place.lng <= -20) continue;
+      const fromHub =
+        insetById.get(seg.from.place.id) ?? nearestInsetHub(seg.from.place.lat, seg.from.place.lng);
+      const toHub = insetById.get(seg.to.place.id) ?? nearestInsetHub(seg.to.place.lat, seg.to.place.lng);
+      if (!fromHub || !toHub || fromHub.stop.place.id === toHub.stop.place.id) continue;
+      const pairKey = [fromHub.stop.place.id, toHub.stop.place.id].toSorted().join('<->');
+      const existing = insetArcCounts.get(pairKey);
+      if (existing) {
+        existing.count += 1;
+      } else {
+        insetArcCounts.set(pairKey, {
+          from: fromHub.pos,
+          to: toHub.pos,
+          count: 1,
+          color: eraColorForYear(seg.from.year),
+        });
+      }
+    }
+    const insetRouteParts = [...insetArcCounts.values()].map((arc) => {
+      const dx = arc.to.x - arc.from.x;
+      const dy = arc.to.y - arc.from.y;
+      const dist = Math.hypot(dx, dy);
+      if (dist < 6) return '';
+      const lift = Math.min(16, dist * 0.14);
+      const cx = (arc.from.x + arc.to.x) / 2 - (dy / dist) * lift;
+      const cy = (arc.from.y + arc.to.y) / 2 + (dx / dist) * lift;
+      const strokeW = Math.min(1.75, Math.max(0.72, 0.7 + Math.log2(arc.count + 1) * 0.26));
+      return `<path d="M ${arc.from.x.toFixed(1)} ${arc.from.y.toFixed(1)} Q ${cx.toFixed(1)} ${cy.toFixed(1)} ${arc.to.x.toFixed(1)} ${arc.to.y.toFixed(1)}" fill="none" stroke="${arc.color}" stroke-width="${strokeW.toFixed(2)}" opacity="0.68" />`;
+    });
+
+    const insetTitleW = isTrade ? 114 : 126;
     const insetOccupied: LabelBox[] = [
-      { x0: insetBox.x + 3, y0: insetBox.y + 3, x1: insetBox.x + 132, y1: insetBox.y + 20 },
+      {
+        x0: insetBox.x + 3,
+        y0: insetBox.y + 3,
+        x1: insetBox.x + insetTitleW + 6,
+        y1: insetBox.y + 20,
+      },
     ];
     for (const item of insetProjected) {
       insetOccupied.push({
@@ -2005,24 +2429,25 @@ export function renderBookMigrationAtlasSvg(
       });
     }
     const insetStopParts = insetProjected.map(({ stop, num, pos, r }) =>
-      placeStopAndLabel(stop, num, pos, r, insetBox, insetOccupied, 6.4, 2)
+      placeStopAndLabel(stop, num, pos, r, insetBox, insetOccupied, isTrade ? 6.0 : 6.4, 2)
     );
     insetMarkup = `<g>
       <rect x="${insetBox.x}" y="${insetBox.y}" width="${insetBox.w}" height="${insetBox.h}" fill="${SEA}" stroke="${INK_NAVY}" stroke-width="0.95" />
       <rect x="${insetBox.x + 2.5}" y="${insetBox.y + 2.5}" width="${insetBox.w - 5}" height="${insetBox.h - 5}" fill="none" stroke="${GOLD}" stroke-width="0.55" />
       <g clip-path="url(#book-atlas-inset-clip)">
         ${renderLandmassesInBox(insetBounds, insetBox, false)}
+        ${insetRouteParts.join('\n')}
         ${insetStopParts.join('\n')}
       </g>
-      <rect x="${insetBox.x + 4}" y="${insetBox.y + 4}" width="126" height="13" fill="${PAPER}" opacity="0.96" />
-      <text x="${insetBox.x + 8}" y="${insetBox.y + 12.6}" font-family="${MONO_FONT}" font-size="6.2" font-weight="600" fill="${INK_NAVY}">TRANS-ATLANTIC ORIGINS</text>
+      <rect x="${insetBox.x + 4}" y="${insetBox.y + 4}" width="${insetTitleW}" height="13" fill="${PAPER}" opacity="0.96" />
+      <text x="${insetBox.x + 7.5}" y="${insetBox.y + 12.6}" font-family="${MONO_FONT}" font-size="${isTrade ? '6.0' : '6.2'}" font-weight="600" fill="${INK_NAVY}">TRANS-ATLANTIC ORIGINS</text>
     </g>`;
   }
 
   const degPer100Mi = 100 / (69.17 * Math.max(0.4, cosLat));
   const pScale0 = projectInBox(midLat, pBounds.minLng, pBounds, mainBox);
   const pScale1 = projectInBox(midLat, pBounds.minLng + degPer100Mi * 3, pBounds, mainBox);
-  const scalePx = Math.max(36, Math.min(86, Math.abs(pScale1.x - pScale0.x)));
+  const scalePx = Math.max(isTrade ? 30 : 36, Math.min(isTrade ? 64 : 86, Math.abs(pScale1.x - pScale0.x)));
 
   const totalPlotted = selectedPrimary.length + selectedInset.length;
   const hubKeyLabel =
@@ -2030,17 +2455,48 @@ export function renderBookMigrationAtlasSvg(
       ? `HUBS 1–${totalPlotted} MATCH GAZETTEER · ${segments.length} JOURNEYS`
       : `${stops.length} MAPPED LOCALITIES · ${segments.length} JOURNEYS`;
 
+  const footerLegendMarkup = isTrade
+    ? `<g transform="translate(0, ${height - 17})">
+      <circle cx="3.5" cy="-2.3" r="2.6" fill="${INK_NAVY}" />
+      <text x="9" y="0" font-family="${SERIF_FONT}" font-size="6.2" fill="${INK_MUTED}">Pre-1760</text>
+      <circle cx="52" cy="-2.3" r="2.6" fill="${INK_TERRACOTTA}" />
+      <text x="57.5" y="0" font-family="${SERIF_FONT}" font-size="6.2" fill="${INK_MUTED}">1760–1815</text>
+      <circle cx="108" cy="-2.3" r="2.6" fill="${INK_SAGE}" />
+      <text x="113.5" y="0" font-family="${SERIF_FONT}" font-size="6.2" fill="${INK_MUTED}">1815–1860</text>
+      <circle cx="164" cy="-2.3" r="2.6" fill="${INK_OCHRE}" />
+      <text x="169.5" y="0" font-family="${SERIF_FONT}" font-size="6.2" fill="${INK_MUTED}">1860 onward</text>
+      <text x="0.5" y="12" font-family="${MONO_FONT}" font-size="6.0" fill="${INK_NAVY}">${escapeXml(hubKeyLabel)}</text>
+    </g>`
+    : `<g transform="translate(0, ${height - 7})">
+      <circle cx="3.5" cy="-2.5" r="2.8" fill="${INK_NAVY}" />
+      <text x="9.5" y="0" font-family="${SERIF_FONT}" font-size="6.5" fill="${INK_MUTED}">Pre-1760</text>
+      <circle cx="56" cy="-2.5" r="2.8" fill="${INK_TERRACOTTA}" />
+      <text x="62" y="0" font-family="${SERIF_FONT}" font-size="6.5" fill="${INK_MUTED}">1760–1815</text>
+      <circle cx="116" cy="-2.5" r="2.8" fill="${INK_SAGE}" />
+      <text x="122" y="0" font-family="${SERIF_FONT}" font-size="6.5" fill="${INK_MUTED}">1815–1860</text>
+      <circle cx="176" cy="-2.5" r="2.8" fill="${INK_OCHRE}" />
+      <text x="182" y="0" font-family="${SERIF_FONT}" font-size="6.5" fill="${INK_MUTED}">1860 onward</text>
+      <text x="${width}" y="0" text-anchor="end" font-family="${MONO_FONT}" font-size="6.2" fill="${INK_NAVY}">${escapeXml(hubKeyLabel)}</text>
+    </g>`;
+
+  const insetClipDef = useDualViewport
+    ? `<clipPath id="book-atlas-inset-clip">
+        <rect x="${insetBox.x + 3}" y="${insetBox.y + 3}" width="${insetBox.w - 6}" height="${insetBox.h - 6}" />
+      </clipPath>`
+    : '';
+  const miClipDef = useMichiganInset
+    ? `<clipPath id="book-atlas-mi-clip">
+        <rect x="${miInsetBox.x + 3}" y="${miInsetBox.y + 3}" width="${miInsetBox.w - 6}" height="${miInsetBox.h - 6}" />
+      </clipPath>`
+    : '';
+
   const svg = `<svg class="book-map-svg" viewBox="0 0 ${width} ${height}" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Archival family migration atlas">
     <defs>
       <clipPath id="book-atlas-main-clip">
         <rect x="${mainBox.x}" y="${mainBox.y}" width="${mainBox.w}" height="${mainBox.h}" />
       </clipPath>
-      <clipPath id="book-atlas-inset-clip">
-        <rect x="${insetBox.x + 3}" y="${insetBox.y + 3}" width="${insetBox.w - 6}" height="${insetBox.h - 6}" />
-      </clipPath>
-      <clipPath id="book-atlas-mi-clip">
-        <rect x="${miInsetBox.x + 3}" y="${miInsetBox.y + 3}" width="${miInsetBox.w - 6}" height="${miInsetBox.h - 6}" />
-      </clipPath>
+      ${insetClipDef}
+      ${miClipDef}
     </defs>
     <rect x="0" y="0" width="${width}" height="${height}" fill="${PAPER}" />
     <rect x="${mainBox.x}" y="${mainBox.y}" width="${mainBox.w}" height="${mainBox.h}" fill="${SEA}" />
@@ -2052,29 +2508,20 @@ export function renderBookMigrationAtlasSvg(
       ${primaryStopParts.join('\n')}
     </g>
     ${graticuleLabels.join('\n')}
-    ${miInsetMarkup}
-    ${insetMarkup}
     <rect x="${mainBox.x}" y="${mainBox.y}" width="${mainBox.w}" height="${mainBox.h}" fill="none" stroke="${INK_NAVY}" stroke-width="0.95" />
     <rect x="${mainBox.x + 2.5}" y="${mainBox.y + 2.5}" width="${mainBox.w - 5}" height="${mainBox.h - 5}" fill="none" stroke="${GOLD}" stroke-width="0.55" />
+    ${miInsetMarkup}
+    ${insetMarkup}
+    ${miZoomLeaderMarkup}
     <g transform="translate(${mainBox.x + 12}, ${mainBox.y + mainBox.h - 16})">
       <rect x="-4" y="-10" width="${(scalePx + 48).toFixed(0)}" height="18" fill="${PAPER}" opacity="0.95" stroke="${RULE}" stroke-width="0.55" />
       <line x1="2" y1="0" x2="${(2 + scalePx).toFixed(1)}" y2="0" stroke="${INK_NAVY}" stroke-width="1.4" />
       <line x1="2" y1="-3" x2="2" y2="3" stroke="${INK_NAVY}" stroke-width="0.95" />
       <line x1="${(2 + scalePx).toFixed(1)}" y1="-3" x2="${(2 + scalePx).toFixed(1)}" y2="3" stroke="${INK_NAVY}" stroke-width="0.95" />
-      <text x="${(7 + scalePx).toFixed(1)}" y="2.2" font-family="${MONO_FONT}" font-size="6.2" fill="${INK_DARK}">300 mi</text>
+      <text x="${(7 + scalePx).toFixed(1)}" y="2.2" font-family="${MONO_FONT}" font-size="${isTrade ? '6.0' : '6.2'}" fill="${INK_DARK}">300 mi</text>
     </g>
-    <!-- Neutral chronological era legend & hub key (flush left & right to 668 pt grid, >= 6.2 pt) -->
-    <g transform="translate(0, ${height - 7})">
-      <circle cx="3.5" cy="-2.5" r="2.8" fill="${INK_NAVY}" />
-      <text x="9.5" y="0" font-family="${SERIF_FONT}" font-size="6.5" fill="${INK_MUTED}">Pre-1760</text>
-      <circle cx="56" cy="-2.5" r="2.8" fill="${INK_TERRACOTTA}" />
-      <text x="62" y="0" font-family="${SERIF_FONT}" font-size="6.5" fill="${INK_MUTED}">1760–1815</text>
-      <circle cx="116" cy="-2.5" r="2.8" fill="${INK_SAGE}" />
-      <text x="122" y="0" font-family="${SERIF_FONT}" font-size="6.5" fill="${INK_MUTED}">1815–1860</text>
-      <circle cx="176" cy="-2.5" r="2.8" fill="${INK_OCHRE}" />
-      <text x="182" y="0" font-family="${SERIF_FONT}" font-size="6.5" fill="${INK_MUTED}">1860 onward</text>
-      <text x="${width}" y="0" text-anchor="end" font-family="${MONO_FONT}" font-size="6.2" fill="${INK_NAVY}">${escapeXml(hubKeyLabel)}</text>
-    </g>
+    <!-- Neutral chronological era legend & hub key (1:1 print scale, >= 6.0 pt) -->
+    ${footerLegendMarkup}
   </svg>`;
 
   return {
