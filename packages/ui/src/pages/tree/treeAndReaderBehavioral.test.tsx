@@ -918,7 +918,9 @@ describe('TreePage canvas gestures, SourceReaderDrawer actions, and ArchivalMark
       expect(reopenedDrawer).not.toBeNull();
       expect(document.activeElement).toBe(reopenedDrawer);
 
-      const closeBtn = reopenedDrawer?.querySelector<HTMLButtonElement>('button[aria-label="Clear focus"]');
+      const closeBtn = reopenedDrawer?.querySelector<HTMLButtonElement>(
+        'button[aria-label="Clear focus — Esc"]'
+      );
       expect(closeBtn).not.toBeNull();
       act(() => {
         closeBtn?.click();
@@ -926,6 +928,51 @@ describe('TreePage canvas gestures, SourceReaderDrawer actions, and ArchivalMark
       await flushUi();
       expect(container.querySelector('aside[aria-label="Lineage focus for Henry Alder"]')).toBeNull();
       expect(document.activeElement).toBe(personNode);
+
+      // Reopen via keyboard, dismiss via canvas background click, then focus via search:
+      // stale drawerFocusRequestSeq must be reset so search focus does not steal focus to the drawer.
+      act(() => {
+        personNode?.focus();
+        personNode?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+      });
+      await flushUi();
+      const keyboardDrawer = container.querySelector<HTMLElement>(
+        'aside[aria-label="Lineage focus for Henry Alder"]'
+      );
+      expect(keyboardDrawer).not.toBeNull();
+      expect(document.activeElement).toBe(keyboardDrawer);
+
+      act(() => {
+        mainEl?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+      });
+      await flushUi();
+      expect(container.querySelector('aside[aria-label="Lineage focus for Henry Alder"]')).toBeNull();
+
+      const searchInput = container.querySelector<HTMLInputElement>('input[type="search"]');
+      expect(searchInput).not.toBeNull();
+      const inputSetter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
+      act(() => {
+        searchInput?.focus();
+        inputSetter?.call(searchInput, 'Henry');
+        searchInput?.dispatchEvent(new Event('input', { bubbles: true }));
+        searchInput?.dispatchEvent(new Event('change', { bubbles: true }));
+      });
+      await flushUi();
+      const searchResultBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(
+        (b) => b.textContent?.includes('Henry Alder') && !b.closest('aside')
+      );
+      expect(searchResultBtn).toBeDefined();
+      act(() => {
+        searchResultBtn?.focus();
+        searchResultBtn?.click();
+      });
+      await flushUi();
+
+      const searchDrawer = container.querySelector<HTMLElement>(
+        'aside[aria-label="Lineage focus for Henry Alder"]'
+      );
+      expect(searchDrawer).not.toBeNull();
+      expect(document.activeElement).not.toBe(searchDrawer);
     } finally {
       window.matchMedia = origMatchMedia;
     }

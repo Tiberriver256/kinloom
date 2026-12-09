@@ -206,6 +206,7 @@ export function useTreePageActions({
       }
       state.setBranchFilter(nextBranch);
       state.setSelectedPersonId(null);
+      setDrawerFocusRequestSeq(0);
       state.setExpandedUnionIds(new Set());
       setMobileSearchOpen(false);
     },
@@ -257,6 +258,7 @@ export function useTreePageActions({
     }
     return attachTreeBackgroundClickListener(containerRef.current, didDragMoveRef, () => {
       state.setSelectedPersonId(null);
+      setDrawerFocusRequestSeq(0);
     });
   }, [isReady, state.surface, state.setSelectedPersonId, containerRef, didDragMoveRef]);
 
