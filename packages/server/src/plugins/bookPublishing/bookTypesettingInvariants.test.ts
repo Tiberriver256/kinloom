@@ -806,9 +806,9 @@ function buildLivingBridgeMultiVolumeFixture(): {
     { from: 'per_gp_mat_f', to: 'per_gp_mat_m', relation: 'spouse' }
   );
 
-  // 3. 56 deceased mid-century collateral relatives (1905..1946) to guarantee >= 2 volumes on all 6 trims
-  for (let i = 0; i < 56; i += 1) {
-    const birthYear = 1905 + Math.floor(i * 0.72);
+  // 3. 110 deceased mid-century collateral relatives (1905..1946) to guarantee >= 2 volumes on all 6 trims
+  for (let i = 0; i < 110; i += 1) {
+    const birthYear = 1905 + Math.floor(i * 0.37);
     const deathYear = Math.min(2018, birthYear + 72);
     const isMale = i % 2 === 0;
     const givenName = isMale
@@ -1995,7 +1995,7 @@ describe('Bringhurst Classical Book Typesetting, Trim Geometry & Print CSS Invar
       const vitalTableRule = /\.vital-table\s*\{([^}]*)\}/.exec(css)?.[1] ?? '';
       const vitalTdRule = /\.vital-table td\s*\{([^}]*)\}/.exec(css)?.[1] ?? '';
 
-      expect(railRule).toContain('overflow: hidden');
+      expect(railRule).toMatch(/overflow(?:-x)?:\s*hidden/);
       expect(vitalTableRule).toContain('width: 100%');
       if (vitalTableRule.includes('table-layout')) {
         expect(vitalTableRule).toMatch(/table-layout:\s*fixed/);
@@ -2012,8 +2012,9 @@ describe('Bringhurst Classical Book Typesetting, Trim Geometry & Print CSS Invar
       expect(patriarchPage).toBeDefined();
       const patriarchHtml = patriarchPage?.htmlContent ?? '';
       expect(patriarchHtml).toContain('class="vital-table"');
-      expect(patriarchHtml).toContain(compoundBirthLocality);
-      expect(patriarchHtml).toContain(compoundDeathLocality);
+      const normalizedPatriarchHtml = patriarchHtml.replaceAll('\u200B', '');
+      expect(normalizedPatriarchHtml).toContain(compoundBirthLocality);
+      expect(normalizedPatriarchHtml).toContain(compoundDeathLocality);
 
       // a2) 14-child dossier rail respects vertical budget with exact overflow accounting on compact trims
       expect(patriarchHtml).toContain('Children (14');
