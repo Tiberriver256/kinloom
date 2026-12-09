@@ -243,22 +243,44 @@ describe('ArchivalLightbox, useTransientFlag, and useHorizontalScrollFade branch
   });
 
   it('exercises useHorizontalScrollFade across ScrollTimeline + ResizeObserver and IntersectionObserver fallback', () => {
-    const origCss = globalThis.CSS;
-    const origResizeObserver = globalThis.ResizeObserver;
-    const origIntersectionObserver = globalThis.IntersectionObserver;
+    const origCssDesc = Object.getOwnPropertyDescriptor(globalThis, 'CSS');
+    const origResizeObserverDesc = Object.getOwnPropertyDescriptor(globalThis, 'ResizeObserver');
+    const origIntersectionObserverDesc = Object.getOwnPropertyDescriptor(globalThis, 'IntersectionObserver');
+
+    const setGlobal = (key: 'CSS' | 'ResizeObserver' | 'IntersectionObserver', value: unknown) => {
+      Object.defineProperty(globalThis, key, {
+        configurable: true,
+        writable: true,
+        value,
+      });
+    };
+
+    const restoreGlobal = (
+      key: 'CSS' | 'ResizeObserver' | 'IntersectionObserver',
+      desc: PropertyDescriptor | undefined
+    ) => {
+      if (desc) {
+        Object.defineProperty(globalThis, key, desc);
+      } else {
+        Reflect.deleteProperty(globalThis, key);
+      }
+    };
 
     try {
       // 1. ScrollTimeline supported + ResizeObserver present
       const disconnectResize = vi.fn();
       const resizeCbRef: { current: (() => void) | null } = { current: null };
-      globalThis.CSS = { supports: () => true } as unknown as typeof CSS;
-      globalThis.ResizeObserver = class {
-        constructor(cb: () => void) {
-          resizeCbRef.current = cb;
+      setGlobal('CSS', { supports: () => true });
+      setGlobal(
+        'ResizeObserver',
+        class {
+          constructor(cb: () => void) {
+            resizeCbRef.current = cb;
+          }
+          observe(): void {}
+          disconnect = disconnectResize;
         }
-        observe(): void {}
-        disconnect = disconnectResize;
-      } as unknown as typeof ResizeObserver;
+      );
 
       act(() => {
         root.render(<ScrollHarness depsKey="k1" />);
@@ -274,14 +296,17 @@ describe('ArchivalLightbox, useTransientFlag, and useHorizontalScrollFade branch
         current: null,
       };
       const disconnectIo = vi.fn();
-      globalThis.CSS = { supports: () => false } as unknown as typeof CSS;
-      globalThis.IntersectionObserver = class {
-        constructor(cb: (entries: IntersectionObserverEntry[]) => void) {
-          ioCbRef.current = cb;
+      setGlobal('CSS', { supports: () => false });
+      setGlobal(
+        'IntersectionObserver',
+        class {
+          constructor(cb: (entries: IntersectionObserverEntry[]) => void) {
+            ioCbRef.current = cb;
+          }
+          observe(): void {}
+          disconnect = disconnectIo;
         }
-        observe(): void {}
-        disconnect = disconnectIo;
-      } as unknown as typeof IntersectionObserver;
+      );
 
       act(() => {
         root.render(<ScrollHarness depsKey="k2" />);
@@ -304,9 +329,9 @@ describe('ArchivalLightbox, useTransientFlag, and useHorizontalScrollFade branch
       expect(disconnectIo).toHaveBeenCalled();
       expect(scroller.classList.contains('is-scrollable-start')).toBe(false);
     } finally {
-      globalThis.CSS = origCss;
-      globalThis.ResizeObserver = origResizeObserver;
-      globalThis.IntersectionObserver = origIntersectionObserver;
+      restoreGlobal('CSS', origCssDesc);
+      restoreGlobal('ResizeObserver', origResizeObserverDesc);
+      restoreGlobal('IntersectionObserver', origIntersectionObserverDesc);
     }
   });
 });
