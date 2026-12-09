@@ -7,7 +7,7 @@ import { ExplorerTopBar } from '../components/ExplorerTopBar.js';
 import { KinloomFooter } from '../components/KinloomFooter.js';
 import { lazyImport } from '../components/lazyImport.js';
 import { useArchiveData } from '../context/ArchiveDataContext.js';
-import { useOptionalOnboarding } from '../context/OnboardingContext.js';
+import { type OnboardingContextValue, useOptionalOnboarding } from '../context/OnboardingContext.js';
 import { cx, joinClasses } from '../lib/cx.js';
 import type { PeopleDirectoryView } from '../lib/peopleDirectoryModel.js';
 import {
@@ -115,6 +115,14 @@ const IndexArchiveUtilityBar: React.FC<{
     )}
   </>
 );
+
+function isIndexOnboardingChecklistOpen(onboarding: OnboardingContextValue | null): boolean {
+  return Boolean(
+    onboarding &&
+      (onboarding.role === 'viewer' || onboarding.role === 'editor') &&
+      onboarding.state.checklist_visibility === 'open'
+  );
+}
 
 export const IndexPage: React.FC = () => {
   const {
@@ -277,13 +285,11 @@ export const IndexPage: React.FC = () => {
         />
 
         <PluginSlot name="indexHero" />
-        {onboarding &&
-          (onboarding.role === 'viewer' || onboarding.role === 'editor') &&
-          onboarding.state.checklist_visibility === 'open' && (
-            <Suspense fallback={null}>
-              <LazyOnboardingChecklistCard surface="index" />
-            </Suspense>
-          )}
+        {isIndexOnboardingChecklistOpen(onboarding) && (
+          <Suspense fallback={null}>
+            <LazyOnboardingChecklistCard surface="index" />
+          </Suspense>
+        )}
 
         {loading && <p>Loading family archive…</p>}
         {error && <IndexErrorBanner error={error} onRetry={reloadArchive} />}
