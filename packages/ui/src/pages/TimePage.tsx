@@ -15,6 +15,7 @@ import atomStyles from '../components/Atoms.module.css';
 import { EvidenceLegendPanel, EvidenceLegendTrigger } from '../components/EvidenceLegend.js';
 import { ExplorerTopBar } from '../components/ExplorerTopBar.js';
 import { KinloomFooter } from '../components/KinloomFooter.js';
+import { SharePageButton } from '../components/SharePageButton.js';
 import { useArchiveData } from '../context/ArchiveDataContext.js';
 import { useOptionalOnboarding } from '../context/OnboardingContext.js';
 import { cx, joinClasses } from '../lib/cx.js';
@@ -68,26 +69,32 @@ const TimePageHeader: React.FC<TimePageHeaderProps> = ({
             </h1>
             <p className={cx(atomStyles, 'folio-lead')}>{KINLOOM_VOCABULARY.time.lead}</p>
           </div>
-          <div className={cx(timeStyles, 'time-header-summary')}>
-            {hasSnapshot && (
-              <>
-                <span aria-live="polite">
-                  {locatedCount}
-                  {'\u00A0'}located · {formatCountWithUnit(townCount, 'town')}
-                </span>
-                <span className={cx(timeStyles, 'time-header-sep')} aria-hidden="true">
-                  {' '}
-                  ·{' '}
-                </span>
-              </>
-            )}
-            <EvidenceLegendTrigger
-              open={legendOpen}
-              panelId={legendPanelId}
-              inline
-              onToggle={() => {
-                setLegendOpen((prev) => !prev);
-              }}
+          <div className={cx(timeStyles, 'time-header-meta')}>
+            <div className={cx(timeStyles, 'time-header-summary')}>
+              {hasSnapshot && (
+                <>
+                  <span aria-live="polite">
+                    {locatedCount}
+                    {'\u00A0'}located · {formatCountWithUnit(townCount, 'town')}
+                  </span>
+                  <span className={cx(timeStyles, 'time-header-sep')} aria-hidden="true">
+                    {' '}
+                    ·{' '}
+                  </span>
+                </>
+              )}
+              <EvidenceLegendTrigger
+                open={legendOpen}
+                panelId={legendPanelId}
+                inline
+                onToggle={() => {
+                  setLegendOpen((prev) => !prev);
+                }}
+              />
+            </div>
+            <SharePageButton
+              pageTitle={`Historical Snapshot ${activeYear}`}
+              className={joinClasses(cx(controlStyles, 'pill-btn'), 'print-hide')}
             />
           </div>
         </div>

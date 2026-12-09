@@ -4,6 +4,7 @@ import type { TreeLineageMode, TreeSearchCandidate, TreeViewSurface } from '../.
 import { cx, joinClasses } from '../../lib/cx.js';
 import { KINLOOM_VOCABULARY } from '../../lib/vocabulary.js';
 import controlStyles from '../../styles/Controls.module.css';
+import { SharePageButton } from '../SharePageButton.js';
 import { TreeAnchorPicker } from './TreeAnchorPicker.js';
 import { TreePersonSearch } from './TreePersonSearch.js';
 import treeToolbarStyles from './TreeToolbar.module.css';
@@ -189,6 +190,8 @@ export interface TreeToolbarFiltersPanelProps {
   readonly onMaxGenerationsChange?: ((nextDepth: number | null) => void) | undefined;
   readonly onAnchorPopoverOpenChange: (open: boolean) => void;
   readonly onOpenWallPrint?: (() => void) | undefined;
+  readonly sharePageTitle?: string | undefined;
+  readonly shareIsLiving?: boolean | undefined;
   readonly canEdit: boolean;
   readonly onAddPerson: () => void;
 }
@@ -221,6 +224,8 @@ export const TreeToolbarFiltersPanel: React.FC<TreeToolbarFiltersPanelProps> = (
   onMaxGenerationsChange,
   onAnchorPopoverOpenChange,
   onOpenWallPrint,
+  sharePageTitle,
+  shareIsLiving = false,
   canEdit,
   onAddPerson,
 }) => (
@@ -291,6 +296,16 @@ export const TreeToolbarFiltersPanel: React.FC<TreeToolbarFiltersPanelProps> = (
         onOpenChange={onAnchorPopoverOpenChange}
       />
     )}
+
+    <SharePageButton
+      pageTitle={sharePageTitle}
+      isLiving={shareIsLiving}
+      className={joinClasses(
+        cx(controlStyles, 'pill-btn'),
+        cx(treeToolbarStyles, 'tree-share-btn'),
+        'print-hide'
+      )}
+    />
 
     {onOpenWallPrint && (
       <button

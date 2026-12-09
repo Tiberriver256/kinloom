@@ -169,6 +169,11 @@ export const PersonPage: React.FC = () => {
     preferFullResolution: true,
   });
   const isReadingView = ui.wikiTab !== 'history' && ui.wikiTab !== 'talk';
+  const hasAnyWikiCapability =
+    capabilities.canEdit ||
+    capabilities.hasRevisionHistory ||
+    capabilities.hasTalk ||
+    capabilities.canUploadMedia;
   const sectionJumpItems = buildPersonSectionJumpItems({
     biographyCount: data.personBiographies.length,
     familyStoryCount: data.familyStories.length,
@@ -195,6 +200,7 @@ export const PersonPage: React.FC = () => {
             completeness={data.personCompleteness}
             routePlaceCount={countUniqueEventPlaces(data.personEvents)}
             canEdit={capabilities.canEdit}
+            showShareButton={!hasAnyWikiCapability}
             pronunciations={pronunciations}
             immediateFamily={data.immediateFamily}
             residenceSpans={data.personResidenceSpans}

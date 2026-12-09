@@ -3,10 +3,12 @@ import { resolvePersonPronunciation } from '@kinloom/core';
 import type React from 'react';
 import { Link } from 'react-router-dom';
 import atomStyles from '../../components/Atoms.module.css';
+import { SharePageButton } from '../../components/SharePageButton.js';
 import type { RelativeCreateContext } from '../../components/wiki/CreateEntityModal.js';
 import { cx } from '../../lib/cx.js';
 import { resolvePersonPortraitUrl } from '../../lib/personPortrait.js';
 import { isRedactedLivingPlaceholder } from '../../lib/tree/types.js';
+import controlStyles from '../../styles/Controls.module.css';
 import personStyles from '../PersonPage.module.css';
 import {
   hasFamilyStripContent,
@@ -27,6 +29,7 @@ export interface PersonProfileHeaderProps {
   readonly completeness?: PersonCompletenessSummary | null;
   readonly routePlaceCount: number;
   readonly canEdit: boolean;
+  readonly showShareButton?: boolean;
   readonly pronunciations: Readonly<Record<string, Pronunciation>>;
   readonly immediateFamily: ImmediateFamilySummary;
   readonly residenceSpans: readonly ResidenceSpan[];
@@ -64,6 +67,7 @@ export const PersonProfileHeader: React.FC<PersonProfileHeaderProps> = ({
   completeness = null,
   routePlaceCount,
   canEdit,
+  showShareButton = false,
   pronunciations,
   immediateFamily,
   residenceSpans,
@@ -134,6 +138,13 @@ export const PersonProfileHeader: React.FC<PersonProfileHeaderProps> = ({
             <Link to={`/map?person=${person.slug}`} className={cx(atomStyles, 'ink-link-btn')}>
               Their route
             </Link>
+          )}
+          {showShareButton && (
+            <SharePageButton
+              pageTitle={person.full_name}
+              isLiving={person.is_living || isRedactedPerson}
+              className={cx(controlStyles, 'pill-btn')}
+            />
           )}
         </div>
       </div>

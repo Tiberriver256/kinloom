@@ -115,6 +115,43 @@ export function clampBeatIndex(index: number, count: number): number {
   return index;
 }
 
+/**
+ * Parses a 1-based story position query parameter (`beat` or `stop`) into a clamped 0-based index.
+ * Returns `0` for missing, non-numeric, or out-of-range-low values.
+ */
+export function parseStoryIndexParam(raw: string | null | undefined, count: number): number {
+  if (!raw || count <= 0) {
+    return 0;
+  }
+  const trimmed = raw.trim();
+  if (!/^\d+$/.test(trimmed)) {
+    return 0;
+  }
+  const parsed = Number.parseInt(trimmed, 10);
+  if (!Number.isInteger(parsed) || parsed < 1) {
+    return 0;
+  }
+  return clampBeatIndex(parsed - 1, count);
+}
+
+/**
+ * Builds the next URLSearchParams for a story position (`beat` or `stop`).
+ * Serializes 1-based positions and omits the parameter at index `0`.
+ */
+export function buildStoryIndexSearchParams(
+  current: URLSearchParams,
+  paramName: 'beat' | 'stop',
+  index: number
+): URLSearchParams {
+  const next = new URLSearchParams(current);
+  if (index > 0) {
+    next.set(paramName, String(index + 1));
+  } else {
+    next.delete(paramName);
+  }
+  return next;
+}
+
 export function resolveDocumentaryBeatAtTime(story: DocumentaryStory, timeMs: number): number {
   if (story.beats.length === 0) {
     return 0;

@@ -30,6 +30,19 @@
   margin-bottom: 12px;
 }
 
+.evidence-banner-side {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 8px;
+}
+
+.evidence-banner-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
 .evidence-banner-metrics {
   font-variant-numeric: tabular-nums;
 }

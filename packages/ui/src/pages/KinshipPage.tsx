@@ -1,3 +1,4 @@
+import type { Person } from '@kinloom/core';
 import { buildPersonThumbMap } from '@kinloom/core';
 import type React from 'react';
 import { useCallback, useMemo, useRef, useState } from 'react';
@@ -5,7 +6,9 @@ import { Link, useSearchParams } from 'react-router-dom';
 import { EmptyStateNotice } from '../components/Atoms.js';
 import { ExplorerTopBar } from '../components/ExplorerTopBar.js';
 import { KinloomFooter } from '../components/KinloomFooter.js';
+import { SharePageButton } from '../components/SharePageButton.js';
 import { useArchiveData } from '../context/ArchiveDataContext.js';
+import { isRedactedLivingPlaceholder } from '../lib/archivalTreeModel.js';
 import { cx, joinClasses } from '../lib/cx.js';
 import { KINLOOM_VOCABULARY } from '../lib/vocabulary.js';
 import controlStyles from '../styles/Controls.module.css';
@@ -32,6 +35,23 @@ const KinshipLoadingSkeleton: React.FC = () => (
     </main>
   </div>
 );
+
+function resolveKinshipShareMetadata(
+  personA: Person | null | undefined,
+  personB: Person | null | undefined
+): { isLiving: boolean; pageTitle: string } {
+  const isLiving = Boolean(
+    personA?.is_living ||
+      personB?.is_living ||
+      (personA && isRedactedLivingPlaceholder(personA)) ||
+      (personB && isRedactedLivingPlaceholder(personB))
+  );
+  const pageTitle =
+    !isLiving && personA && personB
+      ? `${personA.full_name} & ${personB.full_name} — ${KINLOOM_VOCABULARY.kinship.heading}`
+      : KINLOOM_VOCABULARY.kinship.heading;
+  return { isLiving, pageTitle };
+}
 
 export const KinshipPage: React.FC = () => {
   const { siteConfig, baseUrl, bundle, peopleById, peopleBySlug, placesById, loading } = useArchiveData();
@@ -80,6 +100,8 @@ export const KinshipPage: React.FC = () => {
     return <KinshipLoadingSkeleton />;
   }
 
+  const shareMeta = resolveKinshipShareMetadata(view.personA, view.personB);
+
   return (
     <div className={cx(layoutStyles, 'page-shell')}>
       <ExplorerTopBar />
@@ -95,6 +117,11 @@ export const KinshipPage: React.FC = () => {
             <p>{KINLOOM_VOCABULARY.kinship.lead}</p>
           </div>
           <div className={cx(kinshipStyles, 'kinship-banner-links print-hide')}>
+            <SharePageButton
+              pageTitle={shareMeta.pageTitle}
+              isLiving={shareMeta.isLiving}
+              className={cx(controlStyles, 'pill-btn')}
+            />
             <Link to="/tree" className={cx(controlStyles, 'pill-btn')} style={{ textDecoration: 'none' }}>
               {KINLOOM_VOCABULARY.kinship.familyTreeCta}
             </Link>

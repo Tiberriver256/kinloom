@@ -17,6 +17,10 @@ import type { TreeSearchParamsPatch } from './treePageHelpers.js';
 export const TREE_INTERACTIVE_SELECTOR =
   'button, a, select, input, .tree-toolbar, .tree-toolbar-shell, .tree-search-popover, .tree-anchor-picker, .tree-anchor-popover, .tree-popover, .tree-controls, .tree-minimap, .tree-node-card, .tree-diagram-sibling-btn';
 
+export function isUrlSerializableFocusPerson(person: Person): boolean {
+  return !(person.is_living || isRedactedLivingPlaceholder(person));
+}
+
 export function attachTreeBackgroundClickListener(
   container: HTMLElement,
   didDragMoveRef: React.RefObject<boolean>,
@@ -92,21 +96,22 @@ export function applyTreeFocusPlan(params: ApplyFocusPlanParams): void {
     setMode(plan.nextMode);
   }
 
+  let clearMaxGenerations = false;
   if (maxGenerations !== null) {
     const targetGen = model.genByPersonId.get(person.id);
     const visibleGenSet = new Set(model.generations.map((g) => g.gen));
     if (targetGen !== undefined && !visibleGenSet.has(targetGen)) {
       setMaxGenerations(null);
-      commitTreeSearchParams({
-        mode: plan.nextMode !== mode ? plan.nextMode : undefined,
-        maxGenerations: null,
-      });
-    } else if (plan.nextMode !== mode) {
-      commitTreeSearchParams({ mode: plan.nextMode });
+      clearMaxGenerations = true;
     }
-  } else if (plan.nextMode !== mode) {
-    commitTreeSearchParams({ mode: plan.nextMode });
   }
+
+  commitTreeSearchParams({
+    branch: plan.nextBranchFilter !== branchFilter ? plan.nextBranchFilter : undefined,
+    focusSlug: isUrlSerializableFocusPerson(person) ? person.slug : null,
+    mode: plan.nextMode !== mode ? plan.nextMode : undefined,
+    maxGenerations: clearMaxGenerations ? null : undefined,
+  });
 
   if (plan.expandUnionIds.length > 0) {
     setExpandedUnionIds((prev) => new Set([...prev, ...plan.expandUnionIds]));
@@ -127,12 +132,14 @@ export interface ReconcileTreeViewportParams {
   readonly expandedUnionIds: ReadonlySet<string>;
   readonly diagramLayout: ArchivalDiagramLayout;
   readonly appliedFocusSlugRef: React.MutableRefObject<string | null>;
+  readonly pendingUrlFocusClearRef: React.MutableRefObject<boolean>;
   readonly pendingFocusPersonIdRef: React.MutableRefObject<string | null>;
   readonly pendingAnimateRef: React.MutableRefObject<boolean>;
   readonly prevAnchorIdRef: React.MutableRefObject<string | null>;
   readonly lastFitKeyRef: React.MutableRefObject<string | null>;
   readonly setBranchFilter: (next: string) => void;
   readonly setMode: (next: TreeLineageMode) => void;
+  readonly setSelectedPersonId: (next: string | null) => void;
   readonly setExpandedUnionIds: React.Dispatch<React.SetStateAction<ReadonlySet<string>>>;
   readonly handleFocusAndCenterPerson: (person: Person) => void;
   readonly centerDiagramOnPerson: (personId: string, animate: boolean) => boolean;
@@ -163,8 +170,18 @@ export function reconcileTreeViewportLayout(p: ReconcileTreeViewportParams): voi
     }
   }
 
-  const focusSlug = p.searchParams.get('focus');
-  if (focusSlug && p.appliedFocusSlugRef.current !== focusSlug) {
+  const focusSlug = p.searchParams.get('focus')?.trim() || null;
+  if (p.pendingUrlFocusClearRef.current) {
+    if (!focusSlug) {
+      p.pendingUrlFocusClearRef.current = false;
+      p.appliedFocusSlugRef.current = null;
+    }
+  } else if (!focusSlug) {
+    if (p.appliedFocusSlugRef.current !== null) {
+      p.appliedFocusSlugRef.current = null;
+      p.setSelectedPersonId(null);
+    }
+  } else if (p.appliedFocusSlugRef.current !== focusSlug) {
     const targetPerson = p.bundle.people.find(
       (person) => person.slug === focusSlug && !isRedactedLivingPlaceholder(person)
     );

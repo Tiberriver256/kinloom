@@ -706,7 +706,7 @@ describe('TreePage canvas gestures, SourceReaderDrawer actions, and ArchivalMark
     });
     await flushUi();
 
-    expect(latestSearch).toBe('?surface=diagram&anchor=clara-mercer');
+    expect(latestSearch).toBe('?surface=diagram&anchor=clara-mercer&focus=clara-mercer');
     expect(container.querySelector('g[data-person-id="per_clara"][data-anchor="true"]')).not.toBeNull();
     expect(container.querySelector('g[data-person-id="per_gideon"]')).not.toBeNull();
     // Jordan is Clara's child, not ancestor, so Jordan is NOT a rank node on Clara's spine
@@ -723,7 +723,7 @@ describe('TreePage canvas gestures, SourceReaderDrawer actions, and ArchivalMark
     });
     await flushUi();
 
-    expect(latestSearch).toBe('?surface=diagram');
+    expect(latestSearch).toBe('?surface=diagram&focus=clara-mercer');
     expect(container.querySelector('g[data-anchor="true"]')).toBeNull();
 
     // Keyboard navigation in TreeAnchorPicker: ArrowDown, ArrowUp, Enter, Escape, outside click, and branch-filter conflict clearing
@@ -751,7 +751,7 @@ describe('TreePage canvas gestures, SourceReaderDrawer actions, and ArchivalMark
       });
       await flushUi();
     }
-    expect(latestSearch).toBe('?surface=diagram');
+    expect(latestSearch).toBe('?surface=diagram&branch=alder_line');
 
     // Open popover, type query with no matches, Escape clears query, second Escape closes popover
     act(() => {

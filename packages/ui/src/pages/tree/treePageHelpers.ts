@@ -32,6 +32,8 @@ export function readInitialTreePreferences(
   readonly surface: TreeViewSurface;
   readonly mode: TreeLineageMode;
   readonly maxGenerations: number | null;
+  readonly branchFilter: string;
+  readonly focusSlug: string | null;
 } {
   const width = viewportWidth ?? (typeof window !== 'undefined' ? window.innerWidth : 1200);
   const fallback = resolveInitialTreePreferences(width);
@@ -39,6 +41,10 @@ export function readInitialTreePreferences(
   const viewAlias = searchParams.get('view');
   const modeParam = searchParams.get('mode');
   const hasAnchorParam = Boolean(searchParams.get('anchor')?.trim());
+  const rawBranch = searchParams.get('branch')?.trim();
+  const branchFilter = rawBranch && rawBranch.length > 0 ? rawBranch : 'all';
+  const rawFocus = searchParams.get('focus')?.trim();
+  const focusSlug = rawFocus && rawFocus.length > 0 ? rawFocus : null;
 
   let surface: TreeViewSurface = fallback.surface;
   if (surfaceParam === 'diagram' || surfaceParam === 'roll' || surfaceParam === 'loom') {
@@ -56,7 +62,7 @@ export function readInitialTreePreferences(
 
   const maxGenerations = parseTreeGenerationDepthParam(searchParams.get('depth') ?? searchParams.get('gens'));
 
-  return { surface, mode, maxGenerations };
+  return { surface, mode, maxGenerations, branchFilter, focusSlug };
 }
 
 export interface TreeSearchParamsPatch {
@@ -64,6 +70,8 @@ export interface TreeSearchParamsPatch {
   readonly mode?: TreeLineageMode | undefined;
   readonly anchorSlug?: string | null | undefined;
   readonly maxGenerations?: number | null | undefined;
+  readonly branch?: string | null | undefined;
+  readonly focusSlug?: string | null | undefined;
 }
 
 export function buildNextTreeSearchParams(
@@ -108,6 +116,24 @@ export function buildNextTreeSearchParams(
       next.delete('depth');
     }
     next.delete('gens');
+  }
+
+  if (patch.branch !== undefined) {
+    const trimmedBranch = patch.branch?.trim() ?? '';
+    if (trimmedBranch.length > 0 && trimmedBranch !== 'all') {
+      next.set('branch', trimmedBranch);
+    } else {
+      next.delete('branch');
+    }
+  }
+
+  if (patch.focusSlug !== undefined) {
+    const trimmedFocus = patch.focusSlug?.trim() ?? '';
+    if (trimmedFocus.length > 0) {
+      next.set('focus', trimmedFocus);
+    } else {
+      next.delete('focus');
+    }
   }
 
   return next;

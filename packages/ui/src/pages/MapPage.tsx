@@ -121,6 +121,7 @@ export const MapPage: React.FC = () => {
 
         <MapToolbar
           toolbarRef={controller.toolbarRef}
+          pageHeading={pageHeading}
           selectablePeople={state.selectablePeople}
           selectedPersonId={state.selectedPersonId}
           selectedEraId={state.selectedEraId}

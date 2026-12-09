@@ -196,6 +196,7 @@ export const PersonWikiActionBarSlot: React.FC<{
     capabilities.hasRevisionHistory ||
     capabilities.hasTalk ||
     capabilities.canUploadMedia;
+  const effectiveIsLiving = isLiving || entityLabel.trim().toLowerCase() === 'living';
   if (!hasAnyCapability) {
     return null;
   }
@@ -206,7 +207,7 @@ export const PersonWikiActionBarSlot: React.FC<{
         onSelectTab={onSelectTab}
         onUploadMedia={onUploadMedia}
         entityLabel={entityLabel}
-        isLiving={isLiving}
+        isLiving={effectiveIsLiving}
       />
     </Suspense>
   );

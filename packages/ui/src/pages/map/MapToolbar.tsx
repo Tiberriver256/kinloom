@@ -1,6 +1,8 @@
 import type { LineageRouteMode, MigrationEraConfig, Person } from '@kinloom/core';
 import type React from 'react';
 import { memo, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { SharePageButton } from '../../components/SharePageButton.js';
+import { isRedactedLivingPlaceholder } from '../../lib/archivalTreeModel.js';
 import { cx, joinClasses } from '../../lib/cx.js';
 import { formatYearSpan } from '../../lib/timeFormatting.js';
 import { KINLOOM_VOCABULARY } from '../../lib/vocabulary.js';
@@ -112,6 +114,8 @@ function attachToolbarDismissListeners(
 interface MapToolbarPrimaryRowProps {
   readonly selectedPersonId: string;
   readonly selectedPerson: Person | null;
+  readonly sharePageTitle: string;
+  readonly shareIsLiving: boolean;
   readonly routeMode: LineageRouteMode;
   readonly activeFilterCount: number;
   readonly mobileFiltersOpen: boolean;
@@ -125,6 +129,8 @@ interface MapToolbarPrimaryRowProps {
 const MapToolbarPrimaryRow: React.FC<MapToolbarPrimaryRowProps> = ({
   selectedPersonId,
   selectedPerson,
+  sharePageTitle,
+  shareIsLiving,
   routeMode,
   activeFilterCount,
   mobileFiltersOpen,
@@ -221,6 +227,12 @@ const MapToolbarPrimaryRow: React.FC<MapToolbarPrimaryRowProps> = ({
         </span>
       )}
     </button>
+
+    <SharePageButton
+      pageTitle={sharePageTitle}
+      isLiving={shareIsLiving}
+      className={joinClasses(cx(controlStyles, 'pill-btn'), cx(mapStyles, 'map-share-btn'), 'print-hide')}
+    />
   </div>
 );
 
@@ -315,6 +327,7 @@ const MapToolbarFiltersPanel: React.FC<MapToolbarFiltersPanelProps> = ({
 
 export interface MapToolbarProps {
   readonly toolbarRef?: React.RefObject<HTMLDivElement | null>;
+  readonly pageHeading?: string | undefined;
   readonly selectablePeople: readonly Person[];
   readonly selectedPersonId: string;
   readonly selectedEraId: string;
@@ -332,6 +345,7 @@ export interface MapToolbarProps {
 export const MapToolbar: React.FC<MapToolbarProps> = memo(
   ({
     toolbarRef,
+    pageHeading,
     selectablePeople,
     selectedPersonId,
     selectedEraId,
@@ -360,6 +374,13 @@ export const MapToolbar: React.FC<MapToolbarProps> = memo(
           : (selectablePeople.find((person) => person.id === selectedPersonId) ?? null),
       [selectablePeople, selectedPersonId]
     );
+    const shareIsLiving = Boolean(
+      selectedPerson && (selectedPerson.is_living || isRedactedLivingPlaceholder(selectedPerson))
+    );
+    const sharePageTitle =
+      selectedPerson && !shareIsLiving
+        ? `${selectedPerson.full_name} — ${KINLOOM_VOCABULARY.map.title}`
+        : (pageHeading ?? KINLOOM_VOCABULARY.map.title);
     const activeFilterCount = (selectedPersonId !== 'all' ? 1 : 0) + (selectedEraId !== 'all' ? 1 : 0);
 
     const setCombinedToolbarRef = useCallback(
@@ -389,6 +410,8 @@ export const MapToolbar: React.FC<MapToolbarProps> = memo(
         <MapToolbarPrimaryRow
           selectedPersonId={selectedPersonId}
           selectedPerson={selectedPerson}
+          sharePageTitle={sharePageTitle}
+          shareIsLiving={shareIsLiving}
           routeMode={routeMode}
           activeFilterCount={activeFilterCount}
           mobileFiltersOpen={mobileFiltersOpen}

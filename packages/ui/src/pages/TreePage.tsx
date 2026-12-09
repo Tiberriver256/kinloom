@@ -1,3 +1,4 @@
+import type { Person } from '@kinloom/core';
 import type React from 'react';
 import { Suspense, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
@@ -8,6 +9,7 @@ import { TreeFocusDrawer } from '../components/tree/TreeFocusDrawer.js';
 import { TreeToolbar } from '../components/tree/TreeToolbar.js';
 import { useArchiveData } from '../context/ArchiveDataContext.js';
 import { useOptionalOnboarding } from '../context/OnboardingContext.js';
+import { isRedactedLivingPlaceholder } from '../lib/archivalTreeModel.js';
 import { cx, joinClasses } from '../lib/cx.js';
 import { resolvePersonPortraitUrl } from '../lib/personPortrait.js';
 import { KINSHIP_LOOM_ZOOM_THRESHOLD } from '../lib/tree/kinshipLoomModel.js';
@@ -29,6 +31,20 @@ const CreateEntityModal = lazyImport(async () => {
   const m = await import('../components/wiki/CreateEntityModal.js');
   return { default: m.CreateEntityModal };
 });
+
+function resolveTreeShareMetadata(
+  selectedPerson: Person | null,
+  activeBranchLabel: string
+): { isLiving: boolean; pageTitle: string } {
+  const isLiving = Boolean(
+    selectedPerson && (selectedPerson.is_living || isRedactedLivingPlaceholder(selectedPerson))
+  );
+  const pageTitle =
+    selectedPerson && !isLiving
+      ? `${selectedPerson.full_name} — ${KINLOOM_VOCABULARY.tree.pageTitleSuffix}`
+      : `${activeBranchLabel} ${KINLOOM_VOCABULARY.tree.pageTitleSuffix}`;
+  return { isLiving, pageTitle };
+}
 
 export const TreePage: React.FC = () => {
   const { siteConfig, baseUrl, bundle, placesById, capabilities, loading } = useArchiveData();
@@ -88,6 +104,8 @@ export const TreePage: React.FC = () => {
   if (loading || !bundle) {
     return <TreeLoadingSkeleton surface={state.surface} activeBranchLabel={state.activeBranchLabel} />;
   }
+
+  const shareMeta = resolveTreeShareMetadata(state.selectedPerson, state.activeBranchLabel);
 
   return (
     <div className={cx(treePageStyles, `tree-shell tree-shell-${state.surface}`)}>
@@ -154,6 +172,8 @@ export const TreePage: React.FC = () => {
           onResetAnchor={actions.handleResetAnchor}
           maxGenerations={state.maxGenerations}
           onMaxGenerationsChange={actions.handleMaxGenerationsChange}
+          sharePageTitle={shareMeta.pageTitle}
+          shareIsLiving={shareMeta.isLiving}
         />
 
         <TreeSurfaceViewport
@@ -187,7 +207,7 @@ export const TreePage: React.FC = () => {
             state.setBranchFilter('all');
             state.setMode('full');
             state.setMaxGenerations(null);
-            state.commitTreeSearchParams({ mode: 'full', maxGenerations: null });
+            state.commitTreeSearchParams({ branch: 'all', mode: 'full', maxGenerations: null });
           }}
         />
 
