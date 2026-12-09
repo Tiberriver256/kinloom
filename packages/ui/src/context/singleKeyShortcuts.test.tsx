@@ -523,6 +523,58 @@ describe('Single-key shortcuts preference (WCAG 2.2 SC 2.1.4 / G217)', () => {
     expect(searchBtn?.getAttribute('aria-keyshortcuts')).toBe('/ Meta+K Control+K');
   });
 
+  it('omits the keyboard preferences group in TopBarAccountMenu when setSingleKeyShortcutsEnabled is omitted', () => {
+    const dropdownRef: React.RefObject<HTMLElement | null> = { current: null };
+    const dom = mount(
+      <MemoryRouter>
+        <ArchiveDataProvider
+          siteConfig={SITE_CONFIG}
+          initialBundle={TEST_BUNDLE}
+          initialReadings={EMPTY_READINGS}
+        >
+          <TopBarAccountMenu
+            disclosureMenuId="menu-no-shortcuts"
+            accountDropdownRef={dropdownRef}
+            pathname="/"
+            isSignedInMember={false}
+            isInviteViewer={false}
+            showInviteSignIn={false}
+            canShowTopBarShare={false}
+            isShareableSubpage={false}
+            memberLabel="Guest"
+            session={null}
+            capabilities={{
+              canEdit: false,
+              canManageSite: false,
+              canUploadMedia: false,
+              hasRevisionHistory: false,
+              hasTalk: false,
+            }}
+            hasLogout={false}
+            signingOut={false}
+            hasOnboarding={false}
+            navPluginRoutes={[]}
+            preference="system"
+            systemTheme="light"
+            setPreference={() => {}}
+            onCloseAccount={() => {}}
+            onOpenShareModal={() => {}}
+            onTopBarShare={() => {}}
+            onOpenSignIn={() => {}}
+            onOpenSources={() => {}}
+            onOpenGuide={() => {}}
+            onOpenChecklist={() => {}}
+            onOpenShortcuts={() => {}}
+            onResetOnboarding={() => {}}
+            onLogout={() => {}}
+          />
+        </ArchiveDataProvider>
+      </MemoryRouter>
+    );
+
+    expect(dom.querySelector('button[role="switch"]')).toBeNull();
+  });
+
   it('gates unmodified T/M/K in GlobalSearchModal when disabled while keeping Alt+T/M/K, Arrow keys, and Enter active and showing Alt+ hints', () => {
     window.localStorage.setItem(SINGLE_KEY_SHORTCUTS_STORAGE_KEY, 'false');
 

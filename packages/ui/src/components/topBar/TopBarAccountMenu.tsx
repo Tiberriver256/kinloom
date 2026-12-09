@@ -320,35 +320,45 @@ const AppearanceRadioGroup: React.FC<{
 };
 
 const KeyboardPreferencesGroup: React.FC<{
-  readonly singleKeyShortcutsEnabled: boolean;
-  readonly setSingleKeyShortcutsEnabled: (enabled: boolean) => void;
-}> = ({ singleKeyShortcutsEnabled, setSingleKeyShortcutsEnabled }) => (
-  <li>
-    <hr className={cx(wikiChromeStyles, 'topbar-account-divider')} style={{ border: 0 }} />
-    <div className={cx(wikiChromeStyles, 'topbar-menu-group')} role="group" aria-label="Keyboard preferences">
-      <div className={cx(wikiChromeStyles, 'topbar-theme-group-label')} aria-hidden="true">
-        Keyboard
-      </div>
-      <button
-        type="button"
-        role="switch"
-        aria-checked={singleKeyShortcutsEnabled}
-        className={cx(
-          wikiChromeStyles,
-          `topbar-account-item topbar-shortcut-switch ${singleKeyShortcutsEnabled ? 'active' : ''}`
-        )}
-        onClick={() => {
-          setSingleKeyShortcutsEnabled(!singleKeyShortcutsEnabled);
-        }}
+  readonly singleKeyShortcutsEnabled?: boolean | undefined;
+  readonly setSingleKeyShortcutsEnabled?: ((enabled: boolean) => void) | undefined;
+}> = ({ singleKeyShortcutsEnabled = true, setSingleKeyShortcutsEnabled }) => {
+  if (!setSingleKeyShortcutsEnabled) {
+    return null;
+  }
+
+  return (
+    <li>
+      <hr className={cx(wikiChromeStyles, 'topbar-account-divider')} style={{ border: 0 }} />
+      <div
+        className={cx(wikiChromeStyles, 'topbar-menu-group')}
+        role="group"
+        aria-label="Keyboard preferences"
       >
-        <span>Single-key shortcuts</span>
-        <span className={cx(wikiChromeStyles, 'topbar-shortcut-switch-state')} aria-hidden="true">
-          {singleKeyShortcutsEnabled ? 'On' : 'Off'}
-        </span>
-      </button>
-    </div>
-  </li>
-);
+        <div className={cx(wikiChromeStyles, 'topbar-theme-group-label')} aria-hidden="true">
+          Keyboard
+        </div>
+        <button
+          type="button"
+          role="switch"
+          aria-checked={singleKeyShortcutsEnabled}
+          className={cx(
+            wikiChromeStyles,
+            `topbar-account-item topbar-shortcut-switch ${singleKeyShortcutsEnabled ? 'active' : ''}`
+          )}
+          onClick={() => {
+            setSingleKeyShortcutsEnabled(!singleKeyShortcutsEnabled);
+          }}
+        >
+          <span>Single-key shortcuts</span>
+          <span className={cx(wikiChromeStyles, 'topbar-shortcut-switch-state')} aria-hidden="true">
+            {singleKeyShortcutsEnabled ? 'On' : 'Off'}
+          </span>
+        </button>
+      </div>
+    </li>
+  );
+};
 
 const MobileGuideMenuSection: React.FC<{
   readonly onOpenGuide: () => void;
@@ -393,6 +403,41 @@ const MobileGuideMenuSection: React.FC<{
       </details>
     </div>
   </li>
+);
+
+const AccountAdminLinks: React.FC<{
+  readonly pathname: string;
+  readonly isSignedInMember: boolean;
+  readonly capabilities: ArchiveCapabilities;
+  readonly onCloseAccount: () => void;
+}> = ({ pathname, isSignedInMember, capabilities, onCloseAccount }) => (
+  <>
+    {isSignedInMember && capabilities.hasRevisionHistory && (
+      <li>
+        <Link
+          to="/changes"
+          className={cx(wikiChromeStyles, `topbar-account-item ${pathname === '/changes' ? 'active' : ''}`)}
+          aria-current={pathname === '/changes' ? 'page' : undefined}
+          onClick={onCloseAccount}
+        >
+          {KINLOOM_VOCABULARY.nav.recentChanges}
+        </Link>
+      </li>
+    )}
+
+    {isSignedInMember && capabilities.canManageSite && (
+      <li>
+        <Link
+          to="/admin"
+          className={cx(wikiChromeStyles, `topbar-account-item ${pathname === '/admin' ? 'active' : ''}`)}
+          aria-current={pathname === '/admin' ? 'page' : undefined}
+          onClick={onCloseAccount}
+        >
+          {KINLOOM_VOCABULARY.nav.siteSettings}
+        </Link>
+      </li>
+    )}
+  </>
 );
 
 export interface TopBarAccountMenuProps {
@@ -447,7 +492,7 @@ export const TopBarAccountMenu: React.FC<TopBarAccountMenuProps> = ({
   preference,
   systemTheme,
   setPreference,
-  singleKeyShortcutsEnabled = true,
+  singleKeyShortcutsEnabled,
   setSingleKeyShortcutsEnabled,
   onCloseAccount,
   onOpenShareModal,
@@ -504,40 +549,19 @@ export const TopBarAccountMenu: React.FC<TopBarAccountMenuProps> = ({
         />
       )}
 
-      {isSignedInMember && capabilities.hasRevisionHistory && (
-        <li>
-          <Link
-            to="/changes"
-            className={cx(wikiChromeStyles, `topbar-account-item ${pathname === '/changes' ? 'active' : ''}`)}
-            aria-current={pathname === '/changes' ? 'page' : undefined}
-            onClick={onCloseAccount}
-          >
-            {KINLOOM_VOCABULARY.nav.recentChanges}
-          </Link>
-        </li>
-      )}
-
-      {isSignedInMember && capabilities.canManageSite && (
-        <li>
-          <Link
-            to="/admin"
-            className={cx(wikiChromeStyles, `topbar-account-item ${pathname === '/admin' ? 'active' : ''}`)}
-            aria-current={pathname === '/admin' ? 'page' : undefined}
-            onClick={onCloseAccount}
-          >
-            {KINLOOM_VOCABULARY.nav.siteSettings}
-          </Link>
-        </li>
-      )}
+      <AccountAdminLinks
+        pathname={pathname}
+        isSignedInMember={isSignedInMember}
+        capabilities={capabilities}
+        onCloseAccount={onCloseAccount}
+      />
 
       <AppearanceRadioGroup preference={preference} systemTheme={systemTheme} setPreference={setPreference} />
 
-      {setSingleKeyShortcutsEnabled && (
-        <KeyboardPreferencesGroup
-          singleKeyShortcutsEnabled={singleKeyShortcutsEnabled}
-          setSingleKeyShortcutsEnabled={setSingleKeyShortcutsEnabled}
-        />
-      )}
+      <KeyboardPreferencesGroup
+        singleKeyShortcutsEnabled={singleKeyShortcutsEnabled}
+        setSingleKeyShortcutsEnabled={setSingleKeyShortcutsEnabled}
+      />
 
       {isSignedInMember && hasLogout && (
         <li className={cx(topBarStyles, 'topbar-disclosure-danger-item')}>
