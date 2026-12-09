@@ -356,13 +356,9 @@ describe('Worker D1/R2 HTTP API & auto-bootstrap under Hegel + netem fault injec
         expect(() => JSON.parse(runtimeRows.results[0]?.site_config_json ?? '')).not.toThrow();
         expect(() => JSON.parse(runtimeRows.results[0]?.worker_options_json ?? '')).not.toThrow();
       },
-      {
-        ...WORKER_HEGEL_SETTINGS,
-        testCases: 20,
-        suppressHealthCheck: [hegel.HealthCheck.TooSlow],
-      }
+      { ...WORKER_HEGEL_SETTINGS, testCases: 20 }
     );
-  }, 90_000);
+  }, 45_000);
 
   // BUG FOUND BY HEGEL+NETEM:
   // packages/worker/src/adapters/d1/autoBootstrap.ts:50-93 defines drifted column names/constraints

@@ -23,7 +23,7 @@ test('global search opens via / shortcut, searches people/places/readings, and n
     .getByRole('option', { name: /Mary Ann Todd/ })
     .first()
     .click();
-  await expect(page).toHaveURL(/\/person\/mary-ann-todd(?:\?|$)/);
+  await expect(page).toHaveURL(/\/person\/mary-ann-todd$/);
   await expect(page.getByRole('heading', { name: 'Mary Ann Todd', exact: true })).toBeVisible();
 
   // Search for a place and navigate
