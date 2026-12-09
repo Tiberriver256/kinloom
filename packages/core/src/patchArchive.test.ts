@@ -880,4 +880,114 @@ describe('patchCompiledBundle differential equivalence', () => {
     expect(patchedFallback.pronunciations).toEqual(initial.pronunciations);
     expect(patchedFallback.pronunciations).not.toBe(initial.pronunciations);
   });
+
+  it('keeps untouched collection array references identical to previousBundle and never mutates previousBundle', () => {
+    const base = buildBaseState();
+    const initial = compileState(base, 'private', 40);
+    const snapshotBefore = structuredClone(initial);
+
+    // 1. Update a single source -> only `sources` is cloned; all other 6 collections keep reference equality
+    const updatedSource: SourceRecord = {
+      ...base.sources[0]!,
+      citation: '1880 Federal Census, Cedar County, Ohio',
+    };
+    const afterSourcePatch = patchCompiledBundle(
+      initial,
+      [
+        {
+          revision_id: 41,
+          entity_type: 'source',
+          entity_id: updatedSource.id,
+          action: 'update',
+          after_json: updatedSource as unknown as EntityPayload,
+          has_primary_source: true,
+        },
+      ],
+      TEST_CONFIG,
+      'private',
+      { generatedAt: FIXED_GENERATED_AT }
+    );
+
+    expect(afterSourcePatch.sources).not.toBe(initial.sources);
+    expect(afterSourcePatch.people).toBe(initial.people);
+    expect(afterSourcePatch.events).toBe(initial.events);
+    expect(afterSourcePatch.places).toBe(initial.places);
+    expect(afterSourcePatch.kinship).toBe(initial.kinship);
+    expect(afterSourcePatch.media).toBe(initial.media);
+    expect(afterSourcePatch.narratives).toBe(initial.narratives);
+    expect(afterSourcePatch.residence_spans).toBe(initial.residence_spans);
+    expect(afterSourcePatch.place_ancestors).toBe(initial.place_ancestors);
+
+    // 2. Update a single person's alt_names (no rename, no living transition) -> only `people` is cloned
+    const updatedPerson: RawPerson = {
+      ...base.people[0]!,
+      alt_names: ['Art Alder'],
+    };
+    const afterPersonPatch = patchCompiledBundle(
+      afterSourcePatch,
+      [
+        {
+          revision_id: 42,
+          entity_type: 'person',
+          entity_id: updatedPerson.id,
+          action: 'update',
+          after_json: updatedPerson as unknown as EntityPayload,
+          has_primary_source: true,
+        },
+      ],
+      TEST_CONFIG,
+      'private',
+      { generatedAt: FIXED_GENERATED_AT }
+    );
+
+    expect(afterPersonPatch.people).not.toBe(afterSourcePatch.people);
+    expect(afterPersonPatch.people[1]).toBe(afterSourcePatch.people[1]);
+    expect(afterPersonPatch.events).toBe(afterSourcePatch.events);
+    expect(afterPersonPatch.places).toBe(afterSourcePatch.places);
+    expect(afterPersonPatch.sources).toBe(afterSourcePatch.sources);
+    expect(afterPersonPatch.kinship).toBe(afterSourcePatch.kinship);
+    expect(afterPersonPatch.media).toBe(afterSourcePatch.media);
+    expect(afterPersonPatch.narratives).toBe(afterSourcePatch.narratives);
+
+    // 3. Deleting a non-existent narrative when narratives is undefined keeps narratives undefined
+    const withoutNarratives = compileArchive({
+      people: base.people,
+      events: base.events,
+      places: base.places,
+      sources: base.sources,
+      kinship: base.kinship,
+      media: base.media,
+      siteConfig: TEST_CONFIG,
+      mode: 'private',
+      generatedAt: FIXED_GENERATED_AT,
+      maxRevisionId: 50,
+    }).bundle;
+    expect(withoutNarratives.narratives).toBeUndefined();
+
+    const afterMissingDelete = patchCompiledBundle(
+      withoutNarratives,
+      [
+        {
+          revision_id: 51,
+          entity_type: 'narrative',
+          entity_id: 'nar_does_not_exist',
+          action: 'delete',
+          after_json: null,
+        },
+      ],
+      TEST_CONFIG,
+      'private',
+      { generatedAt: FIXED_GENERATED_AT }
+    );
+    expect(afterMissingDelete.narratives).toBeUndefined();
+    expect(afterMissingDelete.people).toBe(withoutNarratives.people);
+    expect(afterMissingDelete.events).toBe(withoutNarratives.events);
+    expect(afterMissingDelete.places).toBe(withoutNarratives.places);
+    expect(afterMissingDelete.sources).toBe(withoutNarratives.sources);
+    expect(afterMissingDelete.kinship).toBe(withoutNarratives.kinship);
+    expect(afterMissingDelete.media).toBe(withoutNarratives.media);
+
+    // Verify original bundle was never mutated in place
+    expect(initial).toEqual(snapshotBefore);
+  });
 });

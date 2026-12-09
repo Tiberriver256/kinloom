@@ -11,6 +11,7 @@ import { describe, expect, it } from 'vitest';
 import {
   coalesceDeltaMutations,
   R2IncrementalPatchBundleCache,
+  stringifyArchiveBundleFast,
   stringifyArchiveBundleJson,
   stringifyArchiveBundleWithBytes,
   utf8ByteLengthFast,
@@ -474,6 +475,227 @@ describe('R2IncrementalPatchBundleCache delta journal & coalescing behavioral su
     expect(hitAfterRace.status).toBe('hit');
     if (hitAfterRace.status === 'hit') {
       expect(hitAfterRace.object.revision_id).toBe(asRevisionId(2));
+    }
+  });
+
+  it('streams byte-for-byte JSON with exact UTF-8 byteLength across patched reads, Unicode, optional fields, ETag/revision checks, and privacy modes', async () => {
+    const siteConfig = {
+      ...createSyntheticSiteConfig(),
+      pronunciations: {
+        Alder: { phonetic: 'AWL-der', ipa: 'ˈɔːldər', language: 'en-US' },
+        Mercer: { phonetic: 'MER-ser', ipa: 'ˈmɜːrsər', language: 'en-US' },
+      },
+    };
+    const clock = new FixedClock('2026-11-28T08:00:00.000Z');
+    const mem = createMemoryR2Bucket();
+
+    const privateCache = new R2IncrementalPatchBundleCache({
+      bucket: mem.bucket,
+      siteConfig,
+      clock,
+      mode: 'private',
+      key: 'compiled/private.json',
+      deltaThresholdBytes: 128,
+      maxDeltaMutations: 20,
+    });
+    const publicCache = new R2IncrementalPatchBundleCache({
+      bucket: mem.bucket,
+      siteConfig,
+      clock,
+      mode: 'public',
+      key: 'compiled/public.json',
+      deltaThresholdBytes: 128,
+      maxDeltaMutations: 20,
+    });
+
+    const pDeceased = createSyntheticHistoricalPerson({
+      id: 'per_alder_unicode',
+      slug: 'rene-alder',
+      full_name: 'René Alder — 📜 𝌆',
+    });
+    const pLiving = {
+      ...createSyntheticHistoricalPerson({
+        id: 'per_living_1',
+        slug: 'elena-alder',
+        full_name: 'Elena Alder',
+      }),
+      is_living: true,
+      birth_edtf: '1992-04-15',
+      death_edtf: '',
+    };
+
+    const initialSnapshot: ArchiveRawSnapshot = {
+      head_revision_id: asRevisionId(1),
+      entities: [
+        {
+          entity_type: 'person',
+          entity_id: pDeceased.id,
+          slug: pDeceased.slug,
+          data: toEntityPayload(pDeceased),
+          current_revision_id: asRevisionId(1),
+          has_primary_source: true,
+          deleted_at: null,
+          updated_at: clock.nowIso(),
+        },
+        {
+          entity_type: 'person',
+          entity_id: pLiving.id,
+          slug: pLiving.slug,
+          data: toEntityPayload(pLiving),
+          current_revision_id: asRevisionId(1),
+          has_primary_source: true,
+          deleted_at: null,
+          updated_at: clock.nowIso(),
+        },
+      ],
+      kinship: [],
+    };
+
+    await privateCache.rebuildAndStore(initialSnapshot);
+    await publicCache.rebuildAndStore(initialSnapshot);
+
+    // Patch René with additional multi-byte UTF-8 characters on both private & public warm memos
+    const pDeceasedV2 = {
+      ...pDeceased,
+      full_name: 'René Émile Alder — Folio 📜 𝌆',
+    };
+    const rev2: RevisionRecord = {
+      revision_id: asRevisionId(2),
+      batch_id: null,
+      entity_type: 'person',
+      entity_id: pDeceased.id,
+      parent_revision_id: 1,
+      action: 'update',
+      reverted_revision_id: null,
+      author_id: 'editor@example.test',
+      author_name: 'Editor Alder',
+      author_type: 'human',
+      summary: 'Update Unicode name',
+      has_primary_source: true,
+      before_json: toEntityPayload(pDeceased),
+      after_json: toEntityPayload(pDeceasedV2),
+      created_at: clock.nowIso(),
+    };
+
+    const privApplied = await privateCache.tryApplyMutationsFromMemo([rev2]);
+    const pubApplied = await publicCache.tryApplyMutationsFromMemo([rev2]);
+    expect(privApplied?.revision_id).toBe(asRevisionId(2));
+    expect(pubApplied?.revision_id).toBe(asRevisionId(2));
+
+    // Warm-memo read on private cache: byte-for-byte parity with JSON.stringify & exact UTF-8 byteLength
+    const privRead = await privateCache.getCached(null);
+    expect(privRead.status).toBe('hit');
+    if (privRead.status === 'hit') {
+      const streamedBytes = await readStreamToBytes(privRead.object.body as ReadableStream<Uint8Array>);
+      const streamedText = new TextDecoder().decode(streamedBytes);
+      const expectedJson = JSON.stringify(privRead.object.parsedBundle);
+      const expectedBytes = new TextEncoder().encode(expectedJson);
+
+      expect(streamedText).toBe(expectedJson);
+      expect(privRead.object.byteLength).toBe(expectedBytes.byteLength);
+      expect(streamedBytes.byteLength).toBe(expectedBytes.byteLength);
+      expect(stringifyArchiveBundleJson(privRead.object.parsedBundle!)).toBe(expectedJson);
+      expect(stringifyArchiveBundleFast(privRead.object.parsedBundle!)).toBe(expectedJson);
+      expect(stringifyArchiveBundleWithBytes(privRead.object.parsedBundle!)).toEqual({
+        json: expectedJson,
+        bytes: expectedBytes.byteLength,
+      });
+
+      // Private mode keeps living person's name
+      expect(privRead.object.parsedBundle?.people.find((p) => p.id === pLiving.id)?.full_name).toBe(
+        'Elena Alder'
+      );
+      // Matching ETag returns 304 not_modified; stale ETag returns hit
+      expect(await privateCache.getCached(privRead.object.etag)).toEqual({
+        status: 'not_modified',
+        etag: privRead.object.etag,
+      });
+    }
+
+    // Warm-memo read on public cache: privacy boundary preserved & exact byte parity
+    const pubRead = await publicCache.getCached(null);
+    expect(pubRead.status).toBe('hit');
+    if (pubRead.status === 'hit') {
+      const streamedBytes = await readStreamToBytes(pubRead.object.body as ReadableStream<Uint8Array>);
+      const streamedText = new TextDecoder().decode(streamedBytes);
+      const expectedJson = JSON.stringify(pubRead.object.parsedBundle);
+      const expectedBytes = new TextEncoder().encode(expectedJson);
+
+      expect(streamedText).toBe(expectedJson);
+      expect(pubRead.object.byteLength).toBe(expectedBytes.byteLength);
+      expect(pubRead.object.parsedBundle?.people.find((p) => p.id === pLiving.id)?.full_name).not.toBe(
+        'Elena Alder'
+      );
+    }
+
+    // Patch creating and then deleting a narrative exercises narratives: undefined -> [item] -> []
+    const rev3CreateNar: RevisionRecord = {
+      ...rev2,
+      revision_id: asRevisionId(3),
+      entity_type: 'narrative',
+      entity_id: 'nar_unicode_1',
+      parent_revision_id: null,
+      action: 'create',
+      summary: 'Add Unicode narrative',
+      before_json: null,
+      after_json: toEntityPayload({
+        id: 'nar_unicode_1',
+        slug: 'cedar-memoir',
+        title: 'Cedar Valley — Memoir 📜',
+        body_md: 'Notes on René Alder (ˈɔːldər) 𝌆.',
+        person_ids: [pDeceased.id],
+        event_ids: [],
+        source_ids: [],
+      }),
+    };
+    const rev4DeleteNar: RevisionRecord = {
+      ...rev3CreateNar,
+      revision_id: asRevisionId(4),
+      parent_revision_id: 3,
+      action: 'delete',
+      summary: 'Delete narrative leaving empty array',
+      before_json: rev3CreateNar.after_json,
+      after_json: null,
+    };
+
+    await privateCache.tryApplyMutationsFromMemo([rev3CreateNar]);
+    const rev3Read = await privateCache.getCached(null);
+    expect(rev3Read.status).toBe('hit');
+    if (rev3Read.status === 'hit') {
+      const bytes = await readStreamToBytes(rev3Read.object.body as ReadableStream<Uint8Array>);
+      const expectedJson = JSON.stringify(rev3Read.object.parsedBundle);
+      expect(new TextDecoder().decode(bytes)).toBe(expectedJson);
+      expect(rev3Read.object.byteLength).toBe(new TextEncoder().encode(expectedJson).byteLength);
+      expect(rev3Read.object.parsedBundle?.narratives?.map((n) => n.id)).toEqual(['nar_unicode_1']);
+    }
+
+    await privateCache.tryApplyMutationsFromMemo([rev4DeleteNar]);
+    const rev4Read = await privateCache.getCached(null);
+    expect(rev4Read.status).toBe('hit');
+    if (rev4Read.status === 'hit') {
+      const bytes = await readStreamToBytes(rev4Read.object.body as ReadableStream<Uint8Array>);
+      const expectedJson = JSON.stringify(rev4Read.object.parsedBundle);
+      expect(new TextDecoder().decode(bytes)).toBe(expectedJson);
+      expect(rev4Read.object.byteLength).toBe(new TextEncoder().encode(expectedJson).byteLength);
+      expect(rev4Read.object.parsedBundle?.narratives).toEqual([]);
+    }
+
+    // Revision invalidation: external R2 update invalidates stale warm memo
+    const existingPrivateEntry = mem.entries.get('compiled/private.json')!;
+    mem.entries.set('compiled/private.json', {
+      ...existingPrivateEntry,
+      etag: 'external-rev-99-etag',
+      customMetadata: {
+        ...existingPrivateEntry.customMetadata,
+        revision: '99',
+        etag: '"r99-external"',
+      },
+    });
+    const staleMemoRead = await privateCache.getCached(null);
+    // R2 head revision 99 != memo revision 4 -> falls back to R2 get() & delta replay
+    expect(staleMemoRead.status).toBe('hit');
+    if (staleMemoRead.status === 'hit') {
+      expect(staleMemoRead.object.revision_id).toBe(asRevisionId(99));
     }
   });
 });

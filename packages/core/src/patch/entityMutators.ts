@@ -59,7 +59,7 @@ function applySourceMutation(state: PatchWorkingState, mutation: BundlePatchMuta
   const existingIdx = state.sources.findIndex((s) => s.id === entity_id);
   if (after_json === null) {
     if (existingIdx !== -1) {
-      state.sources.splice(existingIdx, 1);
+      state.ensureMutableSources().splice(existingIdx, 1);
     }
     updateUncitedKey(state.uncitedKeys, 'source', entity_id, undefined, true, state);
     return;
@@ -74,10 +74,11 @@ function applySourceMutation(state: PatchWorkingState, mutation: BundlePatchMuta
     state.mode,
     { clone: false }
   );
+  const mutableSources = state.ensureMutableSources();
   if (existingIdx !== -1) {
-    state.sources[existingIdx] = cleaned;
+    mutableSources[existingIdx] = cleaned;
   } else {
-    state.sources.push(cleaned);
+    mutableSources.push(cleaned);
   }
   const effectiveHasPrimary = resolveEffectivePrimarySource(cleaned, mutation.has_primary_source);
   updateUncitedKey(state.uncitedKeys, 'source', entity_id, effectiveHasPrimary, false, state);
@@ -89,14 +90,11 @@ function applyNarrativeMutation(state: PatchWorkingState, mutation: BundlePatchM
     if (state.narratives) {
       const existingIdx = state.narratives.findIndex((n) => n.id === entity_id);
       if (existingIdx !== -1) {
-        state.narratives.splice(existingIdx, 1);
+        state.ensureMutableNarratives().splice(existingIdx, 1);
       }
     }
     updateUncitedKey(state.uncitedKeys, 'narrative', entity_id, undefined, true, state);
     return;
-  }
-  if (state.narratives === undefined) {
-    state.narratives = [];
   }
   const { living } = state.ensurePeopleIndex();
   const parsedNarrative = parseEntityPayload('narrative', after_json);
@@ -111,11 +109,12 @@ function applyNarrativeMutation(state: PatchWorkingState, mutation: BundlePatchM
     state.mode,
     { clone: true }
   );
-  const existingIdx = state.narratives.findIndex((n) => n.id === entity_id);
+  const mutableNarratives = state.ensureMutableNarratives();
+  const existingIdx = mutableNarratives.findIndex((n) => n.id === entity_id);
   if (existingIdx !== -1) {
-    state.narratives[existingIdx] = parsed;
+    mutableNarratives[existingIdx] = parsed;
   } else {
-    state.narratives.push(parsed);
+    mutableNarratives.push(parsed);
   }
   const effectiveHasPrimary = resolveEffectivePrimarySource(parsed, mutation.has_primary_source);
   updateUncitedKey(state.uncitedKeys, 'narrative', entity_id, effectiveHasPrimary, false, state);
@@ -126,7 +125,7 @@ function applyKinshipMutation(state: PatchWorkingState, mutation: BundlePatchMut
   const existingIdx = state.kinship.findIndex((edge) => deriveKinshipEdgeId(edge) === entity_id);
   if (after_json === null) {
     if (existingIdx !== -1) {
-      state.kinship.splice(existingIdx, 1);
+      state.ensureMutableKinship().splice(existingIdx, 1);
     }
     return;
   }
@@ -135,10 +134,11 @@ function applyKinshipMutation(state: PatchWorkingState, mutation: BundlePatchMut
     existingIdx !== -1
       ? existingIdx
       : state.kinship.findIndex((edge) => deriveKinshipEdgeId(edge) === deriveKinshipEdgeId(parsed));
+  const mutableKinship = state.ensureMutableKinship();
   if (parsedIdx !== -1) {
-    state.kinship[parsedIdx] = parsed;
+    mutableKinship[parsedIdx] = parsed;
   } else {
-    state.kinship.push(parsed);
+    mutableKinship.push(parsed);
   }
 }
 
@@ -154,17 +154,18 @@ function applyPlaceMutation(state: PatchWorkingState, mutation: BundlePatchMutat
   const existingIdx = state.places.findIndex((pl) => pl.id === entity_id);
   if (after_json === null) {
     if (existingIdx !== -1) {
-      state.places.splice(existingIdx, 1);
+      state.ensureMutablePlaces().splice(existingIdx, 1);
     }
     pMap.delete(entity_id);
     updateUncitedKey(state.uncitedKeys, 'place', entity_id, undefined, true, state);
     return;
   }
   const parsed: Place = clonePlace(parseEntityPayload('place', after_json));
+  const mutablePlaces = state.ensureMutablePlaces();
   if (existingIdx !== -1) {
-    state.places[existingIdx] = parsed;
+    mutablePlaces[existingIdx] = parsed;
   } else {
-    state.places.push(parsed);
+    mutablePlaces.push(parsed);
   }
   pMap.set(parsed.id, parsed);
   const effectiveHasPrimary = resolveEffectivePrimarySource(parsed, mutation.has_primary_source);
@@ -180,9 +181,10 @@ function applyPersonMutation(state: PatchWorkingState, mutation: BundlePatchMuta
   if (after_json === null) {
     const { idxById, living } = state.ensurePeopleIndex(true);
     if (existingIdx !== undefined) {
-      state.people.splice(existingIdx, 1);
+      const mutablePeople = state.ensureMutablePeople();
+      mutablePeople.splice(existingIdx, 1);
       idxById.clear();
-      state.people.forEach((p, i) => {
+      mutablePeople.forEach((p, i) => {
         idxById.set(p.id, i);
       });
     }
@@ -238,7 +240,7 @@ function applyPersonMutation(state: PatchWorkingState, mutation: BundlePatchMuta
       rawAltNamesBeforeRedaction.some((a, idx) => a !== prevPerson.alt_names[idx]));
 
   if (existingIdx !== undefined) {
-    state.people[existingIdx] = compiledPerson;
+    state.ensureMutablePeople()[existingIdx] = compiledPerson;
     if (wasLiving !== isNowLiving) {
       const { living } = state.ensurePeopleIndex(true);
       if (isNowLiving) {
@@ -252,8 +254,9 @@ function applyPersonMutation(state: PatchWorkingState, mutation: BundlePatchMuta
     }
   } else {
     const { idxById, living } = state.ensurePeopleIndex(true);
-    idxById.set(compiledPerson.id, state.people.length);
-    state.people.push(compiledPerson);
+    const mutablePeople = state.ensureMutablePeople();
+    idxById.set(compiledPerson.id, mutablePeople.length);
+    mutablePeople.push(compiledPerson);
     if (isNowLiving) {
       living.add(compiledPerson.id);
       state.markLivingPatternDirty();
@@ -309,7 +312,7 @@ function applyEventMutation(state: PatchWorkingState, mutation: BundlePatchMutat
       }
     }
     if (existingIdx !== undefined) {
-      state.events.splice(existingIdx, 1);
+      state.ensureMutableEvents().splice(existingIdx, 1);
       state.invalidateEventsIndex();
     }
     updateUncitedKey(state.uncitedKeys, 'event', entity_id, undefined, true, state);
@@ -338,7 +341,7 @@ function applyEventMutation(state: PatchWorkingState, mutation: BundlePatchMutat
       }
     }
     if (existingIdx !== undefined) {
-      state.events.splice(existingIdx, 1);
+      state.ensureMutableEvents().splice(existingIdx, 1);
       state.invalidateEventsIndex();
     }
     updateUncitedKey(state.uncitedKeys, 'event', entity_id, undefined, true, state);
@@ -391,18 +394,19 @@ function applyEventMutation(state: PatchWorkingState, mutation: BundlePatchMutat
     }
   }
 
+  const mutableEvents = state.ensureMutableEvents();
   if (existingIdx !== undefined && prevEvent) {
     if (!sortOrderChanged) {
-      state.events[existingIdx] = redacted;
+      mutableEvents[existingIdx] = redacted;
     } else {
-      state.events.splice(existingIdx, 1);
-      const insertIdx = binarySearchEventInsertIndex(state.events, redacted);
-      state.events.splice(insertIdx, 0, redacted);
+      mutableEvents.splice(existingIdx, 1);
+      const insertIdx = binarySearchEventInsertIndex(mutableEvents, redacted);
+      mutableEvents.splice(insertIdx, 0, redacted);
       state.invalidateEventsIndex();
     }
   } else {
-    const insertIdx = binarySearchEventInsertIndex(state.events, redacted);
-    state.events.splice(insertIdx, 0, redacted);
+    const insertIdx = binarySearchEventInsertIndex(mutableEvents, redacted);
+    mutableEvents.splice(insertIdx, 0, redacted);
     state.invalidateEventsIndex();
   }
   updateUncitedKey(state.uncitedKeys, 'event', entity_id, effectiveHasPrimary, false, state);
@@ -432,7 +436,7 @@ function applyMediaMutation(state: PatchWorkingState, mutation: BundlePatchMutat
 
   if (after_json === null) {
     if (existingIdx !== -1) {
-      state.media.splice(existingIdx, 1);
+      state.ensureMutableMedia().splice(existingIdx, 1);
     }
     updateUncitedKey(state.uncitedKeys, 'media', entity_id, undefined, true, state);
     return;
@@ -443,7 +447,7 @@ function applyMediaMutation(state: PatchWorkingState, mutation: BundlePatchMutat
 
   if (!ALLOWED_MANUAL_MEDIA_KINDS.has(parsed.kind) || !parsed.file) {
     if (existingIdx !== -1) {
-      state.media.splice(existingIdx, 1);
+      state.ensureMutableMedia().splice(existingIdx, 1);
     }
     updateUncitedKey(state.uncitedKeys, 'media', entity_id, undefined, true, state);
     return;
@@ -481,16 +485,17 @@ function applyMediaMutation(state: PatchWorkingState, mutation: BundlePatchMutat
 
   if (!filtered) {
     if (existingIdx !== -1) {
-      state.media.splice(existingIdx, 1);
+      state.ensureMutableMedia().splice(existingIdx, 1);
     }
     updateUncitedKey(state.uncitedKeys, 'media', entity_id, undefined, true, state);
     return;
   }
 
+  const mutableMedia = state.ensureMutableMedia();
   if (existingIdx !== -1) {
-    state.media[existingIdx] = filtered;
+    mutableMedia[existingIdx] = filtered;
   } else {
-    state.media.push(filtered);
+    mutableMedia.push(filtered);
   }
   for (const pid of getMediaPersonIds(filtered)) {
     state.affectedMediaPersonIds.add(pid);

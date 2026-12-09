@@ -72,13 +72,29 @@ export interface PatchWorkingState {
   readonly includeLivingSpans: boolean;
   readonly legacyContainerSourceIds?: ReadonlySet<string> | undefined;
 
-  readonly people: Person[];
-  readonly events: ArchiveEvent[];
-  readonly places: Place[];
-  readonly sources: SourceRecord[];
-  readonly kinship: KinshipEdge[];
-  readonly media: MediaItem[];
-  narratives: Narrative[] | undefined;
+  readonly people: readonly Person[];
+  readonly events: readonly ArchiveEvent[];
+  readonly places: readonly Place[];
+  readonly sources: readonly SourceRecord[];
+  readonly kinship: readonly KinshipEdge[];
+  readonly media: readonly MediaItem[];
+  readonly narratives: readonly Narrative[] | undefined;
+  ensureMutablePeople(): Person[];
+  ensureMutableEvents(): ArchiveEvent[];
+  ensureMutablePlaces(): Place[];
+  ensureMutableSources(): SourceRecord[];
+  ensureMutableKinship(): KinshipEdge[];
+  ensureMutableMedia(): MediaItem[];
+  ensureMutableNarratives(): Narrative[];
+  getFinalCollections(): {
+    people: Person[];
+    events: ArchiveEvent[];
+    places: Place[];
+    sources: SourceRecord[];
+    kinship: KinshipEdge[];
+    media: MediaItem[];
+    narratives: Narrative[] | undefined;
+  };
   placeAncestors: Record<string, string[]>;
   residenceSpans: ResidenceSpan[];
   readonly uncitedKeys: Set<string>;
@@ -129,12 +145,20 @@ export function createPatchWorkingState(
     ...siteConfig.privacy,
     referenceYear: effectiveReferenceYear,
   };
-  const people = [...previousBundle.people];
-  const events = [...previousBundle.events];
-  const places = [...previousBundle.places];
-  const sources = [...previousBundle.sources];
-  const kinship = [...previousBundle.kinship];
-  const media = previousBundle.media ? [...previousBundle.media] : [];
+  let people: Person[] = previousBundle.people;
+  let peopleCloned = false;
+  let events: ArchiveEvent[] = previousBundle.events;
+  let eventsCloned = false;
+  let places: Place[] = previousBundle.places;
+  let placesCloned = false;
+  let sources: SourceRecord[] = previousBundle.sources;
+  let sourcesCloned = false;
+  let kinship: KinshipEdge[] = previousBundle.kinship;
+  let kinshipCloned = false;
+  let media: MediaItem[] = previousBundle.media ?? [];
+  let mediaCloned = !previousBundle.media;
+  let narratives: Narrative[] | undefined = previousBundle.narratives;
+  let narrativesCloned = narratives === undefined;
 
   const baseMemo = getOrCreateBundleMemo(previousBundle);
   let peopleIdxById: Map<string, number> | null = baseMemo.peopleIdxById;
@@ -177,13 +201,82 @@ export function createPatchWorkingState(
     includeLivingSpans: mode === 'private' && !privacy.stripLivingResidenceSpans,
     legacyContainerSourceIds: options?.legacyContainerSourceIds,
 
-    people,
-    events,
-    places,
-    sources,
-    kinship,
-    media,
-    narratives: previousBundle.narratives ? [...previousBundle.narratives] : undefined,
+    get people(): readonly Person[] {
+      return people;
+    },
+    get events(): readonly ArchiveEvent[] {
+      return events;
+    },
+    get places(): readonly Place[] {
+      return places;
+    },
+    get sources(): readonly SourceRecord[] {
+      return sources;
+    },
+    get kinship(): readonly KinshipEdge[] {
+      return kinship;
+    },
+    get media(): readonly MediaItem[] {
+      return media;
+    },
+    get narratives(): readonly Narrative[] | undefined {
+      return narratives;
+    },
+    ensureMutablePeople(): Person[] {
+      if (!peopleCloned) {
+        people = [...people];
+        peopleCloned = true;
+      }
+      return people;
+    },
+    ensureMutableEvents(): ArchiveEvent[] {
+      if (!eventsCloned) {
+        events = [...events];
+        eventsCloned = true;
+      }
+      return events;
+    },
+    ensureMutablePlaces(): Place[] {
+      if (!placesCloned) {
+        places = [...places];
+        placesCloned = true;
+      }
+      return places;
+    },
+    ensureMutableSources(): SourceRecord[] {
+      if (!sourcesCloned) {
+        sources = [...sources];
+        sourcesCloned = true;
+      }
+      return sources;
+    },
+    ensureMutableKinship(): KinshipEdge[] {
+      if (!kinshipCloned) {
+        kinship = [...kinship];
+        kinshipCloned = true;
+      }
+      return kinship;
+    },
+    ensureMutableMedia(): MediaItem[] {
+      if (!mediaCloned) {
+        media = [...media];
+        mediaCloned = true;
+      }
+      return media;
+    },
+    ensureMutableNarratives(): Narrative[] {
+      if (narratives === undefined) {
+        narratives = [];
+        narrativesCloned = true;
+      } else if (!narrativesCloned) {
+        narratives = [...narratives];
+        narrativesCloned = true;
+      }
+      return narratives;
+    },
+    getFinalCollections() {
+      return { people, events, places, sources, kinship, media, narratives };
+    },
     placeAncestors: previousBundle.place_ancestors,
     residenceSpans: previousBundle.residence_spans,
     uncitedKeys: lazyUncitedKeys,
@@ -223,7 +316,7 @@ export function createPatchWorkingState(
         });
         peopleIdxById = idxMap;
         livingIds = livSet;
-        if (people.length === previousBundle.people.length) {
+        if (!peopleCloned) {
           baseMemo.peopleIdxById = peopleIdxById;
           baseMemo.livingIds = livingIds;
           peopleIndexCloned = false;
@@ -246,7 +339,7 @@ export function createPatchWorkingState(
           idxMap.set(ev.id, i);
         });
         eventsIdxById = idxMap;
-        if (events.length === previousBundle.events.length) {
+        if (!eventsCloned) {
           baseMemo.eventsIdxById = eventsIdxById;
           eventsIndexCloned = false;
         } else {
@@ -272,7 +365,7 @@ export function createPatchWorkingState(
           map.set(pl.id, pl);
         }
         placesById = map;
-        if (!this.placesMutated) {
+        if (!this.placesMutated && !placesCloned) {
           baseMemo.placesById = placesById;
           placesIndexCloned = false;
         } else {
@@ -297,7 +390,7 @@ export function createPatchWorkingState(
       if (livingPatternDirty) {
         cachedLivingPattern = compileLivingNamePattern(collectLivingNames(people));
         livingPatternDirty = false;
-        if (!peopleIndexCloned) {
+        if (!peopleCloned && !peopleIndexCloned) {
           baseMemo.publicLivingPattern = cachedLivingPattern;
           baseMemo.publicLivingPatternComputed = true;
         }

@@ -61,30 +61,36 @@ export function reconcileNewlyLivingEntities(state: PatchWorkingState): void {
       }
     }
     if (!redacted) {
-      state.events.splice(i, 1);
+      state.ensureMutableEvents().splice(i, 1);
       updateUncitedKey(state.uncitedKeys, 'event', ev.id, undefined, true, state);
       state.invalidateEventsIndex();
     } else {
-      state.events[i] = redacted;
+      state.ensureMutableEvents()[i] = redacted;
     }
   }
 
   if (state.narratives) {
-    const narratives = state.narratives;
-    narratives.forEach((nar, i) => {
+    for (let i = 0; i < state.narratives.length; i += 1) {
+      const nar = state.narratives[i];
+      if (!nar) {
+        continue;
+      }
       const hitsNewlyLiving =
         (nar.subject_person_id !== undefined && state.newlyLivingPersonIds.has(nar.subject_person_id)) ||
         nar.person_ids.some((pid) => state.newlyLivingPersonIds.has(pid));
       if (!hitsNewlyLiving) {
-        return;
+        continue;
       }
-      narratives[i] = redactSingleNarrative(nar, living, livingPattern, state.mode, { clone: true });
-    });
+      state.ensureMutableNarratives()[i] = redactSingleNarrative(nar, living, livingPattern, state.mode, {
+        clone: true,
+      });
+    }
   }
 
-  if (sourceLivingPattern) {
-    state.sources.forEach((source, i) => {
-      state.sources[i] = redactSingleSource(source, sourceLivingPattern, state.mode, { clone: true });
+  if (sourceLivingPattern && state.sources.length > 0) {
+    const mutableSources = state.ensureMutableSources();
+    mutableSources.forEach((source, i) => {
+      mutableSources[i] = redactSingleSource(source, sourceLivingPattern, state.mode, { clone: true });
     });
   }
 }
@@ -121,7 +127,7 @@ export function reconcileAffectedMedia(state: PatchWorkingState): void {
       }
     }
     if (drop) {
-      state.media.splice(i, 1);
+      state.ensureMutableMedia().splice(i, 1);
       state.mediaMutated = true;
       updateUncitedKey(state.uncitedKeys, 'media', item.id, undefined, true, state);
       for (const pid of linkedPids) {
@@ -143,7 +149,7 @@ export function reconcileAffectedMedia(state: PatchWorkingState): void {
       const target = pIdx !== undefined ? state.people[pIdx] : undefined;
       if (target) {
         state.mediaMutated = true;
-        state.media[i] = {
+        state.ensureMutableMedia()[i] = {
           ...item,
           ...(target.full_name ? { person_name: target.full_name } : {}),
           ...(target.slug ? { person_slug: target.slug } : {}),
@@ -180,7 +186,7 @@ export function reconcilePlaceAncestorsAndSpans(state: PatchWorkingState): void 
 
   state.events.forEach((ev, i) => {
     if (ev.place_id && changedAncestorPlaceIds.has(ev.place_id)) {
-      state.events[i] = {
+      state.ensureMutableEvents()[i] = {
         ...ev,
         place_ancestors: [...(state.placeAncestors[ev.place_id] ?? [])],
       };
@@ -307,7 +313,7 @@ function reconcileEventCounts(state: PatchWorkingState): void {
     }
     const nextCount = eventCounts.get(pid) ?? 0;
     if (prev.event_count !== nextCount || prev.primary_place_id !== primaryPlaceId) {
-      state.people[pIdx] = {
+      state.ensureMutablePeople()[pIdx] = {
         ...prev,
         event_count: nextCount,
         primary_place_id: primaryPlaceId,
@@ -345,7 +351,7 @@ function reconcilePersonMediaStats(state: PatchWorkingState): void {
     }
     if (prev.is_living && state.stripLivingPortraits) {
       if (prev.portrait_url !== null || prev.media_count !== 0 || prev.thumb_url !== null) {
-        state.people[pIdx] = { ...prev, portrait_url: null, thumb_url: null, media_count: 0 };
+        state.ensureMutablePeople()[pIdx] = { ...prev, portrait_url: null, thumb_url: null, media_count: 0 };
       }
       continue;
     }
@@ -363,7 +369,7 @@ function reconcilePersonMediaStats(state: PatchWorkingState): void {
       nextPortrait = portraitFromMedia.get(pid) ?? null;
     }
     if (prev.media_count !== nextMediaCount || prev.portrait_url !== nextPortrait) {
-      state.people[pIdx] = {
+      state.ensureMutablePeople()[pIdx] = {
         ...prev,
         media_count: nextMediaCount,
         portrait_url: nextPortrait,
@@ -403,7 +409,7 @@ function reconcileEventHeroPhotos(state: PatchWorkingState): void {
       if (deletedHeroUrls && prev.photo_placeholder_caption !== undefined) {
         const updated: ArchiveEvent = { ...prev };
         delete updated.photo_placeholder_caption;
-        state.events[eIdx] = updated;
+        state.ensureMutableEvents()[eIdx] = updated;
       }
       continue;
     }
@@ -434,7 +440,7 @@ function reconcileEventHeroPhotos(state: PatchWorkingState): void {
       } else {
         delete updated.photo_placeholder_caption;
       }
-      state.events[eIdx] = updated;
+      state.ensureMutableEvents()[eIdx] = updated;
     }
   }
 }
