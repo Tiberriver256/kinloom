@@ -42,6 +42,7 @@ export function useTreePageActions({
 }: UseTreePageActionsParams) {
   const [liveAnnouncement, setLiveAnnouncement] = useState<string>('');
   const [focusRequestSeq, setFocusRequestSeq] = useState<number>(0);
+  const [drawerFocusRequestSeq, setDrawerFocusRequestSeq] = useState<number>(0);
 
   const appliedFocusSlugRef = useRef<string | null>(null);
   const pendingUrlFocusClearRef = useRef<boolean>(false);
@@ -66,6 +67,7 @@ export function useTreePageActions({
     pendingUrlFocusClearRef.current = Boolean(searchParams.get('focus')?.trim());
     state.setSelectedPersonId(null);
     state.commitTreeSearchParams({ focusSlug: null });
+    setDrawerFocusRequestSeq(0);
     setLiveAnnouncement('Lineage focus cleared.');
     const prev = lastFocusedNodeRef.current;
     if (prev?.isConnected && typeof (prev as HTMLElement).focus === 'function') {
@@ -115,6 +117,11 @@ export function useTreePageActions({
         appliedFocusSlugRef.current = null;
         pendingUrlFocusClearRef.current = Boolean(searchParams.get('focus')?.trim());
         state.commitTreeSearchParams({ focusSlug: null });
+      }
+      if (fromKeyboard) {
+        setDrawerFocusRequestSeq((seq) => seq + 1);
+      } else {
+        setDrawerFocusRequestSeq(0);
       }
       onboarding?.recordSignal('tree_focus');
       setLiveAnnouncement(`Focused ${person.full_name} and traced direct lineage.`);
@@ -234,6 +241,7 @@ export function useTreePageActions({
       pendingUrlFocusClearRef.current = Boolean(searchParams.get('focus')?.trim());
       state.setBranchFilter(nextBranch);
       state.setSelectedPersonId(null);
+      setDrawerFocusRequestSeq(0);
       state.setExpandedUnionIds(new Set());
       state.commitTreeSearchParams({
         branch: nextBranch,
@@ -295,6 +303,7 @@ export function useTreePageActions({
       pendingUrlFocusClearRef.current = Boolean(searchParams.get('focus')?.trim());
       state.setSelectedPersonId(null);
       state.commitTreeSearchParams({ focusSlug: null });
+      setDrawerFocusRequestSeq(0);
     });
   }, [
     isReady,
@@ -308,6 +317,7 @@ export function useTreePageActions({
 
   return {
     liveAnnouncement,
+    drawerFocusRequestSeq,
     handleClearFocus,
     handleToggleUnionSiblings,
     handleSelectPerson,

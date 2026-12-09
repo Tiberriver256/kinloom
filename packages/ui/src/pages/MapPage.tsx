@@ -165,6 +165,7 @@ export const MapPage: React.FC = () => {
         />
 
         <MapZoomControls
+          onPan={controller.handlePan}
           onZoomIn={controller.handleZoomIn}
           onZoomOut={controller.handleZoomOut}
           onFit={controller.handleFitClick}

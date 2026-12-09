@@ -184,6 +184,11 @@ dialog:global(.global-search-backdrop) {
   }
 }
 
+.scan-lightbox-header :is(button, a, [tabindex]):focus-visible {
+  outline: 2px solid var(--text-chrome-bar);
+  outline-offset: 2px;
+}
+
 .scan-lightbox-scroll {
   overflow: auto;
   overscroll-behavior: contain;

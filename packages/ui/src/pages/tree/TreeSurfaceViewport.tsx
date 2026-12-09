@@ -234,6 +234,16 @@ export const TreeSurfaceViewport: React.FC<TreeSurfaceViewportProps> = ({
       <TreeZoomControls
         controlsRef={controlsRef}
         zoomPercent={viewport.zoomPercent}
+        onPan={(direction) => {
+          const step = 120;
+          const base = viewport.animationTargetRef.current ?? viewport.transformRef.current;
+          const dx = direction === 'left' ? step : direction === 'right' ? -step : 0;
+          const dy = direction === 'up' ? step : direction === 'down' ? -step : 0;
+          viewport.animateToTransform(
+            { zoom: base.zoom, pan: { x: base.pan.x + dx, y: base.pan.y + dy } },
+            140
+          );
+        }}
         onZoomIn={() => {
           viewport.handleDiagramZoomBy(1.28);
         }}

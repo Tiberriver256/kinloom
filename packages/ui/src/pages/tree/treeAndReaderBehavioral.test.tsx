@@ -798,4 +798,183 @@ describe('TreePage canvas gestures, SourceReaderDrawer actions, and ArchivalMark
     expect(rollAnchorCard).not.toBeNull();
     expect(rollAnchorCard?.textContent).toContain('Spine anchor');
   });
+
+  it('pans TreePage chart via CanvasPanControls D-pad buttons and transfers/restores focus with TreeFocusDrawer', async () => {
+    const origMatchMedia = window.matchMedia;
+    window.matchMedia = vi.fn().mockImplementation((query: string) => ({
+      matches: query === '(prefers-reduced-motion: reduce)',
+      media: query,
+      onchange: null,
+      addListener: vi.fn(),
+      removeListener: vi.fn(),
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      dispatchEvent: vi.fn(),
+    }));
+
+    try {
+      const container = mountEl(
+        <MemoryRouter initialEntries={['/tree?surface=diagram&mode=full']}>
+          <ArchiveProvider siteConfig={SITE_CONFIG} initialBundle={SAMPLE_BUNDLE}>
+            <TreePage />
+          </ArchiveProvider>
+        </MemoryRouter>
+      );
+      await flushUi();
+      await flushUi();
+
+      const mainEl = container.querySelector<HTMLElement>('main#main-content');
+      expect(mainEl).not.toBeNull();
+
+      const panUp = container.querySelector<HTMLButtonElement>('button[aria-label="Pan up"]');
+      const panDown = container.querySelector<HTMLButtonElement>('button[aria-label="Pan down"]');
+      const panLeft = container.querySelector<HTMLButtonElement>('button[aria-label="Pan left"]');
+      const panRight = container.querySelector<HTMLButtonElement>('button[aria-label="Pan right"]');
+      expect(panUp).not.toBeNull();
+      expect(panDown).not.toBeNull();
+      expect(panLeft).not.toBeNull();
+      expect(panRight).not.toBeNull();
+
+      // Pointerdown on D-pad does not initiate canvas dragging
+      act(() => {
+        panRight?.dispatchEvent(
+          new PointerEvent('pointerdown', {
+            pointerId: 1,
+            clientX: 100,
+            clientY: 100,
+            pointerType: 'mouse',
+            bubbles: true,
+          })
+        );
+      });
+      expect(mainEl?.classList.contains('is-dragging')).toBe(false);
+
+      const readPan = () => ({
+        x: Number(mainEl?.getAttribute('data-pan-x') ?? '0'),
+        y: Number(mainEl?.getAttribute('data-pan-y') ?? '0'),
+      });
+
+      const beforeRight = readPan();
+      act(() => {
+        panRight?.click();
+      });
+      const afterRight = readPan();
+      expect(afterRight.x).toBeLessThan(beforeRight.x);
+
+      act(() => {
+        panLeft?.click();
+      });
+      const afterLeft = readPan();
+      expect(afterLeft.x).toBeGreaterThan(afterRight.x);
+
+      const beforeDown = readPan();
+      act(() => {
+        panDown?.click();
+      });
+      const afterDown = readPan();
+      expect(afterDown.y).toBeLessThan(beforeDown.y);
+
+      act(() => {
+        panUp?.click();
+      });
+      const afterUp = readPan();
+      expect(afterUp.y).toBeGreaterThan(afterDown.y);
+
+      // Activating a person node via Enter moves focus into TreeFocusDrawer
+      const personNode = container.querySelector<SVGGElement>('[data-person-id="per_henry"]');
+      expect(personNode).not.toBeNull();
+      act(() => {
+        personNode?.focus();
+        personNode?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+      });
+      await flushUi();
+
+      const drawer = container.querySelector<HTMLElement>(
+        'aside[aria-label="Lineage focus for Henry Alder"]'
+      );
+      expect(drawer).not.toBeNull();
+      expect(drawer?.getAttribute('tabindex')).toBe('-1');
+      expect(document.activeElement).toBe(drawer);
+
+      // Pressing Escape dismisses the drawer and restores focus to the triggering person node
+      act(() => {
+        window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      });
+      await flushUi();
+      expect(container.querySelector('aside[aria-label="Lineage focus for Henry Alder"]')).toBeNull();
+      expect(document.activeElement).toBe(personNode);
+
+      // Activating a person node via Space moves focus into TreeFocusDrawer, and clicking Close restores focus
+      act(() => {
+        personNode?.focus();
+        personNode?.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', bubbles: true }));
+        personNode?.dispatchEvent(new KeyboardEvent('keyup', { key: ' ', bubbles: true }));
+      });
+      await flushUi();
+
+      const reopenedDrawer = container.querySelector<HTMLElement>(
+        'aside[aria-label="Lineage focus for Henry Alder"]'
+      );
+      expect(reopenedDrawer).not.toBeNull();
+      expect(document.activeElement).toBe(reopenedDrawer);
+
+      const closeBtn = reopenedDrawer?.querySelector<HTMLButtonElement>(
+        'button[aria-label="Clear focus — Esc"]'
+      );
+      expect(closeBtn).not.toBeNull();
+      act(() => {
+        closeBtn?.click();
+      });
+      await flushUi();
+      expect(container.querySelector('aside[aria-label="Lineage focus for Henry Alder"]')).toBeNull();
+      expect(document.activeElement).toBe(personNode);
+
+      // Reopen via keyboard, dismiss via canvas background click, then focus via search:
+      // stale drawerFocusRequestSeq must be reset so search focus does not steal focus to the drawer.
+      act(() => {
+        personNode?.focus();
+        personNode?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+      });
+      await flushUi();
+      const keyboardDrawer = container.querySelector<HTMLElement>(
+        'aside[aria-label="Lineage focus for Henry Alder"]'
+      );
+      expect(keyboardDrawer).not.toBeNull();
+      expect(document.activeElement).toBe(keyboardDrawer);
+
+      act(() => {
+        mainEl?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+      });
+      await flushUi();
+      expect(container.querySelector('aside[aria-label="Lineage focus for Henry Alder"]')).toBeNull();
+
+      const searchInput = container.querySelector<HTMLInputElement>('input[type="search"]');
+      expect(searchInput).not.toBeNull();
+      const inputSetter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
+      act(() => {
+        searchInput?.focus();
+        inputSetter?.call(searchInput, 'Henry');
+        searchInput?.dispatchEvent(new Event('input', { bubbles: true }));
+        searchInput?.dispatchEvent(new Event('change', { bubbles: true }));
+      });
+      await flushUi();
+      const searchResultBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(
+        (b) => b.textContent?.includes('Henry Alder') && !b.closest('aside')
+      );
+      expect(searchResultBtn).toBeDefined();
+      act(() => {
+        searchResultBtn?.focus();
+        searchResultBtn?.click();
+      });
+      await flushUi();
+
+      const searchDrawer = container.querySelector<HTMLElement>(
+        'aside[aria-label="Lineage focus for Henry Alder"]'
+      );
+      expect(searchDrawer).not.toBeNull();
+      expect(document.activeElement).not.toBe(searchDrawer);
+    } finally {
+      window.matchMedia = origMatchMedia;
+    }
+  });
 });

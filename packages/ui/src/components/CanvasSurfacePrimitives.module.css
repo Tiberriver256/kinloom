@@ -35,7 +35,61 @@
   z-index: 20;
   display: flex;
   flex-direction: column;
+  align-items: flex-end;
   gap: 6px;
+}
+
+.canvas-pan-pad {
+  display: grid;
+  grid-template-columns: repeat(3, var(--control-height-sm));
+  grid-template-rows: repeat(3, var(--control-height-sm));
+  gap: 3px;
+}
+
+.tree-controls .canvas-pan-pad :global(.pill-btn).canvas-pan-btn {
+  min-width: var(--control-height-sm);
+  min-height: var(--control-height-sm);
+  width: var(--control-height-sm);
+  height: var(--control-height-sm);
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--surface-card);
+  color: var(--text-primary);
+  transition:
+    background-color 0.14s ease,
+    border-color 0.14s ease,
+    transform 0.1s ease;
+}
+
+.tree-controls .canvas-pan-pad :global(.pill-btn).canvas-pan-btn:focus-visible {
+  outline: 2px solid var(--action-focus);
+  outline-offset: 2px;
+}
+
+.tree-controls .canvas-pan-pad :global(.pill-btn).canvas-pan-btn:active {
+  transform: scale(0.96);
+}
+
+.canvas-pan-up {
+  grid-column: 2;
+  grid-row: 1;
+}
+
+.canvas-pan-left {
+  grid-column: 1;
+  grid-row: 2;
+}
+
+.canvas-pan-right {
+  grid-column: 3;
+  grid-row: 2;
+}
+
+.canvas-pan-down {
+  grid-column: 2;
+  grid-row: 3;
 }
 
 .tree-controls :global(.pill-btn) {
@@ -82,8 +136,22 @@
     border-color: var(--border-control);
   }
 
+  .tree-controls .canvas-pan-pad :global(.pill-btn).canvas-pan-btn:hover {
+    background: var(--surface-linen);
+  }
+
   .map-bordered-btn:hover {
     border-color: var(--border-control);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tree-controls .canvas-pan-pad :global(.pill-btn).canvas-pan-btn {
+    transition: none;
+  }
+
+  .tree-controls .canvas-pan-pad :global(.pill-btn).canvas-pan-btn:active {
+    transform: none;
   }
 }
 
@@ -110,6 +178,12 @@
     bottom: 14px;
   }
 
+  .canvas-pan-pad {
+    grid-template-columns: repeat(3, var(--control-height-touch));
+    grid-template-rows: repeat(3, var(--control-height-touch));
+    gap: 4px;
+  }
+
   .tree-controls :global(.pill-btn) {
     min-width: var(--control-height-touch);
     min-height: var(--control-height-touch);
@@ -117,5 +191,12 @@
     display: inline-flex;
     align-items: center;
     justify-content: center;
+  }
+
+  .tree-controls .canvas-pan-pad :global(.pill-btn).canvas-pan-btn {
+    min-width: var(--control-height-touch);
+    min-height: var(--control-height-touch);
+    width: var(--control-height-touch);
+    height: var(--control-height-touch);
   }
 }

@@ -434,7 +434,7 @@
 }
 
 /* 44x44px zoom/fit controls across all viewports */
-.map-page :global(.map-zoom-controls) :global(.pill-btn) {
+.map-page :global(.map-zoom-controls) :global(.pill-btn):not(:global(.canvas-pan-btn)) {
   min-width: var(--control-height-touch);
   min-height: var(--control-height-touch);
   padding: 0;

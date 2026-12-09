@@ -5,13 +5,14 @@ import { cx, joinClasses } from '../../lib/cx.js';
 import { readerNextPage, readerPrevPage } from '../../lib/sourceReaderNav.js';
 import controlStyles from '../../styles/Controls.module.css';
 import readerStyles from '../SourceReaderDrawer.module.css';
+import { TogglePillGroup, type TogglePillOption } from '../TogglePillGroup.js';
 import type { ReaderViewMode } from './SourceReaderStage.js';
 
-const VIEW_MODE_OPTIONS = [
-  ['text', 'Transcript'],
-  ['split', 'Side-by-Side'],
-  ['scan', 'Original Scan'],
-] as const;
+const VIEW_MODE_OPTIONS: readonly TogglePillOption<ReaderViewMode>[] = [
+  { value: 'text', label: 'Transcript' },
+  { value: 'split', label: 'Side-by-Side' },
+  { value: 'scan', label: 'Original Scan' },
+];
 
 export interface SourceReaderToolbarProps {
   readonly currentDoc: ReadingDocument;
@@ -120,24 +121,13 @@ export const SourceReaderToolbar: React.FC<SourceReaderToolbarProps> = ({
         </div>
 
         {hasScan && (
-          <div
+          <TogglePillGroup
             className={cx(readerStyles, 'source-view-mode-group')}
-            role="group"
-            aria-label="Document view mode"
-          >
-            {VIEW_MODE_OPTIONS.map(([mode, label]) => (
-              <button
-                key={mode}
-                type="button"
-                className={cx(controlStyles, `pill-btn ${effectiveMode === mode ? 'active' : ''}`)}
-                onClick={() => {
-                  onChangeViewMode(mode);
-                }}
-              >
-                {label}
-              </button>
-            ))}
-          </div>
+            ariaLabel="Document view mode"
+            options={VIEW_MODE_OPTIONS}
+            value={effectiveMode}
+            onChange={onChangeViewMode}
+          />
         )}
       </div>
 

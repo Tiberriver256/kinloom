@@ -631,7 +631,7 @@
 .recipe-gallery-btn {
   display: flex;
   flex-direction: column;
-  flex: 1 1 auto;
+  flex: 0 0 auto;
   padding: 0;
   border: none;
   background: transparent;
@@ -665,6 +665,7 @@
 .recipe-gallery-caption {
   display: flex;
   flex-direction: column;
+  flex: 1 1 auto;
   gap: 4px;
   padding: 8px 10px;
   font-family: var(--font-mono);
