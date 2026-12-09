@@ -100,14 +100,10 @@ function applyNarrativeMutation(state: PatchWorkingState, mutation: BundlePatchM
   }
   const { living } = state.ensurePeopleIndex();
   const parsedNarrative = parseEntityPayload('narrative', after_json);
-  const needsLivingPattern =
-    state.mode === 'public' &&
-    ((parsedNarrative.subject_person_id !== undefined && living.has(parsedNarrative.subject_person_id)) ||
-      parsedNarrative.person_ids.some((pid) => living.has(pid)));
   const parsed = redactSingleNarrative(
     parsedNarrative,
     living,
-    needsLivingPattern ? state.getLivingPattern() : null,
+    state.mode === 'public' ? state.getLivingPattern() : null,
     state.mode,
     { clone: true }
   );

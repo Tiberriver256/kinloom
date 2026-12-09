@@ -69,13 +69,13 @@ export function reconcileNewlyLivingEntities(state: PatchWorkingState): void {
     }
   }
 
-  if (state.narratives) {
+  if (state.narratives && state.mode === 'public') {
     const narratives = state.narratives;
     narratives.forEach((nar, i) => {
       const hitsNewlyLiving =
         (nar.subject_person_id !== undefined && state.newlyLivingPersonIds.has(nar.subject_person_id)) ||
         nar.person_ids.some((pid) => state.newlyLivingPersonIds.has(pid));
-      if (!hitsNewlyLiving) {
+      if (!livingPattern && !hitsNewlyLiving) {
         return;
       }
       narratives[i] = redactSingleNarrative(nar, living, livingPattern, state.mode, { clone: true });

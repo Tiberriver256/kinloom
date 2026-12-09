@@ -472,7 +472,7 @@ export function redactSingleNarrative(
   if (hasLivingPerson) {
     copy.person_ids = copy.person_ids.filter((pid) => !livingIds.has(pid));
   }
-  if ((hasLivingSubject || hasLivingPerson) && livingPattern) {
+  if (livingPattern) {
     copy.title = scrubLivingNames(copy.title, livingPattern);
     if (copy.summary) {
       copy.summary = scrubLivingNames(copy.summary, livingPattern);
