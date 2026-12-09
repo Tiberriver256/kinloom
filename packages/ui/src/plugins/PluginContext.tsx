@@ -10,7 +10,16 @@ import type {
   PluginSettingsSnapshot,
 } from '@kinloom/core';
 import type React from 'react';
-import { createContext, Fragment, useCallback, useContext, useMemo, useRef } from 'react';
+import {
+  createContext,
+  Fragment,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import { createHttpPluginApiClient, type PluginApiClient } from '../adapters/pluginApiClient.js';
 import statusShellStyles from '../components/ArchiveStatusShell.module.css';
 import type {
@@ -26,13 +35,10 @@ import type {
   KinloomUiPluginSlotContext,
   KinloomUiPluginSlotName,
 } from './types.js';
-import {
-  type CompiledKinloomOnboardingStep,
-  type CompiledKinloomTutorialChapter,
-  RESERVED_UI_ROUTE_PATHS,
-  resolveDynamicPluginOnboardingSteps,
-  resolveDynamicPluginTutorialChapters,
-  validateAndCompileUiPlugins,
+import type {
+  CompiledKinloomOnboardingStep,
+  CompiledKinloomTutorialChapter,
+  CompiledKinloomUiPlugins,
 } from './validatePlugins.js';
 
 export {
@@ -42,7 +48,7 @@ export {
   resolveDynamicPluginOnboardingSteps,
   resolveDynamicPluginTutorialChapters,
   validateAndCompileUiPlugins,
-};
+} from './validatePlugins.js';
 
 export interface PluginSettingsSyncEvent {
   readonly pluginId: string;
@@ -79,7 +85,84 @@ export interface KinloomPluginRuntimeContext {
 const EMPTY_PLUGINS: readonly KinloomUiPlugin[] = [];
 const EMPTY_EDIT_FORMS: Readonly<Partial<Record<EntityType, EntityEditFormEntry>>> = {};
 const EMPTY_CREATE_FORMS: Readonly<Partial<Record<EntityType, EntityCreateFormEntry>>> = {};
+const EMPTY_COMPILED_PLUGINS: CompiledKinloomUiPlugins = {
+  plugins: EMPTY_PLUGINS,
+  routes: [],
+  mediaRenderers: [],
+  entityEditForms: EMPTY_EDIT_FORMS,
+  entityCreateForms: EMPTY_CREATE_FORMS,
+  onboardingSteps: [],
+  tutorialChapters: [],
+};
 const DEFAULT_PLUGIN_API_CLIENT: PluginApiClient = createHttpPluginApiClient();
+
+type ValidatePluginsModule = typeof import('./validatePlugins.js');
+let cachedValidatePluginsModule: ValidatePluginsModule | null = null;
+let validatePluginsModulePromise: Promise<ValidatePluginsModule> | null = null;
+
+function loadValidatePluginsModule(): Promise<ValidatePluginsModule> {
+  if (cachedValidatePluginsModule) {
+    return Promise.resolve(cachedValidatePluginsModule);
+  }
+  if (!validatePluginsModulePromise) {
+    validatePluginsModulePromise = import('./validatePlugins.js').then((mod) => {
+      cachedValidatePluginsModule = mod;
+      return mod;
+    });
+  }
+  return validatePluginsModulePromise;
+}
+
+function buildProvisionalCompiledPlugins(plugins: readonly KinloomUiPlugin[]): CompiledKinloomUiPlugins {
+  const routes: (KinloomUiPluginRoute & { pluginId: string })[] = [];
+  const mediaRenderers: KinloomMediaRenderer[] = [];
+  const entityEditForms: Partial<Record<EntityType, EntityEditFormEntry>> = {};
+  const entityCreateForms: Partial<Record<EntityType, EntityCreateFormEntry>> = {};
+  const onboardingSteps: CompiledKinloomOnboardingStep[] = [];
+  const tutorialChapters: CompiledKinloomTutorialChapter[] = [];
+
+  for (const plugin of plugins) {
+    if (plugin.routes) {
+      for (const route of plugin.routes) {
+        routes.push({ ...route, pluginId: plugin.id });
+      }
+    }
+    if (plugin.mediaRenderers) {
+      mediaRenderers.push(...plugin.mediaRenderers);
+    }
+    if (plugin.entityEditForms) {
+      Object.assign(entityEditForms, plugin.entityEditForms);
+    }
+    if (plugin.entityCreateForms) {
+      Object.assign(entityCreateForms, plugin.entityCreateForms);
+    }
+    if (Array.isArray(plugin.onboardingSteps)) {
+      for (const step of plugin.onboardingSteps) {
+        onboardingSteps.push({ ...step, pluginId: plugin.id });
+      }
+    }
+    if (Array.isArray(plugin.tutorialChapters)) {
+      for (const chapter of plugin.tutorialChapters) {
+        tutorialChapters.push({
+          ...chapter,
+          source: 'plugin',
+          pluginId: plugin.id,
+          pluginName: plugin.name,
+        });
+      }
+    }
+  }
+
+  return {
+    plugins,
+    routes,
+    mediaRenderers,
+    entityEditForms,
+    entityCreateForms,
+    onboardingSteps,
+    tutorialChapters,
+  };
+}
 
 const NOOP_UNSUBSCRIBE = (): void => {};
 const NOOP_SUBSCRIBE = (): (() => void) => NOOP_UNSUBSCRIBE;
@@ -140,14 +223,62 @@ export const KinloomPluginProvider: React.FC<KinloomPluginProviderProps> = ({
     }
   }, []);
 
+  const [validatedState, setValidatedState] = useState<{
+    readonly source: readonly KinloomUiPlugin[];
+    readonly compiled: CompiledKinloomUiPlugins;
+    readonly error: Error | null;
+  } | null>(null);
+
+  useEffect(() => {
+    if (plugins.length === 0) {
+      return;
+    }
+    let cancelled = false;
+    void loadValidatePluginsModule().then((mod) => {
+      if (cancelled) {
+        return;
+      }
+      try {
+        const compiled = mod.validateAndCompileUiPlugins(plugins);
+        setValidatedState({ source: plugins, compiled, error: null });
+      } catch (err) {
+        setValidatedState({
+          source: plugins,
+          compiled: EMPTY_COMPILED_PLUGINS,
+          error: err instanceof Error ? err : new Error(String(err)),
+        });
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [plugins]);
+
+  if (plugins.length > 0 && validatedState?.source === plugins && validatedState.error) {
+    throw validatedState.error;
+  }
+
+  const compiledPlugins = useMemo<CompiledKinloomUiPlugins>(() => {
+    if (plugins.length === 0) {
+      return EMPTY_COMPILED_PLUGINS;
+    }
+    if (validatedState?.source === plugins) {
+      return validatedState.compiled;
+    }
+    if (cachedValidatePluginsModule) {
+      return cachedValidatePluginsModule.validateAndCompileUiPlugins(plugins);
+    }
+    return buildProvisionalCompiledPlugins(plugins);
+  }, [plugins, validatedState]);
+
   const value = useMemo<KinloomPluginContextValue>(
     () => ({
-      ...validateAndCompileUiPlugins(plugins),
+      ...compiledPlugins,
       apiClient,
       subscribePluginSettings,
       notifyPluginSettingsUpdated,
     }),
-    [plugins, apiClient, subscribePluginSettings, notifyPluginSettingsUpdated]
+    [compiledPlugins, apiClient, subscribePluginSettings, notifyPluginSettingsUpdated]
   );
 
   const wrappedChildren = plugins.reduceRight<React.ReactNode>((acc, plugin) => {

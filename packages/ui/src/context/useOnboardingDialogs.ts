@@ -1,7 +1,7 @@
 import type { UserOnboardingState } from '@kinloom/core';
 import type React from 'react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { OnboardingClientSignal } from '../lib/onboardingModel.js';
+import type { OnboardingClientSignal } from '../lib/onboardingStorage.js';
 import { type ResolvedTutorialCatalog, resolveInitialTutorialChapterId } from '../lib/tutorialModel.js';
 
 export type TutorialLauncher = (chapterId?: string) => void;
@@ -17,6 +17,7 @@ export interface CloseTutorialOptions {
 
 export interface UseOnboardingDialogsParams {
   readonly tutorialCatalog: ResolvedTutorialCatalog;
+  readonly onRequestTutorialCatalog?: (() => void) | undefined;
   readonly recordSignal: (signal: OnboardingClientSignal) => void;
   readonly dismissTutorialModal: () => void;
   readonly stateRef: React.RefObject<UserOnboardingState>;
@@ -41,6 +42,7 @@ export interface UseOnboardingDialogsResult {
 
 export function useOnboardingDialogs({
   tutorialCatalog,
+  onRequestTutorialCatalog,
   recordSignal,
   dismissTutorialModal,
   stateRef,
@@ -55,10 +57,19 @@ export function useOnboardingDialogs({
 
   const tutorialLauncherRef = useRef<TutorialLauncher | null>(null);
   const tutorialAutoOpenedRef = useRef<boolean>(tutorialAutoOpened);
+  const requestedChapterIdRef = useRef<string | undefined>(undefined);
 
   useEffect(() => {
     tutorialAutoOpenedRef.current = tutorialAutoOpened;
   }, [tutorialAutoOpened]);
+
+  useEffect(() => {
+    if (tutorialModalOpen && activeTutorialChapterId === null && tutorialCatalog.chapters.length > 0) {
+      setActiveTutorialChapterId(
+        resolveInitialTutorialChapterId(tutorialCatalog, requestedChapterIdRef.current)
+      );
+    }
+  }, [tutorialModalOpen, activeTutorialChapterId, tutorialCatalog]);
 
   const openShortcutsDialog = useCallback((): void => {
     setTutorialModalOpen(false);
@@ -83,19 +94,21 @@ export function useOnboardingDialogs({
 
   const openTutorial = useCallback(
     (options?: OpenTutorialOptions): void => {
+      onRequestTutorialCatalog?.();
       const autoOpened = Boolean(options?.autoOpened);
       if (!autoOpened) {
         recordSignal('tutorial_open');
       }
       setShortcutsDialogOpen(false);
       setGuideDialogChapter(null);
+      requestedChapterIdRef.current = options?.chapterId;
       const resolvedId = resolveInitialTutorialChapterId(tutorialCatalog, options?.chapterId);
       setActiveTutorialChapterId(resolvedId);
       tutorialAutoOpenedRef.current = autoOpened;
       setTutorialAutoOpened(autoOpened);
       setTutorialModalOpen(true);
     },
-    [recordSignal, tutorialCatalog]
+    [onRequestTutorialCatalog, recordSignal, tutorialCatalog]
   );
 
   const closeTutorial = useCallback(

@@ -14,7 +14,7 @@ import {
   type OnboardingClientSignal,
   parseStoredOnboardingState,
   resolveOnboardingSignalStepId,
-} from '../lib/onboardingModel.js';
+} from '../lib/onboardingStorage.js';
 import { KINLOOM_UI_VERSION } from '../version.js';
 
 function readBrowserStorageOrigin(): string {

@@ -46,6 +46,13 @@ export const TutorialModal: React.FC<TutorialModalProps> = ({ reducedMotionOverr
     readonly kind: TutorialMediaDisplayMode['kind'];
   } | null>(null);
 
+  const ensureTutorialCatalogLoaded = onboarding?.ensureTutorialCatalogLoaded;
+  useEffect(() => {
+    if (open) {
+      ensureTutorialCatalogLoaded?.();
+    }
+  }, [open, ensureTutorialCatalogLoaded]);
+
   if (openSessionKey !== prevOpenSessionKey) {
     setPrevOpenSessionKey(openSessionKey);
     if (open && catalog) {
@@ -54,6 +61,8 @@ export const TutorialModal: React.FC<TutorialModalProps> = ({ reducedMotionOverr
       setMobileRailOpen(false);
       setSuppressAutoOpenChecked(true);
     }
+  } else if (open && catalog && catalog.chapters.length > 0 && selectedChapterId === null) {
+    setSelectedChapterId(resolveInitialTutorialChapterId(catalog, onboarding?.activeTutorialChapterId));
   }
 
   const shellRef = useRef<HTMLDivElement | null>(null);
@@ -104,24 +113,26 @@ export const TutorialModal: React.FC<TutorialModalProps> = ({ reducedMotionOverr
     handleCloseRef.current = handleClose;
   }, [handleClose]);
 
+  const { activeChapter, activeStep } = derived;
+  const isDialogRendered = Boolean(open && onboarding && catalog && activeChapter && activeStep);
+
   const dialogRef = useDialogFocusTrap<HTMLDialogElement>({
-    open,
+    open: isDialogRendered,
     onClose: handleClose,
     initialFocusRef: shellRef,
   });
 
   useTutorialDialogListeners({
-    open,
+    open: isDialogRendered,
     dialogRef,
     shellRef,
     clampedStepIndex: derived.clampedStepIndex,
-    activeChapterStepsLength: derived.activeChapter?.steps.length ?? 0,
+    activeChapterStepsLength: activeChapter?.steps.length ?? 0,
     setStepIndex,
     handleCloseRef,
   });
 
-  const { activeChapter, activeStep } = derived;
-  if (!open || !onboarding || !catalog || !activeChapter || !activeStep) {
+  if (!isDialogRendered || !onboarding || !catalog || !activeChapter || !activeStep) {
     return null;
   }
 

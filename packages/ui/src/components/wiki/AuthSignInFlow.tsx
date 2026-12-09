@@ -1,9 +1,12 @@
+import { useActorRef, useSelector } from '@xstate/react';
 import type React from 'react';
-import { useEffect, useId, useRef, useState } from 'react';
+import { useContext, useEffect, useId, useRef, useState } from 'react';
 import { useArchiveData } from '../../context/ArchiveDataContext.js';
+import { AuthActorRefContext } from '../../context/archiveDataContextCore.js';
+import type { AuthSessionActorRef } from '../../context/authActorRuntime.js';
 import { useManagedTimeout } from '../../hooks/useTransientFlag.js';
 import { cx } from '../../lib/cx.js';
-import { AuthSessionActorContext } from '../../machines/authSessionMachine.js';
+import { authSessionMachine } from '../../machines/authSessionMachine.js';
 import { AuthMagicLinkSentPanel } from './AuthMagicLinkSentPanel.js';
 import { AuthSignInFeedbackBanners } from './AuthSignInFeedbackBanners.js';
 import { AuthEmailRequestForm, AuthInviteHelperPanel } from './AuthSignInForms.js';
@@ -56,7 +59,12 @@ const AuthGoogleSignInSection: React.FC<AuthGoogleSignInSectionProps> = ({
   </>
 );
 
-export const AuthSignInFlow: React.FC<AuthSignInFlowProps> = ({
+interface AuthSignInFlowInnerProps extends AuthSignInFlowProps {
+  authActorRef: AuthSessionActorRef;
+}
+
+const AuthSignInFlowInner: React.FC<AuthSignInFlowInnerProps> = ({
+  authActorRef,
   initialUrlError = null,
   inviteLabel,
   inviteToken,
@@ -68,8 +76,7 @@ export const AuthSignInFlow: React.FC<AuthSignInFlowProps> = ({
   feedbackRef: externalFeedbackRef,
 }) => {
   const { dataSource, authProviders } = useArchiveData();
-  const authActorRef = AuthSessionActorContext.useActorRef();
-  const authSnapshot = AuthSessionActorContext.useSelector((state) => state);
+  const authSnapshot = useSelector(authActorRef, (state) => state);
   const baseId = useId();
   const internalEmailInputRef = useRef<HTMLInputElement | null>(null);
   const internalFeedbackRef = useRef<HTMLDivElement | null>(null);
@@ -202,4 +209,24 @@ export const AuthSignInFlow: React.FC<AuthSignInFlowProps> = ({
       )}
     </div>
   );
+};
+
+const AuthSignInFlowWithLocalActor: React.FC<AuthSignInFlowProps> = (props) => {
+  const { dataSource, session } = useArchiveData();
+  const localActorRef = useActorRef(authSessionMachine, {
+    input: {
+      dataSource,
+      initialSession: session,
+      hasExplicitSession: true,
+    },
+  });
+  return <AuthSignInFlowInner {...props} authActorRef={localActorRef} />;
+};
+
+export const AuthSignInFlow: React.FC<AuthSignInFlowProps> = (props) => {
+  const providedActorRef = useContext(AuthActorRefContext) as AuthSessionActorRef | null;
+  if (providedActorRef) {
+    return <AuthSignInFlowInner {...props} authActorRef={providedActorRef} />;
+  }
+  return <AuthSignInFlowWithLocalActor {...props} />;
 };

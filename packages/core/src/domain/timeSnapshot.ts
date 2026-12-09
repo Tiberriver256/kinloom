@@ -9,8 +9,8 @@ import type {
   ResidenceSpan,
 } from '../schemas/entities.js';
 import { DEFAULT_ANCHOR_YEARS } from '../schemas/pureHelpers.js';
+import { buildPersonThumbMap } from './personThumbs.js';
 import {
-  buildPersonThumbMap,
   buildPlacesDirectory,
   classifyPlaceStage,
   type PlaceDirectoryEntry,

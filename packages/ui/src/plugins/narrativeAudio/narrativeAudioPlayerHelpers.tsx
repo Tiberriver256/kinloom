@@ -1,8 +1,8 @@
 import type React from 'react';
 import { useRef } from 'react';
 import { Link } from 'react-router-dom';
-import { formatDurationSeconds } from '../../components/MediaPlayer.js';
 import { cx, joinClasses } from '../../lib/cx.js';
+import { formatDurationSeconds } from '../../lib/formatDuration.js';
 import {
   buildNarrativeAudioDownload,
   type NarrativeAudioDownloadDescriptor,

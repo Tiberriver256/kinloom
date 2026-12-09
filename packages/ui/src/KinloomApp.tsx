@@ -17,8 +17,7 @@ import { BlankScreenWatchdog } from './components/BlankScreenWatchdog.js';
 import { ExplorerTopBar, ShellSkipLinkContext, SkipToContentLink } from './components/ExplorerTopBar.js';
 import { lazyImport } from './components/lazyImport.js';
 import { ScrollMemory } from './components/ScrollMemory.js';
-import { AuthStatusBanner } from './components/wiki/AuthStatusBanner.js';
-import { parseInviteRoutePath } from './components/wiki/authErrorCopy.js';
+import { hasUrlAuthErrorParam, parseInviteRoutePath } from './components/wiki/authRouteParams.js';
 import type { ArchiveCapabilities, ArchiveDataLoader, ArchiveSession } from './context/ArchiveDataContext.js';
 import { useArchiveData } from './context/ArchiveDataContext.js';
 import { ArchiveProvider } from './context/ArchiveProvider.js';
@@ -81,6 +80,10 @@ const loadGlobalSearchModal = () => import('./components/GlobalSearchModal.js');
 const LazyGlobalSearchModal = lazyImport(async () => {
   const module = await loadGlobalSearchModal();
   return { default: module.GlobalSearchModal };
+});
+const LazyAuthStatusBanner = lazyImport(async () => {
+  const module = await import('./components/wiki/AuthStatusBanner.js');
+  return { default: module.AuthStatusBanner };
 });
 const LazyPrivateArchiveGate = lazyImport(async () => {
   const module = await import('./components/wiki/PrivateArchiveGate.js');
@@ -216,8 +219,16 @@ function useTutorialQueryParamSync(): void {
   const onboarding = useOptionalOnboarding();
   const openedRef = useRef<boolean>(false);
   const openTutorial = onboarding?.openTutorial;
+  const ensureTutorialCatalogLoaded = onboarding?.ensureTutorialCatalogLoaded;
   const tutorialOpen = Boolean(onboarding?.tutorialModalOpen);
+  const requestedTutorialParam = readTutorialQueryParam(location.search);
   const chapterId = findAuthorizedTutorialChapter(location.search, onboarding?.tutorialCatalog.chapters);
+
+  useEffect(() => {
+    if (requestedTutorialParam && ensureTutorialCatalogLoaded) {
+      ensureTutorialCatalogLoaded();
+    }
+  }, [requestedTutorialParam, ensureTutorialCatalogLoaded]);
 
   useEffect(() => {
     if (openTutorial && chapterId && !openedRef.current) {
@@ -339,11 +350,22 @@ const RoutedAppShell: React.FC<{ siteTitle: string; baseUrl: string }> = ({ site
     );
   }
 
+  const shouldMountAuthStatusBanner = Boolean(
+    supportsPrivateAuth ||
+      dataSource.logout ||
+      session?.principal_kind === 'invite_viewer' ||
+      hasUrlAuthErrorParam(location.search)
+  );
+
   return (
     <ShellSkipLinkContext.Provider value={true}>
       <BlankScreenWatchdog />
       <SkipToContentLink />
-      <AuthStatusBanner />
+      {shouldMountAuthStatusBanner && (
+        <Suspense fallback={null}>
+          <LazyAuthStatusBanner />
+        </Suspense>
+      )}
       <AppErrorBoundary key={location.pathname} siteTitle={siteTitle} baseUrl={baseUrl}>
         <ScrollMemory />
         <Suspense fallback={<RouteLoading />}>
