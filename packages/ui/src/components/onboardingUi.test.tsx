@@ -159,9 +159,26 @@ async function mountComponent(node: React.ReactElement): Promise<{
   };
 }
 
+function getAccessibleButtonText(btn: HTMLButtonElement): string {
+  const parts: string[] = [];
+  for (const node of btn.childNodes) {
+    if (node.nodeType === Node.ELEMENT_NODE && (node as Element).getAttribute('aria-hidden') === 'true') {
+      continue;
+    }
+    const text = node.textContent?.trim();
+    if (text) {
+      parts.push(text);
+    }
+  }
+  return parts.join(' ').trim();
+}
+
 function findButtonByText(root: ParentNode, text: string): HTMLButtonElement | undefined {
   return [...root.querySelectorAll('button')].find(
-    (btn) => btn.textContent?.trim() === text || btn.getAttribute('aria-label') === text
+    (btn) =>
+      btn.textContent?.trim() === text ||
+      getAccessibleButtonText(btn) === text ||
+      btn.getAttribute('aria-label') === text
   );
 }
 

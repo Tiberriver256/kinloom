@@ -130,6 +130,7 @@ export interface RawDbUserRow {
   added_by: string;
   added_at: string;
   last_login_at: string | null;
+  calendar_token_nonce?: number | undefined;
 }
 
 export interface RawDbInviteRow {
@@ -427,6 +428,9 @@ export function parseDbUserRow(raw: unknown): RawDbUserRow {
   if (!isRecord(raw)) {
     throw new Error('Expected D1 user row object.');
   }
+  const rawNonce = raw['calendar_token_nonce'];
+  const calendarTokenNonce =
+    typeof rawNonce === 'number' && Number.isInteger(rawNonce) && rawNonce >= 1 ? rawNonce : undefined;
   return {
     email: expectString(raw, 'email'),
     display_name: expectString(raw, 'display_name'),
@@ -434,6 +438,7 @@ export function parseDbUserRow(raw: unknown): RawDbUserRow {
     added_by: expectString(raw, 'added_by'),
     added_at: expectString(raw, 'added_at'),
     last_login_at: expectNullableString(raw, 'last_login_at'),
+    ...(calendarTokenNonce !== undefined ? { calendar_token_nonce: calendarTokenNonce } : {}),
   };
 }
 
@@ -668,6 +673,7 @@ export function mapUserRow(row: RawDbUserRow): UserRecord {
     added_by: row.added_by,
     added_at: row.added_at,
     last_login_at: row.last_login_at,
+    ...(row.calendar_token_nonce !== undefined ? { calendar_token_nonce: row.calendar_token_nonce } : {}),
   };
 }
 

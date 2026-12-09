@@ -14,6 +14,7 @@ export interface AuthEmailRequestFormProps {
   emailError: string | null;
   sending: boolean;
   hasActiveError: boolean;
+  submitButtonVariant?: 'primary' | 'secondary' | undefined;
   emailInputRef: React.RefObject<HTMLInputElement | null>;
   onChangeEmail: (value: string) => void;
   onSetEmailError: (error: string | null) => void;
@@ -27,6 +28,7 @@ export const AuthEmailRequestForm: React.FC<AuthEmailRequestFormProps> = ({
   emailError,
   sending,
   hasActiveError,
+  submitButtonVariant = 'primary',
   emailInputRef,
   onChangeEmail,
   onSetEmailError,
@@ -105,7 +107,12 @@ export const AuthEmailRequestForm: React.FC<AuthEmailRequestFormProps> = ({
       <div className={cx(wikiPanelStyles, 'wiki-form-actions')}>
         <button
           type="submit"
-          className={cx(wikiChromeStyles, 'wiki-btn-primary wiki-btn-full')}
+          className={cx(
+            wikiChromeStyles,
+            submitButtonVariant === 'secondary'
+              ? 'wiki-btn-secondary wiki-btn-full'
+              : 'wiki-btn-primary wiki-btn-full'
+          )}
           disabled={sending}
         >
           {sending ? 'Sending link…' : 'Email Magic Link'}

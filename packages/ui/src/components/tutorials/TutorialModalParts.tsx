@@ -3,6 +3,7 @@ import { useEffect } from 'react';
 import { prefersReducedMotion } from '../../browser/motion.js';
 import { getFocusableElements } from '../../hooks/useDialogFocusTrap.js';
 import { createManagedTimeout } from '../../hooks/useTransientFlag.js';
+import { buildAccessibleName } from '../../lib/accessibleName.js';
 import { cx } from '../../lib/cx.js';
 import {
   formatTutorialDuration,
@@ -293,13 +294,22 @@ export const TutorialModalHeader: React.FC<TutorialModalHeaderProps> = ({
         type="button"
         className={cx(styles, 'tutorial-mobile-picker-btn')}
         aria-expanded={mobileRailOpen}
-        aria-label={`Chapters (${totalCount}) — Chapter ${activeChapterIndex + 1} of ${totalCount}: ${activeChapterTitle}`}
+        aria-label={buildAccessibleName(
+          [
+            `Chapter ${activeChapterIndex + 1} of ${totalCount}`,
+            mobileRailOpen ? 'Hide chapters' : 'All chapters',
+          ],
+          activeChapterTitle
+        )}
         onClick={onToggleMobileRail}
       >
         <span className={cx(styles, 'tutorial-mobile-picker-current')}>
           Chapter {activeChapterIndex + 1} of {totalCount}
         </span>
-        <span>{mobileRailOpen ? 'Hide chapters ▴' : 'All chapters ▾'}</span>
+        <span>
+          {mobileRailOpen ? 'Hide chapters' : 'All chapters'}{' '}
+          <span aria-hidden="true">{mobileRailOpen ? '▴' : '▾'}</span>
+        </span>
       </button>
     </div>
   </>

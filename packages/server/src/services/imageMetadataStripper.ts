@@ -12,6 +12,16 @@ export interface StrippedImageResult {
   readonly strippedMetadataBytes: number;
 }
 
+export interface StripImageMetadataOptions {
+  /**
+   * When true, JPEG inputs whose EXIF Orientation tag is in 2..8 retain a
+   * minimal 36-byte synthesized APP1 Exif segment containing only TIFF IFD0
+   * tag 0x0112 (Orientation) and zero other metadata (no GPS, camera make/model,
+   * timestamps, thumbnails, XMP, IPTC, or COM bytes). Defaults to false.
+   */
+  readonly preserveOrientation?: boolean;
+}
+
 const PNG_SIGNATURE = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a] as const;
 const SAFE_PNG_CHUNKS = new Set<string>([
   'IHDR',
@@ -191,7 +201,52 @@ function parseExifOrientation(payload: Uint8Array): number | null {
   return null;
 }
 
-function stripJpegMetadata(bytes: Uint8Array): StrippedImageResult {
+/**
+ * Synthesizes a minimal, spec-compliant 36-byte JPEG APP1 Exif segment
+ * containing only TIFF IFD0 tag 0x0112 (Orientation) and zero other metadata.
+ */
+function buildMinimalOrientationExifSegment(orientation: number): Uint8Array {
+  return new Uint8Array([
+    0xff,
+    0xe1, // APP1 marker
+    0x00,
+    0x22, // Segment length (34 bytes: 2 length + 6 Exif\0\0 + 26 TIFF)
+    0x45,
+    0x78,
+    0x69,
+    0x66,
+    0x00,
+    0x00, // "Exif\0\0"
+    0x4d,
+    0x4d, // Big-endian TIFF ("MM")
+    0x00,
+    0x2a, // TIFF magic (42)
+    0x00,
+    0x00,
+    0x00,
+    0x08, // IFD0 offset (8)
+    0x00,
+    0x01, // IFD0 entry count (1)
+    0x01,
+    0x12, // Tag 0x0112 (Orientation)
+    0x00,
+    0x03, // Type SHORT (3)
+    0x00,
+    0x00,
+    0x00,
+    0x01, // Count (1)
+    0x00,
+    orientation & 0xff,
+    0x00,
+    0x00, // Value (uint16 BE, left-justified in 4-byte slot)
+    0x00,
+    0x00,
+    0x00,
+    0x00, // Next IFD offset (0)
+  ]);
+}
+
+function stripJpegMetadata(bytes: Uint8Array, preserveOrientation: boolean): StrippedImageResult {
   if (bytes.byteLength < 4 || bytes[0] !== 0xff || bytes[1] !== 0xd8) {
     throw new KinloomHttpError(415, 'UNSUPPORTED_MEDIA_TYPE', 'Malformed JPEG image header.');
   }
@@ -284,6 +339,12 @@ function stripJpegMetadata(bytes: Uint8Array): StrippedImageResult {
 
     kept.push(bytes.subarray(segmentStart, segmentEnd));
     offset = segmentEnd;
+  }
+
+  if (preserveOrientation && orientation >= 2 && orientation <= 8) {
+    const minimalExif = buildMinimalOrientationExifSegment(orientation);
+    kept.splice(1, 0, minimalExif);
+    strippedMetadataBytes = Math.max(0, strippedMetadataBytes - minimalExif.byteLength);
   }
 
   return {
@@ -459,10 +520,14 @@ function stripWebpMetadata(bytes: Uint8Array): StrippedImageResult {
  * Pure-TypeScript EXIF/XMP/IPTC metadata stripper for JPEG, PNG, and WebP images.
  * Runs with zero native bindings inside Cloudflare Workers and Node.js.
  */
-export function stripImageMetadata(bytes: Uint8Array, mimeType: StrippableImageMime): StrippedImageResult {
+export function stripImageMetadata(
+  bytes: Uint8Array,
+  mimeType: StrippableImageMime,
+  options?: StripImageMetadataOptions
+): StrippedImageResult {
   switch (mimeType) {
     case 'image/jpeg':
-      return stripJpegMetadata(bytes);
+      return stripJpegMetadata(bytes, options?.preserveOrientation === true);
     case 'image/png':
       return stripPngMetadata(bytes);
     case 'image/webp':

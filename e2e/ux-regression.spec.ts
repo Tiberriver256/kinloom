@@ -247,6 +247,9 @@ test.describe('Wave 50B UX regression suite', () => {
       page.locator('.topbar-account-menu').getByRole('button', { name: 'Sources', exact: true })
     ).toBeVisible();
     await expect(
+      page.locator('.topbar-account-menu').getByRole('button', { name: 'Subscribe to Calendar', exact: true })
+    ).toHaveCount(0);
+    await expect(
       page.locator('.topbar-account-menu').getByRole('link', { name: 'Evidence & Sources' })
     ).toBeVisible();
     await expect(
@@ -357,10 +360,10 @@ test.describe('Wave 50B UX regression suite', () => {
 
     // 7. P2-1: Kinship Person A & Person B both visible in initial 800px viewport + no double years
     await page.goto('/kinship');
-    await expect(page.locator('select[aria-label="Select first relative"]')).toBeVisible();
+    await expect(page.getByLabel('Person A')).toBeVisible();
     const kinshipMetrics = await page.evaluate(() => {
-      const selA = document.querySelector('select[aria-label="Select first relative"]');
-      const selB = document.querySelector('select[aria-label="Select second relative"]');
+      const selA = document.querySelector('.kinship-field-a select');
+      const selB = document.querySelector('.kinship-field-b select');
       const doubleYears = [...document.querySelectorAll('option')]
         .map((o) => o.textContent ?? '')
         .filter((t) => /\(\d{4}\)\s*\(\d{4}/.test(t));
@@ -466,6 +469,7 @@ test.describe('Wave 50B UX regression suite', () => {
       const magicEmail = wiki.ports.emailSender.sentMessages.at(-1);
       expect(magicEmail).toBeDefined();
       await page.goto(magicEmail!.magicLinkUrl);
+      await page.getByRole('button', { name: /Continue to/ }).click();
       await expect(page.getByRole('button', { name: /Account menu for/ })).toBeVisible();
       const firstLoginTutorial = page.getByTestId('tutorial-modal');
       await expect(firstLoginTutorial).toBeVisible();
@@ -975,8 +979,8 @@ test.describe('Wave 50B UX regression suite', () => {
 
     // KinshipPage: identical person selection has clean grammar
     await page.goto('/kinship');
-    const selectA = page.locator('select[aria-label="Select first relative"]');
-    const selectB = page.locator('select[aria-label="Select second relative"]');
+    const selectA = page.getByLabel('Person A');
+    const selectB = page.getByLabel('Person B');
     await expect(selectA).toBeVisible();
     const firstVal = await selectA.inputValue();
     await selectB.selectOption(firstVal);

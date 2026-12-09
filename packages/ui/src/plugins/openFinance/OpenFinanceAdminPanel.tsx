@@ -72,11 +72,12 @@ export const OpenFinanceAdminPanel: React.FC = () => {
         enabledPlatformCount={admin.draft.platforms.filter((p) => p.enabled).length}
       />
 
-      <form onSubmit={(e) => void admin.handleSubmit(e)} noValidate>
+      <form onSubmit={(e) => void admin.handleSubmit(e)} aria-busy={admin.loading} noValidate>
         <OpenFinanceVisibilityFieldset
           idPrefix={idPrefix}
           draft={admin.draft}
           fieldErrors={admin.fieldErrors}
+          disabled={admin.loading}
           onUpdateDraft={admin.updateDraft}
         />
 
@@ -87,6 +88,7 @@ export const OpenFinanceAdminPanel: React.FC = () => {
           availablePlatformsToAdd={admin.availablePlatformsToAdd}
           platformToAdd={admin.platformToAdd}
           fieldErrors={admin.fieldErrors}
+          disabled={admin.loading}
           onSelectPrimary={(platform) => admin.updateDraft({ primaryPlatform: platform })}
           onUpdatePlatform={admin.handleUpdatePlatform}
           onMovePlatform={admin.handleMovePlatform}
@@ -101,6 +103,7 @@ export const OpenFinanceAdminPanel: React.FC = () => {
           currency={admin.draft.currency}
           previewTotals={admin.previewTotals}
           fieldErrors={admin.fieldErrors}
+          disabled={admin.loading}
           onUpdateCostItem={admin.handleUpdateCostItem}
           onRemoveCostItem={admin.handleRemoveCostItem}
           onAddCostItem={admin.handleAddCostItem}
@@ -110,6 +113,7 @@ export const OpenFinanceAdminPanel: React.FC = () => {
           idPrefix={idPrefix}
           draft={admin.draft}
           fieldErrors={admin.fieldErrors}
+          disabled={admin.loading}
           onUpdateDraft={admin.updateDraft}
         />
 
@@ -140,7 +144,7 @@ export const OpenFinanceAdminPanel: React.FC = () => {
             <button
               type="submit"
               className={cx(wikiChromeStyles, 'wiki-btn-primary')}
-              disabled={admin.saving || admin.endpointDisabled}
+              disabled={admin.loading || admin.saving || admin.endpointDisabled}
             >
               {admin.saving ? 'Saving…' : 'Save Open Finance Settings'}
             </button>
