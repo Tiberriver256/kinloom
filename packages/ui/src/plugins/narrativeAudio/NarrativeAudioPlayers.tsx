@@ -1,4 +1,5 @@
 import type React from 'react';
+import { useEffect, useRef } from 'react';
 import { cx, joinClasses } from '../../lib/cx.js';
 import audioPluginStyles from '../narrativeAudioPlugin.module.css';
 import { type ActiveNarrativeAudioTrack, useNarrativeAudio } from './audioContext.js';
@@ -106,6 +107,59 @@ export const NarrativeAudioMarginBar: React.FC<{ readonly track: ActiveNarrative
 
 export const NarrativeAudioDock: React.FC = () => {
   const audio = useNarrativeAudio();
+  const dockRef = useRef<HTMLElement | null>(null);
+  const hasActiveTrack = Boolean(audio?.activeTrack);
+
+  useEffect(() => {
+    if (!hasActiveTrack || typeof document === 'undefined') {
+      return;
+    }
+
+    const rootEl = document.documentElement;
+    const dockEl = dockRef.current;
+
+    const resolveFallbackClearance = (): string => {
+      const isMobile =
+        typeof window !== 'undefined' &&
+        typeof window.matchMedia === 'function' &&
+        window.matchMedia('(max-width: 768px)').matches;
+      return isMobile ? 'calc(104px + env(safe-area-inset-bottom, 0px))' : '68px';
+    };
+
+    const syncClearance = (measuredHeight?: number | undefined): void => {
+      const height =
+        typeof measuredHeight === 'number' && measuredHeight > 0
+          ? measuredHeight
+          : (dockEl?.getBoundingClientRect().height ?? 0);
+      if (height > 0) {
+        rootEl.style.setProperty('--audio-dock-clearance', `${Math.ceil(height) + 12}px`);
+      } else {
+        rootEl.style.setProperty('--audio-dock-clearance', resolveFallbackClearance());
+      }
+    };
+
+    syncClearance();
+
+    if (!dockEl || typeof ResizeObserver === 'undefined') {
+      return () => {
+        rootEl.style.removeProperty('--audio-dock-clearance');
+      };
+    }
+
+    const observer = new ResizeObserver((entries) => {
+      const entry = entries[0];
+      const borderBoxHeight = entry?.borderBoxSize?.[0]?.blockSize;
+      const contentHeight = entry?.contentRect?.height;
+      syncClearance(borderBoxHeight ?? contentHeight);
+    });
+    observer.observe(dockEl);
+
+    return () => {
+      observer.disconnect();
+      rootEl.style.removeProperty('--audio-dock-clearance');
+    };
+  }, [hasActiveTrack]);
+
   if (!audio?.activeTrack) {
     return null;
   }
@@ -116,6 +170,7 @@ export const NarrativeAudioDock: React.FC = () => {
     <>
       <div className={cx(localStyles, 'dock-page-clearance')} aria-hidden="true" />
       <aside
+        ref={dockRef}
         className={joinClasses(
           cx(audioPluginStyles, 'narrative-audio-dock print-hide'),
           cx(localStyles, 'dock-layer')

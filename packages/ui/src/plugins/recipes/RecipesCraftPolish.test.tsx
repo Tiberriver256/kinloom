@@ -468,8 +468,103 @@ describe('Recipes craft polish: batch scaling, culinary pluralization, era filte
     const mediaLink = container.querySelector<HTMLAnchorElement>('a.recipe-card-media');
     const img = mediaLink?.querySelector<HTMLImageElement>('img.recipe-card-img');
     expect(mediaLink).not.toBeNull();
+    expect(mediaLink?.getAttribute('aria-label')).toBe('View Portrait Heirloom Gingerbread');
     expect(img).not.toBeNull();
     expect(img?.getAttribute('alt')).toBe('Recipe card for Portrait Heirloom Gingerbread');
+  });
+
+  it('gives fallback recipe cards an accessible media link name and renders photo figcaptions as direct children of figure', async () => {
+    const photoDetailClient: RecipesClient = {
+      listRecipes: async () => ({
+        recipes: [SAMPLE_RECIPE],
+        total: 1,
+        limit: 24,
+        offset: 0,
+        facets: { courses: ['breakfast'], tags: ['heirloom'] },
+        permissions: { can_create: false, can_star: false },
+      }),
+      getRecipe: async () => ({
+        recipe: SAMPLE_RECIPE,
+        photos: [
+          {
+            id: 'ph-front',
+            recipe_id: SAMPLE_RECIPE.id,
+            url: '/media/johnnycakes-front.jpg',
+            mime_type: 'image/jpeg',
+            size_bytes: 1200,
+            width: 800,
+            height: 500,
+            orientation: 1,
+            caption: 'Handwritten card front',
+            card_side: 'front',
+            sort_order: 0,
+            uploaded_by_name: 'Martha Mercer',
+            created_at: '2026-11-28T10:00:00.000Z',
+          },
+        ],
+        viewer_has_starred: false,
+        permissions: {
+          can_edit: false,
+          can_delete: false,
+          can_upload: false,
+          can_star: false,
+          can_comment: false,
+        },
+      }),
+      listRecipesByPerson: async () => ({ person_id: 'p_lincoln', recipes: [SAMPLE_RECIPE], total: 1 }),
+    };
+
+    const plugin = createRecipesUiPlugin({ client: photoDetailClient });
+    container = document.createElement('div');
+    document.body.appendChild(container);
+    root = createRoot(container);
+
+    // 1. Catalog card without cover photo has aria-hidden emblem but non-empty accessible link label
+    await act(async () => {
+      root?.render(
+        <KinloomApp
+          key="fallback-catalog"
+          siteConfig={SITE_CONFIG}
+          initialBundle={TEST_BUNDLE}
+          initialEntries={['/recipes']}
+          plugins={[plugin]}
+        />
+      );
+    });
+    await flushUi();
+
+    const fallbackLink = container.querySelector<HTMLAnchorElement>('a.recipe-card-media');
+    expect(fallbackLink).not.toBeNull();
+    expect(fallbackLink?.getAttribute('aria-label')).toBe('View Prairie Johnnycakes');
+    expect(fallbackLink?.querySelector('.recipe-card-emblem')?.getAttribute('aria-hidden')).toBe('true');
+
+    // 2. Detail page photo gallery renders <figcaption> as direct child of <figure>, outside <button>
+    await act(async () => {
+      root?.render(
+        <KinloomApp
+          key="photo-detail"
+          siteConfig={SITE_CONFIG}
+          initialBundle={TEST_BUNDLE}
+          initialEntries={['/recipes/prairie-johnnycakes']}
+          plugins={[plugin]}
+        />
+      );
+    });
+    await flushUi();
+
+    const figure = container.querySelector<HTMLElement>('figure.recipe-gallery-card');
+    const photoButton = figure?.querySelector<HTMLButtonElement>('button.recipe-gallery-btn');
+    const figcaption = figure?.querySelector<HTMLElement>('figcaption.recipe-gallery-caption');
+    expect(figure).not.toBeNull();
+    expect(photoButton).not.toBeNull();
+    expect(figcaption).not.toBeNull();
+    expect(figcaption?.parentElement).toBe(figure);
+    expect(figcaption?.id).toBeTruthy();
+    expect(photoButton?.getAttribute('aria-labelledby')).toBe(figcaption?.id);
+    expect(photoButton?.querySelector('figcaption')).toBeNull();
+    expect(photoButton?.querySelector('img')?.getAttribute('alt')).toBe(
+      'Prairie Johnnycakes recipe card, front side'
+    );
   });
 
   it('generates non-duplicating, lead-in-free alt text for recipe photos and story media', () => {

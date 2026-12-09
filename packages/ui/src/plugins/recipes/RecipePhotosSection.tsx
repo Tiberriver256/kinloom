@@ -250,6 +250,7 @@ export const RecipePhotosSection: React.FC<RecipePhotosSectionProps> = ({
 }) => {
   const captionInputId = useId();
   const cardSideSelectId = useId();
+  const galleryId = useId();
   const uploadDisabled = uploading || remainingPhotoSlots === 0;
 
   return (
@@ -267,31 +268,34 @@ export const RecipePhotosSection: React.FC<RecipePhotosSectionProps> = ({
           {photos.map((photo, index) => {
             const isCover = coverPhotoId === photo.id;
             const visibleCaption = photo.caption || UI_RECIPE_CARD_SIDE_LABELS[photo.card_side];
+            const photoAlt = formatRecipePhotoAlt(recipeTitle, photo.card_side, visibleCaption);
+            const captionId = `${galleryId}-caption-${photo.id}`;
             return (
               <figure key={photo.id} className={cx(recipeStyles, 'recipe-gallery-card')}>
                 <button
                   type="button"
+                  aria-labelledby={captionId}
                   className={cx(recipeStyles, 'recipe-gallery-btn')}
                   onClick={() => onOpenLightbox(index)}
                 >
                   <ArchivalImage
                     src={photo.url}
-                    alt={formatRecipePhotoAlt(recipeTitle, photo.card_side, visibleCaption)}
+                    alt={photoAlt}
                     loading="lazy"
                     frameStyle={{ width: '100%' }}
                     className={cx(recipeStyles, 'recipe-gallery-thumb')}
                     fallbackCaption={visibleCaption}
                   />
-                  <figcaption className={cx(recipeStyles, 'recipe-gallery-caption')}>
-                    <span className={cx(recipeStyles, 'recipe-gallery-badges')}>
-                      <span className={cx(recipeStyles, 'recipe-photo-side-badge')}>
-                        {UI_RECIPE_CARD_SIDE_LABELS[photo.card_side]}
-                      </span>
-                      {isCover && <span className={cx(recipeStyles, 'recipe-photo-cover-badge')}>Cover</span>}
-                    </span>
-                    <span>{visibleCaption}</span>
-                  </figcaption>
                 </button>
+                <figcaption id={captionId} className={cx(recipeStyles, 'recipe-gallery-caption')}>
+                  <span className={cx(recipeStyles, 'recipe-gallery-badges')}>
+                    <span className={cx(recipeStyles, 'recipe-photo-side-badge')}>
+                      {UI_RECIPE_CARD_SIDE_LABELS[photo.card_side]}
+                    </span>
+                    {isCover && <span className={cx(recipeStyles, 'recipe-photo-cover-badge')}>Cover</span>}
+                  </span>
+                  <span>{visibleCaption}</span>
+                </figcaption>
 
                 {canManagePhotos && (
                   <RecipePhotoControls
