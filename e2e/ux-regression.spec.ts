@@ -466,6 +466,7 @@ test.describe('Wave 50B UX regression suite', () => {
       const magicEmail = wiki.ports.emailSender.sentMessages.at(-1);
       expect(magicEmail).toBeDefined();
       await page.goto(magicEmail!.magicLinkUrl);
+      await page.getByRole('button', { name: /Continue to/ }).click();
       await expect(page.getByRole('button', { name: /Account menu for/ })).toBeVisible();
       const firstLoginTutorial = page.getByTestId('tutorial-modal');
       await expect(firstLoginTutorial).toBeVisible();
