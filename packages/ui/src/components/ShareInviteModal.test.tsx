@@ -1177,5 +1177,98 @@ describe('shareHelpers & ShareInviteModal (#129)', () => {
     const timelinePreviewEl = document.body.querySelector('[data-testid="share-link-preview"]');
     expect(timelinePreviewEl?.textContent).toContain('Family Timeline');
     expect(timelinePreviewEl?.textContent).toContain('Private Invite');
+
+    // 5. Public archive mode, null bundle, bare place without summary, and blank person name with thumb_url fallback
+    const edgeBundle: ArchiveBundle = {
+      ...richBundle,
+      people: [
+        {
+          ...richBundle.people[0]!,
+          id: 'per_blank_thumb',
+          slug: 'blank-thumb',
+          full_name: '   ',
+          portrait_url: null,
+          thumb_url: '/media/arthur-thumb.jpg',
+        },
+      ],
+      places: [
+        {
+          ...richBundle.places[0]!,
+          id: 'plc_bare_ui',
+          slug: 'bare-ui',
+          name: '   ',
+          full_name: '   ',
+          summary: '',
+          photo_url: null,
+        },
+      ],
+    };
+    const publicSiteConfig: KinloomSiteConfig = {
+      ...siteConfig,
+      site: { ...siteConfig.site, title: '', footerCredit: '' },
+      ...(siteConfig.brand ? { brand: { ...siteConfig.brand, showFooterCredit: false } } : {}),
+    };
+
+    for (const props of [
+      {
+        bundle: null,
+        mode: 'archive' as const,
+        targetPath: undefined,
+        pageTitle: undefined,
+        isLiving: false,
+      },
+      {
+        bundle: edgeBundle,
+        mode: 'page' as const,
+        targetPath: '/person/blank-thumb',
+        pageTitle: '',
+        isLiving: false,
+      },
+      {
+        bundle: edgeBundle,
+        mode: 'page' as const,
+        targetPath: '/place/bare-ui',
+        pageTitle: '',
+        isLiving: false,
+      },
+      {
+        bundle: edgeBundle,
+        mode: 'page' as const,
+        targetPath: '/person/blank-thumb',
+        pageTitle: '',
+        isLiving: true,
+      },
+    ]) {
+      await act(async () => {
+        root.render(
+          <MemoryRouter>
+            <ArchiveProvider
+              siteConfig={publicSiteConfig}
+              initialBundle={props.bundle}
+              session={{ authenticated: false, principal_kind: 'anonymous', role: 'viewer' }}
+              capabilities={{
+                canEdit: false,
+                canUploadMedia: false,
+                hasRevisionHistory: false,
+                hasTalk: false,
+                canManageSite: false,
+              }}
+              dataSource={dataSource}
+            >
+              <ShareInviteModal
+                open={true}
+                onClose={() => {}}
+                mode={props.mode}
+                targetPath={props.targetPath}
+                pageTitle={props.pageTitle}
+                isLiving={props.isLiving}
+              />
+            </ArchiveProvider>
+          </MemoryRouter>
+        );
+        await Promise.resolve();
+      });
+      expect(document.body.querySelector('[data-testid="share-link-preview"]')).not.toBeNull();
+    }
   });
 });

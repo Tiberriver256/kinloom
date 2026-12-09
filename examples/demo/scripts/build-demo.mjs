@@ -62,6 +62,8 @@ async function generateMediaThumbnails(mediaItems) {
   const thumbUrlByFile = new Map();
   const seenFiles = new Set();
 
+  const thumbTasks = [];
+
   for (const item of mediaItems) {
     const fileUrl = item.file;
     if (!fileUrl || !fileUrl.startsWith('/media/') || seenFiles.has(fileUrl)) {
@@ -89,7 +91,15 @@ async function generateMediaThumbnails(mediaItems) {
     }
 
     if (needsGenerate) {
-      await sharp(srcAbs)
+      thumbTasks.push({ srcAbs, thumbAbs });
+    }
+
+    thumbUrlByFile.set(fileUrl, thumbUrl);
+  }
+
+  await Promise.all(
+    thumbTasks.map(({ srcAbs, thumbAbs }) =>
+      sharp(srcAbs)
         .rotate()
         .resize({
           width: THUMB_MAX_DIM,
@@ -98,11 +108,9 @@ async function generateMediaThumbnails(mediaItems) {
           withoutEnlargement: true,
         })
         .jpeg({ quality: THUMB_JPEG_QUALITY, mozjpeg: true })
-        .toFile(thumbAbs);
-    }
-
-    thumbUrlByFile.set(fileUrl, thumbUrl);
-  }
+        .toFile(thumbAbs)
+    )
+  );
 
   return thumbUrlByFile;
 }

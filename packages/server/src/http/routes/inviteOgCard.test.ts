@@ -7,6 +7,7 @@ import { AdminService } from '../../services/adminService.js';
 import { InvitePreviewService, parseInvitePreviewTarget } from '../../services/invitePreviewService.js';
 import { createKinloomServer } from '../router.js';
 import { getSessionCookieName, signInviteOgCapabilityToken, signSessionToken } from '../session.js';
+import { createInviteOgRouteHandler } from './inviteOgRoutes.js';
 
 const ORIGIN = 'https://stout.family';
 const SESSION_SECRET = 'test-secret-for-signed-og-cards-2026';
@@ -770,5 +771,283 @@ describe('Capability-signed dynamic raster OG cards for private invites', () => 
 
     const postRes = await server.fetch(new Request(`${ORIGIN}/api/og/invite-card.png`, { method: 'POST' }));
     expect(postRes.status).not.toBe(200);
+  });
+
+  it('covers remaining InvitePreviewService, InviteOgRoutes, and SharpOgRasterizer branches', async () => {
+    const { ports, siteConfig, inviteToken } = await setupFixture({
+      withRasterizer: true,
+      withAssetHandler: false,
+    });
+
+    // 1. SharpOgRasterizer default dimensions when options are omitted
+    const sharpRasterizer = createSharpOgImageRasterizer();
+    const defaultPng = await sharpRasterizer.rasterizeSvgToPng(
+      '<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="630"><rect width="1200" height="630" fill="#fff"/></svg>'
+    );
+    expect(readPngDimensions(defaultPng)).toEqual({ width: 1200, height: 630 });
+
+    // 2. InviteOgRoutes fallback branches: HEAD with valid asset, non-image asset, and throwing assetHandler
+    const failingService = new InvitePreviewService({
+      siteConfig,
+      repository: ports.repository,
+      mediaStore: ports.mediaStore,
+      clock: ports.clock,
+      sessionSecret: SESSION_SECRET,
+    });
+    const validCap = await signInviteOgCapabilityToken({
+      secret: SESSION_SECRET,
+      clock: ports.clock,
+      ttlSeconds: 300,
+      invite_hash: await sha256Hex(inviteToken),
+      target: 'site',
+    });
+
+    const headAssetHandler = createInviteOgRouteHandler({
+      invitePreviewService: failingService,
+      assetHandler: {
+        async fetch() {
+          return new Response(TINY_PNG_BYTES, { status: 200, headers: { 'content-type': 'image/png' } });
+        },
+      },
+    });
+    const headAssetRes = await headAssetHandler({
+      request: new Request(`${ORIGIN}/api/og/invite-card.png?cap=${encodeURIComponent(validCap)}`, {
+        method: 'HEAD',
+      }),
+      url: new URL(`${ORIGIN}/api/og/invite-card.png?cap=${encodeURIComponent(validCap)}`),
+      pathname: '/api/og/invite-card.png',
+      method: 'HEAD',
+      isSecure: true,
+      segments: ['api', 'og', 'invite-card.png'],
+      auth: { principal: { kind: 'anonymous' } } as never,
+    });
+    expect(headAssetRes?.status).toBe(200);
+    expect(await headAssetRes?.text()).toBe('');
+
+    const nonImageAssetHandler = createInviteOgRouteHandler({
+      invitePreviewService: failingService,
+      assetHandler: {
+        async fetch() {
+          return new Response('not-found', { status: 404, headers: { 'content-type': 'text/plain' } });
+        },
+      },
+    });
+    const nonImageRes = await nonImageAssetHandler({
+      request: new Request(`${ORIGIN}/api/og/invite-card.png?cap=${encodeURIComponent(validCap)}`),
+      url: new URL(`${ORIGIN}/api/og/invite-card.png?cap=${encodeURIComponent(validCap)}`),
+      pathname: '/api/og/invite-card.png',
+      method: 'GET',
+      isSecure: true,
+      segments: ['api', 'og', 'invite-card.png'],
+      auth: { principal: { kind: 'anonymous' } } as never,
+    });
+    expect(nonImageRes?.status).toBe(302);
+
+    const throwingAssetHandler = createInviteOgRouteHandler({
+      invitePreviewService: failingService,
+      assetHandler: {
+        async fetch() {
+          throw new Error('asset fetch failed');
+        },
+      },
+    });
+    const throwingAssetRes = await throwingAssetHandler({
+      request: new Request(`${ORIGIN}/api/og/invite-card.png?cap=${encodeURIComponent(validCap)}`),
+      url: new URL(`${ORIGIN}/api/og/invite-card.png?cap=${encodeURIComponent(validCap)}`),
+      pathname: '/api/og/invite-card.png',
+      method: 'GET',
+      isSecure: true,
+      segments: ['api', 'og', 'invite-card.png'],
+      auth: { principal: { kind: 'anonymous' } } as never,
+    });
+    expect(throwingAssetRes?.status).toBe(302);
+
+    // 3. InvitePreviewService edge branches: empty site title, no referenceYear, no getEntityBySlug, portrait edge cases
+    const minimalSiteConfig = {
+      ...siteConfig,
+      site: { ...siteConfig.site, title: '' },
+      privacy: { ...siteConfig.privacy, referenceYear: undefined },
+    };
+    const noSlugRepo = {
+      getEntity: ports.repository.getEntity.bind(ports.repository),
+      listInvites: ports.repository.listInvites.bind(ports.repository),
+    };
+
+    const edgePerson: RawPerson = {
+      ...DECEASED_ARTHUR,
+      id: 'per_edge_blank',
+      slug: 'edge-blank',
+      full_name: '   ',
+      portrait_url: null,
+      thumb_url: '/media/stream-zero.png',
+    };
+    const edgePlace: Place = {
+      id: 'plc_edge_blank',
+      slug: 'edge-place',
+      name: '   ',
+      full_name: '   ',
+      place_type: 'town',
+      parent_id: null,
+      lat: 42.5,
+      lng: -71.3,
+      summary: '',
+      photo_url: '/media/a/b/c/d/e/f/g/h/i/too-deep.png',
+    };
+    const nonMediaPerson: RawPerson = {
+      ...DECEASED_ARTHUR,
+      id: 'per_non_media',
+      slug: 'non-media',
+      portrait_url: '/assets/not-media.png',
+      thumb_url: null,
+    };
+
+    await ports.repository.commitAtomicMutations({
+      batch_id: null,
+      author: { author_id: 'admin@stout.family', author_name: 'Steward', author_type: 'human' },
+      nowIso: '2026-06-01T11:35:00.000Z',
+      operations: [
+        {
+          action: 'create',
+          entity_type: 'person',
+          entity_id: edgePerson.id,
+          slug: edgePerson.slug,
+          expected_parent_revision_id: null,
+          before_json: null,
+          after_json: toEntityPayload(edgePerson),
+          has_primary_source: true,
+          summary: 'Seed edge person',
+        },
+        {
+          action: 'create',
+          entity_type: 'place',
+          entity_id: edgePlace.id,
+          slug: edgePlace.slug,
+          expected_parent_revision_id: null,
+          before_json: null,
+          after_json: toEntityPayload(edgePlace),
+          has_primary_source: true,
+          summary: 'Seed edge place',
+        },
+        {
+          action: 'create',
+          entity_type: 'person',
+          entity_id: nonMediaPerson.id,
+          slug: nonMediaPerson.slug,
+          expected_parent_revision_id: null,
+          before_json: null,
+          after_json: toEntityPayload(nonMediaPerson),
+          has_primary_source: true,
+          summary: 'Seed non-media person',
+        },
+      ],
+    });
+
+    // Custom mediaStore exercising: head exists + get null, sizeBytes > max, sizeBytes === 0, stream exceeding limit, and throw
+    let mediaMode:
+      | 'get_null'
+      | 'obj_oversized'
+      | 'zero_size_valid'
+      | 'zero_size_empty'
+      | 'stream_overflow'
+      | 'throw' = 'zero_size_valid';
+    const customMediaStore = {
+      async head() {
+        if (mediaMode === 'throw') {
+          throw new Error('storage down');
+        }
+        return { exists: true };
+      },
+      async get() {
+        if (mediaMode === 'get_null') {
+          return null;
+        }
+        if (mediaMode === 'obj_oversized') {
+          return {
+            body: bytesToStream(TINY_PNG_BYTES),
+            contentType: 'image/png',
+            sizeBytes: 3 * 1024 * 1024,
+          };
+        }
+        if (mediaMode === 'zero_size_valid') {
+          return {
+            body: bytesToStream(TINY_PNG_BYTES),
+            contentType: 'image/png',
+            sizeBytes: 0,
+          };
+        }
+        if (mediaMode === 'zero_size_empty') {
+          return {
+            body: bytesToStream(new Uint8Array(0)),
+            contentType: 'image/png',
+            sizeBytes: 0,
+          };
+        }
+        // stream_overflow: sizeBytes looks small, actual stream exceeds 2MB
+        return {
+          body: bytesToStream(new Uint8Array(2 * 1024 * 1024 + 32)),
+          contentType: 'image/png',
+          sizeBytes: 100,
+        };
+      },
+    };
+
+    const edgeService = new InvitePreviewService({
+      siteConfig: minimalSiteConfig,
+      repository: noSlugRepo,
+      mediaStore: customMediaStore as never,
+      clock: ports.clock,
+      sessionSecret: SESSION_SECRET,
+    });
+
+    expect(edgeService.buildGenericFallbackHtml(ORIGIN)).toContain('Kinloom');
+    const htmlWithEmptyTitle = await edgeService.buildCrawlerPreviewHtml({
+      inviteToken,
+      nextPath: `/place/${edgePlace.id}`,
+      origin: ORIGIN,
+    });
+    expect(htmlWithEmptyTitle).toContain('Historical Place');
+
+    const inviteHash = await sha256Hex(inviteToken);
+    // Empty person: and place: targets fall back to generic card
+    for (const target of ['person:', 'place:', `place:${edgePlace.id}`, `person:${nonMediaPerson.id}`]) {
+      const cap = await signInviteOgCapabilityToken({
+        secret: SESSION_SECRET,
+        clock: ports.clock,
+        ttlSeconds: 300,
+        invite_hash: inviteHash,
+        target,
+      });
+      const res = await edgeService.renderCapabilityCardSvg(cap);
+      expect(res.status).toBe('ok');
+    }
+
+    // Exercise all customMediaStore branches via edgePerson (blank full_name + thumb_url)
+    const edgePersonCap = await signInviteOgCapabilityToken({
+      secret: SESSION_SECRET,
+      clock: ports.clock,
+      ttlSeconds: 300,
+      invite_hash: inviteHash,
+      target: `person:${edgePerson.id}`,
+    });
+    for (const mode of [
+      'zero_size_valid',
+      'zero_size_empty',
+      'get_null',
+      'obj_oversized',
+      'stream_overflow',
+      'throw',
+    ] as const) {
+      mediaMode = mode;
+      const res = await edgeService.renderCapabilityCardSvg(edgePersonCap);
+      expect(res.status).toBe('ok');
+      if (res.status === 'ok') {
+        expect(res.svg).toContain('Historical Person');
+        if (mode === 'zero_size_valid') {
+          expect(res.svg).toContain('data:image/png;base64,');
+        } else {
+          expect(res.svg).not.toContain('data:image/');
+        }
+      }
+    }
   });
 });
