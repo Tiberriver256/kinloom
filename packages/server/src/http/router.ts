@@ -42,6 +42,7 @@ import { assertValidPluginNamespace, validateRegisteredPluginDatabases } from '.
 import { RecentErrorRingBuffer } from './recentErrorBuffer.js';
 import { createAdminRouteHandler } from './routes/adminRoutes.js';
 import { createAuthRouteHandler } from './routes/authRoutes.js';
+import { createBootstrapRouteHandler } from './routes/bootstrapRoutes.js';
 import { createCalendarRouteHandler } from './routes/calendarRoutes.js';
 import { createInviteRouteHandler } from './routes/inviteRoutes.js';
 import { createMediaAndTalkRouteHandler } from './routes/mediaAndTalkRoutes.js';
@@ -122,6 +123,7 @@ function pluginMethodsOverlap(methodA: string, methodB: string): boolean {
 
 export const RESERVED_SERVER_ROUTE_PREFIXES: readonly string[] = [
   '/api/health',
+  '/api/bootstrap',
   '/api/site-config',
   '/api/bundle',
   '/api/entities',
@@ -381,7 +383,54 @@ export function createKinloomServer(config: KinloomServerConfig): KinloomServer 
     assetHandler: config.ports.assetHandler,
   });
 
+  const resolveMcpCapability = async (
+    origin: string
+  ): Promise<{
+    hasMcp: boolean;
+    mcpEndpointUrl?: string;
+    mcpAuthMode?: 'bearer' | 'oauth' | 'public_anonymous';
+  }> => {
+    const mcpPlugin = plugins.find((pl) => pl.id === 'kinloom-mcp-server');
+    if (!mcpPlugin || typeof mcpPlugin.getStatus !== 'function') {
+      return { hasMcp: false };
+    }
+    const status = await mcpPlugin.getStatus({
+      siteConfig: config.siteConfig,
+      ports: config.ports,
+      mode,
+    });
+    if (status.status === 'active') {
+      let mcpAuthMode: 'bearer' | 'oauth' | 'public_anonymous' = 'bearer';
+      if (typeof mcpPlugin.getReadonlySettings === 'function') {
+        const stored = config.ports.pluginSettingsStore
+          ? await config.ports.pluginSettingsStore.getSettings('kinloom-mcp-server')
+          : null;
+        const ro = await mcpPlugin.getReadonlySettings({
+          siteConfig: config.siteConfig,
+          ports: config.ports,
+          mode,
+          values: stored?.values ?? {},
+          configuredSecrets: {},
+        });
+        const rawMode = ro['auth_mode'];
+        if (rawMode === 'oauth' || rawMode === 'public_anonymous' || rawMode === 'bearer') {
+          mcpAuthMode = rawMode;
+        }
+      }
+      return { hasMcp: true, mcpEndpointUrl: `${origin}/mcp`, mcpAuthMode };
+    }
+    return { hasMcp: false };
+  };
+
   const routeHandlers: readonly HttpRouteHandler[] = [
+    createBootstrapRouteHandler({
+      authService,
+      pronunciationService,
+      siteConfig: config.siteConfig,
+      enabledServerPluginIds,
+      mode,
+      resolveMcpCapability,
+    }),
     createAuthRouteHandler({
       authService,
       clock: config.ports.clock,
@@ -390,38 +439,7 @@ export function createKinloomServer(config: KinloomServerConfig): KinloomServer 
       oauthCookieTtlSeconds,
       magicLinkTtlMinutes: config.magicLinkTtlMinutes,
       siteTitle: config.siteConfig.site.title,
-      resolveMcpCapability: async (origin: string) => {
-        const mcpPlugin = plugins.find((pl) => pl.id === 'kinloom-mcp-server');
-        if (!mcpPlugin || typeof mcpPlugin.getStatus !== 'function') {
-          return { hasMcp: false };
-        }
-        const status = await mcpPlugin.getStatus({
-          siteConfig: config.siteConfig,
-          ports: config.ports,
-          mode,
-        });
-        if (status.status === 'active') {
-          let mcpAuthMode: 'bearer' | 'oauth' | 'public_anonymous' = 'bearer';
-          if (typeof mcpPlugin.getReadonlySettings === 'function') {
-            const stored = config.ports.pluginSettingsStore
-              ? await config.ports.pluginSettingsStore.getSettings('kinloom-mcp-server')
-              : null;
-            const ro = await mcpPlugin.getReadonlySettings({
-              siteConfig: config.siteConfig,
-              ports: config.ports,
-              mode,
-              values: stored?.values ?? {},
-              configuredSecrets: {},
-            });
-            const rawMode = ro['auth_mode'];
-            if (rawMode === 'oauth' || rawMode === 'public_anonymous' || rawMode === 'bearer') {
-              mcpAuthMode = rawMode;
-            }
-          }
-          return { hasMcp: true, mcpEndpointUrl: `${origin}/mcp`, mcpAuthMode };
-        }
-        return { hasMcp: false };
-      },
+      resolveMcpCapability,
       assetHandler: config.ports.assetHandler,
     }),
     createInviteRouteHandler({ adminService }),

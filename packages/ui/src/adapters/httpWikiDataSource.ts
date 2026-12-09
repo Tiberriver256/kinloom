@@ -69,7 +69,12 @@ export type {
   PublicAgentTokenRecord,
 } from '@kinloom/core';
 export type { HttpWikiDataSourceOptions };
-export { ApiClientError };
+export {
+  ApiClientError,
+  parseOnboardingSessionResponse,
+  parsePronunciationLexiconResponse,
+  parseSessionResponse,
+};
 
 /**
  * Live HTTP Wiki adapter implementing ArchiveDataSource with segregated `admin` sub-port.
@@ -90,6 +95,7 @@ export class HttpWikiDataSource implements ArchiveDataSource {
     this.assetBase = normalizeAssetBase(options.assetBaseUrl);
     this.hasReadingsOption = options.hasReadings;
     this.hasMediaChecklistOption = options.hasMediaChecklist;
+    this.cachedCapabilities = options.initialCapabilities ?? null;
     this.fetchImpl = options.fetchImpl ?? ((...args) => fetch(...args));
     this.admin = createHttpAdminDataSource({
       apiUrl: (path) => this.apiUrl(path),
