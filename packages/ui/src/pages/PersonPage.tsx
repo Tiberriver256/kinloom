@@ -201,6 +201,7 @@ export const PersonPage: React.FC = () => {
             capabilities={capabilities}
             wikiTab={ui.wikiTab}
             entityLabel={person.full_name}
+            isLiving={person.is_living}
             onSelectTab={ui.selectWikiTab}
             onUploadMedia={() => {
               ui.setUploadModalOpen(true);
