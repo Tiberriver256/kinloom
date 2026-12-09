@@ -1014,4 +1014,305 @@ describe('Privacy-first Page Visit Stats plugin (Issue #39)', () => {
     expect(await publicStore.getPageTotalViews('/place/harbor-town')).toBe(1);
     expect(await publicStore.getPageTotalViews('/narrative/public-beacon-story')).toBe(1);
   });
+
+  it('covers settings persistence, readonly status, clampInt options, invalid admin windows, and catalog fallback without getEntityBySlug', async () => {
+    const siteConfig = createSyntheticSiteConfig();
+    const ports = createInMemoryServerPorts(siteConfig, { initialIso: '2026-11-28T12:00:00.000Z' });
+    const clock = ports.clock;
+
+    await ports.repository.upsertUser({
+      email: 'admin@archive.example',
+      display_name: 'Archive Steward',
+      role: 'admin',
+      added_by: 'bootstrap',
+      added_at: clock.nowIso(),
+      last_login_at: null,
+    });
+    const adminCookie = await createUserCookie(clock, 'admin', 'admin@archive.example');
+
+    const unnamedPerson = createSyntheticHistoricalPerson({
+      id: 'per_blank_name',
+      slug: 'sidney-jones',
+      full_name: 'Sidney Jones',
+    });
+    const deletedPerson = createSyntheticHistoricalPerson({
+      id: 'per_deleted_person',
+      slug: 'deleted-person',
+      full_name: 'Deleted Person',
+    });
+    const livingPerson = createSyntheticLivingPerson({
+      id: 'per_living_catalog',
+      slug: 'living-catalog',
+      full_name: 'Living Catalog Person',
+    });
+    const shortPlace: Place = {
+      ...createSyntheticPlace(),
+      id: 'plc_short_name',
+      slug: 'harbor-bay',
+      name: 'Harbor Bay',
+      full_name: 'Harbor Bay',
+    };
+    const sluglessNarrative = createSyntheticNarrative({
+      id: 'nar_slugless',
+      slug: 'harbor-story',
+      title: 'Harbor Story',
+      person_ids: ['per_blank_name'],
+    });
+    const livingLinkedNarrative = createSyntheticNarrative({
+      id: 'nar_living_cat',
+      slug: 'living-cat-story',
+      title: 'Living Catalog Story',
+      person_ids: ['per_living_catalog'],
+    });
+
+    await ports.repository.commitAtomicMutations({
+      batch_id: null,
+      author: { author_id: 'system:seed', author_name: 'Seed', author_type: 'system_seed' },
+      nowIso: clock.nowIso(),
+      operations: [
+        {
+          entity_type: 'person',
+          entity_id: unnamedPerson.id,
+          slug: unnamedPerson.slug,
+          action: 'create',
+          expected_parent_revision_id: null,
+          summary: 'Seed blank-name person',
+          has_primary_source: true,
+          before_json: null,
+          after_json: { ...unnamedPerson },
+        },
+        {
+          entity_type: 'person',
+          entity_id: deletedPerson.id,
+          slug: deletedPerson.slug,
+          action: 'create',
+          expected_parent_revision_id: null,
+          summary: 'Seed person to delete',
+          has_primary_source: true,
+          before_json: null,
+          after_json: { ...deletedPerson },
+        },
+        {
+          entity_type: 'person',
+          entity_id: livingPerson.id,
+          slug: livingPerson.slug,
+          action: 'create',
+          expected_parent_revision_id: null,
+          summary: 'Seed living person',
+          has_primary_source: true,
+          before_json: null,
+          after_json: { ...livingPerson },
+        },
+        {
+          entity_type: 'place',
+          entity_id: shortPlace.id,
+          slug: shortPlace.slug,
+          action: 'create',
+          expected_parent_revision_id: null,
+          summary: 'Seed short place',
+          has_primary_source: true,
+          before_json: null,
+          after_json: { ...shortPlace },
+        },
+        {
+          entity_type: 'narrative',
+          entity_id: sluglessNarrative.id,
+          slug: sluglessNarrative.slug,
+          action: 'create',
+          expected_parent_revision_id: null,
+          summary: 'Seed public narrative',
+          has_primary_source: true,
+          before_json: null,
+          after_json: { ...sluglessNarrative },
+        },
+        {
+          entity_type: 'narrative',
+          entity_id: livingLinkedNarrative.id,
+          slug: livingLinkedNarrative.slug,
+          action: 'create',
+          expected_parent_revision_id: null,
+          summary: 'Seed living-linked narrative',
+          has_primary_source: true,
+          before_json: null,
+          after_json: { ...livingLinkedNarrative },
+        },
+      ],
+    });
+
+    await ports.pluginSettingsStore.savePluginSettings({
+      pluginId: PAGE_VISIT_STATS_PLUGIN_ID,
+      values: {
+        show_public_visit_badges: true,
+        default_window: '7d',
+      },
+      secretMutations: [],
+      updatedBy: 'admin@archive.example',
+      updatedAt: clock.nowIso(),
+    });
+
+    const baseStore = new InMemoryPageVisitStatsStore();
+    const customStore: PageVisitStatsStore = new Proxy(baseStore, {
+      get(target, prop) {
+        if (prop === 'adapterKind') return undefined;
+        const val = Reflect.get(target, prop, target);
+        return typeof val === 'function' ? val.bind(target) : val;
+      },
+    });
+
+    const plugin = createPageVisitStatsPlugin({
+      store: customStore,
+      topPagesLimit: 5,
+      topByKindLimit: Number.NaN,
+      publicVisitBadges: false,
+      defaultWindow: 'all',
+    });
+
+    // Exercise onSettingsUpdated, getStatus, and getReadonlySettings (with and without explicit boolean)
+    const testSiteConfig = createSyntheticSiteConfig();
+    plugin.onSettingsUpdated?.({
+      values: { show_public_visit_badges: true, default_window: '7d' },
+      configuredSecrets: {},
+    });
+    expect(await plugin.getStatus?.()).toMatchObject({
+      status: 'active',
+      detail: 'aggregate-counts, public-badges',
+    });
+    expect(
+      await plugin.getReadonlySettings?.({
+        siteConfig: testSiteConfig,
+        mode: 'public',
+        values: { show_public_visit_badges: false },
+        configuredSecrets: {},
+        ports,
+      })
+    ).toEqual({
+      tracking_status: 'active',
+      storage_adapter: 'custom',
+      public_badges_status: 'disabled',
+    });
+    expect(
+      await plugin.getReadonlySettings?.({
+        siteConfig: testSiteConfig,
+        mode: 'public',
+        values: {},
+        configuredSecrets: {},
+        ports,
+      })
+    ).toEqual({
+      tracking_status: 'active',
+      storage_adapter: 'custom',
+      public_badges_status: 'enabled',
+    });
+
+    // Repository without getEntityBySlug forces buildSafeEntityCatalog fallback
+    const noSlugLookupRepo = new Proxy(ports.repository, {
+      get(target, prop) {
+        if (prop === 'getEntityBySlug') return undefined;
+        if (prop === 'loadActiveSnapshot') {
+          return async () => {
+            const snap = await target.loadActiveSnapshot();
+            return {
+              ...snap,
+              entities: snap.entities.map((row) =>
+                row.entity_id === deletedPerson.id ? { ...row, deleted_at: clock.nowIso() } : row
+              ),
+            };
+          };
+        }
+        const val = Reflect.get(target, prop, target);
+        return typeof val === 'function' ? val.bind(target) : val;
+      },
+    });
+
+    const server = createKinloomServer({
+      siteConfig,
+      mode: 'public',
+      ports: {
+        ...ports,
+        repository: noSlugLookupRepo,
+        assetHandler: createHtmlAssetHandler(),
+        plugins: [plugin],
+      },
+      sessionSecret: SECRET,
+    });
+
+    for (const p of [
+      '/person/sidney-jones',
+      '/person/deleted-person',
+      '/person/living-catalog',
+      '/place/harbor-bay',
+      '/place/missing-place',
+      '/narrative/harbor-story',
+      '/narrative/living-cat-story',
+      '/narrative/missing-story',
+    ]) {
+      const res = await server.fetch(
+        new Request(`${ORIGIN}${PAGE_VISIT_STATS_BEACON_ROUTE}`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', origin: ORIGIN },
+          body: JSON.stringify({ path: p }),
+        })
+      );
+      expect(res.status).toBe(204);
+    }
+
+    expect(await customStore.getPageTotalViews('/person/sidney-jones')).toBe(1);
+    expect(await customStore.getPageTotalViews('/place/harbor-bay')).toBe(1);
+    expect(await customStore.getPageTotalViews('/narrative/harbor-story')).toBe(1);
+    expect(await customStore.getPageTotalViews('/person/deleted-person')).toBe(0);
+    expect(await customStore.getPageTotalViews('/person/living-catalog')).toBe(0);
+    expect(await customStore.getPageTotalViews('/narrative/living-cat-story')).toBe(0);
+
+    // Admin stats with persisted default_window='7d', invalid window (400), and unknown subpath (404)
+    const defaultStatsRes = await server.fetch(
+      new Request(`${ORIGIN}${PAGE_VISIT_STATS_ADMIN_ROUTE}`, {
+        headers: { cookie: adminCookie },
+      })
+    );
+    expect(defaultStatsRes.status).toBe(200);
+    const defaultStatsJson = AdminObservabilityStatsResponseSchema.parse(await defaultStatsRes.json());
+    expect(defaultStatsJson.window).toBe('7d');
+
+    const badWindowRes = await server.fetch(
+      new Request(`${ORIGIN}${PAGE_VISIT_STATS_ADMIN_ROUTE}?window=999d`, {
+        headers: { cookie: adminCookie },
+      })
+    );
+    expect(badWindowRes.status).toBe(400);
+
+    const extraPathRes = await server.fetch(
+      new Request(`${ORIGIN}${PAGE_VISIT_STATS_ADMIN_ROUTE}/extra`, {
+        headers: { cookie: adminCookie },
+      })
+    );
+    expect(extraPathRes.status).toBe(404);
+
+    // Throwing pluginSettingsStore falls back gracefully to in-memory options
+    const failingSettingsStore = new Proxy(ports.pluginSettingsStore, {
+      get(target, prop) {
+        if (prop === 'getSettings') {
+          return async () => {
+            throw new Error('settings store offline');
+          };
+        }
+        const val = Reflect.get(target, prop, target);
+        return typeof val === 'function' ? val.bind(target) : val;
+      },
+    });
+    const failingSettingsServer = createKinloomServer({
+      siteConfig,
+      mode: 'public',
+      ports: {
+        ...ports,
+        pluginSettingsStore: failingSettingsStore,
+        assetHandler: createHtmlAssetHandler(),
+        plugins: [createPageVisitStatsPlugin({ store: customStore, defaultWindow: 'all' })],
+      },
+      sessionSecret: SECRET,
+    });
+    const fallbackCfgRes = await failingSettingsServer.fetch(
+      new Request(`${ORIGIN}${PAGE_VISIT_STATS_CONFIG_ROUTE}`)
+    );
+    expect(fallbackCfgRes.status).toBe(200);
+  });
 });

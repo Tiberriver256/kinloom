@@ -1376,4 +1376,304 @@ describe('kinloom-mcp-server plugin', () => {
     expect(unknownPromptRes.status).toBe(200);
     expect(((await unknownPromptRes.json()) as { error: { code: number } }).error.code).toBe(-32602);
   });
+
+  it('covers OAuth authorize/token validation errors, JSON token body, consent denial, external OAuth auth mode, and unsupported MCP-Protocol-Version', async () => {
+    const { server, ports } = await makeServer({
+      defaultEnabled: true,
+      defaultAllowAnonymousPublicReads: true,
+      mode: 'public',
+    });
+
+    // Seed an active user & session cookie for consent POST tests
+    const userEmail = 'steward@example.org';
+    await ports.repository.upsertUser({
+      email: userEmail,
+      display_name: 'Archive Steward',
+      role: 'admin',
+      added_by: 'system',
+      added_at: '2026-12-04T12:00:00.000Z',
+      last_login_at: null,
+    });
+    const sessionToken = await signSessionToken({
+      secret: TEST_SESSION_SECRET,
+      clock: ports.clock,
+      ttlSeconds: 3600,
+      payload: {
+        kind: 'user',
+        email: userEmail,
+        display_name: 'Archive Steward',
+        role: 'admin',
+      },
+    });
+    const cookieHeader = `${getSessionCookieName(true)}=${sessionToken}`;
+
+    // Register a stateless DCR client first
+    const dcrRes = await server.fetch(
+      new Request('https://archive.example/oauth/register', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          redirect_uris: ['https://claude.ai/api/mcp/auth_callback'],
+        }),
+      })
+    );
+    expect(dcrRes.status).toBe(201);
+    const dcr = (await dcrRes.json()) as { client_id: string };
+
+    // Authorize GET validation errors: bad response_type, bad redirect_uri, missing PKCE, bad resource, bad client_id
+    const badType = await server.fetch(
+      new Request('https://archive.example/oauth/authorize?response_type=token')
+    );
+    expect(badType.status).toBe(400);
+    expect(((await badType.json()) as { error: string }).error).toBe('unsupported_response_type');
+
+    const badRedirect = await server.fetch(
+      new Request(
+        'https://archive.example/oauth/authorize?response_type=code&redirect_uri=http://evil.example/cb'
+      )
+    );
+    expect(badRedirect.status).toBe(400);
+
+    const badPkce = await server.fetch(
+      new Request(
+        'https://archive.example/oauth/authorize?response_type=code&redirect_uri=https://claude.ai/api/mcp/auth_callback&code_challenge=abc&code_challenge_method=plain'
+      )
+    );
+    expect(badPkce.status).toBe(400);
+
+    const verifier = 'verifier-string-for-pkce-s256-edge-case-tests-1234567890';
+    const challenge = await computePkceS256Challenge(verifier);
+    const badResource = await server.fetch(
+      new Request(
+        `https://archive.example/oauth/authorize?response_type=code&client_id=${encodeURIComponent(dcr.client_id)}&redirect_uri=${encodeURIComponent('https://claude.ai/api/mcp/auth_callback')}&code_challenge=${challenge}&code_challenge_method=S256&resource=https://other.example/mcp`
+      )
+    );
+    expect(badResource.status).toBe(400);
+    expect(((await badResource.json()) as { error: string }).error).toBe('invalid_target');
+
+    const badClient = await server.fetch(
+      new Request(
+        `https://archive.example/oauth/authorize?response_type=code&client_id=${encodeURIComponent(dcr.client_id)}&redirect_uri=${encodeURIComponent('https://chatgpt.com/connector_platform_oauth_redirect')}&code_challenge=${challenge}&code_challenge_method=S256`
+      )
+    );
+    expect(badClient.status).toBe(400);
+    expect(((await badClient.json()) as { error: string }).error).toBe('invalid_client');
+
+    // Authorize POST: unauthenticated 401, invalid CSRF 400, deny decision 302 with error=access_denied
+    const unauthPost = await server.fetch(
+      new Request('https://archive.example/oauth/authorize', { method: 'POST' })
+    );
+    expect(unauthPost.status).toBe(401);
+
+    const badCsrfForm = new URLSearchParams({ csrf_token: 'invalid', decision: 'approve' });
+    const badCsrfPost = await server.fetch(
+      new Request('https://archive.example/oauth/authorize', {
+        method: 'POST',
+        headers: {
+          Origin: 'https://archive.example',
+          Cookie: cookieHeader,
+          'Content-Type': 'application/x-www-form-urlencoded',
+        },
+        body: badCsrfForm.toString(),
+      })
+    );
+    expect(badCsrfPost.status).toBe(400);
+
+    // Get a real CSRF token and test deny + approve
+    const consentGet = await server.fetch(
+      new Request(
+        `https://archive.example/oauth/authorize?response_type=code&client_id=${encodeURIComponent(dcr.client_id)}&redirect_uri=${encodeURIComponent('https://claude.ai/api/mcp/auth_callback')}&code_challenge=${challenge}&code_challenge_method=S256&state=st1`,
+        { headers: { Cookie: cookieHeader } }
+      )
+    );
+    expect(consentGet.status).toBe(200);
+    const consentHtml = await consentGet.text();
+    const csrfMatch = /name="csrf_token"\s+value="([^"]+)"/.exec(consentHtml);
+    expect(csrfMatch?.[1]).toBeTruthy();
+
+    const denyRes = await server.fetch(
+      new Request('https://archive.example/oauth/authorize', {
+        method: 'POST',
+        headers: {
+          Origin: 'https://archive.example',
+          Cookie: cookieHeader,
+          'Content-Type': 'application/x-www-form-urlencoded',
+        },
+        body: new URLSearchParams({ csrf_token: csrfMatch![1]!, decision: 'deny' }).toString(),
+      })
+    );
+    expect(denyRes.status).toBe(302);
+    expect(denyRes.headers.get('Location')).toContain('error=access_denied');
+
+    const approveRes = await server.fetch(
+      new Request('https://archive.example/oauth/authorize', {
+        method: 'POST',
+        headers: {
+          Origin: 'https://archive.example',
+          Cookie: cookieHeader,
+          'Content-Type': 'application/x-www-form-urlencoded',
+        },
+        body: new URLSearchParams({ csrf_token: csrfMatch![1]!, decision: 'approve' }).toString(),
+      })
+    );
+    expect(approveRes.status).toBe(302);
+    const approvedUrl = new URL(approveRes.headers.get('Location')!);
+    const authCode = approvedUrl.searchParams.get('code')!;
+    expect(authCode).toBeTruthy();
+
+    // Token endpoint: JSON malformed 400, unsupported_grant_type 400, missing fields 400, mismatched client/redirect 400, wrong resource 400, wrong PKCE 400, valid JSON exchange 200
+    const badJsonTok = await server.fetch(
+      new Request('https://archive.example/oauth/token', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: '{bad',
+      })
+    );
+    expect(badJsonTok.status).toBe(400);
+
+    const badGrantTok = await server.fetch(
+      new Request('https://archive.example/oauth/token', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ grant_type: 'client_credentials' }),
+      })
+    );
+    expect(badGrantTok.status).toBe(400);
+    expect(((await badGrantTok.json()) as { error: string }).error).toBe('unsupported_grant_type');
+
+    const missingFieldsTok = await server.fetch(
+      new Request('https://archive.example/oauth/token', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ grant_type: 'authorization_code', code: authCode }),
+      })
+    );
+    expect(missingFieldsTok.status).toBe(400);
+
+    const wrongClientTok = await server.fetch(
+      new Request('https://archive.example/oauth/token', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          grant_type: 'authorization_code',
+          code: authCode,
+          client_id: 'wrong-client',
+          redirect_uri: 'https://claude.ai/api/mcp/auth_callback',
+          code_verifier: verifier,
+        }),
+      })
+    );
+    expect(wrongClientTok.status).toBe(400);
+
+    const wrongResourceTok = await server.fetch(
+      new Request('https://archive.example/oauth/token', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          grant_type: 'authorization_code',
+          code: authCode,
+          client_id: dcr.client_id,
+          redirect_uri: 'https://claude.ai/api/mcp/auth_callback',
+          code_verifier: verifier,
+          resource: 'https://wrong.example/mcp',
+        }),
+      })
+    );
+    expect(wrongResourceTok.status).toBe(400);
+
+    const wrongPkceTok = await server.fetch(
+      new Request('https://archive.example/oauth/token', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          grant_type: 'authorization_code',
+          code: authCode,
+          client_id: dcr.client_id,
+          redirect_uri: 'https://claude.ai/api/mcp/auth_callback',
+          code_verifier: 'wrong-verifier-value',
+        }),
+      })
+    );
+    expect(wrongPkceTok.status).toBe(400);
+
+    const okJsonTok = await server.fetch(
+      new Request('https://archive.example/oauth/token', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          grant_type: 'authorization_code',
+          code: authCode,
+          client_id: dcr.client_id,
+          redirect_uri: 'https://claude.ai/api/mcp/auth_callback',
+          code_verifier: verifier,
+          resource: 'https://archive.example/mcp',
+        }),
+      })
+    );
+    expect(okJsonTok.status).toBe(200);
+    const tokJson = (await okJsonTok.json()) as { access_token: string };
+    expect(tokJson.access_token).toBeTruthy();
+
+    // Unsupported MCP-Protocol-Version header -> 400
+    const badProtoRes = await server.fetch(
+      new Request('https://archive.example/mcp', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${tokJson.access_token}`,
+          'MCP-Protocol-Version': '1999-01-01',
+        },
+        body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'ping' }),
+      })
+    );
+    expect(badProtoRes.status).toBe(400);
+
+    // Fresh server with built-in OAuth disabled and external OAuth enabled -> OAuth endpoints return 404, bearer rejected with external OAuth hint
+    const { server: extServer, ports: extPorts } = await makeServer({
+      defaultEnabled: true,
+      defaultAllowAnonymousPublicReads: false,
+      mode: 'public',
+    });
+    await extPorts.pluginSettingsStore!.savePluginSettings({
+      pluginId: MCP_SERVER_PLUGIN_ID,
+      values: {
+        enabled: true,
+        builtin_oauth_enabled: false,
+        allow_anonymous_public_reads: false,
+        max_requests_per_minute: 120,
+        oauth_enabled: true,
+        oauth_issuer_url: 'https://idp.example.org',
+        oauth_audience: 'https://archive.example/mcp',
+      },
+      secretMutations: [],
+      updatedBy: userEmail,
+      updatedAt: '2026-12-04T12:00:00.000Z',
+    });
+
+    const authGet404 = await extServer.fetch(
+      new Request('https://archive.example/oauth/authorize?response_type=code')
+    );
+    expect(authGet404.status).toBe(404);
+    const authPost404 = await extServer.fetch(
+      new Request('https://archive.example/oauth/authorize', { method: 'POST' })
+    );
+    expect(authPost404.status).toBe(404);
+    const tok404 = await extServer.fetch(
+      new Request('https://archive.example/oauth/token', { method: 'POST' })
+    );
+    expect(tok404.status).toBe(404);
+
+    const extOauthHint = await extServer.fetch(
+      new Request('https://archive.example/mcp', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: 'Bearer some-external-jwt',
+        },
+        body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'ping' }),
+      })
+    );
+    expect(extOauthHint.status).toBe(401);
+    expect(((await extOauthHint.json()) as { error: string }).error).toContain('External OAuth');
+  });
 });
