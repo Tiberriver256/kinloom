@@ -154,6 +154,7 @@ export function createRecipesUiPlugin(options: RecipesUiPluginOptions = {}): Kin
     routes: [
       {
         path: basePath,
+        pageTitle: options.pageTitle?.trim() || 'Family Recipe Box',
         navLabel: options.navLabel?.trim() || 'Recipes',
         navMatchPrefix: basePath,
         navIcon: RecipeBookIcon,
@@ -163,18 +164,22 @@ export function createRecipesUiPlugin(options: RecipesUiPluginOptions = {}): Kin
       },
       {
         path: `${basePath}/favorites`,
+        pageTitle: 'Favorite Recipes',
         component: RecipeFavoritesPage,
       },
       {
         path: `${basePath}/new`,
+        pageTitle: 'Add Family Recipe',
         component: RecipeCreatePage,
       },
       {
         path: `${basePath}/:slug/edit`,
+        pageTitle: 'Edit Family Recipe',
         component: RecipeEditPage,
       },
       {
         path: `${basePath}/:slug`,
+        pageTitle: 'Recipe',
         component: RecipeDetailPage,
       },
     ],

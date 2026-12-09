@@ -264,6 +264,8 @@ export type {
   TutorialLauncher,
 } from './context/OnboardingContext.js';
 export { OnboardingProvider, useOnboarding, useOptionalOnboarding } from './context/OnboardingContext.js';
+export type { UseDocumentTitleOptions } from './hooks/useDocumentTitle.js';
+export { formatDocumentTitle, useDocumentTitle } from './hooks/useDocumentTitle.js';
 export type { ThemePreferenceState } from './hooks/useThemePreference.js';
 export {
   applyThemeToDocument,

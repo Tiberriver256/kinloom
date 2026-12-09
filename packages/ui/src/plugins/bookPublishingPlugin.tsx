@@ -113,6 +113,7 @@ export function createBookPublishingPlugin(options: BookPublishingUiPluginOption
     routes: [
       {
         path: '/books',
+        pageTitle: 'Family Book',
         navLabel: 'Family Book',
         navMatchPrefix: '/books',
         navIcon: FamilyBookIcon,

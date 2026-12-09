@@ -10,8 +10,10 @@ import type { EntityEditDrawerSection } from '../components/wiki/EntityEditDrawe
 import type { WikiEntityTab } from '../components/wiki/WikiActionBar.js';
 import { useArchiveData } from '../context/ArchiveDataContext.js';
 import { useArchiveUi } from '../context/ArchiveUiContext.js';
+import { useDocumentTitle } from '../hooks/useDocumentTitle.js';
 import { cx, joinClasses } from '../lib/cx.js';
 import { formatGeographicCoordinates } from '../lib/timeFormatting.js';
+import { KINLOOM_VOCABULARY } from '../lib/vocabulary.js';
 import { PluginSlot } from '../plugins/PluginContext.js';
 import layoutStyles from '../styles/Layout.module.css';
 import placeStyles from './PlacePage.module.css';
@@ -44,6 +46,7 @@ export const PlacePage: React.FC = () => {
   const { slug } = useParams<{ slug: string }>();
   const [searchParams, setSearchParams] = useSearchParams();
   const {
+    siteConfig,
     bundle,
     baseUrl,
     capabilities,
@@ -106,6 +109,16 @@ export const PlacePage: React.FC = () => {
 
   const place = slug ? placesBySlug.get(slug) : undefined;
   useRecordPlaceRecentlyViewed(place);
+
+  const placePageTitle = loading
+    ? undefined
+    : error || !bundle || !place
+      ? KINLOOM_VOCABULARY.place.notFoundHeading
+      : place.name;
+  useDocumentTitle(placePageTitle, {
+    siteTitle: siteConfig.site.title,
+    enabled: !loading,
+  });
 
   const {
     ancestorIds,

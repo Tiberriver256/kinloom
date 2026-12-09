@@ -78,6 +78,8 @@ export interface KinloomOnboardingStep {
 
 export interface KinloomUiPluginRoute {
   readonly path: string;
+  /** Optional browser document title label for this route; falls back to `navLabel` when omitted. */
+  readonly pageTitle?: string | undefined;
   readonly navLabel?: string | undefined;
   /** Prefix used to keep the top-bar nav pill active across nested sub-routes (for example '/recipes'). */
   readonly navMatchPrefix?: string | undefined;

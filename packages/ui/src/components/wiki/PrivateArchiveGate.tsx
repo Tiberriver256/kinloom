@@ -1,6 +1,7 @@
 import type React from 'react';
 import { useEffect, useState } from 'react';
 import { useArchiveData } from '../../context/ArchiveDataContext.js';
+import { useDocumentTitle } from '../../hooks/useDocumentTitle.js';
 import { cx } from '../../lib/cx.js';
 import { KinloomFooter, KinloomMark } from '../KinloomFooter.js';
 import { AuthSignInFlow, type AuthSignInFlowProps } from './AuthSignInFlow.js';
@@ -117,12 +118,9 @@ export const PrivateArchiveGate: React.FC<PrivateArchiveGateProps> = ({
     resolvedInviteToken && !inviteLoading && invitePreview && invitePreview.status !== 'active'
   );
 
-  useEffect(() => {
-    const archiveTitle = siteConfig.site.title.trim();
-    if (archiveTitle) {
-      document.title = isActiveInvite ? `Invitation — ${archiveTitle}` : `Sign In — ${archiveTitle}`;
-    }
-  }, [isActiveInvite, siteConfig.site.title]);
+  useDocumentTitle(isActiveInvite ? 'Invitation' : 'Sign In', {
+    siteTitle: siteConfig.site.title,
+  });
 
   const canSignInWithGoogle = Boolean(authProviders.google && dataSource.getGoogleSignInUrl?.('/'));
   const destinationCopy = !isActiveInvite
