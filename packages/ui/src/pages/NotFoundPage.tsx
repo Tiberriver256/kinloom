@@ -1,11 +1,11 @@
 import type React from 'react';
-import { useEffect } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import { ExplorerTopBar } from '../components/ExplorerTopBar.js';
 import { KinloomFooter } from '../components/KinloomFooter.js';
 import { middleTruncateUrl } from '../components/shareHelpers.js';
 import { useArchiveData } from '../context/ArchiveDataContext.js';
 import { useArchiveUi } from '../context/ArchiveUiContext.js';
+import { useDocumentTitle } from '../hooks/useDocumentTitle.js';
 import { cx, joinClasses } from '../lib/cx.js';
 import { KINLOOM_VOCABULARY } from '../lib/vocabulary.js';
 import layoutStyles from '../styles/Layout.module.css';
@@ -18,10 +18,7 @@ export const NotFoundPage: React.FC = () => {
   const fullMissingPath = `${location.pathname}${location.search}`;
   const displayMissingPath = middleTruncateUrl(fullMissingPath, 48);
 
-  useEffect(() => {
-    const archiveTitle = siteConfig.site.title.trim();
-    document.title = archiveTitle ? `Page Not Found — ${archiveTitle}` : 'Page Not Found';
-  }, [siteConfig.site.title]);
+  useDocumentTitle('Page Not Found', { siteTitle: siteConfig.site.title });
 
   return (
     <div className={cx(layoutStyles, 'page-shell')}>

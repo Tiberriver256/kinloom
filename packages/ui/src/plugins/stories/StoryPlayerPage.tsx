@@ -5,6 +5,8 @@ import { Link, useNavigate, useParams } from 'react-router-dom';
 import { ArchivalEmptyState, ArchivalModal, ArchivalToast } from '../../components/ArchivalPrimitives.js';
 import { ExplorerTopBar } from '../../components/ExplorerTopBar.js';
 import { KinloomFooter } from '../../components/KinloomFooter.js';
+import { useArchiveData } from '../../context/ArchiveDataContext.js';
+import { useDocumentTitle } from '../../hooks/useDocumentTitle.js';
 import { cx } from '../../lib/cx.js';
 import {
   clampBeatIndex,
@@ -1039,10 +1041,17 @@ const StoryDraftEditorPanel: React.FC<{
 export const StoryPlayerPage: React.FC = () => {
   const { slug } = useParams<{ slug: string }>();
   const navigate = useNavigate();
+  const { siteConfig } = useArchiveData();
   const { client, basePath } = useStoriesPlugin();
   const [publishedStory, setPublishedStory] = useState<SpecialtyStory | null>(null);
   const [story, setStory] = useState<SpecialtyStory | null>(null);
   const [loading, setLoading] = useState(true);
+
+  const storyPageTitle = story?.title ?? (!loading ? 'Story Not Found' : undefined);
+  useDocumentTitle(storyPageTitle, {
+    siteTitle: siteConfig.site.title,
+    enabled: !loading && Boolean(storyPageTitle),
+  });
 
   const [editing, setEditing] = useState(false);
   const [draftBaseline, setDraftBaseline] = useState<StoryEditorDraft | null>(null);
