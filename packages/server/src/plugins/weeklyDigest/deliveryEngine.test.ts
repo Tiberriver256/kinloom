@@ -413,4 +413,47 @@ describe('processDigestRunChunk', () => {
     expect(missingSenderRes.sentCount).toBe(1);
     expect(missingSenderRes.failedCount).toBe(1);
   });
+
+  it('flushes partial Cloudflare Email outcomes via finally when an unexpected error interrupts the loop', async () => {
+    const store = new InMemoryWeeklyDigestStore();
+    const run = makeRun({ run_id: 'run_cf_finally', recipient_count: 2 });
+    await store.createRunWithDeliveries({
+      run,
+      recipientEmails: ['alex@example.com', 'steward@example.org'],
+    });
+
+    let calls = 0;
+    const explodingClock = () => {
+      calls += 1;
+      // 1st call: startWallMs, 2nd call: 1st recipient budget check, 3rd call: 2nd recipient throws unexpectedly
+      if (calls === 3) {
+        throw new Error('unexpected clock failure');
+      }
+      return 1_000;
+    };
+    const emailSender: EmailSender = {
+      sendMagicLink: async () => {},
+      sendEmail: async () => ({ messageId: 'cf_msg_1' }),
+    };
+
+    await expect(
+      processDigestRunChunk({
+        store,
+        run,
+        provider: 'cloudflare_email',
+        fromEmail: 'updates@archive.example.org',
+        fromName: 'Archive Updates',
+        siteOrigin: SITE_ORIGIN,
+        hmacSecret: HMAC_SECRET,
+        emailSender,
+        leaseOwner: 'cron-cf-finally',
+        nowDate: new Date('2026-12-06T14:01:00.000Z'),
+        nowMsImpl: explodingClock,
+      })
+    ).rejects.toThrow('unexpected clock failure');
+
+    const deliveries = await store.listDeliveriesForRun('run_cf_finally');
+    expect(deliveries.find((d) => d.email === 'alex@example.com')?.status).toBe('sent');
+    expect(deliveries.find((d) => d.email === 'steward@example.org')?.status).toBe('sending');
+  });
 });

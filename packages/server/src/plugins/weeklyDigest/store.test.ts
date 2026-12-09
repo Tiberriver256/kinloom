@@ -554,6 +554,172 @@ function runWeeklyDigestStoreContractSuite(
         dispose?.();
       }
     });
+
+    it('loads subscriber nonces in chunks of <= 80, records mixed chunk outcomes atomically, and aggregates delivery status counts', async () => {
+      const { store, dispose } = factory();
+      try {
+        expect(await store.getSubscriberNonces([])).toEqual(new Map());
+
+        // Seed 95 subscribers (> 80 to exercise IN-clause chunking)
+        const seededEmails: string[] = [];
+        for (let i = 0; i < 95; i += 1) {
+          const email = `member-${String(i).padStart(3, '0')}@example.com`;
+          seededEmails.push(email);
+          await store.upsertSubscriber({
+            email,
+            subscribed: true,
+            consent_source: i === 0 ? 'onboarding' : 'self_opt_in',
+            display_name: i === 0 ? 'Member Zero' : null,
+            nowIso: '2026-12-01T10:00:00.000Z',
+          });
+        }
+        // Bump nonce for member-000 to 2 and member-094 to 3
+        await store.upsertSubscriber({
+          email: 'member-000@example.com',
+          subscribed: true,
+          consent_source: 'self_opt_in',
+          bumpNonce: true,
+          nowIso: '2026-12-02T10:00:00.000Z',
+        });
+        await store.upsertSubscriber({
+          email: 'member-094@example.com',
+          subscribed: true,
+          consent_source: 'self_opt_in',
+          bumpNonce: true,
+          nowIso: '2026-12-02T10:00:00.000Z',
+        });
+        await store.upsertSubscriber({
+          email: 'member-094@example.com',
+          subscribed: true,
+          consent_source: 'self_opt_in',
+          bumpNonce: true,
+          nowIso: '2026-12-03T10:00:00.000Z',
+        });
+
+        const nonces = await store.getSubscriberNonces([
+          '  MEMBER-000@Example.com ',
+          ...seededEmails,
+          'missing@example.org',
+          'member-094@example.com',
+        ]);
+        expect(nonces.size).toBe(95);
+        expect(nonces.get('member-000@example.com')).toBe(2);
+        expect(nonces.get('member-050@example.com')).toBe(1);
+        expect(nonces.get('member-094@example.com')).toBe(3);
+        expect(nonces.has('missing@example.org')).toBe(false);
+
+        // Delivery status counts on missing run
+        expect(await store.getDeliveryStatusCounts('missing_run')).toEqual({
+          pending: 0,
+          sending: 0,
+          sent: 0,
+          failed_transient: 0,
+          failed_permanent: 0,
+        });
+
+        await store.createRunWithDeliveries({
+          run: makeRun({ run_id: 'run_outcomes', recipient_count: 5 }),
+          recipientEmails: [
+            'member-000@example.com',
+            'member-001@example.com',
+            'member-002@example.com',
+            'member-003@example.com',
+            'member-004@example.com',
+          ],
+        });
+
+        // Empty recordChunkOutcomes is a no-op
+        await store.recordChunkOutcomes({
+          runId: 'run_outcomes',
+          sent: [],
+          failed: [],
+          suppressions: [],
+        });
+
+        // Claim 4 of 5 so 1 remains pending and 1 stays sending after recording 3 outcomes
+        const claimed = await store.claimDeliveriesForChunk({
+          runId: 'run_outcomes',
+          leaseOwner: 'worker-1',
+          chunkIndex: 0,
+          limit: 4,
+          nowIso: '2026-12-06T14:00:00.000Z',
+        });
+        expect(claimed.length).toBe(4);
+
+        await store.recordChunkOutcomes({
+          runId: 'run_outcomes',
+          sent: [
+            {
+              email: 'MEMBER-001@example.com',
+              messageId: 're_msg_1',
+              nowIso: '2026-12-06T14:01:00.000Z',
+            },
+          ],
+          failed: [
+            {
+              email: 'member-002@example.com',
+              permanent: false,
+              errorCode: 'RATE_LIMIT',
+              errorMessage: '429 retry later',
+              nextRetryAt: '2026-12-06T14:16:00.000Z',
+            },
+            {
+              email: 'member-000@example.com',
+              permanent: true,
+              errorCode: 'BOUNCE',
+              errorMessage: 'hard bounce',
+              nextRetryAt: '2026-12-06T15:00:00.000Z',
+            },
+          ],
+          suppressions: [
+            {
+              email: 'member-000@example.com',
+              reason: 'provider_suppressed',
+              nowIso: '2026-12-06T14:01:00.000Z',
+            },
+            {
+              email: 'NEW-BOUNCE@example.org',
+              reason: 'provider_suppressed',
+              nowIso: '2026-12-06T14:01:00.000Z',
+            },
+          ],
+        });
+
+        expect(await store.getDeliveryStatusCounts('run_outcomes')).toEqual({
+          pending: 1,
+          sending: 1,
+          sent: 1,
+          failed_transient: 1,
+          failed_permanent: 1,
+        });
+
+        const deliveries = await store.listDeliveriesForRun('run_outcomes');
+        const sentRow = deliveries.find((d) => d.email === 'member-001@example.com');
+        const transientRow = deliveries.find((d) => d.email === 'member-002@example.com');
+        const permRow = deliveries.find((d) => d.email === 'member-000@example.com');
+        expect(sentRow?.status).toBe('sent');
+        expect(sentRow?.provider_message_id).toBe('re_msg_1');
+        expect(transientRow?.status).toBe('failed_transient');
+        expect(transientRow?.next_retry_at).toBe('2026-12-06T14:16:00.000Z');
+        expect(permRow?.status).toBe('failed_permanent');
+        expect(permRow?.next_retry_at).toBeNull();
+
+        const suppressedExisting = await store.getSubscriber('member-000@example.com');
+        expect(suppressedExisting?.subscribed).toBe(false);
+        expect(suppressedExisting?.subscription_nonce).toBe(3);
+        expect(suppressedExisting?.consent_source).toBe('onboarding');
+        expect(suppressedExisting?.display_name).toBe('Member Zero');
+        expect(suppressedExisting?.suppression_reason).toBe('provider_suppressed');
+
+        const suppressedNew = await store.getSubscriber('new-bounce@example.org');
+        expect(suppressedNew?.subscribed).toBe(false);
+        expect(suppressedNew?.subscription_nonce).toBe(2);
+        expect(suppressedNew?.consent_source).toBe('self_opt_in');
+        expect(suppressedNew?.suppression_reason).toBe('provider_suppressed');
+      } finally {
+        dispose?.();
+      }
+    });
   });
 }
 
@@ -675,8 +841,23 @@ describe('SqlWeeklyDigestStore defensive error and sparse-row mapping', () => {
       })
     ).toBe(0);
     expect(await store.purgeOldDeliveries('2026-12-06T14:00:00.000Z')).toBe(0);
+    expect(await store.getSubscriberNonces(['alex@example.com'])).toEqual(new Map());
+    expect(await store.getDeliveryStatusCounts('r')).toEqual({
+      pending: 0,
+      sending: 0,
+      sent: 0,
+      failed_transient: 0,
+      failed_permanent: 0,
+    });
+
+    const sparseBatchPort: PluginDatabasePort = {
+      ...failingPort,
+      async batch(statements: readonly PluginSqlStatement[]): Promise<readonly PluginSqlRunResult[]> {
+        return statements.map(() => ({ changes: undefined as unknown as number }));
+      },
+    };
     expect(
-      await store.claimDeliveriesForChunk({
+      await new SqlWeeklyDigestStore(sparseBatchPort).claimDeliveriesForChunk({
         runId: 'r',
         leaseOwner: 'w',
         chunkIndex: 0,
@@ -684,5 +865,68 @@ describe('SqlWeeklyDigestStore defensive error and sparse-row mapping', () => {
         nowIso: '2026-12-06T14:00:00.000Z',
       })
     ).toEqual([]);
+  });
+
+  it('omits contended rows during batched CAS claimDeliveriesForChunk and chunks batches > 100 statements', async () => {
+    const { port, close } = createNodeSqliteDigestDb();
+    try {
+      const store = new SqlWeeklyDigestStore(port);
+      await store.createRunWithDeliveries({
+        run: makeRun({ run_id: 'run_cas', recipient_count: 4 }),
+        recipientEmails: ['a@example.com', 'b@example.com', 'c@example.com', 'd@example.com'],
+      });
+
+      // Simulate a concurrent worker claiming b@ and d@ between candidate SELECT and batched CAS UPDATE
+      let injectedContention = false;
+      const contendedPort: PluginDatabasePort = {
+        ...port,
+        async batch(statements: readonly PluginSqlStatement[]): Promise<readonly PluginSqlRunResult[]> {
+          if (!injectedContention) {
+            injectedContention = true;
+            await port.run(
+              `UPDATE plugin_weekly_digest_deliveries
+               SET status = 'sending', claimed_by = 'other-worker', claimed_at = '2026-12-06T14:00:00.000Z', attempt_count = 1
+               WHERE run_id = 'run_cas' AND email IN ('b@example.com', 'd@example.com')`
+            );
+          }
+          return port.batch(statements);
+        },
+      };
+
+      const contendedStore = new SqlWeeklyDigestStore(contendedPort);
+      const claimed = await contendedStore.claimDeliveriesForChunk({
+        runId: 'run_cas',
+        leaseOwner: 'worker-1',
+        chunkIndex: 2,
+        limit: 4,
+        nowIso: '2026-12-06T14:00:01.000Z',
+      });
+      expect(claimed.map((row) => row.email)).toEqual(['a@example.com', 'c@example.com']);
+      expect(claimed.every((row) => row.attempt_count === 1 && row.chunk_index === 2)).toBe(true);
+
+      // Verify executeBatchedStatements chunks > 100 statements into <= 100 per db.batch call
+      const batchSizes: number[] = [];
+      const trackingPort: PluginDatabasePort = {
+        ...port,
+        async batch(statements: readonly PluginSqlStatement[]): Promise<readonly PluginSqlRunResult[]> {
+          batchSizes.push(statements.length);
+          return port.batch(statements);
+        },
+      };
+      const trackingStore = new SqlWeeklyDigestStore(trackingPort);
+      await trackingStore.recordChunkOutcomes({
+        runId: 'run_cas',
+        sent: Array.from({ length: 105 }, (_, i) => ({
+          email: `bulk-${i}@example.com`,
+          messageId: `msg_${i}`,
+          nowIso: '2026-12-06T14:05:00.000Z',
+        })),
+        failed: [],
+        suppressions: [],
+      });
+      expect(batchSizes).toEqual([100, 5]);
+    } finally {
+      close();
+    }
   });
 });

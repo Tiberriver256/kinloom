@@ -1,4 +1,4 @@
-import type { PluginDatabasePort } from '@kinloom/core';
+import type { PluginDatabasePort, PluginSqlRunResult, PluginSqlStatement } from '@kinloom/core';
 
 export type DigestConsentSource = 'self_opt_in' | 'onboarding';
 export type DigestSuppressionReason = 'hard_bounce' | 'complaint' | 'provider_suppressed';
@@ -79,8 +79,44 @@ export interface CreateRunWithDeliveriesInput {
   readonly recipientEmails: readonly string[];
 }
 
+export interface DeliveryStatusCounts {
+  readonly pending: number;
+  readonly sending: number;
+  readonly sent: number;
+  readonly failed_transient: number;
+  readonly failed_permanent: number;
+}
+
+export interface DeliverySentOutcome {
+  readonly email: string;
+  readonly messageId: string | null;
+  readonly nowIso: string;
+}
+
+export interface DeliveryFailedOutcome {
+  readonly email: string;
+  readonly permanent: boolean;
+  readonly errorCode: string;
+  readonly errorMessage: string;
+  readonly nextRetryAt: string | null;
+}
+
+export interface SubscriberSuppressionOutcome {
+  readonly email: string;
+  readonly reason: DigestSuppressionReason;
+  readonly nowIso: string;
+}
+
+export interface RecordChunkOutcomesInput {
+  readonly runId: string;
+  readonly sent: readonly DeliverySentOutcome[];
+  readonly failed: readonly DeliveryFailedOutcome[];
+  readonly suppressions: readonly SubscriberSuppressionOutcome[];
+}
+
 export interface WeeklyDigestStore {
   getSubscriber(email: string): Promise<DigestSubscriberRow | null>;
+  getSubscriberNonces(emails: readonly string[]): Promise<ReadonlyMap<string, number>>;
   listSubscribers(): Promise<readonly DigestSubscriberRow[]>;
   upsertSubscriber(input: {
     readonly email: string;
@@ -122,6 +158,7 @@ export interface WeeklyDigestStore {
   }): Promise<void>;
 
   listDeliveriesForRun(runId: string): Promise<readonly DigestDeliveryRow[]>;
+  getDeliveryStatusCounts(runId: string): Promise<DeliveryStatusCounts>;
   reconcileStaleSendingDeliveries(params: {
     readonly runId: string;
     readonly currentLeaseOwner: string;
@@ -150,6 +187,7 @@ export interface WeeklyDigestStore {
     readonly errorMessage: string;
     readonly nextRetryAt: string | null;
   }): Promise<void>;
+  recordChunkOutcomes(input: RecordChunkOutcomesInput): Promise<void>;
 
   listIncludedBatchIds(): Promise<ReadonlySet<string>>;
   recordIncludedBatches(runId: string, batchIds: readonly string[], nowIso: string): Promise<void>;
@@ -172,6 +210,19 @@ export class InMemoryWeeklyDigestStore implements WeeklyDigestStore {
 
   async getSubscriber(email: string): Promise<DigestSubscriberRow | null> {
     return this.subscribers.get(email.trim().toLowerCase()) ?? null;
+  }
+
+  async getSubscriberNonces(emails: readonly string[]): Promise<ReadonlyMap<string, number>> {
+    const result = new Map<string, number>();
+    for (const raw of emails) {
+      const key = raw.trim().toLowerCase();
+      if (result.has(key)) continue;
+      const sub = this.subscribers.get(key);
+      if (sub) {
+        result.set(key, sub.subscription_nonce);
+      }
+    }
+    return result;
   }
 
   async listSubscribers(): Promise<readonly DigestSubscriberRow[]> {
@@ -366,6 +417,22 @@ export class InMemoryWeeklyDigestStore implements WeeklyDigestStore {
     return runMap ? [...runMap.values()] : [];
   }
 
+  async getDeliveryStatusCounts(runId: string): Promise<DeliveryStatusCounts> {
+    const counts = {
+      pending: 0,
+      sending: 0,
+      sent: 0,
+      failed_transient: 0,
+      failed_permanent: 0,
+    };
+    const runMap = this.deliveries.get(runId);
+    if (!runMap) return counts;
+    for (const row of runMap.values()) {
+      counts[row.status] += 1;
+    }
+    return counts;
+  }
+
   async reconcileStaleSendingDeliveries(params: {
     readonly runId: string;
     readonly currentLeaseOwner: string;
@@ -473,6 +540,30 @@ export class InMemoryWeeklyDigestStore implements WeeklyDigestStore {
     });
   }
 
+  async recordChunkOutcomes(input: RecordChunkOutcomesInput): Promise<void> {
+    for (const item of input.sent) {
+      await this.markDeliverySent({
+        runId: input.runId,
+        email: item.email,
+        messageId: item.messageId,
+        nowIso: item.nowIso,
+      });
+    }
+    for (const item of input.failed) {
+      await this.markDeliveryFailed({
+        runId: input.runId,
+        email: item.email,
+        permanent: item.permanent,
+        errorCode: item.errorCode,
+        errorMessage: item.errorMessage,
+        nextRetryAt: item.nextRetryAt,
+      });
+    }
+    for (const item of input.suppressions) {
+      await this.suppressSubscriber(item.email, item.reason, item.nowIso);
+    }
+  }
+
   async listIncludedBatchIds(): Promise<ReadonlySet<string>> {
     return new Set(this.includedBatches);
   }
@@ -568,12 +659,33 @@ function mapDeliveryRow(row: Record<string, unknown>): DigestDeliveryRow {
   };
 }
 
+const SQL_IN_CLAUSE_CHUNK_SIZE = 80;
+const SQL_BATCH_STATEMENT_LIMIT = 100;
+
 /**
  * D1-backed implementation using `PluginDatabasePort` (all statements strictly scoped
  * to `plugin_weekly_digest_*`).
  */
 export class SqlWeeklyDigestStore implements WeeklyDigestStore {
   constructor(private readonly db: PluginDatabasePort) {}
+
+  private async executeBatchedStatements(
+    statements: readonly PluginSqlStatement[]
+  ): Promise<readonly PluginSqlRunResult[]> {
+    if (statements.length === 0) {
+      return [];
+    }
+    if (statements.length <= SQL_BATCH_STATEMENT_LIMIT) {
+      return this.db.batch(statements);
+    }
+    const allResults: PluginSqlRunResult[] = [];
+    for (let offset = 0; offset < statements.length; offset += SQL_BATCH_STATEMENT_LIMIT) {
+      const slice = statements.slice(offset, offset + SQL_BATCH_STATEMENT_LIMIT);
+      const batchResults = await this.db.batch(slice);
+      allResults.push(...batchResults);
+    }
+    return allResults;
+  }
 
   async getSubscriber(email: string): Promise<DigestSubscriberRow | null> {
     const row = await this.db.first<Record<string, unknown>>(
@@ -582,6 +694,32 @@ export class SqlWeeklyDigestStore implements WeeklyDigestStore {
       (r) => r
     );
     return row ? mapSubscriberRow(row) : null;
+  }
+
+  async getSubscriberNonces(emails: readonly string[]): Promise<ReadonlyMap<string, number>> {
+    const uniqueEmails = [...new Set(emails.map((email) => email.trim().toLowerCase()))];
+    const nonces = new Map<string, number>();
+    if (uniqueEmails.length === 0) {
+      return nonces;
+    }
+    for (let offset = 0; offset < uniqueEmails.length; offset += SQL_IN_CLAUSE_CHUNK_SIZE) {
+      const slice = uniqueEmails.slice(offset, offset + SQL_IN_CLAUSE_CHUNK_SIZE);
+      const placeholders = slice.map(() => '?').join(', ');
+      const rows = await this.db.query<{ readonly email: string; readonly subscription_nonce: number }>(
+        `SELECT email, subscription_nonce FROM plugin_weekly_digest_subscribers WHERE email IN (${placeholders})`,
+        slice,
+        (r) => ({
+          email: String(r['email'] ?? ''),
+          subscription_nonce: Number(r['subscription_nonce'] ?? 1),
+        })
+      );
+      for (const row of rows) {
+        if (row.email) {
+          nonces.set(row.email, row.subscription_nonce);
+        }
+      }
+    }
+    return nonces;
   }
 
   async listSubscribers(): Promise<readonly DigestSubscriberRow[]> {
@@ -851,6 +989,36 @@ export class SqlWeeklyDigestStore implements WeeklyDigestStore {
     return rows.map(mapDeliveryRow);
   }
 
+  async getDeliveryStatusCounts(runId: string): Promise<DeliveryStatusCounts> {
+    const rows = await this.db.query<{ readonly status: string; readonly cnt: number }>(
+      'SELECT status, COUNT(*) AS cnt FROM plugin_weekly_digest_deliveries WHERE run_id = ? GROUP BY status',
+      [runId],
+      (r) => ({
+        status: String(r['status'] ?? ''),
+        cnt: Number(r['cnt'] ?? 0),
+      })
+    );
+    const counts = {
+      pending: 0,
+      sending: 0,
+      sent: 0,
+      failed_transient: 0,
+      failed_permanent: 0,
+    };
+    for (const row of rows) {
+      if (
+        row.status === 'pending' ||
+        row.status === 'sending' ||
+        row.status === 'sent' ||
+        row.status === 'failed_transient' ||
+        row.status === 'failed_permanent'
+      ) {
+        counts[row.status] = row.cnt;
+      }
+    }
+    return counts;
+  }
+
   async reconcileStaleSendingDeliveries(params: {
     readonly runId: string;
     readonly currentLeaseOwner: string;
@@ -894,23 +1062,28 @@ export class SqlWeeklyDigestStore implements WeeklyDigestStore {
       [params.runId, params.nowIso, params.limit],
       (r) => r
     );
-    const claimed: DigestDeliveryRow[] = [];
-    for (const raw of candidates) {
-      const row = mapDeliveryRow(raw);
-      const nextChunkIdx = row.chunk_index ?? params.chunkIndex;
-      const res = await this.db.run(
-        `UPDATE plugin_weekly_digest_deliveries
-         SET status = 'sending', claimed_by = ?, claimed_at = ?, chunk_index = ?, attempt_count = attempt_count + 1
+    if (candidates.length === 0) {
+      return [];
+    }
+    const candidateRows = candidates.map(mapDeliveryRow);
+    const statements: PluginSqlStatement[] = candidateRows.map((row) => ({
+      sql: `UPDATE plugin_weekly_digest_deliveries
+         SET status = 'sending', claimed_by = ?, claimed_at = ?, chunk_index = COALESCE(chunk_index, ?), attempt_count = attempt_count + 1
          WHERE run_id = ? AND email = ? AND status IN ('pending', 'failed_transient')`,
-        [params.leaseOwner, params.nowIso, nextChunkIdx, params.runId, row.email]
-      );
-      if ((res.changes ?? 0) === 1) {
+      params: [params.leaseOwner, params.nowIso, params.chunkIndex, params.runId, row.email],
+    }));
+    const results = await this.executeBatchedStatements(statements);
+    const claimed: DigestDeliveryRow[] = [];
+    for (let i = 0; i < candidateRows.length; i += 1) {
+      const row = candidateRows[i];
+      if (!row) continue;
+      if ((results[i]?.changes ?? 0) === 1) {
         claimed.push({
           ...row,
           status: 'sending',
           claimed_by: params.leaseOwner,
           claimed_at: params.nowIso,
-          chunk_index: nextChunkIdx,
+          chunk_index: row.chunk_index ?? params.chunkIndex,
           attempt_count: row.attempt_count + 1,
         });
       }
@@ -953,6 +1126,50 @@ export class SqlWeeklyDigestStore implements WeeklyDigestStore {
         params.email.trim().toLowerCase(),
       ]
     );
+  }
+
+  async recordChunkOutcomes(input: RecordChunkOutcomesInput): Promise<void> {
+    const statements: PluginSqlStatement[] = [];
+    for (const item of input.sent) {
+      statements.push({
+        sql: `UPDATE plugin_weekly_digest_deliveries
+         SET status = 'sent', provider_message_id = ?, sent_at = ?, error_code = NULL, error_message = NULL
+         WHERE run_id = ? AND email = ?`,
+        params: [item.messageId, item.nowIso, input.runId, item.email.trim().toLowerCase()],
+      });
+    }
+    for (const item of input.failed) {
+      statements.push({
+        sql: `UPDATE plugin_weekly_digest_deliveries
+         SET status = ?, error_code = ?, error_message = ?, next_retry_at = ?
+         WHERE run_id = ? AND email = ?`,
+        params: [
+          item.permanent ? 'failed_permanent' : 'failed_transient',
+          item.errorCode,
+          item.errorMessage,
+          item.permanent ? null : item.nextRetryAt,
+          input.runId,
+          item.email.trim().toLowerCase(),
+        ],
+      });
+    }
+    for (const item of input.suppressions) {
+      statements.push({
+        sql: `INSERT INTO plugin_weekly_digest_subscribers (
+          email, subscribed, consent_source, subscription_nonce, display_name,
+          subscribed_at, unsubscribed_at, suppressed_at, suppression_reason, updated_at
+        ) VALUES (?, 0, 'self_opt_in', 2, NULL, NULL, ?, ?, ?, ?)
+        ON CONFLICT(email) DO UPDATE SET
+          subscribed = 0,
+          subscription_nonce = plugin_weekly_digest_subscribers.subscription_nonce + 1,
+          unsubscribed_at = excluded.unsubscribed_at,
+          suppressed_at = excluded.suppressed_at,
+          suppression_reason = excluded.suppression_reason,
+          updated_at = excluded.updated_at`,
+        params: [item.email.trim().toLowerCase(), item.nowIso, item.nowIso, item.reason, item.nowIso],
+      });
+    }
+    await this.executeBatchedStatements(statements);
   }
 
   async listIncludedBatchIds(): Promise<ReadonlySet<string>> {

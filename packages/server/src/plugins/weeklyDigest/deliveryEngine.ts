@@ -5,7 +5,13 @@
 
 import type { EmailSender } from '@kinloom/core';
 import { RESEND_MAX_BATCH_SIZE, sendResendEmailBatch } from './resendSender.js';
-import type { DigestRunRow, WeeklyDigestStore } from './store.js';
+import type {
+  DeliveryFailedOutcome,
+  DeliverySentOutcome,
+  DigestRunRow,
+  SubscriberSuppressionOutcome,
+  WeeklyDigestStore,
+} from './store.js';
 import { sanitizeDigestError, signDigestToken } from './unsubscribeToken.js';
 
 export type DigestDeliveryProvider = 'cloudflare_email' | 'resend';
@@ -125,9 +131,9 @@ export async function processDigestRunChunk(options: ProcessRunChunkOptions): Pr
 
   // Finalize runs older than 48h cleanly to partial_complete
   if (Number.isFinite(startedAtMs) && nowMs - startedAtMs >= RUN_RESUME_DEADLINE_MS) {
-    const allDeliveries = await options.store.listDeliveriesForRun(options.run.run_id);
-    const sentCount = allDeliveries.filter((d) => d.status === 'sent').length;
-    const failedCount = allDeliveries.filter((d) => d.status !== 'sent').length;
+    const counts = await options.store.getDeliveryStatusCounts(options.run.run_id);
+    const sentCount = counts.sent;
+    const failedCount = counts.pending + counts.sending + counts.failed_transient + counts.failed_permanent;
     await options.store.updateRunProgress({
       runId: options.run.run_id,
       status: sentCount > 0 ? 'partial_complete' : 'failed',
@@ -218,12 +224,13 @@ export async function processDigestRunChunk(options: ProcessRunChunkOptions): Pr
   const wallBudgetMs = options.wallClockBudgetMs ?? 20_000;
 
   if (claimed.length > 0) {
+    const subscriberNonces = await options.store.getSubscriberNonces(claimed.map((row) => row.email));
+
     if (options.provider === 'resend') {
       const apiKey = options.resendApiKey ?? '';
       const batchItems = [];
       for (const row of claimed) {
-        const sub = await options.store.getSubscriber(row.email);
-        const nonce = sub?.subscription_nonce ?? 1;
+        const nonce = subscriberNonces.get(row.email) ?? 1;
         const token = await signDigestToken(
           {
             purpose: 'unsub',
@@ -260,13 +267,16 @@ export async function processDigestRunChunk(options: ProcessRunChunkOptions): Pr
         ...(options.sleepImpl ? { sleepImpl: options.sleepImpl } : {}),
       });
 
+      const sentOutcomes: DeliverySentOutcome[] = [];
+      const failedOutcomes: DeliveryFailedOutcome[] = [];
+      const suppressions: SubscriberSuppressionOutcome[] = [];
+
       for (let i = 0; i < outcomes.length; i += 1) {
         const out = outcomes[i];
         const row = claimed[i];
         if (!out || !row) continue;
         if (out.ok) {
-          await options.store.markDeliverySent({
-            runId: options.run.run_id,
+          sentOutcomes.push({
             email: row.email,
             messageId: out.messageId ?? null,
             nowIso,
@@ -277,8 +287,7 @@ export async function processDigestRunChunk(options: ProcessRunChunkOptions): Pr
           const backoffMs =
             RETRY_BACKOFF_MS[Math.min(row.attempt_count - 1, RETRY_BACKOFF_MS.length - 1)] ??
             RETRY_BACKOFF_MS[2];
-          await options.store.markDeliveryFailed({
-            runId: options.run.run_id,
+          failedOutcomes.push({
             email: row.email,
             permanent,
             errorCode: out.errorCode ?? 'RESEND_ERROR',
@@ -286,74 +295,94 @@ export async function processDigestRunChunk(options: ProcessRunChunkOptions): Pr
             nextRetryAt: permanent ? null : new Date(nowMs + backoffMs).toISOString(),
           });
           if (out.suppress) {
-            await options.store.suppressSubscriber(row.email, 'provider_suppressed', nowIso);
+            suppressions.push({
+              email: row.email,
+              reason: 'provider_suppressed',
+              nowIso,
+            });
           }
         }
       }
+
+      await options.store.recordChunkOutcomes({
+        runId: options.run.run_id,
+        sent: sentOutcomes,
+        failed: failedOutcomes,
+        suppressions,
+      });
     } else {
       // cloudflare_email: 1 recipient at a time, guarded by wall-clock budget
-      for (const row of claimed) {
-        if ((options.nowMsImpl ?? Date.now)() - startWallMs >= wallBudgetMs) {
-          await options.store.markDeliveryFailed({
-            runId: options.run.run_id,
-            email: row.email,
-            permanent: false,
-            errorCode: 'WALL_CLOCK_BUDGET',
-            errorMessage: 'Deferred to next tick due to wall-clock budget',
-            nextRetryAt: nowIso,
-          });
-          continue;
-        }
-        const sub = await options.store.getSubscriber(row.email);
-        const nonce = sub?.subscription_nonce ?? 1;
-        const token = await signDigestToken(
-          {
-            purpose: 'unsub',
-            canonicalOrigin: options.siteOrigin,
-            email: row.email,
-            subscriptionNonce: nonce,
-            issuedAtUnix: nowUnixSeconds,
-          },
-          options.hmacSecret
-        );
-        const unsubUrl = `${options.siteOrigin.replace(/\/+$/, '')}/api/plugins/weekly-digest/unsubscribe?token=${encodeURIComponent(token)}`;
-        try {
-          if (!options.emailSender?.sendEmail) {
-            throw new Error('EmailSender.sendEmail is not configured');
+      const sentOutcomes: DeliverySentOutcome[] = [];
+      const failedOutcomes: DeliveryFailedOutcome[] = [];
+      try {
+        for (const row of claimed) {
+          if ((options.nowMsImpl ?? Date.now)() - startWallMs >= wallBudgetMs) {
+            failedOutcomes.push({
+              email: row.email,
+              permanent: false,
+              errorCode: 'WALL_CLOCK_BUDGET',
+              errorMessage: 'Deferred to next tick due to wall-clock budget',
+              nextRetryAt: nowIso,
+            });
+            continue;
           }
-          const res = await options.emailSender.sendEmail({
-            to: row.email,
-            from: options.fromEmail,
-            fromName: options.fromName,
-            ...(options.replyToEmail ? { replyTo: options.replyToEmail } : {}),
-            subject: snapshot.subject,
-            html: snapshot.htmlTemplate.replaceAll('{{UNSUBSCRIBE_URL}}', unsubUrl),
-            text: snapshot.textTemplate.replaceAll('{{UNSUBSCRIBE_URL}}', unsubUrl),
-            headers: {
-              'List-Unsubscribe': `<${unsubUrl}>`,
-              'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click',
+          const nonce = subscriberNonces.get(row.email) ?? 1;
+          const token = await signDigestToken(
+            {
+              purpose: 'unsub',
+              canonicalOrigin: options.siteOrigin,
+              email: row.email,
+              subscriptionNonce: nonce,
+              issuedAtUnix: nowUnixSeconds,
             },
-          });
-          await options.store.markDeliverySent({
+            options.hmacSecret
+          );
+          const unsubUrl = `${options.siteOrigin.replace(/\/+$/, '')}/api/plugins/weekly-digest/unsubscribe?token=${encodeURIComponent(token)}`;
+          try {
+            if (!options.emailSender?.sendEmail) {
+              throw new Error('EmailSender.sendEmail is not configured');
+            }
+            const res = await options.emailSender.sendEmail({
+              to: row.email,
+              from: options.fromEmail,
+              fromName: options.fromName,
+              ...(options.replyToEmail ? { replyTo: options.replyToEmail } : {}),
+              subject: snapshot.subject,
+              html: snapshot.htmlTemplate.replaceAll('{{UNSUBSCRIBE_URL}}', unsubUrl),
+              text: snapshot.textTemplate.replaceAll('{{UNSUBSCRIBE_URL}}', unsubUrl),
+              headers: {
+                'List-Unsubscribe': `<${unsubUrl}>`,
+                'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click',
+              },
+            });
+            sentOutcomes.push({
+              email: row.email,
+              messageId: res.messageId ?? null,
+              nowIso,
+            });
+          } catch (err) {
+            const msg = sanitizeDigestError(err);
+            const permanent =
+              /E_RECIPIENT_|not configured/i.test(msg) || row.attempt_count >= MAX_DELIVERY_ATTEMPTS;
+            const backoffMs =
+              RETRY_BACKOFF_MS[Math.min(row.attempt_count - 1, RETRY_BACKOFF_MS.length - 1)] ??
+              RETRY_BACKOFF_MS[2];
+            failedOutcomes.push({
+              email: row.email,
+              permanent,
+              errorCode: 'CLOUDFLARE_EMAIL_ERROR',
+              errorMessage: msg,
+              nextRetryAt: permanent ? null : new Date(nowMs + backoffMs).toISOString(),
+            });
+          }
+        }
+      } finally {
+        if (sentOutcomes.length > 0 || failedOutcomes.length > 0) {
+          await options.store.recordChunkOutcomes({
             runId: options.run.run_id,
-            email: row.email,
-            messageId: res.messageId ?? null,
-            nowIso,
-          });
-        } catch (err) {
-          const msg = sanitizeDigestError(err);
-          const permanent =
-            /E_RECIPIENT_|not configured/i.test(msg) || row.attempt_count >= MAX_DELIVERY_ATTEMPTS;
-          const backoffMs =
-            RETRY_BACKOFF_MS[Math.min(row.attempt_count - 1, RETRY_BACKOFF_MS.length - 1)] ??
-            RETRY_BACKOFF_MS[2];
-          await options.store.markDeliveryFailed({
-            runId: options.run.run_id,
-            email: row.email,
-            permanent,
-            errorCode: 'CLOUDFLARE_EMAIL_ERROR',
-            errorMessage: msg,
-            nextRetryAt: permanent ? null : new Date(nowMs + backoffMs).toISOString(),
+            sent: sentOutcomes,
+            failed: failedOutcomes,
+            suppressions: [],
           });
         }
       }
@@ -361,12 +390,10 @@ export async function processDigestRunChunk(options: ProcessRunChunkOptions): Pr
   }
 
   // Re-tally all deliveries to compute next run state
-  const all = await options.store.listDeliveriesForRun(options.run.run_id);
-  const sentCount = all.filter((d) => d.status === 'sent').length;
-  const permFailedCount = all.filter((d) => d.status === 'failed_permanent').length;
-  const remainingCount = all.filter(
-    (d) => d.status === 'pending' || d.status === 'sending' || d.status === 'failed_transient'
-  ).length;
+  const counts = await options.store.getDeliveryStatusCounts(options.run.run_id);
+  const sentCount = counts.sent;
+  const permFailedCount = counts.failed_permanent;
+  const remainingCount = counts.pending + counts.sending + counts.failed_transient;
 
   // Record included_batches ONLY once sent_count > 0
   if (sentCount > 0 && snapshot.includedBatchIds.length > 0) {
