@@ -674,7 +674,7 @@
     flex-wrap: nowrap;
     align-items: center;
     justify-content: space-between;
-    gap: 6px;
+    gap: 4px;
     width: 100%;
     min-width: 0;
     min-height: 50px;
@@ -682,9 +682,11 @@
 
   .map-share-btn {
     order: 0;
+    flex: 0 0 auto;
+    width: var(--control-height-touch);
     min-width: var(--control-height-touch);
     min-height: var(--control-height-touch);
-    padding: 0 8px;
+    padding: 0;
     justify-content: center;
   }
 
@@ -696,16 +698,17 @@
     order: 0;
     flex: 1 1 auto;
     min-width: 0;
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+    display: inline-flex;
+    align-items: stretch;
     padding: 2px;
     gap: 2px;
   }
 
   .map-route-seg-btn {
-    width: 100%;
+    flex: 1 1 auto;
+    min-width: 0;
     min-height: var(--control-height-touch);
-    padding: 0 6px;
+    padding: 0 5px;
     font-size: var(--text-xs);
   }
 
