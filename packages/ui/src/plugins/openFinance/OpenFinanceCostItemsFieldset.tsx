@@ -270,6 +270,7 @@ interface OpenFinanceCostItemsFieldsetProps {
   readonly currency: UiOpenFinanceCurrency;
   readonly previewTotals: UiOpenFinanceCostTotals;
   readonly fieldErrors: Readonly<Record<string, string>>;
+  readonly disabled?: boolean | undefined;
   readonly onUpdateCostItem: (id: string, patch: Partial<CostItemDraftRow>) => void;
   readonly onRemoveCostItem: (id: string) => void;
   readonly onAddCostItem: () => void;
@@ -281,11 +282,12 @@ export const OpenFinanceCostItemsFieldset: React.FC<OpenFinanceCostItemsFieldset
   currency,
   previewTotals,
   fieldErrors,
+  disabled,
   onUpdateCostItem,
   onRemoveCostItem,
   onAddCostItem,
 }) => (
-  <fieldset className={cx(styles, 'of-admin-fieldset')}>
+  <fieldset className={cx(styles, 'of-admin-fieldset')} disabled={disabled}>
     <legend className={cx(styles, 'of-admin-legend')}>Operating Cost Breakdown</legend>
     {costItems.map((item) => (
       <CostItemDraftCard

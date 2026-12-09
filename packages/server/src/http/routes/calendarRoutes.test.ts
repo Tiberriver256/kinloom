@@ -1,0 +1,603 @@
+import { type KinloomSiteConfig, KinloomSiteConfigSchema } from '@kinloom/core';
+import { describe, expect, it } from 'vitest';
+import { createInMemoryServerPorts } from '../../adapters/inMemory.js';
+import { sha256Hex } from '../../crypto.js';
+import { signCalendarToken, verifyCalendarToken } from '../../services/calendarToken.js';
+import { createKinloomServer } from '../router.js';
+import { PROD_SESSION_COOKIE_NAME, signSessionToken } from '../session.js';
+
+const SESSION_SECRET = 'test-calendar-session-secret-0123456789abcdef';
+const ORIGIN = 'https://archive.example.org';
+
+const TEST_SITE_CONFIG: KinloomSiteConfig = KinloomSiteConfigSchema.parse({
+  site: {
+    id: 'test-family',
+    title: 'Test Family Archive',
+    familyName: 'Test Family',
+    gedcomSourceName: 'KINLOOM_TEST',
+    tagline: 'Synthetic archive for calendar feed tests',
+  },
+  privacy: {
+    livingCutoffYears: 101,
+  },
+});
+
+async function setupArchive(mode: 'public' | 'private') {
+  const ports = createInMemoryServerPorts(TEST_SITE_CONFIG, {
+    initialIso: '2026-06-01T12:00:00.000Z',
+  });
+
+  await ports.repository.upsertUser({
+    email: 'steward@example.org',
+    display_name: 'Steward Admin',
+    role: 'admin',
+    added_by: 'bootstrap',
+    added_at: '2026-01-01T00:00:00.000Z',
+    last_login_at: null,
+  });
+
+  await ports.repository.upsertUser({
+    email: 'relative@example.org',
+    display_name: 'Alex Relative',
+    role: 'editor',
+    added_by: 'steward@example.org',
+    added_at: '2026-01-02T00:00:00.000Z',
+    last_login_at: null,
+  });
+
+  await ports.repository.commitAtomicMutations({
+    batch_id: null,
+    author: { author_id: 'steward@example.org', author_name: 'Steward Admin', author_type: 'human' },
+    nowIso: '2026-06-01T12:00:00.000Z',
+    operations: [
+      {
+        action: 'create',
+        entity_type: 'person',
+        entity_id: 'p-deceased',
+        expected_parent_revision_id: null,
+        summary: 'Seed deceased person',
+        has_primary_source: true,
+        before_json: null,
+        after_json: {
+          id: 'p-deceased',
+          slug: 'sidney-jones',
+          full_name: 'Sidney Jones',
+          given_name: 'Sidney',
+          surname: 'Jones',
+          alt_names: [],
+          sex: 'M',
+          is_living: false,
+          lineage_group: 'direct',
+          birth_edtf: '1884-02-12',
+          death_edtf: '1958-10-03',
+          portrait_url: null,
+        },
+      },
+      {
+        action: 'create',
+        entity_type: 'person',
+        entity_id: 'p-living',
+        expected_parent_revision_id: null,
+        summary: 'Seed living person',
+        has_primary_source: false,
+        before_json: null,
+        after_json: {
+          id: 'p-living',
+          slug: 'alex-garcia',
+          full_name: 'Alex Garcia',
+          given_name: 'Alex',
+          surname: 'Garcia',
+          alt_names: [],
+          sex: 'U',
+          is_living: true,
+          lineage_group: 'direct',
+          birth_edtf: '1992-06-18',
+          death_edtf: '',
+          portrait_url: null,
+        },
+      },
+      {
+        action: 'create',
+        entity_type: 'event',
+        entity_id: 'e-marriage',
+        expected_parent_revision_id: null,
+        summary: 'Seed marriage event',
+        has_primary_source: true,
+        before_json: null,
+        after_json: {
+          id: 'e-marriage',
+          title: 'Marriage of Sidney Jones and Clara Jones',
+          scope: 'family',
+          event_kind: 'point_event',
+          category: 'marriage',
+          edtf_date: '1910-06-20',
+          place_id: null,
+          summary: 'Married in Springfield.',
+          participants: [{ person_id: 'p-deceased', role: 'spouse' }],
+          sources: [],
+        },
+      },
+    ],
+  });
+
+  const server = createKinloomServer({
+    siteConfig: TEST_SITE_CONFIG,
+    ports,
+    sessionSecret: SESSION_SECRET,
+    mode,
+  });
+
+  const editorCookie = await signSessionToken({
+    secret: SESSION_SECRET,
+    clock: ports.clock,
+    ttlSeconds: 3600,
+    payload: {
+      kind: 'user',
+      email: 'relative@example.org',
+      display_name: 'Alex Relative',
+      role: 'editor',
+    },
+  });
+
+  const adminCookie = await signSessionToken({
+    secret: SESSION_SECRET,
+    clock: ports.clock,
+    ttlSeconds: 3600,
+    payload: {
+      kind: 'user',
+      email: 'steward@example.org',
+      display_name: 'Steward Admin',
+      role: 'admin',
+    },
+  });
+
+  return { ports, server, editorCookie, adminCookie };
+}
+
+describe('calendarToken verification', () => {
+  it('validates primary/previous secret and rejects malformed, wrong-origin, and future-skew tokens', async () => {
+    const token = await signCalendarToken(
+      {
+        canonicalOrigin: ORIGIN,
+        email: 'relative@example.org',
+        nonce: 1,
+        issuedAtUnix: 1_780_000_000,
+      },
+      SESSION_SECRET
+    );
+
+    // Token must NEVER contain plaintext email PII (raw or base64url-decoded)
+    expect(token.startsWith('v2.')).toBe(true);
+    expect(token).not.toContain('relative@example.org');
+    const decodedRaw = Buffer.from(token.slice(3).replace(/-/g, '+').replace(/_/g, '/'), 'base64').toString(
+      'utf8'
+    );
+    expect(decodedRaw).not.toContain('relative@example.org');
+    expect(decodedRaw).not.toContain('archive.example.org');
+
+    const ok = await verifyCalendarToken({
+      token,
+      expectedOrigin: ORIGIN,
+      primarySecret: SESSION_SECRET,
+      nowUnixSeconds: 1_780_000_010,
+    });
+    expect(ok.ok).toBe(true);
+
+    const prevOk = await verifyCalendarToken({
+      token,
+      expectedOrigin: ORIGIN,
+      primarySecret: 'new-rotated-secret-value-123456',
+      previousSecret: SESSION_SECRET,
+      nowUnixSeconds: 1_780_000_010,
+    });
+    expect(prevOk.ok).toBe(true);
+
+    const wrongOrigin = await verifyCalendarToken({
+      token,
+      expectedOrigin: 'https://other.example.org',
+      primarySecret: SESSION_SECRET,
+      nowUnixSeconds: 1_780_000_010,
+    });
+    expect(wrongOrigin).toEqual({ ok: false, code: 'WRONG_ORIGIN' });
+
+    const futureSkew = await verifyCalendarToken({
+      token,
+      expectedOrigin: ORIGIN,
+      primarySecret: SESSION_SECRET,
+      nowUnixSeconds: 1_779_999_000,
+    });
+    expect(futureSkew).toEqual({ ok: false, code: 'FUTURE_SKEW' });
+
+    const malformed = await verifyCalendarToken({
+      token: 'not-a-valid-token',
+      expectedOrigin: ORIGIN,
+      primarySecret: SESSION_SECRET,
+      nowUnixSeconds: 1_780_000_010,
+    });
+    expect(malformed).toEqual({ ok: false, code: 'MALFORMED_TOKEN' });
+
+    // Helper to encrypt arbitrary raw payload bytes with the AES-GCM calendar key
+    const toB64Url = (bytes: Uint8Array) =>
+      Buffer.from(bytes).toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '');
+    const enc = new TextEncoder();
+    const encryptRaw = async (rawBytes: Uint8Array): Promise<string> => {
+      const digest = await crypto.subtle.digest(
+        'SHA-256',
+        enc.encode(`kinloom:calendar-feed-enc:v2:${SESSION_SECRET}`)
+      );
+      const key = await crypto.subtle.importKey('raw', digest, { name: 'AES-GCM' }, false, ['encrypt']);
+      const iv = new Uint8Array(12);
+      const ct = new Uint8Array(
+        await crypto.subtle.encrypt(
+          { name: 'AES-GCM', iv, additionalData: enc.encode('kinloom:calendar-feed:v2') },
+          key,
+          new Uint8Array(rawBytes)
+        )
+      );
+      const combined = new Uint8Array(iv.length + ct.length);
+      combined.set(iv, 0);
+      combined.set(ct, iv.length);
+      return `v2.${toB64Url(combined)}`;
+    };
+
+    for (const badToken of [
+      '',
+      'a'.repeat(1025),
+      'v2.a.b',
+      'v1.abcdef',
+      'v2.bad!chars',
+      // Non-canonical base64url (trailing non-zero bits)
+      'v2.AB',
+      // Too short to hold IV + tag
+      `v2.${toB64Url(new Uint8Array(20))}`,
+      // Invalid UTF-8 bytes inside encrypted payload
+      await encryptRaw(new Uint8Array([0xff, 0xfe])),
+      // Wrong version / part count inside encrypted payload
+      await encryptRaw(enc.encode('v1\ncalendar_feed\nhttps://archive.example.org\na@example.org\n1\n100')),
+      // Empty field
+      await encryptRaw(enc.encode('v2\ncalendar_feed\n\na@example.org\n1\n100')),
+      // Non-digit nonce
+      await encryptRaw(enc.encode('v2\ncalendar_feed\nhttps://archive.example.org\na@example.org\nabc\n100')),
+      // Nonce < 1
+      await encryptRaw(enc.encode('v2\ncalendar_feed\nhttps://archive.example.org\na@example.org\n0\n100')),
+    ]) {
+      const res = await verifyCalendarToken({
+        token: badToken,
+        expectedOrigin: ORIGIN,
+        primarySecret: SESSION_SECRET,
+        nowUnixSeconds: 1_780_000_010,
+      });
+      expect(res).toEqual({ ok: false, code: 'MALFORMED_TOKEN' });
+    }
+
+    // Valid structure with wrong key (primary + previous secret both fail)
+    const invalidSig = await verifyCalendarToken({
+      token,
+      expectedOrigin: ORIGIN,
+      primarySecret: 'wrong-primary-secret-123456',
+      previousSecret: 'wrong-previous-secret-123456',
+      nowUnixSeconds: 1_780_000_010,
+    });
+    expect(invalidSig).toEqual({ ok: false, code: 'INVALID_SIGNATURE' });
+
+    // Encrypted token with wrong purpose returns WRONG_PURPOSE
+    const wrongPurposeToken = await encryptRaw(
+      enc.encode(`v2\nother_purpose\n${ORIGIN}\nrelative@example.org\n1\n1780000000`)
+    );
+    const wrongPurposeRes = await verifyCalendarToken({
+      token: wrongPurposeToken,
+      expectedOrigin: ORIGIN,
+      primarySecret: SESSION_SECRET,
+      nowUnixSeconds: 1_780_000_010,
+    });
+    expect(wrongPurposeRes).toEqual({ ok: false, code: 'WRONG_PURPOSE' });
+  });
+});
+
+describe('built-in /api/calendar routes', () => {
+  it('serves public ICS feed with 200 OK, text/calendar, ETag, 304 Not Modified, and zero living people', async () => {
+    const { server } = await setupArchive('public');
+
+    const res = await server.fetch(new Request(`${ORIGIN}/api/calendar/milestones.ics`));
+    expect(res.status).toBe(200);
+    expect(res.headers.get('content-type')).toBe('text/calendar; charset=utf-8');
+    expect(res.headers.get('x-robots-tag')).toBe('noindex, nofollow');
+    expect(res.headers.get('referrer-policy')).toBe('no-referrer');
+    const etag = res.headers.get('etag');
+    expect(etag).toBeTruthy();
+
+    const body = await res.text();
+    expect(body).toContain('BEGIN:VCALENDAR');
+    expect(body).toContain('BEGIN:VEVENT');
+    expect(body).toContain('Sidney Jones');
+    expect(body).toContain('Marriage of Sidney Jones and Clara Jones');
+    // Fail-closed: living person must NEVER appear in public feed (even if include_living=1 is passed!)
+    expect(body).not.toContain('Alex Garcia');
+    expect(body).not.toContain('19920618');
+
+    const resWithLivingParam = await server.fetch(
+      new Request(`${ORIGIN}/api/calendar/milestones.ics?include_living=1`)
+    );
+    expect(resWithLivingParam.status).toBe(200);
+    const bodyWithLivingParam = await resWithLivingParam.text();
+    expect(bodyWithLivingParam).not.toContain('Alex Garcia');
+
+    // ETag conditional request returns 304 Not Modified with security headers preserved
+    const notMod = await server.fetch(
+      new Request(`${ORIGIN}/api/calendar/milestones.ics`, {
+        headers: { 'if-none-match': etag ?? '' },
+      })
+    );
+    expect(notMod.status).toBe(304);
+    expect(notMod.headers.get('x-robots-tag')).toBe('noindex, nofollow');
+    expect(notMod.headers.get('referrer-policy')).toBe('no-referrer');
+    expect(await notMod.text()).toBe('');
+  });
+
+  it('requires auth on private archive, excludes living relatives even if include_living=1, revokes on rotate, and honors previousSessionSecret', async () => {
+    const { ports, server, editorCookie } = await setupArchive('private');
+
+    // Anonymous request on private archive fails with 401
+    const anonRes = await server.fetch(new Request(`${ORIGIN}/api/calendar/milestones.ics`));
+    expect(anonRes.status).toBe(401);
+
+    // Signed-in user fetches personal calendar token
+    const tokenRes = await server.fetch(
+      new Request(`${ORIGIN}/api/calendar/token`, {
+        headers: { cookie: `${PROD_SESSION_COOKIE_NAME}=${editorCookie}` },
+      })
+    );
+    expect(tokenRes.status).toBe(200);
+    expect(tokenRes.headers.get('x-robots-tag')).toBe('noindex, nofollow');
+    expect(tokenRes.headers.get('referrer-policy')).toBe('no-referrer');
+    const tokenJson = (await tokenRes.json()) as {
+      token: string;
+      feed_url: string;
+      webcal_url: string;
+      archive_mode: string;
+    };
+    expect(tokenJson.archive_mode).toBe('private');
+    expect(tokenJson.webcal_url.startsWith('webcal://')).toBe(true);
+    expect(tokenJson.feed_url).not.toContain('relative@example.org');
+
+    // Tokenized feed serves deceased milestones and strictly excludes living people
+    const defaultFeedRes = await server.fetch(new Request(tokenJson.feed_url));
+    expect(defaultFeedRes.status).toBe(200);
+    expect(defaultFeedRes.headers.get('x-robots-tag')).toBe('noindex, nofollow');
+    expect(defaultFeedRes.headers.get('referrer-policy')).toBe('no-referrer');
+    const defaultFeedBody = await defaultFeedRes.text();
+    expect(defaultFeedBody).toContain('Sidney Jones');
+    expect(defaultFeedBody).not.toContain('Alex Garcia');
+
+    // Even when include_living=1 is passed on a private archive, living people are NEVER exported
+    const livingAttemptRes = await server.fetch(
+      new Request(`${tokenJson.feed_url}&include_living=1&categories=birthday`)
+    );
+    expect(livingAttemptRes.status).toBe(200);
+    const livingAttemptBody = await livingAttemptRes.text();
+    expect(livingAttemptBody).toContain('Sidney Jones');
+    expect(livingAttemptBody).not.toContain('Alex Garcia');
+    expect(livingAttemptBody).not.toContain('19920618');
+    expect(livingAttemptBody).not.toContain('Marriage of Sidney Jones');
+
+    // Zero-downtime key rotation: token signed with previousSessionSecret still authenticates
+    const rotatedKeyServer = createKinloomServer({
+      siteConfig: TEST_SITE_CONFIG,
+      ports,
+      sessionSecret: 'brand-new-rotated-session-secret-0123456789',
+      previousSessionSecret: SESSION_SECRET,
+      mode: 'private',
+    });
+    const rotatedKeyRes = await rotatedKeyServer.fetch(new Request(tokenJson.feed_url));
+    expect(rotatedKeyRes.status).toBe(200);
+
+    // Rotate user token -> old token returns 401 Unauthorized, new token returns 200 OK
+    const rotateRes = await server.fetch(
+      new Request(`${ORIGIN}/api/calendar/token/rotate`, {
+        method: 'POST',
+        headers: {
+          cookie: `${PROD_SESSION_COOKIE_NAME}=${editorCookie}`,
+          origin: ORIGIN,
+        },
+      })
+    );
+    expect(rotateRes.status).toBe(200);
+    const rotatedJson = (await rotateRes.json()) as { token: string; feed_url: string };
+    expect(rotatedJson.token).not.toBe(tokenJson.token);
+
+    const oldTokenRes = await server.fetch(new Request(tokenJson.feed_url));
+    expect(oldTokenRes.status).toBe(401);
+
+    const newTokenRes = await server.fetch(new Request(rotatedJson.feed_url));
+    expect(newTokenRes.status).toBe(200);
+  });
+
+  it('automatically revokes calendar tokens when an admin deletes the user account', async () => {
+    const { server, editorCookie, adminCookie } = await setupArchive('private');
+
+    const tokenRes = await server.fetch(
+      new Request(`${ORIGIN}/api/calendar/token`, {
+        headers: { cookie: `${PROD_SESSION_COOKIE_NAME}=${editorCookie}` },
+      })
+    );
+    expect(tokenRes.status).toBe(200);
+    const { feed_url } = (await tokenRes.json()) as { feed_url: string };
+
+    // Works before deletion
+    const beforeDelete = await server.fetch(new Request(feed_url));
+    expect(beforeDelete.status).toBe(200);
+
+    // Admin deletes the user account
+    const deleteRes = await server.fetch(
+      new Request(`${ORIGIN}/api/admin/users/relative%40example.org`, {
+        method: 'DELETE',
+        headers: {
+          cookie: `${PROD_SESSION_COOKIE_NAME}=${adminCookie}`,
+          origin: ORIGIN,
+        },
+      })
+    );
+    expect(deleteRes.status).toBe(204);
+
+    // Token immediately fails with 401 Unauthorized
+    const afterDelete = await server.fetch(new Request(feed_url));
+    expect(afterDelete.status).toBe(401);
+  });
+
+  it('handles malformed tokens, unauthenticated token/rotate requests, and invalid category filters', async () => {
+    const { server, editorCookie } = await setupArchive('public');
+
+    // Unauthenticated /api/calendar/token & /rotate return 401
+    expect((await server.fetch(new Request(`${ORIGIN}/api/calendar/token`))).status).toBe(401);
+    expect(
+      (
+        await server.fetch(
+          new Request(`${ORIGIN}/api/calendar/token/rotate`, {
+            method: 'POST',
+            headers: { origin: ORIGIN },
+          })
+        )
+      ).status
+    ).toBe(401);
+
+    // Authenticated user on public archive receives public-mode token
+    const pubTokRes = await server.fetch(
+      new Request(`${ORIGIN}/api/calendar/token`, {
+        headers: { cookie: `${PROD_SESSION_COOKIE_NAME}=${editorCookie}` },
+      })
+    );
+    expect(pubTokRes.status).toBe(200);
+    const pubTok = (await pubTokRes.json()) as { archive_mode: string };
+    expect(pubTok.archive_mode).toBe('public');
+
+    // Invalid categories query param falls back safely to all categories
+    const fallbackRes = await server.fetch(
+      new Request(`${ORIGIN}/api/calendar/milestones.ics?categories=bogus,unknown`)
+    );
+    expect(fallbackRes.status).toBe(200);
+    expect(await fallbackRes.text()).toContain('Sidney Jones');
+
+    // Private archive rejects tampered signature and empty token
+    const priv = await setupArchive('private');
+    const badSig = await verifyCalendarToken({
+      token: 'eyJ2IjoxfQ.invalidsig',
+      expectedOrigin: ORIGIN,
+      primarySecret: SESSION_SECRET,
+      nowUnixSeconds: 1_780_000_010,
+    });
+    expect(badSig.ok).toBe(false);
+    expect(
+      (await priv.server.fetch(new Request(`${ORIGIN}/api/calendar/milestones.ics?token=bad.sig`))).status
+    ).toBe(401);
+  });
+
+  it('covers CalendarService edge cases: non-user 403, missing user 401, pre-account token revocation, and legacy rotate fallback', async () => {
+    const { ports, server, editorCookie } = await setupArchive('private');
+
+    // Session-authenticated private ICS with duplicate categories still excludes living people
+    const sessionFeedRes = await server.fetch(
+      new Request(
+        `${ORIGIN}/api/calendar/milestones.ics?categories=birthday,birthday,unknown&include_living=true`,
+        {
+          headers: { cookie: `${PROD_SESSION_COOKIE_NAME}=${editorCookie}` },
+        }
+      )
+    );
+    expect(sessionFeedRes.status).toBe(200);
+    const sessionFeedBody = await sessionFeedRes.text();
+    expect(sessionFeedBody).toContain('Sidney Jones');
+    expect(sessionFeedBody).not.toContain('Alex Garcia');
+
+    // Token issued before user.added_at is rejected with 401 REVOKED_CALENDAR_TOKEN
+    const preAccountToken = await signCalendarToken(
+      {
+        canonicalOrigin: ORIGIN,
+        email: 'relative@example.org',
+        nonce: 1,
+        issuedAtUnix: Math.floor(Date.parse('2025-12-01T00:00:00.000Z') / 1000),
+      },
+      SESSION_SECRET
+    );
+    const preAccountRes = await server.fetch(
+      new Request(`${ORIGIN}/api/calendar/milestones.ics?token=${encodeURIComponent(preAccountToken)}`)
+    );
+    expect(preAccountRes.status).toBe(401);
+
+    // Non-user principal (agent bearer token) cannot mint personal calendar tokens -> 403
+    const rawAgentToken = 'kinloom_agent_calendar_test_secret_token';
+    const tokenHash = await sha256Hex(rawAgentToken);
+    await ports.repository.createAgentToken({
+      token_id: 'tok-agent-cal-1',
+      label: 'Research Agent',
+      token_hash: tokenHash,
+      scope: 'write_batch',
+      created_by: 'steward@example.org',
+      created_at: '2026-06-01T12:00:00.000Z',
+      revoked_at: null,
+    });
+    const agentTokenRes = await server.fetch(
+      new Request(`${ORIGIN}/api/calendar/token`, {
+        headers: { authorization: `Bearer ${rawAgentToken}` },
+      })
+    );
+    expect(agentTokenRes.status).toBe(403);
+
+    // Missing user in repository returns 401 on GET /token and POST /token/rotate
+    const ghostCookie = await signSessionToken({
+      secret: SESSION_SECRET,
+      clock: ports.clock,
+      ttlSeconds: 3600,
+      payload: {
+        kind: 'user',
+        email: 'ghost@example.org',
+        display_name: 'Ghost User',
+        role: 'editor',
+      },
+    });
+    expect(
+      (
+        await server.fetch(
+          new Request(`${ORIGIN}/api/calendar/token`, {
+            headers: { cookie: `${PROD_SESSION_COOKIE_NAME}=${ghostCookie}` },
+          })
+        )
+      ).status
+    ).toBe(401);
+    expect(
+      (
+        await server.fetch(
+          new Request(`${ORIGIN}/api/calendar/token/rotate`, {
+            method: 'POST',
+            headers: {
+              cookie: `${PROD_SESSION_COOKIE_NAME}=${ghostCookie}`,
+              origin: ORIGIN,
+            },
+          })
+        )
+      ).status
+    ).toBe(401);
+
+    // Legacy repository without bumpUserCalendarTokenNonce falls back to getUser + upsertUser
+    const legacyRepo = Object.assign(
+      Object.create(Object.getPrototypeOf(ports.repository) as object),
+      ports.repository,
+      { bumpUserCalendarTokenNonce: undefined }
+    );
+    const legacyServer = createKinloomServer({
+      siteConfig: TEST_SITE_CONFIG,
+      ports: { ...ports, repository: legacyRepo },
+      sessionSecret: SESSION_SECRET,
+      mode: 'private',
+    });
+    const legacyRotateRes = await legacyServer.fetch(
+      new Request(`${ORIGIN}/api/calendar/token/rotate`, {
+        method: 'POST',
+        headers: {
+          cookie: `${PROD_SESSION_COOKIE_NAME}=${editorCookie}`,
+          origin: ORIGIN,
+        },
+      })
+    );
+    expect(legacyRotateRes.status).toBe(200);
+  });
+});
