@@ -54,8 +54,8 @@
   border-bottom: 1px solid var(--border-decorative);
   border-radius: 0;
   box-shadow: none;
-  padding: 0 0 6px;
-  margin-bottom: 6px;
+  padding: 0 0 4px;
+  margin-bottom: 4px;
 }
 
 .person-header h1 {
@@ -99,8 +99,8 @@
   flex-wrap: wrap;
   align-items: center;
   gap: 6px 14px;
-  padding: 2px 0 6px;
-  margin-bottom: 8px;
+  padding: 2px 0 4px;
+  margin-bottom: 6px;
   border-bottom: 1px solid var(--border-decorative);
 }
 
@@ -429,7 +429,7 @@
 }
 
 .person-family-disclosure {
-  margin-top: 6px;
+  margin-top: 4px;
   border-top: 1px solid var(--border-decorative);
 }
 
@@ -440,7 +440,7 @@
   align-items: center;
   justify-content: space-between;
   gap: 2px 8px;
-  padding: 3px 0;
+  padding: 2px 0;
   border: none;
   border-radius: var(--radius-sm);
   background: transparent;
