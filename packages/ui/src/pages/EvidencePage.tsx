@@ -1,6 +1,6 @@
 import type React from 'react';
-import { useId } from 'react';
-import { EvidenceLegend } from '../components/EvidenceLegend.js';
+import { useId, useState } from 'react';
+import { EvidenceLegendPanel, EvidenceLegendTrigger } from '../components/EvidenceLegend.js';
 import { ExplorerTopBar } from '../components/ExplorerTopBar.js';
 import { KinloomFooter } from '../components/KinloomFooter.js';
 import { useArchiveData } from '../context/ArchiveDataContext.js';
@@ -31,6 +31,8 @@ export const EvidencePage: React.FC = () => {
   } = useArchiveData();
   const { openSourceReader, openSourceInspector } = useArchiveUi();
   const tabBaseId = useId();
+  const legendPanelId = useId();
+  const [legendOpen, setLegendOpen] = useState(false);
   const state = useEvidencePageState(bundle, loadMediaChecklist);
 
   if (loading || !bundle) {
@@ -59,11 +61,24 @@ export const EvidencePage: React.FC = () => {
           mediaCount={state.allMedia.length}
           unverifiedCount={state.unverifiedEvents.length}
           activeTabLabel={activeTabLabel}
+          legendTrigger={
+            <EvidenceLegendTrigger
+              open={legendOpen}
+              panelId={legendPanelId}
+              inline
+              onToggle={() => {
+                setLegendOpen((prev) => !prev);
+              }}
+            />
+          }
         />
 
-        <div className={cx(evidenceStyles, 'evidence-legend-bar')}>
-          <EvidenceLegend />
-        </div>
+        {legendOpen && (
+          <EvidenceLegendPanel
+            panelId={legendPanelId}
+            className={cx(evidenceStyles, 'evidence-legend-panel')}
+          />
+        )}
 
         <PluginSlot name="evidenceExtra" />
 

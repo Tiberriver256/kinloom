@@ -105,7 +105,10 @@ export const KinshipPage: React.FC = () => {
   return (
     <div className={cx(layoutStyles, 'page-shell')}>
       <ExplorerTopBar />
-      <main id="main-content" className={cx(layoutStyles, 'place-page')}>
+      <main
+        id="main-content"
+        className={joinClasses(cx(layoutStyles, 'place-page'), cx(kinshipStyles, 'kinship-page'))}
+      >
         <section
           className={joinClasses(cx(layoutStyles, 'wire-banner'), cx(kinshipStyles, 'kinship-banner'))}
         >

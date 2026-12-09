@@ -9,10 +9,10 @@ import {
   TIME_MIN_YEAR,
 } from '@kinloom/core';
 import type React from 'react';
-import { useCallback, useEffect, useMemo } from 'react';
+import { useCallback, useEffect, useId, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import atomStyles from '../components/Atoms.module.css';
-import { EvidenceLegend } from '../components/EvidenceLegend.js';
+import { EvidenceLegendPanel, EvidenceLegendTrigger } from '../components/EvidenceLegend.js';
 import { ExplorerTopBar } from '../components/ExplorerTopBar.js';
 import { KinloomFooter } from '../components/KinloomFooter.js';
 import { SharePageButton } from '../components/SharePageButton.js';
@@ -34,6 +34,82 @@ import timeStyles from './TimePage.module.css';
 import { TimeScrubberControls } from './time/TimeScrubberControls.js';
 import { TimeSnapshotBody } from './time/TimeSnapshotBody.js';
 import { computeAvailableErasInYear, findAdjacentAnchorYears } from './time/timePageDomHelpers.js';
+
+interface TimePageHeaderProps {
+  readonly activeYear: number;
+  readonly hasSnapshot: boolean;
+  readonly locatedCount: number;
+  readonly townCount: number;
+}
+
+const TimePageHeader: React.FC<TimePageHeaderProps> = ({
+  activeYear,
+  hasSnapshot,
+  locatedCount,
+  townCount,
+}) => {
+  const [legendOpen, setLegendOpen] = useState(false);
+  const legendPanelId = useId();
+
+  return (
+    <>
+      <header
+        className={joinClasses(
+          cx(atomStyles, 'folio-header axis-page-header'),
+          cx(timeStyles, 'time-folio-header')
+        )}
+      >
+        <div className={cx(timeStyles, 'time-header-top')}>
+          <div className={'time-header-copy'}>
+            <h1 className={cx(atomStyles, 'folio-title')}>
+              Historical Snapshot{' '}
+              <span className={cx(timeStyles, 'handwritten-year-hero')} aria-live="polite">
+                {activeYear}
+              </span>
+            </h1>
+            <p className={cx(atomStyles, 'folio-lead')}>{KINLOOM_VOCABULARY.time.lead}</p>
+          </div>
+          <div className={cx(timeStyles, 'time-header-meta')}>
+            <div className={cx(timeStyles, 'time-header-summary')}>
+              {hasSnapshot && (
+                <>
+                  <span aria-live="polite">
+                    {locatedCount}
+                    {'\u00A0'}located · {formatCountWithUnit(townCount, 'town')}
+                  </span>
+                  <span className={cx(timeStyles, 'time-header-sep')} aria-hidden="true">
+                    {' '}
+                    ·{' '}
+                  </span>
+                </>
+              )}
+              <EvidenceLegendTrigger
+                open={legendOpen}
+                panelId={legendPanelId}
+                inline
+                onToggle={() => {
+                  setLegendOpen((prev) => !prev);
+                }}
+              />
+            </div>
+            <SharePageButton
+              pageTitle={`Historical Snapshot ${activeYear}`}
+              className={joinClasses(cx(controlStyles, 'pill-btn'), 'print-hide')}
+            />
+          </div>
+        </div>
+      </header>
+
+      {legendOpen && (
+        <EvidenceLegendPanel
+          panelId={legendPanelId}
+          showRegistryLink
+          className={cx(timeStyles, 'time-legend-panel')}
+        />
+      )}
+    </>
+  );
+};
 
 export const TimePage: React.FC = () => {
   const { siteConfig, baseUrl, bundle, placesById, capabilities, loading, error, reloadArchive } =
@@ -174,40 +250,12 @@ export const TimePage: React.FC = () => {
     <div>
       <ExplorerTopBar />
       <main id="main-content" className={cx(timeStyles, 'time-page')}>
-        <header
-          className={joinClasses(
-            cx(atomStyles, 'folio-header axis-page-header'),
-            cx(timeStyles, 'time-folio-header')
-          )}
-        >
-          <div className={cx(timeStyles, 'time-header-top')}>
-            <div className={'time-header-copy'}>
-              <h1 className={cx(atomStyles, 'folio-title')}>
-                Historical Snapshot{' '}
-                <span className={cx(timeStyles, 'handwritten-year-hero')} aria-live="polite">
-                  {activeYear}
-                </span>
-              </h1>
-              <p className={cx(atomStyles, 'folio-lead')}>{KINLOOM_VOCABULARY.time.lead}</p>
-            </div>
-            <div className={cx(timeStyles, 'time-header-meta')}>
-              {snapshot && (
-                <div className={cx(timeStyles, 'time-header-summary')} aria-live="polite">
-                  {locatedCount}
-                  {'\u00A0'}located · {formatCountWithUnit(townCount, 'town')}
-                </div>
-              )}
-              <SharePageButton
-                pageTitle={`Historical Snapshot ${activeYear}`}
-                className={joinClasses(cx(controlStyles, 'pill-btn'), 'print-hide')}
-              />
-            </div>
-          </div>
-        </header>
-
-        <div className={cx(timeStyles, 'time-legend-wrap')}>
-          <EvidenceLegend showRegistryLink />
-        </div>
+        <TimePageHeader
+          activeYear={activeYear}
+          hasSnapshot={Boolean(snapshot)}
+          locatedCount={locatedCount}
+          townCount={townCount}
+        />
 
         <TimeScrubberControls
           activeYear={activeYear}

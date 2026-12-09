@@ -26,7 +26,8 @@
 }
 
 .evidence-banner {
-  margin-bottom: 18px;
+  padding-bottom: 12px;
+  margin-bottom: 12px;
 }
 
 .evidence-banner-side {
@@ -50,8 +51,8 @@
   color: var(--radar-copresence);
 }
 
-.evidence-legend-bar {
-  margin-bottom: 14px;
+.evidence-legend-panel {
+  margin-bottom: 12px;
 }
 
 .evidence-tabs-wrap :global(.pill-btn) {
@@ -812,8 +813,8 @@
     gap: 4px 10px;
   }
 
-  .evidence-legend-bar {
-    margin-bottom: 6px;
+  .evidence-legend-panel {
+    margin-bottom: 8px;
   }
 
   .evidence-tabs-wrap {

@@ -37,6 +37,7 @@ export interface EvidenceBannerProps {
   readonly mediaCount: number;
   readonly unverifiedCount: number;
   readonly activeTabLabel?: string | undefined;
+  readonly legendTrigger?: React.ReactNode;
 }
 
 export const EvidenceBanner: React.FC<EvidenceBannerProps> = ({
@@ -46,6 +47,7 @@ export const EvidenceBanner: React.FC<EvidenceBannerProps> = ({
   mediaCount,
   unverifiedCount,
   activeTabLabel,
+  legendTrigger,
 }) => (
   <section className={joinClasses(cx(layoutStyles, 'wire-banner'), cx(evidenceStyles, 'evidence-banner'))}>
     <div>
@@ -85,6 +87,12 @@ export const EvidenceBanner: React.FC<EvidenceBannerProps> = ({
           <span>
             <strong>{unverifiedCount}</strong> {unverifiedCount === 1 ? 'entry' : 'entries'} needing citation
           </span>
+          {legendTrigger && (
+            <>
+              {' · '}
+              {legendTrigger}
+            </>
+          )}
         </div>
       </div>
     </div>

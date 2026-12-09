@@ -61,7 +61,6 @@ function isValidRasterImage(filePath) {
 async function generateMediaThumbnails(mediaItems) {
   const thumbUrlByFile = new Map();
   const seenFiles = new Set();
-  const pendingJobs = [];
 
   for (const item of mediaItems) {
     const fileUrl = item.file;
@@ -90,25 +89,19 @@ async function generateMediaThumbnails(mediaItems) {
     }
 
     if (needsGenerate) {
-      pendingJobs.push(
-        sharp(srcAbs)
-          .rotate()
-          .resize({
-            width: THUMB_MAX_DIM,
-            height: THUMB_MAX_DIM,
-            fit: 'inside',
-            withoutEnlargement: true,
-          })
-          .jpeg({ quality: THUMB_JPEG_QUALITY, mozjpeg: true })
-          .toFile(thumbAbs)
-      );
+      await sharp(srcAbs)
+        .rotate()
+        .resize({
+          width: THUMB_MAX_DIM,
+          height: THUMB_MAX_DIM,
+          fit: 'inside',
+          withoutEnlargement: true,
+        })
+        .jpeg({ quality: THUMB_JPEG_QUALITY, mozjpeg: true })
+        .toFile(thumbAbs);
     }
 
     thumbUrlByFile.set(fileUrl, thumbUrl);
-  }
-
-  if (pendingJobs.length > 0) {
-    await Promise.all(pendingJobs);
   }
 
   return thumbUrlByFile;

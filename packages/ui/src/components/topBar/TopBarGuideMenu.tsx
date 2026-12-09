@@ -63,15 +63,6 @@ export const TopBarGuideMenu: React.FC<TopBarGuideMenuProps> = ({
         onClick={onToggleGuide}
       >
         <span>Guide</span>
-        {hasIncompleteBadge && (
-          <span
-            className={cx(topBarStyles, 'topbar-guide-badge')}
-            aria-hidden="true"
-            title={`${completedCount} of ${totalCount} chapters completed`}
-          >
-            {completedCount}/{totalCount}
-          </span>
-        )}
       </button>
       {hasIncompleteBadge && (
         <span id={triggerProgressId} className="visually-hidden">
