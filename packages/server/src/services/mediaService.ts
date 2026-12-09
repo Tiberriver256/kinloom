@@ -20,7 +20,16 @@ import {
 } from '@kinloom/core';
 import { randomBytes, sha256Hex, toHex } from '../crypto.js';
 import { KinloomHttpError } from '../errors.js';
+import {
+  STRIPPABLE_IMAGE_MIMES,
+  type StrippableImageMime,
+  stripImageMetadata,
+} from './imageMetadataStripper.js';
 import type { WikiWriteService } from './wikiWriteService.js';
+
+function isStrippableImageMime(mime: string): mime is StrippableImageMime {
+  return (STRIPPABLE_IMAGE_MIMES as readonly string[]).includes(mime);
+}
 
 const EXTENSION_BY_MIME: Record<string, string> = {
   'image/jpeg': 'jpg',
@@ -297,7 +306,29 @@ export class MediaService {
       );
     }
 
-    const sha256 = await sha256Hex(params.bytes);
+    let bytesToStore = params.bytes;
+    if (isStrippableImageMime(normalizedMime)) {
+      try {
+        bytesToStore = stripImageMetadata(params.bytes, normalizedMime).bytes;
+      } catch (err) {
+        params.onUploadRejected?.({
+          reason: 'magic_bytes_mismatch',
+          status: 415,
+          contentType: normalizedMime,
+          sizeBytes: params.bytes.byteLength,
+        });
+        if (err instanceof KinloomHttpError) {
+          throw err;
+        }
+        throw new KinloomHttpError(
+          415,
+          'UNSUPPORTED_MEDIA_TYPE',
+          `Uploaded image container failed structural verification for '${normalizedMime}'.`
+        );
+      }
+    }
+
+    const sha256 = await sha256Hex(bytesToStore);
     const filename = `${sha256}.${ext}`;
     const storeKey = `media/${filename}`;
     const publicUrl = `/media/${filename}`;
@@ -321,7 +352,7 @@ export class MediaService {
     const existingBlob = await this.mediaStore.head(storeKey);
     const deduplicated = existingBlob.exists;
     if (!deduplicated) {
-      const arrayBuffer = new Uint8Array(params.bytes).buffer;
+      const arrayBuffer = new Uint8Array(bytesToStore).buffer;
       await this.mediaStore.put({
         key: storeKey,
         body: arrayBuffer,

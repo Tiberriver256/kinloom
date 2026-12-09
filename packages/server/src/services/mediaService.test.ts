@@ -1,0 +1,440 @@
+import { describe, expect, it } from 'vitest';
+import { createInMemoryServerPorts } from '../adapters/inMemory.js';
+import { sha256Hex } from '../crypto.js';
+import { createKinloomServer, signSessionToken } from '../index.js';
+import {
+  CONTRACT_SESSION_SECRET,
+  CONTRACT_TEST_ORIGIN,
+  createSyntheticSiteConfig,
+} from '../testing/adapterContractSuite.js';
+import { computeCrc32 } from './imageMetadataStripper.js';
+import { MediaService, type MediaUploadRejectionInfo } from './mediaService.js';
+import { WikiWriteService } from './wikiWriteService.js';
+
+const ORIGIN = CONTRACT_TEST_ORIGIN;
+
+function concatBytes(...parts: readonly Uint8Array[]): Uint8Array<ArrayBuffer> {
+  const total = parts.reduce((sum, p) => sum + p.byteLength, 0);
+  const out = new Uint8Array(total);
+  let pos = 0;
+  for (const part of parts) {
+    out.set(part, pos);
+    pos += part.byteLength;
+  }
+  return out;
+}
+
+function ascii(text: string): Uint8Array<ArrayBuffer> {
+  return new Uint8Array(new TextEncoder().encode(text));
+}
+
+function u16BE(v: number): Uint8Array {
+  return new Uint8Array([(v >>> 8) & 0xff, v & 0xff]);
+}
+
+function u32BE(v: number): Uint8Array {
+  return new Uint8Array([(v >>> 24) & 0xff, (v >>> 16) & 0xff, (v >>> 8) & 0xff, v & 0xff]);
+}
+
+function u32LE(v: number): Uint8Array {
+  return new Uint8Array([v & 0xff, (v >>> 8) & 0xff, (v >>> 16) & 0xff, (v >>> 24) & 0xff]);
+}
+
+function jpegSegment(marker: number, payload: Uint8Array): Uint8Array {
+  return concatBytes(new Uint8Array([0xff, marker]), u16BE(payload.byteLength + 2), payload);
+}
+
+function buildJpegWithExifMarker(canary: string): Uint8Array<ArrayBuffer> {
+  const jfif = jpegSegment(0xe0, concatBytes(ascii('JFIF\0'), new Uint8Array([1, 1, 0, 0, 1, 0, 1, 0, 0])));
+  const exif = jpegSegment(0xe1, concatBytes(ascii('Exif\0\0'), ascii(canary)));
+  const xmp = jpegSegment(0xe1, ascii('http://ns.adobe.com/xap/1.0/\0<x:xmpmeta>XMP_CANARY</x:xmpmeta>'));
+  const iptc = jpegSegment(0xed, ascii('Photoshop 3.0\0IPTC_CANARY'));
+  const comment = jpegSegment(0xfe, ascii('COMMENT_CANARY'));
+  const sof0 = jpegSegment(
+    0xc0,
+    concatBytes(new Uint8Array([8]), u16BE(64), u16BE(64), new Uint8Array([1, 1, 0x11, 0]))
+  );
+  const sos = concatBytes(
+    jpegSegment(0xda, new Uint8Array([1, 1, 0, 0, 63, 0])),
+    new Uint8Array([0x12, 0x34, 0x56, 0xff, 0xd9])
+  );
+  return concatBytes(new Uint8Array([0xff, 0xd8]), jfif, exif, xmp, iptc, comment, sof0, sos);
+}
+
+function pngChunk(type: string, data: Uint8Array): Uint8Array {
+  const body = concatBytes(ascii(type), data);
+  return concatBytes(u32BE(data.byteLength), body, u32BE(computeCrc32(body)));
+}
+
+function buildPngWithMetadata(exifMarker: string, textMarker: string): Uint8Array<ArrayBuffer> {
+  const sig = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+  const ihdr = pngChunk('IHDR', concatBytes(u32BE(16), u32BE(16), new Uint8Array([8, 2, 0, 0, 0])));
+  const exif = pngChunk('eXIf', ascii(exifMarker));
+  const text = pngChunk('tEXt', ascii(`Author\0${textMarker}`));
+  const idat = pngChunk('IDAT', new Uint8Array([0x78, 0x9c, 0x63, 0x00, 0x00, 0x00, 0x02, 0x00, 0x01]));
+  const iend = pngChunk('IEND', new Uint8Array(0));
+  return concatBytes(sig, ihdr, exif, text, idat, iend);
+}
+
+function riffChunk(fourCC: string, payload: Uint8Array): Uint8Array {
+  const pad = payload.byteLength % 2 === 1 ? new Uint8Array([0]) : new Uint8Array(0);
+  return concatBytes(ascii(fourCC), u32LE(payload.byteLength), payload, pad);
+}
+
+function buildWebpWithMetadata(exifMarker: string, xmpMarker: string): Uint8Array<ArrayBuffer> {
+  const vp8xPayload = new Uint8Array([
+    0x08 | 0x04, // EXIF + XMP flags
+    0,
+    0,
+    0,
+    99,
+    0,
+    0,
+    79,
+    0,
+    0,
+  ]);
+  const vp8Payload = new Uint8Array([0x10, 0x00, 0x00, 0x9d, 0x01, 0x2a, 100, 0, 80, 0, 0xaa]);
+  const body = concatBytes(
+    ascii('WEBP'),
+    riffChunk('VP8X', vp8xPayload),
+    riffChunk('VP8 ', vp8Payload),
+    riffChunk('EXIF', ascii(exifMarker)),
+    riffChunk('XMP ', ascii(xmpMarker))
+  );
+  return concatBytes(ascii('RIFF'), u32LE(body.byteLength), body);
+}
+
+async function setupServerWithEditor() {
+  const siteConfig = createSyntheticSiteConfig();
+  const ports = createInMemoryServerPorts(siteConfig);
+  await ports.repository.upsertUser({
+    email: 'editor@example.com',
+    display_name: 'Sidney Jones',
+    role: 'editor',
+    added_by: 'bootstrap',
+    added_at: ports.clock.nowIso(),
+    last_login_at: ports.clock.nowIso(),
+  });
+  const server = createKinloomServer({
+    siteConfig,
+    sessionSecret: CONTRACT_SESSION_SECRET,
+    ports,
+  });
+  const token = await signSessionToken({
+    secret: CONTRACT_SESSION_SECRET,
+    clock: ports.clock,
+    ttlSeconds: 86_400,
+    payload: {
+      kind: 'user',
+      email: 'editor@example.com',
+      display_name: 'Sidney Jones',
+      role: 'editor',
+    },
+  });
+  return {
+    server,
+    ports,
+    siteConfig,
+    editorCookie: `__Host-kinloom_session=${token}`,
+  };
+}
+
+describe('MediaService core upload EXIF/metadata stripping', () => {
+  it('strips JPEG APP1 EXIF, XMP, IPTC, and COM metadata on POST /api/media/upload and serves stripped bytes on GET /media/<sha256>.jpg', async () => {
+    const { server, editorCookie } = await setupServerWithEditor();
+    const MARKER = 'CANARY_EXIF_GPS_MARKER_12345';
+    const rawJpeg = buildJpegWithExifMarker(MARKER);
+
+    const form = new FormData();
+    form.append('file', new File([rawJpeg], 'family-photo.jpg', { type: 'image/jpeg' }));
+    form.append(
+      'metadata',
+      JSON.stringify({
+        title: 'Porch portrait',
+        caption: 'Synthetic family photo',
+        kind: 'family_photo',
+      })
+    );
+    form.append('summary', 'addition: Upload family photo');
+
+    const uploadRes = await server.fetch(
+      new Request(`${ORIGIN}/api/media/upload`, {
+        method: 'POST',
+        headers: { cookie: editorCookie, origin: ORIGIN },
+        body: form,
+      })
+    );
+    expect(uploadRes.status).toBe(201);
+    const payload = (await uploadRes.json()) as { url: string };
+    expect(payload.url).toMatch(/^\/media\/[0-9a-f]{64}\.jpg$/);
+
+    const downloadRes = await server.fetch(
+      new Request(`${ORIGIN}${payload.url}`, { headers: { cookie: editorCookie } })
+    );
+    expect(downloadRes.status).toBe(200);
+    const downloaded = new Uint8Array(await downloadRes.arrayBuffer());
+    const text = new TextDecoder('latin1').decode(downloaded);
+
+    expect(text).not.toContain(MARKER);
+    expect(text).not.toContain('XMP_CANARY');
+    expect(text).not.toContain('IPTC_CANARY');
+    expect(text).not.toContain('COMMENT_CANARY');
+    expect(text).toContain('JFIF');
+    expect(downloaded.byteLength).toBeLessThan(rawJpeg.byteLength);
+
+    const expectedHash = await sha256Hex(downloaded);
+    expect(payload.url).toBe(`/media/${expectedHash}.jpg`);
+  });
+
+  it('strips PNG eXIf and tEXt metadata on POST /api/media/upload and serves stripped bytes on GET /media/<sha256>.png', async () => {
+    const { server, editorCookie } = await setupServerWithEditor();
+    const rawPng = buildPngWithMetadata('PNG_EXIF_GPS_CANARY', 'PNG_TEXT_OPERATOR_CANARY');
+
+    const form = new FormData();
+    form.append('file', new File([rawPng], 'scan.png', { type: 'image/png' }));
+    form.append('metadata', JSON.stringify({ caption: 'Scanned letter', kind: 'document_scan' }));
+    form.append('summary', 'addition: Upload PNG scan');
+
+    const uploadRes = await server.fetch(
+      new Request(`${ORIGIN}/api/media/upload`, {
+        method: 'POST',
+        headers: { cookie: editorCookie, origin: ORIGIN },
+        body: form,
+      })
+    );
+    expect(uploadRes.status).toBe(201);
+    const payload = (await uploadRes.json()) as { url: string };
+    expect(payload.url).toMatch(/^\/media\/[0-9a-f]{64}\.png$/);
+
+    const downloadRes = await server.fetch(
+      new Request(`${ORIGIN}${payload.url}`, { headers: { cookie: editorCookie } })
+    );
+    expect(downloadRes.status).toBe(200);
+    const downloaded = new Uint8Array(await downloadRes.arrayBuffer());
+    const text = new TextDecoder('latin1').decode(downloaded);
+
+    expect(text).not.toContain('PNG_EXIF_GPS_CANARY');
+    expect(text).not.toContain('PNG_TEXT_OPERATOR_CANARY');
+    expect(text).toContain('IHDR');
+    expect(text).toContain('IDAT');
+    expect(text).toContain('IEND');
+
+    const expectedHash = await sha256Hex(downloaded);
+    expect(payload.url).toBe(`/media/${expectedHash}.png`);
+  });
+
+  it('strips WebP EXIF and XMP metadata on POST /api/media/upload and serves stripped bytes on GET /media/<sha256>.webp', async () => {
+    const { server, editorCookie } = await setupServerWithEditor();
+    const rawWebp = buildWebpWithMetadata('WEBP_EXIF_GPS_CANARY', '<x:xmpmeta>WEBP_XMP_CANARY</x:xmpmeta>');
+
+    const form = new FormData();
+    form.append('file', new File([rawWebp], 'photo.webp', { type: 'image/webp' }));
+    form.append('metadata', JSON.stringify({ caption: 'WebP photo', kind: 'family_photo' }));
+    form.append('summary', 'addition: Upload WebP photo');
+
+    const uploadRes = await server.fetch(
+      new Request(`${ORIGIN}/api/media/upload`, {
+        method: 'POST',
+        headers: { cookie: editorCookie, origin: ORIGIN },
+        body: form,
+      })
+    );
+    expect(uploadRes.status).toBe(201);
+    const payload = (await uploadRes.json()) as { url: string };
+    expect(payload.url).toMatch(/^\/media\/[0-9a-f]{64}\.webp$/);
+
+    const downloadRes = await server.fetch(
+      new Request(`${ORIGIN}${payload.url}`, { headers: { cookie: editorCookie } })
+    );
+    expect(downloadRes.status).toBe(200);
+    const downloaded = new Uint8Array(await downloadRes.arrayBuffer());
+    const text = new TextDecoder('latin1').decode(downloaded);
+
+    expect(text).not.toContain('WEBP_EXIF_GPS_CANARY');
+    expect(text).not.toContain('WEBP_XMP_CANARY');
+    expect(downloaded[20]! & (0x08 | 0x04)).toBe(0);
+
+    const expectedHash = await sha256Hex(downloaded);
+    expect(payload.url).toBe(`/media/${expectedHash}.webp`);
+  });
+
+  it('deduplicates identical image content even when uploaded with different EXIF metadata', async () => {
+    const { ports, siteConfig } = await setupServerWithEditor();
+    const wikiWriteService = new WikiWriteService({
+      repository: ports.repository,
+      bundleCache: ports.bundleCache,
+      clock: ports.clock,
+      siteConfig,
+    });
+    const mediaService = new MediaService({
+      repository: ports.repository,
+      mediaStore: ports.mediaStore,
+      wikiWriteService,
+      siteConfig,
+    });
+    const author = {
+      author_id: 'editor@example.com',
+      author_name: 'Sidney Jones',
+      author_type: 'human' as const,
+    };
+
+    const first = await mediaService.uploadMedia({
+      bytes: buildJpegWithExifMarker('GPS_LOCATION_A_11111'),
+      contentType: 'image/jpeg',
+      metadata: { id: 'med_exif_dedup_1', kind: 'family_photo', caption: 'Copy A' },
+      summary: 'Upload copy A',
+      author,
+    });
+    const second = await mediaService.uploadMedia({
+      bytes: buildJpegWithExifMarker('GPS_LOCATION_B_99999_LONGER'),
+      contentType: 'image/jpeg',
+      metadata: { id: 'med_exif_dedup_2', kind: 'family_photo', caption: 'Copy B' },
+      summary: 'Upload copy B',
+      author,
+    });
+
+    expect(first.deduplicated).toBe(false);
+    expect(second.deduplicated).toBe(true);
+    expect(first.url).toBe(second.url);
+    expect(ports.mediaStore.putCount).toBe(1);
+  });
+
+  it('rejects malformed JPEG, PNG, and WebP containers with HTTP 415 and reports magic_bytes_mismatch', async () => {
+    const { server, ports, siteConfig, editorCookie } = await setupServerWithEditor();
+
+    const malformedCases: ReadonlyArray<{
+      readonly name: string;
+      readonly mime: string;
+      readonly bytes: Uint8Array<ArrayBuffer>;
+    }> = [
+      {
+        name: 'truncated.jpg',
+        mime: 'image/jpeg',
+        // Passes 3-byte JPEG magic check (FF D8 FF), truncated APP1 segment length
+        bytes: new Uint8Array([0xff, 0xd8, 0xff, 0xe1, 0x00, 0x20, 0x01]),
+      },
+      {
+        name: 'truncated.png',
+        mime: 'image/png',
+        // Passes 8-byte PNG signature check, truncated chunk header
+        bytes: new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x01]),
+      },
+      {
+        name: 'truncated.webp',
+        mime: 'image/webp',
+        // Passes 12-byte RIFF....WEBP check, truncated VP8 chunk payload
+        bytes: concatBytes(ascii('RIFF'), u32LE(40), ascii('WEBP'), ascii('VP8 '), u32LE(999)),
+      },
+    ];
+
+    for (const testCase of malformedCases) {
+      const form = new FormData();
+      form.append('file', new File([testCase.bytes], testCase.name, { type: testCase.mime }));
+      form.append('metadata', JSON.stringify({ caption: 'Corrupt image', kind: 'family_photo' }));
+      form.append('summary', `Upload ${testCase.name}`);
+
+      const res = await server.fetch(
+        new Request(`${ORIGIN}/api/media/upload`, {
+          method: 'POST',
+          headers: { cookie: editorCookie, origin: ORIGIN },
+          body: form,
+        })
+      );
+      expect(res.status).toBe(415);
+      const body = (await res.json()) as { error: { code: string } };
+      expect(body.error.code).toBe('UNSUPPORTED_MEDIA_TYPE');
+    }
+    expect(ports.mediaStore.putCount).toBe(0);
+
+    // Direct MediaService call verifies onUploadRejected receives magic_bytes_mismatch
+    const wikiWriteService = new WikiWriteService({
+      repository: ports.repository,
+      bundleCache: ports.bundleCache,
+      clock: ports.clock,
+      siteConfig,
+    });
+    const mediaService = new MediaService({
+      repository: ports.repository,
+      mediaStore: ports.mediaStore,
+      wikiWriteService,
+      siteConfig,
+    });
+    const rejections: MediaUploadRejectionInfo[] = [];
+
+    await expect(
+      mediaService.uploadMedia({
+        bytes: new Uint8Array([0xff, 0xd8, 0xff, 0xe1, 0x00, 0x20, 0x01]),
+        contentType: 'image/jpeg',
+        metadata: { kind: 'family_photo', caption: 'Malformed JPEG' },
+        summary: 'Upload malformed JPEG',
+        author: {
+          author_id: 'editor@example.com',
+          author_name: 'Sidney Jones',
+          author_type: 'human',
+        },
+        onUploadRejected: (info) => {
+          rejections.push(info);
+        },
+      })
+    ).rejects.toMatchObject({ status: 415, code: 'UNSUPPORTED_MEDIA_TYPE' });
+
+    expect(rejections).toEqual([
+      {
+        reason: 'magic_bytes_mismatch',
+        status: 415,
+        contentType: 'image/jpeg',
+        sizeBytes: 7,
+      },
+    ]);
+  });
+
+  it('preserves raw bytes unchanged for non-strippable MIME types such as PDF and audio', async () => {
+    const { server, editorCookie } = await setupServerWithEditor();
+
+    const pdfBytes = ascii('%PDF-1.4\n1 0 obj\n<<>>\nendobj\n%%EOF\n');
+    const pdfForm = new FormData();
+    pdfForm.append('file', new File([pdfBytes], 'record.pdf', { type: 'application/pdf' }));
+    pdfForm.append('metadata', JSON.stringify({ caption: 'Census record', kind: 'document_scan' }));
+    pdfForm.append('summary', 'addition: Upload PDF');
+
+    const pdfUpload = await server.fetch(
+      new Request(`${ORIGIN}/api/media/upload`, {
+        method: 'POST',
+        headers: { cookie: editorCookie, origin: ORIGIN },
+        body: pdfForm,
+      })
+    );
+    expect(pdfUpload.status).toBe(201);
+    const pdfPayload = (await pdfUpload.json()) as { url: string };
+    const pdfDownload = await server.fetch(
+      new Request(`${ORIGIN}${pdfPayload.url}`, { headers: { cookie: editorCookie } })
+    );
+    expect(pdfDownload.status).toBe(200);
+    expect(new Uint8Array(await pdfDownload.arrayBuffer())).toEqual(pdfBytes);
+
+    const audioBytes = ascii('ID3\x03\x00\x00\x00\x00\x00\x00RAW_AUDIO_BYTES');
+    const audioForm = new FormData();
+    audioForm.append('file', new File([audioBytes], 'oral-history.mp3', { type: 'audio/mpeg' }));
+    audioForm.append(
+      'metadata',
+      JSON.stringify({ caption: 'Oral history clip', kind: 'audio_oral_history', duration_seconds: 12 })
+    );
+    audioForm.append('summary', 'addition: Upload audio oral history');
+
+    const audioUpload = await server.fetch(
+      new Request(`${ORIGIN}/api/media/upload`, {
+        method: 'POST',
+        headers: { cookie: editorCookie, origin: ORIGIN },
+        body: audioForm,
+      })
+    );
+    expect(audioUpload.status).toBe(201);
+    const audioPayload = (await audioUpload.json()) as { url: string };
+    const audioDownload = await server.fetch(
+      new Request(`${ORIGIN}${audioPayload.url}`, { headers: { cookie: editorCookie } })
+    );
+    expect(audioDownload.status).toBe(200);
+    expect(new Uint8Array(await audioDownload.arrayBuffer())).toEqual(audioBytes);
+  });
+});
