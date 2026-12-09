@@ -1,4 +1,5 @@
 import {
+  type ArchiveBundle,
   compileArchive,
   extractCollectionsFromSnapshot,
   type KinloomServerPluginContext,
@@ -1378,6 +1379,59 @@ export function createBookPublishingServerPlugin(
     return compiled.bundle;
   }
 
+  async function loadArchiveBundleFastForStatus(
+    ports: KinloomServerPorts,
+    siteConfig: Parameters<typeof compileArchive>[0]['siteConfig']
+  ): Promise<ArchiveBundle> {
+    if (ports.bundleCache && typeof ports.bundleCache.getCached === 'function') {
+      try {
+        const cached = await ports.bundleCache.getCached(null);
+        if (cached.status === 'hit') {
+          const rawBody = cached.object.body;
+          const parsed =
+            cached.object.parsedBundle ??
+            (typeof rawBody === 'string'
+              ? (JSON.parse(rawBody) as ArchiveBundle)
+              : ((await new Response(rawBody as ReadableStream<Uint8Array>).json()) as ArchiveBundle));
+          if (parsed?.meta?.build_mode === 'private' && Array.isArray(parsed.people)) {
+            return parsed;
+          }
+        }
+      } catch {
+        // Fall back to fresh snapshot compile when bundleCache is unavailable.
+      }
+    }
+    return loadArchiveBundleForBook(ports, siteConfig);
+  }
+
+  function computeFastPublicReadinessCounts(bundle: ArchiveBundle, completeVolumePlan: BookVolumePlan) {
+    const livingIds = new Set<string>();
+    for (const person of bundle.people) {
+      if (person.is_living) {
+        livingIds.add(person.id);
+      }
+    }
+    let includedMedia = 0;
+    let excludedLivingMedia = 0;
+    for (const item of bundle.media ?? []) {
+      const touchesLiving =
+        Boolean(item.person_id && livingIds.has(item.person_id)) ||
+        Boolean((item.person_ids ?? []).some((pid) => livingIds.has(pid)));
+      if (touchesLiving) {
+        excludedLivingMedia += 1;
+      } else {
+        includedMedia += 1;
+      }
+    }
+    return {
+      included_people: completeVolumePlan.totalPeopleCount,
+      excluded_living_people: livingIds.size,
+      included_media: includedMedia,
+      excluded_living_media: excludedLivingMedia,
+      estimated_pages: completeVolumePlan.totalEstimatedPages,
+    };
+  }
+
   function mapPrivacyError(err: unknown): never {
     if (err instanceof BookPrivacyError) {
       throw new KinloomHttpError(422, err.code, err.message, {
@@ -1859,9 +1913,6 @@ export function createBookPublishingServerPlugin(
           }
           const serverPorts = ctx.ports as KinloomServerPorts;
           const { config, secrets } = await loadEffectiveConfigAndSecrets(serverPorts);
-          const bundle = await loadArchiveBundleForBook(serverPorts, ctx.siteConfig);
-          const nowIso = serverPorts.clock.nowIso();
-
           const activePdfRenderer = resolvePdfRenderer({
             config,
             secrets,
@@ -1869,10 +1920,30 @@ export function createBookPublishingServerPlugin(
           });
           const rendererKind = activePdfRenderer?.adapterKind ?? 'unconfigured';
           const pdfAvailable = rendererKind !== 'unconfigured';
+          const branchesPayload = ctx.siteConfig.branches.map((b) => ({ id: b.id, label: b.label }));
+          const isLite = ctx.url.searchParams.get('lite') === '1';
 
-          let previewReport: BookBuildReport | null = null;
-          try {
-            const compiled = compileArchivalBook({
+          if (isLite && !pdfAvailable) {
+            return jsonResponse(
+              {
+                plugin_id: BOOK_PUBLISHING_PLUGIN_ID,
+                pdf_available: false,
+                epub_available: true,
+                branches: branchesPayload,
+                readiness: null,
+                content_changed: false,
+                cached_render: null,
+              },
+              200,
+              { 'cache-control': 'no-store' }
+            );
+          }
+
+          const bundle = await loadArchiveBundleFastForStatus(serverPorts, ctx.siteConfig);
+          const nowIso = serverPorts.clock.nowIso();
+
+          if (isLite) {
+            const defaultPlan = planArchivalBookVolumes({
               bundle,
               siteConfig: ctx.siteConfig,
               options: {
@@ -1882,14 +1953,93 @@ export function createBookPublishingServerPlugin(
                 edition: 'public',
                 includeLiving: false,
                 allowLivingPortraits: false,
-                acknowledgeReviewFlags: true,
-                generatedAtIso: nowIso,
-                referenceYear: parseReferenceYear(nowIso),
               },
             });
-            previewReport = compiled.report;
-          } catch {
-            previewReport = null;
+            return jsonResponse(
+              {
+                plugin_id: BOOK_PUBLISHING_PLUGIN_ID,
+                pdf_available: pdfAvailable,
+                epub_available: true,
+                branches: branchesPayload,
+                readiness: computeFastPublicReadinessCounts(bundle, defaultPlan),
+                content_changed: true,
+                cached_render: null,
+              },
+              200,
+              { 'cache-control': 'no-store' }
+            );
+          }
+
+          const buildPlansForTrim = (trimPreset: BookTrimPresetId) => {
+            const complete = planArchivalBookVolumes({
+              bundle,
+              siteConfig: ctx.siteConfig,
+              options: {
+                trimPreset,
+                binding: config.defaultBinding,
+                paperStock: config.defaultPaperStock,
+                edition: 'public',
+                includeLiving: false,
+                allowLivingPortraits: false,
+              },
+            });
+            const byBranch: Record<string, Record<string, unknown>> = {
+              '': serializeVolumePlan(complete),
+            };
+            for (const branch of ctx.siteConfig.branches) {
+              const branchPlan = planArchivalBookVolumes({
+                bundle,
+                siteConfig: ctx.siteConfig,
+                options: {
+                  trimPreset,
+                  binding: config.defaultBinding,
+                  paperStock: config.defaultPaperStock,
+                  edition: 'public',
+                  includeLiving: false,
+                  allowLivingPortraits: false,
+                  branchId: branch.id,
+                },
+              });
+              byBranch[branch.id] = serializeVolumePlan(branchPlan);
+            }
+            return { complete, byBranch };
+          };
+
+          const portraitPlans = buildPlansForTrim('quarto-8.5x11');
+          const landscapePlans = buildPlansForTrim('us-letter-landscape');
+          const defaultIsLandscape =
+            inferDownloadFormatFromTrimPreset(config.defaultTrimPreset) === 'landscape-pdf';
+          const completeVolumePlan = defaultIsLandscape ? landscapePlans.complete : portraitPlans.complete;
+          const volumePlansByBranch = defaultIsLandscape ? landscapePlans.byBranch : portraitPlans.byBranch;
+          const volumePlansByFormat: Record<string, Record<string, Record<string, unknown>>> = {
+            'portrait-pdf': portraitPlans.byBranch,
+            'landscape-pdf': landscapePlans.byBranch,
+          };
+
+          // Skip expensive full-book HTML/SVG typesetting on multi-volume archives (where volumePlanner
+          // already provides the authoritative totalEstimatedPages in <2ms).
+          let previewReport: BookBuildReport | null = null;
+          if (!completeVolumePlan.isMultiVolume) {
+            try {
+              const compiled = compileArchivalBook({
+                bundle,
+                siteConfig: ctx.siteConfig,
+                options: {
+                  trimPreset: config.defaultTrimPreset,
+                  binding: config.defaultBinding,
+                  paperStock: config.defaultPaperStock,
+                  edition: 'public',
+                  includeLiving: false,
+                  allowLivingPortraits: false,
+                  acknowledgeReviewFlags: true,
+                  generatedAtIso: nowIso,
+                  referenceYear: parseReferenceYear(nowIso),
+                },
+              });
+              previewReport = compiled.report;
+            } catch {
+              previewReport = null;
+            }
           }
 
           const nowMs = Date.parse(nowIso) || Date.now();
@@ -1900,19 +2050,15 @@ export function createBookPublishingServerPlugin(
             !latestCached.spec.includeLiving &&
             !latestCached.spec.allowLivingPortraits;
           const safeCached = isSafePublicCache ? latestCached : null;
-          const effectiveSpec = safeCached
-            ? safeCached.spec
-            : normalizeBookRenderSpec(
-                { edition: 'public', includeLiving: false, allowLivingPortraits: false },
-                config
-              );
-          const currentContentHash = await computeBookContentHash({
-            bundle,
-            siteConfig: ctx.siteConfig,
-            spec: effectiveSpec,
-            rendererKind,
-          });
-          const contentChanged = !safeCached || safeCached.contentHash !== currentContentHash;
+          const contentChanged =
+            !safeCached ||
+            safeCached.contentHash !==
+              (await computeBookContentHash({
+                bundle,
+                siteConfig: ctx.siteConfig,
+                spec: safeCached.spec,
+                rendererKind,
+              }));
 
           let cachedRenderPayload: Record<string, unknown> | null = null;
           if (safeCached && pdfAvailable) {
@@ -2036,52 +2182,6 @@ export function createBookPublishingServerPlugin(
             })
           );
 
-          const buildPlansForTrim = (trimPreset: BookTrimPresetId) => {
-            const complete = planArchivalBookVolumes({
-              bundle,
-              siteConfig: ctx.siteConfig,
-              options: {
-                trimPreset,
-                binding: config.defaultBinding,
-                paperStock: config.defaultPaperStock,
-                edition: 'public',
-                includeLiving: false,
-                allowLivingPortraits: false,
-              },
-            });
-            const byBranch: Record<string, Record<string, unknown>> = {
-              '': serializeVolumePlan(complete),
-            };
-            for (const branch of ctx.siteConfig.branches) {
-              const branchPlan = planArchivalBookVolumes({
-                bundle,
-                siteConfig: ctx.siteConfig,
-                options: {
-                  trimPreset,
-                  binding: config.defaultBinding,
-                  paperStock: config.defaultPaperStock,
-                  edition: 'public',
-                  includeLiving: false,
-                  allowLivingPortraits: false,
-                  branchId: branch.id,
-                },
-              });
-              byBranch[branch.id] = serializeVolumePlan(branchPlan);
-            }
-            return { complete, byBranch };
-          };
-
-          const portraitPlans = buildPlansForTrim('quarto-8.5x11');
-          const landscapePlans = buildPlansForTrim('us-letter-landscape');
-          const defaultIsLandscape =
-            inferDownloadFormatFromTrimPreset(config.defaultTrimPreset) === 'landscape-pdf';
-          const completeVolumePlan = defaultIsLandscape ? landscapePlans.complete : portraitPlans.complete;
-          const volumePlansByBranch = defaultIsLandscape ? landscapePlans.byBranch : portraitPlans.byBranch;
-          const volumePlansByFormat: Record<string, Record<string, Record<string, unknown>>> = {
-            'portrait-pdf': portraitPlans.byBranch,
-            'landscape-pdf': landscapePlans.byBranch,
-          };
-
           const cachedRendersByVolume: Record<string, Record<string, unknown>> = {};
           if (pdfAvailable) {
             const formatPlanPairs: readonly [BookDownloadFormat, BookVolumePlan][] = [
@@ -2152,31 +2252,22 @@ export function createBookPublishingServerPlugin(
             );
           }
 
-          const fallbackLivingCount = bundle.people.filter((person) => person.is_living).length;
           const readinessPayload = previewReport
             ? {
                 included_people: previewReport.counts.includedPeople,
                 excluded_living_people: previewReport.counts.excludedLivingPeople,
                 included_media: previewReport.counts.includedMedia,
                 excluded_living_media: previewReport.counts.excludedLivingMedia,
-                estimated_pages: completeVolumePlan.isMultiVolume
-                  ? completeVolumePlan.totalEstimatedPages
-                  : previewReport.counts.finalPageCount,
+                estimated_pages: previewReport.counts.finalPageCount,
               }
-            : {
-                included_people: completeVolumePlan.totalPeopleCount,
-                excluded_living_people: fallbackLivingCount,
-                included_media: (bundle.media ?? []).length,
-                excluded_living_media: 0,
-                estimated_pages: completeVolumePlan.totalEstimatedPages,
-              };
+            : computeFastPublicReadinessCounts(bundle, completeVolumePlan);
 
           return jsonResponse(
             {
               plugin_id: BOOK_PUBLISHING_PLUGIN_ID,
               pdf_available: pdfAvailable,
               epub_available: true,
-              branches: ctx.siteConfig.branches.map((b) => ({ id: b.id, label: b.label })),
+              branches: branchesPayload,
               readiness: readinessPayload,
               content_changed: contentChanged,
               cached_render: cachedRenderPayload,
@@ -2231,7 +2322,7 @@ export function createBookPublishingServerPlugin(
               percent: 5,
               message: 'Checking archive & cached editions…',
             });
-            const rawBundle = await loadArchiveBundleForBook(serverPorts, ctx.siteConfig);
+            const rawBundle = await loadArchiveBundleFastForStatus(serverPorts, ctx.siteConfig);
             const nowIso = serverPorts.clock.nowIso();
             const nowMs = Date.parse(nowIso) || Date.now();
 

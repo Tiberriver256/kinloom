@@ -248,13 +248,12 @@ export const IndexPage: React.FC = () => {
         />
 
         <PluginSlot name="indexHero" />
-        <PluginSlot name="indexWidgets" />
         <OnboardingChecklistCard surface="index" />
 
         {loading && <p>Loading family archive…</p>}
         {error && <IndexErrorBanner error={error} onRetry={reloadArchive} />}
 
-        {bundle && (
+        {bundle ? (
           <>
             <IndexFilterBar
               familyName={siteConfig.site.familyName}
@@ -314,6 +313,8 @@ export const IndexPage: React.FC = () => {
               onSetLivingExpanded={setLivingExpanded}
             />
 
+            <PluginSlot name="indexWidgets" />
+
             <IndexArchiveUtilityBar
               filteredCount={model.filteredPeople.length}
               publicCount={model.publicPeople.length}
@@ -321,6 +322,8 @@ export const IndexPage: React.FC = () => {
               onExport={handleExportFilteredGedcom}
             />
           </>
+        ) : (
+          !loading && <PluginSlot name="indexWidgets" />
         )}
       </main>
       {capabilities.canEdit && createOpen && (

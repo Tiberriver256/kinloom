@@ -24,6 +24,85 @@
     "cpsp" 1;
 }
 
+/* Low-specificity archival primitives for external/custom archive extensions mounted inside PluginSlot
+ * (e.g. .place-map-box and .pill-btn in custom memoir/story plugins) so buttons never fall back to raw browser grey. */
+:where(.kinloom-plugin-slot) .place-map-box {
+  padding: 12px 14px;
+  margin-bottom: 12px;
+  border: var(--border-width-thin) solid var(--border-decorative);
+  border-radius: var(--radius-control);
+  background-color: var(--surface-card);
+  background-clip: padding-box;
+}
+
+:where(.kinloom-plugin-slot) .pill-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: var(--control-height-md, 36px);
+  padding: 6px 12px;
+  border: var(--border-width-thin) solid var(--border-control);
+  border-radius: var(--radius-control);
+  background-color: var(--surface-subtle);
+  background-clip: padding-box;
+  color: var(--text-primary);
+  font-family: var(--font-ui);
+  font-size: var(--text-xs);
+  font-weight: 600;
+  line-height: 1.2;
+  text-decoration: none;
+  cursor: pointer;
+  touch-action: manipulation;
+  transition:
+    background-color 0.14s ease-out,
+    border-color 0.14s ease-out,
+    color 0.14s ease-out;
+}
+
+:where(.kinloom-plugin-slot) .pill-btn:focus-visible {
+  outline: var(--border-width-emphasis) solid var(--action-focus);
+  outline-offset: 2px;
+}
+
+:where(.kinloom-plugin-slot) .pill-btn.active {
+  border-color: var(--border-action-primary);
+  background-color: var(--surface-action-primary);
+  color: var(--text-on-action-primary);
+}
+
+/* Keep indexHero compact on mobile viewports so primary People cards remain visible above the fold */
+@media (max-width: 640px) {
+  :where([data-slot="indexHero"]) {
+    margin-bottom: 8px;
+  }
+
+  :where([data-slot="indexHero"]) .place-map-box {
+    padding: 10px 12px;
+    margin-bottom: 6px;
+  }
+
+  :where([data-slot="indexHero"]) h2 {
+    font-size: var(--text-base);
+    line-height: 1.25;
+    margin: 2px 0 4px;
+  }
+
+  :where([data-slot="indexHero"]) p {
+    font-size: var(--text-xs);
+    line-height: 1.4;
+    margin: 0 0 8px;
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    overflow: hidden;
+  }
+
+  :where(.kinloom-plugin-slot) .pill-btn {
+    min-height: var(--control-height-touch);
+  }
+}
+
 /* Declarative background scroll lock while any modal dialog or mobile menu scrim is open */
 html:has([data-testid="mobile-menu-scrim"]),
 html:has(dialog[open][aria-modal="true"]) {

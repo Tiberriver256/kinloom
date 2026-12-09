@@ -105,7 +105,7 @@ export type KinloomUiPluginSlotRenderer = (ctx: KinloomUiPluginSlotContext) => R
 
 export interface KinloomUiPluginSlots {
   readonly indexHero?: KinloomUiPluginSlotRenderer;
-  /** Widget shelf rendered on IndexPage below indexHero and above the people filter bar. */
+  /** Secondary widget shelf rendered on IndexPage below the people directory (preventing above-the-fold clutter and CLS). */
   readonly indexWidgets?: KinloomUiPluginSlotRenderer;
   readonly personDetail?: KinloomUiPluginSlotRenderer;
   /** Related-content panel rendered on PersonPage below PersonMediaSection (strictly deceased people only). */

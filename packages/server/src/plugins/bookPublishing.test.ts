@@ -2768,4 +2768,156 @@ describe('createBookPublishingServerPlugin off-by-default isolation, RBAC, secre
       }
     }
   });
+
+  it('serves fast ?lite=1 and multi-volume member status from bundleCache without reloading raw repository snapshot', async () => {
+    const { bundle, siteConfig } = makeSyntheticBundle();
+    const ports = createInMemoryServerPorts(siteConfig);
+    await seedInMemoryRepo(ports);
+    await ports.repository.upsertUser({
+      email: 'viewer@archive.example',
+      display_name: 'Family Viewer',
+      role: 'editor',
+      added_by: 'system',
+      added_at: '2026-12-08T10:00:00.000Z',
+      last_login_at: '2026-12-08T10:00:00.000Z',
+    });
+    const viewerCookie = await createSessionCookie({
+      clock: ports.clock,
+      email: 'viewer@archive.example',
+      role: 'editor',
+      displayName: 'Family Viewer',
+    });
+
+    let snapshotLoads = 0;
+    const origLoad = ports.repository.loadActiveSnapshot.bind(ports.repository);
+    ports.repository.loadActiveSnapshot = async () => {
+      snapshotLoads += 1;
+      return origLoad();
+    };
+
+    // Build a multi-volume private bundle (>130 deceased people + 2 living people with living media)
+    const manyDeceased = Array.from({ length: 135 }, (_, idx) => ({
+      ...bundle.people[0]!,
+      id: `p_fast_${idx}`,
+      slug: `fast-${idx}`,
+      full_name: `Chronicle Ancestor ${idx}`,
+      is_living: false,
+      birth_year: 1600 + idx * 2,
+      birth_edtf: `${1600 + idx * 2}`,
+      death_year: 1665 + idx * 2,
+      death_edtf: `${1665 + idx * 2}`,
+      event_count: 12,
+    }));
+    const livingRelatives = [
+      {
+        ...bundle.people[0]!,
+        id: 'p_living_1',
+        slug: 'living-1',
+        full_name: 'Living Relative One',
+        is_living: true,
+      },
+    ];
+    const cachedPrivateBundle = {
+      ...bundle,
+      meta: { ...bundle.meta, build_mode: 'private' as const },
+      people: [...manyDeceased, ...livingRelatives],
+      media: [
+        ...(bundle.media ?? []),
+        {
+          id: 'med_living_only',
+          kind: 'portrait' as const,
+          person_id: 'p_living_1',
+          person_ids: ['p_living_1'],
+          file: 'media/living.jpg',
+          caption: 'Living photo',
+          date_edtf: '2020',
+          provenance: 'Family',
+          extensions: {},
+        },
+      ],
+    };
+
+    let cacheReads = 0;
+    ports.bundleCache.getCached = async () => {
+      cacheReads += 1;
+      return {
+        status: 'hit' as const,
+        object: {
+          etag: '"r1-fast"',
+          revision_id: 1 as never,
+          body: '',
+          byteLength: 0,
+          generated_at: '2026-12-08T10:00:00.000Z',
+          parsedBundle: cachedPrivateBundle,
+        },
+      };
+    };
+
+    // 1. Unconfigured PDF renderer on ?lite=1 short-circuits immediately with zero D1 or R2 reads
+    const unconfiguredServer = createKinloomServer({
+      siteConfig,
+      ports: {
+        ...ports,
+        plugins: [createBookPublishingServerPlugin()],
+      },
+      sessionSecret: SESSION_SECRET,
+    });
+    const unconfLiteRes = await unconfiguredServer.fetch(
+      new Request('https://archive.example/api/plugins/book-publishing/member/status?lite=1', {
+        headers: { cookie: viewerCookie },
+      })
+    );
+    expect(unconfLiteRes.status).toBe(200);
+    expect(await unconfLiteRes.json()).toMatchObject({
+      pdf_available: false,
+      readiness: null,
+    });
+    expect(snapshotLoads).toBe(0);
+    expect(cacheReads).toBe(0);
+
+    // 2. Configured PDF renderer serves ?lite=1 and full multi-volume status from bundleCache with zero snapshot reloads
+    const configuredServer = createKinloomServer({
+      siteConfig,
+      ports: {
+        ...ports,
+        plugins: [createBookPublishingServerPlugin({ pdfRenderer: createDeterministicPdfRenderer() })],
+      },
+      sessionSecret: SESSION_SECRET,
+    });
+    const liteRes = await configuredServer.fetch(
+      new Request('https://archive.example/api/plugins/book-publishing/member/status?lite=1', {
+        headers: { cookie: viewerCookie },
+      })
+    );
+    expect(liteRes.status).toBe(200);
+    const liteJson = (await liteRes.json()) as {
+      pdf_available: boolean;
+      readiness: {
+        included_people: number;
+        excluded_living_people: number;
+        excluded_living_media: number;
+        estimated_pages: number;
+      };
+    };
+    expect(liteJson.pdf_available).toBe(true);
+    expect(liteJson.readiness.included_people).toBe(135);
+    expect(liteJson.readiness.excluded_living_people).toBe(1);
+    expect(liteJson.readiness.excluded_living_media).toBeGreaterThanOrEqual(1);
+    expect(liteJson.readiness.estimated_pages).toBeGreaterThan(420);
+    expect(snapshotLoads).toBe(0);
+    expect(cacheReads).toBe(1);
+
+    const fullRes = await configuredServer.fetch(
+      new Request('https://archive.example/api/plugins/book-publishing/member/status', {
+        headers: { cookie: viewerCookie },
+      })
+    );
+    expect(fullRes.status).toBe(200);
+    const fullJson = (await fullRes.json()) as {
+      volume_plan: { is_multi_volume: boolean; total_volumes: number };
+    };
+    expect(fullJson.volume_plan.is_multi_volume).toBe(true);
+    expect(fullJson.volume_plan.total_volumes).toBeGreaterThanOrEqual(2);
+    expect(snapshotLoads).toBe(0);
+  });
 });

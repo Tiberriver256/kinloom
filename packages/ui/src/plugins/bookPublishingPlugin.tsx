@@ -1,3 +1,4 @@
+import { Link } from 'react-router-dom';
 import {
   type BookPublishingClient,
   createHttpBookPublishingClient,
@@ -32,6 +33,8 @@ export interface BookPublishingUiPluginOptions {
   readonly apiBaseUrl?: string | undefined;
   /** Optional injected transport client for hermetic tests or custom backends. */
   readonly client?: BookPublishingClient | undefined;
+  /** Whether to show the compact Family Book strip in `indexWidgets` below the People directory. Defaults to true. */
+  readonly showIndexWidget?: boolean | undefined;
 }
 
 /**
@@ -98,6 +101,7 @@ export function createBookPublishingPlugin(options: BookPublishingUiPluginOption
 
   const client = options.client ?? createHttpBookPublishingClient({ apiBaseUrl: options.apiBaseUrl });
   const provider = bindBookPublishingProvider({ client });
+  const showIndexWidget = options.showIndexWidget ?? true;
 
   return {
     id,
@@ -117,7 +121,8 @@ export function createBookPublishingPlugin(options: BookPublishingUiPluginOption
       },
     ],
     slots: {
-      indexWidgets: () => <IndexBookWidget />,
+      ...(showIndexWidget ? { indexWidgets: () => <IndexBookWidget /> } : {}),
+      footer: () => <Link to="/books">Family Book</Link>,
       adminSettings: (ctx: KinloomUiPluginSlotContext) =>
         ctx.capabilities.canManageSite ? <BookPublishingAdminPanel /> : null,
     },

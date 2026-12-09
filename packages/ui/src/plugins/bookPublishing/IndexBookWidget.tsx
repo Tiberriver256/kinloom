@@ -8,7 +8,8 @@ import styles from './BookPublishing.module.css';
 import { useBookPublishingContext } from './BookPublishingContext.js';
 
 /**
- * IndexPage `indexWidgets` shelf card surfacing PDF book download to signed-in family members.
+ * Compact IndexPage `indexWidgets` shelf strip surfacing PDF book download to signed-in family members.
+ * Uses `?lite=1` readiness probing so it resolves in milliseconds without compiling book HTML or probing R2 caches.
  * Renders `null` when PDF rendering is not configured or the viewer cannot read the archive.
  */
 export const IndexBookWidget: React.FC = () => {
@@ -38,7 +39,7 @@ export const IndexBookWidget: React.FC = () => {
     const controller = new AbortController();
     let cancelled = false;
     void client
-      .getMemberStatus({ signal: controller.signal })
+      .getMemberStatus({ signal: controller.signal, lite: true })
       .then((res) => {
         if (!cancelled) {
           setStatus(res);
@@ -64,19 +65,19 @@ export const IndexBookWidget: React.FC = () => {
   return (
     <section
       aria-labelledby="index-book-widget-heading"
-      className={cx(styles, 'bp-header')}
+      className={cx(styles, 'bp-index-widget')}
       data-testid="index-book-widget"
     >
-      <div>
-        <h2 id="index-book-widget-heading" className={cx(styles, 'bp-kpi-value')}>
+      <div className={cx(styles, 'bp-index-widget-copy')}>
+        <h2 id="index-book-widget-heading" className={cx(styles, 'bp-index-widget-title')}>
           Family Book (PDF)
         </h2>
-        <p className={cx(styles, 'bp-subtitle')}>
+        <p className={cx(styles, 'bp-index-widget-desc')}>
           Download a print-ready archival PDF edition
           {pages ? ` (~${pages} pages · living relatives redacted)` : ''}.
         </p>
       </div>
-      <Link to="/books" className={cx(styles, 'bp-subtitle')} data-testid="index-book-widget-link">
+      <Link to="/books" className={cx(styles, 'bp-index-widget-link')} data-testid="index-book-widget-link">
         Download Book (PDF) →
       </Link>
     </section>

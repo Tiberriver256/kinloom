@@ -27,7 +27,10 @@ export interface BookPublishingClient {
   estimateCost(input: UiBookEstimateInput): Promise<UiBookEstimateResponse>;
   submitPrintJob(input: UiBookSubmitJobInput): Promise<UiBookSubmitJobResponse>;
   getJobStatus(jobId: string): Promise<UiBookPrintJob>;
-  getMemberStatus?(options?: { readonly signal?: AbortSignal }): Promise<UiBookMemberStatusResponse | null>;
+  getMemberStatus?(options?: {
+    readonly signal?: AbortSignal;
+    readonly lite?: boolean;
+  }): Promise<UiBookMemberStatusResponse | null>;
   compileMemberBook?(
     input?: UiBookMemberCompileInput,
     options?: { readonly onProgress?: (progress: UiBookCompileProgress) => void }
@@ -222,8 +225,12 @@ export function createHttpBookPublishingClient(
 
     async getMemberStatus(reqOptions?: {
       readonly signal?: AbortSignal;
+      readonly lite?: boolean;
     }): Promise<UiBookMemberStatusResponse | null> {
-      const res = await fetchImpl(apiUrl('/api/plugins/book-publishing/member/status'), {
+      const statusPath = reqOptions?.lite
+        ? '/api/plugins/book-publishing/member/status?lite=1'
+        : '/api/plugins/book-publishing/member/status';
+      const res = await fetchImpl(apiUrl(statusPath), {
         credentials,
         headers: { accept: 'application/json' },
         ...(reqOptions?.signal ? { signal: reqOptions.signal } : {}),
@@ -413,6 +420,7 @@ export function createStaticBookPublishingClient(
     },
     async getMemberStatus(reqOptions?: {
       readonly signal?: AbortSignal;
+      readonly lite?: boolean;
     }): Promise<UiBookMemberStatusResponse | null> {
       const res = await fetchImpl(resolveStaticAssetUrl(baseUrl, manifestPath), {
         headers: { accept: 'application/json' },

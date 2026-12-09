@@ -6,15 +6,18 @@ import { MemoryRouter } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   type BookPublishingClient,
+  createHttpBookPublishingClient,
   createStaticBookPublishingClient,
 } from '../../adapters/bookPublishingClient.js';
 import { ArchiveDataProvider } from '../../context/ArchiveDataContext.js';
+import { KinloomApp } from '../../KinloomApp.js';
 import {
   parseUiBookMemberStatusResponse,
   type UiBookCachedRender,
   type UiBookCompileResponse,
   type UiBookMemberStatusResponse,
 } from '../../lib/bookPublishingModel.js';
+import { createBookPublishingPlugin } from '../bookPublishingPlugin.js';
 import { BookDownloadPage } from './BookDownloadPage.js';
 import { BookPublishingProvider } from './BookPublishingContext.js';
 import { IndexBookWidget } from './IndexBookWidget.js';
@@ -1012,5 +1015,84 @@ describe('BookDownloadPage and IndexBookWidget (member PDF book download)', () =
     expect(
       container.querySelector('[data-testid="member-book-format-epub"]')?.getAttribute('aria-checked')
     ).toBe('true');
+  });
+
+  it('requests fast ?lite=1 status in IndexBookWidget, supports showIndexWidget=false, and places indexWidgets below the People directory', async () => {
+    const requestedUrls: string[] = [];
+    const httpClient = createHttpBookPublishingClient({
+      apiBaseUrl: 'https://archive.example',
+      fetchImpl: (async (input: RequestInfo | URL) => {
+        requestedUrls.push(String(input));
+        return new Response(JSON.stringify(makeMockMemberStatus()), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        });
+      }) as typeof fetch,
+    });
+    await httpClient.getMemberStatus?.({ lite: true });
+    expect(requestedUrls).toEqual([
+      'https://archive.example/api/plugins/book-publishing/member/status?lite=1',
+    ]);
+
+    const noWidgetPlugin = createBookPublishingPlugin({ client: httpClient, showIndexWidget: false });
+    expect(noWidgetPlugin.slots?.indexWidgets).toBeUndefined();
+    expect(noWidgetPlugin.slots?.footer).toBeDefined();
+
+    const siteConfig = parseKinloomConfig({
+      site: { title: 'Stout Family Archive', familyName: 'Stout', gedcomSourceName: 'STOUT_TEST' },
+      branches: [],
+    });
+    const { bundle } = compileArchive({
+      people: [
+        {
+          id: 'p_john_1584',
+          slug: 'john-stout-1584',
+          gedcom_xref: '@I1@',
+          full_name: 'John Stout',
+          given_name: 'John',
+          surname: 'Stout',
+          alt_names: [],
+          sex: 'M',
+          is_living: false,
+          lineage_group: 'ancestor',
+          branch: 'stout',
+          birth_edtf: '1584',
+          death_edtf: '1640',
+          portrait_url: null,
+          extensions: {},
+        },
+      ],
+      events: [],
+      places: [],
+      sources: [],
+      kinship: [],
+      media: [],
+      narratives: [],
+      siteConfig,
+      mode: 'public',
+      version: '0.133.0',
+      generatedAt: '2026-12-08T00:00:00.000Z',
+      referenceYear: 2026,
+    });
+
+    const getMemberStatus = vi.fn(async () => makeMockMemberStatus());
+    const appContainer = await mount(
+      <KinloomApp
+        siteConfig={siteConfig}
+        initialBundle={bundle}
+        initialEntries={['/']}
+        plugins={[createBookPublishingPlugin({ client: makeMockClient({ getMemberStatus }) })]}
+      />
+    );
+
+    expect(getMemberStatus).toHaveBeenCalledWith(expect.objectContaining({ lite: true }));
+    const personLink = appContainer.querySelector('a[href="/person/john-stout-1584"]');
+    const widgetSlot = appContainer.querySelector('[data-slot="indexWidgets"]');
+    expect(personLink).toBeTruthy();
+    expect(widgetSlot).toBeTruthy();
+    // People directory card MUST precede indexWidgets in DOM order so secondary widgets never clutter above the fold
+    expect((personLink!.compareDocumentPosition(widgetSlot!) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0).toBe(
+      true
+    );
   });
 });
