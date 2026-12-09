@@ -2452,8 +2452,8 @@ describe('stagedOverlaps loader, verify checks, and verify mediaCheck behavioral
       makePerson({ id: 'p_martin', full_name: 'Martin Vance', birth_edtf: '1880', death_edtf: '1950' }),
       makePerson({
         id: 'p_living',
-        full_name: 'Evelyn Riverstone',
-        given_name: 'Evelyn',
+        full_name: 'Evelyn Claire Riverstone',
+        given_name: 'Evelyn Claire',
         surname: 'Riverstone',
         birth_edtf: '1992',
         death_edtf: '',

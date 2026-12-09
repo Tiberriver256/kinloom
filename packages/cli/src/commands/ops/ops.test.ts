@@ -6524,12 +6524,10 @@ describe('ops/verify', () => {
     );
 
     const caught = await runVerifyCommand({ repoDir: caughtRepo, json: true });
-    expect(caught.checks.livingNames.hits.map((hit) => hit.match)).toEqual([
-      'Clara Elizabeth Maple',
-      'Clara Maple',
-    ]);
+    // Exact full name ('Clara Elizabeth Maple') is scrubbed during public compilation;
+    // scanPublicLivingNames catches the remaining derived First Surname ('Clara Maple').
+    expect(caught.checks.livingNames.hits.map((hit) => hit.match)).toEqual(['Clara Maple']);
     expect(caught.checks.livingNames.hits.map((hit) => hit.location)).toEqual([
-      'narrative:nar_name_probe:body_md',
       'narrative:nar_name_probe:body_md',
     ]);
     expect(caught.errors).toContain("living-name: narrative:nar_name_probe:body_md matched 'Clara Maple'");
@@ -6598,10 +6596,10 @@ describe('ops/verify', () => {
     );
 
     const spared = await runVerifyCommand({ repoDir: sparedRepo, json: true });
-    expect(spared.checks.livingNames.hits.map((hit) => hit.match)).toEqual(['Clara Elizabeth Maple']);
-    expect(spared.checks.livingNames.hits.map((hit) => hit.location)).toEqual([
-      'narrative:nar_namesake_probe:body_md',
-    ]);
+    // Exact full name ('Clara Elizabeth Maple') is scrubbed during public compilation and
+    // derived 'Clara Maple' is skipped due to the deceased namesake.
+    expect(spared.checks.livingNames.ok).toBe(true);
+    expect(spared.checks.livingNames.hits).toEqual([]);
   });
 
   it('skips derived First Surname on records predating the living person while keeping exact matches', async () => {
