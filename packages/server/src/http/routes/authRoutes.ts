@@ -111,7 +111,7 @@ function escapeHtmlAttr(value: string): string {
 
 function buildGenericInvitePreviewHtml(siteTitle: string): string {
   const safeTitle = escapeHtmlAttr(siteTitle || 'Family Archive');
-  return `<!doctype html><html lang="en"><head><meta charset="utf-8" /><title>You&#39;re invited to ${safeTitle}</title><meta property="og:title" content="You&#39;re invited to ${safeTitle}" /><meta property="og:description" content="Tap to open our private family archive — no password needed." /><meta name="robots" content="noindex, nofollow" /></head><body><p>You&#39;re invited to ${safeTitle}.</p></body></html>`;
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8" /><title>You&#39;re invited to ${safeTitle}</title><meta property="og:title" content="You&#39;re invited to ${safeTitle}" /><meta property="og:description" content="Open our private family archive as a guest in one tap — no account or password needed." /><meta name="robots" content="noindex, nofollow" /></head><body><p>You&#39;re invited to ${safeTitle}.</p></body></html>`;
 }
 
 function buildGenericMagicLinkPreviewHtml(siteTitle: string): string {
@@ -619,8 +619,12 @@ export function createAuthRouteHandler(deps: AuthRouteHandlerDeps): HttpRouteHan
         return new Response(fallbackHtml, { status: 200, headers });
       }
 
-      // Already-signed-in members bypass the invite gate straight to the destination route.
-      if (auth.principal.kind === 'user') {
+      // Already-authenticated members and active invite guests bypass the invite gate straight to the destination route.
+      // Trade-off: for an active `invite_viewer`, bypassing before inspecting the new token intentionally avoids extra
+      // DB lookups or burning invite uses and keeps the existing guest cookie unchanged (even if the new link is a fresh
+      // 30-day invite or a revoked invite). Once the current pass expires or is revoked, `auth.principal.kind` becomes
+      // `'anonymous'` and opening a fresh invite link lands on the gate to redeem the new token normally.
+      if (auth.principal.kind === 'user' || auth.principal.kind === 'invite_viewer') {
         const res = redirectResponse(nextPath);
         res.headers.set('referrer-policy', 'no-referrer');
         return res;

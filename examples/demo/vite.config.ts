@@ -39,6 +39,36 @@ function hasModuleSideEffects(rawId: string): boolean | undefined {
   return undefined;
 }
 
+function resolveDemoOgImageUrl(base: string, rawCanonicalOrigin?: string): string {
+  const normalizedBase = base.endsWith('/') ? base : `${base}/`;
+  const relativePath = `${normalizedBase}og-default.png`;
+  const trimmedOrigin = rawCanonicalOrigin?.trim();
+  if (!trimmedOrigin) {
+    return relativePath;
+  }
+  try {
+    const parsed = new URL(trimmedOrigin);
+    if ((parsed.protocol === 'https:' || parsed.protocol === 'http:') && parsed.hostname.length > 0) {
+      return `${parsed.origin}${relativePath}`;
+    }
+  } catch {
+    // Fall back to base-relative path when canonical origin is invalid.
+  }
+  return relativePath;
+}
+
+function kinloomOgMetaPlugin(): Plugin {
+  const base = process.env.VITE_BASE_PATH || '/';
+  const ogImageUrl = resolveDemoOgImageUrl(base, process.env.VITE_CANONICAL_ORIGIN);
+
+  return {
+    name: 'kinloom-og-meta-url',
+    transformIndexHtml(html) {
+      return html.replaceAll('%KINLOOM_OG_IMAGE_URL%', ogImageUrl);
+    },
+  };
+}
+
 /**
  * 1. Inlines entry-chunk CSS stylesheets into dist/index.html so first paint has zero
  *    render-blocking stylesheet round trips (while lazy route CSS remains code-split).
@@ -140,7 +170,7 @@ function kinloomPerfPlugin(): Plugin {
 }
 
 export default defineConfig({
-  plugins: [react(), kinloomPerfPlugin()],
+  plugins: [react(), kinloomOgMetaPlugin(), kinloomPerfPlugin()],
   resolve: {
     dedupe: ['react', 'react-dom', 'react-router-dom'],
   },

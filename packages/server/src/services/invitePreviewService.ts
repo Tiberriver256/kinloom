@@ -311,7 +311,8 @@ export class InvitePreviewService {
   ): Promise<ResolvedInvitePreviewMetadata> {
     const siteTitle = this.resolveSiteTitle();
     const genericTitle = `You're invited to ${siteTitle}`;
-    const genericDescription = 'Tap to open our private family archive — no password needed.';
+    const genericDescription =
+      'Open our private family archive as a guest in one tap — no account or password needed.';
     const target = parseInvitePreviewTarget(nextPath);
 
     if (target.kind === 'person') {
@@ -374,7 +375,7 @@ export class InvitePreviewService {
     return buildInviteOgHtmlDocument({
       siteTitle,
       title: `You're invited to ${siteTitle}`,
-      description: 'Tap to open our private family archive — no password needed.',
+      description: 'Open our private family archive as a guest in one tap — no account or password needed.',
       ogType: 'website',
       imageUrl: `${origin}/og-default.png`,
       imageAlt: `${siteTitle} — private family archive invitation`,
