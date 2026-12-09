@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react';
 import { prefersReducedMotion } from '../../browser/motion.js';
 import { getFocusableElements } from '../../hooks/useDialogFocusTrap.js';
 import { createManagedTimeout } from '../../hooks/useTransientFlag.js';
+import { buildAccessibleName } from '../../lib/accessibleName.js';
 import { cx } from '../../lib/cx.js';
 import {
   formatTutorialDuration,
@@ -317,7 +318,7 @@ export const TutorialModalHeader: React.FC<TutorialModalHeaderProps> = ({
       <div className={cx(styles, 'tutorial-header-top')}>
         <div className={cx(styles, 'tutorial-header-meta')}>
           <span className={cx(styles, 'tutorial-eyebrow')}>
-            Reading Room · {completedCount} of {totalCount} complete
+            Archive Orientation · {completedCount} of {totalCount} complete
           </span>
           <h2 id={titleId} className={cx(styles, 'tutorial-title')}>
             Kinloom Archive Guide
@@ -338,13 +339,22 @@ export const TutorialModalHeader: React.FC<TutorialModalHeaderProps> = ({
         type="button"
         className={cx(styles, 'tutorial-mobile-picker-btn')}
         aria-expanded={mobileRailOpen}
-        aria-label={`Chapters (${totalCount}) — Chapter ${activeChapterIndex + 1} of ${totalCount}: ${activeChapterTitle}`}
+        aria-label={buildAccessibleName(
+          [
+            `Chapter ${activeChapterIndex + 1} of ${totalCount}`,
+            mobileRailOpen ? 'Hide chapters' : 'All chapters',
+          ],
+          activeChapterTitle
+        )}
         onClick={onToggleMobileRail}
       >
         <span className={cx(styles, 'tutorial-mobile-picker-current')}>
           Chapter {activeChapterIndex + 1} of {totalCount}
         </span>
-        <span>{mobileRailOpen ? 'Hide chapters ▴' : 'All chapters ▾'}</span>
+        <span>
+          {mobileRailOpen ? 'Hide chapters' : 'All chapters'}{' '}
+          <span aria-hidden="true">{mobileRailOpen ? '▴' : '▾'}</span>
+        </span>
       </button>
     </div>
   </>
@@ -508,8 +518,6 @@ export const TutorialStepStage: React.FC<TutorialStepStageProps> = ({
 
     <TutorialMediaStage
       step={activeStep}
-      stepIndex={clampedStepIndex}
-      totalSteps={activeChapter.steps.length}
       baseUrl={baseUrl}
       mediaBaseUrl={mediaBaseUrl}
       reducedMotionOverride={reducedMotionOverride}
@@ -527,17 +535,17 @@ export const TutorialStepStage: React.FC<TutorialStepStageProps> = ({
             ))}
           </ul>
         )}
+
+        <details
+          key={`${activeChapter.id}:${activeStep.id}:${showTranscriptOpenByDefault ? 'open' : 'closed'}`}
+          open={showTranscriptOpenByDefault}
+          className={cx(styles, 'tutorial-transcript')}
+        >
+          <summary className={cx(styles, 'tutorial-transcript-summary')}>Read full transcript</summary>
+          <p className={cx(styles, 'tutorial-transcript-body')}>{activeStep.transcript}</p>
+        </details>
       </>
     )}
-
-    <details
-      key={`${activeChapter.id}:${activeStep.id}:${showTranscriptOpenByDefault ? 'open' : 'closed'}`}
-      open={showTranscriptOpenByDefault}
-      className={cx(styles, 'tutorial-transcript')}
-    >
-      <summary className={cx(styles, 'tutorial-transcript-summary')}>Read full transcript</summary>
-      <p className={cx(styles, 'tutorial-transcript-body')}>{activeStep.transcript}</p>
-    </details>
   </section>
 );
 

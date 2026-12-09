@@ -343,7 +343,7 @@ export const MarginBarControls: React.FC<MarginBarControlsProps> = ({
         cx(localStyles, 'pill-control tactile-btn')
       )}
       onClick={onCycleSpeed}
-      aria-label={`Playback speed ${playbackRate}x`}
+      aria-label={`Playback speed ${playbackRate}×`}
     >
       {playbackRate}×
     </button>
@@ -543,7 +543,7 @@ export const DockPlaybackControls: React.FC<DockPlaybackControlsProps> = ({
       onClick={() => {
         onSkip(-15);
       }}
-      aria-label="Rewind 15 seconds"
+      aria-label="-15s — Rewind 15 seconds"
     >
       -15s
     </button>
@@ -568,7 +568,7 @@ export const DockPlaybackControls: React.FC<DockPlaybackControlsProps> = ({
       onClick={() => {
         onSkip(15);
       }}
-      aria-label="Forward 15 seconds"
+      aria-label="+15s — Forward 15 seconds"
     >
       +15s
     </button>
@@ -579,7 +579,7 @@ export const DockPlaybackControls: React.FC<DockPlaybackControlsProps> = ({
         cx(localStyles, 'dock-btn-control tactile-btn')
       )}
       onClick={onCycleSpeed}
-      aria-label={`Playback speed ${playbackRate}x`}
+      aria-label={`Playback speed ${playbackRate}×`}
     >
       {playbackRate}×
     </button>

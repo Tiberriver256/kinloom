@@ -2,6 +2,7 @@ import type React from 'react';
 import { Link } from 'react-router-dom';
 import type { ArchiveCapabilities, ArchiveSession } from '../../context/ArchiveDataContext.js';
 import type { useThemePreference } from '../../hooks/useThemePreference.js';
+import { buildAccessibleName } from '../../lib/accessibleName.js';
 import { cx, joinClasses } from '../../lib/cx.js';
 import { isPluginNavRouteActive } from '../../lib/pluginNav.js';
 import { KINLOOM_VOCABULARY } from '../../lib/vocabulary.js';
@@ -271,13 +272,23 @@ const AppearanceRadioGroup: React.FC<{
   readonly setPreference: (pref: TopBarThemePreference) => void;
 }> = ({ preference, systemTheme, setPreference }) => {
   const options = [
-    { value: 'light', label: 'Light', hint: null, ariaLabel: 'Light theme' },
-    { value: 'dark', label: 'Dark', hint: null, ariaLabel: 'Dark theme' },
+    {
+      value: 'light',
+      label: 'Light',
+      hint: null,
+      ariaLabel: buildAccessibleName('Light', 'theme', { separator: ' ' }),
+    },
+    {
+      value: 'dark',
+      label: 'Dark',
+      hint: null,
+      ariaLabel: buildAccessibleName('Dark', 'theme', { separator: ' ' }),
+    },
     {
       value: 'system',
       label: 'System',
       hint: ` (${systemTheme})`,
-      ariaLabel: `System theme (currently ${systemTheme})`,
+      ariaLabel: buildAccessibleName(`System (${systemTheme})`, 'theme', { separator: ' ' }),
     },
   ] as const;
 

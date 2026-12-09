@@ -1,6 +1,7 @@
 import type React from 'react';
-import { useState } from 'react';
+import { useId, useState } from 'react';
 import wikiChromeStyles from '../../components/wiki/WikiChrome.module.css';
+import { useRovingTabIndex } from '../../hooks/keyboardNav.js';
 import {
   formatBookByteSize,
   formatBookTimestampLabel,
@@ -174,10 +175,28 @@ const CompiledArtifactPreview: React.FC<{
   );
 };
 
+const PREPRESS_DIAGRAM_MODES: readonly PrepressDiagramMode[] = ['spread', 'cover'];
+const PREPRESS_DIAGRAM_TABS: ReadonlyArray<{
+  readonly mode: PrepressDiagramMode;
+  readonly label: string;
+}> = [
+  { mode: 'spread', label: 'Interior Spread' },
+  { mode: 'cover', label: 'Casewrap Cover' },
+];
+
 const LivePrepressPreviewCard: React.FC<{ readonly livePrepress: LivePrepressPreviewMetrics }> = ({
   livePrepress,
 }) => {
   const [diagramMode, setDiagramMode] = useState<PrepressDiagramMode>('spread');
+  const tabBaseId = useId();
+  const panelId = `${tabBaseId}-panel`;
+  const activeTabId = `${tabBaseId}-tab-${diagramMode}`;
+  const { getTabIndex, setItemRef, onKeyDown } = useRovingTabIndex({
+    items: PREPRESS_DIAGRAM_MODES,
+    activeId: diagramMode,
+    onSelect: setDiagramMode,
+    orientation: 'horizontal',
+  });
 
   return (
     <div className={cx(styles, 'bp-previewer')} data-testid="bp-spread-previewer">
@@ -191,37 +210,41 @@ const LivePrepressPreviewCard: React.FC<{ readonly livePrepress: LivePrepressPre
               : 'Spine blank (<\u00A080\u00A0pp. POD rule)'}
           </p>
         </div>
-        <div className={cx(styles, 'bp-preview-tabs')} role="tablist" aria-label="Prepress diagram view">
-          <button
-            type="button"
-            role="tab"
-            aria-selected={diagramMode === 'spread'}
-            className={cx(
-              styles,
-              diagramMode === 'spread' ? 'bp-preview-tab bp-preview-tab-active' : 'bp-preview-tab'
-            )}
-            onClick={() => setDiagramMode('spread')}
-            data-testid="bp-preview-tab-spread"
-          >
-            Interior Spread
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={diagramMode === 'cover'}
-            className={cx(
-              styles,
-              diagramMode === 'cover' ? 'bp-preview-tab bp-preview-tab-active' : 'bp-preview-tab'
-            )}
-            onClick={() => setDiagramMode('cover')}
-            data-testid="bp-preview-tab-cover"
-          >
-            Casewrap Cover
-          </button>
+        <div
+          className={cx(styles, 'bp-preview-tabs')}
+          role="tablist"
+          aria-label="Prepress diagram view"
+          onKeyDown={onKeyDown}
+        >
+          {PREPRESS_DIAGRAM_TABS.map(({ mode, label }) => {
+            const isSelected = diagramMode === mode;
+            return (
+              <button
+                key={mode}
+                id={`${tabBaseId}-tab-${mode}`}
+                ref={setItemRef(mode)}
+                type="button"
+                role="tab"
+                tabIndex={getTabIndex(mode)}
+                aria-selected={isSelected}
+                aria-controls={panelId}
+                className={cx(styles, isSelected ? 'bp-preview-tab bp-preview-tab-active' : 'bp-preview-tab')}
+                onClick={() => setDiagramMode(mode)}
+                data-testid={`bp-preview-tab-${mode}`}
+              >
+                {label}
+              </button>
+            );
+          })}
         </div>
       </div>
 
-      <div className={cx(styles, 'bp-preview-stage')}>
+      <div
+        id={panelId}
+        role="tabpanel"
+        aria-labelledby={activeTabId}
+        className={cx(styles, 'bp-preview-stage')}
+      >
         <PrepressSpreadDiagram metrics={livePrepress} mode={diagramMode} />
       </div>
 

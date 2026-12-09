@@ -24,6 +24,13 @@ import {
 } from '../../plugins/validatePlugins.js';
 import { TutorialMediaStage } from './TutorialMediaStage.js';
 import { TutorialModal } from './TutorialModal.js';
+import {
+  findNextIncompleteChapterId,
+  handleTutorialDialogKeyDown,
+  handleTutorialRailKeyDown,
+  isStepKeyInteractiveElement,
+  resolveTutorialModalDerivedState,
+} from './TutorialModalParts.js';
 
 declare global {
   var IS_REACT_ACT_ENVIRONMENT: boolean | undefined;
@@ -147,9 +154,26 @@ async function waitFor(predicate: () => boolean, timeoutMs = 4000): Promise<void
   }
 }
 
+function getAccessibleButtonText(btn: HTMLButtonElement): string {
+  const parts: string[] = [];
+  for (const node of btn.childNodes) {
+    if (node.nodeType === Node.ELEMENT_NODE && (node as Element).getAttribute('aria-hidden') === 'true') {
+      continue;
+    }
+    const text = node.textContent?.trim();
+    if (text) {
+      parts.push(text);
+    }
+  }
+  return parts.join(' ').trim();
+}
+
 function findButtonByText(root: ParentNode, text: string): HTMLButtonElement | undefined {
   return [...root.querySelectorAll('button')].find(
-    (btn) => btn.textContent?.trim() === text || btn.getAttribute('aria-label') === text
+    (btn) =>
+      btn.textContent?.trim() === text ||
+      getAccessibleButtonText(btn) === text ||
+      btn.getAttribute('aria-label') === text
   );
 }
 
@@ -349,13 +373,7 @@ describe('TutorialMediaStage graceful video, reduced-motion, and zero-CDN fallba
 
   it('renders HTML5 video with captions track, degrades to static slide on error, honors reduced motion, and renders card-only mode with zero media', async () => {
     const videoMount = await mountComponent(
-      <TutorialMediaStage
-        step={stepWithMedia}
-        stepIndex={0}
-        totalSteps={2}
-        baseUrl="/"
-        reducedMotionOverride={false}
-      />
+      <TutorialMediaStage step={stepWithMedia} baseUrl="/" reducedMotionOverride={false} />
     );
 
     const videoEl = videoMount.container.querySelector('video');
@@ -375,13 +393,7 @@ describe('TutorialMediaStage graceful video, reduced-motion, and zero-CDN fallba
 
     // Reduced motion -> shows static slide directly without video element
     const reducedMount = await mountComponent(
-      <TutorialMediaStage
-        step={stepWithMedia}
-        stepIndex={0}
-        totalSteps={2}
-        baseUrl="/"
-        reducedMotionOverride={true}
-      />
+      <TutorialMediaStage step={stepWithMedia} baseUrl="/" reducedMotionOverride={true} />
     );
     expect(reducedMount.container.querySelector('video')).toBeNull();
     expect(reducedMount.container.querySelector('img')?.getAttribute('alt')).toBe(
@@ -390,19 +402,17 @@ describe('TutorialMediaStage graceful video, reduced-motion, and zero-CDN fallba
     expect(reducedMount.container.textContent).toContain('reduced motion active');
     await reducedMount.unmount();
 
-    // Zero media -> pure archival card fallback
+    // Zero media -> pure archival card fallback without duplicate step badge or raw route pill
     const cardMount = await mountComponent(
-      <TutorialMediaStage
-        step={{ ...stepWithMedia, media: undefined }}
-        stepIndex={0}
-        totalSteps={2}
-        baseUrl="/"
-      />
+      <TutorialMediaStage step={{ ...stepWithMedia, media: undefined }} baseUrl="/" />
     );
     expect(cardMount.container.querySelector('[data-testid="tutorial-card-stage"]')).not.toBeNull();
     expect(cardMount.container.querySelector('video')).toBeNull();
     expect(cardMount.container.querySelector('img')).toBeNull();
-    expect(cardMount.container.textContent).toContain('/tree');
+    expect(cardMount.container.querySelector('code')).toBeNull();
+    expect(cardMount.container.textContent).not.toContain('Step 1 of 2');
+    expect(cardMount.container.textContent).not.toContain('/tree');
+    expect(cardMount.container.textContent).toContain('Switch between Chart View and List View');
     await cardMount.unmount();
   });
 });
@@ -684,7 +694,7 @@ describe('TutorialModal first-login auto-open, persistence, Guide menu reopen, d
     expect(mounted.container.querySelector('[data-testid="tutorial-modal"]')).toBeNull();
     await mounted.unmount();
 
-    // Full app mount with ?tutorial=media-demo:reduced tests Skip to my setup checklist + mobile picker
+    // Full app mount with ?tutorial=media-demo:reduced tests mobile picker, media transcript, and hidden sign-in controls for anonymous visitors
     const fullMount = await mountComponent(
       <KinloomApp
         siteConfig={SITE_CONFIG}
@@ -696,6 +706,7 @@ describe('TutorialModal first-login auto-open, persistence, Guide menu reopen, d
     );
 
     await waitFor(() => fullMount.container.querySelector('[data-testid="tutorial-modal"]') !== null);
+    const anonModal = fullMount.container.querySelector('[data-testid="tutorial-modal"]');
     const chaptersBtn = [...fullMount.container.querySelectorAll<HTMLButtonElement>('button')].find((b) =>
       b.textContent?.includes('All chapters')
     );
@@ -706,18 +717,74 @@ describe('TutorialModal first-login auto-open, persistence, Guide menu reopen, d
     });
     expect(chaptersBtn?.getAttribute('aria-expanded')).toBe('true');
 
-    // Toggle "Don't show automatically on sign-in" checkbox and click Skip to my setup checklist
-    const checkbox = fullMount.container.querySelector<HTMLInputElement>('input[type="checkbox"]');
+    // Video/static-slide media steps retain the "Read full transcript" disclosure
+    expect(anonModal?.textContent).toContain('Read full transcript');
+
+    // Anonymous visitors must not see sign-in or setup checklist controls even when tutorial_modal_dismissed_at is null
+    expect(anonModal?.querySelector<HTMLInputElement>('input[type="checkbox"]')).toBeNull();
+    expect(anonModal?.textContent).not.toContain('Don’t show automatically on sign-in');
+    expect(findButtonByText(fullMount.container, 'Skip to my setup checklist')).toBeUndefined();
+    await fullMount.unmount();
+
+    // Authenticated editor on first login sees both first-login footer controls and can skip to setup checklist
+    let firstLoginOnboarding: OnboardingSessionResponse = {
+      ...createDefaultOnboardingSessionResponse(),
+      is_first_login: true,
+      should_auto_open_tutorial_modal: true,
+    };
+    const authDataSource: ArchiveDataSource = {
+      loadArchive: async () => ({ bundle: createDemoBundle(false), etag: '"r1"', notModified: false }),
+      loadReadings: async () => null,
+      getOnboardingState: async () => firstLoginOnboarding,
+      updateOnboardingState: async (patch) => {
+        if (patch.dismiss_tutorial_modal) {
+          firstLoginOnboarding = {
+            ...firstLoginOnboarding,
+            is_first_login: false,
+            should_auto_open_tutorial_modal: false,
+            state: {
+              ...firstLoginOnboarding.state,
+              tutorial_modal_dismissed_at: '2026-11-28T01:00:00.000Z',
+            },
+          };
+        }
+        return firstLoginOnboarding;
+      },
+    };
+    const authMount = await mountComponent(
+      <KinloomApp
+        siteConfig={SITE_CONFIG}
+        dataSource={authDataSource}
+        initialBundle={createDemoBundle(false)}
+        plugins={[pluginWithMedia]}
+        session={{
+          authenticated: true,
+          principal_kind: 'user',
+          email: 'editor@archive.example.test',
+          displayName: 'Archive Editor',
+          role: 'editor',
+        }}
+        capabilities={{ canEdit: true, hasRevisionHistory: true }}
+        initialEntries={['/']}
+      />
+    );
+
+    await waitFor(() => authMount.container.querySelector('[data-testid="tutorial-modal"]') !== null);
+    const authModal = authMount.container.querySelector('[data-testid="tutorial-modal"]');
+    expect(authModal?.textContent).toContain('Don’t show automatically on sign-in');
+    const checkbox = authMount.container.querySelector<HTMLInputElement>('input[type="checkbox"]');
     expect(checkbox?.checked).toBe(true);
     await act(async () => {
       checkbox?.click();
       checkbox?.click();
     });
+    const skipBtn = findButtonByText(authMount.container, 'Skip to my setup checklist');
+    expect(skipBtn).toBeTruthy();
     await act(async () => {
-      findButtonByText(fullMount.container, 'Skip to my setup checklist')?.click();
+      skipBtn?.click();
     });
-    expect(fullMount.container.querySelector('[data-testid="tutorial-modal"]')).toBeNull();
-    await fullMount.unmount();
+    expect(authMount.container.querySelector('[data-testid="tutorial-modal"]')).toBeNull();
+    await authMount.unmount();
   });
 });
 
@@ -742,8 +809,6 @@ describe('Issue #126 regressions: mobile flex-shrink, HTML5 source/image fallbac
     const mounted = await mountComponent(
       <TutorialMediaStage
         step={stepWithBothSources}
-        stepIndex={0}
-        totalSteps={2}
         baseUrl="/"
         reducedMotionOverride={false}
         onModeKindChange={(kind) => {
@@ -786,8 +851,6 @@ describe('Issue #126 regressions: mobile flex-shrink, HTML5 source/image fallbac
             posterAlt: 'WebM only visual',
           },
         }}
-        stepIndex={0}
-        totalSteps={1}
         baseUrl="/"
         reducedMotionOverride={false}
       />
@@ -859,6 +922,7 @@ describe('Issue #126 regressions: mobile flex-shrink, HTML5 source/image fallbac
     });
 
     expect(modal?.querySelector('[data-testid="tutorial-card-stage"]')).not.toBeNull();
+    expect(modal?.querySelector('details')).toBeNull();
     const step1Headings = [...(modal?.querySelectorAll('h4') ?? [])].filter(
       (h) => h.textContent?.trim() === 'First Step Heading'
     );
@@ -912,12 +976,14 @@ describe('Issue #126 regressions: mobile flex-shrink, HTML5 source/image fallbac
   });
 });
 
-describe('Reading Room calm orientation copy and ArrowLeft / ArrowRight step navigation', () => {
-  it('steps forward and backward with ArrowRight and ArrowLeft without interfering with text inputs and displays calm Reading Room copy', async () => {
+describe('Archive Orientation calm copy, deduplicated chrome, and ArrowLeft / ArrowRight step navigation', () => {
+  it('displays Archive Orientation eyebrow, single step counter, zero raw routes or transcript on card-only steps, and supports ArrowRight / ArrowLeft navigation', async () => {
+    const audioPlugin = createNarrativeAudioPlugin();
     const mounted = await mountComponent(
       <KinloomApp
         siteConfig={SITE_CONFIG}
-        initialBundle={createDemoBundle(false)}
+        initialBundle={createDemoBundle(true)}
+        plugins={[audioPlugin]}
         session={{ authenticated: false, principal_kind: 'anonymous' }}
         initialEntries={['/?tutorial=core-navigation-search']}
       />
@@ -926,21 +992,338 @@ describe('Reading Room calm orientation copy and ArrowLeft / ArrowRight step nav
     await waitFor(() => mounted.container.querySelector('[data-testid="tutorial-modal"]') !== null);
     const modal = mounted.container.querySelector<HTMLDialogElement>('[data-testid="tutorial-modal"]');
     expect(modal).not.toBeNull();
-    expect(modal?.textContent).toContain('Reading Room');
+
+    const header = modal?.querySelector('header');
+    expect(header?.textContent).toContain('Archive Orientation · 0 of 5 complete');
+    expect(header?.textContent).not.toContain('Reading Room');
     expect(modal?.textContent).toContain('Calm, step-by-step orientation');
     expect(modal?.textContent).not.toContain('permissions');
-    expect(modal?.textContent).toContain('Step 1 of 2');
+
+    // Single Step 1 of 2 indicator, zero raw route badges, zero transcript disclosures, zero sign-in controls
+    expect(modal?.textContent?.match(/Step 1 of 2/g)).toHaveLength(1);
+    expect(modal?.querySelector('code')).toBeNull();
+    expect(modal?.querySelector('details')).toBeNull();
+    expect(modal?.textContent).not.toContain('Read full transcript');
+    expect(modal?.textContent).not.toContain('Don’t show automatically on sign-in');
+    expect(modal?.textContent).not.toContain('Skip to my setup checklist');
 
     await act(async () => {
       modal?.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
     });
-    expect(modal?.textContent).toContain('Step 2 of 2');
+    expect(modal?.textContent?.match(/Step 2 of 2/g)).toHaveLength(1);
+    expect(modal?.querySelector('code')).toBeNull();
+    expect(modal?.querySelector('details')).toBeNull();
 
     await act(async () => {
       modal?.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true }));
     });
-    expect(modal?.textContent).toContain('Step 1 of 2');
+    expect(modal?.textContent?.match(/Step 1 of 2/g)).toHaveLength(1);
+
+    // Switch to Person Profiles & Citations chapter and verify no raw /evidence?tab=citations path renders
+    const profilesChapterBtn = [...(modal?.querySelectorAll<HTMLButtonElement>('nav button') ?? [])].find(
+      (btn) => btn.textContent?.includes('Reading Person Profiles')
+    );
+    expect(profilesChapterBtn).toBeTruthy();
+    await act(async () => {
+      profilesChapterBtn?.click();
+    });
+    await act(async () => {
+      modal?.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
+    });
+    expect(modal?.textContent).not.toContain('/evidence?tab=citations');
+    expect(modal?.querySelector('code')).toBeNull();
+    expect(modal?.querySelector('details')).toBeNull();
 
     await mounted.unmount();
+  });
+
+  it('keeps Read full transcript open by default for reduced-motion static-slide media steps', async () => {
+    const mediaPlugin: KinloomUiPlugin = {
+      id: 'media-transcript',
+      name: 'Media Transcript',
+      tutorialChapters: [
+        {
+          id: 'media-transcript:slide',
+          title: 'Visual Guide With Transcript',
+          summary: 'Verifies transcript disclosure on static-slide steps.',
+          minRole: 'viewer',
+          order: 155,
+          steps: [
+            {
+              id: 'slide-step',
+              title: 'Inspect visual slide',
+              instructions: 'Review the visual guide.',
+              transcript: 'Detailed narration transcript for reduced-motion readers.',
+              media: {
+                videoMp4Url: '/tutorials/guide.mp4',
+                posterUrl: '/tutorials/guide.png',
+                posterAlt: 'Guide visual slide',
+              },
+            },
+          ],
+        },
+      ],
+    };
+
+    const originalMatchMedia = window.matchMedia;
+    window.matchMedia = ((query: string) => ({
+      matches: query === '(prefers-reduced-motion: reduce)',
+      media: query,
+      onchange: null,
+      addListener: () => {},
+      removeListener: () => {},
+      addEventListener: () => {},
+      removeEventListener: () => {},
+      dispatchEvent: () => false,
+    })) as typeof window.matchMedia;
+
+    try {
+      const mounted = await mountComponent(
+        <KinloomApp
+          siteConfig={SITE_CONFIG}
+          initialBundle={createDemoBundle(false)}
+          plugins={[mediaPlugin]}
+          session={{ authenticated: false, principal_kind: 'anonymous' }}
+          initialEntries={['/?tutorial=media-transcript:slide']}
+        />
+      );
+
+      await waitFor(() => mounted.container.querySelector('[data-testid="tutorial-modal"]') !== null);
+      const modal = mounted.container.querySelector<HTMLDialogElement>('[data-testid="tutorial-modal"]');
+      expect(modal?.querySelector('[data-testid="tutorial-slide-stage"]')).not.toBeNull();
+      const details = modal?.querySelector('details');
+      expect(details).not.toBeNull();
+      expect(details?.open).toBe(true);
+      expect(details?.textContent).toContain('Read full transcript');
+      expect(details?.textContent).toContain('Detailed narration transcript for reduced-motion readers.');
+      await mounted.unmount();
+    } finally {
+      window.matchMedia = originalMatchMedia;
+    }
+  });
+
+  it('covers TutorialModalParts keyboard, rail, derived-state, and backdrop/admin helpers', async () => {
+    // isStepKeyInteractiveElement
+    expect(isStepKeyInteractiveElement(null)).toBe(false);
+    expect(isStepKeyInteractiveElement(document.createElement('textarea'))).toBe(true);
+    expect(isStepKeyInteractiveElement(document.createElement('select'))).toBe(true);
+    expect(isStepKeyInteractiveElement(document.createElement('video'))).toBe(true);
+    expect(isStepKeyInteractiveElement(document.createElement('audio'))).toBe(true);
+
+    const textInput = document.createElement('input');
+    textInput.type = 'text';
+    expect(isStepKeyInteractiveElement(textInput)).toBe(true);
+
+    const checkboxInput = document.createElement('input');
+    checkboxInput.type = 'checkbox';
+    expect(isStepKeyInteractiveElement(checkboxInput)).toBe(false);
+
+    const radioInput = document.createElement('input');
+    radioInput.type = 'radio';
+    expect(isStepKeyInteractiveElement(radioInput)).toBe(false);
+
+    const buttonInput = document.createElement('input');
+    buttonInput.type = 'button';
+    expect(isStepKeyInteractiveElement(buttonInput)).toBe(false);
+
+    const editableDiv = document.createElement('div');
+    Object.defineProperty(editableDiv, 'isContentEditable', { value: true });
+    expect(isStepKeyInteractiveElement(editableDiv)).toBe(true);
+
+    // handleTutorialDialogKeyDown
+    const dialog = document.createElement('dialog');
+    dialog.open = true;
+    const shell = document.createElement('div');
+    shell.tabIndex = -1;
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.textContent = 'Done';
+    shell.appendChild(btn);
+    dialog.appendChild(shell);
+    document.body.appendChild(dialog);
+    shell.focus();
+
+    const setStepIndex = vi.fn();
+    const shiftTab = new KeyboardEvent('keydown', { key: 'Tab', shiftKey: true, cancelable: true });
+    handleTutorialDialogKeyDown({
+      event: shiftTab,
+      dialog,
+      shellEl: shell,
+      clampedStepIndex: 0,
+      activeChapterStepsLength: 2,
+      setStepIndex,
+    });
+    expect(shiftTab.defaultPrevented).toBe(true);
+    expect(document.activeElement).toBe(btn);
+
+    // Modifier keys, non-arrow keys, interactive targets, and boundary arrows are ignored
+    handleTutorialDialogKeyDown({
+      event: new KeyboardEvent('keydown', { key: 'ArrowRight', altKey: true }),
+      dialog,
+      shellEl: shell,
+      clampedStepIndex: 0,
+      activeChapterStepsLength: 2,
+      setStepIndex,
+    });
+    handleTutorialDialogKeyDown({
+      event: new KeyboardEvent('keydown', { key: 'Enter' }),
+      dialog,
+      shellEl: shell,
+      clampedStepIndex: 0,
+      activeChapterStepsLength: 2,
+      setStepIndex,
+    });
+    const interactiveEvent = new KeyboardEvent('keydown', { key: 'ArrowRight' });
+    Object.defineProperty(interactiveEvent, 'target', { value: textInput });
+    handleTutorialDialogKeyDown({
+      event: interactiveEvent,
+      dialog,
+      shellEl: shell,
+      clampedStepIndex: 0,
+      activeChapterStepsLength: 2,
+      setStepIndex,
+    });
+    // Boundary: ArrowLeft at 0 and ArrowRight at last step
+    handleTutorialDialogKeyDown({
+      event: new KeyboardEvent('keydown', { key: 'ArrowLeft' }),
+      dialog,
+      shellEl: shell,
+      clampedStepIndex: 0,
+      activeChapterStepsLength: 2,
+      setStepIndex,
+    });
+    handleTutorialDialogKeyDown({
+      event: new KeyboardEvent('keydown', { key: 'ArrowRight' }),
+      dialog,
+      shellEl: shell,
+      clampedStepIndex: 1,
+      activeChapterStepsLength: 2,
+      setStepIndex,
+    });
+    expect(setStepIndex).not.toHaveBeenCalled();
+
+    // Valid ArrowRight and ArrowLeft
+    const rightEv = new KeyboardEvent('keydown', { key: 'ArrowRight', cancelable: true });
+    handleTutorialDialogKeyDown({
+      event: rightEv,
+      dialog,
+      shellEl: shell,
+      clampedStepIndex: 0,
+      activeChapterStepsLength: 2,
+      setStepIndex,
+    });
+    const leftEv = new KeyboardEvent('keydown', { key: 'ArrowLeft', cancelable: true });
+    handleTutorialDialogKeyDown({
+      event: leftEv,
+      dialog,
+      shellEl: shell,
+      clampedStepIndex: 1,
+      activeChapterStepsLength: 2,
+      setStepIndex,
+    });
+    expect(setStepIndex).toHaveBeenCalledTimes(2);
+    dialog.remove();
+
+    // resolveTutorialModalDerivedState fallback when catalog is undefined
+    const emptyDerived = resolveTutorialModalDerivedState({
+      catalog: undefined,
+      selectedChapterId: null,
+      stepIndex: 0,
+      completedSet: new Set(),
+      reducedMotionOverride: undefined,
+      mediaBaseUrl: undefined,
+      baseUrl: '/',
+      stageModeOverride: null,
+    });
+    expect(emptyDerived.activeChapter).toBeNull();
+    expect(emptyDerived.effectiveMediaKind).toBe('card-only');
+
+    // handleTutorialRailKeyDown: non-arrow, empty chapters, ArrowUp wrap
+    const onSelectChapter = vi.fn();
+    handleTutorialRailKeyDown({
+      event: { key: 'Enter', preventDefault: vi.fn() } as unknown as React.KeyboardEvent<HTMLButtonElement>,
+      flatIndex: 0,
+      chapters: [],
+      railButtons: [],
+      onSelectChapter,
+    });
+    handleTutorialRailKeyDown({
+      event: { key: 'ArrowUp', preventDefault: vi.fn() } as unknown as React.KeyboardEvent<HTMLButtonElement>,
+      flatIndex: 0,
+      chapters: [],
+      railButtons: [],
+      onSelectChapter,
+    });
+    expect(onSelectChapter).not.toHaveBeenCalled();
+
+    const dummyChapter = {
+      id: 'ch-1',
+      title: 'Chapter 1',
+      summary: 'Summary',
+      minRole: 'viewer' as const,
+      order: 1,
+      source: 'core' as const,
+      steps: [
+        {
+          id: 's1',
+          title: 'Step 1',
+          instructions: 'Read',
+          transcript: 'Read',
+        },
+      ],
+    };
+    const dummyChapter2 = { ...dummyChapter, id: 'ch-2', title: 'Chapter 2' };
+    handleTutorialRailKeyDown({
+      event: { key: 'ArrowUp', preventDefault: vi.fn() } as unknown as React.KeyboardEvent<HTMLButtonElement>,
+      flatIndex: 0,
+      chapters: [dummyChapter, dummyChapter2],
+      railButtons: [null, null],
+      onSelectChapter,
+    });
+    expect(onSelectChapter).toHaveBeenCalledWith('ch-2');
+
+    // findNextIncompleteChapterId returns null when all following chapters are completed
+    expect(findNextIncompleteChapterId([dummyChapter, dummyChapter2], 'ch-1', new Set(['ch-2']))).toBeNull();
+
+    // Admin backdrop click closes modal
+    const adminSession = {
+      authenticated: true,
+      principal_kind: 'user' as const,
+      email: 'steward@example.org',
+      displayName: 'Admin Steward',
+      role: 'admin' as const,
+    };
+    const adminOnboarding: OnboardingSessionResponse = {
+      ...createDefaultOnboardingSessionResponse(),
+      is_first_login: true,
+      should_auto_open_tutorial_modal: true,
+    };
+    const adminDataSource: ArchiveDataSource = {
+      loadArchive: async () => ({ bundle: createDemoBundle(true), etag: '"r1"', notModified: false }),
+      loadReadings: async () => null,
+      getOnboardingState: async () => adminOnboarding,
+      updateOnboardingState: async () => adminOnboarding,
+    };
+
+    const adminMount = await mountComponent(
+      <KinloomApp
+        siteConfig={SITE_CONFIG}
+        dataSource={adminDataSource}
+        initialBundle={createDemoBundle(true)}
+        session={adminSession}
+        capabilities={{ canEdit: true, hasRevisionHistory: true }}
+        initialEntries={['/']}
+      />
+    );
+    await waitFor(() => adminMount.container.querySelector('[data-testid="tutorial-modal"]') !== null);
+
+    // Click backdrop directly closes modal
+    const modalEl = adminMount.container.querySelector<HTMLDialogElement>('[data-testid="tutorial-modal"]');
+    expect(modalEl).not.toBeNull();
+    await act(async () => {
+      modalEl?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    });
+    expect(adminMount.container.querySelector('[data-testid="tutorial-modal"]')).toBeNull();
+    await adminMount.unmount();
   });
 });

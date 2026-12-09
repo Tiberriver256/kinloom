@@ -27,6 +27,7 @@ describe('semantic geometry tokens & CSS module hygiene (#100)', () => {
       '--radius-control: 4px;',
       '--radius-pill: 9999px;',
       '--radius-sheet: 12px;',
+      '--control-height-min-pointer: 24px;',
       '--control-height-sm: 32px;',
       '--control-height-md: 36px;',
       '--control-height-touch: 44px;',

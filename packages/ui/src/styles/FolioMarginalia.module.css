@@ -118,6 +118,10 @@
 }
 
 .folio-marginalia-action-btn {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--control-height-min-pointer);
+  min-width: var(--control-height-min-pointer);
   border: none;
   border-bottom: 1px solid var(--border-decorative);
   background-color: transparent;

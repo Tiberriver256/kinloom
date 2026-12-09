@@ -476,7 +476,9 @@ describe('TreeKinshipLoom component & TreePage integration (#72, #123)', () => {
       chartBtn?.click();
     });
     expect(container.querySelector('[role="group"][aria-label="Lineage scope"]')).not.toBeNull();
-    const zoomBtns = [...container.querySelectorAll<HTMLButtonElement>('.tree-zoom-controls button')];
+    const zoomBtns = [
+      ...container.querySelectorAll<HTMLButtonElement>('.tree-zoom-controls button.tree-zoom-btn'),
+    ];
     expect(zoomBtns.map((b) => b.textContent?.trim())).toEqual(['+', '−', 'Fit', '1:1']);
     const zoomOutBtn = container.querySelector<HTMLButtonElement>(
       '.tree-zoom-controls button[aria-label="Zoom out"]'

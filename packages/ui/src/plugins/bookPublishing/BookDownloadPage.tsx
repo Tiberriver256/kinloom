@@ -1,11 +1,12 @@
 import type React from 'react';
-import { useCallback, useEffect, useId, useState } from 'react';
+import { useCallback, useEffect, useId, useMemo, useState } from 'react';
 import { ArchivalBanner, ArchivalPageShell } from '../../components/ArchivalLayout.js';
 import { ExplorerTopBar } from '../../components/ExplorerTopBar.js';
 import { KinloomFooter } from '../../components/KinloomFooter.js';
 import wikiChromeStyles from '../../components/wiki/WikiChrome.module.css';
 import wikiPanelStyles from '../../components/wiki/WikiPanels.module.css';
 import { useOptionalArchiveData } from '../../context/ArchiveDataContext.js';
+import { useRovingTabIndex } from '../../hooks/keyboardNav.js';
 import {
   UI_BOOK_DOWNLOAD_FORMATS,
   type UiBookCachedRender,
@@ -508,47 +509,61 @@ const BookFormatSelector: React.FC<{
   selectedBranchId,
   compiling,
   onSelectFormat,
-}) => (
-  <div className={cx(styles, 'bp-field')}>
-    <span id={formatGroupId} className={cx(styles, 'bp-label')}>
-      Edition Format
-    </span>
-    <div
-      role="radiogroup"
-      aria-labelledby={formatGroupId}
-      className={cx(styles, 'bp-format-group')}
-      data-testid="member-book-format-group"
-    >
-      {availableFormats.map((fmt) => {
-        const isSelected = fmt.id === selectedFormat;
-        const badge = formatEditionBadgeLabel(status, fmt.id, selectedBranchId);
-        return (
-          <button
-            key={fmt.id}
-            type="button"
-            role="radio"
-            aria-checked={isSelected}
-            disabled={compiling}
-            data-testid={`member-book-format-${fmt.id}`}
-            className={cx(
-              styles,
-              isSelected ? 'bp-format-option bp-format-option-active' : 'bp-format-option'
-            )}
-            onClick={() => {
-              onSelectFormat(fmt.id);
-            }}
-          >
-            <span className={cx(styles, 'bp-format-header')}>
-              <span className={cx(styles, 'bp-format-title')}>{fmt.label}</span>
-              <span className={cx(styles, 'bp-format-badge')}>{badge}</span>
-            </span>
-            <span className={cx(styles, 'bp-format-desc')}>{fmt.description}</span>
-          </button>
-        );
-      })}
+}) => {
+  const formatIds = useMemo(() => availableFormats.map((fmt) => fmt.id), [availableFormats]);
+  const { getTabIndex, setItemRef, onKeyDown } = useRovingTabIndex({
+    items: formatIds,
+    activeId: selectedFormat,
+    onSelect: onSelectFormat,
+    orientation: 'both',
+    disabled: compiling,
+  });
+
+  return (
+    <div className={cx(styles, 'bp-field')}>
+      <span id={formatGroupId} className={cx(styles, 'bp-label')}>
+        Edition Format
+      </span>
+      <div
+        role="radiogroup"
+        aria-labelledby={formatGroupId}
+        className={cx(styles, 'bp-format-group')}
+        data-testid="member-book-format-group"
+        onKeyDown={onKeyDown}
+      >
+        {availableFormats.map((fmt) => {
+          const isSelected = fmt.id === selectedFormat;
+          const badge = formatEditionBadgeLabel(status, fmt.id, selectedBranchId);
+          return (
+            <button
+              key={fmt.id}
+              ref={setItemRef(fmt.id)}
+              type="button"
+              role="radio"
+              tabIndex={getTabIndex(fmt.id)}
+              aria-checked={isSelected}
+              disabled={compiling}
+              data-testid={`member-book-format-${fmt.id}`}
+              className={cx(
+                styles,
+                isSelected ? 'bp-format-option bp-format-option-active' : 'bp-format-option'
+              )}
+              onClick={() => {
+                onSelectFormat(fmt.id);
+              }}
+            >
+              <span className={cx(styles, 'bp-format-header')}>
+                <span className={cx(styles, 'bp-format-title')}>{fmt.label}</span>
+                <span className={cx(styles, 'bp-format-badge')}>{badge}</span>
+              </span>
+              <span className={cx(styles, 'bp-format-desc')}>{fmt.description}</span>
+            </button>
+          );
+        })}
+      </div>
     </div>
-  </div>
-);
+  );
+};
 
 const BookSingleCompileSection: React.FC<{
   readonly selectedFormat: UiBookDownloadFormat;

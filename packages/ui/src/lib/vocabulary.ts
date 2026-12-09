@@ -140,8 +140,8 @@ export const KINLOOM_VOCABULARY = {
     title: 'Migration Map',
     loading: 'Loading migration map…',
     errorHeading: 'Unable to load migration map',
-    filterByPersonAria: 'Filter migration map by person',
-    filterByEraAria: 'Filter migration map by migration stage',
+    filterByPersonAria: 'Trace: filter migration map by person',
+    filterByEraAria: 'Stage: filter migration map by migration stage',
     allEras: 'All Stages',
     byPersonMode: 'By person',
     chronologicalMode: 'Chronological',
@@ -237,6 +237,27 @@ export const KINLOOM_VOCABULARY = {
 
 export function formatEventCount(count: number): string {
   return `${count} ${count === 1 ? 'event' : 'events'}`;
+}
+
+export function formatTreeLabelWithSuffix(label: string, suffix: string): string {
+  const trimmedLabel = label.trim();
+  const trimmedSuffix = suffix.trim();
+  if (!trimmedLabel) {
+    return trimmedSuffix;
+  }
+  if (!trimmedSuffix) {
+    return trimmedLabel;
+  }
+  const lowerLabel = trimmedLabel.toLowerCase();
+  const lowerSuffix = trimmedSuffix.toLowerCase();
+  if (lowerLabel === lowerSuffix || lowerLabel.endsWith(` ${lowerSuffix}`)) {
+    return trimmedLabel;
+  }
+  if (/^family\b/i.test(trimmedSuffix) && /(?:^|\s)family$/i.test(trimmedLabel)) {
+    const baseLabel = trimmedLabel.replace(/(?:^|\s)family$/i, '').trim();
+    return baseLabel ? `${baseLabel} ${trimmedSuffix}` : trimmedSuffix;
+  }
+  return `${trimmedLabel} ${trimmedSuffix}`;
 }
 
 export function formatPhotoDocumentCount(count: number): string {

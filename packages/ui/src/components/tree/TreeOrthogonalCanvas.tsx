@@ -1,5 +1,6 @@
 import type { Person } from '@kinloom/core';
 import React, { useMemo } from 'react';
+import { buildAccessibleName } from '../../lib/accessibleName.js';
 import type {
   ArchivalDiagramLayout,
   DiagramEarlyLossStrip,
@@ -11,7 +12,7 @@ import { formatCardLifespan, formatEarlyLossAgeLabel, toRomanNumeral } from '../
 import { cx } from '../../lib/cx.js';
 import { resolvePersonPortraitUrl } from '../../lib/personPortrait.js';
 import { fitTreeCardNameToWidth } from '../../lib/treeNodeDisplay.js';
-import { KINLOOM_VOCABULARY } from '../../lib/vocabulary.js';
+import { formatTreeLabelWithSuffix, KINLOOM_VOCABULARY } from '../../lib/vocabulary.js';
 import { initialsOf, resolveAssetUrl } from '../Atoms.js';
 import treeCanvasStyles from './TreeCanvas.module.css';
 import { GenBandsLayer, HangingRailItem, OrthogonalBusItem } from './TreeEdgesLayer.js';
@@ -88,13 +89,22 @@ const CanvasEarlyLossStrip: React.FC<{
         const hitHeight = Math.max(chip.height, MIN_SVG_TOUCH_TARGET);
         const hitX = (chip.width - hitWidth) / 2;
         const hitY = (chip.height - hitHeight) / 2;
+        const chipName = fitTreeCardNameToWidth(
+          chip.person.given_name || chip.person.full_name,
+          chip.width - 14,
+          12
+        );
+        const chipAgeLabel = formatEarlyLossAgeLabel(chip.person);
         return (
           <g
             key={chip.person.id}
             role="button"
             tabIndex={0}
             className={`tree-node-card tree-diagram-early-chip${isSelected ? ' is-selected' : ''}${isLit ? ' is-lit' : ''}`}
-            aria-label={`Inspect ${chip.person.full_name}`}
+            aria-label={buildAccessibleName(
+              [chipName, chipAgeLabel],
+              chip.person.full_name !== chipName ? chip.person.full_name : undefined
+            )}
             aria-pressed={isSelected}
             transform={`translate(${chip.x}, ${chip.y})`}
             onClick={(e) => {
@@ -154,8 +164,8 @@ const CanvasEarlyLossStrip: React.FC<{
                 fontFamily="var(--font-serif)"
                 fill={isSelected ? 'var(--text-on-action-primary)' : 'var(--text-primary)'}
               >
-                {fitTreeCardNameToWidth(chip.person.given_name || chip.person.full_name, chip.width - 14, 12)}
-              </text>
+                {chipName}
+              </text>{' '}
               <text
                 x={7}
                 y={26}
@@ -164,7 +174,7 @@ const CanvasEarlyLossStrip: React.FC<{
                 style={TABULAR_NUMS_STYLE}
                 fill={isSelected ? 'var(--text-on-action-primary-muted)' : 'var(--text-secondary)'}
               >
-                {formatEarlyLossAgeLabel(chip.person)}
+                {chipAgeLabel}
               </text>
             </g>
           </g>
@@ -303,7 +313,7 @@ export const TreeOrthogonalCanvas: React.FC<TreeOrthogonalCanvasProps> = React.m
         height={layout.bounds.maxY}
         viewBox={`${layout.bounds.minX} ${layout.bounds.minY} ${layout.bounds.maxX - layout.bounds.minX} ${layout.bounds.maxY - layout.bounds.minY}`}
         role="group"
-        aria-label={`${activeBranchLabel} ${KINLOOM_VOCABULARY.tree.chartCanvasSuffix}`}
+        aria-label={formatTreeLabelWithSuffix(activeBranchLabel, KINLOOM_VOCABULARY.tree.chartCanvasSuffix)}
       >
         <defs>
           {cardClipSpecs.map((spec) => (

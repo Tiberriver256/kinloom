@@ -3,6 +3,7 @@ import type React from 'react';
 import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useArchiveData } from '../context/ArchiveDataContext.js';
+import { useDocumentTitle } from '../hooks/useDocumentTitle.js';
 import {
   type AiClientGuide,
   type AiClientGuideId,
@@ -132,9 +133,7 @@ export const AiAssistantsPage: React.FC = () => {
   const guides = getAiClientGuides(authMode);
   const activeGuide = guides.find((g) => g.id === selectedClient) ?? guides[0];
 
-  useEffect(() => {
-    document.title = `Use with an AI Assistant — ${archiveTitle}`;
-  }, [archiveTitle]);
+  useDocumentTitle('Use with an AI Assistant', { siteTitle: siteConfig.site.title });
 
   useEffect(() => {
     isMountedRef.current = true;

@@ -204,10 +204,7 @@ export const OnboardingProvider: React.FC<{
   }, [persistReopenChecklist]);
 
   const shouldAutoOpenTutorialModal = firstLoginPending && state.tutorial_modal_dismissed_at === null;
-  const needsChecklist =
-    checklistRequested ||
-    state.checklist_visibility === 'open' ||
-    (role === 'admin' && state.checklist_visibility !== 'dismissed');
+  const needsChecklist = checklistRequested || state.checklist_visibility !== 'dismissed';
   const needsTutorialCatalog = tutorialCatalogRequested || shouldAutoOpenTutorialModal;
   const hasPlugins = plugins.length > 0;
 

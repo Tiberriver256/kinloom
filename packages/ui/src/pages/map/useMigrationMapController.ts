@@ -51,6 +51,7 @@ export interface MigrationMapController {
   readonly dockRef: React.RefObject<HTMLDivElement | null>;
   readonly historicalMap: HistoricalMapStatus;
   readonly cardSide: 'left' | 'right';
+  readonly handlePan: (direction: 'up' | 'down' | 'left' | 'right') => void;
   readonly handleZoomIn: () => void;
   readonly handleZoomOut: () => void;
   readonly handleFitClick: () => void;
@@ -788,10 +789,35 @@ export function useMigrationMapController(params: UseMigrationMapControllerParam
           setPlaying(false);
           selectStopCallbackRef.current(null);
         }
-      } else if (event.key === 'ArrowRight') {
+        return;
+      }
+      if (event.key !== 'ArrowRight' && event.key !== 'ArrowLeft') {
+        return;
+      }
+      const targetEl = target instanceof Element ? target : null;
+      if (targetEl) {
+        if (
+          mapHostRef.current?.contains(targetEl) ||
+          targetEl.closest('.maplibregl-canvas, .maplibregl-canvas-container')
+        ) {
+          return;
+        }
+        const inBottomDock = Boolean(
+          dockRef.current?.contains(targetEl) || targetEl.closest('.map-bottom-dock')
+        );
+        const isInteractiveControl = Boolean(
+          targetEl.closest(
+            'button, a, select, input, textarea, [role="button"], [role="slider"], [role="tab"], [contenteditable="true"]'
+          )
+        );
+        if (isInteractiveControl && !inBottomDock) {
+          return;
+        }
+      }
+      if (event.key === 'ArrowRight') {
         event.preventDefault();
         applyJourney(journeyNext(journeyRef.current, [...stopIdsRef.current]));
-      } else if (event.key === 'ArrowLeft') {
+      } else {
         event.preventDefault();
         applyJourney(journeyPrev(journeyRef.current, [...stopIdsRef.current]));
       }
@@ -801,6 +827,23 @@ export function useMigrationMapController(params: UseMigrationMapControllerParam
       window.removeEventListener('keydown', onKeyDown);
     };
   }, [selectedStopId, applyJourney, setPlaying, setDrawerExpanded]);
+
+  const handlePan = useCallback((direction: 'up' | 'down' | 'left' | 'right') => {
+    const step = 120;
+    const offset: [number, number] =
+      direction === 'up'
+        ? [0, -step]
+        : direction === 'down'
+          ? [0, step]
+          : direction === 'left'
+            ? [-step, 0]
+            : [step, 0];
+    const prefersReducedMotion =
+      typeof window !== 'undefined' &&
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    mapRef.current?.panBy(offset, { duration: prefersReducedMotion ? 0 : 180 });
+  }, []);
 
   const handleZoomIn = useCallback(() => {
     mapRef.current?.zoomIn({ duration: 180 });
@@ -822,6 +865,7 @@ export function useMigrationMapController(params: UseMigrationMapControllerParam
     dockRef,
     historicalMap,
     cardSide,
+    handlePan,
     handleZoomIn,
     handleZoomOut,
     handleFitClick,

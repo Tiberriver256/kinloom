@@ -1097,8 +1097,10 @@ describe('Mobile polish #04: survey map county/ring/pin clearance, occupancy bou
     const placePageCss = readFileSync(resolve(UI_SRC, 'pages/PlacePage.module.css'), 'utf8');
 
     expect(placesCss).toContain(':global(html[data-theme="dark"]) .places-view-btn:global(.is-active)');
-    expect(placesCss).toContain('margin: -6px 0;');
-    expect(placesCss).toContain('gap: 0 14px;');
+    expect(placesCss).not.toContain('margin: -6px 0;');
+    expect(placesCss).not.toContain('margin: -4px 0;');
+    expect(placesCss).toContain('gap: 4px 14px;');
+    expect(placesCss).toContain('var(--control-height-min-pointer)');
 
     expect(surveyCss).toContain(':global(html[data-theme="dark"]) .local-survey-nearby-link');
     expect(surveyCss).toContain('overflow-x: auto;');

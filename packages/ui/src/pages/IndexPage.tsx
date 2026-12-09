@@ -116,11 +116,11 @@ const IndexArchiveUtilityBar: React.FC<{
   </>
 );
 
-function isIndexOnboardingChecklistOpen(onboarding: OnboardingContextValue | null): boolean {
+function isIndexOnboardingChecklistVisible(onboarding: OnboardingContextValue | null): boolean {
   return Boolean(
     onboarding &&
       (onboarding.role === 'viewer' || onboarding.role === 'editor') &&
-      onboarding.state.checklist_visibility === 'open'
+      onboarding.state.checklist_visibility !== 'dismissed'
   );
 }
 
@@ -285,7 +285,7 @@ export const IndexPage: React.FC = () => {
         />
 
         <PluginSlot name="indexHero" />
-        {isIndexOnboardingChecklistOpen(onboarding) && (
+        {isIndexOnboardingChecklistVisible(onboarding) && (
           <Suspense fallback={null}>
             <LazyOnboardingChecklistCard surface="index" />
           </Suspense>

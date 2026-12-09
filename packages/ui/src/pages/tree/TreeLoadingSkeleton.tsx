@@ -3,7 +3,7 @@ import canvasSurfaceStyles from '../../components/CanvasSurfacePrimitives.module
 import { ExplorerTopBar } from '../../components/ExplorerTopBar.js';
 import type { TreeViewSurface } from '../../lib/archivalTreeModel.js';
 import { cx, joinClasses } from '../../lib/cx.js';
-import { KINLOOM_VOCABULARY } from '../../lib/vocabulary.js';
+import { formatTreeLabelWithSuffix, KINLOOM_VOCABULARY } from '../../lib/vocabulary.js';
 import treePageStyles from '../TreePage.module.css';
 
 const TIER_1_KEYS = ['g1-0', 'g1-1'] as const;
@@ -39,7 +39,7 @@ export const TreeLoadingSkeleton: React.FC<TreeLoadingSkeletonProps> = ({ surfac
       aria-busy="true"
     >
       <h1 className={cx(canvasSurfaceStyles, 'canvas-sr-heading')}>
-        {activeBranchLabel} {KINLOOM_VOCABULARY.tree.pageTitleSuffix}
+        {formatTreeLabelWithSuffix(activeBranchLabel, KINLOOM_VOCABULARY.tree.pageTitleSuffix)}
       </h1>
       <output className={cx(canvasSurfaceStyles, 'canvas-sr-heading')} aria-live="polite">
         {KINLOOM_VOCABULARY.tree.loading}

@@ -875,4 +875,158 @@ describe('createNarrativeAudioPlugin (Idea 1 + Idea 4)', () => {
     });
     container.remove();
   });
+
+  it('defines WCAG 2.2 AA focus-visible, chrome-bar contrast, and scroll-padding-bottom CSS rules', () => {
+    const pluginsDir = dirname(fileURLToPath(import.meta.url));
+    const dockCss = readFileSync(resolve(pluginsDir, 'narrativeAudioPlugin.module.css'), 'utf8');
+    const overlaysCss = readFileSync(resolve(pluginsDir, '../styles/Overlays.module.css'), 'utf8');
+    const baseCss = readFileSync(resolve(pluginsDir, '../styles/base.css'), 'utf8');
+
+    // SC 2.4.7: Dock seek bar focus-visible indicator
+    expect(dockCss).toMatch(
+      /\.narrative-audio-dock-progress-wrap:has\(\.narrative-audio-scrub-input:focus-visible\)\s*\{[^}]*outline:\s*2px solid var\(--text-chrome-bar\);[^}]*outline-offset:\s*-2px;/
+    );
+
+    // SC 1.4.3: Dark-mode readable dock error text using --text-chrome-bar
+    expect(dockCss).toMatch(/\.narrative-audio-dock-error\s*\{[^}]*color:\s*var\(--text-chrome-bar\);/);
+    expect(dockCss).not.toMatch(/\.narrative-audio-dock-error\s*\{[^}]*color:\s*var\(--text-inverse\);/);
+
+    // SC 1.4.11: High-contrast chrome focus ring on dock link + unclipped title buffer
+    expect(dockCss).toMatch(
+      /\.narrative-audio-dock-link:focus-visible[\s\S]*?outline:\s*2px solid var\(--text-chrome-bar\);[^}]*outline-offset:\s*2px;/
+    );
+    expect(dockCss).toMatch(/\.narrative-audio-dock-title\s*\{[^}]*padding:\s*4px;[^}]*margin:\s*-4px;/);
+
+    // SC 1.4.11: High-contrast chrome focus ring on scan-lightbox-header controls
+    expect(overlaysCss).toMatch(
+      /\.scan-lightbox-header :is\(button, a, \[tabindex\]\):focus-visible\s*\{[^}]*outline:\s*2px solid var\(--text-chrome-bar\);[^}]*outline-offset:\s*2px;/
+    );
+
+    // SC 2.4.11: Viewport scroll-padding-bottom bound to --audio-dock-clearance
+    expect(baseCss).toMatch(/html\s*\{[^}]*scroll-padding-bottom:\s*var\(--audio-dock-clearance,\s*0px\);/);
+  });
+
+  it('syncs --audio-dock-clearance on documentElement with dock lifecycle and ResizeObserver', async () => {
+    const rootEl = document.documentElement;
+    rootEl.style.removeProperty('--audio-dock-clearance');
+
+    const plugin = createNarrativeAudioPlugin();
+    const container = document.createElement('div');
+    document.body.append(container);
+    const root = createRoot(container);
+
+    const originalResizeObserver = globalThis.ResizeObserver;
+    const originalMatchMedia = window.matchMedia;
+
+    try {
+      // 1. Fallback clearance when ResizeObserver is unavailable (desktop & mobile)
+      Reflect.deleteProperty(globalThis, 'ResizeObserver');
+
+      await act(async () => {
+        root.render(
+          <KinloomApp
+            siteConfig={siteConfig}
+            initialBundle={testBundle}
+            initialReadings={{ version: 1, documents: {}, event_page_map: {} }}
+            plugins={[plugin]}
+            initialEntries={['/person/thomas-mercer']}
+          />
+        );
+      });
+
+      await waitForCondition(
+        () => container.querySelector('[data-testid="narrative-audio-margin-bar"]') !== null
+      );
+      expect(rootEl.style.getPropertyValue('--audio-dock-clearance')).toBe('');
+
+      const playBtn = container.querySelector<HTMLButtonElement>('.narrative-audio-play-btn');
+      await act(async () => {
+        playBtn?.click();
+      });
+      expect(rootEl.style.getPropertyValue('--audio-dock-clearance')).toBe('68px');
+
+      const dismissBtn = container.querySelector<HTMLButtonElement>('.narrative-audio-dock-dismiss');
+      await act(async () => {
+        dismissBtn?.click();
+      });
+      expect(rootEl.style.getPropertyValue('--audio-dock-clearance')).toBe('');
+
+      // Mobile fallback clearance
+      window.matchMedia = vi.fn().mockReturnValue({
+        matches: true,
+        media: '(max-width: 768px)',
+        onchange: null,
+        addListener: () => {},
+        removeListener: () => {},
+        addEventListener: () => {},
+        removeEventListener: () => {},
+        dispatchEvent: () => false,
+      });
+
+      await act(async () => {
+        playBtn?.click();
+      });
+      expect(rootEl.style.getPropertyValue('--audio-dock-clearance')).toBe(
+        'calc(104px + env(safe-area-inset-bottom, 0px))'
+      );
+
+      const mobileDismissBtn = container.querySelector<HTMLButtonElement>('.narrative-audio-dock-dismiss');
+      await act(async () => {
+        mobileDismissBtn?.click();
+      });
+      expect(rootEl.style.getPropertyValue('--audio-dock-clearance')).toBe('');
+
+      // 2. Live ResizeObserver height + 12px buffer and cleanup on unmount
+      let observedCallback: ResizeObserverCallback | null = null;
+      const disconnectSpy = vi.fn();
+      const observeSpy = vi.fn();
+
+      class MockResizeObserver {
+        constructor(cb: ResizeObserverCallback) {
+          observedCallback = cb;
+        }
+        observe = observeSpy;
+        unobserve = vi.fn();
+        disconnect = disconnectSpy;
+      }
+
+      globalThis.ResizeObserver = MockResizeObserver as unknown as typeof ResizeObserver;
+
+      await act(async () => {
+        playBtn?.click();
+      });
+      expect(observeSpy).toHaveBeenCalledTimes(1);
+
+      const dockEl = container.querySelector<HTMLElement>('[data-testid="narrative-audio-dock"]');
+      expect(dockEl).not.toBeNull();
+      await act(async () => {
+        observedCallback?.(
+          [
+            {
+              target: dockEl as Element,
+              borderBoxSize: [{ blockSize: 73.2, inlineSize: 1200 }],
+              contentRect: { height: 73.2 } as DOMRectReadOnly,
+            } as unknown as ResizeObserverEntry,
+          ],
+          {} as ResizeObserver
+        );
+      });
+      expect(rootEl.style.getPropertyValue('--audio-dock-clearance')).toBe('86px');
+
+      act(() => {
+        root.unmount();
+      });
+      expect(disconnectSpy).toHaveBeenCalledTimes(1);
+      expect(rootEl.style.getPropertyValue('--audio-dock-clearance')).toBe('');
+    } finally {
+      if (originalResizeObserver === undefined) {
+        Reflect.deleteProperty(globalThis, 'ResizeObserver');
+      } else {
+        globalThis.ResizeObserver = originalResizeObserver;
+      }
+      window.matchMedia = originalMatchMedia;
+      rootEl.style.removeProperty('--audio-dock-clearance');
+      container.remove();
+    }
+  });
 });

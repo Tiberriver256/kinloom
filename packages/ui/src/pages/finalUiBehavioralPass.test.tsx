@@ -452,9 +452,7 @@ describe('Final behavioral coverage pass across TopBar, Tree search, AdminPage, 
     await flushUi();
     await flushUi();
 
-    const scopeSelect = adminEl.querySelector(
-      'select[aria-label="Agent token scope"]'
-    ) as HTMLSelectElement | null;
+    const scopeSelect = adminEl.querySelector('#agent-tokens select') as HTMLSelectElement | null;
     if (scopeSelect) {
       setInputValue(scopeSelect, 'read_backup');
     }

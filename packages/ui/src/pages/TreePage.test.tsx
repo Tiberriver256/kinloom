@@ -16,6 +16,7 @@ import {
 import { TreeToolbar } from '../components/tree/TreeToolbar.js';
 import { ArchiveProvider } from '../context/ArchiveProvider.js';
 import { buildSynthetic145PersonArchive } from '../lib/tree/largeMultiBranchTree.test.js';
+import { formatTreeLabelWithSuffix, KINLOOM_VOCABULARY } from '../lib/vocabulary.js';
 import { TreePage } from './TreePage.js';
 import treePageStyles from './TreePage.module.css';
 import { TreeZoomControls } from './tree/TreeZoomControls.js';
@@ -383,7 +384,7 @@ describe('TreePage', () => {
     expect(document.documentElement.classList.contains('tree-viewport-lock')).toBe(false);
 
     // Redacted Living placeholder never renders; named living person displays calmly
-    expect(container.querySelector('[aria-label="Inspect Living"]')).toBeNull();
+    expect(container.querySelector('[aria-label*="Living"]')).toBeNull();
     expect(container.textContent).toContain('Rowan Hale');
     expect(container.textContent).toContain('b. 1995 · Living');
 
@@ -393,7 +394,7 @@ describe('TreePage', () => {
     expect(earlyStrip?.getAttribute('aria-label')).toBe('Children who died at age 5 or younger');
     expect(earlyStrip?.getAttribute('title')).toBe('Children who died at age 5 or younger');
     const infantChip = container.querySelector<HTMLButtonElement>(
-      'button.tree-early-chip[aria-label="Inspect Peter Hale"]'
+      'button.tree-early-chip[aria-label*="Peter Hale"]'
     );
     expect(infantChip).not.toBeNull();
 
@@ -455,9 +456,7 @@ describe('TreePage', () => {
     expect(container.querySelectorAll('.tree-hanging-rail').length).toBe(1);
 
     // Keyboard Enter selects Henry Hale, spotlights direct lineage, and displays clickable ancestor breadcrumb
-    const henryNode = container.querySelector<SVGGElement>(
-      '.tree-node-card[aria-label="Inspect Henry Hale"]'
-    );
+    const henryNode = container.querySelector<SVGGElement>('.tree-node-card[aria-label^="Henry Hale"]');
     expect(henryNode).not.toBeNull();
     act(() => {
       henryNode?.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
@@ -562,7 +561,7 @@ describe('TreePage', () => {
     expect(container.querySelector('.tree-focus-name')?.textContent).toBe('Martha Hale');
     const svg = container.querySelector('svg[role="group"]');
     expect(svg?.classList.contains('has-selection')).toBe(true);
-    const marthaNode = container.querySelector('.tree-node-card[aria-label="Inspect Martha Hale"]');
+    const marthaNode = container.querySelector('.tree-node-card[aria-label^="Martha Hale"]');
     expect(marthaNode?.classList.contains('is-selected')).toBe(true);
     expect(marthaNode?.classList.contains('is-lit')).toBe(true);
   });
@@ -1315,9 +1314,7 @@ describe('TreePage', () => {
     });
     expect(main?.classList.contains(treePageStyles['tree-page-diagram'] ?? '')).toBe(true);
 
-    const henryNode = container.querySelector<SVGGElement>(
-      '.tree-node-card[aria-label="Inspect Henry Hale"]'
-    );
+    const henryNode = container.querySelector<SVGGElement>('.tree-node-card[aria-label^="Henry Hale"]');
     expect(henryNode).not.toBeNull();
     act(() => {
       henryNode?.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
@@ -1514,9 +1511,7 @@ describe('TreePage URL state persistence, generation depth, drag cleanup & input
       expect(main?.classList.contains('is-panning')).toBe(false);
 
       // Focus drawer renders Gen\u00A0I tag and true en-dash vital dates (no spaced em-dash)
-      const thomasNode = container.querySelector<SVGGElement>(
-        '.tree-node-card[aria-label="Inspect Thomas Hale"]'
-      );
+      const thomasNode = container.querySelector<SVGGElement>('.tree-node-card[aria-label^="Thomas Hale"]');
       act(() => {
         thomasNode?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
       });
@@ -1847,5 +1842,101 @@ describe('Round 2 mobile Family Tree polish (#6)', () => {
         .querySelector<SVGGElement>(`.kinship-loom-node[data-person-id="${expectedPersonId}"]`)
         ?.getAttribute('aria-pressed')
     ).toBe('true');
+  });
+
+  it('deduplicates Family in tree headings, loading skeleton, and chart aria-label without altering non-Family labels', () => {
+    expect(formatTreeLabelWithSuffix('Lincoln & Todd Family', KINLOOM_VOCABULARY.tree.pageTitleSuffix)).toBe(
+      'Lincoln & Todd Family Tree'
+    );
+    expect(
+      formatTreeLabelWithSuffix('Lincoln & Todd Family', KINLOOM_VOCABULARY.tree.chartCanvasSuffix)
+    ).toBe('Lincoln & Todd family tree chart');
+    expect(formatTreeLabelWithSuffix('Hale', KINLOOM_VOCABULARY.tree.pageTitleSuffix)).toBe(
+      'Hale Family Tree'
+    );
+    expect(formatTreeLabelWithSuffix('Hale', KINLOOM_VOCABULARY.tree.chartCanvasSuffix)).toBe(
+      'Hale family tree chart'
+    );
+    expect(
+      formatTreeLabelWithSuffix('Lincoln & Todd Family Tree', KINLOOM_VOCABULARY.tree.pageTitleSuffix)
+    ).toBe('Lincoln & Todd Family Tree');
+    expect(formatTreeLabelWithSuffix('Family', KINLOOM_VOCABULARY.tree.pageTitleSuffix)).toBe('Family Tree');
+    expect(formatTreeLabelWithSuffix('   ', KINLOOM_VOCABULARY.tree.pageTitleSuffix)).toBe('Family Tree');
+    expect(formatTreeLabelWithSuffix('Hale', '')).toBe('Hale');
+    expect(formatTreeLabelWithSuffix('McFamily', KINLOOM_VOCABULARY.tree.pageTitleSuffix)).toBe(
+      'McFamily Family Tree'
+    );
+
+    const familySuffixConfig: KinloomSiteConfig = parseKinloomConfig({
+      site: {
+        title: 'Lincoln & Todd Historical Archive',
+        familyName: 'Lincoln & Todd Family',
+        gedcomSourceName: 'LINCOLN_TODD_TEST',
+      },
+      branches: TEST_SITE_CONFIG.branches,
+    });
+    const bundle = buildTestBundle();
+
+    const mountWithConfig = (config: KinloomSiteConfig, initialBundle: ArchiveBundle | null) => {
+      const container = document.createElement('div');
+      document.body.append(container);
+      const root = createRoot(container);
+      act(() => {
+        root.render(
+          <MemoryRouter initialEntries={['/tree?surface=diagram&branch=all']}>
+            <ArchiveProvider
+              siteConfig={config}
+              initialBundle={initialBundle}
+              loader={
+                initialBundle
+                  ? undefined
+                  : {
+                      loadArchive: () => new Promise<ArchiveBundle>(() => {}),
+                      loadReadings: () => new Promise(() => {}),
+                    }
+              }
+            >
+              <TreePage />
+            </ArchiveProvider>
+          </MemoryRouter>
+        );
+      });
+      return {
+        container,
+        unmount: () => {
+          act(() => {
+            root.unmount();
+          });
+          container.remove();
+        },
+      };
+    };
+
+    const lincolnLoaded = mountWithConfig(familySuffixConfig, bundle);
+    try {
+      expect(lincolnLoaded.container.querySelector('h1')?.textContent).toBe('Lincoln & Todd Family Tree');
+      expect(lincolnLoaded.container.querySelector('svg[role="group"]')?.getAttribute('aria-label')).toBe(
+        'Lincoln & Todd family tree chart'
+      );
+    } finally {
+      lincolnLoaded.unmount();
+    }
+
+    const lincolnLoading = mountWithConfig(familySuffixConfig, null);
+    try {
+      expect(lincolnLoading.container.querySelector('h1')?.textContent).toBe('Lincoln & Todd Family Tree');
+    } finally {
+      lincolnLoading.unmount();
+    }
+
+    const haleLoaded = mountWithConfig(TEST_SITE_CONFIG, bundle);
+    try {
+      expect(haleLoaded.container.querySelector('h1')?.textContent).toBe('Hale Family Tree');
+      expect(haleLoaded.container.querySelector('svg[role="group"]')?.getAttribute('aria-label')).toBe(
+        'Hale family tree chart'
+      );
+    } finally {
+      haleLoaded.unmount();
+    }
   });
 });

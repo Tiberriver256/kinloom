@@ -377,13 +377,13 @@ export function useTreeViewportTransform(params: {
       }
     }
 
-    let right = isNarrow ? Math.max(MOBILE_ZOOM_CONTROLS_COLUMN_PX, 68) : 96;
+    let right = isNarrow ? Math.max(MOBILE_ZOOM_CONTROLS_COLUMN_PX, 152) : 138;
     const ctrlEl = controlsRef?.current ?? container?.querySelector<HTMLElement>('.tree-controls') ?? null;
     if (ctrlEl) {
       const ctrlRect = ctrlEl.getBoundingClientRect();
       const measuredCtrlW = ctrlRect.width > 0 ? ctrlRect.width : ctrlEl.offsetWidth;
       if (measuredCtrlW > 0) {
-        right = Math.max(right, Math.ceil(measuredCtrlW + (isNarrow ? 24 : 36)));
+        right = Math.max(right, Math.ceil(measuredCtrlW + (isNarrow ? 20 : 36)));
       }
     }
 

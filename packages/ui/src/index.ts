@@ -162,6 +162,10 @@ export { PronunciationBadge } from './components/PronunciationBadge.js';
 export { ScrollMemory } from './components/ScrollMemory.js';
 export { SourceInspectorDrawer } from './components/SourceInspectorDrawer.js';
 export { SourceReaderDrawer } from './components/SourceReaderDrawer.js';
+export type { StatusAnnouncerProps } from './components/StatusAnnouncer.js';
+export { StatusAnnouncer } from './components/StatusAnnouncer.js';
+export type { TogglePillGroupProps, TogglePillOption } from './components/TogglePillGroup.js';
+export { TogglePillGroup } from './components/TogglePillGroup.js';
 export type { TreeFocusDrawerProps } from './components/tree/TreeFocusDrawer.js';
 // Modular Tree Components
 export { TreeFocusDrawer } from './components/tree/TreeFocusDrawer.js';
@@ -265,6 +269,14 @@ export type {
   TutorialLauncher,
 } from './context/OnboardingContext.js';
 export { OnboardingProvider, useOnboarding, useOptionalOnboarding } from './context/OnboardingContext.js';
+export type {
+  RovingOrientation,
+  UseRovingTabIndexOptions,
+  UseRovingTabIndexResult,
+} from './hooks/keyboardNav.js';
+export { useRovingTabIndex } from './hooks/keyboardNav.js';
+export type { UseDocumentTitleOptions } from './hooks/useDocumentTitle.js';
+export { formatDocumentTitle, useDocumentTitle } from './hooks/useDocumentTitle.js';
 export type { ThemePreferenceState } from './hooks/useThemePreference.js';
 export {
   applyThemeToDocument,
