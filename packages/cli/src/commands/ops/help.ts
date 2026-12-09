@@ -219,9 +219,6 @@ Options:
   --allow-deletes           Emit delete patches for remote entities absent locally
   --delete <type:id,...>    Explicitly soft-delete specific remote entities (e.g. narrative:nar_old)
   --include-living          Include living person records in diff and sync
-  --no-three-way            Disable automatic 3-way co-author merge (fall back to legacy 2-way local-authoritative diff)
-  --no-pull                 Keep 3-way merge safety on push, but skip writing pulled peer updates back to local YAML files
-  --max-retries <N>         Max automatic re-merge retries on HTTP 409 optimistic conflicts (default: 4)
   --verify-live             Probe live /api/bundle and every newly uploaded R2 object before revoking temp tokens
   --dry-run                 Compute diff and planned actions without mutating remote D1 or R2
   --json                    Emit structured JSON report

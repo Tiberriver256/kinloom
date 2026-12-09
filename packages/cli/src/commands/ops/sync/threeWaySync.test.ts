@@ -23,7 +23,7 @@ import {
 } from '@kinloom/core';
 import { afterEach, describe, expect, it } from 'vitest';
 import { runCli } from '../../../cli.js';
-import { CliValidationError, EXIT_OK, EXIT_USAGE, KinloomApiError } from '../../../errors.js';
+import { CliValidationError, EXIT_OK, KinloomApiError } from '../../../errors.js';
 import {
   applyLocalDeltaUpdatesToArchive,
   buildSanitizedLocalEntries,
@@ -1014,7 +1014,7 @@ describe('3-way co-author kinloom sync engine', () => {
     expect(isRetryableSyncConflictError(new Error('fetch failed: ECONNRESET'))).toBe(true);
     expect(isRetryableSyncConflictError(new Error('Validation error'))).toBe(false);
 
-    // Verify invalid --max-retries fails cleanly
+    // Verify invalid internal maxRetries option fails cleanly
     await expect(
       runSyncCommand({
         repoDir: folders['w2']!,
@@ -1025,20 +1025,7 @@ describe('3-way co-author kinloom sync engine', () => {
       })
     ).rejects.toThrow(CliValidationError);
 
-    // Verify CLI flag parsing rejects negative --max-retries cleanly
-    const stderr: string[] = [];
-    const code = await runCli(['sync', '--repo', folders['w2']!, '--max-retries', '-1', '--dry-run'], {
-      io: {
-        stdout: () => {},
-        stderr: (chunk) => {
-          stderr.push(chunk);
-        },
-      },
-    });
-    expect(code).toBe(EXIT_USAGE);
-    expect(stderr.join('')).toContain('--max-retries');
-
-    // Verify --no-three-way and --no-pull flags parse cleanly with --help
+    // Verify `kinloom sync --help` stays minimal (pit-of-success defaults without manual co-author flags)
     const helpOut: string[] = [];
     const helpCode = await runCli(['sync', '--help'], {
       io: {
@@ -1049,9 +1036,9 @@ describe('3-way co-author kinloom sync engine', () => {
       },
     });
     expect(helpCode).toBe(EXIT_OK);
-    expect(helpOut.join('')).toContain('--no-three-way');
-    expect(helpOut.join('')).toContain('--no-pull');
-    expect(helpOut.join('')).toContain('--max-retries');
+    expect(helpOut.join('')).not.toContain('--no-three-way');
+    expect(helpOut.join('')).not.toContain('--no-pull');
+    expect(helpOut.join('')).not.toContain('--max-retries');
 
     // Suppress unused import warning while verifying places YAML round-trip
     const places = parsePlacesYaml(await readFile(path.join(folders['w1']!, 'data', 'places.yaml'), 'utf8'));
@@ -1330,5 +1317,126 @@ describe('3-way co-author kinloom sync engine', () => {
     expect(isRetryableSyncConflictError(new Error('wrapped', { cause: api409 }))).toBe(true);
     expect(isRetryableSyncConflictError(new Error('outer', { cause: new Error('ETIMEDOUT') }))).toBe(true);
     expect(isRetryableSyncConflictError('non-error')).toBe(false);
+  });
+
+  it('refines clean git-merge-base to pre-commit ancestor when user commits & pushes before first kinloom sync', async () => {
+    const seed = makeSeedLocalArchive();
+    const server = new InMemoryArchiveServer(seed);
+
+    const rootDir = await mkdtemp(path.join(os.tmpdir(), 'kinloom-push-before-sync-'));
+    const seedDir = path.join(rootDir, 'seed');
+    tempDirs.push(rootDir);
+
+    await writeArchiveRepoFiles(seedDir, seed);
+    const clones = initGitOriginAndClones(rootDir, ['work'], seedDir);
+    const workDir = clones['work'] as string;
+    const preCommitSha = execFileSync('git', ['rev-parse', 'HEAD'], {
+      cwd: workDir,
+      encoding: 'utf8',
+    }).trim();
+
+    // Case 1: Peer also added a new source directly on live D1 while user committed & pushed locally!
+    server.headRevision += 1;
+    server.entities.source.set('src_peer_live', {
+      revisionId: server.headRevision,
+      data: {
+        id: 'src_peer_live',
+        source_type: 'vital_record',
+        repository: 'County Clerk',
+        citation: 'Live peer source added concurrently.',
+        has_primary_source: true,
+      },
+      has_primary_source: true,
+    });
+
+    // User edits Arthur + adds two new sources, commits straight to main, AND pushes BEFORE running kinloom sync
+    const edited = structuredClone(seed);
+    edited.people[0]!.alt_names = ['A. Alder', 'Artie Alder'];
+    edited.sources.push(
+      {
+        id: 'src_committed_1',
+        source_type: 'census',
+        repository: 'NARA',
+        citation: '1920 Census committed before sync.',
+        has_primary_source: true,
+      },
+      {
+        id: 'src_committed_2',
+        source_type: 'vital_record',
+        repository: 'State Archives',
+        citation: '1930 Vital record committed before sync.',
+        has_primary_source: true,
+      }
+    );
+    await writeArchiveRepoFiles(workDir, edited);
+    execFileSync('git', ['add', '.'], { cwd: workDir, stdio: 'ignore' });
+    execFileSync('git', ['commit', '-m', 'research: Arthur Alder committed before sync'], {
+      cwd: workDir,
+      stdio: 'ignore',
+    });
+    execFileSync('git', ['push', 'origin', 'main'], { cwd: workDir, stdio: 'ignore' });
+
+    const res = await runSyncCommand({
+      repoDir: workDir,
+      message: 'research: sync committed Arthur Alder updates',
+      fetchImpl: server.createFetchImpl(),
+      execWrangler: server.createWranglerMock(),
+    });
+
+    // Must detect preCommitSha (HEAD~1) as true ancestor, push all 3 local changes, AND pull src_peer_live!
+    expect(res.conflicts).toEqual([]);
+    expect(res.coAuthor?.gitRef).toBe(preCommitSha);
+    expect(res.totalPatches).toBe(3);
+    expect(server.entities.source.has('src_committed_1')).toBe(true);
+    expect(server.entities.source.has('src_committed_2')).toBe(true);
+    expect(server.entities.source.has('src_peer_live')).toBe(true);
+    expect(server.entities.person.get('per_arthur_alder')?.data['alt_names']).toEqual([
+      'A. Alder',
+      'Artie Alder',
+    ]);
+    const localSourcesAfter = parseSourcesYaml(
+      await readFile(path.join(workDir, 'data', 'sources.yaml'), 'utf8')
+    );
+    expect(localSourcesAfter.some((s) => s.id === 'src_committed_1')).toBe(true);
+    expect(localSourcesAfter.some((s) => s.id === 'src_peer_live')).toBe(true);
+
+    // Case 2: Clean already-synced repo where ONLY remote web UI advances (no .kinloom/sync-base.json)
+    await rm(path.join(workDir, SYNC_BASE_RELATIVE_PATH), { force: true });
+    execFileSync('git', ['add', '.'], { cwd: workDir, stdio: 'ignore' });
+    execFileSync('git', ['commit', '-m', 'sync peer pull'], { cwd: workDir, stdio: 'ignore' });
+    execFileSync('git', ['push', 'origin', 'main'], { cwd: workDir, stdio: 'ignore' });
+    const syncedHeadSha = execFileSync('git', ['rev-parse', 'HEAD'], {
+      cwd: workDir,
+      encoding: 'utf8',
+    }).trim();
+
+    server.headRevision += 1;
+    server.entities.source.set('src_webui_edit', {
+      revisionId: server.headRevision,
+      data: {
+        id: 'src_webui_edit',
+        source_type: 'newspaper',
+        repository: 'Local Paper',
+        citation: 'Edited directly via Web UI.',
+        has_primary_source: true,
+      },
+      has_primary_source: true,
+    });
+
+    const webUiRes = await runSyncCommand({
+      repoDir: workDir,
+      message: 'chore: pull web ui edits',
+      fetchImpl: server.createFetchImpl(),
+      execWrangler: server.createWranglerMock(),
+    });
+    // Must keep syncedHeadSha (HEAD~1 is farther from remote), push 0 patches, and pull src_webui_edit!
+    expect(webUiRes.conflicts).toEqual([]);
+    expect(webUiRes.coAuthor?.gitRef).toBe(syncedHeadSha);
+    expect(webUiRes.totalPatches).toBe(0);
+    expect(webUiRes.coAuthor?.pulledUpdates).toBe(1);
+    const localSourcesFinal = parseSourcesYaml(
+      await readFile(path.join(workDir, 'data', 'sources.yaml'), 'utf8')
+    );
+    expect(localSourcesFinal.some((s) => s.id === 'src_webui_edit')).toBe(true);
   });
 });

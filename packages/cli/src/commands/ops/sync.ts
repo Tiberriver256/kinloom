@@ -10,7 +10,12 @@ import {
   resolveMediaUploadTarget,
   uploadMediaTargets,
 } from './sync/media.js';
-import { applyLocalDeltaUpdatesToArchive, resolveSyncBase, writeSyncBaseFile } from './sync/merge.js';
+import {
+  applyLocalDeltaUpdatesToArchive,
+  refineCleanGitBaseAgainstRemote,
+  resolveSyncBase,
+  writeSyncBaseFile,
+} from './sync/merge.js';
 import {
   buildSanitizedLocalEntries,
   computeSyncPlan,
@@ -206,7 +211,7 @@ export async function runSyncCommand(options: SyncCommandOptions = {}): Promise<
       }
 
       // Overlap local sync-base resolution, remote snapshot fetch, and optional remote media audit.
-      const [resolvedBase, remoteSnapInitial, missingRes] = await Promise.all([
+      const [resolvedBaseInitial, remoteSnapInitial, missingRes] = await Promise.all([
         resolveSyncBase({
           repoDir,
           localArchive: local,
@@ -226,6 +231,16 @@ export async function runSyncCommand(options: SyncCommandOptions = {}): Promise<
             })
           : Promise.resolve(null),
       ]);
+      const remoteByTypeInitial = indexRemoteSnapshot(remoteSnapInitial.snapshot);
+      const resolvedBase = await refineCleanGitBaseAgainstRemote({
+        repoDir,
+        resolvedBase: resolvedBaseInitial,
+        localArchive: local,
+        sanitizedLocal,
+        remoteByType: remoteByTypeInitial,
+        selectedTypes,
+        buildSanitized: buildSanitizedLocalEntries,
+      });
       const baseByType = resolvedBase.byType;
 
       let checkedRemoteMediaCount = 0;
@@ -246,7 +261,7 @@ export async function runSyncCommand(options: SyncCommandOptions = {}): Promise<
       let plan: SyncPlan = computeSyncPlan({
         selectedTypes,
         localByType: sanitizedLocal.byType,
-        remoteByType: indexRemoteSnapshot(remoteSnap.snapshot),
+        remoteByType: remoteByTypeInitial,
         baseByType,
         includeLiving,
         allowDeletes,

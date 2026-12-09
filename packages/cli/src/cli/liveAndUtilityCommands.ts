@@ -25,9 +25,6 @@ interface ParsedSyncArgs {
   allowDeletes: boolean;
   deleteTokens: string[];
   includeLiving: boolean;
-  threeWay: boolean;
-  pull: boolean;
-  maxRetries?: number;
   verifyLive: boolean;
   dryRun: boolean;
   json: boolean;
@@ -41,8 +38,6 @@ function parseSyncArgs(argv: readonly string[]): ParsedSyncArgs {
     allowDeletes: false,
     deleteTokens: [],
     includeLiving: false,
-    threeWay: true,
-    pull: true,
     verifyLive: false,
     dryRun: false,
     json: false,
@@ -80,24 +75,6 @@ function parseSyncArgs(argv: readonly string[]): ParsedSyncArgs {
     }
     if (arg === '--include-living') {
       parsed.includeLiving = true;
-      continue;
-    }
-    if (arg === '--no-three-way') {
-      parsed.threeWay = false;
-      continue;
-    }
-    if (arg === '--no-pull') {
-      parsed.pull = false;
-      continue;
-    }
-    if (arg === '--max-retries' || arg.startsWith('--max-retries=')) {
-      const [val, nextIdx] = readFlagValue(arg, i, '--max-retries');
-      const parsedInt = Number.parseInt(val, 10);
-      if (!/^\d+$/.test(val) || !Number.isInteger(parsedInt) || parsedInt < 0) {
-        throw new CliValidationError('Option `--max-retries` must be a non-negative integer.');
-      }
-      parsed.maxRetries = parsedInt;
-      i = nextIdx;
       continue;
     }
     if (arg === '--verify-live') {
@@ -260,9 +237,6 @@ export async function runSync(rest: readonly string[], ctx: CliDispatchContext):
         allowDeletes: parsed.allowDeletes,
         explicitDeletes,
         includeLiving: parsed.includeLiving,
-        threeWay: parsed.threeWay,
-        pull: parsed.pull,
-        maxRetries: parsed.maxRetries,
         verifyLive: parsed.verifyLive,
         dryRun: parsed.dryRun,
         json: parsed.json,

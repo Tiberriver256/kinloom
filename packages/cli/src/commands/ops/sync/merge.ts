@@ -34,6 +34,7 @@ import {
 import {
   isPlainRecord,
   type LocalArchiveFiles,
+  type RemoteEntityEntry,
   type SanitizedLocalEntry,
   SYNC_DEPENDENCY_ORDER,
   type SyncBaseSource,
@@ -112,6 +113,7 @@ export interface ResolvedSyncBase {
   readonly gitRef: string | null;
   readonly headRevisionId: number | null;
   readonly byType: Readonly<Record<EntityType, ReadonlyMap<string, EntityPayload>>> | null;
+  readonly dirtyDataFilesCount?: number | undefined;
 }
 
 export interface MergeEntity3WayResult {
@@ -700,8 +702,9 @@ function parseGitPathLines(output: string | null): Set<string> {
   return result;
 }
 
-async function loadGitBaseArchive(
+async function loadGitArchiveAtRef(
   repoDir: string,
+  gitRef: string,
   localArchive: LocalArchiveFiles,
   buildSanitized: (archive: LocalArchiveFiles) => {
     byType: Record<EntityType, SanitizedLocalEntry[]>;
@@ -709,17 +712,12 @@ async function loadGitBaseArchive(
   sanitizedLocal?: {
     byType: Readonly<Record<EntityType, readonly SanitizedLocalEntry[]>>;
   }
-): Promise<ResolvedSyncBase | null> {
-  const gitBase = await resolveGitBaseRef(repoDir);
-  if (!gitBase) {
-    return null;
-  }
-
-  // Probe which data/*.yaml files exist in gitBase.ref and which differ from the working tree
+): Promise<{ byType: Record<EntityType, Map<string, EntityPayload>>; dirtyCount: number } | null> {
+  // Probe which data/*.yaml files exist in gitRef and which differ from the working tree
   // so unchanged YAML files skip `git show`, YAML parsing, and redundant re-sanitization.
   const [treeOutput, diffOutput] = await Promise.all([
-    runGitCommand(repoDir, ['ls-tree', '--name-only', gitBase.ref, '--', 'data/']),
-    runGitCommand(repoDir, ['diff', '--name-only', gitBase.ref, '--', 'data/']),
+    runGitCommand(repoDir, ['ls-tree', '--name-only', gitRef, '--', 'data/']),
+    runGitCommand(repoDir, ['diff', '--name-only', gitRef, '--', 'data/']),
   ]);
 
   const treeFiles = parseGitPathLines(treeOutput);
@@ -731,15 +729,13 @@ async function loadGitBaseArchive(
   const shouldFetch = (relPath: string): boolean => treeFiles.has(relPath) && dirtyFiles.has(relPath);
   const [peopleYaml, eventsYaml, placesYaml, sourcesYaml, kinshipYaml, mediaYaml, narrativesYaml] =
     await Promise.all([
-      shouldFetch('data/people.yaml') ? readGitFileText(repoDir, gitBase.ref, 'data/people.yaml') : null,
-      shouldFetch('data/events.yaml') ? readGitFileText(repoDir, gitBase.ref, 'data/events.yaml') : null,
-      shouldFetch('data/places.yaml') ? readGitFileText(repoDir, gitBase.ref, 'data/places.yaml') : null,
-      shouldFetch('data/sources.yaml') ? readGitFileText(repoDir, gitBase.ref, 'data/sources.yaml') : null,
-      shouldFetch('data/kinship.yaml') ? readGitFileText(repoDir, gitBase.ref, 'data/kinship.yaml') : null,
-      shouldFetch('data/media.yaml') ? readGitFileText(repoDir, gitBase.ref, 'data/media.yaml') : null,
-      shouldFetch('data/narratives.yaml')
-        ? readGitFileText(repoDir, gitBase.ref, 'data/narratives.yaml')
-        : null,
+      shouldFetch('data/people.yaml') ? readGitFileText(repoDir, gitRef, 'data/people.yaml') : null,
+      shouldFetch('data/events.yaml') ? readGitFileText(repoDir, gitRef, 'data/events.yaml') : null,
+      shouldFetch('data/places.yaml') ? readGitFileText(repoDir, gitRef, 'data/places.yaml') : null,
+      shouldFetch('data/sources.yaml') ? readGitFileText(repoDir, gitRef, 'data/sources.yaml') : null,
+      shouldFetch('data/kinship.yaml') ? readGitFileText(repoDir, gitRef, 'data/kinship.yaml') : null,
+      shouldFetch('data/media.yaml') ? readGitFileText(repoDir, gitRef, 'data/media.yaml') : null,
+      shouldFetch('data/narratives.yaml') ? readGitFileText(repoDir, gitRef, 'data/narratives.yaml') : null,
     ]);
 
   if (shouldFetch('data/people.yaml') && peopleYaml === null) {
@@ -850,15 +846,178 @@ async function loadGitBaseArchive(
       }
     }
 
-    return {
-      source: gitBase.source,
-      gitRef: gitBase.ref,
-      headRevisionId: null,
-      byType,
-    };
+    return { byType, dirtyCount: dirtyFiles.size };
   } catch {
     return null;
   }
+}
+
+async function loadGitBaseArchive(
+  repoDir: string,
+  localArchive: LocalArchiveFiles,
+  buildSanitized: (archive: LocalArchiveFiles) => {
+    byType: Record<EntityType, SanitizedLocalEntry[]>;
+  },
+  sanitizedLocal?: {
+    byType: Readonly<Record<EntityType, readonly SanitizedLocalEntry[]>>;
+  }
+): Promise<ResolvedSyncBase | null> {
+  const gitBase = await resolveGitBaseRef(repoDir);
+  if (!gitBase) {
+    return null;
+  }
+  const loaded = await loadGitArchiveAtRef(
+    repoDir,
+    gitBase.ref,
+    localArchive,
+    buildSanitized,
+    sanitizedLocal
+  );
+  if (!loaded) {
+    return null;
+  }
+  return {
+    source: gitBase.source,
+    gitRef: gitBase.ref,
+    headRevisionId: null,
+    byType: loaded.byType,
+    dirtyDataFilesCount: loaded.dirtyCount,
+  };
+}
+
+function countNormalizedEntityDiffs(
+  candidateByType: Readonly<Record<EntityType, ReadonlyMap<string, EntityPayload>>>,
+  remoteByType: Readonly<Record<EntityType, ReadonlyMap<string, RemoteEntityEntry>>>,
+  selectedTypes: readonly EntityType[]
+): number {
+  let diffs = 0;
+  for (const entityType of selectedTypes) {
+    const candMap = candidateByType[entityType] ?? new Map<string, EntityPayload>();
+    const remoteMap = remoteByType[entityType] ?? new Map<string, RemoteEntityEntry>();
+    for (const [id, candData] of candMap.entries()) {
+      if (entityType === 'person' && candData['is_living'] === true) {
+        continue;
+      }
+      const remoteEntry = remoteMap.get(id);
+      if (!remoteEntry) {
+        diffs += 1;
+      } else if (
+        !(entityType === 'person' && remoteEntry.data['is_living'] === true) &&
+        !normalizedEntitiesEqual(entityType, candData, remoteEntry.data)
+      ) {
+        diffs += 1;
+      }
+    }
+    for (const [id, remoteEntry] of remoteMap.entries()) {
+      if (entityType === 'person' && remoteEntry.data['is_living'] === true) {
+        continue;
+      }
+      if (!candMap.has(id)) {
+        diffs += 1;
+      }
+    }
+  }
+  return diffs;
+}
+
+/**
+ * When `.kinloom/sync-base.json` does not exist yet and the working tree is clean against
+ * `git-merge-base`/`git-head` (e.g., user ran `git commit && git push` before `kinloom sync`),
+ * walking back recent `data/` commits finds the true pre-commit ancestor closest to live D1
+ * so committed local work is pushed rather than reverted by the older remote snapshot.
+ */
+export async function refineCleanGitBaseAgainstRemote(params: {
+  repoDir: string;
+  resolvedBase: ResolvedSyncBase;
+  localArchive: LocalArchiveFiles;
+  sanitizedLocal: {
+    byType: Readonly<Record<EntityType, readonly SanitizedLocalEntry[]>>;
+  };
+  remoteByType: Readonly<Record<EntityType, ReadonlyMap<string, RemoteEntityEntry>>>;
+  selectedTypes: readonly EntityType[];
+  buildSanitized: (archive: LocalArchiveFiles) => {
+    byType: Record<EntityType, SanitizedLocalEntry[]>;
+  };
+}): Promise<ResolvedSyncBase> {
+  const { resolvedBase } = params;
+  if (
+    (resolvedBase.source !== 'git-merge-base' && resolvedBase.source !== 'git-head') ||
+    resolvedBase.dirtyDataFilesCount !== 0 ||
+    !resolvedBase.gitRef ||
+    !resolvedBase.byType
+  ) {
+    return resolvedBase;
+  }
+
+  const headDist = countNormalizedEntityDiffs(resolvedBase.byType, params.remoteByType, params.selectedTypes);
+  if (headDist === 0) {
+    return resolvedBase;
+  }
+
+  // Gather up to 5 recent ancestor commits before commits touching `data/`
+  const logOut = await runGitCommand(params.repoDir, [
+    'log',
+    '-n',
+    '5',
+    '--first-parent',
+    '--format=%P',
+    resolvedBase.gitRef,
+    '--',
+    'data/',
+  ]);
+  if (!logOut) {
+    return resolvedBase;
+  }
+  const candidateRefs: string[] = [];
+  const seen = new Set<string>([resolvedBase.gitRef]);
+  for (const line of logOut.split(/\r?\n/)) {
+    const firstParent = line.trim().split(/\s+/)[0];
+    if (firstParent && !seen.has(firstParent)) {
+      seen.add(firstParent);
+      candidateRefs.push(firstParent);
+    }
+  }
+
+  let bestDist = headDist;
+  let bestRef = resolvedBase.gitRef;
+  let bestByType = resolvedBase.byType;
+
+  for (const candRef of candidateRefs) {
+    const loaded = await loadGitArchiveAtRef(
+      params.repoDir,
+      candRef,
+      params.localArchive,
+      params.buildSanitized,
+      params.sanitizedLocal
+    );
+    if (!loaded) {
+      continue;
+    }
+    const candDist = countNormalizedEntityDiffs(loaded.byType, params.remoteByType, params.selectedTypes);
+    if (candDist < bestDist) {
+      bestDist = candDist;
+      bestRef = candRef;
+      bestByType = loaded.byType;
+      if (candDist === 0) {
+        break;
+      }
+    } else {
+      // Distance stopped improving; earlier commits are further from remote
+      break;
+    }
+  }
+
+  if (bestDist < headDist) {
+    return {
+      source: resolvedBase.source,
+      gitRef: bestRef,
+      headRevisionId: null,
+      byType: bestByType,
+      dirtyDataFilesCount: 1,
+    };
+  }
+
+  return resolvedBase;
 }
 
 export async function resolveSyncBase(params: {
