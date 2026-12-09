@@ -2,11 +2,12 @@ import type { ArchiveDataSource } from '@kinloom/core';
 import { describe, expect, it } from 'vitest';
 import {
   buildGuestPreviewUrl,
+  deriveGateDisplayState,
   formatGuestPassCaption,
   resolveGateLeadCopy,
+  resolveGuestEntryButtonLabel,
   resolveInviteRouteContext,
   resolvePrivateGateDestinationCopy,
-  resolvePrivateGatePresentation,
 } from './privateArchiveGateHelpers.js';
 
 describe('privateArchiveGateHelpers', () => {
@@ -80,9 +81,9 @@ describe('privateArchiveGateHelpers', () => {
   });
 
   it('resolves gate lead copy for all invite and auth-provider combinations', () => {
-    expect(resolveGateLeadCopy(true, true, true)).toContain('Google or your email');
-    expect(resolveGateLeadCopy(true, true, false)).toContain('Google account below');
-    expect(resolveGateLeadCopy(true, false, true)).toContain('Enter your email below');
+    expect(resolveGateLeadCopy(true, true, true)).toBe('A relative shared this family archive with you.');
+    expect(resolveGateLeadCopy(true, true, false)).toBe('A relative shared this family archive with you.');
+    expect(resolveGateLeadCopy(true, false, true)).toBe('A relative shared this family archive with you.');
     expect(resolveGateLeadCopy(false, true, true)).toContain(
       'invited family email link or your Google account'
     );
@@ -118,7 +119,10 @@ describe('privateArchiveGateHelpers', () => {
       resolvedNextPath: undefined,
     });
 
-    const activePresentation = resolvePrivateGatePresentation({
+    expect(resolveGuestEntryButtonLabel('/')).toBe('Open family archive');
+    expect(resolveGuestEntryButtonLabel('/places')).toBe('Open shared page');
+
+    const activeDisplay = deriveGateDisplayState({
       resolvedInviteToken: 'tok-123',
       inviteLoading: false,
       invitePreview: { status: 'active', label: 'Family', expires_at: '2026-12-31T00:00:00.000Z' },
@@ -128,14 +132,15 @@ describe('privateArchiveGateHelpers', () => {
       canSignInWithGoogle: true,
       hasMagicLink: true,
     });
-    expect(activePresentation.isActiveInvite).toBe(true);
-    expect(activePresentation.isExpiredInvite).toBe(false);
-    expect(activePresentation.documentTitle).toBe('Invitation');
-    expect(activePresentation.kicker).toBe('Family Invitation');
-    expect(activePresentation.headingText).toBe('You’ve been invited to Example Archive');
-    expect(activePresentation.headingAriaLabel).toBe('You’ve been invited to Example Archive');
+    expect(activeDisplay.isActiveInvite).toBe(true);
+    expect(activeDisplay.isExpiredInvite).toBe(false);
+    expect(activeDisplay.kickerText).toBe('Family Invitation');
+    expect(activeDisplay.headingText).toBe('You’ve been invited to Example Archive');
+    expect(activeDisplay.headingAriaLabel).toBe('You’ve been invited to Example Archive');
+    expect(activeDisplay.guestButtonLabel).toBe('Open shared page');
+    expect(activeDisplay.leadCopy).toBe('A relative shared family places with you.');
 
-    const expiredPresentation = resolvePrivateGatePresentation({
+    const expiredDisplay = deriveGateDisplayState({
       resolvedInviteToken: 'tok-123',
       inviteLoading: false,
       invitePreview: { status: 'expired', label: null, expires_at: null },
@@ -145,12 +150,11 @@ describe('privateArchiveGateHelpers', () => {
       canSignInWithGoogle: false,
       hasMagicLink: true,
     });
-    expect(expiredPresentation.isActiveInvite).toBe(false);
-    expect(expiredPresentation.isExpiredInvite).toBe(true);
-    expect(expiredPresentation.documentTitle).toBe('Sign In');
-    expect(expiredPresentation.kicker).toBe('Private Family Archive');
-    expect(expiredPresentation.headingText).toBe('Example Archive');
-    expect(expiredPresentation.headingAriaLabel).toBeUndefined();
-    expect(expiredPresentation.leadCopy).toBe('Sign in to explore family places');
+    expect(expiredDisplay.isActiveInvite).toBe(false);
+    expect(expiredDisplay.isExpiredInvite).toBe(true);
+    expect(expiredDisplay.kickerText).toBe('Private Family Archive');
+    expect(expiredDisplay.headingText).toBe('Example Archive');
+    expect(expiredDisplay.headingAriaLabel).toBeUndefined();
+    expect(expiredDisplay.leadCopy).toBe('Sign in to explore family places');
   });
 });

@@ -374,6 +374,7 @@ export function createKinloomServer(config: KinloomServerConfig): KinloomServer 
       sessionSecret: config.sessionSecret,
       sessionTtlSeconds,
       oauthCookieTtlSeconds,
+      magicLinkTtlMinutes: config.magicLinkTtlMinutes,
       siteTitle: config.siteConfig.site.title,
       resolveMcpCapability: async (origin: string) => {
         const mcpPlugin = plugins.find((pl) => pl.id === 'kinloom-mcp-server');

@@ -8,6 +8,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ApiClientError, HttpWikiDataSource } from '../../adapters/httpWikiDataSource.js';
 import { ArchiveProvider } from '../../context/ArchiveProvider.js';
 import { KinloomApp } from '../../KinloomApp.js';
+import { ShareAccessToggle } from '../share/ShareAccessToggle.js';
+import { AuthEmailRequestForm, AuthInviteHelperPanel } from './AuthSignInForms.js';
 import { AuthStatusBanner, getInviteStripDismissKey } from './AuthStatusBanner.js';
 import {
   type AuthErrorCode,
@@ -23,7 +25,13 @@ import {
   validateOtpCodeInput,
 } from './authErrorCopy.js';
 import { PrivateArchiveGate } from './PrivateArchiveGate.js';
-import { resolvePrivateGateDestinationCopy } from './privateArchiveGateHelpers.js';
+import {
+  buildGuestPreviewUrl,
+  formatGuestPassCaption,
+  resolveGateLeadCopy,
+  resolveGuestEntryButtonLabel,
+  resolvePrivateGateDestinationCopy,
+} from './privateArchiveGateHelpers.js';
 import { SignInModal } from './SignInModal.js';
 
 declare global {
@@ -791,7 +799,7 @@ describe('Issue #133: Invite landing on Sign-In gate with subtle guest preview',
     });
   });
 
-  it('lands valid /invite/:token?next=... on Sign-In gate with warm copy, Google/Magic-Link invite enrollment, and subtle View without logging in option', async () => {
+  it('lands valid /invite/:token?next=... on guest-first gate with safe page-type copy, primary Open shared page CTA above secondary sign-in, and Google/Magic-Link enrollment', async () => {
     const magicCalls: Array<{
       email: string;
       options?: { next?: string; inviteToken?: string; signal?: AbortSignal } | undefined;
@@ -841,6 +849,32 @@ describe('Issue #133: Invite landing on Sign-In gate with subtle guest preview',
     expect(container.querySelector('h1')?.getAttribute('aria-label')).toBe(
       'You’ve been invited to Alder Family Archive'
     );
+    expect(container.textContent).toContain("A relative shared a family member's page with you.");
+    expect(container.textContent).not.toContain('arthur-stout');
+
+    const guestBtn = [...container.querySelectorAll<HTMLButtonElement>('button')].find((b) =>
+      b.textContent?.includes('Open shared page')
+    );
+    expect(guestBtn).toBeDefined();
+    expect(guestBtn?.className).toContain('wiki-btn-primary');
+    expect(container.textContent).toContain('Temporary guest pass — expires Dec 29, 2026');
+    expect(container.textContent).toContain('Have a family account?');
+    expect(container.textContent).toContain('Sign in for permanent access and editing.');
+
+    const emailInput = container.querySelector<HTMLInputElement>('input[name="email"]')!;
+    const magicSubmitBtn = [...container.querySelectorAll<HTMLButtonElement>('button[type="submit"]')].find(
+      (b) => b.textContent?.includes('Email Magic Link')
+    );
+    expect(magicSubmitBtn?.className).toContain('wiki-btn-secondary');
+    // Guest CTA must appear before the secondary sign-in form in DOM order
+    expect(
+      Boolean(
+        guestBtn &&
+          emailInput &&
+          (guestBtn.compareDocumentPosition(emailInput) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0
+      )
+    ).toBe(true);
+
     const googleLink = [...container.querySelectorAll<HTMLAnchorElement>('a')].find((a) =>
       a.textContent?.includes('Sign in with Google')
     );
@@ -848,19 +882,12 @@ describe('Issue #133: Invite landing on Sign-In gate with subtle guest preview',
       '/api/auth/google/start?next=%2Fperson%2Farthur-stout&invite_token=inv_family_133'
     );
 
-    const guestBtn = [...container.querySelectorAll<HTMLButtonElement>('button')].find((b) =>
-      b.textContent?.includes('View without logging in')
-    );
-    expect(guestBtn).toBeDefined();
-    expect(container.textContent).toContain('Temporary guest pass — expires Dec 29, 2026');
-
     act(() => {
       guestBtn?.click();
     });
     expect(guestUrls).toEqual(['/api/auth/invite/inv_family_133?next=%2Fperson%2Farthur-stout']);
     expect(window.sessionStorage.getItem(getInviteStripDismissKey('Shared by Grandpa'))).toBe('1');
 
-    const emailInput = container.querySelector<HTMLInputElement>('input[name="email"]')!;
     act(() => {
       setInputValue(emailInput, 'cousin.ann@example.test');
     });
@@ -878,7 +905,7 @@ describe('Issue #133: Invite landing on Sign-In gate with subtle guest preview',
     unmount();
   });
 
-  it('renders warm expired-invite message without View without logging in option for expired/revoked invites and supports no-expiry caption', async () => {
+  it('renders warm expired-invite message without guest button for expired/revoked invites and uses Open family archive for root invite links', async () => {
     const expiredDs: ArchiveDataSource = {
       ...makeAuthDataSource({ google: true, magicLink: true }),
       previewInvite: async () => ({ status: 'expired', label: null, expires_at: null }),
@@ -895,7 +922,12 @@ describe('Issue #133: Invite landing on Sign-In gate with subtle guest preview',
     expect(expiredRender.container.textContent).toContain(
       'This guest invite link has expired. Sign in below if you already have an account, or ask the family member who invited you for a fresh link.'
     );
-    expect(expiredRender.container.textContent).not.toContain('View without logging in');
+    expect(expiredRender.container.textContent).not.toContain('Open shared page');
+    expect(expiredRender.container.textContent).not.toContain('Open family archive');
+    const expiredSubmitBtn = [
+      ...expiredRender.container.querySelectorAll<HTMLButtonElement>('button[type="submit"]'),
+    ].find((b) => b.textContent?.includes('Email Magic Link'));
+    expect(expiredSubmitBtn?.className).toContain('wiki-btn-primary');
     expiredRender.unmount();
 
     const noExpiryDs: ArchiveDataSource = {
@@ -910,7 +942,8 @@ describe('Issue #133: Invite landing on Sign-In gate with subtle guest preview',
     await act(async () => {
       await new Promise((r) => setTimeout(r, 30));
     });
-    expect(noExpiryRender.container.textContent).toContain('View without logging in');
+    expect(noExpiryRender.container.textContent).toContain('Open family archive');
+    expect(noExpiryRender.container.textContent).toContain('A relative shared this family archive with you.');
     expect(noExpiryRender.container.textContent).toContain('Temporary guest pass');
     expect(noExpiryRender.container.textContent).not.toContain('expires');
     noExpiryRender.unmount();
@@ -943,9 +976,10 @@ describe('Issue #133: Invite landing on Sign-In gate with subtle guest preview',
       await new Promise((r) => setTimeout(r, 30));
     });
     expect(winRender.container.textContent).toContain('You’ve been invited to Alder Family Archive');
-    expect(winRender.container.textContent).toContain('Sign in with your Google account below');
+    expect(winRender.container.textContent).toContain('A relative shared the family tree with you.');
+    expect(winRender.container.textContent).toContain('Sign in for permanent access and editing.');
     const winGuestBtn = [...winRender.container.querySelectorAll<HTMLButtonElement>('button')].find((b) =>
-      b.textContent?.includes('View without logging in')
+      b.textContent?.includes('Open shared page')
     );
     act(() => {
       winGuestBtn?.click();
@@ -954,7 +988,7 @@ describe('Issue #133: Invite landing on Sign-In gate with subtle guest preview',
     expect(parseInviteRoutePath('/invite/%20', '')).toBeNull();
   });
 
-  it('bypasses the invite gate in KinloomApp for already-authenticated members and shows Sign-In gate for anonymous visitors', async () => {
+  it('bypasses the invite gate in KinloomApp for authenticated members and active invite_viewer guests while gating anonymous visitors', async () => {
     const anonDs: ArchiveDataSource = {
       ...makeAuthDataSource({ google: true, magicLink: true }),
       previewInvite: async () => ({ status: 'active', label: 'Family Link', expires_at: null }),
@@ -970,7 +1004,8 @@ describe('Issue #133: Invite landing on Sign-In gate with subtle guest preview',
       Boolean(anonRender.container.textContent?.includes('You’ve been invited to Alder Family Archive'))
     );
     expect(anonRender.container.textContent).toContain('You’ve been invited to Alder Family Archive');
-    expect(anonRender.container.textContent).toContain('View without logging in');
+    expect(anonRender.container.textContent).toContain('Open shared page');
+    expect(anonRender.container.textContent).toContain('A relative shared family places with you.');
     anonRender.unmount();
 
     const authedDs: ArchiveDataSource = {
@@ -1008,12 +1043,93 @@ describe('Issue #133: Invite landing on Sign-In gate with subtle guest preview',
         authedRender.container.querySelector('h1')?.textContent === 'Places'
     );
     expect(authedRender.container.querySelector('h1')?.textContent).toBe('Places');
-    expect(authedRender.container.textContent).not.toContain('View without logging in');
+    expect(authedRender.container.textContent).not.toContain('Open shared page');
     expect(authedRender.container.textContent).not.toContain('You’ve been invited to');
     authedRender.unmount();
+
+    const inviteViewerDs: ArchiveDataSource = {
+      ...makeAuthDataSource({ google: true, magicLink: true }),
+      getSession: async () => ({
+        session: {
+          authenticated: false,
+          principal_kind: 'invite_viewer',
+          role: 'viewer',
+          inviteLabel: 'Shared by Grandpa',
+        },
+        capabilities: {
+          canEdit: false,
+          canUploadMedia: false,
+          hasRevisionHistory: false,
+          hasTalk: false,
+          canManageSite: false,
+          canReadArchive: true,
+        },
+        authProviders: { google: true, magicLink: true },
+      }),
+    };
+    const inviteViewerRender = renderIntoDom(
+      <KinloomApp
+        siteConfig={siteConfig}
+        dataSource={inviteViewerDs}
+        initialBundle={testBundle}
+        initialEntries={['/invite/inv_app_133?next=%2Fplaces']}
+      />
+    );
+    await waitForCondition(
+      () =>
+        inviteViewerRender.container.querySelector('.archive-loading-shell') === null &&
+        inviteViewerRender.container.querySelector('h1')?.textContent === 'Places'
+    );
+    expect(inviteViewerRender.container.querySelector('h1')?.textContent).toBe('Places');
+    expect(inviteViewerRender.container.textContent).not.toContain('Open shared page');
+    expect(inviteViewerRender.container.textContent).not.toContain('You’ve been invited to');
+    inviteViewerRender.unmount();
   });
 
-  it('maps ?next= strictly to static zero-oracle route-class copy without leaking raw slugs or querying archive data', async () => {
+  it('maps ?next= strictly to static zero-oracle route-class copy for both sign-in and invite modes without leaking raw slugs or querying archive data', async () => {
+    expect(resolveGuestEntryButtonLabel(undefined)).toBe('Open family archive');
+    expect(resolveGuestEntryButtonLabel('/')).toBe('Open family archive');
+    expect(resolveGuestEntryButtonLabel('//evil.com/person/phish')).toBe('Open family archive');
+    expect(resolveGuestEntryButtonLabel('/person/ada')).toBe('Open shared page');
+
+    expect(
+      resolvePrivateGateDestinationCopy('/person/secret-living-relative', 'Alder Family Archive', 'invite')
+    ).toBe("A relative shared a family member's page with you.");
+    expect(
+      resolvePrivateGateDestinationCopy('/stories/hidden-diary-1922', 'Alder Family Archive', 'invite')
+    ).toBe('A relative shared a family story with you.');
+    expect(resolvePrivateGateDestinationCopy('/stories', 'Alder Family Archive', 'invite')).toBe(
+      'A relative shared family stories with you.'
+    );
+    expect(
+      resolvePrivateGateDestinationCopy('/place/secret-homestead', 'Alder Family Archive', 'invite')
+    ).toBe('A relative shared a family place with you.');
+    expect(resolvePrivateGateDestinationCopy('/places', 'Alder Family Archive', 'invite')).toBe(
+      'A relative shared family places with you.'
+    );
+    expect(resolvePrivateGateDestinationCopy('/tree', 'Alder Family Archive', 'invite')).toBe(
+      'A relative shared the family tree with you.'
+    );
+    expect(resolvePrivateGateDestinationCopy('/time', 'Alder Family Archive', 'invite')).toBe(
+      'A relative shared the family timeline with you.'
+    );
+    expect(resolvePrivateGateDestinationCopy('/map', 'Alder Family Archive', 'invite')).toBe(
+      'A relative shared the family map with you.'
+    );
+    expect(resolvePrivateGateDestinationCopy('/kinship', 'Alder Family Archive', 'invite')).toBe(
+      'A relative shared family relationships with you.'
+    );
+    expect(resolvePrivateGateDestinationCopy('/evidence', 'Alder Family Archive', 'invite')).toBe(
+      'A relative shared family sources and evidence with you.'
+    );
+    expect(resolvePrivateGateDestinationCopy('/changes?kind=story', 'Alder Family Archive', 'invite')).toBe(
+      'A relative shared recent archive changes with you.'
+    );
+    expect(resolvePrivateGateDestinationCopy('/unknown-route', 'Alder Family Archive', 'invite')).toBeNull();
+    expect(
+      resolvePrivateGateDestinationCopy('//evil.com/person/phish', 'Alder Family Archive', 'invite')
+    ).toBeNull();
+
     expect(resolvePrivateGateDestinationCopy('/person/secret-living-relative', 'Alder Family Archive')).toBe(
       "Sign in to view this family member's page in Alder Family Archive"
     );
@@ -1125,5 +1241,204 @@ describe('Issue #133: Invite landing on Sign-In gate with subtle guest preview',
     expect(evilRender.container.textContent).not.toContain('phish-text');
     expect(bundleSpy).not.toHaveBeenCalled();
     evilRender.unmount();
+  });
+
+  it('covers all route-class prefixes, lead copy variants, guest pass helpers, and ShareAccessToggle keyboard navigation', () => {
+    // Invite mode prefix subpaths + exact matches + unknown route
+    expect(resolvePrivateGateDestinationCopy('/story/alpha', 'Alder', 'invite')).toBe(
+      'A relative shared a family story with you.'
+    );
+    expect(resolvePrivateGateDestinationCopy('/stories', 'Alder', 'invite')).toBe(
+      'A relative shared family stories with you.'
+    );
+    expect(resolvePrivateGateDestinationCopy('/place/boston', 'Alder', 'invite')).toBe(
+      'A relative shared a family place with you.'
+    );
+    expect(resolvePrivateGateDestinationCopy('/places', 'Alder', 'invite')).toBe(
+      'A relative shared family places with you.'
+    );
+    expect(resolvePrivateGateDestinationCopy('/changes/2026', 'Alder', 'invite')).toBe(
+      'A relative shared recent archive changes with you.'
+    );
+    expect(resolvePrivateGateDestinationCopy('/tree/per_1', 'Alder', 'invite')).toBe(
+      'A relative shared the family tree with you.'
+    );
+    expect(resolvePrivateGateDestinationCopy('/time/1900', 'Alder', 'invite')).toBe(
+      'A relative shared the family timeline with you.'
+    );
+    expect(resolvePrivateGateDestinationCopy('/map/region', 'Alder', 'invite')).toBe(
+      'A relative shared the family map with you.'
+    );
+    expect(resolvePrivateGateDestinationCopy('/kinship/line', 'Alder', 'invite')).toBe(
+      'A relative shared family relationships with you.'
+    );
+    expect(resolvePrivateGateDestinationCopy('/evidence/src_1', 'Alder', 'invite')).toBe(
+      'A relative shared family sources and evidence with you.'
+    );
+    expect(resolvePrivateGateDestinationCopy('/unknown-section', 'Alder', 'invite')).toBeNull();
+
+    // Sign-in mode prefix subpaths + empty siteTitle + unknown route
+    expect(resolvePrivateGateDestinationCopy('/person/jane', '   ', 'signin')).toBe(
+      "Sign in to view this family member's page"
+    );
+    expect(resolvePrivateGateDestinationCopy('/story/beta', 'Alder', 'signin')).toBe(
+      'Sign in to read this family story'
+    );
+    expect(resolvePrivateGateDestinationCopy('/stories', 'Alder', 'signin')).toBe(
+      'Sign in to read family stories'
+    );
+    expect(resolvePrivateGateDestinationCopy('/place/salem', 'Alder', 'signin')).toBe(
+      'Sign in to view this family place'
+    );
+    expect(resolvePrivateGateDestinationCopy('/places', 'Alder', 'signin')).toBe(
+      'Sign in to explore family places'
+    );
+    expect(resolvePrivateGateDestinationCopy('/changes/recent', 'Alder', 'signin')).toBe(
+      'Sign in to view Recent Changes'
+    );
+    expect(resolvePrivateGateDestinationCopy('/tree/root', 'Alder', 'signin')).toBe(
+      'Sign in to explore the family tree'
+    );
+    expect(resolvePrivateGateDestinationCopy('/time/era', 'Alder', 'signin')).toBe(
+      'Sign in to explore the family timeline'
+    );
+    expect(resolvePrivateGateDestinationCopy('/map/pins', 'Alder', 'signin')).toBe(
+      'Sign in to explore the family map'
+    );
+    expect(resolvePrivateGateDestinationCopy('/kinship/pair', 'Alder', 'signin')).toBe(
+      'Sign in to explore family relationships'
+    );
+    expect(resolvePrivateGateDestinationCopy('/evidence/doc', 'Alder', 'signin')).toBe(
+      'Sign in to review family sources and evidence'
+    );
+    expect(resolvePrivateGateDestinationCopy('/admin/users', 'Alder', 'signin')).toBe(
+      'Sign in to open archive administration'
+    );
+    expect(resolvePrivateGateDestinationCopy('/unknown-section', 'Alder', 'signin')).toBeNull();
+
+    // Lead copy, guest pass caption, and preview URL branches
+    expect(resolveGateLeadCopy(true, true, true)).toBe('A relative shared this family archive with you.');
+    expect(resolveGateLeadCopy(false, true, true)).toContain('Google account');
+    expect(resolveGateLeadCopy(false, true, false)).toContain('invited Google account');
+    expect(resolveGateLeadCopy(false, false, true)).toContain('invited family email address');
+    expect(formatGuestPassCaption(false, '2026-12-31T00:00:00Z')).toBe('Temporary guest pass');
+    expect(formatGuestPassCaption(true, null)).toBe('Temporary guest pass');
+    expect(buildGuestPreviewUrl(makeAuthDataSource({}), 'tok_1', '/')).toBe('/api/auth/invite/tok_1');
+    expect(buildGuestPreviewUrl(makeAuthDataSource({}), 'tok_1', '/tree')).toBe(
+      '/api/auth/invite/tok_1?next=%2Ftree'
+    );
+
+    // ShareAccessToggle keyboard + click branches
+    const onSelect = vi.fn();
+    const first = renderIntoDom(<ShareAccessToggle plainLinkOnly={false} onSelect={onSelect} />);
+    const group = first.container.querySelector<HTMLDivElement>('[role="radiogroup"]')!;
+    act(() => {
+      group.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+      group.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true })
+      );
+    });
+    expect(onSelect).toHaveBeenCalledWith(true);
+    const radios = first.container.querySelectorAll<HTMLButtonElement>('[role="radio"]');
+    act(() => {
+      radios[0]?.click();
+      radios[1]?.click();
+    });
+    expect(onSelect).toHaveBeenCalledWith(false);
+    first.unmount();
+
+    const second = renderIntoDom(<ShareAccessToggle plainLinkOnly={true} onSelect={onSelect} />);
+    const group2 = second.container.querySelector<HTMLDivElement>('[role="radiogroup"]')!;
+    act(() => {
+      group2.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true, cancelable: true })
+      );
+    });
+    expect(onSelect).toHaveBeenLastCalledWith(false);
+    second.unmount();
+  });
+
+  it('covers AuthEmailRequestForm and AuthInviteHelperPanel trimming, blur, and auto-open branches', () => {
+    const emailRef = { current: null as HTMLInputElement | null };
+    const onChangeEmail = vi.fn();
+    const onSetEmailError = vi.fn();
+    const onClearFeedback = vi.fn();
+    const onSubmitEmail = vi.fn();
+
+    const formRender = renderIntoDom(
+      <AuthEmailRequestForm
+        baseId="auth-form-test"
+        email="  alex@example.com  "
+        emailError="Previous error"
+        sending={false}
+        hasActiveError={true}
+        submitButtonVariant="secondary"
+        emailInputRef={emailRef}
+        onChangeEmail={onChangeEmail}
+        onSetEmailError={onSetEmailError}
+        onClearFeedback={onClearFeedback}
+        onSubmitEmail={onSubmitEmail}
+      />
+    );
+    const emailInput = formRender.container.querySelector<HTMLInputElement>('input[name="email"]')!;
+    act(() => {
+      setInputValue(emailInput, 'alex2@example.com');
+    });
+    act(() => {
+      emailInput.dispatchEvent(new FocusEvent('blur', { bubbles: true }));
+      emailInput.closest('form')?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    });
+    expect(onClearFeedback).toHaveBeenCalled();
+    expect(onSetEmailError).toHaveBeenCalledWith(null);
+    expect(onSubmitEmail).toHaveBeenCalledWith('alex@example.com');
+    formRender.unmount();
+
+    const sendingRender = renderIntoDom(
+      <AuthEmailRequestForm
+        baseId="auth-form-sending"
+        email=""
+        emailError={null}
+        sending={true}
+        hasActiveError={false}
+        emailInputRef={emailRef}
+        onChangeEmail={onChangeEmail}
+        onSetEmailError={onSetEmailError}
+        onClearFeedback={onClearFeedback}
+        onSubmitEmail={onSubmitEmail}
+      />
+    );
+    expect(sendingRender.container.textContent).toContain('Sending link…');
+    sendingRender.unmount();
+
+    const onNavigateToInvite = vi.fn();
+    const origScrollIntoView = Element.prototype.scrollIntoView;
+    Element.prototype.scrollIntoView = vi.fn();
+    try {
+      const inviteRender = renderIntoDom(
+        <AuthInviteHelperPanel
+          baseId="invite-helper-test"
+          autoOpenInviteKey="auto-open-1"
+          onNavigateToInvite={onNavigateToInvite}
+        />
+      );
+      const inviteInput = inviteRender.container.querySelector<HTMLInputElement>('input[name="invite"]')!;
+      act(() => {
+        setInputValue(inviteInput, '   ');
+        inviteInput.closest('form')?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+      });
+      expect(inviteRender.container.querySelector('[role="alert"]')).not.toBeNull();
+      act(() => {
+        setInputValue(inviteInput, '  abc123def  ');
+        inviteInput.dispatchEvent(new FocusEvent('blur', { bubbles: true }));
+      });
+      act(() => {
+        setInputValue(inviteInput, '  abc123def  ');
+        inviteInput.closest('form')?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+      });
+      expect(onNavigateToInvite).toHaveBeenCalledWith('/invite/abc123def');
+      inviteRender.unmount();
+    } finally {
+      Element.prototype.scrollIntoView = origScrollIntoView;
+    }
   });
 });
