@@ -761,6 +761,9 @@ export function createCloudflareWorker(
         siteConfig: options.siteConfig,
         mode,
         sessionSecret: env.SESSION_SECRET,
+        ...(env.SESSION_SECRET_PREVIOUS !== undefined
+          ? { previousSessionSecret: env.SESSION_SECRET_PREVIOUS }
+          : {}),
         ...(env.BOOTSTRAP_ADMIN_EMAIL !== undefined
           ? { bootstrapAdminEmail: env.BOOTSTRAP_ADMIN_EMAIL }
           : {}),

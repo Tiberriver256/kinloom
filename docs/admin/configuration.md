@@ -159,7 +159,8 @@ Kinloom validates `kinloom.config.yaml` against `KinloomSiteConfigSchema` (`pack
 
 | Variable | Kind | Required or default | Description |
 | --- | --- | --- | --- |
-| `SESSION_SECRET` | Secret | Required (min 16 chars; use 32+ bytes) | Signs HMAC session cookies and OAuth state cookies. |
+| `SESSION_SECRET` | Secret | Required (min 16 chars; use 32+ bytes) | Signs HMAC session cookies, OAuth state cookies, and AES-256-GCM calendar feed tokens. |
+| `SESSION_SECRET_PREVIOUS` | Secret | Optional | Previous session secret accepted during zero-downtime key rotation for existing encrypted `/api/calendar/milestones.ics` feed tokens. |
 | `BOOTSTRAP_ADMIN_EMAIL` | Secret or var | Optional (recommended) | Email address granted the `admin` role automatically on sign-in. |
 | `ARCHIVE_MODE` | Var | Default `'private'` (`'private'` or `'public'`) | Controls whether anonymous visitors read the redacted archive (`public`) or must authenticate (`private`). |
 | `GOOGLE_CLIENT_ID` | Secret or var | Optional | Google OAuth 2.0 Web Client ID paired with `GOOGLE_CLIENT_SECRET`. |
