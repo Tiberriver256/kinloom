@@ -1152,6 +1152,16 @@ describe('patchCompiledBundle differential equivalence', () => {
         participants: [{ person_id: 'per_henry', role: 'participant' }],
         sources: [],
       };
+      const newNarrativeMentioningLiving: Narrative = {
+        id: 'nar_tombstone_redaction',
+        slug: 'tombstone-redaction-story',
+        title: 'Story mentioning Arthur Alder and Elena Alder',
+        body_md: 'Arthur Alder built the mill; Elena Alder preserved the ledger.',
+        person_ids: ['per_henry'],
+        place_ids: ['plc_riverdale'],
+        event_ids: [],
+        source_ids: [],
+      };
 
       const mutations: BundlePatchMutation[] = [
         // Delete living person per_jordan and deceased person per_clara first
@@ -1169,7 +1179,8 @@ describe('patchCompiledBundle differential equivalence', () => {
           action: 'delete',
           after_json: null,
         },
-        // Now mutate source & event mid-batch (triggers getLivingPattern() while state.people has tombstones)
+        // Now mutate source, event, and narrative mid-batch (triggers getLivingPattern() and
+        // getUnlinkedLivingPattern() while state.people has undefined tombstones)
         {
           revision_id: 303,
           entity_type: 'source',
@@ -1184,20 +1195,33 @@ describe('patchCompiledBundle differential equivalence', () => {
           action: 'create',
           after_json: newEventForLiving as unknown as EntityPayload,
         },
+        {
+          revision_id: 305,
+          entity_type: 'narrative',
+          entity_id: newNarrativeMentioningLiving.id,
+          action: 'create',
+          after_json: newNarrativeMentioningLiving as unknown as EntityPayload,
+        },
       ];
 
       const patched = patchCompiledBundle(initial, mutations, TEST_CONFIG, mode, {
         generatedAt: FIXED_GENERATED_AT,
+        ...(mode === 'public' ? { livingNames: ['Elena Alder'] } : {}),
       });
 
       let expectedState = base;
       for (const m of mutations) {
         expectedState = applyMutationToRawState(expectedState, m);
       }
-      const expected = compileState(expectedState, mode, 304);
+      const expected = compileState(expectedState, mode, 305);
 
       expect(patched).toEqual(expected);
       expect(patched.meta.counts.living_redacted).toBe(expected.meta.counts.living_redacted);
+      if (mode === 'public') {
+        const createdNar = patched.narratives?.find((n) => n.id === newNarrativeMentioningLiving.id);
+        expect(createdNar?.body_md).not.toContain('Elena Alder');
+        expect(createdNar?.body_md).toContain('Arthur Alder');
+      }
     }
   });
 
