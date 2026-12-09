@@ -426,7 +426,15 @@ describe('Workers Observability plugin and lifecycle seam', () => {
       // 400 on magic-link verify with query token.
       const magicVerifyRes = await server.fetch(
         new Request(
-          `${ORIGIN}/api/auth/magic-link/verify?token=ml_one_time_secret_777&next=/people/${living.slug}`
+          `${ORIGIN}/api/auth/magic-link/verify?token=ml_one_time_secret_777&next=/people/${living.slug}`,
+          {
+            method: 'POST',
+            headers: {
+              origin: ORIGIN,
+              'content-type': 'application/json',
+            },
+            body: JSON.stringify({ token: 'ml_one_time_secret_777', next: `/people/${living.slug}` }),
+          }
         )
       );
       expect(magicVerifyRes.status).toBe(400);

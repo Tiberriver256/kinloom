@@ -6524,12 +6524,10 @@ describe('ops/verify', () => {
     );
 
     const caught = await runVerifyCommand({ repoDir: caughtRepo, json: true });
-    expect(caught.checks.livingNames.hits.map((hit) => hit.match)).toEqual([
-      'Clara Elizabeth Maple',
-      'Clara Maple',
-    ]);
+    // Exact full name ('Clara Elizabeth Maple') is scrubbed during public compilation;
+    // scanPublicLivingNames catches the remaining derived First Surname ('Clara Maple').
+    expect(caught.checks.livingNames.hits.map((hit) => hit.match)).toEqual(['Clara Maple']);
     expect(caught.checks.livingNames.hits.map((hit) => hit.location)).toEqual([
-      'narrative:nar_name_probe:body_md',
       'narrative:nar_name_probe:body_md',
     ]);
     expect(caught.errors).toContain("living-name: narrative:nar_name_probe:body_md matched 'Clara Maple'");
@@ -6598,10 +6596,82 @@ describe('ops/verify', () => {
     );
 
     const spared = await runVerifyCommand({ repoDir: sparedRepo, json: true });
-    expect(spared.checks.livingNames.hits.map((hit) => hit.match)).toEqual(['Clara Elizabeth Maple']);
-    expect(spared.checks.livingNames.hits.map((hit) => hit.location)).toEqual([
-      'narrative:nar_namesake_probe:body_md',
-    ]);
+    // Exact full name ('Clara Elizabeth Maple') is scrubbed during public compilation and
+    // derived 'Clara Maple' is skipped due to the deceased namesake.
+    expect(spared.checks.livingNames.ok).toBe(true);
+    expect(spared.checks.livingNames.hits).toEqual([]);
+  });
+
+  it('preserves a deceased namesake biography in public compilation while ops verify flags the ambiguous collision', async () => {
+    const repoDir = await createSyntheticRepo();
+    const people = parsePeopleYaml(await readFile(path.join(repoDir, 'data', 'people.yaml'), 'utf8'));
+    people.push(
+      {
+        id: 'per_sidney_jones_1840',
+        slug: 'sidney-jones-1840',
+        gedcom_xref: '@I100030@',
+        full_name: 'Sidney Jones',
+        given_name: 'Sidney',
+        surname: 'Jones',
+        alt_names: [],
+        sex: 'M',
+        is_living: false,
+        lineage_group: 'ancestor',
+        birth_edtf: '1840',
+        death_edtf: '1912',
+        portrait_url: null,
+      },
+      {
+        id: 'per_sidney_jones_1995',
+        slug: 'sidney-jones-1995',
+        gedcom_xref: '@I100031@',
+        full_name: 'Sidney Jones',
+        given_name: 'Sidney',
+        surname: 'Jones',
+        alt_names: [],
+        sex: 'M',
+        is_living: true,
+        lineage_group: 'descendant',
+        birth_edtf: '1995',
+        death_edtf: '',
+        portrait_url: null,
+      }
+    );
+    await writeFile(
+      path.join(repoDir, 'data', 'people.yaml'),
+      serializePeopleYaml(people, { sortById: true }),
+      'utf8'
+    );
+    const narratives = [
+      {
+        id: 'nar_sidney_bio',
+        slug: 'sidney-jones-bio',
+        kind: 'biography' as const,
+        subject_person_id: 'per_sidney_jones_1840',
+        title: 'Biography of Sidney Jones',
+        summary: 'Life of Sidney Jones (1840-1912).',
+        person_ids: ['per_sidney_jones_1840'],
+        place_ids: [],
+        event_ids: [],
+        source_ids: [],
+        body_md: 'Sidney Jones built the mill in 1872.',
+      },
+    ];
+    await writeFile(
+      path.join(repoDir, 'data', 'narratives.yaml'),
+      serializeNarrativesYaml(narratives, { sortById: true }),
+      'utf8'
+    );
+
+    const verified = await runVerifyCommand({ repoDir, json: true });
+    expect(verified.checks.livingNames.ok).toBe(false);
+    expect(verified.checks.livingNames.hits).toEqual(
+      expect.arrayContaining([
+        { location: 'narrative:nar_sidney_bio:title', match: 'Sidney Jones' },
+        { location: 'narrative:nar_sidney_bio:summary', match: 'Sidney Jones' },
+        { location: 'narrative:nar_sidney_bio:body_md', match: 'Sidney Jones' },
+      ])
+    );
   });
 
   it('skips derived First Surname on records predating the living person while keeping exact matches', async () => {

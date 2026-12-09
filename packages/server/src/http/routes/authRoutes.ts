@@ -101,12 +101,149 @@ function isLinkPreviewBot(userAgent: string | null): boolean {
 }
 
 function escapeHtmlAttr(value: string): string {
-  return value.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  return value
+    .replace(/&/g, '&amp;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
 }
 
 function buildGenericInvitePreviewHtml(siteTitle: string): string {
   const safeTitle = escapeHtmlAttr(siteTitle || 'Family Archive');
   return `<!doctype html><html lang="en"><head><meta charset="utf-8" /><title>You&#39;re invited to ${safeTitle}</title><meta property="og:title" content="You&#39;re invited to ${safeTitle}" /><meta property="og:description" content="Tap to open our private family archive — no password needed." /><meta name="robots" content="noindex, nofollow" /></head><body><p>You&#39;re invited to ${safeTitle}.</p></body></html>`;
+}
+
+function buildGenericMagicLinkPreviewHtml(siteTitle: string): string {
+  const safeTitle = escapeHtmlAttr(siteTitle.trim() || 'Family Archive');
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8" /><title>Sign in to ${safeTitle} — Kinloom</title><meta name="robots" content="noindex, nofollow" /></head><body><p>Confirm your sign-in link to open ${safeTitle}.</p></body></html>`;
+}
+
+function buildMagicLinkConfirmationHtml(params: {
+  readonly siteTitle: string;
+  readonly rawToken: string;
+  readonly nextPath: string;
+  readonly magicLinkTtlMinutes?: number | undefined;
+}): string {
+  const safeTitle = escapeHtmlAttr(params.siteTitle.trim() || 'Family Archive');
+  const safeToken = escapeHtmlAttr(params.rawToken);
+  const safeNext = escapeHtmlAttr(params.nextPath);
+  const ttlMinutes = params.magicLinkTtlMinutes ?? 15;
+  const ttlLabel = ttlMinutes === 1 ? '1 minute' : `${ttlMinutes} minutes`;
+
+  const styles = [
+    ':root{color-scheme:light dark;}',
+    '*{box-sizing:border-box;}',
+    'html,body{margin:0;padding:0;min-height:100%;}',
+    "body{background-color:#fdf9f0;color:#1c1c16;font-family:'Plus Jakarta Sans',-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;min-height:100vh;display:flex;flex-direction:column;justify-content:space-between;-webkit-font-smoothing:antialiased;}",
+    '.kl-main{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:40px 24px;}',
+    '.kl-card{width:100%;max-width:460px;background-color:#ffffff;border:1px solid rgba(197,198,207,0.6);border-radius:8px;padding:40px;box-shadow:0 2px 8px rgba(61,58,53,0.06);}',
+    '.kl-kicker-row{display:flex;align-items:center;gap:8px;margin-bottom:24px;}',
+    '.kl-emblem{color:#041534;flex-shrink:0;}',
+    '.kl-kicker{font-size:11px;line-height:16px;letter-spacing:0.1em;font-weight:500;text-transform:uppercase;color:#45464e;}',
+    "h1{margin:0 0 16px 0;font-family:'Newsreader',Georgia,'Times New Roman',serif;font-size:32px;line-height:40px;letter-spacing:-0.01em;font-weight:500;color:#041534;}",
+    '.kl-body{margin:0 0 24px 0;font-size:16px;line-height:26px;color:#45464e;}',
+    '.kl-strip{background-color:#f7f3ea;border:1px solid rgba(197,198,207,0.6);border-radius:4px;padding:10px 16px;margin-bottom:24px;font-size:14px;line-height:22px;color:#1c1c16;}',
+    '.kl-strip strong{font-weight:600;color:#041534;}',
+    '.kl-form{margin:0;}',
+    '.kl-submit{width:100%;display:block;border:0;background-color:#1b2a4a;color:#ffffff;font-family:inherit;font-size:14px;line-height:20px;letter-spacing:0.01em;font-weight:600;padding:12px 24px;border-radius:4px;cursor:pointer;transition:background-color 150ms ease;}',
+    '.kl-submit:hover{background-color:#041534;}',
+    '.kl-submit:focus-visible{outline:2px solid #041534;outline-offset:2px;}',
+    '.kl-fallback{margin-top:24px;text-align:center;}',
+    '.kl-fallback a{font-size:14px;line-height:22px;color:#45464e;text-decoration:underline;text-underline-offset:4px;text-decoration-color:#c5c6cf;}',
+    '.kl-fallback a:hover{color:#041534;text-decoration-color:#041534;}',
+    '.kl-caption{margin:16px 0 0 0;text-align:center;font-size:11px;line-height:16px;letter-spacing:0.04em;color:#5c5d66;}',
+    '.kl-below{margin:24px 0 0 0;text-align:center;font-size:14px;line-height:22px;color:#45464e;}',
+    '.kl-footer{width:100%;padding:24px 32px;text-align:center;font-size:13px;line-height:20px;color:#45464e;}',
+    '@media (max-width:520px){.kl-main{padding:24px 16px;}.kl-card{padding:28px 24px;}h1{font-size:28px;line-height:36px;}}',
+    '@media (prefers-color-scheme: dark){',
+    'body{background-color:#171614;color:#e4ddd0;}',
+    '.kl-card{background-color:#1f1d1a;border-color:#3a3630;box-shadow:0 2px 10px rgba(0,0,0,0.35);}',
+    '.kl-emblem,h1,.kl-strip strong{color:#f5efe2;}',
+    '.kl-kicker,.kl-body,.kl-below,.kl-footer{color:#d7cec0;}',
+    '.kl-strip{background-color:#2a2723;border-color:#3a3630;color:#e4ddd0;}',
+    '.kl-submit{background-color:#f6d191;color:#171614;}',
+    '.kl-submit:hover{background-color:#e7c08b;}',
+    '.kl-submit:focus-visible{outline-color:#f6d191;}',
+    '.kl-fallback a{color:#d7cec0;text-decoration-color:#686256;}',
+    '.kl-fallback a:hover{color:#f6d191;text-decoration-color:#f6d191;}',
+    '.kl-caption{color:#b5ab9c;}',
+    '}',
+  ].join('');
+
+  return [
+    '<!DOCTYPE html>',
+    '<html lang="en">',
+    '<head>',
+    '<meta charset="utf-8" />',
+    '<meta name="viewport" content="width=device-width, initial-scale=1.0" />',
+    '<meta name="robots" content="noindex, nofollow" />',
+    `<title>Sign in to ${safeTitle} — Kinloom</title>`,
+    `<style>${styles}</style>`,
+    '</head>',
+    '<body>',
+    '<main class="kl-main">',
+    '<section class="kl-card" aria-labelledby="signin-heading">',
+    '<div class="kl-kicker-row">',
+    '<svg class="kl-emblem" aria-hidden="true" fill="none" height="20" viewBox="0 0 24 24" width="20" xmlns="http://www.w3.org/2000/svg">',
+    '<rect height="18" rx="1.5" stroke="currentColor" stroke-width="1.5" width="18" x="3" y="3"></rect>',
+    '<line stroke="currentColor" stroke-width="1.25" x1="8" x2="8" y1="3" y2="21"></line>',
+    '<line stroke="currentColor" stroke-width="1.25" x1="12" x2="12" y1="3" y2="21"></line>',
+    '<line stroke="currentColor" stroke-width="1.25" x1="16" x2="16" y1="3" y2="21"></line>',
+    '<line stroke="currentColor" stroke-width="1.25" x1="3" x2="21" y1="9" y2="9"></line>',
+    '<line stroke="currentColor" stroke-width="1.25" x1="3" x2="21" y1="15" y2="15"></line>',
+    '</svg>',
+    '<span class="kl-kicker">Private Family Archive</span>',
+    '</div>',
+    `<h1 id="signin-heading">Sign in to ${safeTitle}</h1>`,
+    '<p class="kl-body">Confirm your one-time sign-in link to open your family archive. This extra step protects your link from automated email scanners.</p>',
+    `<div class="kl-strip"><strong>One-time sign-in link</strong> &middot; Valid for ${ttlLabel}</div>`,
+    '<form class="kl-form" method="POST" action="/api/auth/magic-link/verify">',
+    `<input type="hidden" name="token" value="${safeToken}" />`,
+    `<input type="hidden" name="next" value="${safeNext}" />`,
+    `<button class="kl-submit" type="submit">Continue to ${safeTitle}</button>`,
+    '</form>',
+    `<div class="kl-fallback"><a href="${safeNext}">Link expired? Request a new sign-in link</a></div>`,
+    '<p class="kl-caption">If you did not request this sign-in email, you can safely close this tab.</p>',
+    '</section>',
+    '<p class="kl-below">Kinloom &middot; Private Family Archive</p>',
+    '</main>',
+    '<footer class="kl-footer">Kinloom &middot; Private Family History Archive</footer>',
+    '</body>',
+    '</html>',
+  ].join('');
+}
+
+async function readMagicLinkVerifyPayload(request: Request): Promise<{
+  readonly token: string;
+  readonly next: string | null;
+}> {
+  const contentType = request.headers.get('content-type')?.toLowerCase() ?? '';
+  if (contentType.includes('application/x-www-form-urlencoded')) {
+    const params = new URLSearchParams(await request.text());
+    return {
+      token: params.get('token') ?? '',
+      next: params.get('next'),
+    };
+  }
+  if (contentType.includes('multipart/form-data')) {
+    const form = await request.formData();
+    const rawToken = form.get('token');
+    const rawNext = form.get('next');
+    return {
+      token: typeof rawToken === 'string' ? rawToken : '',
+      next: typeof rawNext === 'string' ? rawNext : null,
+    };
+  }
+  const body = await readJsonBody(request);
+  if (typeof body !== 'object' || body === null) {
+    return { token: '', next: null };
+  }
+  const record = body as Record<string, unknown>;
+  return {
+    token: typeof record['token'] === 'string' ? record['token'] : '',
+    next: typeof record['next'] === 'string' ? record['next'] : null,
+  };
 }
 
 export interface AuthRouteHandlerDeps {
@@ -115,6 +252,7 @@ export interface AuthRouteHandlerDeps {
   readonly sessionSecret: string;
   readonly sessionTtlSeconds: number;
   readonly oauthCookieTtlSeconds: number;
+  readonly magicLinkTtlMinutes?: number | undefined;
   readonly siteTitle?: string | undefined;
   readonly assetHandler?: AssetHandler | undefined;
   readonly invitePreviewService?: InvitePreviewService | undefined;
@@ -132,6 +270,7 @@ export function createAuthRouteHandler(deps: AuthRouteHandlerDeps): HttpRouteHan
     sessionSecret,
     sessionTtlSeconds,
     oauthCookieTtlSeconds,
+    magicLinkTtlMinutes,
     siteTitle,
     assetHandler,
     invitePreviewService,
@@ -315,9 +454,36 @@ export function createAuthRouteHandler(deps: AuthRouteHandlerDeps): HttpRouteHan
       }
     }
 
-    if (method === 'GET' && pathname === '/api/auth/magic-link/verify') {
+    if ((method === 'GET' || method === 'HEAD') && pathname === '/api/auth/magic-link/verify') {
+      const headers = new Headers({
+        'content-type': 'text/html; charset=utf-8',
+        'cache-control': 'private, no-store',
+        'referrer-policy': 'no-referrer',
+        'x-robots-tag': 'noindex, nofollow',
+      });
+      if (method === 'HEAD' || isLinkPreviewBot(request.headers.get('user-agent'))) {
+        return new Response(
+          method === 'HEAD' ? null : buildGenericMagicLinkPreviewHtml(siteTitle ?? 'Family Archive'),
+          { status: 200, headers }
+        );
+      }
+
       const rawToken = url.searchParams.get('token') ?? '';
       const nextPath = sanitizeNextPath(url.searchParams.get('next'));
+      const html = buildMagicLinkConfirmationHtml({
+        siteTitle: siteTitle ?? 'Family Archive',
+        rawToken,
+        nextPath,
+        magicLinkTtlMinutes,
+      });
+      return new Response(html, { status: 200, headers });
+    }
+
+    if (method === 'POST' && pathname === '/api/auth/magic-link/verify') {
+      enforceCsrfOrigin(request, url, auth.authMethod, telemetry);
+      const payload = await readMagicLinkVerifyPayload(request);
+      const rawToken = payload.token;
+      const nextPath = sanitizeNextPath(payload.next);
       try {
         const { user, nextPath: persistedNextPath } = await authService.verifyMagicLink({ rawToken });
         const redirectNextPath = persistedNextPath ?? nextPath;
@@ -332,17 +498,23 @@ export function createAuthRouteHandler(deps: AuthRouteHandlerDeps): HttpRouteHan
             role: user.role,
           },
         });
-        return redirectResponse(redirectNextPath, [
-          serializeSetCookie({
-            name: getSessionCookieName(isSecure),
-            value: sessionToken,
-            maxAgeSeconds: sessionTtlSeconds,
-            isSecure,
-          }),
-        ]);
+        const res = redirectResponse(
+          redirectNextPath,
+          [
+            serializeSetCookie({
+              name: getSessionCookieName(isSecure),
+              value: sessionToken,
+              maxAgeSeconds: sessionTtlSeconds,
+              isSecure,
+            }),
+          ],
+          303
+        );
+        res.headers.set('referrer-policy', 'no-referrer');
+        return res;
       } catch (error) {
         const browserNav = isBrowserNavigation(request);
-        const status = browserNav ? 302 : resolveHttpErrorStatus(error, 400);
+        const status = browserNav ? 303 : resolveHttpErrorStatus(error, 400);
         if (
           error instanceof KinloomHttpError &&
           error.code === 'INVITE_REQUIRED' &&
@@ -366,7 +538,13 @@ export function createAuthRouteHandler(deps: AuthRouteHandlerDeps): HttpRouteHan
           if (auth.principal.kind === 'anonymous' && readSessionCookieRaw(request, isSecure)) {
             clearCookies.push(serializeClearCookie(getSessionCookieName(isSecure), isSecure));
           }
-          return redirectResponse(buildAuthErrorRedirectUrl(nextPath, errorCode, 'magic_link'), clearCookies);
+          const res = redirectResponse(
+            buildAuthErrorRedirectUrl(nextPath, errorCode, 'magic_link'),
+            clearCookies,
+            303
+          );
+          res.headers.set('referrer-policy', 'no-referrer');
+          return res;
         }
         throw error;
       }

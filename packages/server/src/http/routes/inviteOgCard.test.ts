@@ -999,7 +999,7 @@ describe('Capability-signed dynamic raster OG cards for private invites', () => 
       sessionSecret: SESSION_SECRET,
     });
 
-    expect(edgeService.buildGenericFallbackHtml(ORIGIN)).toContain('Kinloom');
+    expect(edgeService.buildGenericFallbackHtml(ORIGIN)).toContain('Family Archive');
     const htmlWithEmptyTitle = await edgeService.buildCrawlerPreviewHtml({
       inviteToken,
       nextPath: `/place/${edgePlace.id}`,

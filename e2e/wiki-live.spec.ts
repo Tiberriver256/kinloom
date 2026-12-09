@@ -56,6 +56,7 @@ async function enrollEditorViaInviteAndMagicLink(page: Page, email: string): Pro
   expect(sent?.toEmail).toBe(email);
 
   await page.goto(sent!.magicLinkUrl);
+  await page.getByRole('button', { name: /Continue to/ }).click();
   await expect(page.getByRole('button', { name: /Account menu for/ })).toBeVisible();
   await dismissFirstLoginTutorialModal(page);
 }
@@ -124,6 +125,7 @@ test('1. read-only invite shows viewer banner and magic-link sign-in auto-enroll
   const magicEmail = wiki.ports.emailSender.sentMessages.at(-1);
   expect(magicEmail?.magicLinkUrl).toContain('/api/auth/magic-link/verify?token=');
   await page.goto(magicEmail!.magicLinkUrl);
+  await page.getByRole('button', { name: /Continue to/ }).click();
 
   const accountBtn = page.getByRole('button', { name: /Account menu for/ });
   await expect(accountBtn).toBeVisible();
@@ -741,6 +743,7 @@ test('Issue #133: /invite/:token lands on Sign-In gate with subtle View without 
   const sent = wiki.ports.emailSender.sentMessages.at(-1);
   expect(sent?.toEmail).toBe('invited.member.133@archive.example');
   await memberPage.goto(sent!.magicLinkUrl);
+  await memberPage.getByRole('button', { name: /Continue to/ }).click();
   await expect(memberPage).toHaveURL(new RegExp(`${targetPath}$`));
   await expect(memberPage.getByRole('button', { name: /Account menu for/ })).toBeVisible();
 

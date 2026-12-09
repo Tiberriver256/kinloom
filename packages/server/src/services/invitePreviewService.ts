@@ -302,11 +302,14 @@ export class InvitePreviewService {
     return null;
   }
 
+  private resolveSiteTitle(): string {
+    return this.siteConfig.site.title.trim() || 'Family Archive';
+  }
+
   async resolveDestinationMetadata(
     nextPath: string | null | undefined
   ): Promise<ResolvedInvitePreviewMetadata> {
-    const spec = resolveBrandSpec(this.siteConfig);
-    const siteTitle = spec.title || 'Family Archive';
+    const siteTitle = this.resolveSiteTitle();
     const genericTitle = `You're invited to ${siteTitle}`;
     const genericDescription = 'Tap to open our private family archive — no password needed.';
     const target = parseInvitePreviewTarget(nextPath);
@@ -367,8 +370,7 @@ export class InvitePreviewService {
   }
 
   buildGenericFallbackHtml(origin: string): string {
-    const spec = resolveBrandSpec(this.siteConfig);
-    const siteTitle = spec.title || 'Family Archive';
+    const siteTitle = this.resolveSiteTitle();
     return buildInviteOgHtmlDocument({
       siteTitle,
       title: `You're invited to ${siteTitle}`,
@@ -384,7 +386,6 @@ export class InvitePreviewService {
     readonly nextPath: string | null | undefined;
     readonly origin: string;
   }): Promise<string> {
-    const spec = resolveBrandSpec(this.siteConfig);
     const resolved = await this.resolveDestinationMetadata(params.nextPath);
     const inviteHash = await sha256Hex(params.inviteToken);
     const capToken = await signInviteOgCapabilityToken({
@@ -396,7 +397,7 @@ export class InvitePreviewService {
     });
     const imageUrl = `${params.origin}/api/og/invite-card.png?cap=${encodeURIComponent(capToken)}`;
     return buildInviteOgHtmlDocument({
-      siteTitle: spec.title || 'Family Archive',
+      siteTitle: this.resolveSiteTitle(),
       title: resolved.title,
       description: resolved.description,
       ogType: resolved.ogType,
