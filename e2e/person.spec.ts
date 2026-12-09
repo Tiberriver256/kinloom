@@ -82,3 +82,87 @@ test('index page exports filtered GEDCOM 7 with configured source name', async (
     expect(content).not.toContain('Jordan Mercer');
   }
 });
+
+test('compact person header places Biography above the fold on mobile and desktop with collapsible Family & Residences disclosure', async ({
+  page,
+}) => {
+  // 1. Mobile 390x844: Biography starts above fold, header <= 320px, single-line pronunciation, collapsed disclosure
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/person/abraham-lincoln-1809');
+  await expect(page.getByRole('heading', { name: 'Abraham Lincoln', exact: true })).toBeVisible();
+
+  const toggle = page.locator('.person-family-disclosure-toggle');
+  await expect(toggle).toBeVisible();
+  await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+  await expect(toggle).toContainText('Family & Residences');
+  await expect(toggle).toContainText('7 relatives · 3 places');
+
+  const mobileMetrics = await page.evaluate(() => {
+    const header = document.querySelector('.person-header');
+    const bio = document.querySelector('section[aria-label="Biography"]');
+    const pronRow = document.querySelector('.pronunciation-primary-row');
+    const toggleBtn = document.querySelector('.person-family-disclosure-toggle');
+    return {
+      overflow: document.documentElement.scrollWidth - window.innerWidth,
+      headerHeight: header ? Math.round(header.getBoundingClientRect().height) : 999,
+      bioTop: bio ? Math.round(bio.getBoundingClientRect().top) : 999,
+      pronRowHeight: pronRow ? Math.round(pronRow.getBoundingClientRect().height) : 999,
+      toggleHeight: toggleBtn ? Math.round(toggleBtn.getBoundingClientRect().height) : 0,
+    };
+  });
+  expect(mobileMetrics.overflow).toBeLessThanOrEqual(0);
+  expect(mobileMetrics.headerHeight).toBeLessThanOrEqual(320);
+  expect(mobileMetrics.bioTop).toBeLessThanOrEqual(520);
+  expect(mobileMetrics.pronRowHeight).toBeLessThanOrEqual(48);
+  expect(mobileMetrics.toggleHeight).toBeGreaterThanOrEqual(44);
+
+  // Expanding disclosure reveals landmarks and >= 44px family & residence links
+  await toggle.click();
+  await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+  await expect(page.getByLabel('Immediate family connections')).toBeVisible();
+  await expect(page.getByLabel('Documented residence spans')).toBeVisible();
+
+  const minChipHeight = await page.evaluate(() => {
+    const chips = [...document.querySelectorAll('.person-family-chip')].map((el) =>
+      Math.round(el.getBoundingClientRect().height)
+    );
+    return chips.length > 0 ? Math.min(...chips) : 0;
+  });
+  expect(minChipHeight).toBeGreaterThanOrEqual(44);
+
+  // Collapsing back and emulating print forces disclosure panel visible without toggle chrome
+  await toggle.click();
+  await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+  await page.emulateMedia({ media: 'print' });
+  const printState = await page.evaluate(() => {
+    const toggleBtn = document.querySelector('.person-family-disclosure-toggle');
+    const panel = document.querySelector('.person-family-disclosure-panel');
+    return {
+      toggleDisplay: toggleBtn ? window.getComputedStyle(toggleBtn).display : 'missing',
+      panelDisplay: panel ? window.getComputedStyle(panel).display : 'missing',
+    };
+  });
+  expect(printState.toggleDisplay).toBe('none');
+  expect(printState.panelDisplay).not.toBe('none');
+  await page.emulateMedia({ media: 'screen' });
+
+  // 2. Desktop 1280x800: Biography starts at y <= 400px with two-column expanded disclosure
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto('/person/abraham-lincoln-1809');
+  await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+  await expect(page.getByLabel('Immediate family connections')).toBeVisible();
+  await expect(page.getByLabel('Documented residence spans')).toBeVisible();
+
+  const desktopMetrics = await page.evaluate(() => {
+    const bio = document.querySelector('section[aria-label="Biography"]');
+    const fam = document.querySelector('[aria-label="Immediate family connections"]');
+    const res = document.querySelector('[aria-label="Documented residence spans"]');
+    return {
+      bioTop: bio ? Math.round(bio.getBoundingClientRect().top) : 999,
+      famLeft: fam ? Math.round(fam.getBoundingClientRect().left) : 0,
+      resLeft: res ? Math.round(res.getBoundingClientRect().left) : 0,
+    };
+  });
+  expect(desktopMetrics.bioTop).toBeLessThanOrEqual(400);
+  expect(desktopMetrics.resLeft).toBeGreaterThan(desktopMetrics.famLeft);
+});

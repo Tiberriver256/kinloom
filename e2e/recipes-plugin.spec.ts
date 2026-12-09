@@ -142,11 +142,11 @@ test('opt-in Family Recipe Box browse, filter, detail, PersonPage slot, IndexPag
     await moreBtn.click();
 
     await page.getByLabel('Course').selectOption('breakfast');
-    await expect(page.getByRole('link', { name: 'Prairie Cornmeal Johnnycakes' })).toBeVisible();
-    await expect(page.getByRole('link', { name: 'Spiced Gingerbread Loaf' })).toHaveCount(0);
+    await expect(page.getByRole('link', { name: 'Prairie Cornmeal Johnnycakes', exact: true })).toBeVisible();
+    await expect(page.getByRole('link', { name: 'Spiced Gingerbread Loaf', exact: true })).toHaveCount(0);
 
     // 4. Open recipe detail -> nav link remains active via navMatchPrefix
-    await page.getByRole('link', { name: 'Prairie Cornmeal Johnnycakes' }).click();
+    await page.getByRole('link', { name: 'Prairie Cornmeal Johnnycakes', exact: true }).click();
     await expect(page).toHaveURL(/\/recipes\/prairie-cornmeal-johnnycakes$/);
     await moreBtn.click();
     await expect(recipesLink).toHaveAttribute('aria-current', 'page');

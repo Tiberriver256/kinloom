@@ -88,6 +88,7 @@
 html {
   scrollbar-gutter: stable;
   scroll-padding-top: calc(var(--topbar-height, 58px) + 12px);
+  scroll-padding-bottom: var(--audio-dock-clearance, 0px);
 }
 
 /* Prevent desktop trackpad rubber-banding while preserving mobile pull-to-refresh */

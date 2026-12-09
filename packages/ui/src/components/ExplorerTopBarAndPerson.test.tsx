@@ -976,6 +976,191 @@ describe('PersonPage biography narratives and plain-English copy', () => {
     }
   });
 
+  it('renders Family & Residences disclosure with count summary, collapses by default on mobile, expands on desktop, and omits when empty for viewers', () => {
+    const { bundle } = compileArchive({
+      siteConfig,
+      mode: 'public',
+      places: [
+        {
+          id: 'pl_oxford',
+          slug: 'oxford-ma',
+          name: 'Oxford',
+          full_name: 'Oxford, Worcester County, Massachusetts, USA',
+          place_type: 'town',
+          parent_id: null,
+          lat: 42.116,
+          lng: -71.864,
+        },
+      ],
+      people: [
+        {
+          id: 'p_clara',
+          slug: 'clara-barton',
+          full_name: 'Clara Barton',
+          given_name: 'Clara',
+          surname: 'Barton',
+          alt_names: ['Clarissa Harlowe Barton'],
+          sex: 'F',
+          is_living: false,
+          lineage_group: 'pivot_ancestor',
+          birth_edtf: '1821-12-25',
+          death_edtf: '1912-04-12',
+          portrait_url: null,
+        },
+        {
+          id: 'p_stephen',
+          slug: 'stephen-barton',
+          full_name: 'Stephen Barton',
+          given_name: 'Stephen',
+          surname: 'Barton',
+          alt_names: [],
+          sex: 'M',
+          is_living: false,
+          lineage_group: 'pivot_ancestor',
+          birth_edtf: '1774-08-18',
+          death_edtf: '1862-03-21',
+          portrait_url: null,
+        },
+        {
+          id: 'p_solo',
+          slug: 'solo-witness',
+          full_name: 'Solo Witness',
+          given_name: 'Solo',
+          surname: 'Witness',
+          alt_names: ['S. Witness'],
+          sex: 'U',
+          is_living: false,
+          lineage_group: 'pivot_ancestor',
+          birth_edtf: '1800',
+          death_edtf: '1870',
+          portrait_url: null,
+        },
+      ],
+      events: [
+        {
+          id: 'ev_clara_res',
+          title: 'Oxford Homestead',
+          summary: 'Resided in Oxford.',
+          event_kind: 'residence_anchor',
+          scope: 'family',
+          edtf_date: '1830/1840',
+          place_id: 'pl_oxford',
+          participants: [{ person_id: 'p_clara', role: 'resident' }],
+          sources: [],
+        },
+      ],
+      sources: [],
+      kinship: [{ from: 'p_stephen', to: 'p_clara', relation: 'parent' }],
+      narratives: [],
+    });
+
+    const originalMatchMedia = window.matchMedia;
+    let matchesCompact = true;
+    const listeners = new Set<(ev: MediaQueryListEvent) => void>();
+    Object.defineProperty(window, 'matchMedia', {
+      configurable: true,
+      writable: true,
+      value: vi.fn().mockImplementation((query: string) => ({
+        matches: matchesCompact,
+        media: query,
+        onchange: null,
+        addEventListener: (_type: string, cb: (ev: MediaQueryListEvent) => void) => {
+          listeners.add(cb);
+        },
+        removeEventListener: (_type: string, cb: (ev: MediaQueryListEvent) => void) => {
+          listeners.delete(cb);
+        },
+        addListener: () => {},
+        removeListener: () => {},
+        dispatchEvent: () => true,
+      })),
+    });
+
+    try {
+      // Mobile viewport: defaults collapsed with concise singular/plural summary and alt_names inside disclosure
+      const mobileView = renderIntoDom(
+        <MemoryRouter initialEntries={['/person/clara-barton']}>
+          <ArchiveProvider siteConfig={siteConfig} initialBundle={bundle}>
+            <Routes>
+              <Route path="/person/:slug" element={<PersonPage />} />
+            </Routes>
+          </ArchiveProvider>
+        </MemoryRouter>
+      );
+
+      const toggle = mobileView.container.querySelector<HTMLButtonElement>(
+        '.person-family-disclosure-toggle'
+      );
+      expect(toggle).not.toBeNull();
+      expect(toggle?.getAttribute('aria-expanded')).toBe('false');
+      expect(toggle?.textContent).toContain('Family & Residences');
+      expect(toggle?.textContent).toContain('1 relative · 1 place');
+
+      const panelId = toggle?.getAttribute('aria-controls');
+      const panel = panelId ? mobileView.container.querySelector(`#${CSS.escape(panelId)}`) : null;
+      expect(panel?.className).toContain('is-collapsed-screen');
+      expect(panel?.className).toContain('has-two-columns');
+      expect(panel?.textContent).toContain('Clarissa Harlowe Barton');
+      expect(panel?.querySelector('[aria-label="Immediate family connections"]')).not.toBeNull();
+      expect(panel?.querySelector('[aria-label="Documented residence spans"]')).not.toBeNull();
+
+      // Clicking toggle expands disclosure
+      act(() => {
+        toggle?.click();
+      });
+      expect(toggle?.getAttribute('aria-expanded')).toBe('true');
+      expect(panel?.className).not.toContain('is-collapsed-screen');
+
+      // Media query change to desktop updates viewport state cleanly
+      matchesCompact = false;
+      act(() => {
+        for (const cb of listeners) {
+          cb({ matches: false } as MediaQueryListEvent);
+        }
+      });
+      mobileView.unmount();
+
+      // Desktop viewport: defaults expanded and omits zero-count category ("places") for Stephen
+      const desktopView = renderIntoDom(
+        <MemoryRouter initialEntries={['/person/stephen-barton']}>
+          <ArchiveProvider siteConfig={siteConfig} initialBundle={bundle}>
+            <Routes>
+              <Route path="/person/:slug" element={<PersonPage />} />
+            </Routes>
+          </ArchiveProvider>
+        </MemoryRouter>
+      );
+
+      const desktopToggle = desktopView.container.querySelector<HTMLButtonElement>(
+        '.person-family-disclosure-toggle'
+      );
+      expect(desktopToggle?.getAttribute('aria-expanded')).toBe('true');
+      expect(desktopToggle?.textContent).toContain('1 relative');
+      expect(desktopToggle?.textContent).not.toContain('place');
+      desktopView.unmount();
+
+      // Viewer with 0 relatives and 0 residences omits disclosure entirely while keeping alt_names
+      const emptyView = renderIntoDom(
+        <MemoryRouter initialEntries={['/person/solo-witness']}>
+          <ArchiveProvider siteConfig={siteConfig} initialBundle={bundle}>
+            <Routes>
+              <Route path="/person/:slug" element={<PersonPage />} />
+            </Routes>
+          </ArchiveProvider>
+        </MemoryRouter>
+      );
+      expect(emptyView.container.querySelector('.person-family-disclosure')).toBeNull();
+      expect(emptyView.container.textContent).toContain('S. Witness');
+      emptyView.unmount();
+    } finally {
+      Object.defineProperty(window, 'matchMedia', {
+        configurable: true,
+        writable: true,
+        value: originalMatchMedia,
+      });
+    }
+  });
+
   it('suppresses living-person names and shows privacy cue when sharing from PersonPage or ExplorerTopBar on private archives', async () => {
     const { bundle: privateBundle } = compileArchive({
       siteConfig,

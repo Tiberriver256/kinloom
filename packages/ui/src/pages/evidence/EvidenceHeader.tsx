@@ -128,6 +128,7 @@ export const EvidenceTabBar: React.FC<EvidenceTabBarProps> = ({
               role="tab"
               tabIndex={isSelected ? 0 : -1}
               aria-selected={isSelected}
+              aria-controls={`${tabBaseId}-panel`}
               className={cx(controlStyles, `pill-btn ${isSelected ? 'active' : ''}`)}
               onClick={() => {
                 onSelectTab(item.id);

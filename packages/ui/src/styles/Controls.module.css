@@ -266,6 +266,10 @@ select.pill-btn optgroup {
 }
 
 .source-read-btn {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--control-height-min-pointer);
+  min-width: var(--control-height-min-pointer);
   background-color: transparent;
   border: none;
   border-bottom: var(--border-width-emphasis) solid var(--radar-copresence);
@@ -297,6 +301,9 @@ select.pill-btn optgroup {
 }
 
 .source-read-inline {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--control-height-min-pointer);
   margin-left: 8px;
   background-color: transparent;
   border: none;

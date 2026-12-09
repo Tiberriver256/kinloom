@@ -1,5 +1,6 @@
 import type { Person, PersonCompletenessSummary, Place, Pronunciation, ResidenceSpan } from '@kinloom/core';
 import type React from 'react';
+import { useEffect, useId, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { PersonPortrait } from '../../components/Atoms.js';
 import { PronunciationBadge } from '../../components/PronunciationBadge.js';
@@ -9,6 +10,32 @@ import { cx } from '../../lib/cx.js';
 import { KINLOOM_VOCABULARY } from '../../lib/vocabulary.js';
 import personStyles from '../PersonPage.module.css';
 import type { ImmediateFamilyEntry, ImmediateFamilySummary } from './personViewModel.js';
+
+const COMPACT_HEADER_MEDIA_QUERY = '(max-width: 768px)';
+
+function isCompactHeaderViewport(): boolean {
+  if (typeof window === 'undefined') {
+    return false;
+  }
+  if (typeof window.matchMedia === 'function') {
+    return window.matchMedia(COMPACT_HEADER_MEDIA_QUERY).matches;
+  }
+  return window.innerWidth <= 768;
+}
+
+function formatCompactYearRange(birthEdtf?: string | null, deathEdtf?: string | null): string {
+  const b = birthEdtf?.match(/\d{4}/)?.[0] ?? '?';
+  const d = deathEdtf?.match(/\d{4}/)?.[0] ?? '?';
+  return `${b}–${d}`;
+}
+
+function formatNamesakeLabel(other: Person): string {
+  const cleanName = other.full_name
+    .trim()
+    .replace(/\(\d{4}(?:[–-]\d{4})?\)$/, '')
+    .trimEnd();
+  return `${cleanName} (${formatCompactYearRange(other.birth_edtf, other.death_edtf)})`;
+}
 
 const COMPLETENESS_PIPS = [
   { id: 'pip-0', cx: 4, threshold: 0 },
@@ -26,6 +53,45 @@ export function hasFamilyStripContent(canEdit: boolean, immediateFamily: Immedia
     immediateFamily.livingSpouseCount > 0 ||
     immediateFamily.livingChildCount > 0
   );
+}
+
+export function hasResidenceStripContent(
+  residenceSpans: readonly ResidenceSpan[],
+  placesById: ReadonlyMap<string, Place>
+): boolean {
+  return residenceSpans.some((span) => placesById.has(span.place_id));
+}
+
+export function computeFamilyResidenceCounts(
+  immediateFamily: ImmediateFamilySummary,
+  residenceSpans: readonly ResidenceSpan[],
+  placesById: ReadonlyMap<string, Place>
+): { readonly relativeCount: number; readonly placeCount: number } {
+  const relativeCount =
+    immediateFamily.parents.length +
+    immediateFamily.spouses.length +
+    immediateFamily.children.length +
+    (immediateFamily.livingParentCount ?? 0) +
+    immediateFamily.livingSpouseCount +
+    immediateFamily.livingChildCount;
+  let placeCount = 0;
+  for (const span of residenceSpans) {
+    if (placesById.has(span.place_id)) {
+      placeCount += 1;
+    }
+  }
+  return { relativeCount, placeCount };
+}
+
+export function formatFamilyResidenceSummary(relativeCount: number, placeCount: number): string {
+  const parts: string[] = [];
+  if (relativeCount > 0) {
+    parts.push(`${relativeCount} ${relativeCount === 1 ? 'relative' : 'relatives'}`);
+  }
+  if (placeCount > 0) {
+    parts.push(`${placeCount} ${placeCount === 1 ? 'place' : 'places'}`);
+  }
+  return parts.join(' · ');
 }
 
 function formatImmediateFamilyYears(rel: ImmediateFamilyEntry): string {
@@ -312,7 +378,7 @@ export const PersonHeaderResidenceStrip: React.FC<{
   readonly residenceSpans: readonly ResidenceSpan[];
   readonly placesById: ReadonlyMap<string, Place>;
 }> = ({ residenceSpans, placesById }) => {
-  if (residenceSpans.length === 0) {
+  if (!hasResidenceStripContent(residenceSpans, placesById)) {
     return null;
   }
   return (
@@ -346,6 +412,139 @@ export const PersonHeaderResidenceStrip: React.FC<{
             );
           })}
         </div>
+      </div>
+    </div>
+  );
+};
+
+export const PersonHeaderSecondaryNotes: React.FC<{
+  readonly altNames: readonly string[];
+  readonly namesakes: readonly Person[];
+}> = ({ altNames, namesakes }) => {
+  if (altNames.length === 0 && namesakes.length === 0) {
+    return null;
+  }
+  return (
+    <div className={cx(personStyles, 'person-secondary-notes')}>
+      {altNames.length > 0 && (
+        <div className={cx(personStyles, 'person-alt-names')}>
+          {KINLOOM_VOCABULARY.person.alsoRecordedAs} {altNames.join(', ')}
+        </div>
+      )}
+      {namesakes.length > 0 && (
+        <div className={cx(personStyles, 'person-alt-names')} data-testid="person-namesakes-strip">
+          Same name in archive:{' '}
+          {namesakes.map((other, idx) => (
+            <span key={other.id}>
+              {idx > 0 ? ' · ' : ''}
+              <Link to={`/person/${other.slug}`} className={cx(personStyles, 'person-namesake-link')}>
+                {formatNamesakeLabel(other)}
+              </Link>
+            </span>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+};
+
+export const PersonHeaderFamilyResidenceDisclosure: React.FC<{
+  readonly person: Person;
+  readonly canEdit: boolean;
+  readonly immediateFamily: ImmediateFamilySummary;
+  readonly residenceSpans: readonly ResidenceSpan[];
+  readonly placesById: ReadonlyMap<string, Place>;
+  readonly namesakes: readonly Person[];
+  readonly hasBothStrips: boolean;
+  readonly onOpenRelativeModal: (ctx: RelativeCreateContext) => void;
+}> = ({
+  person,
+  canEdit,
+  immediateFamily,
+  residenceSpans,
+  placesById,
+  namesakes,
+  hasBothStrips,
+  onOpenRelativeModal,
+}) => {
+  const { relativeCount, placeCount } = computeFamilyResidenceCounts(
+    immediateFamily,
+    residenceSpans,
+    placesById
+  );
+  const summaryText = formatFamilyResidenceSummary(relativeCount, placeCount);
+  const disclosurePanelId = useId();
+
+  const [isCompactViewport, setIsCompactViewport] = useState<boolean>(() => isCompactHeaderViewport());
+  const [toggleState, setToggleState] = useState<{
+    readonly personId: string;
+    readonly expanded: boolean | null;
+  }>({ personId: person.id, expanded: null });
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
+      return;
+    }
+    const mql = window.matchMedia(COMPACT_HEADER_MEDIA_QUERY);
+    const handleChange = (event: MediaQueryListEvent) => {
+      setIsCompactViewport(event.matches);
+    };
+    mql.addEventListener('change', handleChange);
+    return () => {
+      mql.removeEventListener('change', handleChange);
+    };
+  }, []);
+
+  const isExpanded =
+    toggleState.personId === person.id && toggleState.expanded !== null
+      ? toggleState.expanded
+      : !isCompactViewport;
+
+  return (
+    <div className={cx(personStyles, 'person-family-disclosure')}>
+      <button
+        type="button"
+        className={cx(
+          personStyles,
+          `person-family-disclosure-toggle print-hide${isExpanded ? ' is-open' : ''}`
+        )}
+        aria-expanded={isExpanded}
+        aria-controls={disclosurePanelId}
+        onClick={() => {
+          setToggleState({ personId: person.id, expanded: !isExpanded });
+        }}
+      >
+        <span className={cx(personStyles, 'person-family-disclosure-title')}>Family &amp; Residences</span>
+        <span className={cx(personStyles, 'person-family-disclosure-meta')}>
+          {summaryText && (
+            <>
+              <span className={cx(personStyles, 'visually-hidden')}> · </span>
+              <span className={cx(personStyles, 'person-family-disclosure-summary')}>{summaryText}</span>
+            </>
+          )}
+          <span className={cx(personStyles, 'person-family-disclosure-chevron')} aria-hidden="true">
+            {isExpanded ? '▾' : '▸'}
+          </span>
+        </span>
+      </button>
+
+      <div
+        id={disclosurePanelId}
+        className={cx(
+          personStyles,
+          `person-family-disclosure-panel${isExpanded ? '' : ' is-collapsed-screen'}${hasBothStrips ? ' has-two-columns' : ''}`
+        )}
+      >
+        <PersonHeaderFamilyStrip
+          person={person}
+          canEdit={canEdit}
+          immediateFamily={immediateFamily}
+          onOpenRelativeModal={onOpenRelativeModal}
+        />
+
+        <PersonHeaderResidenceStrip residenceSpans={residenceSpans} placesById={placesById} />
+
+        <PersonHeaderSecondaryNotes altNames={person.alt_names} namesakes={namesakes} />
       </div>
     </div>
   );

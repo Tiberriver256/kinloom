@@ -367,14 +367,25 @@ export const RecipeTimingProvenanceFieldset: React.FC<RecipeTimingProvenanceFiel
       </div>
 
       <div className={cx(recipeStyles, 'recipe-editor-field')}>
-        <label htmlFor={ancestorInputId} className={cx(recipeStyles, 'recipe-filter-label')}>
-          Attributed Ancestor (Deceased Only)
-        </label>
+        {selectedAncestor ? (
+          <span id={`${ancestorInputId}-label`} className={cx(recipeStyles, 'recipe-filter-label')}>
+            Attributed Ancestor (Deceased Only)
+          </span>
+        ) : (
+          <label htmlFor={ancestorInputId} className={cx(recipeStyles, 'recipe-filter-label')}>
+            Attributed Ancestor (Deceased Only)
+          </label>
+        )}
         <span id={`${ancestorInputId}-hint`} className={cx(recipeStyles, 'recipe-editor-hint')}>
           We never show or link living relatives to protect archive privacy.
         </span>
         {selectedAncestor ? (
-          <div className={cx(recipeStyles, 'recipe-ancestor-selected')}>
+          <div
+            role="group"
+            aria-labelledby={`${ancestorInputId}-label`}
+            aria-describedby={`${ancestorInputId}-hint`}
+            className={cx(recipeStyles, 'recipe-ancestor-selected')}
+          >
             <span className={cx(recipeStyles, 'recipe-ancestor-chip')}>{selectedAncestor.full_name}</span>
             <button
               type="button"
