@@ -2,6 +2,7 @@ import { type ArchiveBundle, compileArchive, type KinloomSiteConfig } from '@kin
 import { describe, expect, it } from 'vitest';
 import { compileArchivalBook, renderBookCoverHtml } from './compiler.js';
 import { computeCoverDimensionsOffline, resolveLuluPodPackageId } from './geometry.js';
+import { createCloudflareBrowserBindingPdfRenderer, encodePdfLiteralString } from './pdfEngine.js';
 import {
   createLuluBookPublisherAdapter,
   createMockBookPublisherAdapter,
@@ -698,5 +699,182 @@ describe('compileArchivalBook empty-archive and private-edition fallbacks', () =
     expect(status.statusDetail).toBe('Binding in progress');
     expect(status.trackingUrls).toEqual([]);
     expect(await lulu.verifyWebhookSignature?.(new Uint8Array([1, 2, 3]), new Headers())).toBe(false);
+  });
+
+  it('exercises mock publisher edge paths, Lulu status mapping, PDF literal escaping, and Cloudflare browser binding retries', async () => {
+    expect(mapLuluStatusToBookPrintJobStatus('UNKNOWN_FUTURE_STATUS')).toBe('created');
+    expect(parseDecimalDollarsToCents('12')).toBe(1200);
+    expect(parseDecimalDollarsToCents('')).toBe(0);
+
+    // Exercise Lulu validation status NORMALIZED / VALIDATING and address without street2/stateCode
+    const luluAdapter = createLuluBookPublisherAdapter({
+      environment: 'sandbox',
+      clientId: 'test-key',
+      clientSecret: 'test-secret',
+      fetchImpl: async (url) => {
+        const u = String(url);
+        if (u.includes('openid-connect/token')) {
+          return makeJsonResponse({ access_token: 'tok', expires_in: 3600 });
+        }
+        if (u.includes('validate-interior')) {
+          return makeJsonResponse({ id: 1, status: 'NORMALIZED', errors: [] });
+        }
+        if (u.includes('validate-cover')) {
+          return makeJsonResponse({ id: 2, status: 'VALIDATING', errors: [] });
+        }
+        return makeJsonResponse({
+          line_item_costs: [{ total_cost_excl_tax: '10.00' }],
+          shipping_cost: { total_cost_excl_tax: '3.50' },
+          total_tax: '0.00',
+          total_cost_incl_tax: '13.50',
+          currency: 'USD',
+        });
+      },
+    });
+    const luluVal = await luluAdapter.validateInteriorAndCover({
+      spec: SAMPLE_SPEC,
+      interiorPdfUrl: 'https://archive.example/int.pdf',
+      coverPdfUrl: 'https://archive.example/cov.pdf',
+    });
+    expect(luluVal.interior.status).toBe('normalized');
+    expect(luluVal.cover.status).toBe('validating');
+    const luluQuote = await luluAdapter.estimateCost({
+      spec: SAMPLE_SPEC,
+      quantity: 1,
+      shippingAddress: { ...SAMPLE_ADDRESS, street2: undefined, stateCode: undefined },
+      shippingLevel: 'mail',
+    });
+    expect(luluQuote.totalCostCents).toBe(1350);
+
+    const mockAdapter = createMockBookPublisherAdapter({
+      webhookSecret: 'mock-webhook-secret',
+      failValidationMessage: 'Spine width mismatch',
+    });
+    const caQuote = await mockAdapter.estimateCost({
+      spec: { ...SAMPLE_SPEC, paperStock: '60lb-uncoated-white-color' },
+      quantity: 2,
+      shippingAddress: { ...SAMPLE_ADDRESS, countryCode: 'CA', street2: undefined, stateCode: undefined },
+      shippingLevel: 'mail',
+    });
+    expect(caQuote.taxCents).toBe(0);
+
+    const failVal = await mockAdapter.validateInteriorAndCover({
+      spec: SAMPLE_SPEC,
+      interiorPdfUrl: '',
+      coverPdfUrl: '',
+    });
+    expect(failVal.interior.ok).toBe(false);
+    expect(failVal.interior.status).toBe('error');
+    expect(failVal.cover.status).toBe('normalized');
+
+    const okAdapter = createMockBookPublisherAdapter({ webhookSecret: 'mock-webhook-secret' });
+    const badUrls = await okAdapter.validateInteriorAndCover({
+      spec: SAMPLE_SPEC,
+      interiorPdfUrl: '',
+      coverPdfUrl: '',
+    });
+    expect(badUrls.interior.ok).toBe(false);
+    expect(badUrls.cover.ok).toBe(false);
+    expect(badUrls.interior.errors).toEqual(['Interior PDF URL is required.']);
+    expect(badUrls.cover.errors).toEqual(['Cover PDF URL is required.']);
+    await expect(okAdapter.getPrintJobStatus('nonexistent-job-id')).rejects.toThrow();
+
+    const webhookBytes = new TextEncoder().encode('{"id":1}');
+    const sig = await signLuluWebhookHmacHex('mock-webhook-secret', webhookBytes);
+    expect(
+      await okAdapter.verifyWebhookSignature?.(webhookBytes, new Headers({ 'Lulu-HMAC-SHA256': sig }))
+    ).toBe(true);
+
+    // PDF literal escaping with control chars and non-ASCII
+    const escaped = encodePdfLiteralString('A (B)\\\n\r\t—café');
+    expect(escaped).toContain('\\(');
+    expect(escaped).toContain('\\)');
+    expect(escaped).toContain('\\\\');
+    expect(escaped).not.toContain('\n');
+
+    // Cloudflare browser binding PDF renderer: invalid binding, transient 429 retry, transient throw retry, invalid magic bytes
+    const minimalDoc = compileArchivalBook({
+      bundle: {
+        meta: {
+          build_mode: 'public',
+          generated_at: '2026-11-27T12:00:00.000Z',
+          counts: {
+            people: 0,
+            living_redacted: 0,
+            places: 0,
+            events: 0,
+            residence_spans: 0,
+            sources: 0,
+            media: 0,
+            narratives: 0,
+          },
+        },
+        people: [],
+        places: [],
+        place_ancestors: {},
+        residence_spans: [],
+        events: [],
+        sources: [],
+        media: [],
+        kinship: [],
+        narratives: [],
+      },
+      siteConfig: {
+        schemaVersion: 1,
+        site: { title: 'Test', familyName: 'Test', gedcomSourceName: 'TEST', footerCredit: '' },
+        branches: [],
+        lineageSections: [],
+        featuredKinshipPairs: [],
+        migrationEras: [],
+        mapDefaults: { centerLat: 42, centerLng: -85, zoom: 6, minSpanDeg: 1 },
+        privacy: {
+          livingCutoffYears: 101,
+          privateModeShowsBirthYear: true,
+          stripLivingPortraits: true,
+          stripLivingResidenceSpans: true,
+          markGedcomLivingConfidential: true,
+        },
+      },
+      options: { edition: 'public', generatedAtIso: '2026-11-27T12:00:00.000Z' },
+    });
+
+    const invalidBindingRenderer = createCloudflareBrowserBindingPdfRenderer({
+      binding: {} as unknown as Parameters<typeof createCloudflareBrowserBindingPdfRenderer>[0]['binding'],
+    });
+    await expect(invalidBindingRenderer.renderInterior(minimalDoc)).rejects.toThrow(/quickAction/i);
+
+    const validPdfBytes = new TextEncoder().encode(
+      '%PDF-1.4\n1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n2 0 obj\n<< /Type /Pages /Count 1 /Kids [3 0 R] >>\nendobj\n3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] >>\nendobj\n%%EOF\n'
+    );
+    let statusAttempt = 0;
+    const retryStatusRenderer = createCloudflareBrowserBindingPdfRenderer({
+      binding: {
+        async quickAction() {
+          statusAttempt += 1;
+          if (statusAttempt === 1) {
+            return new Response('rate limited', { status: 429 });
+          }
+          return new Response(validPdfBytes, { status: 200 });
+        },
+      },
+    });
+    const renderedAfter429 = await retryStatusRenderer.renderInterior(minimalDoc);
+    expect(statusAttempt).toBe(2);
+    expect(renderedAfter429.byteLength).toBeGreaterThan(20);
+
+    let throwAttempt = 0;
+    const retryThrowRenderer = createCloudflareBrowserBindingPdfRenderer({
+      binding: {
+        async quickAction() {
+          throwAttempt += 1;
+          if (throwAttempt === 1) {
+            throw new Error('temporary 429 busy');
+          }
+          return new Response('not-a-pdf', { status: 200 });
+        },
+      },
+    });
+    await expect(retryThrowRenderer.renderCover(minimalDoc)).rejects.toThrow(/PDF/i);
+    expect(throwAttempt).toBe(2);
   });
 });

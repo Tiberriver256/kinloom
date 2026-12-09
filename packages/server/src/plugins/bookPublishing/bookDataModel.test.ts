@@ -1228,4 +1228,677 @@ describe('bookDataModel — decoupled genealogical data logic', () => {
     expect(allSlots.some((s) => s.isRedactedLiving)).toBe(true);
     expect(allSlots.some((s) => s.vitalPlaces?.includes('→'))).toBe(true);
   });
+
+  it('parses PNG, WebP (VP8X/VP8/VP8L), JPEG SOF0/SOF2 headers, invalid buffers, data URIs, and classifies proof layouts', () => {
+    expect(parseImageBytesDimensions(new Uint8Array(10))).toBeNull();
+
+    // WebP VP8X (600x400)
+    const vp8x = new Uint8Array(32);
+    const dvX = new DataView(vp8x.buffer);
+    dvX.setUint32(0, 0x52494646, false); // RIFF
+    dvX.setUint32(8, 0x57454250, false); // WEBP
+    vp8x.set([0x56, 0x50, 0x38, 0x58], 12); // VP8X
+    const wMinus1 = 599;
+    const hMinus1 = 399;
+    vp8x[24] = wMinus1 & 0xff;
+    vp8x[25] = (wMinus1 >> 8) & 0xff;
+    vp8x[26] = (wMinus1 >> 16) & 0xff;
+    vp8x[27] = hMinus1 & 0xff;
+    vp8x[28] = (hMinus1 >> 8) & 0xff;
+    vp8x[29] = (hMinus1 >> 16) & 0xff;
+    expect(parseImageBytesDimensions(vp8x)).toEqual({ width: 600, height: 400, aspectRatio: 1.5 });
+
+    // WebP VP8 lossy (800x300)
+    const vp8 = new Uint8Array(32);
+    const dv8 = new DataView(vp8.buffer);
+    dv8.setUint32(0, 0x52494646, false);
+    dv8.setUint32(8, 0x57454250, false);
+    vp8.set([0x56, 0x50, 0x38, 0x20], 12); // 'VP8 '
+    dv8.setUint16(26, 800, true);
+    dv8.setUint16(28, 300, true);
+    expect(parseImageBytesDimensions(vp8)).toEqual({ width: 800, height: 300, aspectRatio: 2.667 });
+
+    // WebP VP8L lossless (100x200 -> width-1=99, height-1=199)
+    const vp8l = new Uint8Array(32);
+    const dvL = new DataView(vp8l.buffer);
+    dvL.setUint32(0, 0x52494646, false);
+    dvL.setUint32(8, 0x57454250, false);
+    vp8l.set([0x56, 0x50, 0x38, 0x4c], 12); // 'VP8L'
+    const wm = 99;
+    const hm = 199;
+    vp8l[21] = wm & 0xff;
+    vp8l[22] = ((wm >> 8) & 0x3f) | ((hm & 0x03) << 6);
+    vp8l[23] = (hm >> 2) & 0xff;
+    vp8l[24] = (hm >> 10) & 0x0f;
+    expect(parseImageBytesDimensions(vp8l)).toEqual({ width: 100, height: 200, aspectRatio: 0.5 });
+
+    // JPEG with filler bytes, RST0 marker, APP0 segment, then SOF2 (0xC2) 1200x800
+    const jpeg = new Uint8Array(40);
+    const dvJ = new DataView(jpeg.buffer);
+    jpeg[0] = 0xff;
+    jpeg[1] = 0xd8; // SOI
+    jpeg[2] = 0x00; // skipped non-0xFF noise byte
+    jpeg[3] = 0xff;
+    jpeg[4] = 0xff; // pad byte
+    jpeg[5] = 0xd0; // RST0 standalone marker
+    jpeg[6] = 0xff;
+    jpeg[7] = 0xe0; // APP0
+    dvJ.setUint16(8, 4, false); // segLen 4 -> skips to offset 12
+    jpeg[12] = 0xff;
+    jpeg[13] = 0xc2; // SOF2
+    dvJ.setUint16(14, 11, false);
+    dvJ.setUint16(17, 800, false); // height
+    dvJ.setUint16(19, 1200, false); // width
+    expect(parseImageBytesDimensions(jpeg)).toEqual({ width: 1200, height: 800, aspectRatio: 1.5 });
+
+    // Truncated / EOI JPEG returns null
+    const eoiJpeg = new Uint8Array(26);
+    eoiJpeg[0] = 0xff;
+    eoiJpeg[1] = 0xd8;
+    eoiJpeg[2] = 0xff;
+    eoiJpeg[3] = 0xd9;
+    expect(parseImageBytesDimensions(eoiJpeg)).toBeNull();
+
+    // parseImageDataUriDimensions edge cases & cache hit
+    expect(parseImageDataUriDimensions('https://archive.example.org/a.png')).toBeNull();
+    expect(parseImageDataUriDimensions('data:image/png;base64')).toBeNull();
+    expect(parseImageDataUriDimensions('data:image/svg+xml,<svg/>')).toBeNull();
+    const vp8xUri = `data:image/webp;base64,${Buffer.from(vp8x).toString('base64')}`;
+    expect(parseImageDataUriDimensions(vp8xUri)).toEqual({ width: 600, height: 400, aspectRatio: 1.5 });
+    expect(parseImageDataUriDimensions(vp8xUri)).toEqual({ width: 600, height: 400, aspectRatio: 1.5 });
+
+    // classifyProofPrintLayout across numeric aspect ratios and caption/kind heuristics
+    expect(classifyProofPrintLayout({ width: 2500, height: 1000, aspectRatio: 2.5 })).toEqual({
+      layout: 'panoramic-strip',
+      aspectRatio: 2.5,
+    });
+    expect(classifyProofPrintLayout({ width: 1400, height: 1000, aspectRatio: 1.4 })).toEqual({
+      layout: 'landscape-card',
+      aspectRatio: 1.4,
+    });
+    expect(classifyProofPrintLayout({ width: 800, height: 1000, aspectRatio: 0.8 })).toEqual({
+      layout: 'portrait-card',
+      aspectRatio: 0.8,
+    });
+    expect(classifyProofPrintLayout(null, 'record_scan', '1900 U.S. Census population schedule')).toEqual({
+      layout: 'panoramic-strip',
+      aspectRatio: 2.6,
+    });
+    expect(classifyProofPrintLayout(null, 'headstone', 'Riverbend marker')).toEqual({
+      layout: 'portrait-card',
+      aspectRatio: 0.76,
+    });
+    expect(classifyProofPrintLayout(null, 'document_scan', 'Township map sketch')).toEqual({
+      layout: 'landscape-card',
+      aspectRatio: 1.45,
+    });
+  });
+
+  it('rebalances runt tail pages in paginateEndnotesByLineBudget and enforces maxPages caps in paginateBiographyContinuationPages', () => {
+    expect(paginateEndnotesByLineBudget([], () => '')).toEqual([]);
+
+    // 10 medium notes with maxLinesPerPage=24 so page 2 starts as a tiny runt (< 10.8 lines) and pulls notes from page 1
+    const notes = Array.from({ length: 7 }, (_, i) => ({
+      id: `n_${i}`,
+      text: `Riverbend County Register of Deeds, Liber ${i + 1}, Folio ${10 + i}, conveying land along the western creek.`,
+    }));
+    const rebalanced = paginateEndnotesByLineBudget(notes, (n) => n.text, {
+      charsPerLine: 40,
+      maxLinesPerPage: 22,
+      maxItemsPerPage: 6,
+    });
+    expect(rebalanced.length).toBe(2);
+    expect(rebalanced[0]?.startNum).toBe(1);
+    expect(rebalanced[1]?.items.length).toBeGreaterThanOrEqual(2);
+    expect(rebalanced.flatMap((p) => p.items)).toHaveLength(7);
+
+    // Continuation pagination with explicit maxPages caps: forceEventsOntoLastProse, allowedStandalone=0, and allowedStandalone=1 merge
+    const longBlocks: RenderedNarrativeBlock[] = Array.from({ length: 14 }, (_, idx) => ({
+      kind: 'paragraph',
+      html: `<p class="bio-para">Archival narrative block ${idx} documenting Sidney Jones and Alex Garcia in Riverbend Township across census and deed records. ${'Additional verified context for archival prose layout. '.repeat(6)}</p>`,
+      plainText: `Archival narrative block ${idx} documenting Sidney Jones and Alex Garcia in Riverbend Township across census and deed records. ${'Additional verified context for archival prose layout. '.repeat(6)}`,
+      proofRefs: [],
+    }));
+    const narrowGeom: ContinuationGeometryConfig = {
+      colCount: 1,
+      charsPerColLine: 52,
+      contentWidthPt: 320,
+      colWidthPt: 320,
+      isCompactHeight: false,
+      isNarrowPortrait: true,
+    };
+
+    const cap1 = paginateBiographyContinuationPages({
+      continuationBlocks: longBlocks,
+      blockIndexOffset: 2,
+      continuationExhibits: [],
+      overflowEventCount: 30,
+      overflowEventRowHeightsPt: Array.from({ length: 30 }, () => 18),
+      maxVerticalPt: 420,
+      colCount: narrowGeom.colCount,
+      charsPerColLine: narrowGeom.charsPerColLine,
+      contentWidthPt: narrowGeom.contentWidthPt,
+      colWidthPt: narrowGeom.colWidthPt,
+      isCompactHeight: narrowGeom.isCompactHeight,
+      isNarrowPortrait: narrowGeom.isNarrowPortrait,
+      maxPages: 1,
+    });
+    expect(cap1).toHaveLength(1);
+    expect(cap1[0]?.includeOverflowEvents).toBe(true);
+    expect(cap1[0]?.eventCount).toBe(30);
+
+    const cap2 = paginateBiographyContinuationPages({
+      continuationBlocks: longBlocks.slice(0, 5),
+      blockIndexOffset: 2,
+      continuationExhibits: [],
+      overflowEventCount: 55,
+      overflowEventRowHeightsPt: Array.from({ length: 55 }, () => 22),
+      maxVerticalPt: 360,
+      colCount: narrowGeom.colCount,
+      charsPerColLine: narrowGeom.charsPerColLine,
+      contentWidthPt: narrowGeom.contentWidthPt,
+      colWidthPt: narrowGeom.colWidthPt,
+      isCompactHeight: narrowGeom.isCompactHeight,
+      isNarrowPortrait: narrowGeom.isNarrowPortrait,
+      maxPages: 2,
+    });
+    expect(cap2.length).toBeLessThanOrEqual(2);
+    expect(cap2.reduce((sum, p) => sum + (p.eventCount ?? 0), 0)).toBe(55);
+
+    // selectInlineBiographyProofMedia edge cases: cameo skip, wrong-person headstone skip,
+    // tiny thumbnail skip, URL-encoded basename & malformed %ZZ fallback, and repeated inline citations
+    const cameo = makeMediaItem('m_cameo', 'portrait', 'http://archive.example/cameo.jpg', 'Cameo');
+    const otherHeadstone = {
+      ...makeMediaItem('m_other_hs', 'headstone', 'http://archive.example/other.jpg', 'Other marker'),
+      person_id: 'per_someone_else',
+    };
+    const tinyThumb = makeMediaItem('m_tiny', 'record_scan', 'http://archive.example/tiny.jpg', 'Tiny thumb');
+    const encodedScan = makeMediaItem(
+      'm_enc',
+      'record_scan',
+      'http://archive.example/media/scan%20file.jpg?v=1',
+      'Riverbend deed scan',
+      'src_enc'
+    );
+    const malformedUriScan = makeMediaItem(
+      'm_bad_pct',
+      'document_scan',
+      'http://archive.example/media/bad%ZZname.jpg',
+      'Riverbend tax ledger',
+      'src_bad'
+    );
+
+    const blocksForEdge = renderMarkdownBlocksWithProofs(
+      [
+        'Opening paragraph referencing deed.[^src_enc|m_enc][^src_other|m_other_hs][^src_tiny|m_tiny]',
+        'Second opening paragraph.[^src_bad|m_bad_pct]',
+        'Continuation paragraph re-citing the same deed.[^src_enc|m_enc][^src_enc]',
+        'Fourth paragraph with earlier continuation citation.[^src_bad]',
+      ].join('\n\n'),
+      {
+        resolveFootnote: (s) => (s === 'src_enc' ? 1 : s === 'src_bad' ? 2 : 3),
+      }
+    );
+    const edgeSel = selectInlineBiographyProofMedia({
+      personId: 'per_target',
+      cameoMediaId: 'm_cameo',
+      blocks: blocksForEdge,
+      openingBlockCount: 2,
+      personMedia: [cameo, otherHeadstone, tinyThumb, encodedScan, malformedUriScan],
+      mediaById: new Map([
+        [cameo.id, cameo],
+        [otherHeadstone.id, otherHeadstone],
+        [tinyThumb.id, tinyThumb],
+        [encodedScan.id, encodedScan],
+        [malformedUriScan.id, malformedUriScan],
+      ]),
+      mediaBySourceId: new Map([['src_bad', [malformedUriScan]]]),
+      hasPortraitCameo: true,
+      isRenderableUri: (u) => Boolean(u?.startsWith('http://')),
+      imageDimensionsByFile: {
+        'http://archive.example/tiny.jpg': { widthPx: 40, heightPx: 40 },
+        'scan file.jpg': { widthPx: 1400, heightPx: 900 },
+        'bad%ZZname.jpg': { widthPx: 800, heightPx: 1100 },
+      },
+    });
+    expect(edgeSel.embeddedMediaIds.has('m_cameo')).toBe(false);
+    expect(edgeSel.embeddedMediaIds.has('m_other_hs')).toBe(false);
+    expect(edgeSel.embeddedMediaIds.has('m_tiny')).toBe(false);
+    expect(edgeSel.embeddedMediaIds.has('m_enc')).toBe(true);
+    expect(edgeSel.embeddedMediaIds.has('m_bad_pct')).toBe(true);
+
+    // Opener left-rail scoring (hasPortraitCameo: false), opener main scoring, and multi-candidate continuation diversity
+    const railHeadstone = {
+      ...makeMediaItem('m_rail_hs', 'headstone', 'http://archive.example/hs.jpg', 'Marker', 'src_r1'),
+      person_id: 'per_target',
+    };
+    const railRec = makeMediaItem(
+      'm_rail_rec',
+      'record_scan',
+      'http://archive.example/r1.jpg',
+      'Vital',
+      'src_r2'
+    );
+    const railDoc = makeMediaItem(
+      'm_rail_doc',
+      'document_scan',
+      'http://archive.example/d1.jpg',
+      'Deed',
+      'src_r3'
+    );
+    const wideStrip = makeMediaItem(
+      'm_wide',
+      'record_scan',
+      'http://archive.example/w1.jpg',
+      '1880 Census',
+      'src_w1'
+    );
+    const contA = {
+      ...makeMediaItem('m_ca', 'record_scan', 'http://archive.example/ca.jpg', 'Tax roll', 'src_ca'),
+      person_id: 'per_target',
+    };
+    const contB = makeMediaItem(
+      'm_cb',
+      'document_scan',
+      'http://archive.example/cb.jpg',
+      'Plat map',
+      'src_cb'
+    );
+    const contC = makeMediaItem(
+      'm_cc',
+      'milestone',
+      'http://archive.example/cc.jpg',
+      'School ledger',
+      'src_cc'
+    );
+
+    const richBlocks = renderMarkdownBlocksWithProofs(
+      [
+        'Opening one.[^src_r1|m_rail_hs][^src_r2|m_rail_rec][^src_w1|m_wide][^src_r3|m_rail_doc]',
+        'Opening two.',
+        'Continuation block one.[^src_ca|m_ca][^src_cc|m_cc]',
+        'Intermediate narrative paragraph.',
+        'Continuation block three.[^src_cb|m_cb]',
+      ].join('\n\n'),
+      { resolveFootnote: (s) => s.length }
+    );
+    const richSel = selectInlineBiographyProofMedia({
+      personId: 'per_target',
+      blocks: richBlocks,
+      openingBlockCount: 2,
+      personMedia: [railHeadstone, railRec, railDoc, wideStrip, contA, contB, contC],
+      mediaById: new Map(
+        [railHeadstone, railRec, railDoc, wideStrip, contA, contB, contC].map((m) => [m.id, m])
+      ),
+      mediaBySourceId: new Map(),
+      hasPortraitCameo: false,
+      isRenderableUri: (u) => Boolean(u?.startsWith('http://')),
+      imageDimensionsByFile: {
+        'http://archive.example/hs.jpg': { widthPx: 700, heightPx: 900 },
+        'http://archive.example/r1.jpg': { widthPx: 900, heightPx: 800 },
+        'http://archive.example/d1.jpg': { widthPx: 850, heightPx: 850 },
+        'http://archive.example/w1.jpg': { widthPx: 2600, heightPx: 900 },
+        'http://archive.example/ca.jpg': { widthPx: 2400, heightPx: 900 },
+        'http://archive.example/cb.jpg': { widthPx: 1400, heightPx: 1000 },
+        'http://archive.example/cc.jpg': { widthPx: 800, heightPx: 1000 },
+      },
+    });
+    expect(richSel.openerRailExhibit?.media.id).toBe('m_rail_hs');
+    expect(richSel.openerMainExhibit?.media.id).toBe('m_wide');
+    expect(richSel.continuationExhibits.length).toBeGreaterThanOrEqual(2);
+
+    // Reserve sole exhibit for short continuation when not explicitly piped in opener
+    const soleBlocks = renderMarkdownBlocksWithProofs(
+      'Opening prose.\n\nSecond opening.\n\nShort continuation prose.[^src_ca|m_ca]',
+      { resolveFootnote: () => 1 }
+    );
+    const soleSel = selectInlineBiographyProofMedia({
+      personId: 'per_target',
+      blocks: soleBlocks,
+      openingBlockCount: 2,
+      personMedia: [contA],
+      mediaById: new Map([[contA.id, contA]]),
+      mediaBySourceId: new Map(),
+      hasPortraitCameo: false,
+      isRenderableUri: (u) => Boolean(u?.startsWith('http://')),
+      imageDimensionsByFile: { 'http://archive.example/ca.jpg': { widthPx: 1000, heightPx: 900 } },
+    });
+    expect(soleSel.openerRailExhibit).toBeNull();
+    expect(soleSel.continuationExhibits).toHaveLength(1);
+  });
+
+  it('compacts pedigree places across US state abbreviations, 3-part foreign places, long spans, and unmapped branches', () => {
+    const pRoot = makePerson('p_r', 'Sidney Jones', '1880', 'custom-branch', {
+      primary_place_id: 'pl_long_single',
+      lineage_group: 'pivot_root',
+    });
+    const pFather = makePerson('p_f', 'Alex Jones', '1850', 'unmapped-a', { sex: 'M' });
+    const pMother = makePerson('p_m', 'Zhang Wei', '1854', 'unmapped-b', { sex: 'F' });
+    const pGrandpa = makePerson('p_gf', 'Morgan Jones', '1820', 'unmapped-a', { sex: 'M' });
+    const pSpouse = makePerson('p_sp', 'Taylor Brooks', '1882', 'unmapped-c', { sex: 'F' });
+
+    const places = [
+      {
+        id: 'pl_us',
+        slug: 'riverbend-mi',
+        name: 'Riverbend Township, Michigan, United States',
+        full_name: 'Riverbend Township, Michigan, United States',
+        place_type: 'town' as const,
+        lat: 42.9,
+        lng: -85.6,
+        parent_id: null,
+        summary: '',
+      },
+      {
+        id: 'pl_eu',
+        slug: 'caston-uk',
+        name: 'Caston, Norfolk, England',
+        full_name: 'Caston, Norfolk, England',
+        place_type: 'town' as const,
+        lat: 52.5,
+        lng: 0.9,
+        parent_id: null,
+        summary: '',
+      },
+      {
+        id: 'pl_long_a',
+        slug: 'long-a',
+        name: 'Northern Riverbend Valley Settlement, Massachusetts, USA',
+        full_name: 'Northern Riverbend Valley Settlement, Massachusetts, USA',
+        place_type: 'town' as const,
+        lat: 42.3,
+        lng: -71.0,
+        parent_id: null,
+        summary: '',
+      },
+      {
+        id: 'pl_long_b',
+        slug: 'long-b',
+        name: 'Southern Oakridge County Courthouse District, California, USA',
+        full_name: 'Southern Oakridge County Courthouse District, California, USA',
+        place_type: 'town' as const,
+        lat: 37.7,
+        lng: -122.4,
+        parent_id: null,
+        summary: '',
+      },
+      {
+        id: 'pl_long_single',
+        slug: 'long-single',
+        name: 'Extraordinarily Long Historic Riverbend County Township Precinct',
+        full_name: 'Extraordinarily Long Historic Riverbend County Township Precinct',
+        place_type: 'town' as const,
+        lat: 42.8,
+        lng: -85.5,
+        parent_id: null,
+        summary: '',
+      },
+    ];
+
+    const events = [
+      {
+        id: 'e_f_b',
+        title: 'Baptized in Caston',
+        scope: 'personal' as const,
+        event_kind: 'point_event' as const,
+        category: 'other',
+        edtf_date: '1850',
+        alternate_dates: [],
+        place_id: 'pl_eu',
+        place_precision: 'city' as const,
+        summary: '',
+        severity_rank: 1,
+        participants: [{ person_id: 'p_f', role: 'primary' }],
+        sources: [],
+        has_primary_source: true,
+        time_min: 1850,
+        time_max: 1850,
+        display_date: '1850',
+        year: 1850,
+        place_ancestors: [],
+      },
+      {
+        id: 'e_f_d',
+        title: 'Buried in Riverbend',
+        scope: 'personal' as const,
+        event_kind: 'point_event' as const,
+        category: 'burial',
+        edtf_date: '1918',
+        alternate_dates: [],
+        place_id: 'pl_us',
+        place_precision: 'city' as const,
+        summary: '',
+        severity_rank: 1,
+        participants: [{ person_id: 'p_f', role: 'primary' }],
+        sources: [],
+        has_primary_source: true,
+        time_min: 1918,
+        time_max: 1918,
+        display_date: '1918',
+        year: 1918,
+        place_ancestors: [],
+      },
+      {
+        id: 'e_m_b',
+        title: 'Born in valley',
+        scope: 'personal' as const,
+        event_kind: 'point_event' as const,
+        category: 'birth',
+        edtf_date: '1854',
+        alternate_dates: [],
+        place_id: 'pl_long_a',
+        place_precision: 'city' as const,
+        summary: '',
+        severity_rank: 1,
+        participants: [{ person_id: 'p_m', role: 'primary' }],
+        sources: [],
+        has_primary_source: true,
+        time_min: 1854,
+        time_max: 1854,
+        display_date: '1854',
+        year: 1854,
+        place_ancestors: [],
+      },
+      {
+        id: 'e_m_d',
+        title: 'Died in west',
+        scope: 'personal' as const,
+        event_kind: 'point_event' as const,
+        category: 'death',
+        edtf_date: '1922',
+        alternate_dates: [],
+        place_id: 'pl_long_b',
+        place_precision: 'city' as const,
+        summary: '',
+        severity_rank: 1,
+        participants: [{ person_id: 'p_m', role: 'primary' }],
+        sources: [],
+        has_primary_source: true,
+        time_min: 1922,
+        time_max: 1922,
+        display_date: '1922',
+        year: 1922,
+        place_ancestors: [],
+      },
+    ];
+
+    const kinship: KinshipEdge[] = [
+      { from: 'p_f', to: 'p_r', relation: 'parent' },
+      { from: 'p_r', to: 'p_m', relation: 'child' },
+      { from: 'p_gf', to: 'p_f', relation: 'parent' },
+      { from: 'p_r', to: 'p_sp', relation: 'spouse' },
+    ];
+
+    const people = [pRoot, pFather, pMother, pGrandpa, pSpouse];
+    const genModel = computeGenerationalModel({
+      fullPeople: people,
+      fullKinship: kinship,
+      scopedPeople: people,
+      scopedKinship: kinship,
+    });
+    expect(genModel.generationCount).toBe(3);
+
+    const legendWithConfig = buildBranchLegend(people, {
+      branches: [{ id: 'custom-branch', label: 'Custom Branch', surnames: ['Jones'], lineageGroups: [] }],
+    } as unknown as KinloomSiteConfig);
+    expect(legendWithConfig.legend.length).toBe(1);
+    const legendDynamic = buildBranchLegend(people);
+    expect(legendDynamic.legend.length).toBeGreaterThanOrEqual(3);
+
+    const pedSet = buildAhnentafelPedigreeCharts({
+      fullPeople: people,
+      fullKinship: kinship,
+      scopedPeople: people,
+      places,
+      events,
+      rootPersonId: 'p_r',
+    });
+    expect(pedSet.charts.length).toBeGreaterThanOrEqual(1);
+    const fatherSlot = pedSet.charts[0]?.slots.find((s) => s.personId === 'p_f');
+    expect(fatherSlot?.vitalPlaces).toBe('Caston → Riverbend Twp., MI');
+    const rootSlot = pedSet.charts[0]?.slots.find((s) => s.personId === 'p_r');
+    expect(rootSlot?.vitalPlaces?.endsWith('…')).toBe(true);
+  });
+
+  it('resolves dynamic branch colors across lineage_group, substring, and fallback matches, plus unknown-sex and adoptive-only parent pairs', () => {
+    const cfg = {
+      branches: [
+        {
+          id: 'riverbend',
+          label: 'Riverbend',
+          lineageGroups: ['founder_line'],
+          surnames: ['Jones'],
+          supportsDirectMode: true,
+        },
+        {
+          id: 'oak_valley',
+          label: 'Oak Valley',
+          lineageGroups: ['valley_group'],
+          surnames: ['Garcia'],
+          supportsDirectMode: true,
+        },
+      ],
+    } as KinloomSiteConfig;
+    const colorMap = buildBranchLegend([], cfg);
+    const riverbendColor = colorMap.legend[0]!.color;
+    const oakColor = colorMap.legend[1]!.color;
+    // Exact lineage_group match when branch misses
+    expect(colorMap.colorForPerson({ branch: 'unlisted', lineage_group: 'founder_line' })).toBe(
+      riverbendColor
+    );
+    // Partial substring match on branch (bKey.includes(k) and k.includes(bKey))
+    expect(colorMap.colorForPerson({ branch: 'riverbend_north', lineage_group: '' })).toBe(riverbendColor);
+    expect(colorMap.colorForPerson({ branch: 'oak', lineage_group: '' })).toBe(oakColor);
+    // Partial substring match on lineage_group (gKey.includes(k) and k.includes(gKey))
+    expect(colorMap.colorForPerson({ branch: '', lineage_group: 'valley_group_ext' })).toBe(oakColor);
+    expect(colorMap.colorForPerson({ branch: '', lineage_group: 'valley' })).toBe(oakColor);
+    // Fallback to palette[0] when nothing matches
+    expect(colorMap.colorForPerson({ branch: 'completely_unknown', lineage_group: 'none' })).toMatch(/^#/);
+
+    // Auto-derived branch colors when siteConfig.branches is empty
+    const emptyCfg = { branches: [] } as unknown as KinloomSiteConfig;
+    const autoMap = buildBranchLegend(
+      [
+        { ...makePerson('p_a', 'Sidney Jones', '1850', 'north_wing'), branch: 'north_wing' },
+        { ...makePerson('p_b', 'Alex Garcia', '1860', ''), branch: '' },
+        {
+          ...makePerson('p_c', 'Zhang Wei', '1870', 'south_line'),
+          branch: undefined,
+          lineage_group: 'south_line',
+        },
+      ],
+      emptyCfg
+    );
+    expect(autoMap.legend.length).toBeGreaterThanOrEqual(2);
+    expect(autoMap.colorForPerson({ branch: 'north_wing', lineage_group: '' })).toMatch(/^#/);
+
+    // Unknown-sex parents (both 'U') + adoptive-only parents crossing vs staying inside adoptive group
+    const childCross: Person = {
+      ...makePerson('p_child_cross', 'Sidney Cross', '1920', 'primary'),
+      death_edtf: '1990',
+      lineage_group: 'primary',
+    };
+    const adoptParent1: Person = {
+      ...makePerson('p_adopt_u1', 'Jordan Adoptive', '1890', 'adoptive'),
+      sex: 'U',
+      death_edtf: '1960',
+      lineage_group: 'adoptive_line',
+    };
+    const adoptParent2: Person = {
+      ...makePerson('p_adopt_u2', 'Casey Adoptive', '1892', 'adoptive'),
+      sex: 'U',
+      death_edtf: '1965',
+      lineage_group: 'adoptive_line',
+    };
+    const childInsideAdopt: Person = {
+      ...makePerson('p_child_inside', 'Morgan Adoptive', '1922', 'adoptive'),
+      death_edtf: '1992',
+      lineage_group: 'adoptive_line',
+    };
+    const bioM1: Person = {
+      ...makePerson('p_bio_m1', 'Arthur Bio', '1888', 'other_branch'),
+      sex: 'M',
+      death_edtf: '1955',
+    };
+    const bioM2: Person = {
+      ...makePerson('p_bio_m2', 'Thomas Bio', '1891', 'other_branch'),
+      sex: 'M',
+      death_edtf: '1958',
+    };
+    const people = [childCross, adoptParent1, adoptParent2, childInsideAdopt, bioM1, bioM2];
+    const kinship: KinshipEdge[] = [
+      { from: 'p_adopt_u1', to: 'p_child_cross', relation: 'parent' },
+      { from: 'p_adopt_u2', to: 'p_child_cross', relation: 'parent' },
+      { from: 'p_adopt_u1', to: 'p_child_inside', relation: 'parent' },
+      { from: 'p_bio_m1', to: 'p_child_inside', relation: 'parent' },
+      { from: 'p_bio_m2', to: 'p_child_inside', relation: 'parent' },
+      { from: 'p_missing_parent', to: 'p_child_cross', relation: 'parent' },
+    ];
+
+    const crossCharts = buildAhnentafelPedigreeCharts({
+      fullPeople: people,
+      fullKinship: kinship,
+      scopedPeople: people,
+      places: [],
+      events: [],
+      rootPersonId: 'p_child_cross',
+    });
+    expect(crossCharts.charts[0]?.slots.some((s) => s.personId === 'p_adopt_u1')).toBe(true);
+    expect(crossCharts.charts[0]?.slots.some((s) => s.personId === 'p_adopt_u2')).toBe(true);
+
+    const dualCharts = buildAhnentafelPedigreeCharts({
+      fullPeople: people,
+      fullKinship: kinship,
+      scopedPeople: people,
+      places: [],
+      events: [],
+      rootPersonId: 'p_child_inside',
+    });
+    expect(dualCharts.charts.length).toBeGreaterThanOrEqual(2);
+
+    // Exercise paginateBiographyContinuationPages tail-slice merge (rawSlices > allowedStandalone > 0) and oversized single-event overflow penalty
+    const sampleBlocks: RenderedNarrativeBlock[] = Array.from({ length: 14 }, (_, idx) => ({
+      kind: 'paragraph',
+      html: `<p>${`Archival record paragraph ${idx + 1} for Sidney Jones in Riverbend Township. `.repeat(6)}</p>`,
+      plainText: `Archival record paragraph ${idx + 1} for Sidney Jones in Riverbend Township. `.repeat(6),
+      proofRefs: [],
+    }));
+    const mergedStandaloneCap = paginateBiographyContinuationPages({
+      continuationBlocks: sampleBlocks.slice(0, 2),
+      blockIndexOffset: 2,
+      continuationExhibits: [],
+      overflowEventCount: 38,
+      overflowEventRowHeightsPt: [320, ...Array.from({ length: 37 }, () => 18)],
+      maxVerticalPt: 260,
+      colCount: 2,
+      charsPerColLine: 44,
+      contentWidthPt: 460,
+      colWidthPt: 220,
+      isCompactHeight: false,
+      isNarrowPortrait: false,
+      maxPages: 2,
+    });
+    expect(mergedStandaloneCap.length).toBeLessThanOrEqual(2);
+    expect(mergedStandaloneCap.reduce((sum, p) => sum + (p.eventCount ?? 0), 0)).toBe(38);
+  });
 });
