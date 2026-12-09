@@ -1,19 +1,20 @@
-import type { ArchiveBundle, KinloomSiteConfig, Person } from '@kinloom/core';
+import { type ArchiveBundle, getMediaPersonIds, type KinloomSiteConfig, type Person } from '@kinloom/core';
 import { cleanPersonDisplayName, toRomanUpper, typographize } from './bookFormatting.js';
-import type { BookCompileOptions, BookTrimPresetId } from './types.js';
+import { BOOK_TRIM_PRESETS, computeTrimLiveTextArea } from './geometry.js';
+import type { BookCompileOptions, BookTrimPresetId, VolumeScopedArchiveBundle } from './types.js';
 
 /**
- * Portrait 8.5 × 11 in (long-edge 11" vertical spine, 0.77:1 width-to-height ratio):
- * 360 target / 420 max pages (~310–395 actual pages, ~0.80"–0.98" spine on 60# cream)
+ * Portrait 8.5 × 11 in / 6 × 9 in (long-edge vertical spine):
+ * 360 target / 420 max pages (~300–380 actual pages, ~0.80"–0.98" spine on 60# cream)
  * gives classic heirloom monograph presence without hinge strain or Worker memory pressure.
  */
 export const PORTRAIT_TARGET_VOLUME_PAGES = 360;
 export const PORTRAIT_MAX_VOLUME_PAGES = 420;
 
 /**
- * Landscape 11 × 8.5 in ("oblong" folio bound on the short 8.5" spine, 1.29:1 ratio):
- * Wider 11" horizontal cantilever exerts ~67% more lever-arm torque on the shorter
- * spine hinge and creates a steeper gutter dome across 22" open spreads, so landscape
+ * Landscape ("oblong" folio bound on the short vertical spine, width > height):
+ * Wider horizontal cantilever exerts higher lever-arm torque on the shorter
+ * spine hinge and creates a steeper gutter dome across open spreads, so landscape
  * monographs target 280 / max 330 pages (~240–310 actual pages) for flatter viewing.
  */
 export const LANDSCAPE_TARGET_VOLUME_PAGES = 280;
@@ -23,7 +24,11 @@ export const DEFAULT_TARGET_VOLUME_PAGES = PORTRAIT_TARGET_VOLUME_PAGES;
 export const DEFAULT_MAX_VOLUME_PAGES = PORTRAIT_MAX_VOLUME_PAGES;
 
 export function isLandscapeTrimPreset(trimPreset?: BookTrimPresetId): boolean {
-  return trimPreset === 'us-letter-landscape' || trimPreset === 'a4-landscape';
+  if (!trimPreset) {
+    return false;
+  }
+  const preset = BOOK_TRIM_PRESETS[trimPreset];
+  return preset.trimWidthIn > preset.trimHeightIn;
 }
 
 export function resolveVolumePageBudget(options?: {
@@ -100,6 +105,79 @@ interface PersonMetrics {
   readonly citedSourceIds: ReadonlySet<string>;
   readonly placeIds: ReadonlySet<string>;
   readonly mediaIds: ReadonlySet<string>;
+}
+
+interface TrimDensityProfile {
+  readonly landscape: boolean;
+  readonly orientationFactor: number;
+  readonly bioMultiplier: number;
+  readonly endnoteMultiplier: number;
+  readonly gazetteerMultiplier: number;
+  readonly indexMultiplier: number;
+  readonly photoPlateMultiplier: number;
+}
+
+const PORTRAIT_REF_LIVE_AREA_SQ_IN = computeTrimLiveTextArea('quarto-8.5x11').liveAreaSqIn;
+const LANDSCAPE_REF_LIVE_AREA_SQ_IN = computeTrimLiveTextArea('us-letter-landscape').liveAreaSqIn;
+
+function resolveTrimDensityProfile(trimPreset?: BookTrimPresetId): TrimDensityProfile {
+  const effectiveTrim: BookTrimPresetId = trimPreset ?? 'quarto-8.5x11';
+  const live = computeTrimLiveTextArea(effectiveTrim);
+  const refArea = live.isLandscape ? LANDSCAPE_REF_LIVE_AREA_SQ_IN : PORTRAIT_REF_LIVE_AREA_SQ_IN;
+  const areaExpansion = refArea / live.liveAreaSqIn;
+  const orientationFactor = live.isLandscape ? 0.87 : 0.81;
+
+  if (effectiveTrim === 'quarto-8.5x11' || effectiveTrim === 'us-letter-landscape') {
+    return {
+      landscape: live.isLandscape,
+      orientationFactor,
+      bioMultiplier: 1,
+      endnoteMultiplier: 1,
+      gazetteerMultiplier: 1,
+      indexMultiplier: 1,
+      photoPlateMultiplier: 1,
+    };
+  }
+
+  const preset = BOOK_TRIM_PRESETS[effectiveTrim];
+  const isNarrowPortrait = preset.trimWidthIn <= 6.8;
+  const isCompactLandscape = preset.trimHeightIn <= 7.5;
+
+  const bioMultiplier =
+    areaExpansion < 1
+      ? Math.max(0.97, areaExpansion ** 0.55)
+      : areaExpansion ** (isNarrowPortrait ? 0.88 : 0.97);
+
+  const endnoteMultiplier = isNarrowPortrait
+    ? 1.62
+    : isCompactLandscape
+      ? 1.68
+      : Math.max(1, areaExpansion ** 0.55);
+  const gazetteerMultiplier = isNarrowPortrait
+    ? 1.36
+    : isCompactLandscape
+      ? 1.54
+      : Math.max(1, areaExpansion ** 0.45);
+  const indexMultiplier = isNarrowPortrait
+    ? 1.3
+    : isCompactLandscape
+      ? 1.45
+      : Math.max(1, areaExpansion ** 0.45);
+  const photoPlateMultiplier = isNarrowPortrait
+    ? 1.35
+    : isCompactLandscape
+      ? 1.2
+      : Math.max(1, areaExpansion ** 0.4);
+
+  return {
+    landscape: live.isLandscape,
+    orientationFactor,
+    bioMultiplier,
+    endnoteMultiplier,
+    gazetteerMultiplier,
+    indexMultiplier,
+    photoPlateMultiplier,
+  };
 }
 
 /**
@@ -436,41 +514,68 @@ function collectSourceRefs(refs: unknown, out: Set<string>): void {
   }
 }
 
+const INLINE_CITATION_TOKEN_RE = /\[[@^]([^\]|]+)(?:\|([^\]]+))?\]/g;
+
+function collectNarrativeInlineRefs(
+  bodyMd: string | null | undefined,
+  sourceIdsOut: Set<string>,
+  mediaIdsOut: Set<string>
+): void {
+  if (!bodyMd) {
+    return;
+  }
+  for (const match of bodyMd.matchAll(INLINE_CITATION_TOKEN_RE)) {
+    const rawSourceId = match[1]?.trim();
+    if (rawSourceId) {
+      sourceIdsOut.add(rawSourceId);
+    }
+    const rawMediaId = match[2]?.trim();
+    if (rawMediaId) {
+      mediaIdsOut.add(rawMediaId);
+    }
+  }
+}
+
 /**
  * Produces a self-contained ArchiveBundle slice containing only the specified
  * people and the events, narratives, media, kinship links, cited sources, and
- * places referenced by those people.
+ * places referenced by those people, while preserving `ancestralContext` so
+ * cross-volume generational numbering and pedigree charts retain full-tree depth.
  */
 export function filterBundleForBookVolume(
   bundle: ArchiveBundle,
   personIds: readonly string[]
-): ArchiveBundle {
+): VolumeScopedArchiveBundle {
   const idSet = new Set(personIds);
   const people = bundle.people.filter((person) => idSet.has(person.id));
   const events = bundle.events.filter((event) =>
     (event.participants ?? []).some((participant) => idSet.has(participant.person_id))
   );
+  const keptEventIds = new Set(events.map((event) => event.id));
   const narratives = (bundle.narratives ?? []).filter(
     (narrative) =>
-      (Boolean(narrative.subject_person_id) && idSet.has(narrative.subject_person_id as string)) ||
+      (narrative.subject_person_id !== undefined && idSet.has(narrative.subject_person_id)) ||
       (narrative.person_ids ?? []).some((id) => idSet.has(id))
   );
-  const media = (bundle.media ?? []).filter((item) => (item.person_ids ?? []).some((id) => idSet.has(id)));
-  const kinship = bundle.kinship.filter((edge) => idSet.has(edge.from) || idSet.has(edge.to));
 
   const citedSourceIds = new Set<string>();
+  const inlineProofMediaIds = new Set<string>();
   for (const event of events) {
     collectSourceRefs(event.sources, citedSourceIds);
   }
   for (const narrative of narratives) {
     collectSourceRefs(narrative.source_ids, citedSourceIds);
-    const body = String(narrative.body_md ?? '');
-    for (const match of body.matchAll(/\[@([^\]]+)\]/g)) {
-      if (match[1]) {
-        citedSourceIds.add(match[1]);
-      }
-    }
+    collectNarrativeInlineRefs(narrative.body_md, citedSourceIds, inlineProofMediaIds);
   }
+
+  const media = (bundle.media ?? []).filter(
+    (item) =>
+      getMediaPersonIds(item).some((id) => idSet.has(id)) ||
+      (typeof item.event_id === 'string' && keptEventIds.has(item.event_id)) ||
+      inlineProofMediaIds.has(item.id)
+  );
+  const kinship = bundle.kinship.filter((edge) => idSet.has(edge.from) || idSet.has(edge.to));
+
   for (const item of media) {
     if (item.source_id) {
       citedSourceIds.add(item.source_id);
@@ -499,6 +604,12 @@ export function filterBundleForBookVolume(
   }
   const places = bundle.places.filter((place) => referencedPlaceIds.has(place.id));
 
+  const existingAncestral = (bundle as VolumeScopedArchiveBundle).ancestralContext;
+  const ancestralContext = existingAncestral ?? {
+    people: bundle.people,
+    kinship: bundle.kinship,
+  };
+
   return {
     ...bundle,
     people,
@@ -508,17 +619,20 @@ export function filterBundleForBookVolume(
     kinship,
     sources,
     places,
+    ancestralContext,
   };
 }
 
 function buildPersonMetricsMap(bundle: ArchiveBundle): Map<string, PersonMetrics> {
   const validSourceIds = new Set(bundle.sources.map((s) => s.id));
   const validPlaceIds = new Set(bundle.places.map((p) => p.id));
+  const mediaById = new Map((bundle.media ?? []).map((m) => [m.id, m]));
 
   const narrativeCharsByPerson = new Map<string, number>();
   const sourcesByPerson = new Map<string, Set<string>>();
   const placesByPerson = new Map<string, Set<string>>();
   const mediaByPerson = new Map<string, Set<string>>();
+  const participantsByEventId = new Map<string, string[]>();
 
   const ensureSet = (map: Map<string, Set<string>>, key: string): Set<string> => {
     let set = map.get(key);
@@ -538,8 +652,10 @@ function buildPersonMetricsMap(bundle: ArchiveBundle): Map<string, PersonMetrics
   for (const event of bundle.events) {
     const evtSources = new Set<string>();
     collectSourceRefs(event.sources, evtSources);
+    const eventPids: string[] = [];
     for (const participant of event.participants ?? []) {
       const pid = participant.person_id;
+      eventPids.push(pid);
       if (evtSources.size > 0) {
         const pSrc = ensureSet(sourcesByPerson, pid);
         for (const sid of evtSources) {
@@ -558,17 +674,18 @@ function buildPersonMetricsMap(bundle: ArchiveBundle): Map<string, PersonMetrics
         }
       }
     }
+    if (eventPids.length > 0) {
+      participantsByEventId.set(event.id, eventPids);
+    }
   }
 
   for (const narrative of bundle.narratives ?? []) {
     const body = String(narrative.body_md ?? '');
     const narSources = new Set<string>();
+    const narMediaIds = new Set<string>();
     collectSourceRefs(narrative.source_ids, narSources);
-    for (const match of body.matchAll(/\[@([^\]]+)\]/g)) {
-      if (match[1]) {
-        narSources.add(match[1]);
-      }
-    }
+    collectNarrativeInlineRefs(body, narSources, narMediaIds);
+
     if (narrative.subject_person_id) {
       narrativeCharsByPerson.set(
         narrative.subject_person_id,
@@ -588,6 +705,15 @@ function buildPersonMetricsMap(bundle: ArchiveBundle): Map<string, PersonMetrics
           }
         }
       }
+      for (const mid of narMediaIds) {
+        const linkedMedia = mediaById.get(mid);
+        if (linkedMedia) {
+          ensureSet(mediaByPerson, pid).add(linkedMedia.id);
+          if (linkedMedia.source_id && validSourceIds.has(linkedMedia.source_id)) {
+            ensureSet(sourcesByPerson, pid).add(linkedMedia.source_id);
+          }
+        }
+      }
       for (const plId of narrative.place_ids ?? []) {
         if (validPlaceIds.has(plId)) {
           ensureSet(placesByPerson, pid).add(plId);
@@ -597,7 +723,13 @@ function buildPersonMetricsMap(bundle: ArchiveBundle): Map<string, PersonMetrics
   }
 
   for (const item of bundle.media ?? []) {
-    for (const pid of item.person_ids ?? []) {
+    const linkedPids = new Set<string>(getMediaPersonIds(item));
+    if (typeof item.event_id === 'string') {
+      for (const pid of participantsByEventId.get(item.event_id) ?? []) {
+        linkedPids.add(pid);
+      }
+    }
+    for (const pid of linkedPids) {
       ensureSet(mediaByPerson, pid).add(item.id);
       if (item.source_id && validSourceIds.has(item.source_id)) {
         ensureSet(sourcesByPerson, pid).add(item.source_id);
@@ -629,7 +761,7 @@ function estimateSlicePages(
   people: readonly Person[],
   chapterCount: number,
   metrics: ReadonlyMap<string, PersonMetrics>,
-  landscape: boolean
+  density: TrimDensityProfile
 ): SliceEstimate {
   if (people.length === 0) {
     return { estimatedPages: 0, citedSourcesCount: 0, mediaCount: 0 };
@@ -657,13 +789,23 @@ function estimateSlicePages(
     }
   }
 
-  const frontAndIndexOverhead = 12 + chapterCount * 2;
-  const photoPlatePages = uniqueMedia.size * 0.08;
-  const gazetteerPages = uniquePlaces.size * 0.16;
-  const endnotePages = uniqueSources.size * 0.18;
-  const orientationFactor = landscape ? 0.87 : 0.81;
+  // Fixed front-matter, pedigree, chapter-opener, migration-atlas, and colophon skeleton
+  // stays trim-invariant; index, biographies, plates, gazetteer, and endnotes scale with trim live area.
+  const fixedStructuralOverhead = 10 + chapterCount * 2;
+  const baseIndexPages = 2 * density.indexMultiplier;
+  const photoPlatePages = uniqueMedia.size * 0.08 * density.photoPlateMultiplier;
+  const gazetteerPages = uniquePlaces.size * 0.16 * density.gazetteerMultiplier;
+  const endnotePages = uniqueSources.size * 0.18 * density.endnoteMultiplier;
+  const scaledBioPages = bioSum * density.bioMultiplier;
+
   const rawPages = Math.round(
-    (frontAndIndexOverhead + bioSum + photoPlatePages + gazetteerPages + endnotePages) * orientationFactor
+    (fixedStructuralOverhead +
+      baseIndexPages +
+      scaledBioPages +
+      photoPlatePages +
+      gazetteerPages +
+      endnotePages) *
+      density.orientationFactor
   );
   const estimatedPages = rawPages % 2 === 0 ? rawPages : rawPages + 1;
   return {
@@ -712,10 +854,11 @@ function buildVolumeSegments(
 /**
  * Plans a single- or multi-volume archival PDF set strictly in chronological order
  * from oldest to youngest (keeping spouses and siblings together in their historical
- * generation), balanced to 360/420p for Portrait (8.5×11) and 280/330p for Landscape (11×8.5).
+ * generation), scaling page density by trim live text area so every portrait trim
+ * (8.5×11, 6×9) targets 360/420p and every landscape trim (11×8.5, A4, 10×8, 9×7) targets 280/330p.
  */
 export function planArchivalBookVolumes(params: PlanArchivalBookVolumesParams): BookVolumePlan {
-  const landscape = isLandscapeTrimPreset(params.options?.trimPreset);
+  const density = resolveTrimDensityProfile(params.options?.trimPreset);
   const { targetVolumePages, maxVolumePages } = resolveVolumePageBudget({
     trimPreset: params.options?.trimPreset,
     targetVolumePages: params.targetVolumePages,
@@ -741,12 +884,7 @@ export function planArchivalBookVolumes(params: PlanArchivalBookVolumesParams): 
   );
   const metrics = buildPersonMetricsMap(params.bundle);
   const fullChapters = buildChronologicalChapters(orderedPeople, params.bundle.kinship, params.bundle.events);
-  const fullEstimate = estimateSlicePages(
-    orderedPeople,
-    Math.max(1, fullChapters.length),
-    metrics,
-    landscape
-  );
+  const fullEstimate = estimateSlicePages(orderedPeople, Math.max(1, fullChapters.length), metrics, density);
 
   if (fullEstimate.estimatedPages <= maxVolumePages || orderedPeople.length <= 1) {
     const segments = buildVolumeSegments(orderedPeople, params.bundle.kinship, params.bundle.events);
@@ -787,9 +925,14 @@ export function planArchivalBookVolumes(params: PlanArchivalBookVolumesParams): 
   const weights = orderedPeople.map((p) => {
     const m = metrics.get(p.id);
     if (!m) {
-      return 3;
+      return 3 * density.bioMultiplier;
     }
-    return m.bioWeight + m.citedSourceIds.size * 0.16 + m.placeIds.size * 0.12 + m.mediaIds.size * 0.08;
+    return (
+      m.bioWeight * density.bioMultiplier +
+      m.citedSourceIds.size * 0.16 * density.endnoteMultiplier +
+      m.placeIds.size * 0.12 * density.gazetteerMultiplier +
+      m.mediaIds.size * 0.08 * density.photoPlateMultiplier
+    );
   });
   const totalWeight = weights.reduce((sum, w) => sum + w, 0);
 
@@ -799,8 +942,9 @@ export function planArchivalBookVolumes(params: PlanArchivalBookVolumesParams): 
   );
 
   let finalCuts: number[] = [0, orderedPeople.length];
+  const maxAttempts = Math.max(1, Math.min(16, orderedPeople.length));
 
-  for (let attempt = 0; attempt < 4; attempt++) {
+  for (let attempt = 0; attempt < maxAttempts; attempt++) {
     const targetW = totalWeight / volumeCount;
     const cuts: number[] = [0];
     let start = 0;
@@ -821,53 +965,134 @@ export function planArchivalBookVolumes(params: PlanArchivalBookVolumesParams): 
     }
     cuts.push(orderedPeople.length);
 
-    // Smooth boundaries across 6 passes using exact set-deduped volume page estimates
-    for (let pass = 0; pass < 6; pass++) {
+    // Smooth boundaries monotonically using exact set-deduped volume page estimates (no ping-pong oscillation)
+    const maxSmoothingPasses = Math.max(8, volumeCount * 2);
+    for (let pass = 0; pass < maxSmoothingPasses; pass++) {
+      let moved = false;
       for (let i = 0; i < volumeCount - 1; i++) {
-        const leftSlice = orderedPeople.slice(cuts[i], cuts[i + 1]);
-        const rightSlice = orderedPeople.slice(cuts[i + 1], cuts[i + 2]);
-        const leftEst = estimateSlicePages(leftSlice, 2, metrics, landscape).estimatedPages;
-        const rightEst = estimateSlicePages(rightSlice, 2, metrics, landscape).estimatedPages;
-        if (leftEst - rightEst > 22 && leftSlice.length > 1) {
-          cuts[i + 1] = (cuts[i + 1] ?? 0) - 1;
-        } else if (rightEst - leftEst > 22 && rightSlice.length > 1) {
-          cuts[i + 1] = (cuts[i + 1] ?? 0) + 1;
+        const leftStart = cuts[i] ?? 0;
+        const mid = cuts[i + 1] ?? 0;
+        const rightEnd = cuts[i + 2] ?? orderedPeople.length;
+        const leftLen = mid - leftStart;
+        const rightLen = rightEnd - mid;
+        if (leftLen <= 0 || rightLen <= 0) {
+          continue;
         }
+        const leftEst = estimateSlicePages(
+          orderedPeople.slice(leftStart, mid),
+          2,
+          metrics,
+          density
+        ).estimatedPages;
+        const rightEst = estimateSlicePages(
+          orderedPeople.slice(mid, rightEnd),
+          2,
+          metrics,
+          density
+        ).estimatedPages;
+        const curPeak = Math.max(leftEst, rightEst);
+        const curDiff = Math.abs(leftEst - rightEst);
+
+        if (leftEst - rightEst > 18 && leftLen > 1) {
+          const candLeft = estimateSlicePages(
+            orderedPeople.slice(leftStart, mid - 1),
+            2,
+            metrics,
+            density
+          ).estimatedPages;
+          const candRight = estimateSlicePages(
+            orderedPeople.slice(mid - 1, rightEnd),
+            2,
+            metrics,
+            density
+          ).estimatedPages;
+          const candPeak = Math.max(candLeft, candRight);
+          const candDiff = Math.abs(candLeft - candRight);
+          if (candPeak < curPeak || (candPeak <= maxVolumePages && candDiff + 2 < curDiff)) {
+            cuts[i + 1] = mid - 1;
+            moved = true;
+          }
+        } else if (rightEst - leftEst > 18 && rightLen > 1) {
+          const candLeft = estimateSlicePages(
+            orderedPeople.slice(leftStart, mid + 1),
+            2,
+            metrics,
+            density
+          ).estimatedPages;
+          const candRight = estimateSlicePages(
+            orderedPeople.slice(mid + 1, rightEnd),
+            2,
+            metrics,
+            density
+          ).estimatedPages;
+          const candPeak = Math.max(candLeft, candRight);
+          const candDiff = Math.abs(candLeft - candRight);
+          if (candPeak < curPeak || (candPeak <= maxVolumePages && candDiff + 2 < curDiff)) {
+            cuts[i + 1] = mid + 1;
+            moved = true;
+          }
+        }
+      }
+      if (!moved) {
+        break;
       }
     }
 
-    // Gentle spouse-pair nudge: if the two people straddling a cut are spouses, nudge by 1 if safe
+    // Gentle spouse-pair nudge: if the two people straddling a cut are spouses, unite them in the lighter safe volume
     for (let i = 1; i < volumeCount; i++) {
+      const leftStart = cuts[i - 1] ?? 0;
       const cutIdx = cuts[i] ?? 0;
+      const rightEnd = cuts[i + 1] ?? orderedPeople.length;
       const leftLast = orderedPeople[cutIdx - 1];
       const rightFirst = orderedPeople[cutIdx];
       if (!leftLast || !rightFirst || !spousePairs.has(`${leftLast.id}::${rightFirst.id}`)) {
         continue;
       }
-      const leftLen = cutIdx - (cuts[i - 1] ?? 0);
-      const rightLen = (cuts[i + 1] ?? orderedPeople.length) - cutIdx;
+      const leftLen = cutIdx - leftStart;
+      const rightLen = rightEnd - cutIdx;
+
+      let moveRightOptionPeak = Number.POSITIVE_INFINITY;
       if (rightLen > 1) {
-        const tryAddLeft = estimateSlicePages(
-          orderedPeople.slice(cuts[i - 1], cutIdx + 1),
+        const addLeft = estimateSlicePages(
+          orderedPeople.slice(leftStart, cutIdx + 1),
           2,
           metrics,
-          landscape
+          density
         ).estimatedPages;
-        if (tryAddLeft <= maxVolumePages) {
-          cuts[i] = cutIdx + 1;
-          continue;
+        const shrinkRight = estimateSlicePages(
+          orderedPeople.slice(cutIdx + 1, rightEnd),
+          2,
+          metrics,
+          density
+        ).estimatedPages;
+        if (addLeft <= maxVolumePages) {
+          moveRightOptionPeak = Math.max(addLeft, shrinkRight);
         }
       }
+
+      let moveLeftOptionPeak = Number.POSITIVE_INFINITY;
       if (leftLen > 1) {
-        const tryAddRight = estimateSlicePages(
-          orderedPeople.slice(cutIdx - 1, cuts[i + 1]),
+        const shrinkLeft = estimateSlicePages(
+          orderedPeople.slice(leftStart, cutIdx - 1),
           2,
           metrics,
-          landscape
+          density
         ).estimatedPages;
-        if (tryAddRight <= maxVolumePages) {
-          cuts[i] = cutIdx - 1;
+        const addRight = estimateSlicePages(
+          orderedPeople.slice(cutIdx - 1, rightEnd),
+          2,
+          metrics,
+          density
+        ).estimatedPages;
+        if (addRight <= maxVolumePages) {
+          moveLeftOptionPeak = Math.max(shrinkLeft, addRight);
         }
+      }
+
+      if (moveRightOptionPeak <= moveLeftOptionPeak && Number.isFinite(moveRightOptionPeak)) {
+        cuts[i] = cutIdx + 1;
+      } else if (Number.isFinite(moveLeftOptionPeak)) {
+        cuts[i] = cutIdx - 1;
       }
     }
 
@@ -877,7 +1102,7 @@ export function planArchivalBookVolumes(params: PlanArchivalBookVolumesParams): 
         orderedPeople.slice(cuts[i], cuts[i + 1]),
         2,
         metrics,
-        landscape
+        density
       ).estimatedPages;
       if (est > worstPages) {
         worstPages = est;
@@ -885,7 +1110,7 @@ export function planArchivalBookVolumes(params: PlanArchivalBookVolumesParams): 
     }
 
     finalCuts = cuts;
-    if (worstPages <= maxVolumePages || volumeCount >= orderedPeople.length || attempt === 3) {
+    if (worstPages <= maxVolumePages || volumeCount >= orderedPeople.length || attempt === maxAttempts - 1) {
       break;
     }
     volumeCount = Math.min(orderedPeople.length, volumeCount + 1);
@@ -900,7 +1125,7 @@ export function planArchivalBookVolumes(params: PlanArchivalBookVolumesParams): 
     const romanNumeral = toRomanUpper(volumeNumber);
     const slicePeople = orderedPeople.slice(finalCuts[idx], finalCuts[idx + 1]);
     const segments = buildVolumeSegments(slicePeople, params.bundle.kinship, params.bundle.events);
-    const est = estimateSlicePages(slicePeople, Math.max(1, segments.length), metrics, landscape);
+    const est = estimateSlicePages(slicePeople, Math.max(1, segments.length), metrics, density);
 
     volumes.push({
       volumeNumber,
