@@ -1943,7 +1943,7 @@ export function buildBookInteriorCss(geom: BookInteriorGeometry, proofMarks: boo
     .gazetteer-grid {
       display: grid;
       grid-template-columns: ${gazetteerCols};
-      gap: 10pt 18pt;
+      gap: ${isCompactHeight ? '7pt 16pt' : '10pt 18pt'};
     }
     .gazetteer-card {
       border-top: 0.5pt solid #D4C8B4;
@@ -1997,7 +1997,7 @@ export function buildBookInteriorCss(geom: BookInteriorGeometry, proofMarks: boo
       width: auto;
       height: auto;
       max-width: 100%;
-      max-height: 0.90in;
+      max-height: ${isCompactHeight ? '0.68in' : '0.90in'};
       margin: 0 auto;
       object-fit: contain;
       background: #FAF8F4;

@@ -2122,8 +2122,8 @@ function estimateContinuationProofPt(
     const imgH = Math.min(cssMaxH, cssMaxW / ar);
     const imgW = imgH * ar;
     const sideCapW = Math.max(44, innerW - imgW - 9);
-    const sideCapCpl = Math.max(12, Math.floor(sideCapW / 3.65));
-    const sideProvCpl = Math.max(11, Math.floor(sideCapW / 3.95));
+    const sideCapCpl = Math.max(10, Math.floor(sideCapW / 4.28));
+    const sideProvCpl = Math.max(9, Math.floor(sideCapW / 4.45));
     const sideProvH = provChars > 0 ? Math.ceil(provChars / sideProvCpl) * 8.2 + 1.5 : 0;
     const sideCapH = 3.5 + Math.max(1, Math.ceil(Math.max(12, cleanCap.length) / sideCapCpl)) * 10.3;
     const sideFigH = 14 + sideProvH + sideCapH;

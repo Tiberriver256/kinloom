@@ -63,7 +63,9 @@ export function computeBackMatterBoxMetrics(geom: BookInteriorGeometry): BackMat
   const subtitleMarginPt = isCompactHeight ? 8 : 11;
   const rulePt = 0.85 + (isCompactHeight ? 9 : 12);
 
-  const contHeaderHeightPt = Number((headingPt + subtitleLinePt + subtitleMarginPt + rulePt + 2).toFixed(2));
+  const contHeaderHeightPt = Number(
+    (headingPt + subtitleLinePt * (isNarrowPortrait ? 1.85 : 1) + subtitleMarginPt + rulePt + 2).toFixed(2)
+  );
   const openerHeaderHeightPt = Number((contHeaderHeightPt + subtitleLinePt).toFixed(2));
 
   const openerContentHeightPt = Number(Math.max(120, liveInnerHeightPt - openerHeaderHeightPt).toFixed(2));
@@ -436,18 +438,18 @@ export function estimateGazetteerCardHeightPt<T extends GazetteerPlaceInput>(
   refsLabel: string
 ): number {
   const displayName = restoreNordicPlaceDiacritics(typographize(place.full_name));
-  // 8.8pt Caladea semibold (`line-height: 1.25` -> 11.0pt)
-  const nameChars = Math.max(16, Math.floor((colWidthPt - 10) / 4.35));
+  // 8.8pt Caladea semibold (`line-height: 1.25` -> 11.0pt; reserve 20pt for stop badge + nowrap suffix)
+  const nameChars = Math.max(14, Math.floor((colWidthPt - 20) / 4.42));
   const nameLines = Math.max(1, estimateWrappedLines(displayName, nameChars));
   const namePt = nameLines * 11.0;
 
   // 6.8pt DejaVu Sans Mono (`0.60em` = 4.08pt/char)
   const metaLine = `${place.place_type.replaceAll('_', ' ').toUpperCase()} · ${formatCoordinates(place.lat, place.lng)}`;
-  const metaLines = Math.max(1, estimateWrappedLines(metaLine, Math.max(18, Math.floor(colWidthPt / 4.08))));
+  const metaLines = Math.max(1, estimateWrappedLines(metaLine, Math.max(16, Math.floor(colWidthPt / 4.12))));
   const metaPt = metaLines * 8.5;
 
-  // 0.90in max-height image (`object-fit: contain`) + 3pt mat padding + 6.6pt italic caption
-  const thumbPt = hasThumb ? 75 : 0;
+  // 0.90in (or 0.68in on compact landscape) max-height image + mat padding + 2-line italic caption
+  const thumbPt = hasThumb ? (colWidthPt < 185 ? 88 : 75) : 0;
 
   // 8.1pt Caladea roman (`line-height: 1.36` -> 11.0pt, ~3.85pt/char box width)
   const cleanSummary = place.summary ? restoreNordicPlaceDiacritics(typographize(place.summary)) : '';
@@ -511,7 +513,8 @@ export function paginateGazetteerByRowHeight<T extends GazetteerPlaceInput>(
   }
   const box = computeBackMatterBoxMetrics(geom);
   const numCols = box.gazetteerCols;
-  const colGapPt = 18;
+  const colGapPt = box.isCompactHeight ? 16 : 18;
+  const rowGapPt = box.isCompactHeight ? 7 : GAZETTEER_ROW_GAP_PT;
   const colWidthPt = (box.liveWidthPt - (numCols - 1) * colGapPt) / numCols;
   const safety = options?.safetyFactor ?? 0.9;
   const minTailRatio = options?.minTailFillRatio ?? 0.5;
@@ -531,20 +534,18 @@ export function paginateGazetteerByRowHeight<T extends GazetteerPlaceInput>(
     readonly heightPt: number;
   }
 
-  const measured: MeasuredPlace[] = places.map((item) => ({
-    item,
-    heightPt: estimateGazetteerCardHeightPt(
-      item,
-      colWidthPt,
-      resolveThumb(item),
-      options?.getRefsLabel?.(item) ?? ''
-    ),
-  }));
+  const measured: MeasuredPlace[] = places.map((item) => {
+    const hasTh = resolveThumb(item);
+    const baseH = estimateGazetteerCardHeightPt(item, colWidthPt, hasTh, options?.getRefsLabel?.(item) ?? '');
+    const adjH = box.isCompactHeight && hasTh ? Number((baseH - 13).toFixed(2)) : baseH;
+    return { item, heightPt: adjH };
+  });
 
   const chunkHeight = (list: readonly MeasuredPlace[]): number =>
     measureGazetteerGridHeightPt(
       list.map((x) => x.heightPt),
-      numCols
+      numCols,
+      rowGapPt
     );
   const budgetForIdx = (idx: number): number => (idx === 0 ? openerBudgetPt : contBudgetPt);
 
@@ -592,7 +593,7 @@ export function paginateGazetteerByRowHeight<T extends GazetteerPlaceInput>(
       return 0;
     }
     const rawSum = (rowPrefixSum[endRowExclusive] ?? 0) - (rowPrefixSum[startRow] ?? 0);
-    const gaps = (endRowExclusive - startRow - 1) * GAZETTEER_ROW_GAP_PT;
+    const gaps = (endRowExclusive - startRow - 1) * rowGapPt;
     return Number((rawSum + gaps).toFixed(2));
   };
 
@@ -602,7 +603,7 @@ export function paginateGazetteerByRowHeight<T extends GazetteerPlaceInput>(
 
   while (k <= totalRows) {
     const totalAvailableBudget = openerBudgetPt + (k - 1) * contBudgetPt;
-    const estTotalWithGaps = rawRowHeightTotal + Math.max(0, totalRows - k) * GAZETTEER_ROW_GAP_PT;
+    const estTotalWithGaps = rawRowHeightTotal + Math.max(0, totalRows - k) * rowGapPt;
     const targetFillRatio = Math.min(0.9, estTotalWithGaps / Math.max(1, totalAvailableBudget));
 
     const dpCost: number[][] = Array.from({ length: k + 1 }, () =>

@@ -3225,14 +3225,14 @@ export function compileArchivalBook(params: CompileArchivalBookParams): Compiled
           }
         }
         const contBannerPt =
-          cleanName.length > (isNarrowPortraitTrim ? 22 : 36)
+          cleanName.length > (isNarrowPortraitTrim ? 18 : 26)
             ? isNarrowPortraitTrim
               ? 50
               : 58
             : isNarrowPortraitTrim
               ? 33
               : 38;
-        const contSafetyPt = isCompactLandscapeTrim ? 18 : isNarrowPortraitTrim ? 20 : 22;
+        const contSafetyPt = isCompactLandscapeTrim ? 18 : isNarrowPortraitTrim ? 20 : 28;
         const contMaxVerticalPt = Math.max(140, liveContentHeightPt - contBannerPt - contSafetyPt);
         const overflowEventRowHeightsPt = overflowEventRowsHtml.map((rowHtml) => {
           const plainRow = stripHtmlToPlainText(rowHtml);
@@ -3628,7 +3628,7 @@ export function compileArchivalBook(params: CompileArchivalBookParams): Compiled
               <span class="gazetteer-name">${formattedPlaceNameHtml}</span>
             </div>
             <div class="gazetteer-meta">${escapeHtml(typeLabel)}<span class="middot">·</span>${escapeHtml(coords)}</div>
-            ${thumb ? `<figure class="gazetteer-thumb-mat"><img class="gazetteer-thumb" src="${escapeHtml(thumb.file)}" alt="${escapeHtml(typographize(pl.full_name))}" /><figcaption class="gazetteer-thumb-cap">${escapeHtml(typographize(thumb.caption || pl.name))}</figcaption></figure>` : ''}
+            ${thumb ? `<figure class="gazetteer-thumb-mat"><img class="gazetteer-thumb" src="${escapeHtml(thumb.file)}" alt="${escapeHtml(typographize(pl.full_name))}" /><figcaption class="gazetteer-thumb-cap">${escapeHtml(trimTextToClauseBoundary(cleanPlateTitle(thumb.caption || pl.name), isNarrowPortraitTrim ? 72 : 110, true))}</figcaption></figure>` : ''}
             ${cleanSummary ? `<p class="gazetteer-desc">${escapeHtml(cleanSummary)}</p>` : ''}
             ${refsLabel ? `<div class="gazetteer-refs">${escapeHtml(refsLabel)}</div>` : ''}
           </article>`;
