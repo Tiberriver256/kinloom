@@ -90,6 +90,7 @@ export {
   type ArchiveDataSource,
   type ArchiveMcpAuthMode,
   type ArchiveSessionState,
+  type CalendarTokenResponse,
   type CreatedAgentTokenResponse,
   type CreatedInviteResponse,
   type EntityWriteInput,
@@ -130,6 +131,13 @@ export interface EntityReadStore {
   getEntitiesBatch?(keys: readonly EntityLookupKey[]): Promise<Map<string, StoredEntityRecord | null>>;
   prefetchWriteContext?(keys: readonly EntityLookupKey[]): Promise<PrefetchedWriteContext>;
   getLivingPersonIds(): Promise<ReadonlySet<string>>;
+  /**
+   * Returns `true` when `mediaUrl` (normalized across `/media/<key>`, `media/<key>`, bare `<key>`,
+   * and `/sources/<key>` / `sources/<key>`) is referenced by any active or soft-deleted `media`
+   * entity, active or historical `person.portrait_url` / `thumb_url`, or media-linked event
+   * participant belonging to a currently living person.
+   */
+  isMediaUrlLinkedToLivingPerson?(mediaUrl: string, livingPersonIds: ReadonlySet<string>): Promise<boolean>;
   loadActiveSnapshot(): Promise<ArchiveRawSnapshot>;
 }
 
@@ -195,6 +203,7 @@ export interface AccessControlStore {
   updateUserRole(email: string, role: UserRole): Promise<UserRecord | null>;
   deleteUser(email: string): Promise<boolean>;
   touchUserLogin(email: string, atIso: string): Promise<void>;
+  bumpUserCalendarTokenNonce?(email: string): Promise<number | null>;
 
   getInvite(token: string): Promise<InviteRecord | null>;
   listInvites(): Promise<readonly InviteRecord[]>;

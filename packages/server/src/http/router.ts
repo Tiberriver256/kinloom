@@ -9,6 +9,7 @@ import { AdminDocsService } from '../services/adminDocsService.js';
 import { AdminService } from '../services/adminService.js';
 import { AuthService } from '../services/authService.js';
 import { BundleReadService } from '../services/bundleReadService.js';
+import { CalendarService } from '../services/calendarService.js';
 import { ChangelogService } from '../services/changelogService.js';
 import { MediaService } from '../services/mediaService.js';
 import { PluginSettingsService } from '../services/pluginSettingsService.js';
@@ -42,6 +43,7 @@ import { RecentErrorRingBuffer } from './recentErrorBuffer.js';
 import { createAdminRouteHandler } from './routes/adminRoutes.js';
 import { createAuthRouteHandler } from './routes/authRoutes.js';
 import { createBootstrapRouteHandler } from './routes/bootstrapRoutes.js';
+import { createCalendarRouteHandler } from './routes/calendarRoutes.js';
 import { createInviteRouteHandler } from './routes/inviteRoutes.js';
 import { createMediaAndTalkRouteHandler } from './routes/mediaAndTalkRoutes.js';
 import { createPrivacyAndOgRouteHandler } from './routes/privacyAndOgRoutes.js';
@@ -62,6 +64,7 @@ export interface KinloomServerConfig {
   siteConfig: KinloomSiteConfig;
   ports: KinloomServerPorts;
   sessionSecret: string;
+  previousSessionSecret?: string | undefined;
   mode?: 'private' | 'public';
   hasReadings?: boolean;
   hasMediaChecklist?: boolean;
@@ -127,6 +130,7 @@ export const RESERVED_SERVER_ROUTE_PREFIXES: readonly string[] = [
   '/api/revisions',
   '/api/batches',
   '/api/export',
+  '/api/calendar',
   '/api/auth',
   '/api/media',
   '/api/talk',
@@ -143,6 +147,7 @@ export const RESERVED_SERVER_ROUTE_PREFIXES: readonly string[] = [
   '/api/pronunciation',
   '/privacy',
   '/og',
+  '/robots.txt',
   '/invite',
   '/media',
   '/sources',
@@ -297,6 +302,16 @@ export function createKinloomServer(config: KinloomServerConfig): KinloomServer 
     bundleCache: config.ports.bundleCache,
     clock: config.ports.clock,
     siteConfig: config.siteConfig,
+    mode,
+  });
+
+  const calendarService = new CalendarService({
+    repository: config.ports.repository,
+    clock: config.ports.clock,
+    siteConfig: config.siteConfig,
+    sessionSecret: config.sessionSecret,
+    previousSessionSecret: config.previousSessionSecret,
+    mode,
   });
 
   const mediaService = new MediaService({
@@ -304,6 +319,7 @@ export function createKinloomServer(config: KinloomServerConfig): KinloomServer 
     mediaStore: config.ports.mediaStore,
     wikiWriteService,
     siteConfig: config.siteConfig,
+    mode,
   });
 
   const talkService = new TalkService({
@@ -358,6 +374,7 @@ export function createKinloomServer(config: KinloomServerConfig): KinloomServer 
     siteConfig: config.siteConfig,
     entityStore: config.ports.repository,
     clock: config.ports.clock,
+    mode,
     privacyDisclosures: documentContributions?.privacyDisclosures,
   });
 
@@ -420,11 +437,13 @@ export function createKinloomServer(config: KinloomServerConfig): KinloomServer 
       sessionSecret: config.sessionSecret,
       sessionTtlSeconds,
       oauthCookieTtlSeconds,
+      magicLinkTtlMinutes: config.magicLinkTtlMinutes,
       siteTitle: config.siteConfig.site.title,
       resolveMcpCapability,
       assetHandler: config.ports.assetHandler,
     }),
     createInviteRouteHandler({ adminService }),
+    createCalendarRouteHandler({ calendarService }),
     createWikiRouteHandler({
       bundleReadService,
       wikiWriteService,
@@ -456,6 +475,50 @@ export function createKinloomServer(config: KinloomServerConfig): KinloomServer 
     const pathname = url.pathname;
     const method = request.method.toUpperCase();
     const isSecure = isSecureRequestUrl(url);
+
+    if (pathname === '/robots.txt' && (method === 'GET' || method === 'HEAD')) {
+      const headOnly = method === 'HEAD';
+      if (mode === 'private') {
+        return new Response(headOnly ? null : 'User-agent: *\nDisallow: /\n', {
+          status: 200,
+          headers: {
+            'content-type': 'text/plain; charset=utf-8',
+            'cache-control': 'public, max-age=3600',
+          },
+        });
+      }
+      if (config.ports.assetHandler) {
+        const assetResponse = await config.ports.assetHandler.fetch(request);
+        const contentType = assetResponse.headers.get('content-type')?.toLowerCase() ?? '';
+        const isHtml = contentType.includes('text/html');
+        if (assetResponse.status === 304) {
+          return new Response(null, {
+            status: 304,
+            statusText: assetResponse.statusText,
+            headers: new Headers(assetResponse.headers),
+          });
+        }
+        if (assetResponse.ok && !isHtml) {
+          const headers = new Headers(assetResponse.headers);
+          headers.set('content-type', 'text/plain; charset=utf-8');
+          if (!headers.has('cache-control')) {
+            headers.set('cache-control', 'public, max-age=3600');
+          }
+          return new Response(headOnly ? null : assetResponse.body, {
+            status: assetResponse.status,
+            statusText: assetResponse.statusText,
+            headers,
+          });
+        }
+      }
+      return new Response(headOnly ? null : 'User-agent: *\nAllow: /\n', {
+        status: 200,
+        headers: {
+          'content-type': 'text/plain; charset=utf-8',
+          'cache-control': 'public, max-age=3600',
+        },
+      });
+    }
 
     const publicDocResponse = await handlePublicPrivacyOrOg({ pathname, method, isSecure });
     if (publicDocResponse !== null) {
@@ -584,6 +647,7 @@ export function createKinloomServer(config: KinloomServerConfig): KinloomServer 
             isSecure,
             isMediaPath,
             documentContributions,
+            mode,
           });
         } catch (error) {
           const mapped = toErrorResponseData(error);
@@ -596,6 +660,7 @@ export function createKinloomServer(config: KinloomServerConfig): KinloomServer 
           return applySecurityHeaders(jsonResponse(mapped.body, mapped.status, mapped.headers), {
             isSecure,
             isMedia: false,
+            noIndex: mode === 'private',
           });
         }
       }
@@ -634,6 +699,7 @@ export function createKinloomServer(config: KinloomServerConfig): KinloomServer 
           isSecure,
           isMediaPath,
           documentContributions,
+          mode,
         });
         await tracker.flushSecurityEvents();
         if (!hasLifecyclePlugins) {
@@ -670,6 +736,7 @@ export function createKinloomServer(config: KinloomServerConfig): KinloomServer 
         const errorResponse = applySecurityHeaders(jsonResponse(mapped.body, mapped.status, mapped.headers), {
           isSecure,
           isMedia: false,
+          noIndex: mode === 'private',
         });
         await tracker.flushSecurityEvents();
         if (!hasLifecyclePlugins) {

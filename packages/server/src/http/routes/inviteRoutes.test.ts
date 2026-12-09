@@ -115,7 +115,11 @@ describe('Deep-link invites & personal family sharing (#129)', () => {
     expect(botRes.status).toBe(200);
     expect(botRes.headers.get('set-cookie')).toBeNull();
     expect(botRes.headers.get('referrer-policy')).toBe('no-referrer');
-    expect(await botRes.text()).toContain('You&#39;re invited to Stout Family Archive');
+    const botHtml = await botRes.text();
+    expect(botHtml).toContain('You&#39;re invited to Stout Family Archive');
+    expect(botHtml).toContain(
+      'Open our private family archive as a guest in one tap — no account or password needed.'
+    );
     const inviteAfterBot = await ports.repository.getInvite(firstJson.invite.token);
     expect(inviteAfterBot?.uses).toBe(0);
 
@@ -150,7 +154,7 @@ describe('Deep-link invites & personal family sharing (#129)', () => {
       next: '/person/arthur-stout',
     });
 
-    // Clicking "View without logging in" hits GET /api/auth/invite/:token?next=/person/arthur-stout -> sets invite_viewer cookie & redirects
+    // Clicking "Open shared page" hits GET /api/auth/invite/:token?next=/person/arthur-stout -> sets invite_viewer cookie & redirects
     const daveRes = await server.fetch(
       new Request(`${ORIGIN}/api/auth/invite/${firstJson.invite.token}?next=%2Fperson%2Farthur-stout`, {
         method: 'GET',
@@ -160,6 +164,22 @@ describe('Deep-link invites & personal family sharing (#129)', () => {
     expect(daveRes.headers.get('location')).toBe('/person/arthur-stout');
     const daveCookie = daveRes.headers.get('set-cookie');
     expect(daveCookie).toContain(getSessionCookieName(true));
+    const usesAfterFirstRedemption = (await ports.repository.getInvite(firstJson.invite.token))?.uses;
+    expect(usesAfterFirstRedemption).toBe(1);
+
+    // 5b. Active invite_viewer tapping a second invite link bypasses the gate straight to nextPath without re-redeeming
+    const viewerCookieHeader = daveCookie?.split(';')[0] ?? '';
+    const viewerSecondLink = await server.fetch(
+      new Request(secondJson.share_url, {
+        method: 'GET',
+        headers: { cookie: viewerCookieHeader, accept: 'text/html' },
+      })
+    );
+    expect(viewerSecondLink.status).toBe(302);
+    expect(viewerSecondLink.headers.get('location')).toBe('/recipes/apple-cobbler');
+    expect(viewerSecondLink.headers.get('set-cookie')).toBeNull();
+    expect(viewerSecondLink.headers.get('referrer-policy')).toBe('no-referrer');
+    expect((await ports.repository.getInvite(firstJson.invite.token))?.uses).toBe(usesAfterFirstRedemption);
 
     // 6. Open-redirect & loop hardening: //evil.com, /api/auth/logout, /invite/other clamp to /
     for (const badNext of ['//evil.com', '/api/auth/logout', '/invite/other']) {
@@ -171,10 +191,18 @@ describe('Deep-link invites & personal family sharing (#129)', () => {
       );
       expect(badRes.status).toBe(302);
       expect(badRes.headers.get('location')).toBe('/');
+
+      const badViewerRes = await server.fetch(
+        new Request(`${ORIGIN}/invite/${firstJson.invite.token}?next=${encodeURIComponent(badNext)}`, {
+          method: 'GET',
+          headers: { cookie: viewerCookieHeader },
+        })
+      );
+      expect(badViewerRes.status).toBe(302);
+      expect(badViewerRes.headers.get('location')).toBe('/');
     }
 
     // 7. Read-only invite_viewer cannot mint new personal invites -> 403 FORBIDDEN
-    const viewerCookieHeader = daveCookie?.split(';')[0] ?? '';
     const viewerAttempt = await server.fetch(
       new Request(`${ORIGIN}/api/invites/personal`, {
         method: 'POST',
@@ -380,8 +408,21 @@ describe('Deep-link invites & personal family sharing (#129)', () => {
     expect(sentMail?.toEmail).toBe('aunt.sue@stout.family');
     expect(sentMail?.magicLinkUrl).toContain('next=%2Fperson%2Farthur-stout');
 
-    const mlVerify = await server.fetch(new Request(sentMail!.magicLinkUrl));
-    expect(mlVerify.status).toBe(302);
+    const sentUrl = new URL(sentMail!.magicLinkUrl);
+    const mlVerify = await server.fetch(
+      new Request(`${ORIGIN}/api/auth/magic-link/verify`, {
+        method: 'POST',
+        headers: {
+          origin: ORIGIN,
+          'content-type': 'application/x-www-form-urlencoded',
+        },
+        body: new URLSearchParams({
+          token: sentUrl.searchParams.get('token') ?? '',
+          next: sentUrl.searchParams.get('next') ?? '/',
+        }).toString(),
+      })
+    );
+    expect(mlVerify.status).toBe(303);
     expect(mlVerify.headers.get('location')).toBe('/person/arthur-stout');
     const sueCookie = mlVerify.headers.get('set-cookie')?.split(';')[0] ?? '';
     expect(sueCookie).toContain(getSessionCookieName(true));

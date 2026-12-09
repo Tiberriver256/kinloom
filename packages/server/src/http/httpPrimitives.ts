@@ -34,7 +34,11 @@ export function jsonResponse(data: unknown, status = 200, extraHeaders?: Record<
   return new Response(JSON.stringify(data), { status, headers });
 }
 
-export function redirectResponse(location: string, setCookies: readonly string[] = []): Response {
+export function redirectResponse(
+  location: string,
+  setCookies: readonly string[] = [],
+  status: 302 | 303 = 302
+): Response {
   const headers = new Headers({
     location,
     'cache-control': 'no-store',
@@ -42,7 +46,7 @@ export function redirectResponse(location: string, setCookies: readonly string[]
   for (const cookie of setCookies) {
     headers.append('set-cookie', cookie);
   }
-  return new Response(null, { status: 302, headers });
+  return new Response(null, { status, headers });
 }
 
 export async function readJsonBody(request: Request): Promise<unknown> {

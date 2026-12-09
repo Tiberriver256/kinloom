@@ -273,7 +273,7 @@ function resolvePrivateGateOutcome(params: {
 }): PrivateGateOutcome {
   const { inviteRoute, session, loading, bundle, supportsPrivateAuth } = params;
   if (inviteRoute) {
-    if (session?.principal_kind === 'user') {
+    if (session?.principal_kind === 'user' || session?.principal_kind === 'invite_viewer') {
       return { kind: 'redirect', to: inviteRoute.nextPath };
     }
     if (session !== null && supportsPrivateAuth) {
