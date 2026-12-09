@@ -16,10 +16,19 @@ aside.tree-focus-drawer {
     transform 0.16s cubic-bezier(0.16, 1, 0.3, 1);
 }
 
+aside.tree-focus-drawer:focus {
+  outline: none;
+}
+
+aside.tree-focus-drawer:focus-visible {
+  outline: 2px solid var(--action-focus);
+  outline-offset: 2px;
+}
+
 aside.tree-focus-drawer.tree-focus-drawer-diagram,
 aside.tree-focus-drawer.tree-focus-drawer-loom {
   top: calc(var(--shell-chrome-offset, var(--topbar-height)) + 68px);
-  right: calc(76px + env(safe-area-inset-right, 0px));
+  right: calc(134px + env(safe-area-inset-right, 0px));
   bottom: auto;
   max-height: calc(100dvh - var(--shell-chrome-offset, var(--topbar-height)) - 86px);
   transform-origin: top right;

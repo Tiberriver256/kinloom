@@ -1,6 +1,6 @@
 import type { Person, Place } from '@kinloom/core';
 import type React from 'react';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { ArchivalTreeModel, LineageSpotlight, TreeViewSurface } from '../../lib/archivalTreeModel.js';
 import { cx, joinClasses } from '../../lib/cx.js';
 import canvasSurfaceStyles from '../CanvasSurfacePrimitives.module.css';
@@ -22,6 +22,7 @@ export interface TreeFocusDrawerProps {
   readonly thumbUrl: string | null;
   readonly baseUrl: string;
   readonly surface?: TreeViewSurface;
+  readonly focusRequestSeq?: number;
   readonly onSelectPerson: (person: Person) => void;
   readonly onClearFocus: () => void;
   readonly activeAnchorPersonId?: string | null;
@@ -37,16 +38,24 @@ export const TreeFocusDrawer: React.FC<TreeFocusDrawerProps> = ({
   thumbUrl,
   baseUrl,
   surface = 'roll',
+  focusRequestSeq = 0,
   onSelectPerson,
   onClearFocus,
   activeAnchorPersonId = null,
   onSetAnchorPerson,
   onResetAnchor,
 }) => {
+  const drawerRef = useRef<HTMLElement | null>(null);
   const loomStateKey = `${person.id}:${surface}`;
   const [openedLoomKey, setOpenedLoomKey] = useState<string | null>(null);
   const loomDetailsOpen = openedLoomKey === loomStateKey;
   const isLoomCompactBar = surface === 'loom' && !loomDetailsOpen;
+
+  useEffect(() => {
+    if (focusRequestSeq > 0) {
+      drawerRef.current?.focus({ preventScroll: true });
+    }
+  }, [focusRequestSeq, person.id]);
 
   const data = resolveFocusDrawerData({
     person,
@@ -60,6 +69,8 @@ export const TreeFocusDrawer: React.FC<TreeFocusDrawerProps> = ({
 
   return (
     <aside
+      ref={drawerRef}
+      tabIndex={-1}
       className={joinClasses(
         cx(canvasSurfaceStyles, 'tree-popover'),
         cx(

@@ -200,6 +200,7 @@ export const TreePage: React.FC = () => {
             thumbUrl={resolvePersonPortraitUrl(state.selectedPerson, state.personThumbMap)}
             baseUrl={baseUrl}
             surface={state.surface}
+            focusRequestSeq={actions.drawerFocusRequestSeq}
             onSelectPerson={actions.handleFocusAndCenterPerson}
             onClearFocus={actions.handleClearFocus}
             activeAnchorPersonId={state.model.anchorPersonId}
