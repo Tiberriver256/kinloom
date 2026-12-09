@@ -354,6 +354,17 @@ export function toAbsoluteOriginUrl(origin: string, pathOrUrl: string): string {
   return `${origin}${normalizedPath}`;
 }
 
+function resolveCanonicalOrigin(canonicalUrl: string | null, fallbackOrigin: string): string {
+  if (canonicalUrl) {
+    try {
+      return new URL(canonicalUrl).origin;
+    } catch {
+      // Fall back to request origin when configured canonicalUrl is malformed.
+    }
+  }
+  return fallbackOrigin;
+}
+
 export async function resolveRouteHeadTagsBlock(params: {
   readonly url: URL;
   readonly mode: 'private' | 'public';
@@ -369,6 +380,7 @@ export async function resolveRouteHeadTagsBlock(params: {
   }
 
   const spec = resolveBrandSpec(siteConfig);
+  const canonicalOrigin = resolveCanonicalOrigin(spec.canonicalUrl, url.origin);
   const canReadEntities = mode === 'public' || hasPrivateArchiveViewerAccess(principal);
 
   if (!canReadEntities) {
@@ -379,8 +391,8 @@ export async function resolveRouteHeadTagsBlock(params: {
     return renderRouteOgHeadTags({
       metadata: genericMeta,
       siteName: spec.siteName,
-      canonicalUrl: `${url.origin}${url.pathname}`,
-      absoluteImageUrl: toAbsoluteOriginUrl(url.origin, genericMeta.imagePath),
+      canonicalUrl: `${canonicalOrigin}${url.pathname}`,
+      absoluteImageUrl: toAbsoluteOriginUrl(canonicalOrigin, genericMeta.imagePath),
     });
   }
 
@@ -405,7 +417,7 @@ export async function resolveRouteHeadTagsBlock(params: {
   return renderRouteOgHeadTags({
     metadata,
     siteName: spec.siteName,
-    canonicalUrl: `${url.origin}${url.pathname}`,
-    absoluteImageUrl: toAbsoluteOriginUrl(url.origin, metadata.imagePath),
+    canonicalUrl: `${canonicalOrigin}${url.pathname}`,
+    absoluteImageUrl: toAbsoluteOriginUrl(canonicalOrigin, metadata.imagePath),
   });
 }

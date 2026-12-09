@@ -88,7 +88,7 @@ export function createResvgOgImageRasterizer(options?: ResvgOgImageRasterizerOpt
         const rendered = resvg.render();
         try {
           const png = rendered.asPng();
-          return new Uint8Array(png.buffer, png.byteOffset, png.byteLength);
+          return new Uint8Array(png);
         } finally {
           rendered.free();
         }

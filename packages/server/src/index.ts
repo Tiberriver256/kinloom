@@ -115,6 +115,7 @@ export {
   normalizeServerRouteTemplate,
   type OAuthFailureReason,
   type OgImageCache,
+  type OgImageCacheGetOptions,
   type OgImageCachePutOptions,
   type OgImageRasterizeOptions,
   type OgImageRasterizer,

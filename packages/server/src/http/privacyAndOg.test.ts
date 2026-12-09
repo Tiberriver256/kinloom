@@ -11,9 +11,10 @@ import { describe, expect, it, vi } from 'vitest';
 import { createInMemoryServerPorts, InMemoryOgImageCache } from '../adapters/inMemory.js';
 import { createSharpOgImageRasterizer } from '../adapters/sharpOgRasterizer.js';
 import { sha256Hex } from '../crypto.js';
-import type { OgImageRasterizer } from './pluginLifecycle.js';
+import type { OgImageCache, OgImageRasterizer } from './pluginLifecycle.js';
 import { createKinloomServer } from './router.js';
 import {
+  handleDynamicOgRequest,
   MAX_OG_VIGNETTE_BYTES,
   PRIVATE_OG_CACHE_CONTROL,
   PUBLIC_OG_CACHE_CONTROL,
@@ -817,5 +818,183 @@ describe('portable /privacy, /og/*.png, and HTML head rewriting on createKinloom
 
     // Unclosed <head opening tag
     expect(rewriteHtmlHeadWithOgTags('<head', injected)).toBe('<head');
+  });
+
+  it('derives og:url and og:image from spec.canonicalUrl behind preview or proxy domains', async () => {
+    const { resolveRouteHeadTagsBlock } = await import('./ogHeadRewrite.js');
+    const configWithCanonical = parseKinloomConfig({
+      schemaVersion: 1,
+      site: {
+        title: 'Alder Creek Family Archive',
+        familyName: 'Alder',
+        gedcomSourceName: 'ALDER_ARCHIVE',
+        canonicalUrl: 'https://archive.example.org/app',
+      },
+      brand: { dynamicOg: true },
+      privacy: { livingCutoffYears: 101, referenceYear: 2026 },
+    });
+    const ports = createInMemoryServerPorts(configWithCanonical);
+    await seedArchive(ports);
+
+    const publicTags = await resolveRouteHeadTagsBlock({
+      url: new URL(`https://preview-123.workers.dev/person/${deceased.id}`),
+      mode: 'public',
+      principal: { kind: 'anonymous' },
+      siteConfig: configWithCanonical,
+      entityStore: ports.repository,
+      clock: ports.clock,
+    });
+    expect(publicTags).toContain(
+      `<meta property="og:url" content="https://archive.example.org/person/${deceased.id}" />`
+    );
+    expect(publicTags).toContain(
+      `<meta property="og:image" content="https://archive.example.org/og/person/${deceased.id}.png" />`
+    );
+    expect(publicTags).toContain(
+      `<meta name="twitter:image" content="https://archive.example.org/og/person/${deceased.id}.png" />`
+    );
+
+    const privateAnonTags = await resolveRouteHeadTagsBlock({
+      url: new URL(`https://preview-123.workers.dev/person/${deceased.id}`),
+      mode: 'private',
+      principal: { kind: 'anonymous' },
+      siteConfig: configWithCanonical,
+      entityStore: ports.repository,
+      clock: ports.clock,
+    });
+    expect(privateAnonTags).toContain(
+      `<meta property="og:url" content="https://archive.example.org/person/${deceased.id}" />`
+    );
+    expect(privateAnonTags).toContain(
+      '<meta property="og:image" content="https://archive.example.org/og/site.png" />'
+    );
+
+    const malformedCanonicalConfig = {
+      ...configWithCanonical,
+      site: {
+        ...configWithCanonical.site,
+        canonicalUrl: 'not-a-valid-url',
+      },
+    };
+    const fallbackTags = await resolveRouteHeadTagsBlock({
+      url: new URL('https://preview-123.workers.dev/tree'),
+      mode: 'public',
+      principal: { kind: 'anonymous' },
+      siteConfig: malformedCanonicalConfig,
+      entityStore: ports.repository,
+      clock: ports.clock,
+    });
+    expect(fallbackTags).toContain(
+      '<meta property="og:url" content="https://preview-123.workers.dev/tree" />'
+    );
+    expect(fallbackTags).toContain(
+      '<meta property="og:image" content="https://preview-123.workers.dev/og/tree.png" />'
+    );
+  });
+
+  it('forwards waitUntil through createDynamicOgRouteHandler to ogImageCache.get and ogImageCache.put', async () => {
+    const siteConfig = makeDynamicOgSiteConfig(true);
+    const ports = createInMemoryServerPorts(siteConfig);
+    await seedArchive(ports);
+
+    const getWaitUntilCalls: boolean[] = [];
+    const putWaitUntilCalls: boolean[] = [];
+    const backing = new InMemoryOgImageCache();
+    const spyCache: OgImageCache = {
+      async get(cacheKey, options) {
+        getWaitUntilCalls.push(typeof options?.waitUntil === 'function');
+        return backing.get(cacheKey, options);
+      },
+      async put(cacheKey, pngBytes, options) {
+        putWaitUntilCalls.push(typeof options?.waitUntil === 'function');
+        await backing.put(cacheKey, pngBytes, options);
+      },
+    };
+
+    const server = createKinloomServer({
+      siteConfig,
+      ports: {
+        ...ports,
+        ogImageRasterizer: {
+          async rasterizeSvgToPng() {
+            return TINY_PNG_BYTES;
+          },
+        },
+        ogImageCache: spyCache,
+      },
+      sessionSecret,
+      mode: 'public',
+    });
+
+    const waitUntil = vi.fn();
+    const res = await server.fetch(new Request(`${origin}/og/person/${deceased.id}.png`), {
+      waitUntil,
+    });
+    expect(res.status).toBe(200);
+    expect(getWaitUntilCalls).toEqual([true]);
+    expect(putWaitUntilCalls).toEqual([true]);
+
+    const treeRes = await server.fetch(new Request(`${origin}/og/tree.png`), {
+      waitUntil,
+    });
+    expect(treeRes.status).toBe(200);
+    expect(getWaitUntilCalls).toEqual([true, true]);
+    expect(putWaitUntilCalls).toEqual([true, true]);
+  });
+
+  it('re-renders once without vignette when PNG exceeds 300 KiB and falls back on rasterize timeout', async () => {
+    const siteConfig = makeDynamicOgSiteConfig(true);
+    const ports = createInMemoryServerPorts(siteConfig);
+    await seedArchive(ports);
+
+    const renderedSvgs: string[] = [];
+    const oversizedPng = new Uint8Array(305 * 1024);
+    oversizedPng.set(PNG_MAGIC, 0);
+
+    const budgetRes = await handleDynamicOgRequest({
+      pathname: `/og/person/${deceased.id}.png`,
+      origin,
+      headOnly: false,
+      isSecure: true,
+      mode: 'public',
+      siteConfig,
+      repository: ports.repository,
+      mediaStore: ports.mediaStore,
+      ogImageRasterizer: {
+        async rasterizeSvgToPng(svg) {
+          renderedSvgs.push(svg);
+          return svg.includes('<image ') ? oversizedPng : TINY_PNG_BYTES;
+        },
+      },
+    });
+    expect(budgetRes?.status).toBe(200);
+    expect(renderedSvgs).toHaveLength(2);
+    expect(renderedSvgs[0]).toContain('<image ');
+    expect(renderedSvgs[1]).not.toContain('<image ');
+    const budgetBytes = new Uint8Array(await budgetRes!.arrayBuffer());
+    expect(budgetBytes.byteLength).toBe(TINY_PNG_BYTES.byteLength);
+
+    // Timeout falls back cleanly to /og-default.png
+    const timeoutRes = await handleDynamicOgRequest({
+      pathname: '/og/site.png',
+      origin,
+      headOnly: false,
+      isSecure: true,
+      mode: 'public',
+      siteConfig,
+      repository: ports.repository,
+      rasterizeTimeoutMs: 25,
+      assetHandler: createStubAssetHandler(),
+      ogImageRasterizer: {
+        async rasterizeSvgToPng() {
+          return new Promise<Uint8Array>(() => {
+            // Intentionally never settles to verify timeout fallback.
+          });
+        },
+      },
+    });
+    expect(timeoutRes?.status).toBe(200);
+    expect(timeoutRes?.headers.get('content-type')).toBe('image/png');
+    expect(new Uint8Array(await timeoutRes!.arrayBuffer())).toEqual(TINY_PNG_BYTES);
   });
 });

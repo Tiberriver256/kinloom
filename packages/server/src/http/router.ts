@@ -573,6 +573,7 @@ export function createKinloomServer(config: KinloomServerConfig): KinloomServer 
       segments,
       auth,
       telemetry,
+      ...(waitUntil ? { waitUntil } : {}),
     };
 
     for (const handle of routeHandlers) {

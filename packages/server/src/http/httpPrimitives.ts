@@ -13,6 +13,7 @@ export interface HttpRequestContext {
   readonly segments: readonly string[];
   readonly auth: ResolvedAuthContext;
   readonly telemetry?: ServerRequestTelemetryTracker | undefined;
+  readonly waitUntil?: ((promise: Promise<unknown>) => void) | undefined;
 }
 
 export type HttpRouteHandler = (ctx: HttpRequestContext) => Promise<Response | null>;

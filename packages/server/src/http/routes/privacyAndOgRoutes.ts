@@ -27,6 +27,7 @@ const DEFAULT_ZERO_TRACKER_BULLET =
   'This archive embeds zero tracking pixels or behavioral analytics trackers.';
 
 export const MAX_OG_VIGNETTE_BYTES = 512 * 1024;
+export const DEFAULT_OG_RASTERIZE_TIMEOUT_MS = 5_000;
 export const PUBLIC_OG_CACHE_CONTROL = 'public, max-age=3600, stale-while-revalidate=86400';
 export const PRIVATE_OG_CACHE_CONTROL = 'private, no-store';
 
@@ -410,6 +411,35 @@ export interface DynamicOgRequestOptions {
   readonly ogImageCache?: OgImageCache | undefined;
   readonly waitUntil?: ((promise: Promise<unknown>) => void) | undefined;
   readonly clock?: Clock | undefined;
+  readonly rasterizeTimeoutMs?: number | undefined;
+}
+
+async function rasterizeSvgWithTimeout(
+  rasterizer: OgImageRasterizer,
+  svg: string,
+  timeoutMs: number
+): Promise<Uint8Array> {
+  const effectiveTimeoutMs =
+    Number.isFinite(timeoutMs) && timeoutMs > 0 ? timeoutMs : DEFAULT_OG_RASTERIZE_TIMEOUT_MS;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeoutPromise = new Promise<never>((_resolve, reject) => {
+    timer = setTimeout(() => {
+      reject(new Error(`OG image rasterization timed out after ${effectiveTimeoutMs}ms`));
+    }, effectiveTimeoutMs);
+  });
+  try {
+    return await Promise.race([
+      rasterizer.rasterizeSvgToPng(svg, {
+        width: KINLOOM_OG_DIMENSIONS.width,
+        height: KINLOOM_OG_DIMENSIONS.height,
+      }),
+      timeoutPromise,
+    ]);
+  } finally {
+    if (timer !== undefined) {
+      clearTimeout(timer);
+    }
+  }
 }
 
 function buildPngResponse(params: {
@@ -571,6 +601,7 @@ export async function handleDynamicOgRequest(options: DynamicOgRequestOptions): 
     ogImageCache,
     waitUntil,
     clock,
+    rasterizeTimeoutMs = DEFAULT_OG_RASTERIZE_TIMEOUT_MS,
   } = options;
   const mode = options.mode ?? 'private';
   const origin = options.origin ?? 'https://archive.example.test';
@@ -632,7 +663,7 @@ export async function handleDynamicOgRequest(options: DynamicOgRequestOptions): 
 
     let cached: Uint8Array | null = null;
     try {
-      cached = await ogImageCache.get(cacheKey);
+      cached = await ogImageCache.get(cacheKey, waitUntil ? { waitUntil } : undefined);
     } catch {
       // Cache read failure should never fail the OG image response.
       cached = null;
@@ -660,6 +691,7 @@ export async function handleDynamicOgRequest(options: DynamicOgRequestOptions): 
 
   const spec = resolveBrandSpec(siteConfig);
   let svg: string;
+  let renderSvgWithoutVignette: (() => string) | null = null;
 
   if (parsed.kind === 'site') {
     svg = renderSiteCardSvg(siteConfig);
@@ -701,7 +733,7 @@ export async function handleDynamicOgRequest(options: DynamicOgRequestOptions): 
       const placeName = place.full_name.trim() || place.name.trim() || 'Historical Place';
       const subtitle = place.summary?.trim() || `${place.place_type} in ${spec.title}`;
       const vignetteDataUri = await resolveVignetteDataUri(place.photo_url, mediaStore);
-      svg = renderOgCardSvg({
+      const baseCardOptions = {
         kicker: spec.title,
         title: placeName,
         subtitle,
@@ -709,8 +741,14 @@ export async function handleDynamicOgRequest(options: DynamicOgRequestOptions): 
         footerCredit: spec.footerCredit,
         surface: spec.surface,
         accent: spec.accent,
+      };
+      svg = renderOgCardSvg({
+        ...baseCardOptions,
         ...(vignetteDataUri ? { vignetteDataUri } : {}),
       });
+      if (vignetteDataUri) {
+        renderSvgWithoutVignette = () => renderOgCardSvg(baseCardOptions);
+      }
     }
   } else {
     const person = await lookupPerson(repository, parsed.id);
@@ -729,7 +767,7 @@ export async function handleDynamicOgRequest(options: DynamicOgRequestOptions): 
       const lifespan = formatDeceasedLifespan(person);
       const portraitCandidate = person.thumb_url?.trim() || person.portrait_url?.trim() || null;
       const vignetteDataUri = await resolveVignetteDataUri(portraitCandidate, mediaStore);
-      svg = renderOgCardSvg({
+      const baseCardOptions = {
         kicker: spec.title,
         title: person.full_name.trim() || 'Historical Person',
         subtitle: lifespan,
@@ -737,17 +775,27 @@ export async function handleDynamicOgRequest(options: DynamicOgRequestOptions): 
         footerCredit: spec.footerCredit,
         surface: spec.surface,
         accent: spec.accent,
+      };
+      svg = renderOgCardSvg({
+        ...baseCardOptions,
         ...(vignetteDataUri ? { vignetteDataUri } : {}),
       });
+      if (vignetteDataUri) {
+        renderSvgWithoutVignette = () => renderOgCardSvg(baseCardOptions);
+      }
     }
   }
 
   let pngBytes: Uint8Array;
   try {
-    pngBytes = await ogImageRasterizer.rasterizeSvgToPng(svg, {
-      width: KINLOOM_OG_DIMENSIONS.width,
-      height: KINLOOM_OG_DIMENSIONS.height,
-    });
+    pngBytes = await rasterizeSvgWithTimeout(ogImageRasterizer, svg, rasterizeTimeoutMs);
+    if (pngBytes.byteLength > KINLOOM_OG_DIMENSIONS.recommendedMaxBytes && renderSvgWithoutVignette) {
+      pngBytes = await rasterizeSvgWithTimeout(
+        ogImageRasterizer,
+        renderSvgWithoutVignette(),
+        rasterizeTimeoutMs
+      );
+    }
   } catch {
     return buildFallbackOgPngResponse({
       assetHandler,
@@ -897,6 +945,7 @@ export function createDynamicOgRouteHandler(
       assetHandler,
       ogImageRasterizer,
       ogImageCache,
+      waitUntil: ctx.waitUntil,
       clock,
     });
   };

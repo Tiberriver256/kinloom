@@ -1,5 +1,10 @@
 import type { ArchiveRepository, Clock, KinloomSiteConfig, PrivacyConfig } from '@kinloom/core';
-import type { KinloomServerPorts, OgImageCache, OgImageCachePutOptions } from '../http/pluginLifecycle.js';
+import type {
+  KinloomServerPorts,
+  OgImageCache,
+  OgImageCacheGetOptions,
+  OgImageCachePutOptions,
+} from '../http/pluginLifecycle.js';
 import { InMemoryAccessAndTalkStore } from './inMemory/accessAndTalkStore.js';
 import { FakeAuthProvider, InMemoryEmailSender } from './inMemory/authAndEmailFakes.js';
 import {
@@ -79,7 +84,7 @@ export const InMemoryArchiveRepository = class InMemoryArchiveRepository {
 export class InMemoryOgImageCache implements OgImageCache {
   private readonly entries = new Map<string, Uint8Array>();
 
-  async get(cacheKey: string): Promise<Uint8Array | null> {
+  async get(cacheKey: string, _options?: OgImageCacheGetOptions): Promise<Uint8Array | null> {
     const existing = this.entries.get(cacheKey);
     return existing ? new Uint8Array(existing) : null;
   }

@@ -367,6 +367,107 @@ describe('worker dynamic OG WASM PNG rasterizer and cache', () => {
       })
     );
     expect(readPngDimensions(defaultPng)).toEqual({ width: 1200, height: 630 });
+    // Returned Uint8Array must be an independent owned copy, not a view over WASM linear memory
+    expect(defaultPng.byteOffset).toBe(0);
+    expect(defaultPng.buffer.byteLength).toBe(defaultPng.byteLength);
+  });
+
+  it('registers R2-hit edge cache backfill with waitUntil when provided and awaits cleanly otherwise', async () => {
+    const r2Bytes = new Uint8Array(PNG_MAGIC);
+    const mockBucket = {
+      async head() {
+        return null;
+      },
+      async get(key: string) {
+        return {
+          key,
+          size: r2Bytes.byteLength,
+          etag: '"r2-hit"',
+          uploaded: new Date(),
+          body: new ReadableStream(),
+          bodyUsed: false,
+          async arrayBuffer() {
+            return r2Bytes.buffer.slice(0);
+          },
+          async text() {
+            return '';
+          },
+        } as R2ObjectBody;
+      },
+      async put() {
+        return null;
+      },
+      async delete() {},
+    } as unknown as R2Bucket;
+
+    let backfillSettled = false;
+    let resolveBackfill!: () => void;
+    const deferredBackfill = new Promise<void>((resolve) => {
+      resolveBackfill = () => {
+        backfillSettled = true;
+        resolve();
+      };
+    });
+
+    const cacheWithWaitUntil = createCloudflareOgImageCache({
+      bucket: mockBucket,
+      edgeCache: {
+        async match() {
+          return undefined;
+        },
+        async put() {
+          await deferredBackfill;
+        },
+      },
+    });
+
+    const scheduledPromises: Promise<unknown>[] = [];
+    const hitBytes = await cacheWithWaitUntil.get('og/v1/site/r1.png', {
+      waitUntil(promise) {
+        scheduledPromises.push(promise);
+      },
+    });
+    expect(hitBytes).toEqual(r2Bytes);
+    expect(scheduledPromises).toHaveLength(1);
+    expect(backfillSettled).toBe(false);
+    resolveBackfill();
+    await scheduledPromises[0];
+    expect(backfillSettled).toBe(true);
+
+    // Without waitUntil, get() awaits edge backfill before returning
+    let awaitedPutFinished = false;
+    const cacheWithoutWaitUntil = createCloudflareOgImageCache({
+      bucket: mockBucket,
+      edgeCache: {
+        async match() {
+          return undefined;
+        },
+        async put() {
+          await Promise.resolve();
+          awaitedPutFinished = true;
+        },
+      },
+    });
+    const hitWithoutWaitUntil = await cacheWithoutWaitUntil.get('og/v1/site/r1.png');
+    expect(hitWithoutWaitUntil).toEqual(r2Bytes);
+    expect(awaitedPutFinished).toBe(true);
+  });
+
+  it('stores bundled OG fonts in alphanumeric-only hex encoding without / or + word-boundary delimiters', async () => {
+    const { readFileSync } = await import('node:fs');
+    const { getBundledOgFontBuffers } = await import('./adapters/ogFontData.js');
+    const sourceText = readFileSync(resolve(WORKER_PKG_DIR, 'src/adapters/ogFontData.ts'), 'utf8');
+    const hexLiterals = [...sourceText.matchAll(/'([0-9a-f]{1000,})'/g)];
+    expect(hexLiterals).toHaveLength(3);
+    for (const match of hexLiterals) {
+      expect(match[1]).not.toMatch(/[^0-9a-f]/);
+    }
+    const buffers = getBundledOgFontBuffers();
+    expect(buffers).toHaveLength(3);
+    for (const buf of buffers) {
+      // Standard TrueType sfnt version 0x00010000
+      expect(Array.from(buf.slice(0, 4))).toEqual([0x00, 0x01, 0x00, 0x00]);
+    }
   });
 
   it('normalizes r2Prefix, cacheOrigin, and cacheKey in linear time without ReDoS', async () => {

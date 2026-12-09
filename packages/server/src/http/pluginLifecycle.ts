@@ -132,12 +132,16 @@ export interface OgImageRasterizer {
   rasterizeSvgToPng(svg: string, options?: OgImageRasterizeOptions): Promise<Uint8Array>;
 }
 
+export interface OgImageCacheGetOptions {
+  readonly waitUntil?: ((promise: Promise<unknown>) => void) | undefined;
+}
+
 export interface OgImageCachePutOptions {
   readonly waitUntil?: ((promise: Promise<unknown>) => void) | undefined;
 }
 
 export interface OgImageCache {
-  get(cacheKey: string): Promise<Uint8Array | null>;
+  get(cacheKey: string, options?: OgImageCacheGetOptions): Promise<Uint8Array | null>;
   put(cacheKey: string, pngBytes: Uint8Array, options?: OgImageCachePutOptions): Promise<void>;
 }
 

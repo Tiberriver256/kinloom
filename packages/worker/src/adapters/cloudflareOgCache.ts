@@ -1,4 +1,4 @@
-import type { OgImageCache, OgImageCachePutOptions } from '@kinloom/server';
+import type { OgImageCache, OgImageCacheGetOptions, OgImageCachePutOptions } from '@kinloom/server';
 import { PUBLIC_OG_CACHE_CONTROL } from '@kinloom/server';
 import type { R2Bucket } from '../types.js';
 
@@ -86,7 +86,7 @@ export function createCloudflareOgImageCache(options?: CloudflareOgImageCacheOpt
   }
 
   return {
-    async get(cacheKey: string): Promise<Uint8Array | null> {
+    async get(cacheKey: string, getOptions?: OgImageCacheGetOptions): Promise<Uint8Array | null> {
       const edgeCache = getEdgeCache();
       const cacheReq = buildEdgeCacheRequest(cacheOrigin, cacheKey);
 
@@ -113,7 +113,14 @@ export function createCloudflareOgImageCache(options?: CloudflareOgImageCacheOpt
             if (buf.byteLength > 0) {
               const bytes = new Uint8Array(buf);
               if (edgeCache) {
-                void edgeCache.put(cacheReq, buildEdgeCacheResponse(bytes)).catch(() => undefined);
+                const backfill = edgeCache
+                  .put(cacheReq, buildEdgeCacheResponse(bytes))
+                  .catch(() => undefined);
+                if (getOptions?.waitUntil) {
+                  getOptions.waitUntil(backfill);
+                } else {
+                  await backfill;
+                }
               }
               return bytes;
             }
