@@ -5,6 +5,7 @@ import { Link, useNavigate, useParams } from 'react-router-dom';
 import { ArchivalEmptyState, ArchivalModal, ArchivalToast } from '../../components/ArchivalPrimitives.js';
 import { ExplorerTopBar } from '../../components/ExplorerTopBar.js';
 import { KinloomFooter } from '../../components/KinloomFooter.js';
+import { useOptionalArchiveUi } from '../../context/ArchiveUiContext.js';
 import { cx } from '../../lib/cx.js';
 import {
   clampBeatIndex,
@@ -170,6 +171,8 @@ const DocumentaryPlayer: React.FC<{
   readonly story: DocumentaryStory;
   readonly citationsById: ReadonlyMap<string, StoryCitation>;
 }> = ({ story, citationsById }) => {
+  const archiveUi = useOptionalArchiveUi();
+  const singleKeyShortcutsEnabled = archiveUi?.singleKeyShortcutsEnabled ?? true;
   const reducedMotion = usePrefersReducedMotion();
   const [beatIndex, setBeatIndex] = useState(0);
   const [playing, setPlaying] = useState(false);
@@ -284,7 +287,13 @@ const DocumentaryPlayer: React.FC<{
       } else if (event.key === 'ArrowLeft') {
         event.preventDefault();
         selectBeat(beatIndex - 1);
-      } else if (event.key.toLowerCase() === 'c') {
+      } else if (
+        singleKeyShortcutsEnabled &&
+        !event.ctrlKey &&
+        !event.metaKey &&
+        !event.altKey &&
+        event.key.toLowerCase() === 'c'
+      ) {
         event.preventDefault();
         setCaptionsVisible((v) => !v);
       }
@@ -293,7 +302,7 @@ const DocumentaryPlayer: React.FC<{
     return (): void => {
       window.removeEventListener('keydown', onKeyDown);
     };
-  }, [beatIndex, selectBeat, togglePlay]);
+  }, [beatIndex, selectBeat, togglePlay, singleKeyShortcutsEnabled]);
 
   if (!activeBeat) {
     return null;

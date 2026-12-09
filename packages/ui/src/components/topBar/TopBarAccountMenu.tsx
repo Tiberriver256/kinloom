@@ -319,6 +319,37 @@ const AppearanceRadioGroup: React.FC<{
   );
 };
 
+const KeyboardPreferencesGroup: React.FC<{
+  readonly singleKeyShortcutsEnabled: boolean;
+  readonly setSingleKeyShortcutsEnabled: (enabled: boolean) => void;
+}> = ({ singleKeyShortcutsEnabled, setSingleKeyShortcutsEnabled }) => (
+  <li>
+    <hr className={cx(wikiChromeStyles, 'topbar-account-divider')} style={{ border: 0 }} />
+    <div className={cx(wikiChromeStyles, 'topbar-menu-group')} role="group" aria-label="Keyboard preferences">
+      <div className={cx(wikiChromeStyles, 'topbar-theme-group-label')} aria-hidden="true">
+        Keyboard
+      </div>
+      <button
+        type="button"
+        role="switch"
+        aria-checked={singleKeyShortcutsEnabled}
+        className={cx(
+          wikiChromeStyles,
+          `topbar-account-item topbar-shortcut-switch ${singleKeyShortcutsEnabled ? 'active' : ''}`
+        )}
+        onClick={() => {
+          setSingleKeyShortcutsEnabled(!singleKeyShortcutsEnabled);
+        }}
+      >
+        <span>Single-key shortcuts</span>
+        <span className={cx(wikiChromeStyles, 'topbar-shortcut-switch-state')} aria-hidden="true">
+          {singleKeyShortcutsEnabled ? 'On' : 'Off'}
+        </span>
+      </button>
+    </div>
+  </li>
+);
+
 const MobileGuideMenuSection: React.FC<{
   readonly onOpenGuide: () => void;
   readonly onOpenChecklist: () => void;
@@ -383,6 +414,8 @@ export interface TopBarAccountMenuProps {
   readonly preference: TopBarThemePreference;
   readonly systemTheme: 'light' | 'dark';
   readonly setPreference: (pref: TopBarThemePreference) => void;
+  readonly singleKeyShortcutsEnabled?: boolean;
+  readonly setSingleKeyShortcutsEnabled?: (enabled: boolean) => void;
   readonly onCloseAccount: () => void;
   readonly onOpenShareModal: (mode: 'archive' | 'page') => void;
   readonly onTopBarShare: () => void;
@@ -414,6 +447,8 @@ export const TopBarAccountMenu: React.FC<TopBarAccountMenuProps> = ({
   preference,
   systemTheme,
   setPreference,
+  singleKeyShortcutsEnabled = true,
+  setSingleKeyShortcutsEnabled,
   onCloseAccount,
   onOpenShareModal,
   onTopBarShare,
@@ -496,6 +531,13 @@ export const TopBarAccountMenu: React.FC<TopBarAccountMenuProps> = ({
       )}
 
       <AppearanceRadioGroup preference={preference} systemTheme={systemTheme} setPreference={setPreference} />
+
+      {setSingleKeyShortcutsEnabled && (
+        <KeyboardPreferencesGroup
+          singleKeyShortcutsEnabled={singleKeyShortcutsEnabled}
+          setSingleKeyShortcutsEnabled={setSingleKeyShortcutsEnabled}
+        />
+      )}
 
       {isSignedInMember && hasLogout && (
         <li className={cx(topBarStyles, 'topbar-disclosure-danger-item')}>

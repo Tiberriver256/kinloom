@@ -20,6 +20,7 @@ export interface LightboxFolioDrawerProps {
   readonly rotation: LightboxRotationDeg;
   readonly opticalFilter: LightboxOpticalFilter;
   readonly rulerOn: boolean;
+  readonly singleKeyShortcutsEnabled?: boolean;
   readonly onToggleOpen: () => void;
   readonly onRotate: () => void;
   readonly onSetFilter: (filter: LightboxOpticalFilter) => void;
@@ -62,6 +63,7 @@ const DrawerLensTools: React.FC<{
   readonly rotation: LightboxRotationDeg;
   readonly opticalFilter: LightboxOpticalFilter;
   readonly rulerOn: boolean;
+  readonly singleKeyShortcutsEnabled: boolean;
   readonly onRotate: () => void;
   readonly onSetFilter: (filter: LightboxOpticalFilter) => void;
   readonly onToggleRuler: () => void;
@@ -72,6 +74,7 @@ const DrawerLensTools: React.FC<{
   rotation,
   opticalFilter,
   rulerOn,
+  singleKeyShortcutsEnabled,
   onRotate,
   onSetFilter,
   onToggleRuler,
@@ -131,7 +134,11 @@ const DrawerLensTools: React.FC<{
 
     {zoom > LIGHTBOX_MIN_ZOOM && (
       <div className={cx(styles, 'archival-lightbox-drawer-section')}>
-        <div className={cx(styles, 'archival-lightbox-drawer-label')}>3×3 Loupe Quadrant (Keys 1–9)</div>
+        <div className={cx(styles, 'archival-lightbox-drawer-label')}>
+          {singleKeyShortcutsEnabled
+            ? '3×3 Loupe Quadrant (Keys 1–9)'
+            : '3×3 Loupe Quadrant (Single-key shortcuts off)'}
+        </div>
         <div className={cx(styles, 'archival-lightbox-quad-grid')}>
           {LIGHTBOX_QUADRANTS.map((q) => (
             <button
@@ -164,6 +171,7 @@ export const LightboxFolioDrawer: React.FC<LightboxFolioDrawerProps> = ({
   rotation,
   opticalFilter,
   rulerOn,
+  singleKeyShortcutsEnabled = true,
   onToggleOpen,
   onRotate,
   onSetFilter,
@@ -222,6 +230,7 @@ export const LightboxFolioDrawer: React.FC<LightboxFolioDrawerProps> = ({
               rotation={rotation}
               opticalFilter={opticalFilter}
               rulerOn={rulerOn}
+              singleKeyShortcutsEnabled={singleKeyShortcutsEnabled}
               onRotate={onRotate}
               onSetFilter={onSetFilter}
               onToggleRuler={onToggleRuler}

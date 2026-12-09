@@ -31,6 +31,30 @@ function stripUndefinedProps<T extends object>(obj: T): T {
   return out as T;
 }
 
+export const SINGLE_KEY_SHORTCUTS_STORAGE_KEY = 'kinloom-single-key-shortcuts';
+
+export function readStoredSingleKeyShortcutsPreference(): boolean {
+  if (typeof window === 'undefined') {
+    return true;
+  }
+  try {
+    return window.localStorage.getItem(SINGLE_KEY_SHORTCUTS_STORAGE_KEY) !== 'false';
+  } catch {
+    return true;
+  }
+}
+
+function persistSingleKeyShortcutsPreference(enabled: boolean): void {
+  if (typeof window === 'undefined') {
+    return;
+  }
+  try {
+    window.localStorage.setItem(SINGLE_KEY_SHORTCUTS_STORAGE_KEY, enabled ? 'true' : 'false');
+  } catch {
+    // Restricted storage contexts still update in-memory state.
+  }
+}
+
 export interface ArchiveUiContextValue {
   activeYear: number | null;
   setActiveYear: (y: number | null) => void;
@@ -49,6 +73,8 @@ export interface ArchiveUiContextValue {
   setInviteBannerVisible: (visible: boolean) => void;
   inlineGuideBannerVisible: boolean;
   setInlineGuideBannerVisible: (visible: boolean) => void;
+  singleKeyShortcutsEnabled: boolean;
+  setSingleKeyShortcutsEnabled: (enabled: boolean) => void;
 }
 
 const ArchiveUiContext = createContext<ArchiveUiContextValue | null>(null);
@@ -62,6 +88,27 @@ export const ArchiveUiProvider: React.FC<{ children: React.ReactNode }> = ({ chi
   const [searchOpen, setSearchOpen] = useState(false);
   const [inviteBannerVisible, setInviteBannerVisible] = useState(false);
   const [inlineGuideBannerVisible, setInlineGuideBannerVisible] = useState(false);
+  const [singleKeyShortcutsEnabled, setSingleKeyShortcutsEnabledState] = useState<boolean>(() =>
+    readStoredSingleKeyShortcutsPreference()
+  );
+
+  const setSingleKeyShortcutsEnabled = useCallback((enabled: boolean) => {
+    setSingleKeyShortcutsEnabledState(enabled);
+    persistSingleKeyShortcutsPreference(enabled);
+  }, []);
+
+  useEffect(() => {
+    const onStorage = (event: StorageEvent): void => {
+      if (event.key !== SINGLE_KEY_SHORTCUTS_STORAGE_KEY && event.key !== null) {
+        return;
+      }
+      setSingleKeyShortcutsEnabledState(event.newValue !== 'false');
+    };
+    window.addEventListener('storage', onStorage);
+    return (): void => {
+      window.removeEventListener('storage', onStorage);
+    };
+  }, []);
 
   const openSourceReader = useCallback(
     (req: SourceReaderRequestInput) => {
@@ -111,7 +158,14 @@ export const ArchiveUiProvider: React.FC<{ children: React.ReactNode }> = ({ chi
           }
           return !prev;
         });
-      } else if (e.key === '/' && !inInput && !e.metaKey && !e.ctrlKey && !e.altKey) {
+      } else if (
+        singleKeyShortcutsEnabled &&
+        e.key === '/' &&
+        !inInput &&
+        !e.metaKey &&
+        !e.ctrlKey &&
+        !e.altKey
+      ) {
         e.preventDefault();
         ensureReadings();
         setSearchOpen(true);
@@ -121,7 +175,7 @@ export const ArchiveUiProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     return (): void => {
       window.removeEventListener('keydown', onKeyDown);
     };
-  }, [ensureReadings]);
+  }, [ensureReadings, singleKeyShortcutsEnabled]);
 
   const pushPivot = useCallback((crumb: PivotCrumb) => {
     setPivotTrail((prev) => {
@@ -149,6 +203,8 @@ export const ArchiveUiProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       setInviteBannerVisible,
       inlineGuideBannerVisible,
       setInlineGuideBannerVisible,
+      singleKeyShortcutsEnabled,
+      setSingleKeyShortcutsEnabled,
     }),
     [
       activeYear,
@@ -165,6 +221,8 @@ export const ArchiveUiProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       closeSearch,
       inviteBannerVisible,
       inlineGuideBannerVisible,
+      singleKeyShortcutsEnabled,
+      setSingleKeyShortcutsEnabled,
     ]
   );
 

@@ -88,6 +88,92 @@
   outline-offset: 2px;
 }
 
+.guide-shortcut-pref {
+  margin-top: 14px;
+  padding: 12px 14px;
+  border: var(--border-width-thin) solid var(--border-control);
+  border-radius: var(--radius-sm);
+  background: var(--surface-linen);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+}
+
+.guide-shortcut-pref-copy {
+  min-width: 0;
+}
+
+.guide-shortcut-pref-label {
+  display: block;
+  font-family: var(--font-ui);
+  font-size: var(--text-sm);
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.guide-shortcut-pref-desc {
+  margin: 4px 0 0;
+  font-size: var(--text-xs);
+  line-height: 1.45;
+  color: var(--text-secondary);
+}
+
+.guide-switch {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: var(--control-height-md);
+  padding: 4px 10px 4px 6px;
+  border: var(--border-width-thin) solid var(--border-control);
+  border-radius: var(--radius-pill);
+  background: var(--surface-card);
+  color: var(--text-primary);
+  font-family: var(--font-ui);
+  font-size: var(--text-xs);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.guide-switch:focus-visible {
+  outline: var(--border-width-emphasis) solid var(--action-focus);
+  outline-offset: 2px;
+}
+
+.guide-switch-track {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  width: 32px;
+  height: 18px;
+  border-radius: var(--radius-pill);
+  background: var(--border-control);
+  transition: background-color 140ms ease;
+}
+
+.guide-switch:global(.is-checked) .guide-switch-track {
+  background: var(--surface-header);
+}
+
+.guide-switch-thumb {
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: var(--surface-card);
+  transform: translateX(2px);
+  transition: transform 140ms ease;
+}
+
+.guide-switch:global(.is-checked) .guide-switch-thumb {
+  transform: translateX(16px);
+}
+
+.guide-switch-state {
+  min-width: 20px;
+  text-align: left;
+}
+
 .guide-shortcut-list {
   list-style: none;
   margin: 16px 0 0;
