@@ -5,7 +5,7 @@ import { useArchiveData } from '../../context/ArchiveDataContext.js';
 import { useOptionalOnboarding } from '../../context/OnboardingContext.js';
 import { useDialogFocusTrap } from '../../hooks/useDialogFocusTrap.js';
 import { cx } from '../../lib/cx.js';
-import { resolveInitialTutorialChapterId, type TutorialMediaDisplayMode } from '../../lib/tutorialModel.js';
+import type { TutorialMediaDisplayMode } from '../../lib/tutorialModel.js';
 import styles from './TutorialModal.module.css';
 import {
   findNextIncompleteChapterId,
@@ -17,6 +17,7 @@ import {
   TutorialModalHeader,
   TutorialStepStage,
   useTutorialDialogListeners,
+  useTutorialModalSessionState,
 } from './TutorialModalParts.js';
 
 export interface TutorialModalProps {
@@ -35,35 +36,26 @@ export const TutorialModal: React.FC<TutorialModalProps> = ({ reducedMotionOverr
     [onboarding?.state.completed_chapter_ids]
   );
 
-  const openSessionKey = open ? (onboarding?.activeTutorialChapterId ?? '__open__') : null;
-  const [prevOpenSessionKey, setPrevOpenSessionKey] = useState<string | null>(null);
-  const [selectedChapterId, setSelectedChapterId] = useState<string | null>(null);
-  const [stepIndex, setStepIndex] = useState(0);
-  const [mobileRailOpen, setMobileRailOpen] = useState(false);
-  const [suppressAutoOpenChecked, setSuppressAutoOpenChecked] = useState(true);
+  const {
+    selectedChapterId,
+    setSelectedChapterId,
+    stepIndex,
+    setStepIndex,
+    mobileRailOpen,
+    setMobileRailOpen,
+    suppressAutoOpenChecked,
+    setSuppressAutoOpenChecked,
+  } = useTutorialModalSessionState({
+    open,
+    activeTutorialChapterId: onboarding?.activeTutorialChapterId,
+    catalog,
+    ensureTutorialCatalogLoaded: onboarding?.ensureTutorialCatalogLoaded,
+  });
+
   const [stageModeOverride, setStageModeOverride] = useState<{
     readonly key: string;
     readonly kind: TutorialMediaDisplayMode['kind'];
   } | null>(null);
-
-  const ensureTutorialCatalogLoaded = onboarding?.ensureTutorialCatalogLoaded;
-  useEffect(() => {
-    if (open) {
-      ensureTutorialCatalogLoaded?.();
-    }
-  }, [open, ensureTutorialCatalogLoaded]);
-
-  if (openSessionKey !== prevOpenSessionKey) {
-    setPrevOpenSessionKey(openSessionKey);
-    if (open && catalog) {
-      setSelectedChapterId(resolveInitialTutorialChapterId(catalog, onboarding?.activeTutorialChapterId));
-      setStepIndex(0);
-      setMobileRailOpen(false);
-      setSuppressAutoOpenChecked(true);
-    }
-  } else if (open && catalog && catalog.chapters.length > 0 && selectedChapterId === null) {
-    setSelectedChapterId(resolveInitialTutorialChapterId(catalog, onboarding?.activeTutorialChapterId));
-  }
 
   const shellRef = useRef<HTMLDivElement | null>(null);
   const stageRef = useRef<HTMLElement | null>(null);
