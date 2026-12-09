@@ -932,13 +932,17 @@ describe('volumePlanner branch coverage', () => {
     expect(resCompact.pages.some((p) => p.segments.some((s) => s.isContinuation))).toBe(true);
 
     // Custom non-SourceRecord items with HTML inline tags and word-only mega citation
+    const wordOnlyLabel = `WordOnly ${Array.from({ length: 180 }, (_, i) => `token${i}`).join(' ')}`;
     const customItems = [
-      { label: `WordOnly ${Array.from({ length: 180 }, (_, i) => `token${i}`).join(' ')}` },
-      { label: 'Plain short note with <em>emphasis</em> and <br/> break.' },
+      { html: wordOnlyLabel, text: wordOnlyLabel },
+      {
+        html: 'Plain short note with <em>emphasis</em> and <br/> break.',
+        text: 'Plain short note with emphasis and  break.',
+      },
     ];
     const resTrade = paginateScholarlyEndnotes(customItems, tradeGeom, (item) => ({
-      html: item.label,
-      text: item.label.replace(/<[^>]+>/g, ''),
+      html: item.html,
+      text: item.text,
     }));
     expect(resTrade.pages.length).toBeGreaterThanOrEqual(1);
   });
