@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { createInMemoryServerPorts } from '../../adapters/inMemory.js';
 import { createOpenFinancePlugin, OPEN_FINANCE_PLUGIN_ID } from '../../plugins/openFinance.js';
 import { KINLOOM_SERVER_VERSION } from '../../version.js';
+import { normalizeServerRouteTemplate } from '../pluginLifecycle.js';
 import { createKinloomServer } from '../router.js';
 import { getSessionCookieName, signSessionToken } from '../session.js';
 import { buildUnauthenticatedPrivateShellConfig } from './wikiRoutes.js';
@@ -183,5 +184,172 @@ describe('GET/HEAD /api/health and GET /api/site-config routes', () => {
       })
     );
     expect(snap304.status).toBe(304);
+  });
+
+  it('serves GET /api/bootstrap with privacy-safe shell for anonymous private callers and full hydrated payload for authorized callers', async () => {
+    expect(normalizeServerRouteTemplate('/api/bootstrap')).toBe('/api/bootstrap');
+
+    const fullSiteConfig = parseKinloomConfig({
+      schemaVersion: 1,
+      site: {
+        title: 'Hawthorne Family Archive',
+        familyName: 'Hawthorne',
+        gedcomSourceName: 'HAWTHORNE_ARCHIVE',
+        description: 'Private archival explorer.',
+      },
+      theme: { accent: '#3B5998' },
+      brand: { siteName: 'Hawthorne Crest', surface: 'parchment' },
+      pronunciations: {
+        Hawthorne: { phonetic: 'HAW-thorn' },
+      },
+      branches: [
+        {
+          id: 'hawthorne',
+          label: 'Hawthorne Line',
+          surnames: ['Hawthorne'],
+          lineageGroups: ['ancestor'],
+          supportsDirectMode: true,
+        },
+      ],
+    });
+
+    const ports = createInMemoryServerPorts(fullSiteConfig);
+    await ports.repository.upsertUser({
+      email: 'steward@hawthorne.archive.example',
+      display_name: 'Archive Steward',
+      role: 'admin',
+      added_by: 'bootstrap',
+      added_at: '2026-11-29T00:00:00Z',
+      last_login_at: null,
+    });
+    const invite = await ports.repository.createInvite({
+      token: 'inv_bootstrap_viewer',
+      label: 'Family Reunion Guest',
+      created_by: 'steward@hawthorne.archive.example',
+      created_at: '2026-11-29T00:00:00Z',
+      expires_at: null,
+      revoked_at: null,
+      uses: 0,
+      last_used_at: null,
+    });
+
+    const mockMcpPlugin = {
+      id: 'kinloom-mcp-server',
+      name: 'MCP Server',
+      version: '1.0.0',
+      getStatus: async () => ({ status: 'active' as const, summary: 'Active' }),
+      getReadonlySettings: async () => ({ auth_mode: 'oauth' }),
+    };
+
+    const privateServer = createKinloomServer({
+      siteConfig: fullSiteConfig,
+      mode: 'private',
+      ports: { ...ports, plugins: [createOpenFinancePlugin(), mockMcpPlugin] },
+      sessionSecret: SESSION_SECRET,
+    });
+
+    // 1. Unauthenticated private caller receives redacted shell config, anonymous session,
+    //    canReadArchive=false, and NO pronunciations or onboarding.
+    const anonPrivate = await privateServer.fetch(new Request(`${ORIGIN}/api/bootstrap`));
+    expect(anonPrivate.status).toBe(200);
+    expect(anonPrivate.headers.get('cache-control')).toBe('private, no-store');
+    expect(anonPrivate.headers.get('vary')).toBe('Cookie, Authorization');
+    const anonPrivateBody = (await anonPrivate.json()) as Record<string, unknown>;
+    expect(anonPrivateBody['mode']).toBe('private');
+    expect(anonPrivateBody['authenticated']).toBe(false);
+    expect(anonPrivateBody['enabledServerPlugins']).toEqual([OPEN_FINANCE_PLUGIN_ID, 'kinloom-mcp-server']);
+    expect((anonPrivateBody['siteConfig'] as KinloomSiteConfig).branches).toEqual([]);
+    expect((anonPrivateBody['siteConfig'] as KinloomSiteConfig).pronunciations).toBeUndefined();
+    expect(anonPrivateBody['session']).toEqual({ authenticated: false, principal_kind: 'anonymous' });
+    expect((anonPrivateBody['capabilities'] as { canReadArchive?: boolean }).canReadArchive).toBe(false);
+    expect(anonPrivateBody['pronunciations']).toBeUndefined();
+    expect(anonPrivateBody['onboarding']).toBeUndefined();
+
+    // 2. Authenticated user on private archive receives full config, MCP capability,
+    //    merged pronunciations, and onboarding session state.
+    const adminCookie = await makeAdminCookie('steward@hawthorne.archive.example');
+    const authPrivate = await privateServer.fetch(
+      new Request(`${ORIGIN}/api/bootstrap`, { headers: { cookie: adminCookie } })
+    );
+    expect(authPrivate.status).toBe(200);
+    expect(authPrivate.headers.get('cache-control')).toBe('private, no-store');
+    expect(authPrivate.headers.get('vary')).toBe('Cookie, Authorization');
+    const authPrivateBody = (await authPrivate.json()) as {
+      siteConfig: KinloomSiteConfig;
+      mode: string;
+      authenticated: boolean;
+      session: { authenticated: boolean; principal_kind: string; email?: string; role?: string };
+      capabilities: {
+        canReadArchive?: boolean;
+        canEdit: boolean;
+        hasMcp?: boolean;
+        mcpEndpointUrl?: string;
+        mcpAuthMode?: string;
+      };
+      pronunciations: Record<string, { phonetic?: string }>;
+      onboarding: { state: unknown; is_first_login: boolean; should_auto_open_tutorial_modal: boolean };
+    };
+    expect(authPrivateBody.mode).toBe('private');
+    expect(authPrivateBody.authenticated).toBe(true);
+    expect(authPrivateBody.siteConfig.branches).toHaveLength(1);
+    expect(authPrivateBody.session).toMatchObject({
+      authenticated: true,
+      principal_kind: 'user',
+      email: 'steward@hawthorne.archive.example',
+      role: 'admin',
+    });
+    expect(authPrivateBody.capabilities.canReadArchive).toBe(true);
+    expect(authPrivateBody.capabilities.canEdit).toBe(true);
+    expect(authPrivateBody.capabilities.hasMcp).toBe(true);
+    expect(authPrivateBody.capabilities.mcpEndpointUrl).toBe(`${ORIGIN}/mcp`);
+    expect(authPrivateBody.capabilities.mcpAuthMode).toBe('oauth');
+    expect(authPrivateBody.pronunciations['Hawthorne']?.phonetic).toBe('HAW-thorn');
+    expect(authPrivateBody.onboarding).toBeDefined();
+    expect(typeof authPrivateBody.onboarding.is_first_login).toBe('boolean');
+
+    // 3. Invite viewer on private archive receives full config and pronunciations, omits onboarding.
+    const inviteToken = await signSessionToken({
+      secret: SESSION_SECRET,
+      clock: {
+        now: () => new Date('2026-11-29T12:00:00Z'),
+        nowIso: () => '2026-11-29T12:00:00.000Z',
+        currentYear: () => 2026,
+      },
+      ttlSeconds: 3600,
+      payload: { kind: 'invite_viewer', invite_token: invite.token, label: invite.label },
+    });
+    const inviteCookie = `${getSessionCookieName(true)}=${inviteToken}`;
+    const inviteRes = await privateServer.fetch(
+      new Request(`${ORIGIN}/api/bootstrap`, { headers: { cookie: inviteCookie } })
+    );
+    expect(inviteRes.status).toBe(200);
+    expect(inviteRes.headers.get('cache-control')).toBe('private, no-store');
+    expect(inviteRes.headers.get('vary')).toBe('Cookie, Authorization');
+    const inviteBody = (await inviteRes.json()) as Record<string, unknown>;
+    expect(inviteBody['authenticated']).toBe(true);
+    expect((inviteBody['siteConfig'] as KinloomSiteConfig).branches).toHaveLength(1);
+    expect((inviteBody['capabilities'] as { canReadArchive?: boolean }).canReadArchive).toBe(true);
+    expect(inviteBody['pronunciations']).toBeDefined();
+    expect(inviteBody['onboarding']).toBeUndefined();
+
+    // 4. Anonymous visitor on public archive receives full config, canReadArchive=true,
+    //    and merged pronunciations, with no onboarding.
+    const publicServer = createKinloomServer({
+      siteConfig: fullSiteConfig,
+      mode: 'public',
+      ports,
+      sessionSecret: SESSION_SECRET,
+    });
+    const anonPublic = await publicServer.fetch(new Request(`${ORIGIN}/api/bootstrap`));
+    expect(anonPublic.status).toBe(200);
+    expect(anonPublic.headers.get('cache-control')).toBe('no-store');
+    expect(anonPublic.headers.get('vary')).toBe('Cookie, Authorization');
+    const anonPublicBody = (await anonPublic.json()) as Record<string, unknown>;
+    expect(anonPublicBody['mode']).toBe('public');
+    expect(anonPublicBody['authenticated']).toBe(false);
+    expect((anonPublicBody['siteConfig'] as KinloomSiteConfig).branches).toHaveLength(1);
+    expect((anonPublicBody['capabilities'] as { canReadArchive?: boolean }).canReadArchive).toBe(true);
+    expect(anonPublicBody['pronunciations']).toBeDefined();
+    expect(anonPublicBody['onboarding']).toBeUndefined();
   });
 });

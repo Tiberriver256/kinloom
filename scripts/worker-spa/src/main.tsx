@@ -1,26 +1,46 @@
 import '@kinloom/ui/styles/archival.css';
-import { type ArchiveDataSource, type KinloomSiteConfig, parseKinloomConfig } from '@kinloom/core';
+import {
+  type ArchiveDataSource,
+  type KinloomSiteConfig,
+  type OnboardingSessionResponse,
+  type Pronunciation,
+  parseKinloomConfig,
+} from '@kinloom/core';
 import {
   createNarrativeAudioPlugin,
   createStoriesUiPlugin,
+  type InitialAuthState,
   installGlobalErrorHandlers,
   KinloomApp,
   type KinloomUiPlugin,
 } from '@kinloom/ui';
-import { createHttpWikiDataSource } from '@kinloom/ui/adapters/httpWikiDataSource';
+import {
+  createHttpWikiDataSource,
+  parseOnboardingSessionResponse,
+  parsePronunciationLexiconResponse,
+  parseSessionResponse,
+} from '@kinloom/ui/adapters/httpWikiDataSource';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import ReactDOM from 'react-dom/client';
 
-interface SiteConfigEnvelope {
+export interface BootstrapEnvelope {
   readonly siteConfig: KinloomSiteConfig;
   readonly authenticated: boolean;
   readonly enabledServerPlugins: readonly string[] | null;
+  readonly authState?: InitialAuthState | undefined;
+  readonly pronunciations?: Readonly<Record<string, Pronunciation>> | undefined;
+  readonly onboarding?: OnboardingSessionResponse | undefined;
 }
 
-interface RawSiteConfigResponse {
+interface RawBootstrapResponse {
   readonly siteConfig?: unknown;
   readonly authenticated?: unknown;
   readonly enabledServerPlugins?: unknown;
+  readonly session?: unknown;
+  readonly capabilities?: unknown;
+  readonly authProviders?: unknown;
+  readonly pronunciations?: unknown;
+  readonly onboarding?: unknown;
 }
 
 function buildFallbackSiteConfig(): KinloomSiteConfig {
@@ -35,49 +55,86 @@ function buildFallbackSiteConfig(): KinloomSiteConfig {
   });
 }
 
-function isRawSiteConfigResponse(value: unknown): value is RawSiteConfigResponse {
+function buildFallbackEnvelope(): BootstrapEnvelope {
+  return {
+    siteConfig: buildFallbackSiteConfig(),
+    authenticated: false,
+    enabledServerPlugins: null,
+  };
+}
+
+function isRawBootstrapResponse(value: unknown): value is RawBootstrapResponse {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
-async function fetchRuntimeSiteConfig(): Promise<SiteConfigEnvelope> {
+function parseBootstrapPayload(raw: unknown): BootstrapEnvelope {
+  if (!isRawBootstrapResponse(raw) || raw.siteConfig === undefined) {
+    return buildFallbackEnvelope();
+  }
+  const siteConfig = parseKinloomConfig(raw.siteConfig);
+  const authenticated = Boolean(raw.authenticated);
+  const enabledServerPlugins = Array.isArray(raw.enabledServerPlugins)
+    ? raw.enabledServerPlugins.filter((id): id is string => typeof id === 'string')
+    : null;
+
+  let authState: InitialAuthState | undefined;
+  if (raw.session !== undefined && raw.capabilities !== undefined) {
+    try {
+      authState = parseSessionResponse(raw);
+    } catch {
+      authState = undefined;
+    }
+  }
+
+  let pronunciations: Readonly<Record<string, Pronunciation>> | undefined;
+  if (raw.pronunciations !== undefined) {
+    try {
+      pronunciations = parsePronunciationLexiconResponse(raw);
+    } catch {
+      pronunciations = undefined;
+    }
+  }
+
+  let onboarding: OnboardingSessionResponse | undefined;
+  if (raw.onboarding !== undefined) {
+    try {
+      onboarding = parseOnboardingSessionResponse(raw.onboarding);
+    } catch {
+      onboarding = undefined;
+    }
+  }
+
+  return {
+    siteConfig,
+    authenticated,
+    enabledServerPlugins,
+    ...(authState !== undefined ? { authState } : {}),
+    ...(pronunciations !== undefined ? { pronunciations } : {}),
+    ...(onboarding !== undefined ? { onboarding } : {}),
+  };
+}
+
+export async function fetchRuntimeBootstrap(
+  fetchImpl: typeof fetch = (input, init) => globalThis.fetch(input, init)
+): Promise<BootstrapEnvelope> {
+  const init: RequestInit = {
+    credentials: 'same-origin',
+    headers: {
+      accept: 'application/json',
+    },
+  };
   try {
-    const res = await globalThis.fetch('/api/site-config', {
-      credentials: 'same-origin',
-      headers: {
-        accept: 'application/json',
-      },
-    });
+    let res = await fetchImpl('/api/bootstrap', init);
+    if (res.status === 404) {
+      res = await fetchImpl('/api/site-config', init);
+    }
     if (!res.ok) {
-      return {
-        siteConfig: buildFallbackSiteConfig(),
-        authenticated: false,
-        enabledServerPlugins: null,
-      };
+      return buildFallbackEnvelope();
     }
     const raw: unknown = await res.json();
-    if (!isRawSiteConfigResponse(raw) || raw.siteConfig === undefined) {
-      return {
-        siteConfig: buildFallbackSiteConfig(),
-        authenticated: false,
-        enabledServerPlugins: null,
-      };
-    }
-    const siteConfig = parseKinloomConfig(raw.siteConfig);
-    const authenticated = Boolean(raw.authenticated);
-    const enabledServerPlugins = Array.isArray(raw.enabledServerPlugins)
-      ? raw.enabledServerPlugins.filter((id): id is string => typeof id === 'string')
-      : null;
-    return {
-      siteConfig,
-      authenticated,
-      enabledServerPlugins,
-    };
+    return parseBootstrapPayload(raw);
   } catch {
-    return {
-      siteConfig: buildFallbackSiteConfig(),
-      authenticated: false,
-      enabledServerPlugins: null,
-    };
+    return buildFallbackEnvelope();
   }
 }
 
@@ -116,14 +173,17 @@ async function loadUiPlugins(
   return plugins;
 }
 
-const WorkerSpaRoot: React.FC<{
-  readonly initialEnvelope: SiteConfigEnvelope;
+export const WorkerSpaRoot: React.FC<{
+  readonly initialEnvelope: BootstrapEnvelope;
   readonly initialPlugins: readonly KinloomUiPlugin[];
-}> = ({ initialEnvelope, initialPlugins }) => {
-  const [envelope, setEnvelope] = useState<SiteConfigEnvelope>(initialEnvelope);
+  readonly fetchImpl?: typeof fetch;
+  readonly initialEntries?: string[];
+}> = ({ initialEnvelope, initialPlugins, fetchImpl, initialEntries }) => {
+  const [envelope, setEnvelope] = useState<BootstrapEnvelope>(initialEnvelope);
   const [uiPlugins, setUiPlugins] = useState<readonly KinloomUiPlugin[]>(initialPlugins);
   const authenticatedRef = useRef<boolean>(initialEnvelope.authenticated);
   authenticatedRef.current = envelope.authenticated;
+  const initialCapabilitiesRef = useRef(initialEnvelope.authState?.capabilities);
 
   useEffect(() => {
     if (envelope.siteConfig.site.title) {
@@ -132,10 +192,12 @@ const WorkerSpaRoot: React.FC<{
   }, [envelope.siteConfig.site.title]);
 
   const dataSource = useMemo<ArchiveDataSource>(() => {
+    const resolvedFetch: typeof fetch = fetchImpl ?? ((input, init) => globalThis.fetch(input, init));
     const httpDs = createHttpWikiDataSource({
       apiBaseUrl: '',
       assetBaseUrl: '/',
-      fetchImpl: (input, init) => globalThis.fetch(input, init),
+      initialCapabilities: initialCapabilitiesRef.current,
+      fetchImpl: resolvedFetch,
     });
 
     const originalGetSession = httpDs.getSession.bind(httpDs);
@@ -143,19 +205,30 @@ const WorkerSpaRoot: React.FC<{
       async getSession(options?: { signal?: AbortSignal }) {
         const sessionInfo = await originalGetSession(options);
         if (!authenticatedRef.current && sessionInfo.session.principal_kind !== 'anonymous') {
-          const refreshed = await fetchRuntimeSiteConfig();
+          const refreshed = await fetchRuntimeBootstrap(resolvedFetch);
           const refreshedPlugins = await loadUiPlugins(refreshed.enabledServerPlugins);
           authenticatedRef.current = refreshed.authenticated;
           setUiPlugins(refreshedPlugins);
           setEnvelope(refreshed);
+        } else if (authenticatedRef.current && sessionInfo.session.principal_kind === 'anonymous') {
+          authenticatedRef.current = false;
         }
         return sessionInfo;
       },
     }) as ArchiveDataSource;
-  }, []);
+  }, [fetchImpl]);
 
   return (
-    <KinloomApp siteConfig={envelope.siteConfig} dataSource={dataSource} plugins={uiPlugins} baseUrl="/" />
+    <KinloomApp
+      siteConfig={envelope.siteConfig}
+      dataSource={dataSource}
+      plugins={uiPlugins}
+      baseUrl="/"
+      initialAuthState={envelope.authState}
+      initialPronunciations={envelope.pronunciations}
+      initialOnboarding={envelope.onboarding}
+      {...(initialEntries ? { initialEntries } : {})}
+    />
   );
 };
 
@@ -165,7 +238,7 @@ async function bootstrap(): Promise<void> {
   if (!rootElement) {
     throw new Error('Root element #root not found');
   }
-  const initialEnvelope = await fetchRuntimeSiteConfig();
+  const initialEnvelope = await fetchRuntimeBootstrap();
   const initialPlugins = await loadUiPlugins(initialEnvelope.enabledServerPlugins);
   if (initialEnvelope.siteConfig.site.title) {
     document.title = initialEnvelope.siteConfig.site.title;
@@ -177,4 +250,6 @@ async function bootstrap(): Promise<void> {
   );
 }
 
-void bootstrap();
+if (typeof document !== 'undefined' && document.querySelector('#root')) {
+  void bootstrap();
+}
