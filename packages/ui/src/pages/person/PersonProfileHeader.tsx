@@ -7,14 +7,15 @@ import type { RelativeCreateContext } from '../../components/wiki/CreateEntityMo
 import { cx } from '../../lib/cx.js';
 import { resolvePersonPortraitUrl } from '../../lib/personPortrait.js';
 import { isRedactedLivingPlaceholder } from '../../lib/tree/types.js';
-import { KINLOOM_VOCABULARY } from '../../lib/vocabulary.js';
 import personStyles from '../PersonPage.module.css';
 import {
+  hasFamilyStripContent,
+  hasResidenceStripContent,
   PersonHeaderCompletenessAndCitation,
-  PersonHeaderFamilyStrip,
+  PersonHeaderFamilyResidenceDisclosure,
   PersonHeaderPortrait,
   PersonHeaderPronunciation,
-  PersonHeaderResidenceStrip,
+  PersonHeaderSecondaryNotes,
 } from './PersonProfileHeaderParts.js';
 import { extractBirthYearForLiving, type ImmediateFamilySummary } from './personViewModel.js';
 
@@ -37,17 +38,6 @@ export interface PersonProfileHeaderProps {
   readonly onOpenRelativeModal: (ctx: RelativeCreateContext) => void;
 }
 
-function formatCompactYearRange(birthEdtf?: string | null, deathEdtf?: string | null): string {
-  const b = birthEdtf?.match(/\d{4}/)?.[0] ?? '?';
-  const d = deathEdtf?.match(/\d{4}/)?.[0] ?? '?';
-  return `${b}–${d}`;
-}
-
-function formatNamesakeLabel(other: Person): string {
-  const cleanName = other.full_name.replace(/\s*\(\d{4}(?:[–-]\d{4})?\)\s*$/, '').trim();
-  return `${cleanName} (${formatCompactYearRange(other.birth_edtf, other.death_edtf)})`;
-}
-
 export function formatPersonHeaderLifespan(birthEdtf?: string | null, deathEdtf?: string | null): string {
   const birth = birthEdtf?.trim() || '?';
   const death = deathEdtf?.trim() || '?';
@@ -64,6 +54,8 @@ function resolveHeaderLifespanText(person: Person, isRedactedPerson: boolean): s
   return formatPersonHeaderLifespan(person.birth_edtf, person.death_edtf);
 }
 
+const EMPTY_NAMESAKES: readonly Person[] = [];
+
 export const PersonProfileHeader: React.FC<PersonProfileHeaderProps> = ({
   person,
   portraitUrl,
@@ -76,7 +68,7 @@ export const PersonProfileHeader: React.FC<PersonProfileHeaderProps> = ({
   immediateFamily,
   residenceSpans,
   placesById,
-  namesakes = [],
+  namesakes = EMPTY_NAMESAKES,
   onOpenPortraitLightbox,
   onEditPronunciation,
   onOpenRelativeModal,
@@ -90,6 +82,10 @@ export const PersonProfileHeader: React.FC<PersonProfileHeaderProps> = ({
     !person.is_living && person.full_name !== 'Living'
       ? resolvePersonPronunciation(person, pronunciations)
       : null;
+
+  const hasFamily = hasFamilyStripContent(canEdit, immediateFamily);
+  const hasResidences = hasResidenceStripContent(residenceSpans, placesById);
+  const showDisclosure = hasFamily || hasResidences;
 
   return (
     <header className={cx(personStyles, 'person-header')}>
@@ -119,21 +115,8 @@ export const PersonProfileHeader: React.FC<PersonProfileHeaderProps> = ({
               hasPrimarySource={person.has_primary_source}
             />
           </div>
-          {person.alt_names.length > 0 && (
-            <div className={cx(personStyles, 'person-alt-names')}>
-              {KINLOOM_VOCABULARY.person.alsoRecordedAs} {person.alt_names.join(', ')}
-            </div>
-          )}
-          {namesakes.length > 0 && (
-            <div className={cx(personStyles, 'person-alt-names')} data-testid="person-namesakes-strip">
-              Same name in archive:{' '}
-              {namesakes.map((other, idx) => (
-                <span key={other.id}>
-                  {idx > 0 ? ' · ' : ''}
-                  <Link to={`/person/${other.slug}`}>{formatNamesakeLabel(other)}</Link>
-                </span>
-              ))}
-            </div>
+          {!showDisclosure && (
+            <PersonHeaderSecondaryNotes altNames={person.alt_names} namesakes={namesakes} />
           )}
         </div>
         <div className={cx(personStyles, 'person-header-actions print-hide')}>
@@ -155,14 +138,18 @@ export const PersonProfileHeader: React.FC<PersonProfileHeaderProps> = ({
         </div>
       </div>
 
-      <PersonHeaderFamilyStrip
-        person={person}
-        canEdit={canEdit}
-        immediateFamily={immediateFamily}
-        onOpenRelativeModal={onOpenRelativeModal}
-      />
-
-      <PersonHeaderResidenceStrip residenceSpans={residenceSpans} placesById={placesById} />
+      {showDisclosure && (
+        <PersonHeaderFamilyResidenceDisclosure
+          person={person}
+          canEdit={canEdit}
+          immediateFamily={immediateFamily}
+          residenceSpans={residenceSpans}
+          placesById={placesById}
+          namesakes={namesakes}
+          hasBothStrips={hasFamily && hasResidences}
+          onOpenRelativeModal={onOpenRelativeModal}
+        />
+      )}
     </header>
   );
 };
