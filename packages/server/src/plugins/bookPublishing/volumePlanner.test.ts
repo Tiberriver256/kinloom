@@ -596,4 +596,92 @@ describe('planArchivalBookVolumes & chronological oldest-to-youngest splitting',
     expect(slice.sources).toHaveLength(12);
     expect(slice.places.length).toBeLessThanOrEqual(2);
   });
+
+  it('excludes living bridge parents from public volume rosters while preserving full cross-volume ancestralContext kinship', () => {
+    const { bundle: baseBundle, siteConfig } = makeLargeBundle(76);
+    const historicalPeople = baseBundle.people.map((person, idx) => {
+      const birthYear = 1750 + idx * 2;
+      const deathYear = birthYear + 65;
+      return {
+        ...person,
+        birth_edtf: `${birthYear}`,
+        birth_year: birthYear,
+        death_edtf: `${deathYear}`,
+        death_year: deathYear,
+      };
+    });
+    const livingBridgeParent = makeTestPerson(901, {
+      id: 'per_living_bridge_parent',
+      slug: 'living-bridge-parent',
+      full_name: 'Victor ConfidentialBridge',
+      given_name: 'Victor',
+      surname: 'ConfidentialBridge',
+      is_living: true,
+      birth_edtf: '1950-05-19',
+      birth_year: 1950,
+      death_edtf: '',
+      death_year: null,
+    });
+    const modernDeceasedChild = makeTestPerson(902, {
+      id: 'per_modern_deceased_child',
+      slug: 'modern-deceased-child',
+      full_name: 'Lucas ModernDescendant',
+      given_name: 'Lucas',
+      surname: 'ModernDescendant',
+      is_living: false,
+      birth_edtf: '1978-04-10',
+      birth_year: 1978,
+      death_edtf: '2021-11-03',
+      death_year: 2021,
+    });
+
+    const bridgeKinship = [
+      { from: 'per_1', to: 'per_2', relation: 'spouse' as const },
+      { from: 'per_1', to: 'per_living_bridge_parent', relation: 'parent' as const },
+      { from: 'per_2', to: 'per_living_bridge_parent', relation: 'parent' as const },
+      { from: 'per_living_bridge_parent', to: 'per_modern_deceased_child', relation: 'parent' as const },
+    ];
+
+    const multiGenBundle: ArchiveBundle = {
+      ...baseBundle,
+      people: [...historicalPeople, livingBridgeParent, modernDeceasedChild],
+      kinship: bridgeKinship,
+      meta: {
+        ...baseBundle.meta,
+        counts: {
+          ...baseBundle.meta.counts,
+          people: historicalPeople.length + 2,
+          living_redacted: 1,
+        },
+      },
+    };
+
+    for (const trimPreset of BOOK_TRIM_PRESET_IDS) {
+      const publicPlan = planArchivalBookVolumes({
+        bundle: multiGenBundle,
+        siteConfig,
+        options: { trimPreset, edition: 'public' },
+      });
+      expect(publicPlan.isMultiVolume).toBe(true);
+
+      const allPublicPlannedIds = publicPlan.volumes.flatMap((v) => v.personIds);
+      expect(allPublicPlannedIds).not.toContain('per_living_bridge_parent');
+      expect(publicPlan.volumes[0]?.personIds).toContain('per_1');
+      expect(publicPlan.volumes[0]?.personIds).toContain('per_2');
+
+      const finalVol = publicPlan.volumes[publicPlan.volumes.length - 1]!;
+      expect(finalVol.volumeNumber).toBeGreaterThanOrEqual(2);
+      expect(finalVol.personIds).toContain('per_modern_deceased_child');
+      expect(finalVol.personIds).not.toContain('per_1');
+
+      const finalSlice = filterBundleForBookVolume(multiGenBundle, finalVol.personIds);
+      expect(finalSlice.people.some((p) => p.id === 'per_living_bridge_parent')).toBe(false);
+      expect(finalSlice.ancestralContext?.people.length).toBe(multiGenBundle.people.length);
+      expect(finalSlice.ancestralContext?.kinship).toEqual(bridgeKinship);
+
+      // Re-slicing an already volume-scoped bundle preserves the full root ancestralContext losslessly
+      const resliced = filterBundleForBookVolume(finalSlice, ['per_modern_deceased_child']);
+      expect(resliced.ancestralContext).toEqual(finalSlice.ancestralContext);
+    }
+  });
 });
