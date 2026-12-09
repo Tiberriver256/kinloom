@@ -14,6 +14,7 @@ import {
   isChangeKind,
   type PrefetchedWriteContext,
   type PrivacyConfig,
+  type RawEvent,
   type RevisionBatchDigestMetadataPatch,
   type RevisionBatchMeta,
   type RevisionId,
@@ -25,6 +26,8 @@ import {
   type StewardReviewTargetKind,
   type StoredEntityRecord,
   type StoredEntityRow,
+  safeParseEntityPayload,
+  validateMediaForPrivacy,
 } from '@kinloom/core';
 import { KinloomHttpError, SystemClock } from '@kinloom/server';
 import type { D1Database, D1PreparedStatement } from '../../types.js';
@@ -571,6 +574,187 @@ export class D1EntityReadStore implements EntityReadStore, RevisionLogStore {
     }
 
     return living;
+  }
+
+  async isMediaUrlLinkedToLivingPerson(
+    mediaUrl: string,
+    livingPersonIds: ReadonlySet<string>
+  ): Promise<boolean> {
+    if (livingPersonIds.size === 0) {
+      return false;
+    }
+
+    const [mediaRowsRes, personRowsRes, revRowsRes] = await this.db.batch([
+      prepareD1Statement(
+        this.db,
+        `SELECT data_json
+           FROM entities
+          WHERE entity_type = 'media'
+            AND (
+              json_extract(data_json, '$.file') = ?
+              OR json_extract(data_json, '$.thumb_file') = ?
+              OR json_extract(data_json, '$.poster_url') = ?
+              OR json_extract(data_json, '$.transcript_url') = ?
+            )`
+      ).bind(mediaUrl, mediaUrl, mediaUrl, mediaUrl),
+      prepareD1Statement(
+        this.db,
+        `SELECT entity_id
+           FROM entities
+          WHERE entity_type = 'person'
+            AND (
+              json_extract(data_json, '$.portrait_url') = ?
+              OR json_extract(data_json, '$.thumb_url') = ?
+            )`
+      ).bind(mediaUrl, mediaUrl),
+      prepareD1Statement(
+        this.db,
+        `SELECT entity_type, entity_id, before_json, after_json
+           FROM revisions
+          WHERE (
+            entity_type = 'person'
+            AND (
+              json_extract(before_json, '$.portrait_url') = ?
+              OR json_extract(before_json, '$.thumb_url') = ?
+              OR json_extract(after_json, '$.portrait_url') = ?
+              OR json_extract(after_json, '$.thumb_url') = ?
+            )
+          ) OR (
+            entity_type = 'media'
+            AND (
+              json_extract(before_json, '$.file') = ?
+              OR json_extract(before_json, '$.thumb_file') = ?
+              OR json_extract(before_json, '$.poster_url') = ?
+              OR json_extract(before_json, '$.transcript_url') = ?
+              OR json_extract(after_json, '$.file') = ?
+              OR json_extract(after_json, '$.thumb_file') = ?
+              OR json_extract(after_json, '$.poster_url') = ?
+              OR json_extract(after_json, '$.transcript_url') = ?
+            )
+          )`
+      ).bind(
+        mediaUrl,
+        mediaUrl,
+        mediaUrl,
+        mediaUrl,
+        mediaUrl,
+        mediaUrl,
+        mediaUrl,
+        mediaUrl,
+        mediaUrl,
+        mediaUrl,
+        mediaUrl,
+        mediaUrl
+      ),
+    ]);
+
+    for (const rawRow of personRowsRes?.results ?? []) {
+      const entityId =
+        typeof rawRow === 'object' && rawRow !== null
+          ? (rawRow as { entity_id?: unknown }).entity_id
+          : undefined;
+      if (typeof entityId === 'string' && livingPersonIds.has(entityId)) {
+        return true;
+      }
+    }
+
+    const mediaPayloads: unknown[] = [];
+    for (const rawRow of mediaRowsRes?.results ?? []) {
+      const dataJson =
+        typeof rawRow === 'object' && rawRow !== null
+          ? (rawRow as { data_json?: unknown }).data_json
+          : undefined;
+      if (typeof dataJson === 'string') {
+        try {
+          mediaPayloads.push(JSON.parse(dataJson));
+        } catch {
+          return true;
+        }
+      }
+    }
+
+    for (const rawRow of revRowsRes?.results ?? []) {
+      if (typeof rawRow !== 'object' || rawRow === null) {
+        continue;
+      }
+      const rec = rawRow as {
+        entity_type?: unknown;
+        entity_id?: unknown;
+        before_json?: unknown;
+        after_json?: unknown;
+      };
+      if (rec.entity_type === 'person') {
+        if (typeof rec.entity_id === 'string' && livingPersonIds.has(rec.entity_id)) {
+          return true;
+        }
+      } else if (rec.entity_type === 'media') {
+        for (const rawJson of [rec.before_json, rec.after_json]) {
+          if (typeof rawJson === 'string') {
+            try {
+              const parsed: unknown = JSON.parse(rawJson);
+              if (
+                typeof parsed === 'object' &&
+                parsed !== null &&
+                ((parsed as Record<string, unknown>)['file'] === mediaUrl ||
+                  (parsed as Record<string, unknown>)['thumb_file'] === mediaUrl ||
+                  (parsed as Record<string, unknown>)['poster_url'] === mediaUrl ||
+                  (parsed as Record<string, unknown>)['transcript_url'] === mediaUrl)
+              ) {
+                mediaPayloads.push(parsed);
+              }
+            } catch {
+              return true;
+            }
+          }
+        }
+      }
+    }
+
+    const candidateEventIds = new Set<string>();
+    const parsedMediaItems = [];
+    for (const rawPayload of mediaPayloads) {
+      const parsed = safeParseEntityPayload('media', rawPayload);
+      if (!parsed.success) {
+        return true;
+      }
+      if (!validateMediaForPrivacy(parsed.data, livingPersonIds).ok) {
+        return true;
+      }
+      if (parsed.data.event_id) {
+        candidateEventIds.add(parsed.data.event_id);
+        parsedMediaItems.push(parsed.data);
+      }
+    }
+
+    if (candidateEventIds.size === 0) {
+      return false;
+    }
+
+    const eventKeys: EntityLookupKey[] = [...candidateEventIds].map((entityId) => ({
+      entityType: 'event',
+      entityId,
+    }));
+    const eventRows = await this.getEntitiesBatch(eventKeys);
+    const eventsById = new Map<string, Pick<RawEvent, 'id' | 'participants'>>();
+    for (const eventId of candidateEventIds) {
+      const row = eventRows.get(entityLookupCompositeKey('event', eventId));
+      if (row && !('edge' in row)) {
+        const parsedEv = safeParseEntityPayload('event', row.data);
+        if (parsedEv.success) {
+          eventsById.set(parsedEv.data.id, {
+            id: parsedEv.data.id,
+            participants: parsedEv.data.participants,
+          });
+        }
+      }
+    }
+
+    for (const media of parsedMediaItems) {
+      if (!validateMediaForPrivacy(media, livingPersonIds, eventsById).ok) {
+        return true;
+      }
+    }
+    return false;
   }
 
   async loadActiveSnapshot(): Promise<ArchiveRawSnapshot> {

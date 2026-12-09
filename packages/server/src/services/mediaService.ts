@@ -15,7 +15,9 @@ import {
   type RevisionAuthor,
   type RevisionRecord,
   type StoredMediaObject,
+  safeParseEntityPayload,
   toEntityPayload,
+  validateMediaForPrivacy,
   validateMediaSelection,
 } from '@kinloom/core';
 import { randomBytes, sha256Hex, toHex } from '../crypto.js';
@@ -115,6 +117,7 @@ export interface MediaServiceDeps {
   mediaStore: MediaStore;
   wikiWriteService: WikiWriteService;
   siteConfig: KinloomSiteConfig;
+  mode?: 'private' | 'public';
 }
 
 export function parseHttpByteRange(
@@ -191,12 +194,14 @@ export class MediaService {
   private readonly mediaStore: MediaStore;
   private readonly wikiWriteService: WikiWriteService;
   private readonly siteConfig: KinloomSiteConfig;
+  private readonly mode: 'private' | 'public';
 
   constructor(deps: MediaServiceDeps) {
     this.repository = deps.repository;
     this.mediaStore = deps.mediaStore;
     this.wikiWriteService = deps.wikiWriteService;
     this.siteConfig = deps.siteConfig;
+    this.mode = deps.mode ?? 'private';
   }
 
   async uploadMedia(params: {
@@ -366,6 +371,13 @@ export class MediaService {
     const prefix = params.prefix ?? 'media';
     const storeKey = `${prefix}/${trimmedKey}`;
 
+    if (prefix === 'media' && (this.mode === 'public' || this.siteConfig.privacy.stripLivingPortraits)) {
+      const isLivingLinked = await this.isMediaBlobLinkedToLiving(`/media/${trimmedKey}`);
+      if (isLivingLinked) {
+        throw new KinloomHttpError(404, 'NOT_FOUND', 'Media object was not found.');
+      }
+    }
+
     if (params.rangeHeader) {
       const head = await this.mediaStore.head(storeKey);
       if (!head.exists || head.sizeBytes === undefined) {
@@ -401,6 +413,56 @@ export class MediaService {
       throw new KinloomHttpError(404, 'NOT_FOUND', 'Media object was not found.');
     }
     return { status: 200, object };
+  }
+
+  private async isMediaBlobLinkedToLiving(mediaUrl: string): Promise<boolean> {
+    const livingPersonIds = await this.repository.getLivingPersonIds();
+    if (livingPersonIds.size === 0) {
+      return false;
+    }
+    if (this.repository.isMediaUrlLinkedToLivingPerson) {
+      return this.repository.isMediaUrlLinkedToLivingPerson(mediaUrl, livingPersonIds);
+    }
+
+    // Fallback for minimal EntityReadStore implementations without indexed media-URL lookup.
+    const snapshot = await this.repository.loadActiveSnapshot();
+    const eventsById = new Map<string, Pick<RawEvent, 'id' | 'participants'>>();
+    for (const row of snapshot.entities) {
+      if (row.entity_type === 'event') {
+        const parsedEv = safeParseEntityPayload('event', row.data);
+        if (parsedEv.success) {
+          eventsById.set(parsedEv.data.id, {
+            id: parsedEv.data.id,
+            participants: parsedEv.data.participants,
+          });
+        }
+      }
+    }
+
+    for (const row of snapshot.entities) {
+      if (row.entity_type === 'person' && livingPersonIds.has(row.entity_id)) {
+        if (row.data['portrait_url'] === mediaUrl || row.data['thumb_url'] === mediaUrl) {
+          return true;
+        }
+      } else if (row.entity_type === 'media') {
+        const matchesUrl =
+          row.data['file'] === mediaUrl ||
+          row.data['thumb_file'] === mediaUrl ||
+          row.data['poster_url'] === mediaUrl ||
+          row.data['transcript_url'] === mediaUrl;
+        if (!matchesUrl) {
+          continue;
+        }
+        const parsedMedia = safeParseEntityPayload('media', row.data);
+        if (
+          !parsedMedia.success ||
+          !validateMediaForPrivacy(parsedMedia.data, livingPersonIds, eventsById).ok
+        ) {
+          return true;
+        }
+      }
+    }
+    return false;
   }
 
   private async checkLivingPrivacy(media: MediaItem): Promise<void> {

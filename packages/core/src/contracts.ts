@@ -130,6 +130,12 @@ export interface EntityReadStore {
   getEntitiesBatch?(keys: readonly EntityLookupKey[]): Promise<Map<string, StoredEntityRecord | null>>;
   prefetchWriteContext?(keys: readonly EntityLookupKey[]): Promise<PrefetchedWriteContext>;
   getLivingPersonIds(): Promise<ReadonlySet<string>>;
+  /**
+   * Returns `true` when `mediaUrl` (for example `/media/<sha256>.png`) is referenced by any
+   * active or soft-deleted `media` entity, active or historical `person.portrait_url` /
+   * `thumb_url`, or media-linked event participant belonging to a currently living person.
+   */
+  isMediaUrlLinkedToLivingPerson?(mediaUrl: string, livingPersonIds: ReadonlySet<string>): Promise<boolean>;
   loadActiveSnapshot(): Promise<ArchiveRawSnapshot>;
 }
 
