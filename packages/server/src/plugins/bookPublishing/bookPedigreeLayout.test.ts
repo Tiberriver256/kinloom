@@ -777,4 +777,152 @@ describe('bookPedigreeLayout — compact contour solver, DP plate packer, and tr
       }
     }
   });
+
+  it('covers subtitle compaction, callout/spouse line wrapping, long names, legend formatting, and stacked plate layouts', () => {
+    // Empty and single-slot contours
+    const emptyChart: AhnentafelPedigreeChart = {
+      chartId: 'pedigree-empty',
+      chartCode: 'Chart 0',
+      title: 'Chart 0: Empty',
+      subtitle: 'Empty chart',
+      maxDepth: 1,
+      rootPersonId: 'p-0',
+      slots: [],
+      connectors: [],
+    };
+    const emptyContour = computeCompactPedigreeContour(emptyChart);
+    expect(emptyContour.uByAhnentafel.size).toBe(0);
+
+    const singleChart = makeSyntheticChart({
+      chartCode: 'Chart 1',
+      rootName: 'Supercalifragilisticexpialidocious',
+      ahnentafelNums: [1],
+      backRef: '← From Chart 1, #8 · VeryLongUnbrokenTokenWithoutSpacesForCalloutWrap',
+      spouseChartRef: 'm. Alexander Bartholomew Cornelius Montgomery-Smith · Chart 2B ({{CHART_PG:2B}})',
+      companionChartRef: 'Biological Line → Chart 1B ({{CHART_PG:1B}})',
+    });
+    expect(computeCompactPedigreeContour(singleChart).uByAhnentafel.size).toBe(1);
+
+    const calloutParenChart = makeSyntheticChart({
+      chartCode: 'Chart 2',
+      rootName: 'Alexander Bartholomew Cornelius Montgomery-Smith',
+      ahnentafelNums: [1, 2, 3],
+      backRef: '← From Chart 1, #4 ({{CHART_PG:1}})',
+      spouseChartRef: 'm. Elizabeth Anne Margaret Van Der Berg',
+    });
+
+    const calloutPlainParenChart = makeSyntheticChart({
+      chartCode: 'Chart 3',
+      rootName: 'Short Name',
+      ahnentafelNums: [1, 2, 4, 5],
+      backRef: '← From Chart 1, #6 (continuation reference text)',
+      spouseChartRef: 'm. Victoria Alexandra Josephine Catherine-Smythe · Chart 9 (page 120)',
+      adoptiveFromRoot: true,
+      redactedNums: new Set([4]),
+    });
+
+    const calloutPlainTextChart = makeSyntheticChart({
+      chartCode: 'Chart 4',
+      rootName: 'Another Ancestor With A Very Long Multiword Archival Name Here',
+      ahnentafelNums: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15],
+      backRef: 'ContinuationFromPreviousPedigreeWithoutAnyPunctuationOrDelimitersAtAll',
+      spouseChartRef: 'm. Mary Jane Doe · Charts 10 and 11 (extended family reference)',
+      continuationOn8: 'Chart 4A',
+    });
+
+    // Customize subtitles to hit every tier of compactMiniHeaderSubtitle
+    const subtitleVariants: readonly AhnentafelPedigreeChart[] = [
+      {
+        ...singleChart,
+        subtitle: 'Four-Generation Ancestor Pedigree · 15 documented ancestors · Generations I–IV',
+      },
+      {
+        ...calloutParenChart,
+        subtitle: 'Three-Generation Continuation · 7 documented ancestors · Generations II–IV',
+      },
+      {
+        ...calloutPlainParenChart,
+        subtitle: 'Two-Generation Ancestor Pedigree · 4 documented ancestors · Generations I–II',
+      },
+      {
+        ...calloutPlainTextChart,
+        subtitle: 'One-Generation Ancestor Pedigree · 1 documented ancestor',
+      },
+    ];
+
+    const customLegend: readonly BranchLegendEntry[] = [
+      { id: 'only-parens', label: '(Parenthetical Only)', color: '#1B2A4A' },
+      {
+        id: 'very-long',
+        label: 'ExtraordinarilyLongBranchNameWithoutSpacesAtAllForTruncation',
+        color: '#8C4A32',
+      },
+      {
+        id: 'multi-word-long',
+        label: 'Colonial New England Maritime Settlers of Massachusetts Bay',
+        color: '#2D6A4F',
+      },
+    ];
+
+    // Empty pack
+    expect(packPedigreeChartsIntoPlates([], { trimPreset: 'trade-6x9' })).toEqual([]);
+
+    // Pack across all trim presets
+    for (const trim of BOOK_TRIM_PRESET_IDS) {
+      const plates = packPedigreeChartsIntoPlates(subtitleVariants, { trimPreset: trim });
+      expect(plates.length).toBeGreaterThan(0);
+      for (const plate of plates) {
+        const svg = renderAhnentafelPedigreePlateSvg(plate, customLegend, {
+          trimPreset: trim,
+          interiorPageCount: 240,
+        });
+        expect(svg).toContain('<svg');
+        expect(svg).toContain('</svg>');
+      }
+    }
+
+    // Explicitly render stacked-1plus2, stacked-3up, stacked-2up, and single plate layouts on narrow width
+    const layouts: ReadonlyArray<{
+      layout: 'single' | 'stacked-2up' | 'stacked-3up' | 'stacked-1plus2';
+      charts: readonly AhnentafelPedigreeChart[];
+    }> = [
+      { layout: 'single', charts: [subtitleVariants[3]!] },
+      { layout: 'stacked-2up', charts: [subtitleVariants[0]!, subtitleVariants[1]!] },
+      { layout: 'stacked-3up', charts: [subtitleVariants[0]!, subtitleVariants[1]!, subtitleVariants[2]!] },
+      {
+        layout: 'stacked-1plus2',
+        charts: [subtitleVariants[3]!, subtitleVariants[0]!, subtitleVariants[1]!],
+      },
+    ];
+
+    for (const entry of layouts) {
+      const svg = renderAhnentafelPedigreePlateSvg(
+        {
+          plateId: `plate-${entry.layout}`,
+          layout: entry.layout,
+          heading: 'Pedigree Plate',
+          subtitle: 'Synthetic layout test',
+          charts: entry.charts,
+        },
+        customLegend,
+        {
+          trimPreset: 'trade-6x9',
+          interiorPageCount: 200,
+        }
+      );
+      expect(svg).toContain('<svg');
+    }
+
+    // Direct single-chart SVG render on very narrow and wide viewports
+    const narrowSvg = renderAhnentafelPedigreeChartSvg(subtitleVariants[0]!, customLegend, {
+      trimPreset: 'trade-6x9',
+      interiorPageCount: 200,
+    });
+    expect(narrowSvg).toContain('<svg');
+    const wideSvg = renderAhnentafelPedigreeChartSvg(subtitleVariants[3]!, [], {
+      trimPreset: 'us-letter-landscape',
+      interiorPageCount: 120,
+    });
+    expect(wideSvg).toContain('<svg');
+  });
 });

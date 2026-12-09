@@ -463,4 +463,47 @@ describe('Index Collation & Uniform K-Page Balanced Partitioner', () => {
       }
     }
   });
+
+  it('covers caption splitting fallbacks, index collation edge cases, and oversized endnote forced splitting', () => {
+    expect(estimateWrappedLines('', 40)).toBe(0);
+    expect(splitArchivalPlateCaption('')).toEqual({ title: '', context: '' });
+    expect(splitArchivalPlateCaption('Short caption')).toEqual({ title: 'Short caption', context: '' });
+    expect(
+      splitArchivalPlateCaption(
+        'Springfield Courthouse Survey Plate; recorded in Volume 14 at the County Recorder office in 1885 with marginalia'
+      ).title
+    ).toBe('Springfield Courthouse Survey Plate');
+    expect(
+      splitArchivalPlateCaption(
+        'Springfield Courthouse Survey Plate — recorded in Volume 14 at the County Recorder office in 1885 with marginalia'
+      ).title
+    ).toBe('Springfield Courthouse Survey Plate');
+    expect(
+      splitArchivalPlateCaption(
+        'Springfield Courthouse Survey Plate without any punctuation marks whatsoever recorded at the County Recorder office in 1885'
+      ).context.length
+    ).toBeGreaterThan(0);
+
+    expect(resolveIndexCollationKey('', 'place')).toEqual({ displayTerm: '', letter: 'A', sortKey: '' });
+    expect(resolveIndexCollationKey('Unknown, Maja', 'person').displayTerm).toBe('Maja (1747–1815)');
+    expect(resolveIndexCollationKey('UNK, Clara', 'person').displayTerm).toBe('Clara (—)');
+    expect(resolveIndexCollationKey('215 Oak Street', 'place').displayTerm).toBe('Oak Street — 215');
+    expect(resolveIndexCollationKey('4th Street NW, Grand Rapids, USA', 'place').letter).toBe('F');
+    expect(resolveIndexCollationKey('999 Unknown Road', 'place').letter).toBe('U');
+    expect(resolveIndexCollationKey('12345', 'place').letter).toBe('#');
+
+    // Oversized citation on a single page triggers forced clause split and unbreakable fallback
+    const hugeCitation = Array.from(
+      { length: 40 },
+      (_, idx) => `County Court Probate Register Entry ${idx + 1}, folio ${idx + 10}, verified from microfilm`
+    ).join('; ');
+    const geom = makeGeom('trade-6x9', 200);
+    const endnotes = paginateScholarlyEndnotes(
+      [{ id: 's-huge', citation: hugeCitation } as SourceRecord],
+      geom,
+      (s) => ({ text: s.citation, html: s.citation })
+    );
+    expect(endnotes.pages.length).toBeGreaterThanOrEqual(2);
+    expect(splitCitationHtmlAtClauseBoundary('short', '1. ', 40, 2, 1)).toBeNull();
+  });
 });

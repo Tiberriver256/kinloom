@@ -1376,4 +1376,586 @@ describe('kinloom-mcp-server plugin', () => {
     expect(unknownPromptRes.status).toBe(200);
     expect(((await unknownPromptRes.json()) as { error: { code: number } }).error.code).toBe(-32602);
   });
+
+  it('exercises OAuth error paths, OPTIONS/CORS, protocol validation, getStatus, and getReadonlySettings branches', async () => {
+    // 1. Plugin disabled: OPTIONS, well-known, OAuth endpoints, getStatus, getReadonlySettings
+    const disabledPlugin = createMcpServerPlugin({ defaultEnabled: false });
+    const disabledStatus = await disabledPlugin.getStatus?.();
+    expect(disabledStatus?.status).toBe('disabled');
+
+    const { server: disabledServer } = await makeServer({ defaultEnabled: false });
+    expect(
+      (await disabledServer.fetch(new Request('https://archive.example.com/mcp', { method: 'OPTIONS' })))
+        .status
+    ).toBe(404);
+    expect(
+      (
+        await disabledServer.fetch(
+          new Request('https://archive.example.com/oauth/token', { method: 'OPTIONS' })
+        )
+      ).status
+    ).toBe(404);
+    expect(
+      (
+        await disabledServer.fetch(
+          new Request('https://archive.example.com/.well-known/oauth-authorization-server')
+        )
+      ).status
+    ).toBe(404);
+    expect(
+      (
+        await disabledServer.fetch(
+          new Request('https://archive.example.com/oauth/register', { method: 'POST', body: '{}' })
+        )
+      ).status
+    ).toBe(404);
+    expect(
+      (
+        await disabledServer.fetch(
+          new Request('https://archive.example.com/oauth/authorize?response_type=code')
+        )
+      ).status
+    ).toBe(404);
+    expect(
+      (
+        await disabledServer.fetch(
+          new Request('https://archive.example.com/oauth/authorize', { method: 'POST' })
+        )
+      ).status
+    ).toBe(404);
+    expect(
+      (
+        await disabledServer.fetch(
+          new Request('https://archive.example.com/oauth/token', { method: 'POST', body: '' })
+        )
+      ).status
+    ).toBe(404);
+
+    // 2. getReadonlySettings & getStatus combinations (auth modes + external OAuth)
+    const { server, ports } = await makeServer({ defaultEnabled: true, mode: 'private' });
+    const siteConfig = createSyntheticSiteConfig();
+    const plugin = createMcpServerPlugin({ defaultEnabled: true });
+    const roDisabled = await plugin.getReadonlySettings?.({
+      siteConfig,
+      ports,
+      configuredSecrets: {},
+      values: {
+        enabled: false,
+        builtin_oauth_enabled: false,
+        allow_anonymous_public_reads: true,
+        max_requests_per_minute: 120,
+      },
+      mode: 'public',
+    });
+    expect(roDisabled?.['effective_scopes']).toBe('disabled');
+    expect(roDisabled?.['auth_mode']).toBe('public_anonymous');
+
+    const roExternalOAuth = await plugin.getReadonlySettings?.({
+      siteConfig,
+      ports,
+      configuredSecrets: {},
+      values: {
+        enabled: true,
+        builtin_oauth_enabled: false,
+        oauth_enabled: true,
+        oauth_issuer_url: 'https://idp.example.com',
+        oauth_audience: 'https://archive.example.com/custom-mcp',
+      },
+      mode: 'private',
+    });
+    expect(roExternalOAuth?.['auth_mode']).toBe('oauth');
+    expect(roExternalOAuth?.['mcp_endpoint_url']).toBe('https://archive.example.com/custom-mcp');
+
+    const roBearer = await plugin.getReadonlySettings?.({
+      siteConfig,
+      ports,
+      configuredSecrets: {},
+      values: {
+        enabled: true,
+        builtin_oauth_enabled: false,
+        allow_anonymous_public_reads: false,
+        oauth_enabled: false,
+      },
+      mode: 'private',
+    });
+    expect(roBearer?.['auth_mode']).toBe('bearer');
+
+    await ports.pluginSettingsStore.savePluginSettings({
+      pluginId: MCP_SERVER_PLUGIN_ID,
+      values: {
+        enabled: true,
+        builtin_oauth_enabled: false,
+        oauth_enabled: true,
+        oauth_issuer_url: '',
+      },
+      secretMutations: [],
+      updatedBy: 'admin@archive.example',
+      updatedAt: '2026-12-04T12:00:00.000Z',
+    });
+    const statusExternalNoIssuer = await plugin.getStatus?.({ ports, siteConfig, mode: 'private' });
+    expect(statusExternalNoIssuer?.detail).toContain('external OAuth enabled without issuer URL');
+
+    // Protected resource returns 404 when neither builtin nor external issuer is active
+    expect(
+      (await server.fetch(new Request('https://archive.example.com/.well-known/oauth-protected-resource')))
+        .status
+    ).toBe(404);
+
+    // External OAuth with issuer active: check getStatus, protected-resource, and Bearer rejection message
+    const extPlugin = createMcpServerPlugin({ defaultEnabled: true });
+    await ports.pluginSettingsStore.savePluginSettings({
+      pluginId: MCP_SERVER_PLUGIN_ID,
+      values: {
+        enabled: true,
+        builtin_oauth_enabled: false,
+        oauth_enabled: true,
+        oauth_issuer_url: 'https://idp.example.com',
+        oauth_audience: 'https://archive.example.com/mcp',
+      },
+      secretMutations: [],
+      updatedBy: 'admin@archive.example',
+      updatedAt: '2026-12-04T12:00:00.000Z',
+    });
+    const statusExternalWithIssuer = await extPlugin.getStatus?.({ ports, siteConfig, mode: 'private' });
+    expect(statusExternalWithIssuer?.detail).toContain('https://idp.example.com');
+
+    const { server: extServer, ports: extPorts } = await makeServer({ defaultEnabled: true });
+    await extPorts.pluginSettingsStore.savePluginSettings({
+      pluginId: MCP_SERVER_PLUGIN_ID,
+      values: {
+        enabled: true,
+        builtin_oauth_enabled: false,
+        oauth_enabled: true,
+        oauth_issuer_url: 'https://idp.example.com',
+        oauth_audience: 'https://archive.example.com/mcp',
+      },
+      secretMutations: [],
+      updatedBy: 'admin@archive.example',
+      updatedAt: '2026-12-04T12:00:00.000Z',
+    });
+    const extMetaRes = await extServer.fetch(
+      new Request('https://archive.example.com/.well-known/oauth-protected-resource')
+    );
+    expect(extMetaRes.status).toBe(200);
+    expect(((await extMetaRes.json()) as { authorization_servers: string[] }).authorization_servers).toEqual([
+      'https://idp.example.com',
+    ]);
+
+    const extBearerReject = await extServer.fetch(
+      new Request('https://archive.example.com/mcp', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: 'Bearer not-a-klm-token',
+        },
+        body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'ping' }),
+      })
+    );
+    expect(extBearerReject.status).toBe(401);
+    expect(((await extBearerReject.json()) as { error: string }).error).toContain(
+      'Built-in OAuth is disabled'
+    );
+
+    // 3. Built-in OAuth active: OPTIONS, DCR validation, Authorize GET/POST validation, Token validation
+    const { server: oauthServer, ports: oauthPorts } = await makeServer({ defaultEnabled: true });
+    await oauthPorts.pluginSettingsStore.savePluginSettings({
+      pluginId: MCP_SERVER_PLUGIN_ID,
+      values: {
+        enabled: true,
+        builtin_oauth_enabled: true,
+        allowed_origins: 'https://claude.ai',
+      },
+      secretMutations: [],
+      updatedBy: 'admin@archive.example',
+      updatedAt: '2026-12-04T12:00:00.000Z',
+    });
+
+    // OPTIONS /oauth/token & /mcp
+    const oauthOptsRes = await oauthServer.fetch(
+      new Request('https://archive.example.com/oauth/token', { method: 'OPTIONS' })
+    );
+    expect(oauthOptsRes.status).toBe(204);
+
+    const mcpOptsForbidden = await oauthServer.fetch(
+      new Request('https://archive.example.com/mcp', {
+        method: 'OPTIONS',
+        headers: { Origin: 'https://evil.example.org' },
+      })
+    );
+    expect(mcpOptsForbidden.status).toBe(403);
+
+    const mcpOptsAllowed = await oauthServer.fetch(
+      new Request('https://archive.example.com/mcp', {
+        method: 'OPTIONS',
+        headers: { Origin: 'https://claude.ai' },
+      })
+    );
+    expect(mcpOptsAllowed.status).toBe(204);
+    expect(mcpOptsAllowed.headers.get('Access-Control-Allow-Origin')).toBe('https://claude.ai');
+
+    const mcpOptsNoOrigin = await oauthServer.fetch(
+      new Request('https://archive.example.com/mcp', { method: 'OPTIONS' })
+    );
+    expect(mcpOptsNoOrigin.status).toBe(204);
+    expect(mcpOptsNoOrigin.headers.get('Access-Control-Allow-Origin')).toBeNull();
+
+    // DCR /oauth/register error cases + default client name
+    expect(
+      (
+        await oauthServer.fetch(
+          new Request('https://archive.example.com/oauth/register', {
+            method: 'POST',
+            body: '{bad-json',
+          })
+        )
+      ).status
+    ).toBe(400);
+    expect(
+      (
+        await oauthServer.fetch(
+          new Request('https://archive.example.com/oauth/register', {
+            method: 'POST',
+            body: '[]',
+          })
+        )
+      ).status
+    ).toBe(400);
+    expect(
+      (
+        await oauthServer.fetch(
+          new Request('https://archive.example.com/oauth/register', {
+            method: 'POST',
+            body: JSON.stringify({ redirect_uris: ['javascript:alert(1)'] }),
+          })
+        )
+      ).status
+    ).toBe(400);
+
+    const dcrDefaultRes = await oauthServer.fetch(
+      new Request('https://archive.example.com/oauth/register', {
+        method: 'POST',
+        body: JSON.stringify({ redirect_uris: ['https://client.example.com/cb'] }),
+      })
+    );
+    expect(dcrDefaultRes.status).toBe(201);
+    const dcrClient = (await dcrDefaultRes.json()) as { client_id: string };
+
+    // Authorize GET validation branches
+    const verifier = 'branch-coverage-pkce-verifier-0123456789abcdef';
+    const challenge = await computePkceS256Challenge(verifier);
+    expect(
+      (
+        await oauthServer.fetch(
+          new Request('https://archive.example.com/oauth/authorize?response_type=token')
+        )
+      ).status
+    ).toBe(400);
+    expect(
+      (
+        await oauthServer.fetch(
+          new Request(
+            'https://archive.example.com/oauth/authorize?response_type=code&redirect_uri=javascript:alert(1)'
+          )
+        )
+      ).status
+    ).toBe(400);
+    expect(
+      (
+        await oauthServer.fetch(
+          new Request(
+            'https://archive.example.com/oauth/authorize?response_type=code&redirect_uri=https://client.example.com/cb&code_challenge=abc&code_challenge_method=plain'
+          )
+        )
+      ).status
+    ).toBe(400);
+    expect(
+      (
+        await oauthServer.fetch(
+          new Request(
+            `https://archive.example.com/oauth/authorize?response_type=code&client_id=${encodeURIComponent(dcrClient.client_id)}&redirect_uri=https://client.example.com/cb&code_challenge=${challenge}&code_challenge_method=S256&resource=https://other.example.com/mcp`
+          )
+        )
+      ).status
+    ).toBe(400);
+    expect(
+      (
+        await oauthServer.fetch(
+          new Request(
+            `https://archive.example.com/oauth/authorize?response_type=code&client_id=klm_client_tampered&redirect_uri=https://client.example.com/cb&code_challenge=${challenge}&code_challenge_method=S256`
+          )
+        )
+      ).status
+    ).toBe(400);
+
+    // Authorize POST validation: unauthenticated (401), invalid csrf (400), deny (302), approve (302)
+    expect(
+      (
+        await oauthServer.fetch(
+          new Request('https://archive.example.com/oauth/authorize', { method: 'POST' })
+        )
+      ).status
+    ).toBe(401);
+
+    await oauthPorts.repository.upsertUser({
+      email: 'steward@example.org',
+      display_name: 'Steward',
+      role: 'admin',
+      added_by: 'admin@archive.example',
+      added_at: '2026-12-04T12:00:00.000Z',
+      last_login_at: '2026-12-04T12:00:00.000Z',
+    });
+    const sessionToken = await signSessionToken({
+      secret: TEST_SESSION_SECRET,
+      clock: oauthPorts.clock,
+      ttlSeconds: 3600,
+      payload: {
+        kind: 'user',
+        email: 'steward@example.org',
+        display_name: 'Steward',
+        role: 'admin',
+      },
+    });
+    const cookieHeader = `${getSessionCookieName(true)}=${sessionToken}`;
+
+    const badCsrfForm = new URLSearchParams({ csrf_token: 'invalid', decision: 'approve' });
+    const badCsrfRes = await oauthServer.fetch(
+      new Request('https://archive.example.com/oauth/authorize', {
+        method: 'POST',
+        headers: {
+          Cookie: cookieHeader,
+          Origin: 'https://archive.example.com',
+          'Content-Type': 'application/x-www-form-urlencoded',
+        },
+        body: badCsrfForm.toString(),
+      })
+    );
+    expect(badCsrfRes.status).toBe(400);
+
+    // Get real consent form CSRF token
+    const consentGetRes = await oauthServer.fetch(
+      new Request(
+        `https://archive.example.com/oauth/authorize?response_type=code&client_id=${encodeURIComponent(dcrClient.client_id)}&redirect_uri=https://client.example.com/cb&code_challenge=${challenge}&code_challenge_method=S256&state=xyz`,
+        { headers: { Cookie: cookieHeader } }
+      )
+    );
+    expect(consentGetRes.status).toBe(200);
+    const consentHtml = await consentGetRes.text();
+    const csrfMatch = /name="csrf_token"\s+value="([^"]+)"/.exec(consentHtml);
+    const csrfToken = csrfMatch?.[1] ?? '';
+    expect(csrfToken).toBeTruthy();
+
+    // Deny decision -> 302 with error=access_denied
+    const denyRes = await oauthServer.fetch(
+      new Request('https://archive.example.com/oauth/authorize', {
+        method: 'POST',
+        headers: {
+          Cookie: cookieHeader,
+          Origin: 'https://archive.example.com',
+          'Content-Type': 'application/x-www-form-urlencoded',
+        },
+        body: new URLSearchParams({ csrf_token: csrfToken, decision: 'deny' }).toString(),
+      })
+    );
+    expect(denyRes.status).toBe(302);
+    expect(denyRes.headers.get('Location')).toContain('error=access_denied');
+
+    // Approve decision -> 302 with code
+    const approveRes = await oauthServer.fetch(
+      new Request('https://archive.example.com/oauth/authorize', {
+        method: 'POST',
+        headers: {
+          Cookie: cookieHeader,
+          Origin: 'https://archive.example.com',
+          'Content-Type': 'application/x-www-form-urlencoded',
+        },
+        body: new URLSearchParams({ csrf_token: csrfToken, decision: 'approve' }).toString(),
+      })
+    );
+    expect(approveRes.status).toBe(302);
+    const approvedCode = new URL(approveRes.headers.get('Location') ?? '').searchParams.get('code') ?? '';
+    expect(approvedCode).toBeTruthy();
+
+    // Token endpoint error paths (JSON + form-encoded)
+    expect(
+      (
+        await oauthServer.fetch(
+          new Request('https://archive.example.com/oauth/token', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: '{bad',
+          })
+        )
+      ).status
+    ).toBe(400);
+    expect(
+      (
+        await oauthServer.fetch(
+          new Request('https://archive.example.com/oauth/token', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ grant_type: 'client_credentials' }),
+          })
+        )
+      ).status
+    ).toBe(400);
+    expect(
+      (
+        await oauthServer.fetch(
+          new Request('https://archive.example.com/oauth/token', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+            body: new URLSearchParams({ grant_type: 'authorization_code' }).toString(),
+          })
+        )
+      ).status
+    ).toBe(400);
+    // Mismatched client_id
+    expect(
+      (
+        await oauthServer.fetch(
+          new Request('https://archive.example.com/oauth/token', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              grant_type: 'authorization_code',
+              code: approvedCode,
+              redirect_uri: 'https://client.example.com/cb',
+              client_id: 'wrong-client',
+              code_verifier: verifier,
+            }),
+          })
+        )
+      ).status
+    ).toBe(400);
+    // Mismatched resource
+    expect(
+      (
+        await oauthServer.fetch(
+          new Request('https://archive.example.com/oauth/token', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              grant_type: 'authorization_code',
+              code: approvedCode,
+              redirect_uri: 'https://client.example.com/cb',
+              client_id: dcrClient.client_id,
+              code_verifier: verifier,
+              resource: 'https://other.example.com/mcp',
+            }),
+          })
+        )
+      ).status
+    ).toBe(400);
+    // Wrong PKCE verifier
+    expect(
+      (
+        await oauthServer.fetch(
+          new Request('https://archive.example.com/oauth/token', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              grant_type: 'authorization_code',
+              code: approvedCode,
+              redirect_uri: 'https://client.example.com/cb',
+              client_id: dcrClient.client_id,
+              code_verifier: 'wrong-verifier-value',
+            }),
+          })
+        )
+      ).status
+    ).toBe(400);
+    // Successful JSON token exchange
+    const tokenOkRes = await oauthServer.fetch(
+      new Request('https://archive.example.com/oauth/token', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          grant_type: 'authorization_code',
+          code: approvedCode,
+          redirect_uri: 'https://client.example.com/cb',
+          client_id: dcrClient.client_id,
+          code_verifier: verifier,
+        }),
+      })
+    );
+    expect(tokenOkRes.status).toBe(200);
+    const { access_token: accessToken } = (await tokenOkRes.json()) as { access_token: string };
+
+    // Unsupported MCP-Protocol-Version, array JSON-RPC, prompts/get non-string arg, tools/call missing args
+    const badProtoRes = await oauthServer.fetch(
+      new Request('https://archive.example.com/mcp', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+          'Content-Type': 'application/json',
+          'MCP-Protocol-Version': '1999-01-01',
+        },
+        body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'ping' }),
+      })
+    );
+    expect(badProtoRes.status).toBe(400);
+
+    const arrayRpcRes = await oauthServer.fetch(
+      new Request('https://archive.example.com/mcp', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+          'Content-Type': 'application/json',
+        },
+        body: '[]',
+      })
+    );
+    expect(arrayRpcRes.status).toBe(400);
+
+    const badPromptRes = await oauthServer.fetch(
+      new Request('https://archive.example.com/mcp', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          jsonrpc: '2.0',
+          id: 2,
+          method: 'prompts/get',
+          params: { name: 123, arguments: { a: 42 } },
+        }),
+      })
+    );
+    expect(badPromptRes.status).toBe(200);
+
+    const badResourceRes = await oauthServer.fetch(
+      new Request('https://archive.example.com/mcp', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          jsonrpc: '2.0',
+          id: 3,
+          method: 'resources/read',
+          params: { uri: 123 },
+        }),
+      })
+    );
+    expect(badResourceRes.status).toBe(200);
+
+    const badToolRes = await oauthServer.fetch(
+      new Request('https://archive.example.com/mcp', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          jsonrpc: '2.0',
+          id: 4,
+          method: 'tools/call',
+          params: { name: 123 },
+        }),
+      })
+    );
+    expect(badToolRes.status).toBe(200);
+  });
 });
