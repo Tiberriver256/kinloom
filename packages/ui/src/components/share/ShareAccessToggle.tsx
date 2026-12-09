@@ -65,7 +65,7 @@ export const ShareAccessToggle: React.FC<ShareAccessToggleProps> = ({ plainLinkO
       <p id={accessDescId} className={cx(styles, 'share-toggle-help')}>
         {plainLinkOnly
           ? 'Sends a regular page link — they’ll sign in with their existing account.'
-          : 'Includes a read-only family pass so they can open this page without signing in.'}
+          : 'Includes a temporary read-only guest pass so they can open this page in one tap — no account or password needed.'}
       </p>
     </div>
   );
