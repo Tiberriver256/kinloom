@@ -1,0 +1,14 @@
+{
+	"strictness": 2,
+	"commentTypes": ["logic", "syntax", "style"],
+	"autoReview": ["open", "push", "rebase"],
+	"statusCheck": true,
+	"excludeAuthors": ["dependabot[bot]", "renovate[bot]"],
+	"summarySection": {
+		"included": true,
+		"collapsible": true,
+		"defaultOpen": false
+	},
+	"ignorePatterns": "package-lock.json\n**/dist/**\n**/coverage/**\n**/*.svg\n**/*.min.js",
+	"instructions": "Review pull requests in this public MIT genealogy archive monorepo with focus on: (1) Living-person privacy invariants — living people must never expose portraits, exact birth dates, addresses, residence spans, pronunciations, unredacted media, or living names across private/public bundles, OG cards, MCP tools, search, books, or exports, and media uploads for living people must be rejected before storage writes; (2) Public repository privacy fence — reject any real personal family names, private email addresses, or .ged fixtures (only synthetic fixtures like Sidney Jones or archive.example are allowed); (3) Unidirectional workspace layering (tokens -> core -> server -> worker/cli/ui), zero TypeScript `any` escape hatches, strict Zod boundary validation, and clean error handling without silent fallbacks; (4) Security — CSRF, auth/RBAC/private-mode gating, HMAC/signing key hygiene, SSRF/URL validation, and EXIF stripping on uploaded images; (5) Testing and coverage — verify edge cases and branch coverage so the >=90% global V8 coverage gate stays green; (6) Treat automated bot PRs (such as stitch/* drafts) as rough drafts and flag incomplete edge cases, missing tests, or subtle behavioral regressions."
+}
