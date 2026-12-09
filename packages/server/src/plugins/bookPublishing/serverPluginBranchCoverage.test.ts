@@ -2079,4 +2079,343 @@ describe('BookPublishing serverPlugin behavioral edge cases and HTTP error contr
     );
     expect(epubWithDataUri.status).toBe(200);
   });
+
+  it('covers render error mapping (429/504/413/502), member format trim resolution, invalid volumeNumber, bundleCache fast paths, and living media counts', async () => {
+    const siteConfig = makeSiteConfig();
+    const ports = createInMemoryServerPorts(siteConfig);
+    const adminCookie = await seedAdminAndPerson(ports);
+    const authHeaders = {
+      cookie: adminCookie,
+      origin: 'https://archive.example',
+      'content-type': 'application/json',
+    };
+
+    // 1. Exercise wrapBookRenderError branches (429, 504, 413, 502 empty Error, 502 non-Error)
+    const renderErrors: Array<{ throwVal: unknown; expectedStatus: number; expectedCode: string }> = [
+      {
+        throwVal: new Error('HTTP 429 Too Many Requests'),
+        expectedStatus: 429,
+        expectedCode: 'PDF_RENDERER_BUSY',
+      },
+      {
+        throwVal: new Error('navigation timeout after 30s'),
+        expectedStatus: 504,
+        expectedCode: 'PDF_RENDER_TIMEOUT',
+      },
+      {
+        throwVal: new Error('HTTP 413 Payload Too Large (OOM)'),
+        expectedStatus: 413,
+        expectedCode: 'BOOK_TOO_LARGE',
+      },
+      { throwVal: new Error(''), expectedStatus: 502, expectedCode: 'PDF_RENDER_FAILED' },
+      { throwVal: 'non-error string failure', expectedStatus: 502, expectedCode: 'PDF_RENDER_FAILED' },
+    ];
+    let currentThrow: unknown = null;
+    const baseRenderer = createDeterministicPdfRenderer();
+    const failingRenderer = {
+      ...baseRenderer,
+      renderInterior: async (doc: Parameters<typeof baseRenderer.renderInterior>[0]) => {
+        if (currentThrow !== null) {
+          throw currentThrow;
+        }
+        return baseRenderer.renderInterior(doc);
+      },
+    };
+    const errorPlugin = createBookPublishingServerPlugin({
+      pdfRenderer: failingRenderer,
+    });
+    const errorServer = createKinloomServer({
+      siteConfig,
+      mode: 'private',
+      sessionSecret: SESSION_SECRET,
+      ports: { ...ports, plugins: [errorPlugin] },
+    });
+
+    for (const { throwVal, expectedStatus, expectedCode } of renderErrors) {
+      currentThrow = throwVal;
+      const res = await errorServer.fetch(
+        new Request(`https://archive.example${BOOK_PUBLISHING_COMPILE_ROUTE}`, {
+          method: 'POST',
+          headers: authHeaders,
+          body: JSON.stringify({ title: 'Error Probe Edition' }),
+        })
+      );
+      expect(res.status).toBe(expectedStatus);
+      expect(await res.text()).toContain(expectedCode);
+    }
+    currentThrow = null;
+
+    // 2. Member compile format trim fallback (portrait-pdf with landscape trim, landscape-pdf with portrait trim, invalid volumeNumber)
+    const portraitFallbackRes = await errorServer.fetch(
+      new Request(`https://archive.example${BOOK_PUBLISHING_MEMBER_COMPILE_ROUTE}`, {
+        method: 'POST',
+        headers: authHeaders,
+        body: JSON.stringify({
+          format: 'portrait-pdf',
+          trimPreset: 'us-letter-landscape',
+        }),
+      })
+    );
+    expect(portraitFallbackRes.status).toBe(200);
+    const portraitJson = (await portraitFallbackRes.json()) as { spec: { trimPreset: string } };
+    expect(portraitJson.spec.trimPreset).toBe('quarto-8.5x11');
+
+    const landscapeFallbackRes = await errorServer.fetch(
+      new Request(`https://archive.example${BOOK_PUBLISHING_MEMBER_COMPILE_ROUTE}`, {
+        method: 'POST',
+        headers: authHeaders,
+        body: JSON.stringify({
+          format: 'landscape-pdf',
+          trimPreset: 'trade-6x9',
+        }),
+      })
+    );
+    expect(landscapeFallbackRes.status).toBe(200);
+    const landscapeJson = (await landscapeFallbackRes.json()) as { spec: { trimPreset: string } };
+    expect(landscapeJson.spec.trimPreset).toBe('us-letter-landscape');
+
+    const outOfRangeVolRes = await errorServer.fetch(
+      new Request(`https://archive.example${BOOK_PUBLISHING_MEMBER_COMPILE_ROUTE}`, {
+        method: 'POST',
+        headers: authHeaders,
+        body: JSON.stringify({
+          format: 'portrait-pdf',
+          volumeNumber: 9,
+        }),
+      })
+    );
+    expect(outOfRangeVolRes.status).toBe(422);
+    expect(await outOfRangeVolRes.text()).toContain('INVALID_VOLUME_NUMBER');
+
+    // 3. Exercise loadFastArchiveBundle (parsedBundle, string body, ReadableStream body, cache error)
+    // and computeFastPublicReadinessCounts (living person + media touching living via person_id & person_ids + deceased media)
+    const syntheticCachedBundle = {
+      meta: { build_mode: 'private', schema_version: '1.0', generated_at: '2026-12-07T00:00:00.000Z' },
+      people: [
+        {
+          id: 'p-thomas',
+          slug: 'thomas-alder',
+          full_name: 'Thomas Alder',
+          given_name: 'Thomas',
+          surname: 'Alder',
+          alt_names: [],
+          sex: 'M',
+          is_living: false,
+          lineage_group: 'direct',
+          branch: 'alder',
+          birth_edtf: '1840',
+          death_edtf: '1912',
+          portrait_url: null,
+        },
+        {
+          id: 'p-living-1',
+          slug: 'jordan-alder',
+          full_name: 'Jordan Alder',
+          given_name: 'Jordan',
+          surname: 'Alder',
+          alt_names: [],
+          sex: 'F',
+          is_living: true,
+          lineage_group: 'direct',
+          branch: 'alder',
+          birth_edtf: '1992',
+          death_edtf: null,
+          portrait_url: null,
+        },
+      ],
+      media: [
+        {
+          id: 'm1',
+          file: 'media/deceased.png',
+          title: 'Deceased Portrait',
+          person_id: 'p-thomas',
+          person_ids: [],
+        },
+        {
+          id: 'm2',
+          file: 'media/living1.png',
+          title: 'Living Single',
+          person_id: 'p-living-1',
+          person_ids: [],
+        },
+        {
+          id: 'm3',
+          file: 'media/living2.png',
+          title: 'Living Group',
+          person_id: null,
+          person_ids: ['p-living-1'],
+        },
+      ],
+      events: [],
+      places: [],
+      sources: [],
+      kinship: [],
+      stories: [],
+    };
+    const serializedBundle = JSON.stringify(syntheticCachedBundle);
+    let cacheMode: 'parsed' | 'string' | 'stream' | 'throw' = 'parsed';
+    const cachedPorts = {
+      ...ports,
+      bundleCache: {
+        getCached: async () => {
+          if (cacheMode === 'throw') {
+            throw new Error('bundleCache offline');
+          }
+          if (cacheMode === 'parsed') {
+            return {
+              status: 'hit' as const,
+              object: {
+                body: serializedBundle,
+                parsedBundle: syntheticCachedBundle as never,
+                etag: '"v1"',
+                contentType: 'application/json',
+              },
+            };
+          }
+          if (cacheMode === 'string') {
+            return {
+              status: 'hit' as const,
+              object: {
+                body: serializedBundle,
+                etag: '"v2"',
+                contentType: 'application/json',
+              },
+            };
+          }
+          const stream = new ReadableStream<Uint8Array>({
+            start(controller) {
+              controller.enqueue(new TextEncoder().encode(serializedBundle));
+              controller.close();
+            },
+          });
+          return {
+            status: 'hit' as const,
+            object: {
+              body: stream,
+              etag: '"v3"',
+              contentType: 'application/json',
+            },
+          };
+        },
+        putCached: async () => {},
+        invalidate: async () => {},
+      } as unknown as NonNullable<typeof ports.bundleCache>,
+      plugins: [createBookPublishingServerPlugin({ pdfRenderer: createDeterministicPdfRenderer() })],
+    };
+    const cachedServer = createKinloomServer({
+      siteConfig,
+      mode: 'private',
+      sessionSecret: SESSION_SECRET,
+      ports: cachedPorts,
+    });
+
+    for (const mode of ['parsed', 'string', 'stream', 'throw'] as const) {
+      cacheMode = mode;
+      const statusRes = await cachedServer.fetch(
+        new Request(`https://archive.example${BOOK_PUBLISHING_MEMBER_STATUS_ROUTE}`, {
+          headers: { cookie: adminCookie },
+        })
+      );
+      expect(statusRes.status).toBe(200);
+      const statusJson = (await statusRes.json()) as {
+        readiness: { excluded_living_people: number; excluded_living_media: number; included_media: number };
+      };
+      if (mode !== 'throw') {
+        expect(statusJson.readiness.excluded_living_people).toBe(1);
+        expect(statusJson.readiness.excluded_living_media).toBe(2);
+        expect(statusJson.readiness.included_media).toBe(1);
+      }
+    }
+
+    // 4. Media probing fallback: empty contentType falls back to inferImageMimeFromPath; branchId filters ineligible people/media
+    const pngHeader = new Uint8Array([
+      0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52, 0x00,
+      0x00, 0x03, 0x20, 0x00, 0x00, 0x02, 0x58,
+    ]);
+    await ports.mediaStore.put({
+      key: 'media/inferred-ext.png',
+      body: pngHeader.buffer,
+      contentType: '',
+      sha256: 'c'.repeat(64) as never,
+    });
+    await ports.repository.commitAtomicMutations({
+      batch_id: null,
+      author: { author_id: 'seed', author_name: 'Seed', author_type: 'system_seed' },
+      nowIso: '2026-12-07T02:00:00.000Z',
+      operations: [
+        {
+          entity_type: 'person',
+          entity_id: 'p-other-branch',
+          slug: 'zhang-wei',
+          action: 'create',
+          expected_parent_revision_id: null,
+          summary: 'Add other-branch person',
+          has_primary_source: true,
+          before_json: null,
+          after_json: toEntityPayload({
+            id: 'p-other-branch',
+            slug: 'zhang-wei',
+            full_name: 'Zhang Wei',
+            given_name: 'Zhang',
+            surname: 'Wei',
+            alt_names: [],
+            sex: 'M',
+            is_living: false,
+            lineage_group: 'collateral',
+            branch: 'other',
+            birth_edtf: '1870',
+            death_edtf: '1935',
+            portrait_url: 'media/inferred-ext.png',
+          }),
+        },
+        {
+          entity_type: 'media',
+          entity_id: 'med-other-branch',
+          slug: 'med-other-branch',
+          action: 'create',
+          expected_parent_revision_id: null,
+          summary: 'Media for other-branch person',
+          has_primary_source: false,
+          before_json: null,
+          after_json: toEntityPayload({
+            id: 'med-other-branch',
+            kind: 'portrait',
+            caption: 'Other Branch Scan',
+            file: 'media/inferred-ext.png',
+            person_id: 'p-other-branch',
+            mime_type: 'image/png',
+          }),
+        },
+        {
+          entity_type: 'media',
+          entity_id: 'med-alder-inferred',
+          slug: 'med-alder-inferred',
+          action: 'create',
+          expected_parent_revision_id: null,
+          summary: 'Media for alder person with empty contentType',
+          has_primary_source: false,
+          before_json: null,
+          after_json: toEntityPayload({
+            id: 'med-alder-inferred',
+            kind: 'portrait',
+            caption: 'Alder Portrait Scan',
+            file: 'media/inferred-ext.png',
+            person_id: 'p-thomas',
+            mime_type: 'image/png',
+          }),
+        },
+      ],
+    });
+    const branchCompileRes = await errorServer.fetch(
+      new Request(`https://archive.example${BOOK_PUBLISHING_MEMBER_COMPILE_ROUTE}`, {
+        method: 'POST',
+        headers: authHeaders,
+        body: JSON.stringify({
+          format: 'portrait-pdf',
+          branchId: 'alder',
+        }),
+      })
+    );
+    expect(branchCompileRes.status).toBe(200);
+  });
 });

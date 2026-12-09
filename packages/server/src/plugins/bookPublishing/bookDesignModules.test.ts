@@ -12,6 +12,7 @@ import {
   formatConfidenceBadge,
   formatCoordinates,
   formatEvidenceExplainedSource,
+  formatInlineProofCaption,
   formatLongProseDate,
   formatPaperStockProse,
   formatUniquePlateMeta,
@@ -20,6 +21,7 @@ import {
   pluralize,
   renderMarkdownBlocksWithProofs,
   renderMarkdownParagraphsHtml,
+  splitPlateTitleAndContext,
   stripMarkdownLinksAndImages,
   stripMarkdownToPlain,
   toRomanLower,
@@ -1193,5 +1195,334 @@ describe('bookPlates, bookStyles, compiler, and pdfEngine end-to-end archival co
         preset === 'trade-6x9' ? '0600X0900' : '0850X1100'
       );
     }
+  });
+
+  it('covers bookFormatting edge branches for plate captions, inline proofs, typographize, dates, and markdown blocks', () => {
+    // splitPlateTitleAndContext: short, colon, em-dash, sentence (skipping abbrev/unbalanced parens), comma, space, hard slice
+    expect(splitPlateTitleAndContext(undefined)).toEqual({ title: '', context: '' });
+    expect(splitPlateTitleAndContext('Short plate title', 50)).toEqual({
+      title: 'Short plate title',
+      context: '',
+    });
+    expect(
+      splitPlateTitleAndContext(
+        'County Courthouse Portrait: Taken during the autumn county fair in western Michigan',
+        40
+      )
+    ).toEqual({
+      title: 'County Courthouse Portrait',
+      context: 'Taken during the autumn county fair in western Michigan',
+    });
+    expect(
+      splitPlateTitleAndContext(
+        'Homestead Barn Overview — Photographed after the harvest of 1894 in Ottawa County',
+        40
+      )
+    ).toEqual({
+      title: 'Homestead Barn Overview',
+      context: 'Photographed after the harvest of 1894 in Ottawa County',
+    });
+    expect(
+      splitPlateTitleAndContext(
+        'St. Joseph Parish Register Entry. Recorded in full by the clerk with witnesses present in the vestry',
+        45
+      )
+    ).toEqual({
+      title: 'St. Joseph Parish Register Entry',
+      context: 'Recorded in full by the clerk with witnesses present in the vestry',
+    });
+    expect(
+      splitPlateTitleAndContext(
+        'Township Survey Ledger (unclosed. Note still inside parens). Following complete sentence after closing',
+        72
+      ).title
+    ).toContain('Township Survey Ledger');
+    expect(
+      splitPlateTitleAndContext(
+        'Portrait of Sidney Jones and family seated on the porch, wearing formal Sunday attire in summer',
+        62
+      )
+    ).toEqual({
+      title: 'Portrait of Sidney Jones and family seated on the porch',
+      context: 'wearing formal Sunday attire in summer',
+    });
+    expect(
+      splitPlateTitleAndContext(
+        'A very long descriptive plate caption without any clause punctuation at all here',
+        35
+      ).context
+    ).toBeTruthy();
+    expect(splitPlateTitleAndContext('SupercalifragilisticexpialidociousArchiveIdentifierToken', 20)).toEqual(
+      {
+        title: 'Supercalifragilistic',
+        context: 'expialidociousArchiveIdentifierToken',
+      }
+    );
+
+    // formatUniquePlateMeta: photographer credit echo, Find a Grave studio echo (match & non-match), decade match
+    expect(
+      formatUniquePlateMeta(
+        'Portrait by Alexander Gardner taken in the 1860s',
+        '1864',
+        'Alexander Gardner, Library of Congress'
+      )
+    ).toBe('Library of Congress');
+    expect(
+      formatUniquePlateMeta(
+        'Headstone at Oakwood Cemetery',
+        null,
+        'Find a Grave Memorial 12345, Oakwood Cemetery, Michigan'
+      )
+    ).toBe('Find a Grave Memorial 12345');
+    expect(
+      formatUniquePlateMeta(
+        'Portrait in parlor',
+        null,
+        'Find a Grave Memorial 12345, Riverside Studio, Michigan'
+      )
+    ).toContain('Riverside Studio');
+    expect(formatUniquePlateMeta('Library of Congress Print', null, 'Library of Congress')).toBe('');
+
+    // formatInlineProofCaption: empty, short, sentence split (skipping open parens), semicolon fallback, <=130 fallback, comma/space/hard truncation
+    expect(formatInlineProofCaption('')).toBe('');
+    expect(formatInlineProofCaption('Concise proof note', 80)).toBe('Concise proof note.');
+    expect(
+      formatInlineProofCaption(
+        'First complete sentence documenting the 1880 census enumeration for the household. Second sentence adds extra details that exceed the cap.',
+        95
+      )
+    ).toBe('First complete sentence documenting the 1880 census enumeration for the household.');
+    expect(
+      formatInlineProofCaption(
+        'Documented entry with parenthetical (see Liber A. Folio 12) continues here; followed by a secondary archival remark that extends well past the limit',
+        95
+      )
+    ).toBe('Documented entry with parenthetical (see Liber A. Folio 12) continues here.');
+    expect(
+      formatInlineProofCaption(
+        'Moderate length archival description without punctuation breaks that stays under one hundred thirty chars total',
+        90
+      ).endsWith('.')
+    ).toBe(true);
+    expect(
+      formatInlineProofCaption(
+        'Long continuous enumeration entry describing land parcel boundaries along the river, township section fourteen, western county district, recorded in full without period breaks',
+        120
+      ).endsWith('…')
+    ).toBe(true);
+    expect(
+      formatInlineProofCaption(
+        'Long continuous enumeration entry describing land parcel boundaries along the river without any commas or periods anywhere inside the entire caption string at all',
+        120
+      ).endsWith('…')
+    ).toBe(true);
+    expect(formatInlineProofCaption('A'.repeat(160), 100).endsWith('…')).toBe(true);
+
+    // typographize & bindNonBreakingJoins: empty, DMS coords with/without seconds, dimension pairs, URIs, long slash compounds, chained nbsp
+    expect(typographize('')).toBe('');
+    expect(bindNonBreakingJoins('')).toBe('');
+    expect(typographize(`42° 52' 14" N and 85° 51.4' W`)).toContain(`42° 52' 14" N`);
+    expect(typographize(`Measured 8' × 10' and 4" by 5" at 5' 10"`)).toContain(`8' × 10'`);
+    expect(typographize('See https://archive.example.com/1850-1860 and ark:/61903/1:1:ABCD-1234')).toContain(
+      'https://archive.example.com/1850-1860'
+    );
+    expect(typographize('Grand Rapids/Hudsonville and 1850/1860 and a/b')).toContain(
+      'Grand Rapids/\u200BHudsonville'
+    );
+    expect(bindNonBreakingJoins('p.\u00A014\u00A0extra\u00A0veryLongSegmentExceedingLimit')).toContain(' ');
+
+    // formatArchivalDate & formatLongProseDate edge cases
+    expect(formatArchivalDate('')).toBe('');
+    expect(formatArchivalDate('1850/1860')).toBe('1850–1860');
+    expect(formatArchivalDate('../1850-05-01')).toBe('Before 1 May 1850');
+    expect(formatArchivalDate('1850-05/..')).toBe('After May 1850');
+    expect(formatArchivalDate('1850-05~?')).toBe('c.\u00A0May 1850 (uncertain)');
+    expect(formatArchivalDate('1850?')).toBe('1850?');
+    expect(formatArchivalDate('1850-13-40')).toBe('1850–13-40');
+    expect(formatLongProseDate('not-a-date')).toBe('not-a-date');
+    expect(formatLongProseDate('1850-13-01')).toBe('1850-13-01');
+
+    // compressPageRanges empty
+    expect(compressPageRanges([])).toBe('');
+
+    // renderMarkdownBlocksWithProofs: empty, stripLeadingH1, heading with ca., blockquote with proofs & empty quote
+    expect(renderMarkdownBlocksWithProofs('   ')).toEqual([]);
+    const rendered = renderMarkdownBlocksWithProofs(
+      '# Ignored Title\n\n## Migration ca. 1850\n\n>\n\n> Quoted line[^src_1|med_1][^src_1][^src_missing]\n\nParagraph text.',
+      {
+        stripLeadingH1: true,
+        resolveFootnote: (id) => (id === 'src_1' ? 3 : null),
+      }
+    );
+    expect(rendered.some((b) => b.kind === 'heading' && b.html.includes('no-caps'))).toBe(true);
+    expect(rendered.some((b) => b.kind === 'blockquote' && b.proofRefs.length === 3)).toBe(true);
+  });
+
+  it('covers renderBookMigrationAtlasSvg dense Michigan/Trans-Atlantic insets, sub-municipal filtering, and all trim layouts', () => {
+    const base = makeRichArchive();
+    const config = makeSiteConfig();
+    const person = base.people[0]!;
+
+    // 11 Lower Michigan towns (triggers denseMichigan >= 10 and useMichiganInset >= 5),
+    // 3 continental US hubs, 7 European hubs (> 6 triggers rankByFreq slice),
+    // plus macro state, cemetery, and extension site_kind hospital to cover filter branches.
+    const miTowns: Place[] = Array.from({ length: 11 }, (_, i) => ({
+      id: `pl-mi-${i}`,
+      name: `Michigan Town ${i}`,
+      full_name: `Michigan Town ${i}, Michigan, USA`,
+      place_type: 'town',
+      lat: 42.3 + (i % 4) * 0.25,
+      lng: -85.8 + Math.floor(i / 4) * 0.45,
+      summary: `Town ${i}`,
+    })) as unknown as Place[];
+
+    const contHubs: Place[] = [
+      {
+        id: 'pl-ny',
+        name: 'New York',
+        full_name: 'New York, New York, USA',
+        place_type: 'city',
+        lat: 40.71,
+        lng: -74.0,
+        summary: 'Port',
+      },
+      {
+        id: 'pl-chi',
+        name: 'Chicago',
+        full_name: 'Chicago, Illinois, USA',
+        place_type: 'city',
+        lat: 41.88,
+        lng: -87.63,
+        summary: 'Midwest',
+      },
+      {
+        id: 'pl-up',
+        name: 'Marquette',
+        full_name: 'Marquette, Michigan, USA',
+        place_type: 'town',
+        lat: 46.54,
+        lng: -87.39,
+        summary: 'Upper Peninsula',
+      },
+    ] as unknown as Place[];
+
+    const euHubs: Place[] = Array.from({ length: 7 }, (_, i) => ({
+      id: `pl-eu-${i}`,
+      name: `European Parish ${i}`,
+      full_name: `European Parish ${i}, Netherlands`,
+      place_type: 'town',
+      lat: 51.8 + i * 0.22,
+      lng: 4.4 + (i % 3) * 0.55,
+      summary: `Parish ${i}`,
+    })) as unknown as Place[];
+
+    const filteredPlaces: Place[] = [
+      {
+        id: 'pl-macro-state',
+        name: 'Michigan',
+        full_name: 'Michigan, USA',
+        place_type: 'state',
+        lat: 44.3,
+        lng: -85.6,
+        summary: 'State centroid',
+      },
+      {
+        id: 'pl-sub-cem',
+        name: 'Oakwood Cemetery',
+        full_name: 'Oakwood Cemetery, Michigan, USA',
+        place_type: 'cemetery',
+        lat: 42.96,
+        lng: -85.66,
+        summary: 'Cemetery',
+      },
+      {
+        id: 'pl-sub-ext',
+        name: 'Mercy Ward',
+        full_name: 'Mercy Ward, Michigan, USA',
+        place_type: 'site',
+        lat: 42.95,
+        lng: -85.65,
+        summary: 'Hospital extension',
+        extensions: { site_kind: 'hospital' },
+      },
+    ] as unknown as Place[];
+
+    const allPlaces = [...euHubs, ...contHubs, ...miTowns, ...filteredPlaces];
+    const allEvents = allPlaces.map((pl, idx) => ({
+      id: `ev-atlas-${idx}`,
+      title: `Move to ${pl.name}`,
+      category: idx === 0 ? 'birth' : 'residence',
+      edtf_date: `${1740 + idx * 8}`,
+      year: 1740 + idx * 8,
+      scope: 'personal',
+      place_id: pl.id,
+      confidence: 'high',
+      sources: [],
+      participants: [{ person_id: person.id, role: 'subject' }],
+    }));
+
+    const denseArchive = {
+      ...base,
+      places: allPlaces,
+      events: allEvents as unknown as typeof base.events,
+    };
+
+    for (const trimPreset of [
+      'trade-6x9',
+      'quarto-8.5x11',
+      'small-9x7-landscape',
+      'us-letter-landscape',
+    ] as const) {
+      const res = renderBookMigrationAtlasSvg(denseArchive, [person], config, { trimPreset });
+      expect(res.svg).toContain('TRANS-ATLANTIC ORIGINS');
+      expect(res.stopCount).toBeGreaterThanOrEqual(10);
+    }
+
+    // Americas-only with Michigan inset (5 Michigan hubs + 2 continental, no Europe) across portrait & landscape trims
+    const miOnlyPlaces = [...contHubs.slice(0, 2), ...miTowns.slice(0, 5)];
+    const miOnlyEvents = miOnlyPlaces.map((pl, idx) => ({
+      id: `ev-mi-only-${idx}`,
+      title: `Stay at ${pl.name}`,
+      category: 'residence',
+      edtf_date: `${1840 + idx * 5}`,
+      year: 1840 + idx * 5,
+      scope: 'personal',
+      place_id: pl.id,
+      confidence: 'high',
+      sources: [],
+      participants: [{ person_id: person.id, role: 'subject' }],
+    }));
+    const miOnlyArchive = {
+      ...base,
+      places: miOnlyPlaces,
+      events: miOnlyEvents as unknown as typeof base.events,
+    };
+    for (const trimPreset of ['trade-6x9', 'quarto-8.5x11', 'small-9x7-landscape'] as const) {
+      const res = renderBookMigrationAtlasSvg(miOnlyArchive, [person], config, { trimPreset });
+      expect(res.svg).not.toContain('TRANS-ATLANTIC ORIGINS');
+      expect(res.stopCount).toBe(7);
+    }
+
+    // Americas-only without Michigan inset on portrait trade-6x9 (exercises hasDetailDeck = false portrait branch)
+    const simpleUsPlaces = contHubs.slice(0, 2);
+    const simpleUsEvents = simpleUsPlaces.map((pl, idx) => ({
+      id: `ev-us-simple-${idx}`,
+      title: `Visit ${pl.name}`,
+      category: 'residence',
+      edtf_date: `${1880 + idx * 10}`,
+      year: 1880 + idx * 10,
+      scope: 'personal',
+      place_id: pl.id,
+      confidence: 'high',
+      sources: [],
+      participants: [{ person_id: person.id, role: 'subject' }],
+    }));
+    const simplePortrait = renderBookMigrationAtlasSvg(
+      { ...base, places: simpleUsPlaces, events: simpleUsEvents as unknown as typeof base.events },
+      [person],
+      config,
+      { trimPreset: 'trade-6x9' }
+    );
+    expect(simplePortrait.stopCount).toBe(2);
   });
 });
