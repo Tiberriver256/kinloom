@@ -11,6 +11,21 @@ const CHAPTER_ID_ALIASES: Readonly<Record<string, string>> = {
   'core-getting-started': 'core-navigation-search',
 };
 
+export interface CoreTutorialChapterMeta {
+  readonly id: string;
+  readonly minRole: OnboardingRole;
+  readonly roles?: readonly OnboardingRole[];
+}
+
+export const CORE_TUTORIAL_CHAPTER_META: readonly CoreTutorialChapterMeta[] = [
+  { id: 'core-navigation-search', minRole: 'viewer' },
+  { id: 'core-person-dossier', minRole: 'viewer' },
+  { id: 'core-tree-pedigree', minRole: 'viewer' },
+  { id: 'core-map-timeline', minRole: 'viewer' },
+  { id: 'core-editing-records', minRole: 'editor' },
+  { id: 'core-admin-settings', minRole: 'admin', roles: ['admin'] },
+];
+
 export interface ResolvedTutorialCatalog {
   readonly role: OnboardingRole;
   readonly coreChapters: readonly CompiledKinloomTutorialChapter[];
@@ -19,6 +34,38 @@ export interface ResolvedTutorialCatalog {
   readonly completedCount: number;
   readonly totalCount: number;
   readonly firstIncompleteChapterId: string | null;
+}
+
+export function createLightweightTutorialCatalog(params: {
+  readonly role: OnboardingRole;
+  readonly pluginChapters: readonly Pick<CompiledKinloomTutorialChapter, 'id' | 'minRole' | 'roles'>[];
+  readonly completedChapterIds: readonly string[];
+}): ResolvedTutorialCatalog {
+  const { role, pluginChapters, completedChapterIds } = params;
+  const visibleCore = CORE_TUTORIAL_CHAPTER_META.filter((chapter) => isChapterVisibleForRole(chapter, role));
+  const visiblePlugin = pluginChapters.filter((chapter) => isChapterVisibleForRole(chapter, role));
+  const allMeta = [...visibleCore, ...visiblePlugin];
+  const completedSet = new Set(completedChapterIds);
+
+  let completedCount = 0;
+  let firstIncompleteChapterId: string | null = null;
+  for (const chapter of allMeta) {
+    if (completedSet.has(chapter.id)) {
+      completedCount += 1;
+    } else if (firstIncompleteChapterId === null) {
+      firstIncompleteChapterId = chapter.id;
+    }
+  }
+
+  return {
+    role,
+    coreChapters: [],
+    pluginChapters: [],
+    chapters: [],
+    completedCount,
+    totalCount: allMeta.length,
+    firstIncompleteChapterId,
+  };
 }
 
 export type TutorialMediaDisplayMode =
@@ -53,7 +100,10 @@ export function resolveTutorialChapterIdAlias(chapterId: string | null | undefin
 }
 
 export function isChapterVisibleForRole(
-  chapter: Pick<KinloomTutorialChapter, 'minRole' | 'roles'>,
+  chapter: {
+    readonly minRole?: KinloomTutorialChapter['minRole'];
+    readonly roles?: readonly OnboardingRole[] | undefined;
+  },
   role: OnboardingRole
 ): boolean {
   if (chapter.roles && chapter.roles.length > 0) {

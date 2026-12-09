@@ -3,6 +3,8 @@ import { describe, expect, it } from 'vitest';
 import type { CompiledKinloomTutorialChapter } from '../plugins/validatePlugins.js';
 import { buildCoreTutorialChapters, CORE_TUTORIAL_CHAPTERS } from './coreTutorialChapters.js';
 import {
+  CORE_TUTORIAL_CHAPTER_META,
+  createLightweightTutorialCatalog,
   formatTutorialDuration,
   isChapterVisibleForRole,
   readTutorialQueryParam,
@@ -151,6 +153,35 @@ describe('coreTutorialChapters and tutorialModel pure logic', () => {
       completedChapterIds: [],
     });
     expect(resolveInitialTutorialChapterId(emptyCatalog)).toBeNull();
+  });
+
+  it('keeps CORE_TUTORIAL_CHAPTER_META in sync with CORE_TUTORIAL_CHAPTERS and computes lightweight counts synchronously', () => {
+    expect(CORE_TUTORIAL_CHAPTER_META).toEqual(
+      CORE_TUTORIAL_CHAPTERS.map((chapter) => ({
+        id: chapter.id,
+        minRole: chapter.minRole ?? 'viewer',
+        ...(chapter.roles ? { roles: chapter.roles } : {}),
+      }))
+    );
+
+    const lightweightViewer = createLightweightTutorialCatalog({
+      role: 'viewer',
+      pluginChapters: [{ id: 'kinloom-recipes:overview', minRole: 'viewer' }],
+      completedChapterIds: ['core-navigation-search'],
+    });
+    expect(lightweightViewer.chapters).toEqual([]);
+    expect(lightweightViewer.completedCount).toBe(1);
+    expect(lightweightViewer.totalCount).toBe(5);
+    expect(lightweightViewer.firstIncompleteChapterId).toBe('core-person-dossier');
+
+    const lightweightAdmin = createLightweightTutorialCatalog({
+      role: 'admin',
+      pluginChapters: [],
+      completedChapterIds: CORE_TUTORIAL_CHAPTER_META.map((c) => c.id),
+    });
+    expect(lightweightAdmin.completedCount).toBe(6);
+    expect(lightweightAdmin.totalCount).toBe(6);
+    expect(lightweightAdmin.firstIncompleteChapterId).toBeNull();
   });
 
   it('resolves tutorial asset URLs and graceful zero-CDN media fallback modes', () => {

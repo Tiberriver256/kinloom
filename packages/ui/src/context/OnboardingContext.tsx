@@ -9,7 +9,11 @@ import type React from 'react';
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import type { OnboardingChecklistViewModel } from '../lib/onboardingModel.js';
 import type { OnboardingClientSignal } from '../lib/onboardingStorage.js';
-import { type ResolvedTutorialCatalog, resolveTutorialCatalog } from '../lib/tutorialModel.js';
+import {
+  createLightweightTutorialCatalog,
+  type ResolvedTutorialCatalog,
+  resolveTutorialCatalog,
+} from '../lib/tutorialModel.js';
 import { useKinloomPlugins } from '../plugins/PluginContext.js';
 import type { KinloomOnboardingContext, KinloomTutorialContext } from '../plugins/types.js';
 import { useArchiveData } from './ArchiveDataContext.js';
@@ -122,18 +126,6 @@ function createEmptyChecklist(role: OnboardingRole): OnboardingChecklistViewMode
     allResolved: false,
     percentComplete: 0,
     showInviteRetentionNote: false,
-  };
-}
-
-function createEmptyTutorialCatalog(role: OnboardingRole): ResolvedTutorialCatalog {
-  return {
-    role,
-    coreChapters: [],
-    pluginChapters: [],
-    chapters: [],
-    completedCount: 0,
-    totalCount: 0,
-    firstIncompleteChapterId: null,
   };
 }
 
@@ -323,7 +315,11 @@ export const OnboardingProvider: React.FC<{
 
   const tutorialCatalog = useMemo<ResolvedTutorialCatalog>(() => {
     if (!needsTutorialCatalog || !coreChaptersMod) {
-      return createEmptyTutorialCatalog(role);
+      return createLightweightTutorialCatalog({
+        role,
+        pluginChapters: staticPluginChapters,
+        completedChapterIds: state.completed_chapter_ids,
+      });
     }
     const coreChapters = coreChaptersMod.buildCoreTutorialChapters(bundle);
     const staticIds = new Set(staticPluginChapters.map((c) => c.id));
