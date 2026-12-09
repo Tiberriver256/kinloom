@@ -1194,4 +1194,76 @@ describe('bookPlates, bookStyles, compiler, and pdfEngine end-to-end archival co
       );
     }
   });
+
+  it('enforces origin and archive path allowlist in isRenderableImageUri and compileArchivalBook when mediaBaseUrl is set', () => {
+    const origin = 'https://archive.example';
+
+    // Offline (no mediaBaseUrl) still blocks protocol-relative, control chars, credentials, and unsafe schemes
+    expect(isRenderableImageUri('//evil.example/a.png')).toBe(false);
+    expect(isRenderableImageUri('/\\evil.example/a.png')).toBe(false);
+    expect(isRenderableImageUri('javascript:alert(1).png')).toBe(false);
+    expect(isRenderableImageUri('file:///etc/passwd.png')).toBe(false);
+    expect(isRenderableImageUri('data:text/html,<svg></svg>')).toBe(false);
+    expect(isRenderableImageUri('https://user:pass@archive.example/media/a.png')).toBe(false);
+    expect(isRenderableImageUri('http://[::1')).toBe(false);
+    expect(isRenderableImageUri('/media/bad\n.png')).toBe(false);
+
+    // Server-side (mediaBaseUrl supplied) allows only data:image/ and same-origin archive media paths
+    expect(isRenderableImageUri('data:image/png;base64,abc', origin)).toBe(true);
+    expect(isRenderableImageUri('DATA:IMAGE/jpeg;base64,abc', origin)).toBe(true);
+    expect(
+      isRenderableImageUri(
+        'https://archive.example/api/plugins/book-publishing/media/tok.sig/media/a.png',
+        origin
+      )
+    ).toBe(true);
+    expect(isRenderableImageUri('https://archive.example/media/a.png', origin)).toBe(true);
+    expect(isRenderableImageUri('https://archive.example/sources/scan.png', origin)).toBe(true);
+
+    // Rejects cross-origin, scheme mismatch, uppercase external, credentials, disallowed path, traversal, relative, and invalid base
+    expect(isRenderableImageUri('http://canary.invalid/book-ssrf-probe.png', origin)).toBe(false);
+    expect(isRenderableImageUri('HTTP://canary.invalid/book-ssrf-probe.png', origin)).toBe(false);
+    expect(isRenderableImageUri('https://other.example/media/a.png', origin)).toBe(false);
+    expect(isRenderableImageUri('http://archive.example/media/a.png', origin)).toBe(false);
+    expect(isRenderableImageUri('https://archive.example@evil.example/media/a.png', origin)).toBe(false);
+    expect(isRenderableImageUri('https://user:pass@archive.example/media/a.png', origin)).toBe(false);
+    expect(isRenderableImageUri('https://archive.example/api/admin/export.png', origin)).toBe(false);
+    expect(isRenderableImageUri('https://archive.example/media/../secret.png', origin)).toBe(false);
+    expect(isRenderableImageUri('https://archive.example/media/%2e%2e/secret.png', origin)).toBe(false);
+    expect(isRenderableImageUri('https://archive.example/media/%E0%A4%A.png', origin)).toBe(false);
+    expect(isRenderableImageUri('/media/a.png', origin)).toBe(false);
+    expect(isRenderableImageUri('portrait.png', origin)).toBe(false);
+    expect(isRenderableImageUri('http://[::1', origin)).toBe(false);
+    expect(isRenderableImageUri('https://archive.example/media/a.png', 'not-a-valid-url')).toBe(false);
+    expect(isRenderableImageUri('https://archive.example/media/a.png', 'javascript:alert(1)')).toBe(false);
+
+    // compileArchivalBook with mediaBaseUrl strips external URLs from media.file and person.portrait_url
+    const rich = makeRichArchive();
+    const compiled = compileArchivalBook({
+      bundle: {
+        ...rich,
+        people: rich.people.map((p, idx) =>
+          idx === 0 ? { ...p, portrait_url: 'http://canary.invalid/portrait-ssrf.png' } : p
+        ),
+        media: [
+          ...rich.media,
+          {
+            id: 'med_ext_ssrf',
+            kind: 'portrait',
+            person_id: rich.people[0]!.id,
+            file: 'https://canary.invalid/media-ssrf.png',
+            caption: 'External SSRF canary',
+          },
+        ],
+        residence_spans: [],
+      } as unknown as Parameters<typeof compileArchivalBook>[0]['bundle'],
+      siteConfig: makeSiteConfig(),
+      options: {
+        edition: 'public',
+        mediaBaseUrl: origin,
+      },
+    });
+    expect(compiled.interiorHtml).not.toContain('canary.invalid');
+    expect(compiled.coverHtml).not.toContain('canary.invalid');
+  });
 });

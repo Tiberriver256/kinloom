@@ -2079,4 +2079,267 @@ describe('BookPublishing serverPlugin behavioral edge cases and HTTP error contr
     );
     expect(epubWithDataUri.status).toBe(200);
   });
+
+  it('strips external and unresolved image URLs across /compile, /member/compile, /jobs, and absent mediaStore', async () => {
+    const ORIGIN = 'https://archive.example';
+    const siteConfig = makeSiteConfig();
+    const ports = createInMemoryServerPorts(siteConfig);
+    const adminCookie = await seedAdminAndPerson(ports);
+
+    // Store one legitimate archive image in mediaStore
+    const validPng = new Uint8Array([
+      0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52, 0x00,
+      0x00, 0x02, 0x58, 0x00, 0x00, 0x03, 0x20, 0x08, 0x02, 0x00, 0x00, 0x00,
+    ]);
+    await ports.mediaStore.put({
+      key: 'media/verified-portrait.png',
+      body: validPng.buffer,
+      contentType: 'image/png',
+      sha256: 'd'.repeat(64) as never,
+    });
+
+    const inlinePng =
+      'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
+
+    const capturedHtmlPayloads: string[] = [];
+    const baseRenderer = createDeterministicPdfRenderer();
+    const capturingRenderer = {
+      adapterKind: 'cloudflare-browser-rendering' as const,
+      renderInterior: async (doc: Parameters<typeof baseRenderer.renderInterior>[0]) => {
+        capturedHtmlPayloads.push(doc.interiorHtml);
+        return baseRenderer.renderInterior(doc);
+      },
+      renderCover: async (
+        doc: Parameters<typeof baseRenderer.renderCover>[0],
+        override?: Parameters<typeof baseRenderer.renderCover>[1]
+      ) => {
+        capturedHtmlPayloads.push(doc.coverHtml);
+        return baseRenderer.renderCover(doc, override);
+      },
+    };
+
+    const plugin = createBookPublishingServerPlugin({
+      pdfRenderer: capturingRenderer,
+      artifactSigningSecret: 'book-ssrf-test-secret-0123456789abcd',
+    });
+    const server = createKinloomServer({
+      siteConfig,
+      sessionSecret: SESSION_SECRET,
+      ports: { ...ports, plugins: [plugin] },
+    });
+
+    const authHeaders = {
+      cookie: adminCookie,
+      origin: ORIGIN,
+      'content-type': 'application/json',
+    };
+
+    // Seed deceased person with external portrait_url plus verified and external media records
+    const seedRes = await ports.repository.commitAtomicMutations({
+      batch_id: null,
+      author: { author_id: 'seed', author_name: 'Seed', author_type: 'system_seed' },
+      nowIso: '2026-12-08T10:00:00.000Z',
+      operations: [
+        {
+          action: 'create',
+          entity_type: 'person',
+          entity_id: 'p_alder_deceased',
+          slug: 'alder-deceased',
+          expected_parent_revision_id: null,
+          summary: 'Seed deceased person with external portrait URL',
+          has_primary_source: true,
+          before_json: null,
+          after_json: toEntityPayload({
+            id: 'p_alder_deceased',
+            slug: 'alder-deceased',
+            full_name: 'Sidney Alder',
+            given_name: 'Sidney',
+            surname: 'Alder',
+            alt_names: [],
+            sex: 'F',
+            is_living: false,
+            lineage_group: 'direct',
+            birth_edtf: '1852',
+            death_edtf: '1924',
+            portrait_url: 'https://canary.invalid/person-portrait-probe.png',
+          }),
+        },
+        {
+          action: 'create',
+          entity_type: 'media',
+          entity_id: 'm_verified_archive',
+          expected_parent_revision_id: null,
+          summary: 'Seed verified archive media',
+          has_primary_source: true,
+          before_json: null,
+          after_json: toEntityPayload({
+            id: 'm_verified_archive',
+            kind: 'family_photo',
+            person_id: 'p_alder_deceased',
+            file: '/media/verified-portrait.png',
+            caption: 'Verified Archive Homestead',
+            date_edtf: '1890',
+            mime_type: 'image/png',
+            has_primary_source: true,
+          }),
+        },
+        {
+          action: 'create',
+          entity_type: 'media',
+          entity_id: 'm_inline_data',
+          expected_parent_revision_id: null,
+          summary: 'Seed inline data URI media',
+          has_primary_source: true,
+          before_json: null,
+          after_json: toEntityPayload({
+            id: 'm_inline_data',
+            kind: 'family_photo',
+            person_id: 'p_alder_deceased',
+            file: inlinePng,
+            caption: 'Inline Data URI Photo',
+            date_edtf: '1891',
+            mime_type: 'image/png',
+            has_primary_source: true,
+          }),
+        },
+        {
+          action: 'create',
+          entity_type: 'media',
+          entity_id: 'm_ssrf_https_upper',
+          expected_parent_revision_id: null,
+          summary: 'Seed uppercase scheme and credentialed external media',
+          has_primary_source: true,
+          before_json: null,
+          after_json: toEntityPayload({
+            id: 'm_ssrf_https_upper',
+            kind: 'family_photo',
+            person_id: 'p_alder_deceased',
+            file: 'HTTP://archive.example@canary.invalid/cred-probe.png',
+            caption: 'Credentialed Canary',
+            date_edtf: '1892',
+            mime_type: 'image/png',
+            has_primary_source: true,
+          }),
+        },
+      ],
+    });
+    expect(seedRes.kind).toBe('committed');
+
+    // Also create a media entity with an external inert URL via POST /api/entities/media
+    const mediaRes = await server.fetch(
+      new Request(`${ORIGIN}/api/entities/media`, {
+        method: 'POST',
+        headers: authHeaders,
+        body: JSON.stringify({
+          entity_id: 'm_ssrf_canary',
+          summary: 'Add media',
+          has_primary_source: true,
+          data: {
+            id: 'm_ssrf_canary',
+            kind: 'portrait',
+            person_id: 'p_alder_deceased',
+            file: 'http://canary.invalid/book-ssrf-probe.png',
+            caption: 'Canary Portrait',
+          },
+        }),
+      })
+    );
+    expect(mediaRes.status).toBe(201);
+
+    // 1. POST /api/plugins/book-publishing/compile
+    const compileRes = await server.fetch(
+      new Request(`${ORIGIN}${BOOK_PUBLISHING_COMPILE_ROUTE}`, {
+        method: 'POST',
+        headers: authHeaders,
+        body: JSON.stringify({
+          edition: 'public',
+          acknowledgeReviewFlags: true,
+        }),
+      })
+    );
+    expect(compileRes.status).toBe(200);
+    const compileJson = (await compileRes.json()) as {
+      preview: { interior_html: string; cover_html: string };
+    };
+    expect(compileJson.preview.interior_html).not.toContain('canary.invalid');
+    expect(compileJson.preview.cover_html).not.toContain('canary.invalid');
+    expect(compileJson.preview.interior_html).toContain(`${ORIGIN}${BOOK_PUBLISHING_MEDIA_ROUTE}/`);
+    expect(compileJson.preview.interior_html).toContain(inlinePng);
+
+    // 2. POST /api/plugins/book-publishing/member/compile with format: 'portrait-pdf'
+    const beforeMemberCount = capturedHtmlPayloads.length;
+    const memberRes = await server.fetch(
+      new Request(`${ORIGIN}${BOOK_PUBLISHING_MEMBER_COMPILE_ROUTE}`, {
+        method: 'POST',
+        headers: authHeaders,
+        body: JSON.stringify({ format: 'portrait-pdf' }),
+      })
+    );
+    expect(memberRes.status).toBe(200);
+    const memberPayloads = capturedHtmlPayloads.slice(beforeMemberCount);
+    expect(memberPayloads.length).toBeGreaterThanOrEqual(2);
+    for (const html of memberPayloads) {
+      expect(html).not.toContain('canary.invalid');
+      expect(html).not.toContain('src="http://canary.invalid/book-ssrf-probe.png"');
+    }
+
+    // 3. POST /api/plugins/book-publishing/jobs
+    const beforeJobsCount = capturedHtmlPayloads.length;
+    const jobsRes = await server.fetch(
+      new Request(`${ORIGIN}${BOOK_PUBLISHING_JOBS_ROUTE}`, {
+        method: 'POST',
+        headers: authHeaders,
+        body: JSON.stringify({
+          quantity: 1,
+          shippingAddress: SAMPLE_ADDRESS,
+          contactEmail: 'steward@example.org',
+          acknowledgeReviewFlags: true,
+        }),
+      })
+    );
+    expect(jobsRes.status).toBe(201);
+    const jobsPayloads = capturedHtmlPayloads.slice(beforeJobsCount);
+    expect(jobsPayloads.length).toBeGreaterThanOrEqual(2);
+    for (const html of jobsPayloads) {
+      expect(html).not.toContain('canary.invalid');
+    }
+
+    // 4. When ports.mediaStore.get is unavailable, unresolved paths & external URLs are stripped while data:image/ survives
+    const noStoreServer = createKinloomServer({
+      siteConfig,
+      sessionSecret: SESSION_SECRET,
+      ports: {
+        ...ports,
+        mediaStore: {
+          put: ports.mediaStore.put.bind(ports.mediaStore),
+          head: ports.mediaStore.head.bind(ports.mediaStore),
+          get: undefined as unknown as typeof ports.mediaStore.get,
+        },
+        plugins: [
+          createBookPublishingServerPlugin({
+            pdfRenderer: capturingRenderer,
+            artifactSigningSecret: 'book-ssrf-nostore-secret-0123456789',
+          }),
+        ],
+      },
+    });
+    const noStoreRes = await noStoreServer.fetch(
+      new Request(`${ORIGIN}${BOOK_PUBLISHING_COMPILE_ROUTE}`, {
+        method: 'POST',
+        headers: authHeaders,
+        body: JSON.stringify({
+          edition: 'public',
+          acknowledgeReviewFlags: true,
+        }),
+      })
+    );
+    expect(noStoreRes.status).toBe(200);
+    const noStoreJson = (await noStoreRes.json()) as {
+      preview: { interior_html: string; cover_html: string };
+    };
+    expect(noStoreJson.preview.interior_html).not.toContain('canary.invalid');
+    expect(noStoreJson.preview.interior_html).not.toContain('verified-portrait.png');
+    expect(noStoreJson.preview.interior_html).toContain(inlinePng);
+    expect(noStoreJson.preview.cover_html).not.toContain('canary.invalid');
+  });
 });

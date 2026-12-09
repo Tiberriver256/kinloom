@@ -3,6 +3,7 @@ import {
   type EventParticipant,
   type EventScope,
   type EventSourceRef,
+  isSafeArchiveMediaRef,
   type KinshipEdge,
   KinshipEdgeSchema,
   type KinshipRelation,
@@ -182,7 +183,7 @@ export function tryFastParseRawPerson(raw: unknown, ownsInput = false): RawPerso
     return null;
   }
   const portraitUrl = raw['portrait_url'] === undefined ? null : raw['portrait_url'];
-  if (portraitUrl !== null && typeof portraitUrl !== 'string') {
+  if (portraitUrl !== null && (typeof portraitUrl !== 'string' || !isSafeArchiveMediaRef(portraitUrl))) {
     return null;
   }
   const gedcomXref = raw['gedcom_xref'];
@@ -834,6 +835,7 @@ export function tryFastParseMediaItem(raw: unknown, ownsInput = false): MediaIte
     !MEDIA_KINDS.has(kind) ||
     typeof file !== 'string' ||
     file.length === 0 ||
+    !isSafeArchiveMediaRef(file) ||
     typeof caption !== 'string'
   ) {
     return null;

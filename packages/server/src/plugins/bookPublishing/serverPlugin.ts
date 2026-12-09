@@ -1199,15 +1199,27 @@ export function createBookPublishingServerPlugin(
     return EXT_TO_IMAGE_MIME[ext] ?? '';
   }
 
+  function isDataImageUri(rawPath: string | null | undefined): boolean {
+    return typeof rawPath === 'string' && /^data:image\//i.test(rawPath.trim());
+  }
+
   function resolveMediaStoreCandidates(rawPath: string, origin: string): string[] {
     const trimmed = rawPath.trim();
-    if (!trimmed || trimmed.startsWith('data:')) {
+    if (!trimmed || /^data:/i.test(trimmed) || /^[/\\]{2}/.test(trimmed)) {
       return [];
     }
     let pathPart = trimmed;
-    if (/^https?:\/\//i.test(trimmed)) {
-      const parsed = new URL(trimmed);
-      if (parsed.origin !== origin) {
+    if (/^[a-z][a-z0-9+.-]*:/i.test(trimmed)) {
+      if (!/^https?:\/\//i.test(trimmed)) {
+        return [];
+      }
+      let parsed: URL;
+      try {
+        parsed = new URL(trimmed);
+      } catch {
+        return [];
+      }
+      if (parsed.origin !== origin || parsed.username || parsed.password) {
         return [];
       }
       pathPart = parsed.pathname;
@@ -1216,10 +1228,18 @@ export function createBookPublishingServerPlugin(
     if (!clean || clean.includes('..')) {
       return [];
     }
-    const decoded = clean
-      .split('/')
-      .map((seg) => decodeURIComponent(seg))
-      .join('/');
+    let decoded: string;
+    try {
+      decoded = clean
+        .split('/')
+        .map((seg) => decodeURIComponent(seg))
+        .join('/');
+    } catch {
+      return [];
+    }
+    if (!decoded || decoded.split('/').some((seg) => seg === '..' || seg === '.')) {
+      return [];
+    }
     return decoded.startsWith('media/') || decoded.startsWith('sources/')
       ? [decoded]
       : [`media/${decoded}`, decoded];
@@ -1251,7 +1271,20 @@ export function createBookPublishingServerPlugin(
     const { bundle, ctx, ports, nowMs, includeLiving, branchId, onProgress } = params;
     const imageDimensionsByFile: Record<string, { readonly widthPx: number; readonly heightPx: number }> = {};
     if (!ports.mediaStore || typeof ports.mediaStore.get !== 'function') {
-      return { bundle, imageDimensionsByFile };
+      return {
+        bundle: {
+          ...bundle,
+          media: (bundle.media ?? []).map((item) =>
+            isDataImageUri(item.file) ? item : { ...item, file: '' }
+          ),
+          people: bundle.people.map((person) =>
+            !person.portrait_url || isDataImageUri(person.portrait_url)
+              ? person
+              : { ...person, portrait_url: null }
+          ),
+        },
+        imageDimensionsByFile,
+      };
     }
 
     const origin = ctx.url.origin;
@@ -1277,7 +1310,7 @@ export function createBookPublishingServerPlugin(
     const uniquePaths: string[] = [];
     const seenPaths = new Set<string>();
     const enqueuePath = (rawPath: string | null | undefined): void => {
-      if (!rawPath || rawPath.startsWith('data:image/') || seenPaths.has(rawPath)) {
+      if (!rawPath || isDataImageUri(rawPath) || seenPaths.has(rawPath)) {
         return;
       }
       seenPaths.add(rawPath);
@@ -1343,16 +1376,19 @@ export function createBookPublishingServerPlugin(
     });
 
     const rewrittenMedia = (bundle.media ?? []).map((item) => {
+      if (isDataImageUri(item.file)) {
+        return item;
+      }
       const signedUrl = item.file ? resolvedUrlCache.get(item.file) : null;
-      return signedUrl ? { ...item, file: signedUrl } : item;
+      return signedUrl ? { ...item, file: signedUrl } : { ...item, file: '' };
     });
 
     const rewrittenPeople = bundle.people.map((person) => {
-      if (!person.portrait_url) {
+      if (!person.portrait_url || isDataImageUri(person.portrait_url)) {
         return person;
       }
       const signedUrl = resolvedUrlCache.get(person.portrait_url);
-      return signedUrl ? { ...person, portrait_url: signedUrl } : person;
+      return signedUrl ? { ...person, portrait_url: signedUrl } : { ...person, portrait_url: null };
     });
 
     return {
@@ -1777,6 +1813,8 @@ export function createBookPublishingServerPlugin(
             ctx,
             ports: serverPorts,
             nowMs,
+            includeLiving: parsed.data.includeLiving,
+            branchId: parsed.data.branchId,
           });
 
           let compiled: ReturnType<typeof compileArchivalBook>;
@@ -2964,6 +3002,8 @@ export function createBookPublishingServerPlugin(
             ctx,
             ports: serverPorts,
             nowMs,
+            includeLiving: parsed.data.includeLiving,
+            branchId: parsed.data.branchId,
           });
 
           let compiled: ReturnType<typeof compileArchivalBook>;

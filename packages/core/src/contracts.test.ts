@@ -71,6 +71,72 @@ describe('Extension & plugin seam schemas and contracts', () => {
         duration_seconds: -5,
       }).success
     ).toBe(false);
+
+    // Reject disallowed URI schemes, protocol-relative URLs, malformed URLs, and control chars
+    for (const unsafeRef of [
+      'javascript:alert(1)',
+      'JAVASCRIPT:alert(1)',
+      'file:///etc/passwd',
+      'data:text/html,<script>alert(1)</script>',
+      '//evil.example/probe.png',
+      '/\\evil.example/probe.png',
+      '\\\\evil.example\\probe.png',
+      'http://[::1',
+      '/media/bad\nline.png',
+    ]) {
+      expect(
+        MediaItemSchema.safeParse({
+          id: 'med_unsafe',
+          kind: 'portrait',
+          file: unsafeRef,
+          caption: 'Unsafe ref',
+        }).success,
+        `MediaItemSchema should reject ${unsafeRef}`
+      ).toBe(false);
+      expect(
+        RawPersonSchema.safeParse({
+          id: 'per_unsafe',
+          slug: 'unsafe-person',
+          full_name: 'Sidney Jones',
+          given_name: 'Sidney',
+          surname: 'Jones',
+          portrait_url: unsafeRef,
+        }).success,
+        `RawPersonSchema should reject ${unsafeRef}`
+      ).toBe(false);
+    }
+
+    // Preserve relative media keys, root-relative archive paths, data:image/ URIs, and valid http(s) URLs
+    for (const safeRef of [
+      'media/portrait-1890.png',
+      'sources/deed-1884.jpg',
+      'portrait.webp',
+      '/media/portrait-1890.png',
+      '/sources/scan.png',
+      'data:image/png;base64,iVBORw0KGgo=',
+      'https://archive.example/media/portrait-1890.png',
+    ]) {
+      expect(
+        MediaItemSchema.safeParse({
+          id: 'med_safe',
+          kind: 'portrait',
+          file: safeRef,
+          caption: 'Safe ref',
+        }).success,
+        `MediaItemSchema should accept ${safeRef}`
+      ).toBe(true);
+      expect(
+        RawPersonSchema.safeParse({
+          id: 'per_safe',
+          slug: 'safe-person',
+          full_name: 'Sidney Jones',
+          given_name: 'Sidney',
+          surname: 'Jones',
+          portrait_url: safeRef,
+        }).success,
+        `RawPersonSchema should accept ${safeRef}`
+      ).toBe(true);
+    }
   });
 
   it('preserves optional extensions bags on entities and site config while populating Zod 4 defaults', () => {
