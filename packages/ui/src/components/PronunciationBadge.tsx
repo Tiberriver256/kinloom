@@ -214,7 +214,14 @@ export const PronunciationBadge: React.FC<PronunciationBadgeProps> = ({
               }));
             }}
           >
-            <span>Pronunciation details</span>
+            <span className={cx(pronunciationBadgeStyles, 'pronunciation-details-label')}>
+              <span className={cx(pronunciationBadgeStyles, 'pronunciation-details-label-prefix')}>
+                Pronunciation{' '}
+              </span>
+              <span className={cx(pronunciationBadgeStyles, 'pronunciation-details-label-short')}>
+                details
+              </span>
+            </span>
             <span
               className={cx(pronunciationBadgeStyles, 'pronunciation-details-chevron')}
               aria-hidden="true"
