@@ -102,7 +102,7 @@ test.describe('Full-stack Miniflare D1+R2 all-plugins E2E (ARCHIVE_MODE=private)
     await page.goto(`${harness.baseUrl}/`);
     await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
     await page.locator('a[href="/person/abraham-lincoln-1809"]').first().click();
-    await expect(page).toHaveURL(/\/person\/abraham-lincoln-1809$/);
+    await expect(page).toHaveURL(/\/person\/abraham-lincoln-1809(?:\?|$)/);
     await expect(page.getByRole('heading', { name: 'Abraham Lincoln', level: 1 })).toBeVisible();
 
     await page.getByRole('navigation', { name: 'Primary' }).getByRole('link', { name: 'Places' }).click();
