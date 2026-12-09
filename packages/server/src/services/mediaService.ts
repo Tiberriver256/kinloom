@@ -10,6 +10,7 @@ import {
   MediaItemSchema,
   type MediaStore,
   maxBytesForMediaMime,
+  normalizeMediaReferencePath,
   parseEntityPayload,
   type RawEvent,
   type RevisionAuthor,
@@ -358,6 +359,12 @@ export class MediaService {
     };
   }
 
+  /**
+   * Serves a media or source blob with living-person privacy pre-filtering. When `this.mode === 'public'`
+   * or `siteConfig.privacy.stripLivingPortraits` is enabled, both `media` and `sources` prefixes are
+   * checked against current effective living people before reading from object storage, failing closed
+   * with `404 NOT_FOUND` for any living-linked blob.
+   */
   async getMedia(params: {
     key: string;
     rangeHeader: string | null;
@@ -371,8 +378,8 @@ export class MediaService {
     const prefix = params.prefix ?? 'media';
     const storeKey = `${prefix}/${trimmedKey}`;
 
-    if (prefix === 'media' && (this.mode === 'public' || this.siteConfig.privacy.stripLivingPortraits)) {
-      const isLivingLinked = await this.isMediaBlobLinkedToLiving(`/media/${trimmedKey}`);
+    if (this.mode === 'public' || this.siteConfig.privacy.stripLivingPortraits) {
+      const isLivingLinked = await this.isMediaBlobLinkedToLiving(`/${prefix}/${trimmedKey}`);
       if (isLivingLinked) {
         throw new KinloomHttpError(404, 'NOT_FOUND', 'Media object was not found.');
       }
@@ -424,6 +431,11 @@ export class MediaService {
       return this.repository.isMediaUrlLinkedToLivingPerson(mediaUrl, livingPersonIds);
     }
 
+    const canonicalUrl = normalizeMediaReferencePath(mediaUrl);
+    if (!canonicalUrl) {
+      return false;
+    }
+
     // Fallback for minimal EntityReadStore implementations without indexed media-URL lookup.
     const snapshot = await this.repository.loadActiveSnapshot();
     const eventsById = new Map<string, Pick<RawEvent, 'id' | 'participants'>>();
@@ -441,15 +453,18 @@ export class MediaService {
 
     for (const row of snapshot.entities) {
       if (row.entity_type === 'person' && livingPersonIds.has(row.entity_id)) {
-        if (row.data['portrait_url'] === mediaUrl || row.data['thumb_url'] === mediaUrl) {
+        if (
+          normalizeMediaReferencePath(row.data['portrait_url']) === canonicalUrl ||
+          normalizeMediaReferencePath(row.data['thumb_url']) === canonicalUrl
+        ) {
           return true;
         }
       } else if (row.entity_type === 'media') {
         const matchesUrl =
-          row.data['file'] === mediaUrl ||
-          row.data['thumb_file'] === mediaUrl ||
-          row.data['poster_url'] === mediaUrl ||
-          row.data['transcript_url'] === mediaUrl;
+          normalizeMediaReferencePath(row.data['file']) === canonicalUrl ||
+          normalizeMediaReferencePath(row.data['thumb_file']) === canonicalUrl ||
+          normalizeMediaReferencePath(row.data['poster_url']) === canonicalUrl ||
+          normalizeMediaReferencePath(row.data['transcript_url']) === canonicalUrl;
         if (!matchesUrl) {
           continue;
         }

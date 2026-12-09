@@ -17,6 +17,7 @@ import {
   inferLegacyChangeKind,
   isChangeKind,
   type KinshipEdge,
+  normalizeMediaReferencePath,
   type OptimisticConflictError,
   type PrivacyConfig,
   parseEntityPayload,
@@ -69,17 +70,21 @@ function getRowPayload(row: StoredEntityRow | StoredKinshipRow): EntityPayload {
   return storedRecordToEntityPayload(row);
 }
 
-function personPayloadReferencesUrl(payload: EntityPayload | null, mediaUrl: string): boolean {
-  return payload !== null && (payload['portrait_url'] === mediaUrl || payload['thumb_url'] === mediaUrl);
-}
-
-function mediaPayloadReferencesUrl(payload: EntityPayload | null, mediaUrl: string): boolean {
+function personPayloadReferencesUrl(payload: EntityPayload | null, canonicalUrl: string): boolean {
   return (
     payload !== null &&
-    (payload['file'] === mediaUrl ||
-      payload['thumb_file'] === mediaUrl ||
-      payload['poster_url'] === mediaUrl ||
-      payload['transcript_url'] === mediaUrl)
+    (normalizeMediaReferencePath(payload['portrait_url']) === canonicalUrl ||
+      normalizeMediaReferencePath(payload['thumb_url']) === canonicalUrl)
+  );
+}
+
+function mediaPayloadReferencesUrl(payload: EntityPayload | null, canonicalUrl: string): boolean {
+  return (
+    payload !== null &&
+    (normalizeMediaReferencePath(payload['file']) === canonicalUrl ||
+      normalizeMediaReferencePath(payload['thumb_file']) === canonicalUrl ||
+      normalizeMediaReferencePath(payload['poster_url']) === canonicalUrl ||
+      normalizeMediaReferencePath(payload['transcript_url']) === canonicalUrl)
   );
 }
 
@@ -215,13 +220,17 @@ export class InMemoryEntityAndMutationStore
     if (livingPersonIds.size === 0) {
       return false;
     }
+    const canonicalUrl = normalizeMediaReferencePath(mediaUrl);
+    if (!canonicalUrl) {
+      return false;
+    }
 
     for (const row of this.entities.values()) {
       if (row.entity_type === 'person') {
-        if (livingPersonIds.has(row.entity_id) && personPayloadReferencesUrl(row.data, mediaUrl)) {
+        if (livingPersonIds.has(row.entity_id) && personPayloadReferencesUrl(row.data, canonicalUrl)) {
           return true;
         }
-      } else if (row.entity_type === 'media' && mediaPayloadReferencesUrl(row.data, mediaUrl)) {
+      } else if (row.entity_type === 'media' && mediaPayloadReferencesUrl(row.data, canonicalUrl)) {
         if (this.isMediaPayloadLinkedToLiving(row.data, livingPersonIds)) {
           return true;
         }
@@ -231,21 +240,21 @@ export class InMemoryEntityAndMutationStore
     for (const rev of this.revisions) {
       if (rev.entity_type === 'person' && livingPersonIds.has(rev.entity_id)) {
         if (
-          personPayloadReferencesUrl(rev.before_json, mediaUrl) ||
-          personPayloadReferencesUrl(rev.after_json, mediaUrl)
+          personPayloadReferencesUrl(rev.before_json, canonicalUrl) ||
+          personPayloadReferencesUrl(rev.after_json, canonicalUrl)
         ) {
           return true;
         }
       } else if (rev.entity_type === 'media') {
         if (
-          mediaPayloadReferencesUrl(rev.before_json, mediaUrl) &&
+          mediaPayloadReferencesUrl(rev.before_json, canonicalUrl) &&
           rev.before_json !== null &&
           this.isMediaPayloadLinkedToLiving(rev.before_json, livingPersonIds)
         ) {
           return true;
         }
         if (
-          mediaPayloadReferencesUrl(rev.after_json, mediaUrl) &&
+          mediaPayloadReferencesUrl(rev.after_json, canonicalUrl) &&
           rev.after_json !== null &&
           this.isMediaPayloadLinkedToLiving(rev.after_json, livingPersonIds)
         ) {

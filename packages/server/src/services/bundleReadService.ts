@@ -162,6 +162,11 @@ export class BundleReadService {
     return { status: 'hit', object: rebuilt };
   }
 
+  /**
+   * Reads a single entity record with living-person privacy pre-filtering applied against current
+   * effective living status using `this.mode` (`'private'` or `'public'`). Living-linked `media`
+   * entities fail closed with `404 NOT_FOUND` when portrait stripping is enabled.
+   */
   async getEntity(params: { entityType: EntityType; entityId: string }): Promise<{
     entity: EntityPayload;
     current_revision_id: RevisionId;
@@ -198,6 +203,11 @@ export class BundleReadService {
     };
   }
 
+  /**
+   * Lists revision records with `person`, `event`, and `media` `before_json`/`after_json` payloads
+   * pre-filtered against current effective living status using `this.mode` (`'private'` or
+   * `'public'`). Malformed legacy payloads fail closed by stripping sensitive fields.
+   */
   async listRevisions(query: RevisionQuery): Promise<{
     items: readonly RevisionRecord[];
     next_cursor: RevisionId | null;
@@ -560,7 +570,7 @@ export class BundleReadService {
       if (parsed.success) {
         const candidate =
           isCurrentlyLiving && !parsed.data.is_living ? { ...parsed.data, is_living: true } : parsed.data;
-        const redacted = redactSingleRawPerson(candidate, 'private', {
+        const redacted = redactSingleRawPerson(candidate, this.mode, {
           privacy: this.siteConfig.privacy,
           referenceYear,
         });
@@ -568,6 +578,13 @@ export class BundleReadService {
       }
       // Fail closed on malformed legacy person payloads by omitting sensitive fields.
       const safeCopy: EntityPayload = structuredClone(payload);
+      if (this.mode === 'public') {
+        safeCopy['full_name'] = 'Living';
+        safeCopy['given_name'] = 'Living';
+        safeCopy['surname'] = '';
+        safeCopy['alt_names'] = [];
+        safeCopy['death_edtf'] = '';
+      }
       safeCopy['birth_edtf'] = '';
       safeCopy['portrait_url'] = null;
       safeCopy['thumb_url'] = null;
@@ -621,7 +638,7 @@ export class BundleReadService {
   ): Promise<EntityPayload> {
     if (entityType === 'person') {
       const parsed = parseEntityPayload('person', rawData);
-      const redacted = redactSingleRawPerson(parsed, 'private', {
+      const redacted = redactSingleRawPerson(parsed, this.mode, {
         privacy: this.siteConfig.privacy,
         referenceYear: this.clock.currentYear(),
       });

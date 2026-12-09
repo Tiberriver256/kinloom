@@ -43,7 +43,16 @@ describe('D1EntityReadStore.isMediaUrlLinkedToLivingPerson', () => {
     });
 
     try {
-      const db = (await mf.getD1Database('DB')) as unknown as D1Database;
+      const rawDb = (await mf.getD1Database('DB')) as unknown as D1Database;
+      let batchCalls = 0;
+      const db: D1Database = {
+        prepare: (query) => rawDb.prepare(query),
+        batch: async (statements) => {
+          batchCalls += 1;
+          return rawDb.batch(statements);
+        },
+        exec: (query) => rawDb.exec(query),
+      };
       await applySqlScript(db, INITIAL_MIGRATION_SQL);
       await applySqlScript(db, STEWARD_REVIEWS_MIGRATION_SQL);
       await applySqlScript(db, REVISION_BATCHES_MIGRATION_SQL);
@@ -241,7 +250,17 @@ describe('D1EntityReadStore.isMediaUrlLinkedToLivingPerson', () => {
       expect(livingIds.has(pCorr.id)).toBe(true);
       expect(livingIds.has(pDec.id)).toBe(false);
 
+      // Reset counter to verify head-revision caching avoids rescanning D1 on repeated reads.
+      batchCalls = 0;
+
+      // First lookup populates the head-revision-keyed living-media URL cache.
       expect(await repo.isMediaUrlLinkedToLivingPerson!('/media/d1-active.png', livingIds)).toBe(true);
+      const batchCallsAfterWarmup = batchCalls;
+      expect(batchCallsAfterWarmup).toBeGreaterThan(0);
+
+      // Subsequent lookups at the same head_revision_id must hit cache with zero db.batch scans.
+      expect(await repo.isMediaUrlLinkedToLivingPerson!('media/d1-active.png', livingIds)).toBe(true);
+      expect(await repo.isMediaUrlLinkedToLivingPerson!('d1-active.png', livingIds)).toBe(true);
       expect(await repo.isMediaUrlLinkedToLivingPerson!('/media/d1-soft-deleted.png', livingIds)).toBe(true);
       expect(await repo.isMediaUrlLinkedToLivingPerson!('/media/d1-historical-portrait.png', livingIds)).toBe(
         true
@@ -249,6 +268,42 @@ describe('D1EntityReadStore.isMediaUrlLinkedToLivingPerson', () => {
       expect(await repo.isMediaUrlLinkedToLivingPerson!('/media/d1-event.png', livingIds)).toBe(true);
       expect(await repo.isMediaUrlLinkedToLivingPerson!('/media/d1-deceased.png', livingIds)).toBe(false);
       expect(await repo.isMediaUrlLinkedToLivingPerson!('/media/d1-active.png', new Set())).toBe(false);
+      expect(batchCalls).toBe(batchCallsAfterWarmup);
+
+      // Commit a new revision with relative media keys and a /sources/ path; cache must invalidate.
+      const commit3 = await repo.commitAtomicMutations({
+        batch_id: null,
+        author,
+        nowIso: clock.nowIso(),
+        operations: [
+          {
+            entity_type: 'media',
+            entity_id: 'med_d1_rel',
+            slug: null,
+            action: 'create',
+            expected_parent_revision_id: null,
+            summary: 'Create living media with relative key and sources/ thumb',
+            has_primary_source: true,
+            before_json: null,
+            after_json: {
+              id: 'med_d1_rel',
+              kind: 'document_scan',
+              person_id: pCorr.id,
+              file: 'media/d1-relative.png',
+              thumb_file: 'sources/d1-living-scan.pdf',
+              caption: 'Relative living media',
+            },
+          },
+        ],
+      });
+      expect(commit3.kind).toBe('committed');
+
+      const batchCallsBeforeInvalidatedLookup = batchCalls;
+      expect(await repo.isMediaUrlLinkedToLivingPerson!('/media/d1-relative.png', livingIds)).toBe(true);
+      expect(batchCalls).toBeGreaterThan(batchCallsBeforeInvalidatedLookup);
+      const batchCallsAfterRebuild = batchCalls;
+      expect(await repo.isMediaUrlLinkedToLivingPerson!('/sources/d1-living-scan.pdf', livingIds)).toBe(true);
+      expect(batchCalls).toBe(batchCallsAfterRebuild);
     } finally {
       await mf.dispose();
     }

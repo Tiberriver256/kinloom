@@ -3,6 +3,7 @@ import {
   asSha256Hex,
   type EntityReadStore,
   type MediaStore,
+  normalizeMediaReferencePath,
   type RawPerson,
   type RevisionLogStore,
   type RevisionRecord,
@@ -287,8 +288,25 @@ describe('living-person privacy enforcement on revision and media reads', () => 
       const revJson = JSON.parse(revText) as { items: RevisionRecord[] };
       const createRev = revJson.items.find((r) => r.action === 'create');
       expect(createRev?.before_json).toBeNull();
-      expect(createRev?.after_json?.['birth_edtf']).toBe('1990');
+      expect(createRev?.after_json?.['birth_edtf']).toBe(mode === 'public' ? '' : '1990');
       expect(createRev?.after_json?.['portrait_url']).toBeNull();
+      if (mode === 'public') {
+        expect(createRev?.after_json?.['full_name']).toBe('Living');
+        expect(createRev?.after_json?.['given_name']).toBe('Living');
+        expect(createRev?.after_json?.['surname']).toBe('');
+      }
+
+      // GET /api/entities/person/:id must also apply mode-consistent living redaction
+      const personEntityRes = await server.fetch(
+        new Request(`${ORIGIN}/api/entities/person/p_corr`, { headers: { cookie: viewerCookie } })
+      );
+      expect(personEntityRes.status).toBe(200);
+      const personEntityBody = (await personEntityRes.json()) as { entity: Record<string, unknown> };
+      expect(personEntityBody.entity['birth_edtf']).toBe(mode === 'public' ? '' : '1990');
+      expect(personEntityBody.entity['portrait_url']).toBeNull();
+      if (mode === 'public') {
+        expect(personEntityBody.entity['full_name']).toBe('Living');
+      }
 
       // Media revision history for med_corr_portrait must also strip living media fields
       const mediaRevRes = await server.fetch(
@@ -812,5 +830,162 @@ describe('living-person privacy enforcement on revision and media reads', () => 
     const safeRes = await mediaService.getMedia({ key: 'fallback-safe.png', rangeHeader: null });
     expect(safeRes.status).toBe(200);
     expect(safeRes.object.key).toBe(`media/${safeMediaUrl.slice('/media/'.length)}`);
+  });
+
+  it('normalizes relative media keys (media/<key>, bare <key>) and covers /sources/<key> blobs', async () => {
+    expect(normalizeMediaReferencePath('/media/abc.png')).toBe('/media/abc.png');
+    expect(normalizeMediaReferencePath('media/abc.png')).toBe('/media/abc.png');
+    expect(normalizeMediaReferencePath('./media/abc.png?thumb=1')).toBe('/media/abc.png');
+    expect(normalizeMediaReferencePath('abc.png')).toBe('/media/abc.png');
+    expect(normalizeMediaReferencePath('/sources/scan.pdf')).toBe('/sources/scan.pdf');
+    expect(normalizeMediaReferencePath('sources/scan.pdf')).toBe('/sources/scan.pdf');
+    expect(normalizeMediaReferencePath('https://example.com/a.png')).toBeNull();
+    expect(normalizeMediaReferencePath('   ')).toBeNull();
+    expect(normalizeMediaReferencePath(null)).toBeNull();
+
+    const siteConfig = createSyntheticSiteConfig();
+    const ports = createInMemoryServerPorts(siteConfig);
+    const server = createKinloomServer({ siteConfig, ports, sessionSecret: SECRET, mode: 'private' });
+
+    const adminCookie = await createUserCookie(ports, {
+      email: 'steward@example.org',
+      display_name: 'Archive Steward',
+      role: 'admin',
+    });
+    const viewerCookie = await createInviteViewerCookie(server, adminCookie);
+
+    const pLiv = createSyntheticHistoricalPerson({
+      id: 'p_rel_liv',
+      slug: 'sidney-rel',
+      full_name: 'Sidney Jones',
+      birth_edtf: '1995-04-01',
+      death_edtf: '',
+      is_living: true,
+      portrait_url: 'media/rel-portrait.png',
+    });
+    const pDec = createSyntheticHistoricalPerson({
+      id: 'p_rel_dec',
+      slug: 'zhang-rel',
+      full_name: 'Zhang Wei',
+      birth_edtf: '1880-01-01',
+      death_edtf: '1950-01-01',
+      is_living: false,
+    });
+
+    const commit = await ports.repository.commitAtomicMutations({
+      batch_id: null,
+      author: { author_id: 'steward@example.org', author_name: 'Archive Steward', author_type: 'human' },
+      nowIso: ports.clock.nowIso(),
+      operations: [
+        {
+          entity_type: 'person',
+          entity_id: pLiv.id,
+          slug: pLiv.slug,
+          action: 'create',
+          expected_parent_revision_id: null,
+          summary: 'Seed living person with relative portrait_url',
+          has_primary_source: true,
+          before_json: null,
+          after_json: toEntityPayload(pLiv),
+        },
+        {
+          entity_type: 'person',
+          entity_id: pDec.id,
+          slug: pDec.slug,
+          action: 'create',
+          expected_parent_revision_id: null,
+          summary: 'Seed deceased person',
+          has_primary_source: true,
+          before_json: null,
+          after_json: toEntityPayload(pDec),
+        },
+        {
+          entity_type: 'media',
+          entity_id: 'med_rel_bare',
+          slug: null,
+          action: 'create',
+          expected_parent_revision_id: null,
+          summary: 'Seed living media with bare key',
+          has_primary_source: true,
+          before_json: null,
+          after_json: {
+            id: 'med_rel_bare',
+            kind: 'portrait',
+            person_id: pLiv.id,
+            file: 'bare-living.png',
+            caption: 'Bare key living photo',
+          },
+        },
+        {
+          entity_type: 'media',
+          entity_id: 'med_rel_source',
+          slug: null,
+          action: 'create',
+          expected_parent_revision_id: null,
+          summary: 'Seed living media referencing sources/ prefix',
+          has_primary_source: true,
+          before_json: null,
+          after_json: {
+            id: 'med_rel_source',
+            kind: 'document_scan',
+            person_id: pLiv.id,
+            file: 'sources/living-scan.png',
+            caption: 'Living source scan',
+          },
+        },
+        {
+          entity_type: 'media',
+          entity_id: 'med_dec_source',
+          slug: null,
+          action: 'create',
+          expected_parent_revision_id: null,
+          summary: 'Seed deceased media referencing /sources/ prefix',
+          has_primary_source: true,
+          before_json: null,
+          after_json: {
+            id: 'med_dec_source',
+            kind: 'document_scan',
+            person_id: pDec.id,
+            file: '/sources/deceased-scan.png',
+            caption: 'Deceased source scan',
+          },
+        },
+      ],
+    });
+    expect(commit.kind).toBe('committed');
+
+    for (const [key, bytes, shaChar] of [
+      ['media/rel-portrait.png', VALID_PNG_BYTES, '1'],
+      ['media/bare-living.png', VALID_PNG_BYTES, '2'],
+      ['sources/living-scan.png', VALID_PNG_BYTES, '3'],
+      ['sources/deceased-scan.png', SECOND_PNG_BYTES, '4'],
+    ] as const) {
+      await ports.mediaStore.put({
+        key,
+        body: new Uint8Array(bytes).buffer,
+        contentType: 'image/png',
+        sha256: asSha256Hex(shaChar.repeat(64)),
+      });
+    }
+
+    const relPortraitRes = await server.fetch(
+      new Request(`${ORIGIN}/media/rel-portrait.png`, { headers: { cookie: viewerCookie } })
+    );
+    expect(relPortraitRes.status).toBe(404);
+
+    const bareLivingRes = await server.fetch(
+      new Request(`${ORIGIN}/media/bare-living.png`, { headers: { cookie: viewerCookie } })
+    );
+    expect(bareLivingRes.status).toBe(404);
+
+    const livingSourceRes = await server.fetch(
+      new Request(`${ORIGIN}/sources/living-scan.png`, { headers: { cookie: viewerCookie } })
+    );
+    expect(livingSourceRes.status).toBe(404);
+
+    const decSourceRes = await server.fetch(
+      new Request(`${ORIGIN}/sources/deceased-scan.png`, { headers: { cookie: viewerCookie } })
+    );
+    expect(decSourceRes.status).toBe(200);
   });
 });
