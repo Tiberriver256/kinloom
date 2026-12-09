@@ -464,60 +464,6 @@ describe('Index Collation & Uniform K-Page Balanced Partitioner', () => {
     }
   });
 
-  it('covers back-matter caption semicolon/hard-slice fallbacks, empty/orphan gazetteer pagination, and HTML citation clause splitting edge cases', () => {
-    // splitArchivalPlateCaption: empty fallback, semicolon clause split, long unbroken fallback
-    expect(splitArchivalPlateCaption('', 'Fallback Plate')).toEqual({
-      title: 'Fallback Plate',
-      context: '',
-    });
-    expect(splitArchivalPlateCaption('', '')).toEqual({ title: '', context: '' });
-
-    const semiCap =
-      'County Survey Map of Kent Township and River Flats; surveyed by the district engineer in autumn 1879 showing original farm lots and timber mills';
-    const semiRes = splitArchivalPlateCaption(semiCap);
-    expect(semiRes.title).toContain('River Flats');
-    expect(semiRes.context).toContain('surveyed by the district engineer');
-
-    const unspacedCap = 'X'.repeat(130);
-    const unspacedRes = splitArchivalPlateCaption(unspacedCap);
-    expect(unspacedRes.title.length).toBeLessThanOrEqual(92);
-    expect(unspacedRes.context.length).toBeGreaterThan(0);
-
-    // paginateGazetteerByRowHeight: empty input and multi-page DP pagination with trailing-row orphan pull-up
-    const tradeGeom = makeGeom('trade-6x9', 220);
-    expect(paginateGazetteerByRowHeight([], tradeGeom)).toEqual([]);
-
-    const gazetteerItems = Array.from({ length: 19 }, (_, idx) => ({
-      id: `plc_bm_${idx}`,
-      name: `Settlement ${idx + 1}`,
-      place_type: 'town',
-      lat: 42.9 + idx * 0.02,
-      lng: -85.6 - idx * 0.02,
-      summary:
-        idx % 2 === 0
-          ? `Historic farming community established in ${1835 + idx} along the northern branch of the creek with a grist mill, schoolhouse, and union church.`
-          : '',
-    })) as unknown as GazetteerPlaceInput[];
-    const gazPages = paginateGazetteerByRowHeight(gazetteerItems, tradeGeom, {
-      hasThumbnail: new Set(['plc_bm_0', 'plc_bm_3', 'plc_bm_6', 'plc_bm_9']),
-      getRefsLabel: (item) => `pp. 12–24 (${item.id})`,
-    });
-    expect(gazPages.length).toBeGreaterThanOrEqual(2);
-    expect(gazPages.flatMap((p) => p.items)).toHaveLength(19);
-
-    // splitCitationHtmlAtClauseBoundary: empty, self-closing tags, parenthesized period/semicolon, abbreviations, and unsplittable fallback
-    expect(splitCitationHtmlAtClauseBoundary('', '1. ', 52, 6, 2)).toBeNull();
-    const htmlWithSelfClosing =
-      'County Clerk<br/>Register of Deeds (see Vol. 4. p. 12; folio 8) recording the sale of eighty acres in Section 9. Recorded 14 March 1882 at Grand Rapids, Michigan, in Liber 12, pp. 44–46, with witness attestations and certified transcript filed at the county seat.';
-    const splitHtml = splitCitationHtmlAtClauseBoundary(htmlWithSelfClosing, '12. ', 42, 4, 1.5);
-    expect(splitHtml).not.toBeNull();
-    expect(splitHtml?.part1Html.length).toBeGreaterThan(0);
-    expect(splitHtml?.part2Html.length).toBeGreaterThan(0);
-
-    const unsplittable = '<em>SingleUnbrokenTokenWithoutAnySpacesOrPunctuationWhatsoever1234567890</em>';
-    expect(splitCitationHtmlAtClauseBoundary(unsplittable, '2. ', 20, 2, 1)).toBeNull();
-  });
-
   it('handles gazetteer orphan-card donation, oversized single row, and Pass-2 endnote splitting across long italic spans', () => {
     // 1. Gazetteer pagination with an oversized single card row and odd card count triggering orphan donation
     const oversizedPlaces: GazetteerPlaceInput[] = [

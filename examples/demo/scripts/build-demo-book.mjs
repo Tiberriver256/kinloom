@@ -166,34 +166,28 @@ async function main() {
 
   const compiled = compileEdition(TRIM_PRESET);
   const compiledPortrait = compileEdition('quarto-8.5x11');
-  let browser;
-  let compiledEpub;
+  const compiledEpub = await compileArchivalBookEpub({
+    bundle: bundleForBook,
+    siteConfig,
+    options: {
+      trimPreset: 'quarto-8.5x11',
+      binding: BINDING,
+      paperStock: PAPER_STOCK,
+      edition: 'public',
+      includeLiving: false,
+      allowLivingPortraits: false,
+      proofMarks: false,
+      generatedAtIso: GENERATED_AT_ISO,
+      referenceYear,
+    },
+  });
+
+  const browser = await launchChromium();
   let interiorPdf;
   let coverPdf;
   let portraitInteriorPdf;
   let portraitCoverPdf;
   try {
-    [compiledEpub, browser] = await Promise.all([
-      compileArchivalBookEpub({
-        bundle: bundleForBook,
-        siteConfig,
-        options: {
-          trimPreset: 'quarto-8.5x11',
-          binding: BINDING,
-          paperStock: PAPER_STOCK,
-          edition: 'public',
-          includeLiving: false,
-          allowLivingPortraits: false,
-          proofMarks: false,
-          generatedAtIso: GENERATED_AT_ISO,
-          referenceYear,
-        },
-      }),
-      launchChromium().then((launched) => {
-        browser = launched;
-        return launched;
-      }),
-    ]);
     const geom = compiled.report.interiorGeometry;
     const coverDims = compiled.report.coverDimensions;
     interiorPdf = await renderHtmlToPdf(browser, compiled.interiorHtml, geom.bleedWidthIn, geom.bleedHeightIn);
@@ -214,9 +208,7 @@ async function main() {
       pCoverDims.totalHeightIn
     );
   } finally {
-    if (browser) {
-      await browser.close().catch(() => {});
-    }
+    await browser.close().catch(() => {});
   }
 
   const interiorCheck = inspectPdfPrepress(interiorPdf);
