@@ -26,10 +26,19 @@ function readPngDimensions(bytes: Uint8Array): { width: number; height: number }
   return { width, height };
 }
 
+const HTML_ENTITY_MAP: Record<string, string> = {
+  '&amp;': '&',
+  '&#39;': "'",
+  '&quot;': '"',
+  '&lt;': '<',
+  '&gt;': '>',
+};
+
 function extractMetaContent(html: string, attrName: 'property' | 'name', key: string): string | null {
   const re = new RegExp(`<meta\\s+${attrName}="${key}"\\s+content="([^"]*)"`, 'i');
   const match = html.match(re);
-  return match?.[1]?.replaceAll('&amp;', '&').replaceAll('&#39;', "'").replaceAll('&quot;', '"') ?? null;
+  if (match?.[1] === undefined) return null;
+  return match[1].replace(/&(?:amp|#39|quot|lt|gt);/g, (entity) => HTML_ENTITY_MAP[entity] ?? entity);
 }
 
 const DECEASED_ARTHUR: RawPerson = {
@@ -508,5 +517,258 @@ describe('Capability-signed dynamic raster OG cards for private invites', () => 
     const redirectRes = await noRasterizer.server.fetch(new Request(capUrl2 as string, { method: 'GET' }));
     expect(redirectRes.status).toBe(302);
     expect(redirectRes.headers.get('location')).toBe('/og-default.png');
+  });
+
+  it('covers edge cases in target parsing, portrait validation, invite labels, HEAD requests, timeouts, and asset fallback', async () => {
+    // Verify extractMetaContent decodes HTML entities in a single pass without double-unescaping
+    expect(
+      extractMetaContent(
+        '<meta property="og:title" content="&amp;quot;Stout&amp;quot; &amp;#39;Archive&amp;#39;" />',
+        'property',
+        'og:title'
+      )
+    ).toBe('&quot;Stout&quot; &#39;Archive&#39;');
+    expect(extractMetaContent('<meta property="og:title" content="" />', 'property', 'og:title')).toBe('');
+
+    // Target parsing edge cases including malformed percent-encoding and non-entity routes
+    expect(parseInvitePreviewTarget('/person/%E0%A4%A')).toEqual({ kind: 'person', slug: '%E0%A4%A' });
+    expect(parseInvitePreviewTarget('/place/bedford-ma?tab=map#top')).toEqual({
+      kind: 'place',
+      slug: 'bedford-ma',
+    });
+    expect(parseInvitePreviewTarget('/timeline')).toEqual({ kind: 'site' });
+
+    const { ports, siteConfig, server, inviteToken } = await setupFixture({
+      withRasterizer: true,
+      withAssetHandler: false,
+    });
+
+    // Invite with empty label and invite whose label already contains "Private Invite"
+    await ports.repository.createInvite({
+      token: 'inv_empty_label',
+      label: '   ',
+      created_by: 'steward@example.org',
+      created_at: '2026-01-01T00:00:00Z',
+      expires_at: null,
+      revoked_at: null,
+      uses: 0,
+      last_used_at: null,
+    });
+    await ports.repository.createInvite({
+      token: 'inv_labeled_private',
+      label: 'Family Private Invite',
+      created_by: 'steward@example.org',
+      created_at: '2026-01-01T00:00:00Z',
+      expires_at: null,
+      revoked_at: null,
+      uses: 0,
+      last_used_at: null,
+    });
+
+    // Place without summary and with unsafe external photo_url
+    const barePlace: Place = {
+      id: 'plc_bare',
+      slug: 'bare-place',
+      name: 'Bare',
+      full_name: 'Bare Township',
+      place_type: 'town',
+      parent_id: null,
+      lat: 42.5,
+      lng: -71.3,
+      summary: '',
+      photo_url: 'https://external.example.com/photo.png',
+    };
+
+    // Person with non-image MIME, missing media, and traversal URL
+    const mimePerson: RawPerson = {
+      ...DECEASED_ARTHUR,
+      id: 'per_mime_test',
+      slug: 'mime-test',
+      portrait_url: '/media/not-an-image.pdf',
+    };
+    const traversalPerson: RawPerson = {
+      ...DECEASED_ARTHUR,
+      id: 'per_traversal_test',
+      slug: 'traversal-test',
+      portrait_url: '/media/../secret.png',
+    };
+    const missingMediaPerson: RawPerson = {
+      ...DECEASED_ARTHUR,
+      id: 'per_missing_media',
+      slug: 'missing-media',
+      portrait_url: '/media/does-not-exist.png',
+    };
+
+    const seedEdge = await ports.repository.commitAtomicMutations({
+      batch_id: null,
+      author: { author_id: 'admin@stout.family', author_name: 'Steward', author_type: 'human' },
+      nowIso: '2026-06-01T11:30:00.000Z',
+      operations: [
+        {
+          action: 'create',
+          entity_type: 'place',
+          entity_id: barePlace.id,
+          slug: barePlace.slug,
+          expected_parent_revision_id: null,
+          before_json: null,
+          after_json: toEntityPayload(barePlace),
+          has_primary_source: false,
+          summary: 'Seed bare place',
+        },
+        {
+          action: 'create',
+          entity_type: 'person',
+          entity_id: mimePerson.id,
+          slug: mimePerson.slug,
+          expected_parent_revision_id: null,
+          before_json: null,
+          after_json: toEntityPayload(mimePerson),
+          has_primary_source: true,
+          summary: 'Seed non-image MIME person',
+        },
+        {
+          action: 'create',
+          entity_type: 'person',
+          entity_id: traversalPerson.id,
+          slug: traversalPerson.slug,
+          expected_parent_revision_id: null,
+          before_json: null,
+          after_json: toEntityPayload(traversalPerson),
+          has_primary_source: true,
+          summary: 'Seed traversal portrait person',
+        },
+        {
+          action: 'create',
+          entity_type: 'person',
+          entity_id: missingMediaPerson.id,
+          slug: missingMediaPerson.slug,
+          expected_parent_revision_id: null,
+          before_json: null,
+          after_json: toEntityPayload(missingMediaPerson),
+          has_primary_source: true,
+          summary: 'Seed missing media person',
+        },
+      ],
+    });
+    expect(seedEdge.kind).toBe('committed');
+    await ports.mediaStore.put({
+      key: 'media/not-an-image.pdf',
+      body: bytesToStream(TINY_PNG_BYTES),
+      contentType: 'application/pdf',
+      sha256: await sha256Hex(TINY_PNG_BYTES),
+    });
+
+    const previewService = new InvitePreviewService({
+      siteConfig,
+      repository: ports.repository,
+      mediaStore: ports.mediaStore,
+      clock: ports.clock,
+      sessionSecret: SESSION_SECRET,
+      rasterizeTimeoutMs: 20,
+      ogImageRasterizer: {
+        adapterKind: 'empty-png',
+        async rasterizeSvgToPng() {
+          return new Uint8Array(0);
+        },
+      },
+    });
+
+    // Missing entity falls back to generic site metadata
+    const missingMeta = await previewService.resolveDestinationMetadata('/person/nonexistent-slug');
+    expect(missingMeta.targetKey).toBe('site');
+    const barePlaceMeta = await previewService.resolveDestinationMetadata('/place/bare-place');
+    expect(barePlaceMeta.description).toContain('Bare Township in Stout Family Archive.');
+
+    // Unknown invite hash returns invalid
+    const unknownCap = await signInviteOgCapabilityToken({
+      secret: SESSION_SECRET,
+      clock: ports.clock,
+      ttlSeconds: 300,
+      invite_hash: await sha256Hex('inv_unknown_token'),
+      target: 'site',
+    });
+    expect(await previewService.renderCapabilityCardSvg(unknownCap)).toEqual({ status: 'invalid' });
+
+    // Empty label & bare place SVG rendering
+    const barePlaceCap = await signInviteOgCapabilityToken({
+      secret: SESSION_SECRET,
+      clock: ports.clock,
+      ttlSeconds: 300,
+      invite_hash: await sha256Hex('inv_empty_label'),
+      target: `place:${barePlace.id}`,
+    });
+    const barePlaceSvg = await previewService.renderCapabilityCardSvg(barePlaceCap);
+    expect(barePlaceSvg.status).toBe('ok');
+    if (barePlaceSvg.status === 'ok') {
+      expect(barePlaceSvg.svg).toContain('Town · Historical Place');
+      expect(barePlaceSvg.svg).toContain('PRIVATE INVITE');
+    }
+
+    // Pre-labeled invite + non-image MIME, traversal, and missing media all omit portrait cleanly
+    for (const pid of [mimePerson.id, traversalPerson.id, missingMediaPerson.id]) {
+      const cap = await signInviteOgCapabilityToken({
+        secret: SESSION_SECRET,
+        clock: ports.clock,
+        ttlSeconds: 300,
+        invite_hash: await sha256Hex('inv_labeled_private'),
+        target: `person:${pid}`,
+      });
+      const res = await previewService.renderCapabilityCardSvg(cap);
+      expect(res.status).toBe('ok');
+      if (res.status === 'ok') {
+        expect(res.svg).not.toContain('data:image/');
+      }
+    }
+
+    // Empty PNG bytes from rasterizer triggers fallback_default
+    const emptyPngResult = await previewService.renderCapabilityCardPng(barePlaceCap);
+    expect(emptyPngResult).toEqual({ status: 'fallback_default' });
+
+    // Rasterizer timeout triggers fallback_default
+    const slowService = new InvitePreviewService({
+      siteConfig,
+      repository: ports.repository,
+      mediaStore: ports.mediaStore,
+      clock: ports.clock,
+      sessionSecret: SESSION_SECRET,
+      rasterizeTimeoutMs: 10,
+      ogImageRasterizer: {
+        adapterKind: 'slow',
+        async rasterizeSvgToPng() {
+          await new Promise((resolve) => setTimeout(resolve, 100));
+          return TINY_PNG_BYTES;
+        },
+      },
+    });
+    expect(await slowService.renderCapabilityCardPng(barePlaceCap)).toEqual({ status: 'fallback_default' });
+
+    // HEAD requests on /api/og/invite-card.png (missing cap, invalid cap, valid cap) and POST rejection
+    const headMissing = await server.fetch(
+      new Request(`${ORIGIN}/api/og/invite-card.png`, { method: 'HEAD' })
+    );
+    expect(headMissing.status).toBe(403);
+    expect(await headMissing.text()).toBe('');
+
+    const headInvalid = await server.fetch(
+      new Request(`${ORIGIN}/api/og/invite-card.png?cap=bad.token`, { method: 'HEAD' })
+    );
+    expect(headInvalid.status).toBe(403);
+
+    const validCap = await signInviteOgCapabilityToken({
+      secret: SESSION_SECRET,
+      clock: ports.clock,
+      ttlSeconds: 300,
+      invite_hash: await sha256Hex(inviteToken),
+      target: `person:${DECEASED_ARTHUR.id}`,
+    });
+    const headValid = await server.fetch(
+      new Request(`${ORIGIN}/api/og/invite-card.png?cap=${encodeURIComponent(validCap)}`, { method: 'HEAD' })
+    );
+    expect(headValid.status).toBe(200);
+    expect(headValid.headers.get('content-type')).toBe('image/png');
+    expect(await headValid.text()).toBe('');
+
+    const postRes = await server.fetch(new Request(`${ORIGIN}/api/og/invite-card.png`, { method: 'POST' }));
+    expect(postRes.status).not.toBe(200);
   });
 });

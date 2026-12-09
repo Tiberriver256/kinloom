@@ -1136,5 +1136,46 @@ describe('shareHelpers & ShareInviteModal (#129)', () => {
     const placePreviewEl = document.body.querySelector('[data-testid="share-link-preview"]');
     expect(placePreviewEl?.textContent).toContain('Bedford, Massachusetts');
     expect(placePreviewEl?.textContent).toContain('Historic town in Middlesex County.');
+
+    // 4. Generic non-entity page with pageTitle and malformed URI segment falls back cleanly
+    await act(async () => {
+      root.render(
+        <MemoryRouter>
+          <ArchiveProvider
+            siteConfig={siteConfig}
+            initialBundle={richBundle}
+            session={{
+              authenticated: true,
+              principal_kind: 'user',
+              role: 'editor',
+              email: 'grandpa@stout.family',
+              displayName: '',
+            }}
+            capabilities={{
+              canEdit: true,
+              canUploadMedia: true,
+              hasRevisionHistory: true,
+              hasTalk: true,
+              canManageSite: false,
+            }}
+            dataSource={dataSource}
+          >
+            <ShareInviteModal
+              open={true}
+              onClose={() => {}}
+              mode="page"
+              targetPath="/person/%E0%A4%A"
+              pageTitle="Family Timeline"
+              isLiving={false}
+            />
+          </ArchiveProvider>
+        </MemoryRouter>
+      );
+      await Promise.resolve();
+    });
+
+    const timelinePreviewEl = document.body.querySelector('[data-testid="share-link-preview"]');
+    expect(timelinePreviewEl?.textContent).toContain('Family Timeline');
+    expect(timelinePreviewEl?.textContent).toContain('Private Invite');
   });
 });

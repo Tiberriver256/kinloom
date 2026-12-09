@@ -134,5 +134,13 @@ describe('worker dynamic OG SVG handler', () => {
     const view = new DataView(png.buffer, png.byteOffset, png.byteLength);
     expect(view.getUint32(16, false)).toBe(1200);
     expect(view.getUint32(20, false)).toBe(630);
+
+    // Exercise explicit fontBuffers array, async fontBuffers loader, and default width fallback
+    const pngWithArray = await createResvgOgImageRasterizer({ fontBuffers: [] }).rasterizeSvgToPng(svg);
+    expect(pngWithArray.byteLength).toBeGreaterThan(1000);
+    const pngWithLoader = await createResvgOgImageRasterizer({
+      fontBuffers: async () => [],
+    }).rasterizeSvgToPng(svg);
+    expect(pngWithLoader.byteLength).toBeGreaterThan(1000);
   });
 });
