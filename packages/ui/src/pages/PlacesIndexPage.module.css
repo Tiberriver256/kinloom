@@ -207,6 +207,10 @@
 }
 
 .places-section-scent {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--control-height-min-pointer);
+  min-width: var(--control-height-min-pointer);
   font-family: var(--font-ui);
   font-size: var(--text-xs);
   font-weight: 500;
@@ -330,6 +334,13 @@
 }
 
 .place-resident-link {
+  display: inline-flex;
+  align-items: center;
+  column-gap: 4px;
+  min-height: var(--control-height-min-pointer);
+  min-width: var(--control-height-min-pointer);
+  padding: 0 4px;
+  border-radius: var(--radius-sm);
   font-family: var(--font-serif);
   font-size: var(--text-sm);
   color: var(--text-primary);
@@ -346,6 +357,12 @@
 }
 
 .place-resident-more {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--control-height-min-pointer);
+  min-width: var(--control-height-min-pointer);
+  padding: 0 4px;
+  border-radius: var(--radius-sm);
   font-family: var(--font-ui);
   font-size: var(--text-xs);
   font-variant-numeric: tabular-nums;
@@ -380,8 +397,13 @@
   }
 
   .place-resident-link:hover {
+    background: var(--surface-linen);
     color: var(--radar-copresence);
     border-bottom-color: var(--radar-copresence);
+  }
+
+  .place-resident-more:hover {
+    background: var(--surface-linen);
   }
 }
 
@@ -416,7 +438,6 @@
     display: inline-flex;
     align-items: center;
     min-height: var(--control-height-touch);
-    margin: -4px 0;
     touch-action: manipulation;
   }
 
@@ -492,6 +513,10 @@
     touch-action: manipulation;
   }
 
+  .places-directory-section:nth-child(n + 3) {
+    content-visibility: visible;
+  }
+
   .places-section-header {
     align-items: center;
     margin: 16px 0 2px;
@@ -507,7 +532,6 @@
     align-items: center;
     min-height: var(--control-height-touch);
     padding: 4px 2px;
-    margin: -6px 0;
   }
 
   .places-jump-link {
@@ -539,7 +563,6 @@
     display: inline-flex;
     align-items: center;
     min-height: var(--control-height-touch);
-    margin: -4px 0;
     touch-action: manipulation;
   }
 
@@ -552,7 +575,6 @@
     display: inline-flex;
     align-items: center;
     min-height: var(--control-height-touch);
-    margin: -6px 0;
   }
 
   .place-ledger-span {
@@ -564,7 +586,7 @@
   }
 
   .place-ledger-people-list {
-    gap: 0 14px;
+    gap: 4px 14px;
   }
 
   .place-resident-link {
