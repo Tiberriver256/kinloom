@@ -1,4 +1,5 @@
 import type React from 'react';
+import { buildAccessibleName } from '../../lib/accessibleName.js';
 import { cx as cls, joinClasses } from '../../lib/cx.js';
 import { abbreviateSurveyLabel } from '../../lib/surveyMapLayout.js';
 import surveyMapStyles from '../LocalSurveyMap.module.css';
@@ -136,12 +137,15 @@ export const SurveyNeighborMarker: React.FC<{
     );
   }
 
+  const distanceContext = `${m.place.full_name}, ${m.distanceMiles === 1 ? '1 mile' : `${m.distanceMiles} miles`} away`;
+  const pinAriaLabel = !compact && lbl ? buildAccessibleName(lbl.text, distanceContext) : distanceContext;
+
   return (
     <g
       role="button"
       className={joinClasses('survey-neighbor-pin', cls(surveyMapStyles, 'survey-interactive-pin'))}
       tabIndex={0}
-      aria-label={`${m.place.full_name}, ${m.distanceMiles === 1 ? '1 mile' : `${m.distanceMiles} miles`} away`}
+      aria-label={pinAriaLabel}
       onClick={() => {
         onNavigatePlace(m.place.slug);
       }}
@@ -181,12 +185,17 @@ export const SurveyEdgeBadge: React.FC<{
   const hitPadY = Math.max(0, (hitRadius * 2 - badge.rectH) / 2);
   const { place, distanceMiles, cardinal } = badge.indicator;
 
+  const edgeAriaLabel = buildAccessibleName(
+    badge.text,
+    `${place.full_name}, ${distanceMiles === 1 ? '1 mile' : `${distanceMiles} miles`} ${cardinal}`
+  );
+
   return (
     <g
       role="button"
       className={joinClasses('survey-edge-badge', cls(surveyMapStyles, 'survey-interactive-pin'))}
       tabIndex={0}
-      aria-label={`${place.full_name}, ${distanceMiles === 1 ? '1 mile' : `${distanceMiles} miles`} ${cardinal}`}
+      aria-label={edgeAriaLabel}
       onClick={() => {
         onNavigatePlace(place.slug);
       }}
