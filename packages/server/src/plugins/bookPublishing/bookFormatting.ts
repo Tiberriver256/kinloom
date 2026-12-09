@@ -1036,18 +1036,94 @@ export function formatConfidenceBadge(confidence?: string): {
   return { label: 'Possible', tier: 'possible' };
 }
 
-export function isRenderableImageUri(file?: string | null): boolean {
+const ALLOWED_SERVER_MEDIA_PATH_PREFIXES = [
+  '/api/plugins/book-publishing/media/',
+  '/media/',
+  '/sources/',
+] as const;
+
+const IMAGE_URI_SCHEME_RE = /^[a-z][a-z0-9+.-]*:/i;
+
+function hasUriControlChar(value: string): boolean {
+  for (let i = 0; i < value.length; i += 1) {
+    const code = value.charCodeAt(i);
+    if (code <= 0x1f || code === 0x7f) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function hasPathTraversalSegment(pathname: string): boolean {
+  for (const seg of pathname.split('/')) {
+    try {
+      const decoded = decodeURIComponent(seg);
+      if (decoded === '..' || decoded.includes('..')) {
+        return true;
+      }
+    } catch {
+      return true;
+    }
+  }
+  return false;
+}
+
+export function isRenderableImageUri(file?: string | null, mediaBaseUrl?: string | null): boolean {
   if (!file?.trim()) {
     return false;
   }
   const f = file.trim();
-  return (
-    f.startsWith('data:image/') ||
-    f.startsWith('http://') ||
-    f.startsWith('https://') ||
-    f.startsWith('/') ||
-    /\.(?:jpe?g|png|webp|gif|svg)$/i.test(f)
-  );
+  if (hasUriControlChar(f) || /^[/\\]{2}/.test(f)) {
+    return false;
+  }
+  if (/^data:image\/(?:png|jpe?g|webp|gif);base64,/i.test(f)) {
+    return true;
+  }
+
+  const trimmedBase = mediaBaseUrl?.trim();
+  if (trimmedBase) {
+    let allowedOrigin: string;
+    try {
+      const baseParsed = new URL(trimmedBase);
+      if (baseParsed.protocol !== 'http:' && baseParsed.protocol !== 'https:') {
+        return false;
+      }
+      allowedOrigin = baseParsed.origin;
+    } catch {
+      return false;
+    }
+    if (!/^https?:\/\//i.test(f)) {
+      return false;
+    }
+    try {
+      const parsed = new URL(f);
+      if (parsed.origin !== allowedOrigin || parsed.username || parsed.password) {
+        return false;
+      }
+      if (hasPathTraversalSegment(parsed.pathname)) {
+        return false;
+      }
+      return ALLOWED_SERVER_MEDIA_PATH_PREFIXES.some((prefix) => parsed.pathname.startsWith(prefix));
+    } catch {
+      return false;
+    }
+  }
+
+  if (IMAGE_URI_SCHEME_RE.test(f)) {
+    if (!/^https?:\/\//i.test(f)) {
+      return false;
+    }
+    try {
+      const parsed = new URL(f);
+      return (
+        (parsed.protocol === 'http:' || parsed.protocol === 'https:') && !parsed.username && !parsed.password
+      );
+    } catch {
+      return false;
+    }
+  }
+
+  return f.startsWith('/') || /\.(?:jpe?g|png|webp|gif|svg)$/i.test(f);
 }
 
 /**
