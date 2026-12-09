@@ -1,14 +1,31 @@
-import type { ArchiveBundle, KinloomSiteConfig, Person } from '@kinloom/core';
+import type {
+  ArchiveBundle,
+  ArchiveEvent,
+  KinloomSiteConfig,
+  MediaItem,
+  Narrative,
+  Person,
+  Place,
+  SourceRecord,
+} from '@kinloom/core';
 import { describe, expect, it } from 'vitest';
+import { BOOK_TRIM_PRESETS } from './geometry.js';
+import { BOOK_TRIM_PRESET_IDS } from './types.js';
 import {
   buildChronologicalChapters,
   doesPersonMatchLineageSection,
   filterBundleForBookVolume,
+  isLandscapeTrimPreset,
   LANDSCAPE_MAX_VOLUME_PAGES,
+  LANDSCAPE_TARGET_VOLUME_PAGES,
   PORTRAIT_MAX_VOLUME_PAGES,
+  PORTRAIT_TARGET_VOLUME_PAGES,
   planArchivalBookVolumes,
   resolveVolumePageBudget,
 } from './volumePlanner.js';
+
+const TINY_PNG_DATA_URI =
+  'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
 
 function makeTestPerson(idx: number, overrides: Partial<Person> = {}): Person {
   const birthYear = 1750 + idx * 8;
@@ -42,43 +59,45 @@ function makeLargeBundle(personCount: number): {
   readonly bundle: ArchiveBundle;
   readonly siteConfig: KinloomSiteConfig;
 } {
-  const people = Array.from({ length: personCount }, (_, i) => makeTestPerson(i + 1));
-  const sources = Array.from({ length: personCount * 6 }, (_, i) => ({
+  const people: Person[] = Array.from({ length: personCount }, (_, i) => makeTestPerson(i + 1));
+  const sources: SourceRecord[] = Array.from({ length: personCount * 6 }, (_, i) => ({
     id: `src_${i + 1}`,
-    title: `Archival Record ${i + 1}`,
-    kind: 'census' as const,
+    citation: `County Archives, Archival Record ${i + 1}, Liber ${(i % 12) + 1}, Folio ${i + 10}.`,
+    author: 'County Clerk',
+    publisher: null,
+    source_type: 'census',
     repository: 'County Archives',
     url: null,
-    citation_text: `Record ${i + 1}`,
-    confidence: 'high' as const,
-    extensions: {},
+    has_primary_source: true,
   }));
-  const places = Array.from({ length: 5 }, (_, i) => ({
+  const places: Place[] = Array.from({ length: 5 }, (_, i) => ({
     id: `plc_${i}`,
-    name: `Town ${i}, Michigan`,
-    normalized_name: `Town ${i}, Michigan, USA`,
-    kind: 'city' as const,
+    slug: `town-${i}-michigan`,
+    name: `Town ${i}`,
+    full_name: `Town ${i}, Michigan, United States`,
+    place_type: 'town',
     lat: 42.9 + i * 0.1,
     lng: -85.6 - i * 0.1,
     parent_id: null,
-    extensions: {},
+    summary: `Historic settlement ${i} in western Michigan.`,
   }));
-  const events = people.map((p, idx) => ({
+  const events: ArchiveEvent[] = people.map((p, idx) => ({
     id: `evt_${idx + 1}`,
     title: `Life record of ${p.full_name}`,
-    scope: 'personal' as const,
-    event_kind: 'point_event' as const,
-    category: 'life_milestone' as const,
+    scope: 'personal',
+    event_kind: 'point_event',
+    category: 'life_milestone',
     edtf_date: `${p.birth_year ?? 1800}`,
     alternate_dates: [],
     place_id: p.primary_place_id ?? `plc_${idx % 5}`,
-    place_precision: 'city' as const,
+    place_precision: 'city',
     summary: `Documented vital record for ${p.full_name}.`,
     severity_rank: 1,
-    participants: [{ person_id: p.id, role: 'primary' as const }],
+    participants: [{ person_id: p.id, role: 'primary' }],
     sources: Array.from({ length: 6 }, (_, j) => ({
       source_id: `src_${idx * 6 + j + 1}`,
-      page: `p. ${j + 1}`,
+      confidence: 'high',
+      citation_detail: `p. ${j + 1}`,
     })),
     has_primary_source: true,
     time_min: p.birth_year ?? 1800,
@@ -87,10 +106,10 @@ function makeLargeBundle(personCount: number): {
     year: p.birth_year ?? 1800,
     place_ancestors: [],
   }));
-  const narratives = people.map((p, idx) => ({
+  const narratives: Narrative[] = people.map((p, idx) => ({
     id: `nar_${idx + 1}`,
     slug: `bio-${idx + 1}`,
-    kind: 'biography' as const,
+    kind: 'biography',
     subject_person_id: p.id,
     title: `Biography of ${p.full_name}`,
     summary: `Summary for ${p.full_name}`,
@@ -105,35 +124,49 @@ function makeLargeBundle(personCount: number): {
     extensions: {},
   }));
 
-  const bundle = {
+  const bundle: ArchiveBundle = {
     meta: {
-      build_mode: 'public' as const,
+      build_mode: 'public',
       generated_at: '2026-01-01T00:00:00Z',
       counts: {
         people: people.length,
+        living_redacted: 0,
         places: places.length,
         events: events.length,
+        residence_spans: 0,
         sources: sources.length,
         media: 0,
-        kinship: 0,
         narratives: narratives.length,
       },
     },
     people,
     places,
+    place_ancestors: {},
+    residence_spans: [],
     events,
     sources,
     media: [],
     kinship: [],
     narratives,
-  } as unknown as ArchiveBundle;
+  };
 
-  const siteConfig = {
+  const siteConfig: KinloomSiteConfig = {
+    schemaVersion: 1,
     site: {
       title: 'Gillman Family Archive',
       familyName: 'Gillman',
+      gedcomSourceName: 'GILLMAN_ARCHIVE',
+      footerCredit: 'Built with Kinloom',
     },
-    branches: [{ id: 'gillman', label: 'Gillman Line' }],
+    branches: [
+      {
+        id: 'gillman',
+        label: 'Gillman Line',
+        surnames: ['Gillman'],
+        lineageGroups: ['gillman_main'],
+        supportsDirectMode: true,
+      },
+    ],
     lineageSections: [
       {
         id: 'gillman_main',
@@ -142,7 +175,22 @@ function makeLargeBundle(personCount: number): {
         branchId: 'gillman',
       },
     ],
-  } as unknown as KinloomSiteConfig;
+    featuredKinshipPairs: [],
+    migrationEras: [],
+    mapDefaults: {
+      centerLat: 42.9,
+      centerLng: -85.6,
+      zoom: 7,
+      minSpanDeg: 1.2,
+    },
+    privacy: {
+      livingCutoffYears: 101,
+      privateModeShowsBirthYear: true,
+      stripLivingPortraits: true,
+      stripLivingResidenceSpans: true,
+      markGedcomLivingConfidential: true,
+    },
+  };
 
   return { bundle, siteConfig };
 }
@@ -184,6 +232,254 @@ describe('planArchivalBookVolumes & chronological oldest-to-youngest splitting',
     const allPlannedIds = portraitPlan.volumes.flatMap((v) => v.personIds);
     expect(allPlannedIds).toHaveLength(95);
     expect(new Set(allPlannedIds).size).toBe(95);
+  });
+
+  it('partitions all 6 BOOK_TRIM_PRESET_IDS by physical aspect ratio into Landscape (280/330p) vs Portrait (360/420p) budgets', () => {
+    let landscapeCount = 0;
+    let portraitCount = 0;
+
+    for (const id of BOOK_TRIM_PRESET_IDS) {
+      const spec = BOOK_TRIM_PRESETS[id];
+      const expectedLandscape = spec.trimWidthIn > spec.trimHeightIn;
+      expect(isLandscapeTrimPreset(id)).toBe(expectedLandscape);
+
+      const budget = resolveVolumePageBudget({ trimPreset: id });
+      if (expectedLandscape) {
+        landscapeCount += 1;
+        expect(budget).toEqual({
+          targetVolumePages: LANDSCAPE_TARGET_VOLUME_PAGES,
+          maxVolumePages: LANDSCAPE_MAX_VOLUME_PAGES,
+        });
+        expect(budget.targetVolumePages).toBe(280);
+        expect(budget.maxVolumePages).toBe(330);
+      } else {
+        portraitCount += 1;
+        expect(budget).toEqual({
+          targetVolumePages: PORTRAIT_TARGET_VOLUME_PAGES,
+          maxVolumePages: PORTRAIT_MAX_VOLUME_PAGES,
+        });
+        expect(budget.targetVolumePages).toBe(360);
+        expect(budget.maxVolumePages).toBe(420);
+      }
+    }
+
+    expect(landscapeCount).toBe(4);
+    expect(portraitCount).toBe(2);
+  });
+
+  it('enforces trim-area monotonicity, lossless chronological partitioning, and hard even page caps across all 6 trims', () => {
+    const { bundle, siteConfig } = makeLargeBundle(95);
+    const birthYearById = new Map(bundle.people.map((p) => [p.id, p.birth_year ?? 0]));
+    const plansByTrim = Object.fromEntries(
+      BOOK_TRIM_PRESET_IDS.map((trimPreset) => [
+        trimPreset,
+        planArchivalBookVolumes({
+          bundle,
+          siteConfig,
+          options: { trimPreset },
+        }),
+      ])
+    ) as Record<(typeof BOOK_TRIM_PRESET_IDS)[number], ReturnType<typeof planArchivalBookVolumes>>;
+
+    for (const trimPreset of BOOK_TRIM_PRESET_IDS) {
+      const plan = plansByTrim[trimPreset];
+      expect(plan.isMultiVolume).toBe(true);
+      expect(plan.volumes.length).toBe(plan.totalVolumes);
+      expect(
+        plan.volumes.every(
+          (v) =>
+            v.estimatedPages <= plan.maxVolumePages && v.estimatedPages % 2 === 0 && v.estimatedPages >= 24
+        )
+      ).toBe(true);
+
+      const partitionedIds = plan.volumes.flatMap((v) => v.personIds);
+      expect(partitionedIds).toHaveLength(bundle.people.length);
+      expect(new Set(partitionedIds).size).toBe(bundle.people.length);
+      for (let i = 1; i < partitionedIds.length; i += 1) {
+        const prevYear = birthYearById.get(partitionedIds[i - 1] ?? '') ?? 0;
+        const curYear = birthYearById.get(partitionedIds[i] ?? '') ?? 0;
+        expect(curYear).toBeGreaterThanOrEqual(prevYear);
+      }
+    }
+
+    const trade6x9 = plansByTrim['trade-6x9'];
+    const quarto = plansByTrim['quarto-8.5x11'];
+    const small9x7 = plansByTrim['small-9x7-landscape'];
+    const letterLandscape = plansByTrim['us-letter-landscape'];
+
+    expect(trade6x9.totalEstimatedPages).toBeGreaterThan(quarto.totalEstimatedPages * 1.45);
+    expect(trade6x9.totalVolumes).toBeGreaterThan(quarto.totalVolumes);
+    expect(small9x7.totalEstimatedPages).toBeGreaterThan(letterLandscape.totalEstimatedPages * 1.35);
+    expect(small9x7.totalVolumes).toBeGreaterThan(letterLandscape.totalVolumes);
+  });
+
+  it('retains singular person_id portraits, plural person_ids photos, event_id place photos, and inline [^src_id|med_id] proof citations matching volume counts', () => {
+    const { bundle: baseBundle, siteConfig } = makeLargeBundle(72);
+
+    const extraSources: SourceRecord[] = [
+      {
+        id: 'src_singular_portrait',
+        citation: 'Gillman Family Daguerreotype Case Collection, Item 1 (c. 1842).',
+        author: null,
+        publisher: null,
+        source_type: 'photograph',
+        repository: 'Gillman Family Collection',
+        url: null,
+        has_primary_source: true,
+      },
+      {
+        id: 'src_plural_family',
+        citation: 'Gillman Homestead Porch Album, Plate 4 (1858).',
+        author: null,
+        publisher: null,
+        source_type: 'photograph',
+        repository: 'Gillman Family Collection',
+        url: null,
+        has_primary_source: true,
+      },
+      {
+        id: 'src_event_place_photo',
+        citation: 'Michigan Pioneer Photographic Survey, Town 1 Millpond View (1865).',
+        author: null,
+        publisher: null,
+        source_type: 'photograph',
+        repository: 'State Archives of Michigan',
+        url: null,
+        has_primary_source: true,
+      },
+      {
+        id: 'src_inline_pipe_deed',
+        citation: 'Kent County Register of Deeds, Warranty Deed Liber A, Folio 42 (1794).',
+        author: 'Register of Deeds',
+        publisher: null,
+        source_type: 'land_deed',
+        repository: 'Kent County Registry',
+        url: null,
+        has_primary_source: true,
+      },
+      {
+        id: 'src_inline_plain_note',
+        citation: 'Township Assessment Roll, Entry 19, Original Manuscript Tax List (1796).',
+        author: 'Township Assessor',
+        publisher: null,
+        source_type: 'tax_roll',
+        repository: 'County Archives',
+        url: null,
+        has_primary_source: true,
+      },
+      {
+        id: 'src_tail_portrait',
+        citation: 'Twentieth-Century Portrait Studio Negatives, Frame 72 (1998).',
+        author: null,
+        publisher: null,
+        source_type: 'photograph',
+        repository: 'Gillman Family Collection',
+        url: null,
+        has_primary_source: true,
+      },
+    ];
+
+    const media: MediaItem[] = [
+      {
+        id: 'med_singular_portrait',
+        kind: 'portrait',
+        person_id: 'per_1',
+        source_id: 'src_singular_portrait',
+        file: TINY_PNG_DATA_URI,
+        caption: 'Daguerreotype portrait of Ancestor 1 Gillman',
+      },
+      {
+        id: 'med_plural_family',
+        kind: 'family_photo',
+        person_ids: ['per_1', 'per_2'],
+        source_id: 'src_plural_family',
+        file: TINY_PNG_DATA_URI,
+        caption: 'Ancestor 1 and Ancestor 2 Gillman family group',
+      },
+      {
+        id: 'med_event_place',
+        kind: 'milestone',
+        event_id: 'evt_1',
+        source_id: 'src_event_place_photo',
+        file: TINY_PNG_DATA_URI,
+        caption: 'Historic gristmill site in Town 1, Michigan',
+      },
+      {
+        id: 'med_inline_pipe_scan',
+        kind: 'record_scan',
+        source_id: 'src_inline_pipe_deed',
+        file: TINY_PNG_DATA_URI,
+        caption: 'Liber A Folio 42 manuscript warranty deed facsimile',
+      },
+      {
+        id: 'med_tail_portrait',
+        kind: 'portrait',
+        person_id: 'per_72',
+        source_id: 'src_tail_portrait',
+        file: TINY_PNG_DATA_URI,
+        caption: 'Studio portrait of Ancestor 72 Gillman',
+      },
+    ];
+
+    const updatedNarratives = (baseBundle.narratives ?? []).map((nar) =>
+      nar.id === 'nar_1'
+        ? {
+            ...nar,
+            body_md: `${nar.body_md}\n\nConveyed eighty acres by warranty deed recorded in Liber A, Folio 42.[^src_inline_pipe_deed|med_inline_pipe_scan] Confirmed on the township assessment ledger two years later.[^src_inline_plain_note]`,
+          }
+        : nar
+    );
+
+    const enrichedBundle: ArchiveBundle = {
+      ...baseBundle,
+      sources: [...baseBundle.sources, ...extraSources],
+      media,
+      narratives: updatedNarratives,
+      meta: {
+        ...baseBundle.meta,
+        counts: {
+          ...baseBundle.meta.counts,
+          sources: baseBundle.sources.length + extraSources.length,
+          media: media.length,
+        },
+      },
+    };
+
+    const plan = planArchivalBookVolumes({
+      bundle: enrichedBundle,
+      siteConfig,
+      options: { trimPreset: 'us-letter-landscape' },
+    });
+    expect(plan.isMultiVolume).toBe(true);
+    expect(plan.volumes.length).toBeGreaterThanOrEqual(2);
+
+    const vol1 = plan.volumes[0]!;
+    expect(vol1.personIds).toContain('per_1');
+    expect(vol1.personIds).toContain('per_2');
+    expect(vol1.personIds).not.toContain('per_72');
+
+    const vol1Slice = filterBundleForBookVolume(enrichedBundle, vol1.personIds);
+    const vol1MediaIds = (vol1Slice.media ?? []).map((m) => m.id);
+    const vol1SourceIds = vol1Slice.sources.map((s) => s.id);
+
+    expect(vol1MediaIds).toContain('med_singular_portrait');
+    expect(vol1MediaIds).toContain('med_plural_family');
+    expect(vol1MediaIds).toContain('med_event_place');
+    expect(vol1MediaIds).toContain('med_inline_pipe_scan');
+    expect(vol1MediaIds).not.toContain('med_tail_portrait');
+
+    expect(vol1SourceIds).toContain('src_singular_portrait');
+    expect(vol1SourceIds).toContain('src_plural_family');
+    expect(vol1SourceIds).toContain('src_event_place_photo');
+    expect(vol1SourceIds).toContain('src_inline_pipe_deed');
+    expect(vol1SourceIds).toContain('src_inline_plain_note');
+    expect(vol1SourceIds).not.toContain('src_tail_portrait');
+
+    for (const vol of plan.volumes) {
+      const sliced = filterBundleForBookVolume(enrichedBundle, vol.personIds);
+      expect(sliced.sources.length).toBe(vol.citedSourcesCount);
+      expect((sliced.media ?? []).length).toBe(vol.mediaCount);
+    }
   });
 
   it('orders multi-volume sets strictly from oldest to youngest regardless of config section order and keeps undated spouses with their spouse era', () => {
@@ -246,18 +542,31 @@ describe('planArchivalBookVolumes & chronological oldest-to-youngest splitting',
     expect(doesPersonMatchLineageSection(john1584, sections[0]!, sections)).toBe(false);
     expect(doesPersonMatchLineageSection(john1584, sections[1]!, sections)).toBe(true);
 
-    const { bundle } = makeLargeBundle(5);
+    const { bundle, siteConfig: baseConfig } = makeLargeBundle(5);
     // Deliberately put modern descendants FIRST in bundle.people to prove oldest-to-youngest sorting
     const stoutBundle: ArchiveBundle = {
       ...bundle,
       people: [claiborne1895, johnCalhoun1856, undated1584Wife, richard1615, john1584],
       kinship: [{ from: 'per_john_1584', to: 'per_elizabeth_bee', relation: 'spouse' }],
     };
-    const stoutConfig = {
-      site: { title: 'Stout Family Archive', familyName: 'Stout' },
-      branches: [{ id: 'stout_fuller', label: 'Stout Line' }],
+    const stoutConfig: KinloomSiteConfig = {
+      ...baseConfig,
+      site: {
+        ...baseConfig.site,
+        title: 'Stout Family Archive',
+        familyName: 'Stout',
+      },
+      branches: [
+        {
+          id: 'stout_fuller',
+          label: 'Stout Line',
+          surnames: ['Stout'],
+          lineageGroups: ['ancestor', 'pivot_ancestor', 'descendant'],
+          supportsDirectMode: true,
+        },
+      ],
       lineageSections: sections,
-    } as unknown as KinloomSiteConfig;
+    };
 
     const plan = planArchivalBookVolumes({
       bundle: stoutBundle,
