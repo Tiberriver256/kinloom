@@ -2342,4 +2342,148 @@ describe('BookPublishing serverPlugin behavioral edge cases and HTTP error contr
     expect(noStoreJson.preview.interior_html).toContain(inlinePng);
     expect(noStoreJson.preview.cover_html).not.toContain('canary.invalid');
   });
+
+  it('maps PDF renderer failures (429 rate-limit, 504 timeout, 413 payload-too-large, 502 unexpected) and reports readiness counts', async () => {
+    const siteConfig = makeSiteConfig();
+    const ports = createInMemoryServerPorts(siteConfig);
+    const adminCookie = await seedAdminAndPerson(ports);
+
+    // Seed a living person + living media + deceased media to cover computeFastPublicReadinessCounts branches
+    await ports.repository.commitAtomicMutations({
+      batch_id: null,
+      author: { author_id: 'seed', author_name: 'Seed', author_type: 'system_seed' },
+      nowIso: '2026-11-27T12:05:00.000Z',
+      operations: [
+        {
+          entity_type: 'person',
+          entity_id: 'per_living_readiness',
+          slug: 'alex-living-readiness',
+          action: 'create',
+          expected_parent_revision_id: null,
+          summary: 'Seed living person',
+          has_primary_source: false,
+          before_json: null,
+          after_json: toEntityPayload({
+            id: 'per_living_readiness',
+            slug: 'alex-living-readiness',
+            full_name: 'Alex Garcia',
+            given_name: 'Alex',
+            surname: 'Garcia',
+            alt_names: [],
+            sex: 'U',
+            is_living: true,
+            lineage_group: 'direct',
+            branch: 'alder',
+            birth_edtf: '1990',
+            portrait_url: null,
+          }),
+        },
+        {
+          entity_type: 'media',
+          entity_id: 'med_living_readiness',
+          slug: 'med-living-readiness',
+          action: 'create',
+          expected_parent_revision_id: null,
+          summary: 'Seed living media',
+          has_primary_source: false,
+          before_json: null,
+          after_json: toEntityPayload({
+            id: 'med_living_readiness',
+            kind: 'portrait',
+            person_id: 'per_living_readiness',
+            file: '/media/living.png',
+            caption: 'Living portrait',
+            mime_type: 'image/png',
+            has_primary_source: true,
+          }),
+        },
+        {
+          entity_type: 'media',
+          entity_id: 'med_deceased_readiness',
+          slug: 'med-deceased-readiness',
+          action: 'create',
+          expected_parent_revision_id: null,
+          summary: 'Seed deceased media',
+          has_primary_source: true,
+          before_json: null,
+          after_json: toEntityPayload({
+            id: 'med_deceased_readiness',
+            kind: 'portrait',
+            person_id: 'p-thomas',
+            file: '/media/deceased.png',
+            caption: 'Deceased portrait',
+            mime_type: 'image/png',
+            has_primary_source: true,
+          }),
+        },
+      ],
+    });
+
+    let nextRenderError: unknown = new Error('429 Too Many Requests from renderer');
+    const failingRenderer = {
+      name: 'failing-test-renderer',
+      adapterKind: 'deterministic-fallback' as const,
+      async renderInterior(): Promise<Uint8Array> {
+        throw nextRenderError;
+      },
+      async renderCover(): Promise<Uint8Array> {
+        throw nextRenderError;
+      },
+    };
+    const server = createKinloomServer({
+      siteConfig,
+      sessionSecret: SESSION_SECRET,
+      ports: {
+        ...ports,
+        plugins: [
+          createBookPublishingServerPlugin({
+            pdfRenderer: failingRenderer,
+            artifactSigningSecret: 'book-error-map-secret-0123456789',
+          }),
+        ],
+      },
+    });
+    const ORIGIN = 'https://archive.example';
+    const authHeaders = {
+      cookie: adminCookie,
+      origin: ORIGIN,
+      'content-type': 'application/json',
+    };
+
+    // 1. Member status endpoint exercises computeFastPublicReadinessCounts with living + deceased media
+    const readyRes = await server.fetch(
+      new Request(`${ORIGIN}/api/plugins/book-publishing/member/status`, {
+        headers: { cookie: adminCookie },
+      })
+    );
+    expect(readyRes.status).toBe(200);
+    const readyJson = (await readyRes.json()) as {
+      readiness: { excluded_living_people: number; excluded_living_media: number; included_media: number };
+    };
+    expect(readyJson.readiness.excluded_living_people).toBeGreaterThanOrEqual(1);
+    expect(readyJson.readiness.excluded_living_media).toBeGreaterThanOrEqual(0);
+    expect(readyJson.readiness.included_media).toBeGreaterThanOrEqual(1);
+
+    // 2. wrapBookRenderError mappings across 429, 504, 413, and 502 via /member/compile
+    const cases: Array<{ err: unknown; status: number; code: string }> = [
+      { err: new Error('429 rate limit exceeded'), status: 429, code: 'PDF_RENDERER_BUSY' },
+      { err: new Error('navigation timeout after 30s'), status: 504, code: 'PDF_RENDER_TIMEOUT' },
+      { err: new Error('413 payload too large: out of memory'), status: 413, code: 'BOOK_TOO_LARGE' },
+      { err: 'unexpected string error', status: 502, code: 'PDF_RENDER_FAILED' },
+      { err: new Error(''), status: 502, code: 'PDF_RENDER_FAILED' },
+    ];
+    for (const tc of cases) {
+      nextRenderError = tc.err;
+      const res = await server.fetch(
+        new Request(`${ORIGIN}${BOOK_PUBLISHING_MEMBER_COMPILE_ROUTE}`, {
+          method: 'POST',
+          headers: authHeaders,
+          body: JSON.stringify({ format: 'portrait-pdf' }),
+        })
+      );
+      expect(res.status).toBe(tc.status);
+      const body = (await res.json()) as { error: { code: string } };
+      expect(body.error.code).toBe(tc.code);
+    }
+  });
 });

@@ -201,5 +201,105 @@ describe('compileArchivalBook behavioral branch coverage', () => {
       },
     });
     expect(noSections.report.chapters[0]?.id).toBe('chronicle');
+
+    // Exercise extractFullArchiveAncestralContext via bundle.ancestralContext (fullPeople/fullKinship),
+    // opts.ancestralContext (people/kinship and fullPeople/fullKinship), and opts.fullArchivePeople/Kinship
+    const viaBundleFullKeys = compileArchivalBook({
+      bundle: {
+        ...bundle,
+        ancestralContext: {
+          fullPeople: bundle.people,
+          fullKinship: bundle.kinship,
+        },
+      } as unknown as Parameters<typeof compileArchivalBook>[0]['bundle'],
+      siteConfig,
+      options: { edition: 'public', generatedAtIso: '2026-11-28T00:00:00Z', referenceYear: 2026 },
+    });
+    expect(viaBundleFullKeys.report.counts.includedPeople).toBeGreaterThanOrEqual(1);
+
+    const viaOptsContext = compileArchivalBook({
+      bundle,
+      siteConfig,
+      options: {
+        edition: 'public',
+        generatedAtIso: '2026-11-28T00:00:00Z',
+        referenceYear: 2026,
+        ancestralContext: {
+          people: bundle.people,
+          kinship: bundle.kinship,
+        },
+      },
+    } as unknown as Parameters<typeof compileArchivalBook>[0]);
+    expect(viaOptsContext.report.counts.includedPeople).toBeGreaterThanOrEqual(1);
+
+    const viaOptsFullKeys = compileArchivalBook({
+      bundle,
+      siteConfig,
+      options: {
+        edition: 'public',
+        generatedAtIso: '2026-11-28T00:00:00Z',
+        referenceYear: 2026,
+        ancestralContext: {
+          fullPeople: bundle.people,
+          fullKinship: bundle.kinship,
+        },
+      },
+    } as unknown as Parameters<typeof compileArchivalBook>[0]);
+    expect(viaOptsFullKeys.report.counts.includedPeople).toBeGreaterThanOrEqual(1);
+
+    const viaFullArchiveOpts = compileArchivalBook({
+      bundle,
+      siteConfig,
+      options: {
+        edition: 'public',
+        generatedAtIso: '2026-11-28T00:00:00Z',
+        referenceYear: 2026,
+        fullArchivePeople: bundle.people,
+        fullArchiveKinship: bundle.kinship,
+      },
+    } as unknown as Parameters<typeof compileArchivalBook>[0]);
+    expect(viaFullArchiveOpts.report.counts.includedPeople).toBeGreaterThanOrEqual(1);
+
+    // Exercise splitOversizedOpeningMarkdownParagraph with heading, blockquote, unbalanced parens/brackets/bold/italic,
+    // footnotes, and clean sentence break on narrow trade-6x9 trim
+    const oversizedBioMd = [
+      '# Willem Stout',
+      '',
+      '> Archival epigraph from the 1870 passenger manifest.',
+      '',
+      'Willem Stout emigrated from Drenthe in 1870 (carrying his family Bible. Note inside parens), [with a ledger. Note inside brackets], **holding a deed. Note inside bold**, and *keeping a diary. Note inside italic* before settling in Michigan.[^s1] ' +
+        'He cleared forty acres of timberland near Hudsonville during the first decade and recorded his homestead patent in Ottawa County. '.repeat(
+          6
+        ) +
+        'By 1885 his farmstead was documented in the county plat atlas and federal agricultural census with detailed acreage figures and family household records.',
+    ].join('\n');
+    const oversizedBundle = {
+      ...bundle,
+      narratives: [
+        {
+          ...(bundle.narratives?.[0] ?? {
+            slug: 'willem-stout-bio',
+            title: 'Willem Stout',
+            author: 'Archive',
+            source_refs: [],
+          }),
+          id: 'n_bio_p1',
+          kind: 'biography' as const,
+          subject_person_id: 'p1',
+          body_md: oversizedBioMd,
+        },
+      ],
+    };
+    const oversizedCompiled = compileArchivalBook({
+      bundle: oversizedBundle as unknown as Parameters<typeof compileArchivalBook>[0]['bundle'],
+      siteConfig,
+      options: {
+        edition: 'public',
+        trimPreset: 'trade-6x9',
+        generatedAtIso: '2026-11-28T00:00:00Z',
+        referenceYear: 2026,
+      },
+    });
+    expect(oversizedCompiled.interiorHtml).toContain('Ottawa County');
   });
 });

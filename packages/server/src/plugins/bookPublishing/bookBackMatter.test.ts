@@ -463,4 +463,102 @@ describe('Index Collation & Uniform K-Page Balanced Partitioner', () => {
       }
     }
   });
+
+  it('covers index collation edge cases, empty back-matter inputs, and citation HTML clause splitting', () => {
+    // resolveIndexCollationKey edge cases
+    expect(resolveIndexCollationKey('', 'place')).toEqual({ displayTerm: '', letter: 'A', sortKey: '' });
+    expect(resolveIndexCollationKey('Unknown, Maja', 'person').displayTerm).toBe('Maja (1747–1815)');
+    expect(resolveIndexCollationKey('UNK, Sidney', 'person').displayTerm).toBe('Sidney (—)');
+    expect(resolveIndexCollationKey('Hogkull, Karl A', 'person').displayTerm).toContain('Högkull');
+    expect(resolveIndexCollationKey('Nystrom, Erik B', 'person').displayTerm).toContain('Nyström');
+    expect(resolveIndexCollationKey('Sjogren, Anna C', 'person').displayTerm).toContain('Sjögren');
+    expect(resolveIndexCollationKey('142 Oak Street', 'place').displayTerm).toBe('Oak Street — 142');
+    expect(resolveIndexCollationKey("'t Harde, Gelderland, Netherlands", 'place').letter).toBe('H');
+    expect(resolveIndexCollationKey('"Alder" Homestead, Michigan, USA', 'place').letter).toBe('A');
+    expect(resolveIndexCollationKey('4th Street NW', 'place').letter).toBe('F');
+    expect(resolveIndexCollationKey('999 Elm Road', 'place').letter).toBe('E');
+    expect(resolveIndexCollationKey('12345', 'place').letter).toBe('#');
+
+    // splitCitationHtmlAtClauseBoundary edge cases
+    expect(splitCitationHtmlAtClauseBoundary('   ', '1. ', 50, 4)).toBeNull();
+    const shortHtml = '<em>Short citation</em>.';
+    expect(splitCitationHtmlAtClauseBoundary(shortHtml, '1. ', 80, 4)).toBeNull();
+
+    const longTaggedCitation = [
+      '<em>1880 United States Federal Census</em>, Kent County, Michigan, Population Schedule, Grand Rapids Ward 2, p. 14B, dwelling 102, family 118, Sidney Alder household;',
+      'digital image, <em>National Archives Microfilm Publication T9</em>, roll 587, citing county clerk register;',
+      'additional archival provenance notes preserved in the county courthouse vault, liber 14, folio 220, inspected and transcribed in full for the family chronicle.',
+    ].join(' ');
+    const splitResult = splitCitationHtmlAtClauseBoundary(longTaggedCitation, '1. ', 48, 4);
+    expect(splitResult).not.toBeNull();
+    expect(splitResult?.part1Html.length).toBeGreaterThan(0);
+    expect(splitResult?.part2Html.length).toBeGreaterThan(0);
+
+    const noSepCitation = `<em>${'ArchivalRecordIdentifierToken'.repeat(12)}</em>`;
+    expect(splitCitationHtmlAtClauseBoundary(noSepCitation, '1. ', 40, 3)).toBeNull();
+
+    // Empty inputs for gazetteer and endnotes
+    const narrowGeom = makeGeom('trade-6x9', 120);
+    expect(paginateGazetteerByRowHeight([], narrowGeom)).toEqual([]);
+    expect(paginateScholarlyEndnotes([], narrowGeom).pages).toEqual([]);
+
+    // Single gazetteer place & single long scholarly endnote on narrow portrait
+    const gazPages = paginateGazetteerByRowHeight(
+      [
+        {
+          id: 'pl_single',
+          name: 'Hudsonville',
+          full_name: 'Hudsonville, Ottawa County, Michigan',
+          place_type: 'town',
+          lat: 42.87,
+          lng: -85.86,
+          summary:
+            'Agricultural settlement established by Dutch pioneer families in western Michigan. '.repeat(4),
+        },
+      ],
+      narrowGeom,
+      { hasThumbnail: new Set(['pl_single']) }
+    );
+    expect(gazPages).toHaveLength(1);
+
+    // Multi-page gazetteer with odd count + long summaries exercising DP partition and 1-card orphan donation
+    const manyPlaces = Array.from({ length: 11 }, (_, idx) => ({
+      id: `pl_orphan_${idx}`,
+      name: `Township ${idx + 1}`,
+      full_name: `Township ${idx + 1}, Ottawa County, Michigan`,
+      place_type: 'town' as const,
+      lat: 42.8 + idx * 0.05,
+      lng: -85.8 - idx * 0.04,
+      summary:
+        idx === 10
+          ? 'Short tail locality.'
+          : 'Agricultural settlement established by Dutch pioneer families in western Michigan along the river valley. '.repeat(
+              3
+            ),
+    }));
+    const multiGaz = paginateGazetteerByRowHeight(manyPlaces, narrowGeom, {
+      hasThumbnail: new Set(manyPlaces.slice(0, 6).map((p) => p.id)),
+      getRefsLabel: (p) => `p. ${p.id}`,
+    });
+    expect(multiGaz.length).toBeGreaterThanOrEqual(2);
+    expect(multiGaz.reduce((sum, pg) => sum + pg.items.length, 0)).toBe(11);
+
+    const endnotePages = paginateScholarlyEndnotes(
+      [
+        {
+          footnoteNum: 1,
+          source: {
+            id: 'src_long',
+            citation: longTaggedCitation.replace(/<[^>]+>/g, ''),
+            source_type: 'census',
+            repository: 'NARA',
+            has_primary_source: true,
+          } as SourceRecord,
+          formattedHtml: longTaggedCitation,
+        },
+      ],
+      narrowGeom
+    );
+    expect(endnotePages.pages.length).toBeGreaterThanOrEqual(1);
+  });
 });

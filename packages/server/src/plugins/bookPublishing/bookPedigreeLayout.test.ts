@@ -777,4 +777,49 @@ describe('bookPedigreeLayout — compact contour solver, DP plate packer, and tr
       }
     }
   });
+
+  it('compacts long mini-header subtitles, column-0 callouts, and spouse cross-references on narrow plates', () => {
+    const narrowOptions = { trimPreset: 'trade-6x9' as const, interiorPageCount: 240 };
+    const calloutVariants = [
+      '← From Chart 1 · Generations I–IV ({{CHART_PG:1}})',
+      'Biological Line → Chart 14B ({{CHART_PG:14B}})',
+      '← From Chart 12, #8 ({{CHART_PG:12}})',
+      '← From Chart 9, #4 (p. 42)',
+      'VeryLongUnbrokenContinuationCalloutWithoutSeparatorsOrPlaceholdersAtAll',
+    ];
+    const spouseVariants = [
+      'm. Alexander Bartholomew Montgomery-Smythe · Charts 12 & 13 ({{CHART_PG:12}})',
+      'm. Elizabeth Catherine Anne-Marie Van Der Berg · Chart 4 (very long trailing reference note)',
+      'm. Christopher Jonathan Wellington-Smythe',
+      'm. Bartholomew Maximilian Alexander-Smythe-Richardson',
+      'Plain Spouse Without Prefix Who Has Many Middle Names',
+    ];
+    const subtitleVariants = [
+      'Four-Generation Ancestor Pedigree · 15 documented ancestors · Generations I–IV',
+      'Three-Generation Continuation · 1 documented ancestor · Generations II–IV',
+      'Two-Generation Ancestor Pedigree · 3 documented ancestors · Very Long Archival Continuation Label',
+    ];
+
+    for (let i = 0; i < calloutVariants.length; i += 1) {
+      const base = makeSyntheticChart({
+        chartCode: `Chart ${i + 1}`,
+        rootName: 'Sidney Alder',
+        ahnentafelNums: [1, 2, 3, 4, 5],
+        backRef: calloutVariants[i],
+        spouseChartRef: spouseVariants[i],
+      });
+      const chart: AhnentafelPedigreeChart = {
+        ...base,
+        subtitle: subtitleVariants[i % subtitleVariants.length]!,
+      };
+      const singleSvg = renderAhnentafelPedigreeChartSvg(chart, SAMPLE_LEGEND, narrowOptions);
+      expect(singleSvg).toContain('<svg');
+
+      const packed = packPedigreeChartsIntoPlates([chart, chart, chart], narrowOptions);
+      for (const plate of packed) {
+        const plateSvg = renderAhnentafelPedigreePlateSvg(plate, SAMPLE_LEGEND, narrowOptions);
+        expect(plateSvg).toContain('<svg');
+      }
+    }
+  });
 });

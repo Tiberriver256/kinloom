@@ -12,6 +12,7 @@ import {
   formatConfidenceBadge,
   formatCoordinates,
   formatEvidenceExplainedSource,
+  formatInlineProofCaption,
   formatLongProseDate,
   formatPaperStockProse,
   formatUniquePlateMeta,
@@ -20,6 +21,7 @@ import {
   pluralize,
   renderMarkdownBlocksWithProofs,
   renderMarkdownParagraphsHtml,
+  splitPlateTitleAndContext,
   stripMarkdownLinksAndImages,
   stripMarkdownToPlain,
   toRomanLower,
@@ -1265,5 +1267,300 @@ describe('bookPlates, bookStyles, compiler, and pdfEngine end-to-end archival co
     });
     expect(compiled.interiorHtml).not.toContain('canary.invalid');
     expect(compiled.coverHtml).not.toContain('canary.invalid');
+  });
+
+  it('splits plate titles and contexts across clause separators, balanced parens, space fallbacks, and hard slices', () => {
+    // Undefined / short captions return empty context
+    expect(splitPlateTitleAndContext(undefined)).toEqual({ title: '', context: '' });
+    expect(splitPlateTitleAndContext('Short Archival Plate', 92)).toEqual({
+      title: 'Short Archival Plate',
+      context: '',
+    });
+
+    // Colon separator (skips unbalanced parens before splitting on balanced colon)
+    const colonSplit = splitPlateTitleAndContext(
+      '1880 Census Record (District 4: Note): Household of Sidney Alder in Kent County, Michigan',
+      50
+    );
+    expect(colonSplit.title).toContain('1880 Census Record');
+    expect(colonSplit.context).toContain('Household of Sidney Alder');
+
+    // Em-dash and en-dash separators
+    const emDashSplit = splitPlateTitleAndContext(
+      'Township Plat Map of Kent County — Surveyed for the County Land Office in Autumn 1876',
+      45
+    );
+    expect(emDashSplit.title).toBe('Township Plat Map of Kent County');
+    expect(emDashSplit.context).toContain('Surveyed for the County Land Office');
+
+    const enDashSplit = splitPlateTitleAndContext(
+      'County Probate Ledger Folio Fourteen – Recorded Estate Inventory of Sidney Alder',
+      45
+    );
+    expect(enDashSplit.title).toBe('County Probate Ledger Folio Fourteen');
+    expect(enDashSplit.context).toContain('Recorded Estate Inventory');
+
+    // Semicolon separator
+    const semiSplit = splitPlateTitleAndContext(
+      'Federal Agricultural Schedule of 1870; enumerating forty improved acres in Kent County',
+      45
+    );
+    expect(semiSplit.title).toBe('Federal Agricultural Schedule of 1870');
+    expect(semiSplit.context).toContain('enumerating forty improved acres');
+
+    // Sentence separator (skips match < minTitleChars, skips unbalanced parens, breaks at > maxTitleChars)
+    const sentenceSplit = splitPlateTitleAndContext(
+      'Short. Parish Marriage Register of Sidney Alder. Additional provenance notes recorded in the county archive.',
+      55
+    );
+    expect(sentenceSplit.title).toContain('Parish Marriage Register of Sidney Alder');
+    expect(sentenceSplit.context).toContain('Additional provenance notes');
+
+    // Sentence separator with unbalanced parens skipped -> falls through to comma split
+    const parenSentenceToComma = splitPlateTitleAndContext(
+      'County Register (Entry One. Unclosed Clause), Recorded in Kent County, Michigan, United States of America',
+      60
+    );
+    expect(parenSentenceToComma.context.length).toBeGreaterThan(0);
+
+    // Comma separator (skips unbalanced parens, finds valid comma)
+    const commaSplit = splitPlateTitleAndContext(
+      'Homestead Patent Deed of Sidney Alder, Kent County Township Eight Range Eleven West Michigan',
+      48
+    );
+    expect(commaSplit.title).toBe('Homestead Patent Deed of Sidney Alder');
+    expect(commaSplit.context).toContain('Kent County Township Eight');
+
+    // Space fallback with trailing punctuation stripped
+    const spaceFallback = splitPlateTitleAndContext(
+      'ArchivalSurveyMapOfTownshipEightRangeElevenWest- AdditionalSurveyNotesWithoutClausePunctuation',
+      49
+    );
+    expect(spaceFallback.title).toBe('ArchivalSurveyMapOfTownshipEightRangeElevenWest');
+    expect(spaceFallback.context).toContain('AdditionalSurveyNotesWithoutClausePunctuation');
+
+    // Hard slice fallback when there are no spaces before maxTitleChars
+    const hardSlice = splitPlateTitleAndContext(
+      'UnbrokenArchivalIdentifierTokenWithoutAnySpacesOrPunctuationAtAll1234567890',
+      30
+    );
+    expect(hardSlice.title.length).toBe(30);
+    expect(hardSlice.context.length).toBeGreaterThan(0);
+  });
+
+  it('formats inline proof captions across empty, sentence, semicolon, short-ceiling, comma, space, and hard-cut paths', () => {
+    // Empty / boilerplate-only caption
+    expect(formatInlineProofCaption('Stitched header from two scans.')).toBe('');
+
+    // Sentence boundary inside parentheses is skipped; later balanced sentence boundary >= 55 is chosen
+    const parenSentence = formatInlineProofCaption(
+      '1880 Federal Census (Sheet 4. Note on original margin) of Kent County, Michigan for Sidney Alder. Secondary provenance note extending well past the maximum character limit for inline print captions.',
+      115
+    );
+    expect(parenSentence).toMatch(/Sidney Alder\.$/);
+
+    // Semicolon fallback when no sentence boundary >= 55 exists
+    const semiFallback = formatInlineProofCaption(
+      '1880 Federal Census of Kent County Michigan enumerating Sidney Alder and household; additional margin notes without sentence breaks continuing far past the caption limit',
+      110
+    );
+    expect(semiFallback).toMatch(/household\.$/);
+
+    // Cleaned length <= max(maxChars, 130) returns full caption without ellipsis
+    const shortCeiling = formatInlineProofCaption(
+      'Kent County Michigan land patent deed for Sidney Alder recorded in Liber Fourteen Folio Two Hundred Ten',
+      60
+    );
+    expect(shortCeiling.endsWith('.')).toBe(true);
+    expect(shortCeiling.endsWith('…')).toBe(false);
+
+    // Comma truncation path (>= 55% of limit)
+    const commaCut = formatInlineProofCaption(
+      'Kent County Michigan land patent deed for Sidney Alder recorded in Liber Fourteen Folio Two Hundred Ten, signed by the county clerk and attested by two witnesses in grand rapids',
+      140
+    );
+    expect(commaCut.endsWith('…')).toBe(true);
+
+    // Space truncation path (no comma in last 45%)
+    const spaceCut = formatInlineProofCaption(
+      'Kent County Michigan land patent deed for Sidney Alder recorded in Liber Fourteen Folio Two Hundred Ten signed by the county clerk and attested by two witnesses in Michigan',
+      140
+    );
+    expect(spaceCut.endsWith('…')).toBe(true);
+
+    // Hard truncation path (no spaces at all)
+    const hardCut = formatInlineProofCaption('A'.repeat(180), 140);
+    expect(hardCut.endsWith('…')).toBe(true);
+    expect(hardCut.length).toBe(140);
+  });
+
+  it('renders Migration Atlas SVG across portrait, trade, compact-landscape, and dense/non-dense Michigan + European insets', () => {
+    const miTowns: Array<{ id: string; name: string; lat: number; lng: number }> = [
+      { id: 'pl_mi_1', name: 'Grand Rapids, Michigan', lat: 42.96, lng: -85.66 },
+      { id: 'pl_mi_2', name: 'Holland, Michigan', lat: 42.79, lng: -86.11 },
+      { id: 'pl_mi_3', name: 'Zeeland, Michigan', lat: 42.81, lng: -86.02 },
+      { id: 'pl_mi_4', name: 'Hudsonville, Michigan', lat: 42.87, lng: -85.86 },
+      { id: 'pl_mi_5', name: 'Muskegon, Michigan', lat: 43.23, lng: -86.25 },
+      { id: 'pl_mi_6', name: 'Kalamazoo, Michigan', lat: 42.29, lng: -85.59 },
+      { id: 'pl_mi_7', name: 'Lansing, Michigan', lat: 42.73, lng: -84.55 },
+      { id: 'pl_mi_8', name: 'Detroit, Michigan', lat: 42.33, lng: -83.05 },
+      { id: 'pl_mi_9', name: 'Saginaw, Michigan', lat: 43.42, lng: -83.95 },
+      { id: 'pl_mi_10', name: 'Traverse City, Michigan', lat: 44.76, lng: -85.62 },
+      { id: 'pl_mi_11', name: 'Ann Arbor, Michigan', lat: 42.28, lng: -83.74 },
+    ];
+    const otherUs: Array<{ id: string; name: string; lat: number; lng: number }> = [
+      { id: 'pl_us_ny', name: 'New York, New York', lat: 40.71, lng: -74.01 },
+      { id: 'pl_us_il', name: 'Chicago, Illinois', lat: 41.88, lng: -87.63 },
+      { id: 'pl_us_co', name: 'Denver, Colorado', lat: 39.74, lng: -104.99 },
+    ];
+    const euro: Array<{ id: string; name: string; lat: number; lng: number }> = [
+      { id: 'pl_eu_1', name: 'Amsterdam, Netherlands', lat: 52.37, lng: 4.9 },
+      { id: 'pl_eu_2', name: 'Bremen, Germany', lat: 53.08, lng: 8.8 },
+    ];
+
+    const makePlace = (
+      p: { id: string; name: string; lat: number; lng: number },
+      extra?: Partial<Place>
+    ): Place =>
+      ({
+        id: p.id,
+        slug: p.id,
+        name: p.name.split(',')[0]!,
+        full_name: p.name,
+        place_type: 'city',
+        lat: p.lat,
+        lng: p.lng,
+        ...extra,
+      }) as Place;
+
+    const buildArchive = (miCount: number, includeEuro: boolean): RedactedBookArchive => {
+      const places: Place[] = [
+        ...miTowns.slice(0, miCount).map((p) => makePlace(p)),
+        ...otherUs.map((p) => makePlace(p)),
+        ...(includeEuro ? euro.map((p) => makePlace(p)) : []),
+        makePlace(
+          { id: 'pl_cem', name: 'Oak Hill Cemetery, Michigan', lat: 42.95, lng: -85.65 },
+          { place_type: 'cemetery' as unknown as Place['place_type'] }
+        ),
+        makePlace(
+          { id: 'pl_ext', name: 'First Parish, Michigan', lat: 42.97, lng: -85.67 },
+          { extensions: { site_kind: 'church' } }
+        ),
+      ];
+      const people: Person[] = [
+        {
+          id: 'p_mig_1',
+          slug: 'sidney-alder',
+          full_name: 'Sidney Alder',
+          given_name: 'Sidney',
+          surname: 'Alder',
+          alt_names: [],
+          sex: 'M',
+          is_living: false,
+          lineage_group: 'direct',
+          branch: 'alder',
+          birth_edtf: '1840',
+          death_edtf: '1918',
+          birth_year: 1840,
+          death_year: 1918,
+          portrait_url: null,
+        } as unknown as Person,
+        {
+          id: 'p_mig_2',
+          slug: 'clara-alder',
+          full_name: 'Clara Alder',
+          given_name: 'Clara',
+          surname: 'Alder',
+          alt_names: [],
+          sex: 'F',
+          is_living: false,
+          lineage_group: 'direct',
+          branch: 'alder',
+          birth_edtf: '1845',
+          death_edtf: '1922',
+          birth_year: 1845,
+          death_year: 1922,
+          portrait_url: null,
+        } as unknown as Person,
+      ];
+      const chain = [
+        ...(includeEuro ? euro : []),
+        ...otherUs,
+        ...miTowns.slice(0, miCount),
+        { id: 'pl_cem', name: 'Oak Hill Cemetery, Michigan', lat: 42.95, lng: -85.65 },
+        { id: 'pl_ext', name: 'First Parish, Michigan', lat: 42.97, lng: -85.67 },
+      ];
+      const events = chain.flatMap((pl, idx) => [
+        {
+          id: `ev_m1_${idx}`,
+          category: 'residence',
+          title: `Stay at ${pl.name}`,
+          edtf_date: String(1845 + idx * 3),
+          year: 1845 + idx * 3,
+          scope: 'personal',
+          confidence: 'high',
+          place_id: pl.id,
+          participants: [{ person_id: 'p_mig_1', role: 'primary' }],
+        },
+        // Second person repeats intra-Michigan legs to cover existing arc count increment
+        ...(idx >= (includeEuro ? 2 : 0) + otherUs.length
+          ? [
+              {
+                id: `ev_m2_${idx}`,
+                category: 'residence',
+                title: `Clara at ${pl.name}`,
+                edtf_date: String(1848 + idx * 3),
+                year: 1848 + idx * 3,
+                scope: 'personal',
+                confidence: 'high',
+                place_id: pl.id,
+                participants: [{ person_id: 'p_mig_2', role: 'primary' }],
+              },
+            ]
+          : []),
+      ]);
+      return {
+        edition: 'public',
+        people,
+        places,
+        events,
+        sources: [],
+        media: [],
+        narratives: [],
+        kinship: [],
+        excludedLivingPeopleCount: 0,
+        excludedLivingMediaCount: 0,
+        reviewFlags: [],
+      } as unknown as RedactedBookArchive;
+    };
+
+    const siteConfig = {
+      site: { title: 'Alder Chronicle', familyName: 'Alder' },
+      branches: [{ id: 'alder', label: 'Alder', surnames: ['Alder'], lineageGroups: ['direct'] }],
+      lineageSections: [],
+    } as unknown as KinloomSiteConfig;
+
+    // Dense Michigan (11 hubs) + Europe across all 4 trim profiles
+    const denseArchive = buildArchive(11, true);
+    for (const trimPreset of [
+      'trade-6x9',
+      'small-9x7-landscape',
+      'quarto-8.5x11',
+      'us-letter-landscape',
+    ] as const) {
+      const res = renderBookMigrationAtlasSvg(denseArchive, denseArchive.people, siteConfig, { trimPreset });
+      expect(res.svg).toContain('<svg');
+      expect(res.svg).toContain('LOWER MICHIGAN');
+    }
+
+    // Non-dense Michigan (6 hubs) without Europe across portrait and landscape
+    const nonDenseNoEuro = buildArchive(6, false);
+    for (const trimPreset of ['trade-6x9', 'small-9x7-landscape', 'us-letter-landscape'] as const) {
+      const res = renderBookMigrationAtlasSvg(nonDenseNoEuro, nonDenseNoEuro.people, siteConfig, {
+        trimPreset,
+      });
+      expect(res.svg).toContain('<svg');
+      expect(res.svg).toContain('LOWER MICHIGAN');
+    }
   });
 });
