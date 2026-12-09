@@ -13,6 +13,7 @@ import { cx, joinClasses } from '../lib/cx.js';
 import type { PeopleDirectoryView } from '../lib/peopleDirectoryModel.js';
 import {
   buildDirectoryUrlParams,
+  buildPeopleDirectoryArchiveBase,
   buildPeopleDirectoryModel,
   parseDirectoryFilterUrlParams,
   resolveArchiveFrontispiece,
@@ -159,15 +160,20 @@ export const IndexPage: React.FC = () => {
     [bundle]
   );
   const frontispiece = useMemo(() => resolveArchiveFrontispiece(siteConfig, bundle), [siteConfig, bundle]);
+  const archiveBase = useMemo(
+    () => buildPeopleDirectoryArchiveBase({ bundle, siteConfig, placesById }),
+    [bundle, siteConfig, placesById]
+  );
   const model = useMemo(
     () =>
       buildPeopleDirectoryModel({
         bundle,
         siteConfig,
         placesById,
+        archiveBase,
         filter: { view: rawView, branch: rawBranch, onlyWithPhotos, query: queryInput },
       }),
-    [bundle, siteConfig, placesById, rawView, rawBranch, onlyWithPhotos, queryInput]
+    [bundle, siteConfig, placesById, archiveBase, rawView, rawBranch, onlyWithPhotos, queryInput]
   );
   const { view, branch } = useMemo(
     () => parseDirectoryFilterUrlParams(searchParams, model.populatedBranches),
