@@ -2514,7 +2514,9 @@ describe('Recipe Starring, Optimistic Rollback, and My Favorites UI (#50)', () =
       );
     });
     await flushUi();
-    expect(container.querySelector('button[aria-label*="Oatmeal Honey Biscuits"]')).toBeNull();
+    expect(
+      container.querySelector('button[aria-label*="Star "], button[aria-label*="Remove star"]')
+    ).toBeNull();
     expect(container.textContent).toContain('4\u00A0stars');
 
     act(() => {

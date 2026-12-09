@@ -1,6 +1,7 @@
 import type React from 'react';
 import atomStyles from '../../components/Atoms.module.css';
 import { ExplorerTopBar } from '../../components/ExplorerTopBar.js';
+import { SharePageButton } from '../../components/SharePageButton.js';
 import { handleTablistKeyDown } from '../../hooks/keyboardNav.js';
 import { cx, joinClasses } from '../../lib/cx.js';
 import { KINLOOM_VOCABULARY } from '../../lib/vocabulary.js';
@@ -35,6 +36,7 @@ export interface EvidenceBannerProps {
   readonly linkedRecordScanCount: number;
   readonly mediaCount: number;
   readonly unverifiedCount: number;
+  readonly activeTabLabel?: string | undefined;
 }
 
 export const EvidenceBanner: React.FC<EvidenceBannerProps> = ({
@@ -43,6 +45,7 @@ export const EvidenceBanner: React.FC<EvidenceBannerProps> = ({
   linkedRecordScanCount,
   mediaCount,
   unverifiedCount,
+  activeTabLabel,
 }) => (
   <section className={joinClasses(cx(layoutStyles, 'wire-banner'), cx(evidenceStyles, 'evidence-banner'))}>
     <div>
@@ -51,23 +54,38 @@ export const EvidenceBanner: React.FC<EvidenceBannerProps> = ({
         Original sources, preserved discrepancies, and archival scans
       </p>
     </div>
-    <div
-      className={joinClasses(cx(atomStyles, 'folio-metrics'), cx(evidenceStyles, 'evidence-banner-metrics'))}
-    >
-      <div>
-        <strong>{sourceCount}</strong> {sourceCount === 1 ? 'cataloged source' : 'cataloged sources'}
+    <div className={cx(evidenceStyles, 'evidence-banner-side')}>
+      <div className={cx(evidenceStyles, 'evidence-banner-actions print-hide')}>
+        <SharePageButton
+          pageTitle={
+            activeTabLabel
+              ? `${KINLOOM_VOCABULARY.evidence.heading} — ${activeTabLabel}`
+              : KINLOOM_VOCABULARY.evidence.heading
+          }
+          className={cx(controlStyles, 'pill-btn')}
+        />
       </div>
-      <div>
-        <strong>{detailedCitationCount}</strong>{' '}
-        {detailedCitationCount === 1 ? 'page/roll citation' : 'page/roll citations'} ·{' '}
-        <strong>{linkedRecordScanCount}</strong>{' '}
-        {linkedRecordScanCount === 1 ? 'linked record scan' : 'linked record scans'}
-      </div>
-      <div className={cx(evidenceStyles, 'evidence-banner-accent-line')}>
-        <strong>{mediaCount}</strong> {mediaCount === 1 ? 'photo or document' : 'photos & documents'} ·{' '}
-        <span>
-          <strong>{unverifiedCount}</strong> {unverifiedCount === 1 ? 'entry' : 'entries'} needing citation
-        </span>
+      <div
+        className={joinClasses(
+          cx(atomStyles, 'folio-metrics'),
+          cx(evidenceStyles, 'evidence-banner-metrics')
+        )}
+      >
+        <div>
+          <strong>{sourceCount}</strong> {sourceCount === 1 ? 'cataloged source' : 'cataloged sources'}
+        </div>
+        <div>
+          <strong>{detailedCitationCount}</strong>{' '}
+          {detailedCitationCount === 1 ? 'page/roll citation' : 'page/roll citations'} ·{' '}
+          <strong>{linkedRecordScanCount}</strong>{' '}
+          {linkedRecordScanCount === 1 ? 'linked record scan' : 'linked record scans'}
+        </div>
+        <div className={cx(evidenceStyles, 'evidence-banner-accent-line')}>
+          <strong>{mediaCount}</strong> {mediaCount === 1 ? 'photo or document' : 'photos & documents'} ·{' '}
+          <span>
+            <strong>{unverifiedCount}</strong> {unverifiedCount === 1 ? 'entry' : 'entries'} needing citation
+          </span>
+        </div>
       </div>
     </div>
   </section>

@@ -41,6 +41,8 @@ export interface TreeToolbarProps {
   readonly onResetAnchor?: () => void;
   readonly maxGenerations?: number | null;
   readonly onMaxGenerationsChange?: (nextDepth: number | null) => void;
+  readonly sharePageTitle?: string | undefined;
+  readonly shareIsLiving?: boolean | undefined;
 }
 
 const EMPTY_ANCHOR_CANDIDATES: readonly TreeSearchCandidate[] = [];
@@ -74,6 +76,8 @@ export const TreeToolbar: React.FC<TreeToolbarProps> = ({
   onResetAnchor,
   maxGenerations = null,
   onMaxGenerationsChange,
+  sharePageTitle,
+  shareIsLiving = false,
 }) => {
   const filtersPanelId = useId();
   const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false);
@@ -218,6 +222,8 @@ export const TreeToolbar: React.FC<TreeToolbarProps> = ({
           onMaxGenerationsChange={onMaxGenerationsChange}
           onAnchorPopoverOpenChange={setAnchorPopoverOpen}
           onOpenWallPrint={onOpenWallPrint}
+          sharePageTitle={sharePageTitle}
+          shareIsLiving={shareIsLiving}
           canEdit={canEdit}
           onAddPerson={onAddPerson}
         />

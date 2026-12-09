@@ -7,6 +7,7 @@ import { ArchivalMarkdown } from '../../components/ArchivalMarkdown.js';
 import { ArchivalEmptyState, ArchivalTagPill, ArchivalToast } from '../../components/ArchivalPrimitives.js';
 import { ExplorerTopBar } from '../../components/ExplorerTopBar.js';
 import { KinloomFooter } from '../../components/KinloomFooter.js';
+import { SharePageButton } from '../../components/SharePageButton.js';
 import { cx } from '../../lib/cx.js';
 import type { UiRecipeDetailResponse } from '../../lib/recipesModel.js';
 import { RecipeCommentsSection } from './RecipeCommentsSection.js';
@@ -59,6 +60,10 @@ const RecipeDetailTopBar: React.FC<{
             Delete Recipe
           </button>
         )}
+        <SharePageButton
+          pageTitle={state.detail.recipe.title}
+          className={cx(recipeStyles, 'recipe-action-btn')}
+        />
         <button type="button" className={cx(recipeStyles, 'recipe-action-btn')} onClick={onPrint}>
           Print Recipe Card
         </button>

@@ -1,7 +1,7 @@
 import type React from 'react';
 import { useState } from 'react';
-import { useLocation } from 'react-router-dom';
-import { useArchiveData } from '../context/ArchiveDataContext.js';
+import { useInRouterContext, useLocation } from 'react-router-dom';
+import { useArchiveData, useOptionalArchiveData } from '../context/ArchiveDataContext.js';
 import { cx } from '../lib/cx.js';
 import { ShareInviteModal } from './ShareInviteModal.js';
 import styles from './ShareInviteModal.module.css';
@@ -19,12 +19,7 @@ export interface SharePageButtonProps {
   readonly label?: string | undefined;
 }
 
-/**
- * Quiet page-level Share button.
- * On public archives on mobile, invokes navigator.share() in 1 tap;
- * on private archives or desktop, opens ShareInviteModal with a pre-ready deep-link invite.
- */
-export const SharePageButton: React.FC<SharePageButtonProps> = ({
+const SharePageButtonInner: React.FC<SharePageButtonProps> = ({
   pageTitle,
   isLiving = false,
   className,
@@ -101,4 +96,18 @@ export const SharePageButton: React.FC<SharePageButtonProps> = ({
       />
     </>
   );
+};
+
+/**
+ * Quiet page-level Share button.
+ * On public archives on mobile, invokes navigator.share() in 1 tap;
+ * on private archives or desktop, opens ShareInviteModal with a pre-ready deep-link invite.
+ */
+export const SharePageButton: React.FC<SharePageButtonProps> = (props) => {
+  const archiveData = useOptionalArchiveData();
+  const inRouter = useInRouterContext();
+  if (!archiveData || !inRouter) {
+    return null;
+  }
+  return <SharePageButtonInner {...props} />;
 };

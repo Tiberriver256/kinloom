@@ -1,16 +1,19 @@
 import type { DocumentaryStory, MapStory, ScrollStory, SpecialtyStory, StoryCitation } from '@kinloom/core';
 import type React from 'react';
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
-import { Link, useNavigate, useParams } from 'react-router-dom';
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { ArchivalEmptyState, ArchivalModal, ArchivalToast } from '../../components/ArchivalPrimitives.js';
 import { ExplorerTopBar } from '../../components/ExplorerTopBar.js';
 import { KinloomFooter } from '../../components/KinloomFooter.js';
-import { cx } from '../../lib/cx.js';
+import { SharePageButton } from '../../components/SharePageButton.js';
+import { cx, joinClasses } from '../../lib/cx.js';
 import {
+  buildStoryIndexSearchParams,
   clampBeatIndex,
   formatStoryClockMs,
   formatStoryDurationLabel,
   formatStoryFormatLabel,
+  parseStoryIndexParam,
   projectMapStops,
   resolveDocumentaryBeatAtTime,
   resolveStoryTotalDurationMs,
@@ -170,15 +173,28 @@ const DocumentaryPlayer: React.FC<{
   readonly story: DocumentaryStory;
   readonly citationsById: ReadonlyMap<string, StoryCitation>;
 }> = ({ story, citationsById }) => {
+  const [searchParams, setSearchParams] = useSearchParams();
   const reducedMotion = usePrefersReducedMotion();
-  const [beatIndex, setBeatIndex] = useState(0);
+  const [beatIndex, setBeatIndex] = useState(() =>
+    parseStoryIndexParam(searchParams.get('beat'), story.beats.length)
+  );
   const [playing, setPlaying] = useState(false);
   const [captionsVisible, setCaptionsVisible] = useState(true);
-  const [elapsedMs, setElapsedMs] = useState(0);
+  const [elapsedMs, setElapsedMs] = useState(() => {
+    const initialIdx = parseStoryIndexParam(searchParams.get('beat'), story.beats.length);
+    return story.beats[initialIdx]?.startMs ?? 0;
+  });
   const [playbackRate, setPlaybackRate] = useState<StoryPlaybackRate>(1);
   const [audioError, setAudioError] = useState<string | null>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const scrubPointerIdRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    const expected = beatIndex > 0 ? String(beatIndex + 1) : null;
+    if (searchParams.get('beat') !== expected) {
+      setSearchParams((prev) => buildStoryIndexSearchParams(prev, 'beat', beatIndex), { replace: true });
+    }
+  }, [beatIndex, searchParams, setSearchParams]);
 
   const activeBeat = story.beats[beatIndex] ?? story.beats[0];
   const isPortrait = story.aspectRatio === '9:16';
@@ -569,10 +585,25 @@ const ScrollStoryPlayer: React.FC<{
   readonly story: ScrollStory;
   readonly citationsById: ReadonlyMap<string, StoryCitation>;
 }> = ({ story, citationsById }) => {
-  const [activeIndex, setActiveIndex] = useState(0);
+  const [searchParams, setSearchParams] = useSearchParams();
+  const initialIndexRef = useRef(parseStoryIndexParam(searchParams.get('beat'), story.beats.length));
+  const [activeIndex, setActiveIndex] = useState(initialIndexRef.current);
   const beatRefs = useRef<Array<HTMLElement | null>>([]);
   const hasScrolledRef = useRef(false);
   const activeBeat = story.beats[activeIndex] ?? story.beats[0];
+
+  useEffect(() => {
+    if (initialIndexRef.current > 0) {
+      beatRefs.current[initialIndexRef.current]?.scrollIntoView?.({ block: 'nearest' });
+    }
+  }, []);
+
+  useEffect(() => {
+    const expected = activeIndex > 0 ? String(activeIndex + 1) : null;
+    if (searchParams.get('beat') !== expected) {
+      setSearchParams((prev) => buildStoryIndexSearchParams(prev, 'beat', activeIndex), { replace: true });
+    }
+  }, [activeIndex, searchParams, setSearchParams]);
 
   useEffect(() => {
     hasScrolledRef.current = false;
@@ -607,8 +638,11 @@ const ScrollStoryPlayer: React.FC<{
           return;
         }
         // When multiple chapters are simultaneously visible on initial desktop load (scrollY === 0),
-        // keep the topmost intersecting chapter active instead of overwriting to the last card.
+        // preserve a deep-linked chapter or keep the topmost intersecting chapter active.
         if (!hasScrolledRef.current && typeof window !== 'undefined' && window.scrollY <= 12) {
+          if (initialIndexRef.current > 0) {
+            return;
+          }
           if (intersectingIndices.includes(0)) {
             setActiveIndex(0);
             return;
@@ -704,9 +738,19 @@ const MapJourneyPlayer: React.FC<{
   readonly story: MapStory;
   readonly citationsById: ReadonlyMap<string, StoryCitation>;
 }> = ({ story, citationsById }) => {
-  const [stopIndex, setStopIndex] = useState(0);
+  const [searchParams, setSearchParams] = useSearchParams();
+  const [stopIndex, setStopIndex] = useState(() =>
+    parseStoryIndexParam(searchParams.get('stop'), story.beats.length)
+  );
   const projected = useMemo(() => projectMapStops(story.beats, 640, 360, 56), [story.beats]);
   const activeStop = story.beats[stopIndex] ?? story.beats[0];
+
+  useEffect(() => {
+    const expected = stopIndex > 0 ? String(stopIndex + 1) : null;
+    if (searchParams.get('stop') !== expected) {
+      setSearchParams((prev) => buildStoryIndexSearchParams(prev, 'stop', stopIndex), { replace: true });
+    }
+  }, [stopIndex, searchParams, setSearchParams]);
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent): void => {
@@ -1235,6 +1279,10 @@ export const StoryPlayerPage: React.FC = () => {
             <div className={cx(styles, 'player-topbar-actions')}>
               {hasSavedLocalDraft && <span className={cx(styles, 'story-draft-badge')}>Draft</span>}
               <span className={cx(styles, 'story-format-badge')}>{formatStoryFormatLabel(story.format)}</span>
+              <SharePageButton
+                pageTitle={story.title}
+                className={joinClasses(cx(styles, 'player-btn'), 'print-hide')}
+              />
               <button
                 type="button"
                 className={cx(styles, 'player-btn')}

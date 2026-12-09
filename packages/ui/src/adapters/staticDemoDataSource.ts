@@ -24,7 +24,7 @@ const STATIC_ANONYMOUS_SESSION: ArchiveSessionState = {
   principal_kind: 'anonymous',
 };
 
-const STATIC_READONLY_CAPABILITIES: ArchiveCapabilities = {
+export const STATIC_READONLY_CAPABILITIES: ArchiveCapabilities = {
   canEdit: false,
   canUploadMedia: false,
   hasRevisionHistory: false,

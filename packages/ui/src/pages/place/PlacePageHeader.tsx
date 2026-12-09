@@ -8,8 +8,10 @@ import { FolioMarginaliaToggle } from '../../components/FolioMarginalia.js';
 import { KinloomFooter } from '../../components/KinloomFooter.js';
 import { lazyImport } from '../../components/lazyImport.js';
 import { PronunciationBadge } from '../../components/PronunciationBadge.js';
+import { SharePageButton } from '../../components/SharePageButton.js';
 import type { EntityEditDrawerSection } from '../../components/wiki/EntityEditDrawer.js';
 import type { WikiEntityTab } from '../../components/wiki/WikiActionBar.js';
+import wikiChromeStyles from '../../components/wiki/WikiChrome.module.css';
 import { cx, joinClasses } from '../../lib/cx.js';
 import { formatCountWithUnit, formatYearSpan } from '../../lib/timeFormatting.js';
 import { formatReaderLoadError, KINLOOM_VOCABULARY } from '../../lib/vocabulary.js';
@@ -247,7 +249,17 @@ export const PlaceWikiActionBarSlot: React.FC<{
     capabilities.hasTalk ||
     capabilities.canUploadMedia;
   if (!hasAny) {
-    return null;
+    return (
+      <div
+        className={cx(wikiChromeStyles, 'wiki-action-bar print-hide')}
+        role="region"
+        aria-label={`Actions for ${entityLabel}`}
+      >
+        <div className={cx(wikiChromeStyles, 'wiki-action-secondary')}>
+          <SharePageButton pageTitle={entityLabel} className={cx(controlStyles, 'pill-btn')} />
+        </div>
+      </div>
+    );
   }
   return (
     <Suspense fallback={null}>

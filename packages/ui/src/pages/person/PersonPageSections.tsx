@@ -15,9 +15,11 @@ import { Link } from 'react-router-dom';
 import { ExplorerTopBar } from '../../components/ExplorerTopBar.js';
 import { KinloomFooter } from '../../components/KinloomFooter.js';
 import { lazyImport } from '../../components/lazyImport.js';
+import { SharePageButton } from '../../components/SharePageButton.js';
 import type { RelativeCreateContext } from '../../components/wiki/CreateEntityModal.js';
 import type { EntityEditDrawerSection } from '../../components/wiki/EntityEditDrawer.js';
 import type { WikiEntityTab } from '../../components/wiki/WikiActionBar.js';
+import wikiChromeStyles from '../../components/wiki/WikiChrome.module.css';
 import { cx } from '../../lib/cx.js';
 import { formatReaderLoadError, KINLOOM_VOCABULARY } from '../../lib/vocabulary.js';
 import { PluginSlot } from '../../plugins/PluginContext.js';
@@ -187,16 +189,32 @@ export const PersonWikiActionBarSlot: React.FC<{
   readonly capabilities: PersonWikiCapabilities;
   readonly wikiTab: WikiEntityTab;
   readonly entityLabel: string;
+  readonly isLiving?: boolean | undefined;
   readonly onSelectTab: (nextTab: WikiEntityTab) => void;
   readonly onUploadMedia: () => void;
-}> = ({ capabilities, wikiTab, entityLabel, onSelectTab, onUploadMedia }) => {
+}> = ({ capabilities, wikiTab, entityLabel, isLiving = false, onSelectTab, onUploadMedia }) => {
   const hasAnyCapability =
     capabilities.canEdit ||
     capabilities.hasRevisionHistory ||
     capabilities.hasTalk ||
     capabilities.canUploadMedia;
+  const effectiveIsLiving = isLiving || entityLabel.trim().toLowerCase() === 'living';
   if (!hasAnyCapability) {
-    return null;
+    return (
+      <div
+        className={cx(wikiChromeStyles, 'wiki-action-bar print-hide')}
+        role="region"
+        aria-label={effectiveIsLiving ? 'Page actions' : `Actions for ${entityLabel}`}
+      >
+        <div className={cx(wikiChromeStyles, 'wiki-action-secondary')}>
+          <SharePageButton
+            pageTitle={entityLabel}
+            isLiving={effectiveIsLiving}
+            className={cx(controlStyles, 'pill-btn')}
+          />
+        </div>
+      </div>
+    );
   }
   return (
     <Suspense fallback={null}>
@@ -205,6 +223,7 @@ export const PersonWikiActionBarSlot: React.FC<{
         onSelectTab={onSelectTab}
         onUploadMedia={onUploadMedia}
         entityLabel={entityLabel}
+        isLiving={effectiveIsLiving}
       />
     </Suspense>
   );

@@ -15,6 +15,7 @@ import atomStyles from '../components/Atoms.module.css';
 import { EvidenceLegend } from '../components/EvidenceLegend.js';
 import { ExplorerTopBar } from '../components/ExplorerTopBar.js';
 import { KinloomFooter } from '../components/KinloomFooter.js';
+import { SharePageButton } from '../components/SharePageButton.js';
 import { useArchiveData } from '../context/ArchiveDataContext.js';
 import { useOptionalOnboarding } from '../context/OnboardingContext.js';
 import { cx, joinClasses } from '../lib/cx.js';
@@ -189,12 +190,18 @@ export const TimePage: React.FC = () => {
               </h1>
               <p className={cx(atomStyles, 'folio-lead')}>{KINLOOM_VOCABULARY.time.lead}</p>
             </div>
-            {snapshot && (
-              <div className={cx(timeStyles, 'time-header-summary')} aria-live="polite">
-                {locatedCount}
-                {'\u00A0'}located · {formatCountWithUnit(townCount, 'town')}
-              </div>
-            )}
+            <div className={cx(timeStyles, 'time-header-meta')}>
+              {snapshot && (
+                <div className={cx(timeStyles, 'time-header-summary')} aria-live="polite">
+                  {locatedCount}
+                  {'\u00A0'}located · {formatCountWithUnit(townCount, 'town')}
+                </div>
+              )}
+              <SharePageButton
+                pageTitle={`Historical Snapshot ${activeYear}`}
+                className={joinClasses(cx(controlStyles, 'pill-btn'), 'print-hide')}
+              />
+            </div>
           </div>
         </header>
 

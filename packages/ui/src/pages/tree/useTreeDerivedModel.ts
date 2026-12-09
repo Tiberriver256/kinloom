@@ -43,7 +43,7 @@ export function useTreeDerivedModel({
   const [surface, setSurface] = useState<TreeViewSurface>(initialPrefs.surface);
   const [mode, setMode] = useState<TreeLineageMode>(initialPrefs.mode);
   const [maxGenerations, setMaxGenerations] = useState<number | null>(initialPrefs.maxGenerations);
-  const [branchFilter, setBranchFilter] = useState<string>('all');
+  const [branchFilter, setBranchFilter] = useState<string>(initialPrefs.branchFilter);
   const [selectedPersonId, setSelectedPersonId] = useState<string | null>(null);
   const [expandedUnionIds, setExpandedUnionIds] = useState<ReadonlySet<string>>(() => new Set<string>());
   const [searchQuery, setSearchQuery] = useState<string>('');
@@ -73,6 +73,7 @@ export function useTreeDerivedModel({
     setSurface(synced.surface);
     setMode(synced.mode);
     setMaxGenerations(synced.maxGenerations);
+    setBranchFilter(synced.branchFilter);
   }, [searchParams]);
 
   const fullPeopleById = useMemo(

@@ -92,21 +92,22 @@ export function applyTreeFocusPlan(params: ApplyFocusPlanParams): void {
     setMode(plan.nextMode);
   }
 
+  let clearMaxGenerations = false;
   if (maxGenerations !== null) {
     const targetGen = model.genByPersonId.get(person.id);
     const visibleGenSet = new Set(model.generations.map((g) => g.gen));
     if (targetGen !== undefined && !visibleGenSet.has(targetGen)) {
       setMaxGenerations(null);
-      commitTreeSearchParams({
-        mode: plan.nextMode !== mode ? plan.nextMode : undefined,
-        maxGenerations: null,
-      });
-    } else if (plan.nextMode !== mode) {
-      commitTreeSearchParams({ mode: plan.nextMode });
+      clearMaxGenerations = true;
     }
-  } else if (plan.nextMode !== mode) {
-    commitTreeSearchParams({ mode: plan.nextMode });
   }
+
+  commitTreeSearchParams({
+    branch: plan.nextBranchFilter !== branchFilter ? plan.nextBranchFilter : undefined,
+    focusSlug: !isRedactedLivingPlaceholder(person) ? person.slug : undefined,
+    mode: plan.nextMode !== mode ? plan.nextMode : undefined,
+    maxGenerations: clearMaxGenerations ? null : undefined,
+  });
 
   if (plan.expandUnionIds.length > 0) {
     setExpandedUnionIds((prev) => new Set([...prev, ...plan.expandUnionIds]));
@@ -133,6 +134,7 @@ export interface ReconcileTreeViewportParams {
   readonly lastFitKeyRef: React.MutableRefObject<string | null>;
   readonly setBranchFilter: (next: string) => void;
   readonly setMode: (next: TreeLineageMode) => void;
+  readonly setSelectedPersonId: (next: string | null) => void;
   readonly setExpandedUnionIds: React.Dispatch<React.SetStateAction<ReadonlySet<string>>>;
   readonly handleFocusAndCenterPerson: (person: Person) => void;
   readonly centerDiagramOnPerson: (personId: string, animate: boolean) => boolean;
@@ -163,8 +165,13 @@ export function reconcileTreeViewportLayout(p: ReconcileTreeViewportParams): voi
     }
   }
 
-  const focusSlug = p.searchParams.get('focus');
-  if (focusSlug && p.appliedFocusSlugRef.current !== focusSlug) {
+  const focusSlug = p.searchParams.get('focus')?.trim() || null;
+  if (!focusSlug) {
+    if (p.appliedFocusSlugRef.current !== null) {
+      p.appliedFocusSlugRef.current = null;
+      p.setSelectedPersonId(null);
+    }
+  } else if (p.appliedFocusSlugRef.current !== focusSlug) {
     const targetPerson = p.bundle.people.find(
       (person) => person.slug === focusSlug && !isRedactedLivingPlaceholder(person)
     );
