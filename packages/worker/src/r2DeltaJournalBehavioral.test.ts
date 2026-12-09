@@ -979,4 +979,325 @@ describe('R2IncrementalPatchBundleCache delta journal & coalescing behavioral su
     });
     expect(await spoofedBasePayloadCache.getCached(null)).toEqual({ status: 'miss' });
   });
+
+  it('never serves stale elementJsonCache entries across incremental patches modifying event_count, media_count, place_ancestors, or redacted fields', async () => {
+    const siteConfig = createSyntheticSiteConfig();
+    const clock = new FixedClock('2026-12-09T00:00:00.000Z');
+    const mem = createMemoryR2Bucket();
+    const cache = new R2IncrementalPatchBundleCache({
+      bucket: mem.bucket,
+      siteConfig,
+      clock,
+      mode: 'public',
+      key: 'compiled/staleness.json',
+      deltaThresholdBytes: 128,
+    });
+
+    const pArthur = createSyntheticHistoricalPerson({
+      id: 'per_stale_arthur',
+      slug: 'arthur-alder',
+      full_name: 'Arthur Alder',
+      given_name: 'Arthur',
+      surname: 'Alder',
+    });
+    const pHenry = createSyntheticHistoricalPerson({
+      id: 'per_stale_henry',
+      slug: 'henry-alder',
+      full_name: 'Henry Alder',
+      given_name: 'Henry',
+      surname: 'Alder',
+    });
+    const plcRoot = {
+      id: 'plc_stale_root',
+      slug: 'root-state',
+      name: 'Root State',
+      full_name: 'Root State',
+      place_type: 'state' as const,
+      parent_id: null,
+      lat: 40.0,
+      lng: -83.0,
+    };
+    const plcAlt = {
+      id: 'plc_stale_alt',
+      slug: 'alt-county',
+      name: 'Alt County',
+      full_name: 'Alt County, Root State',
+      place_type: 'county' as const,
+      parent_id: plcRoot.id,
+      lat: 40.2,
+      lng: -83.2,
+    };
+    const plcTown = {
+      id: 'plc_stale_town',
+      slug: 'cedar-town',
+      name: 'Cedar Town',
+      full_name: 'Cedar Town, Root State',
+      place_type: 'town' as const,
+      parent_id: plcRoot.id,
+      lat: 40.1,
+      lng: -83.1,
+    };
+    const evtInitial = {
+      id: 'evt_stale_1',
+      title: 'Henry Alder met Arthur Alder',
+      scope: 'personal' as const,
+      event_kind: 'point_event' as const,
+      category: 'life_milestone' as const,
+      edtf_date: '1905-06-10',
+      place_id: plcTown.id,
+      summary: 'Henry Alder visited Arthur Alder in Cedar Town.',
+      severity_rank: 3,
+      participants: [
+        { person_id: pArthur.id, role: 'host' },
+        { person_id: pHenry.id, role: 'visitor' },
+      ],
+      sources: [],
+    };
+    const srcInitial = {
+      id: 'src_stale_1',
+      source_type: 'letter' as const,
+      citation: 'Correspondence of Henry Alder, 1905',
+      author: 'Henry Alder',
+    };
+    const narInitial = {
+      id: 'nar_stale_1',
+      slug: 'henry-visit',
+      title: 'Henry Alder visit',
+      summary: 'Notes about Henry Alder.',
+      body_md: 'Henry Alder visited Cedar Town.',
+      subject_person_id: pHenry.id,
+      person_ids: [pHenry.id, pArthur.id],
+      place_ids: [plcTown.id],
+      event_ids: [evtInitial.id],
+      source_ids: [srcInitial.id],
+    };
+
+    const snapshot: ArchiveRawSnapshot = {
+      head_revision_id: asRevisionId(1),
+      entities: [
+        {
+          entity_type: 'person',
+          entity_id: pArthur.id,
+          slug: pArthur.slug,
+          data: toEntityPayload(pArthur),
+          current_revision_id: asRevisionId(1),
+          has_primary_source: true,
+          deleted_at: null,
+          updated_at: clock.nowIso(),
+        },
+        {
+          entity_type: 'person',
+          entity_id: pHenry.id,
+          slug: pHenry.slug,
+          data: toEntityPayload(pHenry),
+          current_revision_id: asRevisionId(1),
+          has_primary_source: true,
+          deleted_at: null,
+          updated_at: clock.nowIso(),
+        },
+        {
+          entity_type: 'place',
+          entity_id: plcRoot.id,
+          slug: plcRoot.slug,
+          data: toEntityPayload(plcRoot),
+          current_revision_id: asRevisionId(1),
+          has_primary_source: true,
+          deleted_at: null,
+          updated_at: clock.nowIso(),
+        },
+        {
+          entity_type: 'place',
+          entity_id: plcAlt.id,
+          slug: plcAlt.slug,
+          data: toEntityPayload(plcAlt),
+          current_revision_id: asRevisionId(1),
+          has_primary_source: true,
+          deleted_at: null,
+          updated_at: clock.nowIso(),
+        },
+        {
+          entity_type: 'place',
+          entity_id: plcTown.id,
+          slug: plcTown.slug,
+          data: toEntityPayload(plcTown),
+          current_revision_id: asRevisionId(1),
+          has_primary_source: true,
+          deleted_at: null,
+          updated_at: clock.nowIso(),
+        },
+        {
+          entity_type: 'event',
+          entity_id: evtInitial.id,
+          slug: null,
+          data: toEntityPayload(evtInitial),
+          current_revision_id: asRevisionId(1),
+          has_primary_source: true,
+          deleted_at: null,
+          updated_at: clock.nowIso(),
+        },
+        {
+          entity_type: 'source',
+          entity_id: srcInitial.id,
+          slug: null,
+          data: toEntityPayload(srcInitial),
+          current_revision_id: asRevisionId(1),
+          has_primary_source: true,
+          deleted_at: null,
+          updated_at: clock.nowIso(),
+        },
+        {
+          entity_type: 'narrative',
+          entity_id: narInitial.id,
+          slug: narInitial.slug,
+          data: toEntityPayload(narInitial),
+          current_revision_id: asRevisionId(1),
+          has_primary_source: true,
+          deleted_at: null,
+          updated_at: clock.nowIso(),
+        },
+      ],
+      kinship: [],
+    };
+
+    const assertWarmCacheParity = async (): Promise<ArchiveBundle> => {
+      const read = await cache.getCached(null);
+      expect(read.status).toBe('hit');
+      if (read.status !== 'hit' || !read.object.parsedBundle) {
+        throw new Error('Expected warm-memo cache hit with parsedBundle');
+      }
+      const streamedBytes = await readStreamToBytes(read.object.body as ReadableStream<Uint8Array>);
+      const streamedText = new TextDecoder().decode(streamedBytes);
+      const expectedJson = JSON.stringify(read.object.parsedBundle);
+      const expectedBytes = new TextEncoder().encode(expectedJson);
+
+      expect(streamedText).toBe(expectedJson);
+      expect(read.object.byteLength).toBe(expectedBytes.byteLength);
+      expect(stringifyArchiveBundleJson(read.object.parsedBundle)).toBe(expectedJson);
+      expect(stringifyArchiveBundleWithBytes(read.object.parsedBundle)).toEqual({
+        json: expectedJson,
+        bytes: expectedBytes.byteLength,
+      });
+      return JSON.parse(streamedText) as ArchiveBundle;
+    };
+
+    // Seed and warm elementJsonCache with rev 1
+    await cache.rebuildAndStore(snapshot);
+    const rev1Bundle = await assertWarmCacheParity();
+    expect(rev1Bundle.people.find((p) => p.id === pArthur.id)?.event_count).toBe(1);
+    expect(rev1Bundle.people.find((p) => p.id === pArthur.id)?.media_count).toBe(0);
+    expect(rev1Bundle.events.find((e) => e.id === evtInitial.id)?.place_ancestors).toEqual([
+      plcTown.id,
+      plcRoot.id,
+    ]);
+
+    const baseRev = {
+      batch_id: null,
+      reverted_revision_id: null,
+      author_id: 'editor@example.test',
+      author_name: 'Editor Alder',
+      author_type: 'human' as const,
+      created_at: clock.nowIso(),
+      has_primary_source: true,
+    };
+
+    // Rev 2: Add event for Arthur -> updates cached person's event_count
+    await cache.tryApplyMutationsFromMemo([
+      {
+        ...baseRev,
+        revision_id: asRevisionId(2),
+        entity_type: 'event',
+        entity_id: 'evt_stale_2',
+        parent_revision_id: null,
+        action: 'create',
+        summary: 'Add second event for Arthur',
+        before_json: null,
+        after_json: toEntityPayload({
+          id: 'evt_stale_2',
+          title: 'Arthur Alder census',
+          scope: 'personal',
+          event_kind: 'point_event',
+          category: 'life_milestone',
+          edtf_date: '1910-04-15',
+          place_id: plcTown.id,
+          summary: 'Listed in 1910 census.',
+          severity_rank: 3,
+          participants: [{ person_id: pArthur.id, role: 'subject' }],
+          sources: [],
+        }),
+      },
+    ]);
+    const rev2Bundle = await assertWarmCacheParity();
+    expect(rev2Bundle.people.find((p) => p.id === pArthur.id)?.event_count).toBe(2);
+
+    // Rev 3: Add portrait media for Arthur -> updates cached person's media_count & portrait_url
+    await cache.tryApplyMutationsFromMemo([
+      {
+        ...baseRev,
+        revision_id: asRevisionId(3),
+        entity_type: 'media',
+        entity_id: 'med_stale_arthur',
+        parent_revision_id: null,
+        action: 'create',
+        summary: 'Add portrait for Arthur',
+        before_json: null,
+        after_json: toEntityPayload({
+          id: 'med_stale_arthur',
+          kind: 'portrait',
+          file: '/media/arthur-stale.jpg',
+          caption: 'Arthur Alder portrait',
+          person_id: pArthur.id,
+          person_ids: [pArthur.id],
+        }),
+      },
+    ]);
+    const rev3Bundle = await assertWarmCacheParity();
+    expect(rev3Bundle.people.find((p) => p.id === pArthur.id)?.media_count).toBe(1);
+    expect(rev3Bundle.people.find((p) => p.id === pArthur.id)?.portrait_url).toBe('/media/arthur-stale.jpg');
+
+    // Rev 4: Reparent plcTown under plcAlt -> updates cached events' place_ancestors
+    await cache.tryApplyMutationsFromMemo([
+      {
+        ...baseRev,
+        revision_id: asRevisionId(4),
+        entity_type: 'place',
+        entity_id: plcTown.id,
+        parent_revision_id: 1,
+        action: 'update',
+        summary: 'Reparent Cedar Town under Alt County',
+        before_json: toEntityPayload(plcTown),
+        after_json: toEntityPayload({ ...plcTown, parent_id: plcAlt.id }),
+      },
+    ]);
+    const rev4Bundle = await assertWarmCacheParity();
+    expect(rev4Bundle.events.find((e) => e.id === evtInitial.id)?.place_ancestors).toEqual([
+      plcTown.id,
+      plcAlt.id,
+      plcRoot.id,
+    ]);
+
+    // Rev 5: Transition Henry Alder to living in public mode -> redacts cached event, narrative, and source
+    await cache.tryApplyMutationsFromMemo([
+      {
+        ...baseRev,
+        revision_id: asRevisionId(5),
+        entity_type: 'person',
+        entity_id: pHenry.id,
+        parent_revision_id: 1,
+        action: 'update',
+        summary: 'Mark Henry living',
+        before_json: toEntityPayload(pHenry),
+        after_json: toEntityPayload({
+          ...pHenry,
+          is_living: true,
+          birth_edtf: '1988-05-09',
+          death_edtf: '',
+        }),
+      },
+    ]);
+    const rev5Bundle = await assertWarmCacheParity();
+    expect(rev5Bundle.people.find((p) => p.id === pHenry.id)?.full_name).toBe('Living');
+    expect(rev5Bundle.events.find((e) => e.id === evtInitial.id)?.title).not.toContain('Henry Alder');
+    expect(rev5Bundle.narratives?.find((n) => n.id === narInitial.id)?.body_md).not.toContain('Henry Alder');
+    expect(rev5Bundle.sources.find((s) => s.id === srcInitial.id)?.citation).not.toContain('Henry Alder');
+  });
 });
