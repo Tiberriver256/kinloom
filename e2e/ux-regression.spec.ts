@@ -617,11 +617,17 @@ test.describe('Wave 50B UX regression suite', () => {
     // 2. Editorial line measure on /, /changes, and /person/abraham-lincoln-1809 at 1280x800
     await page.setViewportSize({ width: 1280, height: 800 });
     for (const check of [
-      { route: '/', selector: '.index-banner p' },
-      { route: '/changes', selector: '.wire-banner p' },
-      { route: '/person/abraham-lincoln-1809', selector: '.story-card p' },
+      { route: '/', selector: '.index-banner p', expandAbout: true },
+      { route: '/changes', selector: '.wire-banner p', expandAbout: false },
+      { route: '/person/abraham-lincoln-1809', selector: '.story-card p', expandAbout: false },
     ]) {
       await page.goto(check.route);
+      if (check.expandAbout) {
+        const aboutToggle = page.getByRole('button', { name: 'About this archive' });
+        if (await aboutToggle.isVisible()) {
+          await aboutToggle.click();
+        }
+      }
       await expect(page.locator(check.selector).first()).toBeVisible();
       const proseMetrics = await page.evaluate((sel) => {
         return [...document.querySelectorAll(sel)].map((el) => {

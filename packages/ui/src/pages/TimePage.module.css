@@ -4,13 +4,13 @@
 .time-page {
   max-width: 1180px;
   margin: 0 auto;
-  padding: 12px 26px 56px;
+  padding: 8px 26px 56px;
 }
 
 .time-folio-header {
   border-bottom: none;
   padding-bottom: 0;
-  margin-bottom: 8px;
+  margin-bottom: 4px;
 }
 
 .time-header-top {
