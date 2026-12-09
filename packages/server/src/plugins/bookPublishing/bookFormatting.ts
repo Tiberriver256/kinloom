@@ -332,6 +332,111 @@ export function cleanPlateTitle(caption: string): string {
   return typographize(caption.replace(/\s*\(LCCN\s+[^)]+\)/gi, '').trim());
 }
 
+function hasBalancedParens(text: string): boolean {
+  let depth = 0;
+  for (let i = 0; i < text.length; i += 1) {
+    const ch = text[i];
+    if (ch === '(') depth += 1;
+    else if (ch === ')' && depth > 0) depth -= 1;
+  }
+  return depth === 0;
+}
+
+const PLATE_SENTENCE_SPLIT_RE =
+  /(?<!\b[A-Z])(?<!\b(?:St|Dr|Sr|Jr|Mr|Mrs|Ms|No|Nos|Ed|Vol|Rev|ca|c|pp|p|fol|fols|Co|Twp|Dist|Dept|Sec|Fig|approx|vs|etc))\.\s+/g;
+
+/**
+ * Splits a cleaned archival plate caption into a concise display title (`<= maxTitleChars`)
+ * and remaining descriptive context so verbose multi-clause captions never overflow plate headers.
+ */
+export function splitPlateTitleAndContext(
+  rawCaption: string | undefined,
+  maxTitleChars = 92
+): { readonly title: string; readonly context: string } {
+  const cleaned = cleanPlateTitle(rawCaption ?? '');
+  if (cleaned.length <= maxTitleChars) {
+    return { title: cleaned, context: '' };
+  }
+
+  const minTitleChars = Math.min(18, Math.max(1, Math.floor(maxTitleChars * 0.5)));
+  const clauseSeparators = [': ', ' — ', ' – ', '; ', '. ', ', '] as const;
+
+  for (const sep of clauseSeparators) {
+    if (sep === '. ') {
+      for (const match of cleaned.matchAll(PLATE_SENTENCE_SPLIT_RE)) {
+        const idx = match.index ?? -1;
+        if (idx < minTitleChars) continue;
+        if (idx > maxTitleChars) break;
+        const candidateTitle = cleaned.slice(0, idx).trim();
+        const candidateContext = cleaned.slice(idx + match[0].length).trim();
+        if (
+          candidateTitle.length >= minTitleChars &&
+          candidateTitle.length <= maxTitleChars &&
+          candidateContext.length > 0 &&
+          hasBalancedParens(candidateTitle)
+        ) {
+          return { title: candidateTitle, context: candidateContext };
+        }
+      }
+      continue;
+    }
+
+    if (sep === ', ') {
+      let searchFrom = Math.min(maxTitleChars, cleaned.length - 1);
+      while (searchFrom >= minTitleChars) {
+        const idx = cleaned.lastIndexOf(sep, searchFrom);
+        if (idx < minTitleChars) break;
+        const candidateTitle = cleaned.slice(0, idx).trim();
+        const candidateContext = cleaned.slice(idx + sep.length).trim();
+        if (
+          candidateTitle.length >= minTitleChars &&
+          candidateTitle.length <= maxTitleChars &&
+          candidateContext.length > 0 &&
+          hasBalancedParens(candidateTitle)
+        ) {
+          return { title: candidateTitle, context: candidateContext };
+        }
+        searchFrom = idx - 1;
+      }
+      continue;
+    }
+
+    let searchFrom = minTitleChars;
+    while (searchFrom <= maxTitleChars) {
+      const idx = cleaned.indexOf(sep, searchFrom);
+      if (idx === -1 || idx > maxTitleChars) break;
+      const candidateTitle = cleaned.slice(0, idx).trim();
+      const candidateContext = cleaned.slice(idx + sep.length).trim();
+      if (
+        candidateTitle.length >= minTitleChars &&
+        candidateTitle.length <= maxTitleChars &&
+        candidateContext.length > 0 &&
+        hasBalancedParens(candidateTitle)
+      ) {
+        return { title: candidateTitle, context: candidateContext };
+      }
+      searchFrom = idx + sep.length;
+    }
+  }
+
+  const spaceIdx = cleaned.lastIndexOf(' ', maxTitleChars);
+  if (spaceIdx > 0) {
+    const title = cleaned
+      .slice(0, spaceIdx)
+      .replace(/[,:;–—-]+$/g, '')
+      .trim();
+    const context = cleaned.slice(spaceIdx + 1).trim();
+    if (title) {
+      return { title, context };
+    }
+  }
+
+  return {
+    title: cleaned.slice(0, maxTitleChars).trim(),
+    context: cleaned.slice(maxTitleChars).trim(),
+  };
+}
+
 export function formatUniquePlateMeta(
   caption: string,
   dateEdtf?: string | null,
@@ -535,7 +640,15 @@ export function formatInlineProofCaption(caption: string, maxChars = 340): strin
   if (semiIdx >= 65) {
     return `${cleaned.slice(0, semiIdx).trim()}.`;
   }
-  return `${cleaned}.`;
+  const limit = Math.max(1, maxChars - 1);
+  const commaIdx = cleaned.lastIndexOf(', ', limit);
+  const spaceIdx = cleaned.lastIndexOf(' ', limit);
+  const cutIdx = commaIdx >= Math.floor(limit * 0.55) ? commaIdx : spaceIdx > 0 ? spaceIdx : limit;
+  const truncated = cleaned
+    .slice(0, cutIdx)
+    .replace(/[,:;\s–—-]+$/g, '')
+    .trim();
+  return `${truncated || cleaned.slice(0, limit)}…`;
 }
 
 function formatInlineMarkdownAndFootnotes(
@@ -584,10 +697,11 @@ export function renderMarkdownBlocksWithProofs(
     readonly stripLeadingH1?: boolean | undefined;
   }
 ): RenderedNarrativeBlock[] {
-  const cleaned = stripMarkdownLinksAndImages(md).replaceAll(/\r\n/g, '\n').trim();
+  let cleaned = stripMarkdownLinksAndImages(md).replaceAll(/\r\n/g, '\n').trim();
   if (!cleaned) {
     return [];
   }
+  cleaned = cleaned.replace(/(?:^|\n)[ \t]*(#{1,6}[ \t]+[^\n]+)(?=\n|$)/g, '\n\n$1\n\n');
 
   const rawBlocks = cleaned
     .split(/\n{2,}/)

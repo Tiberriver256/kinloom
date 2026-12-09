@@ -405,8 +405,12 @@ function wrapBookRenderError(stage: string, err: unknown, pageCountHint?: number
   );
 }
 
+function isPortraitTrimPreset(trimPreset: BookTrimPresetId): boolean {
+  return trimPreset === 'quarto-8.5x11' || trimPreset === 'trade-6x9';
+}
+
 function inferDownloadFormatFromTrimPreset(trimPreset: BookTrimPresetId): BookDownloadFormat {
-  return trimPreset === 'quarto-8.5x11' || trimPreset === 'trade-6x9' ? 'portrait-pdf' : 'landscape-pdf';
+  return isPortraitTrimPreset(trimPreset) ? 'portrait-pdf' : 'landscape-pdf';
 }
 
 function resolveMemberTrimPresetForFormat(
@@ -414,8 +418,16 @@ function resolveMemberTrimPresetForFormat(
   explicitTrimPreset: BookTrimPresetId | undefined,
   fallbackTrimPreset: BookTrimPresetId
 ): BookTrimPresetId {
-  if (format === 'portrait-pdf') return 'quarto-8.5x11';
-  if (format === 'landscape-pdf') return 'us-letter-landscape';
+  if (format === 'portrait-pdf') {
+    return explicitTrimPreset && isPortraitTrimPreset(explicitTrimPreset)
+      ? explicitTrimPreset
+      : 'quarto-8.5x11';
+  }
+  if (format === 'landscape-pdf') {
+    return explicitTrimPreset && !isPortraitTrimPreset(explicitTrimPreset)
+      ? explicitTrimPreset
+      : 'us-letter-landscape';
+  }
   if (format === 'epub') return 'quarto-8.5x11';
   return explicitTrimPreset ?? fallbackTrimPreset;
 }
