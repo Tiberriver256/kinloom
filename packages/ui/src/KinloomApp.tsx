@@ -11,6 +11,7 @@ import { Suspense, useEffect, useRef } from 'react';
 import {
   BrowserRouter,
   MemoryRouter,
+  matchPath,
   Navigate,
   Route,
   Routes,
@@ -36,13 +37,15 @@ import { useArchiveData } from './context/ArchiveDataContext.js';
 import { ArchiveProvider } from './context/ArchiveProvider.js';
 import { useArchiveUi } from './context/ArchiveUiContext.js';
 import { useOptionalOnboarding } from './context/OnboardingContext.js';
+import { useDocumentTitle } from './hooks/useDocumentTitle.js';
 import { useThemePreference } from './hooks/useThemePreference.js';
 import { cx } from './lib/cx.js';
 import { readTutorialQueryParam, stripTutorialQueryParam } from './lib/tutorialModel.js';
+import { KINLOOM_VOCABULARY } from './lib/vocabulary.js';
 import { IndexPage } from './pages/IndexPage.js';
 import { NotFoundPage } from './pages/NotFoundPage.js';
 import { PluginSlot, useKinloomPlugins } from './plugins/PluginContext.js';
-import type { KinloomUiPlugin } from './plugins/types.js';
+import type { KinloomUiPlugin, KinloomUiPluginRoute } from './plugins/types.js';
 import layoutStyles from './styles/Layout.module.css';
 
 const AdminPage = lazyImport(async () => {
@@ -161,14 +164,61 @@ const ShellOverlays: React.FC = () => {
   );
 };
 
-function useRouteDocumentTitle(pathname: string, isPrivateGateActive: boolean, siteTitle: string): void {
-  useEffect(() => {
-    const isRootRoute = pathname === '/' || pathname === '/people';
-    if (isRootRoute && !isPrivateGateActive && typeof document !== 'undefined' && siteTitle) {
-      document.title = siteTitle;
-    }
-  }, [pathname, isPrivateGateActive, siteTitle]);
+interface BuiltInRouteTitleEntry {
+  readonly path: string;
+  readonly pageTitle: string | null;
 }
+
+const BUILT_IN_ROUTE_TITLES: readonly BuiltInRouteTitleEntry[] = [
+  { path: '/', pageTitle: null },
+  { path: '/people', pageTitle: null },
+  { path: '/person/:slug', pageTitle: KINLOOM_VOCABULARY.nav.people },
+  { path: '/places', pageTitle: KINLOOM_VOCABULARY.nav.places },
+  { path: '/place/:slug', pageTitle: KINLOOM_VOCABULARY.nav.places },
+  { path: '/time', pageTitle: KINLOOM_VOCABULARY.nav.time },
+  { path: '/tree', pageTitle: KINLOOM_VOCABULARY.tree.pageTitleSuffix },
+  { path: '/map', pageTitle: KINLOOM_VOCABULARY.map.title },
+  { path: '/kinship', pageTitle: KINLOOM_VOCABULARY.kinship.heading },
+  { path: '/evidence', pageTitle: KINLOOM_VOCABULARY.evidence.heading },
+  { path: '/changes', pageTitle: KINLOOM_VOCABULARY.nav.recentChanges },
+  { path: '/admin', pageTitle: KINLOOM_VOCABULARY.nav.siteSettings },
+  { path: '/ai-assistants', pageTitle: 'Use with an AI Assistant' },
+];
+
+type ResolvedRouteTitle =
+  | { readonly matched: true; readonly pageTitle: string | null }
+  | { readonly matched: false };
+
+function resolveRoutePageTitle(
+  pathname: string,
+  pluginRoutes: readonly KinloomUiPluginRoute[]
+): ResolvedRouteTitle {
+  for (const entry of BUILT_IN_ROUTE_TITLES) {
+    if (matchPath({ path: entry.path, end: true }, pathname)) {
+      return { matched: true, pageTitle: entry.pageTitle };
+    }
+  }
+  for (const route of pluginRoutes) {
+    if (matchPath({ path: route.path, end: true }, pathname)) {
+      const label = route.pageTitle?.trim() || route.navLabel?.trim() || null;
+      return { matched: true, pageTitle: label };
+    }
+  }
+  return { matched: false };
+}
+
+const RouteDocumentTitle: React.FC<{ readonly pathname: string; readonly siteTitle: string }> = ({
+  pathname,
+  siteTitle,
+}) => {
+  const { routes: pluginRoutes } = useKinloomPlugins();
+  const resolved = resolveRoutePageTitle(pathname, pluginRoutes);
+  useDocumentTitle(resolved.matched ? resolved.pageTitle : undefined, {
+    siteTitle,
+    enabled: resolved.matched,
+  });
+  return null;
+};
 
 function useRouteOnboardingSignals(pathname: string): void {
   const onboarding = useOptionalOnboarding();
@@ -332,7 +382,6 @@ const RoutedAppShell: React.FC<{ siteTitle: string; baseUrl: string }> = ({ site
   });
   const sessionKey = session?.principal_kind === 'user' ? (session.email ?? 'user') : 'anon';
 
-  useRouteDocumentTitle(location.pathname, gateOutcome?.kind === 'gate', siteTitle);
   useRouteOnboardingSignals(location.pathname);
   useTutorialAutoOpen(sessionKey, searchOpen);
   useTutorialQueryParamSync();
@@ -360,6 +409,7 @@ const RoutedAppShell: React.FC<{ siteTitle: string; baseUrl: string }> = ({ site
       <SkipToContentLink />
       <AuthStatusBanner />
       <AppErrorBoundary key={location.pathname} siteTitle={siteTitle} baseUrl={baseUrl}>
+        <RouteDocumentTitle pathname={location.pathname} siteTitle={siteTitle} />
         <ScrollMemory />
         <Suspense fallback={<RouteLoading />}>
           <ArchiveRoutes />
@@ -389,12 +439,6 @@ export const KinloomApp: React.FC<KinloomAppProps> = ({
   useThemePreference();
   const resolvedBase = baseUrl ?? ((typeof import.meta !== 'undefined' && import.meta.env?.BASE_URL) || '/');
   const routerBasename = resolvedBase.replace(/\/$/, '') || '/';
-
-  useEffect(() => {
-    if (typeof document !== 'undefined' && !document.title && siteConfig.site.title) {
-      document.title = siteConfig.site.title;
-    }
-  }, [siteConfig.site.title]);
 
   useEffect(() => {
     if (initialEntries) {

@@ -1,6 +1,7 @@
 import type React from 'react';
 import { useEffect, useState } from 'react';
 import { useArchiveData } from '../../context/ArchiveDataContext.js';
+import { useDocumentTitle } from '../../hooks/useDocumentTitle.js';
 import { cx, joinClasses } from '../../lib/cx.js';
 import { KinloomFooter, KinloomMark } from '../KinloomFooter.js';
 import { AuthSignInFlow, type AuthSignInFlowProps } from './AuthSignInFlow.js';
@@ -152,12 +153,9 @@ export const PrivateArchiveGate: React.FC<PrivateArchiveGateProps> = ({
     hasMagicLink: authProviders.magicLink,
   });
 
-  useEffect(() => {
-    const archiveTitle = siteConfig.site.title.trim();
-    if (archiveTitle) {
-      document.title = display.isActiveInvite ? `Invitation — ${archiveTitle}` : `Sign In — ${archiveTitle}`;
-    }
-  }, [display.isActiveInvite, siteConfig.site.title]);
+  useDocumentTitle(display.isActiveInvite ? 'Invitation' : 'Sign In', {
+    siteTitle: siteConfig.site.title,
+  });
 
   const handleGuestPreview = (token: string): void => {
     dismissInviteBannerForGuestPreview(invitePreview?.label);
