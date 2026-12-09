@@ -281,6 +281,9 @@ jobs:
           packages=(
             "packages/tokens"
             "packages/core"
+            "packages/book-backend-static"
+            "packages/book-backend-github-actions"
+            "packages/book-backend-cloudflare-container"
             "packages/server"
             "packages/worker"
             "packages/cli"
@@ -314,7 +317,7 @@ jobs:
           set -euo pipefail
           pack_dir="${RUNNER_TEMP}/release-tarballs"
           mkdir -p "${pack_dir}"
-          for pkg in @kinloom/tokens @kinloom/core @kinloom/server @kinloom/worker @kinloom/cli @kinloom/ui; do
+          for pkg in @kinloom/tokens @kinloom/core @kinloom/book-backend-static @kinloom/book-backend-github-actions @kinloom/book-backend-cloudflare-container @kinloom/server @kinloom/worker @kinloom/cli @kinloom/ui; do
             npm pack --workspace="${pkg}" --pack-destination "${pack_dir}"
           done
           node scripts/package-worker-release.mjs --version "${TAG#v}" --out-dir "${pack_dir}"
