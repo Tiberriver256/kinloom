@@ -1,6 +1,7 @@
 import type { MapJourneyState, MigrationStop } from '@kinloom/core';
 import type React from 'react';
 import { memo } from 'react';
+import { CanvasPanControls, type CanvasPanDirection } from '../../components/CanvasPanControls.js';
 import canvasSurfaceStyles from '../../components/CanvasSurfacePrimitives.module.css';
 import { cx } from '../../lib/cx.js';
 import controlStyles from '../../styles/Controls.module.css';
@@ -16,38 +17,42 @@ import { MapStopPopoverCard } from './MapStopPopoverCard.js';
 export const OPTICAL_PLAY_ICON_PATH = 'M8 5L20 12L8 19Z';
 
 export interface MapZoomControlsProps {
+  readonly onPan?: (direction: CanvasPanDirection) => void;
   readonly onZoomIn: () => void;
   readonly onZoomOut: () => void;
   readonly onFit: () => void;
 }
 
-export const MapZoomControls: React.FC<MapZoomControlsProps> = memo(({ onZoomIn, onZoomOut, onFit }) => (
-  <div
-    role="group"
-    aria-label="Map zoom controls"
-    className={cx(canvasSurfaceStyles, 'map-overlay tree-controls map-zoom-controls')}
-  >
-    <button
-      type="button"
-      className={cx(controlStyles, 'pill-btn')}
-      aria-label="Zoom in map"
-      onClick={onZoomIn}
+export const MapZoomControls: React.FC<MapZoomControlsProps> = memo(
+  ({ onPan, onZoomIn, onZoomOut, onFit }) => (
+    <div
+      role="group"
+      aria-label="Map zoom controls"
+      className={cx(canvasSurfaceStyles, 'map-overlay tree-controls map-zoom-controls')}
     >
-      +
-    </button>
-    <button
-      type="button"
-      className={cx(controlStyles, 'pill-btn')}
-      aria-label="Zoom out map"
-      onClick={onZoomOut}
-    >
-      −
-    </button>
-    <button type="button" className={cx(controlStyles, 'pill-btn')} onClick={onFit}>
-      Fit
-    </button>
-  </div>
-));
+      {onPan && <CanvasPanControls onPan={onPan} groupLabel="Map pan controls" />}
+      <button
+        type="button"
+        className={cx(controlStyles, 'pill-btn')}
+        aria-label="Zoom in map"
+        onClick={onZoomIn}
+      >
+        +
+      </button>
+      <button
+        type="button"
+        className={cx(controlStyles, 'pill-btn')}
+        aria-label="Zoom out map"
+        onClick={onZoomOut}
+      >
+        −
+      </button>
+      <button type="button" className={cx(controlStyles, 'pill-btn')} onClick={onFit}>
+        Fit
+      </button>
+    </div>
+  )
+);
 
 MapZoomControls.displayName = 'MapZoomControls';
 

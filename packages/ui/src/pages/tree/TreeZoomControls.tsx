@@ -1,4 +1,5 @@
 import type React from 'react';
+import { CanvasPanControls, type CanvasPanDirection } from '../../components/CanvasPanControls.js';
 import canvasSurfaceStyles from '../../components/CanvasSurfacePrimitives.module.css';
 import { cx, joinClasses } from '../../lib/cx.js';
 import { KINLOOM_VOCABULARY } from '../../lib/vocabulary.js';
@@ -8,6 +9,7 @@ import treePageStyles from '../TreePage.module.css';
 export interface TreeZoomControlsProps {
   readonly controlsRef?: React.RefObject<HTMLDivElement | null>;
   readonly zoomPercent: number;
+  readonly onPan?: (direction: CanvasPanDirection) => void;
   readonly onZoomIn: () => void;
   readonly onZoomOut: () => void;
   readonly onFit: () => void;
@@ -17,6 +19,7 @@ export interface TreeZoomControlsProps {
 export const TreeZoomControls: React.FC<TreeZoomControlsProps> = ({
   controlsRef,
   zoomPercent,
+  onPan,
   onZoomIn,
   onZoomOut,
   onFit,
@@ -34,6 +37,7 @@ export const TreeZoomControls: React.FC<TreeZoomControlsProps> = ({
       role="group"
       aria-label={KINLOOM_VOCABULARY.tree.zoomControlsAria}
     >
+      {onPan && <CanvasPanControls onPan={onPan} groupLabel="Chart pan controls" />}
       <button
         type="button"
         className={buttonClass}

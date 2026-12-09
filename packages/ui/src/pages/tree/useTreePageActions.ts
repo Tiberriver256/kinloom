@@ -41,6 +41,7 @@ export function useTreePageActions({
 }: UseTreePageActionsParams) {
   const [liveAnnouncement, setLiveAnnouncement] = useState<string>('');
   const [focusRequestSeq, setFocusRequestSeq] = useState<number>(0);
+  const [drawerFocusRequestSeq, setDrawerFocusRequestSeq] = useState<number>(0);
 
   const appliedFocusSlugRef = useRef<string | null>(null);
   const pendingFocusPersonIdRef = useRef<string | null>(null);
@@ -61,6 +62,7 @@ export function useTreePageActions({
 
   const handleClearFocus = useCallback((): void => {
     state.setSelectedPersonId(null);
+    setDrawerFocusRequestSeq(0);
     setLiveAnnouncement('Lineage focus cleared.');
     const prev = lastFocusedNodeRef.current;
     if (prev?.isConnected && typeof (prev as HTMLElement).focus === 'function') {
@@ -102,6 +104,11 @@ export function useTreePageActions({
         lastFocusedNodeRef.current = document.activeElement;
       }
       state.setSelectedPersonId(person.id);
+      if (fromKeyboard) {
+        setDrawerFocusRequestSeq((seq) => seq + 1);
+      } else {
+        setDrawerFocusRequestSeq(0);
+      }
       onboarding?.recordSignal('tree_focus');
       setLiveAnnouncement(`Focused ${person.full_name} and traced direct lineage.`);
     },
@@ -255,6 +262,7 @@ export function useTreePageActions({
 
   return {
     liveAnnouncement,
+    drawerFocusRequestSeq,
     handleClearFocus,
     handleToggleUnionSiblings,
     handleSelectPerson,
