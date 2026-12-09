@@ -212,7 +212,7 @@ describe('buildSearchPreviewSlip & findPreviewShortcutAction', () => {
     expect(slip?.portraitUrl).toBe('/media/thomas-alder.jpg');
     expect(slip?.summaryLines.join(' ')).toContain('3 events');
     expect(slip?.summaryLines.join(' ')).toContain('1 cited source');
-    expect(slip?.summaryLines.join(' ')).toContain('1 archival media item');
+    expect(slip?.summaryLines.join(' ')).toContain('1 photo or document');
     expect(slip?.actions.map((a) => `${a.key}:${a.route}`)).toEqual([
       'Enter:/person/thomas-alder',
       'T:/tree?focus=thomas-alder',
@@ -348,7 +348,7 @@ describe('buildSearchPreviewSlip & findPreviewShortcutAction', () => {
       placesById,
       eventsById,
     });
-    expect(claraSlip?.summaryLines.join(' ')).toContain('No archival media linked yet');
+    expect(claraSlip?.summaryLines.join(' ')).toContain('No photos or documents linked yet');
   });
 
   it('covers edge-case branches in buildSearchPreviewSlip (living/unknown years, portrait-only, E longitude, null bundle, unprefixed IDs)', () => {
@@ -436,7 +436,7 @@ describe('buildSearchPreviewSlip & findPreviewShortcutAction', () => {
       eventsById: edgeEvents,
     });
     expect(unknownSlip?.lifespan).toBe('?–?');
-    expect(unknownSlip?.summaryLines.join(' ')).toContain('1 archival media item');
+    expect(unknownSlip?.summaryLines.join(' ')).toContain('1 photo or document');
 
     const eastPlaceSlip = buildSearchPreviewSlip({
       item: { id: 'plc_east_harbor', kind: 'place', title: 'East Harbor', subtitle: '', score: 50 },
@@ -554,7 +554,7 @@ describe('GlobalSearchModal Archival Command Bar (#71)', () => {
     expect(dialog).not.toBeNull();
     expect(dialog?.textContent).toContain('Recently viewed');
     expect(dialog?.textContent).toContain('Thomas Alder (1835–1902)');
-    expect(dialog?.textContent).toContain('Quick actions');
+    expect(dialog?.textContent).toContain('Archive shortcuts');
     expect(dialog?.textContent).toContain('Open Tree');
     expect(dialog?.textContent).toContain('Open Map');
     expect(dialog?.textContent).toContain('Open Kinship');
@@ -661,7 +661,7 @@ describe('GlobalSearchModal Archival Command Bar (#71)', () => {
     setInputValue(input2!, 'parcel');
 
     const readingBtn = [...container.querySelectorAll<HTMLButtonElement>('aside button')].find((b) =>
-      b.textContent?.includes('Reading Room')
+      b.textContent?.includes('Source Reader')
     );
     expect(readingBtn).toBeDefined();
     act(() => {

@@ -157,9 +157,9 @@ export function buildCoreOnboardingSteps(ctx: KinloomOnboardingContext): readonl
     },
     {
       id: 'core:viewer:open-tutorials',
-      title: 'Explore the interactive archive guide',
+      title: 'Explore the Archive Guide',
       description:
-        'Open Interactive Tutorials anytime from the Guide menu in the top bar for step-by-step orientation.',
+        'Open the Archive Guide anytime from the Guide menu in the top bar for step-by-step orientation.',
       roles: ['viewer'],
       order: 40,
       action: { kind: 'tutorial', chapterId: 'core-navigation-search', label: 'Open Archive Guide' },
@@ -355,7 +355,8 @@ export function resolveOnboardingChecklistViewModel(params: {
   const totalCount = items.length;
   const allResolved = totalCount > 0 && resolvedCount === totalCount;
   const percentComplete = totalCount === 0 ? 100 : Math.round((resolvedCount / totalCount) * 100);
-  const showInviteRetentionNote = ctx.session?.principal_kind === 'invite_viewer' && completedCount >= 2;
+  const showInviteRetentionNote =
+    ctx.session?.principal_kind === 'invite_viewer' && !ctx.capabilities.canEdit && completedCount >= 2;
 
   return {
     role: ctx.role,

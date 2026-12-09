@@ -6,7 +6,7 @@ import type {
   Place,
   SearchResultKind,
 } from '@kinloom/core';
-import { KINLOOM_VOCABULARY } from './vocabulary.js';
+import { formatPhotoDocumentCount, KINLOOM_VOCABULARY } from './vocabulary.js';
 
 export interface CommandBarQuickAction {
   readonly id: 'tree' | 'map' | 'kinship' | 'evidence';
@@ -124,10 +124,10 @@ export function buildSearchPreviewSlip(params: {
     const summaryLines: string[] = [
       `${pluralize(eventCount, 'event')} · ${pluralize(citedSourceIds.size, 'cited source')}`,
       mediaItems.length > 0
-        ? pluralize(mediaItems.length, 'archival media item')
+        ? formatPhotoDocumentCount(mediaItems.length)
         : person.portrait_url
           ? 'Archival portrait on file'
-          : 'No archival media linked yet',
+          : 'No photos or documents linked yet',
     ];
 
     return {
@@ -232,12 +232,12 @@ export function buildSearchPreviewSlip(params: {
     eyebrow: 'Archival Source',
     title: item.title,
     lifespan: item.subtitle,
-    summaryLines: ['Opens directly in the Reading Room'],
+    summaryLines: ['Opens directly in the Source Reader'],
     excerpt: item.snippet,
     actions: [
       {
         key: 'Enter',
-        label: 'Reading Room',
+        label: KINLOOM_VOCABULARY.sources.readerFallbackTitle,
         sourceReaderTarget: item.sourceReaderTarget,
         route: item.route,
       },

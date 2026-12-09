@@ -14,15 +14,15 @@
 }
 
 .time-anchor-sheet {
-  padding: 8px 14px 10px;
-  margin-bottom: 12px;
+  padding: 4px 14px 6px;
+  margin-bottom: 6px;
   background: var(--surface-subtle);
   background-clip: padding-box;
   border: var(--border-width-thin) solid var(--border-decorative);
   border-radius: var(--radius-control);
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 2px;
 }
 
 .time-anchor-block {
