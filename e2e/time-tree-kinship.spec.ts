@@ -47,7 +47,7 @@ test('tree route filters branches, toggles direct line, and opens focus drawer',
   await expect(page.getByRole('button', { name: 'Direct Line', exact: true })).toHaveClass(/active/);
 
   // Select a person node to open focus drawer
-  await page.locator('.tree-node-card[aria-label="Inspect Abraham Lincoln"]').click();
+  await page.locator('.tree-node-card[aria-label^="Abraham Lincoln 1809"]').click();
   const popover = page.locator('.tree-popover');
   await expect(popover).toBeVisible();
   await expect(popover).toContainText('Abraham Lincoln');

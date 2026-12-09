@@ -1,3 +1,5 @@
+import { buildAccessibleName } from './accessibleName.js';
+
 export const LIGHTBOX_MIN_ZOOM = 1;
 export const LIGHTBOX_MAX_ZOOM = 4;
 export const LIGHTBOX_ZOOM_STEP = 0.5;
@@ -23,15 +25,57 @@ export interface LightboxQuadrantSpec {
 }
 
 export const LIGHTBOX_QUADRANTS: readonly LightboxQuadrantSpec[] = [
-  { key: '1', label: 'TL', ariaLabel: 'Pan to top-left quadrant', nx: 1, ny: 1 },
-  { key: '2', label: 'Top', ariaLabel: 'Pan to top-center quadrant', nx: 0, ny: 1 },
-  { key: '3', label: 'TR', ariaLabel: 'Pan to top-right quadrant', nx: -1, ny: 1 },
-  { key: '4', label: 'Left', ariaLabel: 'Pan to middle-left quadrant', nx: 1, ny: 0 },
-  { key: '5', label: 'Mid', ariaLabel: 'Center image', nx: 0, ny: 0 },
-  { key: '6', label: 'Right', ariaLabel: 'Pan to middle-right quadrant', nx: -1, ny: 0 },
-  { key: '7', label: 'BL', ariaLabel: 'Pan to bottom-left quadrant', nx: 1, ny: -1 },
-  { key: '8', label: 'Bot', ariaLabel: 'Pan to bottom-center quadrant', nx: 0, ny: -1 },
-  { key: '9', label: 'BR', ariaLabel: 'Pan to bottom-right quadrant', nx: -1, ny: -1 },
+  { key: '1', label: 'TL', ariaLabel: buildAccessibleName('TL', 'Pan to top-left quadrant'), nx: 1, ny: 1 },
+  {
+    key: '2',
+    label: 'Top',
+    ariaLabel: buildAccessibleName('Top', 'Pan to top-center quadrant'),
+    nx: 0,
+    ny: 1,
+  },
+  {
+    key: '3',
+    label: 'TR',
+    ariaLabel: buildAccessibleName('TR', 'Pan to top-right quadrant'),
+    nx: -1,
+    ny: 1,
+  },
+  {
+    key: '4',
+    label: 'Left',
+    ariaLabel: buildAccessibleName('Left', 'Pan to middle-left quadrant'),
+    nx: 1,
+    ny: 0,
+  },
+  { key: '5', label: 'Mid', ariaLabel: buildAccessibleName('Mid', 'Center image'), nx: 0, ny: 0 },
+  {
+    key: '6',
+    label: 'Right',
+    ariaLabel: buildAccessibleName('Right', 'Pan to middle-right quadrant'),
+    nx: -1,
+    ny: 0,
+  },
+  {
+    key: '7',
+    label: 'BL',
+    ariaLabel: buildAccessibleName('BL', 'Pan to bottom-left quadrant'),
+    nx: 1,
+    ny: -1,
+  },
+  {
+    key: '8',
+    label: 'Bot',
+    ariaLabel: buildAccessibleName('Bot', 'Pan to bottom-center quadrant'),
+    nx: 0,
+    ny: -1,
+  },
+  {
+    key: '9',
+    label: 'BR',
+    ariaLabel: buildAccessibleName('BR', 'Pan to bottom-right quadrant'),
+    nx: -1,
+    ny: -1,
+  },
 ];
 
 export function clampLightboxZoom(zoom: number): number {
