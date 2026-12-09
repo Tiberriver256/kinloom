@@ -445,30 +445,29 @@ export const ExplorerTopBar: React.FC<ExplorerTopBarProps> = ({ canvasChromeColl
     />
   ) : null;
 
-  const guideMenuNode =
-    onboarding && !ui.inlineGuideBannerVisible ? (
-      <TopBarGuideMenu
-        onboarding={onboarding}
-        guideMenuId={guideMenuId}
-        guideOpen={menus.guideOpen}
-        chapterPickerOpen={menus.chapterPickerOpen}
-        completedChapterIds={completedChapterIds}
-        guideMenuRef={menus.guideMenuRef}
-        guideTriggerRef={menus.guideTriggerRef}
-        guideDropdownRef={menus.guideDropdownRef}
-        onToggleGuide={() => {
-          menus.setAccountOpen(false);
-          menus.setMoreOpen(false);
-          menus.setChapterPickerOpen(false);
-          menus.setGuideOpen((open) => !open);
-        }}
-        onToggleChapterPicker={() => menus.setChapterPickerOpen((open) => !open)}
-        onOpenGuideDialog={actions.handleOpenGuideDialog}
-        onOpenChecklist={actions.handleOpenChecklist}
-        onOpenShortcuts={actions.handleOpenShortcuts}
-        onResetOnboarding={actions.handleResetOnboarding}
-      />
-    ) : null;
+  const guideMenuNode = onboarding ? (
+    <TopBarGuideMenu
+      onboarding={onboarding}
+      guideMenuId={guideMenuId}
+      guideOpen={menus.guideOpen}
+      chapterPickerOpen={menus.chapterPickerOpen}
+      completedChapterIds={completedChapterIds}
+      guideMenuRef={menus.guideMenuRef}
+      guideTriggerRef={menus.guideTriggerRef}
+      guideDropdownRef={menus.guideDropdownRef}
+      onToggleGuide={() => {
+        menus.setAccountOpen(false);
+        menus.setMoreOpen(false);
+        menus.setChapterPickerOpen(false);
+        menus.setGuideOpen((open) => !open);
+      }}
+      onToggleChapterPicker={() => menus.setChapterPickerOpen((open) => !open)}
+      onOpenGuideDialog={actions.handleOpenGuideDialog}
+      onOpenChecklist={actions.handleOpenChecklist}
+      onOpenShortcuts={actions.handleOpenShortcuts}
+      onResetOnboarding={actions.handleResetOnboarding}
+    />
+  ) : null;
 
   const sharePageContext = resolveSharePageContext(
     menus.shareModalMode,
