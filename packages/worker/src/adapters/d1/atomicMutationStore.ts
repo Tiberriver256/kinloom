@@ -28,6 +28,7 @@ import {
   parseDbReturningRevisionIdRow,
   parseDbReturningRevisionPairRow,
 } from './rowMappers.js';
+import { getD1SchemaCapability, setD1SchemaCapability } from './schemaCapabilities.js';
 import {
   buildCommittedRevisionRecord,
   entityCompositeKey,
@@ -80,7 +81,8 @@ export class D1AtomicMutationStore implements AtomicMutationStore {
       };
     }
 
-    return this.executeCommitBatch(params, true);
+    const includeChangesetColumns = getD1SchemaCapability(this.db, 'changesetSchema') !== false;
+    return this.executeCommitBatch(params, includeChangesetColumns);
   }
 
   private async executeCommitBatch(
@@ -304,6 +306,9 @@ export class D1AtomicMutationStore implements AtomicMutationStore {
       if (!lastRevision) {
         throw new Error('D1 batch returned no committed revisions.');
       }
+      if (includeChangesetColumns) {
+        setD1SchemaCapability(this.db, 'changesetSchema', true);
+      }
       const headRevisionId = asRevisionId(lastRevision.revision_id);
       this.readStore.notifyCommittedMutations?.(ops, headRevisionId);
       return {
@@ -313,6 +318,7 @@ export class D1AtomicMutationStore implements AtomicMutationStore {
       };
     } catch (error) {
       if (includeChangesetColumns && isMissingChangesetSchemaError(error)) {
+        setD1SchemaCapability(this.db, 'changesetSchema', false);
         return this.executeCommitBatch(params, false);
       }
       if (isDuplicateRevisionBatchError(error)) {
