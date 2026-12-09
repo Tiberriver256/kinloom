@@ -863,4 +863,257 @@ describe('bookPedigreeLayout — compact contour solver, DP plate packer, and tr
       expect(svg).toContain('<svg');
     }
   });
+
+  it('exercises compact callout wrapping, spouse abbreviation tiers, subtitle compaction, single-word names, and pruned continuation cleanup', () => {
+    const chartA = makeSyntheticChart({
+      chartCode: '1',
+      rootName: 'Superlongunbrokenarchivalsurnamewithoutspaces',
+      ahnentafelNums: [1, 2, 3, 4, 5, 8],
+      backRef: '← From Chart 0, #8 (p. 12)',
+      continuationOn8: '99',
+      spouseChartRef: 'm. Elizabeth Catherine Alexandra Montgomery-Riverbend · Chart 2 ({{CHART_PG:2}})',
+      companionChartRef: 'Biological Line → Chart 1B ({{CHART_PG:1B}})',
+    });
+    const chartB = makeSyntheticChart({
+      chartCode: '2',
+      rootName: 'Sidney Alexander Bartholomew Montgomery-Jones',
+      ahnentafelNums: [1, 2, 3],
+      backRef: '← From Chart 1 · Lineage Branch Extension ({{CHART_PG:1}})',
+      spouseChartRef: 'm. Zhang Wei Alexander-Riverbend-Longname',
+    });
+    const chartC = makeSyntheticChart({
+      chartCode: '3',
+      rootName: 'Alex Garcia',
+      ahnentafelNums: [1, 2, 3],
+      backRef: '← Ancestral Extension ({{CHART_PG:1}})',
+      spouseChartRef: 'm. Morgan Taylor Lee · Chart 4 (Riverbend Supplemental Extension Record)',
+    });
+    const chartD = makeSyntheticChart({
+      chartCode: '4',
+      rootName: 'Jordan Brooks',
+      ahnentafelNums: [1, 2],
+      backRef: '← Supplemental Branch (p. 44)',
+    });
+
+    // Include long legend labels to cover branch legend truncation
+    const longLegend: readonly BranchLegendEntry[] = [
+      { id: 'b1', label: 'Western Riverbend Colonial Archival Line (1620–1890)', color: '#1B2A4A' },
+      { id: 'b2', label: '(ParenOnlyLabel)', color: '#8C4A32' },
+    ];
+
+    const packed = packPedigreeChartsIntoPlates([chartA, chartB, chartC, chartD], {
+      trimPreset: 'trade-6x9',
+    });
+    expect(packed.length).toBeGreaterThanOrEqual(1);
+
+    // Also render stacked-1plus2 and single narrow boxes directly to exercise all mini-header/callout/spouse tiers
+    const manual1Plus2 = {
+      plateId: 'plate-manual-1plus2',
+      layout: 'stacked-1plus2' as const,
+      heading: 'Extended Riverbend Ancestral Pedigree Plate — Very Long Multi-Line Plate Heading',
+      subtitle: 'Four-Generation Ancestor Pedigree · 9 documented ancestors · Generations I–IV',
+      charts: [chartA, chartB, chartC],
+    };
+    const narrowSvg = renderAhnentafelPedigreePlateSvg(manual1Plus2, longLegend, {
+      trimPreset: 'trade-6x9',
+      interiorPageCount: 620,
+    });
+    expect(narrowSvg).toContain('<svg');
+    expect(narrowSvg).toContain('Ch.');
+
+    const tinySvg = renderAhnentafelPedigreeChartSvg(chartD, longLegend, {
+      trimPreset: 'trade-6x9',
+      interiorPageCount: 620,
+    });
+    expect(tinySvg).toContain('<svg');
+    expect(computeCompactPedigreeContour(chartD).uByAhnentafel.size).toBe(2);
+
+    // Single-chain chart (no two cards share a column -> minSameColDeltaU = Infinity)
+    const chainChart = makeSyntheticChart({
+      chartCode: 'C1',
+      rootName: 'Sidney Jones',
+      ahnentafelNums: [1, 2, 4, 8],
+    });
+    const chainContour = computeCompactPedigreeContour(chainChart);
+    expect(chainContour.minSameColDeltaU).toBe(Number.POSITIVE_INFINITY);
+    expect(
+      renderAhnentafelPedigreeChartSvg(chainChart, longLegend, {
+        trimPreset: 'us-letter-landscape',
+      })
+    ).toContain('<svg');
+
+    // Full 15-slot chart rendered in a tight 9x7 compact landscape box triggers closed-form vertical fit refinement
+    const full15Chart = makeSyntheticChart({
+      chartCode: 'F1',
+      rootName: 'Alex Garcia',
+      ahnentafelNums: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15],
+      backRef: '← From Chart 0, #4 (p. 10)',
+      spouseChartRef: 'm. Zhang Wei · Chart 2 ({{CHART_PG:2}})',
+    });
+    const tight15Svg = renderAhnentafelPedigreeChartSvg(full15Chart, longLegend, {
+      trimPreset: 'small-9x7-landscape',
+      interiorPageCount: 620,
+    });
+    expect(tight15Svg).toContain('<svg');
+
+    // Exercise subtitle compaction tiers (tier2, tier3, tier4), callout arrow/paren splits,
+    // and spouse middle-name abbreviation (abbr & firstLast tiers) on a narrow stacked-3up plate
+    const tierCharts = [
+      {
+        ...makeSyntheticChart({
+          chartCode: 'T1',
+          rootName: 'Sidney Jones',
+          ahnentafelNums: [1, 2, 3],
+          backRef: 'Biological Line → Chart 2 (p. 14)',
+          spouseChartRef: 'm. Clara Elizabeth Anne Brooks · Chart 5',
+        }),
+        subtitle: 'Four-Generation Ancestor Pedigree · 7 documented ancestors · Generations I–IV',
+      },
+      {
+        ...makeSyntheticChart({
+          chartCode: 'T2',
+          rootName: 'Alex Garcia',
+          ahnentafelNums: [1, 2, 3],
+          backRef: 'From Chart 1 (Western Branch Extension)',
+          spouseChartRef: 'm. Morgan Bartholomew Montgomery-Riverbend',
+        }),
+        subtitle: 'Three-Generation Continuation · 5 documented ancestors',
+      },
+      {
+        ...makeSyntheticChart({
+          chartCode: 'T3',
+          rootName: 'Zhang Wei',
+          ahnentafelNums: [1, 2, 3],
+          backRef: 'Chart 12 ({{CHART_PG:12}})',
+          spouseChartRef: 'm. Taylor Alexander Lee · Chart 9',
+        }),
+        subtitle: 'Two-Generation Ancestor Pedigree · 3 documented ancestors',
+      },
+    ];
+    for (const preset of ['trade-6x9', 'small-9x7-landscape', 'quarto-8.5x11'] as const) {
+      const stackedSvg = renderAhnentafelPedigreePlateSvg(
+        {
+          plateId: `plate-tier-${preset}`,
+          layout: 'stacked-3up',
+          heading: 'Tiered Compaction Test Plate',
+          subtitle: 'Three stacked charts',
+          charts: tierCharts,
+        },
+        longLegend,
+        {
+          trimPreset: preset,
+          interiorPageCount: 620,
+        }
+      );
+      expect(stackedSvg).toContain('<svg');
+    }
+
+    // Exercise degenerate stub-chart pruning, sanitizeChartAgainstPrunedCodes (continuationChartCode + spouseChartRef),
+    // and stacked-3up plate packing with 3+ chart codes (formatCodeList 3-way branch)
+    const stubChart: AhnentafelPedigreeChart = {
+      ...makeSyntheticChart({ chartCode: 'C9', rootName: 'Solo Stub', ahnentafelNums: [1] }),
+      parentChartCode: 'C1',
+      backRef: '← From Chart C1, #2',
+      connectors: [],
+    };
+    const mainWithStubRefsBase = makeSyntheticChart({
+      chartCode: 'C1',
+      rootName: 'Sidney Jones',
+      ahnentafelNums: [1, 2, 3],
+      spouseChartRef: 'm. Alex Garcia · C9 ({{CHART_PG:C9}})',
+    });
+    const mainWithStubRefs: AhnentafelPedigreeChart = {
+      ...mainWithStubRefsBase,
+      slots: mainWithStubRefsBase.slots.map((s) =>
+        s.ahnentafelNum === 2 ? { ...s, continuationChartCode: 'C9' } : s
+      ),
+    };
+    const sparseContinuations: AhnentafelPedigreeChart[] = ['C2', 'C3', 'C4'].map((code, idx) => ({
+      ...makeSyntheticChart({
+        chartCode: code,
+        rootName: `Continuation ${idx + 1}`,
+        ahnentafelNums: [1, 2, 3],
+        backRef: `← From Chart C1, #${idx + 2}`,
+      }),
+      parentChartCode: 'C1',
+    }));
+    const packedWithPrune = packPedigreeChartsIntoPlates(
+      [mainWithStubRefs, stubChart, ...sparseContinuations],
+      { trimPreset: 'quarto-8.5x11' }
+    );
+    expect(packedWithPrune.some((p) => p.charts.some((c) => c.chartCode === 'C9'))).toBe(false);
+    const cleanedC1 = packedWithPrune.flatMap((p) => p.charts).find((c) => c.chartCode === 'C1');
+    expect(cleanedC1?.slots.find((s) => s.ahnentafelNum === 2)?.continuationChartCode).toBeUndefined();
+    expect(cleanedC1?.slots.find((s) => s.ahnentafelNum === 1)?.spouseChartRef).not.toContain('C9');
+    expect(packedWithPrune.some((p) => p.layout === 'stacked-3up')).toBe(true);
+
+    // Exercise rich card typography branches: redacted living on narrow card (<78pt), birthNameNote (short & truncated),
+    // vitalPlaces (1-line & 2-line truncated), dates unrecorded -> n.d., fl. italic dates, marriageTag fit/drop,
+    // missing personId (no folio), adoptive connector badge (Adopt. vs Adoptive), and 2-line root callout
+    const richCardChartBase = makeSyntheticChart({
+      chartCode: 'R1',
+      rootName: 'Sidney Bartholomew Alexander Jones-Montgomery',
+      ahnentafelNums: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15],
+      backRef: '← From Chart 0, #4 · Extended Colonial Ancestral Line (p. 10)',
+      spouseChartRef: 'm. Clara Elizabeth Anne Brooks-Riverbend · Chart 8 ({{CHART_PG:8}})',
+    });
+    const richCardChart: AhnentafelPedigreeChart = {
+      ...richCardChartBase,
+      slots: richCardChartBase.slots.map((s) => {
+        if (s.ahnentafelNum === 2) {
+          return {
+            ...s,
+            isRedactedLiving: true,
+            name: 'Living — Private',
+          };
+        }
+        if (s.ahnentafelNum === 3) {
+          return {
+            ...s,
+            name: 'Mary Jones',
+            birthNameNote: 'née Very Long Maiden Surname From Colonial Massachusetts Parish',
+            lifespan: 'dates unrecorded',
+            marriageTag: 'm. 1842 Kent County MI',
+            continuationChartCode: 'C2',
+          };
+        }
+        if (s.ahnentafelNum === 4) {
+          return {
+            ...s,
+            name: 'John Jones',
+            vitalPlaces: 'Caston, Norfolk, England → Riverbend Township, Kent County, Michigan',
+            lifespan: 'fl. 1810',
+            marriageTag: 'm. 1812',
+            personId: '',
+          };
+        }
+        if (s.ahnentafelNum === 5) {
+          return {
+            ...s,
+            name: 'Elizabeth Catherine Montgomery-Riverbend',
+            vitalPlaces: 'Exeter, New Hampshire → Riverbend, Michigan',
+            continuationChartCode: 'C3',
+          };
+        }
+        return s;
+      }),
+      connectors: richCardChartBase.connectors.map((c, idx) =>
+        idx === 0 ? { ...c, kind: 'adoptive' as const } : c
+      ),
+    };
+    for (const preset of ['trade-6x9', 'quarto-8.5x11', 'small-9x7-landscape'] as const) {
+      const svg = renderAhnentafelPedigreeChartSvg(richCardChart, longLegend, { trimPreset: preset });
+      expect(svg).toContain('<svg');
+      expect(svg).toContain('Adopt');
+    }
+    const soloWithCallout = makeSyntheticChart({
+      chartCode: 'S1',
+      rootName: 'Sidney Jones',
+      ahnentafelNums: [1],
+      backRef: 'Biological Line → Chart 2 (p. 14)',
+    });
+    expect(
+      renderAhnentafelPedigreeChartSvg(soloWithCallout, longLegend, { trimPreset: 'trade-6x9' })
+    ).toContain('<svg');
+  });
 });
