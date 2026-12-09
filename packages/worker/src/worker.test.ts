@@ -1119,6 +1119,107 @@ describe('createCloudflareWorker full HTTP lifecycle (Miniflare)', () => {
     }
   });
 
+  it('rebuilds and redacts living people when ARCHIVE_MODE switches from private to public without a new revision', async () => {
+    const fixture = await createMiniflareFixture();
+    try {
+      const siteConfig = createSyntheticSiteConfig();
+      const clock = new FixedClock('2026-08-01T10:00:00.000Z');
+      const repo = new D1ArchiveRepository(fixture.db, { privacyConfig: siteConfig.privacy });
+
+      const livingPerson = createSyntheticLivingPerson({
+        id: 'per_mode_switch_living',
+        slug: 'sidney-jones',
+        full_name: 'Sidney Jones',
+        given_name: 'Sidney',
+        surname: 'Jones',
+      });
+      const commit = await repo.commitAtomicMutations({
+        batch_id: asBatchId('batch_mode_switch'),
+        author: { author_id: 'admin@example.test', author_name: 'Admin', author_type: 'human' },
+        nowIso: clock.nowIso(),
+        operations: [
+          {
+            entity_type: 'person',
+            entity_id: livingPerson.id,
+            slug: livingPerson.slug,
+            action: 'create',
+            expected_parent_revision_id: null,
+            summary: 'Seed synthetic living person',
+            has_primary_source: true,
+            before_json: null,
+            after_json: livingPerson as unknown as Record<string, unknown>,
+          },
+        ],
+      });
+      expect(commit.kind).toBe('committed');
+
+      await repo.upsertUser({
+        email: 'admin@example.test',
+        display_name: 'Admin',
+        role: 'admin',
+        added_by: 'bootstrap',
+        added_at: clock.nowIso(),
+        last_login_at: clock.nowIso(),
+      });
+      const adminToken = await signSessionToken({
+        secret: CONTRACT_SESSION_SECRET,
+        clock,
+        ttlSeconds: 3600,
+        payload: { kind: 'user', email: 'admin@example.test', display_name: 'Admin', role: 'admin' },
+      });
+      const adminCookie = `__Host-kinloom_session=${adminToken}`;
+
+      const worker = createCloudflareWorker({ siteConfig, clock });
+
+      // 1. Warm R2 cache in private mode via authenticated GET /api/bundle
+      const privateEnv: KinloomWorkerEnv = {
+        DB: fixture.db,
+        MEDIA_BUCKET: fixture.bucket,
+        SESSION_SECRET: CONTRACT_SESSION_SECRET,
+        ARCHIVE_MODE: 'private',
+      };
+      const privRes = await worker.fetch(
+        new Request(`${CONTRACT_TEST_ORIGIN}/api/bundle`, { headers: { cookie: adminCookie } }),
+        privateEnv
+      );
+      expect(privRes.status).toBe(200);
+      const privEtag = privRes.headers.get('etag') ?? '';
+      const privBundle = (await privRes.json()) as ArchiveBundle;
+      expect(privBundle.meta.build_mode).toBe('private');
+      expect(privBundle.people.find((p) => p.id === livingPerson.id)?.full_name).toBe('Sidney Jones');
+      expect((await fixture.bucket.head(DEFAULT_COMPILED_BUNDLE_KEY))?.customMetadata?.['build_mode']).toBe(
+        'private'
+      );
+
+      // 2. Switch ARCHIVE_MODE to public on the same D1 + R2 bindings at the same revision
+      const publicEnv: KinloomWorkerEnv = {
+        DB: fixture.db,
+        MEDIA_BUCKET: fixture.bucket,
+        SESSION_SECRET: CONTRACT_SESSION_SECRET,
+        ARCHIVE_MODE: 'public',
+      };
+
+      // Unauthenticated GET /api/bundle (even with private ETag in If-None-Match) must rebuild in public mode
+      const pubRes = await worker.fetch(
+        new Request(`${CONTRACT_TEST_ORIGIN}/api/bundle`, {
+          headers: { 'if-none-match': privEtag },
+        }),
+        publicEnv
+      );
+      expect(pubRes.status).toBe(200);
+      const pubEtag = pubRes.headers.get('etag') ?? '';
+      expect(pubEtag).not.toBe(privEtag);
+      const pubBundle = (await pubRes.json()) as ArchiveBundle;
+      expect(pubBundle.meta.build_mode).toBe('public');
+      expect(pubBundle.people.find((p) => p.id === livingPerson.id)?.full_name).not.toBe('Sidney Jones');
+      expect((await fixture.bucket.head(DEFAULT_COMPILED_BUNDLE_KEY))?.customMetadata?.['build_mode']).toBe(
+        'public'
+      );
+    } finally {
+      await fixture.dispose();
+    }
+  });
+
   it('uses incremental R2 bundle patching on warm writes and falls back to full rebuild on cache miss', async () => {
     const fixture = await createMiniflareFixture();
     try {
