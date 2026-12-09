@@ -13,6 +13,7 @@ import { BOOK_TRIM_PRESETS } from './geometry.js';
 import { BOOK_TRIM_PRESET_IDS } from './types.js';
 import {
   buildChronologicalChapters,
+  buildChronologicalSortYears,
   doesPersonMatchLineageSection,
   filterBundleForBookVolume,
   isLandscapeTrimPreset,
@@ -683,5 +684,255 @@ describe('planArchivalBookVolumes & chronological oldest-to-youngest splitting',
       const resliced = filterBundleForBookVolume(finalSlice, ['per_modern_deceased_child']);
       expect(resliced.ancestralContext).toEqual(finalSlice.ancestralContext);
     }
+  });
+
+  it('covers lineage section matching, chronological year inference, branch filtering, and volume boundary smoothing', () => {
+    const sharedSections: KinloomSiteConfig['lineageSections'] = [
+      { id: 'sec-a', title: 'Line A', branchId: 'branch_a', lineageGroups: ['shared_grp'] },
+      { id: 'sec-b', title: 'Line B', branchId: 'branch_b', lineageGroups: ['shared_grp'] },
+      { id: 'sec-branch-only', title: 'Branch Only', branchId: 'branch_c', lineageGroups: [] },
+    ];
+    expect(
+      doesPersonMatchLineageSection(
+        { lineage_group: 'shared_grp', branch: 'branch_a' },
+        sharedSections[0]!,
+        sharedSections
+      )
+    ).toBe(true);
+    expect(
+      doesPersonMatchLineageSection(
+        { lineage_group: 'shared_grp', branch: 'branch_b' },
+        sharedSections[0]!,
+        sharedSections
+      )
+    ).toBe(false);
+    expect(
+      doesPersonMatchLineageSection(
+        { lineage_group: 'other', branch: 'branch_a' },
+        sharedSections[0]!,
+        sharedSections
+      )
+    ).toBe(false);
+    expect(
+      doesPersonMatchLineageSection(
+        { lineage_group: '', branch: 'branch_c' },
+        sharedSections[2]!,
+        sharedSections
+      )
+    ).toBe(true);
+    expect(
+      doesPersonMatchLineageSection(
+        { lineage_group: '', branch: 'branch_a' },
+        sharedSections[2]!,
+        sharedSections
+      )
+    ).toBe(false);
+
+    // Chronological sort year inference: direct EDTF, spouse, parent (+28), child (-28), earliest event, death (-55), undated (9999)
+    const pDirectEdtf = makeTestPerson(1, {
+      id: 'p_edtf',
+      birth_year: null,
+      birth_edtf: '1802-05-01',
+    });
+    const pSpouse = makeTestPerson(2, {
+      id: 'p_spouse',
+      birth_year: null,
+      birth_edtf: '',
+      death_year: null,
+      death_edtf: '',
+    });
+    const pFromParent = makeTestPerson(3, {
+      id: 'p_from_parent',
+      birth_year: null,
+      birth_edtf: '',
+      death_year: null,
+      death_edtf: '',
+    });
+    const pFromChild = makeTestPerson(4, {
+      id: 'p_from_child',
+      birth_year: null,
+      birth_edtf: '',
+      death_year: null,
+      death_edtf: '',
+    });
+    const pKnownChild = makeTestPerson(5, {
+      id: 'p_known_child',
+      birth_year: 1860,
+      birth_edtf: '1860',
+    });
+    const pFromEvent = makeTestPerson(6, {
+      id: 'p_from_event',
+      birth_year: null,
+      birth_edtf: '',
+      death_year: null,
+      death_edtf: '',
+    });
+    const pFromDeathYear = makeTestPerson(7, {
+      id: 'p_from_death_y',
+      birth_year: null,
+      birth_edtf: '',
+      death_year: 1910,
+      death_edtf: '1910',
+    });
+    const pFromDeathEdtf = makeTestPerson(8, {
+      id: 'p_from_death_edtf',
+      birth_year: null,
+      birth_edtf: '',
+      death_year: null,
+      death_edtf: '1920-04-02',
+    });
+    const pUndated = makeTestPerson(9, {
+      id: 'p_undated',
+      birth_year: null,
+      birth_edtf: 'unknown',
+      death_year: null,
+      death_edtf: '',
+    });
+    const sortMap = buildChronologicalSortYears(
+      [
+        pDirectEdtf,
+        pSpouse,
+        pFromParent,
+        pFromChild,
+        pKnownChild,
+        pFromEvent,
+        pFromDeathYear,
+        pFromDeathEdtf,
+        pUndated,
+      ],
+      [
+        { from: 'p_edtf', to: 'p_spouse', relation: 'spouse' },
+        { from: 'p_edtf', to: 'p_from_parent', relation: 'parent' },
+        { from: 'p_from_child', to: 'p_known_child', relation: 'parent' },
+      ],
+      [
+        {
+          id: 'evt_undated',
+          title: 'Undated',
+          type: 'other',
+          edtf_date: '',
+          year: null,
+          participants: [{ person_id: 'p_from_event', role: 'principal' }],
+        } as unknown as ArchiveEvent,
+        {
+          id: 'evt_late',
+          title: 'Later Event',
+          type: 'other',
+          edtf_date: '1895',
+          year: 1895,
+          participants: [{ person_id: 'p_from_event', role: 'principal' }],
+        } as unknown as ArchiveEvent,
+        {
+          id: 'evt_early',
+          title: 'Earlier Event',
+          type: 'other',
+          edtf_date: '1875-06-01',
+          year: null,
+          participants: [{ person_id: 'p_from_event', role: 'principal' }],
+        } as unknown as ArchiveEvent,
+      ]
+    );
+    expect(sortMap.get('p_edtf')).toBe(1802);
+    expect(sortMap.get('p_spouse')).toBe(1802);
+    expect(sortMap.get('p_from_parent')).toBe(1830);
+    expect(sortMap.get('p_from_child')).toBe(1832);
+    expect(sortMap.get('p_from_event')).toBe(1875);
+    expect(sortMap.get('p_from_death_y')).toBe(1855);
+    expect(sortMap.get('p_from_death_edtf')).toBe(1865);
+    expect(sortMap.get('p_undated')).toBe(9999);
+
+    // Branch filtering (public excludes living, private with includeLiving includes living) + rich narrative/source refs + boundary smoothing & spouse nudge
+    const { bundle: richBundle, siteConfig: richConfig } = makeLargeBundle(44);
+    const livingMember = makeTestPerson(999, {
+      id: 'per_living_branch',
+      is_living: true,
+      branch: 'gillman',
+      lineage_group: 'gillman_main',
+      birth_year: 1995,
+      birth_edtf: '1995',
+    });
+    const otherBranch = makeTestPerson(998, {
+      id: 'per_other_branch',
+      is_living: false,
+      branch: 'other_line',
+      lineage_group: 'other_grp',
+      birth_year: 1850,
+      birth_edtf: '1850',
+    });
+    const variedPeople = richBundle.people.map((p, idx) => ({
+      ...p,
+      birth_year: 1750 + Math.floor(idx / 2) * 10,
+      birth_edtf: `${1750 + Math.floor(idx / 2) * 10}`,
+      source_refs:
+        idx % 3 === 0
+          ? ['src_1']
+          : idx % 3 === 1
+            ? ([{ source_id: 'src_2' }] as unknown as string[])
+            : ([{ id: 'src_3' }] as unknown as string[]),
+    }));
+    // Pair adjacent people as spouses so every volume cut straddles a spouse pair for spouse-nudge coverage
+    const spouseKinship: ArchiveBundle['kinship'] = [];
+    for (let i = 0; i < variedPeople.length - 1; i += 2) {
+      spouseKinship.push({
+        from: variedPeople[i]!.id,
+        to: variedPeople[i + 1]!.id,
+        relation: 'spouse',
+      });
+    }
+    const variedNarratives = (richBundle.narratives ?? []).map((n, idx) => ({
+      ...n,
+      body_md:
+        idx < 6
+          ? `## Early Life\n\n${'Detailed biographical research narrative with inline citation [^src_1|med_1] and \`per_1\` and [Archive Link](https://archive.example.org). '.repeat(45)}`
+          : '',
+    }));
+    const customBundle: ArchiveBundle = {
+      ...richBundle,
+      people: [...variedPeople, livingMember, otherBranch],
+      kinship: spouseKinship,
+      narratives: variedNarratives,
+    };
+
+    const branchPublicPlan = planArchivalBookVolumes({
+      bundle: customBundle,
+      siteConfig: richConfig,
+      options: { edition: 'public', branchId: 'gillman' },
+      targetVolumePages: 60,
+      maxVolumePages: 75,
+    });
+    const branchPublicIds = branchPublicPlan.volumes.flatMap((v) => v.personIds);
+    expect(branchPublicIds).not.toContain('per_living_branch');
+    expect(branchPublicIds).not.toContain('per_other_branch');
+    expect(branchPublicPlan.volumes.length).toBeGreaterThanOrEqual(2);
+
+    const branchPrivatePlan = planArchivalBookVolumes({
+      bundle: customBundle,
+      siteConfig: richConfig,
+      options: { edition: 'private', includeLiving: true, branchId: 'gillman_main' },
+      targetVolumePages: 60,
+      maxVolumePages: 75,
+    });
+    expect(branchPrivatePlan.volumes.flatMap((v) => v.personIds)).toContain('per_living_branch');
+
+    // Also trigger smoothing from right-heavy volumes (heavy narratives at the end)
+    const rightHeavyNarratives = (richBundle.narratives ?? []).map((n, idx) => ({
+      ...n,
+      body_md:
+        idx >= 36
+          ? `## Later Life\n\n${'Substantial later-generation chronicle with citations [^src_2]. '.repeat(50)}`
+          : 'Short note.',
+    }));
+    const rightHeavyPlan = planArchivalBookVolumes({
+      bundle: {
+        ...richBundle,
+        people: variedPeople,
+        kinship: spouseKinship,
+        narratives: rightHeavyNarratives,
+      },
+      siteConfig: richConfig,
+      targetVolumePages: 60,
+      maxVolumePages: 75,
+    });
+    expect(rightHeavyPlan.volumes.length).toBeGreaterThanOrEqual(2);
   });
 });

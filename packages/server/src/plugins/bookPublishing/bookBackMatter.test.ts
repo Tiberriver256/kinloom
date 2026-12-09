@@ -4,6 +4,7 @@ import {
   computeBackMatterBoxMetrics,
   estimateWrappedLines,
   type GazetteerPlaceInput,
+  measureGazetteerGridHeightPt,
   type PhotoPlatePackInput,
   packPhotoPlateChunks,
   paginateGazetteerByRowHeight,
@@ -462,5 +463,125 @@ describe('Index Collation & Uniform K-Page Balanced Partitioner', () => {
         expect(pg.htmlContent).not.toContain('<div class="index-letter">#');
       }
     }
+  });
+
+  it('covers plate caption split tiers, empty/fast-path gazetteer, citation clause splits, and scholarly endnotes edge branches', () => {
+    // splitArchivalPlateCaption: empty, short, em-dash, semicolon, sentence, comma, space fallback, hard no-space fallback
+    expect(splitArchivalPlateCaption('', '')).toEqual({ title: '', context: '' });
+    expect(splitArchivalPlateCaption('Short Museum Plate')).toEqual({
+      title: 'Short Museum Plate',
+      context: '',
+    });
+    expect(
+      splitArchivalPlateCaption(
+        'Parish Baptismal Register Entry — Recorded at St. Olaf Church in Oslo with witnesses and godparents listed in full'
+      ).title
+    ).toBe('Parish Baptismal Register Entry');
+    expect(
+      splitArchivalPlateCaption(
+        'Homestead Land Patent Certificate; Issued by the General Land Office for forty acres in Township Twelve North Range Four'
+      ).title
+    ).toBe('Homestead Land Patent Certificate');
+    expect(
+      splitArchivalPlateCaption(
+        'Dr. William Jones Homestead Ledger. Recorded during the autumn harvest season with detailed grain prices and accounts.'
+      ).title
+    ).toBe('Dr. William Jones Homestead Ledger');
+    expect(
+      splitArchivalPlateCaption(
+        'Township Assessment Roll (vol. 2, recorded 1889), Sangamon County Courthouse Archives Springfield Illinois microfilm reel'
+      ).context
+    ).toContain('Sangamon County');
+    const wordWrap = splitArchivalPlateCaption(
+      'Archival photographic portrait of the entire multi-generational farming household standing beside the old timber barn in spring'
+    );
+    expect(wordWrap.title.length).toBeLessThanOrEqual(88);
+    expect(wordWrap.context.length).toBeGreaterThan(0);
+    const hardWrap = splitArchivalPlateCaption('Z'.repeat(120));
+    expect(hardWrap.title.length).toBe(88);
+    expect(hardWrap.context.length).toBe(32);
+
+    // packPhotoPlateChunks: empty input + rightsLine fallback (no metaLine) across tall portrait, narrow portrait, and landscape
+    expect(packPhotoPlateChunks([], makeGeom('trade-6x9'))).toEqual([]);
+    const barePlates: PhotoPlatePackInput[] = [
+      { id: 'm1', caption: 'Bare Plate One' },
+      { id: 'm2', caption: 'Bare Plate Two' },
+    ];
+    for (const preset of BOOK_TRIM_PRESET_IDS) {
+      const packed = packPhotoPlateChunks(barePlates, makeGeom(preset));
+      expect(packed.length).toBeGreaterThanOrEqual(1);
+      expect(packed[0]?.cards[0]?.rightsLine).toBe('Archival Family Collection');
+    }
+
+    // measureGazetteerGridHeightPt empty & paginateGazetteerByRowHeight empty, single-page fast path, function hasThumbnail, missing summary/refs
+    expect(measureGazetteerGridHeightPt([], 2)).toBe(0);
+    expect(paginateGazetteerByRowHeight([], makeGeom('trade-6x9'))).toEqual([]);
+    const smallPlaces: GazetteerPlaceInput[] = [
+      {
+        id: 'pl_1',
+        name: 'Exeter',
+        full_name: 'Exeter, New Hampshire',
+        place_type: 'town',
+        lat: 42.9815,
+        lng: -70.9478,
+        summary: '',
+      },
+      {
+        id: 'pl_2',
+        name: 'Ipswich',
+        full_name: 'Ipswich, Massachusetts',
+        place_type: 'homestead',
+        lat: 42.6793,
+        lng: -70.8412,
+        summary: 'Historic coastal town.',
+      },
+    ];
+    const singlePageGaz = paginateGazetteerByRowHeight(smallPlaces, makeGeom('quarto-8.5x11'), {
+      hasThumbnail: (pl) => pl.id === 'pl_2',
+      getRefsLabel: (pl) => (pl.id === 'pl_2' ? 'pp. 12, 18' : ''),
+    });
+    expect(singlePageGaz).toHaveLength(1);
+    expect(singlePageGaz[0]?.items).toHaveLength(2);
+
+    // splitCitationHtmlAtClauseBoundary: empty, semicolon, sentence, inside parens, no candidates
+    expect(splitCitationHtmlAtClauseBoundary('', '1. ', 60, 4)).toBeNull();
+    const semiCit = splitCitationHtmlAtClauseBoundary(
+      'United States Census, 1880, Sangamon County, Illinois, population schedule, Springfield Township, enumeration district 42, sheet 14B, family 112, dwelling 108; National Archives microfilm publication T9, roll 248, digital archive copy accessed 2026.',
+      '1. ',
+      45,
+      4.5,
+      1.5
+    );
+    expect(semiCit).not.toBeNull();
+    const sentCit = splitCitationHtmlAtClauseBoundary(
+      'Parish Register of St. Olaf Church (see vol. 4, p. 12, archival transcript prepared for Sangamon County Historical Society). Baptismal entry for Anders Lindstrom recorded on 14 May 1862 with sponsors and godparents noted in the right margin.',
+      '2. ',
+      45,
+      4.5,
+      1.5
+    );
+    expect(sentCit).not.toBeNull();
+    expect(
+      splitCitationHtmlAtClauseBoundary('UnbreakableSingleTokenWithoutAnyClausesOrSpacesAtAll', '3. ', 20, 2)
+    ).toBeNull();
+
+    // paginateScholarlyEndnotes: empty + raw { citation } objects + long forced-split citation
+    expect(paginateScholarlyEndnotes([], makeGeom('trade-6x9')).pages).toEqual([]);
+    const customEndnotes = paginateScholarlyEndnotes(
+      [
+        {
+          id: 'src_cit_1',
+          citation:
+            'Illinois State Archives, Sangamon County Probate Packet 412; estate inventory and settlement ledger, 1891–1894; Springfield, Illinois.',
+        } as unknown as SourceRecord,
+        {
+          id: 'src_cit_2',
+          title: 'Very Long Unbroken Citation',
+          citation: `${'Detailed archival transcription note '.repeat(40)}with concluding repository call number.`,
+        } as unknown as SourceRecord,
+      ],
+      makeGeom('trade-6x9')
+    );
+    expect(customEndnotes.pages.length).toBeGreaterThanOrEqual(1);
   });
 });
