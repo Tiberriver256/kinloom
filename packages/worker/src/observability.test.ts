@@ -490,7 +490,10 @@ describe('createCloudflareWorker optional Workers Observability plugin', () => {
         const defaultHome = await worker.fetch(new Request(`${CONTRACT_TEST_ORIGIN}/`), envWithAssets);
         expect(defaultHome.status).toBe(200);
         expect(defaultHome.headers.get('content-security-policy')).toBe(DEFAULT_CONTENT_SECURITY_POLICY);
-        expect(await defaultHome.text()).toBe(spaIndexHtml);
+        const defaultHomeHtml = await defaultHome.text();
+        expect(defaultHomeHtml).not.toContain('cloudflareinsights');
+        expect(defaultHomeHtml).not.toContain('<script');
+        expect(defaultHomeHtml).toContain('<main id="app"></main>');
 
         const defaultPrivacy = await worker.fetch(
           new Request(`${CONTRACT_TEST_ORIGIN}/privacy`),
@@ -553,7 +556,7 @@ describe('createCloudflareWorker optional Workers Observability plugin', () => {
       );
       expect(privacyHtml).toContain(`${expectedBeacon}\n</body>`);
 
-      // Non-HTML endpoints (/api/health, /og/site.svg, /assets/main.js, /robots.txt) remain unmodified.
+      // Non-HTML endpoints (/api/health, /og/site.png, /assets/main.js, /robots.txt) remain unmodified.
       const apiHealthRes = await rumWorker.fetch(
         new Request(`${CONTRACT_TEST_ORIGIN}/api/health`),
         envWithAssets
@@ -562,10 +565,10 @@ describe('createCloudflareWorker optional Workers Observability plugin', () => {
       expect(apiHealthRes.headers.get('content-security-policy')).toBe(DEFAULT_CONTENT_SECURITY_POLICY);
       expect(await apiHealthRes.text()).not.toContain('<script');
 
-      const ogRes = await rumWorker.fetch(new Request(`${CONTRACT_TEST_ORIGIN}/og/site.svg`), envWithAssets);
+      const ogRes = await rumWorker.fetch(new Request(`${CONTRACT_TEST_ORIGIN}/og/site.png`), envWithAssets);
       expect(ogRes.status).toBe(200);
+      expect(ogRes.headers.get('content-type')).toBe('image/png');
       expect(ogRes.headers.get('content-security-policy')).toBe(DEFAULT_CONTENT_SECURITY_POLICY);
-      expect(await ogRes.text()).not.toContain('<script');
 
       const jsRes = await rumWorker.fetch(
         new Request(`${CONTRACT_TEST_ORIGIN}/assets/main.js`),

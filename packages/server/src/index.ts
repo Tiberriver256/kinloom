@@ -41,12 +41,14 @@ export {
   InMemoryEmailSender,
   InMemoryIncrementalBundleCache,
   InMemoryMediaStore,
+  InMemoryOgImageCache,
   InMemoryPluginSettingsStore,
   InMemoryPronunciationLexiconStore,
   type InMemoryServerPortsBundle,
   InMemoryUserOnboardingStore,
   type SentMagicLinkEmail,
 } from './adapters/inMemory.js';
+export { createSharpOgImageRasterizer } from './adapters/sharpOgRasterizer.js';
 // Layer 4: Portable Built-in Adapters
 export { FixedClock, SystemClock } from './adapters/systemClock.js';
 export {
@@ -79,6 +81,14 @@ export {
   resolveCallerPrincipal,
 } from './http/authMiddleware.js';
 export {
+  hasPrivateArchiveViewerAccess,
+  parseOgHtmlRoute,
+  renderRouteOgHeadTags,
+  resolveRouteHeadTagsBlock,
+  rewriteHtmlHeadWithOgTags,
+  toAbsoluteOriginUrl,
+} from './http/ogHeadRewrite.js';
+export {
   type AgentTokenRejectedReason,
   type CompiledDocumentContributions,
   type CompiledRoutePrefixMatcher,
@@ -104,6 +114,10 @@ export {
   type MediaUploadRejectedReason,
   normalizeServerRouteTemplate,
   type OAuthFailureReason,
+  type OgImageCache,
+  type OgImageCachePutOptions,
+  type OgImageRasterizeOptions,
+  type OgImageRasterizer,
   type RecordableServerTimingSpanName,
   runPluginScheduledHooks,
   runPluginUserDeletedHooks,
@@ -161,12 +175,18 @@ export {
   validateAndCompilePluginRoutes,
 } from './http/router.js';
 export {
+  computeOgBrandConfigHash,
+  createDynamicOgRouteHandler,
   createPrivacyAndOgRouteHandler,
   type DynamicOgRequestOptions,
   handleDynamicOgRequest,
+  MAX_OG_VIGNETTE_BYTES,
+  PRIVATE_OG_CACHE_CONTROL,
   type PrivacyAndOgRouteHandlerDeps,
+  PUBLIC_OG_CACHE_CONTROL,
   type RenderPrivacyPolicyOptions,
   renderPrivacyPolicyHtml,
+  resolveVignetteDataUri,
 } from './http/routes/privacyAndOgRoutes.js';
 export {
   buildPublicPwaFallbackResponse,

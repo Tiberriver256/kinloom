@@ -1,19 +1,36 @@
 import {
+  type AssetHandler,
+  type CallerPrincipal,
   type Clock,
   type EntityReadStore,
   formatDeceasedLifespan,
+  KINLOOM_OG_DIMENSIONS,
   type KinloomSiteConfig,
+  type MediaStore,
+  type Place,
   parseEntityPayload,
+  type RawPerson,
   renderOgCardSvg,
   resolveBrandSpec,
   resolveRouteOgMetadata,
+  storedRecordToEntityPayload,
 } from '@kinloom/core';
+import { isSafeRelativeMediaKey, matchesMagicBytesForMime } from '../../services/mediaService.js';
 import type { ServerPrivacyDisclosure } from '../documentContributions.js';
+import type { HttpRouteHandler } from '../httpPrimitives.js';
+import { hasPrivateArchiveViewerAccess } from '../ogHeadRewrite.js';
+import type { OgImageCache, OgImageRasterizer } from '../pluginLifecycle.js';
 import { applySecurityHeaders } from '../securityHeaders.js';
 
 const HEX_COLOR_PATTERN = /^#[0-9a-f]{6}$/i;
 const DEFAULT_ZERO_TRACKER_BULLET =
   'This archive embeds zero tracking pixels or behavioral analytics trackers.';
+
+export const MAX_OG_VIGNETTE_BYTES = 512 * 1024;
+export const PUBLIC_OG_CACHE_CONTROL = 'public, max-age=3600, stale-while-revalidate=86400';
+export const PRIVATE_OG_CACHE_CONTROL = 'private, no-store';
+
+const ALLOWED_VIGNETTE_MIMES = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/gif']);
 
 export interface RenderPrivacyPolicyOptions {
   readonly disclosures?: readonly ServerPrivacyDisclosure[];
@@ -183,114 +200,622 @@ ${analyticsBullets}
 `;
 }
 
-export interface DynamicOgRequestOptions {
-  readonly pathname: string;
-  readonly headOnly: boolean;
-  readonly isSecure: boolean;
-  readonly siteConfig: KinloomSiteConfig;
-  readonly repository: Pick<EntityReadStore, 'getEntity'>;
-  readonly clock?: Clock;
+type ParsedDynamicOgPath =
+  | { readonly kind: 'site'; readonly ext: 'png' | 'svg' }
+  | { readonly kind: 'tree'; readonly ext: 'png' | 'svg' }
+  | { readonly kind: 'map'; readonly ext: 'png' | 'svg' }
+  | { readonly kind: 'kinship'; readonly ext: 'png' | 'svg' }
+  | { readonly kind: 'person'; readonly id: string; readonly ext: 'png' | 'svg' }
+  | { readonly kind: 'place'; readonly id: string; readonly ext: 'png' | 'svg' };
+
+function safeDecode(raw: string): string {
+  try {
+    return decodeURIComponent(raw);
+  } catch {
+    return raw;
+  }
 }
 
-function buildSvgResponse(svg: string, headOnly: boolean, isSecure: boolean): Response {
+function parseDynamicOgPath(pathname: string): ParsedDynamicOgPath | null {
+  if (pathname === '/og/site.png') {
+    return { kind: 'site', ext: 'png' };
+  }
+  if (pathname === '/og/site.svg') {
+    return { kind: 'site', ext: 'svg' };
+  }
+  if (pathname === '/og/tree.png') {
+    return { kind: 'tree', ext: 'png' };
+  }
+  if (pathname === '/og/tree.svg') {
+    return { kind: 'tree', ext: 'svg' };
+  }
+  if (pathname === '/og/map.png') {
+    return { kind: 'map', ext: 'png' };
+  }
+  if (pathname === '/og/map.svg') {
+    return { kind: 'map', ext: 'svg' };
+  }
+  if (pathname === '/og/kinship.png') {
+    return { kind: 'kinship', ext: 'png' };
+  }
+  if (pathname === '/og/kinship.svg') {
+    return { kind: 'kinship', ext: 'svg' };
+  }
+
+  const personMatch = pathname.match(/^\/og\/person\/([^/]+)\.(png|svg)$/);
+  if (personMatch?.[1] && (personMatch[2] === 'png' || personMatch[2] === 'svg')) {
+    return { kind: 'person', id: safeDecode(personMatch[1]), ext: personMatch[2] };
+  }
+
+  const placeMatch = pathname.match(/^\/og\/place\/([^/]+)\.(png|svg)$/);
+  if (placeMatch?.[1] && (placeMatch[2] === 'png' || placeMatch[2] === 'svg')) {
+    return { kind: 'place', id: safeDecode(placeMatch[1]), ext: placeMatch[2] };
+  }
+
+  return null;
+}
+
+function toCanonicalPngPath(parsed: ParsedDynamicOgPath): string {
+  switch (parsed.kind) {
+    case 'site':
+      return '/og/site.png';
+    case 'tree':
+      return '/og/tree.png';
+    case 'map':
+      return '/og/map.png';
+    case 'kinship':
+      return '/og/kinship.png';
+    case 'person':
+      return `/og/person/${encodeURIComponent(parsed.id)}.png`;
+    case 'place':
+      return `/og/place/${encodeURIComponent(parsed.id)}.png`;
+  }
+}
+
+export function computeOgBrandConfigHash(siteConfig: KinloomSiteConfig): string {
+  const input = JSON.stringify({
+    site: siteConfig.site,
+    theme: siteConfig.theme,
+    brand: siteConfig.brand,
+    privacy: siteConfig.privacy,
+  });
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < input.length; i += 1) {
+    hash ^= input.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193);
+  }
+  return (hash >>> 0).toString(16).padStart(8, '0');
+}
+
+function bytesToBase64(bytes: Uint8Array): string {
+  let binary = '';
+  const chunkSize = 0x8000;
+  for (let i = 0; i < bytes.byteLength; i += chunkSize) {
+    const chunk = bytes.subarray(i, Math.min(i + chunkSize, bytes.byteLength));
+    let chunkStr = '';
+    for (let j = 0; j < chunk.length; j += 1) {
+      chunkStr += String.fromCharCode(chunk[j] ?? 0);
+    }
+    binary += chunkStr;
+  }
+  return btoa(binary);
+}
+
+async function readStreamWithLimit(
+  stream: ReadableStream<Uint8Array>,
+  maxBytes: number
+): Promise<Uint8Array | null> {
+  const reader = stream.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) {
+        break;
+      }
+      if (!value || value.byteLength === 0) {
+        continue;
+      }
+      total += value.byteLength;
+      if (total > maxBytes) {
+        await reader.cancel().catch(() => undefined);
+        return null;
+      }
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  const merged = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    merged.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return merged;
+}
+
+/**
+ * Resolves a local `mediaStore` portrait or place photo as a base64 data URI.
+ * Strictly blocks external URLs (SSRF prevention), validates relative keys, verifies
+ * image magic bytes, and enforces a 512 KiB size cap.
+ */
+export async function resolveVignetteDataUri(
+  candidateUrl: string | null | undefined,
+  mediaStore?: MediaStore,
+  maxBytes: number = MAX_OG_VIGNETTE_BYTES
+): Promise<string | undefined> {
+  if (!candidateUrl || !mediaStore) {
+    return undefined;
+  }
+  const trimmed = candidateUrl.trim();
+  if (
+    !trimmed ||
+    trimmed.includes('://') ||
+    trimmed.startsWith('//') ||
+    trimmed.includes(':') ||
+    trimmed.includes('?') ||
+    trimmed.includes('#')
+  ) {
+    return undefined;
+  }
+
+  const normalized = trimmed.startsWith('/') ? trimmed.slice(1) : trimmed;
+  if (!isSafeRelativeMediaKey(normalized)) {
+    return undefined;
+  }
+
+  const candidateKeys =
+    normalized.startsWith('media/') || normalized.startsWith('sources/')
+      ? [normalized]
+      : [`media/${normalized}`, normalized];
+
+  for (const key of candidateKeys) {
+    const obj = await mediaStore.get(key);
+    if (!obj) {
+      continue;
+    }
+    const normalizedMime = obj.contentType.split(';')[0]?.trim().toLowerCase() ?? '';
+    if (!ALLOWED_VIGNETTE_MIMES.has(normalizedMime) || obj.sizeBytes <= 0 || obj.sizeBytes > maxBytes) {
+      await obj.body.cancel().catch(() => undefined);
+      return undefined;
+    }
+    const bytes = await readStreamWithLimit(obj.body, maxBytes);
+    if (!bytes || bytes.byteLength === 0) {
+      return undefined;
+    }
+    if (!matchesMagicBytesForMime(normalizedMime, bytes)) {
+      return undefined;
+    }
+    return `data:${normalizedMime};base64,${bytesToBase64(bytes)}`;
+  }
+
+  return undefined;
+}
+
+export interface DynamicOgRequestOptions {
+  readonly pathname: string;
+  readonly origin?: string | undefined;
+  readonly headOnly: boolean;
+  readonly isSecure: boolean;
+  readonly mode?: 'private' | 'public' | undefined;
+  readonly principal?: CallerPrincipal | undefined;
+  readonly siteConfig: KinloomSiteConfig;
+  readonly repository: Pick<EntityReadStore, 'getEntity'> &
+    Partial<Pick<EntityReadStore, 'getEntityBySlug' | 'getHeadRevisionId'>>;
+  readonly mediaStore?: MediaStore | undefined;
+  readonly assetHandler?: AssetHandler | undefined;
+  readonly ogImageRasterizer?: OgImageRasterizer | undefined;
+  readonly ogImageCache?: OgImageCache | undefined;
+  readonly waitUntil?: ((promise: Promise<unknown>) => void) | undefined;
+  readonly clock?: Clock | undefined;
+}
+
+function buildPngResponse(params: {
+  bytes: Uint8Array;
+  headOnly: boolean;
+  isSecure: boolean;
+  cacheControl: string;
+  cacheHeader?: 'hit' | 'miss' | 'bypass';
+}): Response {
+  const headers: Record<string, string> = {
+    'content-type': 'image/png',
+    'cache-control': params.cacheControl,
+    'referrer-policy': 'same-origin',
+  };
+  if (params.cacheHeader) {
+    headers['x-kinloom-og-cache'] = params.cacheHeader;
+  }
+  const bodyBuffer = new Uint8Array(params.bytes).buffer;
   return applySecurityHeaders(
-    new Response(headOnly ? null : svg, {
+    new Response(params.headOnly ? null : bodyBuffer, {
       status: 200,
-      headers: {
-        'content-type': 'image/svg+xml; charset=utf-8',
-        'cache-control': 'public, max-age=3600',
-        'referrer-policy': 'same-origin',
-      },
+      headers,
     }),
+    { isSecure: params.isSecure }
+  );
+}
+
+function buildPrivateForbiddenOgResponse(headOnly: boolean, isSecure: boolean): Response {
+  return applySecurityHeaders(
+    new Response(
+      headOnly ? null : JSON.stringify({ error: { code: 'FORBIDDEN', message: 'Authentication required.' } }),
+      {
+        status: 403,
+        headers: {
+          'content-type': 'application/json; charset=utf-8',
+          'cache-control': PRIVATE_OG_CACHE_CONTROL,
+          'referrer-policy': 'same-origin',
+        },
+      }
+    ),
     { isSecure }
   );
 }
 
-/**
- * Renders privacy-safe dynamic 1200x630 Open Graph SVG cards for:
- *   - GET /og/site.svg
- *   - GET /og/person/:id.svg (strictly falls back to site OG card if person is living or not found)
- *
- * Returns null if the pathname does not match an OG route.
- */
-export async function handleDynamicOgRequest(options: DynamicOgRequestOptions): Promise<Response | null> {
-  const { pathname, headOnly, isSecure, siteConfig, repository, clock } = options;
+async function buildFallbackOgPngResponse(params: {
+  assetHandler?: AssetHandler | undefined;
+  origin: string;
+  headOnly: boolean;
+  isSecure: boolean;
+  cacheControl: string;
+}): Promise<Response> {
+  if (params.assetHandler) {
+    try {
+      const assetUrl = new URL('/og-default.png', params.origin);
+      const assetRes = await params.assetHandler.fetch(
+        new Request(assetUrl.toString(), { method: params.headOnly ? 'HEAD' : 'GET' })
+      );
+      const contentType = assetRes.headers.get('content-type')?.toLowerCase() ?? '';
+      if (assetRes.ok && contentType.includes('image/png')) {
+        const headers = new Headers(assetRes.headers);
+        headers.set('content-type', 'image/png');
+        headers.set('cache-control', params.cacheControl);
+        headers.set('referrer-policy', 'same-origin');
+        return applySecurityHeaders(
+          new Response(params.headOnly ? null : assetRes.body, {
+            status: 200,
+            headers,
+          }),
+          { isSecure: params.isSecure }
+        );
+      }
+      await assetRes.body?.cancel().catch(() => undefined);
+    } catch {
+      // Fall through to redirect fallback below.
+    }
+  }
+
+  return applySecurityHeaders(
+    new Response(null, {
+      status: 302,
+      headers: {
+        location: '/og-default.png',
+        'cache-control': 'no-store',
+        'referrer-policy': 'same-origin',
+      },
+    }),
+    { isSecure: params.isSecure }
+  );
+}
+
+async function lookupPerson(
+  repository: DynamicOgRequestOptions['repository'],
+  id: string
+): Promise<RawPerson | null> {
+  const byId = await repository.getEntity('person', id);
+  if (byId && !byId.deleted_at) {
+    return parseEntityPayload('person', storedRecordToEntityPayload(byId));
+  }
+  if (repository.getEntityBySlug) {
+    const bySlug = await repository.getEntityBySlug('person', id);
+    if (bySlug && !bySlug.deleted_at) {
+      return parseEntityPayload('person', bySlug.data);
+    }
+  }
+  return null;
+}
+
+async function lookupPlace(
+  repository: DynamicOgRequestOptions['repository'],
+  id: string
+): Promise<Place | null> {
+  const byId = await repository.getEntity('place', id);
+  if (byId && !byId.deleted_at) {
+    return parseEntityPayload('place', storedRecordToEntityPayload(byId));
+  }
+  if (repository.getEntityBySlug) {
+    const bySlug = await repository.getEntityBySlug('place', id);
+    if (bySlug && !bySlug.deleted_at) {
+      return parseEntityPayload('place', bySlug.data);
+    }
+  }
+  return null;
+}
+
+function renderSiteCardSvg(siteConfig: KinloomSiteConfig): string {
   const spec = resolveBrandSpec(siteConfig);
-
-  if (pathname === '/og/site.svg') {
-    const svg = renderOgCardSvg({
-      title: spec.title,
-      subtitle: spec.subtitle,
-      metadataLine: spec.metadataLine,
-      footerCredit: spec.footerCredit,
-      surface: spec.surface,
-      accent: spec.accent,
-    });
-    return buildSvgResponse(svg, headOnly, isSecure);
-  }
-
-  const personMatch = pathname.match(/^\/og\/person\/([^/]+)\.svg$/);
-  const rawPersonId = personMatch?.[1];
-  if (!rawPersonId) {
-    return null;
-  }
-
-  let personId: string;
-  try {
-    personId = decodeURIComponent(rawPersonId);
-  } catch {
-    personId = rawPersonId;
-  }
-
-  const entity = await repository.getEntity('person', personId);
-  const person =
-    entity && !entity.deleted_at && 'data' in entity ? parseEntityPayload('person', entity.data) : null;
-  const refYear = siteConfig.privacy.referenceYear ?? clock?.currentYear();
-  const ogMeta = resolveRouteOgMetadata({
-    siteConfig,
-    person,
-    ...(refYear !== undefined ? { referenceYear: refYear } : {}),
-  });
-
-  // Living or missing people strictly render the generic site-level OG card
-  if (!person || ogMeta.redacted) {
-    const fallbackSvg = renderOgCardSvg({
-      title: spec.title,
-      subtitle: spec.subtitle,
-      metadataLine: spec.metadataLine,
-      footerCredit: spec.footerCredit,
-      surface: spec.surface,
-      accent: spec.accent,
-    });
-    return buildSvgResponse(fallbackSvg, headOnly, isSecure);
-  }
-
-  const lifespan = formatDeceasedLifespan(person);
-  const svg = renderOgCardSvg({
-    kicker: spec.title,
-    title: person.full_name.trim() || 'Historical Person',
-    subtitle: lifespan,
-    metadataLine: spec.footerCredit ?? 'Built with Kinloom',
+  return renderOgCardSvg({
+    title: spec.title,
+    subtitle: spec.subtitle,
+    metadataLine: spec.metadataLine,
     footerCredit: spec.footerCredit,
     surface: spec.surface,
     accent: spec.accent,
   });
-  return buildSvgResponse(svg, headOnly, isSecure);
+}
+
+/**
+ * Renders privacy-safe dynamic 1200x630 Open Graph PNG cards for:
+ *   - GET /og/site.png (public even on private archives)
+ *   - GET /og/person/:id.png (strictly falls back to site OG card if living or not found; gated on private archives)
+ *   - GET /og/place/:id.png (gated on private archives)
+ *   - GET /og/tree.png, /og/map.png, /og/kinship.png (gated on private archives)
+ *
+ * Legacy `/og/*.svg` requests redirect (301) to `.png` only when `mode === 'public'` and return `404`
+ * when `mode === 'private'` so legacy bookmarks cannot bypass the private gate.
+ *
+ * Returns null if the pathname does not match an OG route.
+ */
+export async function handleDynamicOgRequest(options: DynamicOgRequestOptions): Promise<Response | null> {
+  const {
+    pathname,
+    headOnly,
+    isSecure,
+    siteConfig,
+    repository,
+    mediaStore,
+    assetHandler,
+    ogImageRasterizer,
+    ogImageCache,
+    waitUntil,
+    clock,
+  } = options;
+  const mode = options.mode ?? 'private';
+  const origin = options.origin ?? 'https://archive.example.test';
+  const parsed = parseDynamicOgPath(pathname);
+  if (!parsed) {
+    return null;
+  }
+
+  // Legacy .svg compatibility: redirect only on public archives, 404 on private archives.
+  if (parsed.ext === 'svg') {
+    if (mode === 'public') {
+      return applySecurityHeaders(
+        new Response(null, {
+          status: 301,
+          headers: {
+            location: toCanonicalPngPath(parsed),
+            'cache-control': 'public, max-age=3600',
+            'referrer-policy': 'same-origin',
+          },
+        }),
+        { isSecure }
+      );
+    }
+    return applySecurityHeaders(
+      new Response(headOnly ? null : 'Not Found', {
+        status: 404,
+        headers: {
+          'content-type': 'text/plain; charset=utf-8',
+          'cache-control': PRIVATE_OG_CACHE_CONTROL,
+          'referrer-policy': 'same-origin',
+        },
+      }),
+      { isSecure }
+    );
+  }
+
+  const isPublicSiteCard = parsed.kind === 'site';
+  const isPrivateModeNonSite = mode === 'private' && !isPublicSiteCard;
+
+  if (isPrivateModeNonSite) {
+    const principal: CallerPrincipal = options.principal ?? { kind: 'anonymous' };
+    if (!hasPrivateArchiveViewerAccess(principal)) {
+      return buildPrivateForbiddenOgResponse(headOnly, isSecure);
+    }
+  }
+
+  const cacheControl = isPrivateModeNonSite ? PRIVATE_OG_CACHE_CONTROL : PUBLIC_OG_CACHE_CONTROL;
+  const canUseSharedCache = !isPrivateModeNonSite && Boolean(ogImageCache);
+
+  let cacheKey: string | null = null;
+  if (canUseSharedCache && ogImageCache) {
+    const headRev = repository.getHeadRevisionId ? await repository.getHeadRevisionId() : 0;
+    const brandHash = computeOgBrandConfigHash(siteConfig);
+    const routeSegment =
+      parsed.kind === 'person' || parsed.kind === 'place'
+        ? `${parsed.kind}/${encodeURIComponent(parsed.id)}`
+        : parsed.kind;
+    cacheKey = `og/v1/${routeSegment}/r${headRev}-${brandHash}.png`;
+
+    let cached: Uint8Array | null = null;
+    try {
+      cached = await ogImageCache.get(cacheKey);
+    } catch {
+      // Cache read failure should never fail the OG image response.
+      cached = null;
+    }
+    if (cached) {
+      return buildPngResponse({
+        bytes: cached,
+        headOnly,
+        isSecure,
+        cacheControl,
+        cacheHeader: 'hit',
+      });
+    }
+  }
+
+  if (!ogImageRasterizer) {
+    return buildFallbackOgPngResponse({
+      assetHandler,
+      origin,
+      headOnly,
+      isSecure,
+      cacheControl,
+    });
+  }
+
+  const spec = resolveBrandSpec(siteConfig);
+  let svg: string;
+
+  if (parsed.kind === 'site') {
+    svg = renderSiteCardSvg(siteConfig);
+  } else if (parsed.kind === 'tree') {
+    svg = renderOgCardSvg({
+      kicker: spec.title,
+      title: 'Family Tree',
+      subtitle: `Interactive pedigree and lineage explorer for ${spec.title}`,
+      metadataLine: spec.metadataLine || spec.footerCredit || 'Built with Kinloom',
+      footerCredit: spec.footerCredit,
+      surface: spec.surface,
+      accent: spec.accent,
+    });
+  } else if (parsed.kind === 'map') {
+    svg = renderOgCardSvg({
+      kicker: spec.title,
+      title: 'Migration Map',
+      subtitle: `Geographic places and family journeys in ${spec.title}`,
+      metadataLine: spec.metadataLine || spec.footerCredit || 'Built with Kinloom',
+      footerCredit: spec.footerCredit,
+      surface: spec.surface,
+      accent: spec.accent,
+    });
+  } else if (parsed.kind === 'kinship') {
+    svg = renderOgCardSvg({
+      kicker: spec.title,
+      title: 'Kinship Finder',
+      subtitle: `Explore family relationships across ${spec.title}`,
+      metadataLine: spec.metadataLine || spec.footerCredit || 'Built with Kinloom',
+      footerCredit: spec.footerCredit,
+      surface: spec.surface,
+      accent: spec.accent,
+    });
+  } else if (parsed.kind === 'place') {
+    const place = await lookupPlace(repository, parsed.id);
+    if (!place) {
+      svg = renderSiteCardSvg(siteConfig);
+    } else {
+      const placeName = place.full_name.trim() || place.name.trim() || 'Historical Place';
+      const subtitle = place.summary?.trim() || `${place.place_type} in ${spec.title}`;
+      const vignetteDataUri = await resolveVignetteDataUri(place.photo_url, mediaStore);
+      svg = renderOgCardSvg({
+        kicker: spec.title,
+        title: placeName,
+        subtitle,
+        metadataLine: spec.footerCredit ?? 'Built with Kinloom',
+        footerCredit: spec.footerCredit,
+        surface: spec.surface,
+        accent: spec.accent,
+        ...(vignetteDataUri ? { vignetteDataUri } : {}),
+      });
+    }
+  } else {
+    const person = await lookupPerson(repository, parsed.id);
+    const refYear = siteConfig.privacy.referenceYear ?? clock?.currentYear();
+    const ogMeta = resolveRouteOgMetadata({
+      siteConfig,
+      route: { kind: 'person', id: parsed.id },
+      person,
+      ...(refYear !== undefined ? { referenceYear: refYear } : {}),
+    });
+
+    // Living or missing people strictly render the generic site-level OG card without portraits
+    if (!person || ogMeta.redacted) {
+      svg = renderSiteCardSvg(siteConfig);
+    } else {
+      const lifespan = formatDeceasedLifespan(person);
+      const portraitCandidate = person.thumb_url?.trim() || person.portrait_url?.trim() || null;
+      const vignetteDataUri = await resolveVignetteDataUri(portraitCandidate, mediaStore);
+      svg = renderOgCardSvg({
+        kicker: spec.title,
+        title: person.full_name.trim() || 'Historical Person',
+        subtitle: lifespan,
+        metadataLine: spec.footerCredit ?? 'Built with Kinloom',
+        footerCredit: spec.footerCredit,
+        surface: spec.surface,
+        accent: spec.accent,
+        ...(vignetteDataUri ? { vignetteDataUri } : {}),
+      });
+    }
+  }
+
+  let pngBytes: Uint8Array;
+  try {
+    pngBytes = await ogImageRasterizer.rasterizeSvgToPng(svg, {
+      width: KINLOOM_OG_DIMENSIONS.width,
+      height: KINLOOM_OG_DIMENSIONS.height,
+    });
+  } catch {
+    return buildFallbackOgPngResponse({
+      assetHandler,
+      origin,
+      headOnly,
+      isSecure,
+      cacheControl,
+    });
+  }
+
+  if (canUseSharedCache && ogImageCache && cacheKey) {
+    try {
+      await ogImageCache.put(cacheKey, pngBytes, waitUntil ? { waitUntil } : undefined);
+    } catch {
+      // Cache write failure should never fail the OG image response.
+    }
+  }
+
+  return buildPngResponse({
+    bytes: pngBytes,
+    headOnly,
+    isSecure,
+    cacheControl,
+    cacheHeader: canUseSharedCache ? 'miss' : 'bypass',
+  });
 }
 
 export interface PrivacyAndOgRouteHandlerDeps {
   readonly siteConfig: KinloomSiteConfig;
-  readonly entityStore: Pick<EntityReadStore, 'getEntity'>;
+  readonly entityStore: Pick<EntityReadStore, 'getEntity'> &
+    Partial<Pick<EntityReadStore, 'getEntityBySlug' | 'getHeadRevisionId'>>;
   readonly clock: Clock;
+  readonly mode?: 'private' | 'public' | undefined;
+  readonly mediaStore?: MediaStore | undefined;
+  readonly assetHandler?: AssetHandler | undefined;
+  readonly ogImageRasterizer?: OgImageRasterizer | undefined;
+  readonly ogImageCache?: OgImageCache | undefined;
   readonly privacyDisclosures?: readonly ServerPrivacyDisclosure[] | undefined;
 }
 
+/**
+ * Pre-authentication handler serving `/privacy` and public `/og/site.png`
+ * (plus public-mode `/og/site.svg` redirect). All entity and explorer-view
+ * `/og/*` routes are handled after `resolveCallerPrincipal` by
+ * {@link createDynamicOgRouteHandler}.
+ */
 export function createPrivacyAndOgRouteHandler(
   deps: PrivacyAndOgRouteHandlerDeps
-): (params: { pathname: string; method: string; isSecure: boolean }) => Promise<Response | null> {
-  const { siteConfig, entityStore, clock, privacyDisclosures } = deps;
+): (params: {
+  pathname: string;
+  origin?: string | undefined;
+  method: string;
+  isSecure: boolean;
+  waitUntil?: ((promise: Promise<unknown>) => void) | undefined;
+}) => Promise<Response | null> {
+  const {
+    siteConfig,
+    entityStore,
+    clock,
+    mode = 'private',
+    mediaStore,
+    assetHandler,
+    ogImageRasterizer,
+    ogImageCache,
+    privacyDisclosures,
+  } = deps;
 
-  return async ({ pathname, method, isSecure }) => {
+  return async ({ pathname, origin, method, isSecure, waitUntil }) => {
     if (method !== 'GET' && method !== 'HEAD') {
       return null;
     }
@@ -310,17 +835,69 @@ export function createPrivacyAndOgRouteHandler(
       });
     }
 
-    if (siteConfig.brand?.dynamicOg && pathname.startsWith('/og/')) {
+    if (siteConfig.brand?.dynamicOg && (pathname === '/og/site.png' || pathname === '/og/site.svg')) {
       return handleDynamicOgRequest({
         pathname,
+        origin,
         headOnly: method === 'HEAD',
         isSecure,
+        mode,
         siteConfig,
         repository: entityStore,
+        mediaStore,
+        assetHandler,
+        ogImageRasterizer,
+        ogImageCache,
+        waitUntil,
         clock,
       });
     }
 
     return null;
+  };
+}
+
+/**
+ * Post-authentication handler for dynamic `/og/*` entity and explorer-view routes
+ * (`/og/person/:id.png`, `/og/place/:id.png`, `/og/tree.png`, `/og/map.png`, `/og/kinship.png`,
+ * and legacy `/og/*.svg`). Enforces the private-mode viewer gate after `resolveCallerPrincipal`.
+ */
+export function createDynamicOgRouteHandler(
+  deps: Omit<PrivacyAndOgRouteHandlerDeps, 'privacyDisclosures'>
+): HttpRouteHandler {
+  const {
+    siteConfig,
+    entityStore,
+    clock,
+    mode = 'private',
+    mediaStore,
+    assetHandler,
+    ogImageRasterizer,
+    ogImageCache,
+  } = deps;
+
+  return async (ctx) => {
+    if (ctx.method !== 'GET' && ctx.method !== 'HEAD') {
+      return null;
+    }
+    if (!siteConfig.brand?.dynamicOg || !ctx.pathname.startsWith('/og/')) {
+      return null;
+    }
+
+    return handleDynamicOgRequest({
+      pathname: ctx.pathname,
+      origin: ctx.url.origin,
+      headOnly: ctx.method === 'HEAD',
+      isSecure: ctx.isSecure,
+      mode,
+      principal: ctx.auth.principal,
+      siteConfig,
+      repository: entityStore,
+      mediaStore,
+      assetHandler,
+      ogImageRasterizer,
+      ogImageCache,
+      clock,
+    });
   };
 }

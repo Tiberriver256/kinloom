@@ -142,7 +142,9 @@ describe('Cloudflare Web Analytics (RUM) optional plugin module', () => {
         'cloudflareinsights.com'
       );
       const homeHtml = await homeRes.text();
-      expect(homeHtml, cfg.label).toBe(SAMPLE_SPA_HTML);
+      expect(homeHtml, cfg.label).toContain('<div id="root"></div>');
+      expect(homeHtml, cfg.label).toContain('property="og:title"');
+      expect(homeHtml, cfg.label).not.toContain('<script');
       expect(homeHtml, cfg.label).not.toContain('cloudflareinsights');
 
       const personRes = await server.fetch(new Request(`${ORIGIN}/people/arthur-alder`));
@@ -276,9 +278,9 @@ describe('Cloudflare Web Analytics (RUM) optional plugin module', () => {
     expect(healthRes.headers.get('content-security-policy')).toBe(DEFAULT_CONTENT_SECURITY_POLICY);
     expect(await healthRes.text()).not.toContain('<script');
 
-    // Dynamic OG SVG stays unmodified with default CSP.
-    const ogRes = await server.fetch(new Request(`${ORIGIN}/og/site.svg`));
-    expect(ogRes.status).toBe(200);
+    // Dynamic OG PNG stays unmodified with default CSP.
+    const ogRes = await server.fetch(new Request(`${ORIGIN}/og/site.png`));
+    expect([200, 302]).toContain(ogRes.status);
     expect(ogRes.headers.get('content-security-policy')).toBe(DEFAULT_CONTENT_SECURITY_POLICY);
     expect(await ogRes.text()).not.toContain('<script');
 

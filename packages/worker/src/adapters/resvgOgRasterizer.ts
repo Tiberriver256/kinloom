@@ -1,0 +1,98 @@
+import { KINLOOM_OG_DIMENSIONS } from '@kinloom/core';
+import type { OgImageRasterizeOptions, OgImageRasterizer } from '@kinloom/server';
+import { type InitInput, initWasm, Resvg } from '@resvg/resvg-wasm';
+import { getBundledOgFontBuffers } from './ogFontData.js';
+
+export interface ResvgOgImageRasterizerOptions {
+  /**
+   * Optional pre-compiled `WebAssembly.Module`, WASM bytes, or async loader.
+   * When omitted in Node.js runtimes, the adapter resolves `@resvg/resvg-wasm/index_bg.wasm`
+   * from `node_modules` automatically.
+   */
+  readonly wasmModule?: InitInput | (() => Promise<InitInput>) | undefined;
+  readonly fontBuffers?: readonly Uint8Array[] | undefined;
+}
+
+let wasmInitPromise: Promise<void> | null = null;
+
+interface NodeProcessWithBuiltin {
+  readonly versions?: { readonly node?: string };
+  readonly getBuiltinModule?: (id: string) => unknown;
+}
+
+async function loadDefaultResvgWasmInput(): Promise<InitInput> {
+  const proc = (globalThis as { readonly process?: NodeProcessWithBuiltin }).process;
+  if (proc?.versions?.node && typeof proc.getBuiltinModule === 'function') {
+    const nodeModule = proc.getBuiltinModule('node:module') as
+      | { createRequire: (url: string) => { resolve: (id: string) => string } }
+      | undefined;
+    const nodeFs = proc.getBuiltinModule('node:fs') as
+      | { readFileSync: (path: string) => Uint8Array }
+      | undefined;
+    if (nodeModule && nodeFs) {
+      const require = nodeModule.createRequire(import.meta.url);
+      const wasmPath = require.resolve('@resvg/resvg-wasm/index_bg.wasm');
+      const bytes = nodeFs.readFileSync(wasmPath);
+      return new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    }
+  }
+
+  throw new Error('Resvg WASM module must be provided via wasmModule option when running outside Node.js.');
+}
+
+async function ensureResvgWasmInitialized(
+  wasmModule?: InitInput | (() => Promise<InitInput>)
+): Promise<void> {
+  if (!wasmInitPromise) {
+    wasmInitPromise = (async () => {
+      const input =
+        typeof wasmModule === 'function'
+          ? await wasmModule()
+          : wasmModule !== undefined
+            ? wasmModule
+            : await loadDefaultResvgWasmInput();
+      await initWasm(input);
+    })().catch((error: unknown) => {
+      wasmInitPromise = null;
+      throw error;
+    });
+  }
+  await wasmInitPromise;
+}
+
+/**
+ * Cloudflare Workers-compatible on-demand SVG-to-PNG rasterizer powered by `@resvg/resvg-wasm`
+ * with bundled subsetted Newsreader and IBM Plex Mono TrueType fonts.
+ */
+export function createResvgOgImageRasterizer(options?: ResvgOgImageRasterizerOptions): OgImageRasterizer {
+  return {
+    async rasterizeSvgToPng(svg: string, renderOptions?: OgImageRasterizeOptions): Promise<Uint8Array> {
+      await ensureResvgWasmInitialized(options?.wasmModule);
+      const width = renderOptions?.width ?? KINLOOM_OG_DIMENSIONS.width;
+      const fonts = options?.fontBuffers ?? getBundledOgFontBuffers();
+      const resvg = new Resvg(svg, {
+        fitTo: {
+          mode: 'width',
+          value: width,
+        },
+        font: {
+          fontBuffers: [...fonts],
+          defaultFontFamily: 'Newsreader',
+          serifFamily: 'Newsreader',
+          monospaceFamily: 'IBM Plex Mono',
+        },
+      });
+      try {
+        const rendered = resvg.render();
+        try {
+          const png = rendered.asPng();
+          return new Uint8Array(png.buffer, png.byteOffset, png.byteLength);
+        } finally {
+          rendered.free();
+        }
+      } finally {
+        resvg.free();
+      }
+    },
+  };
+}

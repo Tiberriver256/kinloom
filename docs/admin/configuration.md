@@ -108,7 +108,7 @@ Kinloom validates `kinloom.config.yaml` against `KinloomSiteConfigSchema` (`pack
 | `brand.markSvg` | `string` | Optional | Path to a custom SVG mark embedded by `kinloom brandkit`. |
 | `brand.vignetteImage` | `string` | Optional | Path to an archival vignette image for split-layout Open Graph cards. |
 | `brand.showFooterCredit` | `boolean` | Default `true` | Controls whether `site.footerCredit` renders in the footer. |
-| `brand.dynamicOg` | `boolean` | Default `false` | Enables dynamic `/og/person/:id.svg` preview cards for confirmed-deceased people. |
+| `brand.dynamicOg` | `boolean` | Default `false` | Enables on-demand `1200x630` PNG Open Graph cards at `/og/site.png`, `/og/person/:id.png` (confirmed-deceased people with embedded portraits), `/og/place/:id.png`, `/og/tree.png`, `/og/map.png`, and `/og/kinship.png`, plus HTML `<head>` meta rewriting. On `private` archives, `/og/site.png` remains public while unauthenticated requests to entity or view cards return HTTP `403` with `cache-control: private, no-store` and HTML `<head>` emits generic site metadata. |
 
 ### Lineage, map, and timeline keys
 

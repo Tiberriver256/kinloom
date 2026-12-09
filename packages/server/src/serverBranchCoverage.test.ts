@@ -2950,35 +2950,50 @@ describe('router, mediaAndTalkRoutes, and privacyAndOgRoutes branch coverage', (
       privacy: { ...siteConfig.privacy, referenceYear: undefined },
       brand: { dynamicOg: true, showFooterCredit: false },
     });
+    const capturedOgSvgs: string[] = [];
+    const stubPng = Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+    const stubRasterizer = {
+      async rasterizeSvgToPng(svg: string) {
+        capturedOgSvgs.push(svg);
+        return stubPng;
+      },
+    };
     const headSiteOg = await handleDynamicOgRequest({
-      pathname: '/og/site.svg',
+      pathname: '/og/site.png',
       headOnly: true,
       isSecure: true,
+      mode: 'public',
       siteConfig: siteConfigNoRefYear,
       repository: ogRepo,
+      ogImageRasterizer: stubRasterizer,
       clock,
     });
     expect(headSiteOg?.status).toBe(200);
     expect(await headSiteOg?.text()).toBe('');
 
     const deletedOg = await handleDynamicOgRequest({
-      pathname: '/og/person/per_og_del.svg',
+      pathname: '/og/person/per_og_del.png',
       headOnly: false,
       isSecure: true,
+      mode: 'public',
       siteConfig: siteConfigNoRefYear,
       repository: ogRepo,
+      ogImageRasterizer: stubRasterizer,
       clock,
     });
     expect(deletedOg?.status).toBe(200);
 
     const blankNameOg = await handleDynamicOgRequest({
-      pathname: '/og/person/per_og_blank.svg',
+      pathname: '/og/person/per_og_blank.png',
       headOnly: false,
       isSecure: true,
+      mode: 'public',
       siteConfig: siteConfigNoRefYear,
       repository: ogRepo,
+      ogImageRasterizer: stubRasterizer,
       clock,
     });
-    expect(await blankNameOg?.text()).toContain('Historical Person');
+    expect(blankNameOg?.status).toBe(200);
+    expect(capturedOgSvgs.at(-1)).toContain('Historical Person');
   });
 });

@@ -94,7 +94,7 @@ export function matchesMagicBytesForMime(mimeType: string, bytes: Uint8Array): b
 const SAFE_MEDIA_SEGMENT_PATTERN = /^[a-zA-Z0-9._-]+$/;
 const MAX_MEDIA_PATH_SEGMENTS = 8;
 
-function isSafeRelativeMediaKey(key: string): boolean {
+export function isSafeRelativeMediaKey(key: string): boolean {
   if (!key || key.startsWith('/') || key.endsWith('/') || key.includes('\\') || key.includes('\0')) {
     return false;
   }

@@ -1,9 +1,69 @@
-import { asRevisionId, parseKinloomConfig, type RawPerson, toEntityPayload } from '@kinloom/core';
-import { describe, expect, it } from 'vitest';
-import { createInMemoryServerPorts } from '../adapters/inMemory.js';
+import {
+  type AssetHandler,
+  asRevisionId,
+  asSha256Hex,
+  type Place,
+  parseKinloomConfig,
+  type RawPerson,
+  toEntityPayload,
+} from '@kinloom/core';
+import { describe, expect, it, vi } from 'vitest';
+import { createInMemoryServerPorts, InMemoryOgImageCache } from '../adapters/inMemory.js';
+import { createSharpOgImageRasterizer } from '../adapters/sharpOgRasterizer.js';
+import { sha256Hex } from '../crypto.js';
+import type { OgImageRasterizer } from './pluginLifecycle.js';
 import { createKinloomServer } from './router.js';
+import {
+  MAX_OG_VIGNETTE_BYTES,
+  PRIVATE_OG_CACHE_CONTROL,
+  PUBLIC_OG_CACHE_CONTROL,
+  resolveVignetteDataUri,
+} from './routes/privacyAndOgRoutes.js';
+import { PROD_SESSION_COOKIE_NAME, signSessionToken } from './session.js';
 
-function makeDynamicOgSiteConfig() {
+const PNG_MAGIC = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a] as const;
+
+// Minimal valid 1x1 PNG (67 bytes) for synthetic portraits and fallback assets.
+const TINY_PNG_BYTES = Uint8Array.from([
+  0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52, 0x00, 0x00,
+  0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x02, 0x00, 0x00, 0x00, 0x90, 0x77, 0x53, 0xde, 0x00, 0x00, 0x00,
+  0x0c, 0x49, 0x44, 0x41, 0x54, 0x08, 0xd7, 0x63, 0xf8, 0xcf, 0xc0, 0x00, 0x00, 0x03, 0x01, 0x01, 0x00, 0x18,
+  0xdd, 0x8d, 0xb0, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82,
+]);
+
+const WORKER_SPA_INDEX_HTML = `<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <title>Family Archive</title>
+    <meta name="description" content="Generic placeholder" />
+    <meta property="og:title" content="Old Title" />
+    <meta name="twitter:card" content="summary" />
+  </head>
+  <body>
+    <div id="root"></div>
+  </body>
+</html>`;
+
+function createStubAssetHandler(options?: { includeOgDefault?: boolean }): AssetHandler {
+  return {
+    async fetch(request: Request): Promise<Response> {
+      const url = new URL(request.url);
+      if (url.pathname === '/og-default.png' && options?.includeOgDefault !== false) {
+        return new Response(request.method === 'HEAD' ? null : new Uint8Array(TINY_PNG_BYTES).buffer, {
+          status: 200,
+          headers: { 'content-type': 'image/png' },
+        });
+      }
+      return new Response(request.method === 'HEAD' ? null : WORKER_SPA_INDEX_HTML, {
+        status: 200,
+        headers: { 'content-type': 'text/html; charset=utf-8' },
+      });
+    },
+  };
+}
+
+function makeDynamicOgSiteConfig(dynamicOg = true) {
   return parseKinloomConfig({
     schemaVersion: 1,
     site: {
@@ -13,7 +73,7 @@ function makeDynamicOgSiteConfig() {
       footerCredit: 'Built with Kinloom',
     },
     theme: { accent: '#2F5245' },
-    brand: { dynamicOg: true },
+    brand: { dynamicOg },
     privacy: {
       livingCutoffYears: 101,
       referenceYear: 2026,
@@ -21,7 +81,14 @@ function makeDynamicOgSiteConfig() {
   });
 }
 
-describe('portable /privacy and /og/* routes on createKinloomServer', () => {
+function hasPngMagicBytes(bytes: Uint8Array): boolean {
+  if (bytes.byteLength < PNG_MAGIC.length) {
+    return false;
+  }
+  return PNG_MAGIC.every((b, idx) => bytes[idx] === b);
+}
+
+describe('portable /privacy, /og/*.png, and HTML head rewriting on createKinloomServer', () => {
   const origin = 'https://archive.example.test';
   const sessionSecret = '0123456789abcdef0123456789abcdef';
 
@@ -39,8 +106,8 @@ describe('portable /privacy and /og/* routes on createKinloomServer', () => {
     lineage_group: 'ancestor',
     branch: 'alder',
     has_primary_source: true,
-    portrait_url: null,
-    thumb_url: null,
+    portrait_url: '/media/arthur-portrait.png',
+    thumb_url: '/media/arthur-thumb.png',
   };
 
   const living: RawPerson = {
@@ -57,32 +124,24 @@ describe('portable /privacy and /og/* routes on createKinloomServer', () => {
     lineage_group: 'descendant',
     branch: 'alder',
     has_primary_source: false,
-    portrait_url: null,
-    thumb_url: null,
+    portrait_url: '/media/arthur-portrait.png',
+    thumb_url: '/media/arthur-thumb.png',
   };
 
-  it('serves GET and HEAD /privacy unauthenticated with security headers', async () => {
-    const siteConfig = makeDynamicOgSiteConfig();
-    const ports = createInMemoryServerPorts(siteConfig);
-    const server = createKinloomServer({ siteConfig, ports, sessionSecret, mode: 'private' });
+  const harborPlace: Place = {
+    id: 'plc_harbor_ohio',
+    slug: 'harbor-ohio',
+    name: 'Harbor',
+    full_name: 'Harbor, Ohio',
+    place_type: 'town',
+    parent_id: null,
+    lat: 41.5,
+    lng: -81.7,
+    summary: 'Historic lakefront settlement of the Alder family.',
+    photo_url: '/media/harbor-photo.png',
+  };
 
-    const res = await server.fetch(new Request(`${origin}/privacy`));
-    expect(res.status).toBe(200);
-    expect(res.headers.get('content-type')).toBe('text/html; charset=utf-8');
-    expect(res.headers.get('x-frame-options')).toBe('DENY');
-    expect(res.headers.get('strict-transport-security')).toBe('max-age=31536000; includeSubDomains');
-    const html = await res.text();
-    expect(html).toContain('<title>Privacy Policy | Alder Family Archive</title>');
-    expect(html).toContain('zero advertisements');
-
-    const headRes = await server.fetch(new Request(`${origin}/privacy/`, { method: 'HEAD' }));
-    expect(headRes.status).toBe(200);
-    expect(await headRes.text()).toBe('');
-  });
-
-  it('serves /og/site.svg and /og/person/:id.svg with strict living-person redaction', async () => {
-    const siteConfig = makeDynamicOgSiteConfig();
-    const ports = createInMemoryServerPorts(siteConfig);
+  async function seedArchive(ports: ReturnType<typeof createInMemoryServerPorts>) {
     await ports.repository.commitAtomicMutations({
       batch_id: null,
       author: { author_id: 'seed', author_name: 'Seed', author_type: 'system_seed' },
@@ -110,28 +169,609 @@ describe('portable /privacy and /og/* routes on createKinloomServer', () => {
           before_json: null,
           after_json: toEntityPayload(living),
         },
+        {
+          entity_type: 'place',
+          entity_id: harborPlace.id,
+          slug: harborPlace.slug,
+          action: 'create',
+          expected_parent_revision_id: null,
+          summary: 'Seed harbor place',
+          has_primary_source: true,
+          before_json: null,
+          after_json: toEntityPayload(harborPlace),
+        },
       ],
     });
-    expect(await ports.repository.getHeadRevisionId()).toBe(asRevisionId(2));
 
+    const pngSha = await sha256Hex(TINY_PNG_BYTES);
+    await ports.mediaStore.put({
+      key: 'media/arthur-thumb.png',
+      body: new Uint8Array(TINY_PNG_BYTES).buffer,
+      contentType: 'image/png',
+      sha256: pngSha,
+    });
+    await ports.mediaStore.put({
+      key: 'media/harbor-photo.png',
+      body: new Uint8Array(TINY_PNG_BYTES).buffer,
+      contentType: 'image/png',
+      sha256: pngSha,
+    });
+  }
+
+  it('serves GET and HEAD /privacy unauthenticated with security headers and untouched title', async () => {
+    const siteConfig = makeDynamicOgSiteConfig();
+    const ports = createInMemoryServerPorts(siteConfig);
     const server = createKinloomServer({ siteConfig, ports, sessionSecret, mode: 'private' });
 
-    const siteOg = await server.fetch(new Request(`${origin}/og/site.svg`));
+    const res = await server.fetch(new Request(`${origin}/privacy`));
+    expect(res.status).toBe(200);
+    expect(res.headers.get('content-type')).toBe('text/html; charset=utf-8');
+    expect(res.headers.get('x-frame-options')).toBe('DENY');
+    expect(res.headers.get('strict-transport-security')).toBe('max-age=31536000; includeSubDomains');
+    const html = await res.text();
+    expect(html).toContain('<title>Privacy Policy | Alder Family Archive</title>');
+    expect(html).toContain('zero advertisements');
+
+    const headRes = await server.fetch(new Request(`${origin}/privacy/`, { method: 'HEAD' }));
+    expect(headRes.status).toBe(200);
+    expect(await headRes.text()).toBe('');
+  });
+
+  it('enforces private-mode gate: blocks unauthenticated /og/* entity/view cards with 403 and emits generic site HTML head', async () => {
+    const siteConfig = makeDynamicOgSiteConfig();
+    const ports = createInMemoryServerPorts(siteConfig);
+    await seedArchive(ports);
+    expect(await ports.repository.getHeadRevisionId()).toBe(asRevisionId(3));
+
+    const capturedSvgs: string[] = [];
+    const rasterizer: OgImageRasterizer = {
+      async rasterizeSvgToPng(svg) {
+        capturedSvgs.push(svg);
+        return TINY_PNG_BYTES;
+      },
+    };
+    const getEntitySpy = vi.spyOn(ports.repository, 'getEntity');
+
+    const server = createKinloomServer({
+      siteConfig,
+      ports: {
+        ...ports,
+        assetHandler: createStubAssetHandler(),
+        ogImageRasterizer: rasterizer,
+      },
+      sessionSecret,
+      mode: 'private',
+    });
+
+    // /og/site.png stays public even on private archives
+    const siteOg = await server.fetch(new Request(`${origin}/og/site.png`));
     expect(siteOg.status).toBe(200);
-    expect(siteOg.headers.get('content-type')).toContain('image/svg+xml');
-    expect(await siteOg.text()).toContain('Alder Family Archive');
+    expect(siteOg.headers.get('content-type')).toBe('image/png');
+    expect(hasPngMagicBytes(new Uint8Array(await siteOg.arrayBuffer()))).toBe(true);
 
-    const deceasedOg = await server.fetch(new Request(`${origin}/og/person/${deceased.id}.svg`));
-    expect(deceasedOg.status).toBe(200);
-    const deceasedSvg = await deceasedOg.text();
-    expect(deceasedSvg).toContain('Arthur Alder');
-    expect(deceasedSvg).toContain('1842–1918');
+    // Unauthenticated entity & view routes must return 403 with private, no-store and zero entity leaks
+    for (const path of [
+      `/og/person/${deceased.id}.png`,
+      `/og/place/${harborPlace.id}.png`,
+      '/og/tree.png',
+      '/og/map.png',
+      '/og/kinship.png',
+    ]) {
+      const res = await server.fetch(new Request(`${origin}${path}`));
+      expect(res.status).toBe(403);
+      expect(res.headers.get('cache-control')).toBe(PRIVATE_OG_CACHE_CONTROL);
+      const body = await res.text();
+      expect(body).not.toContain('Arthur Alder');
+      expect(body).not.toContain('1842');
+      expect(body).not.toContain('Harbor');
+    }
 
-    const livingOg = await server.fetch(new Request(`${origin}/og/person/${living.id}.svg`));
-    expect(livingOg.status).toBe(200);
-    const livingSvg = await livingOg.text();
+    // Legacy .svg routes must return 404 on private archives (never bypass private gate)
+    for (const legacyPath of [
+      `/og/person/${deceased.id}.svg`,
+      `/og/place/${harborPlace.id}.svg`,
+      '/og/site.svg',
+    ]) {
+      const legacyRes = await server.fetch(new Request(`${origin}${legacyPath}`));
+      expect(legacyRes.status).toBe(404);
+      expect(legacyRes.headers.get('cache-control')).toBe(PRIVATE_OG_CACHE_CONTROL);
+    }
+
+    // Unauthenticated HTML /person/:id on private archive must NOT query entities or leak entity metadata
+    getEntitySpy.mockClear();
+    const htmlRes = await server.fetch(new Request(`${origin}/person/${deceased.id}`));
+    expect(htmlRes.status).toBe(200);
+    expect(getEntitySpy).not.toHaveBeenCalled();
+    const html = await htmlRes.text();
+    expect(html).toContain('<title>Alder Family Archive</title>');
+    expect(html).toContain(`property="og:image" content="${origin}/og/site.png"`);
+    expect(html).not.toContain('Arthur Alder');
+    expect(html).not.toContain('1842');
+    expect(html).not.toContain('<title>Family Archive</title>');
+
+    // Authenticated user on private archive receives card with private, no-store and does NOT write to shared cache
+    await ports.repository.upsertUser({
+      email: 'viewer@archive.example.test',
+      display_name: 'Archive Viewer',
+      role: 'editor',
+      added_by: 'bootstrap',
+      added_at: ports.clock.nowIso(),
+      last_login_at: null,
+    });
+    const sessionToken = await signSessionToken({
+      secret: sessionSecret,
+      clock: ports.clock,
+      ttlSeconds: 3600,
+      payload: {
+        kind: 'user',
+        email: 'viewer@archive.example.test',
+        display_name: 'Archive Viewer',
+        role: 'editor',
+      },
+    });
+    ports.ogImageCache.clear();
+    const authedOg = await server.fetch(
+      new Request(`${origin}/og/person/${deceased.id}.png`, {
+        headers: { cookie: `${PROD_SESSION_COOKIE_NAME}=${sessionToken}` },
+      })
+    );
+    expect(authedOg.status).toBe(200);
+    expect(authedOg.headers.get('content-type')).toBe('image/png');
+    expect(authedOg.headers.get('cache-control')).toBe(PRIVATE_OG_CACHE_CONTROL);
+    expect(ports.ogImageCache.size).toBe(0);
+    expect(capturedSvgs.at(-1)).toContain('Arthur Alder');
+  });
+
+  it('rewrites HTML head tags and rasterizes cached PNGs with portrait embedding on public archives', async () => {
+    const siteConfig = makeDynamicOgSiteConfig();
+    const ports = createInMemoryServerPorts(siteConfig);
+    await seedArchive(ports);
+
+    const sharpRasterizer = createSharpOgImageRasterizer();
+    const capturedSvgs: string[] = [];
+    const countingRasterizer: OgImageRasterizer = {
+      async rasterizeSvgToPng(svg, opts) {
+        capturedSvgs.push(svg);
+        return sharpRasterizer.rasterizeSvgToPng(svg, opts);
+      },
+    };
+
+    const server = createKinloomServer({
+      siteConfig,
+      ports: {
+        ...ports,
+        assetHandler: createStubAssetHandler(),
+        ogImageRasterizer: countingRasterizer,
+      },
+      sessionSecret,
+      mode: 'public',
+    });
+
+    // HTML <head> rewriting for deceased person
+    const personHtmlRes = await server.fetch(new Request(`${origin}/person/${deceased.id}`));
+    expect(personHtmlRes.status).toBe(200);
+    const personHtml = await personHtmlRes.text();
+    expect(personHtml).toContain('<title>Arthur Alder (1842–1918) | Alder Family Archive</title>');
+    expect(personHtml).toContain('property="og:type" content="profile"');
+    expect(personHtml).toContain(`property="og:url" content="${origin}/person/${deceased.id}"`);
+    expect(personHtml).toContain(`property="og:image" content="${origin}/og/person/${deceased.id}.png"`);
+    expect(personHtml).toContain('property="og:image:type" content="image/png"');
+    expect(personHtml).toContain('property="og:image:width" content="1200"');
+    expect(personHtml).toContain('property="og:image:height" content="630"');
+    expect(personHtml).toContain('name="twitter:card" content="summary_large_image"');
+    // Duplicate tags stripped
+    expect(personHtml.match(/<title>/g)).toHaveLength(1);
+    expect(personHtml).not.toContain('Old Title');
+    expect(personHtml).not.toContain('Generic placeholder');
+
+    // HTML <head> rewriting for living person must redact completely
+    const livingHtmlRes = await server.fetch(new Request(`${origin}/person/${living.id}`));
+    const livingHtml = await livingHtmlRes.text();
+    expect(livingHtml).toContain('<title>Alder Family Archive</title>');
+    expect(livingHtml).toContain(`property="og:image" content="${origin}/og/site.png"`);
+    expect(livingHtml).not.toContain('Jordan');
+    expect(livingHtml).not.toContain('1990');
+
+    // HTML <head> rewriting for place, tree, map, kinship, and root
+    const placeHtml = await (await server.fetch(new Request(`${origin}/place/${harborPlace.id}`))).text();
+    expect(placeHtml).toContain('<title>Harbor, Ohio | Alder Family Archive</title>');
+    expect(placeHtml).toContain(`property="og:image" content="${origin}/og/place/${harborPlace.id}.png"`);
+
+    for (const [routePath, expectedImage] of [
+      ['/', '/og/site.png'],
+      ['/tree', '/og/tree.png'],
+      ['/map', '/og/map.png'],
+      ['/kinship', '/og/kinship.png'],
+    ] as const) {
+      const html = await (await server.fetch(new Request(`${origin}${routePath}`))).text();
+      expect(html).toContain(`property="og:image" content="${origin}${expectedImage}"`);
+      expect(html).toContain('property="og:image:type" content="image/png"');
+    }
+
+    // Deceased person PNG card embeds portrait and returns valid PNG bytes
+    const deceasedPngRes = await server.fetch(new Request(`${origin}/og/person/${deceased.id}.png`));
+    expect(deceasedPngRes.status).toBe(200);
+    expect(deceasedPngRes.headers.get('content-type')).toBe('image/png');
+    expect(deceasedPngRes.headers.get('cache-control')).toBe(PUBLIC_OG_CACHE_CONTROL);
+    expect(deceasedPngRes.headers.get('x-kinloom-og-cache')).toBe('miss');
+    const deceasedPngBytes = new Uint8Array(await deceasedPngRes.arrayBuffer());
+    expect(hasPngMagicBytes(deceasedPngBytes)).toBe(true);
+    expect(capturedSvgs[0]).toContain('Arthur Alder');
+    expect(capturedSvgs[0]).toContain('data:image/png;base64,');
+
+    // Second request hits cache without invoking rasterizer again
+    const countBeforeHit = capturedSvgs.length;
+    const cachedRes = await server.fetch(new Request(`${origin}/og/person/${deceased.id}.png`));
+    expect(cachedRes.status).toBe(200);
+    expect(cachedRes.headers.get('x-kinloom-og-cache')).toBe('hit');
+    expect(capturedSvgs.length).toBe(countBeforeHit);
+
+    // Living person PNG card falls back to generic site card with zero living info or portrait
+    const livingPngRes = await server.fetch(new Request(`${origin}/og/person/${living.id}.png`));
+    expect(livingPngRes.status).toBe(200);
+    expect(hasPngMagicBytes(new Uint8Array(await livingPngRes.arrayBuffer()))).toBe(true);
+    const livingSvg = capturedSvgs.at(-1) ?? '';
     expect(livingSvg).toContain('Alder Family Archive');
     expect(livingSvg).not.toContain('Jordan');
     expect(livingSvg).not.toContain('1990');
+    expect(livingSvg).not.toContain('data:image/png;base64,');
+
+    // Place, tree, map, kinship, and site PNG endpoints all return valid PNGs
+    for (const ogPath of [
+      `/og/place/${harborPlace.id}.png`,
+      '/og/tree.png',
+      '/og/map.png',
+      '/og/kinship.png',
+      '/og/site.png',
+    ]) {
+      const res = await server.fetch(new Request(`${origin}${ogPath}`));
+      expect(res.status).toBe(200);
+      expect(res.headers.get('content-type')).toBe('image/png');
+      expect(hasPngMagicBytes(new Uint8Array(await res.arrayBuffer()))).toBe(true);
+    }
+
+    // Legacy .svg paths redirect to .png on public archives
+    const legacyRedirect = await server.fetch(new Request(`${origin}/og/person/${deceased.id}.svg`));
+    expect(legacyRedirect.status).toBe(301);
+    expect(legacyRedirect.headers.get('location')).toBe(`/og/person/${deceased.id}.png`);
+  });
+
+  it('blocks SSRF, invalid keys, mismatched magic bytes, and oversized portraits in resolveVignetteDataUri', async () => {
+    const siteConfig = makeDynamicOgSiteConfig();
+    const ports = createInMemoryServerPorts(siteConfig);
+
+    // Store a spoofed PNG (actually text bytes) and an oversized PNG (> 512 KiB)
+    const fakeBytes = new TextEncoder().encode('not-a-real-png');
+    await ports.mediaStore.put({
+      key: 'media/spoofed.png',
+      body: fakeBytes.buffer,
+      contentType: 'image/png',
+      sha256: await sha256Hex(fakeBytes),
+    });
+    const oversized = new Uint8Array(MAX_OG_VIGNETTE_BYTES + 16);
+    oversized.set(PNG_MAGIC, 0);
+    await ports.mediaStore.put({
+      key: 'media/oversized.png',
+      body: oversized.buffer,
+      contentType: 'image/png',
+      sha256: asSha256Hex('0'.repeat(64)),
+    });
+
+    expect(
+      await resolveVignetteDataUri('https://evil.example/portrait.png', ports.mediaStore)
+    ).toBeUndefined();
+    expect(
+      await resolveVignetteDataUri('http://169.254.169.254/latest/meta-data', ports.mediaStore)
+    ).toBeUndefined();
+    expect(await resolveVignetteDataUri('//evil.example/a.png', ports.mediaStore)).toBeUndefined();
+    expect(await resolveVignetteDataUri('/media/../secret.png', ports.mediaStore)).toBeUndefined();
+    expect(await resolveVignetteDataUri('/media/spoofed.png', ports.mediaStore)).toBeUndefined();
+    expect(await resolveVignetteDataUri('/media/oversized.png', ports.mediaStore)).toBeUndefined();
+    expect(await resolveVignetteDataUri('/media/missing.png', ports.mediaStore)).toBeUndefined();
+  });
+
+  it('degrades gracefully to /og-default.png when ogImageRasterizer is absent or throws', async () => {
+    const siteConfig = makeDynamicOgSiteConfig();
+    const ports = createInMemoryServerPorts(siteConfig);
+
+    // 1. No rasterizer configured, assetHandler has /og-default.png -> serves static PNG
+    const serverWithoutRasterizer = createKinloomServer({
+      siteConfig,
+      ports: {
+        ...ports,
+        assetHandler: createStubAssetHandler({ includeOgDefault: true }),
+      },
+      sessionSecret,
+      mode: 'public',
+    });
+    const fallbackRes = await serverWithoutRasterizer.fetch(new Request(`${origin}/og/site.png`));
+    expect(fallbackRes.status).toBe(200);
+    expect(fallbackRes.headers.get('content-type')).toBe('image/png');
+    expect(hasPngMagicBytes(new Uint8Array(await fallbackRes.arrayBuffer()))).toBe(true);
+
+    // 2. Rasterizer throws and no assetHandler -> redirects cleanly to /og-default.png (never 500 or raw SVG)
+    const failingRasterizer: OgImageRasterizer = {
+      async rasterizeSvgToPng() {
+        throw new Error('WASM OOM');
+      },
+    };
+    const serverWithFailingRasterizer = createKinloomServer({
+      siteConfig,
+      ports: {
+        ...ports,
+        ogImageCache: new InMemoryOgImageCache(),
+        ogImageRasterizer: failingRasterizer,
+      },
+      sessionSecret,
+      mode: 'public',
+    });
+    const redirectRes = await serverWithFailingRasterizer.fetch(new Request(`${origin}/og/tree.png`));
+    expect(redirectRes.status).toBe(302);
+    expect(redirectRes.headers.get('location')).toBe('/og-default.png');
+  });
+
+  it('covers ogHeadRewrite helpers, HEAD requests, missing/slug place lookups, and cache error tolerance', async () => {
+    const { hasPrivateArchiveViewerAccess, parseOgHtmlRoute, toAbsoluteOriginUrl } = await import(
+      './ogHeadRewrite.js'
+    );
+    const { handleDynamicOgRequest } = await import('./routes/privacyAndOgRoutes.js');
+
+    expect(
+      hasPrivateArchiveViewerAccess({
+        kind: 'agent',
+        token_id: 'tok_1',
+        label: 'Batch Agent',
+        scope: 'write_batch',
+      })
+    ).toBe(true);
+    expect(
+      hasPrivateArchiveViewerAccess({
+        kind: 'agent',
+        token_id: 'tok_2',
+        label: 'Backup Agent',
+        scope: 'read_backup',
+      })
+    ).toBe(true);
+    expect(
+      hasPrivateArchiveViewerAccess({
+        kind: 'anonymous',
+      })
+    ).toBe(false);
+
+    expect(parseOgHtmlRoute('/tree///')).toEqual({ kind: 'tree' });
+    expect(parseOgHtmlRoute('/person/%E0%A4%A')).toEqual({ kind: 'person', id: '%E0%A4%A' });
+    expect(parseOgHtmlRoute('/unmapped/sub/path')).toBeNull();
+    expect(toAbsoluteOriginUrl('https://archive.example', 'https://cdn.example/og.png')).toBe(
+      'https://cdn.example/og.png'
+    );
+    expect(toAbsoluteOriginUrl('https://archive.example', 'og/site.png')).toBe(
+      'https://archive.example/og/site.png'
+    );
+
+    const siteConfig = makeDynamicOgSiteConfig();
+    const ports = createInMemoryServerPorts(siteConfig);
+    const waitUntilPromises: Promise<unknown>[] = [];
+    const failingCache = {
+      async get() {
+        throw new Error('cache read failed');
+      },
+      async put() {
+        throw new Error('cache write failed');
+      },
+    };
+    const stubRasterizer: OgImageRasterizer = {
+      async rasterizeSvgToPng() {
+        return new Uint8Array(PNG_MAGIC);
+      },
+    };
+
+    // Missing place falls back to site card SVG and tolerates cache errors + HEAD requests
+    const headRes = await handleDynamicOgRequest({
+      pathname: '/og/place/plc_missing.png',
+      headOnly: true,
+      isSecure: true,
+      mode: 'public',
+      siteConfig,
+      repository: ports.repository,
+      ogImageRasterizer: stubRasterizer,
+      ogImageCache: failingCache,
+      waitUntil(promise) {
+        waitUntilPromises.push(promise);
+      },
+    });
+    expect(headRes?.status).toBe(200);
+    expect(headRes?.headers.get('content-type')).toBe('image/png');
+    expect((await headRes!.arrayBuffer()).byteLength).toBe(0);
+
+    // Legacy .svg redirects across all route kinds in public mode
+    for (const [svgPath, expectedPng] of [
+      ['/og/site.svg', '/og/site.png'],
+      ['/og/tree.svg', '/og/tree.png'],
+      ['/og/map.svg', '/og/map.png'],
+      ['/og/kinship.svg', '/og/kinship.png'],
+      ['/og/place/plc_1.svg', '/og/place/plc_1.png'],
+    ] as const) {
+      const redirectRes = await handleDynamicOgRequest({
+        pathname: svgPath,
+        headOnly: false,
+        isSecure: true,
+        mode: 'public',
+        siteConfig,
+        repository: ports.repository,
+        ogImageRasterizer: stubRasterizer,
+      });
+      expect(redirectRes?.status).toBe(301);
+      expect(redirectRes?.headers.get('location')).toBe(expectedPng);
+    }
+
+    // Invalid percent-encoding in person ID falls back safely without throwing
+    const badPercentRes = await handleDynamicOgRequest({
+      pathname: '/og/person/%E0%A4%A.png',
+      headOnly: false,
+      isSecure: true,
+      mode: 'public',
+      siteConfig,
+      repository: ports.repository,
+      ogImageRasterizer: stubRasterizer,
+    });
+    expect(badPercentRes?.status).toBe(200);
+
+    // Fallback when assetHandler returns non-PNG or throws -> 302 redirect to /og-default.png
+    const nonPngFallback = await handleDynamicOgRequest({
+      pathname: '/og/site.png',
+      headOnly: false,
+      isSecure: true,
+      mode: 'public',
+      siteConfig,
+      repository: ports.repository,
+      assetHandler: {
+        async fetch() {
+          return new Response('not png', {
+            status: 200,
+            headers: { 'content-type': 'text/html' },
+          });
+        },
+      },
+    });
+    expect(nonPngFallback?.status).toBe(302);
+    expect(nonPngFallback?.headers.get('location')).toBe('/og-default.png');
+
+    const throwingFallback = await handleDynamicOgRequest({
+      pathname: '/og/site.png',
+      headOnly: false,
+      isSecure: true,
+      mode: 'public',
+      siteConfig,
+      repository: ports.repository,
+      assetHandler: {
+        async fetch() {
+          throw new Error('asset fetch failed');
+        },
+      },
+    });
+    expect(throwingFallback?.status).toBe(302);
+    expect(throwingFallback?.headers.get('location')).toBe('/og-default.png');
+
+    // Slug lookup for deceased person and place
+    const slugPerson = {
+      id: 'per_slug_test',
+      slug: 'slug-ancestor',
+      full_name: 'Slug Ancestor',
+      given_name: 'Slug',
+      surname: 'Ancestor',
+      alt_names: [],
+      sex: 'F',
+      birth_edtf: '1850',
+      death_edtf: '1920',
+      is_living: false,
+      lineage_group: 'ancestor',
+      branch: 'alder',
+      has_primary_source: true,
+      portrait_url: null,
+      thumb_url: null,
+    };
+    const slugPlace = {
+      id: 'plc_slug_test',
+      slug: 'slug-village',
+      name: 'Slug Village',
+      full_name: 'Slug Village, Oregon',
+      place_type: 'town',
+      parent_id: null,
+      lat: 44.5,
+      lng: -123.2,
+      summary: 'Historic settlement',
+    };
+    const slugRepo = {
+      async getEntity() {
+        return null;
+      },
+      async getEntityBySlug(type: string, slug: string) {
+        if (type === 'person' && slug === 'slug-ancestor') {
+          return { data: slugPerson, deleted_at: null } as never;
+        }
+        if (type === 'place' && slug === 'slug-village') {
+          return { data: slugPlace, deleted_at: null } as never;
+        }
+        return null;
+      },
+    };
+    const svgsRendered: string[] = [];
+    const capturingRasterizer: OgImageRasterizer = {
+      async rasterizeSvgToPng(svg) {
+        svgsRendered.push(svg);
+        return new Uint8Array(PNG_MAGIC);
+      },
+    };
+    const slugPersonRes = await handleDynamicOgRequest({
+      pathname: '/og/person/slug-ancestor.png',
+      headOnly: false,
+      isSecure: true,
+      mode: 'public',
+      siteConfig,
+      repository: slugRepo,
+      ogImageRasterizer: capturingRasterizer,
+    });
+    expect(slugPersonRes?.status).toBe(200);
+    expect(svgsRendered[0]).toContain('Slug Ancestor');
+
+    const slugPlaceRes = await handleDynamicOgRequest({
+      pathname: '/og/place/slug-village.png',
+      headOnly: false,
+      isSecure: true,
+      mode: 'public',
+      siteConfig,
+      repository: slugRepo,
+      ogImageRasterizer: capturingRasterizer,
+    });
+    expect(slugPlaceRes?.status).toBe(200);
+    expect(svgsRendered[1]).toContain('Slug Village, Oregon');
+
+    // resolveVignetteDataUri stream overflow, empty chunk, and disallowed mime
+    const streamLimitStore = {
+      async get(key: string) {
+        if (key === 'media/oversized-stream.png') {
+          return {
+            key,
+            contentType: 'image/png',
+            sizeBytes: 10,
+            body: new ReadableStream<Uint8Array>({
+              start(controller) {
+                controller.enqueue(new Uint8Array(0));
+                controller.enqueue(new Uint8Array(32));
+                controller.close();
+              },
+            }),
+          };
+        }
+        if (key === 'media/bad-mime.svg') {
+          return {
+            key,
+            contentType: 'image/svg+xml',
+            sizeBytes: 10,
+            body: new ReadableStream<Uint8Array>({
+              start(controller) {
+                controller.enqueue(new Uint8Array([1, 2, 3]));
+                controller.close();
+              },
+            }),
+          };
+        }
+        return null;
+      },
+      async put() {},
+      async delete() {},
+      async head() {
+        return { exists: false };
+      },
+    };
+    expect(await resolveVignetteDataUri('/media/oversized-stream.png', streamLimitStore, 16)).toBeUndefined();
+    expect(await resolveVignetteDataUri('bad-mime.svg', streamLimitStore, 1024)).toBeUndefined();
+    expect(await resolveVignetteDataUri('../escape.png', streamLimitStore, 1024)).toBeUndefined();
+
+    // Exercise default dimensions in createSharpOgImageRasterizer
+    const sharpDefault = await createSharpOgImageRasterizer().rasterizeSvgToPng(
+      '<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="630"><rect width="1200" height="630" fill="#fff"/></svg>'
+    );
+    expect(PNG_MAGIC.every((b, idx) => sharpDefault[idx] === b)).toBe(true);
   });
 });
