@@ -777,4 +777,90 @@ describe('bookPedigreeLayout — compact contour solver, DP plate packer, and tr
       }
     }
   });
+
+  it('exercises stacked-3up plates, compact mini-header subtitle tiers, Column-0 callout/spouse wrapping, and long legend/name truncation', () => {
+    const customLegend: readonly BranchLegendEntry[] = [
+      { id: 'only-parens', label: '(1800–1900)', color: '#1B2A4A' },
+      { id: 'long-space', label: 'Very Long Colonial Branch Name Extending Past Limit', color: '#8C4A32' },
+      { id: 'long-solid', label: 'SuperLongUnbrokenBranchIdentifierWithoutSpaces1234', color: '#2D6A4F' },
+    ];
+
+    const c1: AhnentafelPedigreeChart = {
+      ...makeSyntheticChart({
+        chartCode: 'Chart 1',
+        rootName: 'SuperLongUnbrokenSingleWordSurname1234567890',
+        ahnentafelNums: [1, 2, 3],
+        backRef: '← From Chart 1, #8 · Continuation Details Extended',
+        spouseChartRef: 'm. Elizabeth Alexandra Mary Windsor · Chart 2 ({{CHART_PG:Chart 2}})',
+      }),
+      subtitle: 'Four-Generation Ancestor Pedigree · 15 documented ancestors · Generations I–IV',
+    };
+
+    const c2: AhnentafelPedigreeChart = {
+      ...makeSyntheticChart({
+        chartCode: 'Chart 2',
+        rootName: 'Bartholomew Maximillian Featherstonehaugh Montgomery III',
+        ahnentafelNums: [1, 2, 3],
+        parentChartCode: 'Chart 1',
+        backRef: 'Biological Line → Chart 1B ({{CHART_PG:Chart 1B}})',
+        spouseChartRef:
+          'm. Wilhelmina Frederika Alexandrina Vanderbiltson · Chart 12 (Continuation Reference Text)',
+      }),
+      subtitle: 'Three-Generation Continuation · 7 documented ancestors · Generations V–VII',
+    };
+
+    const c3: AhnentafelPedigreeChart = {
+      ...makeSyntheticChart({
+        chartCode: 'Chart 3',
+        rootName: 'Anna Maria Christina',
+        ahnentafelNums: [1, 2, 3],
+        parentChartCode: 'Chart 1',
+        backRef: '← From Chart 1, #12 (p. 42 extended continuation note)',
+        spouseChartRef: 'm. Maximilian Bartholomew Christopher Featherstonehaugh',
+      }),
+      subtitle: 'Two-Generation Ancestor Pedigree · 3 documented ancestors',
+    };
+
+    // Direct stacked-3up plate on both portrait (quarto-8.5x11) and narrow (trade-6x9) and landscape trims
+    const stacked3Plate = {
+      plateId: 'plate-3up',
+      heading: 'Extended Pedigree Continuations Covering Multiple Collateral Family Lines Across Generations',
+      subtitle: 'Three stacked continuation charts',
+      layout: 'stacked-3up' as const,
+      charts: [c1, c2, c3],
+    };
+
+    for (const trimPreset of ['trade-6x9', 'quarto-8.5x11', 'us-letter-landscape'] as const) {
+      const svg = renderAhnentafelPedigreePlateSvg(stacked3Plate, customLegend, {
+        trimPreset,
+        interiorPageCount: 100,
+      });
+      expect(svg).toContain('<svg');
+      expect(svg).toContain('Chart 1');
+      expect(svg).toContain('Chart 2');
+      expect(svg).toContain('Chart 3');
+    }
+
+    // Exercise additional Column-0 callout variants (short Chart->Ch. fit, paren CHART_PG split, and no-separator fallback)
+    const calloutVariants = [
+      '← From Chart 1, #8 ({{CHART_PG:Chart 1}})',
+      'Chart 99 Continuation',
+      'VeryLongUnbrokenCalloutWithoutAnySeparatorsOrSpacesHere',
+    ];
+    for (const backRef of calloutVariants) {
+      const ch = makeSyntheticChart({
+        chartCode: 'Chart 4',
+        rootName: 'Variant Root',
+        ahnentafelNums: [1, 2, 3, 4, 5, 6, 7],
+        parentChartCode: 'Chart 1',
+        backRef,
+        spouseChartRef: 'm. Jonathan Edward LongMiddleName Smith · Chart 10 (Extra)',
+      });
+      const svg = renderAhnentafelPedigreeChartSvg(ch, customLegend, {
+        trimPreset: 'trade-6x9',
+        interiorPageCount: 100,
+      });
+      expect(svg).toContain('<svg');
+    }
+  });
 });

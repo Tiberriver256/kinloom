@@ -18,6 +18,8 @@ import {
 } from '../adapters/httpWikiDataSource.js';
 import { KinloomApp } from '../KinloomApp.js';
 import { type ArchiveDataContextValue, ArchiveDataProvider, useArchiveData } from './ArchiveDataContext.js';
+import { ArchiveProvider } from './ArchiveProvider.js';
+import { type OnboardingContextValue, useOnboarding } from './OnboardingContext.js';
 
 declare global {
   var IS_REACT_ACT_ENVIRONMENT: boolean | undefined;
@@ -111,6 +113,18 @@ async function flushUi(ticks = 6): Promise<void> {
       await new Promise((resolve) => setTimeout(resolve, 10));
     });
   }
+}
+
+function CaptureOnboarding({
+  onValue,
+}: {
+  readonly onValue: (value: OnboardingContextValue) => void;
+}): React.ReactElement | null {
+  const ctx = useOnboarding();
+  useEffect(() => {
+    onValue(ctx);
+  }, [ctx, onValue]);
+  return null;
 }
 
 async function waitForText(
@@ -536,6 +550,138 @@ describe('HTTP startup sequencing & bootstrap hydration', () => {
       expect(latestCtx.current?.readings).toBeNull();
       expect(latestCtx.current?.pronunciations['Alder']).toBeUndefined();
       expect(latestCtx.current?.capabilities.canReadArchive).toBe(false);
+    } finally {
+      await act(async () => {
+        root.unmount();
+      });
+      container.remove();
+    }
+  });
+
+  it('exercises useOnboardingPersistence email switch, error fallbacks, and step/chapter/checklist transitions', async () => {
+    let getCalls = 0;
+    let failGet = false;
+    let failUpdate = false;
+    const baseState = createDefaultUserOnboardingState(null);
+    const initialOnboarding: OnboardingSessionResponse = {
+      state: baseState,
+      is_first_login: true,
+      should_auto_open_tutorial_modal: false,
+    };
+
+    const fetchImpl: typeof fetch = async (input, init) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+      if (url.endsWith('/api/auth/me/onboarding')) {
+        if (init?.method === 'PATCH' || init?.method === 'PUT') {
+          if (failUpdate) {
+            return new Response('Server error', { status: 500 });
+          }
+          return jsonRes({ state: baseState, is_first_login: false });
+        }
+        getCalls += 1;
+        if (failGet) {
+          return new Response('Server error', { status: 500 });
+        }
+        return jsonRes({ state: baseState, is_first_login: false });
+      }
+      if (url.endsWith('/api/bundle')) {
+        return jsonRes(TEST_BUNDLE);
+      }
+      if (url.endsWith('data/readings.json')) {
+        return jsonRes(TEST_READINGS);
+      }
+      return new Response('Not found', { status: 404 });
+    };
+
+    const dataSource = createHttpWikiDataSource({ fetchImpl });
+    const latestOnb: { current: OnboardingContextValue | null } = { current: null };
+    const handleOnb = (v: OnboardingContextValue): void => {
+      latestOnb.current = v;
+    };
+
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const root = createRoot(container);
+
+    const makeAuth = (email: string) => ({
+      session: {
+        authenticated: true,
+        principal_kind: 'user' as const,
+        email,
+        displayName: 'Steward',
+        role: 'admin' as const,
+      },
+      capabilities: {
+        canEdit: true,
+        canUploadMedia: true,
+        hasRevisionHistory: true,
+        hasTalk: true,
+        canManageSite: true,
+        canReadArchive: true,
+        hasReadings: true,
+        hasMediaChecklist: false,
+      },
+      authProviders: { google: true, magicLink: true },
+    });
+
+    try {
+      await act(async () => {
+        root.render(
+          <ArchiveProvider
+            siteConfig={TEST_SITE_CONFIG}
+            dataSource={dataSource}
+            session={makeAuth('first@example.org').session}
+            initialOnboarding={initialOnboarding}
+          >
+            <CaptureOnboarding onValue={handleOnb} />
+          </ArchiveProvider>
+        );
+      });
+      await flushUi(4);
+      expect(getCalls).toBe(0);
+      expect(latestOnb.current?.hydrated).toBe(true);
+
+      // Exercise step/chapter/checklist edge cases (empty, duplicate, error fallback)
+      failUpdate = true;
+      await act(async () => {
+        latestOnb.current?.completeStep('   ');
+        latestOnb.current?.completeStep('step-1');
+        latestOnb.current?.completeStep('step-1');
+        latestOnb.current?.skipStep('   ');
+        latestOnb.current?.skipStep('step-1');
+        latestOnb.current?.skipStep('step-2');
+        latestOnb.current?.skipStep('step-2');
+        latestOnb.current?.completeChapter('   ');
+        latestOnb.current?.completeChapter('ch-1');
+        latestOnb.current?.completeChapter('ch-1');
+        latestOnb.current?.setChecklistVisibility('collapsed');
+        latestOnb.current?.setChecklistVisibility('collapsed');
+        latestOnb.current?.setChecklistVisibility('dismissed');
+        latestOnb.current?.setChecklistVisibility('open');
+        latestOnb.current?.dismissChecklist();
+        latestOnb.current?.reopenChecklist();
+        latestOnb.current?.dismissTutorialModal();
+        latestOnb.current?.resetProgress();
+      });
+      await flushUi(4);
+
+      // Switching to a different email with the same initialOnboarding ref must refetch from server
+      failGet = true;
+      await act(async () => {
+        root.render(
+          <ArchiveProvider
+            siteConfig={TEST_SITE_CONFIG}
+            dataSource={dataSource}
+            session={makeAuth('second@example.org').session}
+            initialOnboarding={initialOnboarding}
+          >
+            <CaptureOnboarding onValue={handleOnb} />
+          </ArchiveProvider>
+        );
+      });
+      await flushUi(4);
+      expect(getCalls).toBeGreaterThanOrEqual(1);
+      expect(latestOnb.current?.hydrated).toBe(true);
     } finally {
       await act(async () => {
         root.unmount();

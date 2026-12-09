@@ -684,4 +684,347 @@ describe('planArchivalBookVolumes & chronological oldest-to-youngest splitting',
       expect(resliced.ancestralContext).toEqual(finalSlice.ancestralContext);
     }
   });
+
+  it('covers lineage-section matching, chronological year inference, century titles, and volume-planner edge cases', () => {
+    // 1. doesPersonMatchLineageSection: branchId-only fallback and shared lineageGroup disambiguation
+    const sharedSections: KinloomSiteConfig['lineageSections'] = [
+      { id: 'sec_a', title: 'Branch A', lineageGroups: ['shared_grp'], branchId: 'branch_a' },
+      { id: 'sec_b', title: 'Branch B', lineageGroups: ['shared_grp'], branchId: 'branch_b' },
+      { id: 'sec_branch_only', title: 'Branch Only', lineageGroups: [], branchId: 'branch_c' },
+    ];
+    expect(
+      doesPersonMatchLineageSection(
+        { lineage_group: 'shared_grp', branch: 'branch_a' },
+        sharedSections[0]!,
+        sharedSections
+      )
+    ).toBe(true);
+    expect(
+      doesPersonMatchLineageSection(
+        { lineage_group: 'shared_grp', branch: 'branch_b' },
+        sharedSections[0]!,
+        sharedSections
+      )
+    ).toBe(false);
+    expect(
+      doesPersonMatchLineageSection(
+        { lineage_group: 'other_grp', branch: 'branch_c' },
+        sharedSections[2]!,
+        sharedSections
+      )
+    ).toBe(true);
+    expect(
+      doesPersonMatchLineageSection(
+        { lineage_group: 'other_grp', branch: 'branch_a' },
+        sharedSections[2]!,
+        sharedSections
+      )
+    ).toBe(false);
+
+    // 2. buildChronologicalChapters: empty list, undated people, all century titles (15th-21st + default), tiny edge merges
+    expect(buildChronologicalChapters([], [], [])).toEqual([]);
+
+    const undatedOnly = [
+      makeTestPerson(1, {
+        id: 'per_u1',
+        full_name: 'Alex Undated',
+        birth_year: null,
+        birth_edtf: '',
+        death_year: null,
+        death_edtf: '',
+      }),
+    ];
+    const undatedChapters = buildChronologicalChapters(undatedOnly, [], []);
+    expect(undatedChapters).toHaveLength(1);
+    expect(undatedChapters[0]?.title).toContain('Documented Family Chronicle');
+
+    // Multiple centuries (1300s default, 1400s=15th, 1500s=16th, 1600s=17th, 1700s=18th, 1800s=19th, 1900s=20th, 2000s=21st, undated)
+    const centuryPeople: Person[] = [];
+    let cid = 1;
+    for (const yr of [1350, 1450, 1550, 1650, 1750, 1850, 1950, 2010]) {
+      for (let k = 0; k < 3; k++) {
+        centuryPeople.push(
+          makeTestPerson(cid++, {
+            id: `per_c_${yr}_${k}`,
+            full_name: `Person ${yr} ${k}`,
+            birth_year: yr + k,
+            birth_edtf: `${yr + k}`,
+          })
+        );
+      }
+    }
+    // Add 3 undated people so undated chapter is not merged away
+    for (let k = 0; k < 3; k++) {
+      centuryPeople.push(
+        makeTestPerson(cid++, {
+          id: `per_und_${k}`,
+          full_name: `Undated Relative ${k}`,
+          birth_year: null,
+          birth_edtf: '',
+          death_year: null,
+          death_edtf: '',
+        })
+      );
+    }
+    const multiCenturyChapters = buildChronologicalChapters(centuryPeople, [], []);
+    const titles = multiCenturyChapters.map((c) => c.title).join(' | ');
+    expect(titles).toContain('14th-Century');
+    expect(titles).toContain('Fifteenth-Century');
+    expect(titles).toContain('Sixteenth-Century');
+    expect(titles).toContain('Seventeenth-Century');
+    expect(titles).toContain('Eighteenth-Century');
+    expect(titles).toContain('Nineteenth-Century');
+    expect(titles).toContain('Twentieth-Century');
+    expect(titles).toContain('Twenty-First-Century');
+    expect(titles).toContain('Additional Documented Relatives');
+
+    // Tiny head (<3) and tiny tail (<3) buckets merge into adjacent centuries
+    const tinyEdgePeople = [
+      makeTestPerson(1, { id: 'per_h1', birth_year: 1680, birth_edtf: '1680' }),
+      makeTestPerson(2, { id: 'per_m1', birth_year: 1710, birth_edtf: '1710' }),
+      makeTestPerson(3, { id: 'per_m2', birth_year: 1720, birth_edtf: '1720' }),
+      makeTestPerson(4, { id: 'per_m3', birth_year: 1730, birth_edtf: '1730' }),
+      makeTestPerson(5, { id: 'per_t1', birth_year: 1850, birth_edtf: '1850' }),
+    ];
+    const mergedEdgeChapters = buildChronologicalChapters(tinyEdgePeople, [], []);
+    expect(mergedEdgeChapters).toHaveLength(1);
+
+    // 3. Chronological sort year inference via spouse, parent (+28), child (-28), event (year & edtf), death (-55), fallback (9999)
+    const pAnchored = makeTestPerson(1, {
+      id: 'per_anchor',
+      full_name: 'Anchor Person',
+      birth_year: 1800,
+      birth_edtf: '1800',
+    });
+    const pSpouse = makeTestPerson(2, {
+      id: 'per_spouse',
+      full_name: 'Spouse Person',
+      birth_year: null,
+      birth_edtf: '',
+      death_year: null,
+      death_edtf: '',
+    });
+    const pChildOfAnchor = makeTestPerson(3, {
+      id: 'per_child',
+      full_name: 'Child Person',
+      birth_year: null,
+      birth_edtf: '',
+      death_year: null,
+      death_edtf: '',
+    });
+    const pParentOfAnchor = makeTestPerson(4, {
+      id: 'per_parent',
+      full_name: 'Parent Person',
+      birth_year: null,
+      birth_edtf: '',
+      death_year: null,
+      death_edtf: '',
+    });
+    const pEventInferred = makeTestPerson(5, {
+      id: 'per_evt',
+      full_name: 'Event Person',
+      birth_year: null,
+      birth_edtf: '',
+      death_year: null,
+      death_edtf: '',
+    });
+    const pDeathInferred = makeTestPerson(6, {
+      id: 'per_death',
+      full_name: 'Death Person',
+      birth_year: null,
+      birth_edtf: '',
+      death_year: null,
+      death_edtf: '1895-04-01',
+    });
+    const pUnknown = makeTestPerson(7, {
+      id: 'per_unknown',
+      full_name: 'Unknown Person',
+      birth_year: null,
+      birth_edtf: 'not-a-year',
+      death_year: null,
+      death_edtf: '',
+    });
+    const pTieA = makeTestPerson(8, {
+      id: 'per_tie_b',
+      full_name: 'Same Name',
+      birth_year: 1800,
+      birth_edtf: '1800-02-01',
+    });
+    const pTieB = makeTestPerson(9, {
+      id: 'per_tie_a',
+      full_name: 'Same Name',
+      birth_year: 1800,
+      birth_edtf: '1800-02-01',
+    });
+    const inferredKinship = [
+      { from: 'per_anchor', to: 'per_spouse', relation: 'spouse' as const },
+      { from: 'per_anchor', to: 'per_child', relation: 'parent' as const },
+      { from: 'per_parent', to: 'per_anchor', relation: 'parent' as const },
+    ];
+    const inferredEvents: ArchiveEvent[] = [
+      {
+        id: 'evt_undated',
+        title: 'Undated',
+        scope: 'personal',
+        event_kind: 'point_event',
+        category: 'life_milestone',
+        edtf_date: '',
+        alternate_dates: [],
+        place_id: null,
+        place_precision: 'city',
+        summary: 'Undated',
+        severity_rank: 1,
+        participants: [{ person_id: 'per_evt', role: 'primary' }],
+        sources: [],
+        has_primary_source: false,
+        time_min: null,
+        time_max: null,
+        display_date: '',
+        year: null,
+        place_ancestors: [],
+      },
+      {
+        id: 'evt_edtf_dated',
+        title: 'Dated by EDTF',
+        scope: 'personal',
+        event_kind: 'point_event',
+        category: 'life_milestone',
+        edtf_date: '1842-05-10',
+        alternate_dates: [],
+        place_id: null,
+        place_precision: 'city',
+        summary: 'Dated by EDTF',
+        severity_rank: 1,
+        participants: [{ person_id: 'per_evt', role: 'primary' }],
+        sources: [],
+        has_primary_source: false,
+        time_min: 1842,
+        time_max: 1842,
+        display_date: '1842',
+        year: null,
+        place_ancestors: [],
+      },
+    ];
+    const inferredChapters = buildChronologicalChapters(
+      [
+        pUnknown,
+        pDeathInferred,
+        pEventInferred,
+        pChildOfAnchor,
+        pParentOfAnchor,
+        pSpouse,
+        pAnchored,
+        pTieA,
+        pTieB,
+      ],
+      inferredKinship,
+      inferredEvents
+    );
+    const orderedIds = inferredChapters.flatMap((c) => c.people.map((p) => p.id));
+    expect(orderedIds.indexOf('per_parent')).toBeLessThan(orderedIds.indexOf('per_anchor'));
+    expect(orderedIds.indexOf('per_anchor')).toBeLessThan(orderedIds.indexOf('per_child'));
+    expect(orderedIds.indexOf('per_tie_a')).toBeLessThan(orderedIds.indexOf('per_tie_b'));
+    expect(orderedIds[orderedIds.length - 1]).toBe('per_unknown');
+
+    // 4. planArchivalBookVolumes: empty eligible people, branchId filter, inline citations/media, proof & exhibition media, spouse-cut nudges
+    const { bundle: baseBundle, siteConfig } = makeLargeBundle(24);
+    const emptyPlan = planArchivalBookVolumes({
+      bundle: { ...baseBundle, people: [] },
+      siteConfig,
+    });
+    expect(emptyPlan.volumes).toEqual([]);
+    expect(emptyPlan.totalPeopleCount).toBe(0);
+
+    const branchFilteredPlan = planArchivalBookVolumes({
+      bundle: {
+        ...baseBundle,
+        people: [
+          ...baseBundle.people.slice(0, 2),
+          makeTestPerson(99, { id: 'per_living_x', is_living: true, branch: 'gillman' }),
+          makeTestPerson(100, { id: 'per_other_branch', branch: 'other', lineage_group: 'other_grp' }),
+        ],
+      },
+      siteConfig,
+      options: { branchId: 'gillman', edition: 'public' },
+    });
+    expect(branchFilteredPlan.totalPeopleCount).toBe(2);
+
+    // Rich media (portraits, scans, headstones, exhibition photos >= 20, non-renderable file) + inline refs + prose-free overflow + spouse pairs
+    const richMedia: MediaItem[] = [
+      {
+        id: 'med_non_renderable',
+        kind: 'document_scan',
+        file: '/media/record.pdf',
+        caption: 'PDF scan',
+        person_ids: ['per_1'],
+        source_id: 'src_1',
+      },
+      {
+        id: 'med_portrait_1',
+        kind: 'portrait',
+        file: TINY_PNG_DATA_URI,
+        caption: 'Primary cameo',
+        person_ids: ['per_1'],
+        source_id: 'src_1',
+      },
+      {
+        id: 'med_scan_1',
+        kind: 'record_scan',
+        file: TINY_PNG_DATA_URI,
+        caption: 'Census scan',
+        event_id: 'evt_1',
+        person_ids: [],
+        source_id: 'src_2',
+      },
+      ...Array.from({ length: 22 }, (_, i) => ({
+        id: `med_photo_${i}`,
+        kind: 'family_photo' as const,
+        file: TINY_PNG_DATA_URI,
+        caption: `Exhibition photo ${i}`,
+        person_ids: [`per_${(i % 24) + 1}`],
+        source_id: `src_${i + 1}`,
+      })),
+    ];
+    const richNarratives: Narrative[] = baseBundle.narratives!.map((n, i) => ({
+      ...n,
+      body_md:
+        i === 0
+          ? ''
+          : `## Early Years\nSee [@src_${i + 1}|med_photo_0] and [^src_${i + 2}] with \`per_1\` and [link](https://example.com).\n${n.body_md}`,
+      source_ids: i === 0 ? [] : [`src_${i + 1}`],
+    }));
+    const richKinship = Array.from({ length: 12 }, (_, i) => ({
+      from: `per_${i * 2 + 1}`,
+      to: `per_${i * 2 + 2}`,
+      relation: 'spouse' as const,
+    }));
+    const richBundle: ArchiveBundle = {
+      ...baseBundle,
+      people: baseBundle.people.map((p, i) => ({
+        ...p,
+        event_count: i === 0 ? 14 : p.event_count,
+      })),
+      events: baseBundle.events.map((e, i) => ({
+        ...e,
+        place_ancestors: i === 0 ? ['plc_1'] : [],
+      })),
+      media: richMedia,
+      narratives: richNarratives,
+      kinship: richKinship,
+    };
+
+    const multiVolRich = planArchivalBookVolumes({
+      bundle: richBundle,
+      siteConfig,
+      targetVolumePages: 60,
+      maxVolumePages: 80,
+      options: { trimPreset: 'quarto-8.5x11' },
+    });
+    expect(multiVolRich.isMultiVolume).toBe(true);
+    expect(multiVolRich.totalVolumes).toBeGreaterThanOrEqual(2);
+
+    const slicedRich = filterBundleForBookVolume(richBundle, ['per_1', 'per_2']);
+    expect(slicedRich.media?.some((m) => m.id === 'med_scan_1')).toBe(true);
+    expect(slicedRich.places.some((p) => p.id === 'plc_1')).toBe(true);
+  });
 });

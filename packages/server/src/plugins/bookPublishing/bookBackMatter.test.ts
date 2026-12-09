@@ -12,6 +12,7 @@ import {
   resolveIndexCollationKey,
   splitArchivalPlateCaption,
   splitCitationHtmlAtClauseBoundary,
+  stripHtmlToPlainText,
 } from './bookBackMatter.js';
 import { computeInteriorGeometry } from './geometry.js';
 import { BOOK_TRIM_PRESET_IDS, type BookIndexEntry, type BookTrimPresetId } from './types.js';
@@ -462,5 +463,52 @@ describe('Index Collation & Uniform K-Page Balanced Partitioner', () => {
         expect(pg.htmlContent).not.toContain('<div class="index-letter">#');
       }
     }
+  });
+
+  it('covers estimateWrappedLines, splitArchivalPlateCaption, stripHtmlToPlainText, and splitCitationHtmlAtClauseBoundary edge cases', () => {
+    expect(estimateWrappedLines('   ', 40)).toBe(0);
+    // Long unbroken token at col === 0 and after existing words
+    expect(estimateWrappedLines('A'.repeat(45), 15)).toBe(3);
+    expect(estimateWrappedLines(`Short ${'B'.repeat(45)} end`, 15)).toBeGreaterThanOrEqual(4);
+
+    // splitArchivalPlateCaption: empty, short, all separator tiers, unbalanced parens, punctuation-free fallback
+    expect(splitArchivalPlateCaption('')).toEqual({ title: '', context: '' });
+    expect(splitArchivalPlateCaption('Short caption')).toEqual({ title: 'Short caption', context: '' });
+    const emDash = splitArchivalPlateCaption(
+      'Homestead Photograph of the Gillman Farmstead — Taken in the autumn of 1888 near Grand Rapids, Michigan with family gathered on the porch.'
+    );
+    expect(emDash.title).toBe('Homestead Photograph of the Gillman Farmstead');
+    const semi = splitArchivalPlateCaption(
+      'Homestead Photograph of the Gillman Farmstead; taken in the autumn of 1888 near Grand Rapids, Michigan with family gathered on the porch.'
+    );
+    expect(semi.title).toBe('Homestead Photograph of the Gillman Farmstead');
+    const sentence = splitArchivalPlateCaption(
+      'Homestead Photograph of the Gillman Farmstead (near Dr. Smith. lane). Taken in the autumn of 1888 near Grand Rapids, Michigan.'
+    );
+    expect(sentence.title).toContain('(near Dr. Smith. lane)');
+    const comma = splitArchivalPlateCaption(
+      'Homestead Photograph of the Gillman Farmstead, taken in the autumn of 1888 near Grand Rapids in western Michigan without a period at the end'
+    );
+    expect(comma.context).toContain('taken in the autumn');
+    const noPunct = splitArchivalPlateCaption(
+      'Homestead photograph showing the entire extended family gathered together outside the original timber farmhouse during the autumn harvest season'
+    );
+    expect(noPunct.title.length).toBeLessThanOrEqual(88);
+    expect(noPunct.context.length).toBeGreaterThan(0);
+
+    // stripHtmlToPlainText & splitCitationHtmlAtClauseBoundary
+    expect(stripHtmlToPlainText('<em>Title</em> &amp; &lt;note&gt; &quot;q&quot; &#39;s&#39;&nbsp;end')).toBe(
+      'Title & <note> "q" \'s\' end'
+    );
+    expect(splitCitationHtmlAtClauseBoundary('   ', '1. ', 40, 4)).toBeNull();
+    expect(splitCitationHtmlAtClauseBoundary('UnbreakableTokenWithoutSpaces', '1. ', 40, 4)).toBeNull();
+
+    // Citation with inline <em> tags, parenthetical clauses, semicolons, periods, commas, and spaces
+    const richCitation =
+      '<em>1880 U.S. Federal Census</em>, Kent County, Michigan (enumeration district 59-33; sheet 12A, line 4), dwelling 18; National Archives microfilm T9, roll 588. Verified against county clerk register, folio 44, with additional archival notes extending past the line budget.';
+    const split = splitCitationHtmlAtClauseBoundary(richCitation, '12. ', 42, 4, 1.5);
+    expect(split).not.toBeNull();
+    expect(split?.part1Html).toContain('<em>1880 U.S. Federal Census</em>');
+    expect(split?.part2Plain.length).toBeGreaterThan(0);
   });
 });

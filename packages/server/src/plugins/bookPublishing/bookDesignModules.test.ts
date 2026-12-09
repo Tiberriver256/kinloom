@@ -27,6 +27,7 @@ import {
   typographize,
 } from './bookFormatting.js';
 import {
+  formatBranchLegendLabel,
   renderAhnentafelPedigreeChartSvg,
   renderBookMigrationAtlasSvg,
   renderBookPedigreeSpreadSvgs,
@@ -1193,5 +1194,104 @@ describe('bookPlates, bookStyles, compiler, and pdfEngine end-to-end archival co
         preset === 'trade-6x9' ? '0600X0900' : '0850X1100'
       );
     }
+  });
+
+  it('covers formatBranchLegendLabel and renderBookMigrationAtlasSvg portrait/landscape/inset/sub-municipal branches', () => {
+    expect(formatBranchLegendLabel('(1800–1900)', 24)).toBe('(1800–1900)');
+    expect(formatBranchLegendLabel('Very Long Archival Lineage Name Exceeding Limit', 20)).toContain('…');
+    expect(formatBranchLegendLabel('SuperLongUnbrokenBranchIdentifierWithoutSpaces', 16)).toContain('…');
+
+    const base = makeRichArchive();
+    const config = makeSiteConfig();
+
+    // Build > 5 Lower Michigan hubs + >= 2 other NA hubs + sub-municipal extension place + > 6 European hubs
+    const makePlace = (
+      id: string,
+      name: string,
+      fullName: string,
+      lat: number,
+      lng: number,
+      extensions?: Record<string, unknown>
+    ): Place => ({
+      id,
+      slug: id,
+      name,
+      full_name: fullName,
+      place_type: 'town',
+      parent_id: null,
+      lat,
+      lng,
+      ...(extensions ? { extensions } : {}),
+    });
+    const miPlaces: Place[] = [
+      makePlace('mi-1', 'Grand Rapids', 'Grand Rapids, Michigan', 42.96, -85.66),
+      makePlace('mi-2', 'Kalamazoo', 'Kalamazoo, Michigan', 42.29, -85.59),
+      makePlace('mi-3', 'Lansing', 'Lansing, Michigan', 42.73, -84.55),
+      makePlace('mi-4', 'Ann Arbor', 'Ann Arbor, Michigan', 42.28, -83.74),
+      makePlace('mi-5', 'Muskegon', 'Muskegon, Michigan', 43.23, -86.25),
+      makePlace('na-1', 'Boston', 'Boston, Massachusetts', 42.36, -71.06),
+      makePlace('na-2', 'Springfield', 'Springfield, Illinois', 39.78, -89.65),
+      makePlace('sub-1', 'Oakwood Cemetery', 'Oakwood Cemetery, Michigan', 42.95, -85.65, {
+        site_kind: 'cemetery',
+      }),
+    ];
+    const euPlaces: Place[] = [
+      makePlace('eu-1', 'London', 'London, England', 51.51, -0.13),
+      makePlace('eu-2', 'Norwich', 'Norwich, England', 52.63, 1.3),
+      makePlace('eu-3', 'Middelburg', 'Middelburg, Netherlands', 51.5, 3.61),
+      makePlace('eu-4', 'Oslo', 'Oslo, Norway', 59.91, 10.75),
+      makePlace('eu-5', 'Stockholm', 'Stockholm, Sweden', 59.33, 18.07),
+      makePlace('eu-6', 'Helsinki', 'Helsinki, Finland', 60.17, 24.94),
+      makePlace('eu-7', 'Hamburg', 'Hamburg, Germany', 53.55, 9.99),
+    ];
+
+    const makeEventsFor = (places: readonly Place[]) =>
+      places.map((pl, idx) => ({
+        ...base.events[0]!,
+        id: `ev-mig-${pl.id}`,
+        scope: 'family' as const,
+        event_kind: 'point_event' as const,
+        title: `Residence at ${pl.name}`,
+        date_edtf: `${1820 + idx * 5}`,
+        place_id: pl.id,
+        person_ids: [base.people[0]!.id],
+      }));
+
+    // 1. Portrait trade-6x9 with Michigan-only inset (no Europe)
+    const miOnlyAtlas = renderBookMigrationAtlasSvg(
+      { ...base, places: miPlaces, events: makeEventsFor(miPlaces) },
+      base.people,
+      config,
+      { trimPreset: 'trade-6x9' }
+    );
+    expect(miOnlyAtlas.svg).toContain('<svg');
+
+    // 2. Portrait quarto-8.5x11 with no detail deck (only 2 NA hubs)
+    const simplePortraitAtlas = renderBookMigrationAtlasSvg(
+      { ...base, places: miPlaces.slice(5, 7), events: makeEventsFor(miPlaces.slice(5, 7)) },
+      base.people,
+      config,
+      { trimPreset: 'quarto-8.5x11' }
+    );
+    expect(simplePortraitAtlas.svg).toContain('<svg');
+
+    // 3. Landscape with Michigan-only inset (no Europe)
+    const miLandscapeAtlas = renderBookMigrationAtlasSvg(
+      { ...base, places: miPlaces, events: makeEventsFor(miPlaces) },
+      base.people,
+      config,
+      { trimPreset: 'us-letter-landscape' }
+    );
+    expect(miLandscapeAtlas.svg).toContain('<svg');
+
+    // 4. Portrait trade-6x9 with BOTH Michigan inset AND >6 European stops
+    const bothPlaces = [...miPlaces, ...euPlaces];
+    const dualTradeAtlas = renderBookMigrationAtlasSvg(
+      { ...base, places: bothPlaces, events: makeEventsFor(bothPlaces) },
+      base.people,
+      config,
+      { trimPreset: 'trade-6x9' }
+    );
+    expect(dualTradeAtlas.svg).toContain('<svg');
   });
 });

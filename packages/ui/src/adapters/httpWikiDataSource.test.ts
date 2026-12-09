@@ -1,5 +1,6 @@
 import { asBatchId, asRevisionId } from '@kinloom/core';
 import { describe, expect, it } from 'vitest';
+import { normalizeConflict } from './httpWiki/httpClient.js';
 import { HttpWikiDataSource } from './httpWikiDataSource.js';
 
 function jsonResponse(body: unknown, status = 200, headers: Record<string, string> = {}): Response {
@@ -399,5 +400,64 @@ describe('HttpWikiDataSource', () => {
     expect(await explicitOptDs.loadReadings()).toBeNull();
     expect(await explicitOptDs.loadMediaChecklist()).toEqual([]);
     expect(requestedUrls).toEqual(['/api/auth/me']);
+  });
+
+  it('validates all malformed optimistic conflict envelopes in normalizeConflict', () => {
+    const validBase = {
+      kind: 'conflict',
+      entity_type: 'person',
+      entity_id: 'p_1',
+      expected_parent_revision_id: 2,
+      server_revision_id: 3,
+      server_entity: { id: 'p_1' },
+      server_deleted_at: null,
+      last_author_name: 'Editor',
+      last_updated_at: '2026-12-01T00:00:00Z',
+      diff: {
+        fields: [{ path: 'full_name', kind: 'added', after: 'Ada' }],
+        addedCount: 1,
+        removedCount: 0,
+        changedCount: 0,
+        hasChanges: true,
+      },
+    };
+
+    expect(normalizeConflict({ ...validBase, kind: undefined, expected_parent_revision_id: null }).kind).toBe(
+      'conflict'
+    );
+    expect(() => normalizeConflict(null)).toThrow('Invalid optimistic conflict details');
+    expect(() => normalizeConflict({ ...validBase, kind: 'other' })).toThrow('Invalid conflict kind');
+    expect(() => normalizeConflict({ ...validBase, entity_type: 'bogus' })).toThrow(
+      'Invalid conflict entity_type'
+    );
+    expect(() => normalizeConflict({ ...validBase, entity_id: '' })).toThrow('Invalid conflict entity_id');
+    expect(() => normalizeConflict({ ...validBase, expected_parent_revision_id: 0 })).toThrow(
+      'Invalid conflict expected_parent_revision_id'
+    );
+    expect(() => normalizeConflict({ ...validBase, server_revision_id: -1 })).toThrow(
+      'Invalid conflict server_revision_id'
+    );
+    expect(() => normalizeConflict({ ...validBase, server_entity: 'not-object' })).toThrow(
+      'Invalid conflict server_entity'
+    );
+    expect(() => normalizeConflict({ ...validBase, server_deleted_at: 123 })).toThrow(
+      'Invalid conflict server_deleted_at'
+    );
+    expect(() => normalizeConflict({ ...validBase, last_author_name: 42 })).toThrow(
+      'Invalid conflict author or timestamp'
+    );
+    expect(() => normalizeConflict({ ...validBase, diff: null })).toThrow('Invalid conflict diff summary');
+    expect(() => normalizeConflict({ ...validBase, diff: { ...validBase.diff, fields: 'bad' } })).toThrow(
+      'Invalid conflict diff.fields'
+    );
+    expect(() => normalizeConflict({ ...validBase, diff: { ...validBase.diff, fields: [null] } })).toThrow(
+      'Invalid conflict diff field entry'
+    );
+    expect(() =>
+      normalizeConflict({ ...validBase, diff: { ...validBase.diff, fields: [{ path: 'a', kind: 'bogus' }] } })
+    ).toThrow('Invalid conflict diff field kind');
+    expect(() => normalizeConflict({ ...validBase, diff: { ...validBase.diff, addedCount: -1 } })).toThrow(
+      'Invalid conflict diff counts'
+    );
   });
 });
