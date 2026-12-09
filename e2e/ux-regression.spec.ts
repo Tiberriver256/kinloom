@@ -247,6 +247,9 @@ test.describe('Wave 50B UX regression suite', () => {
       page.locator('.topbar-account-menu').getByRole('button', { name: 'Reading Room', exact: true })
     ).toBeVisible();
     await expect(
+      page.locator('.topbar-account-menu').getByRole('button', { name: 'Subscribe to Calendar', exact: true })
+    ).toHaveCount(0);
+    await expect(
       page.locator('.topbar-account-menu').getByRole('link', { name: 'Evidence & Sources' })
     ).toBeVisible();
     await expect(
