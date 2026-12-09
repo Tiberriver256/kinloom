@@ -105,6 +105,18 @@ function formatEditionBadgeLabel(
   return '1 volume';
 }
 
+function shouldRefreshVolumePlanOnError(err: unknown): boolean {
+  const code =
+    typeof err === 'object' && err !== null && 'code' in err
+      ? String((err as { readonly code?: unknown }).code ?? '')
+      : '';
+  if (code === 'INVALID_VOLUME_NUMBER' || code === 'BOOK_TOO_LARGE') {
+    return true;
+  }
+  const msg = err instanceof Error ? err.message : String(err);
+  return /out of range|single-request PDF render limit/i.test(msg);
+}
+
 function formatBatchCompileLabel(params: {
   readonly compiling: boolean;
   readonly activeVolumeNumber: number | null;
@@ -602,16 +614,20 @@ const BookSingleCompileSection: React.FC<{
 const BookCompileErrorAlert: React.FC<{
   readonly selectedFormat: UiBookDownloadFormat;
   readonly compileError: string;
+  readonly failedVolumeTitle?: string | null;
   readonly epubAvailable: boolean;
   readonly onSelectFormat: (format: UiBookDownloadFormat) => void;
-}> = ({ selectedFormat, compileError, epubAvailable, onSelectFormat }) => {
+}> = ({ selectedFormat, compileError, failedVolumeTitle, epubAvailable, onSelectFormat }) => {
   const formatMeta = getFormatMeta(selectedFormat);
+  const heading = failedVolumeTitle
+    ? `Could not generate ${failedVolumeTitle} (${formatMeta.shortLabel})`
+    : `Could not generate ${formatMeta.shortLabel}`;
   return (
     <div
       className={`${cx(wikiPanelStyles, 'wiki-status-banner is-error')} ${cx(styles, 'bp-error-panel')}`}
       role="alert"
     >
-      <p className={cx(styles, 'bp-error-title')}>Could not generate {formatMeta.shortLabel}</p>
+      <p className={cx(styles, 'bp-error-title')}>{heading}</p>
       <p className={cx(styles, 'bp-error-body')}>{compileError}</p>
       {selectedFormat !== 'epub' && epubAvailable && (
         <div className={cx(styles, 'bp-error-actions')}>
@@ -643,6 +659,7 @@ const BookDownloadReadyBody: React.FC<{
   readonly compileProgress: UiBookCompileProgress | null;
   readonly elapsedSeconds: number;
   readonly compileError: string | null;
+  readonly failedVolumeTitle: string | null;
   readonly activeArtifacts: UiBookCompileResponse['artifacts'] | null;
   readonly activePageCount: number | null;
   readonly getVolumeArtifacts: VolumeArtifactLookup;
@@ -664,6 +681,7 @@ const BookDownloadReadyBody: React.FC<{
   compileProgress,
   elapsedSeconds,
   compileError,
+  failedVolumeTitle,
   activeArtifacts,
   activePageCount,
   getVolumeArtifacts,
@@ -755,6 +773,7 @@ const BookDownloadReadyBody: React.FC<{
         <BookCompileErrorAlert
           selectedFormat={selectedFormat}
           compileError={compileError}
+          failedVolumeTitle={failedVolumeTitle}
           epubAvailable={epubAvailable}
           onSelectFormat={onSelectFormat}
         />
@@ -789,6 +808,7 @@ function useBookDownloadController() {
   const [elapsedSeconds, setElapsedSeconds] = useState<number>(0);
   const [compiledByKey, setCompiledByKey] = useState<Record<string, UiBookCompileResponse>>({});
   const [compileError, setCompileError] = useState<string | null>(null);
+  const [failedVolumeTitle, setFailedVolumeTitle] = useState<string | null>(null);
 
   const loadMemberStatus = useCallback(
     async (signal?: AbortSignal): Promise<void> => {
@@ -812,6 +832,20 @@ function useBookDownloadController() {
     },
     [client]
   );
+
+  const refreshMemberStatusSilently = useCallback(async (): Promise<void> => {
+    if (!client.getMemberStatus) {
+      return;
+    }
+    try {
+      const res = await client.getMemberStatus({});
+      if (res) {
+        setStatus(res);
+      }
+    } catch {
+      // Preserve existing status and volume cards if background resync fails.
+    }
+  }, [client]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -868,6 +902,7 @@ function useBookDownloadController() {
     setCompiling(true);
     setActiveVolumeNumber(null);
     setCompileError(null);
+    setFailedVolumeTitle(null);
     setCompileProgress({
       stage: 'checking_cache',
       percent: 5,
@@ -885,27 +920,40 @@ function useBookDownloadController() {
           },
         }
       );
-      setCompiledByKey((prev) => ({ ...prev, [compileKey]: res }));
+      if (selectedFormat !== 'epub' && (res.total_volumes ?? 1) > 1 && res.volume_number) {
+        const volKey = `${selectedFormat}::${selectedBranchId}::vol-${res.volume_number}`;
+        setCompiledByKey((prev) => ({ ...prev, [volKey]: res }));
+        void refreshMemberStatusSilently();
+      } else {
+        setCompiledByKey((prev) => ({ ...prev, [compileKey]: res }));
+      }
     } catch (err) {
       setCompileError(err instanceof Error ? err.message : 'Could not generate the family book.');
+      if (shouldRefreshVolumePlanOnError(err)) {
+        void refreshMemberStatusSilently();
+      }
     } finally {
       setCompiling(false);
       setCompileProgress(null);
     }
-  }, [client, compileKey, selectedBranchId, selectedFormat]);
+  }, [client, compileKey, refreshMemberStatusSilently, selectedBranchId, selectedFormat]);
 
   const handleCompileVolume = useCallback(
     async (volumeNumber: number): Promise<void> => {
       if (!client.compileMemberBook) {
         return;
       }
+      const plannedTitle =
+        activeVolumePlan?.volumes.find((v) => v.volume_number === volumeNumber)?.title ??
+        `Volume ${volumeNumber}`;
       setCompiling(true);
       setActiveVolumeNumber(volumeNumber);
       setCompileError(null);
+      setFailedVolumeTitle(null);
       setCompileProgress({
         stage: 'checking_cache',
         percent: 5,
-        message: `Starting Volume ${volumeNumber} compilation…`,
+        message: `Starting ${plannedTitle} compilation…`,
       });
       try {
         const res = await client.compileMemberBook(
@@ -922,15 +970,26 @@ function useBookDownloadController() {
         );
         const volKey = `${selectedFormat}::${selectedBranchId}::vol-${volumeNumber}`;
         setCompiledByKey((prev) => ({ ...prev, [volKey]: res }));
+        if (
+          res.total_volumes !== undefined &&
+          activeVolumePlan &&
+          res.total_volumes !== activeVolumePlan.total_volumes
+        ) {
+          void refreshMemberStatusSilently();
+        }
       } catch (err) {
-        setCompileError(err instanceof Error ? err.message : `Could not generate Volume ${volumeNumber}.`);
+        setFailedVolumeTitle(plannedTitle);
+        setCompileError(err instanceof Error ? err.message : `Could not generate ${plannedTitle}.`);
+        if (shouldRefreshVolumePlanOnError(err)) {
+          void refreshMemberStatusSilently();
+        }
       } finally {
         setCompiling(false);
         setActiveVolumeNumber(null);
         setCompileProgress(null);
       }
     },
-    [client, selectedBranchId, selectedFormat]
+    [activeVolumePlan, client, refreshMemberStatusSilently, selectedBranchId, selectedFormat]
   );
 
   const handleCompileAllVolumes = useCallback(async (): Promise<void> => {
@@ -940,12 +999,15 @@ function useBookDownloadController() {
     }
     const pendingVolumes = activeVolumePlan.volumes.filter((v) => !getVolumeArtifacts(v.volume_number));
     const queue = pendingVolumes.length > 0 ? pendingVolumes : activeVolumePlan.volumes;
+    let currentVolumeTitle: string | null = null;
+    let planMismatchDetected = false;
 
     const compileSequentially = async (idx: number): Promise<void> => {
       const vol = queue[idx];
       if (!vol) {
         return;
       }
+      currentVolumeTitle = vol.title;
       setActiveVolumeNumber(vol.volume_number);
       setElapsedSeconds(0);
       setCompileProgress({
@@ -965,23 +1027,44 @@ function useBookDownloadController() {
           },
         }
       );
+      if (res.total_volumes !== undefined && res.total_volumes !== activeVolumePlan.total_volumes) {
+        planMismatchDetected = true;
+      }
       const volKey = `${selectedFormat}::${selectedBranchId}::vol-${vol.volume_number}`;
       setCompiledByKey((prev) => ({ ...prev, [volKey]: res }));
+      if (planMismatchDetected) {
+        return;
+      }
       await compileSequentially(idx + 1);
     };
 
     setCompiling(true);
     setCompileError(null);
+    setFailedVolumeTitle(null);
     try {
       await compileSequentially(0);
+      if (planMismatchDetected) {
+        void refreshMemberStatusSilently();
+      }
     } catch (err) {
+      setFailedVolumeTitle(currentVolumeTitle);
       setCompileError(err instanceof Error ? err.message : 'Could not complete the volume set.');
+      if (shouldRefreshVolumePlanOnError(err)) {
+        void refreshMemberStatusSilently();
+      }
     } finally {
       setCompiling(false);
       setActiveVolumeNumber(null);
       setCompileProgress(null);
     }
-  }, [activeVolumePlan, client, getVolumeArtifacts, selectedBranchId, selectedFormat]);
+  }, [
+    activeVolumePlan,
+    client,
+    getVolumeArtifacts,
+    refreshMemberStatusSilently,
+    selectedBranchId,
+    selectedFormat,
+  ]);
 
   const cachedForSelectedFormat: UiBookCachedRender | null = (() => {
     if (selectedBranchId !== '' || !status) {
@@ -1018,16 +1101,19 @@ function useBookDownloadController() {
     compileProgress,
     elapsedSeconds,
     compileError,
+    failedVolumeTitle,
     activeArtifacts,
     activePageCount,
     getVolumeArtifacts,
     selectFormat: (format: UiBookDownloadFormat) => {
       setSelectedFormat(format);
       setCompileError(null);
+      setFailedVolumeTitle(null);
     },
     selectBranch: (branchId: string) => {
       setSelectedBranchId(branchId);
       setCompileError(null);
+      setFailedVolumeTitle(null);
     },
     handleCompile,
     handleCompileVolume,
@@ -1091,6 +1177,7 @@ export const BookDownloadPage: React.FC = () => {
         compileProgress={ctrl.compileProgress}
         elapsedSeconds={ctrl.elapsedSeconds}
         compileError={ctrl.compileError}
+        failedVolumeTitle={ctrl.failedVolumeTitle}
         activeArtifacts={ctrl.activeArtifacts}
         activePageCount={ctrl.activePageCount}
         getVolumeArtifacts={ctrl.getVolumeArtifacts}
