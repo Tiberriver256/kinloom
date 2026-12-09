@@ -195,7 +195,11 @@ export function tryFastParseRawPerson(raw: unknown, ownsInput = false): RawPerso
     return null;
   }
   const thumbUrl = raw['thumb_url'];
-  if (thumbUrl !== undefined && thumbUrl !== null && typeof thumbUrl !== 'string') {
+  if (
+    thumbUrl !== undefined &&
+    thumbUrl !== null &&
+    (typeof thumbUrl !== 'string' || !isSafeArchiveMediaRef(thumbUrl))
+  ) {
     return null;
   }
   const hasPrimarySource = raw['has_primary_source'];
@@ -865,7 +869,9 @@ export function tryFastParseMediaItem(raw: unknown, ownsInput = false): MediaIte
     (personSlug !== undefined && personSlug !== null && typeof personSlug !== 'string') ||
     (personName !== undefined && personName !== null && typeof personName !== 'string') ||
     (eventId !== undefined && eventId !== null && typeof eventId !== 'string') ||
-    (thumbFile !== undefined && thumbFile !== null && typeof thumbFile !== 'string') ||
+    (thumbFile !== undefined &&
+      thumbFile !== null &&
+      (typeof thumbFile !== 'string' || !isSafeArchiveMediaRef(thumbFile))) ||
     (provenance !== undefined && provenance !== null && typeof provenance !== 'string') ||
     (mimeType !== undefined &&
       mimeType !== null &&
@@ -875,7 +881,7 @@ export function tryFastParseMediaItem(raw: unknown, ownsInput = false): MediaIte
       (typeof durationSeconds !== 'number' || !Number.isFinite(durationSeconds) || durationSeconds < 0)) ||
     (posterUrl !== undefined &&
       posterUrl !== null &&
-      (typeof posterUrl !== 'string' || posterUrl.length === 0)) ||
+      (typeof posterUrl !== 'string' || posterUrl.length === 0 || !isSafeArchiveMediaRef(posterUrl))) ||
     (transcriptUrl !== undefined &&
       transcriptUrl !== null &&
       (typeof transcriptUrl !== 'string' || transcriptUrl.length === 0)) ||

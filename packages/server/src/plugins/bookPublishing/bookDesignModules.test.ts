@@ -1417,13 +1417,26 @@ describe('bookPlates, bookStyles, compiler, and pdfEngine end-to-end archival co
     expect(isRenderableImageUri('javascript:alert(1).png')).toBe(false);
     expect(isRenderableImageUri('file:///etc/passwd.png')).toBe(false);
     expect(isRenderableImageUri('data:text/html,<svg></svg>')).toBe(false);
+    expect(isRenderableImageUri('data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg"></svg>')).toBe(
+      false
+    );
+    expect(isRenderableImageUri('data:image/svg+xml;base64,PHN2Zz48L3N2Zz4=')).toBe(false);
+    expect(isRenderableImageUri('data:image/png,raw-non-base64')).toBe(false);
     expect(isRenderableImageUri('https://user:pass@archive.example/media/a.png')).toBe(false);
     expect(isRenderableImageUri('http://[::1')).toBe(false);
     expect(isRenderableImageUri('/media/bad\n.png')).toBe(false);
 
-    // Server-side (mediaBaseUrl supplied) allows only data:image/ and same-origin archive media paths
+    // Server-side (mediaBaseUrl supplied) allows only safe raster base64 data URIs and same-origin archive media paths
     expect(isRenderableImageUri('data:image/png;base64,abc', origin)).toBe(true);
     expect(isRenderableImageUri('DATA:IMAGE/jpeg;base64,abc', origin)).toBe(true);
+    expect(isRenderableImageUri('data:image/jpg;base64,abc', origin)).toBe(true);
+    expect(isRenderableImageUri('data:image/webp;base64,abc', origin)).toBe(true);
+    expect(isRenderableImageUri('data:image/gif;base64,abc', origin)).toBe(true);
+    expect(
+      isRenderableImageUri('data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg"></svg>', origin)
+    ).toBe(false);
+    expect(isRenderableImageUri('data:image/svg+xml;base64,PHN2Zz48L3N2Zz4=', origin)).toBe(false);
+    expect(isRenderableImageUri('data:image/png,raw-non-base64', origin)).toBe(false);
     expect(
       isRenderableImageUri(
         'https://archive.example/api/plugins/book-publishing/media/tok.sig/media/a.png',

@@ -2223,6 +2223,25 @@ describe('BookPublishing serverPlugin behavioral edge cases and HTTP error contr
             has_primary_source: true,
           }),
         },
+        {
+          action: 'create',
+          entity_type: 'media',
+          entity_id: 'm_inline_svg_data',
+          expected_parent_revision_id: null,
+          summary: 'Seed inline SVG data URI media',
+          has_primary_source: true,
+          before_json: null,
+          after_json: toEntityPayload({
+            id: 'm_inline_svg_data',
+            kind: 'family_photo',
+            person_id: 'p_alder_deceased',
+            file: 'data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciPjwvc3ZnPg==',
+            caption: 'Inline SVG Data URI',
+            date_edtf: '1893',
+            mime_type: 'image/svg+xml',
+            has_primary_source: true,
+          }),
+        },
       ],
     });
     expect(seedRes.kind).toBe('committed');
@@ -2265,6 +2284,8 @@ describe('BookPublishing serverPlugin behavioral edge cases and HTTP error contr
     };
     expect(compileJson.preview.interior_html).not.toContain('canary.invalid');
     expect(compileJson.preview.cover_html).not.toContain('canary.invalid');
+    expect(compileJson.preview.interior_html).not.toContain('data:image/svg+xml');
+    expect(compileJson.preview.cover_html).not.toContain('data:image/svg+xml');
     expect(compileJson.preview.interior_html).toContain(`${ORIGIN}${BOOK_PUBLISHING_MEDIA_ROUTE}/`);
     expect(compileJson.preview.interior_html).toContain(inlinePng);
 
@@ -2283,6 +2304,7 @@ describe('BookPublishing serverPlugin behavioral edge cases and HTTP error contr
     for (const html of memberPayloads) {
       expect(html).not.toContain('canary.invalid');
       expect(html).not.toContain('src="http://canary.invalid/book-ssrf-probe.png"');
+      expect(html).not.toContain('data:image/svg+xml');
     }
 
     // 3. POST /api/plugins/book-publishing/jobs
@@ -2340,9 +2362,11 @@ describe('BookPublishing serverPlugin behavioral edge cases and HTTP error contr
       preview: { interior_html: string; cover_html: string };
     };
     expect(noStoreJson.preview.interior_html).not.toContain('canary.invalid');
+    expect(noStoreJson.preview.interior_html).not.toContain('data:image/svg+xml');
     expect(noStoreJson.preview.interior_html).not.toContain('verified-portrait.png');
     expect(noStoreJson.preview.interior_html).toContain(inlinePng);
     expect(noStoreJson.preview.cover_html).not.toContain('canary.invalid');
+    expect(noStoreJson.preview.cover_html).not.toContain('data:image/svg+xml');
   });
 
   it('maps PDF renderer failures (429 rate-limit, 504 timeout, 413 payload-too-large, 502 unexpected) and reports readiness counts', async () => {

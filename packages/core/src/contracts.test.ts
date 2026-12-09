@@ -91,7 +91,27 @@ describe('Extension & plugin seam schemas and contracts', () => {
           file: unsafeRef,
           caption: 'Unsafe ref',
         }).success,
-        `MediaItemSchema should reject ${unsafeRef}`
+        `MediaItemSchema should reject file=${unsafeRef}`
+      ).toBe(false);
+      expect(
+        MediaItemSchema.safeParse({
+          id: 'med_unsafe_thumb',
+          kind: 'portrait',
+          file: '/media/ok.png',
+          thumb_file: unsafeRef,
+          caption: 'Unsafe thumb ref',
+        }).success,
+        `MediaItemSchema should reject thumb_file=${unsafeRef}`
+      ).toBe(false);
+      expect(
+        MediaItemSchema.safeParse({
+          id: 'med_unsafe_poster',
+          kind: 'video_story',
+          file: '/media/ok.mp4',
+          poster_url: unsafeRef,
+          caption: 'Unsafe poster ref',
+        }).success,
+        `MediaItemSchema should reject poster_url=${unsafeRef}`
       ).toBe(false);
       expect(
         RawPersonSchema.safeParse({
@@ -102,7 +122,18 @@ describe('Extension & plugin seam schemas and contracts', () => {
           surname: 'Jones',
           portrait_url: unsafeRef,
         }).success,
-        `RawPersonSchema should reject ${unsafeRef}`
+        `RawPersonSchema should reject portrait_url=${unsafeRef}`
+      ).toBe(false);
+      expect(
+        RawPersonSchema.safeParse({
+          id: 'per_unsafe_thumb',
+          slug: 'unsafe-person-thumb',
+          full_name: 'Sidney Jones',
+          given_name: 'Sidney',
+          surname: 'Jones',
+          thumb_url: unsafeRef,
+        }).success,
+        `RawPersonSchema should reject thumb_url=${unsafeRef}`
       ).toBe(false);
     }
 
@@ -121,6 +152,8 @@ describe('Extension & plugin seam schemas and contracts', () => {
           id: 'med_safe',
           kind: 'portrait',
           file: safeRef,
+          thumb_file: safeRef,
+          poster_url: safeRef,
           caption: 'Safe ref',
         }).success,
         `MediaItemSchema should accept ${safeRef}`
@@ -133,6 +166,7 @@ describe('Extension & plugin seam schemas and contracts', () => {
           given_name: 'Sidney',
           surname: 'Jones',
           portrait_url: safeRef,
+          thumb_url: safeRef,
         }).success,
         `RawPersonSchema should accept ${safeRef}`
       ).toBe(true);

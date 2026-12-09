@@ -1215,7 +1215,7 @@ export function createBookPublishingServerPlugin(
   }
 
   function isDataImageUri(rawPath: string | null | undefined): boolean {
-    return typeof rawPath === 'string' && /^data:image\//i.test(rawPath.trim());
+    return typeof rawPath === 'string' && /^data:image\/(?:png|jpe?g|webp|gif);base64,/i.test(rawPath.trim());
   }
 
   function resolveMediaStoreCandidates(rawPath: string, origin: string): string[] {
