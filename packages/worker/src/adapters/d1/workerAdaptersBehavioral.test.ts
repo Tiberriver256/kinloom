@@ -665,7 +665,7 @@ describe('D1AtomicMutationStore error, conflict, and statement-variant behaviors
 
 describe('R2IncrementalPatchBundleCache edge paths and precondition races', () => {
   const siteConfig = createSyntheticSiteConfig();
-  const configHash = computeSiteConfigHash(siteConfig);
+  const configHash = computeSiteConfigHash(siteConfig, 'private');
   const clock = new FixedClock(new Date(NOW_ISO));
 
   function makeR2Body(
@@ -754,6 +754,7 @@ describe('R2IncrementalPatchBundleCache edge paths and precondition races', () =
         customMetadata: {
           revision: '1',
           config_hash: configHash,
+          build_mode: 'private',
           etag: `"r1-${configHash}"`,
         },
       }),
@@ -762,6 +763,7 @@ describe('R2IncrementalPatchBundleCache edge paths and precondition races', () =
           customMetadata: {
             revision: '2',
             config_hash: configHash,
+            build_mode: 'private',
             etag: targetEtag,
           },
           cancelReject: true,
@@ -798,6 +800,7 @@ describe('R2IncrementalPatchBundleCache edge paths and precondition races', () =
             customMetadata: {
               revision: '10',
               config_hash: configHash,
+              build_mode: 'private',
               etag: `"r10-${configHash}"`,
             },
           };
@@ -830,6 +833,7 @@ describe('R2IncrementalPatchBundleCache edge paths and precondition races', () =
           customMetadata: {
             revision: '5',
             config_hash: configHash,
+            build_mode: 'private',
             etag: `"r5-${configHash}"`,
             generated_at: NOW_ISO,
           },

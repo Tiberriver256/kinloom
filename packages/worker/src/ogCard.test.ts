@@ -581,4 +581,56 @@ describe('worker dynamic OG WASM PNG rasterizer and cache', () => {
       rmSync(tmpDir, { recursive: true, force: true });
     }
   });
+
+  it('rejects unauthenticated person cards without querying repository in private mode', async () => {
+    const getEntity = vi.fn(mockRepo.getEntity);
+    const pngRes = await handleDynamicOgRequest({
+      pathname: '/og/person/per_arthur_alder.png',
+      headOnly: false,
+      isSecure: true,
+      siteConfig: makeSiteConfig(),
+      repository: { getEntity },
+      mode: 'private',
+    });
+    expect(pngRes?.status).toBe(403);
+    expect(pngRes?.headers.get('cache-control')).toBe('private, no-store');
+    expect(getEntity).not.toHaveBeenCalled();
+
+    const svgRes = await handleDynamicOgRequest({
+      pathname: '/og/person/per_arthur_alder.svg',
+      headOnly: false,
+      isSecure: true,
+      siteConfig: makeSiteConfig(),
+      repository: { getEntity },
+      mode: 'private',
+    });
+    expect(svgRes?.status).toBe(404);
+    expect(svgRes?.headers.get('cache-control')).toBe('private, no-store');
+    expect(getEntity).not.toHaveBeenCalled();
+  });
+
+  it('fails closed to private mode when mode is omitted', async () => {
+    const getEntity = vi.fn(mockRepo.getEntity);
+    const pngRes = await handleDynamicOgRequest({
+      pathname: '/og/person/per_arthur_alder.png',
+      headOnly: false,
+      isSecure: true,
+      siteConfig: makeSiteConfig(),
+      repository: { getEntity },
+    });
+    expect(pngRes?.status).toBe(403);
+    expect(pngRes?.headers.get('cache-control')).toBe('private, no-store');
+    expect(getEntity).not.toHaveBeenCalled();
+
+    const svgRes = await handleDynamicOgRequest({
+      pathname: '/og/person/per_arthur_alder.svg',
+      headOnly: false,
+      isSecure: true,
+      siteConfig: makeSiteConfig(),
+      repository: { getEntity },
+    });
+    expect(svgRes?.status).toBe(404);
+    expect(svgRes?.headers.get('cache-control')).toBe('private, no-store');
+    expect(getEntity).not.toHaveBeenCalled();
+  });
 });

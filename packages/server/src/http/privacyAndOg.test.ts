@@ -182,7 +182,6 @@ describe('portable /privacy, /og/*.png, and HTML head rewriting on createKinloom
         },
       ],
     });
-
     const pngSha = await sha256Hex(TINY_PNG_BYTES);
     await ports.mediaStore.put({
       key: 'media/arthur-thumb.png',
