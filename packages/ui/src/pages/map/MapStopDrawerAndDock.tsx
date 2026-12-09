@@ -2,6 +2,7 @@ import type { MapJourneyState, MigrationStop } from '@kinloom/core';
 import type React from 'react';
 import { memo } from 'react';
 import canvasSurfaceStyles from '../../components/CanvasSurfacePrimitives.module.css';
+import { StatusAnnouncer } from '../../components/StatusAnnouncer.js';
 import { cx } from '../../lib/cx.js';
 import controlStyles from '../../styles/Controls.module.css';
 import mapStyles from '../MapPage.module.css';
@@ -75,6 +76,14 @@ export interface MapStopDrawerAndDockProps {
   readonly onResetAllStops: () => void;
 }
 
+function formatStopStatusAnnouncement(
+  stop: MigrationStop,
+  stageLabelMap: ReadonlyMap<string, string>
+): string {
+  const stageLabel = stageLabelMap.get(stop.lineageStage) ?? stop.lineageStage;
+  return [stop.displayDate, stop.place.full_name, stageLabel].filter(Boolean).join(', ');
+}
+
 export const MapStopDrawerAndDock: React.FC<MapStopDrawerAndDockProps> = memo(
   ({
     dockRef,
@@ -98,38 +107,45 @@ export const MapStopDrawerAndDock: React.FC<MapStopDrawerAndDockProps> = memo(
     onClearFilters,
     onApplyJourney,
     onResetAllStops,
-  }) => (
-    <div ref={dockRef} className={cx(mapStyles, `map-bottom-dock${selectedStop ? ' has-stop' : ''}`)}>
-      {selectedStop && (
-        <MapStopPopoverCard
-          cardRef={cardRef}
-          selectedStop={selectedStop}
-          cardSide={cardSide}
-          drawerExpanded={drawerExpanded}
-          stageColorMap={stageColorMap}
-          stageLabelMap={stageLabelMap}
-          onToggleDrawer={onToggleDrawer}
-          onCloseStop={onCloseStop}
-        />
-      )}
+  }) => {
+    const stopAnnouncement =
+      selectedStop && !playing ? formatStopStatusAnnouncement(selectedStop, stageLabelMap) : '';
 
-      <MapPlaybackBar
-        playIconPath={OPTICAL_PLAY_ICON_PATH}
-        stops={stops}
-        stopIds={stopIds}
-        stepIndex={stepIndex}
-        playing={playing}
-        journey={journey}
-        selectedPersonId={selectedPersonId}
-        selectedEraId={selectedEraId}
-        yearSpanLabel={yearSpanLabel}
-        metricLabel={metricLabel}
-        onClearFilters={onClearFilters}
-        onApplyJourney={onApplyJourney}
-        onResetAllStops={onResetAllStops}
-      />
-    </div>
-  )
+    return (
+      <div ref={dockRef} className={cx(mapStyles, `map-bottom-dock${selectedStop ? ' has-stop' : ''}`)}>
+        <StatusAnnouncer message={stopAnnouncement} />
+
+        {selectedStop && (
+          <MapStopPopoverCard
+            cardRef={cardRef}
+            selectedStop={selectedStop}
+            cardSide={cardSide}
+            drawerExpanded={drawerExpanded}
+            stageColorMap={stageColorMap}
+            stageLabelMap={stageLabelMap}
+            onToggleDrawer={onToggleDrawer}
+            onCloseStop={onCloseStop}
+          />
+        )}
+
+        <MapPlaybackBar
+          playIconPath={OPTICAL_PLAY_ICON_PATH}
+          stops={stops}
+          stopIds={stopIds}
+          stepIndex={stepIndex}
+          playing={playing}
+          journey={journey}
+          selectedPersonId={selectedPersonId}
+          selectedEraId={selectedEraId}
+          yearSpanLabel={yearSpanLabel}
+          metricLabel={metricLabel}
+          onClearFilters={onClearFilters}
+          onApplyJourney={onApplyJourney}
+          onResetAllStops={onResetAllStops}
+        />
+      </div>
+    );
+  }
 );
 
 MapStopDrawerAndDock.displayName = 'MapStopDrawerAndDock';

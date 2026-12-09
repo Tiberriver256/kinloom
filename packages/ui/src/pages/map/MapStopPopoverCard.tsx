@@ -40,7 +40,6 @@ export const MapStopPopoverCard: React.FC<MapStopPopoverCardProps> = ({
       drawerExpanded ? ' is-expanded' : ''
     )}
     aria-label="Selected stop details"
-    aria-live="polite"
   >
     <div className={cx(mapStyles, 'map-stop-header')}>
       <div className={cx(mapStyles, 'map-stop-meta')}>
