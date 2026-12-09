@@ -3,13 +3,26 @@ import type React from 'react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { copyToClipboard, triggerNativeShare } from '../shareHelpers.js';
 
-export function buildPlainUrl(targetPath?: string): string {
+function normalizeBasePrefix(baseUrl?: string): string {
+  const trimmed = baseUrl?.trim();
+  if (!trimmed || trimmed === '/') {
+    return '';
+  }
+  const withLeadingSlash = trimmed.startsWith('/') ? trimmed : `/${trimmed}`;
+  return withLeadingSlash.replace(/\/+$/, '');
+}
+
+export function buildPlainUrl(targetPath?: string, baseUrl?: string): string {
+  const basePrefix = normalizeBasePrefix(baseUrl);
   if (typeof window === 'undefined') {
-    return targetPath ?? '/';
+    const fallbackPath = targetPath?.startsWith('/') ? targetPath : '/';
+    return `${basePrefix}${fallbackPath}`;
   }
   const origin = window.location.origin;
-  const cleanPath = targetPath?.startsWith('/') ? targetPath : window.location.pathname;
-  return `${origin}${cleanPath}`;
+  if (targetPath?.startsWith('/')) {
+    return `${origin}${basePrefix}${targetPath}`;
+  }
+  return `${origin}${window.location.pathname}`;
 }
 
 export interface UseShareInviteStateParams {
