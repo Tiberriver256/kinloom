@@ -1376,4 +1376,299 @@ describe('kinloom-mcp-server plugin', () => {
     expect(unknownPromptRes.status).toBe(200);
     expect(((await unknownPromptRes.json()) as { error: { code: number } }).error.code).toBe(-32602);
   });
+
+  it('covers OAuth DCR, authorize, and token validation and error branches', async () => {
+    // 1. Disabled MCP plugin returns 404 on OAuth endpoints
+    const disabledSrv = await makeServer({ defaultEnabled: false });
+    expect(
+      (
+        await disabledSrv.server.fetch(
+          new Request('https://archive.example/oauth/register', { method: 'POST', body: '{}' })
+        )
+      ).status
+    ).toBe(404);
+    expect(
+      (await disabledSrv.server.fetch(new Request('https://archive.example/oauth/authorize'))).status
+    ).toBe(404);
+    expect(
+      (
+        await disabledSrv.server.fetch(
+          new Request('https://archive.example/oauth/authorize', { method: 'POST' })
+        )
+      ).status
+    ).toBe(404);
+    expect(
+      (
+        await disabledSrv.server.fetch(
+          new Request('https://archive.example/oauth/token', { method: 'POST', body: '' })
+        )
+      ).status
+    ).toBe(404);
+
+    // 2. Active server: DCR validation errors + default client_name fallback
+    const { server, ports } = await makeServer({ mode: 'private', defaultEnabled: true });
+    expect(
+      (
+        await server.fetch(
+          new Request('https://archive.example/oauth/register', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: '[]',
+          })
+        )
+      ).status
+    ).toBe(400);
+    expect(
+      (
+        await server.fetch(
+          new Request('https://archive.example/oauth/register', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: '{bad-json',
+          })
+        )
+      ).status
+    ).toBe(400);
+    expect(
+      (
+        await server.fetch(
+          new Request('https://archive.example/oauth/register', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ redirect_uris: ['javascript:alert(1)'] }),
+          })
+        )
+      ).status
+    ).toBe(400);
+
+    const regRes = await server.fetch(
+      new Request('https://archive.example/oauth/register', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ redirect_uris: ['https://muse.example/callback'] }),
+      })
+    );
+    expect(regRes.status).toBe(201);
+    const reg = (await regRes.json()) as { client_id: string };
+
+    // 3. GET /oauth/authorize validation errors
+    const verifier = 'v'.repeat(48);
+    const challenge = await computePkceS256Challenge(verifier);
+    expect(
+      (await server.fetch(new Request('https://archive.example/oauth/authorize?response_type=token'))).status
+    ).toBe(400);
+    expect(
+      (
+        await server.fetch(
+          new Request(
+            'https://archive.example/oauth/authorize?response_type=code&redirect_uri=javascript:alert(1)'
+          )
+        )
+      ).status
+    ).toBe(400);
+    expect(
+      (
+        await server.fetch(
+          new Request(
+            'https://archive.example/oauth/authorize?response_type=code&redirect_uri=https://muse.example/callback&code_challenge_method=plain&code_challenge=abc'
+          )
+        )
+      ).status
+    ).toBe(400);
+    expect(
+      (
+        await server.fetch(
+          new Request(
+            `https://archive.example/oauth/authorize?response_type=code&client_id=${encodeURIComponent(reg.client_id)}&redirect_uri=https://muse.example/callback&code_challenge_method=S256&code_challenge=${challenge}&resource=https://other.example/mcp`
+          )
+        )
+      ).status
+    ).toBe(400);
+    expect(
+      (
+        await server.fetch(
+          new Request(
+            `https://archive.example/oauth/authorize?response_type=code&client_id=${encodeURIComponent(reg.client_id)}&redirect_uri=https://other.example/callback&code_challenge_method=S256&code_challenge=${challenge}`
+          )
+        )
+      ).status
+    ).toBe(400);
+
+    // 4. POST /oauth/authorize: unauthenticated 401, invalid CSRF 400, decision=deny 302
+    expect(
+      (
+        await server.fetch(
+          new Request('https://archive.example/oauth/authorize', {
+            method: 'POST',
+            headers: { Origin: 'https://archive.example' },
+          })
+        )
+      ).status
+    ).toBe(401);
+
+    await ports.repository.upsertUser({
+      email: 'family@archive.example',
+      display_name: 'Aunt Clara',
+      role: 'editor',
+      added_by: 'admin@archive.example',
+      added_at: '2026-12-04T12:00:00.000Z',
+      last_login_at: '2026-12-04T12:00:00.000Z',
+    });
+
+    const sessionToken = await signSessionToken({
+      secret: TEST_SESSION_SECRET,
+      clock: ports.clock,
+      ttlSeconds: 3600,
+      payload: {
+        kind: 'user',
+        email: 'family@archive.example',
+        display_name: 'Aunt Clara',
+        role: 'editor',
+      },
+    });
+    const cookieHeader = `${getSessionCookieName(true)}=${sessionToken}`;
+
+    const badCsrfForm = new FormData();
+    badCsrfForm.set('csrf_token', 'bad-csrf');
+    badCsrfForm.set('decision', 'approve');
+    expect(
+      (
+        await server.fetch(
+          new Request('https://archive.example/oauth/authorize', {
+            method: 'POST',
+            headers: { Cookie: cookieHeader, Origin: 'https://archive.example' },
+            body: badCsrfForm,
+          })
+        )
+      ).status
+    ).toBe(400);
+
+    const consentRes = await server.fetch(
+      new Request(
+        `https://archive.example/oauth/authorize?response_type=code&client_id=${encodeURIComponent(reg.client_id)}&redirect_uri=https://muse.example/callback&code_challenge_method=S256&code_challenge=${challenge}&state=st1`,
+        { headers: { Cookie: cookieHeader } }
+      )
+    );
+    const consentHtml = await consentRes.text();
+    const csrfToken = /name="csrf_token" value="([^"]+)"/.exec(consentHtml)?.[1] ?? '';
+
+    const denyForm = new FormData();
+    denyForm.set('csrf_token', csrfToken);
+    denyForm.set('decision', 'deny');
+    const denyRes = await server.fetch(
+      new Request('https://archive.example/oauth/authorize', {
+        method: 'POST',
+        headers: { Cookie: cookieHeader, Origin: 'https://archive.example' },
+        body: denyForm,
+      })
+    );
+    expect(denyRes.status).toBe(302);
+    expect(denyRes.headers.get('Location')).toContain('error=access_denied');
+
+    const approveForm = new FormData();
+    approveForm.set('csrf_token', csrfToken);
+    approveForm.set('decision', 'approve');
+    const approveRes = await server.fetch(
+      new Request('https://archive.example/oauth/authorize', {
+        method: 'POST',
+        headers: { Cookie: cookieHeader, Origin: 'https://archive.example' },
+        body: approveForm,
+      })
+    );
+    const code = new URL(approveRes.headers.get('Location') ?? '').searchParams.get('code') ?? '';
+
+    // 5. POST /oauth/token JSON & form error branches
+    expect(
+      (
+        await server.fetch(
+          new Request('https://archive.example/oauth/token', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: '{bad',
+          })
+        )
+      ).status
+    ).toBe(400);
+    expect(
+      (
+        await server.fetch(
+          new Request('https://archive.example/oauth/token', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ grant_type: 'client_credentials' }),
+          })
+        )
+      ).status
+    ).toBe(400);
+    expect(
+      (
+        await server.fetch(
+          new Request('https://archive.example/oauth/token', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              grant_type: 'authorization_code',
+              code,
+              client_id: 'wrong-client',
+              redirect_uri: 'https://muse.example/callback',
+              code_verifier: verifier,
+            }),
+          })
+        )
+      ).status
+    ).toBe(400);
+    expect(
+      (
+        await server.fetch(
+          new Request('https://archive.example/oauth/token', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              grant_type: 'authorization_code',
+              code,
+              client_id: reg.client_id,
+              redirect_uri: 'https://muse.example/callback',
+              code_verifier: verifier,
+              resource: 'https://other.example/mcp',
+            }),
+          })
+        )
+      ).status
+    ).toBe(400);
+    expect(
+      (
+        await server.fetch(
+          new Request('https://archive.example/oauth/token', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              grant_type: 'authorization_code',
+              code,
+              client_id: reg.client_id,
+              redirect_uri: 'https://muse.example/callback',
+              code_verifier: 'wrong-verifier-of-sufficient-length',
+            }),
+          })
+        )
+      ).status
+    ).toBe(400);
+    expect(
+      (
+        await server.fetch(
+          new Request('https://archive.example/oauth/token', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              grant_type: 'authorization_code',
+              code,
+              client_id: reg.client_id,
+              redirect_uri: 'https://muse.example/callback',
+              code_verifier: verifier,
+              resource: 'https://archive.example/mcp',
+            }),
+          })
+        )
+      ).status
+    ).toBe(200);
+  });
 });

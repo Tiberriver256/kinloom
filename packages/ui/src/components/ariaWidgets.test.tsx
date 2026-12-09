@@ -14,14 +14,14 @@ import { MemoryRouter } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { BookPublishingClient } from '../adapters/bookPublishingClient.js';
 import { ArchiveProvider } from '../context/ArchiveProvider.js';
-import { type RovingOrientation, useRovingTabIndex } from '../hooks/keyboardNav.js';
+import { handleTablistKeyDown, type RovingOrientation, useRovingTabIndex } from '../hooks/keyboardNav.js';
 import type {
   UiBookCompileResponse,
   UiBookMemberStatusResponse,
   UiBookStatusResponse,
 } from '../lib/bookPublishingModel.js';
 import { EvidencePage } from '../pages/EvidencePage.js';
-import { EvidenceMediaTab } from '../pages/evidence/EvidenceMediaTab.js';
+import { EvidenceMediaLightbox, EvidenceMediaTab } from '../pages/evidence/EvidenceMediaTab.js';
 import { MapStopDrawerAndDock } from '../pages/map/MapStopDrawerAndDock.js';
 import { BookDownloadPage } from '../plugins/bookPublishing/BookDownloadPage.js';
 import { BookPublishingProvider } from '../plugins/bookPublishing/BookPublishingContext.js';
@@ -382,6 +382,146 @@ describe('Surface 1: SourceReaderToolbar view-mode pills', () => {
     });
     expect(onChangeViewMode).toHaveBeenCalledWith('scan');
   });
+
+  it('handles pager navigation, mobile search toggle, search matching, and match-page pills in SourceReaderToolbar', async () => {
+    const onChangePageIdx = vi.fn();
+    const onChangeSearchTerm = vi.fn();
+    const onChangeMobileSearchOpen = vi.fn();
+    const doc: ReadingDocument = {
+      source_id: 'src_doc_2',
+      title: 'Synthetic Diary',
+      author: 'Sidney Jones',
+      provenance: 'Synthetic Archive',
+      pages: [
+        { page: 1, label: 'Page 1', file: 'p1.txt', text: 'First page alpha.' },
+        { page: 2, label: 'Page 2', file: 'p2.txt', text: 'Second page beta.' },
+        { page: 3, label: 'Page 3', file: 'p3.txt', text: 'Third page beta.' },
+      ],
+    };
+
+    const rafSpy = vi.spyOn(window, 'requestAnimationFrame').mockImplementation((cb) => {
+      cb(0);
+      return 1;
+    });
+
+    try {
+      const { container, rerender } = await mount(
+        <SourceReaderToolbar
+          currentDoc={doc}
+          safeIdx={1}
+          hasScan={false}
+          effectiveMode="text"
+          searchTerm="beta"
+          mobileSearchOpen={false}
+          matchingPageIndices={[1, 2]}
+          onChangePageIdx={onChangePageIdx}
+          onChangeViewMode={vi.fn()}
+          onChangeSearchTerm={onChangeSearchTerm}
+          onChangeMobileSearchOpen={onChangeMobileSearchOpen}
+        />
+      );
+
+      // Prev & Next buttons invoke functional updaters
+      const prevBtn = container.querySelector<HTMLButtonElement>('button[aria-label="Previous page"]')!;
+      const nextBtn = container.querySelector<HTMLButtonElement>('button[aria-label="Next page"]')!;
+      await act(async () => {
+        prevBtn.click();
+        nextBtn.click();
+      });
+      const prevUpdater = onChangePageIdx.mock.calls[0]?.[0] as (i: number) => number;
+      const nextUpdater = onChangePageIdx.mock.calls[1]?.[0] as (i: number) => number;
+      expect(prevUpdater(1)).toBe(0);
+      expect(nextUpdater(1)).toBe(2);
+
+      // Select page dropdown
+      const select = container.querySelector<HTMLSelectElement>(
+        'select[aria-label="Select transcription page"]'
+      )!;
+      await act(async () => {
+        select.value = '2';
+        select.dispatchEvent(new Event('change', { bubbles: true }));
+      });
+      expect(onChangePageIdx).toHaveBeenCalledWith(2);
+
+      // Match page pill click (plural "2 matching pages:")
+      expect(container.textContent).toContain('2 matching pages:');
+      const matchBtns = Array.from(container.querySelectorAll<HTMLButtonElement>('button')).filter((b) =>
+        b.textContent?.includes('p.')
+      );
+      expect(matchBtns.length).toBe(2);
+      await act(async () => {
+        matchBtns[1]?.click();
+      });
+      expect(onChangePageIdx).toHaveBeenCalledWith(2);
+
+      // Toggle search button closes when searchTerm is non-empty, then opens with empty searchTerm
+      const toggleBtn = container.querySelector<HTMLButtonElement>(
+        'button[aria-label="Toggle document search"]'
+      )!;
+      await act(async () => {
+        toggleBtn.click();
+      });
+      expect(onChangeMobileSearchOpen).toHaveBeenLastCalledWith(false);
+
+      await rerender(
+        <SourceReaderToolbar
+          currentDoc={doc}
+          safeIdx={0}
+          hasScan={false}
+          effectiveMode="text"
+          searchTerm=""
+          mobileSearchOpen={false}
+          matchingPageIndices={[0]}
+          onChangePageIdx={onChangePageIdx}
+          onChangeViewMode={vi.fn()}
+          onChangeSearchTerm={onChangeSearchTerm}
+          onChangeMobileSearchOpen={onChangeMobileSearchOpen}
+        />
+      );
+      await act(async () => {
+        toggleBtn.click();
+      });
+      expect(onChangeMobileSearchOpen).toHaveBeenLastCalledWith(true);
+
+      // Search input onChange: matching term, non-matching term, and empty term
+      const searchInput = container.querySelector<HTMLInputElement>(
+        'input[aria-label="Search within archival transcript"]'
+      )!;
+      const setNativeValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
+      await act(async () => {
+        setNativeValue.call(searchInput, 'beta');
+        searchInput.dispatchEvent(new Event('input', { bubbles: true }));
+      });
+      expect(onChangeSearchTerm).toHaveBeenCalledWith('beta');
+      expect(onChangePageIdx).toHaveBeenCalledWith(1);
+
+      await act(async () => {
+        setNativeValue.call(searchInput, 'zzzz-no-match');
+        searchInput.dispatchEvent(new Event('input', { bubbles: true }));
+      });
+      expect(onChangeSearchTerm).toHaveBeenCalledWith('zzzz-no-match');
+
+      // Single matching page singular wording
+      await rerender(
+        <SourceReaderToolbar
+          currentDoc={doc}
+          safeIdx={0}
+          hasScan={false}
+          effectiveMode="text"
+          searchTerm="alpha"
+          mobileSearchOpen={true}
+          matchingPageIndices={[0]}
+          onChangePageIdx={onChangePageIdx}
+          onChangeViewMode={vi.fn()}
+          onChangeSearchTerm={onChangeSearchTerm}
+          onChangeMobileSearchOpen={onChangeMobileSearchOpen}
+        />
+      );
+      expect(container.textContent).toContain('1 matching page:');
+    } finally {
+      rafSpy.mockRestore();
+    }
+  });
 });
 
 describe('Surface 2: EvidencePage tabpanel linkage and EvidenceMediaTab filter pills', () => {
@@ -496,6 +636,167 @@ describe('Surface 2: EvidencePage tabpanel linkage and EvidenceMediaTab filter p
       buttons[2]?.click();
     });
     expect(onMediaKindFilterChange).toHaveBeenCalledWith('document_scan');
+  });
+
+  it('toggles EvidenceMediaTab view modes, handles empty state, and renders EvidenceMediaLightbox image and audio items', async () => {
+    const siteConfig: KinloomSiteConfig = parseKinloomConfig({
+      site: {
+        title: 'Synthetic Evidence Archive',
+        familyName: 'Alder Family',
+        gedcomSourceName: 'ARIA_TEST',
+      },
+    });
+    const { bundle }: { bundle: ArchiveBundle } = compileArchive({
+      siteConfig,
+      mode: 'private',
+      people: [],
+      places: [],
+      events: [],
+      sources: [],
+      kinship: [],
+    });
+    const onMediaQueryChange = vi.fn();
+    const imgItem: MediaItem = {
+      id: 'm_img',
+      file: 'portrait.jpg',
+      kind: 'portrait',
+      caption: 'Synthetic portrait',
+      source_id: null,
+      person_id: 'p1',
+      person_slug: 'sidney-jones',
+      person_name: '',
+      date_edtf: '1905',
+      provenance: 'Alder Collection',
+    };
+    const audioItem: MediaItem = {
+      id: 'm_aud',
+      file: 'recording.mp3',
+      thumb_file: 'recording-thumb.jpg',
+      kind: 'audio_oral_history',
+      caption: 'Synthetic oral history',
+      source_id: null,
+      person_id: null,
+    };
+
+    const { container, rerender } = await mount(
+      <MemoryRouter>
+        <ArchiveProvider siteConfig={siteConfig} initialBundle={bundle}>
+          <EvidenceMediaTab
+            allMedia={[imgItem, audioItem]}
+            filteredMedia={[imgItem, audioItem]}
+            mediaLimit={36}
+            mediaKindFilter="all"
+            mediaQuery=""
+            mediaCountsByKind={{ portrait: 1, audio: 1 }}
+            mediaChecklist={[]}
+            missingChecklistItems={[]}
+            onMediaQueryChange={onMediaQueryChange}
+            onMediaKindFilterChange={vi.fn()}
+            onClearMediaFilters={vi.fn()}
+            onLoadMoreMedia={vi.fn()}
+            onOpenMediaItem={vi.fn()}
+          />
+        </ArchiveProvider>
+      </MemoryRouter>
+    );
+
+    const viewBtns = Array.from(
+      container.querySelectorAll<HTMLButtonElement>('[aria-label="Gallery view mode"] button')
+    );
+    expect(viewBtns.length).toBe(2);
+    await act(async () => {
+      viewBtns[1]?.click();
+    });
+    expect(viewBtns[1]?.getAttribute('aria-pressed')).toBe('true');
+    await act(async () => {
+      viewBtns[0]?.click();
+    });
+    expect(viewBtns[0]?.getAttribute('aria-pressed')).toBe('true');
+
+    const searchInput = container.querySelector<HTMLInputElement>('input[type="search"]')!;
+    const setNativeValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
+    await act(async () => {
+      setNativeValue.call(searchInput, 'portrait');
+      searchInput.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    expect(onMediaQueryChange).toHaveBeenCalledWith('portrait');
+
+    // Empty filtered state
+    await rerender(
+      <MemoryRouter>
+        <ArchiveProvider siteConfig={siteConfig} initialBundle={bundle}>
+          <EvidenceMediaTab
+            allMedia={[]}
+            filteredMedia={[]}
+            mediaLimit={36}
+            mediaKindFilter="all"
+            mediaQuery=""
+            mediaCountsByKind={{}}
+            mediaChecklist={[]}
+            missingChecklistItems={[]}
+            onMediaQueryChange={onMediaQueryChange}
+            onMediaKindFilterChange={vi.fn()}
+            onClearMediaFilters={vi.fn()}
+            onLoadMoreMedia={vi.fn()}
+            onOpenMediaItem={vi.fn()}
+          />
+        </ArchiveProvider>
+      </MemoryRouter>
+    );
+    expect(container.querySelector('[aria-label="Gallery view mode"]')).toBeNull();
+
+    // EvidenceMediaLightbox: closed -> image -> audio (standalone not in navMedia) -> close
+    const onSetLightboxItem = vi.fn();
+    await rerender(
+      <MemoryRouter>
+        <ArchiveProvider siteConfig={siteConfig} initialBundle={bundle}>
+          <EvidenceMediaLightbox
+            lightboxItem={null}
+            navMedia={[imgItem, audioItem]}
+            onSetLightboxItem={onSetLightboxItem}
+          />
+        </ArchiveProvider>
+      </MemoryRouter>
+    );
+
+    await rerender(
+      <MemoryRouter>
+        <ArchiveProvider siteConfig={siteConfig} initialBundle={bundle}>
+          <EvidenceMediaLightbox
+            lightboxItem={imgItem}
+            navMedia={[imgItem, audioItem]}
+            onSetLightboxItem={onSetLightboxItem}
+          />
+        </ArchiveProvider>
+      </MemoryRouter>
+    );
+    expect(document.body.textContent).toContain('Open Person →');
+    const nextLightBtn = document.body.querySelector<HTMLButtonElement>('button[aria-label="Next image"]');
+    if (nextLightBtn) {
+      await act(async () => {
+        nextLightBtn.click();
+      });
+      expect(onSetLightboxItem).toHaveBeenCalledWith(audioItem);
+    }
+
+    await rerender(
+      <MemoryRouter>
+        <ArchiveProvider siteConfig={siteConfig} initialBundle={bundle}>
+          <EvidenceMediaLightbox
+            lightboxItem={audioItem}
+            navMedia={[]}
+            onSetLightboxItem={onSetLightboxItem}
+          />
+        </ArchiveProvider>
+      </MemoryRouter>
+    );
+    const closeBtn = document.body.querySelector<HTMLButtonElement>('button[aria-label="Close lightbox"]');
+    if (closeBtn) {
+      await act(async () => {
+        closeBtn.click();
+      });
+      expect(onSetLightboxItem).toHaveBeenCalledWith(null);
+    }
   });
 });
 
@@ -734,6 +1035,210 @@ describe('Surface 3: BookPublishing LivePrepressPreviewCard and BookDownloadPage
       });
     });
   });
+
+  it('covers BookDownloadPage cached-only formats, EPUB download artifacts, and multi-volume badges', async () => {
+    const baseClient = (
+      memberStatus: UiBookMemberStatusResponse,
+      allowCompile = true
+    ): BookPublishingClient => ({
+      getStatus: vi.fn(async () => null),
+      compileBook: vi.fn(async () => {
+        throw new Error('unused');
+      }),
+      estimateCost: vi.fn(async () => {
+        throw new Error('unused');
+      }),
+      submitPrintJob: vi.fn(async () => {
+        throw new Error('unused');
+      }),
+      getJobStatus: vi.fn(async () => {
+        throw new Error('unused');
+      }),
+      getMemberStatus: vi.fn(async () => memberStatus),
+      ...(allowCompile
+        ? {
+            compileMemberBook: vi.fn(async () => {
+              throw new Error('unused');
+            }),
+          }
+        : {}),
+    });
+
+    const sampleReport = {
+      title: 'Alder Archive',
+      subtitle: '',
+      edition: 'public' as const,
+      colophonNotice: '',
+      counts: {
+        includedPeople: 10,
+        excludedLivingPeople: 0,
+        includedMedia: 4,
+        excludedLivingMedia: 0,
+        rawContentPages: 40,
+        paddingPages: 0,
+        finalPageCount: 40,
+      },
+      coverDimensions: {
+        totalWidthIn: 22.5,
+        totalHeightIn: 8.75,
+        spineWidthIn: 0.5,
+        allowSpineText: true,
+        providerSku: 'SKU',
+      },
+      warnings: [],
+    };
+
+    const sampleSpec = {
+      title: 'Alder Archive',
+      subtitle: '',
+      dedication: '',
+      trimPreset: 'quarto-8.5x11' as const,
+      binding: 'hardcover-casewrap-glossy' as const,
+      paperStock: '80lb-coated-white-color' as const,
+      edition: 'public' as const,
+      includeLiving: false,
+      allowLivingPortraits: false,
+      branchId: '',
+      rootPersonId: '',
+      proofMarks: false,
+    };
+
+    // 1. Read-only cached EPUB inferred from epub_url (no format field) with >1MB file size
+    const epubCachedStatus: UiBookMemberStatusResponse = {
+      plugin_id: 'kinloom-book-publishing',
+      pdf_available: false,
+      epub_available: true,
+      branches: [],
+      readiness: {
+        included_people: 10,
+        excluded_living_people: 0,
+        included_media: 4,
+        excluded_living_media: 0,
+        estimated_pages: 40,
+      },
+      content_changed: false,
+      cached_render: {
+        content_hash: 'h_epub',
+        compiled_at: '2026-12-06T00:00:00.000Z',
+        renderer: 'epub',
+        up_to_date: true,
+        report: sampleReport,
+        spec: sampleSpec,
+        artifacts: {
+          interior_pdf_url: '',
+          cover_pdf_url: '',
+          epub_url: '/downloads/alder.epub',
+          epub_bytes: 2 * 1024 * 1024,
+          interior_bytes: 0,
+          cover_bytes: 0,
+          expires_at: '2026-12-06T02:00:00.000Z',
+        },
+      },
+    };
+
+    const { container, rerender } = await mount(
+      <MemoryRouter>
+        <BookPublishingProvider client={baseClient(epubCachedStatus, false)}>
+          <BookDownloadPage />
+        </BookPublishingProvider>
+      </MemoryRouter>
+    );
+    await act(async () => {
+      await Promise.resolve();
+    });
+    const epubRadio = container.querySelector<HTMLButtonElement>('[data-testid="member-book-format-epub"]');
+    if (epubRadio) {
+      await act(async () => {
+        epubRadio.click();
+      });
+    }
+    expect(container.querySelector('[data-testid="member-book-download-epub"]')?.textContent).toContain(
+      '2.0 MB'
+    );
+
+    // 2. Multi-volume plan with cached_renders_by_format & portrait/landscape PDFs
+    const multiVolStatus: UiBookMemberStatusResponse = {
+      plugin_id: 'kinloom-book-publishing',
+      pdf_available: true,
+      epub_available: true,
+      branches: [{ id: 'alder', label: 'Alder Branch' }],
+      readiness: {
+        included_people: 30,
+        excluded_living_people: 1,
+        included_media: 12,
+        excluded_living_media: 0,
+        estimated_pages: 320,
+      },
+      content_changed: false,
+      cached_render: null,
+      volume_plans_by_format: {
+        'portrait-pdf': {
+          '': {
+            is_multi_volume: true,
+            total_volumes: 2,
+            total_people_count: 30,
+            total_estimated_pages: 320,
+            max_volume_pages: 200,
+            volumes: [
+              {
+                volume_number: 1,
+                total_volumes: 2,
+                roman_numeral: 'I',
+                volume_key: 'vol-1',
+                title: 'Volume I',
+                subtitle: 'Origins',
+                people_count: 15,
+                cited_sources_count: 8,
+                media_count: 6,
+                estimated_pages: 160,
+                segments: [],
+              },
+              {
+                volume_number: 2,
+                total_volumes: 2,
+                roman_numeral: 'II',
+                volume_key: 'vol-2',
+                title: 'Volume II',
+                subtitle: 'Migration',
+                people_count: 15,
+                cited_sources_count: 8,
+                media_count: 6,
+                estimated_pages: 160,
+                segments: [],
+              },
+            ],
+          },
+        },
+      },
+      cached_renders_by_format: {
+        'portrait-pdf': {
+          format: 'portrait-pdf',
+          content_hash: 'h_port',
+          compiled_at: '2026-12-06T00:00:00.000Z',
+          renderer: 'deterministic-pdf',
+          up_to_date: true,
+          report: sampleReport,
+          spec: sampleSpec,
+          artifacts: {
+            interior_pdf_url: '/downloads/portrait.pdf',
+            cover_pdf_url: '/downloads/portrait-cover.pdf',
+            interior_bytes: 0,
+            cover_bytes: 1500,
+            expires_at: '2026-12-06T02:00:00.000Z',
+          },
+        },
+      },
+    };
+
+    await rerender(
+      <MemoryRouter>
+        <BookPublishingProvider client={baseClient(multiVolStatus)}>
+          <BookDownloadPage />
+        </BookPublishingProvider>
+      </MemoryRouter>
+    );
+    expect(container.textContent).toContain('2 volumes');
+  });
 });
 
 describe('Surface 4: MapStopPopoverCard and MapStopDrawerAndDock StatusAnnouncer', () => {
@@ -856,4 +1361,54 @@ describe('Surface 4: MapStopPopoverCard and MapStopDrawerAndDock StatusAnnouncer
     );
     expect(statusRegion?.textContent).toBe('1895, Riverbend, Illinois, Westward Migration');
   });
+
+  it('covers handleTablistKeyDown across empty lists, ArrowLeft/ArrowRight/Home/End, and unhandled keys', async () => {
+    const onSelect = vi.fn();
+
+    const { container, rerender } = await mount(<LegacyTablist items={[]} active="a" onSelect={onSelect} />);
+    const tablist = container.querySelector<HTMLElement>('[role="tablist"]')!;
+    pressKey(tablist, 'ArrowRight');
+    expect(onSelect).not.toHaveBeenCalled();
+
+    await rerender(<LegacyTablist items={['a', 'b', 'c']} active="a" onSelect={onSelect} />);
+    pressKey(tablist, 'Escape');
+    expect(onSelect).not.toHaveBeenCalled();
+
+    pressKey(tablist, 'ArrowLeft');
+    expect(onSelect).toHaveBeenLastCalledWith('c');
+
+    pressKey(tablist, 'ArrowRight');
+    expect(onSelect).toHaveBeenLastCalledWith('b');
+
+    pressKey(tablist, 'End');
+    expect(onSelect).toHaveBeenLastCalledWith('c');
+
+    pressKey(tablist, 'Home');
+    expect(onSelect).toHaveBeenLastCalledWith('a');
+  });
 });
+
+function LegacyTablist({
+  items,
+  active,
+  onSelect,
+}: {
+  items: readonly string[];
+  active: string;
+  onSelect: (id: string) => void;
+}) {
+  return (
+    <div
+      role="tablist"
+      onKeyDown={(e) => {
+        handleTablistKeyDown(e, items, active, onSelect);
+      }}
+    >
+      {items.map((item) => (
+        <button key={item} type="button" role="tab" aria-selected={item === active}>
+          {item}
+        </button>
+      ))}
+    </div>
+  );
+}

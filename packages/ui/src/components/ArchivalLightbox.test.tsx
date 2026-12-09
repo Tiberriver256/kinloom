@@ -465,4 +465,113 @@ describe('ArchivalLightbox behavioral interactions', () => {
       trigger.remove();
     }
   });
+
+  it('exercises rotate, optical filters, reading ruler, loupe quadrants, drawer/quiet toggles, double-tap, pinch zoom, and zoomed cancel', () => {
+    container = document.createElement('div');
+    document.body.appendChild(container);
+    root = createRoot(container);
+    const onClose = vi.fn();
+    const onChangeIndex = vi.fn();
+
+    const docItems = [
+      {
+        ...ITEMS[0]!,
+        id: 'scan-1',
+        kind: 'record_scan',
+        caption: '1880 Census Folio Sheet',
+        transcription: 'Alder household line 14',
+      },
+      ITEMS[1]!,
+    ];
+
+    act(() => {
+      root?.render(
+        <ArchivalLightbox items={docItems} activeIndex={0} onClose={onClose} onChangeIndex={onChangeIndex} />
+      );
+    });
+
+    const dialog = container.querySelector<HTMLDialogElement>('dialog')!;
+    const stage = dialog.querySelector<HTMLDivElement>('[class*="stage"]')!;
+
+    // Rotate, drawer toggle, quiet mode toggle, and reading ruler via keyboard shortcuts
+    act(() => {
+      dialog.dispatchEvent(new KeyboardEvent('keydown', { key: 'r', bubbles: true, cancelable: true }));
+      dialog.dispatchEvent(new KeyboardEvent('keydown', { key: 'i', bubbles: true, cancelable: true }));
+      dialog.dispatchEvent(new KeyboardEvent('keydown', { key: 'i', bubbles: true, cancelable: true }));
+      dialog.dispatchEvent(new KeyboardEvent('keydown', { key: 'f', bubbles: true, cancelable: true }));
+      dialog.dispatchEvent(new KeyboardEvent('keydown', { key: 'f', bubbles: true, cancelable: true }));
+      dialog.dispatchEvent(new KeyboardEvent('keydown', { key: 'g', bubbles: true, cancelable: true }));
+    });
+
+    // Click optical filter and loupe quadrant buttons if rendered in drawer/toolbar
+    const filterButtons = Array.from(container.querySelectorAll<HTMLButtonElement>('button')).filter((b) =>
+      /invert|faded|original|ruler|rotate|reset/i.test(b.textContent ?? b.getAttribute('aria-label') ?? '')
+    );
+    for (const btn of filterButtons) {
+      act(() => {
+        btn.click();
+      });
+    }
+
+    const quadrantBtn = container.querySelector<HTMLButtonElement>(
+      'button[aria-label*="quadrant" i], button[aria-label*="center" i], button[aria-label*="top-left" i]'
+    );
+    if (quadrantBtn) {
+      act(() => {
+        quadrantBtn.click();
+      });
+    }
+
+    const rulerInput = container.querySelector<HTMLInputElement>('input[type="range"]');
+    if (rulerInput) {
+      act(() => {
+        const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
+        setter?.call(rulerInput, '62');
+        rulerInput.dispatchEvent(new Event('input', { bubbles: true }));
+        rulerInput.dispatchEvent(new Event('change', { bubbles: true }));
+      });
+    }
+
+    // Double-tap smart zoom toggle + zoomed dialog cancel event
+    act(() => {
+      stage.dispatchEvent(
+        new PointerEvent('pointerdown', { pointerId: 1, clientX: 100, clientY: 100, bubbles: true })
+      );
+      stage.dispatchEvent(
+        new PointerEvent('pointerup', { pointerId: 1, clientX: 100, clientY: 100, bubbles: true })
+      );
+      stage.dispatchEvent(
+        new PointerEvent('pointerdown', { pointerId: 1, clientX: 102, clientY: 101, bubbles: true })
+      );
+      stage.dispatchEvent(
+        new PointerEvent('pointerup', { pointerId: 1, clientX: 102, clientY: 101, bubbles: true })
+      );
+    });
+
+    // Cancel event while zoomed resets zoom rather than closing
+    const cancelEv = new Event('cancel', { cancelable: true });
+    act(() => {
+      dialog.dispatchEvent(cancelEv);
+    });
+    expect(cancelEv.defaultPrevented).toBe(true);
+
+    // 2-finger pinch zoom and pointercancel
+    act(() => {
+      stage.dispatchEvent(
+        new PointerEvent('pointerdown', { pointerId: 10, clientX: 100, clientY: 100, bubbles: true })
+      );
+      stage.dispatchEvent(
+        new PointerEvent('pointerdown', { pointerId: 11, clientX: 140, clientY: 100, bubbles: true })
+      );
+      stage.dispatchEvent(
+        new PointerEvent('pointermove', { pointerId: 11, clientX: 220, clientY: 100, bubbles: true })
+      );
+      stage.dispatchEvent(
+        new PointerEvent('pointercancel', { pointerId: 11, clientX: 220, clientY: 100, bubbles: true })
+      );
+      stage.dispatchEvent(
+        new PointerEvent('pointercancel', { pointerId: 10, clientX: 100, clientY: 100, bubbles: true })
+      );
+    });
+  });
 });
