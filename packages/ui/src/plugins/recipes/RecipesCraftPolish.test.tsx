@@ -559,6 +559,8 @@ describe('Recipes craft polish: batch scaling, culinary pluralization, era filte
     expect(photoButton).not.toBeNull();
     expect(figcaption).not.toBeNull();
     expect(figcaption?.parentElement).toBe(figure);
+    expect(figcaption?.id).toBeTruthy();
+    expect(photoButton?.getAttribute('aria-labelledby')).toBe(figcaption?.id);
     expect(photoButton?.querySelector('figcaption')).toBeNull();
     expect(photoButton?.querySelector('img')?.getAttribute('alt')).toBe(
       'Prairie Johnnycakes recipe card, front side'

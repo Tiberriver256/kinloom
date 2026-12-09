@@ -250,6 +250,7 @@ export const RecipePhotosSection: React.FC<RecipePhotosSectionProps> = ({
 }) => {
   const captionInputId = useId();
   const cardSideSelectId = useId();
+  const galleryId = useId();
   const uploadDisabled = uploading || remainingPhotoSlots === 0;
 
   return (
@@ -268,11 +269,12 @@ export const RecipePhotosSection: React.FC<RecipePhotosSectionProps> = ({
             const isCover = coverPhotoId === photo.id;
             const visibleCaption = photo.caption || UI_RECIPE_CARD_SIDE_LABELS[photo.card_side];
             const photoAlt = formatRecipePhotoAlt(recipeTitle, photo.card_side, visibleCaption);
+            const captionId = `${galleryId}-caption-${photo.id}`;
             return (
               <figure key={photo.id} className={cx(recipeStyles, 'recipe-gallery-card')}>
                 <button
                   type="button"
-                  aria-label={photoAlt ? undefined : visibleCaption}
+                  aria-labelledby={captionId}
                   className={cx(recipeStyles, 'recipe-gallery-btn')}
                   onClick={() => onOpenLightbox(index)}
                 >
@@ -285,7 +287,7 @@ export const RecipePhotosSection: React.FC<RecipePhotosSectionProps> = ({
                     fallbackCaption={visibleCaption}
                   />
                 </button>
-                <figcaption className={cx(recipeStyles, 'recipe-gallery-caption')}>
+                <figcaption id={captionId} className={cx(recipeStyles, 'recipe-gallery-caption')}>
                   <span className={cx(recipeStyles, 'recipe-gallery-badges')}>
                     <span className={cx(recipeStyles, 'recipe-photo-side-badge')}>
                       {UI_RECIPE_CARD_SIDE_LABELS[photo.card_side]}

@@ -13,6 +13,7 @@ import { BOOK_TRIM_PRESETS } from './geometry.js';
 import { BOOK_TRIM_PRESET_IDS } from './types.js';
 import {
   buildChronologicalChapters,
+  buildChronologicalSortYears,
   doesPersonMatchLineageSection,
   filterBundleForBookVolume,
   isLandscapeTrimPreset,
@@ -683,5 +684,194 @@ describe('planArchivalBookVolumes & chronological oldest-to-youngest splitting',
       const resliced = filterBundleForBookVolume(finalSlice, ['per_modern_deceased_child']);
       expect(resliced.ancestralContext).toEqual(finalSlice.ancestralContext);
     }
+  });
+
+  it('infers chronological sort years across parent, child, event, death, and undated fallbacks and filters by branchId', () => {
+    const datedParent = makeTestPerson(1, {
+      id: 'per_parent',
+      birth_year: null,
+      birth_edtf: '1800-05-01',
+      branch: 'alpha',
+      lineage_group: 'alpha_group',
+    });
+    const undatedChild = makeTestPerson(2, {
+      id: 'per_child_from_parent',
+      birth_year: null,
+      birth_edtf: '',
+      death_year: null,
+      death_edtf: '',
+      branch: 'alpha',
+      lineage_group: 'alpha_group',
+    });
+    const undatedParentOfDatedChild = makeTestPerson(3, {
+      id: 'per_parent_from_child',
+      birth_year: null,
+      birth_edtf: '',
+      death_year: null,
+      death_edtf: '',
+      branch: 'beta',
+      lineage_group: 'beta_group',
+    });
+    const datedChild = makeTestPerson(4, {
+      id: 'per_dated_child',
+      birth_year: 1860,
+      birth_edtf: '1860',
+      branch: 'beta',
+      lineage_group: 'beta_group',
+    });
+    const eventOnlyPerson = makeTestPerson(5, {
+      id: 'per_event_only',
+      birth_year: null,
+      birth_edtf: '',
+      death_year: null,
+      death_edtf: '',
+    });
+    const deathOnlyPerson = makeTestPerson(6, {
+      id: 'per_death_only',
+      birth_year: null,
+      birth_edtf: '',
+      death_year: null,
+      death_edtf: '1895-03-14',
+    });
+    const completelyUndated = makeTestPerson(7, {
+      id: 'per_undated',
+      birth_year: null,
+      birth_edtf: '',
+      death_year: null,
+      death_edtf: '',
+      is_living: true,
+    });
+
+    const years = buildChronologicalSortYears(
+      [
+        datedParent,
+        undatedChild,
+        undatedParentOfDatedChild,
+        datedChild,
+        eventOnlyPerson,
+        deathOnlyPerson,
+        completelyUndated,
+      ],
+      [
+        { from: 'per_parent', to: 'per_child_from_parent', relation: 'parent' },
+        { from: 'per_parent_from_child', to: 'per_dated_child', relation: 'parent' },
+      ],
+      [
+        {
+          id: 'evt_no_year',
+          title: 'Undated Event',
+          event_type: 'residence',
+          edtf_date: '',
+          year: null,
+          participants: [{ person_id: 'per_event_only', role: 'resident' }],
+          source_refs: [],
+        } as unknown as ArchiveEvent,
+        {
+          id: 'evt_dated',
+          title: 'Census Record',
+          event_type: 'census',
+          edtf_date: '1850',
+          year: null,
+          participants: [{ person_id: 'per_event_only', role: 'enumerated' }],
+          source_refs: [],
+        } as unknown as ArchiveEvent,
+      ]
+    );
+
+    expect(years.get('per_parent')).toBe(1800);
+    expect(years.get('per_child_from_parent')).toBe(1828);
+    expect(years.get('per_parent_from_child')).toBe(1832);
+    expect(years.get('per_event_only')).toBe(1850);
+    expect(years.get('per_death_only')).toBe(1840);
+    expect(years.get('per_undated')).toBe(9999);
+
+    // Lineage section shared-group disambiguation and branch-only fallback
+    const sharedSections: KinloomSiteConfig['lineageSections'] = [
+      { id: 's1', title: 'Alpha', branchId: 'alpha', lineageGroups: ['shared'] },
+      { id: 's2', title: 'Beta', branchId: 'beta', lineageGroups: ['shared'] },
+      { id: 's3', title: 'Branch Only', branchId: 'gamma', lineageGroups: [] },
+    ];
+    expect(
+      doesPersonMatchLineageSection(
+        makeTestPerson(10, { branch: 'beta', lineage_group: 'shared' }),
+        sharedSections[0]!,
+        sharedSections
+      )
+    ).toBe(false);
+    expect(
+      doesPersonMatchLineageSection(
+        makeTestPerson(11, { branch: 'gamma', lineage_group: 'other' }),
+        sharedSections[2]!,
+        sharedSections
+      )
+    ).toBe(true);
+
+    // Branch-scoped planning and object source_refs with { id } fallback
+    const { bundle, siteConfig } = makeLargeBundle(6);
+    const branchBundle: ArchiveBundle = {
+      ...bundle,
+      people: [datedParent, undatedChild, datedChild, completelyUndated],
+      events: [
+        {
+          id: 'evt_obj_ref',
+          title: 'Deed',
+          event_type: 'land',
+          year: 1825,
+          edtf_date: '1825',
+          participants: [{ person_id: 'per_parent', role: 'buyer' }],
+          sources: [{ id: 'src_obj_fallback' } as unknown as string],
+        } as unknown as ArchiveEvent,
+      ],
+      sources: [
+        {
+          id: 'src_obj_fallback',
+          title: 'Land Deed',
+          citation: 'Sangamon County Land Deed, Book A, p. 12',
+          classification: 'original',
+        } as unknown as SourceRecord,
+      ],
+    };
+    const alphaPlan = planArchivalBookVolumes({
+      bundle: branchBundle,
+      siteConfig,
+      options: { edition: 'public', branchId: 'alpha' },
+    });
+    expect(alphaPlan.volumes[0]?.personIds).toEqual(['per_parent', 'per_child_from_parent']);
+    expect(alphaPlan.volumes[0]?.citedSourcesCount).toBe(1);
+
+    // Multi-volume boundary smoothing & spouse-pair nudge across uneven narrative lengths
+    const { bundle: heavyBundle, siteConfig: heavyConfig } = makeLargeBundle(90);
+    const heavyNarratives: Narrative[] = heavyBundle.people.map((person, idx) => ({
+      id: `nar_heavy_${idx}`,
+      slug: `nar-${idx}`,
+      title: `Biography of ${person.full_name}`,
+      body_md:
+        idx < 25
+          ? `## Early Years\n\n${'Detailed colonial archival biography paragraph. '.repeat(260)}`
+          : idx >= 65
+            ? `## Later Years\n\n${'Detailed twentieth-century archival biography paragraph. '.repeat(240)}`
+            : 'Brief recorded entry.',
+      subject_person_ids: [person.id],
+    })) as unknown as Narrative[];
+    const spouseLinks: ArchiveBundle['kinship'] = [];
+    for (let i = 0; i < heavyBundle.people.length - 1; i += 2) {
+      spouseLinks.push({
+        from: heavyBundle.people[i]!.id,
+        to: heavyBundle.people[i + 1]!.id,
+        relation: 'spouse',
+      });
+    }
+    const smoothedPlan = planArchivalBookVolumes({
+      bundle: {
+        ...heavyBundle,
+        narratives: heavyNarratives,
+        kinship: spouseLinks,
+      },
+      siteConfig: heavyConfig,
+      options: { edition: 'public', trimPreset: 'trade-6x9' },
+    });
+    expect(smoothedPlan.isMultiVolume).toBe(true);
+    expect(smoothedPlan.volumes.length).toBeGreaterThanOrEqual(2);
+    expect(smoothedPlan.volumes.flatMap((v) => v.personIds)).toHaveLength(90);
   });
 });

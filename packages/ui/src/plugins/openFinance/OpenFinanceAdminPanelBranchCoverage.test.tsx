@@ -21,6 +21,11 @@ import { KinloomPluginProvider } from '../PluginContext.js';
 import { OpenFinanceAdminPanel } from './OpenFinanceAdminPanel.js';
 import { OpenFinanceProvider } from './OpenFinanceContext.js';
 import { OpenFinanceSupportPage } from './OpenFinanceSupportPage.js';
+import {
+  composeCostItemNotes,
+  parseCostItemMetadata,
+  validateSafeHttpsReceiptUrl,
+} from './receiptNotesHelper.js';
 
 declare global {
   var IS_REACT_ACT_ENVIRONMENT: boolean | undefined;
@@ -618,5 +623,43 @@ describe('OpenFinance HTTPS receipt links, invoice dates, lossless notes metadat
       r.unmount();
     });
     c.remove();
+  });
+
+  it('validates receipt URLs and round-trips embedded metadata cleanly', () => {
+    expect(validateSafeHttpsReceiptUrl('   ').ok).toBe(false);
+    expect(validateSafeHttpsReceiptUrl(`https://example.com/${'a'.repeat(210)}`).ok).toBe(false);
+    expect(validateSafeHttpsReceiptUrl('https://example.com/has space.pdf').ok).toBe(false);
+    expect(validateSafeHttpsReceiptUrl('not a url').ok).toBe(false);
+    expect(validateSafeHttpsReceiptUrl('http://example.com/invoice.pdf').ok).toBe(false);
+    expect(validateSafeHttpsReceiptUrl('https://user:pass@example.com/invoice.pdf').ok).toBe(false);
+    expect(validateSafeHttpsReceiptUrl('https://example.com:8443/invoice.pdf').ok).toBe(false);
+    expect(validateSafeHttpsReceiptUrl('https://localhost/invoice.pdf').ok).toBe(false);
+    expect(validateSafeHttpsReceiptUrl('https://example.com/a%2fb.pdf').ok).toBe(false);
+    expect(validateSafeHttpsReceiptUrl('https://example.com/invoices/2026.pdf')).toEqual({
+      ok: true,
+      url: 'https://example.com/invoices/2026.pdf',
+    });
+
+    const composed = composeCostItemNotes({
+      cleanNotes: 'Annual domain renewal',
+      incurredDate: '2026-10-15',
+      receiptUrl: 'https://registrar.example.com/receipts/10.pdf',
+    });
+    expect(parseCostItemMetadata({ notes: composed })).toEqual({
+      cleanNotes: 'Annual domain renewal',
+      incurredDate: '2026-10-15',
+      receiptUrl: 'https://registrar.example.com/receipts/10.pdf',
+    });
+    expect(
+      parseCostItemMetadata({
+        notes: 'Plain note',
+        receipt_url: 'https://explicit.example.com/r.pdf',
+        incurred_date: '2026-11-02',
+      })
+    ).toEqual({
+      cleanNotes: 'Plain note',
+      incurredDate: '2026-11-02',
+      receiptUrl: 'https://explicit.example.com/r.pdf',
+    });
   });
 });
