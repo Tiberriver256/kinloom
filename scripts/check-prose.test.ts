@@ -5,7 +5,13 @@ import path from 'node:path';
 import process from 'node:process';
 import { afterEach, describe, expect, it } from 'vitest';
 import { collectCheckedDocFiles } from './check-docs.mjs';
-import { collectActiveDocFiles, lintMarkdownProse, runProseCheck } from './check-prose.mjs';
+import {
+  collectActiveDocFiles,
+  collectActiveUiFiles,
+  lintMarkdownProse,
+  lintUiSourceProse,
+  runProseCheck,
+} from './check-prose.mjs';
 
 const tempDirs: string[] = [];
 
@@ -189,6 +195,81 @@ describe('scripts/check-prose.mjs', () => {
     const cleanPass = spawnSync(process.execPath, [scriptPath, goodFile], { encoding: 'utf8' });
     expect(cleanPass.status).toBe(0);
     expect(cleanPass.stdout).toContain('Prose check PASSED');
+  });
+
+  it('extracts JSX text, copy attributes, and string literals via AST while ignoring schema keys, imports, class names, and disable comments', () => {
+    const tsx = [
+      "import { something } from './reading-room/quick-helper.js';",
+      'export interface RecordSchema { has_primary_source: boolean; kind: "archival_media" | "person_dossier"; }',
+      'const COPY = {',
+      "  nav: { sources: 'Reading Room' },",
+      "  summary: 'Upload archival media for this person dossier.',",
+      "  note: 'Pick a quick note or just paste the link.',",
+      '};',
+      'export function Sample({ has_primary_source }: { has_primary_source: boolean }) {',
+      '  const cls = cx(styles, "quick-action reading-room-btn");',
+      '  const url = "/reading-room/quick-start";',
+      '  // check-prose-disable-next-line',
+      '  const allowedProperNoun = "Cloudflare Quick Actions";',
+      '  return (',
+      '    <section className="quick-panel" data-testid="primary_source_card" aria-label="Quick navigation shortcuts">',
+      '      <button title="Click to zoom archival portrait" placeholder="Browse primary sources">',
+      '        Open Reading Room and tap to inspect',
+      '      </button>',
+      '      <span>{has_primary_source ? "Cited" : "Family memory"}</span>',
+      '      <p>{`View ${' + 'COPY.summary} and ${' + 'allowedProperNoun} at ${' + 'url}`}</p>',
+      '    </section>',
+      '  );',
+      '}',
+    ].join('\n');
+
+    const violations = lintUiSourceProse(tsx, 'packages/ui/src/Sample.tsx');
+    const matches = violations.map((v) => ({ rule: v.rule, match: v.match.toLowerCase(), line: v.line }));
+
+    expect(matches).toEqual(
+      expect.arrayContaining([
+        { rule: 'kinloom/ubiquitous-language', match: 'reading room', line: 4 },
+        { rule: 'kinloom/ubiquitous-language', match: 'archival media', line: 5 },
+        { rule: 'kinloom/ubiquitous-language', match: 'person dossier', line: 5 },
+        { rule: 'kinloom/minimizing-words', match: 'quick', line: 6 },
+        { rule: 'kinloom/minimizing-words', match: 'just', line: 6 },
+        { rule: 'kinloom/minimizing-words', match: 'quick', line: 14 },
+        { rule: 'kinloom/input-neutral-ui', match: 'click to', line: 15 },
+        { rule: 'kinloom/genealogy-terminology', match: 'primary sources', line: 15 },
+        { rule: 'kinloom/ubiquitous-language', match: 'reading room', line: 16 },
+        { rule: 'kinloom/input-neutral-ui', match: 'tap to', line: 16 },
+      ])
+    );
+
+    // Ensure schema identifiers, imports, CSS class names, URL paths, and disabled lines produce zero false positives
+    expect(violations.some((v) => v.line === 1)).toBe(false);
+    expect(violations.some((v) => v.line === 2)).toBe(false);
+    expect(violations.some((v) => v.line === 8)).toBe(false);
+    expect(violations.some((v) => v.line === 9)).toBe(false);
+    expect(violations.some((v) => v.line === 10)).toBe(false);
+    expect(violations.some((v) => v.line === 12)).toBe(false);
+    expect(violations.some((v) => v.line === 18)).toBe(false);
+  });
+
+  it('collects non-test UI source files under packages/ui/src/ and excludes test/spec/declaration files', () => {
+    const repoDir = createTempRepo({
+      'README.md': '# Kinloom\n',
+      'packages/ui/src/App.tsx': 'export const App = () => <main>Sources</main>;\n',
+      'packages/ui/src/App.test.tsx': 'export const bad = "Reading Room primary source";\n',
+      'packages/ui/src/helper.spec.ts': 'export const bad = "Reading Room";\n',
+      'packages/ui/src/types.d.ts': 'export type Legacy = "Reading Room";\n',
+      'packages/ui/src/lib/copy.ts': 'export const LABEL = "Photos & Documents";\n',
+    });
+
+    expect(collectActiveUiFiles(repoDir)).toEqual(['packages/ui/src/App.tsx', 'packages/ui/src/lib/copy.ts']);
+
+    const result = runProseCheck({ rootDir: repoDir });
+    expect(result.ok).toBe(true);
+    expect(result.checkedFiles).toEqual([
+      'README.md',
+      'packages/ui/src/App.tsx',
+      'packages/ui/src/lib/copy.ts',
+    ]);
   });
 });
 

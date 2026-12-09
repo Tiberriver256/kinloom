@@ -126,7 +126,7 @@ export const PersonHeaderPortrait: React.FC<{
       type="button"
       className={cx(personStyles, 'person-portrait-btn')}
       onClick={onOpenPortraitLightbox}
-      title="Click to zoom archival portrait"
+      title="Inspect archival portrait"
     >
       <PersonPortrait
         name={fullName}

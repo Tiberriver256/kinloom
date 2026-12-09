@@ -72,7 +72,7 @@ export const TopBarCenterActions: React.FC<TopBarCenterActionsProps> = ({
     <button
       type="button"
       className={cx(topBarStyles, 'topbar-utility-btn nav-pill-desktop-only')}
-      title="Reading Room — Browse primary source transcriptions"
+      title="Sources — Browse original and derivative source transcriptions"
       onClick={onOpenSources}
     >
       {KINLOOM_VOCABULARY.nav.sources}

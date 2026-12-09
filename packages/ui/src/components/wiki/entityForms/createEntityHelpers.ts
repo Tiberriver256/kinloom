@@ -152,7 +152,7 @@ function resolveReadinessHint(params: {
     return 'Finish entering a valid date (e.g. 1845 or June 14, 1845).';
   }
   if (!params.summaryValid) {
-    return 'Pick a quick note or write 3+ characters to save.';
+    return 'Pick a suggested note or write 3+ characters to save.';
   }
   return '✓ Ready to save';
 }

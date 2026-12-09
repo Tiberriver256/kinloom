@@ -102,6 +102,7 @@ export function patchCompiledBundle(
     ? [...state.uncitedKeys].toSorted()
     : previousBundle.meta.uncited_entity_keys;
 
+  const collections = state.getFinalCollections();
   const patched: ArchiveBundle = {
     meta: {
       ...(previousBundle.meta.version ? { version: previousBundle.meta.version } : {}),
@@ -112,25 +113,25 @@ export function patchCompiledBundle(
         ? { uncited_entity_keys: sortedUncitedKeys }
         : {}),
       counts: {
-        people: state.people.length,
+        people: collections.people.length,
         living_redacted: livingRedactedCount,
-        events: state.events.length,
+        events: collections.events.length,
         residence_spans: state.residenceSpans.length,
-        places: state.places.length,
-        sources: state.sources.length,
-        media: state.media.length,
-        ...(state.narratives !== undefined ? { narratives: state.narratives.length } : {}),
+        places: collections.places.length,
+        sources: collections.sources.length,
+        media: collections.media.length,
+        ...(collections.narratives !== undefined ? { narratives: collections.narratives.length } : {}),
       },
     },
-    media: state.media,
-    people: state.people,
-    events: state.events,
+    media: collections.media,
+    people: collections.people,
+    events: collections.events,
     residence_spans: state.residenceSpans,
-    places: state.places,
+    places: collections.places,
     place_ancestors: state.placeAncestors,
-    kinship: state.kinship,
-    sources: state.sources,
-    ...(state.narratives !== undefined ? { narratives: state.narratives } : {}),
+    kinship: collections.kinship,
+    sources: collections.sources,
+    ...(collections.narratives !== undefined ? { narratives: collections.narratives } : {}),
     ...(pronunciationLexicon ? { pronunciations: clonePronunciationLexiconFast(pronunciationLexicon) } : {}),
   };
 

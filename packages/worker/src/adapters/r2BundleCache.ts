@@ -44,6 +44,11 @@ interface StoredDeltaState {
   readonly mutations: readonly RevisionRecord[];
 }
 
+interface EncodedBundlePayload {
+  readonly chunks: readonly Uint8Array[];
+  readonly byteLength: number;
+}
+
 interface StoredBundleMemo {
   readonly revision: RevisionId;
   readonly etag: string;
@@ -51,7 +56,7 @@ interface StoredBundleMemo {
   readonly generatedAt: string;
   readonly bundle: ArchiveBundle;
   serialized: string | null;
-  encoded: Uint8Array | null;
+  encoded: EncodedBundlePayload | null;
   readonly deltaState: StoredDeltaState | null;
 }
 
@@ -74,15 +79,82 @@ const RevisionRecordArraySchema = RevisionRecordSchema.array();
 // - On writes (`tryApplyMutationsFromMemo`), verified atomically by R2 conditional `put({ onlyIf: { etagMatches } })`.
 const storedBundleMemos = new WeakMap<R2Bucket, Map<string, StoredBundleMemo>>();
 
-interface SerializedCollectionEntry {
+interface SerializedElementEntry {
   readonly json: string;
-  bytes: number | null;
+  bytes: Uint8Array | null;
+  byteLength: number | null;
 }
 
-// WeakMap cache for copy-on-write collection JSON serialization + lazy exact UTF-8 byte lengths.
-// Cold arrays fast-path directly to native JSON.stringify(arr) without per-item WeakMap churn,
-// while unchanged collections across COW mutations reuse cached JSON in O(1).
+interface SerializedCollectionEntry {
+  json: string | null;
+  bytes: Uint8Array | null;
+  byteLength: number | null;
+}
+
+const OPEN_BRACE_BYTES = new Uint8Array([0x7b]);
+const CLOSE_BRACE_BYTES = new Uint8Array([0x7d]);
+const COMMA_BYTES = new Uint8Array([0x2c]);
+const EMPTY_ARRAY_BYTES = new Uint8Array([0x5b, 0x5d]);
+const keyPrefixBytesCache = new Map<string, Uint8Array>();
+
+// WeakMap caches for copy-on-write per-element and per-collection JSON + UTF-8 serialization.
+// Untouched collections reuse cached JSON/Uint8Array entries in O(1); mutated arrays reuse
+// cached per-element entries and only stringify/encode newly allocated elements.
+const elementJsonCache = new WeakMap<object, SerializedElementEntry>();
 const collectionJsonCache = new WeakMap<object, SerializedCollectionEntry>();
+
+function getKeyPrefixBytes(key: string): Uint8Array {
+  let cached = keyPrefixBytesCache.get(key);
+  if (cached === undefined) {
+    cached = UTF8_ENCODER.encode(`${JSON.stringify(key)}:`);
+    keyPrefixBytesCache.set(key, cached);
+  }
+  return cached;
+}
+
+function getOrCreateCollectionEntry(val: object): SerializedCollectionEntry {
+  let entry = collectionJsonCache.get(val);
+  if (entry === undefined) {
+    entry = { json: null, bytes: null, byteLength: null };
+    collectionJsonCache.set(val, entry);
+  }
+  return entry;
+}
+
+function getOrSerializeElement(item: unknown): SerializedElementEntry {
+  if (item !== null && typeof item === 'object') {
+    let entry = elementJsonCache.get(item);
+    if (entry === undefined) {
+      entry = {
+        json: JSON.stringify(item) ?? 'null',
+        bytes: null,
+        byteLength: null,
+      };
+      elementJsonCache.set(item, entry);
+    }
+    return entry;
+  }
+  return {
+    json: JSON.stringify(item) ?? 'null',
+    bytes: null,
+    byteLength: null,
+  };
+}
+
+function ensureElementBytes(entry: SerializedElementEntry): Uint8Array {
+  if (entry.bytes === null) {
+    entry.bytes = UTF8_ENCODER.encode(entry.json);
+    entry.byteLength = entry.bytes.byteLength;
+  }
+  return entry.bytes;
+}
+
+function ensureElementByteLength(entry: SerializedElementEntry): number {
+  if (entry.byteLength === null) {
+    entry.byteLength = entry.bytes !== null ? entry.bytes.byteLength : utf8ByteLengthFast(entry.json);
+  }
+  return entry.byteLength;
+}
 
 export function utf8ByteLengthFast(str: string): number {
   const len = str.length;
@@ -109,37 +181,167 @@ export function utf8ByteLengthFast(str: string): number {
   return bytes;
 }
 
-function createBytesStream(bytes: Uint8Array): ReadableStream<Uint8Array> {
+function createBytesStream(chunks: readonly Uint8Array[]): ReadableStream<Uint8Array> {
   return new ReadableStream<Uint8Array>({
     start(controller) {
-      controller.enqueue(bytes);
+      for (const chunk of chunks) {
+        if (chunk.byteLength > 0) {
+          controller.enqueue(chunk);
+        }
+      }
       controller.close();
     },
   });
 }
 
 function serializeCollectionJson(val: object): string {
-  const cached = collectionJsonCache.get(val);
-  if (cached !== undefined) {
+  const cached = getOrCreateCollectionEntry(val);
+  if (cached.json !== null) {
     return cached.json;
   }
+  if (Array.isArray(val)) {
+    const len = val.length;
+    if (len === 0) {
+      cached.json = '[]';
+      cached.bytes = EMPTY_ARRAY_BYTES;
+      cached.byteLength = 2;
+      return '[]';
+    }
+    const parts = new Array<string>(len);
+    for (let i = 0; i < len; i += 1) {
+      parts[i] = getOrSerializeElement(val[i]).json;
+    }
+    const json = `[${parts.join(',')}]`;
+    cached.json = json;
+    return json;
+  }
   const json = JSON.stringify(val);
-  collectionJsonCache.set(val, { json, bytes: null });
+  cached.json = json;
   return json;
 }
 
 function serializeCollectionWithBytes(val: object): SerializedWithBytes {
-  const cached = collectionJsonCache.get(val);
-  if (cached !== undefined) {
-    if (cached.bytes === null) {
-      cached.bytes = utf8ByteLengthFast(cached.json);
+  const cached = getOrCreateCollectionEntry(val);
+  if (cached.json !== null) {
+    if (cached.byteLength === null) {
+      cached.byteLength = cached.bytes !== null ? cached.bytes.byteLength : utf8ByteLengthFast(cached.json);
     }
-    return { json: cached.json, bytes: cached.bytes };
+    return { json: cached.json, bytes: cached.byteLength };
+  }
+  if (Array.isArray(val)) {
+    const len = val.length;
+    if (len === 0) {
+      cached.json = '[]';
+      cached.bytes = EMPTY_ARRAY_BYTES;
+      cached.byteLength = 2;
+      return { json: '[]', bytes: 2 };
+    }
+    const parts = new Array<string>(len);
+    let byteLength = 2 + (len - 1);
+    for (let i = 0; i < len; i += 1) {
+      const entry = getOrSerializeElement(val[i]);
+      parts[i] = entry.json;
+      byteLength += ensureElementByteLength(entry);
+    }
+    const json = `[${parts.join(',')}]`;
+    cached.json = json;
+    cached.byteLength = byteLength;
+    return { json, bytes: byteLength };
   }
   const json = JSON.stringify(val);
-  const bytes = utf8ByteLengthFast(json);
-  collectionJsonCache.set(val, { json, bytes });
-  return { json, bytes };
+  const byteLength = cached.bytes !== null ? cached.bytes.byteLength : utf8ByteLengthFast(json);
+  cached.json = json;
+  cached.byteLength = byteLength;
+  return { json, bytes: byteLength };
+}
+
+function serializeCollectionBytes(val: object): Uint8Array {
+  const cached = getOrCreateCollectionEntry(val);
+  if (cached.bytes !== null) {
+    return cached.bytes;
+  }
+  if (Array.isArray(val)) {
+    const len = val.length;
+    if (len === 0) {
+      cached.json = '[]';
+      cached.bytes = EMPTY_ARRAY_BYTES;
+      cached.byteLength = 2;
+      return EMPTY_ARRAY_BYTES;
+    }
+    if (cached.json !== null) {
+      const out = UTF8_ENCODER.encode(cached.json);
+      cached.bytes = out;
+      cached.byteLength = out.byteLength;
+      return out;
+    }
+    const itemSlices: Uint8Array[] = [];
+    let totalBytes = 2 + (len - 1);
+    for (let i = 0; i < len; i += 1) {
+      const slice = ensureElementBytes(getOrSerializeElement(val[i]));
+      itemSlices.push(slice);
+      totalBytes += slice.byteLength;
+    }
+    const out = new Uint8Array(totalBytes);
+    out[0] = 0x5b;
+    let offset = 1;
+    let first = true;
+    for (const slice of itemSlices) {
+      if (!first) {
+        out[offset] = 0x2c;
+        offset += 1;
+      }
+      first = false;
+      out.set(slice, offset);
+      offset += slice.byteLength;
+    }
+    out[offset] = 0x5d;
+    cached.bytes = out;
+    cached.byteLength = totalBytes;
+    return out;
+  }
+  const json = cached.json ?? JSON.stringify(val);
+  const out = UTF8_ENCODER.encode(json);
+  cached.json = json;
+  cached.bytes = out;
+  cached.byteLength = out.byteLength;
+  return out;
+}
+
+function encodeArchiveBundleChunks(bundle: ArchiveBundle): EncodedBundlePayload {
+  const entries = Object.entries(bundle);
+  const chunks: Uint8Array[] = [OPEN_BRACE_BYTES];
+  let byteLength = 1;
+  let hasEntry = false;
+
+  for (const [k, val] of entries) {
+    if (val === undefined) {
+      continue;
+    }
+    if (hasEntry) {
+      chunks.push(COMMA_BYTES);
+      byteLength += 1;
+    }
+    hasEntry = true;
+
+    const keyPrefix = getKeyPrefixBytes(k);
+    chunks.push(keyPrefix);
+    byteLength += keyPrefix.byteLength;
+
+    let valBytes: Uint8Array;
+    if (k === 'meta') {
+      valBytes = UTF8_ENCODER.encode(JSON.stringify(val));
+    } else if (val !== null && typeof val === 'object') {
+      valBytes = serializeCollectionBytes(val);
+    } else {
+      valBytes = UTF8_ENCODER.encode(JSON.stringify(val));
+    }
+    chunks.push(valBytes);
+    byteLength += valBytes.byteLength;
+  }
+
+  chunks.push(CLOSE_BRACE_BYTES);
+  byteLength += 1;
+  return { chunks, byteLength };
 }
 
 export function stringifyArchiveBundleJson(bundle: ArchiveBundle): string {
@@ -198,12 +400,14 @@ export function stringifyArchiveBundleFast(bundle: ArchiveBundle): string {
   return stringifyArchiveBundleJson(bundle);
 }
 
-function ensureMemoEncoded(memo: StoredBundleMemo): Uint8Array {
+function ensureMemoEncoded(memo: StoredBundleMemo): EncodedBundlePayload {
   if (memo.encoded === null) {
-    if (memo.serialized === null) {
-      memo.serialized = stringifyArchiveBundleJson(memo.bundle);
+    if (memo.serialized !== null) {
+      const bytes = UTF8_ENCODER.encode(memo.serialized);
+      memo.encoded = { chunks: [bytes], byteLength: bytes.byteLength };
+    } else {
+      memo.encoded = encodeArchiveBundleChunks(memo.bundle);
     }
-    memo.encoded = UTF8_ENCODER.encode(memo.serialized);
   }
   return memo.encoded;
 }
@@ -435,7 +639,7 @@ export class R2IncrementalPatchBundleCache implements BundleCache {
           object: {
             etag: memo.etag,
             revision_id: memo.revision,
-            body: createBytesStream(encoded),
+            body: createBytesStream(encoded.chunks),
             byteLength: encoded.byteLength,
             generated_at: memo.generatedAt,
             parsedBundle: memo.bundle,
@@ -511,7 +715,7 @@ export class R2IncrementalPatchBundleCache implements BundleCache {
         object: {
           etag,
           revision_id: revId,
-          body: createBytesStream(encoded),
+          body: createBytesStream(encoded.chunks),
           byteLength: encoded.byteLength,
           generated_at: generatedAt,
           parsedBundle: replayed,
