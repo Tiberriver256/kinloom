@@ -56,6 +56,27 @@ const SOURCE_RULES = [
       return `kinloom-cli/${version}`;
     },
   },
+  {
+    path: 'packages/book-backend-static/src/index.ts',
+    pattern: /export const STATIC_BOOK_BACKEND_VERSION = '(\d+\.\d+\.\d+)';/g,
+    replace(version) {
+      return `export const STATIC_BOOK_BACKEND_VERSION = '${version}';`;
+    },
+  },
+  {
+    path: 'packages/book-backend-github-actions/src/index.ts',
+    pattern: /export const GITHUB_ACTIONS_BOOK_BACKEND_VERSION = '(\d+\.\d+\.\d+)';/g,
+    replace(version) {
+      return `export const GITHUB_ACTIONS_BOOK_BACKEND_VERSION = '${version}';`;
+    },
+  },
+  {
+    path: 'packages/book-backend-cloudflare-container/src/index.ts',
+    pattern: /export const CLOUDFLARE_CONTAINER_BOOK_BACKEND_VERSION = '(\d+\.\d+\.\d+)';/g,
+    replace(version) {
+      return `export const CLOUDFLARE_CONTAINER_BOOK_BACKEND_VERSION = '${version}';`;
+    },
+  },
 ];
 
 const CATEGORY_TITLES = [

@@ -504,6 +504,13 @@ function parseCachedRender(raw: unknown): UiBookCachedRender | null {
     compiled_at: asString(raw['compiled_at']),
     renderer: asString(raw['renderer'], 'deterministic-pdf'),
     ...(fmt ? { format: fmt } : {}),
+    ...(typeof raw['volume_number'] === 'number' || raw['volume_number'] === null
+      ? { volume_number: raw['volume_number'] as number | null }
+      : {}),
+    ...(typeof raw['total_volumes'] === 'number' ? { total_volumes: raw['total_volumes'] } : {}),
+    ...(typeof raw['volume_title'] === 'string' || raw['volume_title'] === null
+      ? { volume_title: raw['volume_title'] as string | null }
+      : {}),
     up_to_date: asBoolean(raw['up_to_date'], false),
     spec: parseRenderSpec(raw['spec']),
     report: parseBookReport(raw['report']),
@@ -568,6 +575,13 @@ export function parseUiBookCompileResponse(raw: unknown): UiBookCompileResponse 
   return {
     ...(typeof raw['cached'] === 'boolean' ? { cached: raw['cached'] } : {}),
     ...(fmt ? { format: fmt } : {}),
+    ...(typeof raw['volume_number'] === 'number' || raw['volume_number'] === null
+      ? { volume_number: raw['volume_number'] as number | null }
+      : {}),
+    ...(typeof raw['total_volumes'] === 'number' ? { total_volumes: raw['total_volumes'] } : {}),
+    ...(typeof raw['volume_title'] === 'string' || raw['volume_title'] === null
+      ? { volume_title: raw['volume_title'] as string | null }
+      : {}),
     ...(typeof raw['content_hash'] === 'string' ? { content_hash: raw['content_hash'] } : {}),
     ...(typeof raw['compiled_at'] === 'string' ? { compiled_at: raw['compiled_at'] } : {}),
     ...(isRecord(raw['spec']) ? { spec: parseRenderSpec(raw['spec']) } : {}),

@@ -1,0 +1,559 @@
+/** @vitest-environment jsdom */
+import type {
+  BookBackendHealthReport,
+  BookBackendSetupReport,
+  BookBackendSyncDeploymentResult,
+  BookBackendTriggerResult,
+} from '@kinloom/core';
+import { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { MemoryRouter } from 'react-router-dom';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import {
+  type BookPublishingClient,
+  createHttpBookPublishingClient,
+} from '../../adapters/bookPublishingClient.js';
+import {
+  formatBackendKindLabel,
+  formatShortHash,
+  parseUiBookBackendHealth,
+  parseUiBookBackendSchedule,
+  parseUiBookBackendSetup,
+  parseUiBookBackendSync,
+  parseUiBookBackendTrigger,
+  parseUiBookPrebuiltResponse,
+  type UiBookBackendScheduleResponse,
+  type UiBookPrebuiltResponse,
+} from '../../lib/bookBackendModel.js';
+import { BookDownloadPage } from './BookDownloadPage.js';
+import { BookPublishingBackendSection } from './BookPublishingBackendSection.js';
+import { BookPublishingProvider } from './BookPublishingContext.js';
+import { PrebuiltBookEditionsSection } from './PrebuiltBookEditionsSection.js';
+
+declare global {
+  var IS_REACT_ACT_ENVIRONMENT: boolean | undefined;
+}
+globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+
+let activeContainer: HTMLDivElement | null = null;
+let activeRoot: Root | null = null;
+
+async function mount(node: React.ReactNode): Promise<HTMLDivElement> {
+  const container = document.createElement('div');
+  document.body.appendChild(container);
+  const root = createRoot(container);
+  activeContainer = container;
+  activeRoot = root;
+  await act(async () => {
+    root.render(node);
+  });
+  await act(async () => {
+    await Promise.resolve();
+  });
+  return container;
+}
+
+afterEach(async () => {
+  if (activeRoot) {
+    await act(async () => {
+      activeRoot?.unmount();
+    });
+  }
+  activeContainer?.remove();
+  activeContainer = null;
+  activeRoot = null;
+});
+
+function makeBaseClient(overrides: Partial<BookPublishingClient> = {}): BookPublishingClient {
+  return {
+    getStatus: vi.fn(async () => null),
+    compileBook: vi.fn(async () => {
+      throw new Error('unused');
+    }),
+    estimateCost: vi.fn(async () => {
+      throw new Error('unused');
+    }),
+    submitPrintJob: vi.fn(async () => {
+      throw new Error('unused');
+    }),
+    getJobStatus: vi.fn(async () => {
+      throw new Error('unused');
+    }),
+    ...overrides,
+  };
+}
+
+const sampleHealth: BookBackendHealthReport = {
+  backendId: 'github-actions',
+  backendKind: 'github-actions',
+  status: 'healthy',
+  monitored: true,
+  summary: 'Workflow active; last build succeeded.',
+  checkedAt: '2026-12-09T12:00:00.000Z',
+  lastBuildAt: '2026-12-09T06:00:00.000Z',
+  lastBuildStatus: 'succeeded',
+  contentHashDrift: true,
+  pluginVersionDrift: true,
+  deployedPluginVersion: '0.141.0',
+  expectedPluginVersion: '0.142.0',
+  checks: [],
+};
+
+const sampleSetup: BookBackendSetupReport = {
+  backendId: 'github-actions',
+  backendKind: 'github-actions',
+  ready: false,
+  summary: '1 setup warning detected.',
+  checkedAt: '2026-12-09T12:00:00.000Z',
+  checks: [
+    {
+      id: 'workflow-file',
+      label: 'GitHub Actions workflow YAML',
+      status: 'pass',
+      detail: 'Found .github/workflows/kinloom-book-publish.yml',
+    },
+    {
+      id: 'ci-token',
+      label: 'KINLOOM_BOOK_CI_TOKEN secret',
+      status: 'warn',
+      detail: 'Plugin version drift detected.',
+      remediation: 'Click Sync Workflow / Container to update to v0.142.0.',
+    },
+  ],
+};
+
+const sampleSchedule: UiBookBackendScheduleResponse = {
+  backendId: 'github-actions',
+  backendKind: 'github-actions',
+  schedule: {
+    supported: true,
+    enabled: true,
+    cron: '0 6 * * *',
+    timezone: 'UTC',
+    description: 'Daily at 06:00 UTC',
+    lastRunAt: '2026-12-09T06:00:00.000Z',
+    nextRunAt: '2026-12-10T06:00:00.000Z',
+    source: '.github/workflows/kinloom-book-publish.yml',
+  },
+};
+
+describe('BookPublishingBackendSection (Admin-only 5 controls)', () => {
+  it('renders health, setup preflight, schedule editor, manual trigger, and deployment sync for live backend', async () => {
+    const triggerMock = vi.fn(
+      async (): Promise<BookBackendTriggerResult> => ({
+        accepted: true,
+        status: 'queued',
+        runId: 'run-42',
+        runUrl: 'https://github.com/org/repo/actions/runs/42',
+        message: 'Dispatched GitHub Actions book publish workflow.',
+        triggeredAt: '2026-12-09T12:05:00.000Z',
+      })
+    );
+    const updateScheduleMock = vi.fn(
+      async (input): Promise<UiBookBackendScheduleResponse> => ({
+        ...sampleSchedule,
+        schedule: { ...sampleSchedule.schedule, cron: input.cron, enabled: input.enabled },
+      })
+    );
+    const syncMock = vi.fn(
+      async (): Promise<BookBackendSyncDeploymentResult> => ({
+        updated: true,
+        targetVersion: '0.142.0',
+        previousVersion: '0.141.0',
+        targetResource: '.github/workflows/kinloom-book-publish.yml',
+        summary: 'Updated workflow YAML to v0.142.0.',
+        syncedAt: '2026-12-09T12:06:00.000Z',
+      })
+    );
+
+    const client = makeBaseClient({
+      getBackendHealth: vi.fn(async () => sampleHealth),
+      getBackendSetup: vi.fn(async () => sampleSetup),
+      getBackendSchedule: vi.fn(async () => sampleSchedule),
+      updateBackendSchedule: updateScheduleMock,
+      triggerBackendBuild: triggerMock,
+      syncBackendDeployment: syncMock,
+    });
+
+    const container = await mount(
+      <BookPublishingProvider client={client}>
+        <BookPublishingBackendSection idPrefix="test" />
+      </BookPublishingProvider>
+    );
+
+    expect(container.querySelector('[data-testid="bp-backend-health-status"]')?.textContent).toBe('Healthy');
+    expect(container.textContent).toContain('Rebuild Needed');
+    expect(container.textContent).toContain('Update Available');
+    expect(container.querySelector('[data-testid="bp-setup-check-workflow-file"]')).not.toBeNull();
+    expect(container.querySelector('[data-testid="bp-setup-check-ci-token"]')?.textContent).toContain(
+      'Sync Workflow / Container'
+    );
+
+    // 1. Trigger build manually
+    const triggerBtn = container.querySelector<HTMLButtonElement>('[data-testid="bp-backend-trigger-btn"]');
+    expect(triggerBtn).not.toBeNull();
+    await act(async () => {
+      triggerBtn?.click();
+    });
+    expect(triggerMock).toHaveBeenCalledWith({ force: false });
+    expect(container.querySelector('[data-testid="bp-backend-feedback"]')?.textContent).toContain(
+      'Dispatched'
+    );
+
+    // 2. Edit & save schedule
+    const cronInput = container.querySelector<HTMLInputElement>('[data-testid="bp-backend-cron-input"]');
+    expect(cronInput?.value).toBe('0 6 * * *');
+    const saveScheduleBtn = container.querySelector<HTMLButtonElement>(
+      '[data-testid="bp-backend-schedule-save-btn"]'
+    );
+    await act(async () => {
+      saveScheduleBtn?.click();
+    });
+    expect(updateScheduleMock).toHaveBeenCalledWith({
+      enabled: true,
+      cron: '0 6 * * *',
+      timezone: 'UTC',
+    });
+
+    // 3. Sync deployment after npm update
+    const syncBtn = container.querySelector<HTMLButtonElement>('[data-testid="bp-backend-sync-btn"]');
+    await act(async () => {
+      syncBtn?.click();
+    });
+    expect(syncMock).toHaveBeenCalledWith({ preserveSchedule: true, dryRun: false });
+    expect(container.querySelector('[data-testid="bp-backend-feedback"]')?.textContent).toContain('v0.142.0');
+  });
+
+  it('shows non-monitored static pipeline notice and hides live trigger/schedule controls for static backend', async () => {
+    const client = makeBaseClient({
+      getBackendHealth: vi.fn(async () => ({
+        ...sampleHealth,
+        backendId: 'static-pipeline',
+        backendKind: 'static' as const,
+        status: 'static_pipeline' as const,
+        monitored: false,
+        summary: 'Books render inline during static site build.',
+        contentHashDrift: false,
+        pluginVersionDrift: false,
+      })),
+      getBackendSetup: vi.fn(async () => ({
+        ...sampleSetup,
+        backendId: 'static-pipeline',
+        backendKind: 'static' as const,
+        ready: true,
+        summary: 'Static pipeline configured.',
+        checks: [],
+      })),
+      getBackendSchedule: vi.fn(async () => ({
+        backendId: 'static-pipeline',
+        backendKind: 'static' as const,
+        schedule: {
+          supported: false,
+          enabled: false,
+          cron: null,
+          timezone: 'UTC',
+          description: 'Inline with static publish',
+          lastRunAt: null,
+          nextRunAt: null,
+          source: 'static',
+        },
+      })),
+    });
+
+    const container = await mount(
+      <BookPublishingProvider client={client}>
+        <BookPublishingBackendSection idPrefix="static" />
+      </BookPublishingProvider>
+    );
+
+    expect(container.querySelector('[data-testid="bp-backend-health-status"]')?.textContent).toContain(
+      'Static Pipeline'
+    );
+    expect(container.querySelector('[data-testid="bp-backend-static-notice"]')).not.toBeNull();
+    expect(container.querySelector('[data-testid="bp-backend-trigger-btn"]')).toBeNull();
+    expect(container.querySelector('[data-testid="bp-backend-schedule-box"]')).toBeNull();
+  });
+});
+
+describe('PrebuiltBookEditionsSection (Read-only member downloads)', () => {
+  it('renders prebuilt Portrait PDF volumes and Kindle EPUB links with zero rebuild/generate buttons', async () => {
+    const prebuilt: UiBookPrebuiltResponse = {
+      currentContentHash: 'sha256:abcdef1234567890',
+      publishedContentHash: 'sha256:abcdef1234567890',
+      isUpToDate: true,
+      lastBuildAt: '2026-12-09T06:00:00.000Z',
+      lastBuildStatus: 'succeeded',
+      manifest: {
+        contentHash: 'sha256:abcdef1234567890',
+        engineVersion: '2.0.0',
+        irSchemaVersion: '2.0.0',
+        publishedAt: '2026-12-09T06:00:00.000Z',
+        publishedBy: 'github-actions',
+        backendKind: 'github-actions',
+        totalPeople: 62,
+        totalVolumes: 2,
+        artifacts: [
+          {
+            artifactId: 'portrait-v1-interior',
+            format: 'portrait-pdf',
+            kind: 'interior',
+            volumeNumber: 1,
+            totalVolumes: 2,
+            volumeTitle: 'Volume I of II',
+            filename: 'book-portrait-v1.pdf',
+            contentType: 'application/pdf',
+            byteLength: 4_200_000,
+            pageCount: 184,
+            sha256: 'sha256:1111',
+            r2Key: 'books/abcdef/book-portrait-v1.pdf',
+            downloadUrl: '/api/plugins/book-publishing/prebuilt/download/portrait-v1-interior',
+          },
+          {
+            artifactId: 'portrait-v1-cover',
+            format: 'portrait-pdf',
+            kind: 'cover',
+            volumeNumber: 1,
+            totalVolumes: 2,
+            volumeTitle: 'Volume I of II',
+            filename: 'book-portrait-v1-cover.pdf',
+            contentType: 'application/pdf',
+            byteLength: 36_864,
+            pageCount: 1,
+            sha256: 'sha256:2222',
+            r2Key: 'books/abcdef/book-portrait-v1-cover.pdf',
+            downloadUrl: '/api/plugins/book-publishing/prebuilt/download/portrait-v1-cover',
+          },
+          {
+            artifactId: 'epub-complete',
+            format: 'epub',
+            kind: 'epub',
+            volumeNumber: 1,
+            totalVolumes: 1,
+            volumeTitle: 'Gillman Family Chronicle',
+            filename: 'book.epub',
+            contentType: 'application/epub+zip',
+            byteLength: 195_000,
+            sha256: 'sha256:3333',
+            r2Key: 'books/abcdef/book.epub',
+            downloadUrl: '/api/plugins/book-publishing/prebuilt/download/epub-complete',
+          },
+        ],
+      },
+    };
+
+    const container = await mount(<PrebuiltBookEditionsSection prebuilt={prebuilt} />);
+    expect(container.querySelector('[data-testid="member-prebuilt-sync-status"]')?.textContent).toBe(
+      'Up to Date'
+    );
+    expect(
+      container
+        .querySelector<HTMLAnchorElement>('[data-testid="member-prebuilt-download-portrait-v1-interior"]')
+        ?.getAttribute('href')
+    ).toBe('/api/plugins/book-publishing/prebuilt/download/portrait-v1-interior');
+    expect(container.querySelector('[data-testid="member-prebuilt-download-epub-complete"]')).not.toBeNull();
+    // Behavioral invariant: zero buttons that allow members to trigger builds or rebuilds
+    expect(container.querySelectorAll('button').length).toBe(0);
+  });
+
+  it('shows a calm pending message with zero build triggers when no manifest is published yet', async () => {
+    const container = await mount(
+      <PrebuiltBookEditionsSection
+        prebuilt={{
+          currentContentHash: 'sha256:1234',
+          publishedContentHash: null,
+          isUpToDate: false,
+          lastBuildAt: null,
+          lastBuildStatus: 'idle',
+          manifest: null,
+        }}
+      />
+    );
+    expect(container.querySelector('[data-testid="member-book-prebuilt-pending"]')).not.toBeNull();
+    expect(container.querySelectorAll('button').length).toBe(0);
+  });
+});
+
+describe('bookBackendModel parsers & formatters', () => {
+  it('parses valid backend payloads and formats backend labels cleanly', () => {
+    expect(formatBackendKindLabel('github-actions')).toBe('GitHub Actions');
+    expect(formatBackendKindLabel('cloudflare-container')).toBe('Cloudflare Container');
+    expect(formatBackendKindLabel('static')).toBe('Static Publish Pipeline');
+    expect(formatShortHash('sha256:0123456789abcdef9999')).toBe('0123456789ab');
+    expect(formatShortHash(null)).toBe('Never published');
+
+    const health = parseUiBookBackendHealth(sampleHealth);
+    expect(health.backendId).toBe('github-actions');
+    const setup = parseUiBookBackendSetup(sampleSetup);
+    expect(setup.checks).toHaveLength(2);
+    const sched = parseUiBookBackendSchedule(sampleSchedule);
+    expect(sched.schedule.cron).toBe('0 6 * * *');
+    const trig = parseUiBookBackendTrigger({
+      accepted: true,
+      status: 'queued',
+      runId: 'r1',
+      runUrl: null,
+      message: 'Queued',
+      triggeredAt: '2026-12-09T00:00:00.000Z',
+    });
+    expect(trig.accepted).toBe(true);
+    const sync = parseUiBookBackendSync({
+      updated: true,
+      targetVersion: '0.142.0',
+      previousVersion: '0.141.0',
+      targetResource: 'workflow.yml',
+      summary: 'Synced',
+      syncedAt: '2026-12-09T00:00:00.000Z',
+    });
+    expect(sync.updated).toBe(true);
+    const prebuilt = parseUiBookPrebuiltResponse(
+      {
+        currentContentHash: 'sha256:aaa',
+        publishedContentHash: 'sha256:aaa',
+        isUpToDate: true,
+        lastBuildAt: '2026-12-09T00:00:00.000Z',
+        lastBuildStatus: 'succeeded',
+        manifest: {
+          contentHash: 'sha256:aaa',
+          engineVersion: '2.0.0',
+          irSchemaVersion: '2.0.0',
+          publishedAt: '2026-12-09T00:00:00.000Z',
+          publishedBy: 'ci',
+          backendKind: 'github-actions',
+          totalPeople: 10,
+          totalVolumes: 1,
+          artifacts: [
+            {
+              artifactId: 'epub-complete',
+              format: 'epub',
+              kind: 'epub',
+              volumeNumber: 1,
+              totalVolumes: 1,
+              volumeTitle: 'Test',
+              filename: 'book.epub',
+              contentType: 'application/epub+zip',
+              byteLength: 5000,
+              sha256: 'sha256:bbb',
+              r2Key: 'books/aaa/book.epub',
+            },
+          ],
+        },
+      },
+      (id) => `/dl/${id}`
+    );
+    expect(prebuilt.manifest?.artifacts[0]?.downloadUrl).toBe('/dl/epub-complete');
+  });
+
+  it('connects createHttpBookPublishingClient backend & prebuilt endpoints and renders read-only BookDownloadPage', async () => {
+    const httpClient = createHttpBookPublishingClient({
+      apiBaseUrl: 'https://archive.example',
+      fetchImpl: (async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        const method = init?.method ?? 'GET';
+        if (url.endsWith('/prebuilt')) {
+          return new Response(
+            JSON.stringify({
+              currentContentHash: 'sha256:abc',
+              publishedContentHash: 'sha256:abc',
+              isUpToDate: true,
+              lastBuildAt: '2026-12-09T06:00:00.000Z',
+              lastBuildStatus: 'succeeded',
+              manifest: {
+                contentHash: 'sha256:abc',
+                engineVersion: '2.0.0',
+                irSchemaVersion: '2.0.0',
+                publishedAt: '2026-12-09T06:00:00.000Z',
+                publishedBy: 'ci',
+                backendKind: 'github-actions',
+                totalPeople: 45,
+                totalVolumes: 1,
+                artifacts: [
+                  {
+                    artifactId: 'epub-complete',
+                    format: 'epub',
+                    kind: 'epub',
+                    volumeNumber: 1,
+                    totalVolumes: 1,
+                    volumeTitle: 'Family Chronicle',
+                    filename: 'book.epub',
+                    contentType: 'application/epub+zip',
+                    byteLength: 81920,
+                    sha256: 'sha256:eee',
+                    r2Key: 'books/abc/book.epub',
+                  },
+                ],
+              },
+            }),
+            { status: 200, headers: { 'content-type': 'application/json' } }
+          );
+        }
+        if (url.endsWith('/backend/health')) {
+          return new Response(JSON.stringify(sampleHealth), { status: 200 });
+        }
+        if (url.endsWith('/backend/setup')) {
+          return new Response(JSON.stringify(sampleSetup), { status: 200 });
+        }
+        if (url.endsWith('/backend/schedule')) {
+          return new Response(
+            JSON.stringify(
+              method === 'PUT'
+                ? { ...sampleSchedule, schedule: { ...sampleSchedule.schedule, cron: '0 4 * * *' } }
+                : sampleSchedule
+            ),
+            { status: 200 }
+          );
+        }
+        if (url.endsWith('/backend/trigger')) {
+          return new Response(
+            JSON.stringify({
+              accepted: true,
+              status: 'queued',
+              runId: 'r9',
+              runUrl: null,
+              message: 'Triggered',
+              triggeredAt: '2026-12-09T07:00:00.000Z',
+            }),
+            { status: 202 }
+          );
+        }
+        if (url.endsWith('/backend/sync')) {
+          return new Response(
+            JSON.stringify({
+              updated: true,
+              targetVersion: '0.142.0',
+              previousVersion: '0.141.0',
+              targetResource: 'workflow.yml',
+              summary: 'Synced',
+              syncedAt: '2026-12-09T07:00:00.000Z',
+            }),
+            { status: 200 }
+          );
+        }
+        return new Response('not found', { status: 404 });
+      }) as typeof fetch,
+    });
+
+    expect((await httpClient.getBackendHealth?.())?.status).toBe('healthy');
+    expect((await httpClient.getBackendSetup?.())?.checks).toHaveLength(2);
+    expect((await httpClient.getBackendSchedule?.())?.schedule.cron).toBe('0 6 * * *');
+    expect(
+      (await httpClient.updateBackendSchedule?.({ enabled: true, cron: '0 4 * * *' }))?.schedule.cron
+    ).toBe('0 4 * * *');
+    expect((await httpClient.triggerBackendBuild?.({ force: true }))?.accepted).toBe(true);
+    expect((await httpClient.syncBackendDeployment?.())?.updated).toBe(true);
+
+    const pageEl = await mount(
+      <MemoryRouter>
+        <BookPublishingProvider client={httpClient}>
+          <BookDownloadPage />
+        </BookPublishingProvider>
+      </MemoryRouter>
+    );
+    expect(pageEl.querySelector('[data-testid="member-book-prebuilt-section"]')).not.toBeNull();
+    expect(
+      pageEl
+        .querySelector<HTMLAnchorElement>('[data-testid="member-prebuilt-download-epub-complete"]')
+        ?.getAttribute('href')
+    ).toBe('https://archive.example/api/plugins/book-publishing/prebuilt/download/epub-complete');
+    expect(pageEl.querySelectorAll('button').length).toBe(0);
+  });
+});

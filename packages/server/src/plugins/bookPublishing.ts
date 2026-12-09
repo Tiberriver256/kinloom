@@ -1,5 +1,21 @@
+export {
+  BOOK_PUBLISHING_ARTIFACTS_PUBLISH_ROUTE,
+  BOOK_PUBLISHING_BACKEND_HEALTH_ROUTE,
+  BOOK_PUBLISHING_BACKEND_SCHEDULE_ROUTE,
+  BOOK_PUBLISHING_BACKEND_SETUP_ROUTE,
+  BOOK_PUBLISHING_BACKEND_SYNC_ROUTE,
+  BOOK_PUBLISHING_BACKEND_TRIGGER_ROUTE,
+  BOOK_PUBLISHING_BUILD_CHECK_ROUTE,
+  BOOK_PUBLISHING_PREBUILT_DOWNLOAD_ROUTE,
+  BOOK_PUBLISHING_PREBUILT_ROUTE,
+  type BookBackendControlPlaneDeps,
+  buildBookBackendContext,
+  createBookBackendControlPlaneRoutes,
+} from './bookPublishing/backendControlPlane.js';
+export { type CompileBookIrOptions, compileBookIr } from './bookPublishing/bookIrCompiler.js';
 export { compileArchivalBook, renderBookCoverHtml } from './bookPublishing/compiler.js';
 export { type CompiledBookEpub, compileArchivalBookEpub } from './bookPublishing/epubEngine.js';
+export { type CompiledIrEpub, emitEpubFromBookIr } from './bookPublishing/epubFromIr.js';
 export {
   BARCODE_HEIGHT_IN,
   BARCODE_INSET_IN,
@@ -82,6 +98,15 @@ export {
   createBookPublishingServerPlugin,
 } from './bookPublishing/serverPlugin.js';
 export {
+  BOOK_PUBLISHING_STATE_MIGRATION,
+  BOOK_PUBLISHING_STATE_MIGRATION_SQL,
+  type BookPublishingStatePatch,
+  type BookPublishingStateRecord,
+  type BookPublishingStateStore,
+  InMemoryBookPublishingStateStore,
+  SqlBookPublishingStateStore,
+} from './bookPublishing/stateStore.js';
+export {
   BOOK_BINDING_STYLES,
   BOOK_DOWNLOAD_FORMATS,
   BOOK_EDITIONS,
@@ -147,6 +172,12 @@ export {
   type VolumeAncestralContext,
   type VolumeScopedArchiveBundle,
 } from './bookPublishing/types.js';
+export {
+  emitTypstCoverFromIr,
+  emitTypstVolumeFromIr,
+  escapeTypst,
+  type TypstEmitOptions,
+} from './bookPublishing/typstEmitter.js';
 export {
   type BookVolumePlan,
   type BookVolumePlanEntry,

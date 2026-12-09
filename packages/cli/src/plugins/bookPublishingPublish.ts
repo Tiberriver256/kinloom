@@ -1,0 +1,340 @@
+import { execFile } from 'node:child_process';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import path from 'node:path';
+import { promisify } from 'node:util';
+import {
+  type ArchiveBundle,
+  compileArchive,
+  type KinloomSiteConfig,
+  parseKinloomConfig,
+} from '@kinloom/core';
+import {
+  BOOK_PUBLISHING_ARTIFACTS_PUBLISH_ROUTE,
+  BOOK_PUBLISHING_BUILD_CHECK_ROUTE,
+  compileBookIr,
+  emitEpubFromBookIr,
+  emitTypstCoverFromIr,
+  emitTypstVolumeFromIr,
+} from '@kinloom/server';
+import { safeParseArgs } from '../cli/types.js';
+import { loadLocalArchiveRepo } from '../commands/dataFiles.js';
+import { type CliExitCode, CliValidationError, EXIT_OK } from '../errors.js';
+import type { KinloomCliPluginContext } from '../pluginTypes.js';
+
+const execFileAsync = promisify(execFile);
+
+export type TypstCompileFn = (params: {
+  readonly typstBin: string;
+  readonly inputPath: string;
+  readonly outputPath: string;
+}) => Promise<void>;
+
+export const defaultTypstCompile: TypstCompileFn = async ({ typstBin, inputPath, outputPath }) => {
+  await execFileAsync(typstBin, ['compile', inputPath, outputPath], {
+    maxBuffer: 32 * 1024 * 1024,
+  });
+};
+
+export interface RunBookPublishOptions {
+  readonly env?: Readonly<Record<string, string | undefined>> | undefined;
+  readonly nowIso?: (() => string) | undefined;
+  readonly typstCompile?: TypstCompileFn | undefined;
+}
+
+interface BuildCheckResponse {
+  readonly needsRebuild: boolean;
+  readonly reason: string;
+  readonly currentContentHash: string;
+  readonly publishedContentHash: string | null;
+  readonly engineVersion: string;
+}
+
+interface PublishArtifactUploadItem {
+  readonly artifactId: string;
+  readonly format: 'portrait-pdf' | 'landscape-pdf' | 'epub';
+  readonly kind: 'interior' | 'cover' | 'epub';
+  readonly volumeNumber: number;
+  readonly totalVolumes: number;
+  readonly volumeTitle: string;
+  readonly filename: string;
+  readonly contentType: string;
+  readonly pageCount?: number;
+  readonly contentBase64: string;
+}
+
+function readBundleMetaStrings(raw: unknown): { readonly title: string; readonly familyName: string } {
+  if (typeof raw === 'object' && raw !== null && 'meta' in raw) {
+    const meta = (raw as { readonly meta?: unknown }).meta;
+    if (typeof meta === 'object' && meta !== null) {
+      const rec = meta as Record<string, unknown>;
+      const title =
+        typeof rec['site_title'] === 'string' && rec['site_title']
+          ? rec['site_title']
+          : 'Family History Archive';
+      const familyName =
+        typeof rec['family_name'] === 'string' && rec['family_name'] ? rec['family_name'] : 'Family';
+      return { title, familyName };
+    }
+  }
+  return { title: 'Family History Archive', familyName: 'Family' };
+}
+
+function defaultSiteConfigFromBundle(bundle: ArchiveBundle): KinloomSiteConfig {
+  const { title, familyName } = readBundleMetaStrings(bundle);
+  return parseKinloomConfig({
+    site: {
+      title,
+      familyName,
+      description: 'Archival family history book',
+      gedcomSourceName: 'KINLOOM_ARCHIVE',
+    },
+    branches: [],
+  });
+}
+
+export async function runBookPublishSubcommand(
+  args: readonly string[],
+  ctx: KinloomCliPluginContext,
+  options: RunBookPublishOptions = {}
+): Promise<CliExitCode> {
+  const { values } = safeParseArgs({
+    args,
+    allowPositionals: false,
+    options: {
+      'site-url': { type: 'string' },
+      token: { type: 'string' },
+      repo: { type: 'string' },
+      data: { type: 'string' },
+      out: { type: 'string' },
+      'typst-bin': { type: 'string', default: 'typst' },
+      formats: { type: 'string', default: 'portrait-pdf,landscape-pdf,epub' },
+      force: { type: 'boolean', default: false },
+      edition: { type: 'string', default: 'public' },
+      json: { type: 'boolean', default: false },
+    },
+  });
+
+  const env = options.env ?? process.env;
+  const siteUrl = (values['site-url']?.trim() || env['KINLOOM_SITE_URL']?.trim() || '').replace(/\/+$/, '');
+  const token = values.token?.trim() || env['KINLOOM_BOOK_CI_TOKEN']?.trim() || '';
+  const typstBin = values['typst-bin']?.trim() || env['KINLOOM_TYPST_BIN']?.trim() || 'typst';
+  const typstCompile = options.typstCompile ?? defaultTypstCompile;
+  const fetchImpl = ctx.fetchImpl ?? fetch;
+  const force = Boolean(values.force);
+  const edition = values.edition === 'private' ? 'private' : 'public';
+  const requestedFormats = new Set(
+    (values.formats ?? 'portrait-pdf,landscape-pdf,epub')
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean)
+  );
+
+  let expectedContentHash: string | null = null;
+  if (siteUrl) {
+    if (!token) {
+      throw new CliValidationError(
+        'Publishing to a live Kinloom server requires --token <bearer> or KINLOOM_BOOK_CI_TOKEN.'
+      );
+    }
+    const checkRes = await fetchImpl(`${siteUrl}${BOOK_PUBLISHING_BUILD_CHECK_ROUTE}`, {
+      method: 'GET',
+      headers: { authorization: `Bearer ${token}`, accept: 'application/json' },
+    });
+    if (!checkRes.ok) {
+      throw new CliValidationError(
+        `Build check failed with HTTP ${checkRes.status}: ${await checkRes.text()}`
+      );
+    }
+    const check = (await checkRes.json()) as BuildCheckResponse;
+    expectedContentHash = check.currentContentHash;
+    if (!check.needsRebuild && !force) {
+      if (values.json) {
+        ctx.io.stdout(
+          JSON.stringify({ skipped: true, reason: check.reason, contentHash: check.currentContentHash })
+        );
+      } else {
+        ctx.io.stdout(
+          `Books are already up to date (${check.currentContentHash.slice(0, 16)}). Skipping rebuild.`
+        );
+      }
+      return EXIT_OK;
+    }
+  }
+
+  let bundle: ArchiveBundle;
+  let siteConfig: KinloomSiteConfig;
+  if (values.repo?.trim() || !siteUrl) {
+    const repoDir = path.resolve(ctx.cwd, values.repo?.trim() || '.');
+    const dataDirOverride = values.data?.trim() ? path.resolve(ctx.cwd, values.data.trim()) : undefined;
+    const loaded = await loadLocalArchiveRepo(repoDir, {
+      dataDirOverride,
+      requireConfig: true,
+      requirePeopleFile: true,
+    });
+    if (!loaded.siteConfig) {
+      throw new CliValidationError(`Missing kinloom.config.yaml in ${repoDir}.`);
+    }
+    siteConfig = loaded.siteConfig;
+    const nowIso = options.nowIso ? options.nowIso() : new Date().toISOString();
+    const compiled = compileArchive({
+      people: loaded.people,
+      events: loaded.events,
+      places: loaded.places,
+      sources: loaded.sources,
+      kinship: loaded.kinship,
+      media: loaded.media,
+      narratives: loaded.narratives,
+      siteConfig,
+      mode: edition,
+      generatedAt: nowIso,
+      referenceYear: Number.parseInt(nowIso.slice(0, 4), 10) || 2026,
+      maxRevisionId: 1,
+    });
+    bundle = compiled.bundle;
+  } else {
+    const bundleRes = await fetchImpl(`${siteUrl}/api/bundle`, {
+      method: 'GET',
+      headers: { authorization: `Bearer ${token}`, accept: 'application/json' },
+    });
+    if (!bundleRes.ok) {
+      throw new CliValidationError(`Failed to fetch archive bundle (HTTP ${bundleRes.status}).`);
+    }
+    bundle = (await bundleRes.json()) as ArchiveBundle;
+    siteConfig = defaultSiteConfigFromBundle(bundle);
+  }
+
+  const outDir = path.resolve(ctx.cwd, values.out?.trim() || 'dist-book-publish');
+  await mkdir(outDir, { recursive: true });
+  const nowIso = options.nowIso ? options.nowIso() : new Date().toISOString();
+  const artifactsToUpload: PublishArtifactUploadItem[] = [];
+
+  const ir = await compileBookIr({
+    bundle,
+    siteConfig,
+    options: {
+      edition,
+      generatedAtIso: nowIso,
+    },
+  });
+
+  const pdfTargets: Array<{
+    readonly format: 'portrait-pdf' | 'landscape-pdf';
+    readonly trimPreset: 'quarto-8.5x11' | 'us-letter-landscape';
+    readonly slug: string;
+  }> = [];
+  if (requestedFormats.has('portrait-pdf')) {
+    pdfTargets.push({ format: 'portrait-pdf', trimPreset: 'quarto-8.5x11', slug: 'portrait' });
+  }
+  if (requestedFormats.has('landscape-pdf')) {
+    pdfTargets.push({ format: 'landscape-pdf', trimPreset: 'us-letter-landscape', slug: 'landscape' });
+  }
+
+  for (const target of pdfTargets) {
+    for (const vol of ir.volumes) {
+      const base = `book-${target.slug}-v${vol.volumeNumber}`;
+      const typPath = path.join(outDir, `${base}.typ`);
+      const pdfPath = path.join(outDir, `${base}.pdf`);
+      const typSource = emitTypstVolumeFromIr(ir, vol, { trimPreset: target.trimPreset });
+      await writeFile(typPath, typSource, 'utf8');
+      await typstCompile({ typstBin, inputPath: typPath, outputPath: pdfPath });
+      const pdfBytes = await readFile(pdfPath);
+      artifactsToUpload.push({
+        artifactId: `${target.slug}-v${vol.volumeNumber}-interior`,
+        format: target.format,
+        kind: 'interior',
+        volumeNumber: vol.volumeNumber,
+        totalVolumes: vol.totalVolumes,
+        volumeTitle: vol.volumeTitle,
+        filename: `${base}.pdf`,
+        contentType: 'application/pdf',
+        pageCount: vol.estimatedPages,
+        contentBase64: pdfBytes.toString('base64'),
+      });
+
+      const coverBase = `${base}-cover`;
+      const coverTypPath = path.join(outDir, `${coverBase}.typ`);
+      const coverPdfPath = path.join(outDir, `${coverBase}.pdf`);
+      const coverSource = emitTypstCoverFromIr(ir, vol, {
+        trimPreset: target.trimPreset,
+        binding: 'hardcover-casewrap-matte',
+        paperStock: '80lb-coated-white-color',
+        actualPageCount: vol.estimatedPages,
+      });
+      await writeFile(coverTypPath, coverSource, 'utf8');
+      await typstCompile({ typstBin, inputPath: coverTypPath, outputPath: coverPdfPath });
+      const coverBytes = await readFile(coverPdfPath);
+      artifactsToUpload.push({
+        artifactId: `${target.slug}-v${vol.volumeNumber}-cover`,
+        format: target.format,
+        kind: 'cover',
+        volumeNumber: vol.volumeNumber,
+        totalVolumes: vol.totalVolumes,
+        volumeTitle: vol.volumeTitle,
+        filename: `${coverBase}.pdf`,
+        contentType: 'application/pdf',
+        pageCount: 1,
+        contentBase64: coverBytes.toString('base64'),
+      });
+    }
+  }
+
+  if (requestedFormats.has('epub')) {
+    const epub = emitEpubFromBookIr(ir);
+    const epubPath = path.join(outDir, 'book.epub');
+    await writeFile(epubPath, epub.bytes);
+    artifactsToUpload.push({
+      artifactId: 'epub-complete',
+      format: 'epub',
+      kind: 'epub',
+      volumeNumber: 1,
+      totalVolumes: 1,
+      volumeTitle: ir.title,
+      filename: 'book.epub',
+      contentType: 'application/epub+zip',
+      contentBase64: Buffer.from(epub.bytes).toString('base64'),
+    });
+  }
+
+  const contentHash = expectedContentHash ?? ir.contentHash;
+  if (siteUrl) {
+    const publishRes = await fetchImpl(`${siteUrl}${BOOK_PUBLISHING_ARTIFACTS_PUBLISH_ROUTE}`, {
+      method: 'POST',
+      headers: {
+        authorization: `Bearer ${token}`,
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({
+        contentHash,
+        engineVersion: ir.engineVersion,
+        irSchemaVersion: ir.schemaVersion,
+        totalPeople: ir.stats.includedPeople,
+        totalVolumes: ir.volumes.length,
+        publishedBy: env['GITHUB_ACTIONS'] === 'true' ? 'github-actions' : 'kinloom-cli',
+        artifacts: artifactsToUpload,
+      }),
+    });
+    if (!publishRes.ok) {
+      throw new CliValidationError(
+        `Artifact upload failed with HTTP ${publishRes.status}: ${await publishRes.text()}`
+      );
+    }
+  }
+
+  const summary = {
+    skipped: false,
+    uploaded: Boolean(siteUrl),
+    contentHash,
+    totalPeople: ir.stats.includedPeople,
+    totalVolumes: ir.volumes.length,
+    artifactCount: artifactsToUpload.length,
+    outDir,
+  };
+  if (values.json) {
+    ctx.io.stdout(JSON.stringify(summary, null, 2));
+  } else {
+    ctx.io.stdout(
+      `Published ${summary.artifactCount} book artifact(s) across ${summary.totalVolumes} volume(s) (${summary.totalPeople} ancestors, hash=${contentHash.slice(0, 16)}).`
+    );
+  }
+  return EXIT_OK;
+}

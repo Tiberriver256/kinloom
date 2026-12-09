@@ -5,6 +5,7 @@ import wikiPanelStyles from '../../components/wiki/WikiPanels.module.css';
 import { cx } from '../../lib/cx.js';
 import layoutStyles from '../../styles/Layout.module.css';
 import styles from './BookPublishing.module.css';
+import { BookPublishingBackendSection } from './BookPublishingBackendSection.js';
 import { BookPublishingJobsSection, BookPublishingOrderFieldset } from './BookPublishingOrderSection.js';
 import { BookPublishingKpiGrid, BookPublishingSpecFieldset } from './BookPublishingReadinessSection.js';
 import { UI_PREPRESS_TRIM_SPECS } from './prepressPreview.js';
@@ -71,6 +72,8 @@ export const BookPublishingAdminPanel: React.FC = () => {
             livePrepress={admin.livePrepress}
             trimShortLabel={trimShortLabel}
           />
+
+          <BookPublishingBackendSection idPrefix={idPrefix} />
 
           <BookPublishingSpecFieldset
             idPrefix={idPrefix}

@@ -1,0 +1,469 @@
+import {
+  type ArchiveBundle,
+  asSha256Hex,
+  BOOK_IR_SCHEMA_VERSION,
+  BOOK_TYPST_ENGINE_VERSION,
+  type BookBackendContext,
+  type BookBackendScheduleUpdate,
+  BookBackendScheduleUpdateSchema,
+  type BookBackendSyncDeploymentRequest,
+  BookBackendSyncDeploymentRequestSchema,
+  type BookBackendTriggerRequest,
+  BookBackendTriggerRequestSchema,
+  type BookPublishedArtifactEntry,
+  type BookPublishedManifest,
+  type BookPublishingBackend,
+  computeBookContentHash,
+  type KinloomServerPluginContext,
+  type KinloomServerPluginRoute,
+} from '@kinloom/core';
+import { z } from 'zod';
+import { sha256Bytes, toHex } from '../../crypto.js';
+import { KinloomHttpError } from '../../errors.js';
+import { jsonResponse } from '../../http/httpPrimitives.js';
+import type { KinloomServerPorts } from '../../http/pluginLifecycle.js';
+import type { BookPublishingStateStore } from './stateStore.js';
+import { BOOK_PUBLISHING_ROUTE_PREFIX } from './types.js';
+
+export const BOOK_PUBLISHING_BUILD_CHECK_ROUTE = `${BOOK_PUBLISHING_ROUTE_PREFIX}/build-check`;
+export const BOOK_PUBLISHING_ARTIFACTS_PUBLISH_ROUTE = `${BOOK_PUBLISHING_ROUTE_PREFIX}/artifacts/publish`;
+export const BOOK_PUBLISHING_PREBUILT_ROUTE = `${BOOK_PUBLISHING_ROUTE_PREFIX}/prebuilt`;
+export const BOOK_PUBLISHING_PREBUILT_DOWNLOAD_ROUTE = `${BOOK_PUBLISHING_ROUTE_PREFIX}/prebuilt/download`;
+export const BOOK_PUBLISHING_BACKEND_TRIGGER_ROUTE = `${BOOK_PUBLISHING_ROUTE_PREFIX}/backend/trigger`;
+export const BOOK_PUBLISHING_BACKEND_SCHEDULE_ROUTE = `${BOOK_PUBLISHING_ROUTE_PREFIX}/backend/schedule`;
+export const BOOK_PUBLISHING_BACKEND_HEALTH_ROUTE = `${BOOK_PUBLISHING_ROUTE_PREFIX}/backend/health`;
+export const BOOK_PUBLISHING_BACKEND_SETUP_ROUTE = `${BOOK_PUBLISHING_ROUTE_PREFIX}/backend/setup`;
+export const BOOK_PUBLISHING_BACKEND_SYNC_ROUTE = `${BOOK_PUBLISHING_ROUTE_PREFIX}/backend/sync`;
+
+const PublishArtifactsPayloadSchema = z.object({
+  contentHash: z.string().min(1),
+  engineVersion: z.string().min(1).default(BOOK_TYPST_ENGINE_VERSION),
+  irSchemaVersion: z.string().min(1).default(BOOK_IR_SCHEMA_VERSION),
+  totalPeople: z.number().int().min(0),
+  totalVolumes: z.number().int().min(1),
+  publishedBy: z.string().min(1).default('github-actions'),
+  artifacts: z
+    .array(
+      z.object({
+        artifactId: z.string().min(1),
+        format: z.enum(['portrait-pdf', 'landscape-pdf', 'epub']),
+        kind: z.enum(['interior', 'cover', 'epub']),
+        volumeNumber: z.number().int().min(1),
+        totalVolumes: z.number().int().min(1),
+        volumeTitle: z.string().min(1),
+        filename: z.string().min(1),
+        contentType: z.string().min(1),
+        pageCount: z.number().int().min(0).optional(),
+        contentBase64: z.string().min(1),
+      })
+    )
+    .min(1),
+});
+
+function decodeBase64ToBytes(encoded: string): Uint8Array {
+  const cleaned = encoded.replaceAll(/\s+/g, '');
+  const binary = atob(cleaned);
+  const out = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i += 1) {
+    out[i] = binary.charCodeAt(i);
+  }
+  return out;
+}
+
+function constantTimeEqual(a: string, b: string): boolean {
+  if (a.length !== b.length || a.length === 0) {
+    return false;
+  }
+  let diff = 0;
+  for (let i = 0; i < a.length; i += 1) {
+    diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  }
+  return diff === 0;
+}
+
+export interface BookBackendControlPlaneDeps {
+  readonly pluginVersion: string;
+  readonly loadArchiveBundle: (ctx: KinloomServerPluginContext) => Promise<ArchiveBundle>;
+  readonly resolveBackend: (ctx: KinloomServerPluginContext) => Promise<BookPublishingBackend | null>;
+  readonly resolveStateStore: (ctx: KinloomServerPluginContext) => BookPublishingStateStore;
+  readonly resolveCiPublishToken: (ctx: KinloomServerPluginContext) => Promise<string | null>;
+}
+
+/**
+ * Builds the backend control plane context by computing the live archive content hash
+ * and reading the persisted published hash & synced plugin version from D1/SQL.
+ */
+export async function buildBookBackendContext(
+  ctx: KinloomServerPluginContext,
+  deps: Pick<BookBackendControlPlaneDeps, 'pluginVersion' | 'loadArchiveBundle' | 'resolveStateStore'>
+): Promise<BookBackendContext> {
+  const serverPorts = ctx.ports as KinloomServerPorts;
+  const bundle = await deps.loadArchiveBundle(ctx);
+  const currentContentHash = await computeBookContentHash(bundle, {
+    edition: ctx.mode === 'private' ? 'private' : 'public',
+    engineVersion: BOOK_TYPST_ENGINE_VERSION,
+    irSchemaVersion: BOOK_IR_SCHEMA_VERSION,
+  });
+  const state = await deps.resolveStateStore(ctx).getState();
+  const nowIso = serverPorts.clock.nowIso();
+  const siteOrigin = `${ctx.url.protocol}//${ctx.url.host}`;
+
+  return {
+    siteOrigin,
+    currentContentHash,
+    publishedContentHash: state?.publishedContentHash ?? null,
+    engineVersion: BOOK_TYPST_ENGINE_VERSION,
+    publishedEngineVersion: state?.publishedEngineVersion ?? null,
+    pluginVersion: deps.pluginVersion,
+    syncedPluginVersion: state?.syncedPluginVersion ?? null,
+    lastBuildAt: state?.lastBuildAt ?? null,
+    lastBuildStatus: state?.lastBuildStatus ?? 'idle',
+    nowIso,
+  };
+}
+
+async function assertAdminOrCiToken(
+  ctx: KinloomServerPluginContext,
+  resolveCiPublishToken: (ctx: KinloomServerPluginContext) => Promise<string | null>
+): Promise<void> {
+  if (ctx.principal.kind === 'user' && ctx.principal.role === 'admin') {
+    return;
+  }
+  const authHeader = ctx.request.headers.get('authorization') ?? '';
+  const match = /^Bearer\s+(.+)$/i.exec(authHeader.trim());
+  const presented = match?.[1]?.trim() ?? '';
+  const expected = (await resolveCiPublishToken(ctx))?.trim() ?? '';
+  if (expected && presented && constantTimeEqual(presented, expected)) {
+    return;
+  }
+  throw new KinloomHttpError(
+    401,
+    'BOOK_CI_AUTH_REQUIRED',
+    'Valid admin session or Book CI Publish bearer token is required.'
+  );
+}
+
+/**
+ * Creates the routes for:
+ * - External scheduler polling (`GET /build-check`) & authenticated R2 artifact upload (`POST /artifacts/publish`)
+ * - Read-only member prebuilt manifest (`GET /prebuilt`) & direct download (`GET /prebuilt/download/:artifactId`)
+ * - Admin-only live backend controls (trigger, schedule get/update, health, setup preflight, deployment sync)
+ */
+export function createBookBackendControlPlaneRoutes(
+  deps: BookBackendControlPlaneDeps
+): readonly KinloomServerPluginRoute[] {
+  async function requireBackend(ctx: KinloomServerPluginContext): Promise<BookPublishingBackend> {
+    const backend = await deps.resolveBackend(ctx);
+    if (!backend) {
+      throw new KinloomHttpError(
+        503,
+        'BOOK_BACKEND_NOT_CONFIGURED',
+        'No book publishing backend plugin is registered on this Kinloom server.'
+      );
+    }
+    return backend;
+  }
+
+  return [
+    // 1. External scheduler poll endpoint (GitHub Actions / Cloudflare Container cron)
+    {
+      method: 'GET',
+      pathPrefix: BOOK_PUBLISHING_BUILD_CHECK_ROUTE,
+      minRole: 'public',
+      csrfExempt: true,
+      async handle(ctx) {
+        await assertAdminOrCiToken(ctx, deps.resolveCiPublishToken);
+        const backend = await requireBackend(ctx);
+        const backendCtx = await buildBookBackendContext(ctx, deps);
+        const check = await backend.checkForChanges(backendCtx);
+        return jsonResponse({
+          backendId: backend.id,
+          backendKind: backend.kind,
+          ...check,
+        });
+      },
+    },
+
+    // 2. Authenticated CI artifact publish endpoint -> stores compiled PDFs/EPUBs in R2 & updates published hash
+    {
+      method: 'POST',
+      pathPrefix: BOOK_PUBLISHING_ARTIFACTS_PUBLISH_ROUTE,
+      minRole: 'public',
+      csrfExempt: true,
+      async handle(ctx) {
+        await assertAdminOrCiToken(ctx, deps.resolveCiPublishToken);
+        const backend = await requireBackend(ctx);
+        const serverPorts = ctx.ports as KinloomServerPorts;
+        let payload: z.infer<typeof PublishArtifactsPayloadSchema>;
+        try {
+          const rawBody: unknown = await ctx.request.json();
+          payload = PublishArtifactsPayloadSchema.parse(rawBody);
+        } catch (err) {
+          throw new KinloomHttpError(
+            400,
+            'INVALID_PUBLISH_PAYLOAD',
+            err instanceof Error ? err.message : 'Invalid book artifact publish payload.'
+          );
+        }
+
+        const nowIso = serverPorts.clock.nowIso();
+        const shortHash = payload.contentHash.replace(/^sha256:/, '').slice(0, 16);
+
+        const storedEntries: BookPublishedArtifactEntry[] = [];
+        for (const item of payload.artifacts) {
+          const bytes = decodeBase64ToBytes(item.contentBase64);
+          const digestHex = toHex(await sha256Bytes(bytes));
+          const r2Key = `books/${shortHash}/${item.filename}`;
+          const arrayBuffer = bytes.slice().buffer;
+          await serverPorts.mediaStore.put({
+            key: r2Key,
+            body: arrayBuffer,
+            contentType: item.contentType,
+            sha256: asSha256Hex(digestHex),
+          });
+          storedEntries.push({
+            artifactId: item.artifactId,
+            format: item.format,
+            kind: item.kind,
+            volumeNumber: item.volumeNumber,
+            totalVolumes: item.totalVolumes,
+            volumeTitle: item.volumeTitle,
+            filename: item.filename,
+            contentType: item.contentType,
+            byteLength: bytes.byteLength,
+            pageCount: item.pageCount,
+            sha256: `sha256:${digestHex}`,
+            r2Key,
+          });
+        }
+
+        const manifest: BookPublishedManifest = {
+          contentHash: payload.contentHash,
+          engineVersion: payload.engineVersion,
+          irSchemaVersion: payload.irSchemaVersion,
+          publishedAt: nowIso,
+          publishedBy: payload.publishedBy,
+          backendKind: backend.kind,
+          totalPeople: payload.totalPeople,
+          totalVolumes: payload.totalVolumes,
+          artifacts: storedEntries,
+        };
+
+        await deps.resolveStateStore(ctx).saveState({
+          publishedContentHash: payload.contentHash,
+          publishedEngineVersion: payload.engineVersion,
+          lastBuildStatus: 'succeeded',
+          lastBuildAt: nowIso,
+          manifest,
+          updatedAt: nowIso,
+        });
+
+        return jsonResponse({ ok: true, manifest }, 201);
+      },
+    },
+
+    // 3. Read-only member prebuilt manifest & R2 download (users download prebuilt books; cannot trigger builds)
+    {
+      method: 'GET',
+      pathPrefix: BOOK_PUBLISHING_PREBUILT_ROUTE,
+      minRole: 'public',
+      async handle(ctx) {
+        if (ctx.mode === 'private' && ctx.principal.kind === 'anonymous') {
+          throw new KinloomHttpError(401, 'AUTH_REQUIRED', 'Sign in to access family book downloads.');
+        }
+        const cleanPath = ctx.url.pathname.replace(/\/+$/, '');
+        if (cleanPath.startsWith(`${BOOK_PUBLISHING_PREBUILT_DOWNLOAD_ROUTE}/`)) {
+          const artifactId = decodeURIComponent(
+            cleanPath.slice(BOOK_PUBLISHING_PREBUILT_DOWNLOAD_ROUTE.length + 1)
+          );
+          const state = await deps.resolveStateStore(ctx).getState();
+          const entry = state?.manifest?.artifacts.find((a) => a.artifactId === artifactId);
+          if (!entry) {
+            throw new KinloomHttpError(
+              404,
+              'PREBUILT_ARTIFACT_NOT_FOUND',
+              'Requested book edition was not found.'
+            );
+          }
+          const serverPorts = ctx.ports as KinloomServerPorts;
+          const stored = await serverPorts.mediaStore.get(entry.r2Key);
+          if (!stored) {
+            throw new KinloomHttpError(
+              404,
+              'PREBUILT_ARTIFACT_MISSING',
+              'Book file is no longer in storage.'
+            );
+          }
+          const isEpub = entry.format === 'epub' || entry.filename.endsWith('.epub');
+          return new Response(stored.body, {
+            status: 200,
+            headers: {
+              'content-type': entry.contentType || (isEpub ? 'application/epub+zip' : 'application/pdf'),
+              'content-disposition': `${isEpub ? 'attachment' : 'inline'}; filename="${entry.filename}"`,
+              'cache-control': 'private, max-age=300',
+              'x-robots-tag': 'noindex, nofollow',
+            },
+          });
+        }
+        const backendCtx = await buildBookBackendContext(ctx, deps);
+        const state = await deps.resolveStateStore(ctx).getState();
+        return jsonResponse({
+          currentContentHash: backendCtx.currentContentHash,
+          publishedContentHash: backendCtx.publishedContentHash,
+          isUpToDate:
+            backendCtx.publishedContentHash !== null &&
+            backendCtx.publishedContentHash === backendCtx.currentContentHash,
+          lastBuildAt: state?.lastBuildAt ?? null,
+          lastBuildStatus: state?.lastBuildStatus ?? 'idle',
+          manifest: state?.manifest ?? null,
+        });
+      },
+    },
+
+    // 4. Admin-only manual trigger
+    {
+      method: 'POST',
+      pathPrefix: BOOK_PUBLISHING_BACKEND_TRIGGER_ROUTE,
+      minRole: 'admin',
+      async handle(ctx) {
+        const backend = await requireBackend(ctx);
+        const backendCtx = await buildBookBackendContext(ctx, deps);
+        let parsed: BookBackendTriggerRequest = { force: false };
+        try {
+          const raw = await ctx.request.text();
+          if (raw.trim().length > 0) {
+            parsed = BookBackendTriggerRequestSchema.parse(JSON.parse(raw));
+          }
+        } catch (err) {
+          throw new KinloomHttpError(
+            400,
+            'INVALID_TRIGGER_REQUEST',
+            err instanceof Error ? err.message : 'Invalid trigger request payload.'
+          );
+        }
+
+        const triggeredBy = ctx.principal.kind === 'user' ? ctx.principal.email : 'admin';
+        const result = await backend.triggerBuild(backendCtx, {
+          ...parsed,
+          triggeredBy,
+        });
+
+        await deps.resolveStateStore(ctx).saveState({
+          lastBuildStatus: result.status,
+          updatedAt: backendCtx.nowIso,
+        });
+
+        return jsonResponse(result, result.accepted ? 202 : 200);
+      },
+    },
+
+    // 5. Admin-only inspect schedule
+    {
+      method: 'GET',
+      pathPrefix: BOOK_PUBLISHING_BACKEND_SCHEDULE_ROUTE,
+      minRole: 'admin',
+      async handle(ctx) {
+        const backend = await requireBackend(ctx);
+        const backendCtx = await buildBookBackendContext(ctx, deps);
+        const schedule = await backend.getSchedule(backendCtx);
+        return jsonResponse({ backendId: backend.id, backendKind: backend.kind, schedule });
+      },
+    },
+
+    // 6. Admin-only update schedule
+    {
+      method: 'PUT',
+      pathPrefix: BOOK_PUBLISHING_BACKEND_SCHEDULE_ROUTE,
+      minRole: 'admin',
+      async handle(ctx) {
+        const backend = await requireBackend(ctx);
+        if (!backend.capabilities.supportsSchedule) {
+          throw new KinloomHttpError(
+            409,
+            'SCHEDULE_UNSUPPORTED',
+            `${backend.displayName} does not support live schedule updates.`
+          );
+        }
+        const backendCtx = await buildBookBackendContext(ctx, deps);
+        let update: BookBackendScheduleUpdate;
+        try {
+          update = BookBackendScheduleUpdateSchema.parse(await ctx.request.json());
+        } catch (err) {
+          throw new KinloomHttpError(
+            400,
+            'INVALID_SCHEDULE_UPDATE',
+            err instanceof Error ? err.message : 'Invalid schedule update.'
+          );
+        }
+        const schedule = await backend.updateSchedule(backendCtx, update);
+        return jsonResponse({ backendId: backend.id, backendKind: backend.kind, schedule });
+      },
+    },
+
+    // 7. Admin-only health check
+    {
+      method: 'GET',
+      pathPrefix: BOOK_PUBLISHING_BACKEND_HEALTH_ROUTE,
+      minRole: 'admin',
+      async handle(ctx) {
+        const backend = await requireBackend(ctx);
+        const backendCtx = await buildBookBackendContext(ctx, deps);
+        const health = await backend.getHealth(backendCtx);
+        return jsonResponse(health);
+      },
+    },
+
+    // 8. Admin-only setup preflight inspection
+    {
+      method: 'GET',
+      pathPrefix: BOOK_PUBLISHING_BACKEND_SETUP_ROUTE,
+      minRole: 'admin',
+      async handle(ctx) {
+        const backend = await requireBackend(ctx);
+        const backendCtx = await buildBookBackendContext(ctx, deps);
+        const setup = await backend.inspectSetup(backendCtx);
+        return jsonResponse(setup);
+      },
+    },
+
+    // 9. Admin-only deployment sync (updates GitHub Actions YAML / Container on npm plugin update)
+    {
+      method: 'POST',
+      pathPrefix: BOOK_PUBLISHING_BACKEND_SYNC_ROUTE,
+      minRole: 'admin',
+      async handle(ctx) {
+        const backend = await requireBackend(ctx);
+        const backendCtx = await buildBookBackendContext(ctx, deps);
+        let request: BookBackendSyncDeploymentRequest = {
+          targetVersion: deps.pluginVersion,
+          preserveSchedule: true,
+          dryRun: false,
+        };
+        try {
+          const raw = await ctx.request.text();
+          if (raw.trim().length > 0) {
+            request = BookBackendSyncDeploymentRequestSchema.parse({
+              targetVersion: deps.pluginVersion,
+              ...JSON.parse(raw),
+            });
+          }
+        } catch (err) {
+          throw new KinloomHttpError(
+            400,
+            'INVALID_SYNC_REQUEST',
+            err instanceof Error ? err.message : 'Invalid deployment sync request.'
+          );
+        }
+
+        const result = await backend.syncDeployment(backendCtx, request);
+        if (!request.dryRun) {
+          await deps.resolveStateStore(ctx).saveState({
+            syncedPluginVersion: result.targetVersion,
+            updatedAt: backendCtx.nowIso,
+          });
+        }
+        return jsonResponse(result);
+      },
+    },
+  ];
+}

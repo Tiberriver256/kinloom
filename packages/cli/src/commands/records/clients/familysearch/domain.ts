@@ -2662,7 +2662,7 @@ const BROAD_RECORDS_HINT_THRESHOLD = 100;
 function buildBroadEventYearRelativesHint(params: FsSearchParams, total: number): string | undefined {
   if (
     params.scope === 'records' &&
-    Boolean(params.eventYear?.trim()) &&
+    params.eventYear?.trim() &&
     hasRelativeSearchFilter(params) &&
     !params.exact &&
     !params.exactYear &&
@@ -2676,7 +2676,7 @@ function buildBroadEventYearRelativesHint(params: FsSearchParams, total: number)
 function buildBroadPlaceHint(params: FsSearchParams, total: number): string | undefined {
   if (
     params.scope === 'records' &&
-    Boolean(resolveAnyPlace(params)) &&
+    resolveAnyPlace(params) &&
     !params.exact &&
     !params.exactPlace &&
     total > BROAD_RECORDS_HINT_THRESHOLD

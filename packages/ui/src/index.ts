@@ -290,6 +290,7 @@ export type { KinloomAppProps } from './KinloomApp.js';
 export { KinloomApp } from './KinloomApp.js';
 export * from './lib/adminDiagnostics.js';
 export * from './lib/archivalTreeModel.js';
+export * from './lib/bookBackendModel.js';
 export * from './lib/bookPublishingModel.js';
 export * from './lib/coreTutorialChapters.js';
 export * from './lib/lightboxModel.js';

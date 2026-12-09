@@ -3025,7 +3025,7 @@ export async function runDownloadSubcommand(
   const usedNames = new Set<string>();
   const workerCount = continueOnError ? Math.min(concurrency, targets.length) : 1;
   let nextIndex = 0;
-  let fatalError: unknown = undefined;
+  let fatalError: unknown;
 
   await withTransportSession(transport, async () => {
     fs.mkdirSync(dirDestination.outDirPath, { recursive: true });

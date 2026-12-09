@@ -383,6 +383,16 @@ export interface KinloomServerPluginScheduledContext {
   readonly waitUntil?: ((promise: Promise<unknown>) => void) | undefined;
 }
 
+export interface KinloomServerPluginVersionUpdatedEvent {
+  readonly previousVersion: string | null;
+  readonly targetVersion: string;
+  readonly siteConfig: KinloomSiteConfig;
+  readonly ports: KinloomServerPorts;
+  readonly mode: 'private' | 'public';
+  readonly pluginDb?: PluginDatabasePort | undefined;
+  readonly siteOrigin?: string | undefined;
+}
+
 export interface KinloomServerPluginUserDeletedEvent {
   readonly email: string;
   readonly deletedAt: string;
@@ -462,6 +472,7 @@ export interface KinloomServerPlugin {
   }): Promise<void>;
   onScheduled?(ctx: KinloomServerPluginScheduledContext): Promise<void>;
   onUserDeleted?(event: KinloomServerPluginUserDeletedEvent): Promise<void>;
+  onPluginVersionUpdated?(event: KinloomServerPluginVersionUpdatedEvent): Promise<void>;
 }
 
 export interface StoredPluginSettingsRecord {

@@ -476,7 +476,25 @@ export function createKinloomServer(config: KinloomServerConfig): KinloomServer 
       new ChangelogService({ plugins, workerVersion: config.diagnostics?.workerVersion }),
       new AdminDocsService({ plugins }),
       config.ports.siteUpdatePort
-        ? new SiteUpdateService(config.ports.siteUpdatePort, config.ports.clock)
+        ? new SiteUpdateService(config.ports.siteUpdatePort, config.ports.clock, {
+            onUpdateSucceeded: async ({ previousVersion, newVersion }) => {
+              for (const plugin of plugins) {
+                if (typeof plugin.onPluginVersionUpdated === 'function') {
+                  try {
+                    await plugin.onPluginVersionUpdated({
+                      previousVersion,
+                      targetVersion: newVersion,
+                      ports: config.ports,
+                      siteConfig: config.siteConfig,
+                      mode,
+                    });
+                  } catch {
+                    // Best-effort plugin deployment sync.
+                  }
+                }
+              }
+            },
+          })
         : undefined
     ),
   ];

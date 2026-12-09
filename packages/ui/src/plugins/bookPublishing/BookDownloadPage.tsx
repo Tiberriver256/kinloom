@@ -7,6 +7,7 @@ import wikiChromeStyles from '../../components/wiki/WikiChrome.module.css';
 import wikiPanelStyles from '../../components/wiki/WikiPanels.module.css';
 import { useOptionalArchiveData } from '../../context/ArchiveDataContext.js';
 import { useRovingTabIndex } from '../../hooks/keyboardNav.js';
+import type { UiBookPrebuiltResponse } from '../../lib/bookBackendModel.js';
 import {
   UI_BOOK_DOWNLOAD_FORMATS,
   type UiBookCachedRender,
@@ -22,6 +23,7 @@ import { cx } from '../../lib/cx.js';
 import layoutStyles from '../../styles/Layout.module.css';
 import styles from './BookPublishing.module.css';
 import { useBookPublishingContext } from './BookPublishingContext.js';
+import { PrebuiltBookEditionsSection } from './PrebuiltBookEditionsSection.js';
 
 function formatFileSizeKb(bytes: number): string {
   if (!Number.isFinite(bytes) || bytes <= 0) {
@@ -812,6 +814,7 @@ function resolveInitialMemberFormat(res: UiBookMemberStatusResponse): UiBookDown
 
 function useBookDownloadController() {
   const { client } = useBookPublishingContext();
+  const [prebuilt, setPrebuilt] = useState<UiBookPrebuiltResponse | null>(null);
   const [status, setStatus] = useState<UiBookMemberStatusResponse | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -830,7 +833,20 @@ function useBookDownloadController() {
       setLoading(true);
       setLoadError(null);
       try {
-        const res = client.getMemberStatus ? await client.getMemberStatus(signal ? { signal } : {}) : null;
+        const reqOpts = signal ? { signal } : {};
+        const prebuiltRes = client.getPrebuiltManifest
+          ? await client.getPrebuiltManifest(reqOpts).catch(() => null)
+          : null;
+        if (signal?.aborted) {
+          return;
+        }
+        if (prebuiltRes) {
+          setPrebuilt(prebuiltRes);
+          setStatus(null);
+          return;
+        }
+        setPrebuilt(null);
+        const res = client.getMemberStatus ? await client.getMemberStatus(reqOpts) : null;
         if (!signal?.aborted) {
           setStatus(res);
           if (res) {
@@ -1104,6 +1120,7 @@ function useBookDownloadController() {
     null;
 
   return {
+    prebuilt,
     status,
     loading,
     loadError,
@@ -1167,6 +1184,9 @@ export const BookDownloadPage: React.FC = () => {
           <p>{ctrl.loadError}</p>
         </div>
       );
+    }
+    if (ctrl.prebuilt) {
+      return <PrebuiltBookEditionsSection prebuilt={ctrl.prebuilt} />;
     }
     if (!anyFormatAvailable || !ctrl.status) {
       return (

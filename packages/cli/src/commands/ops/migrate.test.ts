@@ -5,6 +5,7 @@ import {
   type AppliedPluginMigrationRecord,
   BOOK_PUBLISHING_INITIAL_MIGRATION_SQL,
   BOOK_PUBLISHING_PLUGIN_ID,
+  BOOK_PUBLISHING_STATE_MIGRATION_SQL,
   computeMigrationChecksum,
   createBookPublishingServerPlugin,
   createRecipesServerPlugin,
@@ -918,6 +919,7 @@ export const plugins = [createRecipesServerPlugin(), createBookPublishingServerP
     expect(dry.enabledBuiltInPlugins).toEqual([BOOK_PUBLISHING_PLUGIN_ID, RECIPES_PLUGIN_ID]);
     expect(dry.pluginPending?.map((p) => `${p.namespace}/${p.migrationId}`)).toEqual([
       'book_publishing/0001_book_publishing_initial',
+      'book_publishing/0002_book_publishing_state',
       'recipes/0001_recipes_initial',
     ]);
     expect(dry.rendered).toContain(`Built-in plugins: ${BOOK_PUBLISHING_PLUGIN_ID}, ${RECIPES_PLUGIN_ID}`);
@@ -950,9 +952,11 @@ export const plugins = [createRecipesServerPlugin(), createBookPublishingServerP
     expect(live.executed).toEqual([]);
     expect(live.pluginExecuted).toEqual([
       'book_publishing/0001_book_publishing_initial',
+      'book_publishing/0002_book_publishing_state',
       'recipes/0001_recipes_initial',
     ]);
     expect(live.pluginApplied?.map((p) => [p.namespace, p.satisfiedBy])).toEqual([
+      ['book_publishing', 'applied_now'],
       ['book_publishing', 'applied_now'],
       ['recipes', 'applied_now'],
     ]);
@@ -963,9 +967,13 @@ export const plugins = [createRecipesServerPlugin(), createBookPublishingServerP
     // Verify exact checksum parity with @kinloom/server's computeMigrationChecksum and runPluginMigrations
     const expectedRecipesChecksum = await computeMigrationChecksum(RECIPES_INITIAL_MIGRATION_SQL);
     const expectedBookChecksum = await computeMigrationChecksum(BOOK_PUBLISHING_INITIAL_MIGRATION_SQL);
-    const ledgerByPlugin = new Map((state.pluginLedger ?? []).map((row) => [row.plugin_id, row]));
-    expect(ledgerByPlugin.get(RECIPES_PLUGIN_ID)?.checksum_sha256).toBe(expectedRecipesChecksum);
-    expect(ledgerByPlugin.get(BOOK_PUBLISHING_PLUGIN_ID)?.checksum_sha256).toBe(expectedBookChecksum);
+    const expectedBookStateChecksum = await computeMigrationChecksum(BOOK_PUBLISHING_STATE_MIGRATION_SQL);
+    const ledgerByMigration = new Map((state.pluginLedger ?? []).map((row) => [row.migration_id, row]));
+    expect(ledgerByMigration.get('0001_recipes_initial')?.checksum_sha256).toBe(expectedRecipesChecksum);
+    expect(ledgerByMigration.get('0001_book_publishing_initial')?.checksum_sha256).toBe(expectedBookChecksum);
+    expect(ledgerByMigration.get('0002_book_publishing_state')?.checksum_sha256).toBe(
+      expectedBookStateChecksum
+    );
 
     // Feeding the CLI-written ledger directly into @kinloom/server's runPluginMigrations skips all migrations cleanly
     const serverRun = await runPluginMigrations(
@@ -981,7 +989,11 @@ export const plugins = [createRecipesServerPlugin(), createBookPublishingServerP
       new FixedClock('2026-11-28T16:00:00.000Z')
     );
     expect(serverRun.applied).toEqual([]);
-    expect(serverRun.skipped.map((r) => r.plugin_id)).toEqual([RECIPES_PLUGIN_ID, BOOK_PUBLISHING_PLUGIN_ID]);
+    expect(serverRun.skipped.map((r) => r.plugin_id)).toEqual([
+      RECIPES_PLUGIN_ID,
+      BOOK_PUBLISHING_PLUGIN_ID,
+      BOOK_PUBLISHING_PLUGIN_ID,
+    ]);
 
     // Second live run is strictly idempotent with zero file executions
     const callsBeforeSecond = calls.length;
@@ -995,6 +1007,7 @@ export const plugins = [createRecipesServerPlugin(), createBookPublishingServerP
     expect(second.verified).toBe(true);
     expect(second.pluginExecuted).toEqual([]);
     expect(second.pluginApplied?.map((p) => p.satisfiedBy)).toEqual([
+      'plugin_migrations',
       'plugin_migrations',
       'plugin_migrations',
     ]);
@@ -1020,7 +1033,7 @@ export const plugins = [createRecipesServerPlugin(), createBookPublishingServerP
     const builtIn = await discoverBuiltInPluginMigrations(repoDir);
     const merged = mergePluginMigrations(fsMigrations, builtIn.migrations);
 
-    expect(merged).toHaveLength(2);
+    expect(merged).toHaveLength(3);
     const recipesEntry = merged.find((m) => m.pluginId === RECIPES_PLUGIN_ID);
     const bookEntry = merged.find((m) => m.pluginId === BOOK_PUBLISHING_PLUGIN_ID);
     expect(recipesEntry?.source).toBe('filesystem');
@@ -1084,6 +1097,7 @@ export const plugins = [createRecipesServerPlugin(), createBookPublishingServerP
       expect(first.executed).toHaveLength(13);
       expect(first.pluginExecuted).toEqual([
         'book_publishing/0001_book_publishing_initial',
+        'book_publishing/0002_book_publishing_state',
         'recipes/0001_recipes_initial',
       ]);
 
@@ -1092,7 +1106,7 @@ export const plugins = [createRecipesServerPlugin(), createBookPublishingServerP
           'SELECT plugin_id, namespace, version, migration_id, checksum_sha256, applied_at FROM plugin_migrations ORDER BY plugin_id ASC;'
         )
         .all<AppliedPluginMigrationRecord>();
-      expect(ledgerRes.results).toHaveLength(2);
+      expect(ledgerRes.results).toHaveLength(3);
 
       const serverRun = await runPluginMigrations(
         {
@@ -1107,7 +1121,7 @@ export const plugins = [createRecipesServerPlugin(), createBookPublishingServerP
         new FixedClock('2026-11-28T16:00:00.000Z')
       );
       expect(serverRun.applied).toEqual([]);
-      expect(serverRun.skipped).toHaveLength(2);
+      expect(serverRun.skipped).toHaveLength(3);
 
       const execsBeforeSecond = fileExecCount;
       const second = await runMigrateCommand({

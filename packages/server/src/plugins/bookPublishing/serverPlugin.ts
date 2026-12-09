@@ -1,10 +1,16 @@
 import {
   type ArchiveBundle,
+  BOOK_IR_SCHEMA_VERSION,
+  BOOK_TYPST_ENGINE_VERSION,
+  type BookPublishingBackend,
   compileArchive,
+  computeBookContentHash as computeUnifiedBookContentHash,
+  evaluateBookBackendChangeCheck,
   extractCollectionsFromSnapshot,
   type KinloomServerPluginContext,
   type KinloomServerPluginReadonlySettingsContext,
   type KinloomServerPluginStatusContext,
+  type KinloomServerPluginVersionUpdatedEvent,
   type PluginSettingScalarValue,
   type PluginSettingsSchema,
 } from '@kinloom/core';
@@ -22,6 +28,7 @@ import { KinloomHttpError } from '../../errors.js';
 import { jsonResponse } from '../../http/httpPrimitives.js';
 import type { KinloomServerPlugin, KinloomServerPorts } from '../../http/pluginLifecycle.js';
 import { KINLOOM_SERVER_VERSION } from '../../version.js';
+import { createBookBackendControlPlaneRoutes } from './backendControlPlane.js';
 import { parseImageBytesDimensions } from './bookDataModel.js';
 import { compileArchivalBook } from './compiler.js';
 import { compileArchivalBookEpub } from './epubEngine.js';
@@ -46,6 +53,11 @@ import {
   createMockBookPublisherAdapter,
   mapLuluStatusToBookPrintJobStatus,
 } from './publishers.js';
+import {
+  type BookPublishingStateStore,
+  InMemoryBookPublishingStateStore,
+  SqlBookPublishingStateStore,
+} from './stateStore.js';
 import {
   BOOK_PUBLISHING_ARTIFACTS_ROUTE,
   BOOK_PUBLISHING_COMPILE_ROUTE,
@@ -124,6 +136,16 @@ export interface BookPublishingServerPluginOptions {
   readonly artifactSigningSecret?: string;
   /** Lifetime of signed artifact capability tokens in seconds (default: 7200 = 2 hours). */
   readonly artifactTokenTtlSeconds?: number;
+  /** Optional pluggable book publishing backend (@kinloom/book-backend-*). */
+  readonly bookBackend?: BookPublishingBackend;
+  /** Optional factory to build a book publishing backend from saved plugin settings & secrets. */
+  readonly bookBackendFactory?: (params: {
+    readonly settings: Readonly<Record<string, PluginSettingScalarValue>>;
+    readonly secrets: Readonly<Record<string, string | null>>;
+    readonly fetchImpl?: typeof fetch | undefined;
+  }) => BookPublishingBackend | null;
+  /** Optional bearer token for external CI schedulers polling /build-check and uploading to /artifacts/publish. */
+  readonly ciPublishToken?: string;
 }
 
 export const BOOK_PUBLISHING_MEDIA_ROUTE = '/api/plugins/book-publishing/media';
@@ -704,6 +726,75 @@ function buildBookPublishingSettingsSchema(initial: BookPublishingRuntimeConfig)
             maxLength: 512,
             helpText:
               'Write-only Cloudflare API token with Browser Rendering permission (used when env.BROWSER is not bound in wrangler.jsonc).',
+          },
+        ],
+      },
+      {
+        id: 'book_backend_config',
+        title: 'Automated Publishing Backend & CI',
+        description:
+          'Configure the external Typst publishing backend (GitHub Actions, Cloudflare Container, or Static Pipeline) and CI upload credentials.',
+        fields: [
+          {
+            key: 'book_ci_publish_token',
+            label: 'Book CI Publish Token',
+            type: 'string',
+            secret: true,
+            placeholder: 'Shared bearer token for CI build-check & R2 artifact publish',
+            minLength: 8,
+            maxLength: 512,
+            helpText:
+              'Write-only bearer token used by GitHub Actions or Cloudflare Container to poll /build-check and upload compiled PDFs/EPUBs.',
+          },
+          {
+            key: 'github_owner',
+            label: 'GitHub Repository Owner',
+            type: 'string',
+            defaultValue: '',
+            placeholder: 'owner-or-org',
+            maxLength: 100,
+          },
+          {
+            key: 'github_repo',
+            label: 'GitHub Repository Name',
+            type: 'string',
+            defaultValue: '',
+            placeholder: 'my-family-archive',
+            maxLength: 120,
+          },
+          {
+            key: 'github_branch',
+            label: 'GitHub Default Branch',
+            type: 'string',
+            defaultValue: 'main',
+            placeholder: 'main',
+            maxLength: 120,
+          },
+          {
+            key: 'github_token',
+            label: 'GitHub Automation Token',
+            type: 'string',
+            secret: true,
+            placeholder: 'PAT or GitHub App token with actions:write & contents:write',
+            minLength: 8,
+            maxLength: 512,
+          },
+          {
+            key: 'container_endpoint_url',
+            label: 'Cloudflare Container Endpoint URL',
+            type: 'string',
+            defaultValue: '',
+            placeholder: 'https://book-publisher.example.workers.dev',
+            maxLength: 256,
+          },
+          {
+            key: 'container_auth_token',
+            label: 'Cloudflare Container Auth Token',
+            type: 'string',
+            secret: true,
+            placeholder: 'Bearer token for Cloudflare Container publishing service',
+            minLength: 8,
+            maxLength: 512,
           },
         ],
       },
@@ -1553,6 +1644,143 @@ export function createBookPublishingServerPlugin(
     throw err;
   }
 
+  const fallbackStateStore = new InMemoryBookPublishingStateStore();
+  function resolveStateStore(ctx: Pick<KinloomServerPluginContext, 'pluginDb'>): BookPublishingStateStore {
+    return ctx.pluginDb
+      ? new SqlBookPublishingStateStore(ctx.pluginDb, fallbackStateStore)
+      : fallbackStateStore;
+  }
+
+  const defaultStaticFallbackBackend: BookPublishingBackend = {
+    id: 'kinloom-book-backend-static-fallback',
+    kind: 'static',
+    displayName: 'Static Pipeline (Built-In Fallback)',
+    version: KINLOOM_SERVER_VERSION,
+    capabilities: {
+      supportsLiveHealth: false,
+      supportsSchedule: false,
+      supportsManualTrigger: false,
+      supportsDeploymentSync: false,
+    },
+    checkForChanges: async (bCtx) => evaluateBookBackendChangeCheck(bCtx),
+    triggerBuild: async (bCtx) => ({
+      accepted: false,
+      status: 'skipped_unchanged',
+      runId: null,
+      runUrl: null,
+      triggeredAt: bCtx.nowIso,
+      message:
+        'Static sites render books during the static publish pipeline. Configure GitHub Actions or Cloudflare Container for live triggers.',
+    }),
+    getSchedule: async () => ({
+      supported: false,
+      enabled: false,
+      cron: null,
+      timezone: 'UTC',
+      description: 'Rendered during static site publish pipeline.',
+      lastRunAt: null,
+      nextRunAt: null,
+      source: 'static_pipeline',
+    }),
+    updateSchedule: async () => {
+      throw new Error('Static pipeline does not support live schedule updates.');
+    },
+    getHealth: async (bCtx) => ({
+      backendId: 'kinloom-book-backend-static-fallback',
+      backendKind: 'static',
+      status: 'static_pipeline',
+      monitored: false,
+      summary: 'Static site pipeline — no external live publisher daemon to monitor.',
+      checkedAt: bCtx.nowIso,
+      contentHashDrift:
+        bCtx.publishedContentHash === null || bCtx.publishedContentHash !== bCtx.currentContentHash,
+      pluginVersionDrift: false,
+      deployedPluginVersion: bCtx.syncedPluginVersion ?? bCtx.pluginVersion,
+      expectedPluginVersion: bCtx.pluginVersion,
+      currentContentHash: bCtx.currentContentHash,
+      publishedContentHash: bCtx.publishedContentHash,
+      lastBuildAt: bCtx.lastBuildAt,
+      lastBuildStatus: bCtx.lastBuildStatus,
+      checks: [],
+    }),
+    inspectSetup: async (bCtx) => ({
+      backendId: 'kinloom-book-backend-static-fallback',
+      backendKind: 'static',
+      ready: true,
+      summary:
+        'Static pipeline fallback is active. Register @kinloom/book-backend-github-actions or @kinloom/book-backend-cloudflare-container for automated scheduled builds.',
+      checkedAt: bCtx.nowIso,
+      checks: [
+        {
+          id: 'static-pipeline',
+          label: 'Static build pipeline',
+          status: 'pass',
+          detail: 'Books are compiled via the unified Single-IR Typst engine during static publish.',
+        },
+      ],
+    }),
+    syncDeployment: async (bCtx, req) => ({
+      updated: false,
+      targetVersion: req.targetVersion,
+      previousVersion: bCtx.syncedPluginVersion,
+      targetResource: 'static_pipeline',
+      summary: 'Static pipeline requires no external workflow or container deployment sync.',
+      syncedAt: bCtx.nowIso,
+    }),
+  };
+
+  async function resolveCiPublishTokenFromPorts(ports: KinloomServerPorts): Promise<string | null> {
+    if (options.ciPublishToken?.trim()) {
+      return options.ciPublishToken.trim();
+    }
+    if (ports.pluginSettingsStore && typeof ports.pluginSettingsStore.getSecretValue === 'function') {
+      try {
+        const stored = await ports.pluginSettingsStore.getSecretValue(
+          BOOK_PUBLISHING_PLUGIN_ID,
+          'book_ci_publish_token'
+        );
+        if (stored?.trim()) return stored.trim();
+      } catch {
+        // Ignore secret store errors.
+      }
+    }
+    return null;
+  }
+
+  async function resolveBookBackendFromPorts(ports: KinloomServerPorts): Promise<BookPublishingBackend> {
+    if (options.bookBackend) {
+      return options.bookBackend;
+    }
+    if (options.bookBackendFactory) {
+      let settings: Readonly<Record<string, PluginSettingScalarValue>> = {};
+      const secrets: Record<string, string | null> = {};
+      if (ports.pluginSettingsStore) {
+        try {
+          const stored = await ports.pluginSettingsStore.getSettings(BOOK_PUBLISHING_PLUGIN_ID);
+          if (stored) settings = stored.values;
+          if (typeof ports.pluginSettingsStore.getSecretValue === 'function') {
+            for (const key of ['book_ci_publish_token', 'github_token', 'container_auth_token'] as const) {
+              secrets[key] = await ports.pluginSettingsStore.getSecretValue(BOOK_PUBLISHING_PLUGIN_ID, key);
+            }
+          }
+        } catch {
+          // Use empty settings fallback.
+        }
+      }
+      const created = options.bookBackendFactory({ settings, secrets, fetchImpl: options.fetchImpl });
+      if (created) return created;
+    }
+    return defaultStaticFallbackBackend;
+  }
+
+  const controlPlaneRoutes = createBookBackendControlPlaneRoutes({
+    pluginVersion: KINLOOM_SERVER_VERSION,
+    loadArchiveBundle: (ctx) => loadArchiveBundleForBook(ctx.ports as KinloomServerPorts, ctx.siteConfig),
+    resolveBackend: (ctx) => resolveBookBackendFromPorts(ctx.ports as KinloomServerPorts),
+    resolveStateStore: (ctx) => resolveStateStore(ctx),
+    resolveCiPublishToken: (ctx) => resolveCiPublishTokenFromPorts(ctx.ports as KinloomServerPorts),
+  });
+
   return {
     id: BOOK_PUBLISHING_PLUGIN_ID,
     name: 'Archival Book Publishing',
@@ -1632,7 +1860,50 @@ export function createBookPublishingServerPlugin(
       runtimeConfig = applySettingsValuesToConfig(event.values, initialConfig);
     },
 
+    onPluginVersionUpdated: async (event: KinloomServerPluginVersionUpdatedEvent) => {
+      const serverPorts = event.ports as KinloomServerPorts;
+      const backend = await resolveBookBackendFromPorts(serverPorts);
+      if (!backend.capabilities.supportsDeploymentSync) {
+        return;
+      }
+      const nowIso = serverPorts.clock.nowIso();
+      const stateStore = event.pluginDb
+        ? new SqlBookPublishingStateStore(event.pluginDb, fallbackStateStore)
+        : fallbackStateStore;
+      const bundle = await loadArchiveBundleForBook(serverPorts, event.siteConfig);
+      const currentContentHash = await computeUnifiedBookContentHash(bundle, {
+        edition: event.mode === 'private' ? 'private' : 'public',
+        engineVersion: BOOK_TYPST_ENGINE_VERSION,
+        irSchemaVersion: BOOK_IR_SCHEMA_VERSION,
+      });
+      const existing = await stateStore.getState();
+      const result = await backend.syncDeployment(
+        {
+          siteOrigin: event.siteOrigin ?? '',
+          currentContentHash,
+          publishedContentHash: existing?.publishedContentHash ?? null,
+          engineVersion: BOOK_TYPST_ENGINE_VERSION,
+          publishedEngineVersion: existing?.publishedEngineVersion ?? null,
+          pluginVersion: event.targetVersion,
+          syncedPluginVersion: existing?.syncedPluginVersion ?? null,
+          lastBuildAt: existing?.lastBuildAt ?? null,
+          lastBuildStatus: existing?.lastBuildStatus ?? 'idle',
+          nowIso,
+        },
+        {
+          targetVersion: event.targetVersion,
+          preserveSchedule: true,
+          dryRun: false,
+        }
+      );
+      await stateStore.saveState({
+        syncedPluginVersion: result.targetVersion,
+        updatedAt: nowIso,
+      });
+    },
+
     routes: [
+      ...controlPlaneRoutes,
       {
         method: 'GET',
         pathPrefix: BOOK_PUBLISHING_STATUS_ROUTE,

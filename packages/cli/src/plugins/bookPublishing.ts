@@ -27,6 +27,7 @@ import { loadLocalArchiveRepo } from '../commands/dataFiles.js';
 import { type CliExitCode, CliValidationError, EXIT_ERROR, EXIT_OK } from '../errors.js';
 import type { KinloomCliCommand, KinloomCliPlugin, KinloomCliPluginContext } from '../pluginTypes.js';
 import { createPlaywrightPdfRenderer, type PlaywrightPdfBrowserFactory } from './bookPublishingPdf.js';
+import { runBookPublishSubcommand, type TypstCompileFn } from './bookPublishingPublish.js';
 
 export const BOOK_PUBLISHING_CLI_PLUGIN_ID = 'kinloom-book-publishing-cli';
 export const BOOK_PUBLISHING_COMMAND_NAME = 'book';
@@ -41,6 +42,7 @@ Subcommands:
   quote   Estimate hardcover manufacturing, shipping, and tax costs via Lulu Print API or mock sandbox
   submit  Validate local interior/cover PDFs and submit a dry-run, sandbox, or confirmed production print job
   status  Fetch live status and carrier tracking links for a print job
+  publish Poll content hash, compile Portrait/Landscape PDFs via Typst & EPUB from unified IR, and publish to R2
 
 Examples:
   kinloom book build --out ./dist-book --trim us-letter-landscape --binding hardcover-casewrap-glossy
@@ -64,6 +66,8 @@ export interface BookPublishingCliPluginOptions {
   readonly env?: Readonly<Record<string, string | undefined>>;
   /** Optional deterministic ISO timestamp for reproducible builds. */
   readonly nowIso?: (() => string) | undefined;
+  /** Optional Typst compiler override for hermetic tests. */
+  readonly typstCompile?: TypstCompileFn | undefined;
 }
 
 function resolveCliPublisher(params: {
@@ -589,9 +593,15 @@ function createBookCommand(pluginOptions: BookPublishingCliPluginOptions): Kinlo
           return runBookSubmitSubcommand(rest, ctx, pluginOptions);
         case 'status':
           return runBookStatusSubcommand(rest, ctx, pluginOptions);
+        case 'publish':
+          return runBookPublishSubcommand(rest, ctx, {
+            env: pluginOptions.env,
+            nowIso: pluginOptions.nowIso,
+            typstCompile: pluginOptions.typstCompile,
+          });
         default:
           throw new CliValidationError(
-            `Unknown 'book' subcommand '${subcommand}'. Expected one of: build, quote, submit, status.`
+            `Unknown 'book' subcommand '${subcommand}'. Expected one of: build, quote, submit, status, publish.`
           );
       }
     },

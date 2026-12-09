@@ -34,6 +34,7 @@ export default defineConfig({
           setupFiles: ['scripts/vitest-node-setup.mjs'],
           include: [
             'packages/core/src/**/*.test.ts',
+            'packages/book-backend-*/src/**/*.test.ts',
             'packages/server/src/**/*.test.ts',
             'packages/cli/src/**/*.test.ts',
             'packages/ui/src/**/*.test.ts',

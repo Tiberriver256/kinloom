@@ -1,5 +1,8 @@
 // Schemas & Domain Types
 
+// Book Publishing Backend Contracts, Book IR & Content Hash
+export * from './bookPublishing/contentHash.js';
+export * from './bookPublishing/contracts.js';
 // Brandkit SVG, Manifest, Head Tags & Privacy-Safe OG Metadata
 export * from './brandkit.js';
 export * from './bundleFastValidate.js';

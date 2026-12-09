@@ -7,8 +7,8 @@
     "examples/*"
   ],
   "scripts": {
-    "build": "npm run build --workspace=@kinloom/core && npm run build --workspace=@kinloom/server && npm run build --workspace=@kinloom/worker && npm run build --workspace=@kinloom/cli && npm run build --workspace=@kinloom/ui && npm run build --workspace=@kinloom/demo",
-    "typecheck": "tsc --noEmit -p packages/core/tsconfig.json && tsc --noEmit -p packages/server/tsconfig.json && tsc --noEmit -p packages/worker/tsconfig.json && tsc --noEmit -p packages/cli/tsconfig.json && tsc --noEmit -p packages/ui/tsconfig.json && tsc --noEmit -p examples/demo/tsconfig.json && tsc --noEmit -p e2e/tsconfig.json",
+    "build": "npm run build --workspace=@kinloom/core && npm run build --workspace=@kinloom/book-backend-static && npm run build --workspace=@kinloom/book-backend-github-actions && npm run build --workspace=@kinloom/book-backend-cloudflare-container && npm run build --workspace=@kinloom/server && npm run build --workspace=@kinloom/worker && npm run build --workspace=@kinloom/cli && npm run build --workspace=@kinloom/ui && npm run build --workspace=@kinloom/demo",
+    "typecheck": "tsc --noEmit -p packages/core/tsconfig.json && tsc --noEmit -p packages/book-backend-static/tsconfig.json && tsc --noEmit -p packages/book-backend-github-actions/tsconfig.json && tsc --noEmit -p packages/book-backend-cloudflare-container/tsconfig.json && tsc --noEmit -p packages/server/tsconfig.json && tsc --noEmit -p packages/worker/tsconfig.json && tsc --noEmit -p packages/cli/tsconfig.json && tsc --noEmit -p packages/ui/tsconfig.json && tsc --noEmit -p examples/demo/tsconfig.json && tsc --noEmit -p e2e/tsconfig.json",
     "lint": "biome check && npm run check:counts",
     "test": "vitest run",
     "test:watch": "vitest",

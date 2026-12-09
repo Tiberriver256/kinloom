@@ -62,7 +62,14 @@ export class SiteUpdateService {
 
   constructor(
     private readonly port: SiteUpdatePort,
-    private readonly clock: Clock
+    private readonly clock: Clock,
+    private readonly hooks?: {
+      readonly onUpdateSucceeded?: (event: {
+        readonly previousVersion: string;
+        readonly newVersion: string;
+        readonly nowIso: string;
+      }) => void | Promise<void>;
+    }
   ) {}
 
   private nextRunId(): string {
@@ -326,6 +333,18 @@ export class SiteUpdateService {
         } else {
           finalStatus = 'failed';
         }
+      }
+    }
+
+    if (finalStatus === 'succeeded' && this.hooks?.onUpdateSucceeded) {
+      try {
+        await this.hooks.onUpdateSucceeded({
+          previousVersion: currentVersion,
+          newVersion: release.version,
+          nowIso: this.clock.now().toISOString(),
+        });
+      } catch {
+        // Best-effort post-update plugin sync; never fail a healthy site update.
       }
     }
 

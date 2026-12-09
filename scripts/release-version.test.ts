@@ -225,8 +225,11 @@ describe('version files', () => {
     expect(rewriteSource(server, serverRule, '0.9.9')).toContain("KINLOOM_SERVER_VERSION = '0.9.9'");
   });
 
-  it('lists the six packages and the demo', () => {
+  it('lists the workspace packages and the demo', () => {
     expect(listPackageJsons(repoRoot)).toEqual([
+      'packages/book-backend-cloudflare-container/package.json',
+      'packages/book-backend-github-actions/package.json',
+      'packages/book-backend-static/package.json',
       'packages/cli/package.json',
       'packages/core/package.json',
       'packages/server/package.json',
@@ -249,6 +252,11 @@ describe('version files', () => {
         'packages/worker/src/index.ts': "export const KINLOOM_WORKER_VERSION = '0.2.0';\n",
         'packages/ui/src/version.ts': "export const KINLOOM_UI_VERSION = '0.2.0';\n",
         'packages/cli/src/client.ts': "this.userAgent = options.userAgent ?? 'kinloom-cli/0.2.0';\n",
+        'packages/book-backend-static/src/index.ts': "export const STATIC_BOOK_BACKEND_VERSION = '0.2.0';\n",
+        'packages/book-backend-github-actions/src/index.ts':
+          "export const GITHUB_ACTIONS_BOOK_BACKEND_VERSION = '0.2.0';\n",
+        'packages/book-backend-cloudflare-container/src/index.ts':
+          "export const CLOUDFLARE_CONTAINER_BOOK_BACKEND_VERSION = '0.2.0';\n",
       };
       for (const [rel, text] of Object.entries(files)) {
         const full = path.join(root, rel);
