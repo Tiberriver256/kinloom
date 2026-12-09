@@ -166,23 +166,35 @@ async function main() {
 
   const compiled = compileEdition(TRIM_PRESET);
   const compiledPortrait = compileEdition('quarto-8.5x11');
-  const compiledEpub = await compileArchivalBookEpub({
-    bundle: bundleForBook,
-    siteConfig,
-    options: {
-      trimPreset: 'quarto-8.5x11',
-      binding: BINDING,
-      paperStock: PAPER_STOCK,
-      edition: 'public',
-      includeLiving: false,
-      allowLivingPortraits: false,
-      proofMarks: false,
-      generatedAtIso: GENERATED_AT_ISO,
-      referenceYear,
-    },
-  });
-
-  const browser = await launchChromium();
+  const [compiledEpubResult, browserResult] = await Promise.allSettled([
+    compileArchivalBookEpub({
+      bundle: bundleForBook,
+      siteConfig,
+      options: {
+        trimPreset: 'quarto-8.5x11',
+        binding: BINDING,
+        paperStock: PAPER_STOCK,
+        edition: 'public',
+        includeLiving: false,
+        allowLivingPortraits: false,
+        proofMarks: false,
+        generatedAtIso: GENERATED_AT_ISO,
+        referenceYear,
+      },
+    }),
+    launchChromium(),
+  ]);
+  if (compiledEpubResult.status === 'rejected') {
+    if (browserResult.status === 'fulfilled') {
+      await browserResult.value.close().catch(() => {});
+    }
+    throw compiledEpubResult.reason;
+  }
+  if (browserResult.status === 'rejected') {
+    throw browserResult.reason;
+  }
+  const compiledEpub = compiledEpubResult.value;
+  const browser = browserResult.value;
   let interiorPdf;
   let coverPdf;
   let portraitInteriorPdf;
