@@ -272,10 +272,100 @@ describe('brandkit core primitives', () => {
 
     const subpathTags = renderBrandkitHeadTags(makeSampleConfig(), { baseUrl: '/kinloom/' });
     expect(subpathTags).toContain('<script src="/kinloom/theme-init.js"></script>');
+    expect(subpathTags).toContain('property="og:image" content="/kinloom/og-default.png"');
+    expect(subpathTags).toContain('name="twitter:image" content="/kinloom/og-default.png"');
     expect(subpathTags).toContain(
       'rel="apple-touch-icon" sizes="180x180" href="/kinloom/apple-touch-icon.png"'
     );
     expect(subpathTags).toContain('rel="manifest" href="/kinloom/site.webmanifest"');
+  });
+
+  it('validates site.canonicalUrl HTTP(S) schemes and resolves absolute OG and Twitter image URLs', () => {
+    const configWithOrigin = parseKinloomConfig({
+      schemaVersion: 1,
+      site: {
+        title: 'Alder Family Archive',
+        familyName: 'Alder',
+        gedcomSourceName: 'ALDER_ARCHIVE',
+        canonicalUrl: 'https://archive.example.com',
+      },
+    });
+    expect(configWithOrigin.site.canonicalUrl).toBe('https://archive.example.com');
+
+    const rootCanonicalTags = renderBrandkitHeadTags(configWithOrigin);
+    expect(rootCanonicalTags).toContain(
+      '<meta property="og:image" content="https://archive.example.com/og-default.png" />'
+    );
+    expect(rootCanonicalTags).toContain(
+      '<meta name="twitter:image" content="https://archive.example.com/og-default.png" />'
+    );
+
+    const subpathCanonicalTags = renderBrandkitHeadTags(configWithOrigin, { baseUrl: '/kinloom/' });
+    expect(subpathCanonicalTags).toContain(
+      '<meta property="og:image" content="https://archive.example.com/kinloom/og-default.png" />'
+    );
+    expect(subpathCanonicalTags).toContain(
+      '<meta name="twitter:image" content="https://archive.example.com/kinloom/og-default.png" />'
+    );
+
+    const canonicalWithSubpathTags = renderBrandkitHeadTags(makeSampleConfig(), {
+      canonicalUrl: 'https://archive.example.com/kinloom/',
+    });
+    expect(canonicalWithSubpathTags).toContain(
+      '<meta property="og:image" content="https://archive.example.com/kinloom/og-default.png" />'
+    );
+
+    const noDoubleSubpathTags = renderBrandkitHeadTags(makeSampleConfig(), {
+      canonicalUrl: 'https://archive.example.com/kinloom/',
+      baseUrl: '/kinloom/',
+      ogImagePath: '/kinloom/og-default.png',
+    });
+    expect(noDoubleSubpathTags).toContain(
+      '<meta property="og:image" content="https://archive.example.com/kinloom/og-default.png" />'
+    );
+
+    const alreadyPrefixedRelativeTags = renderBrandkitHeadTags(makeSampleConfig(), {
+      baseUrl: '/kinloom/',
+      ogImagePath: '/kinloom/custom-og.png',
+    });
+    expect(alreadyPrefixedRelativeTags).toContain(
+      '<meta property="og:image" content="/kinloom/custom-og.png" />'
+    );
+
+    const externalOgTags = renderBrandkitHeadTags(configWithOrigin, {
+      ogImagePath: 'https://cdn.example.org/social/card.png',
+      baseUrl: '/kinloom/',
+    });
+    expect(externalOgTags).toContain(
+      '<meta property="og:image" content="https://cdn.example.org/social/card.png" />'
+    );
+
+    const invalidOverrideTags = renderBrandkitHeadTags(makeSampleConfig(), {
+      canonicalUrl: 'javascript:alert(1)',
+      baseUrl: '/kinloom/',
+    });
+    expect(invalidOverrideTags).toContain('<meta property="og:image" content="/kinloom/og-default.png" />');
+    expect(invalidOverrideTags).not.toContain('javascript:');
+
+    for (const badUrl of [
+      'javascript:alert(1)',
+      'data:text/html,<script>alert(1)</script>',
+      'ftp://archive.example.com',
+      'not-a-url',
+      '//archive.example.com',
+    ]) {
+      expect(() =>
+        parseKinloomConfig({
+          schemaVersion: 1,
+          site: {
+            title: 'Alder Family Archive',
+            familyName: 'Alder',
+            gedcomSourceName: 'ALDER_ARCHIVE',
+            canonicalUrl: badUrl,
+          },
+        })
+      ).toThrow();
+    }
   });
 
   it('strictly redacts living people in resolveRouteOgMetadata while allowing deceased ancestors', () => {

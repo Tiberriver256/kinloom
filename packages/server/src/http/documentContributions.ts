@@ -153,18 +153,20 @@ export async function finalizeServerResponse(params: {
   readonly isMediaPath: boolean;
   readonly documentContributions: CompiledDocumentContributions | null;
   readonly rewriteHeadHtml?: ((html: string) => Promise<string> | string) | undefined;
+  readonly mode?: 'private' | 'public' | undefined;
 }): Promise<Response> {
-  const { request, pathname, response, isSecure, isMediaPath, documentContributions, rewriteHeadHtml } =
+  const { request, pathname, response, isSecure, isMediaPath, documentContributions, rewriteHeadHtml, mode } =
     params;
   const isMediaResponse = isMediaPath && (response.status === 200 || response.status === 206);
+  const noIndex = mode === 'private';
 
   if (isMediaResponse || (!documentContributions && !rewriteHeadHtml)) {
-    return applySecurityHeaders(response, { isSecure, isMedia: isMediaResponse });
+    return applySecurityHeaders(response, { isSecure, isMedia: isMediaResponse, noIndex });
   }
 
   const isHtml = !isExcludedHtmlInjectionPath(pathname) && isHtmlDocumentResponse(response);
   if (!isHtml) {
-    return applySecurityHeaders(response, { isSecure, isMedia: false });
+    return applySecurityHeaders(response, { isSecure, isMedia: false, noIndex });
   }
 
   const hasBodyEndHtml = Boolean(documentContributions && documentContributions.bodyEndHtml.length > 0);
@@ -210,5 +212,6 @@ export async function finalizeServerResponse(params: {
     ...(documentContributions?.contentSecurityPolicy !== undefined
       ? { contentSecurityPolicy: documentContributions.contentSecurityPolicy }
       : {}),
+    noIndex,
   });
 }

@@ -88,6 +88,7 @@ export interface ApplySecurityHeadersOptions {
   isSecure: boolean;
   isMedia?: boolean;
   contentSecurityPolicy?: string | undefined;
+  noIndex?: boolean | undefined;
 }
 
 /**
@@ -102,6 +103,9 @@ export function applySecurityHeaders(response: Response, options: ApplySecurityH
   headers.set('x-frame-options', isPdfMedia ? 'SAMEORIGIN' : 'DENY');
   if (!headers.has('referrer-policy')) {
     headers.set('referrer-policy', 'strict-origin-when-cross-origin');
+  }
+  if (options.noIndex && !headers.has('x-robots-tag')) {
+    headers.set('x-robots-tag', 'noindex, nofollow');
   }
   if (options.isSecure) {
     headers.set('strict-transport-security', STRICT_TRANSPORT_SECURITY_VALUE);

@@ -82,6 +82,7 @@ Kinloom validates `kinloom.config.yaml` against `KinloomSiteConfigSchema` (`pack
 | `site.familyName` | `string` | Required | Primary family surname or lineage label (for example, `"Alder"`). |
 | `site.gedcomSourceName` | `string` (`^[A-Z0-9_]+$`) | Required | Uppercase GEDCOM `SOUR` identifier stamped on GEDCOM exports (for example, `"ALDER_ARCHIVE"`). |
 | `site.description` | `string` | Optional | Short archive summary used in metadata and Open Graph descriptions. |
+| `site.canonicalUrl` | `string` (`http://` or `https://` URL) | Optional | Public origin or base URL used to emit absolute Open Graph and Twitter card image URLs (for example, `"https://archive.example.com"`). |
 | `site.footerCredit` | `string` | Default `"Built with Kinloom"` | Attribution text rendered in the page footer when `brand.showFooterCredit` is `true`. |
 | `defaultBranchId` | `string` | Optional | Branch ID selected by default in tree and directory views. |
 | `featuredDocumentId` | `string` | Optional | Source or media ID highlighted on the archive home page. |

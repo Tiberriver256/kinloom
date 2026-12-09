@@ -58,6 +58,7 @@ export interface ResolvedBrandSpec {
   readonly themeColorDark: string;
   readonly ogImagePath: string;
   readonly ogImageAlt: string;
+  readonly canonicalUrl: string | null;
   readonly dynamicOg: boolean;
 }
 
@@ -72,6 +73,7 @@ export interface BrandOverrides {
   readonly footerCredit?: string | null;
   readonly ogImagePath?: string;
   readonly ogImageAlt?: string;
+  readonly canonicalUrl?: string;
   readonly customMarkInnerSvg?: string;
   readonly vignetteDataUri?: string;
   readonly baseUrl?: string;
@@ -168,6 +170,7 @@ export function resolveBrandSpec(
   const footerCredit = rawFooter?.trim() ? rawFooter.trim() : null;
   const ogImagePath = overrides?.ogImagePath?.trim() || brand?.ogImage?.trim() || '/og-default.png';
   const ogImageAlt = overrides?.ogImageAlt?.trim() || brand?.ogImageAlt?.trim() || `${title} — ${subtitle}`;
+  const canonicalUrl = normalizeCanonicalUrl(overrides?.canonicalUrl ?? config?.site.canonicalUrl);
 
   return {
     siteName,
@@ -183,6 +186,7 @@ export function resolveBrandSpec(
     themeColorDark,
     ogImagePath,
     ogImageAlt,
+    canonicalUrl,
     dynamicOg: brand?.dynamicOg ?? false,
   };
 }
@@ -239,6 +243,45 @@ export function renderThemeInitScript(baseUrl?: string): string {
   return `<script src="${src}"></script>`;
 }
 
+function normalizeCanonicalUrl(raw?: string | null): string | null {
+  const trimmed = raw?.trim();
+  if (!trimmed) {
+    return null;
+  }
+  try {
+    const parsed = new URL(trimmed);
+    if ((parsed.protocol !== 'https:' && parsed.protocol !== 'http:') || !parsed.hostname) {
+      return null;
+    }
+    const basePath = normalizePwaBaseUrl(parsed.pathname);
+    return basePath === '/' ? parsed.origin : `${parsed.origin}${basePath.slice(0, -1)}`;
+  } catch {
+    return null;
+  }
+}
+
+function resolveOgImageUrl(ogImagePath: string, baseUrl: string, canonicalUrl: string | null): string {
+  if (/^https?:\/\//i.test(ogImagePath)) {
+    return ogImagePath;
+  }
+
+  if (canonicalUrl) {
+    const parsed = new URL(canonicalUrl);
+    const canonicalBasePath = normalizePwaBaseUrl(parsed.pathname);
+    const effectiveBase = baseUrl !== '/' ? baseUrl : canonicalBasePath;
+    const resolvedPath =
+      effectiveBase !== '/' && ogImagePath.startsWith(effectiveBase)
+        ? ogImagePath
+        : joinPwaBasePath(effectiveBase, ogImagePath);
+    return `${parsed.origin}${resolvedPath}`;
+  }
+
+  if (baseUrl !== '/' && ogImagePath.startsWith(baseUrl)) {
+    return ogImagePath;
+  }
+  return joinPwaBasePath(baseUrl, ogImagePath);
+}
+
 export function renderBrandkitHeadTags(
   config?: KinloomSiteConfig | null,
   overrides?: BrandOverrides
@@ -249,7 +292,7 @@ export function renderBrandkitHeadTags(
   const title = escapeXml(spec.title);
   const shortName = escapeXml(spec.shortName);
   const description = escapeXml(spec.description);
-  const ogImage = escapeXml(spec.ogImagePath);
+  const ogImage = escapeXml(resolveOgImageUrl(spec.ogImagePath, baseUrl, spec.canonicalUrl));
   const ogAlt = escapeXml(spec.ogImageAlt);
 
   return [
