@@ -684,4 +684,219 @@ describe('planArchivalBookVolumes & chronological oldest-to-youngest splitting',
       expect(resliced.ancestralContext).toEqual(finalSlice.ancestralContext);
     }
   });
+
+  it('covers chronological century buckets, edge-bucket merges, undated relatives, empty/branch/private planning, inline citations, and boundary balancing', () => {
+    // 1. Empty people list
+    expect(buildChronologicalChapters([], [], [])).toEqual([]);
+
+    // 2. All centuries (14th default, 15th, 16th, 17th, 18th, 19th, 20th, 21st) + 3 undated people
+    const centuryStarts = [1340, 1440, 1540, 1640, 1740, 1840, 1940, 2005];
+    const multiCenturyPeople: Person[] = [];
+    let seq = 1;
+    for (const yr of centuryStarts) {
+      for (let k = 0; k < 3; k += 1) {
+        multiCenturyPeople.push(
+          makeTestPerson(seq++, {
+            full_name: `Century ${yr} Member ${k}`,
+            birth_year: yr + k,
+            birth_edtf: `${yr + k}`,
+            death_year: yr + k + 50,
+            death_edtf: `${yr + k + 50}`,
+          })
+        );
+      }
+    }
+    for (let k = 0; k < 3; k += 1) {
+      multiCenturyPeople.push(
+        makeTestPerson(seq++, {
+          full_name: `Undated Member ${k}`,
+          birth_year: null,
+          birth_edtf: '',
+          death_year: null,
+          death_edtf: '',
+        })
+      );
+    }
+    const chapters = buildChronologicalChapters(multiCenturyPeople, [], []);
+    expect(chapters.some((c) => c.title.includes('14th-Century Generations'))).toBe(true);
+    expect(chapters.some((c) => c.title.includes('Fifteenth-Century Origins'))).toBe(true);
+    expect(chapters.some((c) => c.title.includes('Sixteenth-Century Origins'))).toBe(true);
+    expect(chapters.some((c) => c.title.includes('Seventeenth-Century Generations'))).toBe(true);
+    expect(chapters.some((c) => c.title.includes('Additional Documented Relatives'))).toBe(true);
+    expect(chapters.some((c) => c.id.startsWith('era-undated-'))).toBe(true);
+
+    // 3. Tiny (<3) head and tail buckets merge into adjacent century, and all-undated single bucket falls back to Documented Family Chronicle
+    const edgePeople: Person[] = [
+      makeTestPerson(501, { birth_year: 1520, birth_edtf: '1520', death_year: 1580, death_edtf: '1580' }),
+      makeTestPerson(502, { birth_year: 1620, birth_edtf: '1620', death_year: 1680, death_edtf: '1680' }),
+      makeTestPerson(503, { birth_year: 1630, birth_edtf: '1630', death_year: 1690, death_edtf: '1690' }),
+      makeTestPerson(504, { birth_year: 1640, birth_edtf: '1640', death_year: 1700, death_edtf: '1700' }),
+      makeTestPerson(505, { birth_year: 1750, birth_edtf: '1750', death_year: 1810, death_edtf: '1810' }),
+    ];
+    const mergedChapters = buildChronologicalChapters(edgePeople, [], []);
+    expect(mergedChapters).toHaveLength(1);
+    expect(mergedChapters[0]?.people).toHaveLength(5);
+
+    const allUndated: Person[] = [
+      makeTestPerson(601, {
+        full_name: 'Solo Undated',
+        birth_year: null,
+        birth_edtf: '',
+        death_year: null,
+        death_edtf: '',
+      }),
+    ];
+    const undatedCh = buildChronologicalChapters(allUndated, [], []);
+    expect(undatedCh[0]?.title).toBe('Documented Family Chronicle');
+
+    // 4. Empty bundle, single-volume Complete Edition, branchId + private includeLiving, object source_refs, inline citations, place_ancestors, and media
+    const { bundle: smallBundle, siteConfig } = makeLargeBundle(4);
+    const emptyPlan = planArchivalBookVolumes({
+      bundle: { ...smallBundle, people: [] },
+      siteConfig,
+    });
+    expect(emptyPlan.volumes).toEqual([]);
+
+    const livingPerson = makeTestPerson(99, {
+      id: 'per_living_branch',
+      is_living: true,
+      branch: 'special-branch',
+      lineage_group: 'special_group',
+      birth_year: 1995,
+      birth_edtf: '1995',
+      death_year: null,
+      death_edtf: '',
+    });
+    const deceasedBranchPerson = makeTestPerson(100, {
+      id: 'per_dec_branch',
+      is_living: false,
+      branch: 'special-branch',
+      lineage_group: 'special_group',
+      birth_year: 1910,
+      birth_edtf: '1910',
+      death_year: 1985,
+      death_edtf: '1985',
+    });
+    const enrichedBundle: ArchiveBundle = {
+      ...smallBundle,
+      people: [...smallBundle.people, livingPerson, deceasedBranchPerson],
+      places: [
+        ...smallBundle.places,
+        {
+          id: 'plc_parent',
+          slug: 'michigan-state',
+          name: 'Michigan',
+          full_name: 'Michigan, United States',
+          place_type: 'state',
+          lat: 44.3,
+          lng: -85.6,
+          parent_id: null,
+          summary: 'Parent state.',
+        },
+      ],
+      events: [
+        ...smallBundle.events,
+        {
+          ...smallBundle.events[0]!,
+          id: 'evt_anc',
+          place_id: 'plc_0',
+          place_ancestors: ['plc_parent'],
+          participants: [{ person_id: 'per_dec_branch', role: 'primary' }],
+          sources: [
+            { source_id: 'src_1', confidence: 'high' },
+            { id: 'src_2' } as unknown as ArchiveEvent['sources'][number],
+          ],
+        },
+      ],
+      narratives: [
+        ...(smallBundle.narratives ?? []),
+        {
+          ...(smallBundle.narratives ?? [])[0]!,
+          id: 'nar_inline',
+          subject_person_id: 'per_dec_branch',
+          person_ids: ['per_dec_branch'],
+          place_ids: ['plc_parent'],
+          body_md: 'Inline proof citation [^src_1|med_inline] and bare [^src_2].',
+          source_refs: ['src_3', { source_id: 'src_4' }, { id: 'src_5' }],
+        } as unknown as NonNullable<ArchiveBundle['narratives']>[number],
+        {
+          ...(smallBundle.narratives ?? [])[0]!,
+          id: 'nar_empty',
+          subject_person_id: 'per_dec_branch',
+          person_ids: ['per_dec_branch'],
+          body_md: '',
+          source_refs: undefined,
+        } as unknown as NonNullable<ArchiveBundle['narratives']>[number],
+      ],
+      media: [
+        ...(smallBundle.media ?? []),
+        {
+          id: 'med_inline',
+          file: TINY_PNG_DATA_URI,
+          caption: 'Inline proof scan',
+          media_type: 'image',
+          date_edtf: '1920',
+          person_ids: ['per_dec_branch'],
+          event_id: 'evt_anc',
+          source_id: 'src_6',
+          place_id: 'plc_0',
+        } as unknown as MediaItem,
+        {
+          id: 'med_non_image',
+          file: 'audio/interview.mp3',
+          caption: 'Audio clip',
+          media_type: 'audio',
+          date_edtf: '1950',
+          person_ids: ['per_dec_branch'],
+        } as unknown as MediaItem,
+      ],
+    };
+
+    const publicBranchPlan = planArchivalBookVolumes({
+      bundle: enrichedBundle,
+      siteConfig,
+      options: { branchId: 'special-branch', edition: 'public', includeLiving: true },
+    });
+    expect(publicBranchPlan.volumes[0]?.title).toBe('Complete Edition');
+    expect(publicBranchPlan.volumes[0]?.personIds).toEqual(['per_dec_branch']);
+
+    const privateBranchPlan = planArchivalBookVolumes({
+      bundle: enrichedBundle,
+      siteConfig,
+      options: { branchId: 'special-branch', edition: 'private', includeLiving: true },
+    });
+    expect(privateBranchPlan.volumes[0]?.personIds).toContain('per_living_branch');
+
+    // 5. Skewed-weight multi-volume bundle to exercise both left-heavy and right-heavy boundary balancing
+    const { bundle: skewedBase } = makeLargeBundle(40);
+    const heavyLeftBundle: ArchiveBundle = {
+      ...skewedBase,
+      narratives: (skewedBase.narratives ?? []).map((n, idx) => ({
+        ...n,
+        body_md:
+          idx < 12 ? `Long biographical essay for ${n.title}. `.repeat(700) : `Brief note for ${n.title}.`,
+      })),
+    };
+    const heavyLeftPlan = planArchivalBookVolumes({
+      bundle: heavyLeftBundle,
+      siteConfig,
+      options: { trimPreset: 'trade-6x9', edition: 'public' },
+    });
+    expect(heavyLeftPlan.volumes.length).toBeGreaterThanOrEqual(2);
+
+    const heavyRightBundle: ArchiveBundle = {
+      ...skewedBase,
+      narratives: (skewedBase.narratives ?? []).map((n, idx) => ({
+        ...n,
+        body_md:
+          idx >= 28 ? `Long biographical essay for ${n.title}. `.repeat(700) : `Brief note for ${n.title}.`,
+      })),
+    };
+    const heavyRightPlan = planArchivalBookVolumes({
+      bundle: heavyRightBundle,
+      siteConfig,
+      options: { trimPreset: 'trade-6x9', edition: 'public' },
+    });
+    expect(heavyRightPlan.volumes.length).toBeGreaterThanOrEqual(2);
+  });
 });

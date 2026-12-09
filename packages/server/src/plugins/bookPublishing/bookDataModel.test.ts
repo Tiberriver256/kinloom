@@ -12,6 +12,7 @@ import {
   packPedigreeChartsIntoPlates,
   paginateBiographyContinuationPages,
   paginateEndnotesByLineBudget,
+  parseImageBytesDimensions,
   parseImageDataUriDimensions,
   type SelectedInlineProofExhibit,
   selectInlineBiographyProofMedia,
@@ -947,5 +948,229 @@ describe('bookDataModel — decoupled genealogical data logic', () => {
   it('formats EDTF date intervals into clean genealogical ranges without raw slashes', () => {
     expect(formatArchivalDate('1992/2015-04')).toBe('1992–April 2015');
     expect(formatArchivalDate('1997/2002')).toBe('1997–2002');
+  });
+
+  it('parses PNG, WebP (VP8X/VP8/VP8L), JPEG (SOF0/SOF1/SOF2/markers), and caches long data URIs', () => {
+    // Too short
+    expect(parseImageBytesDimensions(new Uint8Array(10))).toBeNull();
+
+    // PNG with zero width -> null
+    const badPng = new Uint8Array(24);
+    badPng.set([0x89, 0x50, 0x4e, 0x47], 0);
+    expect(parseImageBytesDimensions(badPng)).toBeNull();
+
+    // WebP VP8X (width = 800, height = 600 -> stored as -1 in 24-bit LE)
+    const vp8x = new Uint8Array(30);
+    const vp8xView = new DataView(vp8x.buffer);
+    vp8xView.setUint32(0, 0x52494646, false); // RIFF
+    vp8xView.setUint32(8, 0x57454250, false); // WEBP
+    vp8x.set([0x56, 0x50, 0x38, 0x58], 12); // VP8X
+    const wMinus1 = 799;
+    const hMinus1 = 599;
+    vp8x[24] = wMinus1 & 0xff;
+    vp8x[25] = (wMinus1 >> 8) & 0xff;
+    vp8x[26] = (wMinus1 >> 16) & 0xff;
+    vp8x[27] = hMinus1 & 0xff;
+    vp8x[28] = (hMinus1 >> 8) & 0xff;
+    vp8x[29] = (hMinus1 >> 16) & 0xff;
+    expect(parseImageBytesDimensions(vp8x)).toEqual({ width: 800, height: 600, aspectRatio: 1.333 });
+
+    // WebP VP8 (lossy)
+    const vp8 = new Uint8Array(30);
+    const vp8View = new DataView(vp8.buffer);
+    vp8View.setUint32(0, 0x52494646, false);
+    vp8View.setUint32(8, 0x57454250, false);
+    vp8.set([0x56, 0x50, 0x38, 0x20], 12); // 'VP8 '
+    vp8View.setUint16(26, 640, true);
+    vp8View.setUint16(28, 480, true);
+    expect(parseImageBytesDimensions(vp8)).toEqual({ width: 640, height: 480, aspectRatio: 1.333 });
+
+    // WebP VP8 with zero dimensions -> null
+    vp8View.setUint16(26, 0, true);
+    expect(parseImageBytesDimensions(vp8)).toBeNull();
+
+    // WebP VP8L (lossless)
+    const vp8l = new Uint8Array(30);
+    const vp8lView = new DataView(vp8l.buffer);
+    vp8lView.setUint32(0, 0x52494646, false);
+    vp8lView.setUint32(8, 0x57454250, false);
+    vp8l.set([0x56, 0x50, 0x38, 0x4c], 12); // 'VP8L'
+    // width = 320 (w-1 = 319 = 0x13f), height = 240 (h-1 = 239 = 0x0ef)
+    const wL = 319;
+    const hL = 239;
+    vp8l[21] = wL & 0xff;
+    vp8l[22] = ((wL >> 8) & 0x3f) | ((hL & 0x03) << 6);
+    vp8l[23] = (hL >> 2) & 0xff;
+    vp8l[24] = (hL >> 10) & 0x0f;
+    expect(parseImageBytesDimensions(vp8l)).toEqual({ width: 320, height: 240, aspectRatio: 1.333 });
+
+    // WebP unknown chunk -> null
+    const vp8u = new Uint8Array(30);
+    const vp8uView = new DataView(vp8u.buffer);
+    vp8uView.setUint32(0, 0x52494646, false);
+    vp8uView.setUint32(8, 0x57454250, false);
+    vp8u.set([0x55, 0x4e, 0x4b, 0x4e], 12);
+    expect(parseImageBytesDimensions(vp8u)).toBeNull();
+
+    // JPEG with noise byte, double 0xff, RST0 (0xd0), APP0 skip, and SOF0 (0xc0)
+    const jpgSof0 = new Uint8Array([
+      0xff,
+      0xd8, // SOI
+      0x00, // non-0xff skipped
+      0xff,
+      0xff,
+      0xd0, // padded RST0 skipped
+      0xff,
+      0xe0,
+      0x00,
+      0x04,
+      0x00,
+      0x00, // APP0 segment len=4
+      0xff,
+      0xc0,
+      0x00,
+      0x0b,
+      0x08,
+      0x01,
+      0x90,
+      0x02,
+      0x58, // SOF0: height=400, width=600
+      0x00,
+      0x00,
+      0x00,
+      0x00,
+      0x00,
+      0x00,
+    ]);
+    expect(parseImageBytesDimensions(jpgSof0)).toEqual({ width: 600, height: 400, aspectRatio: 1.5 });
+
+    // JPEG SOF1 (0xc1) and SOF2 (0xc2)
+    const jpgSof1 = new Uint8Array(jpgSof0);
+    jpgSof1[13] = 0xc1;
+    expect(parseImageBytesDimensions(jpgSof1)).toEqual({ width: 600, height: 400, aspectRatio: 1.5 });
+    const jpgSof2 = new Uint8Array(jpgSof0);
+    jpgSof2[13] = 0xc2;
+    expect(parseImageBytesDimensions(jpgSof2)).toEqual({ width: 600, height: 400, aspectRatio: 1.5 });
+
+    // JPEG SOF0 with zero width -> falls through and returns null
+    const jpgZero = new Uint8Array(jpgSof0);
+    jpgZero[19] = 0x00;
+    jpgZero[20] = 0x00;
+    expect(parseImageBytesDimensions(jpgZero)).toBeNull();
+
+    // JPEG EOI (0xd9) and SOS (0xda) stop scanning
+    const jpgEoi = new Uint8Array(28);
+    jpgEoi.set([0xff, 0xd8, 0xff, 0xd9], 0);
+    expect(parseImageBytesDimensions(jpgEoi)).toBeNull();
+    const jpgSos = new Uint8Array(28);
+    jpgSos.set([0xff, 0xd8, 0xff, 0xda], 0);
+    expect(parseImageBytesDimensions(jpgSos)).toBeNull();
+
+    // JPEG invalid segLen < 2 stops scanning
+    const jpgBadLen = new Uint8Array(28);
+    jpgBadLen.set([0xff, 0xd8, 0xff, 0xe1, 0x00, 0x01], 0);
+    expect(parseImageBytesDimensions(jpgBadLen)).toBeNull();
+
+    // JPEG all 0xff padding hits EOF break
+    const jpgAllFf = new Uint8Array(28).fill(0xff);
+    jpgAllFf[1] = 0xd8;
+    expect(parseImageBytesDimensions(jpgAllFf)).toBeNull();
+
+    // parseImageDataUriDimensions: non-image URI and long (>256 chars) data URI cache hit
+    expect(parseImageDataUriDimensions('https://archive.example.com/photo.jpg')).toBeNull();
+    const paddedJpg = new Uint8Array(240);
+    paddedJpg.set(jpgSof0, 0);
+    const longUri = `data:image/jpeg;base64,${Buffer.from(paddedJpg).toString('base64')}`;
+    expect(longUri.length).toBeGreaterThan(256);
+    expect(parseImageDataUriDimensions(longUri)).toEqual({ width: 600, height: 400, aspectRatio: 1.5 });
+    expect(parseImageDataUriDimensions(longUri)).toEqual({ width: 600, height: 400, aspectRatio: 1.5 });
+  });
+
+  it('filters cameo/portrait/foreign-headstone candidates, merges repeat citations, and resolves direct/malformed-URI external dims', () => {
+    const cameo = makeMediaItem('med_cameo', 'record_scan', 'http://127.0.0.1:4321/cameo.jpg', 'Cameo scan');
+    const unrenderable = makeMediaItem(
+      'med_bad',
+      'record_scan',
+      'ftp://invalid.example.com/x.jpg',
+      'Bad URI'
+    );
+    const portrait = makeMediaItem('med_port', 'portrait', 'http://127.0.0.1:4321/p.jpg', 'Portrait');
+    const foreignHeadstone: MediaItem = {
+      ...makeMediaItem('med_hs', 'headstone', 'http://127.0.0.1:4321/hs.jpg', 'Other headstone'),
+      person_id: 'p_other',
+    };
+    const directMedia = makeMediaItem(
+      'med_direct',
+      'record_scan',
+      'http://127.0.0.1:4321/direct.jpg',
+      'Direct census leaf',
+      'src_direct'
+    );
+    const malformedUriMedia = makeMediaItem(
+      'med_malformed',
+      'record_scan',
+      'http://127.0.0.1:4321/%E0%A4%A.jpg?v=1',
+      'Malformed URI scan',
+      'src_malformed'
+    );
+    const bareFileMedia = makeMediaItem(
+      'med_bare',
+      'record_scan',
+      'bare-scan.jpg',
+      'Bare filename scan',
+      'src_bare'
+    );
+    const md = [
+      '## Opening',
+      '',
+      'Opening mentions direct scan[^src_direct|med_direct] and bare scan[^src_bare].',
+      '',
+      '## Continuation One',
+      '',
+      'Continuation re-cites direct scan[^src_direct|med_direct] and malformed scan[^src_malformed|med_malformed] and bare[^src_bare].',
+      '',
+      '## Continuation Two',
+      '',
+      'Later re-cites direct scan again[^src_direct|med_direct].',
+    ].join('\n');
+    const blocks = renderMarkdownBlocksWithProofs(md, {
+      resolveFootnote: (sid) => (sid === 'src_direct' ? 1 : sid === 'src_malformed' ? 2 : 3),
+    });
+    const allMedia = [
+      cameo,
+      unrenderable,
+      portrait,
+      foreignHeadstone,
+      directMedia,
+      malformedUriMedia,
+      bareFileMedia,
+    ];
+    const sel = selectInlineBiographyProofMedia({
+      blocks,
+      openingBlockCount: 2,
+      personId: 'p_subject',
+      cameoMediaId: 'med_cameo',
+      personMedia: allMedia,
+      mediaById: new Map(allMedia.map((m) => [m.id, m])),
+      mediaBySourceId: new Map([
+        ['src_direct', [directMedia]],
+        ['src_malformed', [malformedUriMedia]],
+        ['src_bare', [bareFileMedia]],
+      ]),
+      hasPortraitCameo: true,
+      isRenderableUri: (u) => Boolean(u && !u.startsWith('ftp://')),
+      imageDimensionsByFile: {
+        'http://127.0.0.1:4321/direct.jpg': { widthPx: 1200, heightPx: 800 },
+        '%E0%A4%A.jpg': { widthPx: 900, heightPx: 900 },
+        'bare-scan.jpg': { widthPx: 0, heightPx: 0 },
+      },
+    });
+    const ids = [...sel.embeddedMediaIds];
+    expect(ids).toContain('med_direct');
+    expect(ids.length).toBeGreaterThanOrEqual(2);
+    expect(ids).not.toContain('med_cameo');
+    expect(ids).not.toContain('med_bad');
+    expect(ids).not.toContain('med_port');
+    expect(ids).not.toContain('med_hs');
   });
 });

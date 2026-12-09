@@ -777,4 +777,75 @@ describe('bookPedigreeLayout — compact contour solver, DP plate packer, and tr
       }
     }
   });
+
+  it('exercises narrow-trim name wrapping, subtitle compaction tiers, column-zero callouts, spouse middle-name abbreviation, and long branch legend truncation', () => {
+    const longLegend: readonly BranchLegendEntry[] = [
+      {
+        id: 'long-a',
+        label: 'Extraordinarily Long Colonial Settlement Lineage Name Without Breaks (1600–1900)',
+        color: '#1B2A4A',
+      },
+      {
+        id: 'long-b',
+        label: 'UnbrokenSingleTokenBranchLegendLabelOverTwentyFourChars',
+        color: '#8C4A32',
+      },
+      {
+        id: 'paren-only',
+        label: '(1700–1800)',
+        color: '#2D6A4F',
+      },
+    ];
+
+    const variantCharts: AhnentafelPedigreeChart[] = [
+      {
+        ...makeSyntheticChart({
+          chartCode: 'Chart 1',
+          rootName: 'Supercalifragilisticexpialidocious',
+          ahnentafelNums: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15],
+          backRef: 'From Chart 0, #8 · Very Long Explanatory Continuation Note Beyond Card Width',
+          spouseChartRef:
+            'm. Alexander Bartholomew Cornelius Vandermolen · Chart 2 with a very long archival continuation note',
+          companionChartRef: 'Biological Line → Chart 1B with extra lineage detail',
+        }),
+        subtitle: 'Four-Generation Ancestor Pedigree · 15 documented ancestors · Generations I–IV',
+      },
+      {
+        ...makeSyntheticChart({
+          chartCode: 'Chart 2',
+          rootName: 'Elizabeth Catherine Montgomery-Fitzgerald-Alder',
+          ahnentafelNums: [1, 2, 3, 4, 5, 8, 9],
+          backRef: 'From Chart 1, #4 ({{CHART_PG:Chart 1}})',
+          spouseChartRef: 'm. Wilhelmina Josephine Frederika Koster',
+          companionChartRef: 'Adoptive Line (see Archive Section B)',
+        }),
+        subtitle: 'Four-Generation Continuation · 7 documented ancestors',
+      },
+      {
+        ...makeSyntheticChart({
+          chartCode: 'Chart 3',
+          rootName: 'Johannes Henriksson',
+          ahnentafelNums: [1, 2, 3],
+          backRef: 'UnbrokenCalloutWithoutSeparatorsOrParenthesesAtAll',
+          spouseChartRef: 'Partner Without Prefix Long Middle Name Surname · Chart 4 ({{CHART_PG:Chart 4}})',
+        }),
+        subtitle: 'Two-Generation Ancestor Pedigree · 3 documented ancestors',
+      },
+    ];
+
+    // Pack and render on narrowest trim (trade-6x9) and compact landscape (small-9x7-landscape)
+    for (const trimPreset of ['trade-6x9', 'small-9x7-landscape'] as const) {
+      const plates = packPedigreeChartsIntoPlates(variantCharts, { trimPreset });
+      expect(plates.length).toBeGreaterThanOrEqual(1);
+      for (const plate of plates) {
+        const svg = renderAhnentafelPedigreePlateSvg(plate, longLegend, { trimPreset });
+        expect(svg).toContain('<svg');
+        expect(svg).toContain('</svg>');
+      }
+      for (const ch of variantCharts) {
+        const singleSvg = renderAhnentafelPedigreeChartSvg(ch, longLegend, { trimPreset });
+        expect(singleSvg).toContain('<svg');
+      }
+    }
+  });
 });
