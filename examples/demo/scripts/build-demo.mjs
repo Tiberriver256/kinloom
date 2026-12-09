@@ -61,7 +61,6 @@ function isValidRasterImage(filePath) {
 async function generateMediaThumbnails(mediaItems) {
   const thumbUrlByFile = new Map();
   const seenFiles = new Set();
-  const jobs = [];
 
   for (const item of mediaItems) {
     const fileUrl = item.file;
@@ -90,27 +89,19 @@ async function generateMediaThumbnails(mediaItems) {
     }
 
     if (needsGenerate) {
-      jobs.push({ srcAbs, thumbAbs });
+      await sharp(srcAbs)
+        .rotate()
+        .resize({
+          width: THUMB_MAX_DIM,
+          height: THUMB_MAX_DIM,
+          fit: 'inside',
+          withoutEnlargement: true,
+        })
+        .jpeg({ quality: THUMB_JPEG_QUALITY, mozjpeg: true })
+        .toFile(thumbAbs);
     }
 
     thumbUrlByFile.set(fileUrl, thumbUrl);
-  }
-
-  if (jobs.length > 0) {
-    await Promise.all(
-      jobs.map(({ srcAbs, thumbAbs }) =>
-        sharp(srcAbs)
-          .rotate()
-          .resize({
-            width: THUMB_MAX_DIM,
-            height: THUMB_MAX_DIM,
-            fit: 'inside',
-            withoutEnlargement: true,
-          })
-          .jpeg({ quality: THUMB_JPEG_QUALITY, mozjpeg: true })
-          .toFile(thumbAbs)
-      )
-    );
   }
 
   return thumbUrlByFile;
