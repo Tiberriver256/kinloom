@@ -505,6 +505,8 @@
 .person-family-add-btn {
   display: inline-flex;
   align-items: center;
+  min-height: var(--control-height-min-pointer);
+  min-width: var(--control-height-min-pointer);
   padding: 2px 8px;
   border: 1px dashed var(--border-control);
   border-radius: var(--radius-control);
