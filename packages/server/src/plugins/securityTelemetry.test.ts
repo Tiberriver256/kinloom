@@ -324,10 +324,16 @@ describe('Security and abuse telemetry module (Issue #31)', () => {
     const matchingHttpForRate = httpRecords.find((r) => r.request_id === 'rate1234567890ab-ORD');
     expect(matchingHttpForRate?.status).toBe(429);
 
-    // 2. auth.magic_link.invalid_or_expired (API 400 + browser navigation 302)
+    // 2. auth.magic_link.invalid_or_expired (API 400 + browser navigation 303)
     const invalidMagicRes = await server.fetch(
-      new Request(`${ORIGIN}/api/auth/magic-link/verify?token=ml_secret_invalid_token_123456`, {
-        headers: { 'cf-ray': 'mlinv123456789ab-ORD' },
+      new Request(`${ORIGIN}/api/auth/magic-link/verify`, {
+        method: 'POST',
+        headers: {
+          origin: ORIGIN,
+          'content-type': 'application/json',
+          'cf-ray': 'mlinv123456789ab-ORD',
+        },
+        body: JSON.stringify({ token: 'ml_secret_invalid_token_123456' }),
       })
     );
     expect(invalidMagicRes.status).toBe(400);
@@ -337,22 +343,29 @@ describe('Security and abuse telemetry module (Issue #31)', () => {
       timestamp: '2026-06-15T12:00:00.000Z',
       level: 'warn',
       request_id: 'mlinv123456789ab-ORD',
-      method: 'GET',
+      method: 'POST',
       route: '/api/auth/magic-link/verify',
       status: 400,
       reason: 'invalid',
     });
 
     const browserMagicRes = await server.fetch(
-      new Request(`${ORIGIN}/api/auth/magic-link/verify?token=ml_secret_browser_token_123456`, {
-        headers: { accept: 'text/html', 'cf-ray': 'mlbrw123456789ab-ORD' },
+      new Request(`${ORIGIN}/api/auth/magic-link/verify`, {
+        method: 'POST',
+        headers: {
+          origin: ORIGIN,
+          accept: 'text/html',
+          'content-type': 'application/x-www-form-urlencoded',
+          'cf-ray': 'mlbrw123456789ab-ORD',
+        },
+        body: new URLSearchParams({ token: 'ml_secret_browser_token_123456' }).toString(),
       })
     );
-    expect(browserMagicRes.status).toBe(302);
+    expect(browserMagicRes.status).toBe(303);
     expect(securityRecords.at(-1)).toMatchObject({
       event_type: 'auth.magic_link.invalid_or_expired',
       request_id: 'mlbrw123456789ab-ORD',
-      status: 302,
+      status: 303,
       reason: 'invalid',
     });
 

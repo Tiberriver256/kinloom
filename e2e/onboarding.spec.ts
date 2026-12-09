@@ -78,7 +78,7 @@ test.describe('Issue #54 Onboarding checklist, Guide menu, and 360px mobile over
 
     // Interactive chapter picker + Try it now route navigation at 390x844
     await page.setViewportSize({ width: 390, height: 844 });
-    await tutorialModal.getByRole('button', { name: /Chapters \(/ }).click();
+    await tutorialModal.getByRole('button', { name: /All chapters/i }).click();
     await tutorialModal.getByRole('button', { name: /Exploring the Family Tree/ }).click();
     await expect(tutorialModal).toContainText('Switch between Chart View and List View');
     await tutorialModal.getByRole('button', { name: /Try it now:/ }).click();

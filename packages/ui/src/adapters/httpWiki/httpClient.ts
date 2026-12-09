@@ -1,4 +1,5 @@
 import type {
+  ArchiveCapabilities,
   EntityDiffSummary,
   EntityPayload,
   EntityType,
@@ -23,6 +24,8 @@ export interface HttpWikiDataSourceOptions {
   hasReadings?: boolean;
   /** Optional explicit manifest/capability gate for /data/media-checklist.json fetches. */
   hasMediaChecklist?: boolean;
+  /** Optional pre-hydrated capabilities from GET /api/bootstrap. */
+  initialCapabilities?: ArchiveCapabilities | undefined;
   fetchImpl?: typeof fetch;
 }
 

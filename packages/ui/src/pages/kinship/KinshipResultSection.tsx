@@ -3,6 +3,7 @@ import type React from 'react';
 import { Link } from 'react-router-dom';
 import { PersonPortrait } from '../../components/Atoms.js';
 import { scrollBehaviorForMotion } from '../../hooks/keyboardNav.js';
+import { buildAccessibleName } from '../../lib/accessibleName.js';
 import { cx, joinClasses } from '../../lib/cx.js';
 import type {
   KinshipSummaryPresentation,
@@ -44,11 +45,14 @@ const KinshipStatsRow: React.FC<KinshipStatsRowProps> = ({
         <Link
           to={`/time?year=${result.overlapYears.start}`}
           className={cx(kinshipStyles, 'kinship-overlap-link')}
-          aria-label={`Inspect family snapshot in ${result.overlapYears.start}`}
+          aria-label={buildAccessibleName(
+            `${result.overlapYears.start}–${result.overlapYears.end} (${result.overlapYears.durationYears} yrs)`,
+            `inspect family snapshot in ${result.overlapYears.start}`
+          )}
         >
           <div className={cx(kinshipStyles, 'kinship-stat-value')}>
             {result.overlapYears.start}–{result.overlapYears.end} (
-            {`${result.overlapYears.durationYears}\u00A0yrs`}) →
+            {`${result.overlapYears.durationYears}\u00A0yrs`}) <span aria-hidden="true">→</span>
           </div>
           {sparkline && (
             <KinshipOverlapSparklineSvg

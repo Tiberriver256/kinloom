@@ -16,6 +16,8 @@ Every write records a `change_kind` and short single-line title (`5..120` charac
 
 When editing in the web drawer, Kinloom infers the category automatically from the live diff and groups consecutive edits on the same person, source, and category within a 60-minute sliding idle window. When using the CLI (`kinloom sync`, `kinloom submit-batch`, `kinloom seed`, `kinloom upload-media`, or `kinloom stories publish`), pass `-m "<kind>: <title>"` or `--kind` and `--title`.
 
+Each compiled digest also includes a 14-day **Upcoming Family Milestones** block (historical birthdays, anniversaries, and memorials computed with `extractUpcomingMilestones`) and substitutes each subscriber's stored `display_name` into the salutation at delivery time (omitting the salutation cleanly when `display_name` is blank).
+
 ## Privacy & Consent Guarantees
 
 - **Fail-closed living-person privacy wall:** Weekly digests always compile against a `'public'`-mode archive bundle, even on private archives. Any living person, event with a living participant, narrative referencing a living person, or text surface matching a living relative's name is withheld automatically.

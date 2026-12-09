@@ -1,5 +1,5 @@
 /** @vitest-environment jsdom */
-import type { ArchiveBundle, KinloomSiteConfig } from '@kinloom/core';
+import type { ArchiveBundle, ArchiveDataSource, KinloomSiteConfig } from '@kinloom/core';
 import { compileArchive, parseKinloomConfig } from '@kinloom/core';
 import type React from 'react';
 import { act } from 'react';
@@ -9,6 +9,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ArchiveProvider } from '../context/ArchiveProvider.js';
 import { KinloomApp } from '../KinloomApp.js';
 import { NotFoundPage } from '../pages/NotFoundPage.js';
+import { createRecipesUiPlugin } from '../plugins/recipesPlugin.js';
+import { createStoriesUiPlugin } from '../plugins/storiesPlugin.js';
 import type { KinloomUiPlugin } from '../plugins/types.js';
 import { ExplorerTopBar } from './ExplorerTopBar.js';
 import { KinloomFooter } from './KinloomFooter.js';
@@ -521,5 +523,424 @@ describe('ScrollMemory, KinloomFooter aria-current, ExplorerTopBar menu actions,
       root.unmount();
     });
     container.remove();
+  });
+
+  it('overrides static shell titles on deep links, redacts living people, and clears stale titles across navigation', async () => {
+    const { bundle: compiledBundle } = compileArchive({
+      siteConfig,
+      mode: 'private',
+      people: [
+        {
+          id: 'p_sidney',
+          slug: 'sidney-jones',
+          full_name: 'Sidney Jones',
+          given_name: 'Sidney',
+          surname: 'Jones',
+          alt_names: [],
+          sex: 'F',
+          is_living: false,
+          birth_edtf: '1842',
+          death_edtf: '1915',
+          lineage_group: 'ancestor',
+          portrait_url: null,
+        },
+        {
+          id: 'p_living',
+          slug: 'alex-garcia',
+          full_name: 'Alex Garcia',
+          given_name: 'Alex',
+          surname: 'Garcia',
+          alt_names: [],
+          sex: 'M',
+          is_living: true,
+          birth_edtf: '1995',
+          death_edtf: '',
+          lineage_group: 'descendant',
+          portrait_url: null,
+        },
+        {
+          id: 'p_redacted',
+          slug: 'living-placeholder',
+          full_name: 'Living',
+          given_name: 'Living',
+          surname: '',
+          alt_names: [],
+          sex: 'U',
+          is_living: false,
+          birth_edtf: '',
+          death_edtf: '',
+          lineage_group: 'descendant',
+          portrait_url: null,
+        },
+      ],
+      places: [
+        {
+          id: 'pl_springfield',
+          slug: 'springfield',
+          name: 'Springfield',
+          full_name: 'Springfield, Sangamon County, Illinois',
+          place_type: 'town',
+          parent_id: null,
+          lat: 39.78,
+          lng: -89.65,
+        },
+      ],
+      events: [],
+      sources: [],
+      kinship: [],
+    });
+    const richBundle: ArchiveBundle = compiledBundle;
+
+    const container = document.createElement('div');
+    document.body.append(container);
+    const root = createRoot(container);
+
+    try {
+      // Deep link into /places overrides a pre-existing static HTML shell <title>
+      document.title = 'Static HTML Shell Title';
+      await act(async () => {
+        root.render(
+          <KinloomApp siteConfig={siteConfig} initialBundle={richBundle} initialEntries={['/places']} />
+        );
+      });
+      expect(document.title).toBe('Places — Alder Shell Archive');
+
+      // Deep link into /person/sidney-jones resolves deceased person's full name
+      document.title = 'Static HTML Shell Title';
+      await act(async () => {
+        root.render(
+          <KinloomApp
+            key="person-deceased"
+            siteConfig={siteConfig}
+            initialBundle={richBundle}
+            initialEntries={['/person/sidney-jones']}
+          />
+        );
+      });
+      await waitForLazySelector(container, 'h1');
+      expect(document.title).toBe('Sidney Jones — Alder Shell Archive');
+
+      // Living person (is_living: true) is redacted as 'Living Person' in document.title
+      await act(async () => {
+        root.render(
+          <KinloomApp
+            key="person-living"
+            siteConfig={siteConfig}
+            initialBundle={richBundle}
+            initialEntries={['/person/alex-garcia']}
+          />
+        );
+      });
+      await waitForLazySelector(container, 'h1');
+      expect(document.title).toBe('Living Person — Alder Shell Archive');
+      expect(document.title).not.toContain('Alex Garcia');
+
+      // Redacted placeholder (full_name === 'Living') is also titled 'Living Person'
+      await act(async () => {
+        root.render(
+          <KinloomApp
+            key="person-redacted"
+            siteConfig={siteConfig}
+            initialBundle={richBundle}
+            initialEntries={['/person/living-placeholder']}
+          />
+        );
+      });
+      await waitForLazySelector(container, 'h1');
+      expect(document.title).toBe('Living Person — Alder Shell Archive');
+
+      // Missing person slug sets Person Not Found
+      await act(async () => {
+        root.render(
+          <KinloomApp
+            key="person-missing"
+            siteConfig={siteConfig}
+            initialBundle={richBundle}
+            initialEntries={['/person/unknown-person']}
+          />
+        );
+      });
+      await waitForLazySelector(container, 'h1');
+      expect(document.title).toBe('Person Not Found — Alder Shell Archive');
+
+      // Place detail sets place.name and missing place sets Place Not Found
+      await act(async () => {
+        root.render(
+          <KinloomApp
+            key="place-found"
+            siteConfig={siteConfig}
+            initialBundle={richBundle}
+            initialEntries={['/place/springfield']}
+          />
+        );
+      });
+      await waitForLazySelector(container, 'h1');
+      expect(document.title).toBe('Springfield — Alder Shell Archive');
+
+      await act(async () => {
+        root.render(
+          <KinloomApp
+            key="place-missing"
+            siteConfig={siteConfig}
+            initialBundle={richBundle}
+            initialEntries={['/place/nowhere']}
+          />
+        );
+      });
+      await waitForLazySelector(container, 'h1');
+      expect(document.title).toBe('Place Not Found — Alder Shell Archive');
+
+      // Navigating from NotFoundPage to /places clears stale 404 title
+      await act(async () => {
+        root.render(
+          <KinloomApp
+            key="notfound-to-places"
+            siteConfig={siteConfig}
+            initialBundle={richBundle}
+            initialEntries={['/missing-page']}
+          />
+        );
+      });
+      expect(document.title).toBe('Page Not Found — Alder Shell Archive');
+      const placesLink = container.querySelector<HTMLAnchorElement>('main a[href="/places"]');
+      await act(async () => {
+        placesLink?.click();
+      });
+      expect(document.title).toBe('Places — Alder Shell Archive');
+
+      // Navigating from AiAssistantsPage back to / clears stale AI title
+      await act(async () => {
+        root.render(
+          <KinloomApp
+            key="ai-to-home"
+            siteConfig={siteConfig}
+            initialBundle={richBundle}
+            initialEntries={['/ai-assistants']}
+          />
+        );
+      });
+      await waitForLazySelector(container, 'h1');
+      expect(document.title).toBe('Use with an AI Assistant — Alder Shell Archive');
+      const backHomeLink = container.querySelector<HTMLAnchorElement>('a[href="/"]');
+      await act(async () => {
+        backHomeLink?.click();
+      });
+      expect(document.title).toBe('Alder Shell Archive');
+
+      // PrivateArchiveGate owns document.title while active, then target route title applies once unlocked
+      let signedIn = false;
+      const privateDataSource: ArchiveDataSource = {
+        loadArchive: async () => {
+          if (!signedIn) {
+            throw new Error('Authentication required');
+          }
+          return { bundle: richBundle, etag: null, notModified: false };
+        },
+        loadReadings: async () => null,
+        requestMagicLink: async () => ({ sent: true }),
+      };
+      await act(async () => {
+        root.render(
+          <KinloomApp
+            key="private-gate-flow"
+            siteConfig={siteConfig}
+            initialBundle={null}
+            dataSource={privateDataSource}
+            session={{
+              authenticated: false,
+              principal_kind: 'anonymous',
+            }}
+            initialEntries={['/places']}
+          />
+        );
+      });
+      await waitForLazySelector(container, 'h1');
+      expect(document.title).toBe('Sign In — Alder Shell Archive');
+
+      signedIn = true;
+      await act(async () => {
+        root.render(
+          <KinloomApp
+            key="private-gate-flow"
+            siteConfig={siteConfig}
+            initialBundle={richBundle}
+            dataSource={privateDataSource}
+            session={{
+              authenticated: true,
+              principal_kind: 'user',
+              role: 'viewer',
+              email: 'alex@example.com',
+            }}
+            initialEntries={['/places']}
+          />
+        );
+      });
+      expect(document.title).toBe('Places — Alder Shell Archive');
+    } finally {
+      act(() => {
+        root.unmount();
+      });
+      container.remove();
+    }
+  });
+
+  it('resolves plugin route pageTitle, navLabel fallback, and dynamic detail titles', async () => {
+    const customPlugin: KinloomUiPlugin = {
+      id: 'test-title-plugin',
+      name: 'Title Test Plugin',
+      routes: [
+        {
+          path: '/custom-nav-only',
+          navLabel: 'Nav Only View',
+          component: () => <main id="main-content">Nav Only</main>,
+        },
+        {
+          path: '/custom-untitled',
+          component: () => <main id="main-content">Untitled</main>,
+        },
+      ],
+    };
+
+    const recipesPlugin = createRecipesUiPlugin({
+      staticRecipes: [
+        {
+          id: 'rec_1',
+          slug: 'buttermilk-biscuits',
+          title: 'Buttermilk Biscuits',
+          summary: 'Flaky heirloom biscuits.',
+          course: 'bread',
+          servings: '12 biscuits',
+          prep_minutes: 15,
+          cook_minutes: 12,
+          provenance_note: 'Handwritten recipe card.',
+          source_era: '1920s',
+          attributed_person_id: null,
+          attributed_person: null,
+          ingredients: [{ id: 'i1', quantity: '2', unit: 'cups', item: 'flour', note: '', group: '' }],
+          steps: [{ id: 's1', instruction: 'Bake at 425F.', note: '' }],
+          story_md: '',
+          tags: ['baking'],
+          cover_photo_id: null,
+          cover_photo_url: null,
+          star_count: 0,
+          comment_count: 0,
+          viewer_has_starred: false,
+          version: 1,
+          created_by_name: 'Steward',
+          updated_by_name: 'Steward',
+          created_at: '2026-01-01T00:00:00Z',
+          updated_at: '2026-01-01T00:00:00Z',
+        },
+      ],
+    });
+
+    const storiesPlugin = createStoriesUiPlugin({
+      staticStories: [
+        {
+          schemaVersion: 1,
+          id: 'story_1',
+          slug: 'prairie-crossing',
+          personId: 'p_sidney',
+          title: 'The Prairie Crossing',
+          summary: 'A documented 1852 journey.',
+          format: 'scroll',
+          beats: [
+            {
+              id: 'b1',
+              key: 'b1',
+              title: 'Departure',
+              body: 'Setting out in April.',
+              caption: 'Trail journal entry',
+              citationIds: [],
+            },
+          ],
+          citations: [],
+        },
+      ],
+    });
+
+    const plugins = [customPlugin, recipesPlugin, storiesPlugin];
+    const container = document.createElement('div');
+    document.body.append(container);
+    const root = createRoot(container);
+
+    try {
+      // Plugin route omitting pageTitle falls back to navLabel
+      await act(async () => {
+        root.render(
+          <KinloomApp
+            key="plugin-nav-fallback"
+            siteConfig={siteConfig}
+            initialBundle={sampleBundle}
+            plugins={plugins}
+            initialEntries={['/custom-nav-only']}
+          />
+        );
+      });
+      expect(document.title).toBe('Nav Only View — Alder Shell Archive');
+
+      // Plugin route omitting both pageTitle and navLabel falls back to siteTitle
+      await act(async () => {
+        root.render(
+          <KinloomApp
+            key="plugin-untitled-fallback"
+            siteConfig={siteConfig}
+            initialBundle={sampleBundle}
+            plugins={plugins}
+            initialEntries={['/custom-untitled']}
+          />
+        );
+      });
+      expect(document.title).toBe('Alder Shell Archive');
+
+      // Built-in recipes catalog uses plugin pageTitle
+      await act(async () => {
+        root.render(
+          <KinloomApp
+            key="recipes-catalog"
+            siteConfig={siteConfig}
+            initialBundle={sampleBundle}
+            plugins={plugins}
+            initialEntries={['/recipes']}
+          />
+        );
+      });
+      expect(document.title).toBe('Family Recipe Box — Alder Shell Archive');
+
+      // RecipeDetailPage overrides with loaded recipe title
+      await act(async () => {
+        root.render(
+          <KinloomApp
+            key="recipe-detail"
+            siteConfig={siteConfig}
+            initialBundle={sampleBundle}
+            plugins={plugins}
+            initialEntries={['/recipes/buttermilk-biscuits']}
+          />
+        );
+      });
+      await waitForLazySelector(container, 'article');
+      expect(document.title).toBe('Buttermilk Biscuits — Alder Shell Archive');
+
+      // StoryPlayerPage overrides with loaded story title
+      await act(async () => {
+        root.render(
+          <KinloomApp
+            key="story-detail"
+            siteConfig={siteConfig}
+            initialBundle={sampleBundle}
+            plugins={plugins}
+            initialEntries={['/stories/prairie-crossing']}
+          />
+        );
+      });
+      await waitForLazySelector(container, 'h1');
+      expect(document.title).toBe('The Prairie Crossing — Alder Shell Archive');
+    } finally {
+      act(() => {
+        root.unmount();
+      });
+      container.remove();
+    }
   });
 });

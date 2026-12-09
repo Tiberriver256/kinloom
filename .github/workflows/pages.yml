@@ -37,6 +37,7 @@ jobs:
       - name: Build workspace packages
         env:
           VITE_BASE_PATH: /kinloom/
+          VITE_CANONICAL_ORIGIN: https://tiberriver256.github.io
         run: npm run build
 
       - name: Build archival PDF book for Abraham Lincoln demo
@@ -45,6 +46,7 @@ jobs:
       - name: Rebuild demo bundle with generated archival PDF book
         env:
           VITE_BASE_PATH: /kinloom/
+          VITE_CANONICAL_ORIGIN: https://tiberriver256.github.io
         run: npm run build --workspace=@kinloom/demo
 
       - name: Add SPA 404 fallback

@@ -307,26 +307,32 @@ export async function compileBatchSubmissionOps(
     }
   }
 
-  const dupCheckPromise = deps.repository.listRevisionBatchesByIds
-    ? deps.repository.listRevisionBatchesByIds([batchId])
-    : null;
-
   let initialLivingIds: ReadonlySet<string>;
   let headRevisionId: RevisionId;
   let prefetchedRows: Map<string, StoredEntityRecord | null>;
 
   if (deps.repository.prefetchWriteContext) {
-    const [existingBatches, ctx] = await Promise.all([
-      dupCheckPromise,
-      deps.repository.prefetchWriteContext(prefetchKeys),
-    ]);
-    if (existingBatches?.has(batchId)) {
+    const ctx = await deps.repository.prefetchWriteContext(prefetchKeys, { checkBatchId: batchId });
+    if (ctx.batchIdExists === true) {
       throw new KinloomHttpError(409, 'DUPLICATE_BATCH_ID', `Batch '${batchId}' has already been submitted.`);
+    }
+    if (ctx.batchIdExists === undefined && deps.repository.listRevisionBatchesByIds) {
+      const existingBatches = await deps.repository.listRevisionBatchesByIds([batchId]);
+      if (existingBatches.has(batchId)) {
+        throw new KinloomHttpError(
+          409,
+          'DUPLICATE_BATCH_ID',
+          `Batch '${batchId}' has already been submitted.`
+        );
+      }
     }
     initialLivingIds = ctx.livingPersonIds;
     headRevisionId = ctx.headRevisionId;
     prefetchedRows = ctx.entities;
   } else {
+    const dupCheckPromise = deps.repository.listRevisionBatchesByIds
+      ? deps.repository.listRevisionBatchesByIds([batchId])
+      : null;
     const [existingBatches, living, head, rows] = await Promise.all([
       dupCheckPromise,
       deps.repository.getLivingPersonIds(),

@@ -256,7 +256,7 @@ describe('ExplorerTopBar theme toggle, persistence, OS tracking, and cross-tab s
     );
     const darkOption = container.querySelector<HTMLButtonElement>('[role="radio"][aria-label="Dark theme"]');
     const systemOption = container.querySelector<HTMLButtonElement>(
-      '[role="radio"][aria-label="System theme (currently dark)"]'
+      '[role="radio"][aria-label="System (dark) theme"]'
     );
     expect(lightOption?.getAttribute('aria-checked')).toBe('false');
     expect(darkOption?.getAttribute('aria-checked')).toBe('false');

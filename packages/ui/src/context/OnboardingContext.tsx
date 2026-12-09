@@ -1,6 +1,7 @@
 import {
   type ChecklistVisibility,
   type OnboardingRole,
+  type OnboardingSessionResponse,
   resolveOnboardingRole,
   type UserOnboardingState,
 } from '@kinloom/core';
@@ -68,7 +69,10 @@ export interface OnboardingContextValue {
 
 const OnboardingContext = createContext<OnboardingContextValue | null>(null);
 
-export const OnboardingProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+export const OnboardingProvider: React.FC<{
+  children: React.ReactNode;
+  initialOnboarding?: OnboardingSessionResponse | undefined;
+}> = ({ children, initialOnboarding }) => {
   const { bundle, siteConfig, baseUrl, session, capabilities, dataSource } = useArchiveData();
   const {
     plugins,
@@ -101,6 +105,7 @@ export const OnboardingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     sessionEmail: session?.email,
     dataSource,
     role,
+    initialOnboarding,
   });
 
   // Auto-complete source inspection signal when an editor opens SourceReaderDrawer.

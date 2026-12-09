@@ -7,6 +7,8 @@ import { ArchivalMarkdown } from '../../components/ArchivalMarkdown.js';
 import { ArchivalEmptyState, ArchivalTagPill, ArchivalToast } from '../../components/ArchivalPrimitives.js';
 import { ExplorerTopBar } from '../../components/ExplorerTopBar.js';
 import { KinloomFooter } from '../../components/KinloomFooter.js';
+import { useArchiveData } from '../../context/ArchiveDataContext.js';
+import { useDocumentTitle } from '../../hooks/useDocumentTitle.js';
 import { cx } from '../../lib/cx.js';
 import type { UiRecipeDetailResponse } from '../../lib/recipesModel.js';
 import { RecipeCommentsSection } from './RecipeCommentsSection.js';
@@ -173,6 +175,7 @@ const RecipeDetailArticle: React.FC<{
 
 export const RecipeDetailPage: React.FC = () => {
   const { slug } = useParams<{ slug: string }>();
+  const { siteConfig } = useArchiveData();
   const [activePhotoIndex, setActivePhotoIndex] = useState<number | null>(null);
 
   const handleResetLightbox = useCallback(() => {
@@ -181,6 +184,12 @@ export const RecipeDetailPage: React.FC = () => {
 
   const state = useRecipeDetail(slug, handleResetLightbox);
   const photosMgr = useRecipePhotosManager(state.client, state.detail, state.setDetail, handleResetLightbox);
+
+  const recipePageTitle = state.detail?.recipe.title ?? (state.notFound ? 'Recipe Not Found' : undefined);
+  useDocumentTitle(recipePageTitle, {
+    siteTitle: siteConfig.site.title,
+    enabled: !state.loading && Boolean(recipePageTitle),
+  });
 
   const handlePrint = (): void => {
     if (typeof window !== 'undefined' && typeof window.print === 'function') {

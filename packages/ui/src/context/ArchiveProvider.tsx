@@ -1,3 +1,4 @@
+import type { OnboardingSessionResponse } from '@kinloom/core';
 import type React from 'react';
 import { KinloomPluginProvider } from '../plugins/PluginContext.js';
 import type { KinloomUiPlugin } from '../plugins/types.js';
@@ -8,13 +9,19 @@ import { OnboardingProvider } from './OnboardingContext.js';
 
 export interface ArchiveProviderProps extends ArchiveDataProviderProps {
   plugins?: readonly KinloomUiPlugin[] | undefined;
+  initialOnboarding?: OnboardingSessionResponse | undefined;
 }
 
-export const ArchiveProvider: React.FC<ArchiveProviderProps> = ({ children, plugins, ...dataProps }) => (
+export const ArchiveProvider: React.FC<ArchiveProviderProps> = ({
+  children,
+  plugins,
+  initialOnboarding,
+  ...dataProps
+}) => (
   <ArchiveDataProvider {...dataProps}>
     <KinloomPluginProvider plugins={plugins}>
       <ArchiveUiProvider>
-        <OnboardingProvider>{children}</OnboardingProvider>
+        <OnboardingProvider initialOnboarding={initialOnboarding}>{children}</OnboardingProvider>
       </ArchiveUiProvider>
     </KinloomPluginProvider>
   </ArchiveDataProvider>
