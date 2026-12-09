@@ -132,8 +132,35 @@ describe('magic_links.next_path persistence and redirect round-trip (P2a.2)', ()
     const stored = await repo.getMagicLink?.(await sha256Hex(rawToken!));
     expect(stored?.next_path).toBe('/person/arthur-jones?tab=timeline');
 
-    // Simulate mobile in-app browser / email client stripping ?next= from verify URL
-    const verifyRes = await server.fetch(
+    // Simulate email scanner HEAD and GET prefetches (must NOT consume the token)
+    const headRes = await server.fetch(
+      new Request(
+        `https://archive.jones.example/api/auth/magic-link/verify?token=${encodeURIComponent(rawToken!)}`,
+        { method: 'HEAD' }
+      )
+    );
+    expect(headRes.status).toBe(200);
+    expect(headRes.headers.get('cache-control')).toBe('private, no-store');
+    expect(headRes.headers.get('referrer-policy')).toBe('no-referrer');
+    expect(headRes.headers.get('x-robots-tag')).toBe('noindex, nofollow');
+    expect(await headRes.text()).toBe('');
+
+    const botGetRes = await server.fetch(
+      new Request(
+        `https://archive.jones.example/api/auth/magic-link/verify?token=${encodeURIComponent(rawToken!)}`,
+        {
+          method: 'GET',
+          headers: { 'user-agent': 'Slackbot-LinkExpanding 1.0 (+https://api.slack.com/robots)' },
+        }
+      )
+    );
+    expect(botGetRes.status).toBe(200);
+    expect(botGetRes.headers.get('cache-control')).toBe('private, no-store');
+    expect(botGetRes.headers.get('referrer-policy')).toBe('no-referrer');
+    expect(botGetRes.headers.get('x-robots-tag')).toBe('noindex, nofollow');
+    expect(await botGetRes.text()).not.toContain(rawToken!);
+
+    const interstitialRes = await server.fetch(
       new Request(
         `https://archive.jones.example/api/auth/magic-link/verify?token=${encodeURIComponent(rawToken!)}`,
         {
@@ -142,9 +169,75 @@ describe('magic_links.next_path persistence and redirect round-trip (P2a.2)', ()
         }
       )
     );
-    expect(verifyRes.status).toBe(302);
+    expect(interstitialRes.status).toBe(200);
+    expect(interstitialRes.headers.get('content-type')).toContain('text/html');
+    expect(interstitialRes.headers.get('cache-control')).toBe('private, no-store');
+    expect(interstitialRes.headers.get('referrer-policy')).toBe('no-referrer');
+    expect(interstitialRes.headers.get('x-robots-tag')).toBe('noindex, nofollow');
+    const interstitialHtml = await interstitialRes.text();
+    expect(interstitialHtml).toContain(
+      '<form class="kl-form" method="POST" action="/api/auth/magic-link/verify">'
+    );
+    expect(interstitialHtml).toContain(`name="token" value="${rawToken!}"`);
+    expect(interstitialHtml).toContain('name="next" value="/"');
+    expect(interstitialHtml).toContain('Continue to The Jones Family Archive');
+    expect(interstitialHtml).not.toContain('<script');
+    expect(interstitialHtml).not.toContain('member@jones.example');
+
+    // Token must still be unconsumed after HEAD, bot GET, and browser GET
+    const stillUnused = await repo.getMagicLink?.(await sha256Hex(rawToken!));
+    expect(stillUnused?.used_at).toBeNull();
+
+    // Cross-origin POST (including opaque Origin: null without Sec-Fetch-Site: same-origin) must fail with 403
+    const csrfRes = await server.fetch(
+      new Request('https://archive.jones.example/api/auth/magic-link/verify', {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/x-www-form-urlencoded',
+          origin: 'https://evil.example',
+          accept: 'text/html',
+        },
+        body: new URLSearchParams({ token: rawToken!, next: '/' }).toString(),
+      })
+    );
+    expect(csrfRes.status).toBe(403);
+    expect(await csrfRes.json()).toMatchObject({
+      error: { code: 'CSRF_ORIGIN_MISMATCH' },
+    });
+
+    const nullCrossSiteRes = await server.fetch(
+      new Request('https://archive.jones.example/api/auth/magic-link/verify', {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/x-www-form-urlencoded',
+          origin: 'null',
+          'sec-fetch-site': 'cross-site',
+          accept: 'text/html',
+        },
+        body: new URLSearchParams({ token: rawToken!, next: '/' }).toString(),
+      })
+    );
+    expect(nullCrossSiteRes.status).toBe(403);
+    expect((await repo.getMagicLink?.(await sha256Hex(rawToken!)))?.used_at).toBeNull();
+
+    // Same-origin POST (including Origin: null + Sec-Fetch-Site: same-origin from Referrer-Policy: no-referrer)
+    // consumes token and redirects (303) to persisted next_path even when ?next= was stripped
+    const verifyRes = await server.fetch(
+      new Request('https://archive.jones.example/api/auth/magic-link/verify', {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/x-www-form-urlencoded',
+          origin: 'null',
+          'sec-fetch-site': 'same-origin',
+          accept: 'text/html',
+        },
+        body: new URLSearchParams({ token: rawToken!, next: '/' }).toString(),
+      })
+    );
+    expect(verifyRes.status).toBe(303);
     expect(verifyRes.headers.get('location')).toBe('/person/arthur-jones?tab=timeline');
     expect(verifyRes.headers.get('set-cookie')).toContain('__Host-kinloom_session=');
+    expect((await repo.getMagicLink?.(await sha256Hex(rawToken!)))?.used_at).not.toBeNull();
   });
 
   it('drops invalid next values on magic-link request and redirects to /', async () => {

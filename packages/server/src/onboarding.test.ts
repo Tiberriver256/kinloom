@@ -51,9 +51,16 @@ describe('@kinloom/server onboarding endpoints and first-login capture (#54)', (
     expect(ports.emailSender.sentMessages).toHaveLength(1);
     const verifyUrl = ports.emailSender.sentMessages[0]!.magicLinkUrl;
 
-    // Complete magic-link verify (touches last_login_at AND records first_login_pending = true)
-    const verifyRes = await server.fetch(new Request(verifyUrl, { method: 'GET' }));
-    expect(verifyRes.status).toBe(302);
+    // Complete magic-link verify via POST (touches last_login_at AND records first_login_pending = true)
+    const verifyToken1 = new URL(verifyUrl).searchParams.get('token') ?? '';
+    const verifyRes = await server.fetch(
+      new Request(`${CONTRACT_TEST_ORIGIN}/api/auth/magic-link/verify`, {
+        method: 'POST',
+        headers: { origin: CONTRACT_TEST_ORIGIN, 'content-type': 'application/json' },
+        body: JSON.stringify({ token: verifyToken1 }),
+      })
+    );
+    expect(verifyRes.status).toBe(303);
     const setCookie = verifyRes.headers.get('set-cookie') ?? '';
     const sessionCookie = setCookie.split(';')[0];
     expect(sessionCookie).toContain(getSessionCookieName(true));
@@ -107,8 +114,16 @@ describe('@kinloom/server onboarding endpoints and first-login capture (#54)', (
       })
     );
     expect(req2.status).toBe(202);
-    const verify2 = await server.fetch(new Request(ports.emailSender.sentMessages[1]!.magicLinkUrl));
-    expect(verify2.status).toBe(302);
+    const verifyToken2 =
+      new URL(ports.emailSender.sentMessages[1]!.magicLinkUrl).searchParams.get('token') ?? '';
+    const verify2 = await server.fetch(
+      new Request(`${CONTRACT_TEST_ORIGIN}/api/auth/magic-link/verify`, {
+        method: 'POST',
+        headers: { origin: CONTRACT_TEST_ORIGIN, 'content-type': 'application/json' },
+        body: JSON.stringify({ token: verifyToken2 }),
+      })
+    );
+    expect(verify2.status).toBe(303);
     const cookie2 = (verify2.headers.get('set-cookie') ?? '').split(';')[0];
 
     const get2 = await server.fetch(

@@ -532,7 +532,7 @@ describe('CloudflareEmailSender branch coverage', () => {
       magicLinkUrl: 'https://alder.test/auth/verify?token=abc',
       expiresMinutes: 15,
     });
-    expect(mimeNoAt).toContain('@familyloom.org>');
+    expect(mimeNoAt).toContain('@kinloom.org>');
     expect(mimeNoAt).toContain('Date: ');
 
     const mimeTrailingAt = buildMagicLinkMimeMessage({
@@ -543,7 +543,7 @@ describe('CloudflareEmailSender branch coverage', () => {
       expiresMinutes: 15,
       now: new Date('2026-11-26T12:00:00.000Z'),
     });
-    expect(mimeTrailingAt).toContain('@familyloom.org>');
+    expect(mimeTrailingAt).toContain('@kinloom.org>');
   });
 
   it('rethrows KinloomHttpError directly and handles non-Error throws, empty magicLinkUrl, and invalid error codes', async () => {
