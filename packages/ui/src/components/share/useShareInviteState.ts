@@ -9,7 +9,11 @@ function normalizeBasePrefix(baseUrl?: string): string {
     return '';
   }
   const withLeadingSlash = trimmed.startsWith('/') ? trimmed : `/${trimmed}`;
-  return withLeadingSlash.replace(/\/+$/, '');
+  let end = withLeadingSlash.length;
+  while (end > 0 && withLeadingSlash.charCodeAt(end - 1) === 47) {
+    end -= 1;
+  }
+  return withLeadingSlash.slice(0, end);
 }
 
 export function buildPlainUrl(targetPath?: string, baseUrl?: string): string {

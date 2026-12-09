@@ -927,6 +927,8 @@ describe('shareHelpers & ShareInviteModal (#129)', () => {
     );
     expect(buildPlainUrl('/', '/kinloom/')).toBe(`${origin}/kinloom/`);
     expect(buildPlainUrl('/', '/kinloom')).toBe(`${origin}/kinloom/`);
+    expect(buildPlainUrl('/', '/kinloom///')).toBe(`${origin}/kinloom/`);
+    expect(buildPlainUrl('/', '///')).toBe(`${origin}/`);
     expect(buildPlainUrl('/person/sidney-jones', 'kinloom/')).toBe(`${origin}/kinloom/person/sidney-jones`);
     expect(buildPlainUrl('/person/sidney-jones?tab=timeline', '/kinloom/')).toBe(
       `${origin}/kinloom/person/sidney-jones?tab=timeline`
