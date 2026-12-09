@@ -10,6 +10,7 @@ import { ArchiveProvider } from '../context/ArchiveProvider.js';
 import { InvitesSection } from '../pages/admin/InvitesSection.js';
 import { ShareInviteModal } from './ShareInviteModal.js';
 import { SharePageButton } from './SharePageButton.js';
+import { buildPlainUrl } from './share/useShareInviteState.js';
 import {
   buildMailtoUrl,
   buildShareCopy,
@@ -1093,5 +1094,208 @@ describe('shareHelpers & ShareInviteModal (#129)', () => {
     expect(document.body.querySelector('[data-testid="share-og-living-note"]')?.textContent).toContain(
       'generic archive card'
     );
+  });
+
+  it('prepends normalized baseUrl in buildPlainUrl, ShareInviteModal, and SharePageButton without double-prepending', async () => {
+    const origin = window.location.origin;
+
+    expect(buildPlainUrl('/', '/')).toBe(`${origin}/`);
+    expect(buildPlainUrl('/person/sidney-jones?tab=timeline', '/')).toBe(
+      `${origin}/person/sidney-jones?tab=timeline`
+    );
+    expect(buildPlainUrl('/', '/kinloom/')).toBe(`${origin}/kinloom/`);
+    expect(buildPlainUrl('/', '/kinloom')).toBe(`${origin}/kinloom/`);
+    expect(buildPlainUrl('/', '/kinloom///')).toBe(`${origin}/kinloom/`);
+    expect(buildPlainUrl('/', '///')).toBe(`${origin}/`);
+    expect(buildPlainUrl('/person/sidney-jones', 'kinloom/')).toBe(`${origin}/kinloom/person/sidney-jones`);
+    expect(buildPlainUrl('/person/sidney-jones?tab=timeline', '/kinloom/')).toBe(
+      `${origin}/kinloom/person/sidney-jones?tab=timeline`
+    );
+
+    const prevPath = `${window.location.pathname}${window.location.search}`;
+    window.history.pushState({}, '', '/kinloom/person/sidney-jones');
+    try {
+      expect(buildPlainUrl(undefined, '/kinloom/')).toBe(`${origin}/kinloom/person/sidney-jones`);
+    } finally {
+      window.history.pushState({}, '', prevPath || '/');
+    }
+
+    const origMatchMedia = window.matchMedia;
+    window.matchMedia = vi.fn().mockReturnValue({ matches: true }) as unknown as typeof window.matchMedia;
+    const shareMock = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, 'share', { configurable: true, value: shareMock });
+    Object.defineProperty(navigator, 'canShare', { configurable: true, value: undefined });
+
+    const container = document.createElement('div');
+    document.body.append(container);
+    const root = createRoot(container);
+    cleanups.push(() => {
+      act(() => root.unmount());
+      container.remove();
+      window.matchMedia = origMatchMedia;
+    });
+
+    // SharePageButton on mobile public archive with subpath baseUrl="/kinloom/"
+    await act(async () => {
+      root.render(
+        <MemoryRouter initialEntries={['/person/sidney-jones?tab=timeline']}>
+          <ArchiveProvider
+            siteConfig={siteConfig}
+            baseUrl="/kinloom/"
+            initialBundle={publicBundle}
+            dataSource={{
+              loadArchive: async () => ({ bundle: publicBundle, etag: '"r1"', notModified: false }),
+              loadReadings: async () => null,
+            }}
+          >
+            <SharePageButton pageTitle="Sidney Jones" />
+          </ArchiveProvider>
+        </MemoryRouter>
+      );
+      await Promise.resolve();
+    });
+
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('[data-testid="share-page-btn"]')?.click();
+      await Promise.resolve();
+    });
+    expect(shareMock).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        url: `${origin}/kinloom/person/sidney-jones?tab=timeline`,
+      })
+    );
+
+    // SharePageButton on mobile public archive with root baseUrl="/"
+    await act(async () => {
+      root.render(
+        <MemoryRouter initialEntries={['/person/sidney-jones?tab=timeline']}>
+          <ArchiveProvider
+            siteConfig={siteConfig}
+            baseUrl="/"
+            initialBundle={publicBundle}
+            dataSource={{
+              loadArchive: async () => ({ bundle: publicBundle, etag: '"r1"', notModified: false }),
+              loadReadings: async () => null,
+            }}
+          >
+            <SharePageButton pageTitle="Sidney Jones" />
+          </ArchiveProvider>
+        </MemoryRouter>
+      );
+      await Promise.resolve();
+    });
+
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('[data-testid="share-page-btn"]')?.click();
+      await Promise.resolve();
+    });
+    expect(shareMock).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        url: `${origin}/person/sidney-jones?tab=timeline`,
+      })
+    );
+
+    // ShareInviteModal on subpath baseUrl="/kinloom/" uses prefixed plainUrl while keeping app-relative next for invite minting
+    Object.defineProperty(navigator, 'share', { configurable: true, value: undefined });
+    const clipboardSpy = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText: clipboardSpy },
+    });
+    const getOrCreatePersonalShareInvite = vi.fn(async () => ({
+      invite: {
+        token: 'inv_subpath_1',
+        label: 'Shared by Alex',
+        created_by: 'alex@example.com',
+        created_at: '2026-11-29T00:00:00Z',
+        expires_at: '2026-12-29T00:00:00Z',
+        revoked_at: null,
+        uses: 0,
+        last_used_at: null,
+      },
+      invite_url: 'https://archive.example.com/kinloom/invite/inv_subpath_1',
+      share_url: 'https://archive.example.com/kinloom/invite/inv_subpath_1?next=%2Fperson%2Fsidney-jones',
+      reused: false,
+    }));
+
+    await act(async () => {
+      root.render(
+        <MemoryRouter initialEntries={['/person/sidney-jones?tab=timeline']}>
+          <ArchiveProvider
+            key="private-subpath"
+            siteConfig={siteConfig}
+            baseUrl="/kinloom/"
+            initialBundle={privateBundle}
+            dataSource={{
+              loadArchive: async () => ({ bundle: privateBundle, etag: '"r1"', notModified: false }),
+              loadReadings: async () => null,
+              getOrCreatePersonalShareInvite,
+            }}
+            session={{
+              authenticated: true,
+              principal_kind: 'user',
+              email: 'alex@example.com',
+              displayName: 'Alex Garcia',
+              role: 'editor',
+            }}
+          >
+            <ShareInviteModal
+              open={true}
+              onClose={() => {}}
+              mode="page"
+              targetPath="/person/sidney-jones?tab=timeline"
+              pageTitle="Sidney Jones"
+            />
+          </ArchiveProvider>
+        </MemoryRouter>
+      );
+      await Promise.resolve();
+    });
+
+    expect(getOrCreatePersonalShareInvite).toHaveBeenCalledWith({
+      next: '/person/sidney-jones?tab=timeline',
+    });
+
+    const memberLinkRadio = [...document.body.querySelectorAll<HTMLButtonElement>('[role="radio"]')].find(
+      (r) => r.textContent?.includes('Has an Account')
+    );
+    act(() => {
+      memberLinkRadio?.click();
+    });
+    const copyBtn = document.body.querySelector<HTMLButtonElement>('[data-testid="share-copy-link-btn"]');
+    await act(async () => {
+      copyBtn?.click();
+      await Promise.resolve();
+    });
+    expect(clipboardSpy).toHaveBeenCalledWith(`${origin}/kinloom/person/sidney-jones?tab=timeline`);
+
+    // Archive mode on subpath baseUrl="/kinloom/" resolves to ${origin}/kinloom/
+    await act(async () => {
+      root.render(
+        <MemoryRouter initialEntries={['/']}>
+          <ArchiveProvider
+            key="public-subpath-archive"
+            siteConfig={siteConfig}
+            baseUrl="/kinloom/"
+            initialBundle={publicBundle}
+            dataSource={{
+              loadArchive: async () => ({ bundle: publicBundle, etag: '"r1"', notModified: false }),
+              loadReadings: async () => null,
+            }}
+          >
+            <ShareInviteModal open={true} onClose={() => {}} mode="archive" />
+          </ArchiveProvider>
+        </MemoryRouter>
+      );
+      await Promise.resolve();
+    });
+    const archiveCopyBtn = document.body.querySelector<HTMLButtonElement>(
+      '[data-testid="share-copy-link-btn"]'
+    );
+    await act(async () => {
+      archiveCopyBtn?.click();
+      await Promise.resolve();
+    });
+    expect(clipboardSpy).toHaveBeenLastCalledWith(`${origin}/kinloom/`);
   });
 });
