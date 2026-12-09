@@ -203,15 +203,21 @@ export interface DynamicOgRequestOptions {
   readonly siteConfig: KinloomSiteConfig;
   readonly repository: Pick<EntityReadStore, 'getEntity'>;
   readonly clock?: Clock;
+  readonly mode?: 'private' | 'public';
 }
 
-function buildSvgResponse(svg: string, headOnly: boolean, isSecure: boolean): Response {
+function buildSvgResponse(
+  svg: string,
+  headOnly: boolean,
+  isSecure: boolean,
+  cacheControl = 'public, max-age=3600'
+): Response {
   return applySecurityHeaders(
     new Response(headOnly ? null : svg, {
       status: 200,
       headers: {
         'content-type': 'image/svg+xml; charset=utf-8',
-        'cache-control': 'public, max-age=3600',
+        'cache-control': cacheControl,
         'referrer-policy': 'same-origin',
       },
     }),
@@ -219,33 +225,42 @@ function buildSvgResponse(svg: string, headOnly: boolean, isSecure: boolean): Re
   );
 }
 
+function renderSiteOgCardSvg(spec: ReturnType<typeof resolveBrandSpec>): string {
+  return renderOgCardSvg({
+    title: spec.title,
+    subtitle: spec.subtitle,
+    metadataLine: spec.metadataLine,
+    footerCredit: spec.footerCredit,
+    surface: spec.surface,
+    accent: spec.accent,
+  });
+}
+
 /**
  * Renders privacy-safe dynamic 1200x630 Open Graph SVG cards for:
  *   - GET /og/site.svg
- *   - GET /og/person/:id.svg (strictly falls back to site OG card if person is living or not found)
+ *   - GET /og/person/:id.svg (fails closed to the generic site OG card with `private, no-store`
+ *     when archive `mode` is `'private'` or omitted, and strictly falls back to the site OG card
+ *     in `'public'` mode if the person is living, soft-deleted, or not found)
  *
  * Returns null if the pathname does not match an OG route.
  */
 export async function handleDynamicOgRequest(options: DynamicOgRequestOptions): Promise<Response | null> {
-  const { pathname, headOnly, isSecure, siteConfig, repository, clock } = options;
+  const { pathname, headOnly, isSecure, siteConfig, repository, clock, mode = 'private' } = options;
   const spec = resolveBrandSpec(siteConfig);
 
   if (pathname === '/og/site.svg') {
-    const svg = renderOgCardSvg({
-      title: spec.title,
-      subtitle: spec.subtitle,
-      metadataLine: spec.metadataLine,
-      footerCredit: spec.footerCredit,
-      surface: spec.surface,
-      accent: spec.accent,
-    });
-    return buildSvgResponse(svg, headOnly, isSecure);
+    return buildSvgResponse(renderSiteOgCardSvg(spec), headOnly, isSecure);
   }
 
   const personMatch = pathname.match(/^\/og\/person\/([^/]+)\.svg$/);
   const rawPersonId = personMatch?.[1];
   if (!rawPersonId) {
     return null;
+  }
+
+  if (mode === 'private') {
+    return buildSvgResponse(renderSiteOgCardSvg(spec), headOnly, isSecure, 'private, no-store');
   }
 
   let personId: string;
@@ -267,15 +282,7 @@ export async function handleDynamicOgRequest(options: DynamicOgRequestOptions): 
 
   // Living or missing people strictly render the generic site-level OG card
   if (!person || ogMeta.redacted) {
-    const fallbackSvg = renderOgCardSvg({
-      title: spec.title,
-      subtitle: spec.subtitle,
-      metadataLine: spec.metadataLine,
-      footerCredit: spec.footerCredit,
-      surface: spec.surface,
-      accent: spec.accent,
-    });
-    return buildSvgResponse(fallbackSvg, headOnly, isSecure);
+    return buildSvgResponse(renderSiteOgCardSvg(spec), headOnly, isSecure);
   }
 
   const lifespan = formatDeceasedLifespan(person);
@@ -613,10 +620,6 @@ export function createPrivacyAndOgRouteHandler(
     }
 
     if (siteConfig.brand?.dynamicOg && pathname.startsWith('/og/')) {
-      // Keep /og/person/:id.svg closed in private mode so unauthenticated callers cannot enumerate person IDs.
-      if (mode === 'private' && pathname.startsWith('/og/person/')) {
-        return null;
-      }
       return handleDynamicOgRequest({
         pathname,
         headOnly: method === 'HEAD',
@@ -624,6 +627,7 @@ export function createPrivacyAndOgRouteHandler(
         siteConfig,
         repository: entityStore,
         clock,
+        mode,
       });
     }
 
