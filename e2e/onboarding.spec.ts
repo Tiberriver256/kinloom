@@ -24,7 +24,10 @@ test.describe('Issue #54 Onboarding checklist, Guide menu, and 360px mobile over
       waitUntil: 'networkidle',
     });
     const card = page.getByTestId('onboarding-checklist-card');
-    await expect(card).toHaveCount(0);
+    await expect(card).toBeVisible();
+    await expect(card).toContainText('Reader guide');
+    const collapsedHeight = await card.evaluate((el) => Math.round(el.getBoundingClientRect().height));
+    expect(collapsedHeight).toBeLessThanOrEqual(48);
 
     const mobileOverflowCollapsed = await page.evaluate(
       () => document.documentElement.scrollWidth - window.innerWidth
@@ -116,9 +119,14 @@ test.describe('Issue #54 Onboarding checklist, Guide menu, and 360px mobile over
     await page.getByRole('menuitem', { name: 'Getting Started Checklist' }).click();
     await expect(page.getByTestId('onboarding-checklist-card')).toBeVisible();
 
-    // Dismiss inline checklist so Guide button reappears (#111 deduplication), then reset progress
-    await page.getByRole('button', { name: 'Dismiss checklist' }).click();
-    await expect(page.getByTestId('onboarding-checklist-card')).toHaveCount(0);
+    // Guide button remains visible while checklist is open, and Collapse shows the collapsed strip
+    await expect(guideBtn).toBeVisible();
+    await page.getByRole('button', { name: 'Collapse' }).click();
+    await expect(page.getByTestId('onboarding-checklist-card')).toContainText('Reader guide');
+    await expect(guideBtn).toBeVisible();
+    await page.getByRole('button', { name: 'Open Reader guide' }).click();
+    await expect(page.getByTestId('onboarding-checklist-card')).toContainText('Explore this family archive');
+
     await guideBtn.click();
     await page.getByRole('menuitem', { name: 'Reset Tutorial & Onboarding Progress' }).click();
     await expect(page.getByTestId('onboarding-checklist-card')).toContainText('0 of 5 steps completed');
