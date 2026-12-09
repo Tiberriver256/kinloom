@@ -2,6 +2,7 @@ import {
   type ArchiveEvent,
   compileArchive,
   type KinloomServerPlugin,
+  type MediaItem,
   type Narrative,
   type Place,
   type RevisionRecord,
@@ -789,5 +790,248 @@ describe('mcpCatalog tools, resources, prompts, and privacy redaction', () => {
       privateCtx
     );
     expect(revLivingNar.payload).toEqual({ revisions: [] });
+  });
+
+  it('scrubs revision summaries, excludes living-linked media revisions and living events from overview counts, and preserves deceased namesake names', async () => {
+    const baseSiteConfig = createSyntheticSiteConfig();
+    const siteConfig = {
+      ...baseSiteConfig,
+      privacy: { ...baseSiteConfig.privacy, stripLivingPortraits: false },
+    };
+    const deceasedAncestor = createSyntheticHistoricalPerson({
+      id: 'per_sidney_sr',
+      slug: 'sidney-jones-sr',
+      full_name: 'Sidney Jones',
+      given_name: 'Sidney',
+      surname: 'Jones',
+      alt_names: ['Sid Jones'],
+      birth_edtf: '1840-03-15',
+      death_edtf: '1912-11-20',
+      has_primary_source: true,
+    });
+    const livingNamesake = createSyntheticLivingPerson({
+      id: 'per_sidney_jr',
+      slug: 'sidney-jones-jr',
+      full_name: 'Sidney Jones',
+      given_name: 'Sidney',
+      surname: 'Jones',
+      alt_names: ['Sidney Jones Jr.'],
+    });
+    const livingRelative = createSyntheticLivingPerson({
+      id: 'per_living_alice',
+      slug: 'alice-livingmarker',
+      full_name: 'Alice LivingMarker',
+      given_name: 'Alice',
+      surname: 'LivingMarker',
+      alt_names: ['Ally LivingMarker'],
+    });
+
+    const historicalEvent = createSyntheticEvent({
+      id: 'evt_historical_farm',
+      title: 'Sidney Jones purchased farm',
+      summary: 'Recorded in 1882 county deed.',
+      edtf_date: '1882-05-01',
+      participants: [{ person_id: deceasedAncestor.id, role: 'principal' }],
+    });
+    const livingEvent = createSyntheticEvent({
+      id: 'evt_living_reunion',
+      title: 'Modern family reunion',
+      summary: 'Attended by Alice LivingMarker.',
+      edtf_date: '2024-07-04',
+      participants: [
+        { person_id: deceasedAncestor.id, role: 'other' },
+        { person_id: livingRelative.id, role: 'principal' },
+      ],
+    });
+
+    const historicalNarrative: Narrative = {
+      id: 'nar_sidney_life',
+      slug: 'sidney-jones-biography',
+      title: 'Biography of Sidney Jones',
+      body_md:
+        'Sidney Jones farmed in Michigan; letters were later digitized by Sidney Jones Jr. and Alice LivingMarker.',
+      subject_person_id: deceasedAncestor.id,
+      person_ids: [deceasedAncestor.id],
+      place_ids: [],
+      event_ids: [historicalEvent.id],
+      source_ids: [],
+    };
+    const historicalSource: SourceRecord = {
+      id: 'src_sidney_deed',
+      source_type: 'original',
+      citation: '1882 Land Deed for Sidney Jones, transcribed by Alice LivingMarker',
+      author: 'County Recorder',
+      repository: 'Collection of Sidney Jones Jr.',
+    };
+
+    const historicalMedia: MediaItem = {
+      id: 'med_historical_deed',
+      kind: 'document_scan',
+      caption: '1882 Land Deed Scan',
+      person_id: deceasedAncestor.id,
+      person_ids: [deceasedAncestor.id],
+      event_id: historicalEvent.id,
+      file: 'media/deed-1882.jpg',
+    };
+    const livingDirectMedia: MediaItem = {
+      id: 'med_living_portrait',
+      kind: 'portrait',
+      caption: 'Living Portrait',
+      person_id: livingRelative.id,
+      file: 'media/living-portrait.jpg',
+    };
+    const livingTaggedMedia: MediaItem = {
+      id: 'med_living_group',
+      kind: 'family_photo',
+      caption: 'Family Group Photo',
+      person_ids: [deceasedAncestor.id, livingNamesake.id],
+      file: 'media/living-group.jpg',
+    };
+    const livingEventMedia: MediaItem = {
+      id: 'med_living_event_photo',
+      kind: 'family_photo',
+      caption: 'Reunion Snapshot',
+      event_id: livingEvent.id,
+      file: 'media/reunion.jpg',
+    };
+
+    const compiled = compileArchive({
+      mode: 'private',
+      referenceYear: 2026,
+      siteConfig,
+      people: [deceasedAncestor, livingNamesake, livingRelative],
+      events: [historicalEvent, livingEvent],
+      places: [],
+      sources: [historicalSource],
+      media: [historicalMedia, livingDirectMedia, livingTaggedMedia, livingEventMedia],
+      narratives: [historicalNarrative],
+      kinship: [],
+    });
+    expect(compiled.bundle.media?.map((m) => m.id)).toEqual([
+      historicalMedia.id,
+      livingDirectMedia.id,
+      livingTaggedMedia.id,
+      livingEventMedia.id,
+    ]);
+
+    const baseRev = {
+      action: 'update' as const,
+      created_at: '2026-12-03T10:00:00.000Z',
+      author_type: 'human' as const,
+      author_id: 'steward@example.org',
+      author_name: 'Steward',
+      batch_id: null,
+      parent_revision_id: null,
+      reverted_revision_id: null,
+      before_json: null,
+      after_json: null,
+      has_primary_source: true,
+    };
+    const revisions: RevisionRecord[] = [
+      {
+        ...baseRev,
+        revision_id: 20,
+        entity_type: 'source',
+        entity_id: historicalSource.id,
+        summary: 'Added deed for Sidney Jones contributed by Alice LivingMarker and Sidney Jones Jr.',
+      },
+      {
+        ...baseRev,
+        revision_id: 21,
+        entity_type: 'media',
+        entity_id: historicalMedia.id,
+        summary: 'Uploaded historical deed scan for Sidney Jones',
+      },
+      {
+        ...baseRev,
+        revision_id: 22,
+        entity_type: 'media',
+        entity_id: livingDirectMedia.id,
+        summary: 'Uploaded portrait of Alice LivingMarker',
+      },
+      {
+        ...baseRev,
+        revision_id: 23,
+        entity_type: 'media',
+        entity_id: livingTaggedMedia.id,
+        summary: 'Uploaded group photo with Sidney Jones Jr.',
+      },
+      {
+        ...baseRev,
+        revision_id: 24,
+        entity_type: 'media',
+        entity_id: livingEventMedia.id,
+        summary: 'Uploaded reunion photo',
+      },
+    ];
+
+    const privateCtx: McpCatalogExecutionContext = {
+      bundle: compiled.bundle,
+      siteConfig,
+      mode: 'private',
+      origin: 'https://archive.example.org',
+      scope: 'archive:read',
+      listRevisions: async ({ entityId }) =>
+        entityId ? revisions.filter((r) => r.entity_id === entityId) : revisions,
+      siblingPlugins: [],
+    };
+
+    // archive_overview excludes events with living participants from counts.events
+    const overview = await executeMcpTool('archive_overview', {}, privateCtx);
+    const counts = (
+      overview.payload as { counts: { deceased_people: number; events: number; narratives: number } }
+    ).counts;
+    expect(counts.deceased_people).toBe(1);
+    expect(counts.events).toBe(1);
+    expect(counts.narratives).toBe(1);
+
+    // Deceased namesake "Sidney Jones" is preserved in get_narrative, while unique living names are scrubbed
+    const narRes = await executeMcpTool('get_narrative', { id_or_slug: historicalNarrative.id }, privateCtx);
+    expect(narRes.isError).toBeUndefined();
+    const narPayload = narRes.payload as { title: string; body: { text: string } };
+    expect(narPayload.title).toBe('Biography of Sidney Jones');
+    expect(narPayload.body.text).toContain('Sidney Jones farmed in Michigan');
+    expect(narPayload.body.text).not.toContain('Sidney Jones Jr.');
+    expect(narPayload.body.text).not.toContain('Alice LivingMarker');
+    expect(narPayload.body.text).toContain('Living');
+
+    // Deceased namesake is preserved in search_sources and kinloom://source/*
+    const srcSearch = await executeMcpTool('search_sources', { query: 'Sidney Jones' }, privateCtx);
+    const srcItems = (
+      srcSearch.payload as {
+        items: Array<{ id: string; citation: { text: string }; repository: string | null }>;
+      }
+    ).items;
+    expect(srcItems).toHaveLength(1);
+    expect(srcItems[0]?.citation.text).toContain('Sidney Jones');
+    expect(srcItems[0]?.citation.text).not.toContain('Alice LivingMarker');
+    expect(srcItems[0]?.repository).not.toContain('Sidney Jones Jr.');
+    expect(srcItems[0]?.repository).toContain('Living');
+
+    const srcResource = await readMcpResource(`kinloom://source/${historicalSource.id}`, privateCtx);
+    expect(srcResource.found).toBe(true);
+    expect(srcResource.text).toContain('Sidney Jones');
+    expect(srcResource.text).not.toContain('Alice LivingMarker');
+    expect(srcResource.text).not.toContain('Sidney Jones Jr.');
+
+    // list_recent_revisions scrubs living names in summaries and excludes living-linked media revisions
+    const revAll = await executeMcpTool('list_recent_revisions', { limit: 20 }, privateCtx);
+    const returnedRevs = (revAll.payload as { revisions: Array<{ revision_id: number; summary: string }> })
+      .revisions;
+    expect(returnedRevs.map((r) => r.revision_id)).toEqual([20, 21]);
+    expect(returnedRevs[0]?.summary).toContain('Sidney Jones');
+    expect(returnedRevs[0]?.summary).not.toContain('Alice LivingMarker');
+    expect(returnedRevs[0]?.summary).not.toContain('Sidney Jones Jr.');
+    expect(returnedRevs[0]?.summary).toContain('Living');
+
+    // Querying living-linked media entity_ids directly returns empty
+    for (const blockedMediaId of [livingDirectMedia.id, livingTaggedMedia.id, livingEventMedia.id]) {
+      const blockedRev = await executeMcpTool(
+        'list_recent_revisions',
+        { entity_id: blockedMediaId },
+        privateCtx
+      );
+      expect(blockedRev.payload).toEqual({ revisions: [] });
+    }
   });
 });

@@ -1,5 +1,6 @@
 import {
   type ArchiveBundle,
+  type ArchiveEvent,
   collectLivingNames,
   compileLivingNamePattern,
   findKinshipPath,
@@ -28,6 +29,7 @@ import {
   type RevisionRecord,
   redactSingleSource,
   scrubLivingNames,
+  validateMediaForPrivacy,
 } from '@kinloom/core';
 import { frameUntrustedArchivalText } from './mcpProtocol.js';
 
@@ -81,7 +83,24 @@ function collectLivingPersonIds(bundle: ArchiveBundle): ReadonlySet<string> {
 }
 
 function getLivingNamePattern(bundle: ArchiveBundle): RegExp | null {
-  return compileLivingNamePattern(collectLivingNames(bundle.people));
+  const deceasedNames = new Set<string>();
+  for (const person of bundle.people) {
+    if (isLivingOrRedacted(person)) continue;
+    const full = person.full_name.trim().toLowerCase();
+    if (full) deceasedNames.add(full);
+    for (const alt of person.alt_names) {
+      const trimmed = alt.trim().toLowerCase();
+      if (trimmed) deceasedNames.add(trimmed);
+    }
+  }
+  const livingNames = collectLivingNames(bundle.people).filter(
+    (name) => !deceasedNames.has(name.trim().toLowerCase())
+  );
+  return compileLivingNamePattern(livingNames);
+}
+
+function eventReferencesLivingPerson(event: ArchiveEvent, livingIds: ReadonlySet<string>): boolean {
+  return event.participants.some((part) => livingIds.has(part.person_id));
 }
 
 function narrativeReferencesLivingPerson(narrative: Narrative, livingIds: ReadonlySet<string>): boolean {
@@ -400,6 +419,9 @@ export async function executeMcpTool(
       McpEmptyInputSchema.parse(rawArgs ?? {});
       const livingIds = collectLivingPersonIds(bundle);
       const deceasedCount = bundle.people.filter((p) => !isLivingOrRedacted(p)).length;
+      const visibleEventCount = bundle.events.filter(
+        (e) => !eventReferencesLivingPerson(e, livingIds)
+      ).length;
       const visibleNarrativeCount = narratives.filter(
         (n) => !narrativeReferencesLivingPerson(n, livingIds)
       ).length;
@@ -414,7 +436,7 @@ export async function executeMcpTool(
           counts: {
             deceased_people: deceasedCount,
             places: bundle.places.length,
-            events: bundle.events.length,
+            events: visibleEventCount,
             sources: bundle.sources.length,
             narratives: visibleNarrativeCount,
           },
@@ -712,19 +734,23 @@ export async function executeMcpTool(
         };
       }
       const livingIds = collectLivingPersonIds(bundle);
+      const livingNamePattern = getLivingNamePattern(bundle);
+      const eventsById = new Map(bundle.events.map((e) => [e.id, e]));
       const allowedByType: Readonly<Record<string, ReadonlySet<string>>> = {
         person: new Set(bundle.people.filter((p) => !isLivingOrRedacted(p)).map((p) => p.id)),
         event: new Set(
-          bundle.events
-            .filter((e) => !e.participants.some((part) => livingIds.has(part.person_id)))
-            .map((e) => e.id)
+          bundle.events.filter((e) => !eventReferencesLivingPerson(e, livingIds)).map((e) => e.id)
         ),
         place: new Set(bundle.places.map((p) => p.id)),
         source: new Set(bundle.sources.map((s) => s.id)),
         narrative: new Set(
           narratives.filter((n) => !narrativeReferencesLivingPerson(n, livingIds)).map((n) => n.id)
         ),
-        media: new Set((bundle.media ?? []).map((m) => m.id)),
+        media: new Set(
+          (bundle.media ?? [])
+            .filter((m) => validateMediaForPrivacy(m, livingIds, eventsById).ok)
+            .map((m) => m.id)
+        ),
       };
       const isAllowedRevision = (entityType: string, entityId: string): boolean => {
         if (entityType === 'kinship_edge') {
@@ -756,7 +782,7 @@ export async function executeMcpTool(
             entity_id: r.entity_id,
             created_at: r.created_at,
             author_type: r.author_type,
-            summary: r.summary,
+            summary: scrubLivingNames(r.summary, livingNamePattern),
           })),
         },
       };
