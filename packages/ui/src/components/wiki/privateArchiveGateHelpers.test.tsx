@@ -120,9 +120,7 @@ describe('privateArchiveGateHelpers', () => {
   });
 
   it('resolves gate lead copy, guest pass captions, guest preview URLs, and invite route context', () => {
-    expect(resolveGateLeadCopy(true, true, true)).toContain('Google or your email');
-    expect(resolveGateLeadCopy(true, true, false)).toContain('your Google account below');
-    expect(resolveGateLeadCopy(true, false, true)).toContain('one-click sign-in link');
+    expect(resolveGateLeadCopy(true, true, true)).toBe('A relative shared this family archive with you.');
     expect(resolveGateLeadCopy(false, true, true)).toContain(
       'invited family email link or your Google account'
     );

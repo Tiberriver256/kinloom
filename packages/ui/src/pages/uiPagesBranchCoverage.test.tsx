@@ -2104,7 +2104,7 @@ describe('AdminPage branch coverage', () => {
       'input[placeholder*="Reunion"]'
     );
     const inviteDaysInput = okMount.container.querySelector<HTMLInputElement>(
-      'input[aria-label="Expires in days"]'
+      '#invites input[inputmode="numeric"]'
     );
     const inviteForm = inviteLabelInput?.closest('form');
     expect(inviteLabelInput && inviteDaysInput && inviteForm).toBeTruthy();
@@ -2181,9 +2181,7 @@ describe('AdminPage branch coverage', () => {
     const tokenInput = okMount.container.querySelector<HTMLInputElement>(
       'input[placeholder*="Research CLI"]'
     );
-    const scopeSelect = okMount.container.querySelector<HTMLSelectElement>(
-      'select[aria-label="Agent token scope"]'
-    );
+    const scopeSelect = okMount.container.querySelector<HTMLSelectElement>('#agent-tokens select');
     if (tokenInput && scopeSelect) {
       setFieldValue(tokenInput, 'Nightly Backup');
       setFieldValue(scopeSelect, 'read_backup');

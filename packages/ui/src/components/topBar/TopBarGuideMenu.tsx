@@ -40,6 +40,9 @@ export const TopBarGuideMenu: React.FC<TopBarGuideMenuProps> = ({
   onResetOnboarding,
 }) => {
   const { totalCount, completedCount, chapters } = onboarding.tutorialCatalog;
+  const hasIncompleteBadge = totalCount > 0 && completedCount < totalCount;
+  const triggerProgressId = `${guideMenuId}-trigger-progress`;
+  const tutorialsProgressId = `${guideMenuId}-tutorials-progress`;
 
   return (
     <div
@@ -53,14 +56,19 @@ export const TopBarGuideMenu: React.FC<TopBarGuideMenuProps> = ({
         ref={guideTriggerRef}
         type="button"
         className={cx(topBarStyles, `topbar-utility-btn nav-guide-btn ${guideOpen ? 'active' : ''}`)}
-        aria-label="Guide"
         aria-haspopup="menu"
         aria-expanded={guideOpen}
         aria-controls={guideMenuId}
+        aria-describedby={hasIncompleteBadge ? triggerProgressId : undefined}
         onClick={onToggleGuide}
       >
         <span>Guide</span>
       </button>
+      {hasIncompleteBadge && (
+        <span id={triggerProgressId} className="visually-hidden">
+          {`${completedCount} of ${totalCount} chapters completed`}
+        </span>
+      )}
       {guideOpen && (
         <div
           id={guideMenuId}
@@ -75,7 +83,7 @@ export const TopBarGuideMenu: React.FC<TopBarGuideMenuProps> = ({
           <button
             type="button"
             role="menuitem"
-            aria-label="Interactive Tutorials"
+            aria-describedby={totalCount > 0 ? tutorialsProgressId : undefined}
             className={cx(wikiChromeStyles, 'topbar-account-item')}
             onClick={() => {
               onOpenGuideDialog();
@@ -88,6 +96,11 @@ export const TopBarGuideMenu: React.FC<TopBarGuideMenuProps> = ({
               </span>
             )}
           </button>
+          {totalCount > 0 && (
+            <span id={tutorialsProgressId} className="visually-hidden">
+              {`${completedCount} of ${totalCount} chapters completed`}
+            </span>
+          )}
           {chapters.length > 0 && (
             <>
               <button

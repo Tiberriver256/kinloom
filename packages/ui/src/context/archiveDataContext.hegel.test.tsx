@@ -537,19 +537,23 @@ describe('ArchiveDataContext / ArchiveDataProvider netem concurrency properties'
         okStep,
       ];
 
-      const netem = createHegelNetemFetch(async (input) => {
+      const netem = createHegelNetemFetch(async () => {
+        return jsonResponse(makeVersionedBundle(42), 200, { etag: '"v42"' });
+      }, schedule);
+
+      const fetchImpl: typeof fetch = async (input, init) => {
         const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
         if (url.endsWith('/api/bundle')) {
-          return jsonResponse(makeVersionedBundle(42), 200, { etag: '"v42"' });
+          return netem.fetch(input, init);
         }
         if (url.endsWith('/api/pronunciations')) {
           return jsonResponse({ pronunciations: {} });
         }
         return new Response('Not found', { status: 404 });
-      }, schedule);
+      };
 
       const dataSource = createHttpWikiDataSource({
-        fetchImpl: netem.fetch,
+        fetchImpl,
         hasReadings: false,
         hasMediaChecklist: false,
       });

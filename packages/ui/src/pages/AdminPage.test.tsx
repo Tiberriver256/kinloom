@@ -368,7 +368,7 @@ describe('AdminPage AdminDataSource capability seam & full Access/Updates lifecy
     expect(copyRowBtn?.textContent?.trim()).toBe('Copy Link');
 
     const inviteInput = container.querySelector<HTMLInputElement>('#invites input[type="text"]')!;
-    const daysInput = container.querySelector<HTMLInputElement>('input[aria-label="Expires in days"]')!;
+    const daysInput = container.querySelector<HTMLInputElement>('#invites input[inputmode="numeric"]')!;
     act(() => {
       setNativeValue(inviteInput, 'Reunion Link');
       setNativeValue(daysInput, '14');
@@ -429,7 +429,7 @@ describe('AdminPage AdminDataSource capability seam & full Access/Updates lifecy
     expect(container.querySelector('#invites')?.textContent).toContain('Revoked');
 
     const tokenInput = container.querySelector<HTMLInputElement>('#agent-tokens input[type="text"]')!;
-    const scopeSelect = container.querySelector<HTMLSelectElement>('select[aria-label="Agent token scope"]')!;
+    const scopeSelect = container.querySelector<HTMLSelectElement>('#agent-tokens select')!;
     act(() => {
       setNativeValue(tokenInput, 'Nightly Backup Key');
       setNativeValue(scopeSelect, 'read_backup');

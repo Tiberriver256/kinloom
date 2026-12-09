@@ -221,7 +221,7 @@ describe('Compact archive headers and top bar disclosures', () => {
       </MemoryRouter>
     );
 
-    const guideBtn = container.querySelector<HTMLButtonElement>('button[aria-label="Guide"]');
+    const guideBtn = container.querySelector<HTMLButtonElement>('button.nav-guide-btn');
     expect(guideBtn).not.toBeNull();
     expect(guideBtn?.querySelector('.topbar-guide-badge')).toBeNull();
     expect(guideBtn?.textContent?.trim()).toBe('Guide');
@@ -229,10 +229,10 @@ describe('Compact archive headers and top bar disclosures', () => {
     act(() => {
       guideBtn?.click();
     });
-    const tutorialsItem = container.querySelector<HTMLButtonElement>(
-      'button[aria-label="Interactive Tutorials"]'
-    );
-    expect(tutorialsItem).not.toBeNull();
+    const tutorialsItem = Array.from(
+      container.querySelectorAll<HTMLButtonElement>('[role="menu"] [role="menuitem"]')
+    ).find((el) => el.textContent?.includes('Interactive Tutorials'));
+    expect(tutorialsItem).toBeDefined();
     expect(tutorialsItem?.querySelector('.topbar-guide-badge')?.textContent?.trim()).toMatch(/^\d+\/\d+$/);
   });
 

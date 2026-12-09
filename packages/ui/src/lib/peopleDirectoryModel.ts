@@ -143,6 +143,14 @@ export interface PeopleDirectoryFilterState {
   readonly query: string;
 }
 
+export interface PeopleDirectoryArchiveBase {
+  readonly publicPeople: readonly Person[];
+  readonly defaultBranchId: string;
+  readonly branchCounts: Readonly<Record<string, number>>;
+  readonly populatedBranches: readonly BranchConfig[];
+  readonly storyHooks: ReadonlyMap<string, string>;
+}
+
 export interface PeopleDirectoryModel {
   readonly publicPeople: readonly Person[];
   readonly populatedBranches: readonly BranchConfig[];
@@ -571,17 +579,48 @@ function matchesSearchQuery(
   return placeName.toLowerCase().includes(normalizedQuery);
 }
 
+/**
+ * Precomputes archive-invariant directory metadata and story hooks once per archive change.
+ * Living-person privacy-filter state: accepts a raw or pre-filtered `ArchiveBundle`, excludes
+ * redacted living placeholders from `publicPeople` via `isRedactedLivingPerson`, and excludes both
+ * `person.is_living` and redacted living placeholders from `storyHooks` via `buildPersonStoryHookMap`.
+ */
+export function buildPeopleDirectoryArchiveBase(params: {
+  readonly bundle: ArchiveBundle | null;
+  readonly siteConfig: KinloomSiteConfig;
+  readonly placesById: ReadonlyMap<string, Place>;
+}): PeopleDirectoryArchiveBase {
+  const { bundle, siteConfig, placesById } = params;
+  const publicPeople = bundle ? bundle.people.filter((p) => !isRedactedLivingPerson(p)) : [];
+  const defaultBranchId = resolveDefaultBranchId(siteConfig);
+  const branchCounts = computeDirectoryBranchCounts(publicPeople, defaultBranchId);
+  const populatedBranches = siteConfig.branches.filter((b) => (branchCounts[b.id] || 0) > 0);
+  const storyHooks = buildPersonStoryHookMap(bundle, placesById);
+  return {
+    publicPeople,
+    defaultBranchId,
+    branchCounts,
+    populatedBranches,
+    storyHooks,
+  };
+}
+
+/**
+ * Builds the filtered, bucketed, and sorted People Directory view model.
+ * Living-person privacy-filter state: inherits `publicPeople` (redacted living placeholders excluded)
+ * and `storyHooks` (all living and redacted living people excluded) from `archiveBase` or
+ * `buildPeopleDirectoryArchiveBase`.
+ */
 export function buildPeopleDirectoryModel(params: {
   readonly bundle: ArchiveBundle | null;
   readonly siteConfig: KinloomSiteConfig;
   readonly placesById: ReadonlyMap<string, Place>;
   readonly filter: PeopleDirectoryFilterState;
+  readonly archiveBase?: PeopleDirectoryArchiveBase | undefined;
 }): PeopleDirectoryModel {
-  const { bundle, siteConfig, placesById, filter } = params;
-  const publicPeople = bundle ? bundle.people.filter((p) => !isRedactedLivingPerson(p)) : [];
-  const defaultBranchId = resolveDefaultBranchId(siteConfig);
-  const branchCounts = computeDirectoryBranchCounts(publicPeople, defaultBranchId);
-  const populatedBranches = siteConfig.branches.filter((b) => (branchCounts[b.id] || 0) > 0);
+  const { bundle, siteConfig, placesById, filter, archiveBase } = params;
+  const { publicPeople, defaultBranchId, branchCounts, populatedBranches, storyHooks } =
+    archiveBase ?? buildPeopleDirectoryArchiveBase({ bundle, siteConfig, placesById });
 
   const activeBranch =
     filter.branch !== 'all' && populatedBranches.some((b) => b.id === filter.branch) ? filter.branch : 'all';
@@ -598,7 +637,6 @@ export function buildPeopleDirectoryModel(params: {
     branch: activeBranch,
     onlyWithPhotos: filter.onlyWithPhotos,
   });
-  const storyHooks = buildPersonStoryHookMap(bundle, placesById);
   const normalizedQuery = filter.query.trim().toLowerCase();
 
   const filteredPeople = branchScopedPeople.filter((person) => {

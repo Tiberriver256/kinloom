@@ -303,7 +303,6 @@ export const PlacesIndexToolbar: React.FC<{
               ref={filtersCloseBtnRef}
               type="button"
               className={cx(styles, 'places-filters-sheet-close')}
-              aria-label="Close filters"
               onClick={() => {
                 setMobileFiltersOpen(false);
                 filtersTriggerRef.current?.focus();

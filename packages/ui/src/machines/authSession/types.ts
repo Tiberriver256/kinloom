@@ -29,6 +29,8 @@ export interface AuthSessionContext {
   hasServerAuthProviders: boolean;
   hasExplicitSession: boolean;
   initialSession?: ArchiveSessionState | null | undefined;
+  initialCapabilities?: ArchiveCapabilities | undefined;
+  initialAuthProviders?: ArchiveAuthProviders | undefined;
   dataSource?: ArchiveDataSource | undefined;
 }
 
@@ -79,6 +81,8 @@ export type HydrateOutcome =
 export interface AuthSessionInput {
   initialInviteToken?: string | null | undefined;
   initialSession?: ArchiveSessionState | null | undefined;
+  initialCapabilities?: ArchiveCapabilities | undefined;
+  initialAuthProviders?: ArchiveAuthProviders | undefined;
   hasExplicitSession?: boolean | undefined;
   capabilitiesOverride?: Partial<ArchiveCapabilities> | undefined;
   dataSource?: ArchiveDataSource | undefined;
