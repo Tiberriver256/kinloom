@@ -779,7 +779,7 @@
   .topbar-mobile-scrim {
     display: block;
     position: fixed;
-    inset: 52px 0 0 0;
+    inset: var(--topbar-height, 52px) 0 0 0;
     z-index: 55;
     background: var(--backdrop-drawer);
     backdrop-filter: blur(1px);
