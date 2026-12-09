@@ -728,6 +728,7 @@ export function compileArchivalBook(params: CompileArchivalBookParams): Compiled
   }
 
   // Build image DPI audits & warnings
+  const isAllowedImageUri = (uri?: string | null): boolean => isRenderableImageUri(uri, opts.mediaBaseUrl);
   const imageAudits: BookImageDpiAudit[] = [];
   const warnings: BookBuildWarning[] = [];
   if (redacted.reviewFlagsAcknowledged && redacted.reviewFlags.length > 0) {
@@ -1065,20 +1066,19 @@ export function compileArchivalBook(params: CompileArchivalBookParams): Compiled
   const frontispieceMedia =
     scopedMedia.find(
       (m) =>
-        isRenderableImageUri(m.file) &&
+        isAllowedImageUri(m.file) &&
         !isAnnotatedGroupPhoto(m) &&
         (m.kind === 'portrait' || m.kind === 'milestone' || m.kind === 'family_photo')
     ) ??
     scopedMedia.find(
       (m) =>
-        isRenderableImageUri(m.file) &&
+        isAllowedImageUri(m.file) &&
         (m.kind === 'family_photo' || m.kind === 'milestone' || m.kind === 'portrait')
     ) ??
     scopedMedia.find(
-      (m) =>
-        isRenderableImageUri(m.file) && !isAnnotatedGroupPhoto(m) && isArchivalFallbackFrontispieceKind(m)
+      (m) => isAllowedImageUri(m.file) && !isAnnotatedGroupPhoto(m) && isArchivalFallbackFrontispieceKind(m)
     ) ??
-    scopedMedia.find((m) => isRenderableImageUri(m.file) && !isAnnotatedGroupPhoto(m));
+    scopedMedia.find((m) => isAllowedImageUri(m.file) && !isAnnotatedGroupPhoto(m));
   if (frontispieceMedia) {
     const fpMeta = formatUniquePlateMeta(
       frontispieceMedia.caption,
@@ -1612,7 +1612,7 @@ export function compileArchivalBook(params: CompileArchivalBookParams): Compiled
     if (
       linkedPlaceId &&
       m.kind === 'milestone' &&
-      isRenderableImageUri(m.file) &&
+      isAllowedImageUri(m.file) &&
       !/portrait|tomb|burial/i.test(m.caption) &&
       !placeMediaByPlaceId.has(linkedPlaceId)
     ) {
@@ -2031,8 +2031,8 @@ export function compileArchivalBook(params: CompileArchivalBookParams): Compiled
 
       // Primary portrait cameo (portrait first, else renderable person.portrait_url)
       const cameoMedia =
-        personMedia.find((m) => m.kind === 'portrait' && isRenderableImageUri(m.file)) ??
-        (person.portrait_url && isRenderableImageUri(person.portrait_url)
+        personMedia.find((m) => m.kind === 'portrait' && isAllowedImageUri(m.file)) ??
+        (person.portrait_url && isAllowedImageUri(person.portrait_url)
           ? ({
               id: `portrait-${person.id}`,
               file: person.portrait_url,
@@ -2306,7 +2306,7 @@ export function compileArchivalBook(params: CompileArchivalBookParams): Compiled
         const hasAnyInlineProofCandidate =
           allNarStructuredBlocks.some((b) => b.proofRefs.length > 0) ||
           personMedia.some(
-            (m) => m.id !== cameoMedia?.id && m.kind !== 'portrait' && isRenderableImageUri(m.file)
+            (m) => m.id !== cameoMedia?.id && m.kind !== 'portrait' && isAllowedImageUri(m.file)
           );
 
         if (
@@ -2405,7 +2405,7 @@ export function compileArchivalBook(params: CompileArchivalBookParams): Compiled
         mediaBySourceId,
         cameoMediaId: cameoMedia?.id,
         hasPortraitCameo: Boolean(cameoMedia),
-        isRenderableUri: isRenderableImageUri,
+        isRenderableUri: isAllowedImageUri,
         maxContinuationExhibits: 2,
         imageDimensionsByFile: opts.imageDimensionsByFile,
       });
@@ -3377,7 +3377,7 @@ export function compileArchivalBook(params: CompileArchivalBookParams): Compiled
       // Museum Exhibition Photo Plates (only for non-portrait or additional plates so we don't duplicate a lone cameo)
       const exhibitionPlates = personMedia.filter(
         (m) =>
-          isRenderableImageUri(m.file) &&
+          isAllowedImageUri(m.file) &&
           !actuallyEmbeddedMediaIds.has(m.id) &&
           (!cameoMedia || m.id !== cameoMedia.id) &&
           m.kind !== 'record_scan' &&
@@ -3499,7 +3499,7 @@ export function compileArchivalBook(params: CompileArchivalBookParams): Compiled
   // falling back to a single documentary plate leaf only when the entire volume otherwise has zero exhibition plates)
   const candidateGalleryMedia = scopedMedia.filter(
     (m) =>
-      isRenderableImageUri(m.file) &&
+      isAllowedImageUri(m.file) &&
       m.kind !== 'portrait' &&
       m.id !== frontispieceMedia?.id &&
       !/lincoln tomb and oak ridge/i.test(m.caption)

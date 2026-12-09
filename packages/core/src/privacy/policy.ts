@@ -503,6 +503,36 @@ export function validateMediaForPrivacy(
 }
 
 /**
+ * Normalizes a local media or source reference path into a canonical leading-slash URL
+ * (`/media/<key>` or `/sources/<key>`) so relative keys (`media/<key>`, `./media/<key>`,
+ * bare `<key>`, `sources/<key>`) and query-string variants match consistently during
+ * living-person privacy checks.
+ *
+ * Returns `null` for non-strings, empty strings, or external URI schemes (`https:`, `data:`, etc.).
+ */
+export function normalizeMediaReferencePath(raw: unknown): string | null {
+  if (typeof raw !== 'string') {
+    return null;
+  }
+  const trimmed = raw.trim();
+  if (trimmed.length === 0) {
+    return null;
+  }
+  const withoutQuery = trimmed.split(/[?#]/, 1)[0] ?? '';
+  const cleaned = withoutQuery.replace(/^(?:\.\/)+/, '').replace(/^\/+/, '');
+  if (cleaned.length === 0 || /^[a-z][a-z0-9+.-]*:/i.test(cleaned)) {
+    return null;
+  }
+  if (cleaned.startsWith('media/')) {
+    return cleaned.length > 'media/'.length ? `/${cleaned}` : null;
+  }
+  if (cleaned.startsWith('sources/')) {
+    return cleaned.length > 'sources/'.length ? `/${cleaned}` : null;
+  }
+  return `/media/${cleaned}`;
+}
+
+/**
  * Asserts that a media record does not reference any living person directly or via an event.
  *
  * @param media - Media item slice to validate.
