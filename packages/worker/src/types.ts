@@ -166,6 +166,7 @@ export interface KinloomWorkerEnv {
   OG_RESVG_WASM?: InitInput;
   SEND_EMAIL?: SendEmailBinding;
   SESSION_SECRET: string;
+  SESSION_SECRET_PREVIOUS?: string;
   BOOTSTRAP_ADMIN_EMAIL?: string;
   GOOGLE_CLIENT_ID?: string;
   GOOGLE_CLIENT_SECRET?: string;

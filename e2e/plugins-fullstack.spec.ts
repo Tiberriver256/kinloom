@@ -731,23 +731,23 @@ test.describe('Full-stack Miniflare D1+R2 all-plugins E2E (ARCHIVE_MODE=public)'
       await expect(targetPage.getByRole('heading', { name: 'Lincoln & Todd Family' })).toBeVisible();
 
       await nav.getByRole('link', { name: 'Places' }).click();
-      await expect(targetPage).toHaveURL(/\/places$/);
+      await expect(targetPage).toHaveURL(/\/places(?:\?|$)/);
       await expect(targetPage.getByRole('heading', { name: 'Places', level: 1 })).toBeVisible();
 
       await nav.getByRole('link', { name: 'Tree' }).click();
-      await expect(targetPage).toHaveURL(/\/tree$/);
+      await expect(targetPage).toHaveURL(/\/tree(?:\?|$)/);
       await expect(targetPage.getByRole('group', { name: /family tree chart/ })).toBeVisible();
 
       await nav.getByRole('link', { name: 'Time' }).click();
-      await expect(targetPage).toHaveURL(/\/time$/);
+      await expect(targetPage).toHaveURL(/\/time(?:\?|$)/);
       await expect(targetPage.getByRole('heading', { name: /Historical Snapshot \d{4}/ })).toBeVisible();
 
       await nav.getByRole('link', { name: 'Map' }).click();
-      await expect(targetPage).toHaveURL(/\/map$/);
+      await expect(targetPage).toHaveURL(/\/map(?:\?|$)/);
       await expect(targetPage.getByLabel('Filter migration map by person')).toBeVisible();
 
       await nav.getByRole('link', { name: 'People' }).click();
-      await expect(targetPage).toHaveURL(/\/$/);
+      await expect(targetPage).toHaveURL(/\/(?:\?|$)/);
       await expect(targetPage.getByRole('heading', { name: 'Lincoln & Todd Family' })).toBeVisible();
     };
 

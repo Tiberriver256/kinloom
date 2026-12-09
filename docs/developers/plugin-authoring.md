@@ -646,7 +646,7 @@ Follow these four rules in every GEDCOM import or export plugin:
 
 `createKinloomServer` runs `validateAndCompilePluginRoutes(plugins)` at startup and throws a `RangeError` if any plugin ID is empty or duplicated, if two routes overlap on method and prefix, or if a route collides with `RESERVED_SERVER_ROUTE_PREFIXES` (`packages/server/src/http/router.ts`):
 
-- `/api/bundle`, `/api/entities`, `/api/revisions`, `/api/batches`, `/api/export`
+- `/api/bundle`, `/api/entities`, `/api/revisions`, `/api/batches`, `/api/export`, `/api/calendar`
 - `/api/auth`, `/api/media`, `/api/talk`
 - `/api/admin/invites`, `/api/admin/agent-tokens`, `/api/admin/users`, `/api/admin/system`, `/api/admin/plugin-settings`
 - `/api/pronunciations`, `/api/pronunciation`

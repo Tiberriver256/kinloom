@@ -21,6 +21,26 @@ export const ShareIcon: React.FC<{ size?: number; strokeWidth?: number }> = ({
   </svg>
 );
 
+export const CalendarIcon: React.FC<{ size?: number; strokeWidth?: number }> = ({
+  size = 15,
+  strokeWidth = 1.6,
+}) => (
+  <svg
+    width={size}
+    height={size}
+    viewBox="0 0 16 16"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth={strokeWidth}
+    strokeLinecap="round"
+    strokeLinejoin="round"
+    aria-hidden="true"
+  >
+    <rect x="2" y="3.25" width="12" height="10.75" rx="1.5" />
+    <path d="M5.25 1.75v2.5M10.75 1.75v2.5M2 6.75h12" />
+  </svg>
+);
+
 export const CaretDownIcon: React.FC<{ className?: string }> = ({ className }) => (
   <svg
     className={className}

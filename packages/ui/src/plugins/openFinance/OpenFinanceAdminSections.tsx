@@ -48,6 +48,7 @@ interface OpenFinanceVisibilityFieldsetProps {
   readonly idPrefix: string;
   readonly draft: OpenFinanceDraftState;
   readonly fieldErrors: Readonly<Record<string, string>>;
+  readonly disabled?: boolean | undefined;
   readonly onUpdateDraft: (patch: Partial<OpenFinanceDraftState>) => void;
 }
 
@@ -55,9 +56,10 @@ export const OpenFinanceVisibilityFieldset: React.FC<OpenFinanceVisibilityFields
   idPrefix,
   draft,
   fieldErrors,
+  disabled,
   onUpdateDraft,
 }) => (
-  <fieldset className={cx(styles, 'of-admin-fieldset')}>
+  <fieldset className={cx(styles, 'of-admin-fieldset')} disabled={disabled}>
     <legend className={cx(styles, 'of-admin-legend')}>Visibility &amp; Messaging</legend>
     <div className={cx(styles, 'of-admin-switches')}>
       <label className={cx(styles, 'of-switch-row')}>
@@ -168,6 +170,7 @@ interface OpenFinancePlatformsFieldsetProps {
   readonly availablePlatformsToAdd: readonly UiDonationPlatformId[];
   readonly platformToAdd: UiDonationPlatformId;
   readonly fieldErrors: Readonly<Record<string, string>>;
+  readonly disabled?: boolean | undefined;
   readonly onSelectPrimary: (platform: UiDonationPlatformId) => void;
   readonly onUpdatePlatform: (platform: UiDonationPlatformId, patch: Partial<PlatformDraftRow>) => void;
   readonly onMovePlatform: (index: number, direction: -1 | 1) => void;
@@ -183,6 +186,7 @@ export const OpenFinancePlatformsFieldset: React.FC<OpenFinancePlatformsFieldset
   availablePlatformsToAdd,
   platformToAdd,
   fieldErrors,
+  disabled,
   onSelectPrimary,
   onUpdatePlatform,
   onMovePlatform,
@@ -190,7 +194,7 @@ export const OpenFinancePlatformsFieldset: React.FC<OpenFinancePlatformsFieldset
   onSelectPlatformToAdd,
   onAddPlatform,
 }) => (
-  <fieldset className={cx(styles, 'of-admin-fieldset')}>
+  <fieldset className={cx(styles, 'of-admin-fieldset')} disabled={disabled}>
     <legend className={cx(styles, 'of-admin-legend')}>Donation Platforms (Strict HTTPS Allowlist)</legend>
 
     {platforms.map((row, idx) => {
@@ -333,6 +337,7 @@ interface OpenFinanceFundingGoalFieldsetProps {
   readonly idPrefix: string;
   readonly draft: OpenFinanceDraftState;
   readonly fieldErrors: Readonly<Record<string, string>>;
+  readonly disabled?: boolean | undefined;
   readonly onUpdateDraft: (patch: Partial<OpenFinanceDraftState>) => void;
 }
 
@@ -340,9 +345,10 @@ export const OpenFinanceFundingGoalFieldset: React.FC<OpenFinanceFundingGoalFiel
   idPrefix,
   draft,
   fieldErrors,
+  disabled,
   onUpdateDraft,
 }) => (
-  <fieldset className={cx(styles, 'of-admin-fieldset')}>
+  <fieldset className={cx(styles, 'of-admin-fieldset')} disabled={disabled}>
     <legend className={cx(styles, 'of-admin-legend')}>Optional Funding Goal Progress</legend>
     <label className={cx(styles, 'of-switch-row')}>
       <input
