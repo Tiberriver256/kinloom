@@ -1,5 +1,10 @@
 import { type ArchiveBundle, getMediaPersonIds, type KinloomSiteConfig, type Person } from '@kinloom/core';
-import { cleanPersonDisplayName, toRomanUpper, typographize } from './bookFormatting.js';
+import {
+  cleanPersonDisplayName,
+  isRenderableImageUri,
+  toRomanUpper,
+  typographize,
+} from './bookFormatting.js';
 import { BOOK_TRIM_PRESETS, computeTrimLiveTextArea } from './geometry.js';
 import type { BookCompileOptions, BookTrimPresetId, VolumeScopedArchiveBundle } from './types.js';
 
@@ -101,15 +106,25 @@ export interface ChronologicalChapterSlice {
 }
 
 interface PersonMetrics {
-  readonly bioWeight: number;
+  readonly cleanProseChars: number;
+  readonly subheadCount: number;
+  readonly eventCount: number;
   readonly citedSourceIds: ReadonlySet<string>;
   readonly placeIds: ReadonlySet<string>;
   readonly mediaIds: ReadonlySet<string>;
+  readonly proofMediaIds: ReadonlySet<string>;
+  readonly exhibitionMediaIds: ReadonlySet<string>;
+  readonly personExhibitionChunks: number;
+}
+
+interface VolumeMetricsContext {
+  readonly byPerson: ReadonlyMap<string, PersonMetrics>;
+  readonly sourceCharsById: ReadonlyMap<string, number>;
 }
 
 interface TrimDensityProfile {
   readonly landscape: boolean;
-  readonly orientationFactor: number;
+  readonly safetyFactor: number;
   readonly bioMultiplier: number;
   readonly endnoteMultiplier: number;
   readonly gazetteerMultiplier: number;
@@ -118,19 +133,25 @@ interface TrimDensityProfile {
 }
 
 const PORTRAIT_REF_LIVE_AREA_SQ_IN = computeTrimLiveTextArea('quarto-8.5x11').liveAreaSqIn;
-const LANDSCAPE_REF_LIVE_AREA_SQ_IN = computeTrimLiveTextArea('us-letter-landscape').liveAreaSqIn;
 
+/**
+ * Resolves post-Pass-3 trim page-density multipliers anchored to Quarto 8.5×11 live text area
+ * (`64.311 sq in`), preserving strict monotonicity across live text area within both Portrait
+ * (`quarto-8.5x11` < `trade-6x9`) and Landscape (`a4-landscape` < `us-letter-landscape` <
+ * `photo-10x8-landscape` < `small-9x7-landscape`) families while accounting for shorter
+ * landscape column heights, single-column `trade-6x9` endnotes/hero plates, and 2-column `<= 9.2"` gazetteers.
+ */
 function resolveTrimDensityProfile(trimPreset?: BookTrimPresetId): TrimDensityProfile {
   const effectiveTrim: BookTrimPresetId = trimPreset ?? 'quarto-8.5x11';
   const live = computeTrimLiveTextArea(effectiveTrim);
-  const refArea = live.isLandscape ? LANDSCAPE_REF_LIVE_AREA_SQ_IN : PORTRAIT_REF_LIVE_AREA_SQ_IN;
-  const areaExpansion = refArea / live.liveAreaSqIn;
-  const orientationFactor = live.isLandscape ? 0.87 : 0.81;
+  const preset = BOOK_TRIM_PRESETS[effectiveTrim];
+  const quartoAreaRatio = PORTRAIT_REF_LIVE_AREA_SQ_IN / live.liveAreaSqIn;
+  const safetyFactor = 1.025;
 
-  if (effectiveTrim === 'quarto-8.5x11' || effectiveTrim === 'us-letter-landscape') {
+  if (effectiveTrim === 'quarto-8.5x11') {
     return {
-      landscape: live.isLandscape,
-      orientationFactor,
+      landscape: false,
+      safetyFactor,
       bioMultiplier: 1,
       endnoteMultiplier: 1,
       gazetteerMultiplier: 1,
@@ -139,39 +160,34 @@ function resolveTrimDensityProfile(trimPreset?: BookTrimPresetId): TrimDensityPr
     };
   }
 
-  const preset = BOOK_TRIM_PRESETS[effectiveTrim];
-  const isNarrowPortrait = preset.trimWidthIn <= 6.8;
-  const isCompactLandscape = preset.trimHeightIn <= 7.5;
+  const isNarrowPortrait = !live.isLandscape && preset.trimWidthIn <= 6.8;
+  const isCompactLandscape = live.isLandscape && preset.trimHeightIn <= 7.5;
+  const isTwoColLandscapeGazetteer = live.isLandscape && preset.trimWidthIn <= 9.2;
 
-  const bioMultiplier =
-    areaExpansion < 1
-      ? Math.max(0.97, areaExpansion ** 0.55)
-      : areaExpansion ** (isNarrowPortrait ? 0.88 : 0.97);
+  const landscapeBioChrome = live.isLandscape ? (isCompactLandscape ? 1.1 : 1.06) : 1;
+  const bioMultiplier = quartoAreaRatio ** 0.76 * landscapeBioChrome;
 
-  const endnoteMultiplier = isNarrowPortrait
-    ? 1.62
-    : isCompactLandscape
-      ? 1.68
-      : Math.max(1, areaExpansion ** 0.55);
-  const gazetteerMultiplier = isNarrowPortrait
-    ? 1.36
-    : isCompactLandscape
-      ? 1.54
-      : Math.max(1, areaExpansion ** 0.45);
-  const indexMultiplier = isNarrowPortrait
-    ? 1.3
-    : isCompactLandscape
-      ? 1.45
-      : Math.max(1, areaExpansion ** 0.45);
-  const photoPlateMultiplier = isNarrowPortrait
-    ? 1.35
-    : isCompactLandscape
-      ? 1.2
-      : Math.max(1, areaExpansion ** 0.4);
+  const endnoteMultiplier =
+    quartoAreaRatio ** (isNarrowPortrait ? 1.02 : 1.18) * (live.isLandscape ? 1.06 : 1);
+
+  const gazetteerLandscapeFactor = live.isLandscape
+    ? isTwoColLandscapeGazetteer
+      ? 1.18
+      : quartoAreaRatio < 1.1
+        ? 1.15
+        : 1.1
+    : 1;
+  const gazetteerMultiplier = quartoAreaRatio ** (isNarrowPortrait ? 0.94 : 0.88) * gazetteerLandscapeFactor;
+
+  const indexMultiplier = quartoAreaRatio ** (isNarrowPortrait ? 0.88 : 0.86) * (live.isLandscape ? 1.12 : 1);
+
+  const photoPlateLandscapeFactor = live.isLandscape ? (isCompactLandscape ? 1.27 : 1.24) : 1;
+  const photoPlateMultiplier =
+    quartoAreaRatio ** (isNarrowPortrait ? 0.95 : 0.72) * photoPlateLandscapeFactor;
 
   return {
     landscape: live.isLandscape,
-    orientationFactor,
+    safetyFactor,
     bioMultiplier,
     endnoteMultiplier,
     gazetteerMultiplier,
@@ -482,6 +498,38 @@ export function buildChronologicalChapters(
   });
 }
 
+function countOrderedSliceChapters(
+  orderedSlice: readonly Person[],
+  sortYears: ReadonlyMap<string, number>
+): number {
+  if (orderedSlice.length === 0) {
+    return 1;
+  }
+  const bucketCounts: number[] = [];
+  let prevCentury: number | null = null;
+  for (const person of orderedSlice) {
+    const y = sortYears.get(person.id) ?? 9999;
+    const century = y < 9999 ? Math.floor(y / 100) * 100 : 9900;
+    if (prevCentury === century && bucketCounts.length > 0) {
+      const lastIdx = bucketCounts.length - 1;
+      bucketCounts[lastIdx] = (bucketCounts[lastIdx] ?? 0) + 1;
+    } else {
+      bucketCounts.push(1);
+      prevCentury = century;
+    }
+  }
+  if (bucketCounts.length > 1 && (bucketCounts[0] ?? 0) < 3) {
+    const head = bucketCounts.shift() ?? 0;
+    bucketCounts[0] = (bucketCounts[0] ?? 0) + head;
+  }
+  if (bucketCounts.length > 1 && (bucketCounts[bucketCounts.length - 1] ?? 0) < 3) {
+    const tail = bucketCounts.pop() ?? 0;
+    const prevIdx = bucketCounts.length - 1;
+    bucketCounts[prevIdx] = (bucketCounts[prevIdx] ?? 0) + tail;
+  }
+  return Math.max(1, bucketCounts.length);
+}
+
 function buildEligiblePeople(bundle: ArchiveBundle, options?: BookCompileOptions): Person[] {
   const includeLiving = Boolean(options?.includeLiving && options?.edition === 'private');
   const branchId = options?.branchId?.trim().toLowerCase();
@@ -515,6 +563,28 @@ function collectSourceRefs(refs: unknown, out: Set<string>): void {
 }
 
 const INLINE_CITATION_TOKEN_RE = /\[[@^]([^\]|]+)(?:\|([^\]]+))?\]/g;
+const INLINE_ENTITY_CODE_RE = /`(?:per|src|evt|pla|med)_[a-z0-9_]+`/gi;
+const INLINE_MARKDOWN_LINK_RE = /!?\[([^\]]*)\]\([^)]+\)/g;
+const MARKDOWN_SUBHEAD_RE = /(?:^|\n)[ \t]*#{2,6}[ \t]+/g;
+
+function measureCleanNarrativeProse(bodyMd: string): {
+  readonly cleanProseChars: number;
+  readonly subheadCount: number;
+} {
+  if (!bodyMd) {
+    return { cleanProseChars: 0, subheadCount: 0 };
+  }
+  let subheadCount = 0;
+  for (const _match of bodyMd.matchAll(MARKDOWN_SUBHEAD_RE)) {
+    subheadCount += 1;
+  }
+  const cleanProseChars = bodyMd
+    .replaceAll(INLINE_CITATION_TOKEN_RE, '')
+    .replaceAll(INLINE_ENTITY_CODE_RE, '')
+    .replaceAll(INLINE_MARKDOWN_LINK_RE, '$1')
+    .trim().length;
+  return { cleanProseChars, subheadCount };
+}
 
 function collectNarrativeInlineRefs(
   bodyMd: string | null | undefined,
@@ -623,12 +693,25 @@ export function filterBundleForBookVolume(
   };
 }
 
-function buildPersonMetricsMap(bundle: ArchiveBundle): Map<string, PersonMetrics> {
-  const validSourceIds = new Set(bundle.sources.map((s) => s.id));
+function buildVolumeMetricsContext(bundle: ArchiveBundle): VolumeMetricsContext {
+  const validSourceIds = new Set<string>();
+  const sourceCharsById = new Map<string, number>();
+  for (const source of bundle.sources) {
+    validSourceIds.add(source.id);
+    const charLen =
+      source.citation.trim().length +
+      (source.author?.trim().length ?? 0) +
+      (source.publisher?.trim().length ?? 0) +
+      (source.repository?.trim().length ?? 0);
+    sourceCharsById.set(source.id, charLen);
+  }
+
   const validPlaceIds = new Set(bundle.places.map((p) => p.id));
   const mediaById = new Map((bundle.media ?? []).map((m) => [m.id, m]));
 
-  const narrativeCharsByPerson = new Map<string, number>();
+  const cleanProseCharsByPerson = new Map<string, number>();
+  const subheadCountsByPerson = new Map<string, number>();
+  const eventCountsByPerson = new Map<string, number>();
   const sourcesByPerson = new Map<string, Set<string>>();
   const placesByPerson = new Map<string, Set<string>>();
   const mediaByPerson = new Map<string, Set<string>>();
@@ -656,6 +739,7 @@ function buildPersonMetricsMap(bundle: ArchiveBundle): Map<string, PersonMetrics
     for (const participant of event.participants ?? []) {
       const pid = participant.person_id;
       eventPids.push(pid);
+      eventCountsByPerson.set(pid, (eventCountsByPerson.get(pid) ?? 0) + 1);
       if (evtSources.size > 0) {
         const pSrc = ensureSet(sourcesByPerson, pid);
         for (const sid of evtSources) {
@@ -687,9 +771,14 @@ function buildPersonMetricsMap(bundle: ArchiveBundle): Map<string, PersonMetrics
     collectNarrativeInlineRefs(body, narSources, narMediaIds);
 
     if (narrative.subject_person_id) {
-      narrativeCharsByPerson.set(
+      const measured = measureCleanNarrativeProse(body);
+      cleanProseCharsByPerson.set(
         narrative.subject_person_id,
-        (narrativeCharsByPerson.get(narrative.subject_person_id) ?? 0) + body.length
+        (cleanProseCharsByPerson.get(narrative.subject_person_id) ?? 0) + measured.cleanProseChars
+      );
+      subheadCountsByPerson.set(
+        narrative.subject_person_id,
+        (subheadCountsByPerson.get(narrative.subject_person_id) ?? 0) + measured.subheadCount
       );
     }
     const targetIds = new Set<string>(narrative.person_ids ?? []);
@@ -737,18 +826,49 @@ function buildPersonMetricsMap(bundle: ArchiveBundle): Map<string, PersonMetrics
     }
   }
 
-  const metrics = new Map<string, PersonMetrics>();
+  const byPerson = new Map<string, PersonMetrics>();
   for (const person of bundle.people) {
-    const narChars = narrativeCharsByPerson.get(person.id) ?? 0;
-    const bioWeight = 2.2 + narChars / 2600 + (person.event_count ?? 0) * 0.11;
-    metrics.set(person.id, {
-      bioWeight,
+    const cleanProseChars = cleanProseCharsByPerson.get(person.id) ?? 0;
+    const subheadCount = subheadCountsByPerson.get(person.id) ?? 0;
+    const eventCount = person.event_count ?? eventCountsByPerson.get(person.id) ?? 0;
+    const allPersonMediaIds = mediaByPerson.get(person.id) ?? new Set<string>();
+    const proofMediaIds = new Set<string>();
+    const exhibitionMediaIds = new Set<string>();
+    let skippedPrimaryCameo = false;
+
+    for (const mid of allPersonMediaIds) {
+      const item = mediaById.get(mid);
+      if (!item || !isRenderableImageUri(item.file)) {
+        continue;
+      }
+      if (item.kind === 'record_scan' || item.kind === 'document_scan' || item.kind === 'headstone') {
+        proofMediaIds.add(mid);
+        continue;
+      }
+      if (item.kind === 'portrait' && !skippedPrimaryCameo) {
+        skippedPrimaryCameo = true;
+        proofMediaIds.add(mid);
+        continue;
+      }
+      exhibitionMediaIds.add(mid);
+    }
+
+    const personExhibitionChunks = exhibitionMediaIds.size > 0 ? Math.ceil(exhibitionMediaIds.size / 2) : 0;
+
+    byPerson.set(person.id, {
+      cleanProseChars,
+      subheadCount,
+      eventCount,
       citedSourceIds: sourcesByPerson.get(person.id) ?? new Set<string>(),
       placeIds: placesByPerson.get(person.id) ?? new Set<string>(),
-      mediaIds: mediaByPerson.get(person.id) ?? new Set<string>(),
+      mediaIds: allPersonMediaIds,
+      proofMediaIds,
+      exhibitionMediaIds,
+      personExhibitionChunks,
     });
   }
-  return metrics;
+
+  return { byPerson, sourceCharsById };
 }
 
 interface SliceEstimate {
@@ -760,24 +880,33 @@ interface SliceEstimate {
 function estimateSlicePages(
   people: readonly Person[],
   chapterCount: number,
-  metrics: ReadonlyMap<string, PersonMetrics>,
+  metricsCtx: VolumeMetricsContext,
   density: TrimDensityProfile
 ): SliceEstimate {
   if (people.length === 0) {
     return { estimatedPages: 0, citedSourcesCount: 0, mediaCount: 0 };
   }
-  let bioSum = 0;
+
+  let cleanProseSum = 0;
+  let subheadSum = 0;
+  let eventSum = 0;
+  let exhibitionChunkSum = 0;
   const uniqueSources = new Set<string>();
   const uniquePlaces = new Set<string>();
   const uniqueMedia = new Set<string>();
+  const uniqueProofMedia = new Set<string>();
+  const uniqueExhibitionMedia = new Set<string>();
 
   for (const person of people) {
-    const m = metrics.get(person.id);
+    const m = metricsCtx.byPerson.get(person.id);
     if (!m) {
-      bioSum += 2.2;
+      eventSum += person.event_count ?? 0;
       continue;
     }
-    bioSum += m.bioWeight;
+    cleanProseSum += m.cleanProseChars;
+    subheadSum += m.subheadCount;
+    eventSum += m.eventCount;
+    exhibitionChunkSum += m.personExhibitionChunks;
     for (const sid of m.citedSourceIds) {
       uniqueSources.add(sid);
     }
@@ -787,25 +916,49 @@ function estimateSlicePages(
     for (const mid of m.mediaIds) {
       uniqueMedia.add(mid);
     }
+    for (const mid of m.proofMediaIds) {
+      uniqueProofMedia.add(mid);
+    }
+    for (const mid of m.exhibitionMediaIds) {
+      uniqueExhibitionMedia.add(mid);
+    }
   }
 
-  // Fixed front-matter, pedigree, chapter-opener, migration-atlas, and colophon skeleton
-  // stays trim-invariant; index, biographies, plates, gazetteer, and endnotes scale with trim live area.
-  const fixedStructuralOverhead = 10 + chapterCount * 2;
-  const baseIndexPages = 2 * density.indexMultiplier;
-  const photoPlatePages = uniqueMedia.size * 0.08 * density.photoPlateMultiplier;
-  const gazetteerPages = uniquePlaces.size * 0.16 * density.gazetteerMultiplier;
-  const endnotePages = uniqueSources.size * 0.18 * density.endnoteMultiplier;
-  const scaledBioPages = bioSum * density.bioMultiplier;
+  let citedSourceChars = 0;
+  for (const sid of uniqueSources) {
+    citedSourceChars += metricsCtx.sourceCharsById.get(sid) ?? 0;
+  }
+
+  const personCount = people.length;
+  const fixedStructuralOverhead = 11 + chapterCount * 1.5;
+  const bioQuartoPages =
+    1.28 * personCount +
+    cleanProseSum / 2850 +
+    subheadSum * 0.06 +
+    eventSum * 0.055 +
+    Math.min(uniqueProofMedia.size, personCount * 2.4) * 0.05;
+
+  const effectiveExhibitionItems = 0.5 * uniqueExhibitionMedia.size + 0.5 * exhibitionChunkSum;
+  const fallbackProofGalleryPages =
+    uniqueExhibitionMedia.size < 8
+      ? Math.min(8, uniqueProofMedia.size) * 0.62
+      : uniqueExhibitionMedia.size < 20
+        ? Math.min(4, uniqueProofMedia.size) * 0.3
+        : 0;
+  const photoPlateQuartoPages = effectiveExhibitionItems * 0.49 + fallbackProofGalleryPages;
+
+  const gazetteerQuartoPages = uniquePlaces.size * 0.18;
+  const endnoteQuartoPages = uniqueSources.size * 0.025 + citedSourceChars / 4200;
+  const indexQuartoPages = Math.max(2, (personCount + uniquePlaces.size) * 0.026);
 
   const rawPages = Math.round(
     (fixedStructuralOverhead +
-      baseIndexPages +
-      scaledBioPages +
-      photoPlatePages +
-      gazetteerPages +
-      endnotePages) *
-      density.orientationFactor
+      bioQuartoPages * density.bioMultiplier +
+      photoPlateQuartoPages * density.photoPlateMultiplier +
+      gazetteerQuartoPages * density.gazetteerMultiplier +
+      endnoteQuartoPages * density.endnoteMultiplier +
+      indexQuartoPages * density.indexMultiplier) *
+      density.safetyFactor
   );
   const estimatedPages = rawPages % 2 === 0 ? rawPages : rawPages + 1;
   return {
@@ -882,9 +1035,14 @@ export function planArchivalBookVolumes(params: PlanArchivalBookVolumesParams): 
     params.bundle.kinship,
     params.bundle.events
   );
-  const metrics = buildPersonMetricsMap(params.bundle);
+  const metricsCtx = buildVolumeMetricsContext(params.bundle);
   const fullChapters = buildChronologicalChapters(orderedPeople, params.bundle.kinship, params.bundle.events);
-  const fullEstimate = estimateSlicePages(orderedPeople, Math.max(1, fullChapters.length), metrics, density);
+  const fullEstimate = estimateSlicePages(
+    orderedPeople,
+    Math.max(1, fullChapters.length),
+    metricsCtx,
+    density
+  );
 
   if (fullEstimate.estimatedPages <= maxVolumePages || orderedPeople.length <= 1) {
     const segments = buildVolumeSegments(orderedPeople, params.bundle.kinship, params.bundle.events);
@@ -923,18 +1081,39 @@ export function planArchivalBookVolumes(params: PlanArchivalBookVolumesParams): 
   }
 
   const weights = orderedPeople.map((p) => {
-    const m = metrics.get(p.id);
+    const m = metricsCtx.byPerson.get(p.id);
     if (!m) {
-      return 3 * density.bioMultiplier;
+      return 2 * density.bioMultiplier;
     }
+    let personSrcChars = 0;
+    for (const sid of m.citedSourceIds) {
+      personSrcChars += metricsCtx.sourceCharsById.get(sid) ?? 0;
+    }
+    const personBioQuarto =
+      1.28 +
+      m.cleanProseChars / 2850 +
+      m.subheadCount * 0.06 +
+      m.eventCount * 0.055 +
+      Math.min(m.proofMediaIds.size, 2.4) * 0.05;
+    const personPlateQuarto = (0.5 * m.exhibitionMediaIds.size + 0.5 * m.personExhibitionChunks) * 0.49;
+    const personEndnoteQuarto = m.citedSourceIds.size * 0.025 + personSrcChars / 4200;
+    const personGazetteerQuarto = m.placeIds.size * 0.14;
+    const personIndexQuarto = (1 + m.placeIds.size) * 0.026;
     return (
-      m.bioWeight * density.bioMultiplier +
-      m.citedSourceIds.size * 0.16 * density.endnoteMultiplier +
-      m.placeIds.size * 0.12 * density.gazetteerMultiplier +
-      m.mediaIds.size * 0.08 * density.photoPlateMultiplier
+      personBioQuarto * density.bioMultiplier +
+      personPlateQuarto * density.photoPlateMultiplier +
+      personEndnoteQuarto * density.endnoteMultiplier +
+      personGazetteerQuarto * density.gazetteerMultiplier +
+      personIndexQuarto * density.indexMultiplier
     );
   });
   const totalWeight = weights.reduce((sum, w) => sum + w, 0);
+
+  const estimateOrderedRangePages = (startIdx: number, endIdx: number): number => {
+    const slice = orderedPeople.slice(startIdx, endIdx);
+    const chCount = countOrderedSliceChapters(slice, sortYears);
+    return estimateSlicePages(slice, chCount, metricsCtx, density).estimatedPages;
+  };
 
   let volumeCount = Math.min(
     orderedPeople.length,
@@ -978,34 +1157,14 @@ export function planArchivalBookVolumes(params: PlanArchivalBookVolumesParams): 
         if (leftLen <= 0 || rightLen <= 0) {
           continue;
         }
-        const leftEst = estimateSlicePages(
-          orderedPeople.slice(leftStart, mid),
-          2,
-          metrics,
-          density
-        ).estimatedPages;
-        const rightEst = estimateSlicePages(
-          orderedPeople.slice(mid, rightEnd),
-          2,
-          metrics,
-          density
-        ).estimatedPages;
+        const leftEst = estimateOrderedRangePages(leftStart, mid);
+        const rightEst = estimateOrderedRangePages(mid, rightEnd);
         const curPeak = Math.max(leftEst, rightEst);
         const curDiff = Math.abs(leftEst - rightEst);
 
         if (leftEst - rightEst > 18 && leftLen > 1) {
-          const candLeft = estimateSlicePages(
-            orderedPeople.slice(leftStart, mid - 1),
-            2,
-            metrics,
-            density
-          ).estimatedPages;
-          const candRight = estimateSlicePages(
-            orderedPeople.slice(mid - 1, rightEnd),
-            2,
-            metrics,
-            density
-          ).estimatedPages;
+          const candLeft = estimateOrderedRangePages(leftStart, mid - 1);
+          const candRight = estimateOrderedRangePages(mid - 1, rightEnd);
           const candPeak = Math.max(candLeft, candRight);
           const candDiff = Math.abs(candLeft - candRight);
           if (candPeak < curPeak || (candPeak <= maxVolumePages && candDiff + 2 < curDiff)) {
@@ -1013,18 +1172,8 @@ export function planArchivalBookVolumes(params: PlanArchivalBookVolumesParams): 
             moved = true;
           }
         } else if (rightEst - leftEst > 18 && rightLen > 1) {
-          const candLeft = estimateSlicePages(
-            orderedPeople.slice(leftStart, mid + 1),
-            2,
-            metrics,
-            density
-          ).estimatedPages;
-          const candRight = estimateSlicePages(
-            orderedPeople.slice(mid + 1, rightEnd),
-            2,
-            metrics,
-            density
-          ).estimatedPages;
+          const candLeft = estimateOrderedRangePages(leftStart, mid + 1);
+          const candRight = estimateOrderedRangePages(mid + 1, rightEnd);
           const candPeak = Math.max(candLeft, candRight);
           const candDiff = Math.abs(candLeft - candRight);
           if (candPeak < curPeak || (candPeak <= maxVolumePages && candDiff + 2 < curDiff)) {
@@ -1053,18 +1202,8 @@ export function planArchivalBookVolumes(params: PlanArchivalBookVolumesParams): 
 
       let moveRightOptionPeak = Number.POSITIVE_INFINITY;
       if (rightLen > 1) {
-        const addLeft = estimateSlicePages(
-          orderedPeople.slice(leftStart, cutIdx + 1),
-          2,
-          metrics,
-          density
-        ).estimatedPages;
-        const shrinkRight = estimateSlicePages(
-          orderedPeople.slice(cutIdx + 1, rightEnd),
-          2,
-          metrics,
-          density
-        ).estimatedPages;
+        const addLeft = estimateOrderedRangePages(leftStart, cutIdx + 1);
+        const shrinkRight = estimateOrderedRangePages(cutIdx + 1, rightEnd);
         if (addLeft <= maxVolumePages) {
           moveRightOptionPeak = Math.max(addLeft, shrinkRight);
         }
@@ -1072,18 +1211,8 @@ export function planArchivalBookVolumes(params: PlanArchivalBookVolumesParams): 
 
       let moveLeftOptionPeak = Number.POSITIVE_INFINITY;
       if (leftLen > 1) {
-        const shrinkLeft = estimateSlicePages(
-          orderedPeople.slice(leftStart, cutIdx - 1),
-          2,
-          metrics,
-          density
-        ).estimatedPages;
-        const addRight = estimateSlicePages(
-          orderedPeople.slice(cutIdx - 1, rightEnd),
-          2,
-          metrics,
-          density
-        ).estimatedPages;
+        const shrinkLeft = estimateOrderedRangePages(leftStart, cutIdx - 1);
+        const addRight = estimateOrderedRangePages(cutIdx - 1, rightEnd);
         if (addRight <= maxVolumePages) {
           moveLeftOptionPeak = Math.max(shrinkLeft, addRight);
         }
@@ -1098,12 +1227,12 @@ export function planArchivalBookVolumes(params: PlanArchivalBookVolumesParams): 
 
     let worstPages = 0;
     for (let i = 0; i < volumeCount; i++) {
-      const est = estimateSlicePages(
-        orderedPeople.slice(cuts[i], cuts[i + 1]),
-        2,
-        metrics,
-        density
-      ).estimatedPages;
+      const slice = orderedPeople.slice(cuts[i], cuts[i + 1]);
+      const segCount = Math.max(
+        1,
+        buildChronologicalChapters(slice, params.bundle.kinship, params.bundle.events).length
+      );
+      const est = estimateSlicePages(slice, segCount, metricsCtx, density).estimatedPages;
       if (est > worstPages) {
         worstPages = est;
       }
@@ -1125,7 +1254,7 @@ export function planArchivalBookVolumes(params: PlanArchivalBookVolumesParams): 
     const romanNumeral = toRomanUpper(volumeNumber);
     const slicePeople = orderedPeople.slice(finalCuts[idx], finalCuts[idx + 1]);
     const segments = buildVolumeSegments(slicePeople, params.bundle.kinship, params.bundle.events);
-    const est = estimateSlicePages(slicePeople, Math.max(1, segments.length), metrics, density);
+    const est = estimateSlicePages(slicePeople, Math.max(1, segments.length), metricsCtx, density);
 
     volumes.push({
       volumeNumber,
