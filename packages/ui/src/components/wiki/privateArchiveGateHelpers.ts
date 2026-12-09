@@ -55,6 +55,29 @@ export function resolveGuestEntryButtonLabel(rawNextPath: string | null | undefi
   return safeNext === '/' ? 'Open family archive' : 'Open shared page';
 }
 
+function matchesRoute(pathname: string, base: string): boolean {
+  return pathname === base || pathname.startsWith(`${base}/`);
+}
+
+const INVITE_PREFIX_COPY: ReadonlyArray<readonly [string, string]> = [
+  ['/changes', 'A relative shared recent archive changes with you.'],
+  ['/tree', 'A relative shared the family tree with you.'],
+  ['/time', 'A relative shared the family timeline with you.'],
+  ['/map', 'A relative shared the family map with you.'],
+  ['/kinship', 'A relative shared family relationships with you.'],
+  ['/evidence', 'A relative shared family sources and evidence with you.'],
+];
+
+const SIGNIN_PREFIX_COPY: ReadonlyArray<readonly [string, string]> = [
+  ['/changes', 'Sign in to view Recent Changes'],
+  ['/tree', 'Sign in to explore the family tree'],
+  ['/time', 'Sign in to explore the family timeline'],
+  ['/map', 'Sign in to explore the family map'],
+  ['/kinship', 'Sign in to explore family relationships'],
+  ['/evidence', 'Sign in to review family sources and evidence'],
+  ['/admin', 'Sign in to open archive administration'],
+];
+
 /**
  * Zero-oracle route-class copy for unauthenticated private-archive gates and invite landings.
  * Maps a sanitized `?next=` path (or current pathname) strictly to static route-class copy
@@ -86,29 +109,16 @@ export function resolvePrivateGateDestinationCopy(
     if (pathname === '/stories') {
       return 'A relative shared family stories with you.';
     }
-    if (pathname === '/changes' || pathname.startsWith('/changes/')) {
-      return 'A relative shared recent archive changes with you.';
-    }
     if (pathname.startsWith('/place/')) {
       return 'A relative shared a family place with you.';
     }
     if (pathname === '/places') {
       return 'A relative shared family places with you.';
     }
-    if (pathname === '/tree' || pathname.startsWith('/tree/')) {
-      return 'A relative shared the family tree with you.';
-    }
-    if (pathname === '/time' || pathname.startsWith('/time/')) {
-      return 'A relative shared the family timeline with you.';
-    }
-    if (pathname === '/map' || pathname.startsWith('/map/')) {
-      return 'A relative shared the family map with you.';
-    }
-    if (pathname === '/kinship' || pathname.startsWith('/kinship/')) {
-      return 'A relative shared family relationships with you.';
-    }
-    if (pathname === '/evidence' || pathname.startsWith('/evidence/')) {
-      return 'A relative shared family sources and evidence with you.';
+    for (const [prefix, copy] of INVITE_PREFIX_COPY) {
+      if (matchesRoute(pathname, prefix)) {
+        return copy;
+      }
     }
     return null;
   }
@@ -125,32 +135,16 @@ export function resolvePrivateGateDestinationCopy(
   if (pathname === '/stories') {
     return 'Sign in to read family stories';
   }
-  if (pathname === '/changes' || pathname.startsWith('/changes/')) {
-    return 'Sign in to view Recent Changes';
-  }
   if (pathname.startsWith('/place/')) {
     return 'Sign in to view this family place';
   }
   if (pathname === '/places') {
     return 'Sign in to explore family places';
   }
-  if (pathname === '/tree' || pathname.startsWith('/tree/')) {
-    return 'Sign in to explore the family tree';
-  }
-  if (pathname === '/time' || pathname.startsWith('/time/')) {
-    return 'Sign in to explore the family timeline';
-  }
-  if (pathname === '/map' || pathname.startsWith('/map/')) {
-    return 'Sign in to explore the family map';
-  }
-  if (pathname === '/kinship' || pathname.startsWith('/kinship/')) {
-    return 'Sign in to explore family relationships';
-  }
-  if (pathname === '/evidence' || pathname.startsWith('/evidence/')) {
-    return 'Sign in to review family sources and evidence';
-  }
-  if (pathname === '/admin' || pathname.startsWith('/admin/')) {
-    return 'Sign in to open archive administration';
+  for (const [prefix, copy] of SIGNIN_PREFIX_COPY) {
+    if (matchesRoute(pathname, prefix)) {
+      return copy;
+    }
   }
   return null;
 }

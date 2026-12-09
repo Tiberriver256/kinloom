@@ -777,4 +777,64 @@ describe('bookPedigreeLayout — compact contour solver, DP plate packer, and tr
       }
     }
   });
+
+  it('compacts verbose mini-headers, column-0 callouts, and long multi-word spouse cross-references on narrow trims', () => {
+    const variants: AhnentafelPedigreeChart[] = [
+      {
+        ...makeSyntheticChart({
+          chartCode: '1A',
+          rootName: 'Jonathan Bartholomew Vandermeer',
+          ahnentafelNums: [1, 2, 3, 4, 5],
+          backRef: '← From Chart 1, #8 · Biographical Dossier ({{CHART_PG:1}})',
+          spouseChartRef: 'm. Elizabeth Catherine Margaret Vandermeer · Chart 2 ({{CHART_PG:2}})',
+        }),
+        subtitle: 'Three-Generation Ancestor Pedigree · 12 documented ancestors · Generations I–IV',
+      },
+      {
+        ...makeSyntheticChart({
+          chartCode: '1B',
+          rootName: 'Jonathan Bartholomew Vandermeer',
+          ahnentafelNums: [1, 2, 3, 4, 5],
+          backRef: 'Biological Line → Chart 1C ({{CHART_PG:1C}})',
+          spouseChartRef: 'm. Wilhelmina Frederika Christina Van Der Berg',
+        }),
+        subtitle: 'Four-Generation Continuation · 14 documented ancestors',
+      },
+      {
+        ...makeSyntheticChart({
+          chartCode: '1C',
+          rootName: 'Jonathan Bartholomew Vandermeer',
+          ahnentafelNums: [1, 2, 3, 4, 5],
+          backRef: '← From Chart 1 ({{CHART_PG:1}})',
+          spouseChartRef: 'm. Annabelle Josephine Montgomery-Fitzgerald (1862–1934)',
+        }),
+        subtitle: 'Two-Generation Ancestor Pedigree · 3 documented ancestor',
+      },
+      {
+        ...makeSyntheticChart({
+          chartCode: '1D',
+          rootName: 'Jonathan Bartholomew Vandermeer',
+          ahnentafelNums: [1, 2, 3, 4, 5],
+          backRef: 'Continued from Primary Chart (p. 142)',
+        }),
+        subtitle:
+          'One-Generation Ancestor Pedigree with an exceptionally long descriptive archival subtitle that requires truncation',
+      },
+    ];
+
+    for (const trimPreset of ['trade-6x9', 'small-9x7-landscape'] as const) {
+      const plates = packPedigreeChartsIntoPlates(variants, {
+        trimPreset,
+        interiorPageCount: 610,
+      });
+      expect(plates.length).toBeGreaterThanOrEqual(1);
+      for (const plate of plates) {
+        const svg = renderAhnentafelPedigreePlateSvg(plate, SAMPLE_LEGEND, {
+          trimPreset,
+          interiorPageCount: 610,
+        });
+        expect(svg).toContain('<svg');
+      }
+    }
+  });
 });

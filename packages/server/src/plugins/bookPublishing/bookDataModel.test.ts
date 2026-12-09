@@ -948,4 +948,23 @@ describe('bookDataModel — decoupled genealogical data logic', () => {
     expect(formatArchivalDate('1992/2015-04')).toBe('1992–April 2015');
     expect(formatArchivalDate('1997/2002')).toBe('1997–2002');
   });
+
+  it('covers paginateEndnotesByLineBudget empty input, default options, maxItemsPerPage cap, and rebalancing guards', () => {
+    expect(paginateEndnotesByLineBudget([], (x) => String(x))).toEqual([]);
+
+    // Default options with short items capped by maxItemsPerPage
+    const shortItems = Array.from({ length: 20 }, (_, i) => `Short citation ${i + 1}.`);
+    const defaultPages = paginateEndnotesByLineBudget(shortItems, (s) => s);
+    expect(defaultPages.length).toBeGreaterThanOrEqual(2);
+    expect(defaultPages.reduce((sum, p) => sum + p.items.length, 0)).toBe(20);
+
+    // Runt tail where moving an item from left would exceed right maxItemsPerPage or maxLinesPerPage
+    const guardedItems = ['A'.repeat(200), 'B'.repeat(200), 'C'.repeat(40)];
+    const guardedPages = paginateEndnotesByLineBudget(guardedItems, (s) => s, {
+      charsPerLine: 40,
+      maxLinesPerPage: 12,
+      maxItemsPerPage: 2,
+    });
+    expect(guardedPages.reduce((sum, p) => sum + p.items.length, 0)).toBe(3);
+  });
 });

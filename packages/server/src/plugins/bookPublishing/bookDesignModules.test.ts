@@ -12,6 +12,7 @@ import {
   formatConfidenceBadge,
   formatCoordinates,
   formatEvidenceExplainedSource,
+  formatInlineProofCaption,
   formatLongProseDate,
   formatPaperStockProse,
   formatUniquePlateMeta,
@@ -20,6 +21,7 @@ import {
   pluralize,
   renderMarkdownBlocksWithProofs,
   renderMarkdownParagraphsHtml,
+  splitPlateTitleAndContext,
   stripMarkdownLinksAndImages,
   stripMarkdownToPlain,
   toRomanLower,
@@ -1193,5 +1195,96 @@ describe('bookPlates, bookStyles, compiler, and pdfEngine end-to-end archival co
         preset === 'trade-6x9' ? '0600X0900' : '0850X1100'
       );
     }
+  });
+
+  it('covers splitPlateTitleAndContext and formatInlineProofCaption across clause separators, parentheses, and fallbacks', () => {
+    // Short / undefined input
+    expect(splitPlateTitleAndContext(undefined)).toEqual({ title: '', context: '' });
+    expect(splitPlateTitleAndContext('Short family portrait')).toEqual({
+      title: 'Short family portrait',
+      context: '',
+    });
+
+    // Colon separator (skips unbalanced paren first, then splits on balanced colon)
+    const colonSplit = splitPlateTitleAndContext(
+      '1880 Federal Census (Kent County, Michigan): Household of Edward Gilman recorded on sheet 14 with wife and children',
+      60
+    );
+    expect(colonSplit.title).toContain('1880 Federal Census');
+    expect(colonSplit.context).toContain('Household of Edward Gilman');
+
+    // Em-dash and semicolon separators
+    const dashSplit = splitPlateTitleAndContext(
+      'Gilman Homestead Portrait — Photographed on the front porch in Grand Rapids during the summer reunion of 1898',
+      50
+    );
+    expect(dashSplit.title).toBe('Gilman Homestead Portrait');
+    expect(dashSplit.context).toContain('Photographed on the front porch');
+
+    const semiSplit = splitPlateTitleAndContext(
+      'Parish Baptism Register for Hingham Norfolk; original manuscript ledger preserved in the county archives',
+      55
+    );
+    expect(semiSplit.title).toContain('Parish Baptism Register');
+    expect(semiSplit.context).toContain('original manuscript ledger');
+
+    // Period sentence boundary (respects balanced parens)
+    const periodSplit = splitPlateTitleAndContext(
+      'Original Warranty Deed for Eighty Acres in Walker Township. Recorded in Liber A Folio 42 by the County Clerk in 1854.',
+      70
+    );
+    expect(periodSplit.title).toBe('Original Warranty Deed for Eighty Acres in Walker Township');
+    expect(periodSplit.context).toContain('Recorded in Liber A');
+
+    // Comma separator
+    const commaSplit = splitPlateTitleAndContext(
+      'Family reunion photograph taken beside the historic millpond, showing three generations gathered in autumn 1904',
+      70
+    );
+    expect(commaSplit.title).toContain('historic millpond');
+    expect(commaSplit.context).toContain('showing three generations');
+
+    // Punctuation-free word-boundary fallback and hard-slice fallback
+    const wordFallback = splitPlateTitleAndContext(
+      'Archival manuscript ledger folio documenting the western migration across Michigan and Wisconsin territories',
+      45
+    );
+    expect(wordFallback.title.length).toBeLessThanOrEqual(45);
+    expect(wordFallback.context.length).toBeGreaterThan(0);
+
+    const noSpaceFallback = splitPlateTitleAndContext('A'.repeat(110), 40);
+    expect(noSpaceFallback.title).toHaveLength(40);
+    expect(noSpaceFallback.context).toHaveLength(70);
+
+    // formatInlineProofCaption: empty, short, sentence split, semicolon split, comma/space/hard ellipsis fallback
+    expect(formatInlineProofCaption('')).toBe('');
+    expect(formatInlineProofCaption('1920 Census ED 59-33, pp. 12-14')).toContain('ED 59-33');
+
+    const semiCaption = formatInlineProofCaption(
+      '1900 U.S. Federal Census for Walker Township in Kent County Michigan showing the entire household on sheet four; additional marginal notations recorded by the enumerator regarding occupation and birthplace across multiple columns',
+      120
+    );
+    expect(semiCaption.endsWith('.')).toBe(true);
+
+    const mediumCaption = formatInlineProofCaption(
+      'Original county probate packet documenting real estate distribution among heirs without punctuation marks at all',
+      100
+    );
+    expect(mediumCaption.endsWith('.')).toBe(true);
+
+    const commaEllipsis = formatInlineProofCaption(
+      'Very long archival description without any periods or semicolons, detailing the homestead parcel, timber acreage, orchard boundaries, and adjacent county road frontage across southern Michigan',
+      140
+    );
+    expect(commaEllipsis.endsWith('…')).toBe(true);
+
+    const spaceEllipsis = formatInlineProofCaption(
+      'Very long archival description without any periods or semicolons or commas detailing the homestead parcel timber acreage orchard boundaries and adjacent county road frontage across southern Michigan',
+      140
+    );
+    expect(spaceEllipsis.endsWith('…')).toBe(true);
+
+    const hardEllipsis = formatInlineProofCaption('X'.repeat(180), 140);
+    expect(hardEllipsis.endsWith('…')).toBe(true);
   });
 });

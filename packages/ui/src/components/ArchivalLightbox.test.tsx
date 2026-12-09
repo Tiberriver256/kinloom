@@ -465,4 +465,51 @@ describe('ArchivalLightbox behavioral interactions', () => {
       trigger.remove();
     }
   });
+
+  it('supports double-tap smart zoom toggle and two-pointer pinch-to-zoom gestures', () => {
+    container = document.createElement('div');
+    document.body.appendChild(container);
+    root = createRoot(container);
+    const onClose = vi.fn();
+    const onChangeIndex = vi.fn();
+
+    act(() => {
+      root?.render(
+        <ArchivalLightbox items={ITEMS} activeIndex={0} onClose={onClose} onChangeIndex={onChangeIndex} />
+      );
+    });
+
+    const stage = container.querySelector('[class*="stage"]') as HTMLDivElement | null;
+    expect(stage).not.toBeNull();
+    if (!stage) return;
+
+    const makePointerEvent = (type: string, pointerId: number, clientX: number, clientY: number): Event => {
+      const ev = new MouseEvent(type, { clientX, clientY, bubbles: true });
+      Object.defineProperty(ev, 'pointerId', { value: pointerId });
+      return ev;
+    };
+
+    // Double-tap toggles smart zoom from 100% -> 200% and back
+    act(() => {
+      stage.dispatchEvent(makePointerEvent('pointerdown', 1, 200, 200));
+      stage.dispatchEvent(makePointerEvent('pointerup', 1, 200, 200));
+      stage.dispatchEvent(makePointerEvent('pointerdown', 1, 204, 202));
+      stage.dispatchEvent(makePointerEvent('pointerup', 1, 204, 202));
+    });
+    expect(container.textContent).not.toContain('100%');
+
+    // Two-finger pinch gesture adjusts zoom level and cleans up on pointerup
+    act(() => {
+      stage.dispatchEvent(makePointerEvent('pointerdown', 10, 100, 200));
+      stage.dispatchEvent(makePointerEvent('pointerdown', 11, 200, 200));
+    });
+    act(() => {
+      stage.dispatchEvent(makePointerEvent('pointermove', 11, 260, 200));
+    });
+    act(() => {
+      stage.dispatchEvent(makePointerEvent('pointerup', 11, 260, 200));
+      stage.dispatchEvent(makePointerEvent('pointerup', 10, 100, 200));
+    });
+    expect(container.textContent).not.toContain('100%');
+  });
 });

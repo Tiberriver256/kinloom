@@ -463,4 +463,71 @@ describe('Index Collation & Uniform K-Page Balanced Partitioner', () => {
       }
     }
   });
+
+  it('covers splitArchivalPlateCaption, resolveIndexCollationKey, and splitCitationHtmlAtClauseBoundary edge cases', () => {
+    // splitArchivalPlateCaption: empty, short, colon, em-dash, semicolon, period, comma, punctuation-free word & hard split
+    expect(splitArchivalPlateCaption('', '')).toEqual({ title: '', context: '' });
+    expect(splitArchivalPlateCaption('', 'Fallback Portrait Title')).toEqual({
+      title: 'Fallback Portrait Title',
+      context: '',
+    });
+    expect(
+      splitArchivalPlateCaption(
+        'Homestead Photograph (Kent County): Three generations standing beside the timber barn during harvest in autumn 1899'
+      ).title
+    ).toBe('Homestead Photograph (Kent County)');
+    expect(
+      splitArchivalPlateCaption(
+        'Homestead Photograph — Three generations standing beside the timber barn during harvest season in autumn 1899'
+      ).title
+    ).toBe('Homestead Photograph');
+    expect(
+      splitArchivalPlateCaption(
+        'Parish Register Baptismal Entry; original ink manuscript preserved in the county historical archives collection'
+      ).title
+    ).toBe('Parish Register Baptismal Entry');
+    expect(
+      splitArchivalPlateCaption(
+        'Original Warranty Deed for Eighty Acres. Recorded in Liber A Folio 42 at the county courthouse in Kent County Michigan'
+      ).title
+    ).toBe('Original Warranty Deed for Eighty Acres');
+    expect(
+      splitArchivalPlateCaption(
+        'Portrait of the extended Gilman family gathered outside the farmhouse, photographed during summer reunion 1902'
+      ).context
+    ).toContain('photographed during summer');
+    expect(
+      splitArchivalPlateCaption(
+        'Archival manuscript ledger folio documenting the western migration across Michigan and Wisconsin territories in detail'
+      ).title.length
+    ).toBeLessThanOrEqual(88);
+    expect(splitArchivalPlateCaption('X'.repeat(110)).title).toHaveLength(88);
+
+    // resolveIndexCollationKey: empty, Unknown/Maja, Unknown/Other, Nordic diacritics, street-only, Dutch proclitics, ordinals, numeric-only
+    expect(resolveIndexCollationKey('   ', 'place')).toEqual({ displayTerm: '', letter: 'A', sortKey: '' });
+    expect(resolveIndexCollationKey('Unknown, Maja', 'person').displayTerm).toBe('Maja (1747–1815)');
+    expect(resolveIndexCollationKey('UNK, Sarah', 'person').displayTerm).toBe('Sarah (—)');
+    expect(resolveIndexCollationKey('Hogkull, Anders J', 'person').displayTerm).toBe('Högkull, Anders J.');
+    expect(resolveIndexCollationKey('1132 Alpine Ave NW, Grand Rapids, Michigan, USA', 'place').letter).toBe(
+      'G'
+    );
+    expect(resolveIndexCollationKey('1132 Alpine Ave NW', 'place').displayTerm).toBe('Alpine Ave NW — 1132');
+    expect(resolveIndexCollationKey("'s-Hertogenbosch, Netherlands", 'place').letter).toBe('H');
+    expect(resolveIndexCollationKey('4th Street NW', 'place').letter).toBe('F');
+    expect(resolveIndexCollationKey('999th Meridian Road', 'place').letter).toBe('M');
+    expect(resolveIndexCollationKey('1850', 'place').letter).toBe('#');
+
+    // splitCitationHtmlAtClauseBoundary: empty, no-space token, HTML tags, parens, semicolon/period/comma/space splits
+    expect(splitCitationHtmlAtClauseBoundary('   ', '1. ', 40, 4)).toBeNull();
+    expect(splitCitationHtmlAtClauseBoundary('UnbreakableTokenWithoutSpaces', '1. ', 40, 4)).toBeNull();
+    const htmlSplit = splitCitationHtmlAtClauseBoundary(
+      '<em>1880 U.S. Federal Census</em> (Kent County, Michigan, p. 14, Walker Township enumeration district); National Archives Microfilm Publication T9, Roll 588, sheet 42, line 11, household of Edward Gilman, family 102, verified against original county clerk duplicate copy.',
+      '12. ',
+      36,
+      4
+    );
+    expect(htmlSplit).not.toBeNull();
+    expect(htmlSplit?.part1Html).toContain('<em>1880 U.S. Federal Census</em>');
+    expect(htmlSplit?.part2Html).toContain('National Archives');
+  });
 });
