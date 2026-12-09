@@ -4,7 +4,8 @@ import type {
   ArchiveSessionState,
   ArchiveCapabilities as CoreArchiveCapabilities,
 } from '@kinloom/core';
-import { type ActorRefFrom, createActor, type SnapshotFrom } from 'xstate';
+import { type ActorRefFrom, createActor, fromPromise, type SnapshotFrom } from 'xstate';
+import { hydrateOutcomeFromSession } from '../machines/authSession/actors.js';
 import {
   type AuthSessionInput,
   authSessionMachine,
@@ -14,6 +15,7 @@ import type { ArchiveCapabilities, ArchiveSession } from './archiveDataHelpers.j
 
 export type AuthSessionActorRef = ActorRefFrom<typeof authSessionMachine>;
 export type AuthSessionSnapshot = SnapshotFrom<typeof authSessionMachine>;
+export type PrefetchedSessionPromise = ReturnType<NonNullable<ArchiveDataSource['getSession']>>;
 
 export interface AuthDerivedState {
   readonly actor: AuthSessionActorRef;
@@ -66,6 +68,7 @@ function computeDerived(
 
 export function createAuthSessionController(params: {
   readonly input: AuthSessionInput;
+  readonly prefetchedSessionPromise?: PrefetchedSessionPromise | undefined;
   readonly initialPrincipalKind: ArchiveSessionState['principal_kind'] | null;
   readonly getLatestProps: () => {
     readonly resolvedDataSource: ArchiveDataSource;
@@ -76,7 +79,29 @@ export function createAuthSessionController(params: {
 }): AuthSessionController {
   const { input, getLatestProps, onStateChange } = params;
   let prevPrincipalKind = params.initialPrincipalKind;
-  const actor = createActor(authSessionMachine, { input });
+  let pendingPrefetch = params.prefetchedSessionPromise ?? null;
+  const machine = pendingPrefetch
+    ? authSessionMachine.provide({
+        actors: {
+          hydrateSession: fromPromise(async ({ input: actorInput }) => {
+            const prefetched = pendingPrefetch;
+            pendingPrefetch = null;
+            const res = prefetched
+              ? await prefetched
+              : actorInput.dataSource?.getSession
+                ? await actorInput.dataSource.getSession()
+                : null;
+            return res
+              ? hydrateOutcomeFromSession(res.session, {
+                  capabilities: res.capabilities,
+                  authProviders: res.authProviders,
+                })
+              : { kind: 'anonymous' };
+          }),
+        },
+      })
+    : authSessionMachine;
+  const actor = createActor(machine, { input });
 
   const emit = (snap: AuthSessionSnapshot): void => {
     const latest = getLatestProps();

@@ -1,4 +1,9 @@
-import type { ArchiveAuthProviders, ArchiveSessionState } from '@kinloom/core';
+import type {
+  ArchiveAuthProviders,
+  ArchiveDataSource,
+  ArchiveSessionState,
+  ArchiveCapabilities as CoreArchiveCapabilities,
+} from '@kinloom/core';
 import type React from 'react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -7,11 +12,17 @@ import {
   AuthActorRefContext,
   useAssembleArchiveDataContextValue,
 } from './archiveDataContextCore.js';
-import { normalizeCapabilities } from './archiveDataHelpers.js';
+import { type ArchiveCapabilities, normalizeCapabilities } from './archiveDataHelpers.js';
 import type { AuthDerivedState, AuthSessionController } from './authActorRuntime.js';
 import { useArchiveResources } from './useArchiveResources.js';
 
 type AuthActorRuntimeModule = typeof import('./authActorRuntime.js');
+
+interface EarlyHydratedAuth {
+  readonly session: ArchiveSessionState;
+  readonly capabilities: CoreArchiveCapabilities;
+  readonly authProviders: ArchiveAuthProviders;
+}
 
 let cachedAuthRuntime: AuthActorRuntimeModule | null = null;
 let authRuntimePromise: Promise<AuthActorRuntimeModule> | null = null;
@@ -34,6 +45,104 @@ const ANONYMOUS_SESSION: ArchiveSessionState = {
   principal_kind: 'anonymous',
 };
 
+function buildEarlyHydratedAuth(
+  session: ArchiveSessionState,
+  capabilitiesProp: Partial<ArchiveCapabilities> | undefined,
+  serverCapabilities: CoreArchiveCapabilities | undefined,
+  serverAuthProviders: ArchiveAuthProviders | undefined,
+  dataSource: ArchiveDataSource
+): EarlyHydratedAuth {
+  return {
+    session,
+    capabilities: capabilitiesProp
+      ? normalizeCapabilities(capabilitiesProp, session)
+      : (serverCapabilities ?? normalizeCapabilities(undefined, session)),
+    authProviders: serverAuthProviders ?? {
+      google: false,
+      magicLink: Boolean(dataSource.requestMagicLink),
+    },
+  };
+}
+
+interface ResolvedEffectiveAuth {
+  readonly session: ArchiveSessionState | null;
+  readonly capabilities: CoreArchiveCapabilities;
+  readonly authProviders: ArchiveAuthProviders;
+  readonly sessionHydrating: boolean;
+  readonly blockedByPrivateGate: boolean;
+}
+
+function resolveEffectiveAuthState(params: {
+  readonly authState: AuthDerivedState | null;
+  readonly earlyHydrated: EarlyHydratedAuth | null;
+  readonly sessionProp: ArchiveDataProviderInnerProps['sessionProp'];
+  readonly normalizedSessionProp: ArchiveSessionState | null;
+  readonly capabilitiesProp: Partial<ArchiveCapabilities> | undefined;
+  readonly dataSource: ArchiveDataSource;
+}): ResolvedEffectiveAuth {
+  const { authState, earlyHydrated, sessionProp, normalizedSessionProp, capabilitiesProp, dataSource } =
+    params;
+  const activeEarly = sessionProp === undefined ? earlyHydrated : null;
+  if (authState && (!authState.sessionHydrating || !activeEarly)) {
+    return authState;
+  }
+  if (activeEarly) {
+    return {
+      session: activeEarly.session,
+      capabilities: activeEarly.capabilities,
+      authProviders: activeEarly.authProviders,
+      sessionHydrating: false,
+      blockedByPrivateGate: Boolean(
+        dataSource.getSession &&
+          activeEarly.session.principal_kind === 'anonymous' &&
+          activeEarly.capabilities.canReadArchive === false
+      ),
+    };
+  }
+  const fallbackSession: ArchiveSessionState | null =
+    sessionProp !== undefined
+      ? (normalizedSessionProp ?? ANONYMOUS_SESSION)
+      : dataSource.getSession
+        ? null
+        : ANONYMOUS_SESSION;
+  return {
+    session: fallbackSession,
+    capabilities: normalizeCapabilities(capabilitiesProp, fallbackSession),
+    authProviders: { google: false, magicLink: Boolean(dataSource.requestMagicLink) },
+    sessionHydrating: Boolean(dataSource.getSession && sessionProp === undefined),
+    blockedByPrivateGate: false,
+  };
+}
+
+async function resolvePrefetchedAuth(
+  prefetchedPromise: ReturnType<NonNullable<ArchiveDataSource['getSession']>>,
+  getLatest: () => {
+    readonly capabilitiesProp: Partial<ArchiveCapabilities> | undefined;
+    readonly resolvedDataSource: ArchiveDataSource;
+  }
+): Promise<EarlyHydratedAuth> {
+  try {
+    const res = await prefetchedPromise;
+    const latest = getLatest();
+    return buildEarlyHydratedAuth(
+      res.session,
+      latest.capabilitiesProp,
+      res.capabilities,
+      res.authProviders,
+      latest.resolvedDataSource
+    );
+  } catch {
+    const latest = getLatest();
+    return buildEarlyHydratedAuth(
+      ANONYMOUS_SESSION,
+      latest.capabilitiesProp,
+      undefined,
+      undefined,
+      latest.resolvedDataSource
+    );
+  }
+}
+
 export const AuthCapableArchiveDataProvider: React.FC<ArchiveDataProviderInnerProps> = ({
   siteConfig,
   resolvedBaseUrl,
@@ -46,6 +155,7 @@ export const AuthCapableArchiveDataProvider: React.FC<ArchiveDataProviderInnerPr
   children,
 }) => {
   const [authState, setAuthState] = useState<AuthDerivedState | null>(null);
+  const [earlyHydrated, setEarlyHydrated] = useState<EarlyHydratedAuth | null>(null);
   const controllerRef = useRef<AuthSessionController | null>(null);
   const pendingSignOutRef = useRef(false);
   const latestRef = useRef({
@@ -67,6 +177,13 @@ export const AuthCapableArchiveDataProvider: React.FC<ArchiveDataProviderInnerPr
   useEffect(() => {
     let cancelled = false;
     let activeController: AuthSessionController | null = null;
+    const latestOnMount = latestRef.current;
+    const prefetchedSessionPromise =
+      !cachedAuthRuntime &&
+      latestOnMount.sessionProp === undefined &&
+      latestOnMount.resolvedDataSource.getSession
+        ? latestOnMount.resolvedDataSource.getSession()
+        : null;
 
     const mount = (runtime: AuthActorRuntimeModule): void => {
       if (cancelled) {
@@ -80,6 +197,7 @@ export const AuthCapableArchiveDataProvider: React.FC<ArchiveDataProviderInnerPr
           hasExplicitSession: latest.sessionProp !== undefined,
           capabilitiesOverride: latest.capabilitiesProp,
         },
+        ...(prefetchedSessionPromise ? { prefetchedSessionPromise } : {}),
         initialPrincipalKind: latest.normalizedSessionProp?.principal_kind ?? null,
         getLatestProps: () => latestRef.current,
         onStateChange: (next) => {
@@ -95,10 +213,25 @@ export const AuthCapableArchiveDataProvider: React.FC<ArchiveDataProviderInnerPr
       }
     };
 
+    if (prefetchedSessionPromise) {
+      void resolvePrefetchedAuth(prefetchedSessionPromise, () => latestRef.current).then((resolved) => {
+        if (!cancelled) {
+          setEarlyHydrated(resolved);
+        }
+      });
+    }
+
     if (cachedAuthRuntime) {
       mount(cachedAuthRuntime);
     } else {
-      void loadAuthActorRuntime().then(mount);
+      void (async () => {
+        try {
+          const runtime = await loadAuthActorRuntime();
+          mount(runtime);
+        } catch {
+          // Ignore lazy-load failures during unmount/test teardown; earlyHydrated or fallback remains active.
+        }
+      })();
     }
 
     return () => {
@@ -135,34 +268,26 @@ export const AuthCapableArchiveDataProvider: React.FC<ArchiveDataProviderInnerPr
     }
   }, [capabilitiesProp, authState?.actor]);
 
-  const fallbackSession: ArchiveSessionState | null =
-    sessionProp !== undefined
-      ? (normalizedSessionProp ?? ANONYMOUS_SESSION)
-      : resolvedDataSource.getSession
-        ? null
-        : ANONYMOUS_SESSION;
-  const session = authState ? authState.session : fallbackSession;
-  const capabilities = useMemo(
-    () => (authState ? authState.capabilities : normalizeCapabilities(capabilitiesProp, fallbackSession)),
-    [authState, capabilitiesProp, fallbackSession]
-  );
-  const authProviders = useMemo<ArchiveAuthProviders>(
+  const effective = useMemo(
     () =>
-      authState
-        ? authState.authProviders
-        : { google: false, magicLink: Boolean(resolvedDataSource.requestMagicLink) },
-    [authState, resolvedDataSource.requestMagicLink]
+      resolveEffectiveAuthState({
+        authState,
+        earlyHydrated,
+        sessionProp,
+        normalizedSessionProp,
+        capabilitiesProp,
+        dataSource: resolvedDataSource,
+      }),
+    [authState, earlyHydrated, sessionProp, normalizedSessionProp, capabilitiesProp, resolvedDataSource]
   );
 
   const resources = useArchiveResources({
     resolvedDataSource,
     initialBundle,
     initialReadings,
-    sessionHydrating: authState
-      ? authState.sessionHydrating
-      : Boolean(resolvedDataSource.getSession && sessionProp === undefined),
-    blockedByPrivateGate: authState ? authState.blockedByPrivateGate : false,
-    capabilities,
+    sessionHydrating: effective.sessionHydrating,
+    blockedByPrivateGate: effective.blockedByPrivateGate,
+    capabilities: effective.capabilities,
   });
 
   latestRef.current.clearCachedArchiveState = resources.clearCachedArchiveState;
@@ -189,9 +314,9 @@ export const AuthCapableArchiveDataProvider: React.FC<ArchiveDataProviderInnerPr
     resolvedBaseUrl,
     resolvedDataSource,
     resources,
-    session,
-    capabilities,
-    authProviders,
+    session: effective.session,
+    capabilities: effective.capabilities,
+    authProviders: effective.authProviders,
     refreshSession,
     signOut,
     signingOut: authState?.signingOut ?? false,
