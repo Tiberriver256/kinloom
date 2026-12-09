@@ -211,7 +211,7 @@ describe('PersonProfileHeader lifespan typography, PersonMediaLightbox & Archiva
 
     // Toggle Reverse-Side Folio drawer and verify Document & Lens tools
     const detailsBtn = container.querySelector<HTMLButtonElement>(
-      'button[aria-label="Toggle archival details"]'
+      'button[aria-label="Details — toggle archival details"]'
     );
     act(() => {
       detailsBtn?.click();

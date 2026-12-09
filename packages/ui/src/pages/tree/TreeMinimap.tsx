@@ -1,5 +1,6 @@
 import type React from 'react';
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
+import { buildAccessibleName } from '../../lib/accessibleName.js';
 import type { ArchivalDiagramLayout, LineageSpotlight } from '../../lib/archivalTreeModel.js';
 import { MOBILE_TREE_BREAKPOINT_PX } from '../../lib/archivalTreeModel.js';
 import { cx } from '../../lib/cx.js';
@@ -101,7 +102,11 @@ export const TreeMinimap: React.FC<TreeMinimapProps> = ({
           className={cx(controlStyles, 'pill-btn tree-minimap-toggle')}
           aria-expanded={expanded}
           aria-controls={panelId}
-          aria-label={expanded ? 'Collapse overview minimap' : 'Expand overview minimap'}
+          aria-label={
+            expanded
+              ? buildAccessibleName('Hide', 'overview minimap', { separator: ' ' })
+              : buildAccessibleName('Map', 'expand overview minimap')
+          }
           onClick={(e) => {
             e.stopPropagation();
             setExpanded((prev) => !prev);
