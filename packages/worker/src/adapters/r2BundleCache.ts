@@ -536,13 +536,16 @@ function parseRevisionMetadata(raw: string | undefined): RevisionId | null {
 const BUNDLE_COMPILER_EPOCH = 'v3';
 
 /**
- * Deterministic 8-char hex fingerprint of siteConfig + compiler epoch so any deploy
- * that changes kinloom.config.yaml or bundle compiler output (such as v3 interval
- * residence spans) automatically invalidates both the R2 bundle cache and browser
+ * Deterministic 8-char hex fingerprint of siteConfig + compiler epoch (and optional build mode)
+ * so any deploy that changes kinloom.config.yaml, ARCHIVE_MODE, or bundle compiler output (such
+ * as v3 interval residence spans) automatically invalidates both the R2 bundle cache and browser
  * HTTP 304 ETag caches.
  */
-export function computeSiteConfigHash(siteConfig: KinloomSiteConfig): string {
-  const input = `${BUNDLE_COMPILER_EPOCH}:${JSON.stringify(siteConfig)}`;
+export function computeSiteConfigHash(siteConfig: KinloomSiteConfig, mode?: BuildMode): string {
+  const input =
+    mode !== undefined
+      ? `${BUNDLE_COMPILER_EPOCH}:${mode}:${JSON.stringify(siteConfig)}`
+      : `${BUNDLE_COMPILER_EPOCH}:${JSON.stringify(siteConfig)}`;
   let hash = 0x811c9dc5;
   for (let i = 0; i < input.length; i += 1) {
     hash ^= input.charCodeAt(i);
@@ -578,7 +581,7 @@ export class R2IncrementalPatchBundleCache implements BundleCache {
     this.mode = options.mode ?? 'private';
     this.key = options.key ?? DEFAULT_COMPILED_BUNDLE_KEY;
     this.baseKey = `${this.key}.base`;
-    this.configHash = computeSiteConfigHash(options.siteConfig);
+    this.configHash = computeSiteConfigHash(options.siteConfig, this.mode);
     this.deltaThresholdBytes = options.deltaThresholdBytes ?? DEFAULT_DELTA_THRESHOLD_BYTES;
     this.maxDeltaMutations = options.maxDeltaMutations ?? DEFAULT_MAX_DELTA_MUTATIONS;
     this.maxDeltaBytes = options.maxDeltaBytes ?? DEFAULT_MAX_DELTA_BYTES;
@@ -586,6 +589,12 @@ export class R2IncrementalPatchBundleCache implements BundleCache {
 
   private get memoKey(): string {
     return `${this.mode}:${this.configHash}:${this.key}`;
+  }
+
+  private matchesCacheMetadata(customMetadata: Record<string, string> | undefined): boolean {
+    return (
+      customMetadata?.['config_hash'] === this.configHash && customMetadata?.['build_mode'] === this.mode
+    );
   }
 
   private saveMemo(memo: StoredBundleMemo): void {
@@ -611,7 +620,7 @@ export class R2IncrementalPatchBundleCache implements BundleCache {
         return { status: 'miss' };
       }
       const headRev = parseRevisionMetadata(headObj.customMetadata?.['revision']);
-      if (headRev === null || headObj.customMetadata?.['config_hash'] !== this.configHash) {
+      if (headRev === null || !this.matchesCacheMetadata(headObj.customMetadata)) {
         return { status: 'miss' };
       }
       const headEtag = headObj.customMetadata?.['etag'] ?? `"r${headRev}-${this.configHash}"`;
@@ -645,7 +654,7 @@ export class R2IncrementalPatchBundleCache implements BundleCache {
     }
 
     const revId = parseRevisionMetadata(obj.customMetadata?.['revision']);
-    if (revId === null || obj.customMetadata?.['config_hash'] !== this.configHash) {
+    if (revId === null || !this.matchesCacheMetadata(obj.customMetadata)) {
       await obj.body.cancel().catch(() => undefined);
       return { status: 'miss' };
     }
@@ -660,7 +669,7 @@ export class R2IncrementalPatchBundleCache implements BundleCache {
 
     if (obj.customMetadata?.['format'] === DELTA_FORMAT_V1) {
       const [deltaText, baseObj] = await Promise.all([obj.text(), this.bucket.get(this.baseKey)]);
-      if (!baseObj || baseObj.customMetadata?.['config_hash'] !== this.configHash) {
+      if (!baseObj || !this.matchesCacheMetadata(baseObj.customMetadata)) {
         if (baseObj) {
           await baseObj.body.cancel().catch(() => undefined);
         }
@@ -673,7 +682,7 @@ export class R2IncrementalPatchBundleCache implements BundleCache {
       }
       const baseText = await baseObj.text();
       const baseBundle = parseArchiveBundleText(baseText);
-      if (!baseBundle) {
+      if (!baseBundle || baseBundle.meta.build_mode !== this.mode) {
         return { status: 'miss' };
       }
 
@@ -768,6 +777,7 @@ export class R2IncrementalPatchBundleCache implements BundleCache {
             customMetadata: {
               revision: String(headRevisionId),
               config_hash: this.configHash,
+              build_mode: this.mode,
               etag,
               generated_at: generatedAt,
               format: DELTA_FORMAT_V1,
@@ -826,6 +836,7 @@ export class R2IncrementalPatchBundleCache implements BundleCache {
       customMetadata: {
         revision: String(headRevisionId),
         config_hash: this.configHash,
+        build_mode: this.mode,
         etag,
         generated_at: generatedAt,
       },
@@ -916,8 +927,8 @@ export class R2IncrementalPatchBundleCache implements BundleCache {
     let initialHeadVanished = false;
     if (initialHead) {
       const existingRev = parseRevisionMetadata(initialHead.customMetadata?.['revision']);
-      const sameConfig = initialHead.customMetadata?.['config_hash'] === this.configHash;
-      if (sameConfig && existingRev !== null && existingRev > headRevisionId) {
+      const sameCacheScope = this.matchesCacheMetadata(initialHead.customMetadata);
+      if (sameCacheScope && existingRev !== null && existingRev > headRevisionId) {
         const fresher = await this.getCached(null);
         if (fresher.status === 'hit') {
           return fresher.object;
@@ -932,6 +943,7 @@ export class R2IncrementalPatchBundleCache implements BundleCache {
     let customMetadata: Record<string, string> = {
       revision: String(headRevisionId),
       config_hash: this.configHash,
+      build_mode: this.mode,
       etag,
       generated_at: generatedAt,
     };
@@ -940,8 +952,8 @@ export class R2IncrementalPatchBundleCache implements BundleCache {
       const existingBase = await this.bucket.head(this.baseKey);
       if (existingBase) {
         const existingBaseRev = parseRevisionMetadata(existingBase.customMetadata?.['revision']);
-        const sameBaseConfig = existingBase.customMetadata?.['config_hash'] === this.configHash;
-        if (sameBaseConfig && existingBaseRev !== null && existingBaseRev > headRevisionId) {
+        const sameBaseScope = this.matchesCacheMetadata(existingBase.customMetadata);
+        if (sameBaseScope && existingBaseRev !== null && existingBaseRev > headRevisionId) {
           const fresher = await this.getCached(null);
           if (fresher.status === 'hit' && fresher.object.revision_id >= headRevisionId) {
             return fresher.object;
@@ -956,6 +968,7 @@ export class R2IncrementalPatchBundleCache implements BundleCache {
         customMetadata: {
           revision: String(headRevisionId),
           config_hash: this.configHash,
+          build_mode: this.mode,
         },
       });
       if (basePut !== null) {
@@ -990,8 +1003,8 @@ export class R2IncrementalPatchBundleCache implements BundleCache {
         const existingHead = await this.bucket.head(this.key);
         if (existingHead) {
           const existingRev = parseRevisionMetadata(existingHead.customMetadata?.['revision']);
-          const sameConfig = existingHead.customMetadata?.['config_hash'] === this.configHash;
-          if (sameConfig && existingRev !== null && existingRev > headRevisionId) {
+          const sameCacheScope = this.matchesCacheMetadata(existingHead.customMetadata);
+          if (sameCacheScope && existingRev !== null && existingRev > headRevisionId) {
             const fresher = await this.getCached(null);
             if (fresher.status === 'hit') {
               return fresher.object;

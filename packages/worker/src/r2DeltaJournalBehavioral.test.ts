@@ -6,10 +6,15 @@ import {
   toEntityPayload,
 } from '@kinloom/core';
 import { FixedClock, readStreamToBytes } from '@kinloom/server';
-import { createSyntheticHistoricalPerson, createSyntheticSiteConfig } from '@kinloom/server/testing';
+import {
+  createSyntheticHistoricalPerson,
+  createSyntheticLivingPerson,
+  createSyntheticSiteConfig,
+} from '@kinloom/server/testing';
 import { describe, expect, it } from 'vitest';
 import {
   coalesceDeltaMutations,
+  computeSiteConfigHash,
   R2IncrementalPatchBundleCache,
   stringifyArchiveBundleFast,
   stringifyArchiveBundleJson,
@@ -762,5 +767,216 @@ describe('R2IncrementalPatchBundleCache delta journal & coalescing behavioral su
     expect(withBytes2.json).toBe(JSON.stringify(coldBundle2));
     expect(withBytes2.bytes).toBe(encoder.encode(withBytes2.json).byteLength);
     expect(stringifyArchiveBundleJson(coldBundle2)).toBe(withBytes2.json);
+  });
+
+  it('isolates inline and delta-journal R2 caches across private and public build modes and rejects legacy objects missing build_mode', async () => {
+    const siteConfig = createSyntheticSiteConfig();
+    const clock = new FixedClock('2026-11-27T12:00:00.000Z');
+    const privateHash = computeSiteConfigHash(siteConfig, 'private');
+    const publicHash = computeSiteConfigHash(siteConfig, 'public');
+    expect(publicHash).not.toBe(privateHash);
+
+    const livingPerson = createSyntheticLivingPerson({
+      id: 'per_living_canary',
+      slug: 'sidney-jones',
+      full_name: 'Sidney Jones',
+      given_name: 'Sidney',
+      surname: 'Jones',
+    });
+    const historicalPerson = createSyntheticHistoricalPerson({
+      id: 'per_hist_1',
+      slug: 'arthur-alder',
+      full_name: 'Arthur Alder',
+    });
+    const snapshot: ArchiveRawSnapshot = {
+      head_revision_id: asRevisionId(1),
+      entities: [
+        {
+          entity_type: 'person',
+          entity_id: livingPerson.id,
+          slug: livingPerson.slug,
+          data: toEntityPayload(livingPerson),
+          current_revision_id: asRevisionId(1),
+          has_primary_source: true,
+          deleted_at: null,
+          updated_at: clock.nowIso(),
+        },
+        {
+          entity_type: 'person',
+          entity_id: historicalPerson.id,
+          slug: historicalPerson.slug,
+          data: toEntityPayload(historicalPerson),
+          current_revision_id: asRevisionId(1),
+          has_primary_source: true,
+          deleted_at: null,
+          updated_at: clock.nowIso(),
+        },
+      ],
+      kinship: [],
+    };
+
+    // 1. Inline path: private -> public -> private mode switches
+    const memInline = createMemoryR2Bucket();
+    const privateInline = new R2IncrementalPatchBundleCache({
+      bucket: memInline.bucket,
+      siteConfig,
+      clock,
+      mode: 'private',
+      deltaThresholdBytes: 1_000_000,
+    });
+    const privBuilt = await privateInline.rebuildAndStore(snapshot);
+    expect(privBuilt.parsedBundle?.meta.build_mode).toBe('private');
+    expect(privBuilt.parsedBundle?.people.find((p) => p.id === livingPerson.id)?.full_name).toBe(
+      'Sidney Jones'
+    );
+    expect(memInline.entries.get('compiled/archive.json')?.customMetadata?.['build_mode']).toBe('private');
+
+    // Cold public-mode cache must miss both unconditional and If-None-Match reads against private cache
+    const publicInline = new R2IncrementalPatchBundleCache({
+      bucket: memInline.cloneColdView(),
+      siteConfig,
+      clock,
+      mode: 'public',
+      deltaThresholdBytes: 1_000_000,
+    });
+    expect(await publicInline.getCached(privBuilt.etag)).toEqual({ status: 'miss' });
+    expect(await publicInline.getCached(null)).toEqual({ status: 'miss' });
+
+    const pubBuilt = await publicInline.rebuildAndStore(snapshot);
+    expect(publicInline.rebuildCount).toBe(1);
+    expect(pubBuilt.etag).not.toBe(privBuilt.etag);
+    expect(pubBuilt.parsedBundle?.meta.build_mode).toBe('public');
+    expect(pubBuilt.parsedBundle?.people.find((p) => p.id === livingPerson.id)?.full_name).not.toBe(
+      'Sidney Jones'
+    );
+    expect(memInline.entries.get('compiled/archive.json')?.customMetadata?.['build_mode']).toBe('public');
+
+    // Switching back from public -> private must also miss and rebuild unredacted bundle
+    const privateAgain = new R2IncrementalPatchBundleCache({
+      bucket: memInline.cloneColdView(),
+      siteConfig,
+      clock,
+      mode: 'private',
+      deltaThresholdBytes: 1_000_000,
+    });
+    expect(await privateAgain.getCached(pubBuilt.etag)).toEqual({ status: 'miss' });
+    expect(await privateAgain.getCached(null)).toEqual({ status: 'miss' });
+
+    // Legacy R2 object missing build_mode metadata must be treated as a cache miss
+    const currentInlineEntry = memInline.entries.get('compiled/archive.json')!;
+    memInline.entries.set('compiled/archive.json', {
+      ...currentInlineEntry,
+      customMetadata: {
+        revision: '1',
+        config_hash: publicHash,
+        etag: pubBuilt.etag,
+        generated_at: clock.nowIso(),
+      },
+    });
+    const legacyCheckPublic = new R2IncrementalPatchBundleCache({
+      bucket: memInline.cloneColdView(),
+      siteConfig,
+      clock,
+      mode: 'public',
+      deltaThresholdBytes: 1_000_000,
+    });
+    expect(await legacyCheckPublic.getCached(pubBuilt.etag)).toEqual({ status: 'miss' });
+    expect(await legacyCheckPublic.getCached(null)).toEqual({ status: 'miss' });
+
+    // 2. Delta-journal (.base) path: private -> public mode switch
+    const memDelta = createMemoryR2Bucket();
+    const privateDelta = new R2IncrementalPatchBundleCache({
+      bucket: memDelta.bucket,
+      siteConfig,
+      clock,
+      mode: 'private',
+      deltaThresholdBytes: 128,
+    });
+    const privDeltaBuilt = await privateDelta.rebuildAndStore(snapshot);
+    expect(memDelta.entries.get('compiled/archive.json')?.customMetadata?.['build_mode']).toBe('private');
+    expect(memDelta.entries.get('compiled/archive.json.base')?.customMetadata?.['build_mode']).toBe(
+      'private'
+    );
+
+    const publicDelta = new R2IncrementalPatchBundleCache({
+      bucket: memDelta.cloneColdView(),
+      siteConfig,
+      clock,
+      mode: 'public',
+      deltaThresholdBytes: 128,
+    });
+    expect(await publicDelta.getCached(privDeltaBuilt.etag)).toEqual({ status: 'miss' });
+    expect(await publicDelta.getCached(null)).toEqual({ status: 'miss' });
+
+    // Even if private mode had a higher revision, public storeBundle must overwrite rather than yield
+    const higherPrivSnapshot: ArchiveRawSnapshot = {
+      ...snapshot,
+      head_revision_id: asRevisionId(5),
+    };
+    await privateDelta.rebuildAndStore(higherPrivSnapshot);
+    const pubDeltaBuilt = await publicDelta.rebuildAndStore(snapshot);
+    expect(pubDeltaBuilt.revision_id).toBe(asRevisionId(1));
+    expect(pubDeltaBuilt.parsedBundle?.meta.build_mode).toBe('public');
+    expect(pubDeltaBuilt.parsedBundle?.people.find((p) => p.id === livingPerson.id)?.full_name).not.toBe(
+      'Sidney Jones'
+    );
+    expect(memDelta.entries.get('compiled/archive.json')?.customMetadata?.['build_mode']).toBe('public');
+    expect(memDelta.entries.get('compiled/archive.json.base')?.customMetadata?.['build_mode']).toBe('public');
+
+    // Cold public read after rebuild hits and serves redacted public bundle from .base
+    const coldPublicDelta = new R2IncrementalPatchBundleCache({
+      bucket: memDelta.cloneColdView(),
+      siteConfig,
+      clock,
+      mode: 'public',
+      deltaThresholdBytes: 128,
+    });
+    const coldPublicHit = await coldPublicDelta.getCached(null);
+    expect(coldPublicHit.status).toBe('hit');
+    if (coldPublicHit.status === 'hit') {
+      expect(coldPublicHit.object.parsedBundle?.meta.build_mode).toBe('public');
+      expect(
+        coldPublicHit.object.parsedBundle?.people.find((p) => p.id === livingPerson.id)?.full_name
+      ).not.toBe('Sidney Jones');
+    }
+
+    // Mismatched .base metadata (private .base under public head) must return miss
+    const baseEntry = memDelta.entries.get('compiled/archive.json.base')!;
+    memDelta.entries.set('compiled/archive.json.base', {
+      ...baseEntry,
+      customMetadata: {
+        revision: '1',
+        config_hash: privateHash,
+        build_mode: 'private',
+      },
+    });
+    const mismatchedBaseCache = new R2IncrementalPatchBundleCache({
+      bucket: memDelta.cloneColdView(),
+      siteConfig,
+      clock,
+      mode: 'public',
+      deltaThresholdBytes: 128,
+    });
+    expect(await mismatchedBaseCache.getCached(null)).toEqual({ status: 'miss' });
+
+    // Mismatched .base payload build_mode under matching public metadata must also return miss
+    const privSerialized = stringifyArchiveBundleJson(privBuilt.parsedBundle!);
+    memDelta.entries.set('compiled/archive.json.base', {
+      ...baseEntry,
+      bytes: new TextEncoder().encode(privSerialized),
+      customMetadata: {
+        revision: '1',
+        config_hash: publicHash,
+        build_mode: 'public',
+      },
+    });
+    const spoofedBasePayloadCache = new R2IncrementalPatchBundleCache({
+      bucket: memDelta.cloneColdView(),
+      siteConfig,
+      clock,
+      mode: 'public',
+      deltaThresholdBytes: 128,
+    });
+    expect(await spoofedBasePayloadCache.getCached(null)).toEqual({ status: 'miss' });
   });
 });
