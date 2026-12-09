@@ -330,7 +330,11 @@ export const RecipeCatalogCard: React.FC<RecipeCatalogCardProps> = ({
 
   return (
     <article className={cx(recipeStyles, 'recipe-card')}>
-      <Link to={recipeHref} className={cx(recipeStyles, 'recipe-card-media')}>
+      <Link
+        to={recipeHref}
+        aria-label={`View ${recipe.title}`}
+        className={cx(recipeStyles, 'recipe-card-media')}
+      >
         <ArchivalImage
           src={recipe.cover_photo_url}
           alt={`Recipe card for ${recipe.title}`}
