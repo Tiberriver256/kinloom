@@ -68,10 +68,16 @@ const CostItemDraftCard: React.FC<CostItemDraftCardProps> = ({
           type="text"
           className={cx(styles, 'of-admin-input')}
           value={item.label}
+          aria-invalid={fieldErrors[`cost.${item.id}.label`] ? 'true' : 'false'}
+          aria-describedby={
+            fieldErrors[`cost.${item.id}.label`] ? `${idPrefix}-cost-label-${item.id}-error` : undefined
+          }
           onChange={(e) => onUpdate(item.id, { label: e.target.value })}
         />
         {fieldErrors[`cost.${item.id}.label`] && (
-          <span className={cx(styles, 'of-field-error')}>{fieldErrors[`cost.${item.id}.label`]}</span>
+          <span id={`${idPrefix}-cost-label-${item.id}-error`} className={cx(styles, 'of-field-error')}>
+            {fieldErrors[`cost.${item.id}.label`]}
+          </span>
         )}
       </div>
 
@@ -123,10 +129,16 @@ const CostItemDraftCard: React.FC<CostItemDraftCardProps> = ({
           autoComplete="off"
           className={cx(styles, 'of-admin-input of-admin-money-input')}
           value={item.amountText}
+          aria-invalid={fieldErrors[`cost.${item.id}.amount`] ? 'true' : 'false'}
+          aria-describedby={
+            fieldErrors[`cost.${item.id}.amount`] ? `${idPrefix}-cost-amt-${item.id}-error` : undefined
+          }
           onChange={(e) => onUpdate(item.id, { amountText: e.target.value })}
         />
         {fieldErrors[`cost.${item.id}.amount`] && (
-          <span className={cx(styles, 'of-field-error')}>{fieldErrors[`cost.${item.id}.amount`]}</span>
+          <span id={`${idPrefix}-cost-amt-${item.id}-error`} className={cx(styles, 'of-field-error')}>
+            {fieldErrors[`cost.${item.id}.amount`]}
+          </span>
         )}
       </div>
 
@@ -155,10 +167,20 @@ const CostItemDraftCard: React.FC<CostItemDraftCardProps> = ({
           placeholder="https://example.org/receipts/2026-hosting.pdf"
           className={cx(styles, 'of-admin-input of-admin-mono-input')}
           value={item.receiptUrl}
+          aria-invalid={fieldErrors[`cost.${item.id}.receiptUrl`] ? 'true' : 'false'}
+          aria-describedby={
+            fieldErrors[`cost.${item.id}.receiptUrl`]
+              ? `${idPrefix}-cost-receipt-${item.id}-error`
+              : undefined
+          }
           onChange={(e) => onUpdate(item.id, { receiptUrl: e.target.value })}
         />
         {fieldErrors[`cost.${item.id}.receiptUrl`] && (
-          <span className={cx(styles, 'of-field-error')} role="alert">
+          <span
+            id={`${idPrefix}-cost-receipt-${item.id}-error`}
+            className={cx(styles, 'of-field-error')}
+            role="alert"
+          >
             {fieldErrors[`cost.${item.id}.receiptUrl`]}
           </span>
         )}
@@ -173,10 +195,18 @@ const CostItemDraftCard: React.FC<CostItemDraftCardProps> = ({
           type="date"
           className={cx(styles, 'of-admin-input of-admin-mono-input')}
           value={item.incurredDate}
+          aria-invalid={fieldErrors[`cost.${item.id}.incurredDate`] ? 'true' : 'false'}
+          aria-describedby={
+            fieldErrors[`cost.${item.id}.incurredDate`] ? `${idPrefix}-cost-date-${item.id}-error` : undefined
+          }
           onChange={(e) => onUpdate(item.id, { incurredDate: e.target.value })}
         />
         {fieldErrors[`cost.${item.id}.incurredDate`] && (
-          <span className={cx(styles, 'of-field-error')} role="alert">
+          <span
+            id={`${idPrefix}-cost-date-${item.id}-error`}
+            className={cx(styles, 'of-field-error')}
+            role="alert"
+          >
             {fieldErrors[`cost.${item.id}.incurredDate`]}
           </span>
         )}
@@ -203,7 +233,13 @@ const DraftLedgerPreviewTable: React.FC<{
   readonly currency: UiOpenFinanceCurrency;
   readonly previewTotals: UiOpenFinanceCostTotals;
 }> = ({ costItems, currency, previewTotals }) => (
-  <div className={cx(styles, 'of-admin-preview-wrap')}>
+  <div
+    // biome-ignore lint/a11y/noNoninteractiveTabindex: keyboard-scrollable responsive table region per WCAG
+    tabIndex={0}
+    role="region"
+    aria-label="Draft operating ledger summary"
+    className={cx(styles, 'of-admin-preview-wrap')}
+  >
     <table className={cx(styles, 'of-table')} aria-label="Draft operating ledger summary">
       <thead>
         <tr>

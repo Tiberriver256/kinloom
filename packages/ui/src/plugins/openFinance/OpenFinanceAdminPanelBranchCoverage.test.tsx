@@ -202,6 +202,23 @@ describe('OpenFinanceAdminPanel & OpenFinanceSupportPage behavioral branch cover
     const dom = await mountPanel(client);
     const form = dom.querySelector<HTMLFormElement>('form')!;
 
+    // Verify preview table wrapper is a keyboard-scrollable region
+    const previewWrap = dom.querySelector<HTMLDivElement>('.of-admin-preview-wrap');
+    expect(previewWrap).not.toBeNull();
+    expect(previewWrap?.getAttribute('tabindex')).toBe('0');
+    expect(previewWrap?.getAttribute('role')).toBe('region');
+    expect(previewWrap?.getAttribute('aria-label')).toBe('Draft operating ledger summary');
+
+    // Verify platform URL input references only its help text ID when no error is present
+    const initialGhUrl = dom.querySelector<HTMLInputElement>(
+      '[data-testid="admin-of-platform-github_sponsors"] input[type="text"]'
+    )!;
+    expect(initialGhUrl.getAttribute('aria-invalid')).toBe('false');
+    const initialGhHelpId = `${initialGhUrl.id}-help`;
+    expect(initialGhUrl.getAttribute('aria-describedby')).toBe(initialGhHelpId);
+    expect(dom.querySelector(`#${CSS.escape(initialGhHelpId)}`)).not.toBeNull();
+    expect(dom.querySelector(`#${CSS.escape(`${initialGhUrl.id}-error`)}`)).toBeNull();
+
     const switches = [...dom.querySelectorAll<HTMLInputElement>('input[role="switch"]')];
     act(() => {
       switches[0]?.click();
@@ -295,6 +312,40 @@ describe('OpenFinanceAdminPanel & OpenFinanceSupportPage behavioral branch cover
     expect(dom.textContent).toContain('Target amount must be a valid non-negative amount.');
     expect(dom.textContent).toContain('Received amount must be a valid non-negative amount.');
     expect(dom.textContent).toContain('As-of date must use YYYY-MM-DD format.');
+
+    // Verify aria-invalid and aria-describedby associate every invalid field with its error span
+    const assertInvalidDescribedBy = (input: HTMLInputElement, expectedErrorText: string): void => {
+      expect(input.getAttribute('aria-invalid')).toBe('true');
+      const describedBy = input.getAttribute('aria-describedby') ?? '';
+      const ids = describedBy.split(/\s+/).filter(Boolean);
+      expect(ids.length).toBeGreaterThan(0);
+      const errorId = ids[ids.length - 1]!;
+      const errorEl = dom.querySelector(`#${CSS.escape(errorId)}`);
+      expect(errorEl).not.toBeNull();
+      expect(errorEl?.textContent).toContain(expectedErrorText);
+    };
+
+    assertInvalidDescribedBy(textInputs[0]!, 'Support page title is required.');
+    assertInvalidDescribedBy(textInputs[1]!, 'Navigation label is required.');
+    assertInvalidDescribedBy(cost2Inputs[1]!, 'Enter a valid non-negative amount');
+    assertInvalidDescribedBy(goalInputs[0]!, 'Target amount must be a valid non-negative amount.');
+    assertInvalidDescribedBy(goalInputs[1]!, 'Received amount must be a valid non-negative amount.');
+    assertInvalidDescribedBy(goalInputs[3]!, 'As-of date must use YYYY-MM-DD format.');
+
+    // Newly added cost-3 has empty label error associated via aria-invalid & aria-describedby
+    const cost3LabelInput = dom.querySelector<HTMLInputElement>(
+      '[data-testid="admin-of-cost-cost-3"] input[type="text"]'
+    )!;
+    assertInvalidDescribedBy(cost3LabelInput, 'Cost item label is required.');
+
+    // Newly added open_collective platform has empty URL error: aria-describedby combines help + error IDs
+    const ocUrlInput = dom.querySelector<HTMLInputElement>(
+      '[data-testid="admin-of-platform-open_collective"] input[type="text"]'
+    )!;
+    expect(ocUrlInput.getAttribute('aria-invalid')).toBe('true');
+    expect(ocUrlInput.getAttribute('aria-describedby')).toBe(`${ocUrlInput.id}-help ${ocUrlInput.id}-error`);
+    expect(dom.querySelector(`#${CSS.escape(`${ocUrlInput.id}-help`)}`)).not.toBeNull();
+    expect(dom.querySelector(`#${CSS.escape(`${ocUrlInput.id}-error`)}`)).not.toBeNull();
 
     // Fix inputs & restore valid state
     act(() => {
@@ -513,6 +564,11 @@ describe('OpenFinance HTTPS receipt links, invoice dates, lossless notes metadat
       form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
     });
     expect(c.textContent).toContain('Receipt URL must start with https://.');
+    expect(receiptInput.getAttribute('aria-invalid')).toBe('true');
+    expect(receiptInput.getAttribute('aria-describedby')).toBe(`${receiptInput.id}-error`);
+    expect(c.querySelector(`#${CSS.escape(`${receiptInput.id}-error`)}`)?.textContent).toContain(
+      'Receipt URL must start with https://.'
+    );
 
     // Accept valid https:// receipt URL + YYYY-MM-DD invoice date + human notes
     act(() => {

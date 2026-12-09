@@ -356,4 +356,56 @@ describe('RecipeEditorForm behavioral validation, conflict resolution, photo ref
     });
     expect(onSaved).toHaveBeenCalledTimes(1);
   });
+
+  it('avoids orphaned label htmlFor when an ancestor is selected and restores label association when cleared', async () => {
+    const dom = mount(
+      <RecipeEditorForm
+        mode="edit"
+        headingId="h-ancestor"
+        initialRecipe={SAMPLE_RECIPE}
+        photos={[]}
+        onSaved={vi.fn()}
+        onCancel={vi.fn()}
+      />
+    );
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    // Every mounted <label htmlFor> must point to an existing control in the DOM
+    for (const label of dom.querySelectorAll<HTMLLabelElement>('label[for]')) {
+      const targetId = label.getAttribute('for');
+      expect(targetId).toBeTruthy();
+      expect(dom.querySelector(`#${CSS.escape(targetId!)}`)).not.toBeNull();
+    }
+
+    // Selected ancestor container uses role="group" + aria-labelledby pointing to a mounted span
+    const selectedGroup = dom.querySelector<HTMLDivElement>('.recipe-ancestor-selected');
+    expect(selectedGroup).not.toBeNull();
+    expect(selectedGroup?.getAttribute('role')).toBe('group');
+    const labelledBy = selectedGroup?.getAttribute('aria-labelledby');
+    expect(labelledBy).toBeTruthy();
+    const labelSpan = dom.querySelector(`#${CSS.escape(labelledBy!)}`);
+    expect(labelSpan?.tagName).toBe('SPAN');
+    expect(labelSpan?.textContent).toContain('Attributed Ancestor (Deceased Only)');
+
+    // Clearing the ancestor restores the <label htmlFor> paired with the search input
+    const clearBtn = [...dom.querySelectorAll<HTMLButtonElement>('button')].find(
+      (b) => b.textContent === 'Clear ancestor'
+    );
+    expect(clearBtn).not.toBeNull();
+    act(() => {
+      clearBtn?.click();
+    });
+
+    const ancestorSearch = dom.querySelector<HTMLInputElement>(
+      'input[type="search"][placeholder*="Search deceased ancestors"]'
+    );
+    expect(ancestorSearch).not.toBeNull();
+    const restoredLabel = dom.querySelector<HTMLLabelElement>(
+      `label[for="${CSS.escape(ancestorSearch!.id)}"]`
+    );
+    expect(restoredLabel).not.toBeNull();
+    expect(restoredLabel?.textContent).toContain('Attributed Ancestor (Deceased Only)');
+  });
 });

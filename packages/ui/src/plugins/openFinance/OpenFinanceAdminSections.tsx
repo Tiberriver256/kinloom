@@ -105,10 +105,14 @@ export const OpenFinanceVisibilityFieldset: React.FC<OpenFinanceVisibilityFields
           type="text"
           className={cx(styles, 'of-admin-input')}
           value={draft.pageTitle}
+          aria-invalid={fieldErrors['pageTitle'] ? 'true' : 'false'}
+          aria-describedby={fieldErrors['pageTitle'] ? `${idPrefix}-title-error` : undefined}
           onChange={(e) => onUpdateDraft({ pageTitle: e.target.value })}
         />
         {fieldErrors['pageTitle'] && (
-          <span className={cx(styles, 'of-field-error')}>{fieldErrors['pageTitle']}</span>
+          <span id={`${idPrefix}-title-error`} className={cx(styles, 'of-field-error')}>
+            {fieldErrors['pageTitle']}
+          </span>
         )}
       </div>
 
@@ -121,10 +125,14 @@ export const OpenFinanceVisibilityFieldset: React.FC<OpenFinanceVisibilityFields
           type="text"
           className={cx(styles, 'of-admin-input')}
           value={draft.navLabel}
+          aria-invalid={fieldErrors['navLabel'] ? 'true' : 'false'}
+          aria-describedby={fieldErrors['navLabel'] ? `${idPrefix}-nav-label-error` : undefined}
           onChange={(e) => onUpdateDraft({ navLabel: e.target.value })}
         />
         {fieldErrors['navLabel'] && (
-          <span className={cx(styles, 'of-field-error')}>{fieldErrors['navLabel']}</span>
+          <span id={`${idPrefix}-nav-label-error`} className={cx(styles, 'of-field-error')}>
+            {fieldErrors['navLabel']}
+          </span>
         )}
       </div>
 
@@ -270,14 +278,28 @@ export const OpenFinancePlatformsFieldset: React.FC<OpenFinancePlatformsFieldset
                 className={cx(styles, 'of-admin-input of-admin-mono-input')}
                 placeholder={spec.placeholderUrl}
                 value={row.urlOrHandle}
+                aria-invalid={fieldErrors[errKey] ? 'true' : 'false'}
+                aria-describedby={
+                  fieldErrors[errKey]
+                    ? `${idPrefix}-plat-url-${row.platform}-help ${idPrefix}-plat-url-${row.platform}-error`
+                    : `${idPrefix}-plat-url-${row.platform}-help`
+                }
                 onChange={(e) => onUpdatePlatform(row.platform, { urlOrHandle: e.target.value })}
               />
-              <span className={cx(styles, 'of-field-help')} translate="no">
+              <span
+                id={`${idPrefix}-plat-url-${row.platform}-help`}
+                className={cx(styles, 'of-field-help')}
+                translate="no"
+              >
                 Format: {spec.canonicalPrefix}
                 {spec.handleExample}
               </span>
               {fieldErrors[errKey] && (
-                <span className={cx(styles, 'of-field-error')} role="alert">
+                <span
+                  id={`${idPrefix}-plat-url-${row.platform}-error`}
+                  className={cx(styles, 'of-field-error')}
+                  role="alert"
+                >
                   {fieldErrors[errKey]}
                 </span>
               )}
@@ -385,10 +407,14 @@ export const OpenFinanceFundingGoalFieldset: React.FC<OpenFinanceFundingGoalFiel
             autoComplete="off"
             className={cx(styles, 'of-admin-input of-admin-money-input')}
             value={draft.goalTargetText}
+            aria-invalid={fieldErrors['goalTarget'] ? 'true' : 'false'}
+            aria-describedby={fieldErrors['goalTarget'] ? `${idPrefix}-goal-target-error` : undefined}
             onChange={(e) => onUpdateDraft({ goalTargetText: e.target.value })}
           />
           {fieldErrors['goalTarget'] && (
-            <span className={cx(styles, 'of-field-error')}>{fieldErrors['goalTarget']}</span>
+            <span id={`${idPrefix}-goal-target-error`} className={cx(styles, 'of-field-error')}>
+              {fieldErrors['goalTarget']}
+            </span>
           )}
         </div>
         <div className={cx(styles, 'of-admin-field')}>
@@ -403,10 +429,14 @@ export const OpenFinanceFundingGoalFieldset: React.FC<OpenFinanceFundingGoalFiel
             autoComplete="off"
             className={cx(styles, 'of-admin-input of-admin-money-input')}
             value={draft.goalReceivedText}
+            aria-invalid={fieldErrors['goalReceived'] ? 'true' : 'false'}
+            aria-describedby={fieldErrors['goalReceived'] ? `${idPrefix}-goal-received-error` : undefined}
             onChange={(e) => onUpdateDraft({ goalReceivedText: e.target.value })}
           />
           {fieldErrors['goalReceived'] && (
-            <span className={cx(styles, 'of-field-error')}>{fieldErrors['goalReceived']}</span>
+            <span id={`${idPrefix}-goal-received-error`} className={cx(styles, 'of-field-error')}>
+              {fieldErrors['goalReceived']}
+            </span>
           )}
         </div>
         <div className={cx(styles, 'of-admin-field')}>
@@ -433,10 +463,14 @@ export const OpenFinanceFundingGoalFieldset: React.FC<OpenFinanceFundingGoalFiel
             className={cx(styles, 'of-admin-input of-admin-mono-input')}
             placeholder="2026-11-01"
             value={draft.goalAsOfDate}
+            aria-invalid={fieldErrors['goalAsOfDate'] ? 'true' : 'false'}
+            aria-describedby={fieldErrors['goalAsOfDate'] ? `${idPrefix}-goal-date-error` : undefined}
             onChange={(e) => onUpdateDraft({ goalAsOfDate: e.target.value })}
           />
           {fieldErrors['goalAsOfDate'] && (
-            <span className={cx(styles, 'of-field-error')}>{fieldErrors['goalAsOfDate']}</span>
+            <span id={`${idPrefix}-goal-date-error`} className={cx(styles, 'of-field-error')}>
+              {fieldErrors['goalAsOfDate']}
+            </span>
           )}
         </div>
       </div>
