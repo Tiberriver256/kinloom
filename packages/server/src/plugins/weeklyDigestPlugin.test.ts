@@ -910,4 +910,708 @@ describe('kinloom-weekly-digest server plugin (all 9 routes + lifecycle hooks)',
     expect(deliveredRes.status).toBe(200);
     expect((await deliveredRes.json()) as { suppressed: number }).toEqual({ ok: true, suppressed: 0 });
   });
+
+  it('gates public digest routes with 404 when disabled and rejects former hardcoded fallback tokens', async () => {
+    const siteConfig = parseKinloomConfig({
+      site: {
+        title: 'The Jones Family Archive',
+        familyName: 'Jones Family',
+        gedcomSourceName: 'JONES_DIGEST_DEFAULT_TEST',
+      },
+    });
+    const basePorts = createInMemoryServerPorts(siteConfig, {
+      initialIso: '2026-12-06T14:00:00.000Z',
+    });
+    const store = new InMemoryWeeklyDigestStore();
+    const plugin = createWeeklyDigestPlugin({
+      siteOrigin: ORIGIN,
+      storeOverride: store,
+    });
+    const server = createKinloomServer({
+      siteConfig,
+      mode: 'private',
+      sessionSecret: SESSION_SECRET,
+      ports: {
+        ...basePorts,
+        plugins: [plugin],
+      },
+    });
+
+    const { signDigestToken } = await import('./weeklyDigest/unsubscribeToken.js');
+    const nowUnix = Math.floor(basePorts.clock.now().getTime() / 1000);
+    const forgedUnsub = await signDigestToken(
+      {
+        purpose: 'unsub',
+        canonicalOrigin: ORIGIN,
+        email: 'member@archive.example.org',
+        subscriptionNonce: 1,
+        issuedAtUnix: nowUnix,
+      },
+      'kinloom-default-digest-hmac-fallback'
+    );
+    const forgedResub = await signDigestToken(
+      {
+        purpose: 'resub',
+        canonicalOrigin: ORIGIN,
+        email: 'member@archive.example.org',
+        subscriptionNonce: 1,
+        issuedAtUnix: nowUnix,
+      },
+      'kinloom-default-digest-hmac-fallback'
+    );
+
+    const getDisabled = await server.fetch(
+      new Request(`${ORIGIN}/api/plugins/weekly-digest/unsubscribe?token=${encodeURIComponent(forgedUnsub)}`)
+    );
+    expect(getDisabled.status).toBe(404);
+
+    const postDisabled = await server.fetch(
+      new Request(
+        `${ORIGIN}/api/plugins/weekly-digest/unsubscribe?token=${encodeURIComponent(forgedUnsub)}`,
+        {
+          method: 'POST',
+        }
+      )
+    );
+    expect(postDisabled.status).toBe(404);
+
+    const resubDisabled = await server.fetch(
+      new Request(`${ORIGIN}/api/plugins/weekly-digest/resubscribe`, {
+        method: 'POST',
+        headers: { origin: ORIGIN, 'content-type': 'application/json' },
+        body: JSON.stringify({ token: forgedResub }),
+      })
+    );
+    expect(resubDisabled.status).toBe(404);
+
+    const webhookDisabled = await server.fetch(
+      new Request(`${ORIGIN}/api/plugins/weekly-digest/webhooks/resend`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          type: 'email.bounced',
+          data: { to: ['member@archive.example.org'], bounce: { type: 'Permanent' } },
+        }),
+      })
+    );
+    expect(webhookDisabled.status).toBe(404);
+    expect(await store.getSubscriber('member@archive.example.org')).toBeNull();
+  });
+
+  it('derives deployment-bound HMAC key when unsubscribe_hmac_secret is unset and avoids inserting unknown subscribers', async () => {
+    const h = await setupHarness({ provider: 'resend' });
+    // Clear explicit unsubscribe_hmac_secret so plugin derives key via derivePluginSigningKey
+    await h.pluginSettingsStore.savePluginSettings({
+      pluginId: WEEKLY_DIGEST_PLUGIN_ID,
+      values: {
+        enabled: true,
+        delivery_provider: 'resend',
+        schedule_timezone: 'America/New_York',
+        schedule_day_local: 'sunday',
+        schedule_hour_local: 9,
+        from_name: 'The Jones Family Archive',
+        from_email: 'updates@archive.example.org',
+      },
+      secretMutations: [{ key: 'unsubscribe_hmac_secret', action: 'clear' }],
+      updatedBy: 'admin@archive.example.org',
+      updatedAt: h.clock.nowIso(),
+    });
+
+    await h.store.upsertSubscriber({
+      email: 'member@archive.example.org',
+      subscribed: true,
+      consent_source: 'self_opt_in',
+      nowIso: h.clock.nowIso(),
+    });
+
+    const { signDigestToken } = await import('./weeklyDigest/unsubscribeToken.js');
+    const nowUnix = Math.floor(h.clock.now().getTime() / 1000);
+    const forgedUnsub = await signDigestToken(
+      {
+        purpose: 'unsub',
+        canonicalOrigin: ORIGIN,
+        email: 'member@archive.example.org',
+        subscriptionNonce: 1,
+        issuedAtUnix: nowUnix,
+      },
+      'kinloom-default-digest-hmac-fallback'
+    );
+
+    const forgedGet = await h.server.fetch(
+      new Request(`${ORIGIN}/api/plugins/weekly-digest/unsubscribe?token=${encodeURIComponent(forgedUnsub)}`)
+    );
+    expect(forgedGet.status).toBe(400);
+
+    const forgedPost = await h.server.fetch(
+      new Request(
+        `${ORIGIN}/api/plugins/weekly-digest/unsubscribe?token=${encodeURIComponent(forgedUnsub)}`,
+        {
+          method: 'POST',
+          headers: { 'cf-connecting-ip': '203.0.113.55' },
+        }
+      )
+    );
+    expect(forgedPost.status).toBe(400);
+    expect((await h.store.getSubscriber('member@archive.example.org'))?.subscribed).toBe(true);
+
+    // send-now signs unsubscribe tokens with the derived key
+    const sendNowRes = await h.server.fetch(
+      new Request(`${ORIGIN}/api/plugins/weekly-digest/send-now`, {
+        method: 'POST',
+        headers: { ...h.adminHeaders, 'content-type': 'application/json' },
+        body: JSON.stringify({ force: false }),
+      })
+    );
+    expect(sendNowRes.status).toBe(200);
+
+    const sentPayload = JSON.stringify(h.resendRequests[0]?.body ?? '');
+    const tokenMatch = /unsubscribe\?token=([^"&\\\s>]+)/.exec(sentPayload);
+    expect(tokenMatch?.[1]).toBeTruthy();
+    const derivedUnsubToken = decodeURIComponent(tokenMatch![1]!);
+
+    const goodGet = await h.server.fetch(
+      new Request(
+        `${ORIGIN}/api/plugins/weekly-digest/unsubscribe?token=${encodeURIComponent(derivedUnsubToken)}`
+      )
+    );
+    expect(goodGet.status).toBe(200);
+
+    const goodPost = await h.server.fetch(
+      new Request(
+        `${ORIGIN}/api/plugins/weekly-digest/unsubscribe?token=${encodeURIComponent(derivedUnsubToken)}`,
+        {
+          method: 'POST',
+          headers: { 'cf-connecting-ip': '203.0.113.56' },
+        }
+      )
+    );
+    expect(goodPost.status).toBe(200);
+    const unsubJson = (await goodPost.json()) as { unsubscribed: boolean; resubscribe_token?: string };
+    expect(unsubJson.unsubscribed).toBe(true);
+    expect(unsubJson.resubscribe_token).toBeTruthy();
+
+    const resubRes = await h.server.fetch(
+      new Request(`${ORIGIN}/api/plugins/weekly-digest/resubscribe`, {
+        method: 'POST',
+        headers: { origin: ORIGIN, 'content-type': 'application/json' },
+        body: JSON.stringify({ token: unsubJson.resubscribe_token }),
+      })
+    );
+    expect(resubRes.status).toBe(200);
+
+    // Unsubscribing an address not in the subscriber store does not insert a row or mint a resubscribe token
+    await h.pluginSettingsStore.savePluginSettings({
+      pluginId: WEEKLY_DIGEST_PLUGIN_ID,
+      values: { enabled: true },
+      secretMutations: [{ key: 'unsubscribe_hmac_secret', action: 'set', value: HMAC_SECRET }],
+      updatedBy: 'admin@archive.example.org',
+      updatedAt: h.clock.nowIso(),
+    });
+    const unknownUnsubToken = await signDigestToken(
+      {
+        purpose: 'unsub',
+        canonicalOrigin: ORIGIN,
+        email: 'unknown@archive.example.org',
+        subscriptionNonce: 1,
+        issuedAtUnix: nowUnix,
+      },
+      HMAC_SECRET
+    );
+    const unknownPost = await h.server.fetch(
+      new Request(
+        `${ORIGIN}/api/plugins/weekly-digest/unsubscribe?token=${encodeURIComponent(unknownUnsubToken)}`,
+        {
+          method: 'POST',
+          headers: { 'cf-connecting-ip': '203.0.113.57' },
+        }
+      )
+    );
+    expect(unknownPost.status).toBe(200);
+    const unknownJson = (await unknownPost.json()) as { unsubscribed: boolean; resubscribe_token?: string };
+    expect(unknownJson).toEqual({ unsubscribed: true });
+    expect(await h.store.getSubscriber('unknown@archive.example.org')).toBeNull();
+  });
+
+  it('fails closed when neither unsubscribe_hmac_secret nor derivePluginSigningKey is available', async () => {
+    const h = await setupHarness({ provider: 'cloudflare_email' });
+    await h.pluginSettingsStore.savePluginSettings({
+      pluginId: WEEKLY_DIGEST_PLUGIN_ID,
+      values: {
+        enabled: true,
+        delivery_provider: 'cloudflare_email',
+        schedule_timezone: 'America/New_York',
+        schedule_day_local: 'sunday',
+        schedule_hour_local: 9,
+      },
+      secretMutations: [{ key: 'unsubscribe_hmac_secret', action: 'clear' }],
+      updatedBy: 'admin@archive.example.org',
+      updatedAt: h.clock.nowIso(),
+    });
+    await h.store.upsertSubscriber({
+      email: 'member@archive.example.org',
+      subscribed: true,
+      consent_source: 'self_opt_in',
+      nowIso: h.clock.nowIso(),
+    });
+
+    const basePorts = {
+      repository: h.repository,
+      bundleCache: h.bundleCache,
+      mediaStore: h.mediaStore,
+      emailSender: h.emailSender,
+      clock: h.clock,
+      pluginSettingsStore: h.pluginSettingsStore,
+    };
+
+    // onScheduled skips with MISCONFIGURED_HMAC_SECRET when no key can be resolved
+    await h.plugin.onScheduled?.({
+      cron: '0 * * * *',
+      scheduledTime: h.clock.now().getTime(),
+      siteConfig: h.siteConfig,
+      mode: 'private',
+      ports: basePorts,
+    });
+    expect((await h.store.getCronState())?.last_skip_reason).toBe('MISCONFIGURED_HMAC_SECRET');
+    expect(h.sentEmails.length).toBe(0);
+
+    // Direct route invocations without derivePluginSigningKey return 503
+    const getUnsubRoute = h.plugin.routes?.find(
+      (r) => r.method === 'GET' && r.pathPrefix === '/api/plugins/weekly-digest/unsubscribe'
+    );
+    const postUnsubRoute = h.plugin.routes?.find(
+      (r) => r.method === 'POST' && r.pathPrefix === '/api/plugins/weekly-digest/unsubscribe'
+    );
+    const postResubRoute = h.plugin.routes?.find(
+      (r) => r.method === 'POST' && r.pathPrefix === '/api/plugins/weekly-digest/resubscribe'
+    );
+    const sendNowRoute = h.plugin.routes?.find(
+      (r) => r.method === 'POST' && r.pathPrefix === '/api/plugins/weekly-digest/send-now'
+    );
+
+    const makeDirectCtx = (req: Request) => ({
+      request: req,
+      url: new URL(req.url),
+      principal: { kind: 'anonymous' as const },
+      siteConfig: h.siteConfig,
+      ports: basePorts,
+      mode: 'private' as const,
+    });
+
+    const getRes = await getUnsubRoute!.handle(
+      makeDirectCtx(new Request(`${ORIGIN}/api/plugins/weekly-digest/unsubscribe?token=abc`))
+    );
+    expect(getRes.status).toBe(503);
+
+    const postRes = await postUnsubRoute!.handle(
+      makeDirectCtx(
+        new Request(`${ORIGIN}/api/plugins/weekly-digest/unsubscribe?token=abc`, { method: 'POST' })
+      )
+    );
+    expect(postRes.status).toBe(503);
+
+    const resubRes = await postResubRoute!.handle(
+      makeDirectCtx(
+        new Request(`${ORIGIN}/api/plugins/weekly-digest/resubscribe`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ token: 'abc' }),
+        })
+      )
+    );
+    expect(resubRes.status).toBe(503);
+
+    const sendNowRes = await sendNowRoute!.handle({
+      ...makeDirectCtx(
+        new Request(`${ORIGIN}/api/plugins/weekly-digest/send-now`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({}),
+        })
+      ),
+      principal: {
+        kind: 'user' as const,
+        email: 'admin@archive.example.org',
+        display_name: 'Archive Admin',
+        role: 'admin' as const,
+      },
+    });
+    expect(sendNowRes.status).toBe(503);
+  });
+
+  it('covers error, fallback, non-user principal, reply-to, and provider edge branches', async () => {
+    const h = await setupHarness({ provider: 'resend' });
+
+    // Plugin without storeOverride throws when pluginDb is missing
+    const noStorePlugin = createWeeklyDigestPlugin({});
+    const statusNoOrigin = await noStorePlugin.getStatus?.({
+      mode: 'public',
+      ports: {
+        repository: h.repository,
+        bundleCache: h.bundleCache,
+        mediaStore: h.mediaStore,
+        emailSender: h.emailSender,
+        clock: h.clock,
+        pluginSettingsStore: h.pluginSettingsStore,
+      },
+      siteConfig: h.siteConfig,
+    });
+    expect(statusNoOrigin?.status).toBe('degraded');
+
+    const runsRouteNoStore = noStorePlugin.routes?.find(
+      (r) => r.method === 'GET' && r.pathPrefix === '/api/plugins/weekly-digest/runs'
+    );
+    await expect(
+      runsRouteNoStore!.handle({
+        request: new Request(`${ORIGIN}/api/plugins/weekly-digest/runs`),
+        url: new URL(`${ORIGIN}/api/plugins/weekly-digest/runs`),
+        principal: { kind: 'anonymous' },
+        siteConfig: h.siteConfig,
+        ports: {
+          repository: h.repository,
+          bundleCache: h.bundleCache,
+          mediaStore: h.mediaStore,
+          emailSender: h.emailSender,
+          clock: h.clock,
+          pluginSettingsStore: h.pluginSettingsStore,
+        },
+      })
+    ).rejects.toThrow('Weekly digest plugin requires a scoped PluginDatabasePort');
+
+    // Configure reply_to_email + agent_batch_policy: 'include_all' and clear resend_api_key
+    await h.pluginSettingsStore.savePluginSettings({
+      pluginId: WEEKLY_DIGEST_PLUGIN_ID,
+      values: {
+        enabled: true,
+        delivery_provider: 'resend',
+        schedule_timezone: 'America/New_York',
+        schedule_day_local: 'sunday',
+        schedule_hour_local: 9,
+        from_name: 'The Jones Family Archive',
+        from_email: 'updates@archive.example.org',
+        reply_to_email: 'reply@archive.example.org',
+        agent_batch_policy: 'include_all',
+      },
+      secretMutations: [{ key: 'resend_api_key', action: 'clear' }],
+      updatedBy: 'admin@archive.example.org',
+      updatedAt: h.clock.nowIso(),
+    });
+
+    const basePorts = {
+      repository: h.repository,
+      bundleCache: h.bundleCache,
+      mediaStore: h.mediaStore,
+      emailSender: { sendMagicLink: async () => {} } as EmailSender,
+      clock: h.clock,
+      pluginSettingsStore: h.pluginSettingsStore,
+    };
+
+    const minimalPlugin = createWeeklyDigestPlugin({
+      storeOverride: h.store,
+    });
+    const findRoute = (method: string, pathPrefix: string) =>
+      minimalPlugin.routes?.find((r) => r.method === method && r.pathPrefix === pathPrefix);
+
+    const adminPrincipal = {
+      kind: 'user' as const,
+      email: 'admin@archive.example.org',
+      display_name: 'Archive Admin',
+      role: 'admin' as const,
+    };
+    const anonPrincipal = { kind: 'anonymous' as const };
+
+    // Non-user principal rejected with 403 on send-test and subscription routes
+    const sendTestRoute = findRoute('POST', '/api/plugins/weekly-digest/send-test')!;
+    const getSubRoute = findRoute('GET', '/api/plugins/weekly-digest/subscription')!;
+    const postSubRoute = findRoute('POST', '/api/plugins/weekly-digest/subscription')!;
+
+    expect(
+      (
+        await sendTestRoute.handle({
+          request: new Request(`${ORIGIN}/api/plugins/weekly-digest/send-test`, { method: 'POST' }),
+          url: new URL(`${ORIGIN}/api/plugins/weekly-digest/send-test`),
+          principal: anonPrincipal,
+          siteConfig: h.siteConfig,
+          ports: basePorts,
+        })
+      ).status
+    ).toBe(403);
+
+    expect(
+      (
+        await getSubRoute.handle({
+          request: new Request(`${ORIGIN}/api/plugins/weekly-digest/subscription`),
+          url: new URL(`${ORIGIN}/api/plugins/weekly-digest/subscription`),
+          principal: anonPrincipal,
+          siteConfig: h.siteConfig,
+          ports: basePorts,
+        })
+      ).status
+    ).toBe(403);
+
+    expect(
+      (
+        await postSubRoute.handle({
+          request: new Request(`${ORIGIN}/api/plugins/weekly-digest/subscription`, {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ subscribed: true }),
+          }),
+          url: new URL(`${ORIGIN}/api/plugins/weekly-digest/subscription`),
+          principal: anonPrincipal,
+          siteConfig: h.siteConfig,
+          ports: basePorts,
+        })
+      ).status
+    ).toBe(403);
+
+    // POST /subscription with omitted consent_source defaults to self_opt_in, and GET /subscription when suppressed
+    const subOk = await postSubRoute.handle({
+      request: new Request(`${ORIGIN}/api/plugins/weekly-digest/subscription`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ subscribed: true }),
+      }),
+      url: new URL(`${ORIGIN}/api/plugins/weekly-digest/subscription`),
+      principal: adminPrincipal,
+      siteConfig: h.siteConfig,
+      ports: basePorts,
+    });
+    expect(subOk.status).toBe(200);
+    await h.store.suppressSubscriber('admin@archive.example.org', 'hard_bounce', h.clock.nowIso());
+    const subSuppressed = await getSubRoute.handle({
+      request: new Request(`${ORIGIN}/api/plugins/weekly-digest/subscription`),
+      url: new URL(`${ORIGIN}/api/plugins/weekly-digest/subscription`),
+      principal: adminPrincipal,
+      siteConfig: h.siteConfig,
+      ports: basePorts,
+    });
+    expect((await subSuppressed.json()) as { subscribed: boolean; suppressed: boolean }).toMatchObject({
+      subscribed: false,
+      suppressed: true,
+    });
+
+    // send-test missing resend API key -> 400
+    const missingKeyRes = await sendTestRoute.handle({
+      request: new Request(`${ORIGIN}/api/plugins/weekly-digest/send-test`, { method: 'POST' }),
+      url: new URL(`${ORIGIN}/api/plugins/weekly-digest/send-test`),
+      principal: adminPrincipal,
+      siteConfig: h.siteConfig,
+      ports: basePorts,
+    });
+    expect(missingKeyRes.status).toBe(400);
+
+    // send-test via resend with reply_to_email + empty fetch response
+    const resendWithReplyPlugin = createWeeklyDigestPlugin({
+      siteOrigin: ORIGIN,
+      resendApiKey: 're_test_key',
+      storeOverride: h.store,
+      fetchImpl: vi.fn(async () => new Response(JSON.stringify({ data: [] }), { status: 200 })),
+    });
+    const sendTestReplyRoute = resendWithReplyPlugin.routes!.find(
+      (r) => r.method === 'POST' && r.pathPrefix === '/api/plugins/weekly-digest/send-test'
+    )!;
+    const replyResendRes = await sendTestReplyRoute.handle({
+      request: new Request(`${ORIGIN}/api/plugins/weekly-digest/send-test`, { method: 'POST' }),
+      url: new URL(`${ORIGIN}/api/plugins/weekly-digest/send-test`),
+      principal: adminPrincipal,
+      siteConfig: h.siteConfig,
+      ports: basePorts,
+    });
+    expect(replyResendRes.status).toBe(200);
+
+    // Switch to cloudflare_email without sendEmail -> 400, then with sendEmail returning no messageId -> 200
+    await h.pluginSettingsStore.savePluginSettings({
+      pluginId: WEEKLY_DIGEST_PLUGIN_ID,
+      values: {
+        enabled: true,
+        delivery_provider: 'cloudflare_email',
+        schedule_timezone: 'America/New_York',
+        schedule_day_local: 'sunday',
+        schedule_hour_local: 9,
+        reply_to_email: 'reply@archive.example.org',
+      },
+      secretMutations: [{ key: 'unsubscribe_hmac_secret', action: 'clear' }],
+      updatedBy: 'admin@archive.example.org',
+      updatedAt: h.clock.nowIso(),
+    });
+
+    const missingSenderRes = await sendTestRoute.handle({
+      request: new Request(`${ORIGIN}/api/plugins/weekly-digest/send-test`, { method: 'POST' }),
+      url: new URL(`${ORIGIN}/api/plugins/weekly-digest/send-test`),
+      principal: adminPrincipal,
+      siteConfig: h.siteConfig,
+      ports: basePorts,
+    });
+    expect(missingSenderRes.status).toBe(400);
+
+    const noMsgIdRes = await sendTestRoute.handle({
+      request: new Request(`${ORIGIN}/api/plugins/weekly-digest/send-test`, { method: 'POST' }),
+      url: new URL(`${ORIGIN}/api/plugins/weekly-digest/send-test`),
+      principal: adminPrincipal,
+      siteConfig: h.siteConfig,
+      ports: {
+        ...basePorts,
+        emailSender: {
+          sendMagicLink: async () => {},
+          sendEmail: async () => ({}),
+        },
+      },
+    });
+    expect(noMsgIdRes.status).toBe(200);
+    expect((await noMsgIdRes.json()) as { messageId: string | null }).toMatchObject({ messageId: null });
+
+    // derivePluginSigningKey returning empty string -> 503 on public unsubscribe/resubscribe routes
+    const getUnsubRoute = findRoute('GET', '/api/plugins/weekly-digest/unsubscribe')!;
+    const postUnsubRoute = findRoute('POST', '/api/plugins/weekly-digest/unsubscribe')!;
+    const postResubRoute = findRoute('POST', '/api/plugins/weekly-digest/resubscribe')!;
+
+    expect(
+      (
+        await getUnsubRoute.handle({
+          request: new Request(`${ORIGIN}/api/plugins/weekly-digest/unsubscribe`),
+          url: new URL(`${ORIGIN}/api/plugins/weekly-digest/unsubscribe`),
+          principal: anonPrincipal,
+          siteConfig: h.siteConfig,
+          ports: basePorts,
+          derivePluginSigningKey: async () => '',
+        })
+      ).status
+    ).toBe(503);
+
+    // Public routes with missing ?token=, missing cf-connecting-ip, and no options.siteOrigin (uses url.origin)
+    const derivedKey = async () => 'derived-secret-key-at-least-32-chars-long';
+    expect(
+      (
+        await getUnsubRoute.handle({
+          request: new Request(`${ORIGIN}/api/plugins/weekly-digest/unsubscribe`),
+          url: new URL(`${ORIGIN}/api/plugins/weekly-digest/unsubscribe`),
+          principal: anonPrincipal,
+          siteConfig: h.siteConfig,
+          ports: basePorts,
+          derivePluginSigningKey: derivedKey,
+        })
+      ).status
+    ).toBe(400);
+    expect(
+      (
+        await postUnsubRoute.handle({
+          request: new Request(`${ORIGIN}/api/plugins/weekly-digest/unsubscribe`, { method: 'POST' }),
+          url: new URL(`${ORIGIN}/api/plugins/weekly-digest/unsubscribe`),
+          principal: anonPrincipal,
+          siteConfig: h.siteConfig,
+          ports: basePorts,
+          derivePluginSigningKey: derivedKey,
+        })
+      ).status
+    ).toBe(400);
+    expect(
+      (
+        await postResubRoute.handle({
+          request: new Request(`${ORIGIN}/api/plugins/weekly-digest/resubscribe`, { method: 'POST' }),
+          url: new URL(`${ORIGIN}/api/plugins/weekly-digest/resubscribe`),
+          principal: anonPrincipal,
+          siteConfig: h.siteConfig,
+          ports: basePorts,
+          derivePluginSigningKey: derivedKey,
+        })
+      ).status
+    ).toBe(400);
+
+    // Preview route with omitted ctx.mode
+    const previewRoute = findRoute('GET', '/api/plugins/weekly-digest/preview')!;
+    expect(
+      (
+        await previewRoute.handle({
+          request: new Request(`${ORIGIN}/api/plugins/weekly-digest/preview`),
+          url: new URL(`${ORIGIN}/api/plugins/weekly-digest/preview`),
+          principal: adminPrincipal,
+          siteConfig: h.siteConfig,
+          ports: basePorts,
+        })
+      ).status
+    ).toBe(200);
+
+    // send-now race condition (createRunWithDeliveries returns created: false) with non-user principal
+    const conflictStore = new InMemoryWeeklyDigestStore();
+    vi.spyOn(conflictStore, 'createRunWithDeliveries').mockResolvedValueOnce({
+      created: false,
+      reason: 'ACTIVE_RUN_EXISTS',
+    });
+    const conflictPlugin = createWeeklyDigestPlugin({
+      siteOrigin: ORIGIN,
+      storeOverride: conflictStore,
+    });
+    const sendNowConflictRoute = conflictPlugin.routes!.find(
+      (r) => r.method === 'POST' && r.pathPrefix === '/api/plugins/weekly-digest/send-now'
+    )!;
+    const conflictRes = await sendNowConflictRoute.handle({
+      request: new Request(`${ORIGIN}/api/plugins/weekly-digest/send-now`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({}),
+      }),
+      url: new URL(`${ORIGIN}/api/plugins/weekly-digest/send-now`),
+      principal: anonPrincipal,
+      siteConfig: h.siteConfig,
+      ports: basePorts,
+      derivePluginSigningKey: derivedKey,
+    });
+    expect(conflictRes.status).toBe(409);
+
+    // onScheduled with recent prevRun (window_end > maxLookbackIso) and omitted ctx.mode
+    const scheduledStore = new InMemoryWeeklyDigestStore();
+    const recentEnd = new Date(h.clock.now().getTime() - 2 * 86_400_000).toISOString();
+    await scheduledStore.createRunWithDeliveries({
+      run: {
+        run_id: 'run_prev_terminal',
+        week_key: '2026-W48',
+        trigger_kind: 'scheduled',
+        triggered_by: 'cron',
+        window_start: new Date(h.clock.now().getTime() - 9 * 86_400_000).toISOString(),
+        window_end: recentEnd,
+        status: 'sent',
+        lease_owner: null,
+        lease_expires_at: null,
+        last_heartbeat_at: recentEnd,
+        tick_count: 1,
+        frozen_digest_json: null,
+        batch_count: 1,
+        recipient_count: 1,
+        sent_count: 1,
+        failed_count: 0,
+        excluded_summary_json: '{}',
+        subject: 'Prev',
+        error_summary: null,
+        started_at: recentEnd,
+        completed_at: recentEnd,
+      },
+      recipientEmails: [],
+    });
+    await scheduledStore.upsertSubscriber({
+      email: 'member@archive.example.org',
+      subscribed: true,
+      consent_source: 'self_opt_in',
+      nowIso: h.clock.nowIso(),
+    });
+    const scheduledPlugin = createWeeklyDigestPlugin({
+      siteOrigin: ORIGIN,
+      storeOverride: scheduledStore,
+    });
+    await scheduledPlugin.onScheduled?.({
+      cron: '0 * * * *',
+      scheduledTime: h.clock.now().getTime(),
+      mode: 'public',
+      siteConfig: h.siteConfig,
+      ports: {
+        ...basePorts,
+        emailSender: {
+          sendMagicLink: async () => {},
+          sendEmail: async () => ({ messageId: 'cf_ok' }),
+        },
+      },
+      derivePluginSigningKey: derivedKey,
+    });
+    const recentRuns = await scheduledStore.listRecentRuns(5);
+    expect(recentRuns.length).toBeGreaterThanOrEqual(2);
+  });
 });
