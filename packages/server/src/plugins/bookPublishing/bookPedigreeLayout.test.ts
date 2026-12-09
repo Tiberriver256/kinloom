@@ -777,4 +777,46 @@ describe('bookPedigreeLayout — compact contour solver, DP plate packer, and tr
       }
     }
   });
+
+  it('covers narrow-trim subtitle compaction, Column-0 callout splitting, spouse middle-name abbreviation, and single-word name wrapping', () => {
+    const longCharts: AhnentafelPedigreeChart[] = [
+      {
+        ...makeSyntheticChart({
+          chartCode: 'Chart 2',
+          rootName: 'SupercalifragilisticexpialidociousAlder',
+          ahnentafelNums: [1, 2, 3],
+          backRef: '← From Chart 1, #8 ({{CHART_PG:1}})',
+          spouseChartRef: 'm. Elizabeth Catherine Montgomery Alder · Chart 3 ({{CHART_PG:3}})',
+        }),
+        subtitle: 'Four-Generation Ancestor Pedigree · 12 documented ancestors · Generations I–IV',
+      },
+      {
+        ...makeSyntheticChart({
+          chartCode: 'Chart 3',
+          rootName: 'Alexander Bartholomew Montgomery Alder',
+          ahnentafelNums: [1, 2, 3],
+          backRef: 'Biological Line → Chart 1B (p. 42)',
+          spouseChartRef: 'm. Margaret Ann Josephine Elizabeth Hawthorne',
+        }),
+        subtitle: 'Three-Generation Continuation · 5 documented ancestors',
+      },
+      {
+        ...makeSyntheticChart({
+          chartCode: 'Chart 4',
+          rootName: 'Arthur Alder',
+          ahnentafelNums: [1, 2, 3],
+          backRef: 'From Chart 1 · Generation IV continuation line',
+          spouseChartRef: 'm. Clara Mercer · Chart 5 (very long reference subtitle beyond width)',
+        }),
+        subtitle: 'Two-Generation Ancestor Pedigree · 3 documented ancestors',
+      },
+    ];
+
+    const plates = packPedigreeChartsIntoPlates(longCharts, { trimPreset: 'trade-6x9' });
+    expect(plates.length).toBeGreaterThanOrEqual(1);
+    for (const plate of plates) {
+      const svg = renderAhnentafelPedigreePlateSvg(plate, SAMPLE_LEGEND, { trimPreset: 'trade-6x9' });
+      expect(svg).toContain('<svg');
+    }
+  });
 });

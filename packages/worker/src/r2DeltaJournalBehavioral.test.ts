@@ -698,4 +698,69 @@ describe('R2IncrementalPatchBundleCache delta journal & coalescing behavioral su
       expect(staleMemoRead.object.revision_id).toBe(asRevisionId(99));
     }
   });
+
+  it('covers stringifyArchiveBundleJson, stringifyArchiveBundleWithBytes, and stringifyArchiveBundleFast across cache orders and edge-case fields', () => {
+    const encoder = new TextEncoder();
+    const personA = createSyntheticHistoricalPerson({
+      id: 'per_cache_a',
+      slug: 'cache-a',
+      full_name: 'René Cache Alder',
+    });
+    const personB = createSyntheticHistoricalPerson({
+      id: 'per_cache_b',
+      slug: 'cache-b',
+      full_name: 'Elena Cache Alder',
+    });
+
+    // 1. Cold bundle -> stringifyArchiveBundleJson first (populates json, byteLength null),
+    // then stringifyArchiveBundleWithBytes (computes byteLength from cached json)
+    const coldBundle1 = {
+      meta: {
+        schema_version: 1,
+        generated_at: '2026-12-01T00:00:00.000Z',
+        revision_id: 1,
+        counts: {
+          people: 2,
+          events: 0,
+          places: 0,
+          sources: 0,
+          kinship: 0,
+          media: 0,
+          narratives: 0,
+          living_redacted: 0,
+        },
+      },
+      people: [personA, personB],
+      events: [],
+      places: [],
+      sources: [],
+      kinship: [],
+      media: [],
+      narratives: undefined,
+      place_ancestors: { pl_1: ['pl_0'] },
+      pronunciations: { Alder: { phonetic: 'AWL-der' } },
+      customFlag: true,
+    } as unknown as ArchiveBundle;
+
+    const json1 = stringifyArchiveBundleJson(coldBundle1);
+    expect(json1).toBe(JSON.stringify(coldBundle1));
+    expect(stringifyArchiveBundleFast(coldBundle1)).toBe(json1);
+    const withBytes1 = stringifyArchiveBundleWithBytes(coldBundle1);
+    expect(withBytes1.json).toBe(json1);
+    expect(withBytes1.bytes).toBe(encoder.encode(json1).byteLength);
+
+    // 2. Fresh bundle -> stringifyArchiveBundleWithBytes first (populates json + byteLength),
+    // then stringifyArchiveBundleJson (hits cached json), including non-object/undefined array elements
+    const coldBundle2 = {
+      ...coldBundle1,
+      people: [personA, 'synthetic-tag', undefined, null],
+      events: [],
+      place_ancestors: { pl_2: ['pl_1'] },
+      customCount: 42,
+    } as unknown as ArchiveBundle;
+    const withBytes2 = stringifyArchiveBundleWithBytes(coldBundle2);
+    expect(withBytes2.json).toBe(JSON.stringify(coldBundle2));
+    expect(withBytes2.bytes).toBe(encoder.encode(withBytes2.json).byteLength);
+    expect(stringifyArchiveBundleJson(coldBundle2)).toBe(withBytes2.json);
+  });
 });

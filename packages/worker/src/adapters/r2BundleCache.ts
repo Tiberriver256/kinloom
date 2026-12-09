@@ -112,13 +112,21 @@ function getKeyPrefixBytes(key: string): Uint8Array {
   return cached;
 }
 
+function getOrCreateCollectionEntry(val: object): SerializedCollectionEntry {
+  let entry = collectionJsonCache.get(val);
+  if (entry === undefined) {
+    entry = { json: null, bytes: null, byteLength: null };
+    collectionJsonCache.set(val, entry);
+  }
+  return entry;
+}
+
 function getOrSerializeElement(item: unknown): SerializedElementEntry {
   if (item !== null && typeof item === 'object') {
     let entry = elementJsonCache.get(item);
     if (entry === undefined) {
-      const raw = JSON.stringify(item);
       entry = {
-        json: raw === undefined ? 'null' : raw,
+        json: JSON.stringify(item) ?? 'null',
         bytes: null,
         byteLength: null,
       };
@@ -126,9 +134,8 @@ function getOrSerializeElement(item: unknown): SerializedElementEntry {
     }
     return entry;
   }
-  const raw = JSON.stringify(item);
   return {
-    json: raw === undefined ? 'null' : raw,
+    json: JSON.stringify(item) ?? 'null',
     bytes: null,
     byteLength: null,
   };
@@ -188,19 +195,16 @@ function createBytesStream(chunks: readonly Uint8Array[]): ReadableStream<Uint8A
 }
 
 function serializeCollectionJson(val: object): string {
-  const cached = collectionJsonCache.get(val);
-  if (cached?.json !== null && cached?.json !== undefined) {
+  const cached = getOrCreateCollectionEntry(val);
+  if (cached.json !== null) {
     return cached.json;
   }
   if (Array.isArray(val)) {
     const len = val.length;
     if (len === 0) {
-      if (cached !== undefined) {
-        cached.json = '[]';
-        cached.byteLength = 2;
-      } else {
-        collectionJsonCache.set(val, { json: '[]', bytes: EMPTY_ARRAY_BYTES, byteLength: 2 });
-      }
+      cached.json = '[]';
+      cached.bytes = EMPTY_ARRAY_BYTES;
+      cached.byteLength = 2;
       return '[]';
     }
     const parts = new Array<string>(len);
@@ -208,25 +212,17 @@ function serializeCollectionJson(val: object): string {
       parts[i] = getOrSerializeElement(val[i]).json;
     }
     const json = `[${parts.join(',')}]`;
-    if (cached !== undefined) {
-      cached.json = json;
-    } else {
-      collectionJsonCache.set(val, { json, bytes: null, byteLength: null });
-    }
+    cached.json = json;
     return json;
   }
   const json = JSON.stringify(val);
-  if (cached !== undefined) {
-    cached.json = json;
-  } else {
-    collectionJsonCache.set(val, { json, bytes: null, byteLength: null });
-  }
+  cached.json = json;
   return json;
 }
 
 function serializeCollectionWithBytes(val: object): SerializedWithBytes {
-  const cached = collectionJsonCache.get(val);
-  if (cached?.json !== null && cached?.json !== undefined) {
+  const cached = getOrCreateCollectionEntry(val);
+  if (cached.json !== null) {
     if (cached.byteLength === null) {
       cached.byteLength = cached.bytes !== null ? cached.bytes.byteLength : utf8ByteLengthFast(cached.json);
     }
@@ -235,12 +231,9 @@ function serializeCollectionWithBytes(val: object): SerializedWithBytes {
   if (Array.isArray(val)) {
     const len = val.length;
     if (len === 0) {
-      if (cached !== undefined) {
-        cached.json = '[]';
-        cached.byteLength = 2;
-      } else {
-        collectionJsonCache.set(val, { json: '[]', bytes: EMPTY_ARRAY_BYTES, byteLength: 2 });
-      }
+      cached.json = '[]';
+      cached.bytes = EMPTY_ARRAY_BYTES;
+      cached.byteLength = 2;
       return { json: '[]', bytes: 2 };
     }
     const parts = new Array<string>(len);
@@ -251,87 +244,66 @@ function serializeCollectionWithBytes(val: object): SerializedWithBytes {
       byteLength += ensureElementByteLength(entry);
     }
     const json = `[${parts.join(',')}]`;
-    if (cached !== undefined) {
-      cached.json = json;
-      cached.byteLength = byteLength;
-    } else {
-      collectionJsonCache.set(val, { json, bytes: null, byteLength });
-    }
+    cached.json = json;
+    cached.byteLength = byteLength;
     return { json, bytes: byteLength };
   }
   const json = JSON.stringify(val);
-  const byteLength = cached?.bytes ? cached.bytes.byteLength : utf8ByteLengthFast(json);
-  if (cached !== undefined) {
-    cached.json = json;
-    cached.byteLength = byteLength;
-  } else {
-    collectionJsonCache.set(val, { json, bytes: null, byteLength });
-  }
+  const byteLength = cached.bytes !== null ? cached.bytes.byteLength : utf8ByteLengthFast(json);
+  cached.json = json;
+  cached.byteLength = byteLength;
   return { json, bytes: byteLength };
 }
 
 function serializeCollectionBytes(val: object): Uint8Array {
-  const cached = collectionJsonCache.get(val);
-  if (cached?.bytes !== null && cached?.bytes !== undefined) {
+  const cached = getOrCreateCollectionEntry(val);
+  if (cached.bytes !== null) {
     return cached.bytes;
   }
   if (Array.isArray(val)) {
     const len = val.length;
     if (len === 0) {
-      if (cached !== undefined) {
-        cached.bytes = EMPTY_ARRAY_BYTES;
-        cached.byteLength = 2;
-      } else {
-        collectionJsonCache.set(val, { json: '[]', bytes: EMPTY_ARRAY_BYTES, byteLength: 2 });
-      }
+      cached.json = '[]';
+      cached.bytes = EMPTY_ARRAY_BYTES;
+      cached.byteLength = 2;
       return EMPTY_ARRAY_BYTES;
     }
-    if (cached !== undefined && cached.json !== null) {
+    if (cached.json !== null) {
       const out = UTF8_ENCODER.encode(cached.json);
       cached.bytes = out;
       cached.byteLength = out.byteLength;
       return out;
     }
-    const itemSlices = new Array<Uint8Array>(len);
+    const itemSlices: Uint8Array[] = [];
     let totalBytes = 2 + (len - 1);
     for (let i = 0; i < len; i += 1) {
-      const entry = getOrSerializeElement(val[i]);
-      const slice = ensureElementBytes(entry);
-      itemSlices[i] = slice;
+      const slice = ensureElementBytes(getOrSerializeElement(val[i]));
+      itemSlices.push(slice);
       totalBytes += slice.byteLength;
     }
     const out = new Uint8Array(totalBytes);
     out[0] = 0x5b;
     let offset = 1;
-    for (let i = 0; i < len; i += 1) {
-      if (i > 0) {
+    let first = true;
+    for (const slice of itemSlices) {
+      if (!first) {
         out[offset] = 0x2c;
         offset += 1;
       }
-      const slice = itemSlices[i];
-      if (slice !== undefined) {
-        out.set(slice, offset);
-        offset += slice.byteLength;
-      }
+      first = false;
+      out.set(slice, offset);
+      offset += slice.byteLength;
     }
     out[offset] = 0x5d;
-    if (cached !== undefined) {
-      cached.bytes = out;
-      cached.byteLength = totalBytes;
-    } else {
-      collectionJsonCache.set(val, { json: null, bytes: out, byteLength: totalBytes });
-    }
+    cached.bytes = out;
+    cached.byteLength = totalBytes;
     return out;
   }
-  const json = cached?.json ?? JSON.stringify(val);
+  const json = cached.json ?? JSON.stringify(val);
   const out = UTF8_ENCODER.encode(json);
-  if (cached !== undefined) {
-    cached.json = json;
-    cached.bytes = out;
-    cached.byteLength = out.byteLength;
-  } else {
-    collectionJsonCache.set(val, { json, bytes: out, byteLength: out.byteLength });
-  }
+  cached.json = json;
+  cached.bytes = out;
+  cached.byteLength = out.byteLength;
   return out;
 }
 

@@ -12,6 +12,7 @@ import {
   formatConfidenceBadge,
   formatCoordinates,
   formatEvidenceExplainedSource,
+  formatInlineProofCaption,
   formatLongProseDate,
   formatPaperStockProse,
   formatUniquePlateMeta,
@@ -20,6 +21,7 @@ import {
   pluralize,
   renderMarkdownBlocksWithProofs,
   renderMarkdownParagraphsHtml,
+  splitPlateTitleAndContext,
   stripMarkdownLinksAndImages,
   stripMarkdownToPlain,
   toRomanLower,
@@ -1193,5 +1195,402 @@ describe('bookPlates, bookStyles, compiler, and pdfEngine end-to-end archival co
         preset === 'trade-6x9' ? '0600X0900' : '0850X1100'
       );
     }
+  });
+
+  it('covers splitPlateTitleAndContext, formatUniquePlateMeta, formatEvidenceExplainedSource, and inline footnote edge cases', () => {
+    // Short / undefined captions return immediately
+    expect(splitPlateTitleAndContext(undefined)).toEqual({ title: '', context: '' });
+    expect(splitPlateTitleAndContext('Brief archival portrait')).toEqual({
+      title: 'Brief archival portrait',
+      context: '',
+    });
+
+    // Colon separator split (including unbalanced parens skipped before a later valid separator)
+    const colonSplit = splitPlateTitleAndContext(
+      'Portrait of Samuel Lincoln (circa 1650): original silver-gelatin copy preserved in the Hingham municipal archive.',
+      60
+    );
+    expect(colonSplit.title).toBe('Portrait of Samuel Lincoln (circa 1650)');
+    expect(colonSplit.context).toContain('original silver-gelatin copy');
+
+    // Unbalanced parens before first separator forces advancing to next separator
+    const unbalancedColon = splitPlateTitleAndContext(
+      'Archival plate (note: preliminary draft): full caption describing the homestead on Cedar Creek in 1884.',
+      55
+    );
+    expect(unbalancedColon.title).toBe('Archival plate (note: preliminary draft)');
+    expect(unbalancedColon.context).toContain('full caption');
+
+    // Em-dash and semicolon splits
+    const dashSplit = splitPlateTitleAndContext(
+      'Homestead on Cedar Creek — photographed by Alexander Gardner during the autumn survey of 1864.',
+      40
+    );
+    expect(dashSplit.title).toBe('Homestead on Cedar Creek');
+    expect(dashSplit.context).toContain('photographed by');
+
+    const semiSplit = splitPlateTitleAndContext(
+      'County courthouse ledger page; transcribed from microfilm reel four in the state historical society.',
+      45
+    );
+    expect(semiSplit.title).toBe('County courthouse ledger page');
+    expect(semiSplit.context).toContain('transcribed from');
+
+    // Sentence split skipping abbreviation ("St.") and unbalanced parens
+    const sentenceSplit = splitPlateTitleAndContext(
+      'Survey of St. Clair Parish registers. Detailed marginalia recorded by the county clerk in 1872.',
+      50
+    );
+    expect(sentenceSplit.title).toBe('Survey of St. Clair Parish registers');
+    expect(sentenceSplit.context).toContain('Detailed marginalia');
+
+    // Sentence split where first match is too short (< minTitleChars) and second is past maxTitleChars
+    const sentenceFallthrough = splitPlateTitleAndContext(
+      'Short. A very long middle sentence without punctuation until well past the title limit, trailing context here.',
+      40
+    );
+    expect(sentenceFallthrough.title.length).toBeLessThanOrEqual(40);
+    expect(sentenceFallthrough.context.length).toBeGreaterThan(0);
+
+    // Comma split (searching backwards from maxTitleChars, skipping unbalanced paren comma)
+    const commaSplit = splitPlateTitleAndContext(
+      'Homestead barn near Springfield, Sangamon County, Illinois, photographed after the spring thaw of 1889.',
+      55
+    );
+    expect(commaSplit.title).toBe('Homestead barn near Springfield, Sangamon County');
+    expect(commaSplit.context).toContain('Illinois');
+
+    // Word-boundary fallback and no-space hard-cut fallback
+    const wordFallback = splitPlateTitleAndContext(
+      'Unpunctuated archival caption spanning many words without any clause separators anywhere in the line',
+      35
+    );
+    expect(wordFallback.title.length).toBeLessThanOrEqual(35);
+    expect(wordFallback.context.length).toBeGreaterThan(0);
+
+    const noSpaceFallback = splitPlateTitleAndContext('A'.repeat(40), 20);
+    expect(noSpaceFallback).toEqual({ title: 'A'.repeat(20), context: 'A'.repeat(20) });
+
+    // formatUniquePlateMeta: Find a Grave studio echo trimmed when studio is in caption, kept otherwise
+    expect(
+      formatUniquePlateMeta(
+        'Gravestone at Cedar Ridge Cemetery, 1892',
+        '1892',
+        'Find a Grave Memorial 12345, Cedar Ridge Studio, Springfield'
+      )
+    ).toBe('Find a Grave Memorial 12345');
+    expect(
+      formatUniquePlateMeta(
+        'Portrait of Elder Alder',
+        '1892',
+        'Find a Grave Memorial 12345, Cedar Studio, Springfield'
+      )
+    ).toContain('Cedar Studio');
+
+    // formatInlineProofCaption edge cases: empty, sentence inside parens, semicolon fallback, comma/space/hard truncation
+    expect(formatInlineProofCaption('   ', 120)).toBe('');
+
+    const parenSentence = formatInlineProofCaption(
+      '1880 U.S. Census (enumeration district note. continued inside parens) Sangamon County; reel 4, sheet 12, line 9, National Archives Washington DC record group 29.',
+      110
+    );
+    expect(parenSentence.endsWith('.')).toBe(true);
+
+    const longUnpunctuated = formatInlineProofCaption(
+      'County probate docket volume twelve entry forty-nine recording estate appraisal and distribution among surviving heirs of the Cedar Valley homestead tract',
+      90
+    );
+    expect(longUnpunctuated.endsWith('…')).toBe(true);
+
+    const hardTrunc = formatInlineProofCaption('X'.repeat(160), 80);
+    expect(hardTrunc.endsWith('…')).toBe(true);
+
+    // renderMarkdownBlocksWithProofs: footnote with |mediaId and empty sourceId
+    const blocks = renderMarkdownBlocksWithProofs('Documented in parish register.[^src-1|med-1][^|med-2]', {
+      resolveFootnote: (id) => (id === 'src-1' ? 3 : null),
+    });
+    expect(blocks.length).toBeGreaterThan(0);
+    expect(
+      blocks[0]?.proofRefs.some((r) => r.sourceId === 'src-1' && r.mediaId === 'med-1' && r.footnoteNum === 3)
+    ).toBe(true);
+  });
+
+  it('renders tri-viewport migration atlas with Lower Michigan and Trans-Atlantic insets across portrait and compact landscape trims', () => {
+    const miTowns: Array<[string, string, number, number, string]> = [
+      ['pl-mi-1', 'Detroit, Michigan', 42.33, -83.05, '1835'],
+      ['pl-mi-2', 'Ann Arbor, Michigan', 42.28, -83.74, '1842'],
+      ['pl-mi-3', 'Lansing, Michigan', 42.73, -84.56, '1850'],
+      ['pl-mi-4', 'Grand Rapids, Michigan', 42.96, -85.67, '1858'],
+      ['pl-mi-5', 'Kalamazoo, Michigan', 42.29, -85.59, '1864'],
+      ['pl-mi-6', 'Saginaw, Michigan', 43.42, -83.95, '1870'],
+      ['pl-mi-7', 'Flint, Michigan', 43.01, -83.69, '1875'],
+      ['pl-mi-8', 'Jackson, Michigan', 42.25, -84.4, '1880'],
+      ['pl-mi-9', 'Bay City, Michigan', 43.59, -83.89, '1884'],
+      ['pl-mi-10', 'Traverse City, Michigan', 44.76, -85.62, '1890'],
+    ];
+    const naTowns: Array<[string, string, number, number, string]> = [
+      ['pl-na-1', 'Boston, Massachusetts', 42.36, -71.06, '1740'],
+      ['pl-na-2', 'Albany, New York', 42.65, -73.76, '1795'],
+      ['pl-na-3', 'Chicago, Illinois', 41.88, -87.63, '1895'],
+    ];
+    const euTowns: Array<[string, string, number, number, string]> = [
+      ['pl-eu-1', 'Norwich, England', 52.63, 1.3, '1690'],
+      ['pl-eu-2', 'Dublin, Ireland', 53.35, -6.26, '1710'],
+      ['pl-eu-3', 'Rotterdam, Netherlands', 51.92, 4.48, '1720'],
+      ['pl-eu-4', 'Bremen, Germany', 53.08, 8.8, '1725'],
+      ['pl-eu-5', 'Glasgow, Scotland', 55.86, -4.25, '1730'],
+      ['pl-eu-6', 'Antwerp, Belgium', 51.22, 4.4, '1732'],
+      ['pl-eu-7', 'Hamburg, Germany', 53.55, 9.99, '1735'],
+    ];
+
+    const places = [
+      ...[...miTowns, ...naTowns, ...euTowns].map(([id, name, lat, lng]) => ({
+        id,
+        slug: id,
+        name,
+        full_name: name,
+        place_type: 'town' as const,
+        parent_id: null,
+        lat,
+        lng,
+      })),
+      {
+        id: 'pl-sub-cem',
+        slug: 'pl-sub-cem',
+        name: 'Oak Hill Cemetery, Detroit',
+        full_name: 'Oak Hill Cemetery, Detroit, Michigan',
+        place_type: 'cemetery',
+        parent_id: null,
+        lat: 42.34,
+        lng: -83.04,
+      },
+      {
+        id: 'pl-sub-ext',
+        slug: 'pl-sub-ext',
+        name: 'District Four Schoolhouse',
+        full_name: 'District Four Schoolhouse, Lansing, Michigan',
+        place_type: 'town',
+        parent_id: null,
+        lat: 42.74,
+        lng: -84.55,
+        extensions: { site_kind: 'school' },
+      },
+    ] as unknown as Place[];
+
+    const traveler = {
+      id: 'per-atlas-1',
+      slug: 'per-atlas-1',
+      full_name: 'Alder Pioneer',
+      given_name: 'Alder',
+      surname: 'Pioneer',
+      alt_names: [],
+      sex: 'M',
+      is_living: false,
+      birth_edtf: '1690',
+      death_edtf: '1898',
+      portrait_url: null,
+      branch: 'alder',
+      lineage_group: 'ancestor',
+      summary: 'Synthetic atlas traveler.',
+      event_count: 20,
+      sources: [],
+      primary_place_id: null,
+    } as unknown as Person;
+
+    const events = [...euTowns, ...naTowns, ...miTowns].map(([placeId, name, , , year], idx) => ({
+      id: `evt-atlas-${idx + 1}`,
+      slug: `evt-atlas-${idx + 1}`,
+      title: `Resided in ${name}`,
+      category: 'residence',
+      edtf_date: year,
+      year: Number(year),
+      scope: 'personal' as const,
+      place_id: placeId,
+      participants: [{ person_id: traveler.id, role: 'principal' }],
+      sources: [],
+    }));
+    events.push(
+      {
+        id: 'evt-atlas-cem',
+        slug: 'evt-atlas-cem',
+        title: 'Buried at Oak Hill Cemetery',
+        category: 'burial',
+        edtf_date: '1898',
+        year: 1898,
+        scope: 'personal' as const,
+        place_id: 'pl-sub-cem',
+        participants: [{ person_id: traveler.id, role: 'principal' }],
+        sources: [],
+      },
+      {
+        id: 'evt-atlas-school',
+        slug: 'evt-atlas-school',
+        title: 'Taught at District Four Schoolhouse',
+        category: 'occupation',
+        edtf_date: '1852',
+        year: 1852,
+        scope: 'personal' as const,
+        place_id: 'pl-sub-ext',
+        participants: [{ person_id: traveler.id, role: 'principal' }],
+        sources: [],
+      }
+    );
+
+    const archive: RedactedBookArchive = {
+      ...makeRichArchive(),
+      edition: 'public',
+      people: [traveler],
+      events: events as unknown as RedactedBookArchive['events'],
+      places,
+      kinship: [],
+      sources: [],
+      media: [],
+      narratives: [],
+      excludedLivingPeopleCount: 0,
+    };
+
+    const cfg = makeSiteConfig();
+    for (const preset of ['trade-6x9', 'quarto-8.5x11', 'small-9x7-landscape'] as const) {
+      const res = renderBookMigrationAtlasSvg(archive, [traveler], cfg, { trimPreset: preset });
+      expect(res.svg).toContain('LOWER MICHIGAN DETAIL');
+      expect(res.svg).toContain('TRANS-ATLANTIC ORIGINS');
+      expect(res.stopCount).toBeGreaterThanOrEqual(15);
+    }
+  });
+
+  it('covers compileArchivalBook ancestralContext variants, long lead paragraph splitting, and portrait-card proof exhibits', () => {
+    const baseArchive = makeRichArchive();
+    const config = makeSiteConfig();
+    const portraitPng = new Uint8Array(24);
+    portraitPng.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a], 0);
+    const dv = new DataView(portraitPng.buffer);
+    dv.setUint32(16, 200); // width
+    dv.setUint32(20, 320); // height -> portrait aspect ratio 0.625 -> portrait-card
+    const portraitDataUri = `data:image/png;base64,${Buffer.from(portraitPng).toString('base64')}`;
+
+    const longLead = [
+      'Archival parish ledgers (recorded in Norfolk. Still inside parens) establish the family settlement in Cedar Valley.',
+      'Additional notes [indexed in roll four. Still inside brackets] corroborate the 1637 crossing.',
+      'The **first homestead deed. Still inside bold** and *county tax roll. Still inside italic* confirm multi-generational tenure.',
+      'Across the ensuing decades, town proprietors surveyed meadow lots, recorded estate inventories, and attested probate bonds in the county court.',
+      'Subsequent town meeting minutes preserve road petitions, school committee rosters, and church pew assignments across three generations of residents.',
+      'Evidence from the land registry links the original grant directly to the nineteenth-century township boundaries documented in the state atlas.[^src-1|med-portrait][^src-2|med-portrait]',
+    ].join(' ');
+
+    const bundleWithPortrait = {
+      meta: {
+        build_mode: 'public' as const,
+        generated_at: '2026-12-09T00:00:00Z',
+        counts: {
+          people: baseArchive.people.length,
+          living_redacted: 0,
+          events: baseArchive.events.length,
+          residence_spans: 0,
+          places: baseArchive.places.length,
+          sources: baseArchive.sources.length,
+        },
+      },
+      people: baseArchive.people,
+      events: baseArchive.events,
+      residence_spans: [],
+      places: baseArchive.places,
+      place_ancestors: {},
+      kinship: baseArchive.kinship,
+      sources: [
+        ...baseArchive.sources,
+        {
+          id: 'src-2',
+          title: 'Norfolk County Land Registry Folio 19',
+          citation: 'Norfolk County Land Registry, Vol. 2, fol. 19–22 (1638).',
+          repository: 'County Archives',
+          confidence: 'high' as const,
+        },
+      ],
+      media: [
+        ...baseArchive.media,
+        {
+          id: 'med-portrait',
+          file: portraitDataUri,
+          caption: 'Original 1638 Norfolk Land Registry Folio documenting the Cedar Valley grant',
+          date_edtf: '1638',
+          provenance: 'County Archives, Folio 19-22, leaves 4-6',
+          kind: 'document_scan',
+          person_id: baseArchive.people[0]?.id,
+          source_id: 'src-1',
+        } as unknown as MediaItem,
+      ],
+      narratives: [
+        {
+          id: 'nar-long-lead',
+          slug: 'nar-long-lead',
+          subject_person_id: baseArchive.people[0]?.id ?? 'p-sam',
+          title: 'Early Settlement',
+          body_md: longLead,
+          kind: 'biography' as const,
+          person_ids: [baseArchive.people[0]?.id ?? 'p-sam'],
+          place_ids: [],
+          event_ids: [],
+          source_ids: ['src-1', 'src-2'],
+        },
+      ],
+    };
+
+    // Exercise bundle.ancestralContext { fullPeople, fullKinship } on trade-6x9
+    const compiledTrade = compileArchivalBook({
+      bundle: {
+        ...bundleWithPortrait,
+        ancestralContext: {
+          fullPeople: baseArchive.people,
+          fullKinship: baseArchive.kinship,
+        },
+      } as unknown as Parameters<typeof compileArchivalBook>[0]['bundle'],
+      siteConfig: config,
+      options: { trimPreset: 'trade-6x9', edition: 'public' },
+    });
+    expect(compiledTrade.interiorHtml).toContain('Norfolk Land Registry');
+
+    type CompileOpts = NonNullable<Parameters<typeof compileArchivalBook>[0]['options']>;
+
+    // Exercise opts.ancestralContext { people, kinship } on quarto-8.5x11
+    const compiledQuarto = compileArchivalBook({
+      bundle: bundleWithPortrait as unknown as Parameters<typeof compileArchivalBook>[0]['bundle'],
+      siteConfig: config,
+      options: {
+        trimPreset: 'quarto-8.5x11',
+        edition: 'public',
+        ancestralContext: {
+          people: baseArchive.people,
+          kinship: baseArchive.kinship,
+        },
+      } as CompileOpts,
+    });
+    expect(compiledQuarto.pages.length).toBeGreaterThan(0);
+
+    // Exercise opts.ancestralContext { fullPeople, fullKinship } and opts.fullArchivePeople / fullArchiveKinship
+    const compiledOptsFull = compileArchivalBook({
+      bundle: bundleWithPortrait as unknown as Parameters<typeof compileArchivalBook>[0]['bundle'],
+      siteConfig: config,
+      options: {
+        trimPreset: 'quarto-8.5x11',
+        edition: 'public',
+        ancestralContext: {
+          fullPeople: baseArchive.people,
+          fullKinship: baseArchive.kinship,
+        },
+      } as CompileOpts,
+    });
+    expect(compiledOptsFull.pages.length).toBeGreaterThan(0);
+
+    const compiledOptsLegacy = compileArchivalBook({
+      bundle: bundleWithPortrait as unknown as Parameters<typeof compileArchivalBook>[0]['bundle'],
+      siteConfig: config,
+      options: {
+        trimPreset: 'quarto-8.5x11',
+        edition: 'public',
+        fullArchivePeople: baseArchive.people,
+        fullArchiveKinship: baseArchive.kinship,
+      } as CompileOpts,
+    });
+    expect(compiledOptsLegacy.pages.length).toBeGreaterThan(0);
   });
 });
