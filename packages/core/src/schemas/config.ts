@@ -10,6 +10,19 @@ export {
 
 const HexColorSchema = z.string().regex(/^#[0-9a-fA-F]{6}$/, 'Expected a 6-digit hex color such as #7A4612');
 
+const CanonicalUrlSchema = z
+  .string()
+  .trim()
+  .min(1)
+  .refine((value) => {
+    try {
+      const parsed = new URL(value);
+      return (parsed.protocol === 'https:' || parsed.protocol === 'http:') && parsed.hostname.length > 0;
+    } catch {
+      return false;
+    }
+  }, 'Canonical URL must use an http:// or https:// scheme');
+
 export const SiteMetadataSchema = z.object({
   title: z.string().min(1),
   familyName: z.string().min(1),
@@ -18,6 +31,7 @@ export const SiteMetadataSchema = z.object({
     .min(1)
     .regex(/^[A-Z0-9_]+$/, 'GEDCOM SOUR identifier must be uppercase alphanumeric with underscores'),
   description: z.string().optional(),
+  canonicalUrl: CanonicalUrlSchema.optional(),
   footerCredit: z.string().default('Built with Kinloom'),
 });
 

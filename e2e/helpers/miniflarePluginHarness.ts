@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import http from 'node:http';
 import type { AddressInfo, Socket } from 'node:net';
+import os from 'node:os';
 import path from 'node:path';
 import type {
   AtomicMutationOp,
@@ -456,6 +457,29 @@ export interface MiniflarePluginHarness {
   close(): Promise<void>;
 }
 
+function isMiniflareProxyDesyncError(error: unknown): boolean {
+  const parts: string[] = [];
+  let current: unknown = error;
+  for (let depth = 0; depth < 4 && current !== undefined && current !== null; depth += 1) {
+    if (current instanceof Error) {
+      parts.push(current.message);
+      if (current.stack) {
+        parts.push(current.stack);
+      }
+      current = 'cause' in current ? current.cause : undefined;
+    } else {
+      parts.push(String(current));
+      break;
+    }
+  }
+  const combined = parts.join('\n');
+  return (
+    combined.includes('message?.id === id') ||
+    combined.includes('SynchronousFetcher.fetch') ||
+    combined.includes('Attempted to use poisoned stub')
+  );
+}
+
 let harnessSeq = 0;
 
 /**
@@ -469,30 +493,41 @@ export async function startMiniflarePluginHarness(
   const siteConfig = structuredClone(seed.siteConfig);
   const clock = new FixedClock('2026-11-27T12:00:00.000Z');
   const instanceId = ++harnessSeq;
+  const persistRoot = fs.mkdtempSync(path.join(os.tmpdir(), `kinloom-mf-e2e-${options.mode}-${instanceId}-`));
+  const d1Persist = path.join(persistRoot, 'd1');
+  const r2Persist = path.join(persistRoot, 'r2');
 
-  const mf = new Miniflare({
-    modules: true,
-    compatibilityDate: '2026-08-06',
-    script: 'export default { fetch() { return new Response("ok"); } };',
-    d1Databases: {
-      DB: `e2e-plugins-${options.mode}-${instanceId}-db`,
-    },
-    r2Buckets: {
-      MEDIA_BUCKET: `e2e-plugins-${options.mode}-${instanceId}-r2`,
-    },
-  });
+  const createMiniflareInstance = (): Miniflare =>
+    new Miniflare({
+      modules: true,
+      compatibilityDate: '2026-08-06',
+      script: 'export default { fetch() { return new Response("ok"); } };',
+      d1Persist,
+      r2Persist,
+      d1Databases: {
+        DB: `e2e-plugins-${options.mode}-${instanceId}-db`,
+      },
+      r2Buckets: {
+        MEDIA_BUCKET: `e2e-plugins-${options.mode}-${instanceId}-r2`,
+      },
+    });
 
-  const db = (await mf.getD1Database('DB')) as unknown as D1Database;
-  const bucket = (await mf.getR2Bucket('MEDIA_BUCKET')) as unknown as R2Bucket;
+  let currentMf = createMiniflareInstance();
+  let currentDb = (await currentMf.getD1Database('DB')) as unknown as D1Database;
+  let currentBucket = (await currentMf.getR2Bucket('MEDIA_BUCKET')) as unknown as R2Bucket;
 
   for (const filename of listCoreMigrationFiles()) {
     const sql = fs.readFileSync(path.join(WORKER_MIGRATIONS_DIR, filename), 'utf8');
-    await applySqlScript(db, sql);
+    await applySqlScript(currentDb, sql);
   }
-  await runD1PluginMigrations(db, [createRecipesServerPlugin(), createBookPublishingServerPlugin()], clock);
+  await runD1PluginMigrations(
+    currentDb,
+    [createRecipesServerPlugin(), createBookPublishingServerPlugin()],
+    clock
+  );
 
   // Seed demo archive directly into Miniflare D1 + R2.
-  const repo = createD1ArchiveRepository(db, { privacyConfig: siteConfig.privacy, clock });
+  const repo = createD1ArchiveRepository(currentDb, { privacyConfig: siteConfig.privacy, clock });
   const seedAuthor: RevisionAuthor = {
     author_id: 'system:seed',
     author_name: 'Initial seed',
@@ -505,20 +540,21 @@ export async function startMiniflarePluginHarness(
     operations: structuredClone(seed.ops) as AtomicMutationOp[],
   });
   if (committed.kind !== 'committed') {
-    await mf.dispose();
+    await currentMf.dispose();
+    fs.rmSync(persistRoot, { recursive: true, force: true });
     throw new Error(`Failed seeding Miniflare D1 demo archive: conflict on ${committed.entity_id}`);
   }
 
   const snapshot = await repo.loadActiveSnapshot();
   const bundleCache = new R2IncrementalPatchBundleCache({
-    bucket,
+    bucket: currentBucket,
     siteConfig,
     clock,
     mode: options.mode,
   });
   await bundleCache.rebuildAndStore(snapshot);
 
-  const mediaStore = new R2MediaStore(bucket);
+  const mediaStore = new R2MediaStore(currentBucket);
   await Promise.all(
     seed.mediaFiles.map((mediaFile) =>
       mediaStore.put({
@@ -576,15 +612,17 @@ export async function startMiniflarePluginHarness(
   });
 
   const assets = createDemoAssetsFetcher(DEMO_DIST_DIR);
-  const workerEnv: KinloomWorkerEnv = {
-    DB: db,
-    MEDIA_BUCKET: bucket,
+  const buildWorkerEnv = (): KinloomWorkerEnv => ({
+    DB: currentDb,
+    MEDIA_BUCKET: currentBucket,
     ASSETS: assets,
     SESSION_SECRET: MINIFLARE_E2E_SESSION_SECRET,
     BOOTSTRAP_ADMIN_EMAIL: DEFAULT_ADMIN_EMAIL,
     ARCHIVE_MODE: options.mode,
     // Deliberately omit GEMINI_API_KEY so Pronunciation & TTS must hydrate from D1 secrets!
-  };
+  });
+  let workerEnv: KinloomWorkerEnv = buildWorkerEnv();
+  let desyncCounter = 0;
 
   const ttsCalls: RecordedTtsCall[] = [];
   const observabilityLogs: WorkersObservabilityLogRecord[] = [];
@@ -645,6 +683,10 @@ export async function startMiniflarePluginHarness(
       onError(event: Parameters<NonNullable<typeof baseOnError>>[0]) {
         if (event.status >= 500) {
           const err = event.error;
+          if (isMiniflareProxyDesyncError(err)) {
+            desyncCounter += 1;
+            return baseOnError?.(event);
+          }
           const causeText =
             err instanceof Error && 'cause' in err && err.cause !== undefined
               ? ` | cause: ${err.cause instanceof Error ? err.cause.message : String(err.cause)}`
@@ -698,8 +740,50 @@ export async function startMiniflarePluginHarness(
   };
 
   let isolateGeneration = 1;
+  let bridgeGeneration = 1;
   let activeWorker = buildWorkerIsolate();
+  let closing = false;
+  let recoveryPromise: Promise<void> | null = null;
+  const inFlightRequests = new Set<Promise<void>>();
   const pendingWaitUntil = new Set<Promise<unknown>>();
+
+  /**
+   * Recovers from upstream Miniflare Node ProxyStub `SynchronousFetcher` desyncs
+   * (`AssertionError: (message?.id === id)` on Linux `Atomics.wait` spurious wakeups)
+   * by recycling the Miniflare bridge against the exact same persisted D1 + R2 directory.
+   */
+  const recoverMiniflareBridge = async (failedGeneration: number): Promise<void> => {
+    if (closing || bridgeGeneration > failedGeneration) {
+      return;
+    }
+    if (recoveryPromise) {
+      await recoveryPromise;
+      return;
+    }
+    recoveryPromise = (async () => {
+      if (closing || bridgeGeneration > failedGeneration) {
+        return;
+      }
+      const staleMf = currentMf;
+      const nextMf = createMiniflareInstance();
+      const [nextDb, nextBucket] = await Promise.all([
+        nextMf.getD1Database('DB') as unknown as Promise<D1Database>,
+        nextMf.getR2Bucket('MEDIA_BUCKET') as unknown as Promise<R2Bucket>,
+      ]);
+      currentMf = nextMf;
+      currentDb = nextDb;
+      currentBucket = nextBucket;
+      workerEnv = buildWorkerEnv();
+      activeWorker = buildWorkerIsolate();
+      bridgeGeneration += 1;
+      await staleMf.dispose().catch(() => {
+        // Stale Miniflare bridge was already desynchronized.
+      });
+    })().finally(() => {
+      recoveryPromise = null;
+    });
+    await recoveryPromise;
+  };
 
   const executionCtx: ExecutionContext = {
     waitUntil(promise: Promise<unknown>): void {
@@ -718,7 +802,13 @@ export async function startMiniflarePluginHarness(
   };
 
   const httpServer = http.createServer((req, res) => {
-    void (async () => {
+    if (closing) {
+      res.statusCode = 503;
+      res.setHeader('content-type', 'text/plain; charset=utf-8');
+      res.end('Harness shutting down');
+      return;
+    }
+    const requestTask = (async () => {
       try {
         const address = httpServer.address() as AddressInfo;
         const origin = `http://127.0.0.1:${address.port}`;
@@ -735,18 +825,39 @@ export async function startMiniflarePluginHarness(
         const hasBody = method !== 'GET' && method !== 'HEAD';
         const bodyBytes = hasBody ? await readNodeRequestBody(req) : undefined;
         const reqUrl = `${origin}${req.url ?? '/'}`;
-        const webReq = new Request(reqUrl, {
-          method,
-          headers,
-          ...(bodyBytes && bodyBytes.byteLength > 0 ? { body: Buffer.from(bodyBytes) } : {}),
-        });
+        const buildWebReq = (): Request =>
+          new Request(reqUrl, {
+            method,
+            headers: new Headers(headers),
+            ...(bodyBytes && bodyBytes.byteLength > 0 ? { body: Buffer.from(bodyBytes) } : {}),
+          });
 
         // Mirror Cloudflare Workers Static Assets (run_worker_first: false): serve hashed /assets/* directly.
         const reqPathname = new URL(reqUrl).pathname;
-        const webRes =
-          (method === 'GET' || method === 'HEAD') && reqPathname.startsWith('/assets/')
-            ? await assets.fetch(webReq)
-            : await activeWorker.fetch(webReq, workerEnv, executionCtx);
+        let webRes: Response;
+        if ((method === 'GET' || method === 'HEAD') && reqPathname.startsWith('/assets/')) {
+          webRes = await assets.fetch(buildWebReq());
+        } else {
+          if (recoveryPromise) {
+            await recoveryPromise;
+          }
+          const attemptGeneration = bridgeGeneration;
+          const desyncBefore = desyncCounter;
+          try {
+            webRes = await activeWorker.fetch(buildWebReq(), workerEnv, executionCtx);
+          } catch (fetchErr) {
+            if (!closing && isMiniflareProxyDesyncError(fetchErr)) {
+              await recoverMiniflareBridge(attemptGeneration);
+              webRes = await activeWorker.fetch(buildWebReq(), workerEnv, executionCtx);
+            } else {
+              throw fetchErr;
+            }
+          }
+          if (!closing && webRes.status === 500 && desyncCounter > desyncBefore) {
+            await recoverMiniflareBridge(attemptGeneration);
+            webRes = await activeWorker.fetch(buildWebReq(), workerEnv, executionCtx);
+          }
+        }
         res.statusCode = webRes.status;
 
         const setCookies =
@@ -762,11 +873,19 @@ export async function startMiniflarePluginHarness(
         const responseBuffer = Buffer.from(await webRes.arrayBuffer());
         res.end(responseBuffer);
       } catch (error) {
-        res.statusCode = 500;
-        res.setHeader('content-type', 'text/plain; charset=utf-8');
-        res.end(error instanceof Error ? error.message : String(error));
+        if (!res.headersSent) {
+          res.statusCode = 500;
+          res.setHeader('content-type', 'text/plain; charset=utf-8');
+        }
+        if (!res.writableEnded) {
+          res.end(error instanceof Error ? error.message : String(error));
+        }
       }
     })();
+    inFlightRequests.add(requestTask);
+    void requestTask.finally(() => {
+      inFlightRequests.delete(requestTask);
+    });
   });
 
   const openSockets = new Set<Socket>();
@@ -826,8 +945,12 @@ export async function startMiniflarePluginHarness(
   return {
     baseUrl,
     mode: options.mode,
-    db,
-    bucket,
+    get db() {
+      return currentDb;
+    },
+    get bucket() {
+      return currentBucket;
+    },
     clock,
     adminEmail: DEFAULT_ADMIN_EMAIL,
     editorEmail: DEFAULT_EDITOR_EMAIL,
@@ -850,7 +973,7 @@ export async function startMiniflarePluginHarness(
     close: async () => {
       if (closePromise) return closePromise;
       closePromise = (async () => {
-        await flushWaitUntil();
+        closing = true;
         await new Promise<void>((resolve) => {
           let settled = false;
           const finish = (): void => {
@@ -873,7 +996,13 @@ export async function startMiniflarePluginHarness(
           openSockets.clear();
           httpServer.closeAllConnections?.();
         });
-        await mf.dispose();
+        if (recoveryPromise) {
+          await recoveryPromise.catch(() => {});
+        }
+        await Promise.allSettled([...inFlightRequests]);
+        await flushWaitUntil();
+        await currentMf.dispose();
+        fs.rmSync(persistRoot, { recursive: true, force: true });
       })();
       return closePromise;
     },

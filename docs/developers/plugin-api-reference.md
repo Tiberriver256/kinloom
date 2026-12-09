@@ -243,7 +243,7 @@ flowchart TD
 
 ### Reserved server route prefixes
 
-`validateAndCompilePluginRoutes` throws a `RangeError` at startup if any plugin route collides with `RESERVED_SERVER_ROUTE_PREFIXES`: `/api/health`, `/api/site-config`, `/api/bundle`, `/api/entities`, `/api/revisions`, `/api/batches`, `/api/export`, `/api/auth`, `/api/media`, `/api/talk`, `/api/invites`, `/api/admin/invites`, `/api/admin/agent-tokens`, `/api/admin/users`, `/api/admin/system`, `/api/admin/updates`, `/api/admin/changelogs`, `/api/admin/docs`, `/api/admin/plugin-settings`, `/api/pronunciations`, `/api/pronunciation`, `/privacy`, `/og`, `/invite`, `/media`, `/sources`, and `/data`.
+`validateAndCompilePluginRoutes` throws a `RangeError` at startup if any plugin route collides with `RESERVED_SERVER_ROUTE_PREFIXES`: `/api/health`, `/api/site-config`, `/api/bundle`, `/api/entities`, `/api/revisions`, `/api/batches`, `/api/export`, `/api/calendar`, `/api/auth`, `/api/media`, `/api/talk`, `/api/invites`, `/api/admin/invites`, `/api/admin/agent-tokens`, `/api/admin/users`, `/api/admin/system`, `/api/admin/updates`, `/api/admin/changelogs`, `/api/admin/docs`, `/api/admin/plugin-settings`, `/api/pronunciations`, `/api/pronunciation`, `/privacy`, `/og`, `/invite`, `/media`, `/sources`, and `/data`.
 
 ## Scoped SQL migrations (`databaseNamespace` and `migrations`)
 
