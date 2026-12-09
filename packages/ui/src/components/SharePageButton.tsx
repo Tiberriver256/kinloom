@@ -5,6 +5,7 @@ import { useArchiveData, useOptionalArchiveData } from '../context/ArchiveDataCo
 import { cx } from '../lib/cx.js';
 import { ShareInviteModal } from './ShareInviteModal.js';
 import styles from './ShareInviteModal.module.css';
+import { buildPlainUrl } from './share/useShareInviteState.js';
 import {
   buildShareCopy,
   canUseNativeShare,
@@ -25,7 +26,7 @@ const SharePageButtonInner: React.FC<SharePageButtonProps> = ({
   className,
   label = 'Share',
 }) => {
-  const { siteConfig, bundle } = useArchiveData();
+  const { siteConfig, baseUrl, bundle } = useArchiveData();
   const location = useLocation();
   const [modalOpen, setModalOpen] = useState(false);
 
@@ -35,7 +36,7 @@ const SharePageButtonInner: React.FC<SharePageButtonProps> = ({
 
   const handleClick = () => {
     if (!isPrivate && canUseNativeShare() && isCoarsePointerMobile()) {
-      const url = typeof window !== 'undefined' ? `${window.location.origin}${targetPath}` : targetPath;
+      const url = buildPlainUrl(targetPath, baseUrl);
       const copy = buildShareCopy({
         archiveTitle: siteConfig.site.title,
         mode: 'page',
