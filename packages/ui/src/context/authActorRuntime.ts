@@ -88,10 +88,11 @@ export function createAuthSessionController(params: {
     );
     onStateChange(nextState);
     const nextKind = nextState.session?.principal_kind ?? null;
+    const priorKind = prevPrincipalKind;
     if (nextKind !== null) {
       prevPrincipalKind = nextKind;
     }
-    if ((prevPrincipalKind === 'user' || prevPrincipalKind === 'invite_viewer') && nextKind === 'anonymous') {
+    if ((priorKind === 'user' || priorKind === 'invite_viewer') && nextKind === 'anonymous') {
       latest.clearCachedArchiveState();
     }
   };

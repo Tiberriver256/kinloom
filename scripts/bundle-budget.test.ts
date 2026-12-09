@@ -1,4 +1,4 @@
-import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
@@ -31,12 +31,14 @@ function extractInitialJsAssets(html: string): string[] {
 
 describe('demo initial bundle budget regression', () => {
   it('excludes vendor-xstate, MediaPlayer, ArchivalPdfViewer, coreTutorialChapters, and validatePlugins from initial entry chunks', () => {
-    expect(
-      existsSync(DEMO_INDEX_HTML),
-      'examples/demo/dist/index.html must exist (run `npm run build` first)'
-    ).toBe(true);
-
-    const html = readFileSync(DEMO_INDEX_HTML, 'utf8');
+    let html: string;
+    try {
+      html = readFileSync(DEMO_INDEX_HTML, 'utf8');
+    } catch (err) {
+      throw new Error('examples/demo/dist/index.html must exist (run `npm run build` first)', {
+        cause: err,
+      });
+    }
     const initialAssets = extractInitialJsAssets(html);
     expect(initialAssets.length).toBeGreaterThan(0);
 
@@ -59,9 +61,14 @@ describe('demo initial bundle budget regression', () => {
     let totalBytes = 0;
     for (const relAsset of initialAssets) {
       const fullPath = join(DEMO_DIST_DIR, relAsset);
-      expect(existsSync(fullPath), `Initial asset missing on disk: ${relAsset}`).toBe(true);
-      totalBytes += statSync(fullPath).size;
-      const code = readFileSync(fullPath, 'utf8');
+      let buf: Buffer;
+      try {
+        buf = readFileSync(fullPath);
+      } catch (err) {
+        throw new Error(`Initial asset missing on disk: ${relAsset}`, { cause: err });
+      }
+      totalBytes += buf.byteLength;
+      const code = buf.toString('utf8');
 
       for (const { label, pattern } of forbiddenMarkers) {
         expect(
