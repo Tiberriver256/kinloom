@@ -30,6 +30,7 @@ function deriveShareModalFlags(params: {
   readonly isLiving: boolean;
   readonly mode: 'archive' | 'page';
   readonly targetPath?: string | undefined;
+  readonly baseUrl?: string | undefined;
   readonly canMintInvite: boolean;
   readonly plainLinkOnly: boolean;
   readonly inviteShareUrl: string | null;
@@ -37,7 +38,7 @@ function deriveShareModalFlags(params: {
   readonly inviteError: string | null;
 }) {
   const includeInvite = params.canMintInvite && !params.plainLinkOnly;
-  const plainUrl = buildPlainUrl(params.mode === 'archive' ? '/' : params.targetPath);
+  const plainUrl = buildPlainUrl(params.mode === 'archive' ? '/' : params.targetPath, params.baseUrl);
   const effectiveUrl = includeInvite ? (params.inviteShareUrl ?? plainUrl) : plainUrl;
   const urlPreviewMaxChars = typeof window !== 'undefined' && window.innerWidth < 480 ? 32 : 44;
   const nativeShareAvailable = canUseNativeShare();
@@ -127,7 +128,7 @@ const ShareInviteModalContent: React.FC<ShareInviteModalProps> = ({
   pageTitle,
   isLiving = false,
 }) => {
-  const { siteConfig, bundle, session, capabilities, dataSource } = useArchiveData();
+  const { siteConfig, baseUrl, bundle, session, capabilities, dataSource } = useArchiveData();
   const titleId = useId();
   const isPrivate = bundle?.meta.build_mode === 'private';
   const canCreate =
@@ -146,6 +147,7 @@ const ShareInviteModalContent: React.FC<ShareInviteModalProps> = ({
     isLiving,
     mode,
     targetPath,
+    baseUrl,
     canMintInvite,
     plainLinkOnly: state.plainLinkOnly,
     inviteShareUrl: state.inviteShareUrl,
