@@ -80,7 +80,7 @@ describe('portable /privacy and /og/* routes on createKinloomServer', () => {
     expect(await headRes.text()).toBe('');
   });
 
-  it('serves /og/site.svg and /og/person/:id.svg with strict living-person redaction', async () => {
+  async function seedPeople() {
     const siteConfig = makeDynamicOgSiteConfig();
     const ports = createInMemoryServerPorts(siteConfig);
     await ports.repository.commitAtomicMutations({
@@ -113,22 +113,58 @@ describe('portable /privacy and /og/* routes on createKinloomServer', () => {
       ],
     });
     expect(await ports.repository.getHeadRevisionId()).toBe(asRevisionId(2));
+    return { siteConfig, ports };
+  }
 
-    const server = createKinloomServer({ siteConfig, ports, sessionSecret, mode: 'private' });
+  it('serves /og/site.svg and /og/person/:id.svg with strict living-person redaction in public mode', async () => {
+    const { siteConfig, ports } = await seedPeople();
+    const server = createKinloomServer({ siteConfig, ports, sessionSecret, mode: 'public' });
 
     const siteOg = await server.fetch(new Request(`${origin}/og/site.svg`));
     expect(siteOg.status).toBe(200);
     expect(siteOg.headers.get('content-type')).toContain('image/svg+xml');
+    expect(siteOg.headers.get('cache-control')).toBe('public, max-age=3600');
     expect(await siteOg.text()).toContain('Alder Family Archive');
 
     const deceasedOg = await server.fetch(new Request(`${origin}/og/person/${deceased.id}.svg`));
     expect(deceasedOg.status).toBe(200);
+    expect(deceasedOg.headers.get('cache-control')).toBe('public, max-age=3600');
     const deceasedSvg = await deceasedOg.text();
     expect(deceasedSvg).toContain('Arthur Alder');
     expect(deceasedSvg).toContain('1842–1918');
 
     const livingOg = await server.fetch(new Request(`${origin}/og/person/${living.id}.svg`));
     expect(livingOg.status).toBe(200);
+    const livingSvg = await livingOg.text();
+    expect(livingSvg).toContain('Alder Family Archive');
+    expect(livingSvg).not.toContain('Jordan');
+    expect(livingSvg).not.toContain('1990');
+  });
+
+  it('falls back to the generic site card without leaking person data on /og/person/:id.svg in private mode', async () => {
+    const { siteConfig, ports } = await seedPeople();
+    const server = createKinloomServer({ siteConfig, ports, sessionSecret, mode: 'private' });
+
+    const bundleRes = await server.fetch(new Request(`${origin}/api/bundle`));
+    expect(bundleRes.status).toBe(401);
+
+    const siteOg = await server.fetch(new Request(`${origin}/og/site.svg`));
+    expect(siteOg.status).toBe(200);
+    expect(siteOg.headers.get('cache-control')).toBe('public, max-age=3600');
+    expect(await siteOg.text()).toContain('Alder Family Archive');
+
+    const deceasedOg = await server.fetch(new Request(`${origin}/og/person/${deceased.id}.svg`));
+    expect(deceasedOg.status).toBe(200);
+    expect(deceasedOg.headers.get('cache-control')).toBe('private, no-store');
+    const deceasedSvg = await deceasedOg.text();
+    expect(deceasedSvg).toContain('Alder Family Archive');
+    expect(deceasedSvg).not.toContain('Arthur Alder');
+    expect(deceasedSvg).not.toContain('1842');
+    expect(deceasedSvg).not.toContain('1918');
+
+    const livingOg = await server.fetch(new Request(`${origin}/og/person/${living.id}.svg`));
+    expect(livingOg.status).toBe(200);
+    expect(livingOg.headers.get('cache-control')).toBe('private, no-store');
     const livingSvg = await livingOg.text();
     expect(livingSvg).toContain('Alder Family Archive');
     expect(livingSvg).not.toContain('Jordan');

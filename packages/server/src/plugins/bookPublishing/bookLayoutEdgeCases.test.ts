@@ -57,6 +57,7 @@ import { renderBookMigrationAtlasSvg } from './bookPlates.js';
 import { renderBookTimelineSvg, resolveOverviewMilestoneCount } from './bookTimelineSvg.js';
 import { compileArchivalBook } from './compiler.js';
 import { computeInteriorGeometry } from './geometry.js';
+import { inspectPdfPrepress, stampPdfPrepressBoxes } from './pdfEngine.js';
 import type { RedactedBookArchive } from './privacyGate.js';
 import { mapLuluStatusToBookPrintJobStatus } from './publishers.js';
 import {
@@ -2047,5 +2048,87 @@ describe('Additional multi-trim layout invariants: linear/disconnected pedigrees
       options: optsWithFullPeopleCtx,
     });
     expect(bookFromOptsFull.interiorHtml).toContain('Hendrik Gillman');
+  });
+
+  it('stamps /BleedBox and /TrimBox across multi-chunk (>220 KiB) PDFs with binary image streams and supports in-place ArrayBuffer.transfer', () => {
+    const encoder = new TextEncoder();
+    const decoder = new TextDecoder('latin1');
+    const binaryChunk = new Uint8Array(75_000);
+    for (let i = 0; i < binaryChunk.byteLength; i += 1) {
+      binaryChunk[i] = (i * 37 + 129) & 0xff;
+    }
+    const binaryLatin1 = decoder.decode(binaryChunk);
+
+    // Construct a valid multi-object PDF > 220 KiB where /Type /Page objects straddle 64 KiB windows
+    // and sit adjacent to large binary XObject image streams.
+    const objects: Array<{ readonly id: number; readonly body: string }> = [
+      { id: 1, body: '<< /Type /Catalog /Pages 2 0 R >>' },
+      { id: 2, body: '<< /Type /Pages /Kids [4 0 R 6 0 R 8 0 R] /Count 3 >>' },
+      {
+        id: 3,
+        body: `<< /Type /XObject /Subtype /Image /Length ${binaryChunk.byteLength} >>\nstream\n${binaryLatin1}\nendstream`,
+      },
+      { id: 4, body: '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 630 810] /Contents 5 0 R >>' },
+      {
+        id: 5,
+        body: `<< /Length ${binaryChunk.byteLength} >>\nstream\n${binaryLatin1}\nendstream`,
+      },
+      { id: 6, body: '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 630 810] /Contents 7 0 R >>' },
+      {
+        id: 7,
+        body: `<< /Length ${binaryChunk.byteLength} >>\nstream\n${binaryLatin1}\nendstream`,
+      },
+      { id: 8, body: '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 630 810] >>' },
+    ];
+
+    const parts: string[] = ['%PDF-1.4\n'];
+    let offset = parts[0]!.length;
+    const offsets = new Map<number, number>();
+    for (const obj of objects) {
+      offsets.set(obj.id, offset);
+      const entry = `${obj.id} 0 obj\n${obj.body}\nendobj\n`;
+      parts.push(entry);
+      offset += entry.length;
+    }
+    const xrefStart = offset;
+    parts.push(`xref\n0 ${objects.length + 1}\n0000000000 65535 f \n`);
+    for (const obj of objects) {
+      parts.push(`${String(offsets.get(obj.id) ?? 0).padStart(10, '0')} 00000 n \n`);
+    }
+    parts.push(`trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xrefStart}\n%%EOF\n`);
+
+    const rawLatin1 = parts.join('');
+    const rawPdf = new Uint8Array(rawLatin1.length);
+    for (let i = 0; i < rawLatin1.length; i += 1) {
+      rawPdf[i] = rawLatin1.charCodeAt(i) & 0xff;
+    }
+    expect(rawPdf.byteLength).toBeGreaterThan(220_000);
+
+    const bleedBox = { x0: 0, y0: 0, x1: 630, y1: 810 };
+    const trimBox = { x0: 9, y0: 9, x1: 621, y1: 801 };
+
+    // Guard short/non-PDF input pass-through
+    const tinyBytes = encoder.encode('short');
+    expect(stampPdfPrepressBoxes(tinyBytes, bleedBox, trimBox)).toBe(tinyBytes);
+
+    const copiedStamped = stampPdfPrepressBoxes(rawPdf, bleedBox, trimBox);
+    // Input buffer remains intact when allowTransferInputBuffer is omitted
+    expect(rawPdf.byteLength).toBeGreaterThan(220_000);
+
+    const transferableCopy = new Uint8Array(rawPdf.byteLength);
+    transferableCopy.set(rawPdf, 0);
+    const transferredStamped = stampPdfPrepressBoxes(transferableCopy, bleedBox, trimBox, {
+      allowTransferInputBuffer: true,
+    });
+
+    expect(transferredStamped).toEqual(copiedStamped);
+    const inspected = inspectPdfPrepress(transferredStamped);
+    expect(inspected.validHeader).toBe(true);
+    expect(inspected.validEof).toBe(true);
+    expect(inspected.bleedBoxPt).toEqual(bleedBox);
+    expect(inspected.trimBoxPt).toEqual(trimBox);
+    // All 3 /Page objects receive incremental /TrimBox updates
+    const trimMatches = inspected.rawText.match(/\/TrimBox\s*\[9 9 621 801\]/g) ?? [];
+    expect(trimMatches).toHaveLength(3);
   });
 });

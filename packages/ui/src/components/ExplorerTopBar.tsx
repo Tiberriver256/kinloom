@@ -1,3 +1,4 @@
+import type { Person, Place } from '@kinloom/core';
 import React, { createContext, Suspense, useCallback, useContext, useId, useMemo, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { useArchiveData } from '../context/ArchiveDataContext.js';
@@ -166,6 +167,46 @@ function hasActiveTopBarOverlay(params: {
   );
 }
 
+function decodeRouteSlug(rawSlug: string): string | null {
+  try {
+    return decodeURIComponent(rawSlug);
+  } catch {
+    return null;
+  }
+}
+
+export function resolveSharePageContext(
+  shareModalMode: 'archive' | 'page' | null,
+  pathname: string,
+  search: string,
+  peopleBySlug: ReadonlyMap<string, Person>,
+  placesBySlug: ReadonlyMap<string, Place>
+): { readonly targetPath: string; readonly pageTitle?: string; readonly isLiving: boolean } {
+  if (shareModalMode !== 'page') {
+    return { targetPath: '/', isLiving: false };
+  }
+  const targetPath = `${pathname}${search}`;
+  const personMatch = /^\/person\/([^/]+)\/?$/.exec(pathname);
+  if (personMatch?.[1]) {
+    const slug = decodeRouteSlug(personMatch[1]);
+    const person = slug ? peopleBySlug.get(slug) : undefined;
+    if (person) {
+      return { targetPath, pageTitle: person.full_name, isLiving: Boolean(person.is_living) };
+    }
+    return { targetPath, isLiving: false };
+  }
+  const placeMatch = /^\/place\/([^/]+)\/?$/.exec(pathname);
+  if (placeMatch?.[1]) {
+    const slug = decodeRouteSlug(placeMatch[1]);
+    const place = slug ? placesBySlug.get(slug) : undefined;
+    if (place) {
+      return { targetPath, pageTitle: place.full_name, isLiving: false };
+    }
+    return { targetPath, isLiving: false };
+  }
+  return { targetPath, isLiving: false };
+}
+
 const TopBarOverlaysAndModals: React.FC<{
   readonly canvasChromeCollapsible: boolean;
   readonly isMobileViewport: boolean;
@@ -178,6 +219,8 @@ const TopBarOverlaysAndModals: React.FC<{
   readonly shareModalMode: 'archive' | 'page' | null;
   readonly shareTargetPath: string;
   readonly calendarModalOpen: boolean;
+  readonly sharePageTitle?: string | undefined;
+  readonly shareIsLiving?: boolean | undefined;
   readonly onRevealNav: () => void;
   readonly onDismissScrim: () => void;
   readonly onCloseSignIn: () => void;
@@ -196,6 +239,8 @@ const TopBarOverlaysAndModals: React.FC<{
   shareModalMode,
   shareTargetPath,
   calendarModalOpen,
+  sharePageTitle,
+  shareIsLiving,
   onRevealNav,
   onDismissScrim,
   onCloseSignIn,
@@ -238,6 +283,8 @@ const TopBarOverlaysAndModals: React.FC<{
           open={true}
           mode={shareModalMode}
           targetPath={shareTargetPath}
+          pageTitle={sharePageTitle}
+          isLiving={shareIsLiving}
           onClose={onCloseShare}
         />
       )}
@@ -278,7 +325,16 @@ function deriveTopBarSessionState(params: {
 }
 
 export const ExplorerTopBar: React.FC<ExplorerTopBarProps> = ({ canvasChromeCollapsible = false }) => {
-  const { siteConfig, bundle, featuredDocumentId, capabilities, session, dataSource } = useArchiveData();
+  const {
+    siteConfig,
+    bundle,
+    peopleBySlug,
+    placesBySlug,
+    featuredDocumentId,
+    capabilities,
+    session,
+    dataSource,
+  } = useArchiveData();
   const authActorRef = AuthSessionActorContext.useActorRef();
   const signingOut = AuthSessionActorContext.useSelector((state) => state.matches('signingOut'));
   const hasShellSkipLink = useContext(ShellSkipLinkContext);
@@ -414,6 +470,14 @@ export const ExplorerTopBar: React.FC<ExplorerTopBarProps> = ({ canvasChromeColl
       />
     ) : null;
 
+  const sharePageContext = resolveSharePageContext(
+    menus.shareModalMode,
+    location.pathname,
+    location.search,
+    peopleBySlug,
+    placesBySlug
+  );
+
   return (
     <>
       {!hasShellSkipLink && <SkipToContentLink />}
@@ -484,7 +548,9 @@ export const ExplorerTopBar: React.FC<ExplorerTopBarProps> = ({ canvasChromeColl
         signInOpen={menus.signInOpen}
         inviteLabel={session?.inviteLabel}
         shareModalMode={menus.shareModalMode}
-        shareTargetPath={menus.shareModalMode === 'page' ? `${location.pathname}${location.search}` : '/'}
+        shareTargetPath={sharePageContext.targetPath}
+        sharePageTitle={sharePageContext.pageTitle}
+        shareIsLiving={sharePageContext.isLiving}
         calendarModalOpen={menus.calendarModalOpen}
         onRevealNav={() => setTopbarHidden(false)}
         onDismissScrim={() => {

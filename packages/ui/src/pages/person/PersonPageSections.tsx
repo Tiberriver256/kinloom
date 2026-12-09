@@ -187,9 +187,10 @@ export const PersonWikiActionBarSlot: React.FC<{
   readonly capabilities: PersonWikiCapabilities;
   readonly wikiTab: WikiEntityTab;
   readonly entityLabel: string;
+  readonly isLiving?: boolean | undefined;
   readonly onSelectTab: (nextTab: WikiEntityTab) => void;
   readonly onUploadMedia: () => void;
-}> = ({ capabilities, wikiTab, entityLabel, onSelectTab, onUploadMedia }) => {
+}> = ({ capabilities, wikiTab, entityLabel, isLiving = false, onSelectTab, onUploadMedia }) => {
   const hasAnyCapability =
     capabilities.canEdit ||
     capabilities.hasRevisionHistory ||
@@ -205,6 +206,7 @@ export const PersonWikiActionBarSlot: React.FC<{
         onSelectTab={onSelectTab}
         onUploadMedia={onUploadMedia}
         entityLabel={entityLabel}
+        isLiving={isLiving}
       />
     </Suspense>
   );
