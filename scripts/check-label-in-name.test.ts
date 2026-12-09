@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  normalizeText,
   runLabelInNameAudit,
   scanSourceForLabelInNameViolations,
   visibleLabelMatchesAriaName,
@@ -66,6 +67,30 @@ describe('check-label-in-name static guard', () => {
   it('allows trailing colon on wrapping label text when aria-label starts with the label word', () => {
     expect(visibleLabelMatchesAriaName('Trace:', 'Trace — filter migration map by person')).toBe(true);
     expect(visibleLabelMatchesAriaName('Stage:', 'Filter migration map by era')).toBe(false);
+  });
+
+  it('decodes HTML entities in a single pass without double-unescaping', () => {
+    expect(normalizeText('A &amp; B &lt;tag&gt; &quot;quoted&quot; &#39;s&apos;&nbsp;end')).toBe(
+      'A & B <tag> "quoted" \'s\' end'
+    );
+    expect(normalizeText('&amp;lt;')).toBe('&lt;');
+    expect(normalizeText('&amp;gt;')).toBe('&gt;');
+    expect(normalizeText('&amp;quot;')).toBe('&quot;');
+    expect(normalizeText('&amp;#39;')).toBe('&#39;');
+    expect(normalizeText('&amp;apos;')).toBe('&apos;');
+    expect(normalizeText('a&amp;nbsp;b')).toBe('a&nbsp;b');
+
+    const src = `
+      export const View = () => (
+        <button type="button" aria-label="Show &lt;tag&gt;">Show &amp;lt;tag&amp;gt;</button>
+      );
+    `;
+    const violations = scanSourceForLabelInNameViolations(src, 'Entity.tsx');
+    expect(violations).toHaveLength(1);
+    expect(violations[0]).toMatchObject({
+      visibleText: 'Show &lt;tag&gt;',
+      ariaLabel: 'Show &lt;tag&gt;',
+    });
   });
 
   it('passes cleanly across the Kinloom UI source tree', () => {

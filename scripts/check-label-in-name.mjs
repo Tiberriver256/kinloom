@@ -17,16 +17,24 @@ const INTERACTIVE_TAGS = new Set(['button', 'a', 'Link']);
 const INTERACTIVE_ROLES = new Set(['button', 'link', 'menuitem', 'radio', 'tab']);
 const FORM_CONTROL_TAGS = new Set(['input', 'select', 'textarea']);
 
+const HTML_ENTITY_MAP = {
+  '&amp;': '&',
+  '&lt;': '<',
+  '&gt;': '>',
+  '&quot;': '"',
+  '&#39;': "'",
+  '&apos;': "'",
+  '&nbsp;': ' ',
+};
+
+function collapseWhitespace(text) {
+  return text.replace(/[\s\u00A0]+/g, ' ').trim();
+}
+
 export function normalizeText(text) {
-  return text
-    .replace(/&amp;/g, '&')
-    .replace(/&lt;/g, '<')
-    .replace(/&gt;/g, '>')
-    .replace(/&quot;/g, '"')
-    .replace(/&#39;|&apos;/g, "'")
-    .replace(/&nbsp;/g, ' ')
-    .replace(/[\s\u00A0]+/g, ' ')
-    .trim();
+  return collapseWhitespace(
+    text.replace(/&(?:amp|lt|gt|quot|#39|apos|nbsp);/g, (entity) => HTML_ENTITY_MAP[entity])
+  );
 }
 
 /**
@@ -38,12 +46,12 @@ function hasMeaningfulVisibleWords(text) {
   return /[a-zA-Z0-9]{2,}/.test(text);
 }
 
-export function visibleLabelMatchesAriaName(visibleLabel, ariaLabel) {
-  const normVisible = normalizeText(visibleLabel).toLowerCase();
+function compareNormalizedLabels(normalizedVisible, normalizedAria) {
+  const normVisible = normalizedVisible.toLowerCase();
   if (!hasMeaningfulVisibleWords(normVisible)) {
     return true;
   }
-  const normAria = normalizeText(ariaLabel).toLowerCase();
+  const normAria = normalizedAria.toLowerCase();
   if (normAria.includes(normVisible)) {
     return true;
   }
@@ -57,6 +65,10 @@ export function visibleLabelMatchesAriaName(visibleLabel, ariaLabel) {
     return true;
   }
   return false;
+}
+
+export function visibleLabelMatchesAriaName(visibleLabel, ariaLabel) {
+  return compareNormalizedLabels(normalizeText(visibleLabel), normalizeText(ariaLabel));
 }
 
 function lineNumberAt(source, index) {
@@ -302,7 +314,7 @@ function extractStaticVisibleText(innerJsx, { skipTags = new Set() } = {}) {
     }
   }
 
-  return normalizeText(parts.join(' '));
+  return collapseWhitespace(parts.join(' '));
 }
 
 export function scanSourceForLabelInNameViolations(source, filePath = '<input>') {
@@ -331,7 +343,7 @@ export function scanSourceForLabelInNameViolations(source, filePath = '<input>')
         if (closeStart !== -1) {
           const inner = source.slice(tagEnd + 1, closeStart);
           const visibleText = extractStaticVisibleText(inner);
-          if (!visibleLabelMatchesAriaName(visibleText, ariaLabel)) {
+          if (!compareNormalizedLabels(visibleText, normalizeText(ariaLabel))) {
             violations.push({
               file: filePath,
               line: lineNumberAt(source, startIndex),
@@ -368,7 +380,10 @@ export function scanSourceForLabelInNameViolations(source, filePath = '<input>')
               ctrlSelfClosing ? ctrlEnd - 1 : ctrlEnd
             );
             const ctrlAriaLabel = extractStaticAttr(ctrlAttrs, 'aria-label');
-            if (ctrlAriaLabel !== null && !visibleLabelMatchesAriaName(labelVisibleText, ctrlAriaLabel)) {
+            if (
+              ctrlAriaLabel !== null &&
+              !compareNormalizedLabels(labelVisibleText, normalizeText(ctrlAriaLabel))
+            ) {
               violations.push({
                 file: filePath,
                 line: lineNumberAt(source, tagEnd + 1 + ctrlMatch.index),
