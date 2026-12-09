@@ -777,4 +777,69 @@ describe('bookPedigreeLayout — compact contour solver, DP plate packer, and tr
       }
     }
   });
+
+  it('compacts narrow-trim subtitles, Column-0 callouts, multi-word spouse cross-references, and long legend labels cleanly', () => {
+    const longLegend: readonly BranchLegendEntry[] = [
+      {
+        id: 'l1',
+        label: 'Very Long Colonial Ancestral Line Without Shortening (1500–1900)',
+        color: '#1B2A4A',
+      },
+      { id: 'l2', label: 'UnbrokenExtraLongBranchIdentifierWithoutAnySpacesAtAll', color: '#8C4A32' },
+    ];
+
+    const calloutVariants = [
+      {
+        chartCode: 'Chart 1A',
+        rootName: 'UnbrokenSingleWordSuperLongSurnameIdentifier',
+        backRef: '← From Chart 1, #8 · Continuation of Colonial Line',
+        spouseChartRef: 'm. Elizabeth Catherine Montgomery-Jones · Chart 2 ({{CHART_PG:Chart 2}})',
+        subtitle: 'Four-Generation Ancestor Pedigree · 15 documented ancestors · Generations I–IV',
+      },
+      {
+        chartCode: 'Chart 1B',
+        rootName: 'Alex Maximilian Bartholomew Garcia',
+        companionChartRef: 'Biological Line → Chart 1C ({{CHART_PG:Chart 1C}})',
+        spouseChartRef: 'm. Margaret Annabella Elizabeth Williamson-Smyth · Chart 3 (p. 44)',
+        subtitle: 'Three-Generation Continuation Pedigree · 7 documented ancestors',
+      },
+      {
+        chartCode: 'Chart 1C',
+        rootName: 'Sidney Christopher Alexander Jones',
+        backRef: '← From Chart 1B, #2 ({{CHART_PG:Chart 1B}})',
+        spouseChartRef: 'm. Catherine Alexandra Victoria Henderson-Smith',
+        subtitle: 'Two-Generation Pedigree · 3 documented ancestors',
+      },
+      {
+        chartCode: 'Chart 1D',
+        rootName: 'Zhang Wei',
+        backRef: '← From Chart 1C, #4 (continued from previous section)',
+        spouseChartRef: 'm. Mary Jane Doe · Charts 4 and 5 (continued in next volume)',
+        subtitle: 'One-Generation Ancestor Pedigree · 2 documented ancestors · Generations I–II',
+      },
+    ];
+
+    const charts = calloutVariants.map((v) => {
+      const base = makeSyntheticChart({
+        chartCode: v.chartCode,
+        rootName: v.rootName,
+        ahnentafelNums: [1, 2, 3, 4, 5, 8, 9],
+        backRef: v.backRef,
+        companionChartRef: v.companionChartRef,
+        spouseChartRef: v.spouseChartRef,
+      });
+      return { ...base, subtitle: v.subtitle };
+    });
+
+    const plates = packPedigreeChartsIntoPlates(charts, { trimPreset: 'trade-6x9' });
+    expect(plates.length).toBeGreaterThanOrEqual(1);
+    for (const plate of plates) {
+      const svg = renderAhnentafelPedigreePlateSvg(plate, longLegend, { trimPreset: 'trade-6x9' });
+      expect(svg).toContain('<svg');
+    }
+
+    // Also render a single narrow chart directly via renderAhnentafelPedigreeChartSvg
+    const singleSvg = renderAhnentafelPedigreeChartSvg(charts[0]!, longLegend, { trimPreset: 'trade-6x9' });
+    expect(singleSvg).toContain('<svg');
+  });
 });

@@ -463,4 +463,81 @@ describe('Index Collation & Uniform K-Page Balanced Partitioner', () => {
       }
     }
   });
+
+  it('handles empty/unbreakable citation splits, default string/object endnote formatters, place-only indexes, duplicate merging, and Fostrum cross-references', () => {
+    const geom = makeGeom('trade-6x9', 200);
+
+    // splitCitationHtmlAtClauseBoundary edge cases
+    expect(splitCitationHtmlAtClauseBoundary('   ', '1. ', 40, 10)).toBeNull();
+    expect(
+      splitCitationHtmlAtClauseBoundary('UnbreakableSingleTokenWithoutSpaces', '1. ', 40, 10)
+    ).toBeNull();
+    // Pass 2 fallback: ~2.5-line prefix outside <em> followed by a long <em>...</em> spanning the tail window
+    const tailWrappedHtml =
+      'Archive probate entry from Rockingham County court records, Exeter, New Hampshire. More context here. ' +
+      `<em>${'Very long italicized manuscript title '.repeat(25)}</em>`;
+    const pass2Split = splitCitationHtmlAtClauseBoundary(tailWrappedHtml, '1. ', 36, 14, 1.5);
+    expect(pass2Split).not.toBeNull();
+    // Self-closing tag + parenthesized punctuation priorities
+    const parenHtml =
+      'County Clerk<br/> (Vol. 1; p. 2. Note, detail) ' + 'additional archival text '.repeat(30);
+    const parenSplit = splitCitationHtmlAtClauseBoundary(parenHtml, '1. ', 36, 8, 2.0);
+    expect(parenSplit).not.toBeNull();
+
+    // paginateScholarlyEndnotes with empty list, { citation } objects, plain strings, and unbreakable mega-token
+    expect(paginateScholarlyEndnotes([], geom).pages).toEqual([]);
+    const mixedObjects = [
+      { citation: 'County Probate Record, Liber 4, Folio 12.' },
+      { citation: 'Town Vital Register, 1842, p. 88.' },
+    ];
+    const objPages = paginateScholarlyEndnotes(mixedObjects, geom);
+    expect(objPages.pages.length).toBeGreaterThanOrEqual(1);
+    expect(objPages.pages[0]?.htmlContent).toContain('County Probate Record');
+
+    const stringItems = [
+      'Plain string archival citation one.',
+      'A'.repeat(2500), // unbreakable mega-token exceeding pageMaxLines
+    ];
+    const strPages = paginateScholarlyEndnotes(stringItems, geom);
+    expect(strPages.pages.length).toBeGreaterThanOrEqual(1);
+
+    // paginateIndexSectionsBalanced: empty, place-only, duplicate merging, blank terms, Fostrom/Fostrum see-also
+    expect(paginateIndexSectionsBalanced([], geom).pages).toEqual([]);
+    const placeOnly = paginateIndexSectionsBalanced(
+      [
+        { term: '   ', category: 'place', pages: [1] },
+        { term: 'Exeter, New Hampshire', category: 'place', pages: [10, 12], principalPages: [10] },
+        { term: 'Exeter, New Hampshire', category: 'place', pages: [12, 24], principalPages: [24] },
+        { term: 'Portsmouth, New Hampshire', category: 'place', pages: [15] },
+      ],
+      geom
+    );
+    expect(placeOnly.personEntries).toHaveLength(0);
+    expect(placeOnly.placeEntries).toHaveLength(2);
+    expect(placeOnly.placeEntries[0]?.pages).toEqual([10, 12, 24]);
+    expect(placeOnly.pages.length).toBeGreaterThanOrEqual(1);
+
+    const fostrumRes = paginateIndexSectionsBalanced(
+      [
+        { term: 'Fostrom, Sidney (1840–1910)', category: 'person', pages: [5], principalPages: [5] },
+        { term: 'Fostrum, Alex (1842–1912)', category: 'person', pages: [8], principalPages: [8] },
+      ],
+      geom
+    );
+    expect(fostrumRes.pages[0]?.htmlContent).toContain('See also');
+
+    // paginateGazetteerByRowHeight orphan-card safeguard
+    const orphanPlaces: GazetteerPlaceInput[] = Array.from({ length: 13 }, (_, idx) => ({
+      id: `plc_orphan_${idx + 1}`,
+      name: `Settlement ${idx + 1}`,
+      full_name: `Settlement ${idx + 1}, County, State`,
+      place_type: 'town',
+      summary: 'Historic settlement documented across multiple nineteenth-century census schedules.',
+      lat: 42.9,
+      lng: -85.6,
+    }));
+    const gazPages = paginateGazetteerByRowHeight(orphanPlaces, makeGeom('small-9x7-landscape', 200));
+    expect(gazPages.length).toBeGreaterThanOrEqual(1);
+    expect(gazPages.reduce((sum, p) => sum + p.items.length, 0)).toBe(13);
+  });
 });

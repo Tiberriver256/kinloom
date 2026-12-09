@@ -134,6 +134,58 @@ export function formatGuestPassCaption(isActiveInvite: boolean, expiresAt?: stri
   return formattedExpiry ? `Temporary guest pass — expires ${formattedExpiry}` : 'Temporary guest pass';
 }
 
+export interface PrivateGatePresentationInput {
+  readonly resolvedInviteToken: string | null;
+  readonly inviteLoading: boolean;
+  readonly invitePreview: InvitePreviewResponse | null;
+  readonly resolvedNextPath: string | undefined;
+  readonly fallbackNextPath: string;
+  readonly siteTitle: string;
+  readonly canSignInWithGoogle: boolean;
+  readonly hasMagicLink: boolean;
+}
+
+export interface PrivateGatePresentation {
+  readonly isActiveInvite: boolean;
+  readonly isExpiredInvite: boolean;
+  readonly documentTitle: string;
+  readonly kicker: string;
+  readonly headingText: string;
+  readonly headingAriaLabel: string | undefined;
+  readonly leadCopy: string;
+  readonly guestCaption: string;
+}
+
+export function resolvePrivateGatePresentation(input: PrivateGatePresentationInput): PrivateGatePresentation {
+  const isActiveInvite = Boolean(
+    input.resolvedInviteToken && !input.inviteLoading && input.invitePreview?.status === 'active'
+  );
+  const isExpiredInvite = Boolean(
+    input.resolvedInviteToken &&
+      !input.inviteLoading &&
+      input.invitePreview &&
+      input.invitePreview.status !== 'active'
+  );
+  const destinationCopy = !isActiveInvite
+    ? resolvePrivateGateDestinationCopy(input.resolvedNextPath ?? input.fallbackNextPath, input.siteTitle)
+    : null;
+  const leadCopy =
+    destinationCopy ?? resolveGateLeadCopy(isActiveInvite, input.canSignInWithGoogle, input.hasMagicLink);
+  const guestCaption = formatGuestPassCaption(isActiveInvite, input.invitePreview?.expires_at);
+  const invitedHeading = `You’ve been invited to ${input.siteTitle}`;
+
+  return {
+    isActiveInvite,
+    isExpiredInvite,
+    documentTitle: isActiveInvite ? 'Invitation' : 'Sign In',
+    kicker: isActiveInvite ? 'Family Invitation' : 'Private Family Archive',
+    headingText: isActiveInvite ? invitedHeading : input.siteTitle,
+    headingAriaLabel: isActiveInvite ? invitedHeading : undefined,
+    leadCopy,
+    guestCaption,
+  };
+}
+
 export function buildGuestPreviewUrl(dataSource: ArchiveDataSource, token: string, nextPath: string): string {
   return (
     dataSource.getInviteGuestPreviewUrl?.(token, nextPath) ??

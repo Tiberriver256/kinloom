@@ -11,10 +11,8 @@ import {
   defaultStartGuestPreview,
   dismissInviteBannerForGuestPreview,
   EXPIRED_INVITE_MESSAGE,
-  formatGuestPassCaption,
-  resolveGateLeadCopy,
   resolveInviteRouteContext,
-  resolvePrivateGateDestinationCopy,
+  resolvePrivateGatePresentation,
   useInvitePreview,
 } from './privateArchiveGateHelpers.js';
 import wikiAuthStyles from './WikiAuth.module.css';
@@ -113,22 +111,21 @@ export const PrivateArchiveGate: React.FC<PrivateArchiveGateProps> = ({
     }
   }, []);
 
-  const isActiveInvite = Boolean(resolvedInviteToken && !inviteLoading && invitePreview?.status === 'active');
-  const isExpiredInvite = Boolean(
-    resolvedInviteToken && !inviteLoading && invitePreview && invitePreview.status !== 'active'
-  );
-
-  useDocumentTitle(isActiveInvite ? 'Invitation' : 'Sign In', {
+  const canSignInWithGoogle = Boolean(authProviders.google && dataSource.getGoogleSignInUrl?.('/'));
+  const presentation = resolvePrivateGatePresentation({
+    resolvedInviteToken,
+    inviteLoading,
+    invitePreview,
+    resolvedNextPath,
+    fallbackNextPath: getCleanNextPath(),
     siteTitle: siteConfig.site.title,
+    canSignInWithGoogle,
+    hasMagicLink: authProviders.magicLink,
   });
 
-  const canSignInWithGoogle = Boolean(authProviders.google && dataSource.getGoogleSignInUrl?.('/'));
-  const destinationCopy = !isActiveInvite
-    ? resolvePrivateGateDestinationCopy(resolvedNextPath ?? getCleanNextPath(), siteConfig.site.title)
-    : null;
-  const leadCopy =
-    destinationCopy ?? resolveGateLeadCopy(isActiveInvite, canSignInWithGoogle, authProviders.magicLink);
-  const guestCaption = formatGuestPassCaption(isActiveInvite, invitePreview?.expires_at);
+  useDocumentTitle(presentation.documentTitle, {
+    siteTitle: siteConfig.site.title,
+  });
 
   const handleGuestPreview = (token: string): void => {
     dismissInviteBannerForGuestPreview(invitePreview?.label);
@@ -145,23 +142,21 @@ export const PrivateArchiveGate: React.FC<PrivateArchiveGateProps> = ({
         >
           <div className={cx(wikiAuthStyles, 'private-archive-gate-brand')}>
             <KinloomMark size={26} />
-            <span className={cx(wikiAuthStyles, 'private-archive-gate-kicker')}>
-              {isActiveInvite ? 'Family Invitation' : 'Private Family Archive'}
-            </span>
+            <span className={cx(wikiAuthStyles, 'private-archive-gate-kicker')}>{presentation.kicker}</span>
           </div>
 
           <h1
             className={cx(wikiAuthStyles, 'private-archive-gate-title')}
-            aria-label={isActiveInvite ? `You’ve been invited to ${siteConfig.site.title}` : undefined}
+            aria-label={presentation.headingAriaLabel}
           >
-            {isActiveInvite ? `You’ve been invited to ${siteConfig.site.title}` : siteConfig.site.title}
+            {presentation.headingText}
           </h1>
 
           {siteConfig.site.description && (
             <p className={cx(wikiAuthStyles, 'private-archive-gate-desc')}>{siteConfig.site.description}</p>
           )}
 
-          {isExpiredInvite && (
+          {presentation.isExpiredInvite && (
             <div
               className={cx(wikiAuthStyles, 'private-archive-gate-expired-notice')}
               role="status"
@@ -173,12 +168,12 @@ export const PrivateArchiveGate: React.FC<PrivateArchiveGateProps> = ({
 
           <PrivateArchiveGateBody
             inviteLoading={inviteLoading}
-            leadCopy={leadCopy}
+            leadCopy={presentation.leadCopy}
             urlError={urlError}
-            isActiveInvite={isActiveInvite}
+            isActiveInvite={presentation.isActiveInvite}
             resolvedInviteToken={resolvedInviteToken}
             resolvedNextPath={resolvedNextPath}
-            guestCaption={guestCaption}
+            guestCaption={presentation.guestCaption}
             onNavigateToInvite={onNavigateToInvite}
             onVerifyOtpCode={onVerifyOtpCode}
             onGuestPreview={handleGuestPreview}

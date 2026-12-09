@@ -20,6 +20,7 @@ import {
   pluralize,
   renderMarkdownBlocksWithProofs,
   renderMarkdownParagraphsHtml,
+  splitPlateTitleAndContext,
   stripMarkdownLinksAndImages,
   stripMarkdownToPlain,
   toRomanLower,
@@ -1193,5 +1194,56 @@ describe('bookPlates, bookStyles, compiler, and pdfEngine end-to-end archival co
         preset === 'trade-6x9' ? '0600X0900' : '0850X1100'
       );
     }
+  });
+
+  it('covers splitPlateTitleAndContext across colon, em-dash, sentence, comma, space, and hard-slice fallbacks plus date/prime edge cases', () => {
+    expect(splitPlateTitleAndContext(undefined)).toEqual({ title: '', context: '' });
+    expect(splitPlateTitleAndContext('Short caption under limit')).toEqual({
+      title: 'Short caption under limit',
+      context: '',
+    });
+
+    // Colon separator with balanced parens
+    const colonRes = splitPlateTitleAndContext(
+      'Probate Estate File No. 429 (10 April 1726): Original manuscript inventory of Deacon Sidney Jones in Exeter township.',
+      60
+    );
+    expect(colonRes.title).toContain('Probate Estate File No.');
+    expect(colonRes.context).toContain('Original manuscript inventory');
+
+    // Sentence separator ('. ') skipping short prefix and respecting abbreviations
+    const sentenceRes = splitPlateTitleAndContext(
+      'St. John Parish register. Recorded in Exeter New Hampshire during the spring of 1848 by the town clerk for the county archive.',
+      65
+    );
+    expect(sentenceRes.title).toBe('St. John Parish register');
+    expect(sentenceRes.context).toContain('Recorded in Exeter');
+
+    // Comma separator with balanced parens
+    const commaRes = splitPlateTitleAndContext(
+      'Map of Rockingham County (1858 survey), showing the homesteads of Sidney Jones and Alex Garcia along the river road.',
+      55
+    );
+    expect(commaRes.title).toContain('Map of Rockingham County');
+    expect(commaRes.context).toContain('showing the homesteads');
+
+    // Space fallback when no punctuation fits within maxTitleChars
+    const spaceRes = splitPlateTitleAndContext(
+      'Archival photographic reproduction of the historic nineteenth century stone courthouse building standing on the town square',
+      50
+    );
+    expect(spaceRes.title.length).toBeLessThanOrEqual(50);
+    expect(spaceRes.context.length).toBeGreaterThan(0);
+
+    // Hard-slice fallback when there are no spaces within maxTitleChars
+    const hardRes = splitPlateTitleAndContext('A'.repeat(120), 40);
+    expect(hardRes.title).toBe('A'.repeat(40));
+    expect(hardRes.context).toBe('A'.repeat(80));
+
+    // Typographize dimension pairs with double quotes and formatArchivalDate edge cases
+    expect(typographize('Photo print 4" x 5" and board 8\' × 10\'')).toContain('4" x 5"');
+    expect(formatArchivalDate('1840-05/1845-08')).toContain('1840');
+    expect(formatArchivalDate('1840-13')).toBe('1840–13');
+    expect(formatArchivalDate('1840-05?')).toBe('May 1840 (uncertain)');
   });
 });

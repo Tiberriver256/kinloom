@@ -18,6 +18,7 @@ const TEST_SESSION_SECRET = 'test-secret-at-least-16-chars';
 async function makeServer(opts: {
   mode?: 'public' | 'private';
   defaultEnabled?: boolean;
+  defaultBuiltinOauthEnabled?: boolean;
   defaultAllowAnonymousPublicReads?: boolean;
   defaultMaxRequestsPerMinute?: number;
   extraPlugins?: readonly KinloomServerPlugin[];
@@ -185,6 +186,7 @@ async function makeServer(opts: {
 
   const mcpPlugin = createMcpServerPlugin({
     defaultEnabled: opts.defaultEnabled,
+    defaultBuiltinOauthEnabled: opts.defaultBuiltinOauthEnabled,
     defaultAllowAnonymousPublicReads: opts.defaultAllowAnonymousPublicReads,
     defaultMaxRequestsPerMinute: opts.defaultMaxRequestsPerMinute,
   });
@@ -1375,5 +1377,248 @@ describe('kinloom-mcp-server plugin', () => {
     });
     expect(unknownPromptRes.status).toBe(200);
     expect(((await unknownPromptRes.json()) as { error: { code: number } }).error.code).toBe(-32602);
+  });
+
+  it('validates OAuth 2.1 register/authorize/token error paths, JSON token requests, OPTIONS/GET /mcp, and plugin status/settings modes', async () => {
+    // 1. Disabled built-in OAuth returns 404 across OAuth endpoints and 404 on GET/OPTIONS /mcp when disabled
+    const disabledSetup = await makeServer({
+      defaultEnabled: false,
+      defaultBuiltinOauthEnabled: false,
+    });
+    expect(
+      (
+        await disabledSetup.server.fetch(
+          new Request('https://archive.example/oauth/register', { method: 'POST', body: '{}' })
+        )
+      ).status
+    ).toBe(404);
+    expect(
+      (await disabledSetup.server.fetch(new Request('https://archive.example/oauth/authorize'))).status
+    ).toBe(404);
+    expect(
+      (
+        await disabledSetup.server.fetch(
+          new Request('https://archive.example/oauth/authorize', { method: 'POST' })
+        )
+      ).status
+    ).toBe(404);
+    expect(
+      (
+        await disabledSetup.server.fetch(
+          new Request('https://archive.example/oauth/token', { method: 'POST', body: '{}' })
+        )
+      ).status
+    ).toBe(404);
+    expect(
+      (await disabledSetup.server.fetch(new Request('https://archive.example/mcp', { method: 'GET' }))).status
+    ).toBe(404);
+    expect(
+      (await disabledSetup.server.fetch(new Request('https://archive.example/mcp', { method: 'OPTIONS' })))
+        .status
+    ).toBe(404);
+
+    // 2. Enabled server with built-in OAuth active: test all validation and error branches
+    const { server } = await makeServer({
+      defaultEnabled: true,
+      defaultBuiltinOauthEnabled: true,
+      defaultAllowAnonymousPublicReads: true,
+      mode: 'public',
+    });
+
+    // GET /mcp -> 405 Method Not Allowed, OPTIONS /mcp -> 204 / 403
+    const getMcpRes = await server.fetch(new Request('https://archive.example/mcp', { method: 'GET' }));
+    expect(getMcpRes.status).toBe(405);
+    const optOkRes = await server.fetch(
+      new Request('https://archive.example/mcp', {
+        method: 'OPTIONS',
+        headers: { Origin: 'https://archive.example' },
+      })
+    );
+    expect(optOkRes.status).toBe(204);
+    const optBadRes = await server.fetch(
+      new Request('https://archive.example/mcp', {
+        method: 'OPTIONS',
+        headers: { Origin: 'https://evil.example' },
+      })
+    );
+    expect(optBadRes.status).toBe(403);
+
+    // POST /oauth/register invalid JSON, array JSON, missing redirect_uris, and valid without client_name
+    const regBadJson = await server.fetch(
+      new Request('https://archive.example/oauth/register', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: '{invalid',
+      })
+    );
+    expect(regBadJson.status).toBe(400);
+
+    const regArray = await server.fetch(
+      new Request('https://archive.example/oauth/register', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: '[]',
+      })
+    );
+    expect(regArray.status).toBe(400);
+
+    const regNoUris = await server.fetch(
+      new Request('https://archive.example/oauth/register', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ redirect_uris: ['javascript:alert(1)'] }),
+      })
+    );
+    expect(regNoUris.status).toBe(400);
+
+    const regDefaultName = await server.fetch(
+      new Request('https://archive.example/oauth/register', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ redirect_uris: ['https://claude.ai/api/mcp/auth_callback'] }),
+      })
+    );
+    expect(regDefaultName.status).toBe(201);
+    const registered = (await regDefaultName.json()) as { client_id: string; client_name: string };
+    expect(registered.client_name).toBe('AI Assistant');
+
+    // GET /oauth/authorize validation branches
+    const authBadType = await server.fetch(
+      new Request('https://archive.example/oauth/authorize?response_type=token')
+    );
+    expect(authBadType.status).toBe(400);
+
+    const authBadRedirect = await server.fetch(
+      new Request(
+        'https://archive.example/oauth/authorize?response_type=code&redirect_uri=http://insecure.example/cb'
+      )
+    );
+    expect(authBadRedirect.status).toBe(400);
+
+    const authBadPkce = await server.fetch(
+      new Request(
+        'https://archive.example/oauth/authorize?response_type=code&redirect_uri=https://claude.ai/api/mcp/auth_callback&code_challenge=abc&code_challenge_method=plain'
+      )
+    );
+    expect(authBadPkce.status).toBe(400);
+
+    const authBadResource = await server.fetch(
+      new Request(
+        `https://archive.example/oauth/authorize?response_type=code&client_id=${encodeURIComponent(registered.client_id)}&redirect_uri=https://claude.ai/api/mcp/auth_callback&code_challenge=abc123&code_challenge_method=S256&resource=https://other.example/mcp`
+      )
+    );
+    expect(authBadResource.status).toBe(400);
+
+    // POST /oauth/authorize unauthenticated -> 401
+    const authPostUnauth = await server.fetch(
+      new Request('https://archive.example/oauth/authorize', { method: 'POST' })
+    );
+    expect(authPostUnauth.status).toBe(401);
+
+    // POST /oauth/token JSON body errors + unsupported_grant_type + invalid_request + invalid_grant
+    const tokBadJson = await server.fetch(
+      new Request('https://archive.example/oauth/token', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: '{bad-json',
+      })
+    );
+    expect(tokBadJson.status).toBe(400);
+
+    const tokBadGrant = await server.fetch(
+      new Request('https://archive.example/oauth/token', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ grant_type: 'client_credentials' }),
+      })
+    );
+    expect(tokBadGrant.status).toBe(400);
+
+    const tokMissingFields = await server.fetch(
+      new Request('https://archive.example/oauth/token', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ grant_type: 'authorization_code', code: 'x' }),
+      })
+    );
+    expect(tokMissingFields.status).toBe(400);
+
+    const tokInvalidCode = await server.fetch(
+      new Request('https://archive.example/oauth/token', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          grant_type: 'authorization_code',
+          code: 'not-a-valid-code',
+          code_verifier: 'verifier',
+          client_id: registered.client_id,
+          redirect_uri: 'https://claude.ai/api/mcp/auth_callback',
+          resource: 'https://archive.example/mcp',
+        }),
+      })
+    );
+    expect(tokInvalidCode.status).toBe(400);
+
+    // onSettingsUpdated + getReadonlySettings + getStatus across public_anonymous, bearer, external oauth, and disabled
+    const plugin = createMcpServerPlugin({ defaultEnabled: true });
+    const syntheticSiteConfig = createSyntheticSiteConfig();
+    const syntheticPorts = createInMemoryServerPorts(syntheticSiteConfig, {
+      initialIso: '2026-12-04T12:00:00.000Z',
+    });
+    plugin.onSettingsUpdated?.({
+      configuredSecrets: {},
+      values: {
+        enabled: true,
+        builtin_oauth_enabled: false,
+        allow_anonymous_public_reads: true,
+        max_requests_per_minute: 120,
+        oauth_enabled: false,
+        oauth_issuer_url: '',
+        oauth_audience: 'https://archive.example/mcp',
+      },
+    });
+    const pubAnonSettings = await plugin.getReadonlySettings?.({
+      siteConfig: syntheticSiteConfig,
+      ports: syntheticPorts,
+      configuredSecrets: {},
+      mode: 'public',
+      values: {
+        enabled: true,
+        builtin_oauth_enabled: false,
+        allow_anonymous_public_reads: true,
+      },
+    });
+    expect(pubAnonSettings?.['auth_mode']).toBe('public_anonymous');
+
+    const bearerSettings = await plugin.getReadonlySettings?.({
+      siteConfig: syntheticSiteConfig,
+      ports: syntheticPorts,
+      configuredSecrets: {},
+      mode: 'private',
+      values: {
+        enabled: false,
+        builtin_oauth_enabled: false,
+        allow_anonymous_public_reads: false,
+      },
+    });
+    expect(bearerSettings?.['auth_mode']).toBe('bearer');
+    expect(bearerSettings?.['effective_scopes']).toBe('disabled');
+
+    const extOauthSettings = await plugin.getReadonlySettings?.({
+      siteConfig: syntheticSiteConfig,
+      ports: syntheticPorts,
+      configuredSecrets: {},
+      mode: 'private',
+      values: {
+        enabled: true,
+        builtin_oauth_enabled: false,
+        oauth_enabled: true,
+        oauth_issuer_url: 'https://idp.example',
+      },
+    });
+    expect(extOauthSettings?.['auth_mode']).toBe('oauth');
+
+    const disabledPlugin = createMcpServerPlugin({ defaultEnabled: false });
+    expect((await disabledPlugin.getStatus?.())?.status).toBe('disabled');
   });
 });
