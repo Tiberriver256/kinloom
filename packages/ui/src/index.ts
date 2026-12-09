@@ -246,6 +246,7 @@ export type {
   ArchiveDataLoader,
   ArchiveDataProviderProps,
   ArchiveSession,
+  InitialAuthState,
 } from './context/ArchiveDataContext.js';
 // Contexts & Hooks
 export {

@@ -1,6 +1,7 @@
 import {
   type ChecklistVisibility,
   type OnboardingRole,
+  type OnboardingSessionResponse,
   resolveOnboardingRole,
   type UserOnboardingState,
 } from '@kinloom/core';
@@ -138,7 +139,10 @@ function createEmptyTutorialCatalog(role: OnboardingRole): ResolvedTutorialCatal
 
 const OnboardingContext = createContext<OnboardingContextValue | null>(null);
 
-export const OnboardingProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+export const OnboardingProvider: React.FC<{
+  children: React.ReactNode;
+  initialOnboarding?: OnboardingSessionResponse | undefined;
+}> = ({ children, initialOnboarding }) => {
   const { bundle, siteConfig, baseUrl, session, capabilities, dataSource } = useArchiveData();
   const {
     plugins,
@@ -171,6 +175,7 @@ export const OnboardingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     sessionEmail: session?.email,
     dataSource,
     role,
+    initialOnboarding,
   });
 
   const [onboardingModelMod, setOnboardingModelMod] = useState<OnboardingModelModule | null>(

@@ -1,4 +1,11 @@
-import type { ArchiveBundle, ArchiveDataSource, KinloomSiteConfig, ReadingsBundle } from '@kinloom/core';
+import type {
+  ArchiveBundle,
+  ArchiveDataSource,
+  KinloomSiteConfig,
+  OnboardingSessionResponse,
+  Pronunciation,
+  ReadingsBundle,
+} from '@kinloom/core';
 import type React from 'react';
 import { Suspense, useEffect, useRef } from 'react';
 import {
@@ -18,7 +25,12 @@ import { ExplorerTopBar, ShellSkipLinkContext, SkipToContentLink } from './compo
 import { lazyImport } from './components/lazyImport.js';
 import { ScrollMemory } from './components/ScrollMemory.js';
 import { hasUrlAuthErrorParam, parseInviteRoutePath } from './components/wiki/authRouteParams.js';
-import type { ArchiveCapabilities, ArchiveDataLoader, ArchiveSession } from './context/ArchiveDataContext.js';
+import type {
+  ArchiveCapabilities,
+  ArchiveDataLoader,
+  ArchiveSession,
+  InitialAuthState,
+} from './context/ArchiveDataContext.js';
 import { useArchiveData } from './context/ArchiveDataContext.js';
 import { ArchiveProvider } from './context/ArchiveProvider.js';
 import { useArchiveUi } from './context/ArchiveUiContext.js';
@@ -114,6 +126,9 @@ export interface KinloomAppProps {
   baseUrl?: string;
   initialBundle?: ArchiveBundle | null;
   initialReadings?: ReadingsBundle | null;
+  initialAuthState?: InitialAuthState | undefined;
+  initialPronunciations?: Readonly<Record<string, Pronunciation>> | undefined;
+  initialOnboarding?: OnboardingSessionResponse | undefined;
   session?: ArchiveSession | null;
   capabilities?: Partial<ArchiveCapabilities>;
   /**
@@ -386,6 +401,9 @@ export const KinloomApp: React.FC<KinloomAppProps> = ({
   baseUrl,
   initialBundle,
   initialReadings,
+  initialAuthState,
+  initialPronunciations,
+  initialOnboarding,
   session,
   capabilities,
   initialEntries,
@@ -428,6 +446,9 @@ export const KinloomApp: React.FC<KinloomAppProps> = ({
           baseUrl={resolvedBase}
           initialBundle={initialBundle}
           initialReadings={initialReadings}
+          initialAuthState={initialAuthState}
+          initialPronunciations={initialPronunciations}
+          initialOnboarding={initialOnboarding}
           session={session}
           capabilities={capabilities}
         >

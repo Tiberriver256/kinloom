@@ -4,6 +4,7 @@ import {
   type ChecklistVisibility,
   createDefaultUserOnboardingState,
   type OnboardingRole,
+  type OnboardingSessionResponse,
   type UpdateOnboardingStateRequest,
   type UserOnboardingState,
 } from '@kinloom/core';
@@ -51,6 +52,7 @@ export interface UseOnboardingPersistenceParams {
   readonly sessionEmail: string | null | undefined;
   readonly dataSource: ArchiveDataSource;
   readonly role: OnboardingRole;
+  readonly initialOnboarding?: OnboardingSessionResponse | undefined;
 }
 
 export interface UseOnboardingPersistenceResult {
@@ -76,19 +78,27 @@ export function useOnboardingPersistence({
   sessionEmail,
   dataSource,
   role,
+  initialOnboarding,
 }: UseOnboardingPersistenceParams): UseOnboardingPersistenceResult {
   const storageKey = useMemo(() => buildOnboardingStorageKey(readBrowserStorageOrigin()), []);
 
   const [state, setState] = useState<UserOnboardingState>(() => {
+    if (isAuthenticatedUser && initialOnboarding) {
+      return initialOnboarding.state;
+    }
     const local = readLocalOnboardingState(storageKey);
     return local ?? createDefaultUserOnboardingState(null);
   });
-  const [firstLoginPending, setFirstLoginPending] = useState<boolean>(false);
-  const [hydrated, setHydrated] = useState<boolean>(!isAuthenticatedUser);
+  const [firstLoginPending, setFirstLoginPending] = useState<boolean>(
+    isAuthenticatedUser && initialOnboarding ? initialOnboarding.is_first_login : false
+  );
+  const [hydrated, setHydrated] = useState<boolean>(!isAuthenticatedUser || initialOnboarding !== undefined);
   const [lastAnnouncement, setLastAnnouncement] = useState<string>('');
 
   const stateRef = useRef<UserOnboardingState>(state);
   const firstLoginPendingRef = useRef<boolean>(firstLoginPending);
+  const staleOnboardingRef = useRef<OnboardingSessionResponse | null>(null);
+  const ownerEmailByOnboardingRef = useRef<WeakMap<OnboardingSessionResponse, string | null>>(new WeakMap());
 
   useEffect(() => {
     stateRef.current = state;
@@ -96,35 +106,50 @@ export function useOnboardingPersistence({
   }, [state, firstLoginPending]);
 
   // Sync persisted onboarding state when session principal or account email changes.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: re-hydrate when switching authenticated email accounts
   useEffect(() => {
-    if (isAuthenticatedUser && dataSource.getOnboardingState) {
-      const controller = new AbortController();
-      let cancelled = false;
-      setHydrated(false);
-      void dataSource
-        .getOnboardingState({ signal: controller.signal })
-        .then((response) => {
-          if (cancelled) {
-            return;
-          }
-          setState(response.state);
-          setFirstLoginPending(response.is_first_login);
+    if (isAuthenticatedUser) {
+      if (initialOnboarding !== undefined && staleOnboardingRef.current !== initialOnboarding) {
+        const currentEmail = sessionEmail ?? null;
+        const ownerEmail = ownerEmailByOnboardingRef.current.get(initialOnboarding);
+        if (ownerEmail === undefined || ownerEmail === currentEmail) {
+          ownerEmailByOnboardingRef.current.set(initialOnboarding, currentEmail);
+          setState(initialOnboarding.state);
+          setFirstLoginPending(initialOnboarding.is_first_login);
           setHydrated(true);
-        })
-        .catch(() => {
-          if (cancelled) {
-            return;
-          }
-          const fallback = readLocalOnboardingState(storageKey) ?? createDefaultUserOnboardingState(null);
-          setState(fallback);
-          setFirstLoginPending(false);
-          setHydrated(true);
-        });
-      return (): void => {
-        cancelled = true;
-        controller.abort();
-      };
+          return undefined;
+        }
+      }
+
+      if (dataSource.getOnboardingState) {
+        const controller = new AbortController();
+        let cancelled = false;
+        setHydrated(false);
+        void dataSource
+          .getOnboardingState({ signal: controller.signal })
+          .then((response) => {
+            if (cancelled) {
+              return;
+            }
+            setState(response.state);
+            setFirstLoginPending(response.is_first_login);
+            setHydrated(true);
+          })
+          .catch(() => {
+            if (cancelled) {
+              return;
+            }
+            const fallback = readLocalOnboardingState(storageKey) ?? createDefaultUserOnboardingState(null);
+            setState(fallback);
+            setFirstLoginPending(false);
+            setHydrated(true);
+          });
+        return (): void => {
+          cancelled = true;
+          controller.abort();
+        };
+      }
+    } else if (initialOnboarding !== undefined) {
+      staleOnboardingRef.current = initialOnboarding;
     }
 
     const local = readLocalOnboardingState(storageKey) ?? createDefaultUserOnboardingState(null);
@@ -132,7 +157,7 @@ export function useOnboardingPersistence({
     setFirstLoginPending(false);
     setHydrated(true);
     return undefined;
-  }, [isAuthenticatedUser, sessionEmail, dataSource, storageKey]);
+  }, [isAuthenticatedUser, sessionEmail, dataSource, storageKey, initialOnboarding]);
 
   const applyPatch = useCallback(
     (patch: UpdateOnboardingStateRequest, announcement?: string): void => {

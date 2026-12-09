@@ -4,6 +4,7 @@ import type {
   ArchiveDataSource,
   ArchiveSessionState,
   KinloomSiteConfig,
+  Pronunciation,
   ReadingsBundle,
 } from '@kinloom/core';
 import type React from 'react';
@@ -14,6 +15,7 @@ import {
   ArchiveDataContext,
   type ArchiveDataContextValue,
   type ArchiveDataProviderInnerProps,
+  type InitialAuthState,
   useAssembleArchiveDataContextValue,
 } from './archiveDataContextCore.js';
 import {
@@ -28,7 +30,13 @@ import {
 } from './archiveDataHelpers.js';
 import { useArchiveResources } from './useArchiveResources.js';
 
-export type { ArchiveCapabilities, ArchiveDataContextValue, ArchiveDataLoader, ArchiveSession };
+export type {
+  ArchiveCapabilities,
+  ArchiveDataContextValue,
+  ArchiveDataLoader,
+  ArchiveSession,
+  InitialAuthState,
+};
 export { createStaticArchiveLoader };
 
 export interface ArchiveDataProviderProps {
@@ -38,6 +46,8 @@ export interface ArchiveDataProviderProps {
   baseUrl?: string | undefined;
   initialBundle?: ArchiveBundle | null | undefined;
   initialReadings?: ReadingsBundle | null | undefined;
+  initialAuthState?: InitialAuthState | undefined;
+  initialPronunciations?: Readonly<Record<string, Pronunciation>> | undefined;
   session?: ArchiveSession | null | undefined;
   capabilities?: Partial<ArchiveCapabilities> | undefined;
   children: React.ReactNode;
@@ -99,6 +109,7 @@ const StaticArchiveDataProviderInner: React.FC<ArchiveDataProviderInnerProps> = 
   resolvedDataSource,
   initialBundle,
   initialReadings,
+  initialPronunciations,
   normalizedSessionProp,
   capabilitiesProp,
   children,
@@ -113,6 +124,7 @@ const StaticArchiveDataProviderInner: React.FC<ArchiveDataProviderInnerProps> = 
     resolvedDataSource,
     initialBundle,
     initialReadings,
+    initialPronunciations,
     sessionHydrating: false,
     blockedByPrivateGate: false,
     capabilities,
@@ -141,6 +153,8 @@ export const ArchiveDataProvider: React.FC<ArchiveDataProviderProps> = ({
   baseUrl,
   initialBundle = null,
   initialReadings = null,
+  initialAuthState,
+  initialPronunciations,
   session: sessionProp,
   capabilities: capabilitiesProp,
   children,
@@ -164,6 +178,8 @@ export const ArchiveDataProvider: React.FC<ArchiveDataProviderProps> = ({
     resolvedDataSource,
     initialBundle,
     initialReadings,
+    initialAuthState,
+    initialPronunciations,
     sessionProp,
     normalizedSessionProp,
     capabilitiesProp,

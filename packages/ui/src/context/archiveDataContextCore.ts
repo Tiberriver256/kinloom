@@ -60,12 +60,20 @@ export interface ArchiveDataContextValue {
   setPronunciations: (next: Record<string, Pronunciation>) => void;
 }
 
+export interface InitialAuthState {
+  readonly session: ArchiveSessionState;
+  readonly capabilities: CoreArchiveCapabilities;
+  readonly authProviders?: ArchiveAuthProviders | undefined;
+}
+
 export interface ArchiveDataProviderInnerProps {
   siteConfig: KinloomSiteConfig;
   resolvedBaseUrl: string;
   resolvedDataSource: ArchiveDataSource;
   initialBundle: ArchiveBundle | null;
   initialReadings: ReadingsBundle | null;
+  initialAuthState: InitialAuthState | undefined;
+  initialPronunciations: Readonly<Record<string, Pronunciation>> | undefined;
   sessionProp: ArchiveSession | null | undefined;
   normalizedSessionProp: ArchiveSessionState | null;
   capabilitiesProp: Partial<ArchiveCapabilities> | undefined;
