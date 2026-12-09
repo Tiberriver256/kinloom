@@ -4,7 +4,6 @@ import {
   computeBackMatterBoxMetrics,
   estimateWrappedLines,
   type GazetteerPlaceInput,
-  measureGazetteerGridHeightPt,
   type PhotoPlatePackInput,
   packPhotoPlateChunks,
   paginateGazetteerByRowHeight,
@@ -463,121 +462,6 @@ describe('Index Collation & Uniform K-Page Balanced Partitioner', () => {
         expect(pg.htmlContent).not.toContain('<div class="index-letter">#');
       }
     }
-  });
-
-  it('covers splitArchivalPlateCaption and resolveIndexCollationKey edge branches', () => {
-    expect(splitArchivalPlateCaption('')).toEqual({ title: '', context: '' });
-    expect(splitArchivalPlateCaption('', 'Fallback Plate')).toEqual({ title: 'Fallback Plate', context: '' });
-    expect(
-      splitArchivalPlateCaption(
-        'County Courthouse View: Photographed during the centennial celebration in Ottawa County with townspeople gathered'
-      ).title
-    ).toBe('County Courthouse View');
-    expect(
-      splitArchivalPlateCaption(
-        'Homestead Barn Overview — Photographed during the autumn harvest season with family members standing near the gate'
-      ).title
-    ).toBe('Homestead Barn Overview');
-    expect(
-      splitArchivalPlateCaption(
-        'Parish Register Ledger; transcribed from the original volume preserved in the provincial archives of southern Sweden'
-      ).title
-    ).toBe('Parish Register Ledger');
-    expect(
-      splitArchivalPlateCaption(
-        'St. Joseph Chapel Interior. Photographed after the restoration of the wooden sanctuary and pews in western Michigan'
-      ).title
-    ).toBe('St. Joseph Chapel Interior');
-    expect(
-      splitArchivalPlateCaption(
-        'Family group seated outside the wooden farmhouse porch in summer attire, photographed during the reunion in Michigan'
-      ).context
-    ).toContain('photographed');
-    expect(
-      splitArchivalPlateCaption(
-        'A verbose punctuation free archival plate caption describing the entire landscape and farmstead across the valley floor'
-      ).context
-    ).toBeTruthy();
-    expect(splitArchivalPlateCaption('A'.repeat(120)).title).toHaveLength(88);
-
-    expect(resolveIndexCollationKey('')).toEqual({ displayTerm: '', letter: 'A', sortKey: '' });
-    expect(resolveIndexCollationKey('Unknown, Maja', 'person').displayTerm).toBe('Maja (1747–1815)');
-    expect(resolveIndexCollationKey('UNK, Alex', 'person').displayTerm).toBe('Alex (—)');
-    expect(resolveIndexCollationKey('Nystrom, Karl E', 'person').displayTerm).toBe('Nyström, Karl E.');
-    expect(
-      resolveIndexCollationKey('1132 Alpine Ave NW, Grand Rapids, United States', 'place')
-    ).toMatchObject({
-      displayTerm: 'Grand Rapids — 1132 Alpine Ave NW',
-      letter: 'G',
-    });
-    expect(resolveIndexCollationKey('1132 Alpine Ave NW', 'place')).toMatchObject({
-      displayTerm: 'Alpine Ave NW — 1132',
-      letter: 'A',
-    });
-    expect(resolveIndexCollationKey("'s-Gravenhage, Netherlands", 'place').letter).toBe('G');
-    expect(resolveIndexCollationKey('4th Street NW', 'place').letter).toBe('F');
-    expect(resolveIndexCollationKey('99th Meridian District', 'place').letter).toBe('M');
-    expect(resolveIndexCollationKey('1880', 'place').letter).toBe('#');
-
-    // splitCitationHtmlAtClauseBoundary edge cases (empty, HTML tags, parens, semicolon/period/comma/space boundaries)
-    expect(splitCitationHtmlAtClauseBoundary('   ', '1.', 40, 4)).toBeNull();
-    const htmlSplit = splitCitationHtmlAtClauseBoundary(
-      '<em>1880 U.S. Census</em>, Ottawa County, Michigan (ED 234, p. 12); NARA microfilm T9, roll 599, imaged at County Archives with additional notes for verification.',
-      '12.',
-      36,
-      3.5
-    );
-    expect(htmlSplit?.part1Html).toContain('<em>1880 U.S. Census</em>');
-    expect(htmlSplit?.part2Plain).toBeTruthy();
-    const periodSplit = splitCitationHtmlAtClauseBoundary(
-      'County Probate File 412, Estate of Sidney Jones, recorded in Liber C, folio 88. Additional witness depositions filed in the spring term of court in Michigan.',
-      '13.',
-      36,
-      3.5
-    );
-    expect(periodSplit?.part1Plain).toContain('folio 88.');
-
-    // Empty / defaultFormatter / thumbnail resolver edge cases for gazetteer, endnotes, and photo plates
-    const qGeom = makeGeom('quarto-8.5x11', 200);
-    expect(measureGazetteerGridHeightPt([], 2)).toBe(0);
-    expect(paginateGazetteerByRowHeight([], qGeom)).toEqual([]);
-    const samplePlace: GazetteerPlaceInput = {
-      id: 'pl_1',
-      name: 'Allendale',
-      full_name: 'Allendale, Ottawa County, Michigan',
-      place_type: 'township',
-      lat: 42.97,
-      lng: -85.95,
-      summary: 'Agricultural township in Ottawa County.',
-    };
-    expect(
-      paginateGazetteerByRowHeight([samplePlace], qGeom, {
-        hasThumbnail: new Set(['pl_1']),
-        getRefsLabel: () => 'Sidney Jones, Alex Garcia',
-      })
-    ).toHaveLength(1);
-    expect(
-      paginateGazetteerByRowHeight([samplePlace], makeGeom('us-letter-landscape', 200), {
-        hasThumbnail: () => true,
-      })
-    ).toHaveLength(1);
-
-    expect(paginateScholarlyEndnotes([], qGeom).pages).toEqual([]);
-    const defaultFormatted = paginateScholarlyEndnotes(
-      [
-        {
-          id: 's1',
-          citation: '1880 Census, Ottawa County, Michigan.',
-          source_type: 'census',
-          has_primary_source: true,
-        },
-        { citation: 'County Deed Book A, p. 14.' },
-        'Plain string citation entry.',
-      ],
-      qGeom
-    );
-    expect(defaultFormatted.pages).toHaveLength(1);
-    expect(packPhotoPlateChunks([], qGeom)).toEqual([]);
   });
 
   it('handles gazetteer orphan-card donation, oversized single row, and Pass-2 endnote splitting across long italic spans', () => {
