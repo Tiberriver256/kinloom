@@ -356,6 +356,7 @@ export function createKinloomServer(config: KinloomServerConfig): KinloomServer 
     siteConfig: config.siteConfig,
     entityStore: config.ports.repository,
     clock: config.ports.clock,
+    mode,
     privacyDisclosures: documentContributions?.privacyDisclosures,
   });
 
