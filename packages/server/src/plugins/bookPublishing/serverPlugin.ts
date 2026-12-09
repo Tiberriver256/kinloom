@@ -367,7 +367,12 @@ async function runWithConcurrency<T>(
   await Promise.all(runners);
 }
 
-function wrapBookRenderError(stage: string, err: unknown, pageCountHint?: number): KinloomHttpError {
+function wrapBookRenderError(
+  stage: string,
+  err: unknown,
+  pageCountHint?: number,
+  volumeTitle?: string
+): KinloomHttpError {
   if (err instanceof KinloomHttpError) {
     return err;
   }
@@ -381,9 +386,12 @@ function wrapBookRenderError(stage: string, err: unknown, pageCountHint?: number
     );
   }
   if (/timeout|timed out|\b504\b|\b408\b|navigation timeout/i.test(compact)) {
+    const editionLabel = volumeTitle
+      ? `${volumeTitle} (${pageCountHint}-page volume)`
+      : `This ${pageCountHint}-page edition`;
     const sizeHint =
       pageCountHint && pageCountHint >= 200
-        ? ` This ${pageCountHint}-page edition is very large—try selecting a single Family Branch or downloading the Kindle EPUB 3.0 edition instead.`
+        ? ` ${editionLabel} is very large—try selecting a single Family Branch or downloading the Kindle EPUB 3.0 edition instead.`
         : ' Please try again, or select a single Family Branch or Kindle EPUB 3.0.';
     return new KinloomHttpError(
       504,
@@ -392,10 +400,11 @@ function wrapBookRenderError(stage: string, err: unknown, pageCountHint?: number
     );
   }
   if (/\b413\b|payload too large|entity too large|memory|out of memory|oom/i.test(compact)) {
+    const subject = volumeTitle ?? 'This complete archive';
     return new KinloomHttpError(
       413,
       'BOOK_TOO_LARGE',
-      `This complete archive exceeded the single-request PDF render limit while ${stage}. Try selecting a single Family Branch or downloading the Kindle EPUB 3.0 edition.`
+      `${subject} exceeded the single-request PDF render limit while ${stage}. Try selecting a single Family Branch or downloading the Kindle EPUB 3.0 edition.`
     );
   }
   return new KinloomHttpError(
@@ -1044,24 +1053,30 @@ export function createBookPublishingServerPlugin(
 
   async function saveCachedRenderManifest(
     ports: KinloomServerPorts,
-    manifest: CachedBookRenderManifest
+    manifest: CachedBookRenderManifest,
+    saveOptions?: { readonly updateLatestPointer?: boolean }
   ): Promise<void> {
     const bytes = new TextEncoder().encode(JSON.stringify(manifest));
     const sha256 = await sha256Hex(bytes);
-    await Promise.all([
+    const writes: Promise<void>[] = [
       ports.mediaStore.put({
         key: cacheManifestKey(manifest.contentHash),
         body: new Uint8Array(bytes).buffer,
         contentType: 'application/json',
         sha256,
       }),
-      ports.mediaStore.put({
-        key: BOOK_RENDER_CACHE_LATEST_KEY,
-        body: new Uint8Array(bytes).buffer,
-        contentType: 'application/json',
-        sha256,
-      }),
-    ]);
+    ];
+    if (saveOptions?.updateLatestPointer !== false) {
+      writes.push(
+        ports.mediaStore.put({
+          key: BOOK_RENDER_CACHE_LATEST_KEY,
+          body: new Uint8Array(bytes).buffer,
+          contentType: 'application/json',
+          sha256,
+        })
+      );
+    }
+    await Promise.all(writes);
   }
 
   async function verifyArtifactToken(
@@ -1399,6 +1414,52 @@ export function createBookPublishingServerPlugin(
       },
       imageDimensionsByFile,
     };
+  }
+
+  const MEDIA_HEAD_CONCURRENCY = 12;
+
+  async function probeArchiveMediaBytes(params: {
+    readonly bundle: ArchiveBundle;
+    readonly ports: KinloomServerPorts;
+    readonly origin: string;
+  }): Promise<Readonly<Record<string, number>>> {
+    const { bundle, ports, origin } = params;
+    const out: Record<string, number> = {};
+    if (!ports.mediaStore || typeof ports.mediaStore.head !== 'function') {
+      return out;
+    }
+    const uniquePaths: string[] = [];
+    const seenPaths = new Set<string>();
+    const enqueue = (rawPath: string | null | undefined): void => {
+      if (!rawPath || rawPath.startsWith('data:') || seenPaths.has(rawPath)) {
+        return;
+      }
+      seenPaths.add(rawPath);
+      uniquePaths.push(rawPath);
+    };
+    for (const person of bundle.people) {
+      if (!person.is_living && person.portrait_url) {
+        enqueue(person.portrait_url);
+      }
+    }
+    for (const item of bundle.media ?? []) {
+      enqueue(item.file);
+    }
+    await runWithConcurrency(uniquePaths, MEDIA_HEAD_CONCURRENCY, async (rawPath) => {
+      const candidates = resolveMediaStoreCandidates(rawPath, origin);
+      for (const key of candidates) {
+        try {
+          const head = await ports.mediaStore.head(key);
+          if (head.exists && typeof head.sizeBytes === 'number' && Number.isFinite(head.sizeBytes)) {
+            out[rawPath] = head.sizeBytes;
+            break;
+          }
+        } catch {
+          // Fall back to next candidate key or unprobed estimate.
+        }
+      }
+    });
+    return out;
   }
 
   async function loadArchiveBundleForBook(
@@ -2020,10 +2081,17 @@ export function createBookPublishingServerPlugin(
             );
           }
 
+          const mediaBytesByFile = await probeArchiveMediaBytes({
+            bundle,
+            ports: serverPorts,
+            origin: ctx.url.origin,
+          });
+
           const buildPlansForTrim = (trimPreset: BookTrimPresetId) => {
             const complete = planArchivalBookVolumes({
               bundle,
               siteConfig: ctx.siteConfig,
+              mediaBytesByFile,
               options: {
                 trimPreset,
                 binding: config.defaultBinding,
@@ -2040,6 +2108,7 @@ export function createBookPublishingServerPlugin(
               const branchPlan = planArchivalBookVolumes({
                 bundle,
                 siteConfig: ctx.siteConfig,
+                mediaBytesByFile,
                 options: {
                   trimPreset,
                   binding: config.defaultBinding,
@@ -2098,7 +2167,9 @@ export function createBookPublishingServerPlugin(
             latestCached !== null &&
             latestCached.spec.edition === 'public' &&
             !latestCached.spec.includeLiving &&
-            !latestCached.spec.allowLivingPortraits;
+            !latestCached.spec.allowLivingPortraits &&
+            !latestCached.spec.branchId &&
+            latestCached.spec.volumeNumber === undefined;
           const safeCached = isSafePublicCache ? latestCached : null;
           const contentChanged =
             !safeCached ||
@@ -2161,7 +2232,8 @@ export function createBookPublishingServerPlugin(
                 fmtCached.spec.edition !== 'public' ||
                 fmtCached.spec.includeLiving ||
                 fmtCached.spec.allowLivingPortraits ||
-                fmtCached.spec.branchId
+                fmtCached.spec.branchId ||
+                fmtCached.spec.volumeNumber !== undefined
               ) {
                 return;
               }
@@ -2552,9 +2624,15 @@ export function createBookPublishingServerPlugin(
               );
             }
 
+            const mediaBytesByFile = await probeArchiveMediaBytes({
+              bundle: rawBundle,
+              ports: serverPorts,
+              origin: ctx.url.origin,
+            });
             const volumePlan = planArchivalBookVolumes({
               bundle: rawBundle,
               siteConfig: ctx.siteConfig,
+              mediaBytesByFile,
               options: {
                 trimPreset: normalizedSpec.trimPreset,
                 binding: normalizedSpec.binding,
@@ -2746,7 +2824,12 @@ export function createBookPublishingServerPlugin(
                 artifactId: interiorArtifactId,
               });
             } catch (err) {
-              throw wrapBookRenderError(`rendering the ${pageCount}-page interior PDF`, err, pageCount);
+              throw wrapBookRenderError(
+                `rendering the ${pageCount}-page interior PDF`,
+                err,
+                pageCount,
+                selectedVolume?.title
+              );
             } finally {
               if (heartbeatTimer !== null) {
                 clearInterval(heartbeatTimer);
@@ -2778,7 +2861,12 @@ export function createBookPublishingServerPlugin(
                 artifactId: coverArtifactId,
               });
             } catch (err) {
-              throw wrapBookRenderError('rendering the wrap-around cover PDF', err, pageCount);
+              throw wrapBookRenderError(
+                'rendering the wrap-around cover PDF',
+                err,
+                pageCount,
+                selectedVolume?.title
+              );
             }
 
             emitProgress?.({
@@ -2801,7 +2889,9 @@ export function createBookPublishingServerPlugin(
               interiorBytes: interiorBytesLen,
               coverBytes: coverBytesLen,
             };
-            await saveCachedRenderManifest(serverPorts, memberFmtManifest);
+            await saveCachedRenderManifest(serverPorts, memberFmtManifest, {
+              updateLatestPointer: !selectedVolume && !effectiveSpec.branchId,
+            });
             const fmtBody = new TextEncoder().encode(JSON.stringify(memberFmtManifest));
             const fmtSha = await sha256Hex(fmtBody);
             if (selectedVolume) {

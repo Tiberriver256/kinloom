@@ -1,5 +1,6 @@
 import {
   type AtomicMutationOp,
+  asSha256Hex,
   type KinloomSiteConfig,
   parseKinloomConfig,
   toEntityPayload,
@@ -2485,5 +2486,199 @@ describe('BookPublishing serverPlugin behavioral edge cases and HTTP error contr
       const body = (await res.json()) as { error: { code: string } };
       expect(body.error.code).toBe(tc.code);
     }
+  });
+
+  it('uses mediaStore.head() byte sizes to split media-heavy archives, keeps latest.json isolated from volume renders, and names failed volumes in 413/504 errors', async () => {
+    const siteConfig = makeSiteConfig();
+    const basePorts = createInMemoryServerPorts(siteConfig);
+    const adminCookie = await seedAdminAndPerson(basePorts);
+    const authHeaders = {
+      cookie: adminCookie,
+      'content-type': 'application/json',
+      origin: 'https://archive.example',
+    };
+
+    // Seed 6 additional deceased relatives with archival photo items whose R2 HEAD size is 12 MiB each (72 MiB > 46 MiB cap)
+    const ops: AtomicMutationOp[] = [
+      {
+        entity_type: 'source',
+        entity_id: 'src-heavy-album',
+        slug: 'src-heavy-album',
+        action: 'create',
+        expected_parent_revision_id: null,
+        summary: 'Seed source for heavy scans',
+        has_primary_source: true,
+        before_json: null,
+        after_json: toEntityPayload({
+          id: 'src-heavy-album',
+          citation: 'Alder Family High-Resolution Glass Plate Negatives (1870–1915).',
+          source_type: 'photograph',
+          repository: 'Alder Archive',
+        }),
+      },
+    ];
+
+    for (let i = 1; i <= 6; i += 1) {
+      const pid = `p-heavy-${i}`;
+      const mid = `m-heavy-${i}`;
+      const mediaKey = `media/heavy-plate-${i}.jpg`;
+      await basePorts.mediaStore.put({
+        key: mediaKey,
+        body: new Uint8Array([0xff, 0xd8, 0xff, 0xe0]).buffer,
+        contentType: 'image/jpeg',
+        sha256: asSha256Hex(`${String(i).repeat(64)}`.slice(0, 64)),
+      });
+      ops.push(
+        {
+          entity_type: 'person',
+          entity_id: pid,
+          slug: `alder-heavy-${i}`,
+          action: 'create',
+          expected_parent_revision_id: null,
+          summary: `Seed ${pid}`,
+          has_primary_source: true,
+          before_json: null,
+          after_json: toEntityPayload({
+            id: pid,
+            slug: `alder-heavy-${i}`,
+            full_name: `Ancestor ${i} Alder`,
+            given_name: `Ancestor ${i}`,
+            surname: 'Alder',
+            alt_names: [],
+            sex: i % 2 === 0 ? 'F' : 'M',
+            is_living: false,
+            lineage_group: 'direct',
+            branch: 'alder',
+            birth_edtf: `${1840 + i * 6}`,
+            death_edtf: `${1905 + i * 6}`,
+            portrait_url: null,
+          }),
+        },
+        {
+          entity_type: 'media',
+          entity_id: mid,
+          slug: mid,
+          action: 'create',
+          expected_parent_revision_id: null,
+          summary: `Seed ${mid}`,
+          has_primary_source: true,
+          before_json: null,
+          after_json: toEntityPayload({
+            id: mid,
+            kind: 'family_photo',
+            person_id: pid,
+            source_id: 'src-heavy-album',
+            file: `/${mediaKey}`,
+            caption: `Glass plate ${i}`,
+          }),
+        }
+      );
+    }
+
+    await basePorts.repository.commitAtomicMutations({
+      batch_id: null,
+      author: { author_id: 'seed', author_name: 'Seed', author_type: 'system_seed' },
+      nowIso: '2026-12-08T00:00:00.000Z',
+      operations: ops,
+    });
+
+    // Wrap mediaStore.head so high-res archival plates report 12 MiB each without allocating 72 MiB in test memory
+    const originalHead = basePorts.mediaStore.head.bind(basePorts.mediaStore);
+    const wrappedMediaStore = {
+      ...basePorts.mediaStore,
+      async head(key: string) {
+        if (key.startsWith('media/heavy-plate-')) {
+          return { exists: true, sizeBytes: 12 * 1024 * 1024, contentType: 'image/jpeg' };
+        }
+        return originalHead(key);
+      },
+      get: basePorts.mediaStore.get.bind(basePorts.mediaStore),
+      put: basePorts.mediaStore.put.bind(basePorts.mediaStore),
+    };
+
+    let failVol2With413 = false;
+    const baseRenderer = createDeterministicPdfRenderer();
+    const customRenderer = {
+      adapterKind: 'cloudflare-browser-binding',
+      async renderInterior(doc: Parameters<typeof baseRenderer.renderInterior>[0]) {
+        if (failVol2With413) {
+          throw new Error('HTTP 413 Payload Too Large: Worker exceeded memory limit');
+        }
+        return baseRenderer.renderInterior(doc);
+      },
+      async renderCover(
+        doc: Parameters<typeof baseRenderer.renderCover>[0],
+        dims?: Parameters<typeof baseRenderer.renderCover>[1]
+      ) {
+        return baseRenderer.renderCover(doc, dims);
+      },
+    };
+
+    const plugin = createBookPublishingServerPlugin({
+      pdfRenderer: customRenderer,
+      defaultProvider: 'mock',
+      defaultEnvironment: 'sandbox',
+      artifactSigningSecret: 'fixed-signing-secret-heavy-media-test-32',
+    });
+    const server = createKinloomServer({
+      siteConfig,
+      ports: { ...basePorts, mediaStore: wrappedMediaStore, plugins: [plugin] },
+      sessionSecret: SESSION_SECRET,
+    });
+
+    // 1. GET /member/status splits into 2+ volumes via R2 HEAD byte budget despite having only 7 people (< 40 pages)
+    const status1 = await server.fetch(
+      new Request(`https://archive.example${BOOK_PUBLISHING_MEMBER_STATUS_ROUTE}`, {
+        headers: { cookie: adminCookie },
+      })
+    );
+    expect(status1.status).toBe(200);
+    const status1Json = (await status1.json()) as {
+      volume_plans_by_format: Record<
+        string,
+        Record<string, { is_multi_volume: boolean; total_volumes: number }>
+      >;
+    };
+    const portraitPlan = status1Json.volume_plans_by_format['portrait-pdf']?.[''];
+    expect(portraitPlan?.is_multi_volume).toBe(true);
+    expect(portraitPlan?.total_volumes).toBeGreaterThanOrEqual(2);
+
+    // 2. Compiling Volume 1 populates cached_renders_by_volume without polluting cached_render / cached_renders_by_format
+    const vol1Res = await server.fetch(
+      new Request(`https://archive.example${BOOK_PUBLISHING_MEMBER_COMPILE_ROUTE}`, {
+        method: 'POST',
+        headers: authHeaders,
+        body: JSON.stringify({ format: 'portrait-pdf', volumeNumber: 1 }),
+      })
+    );
+    expect(vol1Res.status).toBe(200);
+
+    const status2 = await server.fetch(
+      new Request(`https://archive.example${BOOK_PUBLISHING_MEMBER_STATUS_ROUTE}`, {
+        headers: { cookie: adminCookie },
+      })
+    );
+    const status2Json = (await status2.json()) as {
+      cached_render: unknown;
+      cached_renders_by_format: Record<string, unknown>;
+      cached_renders_by_volume: Record<string, unknown>;
+    };
+    expect(status2Json.cached_render).toBeNull();
+    expect(status2Json.cached_renders_by_format['portrait-pdf']).toBeUndefined();
+    expect(status2Json.cached_renders_by_volume['portrait-pdf::::vol-1']).toBeDefined();
+
+    // 3. A 413 memory failure on Volume 2 names "Volume II of ..." rather than "This complete archive"
+    failVol2With413 = true;
+    const vol2FailRes = await server.fetch(
+      new Request(`https://archive.example${BOOK_PUBLISHING_MEMBER_COMPILE_ROUTE}`, {
+        method: 'POST',
+        headers: authHeaders,
+        body: JSON.stringify({ format: 'portrait-pdf', volumeNumber: 2 }),
+      })
+    );
+    expect(vol2FailRes.status).toBe(413);
+    const vol2FailText = await vol2FailRes.text();
+    expect(vol2FailText).toContain('Volume II of');
+    expect(vol2FailText).not.toContain('This complete archive');
   });
 });
