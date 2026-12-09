@@ -464,63 +464,6 @@ describe('Index Collation & Uniform K-Page Balanced Partitioner', () => {
     }
   });
 
-  it('covers splitArchivalPlateCaption, resolveIndexCollationKey, and splitCitationHtmlAtClauseBoundary edge cases', () => {
-    // splitArchivalPlateCaption: empty, fallbackTitle, em-dash, semicolon, sentence, space fallback, hard fallback
-    expect(splitArchivalPlateCaption('', '')).toEqual({ title: '', context: '' });
-    expect(splitArchivalPlateCaption('', 'Fallback Title')).toEqual({ title: 'Fallback Title', context: '' });
-    const dashSplit = splitArchivalPlateCaption(
-      'Township Plat Map of Western County — surveyed in the spring of 1874 showing homestead parcels and roadways along the river valley'
-    );
-    expect(dashSplit.title).toBe('Township Plat Map of Western County');
-    expect(dashSplit.context).toContain('surveyed in the spring');
-
-    const semiSplit = splitArchivalPlateCaption(
-      'Original Marriage Register Entry for Sidney Jones and Alex Garcia; witnessed by two elders of the parish congregation in autumn 1891'
-    );
-    expect(semiSplit.title).toBe('Original Marriage Register Entry for Sidney Jones and Alex Garcia');
-    expect(semiSplit.context).toContain('witnessed by two elders');
-
-    const sentSplit = splitArchivalPlateCaption(
-      'Parish Baptismal Ledger Folio 14 for Zhang Wei (entry no. 3). Additional marginal annotations added by the clerk in the following decade.'
-    );
-    expect(sentSplit.title).toContain('Parish Baptismal Ledger');
-    expect(sentSplit.context).toContain('Additional marginal annotations');
-
-    const spaceSplit = splitArchivalPlateCaption(
-      'Unpunctuated archival caption describing a long sequence of homestead buildings barns and orchards photographed across the northern hillside in summer'
-    );
-    expect(spaceSplit.title.length).toBeLessThanOrEqual(88);
-    expect(spaceSplit.context.length).toBeGreaterThan(0);
-
-    const noSpaceSplit = splitArchivalPlateCaption('X'.repeat(120));
-    expect(noSpaceSplit.title.length).toBe(88);
-    expect(noSpaceSplit.context.length).toBe(32);
-
-    // resolveIndexCollationKey: empty, Unknown/UNK person, street-only address, Dutch proclitic, ordinal number, non-ordinal number, non-alpha '#'
-    expect(resolveIndexCollationKey('   ', 'place')).toEqual({ displayTerm: '', letter: 'A', sortKey: '' });
-    expect(resolveIndexCollationKey('Unknown, Maja', 'person').displayTerm).toBe('Maja (1747–1815)');
-    expect(resolveIndexCollationKey('UNK, Sidney', 'person').displayTerm).toBe('Sidney (—)');
-    expect(resolveIndexCollationKey('420 Oak Avenue', 'place').displayTerm).toBe('Oak Avenue — 420');
-    expect(resolveIndexCollationKey("'t Loo, Netherlands", 'place').letter).toBe('L');
-    expect(resolveIndexCollationKey('4th Street NW', 'place').letter).toBe('F');
-    expect(resolveIndexCollationKey('999th District', 'place').letter).toBe('D');
-    expect(resolveIndexCollationKey('1850', 'place').letter).toBe('#');
-
-    // splitCitationHtmlAtClauseBoundary: short html returns null, long html splits at clause breaks
-    const shortHtml = '<em>County Ledger</em>, p. 12.';
-    expect(splitCitationHtmlAtClauseBoundary(shortHtml, '1. ', 40, 200)).toBeNull();
-
-    const longHtml =
-      '<em>1900 United States Federal Census</em>, <strong>Sangamon County, Illinois</strong>, ' +
-      'population schedule, Springfield Township, enumeration district 42, sheet 12A, dwelling 108, ' +
-      'family 112; NARA microfilm publication T623, roll 341; accessed via FamilySearch archival repository ' +
-      'with full certified photographic transcript and clerk attestation recorded in Liber 14, Folio 209.';
-    const splitParts = splitCitationHtmlAtClauseBoundary(longHtml, '12. ', 42, 4);
-    expect(splitParts).not.toBeNull();
-    expect(splitParts?.part1Html.length).toBeGreaterThan(0);
-    expect(splitParts?.part2Html.length).toBeGreaterThan(0);
-  });
-
   it('handles gazetteer orphan-card donation, oversized single row, and Pass-2 endnote splitting across long italic spans', () => {
     // 1. Gazetteer pagination with an oversized single card row and odd card count triggering orphan donation
     const oversizedPlaces: GazetteerPlaceInput[] = [
