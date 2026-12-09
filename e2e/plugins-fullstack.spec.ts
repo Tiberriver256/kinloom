@@ -744,7 +744,7 @@ test.describe('Full-stack Miniflare D1+R2 all-plugins E2E (ARCHIVE_MODE=public)'
 
       await nav.getByRole('link', { name: 'Map' }).click();
       await expect(targetPage).toHaveURL(/\/map$/);
-      await expect(targetPage.getByLabel('Filter migration map by person')).toBeVisible();
+      await expect(targetPage.getByLabel('Trace:')).toBeVisible();
 
       await nav.getByRole('link', { name: 'People' }).click();
       await expect(targetPage).toHaveURL(/\/$/);

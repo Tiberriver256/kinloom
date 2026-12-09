@@ -357,10 +357,10 @@ test.describe('Wave 50B UX regression suite', () => {
 
     // 7. P2-1: Kinship Person A & Person B both visible in initial 800px viewport + no double years
     await page.goto('/kinship');
-    await expect(page.locator('select[aria-label="Select first relative"]')).toBeVisible();
+    await expect(page.getByLabel('Person A')).toBeVisible();
     const kinshipMetrics = await page.evaluate(() => {
-      const selA = document.querySelector('select[aria-label="Select first relative"]');
-      const selB = document.querySelector('select[aria-label="Select second relative"]');
+      const selA = document.querySelector('.kinship-field-a select');
+      const selB = document.querySelector('.kinship-field-b select');
       const doubleYears = [...document.querySelectorAll('option')]
         .map((o) => o.textContent ?? '')
         .filter((t) => /\(\d{4}\)\s*\(\d{4}/.test(t));
@@ -975,8 +975,8 @@ test.describe('Wave 50B UX regression suite', () => {
 
     // KinshipPage: identical person selection has clean grammar
     await page.goto('/kinship');
-    const selectA = page.locator('select[aria-label="Select first relative"]');
-    const selectB = page.locator('select[aria-label="Select second relative"]');
+    const selectA = page.getByLabel('Person A');
+    const selectB = page.getByLabel('Person B');
     await expect(selectA).toBeVisible();
     const firstVal = await selectA.inputValue();
     await selectB.selectOption(firstVal);
