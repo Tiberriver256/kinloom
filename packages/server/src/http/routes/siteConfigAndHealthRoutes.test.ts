@@ -352,4 +352,136 @@ describe('GET/HEAD /api/health and GET /api/site-config routes', () => {
     expect(anonPublicBody['pronunciations']).toBeDefined();
     expect(anonPublicBody['onboarding']).toBeUndefined();
   });
+
+  it('isolates failures in optional GET /api/bootstrap sub-fetches (MCP, pronunciations, onboarding) without returning 500', async () => {
+    const fullSiteConfig = parseKinloomConfig({
+      schemaVersion: 1,
+      site: {
+        title: 'Hawthorne Family Archive',
+        familyName: 'Hawthorne',
+        gedcomSourceName: 'HAWTHORNE_ARCHIVE',
+        description: 'Private archival explorer.',
+      },
+      pronunciations: {
+        Hawthorne: { phonetic: 'HAW-thorn' },
+      },
+      branches: [
+        {
+          id: 'hawthorne',
+          label: 'Hawthorne Line',
+          surnames: ['Hawthorne'],
+          lineageGroups: ['ancestor'],
+          supportsDirectMode: true,
+        },
+      ],
+    });
+
+    const ports = createInMemoryServerPorts(fullSiteConfig);
+    await ports.repository.upsertUser({
+      email: 'steward@hawthorne.archive.example',
+      display_name: 'Archive Steward',
+      role: 'admin',
+      added_by: 'bootstrap',
+      added_at: '2026-11-29T00:00:00Z',
+      last_login_at: null,
+    });
+    const adminCookie = await makeAdminCookie('steward@hawthorne.archive.example');
+
+    const failingPronunciationStore = {
+      adapterKind: 'in-memory' as const,
+      list: async () => {
+        throw new Error('D1 transient read failure (pronunciations)');
+      },
+      upsert: ports.pronunciationLexiconStore.upsert.bind(ports.pronunciationLexiconStore),
+      delete: ports.pronunciationLexiconStore.delete.bind(ports.pronunciationLexiconStore),
+    };
+    const failingOnboardingStore = {
+      adapterKind: 'in-memory' as const,
+      get: async () => {
+        throw new Error('no such table: user_onboarding');
+      },
+      markFirstLoginIfUnset: ports.userOnboardingStore.markFirstLoginIfUnset.bind(ports.userOnboardingStore),
+      patch: ports.userOnboardingStore.patch.bind(ports.userOnboardingStore),
+    };
+
+    // 1. All three optional sub-fetches reject -> 200 OK with core siteConfig/session/capabilities intact
+    const allFailingServer = createKinloomServer({
+      siteConfig: fullSiteConfig,
+      mode: 'private',
+      ports: {
+        ...ports,
+        pronunciationLexiconStore: failingPronunciationStore,
+        userOnboardingStore: failingOnboardingStore,
+        plugins: [
+          createOpenFinancePlugin(),
+          {
+            id: 'kinloom-mcp-server',
+            name: 'MCP Server',
+            version: '1.0.0',
+            getStatus: async () => {
+              throw new Error('MCP status lookup failed');
+            },
+          },
+        ],
+      },
+      sessionSecret: SESSION_SECRET,
+    });
+
+    const allFailRes = await allFailingServer.fetch(
+      new Request(`${ORIGIN}/api/bootstrap`, { headers: { cookie: adminCookie } })
+    );
+    expect(allFailRes.status).toBe(200);
+    expect(allFailRes.headers.get('cache-control')).toBe('private, no-store');
+    expect(allFailRes.headers.get('vary')).toBe('Cookie, Authorization');
+    const allFailBody = (await allFailRes.json()) as Record<string, unknown>;
+    expect(allFailBody['authenticated']).toBe(true);
+    expect((allFailBody['siteConfig'] as KinloomSiteConfig).branches).toHaveLength(1);
+    expect(allFailBody['session']).toMatchObject({
+      authenticated: true,
+      principal_kind: 'user',
+      email: 'steward@hawthorne.archive.example',
+    });
+    expect(
+      (allFailBody['capabilities'] as { canReadArchive?: boolean; hasMcp?: boolean }).canReadArchive
+    ).toBe(true);
+    expect((allFailBody['capabilities'] as { hasMcp?: boolean }).hasMcp).toBeUndefined();
+    expect(allFailBody['pronunciations']).toBeUndefined();
+    expect(allFailBody['onboarding']).toBeUndefined();
+
+    // 2. Partial failure (only onboarding fails) -> pronunciations and MCP capability still succeed
+    const partialFailingServer = createKinloomServer({
+      siteConfig: fullSiteConfig,
+      mode: 'private',
+      ports: {
+        ...ports,
+        userOnboardingStore: failingOnboardingStore,
+        plugins: [
+          {
+            id: 'kinloom-mcp-server',
+            name: 'MCP Server',
+            version: '1.0.0',
+            getStatus: async () => ({ status: 'active' as const, summary: 'Active' }),
+            getReadonlySettings: async () => ({ auth_mode: 'oauth' }),
+          },
+        ],
+      },
+      sessionSecret: SESSION_SECRET,
+    });
+
+    const partialRes = await partialFailingServer.fetch(
+      new Request(`${ORIGIN}/api/bootstrap`, { headers: { cookie: adminCookie } })
+    );
+    expect(partialRes.status).toBe(200);
+    const partialBody = (await partialRes.json()) as {
+      authenticated: boolean;
+      capabilities: { hasMcp?: boolean; mcpAuthMode?: string };
+      pronunciations?: Record<string, { phonetic?: string }>;
+      onboarding?: unknown;
+    };
+    expect(partialBody.authenticated).toBe(true);
+    expect(partialBody.capabilities.hasMcp).toBe(true);
+    expect(partialBody.capabilities.mcpAuthMode).toBe('oauth');
+    expect(partialBody.pronunciations?.['Hawthorne']?.phonetic).toBe('HAW-thorn');
+    expect(partialBody.onboarding).toBeUndefined();
+  });
 });

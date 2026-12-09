@@ -54,15 +54,20 @@ export function createBootstrapRouteHandler(deps: BootstrapRouteHandlerDeps): Ht
       );
     }
 
-    const [mcpCap, pronunciations, onboarding] = await Promise.all([
+    const [mcpCapResult, pronunciationsResult, onboardingResult] = await Promise.allSettled([
       resolveMcpCapability && sessionInfo.capabilities.hasMcp === undefined
-        ? resolveMcpCapability(url.origin)
+        ? Promise.resolve().then(() => resolveMcpCapability(url.origin))
         : Promise.resolve(undefined),
       timeSpan(telemetry, 'd1', () => pronunciationService.loadMergedPronunciations()),
       auth.principal.kind === 'user'
-        ? authService.getOnboardingSession(auth.principal)
+        ? Promise.resolve().then(() => authService.getOnboardingSession(auth.principal))
         : Promise.resolve(undefined),
     ]);
+
+    const mcpCap = mcpCapResult.status === 'fulfilled' ? mcpCapResult.value : undefined;
+    const pronunciations =
+      pronunciationsResult.status === 'fulfilled' ? pronunciationsResult.value : undefined;
+    const onboarding = onboardingResult.status === 'fulfilled' ? onboardingResult.value : undefined;
 
     if (mcpCap !== undefined) {
       sessionInfo.capabilities.hasMcp = mcpCap.hasMcp;
@@ -85,7 +90,7 @@ export function createBootstrapRouteHandler(deps: BootstrapRouteHandlerDeps): Ht
         session: sessionInfo.session,
         capabilities: sessionInfo.capabilities,
         authProviders: sessionInfo.authProviders,
-        pronunciations,
+        ...(pronunciations !== undefined ? { pronunciations } : {}),
         ...(onboarding !== undefined ? { onboarding } : {}),
       },
       200,

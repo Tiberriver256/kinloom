@@ -166,35 +166,23 @@ async function main() {
 
   const compiled = compileEdition(TRIM_PRESET);
   const compiledPortrait = compileEdition('quarto-8.5x11');
-  const [epubResult, browserResult] = await Promise.allSettled([
-    compileArchivalBookEpub({
-      bundle: bundleForBook,
-      siteConfig,
-      options: {
-        trimPreset: 'quarto-8.5x11',
-        binding: BINDING,
-        paperStock: PAPER_STOCK,
-        edition: 'public',
-        includeLiving: false,
-        allowLivingPortraits: false,
-        proofMarks: false,
-        generatedAtIso: GENERATED_AT_ISO,
-        referenceYear,
-      },
-    }),
-    launchChromium(),
-  ]);
-  if (epubResult.status === 'rejected') {
-    if (browserResult.status === 'fulfilled') {
-      await browserResult.value.close().catch(() => {});
-    }
-    throw epubResult.reason;
-  }
-  if (browserResult.status === 'rejected') {
-    throw browserResult.reason;
-  }
-  const compiledEpub = epubResult.value;
-  const browser = browserResult.value;
+  const compiledEpub = await compileArchivalBookEpub({
+    bundle: bundleForBook,
+    siteConfig,
+    options: {
+      trimPreset: 'quarto-8.5x11',
+      binding: BINDING,
+      paperStock: PAPER_STOCK,
+      edition: 'public',
+      includeLiving: false,
+      allowLivingPortraits: false,
+      proofMarks: false,
+      generatedAtIso: GENERATED_AT_ISO,
+      referenceYear,
+    },
+  });
+
+  const browser = await launchChromium();
   let interiorPdf;
   let coverPdf;
   let portraitInteriorPdf;

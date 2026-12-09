@@ -125,7 +125,7 @@ export async function fetchRuntimeBootstrap(
   };
   try {
     let res = await fetchImpl('/api/bootstrap', init);
-    if (res.status === 404) {
+    if (res.status === 404 || res.status >= 500) {
       res = await fetchImpl('/api/site-config', init);
     }
     if (!res.ok) {
