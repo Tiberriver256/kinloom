@@ -113,12 +113,17 @@ test.describe('Full-stack Miniflare D1+R2 all-plugins E2E (ARCHIVE_MODE=private)
     await harness.flushWaitUntil();
 
     // Confirm real D1 page_visit_daily recorded SPA person/place transitions and 0 living rows.
-    const lincolnViews = await harness.db
-      .prepare(
-        "SELECT COALESCE(SUM(views), 0) AS total FROM page_visit_daily WHERE entity_slug = 'abraham-lincoln-1809'"
-      )
-      .first<{ total: number }>();
-    expect(lincolnViews?.total ?? 0).toBeGreaterThanOrEqual(1);
+    await expect
+      .poll(async () => {
+        await harness.flushWaitUntil();
+        const row = await harness.db
+          .prepare(
+            "SELECT COALESCE(SUM(views), 0) AS total FROM page_visit_daily WHERE entity_slug = 'abraham-lincoln-1809'"
+          )
+          .first<{ total: number }>();
+        return row?.total ?? 0;
+      })
+      .toBeGreaterThanOrEqual(1);
 
     const livingViews = await harness.db
       .prepare(
@@ -130,7 +135,7 @@ test.describe('Full-stack Miniflare D1+R2 all-plugins E2E (ARCHIVE_MODE=private)
     // Navigate via SPA account menu to /admin -> enable show_public_visit_badges -> verify live sync.
     await page.getByRole('button', { name: /Account menu/i }).click();
     await page.locator('a[href="/admin"]').first().click();
-    await expect(page).toHaveURL(/\/admin$/);
+    await expect(page).toHaveURL(/\/admin(?:\?|$)/);
     await page.getByRole('tab', { name: /Plugins & Publishing/i }).click();
 
     const statsCard = page.getByTestId(`plugin-settings-card-${PAGE_VISIT_STATS_PLUGIN_ID}`);
@@ -155,6 +160,7 @@ test.describe('Full-stack Miniflare D1+R2 all-plugins E2E (ARCHIVE_MODE=private)
     // Disable public badges via SPA /admin -> return via SPA history -> badge disappears without reload.
     await page.getByRole('button', { name: /Account menu/i }).click();
     await page.locator('a[href="/admin"]').first().click();
+    await expect(page).toHaveURL(/\/admin(?:\?|$)/);
     await page.getByRole('tab', { name: /Plugins & Publishing/i }).click();
     await expect(statsCard).toBeVisible();
     await statsCard.locator('input[data-field-key="show_public_visit_badges"]').uncheck();
@@ -657,6 +663,8 @@ export default createBookPublishingCliPlugin();
 });
 
 test.describe('Full-stack Miniflare D1+R2 all-plugins E2E (ARCHIVE_MODE=public)', () => {
+  test.describe.configure({ mode: 'serial' });
+
   let harness: MiniflarePluginHarness;
 
   test.beforeAll(async () => {
@@ -690,14 +698,18 @@ test.describe('Full-stack Miniflare D1+R2 all-plugins E2E (ARCHIVE_MODE=public)'
     // Anonymous visitor loads /person/abraham-lincoln-1809 and browses /recipes publicly!
     await page.goto(`${harness.baseUrl}/person/abraham-lincoln-1809`);
     await expect(page.getByRole('heading', { name: 'Abraham Lincoln', level: 1 })).toBeVisible();
-    await harness.flushWaitUntil();
 
-    const viewsAfterPublicVisit = await harness.db
-      .prepare(
-        "SELECT COALESCE(SUM(views), 0) AS total FROM page_visit_daily WHERE entity_slug = 'abraham-lincoln-1809'"
-      )
-      .first<{ total: number }>();
-    expect(viewsAfterPublicVisit?.total ?? 0).toBe(1);
+    await expect
+      .poll(async () => {
+        await harness.flushWaitUntil();
+        const row = await harness.db
+          .prepare(
+            "SELECT COALESCE(SUM(views), 0) AS total FROM page_visit_daily WHERE entity_slug = 'abraham-lincoln-1809'"
+          )
+          .first<{ total: number }>();
+        return row?.total ?? 0;
+      })
+      .toBe(1);
 
     const primaryNav = page.getByRole('navigation', { name: 'Primary' });
     await primaryNav.getByRole('button', { name: 'More archive sections' }).click();
@@ -804,7 +816,14 @@ test.describe('Full-stack Miniflare D1+R2 all-plugins E2E (ARCHIVE_MODE=public)'
       await expect(webMcpPage.locator('footer.kinloom-footer')).toContainText('Agent Tools Ready (5)');
       await verifyNavbarFlow(webMcpPage);
 
-      await webMcpPage.waitForTimeout(250);
+      await expect
+        .poll(async () => {
+          const snapshot = await webMcpPage.evaluate(
+            () => Reflect.get(window, '__kinloomWebMcpLog') as { batchPaths: string[] }
+          );
+          return snapshot.batchPaths;
+        })
+        .toEqual(['/', '/places', '/tree', '/time', '/map', '/']);
       const webMcpLog = await webMcpPage.evaluate(
         () =>
           Reflect.get(window, '__kinloomWebMcpLog') as {
@@ -814,7 +833,6 @@ test.describe('Full-stack Miniflare D1+R2 all-plugins E2E (ARCHIVE_MODE=public)'
             activeTools: string[];
           }
       );
-      expect(webMcpLog.batchPaths).toEqual(['/', '/places', '/tree', '/time', '/map', '/']);
       expect(webMcpLog.waitBatches).toBe(6);
       expect(webMcpLog.registrations).toBeLessThanOrEqual(45);
       expect(webMcpLog.activeTools).toContain('kinloom_get_archive_overview');
