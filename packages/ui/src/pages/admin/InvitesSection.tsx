@@ -110,7 +110,6 @@ export const InvitesSection: React.FC<InvitesSectionProps> = ({
           spellCheck={false}
           autoComplete="off"
           className={joinClasses(cx(wikiFormStyles, 'wiki-input'), cx(navStyles, 'admin-num-input'))}
-          aria-label="Expires in days"
           value={inviteDays}
           onChange={(e) => {
             onInviteDaysChange(e.target.value);

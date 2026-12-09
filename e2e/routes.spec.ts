@@ -113,7 +113,7 @@ test('all 9 archival routes render cleanly with zero console or page errors', as
     {
       url: '/map',
       assertVisible: async () => {
-        await expect(page.getByLabel('Filter migration map by person')).toContainText(/All People \(\d+\)/);
+        await expect(page.getByLabel('Trace:')).toContainText(/All People \(\d+\)/);
         await expect(page.locator('.map-canvas')).toBeVisible();
       },
     },

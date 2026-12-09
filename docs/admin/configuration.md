@@ -82,6 +82,7 @@ Kinloom validates `kinloom.config.yaml` against `KinloomSiteConfigSchema` (`pack
 | `site.familyName` | `string` | Required | Primary family surname or lineage label (for example, `"Alder"`). |
 | `site.gedcomSourceName` | `string` (`^[A-Z0-9_]+$`) | Required | Uppercase GEDCOM `SOUR` identifier stamped on GEDCOM exports (for example, `"ALDER_ARCHIVE"`). |
 | `site.description` | `string` | Optional | Short archive summary used in metadata and Open Graph descriptions. |
+| `site.canonicalUrl` | `string` (`http://` or `https://` URL) | Optional | Public origin or base URL used to emit absolute Open Graph and Twitter card image URLs (for example, `"https://archive.example.com"`). |
 | `site.footerCredit` | `string` | Default `"Built with Kinloom"` | Attribution text rendered in the page footer when `brand.showFooterCredit` is `true`. |
 | `defaultBranchId` | `string` | Optional | Branch ID selected by default in tree and directory views. |
 | `featuredDocumentId` | `string` | Optional | Source or media ID highlighted on the archive home page. |
@@ -158,7 +159,8 @@ Kinloom validates `kinloom.config.yaml` against `KinloomSiteConfigSchema` (`pack
 
 | Variable | Kind | Required or default | Description |
 | --- | --- | --- | --- |
-| `SESSION_SECRET` | Secret | Required (min 16 chars; use 32+ bytes) | Signs HMAC session cookies and OAuth state cookies. |
+| `SESSION_SECRET` | Secret | Required (min 16 chars; use 32+ bytes) | Signs HMAC session cookies, OAuth state cookies, and AES-256-GCM calendar feed tokens. |
+| `SESSION_SECRET_PREVIOUS` | Secret | Optional | Previous session secret accepted during zero-downtime key rotation for existing encrypted `/api/calendar/milestones.ics` feed tokens. |
 | `BOOTSTRAP_ADMIN_EMAIL` | Secret or var | Optional (recommended) | Email address granted the `admin` role automatically on sign-in. |
 | `ARCHIVE_MODE` | Var | Default `'private'` (`'private'` or `'public'`) | Controls whether anonymous visitors read the redacted archive (`public`) or must authenticate (`private`). |
 | `GOOGLE_CLIENT_ID` | Secret or var | Optional | Google OAuth 2.0 Web Client ID paired with `GOOGLE_CLIENT_SECRET`. |

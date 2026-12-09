@@ -1,6 +1,7 @@
 import type React from 'react';
 import { CanvasPanControls, type CanvasPanDirection } from '../../components/CanvasPanControls.js';
 import canvasSurfaceStyles from '../../components/CanvasSurfacePrimitives.module.css';
+import { buildAccessibleName } from '../../lib/accessibleName.js';
 import { cx, joinClasses } from '../../lib/cx.js';
 import { KINLOOM_VOCABULARY } from '../../lib/vocabulary.js';
 import controlStyles from '../../styles/Controls.module.css';
@@ -62,7 +63,7 @@ export const TreeZoomControls: React.FC<TreeZoomControlsProps> = ({
       <button
         type="button"
         className={buttonClass}
-        aria-label="Reset zoom to 100%"
+        aria-label={buildAccessibleName('1:1', 'Reset zoom to 100%')}
         title="Reset zoom to 100% (1)"
         onClick={onResetZoom}
       >

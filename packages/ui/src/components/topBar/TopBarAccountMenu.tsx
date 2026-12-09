@@ -2,6 +2,7 @@ import type React from 'react';
 import { Link } from 'react-router-dom';
 import type { ArchiveCapabilities, ArchiveSession } from '../../context/ArchiveDataContext.js';
 import type { useThemePreference } from '../../hooks/useThemePreference.js';
+import { buildAccessibleName } from '../../lib/accessibleName.js';
 import { cx, joinClasses } from '../../lib/cx.js';
 import { isPluginNavRouteActive } from '../../lib/pluginNav.js';
 import { KINLOOM_VOCABULARY } from '../../lib/vocabulary.js';
@@ -9,7 +10,7 @@ import { PluginSlot } from '../../plugins/PluginContext.js';
 import { initialsOf } from '../Atoms.js';
 import topBarStyles from '../ExplorerTopBar.module.css';
 import wikiChromeStyles from '../wiki/WikiChrome.module.css';
-import { CaretDownIcon, MenuToggleIcon, ShareIcon } from './TopBarIcons.js';
+import { CalendarIcon, CaretDownIcon, MenuToggleIcon, ShareIcon } from './TopBarIcons.js';
 import type { VisiblePluginNavRoute } from './TopBarPrimaryNav.js';
 
 export type TopBarThemePreference = ReturnType<typeof useThemePreference>['preference'];
@@ -271,13 +272,23 @@ const AppearanceRadioGroup: React.FC<{
   readonly setPreference: (pref: TopBarThemePreference) => void;
 }> = ({ preference, systemTheme, setPreference }) => {
   const options = [
-    { value: 'light', label: 'Light', hint: null, ariaLabel: 'Light theme' },
-    { value: 'dark', label: 'Dark', hint: null, ariaLabel: 'Dark theme' },
+    {
+      value: 'light',
+      label: 'Light',
+      hint: null,
+      ariaLabel: buildAccessibleName('Light', 'theme', { separator: ' ' }),
+    },
+    {
+      value: 'dark',
+      label: 'Dark',
+      hint: null,
+      ariaLabel: buildAccessibleName('Dark', 'theme', { separator: ' ' }),
+    },
     {
       value: 'system',
       label: 'System',
       hint: ` (${systemTheme})`,
-      ariaLabel: `System theme (currently ${systemTheme})`,
+      ariaLabel: buildAccessibleName(`System (${systemTheme})`, 'theme', { separator: ' ' }),
     },
   ] as const;
 
@@ -385,6 +396,7 @@ export interface TopBarAccountMenuProps {
   readonly setPreference: (pref: TopBarThemePreference) => void;
   readonly onCloseAccount: () => void;
   readonly onOpenShareModal: (mode: 'archive' | 'page') => void;
+  readonly onOpenCalendarModal?: (() => void) | undefined;
   readonly onTopBarShare: () => void;
   readonly onOpenSignIn: () => void;
   readonly onOpenSources: () => void;
@@ -416,6 +428,7 @@ export const TopBarAccountMenu: React.FC<TopBarAccountMenuProps> = ({
   setPreference,
   onCloseAccount,
   onOpenShareModal,
+  onOpenCalendarModal,
   onTopBarShare,
   onOpenSignIn,
   onOpenSources,
@@ -452,6 +465,23 @@ export const TopBarAccountMenu: React.FC<TopBarAccountMenuProps> = ({
         onTopBarShare={onTopBarShare}
         onOpenSignIn={onOpenSignIn}
       />
+
+      {onOpenCalendarModal && (
+        <li>
+          <button
+            type="button"
+            className={cx(wikiChromeStyles, 'topbar-account-item')}
+            data-testid="account-menu-subscribe-calendar"
+            onClick={() => {
+              onCloseAccount();
+              onOpenCalendarModal();
+            }}
+          >
+            <CalendarIcon size={15} strokeWidth={1.6} />
+            <span>Subscribe to Calendar</span>
+          </button>
+        </li>
+      )}
 
       <AccountMobileNavItems
         pathname={pathname}

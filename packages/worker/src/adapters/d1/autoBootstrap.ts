@@ -3,6 +3,7 @@ import {
   ensureSiteUpdateCheckpointsWorkerVersionColumn,
   SITE_RUNTIME_CONFIG_DDL,
 } from './runtimeConfigStore.js';
+import { setD1SchemaCapability } from './schemaCapabilities.js';
 
 const verifiedRevisionsChangesetColumnsDbs = new WeakSet<D1Database>();
 const verifiedMagicLinksNextPathColumnDbs = new WeakSet<D1Database>();
@@ -61,7 +62,8 @@ export const CORE_BOOTSTRAP_STATEMENTS: readonly string[] = [
     role TEXT NOT NULL CHECK (role IN ('admin', 'editor')),
     added_by TEXT NOT NULL,
     added_at TEXT NOT NULL,
-    last_login_at TEXT
+    last_login_at TEXT,
+    calendar_token_nonce INTEGER NOT NULL DEFAULT 1
   )`,
   `CREATE TABLE IF NOT EXISTS invites (
     token TEXT PRIMARY KEY,
@@ -319,6 +321,7 @@ export interface AutoBootstrapResult {
  */
 export async function ensureRevisionsChangesetColumns(db: D1Database): Promise<boolean> {
   if (verifiedRevisionsChangesetColumnsDbs.has(db)) {
+    setD1SchemaCapability(db, 'changesetSchema', true);
     return true;
   }
   try {
@@ -358,6 +361,7 @@ export async function ensureRevisionsChangesetColumns(db: D1Database): Promise<b
       }
     }
     verifiedRevisionsChangesetColumnsDbs.add(db);
+    setD1SchemaCapability(db, 'changesetSchema', true);
     return true;
   } catch {
     return false;
@@ -370,6 +374,7 @@ export async function ensureRevisionsChangesetColumns(db: D1Database): Promise<b
  */
 export async function ensureMagicLinksNextPathColumn(db: D1Database): Promise<boolean> {
   if (verifiedMagicLinksNextPathColumnDbs.has(db)) {
+    setD1SchemaCapability(db, 'magicLinksNextPath', true);
     return true;
   }
   try {
@@ -390,6 +395,7 @@ export async function ensureMagicLinksNextPathColumn(db: D1Database): Promise<bo
       }
     }
     verifiedMagicLinksNextPathColumnDbs.add(db);
+    setD1SchemaCapability(db, 'magicLinksNextPath', true);
     return true;
   } catch {
     return false;
@@ -411,14 +417,53 @@ export async function ensureD1SchemaBootstrapped(db: D1Database): Promise<AutoBo
     await ensureSiteUpdateCheckpointsWorkerVersionColumn(db);
     await ensureRevisionsChangesetColumns(db);
     await ensureMagicLinksNextPathColumn(db);
+    await ensureUsersCalendarTokenNonceColumn(db);
     return { bootstrapped: false, statementsExecuted: 0 };
   }
 
   for (const sql of CORE_BOOTSTRAP_STATEMENTS) {
     await db.prepare(sql).run();
   }
+  setD1SchemaCapability(db, 'stewardReviews', true);
   await ensureSiteUpdateCheckpointsWorkerVersionColumn(db);
   await ensureRevisionsChangesetColumns(db);
   await ensureMagicLinksNextPathColumn(db);
+  await ensureUsersCalendarTokenNonceColumn(db);
   return { bootstrapped: true, statementsExecuted: CORE_BOOTSTRAP_STATEMENTS.length };
+}
+
+const verifiedUsersCalendarTokenNonceColumnDbs = new WeakSet<D1Database>();
+
+/**
+ * Idempotently ensures additive `calendar_token_nonce` column exists on `users`
+ * for sites upgrading from pre-`0013_user_calendar_token_nonce.sql` schemas.
+ */
+export async function ensureUsersCalendarTokenNonceColumn(db: D1Database): Promise<boolean> {
+  if (verifiedUsersCalendarTokenNonceColumnDbs.has(db)) {
+    return true;
+  }
+  try {
+    const info = await db.prepare('PRAGMA table_info(users)').all<{ name?: unknown }>();
+    const rows = Array.isArray(info.results) ? info.results : [];
+    if (rows.length === 0) {
+      return false;
+    }
+    const hasNonce = rows.some((col) => col.name === 'calendar_token_nonce');
+    if (!hasNonce) {
+      try {
+        await db
+          .prepare('ALTER TABLE users ADD COLUMN calendar_token_nonce INTEGER NOT NULL DEFAULT 1')
+          .run();
+      } catch (error) {
+        const msg = error instanceof Error ? error.message : String(error);
+        if (!msg.toLowerCase().includes('duplicate column name')) {
+          return false;
+        }
+      }
+    }
+    verifiedUsersCalendarTokenNonceColumnDbs.add(db);
+    return true;
+  } catch {
+    return false;
+  }
 }

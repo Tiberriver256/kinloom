@@ -114,6 +114,7 @@ export function createOpenFinancePlugin(options: OpenFinanceUiPluginOptions = {}
     routes: [
       {
         path: routePath,
+        pageTitle: initialConfig?.page_title?.trim() || 'Open Finance & Support',
         component: OpenFinanceSupportPage,
       },
     ],

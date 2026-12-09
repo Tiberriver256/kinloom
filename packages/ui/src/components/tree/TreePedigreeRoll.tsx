@@ -1,6 +1,7 @@
 import type { Person } from '@kinloom/core';
 import React from 'react';
 import { scrollBehaviorForMotion } from '../../hooks/keyboardNav.js';
+import { buildAccessibleName } from '../../lib/accessibleName.js';
 import type {
   ArchivalTreeModel,
   LineageSpotlight,
@@ -200,6 +201,8 @@ const UnionAttachments: React.FC<UnionAttachmentsProps> = ({
               const isSelected = selectedPersonId === child.id;
               const isLit = Boolean(spotlight?.highlightedPersonIds.has(child.id));
               const dimmed = hasSelection && !isLit;
+              const chipName = child.given_name || child.full_name;
+              const chipAgeLabel = formatEarlyLossAgeLabel(child);
               return (
                 <button
                   key={child.id}
@@ -209,18 +212,17 @@ const UnionAttachments: React.FC<UnionAttachmentsProps> = ({
                     pedigreeRollStyles,
                     `tree-node-card tree-early-chip${isSelected ? ' is-selected' : ''}${isLit ? ' is-lit' : ''}${dimmed ? ' is-dimmed' : ''}`
                   )}
-                  aria-label={`Inspect ${child.full_name}`}
+                  aria-label={buildAccessibleName(
+                    [chipName, chipAgeLabel],
+                    child.full_name !== chipName ? child.full_name : undefined
+                  )}
                   aria-pressed={isSelected}
                   onClick={() => {
                     onSelectPerson(child);
                   }}
                 >
-                  <span className={cx(pedigreeRollStyles, 'tree-early-chip-name')}>
-                    {child.given_name || child.full_name}
-                  </span>
-                  <span className={cx(pedigreeRollStyles, 'tree-early-chip-years')}>
-                    {formatEarlyLossAgeLabel(child)}
-                  </span>
+                  <span className={cx(pedigreeRollStyles, 'tree-early-chip-name')}>{chipName}</span>{' '}
+                  <span className={cx(pedigreeRollStyles, 'tree-early-chip-years')}>{chipAgeLabel}</span>
                 </button>
               );
             })}

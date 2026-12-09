@@ -383,7 +383,7 @@ describe('TreePage', () => {
     expect(document.documentElement.classList.contains('tree-viewport-lock')).toBe(false);
 
     // Redacted Living placeholder never renders; named living person displays calmly
-    expect(container.querySelector('[aria-label="Inspect Living"]')).toBeNull();
+    expect(container.querySelector('[aria-label*="Living"]')).toBeNull();
     expect(container.textContent).toContain('Rowan Hale');
     expect(container.textContent).toContain('b. 1995 · Living');
 
@@ -393,7 +393,7 @@ describe('TreePage', () => {
     expect(earlyStrip?.getAttribute('aria-label')).toBe('Children who died at age 5 or younger');
     expect(earlyStrip?.getAttribute('title')).toBe('Children who died at age 5 or younger');
     const infantChip = container.querySelector<HTMLButtonElement>(
-      'button.tree-early-chip[aria-label="Inspect Peter Hale"]'
+      'button.tree-early-chip[aria-label*="Peter Hale"]'
     );
     expect(infantChip).not.toBeNull();
 
@@ -455,9 +455,7 @@ describe('TreePage', () => {
     expect(container.querySelectorAll('.tree-hanging-rail').length).toBe(1);
 
     // Keyboard Enter selects Henry Hale, spotlights direct lineage, and displays clickable ancestor breadcrumb
-    const henryNode = container.querySelector<SVGGElement>(
-      '.tree-node-card[aria-label="Inspect Henry Hale"]'
-    );
+    const henryNode = container.querySelector<SVGGElement>('.tree-node-card[aria-label^="Henry Hale"]');
     expect(henryNode).not.toBeNull();
     act(() => {
       henryNode?.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
@@ -562,7 +560,7 @@ describe('TreePage', () => {
     expect(container.querySelector('.tree-focus-name')?.textContent).toBe('Martha Hale');
     const svg = container.querySelector('svg[role="group"]');
     expect(svg?.classList.contains('has-selection')).toBe(true);
-    const marthaNode = container.querySelector('.tree-node-card[aria-label="Inspect Martha Hale"]');
+    const marthaNode = container.querySelector('.tree-node-card[aria-label^="Martha Hale"]');
     expect(marthaNode?.classList.contains('is-selected')).toBe(true);
     expect(marthaNode?.classList.contains('is-lit')).toBe(true);
   });
@@ -1315,9 +1313,7 @@ describe('TreePage', () => {
     });
     expect(main?.classList.contains(treePageStyles['tree-page-diagram'] ?? '')).toBe(true);
 
-    const henryNode = container.querySelector<SVGGElement>(
-      '.tree-node-card[aria-label="Inspect Henry Hale"]'
-    );
+    const henryNode = container.querySelector<SVGGElement>('.tree-node-card[aria-label^="Henry Hale"]');
     expect(henryNode).not.toBeNull();
     act(() => {
       henryNode?.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
@@ -1514,9 +1510,7 @@ describe('TreePage URL state persistence, generation depth, drag cleanup & input
       expect(main?.classList.contains('is-panning')).toBe(false);
 
       // Focus drawer renders Gen\u00A0I tag and true en-dash vital dates (no spaced em-dash)
-      const thomasNode = container.querySelector<SVGGElement>(
-        '.tree-node-card[aria-label="Inspect Thomas Hale"]'
-      );
+      const thomasNode = container.querySelector<SVGGElement>('.tree-node-card[aria-label^="Thomas Hale"]');
       act(() => {
         thomasNode?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
       });

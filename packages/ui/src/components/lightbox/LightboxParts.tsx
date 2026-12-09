@@ -1,4 +1,5 @@
 import type React from 'react';
+import { buildAccessibleName } from '../../lib/accessibleName.js';
 import { cx } from '../../lib/cx.js';
 import {
   formatLightboxZoomPercent,
@@ -343,7 +344,7 @@ export const LightboxHeader: React.FC<{
               : 'archival-lightbox-btn archival-lightbox-btn-details'
           )}
           aria-pressed={drawerOpen}
-          aria-label="Toggle archival details"
+          aria-label={buildAccessibleName('Details', 'toggle archival details')}
           onClick={onToggleDrawer}
         >
           Details
@@ -357,7 +358,11 @@ export const LightboxHeader: React.FC<{
               : 'archival-lightbox-btn archival-lightbox-btn-quiet'
           )}
           aria-pressed={quietMode}
-          aria-label={quietMode ? 'Show chrome' : 'Lights out'}
+          aria-label={
+            quietMode
+              ? buildAccessibleName('Chrome', 'show controls')
+              : buildAccessibleName('Quiet', 'lights out')
+          }
           onClick={onToggleQuiet}
         >
           {quietMode ? 'Chrome' : 'Quiet'}

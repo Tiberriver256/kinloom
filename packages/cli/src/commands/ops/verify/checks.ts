@@ -496,16 +496,26 @@ export function scanPublicLivingNames(input: {
   if (input.precomputedPublicNarratives !== undefined) {
     publicNarratives = input.precomputedPublicNarratives;
   } else {
-    const scrubPattern = compileLivingNamePattern(
-      collectLivingNames(
-        livingPeople.map((person) => ({
-          is_living: true,
-          full_name: person.full_name,
-          alt_names: person.alt_names,
-        }))
-      )
-    );
-    publicNarratives = filterNarrativesForPrivacy(input.narratives, livingIds, scrubPattern, 'public');
+    const effectivePeople = [
+      ...livingPeople.map((person) => ({
+        is_living: true,
+        full_name: person.full_name,
+        alt_names: person.alt_names,
+      })),
+      ...deceasedPeople.map((person) => ({
+        is_living: false,
+        full_name: person.full_name,
+        alt_names: person.alt_names,
+      })),
+    ];
+    const allLivingNames = collectLivingNames(effectivePeople);
+    const scrubPattern = compileLivingNamePattern(allLivingNames);
+    const unlinkedNames = collectLivingNames(effectivePeople, { excludeDeceasedNamesakes: true });
+    const unlinkedScrubPattern =
+      unlinkedNames.length === allLivingNames.length ? scrubPattern : compileLivingNamePattern(unlinkedNames);
+    publicNarratives = filterNarrativesForPrivacy(input.narratives, livingIds, scrubPattern, 'public', {
+      unlinkedLivingPattern: unlinkedScrubPattern,
+    });
   }
 
   let deathYearByPersonId: Map<string, number | null> | null = null;

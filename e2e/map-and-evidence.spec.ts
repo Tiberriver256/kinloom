@@ -11,11 +11,11 @@ test('map route filters by migration era, steps through journey stops, and handl
   await page.route('https://vtiles.openhistoricalmap.org/**', (route) => route.abort());
 
   await page.goto('/map');
-  await expect(page.getByLabel('Filter migration map by person')).toContainText(/All People \(\d+\)/);
+  await expect(page.getByLabel('Trace:')).toContainText(/All People \(\d+\)/);
   await expect(page.locator('.map-canvas')).toBeVisible();
 
   // Stage filter select from kinloom.config.yaml
-  const stageSelect = page.getByLabel('Filter migration map by stage');
+  const stageSelect = page.getByLabel('Stage:');
   await expect(stageSelect).toBeVisible();
   const prairieVal = await stageSelect
     .locator('option', { hasText: 'Illinois Prairie' })
@@ -83,9 +83,7 @@ test('map toolbar prevents desktop era clipping, keeps mobile selects and route 
       const toolbar = document.querySelector('.map-toolbar')?.getBoundingClientRect();
       const stageLegendCount = document.querySelectorAll('.map-stage-legend').length;
       const stageOptions = [
-        ...document.querySelectorAll<HTMLOptionElement>(
-          'select[aria-label="Filter migration map by stage"] option'
-        ),
+        ...document.querySelectorAll<HTMLOptionElement>('[data-map-stage-label="true"] select option'),
       ].map((opt) => opt.textContent?.trim() ?? '');
       return {
         docOverflow: document.documentElement.scrollWidth - window.innerWidth,
@@ -187,9 +185,9 @@ test('map toolbar prevents desktop era clipping, keeps mobile selects and route 
 
   // Open mobile Filters popover, verify person select + era swatch buttons, close cleanly
   await page.locator('.map-filters-toggle-btn').click();
-  await expect(page.getByLabel('Filter migration map by person')).toBeVisible();
-  await expect(page.getByLabel('Filter migration map by stage')).toBeVisible();
-  await page.getByRole('button', { name: 'Close map filters' }).click();
+  await expect(page.getByLabel('Trace:')).toBeVisible();
+  await expect(page.getByLabel('Stage:')).toBeVisible();
+  await page.getByRole('button', { name: 'Done', exact: true }).click();
 
   await page.getByRole('button', { name: 'Chronological' }).click();
   await expect(page.getByRole('button', { name: 'Chronological' })).toHaveAttribute('aria-pressed', 'true');

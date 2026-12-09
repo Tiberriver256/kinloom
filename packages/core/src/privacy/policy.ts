@@ -156,27 +156,58 @@ export function resolveEffectiveLiving(
   return false;
 }
 
+export interface CollectLivingNamesOptions {
+  /**
+   * When `true`, exclude any living name that matches (case-insensitively) a deceased
+   * person's `full_name` or `alt_names` in `people`.
+   */
+  excludeDeceasedNamesakes?: boolean | undefined;
+}
+
 /**
  * Collects unique non-placeholder full and alternate names for living people, longest first.
  *
  * @param people - Person records to scan for living names.
+ * @param options - Optional filtering controls (e.g. `excludeDeceasedNamesakes`).
  * @returns Deduplicated array of living-person name strings ordered longest-first for regex scrubbing.
  */
 export function collectLivingNames(
-  people: readonly Pick<RawPerson, 'is_living' | 'full_name' | 'alt_names'>[]
+  people: readonly Pick<RawPerson, 'is_living' | 'full_name' | 'alt_names'>[],
+  options?: CollectLivingNamesOptions
 ): string[] {
+  let deceasedNamesLower: Set<string> | null = null;
+  if (options?.excludeDeceasedNamesakes) {
+    deceasedNamesLower = new Set<string>();
+    for (const p of people) {
+      if (p.is_living) {
+        continue;
+      }
+      const full = p.full_name.trim();
+      if (full) {
+        deceasedNamesLower.add(full.toLowerCase());
+      }
+      for (const alt of p.alt_names) {
+        const trimmed = alt.trim();
+        if (trimmed) {
+          deceasedNamesLower.add(trimmed.toLowerCase());
+        }
+      }
+    }
+  }
   const names = new Set<string>();
   for (const p of people) {
     if (!p.is_living) {
       continue;
     }
     const full = p.full_name.trim();
-    if (full && full.toLowerCase() !== 'living') {
+    const fullLower = full.toLowerCase();
+    if (full && fullLower !== 'living' && !deceasedNamesLower?.has(fullLower)) {
       names.add(full);
     }
     for (const alt of p.alt_names) {
       const trimmed = alt.trim();
-      if (trimmed && trimmed.toLowerCase() !== 'living') {
+      const trimmedLower = trimmed.toLowerCase();
+      if (trimmed && trimmedLower !== 'living' && !deceasedNamesLower?.has(trimmedLower)) {
         names.add(trimmed);
       }
     }
@@ -500,6 +531,36 @@ export function validateMediaForPrivacy(
     };
   }
   return { ok: true };
+}
+
+/**
+ * Normalizes a local media or source reference path into a canonical leading-slash URL
+ * (`/media/<key>` or `/sources/<key>`) so relative keys (`media/<key>`, `./media/<key>`,
+ * bare `<key>`, `sources/<key>`) and query-string variants match consistently during
+ * living-person privacy checks.
+ *
+ * Returns `null` for non-strings, empty strings, or external URI schemes (`https:`, `data:`, etc.).
+ */
+export function normalizeMediaReferencePath(raw: unknown): string | null {
+  if (typeof raw !== 'string') {
+    return null;
+  }
+  const trimmed = raw.trim();
+  if (trimmed.length === 0) {
+    return null;
+  }
+  const withoutQuery = trimmed.split(/[?#]/, 1)[0] ?? '';
+  const cleaned = withoutQuery.replace(/^(?:\.\/)+/, '').replace(/^\/+/, '');
+  if (cleaned.length === 0 || /^[a-z][a-z0-9+.-]*:/i.test(cleaned)) {
+    return null;
+  }
+  if (cleaned.startsWith('media/')) {
+    return cleaned.length > 'media/'.length ? `/${cleaned}` : null;
+  }
+  if (cleaned.startsWith('sources/')) {
+    return cleaned.length > 'sources/'.length ? `/${cleaned}` : null;
+  }
+  return `/media/${cleaned}`;
 }
 
 /**

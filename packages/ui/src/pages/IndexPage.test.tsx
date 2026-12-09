@@ -9,6 +9,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { MemoryRouter, useLocation, useNavigate } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ArchiveProvider } from '../context/ArchiveProvider.js';
+import * as peopleDirectoryModel from '../lib/peopleDirectoryModel.js';
 import { IndexPage } from './IndexPage.js';
 
 (globalThis as Record<string, unknown>)['IS_REACT_ACT_ENVIRONMENT'] = true;
@@ -1021,5 +1022,143 @@ describe('IndexPage People Directory (#65)', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it('memoizes archive-invariant directory base and story hooks across search keystrokes and filter changes', () => {
+    const place: Place = {
+      id: 'plc_hud',
+      slug: 'hudsonville',
+      name: 'Hudsonville',
+      full_name: 'Hudsonville, Michigan',
+      place_type: 'town',
+      parent_id: null,
+      lat: 42.87,
+      lng: -85.86,
+      historical_names: [],
+      summary: '',
+    };
+    const people: Person[] = [
+      makePerson({
+        id: 'p_henry',
+        full_name: 'Henry Alder',
+        birth_year: 1855,
+        death_year: 1928,
+        branch: 'alder',
+        media_count: 1,
+        primary_place_id: 'plc_hud',
+      }),
+      makePerson({
+        id: 'p_clara',
+        full_name: 'Clara Birch',
+        birth_year: 1821,
+        death_year: 1898,
+        branch: 'birch',
+        portrait_url: 'media/clara.jpg',
+        media_count: 1,
+      }),
+      makePerson({
+        id: 'p_living',
+        full_name: 'Sam Alder',
+        birth_year: 1991,
+        is_living: true,
+        branch: 'alder',
+        event_count: 0,
+      }),
+    ];
+    const bundle: ArchiveBundle = {
+      ...makeBundle(people, [place]),
+      events: [
+        {
+          id: 'evt_henry',
+          title: 'Cleared orchard homestead in Hudsonville',
+          scope: 'personal',
+          event_kind: 'residence_anchor',
+          category: 'homestead',
+          edtf_date: '1880',
+          display_date: '1880',
+          year: 1880,
+          time_min: 1880,
+          time_max: 1880,
+          place_id: 'plc_hud',
+          summary: '',
+          participants: [{ person_id: 'p_henry', role: 'principal' }],
+          sources: [],
+        },
+      ],
+    };
+    const config = parseKinloomConfig({
+      site: { title: 'Alder & Birch Archive', familyName: 'Alder & Birch', gedcomSourceName: 'ALDER_BIRCH' },
+      branches: [
+        { id: 'alder', label: 'Alder Line' },
+        { id: 'birch', label: 'Birch Line' },
+      ],
+      defaultBranchId: 'alder',
+    });
+
+    const archiveBaseSpy = vi.spyOn(peopleDirectoryModel, 'buildPeopleDirectoryArchiveBase');
+    const modelSpy = vi.spyOn(peopleDirectoryModel, 'buildPeopleDirectoryModel');
+
+    const container = mountElement(
+      <MemoryRouter initialEntries={['/']}>
+        <ArchiveProvider siteConfig={config} initialBundle={bundle}>
+          <IndexPage />
+        </ArchiveProvider>
+      </MemoryRouter>
+    );
+
+    expect(archiveBaseSpy).toHaveBeenCalledTimes(1);
+    const initialModelCallCount = modelSpy.mock.calls.length;
+    expect(initialModelCallCount).toBeGreaterThanOrEqual(1);
+    expect(container.textContent).toContain('Cleared orchard homestead in Hudsonville');
+
+    // Simulate multiple search keystrokes
+    const searchInput = container.querySelector<HTMLInputElement>('input[type="search"]');
+    expect(searchInput).not.toBeNull();
+    if (searchInput) {
+      for (const nextValue of ['A', 'Al', 'Ald', 'Alder', '']) {
+        setInputValue(searchInput, nextValue);
+      }
+    }
+
+    // Switch branch filter
+    const branchSelect = container.querySelector<HTMLSelectElement>(
+      'select[aria-label="Filter by family branch"]'
+    );
+    if (branchSelect) {
+      setSelectValue(branchSelect, 'birch');
+      setSelectValue(branchSelect, 'all');
+    }
+
+    // Toggle With photos filter
+    const photosBtn = container.querySelector<HTMLButtonElement>('.index-media-filter-btn');
+    act(() => {
+      photosBtn?.click();
+    });
+    act(() => {
+      photosBtn?.click();
+    });
+
+    // Switch view between A–Z and By Era
+    const azBtn = [...container.querySelectorAll<HTMLButtonElement>('button')].find(
+      (b) => b.textContent?.trim() === 'A–Z'
+    );
+    const eraBtn = [...container.querySelectorAll<HTMLButtonElement>('button')].find(
+      (b) => b.textContent?.trim() === 'By Era'
+    );
+    act(() => {
+      azBtn?.click();
+    });
+    act(() => {
+      eraBtn?.click();
+    });
+
+    // Archive-invariant base (and its storyHooks scan) must have run only once across all interactions
+    expect(archiveBaseSpy).toHaveBeenCalledTimes(1);
+    expect(modelSpy.mock.calls.length).toBeGreaterThan(initialModelCallCount);
+    const firstBase = archiveBaseSpy.mock.results[0]?.value;
+    for (const [callArg] of modelSpy.mock.calls) {
+      expect(callArg.archiveBase).toBe(firstBase);
+    }
+    expect(container.textContent).toContain('Cleared orchard homestead in Hudsonville');
   });
 });

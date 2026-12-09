@@ -116,6 +116,7 @@ export function createStoriesUiPlugin(options: StoriesUiPluginOptions = {}): Kin
     routes: [
       {
         path: basePath,
+        pageTitle: options.pageTitle?.trim() || 'Specialty Stories',
         navLabel: options.navLabel?.trim() || 'Stories',
         navMatchPrefix: basePath,
         navIcon: StoriesIcon,
@@ -125,6 +126,7 @@ export function createStoriesUiPlugin(options: StoriesUiPluginOptions = {}): Kin
       },
       {
         path: `${basePath}/:slug`,
+        pageTitle: 'Story',
         component: StoryPlayerPage,
       },
     ],

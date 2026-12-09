@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import {
+  collectLivingNames,
   compileArchive,
+  compileArchiveDual,
+  compileLivingNamePattern,
   type Narrative,
   NarrativeKindSchema,
   NarrativeSchema,
@@ -9,6 +12,7 @@ import {
   partitionPersonNarratives,
   patchCompiledBundle,
   type RawPerson,
+  redactSingleNarrative,
   serializeNarrativesYaml,
   validateArchive,
 } from '../index.js';
@@ -246,5 +250,465 @@ describe('Narrative schema, validation, privacy redaction, and person partitioni
 
     expect(patchedPublic.narratives?.[0]?.subject_person_id).toBeUndefined();
     expect(patchedPublic.narratives?.[0]?.person_ids).toEqual(['per_alice']);
+  });
+
+  it('scrubs unlinked living person names in title, summary, and body_md in redactSingleNarrative and compileArchive public mode', () => {
+    const livingPerson: RawPerson = {
+      id: 'p_liv',
+      slug: 'alice-example',
+      full_name: 'Alice Example',
+      given_name: 'Alice',
+      surname: 'Example',
+      alt_names: [],
+      sex: 'F',
+      is_living: true,
+      lineage_group: 'descendant',
+      birth_edtf: '1990-05-12',
+      death_edtf: '',
+      portrait_url: null,
+    };
+    const deceasedPerson: RawPerson = {
+      id: 'p_dec',
+      slug: 'arthur-example',
+      full_name: 'Arthur Example',
+      given_name: 'Arthur',
+      surname: 'Example',
+      alt_names: [],
+      sex: 'M',
+      is_living: false,
+      lineage_group: 'ancestor',
+      birth_edtf: '1850',
+      death_edtf: '1920',
+      portrait_url: null,
+    };
+    const unlinkedNarrative: Narrative = {
+      id: 'n_unlinked',
+      slug: 'arthur-homestead-story',
+      kind: 'biography',
+      subject_person_id: 'p_dec',
+      title: 'Arthur Example Homestead (shared by Alice Example)',
+      summary: 'Family recollection recorded by Alice Example about Arthur Example.',
+      body_md: 'Arthur Example built the barn; Alice Example preserved the ledger.',
+      person_ids: ['p_dec'],
+      place_ids: [],
+      event_ids: [],
+      source_ids: [],
+    };
+
+    const livingPattern = compileLivingNamePattern(['Alice Example']);
+    const livingIds = new Set(['p_liv']);
+
+    const redactedPublic = redactSingleNarrative(unlinkedNarrative, livingIds, livingPattern, 'public');
+    expect(redactedPublic.subject_person_id).toBe('p_dec');
+    expect(redactedPublic.person_ids).toEqual(['p_dec']);
+    expect(redactedPublic.title).toBe('Arthur Example Homestead (shared by Living)');
+    expect(redactedPublic.summary).toBe('Family recollection recorded by Living about Arthur Example.');
+    expect(redactedPublic.body_md).toBe('Arthur Example built the barn; Living preserved the ledger.');
+
+    const redactedPrivate = redactSingleNarrative(unlinkedNarrative, livingIds, livingPattern, 'private');
+    expect(redactedPrivate.title).toContain('Alice Example');
+    expect(redactedPrivate.summary).toContain('Alice Example');
+    expect(redactedPrivate.body_md).toContain('Alice Example');
+
+    const baseInput = {
+      siteConfig: TEST_CONFIG,
+      people: [deceasedPerson, livingPerson],
+      places: [],
+      events: [],
+      sources: [],
+      kinship: [],
+      narratives: [unlinkedNarrative],
+      referenceYear: 2026,
+    };
+
+    const compiledPublic = compileArchive({ ...baseInput, mode: 'public' });
+    const pubNar = compiledPublic.bundle.narratives?.find((n) => n.id === 'n_unlinked');
+    expect(pubNar?.subject_person_id).toBe('p_dec');
+    expect(pubNar?.person_ids).toEqual(['p_dec']);
+    expect(pubNar?.title).toBe('Arthur Example Homestead (shared by Living)');
+    expect(pubNar?.summary).toBe('Family recollection recorded by Living about Arthur Example.');
+    expect(pubNar?.body_md).toBe('Arthur Example built the barn; Living preserved the ledger.');
+
+    const compiledPrivate = compileArchive({ ...baseInput, mode: 'private' });
+    const privNar = compiledPrivate.bundle.narratives?.find((n) => n.id === 'n_unlinked');
+    expect(privNar?.title).toContain('Alice Example');
+    expect(privNar?.summary).toContain('Alice Example');
+    expect(privNar?.body_md).toContain('Alice Example');
+
+    const dual = compileArchiveDual(baseInput);
+    expect(dual.publicResult.bundle.narratives).toEqual(compiledPublic.bundle.narratives);
+    expect(dual.privateResult.bundle.narratives).toEqual(compiledPrivate.bundle.narratives);
+  });
+
+  it('scrubs unlinked living person names in patchCompiledBundle on narrative create/update and when a person becomes living', () => {
+    const deceasedPerson: RawPerson = {
+      id: 'p_dec',
+      slug: 'arthur-example',
+      full_name: 'Arthur Example',
+      given_name: 'Arthur',
+      surname: 'Example',
+      alt_names: [],
+      sex: 'M',
+      is_living: false,
+      lineage_group: 'ancestor',
+      birth_edtf: '1850',
+      death_edtf: '1920',
+      portrait_url: null,
+    };
+    const initiallyDeceasedRelative: RawPerson = {
+      id: 'p_target',
+      slug: 'alice-example',
+      full_name: 'Alice Example',
+      given_name: 'Alice',
+      surname: 'Example',
+      alt_names: [],
+      sex: 'F',
+      is_living: false,
+      lineage_group: 'descendant',
+      birth_edtf: '1910',
+      death_edtf: '1980',
+      portrait_url: null,
+    };
+    const existingUnlinkedNarrative: Narrative = {
+      id: 'n_existing_unlinked',
+      slug: 'existing-unlinked',
+      kind: 'family_story',
+      subject_person_id: 'p_dec',
+      title: 'Letters saved by Alice Example',
+      summary: 'Alice Example donated the family letters.',
+      body_md: 'Arthur Example wrote these letters; Alice Example transcribed them.',
+      person_ids: ['p_dec'],
+      place_ids: [],
+      event_ids: [],
+      source_ids: [],
+    };
+
+    const basePublic = compileArchive({
+      siteConfig: TEST_CONFIG,
+      mode: 'public',
+      people: [deceasedPerson, initiallyDeceasedRelative],
+      places: [],
+      events: [],
+      sources: [],
+      kinship: [],
+      narratives: [existingUnlinkedNarrative],
+      referenceYear: 2026,
+    }).bundle;
+
+    // 1. When a person transitions from deceased -> living, existing unlinked narratives are re-scrubbed.
+    const nowLivingRelative: RawPerson = {
+      ...initiallyDeceasedRelative,
+      is_living: true,
+      birth_edtf: '1990-05-12',
+      death_edtf: '',
+    };
+    const reconciledPublic = patchCompiledBundle(
+      basePublic,
+      [
+        {
+          revision_id: 2,
+          entity_type: 'person',
+          entity_id: nowLivingRelative.id,
+          action: 'update',
+          after_json: nowLivingRelative,
+        },
+      ],
+      TEST_CONFIG,
+      'public',
+      { referenceYear: 2026 }
+    );
+    const scrubbedExisting = reconciledPublic.narratives?.find((n) => n.id === 'n_existing_unlinked');
+    expect(scrubbedExisting?.title).toBe('Letters saved by Living');
+    expect(scrubbedExisting?.summary).toBe('Living donated the family letters.');
+    expect(scrubbedExisting?.body_md).toBe('Arthur Example wrote these letters; Living transcribed them.');
+    expect(scrubbedExisting?.subject_person_id).toBe('p_dec');
+    expect(scrubbedExisting?.person_ids).toEqual(['p_dec']);
+
+    // 2. Creating and updating an unlinked narrative on a real public-mode cached bundle
+    // scrubs pre-existing living names when authoritative livingNames from raw storage are supplied.
+    const publicBaseWithLiving = compileArchive({
+      siteConfig: TEST_CONFIG,
+      mode: 'public',
+      people: [deceasedPerson, nowLivingRelative],
+      places: [],
+      events: [],
+      sources: [],
+      kinship: [],
+      narratives: [],
+      referenceYear: 2026,
+    }).bundle;
+    expect(publicBaseWithLiving.people.find((p) => p.id === nowLivingRelative.id)?.full_name).toBe('Living');
+    expect(publicBaseWithLiving.people.find((p) => p.id === nowLivingRelative.id)?.alt_names).toEqual([]);
+    const authoritativeLivingNames = collectLivingNames([deceasedPerson, nowLivingRelative]);
+
+    const createdUnlinkedNarrative: Narrative = {
+      id: 'n_created_unlinked',
+      slug: 'created-unlinked',
+      kind: 'research_note',
+      subject_person_id: 'p_dec',
+      title: 'Notes from Alice Example',
+      summary: 'Alice Example reviewed the census.',
+      body_md: 'Alice Example confirmed Arthur Example lived here.',
+      person_ids: ['p_dec'],
+      place_ids: [],
+      event_ids: [],
+      source_ids: [],
+    };
+    const afterCreate = patchCompiledBundle(
+      publicBaseWithLiving,
+      [
+        {
+          revision_id: 3,
+          entity_type: 'narrative',
+          entity_id: createdUnlinkedNarrative.id,
+          action: 'create',
+          after_json: createdUnlinkedNarrative,
+        },
+      ],
+      TEST_CONFIG,
+      'public',
+      { referenceYear: 2026, livingNames: authoritativeLivingNames }
+    );
+    const createdOut = afterCreate.narratives?.find((n) => n.id === 'n_created_unlinked');
+    expect(createdOut?.title).toBe('Notes from Living');
+    expect(createdOut?.summary).toBe('Living reviewed the census.');
+    expect(createdOut?.body_md).toBe('Living confirmed Arthur Example lived here.');
+
+    const updatedUnlinkedNarrative: Narrative = {
+      ...createdUnlinkedNarrative,
+      title: 'Revised notes from Alice Example',
+      summary: 'Updated summary by Alice Example.',
+      body_md: 'Alice Example added a second footnote.',
+    };
+    const afterUpdate = patchCompiledBundle(
+      afterCreate,
+      [
+        {
+          revision_id: 4,
+          entity_type: 'narrative',
+          entity_id: updatedUnlinkedNarrative.id,
+          action: 'update',
+          after_json: updatedUnlinkedNarrative,
+        },
+      ],
+      TEST_CONFIG,
+      'public',
+      { referenceYear: 2026, livingNames: authoritativeLivingNames }
+    );
+    const updatedOut = afterUpdate.narratives?.find((n) => n.id === 'n_created_unlinked');
+    expect(updatedOut?.title).toBe('Revised notes from Living');
+    expect(updatedOut?.summary).toBe('Updated summary by Living.');
+    expect(updatedOut?.body_md).toBe('Living added a second footnote.');
+
+    // 3. Private mode preserves living names when reconciling a newly living person.
+    const basePrivate = compileArchive({
+      siteConfig: TEST_CONFIG,
+      mode: 'private',
+      people: [deceasedPerson, initiallyDeceasedRelative],
+      places: [],
+      events: [],
+      sources: [],
+      kinship: [],
+      narratives: [existingUnlinkedNarrative],
+      referenceYear: 2026,
+    }).bundle;
+    const reconciledPrivate = patchCompiledBundle(
+      basePrivate,
+      [
+        {
+          revision_id: 2,
+          entity_type: 'person',
+          entity_id: nowLivingRelative.id,
+          action: 'update',
+          after_json: nowLivingRelative,
+        },
+      ],
+      TEST_CONFIG,
+      'private',
+      { referenceYear: 2026 }
+    );
+    const privExisting = reconciledPrivate.narratives?.find((n) => n.id === 'n_existing_unlinked');
+    expect(privExisting?.title).toContain('Alice Example');
+    expect(privExisting?.summary).toContain('Alice Example');
+    expect(privExisting?.body_md).toContain('Alice Example');
+  });
+
+  it('spares deceased namesakes in unlinked public narratives while scrubbing non-colliding living names', () => {
+    const deceasedAncestor: RawPerson = {
+      id: 'p_dec',
+      slug: 'sidney-jones-1840',
+      full_name: 'Sidney Jones',
+      given_name: 'Sidney',
+      surname: 'Jones',
+      alt_names: [],
+      sex: 'M',
+      is_living: false,
+      lineage_group: 'ancestor',
+      birth_edtf: '1840',
+      death_edtf: '1912',
+      portrait_url: null,
+    };
+    const livingNamesake: RawPerson = {
+      id: 'p_liv_namesake',
+      slug: 'sidney-jones-1995',
+      full_name: 'Sidney Jones',
+      given_name: 'Sidney',
+      surname: 'Jones',
+      alt_names: [],
+      sex: 'M',
+      is_living: true,
+      lineage_group: 'descendant',
+      birth_edtf: '1995',
+      death_edtf: '',
+      portrait_url: null,
+    };
+    const livingOther: RawPerson = {
+      id: 'p_liv_other',
+      slug: 'alex-garcia',
+      full_name: 'Alex Garcia',
+      given_name: 'Alex',
+      surname: 'Garcia',
+      alt_names: [],
+      sex: 'F',
+      is_living: true,
+      lineage_group: 'descendant',
+      birth_edtf: '1990',
+      death_edtf: '',
+      portrait_url: null,
+    };
+    const ancestorBio: Narrative = {
+      id: 'n_ancestor_bio',
+      slug: 'sidney-jones-biography',
+      kind: 'biography',
+      subject_person_id: 'p_dec',
+      title: 'Biography of Sidney Jones (shared by Alex Garcia)',
+      summary: 'Life of Sidney Jones (1840-1912), transcribed by Alex Garcia.',
+      body_md: 'Sidney Jones built the mill in 1872. Alex Garcia found the deed.',
+      person_ids: ['p_dec'],
+      place_ids: [],
+      event_ids: [],
+      source_ids: [],
+    };
+    const livingLinkedNarrative: Narrative = {
+      id: 'n_living_linked',
+      slug: 'living-sidney-note',
+      kind: 'research_note',
+      subject_person_id: 'p_liv_namesake',
+      title: 'Interview with Sidney Jones',
+      summary: 'Sidney Jones shared memories.',
+      body_md: 'Sidney Jones spoke with Alex Garcia.',
+      person_ids: ['p_liv_namesake'],
+      place_ids: [],
+      event_ids: [],
+      source_ids: [],
+    };
+
+    const compiledPublic = compileArchive({
+      siteConfig: TEST_CONFIG,
+      mode: 'public',
+      people: [deceasedAncestor, livingNamesake, livingOther],
+      places: [],
+      events: [],
+      sources: [],
+      kinship: [],
+      narratives: [ancestorBio, livingLinkedNarrative],
+      referenceYear: 2026,
+    });
+
+    const pubBio = compiledPublic.bundle.narratives?.find((n) => n.id === 'n_ancestor_bio');
+    expect(pubBio?.title).toBe('Biography of Sidney Jones (shared by Living)');
+    expect(pubBio?.summary).toBe('Life of Sidney Jones (1840-1912), transcribed by Living.');
+    expect(pubBio?.body_md).toBe('Sidney Jones built the mill in 1872. Living found the deed.');
+
+    const pubLinked = compiledPublic.bundle.narratives?.find((n) => n.id === 'n_living_linked');
+    expect(pubLinked?.subject_person_id).toBeUndefined();
+    expect(pubLinked?.person_ids).toEqual([]);
+    expect(pubLinked?.title).toBe('Interview with Living');
+    expect(pubLinked?.summary).toBe('Living shared memories.');
+    expect(pubLinked?.body_md).toBe('Living spoke with Living.');
+
+    // Incremental patch on a real public-mode bundle with authoritative livingNames preserves
+    // the deceased namesake in newly created unlinked narratives while scrubbing non-colliding names.
+    const rawPeople = [deceasedAncestor, livingNamesake, livingOther];
+    const patchedCreate = patchCompiledBundle(
+      compiledPublic.bundle,
+      [
+        {
+          revision_id: 2,
+          entity_type: 'narrative',
+          entity_id: 'n_new_unlinked',
+          action: 'create',
+          after_json: {
+            id: 'n_new_unlinked',
+            slug: 'mill-deed-note',
+            kind: 'research_note',
+            subject_person_id: 'p_dec',
+            title: 'Mill deed of Sidney Jones (found by Alex Garcia)',
+            summary: 'Alex Garcia located the 1872 deed of Sidney Jones.',
+            body_md: 'Sidney Jones signed the deed; Alex Garcia scanned it.',
+            person_ids: ['p_dec'],
+            place_ids: [],
+            event_ids: [],
+            source_ids: [],
+          },
+        },
+      ],
+      TEST_CONFIG,
+      'public',
+      { referenceYear: 2026, livingNames: collectLivingNames(rawPeople) }
+    );
+    const patchedNew = patchedCreate.narratives?.find((n) => n.id === 'n_new_unlinked');
+    expect(patchedNew?.title).toBe('Mill deed of Sidney Jones (found by Living)');
+    expect(patchedNew?.summary).toBe('Living located the 1872 deed of Sidney Jones.');
+    expect(patchedNew?.body_md).toBe('Sidney Jones signed the deed; Living scanned it.');
+
+    // Transitioning a descendant namesake from deceased -> living must not clobber the deceased ancestor's bio.
+    const baseBeforeTransition = compileArchive({
+      siteConfig: TEST_CONFIG,
+      mode: 'public',
+      people: [
+        deceasedAncestor,
+        { ...livingNamesake, is_living: false, birth_edtf: '1900', death_edtf: '1970' },
+      ],
+      places: [],
+      events: [],
+      sources: [],
+      kinship: [],
+      narratives: [
+        {
+          id: 'n_pure_bio',
+          slug: 'pure-bio',
+          kind: 'biography',
+          subject_person_id: 'p_dec',
+          title: 'Biography of Sidney Jones',
+          summary: 'Life of Sidney Jones (1840-1912).',
+          body_md: 'Sidney Jones built the mill in 1872.',
+          person_ids: ['p_dec'],
+          place_ids: [],
+          event_ids: [],
+          source_ids: [],
+        },
+      ],
+      referenceYear: 2026,
+    }).bundle;
+    const afterTransition = patchCompiledBundle(
+      baseBeforeTransition,
+      [
+        {
+          revision_id: 3,
+          entity_type: 'person',
+          entity_id: livingNamesake.id,
+          action: 'update',
+          after_json: livingNamesake,
+        },
+      ],
+      TEST_CONFIG,
+      'public',
+      { referenceYear: 2026 }
+    );
+    const transitionedBio = afterTransition.narratives?.find((n) => n.id === 'n_pure_bio');
+    expect(transitionedBio?.title).toBe('Biography of Sidney Jones');
+    expect(transitionedBio?.summary).toBe('Life of Sidney Jones (1840-1912).');
+    expect(transitionedBio?.body_md).toBe('Sidney Jones built the mill in 1872.');
   });
 });

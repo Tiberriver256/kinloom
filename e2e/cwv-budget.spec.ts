@@ -220,18 +220,18 @@ const CWV_ROUTES: readonly CwvRouteTarget[] = [
       await expect(page.getByRole('group', { name: /family tree chart/ })).toBeVisible();
     },
     runInteraction: async (page) => {
-      await page.getByRole('button', { name: 'Inspect Abraham Lincoln', exact: true }).click();
+      await page.getByRole('button', { name: /^Abraham Lincoln/ }).click();
     },
   },
   {
     name: 'map',
     path: '/map',
     waitForReady: async (page) => {
-      await expect(page.getByLabel('Filter migration map by person')).toBeVisible();
+      await expect(page.getByLabel('Trace:')).toBeVisible();
       await expect(page.locator('.map-canvas')).toBeVisible();
     },
     runInteraction: async (page) => {
-      await page.getByLabel('Filter migration map by person').focus();
+      await page.getByLabel('Trace:').focus();
     },
   },
   {
