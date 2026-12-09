@@ -992,6 +992,7 @@ describe('Archive Orientation calm copy, deduplicated chrome, and ArrowLeft / Ar
     await waitFor(() => mounted.container.querySelector('[data-testid="tutorial-modal"]') !== null);
     const modal = mounted.container.querySelector<HTMLDialogElement>('[data-testid="tutorial-modal"]');
     expect(modal).not.toBeNull();
+
     const header = modal?.querySelector('header');
     expect(header?.textContent).toContain('Archive Orientation · 0 of 5 complete');
     expect(header?.textContent).not.toContain('Reading Room');
