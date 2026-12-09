@@ -521,6 +521,7 @@ export function buildBookInteriorCss(geom: BookInteriorGeometry, proofMarks: boo
   const isNarrowPortrait = geom.trimWidthIn <= 6.8;
   const isMediumWidth = geom.trimWidthIn <= 8.8;
   const isCompactHeight = geom.trimHeightIn <= 7.5;
+  const isTallPortrait = !isNarrowPortrait && geom.trimHeightIn >= 10.0;
 
   const innerPadIn = Number(
     (bleedIn + Math.max(geom.insideGutterIn, isNarrowPortrait ? 0.65 : 0.875)).toFixed(4)
@@ -537,14 +538,14 @@ export function buildBookInteriorCss(geom: BookInteriorGeometry, proofMarks: boo
   const dossierGap = isNarrowPortrait ? '0.18in' : isMediumWidth ? '0.28in' : '0.36in';
   const tocGridCols = isNarrowPortrait ? '1fr' : '1fr 1fr';
   const prefaceGridCols = isNarrowPortrait ? '1fr' : '1.45fr 1fr';
-  const gazetteerCols = isNarrowPortrait ? '1fr 1fr' : isMediumWidth ? 'repeat(2, 1fr)' : 'repeat(3, 1fr)';
+  const gazetteerCols = geom.trimWidthIn <= 9.2 ? 'repeat(2, 1fr)' : 'repeat(3, 1fr)';
   const indexColCount = isMediumWidth ? 2 : 3;
   const endnoteColCount = isNarrowPortrait ? 1 : 2;
   const bioContColCount = isNarrowPortrait ? 1 : 2;
   const rosterColCount = isNarrowPortrait ? 2 : 3;
   const milestoneCols = isNarrowPortrait ? 'repeat(2, 1fr)' : 'repeat(3, 1fr)';
-  const plateHeroCols = isNarrowPortrait ? '1fr' : '1.75fr 1fr';
-  const plateMultiCols = isNarrowPortrait ? '1fr' : 'repeat(2, 1fr)';
+  const plateHeroCols = isNarrowPortrait || isTallPortrait ? '1fr' : '1.75fr 1fr';
+  const plateMultiCols = isNarrowPortrait || isTallPortrait ? '1fr' : 'repeat(2, 1fr)';
 
   return `
     @page {
@@ -882,6 +883,14 @@ export function buildBookInteriorCss(geom: BookInteriorGeometry, proofMarks: boo
       gap: ${isNarrowPortrait ? '14pt' : '0.48in'};
       margin-top: 4pt;
     }
+    .toc-grid.toc-single-col {
+      grid-template-columns: 1fr;
+      max-width: 6.35in;
+      gap: 16pt;
+    }
+    .toc-grid.toc-spacious {
+      padding-top: 10pt;
+    }
     .toc-group-label {
       font-size: 7.8pt;
       letter-spacing: 0.18em;
@@ -891,7 +900,16 @@ export function buildBookInteriorCss(geom: BookInteriorGeometry, proofMarks: boo
       padding-bottom: 3pt;
       margin: 0 0 8pt;
     }
+    .toc-grid.toc-spacious .toc-group-label {
+      font-size: 8.2pt;
+      padding-bottom: 4pt;
+      margin-bottom: 9pt;
+    }
     .toc-group + .toc-group { margin-top: 14pt; }
+    .toc-grid.toc-spacious .toc-group + .toc-group { margin-top: 18pt; }
+    .toc-row-block {
+      break-inside: avoid;
+    }
     .toc-row {
       display: flex;
       align-items: baseline;
@@ -900,6 +918,21 @@ export function buildBookInteriorCss(geom: BookInteriorGeometry, proofMarks: boo
       font-size: 9.2pt;
       line-height: 1.35;
       break-inside: avoid;
+    }
+    .toc-grid.toc-spacious .toc-row {
+      font-size: 10pt;
+      line-height: 1.44;
+      margin-bottom: 7pt;
+    }
+    .toc-chapter-sub {
+      padding-left: 28pt;
+      margin: -3.5pt 0 8.5pt;
+      font-size: 8.4pt;
+      line-height: 1.35;
+      font-style: italic;
+      color: #5C5549;
+      max-width: 92%;
+      text-indent: 0;
     }
     .toc-chapter-num {
       font-size: 8pt;
@@ -928,14 +961,24 @@ export function buildBookInteriorCss(geom: BookInteriorGeometry, proofMarks: boo
     /* Preface & Methodology: Classic Bringhurst Paragraph Rhythm (First-line indent, 0 vertical gap) */
     .preface-grid {
       display: grid;
-      grid-template-columns: ${prefaceGridCols};
-      gap: ${isNarrowPortrait ? '7pt' : '0.45in'};
+      grid-template-columns: ${isTallPortrait ? '1fr' : prefaceGridCols};
+      gap: ${isTallPortrait ? '20pt' : isNarrowPortrait ? '7pt' : '0.45in'};
+      ${isTallPortrait ? 'padding-top: 4pt;' : ''}
+    }
+    ${
+      isTallPortrait
+        ? `.preface-prose {
+      column-count: 2;
+      column-gap: 0.36in;
+      column-fill: balance;
+    }`
+        : ''
     }
     .preface-prose p {
       margin: 0;
       text-indent: 0;
-      font-size: ${isNarrowPortrait ? '8.9pt' : '10pt'};
-      line-height: ${isNarrowPortrait ? '1.38' : '1.52'};
+      font-size: ${isTallPortrait ? '10.1pt' : isNarrowPortrait ? '8.9pt' : '10pt'};
+      line-height: ${isTallPortrait ? '1.55' : isNarrowPortrait ? '1.38' : '1.52'};
       text-align: justify;
       hyphens: auto;
       orphans: 3;
@@ -956,16 +999,27 @@ export function buildBookInteriorCss(geom: BookInteriorGeometry, proofMarks: boo
       margin-bottom: -2pt;
     }
     .preface-aside {
-      border-left: ${isNarrowPortrait ? 'none' : '0.6pt solid #D4C8B4'};
-      border-top: ${isNarrowPortrait ? '0.6pt solid #D4C8B4' : 'none'};
-      padding-left: ${isNarrowPortrait ? '0' : '0.28in'};
-      padding-top: ${isNarrowPortrait ? '6pt' : '0'};
+      ${
+        isTallPortrait
+          ? `display: grid;
+      grid-template-columns: 1.12fr 1fr;
+      gap: 0.38in;
+      align-items: start;`
+          : ''
+      }
+      border-left: ${isNarrowPortrait || isTallPortrait ? 'none' : '0.6pt solid #D4C8B4'};
+      border-top: ${isNarrowPortrait || isTallPortrait ? '0.6pt solid #D4C8B4' : 'none'};
+      padding-left: ${isNarrowPortrait || isTallPortrait ? '0' : '0.28in'};
+      padding-top: ${isTallPortrait ? '16pt' : isNarrowPortrait ? '6pt' : '0'};
+    }
+    .preface-aside-block {
+      min-width: 0;
     }
     .metrics-ledger {
       width: 100%;
       border-collapse: collapse;
-      margin-bottom: ${isNarrowPortrait ? '6pt' : '14pt'};
-      font-size: ${isNarrowPortrait ? '8.1pt' : '9pt'};
+      margin-bottom: ${isTallPortrait ? '0' : isNarrowPortrait ? '6pt' : '14pt'};
+      font-size: ${isTallPortrait ? '9.1pt' : isNarrowPortrait ? '8.1pt' : '9pt'};
     }
     .metrics-ledger th {
       font-family: ${ARCHIVAL_MONO_STACK};
@@ -985,7 +1039,7 @@ export function buildBookInteriorCss(geom: BookInteriorGeometry, proofMarks: boo
       font-variant-numeric: tabular-nums;
     }
     .metrics-ledger td {
-      padding: ${isNarrowPortrait ? '1.8pt 0' : '3.5pt 0'};
+      padding: ${isTallPortrait ? '4.2pt 0' : isNarrowPortrait ? '1.8pt 0' : '3.5pt 0'};
       border-bottom: 0.5pt solid #E3DCCD;
       border-left: none;
       border-right: none;
@@ -1002,8 +1056,8 @@ export function buildBookInteriorCss(geom: BookInteriorGeometry, proofMarks: boo
       margin: ${isNarrowPortrait ? '3pt 0 0' : '6pt 0 0'};
       padding: 0;
       list-style: none;
-      font-size: ${isNarrowPortrait ? '7.9pt' : '8.6pt'};
-      line-height: ${isNarrowPortrait ? '1.30' : '1.44'};
+      font-size: ${isTallPortrait ? '8.7pt' : isNarrowPortrait ? '7.9pt' : '8.6pt'};
+      line-height: ${isTallPortrait ? '1.46' : isNarrowPortrait ? '1.30' : '1.44'};
       color: #3E3A34;
     }
     .confidence-list li {
@@ -1011,7 +1065,7 @@ export function buildBookInteriorCss(geom: BookInteriorGeometry, proofMarks: boo
       grid-template-columns: 0.82in 1fr;
       gap: 8pt;
       align-items: start;
-      margin-bottom: ${isNarrowPortrait ? '3pt' : '6pt'};
+      margin-bottom: ${isTallPortrait ? '8pt' : isNarrowPortrait ? '3pt' : '6pt'};
       break-inside: avoid;
     }
 
@@ -1126,6 +1180,38 @@ export function buildBookInteriorCss(geom: BookInteriorGeometry, proofMarks: boo
       color: #5C5549;
       white-space: nowrap;
       text-align: right;
+    }
+    .chapter-roster-cards {
+      display: grid;
+      grid-template-columns: ${isNarrowPortrait ? '1fr' : '1fr 1fr'};
+      gap: 8pt 16pt;
+      margin-top: 4pt;
+    }
+    .chapter-roster-cards.roster-cards-single {
+      grid-template-columns: 1fr;
+      max-width: 5.8in;
+    }
+    .roster-card {
+      padding: 7pt 9pt;
+      border-left: 1.5pt solid #B08D57;
+      background: rgba(242, 236, 224, 0.42);
+      break-inside: avoid;
+    }
+    .roster-card-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+      gap: 8pt;
+      font-weight: 700;
+      font-size: 9.4pt;
+      color: #1B2A4A;
+    }
+    .roster-card-meta {
+      margin: 2pt 0 0;
+      font-size: 8.0pt;
+      line-height: 1.35;
+      color: #5C5549;
+      text-indent: 0;
     }
 
     /* Biographical Dossier: Modular Museum Grid */
@@ -1448,7 +1534,7 @@ export function buildBookInteriorCss(geom: BookInteriorGeometry, proofMarks: boo
     .proof-exhibit-rail .proof-exhibit-frame img {
       width: auto;
       max-width: 100%;
-      max-height: ${isCompactHeight ? '1.45in' : '1.82in'};
+      max-height: ${isNarrowPortrait ? '1.28in' : isCompactHeight ? '1.20in' : '1.80in'};
       object-fit: contain;
     }
     .proof-exhibit-opener .proof-exhibit-frame img {
@@ -1588,18 +1674,20 @@ export function buildBookInteriorCss(geom: BookInteriorGeometry, proofMarks: boo
     .plate-hero-grid {
       display: grid;
       grid-template-columns: ${plateHeroCols};
-      gap: ${isNarrowPortrait ? '0.18in' : '0.38in'};
+      gap: ${isNarrowPortrait ? '0.18in' : isTallPortrait ? '0.20in' : '0.38in'};
       height: 100%;
       align-items: center;
+      ${isTallPortrait ? 'align-content: center;' : ''}
       break-inside: avoid;
     }
     .plate-multi-grid {
       display: grid;
       grid-template-columns: ${plateMultiCols};
-      gap: ${isNarrowPortrait ? '0.16in' : '0.32in'};
+      gap: ${isNarrowPortrait ? '0.16in' : isTallPortrait ? '0.28in' : '0.32in'};
       height: ${isNarrowPortrait ? 'auto' : '100%'};
       align-items: start;
-      padding-top: ${isNarrowPortrait ? '2pt' : '6pt'};
+      ${isTallPortrait ? 'align-content: center;' : ''}
+      padding-top: ${isNarrowPortrait || isCompactHeight ? '2pt' : '6pt'};
     }
     .plate-card-inner {
       margin: 0 auto;
@@ -1614,7 +1702,8 @@ export function buildBookInteriorCss(geom: BookInteriorGeometry, proofMarks: boo
     .plate-mat-frame {
       background: #F4F1EA;
       border: 0.55pt solid #C8C1B4;
-      padding: ${isNarrowPortrait ? '6pt 6pt 8pt' : '10pt 10pt 14pt'};
+      padding: ${isNarrowPortrait || isCompactHeight ? '6pt 6pt 8pt' : '10pt 10pt 14pt'};
+      ${isCompactHeight ? 'min-height: 1.35in;' : ''}
       width: fit-content;
       margin: 0 auto;
       display: flex;
@@ -1642,7 +1731,7 @@ export function buildBookInteriorCss(geom: BookInteriorGeometry, proofMarks: boo
     .plate-hero-grid .plate-mat-frame img {
       display: block;
       max-width: 100%;
-      max-height: ${isNarrowPortrait ? '3.4in' : isCompactHeight ? '3.7in' : '4.9in'};
+      max-height: ${isNarrowPortrait ? '3.4in' : isCompactHeight ? '3.7in' : isTallPortrait ? '5.1in' : '4.9in'};
       object-fit: contain;
       border: 0.5pt solid #C8C1B4;
       outline: 1px solid rgba(26, 29, 35, 0.10);
@@ -1651,7 +1740,7 @@ export function buildBookInteriorCss(geom: BookInteriorGeometry, proofMarks: boo
     .plate-multi-grid .plate-mat-frame img {
       display: block;
       max-width: 100%;
-      max-height: ${isNarrowPortrait ? '1.62in' : isCompactHeight ? '2.4in' : '3.1in'};
+      max-height: ${isNarrowPortrait ? '1.42in' : isCompactHeight ? '1.72in' : isTallPortrait ? '3.05in' : '3.1in'};
       object-fit: contain;
       border: 0.5pt solid #C8C1B4;
       outline: 1px solid rgba(26, 29, 35, 0.10);
@@ -1672,25 +1761,25 @@ export function buildBookInteriorCss(geom: BookInteriorGeometry, proofMarks: boo
     }
     .plate-title {
       margin: 0;
-      font-size: ${isNarrowPortrait ? '9.2pt' : '10.5pt'};
-      line-height: 1.30;
+      font-size: ${isNarrowPortrait || isCompactHeight ? '9.2pt' : '10.5pt'};
+      line-height: ${isCompactHeight ? '1.25' : '1.30'};
       font-weight: 600;
       color: #1B2A4A;
     }
     .plate-context {
-      margin: 0;
+      margin: 2.5pt 0 0;
       text-indent: 0;
-      font-size: 8.8pt;
-      line-height: 1.45;
-      color: #2B2F36;
+      font-size: ${isNarrowPortrait || isCompactHeight ? '7.8pt' : '8.2pt'};
+      line-height: 1.33;
+      color: #3E3A33;
       orphans: 3;
       widows: 3;
     }
     .plate-provenance {
       margin: 0;
       text-indent: 0;
-      font-size: ${isNarrowPortrait ? '7.1pt' : '7.8pt'};
-      line-height: ${isNarrowPortrait ? '1.30' : '1.38'};
+      font-size: ${isNarrowPortrait || isCompactHeight ? '7.1pt' : '7.8pt'};
+      line-height: ${isCompactHeight ? '1.26' : isNarrowPortrait ? '1.30' : '1.38'};
       font-style: italic;
       color: #5C5549;
       overflow-wrap: anywhere;
@@ -1701,6 +1790,30 @@ export function buildBookInteriorCss(geom: BookInteriorGeometry, proofMarks: boo
       font-size: 6.8pt;
       color: #7A746A;
       letter-spacing: 0.04em;
+    }
+    ${
+      isTallPortrait
+        ? `.plate-hero-grid .plate-mat-frame {
+      min-height: 4.2in;
+    }
+    .plate-hero-grid .plate-label {
+      max-width: 5.6in;
+      margin: 0 auto;
+    }
+    .plate-multi-grid .plate-card-inner,
+    .plate-multi-grid > div {
+      width: 100%;
+      display: grid;
+      grid-template-columns: 1.46fr 1fr;
+      gap: 0.26in;
+      align-items: center;
+    }
+    .plate-multi-grid .plate-mat-frame {
+      width: 100%;
+      min-height: 2.45in;
+      padding: 10pt 10pt 12pt;
+    }`
+        : ''
     }
 
     /* Historical Place Gazetteer (Atomic Cards) */
@@ -1811,12 +1924,15 @@ export function buildBookInteriorCss(geom: BookInteriorGeometry, proofMarks: boo
       padding-left: 1.9em;
       text-indent: -1.9em;
       margin-bottom: 6pt;
-      break-inside: avoid;
-      page-break-inside: avoid;
+      break-inside: auto;
       overflow-wrap: anywhere;
       word-break: break-word;
       orphans: 3;
       widows: 3;
+    }
+    .endnotes-list li.endnote-cont {
+      padding-left: 1.9em;
+      text-indent: 0;
     }
     .endnote-num {
       display: inline-block;

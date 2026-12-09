@@ -10,6 +10,7 @@ import {
 } from '@kinloom/core';
 import {
   cleanPersonDisplayName,
+  formatInlineProofCaption,
   type RenderedNarrativeBlock,
   restoreNordicPlaceDiacritics,
 } from './bookFormatting.js';
@@ -1307,9 +1308,78 @@ export function packPedigreeChartsIntoPlates(
 }
 
 /**
- * Paginates archival endnotes dynamically by estimated wrapped line budget across
- * a 2-column landscape page so long Evidence Explained citations NEVER clip mid-sentence
- * or silently drop notes across page breaks.
+ * Estimates wrapped line count for a hanging-indented archival endnote (`padding-left: 1.9em;
+ * text-indent: -1.9em; overflow-wrap: anywhere; word-break: break-word; margin-bottom: 6pt`),
+ * accounting for word boundaries, narrower continuation lines, and long URL/ARK/DOI wrapping.
+ */
+function estimateWrappedEndnoteLines(text: string, charsPerLine: number): number {
+  const firstCap = Math.max(16, charsPerLine);
+  const hangCap = Math.max(14, charsPerLine - 4);
+  const paragraphs = text.split(/\r?\n/);
+  let totalWrappedLines = 0;
+
+  for (const rawPara of paragraphs) {
+    const trimmed = rawPara.trim();
+    if (!trimmed) {
+      continue;
+    }
+    const tokens = trimmed.split(/\s+/).filter(Boolean);
+    let paraLines = 1;
+    let colUsed = 0;
+    let curCap = firstCap;
+
+    for (const tok of tokens) {
+      const spaceNeeded = colUsed === 0 ? 0 : 1;
+      if (colUsed + spaceNeeded + tok.length <= curCap) {
+        colUsed += spaceNeeded + tok.length;
+        continue;
+      }
+
+      const isLongOrUrlToken =
+        tok.length > hangCap || /^(?:https?:\/\/|ark:\/|doi:|10\.\d{4,9}\/)/i.test(tok);
+
+      if (!isLongOrUrlToken) {
+        paraLines += 1;
+        curCap = hangCap;
+        colUsed = tok.length;
+        continue;
+      }
+
+      // Long URL/ARK/DOI or unbroken token under `overflow-wrap: anywhere; word-break: break-word`
+      const naturalPrefixMatch = /^[^/?=&#-]{1,}[/?=&#-]/.exec(tok);
+      const minFirstChunk = naturalPrefixMatch ? naturalPrefixMatch[0].length : Math.min(8, tok.length);
+      const remOnCurrent = colUsed === 0 ? curCap : curCap - colUsed - 1;
+
+      let remainingTok = tok.length;
+      if (colUsed > 0 && remOnCurrent < minFirstChunk) {
+        paraLines += 1;
+        curCap = hangCap;
+        colUsed = 0;
+      } else if (remOnCurrent > 0) {
+        const take = Math.min(remOnCurrent, remainingTok);
+        colUsed = (colUsed === 0 ? 0 : colUsed + 1) + take;
+        remainingTok -= take;
+      }
+
+      while (remainingTok > 0) {
+        paraLines += 1;
+        curCap = hangCap;
+        const take = Math.min(curCap, remainingTok);
+        colUsed = take;
+        remainingTok -= take;
+      }
+    }
+
+    totalWrappedLines += paraLines;
+  }
+
+  return Math.max(2, totalWrappedLines + 1);
+}
+
+/**
+ * Paginates archival endnotes dynamically by estimated word/URL-wrapped line budget across
+ * multi-column pages so long Evidence Explained citations NEVER clip mid-sentence
+ * or strand sparse runt tail pages (`< 0.45 * maxLinesPerPage`).
  */
 export function paginateEndnotesByLineBudget<T>(
   items: readonly T[],
@@ -1320,34 +1390,84 @@ export function paginateEndnotesByLineBudget<T>(
     readonly maxItemsPerPage?: number;
   }
 ): Array<{ readonly startNum: number; readonly items: readonly T[] }> {
+  if (items.length === 0) {
+    return [];
+  }
   const charsPerLine = options?.charsPerLine ?? 48;
   const maxLinesPerPage = options?.maxLinesPerPage ?? 52;
   const maxItemsPerPage = options?.maxItemsPerPage ?? 16;
-  const pages: Array<{ readonly startNum: number; readonly items: readonly T[] }> = [];
-  let curItems: T[] = [];
-  let curStart = 1;
-  let curLines = 0;
+
+  interface EndnoteBucket {
+    readonly items: T[];
+    readonly itemLines: number[];
+    totalLines: number;
+  }
+
+  const buckets: EndnoteBucket[] = [];
+  let curBucket: EndnoteBucket = { items: [], itemLines: [], totalLines: 0 };
 
   items.forEach((item, idx) => {
     const text = getPlainText(item, idx);
-    const estLines = Math.max(2, Math.ceil(text.length / charsPerLine) + 1);
+    const estLines = estimateWrappedEndnoteLines(text, charsPerLine);
     if (
-      curItems.length > 0 &&
-      (curLines + estLines > maxLinesPerPage || curItems.length >= maxItemsPerPage)
+      curBucket.items.length > 0 &&
+      (curBucket.totalLines + estLines > maxLinesPerPage || curBucket.items.length >= maxItemsPerPage)
     ) {
-      pages.push({ startNum: curStart, items: curItems });
-      curStart = idx + 1;
-      curItems = [item];
-      curLines = estLines;
+      buckets.push(curBucket);
+      curBucket = { items: [item], itemLines: [estLines], totalLines: estLines };
     } else {
-      curItems.push(item);
-      curLines += estLines;
+      curBucket.items.push(item);
+      curBucket.itemLines.push(estLines);
+      curBucket.totalLines += estLines;
     }
   });
-  if (curItems.length > 0) {
-    pages.push({ startNum: curStart, items: curItems });
+  if (curBucket.items.length > 0) {
+    buckets.push(curBucket);
   }
-  return pages;
+
+  // Backward tail rebalancing when the final page has `< 0.45 * maxLinesPerPage`
+  const minHealthyLines = 0.45 * maxLinesPerPage;
+  const finalBucket = buckets[buckets.length - 1];
+  if (buckets.length >= 2 && finalBucket && finalBucket.totalLines < minHealthyLines) {
+    for (let p = buckets.length - 1; p >= 1; p -= 1) {
+      const right = buckets[p];
+      const left = buckets[p - 1];
+      if (!right || !left || right.totalLines >= minHealthyLines) {
+        break;
+      }
+      while (left.items.length > 1) {
+        const moveLines = left.itemLines[left.itemLines.length - 1];
+        const moveItem = left.items[left.items.length - 1];
+        if (moveLines === undefined || moveItem === undefined) {
+          break;
+        }
+        if (right.items.length + 1 > maxItemsPerPage || right.totalLines + moveLines > maxLinesPerPage) {
+          break;
+        }
+        const nextLeftLines = left.totalLines - moveLines;
+        const nextRightLines = right.totalLines + moveLines;
+        const improvesBalance =
+          Math.abs(nextLeftLines - nextRightLines) < Math.abs(left.totalLines - right.totalLines);
+        const liftsRuntSafely = right.totalLines < minHealthyLines && nextLeftLines >= minHealthyLines;
+        if (!improvesBalance && !liftsRuntSafely) {
+          break;
+        }
+        left.items.pop();
+        left.itemLines.pop();
+        left.totalLines = nextLeftLines;
+        right.items.unshift(moveItem);
+        right.itemLines.unshift(moveLines);
+        right.totalLines = nextRightLines;
+      }
+    }
+  }
+
+  let nextStartNum = 1;
+  return buckets.map((bucket) => {
+    const startNum = nextStartNum;
+    nextStartNum += bucket.items.length;
+    return { startNum, items: bucket.items };
+  });
 }
 
 /**
@@ -1419,6 +1539,19 @@ export interface ContinuationPagePlan {
     | { readonly type: 'proof'; readonly exhibit: SelectedInlineProofExhibit }
   )[];
   readonly includeOverflowEvents: boolean;
+  readonly eventStartIndex: number;
+  readonly eventCount: number;
+}
+
+export type ContinuationPlanItem = ContinuationPagePlan['items'][number];
+
+export interface ContinuationGeometryConfig {
+  readonly colCount: 1 | 2;
+  readonly charsPerColLine: number;
+  readonly contentWidthPt: number;
+  readonly colWidthPt: number;
+  readonly isCompactHeight: boolean;
+  readonly isNarrowPortrait: boolean;
 }
 
 export function parseImageBytesDimensions(bytes: Uint8Array): ImageDimensions | null {
@@ -1827,12 +1960,245 @@ export function selectInlineBiographyProofMedia(params: {
   };
 }
 
+function extractVisibleBlockMetrics(
+  html: string,
+  fallbackPlain: string
+): { readonly visibleChars: number; readonly calloutCount: number } {
+  if (!html) {
+    return { visibleChars: fallbackPlain.length, calloutCount: 0 };
+  }
+  const calloutMatches = html.match(/class="fig-callout"/g);
+  const calloutCount = calloutMatches ? calloutMatches.length : 0;
+  const stripped = html
+    .replace(/<[^>]+>/g, '')
+    .replace(/&(?:nbsp|#160|#xA0);/gi, ' ')
+    .replace(/&(?:amp|lt|gt|quot|apos|#\d+|#x[0-9a-f]+);/gi, 'x');
+  return {
+    visibleChars: Math.max(fallbackPlain.length, stripped.length),
+    calloutCount,
+  };
+}
+
+function estimateContinuationProofPt(
+  ex: SelectedInlineProofExhibit,
+  geom: ContinuationGeometryConfig
+): number {
+  const rawCap = ex.media.caption || ex.media.kind.replaceAll('_', ' ');
+  const cleanCap = formatInlineProofCaption(rawCap);
+  const provChars = Math.min(
+    140,
+    (ex.media.provenance ? ex.media.provenance.length : 0) + (ex.media.date_edtf ? 12 : 0)
+  );
+
+  if (ex.layout === 'panoramic-strip') {
+    const ar = Math.min(6.0, Math.max(1.5, ex.aspectRatio || 2.6));
+    const innerW = Math.max(160, geom.contentWidthPt - 19);
+    const maxImgH = (geom.isCompactHeight ? 1.65 : 2.15) * 72;
+    const imgH = Math.min(maxImgH, innerW / ar);
+    const capCharsPerLine = Math.max(24, Math.floor(innerW / 4.2));
+    const provCharsPerLine = Math.max(24, Math.floor(innerW / 4.1));
+    const provH = provChars > 0 ? Math.ceil(provChars / provCharsPerLine) * 8.4 + 1.5 : 0;
+    const capH = 3.5 + Math.max(1, Math.ceil(Math.max(12, cleanCap.length) / capCharsPerLine)) * 10.5;
+    return 35 + imgH + 18.5 + provH + capH;
+  }
+
+  if (ex.layout === 'portrait-card') {
+    const ar = Math.min(1.4, Math.max(0.35, ex.aspectRatio || 0.76));
+    const innerW = Math.max(120, geom.colWidthPt - 17);
+    const cssMaxW = (geom.isNarrowPortrait ? 1.75 : 2.35) * 72;
+    const cssMaxH = (geom.isCompactHeight ? 2.15 : 2.85) * 72;
+    const imgH = Math.min(cssMaxH, cssMaxW / ar);
+    const imgW = imgH * ar;
+    const sideCapW = Math.max(38, innerW - imgW - 9);
+    const sideCharsPerLine = Math.max(9, Math.floor(sideCapW / 4.25));
+    const sideProvH = provChars > 0 ? Math.ceil(provChars / sideCharsPerLine) * 8.4 + 1.5 : 0;
+    const sideCapH = 3.5 + Math.max(1, Math.ceil(Math.max(12, cleanCap.length) / sideCharsPerLine)) * 10.5;
+    const sideFigH = 14 + sideProvH + sideCapH;
+    return 27 + Math.max(imgH, sideFigH);
+  }
+
+  // `landscape-card` (`.proof-exhibit-card` stacked image + caption inside a single column)
+  const ar = Math.min(3.0, Math.max(0.8, ex.aspectRatio || 1.45));
+  const innerW = Math.max(120, geom.colWidthPt - 16);
+  const maxImgH = (geom.isCompactHeight ? 1.95 : 2.55) * 72;
+  const imgH = Math.min(maxImgH, innerW / ar);
+  const capCharsPerLine = Math.max(22, Math.floor(innerW / 4.2));
+  const provCharsPerLine = Math.max(22, Math.floor(innerW / 4.1));
+  const provH = provChars > 0 ? Math.ceil(provChars / provCharsPerLine) * 8.4 + 1.5 : 0;
+  const capH = 3.5 + Math.max(1, Math.ceil(Math.max(12, cleanCap.length) / capCharsPerLine)) * 10.5;
+  return 26 + imgH + 18.5 + provH + capH;
+}
+
+function simulateTwoColumnSegmentPt(
+  segItems: readonly ContinuationPlanItem[],
+  geom: ContinuationGeometryConfig
+): number {
+  if (segItems.length === 0) {
+    return 0;
+  }
+  const chunks: number[] = [];
+  let pendingHeadingPt = 0;
+  const lineHeightPt = 13.6;
+  const headCharsPerLine = Math.max(20, Math.floor(geom.charsPerColLine * 0.74));
+
+  for (let idx = 0; idx < segItems.length; idx += 1) {
+    const item = segItems[idx];
+    if (!item) continue;
+    const prev = idx > 0 ? segItems[idx - 1] : undefined;
+    const hasIndent = prev?.type === 'block' && prev.block.kind === 'paragraph';
+
+    if (item.type === 'block' && item.block.kind === 'heading') {
+      const topMargin = idx === 0 && pendingHeadingPt === 0 ? 0 : 9;
+      const hLines = Math.max(1, Math.ceil(item.block.plainText.length / headCharsPerLine));
+      pendingHeadingPt += topMargin + hLines * 11.5 + 4;
+      continue;
+    }
+
+    if (item.type === 'block' && item.block.kind === 'blockquote') {
+      const { visibleChars, calloutCount } = extractVisibleBlockMetrics(
+        item.block.html,
+        item.block.plainText
+      );
+      const qLines = Math.max(
+        2,
+        Math.ceil((visibleChars + calloutCount * 4) / Math.max(28, geom.charsPerColLine - 6))
+      );
+      chunks.push(pendingHeadingPt + qLines * 13.7 + 13);
+      pendingHeadingPt = 0;
+      continue;
+    }
+
+    if (item.type === 'block') {
+      const { visibleChars, calloutCount } = extractVisibleBlockMetrics(
+        item.block.html,
+        item.block.plainText
+      );
+      const effChars = visibleChars + (hasIndent ? 3 : 0) + calloutCount * 4;
+      const lines = Math.max(1, Math.ceil(effChars / geom.charsPerColLine));
+      if (lines <= 5) {
+        // `orphans: 3; widows: 3` makes <= 5-line paragraphs unsplittable across columns
+        chunks.push(pendingHeadingPt + lines * lineHeightPt);
+      } else {
+        chunks.push(pendingHeadingPt + 3 * lineHeightPt);
+        for (let l = 0; l < lines - 6; l += 1) {
+          chunks.push(lineHeightPt);
+        }
+        chunks.push(3 * lineHeightPt);
+      }
+      pendingHeadingPt = 0;
+      continue;
+    }
+
+    // Non-panoramic proof exhibit (`break-inside: avoid` atomic block)
+    const proofH = estimateContinuationProofPt(item.exhibit, geom);
+    chunks.push(pendingHeadingPt + proofH);
+    pendingHeadingPt = 0;
+  }
+
+  if (pendingHeadingPt > 0) {
+    if (chunks.length > 0) {
+      chunks[chunks.length - 1] = (chunks[chunks.length - 1] ?? 0) + pendingHeadingPt;
+    } else {
+      chunks.push(pendingHeadingPt);
+    }
+  }
+
+  const total = chunks.reduce((acc, c) => acc + c, 0);
+  let bestTallerCol = total;
+  let col1Sum = 0;
+  for (const chunk of chunks) {
+    col1Sum += chunk;
+    const taller = Math.max(col1Sum, total - col1Sum);
+    if (taller < bestTallerCol) {
+      bestTallerCol = taller;
+    }
+  }
+  return bestTallerCol + 6;
+}
+
 /**
- * Paginates biography continuation blocks + inline proof exhibits into balanced
- * 2-column archival pages with:
- * - Zero orphaned section headings at the bottom of any page
- * - Accurate column-point height budgets (accounting for full-width panoramic strips)
- * - Guaranteed placement of overflow chronological life events
+ * Simulates the rendered vertical height (in typographic points) of `.bio-continuation-cols`:
+ * - `colCount === 1`: exact sequential sum of headings, paragraphs, blockquotes, and exhibits.
+ * - `colCount === 2`: splits at `panoramic-strip` (`column-span: all`) items and computes CSS
+ *   `column-fill: balance` height across `orphans: 3; widows: 3` paragraph line chunks,
+ *   `break-after: avoid` fused headings, and `break-inside: avoid` atomic exhibits/blockquotes.
+ */
+export function simulateContinuationVerticalPt(
+  items: readonly ContinuationPlanItem[],
+  geom: ContinuationGeometryConfig
+): number {
+  if (items.length === 0) {
+    return 0;
+  }
+
+  if (geom.colCount === 1) {
+    let sumPt = 0;
+    const headCharsPerLine = Math.max(20, Math.floor(geom.charsPerColLine * 0.74));
+    for (let idx = 0; idx < items.length; idx += 1) {
+      const item = items[idx];
+      if (!item) continue;
+      const prev = idx > 0 ? items[idx - 1] : undefined;
+      const hasIndent = prev?.type === 'block' && prev.block.kind === 'paragraph';
+      if (item.type === 'proof') {
+        sumPt += estimateContinuationProofPt(item.exhibit, geom);
+      } else if (item.block.kind === 'heading') {
+        const topMargin = idx === 0 ? 0 : 9;
+        const hLines = Math.max(1, Math.ceil(item.block.plainText.length / headCharsPerLine));
+        sumPt += topMargin + hLines * 11.5 + 4;
+      } else if (item.block.kind === 'blockquote') {
+        const { visibleChars, calloutCount } = extractVisibleBlockMetrics(
+          item.block.html,
+          item.block.plainText
+        );
+        const qLines = Math.max(
+          2,
+          Math.ceil((visibleChars + calloutCount * 4) / Math.max(28, geom.charsPerColLine - 6))
+        );
+        sumPt += qLines * 13.7 + 13;
+      } else {
+        const { visibleChars, calloutCount } = extractVisibleBlockMetrics(
+          item.block.html,
+          item.block.plainText
+        );
+        const effChars = visibleChars + (hasIndent ? 3 : 0) + calloutCount * 4;
+        const lines = Math.max(1, Math.ceil(effChars / geom.charsPerColLine));
+        sumPt += lines * 13.6;
+      }
+    }
+    return sumPt;
+  }
+
+  let totalVertPt = 0;
+  let segment: ContinuationPlanItem[] = [];
+  for (const item of items) {
+    if (item.type === 'proof' && item.exhibit.layout === 'panoramic-strip') {
+      if (segment.length > 0) {
+        totalVertPt += simulateTwoColumnSegmentPt(segment, geom);
+        segment = [];
+      }
+      totalVertPt += estimateContinuationProofPt(item.exhibit, geom);
+    } else {
+      segment.push(item);
+    }
+  }
+  if (segment.length > 0) {
+    totalVertPt += simulateTwoColumnSegmentPt(segment, geom);
+  }
+  return totalVertPt;
+}
+
+const PAGE_BASE_COST = 50_000;
+const SPLIT_CITING_PROOF_PENALTY = 900;
+const CONT_EVENTS_BELOW_PROSE_HEADER_PT = 27;
+const CONT_EVENTS_STANDALONE_HEADER_PT = 19;
+
+/**
+ * Paginates biography continuation blocks + inline proof exhibits + overflow chronological
+ * life events via a 2-column CSS fragmentation simulator and Joint Dynamic Programming solver:
+ * - Zero orphaned section headings at the bottom of any page or column
+ * - Multi-exhibit packing (up to 2 exhibits on compact trims, 3 on standard/tall trims)
+ * - Zero prose or overflow-event tail runt pages via joint prose/event balancing and
+ *   balanced K-way standalone event partitioning
  */
 export function paginateBiographyContinuationPages(params: {
   readonly continuationBlocks: readonly RenderedNarrativeBlock[];
@@ -1842,35 +2208,232 @@ export function paginateBiographyContinuationPages(params: {
   readonly maxPages?: number | undefined;
   readonly maxColPt?: number | undefined;
   readonly charsPerColLine?: number | undefined;
+  readonly colCount?: 1 | 2 | undefined;
+  readonly maxVerticalPt?: number | undefined;
+  readonly contentHeightPt?: number | undefined;
+  readonly contentWidthPt?: number | undefined;
+  readonly colWidthPt?: number | undefined;
+  readonly bannerPt?: number | undefined;
+  readonly isCompactHeight?: boolean | undefined;
+  readonly isNarrowPortrait?: boolean | undefined;
+  readonly overflowEventRowHeightsPt?: readonly number[] | undefined;
 }): readonly ContinuationPagePlan[] {
-  const maxPages = params.maxPages ?? 4;
-  const MAX_COL_PT = params.maxColPt ?? 778;
-  const charsPerColLine = params.charsPerColLine ?? 58;
+  const maxColPt = params.maxColPt ?? 778;
+  const charsPerColLine = Math.max(24, params.charsPerColLine ?? 58);
+  const inferredNarrowPortrait = params.colCount === 1 || (maxColPt <= 500 && charsPerColLine >= 60);
+  const isNarrowPortrait = params.isNarrowPortrait ?? inferredNarrowPortrait;
+  const colCount: 1 | 2 = params.colCount ?? (isNarrowPortrait ? 1 : 2);
+  const isCompactHeight = params.isCompactHeight ?? (!isNarrowPortrait && maxColPt <= 620);
 
-  type PlanItem = ContinuationPagePlan['items'][number];
-  const exhibitsByBlock = new Map<number, SelectedInlineProofExhibit[]>();
-  for (const ex of params.continuationExhibits) {
-    if (ex.afterBlockIndex !== undefined) {
-      const arr = exhibitsByBlock.get(ex.afterBlockIndex) ?? [];
-      arr.push(ex);
-      exhibitsByBlock.set(ex.afterBlockIndex, arr);
-    }
+  const maxVerticalPt =
+    params.maxVerticalPt ?? (colCount === 1 ? (params.maxColPt ?? 485) : Math.round(maxColPt * 0.545));
+  const bannerPt = params.bannerPt ?? (isNarrowPortrait ? 33 : 38);
+  const safetyPt = isCompactHeight ? 18 : 22;
+  const contentHeightPt = Math.max(
+    bannerPt + maxVerticalPt,
+    params.contentHeightPt ?? maxVerticalPt + bannerPt + safetyPt
+  );
+  const colWidthPt = params.colWidthPt ?? Math.round(charsPerColLine * 4.85);
+  const contentWidthPt = params.contentWidthPt ?? (colCount === 1 ? colWidthPt : colWidthPt * 2 + 25.92);
+
+  const geom: ContinuationGeometryConfig = {
+    colCount,
+    charsPerColLine,
+    contentWidthPt,
+    colWidthPt,
+    isCompactHeight,
+    isNarrowPortrait,
+  };
+
+  const totalEvents = Math.max(0, params.overflowEventCount);
+  const defaultEventRowPt = isNarrowPortrait ? 23.5 : 19.5;
+  const eventRowHeights: number[] = Array.from({ length: totalEvents }, (_, idx) => {
+    const custom = params.overflowEventRowHeightsPt?.[idx];
+    return custom !== undefined && custom > 0 ? custom : defaultEventRowPt;
+  });
+  const evPrefix: number[] = [0];
+  for (let i = 0; i < totalEvents; i += 1) {
+    evPrefix.push((evPrefix[i] ?? 0) + (eventRowHeights[i] ?? defaultEventRowPt));
   }
 
-  // Build flat stream of atomic units: headings bind to their following paragraph!
-  const stream: PlanItem[] = [];
-  params.continuationBlocks.forEach((blk, relIdx) => {
-    stream.push({ type: 'block', block: blk });
-    const absIdx = params.blockIndexOffset + relIdx;
-    const exs = exhibitsByBlock.get(absIdx);
-    if (exs) {
-      for (const ex of exs) {
-        stream.push({ type: 'proof', exhibit: ex });
+  const pageFillCost = (usedBodyVertPt: number): number => {
+    const fill = Math.min(1.2, Math.max(0, (bannerPt + usedBodyVertPt) / contentHeightPt));
+    const balancePenalty = 2_400 * (fill - 0.74) ** 2;
+    if (fill < 0.3) {
+      return 14_000 + 15_000 * (0.3 - fill) + balancePenalty;
+    }
+    if (fill < 0.43) {
+      return 3_500 + 12_000 * (0.43 - fill) + balancePenalty;
+    }
+    return balancePenalty;
+  };
+
+  const partitionStandaloneEvents = (
+    startIdx: number,
+    endIdx: number
+  ): { readonly slices: readonly (readonly [number, number])[]; readonly cost: number } => {
+    const count = endIdx - startIdx;
+    if (count <= 0) {
+      return { slices: [], cost: 0 };
+    }
+    const maxRowsPt = Math.max(24, maxVerticalPt - CONT_EVENTS_STANDALONE_HEADER_PT);
+
+    // Compute minimum feasible standalone pages K_ev
+    let minPages = 1;
+    let curSum = 0;
+    for (let i = startIdx; i < endIdx; i += 1) {
+      const h = eventRowHeights[i] ?? defaultEventRowPt;
+      if (curSum > 0 && curSum + h > maxRowsPt) {
+        minPages += 1;
+        curSum = h;
+      } else {
+        curSum += h;
       }
     }
-  });
 
-  // Drop any trailing lone heading at the very end of the biography stream
+    if (minPages === 1) {
+      const bodyPt = CONT_EVENTS_STANDALONE_HEADER_PT + ((evPrefix[endIdx] ?? 0) - (evPrefix[startIdx] ?? 0));
+      return {
+        slices: [[startIdx, endIdx]],
+        cost: PAGE_BASE_COST + pageFillCost(bodyPt),
+      };
+    }
+
+    // Exact balanced K_ev-way DP over `[startIdx .. endIdx)` so 26 events split 13 + 13 instead of 24 + 2
+    const dp: number[][] = Array.from({ length: minPages + 1 }, () =>
+      Array.from({ length: count + 1 }, () => Number.POSITIVE_INFINITY)
+    );
+    const prevSplit: number[][] = Array.from({ length: minPages + 1 }, () =>
+      Array.from({ length: count + 1 }, () => -1)
+    );
+    const row0 = dp[0];
+    if (row0) row0[0] = 0;
+
+    for (let q = 1; q <= minPages; q += 1) {
+      const dpQ = dp[q];
+      const dpPrev = dp[q - 1];
+      const prevQ = prevSplit[q];
+      if (!dpQ || !dpPrev || !prevQ) continue;
+      for (let j = q; j <= count; j += 1) {
+        for (let i = q - 1; i < j; i += 1) {
+          const prevCost = dpPrev[i] ?? Number.POSITIVE_INFINITY;
+          if (!Number.isFinite(prevCost)) continue;
+          const rowsPt = (evPrefix[startIdx + j] ?? 0) - (evPrefix[startIdx + i] ?? 0);
+          if (j > i + 1 && rowsPt > maxRowsPt) continue;
+          const overflowPen = rowsPt > maxRowsPt ? 200_000 + (rowsPt - maxRowsPt) * 500 : 0;
+          const cand =
+            prevCost + PAGE_BASE_COST + pageFillCost(CONT_EVENTS_STANDALONE_HEADER_PT + rowsPt) + overflowPen;
+          if (cand < (dpQ[j] ?? Number.POSITIVE_INFINITY)) {
+            dpQ[j] = cand;
+            prevQ[j] = i;
+          }
+        }
+      }
+    }
+
+    const slices: Array<readonly [number, number]> = [];
+    let curJ = count;
+    for (let q = minPages; q >= 1; q -= 1) {
+      const i = prevSplit[q]?.[curJ] ?? q - 1;
+      slices.push([startIdx + i, startIdx + curJ]);
+      curJ = i;
+    }
+    slices.reverse();
+    const finalCost = dp[minPages]?.[count] ?? Number.POSITIVE_INFINITY;
+    return { slices, cost: finalCost };
+  };
+
+  interface EventTailPlan {
+    readonly eventsOnProsePage: number;
+    readonly standaloneSlices: readonly (readonly [number, number])[];
+    readonly cost: number;
+  }
+
+  const planEventTail = (proseVertPt: number): EventTailPlan => {
+    if (totalEvents === 0) {
+      return { eventsOnProsePage: 0, standaloneSlices: [], cost: pageFillCost(proseVertPt) };
+    }
+
+    let bestPlan: EventTailPlan | null = null;
+    const totalEvPt = evPrefix[totalEvents] ?? 0;
+
+    // Option A: All overflow events fit directly below prose on the final prose page
+    if (proseVertPt + CONT_EVENTS_BELOW_PROSE_HEADER_PT + totalEvPt <= maxVerticalPt) {
+      bestPlan = {
+        eventsOnProsePage: totalEvents,
+        standaloneSlices: [],
+        cost: pageFillCost(proseVertPt + CONT_EVENTS_BELOW_PROSE_HEADER_PT + totalEvPt),
+      };
+    }
+
+    // Option B: 0 events on final prose page, or partial prefix flow `m >= 3` leaving `>= 3` events
+    const candidateMs: number[] = [0];
+    for (let m = 3; m <= totalEvents - 3; m += 1) {
+      if (proseVertPt + CONT_EVENTS_BELOW_PROSE_HEADER_PT + (evPrefix[m] ?? 0) <= maxVerticalPt) {
+        candidateMs.push(m);
+      } else {
+        break;
+      }
+    }
+
+    for (const m of candidateMs) {
+      const prosePageBodyPt =
+        m > 0 ? proseVertPt + CONT_EVENTS_BELOW_PROSE_HEADER_PT + (evPrefix[m] ?? 0) : proseVertPt;
+      const standalone = partitionStandaloneEvents(m, totalEvents);
+      const totalCost = pageFillCost(prosePageBodyPt) + standalone.cost;
+      if (!bestPlan || totalCost < bestPlan.cost) {
+        bestPlan = {
+          eventsOnProsePage: m,
+          standaloneSlices: standalone.slices,
+          cost: totalCost,
+        };
+      }
+    }
+
+    return (
+      bestPlan ?? {
+        eventsOnProsePage: 0,
+        standaloneSlices: [[0, totalEvents]],
+        cost: pageFillCost(proseVertPt) + PAGE_BASE_COST,
+      }
+    );
+  };
+
+  // Map inline proof exhibits to their citing block index (clamping out-of-range indices safely)
+  const exhibitsByBlock = new Map<number, SelectedInlineProofExhibit[]>();
+  for (const ex of params.continuationExhibits) {
+    const rawIdx = ex.afterBlockIndex ?? params.blockIndexOffset;
+    const clampedIdx =
+      params.continuationBlocks.length > 0
+        ? Math.min(
+            params.blockIndexOffset + params.continuationBlocks.length - 1,
+            Math.max(params.blockIndexOffset, rawIdx)
+          )
+        : params.blockIndexOffset;
+    const arr = exhibitsByBlock.get(clampedIdx) ?? [];
+    arr.push(ex);
+    exhibitsByBlock.set(clampedIdx, arr);
+  }
+
+  const stream: ContinuationPlanItem[] = [];
+  if (params.continuationBlocks.length === 0) {
+    for (const ex of params.continuationExhibits) {
+      stream.push({ type: 'proof', exhibit: ex });
+    }
+  } else {
+    params.continuationBlocks.forEach((blk, relIdx) => {
+      stream.push({ type: 'block', block: blk });
+      const absIdx = params.blockIndexOffset + relIdx;
+      const exs = exhibitsByBlock.get(absIdx);
+      if (exs) {
+        for (const ex of exs) {
+          stream.push({ type: 'proof', exhibit: ex });
+        }
+      }
+    });
+  }
+
+  // Strip any trailing lone heading at the very end of the biography stream
   while (stream.length > 0) {
     const last = stream[stream.length - 1];
     if (last?.type === 'block' && last.block.kind === 'heading') {
@@ -1880,113 +2443,218 @@ export function paginateBiographyContinuationPages(params: {
     }
   }
 
-  const estimateItemPt = (item: PlanItem): number => {
-    if (item.type === 'proof') {
-      if (item.exhibit.layout === 'panoramic-strip') return 262; // Spans both columns (up to 2.15in) + column balance slack
-      if (item.exhibit.layout === 'portrait-card') return 232; // Generous 2.85in tall side-placard portrait frame
-      return 235; // Full-column-width landscape card (up to 2.35in tall + caption)
-    }
-    if (item.block.kind === 'heading') return 44;
-    if (item.block.kind === 'blockquote') {
-      const qLines = Math.max(2, Math.ceil(item.block.plainText.length / Math.max(36, charsPerColLine - 6)));
-      return qLines * 14.0 + 14;
-    }
-    const lines = Math.max(2, Math.ceil(item.block.plainText.length / charsPerColLine));
-    return lines * 14.4 + 6;
-  };
+  // Group into atomic editorial units: headings fuse hard-atomically with their following block;
+  // proof exhibits remain distinct units with soft split-affinity to their citing block.
+  interface EditorialUnit {
+    readonly items: readonly ContinuationPlanItem[];
+    readonly isProof: boolean;
+    readonly citesFollowingProof: boolean;
+  }
 
-  const rawPages: { items: PlanItem[]; usedPt: number }[] = [];
-  let curItems: PlanItem[] = [];
-  let curPt = 0;
-
+  const units: EditorialUnit[] = [];
+  let pendingHeadings: ContinuationPlanItem[] = [];
   for (let i = 0; i < stream.length; i += 1) {
     const item = stream[i];
     if (!item) continue;
-    const itemPt = estimateItemPt(item);
-    // Keep heading attached to its following paragraph. Only bind a following proof exhibit
-    // when the page does NOT yet hold a proof exhibit (otherwise flow prose cleanly beneath the existing exhibit!).
-    const pageHasProof = curItems.some((x) => x.type === 'proof');
-    let lookaheadPt = 0;
     if (item.type === 'block' && item.block.kind === 'heading') {
-      const next1 = stream[i + 1];
-      if (next1) {
-        lookaheadPt += Math.min(135, estimateItemPt(next1));
-        const next2 = stream[i + 2];
-        if (
-          !pageHasProof &&
-          next2?.type === 'proof' &&
-          itemPt + lookaheadPt + estimateItemPt(next2) <= MAX_COL_PT
-        ) {
-          lookaheadPt += estimateItemPt(next2);
+      pendingHeadings.push(item);
+      continue;
+    }
+    if (item.type === 'proof') {
+      units.push({
+        items: [...pendingHeadings, item],
+        isProof: true,
+        citesFollowingProof: false,
+      });
+      pendingHeadings = [];
+      continue;
+    }
+    const nextItem = stream[i + 1];
+    units.push({
+      items: [...pendingHeadings, item],
+      isProof: false,
+      citesFollowingProof: nextItem?.type === 'proof',
+    });
+    pendingHeadings = [];
+  }
+
+  const U = units.length;
+  if (U === 0) {
+    if (totalEvents === 0) {
+      return [];
+    }
+    const standalone = partitionStandaloneEvents(0, totalEvents);
+    return standalone.slices.map(([start, end]) => ({
+      items: [],
+      includeOverflowEvents: end > start,
+      eventStartIndex: end > start ? start : 0,
+      eventCount: Math.max(0, end - start),
+    }));
+  }
+
+  const maxProofsPerPage = isCompactHeight ? 2 : 3;
+  const maxPanoramicsPerPage = isCompactHeight ? 1 : 2;
+  const maxProsePages = Math.max(1, params.maxPages ?? 16);
+
+  // Precompute simulated vertical heights & feasibility for all unit spans `[a .. b)`
+  const spanVertPt: number[][] = Array.from({ length: U }, () =>
+    Array.from({ length: U + 1 }, () => Number.POSITIVE_INFINITY)
+  );
+  const spanItemsCache = new Map<string, readonly ContinuationPlanItem[]>();
+
+  for (let a = 0; a < U; a += 1) {
+    const rowA = spanVertPt[a];
+    if (!rowA) continue;
+    const accItems: ContinuationPlanItem[] = [];
+    let proofCount = 0;
+    let panoramicCount = 0;
+
+    for (let b = a + 1; b <= U; b += 1) {
+      const u = units[b - 1];
+      if (!u) break;
+      for (const it of u.items) {
+        accItems.push(it);
+        if (it.type === 'proof') {
+          proofCount += 1;
+          if (it.exhibit.layout === 'panoramic-strip') {
+            panoramicCount += 1;
+          }
         }
       }
-    } else if (
-      item.type === 'block' &&
-      (item.block.kind === 'paragraph' || item.block.kind === 'blockquote')
-    ) {
-      const next1 = stream[i + 1];
-      if (!pageHasProof && next1?.type === 'proof' && itemPt + estimateItemPt(next1) <= MAX_COL_PT) {
-        lookaheadPt += estimateItemPt(next1);
-      }
-    }
-    const neededPt = itemPt + lookaheadPt;
 
-    if (curItems.length > 0 && ((item.type === 'proof' && pageHasProof) || curPt + neededPt > MAX_COL_PT)) {
-      rawPages.push({ items: curItems, usedPt: curPt });
-      if (rawPages.length >= maxPages) {
-        curItems = [];
-        curPt = 0;
+      if (b > a + 1 && (proofCount > maxProofsPerPage || panoramicCount > maxPanoramicsPerPage)) {
         break;
       }
-      curItems = [item];
-      curPt = itemPt;
-    } else {
-      curItems.push(item);
-      curPt += itemPt;
+
+      const vertPt = simulateContinuationVerticalPt(accItems, geom);
+      if (b > a + 1 && vertPt > maxVerticalPt) {
+        break;
+      }
+
+      rowA[b] = vertPt;
+      spanItemsCache.set(`${a}:${b}`, [...accItems]);
     }
   }
 
-  if (curItems.length > 0 && rawPages.length < maxPages) {
-    rawPages.push({ items: curItems, usedPt: curPt });
-  }
+  const solveProseDp = (
+    maxK: number
+  ): {
+    readonly proseSpans: readonly (readonly [number, number])[];
+    readonly tailPlan: EventTailPlan;
+  } | null => {
+    const kCap = Math.min(U, maxK);
+    const dp: number[][] = Array.from({ length: kCap + 1 }, () =>
+      Array.from({ length: U + 1 }, () => Number.POSITIVE_INFINITY)
+    );
+    const prevIdx: number[][] = Array.from({ length: kCap + 1 }, () =>
+      Array.from({ length: U + 1 }, () => -1)
+    );
+    const dp0 = dp[0];
+    if (dp0) dp0[0] = 0;
 
-  // Safety pass: never leave a lone heading as the last item on any page
-  for (let pIdx = 0; pIdx < rawPages.length; pIdx += 1) {
-    const pg = rawPages[pIdx];
-    if (!pg) continue;
-    while (pg.items.length > 0) {
-      const tail = pg.items[pg.items.length - 1];
-      if (tail?.type === 'block' && tail.block.kind === 'heading') {
-        pg.items.pop();
-        const nextPg = rawPages[pIdx + 1];
-        if (nextPg) {
-          nextPg.items.unshift(tail);
+    let bestFinalCost = Number.POSITIVE_INFINITY;
+    let bestK = -1;
+    let bestLastStart = -1;
+    let bestTailPlan: EventTailPlan | null = null;
+
+    const splitPenaltyAt = (boundaryIdx: number): number => {
+      if (boundaryIdx <= 0 || boundaryIdx >= U) return 0;
+      const leftUnit = units[boundaryIdx - 1];
+      const rightUnit = units[boundaryIdx];
+      return leftUnit?.citesFollowingProof && rightUnit?.isProof ? SPLIT_CITING_PROOF_PENALTY : 0;
+    };
+
+    for (let k = 1; k <= kCap; k += 1) {
+      const dpK = dp[k];
+      const dpPrev = dp[k - 1];
+      const prevK = prevIdx[k];
+      if (!dpK || !dpPrev || !prevK) continue;
+
+      for (let b = k; b <= U; b += 1) {
+        for (let a = k - 1; a < b; a += 1) {
+          const prevCost = dpPrev[a] ?? Number.POSITIVE_INFINITY;
+          if (!Number.isFinite(prevCost)) continue;
+          const vertPt = spanVertPt[a]?.[b] ?? Number.POSITIVE_INFINITY;
+          if (!Number.isFinite(vertPt)) continue;
+
+          const singleUnitOverflowPen = vertPt > maxVerticalPt ? 200_000 + (vertPt - maxVerticalPt) * 500 : 0;
+          const affinityPen = splitPenaltyAt(a);
+
+          if (b < U) {
+            const cand =
+              prevCost + PAGE_BASE_COST + pageFillCost(vertPt) + affinityPen + singleUnitOverflowPen;
+            if (cand < (dpK[b] ?? Number.POSITIVE_INFINITY)) {
+              dpK[b] = cand;
+              prevK[b] = a;
+            }
+          } else {
+            const tail = planEventTail(Math.min(maxVerticalPt, vertPt));
+            const totalCand = prevCost + PAGE_BASE_COST + affinityPen + singleUnitOverflowPen + tail.cost;
+            if (totalCand < bestFinalCost) {
+              bestFinalCost = totalCand;
+              bestK = k;
+              bestLastStart = a;
+              bestTailPlan = tail;
+            }
+          }
         }
-      } else {
-        break;
       }
     }
+
+    if (bestK < 1 || !bestTailPlan) {
+      return null;
+    }
+
+    const spans: Array<readonly [number, number]> = [[bestLastStart, U]];
+    let curEnd = bestLastStart;
+    for (let k = bestK - 1; k >= 1; k -= 1) {
+      const start = prevIdx[k]?.[curEnd] ?? k - 1;
+      spans.push([start, curEnd]);
+      curEnd = start;
+    }
+    spans.reverse();
+    return { proseSpans: spans, tailPlan: bestTailPlan };
+  };
+
+  const solved = solveProseDp(maxProsePages) ?? solveProseDp(U);
+  if (!solved) {
+    return [];
   }
 
-  const nonEmpty = rawPages.filter((p) => p.items.length > 0);
-  const eventsPt = params.overflowEventCount > 0 ? (32 + params.overflowEventCount * 21) * 2 : 0;
+  const cappedProseSpans = solved.proseSpans.slice(0, maxProsePages);
+  const wasCapped = cappedProseSpans.length < solved.proseSpans.length;
+  const activeTailPlan: EventTailPlan = wasCapped
+    ? planEventTail(
+        Math.min(
+          maxVerticalPt,
+          spanVertPt[cappedProseSpans[cappedProseSpans.length - 1]?.[0] ?? 0]?.[
+            cappedProseSpans[cappedProseSpans.length - 1]?.[1] ?? 1
+          ] ?? maxVerticalPt
+        )
+      )
+    : solved.tailPlan;
 
-  if (nonEmpty.length === 0 && params.overflowEventCount > 0) {
-    return [{ items: [], includeOverflowEvents: true }];
-  }
+  const plans: ContinuationPagePlan[] = cappedProseSpans.map(([a, b], idx) => {
+    const isFinalProse = idx === cappedProseSpans.length - 1;
+    const evCount = isFinalProse ? activeTailPlan.eventsOnProsePage : 0;
+    return {
+      items: spanItemsCache.get(`${a}:${b}`) ?? [],
+      includeOverflowEvents: evCount > 0,
+      eventStartIndex: 0,
+      eventCount: evCount,
+    };
+  });
 
-  const plans: ContinuationPagePlan[] = nonEmpty.map((pg, idx) => ({
-    items: pg.items,
-    includeOverflowEvents:
-      params.overflowEventCount > 0 &&
-      params.overflowEventCount <= 10 &&
-      idx === nonEmpty.length - 1 &&
-      pg.usedPt + eventsPt <= MAX_COL_PT - 30,
-  }));
-
-  // If overflow events didn't fit on the final prose page, give them a clean continuation page
-  if (params.overflowEventCount > 0 && !plans.some((p) => p.includeOverflowEvents)) {
-    plans.push({ items: [], includeOverflowEvents: true });
+  for (const [start, end] of activeTailPlan.standaloneSlices) {
+    const cnt = Math.max(0, end - start);
+    if (cnt > 0) {
+      plans.push({
+        items: [],
+        includeOverflowEvents: true,
+        eventStartIndex: start,
+        eventCount: cnt,
+      });
+    }
   }
 
   return plans;

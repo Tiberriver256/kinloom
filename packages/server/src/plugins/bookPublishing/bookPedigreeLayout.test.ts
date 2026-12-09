@@ -1,0 +1,780 @@
+import { compileArchive, parseKinloomConfig, type RawPerson } from '@kinloom/core';
+import { describe, expect, it } from 'vitest';
+import {
+  type AhnentafelConnector,
+  type AhnentafelPedigreeChart,
+  type AhnentafelSlot,
+  type BranchLegendEntry,
+  buildAhnentafelPedigreeCharts,
+} from './bookDataModel.js';
+import {
+  computeCompactPedigreeContour,
+  packPedigreeChartsIntoPlates,
+  renderAhnentafelPedigreeChartSvg,
+  renderAhnentafelPedigreePlateSvg,
+} from './bookPedigreeLayout.js';
+import { BOOK_TRIM_PRESETS, computeInsideGutterIn, POINTS_PER_INCH } from './geometry.js';
+import { BOOK_TRIM_PRESET_IDS, type BookTrimPresetId } from './types.js';
+
+const SAMPLE_LEGEND: readonly BranchLegendEntry[] = [
+  { id: 'navy', label: 'Gilman Colonial Line (1525–1881)', color: '#1B2A4A' },
+  { id: 'terracotta', label: 'Maat Zeeland Line (1717–1932)', color: '#8C4A32' },
+  { id: 'sage', label: 'Forsbacka Nordic Line (1605–1910)', color: '#2D6A4F' },
+  { id: 'ochre', label: 'Stout Colonial Line (1584–1920)', color: '#A87628' },
+];
+
+function colOfAhnentafel(ahnNum: number): 0 | 1 | 2 | 3 {
+  if (ahnNum <= 1) return 0;
+  if (ahnNum <= 3) return 1;
+  if (ahnNum <= 7) return 2;
+  return 3;
+}
+
+function makeSyntheticChart(params: {
+  readonly chartCode: string;
+  readonly rootName: string;
+  readonly ahnentafelNums: readonly number[];
+  readonly parentChartCode?: string | undefined;
+  readonly backRef?: string | undefined;
+  readonly rootPersonId?: string | undefined;
+  readonly adoptiveFromRoot?: boolean | undefined;
+  readonly continuationOn8?: string | undefined;
+  readonly spouseChartRef?: string | undefined;
+  readonly companionChartRef?: string | undefined;
+  readonly redactedNums?: ReadonlySet<number> | undefined;
+}): AhnentafelPedigreeChart {
+  const numSet = new Set(params.ahnentafelNums);
+  const rootId = params.rootPersonId ?? `p-${params.chartCode.toLowerCase().replaceAll(/\s+/g, '-')}-1`;
+
+  const slots: AhnentafelSlot[] = [...params.ahnentafelNums]
+    .toSorted((a, b) => a - b)
+    .map((ahnNum, idx) => {
+      const col = colOfAhnentafel(ahnNum);
+      const colStart = 1 << col;
+      const isRedacted = params.redactedNums?.has(ahnNum) ?? false;
+      const color = SAMPLE_LEGEND[idx % SAMPLE_LEGEND.length]?.color ?? '#1B2A4A';
+      return {
+        ahnentafelNum: ahnNum,
+        col,
+        rowInCol: ahnNum - colStart,
+        personId: isRedacted
+          ? null
+          : ahnNum === 1
+            ? rootId
+            : `p-${params.chartCode.replaceAll(/\s+/g, '')}-${ahnNum}`,
+        name: isRedacted
+          ? 'Living — Private'
+          : ahnNum === 1
+            ? params.rootName
+            : `Ancestor #${ahnNum} of ${params.rootName}`,
+        birthNameNote:
+          ahnNum === 1 && params.backRef?.includes('Adoptive Line') ? 'b. Birth Surname' : undefined,
+        lifespan: isRedacted
+          ? ''
+          : ahnNum % 3 === 0
+            ? 'dates unrecorded'
+            : `${1850 - col * 30}–${1915 - col * 30}`,
+        vitalPlaces: isRedacted ? undefined : 'Caston, Norfolk → Exeter, NH',
+        branchColor: isRedacted ? '#9A9284' : color,
+        isRedactedLiving: isRedacted,
+        marriageTag: ahnNum === 2 ? '2 unions' : undefined,
+        parentageKind: col === 1 && params.adoptiveFromRoot ? 'adoptive' : col > 0 ? 'biological' : undefined,
+        continuationChartCode: ahnNum === 8 ? params.continuationOn8 : undefined,
+        companionChartRef: ahnNum === 1 ? params.companionChartRef : undefined,
+        spouseChartRef: ahnNum === 1 ? params.spouseChartRef : undefined,
+      };
+    });
+
+  const connectors: AhnentafelConnector[] = [];
+  for (const slot of slots) {
+    if (slot.ahnentafelNum > 1) {
+      const childNum = Math.floor(slot.ahnentafelNum / 2);
+      if (numSet.has(childNum)) {
+        connectors.push({
+          childAhnentafel: childNum,
+          parentAhnentafel: slot.ahnentafelNum,
+          kind: childNum === 1 && params.adoptiveFromRoot ? 'adoptive' : 'biological',
+        });
+      }
+    }
+  }
+
+  const maxCol = slots.length > 0 ? Math.max(...slots.map((s) => s.col)) : 0;
+  const maxDepth = Math.min(4, Math.max(1, maxCol + 1)) as 1 | 2 | 3 | 4;
+
+  return {
+    chartId: `pedigree-${params.chartCode.toLowerCase().replaceAll(/\s+/g, '-')}`,
+    chartCode: params.chartCode,
+    title: `${params.chartCode}: ${params.rootName}`,
+    subtitle: `${maxDepth}-Generation Pedigree · ${slots.length} documented ancestors`,
+    maxDepth,
+    parentChartCode: params.parentChartCode,
+    backRef: params.backRef,
+    rootPersonId: rootId,
+    slots,
+    connectors,
+  };
+}
+
+function parseViewBox(svg: string): { readonly width: number; readonly height: number } {
+  const match = /viewBox="0 0 (\d+(?:\.\d+)?) (\d+(?:\.\d+)?)"/.exec(svg);
+  expect(match).not.toBeNull();
+  return {
+    width: Number(match?.[1] ?? 0),
+    height: Number(match?.[2] ?? 0),
+  };
+}
+
+describe('bookPedigreeLayout — compact contour solver, DP plate packer, and trim-adaptive 1:1 SVG', () => {
+  it('collapses unpopulated binary subtrees while preserving >= 1.0 same-column delta and >= 0.65 branch separation', () => {
+    const emptyChart = makeSyntheticChart({
+      chartCode: 'Chart 0',
+      rootName: 'Empty',
+      ahnentafelNums: [],
+    });
+    expect(computeCompactPedigreeContour(emptyChart).spanU).toBe(0);
+
+    // Sparse 7-slot 4-generation tree (Timothy Gilman / Joseph Stout topology: #1, #2, #3, #4, #5, #8, #9)
+    const sparse7 = makeSyntheticChart({
+      chartCode: 'Chart 1',
+      rootName: 'Timothy Gilman',
+      ahnentafelNums: [1, 2, 3, 4, 5, 8, 9],
+    });
+    const sparseContour = computeCompactPedigreeContour(sparse7);
+
+    // Rigid binary grid would produce spanU = 5.5 (#8 at 0.5 to #3 at 6.0); compact contour collapses >55% of the void!
+    expect(sparseContour.minU).toBe(0);
+    expect(sparseContour.spanU).toBeLessThan(2.5);
+    expect(sparseContour.minSameColDeltaU).toBeGreaterThanOrEqual(1.0);
+
+    // Paternal subtree (#2, #4, #5, #8, #9) must sit strictly above maternal leaf (#3) by >= 0.65 units
+    const paternalMax = Math.max(...[2, 4, 5, 8, 9].map((n) => sparseContour.uByAhnentafel.get(n) ?? 0));
+    const maternalU = sparseContour.uByAhnentafel.get(3) ?? 0;
+    expect(maternalU - paternalMax).toBeGreaterThanOrEqual(0.65);
+
+    // Full 15-slot 4-generation chart maintains >= 1.0 same-column separation and disjoint paternal/maternal halves
+    const full15 = makeSyntheticChart({
+      chartCode: 'Chart 1',
+      rootName: 'Full Ancestor',
+      ahnentafelNums: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15],
+    });
+    const fullContour = computeCompactPedigreeContour(full15);
+    expect(fullContour.minSameColDeltaU).toBeGreaterThanOrEqual(1.0);
+    expect(fullContour.spanU).toBeGreaterThanOrEqual(7.0);
+    const upperHalfMax = Math.max(
+      ...[2, 4, 5, 8, 9, 10, 11].map((n) => fullContour.uByAhnentafel.get(n) ?? 0)
+    );
+    const lowerHalfMin = Math.min(
+      ...[3, 6, 7, 12, 13, 14, 15].map((n) => fullContour.uByAhnentafel.get(n) ?? 99)
+    );
+    expect(lowerHalfMin - upperHalfMax).toBeGreaterThanOrEqual(0.65);
+  });
+
+  it('prunes degenerate 1-slot 0-connector stub charts and cleans dangling spouse cross-references', () => {
+    const stubOnly = makeSyntheticChart({
+      chartCode: 'Chart 1',
+      rootName: 'Gerard Maat',
+      ahnentafelNums: [1],
+    });
+    expect(packPedigreeChartsIntoPlates([stubOnly])).toEqual([]);
+    expect(packPedigreeChartsIntoPlates([stubOnly], { trimPreset: 'quarto-8.5x11' })).toEqual([]);
+
+    // Rairdon Vol 4 case: Chart 1 (2 slots, 1 connector) + Chart 2 (1 slot, 0 connectors)
+    const chart1 = makeSyntheticChart({
+      chartCode: 'Chart 1',
+      rootName: 'Albert Harry Rairdon',
+      ahnentafelNums: [1, 2],
+      spouseChartRef: 'm. Sylvia Lorraine Shogren · Chart 2 ({{CHART_PG:Chart 2}})',
+    });
+    const chart2Stub = makeSyntheticChart({
+      chartCode: 'Chart 2',
+      rootName: 'Sylvia Lorraine Shogren',
+      ahnentafelNums: [1],
+    });
+
+    const packed = packPedigreeChartsIntoPlates([chart1, chart2Stub], {
+      trimPreset: 'quarto-8.5x11',
+    });
+    expect(packed).toHaveLength(1);
+    expect(packed[0]?.layout).toBe('single');
+    expect(packed[0]?.charts).toHaveLength(1);
+    expect(packed[0]?.charts[0]?.chartCode).toBe('Chart 1');
+    // Dangling Chart 2 page-token suffix is stripped cleanly while preserving the spouse note
+    expect(packed[0]?.charts[0]?.slots[0]?.spouseChartRef).toBe('m. Sylvia Lorraine Shogren');
+  });
+
+  it('preserves default us-letter-landscape affinity tie-breaking on the 3-chart Swedish continuation fixture and packs Portrait into 1 stacked-3up plate', () => {
+    const siteConfig = parseKinloomConfig({
+      site: {
+        title: 'Swedish Test Archive',
+        familyName: 'Root Family',
+        gedcomSourceName: 'SWEDISH_TEST',
+      },
+      branches: [{ id: 'swedish', label: 'Swedish Line', surnames: ['Root'], lineageGroups: ['direct'] }],
+      lineageSections: [],
+    });
+
+    const rawPeople: RawPerson[] = [
+      {
+        id: 'p-root',
+        slug: 'p-root',
+        full_name: 'Alice Root',
+        given_name: 'Alice',
+        surname: 'Root',
+        alt_names: [],
+        sex: 'F',
+        is_living: false,
+        lineage_group: 'direct',
+        branch: 'swedish',
+        birth_edtf: '1920',
+        death_edtf: '1999',
+        portrait_url: null,
+      },
+      {
+        id: 'p-f',
+        slug: 'p-f',
+        full_name: 'Father Root',
+        given_name: 'Father',
+        surname: 'Root',
+        alt_names: [],
+        sex: 'M',
+        is_living: false,
+        lineage_group: 'direct',
+        branch: 'swedish',
+        birth_edtf: '1890',
+        death_edtf: '1960',
+        portrait_url: null,
+      },
+      {
+        id: 'p-m',
+        slug: 'p-m',
+        full_name: 'Mother Root',
+        given_name: 'Mother',
+        surname: 'Root',
+        alt_names: [],
+        sex: 'F',
+        is_living: false,
+        lineage_group: 'direct',
+        branch: 'swedish',
+        birth_edtf: '1892',
+        death_edtf: '1965',
+        portrait_url: null,
+      },
+      {
+        id: 'p-gf1',
+        slug: 'p-gf1',
+        full_name: 'Paternal GF',
+        given_name: 'Paternal',
+        surname: 'GF',
+        alt_names: [],
+        sex: 'M',
+        is_living: false,
+        lineage_group: 'direct',
+        branch: 'swedish',
+        birth_edtf: '1860',
+        death_edtf: '1930',
+        portrait_url: null,
+      },
+      {
+        id: 'p-gm1',
+        slug: 'p-gm1',
+        full_name: 'Paternal GM',
+        given_name: 'Paternal',
+        surname: 'GM',
+        alt_names: [],
+        sex: 'F',
+        is_living: false,
+        lineage_group: 'direct',
+        branch: 'swedish',
+        birth_edtf: '1862',
+        death_edtf: '1932',
+        portrait_url: null,
+      },
+      {
+        id: 'p-gf2',
+        slug: 'p-gf2',
+        full_name: 'Maternal GF',
+        given_name: 'Maternal',
+        surname: 'GF',
+        alt_names: [],
+        sex: 'M',
+        is_living: false,
+        lineage_group: 'direct',
+        branch: 'swedish',
+        birth_edtf: '1864',
+        death_edtf: '1934',
+        portrait_url: null,
+      },
+      {
+        id: 'p-ggf-top',
+        slug: 'p-ggf-top',
+        full_name: 'Anders Sjogren',
+        given_name: 'Anders',
+        surname: 'Sjogren',
+        alt_names: [],
+        sex: 'M',
+        is_living: false,
+        lineage_group: 'direct',
+        branch: 'swedish',
+        birth_edtf: '1830',
+        death_edtf: '1895',
+        portrait_url: null,
+      },
+      {
+        id: 'p-ggf-bot',
+        slug: 'p-ggf-bot',
+        full_name: 'Sven Anderson',
+        given_name: 'Sven',
+        surname: 'Anderson',
+        alt_names: [],
+        sex: 'M',
+        is_living: false,
+        lineage_group: 'direct',
+        branch: 'swedish',
+        birth_edtf: '1832',
+        death_edtf: '1898',
+        portrait_url: null,
+      },
+      {
+        id: 'p-tdad',
+        slug: 'p-tdad',
+        full_name: 'Jan Andersson',
+        given_name: 'Jan',
+        surname: 'Andersson',
+        alt_names: [],
+        sex: 'M',
+        is_living: false,
+        lineage_group: 'direct',
+        branch: 'swedish',
+        birth_edtf: '',
+        death_edtf: '',
+        portrait_url: null,
+      },
+      {
+        id: 'p-tmom',
+        slug: 'p-tmom',
+        full_name: 'Maja (Hosum Skattegard)',
+        given_name: 'Maja',
+        surname: '',
+        alt_names: [],
+        sex: 'F',
+        is_living: false,
+        lineage_group: 'direct',
+        branch: 'swedish',
+        birth_edtf: '1795',
+        death_edtf: '1860',
+        portrait_url: null,
+      },
+      {
+        id: 'p-bdad',
+        slug: 'p-bdad',
+        full_name: 'Anders Svensson',
+        given_name: 'Anders',
+        surname: 'Svensson',
+        alt_names: [],
+        sex: 'M',
+        is_living: false,
+        lineage_group: 'direct',
+        branch: 'swedish',
+        birth_edtf: '1800',
+        death_edtf: '1870',
+        portrait_url: null,
+      },
+      {
+        id: 'p-bmom',
+        slug: 'p-bmom',
+        full_name: 'Kerstin Nystrom',
+        given_name: 'Kerstin',
+        surname: 'Nystrom',
+        alt_names: [],
+        sex: 'F',
+        is_living: false,
+        lineage_group: 'direct',
+        branch: 'swedish',
+        birth_edtf: '1802',
+        death_edtf: '1872',
+        portrait_url: null,
+      },
+      {
+        id: 'p-bgdad',
+        slug: 'p-bgdad',
+        full_name: 'Sven Larsson',
+        given_name: 'Sven',
+        surname: 'Larsson',
+        alt_names: [],
+        sex: 'M',
+        is_living: false,
+        lineage_group: 'direct',
+        branch: 'swedish',
+        birth_edtf: '1770',
+        death_edtf: '1840',
+        portrait_url: null,
+      },
+    ];
+
+    const { bundle } = compileArchive({
+      people: rawPeople,
+      events: [],
+      places: [],
+      sources: [],
+      media: [],
+      narratives: [],
+      kinship: [
+        { from: 'p-f', to: 'p-root', relation: 'parent' },
+        { from: 'p-m', to: 'p-root', relation: 'parent' },
+        { from: 'p-gf1', to: 'p-f', relation: 'parent' },
+        { from: 'p-gm1', to: 'p-f', relation: 'parent' },
+        { from: 'p-gf2', to: 'p-m', relation: 'parent' },
+        { from: 'p-ggf-top', to: 'p-gf1', relation: 'parent' },
+        { from: 'p-ggf-bot', to: 'p-gf2', relation: 'parent' },
+        { from: 'p-tdad', to: 'p-ggf-top', relation: 'parent' },
+        { from: 'p-tmom', to: 'p-ggf-top', relation: 'parent' },
+        { from: 'p-bdad', to: 'p-ggf-bot', relation: 'parent' },
+        { from: 'p-bmom', to: 'p-ggf-bot', relation: 'parent' },
+        { from: 'p-bgdad', to: 'p-bdad', relation: 'parent' },
+      ],
+      siteConfig,
+      mode: 'public',
+      generatedAt: '2026-12-08T12:00:00.000Z',
+      referenceYear: 2026,
+    });
+
+    const { charts } = buildAhnentafelPedigreeCharts({
+      fullPeople: bundle.people,
+      fullKinship: bundle.kinship,
+      scopedPeople: bundle.people,
+      scopedKinship: bundle.kinship,
+      siteConfig,
+      rootPersonId: 'p-root',
+    });
+
+    // 1. Omitted options (defaults to us-letter-landscape) preserves exact [single, stacked-2up] grouping
+    const defaultPlates = packPedigreeChartsIntoPlates(charts);
+    expect(defaultPlates).toHaveLength(2);
+    expect(defaultPlates[0]?.layout).toBe('single');
+    expect(defaultPlates[1]?.layout).toBe('stacked-2up');
+    expect(defaultPlates[1]?.charts.map((c) => c.rootPersonId)).toEqual(['p-ggf-top', 'p-ggf-bot']);
+    expect(defaultPlates[1]?.heading).toBe('Ancestor Pedigree — Continuation Charts 2 & 3');
+
+    // 2. Portrait Quarto packs all 3 charts onto 1 stacked-3up plate
+    const quartoPlates = packPedigreeChartsIntoPlates(charts, { trimPreset: 'quarto-8.5x11' });
+    expect(quartoPlates).toHaveLength(1);
+    expect(quartoPlates[0]?.layout).toBe('stacked-3up');
+    expect(quartoPlates[0]?.charts).toHaveLength(3);
+  });
+
+  it('packs Gillman Vol 1 into 1 Portrait Quarto stacked-3up plate, Maat & Rairdon Vol 1 into 1 stacked-2up plate, and Landscape 2-gen trios into stacked-1plus2', () => {
+    // Gillman Vol 1: Chart 1 (7 slots) + Chart 2 (7 slots, cont from #8) + Chart 3 (4 slots, cont from Chart 2 #8)
+    const gillman1 = makeSyntheticChart({
+      chartCode: 'Chart 1',
+      rootName: 'Timothy Gilman',
+      ahnentafelNums: [1, 2, 3, 4, 5, 8, 9],
+      continuationOn8: 'Chart 2',
+    });
+    const bridgeId1 = gillman1.slots.find((s) => s.ahnentafelNum === 8)?.personId ?? 'p-bridge-1';
+    const gillman2 = makeSyntheticChart({
+      chartCode: 'Chart 2',
+      rootName: 'Edward Gilman',
+      rootPersonId: bridgeId1,
+      ahnentafelNums: [1, 2, 3, 4, 5, 8, 9],
+      parentChartCode: 'Chart 1',
+      backRef: '← From Chart 1, #8 ({{CHART_PG:Chart 1}})',
+      continuationOn8: 'Chart 3',
+    });
+    const bridgeId2 = gillman2.slots.find((s) => s.ahnentafelNum === 8)?.personId ?? 'p-bridge-2';
+    const gillman3 = makeSyntheticChart({
+      chartCode: 'Chart 3',
+      rootName: 'Edward Gilman Sr.',
+      rootPersonId: bridgeId2,
+      ahnentafelNums: [1, 2, 3, 4],
+      parentChartCode: 'Chart 2',
+      backRef: '← From Chart 2, #8 ({{CHART_PG:Chart 2}})',
+    });
+
+    const gillmanQuarto = packPedigreeChartsIntoPlates([gillman1, gillman2, gillman3], {
+      trimPreset: 'quarto-8.5x11',
+    });
+    expect(gillmanQuarto).toHaveLength(1);
+    expect(gillmanQuarto[0]?.layout).toBe('stacked-3up');
+    expect(gillmanQuarto[0]?.heading).toBe('Ancestor Pedigree — Charts 1, 2 & 3');
+    // 7 + 7 + 4 slots minus 2 bridge ancestors repeated as continuation roots = 16 distinct ancestors
+    expect(gillmanQuarto[0]?.subtitle).toContain('16 documented ancestors across three charts');
+
+    // Maat Vol 1: Chart 1 Johanna Maat (9 slots) + Chart 2 Marinus Maat (3 slots) -> 1 stacked-2up plate on Quarto & Trade 6x9
+    const maat1 = makeSyntheticChart({
+      chartCode: 'Chart 1',
+      rootName: 'Johanna Maat',
+      ahnentafelNums: [1, 2, 3, 4, 5, 6, 7, 8, 9],
+      continuationOn8: 'Chart 2',
+    });
+    const maatBridge = maat1.slots.find((s) => s.ahnentafelNum === 8)?.personId ?? 'p-marinus';
+    const maat2 = makeSyntheticChart({
+      chartCode: 'Chart 2',
+      rootName: 'Marinus Maat',
+      rootPersonId: maatBridge,
+      ahnentafelNums: [1, 2, 3],
+      parentChartCode: 'Chart 1',
+      backRef: '← From Chart 1, #8 ({{CHART_PG:Chart 1}})',
+    });
+
+    for (const preset of ['quarto-8.5x11', 'trade-6x9'] as const) {
+      const maatPacked = packPedigreeChartsIntoPlates([maat1, maat2], { trimPreset: preset });
+      expect(maatPacked).toHaveLength(1);
+      expect(maatPacked[0]?.layout).toBe('stacked-2up');
+      expect(maatPacked[0]?.subtitle).toContain('11 documented ancestors across two charts');
+    }
+
+    // Rairdon Vol 1: Chart 1 Matts Henriksson Forsbacka (7 slots) + Chart 2 Anna Pehrsdotter (4-slot chain)
+    const rairdon1 = makeSyntheticChart({
+      chartCode: 'Chart 1',
+      rootName: 'Matts Henriksson Forsbacka',
+      ahnentafelNums: [1, 2, 3, 4, 5, 8, 9],
+      continuationOn8: 'Chart 2',
+    });
+    const rairdon2 = makeSyntheticChart({
+      chartCode: 'Chart 2',
+      rootName: 'Anna Pehrsdotter',
+      rootPersonId: rairdon1.slots.find((s) => s.ahnentafelNum === 8)?.personId ?? 'p-anna',
+      ahnentafelNums: [1, 2, 4, 8],
+      parentChartCode: 'Chart 1',
+      backRef: '← From Chart 1, #8 ({{CHART_PG:Chart 1}})',
+    });
+    const rairdonPacked = packPedigreeChartsIntoPlates([rairdon1, rairdon2], {
+      trimPreset: 'quarto-8.5x11',
+    });
+    expect(rairdonPacked).toHaveLength(1);
+    expect(rairdonPacked[0]?.layout).toBe('stacked-2up');
+
+    // Adoptive + Biological companion pair (Chart 1A + Chart 1B) packs cleanly with companion heading
+    const comp1A = makeSyntheticChart({
+      chartCode: 'Chart 1A',
+      rootName: 'Albert Harry Rairdon',
+      rootPersonId: 'p-albert',
+      ahnentafelNums: [1, 2, 3, 4, 5],
+      adoptiveFromRoot: true,
+      companionChartRef: 'Biological Line → Chart 1B ({{CHART_PG:Chart 1B}})',
+    });
+    const comp1B = makeSyntheticChart({
+      chartCode: 'Chart 1B',
+      rootName: 'Albert Harry Rairdon',
+      rootPersonId: 'p-albert',
+      ahnentafelNums: [1, 2, 3],
+      parentChartCode: 'Chart 1A',
+      backRef: '← Adoptive Line · Chart 1A ({{CHART_PG:Chart 1A}})',
+    });
+    const compPlates = packPedigreeChartsIntoPlates([comp1A, comp1B], {
+      trimPreset: 'quarto-8.5x11',
+    });
+    expect(compPlates).toHaveLength(1);
+    expect(compPlates[0]?.layout).toBe('stacked-2up');
+    expect(compPlates[0]?.heading).toBe('Ancestor Pedigree — Charts 1A & 1B: Albert Harry Rairdon');
+    expect(compPlates[0]?.subtitle).toBe('Adoptive & Biological Lineages · 7 documented ancestors');
+
+    // Landscape stacked-1plus2 when 3 sparse continuations have 2-gen bottom pair
+    const contA = makeSyntheticChart({
+      chartCode: 'Chart 2',
+      rootName: 'Branch A',
+      ahnentafelNums: [1, 2, 3, 4],
+      parentChartCode: 'Chart 1',
+      backRef: '← From Chart 1, #8 ({{CHART_PG:Chart 1}})',
+    });
+    const contB = makeSyntheticChart({
+      chartCode: 'Chart 3',
+      rootName: 'Branch B',
+      ahnentafelNums: [1, 2, 3],
+      parentChartCode: 'Chart 1',
+      backRef: '← From Chart 1, #10 ({{CHART_PG:Chart 1}})',
+    });
+    const contC = makeSyntheticChart({
+      chartCode: 'Chart 4',
+      rootName: 'Branch C',
+      ahnentafelNums: [1, 2, 3],
+      parentChartCode: 'Chart 1',
+      backRef: '← From Chart 1, #12 ({{CHART_PG:Chart 1}})',
+    });
+    const landscape1Plus2 = packPedigreeChartsIntoPlates([contA, contB, contC], {
+      trimPreset: 'us-letter-landscape',
+    });
+    expect(landscape1Plus2).toHaveLength(1);
+    expect(landscape1Plus2[0]?.layout).toBe('stacked-1plus2');
+    const svg1Plus2 = renderAhnentafelPedigreePlateSvg(landscape1Plus2[0]!, SAMPLE_LEGEND, {
+      trimPreset: 'us-letter-landscape',
+    });
+    expect(parseViewBox(svg1Plus2).width).toBe(668);
+    expect(parseViewBox(svg1Plus2).height).toBeLessThanOrEqual(418);
+
+    // Two dense 15-slot charts never over-pack onto a single plate
+    const denseA = makeSyntheticChart({
+      chartCode: 'Chart 1',
+      rootName: 'Dense Root A',
+      ahnentafelNums: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15],
+    });
+    const denseB = makeSyntheticChart({
+      chartCode: 'Chart 2',
+      rootName: 'Dense Root B',
+      ahnentafelNums: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15],
+      parentChartCode: 'Chart 1',
+      backRef: '← From Chart 1, #8 ({{CHART_PG:Chart 1}})',
+    });
+    const densePlates = packPedigreeChartsIntoPlates([denseA, denseB], {
+      trimPreset: 'quarto-8.5x11',
+    });
+    expect(densePlates).toHaveLength(2);
+    expect(densePlates.map((p) => p.layout)).toEqual(['single', 'single']);
+  });
+
+  it('renders native 1:1 viewBox dimensions, snug single frames, proportional multi-pack bands, 2-row narrow legends, and >= 6.0pt printed type across all 6 trims', () => {
+    const expectedDims: Readonly<
+      Record<BookTrimPresetId, { readonly width: number; readonly maxH: number }>
+    > = {
+      'quarto-8.5x11': { width: 500, maxH: 510 },
+      'trade-6x9': { width: 336, maxH: 402 },
+      'small-9x7-landscape': { width: 524, maxH: 332 },
+      'us-letter-landscape': { width: 668, maxH: 418 },
+      'photo-10x8-landscape': { width: 596, maxH: 380 },
+      'a4-landscape': { width: 718, maxH: 400 },
+    };
+
+    // Lone sparse 7-slot chart (Stout Vol 1 topology) with adoptive edge + redacted living bridge
+    const loneSparse = makeSyntheticChart({
+      chartCode: 'Chart 1',
+      rootName: 'Joseph Stout',
+      ahnentafelNums: [1, 2, 3, 4, 5, 8, 9],
+      adoptiveFromRoot: true,
+      redactedNums: new Set([3]),
+      continuationOn8: 'Chart 2',
+      spouseChartRef: 'm. Ruth Brinson · Chart 2 ({{CHART_PG:Chart 2}})',
+    });
+
+    // Asymmetric 2-up pair (9 slots + 3 slots, Maat Vol 1 topology)
+    const asymTop = makeSyntheticChart({
+      chartCode: 'Chart 1',
+      rootName: 'Johanna Maat',
+      ahnentafelNums: [1, 2, 3, 4, 5, 6, 7, 8, 9],
+      continuationOn8: 'Chart 2',
+    });
+    const asymBot = makeSyntheticChart({
+      chartCode: 'Chart 2',
+      rootName: 'Marinus Maat',
+      rootPersonId: asymTop.slots.find((s) => s.ahnentafelNum === 8)?.personId ?? 'p-marinus',
+      ahnentafelNums: [1, 2, 3],
+      parentChartCode: 'Chart 1',
+      backRef: '← From Chart 1, #8 ({{CHART_PG:Chart 1}})',
+    });
+
+    for (const trimPreset of BOOK_TRIM_PRESET_IDS) {
+      const spec = expectedDims[trimPreset];
+      const trimInfo = BOOK_TRIM_PRESETS[trimPreset];
+      const isNarrow = trimInfo.trimWidthIn <= 6.8;
+      const isMedium = trimInfo.trimWidthIn <= 8.8;
+      const outerMarginIn = isNarrow ? 0.55 : isMedium ? 0.68 : 0.825;
+      // Worst-case 610-page volume (1.0in binding gutter)
+      const insideGutterIn = Math.max(isNarrow ? 0.65 : 0.875, computeInsideGutterIn(610));
+      const liveWidthPt = (trimInfo.trimWidthIn - insideGutterIn - outerMarginIn) * POINTS_PER_INCH;
+
+      // 1. Snug lone single-chart rendering
+      const singleSvg = renderAhnentafelPedigreeChartSvg(loneSparse, SAMPLE_LEGEND, {
+        trimPreset,
+        interiorPageCount: 610,
+      });
+      const singleBox = parseViewBox(singleSvg);
+      expect(singleBox.width).toBe(spec.width);
+      expect(singleBox.height).toBeLessThanOrEqual(spec.maxH);
+      // Snug frame around 7-slot sparse tree must never bloat to a 418pt empty box
+      expect(singleBox.height).toBeLessThan(290);
+
+      // 2. Multi-chart packed rendering across every trim
+      const multiPlates = packPedigreeChartsIntoPlates([asymTop, asymBot], {
+        trimPreset,
+        interiorPageCount: 610,
+      });
+      for (const plate of multiPlates) {
+        const svg = renderAhnentafelPedigreePlateSvg(plate, SAMPLE_LEGEND, {
+          trimPreset,
+          interiorPageCount: 610,
+        });
+        const box = parseViewBox(svg);
+        expect(box.width).toBe(spec.width);
+        expect(box.height).toBeLessThanOrEqual(spec.maxH);
+
+        if ((trimPreset === 'quarto-8.5x11' || trimPreset === 'trade-6x9') && plate.layout !== 'single') {
+          // Quarto (~601pt content box) & Trade 6x9 (~478pt content box) multi-packed plates hit 71-86% fill
+          const pageContentBoxPt = trimPreset === 'quarto-8.5x11' ? 601 : 478;
+          const fillPct = (box.height / pageContentBoxPt) * 100;
+          expect(fillPct).toBeGreaterThanOrEqual(70);
+          expect(fillPct).toBeLessThanOrEqual(86.5);
+
+          // Demand-proportional divider placement: 9-slot top chart gets > 58% of body height above the gold divider
+          const dividerMatch = new RegExp(
+            `<line x1="0" y1="(\\d+(?:\\.\\d+)?)" x2="${box.width}" y2="\\1" stroke="#B08D57"`
+          ).exec(svg);
+          expect(dividerMatch).not.toBeNull();
+          const divY = Number(dividerMatch?.[1] ?? 0);
+          expect(divY).toBeGreaterThan((box.height - 32) * 0.58);
+        }
+
+        // Every font-size in both single and multi-packed SVGs renders >= 6.0pt physical print size
+        const cssScale = liveWidthPt / box.width;
+        for (const sampleSvg of [singleSvg, svg]) {
+          const fontMatches = [...sampleSvg.matchAll(/font-size="(\d+(?:\.\d+)?)"/g)];
+          expect(fontMatches.length).toBeGreaterThan(0);
+          for (const fm of fontMatches) {
+            const rawPt = Number(fm[1]);
+            expect(rawPt * cssScale).toBeGreaterThanOrEqual(6.0);
+          }
+
+          // Every <rect> stays strictly within [0, width] x [0, height]
+          const vb = parseViewBox(sampleSvg);
+          for (const rm of sampleSvg.matchAll(
+            /<rect x="(-?\d+(?:\.\d+)?)" y="(-?\d+(?:\.\d+)?)" width="(\d+(?:\.\d+)?)" height="(\d+(?:\.\d+)?)"/g
+          )) {
+            const rx = Number(rm[1]);
+            const ry = Number(rm[2]);
+            const rw = Number(rm[3]);
+            const rh = Number(rm[4]);
+            expect(rx).toBeGreaterThanOrEqual(0);
+            expect(ry).toBeGreaterThanOrEqual(0);
+            expect(rx + rw).toBeLessThanOrEqual(vb.width + 0.2);
+            expect(ry + rh).toBeLessThanOrEqual(vb.height + 0.2);
+          }
+
+          // Zero same-column card overlap inside every rendered chart region
+          const cardRects: Array<{ x: number; y: number; w: number; h: number }> = [];
+          for (const cm of sampleSvg.matchAll(
+            /<rect x="(\d+(?:\.\d+)?)" y="(\d+(?:\.\d+)?)" width="(\d+(?:\.\d+)?)" height="(\d+(?:\.\d+)?)" rx="1\.5" fill="#(?:FAF8F3|F4EFE6)"/g
+          )) {
+            cardRects.push({
+              x: Number(cm[1]),
+              y: Number(cm[2]),
+              w: Number(cm[3]),
+              h: Number(cm[4]),
+            });
+          }
+          expect(cardRects.length).toBeGreaterThan(0);
+          for (let i = 0; i < cardRects.length; i += 1) {
+            for (let j = i + 1; j < cardRects.length; j += 1) {
+              const a = cardRects[i]!;
+              const b = cardRects[j]!;
+              if (Math.abs(a.x - b.x) < 1.0 && Math.abs(a.w - b.w) < 1.0) {
+                const verticalGap = a.y < b.y ? b.y - (a.y + a.h) : a.y - (b.y + b.h);
+                expect(verticalGap).toBeGreaterThanOrEqual(3.0);
+              }
+            }
+          }
+        }
+
+        // Narrow trims (width <= 530) render a 2-row footer legend (swatch baseline strictly above connector key baseline)
+        if (box.width <= 530) {
+          const bioKeyMatch = /<text x="16\.5" y="(\d+(?:\.\d+)?)".*?>Biological<\/text>/.exec(svg);
+          const swatchTextMatch =
+            /<rect x="0\.0" y="\d+(?:\.\d+)?" width="6\.2" height="6\.2".*?\/><text x="9\.2" y="(\d+(?:\.\d+)?)"/.exec(
+              svg
+            );
+          expect(bioKeyMatch).not.toBeNull();
+          expect(swatchTextMatch).not.toBeNull();
+          expect(Number(bioKeyMatch?.[1]) - Number(swatchTextMatch?.[1])).toBeGreaterThanOrEqual(11);
+        }
+      }
+    }
+  });
+});
