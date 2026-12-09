@@ -54,6 +54,26 @@ const execFileAsync = promisify(execFile);
 
 export const SYNC_BASE_RELATIVE_PATH = path.join('.kinloom', 'sync-base.json');
 
+const SET_UNION_FIELDS_BY_TYPE: Readonly<Record<EntityType, readonly string[]>> = {
+  place: ['alt_names'],
+  source: [],
+  person: ['alt_names'],
+  event: [],
+  kinship_edge: [],
+  media: ['person_ids', 'event_ids', 'source_ids'],
+  narrative: ['source_ids', 'media_ids', 'person_ids', 'place_ids', 'event_ids'],
+};
+
+const SET_UNION_FIELD_SETS_BY_TYPE: Readonly<Record<EntityType, ReadonlySet<string>>> = {
+  place: new Set(SET_UNION_FIELDS_BY_TYPE.place),
+  source: new Set(SET_UNION_FIELDS_BY_TYPE.source),
+  person: new Set(SET_UNION_FIELDS_BY_TYPE.person),
+  event: new Set(SET_UNION_FIELDS_BY_TYPE.event),
+  kinship_edge: new Set(SET_UNION_FIELDS_BY_TYPE.kinship_edge),
+  media: new Set(SET_UNION_FIELDS_BY_TYPE.media),
+  narrative: new Set(SET_UNION_FIELDS_BY_TYPE.narrative),
+};
+
 const SET_UNION_ARRAY_PATHS: ReadonlySet<string> = new Set([
   'person.alt_names',
   'media.person_ids',
@@ -132,7 +152,225 @@ export function canonicalStringify(value: unknown): string {
 }
 
 export function deepEqualCanonical(a: unknown, b: unknown): boolean {
-  return canonicalStringify(a) === canonicalStringify(b);
+  if (a === b) {
+    return true;
+  }
+  if (a === null || b === null || typeof a !== 'object' || typeof b !== 'object') {
+    return false;
+  }
+  const aIsArr = Array.isArray(a);
+  const bIsArr = Array.isArray(b);
+  if (aIsArr !== bIsArr) {
+    return false;
+  }
+  if (aIsArr) {
+    const arrA = a as unknown[];
+    const arrB = b as unknown[];
+    if (arrA.length !== arrB.length) {
+      return false;
+    }
+    for (let i = 0; i < arrA.length; i += 1) {
+      if (!deepEqualCanonical(arrA[i], arrB[i])) {
+        return false;
+      }
+    }
+    return true;
+  }
+  const recA = a as Record<string, unknown>;
+  const recB = b as Record<string, unknown>;
+  let definedCountA = 0;
+  for (const key of Object.keys(recA)) {
+    const va = recA[key];
+    if (va === undefined) {
+      continue;
+    }
+    definedCountA += 1;
+    const vb = recB[key];
+    if (vb === undefined || !deepEqualCanonical(va, vb)) {
+      return false;
+    }
+  }
+  let definedCountB = 0;
+  for (const key of Object.keys(recB)) {
+    if (recB[key] !== undefined) {
+      definedCountB += 1;
+    }
+  }
+  return definedCountA === definedCountB;
+}
+
+function isEmptyEffectiveRecord(value: unknown): boolean {
+  if (!isPlainRecord(value)) {
+    return false;
+  }
+  for (const key of Object.keys(value)) {
+    if (value[key] !== undefined) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function isAllStringArray(value: unknown): value is readonly string[] {
+  if (!Array.isArray(value)) {
+    return false;
+  }
+  for (let i = 0; i < value.length; i += 1) {
+    if (typeof value[i] !== 'string') {
+      return false;
+    }
+  }
+  return true;
+}
+
+function normalizedStringSetEqual(a: unknown, b: unknown): boolean {
+  const normA = a === undefined || a === null ? [] : a;
+  const normB = b === undefined || b === null ? [] : b;
+  if (normA === normB) {
+    return true;
+  }
+  if (!isAllStringArray(normA) || !isAllStringArray(normB)) {
+    return deepEqualCanonical(normA, normB);
+  }
+  if (normA.length === 0 && normB.length === 0) {
+    return true;
+  }
+  if (normA.length === 1 && normB.length === 1) {
+    return normA[0] === normB[0];
+  }
+  const setA = new Set(normA);
+  const setB = new Set(normB);
+  if (setA.size !== setB.size) {
+    return false;
+  }
+  for (const item of setA) {
+    if (!setB.has(item)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function normalizedKeyedArrayEqual(a: unknown, b: unknown, keyFn: (item: unknown) => string): boolean {
+  if (a === b) {
+    return true;
+  }
+  if (!Array.isArray(a) || !Array.isArray(b)) {
+    return deepEqualCanonical(a, b);
+  }
+  if (a.length === 0 && b.length === 0) {
+    return true;
+  }
+  if (a.length === 1 && b.length === 1) {
+    return deepEqualCanonical(a[0], b[0]);
+  }
+  const mapA = new Map<string, unknown>();
+  for (const item of a) {
+    mapA.set(keyFn(item), item);
+  }
+  const mapB = new Map<string, unknown>();
+  for (const item of b) {
+    mapB.set(keyFn(item), item);
+  }
+  if (mapA.size !== mapB.size) {
+    return false;
+  }
+  for (const [key, valA] of mapA) {
+    if (!mapB.has(key) || !deepEqualCanonical(valA, mapB.get(key))) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/**
+ * Zero-allocation structural equality under the exact normalization rules of
+ * `normalizeSyncEntityForMerge`, avoiding deep clones and stringification on unchanged entities.
+ */
+export function normalizedEntitiesEqual(entityType: EntityType, a: EntityPayload, b: EntityPayload): boolean {
+  if (a === b) {
+    return true;
+  }
+  const recA = a as Record<string, unknown>;
+  const recB = b as Record<string, unknown>;
+
+  if (entityType !== 'kinship_edge') {
+    const hpsA = recA['has_primary_source'] === undefined ? true : recA['has_primary_source'];
+    const hpsB = recB['has_primary_source'] === undefined ? true : recB['has_primary_source'];
+    if (!deepEqualCanonical(hpsA, hpsB)) {
+      return false;
+    }
+  }
+
+  const extA = recA['extensions'];
+  const extB = recB['extensions'];
+  const effExtA = extA === undefined || isEmptyEffectiveRecord(extA) ? undefined : extA;
+  const effExtB = extB === undefined || isEmptyEffectiveRecord(extB) ? undefined : extB;
+  if (!deepEqualCanonical(effExtA, effExtB)) {
+    return false;
+  }
+
+  const setUnionFields = SET_UNION_FIELDS_BY_TYPE[entityType];
+  const setUnionSet = SET_UNION_FIELD_SETS_BY_TYPE[entityType];
+  for (let i = 0; i < setUnionFields.length; i += 1) {
+    const field = setUnionFields[i] as string;
+    if (!normalizedStringSetEqual(recA[field], recB[field])) {
+      return false;
+    }
+  }
+
+  const isEvent = entityType === 'event';
+  if (isEvent) {
+    const participantsFn = KEYED_ARRAY_KEY_FNS['event.participants'];
+    const sourcesFn = KEYED_ARRAY_KEY_FNS['event.sources'];
+    if (
+      participantsFn &&
+      !normalizedKeyedArrayEqual(recA['participants'], recB['participants'], participantsFn)
+    ) {
+      return false;
+    }
+    if (sourcesFn && !normalizedKeyedArrayEqual(recA['sources'], recB['sources'], sourcesFn)) {
+      return false;
+    }
+  }
+
+  let regularCountA = 0;
+  for (const key of Object.keys(recA)) {
+    if (
+      key === 'extensions' ||
+      (key === 'has_primary_source' && entityType !== 'kinship_edge') ||
+      setUnionSet.has(key) ||
+      (isEvent && (key === 'participants' || key === 'sources'))
+    ) {
+      continue;
+    }
+    const va = recA[key];
+    if (va === undefined) {
+      continue;
+    }
+    regularCountA += 1;
+    const vb = recB[key];
+    if (vb === undefined || !deepEqualCanonical(va, vb)) {
+      return false;
+    }
+  }
+
+  let regularCountB = 0;
+  for (const key of Object.keys(recB)) {
+    if (
+      key === 'extensions' ||
+      (key === 'has_primary_source' && entityType !== 'kinship_edge') ||
+      setUnionSet.has(key) ||
+      (isEvent && (key === 'participants' || key === 'sources'))
+    ) {
+      continue;
+    }
+    if (recB[key] !== undefined) {
+      regularCountB += 1;
+    }
+  }
+
+  return regularCountA === regularCountB;
 }
 
 /**
@@ -145,20 +383,12 @@ export function normalizeSyncEntityForMerge(entityType: EntityType, raw: EntityP
     obj['has_primary_source'] = true;
   }
 
-  for (const fullPath of SET_UNION_ARRAY_PATHS) {
-    const dotIdx = fullPath.indexOf('.');
-    const prefix = fullPath.slice(0, dotIdx);
-    const field = fullPath.slice(dotIdx + 1);
-    if (prefix === entityType) {
-      const current = obj[field];
-      if (current === undefined || current === null) {
-        obj[field] = [];
-      } else if (Array.isArray(current)) {
-        const strings = current.filter((v): v is string => typeof v === 'string');
-        if (strings.length === current.length) {
-          obj[field] = [...new Set(strings)].toSorted((a, b) => a.localeCompare(b));
-        }
-      }
+  for (const field of SET_UNION_FIELDS_BY_TYPE[entityType]) {
+    const current = obj[field];
+    if (current === undefined || current === null) {
+      obj[field] = [];
+    } else if (isAllStringArray(current)) {
+      obj[field] = [...new Set(current)].toSorted((a, b) => a.localeCompare(b));
     }
   }
 
@@ -266,16 +496,16 @@ export function mergeEntity3Way(
   const conflicts: SyncMergeFieldConflict[] = [];
 
   const mergeNode = (b: unknown, l: unknown, r: unknown, relPath: string): unknown => {
-    if (deepEqualCanonical(l, r)) return deepClone(l);
-    if (deepEqualCanonical(l, b)) return deepClone(r);
-    if (deepEqualCanonical(r, b)) return deepClone(l);
-
     const fullPath = relPath ? `${entityType}.${relPath}` : entityType;
 
     // Privacy monotonicity: living always wins if either side marks living
     if (fullPath === 'person.is_living' && (l === true || r === true)) {
       return true;
     }
+
+    if (deepEqualCanonical(l, r)) return deepClone(l);
+    if (deepEqualCanonical(l, b)) return deepClone(r);
+    if (deepEqualCanonical(r, b)) return deepClone(l);
 
     if (SET_UNION_ARRAY_PATHS.has(fullPath) && (Array.isArray(l) || Array.isArray(r))) {
       return mergeStringSet3Way(b, l, r);
@@ -310,6 +540,9 @@ export function mergeEntity3Way(
   };
 
   const mergedRaw = mergeNode(bNorm, lNorm, rNorm, '') as EntityPayload;
+  if (entityType === 'person' && (lNorm['is_living'] === true || rNorm['is_living'] === true)) {
+    mergedRaw['is_living'] = true;
+  }
   const merged = normalizeSyncEntityForMerge(entityType, mergedRaw);
 
   return {
@@ -385,30 +618,86 @@ async function runGitCommand(repoDir: string, args: readonly string[]): Promise<
 async function resolveGitBaseRef(
   repoDir: string
 ): Promise<{ source: 'git-merge-base' | 'git-head'; ref: string } | null> {
-  const inside = await runGitCommand(repoDir, ['rev-parse', '--is-inside-work-tree']);
-  if (inside?.trim() !== 'true') {
+  const [revInfo, refsOutput] = await Promise.all([
+    runGitCommand(repoDir, ['rev-parse', '--is-inside-work-tree', 'HEAD', '--symbolic-full-name', 'HEAD']),
+    runGitCommand(repoDir, [
+      'for-each-ref',
+      '--format=%(refname)\t%(objectname)\t%(upstream)',
+      'refs/heads',
+      'refs/remotes',
+    ]),
+  ]);
+  if (!revInfo) {
     return null;
   }
+  const revLines = revInfo
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter((line) => line.length > 0);
+  if (revLines[0] !== 'true' || !revLines[1]) {
+    return null;
+  }
+  const headSha = revLines[1];
+  const headRefName = revLines[2] ?? 'HEAD';
 
-  for (const upstream of ['@{u}', 'origin/main', 'origin/master']) {
-    const mergeBase = await runGitCommand(repoDir, ['merge-base', 'HEAD', upstream]);
+  const refObjects = new Map<string, string>();
+  let upstreamRef = '';
+  if (refsOutput) {
+    for (const line of refsOutput.split(/\r?\n/)) {
+      if (!line) continue;
+      const [refName, objSha, upRef] = line.split('\t');
+      if (refName && objSha) {
+        refObjects.set(refName, objSha);
+      }
+      if (refName === headRefName && upRef) {
+        upstreamRef = upRef;
+      }
+    }
+  }
+
+  const candidates: Array<{ ref: string; sha: string }> = [];
+  if (upstreamRef) {
+    candidates.push({ ref: upstreamRef, sha: refObjects.get(upstreamRef) ?? '' });
+  }
+  const originMainSha = refObjects.get('refs/remotes/origin/main');
+  if (originMainSha) {
+    candidates.push({ ref: 'refs/remotes/origin/main', sha: originMainSha });
+  }
+  const originMasterSha = refObjects.get('refs/remotes/origin/master');
+  if (originMasterSha) {
+    candidates.push({ ref: 'refs/remotes/origin/master', sha: originMasterSha });
+  }
+
+  for (const candidate of candidates) {
+    if (candidate.sha && candidate.sha === headSha) {
+      return { source: 'git-merge-base', ref: headSha };
+    }
+    const mergeBase = await runGitCommand(repoDir, ['merge-base', 'HEAD', candidate.ref]);
     const trimmed = mergeBase?.trim();
     if (trimmed) {
       return { source: 'git-merge-base', ref: trimmed };
     }
   }
 
-  const head = await runGitCommand(repoDir, ['rev-parse', '--verify', 'HEAD']);
-  const headTrimmed = head?.trim();
-  if (headTrimmed) {
-    return { source: 'git-head', ref: headTrimmed };
-  }
-
-  return null;
+  return { source: 'git-head', ref: headSha };
 }
 
 async function readGitFileText(repoDir: string, gitRef: string, relPath: string): Promise<string | null> {
   return runGitCommand(repoDir, ['show', `${gitRef}:${relPath}`]);
+}
+
+function parseGitPathLines(output: string | null): Set<string> {
+  const result = new Set<string>();
+  if (!output) {
+    return result;
+  }
+  for (const line of output.split(/\r?\n/)) {
+    const trimmed = line.trim();
+    if (trimmed.length > 0) {
+      result.add(trimmed);
+    }
+  }
+  return result;
 }
 
 async function loadGitBaseArchive(
@@ -416,6 +705,9 @@ async function loadGitBaseArchive(
   localArchive: LocalArchiveFiles,
   buildSanitized: (archive: LocalArchiveFiles) => {
     byType: Record<EntityType, SanitizedLocalEntry[]>;
+  },
+  sanitizedLocal?: {
+    byType: Readonly<Record<EntityType, readonly SanitizedLocalEntry[]>>;
   }
 ): Promise<ResolvedSyncBase | null> {
   const gitBase = await resolveGitBaseRef(repoDir);
@@ -423,39 +715,141 @@ async function loadGitBaseArchive(
     return null;
   }
 
+  // Probe which data/*.yaml files exist in gitBase.ref and which differ from the working tree
+  // so unchanged YAML files skip `git show`, YAML parsing, and redundant re-sanitization.
+  const [treeOutput, diffOutput] = await Promise.all([
+    runGitCommand(repoDir, ['ls-tree', '--name-only', gitBase.ref, '--', 'data/']),
+    runGitCommand(repoDir, ['diff', '--name-only', gitBase.ref, '--', 'data/']),
+  ]);
+
+  const treeFiles = parseGitPathLines(treeOutput);
+  if (!treeFiles.has('data/people.yaml')) {
+    return null;
+  }
+  const dirtyFiles = parseGitPathLines(diffOutput);
+
+  const shouldFetch = (relPath: string): boolean => treeFiles.has(relPath) && dirtyFiles.has(relPath);
   const [peopleYaml, eventsYaml, placesYaml, sourcesYaml, kinshipYaml, mediaYaml, narrativesYaml] =
     await Promise.all([
-      readGitFileText(repoDir, gitBase.ref, 'data/people.yaml'),
-      readGitFileText(repoDir, gitBase.ref, 'data/events.yaml'),
-      readGitFileText(repoDir, gitBase.ref, 'data/places.yaml'),
-      readGitFileText(repoDir, gitBase.ref, 'data/sources.yaml'),
-      readGitFileText(repoDir, gitBase.ref, 'data/kinship.yaml'),
-      readGitFileText(repoDir, gitBase.ref, 'data/media.yaml'),
-      readGitFileText(repoDir, gitBase.ref, 'data/narratives.yaml'),
+      shouldFetch('data/people.yaml') ? readGitFileText(repoDir, gitBase.ref, 'data/people.yaml') : null,
+      shouldFetch('data/events.yaml') ? readGitFileText(repoDir, gitBase.ref, 'data/events.yaml') : null,
+      shouldFetch('data/places.yaml') ? readGitFileText(repoDir, gitBase.ref, 'data/places.yaml') : null,
+      shouldFetch('data/sources.yaml') ? readGitFileText(repoDir, gitBase.ref, 'data/sources.yaml') : null,
+      shouldFetch('data/kinship.yaml') ? readGitFileText(repoDir, gitBase.ref, 'data/kinship.yaml') : null,
+      shouldFetch('data/media.yaml') ? readGitFileText(repoDir, gitBase.ref, 'data/media.yaml') : null,
+      shouldFetch('data/narratives.yaml')
+        ? readGitFileText(repoDir, gitBase.ref, 'data/narratives.yaml')
+        : null,
     ]);
 
-  if (peopleYaml === null) {
+  if (shouldFetch('data/people.yaml') && peopleYaml === null) {
     return null;
   }
 
   try {
-    const baseArchive: LocalArchiveFiles = {
-      siteConfig: localArchive.siteConfig,
-      people: parsePeopleYaml(peopleYaml),
-      events: eventsYaml !== null ? parseEventsYaml(eventsYaml) : [],
-      places: placesYaml !== null ? parsePlacesYaml(placesYaml) : [],
-      sources: sourcesYaml !== null ? parseSourcesYaml(sourcesYaml) : [],
-      kinship: kinshipYaml !== null ? parseKinshipYaml(kinshipYaml) : [],
-      media: mediaYaml !== null ? parseMediaYaml(mediaYaml) : [],
-      narratives: narrativesYaml !== null ? parseNarrativesYaml(narrativesYaml) : [],
-    };
-    const sanitized = buildSanitized(baseArchive);
+    const peopleChanged = dirtyFiles.has('data/people.yaml');
+    const eventsChanged = !treeFiles.has('data/events.yaml') || dirtyFiles.has('data/events.yaml');
+    const mediaChanged = !treeFiles.has('data/media.yaml') || dirtyFiles.has('data/media.yaml');
+    const placesChanged = !treeFiles.has('data/places.yaml') || dirtyFiles.has('data/places.yaml');
+    const sourcesChanged = !treeFiles.has('data/sources.yaml') || dirtyFiles.has('data/sources.yaml');
+    const kinshipChanged = !treeFiles.has('data/kinship.yaml') || dirtyFiles.has('data/kinship.yaml');
+    const narrativesChanged =
+      !treeFiles.has('data/narratives.yaml') || dirtyFiles.has('data/narratives.yaml');
+
+    const basePeople = peopleChanged ? parsePeopleYaml(peopleYaml as string) : localArchive.people;
+    const baseEvents = !treeFiles.has('data/events.yaml')
+      ? []
+      : eventsYaml !== null
+        ? parseEventsYaml(eventsYaml)
+        : localArchive.events;
+    const basePlaces = !treeFiles.has('data/places.yaml')
+      ? []
+      : placesYaml !== null
+        ? parsePlacesYaml(placesYaml)
+        : localArchive.places;
+    const baseSources = !treeFiles.has('data/sources.yaml')
+      ? []
+      : sourcesYaml !== null
+        ? parseSourcesYaml(sourcesYaml)
+        : localArchive.sources;
+    const baseKinship = !treeFiles.has('data/kinship.yaml')
+      ? []
+      : kinshipYaml !== null
+        ? parseKinshipYaml(kinshipYaml)
+        : localArchive.kinship;
+    const baseMedia = !treeFiles.has('data/media.yaml')
+      ? []
+      : mediaYaml !== null
+        ? parseMediaYaml(mediaYaml)
+        : localArchive.media;
+    const baseNarratives = !treeFiles.has('data/narratives.yaml')
+      ? []
+      : narrativesYaml !== null
+        ? parseNarrativesYaml(narrativesYaml)
+        : localArchive.narratives;
+
     const byType = emptyByTypeMap();
-    for (const entityType of SYNC_DEPENDENCY_ORDER) {
-      for (const entry of sanitized.byType[entityType]) {
-        byType[entityType].set(entry.entity_id, entry.data);
+    if (sanitizedLocal) {
+      // Reuse already-sanitized local entries for completely unchanged collections.
+      // `event` and `media` privacy sanitization depends on `people` (and `media` depends on `events`),
+      // so re-sanitize the privacy-coupled group whenever any upstream file in that group changed.
+      const needPrivacyGroup = peopleChanged || eventsChanged || mediaChanged;
+      const needAnySanitize =
+        needPrivacyGroup || placesChanged || sourcesChanged || kinshipChanged || narrativesChanged;
+
+      const reusableTypes = new Set<EntityType>();
+      if (!needPrivacyGroup) {
+        reusableTypes.add('person');
+        reusableTypes.add('event');
+        reusableTypes.add('media');
+      }
+      if (!placesChanged) reusableTypes.add('place');
+      if (!sourcesChanged) reusableTypes.add('source');
+      if (!kinshipChanged) reusableTypes.add('kinship_edge');
+      if (!narrativesChanged) reusableTypes.add('narrative');
+
+      for (const entityType of reusableTypes) {
+        for (const entry of sanitizedLocal.byType[entityType]) {
+          byType[entityType].set(entry.entity_id, entry.data);
+        }
+      }
+
+      if (needAnySanitize) {
+        const subsetSanitized = buildSanitized({
+          siteConfig: localArchive.siteConfig,
+          people: needPrivacyGroup ? basePeople : [],
+          events: needPrivacyGroup ? baseEvents : [],
+          media: needPrivacyGroup ? baseMedia : [],
+          places: placesChanged ? basePlaces : [],
+          sources: sourcesChanged ? baseSources : [],
+          kinship: kinshipChanged ? baseKinship : [],
+          narratives: narrativesChanged ? baseNarratives : [],
+        });
+        for (const entityType of SYNC_DEPENDENCY_ORDER) {
+          if (reusableTypes.has(entityType)) continue;
+          for (const entry of subsetSanitized.byType[entityType]) {
+            byType[entityType].set(entry.entity_id, entry.data);
+          }
+        }
+      }
+    } else {
+      const sanitized = buildSanitized({
+        siteConfig: localArchive.siteConfig,
+        people: basePeople,
+        events: baseEvents,
+        places: basePlaces,
+        sources: baseSources,
+        kinship: baseKinship,
+        media: baseMedia,
+        narratives: baseNarratives,
+      });
+      for (const entityType of SYNC_DEPENDENCY_ORDER) {
+        for (const entry of sanitized.byType[entityType]) {
+          byType[entityType].set(entry.entity_id, entry.data);
+        }
       }
     }
+
     return {
       source: gitBase.source,
       gitRef: gitBase.ref,
@@ -470,6 +864,9 @@ async function loadGitBaseArchive(
 export async function resolveSyncBase(params: {
   repoDir: string;
   localArchive: LocalArchiveFiles;
+  sanitizedLocal?: {
+    byType: Readonly<Record<EntityType, readonly SanitizedLocalEntry[]>>;
+  };
   enabled: boolean;
   buildSanitized: (archive: LocalArchiveFiles) => {
     byType: Record<EntityType, SanitizedLocalEntry[]>;
@@ -482,7 +879,12 @@ export async function resolveSyncBase(params: {
   if (fromFile) {
     return fromFile;
   }
-  const fromGit = await loadGitBaseArchive(params.repoDir, params.localArchive, params.buildSanitized);
+  const fromGit = await loadGitBaseArchive(
+    params.repoDir,
+    params.localArchive,
+    params.buildSanitized,
+    params.sanitizedLocal
+  );
   if (fromGit) {
     return fromGit;
   }
@@ -596,9 +998,10 @@ export function applyLocalDeltaUpdatesToArchive(params: {
                     : narrativesById.get(patch.entity_id);
       if (
         !currentLocal ||
-        !deepEqualCanonical(
-          normalizeSyncEntityForMerge(patch.entity_type, parseEntityPayload(patch.entity_type, currentLocal)),
-          normalizeSyncEntityForMerge(patch.entity_type, patch.data)
+        !normalizedEntitiesEqual(
+          patch.entity_type,
+          parseEntityPayload(patch.entity_type, currentLocal),
+          patch.data
         )
       ) {
         applyUpsert(patch.entity_type, patch.entity_id, patch.data);
@@ -692,6 +1095,6 @@ export function writeSyncBaseFile(params: {
     entities_by_type: entitiesByType,
   };
   const fullPath = path.join(params.repoDir, SYNC_BASE_RELATIVE_PATH);
-  writeFileAtomicUtf8(fullPath, `${JSON.stringify(payload, null, 2)}\n`);
+  writeFileAtomicUtf8(fullPath, `${JSON.stringify(payload)}\n`);
   return fullPath;
 }

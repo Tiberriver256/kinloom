@@ -266,28 +266,84 @@ export class BundleReadService {
     telemetry?: BundleReadTelemetry | undefined;
   }): Promise<ExportSnapshotResult> {
     const { telemetry } = params;
-    const headRev = await timeServiceSpan(telemetry, 'd1', () => this.repository.getHeadRevisionId());
-    const etag = `"r${headRev}"`;
-    if (matchesIfNoneMatch(params.ifNoneMatch, etag)) {
-      telemetry?.setCacheStatus('not_modified');
-      telemetry?.setBundleRevision(headRev);
-      return { status: 'not_modified', etag, head_revision_id: headRev };
+    if (params.ifNoneMatch !== null) {
+      const headRev = await timeServiceSpan(telemetry, 'd1', () => this.repository.getHeadRevisionId());
+      const etag = `"r${headRev}"`;
+      if (matchesIfNoneMatch(params.ifNoneMatch, etag)) {
+        telemetry?.setCacheStatus('not_modified');
+        telemetry?.setBundleRevision(headRev);
+        return { status: 'not_modified', etag, head_revision_id: headRev };
+      }
     }
 
     const snapshot = await timeServiceSpan(telemetry, 'd1', () => this.repository.loadActiveSnapshot());
     telemetry?.setCacheStatus('bypass');
     telemetry?.setBundleRevision(snapshot.head_revision_id);
-    const collections = extractCollectionsFromSnapshot(snapshot);
-    const { redactedPeople, redactedEvents, redactedMedia } = this.applyExportPrivacy(collections);
 
-    const peopleMap = new Map(redactedPeople.map((p) => [p.id, p]));
-    const eventsMap = new Map(redactedEvents.map((e) => [e.id, e]));
-    const allowedMediaMap = new Map(redactedMedia.map((m) => [m.id, m]));
+    // Pass 1: redact people to compute effective living IDs and person metadata map.
+    const referenceYear = this.clock.currentYear();
+    const livingIds = new Set<string>();
+    const peopleById = new Map<string, RawPerson>();
+    for (const row of snapshot.entities) {
+      if (row.entity_type !== 'person') {
+        continue;
+      }
+      const parsed = parseEntityPayload('person', row.data);
+      if (resolveEffectiveLiving(parsed, this.siteConfig.privacy, referenceYear)) {
+        livingIds.add(parsed.id);
+      }
+      const redacted = redactSingleRawPerson(parsed, 'private', {
+        privacy: this.siteConfig.privacy,
+        referenceYear,
+      });
+      peopleById.set(redacted.id, redacted);
+    }
 
+    // Pass 2: redact only events with a living participant (or malformed participants) and track
+    // living-participant event IDs for media privacy filtering.
+    const livingEventIds = new Set<string>();
+    const redactedEventsById = new Map<string, RawEvent>();
+    for (const row of snapshot.entities) {
+      if (row.entity_type !== 'event') {
+        continue;
+      }
+      const rawParticipants = row.data['participants'];
+      if (Array.isArray(rawParticipants)) {
+        let hasLivingParticipant = false;
+        let allParticipantsValid = true;
+        for (let i = 0; i < rawParticipants.length; i += 1) {
+          const pt = rawParticipants[i];
+          if (
+            typeof pt !== 'object' ||
+            pt === null ||
+            typeof (pt as { person_id?: unknown }).person_id !== 'string'
+          ) {
+            allParticipantsValid = false;
+            break;
+          }
+          if (livingIds.has((pt as { person_id: string }).person_id)) {
+            hasLivingParticipant = true;
+          }
+        }
+        if (allParticipantsValid && !hasLivingParticipant) {
+          continue;
+        }
+      }
+      const parsed = parseEntityPayload('event', row.data);
+      const sanitized = sanitizeRawEventForWrite(parsed, livingIds, this.siteConfig.privacy);
+      redactedEventsById.set(sanitized.id, sanitized);
+      if (sanitized.participants.some((pt) => livingIds.has(pt.person_id))) {
+        livingEventIds.add(sanitized.id);
+      }
+    }
+
+    // Pass 3: assemble redacted snapshot entities with zero redundant Zod-parsing or deep-cloning
+    // for untouched place, source, narrative, event, and privacy-safe media rows.
+    const stripLivingPortraits = this.siteConfig.privacy.stripLivingPortraits;
     const redactedEntities: StoredEntityRow[] = [];
     for (const row of snapshot.entities) {
       if (row.entity_type === 'person') {
-        const redacted = peopleMap.get(row.entity_id);
+        const redacted = peopleById.get(row.entity_id);
         if (redacted) {
           redactedEntities.push({
             ...row,
@@ -295,23 +351,69 @@ export class BundleReadService {
           });
         }
       } else if (row.entity_type === 'event') {
-        const redacted = eventsMap.get(row.entity_id);
+        const redacted = redactedEventsById.get(row.entity_id);
         if (redacted) {
           redactedEntities.push({
             ...row,
             data: toEntityPayload(redacted),
           });
+        } else {
+          redactedEntities.push(row);
         }
       } else if (row.entity_type === 'media') {
-        const allowed = allowedMediaMap.get(row.entity_id);
-        if (allowed) {
-          redactedEntities.push({
-            ...row,
-            data: toEntityPayload(allowed),
+        const data = row.data;
+        const legacyPersonId = data['person_id'];
+        const rawPersonIds = data['person_ids'];
+        if (
+          (legacyPersonId !== undefined && legacyPersonId !== null && legacyPersonId !== '') ||
+          (rawPersonIds !== undefined && !Array.isArray(rawPersonIds))
+        ) {
+          const parsedMedia = parseEntityPayload('media', data);
+          const eventsForMedia = new Map<string, Pick<RawEvent, 'id' | 'participants'>>();
+          if (parsedMedia.event_id && livingEventIds.has(parsedMedia.event_id)) {
+            const livingEv = redactedEventsById.get(parsedMedia.event_id);
+            if (livingEv) {
+              eventsForMedia.set(livingEv.id, { id: livingEv.id, participants: livingEv.participants });
+            }
+          }
+          const filtered = filterMediaForPrivacy([parsedMedia], peopleById, eventsForMedia, {
+            cloneInputs: false,
+            stripLivingPortraits,
           });
+          const allowed = filtered[0];
+          if (allowed) {
+            redactedEntities.push({
+              ...row,
+              data: toEntityPayload(allowed),
+            });
+          }
+          continue;
         }
+        let blocked = false;
+        if (Array.isArray(rawPersonIds)) {
+          for (let i = 0; i < rawPersonIds.length; i += 1) {
+            const pid = rawPersonIds[i];
+            if (typeof pid !== 'string') {
+              blocked = true;
+              break;
+            }
+            const person = peopleById.get(pid);
+            if (!person || (stripLivingPortraits && person.is_living)) {
+              blocked = true;
+              break;
+            }
+          }
+        }
+        if (blocked) {
+          continue;
+        }
+        const eventId = data['event_id'];
+        if (stripLivingPortraits && typeof eventId === 'string' && livingEventIds.has(eventId)) {
+          continue;
+        }
+        redactedEntities.push(row);
       } else {
-        redactedEntities.push(structuredClone(row));
+        redactedEntities.push(row);
       }
     }
 
@@ -324,7 +426,7 @@ export class BundleReadService {
       snapshot: {
         head_revision_id: snapshot.head_revision_id,
         entities: redactedEntities,
-        kinship: snapshot.kinship.map((k) => structuredClone(k)),
+        kinship: snapshot.kinship,
       },
     };
   }
@@ -350,7 +452,9 @@ export class BundleReadService {
     return structuredClone(rawData);
   }
 
-  private applyExportPrivacy(collections: ExtractedSnapshotCollections): {
+  private applyExportPrivacy(
+    collections: Pick<ExtractedSnapshotCollections, 'people' | 'events' | 'media'>
+  ): {
     redactedPeople: RawPerson[];
     redactedEvents: RawEvent[];
     redactedMedia: ExtractedSnapshotCollections['media'];

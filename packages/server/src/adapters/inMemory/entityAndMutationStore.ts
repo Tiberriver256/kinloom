@@ -13,6 +13,7 @@ import {
   type EntityReadStore,
   type EntityType,
   entityLookupCompositeKey,
+  fastLocaleCompare,
   inferLegacyChangeKind,
   isChangeKind,
   type KinshipEdge,
@@ -42,6 +43,25 @@ function entityCompositeKey(entityType: EntityType, entityId: string): string {
   return `${entityType}:${entityId}`;
 }
 
+function cloneJsonValue<T>(value: T): T {
+  if (value === null || typeof value !== 'object') {
+    return value;
+  }
+  if (Array.isArray(value)) {
+    const out = new Array<unknown>(value.length);
+    for (let i = 0; i < value.length; i += 1) {
+      out[i] = cloneJsonValue(value[i]);
+    }
+    return out as T;
+  }
+  const source = value as Record<string, unknown>;
+  const out: Record<string, unknown> = {};
+  for (const key of Object.keys(source)) {
+    out[key] = cloneJsonValue(source[key]);
+  }
+  return out as T;
+}
+
 function getRowPayload(row: StoredEntityRow | StoredKinshipRow): EntityPayload {
   return storedRecordToEntityPayload(row);
 }
@@ -53,6 +73,7 @@ export class InMemoryEntityAndMutationStore
   implements EntityReadStore, AtomicMutationStore, RevisionLogStore
 {
   private readonly entities = new Map<string, StoredEntityRow>();
+  private readonly personKeys = new Set<string>();
   private readonly kinship = new Map<string, StoredKinshipRow>();
   private readonly revisions: RevisionRecord[] = [];
   private readonly revisionBatches = new Map<string, RevisionBatchMeta>();
@@ -73,10 +94,10 @@ export class InMemoryEntityAndMutationStore
   async getEntity(entityType: EntityType, entityId: string): Promise<StoredEntityRecord | null> {
     if (entityType === 'kinship_edge') {
       const row = this.kinship.get(entityId);
-      return row ? structuredClone(row) : null;
+      return row ? cloneJsonValue(row) : null;
     }
     const row = this.entities.get(entityCompositeKey(entityType, entityId));
-    return row ? structuredClone(row) : null;
+    return row ? cloneJsonValue(row) : null;
   }
 
   async getEntityBySlug(
@@ -111,10 +132,10 @@ export class InMemoryEntityAndMutationStore
       }
       if (key.entityType === 'kinship_edge') {
         const row = this.kinship.get(key.entityId);
-        result.set(composite, row ? structuredClone(row) : null);
+        result.set(composite, row ? cloneJsonValue(row) : null);
       } else {
         const row = this.entities.get(composite);
-        result.set(composite, row ? structuredClone(row) : null);
+        result.set(composite, row ? cloneJsonValue(row) : null);
       }
     }
     return result;
@@ -122,12 +143,24 @@ export class InMemoryEntityAndMutationStore
 
   async getLivingPersonIds(): Promise<ReadonlySet<string>> {
     const living = new Set<string>();
-    for (const row of this.entities.values()) {
-      if (row.entity_type !== 'person' || row.deleted_at !== null) {
+    const referenceYear = this.clock.currentYear();
+    for (const key of this.personKeys) {
+      const row = this.entities.get(key);
+      if (!row || row.deleted_at !== null) {
         continue;
       }
-      const parsed = parseEntityPayload('person', row.data);
-      if (resolveEffectiveLiving(parsed, this.privacyConfig, this.clock.currentYear())) {
+      const data = row.data;
+      if (
+        resolveEffectiveLiving(
+          {
+            is_living: Boolean(data['is_living']),
+            birth_edtf: typeof data['birth_edtf'] === 'string' ? data['birth_edtf'] : '',
+            death_edtf: typeof data['death_edtf'] === 'string' ? data['death_edtf'] : '',
+          },
+          this.privacyConfig,
+          referenceYear
+        )
+      ) {
         living.add(row.entity_id);
       }
     }
@@ -138,20 +171,22 @@ export class InMemoryEntityAndMutationStore
     const activeEntities: StoredEntityRow[] = [];
     for (const row of this.entities.values()) {
       if (row.deleted_at === null) {
-        activeEntities.push(structuredClone(row));
+        activeEntities.push(cloneJsonValue(row));
       }
     }
-    activeEntities.sort(
-      (a, b) => a.entity_type.localeCompare(b.entity_type) || a.entity_id.localeCompare(b.entity_id)
+    activeEntities.sort((a, b) =>
+      a.entity_type === b.entity_type
+        ? fastLocaleCompare(a.entity_id, b.entity_id)
+        : fastLocaleCompare(a.entity_type, b.entity_type)
     );
 
     const activeKinship: StoredKinshipRow[] = [];
     for (const row of this.kinship.values()) {
       if (row.deleted_at === null) {
-        activeKinship.push(structuredClone(row));
+        activeKinship.push(cloneJsonValue(row));
       }
     }
-    activeKinship.sort((a, b) => a.edge_id.localeCompare(b.edge_id));
+    activeKinship.sort((a, b) => fastLocaleCompare(a.edge_id, b.edge_id));
 
     return {
       head_revision_id: await this.getHeadRevisionId(),
@@ -163,10 +198,16 @@ export class InMemoryEntityAndMutationStore
   private findLastRevisionForEntity(
     entityType: EntityType,
     entityId: string,
-    workingRevisions: readonly RevisionRecord[]
+    stagedRevisions: readonly RevisionRecord[]
   ): RevisionRecord | null {
-    for (let i = workingRevisions.length - 1; i >= 0; i -= 1) {
-      const rev = workingRevisions[i];
+    for (let i = stagedRevisions.length - 1; i >= 0; i -= 1) {
+      const rev = stagedRevisions[i];
+      if (rev && rev.entity_type === entityType && rev.entity_id === entityId) {
+        return rev;
+      }
+    }
+    for (let i = this.revisions.length - 1; i >= 0; i -= 1) {
+      const rev = this.revisions[i];
       if (rev && rev.entity_type === entityType && rev.entity_id === entityId) {
         return rev;
       }
@@ -177,9 +218,9 @@ export class InMemoryEntityAndMutationStore
   private buildConflict(
     op: AtomicMutationOp,
     existing: StoredEntityRow | StoredKinshipRow,
-    workingRevisions: readonly RevisionRecord[]
+    stagedRevisions: readonly RevisionRecord[]
   ): OptimisticConflictError {
-    const lastRev = this.findLastRevisionForEntity(op.entity_type, op.entity_id, workingRevisions);
+    const lastRev = this.findLastRevisionForEntity(op.entity_type, op.entity_id, stagedRevisions);
     const serverEntity = existing.deleted_at === null ? getRowPayload(existing) : null;
     return {
       kind: 'conflict',
@@ -238,35 +279,29 @@ export class InMemoryEntityAndMutationStore
       );
     }
 
-    // Stage writes in isolated clones so any optimistic-lock conflict rolls back atomically.
-    const workingEntities = new Map<string, StoredEntityRow>();
-    for (const [key, row] of this.entities.entries()) {
-      workingEntities.set(key, structuredClone(row));
-    }
-    const workingKinship = new Map<string, StoredKinshipRow>();
-    for (const [key, row] of this.kinship.entries()) {
-      workingKinship.set(key, structuredClone(row));
-    }
-    const workingRevisions = [...this.revisions];
+    // Stage writes in copy-on-write overlays so optimistic-lock conflicts roll back in O(1)
+    // without cloning untouched entities across the entire archive.
+    const stagedEntities = new Map<string, StoredEntityRow>();
+    const stagedKinship = new Map<string, StoredKinshipRow>();
     const stagedRevisions: RevisionRecord[] = [];
     const mutatedInBatch = new Set<string>();
     const defaultChangeKind = params.batchMetadata?.change_kind ?? null;
     const defaultIncludeInDigest = params.batchMetadata?.include_in_digest ?? null;
 
-    let nextRevNum = (workingRevisions[workingRevisions.length - 1]?.revision_id ?? 0) + 1;
+    let nextRevNum = (this.revisions[this.revisions.length - 1]?.revision_id ?? 0) + 1;
 
     for (const op of params.operations) {
       const key = entityCompositeKey(op.entity_type, op.entity_id);
       const existing: StoredEntityRow | StoredKinshipRow | null =
         op.entity_type === 'kinship_edge'
-          ? (workingKinship.get(op.entity_id) ?? null)
-          : (workingEntities.get(key) ?? null);
+          ? (stagedKinship.get(op.entity_id) ?? this.kinship.get(op.entity_id) ?? null)
+          : (stagedEntities.get(key) ?? this.entities.get(key) ?? null);
 
       const alreadyMutatedInBatch = mutatedInBatch.has(key);
 
       if (op.action === 'create') {
         if (existing !== null) {
-          return this.buildConflict(op, existing, workingRevisions);
+          return this.buildConflict(op, existing, stagedRevisions);
         }
       } else {
         if (existing === null) {
@@ -286,19 +321,19 @@ export class InMemoryEntityAndMutationStore
 
         if (op.expected_parent_revision_id !== null) {
           if (existing.current_revision_id !== op.expected_parent_revision_id) {
-            return this.buildConflict(op, existing, workingRevisions);
+            return this.buildConflict(op, existing, stagedRevisions);
           }
         } else if (!alreadyMutatedInBatch) {
-          return this.buildConflict(op, existing, workingRevisions);
+          return this.buildConflict(op, existing, stagedRevisions);
         }
 
         if (op.action === 'update' || op.action === 'delete') {
           if (existing.deleted_at !== null) {
-            return this.buildConflict(op, existing, workingRevisions);
+            return this.buildConflict(op, existing, stagedRevisions);
           }
         } else if (op.action === 'restore') {
           if (existing.deleted_at === null) {
-            return this.buildConflict(op, existing, workingRevisions);
+            return this.buildConflict(op, existing, stagedRevisions);
           }
         }
       }
@@ -324,8 +359,8 @@ export class InMemoryEntityAndMutationStore
         has_primary_source: op.has_primary_source,
         ...(changeKind !== null ? { change_kind: changeKind } : {}),
         ...(includeInDigest !== null ? { include_in_digest: includeInDigest } : {}),
-        before_json: op.before_json ? structuredClone(op.before_json) : null,
-        after_json: op.after_json ? structuredClone(op.after_json) : null,
+        before_json: op.before_json ? cloneJsonValue(op.before_json) : null,
+        after_json: op.after_json ? cloneJsonValue(op.after_json) : null,
         created_at: params.nowIso,
       };
 
@@ -337,20 +372,20 @@ export class InMemoryEntityAndMutationStore
           : (existing as StoredKinshipRow).edge;
         const nextRow: StoredKinshipRow = {
           edge_id: op.entity_id,
-          edge: structuredClone(nextEdge),
+          edge: cloneJsonValue(nextEdge),
           current_revision_id: assignedRevId,
           deleted_at: isSoftDelete ? params.nowIso : null,
           updated_at: params.nowIso,
         };
-        workingKinship.set(op.entity_id, nextRow);
+        stagedKinship.set(op.entity_id, nextRow);
       } else {
         const prevRow = existing as StoredEntityRow | null;
         if (!op.after_json && !prevRow) {
           throw new Error(`Missing prior entity payload for ${op.entity_type}:${op.entity_id}`);
         }
         const nextData: EntityPayload = op.after_json
-          ? structuredClone(op.after_json)
-          : structuredClone((prevRow as StoredEntityRow).data);
+          ? cloneJsonValue(op.after_json)
+          : cloneJsonValue((prevRow as StoredEntityRow).data);
         const nextSlug =
           op.slug !== undefined
             ? op.slug
@@ -367,20 +402,20 @@ export class InMemoryEntityAndMutationStore
           deleted_at: isSoftDelete ? params.nowIso : null,
           updated_at: params.nowIso,
         };
-        workingEntities.set(key, nextRow);
+        stagedEntities.set(key, nextRow);
       }
 
-      workingRevisions.push(revRecord);
       stagedRevisions.push(revRecord);
       mutatedInBatch.add(key);
     }
 
-    this.entities.clear();
-    for (const [key, row] of workingEntities.entries()) {
+    for (const [key, row] of stagedEntities.entries()) {
       this.entities.set(key, row);
+      if (row.entity_type === 'person') {
+        this.personKeys.add(key);
+      }
     }
-    this.kinship.clear();
-    for (const [key, row] of workingKinship.entries()) {
+    for (const [key, row] of stagedKinship.entries()) {
       this.kinship.set(key, row);
     }
     this.revisions.push(...stagedRevisions);
@@ -407,7 +442,7 @@ export class InMemoryEntityAndMutationStore
     return {
       kind: 'committed',
       head_revision_id: await this.getHeadRevisionId(),
-      revisions: stagedRevisions.map((r) => structuredClone(r)),
+      revisions: stagedRevisions.map((r) => cloneJsonValue(r)),
     };
   }
 

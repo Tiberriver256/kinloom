@@ -17,7 +17,7 @@ import {
 } from '@kinloom/core';
 import { CliValidationError } from '../../../errors.js';
 import { loadLocalArchiveRepo } from '../../dataFiles.js';
-import { deepEqualCanonical, mergeEntity3Way, normalizeSyncEntityForMerge } from './merge.js';
+import { mergeEntity3Way, normalizedEntitiesEqual, normalizeSyncEntityForMerge } from './merge.js';
 import {
   type LocalArchiveFiles,
   type RemoteEntityEntry,
@@ -293,22 +293,31 @@ function computeThreeWaySyncPlan(params: {
   let autoMergedEntities = 0;
   let skippedPeerChanges = 0;
 
-  // Track projected remote state across all types so cross-worker dangling references are caught pre-submit
-  const projectedRemote: Record<EntityType, Map<string, EntityPayload>> = {
-    place: new Map(),
-    source: new Map(),
-    person: new Map(),
-    event: new Map(),
-    kinship_edge: new Map(),
-    media: new Map(),
-    narrative: new Map(),
-  };
-  for (const entityType of SYNC_DEPENDENCY_ORDER) {
-    const remoteMap = params.remoteByType[entityType] ?? new Map<string, RemoteEntityEntry>();
-    for (const [id, entry] of remoteMap.entries()) {
-      projectedRemote[entityType].set(id, normalizeSyncEntityForMerge(entityType, entry.data));
+  // Track projected remote place/source IDs and only mutated event payloads so cross-worker
+  // dangling references are caught pre-submit without cloning untouched entities.
+  const projectedPlaceIds = new Set<string>(params.remoteByType.place.keys());
+  const projectedSourceIds = new Set<string>(params.remoteByType.source.keys());
+  const projectedEventOverrides = new Map<string, EntityPayload | null>();
+
+  const recordProjectedUpsert = (entityType: EntityType, id: string, data: EntityPayload): void => {
+    if (entityType === 'place') {
+      projectedPlaceIds.add(id);
+    } else if (entityType === 'source') {
+      projectedSourceIds.add(id);
+    } else if (entityType === 'event') {
+      projectedEventOverrides.set(id, data);
     }
-  }
+  };
+
+  const recordProjectedDelete = (entityType: EntityType, id: string): void => {
+    if (entityType === 'place') {
+      projectedPlaceIds.delete(id);
+    } else if (entityType === 'source') {
+      projectedSourceIds.delete(id);
+    } else if (entityType === 'event') {
+      projectedEventOverrides.set(id, null);
+    }
+  };
 
   for (const entityType of params.selectedTypes) {
     const baseMap = params.baseByType[entityType] ?? new Map<string, EntityPayload>();
@@ -350,22 +359,23 @@ function computeThreeWaySyncPlan(params: {
         }
       }
 
-      const b = baseRaw ? normalizeSyncEntityForMerge(entityType, baseRaw) : undefined;
-      const l = localEntry ? normalizeSyncEntityForMerge(entityType, localEntry.data) : undefined;
-      const r = remoteEntry ? normalizeSyncEntityForMerge(entityType, remoteEntry.data) : undefined;
-      const key = `${entityType}:${id}`;
-
-      if (l && r && deepEqualCanonical(l, r)) {
+      if (
+        localEntry &&
+        remoteEntry &&
+        normalizedEntitiesEqual(entityType, localEntry.data, remoteEntry.data)
+      ) {
         unchanged += 1;
         continue;
       }
-      if (!l && !r) {
+      if (!localEntry && !remoteEntry) {
         continue;
       }
 
+      const key = `${entityType}:${id}`;
+
       // Absent in base: pure local create, pure peer create, or concurrent same-ID create
-      if (!b) {
-        if (l && !r && localEntry) {
+      if (!baseRaw) {
+        if (localEntry && !remoteEntry) {
           upsertPatches.push({
             action: 'create',
             entity_type: entityType,
@@ -373,12 +383,12 @@ function computeThreeWaySyncPlan(params: {
             data: localEntry.data,
             has_primary_source: localEntry.has_primary_source,
           });
-          projectedRemote[entityType].set(id, l);
+          recordProjectedUpsert(entityType, id, localEntry.data);
           created += 1;
           if (changedSamples.length < 25) {
             changedSamples.push({ action: 'create', entity_type: entityType, entity_id: id });
           }
-        } else if (!l && r && remoteEntry) {
+        } else if (!localEntry && remoteEntry) {
           if (explicitDeleteKeys.has(key)) {
             plannedDeleteKeys.add(key);
             deletePatchesByType.get(entityType)?.push({
@@ -387,7 +397,7 @@ function computeThreeWaySyncPlan(params: {
               entity_id: id,
               ...(remoteEntry.revisionId > 0 ? { parent_revision_id: remoteEntry.revisionId } : {}),
             });
-            projectedRemote[entityType].delete(id);
+            recordProjectedDelete(entityType, id);
             deleted += 1;
             if (changedSamples.length < 25) {
               changedSamples.push({ action: 'delete', entity_type: entityType, entity_id: id });
@@ -402,7 +412,7 @@ function computeThreeWaySyncPlan(params: {
             });
             skippedPeerChanges += 1;
           }
-        } else if (l && r && localEntry && remoteEntry) {
+        } else if (localEntry && remoteEntry) {
           const merged = mergeEntity3Way(entityType, null, localEntry.data, remoteEntry.data);
           if (merged.conflicts.length > 0) {
             conflicts.push({
@@ -423,10 +433,11 @@ function computeThreeWaySyncPlan(params: {
                 merge: false,
                 has_primary_source: localEntry.has_primary_source,
               });
-              projectedRemote[entityType].set(id, merged.merged);
+              recordProjectedUpsert(entityType, id, merged.merged);
               updated += 1;
               if (changedSamples.length < 25) {
-                const diff = computeEntityDiff(r, merged.merged);
+                const rNorm = normalizeSyncEntityForMerge(entityType, remoteEntry.data);
+                const diff = computeEntityDiff(rNorm, merged.merged);
                 changedSamples.push({
                   action: 'update',
                   entity_type: entityType,
@@ -451,8 +462,8 @@ function computeThreeWaySyncPlan(params: {
       }
 
       // Existed in base, deleted locally
-      if (!l && r && remoteEntry) {
-        const remoteUnchanged = deepEqualCanonical(b, r);
+      if (!localEntry && remoteEntry) {
+        const remoteUnchanged = normalizedEntitiesEqual(entityType, baseRaw, remoteEntry.data);
         const wantDelete = params.allowDeletes || explicitDeleteKeys.has(key);
         if (!wantDelete) {
           skippedDeleteCount += 1;
@@ -471,7 +482,7 @@ function computeThreeWaySyncPlan(params: {
             entity_id: id,
             ...(remoteEntry.revisionId > 0 ? { parent_revision_id: remoteEntry.revisionId } : {}),
           });
-          projectedRemote[entityType].delete(id);
+          recordProjectedDelete(entityType, id);
           deleted += 1;
           if (changedSamples.length < 25) {
             changedSamples.push({ action: 'delete', entity_type: entityType, entity_id: id });
@@ -481,15 +492,22 @@ function computeThreeWaySyncPlan(params: {
             entity_type: entityType,
             entity_id: id,
             reason: 'delete_vs_remote_update',
-            fields: [{ path: entityType, base: b, local: null, remote: r }],
+            fields: [
+              {
+                path: entityType,
+                base: normalizeSyncEntityForMerge(entityType, baseRaw),
+                local: null,
+                remote: normalizeSyncEntityForMerge(entityType, remoteEntry.data),
+              },
+            ],
           });
         }
         continue;
       }
 
       // Existed in base, deleted remotely
-      if (l && !r && localEntry) {
-        if (deepEqualCanonical(b, l)) {
+      if (localEntry && !remoteEntry) {
+        if (normalizedEntitiesEqual(entityType, baseRaw, localEntry.data)) {
           localUpdatesToPull.push({
             entity_type: entityType,
             entity_id: id,
@@ -501,16 +519,23 @@ function computeThreeWaySyncPlan(params: {
             entity_type: entityType,
             entity_id: id,
             reason: 'local_update_vs_remote_delete',
-            fields: [{ path: entityType, base: b, local: l, remote: null }],
+            fields: [
+              {
+                path: entityType,
+                base: normalizeSyncEntityForMerge(entityType, baseRaw),
+                local: normalizeSyncEntityForMerge(entityType, localEntry.data),
+                remote: null,
+              },
+            ],
           });
         }
         continue;
       }
 
       // Exists in base, local, and remote (and local !== remote)
-      if (l && r && localEntry && remoteEntry) {
-        const localChanged = !deepEqualCanonical(b, l);
-        const remoteChanged = !deepEqualCanonical(b, r);
+      if (localEntry && remoteEntry) {
+        const localChanged = !normalizedEntitiesEqual(entityType, baseRaw, localEntry.data);
+        const remoteChanged = !normalizedEntitiesEqual(entityType, baseRaw, remoteEntry.data);
         if (!localChanged && remoteChanged) {
           // Peer-only remote update -> NEVER revert! Pull into local.
           localUpdatesToPull.push({
@@ -522,7 +547,6 @@ function computeThreeWaySyncPlan(params: {
           skippedPeerChanges += 1;
           unchanged += 1;
         } else if (localChanged && !remoteChanged) {
-          const diff = computeEntityDiff(r, l);
           upsertPatches.push({
             action: 'update',
             entity_type: entityType,
@@ -532,9 +556,13 @@ function computeThreeWaySyncPlan(params: {
             merge: false,
             has_primary_source: localEntry.has_primary_source,
           });
-          projectedRemote[entityType].set(id, l);
+          recordProjectedUpsert(entityType, id, localEntry.data);
           updated += 1;
           if (changedSamples.length < 25) {
+            const diff = computeEntityDiff(
+              normalizeSyncEntityForMerge(entityType, remoteEntry.data),
+              normalizeSyncEntityForMerge(entityType, localEntry.data)
+            );
             changedSamples.push({
               action: 'update',
               entity_type: entityType,
@@ -544,7 +572,7 @@ function computeThreeWaySyncPlan(params: {
           }
         } else {
           // Both changed -> 3-way field & set-union merge
-          const merged = mergeEntity3Way(entityType, b, localEntry.data, remoteEntry.data);
+          const merged = mergeEntity3Way(entityType, baseRaw, localEntry.data, remoteEntry.data);
           if (merged.conflicts.length > 0) {
             conflicts.push({
               entity_type: entityType,
@@ -555,7 +583,6 @@ function computeThreeWaySyncPlan(params: {
           } else {
             autoMergedEntities += 1;
             if (merged.changedVsRemote) {
-              const diff = computeEntityDiff(r, merged.merged);
               upsertPatches.push({
                 action: 'update',
                 entity_type: entityType,
@@ -565,9 +592,13 @@ function computeThreeWaySyncPlan(params: {
                 merge: false,
                 has_primary_source: localEntry.has_primary_source,
               });
-              projectedRemote[entityType].set(id, merged.merged);
+              recordProjectedUpsert(entityType, id, merged.merged);
               updated += 1;
               if (changedSamples.length < 25) {
+                const diff = computeEntityDiff(
+                  normalizeSyncEntityForMerge(entityType, remoteEntry.data),
+                  merged.merged
+                );
                 changedSamples.push({
                   action: 'update',
                   entity_type: entityType,
@@ -621,7 +652,7 @@ function computeThreeWaySyncPlan(params: {
       entity_id: target.entity_id,
       ...(remote.revisionId > 0 ? { parent_revision_id: remote.revisionId } : {}),
     });
-    projectedRemote[target.entity_type].delete(target.entity_id);
+    recordProjectedDelete(target.entity_type, target.entity_id);
     const existingCounts = countsByType[target.entity_type];
     if (existingCounts) {
       existingCounts.delete += 1;
@@ -646,7 +677,7 @@ function computeThreeWaySyncPlan(params: {
     if (patch.action !== 'create' && patch.action !== 'update') continue;
     if (patch.entity_type === 'event') {
       const placeId = patch.data['place_id'];
-      if (typeof placeId === 'string' && placeId.length > 0 && !projectedRemote.place.has(placeId)) {
+      if (typeof placeId === 'string' && placeId.length > 0 && !projectedPlaceIds.has(placeId)) {
         conflicts.push({
           entity_type: 'event',
           entity_id: patch.entity_id,
@@ -661,7 +692,7 @@ function computeThreeWaySyncPlan(params: {
             typeof ref === 'object' && ref !== null && 'source_id' in ref
               ? (ref as { source_id?: unknown }).source_id
               : undefined;
-          if (typeof sid === 'string' && !projectedRemote.source.has(sid)) {
+          if (typeof sid === 'string' && !projectedSourceIds.has(sid)) {
             conflicts.push({
               entity_type: 'event',
               entity_id: patch.entity_id,
@@ -674,42 +705,58 @@ function computeThreeWaySyncPlan(params: {
     }
   }
 
-  for (const delPlace of deletePatchesByType.get('place') ?? []) {
-    for (const [eventId, eventData] of projectedRemote.event.entries()) {
-      if (eventData['place_id'] === delPlace.entity_id) {
-        conflicts.push({
-          entity_type: 'place',
-          entity_id: delPlace.entity_id,
-          reason: 'delete_referenced_by_remote',
-          fields: [
-            { path: `event/${eventId}.place_id`, base: null, local: null, remote: delPlace.entity_id },
-          ],
-        });
+  const deletedPlaces = deletePatchesByType.get('place') ?? [];
+  const deletedSources = deletePatchesByType.get('source') ?? [];
+  if (deletedPlaces.length > 0 || deletedSources.length > 0) {
+    const projectedEvents = new Map<string, EntityPayload>();
+    for (const [eventId, entry] of params.remoteByType.event.entries()) {
+      projectedEvents.set(eventId, entry.data);
+    }
+    for (const [eventId, override] of projectedEventOverrides.entries()) {
+      if (override === null) {
+        projectedEvents.delete(eventId);
+      } else {
+        projectedEvents.set(eventId, override);
       }
     }
-  }
 
-  for (const delSource of deletePatchesByType.get('source') ?? []) {
-    for (const [eventId, eventData] of projectedRemote.event.entries()) {
-      const sources = eventData['sources'];
-      if (
-        Array.isArray(sources) &&
-        sources.some(
-          (ref) =>
-            typeof ref === 'object' &&
-            ref !== null &&
-            'source_id' in ref &&
-            (ref as { source_id?: unknown }).source_id === delSource.entity_id
-        )
-      ) {
-        conflicts.push({
-          entity_type: 'source',
-          entity_id: delSource.entity_id,
-          reason: 'delete_referenced_by_remote',
-          fields: [
-            { path: `event/${eventId}.sources`, base: null, local: null, remote: delSource.entity_id },
-          ],
-        });
+    for (const delPlace of deletedPlaces) {
+      for (const [eventId, eventData] of projectedEvents.entries()) {
+        if (eventData['place_id'] === delPlace.entity_id) {
+          conflicts.push({
+            entity_type: 'place',
+            entity_id: delPlace.entity_id,
+            reason: 'delete_referenced_by_remote',
+            fields: [
+              { path: `event/${eventId}.place_id`, base: null, local: null, remote: delPlace.entity_id },
+            ],
+          });
+        }
+      }
+    }
+
+    for (const delSource of deletedSources) {
+      for (const [eventId, eventData] of projectedEvents.entries()) {
+        const sources = eventData['sources'];
+        if (
+          Array.isArray(sources) &&
+          sources.some(
+            (ref) =>
+              typeof ref === 'object' &&
+              ref !== null &&
+              'source_id' in ref &&
+              (ref as { source_id?: unknown }).source_id === delSource.entity_id
+          )
+        ) {
+          conflicts.push({
+            entity_type: 'source',
+            entity_id: delSource.entity_id,
+            reason: 'delete_referenced_by_remote',
+            fields: [
+              { path: `event/${eventId}.sources`, base: null, local: null, remote: delSource.entity_id },
+            ],
+          });
+        }
       }
     }
   }

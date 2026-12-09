@@ -38,6 +38,7 @@ export class InMemoryIncrementalBundleCache implements BundleCache {
   private readonly siteConfig: KinloomSiteConfig;
   private readonly clock: Clock;
   private cached: CachedBundleObject | null = null;
+  private cachedBundle: ArchiveBundle | null = null;
   public rebuildCount = 0;
   public incrementalPatchCount = 0;
 
@@ -48,6 +49,7 @@ export class InMemoryIncrementalBundleCache implements BundleCache {
 
   invalidate(): void {
     this.cached = null;
+    this.cachedBundle = null;
   }
 
   async getCached(
@@ -85,6 +87,17 @@ export class InMemoryIncrementalBundleCache implements BundleCache {
     return this.storeBundle(bundle, snapshot.head_revision_id, generatedAt);
   }
 
+  async tryApplyMutationsFromMemo(mutations: readonly RevisionRecord[]): Promise<CachedBundleObject | null> {
+    const first = mutations[0];
+    if (!this.cached || !this.cachedBundle || first === undefined) {
+      return null;
+    }
+    if (this.cached.revision_id !== first.revision_id - 1) {
+      return null;
+    }
+    return this.applyMutationsAndStore(this.cachedBundle, mutations);
+  }
+
   async applyMutationsAndStore(
     previous: ArchiveBundle,
     mutations: readonly RevisionRecord[]
@@ -112,15 +125,34 @@ export class InMemoryIncrementalBundleCache implements BundleCache {
       return { ...this.cached };
     }
     const serialized = JSON.stringify(bundle);
-    const byteLength = new TextEncoder().encode(serialized).byteLength;
+    let byteLength = serialized.length;
+    for (let i = 0; i < serialized.length; i += 1) {
+      const code = serialized.charCodeAt(i);
+      if (code < 0x80) continue;
+      if (code < 0x800) {
+        byteLength += 1;
+      } else if (
+        code >= 0xd800 &&
+        code <= 0xdbff &&
+        i + 1 < serialized.length &&
+        (serialized.charCodeAt(i + 1) & 0xfc00) === 0xdc00
+      ) {
+        byteLength += 2;
+        i += 1;
+      } else {
+        byteLength += 2;
+      }
+    }
     const object: CachedBundleObject = {
       etag: `"r${revisionId}"`,
       revision_id: revisionId,
       body: serialized,
       byteLength,
       generated_at: generatedAt,
+      parsedBundle: bundle,
     };
     this.cached = object;
+    this.cachedBundle = bundle;
     return object;
   }
 }

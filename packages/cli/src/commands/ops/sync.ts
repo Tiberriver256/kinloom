@@ -52,6 +52,7 @@ export { SYNC_HELP } from './help.js';
 export {
   applyLocalDeltaUpdatesToArchive,
   mergeEntity3Way,
+  normalizedEntitiesEqual,
   normalizeSyncEntityForMerge,
   resolveSyncBase,
   SYNC_BASE_RELATIVE_PATH,
@@ -176,13 +177,6 @@ export async function runSyncCommand(options: SyncCommandOptions = {}): Promise<
 
   const local = await loadLocalArchive(repoDir);
   const sanitizedLocal = buildSanitizedLocalEntries(local);
-  const resolvedBase = await resolveSyncBase({
-    repoDir,
-    localArchive: local,
-    enabled: threeWay,
-    buildSanitized: buildSanitizedLocalEntries,
-  });
-  const baseByType = resolvedBase.byType;
 
   const { value: baseReport, cleanup: ephemeralCleanup } = await withEphemeralD1Auth(
     {
@@ -211,18 +205,33 @@ export async function runSyncCommand(options: SyncCommandOptions = {}): Promise<
         mediaUploadTargetsMap.set(target.r2Key, target);
       }
 
+      // Overlap local sync-base resolution, remote snapshot fetch, and optional remote media audit.
+      const [resolvedBase, remoteSnapInitial, missingRes] = await Promise.all([
+        resolveSyncBase({
+          repoDir,
+          localArchive: local,
+          sanitizedLocal,
+          enabled: threeWay,
+          buildSanitized: buildSanitizedLocalEntries,
+        }),
+        fetchRemoteSnapshot(ctx, readToken),
+        syncMissingMedia
+          ? findMissingRemoteMedia(ctx, writeToken, sanitizedLocal.byType.media, {
+              siteConfig: local.siteConfig,
+              people: sanitizedLocal.byType.person,
+              places: sanitizedLocal.byType.place,
+              events: sanitizedLocal.byType.event,
+              narratives: sanitizedLocal.byType.narrative,
+              livingIds: sanitizedLocal.livingIds,
+            })
+          : Promise.resolve(null),
+      ]);
+      const baseByType = resolvedBase.byType;
+
       let checkedRemoteMediaCount = 0;
       let missingRemoteMediaKeys: string[] = [];
       let driftedRemoteMediaKeys: string[] = [];
-      if (syncMissingMedia) {
-        const missingRes = await findMissingRemoteMedia(ctx, writeToken, sanitizedLocal.byType.media, {
-          siteConfig: local.siteConfig,
-          people: sanitizedLocal.byType.person,
-          places: sanitizedLocal.byType.place,
-          events: sanitizedLocal.byType.event,
-          narratives: sanitizedLocal.byType.narrative,
-          livingIds: sanitizedLocal.livingIds,
-        });
+      if (missingRes) {
         checkedRemoteMediaCount = missingRes.checkedCount;
         missingRemoteMediaKeys = missingRes.missing.map((item) => item.r2Key);
         driftedRemoteMediaKeys = missingRes.drifted.map((item) => item.r2Key);
@@ -233,7 +242,7 @@ export async function runSyncCommand(options: SyncCommandOptions = {}): Promise<
       const mediaUploadTargets = [...mediaUploadTargetsMap.values()];
       let uploadedKeys: string[] = [];
 
-      let remoteSnap = await fetchRemoteSnapshot(ctx, readToken);
+      let remoteSnap = remoteSnapInitial;
       let plan: SyncPlan = computeSyncPlan({
         selectedTypes,
         localByType: sanitizedLocal.byType,
@@ -333,7 +342,8 @@ export async function runSyncCommand(options: SyncCommandOptions = {}): Promise<
               postSyncArchive = deltaResult.updatedArchive;
               writtenLocalFiles = deltaResult.writtenFiles;
             }
-            const postSanitized = buildSanitizedLocalEntries(postSyncArchive);
+            const postSanitized =
+              postSyncArchive === local ? sanitizedLocal : buildSanitizedLocalEntries(postSyncArchive);
             const postHeadRev =
               batchesSubmitted[batchesSubmitted.length - 1]?.head_revision_id ?? remoteSnap.headRevisionId;
             syncBasePath = writeSyncBaseFile({

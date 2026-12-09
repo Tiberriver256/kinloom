@@ -14,6 +14,7 @@ import {
   type EntityType,
   entityLookupCompositeKey,
   inferLegacyBatchChangeKind,
+  isChangeKind,
   type KinloomSiteConfig,
   type RevisionBatchInput,
   type RevisionId,
@@ -60,25 +61,53 @@ function isPlainPayloadObject(value: unknown): value is EntityPayload {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 
-function tryFastValidateBatchSubmission(raw: unknown): BatchSubmission | null {
+export function tryFastValidateBatchSubmission(raw: unknown): BatchSubmission | null {
   if (!isPlainPayloadObject(raw)) {
     return null;
   }
-  if (
-    raw['batch_group_id'] !== undefined ||
-    raw['change_kind'] !== undefined ||
-    raw['title'] !== undefined ||
-    raw['notes'] !== undefined ||
-    raw['include_in_digest'] !== undefined
-  ) {
-    return null;
-  }
   const batchId = raw['batch_id'];
-  const summary = raw['summary'];
   if (typeof batchId !== 'string' || batchId.length === 0) {
     return null;
   }
-  if (typeof summary !== 'string' || summary.length < 3) {
+  const batchGroupId = raw['batch_group_id'];
+  if (batchGroupId !== undefined && (typeof batchGroupId !== 'string' || batchGroupId.length === 0)) {
+    return null;
+  }
+  const changeKindRaw = raw['change_kind'];
+  if (changeKindRaw !== undefined && (typeof changeKindRaw !== 'string' || !isChangeKind(changeKindRaw))) {
+    return null;
+  }
+  const titleRaw = raw['title'];
+  let trimmedTitle: string | undefined;
+  if (titleRaw !== undefined) {
+    if (typeof titleRaw !== 'string') {
+      return null;
+    }
+    trimmedTitle = titleRaw.trim();
+    if (trimmedTitle.length < 5 || trimmedTitle.length > 120) {
+      return null;
+    }
+  }
+  const notesRaw = raw['notes'];
+  let normalizedNotes: string | null | undefined;
+  if (notesRaw !== undefined) {
+    if (notesRaw === null) {
+      normalizedNotes = null;
+    } else if (typeof notesRaw === 'string') {
+      normalizedNotes = notesRaw.trim();
+    } else {
+      return null;
+    }
+  }
+  const includeInDigestRaw = raw['include_in_digest'];
+  if (includeInDigestRaw !== undefined && typeof includeInDigestRaw !== 'boolean') {
+    return null;
+  }
+  const summaryRaw = raw['summary'];
+  if (summaryRaw !== undefined && (typeof summaryRaw !== 'string' || summaryRaw.length < 3)) {
+    return null;
+  }
+  if (!summaryRaw && !(changeKindRaw && trimmedTitle)) {
     return null;
   }
   const authorTypeRaw = raw['author_type'] ?? 'agent';
@@ -186,8 +215,13 @@ function tryFastValidateBatchSubmission(raw: unknown): BatchSubmission | null {
 
   return {
     batch_id: batchId,
+    ...(batchGroupId !== undefined ? { batch_group_id: batchGroupId } : {}),
     author_type: authorTypeRaw as AuthorType,
-    summary,
+    ...(changeKindRaw !== undefined ? { change_kind: changeKindRaw } : {}),
+    ...(trimmedTitle !== undefined ? { title: trimmedTitle } : {}),
+    ...(normalizedNotes !== undefined ? { notes: normalizedNotes } : {}),
+    ...(includeInDigestRaw !== undefined ? { include_in_digest: includeInDigestRaw } : {}),
+    ...(summaryRaw !== undefined ? { summary: summaryRaw } : {}),
     has_primary_source: hasPrimaryRaw,
     patches,
   };
@@ -259,13 +293,6 @@ export async function compileBatchSubmissionOps(
     include_in_digest: resolvedChangeset.include_in_digest,
   };
 
-  if (deps.repository.listRevisionBatchesByIds) {
-    const existingBatches = await deps.repository.listRevisionBatchesByIds([batchId]);
-    if (existingBatches.has(batchId)) {
-      throw new KinloomHttpError(409, 'DUPLICATE_BATCH_ID', `Batch '${batchId}' has already been submitted.`);
-    }
-  }
-
   const nowIso = deps.clock.nowIso();
   const referenceYear = deps.clock.currentYear();
 
@@ -280,21 +307,38 @@ export async function compileBatchSubmissionOps(
     }
   }
 
+  const dupCheckPromise = deps.repository.listRevisionBatchesByIds
+    ? deps.repository.listRevisionBatchesByIds([batchId])
+    : null;
+
   let initialLivingIds: ReadonlySet<string>;
   let headRevisionId: RevisionId;
   let prefetchedRows: Map<string, StoredEntityRecord | null>;
 
   if (deps.repository.prefetchWriteContext) {
-    const ctx = await deps.repository.prefetchWriteContext(prefetchKeys);
+    const [existingBatches, ctx] = await Promise.all([
+      dupCheckPromise,
+      deps.repository.prefetchWriteContext(prefetchKeys),
+    ]);
+    if (existingBatches?.has(batchId)) {
+      throw new KinloomHttpError(409, 'DUPLICATE_BATCH_ID', `Batch '${batchId}' has already been submitted.`);
+    }
     initialLivingIds = ctx.livingPersonIds;
     headRevisionId = ctx.headRevisionId;
     prefetchedRows = ctx.entities;
   } else {
-    [initialLivingIds, headRevisionId, prefetchedRows] = await Promise.all([
+    const [existingBatches, living, head, rows] = await Promise.all([
+      dupCheckPromise,
       deps.repository.getLivingPersonIds(),
       deps.repository.getHeadRevisionId(),
       prefetchEntitiesByKey(deps.repository, prefetchKeys),
     ]);
+    if (existingBatches?.has(batchId)) {
+      throw new KinloomHttpError(409, 'DUPLICATE_BATCH_ID', `Batch '${batchId}' has already been submitted.`);
+    }
+    initialLivingIds = living;
+    headRevisionId = head;
+    prefetchedRows = rows;
   }
 
   // Fetch events referenced by existing media rows that a merge/restore patch omits.
