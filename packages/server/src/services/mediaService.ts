@@ -10,12 +10,15 @@ import {
   MediaItemSchema,
   type MediaStore,
   maxBytesForMediaMime,
+  normalizeMediaReferencePath,
   parseEntityPayload,
   type RawEvent,
   type RevisionAuthor,
   type RevisionRecord,
   type StoredMediaObject,
+  safeParseEntityPayload,
   toEntityPayload,
+  validateMediaForPrivacy,
   validateMediaSelection,
 } from '@kinloom/core';
 import { randomBytes, sha256Hex, toHex } from '../crypto.js';
@@ -115,6 +118,7 @@ export interface MediaServiceDeps {
   mediaStore: MediaStore;
   wikiWriteService: WikiWriteService;
   siteConfig: KinloomSiteConfig;
+  mode?: 'private' | 'public';
 }
 
 export function parseHttpByteRange(
@@ -191,12 +195,14 @@ export class MediaService {
   private readonly mediaStore: MediaStore;
   private readonly wikiWriteService: WikiWriteService;
   private readonly siteConfig: KinloomSiteConfig;
+  private readonly mode: 'private' | 'public';
 
   constructor(deps: MediaServiceDeps) {
     this.repository = deps.repository;
     this.mediaStore = deps.mediaStore;
     this.wikiWriteService = deps.wikiWriteService;
     this.siteConfig = deps.siteConfig;
+    this.mode = deps.mode ?? 'private';
   }
 
   async uploadMedia(params: {
@@ -353,6 +359,12 @@ export class MediaService {
     };
   }
 
+  /**
+   * Serves a media or source blob with living-person privacy pre-filtering. When `this.mode === 'public'`
+   * or `siteConfig.privacy.stripLivingPortraits` is enabled, both `media` and `sources` prefixes are
+   * checked against current effective living people before reading from object storage, failing closed
+   * with `404 NOT_FOUND` for any living-linked blob.
+   */
   async getMedia(params: {
     key: string;
     rangeHeader: string | null;
@@ -365,6 +377,13 @@ export class MediaService {
 
     const prefix = params.prefix ?? 'media';
     const storeKey = `${prefix}/${trimmedKey}`;
+
+    if (this.mode === 'public' || this.siteConfig.privacy.stripLivingPortraits) {
+      const isLivingLinked = await this.isMediaBlobLinkedToLiving(`/${prefix}/${trimmedKey}`);
+      if (isLivingLinked) {
+        throw new KinloomHttpError(404, 'NOT_FOUND', 'Media object was not found.');
+      }
+    }
 
     if (params.rangeHeader) {
       const head = await this.mediaStore.head(storeKey);
@@ -401,6 +420,64 @@ export class MediaService {
       throw new KinloomHttpError(404, 'NOT_FOUND', 'Media object was not found.');
     }
     return { status: 200, object };
+  }
+
+  private async isMediaBlobLinkedToLiving(mediaUrl: string): Promise<boolean> {
+    const livingPersonIds = await this.repository.getLivingPersonIds();
+    if (livingPersonIds.size === 0) {
+      return false;
+    }
+    if (this.repository.isMediaUrlLinkedToLivingPerson) {
+      return this.repository.isMediaUrlLinkedToLivingPerson(mediaUrl, livingPersonIds);
+    }
+
+    const canonicalUrl = normalizeMediaReferencePath(mediaUrl);
+    if (!canonicalUrl) {
+      return false;
+    }
+
+    // Fallback for minimal EntityReadStore implementations without indexed media-URL lookup.
+    const snapshot = await this.repository.loadActiveSnapshot();
+    const eventsById = new Map<string, Pick<RawEvent, 'id' | 'participants'>>();
+    for (const row of snapshot.entities) {
+      if (row.entity_type === 'event') {
+        const parsedEv = safeParseEntityPayload('event', row.data);
+        if (parsedEv.success) {
+          eventsById.set(parsedEv.data.id, {
+            id: parsedEv.data.id,
+            participants: parsedEv.data.participants,
+          });
+        }
+      }
+    }
+
+    for (const row of snapshot.entities) {
+      if (row.entity_type === 'person' && livingPersonIds.has(row.entity_id)) {
+        if (
+          normalizeMediaReferencePath(row.data['portrait_url']) === canonicalUrl ||
+          normalizeMediaReferencePath(row.data['thumb_url']) === canonicalUrl
+        ) {
+          return true;
+        }
+      } else if (row.entity_type === 'media') {
+        const matchesUrl =
+          normalizeMediaReferencePath(row.data['file']) === canonicalUrl ||
+          normalizeMediaReferencePath(row.data['thumb_file']) === canonicalUrl ||
+          normalizeMediaReferencePath(row.data['poster_url']) === canonicalUrl ||
+          normalizeMediaReferencePath(row.data['transcript_url']) === canonicalUrl;
+        if (!matchesUrl) {
+          continue;
+        }
+        const parsedMedia = safeParseEntityPayload('media', row.data);
+        if (
+          !parsedMedia.success ||
+          !validateMediaForPrivacy(parsedMedia.data, livingPersonIds, eventsById).ok
+        ) {
+          return true;
+        }
+      }
+    }
+    return false;
   }
 
   private async checkLivingPrivacy(media: MediaItem): Promise<void> {

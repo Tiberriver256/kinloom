@@ -98,16 +98,15 @@ function applyNarrativeMutation(state: PatchWorkingState, mutation: BundlePatchM
   }
   const { living } = state.ensurePeopleIndex();
   const parsedNarrative = parseEntityPayload('narrative', after_json);
-  const needsLivingPattern =
-    state.mode === 'public' &&
-    ((parsedNarrative.subject_person_id !== undefined && living.has(parsedNarrative.subject_person_id)) ||
-      parsedNarrative.person_ids.some((pid) => living.has(pid)));
   const parsed = redactSingleNarrative(
     parsedNarrative,
     living,
-    needsLivingPattern ? state.getLivingPattern() : null,
+    state.mode === 'public' ? state.getLivingPattern() : null,
     state.mode,
-    { clone: true }
+    {
+      clone: true,
+      unlinkedLivingPattern: state.mode === 'public' ? state.getUnlinkedLivingPattern() : null,
+    }
   );
   const mutableNarratives = state.ensureMutableNarratives();
   const existingIdx = mutableNarratives.findIndex((n) => n.id === entity_id);
@@ -239,6 +238,13 @@ function applyPersonMutation(state: PatchWorkingState, mutation: BundlePatchMuta
       rawAltNamesBeforeRedaction.length !== prevPerson.alt_names.length ||
       rawAltNamesBeforeRedaction.some((a, idx) => a !== prevPerson.alt_names[idx]));
 
+  const deceasedNameChanged =
+    !isNowLiving &&
+    (!prevPerson ||
+      prevPerson.full_name !== compiledPerson.full_name ||
+      compiledPerson.alt_names.length !== prevPerson.alt_names.length ||
+      compiledPerson.alt_names.some((a, idx) => a !== prevPerson.alt_names[idx]));
+
   if (existingIdx !== undefined) {
     state.ensureMutablePeople()[existingIdx] = compiledPerson;
     if (wasLiving !== isNowLiving) {
@@ -249,7 +255,7 @@ function applyPersonMutation(state: PatchWorkingState, mutation: BundlePatchMuta
         living.delete(compiledPerson.id);
       }
       state.markLivingPatternDirty();
-    } else if (livingNameChanged) {
+    } else if (livingNameChanged || deceasedNameChanged) {
       state.markLivingPatternDirty();
     }
   } else {
@@ -259,8 +265,8 @@ function applyPersonMutation(state: PatchWorkingState, mutation: BundlePatchMuta
     mutablePeople.push(compiledPerson);
     if (isNowLiving) {
       living.add(compiledPerson.id);
-      state.markLivingPatternDirty();
     }
+    state.markLivingPatternDirty();
   }
 
   if (isNowLiving && !wasLiving) {

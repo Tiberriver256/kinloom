@@ -30,6 +30,15 @@ export interface PatchCompiledBundleOptions {
   generatedAt?: string | undefined;
   referenceYear?: number | undefined;
   legacyContainerSourceIds?: ReadonlySet<string> | undefined;
+  /**
+   * Authoritative living-person names (full_name and alt_names) from raw storage.
+   * When incrementally patching an already-redacted `'public'` bundle, pre-existing
+   * living people already have `full_name === 'Living'` and `alt_names === []`, so
+   * callers should supply `livingNames` (e.g. via `collectLivingNames(rawPeople)`)
+   * or fall back to a full `compileArchive` rebuild so newly created or updated
+   * narratives, sources, and events scrub pre-existing living names.
+   */
+  livingNames?: readonly string[] | undefined;
 }
 
 export interface BundleIndexMemo {
@@ -126,6 +135,7 @@ export interface PatchWorkingState {
   ensurePlacesById(forMutation?: boolean): Map<string, Place>;
   markLivingPatternDirty(): void;
   getLivingPattern(): RegExp | null;
+  getUnlinkedLivingPattern(): RegExp | null;
   getLivingRedactedCount(): number;
   buildDerivedMemo(): BundleIndexMemo;
 }
@@ -171,8 +181,39 @@ export function createPatchWorkingState(
   let placesById: Map<string, Place> | null = baseMemo.placesById;
   let placesIndexCloned = false;
 
-  let livingPatternDirty = !baseMemo.publicLivingPatternComputed;
-  let cachedLivingPattern: RegExp | null = baseMemo.publicLivingPattern;
+  const extraLivingNames: string[] = [];
+  if (options?.livingNames) {
+    for (const rawName of options.livingNames) {
+      const trimmed = rawName.trim();
+      if (trimmed && trimmed.toLowerCase() !== 'living') {
+        extraLivingNames.push(trimmed);
+      }
+    }
+  }
+
+  let livingPatternDirty = extraLivingNames.length > 0 || !baseMemo.publicLivingPatternComputed;
+  let cachedLivingPattern: RegExp | null = extraLivingNames.length > 0 ? null : baseMemo.publicLivingPattern;
+  let unlinkedLivingPatternDirty = true;
+  let cachedUnlinkedLivingPattern: RegExp | null = null;
+
+  const newlyLivingNamesById = new Map<
+    string,
+    { full_name: string; given_name: string; surname: string; alt_names: string[] }
+  >();
+
+  const buildLivingNameSources = (): Pick<Person, 'is_living' | 'full_name' | 'alt_names'>[] => {
+    if (extraLivingNames.length === 0 && newlyLivingNamesById.size === 0) {
+      return people;
+    }
+    const combined: Pick<Person, 'is_living' | 'full_name' | 'alt_names'>[] = [...people];
+    if (extraLivingNames.length > 0) {
+      combined.push({ is_living: true, full_name: '', alt_names: extraLivingNames });
+    }
+    for (const entry of newlyLivingNamesById.values()) {
+      combined.push({ is_living: true, full_name: entry.full_name, alt_names: entry.alt_names });
+    }
+    return combined;
+  };
 
   let uncitedSet: Set<string> | null = null;
   let uncitedChanged = false;
@@ -297,10 +338,7 @@ export function createPatchWorkingState(
     mediaMutated: false,
     mutatedPlaceIds: new Set<string>(),
     newlyLivingPersonIds: new Set<string>(),
-    newlyLivingNamesById: new Map<
-      string,
-      { full_name: string; given_name: string; surname: string; alt_names: string[] }
-    >(),
+    newlyLivingNamesById,
     deletedPersonIds: new Set<string>(),
     renamedPersonIds: new Set<string>(),
 
@@ -381,6 +419,7 @@ export function createPatchWorkingState(
 
     markLivingPatternDirty() {
       livingPatternDirty = true;
+      unlinkedLivingPatternDirty = true;
     },
 
     getLivingPattern() {
@@ -388,9 +427,15 @@ export function createPatchWorkingState(
         return null;
       }
       if (livingPatternDirty) {
-        cachedLivingPattern = compileLivingNamePattern(collectLivingNames(people));
+        const sources = buildLivingNameSources();
+        cachedLivingPattern = compileLivingNamePattern(collectLivingNames(sources));
         livingPatternDirty = false;
-        if (!peopleCloned && !peopleIndexCloned) {
+        if (
+          !peopleCloned &&
+          !peopleIndexCloned &&
+          extraLivingNames.length === 0 &&
+          newlyLivingNamesById.size === 0
+        ) {
           baseMemo.publicLivingPattern = cachedLivingPattern;
           baseMemo.publicLivingPatternComputed = true;
         }
@@ -398,18 +443,51 @@ export function createPatchWorkingState(
       return cachedLivingPattern;
     },
 
+    getUnlinkedLivingPattern() {
+      if (mode !== 'public') {
+        return null;
+      }
+      if (unlinkedLivingPatternDirty) {
+        const sources = buildLivingNameSources();
+        const allNames = collectLivingNames(sources);
+        if (livingPatternDirty) {
+          cachedLivingPattern = compileLivingNamePattern(allNames);
+          livingPatternDirty = false;
+          if (
+            !peopleCloned &&
+            !peopleIndexCloned &&
+            extraLivingNames.length === 0 &&
+            newlyLivingNamesById.size === 0
+          ) {
+            baseMemo.publicLivingPattern = cachedLivingPattern;
+            baseMemo.publicLivingPatternComputed = true;
+          }
+        }
+        const safeNames = collectLivingNames(sources, { excludeDeceasedNamesakes: true });
+        cachedUnlinkedLivingPattern =
+          safeNames.length === allNames.length ? cachedLivingPattern : compileLivingNamePattern(safeNames);
+        unlinkedLivingPatternDirty = false;
+      }
+      return cachedUnlinkedLivingPattern;
+    },
+
     getLivingRedactedCount() {
       return livingIds !== null ? livingIds.size : previousBundle.meta.counts.living_redacted;
     },
 
     buildDerivedMemo(): BundleIndexMemo {
+      const canCachePattern =
+        !livingPatternDirty &&
+        mode === 'public' &&
+        extraLivingNames.length === 0 &&
+        newlyLivingNamesById.size === 0;
       return {
         peopleIdxById,
         livingIds,
         eventsIdxById,
         placesById,
-        publicLivingPatternComputed: !livingPatternDirty && mode === 'public',
-        publicLivingPattern: !livingPatternDirty && mode === 'public' ? cachedLivingPattern : null,
+        publicLivingPatternComputed: canCachePattern,
+        publicLivingPattern: canCachePattern ? cachedLivingPattern : null,
       };
     },
   };

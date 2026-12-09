@@ -12,8 +12,11 @@ import {
   fastLocaleCompare,
   inferLegacyChangeKind,
   isChangeKind,
+  type MediaItem,
+  normalizeMediaReferencePath,
   type PrefetchedWriteContext,
   type PrivacyConfig,
+  type RawEvent,
   type RevisionBatchDigestMetadataPatch,
   type RevisionBatchMeta,
   type RevisionId,
@@ -25,6 +28,8 @@ import {
   type StewardReviewTargetKind,
   type StoredEntityRecord,
   type StoredEntityRow,
+  safeParseEntityPayload,
+  validateMediaForPrivacy,
 } from '@kinloom/core';
 import { KinloomHttpError, SystemClock } from '@kinloom/server';
 import type { D1Database, D1PreparedStatement } from '../../types.js';
@@ -56,8 +61,33 @@ interface CachedLivingPeopleState {
   livingIds: Set<string>;
 }
 
+interface CachedLivingMediaUrlState {
+  headRevisionId: number;
+  livingIdsKey: string;
+  livingMediaUrls: Set<string>;
+}
+
 const MAX_INCREMENTAL_LIVING_REVISIONS = 500;
 const livingPeopleCaches = new WeakMap<D1Database, CachedLivingPeopleState>();
+const livingMediaUrlCaches = new WeakMap<D1Database, CachedLivingMediaUrlState>();
+
+function buildLivingIdsCacheKey(livingPersonIds: ReadonlySet<string>): string {
+  return [...livingPersonIds].toSorted().join('\0');
+}
+
+function addNormalizedMediaUrl(target: Set<string>, raw: unknown): void {
+  const normalized = normalizeMediaReferencePath(raw);
+  if (normalized !== null) {
+    target.add(normalized);
+  }
+}
+
+function addMediaPayloadUrls(target: Set<string>, payload: Record<string, unknown>): void {
+  addNormalizedMediaUrl(target, payload['file']);
+  addNormalizedMediaUrl(target, payload['thumb_file']);
+  addNormalizedMediaUrl(target, payload['poster_url']);
+  addNormalizedMediaUrl(target, payload['transcript_url']);
+}
 
 const HEAD_REV_SQL = 'SELECT COALESCE(MAX(revision_id), 0) AS head_revision_id FROM revisions';
 const LIVING_DELTA_SQL = `SELECT r.entity_id AS entity_id,
@@ -571,6 +601,187 @@ export class D1EntityReadStore implements EntityReadStore, RevisionLogStore {
     }
 
     return living;
+  }
+
+  async isMediaUrlLinkedToLivingPerson(
+    mediaUrl: string,
+    livingPersonIds: ReadonlySet<string>
+  ): Promise<boolean> {
+    if (livingPersonIds.size === 0) {
+      return false;
+    }
+    const canonicalUrl = normalizeMediaReferencePath(mediaUrl);
+    if (!canonicalUrl) {
+      return false;
+    }
+
+    const livingIdsKey = buildLivingIdsCacheKey(livingPersonIds);
+    const headRev = await this.getHeadRevisionId();
+    const cached = livingMediaUrlCaches.get(this.db);
+    if (cached && headRev > 0 && cached.headRevisionId === headRev && cached.livingIdsKey === livingIdsKey) {
+      return cached.livingMediaUrls.has(canonicalUrl);
+    }
+
+    const livingChunks = chunkJsonArray([...livingPersonIds]);
+    const statements: D1PreparedStatement[] = [
+      prepareD1Statement(
+        this.db,
+        `SELECT data_json
+           FROM entities
+          WHERE entity_type = 'media'`
+      ),
+      prepareD1Statement(
+        this.db,
+        `SELECT before_json, after_json
+           FROM revisions
+          WHERE entity_type = 'media'`
+      ),
+    ];
+
+    for (const chunkJson of livingChunks) {
+      statements.push(
+        prepareD1Statement(
+          this.db,
+          `SELECT json_extract(data_json, '$.portrait_url') AS portrait_url,
+                  json_extract(data_json, '$.thumb_url') AS thumb_url
+             FROM entities
+            WHERE entity_type = 'person'
+              AND entity_id IN (SELECT value FROM json_each(?))`
+        ).bind(chunkJson)
+      );
+      statements.push(
+        prepareD1Statement(
+          this.db,
+          `SELECT json_extract(before_json, '$.portrait_url') AS before_portrait,
+                  json_extract(before_json, '$.thumb_url') AS before_thumb,
+                  json_extract(after_json, '$.portrait_url') AS after_portrait,
+                  json_extract(after_json, '$.thumb_url') AS after_thumb
+             FROM revisions
+            WHERE entity_type = 'person'
+              AND entity_id IN (SELECT value FROM json_each(?))`
+        ).bind(chunkJson)
+      );
+    }
+
+    const batchResults = await this.db.batch(statements);
+    const livingMediaUrls = new Set<string>();
+    const mediaPayloads: Record<string, unknown>[] = [];
+
+    for (const rawRow of batchResults[0]?.results ?? []) {
+      const dataJson =
+        typeof rawRow === 'object' && rawRow !== null
+          ? (rawRow as { data_json?: unknown }).data_json
+          : undefined;
+      if (typeof dataJson === 'string') {
+        try {
+          const parsed: unknown = JSON.parse(dataJson);
+          if (typeof parsed === 'object' && parsed !== null) {
+            mediaPayloads.push(parsed as Record<string, unknown>);
+          }
+        } catch {
+          // Malformed JSON string cannot be parsed to extract a URL; ignore.
+        }
+      }
+    }
+
+    for (const rawRow of batchResults[1]?.results ?? []) {
+      if (typeof rawRow !== 'object' || rawRow === null) {
+        continue;
+      }
+      const rec = rawRow as { before_json?: unknown; after_json?: unknown };
+      for (const rawJson of [rec.before_json, rec.after_json]) {
+        if (typeof rawJson === 'string') {
+          try {
+            const parsed: unknown = JSON.parse(rawJson);
+            if (typeof parsed === 'object' && parsed !== null) {
+              mediaPayloads.push(parsed as Record<string, unknown>);
+            }
+          } catch {
+            // Malformed JSON string cannot be parsed to extract a URL; ignore.
+          }
+        }
+      }
+    }
+
+    for (let idx = 2; idx < batchResults.length; idx += 2) {
+      for (const rawRow of batchResults[idx]?.results ?? []) {
+        if (typeof rawRow === 'object' && rawRow !== null) {
+          const rec = rawRow as { portrait_url?: unknown; thumb_url?: unknown };
+          addNormalizedMediaUrl(livingMediaUrls, rec.portrait_url);
+          addNormalizedMediaUrl(livingMediaUrls, rec.thumb_url);
+        }
+      }
+      for (const rawRow of batchResults[idx + 1]?.results ?? []) {
+        if (typeof rawRow === 'object' && rawRow !== null) {
+          const rec = rawRow as {
+            before_portrait?: unknown;
+            before_thumb?: unknown;
+            after_portrait?: unknown;
+            after_thumb?: unknown;
+          };
+          addNormalizedMediaUrl(livingMediaUrls, rec.before_portrait);
+          addNormalizedMediaUrl(livingMediaUrls, rec.before_thumb);
+          addNormalizedMediaUrl(livingMediaUrls, rec.after_portrait);
+          addNormalizedMediaUrl(livingMediaUrls, rec.after_thumb);
+        }
+      }
+    }
+
+    const candidateEventIds = new Set<string>();
+    const eventLinkedMedia: Array<{ media: MediaItem; raw: Record<string, unknown> }> = [];
+    for (const rawPayload of mediaPayloads) {
+      const parsed = safeParseEntityPayload('media', rawPayload);
+      if (!parsed.success) {
+        // Fail closed for malformed media payloads by blocking any URLs they reference.
+        addMediaPayloadUrls(livingMediaUrls, rawPayload);
+        continue;
+      }
+      if (!validateMediaForPrivacy(parsed.data, livingPersonIds).ok) {
+        addMediaPayloadUrls(livingMediaUrls, rawPayload);
+        continue;
+      }
+      if (parsed.data.event_id) {
+        candidateEventIds.add(parsed.data.event_id);
+        eventLinkedMedia.push({ media: parsed.data, raw: rawPayload });
+      }
+    }
+
+    if (candidateEventIds.size > 0) {
+      const eventKeys: EntityLookupKey[] = [...candidateEventIds].map((entityId) => ({
+        entityType: 'event',
+        entityId,
+      }));
+      const eventRows = await this.getEntitiesBatch(eventKeys);
+      const eventsById = new Map<string, Pick<RawEvent, 'id' | 'participants'>>();
+      for (const eventId of candidateEventIds) {
+        const row = eventRows.get(entityLookupCompositeKey('event', eventId));
+        if (row && !('edge' in row)) {
+          const parsedEv = safeParseEntityPayload('event', row.data);
+          if (parsedEv.success) {
+            eventsById.set(parsedEv.data.id, {
+              id: parsedEv.data.id,
+              participants: parsedEv.data.participants,
+            });
+          }
+        }
+      }
+
+      for (const entry of eventLinkedMedia) {
+        if (!validateMediaForPrivacy(entry.media, livingPersonIds, eventsById).ok) {
+          addMediaPayloadUrls(livingMediaUrls, entry.raw);
+        }
+      }
+    }
+
+    if (headRev > 0) {
+      livingMediaUrlCaches.set(this.db, {
+        headRevisionId: headRev,
+        livingIdsKey,
+        livingMediaUrls,
+      });
+    }
+
+    return livingMediaUrls.has(canonicalUrl);
   }
 
   async loadActiveSnapshot(): Promise<ArchiveRawSnapshot> {
