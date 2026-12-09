@@ -555,10 +555,10 @@ function runWeeklyDigestStoreContractSuite(
       }
     });
 
-    it('loads subscriber nonces in chunks of <= 80, records mixed chunk outcomes atomically, and aggregates delivery status counts', async () => {
+    it('loads subscriber delivery metadata in chunks of <= 80, records mixed chunk outcomes atomically, and aggregates delivery status counts', async () => {
       const { store, dispose } = factory();
       try {
-        expect(await store.getSubscriberNonces([])).toEqual(new Map());
+        expect(await store.getSubscriberDeliveryMeta([])).toEqual(new Map());
 
         // Seed 95 subscribers (> 80 to exercise IN-clause chunking)
         const seededEmails: string[] = [];
@@ -596,17 +596,26 @@ function runWeeklyDigestStoreContractSuite(
           nowIso: '2026-12-03T10:00:00.000Z',
         });
 
-        const nonces = await store.getSubscriberNonces([
+        const meta = await store.getSubscriberDeliveryMeta([
           '  MEMBER-000@Example.com ',
           ...seededEmails,
           'missing@example.org',
           'member-094@example.com',
         ]);
-        expect(nonces.size).toBe(95);
-        expect(nonces.get('member-000@example.com')).toBe(2);
-        expect(nonces.get('member-050@example.com')).toBe(1);
-        expect(nonces.get('member-094@example.com')).toBe(3);
-        expect(nonces.has('missing@example.org')).toBe(false);
+        expect(meta.size).toBe(95);
+        expect(meta.get('member-000@example.com')).toEqual({
+          subscription_nonce: 2,
+          display_name: 'Member Zero',
+        });
+        expect(meta.get('member-050@example.com')).toEqual({
+          subscription_nonce: 1,
+          display_name: null,
+        });
+        expect(meta.get('member-094@example.com')).toEqual({
+          subscription_nonce: 3,
+          display_name: null,
+        });
+        expect(meta.has('missing@example.org')).toBe(false);
 
         // Delivery status counts on missing run
         expect(await store.getDeliveryStatusCounts('missing_run')).toEqual({
@@ -841,7 +850,7 @@ describe('SqlWeeklyDigestStore defensive error and sparse-row mapping', () => {
       })
     ).toBe(0);
     expect(await store.purgeOldDeliveries('2026-12-06T14:00:00.000Z')).toBe(0);
-    expect(await store.getSubscriberNonces(['alex@example.com'])).toEqual(new Map());
+    expect(await store.getSubscriberDeliveryMeta(['alex@example.com'])).toEqual(new Map());
     expect(await store.getDeliveryStatusCounts('r')).toEqual({
       pending: 0,
       sending: 0,

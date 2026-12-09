@@ -4,6 +4,7 @@
  */
 
 import type { EmailSender } from '@kinloom/core';
+import { applyRecipientSalutation } from './emailTemplate.js';
 import { RESEND_MAX_BATCH_SIZE, sendResendEmailBatch } from './resendSender.js';
 import type {
   DeliveryFailedOutcome,
@@ -232,14 +233,15 @@ export async function processDigestRunChunk(options: ProcessRunChunkOptions): Pr
   const wallBudgetMs = options.wallClockBudgetMs ?? 20_000;
 
   if (claimed.length > 0) {
-    const subscriberNonces = await options.store.getSubscriberNonces(claimed.map((row) => row.email));
+    const subscriberMeta = await options.store.getSubscriberDeliveryMeta(claimed.map((row) => row.email));
     const normalizedSiteOrigin = stripTrailingSlashes(options.siteOrigin);
 
     if (options.provider === 'resend') {
       const apiKey = options.resendApiKey ?? '';
       const batchItems = [];
       for (const row of claimed) {
-        const nonce = subscriberNonces.get(row.email) ?? 1;
+        const sub = subscriberMeta.get(row.email);
+        const nonce = sub?.subscription_nonce ?? 1;
         const token = await signDigestToken(
           {
             purpose: 'unsub',
@@ -251,14 +253,19 @@ export async function processDigestRunChunk(options: ProcessRunChunkOptions): Pr
           options.hmacSecret
         );
         const unsubUrl = `${normalizedSiteOrigin}/api/plugins/weekly-digest/unsubscribe?token=${encodeURIComponent(token)}`;
+        const personalized = applyRecipientSalutation({
+          html: snapshot.htmlTemplate.replaceAll('{{UNSUBSCRIBE_URL}}', unsubUrl),
+          text: snapshot.textTemplate.replaceAll('{{UNSUBSCRIBE_URL}}', unsubUrl),
+          displayName: sub?.display_name,
+        });
         batchItems.push({
           to: row.email,
           from: options.fromEmail,
           fromName: options.fromName,
           ...(options.replyToEmail ? { replyTo: options.replyToEmail } : {}),
           subject: snapshot.subject,
-          html: snapshot.htmlTemplate.replaceAll('{{UNSUBSCRIBE_URL}}', unsubUrl),
-          text: snapshot.textTemplate.replaceAll('{{UNSUBSCRIBE_URL}}', unsubUrl),
+          html: personalized.html,
+          text: personalized.text,
           headers: {
             'List-Unsubscribe': `<${unsubUrl}>`,
             'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click',
@@ -335,7 +342,8 @@ export async function processDigestRunChunk(options: ProcessRunChunkOptions): Pr
             });
             continue;
           }
-          const nonce = subscriberNonces.get(row.email) ?? 1;
+          const sub = subscriberMeta.get(row.email);
+          const nonce = sub?.subscription_nonce ?? 1;
           const token = await signDigestToken(
             {
               purpose: 'unsub',
@@ -351,14 +359,19 @@ export async function processDigestRunChunk(options: ProcessRunChunkOptions): Pr
             if (!options.emailSender?.sendEmail) {
               throw new Error('EmailSender.sendEmail is not configured');
             }
+            const personalized = applyRecipientSalutation({
+              html: snapshot.htmlTemplate.replaceAll('{{UNSUBSCRIBE_URL}}', unsubUrl),
+              text: snapshot.textTemplate.replaceAll('{{UNSUBSCRIBE_URL}}', unsubUrl),
+              displayName: sub?.display_name,
+            });
             const res = await options.emailSender.sendEmail({
               to: row.email,
               from: options.fromEmail,
               fromName: options.fromName,
               ...(options.replyToEmail ? { replyTo: options.replyToEmail } : {}),
               subject: snapshot.subject,
-              html: snapshot.htmlTemplate.replaceAll('{{UNSUBSCRIBE_URL}}', unsubUrl),
-              text: snapshot.textTemplate.replaceAll('{{UNSUBSCRIBE_URL}}', unsubUrl),
+              html: personalized.html,
+              text: personalized.text,
               headers: {
                 'List-Unsubscribe': `<${unsubUrl}>`,
                 'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click',

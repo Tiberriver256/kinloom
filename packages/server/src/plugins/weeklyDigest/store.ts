@@ -79,6 +79,11 @@ export interface CreateRunWithDeliveriesInput {
   readonly recipientEmails: readonly string[];
 }
 
+export interface SubscriberDeliveryMeta {
+  readonly subscription_nonce: number;
+  readonly display_name: string | null;
+}
+
 export interface DeliveryStatusCounts {
   readonly pending: number;
   readonly sending: number;
@@ -116,7 +121,7 @@ export interface RecordChunkOutcomesInput {
 
 export interface WeeklyDigestStore {
   getSubscriber(email: string): Promise<DigestSubscriberRow | null>;
-  getSubscriberNonces(emails: readonly string[]): Promise<ReadonlyMap<string, number>>;
+  getSubscriberDeliveryMeta(emails: readonly string[]): Promise<ReadonlyMap<string, SubscriberDeliveryMeta>>;
   listSubscribers(): Promise<readonly DigestSubscriberRow[]>;
   upsertSubscriber(input: {
     readonly email: string;
@@ -212,14 +217,19 @@ export class InMemoryWeeklyDigestStore implements WeeklyDigestStore {
     return this.subscribers.get(email.trim().toLowerCase()) ?? null;
   }
 
-  async getSubscriberNonces(emails: readonly string[]): Promise<ReadonlyMap<string, number>> {
-    const result = new Map<string, number>();
+  async getSubscriberDeliveryMeta(
+    emails: readonly string[]
+  ): Promise<ReadonlyMap<string, SubscriberDeliveryMeta>> {
+    const result = new Map<string, SubscriberDeliveryMeta>();
     for (const raw of emails) {
       const key = raw.trim().toLowerCase();
       if (result.has(key)) continue;
       const sub = this.subscribers.get(key);
       if (sub) {
-        result.set(key, sub.subscription_nonce);
+        result.set(key, {
+          subscription_nonce: sub.subscription_nonce,
+          display_name: sub.display_name,
+        });
       }
     }
     return result;
@@ -696,30 +706,40 @@ export class SqlWeeklyDigestStore implements WeeklyDigestStore {
     return row ? mapSubscriberRow(row) : null;
   }
 
-  async getSubscriberNonces(emails: readonly string[]): Promise<ReadonlyMap<string, number>> {
+  async getSubscriberDeliveryMeta(
+    emails: readonly string[]
+  ): Promise<ReadonlyMap<string, SubscriberDeliveryMeta>> {
     const uniqueEmails = [...new Set(emails.map((email) => email.trim().toLowerCase()))];
-    const nonces = new Map<string, number>();
+    const meta = new Map<string, SubscriberDeliveryMeta>();
     if (uniqueEmails.length === 0) {
-      return nonces;
+      return meta;
     }
     for (let offset = 0; offset < uniqueEmails.length; offset += SQL_IN_CLAUSE_CHUNK_SIZE) {
       const slice = uniqueEmails.slice(offset, offset + SQL_IN_CLAUSE_CHUNK_SIZE);
       const placeholders = slice.map(() => '?').join(', ');
-      const rows = await this.db.query<{ readonly email: string; readonly subscription_nonce: number }>(
-        `SELECT email, subscription_nonce FROM plugin_weekly_digest_subscribers WHERE email IN (${placeholders})`,
+      const rows = await this.db.query<{
+        readonly email: string;
+        readonly subscription_nonce: number;
+        readonly display_name: string | null;
+      }>(
+        `SELECT email, subscription_nonce, display_name FROM plugin_weekly_digest_subscribers WHERE email IN (${placeholders})`,
         slice,
         (r) => ({
           email: String(r['email'] ?? ''),
           subscription_nonce: Number(r['subscription_nonce'] ?? 1),
+          display_name: typeof r['display_name'] === 'string' ? r['display_name'] : null,
         })
       );
       for (const row of rows) {
         if (row.email) {
-          nonces.set(row.email, row.subscription_nonce);
+          meta.set(row.email, {
+            subscription_nonce: row.subscription_nonce,
+            display_name: row.display_name,
+          });
         }
       }
     }
-    return nonces;
+    return meta;
   }
 
   async listSubscribers(): Promise<readonly DigestSubscriberRow[]> {

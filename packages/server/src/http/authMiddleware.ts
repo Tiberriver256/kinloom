@@ -168,8 +168,14 @@ export function enforceCsrfOrigin(
   }
 
   const origin = request.headers.get('origin');
+  // Browsers serialize Origin as "null" on same-origin <form method="POST"> submissions from
+  // pages served with Referrer-Policy: no-referrer, while still sending Sec-Fetch-Site: same-origin.
+  // Sandboxed/cross-site iframes send Sec-Fetch-Site: cross-site and remain rejected.
+  const isSameOriginNoReferrer =
+    origin === 'null' && request.headers.get('sec-fetch-site')?.trim().toLowerCase() === 'same-origin';
+
   if (authMethod === 'cookie') {
-    if (!origin || origin !== url.origin) {
+    if (!isSameOriginNoReferrer && (!origin || origin !== url.origin)) {
       telemetry?.queueSecurityEvent?.({
         type: 'csrf.rejected',
         status: 403,
@@ -187,6 +193,7 @@ export function enforceCsrfOrigin(
 
   if (
     authMethod === 'none' &&
+    !isSameOriginNoReferrer &&
     origin &&
     origin !== url.origin &&
     !CROSS_ORIGIN_BEARER_OR_OAUTH_PATHS.has(url.pathname)
