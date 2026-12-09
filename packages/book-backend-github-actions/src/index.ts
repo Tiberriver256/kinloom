@@ -32,7 +32,7 @@ export {
 } from './workflowYaml.js';
 
 export const GITHUB_ACTIONS_BOOK_BACKEND_ID = 'kinloom-book-backend-github-actions';
-export const GITHUB_ACTIONS_BOOK_BACKEND_VERSION = '0.152.1';
+export const GITHUB_ACTIONS_BOOK_BACKEND_VERSION = '0.153.0';
 export const DEFAULT_GITHUB_API_BASE_URL = 'https://api.github.com';
 
 export interface GitHubActionsBookBackendOptions {
