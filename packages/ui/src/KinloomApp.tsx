@@ -26,7 +26,6 @@ import { useArchiveUi } from './context/ArchiveUiContext.js';
 import { useOptionalOnboarding } from './context/OnboardingContext.js';
 import { useThemePreference } from './hooks/useThemePreference.js';
 import { cx } from './lib/cx.js';
-import { type RouteDocumentTitleParams, resolveRouteDocumentTitle } from './lib/routeDocumentTitle.js';
 import { readTutorialQueryParam, stripTutorialQueryParam } from './lib/tutorialModel.js';
 import { IndexPage } from './pages/IndexPage.js';
 import { NotFoundPage } from './pages/NotFoundPage.js';
@@ -147,25 +146,13 @@ const ShellOverlays: React.FC = () => {
   );
 };
 
-function useRouteDocumentTitle(
-  params: RouteDocumentTitleParams & { readonly isPrivateGateActive: boolean }
-): void {
-  const { pathname, isPrivateGateActive, siteTitle, loading, peopleBySlug, placesBySlug } = params;
+function useRouteDocumentTitle(pathname: string, isPrivateGateActive: boolean, siteTitle: string): void {
   useEffect(() => {
-    if (isPrivateGateActive || typeof document === 'undefined') {
-      return;
+    const isRootRoute = pathname === '/' || pathname === '/people';
+    if (isRootRoute && !isPrivateGateActive && typeof document !== 'undefined' && siteTitle) {
+      document.title = siteTitle;
     }
-    const nextTitle = resolveRouteDocumentTitle({
-      pathname,
-      siteTitle,
-      loading,
-      peopleBySlug,
-      placesBySlug,
-    });
-    if (nextTitle !== null) {
-      document.title = nextTitle;
-    }
-  }, [pathname, isPrivateGateActive, siteTitle, loading, peopleBySlug, placesBySlug]);
+  }, [pathname, isPrivateGateActive, siteTitle]);
 }
 
 function useRouteOnboardingSignals(pathname: string): void {
@@ -314,8 +301,7 @@ const ArchiveRoutes: React.FC = () => {
 
 const RoutedAppShell: React.FC<{ siteTitle: string; baseUrl: string }> = ({ siteTitle, baseUrl }) => {
   const location = useLocation();
-  const { bundle, loading, peopleBySlug, placesBySlug, session, authProviders, dataSource } =
-    useArchiveData();
+  const { bundle, loading, session, authProviders, dataSource } = useArchiveData();
   const { searchOpen } = useArchiveUi();
 
   const supportsPrivateAuth = Boolean(
@@ -331,14 +317,7 @@ const RoutedAppShell: React.FC<{ siteTitle: string; baseUrl: string }> = ({ site
   });
   const sessionKey = session?.principal_kind === 'user' ? (session.email ?? 'user') : 'anon';
 
-  useRouteDocumentTitle({
-    pathname: location.pathname,
-    isPrivateGateActive: gateOutcome?.kind === 'gate',
-    siteTitle,
-    loading,
-    peopleBySlug,
-    placesBySlug,
-  });
+  useRouteDocumentTitle(location.pathname, gateOutcome?.kind === 'gate', siteTitle);
   useRouteOnboardingSignals(location.pathname);
   useTutorialAutoOpen(sessionKey, searchOpen);
   useTutorialQueryParamSync();
