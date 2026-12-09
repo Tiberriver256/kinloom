@@ -24,6 +24,13 @@ import {
 } from '../../plugins/validatePlugins.js';
 import { TutorialMediaStage } from './TutorialMediaStage.js';
 import { TutorialModal } from './TutorialModal.js';
+import {
+  findNextIncompleteChapterId,
+  handleTutorialDialogKeyDown,
+  handleTutorialRailKeyDown,
+  isStepKeyInteractiveElement,
+  resolveTutorialModalDerivedState,
+} from './TutorialModalParts.js';
 
 declare global {
   var IS_REACT_ACT_ENVIRONMENT: boolean | undefined;
@@ -1097,5 +1104,230 @@ describe('Archive Orientation calm copy, deduplicated chrome, and ArrowLeft / Ar
     } finally {
       window.matchMedia = originalMatchMedia;
     }
+  });
+
+  it('covers TutorialModalParts keyboard, rail, derived-state, and backdrop/admin helpers', async () => {
+    // isStepKeyInteractiveElement
+    expect(isStepKeyInteractiveElement(null)).toBe(false);
+    expect(isStepKeyInteractiveElement(document.createElement('textarea'))).toBe(true);
+    expect(isStepKeyInteractiveElement(document.createElement('select'))).toBe(true);
+    expect(isStepKeyInteractiveElement(document.createElement('video'))).toBe(true);
+    expect(isStepKeyInteractiveElement(document.createElement('audio'))).toBe(true);
+
+    const textInput = document.createElement('input');
+    textInput.type = 'text';
+    expect(isStepKeyInteractiveElement(textInput)).toBe(true);
+
+    const checkboxInput = document.createElement('input');
+    checkboxInput.type = 'checkbox';
+    expect(isStepKeyInteractiveElement(checkboxInput)).toBe(false);
+
+    const radioInput = document.createElement('input');
+    radioInput.type = 'radio';
+    expect(isStepKeyInteractiveElement(radioInput)).toBe(false);
+
+    const buttonInput = document.createElement('input');
+    buttonInput.type = 'button';
+    expect(isStepKeyInteractiveElement(buttonInput)).toBe(false);
+
+    const editableDiv = document.createElement('div');
+    Object.defineProperty(editableDiv, 'isContentEditable', { value: true });
+    expect(isStepKeyInteractiveElement(editableDiv)).toBe(true);
+
+    // handleTutorialDialogKeyDown
+    const dialog = document.createElement('dialog');
+    dialog.open = true;
+    const shell = document.createElement('div');
+    shell.tabIndex = -1;
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.textContent = 'Done';
+    shell.appendChild(btn);
+    dialog.appendChild(shell);
+    document.body.appendChild(dialog);
+    shell.focus();
+
+    const setStepIndex = vi.fn();
+    const shiftTab = new KeyboardEvent('keydown', { key: 'Tab', shiftKey: true, cancelable: true });
+    handleTutorialDialogKeyDown({
+      event: shiftTab,
+      dialog,
+      shellEl: shell,
+      clampedStepIndex: 0,
+      activeChapterStepsLength: 2,
+      setStepIndex,
+    });
+    expect(shiftTab.defaultPrevented).toBe(true);
+    expect(document.activeElement).toBe(btn);
+
+    // Modifier keys, non-arrow keys, interactive targets, and boundary arrows are ignored
+    handleTutorialDialogKeyDown({
+      event: new KeyboardEvent('keydown', { key: 'ArrowRight', altKey: true }),
+      dialog,
+      shellEl: shell,
+      clampedStepIndex: 0,
+      activeChapterStepsLength: 2,
+      setStepIndex,
+    });
+    handleTutorialDialogKeyDown({
+      event: new KeyboardEvent('keydown', { key: 'Enter' }),
+      dialog,
+      shellEl: shell,
+      clampedStepIndex: 0,
+      activeChapterStepsLength: 2,
+      setStepIndex,
+    });
+    const interactiveEvent = new KeyboardEvent('keydown', { key: 'ArrowRight' });
+    Object.defineProperty(interactiveEvent, 'target', { value: textInput });
+    handleTutorialDialogKeyDown({
+      event: interactiveEvent,
+      dialog,
+      shellEl: shell,
+      clampedStepIndex: 0,
+      activeChapterStepsLength: 2,
+      setStepIndex,
+    });
+    // Boundary: ArrowLeft at 0 and ArrowRight at last step
+    handleTutorialDialogKeyDown({
+      event: new KeyboardEvent('keydown', { key: 'ArrowLeft' }),
+      dialog,
+      shellEl: shell,
+      clampedStepIndex: 0,
+      activeChapterStepsLength: 2,
+      setStepIndex,
+    });
+    handleTutorialDialogKeyDown({
+      event: new KeyboardEvent('keydown', { key: 'ArrowRight' }),
+      dialog,
+      shellEl: shell,
+      clampedStepIndex: 1,
+      activeChapterStepsLength: 2,
+      setStepIndex,
+    });
+    expect(setStepIndex).not.toHaveBeenCalled();
+
+    // Valid ArrowRight and ArrowLeft
+    const rightEv = new KeyboardEvent('keydown', { key: 'ArrowRight', cancelable: true });
+    handleTutorialDialogKeyDown({
+      event: rightEv,
+      dialog,
+      shellEl: shell,
+      clampedStepIndex: 0,
+      activeChapterStepsLength: 2,
+      setStepIndex,
+    });
+    const leftEv = new KeyboardEvent('keydown', { key: 'ArrowLeft', cancelable: true });
+    handleTutorialDialogKeyDown({
+      event: leftEv,
+      dialog,
+      shellEl: shell,
+      clampedStepIndex: 1,
+      activeChapterStepsLength: 2,
+      setStepIndex,
+    });
+    expect(setStepIndex).toHaveBeenCalledTimes(2);
+    dialog.remove();
+
+    // resolveTutorialModalDerivedState fallback when catalog is undefined
+    const emptyDerived = resolveTutorialModalDerivedState({
+      catalog: undefined,
+      selectedChapterId: null,
+      stepIndex: 0,
+      completedSet: new Set(),
+      reducedMotionOverride: undefined,
+      mediaBaseUrl: undefined,
+      baseUrl: '/',
+      stageModeOverride: null,
+    });
+    expect(emptyDerived.activeChapter).toBeNull();
+    expect(emptyDerived.effectiveMediaKind).toBe('card-only');
+
+    // handleTutorialRailKeyDown: non-arrow, empty chapters, ArrowUp wrap
+    const onSelectChapter = vi.fn();
+    handleTutorialRailKeyDown({
+      event: { key: 'Enter', preventDefault: vi.fn() } as unknown as React.KeyboardEvent<HTMLButtonElement>,
+      flatIndex: 0,
+      chapters: [],
+      railButtons: [],
+      onSelectChapter,
+    });
+    handleTutorialRailKeyDown({
+      event: { key: 'ArrowUp', preventDefault: vi.fn() } as unknown as React.KeyboardEvent<HTMLButtonElement>,
+      flatIndex: 0,
+      chapters: [],
+      railButtons: [],
+      onSelectChapter,
+    });
+    expect(onSelectChapter).not.toHaveBeenCalled();
+
+    const dummyChapter = {
+      id: 'ch-1',
+      title: 'Chapter 1',
+      summary: 'Summary',
+      minRole: 'viewer' as const,
+      order: 1,
+      source: 'core' as const,
+      steps: [
+        {
+          id: 's1',
+          title: 'Step 1',
+          instructions: 'Read',
+          transcript: 'Read',
+        },
+      ],
+    };
+    const dummyChapter2 = { ...dummyChapter, id: 'ch-2', title: 'Chapter 2' };
+    handleTutorialRailKeyDown({
+      event: { key: 'ArrowUp', preventDefault: vi.fn() } as unknown as React.KeyboardEvent<HTMLButtonElement>,
+      flatIndex: 0,
+      chapters: [dummyChapter, dummyChapter2],
+      railButtons: [null, null],
+      onSelectChapter,
+    });
+    expect(onSelectChapter).toHaveBeenCalledWith('ch-2');
+
+    // findNextIncompleteChapterId returns null when all following chapters are completed
+    expect(findNextIncompleteChapterId([dummyChapter, dummyChapter2], 'ch-1', new Set(['ch-2']))).toBeNull();
+
+    // Admin backdrop click closes modal
+    const adminSession = {
+      authenticated: true,
+      principal_kind: 'user' as const,
+      email: 'steward@example.org',
+      displayName: 'Admin Steward',
+      role: 'admin' as const,
+    };
+    const adminOnboarding: OnboardingSessionResponse = {
+      ...createDefaultOnboardingSessionResponse(),
+      is_first_login: true,
+      should_auto_open_tutorial_modal: true,
+    };
+    const adminDataSource: ArchiveDataSource = {
+      loadArchive: async () => ({ bundle: createDemoBundle(true), etag: '"r1"', notModified: false }),
+      loadReadings: async () => null,
+      getOnboardingState: async () => adminOnboarding,
+      updateOnboardingState: async () => adminOnboarding,
+    };
+
+    const adminMount = await mountComponent(
+      <KinloomApp
+        siteConfig={SITE_CONFIG}
+        dataSource={adminDataSource}
+        initialBundle={createDemoBundle(true)}
+        session={adminSession}
+        capabilities={{ canEdit: true, hasRevisionHistory: true }}
+        initialEntries={['/']}
+      />
+    );
+    await waitFor(() => adminMount.container.querySelector('[data-testid="tutorial-modal"]') !== null);
+
+    // Click backdrop directly closes modal
+    const modalEl = adminMount.container.querySelector<HTMLDialogElement>('[data-testid="tutorial-modal"]');
+    expect(modalEl).not.toBeNull();
+    await act(async () => {
+      modalEl?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    });
+    expect(adminMount.container.querySelector('[data-testid="tutorial-modal"]')).toBeNull();
+    await adminMount.unmount();
   });
 });
