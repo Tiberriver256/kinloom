@@ -16,6 +16,7 @@ import {
 } from '@kinloom/server/testing';
 import { Miniflare } from 'miniflare';
 import { afterAll, describe, expect, it, vi } from 'vitest';
+import { createResvgOgImageRasterizer } from './adapters/resvgOgRasterizer.js';
 import {
   CLOUDFLARE_WEB_ANALYTICS_CONNECT_ORIGIN,
   CLOUDFLARE_WEB_ANALYTICS_PRIVACY_SUMMARY,
@@ -515,6 +516,7 @@ describe('createCloudflareWorker optional Workers Observability plugin', () => {
       const rumWorker = createCloudflareWorker({
         siteConfig,
         clock,
+        ogImageRasterizer: createResvgOgImageRasterizer(),
         plugins: [
           createWorkersObservabilityPlugin({
             clock,

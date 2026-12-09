@@ -37,7 +37,9 @@ async function loadDefaultResvgWasmInput(): Promise<InitInput> {
     }
   }
 
-  throw new Error('Resvg WASM module must be provided via wasmModule option when running outside Node.js.');
+  throw new Error(
+    'Resvg WASM module must be provided via wasmModule option when running outside Node.js (import createResvgOgImageRasterizer from "@kinloom/worker/og-resvg" on Cloudflare Workers).'
+  );
 }
 
 async function ensureResvgWasmInitialized(

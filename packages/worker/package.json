@@ -24,6 +24,10 @@
       "types": "./dist/selfHostedEntry.d.ts",
       "import": "./dist/selfHostedEntry.js"
     },
+    "./og-resvg": {
+      "types": "./dist/ogResvgEntry.d.ts",
+      "import": "./dist/ogResvgEntry.js"
+    },
     "./migrations/*": "./migrations/*"
   },
   "files": [

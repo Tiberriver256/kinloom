@@ -1,9 +1,20 @@
+import { copyFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { parseKinloomConfig, type RawPerson, renderOgCardSvg } from '@kinloom/core';
 import { handleDynamicOgRequest } from '@kinloom/server';
+import { build as esbuildBuild } from 'esbuild';
+import { Miniflare } from 'miniflare';
 import { describe, expect, it, vi } from 'vitest';
 import { createCloudflareOgImageCache } from './adapters/cloudflareOgCache.js';
 import { createResvgOgImageRasterizer } from './adapters/resvgOgRasterizer.js';
-import type { R2Bucket, R2ObjectBody } from './types.js';
+import type { D1Database, R2Bucket, R2ObjectBody } from './types.js';
+
+const THIS_DIR = fileURLToPath(new URL('.', import.meta.url));
+const WORKER_PKG_DIR = resolve(THIS_DIR, '..');
+const nodeRequire = createRequire(import.meta.url);
 
 const PNG_MAGIC = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a] as const;
 
@@ -395,5 +406,179 @@ describe('worker dynamic OG WASM PNG rasterizer and cache', () => {
     await adversarialCache.get('///og/site.png');
     expect(seenEdgeUrls[0]).toBe('https://og-cache.example.test/og/site.png');
     expect(seenR2Keys[0]).toBe(`${'/'.repeat(40_000)}prefix/og/site.png`);
+  });
+
+  it('rasterizes /og/site.png and /og/person/:id.png end-to-end inside real Miniflare workerd via static WASM import without Node fs fallback', async () => {
+    const tmpDir = mkdtempSync(join(tmpdir(), 'kinloom-og-wasm-mf-'));
+    let mf: Miniflare | null = null;
+    try {
+      const wasmSrcPath = nodeRequire.resolve('@resvg/resvg-wasm/index_bg.wasm');
+      const wasmFilename = 'resvg_index_bg.wasm';
+      copyFileSync(wasmSrcPath, join(tmpDir, wasmFilename));
+
+      const workerEntryPath = join(tmpDir, 'worker-entry.mjs');
+      const workerBundlePath = join(tmpDir, 'worker-bundle.mjs');
+      const coreDistEntry = resolve(WORKER_PKG_DIR, '../core/dist/index.js');
+      const workerDistEntry = resolve(WORKER_PKG_DIR, 'dist/index.js');
+      const workerOgResvgEntry = resolve(WORKER_PKG_DIR, 'dist/ogResvgEntry.js');
+
+      writeFileSync(
+        workerEntryPath,
+        [
+          `import { parseKinloomConfig } from ${JSON.stringify(coreDistEntry)};`,
+          `import { createCloudflareWorker } from ${JSON.stringify(workerDistEntry)};`,
+          `import { createResvgOgImageRasterizer } from ${JSON.stringify(workerOgResvgEntry)};`,
+          `const siteConfig = parseKinloomConfig({`,
+          `  schemaVersion: 1,`,
+          `  site: {`,
+          `    title: 'Alder Family Archive',`,
+          `    familyName: 'Alder',`,
+          `    gedcomSourceName: 'ALDER_ARCHIVE',`,
+          `    footerCredit: 'Built with Kinloom',`,
+          `  },`,
+          `  theme: { accent: '#2F5245' },`,
+          `  brand: { dynamicOg: true },`,
+          `  privacy: { livingCutoffYears: 101, referenceYear: 2026 },`,
+          `});`,
+          `export default createCloudflareWorker({`,
+          `  siteConfig,`,
+          `  autoBootstrapD1: true,`,
+          `  ogImageRasterizer: createResvgOgImageRasterizer(),`,
+          `});`,
+        ].join('\n'),
+        'utf8'
+      );
+
+      await esbuildBuild({
+        entryPoints: [workerEntryPath],
+        outfile: workerBundlePath,
+        bundle: true,
+        format: 'esm',
+        platform: 'neutral',
+        mainFields: ['module', 'main'],
+        conditions: ['worker', 'browser', 'import'],
+        target: 'es2022',
+        treeShaking: true,
+        minifySyntax: true,
+        minifyWhitespace: true,
+        external: ['cloudflare:*', 'node:*'],
+        plugins: [
+          {
+            name: 'cloudflare-compiled-wasm',
+            setup(build) {
+              build.onResolve({ filter: /\.wasm$/ }, () => ({
+                path: `./${wasmFilename}`,
+                external: true,
+              }));
+            },
+          },
+        ],
+        logLevel: 'silent',
+      });
+
+      // Boot inside real Miniflare workerd with NO nodejs_compat (no node:fs / node:module fallback).
+      mf = new Miniflare({
+        modules: true,
+        modulesRules: [{ type: 'CompiledWasm', include: ['**/*.wasm'] }],
+        modulesRoot: tmpDir,
+        compatibilityDate: '2026-03-24',
+        scriptPath: workerBundlePath,
+        d1Databases: { DB: 'og-wasm-e2e-db' },
+        r2Buckets: ['MEDIA_BUCKET'],
+        bindings: {
+          SESSION_SECRET: 'miniflare-og-wasm-e2e-session-secret-32chars',
+          ARCHIVE_MODE: 'public',
+        },
+      });
+
+      // 1. Site OG PNG card rendered inside workerd using static WebAssembly.Module import
+      const siteRes = await mf.dispatchFetch('https://archive.example.test/og/site.png');
+      expect(siteRes.status).toBe(200);
+      expect(siteRes.headers.get('content-type')).toBe('image/png');
+      expect(siteRes.headers.get('x-kinloom-og-cache')).toBe('miss');
+      const siteBytes = new Uint8Array(await siteRes.arrayBuffer());
+      expect(PNG_MAGIC.every((b, idx) => siteBytes[idx] === b)).toBe(true);
+      expect(readPngDimensions(siteBytes)).toEqual({ width: 1200, height: 630 });
+      expect(siteBytes.byteLength).toBeGreaterThan(5_000);
+
+      // 2. Second request hits Cloudflare cache without re-rasterizing
+      const cachedSiteRes = await mf.dispatchFetch('https://archive.example.test/og/site.png');
+      expect(cachedSiteRes.status).toBe(200);
+      expect(cachedSiteRes.headers.get('content-type')).toBe('image/png');
+      expect(cachedSiteRes.headers.get('x-kinloom-og-cache')).toBe('hit');
+      const cachedSiteBytes = new Uint8Array(await cachedSiteRes.arrayBuffer());
+      expect(cachedSiteBytes).toEqual(siteBytes);
+
+      // 3. Seed a deceased ancestor in D1 and render /og/person/:id.png inside workerd
+      const db = (await mf.getD1Database('DB')) as unknown as D1Database;
+      await db
+        .prepare(
+          `INSERT INTO entities (entity_type, entity_id, slug, data_json, current_revision_id, has_primary_source, deleted_at, updated_at)
+           VALUES (?, ?, ?, ?, 1, 1, NULL, '2026-01-01T00:00:00Z')`
+        )
+        .bind('person', deceased.id, deceased.slug, JSON.stringify(deceased))
+        .run();
+
+      const personRes = await mf.dispatchFetch(`https://archive.example.test/og/person/${deceased.id}.png`);
+      expect(personRes.status).toBe(200);
+      expect(personRes.headers.get('content-type')).toBe('image/png');
+      const personBytes = new Uint8Array(await personRes.arrayBuffer());
+      expect(PNG_MAGIC.every((b, idx) => personBytes[idx] === b)).toBe(true);
+      expect(readPngDimensions(personBytes)).toEqual({ width: 1200, height: 630 });
+      expect(personBytes.byteLength).toBeGreaterThan(5_000);
+    } finally {
+      if (mf) {
+        await mf.dispose();
+      }
+      rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it('keeps default @kinloom/worker entry completely free of @resvg/resvg-wasm and bundled OG font data', async () => {
+    const tmpDir = mkdtempSync(join(tmpdir(), 'kinloom-og-default-bundle-'));
+    try {
+      const workerEntryPath = join(tmpDir, 'default-entry.mjs');
+      const workerBundlePath = join(tmpDir, 'default-bundle.mjs');
+      const coreDistEntry = resolve(WORKER_PKG_DIR, '../core/dist/index.js');
+      const workerDistEntry = resolve(WORKER_PKG_DIR, 'dist/index.js');
+
+      writeFileSync(
+        workerEntryPath,
+        [
+          `import { parseKinloomConfig } from ${JSON.stringify(coreDistEntry)};`,
+          `import { createCloudflareWorker } from ${JSON.stringify(workerDistEntry)};`,
+          `const siteConfig = parseKinloomConfig({`,
+          `  schemaVersion: 1,`,
+          `  site: { title: 'Lean Archive', familyName: 'Lean', gedcomSourceName: 'LEAN_ARCHIVE' },`,
+          `});`,
+          `export default createCloudflareWorker({ siteConfig });`,
+        ].join('\n'),
+        'utf8'
+      );
+
+      await esbuildBuild({
+        entryPoints: [workerEntryPath],
+        outfile: workerBundlePath,
+        bundle: true,
+        format: 'esm',
+        platform: 'neutral',
+        mainFields: ['module', 'main'],
+        conditions: ['worker', 'browser', 'import'],
+        target: 'es2022',
+        treeShaking: true,
+        minifySyntax: true,
+        minifyWhitespace: true,
+        external: ['cloudflare:*', 'node:*'],
+        logLevel: 'silent',
+      });
+
+      const bundleCode = readFileSync(workerBundlePath, 'utf8');
+      expect(bundleCode).not.toContain('resvg-wasm');
+      expect(bundleCode).not.toContain('index_bg.wasm');
+      expect(bundleCode).not.toContain('getBundledOgFontBuffers');
+      expect(bundleCode).not.toContain('NEWSREADER_500_BASE64');
+    } finally {
+      rmSync(tmpDir, { recursive: true, force: true });
+    }
   });
 });
