@@ -7,6 +7,7 @@ import {
   type DigestSectionKind,
   MAX_BULLETS_PER_SECTION,
   MAX_TOTAL_BULLETS,
+  type UpcomingDigestMilestone,
 } from '@kinloom/core';
 
 /** Hard UTF-8 byte ceiling for rendered HTML (80 KiB — safely below Gmail's 102 KB clip threshold). */
@@ -14,6 +15,12 @@ export const WEEKLY_DIGEST_HTML_MAX_BYTES = 81_920;
 
 /** Placeholder preserved in frozen digest snapshots and substituted per-recipient at send time. */
 export const UNSUBSCRIBE_URL_PLACEHOLDER = '{{UNSUBSCRIBE_URL}}';
+
+/** Placeholder preserved in frozen digest snapshots for per-recipient personal salutation. */
+export const DISPLAY_NAME_PLACEHOLDER = '{{DISPLAY_NAME}}';
+
+/** Default cap on visible upcoming milestones before folding remainder into an overflow summary. */
+export const MAX_VISIBLE_UPCOMING_MILESTONES = 10;
 
 export interface WeeklyDigestEmailRenderOptions {
   /** Canonical HTTPS archive origin (e.g. `https://archive.example.org`). */
@@ -353,6 +360,95 @@ function renderSectionHtml(section: MutableSection, canonicalOrigin: string): st
   ].join('');
 }
 
+const SALUTATION_HTML_PLACEHOLDER_RE =
+  /<p\b[^>]*data-digest-salutation="true"[^>]*>Hi \{\{DISPLAY_NAME\}\},<\/p>/g;
+const SALUTATION_TEXT_PLACEHOLDER_RE = /Hi \{\{DISPLAY_NAME\}\},\r?\n(?:\r?\n)?/g;
+
+/**
+ * Substitutes `{{DISPLAY_NAME}}` in frozen HTML and plain-text digest templates.
+ * Escapes HTML entities in the HTML body, and omits the entire salutation block cleanly
+ * when `displayName` is null or blank.
+ */
+export function applyRecipientSalutation(params: {
+  readonly html: string;
+  readonly text: string;
+  readonly displayName: string | null | undefined;
+}): { readonly html: string; readonly text: string } {
+  const trimmed = params.displayName?.trim() ?? '';
+  if (trimmed.length === 0) {
+    return {
+      html: params.html.replace(SALUTATION_HTML_PLACEHOLDER_RE, ''),
+      text: params.text.replace(SALUTATION_TEXT_PLACEHOLDER_RE, ''),
+    };
+  }
+  return {
+    html: params.html.replaceAll(DISPLAY_NAME_PLACEHOLDER, escapeHtml(trimmed)),
+    text: params.text.replaceAll(DISPLAY_NAME_PLACEHOLDER, trimmed),
+  };
+}
+
+interface MutableMilestonesBlock {
+  items: UpcomingDigestMilestone[];
+  overflowCount: number;
+}
+
+function normalizeUpcomingMilestones(
+  milestones: readonly UpcomingDigestMilestone[] | undefined
+): MutableMilestonesBlock {
+  if (!milestones || milestones.length === 0) {
+    return { items: [], overflowCount: 0 };
+  }
+  const visible = milestones.slice(0, MAX_VISIBLE_UPCOMING_MILESTONES);
+  return {
+    items: [...visible],
+    overflowCount: Math.max(0, milestones.length - visible.length),
+  };
+}
+
+function renderUpcomingMilestonesHtml(block: MutableMilestonesBlock, canonicalOrigin: string): string {
+  if (block.items.length === 0 && block.overflowCount === 0) {
+    return '';
+  }
+
+  const rowsHtml = block.items
+    .map((m) => {
+      const href = escapeHtml(resolveCanonicalPathUrl(canonicalOrigin, m.canonicalPath));
+      const yearLabel = m.originYear > 0 ? ` (${m.originYear})` : '';
+      return [
+        `<tr data-digest-milestone="${escapeHtml(m.id)}">`,
+        '<td style="padding:0 0 12px 0;font-size:16px;line-height:1.6;mso-line-height-rule:exactly;color:#23272E;">',
+        `<span class="kl-muted" style="font-weight:600;color:#4E4A42;">${escapeHtml(m.displayDate)}</span>`,
+        ' &middot; ',
+        `<a class="kl-link" href="${href}" style="color:#1D4E89;text-decoration:underline;font-weight:600;">${escapeHtml(m.title)}</a>`,
+        `<span class="kl-muted" style="color:#4E4A42;">${escapeHtml(yearLabel)}</span>`,
+        '</td>',
+        '</tr>',
+      ].join('');
+    })
+    .join('');
+
+  const overflowHtml =
+    block.overflowCount > 0
+      ? `<tr><td style="padding:2px 0 6px 0;font-size:15px;line-height:1.6;mso-line-height-rule:exactly;"><a class="kl-link" href="${escapeHtml(resolveCanonicalPathUrl(canonicalOrigin, '/'))}" style="color:#1D4E89;text-decoration:underline;">+${block.overflowCount} more upcoming ${block.overflowCount === 1 ? 'milestone' : 'milestones'} in the archive</a></td></tr>`
+      : '';
+
+  return [
+    '<table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" data-digest-section="upcoming_milestones" style="width:100%;border-collapse:collapse;margin:0 0 24px 0;">',
+    '<tr>',
+    '<td class="kl-divider" style="padding:0 0 10px 0;border-bottom:1px solid #EAE1CE;">',
+    '<h2 class="kl-heading" style="margin:0;font-family:Georgia,\'Times New Roman\',serif;font-size:21px;line-height:1.35;mso-line-height-rule:exactly;font-weight:700;color:#1B2A41;">Upcoming Family Milestones</h2>',
+    '</td>',
+    '</tr>',
+    '<tr><td style="padding:14px 0 0 0;">',
+    '<table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="width:100%;border-collapse:collapse;">',
+    rowsHtml,
+    overflowHtml,
+    '</table>',
+    '</td></tr>',
+    '</table>',
+  ].join('');
+}
+
 function renderPrimaryCtaHtml(archiveHomeUrl: string): string {
   const escapedUrl = escapeHtml(archiveHomeUrl);
   return [
@@ -378,22 +474,38 @@ function renderPrimaryCtaHtml(archiveHomeUrl: string): string {
 function renderEmailHtml(params: {
   readonly digest: CompiledWeeklyDigest;
   readonly sections: readonly MutableSection[];
+  readonly upcomingMilestones: MutableMilestonesBlock;
   readonly canonicalOrigin: string;
   readonly siteTitle: string;
   readonly archiveMode: 'public' | 'private';
   readonly displayName: string | null;
   readonly unsubscribeTarget: string;
 }): string {
-  const { digest, sections, canonicalOrigin, siteTitle, archiveMode, displayName, unsubscribeTarget } =
-    params;
+  const {
+    digest,
+    sections,
+    upcomingMilestones,
+    canonicalOrigin,
+    siteTitle,
+    archiveMode,
+    displayName,
+    unsubscribeTarget,
+  } = params;
 
   const archiveHomeUrl = resolveCanonicalPathUrl(canonicalOrigin, '/');
   const preheader = buildPreheader(digest, siteTitle);
-  const salutationHtml = displayName
-    ? `<p class="kl-ink" data-digest-salutation="true" style="margin:0 0 18px 0;font-size:17px;line-height:1.65;mso-line-height-rule:exactly;color:#23272E;">Hi ${escapeHtml(displayName)},</p>`
+  const salutationNameHtml =
+    displayName === DISPLAY_NAME_PLACEHOLDER
+      ? DISPLAY_NAME_PLACEHOLDER
+      : displayName
+        ? escapeHtml(displayName)
+        : null;
+  const salutationHtml = salutationNameHtml
+    ? `<p class="kl-ink" data-digest-salutation="true" style="margin:0 0 18px 0;font-size:17px;line-height:1.65;mso-line-height-rule:exactly;color:#23272E;">Hi ${salutationNameHtml},</p>`
     : '';
 
   const sectionsHtml = sections.map((section) => renderSectionHtml(section, canonicalOrigin)).join('');
+  const milestonesHtml = renderUpcomingMilestonesHtml(upcomingMilestones, canonicalOrigin);
 
   const privateNoteHtml =
     archiveMode === 'private'
@@ -456,6 +568,7 @@ function renderEmailHtml(params: {
     `<p class="kl-muted" style="margin:0 0 22px 0;font-size:15px;line-height:1.5;mso-line-height-rule:exactly;color:#4E4A42;">Weekly Family Updates &middot; ${escapeHtml(digest.dateRange)}</p>`,
     salutationHtml,
     sectionsHtml,
+    milestonesHtml,
     privateNoteHtml,
     renderPrimaryCtaHtml(archiveHomeUrl),
     '</td>',
@@ -478,14 +591,23 @@ function renderEmailHtml(params: {
 function renderEmailText(params: {
   readonly digest: CompiledWeeklyDigest;
   readonly sections: readonly MutableSection[];
+  readonly upcomingMilestones: MutableMilestonesBlock;
   readonly canonicalOrigin: string;
   readonly siteTitle: string;
   readonly archiveMode: 'public' | 'private';
   readonly displayName: string | null;
   readonly unsubscribeTarget: string;
 }): string {
-  const { digest, sections, canonicalOrigin, siteTitle, archiveMode, displayName, unsubscribeTarget } =
-    params;
+  const {
+    digest,
+    sections,
+    upcomingMilestones,
+    canonicalOrigin,
+    siteTitle,
+    archiveMode,
+    displayName,
+    unsubscribeTarget,
+  } = params;
 
   const lines: string[] = [];
   lines.push(`${siteTitle} — Weekly Family Updates (${digest.dateRange})`);
@@ -526,6 +648,23 @@ function renderEmailText(params: {
     }
   }
 
+  if (upcomingMilestones.items.length > 0 || upcomingMilestones.overflowCount > 0) {
+    lines.push('UPCOMING FAMILY MILESTONES');
+    lines.push('--------------------------');
+    for (const m of upcomingMilestones.items) {
+      const yearLabel = m.originYear > 0 ? ` (${m.originYear})` : '';
+      lines.push(`* ${m.displayDate} — ${m.title}${yearLabel}`);
+      lines.push(`  ${resolveCanonicalPathUrl(canonicalOrigin, m.canonicalPath)}`);
+    }
+    if (upcomingMilestones.overflowCount > 0) {
+      lines.push(
+        `+${upcomingMilestones.overflowCount} more upcoming ${upcomingMilestones.overflowCount === 1 ? 'milestone' : 'milestones'} in the archive`
+      );
+      lines.push(resolveCanonicalPathUrl(canonicalOrigin, '/'));
+    }
+    lines.push('');
+  }
+
   if (archiveMode === 'private') {
     lines.push(PRIVATE_ARCHIVE_SIGN_IN_NOTE);
     lines.push('');
@@ -558,11 +697,13 @@ export function renderWeeklyDigestEmail(
   const maxHtmlBytes = options.maxHtmlBytes ?? WEEKLY_DIGEST_HTML_MAX_BYTES;
 
   const { sections, initialTrimmedCount } = normalizeSections(digest);
-  let trimmedCount = initialTrimmedCount;
+  const upcomingMilestones = normalizeUpcomingMilestones(digest.upcomingMilestones);
+  let trimmedCount = initialTrimmedCount + upcomingMilestones.overflowCount;
 
   let html = renderEmailHtml({
     digest,
     sections,
+    upcomingMilestones,
     canonicalOrigin,
     siteTitle,
     archiveMode: options.archiveMode,
@@ -572,7 +713,17 @@ export function renderWeeklyDigestEmail(
   let htmlBytes = utf8ByteLength(html);
 
   while (htmlBytes >= maxHtmlBytes) {
-    const trimmed = trimLowestRankedBullet(sections, digest.windowStart, digest.windowEnd);
+    let trimmed = false;
+    if (upcomingMilestones.items.length > 0) {
+      upcomingMilestones.items.pop();
+      upcomingMilestones.overflowCount += 1;
+      trimmed = true;
+    } else if (upcomingMilestones.overflowCount > 0) {
+      upcomingMilestones.overflowCount = 0;
+      trimmed = true;
+    } else {
+      trimmed = trimLowestRankedBullet(sections, digest.windowStart, digest.windowEnd);
+    }
     if (!trimmed) {
       break;
     }
@@ -580,6 +731,7 @@ export function renderWeeklyDigestEmail(
     html = renderEmailHtml({
       digest,
       sections,
+      upcomingMilestones,
       canonicalOrigin,
       siteTitle,
       archiveMode: options.archiveMode,
@@ -592,6 +744,7 @@ export function renderWeeklyDigestEmail(
   const text = renderEmailText({
     digest,
     sections,
+    upcomingMilestones,
     canonicalOrigin,
     siteTitle,
     archiveMode: options.archiveMode,

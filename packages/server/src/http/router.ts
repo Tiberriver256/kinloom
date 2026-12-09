@@ -9,6 +9,7 @@ import { AdminDocsService } from '../services/adminDocsService.js';
 import { AdminService } from '../services/adminService.js';
 import { AuthService } from '../services/authService.js';
 import { BundleReadService } from '../services/bundleReadService.js';
+import { CalendarService } from '../services/calendarService.js';
 import { ChangelogService } from '../services/changelogService.js';
 import { MediaService } from '../services/mediaService.js';
 import { PluginSettingsService } from '../services/pluginSettingsService.js';
@@ -41,6 +42,7 @@ import { assertValidPluginNamespace, validateRegisteredPluginDatabases } from '.
 import { RecentErrorRingBuffer } from './recentErrorBuffer.js';
 import { createAdminRouteHandler } from './routes/adminRoutes.js';
 import { createAuthRouteHandler } from './routes/authRoutes.js';
+import { createCalendarRouteHandler } from './routes/calendarRoutes.js';
 import { createInviteRouteHandler } from './routes/inviteRoutes.js';
 import { createMediaAndTalkRouteHandler } from './routes/mediaAndTalkRoutes.js';
 import { createPrivacyAndOgRouteHandler } from './routes/privacyAndOgRoutes.js';
@@ -125,6 +127,7 @@ export const RESERVED_SERVER_ROUTE_PREFIXES: readonly string[] = [
   '/api/revisions',
   '/api/batches',
   '/api/export',
+  '/api/calendar',
   '/api/auth',
   '/api/media',
   '/api/talk',
@@ -297,6 +300,14 @@ export function createKinloomServer(config: KinloomServerConfig): KinloomServer 
     siteConfig: config.siteConfig,
   });
 
+  const calendarService = new CalendarService({
+    repository: config.ports.repository,
+    clock: config.ports.clock,
+    siteConfig: config.siteConfig,
+    sessionSecret: config.sessionSecret,
+    mode,
+  });
+
   const mediaService = new MediaService({
     repository: config.ports.repository,
     mediaStore: config.ports.mediaStore,
@@ -407,6 +418,7 @@ export function createKinloomServer(config: KinloomServerConfig): KinloomServer 
       assetHandler: config.ports.assetHandler,
     }),
     createInviteRouteHandler({ adminService }),
+    createCalendarRouteHandler({ calendarService }),
     createWikiRouteHandler({
       bundleReadService,
       wikiWriteService,

@@ -185,6 +185,14 @@ export interface InvitePreviewResponse {
   readonly expires_at?: string | null;
 }
 
+export interface CalendarTokenResponse {
+  readonly token: string;
+  readonly feed_url: string;
+  readonly webcal_url: string;
+  readonly archive_mode: 'public' | 'private';
+  readonly can_include_living: boolean;
+}
+
 export interface ArchiveDataSource {
   readonly admin?: AdminDataSource;
   loadArchive(options?: { ifNoneMatch?: string }): Promise<{
@@ -194,6 +202,8 @@ export interface ArchiveDataSource {
   }>;
   loadReadings(): Promise<ReadingsBundle | null>;
   loadMediaChecklist?(): Promise<MediaChecklistItem[]>;
+  getCalendarToken?(): Promise<CalendarTokenResponse>;
+  rotateCalendarToken?(): Promise<CalendarTokenResponse>;
   getSession?(): Promise<{
     session: ArchiveSessionState;
     capabilities: ArchiveCapabilities;

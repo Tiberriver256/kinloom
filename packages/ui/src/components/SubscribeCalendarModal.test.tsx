@@ -1,0 +1,287 @@
+// @vitest-environment jsdom
+import { type ArchiveBundle, type ArchiveDataSource, KinloomSiteConfigSchema } from '@kinloom/core';
+import { act } from 'react';
+import { createRoot } from 'react-dom/client';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { ArchiveDataProvider } from '../context/ArchiveDataContext.js';
+import { buildCalendarFeedUrls, SubscribeCalendarModal } from './SubscribeCalendarModal.js';
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+const SITE_CONFIG = KinloomSiteConfigSchema.parse({
+  site: {
+    id: 'demo',
+    title: 'Lincoln & Todd Family Archive',
+    familyName: 'Lincoln & Todd',
+    gedcomSourceName: 'KINLOOM_DEMO',
+    tagline: 'Test archive',
+  },
+});
+
+function makeBundle(mode: 'public' | 'private'): ArchiveBundle {
+  return {
+    meta: {
+      version: '1.0',
+      generated_at: '2026-06-01T00:00:00.000Z',
+      build_mode: mode,
+      counts: {
+        people: 0,
+        living_redacted: 0,
+        events: 0,
+        residence_spans: 0,
+        places: 0,
+        sources: 0,
+        media: 0,
+        narratives: 0,
+      },
+    },
+    people: [],
+    places: [],
+    events: [],
+    sources: [],
+    media: [],
+    narratives: [],
+    residence_spans: [],
+    place_ancestors: {},
+    kinship: [],
+  };
+}
+
+describe('buildCalendarFeedUrls', () => {
+  it('appends category and include_living query parameters and converts to webcal://', () => {
+    const res = buildCalendarFeedUrls({
+      baseFeedUrl: 'https://archive.example.org/api/calendar/milestones.ics?token=abc',
+      categories: ['birthday', 'memorial'],
+      includeLiving: true,
+    });
+    expect(res.httpsUrl).toBe(
+      'https://archive.example.org/api/calendar/milestones.ics?token=abc&categories=birthday%2Cmemorial&include_living=1'
+    );
+    expect(res.webcalUrl).toBe(
+      'webcal://archive.example.org/api/calendar/milestones.ics?token=abc&categories=birthday%2Cmemorial&include_living=1'
+    );
+  });
+});
+
+describe('SubscribeCalendarModal', () => {
+  afterEach(() => {
+    document.body.innerHTML = '';
+    vi.restoreAllMocks();
+  });
+
+  it('renders public archive modal with category filters, privacy notice, and copyable link', async () => {
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const root = createRoot(container);
+
+    const dataSource: ArchiveDataSource = {
+      async loadArchive() {
+        return { bundle: makeBundle('public'), etag: null, notModified: false };
+      },
+      async loadReadings() {
+        return null;
+      },
+    };
+
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, 'clipboard', {
+      value: { writeText },
+      configurable: true,
+    });
+
+    await act(async () => {
+      root.render(
+        <ArchiveDataProvider
+          siteConfig={SITE_CONFIG}
+          dataSource={dataSource}
+          initialBundle={makeBundle('public')}
+        >
+          <SubscribeCalendarModal open={true} onClose={() => {}} />
+        </ArchiveDataProvider>
+      );
+    });
+
+    const modal = document.querySelector('[data-testid="subscribe-calendar-modal"]');
+    expect(modal).not.toBeNull();
+    expect(modal?.textContent).toContain('Subscribe to Family Calendar');
+    expect(modal?.textContent).toContain(
+      'Public archive feed: living relatives are automatically excluded to protect privacy.'
+    );
+
+    const checkboxes = modal?.querySelectorAll<HTMLInputElement>('input[type="checkbox"]') ?? [];
+    expect(checkboxes.length).toBe(3);
+
+    // Uncheck Memorials -> updates URL query string
+    await act(async () => {
+      checkboxes[2]?.click();
+    });
+    const input = modal?.querySelector<HTMLInputElement>('input[type="text"]');
+    expect(input?.value).toContain('categories=birthday%2Canniversary');
+
+    // Click Copy Link
+    const copyBtn = Array.from(modal?.querySelectorAll('button') ?? []).find(
+      (b) => b.textContent?.trim() === 'Copy Link'
+    );
+    expect(copyBtn).toBeTruthy();
+    await act(async () => {
+      copyBtn?.click();
+    });
+    expect(writeText).toHaveBeenCalledTimes(1);
+    expect(copyBtn?.textContent).toBe('Copied');
+
+    await act(async () => {
+      root.unmount();
+    });
+  });
+
+  it('loads personal token, supports include_living toggle, and rotates feed link for signed-in private archive users', async () => {
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const root = createRoot(container);
+
+    const getCalendarToken = vi.fn().mockResolvedValue({
+      token: 'tok-v1',
+      feed_url: 'https://archive.example.org/api/calendar/milestones.ics?token=tok-v1',
+      webcal_url: 'webcal://archive.example.org/api/calendar/milestones.ics?token=tok-v1',
+      archive_mode: 'private' as const,
+      can_include_living: true,
+    });
+    const rotateCalendarToken = vi.fn().mockResolvedValue({
+      token: 'tok-v2',
+      feed_url: 'https://archive.example.org/api/calendar/milestones.ics?token=tok-v2',
+      webcal_url: 'webcal://archive.example.org/api/calendar/milestones.ics?token=tok-v2',
+      archive_mode: 'private' as const,
+      can_include_living: true,
+    });
+
+    const dataSource: ArchiveDataSource = {
+      async loadArchive() {
+        return { bundle: makeBundle('private'), etag: null, notModified: false };
+      },
+      async loadReadings() {
+        return null;
+      },
+      getCalendarToken,
+      rotateCalendarToken,
+    };
+
+    await act(async () => {
+      root.render(
+        <ArchiveDataProvider
+          siteConfig={SITE_CONFIG}
+          dataSource={dataSource}
+          initialBundle={makeBundle('private')}
+          session={{
+            authenticated: true,
+            principal_kind: 'user',
+            email: 'relative@example.org',
+            displayName: 'Alex Relative',
+            role: 'editor',
+          }}
+        >
+          <SubscribeCalendarModal open={true} onClose={() => {}} />
+        </ArchiveDataProvider>
+      );
+    });
+
+    expect(getCalendarToken).toHaveBeenCalledTimes(1);
+    const modal = document.querySelector('[data-testid="subscribe-calendar-modal"]');
+    const input = modal?.querySelector<HTMLInputElement>('input[type="text"]');
+    expect(input?.value).toContain('token=tok-v1');
+
+    // Toggle include living checkbox
+    const checkboxes = modal?.querySelectorAll<HTMLInputElement>('input[type="checkbox"]') ?? [];
+    expect(checkboxes.length).toBe(4);
+    await act(async () => {
+      checkboxes[3]?.click();
+    });
+    expect(input?.value).toContain('include_living=1');
+
+    // Rotate feed link
+    const rotateBtn = Array.from(modal?.querySelectorAll('button') ?? []).find(
+      (b) => b.textContent?.trim() === 'Rotate Feed Link'
+    );
+    expect(rotateBtn).toBeTruthy();
+    await act(async () => {
+      rotateBtn?.click();
+    });
+    expect(rotateCalendarToken).toHaveBeenCalledTimes(1);
+    expect(input?.value).toContain('token=tok-v2');
+
+    await act(async () => {
+      root.unmount();
+    });
+  });
+
+  it('renders nothing when closed and surfaces token/rotate/copy errors cleanly', async () => {
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const root = createRoot(container);
+
+    const dataSource: ArchiveDataSource = {
+      async loadArchive() {
+        return { bundle: makeBundle('private'), etag: null, notModified: false };
+      },
+      async loadReadings() {
+        return null;
+      },
+      getCalendarToken: vi.fn().mockRejectedValue(new Error('Token service unavailable')),
+      rotateCalendarToken: vi.fn().mockRejectedValue(new Error('Rotate failed')),
+    };
+
+    // Closed modal renders null
+    await act(async () => {
+      root.render(
+        <ArchiveDataProvider
+          siteConfig={SITE_CONFIG}
+          dataSource={dataSource}
+          initialBundle={makeBundle('private')}
+          session={{
+            authenticated: true,
+            principal_kind: 'user',
+            email: 'relative@example.org',
+            displayName: 'Alex Relative',
+            role: 'editor',
+          }}
+        >
+          <SubscribeCalendarModal open={false} onClose={() => {}} />
+        </ArchiveDataProvider>
+      );
+    });
+    expect(document.querySelector('[data-testid="subscribe-calendar-modal"]')).toBeNull();
+
+    // Open modal surfaces token fetch error and handles rotate failure
+    await act(async () => {
+      root.render(
+        <ArchiveDataProvider
+          siteConfig={SITE_CONFIG}
+          dataSource={dataSource}
+          initialBundle={makeBundle('private')}
+          session={{
+            authenticated: true,
+            principal_kind: 'user',
+            email: 'relative@example.org',
+            displayName: 'Alex Relative',
+            role: 'editor',
+          }}
+        >
+          <SubscribeCalendarModal open={true} onClose={() => {}} />
+        </ArchiveDataProvider>
+      );
+    });
+    const alert = document.querySelector('[role="alert"]');
+    expect(alert?.textContent).toContain('Token service unavailable');
+
+    const rotateBtn = Array.from(document.querySelectorAll('button')).find(
+      (b) => b.textContent?.trim() === 'Rotate Feed Link'
+    );
+    await act(async () => {
+      rotateBtn?.click();
+    });
+    expect(document.querySelector('[role="alert"]')?.textContent).toContain('Rotate failed');
+
+    await act(async () => {
+      root.unmount();
+    });
+  });
+});

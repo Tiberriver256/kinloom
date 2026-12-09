@@ -90,6 +90,7 @@ export {
   type ArchiveDataSource,
   type ArchiveMcpAuthMode,
   type ArchiveSessionState,
+  type CalendarTokenResponse,
   type CreatedAgentTokenResponse,
   type CreatedInviteResponse,
   type EntityWriteInput,
@@ -195,6 +196,7 @@ export interface AccessControlStore {
   updateUserRole(email: string, role: UserRole): Promise<UserRecord | null>;
   deleteUser(email: string): Promise<boolean>;
   touchUserLogin(email: string, atIso: string): Promise<void>;
+  bumpUserCalendarTokenNonce?(email: string): Promise<number | null>;
 
   getInvite(token: string): Promise<InviteRecord | null>;
   listInvites(): Promise<readonly InviteRecord[]>;
