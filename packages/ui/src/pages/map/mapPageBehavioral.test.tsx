@@ -161,8 +161,10 @@ vi.mock('@openhistoricalmap/maplibre-gl-dates', () => ({
 }));
 
 import { ArchiveProvider } from '../../context/ArchiveProvider.js';
+import type { OnboardingContextValue } from '../../context/OnboardingContext.js';
 import { OFFLINE_BASEMAP_LAYER_IDS } from '../../lib/mapOfflineBasemap.js';
 import { MapPage } from '../MapPage.js';
+import { MapEmptyCanvasOverlay, MapErrorShell, MapLoadingShell } from './MapStatusShells.js';
 import { OPTICAL_PLAY_ICON_PATH } from './MapStopDrawerAndDock.js';
 import { MapToolbar } from './MapToolbar.js';
 import { applyMapThemeToLayers, computeSafeFitPadding, syncFamilyOverlay } from './mapLibreLayers.js';
@@ -1160,5 +1162,92 @@ describe('MapPage affordance honesty and zoom control accessibility', () => {
     await flushUi();
     expect(rightInDock.defaultPrevented).toBe(true);
     expect(container.querySelector('[aria-label="Selected stop details"]')).not.toBeNull();
+  });
+
+  it('renders MapErrorShell, MapLoadingShell, and MapEmptyCanvasOverlay across edit/onboarding variants', async () => {
+    const openGuide = vi.fn();
+    const fakeOnboarding = {
+      openGuide,
+    } as unknown as OnboardingContextValue;
+
+    const emptyEditable = mountEl(
+      <MemoryRouter initialEntries={['/map']}>
+        <MapEmptyCanvasOverlay canEdit onboarding={fakeOnboarding} />
+      </MemoryRouter>
+    );
+    await flushUi();
+    expect(emptyEditable.textContent).toContain('Add a place or event');
+    const guideBtn = Array.from(emptyEditable.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('Open Map guide')
+    );
+    expect(guideBtn).toBeDefined();
+    act(() => {
+      guideBtn?.click();
+    });
+    expect(openGuide).toHaveBeenCalledWith('core-map-timeline');
+
+    const emptyReadOnly = mountEl(
+      <MemoryRouter initialEntries={['/map']}>
+        <MapEmptyCanvasOverlay canEdit={false} onboarding={null} />
+      </MemoryRouter>
+    );
+    await flushUi();
+    expect(emptyReadOnly.textContent).toContain('Browse People');
+    expect(emptyReadOnly.querySelectorAll('button')).toHaveLength(0);
+
+    const baseEmptyConfig = parseKinloomConfig({
+      site: {
+        title: 'Empty Archive',
+        familyName: 'Alder',
+        gedcomSourceName: 'EMPTY_TEST',
+      },
+    });
+    const { bundle: emptyBundle } = compileArchive({
+      siteConfig: baseEmptyConfig,
+      mode: 'public',
+      people: [],
+      places: [],
+      sources: [],
+      events: [],
+      kinship: [],
+    });
+    const noFamilyConfig: KinloomSiteConfig = {
+      ...baseEmptyConfig,
+      site: {
+        ...baseEmptyConfig.site,
+        familyName: '',
+      },
+    };
+
+    const emptyMapPage = mountEl(
+      <MemoryRouter initialEntries={['/map']}>
+        <ArchiveProvider siteConfig={noFamilyConfig} initialBundle={emptyBundle}>
+          <MapPage />
+        </ArchiveProvider>
+      </MemoryRouter>
+    );
+    await flushUi();
+    expect(emptyMapPage.textContent).toContain('No mapped locations yet');
+
+    const loadingShell = mountEl(
+      <MemoryRouter initialEntries={['/map']}>
+        <ArchiveProvider siteConfig={noFamilyConfig} initialBundle={emptyBundle}>
+          <MapLoadingShell pageHeading="Migration Map" />
+        </ArchiveProvider>
+      </MemoryRouter>
+    );
+    await flushUi();
+    expect(loadingShell.querySelector('output')).not.toBeNull();
+
+    const errorShell = mountEl(
+      <MemoryRouter initialEntries={['/map']}>
+        <ArchiveProvider siteConfig={noFamilyConfig} initialBundle={emptyBundle}>
+          <MapErrorShell pageHeading="Migration Map" error="Network offline" />
+        </ArchiveProvider>
+      </MemoryRouter>
+    );
+    await flushUi();
+    expect(errorShell.textContent).toContain('Network offline');
+    expect(errorShell.querySelector('[role="alert"] button')?.textContent).toContain('Reload archive');
   });
 });

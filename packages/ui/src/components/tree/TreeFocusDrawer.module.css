@@ -28,7 +28,7 @@ aside.tree-focus-drawer:focus-visible {
 aside.tree-focus-drawer.tree-focus-drawer-diagram,
 aside.tree-focus-drawer.tree-focus-drawer-loom {
   top: calc(var(--shell-chrome-offset, var(--topbar-height)) + 68px);
-  right: calc(76px + env(safe-area-inset-right, 0px));
+  right: calc(134px + env(safe-area-inset-right, 0px));
   bottom: auto;
   max-height: calc(100dvh - var(--shell-chrome-offset, var(--topbar-height)) - 86px);
   transform-origin: top right;
