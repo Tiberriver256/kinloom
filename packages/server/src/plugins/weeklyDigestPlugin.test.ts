@@ -983,6 +983,18 @@ describe('kinloom-weekly-digest server plugin (all 9 routes + lifecycle hooks)',
       })
     );
     expect(resubDisabled.status).toBe(404);
+
+    const webhookDisabled = await server.fetch(
+      new Request(`${ORIGIN}/api/plugins/weekly-digest/webhooks/resend`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          type: 'email.bounced',
+          data: { to: ['member@archive.example.org'], bounce: { type: 'Permanent' } },
+        }),
+      })
+    );
+    expect(webhookDisabled.status).toBe(404);
     expect(await store.getSubscriber('member@archive.example.org')).toBeNull();
   });
 

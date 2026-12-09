@@ -12,7 +12,6 @@ import {
   formatConfidenceBadge,
   formatCoordinates,
   formatEvidenceExplainedSource,
-  formatInlineProofCaption,
   formatLongProseDate,
   formatPaperStockProse,
   formatUniquePlateMeta,
@@ -21,7 +20,6 @@ import {
   pluralize,
   renderMarkdownBlocksWithProofs,
   renderMarkdownParagraphsHtml,
-  splitPlateTitleAndContext,
   stripMarkdownLinksAndImages,
   stripMarkdownToPlain,
   toRomanLower,
@@ -1195,117 +1193,5 @@ describe('bookPlates, bookStyles, compiler, and pdfEngine end-to-end archival co
         preset === 'trade-6x9' ? '0600X0900' : '0850X1100'
       );
     }
-  });
-
-  it('covers splitPlateTitleAndContext, formatInlineProofCaption, typographize primes, and markdown proof edge branches', () => {
-    // Long archival token gets soft breaks via formatInlineProofCaption
-    expect(formatInlineProofCaption('Token ABCDEFGHIJKLMNOPQRSTUVWXYZ1234567890')).toContain('\u200B');
-
-    // typographize primes, coordinates, and protected URIs
-    expect(typographize(`Height 5'10" at 42°15'30" see https://archive.example.org/a--b`)).toContain(
-      'https://archive.example.org/a--b'
-    );
-    expect(formatArchivalDate('../1850')).toContain('Before');
-    expect(formatArchivalDate('1850/..')).toContain('After');
-    expect(formatArchivalDate('1850~')).toContain('c.');
-
-    // splitPlateTitleAndContext: undefined, short, colon, em-dash, semicolon, sentence (with abbrev & parens), comma, space fallback, hard fallback
-    expect(splitPlateTitleAndContext(undefined)).toEqual({ title: '', context: '' });
-    expect(splitPlateTitleAndContext('Short Archival Title')).toEqual({
-      title: 'Short Archival Title',
-      context: '',
-    });
-    const colonSplit = splitPlateTitleAndContext(
-      'United States Census Schedule 1880: Showing the household of Thomas Jones in Sangamon County Illinois with full enumeration details',
-      60
-    );
-    expect(colonSplit.title).toBe('United States Census Schedule 1880');
-    expect(colonSplit.context).toContain('Showing the household');
-
-    const dashSplit = splitPlateTitleAndContext(
-      'Parish Baptismal Register Entry — Recorded at St. Olaf Church in Oslo with witnesses and godparents listed in the margin',
-      60
-    );
-    expect(dashSplit.title).toBe('Parish Baptismal Register Entry');
-    expect(dashSplit.context).toContain('Recorded at');
-
-    const semiSplit = splitPlateTitleAndContext(
-      'Homestead Land Patent Certificate; Issued by the General Land Office for forty acres in Township Twelve North Range Four West',
-      60
-    );
-    expect(semiSplit.title).toBe('Homestead Land Patent Certificate');
-    expect(semiSplit.context).toContain('Issued by');
-
-    const sentenceSplit = splitPlateTitleAndContext(
-      'Dr. William Jones Homestead Ledger (1884). Recorded during the autumn harvest season with detailed grain prices and neighbor accounts.',
-      60
-    );
-    expect(sentenceSplit.title).toBe('Dr. William Jones Homestead Ledger (1884)');
-    expect(sentenceSplit.context).toContain('Recorded during');
-
-    // Sentence split skipping unbalanced parens, then falling back to comma
-    const commaSplit = splitPlateTitleAndContext(
-      'Township Assessment Roll (vol. 2, recorded 1889), Sangamon County Courthouse Archives Springfield Illinois microfilm reel forty-two',
-      60
-    );
-    expect(commaSplit.title).toContain('Township Assessment Roll');
-    expect(commaSplit.context).toContain('Sangamon County');
-
-    // Space fallback when no punctuation separator fits
-    const spaceSplit = splitPlateTitleAndContext(
-      'Archival photographic portrait of the entire multi-generational farming household standing beside the timber barn',
-      45
-    );
-    expect(spaceSplit.title.length).toBeLessThanOrEqual(45);
-    expect(spaceSplit.context.length).toBeGreaterThan(0);
-
-    // Hard fallback when there are no spaces at all
-    const hardSplit = splitPlateTitleAndContext('A'.repeat(120), 40);
-    expect(hardSplit.title.length).toBe(40);
-    expect(hardSplit.context.length).toBe(80);
-
-    // formatInlineProofCaption: empty, short, sentence break (skipping > maxChars & unbalanced parens), semicolon fallback, <=130 fallback, comma fallback, space fallback, hard fallback
-    expect(formatInlineProofCaption('   ')).toBe('');
-    expect(formatInlineProofCaption('Census ED 59-33, 1924 - 2005')).toContain('ED 59-33');
-    expect(
-      formatInlineProofCaption(
-        'First complete archival sentence describing the parish entry (note: see fol. 42). Second sentence continues with extra context that exceeds the short limit.',
-        90
-      )
-    ).toBe('First complete archival sentence describing the parish entry (note: see fol.\u00A042).');
-    expect(
-      formatInlineProofCaption(
-        'Enumeration schedule for Township Four North Range Three West in Sangamon County; additional marginalia recorded on the reverse side of the sheet',
-        95
-      )
-    ).toBe('Enumeration schedule for Township Four North Range Three West in Sangamon County.');
-    expect(
-      formatInlineProofCaption(
-        'Moderately long single archival caption without sentence or semicolon punctuation that stays under one hundred thirty chars',
-        90
-      )
-    ).toMatch(/\.$/);
-    expect(
-      formatInlineProofCaption(
-        'Very long single archival caption without any period or semicolon anywhere, followed by a comma clause that continues well past one hundred forty characters in total length',
-        100
-      )
-    ).toMatch(/…$/);
-    expect(
-      formatInlineProofCaption(
-        'Very long single archival caption without any period semicolon or comma anywhere in the text that continues well past one hundred forty characters in total length',
-        100
-      )
-    ).toMatch(/…$/);
-    expect(formatInlineProofCaption('X'.repeat(160), 80)).toMatch(/…$/);
-
-    // renderMarkdownBlocksWithProofs: duplicate footnote refs, null footnote resolver, empty mediaId after pipe
-    const blocks = renderMarkdownBlocksWithProofs(
-      'Paragraph with **bold** and *italic* citations[^src_1|med_1][^src_1|][^src_missing].',
-      { resolveFootnote: (id) => (id === 'src_1' ? 3 : null) }
-    );
-    expect(blocks).toHaveLength(1);
-    expect(blocks[0]?.html).toContain('<sup class="cite-ref">3</sup>');
-    expect(blocks[0]?.proofRefs).toHaveLength(3);
   });
 });

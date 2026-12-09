@@ -1188,6 +1188,11 @@ export function createWeeklyDigestPlugin(options: WeeklyDigestPluginOptions = {}
         csrfExempt: true,
         handle: async (ctx: KinloomServerPluginContext) => {
           const settings = await loadSettings(ctx.ports);
+          if (!settings.enabled) {
+            return jsonResp({ error: { code: 'NOT_FOUND', message: 'Not Found' } }, 404, {
+              ...UNSUB_SECURITY_HEADERS,
+            });
+          }
           const rawBody = await ctx.request.text();
           const result = await verifyResendWebhook({
             secret: settings.resendWebhookSecret,
