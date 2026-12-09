@@ -171,6 +171,7 @@ export interface ServerRequestTelemetryTracker {
 
 const EXACT_STATIC_ROUTES = new Set<string>([
   '/',
+  '/api/bootstrap',
   '/api/bundle',
   '/mcp',
   '/.well-known/oauth-protected-resource',
