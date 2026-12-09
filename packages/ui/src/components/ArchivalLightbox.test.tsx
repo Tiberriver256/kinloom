@@ -9,6 +9,11 @@ import {
   validateImageUploadCandidates,
 } from '../lib/lightboxModel.js';
 import { ArchivalLightbox, type ArchivalLightboxItem } from './ArchivalLightbox.js';
+import {
+  dispatchLightboxKeyDown,
+  formatTombstoneCaption,
+  sanitizeArchivalAltText,
+} from './lightbox/LightboxParts.js';
 
 declare global {
   var IS_REACT_ACT_ENVIRONMENT: boolean | undefined;
@@ -464,5 +469,341 @@ describe('ArchivalLightbox behavioral interactions', () => {
     } finally {
       trigger.remove();
     }
+  });
+
+  it('exercises folio drawer tools, optical filters, quadrants, quiet mode, pinch/double-tap zoom, onCancel reset, and swipe pointercancel', () => {
+    container = document.createElement('div');
+    document.body.appendChild(container);
+    root = createRoot(container);
+
+    const onClose = vi.fn();
+    const onChangeIndex = vi.fn();
+    const docItems: readonly ArchivalLightboxItem[] = [
+      {
+        id: 'scan-1',
+        url: '/media/deed-1.jpg',
+        alt: 'Land deed scan',
+        caption: 'Harbor Town Land Deed 1894',
+        kind: 'record_scan',
+        dateLabel: '1894',
+        provenance: 'County Recorder',
+      },
+      {
+        id: 'scan-2',
+        url: '/media/deed-2.jpg',
+        alt: 'Reverse page',
+        caption: 'Reverse Page 1894',
+      },
+    ];
+
+    act(() => {
+      root?.render(
+        <ArchivalLightbox items={docItems} activeIndex={0} onClose={onClose} onChangeIndex={onChangeIndex} />
+      );
+    });
+
+    const dialog = container.querySelector('dialog') as HTMLDialogElement;
+    expect(dialog).not.toBeNull();
+
+    // Open details drawer if not already open, then toggle optical filters, rotation, ruler, and quadrants
+    const findBtn = (label: string): HTMLButtonElement | undefined =>
+      [...dialog.querySelectorAll('button')].find((b) => b.textContent?.includes(label));
+
+    if (!findBtn('Invert Scan')) {
+      act(() => {
+        dialog.dispatchEvent(new KeyboardEvent('keydown', { key: 'i', bubbles: true }));
+      });
+    }
+
+    // Invert Scan on -> off, Faded Ink + on -> off, Reading Ruler on -> off, Rotate
+    act(() => {
+      findBtn('Invert Scan')?.click();
+    });
+    expect(findBtn('Invert Scan')?.getAttribute('aria-pressed')).toBe('true');
+    act(() => {
+      findBtn('Invert Scan')?.click();
+    });
+    expect(findBtn('Invert Scan')?.getAttribute('aria-pressed')).toBe('false');
+
+    act(() => {
+      findBtn('Faded Ink +')?.click();
+    });
+    expect(findBtn('Faded Ink +')?.getAttribute('aria-pressed')).toBe('true');
+    act(() => {
+      findBtn('Faded Ink +')?.click();
+    });
+    expect(findBtn('Faded Ink +')?.getAttribute('aria-pressed')).toBe('false');
+
+    act(() => {
+      findBtn('Reading Ruler')?.click();
+    });
+    expect(findBtn('Reading Ruler')?.getAttribute('aria-pressed')).toBe('true');
+    act(() => {
+      findBtn('Reading Ruler')?.click();
+    });
+    expect(findBtn('Reading Ruler')?.getAttribute('aria-pressed')).toBe('false');
+
+    act(() => {
+      findBtn('Rotate')?.click();
+    });
+    expect(findBtn('Rotate')?.textContent).toContain('90°');
+
+    // Zoom in so 3x3 Loupe Quadrant buttons appear, click a quadrant, then Reset View
+    act(() => {
+      dialog.dispatchEvent(new KeyboardEvent('keydown', { key: '+', bubbles: true }));
+    });
+    const quadBtn = dialog.querySelector('button[aria-label*="top-left"]') as HTMLButtonElement | null;
+    expect(quadBtn).not.toBeNull();
+    act(() => {
+      quadBtn?.click();
+    });
+    expect(container.textContent).toContain('Loupe centered on');
+
+    // onCancel while zoomed prevents default and resets zoom to 100%
+    const cancelEvent = new Event('cancel', { cancelable: true });
+    act(() => {
+      dialog.dispatchEvent(cancelEvent);
+    });
+    expect(cancelEvent.defaultPrevented).toBe(true);
+    expect(container.textContent).toContain('100%');
+
+    // Quiet mode toggle on and off via 'l'
+    act(() => {
+      dialog.dispatchEvent(new KeyboardEvent('keydown', { key: 'l', bubbles: true }));
+    });
+    expect(container.textContent).toContain('Lights out mode enabled');
+    act(() => {
+      dialog.dispatchEvent(new KeyboardEvent('keydown', { key: 'l', bubbles: true }));
+    });
+    expect(container.textContent).toContain('Chrome restored');
+
+    // Double-tap smart zoom & 2-finger pinch zoom & pointercancel on stage
+    const stage = dialog.querySelector('img')?.closest('div') as HTMLDivElement | null;
+    expect(stage).not.toBeNull();
+    const makePointer = (type: string, pointerId: number, clientX: number, clientY: number): Event => {
+      const evt = new MouseEvent(type, { clientX, clientY, bubbles: true });
+      Object.defineProperty(evt, 'pointerId', { value: pointerId });
+      return evt;
+    };
+
+    // Double-tap toggles 1x -> 2.25x
+    act(() => {
+      stage?.dispatchEvent(makePointer('pointerdown', 10, 200, 200));
+      stage?.dispatchEvent(makePointer('pointerup', 10, 200, 200));
+      stage?.dispatchEvent(makePointer('pointerdown', 11, 202, 202));
+      stage?.dispatchEvent(makePointer('pointerup', 11, 202, 202));
+    });
+    expect(container.textContent).toContain('225%');
+
+    // 2-finger pinch zoom
+    act(() => {
+      stage?.dispatchEvent(makePointer('pointerdown', 20, 100, 100));
+      stage?.dispatchEvent(makePointer('pointerdown', 21, 200, 100));
+      stage?.dispatchEvent(makePointer('pointermove', 21, 250, 100));
+      stage?.dispatchEvent(makePointer('pointerup', 20, 100, 100));
+      stage?.dispatchEvent(makePointer('pointerup', 21, 250, 100));
+    });
+    expect(container.textContent).toContain('338%');
+
+    // Reset View button in drawer restores 100%
+    act(() => {
+      findBtn('Reset View')?.click();
+    });
+    expect(container.textContent).toContain('100%');
+
+    // Swipe pointercancel does not navigate
+    onChangeIndex.mockClear();
+    act(() => {
+      stage?.dispatchEvent(makePointer('pointerdown', 30, 250, 150));
+      stage?.dispatchEvent(makePointer('pointercancel', 30, 120, 150));
+    });
+    expect(onChangeIndex).not.toHaveBeenCalled();
+
+    // Drawer toggle via 'i' closes then re-opens
+    act(() => {
+      dialog.dispatchEvent(new KeyboardEvent('keydown', { key: 'i', bubbles: true }));
+    });
+    expect(container.textContent).toContain('Archival details closed');
+  });
+
+  it('covers LightboxParts caption/alt helpers, keyboard guards, reading ruler, custom stage, and footerAction', () => {
+    // formatTombstoneCaption: trailing period, preserved abbreviation, multi-sentence
+    expect(formatTombstoneCaption('Harbor Deed 8x10.')).toBe('Harbor Deed 8 × 10');
+    expect(formatTombstoneCaption('Harbor Deed ca.')).toBe('Harbor Deed ca.');
+    expect(formatTombstoneCaption('First sentence. Second sentence.')).toBe(
+      'First sentence. Second sentence.'
+    );
+
+    // sanitizeArchivalAltText: empty, banned lead-in only, ALL CAPS > 6 chars, duplicate caption
+    expect(sanitizeArchivalAltText('   ', 'Caption')).toBe('');
+    expect(sanitizeArchivalAltText('Photo of Harbor', 'Caption')).toBe('Harbor');
+    expect(sanitizeArchivalAltText('HARBOR DEED SCAN', 'Caption')).toBe('Harbor deed scan');
+    expect(sanitizeArchivalAltText('Caption.', 'Caption')).toBe('');
+
+    // dispatchLightboxKeyDown guards and shortcuts
+    const makeSpyParams = (
+      key: string,
+      opts: {
+        ctrlKey?: boolean;
+        metaKey?: boolean;
+        altKey?: boolean;
+        targetTag?: string;
+        zoom?: number;
+        isZoomable?: boolean;
+      } = {}
+    ) => {
+      const target = opts.targetTag ? document.createElement(opts.targetTag) : document.createElement('div');
+      const preventDefault = vi.fn();
+      const event = {
+        key,
+        ctrlKey: Boolean(opts.ctrlKey),
+        metaKey: Boolean(opts.metaKey),
+        altKey: Boolean(opts.altKey),
+        target,
+        preventDefault,
+      } as unknown as React.KeyboardEvent<HTMLDialogElement>;
+      const fns = {
+        onClose: vi.fn(),
+        applyZoom: vi.fn(),
+        applyPan: vi.fn(),
+        onResetAll: vi.fn(),
+        onRotate: vi.fn(),
+        onToggleDrawer: vi.fn(),
+        onToggleQuiet: vi.fn(),
+        onToggleRuler: vi.fn(),
+        onSelectQuadrant: vi.fn(),
+        handlePrev: vi.fn(),
+        handleNext: vi.fn(),
+      };
+      dispatchLightboxKeyDown({
+        event,
+        dialog: null,
+        zoom: opts.zoom ?? 1,
+        isZoomable: opts.isZoomable ?? true,
+        ...fns,
+      });
+      return { preventDefault, ...fns };
+    };
+
+    expect(makeSpyParams('[', { ctrlKey: true }).handlePrev).not.toHaveBeenCalled();
+    expect(makeSpyParams(']', { targetTag: 'INPUT' }).handleNext).not.toHaveBeenCalled();
+    expect(makeSpyParams('[').handlePrev).toHaveBeenCalledOnce();
+    expect(makeSpyParams(']').handleNext).toHaveBeenCalledOnce();
+    expect(makeSpyParams('r').onRotate).toHaveBeenCalledOnce();
+    expect(makeSpyParams('g').onToggleRuler).toHaveBeenCalledOnce();
+    expect(makeSpyParams('1', { zoom: 2 }).onSelectQuadrant).toHaveBeenCalledOnce();
+    expect(makeSpyParams('ArrowRight', { isZoomable: false }).handleNext).toHaveBeenCalledOnce();
+    expect(makeSpyParams('ArrowLeft', { isZoomable: false }).handlePrev).toHaveBeenCalledOnce();
+
+    // Render ArchivalLightbox with reading ruler interactions, custom stage, and footerAction
+    container = document.createElement('div');
+    document.body.appendChild(container);
+    root = createRoot(container);
+
+    const onClose = vi.fn();
+    const onChangeIndex = vi.fn();
+    const customItems: readonly ArchivalLightboxItem[] = [
+      {
+        id: 'scan-ruler',
+        url: '/media/census.jpg',
+        alt: 'Census sheet',
+        caption: 'Harbor Census 1880',
+        kind: 'record_scan',
+        footerAction: <button type="button">Open Source</button>,
+      },
+      {
+        id: 'custom-audio',
+        url: '/media/oral.mp3',
+        alt: 'Oral recording',
+        caption: 'Oral History',
+        zoomable: false,
+        renderStage: () => <div data-testid="custom-stage">Custom Stage</div>,
+      },
+    ];
+
+    act(() => {
+      root?.render(
+        <ArchivalLightbox
+          items={customItems}
+          activeIndex={0}
+          onClose={onClose}
+          onChangeIndex={onChangeIndex}
+        />
+      );
+    });
+    const dialog = container.querySelector('dialog') as HTMLDialogElement;
+    expect(dialog.textContent).toContain('Open Source');
+
+    // Toggle reading ruler via 'g' and exercise keyboard + pointer drag branches
+    act(() => {
+      dialog.dispatchEvent(new KeyboardEvent('keydown', { key: 'g', bubbles: true }));
+    });
+    const ruler = dialog.querySelector('[role="slider"]') as HTMLDivElement | null;
+    expect(ruler).not.toBeNull();
+    act(() => {
+      ruler?.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true }));
+      ruler?.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }));
+      ruler?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Home', bubbles: true }));
+    });
+
+    // Pointer move without capture -> ignored, then with capture + stage height > 0 -> updates pct
+    const makePtr = (type: string, clientY: number) => {
+      const evt = new MouseEvent(type, { clientY, bubbles: true });
+      Object.defineProperty(evt, 'pointerId', { value: 7 });
+      return evt;
+    };
+    if (ruler) {
+      let captured = false;
+      ruler.setPointerCapture = () => {
+        captured = true;
+      };
+      ruler.hasPointerCapture = () => captured;
+      ruler.releasePointerCapture = () => {
+        captured = false;
+      };
+      act(() => {
+        ruler.dispatchEvent(makePtr('pointermove', 50));
+        ruler.dispatchEvent(makePtr('pointerdown', 50));
+        ruler.dispatchEvent(makePtr('pointermove', 60)); // zero-height stage in jsdom
+      });
+      const stageEl = ruler.parentElement;
+      if (stageEl) {
+        vi.spyOn(stageEl, 'getBoundingClientRect').mockReturnValue({
+          top: 0,
+          left: 0,
+          bottom: 200,
+          right: 400,
+          width: 400,
+          height: 200,
+          x: 0,
+          y: 0,
+          toJSON: () => ({}),
+        });
+      }
+      act(() => {
+        ruler.dispatchEvent(makePtr('pointermove', 100));
+        ruler.dispatchEvent(makePtr('pointerup', 100));
+        ruler.dispatchEvent(makePtr('pointercancel', 100));
+      });
+      expect(ruler.getAttribute('aria-valuenow')).toBe('50');
+    }
+
+    // Switch to non-zoomable custom stage item and dispatch wheel event
+    act(() => {
+      root?.render(
+        <ArchivalLightbox
+          items={customItems}
+          activeIndex={1}
+          onClose={onClose}
+          onChangeIndex={onChangeIndex}
+        />
+      );
+    });
+    expect(container.querySelector('[data-testid="custom-stage"]')).not.toBeNull();
+    const customStageParent = container.querySelector('[data-testid="custom-stage"]')?.parentElement
+      ?.parentElement;
+    act(() => {
+      customStageParent?.dispatchEvent(new WheelEvent('wheel', { deltaY: -100, bubbles: true }));
+    });
   });
 });

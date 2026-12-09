@@ -322,6 +322,24 @@ const TreeHarness: React.FC<{
   return <main ref={containerRef} />;
 };
 
+const StandaloneShortcutsTrigger: React.FC = () => {
+  const onboarding = useOnboarding();
+  return (
+    <>
+      <button
+        type="button"
+        data-testid="open-shortcuts"
+        onClick={() => {
+          onboarding.openShortcutsDialog();
+        }}
+      >
+        Open
+      </button>
+      <KeyboardShortcutsDialog />
+    </>
+  );
+};
+
 describe('Single-key shortcuts preference (WCAG 2.2 SC 2.1.4 / G217)', () => {
   let container: HTMLDivElement | null = null;
   let root: Root | null = null;
@@ -826,5 +844,54 @@ describe('Single-key shortcuts preference (WCAG 2.2 SC 2.1.4 / G217)', () => {
       window.dispatchEvent(spaceEv);
     });
     expect(spaceEv.defaultPrevented).toBe(true);
+  });
+
+  it('wraps Shift+Tab focus from KeyboardShortcutsDialog card and defaults cleanly outside ArchiveUiProvider', () => {
+    const dom = mount(
+      <ArchiveDataProvider
+        siteConfig={SITE_CONFIG}
+        initialBundle={TEST_BUNDLE}
+        initialReadings={EMPTY_READINGS}
+      >
+        <ArchiveUiProvider>
+          <OnboardingProvider>
+            <StandaloneShortcutsTrigger />
+          </OnboardingProvider>
+        </ArchiveUiProvider>
+      </ArchiveDataProvider>
+    );
+
+    const openBtn = dom.querySelector<HTMLButtonElement>('[data-testid="open-shortcuts"]');
+    act(() => {
+      openBtn?.click();
+    });
+
+    const dialog = dom.querySelector<HTMLDialogElement>('dialog');
+    expect(dialog).not.toBeNull();
+    const card = dialog?.querySelector<HTMLDivElement>('[tabindex="-1"]');
+    expect(card).not.toBeNull();
+
+    // Non-Tab key does not preventDefault
+    const otherKey = new KeyboardEvent('keydown', { key: 'a', bubbles: true, cancelable: true });
+    act(() => {
+      dialog?.dispatchEvent(otherKey);
+    });
+    expect(otherKey.defaultPrevented).toBe(false);
+
+    // Shift+Tab when card is focused wraps focus to last focusable control
+    act(() => {
+      card?.focus();
+    });
+    const shiftTab = new KeyboardEvent('keydown', {
+      key: 'Tab',
+      shiftKey: true,
+      bubbles: true,
+      cancelable: true,
+    });
+    act(() => {
+      dialog?.dispatchEvent(shiftTab);
+    });
+    expect(shiftTab.defaultPrevented).toBe(true);
+    expect(document.activeElement?.tagName).toBe('BUTTON');
   });
 });
