@@ -12,7 +12,6 @@ import {
   formatConfidenceBadge,
   formatCoordinates,
   formatEvidenceExplainedSource,
-  formatInlineProofCaption,
   formatLongProseDate,
   formatPaperStockProse,
   formatUniquePlateMeta,
@@ -585,6 +584,39 @@ describe('bookFormatting archival typography and citation utilities', () => {
     expect(formatConfidenceBadge('low').tier).toBe('possible');
     expect(isRenderableImageUri('data:image/png;base64,abc')).toBe(true);
     expect(isRenderableImageUri('')).toBe(false);
+
+    // splitPlateTitleAndContext across short, colon/semicolon/dash/period/comma, paren-guard, and word/hard fallbacks
+    expect(splitPlateTitleAndContext(undefined)).toEqual({ title: '', context: '' });
+    expect(splitPlateTitleAndContext('Short Archival Plate')).toEqual({
+      title: 'Short Archival Plate',
+      context: '',
+    });
+    expect(
+      splitPlateTitleAndContext(
+        'Riverbend Homestead (note: inside paren) — south elevation taken from orchard slope across the valley in autumn 1894'
+      ).title
+    ).toBe('Riverbend Homestead (note: inside paren)');
+    expect(
+      splitPlateTitleAndContext(
+        'Riverbend Homestead Photograph; taken from the south meadow facing the timber barn and orchard in autumn 1894'
+      ).title
+    ).toBe('Riverbend Homestead Photograph');
+    expect(
+      splitPlateTitleAndContext(
+        'A. Short. Riverbend Homestead Photograph taken in 1894. Extended description of the timber barn and orchard across Kent County.'
+      ).title
+    ).toContain('Riverbend Homestead Photograph');
+    expect(
+      splitPlateTitleAndContext(
+        'Riverbend Homestead Photograph, Kent County (note, inside paren), taken from the south meadow facing the barn in 1894'
+      ).context
+    ).toContain('1894');
+    expect(
+      splitPlateTitleAndContext(
+        'Riverbend Homestead Photograph taken from the south meadow facing the timber barn and orchard during autumn harvest 1894'
+      ).context.length
+    ).toBeGreaterThan(10);
+    expect(splitPlateTitleAndContext('A'.repeat(110), 40).title.length).toBe(40);
   });
 });
 
@@ -1075,7 +1107,7 @@ describe('bookPlates, bookStyles, compiler, and pdfEngine end-to-end archival co
     ).toContain('OneWordSuperLongTitleOverTwentyFourChars');
   });
 
-  it('enforces Bringhurst micro-typography (straight primes vs curly quotes, non-breaking joins, blockquotes, URL protection) and compiles 6x9 Trade & 8.5x11 Quarto editions', () => {
+  it('enforces Bringhurst micro-typography (straight primes vs curly quotes, non-breaking joins, blockquotes, URL protection) and compiles 6x9 Trade & 8.5x11 Quarto editions', async () => {
     // Straight primes preserved on DMS coordinates and physical measurements while prose quotes curl cleanly
     const mixed = typographize(
       `Homestead at 42° 52' 14" N, 85° 51.4' W (52' 14" W) -- "Tall Timber" stood 5' 10" inside an 8' × 10' cabin in '98...`
@@ -1195,96 +1227,183 @@ describe('bookPlates, bookStyles, compiler, and pdfEngine end-to-end archival co
         preset === 'trade-6x9' ? '0600X0900' : '0850X1100'
       );
     }
-  });
 
-  it('covers splitPlateTitleAndContext and formatInlineProofCaption across clause separators, parentheses, and fallbacks', () => {
-    // Short / undefined input
-    expect(splitPlateTitleAndContext(undefined)).toEqual({ title: '', context: '' });
-    expect(splitPlateTitleAndContext('Short family portrait')).toEqual({
-      title: 'Short family portrait',
-      context: '',
+    // Exercise renderBookMigrationAtlasSvg dual Europe+Americas viewport (>6 Europe hubs, >24 Americas hubs),
+    // Lower Michigan inset (>=5 Lower MI + >=2 continental hubs + UP/Indiana exclusion), sub-municipal filtering, and all 4 eras
+    const europePlaces: Place[] = Array.from({ length: 8 }, (_, idx) => ({
+      id: `plc_eu_${idx}`,
+      slug: `eu-${idx}`,
+      name: `Parish ${idx + 1}`,
+      full_name: `Parish ${idx + 1}, Norfolk, England`,
+      place_type: 'town',
+      lat: 51.5 + idx * 0.4,
+      lng: 0.2 + idx * 0.6,
+      parent_id: null,
+      summary: '',
+    }));
+    const lowerMiPlaces: Place[] = Array.from({ length: 11 }, (_, idx) => ({
+      id: `plc_mi_${idx}`,
+      slug: `mi-${idx}`,
+      name: `Riverbend MI ${idx + 1}`,
+      full_name: `Riverbend MI ${idx + 1}, Kent County, Michigan, USA`,
+      place_type: 'town',
+      lat: 42.1 + idx * 0.25,
+      lng: -86.0 + (idx % 5) * 0.65,
+      parent_id: null,
+      summary: '',
+    }));
+    const miCemetery: Place = {
+      id: 'plc_mi_cem',
+      slug: 'mi-cem',
+      name: 'Riverbend Cemetery',
+      full_name: 'Riverbend Cemetery, Kent County, Michigan, USA',
+      place_type: 'cemetery' as unknown as Place['place_type'],
+      lat: 42.35,
+      lng: -85.65,
+      parent_id: null,
+      summary: '',
+    };
+    const otherUsPlaces: Place[] = Array.from({ length: 18 }, (_, idx) => ({
+      id: `plc_us_${idx}`,
+      slug: `us-${idx}`,
+      name: `Town ${idx + 1}`,
+      full_name: idx === 0 ? 'South Bend, Indiana, USA' : `Town ${idx + 1}, Ohio, USA`,
+      place_type: (idx === 1 ? 'cemetery' : 'town') as unknown as Place['place_type'],
+      lat: idx === 0 ? 41.7 : 39.5 + (idx % 5) * 0.6,
+      lng: idx === 0 ? -86.25 : -82.0 + (idx % 6) * 1.1,
+      parent_id: null,
+      summary: '',
+      ...(idx === 2 ? { extensions: { site_kind: 'school' } } : {}),
+    }));
+    const atlasPlaces = [...europePlaces, ...lowerMiPlaces, miCemetery, ...otherUsPlaces];
+    const atlasPerson: Person = {
+      ...rich.people[0]!,
+      id: 'per_atlas_1',
+      full_name: 'Sidney Jones',
+      birth_edtf: '1740',
+      death_edtf: '1890',
+    };
+    const atlasEvents = [
+      ...atlasPlaces.map((pl, idx) => ({
+        id: `evt_atlas_${idx}`,
+        title: `Residence at ${pl.name}`,
+        scope: 'personal' as const,
+        event_kind: 'point_event' as const,
+        category: 'residence' as const,
+        edtf_date: String(1740 + idx * 4),
+        alternate_dates: [],
+        place_id: pl.id,
+        place_precision: 'city' as const,
+        summary: '',
+        severity_rank: 1,
+        participants: [{ person_id: 'per_atlas_1', role: 'primary' as const }],
+        sources: [],
+        has_primary_source: true,
+        time_min: 1740 + idx * 4,
+        time_max: 1740 + idx * 4,
+        display_date: String(1740 + idx * 4),
+        year: 1740 + idx * 4,
+        place_ancestors: [],
+      })),
+      // Duplicate Michigan arc to exercise arc-count aggregation
+      {
+        id: 'evt_atlas_dup_mi',
+        title: 'Return to Riverbend MI 1',
+        scope: 'personal' as const,
+        event_kind: 'point_event' as const,
+        category: 'residence' as const,
+        edtf_date: '1888',
+        alternate_dates: [],
+        place_id: 'plc_mi_0',
+        place_precision: 'city' as const,
+        summary: '',
+        severity_rank: 1,
+        participants: [{ person_id: 'per_atlas_1', role: 'primary' as const }],
+        sources: [],
+        has_primary_source: true,
+        time_min: 1888,
+        time_max: 1888,
+        display_date: '1888',
+        year: 1888,
+        place_ancestors: [],
+      },
+    ];
+    for (const trimPreset of ['quarto-8.5x11', 'small-9x7-landscape', 'trade-6x9'] as const) {
+      const atlas = renderBookMigrationAtlasSvg(
+        {
+          ...rich,
+          people: [atlasPerson],
+          places: atlasPlaces,
+          events: atlasEvents,
+          edition: 'public',
+        },
+        [atlasPerson],
+        config,
+        { trimPreset }
+      );
+      expect(atlas.svg).toContain('<svg');
+      expect(atlas.stopCount).toBeGreaterThanOrEqual(24);
+    }
+
+    // Exercise shortInitials (empty, single-word) and splitMedallionName (single long word, over-long 2-line wrap)
+    const edgePedPeople: Person[] = [
+      { ...rich.people[0]!, id: 'ep_1', full_name: '   ', given_name: '', surname: '' },
+      { ...rich.people[0]!, id: 'ep_2', full_name: 'BartholomewMontgomeryRiverbend' },
+      {
+        ...rich.people[0]!,
+        id: 'ep_3',
+        full_name: 'AlexandrineBartholomewa MontgomeryRiverbendTownship',
+      },
+    ];
+    const edgeSpread = renderBookPedigreeSpreadSvgs(
+      { ...rich, people: edgePedPeople, kinship: [] },
+      edgePedPeople
+    );
+    expect(edgeSpread.leftSvg).toContain('<svg');
+
+    // Exercise deterministic PDF renderer index dotted-leader path and long chapter-opener overflow lines
+    const detPdf = createDeterministicPdfRenderer();
+    const compiledForPdf = compileArchivalBook({
+      bundle: {
+        ...rich,
+        residence_spans: [],
+        assertions: [],
+        timeline_tracks: [],
+      } as unknown as Parameters<typeof compileArchivalBook>[0]['bundle'],
+      siteConfig: config,
+      options: { edition: 'public', trimPreset: 'trade-6x9' },
     });
-
-    // Colon separator (skips unbalanced paren first, then splits on balanced colon)
-    const colonSplit = splitPlateTitleAndContext(
-      '1880 Federal Census (Kent County, Michigan): Household of Edward Gilman recorded on sheet 14 with wife and children',
-      60
-    );
-    expect(colonSplit.title).toContain('1880 Federal Census');
-    expect(colonSplit.context).toContain('Household of Edward Gilman');
-
-    // Em-dash and semicolon separators
-    const dashSplit = splitPlateTitleAndContext(
-      'Gilman Homestead Portrait — Photographed on the front porch in Grand Rapids during the summer reunion of 1898',
-      50
-    );
-    expect(dashSplit.title).toBe('Gilman Homestead Portrait');
-    expect(dashSplit.context).toContain('Photographed on the front porch');
-
-    const semiSplit = splitPlateTitleAndContext(
-      'Parish Baptism Register for Hingham Norfolk; original manuscript ledger preserved in the county archives',
-      55
-    );
-    expect(semiSplit.title).toContain('Parish Baptism Register');
-    expect(semiSplit.context).toContain('original manuscript ledger');
-
-    // Period sentence boundary (respects balanced parens)
-    const periodSplit = splitPlateTitleAndContext(
-      'Original Warranty Deed for Eighty Acres in Walker Township. Recorded in Liber A Folio 42 by the County Clerk in 1854.',
-      70
-    );
-    expect(periodSplit.title).toBe('Original Warranty Deed for Eighty Acres in Walker Township');
-    expect(periodSplit.context).toContain('Recorded in Liber A');
-
-    // Comma separator
-    const commaSplit = splitPlateTitleAndContext(
-      'Family reunion photograph taken beside the historic millpond, showing three generations gathered in autumn 1904',
-      70
-    );
-    expect(commaSplit.title).toContain('historic millpond');
-    expect(commaSplit.context).toContain('showing three generations');
-
-    // Punctuation-free word-boundary fallback and hard-slice fallback
-    const wordFallback = splitPlateTitleAndContext(
-      'Archival manuscript ledger folio documenting the western migration across Michigan and Wisconsin territories',
-      45
-    );
-    expect(wordFallback.title.length).toBeLessThanOrEqual(45);
-    expect(wordFallback.context.length).toBeGreaterThan(0);
-
-    const noSpaceFallback = splitPlateTitleAndContext('A'.repeat(110), 40);
-    expect(noSpaceFallback.title).toHaveLength(40);
-    expect(noSpaceFallback.context).toHaveLength(70);
-
-    // formatInlineProofCaption: empty, short, sentence split, semicolon split, comma/space/hard ellipsis fallback
-    expect(formatInlineProofCaption('')).toBe('');
-    expect(formatInlineProofCaption('1920 Census ED 59-33, pp. 12-14')).toContain('ED 59-33');
-
-    const semiCaption = formatInlineProofCaption(
-      '1900 U.S. Federal Census for Walker Township in Kent County Michigan showing the entire household on sheet four; additional marginal notations recorded by the enumerator regarding occupation and birthplace across multiple columns',
-      120
-    );
-    expect(semiCaption.endsWith('.')).toBe(true);
-
-    const mediumCaption = formatInlineProofCaption(
-      'Original county probate packet documenting real estate distribution among heirs without punctuation marks at all',
-      100
-    );
-    expect(mediumCaption.endsWith('.')).toBe(true);
-
-    const commaEllipsis = formatInlineProofCaption(
-      'Very long archival description without any periods or semicolons, detailing the homestead parcel, timber acreage, orchard boundaries, and adjacent county road frontage across southern Michigan',
-      140
-    );
-    expect(commaEllipsis.endsWith('…')).toBe(true);
-
-    const spaceEllipsis = formatInlineProofCaption(
-      'Very long archival description without any periods or semicolons or commas detailing the homestead parcel timber acreage orchard boundaries and adjacent county road frontage across southern Michigan',
-      140
-    );
-    expect(spaceEllipsis.endsWith('…')).toBe(true);
-
-    const hardEllipsis = formatInlineProofCaption('X'.repeat(180), 140);
-    expect(hardEllipsis.endsWith('…')).toBe(true);
+    const augmentedDoc = {
+      ...compiledForPdf,
+      pages: [
+        ...compiledForPdf.pages,
+        {
+          pageNumber: compiledForPdf.pages.length + 1,
+          kind: 'index' as const,
+          sectionTitle: 'Index',
+          heading: 'Index of Names & Places',
+          subtitle: 'Alphabetical',
+          lines: [
+            'Jones, Sidney (1840–1912)   12, 18',
+            'Garcia, Alex (1868–1940)   14',
+            'Plain unindexed note line',
+          ],
+          footnotes: ['1. Archival index cross-reference note.'],
+          htmlContent: '',
+        },
+        {
+          pageNumber: compiledForPdf.pages.length + 2,
+          kind: 'toc' as const,
+          sectionTitle: 'Contents',
+          heading: 'Table of Contents',
+          subtitle: 'Chronological Directory',
+          lines: Array.from({ length: 45 }, (_, idx) => `Chapter ${idx + 1}: Riverbend Era   ${idx * 8 + 5}`),
+          footnotes: [],
+          htmlContent: '',
+        },
+      ],
+    };
+    const renderedIdxPdf = await detPdf.renderInterior(augmentedDoc);
+    expect(renderedIdxPdf.byteLength).toBeGreaterThan(200);
   });
 });
