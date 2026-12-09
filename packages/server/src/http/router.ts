@@ -295,6 +295,7 @@ export function createKinloomServer(config: KinloomServerConfig): KinloomServer 
     bundleCache: config.ports.bundleCache,
     clock: config.ports.clock,
     siteConfig: config.siteConfig,
+    mode,
   });
 
   const mediaService = new MediaService({
@@ -302,6 +303,7 @@ export function createKinloomServer(config: KinloomServerConfig): KinloomServer 
     mediaStore: config.ports.mediaStore,
     wikiWriteService,
     siteConfig: config.siteConfig,
+    mode,
   });
 
   const talkService = new TalkService({
@@ -356,6 +358,7 @@ export function createKinloomServer(config: KinloomServerConfig): KinloomServer 
     siteConfig: config.siteConfig,
     entityStore: config.ports.repository,
     clock: config.ports.clock,
+    mode,
     privacyDisclosures: documentContributions?.privacyDisclosures,
   });
 

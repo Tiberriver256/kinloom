@@ -1095,4 +1095,85 @@ describe('BookDownloadPage and IndexBookWidget (member PDF book download)', () =
       true
     );
   });
+
+  it('names the specific failed volume in the error alert and silently refreshes stale volume plans on BOOK_TOO_LARGE', async () => {
+    let statusCallCount = 0;
+    const getMemberStatus = vi.fn(async () => {
+      statusCallCount += 1;
+      const totalVolumes = statusCallCount >= 2 ? 3 : 2;
+      return {
+        plugin_id: 'book-publishing',
+        pdf_available: true,
+        epub_available: true,
+        branches: [],
+        readiness: {
+          included_people: 62,
+          excluded_living_people: 14,
+          included_media: 84,
+          excluded_living_media: 0,
+          estimated_pages: 330,
+        },
+        volume_plan: {
+          is_multi_volume: true,
+          total_volumes: totalVolumes,
+          total_people_count: 62,
+          total_estimated_pages: 330,
+          max_volume_pages: 420,
+          volumes: Array.from({ length: totalVolumes }, (_, idx) => ({
+            volume_number: idx + 1,
+            total_volumes: totalVolumes,
+            roman_numeral: idx === 0 ? 'I' : idx === 1 ? 'II' : 'III',
+            volume_key: `vol-${idx + 1}`,
+            title: `Volume ${idx === 0 ? 'I' : idx === 1 ? 'II' : 'III'} of ${totalVolumes === 2 ? 'II' : 'III'}`,
+            subtitle: '1525–1926 · Archival Set',
+            people_count: 20,
+            cited_sources_count: 80,
+            media_count: 28,
+            estimated_pages: 120,
+            segments: [],
+          })),
+        },
+      };
+    });
+
+    const compileMemberBook = vi.fn(async (input?: { volumeNumber?: number }) => {
+      if (input?.volumeNumber === 2) {
+        const err = Object.assign(
+          new Error('Volume II of II exceeded the single-request PDF render limit while rendering.'),
+          { code: 'BOOK_TOO_LARGE' }
+        );
+        throw err;
+      }
+      const base = makeMockCompiledResponse();
+      return {
+        ...base,
+        volume_number: 1,
+        total_volumes: 2,
+        volume_title: 'Volume I of II',
+      };
+    });
+
+    const container = await mount(
+      <MemoryRouter>
+        <BookPublishingProvider client={makeMockClient({ getMemberStatus, compileMemberBook })}>
+          <BookDownloadPage />
+        </BookPublishingProvider>
+      </MemoryRouter>
+    );
+
+    expect(container.textContent).toContain('2-Volume Print Set');
+
+    const batchBtn = container.querySelector(
+      '[data-testid="member-book-compile-all-btn"]'
+    ) as HTMLButtonElement;
+    await act(async () => {
+      batchBtn.click();
+    });
+
+    const alert = container.querySelector('[role="alert"]');
+    expect(alert?.textContent).toContain('Could not generate Volume II of II (Portrait PDF)');
+    // Silent background refresh updates the roster to the server's new 3-Volume Print Set
+    expect(getMemberStatus).toHaveBeenCalledTimes(2);
+    expect(container.textContent).toContain('3-Volume Print Set');
+  });
 });
