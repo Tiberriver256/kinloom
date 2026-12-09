@@ -774,4 +774,49 @@ describe('portable /privacy, /og/*.png, and HTML head rewriting on createKinloom
     );
     expect(PNG_MAGIC.every((b, idx) => sharpDefault[idx] === b)).toBe(true);
   });
+
+  it('rewrites HTML head in linear time without polynomial ReDoS on adversarial inputs', async () => {
+    const { rewriteHtmlHeadWithOgTags } = await import('./ogHeadRewrite.js');
+    const injected = '    <title>New Title</title>';
+
+    // Adversarial repetition of tabs (previously triggered O(N^2) backtracking in TITLE_TAG_PATTERN)
+    const manyTabsHtml = `<head>${'\t'.repeat(40_000)}x</head>`;
+    const t0 = performance.now();
+    const rewrittenTabs = rewriteHtmlHeadWithOgTags(manyTabsHtml, injected);
+    const elapsedTabsMs = performance.now() - t0;
+    expect(rewrittenTabs).toContain('<title>New Title</title>');
+    expect(elapsedTabsMs).toBeLessThan(500);
+
+    // Adversarial unclosed tags
+    expect(rewriteHtmlHeadWithOgTags('<head>'.repeat(5_000), injected)).toBe('<head>'.repeat(5_000));
+    expect(rewriteHtmlHeadWithOgTags(`<head>${'<title>'.repeat(5_000)}</head>`, injected)).toContain(
+      injected
+    );
+    expect(rewriteHtmlHeadWithOgTags(`<head>${'<meta '.repeat(5_000)}</head>`, injected)).toContain(injected);
+
+    // Edge cases: <header> before <head>, whitespace before >, CRLF, unquoted/single-quoted/boolean meta attrs
+    const edgeHtml = [
+      '<header>ignored</header>',
+      '<HEAD data-x="1">',
+      '\t<TITLE>Old</TITLE>\t\r\n',
+      "  <meta data-flag property = 'og:title' content='Old' />\r\n",
+      '  <meta name=description content=Old>',
+      '  <meta name="twitter:card" content="summary">',
+      '  <meta name="viewport" content="width=device-width">',
+      '  <meta property="og:unterminated',
+      '  <title unclosed',
+      '</headx>',
+      '</head   >',
+    ].join('\n');
+    const rewrittenEdge = rewriteHtmlHeadWithOgTags(edgeHtml, injected);
+    expect(rewrittenEdge).toContain('<meta name="viewport" content="width=device-width">');
+    expect(rewrittenEdge).toContain('<title>New Title</title>');
+    expect(rewrittenEdge).not.toContain('<TITLE>Old</TITLE>');
+    expect(rewrittenEdge).not.toContain("property = 'og:title'");
+    expect(rewrittenEdge).not.toContain('name=description');
+    expect(rewrittenEdge).not.toContain('name="twitter:card"');
+
+    // Unclosed <head opening tag
+    expect(rewriteHtmlHeadWithOgTags('<head', injected)).toBe('<head');
+  });
 });

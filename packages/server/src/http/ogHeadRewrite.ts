@@ -15,10 +15,199 @@ import {
   storedRecordToEntityPayload,
 } from '@kinloom/core';
 
-const HEAD_SECTION_PATTERN = /(<head\b[^>]*>)([\s\S]*?)(<\/head\s*>)/i;
-const TITLE_TAG_PATTERN = /[ \t]*<title\b[^>]*>[\s\S]*?<\/title\s*>[ \t]*\r?\n?/gi;
-const OG_OR_TWITTER_OR_DESC_META_PATTERN =
-  /[ \t]*<meta\b(?=[^>]*\b(?:property\s*=\s*["']og:[^"']*["']|name\s*=\s*["'](?:twitter:[^"']*|description)["']))[^>]*\/?>[ \t]*\r?\n?/gi;
+function isHtmlWhitespace(code: number): boolean {
+  return code === 32 || code === 9 || code === 10 || code === 13 || code === 12;
+}
+
+function isTagBoundary(char: string | undefined): boolean {
+  return char === undefined || char === '>' || char === '/' || isHtmlWhitespace(char.charCodeAt(0));
+}
+
+function findClosingTag(
+  lower: string,
+  tagName: string,
+  fromIndex: number
+): { start: number; end: number } | null {
+  const prefix = `</${tagName}`;
+  let pos = fromIndex;
+  while (pos < lower.length) {
+    const idx = lower.indexOf(prefix, pos);
+    if (idx === -1) {
+      return null;
+    }
+    let j = idx + prefix.length;
+    while (j < lower.length && isHtmlWhitespace(lower.charCodeAt(j))) {
+      j += 1;
+    }
+    if (lower[j] === '>') {
+      return { start: idx, end: j + 1 };
+    }
+    pos = idx + prefix.length;
+  }
+  return null;
+}
+
+function findHeadSection(
+  html: string
+): { start: number; openEnd: number; closeStart: number; end: number } | null {
+  const lower = html.toLowerCase();
+  let pos = 0;
+  while (pos < lower.length) {
+    const openStart = lower.indexOf('<head', pos);
+    if (openStart === -1) {
+      return null;
+    }
+    if (!isTagBoundary(lower[openStart + 5])) {
+      pos = openStart + 5;
+      continue;
+    }
+    const openGt = lower.indexOf('>', openStart + 5);
+    if (openGt === -1) {
+      return null;
+    }
+    const closing = findClosingTag(lower, 'head', openGt + 1);
+    if (!closing) {
+      return null;
+    }
+    return { start: openStart, openEnd: openGt + 1, closeStart: closing.start, end: closing.end };
+  }
+  return null;
+}
+
+function isOgOrTwitterOrDescMetaTag(tagLower: string): boolean {
+  let i = 5;
+  const len = tagLower.length;
+  while (i < len) {
+    while (
+      i < len &&
+      (isHtmlWhitespace(tagLower.charCodeAt(i)) || tagLower[i] === '/' || tagLower[i] === '>')
+    ) {
+      i += 1;
+    }
+    const nameStart = i;
+    while (
+      i < len &&
+      !isHtmlWhitespace(tagLower.charCodeAt(i)) &&
+      tagLower[i] !== '=' &&
+      tagLower[i] !== '>' &&
+      tagLower[i] !== '/'
+    ) {
+      i += 1;
+    }
+    const attrName = tagLower.slice(nameStart, i);
+    while (i < len && isHtmlWhitespace(tagLower.charCodeAt(i))) {
+      i += 1;
+    }
+    if (tagLower[i] !== '=') {
+      continue;
+    }
+    i += 1;
+    while (i < len && isHtmlWhitespace(tagLower.charCodeAt(i))) {
+      i += 1;
+    }
+    let attrValue = '';
+    const quote = tagLower[i];
+    if (quote === '"' || quote === "'") {
+      const valStart = i + 1;
+      const valEnd = tagLower.indexOf(quote, valStart);
+      if (valEnd === -1) {
+        break;
+      }
+      attrValue = tagLower.slice(valStart, valEnd);
+      i = valEnd + 1;
+    } else {
+      const valStart = i;
+      while (
+        i < len &&
+        !isHtmlWhitespace(tagLower.charCodeAt(i)) &&
+        tagLower[i] !== '>' &&
+        tagLower[i] !== '/'
+      ) {
+        i += 1;
+      }
+      attrValue = tagLower.slice(valStart, i);
+    }
+    if (attrName === 'property' && attrValue.startsWith('og:')) {
+      return true;
+    }
+    if (attrName === 'name' && (attrValue === 'description' || attrValue.startsWith('twitter:'))) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function stripExistingOgAndTitleTags(innerHead: string): string {
+  const lower = innerHead.toLowerCase();
+  const out: string[] = [];
+  let cursor = 0;
+  let search = 0;
+  let noMoreClosingTitle = false;
+
+  while (search < innerHead.length) {
+    const lt = lower.indexOf('<', search);
+    if (lt === -1) {
+      break;
+    }
+
+    let removeEnd = -1;
+    if (!noMoreClosingTitle && lower.startsWith('<title', lt) && isTagBoundary(lower[lt + 6])) {
+      const openGt = lower.indexOf('>', lt + 6);
+      if (openGt === -1) {
+        search = lt + 6;
+        continue;
+      }
+      const closing = findClosingTag(lower, 'title', openGt + 1);
+      if (!closing) {
+        noMoreClosingTitle = true;
+        search = openGt + 1;
+        continue;
+      }
+      removeEnd = closing.end;
+    } else if (lower.startsWith('<meta', lt) && isTagBoundary(lower[lt + 5])) {
+      const tagGt = lower.indexOf('>', lt + 5);
+      if (tagGt === -1) {
+        search = lt + 5;
+        continue;
+      }
+      if (isOgOrTwitterOrDescMetaTag(lower.slice(lt, tagGt + 1))) {
+        removeEnd = tagGt + 1;
+      } else {
+        search = tagGt + 1;
+        continue;
+      }
+    } else {
+      search = lt + 1;
+      continue;
+    }
+
+    let cutStart = lt;
+    while (cutStart > cursor && (innerHead[cutStart - 1] === ' ' || innerHead[cutStart - 1] === '\t')) {
+      cutStart -= 1;
+    }
+    let cutEnd = removeEnd;
+    while (cutEnd < innerHead.length && (innerHead[cutEnd] === ' ' || innerHead[cutEnd] === '\t')) {
+      cutEnd += 1;
+    }
+    if (innerHead[cutEnd] === '\r') {
+      cutEnd += 1;
+    }
+    if (innerHead[cutEnd] === '\n') {
+      cutEnd += 1;
+    }
+
+    if (cutStart > cursor) {
+      out.push(innerHead.slice(cursor, cutStart));
+    }
+    cursor = cutEnd;
+    search = cutEnd;
+  }
+
+  if (cursor < innerHead.length) {
+    out.push(innerHead.slice(cursor));
+  }
+  return out.join('').trimEnd();
+}
 
 export function hasPrivateArchiveViewerAccess(principal: CallerPrincipal): boolean {
   if (principal.kind === 'user' || principal.kind === 'invite_viewer') {
@@ -108,21 +297,18 @@ export function renderRouteOgHeadTags(params: {
 }
 
 export function rewriteHtmlHeadWithOgTags(html: string, headTagsBlock: string): string {
-  const match = HEAD_SECTION_PATTERN.exec(html);
-  if (!match || match.index === undefined) {
+  const section = findHeadSection(html);
+  if (!section) {
     return html;
   }
-  const openTag = match[1] ?? '';
-  const innerHead = match[2] ?? '';
-  const closeTag = match[3] ?? '';
+  const openTag = html.slice(section.start, section.openEnd);
+  const innerHead = html.slice(section.openEnd, section.closeStart);
+  const closeTag = html.slice(section.closeStart, section.end);
 
-  const stripped = innerHead
-    .replace(TITLE_TAG_PATTERN, '')
-    .replace(OG_OR_TWITTER_OR_DESC_META_PATTERN, '')
-    .replace(/\s+$/, '');
+  const stripped = stripExistingOgAndTitleTags(innerHead);
 
   const updatedHead = `${openTag}${stripped}\n${headTagsBlock}\n  ${closeTag}`;
-  return `${html.slice(0, match.index)}${updatedHead}${html.slice(match.index + match[0].length)}`;
+  return `${html.slice(0, section.start)}${updatedHead}${html.slice(section.end)}`;
 }
 
 async function lookupPersonEntity(

@@ -357,4 +357,43 @@ describe('worker dynamic OG WASM PNG rasterizer and cache', () => {
     );
     expect(readPngDimensions(defaultPng)).toEqual({ width: 1200, height: 630 });
   });
+
+  it('normalizes r2Prefix, cacheOrigin, and cacheKey in linear time without ReDoS', async () => {
+    const seenR2Keys: string[] = [];
+    const seenEdgeUrls: string[] = [];
+    const mockBucket = {
+      async head() {
+        return null;
+      },
+      async get(key: string) {
+        seenR2Keys.push(key);
+        return null;
+      },
+      async put(key: string) {
+        seenR2Keys.push(key);
+        return null;
+      },
+      async delete() {},
+    } as unknown as R2Bucket;
+
+    const t0 = performance.now();
+    const adversarialCache = createCloudflareOgImageCache({
+      bucket: mockBucket,
+      r2Prefix: `${'/'.repeat(40_000)}prefix///`,
+      cacheOrigin: `https://og-cache.example.test/${'/'.repeat(40_000)}`,
+      edgeCache: {
+        async match(req) {
+          seenEdgeUrls.push(req.url);
+          return undefined;
+        },
+        async put() {},
+      },
+    });
+    const elapsedMs = performance.now() - t0;
+    expect(elapsedMs).toBeLessThan(500);
+
+    await adversarialCache.get('///og/site.png');
+    expect(seenEdgeUrls[0]).toBe('https://og-cache.example.test/og/site.png');
+    expect(seenR2Keys[0]).toBe(`${'/'.repeat(40_000)}prefix/og/site.png`);
+  });
 });

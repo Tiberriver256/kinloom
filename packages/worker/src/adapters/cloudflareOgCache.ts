@@ -34,8 +34,24 @@ function resolveDefaultEdgeCache(): EdgeCacheLike | null {
   return null;
 }
 
+function stripTrailingSlashes(value: string): string {
+  let end = value.length;
+  while (end > 0 && value.charCodeAt(end - 1) === 47) {
+    end -= 1;
+  }
+  return end === value.length ? value : value.slice(0, end);
+}
+
+function stripLeadingSlashes(value: string): string {
+  let start = 0;
+  while (start < value.length && value.charCodeAt(start) === 47) {
+    start += 1;
+  }
+  return start === 0 ? value : value.slice(start);
+}
+
 function buildEdgeCacheRequest(cacheOrigin: string, cacheKey: string): Request {
-  const normalizedKey = cacheKey.startsWith('/') ? cacheKey.slice(1) : cacheKey;
+  const normalizedKey = stripLeadingSlashes(cacheKey);
   return new Request(`${cacheOrigin}/${normalizedKey}`, { method: 'GET' });
 }
 
@@ -58,8 +74,8 @@ function buildEdgeCacheResponse(pngBytes: Uint8Array): Response {
  */
 export function createCloudflareOgImageCache(options?: CloudflareOgImageCacheOptions): OgImageCache {
   const bucket = options?.bucket;
-  const r2Prefix = (options?.r2Prefix ?? DEFAULT_R2_OG_PREFIX).replace(/\/+$/, '');
-  const cacheOrigin = (options?.cacheOrigin ?? DEFAULT_CACHE_ORIGIN).replace(/\/+$/, '');
+  const r2Prefix = stripTrailingSlashes(options?.r2Prefix ?? DEFAULT_R2_OG_PREFIX);
+  const cacheOrigin = stripTrailingSlashes(options?.cacheOrigin ?? DEFAULT_CACHE_ORIGIN);
   const explicitEdgeCache = options?.edgeCache;
 
   function getEdgeCache(): EdgeCacheLike | null {
@@ -90,7 +106,7 @@ export function createCloudflareOgImageCache(options?: CloudflareOgImageCacheOpt
 
       if (bucket) {
         try {
-          const r2Key = `${r2Prefix}/${cacheKey.replace(/^\/+/, '')}`;
+          const r2Key = `${r2Prefix}/${stripLeadingSlashes(cacheKey)}`;
           const obj = await bucket.get(r2Key);
           if (obj) {
             const buf = await obj.arrayBuffer();
@@ -120,7 +136,7 @@ export function createCloudflareOgImageCache(options?: CloudflareOgImageCacheOpt
       }
 
       if (bucket) {
-        const r2Key = `${r2Prefix}/${cacheKey.replace(/^\/+/, '')}`;
+        const r2Key = `${r2Prefix}/${stripLeadingSlashes(cacheKey)}`;
         const body = new Uint8Array(pngBytes).buffer;
         writes.push(
           bucket
