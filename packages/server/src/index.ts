@@ -625,6 +625,7 @@ export {
 export {
   computeCrc32,
   STRIPPABLE_IMAGE_MIMES,
+  type StripImageMetadataOptions,
   type StrippableImageMime,
   type StrippedImageResult,
   stripImageMetadata,

@@ -309,7 +309,7 @@ export class MediaService {
     let bytesToStore = params.bytes;
     if (isStrippableImageMime(normalizedMime)) {
       try {
-        bytesToStore = stripImageMetadata(params.bytes, normalizedMime).bytes;
+        bytesToStore = stripImageMetadata(params.bytes, normalizedMime, { preserveOrientation: true }).bytes;
       } catch (err) {
         params.onUploadRejected?.({
           reason: 'magic_bytes_mismatch',

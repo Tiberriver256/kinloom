@@ -7,7 +7,7 @@ import {
   CONTRACT_TEST_ORIGIN,
   createSyntheticSiteConfig,
 } from '../testing/adapterContractSuite.js';
-import { computeCrc32 } from './imageMetadataStripper.js';
+import { computeCrc32, stripImageMetadata } from './imageMetadataStripper.js';
 import { MediaService, type MediaUploadRejectionInfo } from './mediaService.js';
 import { WikiWriteService } from './wikiWriteService.js';
 
@@ -28,6 +28,10 @@ function ascii(text: string): Uint8Array<ArrayBuffer> {
   return new Uint8Array(new TextEncoder().encode(text));
 }
 
+function u16LE(v: number): Uint8Array {
+  return new Uint8Array([v & 0xff, (v >>> 8) & 0xff]);
+}
+
 function u16BE(v: number): Uint8Array {
   return new Uint8Array([(v >>> 8) & 0xff, v & 0xff]);
 }
@@ -42,6 +46,37 @@ function u32LE(v: number): Uint8Array {
 
 function jpegSegment(marker: number, payload: Uint8Array): Uint8Array {
   return concatBytes(new Uint8Array([0xff, marker]), u16BE(payload.byteLength + 2), payload);
+}
+
+function buildJpegWithExifOrientation(orientation: number, gpsCanary: string): Uint8Array<ArrayBuffer> {
+  // Little-endian TIFF EXIF with IFD0 tag 0x0112 (Orientation) followed by GPS/camera PII canaries
+  const tiffHeader = concatBytes(ascii('II'), u16LE(0x002a), u32LE(8));
+  const ifd0Entry = concatBytes(u16LE(0x0112), u16LE(3), u32LE(1), u16LE(orientation), u16LE(0));
+  const ifd0 = concatBytes(u16LE(1), ifd0Entry, u32LE(0));
+  const exifPayload = concatBytes(
+    ascii('Exif\0\0'),
+    tiffHeader,
+    ifd0,
+    ascii(`CAMERA_MAKE_CANARY:${gpsCanary}`)
+  );
+
+  const jfif = jpegSegment(0xe0, concatBytes(ascii('JFIF\0'), new Uint8Array([1, 1, 0, 0, 1, 0, 1, 0, 0])));
+  const exif = jpegSegment(0xe1, exifPayload);
+  const xmp = jpegSegment(
+    0xe1,
+    ascii('http://ns.adobe.com/xap/1.0/\0<x:xmpmeta>XMP_PORTRAIT_CANARY</x:xmpmeta>')
+  );
+  const iptc = jpegSegment(0xed, ascii('Photoshop 3.0\0IPTC_PORTRAIT_CANARY'));
+  const comment = jpegSegment(0xfe, ascii('COMMENT_PORTRAIT_CANARY'));
+  const sof0 = jpegSegment(
+    0xc0,
+    concatBytes(new Uint8Array([8]), u16BE(480), u16BE(640), new Uint8Array([1, 1, 0x11, 0]))
+  );
+  const sos = concatBytes(
+    jpegSegment(0xda, new Uint8Array([1, 1, 0, 0, 63, 0])),
+    new Uint8Array([0x12, 0x34, 0x56, 0xff, 0xd9])
+  );
+  return concatBytes(new Uint8Array([0xff, 0xd8]), jfif, exif, xmp, iptc, comment, sof0, sos);
 }
 
 function buildJpegWithExifMarker(canary: string): Uint8Array<ArrayBuffer> {
@@ -185,6 +220,90 @@ describe('MediaService core upload EXIF/metadata stripping', () => {
 
     const expectedHash = await sha256Hex(downloaded);
     expect(payload.url).toBe(`/media/${expectedHash}.jpg`);
+  });
+
+  it('preserves EXIF Orientation: 6 for portrait JPEGs while stripping GPS, camera, XMP, IPTC, and COM metadata idempotently', async () => {
+    const { server, editorCookie } = await setupServerWithEditor();
+    const GPS_CANARY = 'GPS_LAT_40_7128_LON_74_0060';
+    const rawPortrait = buildJpegWithExifOrientation(6, GPS_CANARY);
+
+    const form = new FormData();
+    form.append('file', new File([rawPortrait], 'portrait-smartphone.jpg', { type: 'image/jpeg' }));
+    form.append(
+      'metadata',
+      JSON.stringify({
+        title: 'Portrait smartphone photo',
+        caption: 'Rotated portrait upload',
+        kind: 'family_photo',
+      })
+    );
+    form.append('summary', 'addition: Upload portrait JPEG');
+
+    const uploadRes = await server.fetch(
+      new Request(`${ORIGIN}/api/media/upload`, {
+        method: 'POST',
+        headers: { cookie: editorCookie, origin: ORIGIN },
+        body: form,
+      })
+    );
+    expect(uploadRes.status).toBe(201);
+    const payload = (await uploadRes.json()) as { url: string };
+    expect(payload.url).toMatch(/^\/media\/[0-9a-f]{64}\.jpg$/);
+
+    const downloadRes = await server.fetch(
+      new Request(`${ORIGIN}${payload.url}`, { headers: { cookie: editorCookie } })
+    );
+    expect(downloadRes.status).toBe(200);
+    const downloaded = new Uint8Array(await downloadRes.arrayBuffer());
+    const text = new TextDecoder('latin1').decode(downloaded);
+
+    // All PII and non-orientation metadata are stripped
+    expect(text).not.toContain(GPS_CANARY);
+    expect(text).not.toContain('CAMERA_MAKE_CANARY');
+    expect(text).not.toContain('XMP_PORTRAIT_CANARY');
+    expect(text).not.toContain('IPTC_PORTRAIT_CANARY');
+    expect(text).not.toContain('COMMENT_PORTRAIT_CANARY');
+    expect(text).toContain('JFIF');
+
+    // Minimal 36-byte APP1 Exif segment immediately follows SOI (FF D8) and preserves Orientation: 6
+    expect(downloaded[0]).toBe(0xff);
+    expect(downloaded[1]).toBe(0xd8);
+    expect(downloaded[2]).toBe(0xff);
+    expect(downloaded[3]).toBe(0xe1);
+    expect((downloaded[4]! << 8) | downloaded[5]!).toBe(34);
+
+    // Re-stripping with preserveOrientation is idempotent and yields Orientation: 6
+    const reStripped = stripImageMetadata(downloaded, 'image/jpeg', { preserveOrientation: true });
+    expect(reStripped.orientation).toBe(6);
+    expect(reStripped.strippedMetadataBytes).toBe(0);
+    expect(reStripped.bytes).toEqual(downloaded);
+
+    const expectedHash = await sha256Hex(downloaded);
+    expect(payload.url).toBe(`/media/${expectedHash}.jpg`);
+
+    // Upright JPEG (Orientation: 1) omits APP1 completely
+    const rawUpright = buildJpegWithExifOrientation(1, 'GPS_UPRIGHT_CANARY');
+    const uprightForm = new FormData();
+    uprightForm.append('file', new File([rawUpright], 'upright.jpg', { type: 'image/jpeg' }));
+    uprightForm.append('metadata', JSON.stringify({ caption: 'Upright photo', kind: 'family_photo' }));
+    uprightForm.append('summary', 'addition: Upload upright JPEG');
+
+    const uprightUpload = await server.fetch(
+      new Request(`${ORIGIN}/api/media/upload`, {
+        method: 'POST',
+        headers: { cookie: editorCookie, origin: ORIGIN },
+        body: uprightForm,
+      })
+    );
+    expect(uprightUpload.status).toBe(201);
+    const uprightPayload = (await uprightUpload.json()) as { url: string };
+    const uprightDownload = await server.fetch(
+      new Request(`${ORIGIN}${uprightPayload.url}`, { headers: { cookie: editorCookie } })
+    );
+    const uprightBytes = new Uint8Array(await uprightDownload.arrayBuffer());
+    const uprightText = new TextDecoder('latin1').decode(uprightBytes);
+    expect(uprightText).not.toContain('GPS_UPRIGHT_CANARY');
+    expect(uprightText).not.toContain('Exif\0\0');
   });
 
   it('strips PNG eXIf and tEXt metadata on POST /api/media/upload and serves stripped bytes on GET /media/<sha256>.png', async () => {
