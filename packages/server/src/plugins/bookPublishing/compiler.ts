@@ -7,6 +7,7 @@ import {
   type Place,
   renderKinloomMarkPaths,
   resolveBrandSpec,
+  resolveEffectiveLiving,
   type SourceRecord,
 } from '@kinloom/core';
 import { KINLOOM_SERVER_VERSION } from '../../version.js';
@@ -16,6 +17,7 @@ import {
   computeArchiveYearSpan,
   computeGenerationalModel,
   deduplicateChronologicalEvents,
+  type ImageDimensions,
   packPedigreeChartsIntoPlates,
   paginateBiographyContinuationPages,
   paginateEndnotesByLineBudget,
@@ -47,7 +49,6 @@ import {
   pluralize,
   type RenderedNarrativeBlock,
   renderMarkdownBlocksWithProofs,
-  renderMarkdownParagraphsHtml,
   restoreNordicPlaceDiacritics,
   stripMarkdownToPlain,
   toRomanLower,
@@ -93,6 +94,173 @@ const DEFAULT_BINDING: BookBindingStyle = 'hardcover-casewrap-glossy';
 const DEFAULT_PAPER_STOCK: BookPaperStock = '80lb-coated-white-color';
 const DEFAULT_PHOTO_BOX_WIDTH_IN = 4.5;
 const DEFAULT_PHOTO_BOX_HEIGHT_IN = 3.25;
+
+type BundleKinshipEdge = ArchiveBundle['kinship'][number];
+
+function isPersonArray(value: unknown): value is readonly Person[] {
+  return (
+    Array.isArray(value) &&
+    value.every((item) => typeof item === 'object' && item !== null && 'id' in item && 'full_name' in item)
+  );
+}
+
+function isKinshipEdgeArray(value: unknown): value is readonly BundleKinshipEdge[] {
+  return (
+    Array.isArray(value) &&
+    value.every(
+      (item) =>
+        typeof item === 'object' && item !== null && 'from' in item && 'to' in item && 'relation' in item
+    )
+  );
+}
+
+function extractFullArchiveAncestralContext(
+  bundle: ArchiveBundle,
+  opts: BookCompileOptions
+): {
+  readonly rawFullPeople: readonly Person[];
+  readonly rawFullKinship: readonly BundleKinshipEdge[];
+} {
+  let rawFullPeople: readonly Person[] | undefined;
+  let rawFullKinship: readonly BundleKinshipEdge[] | undefined;
+
+  if (
+    'ancestralContext' in bundle &&
+    typeof bundle.ancestralContext === 'object' &&
+    bundle.ancestralContext !== null
+  ) {
+    const ctx = bundle.ancestralContext;
+    if ('people' in ctx && isPersonArray(ctx.people)) {
+      rawFullPeople = ctx.people;
+    } else if ('fullPeople' in ctx && isPersonArray(ctx.fullPeople)) {
+      rawFullPeople = ctx.fullPeople;
+    }
+    if ('kinship' in ctx && isKinshipEdgeArray(ctx.kinship)) {
+      rawFullKinship = ctx.kinship;
+    } else if ('fullKinship' in ctx && isKinshipEdgeArray(ctx.fullKinship)) {
+      rawFullKinship = ctx.fullKinship;
+    }
+  }
+
+  if (
+    (!rawFullPeople || !rawFullKinship) &&
+    'ancestralContext' in opts &&
+    typeof opts.ancestralContext === 'object' &&
+    opts.ancestralContext !== null
+  ) {
+    const ctx = opts.ancestralContext;
+    if (!rawFullPeople && 'people' in ctx && isPersonArray(ctx.people)) {
+      rawFullPeople = ctx.people;
+    } else if (!rawFullPeople && 'fullPeople' in ctx && isPersonArray(ctx.fullPeople)) {
+      rawFullPeople = ctx.fullPeople;
+    }
+    if (!rawFullKinship && 'kinship' in ctx && isKinshipEdgeArray(ctx.kinship)) {
+      rawFullKinship = ctx.kinship;
+    } else if (!rawFullKinship && 'fullKinship' in ctx && isKinshipEdgeArray(ctx.fullKinship)) {
+      rawFullKinship = ctx.fullKinship;
+    }
+  }
+
+  if (!rawFullPeople && 'fullArchivePeople' in opts && isPersonArray(opts.fullArchivePeople)) {
+    rawFullPeople = opts.fullArchivePeople;
+  }
+  if (!rawFullKinship && 'fullArchiveKinship' in opts && isKinshipEdgeArray(opts.fullArchiveKinship)) {
+    rawFullKinship = opts.fullArchiveKinship;
+  }
+
+  return {
+    rawFullPeople: rawFullPeople ?? bundle.people,
+    rawFullKinship: rawFullKinship ?? bundle.kinship,
+  };
+}
+
+/**
+ * Simulates CSS word-boundary and `overflow-wrap: break-word` wrapping so narrow
+ * rail cells, kinship entries, captions, and event rows never underestimate line wraps.
+ */
+function countWrappedTextLines(text: string, charsPerLine: number): number {
+  const cap = Math.max(6, Math.floor(charsPerLine));
+  const cleaned = text.replace(/\s+/g, ' ').trim();
+  if (!cleaned) {
+    return 1;
+  }
+  const words = cleaned.split(' ');
+  let lines = 1;
+  let curLen = 0;
+
+  for (const word of words) {
+    const wLen = word.length;
+    if (curLen === 0) {
+      if (wLen <= cap) {
+        curLen = wLen;
+      } else {
+        const fullChunks = Math.floor(wLen / cap);
+        const rem = wLen % cap;
+        lines += rem === 0 ? fullChunks - 1 : fullChunks;
+        curLen = rem === 0 ? cap : rem;
+      }
+      continue;
+    }
+    if (curLen + 1 + wLen <= cap) {
+      curLen += 1 + wLen;
+    } else {
+      lines += 1;
+      if (wLen <= cap) {
+        curLen = wLen;
+      } else {
+        const fullChunks = Math.floor(wLen / cap);
+        const rem = wLen % cap;
+        lines += rem === 0 ? fullChunks - 1 : fullChunks;
+        curLen = rem === 0 ? cap : rem;
+      }
+    }
+  }
+
+  return Math.max(1, lines);
+}
+
+/**
+ * Enforces a strict maximum character length at a clean clause/word boundary while
+ * keeping parentheses balanced (preventing unclosed parentheticals or uncapped run-ons).
+ */
+function trimTextToClauseBoundary(raw: string, maxChars: number, ensureTrailingPeriod: boolean): string {
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.length <= maxChars) {
+    return trimmed;
+  }
+  let slice = trimmed.slice(0, maxChars);
+  const clauseMatch = Math.max(
+    slice.lastIndexOf('; '),
+    slice.lastIndexOf(' · '),
+    slice.lastIndexOf(', '),
+    slice.lastIndexOf(' — '),
+    slice.lastIndexOf(' – ')
+  );
+  if (clauseMatch >= Math.floor(maxChars * 0.55)) {
+    slice = slice.slice(0, clauseMatch);
+  } else {
+    const spIdx = slice.lastIndexOf(' ');
+    if (spIdx >= Math.floor(maxChars * 0.5)) {
+      slice = slice.slice(0, spIdx);
+    }
+  }
+  const openParens = (slice.match(/\(/g) ?? []).length;
+  const closeParens = (slice.match(/\)/g) ?? []).length;
+  if (openParens > closeParens) {
+    const lastOpen = slice.lastIndexOf('(');
+    if (lastOpen >= 24) {
+      slice = slice.slice(0, lastOpen);
+    }
+  }
+  const clean = slice
+    .replace(/[,;·:\s–—-]+$/g, '')
+    .replace(/\.+$/g, '')
+    .trim();
+  if (!clean) {
+    return trimmed.slice(0, maxChars).trim();
+  }
+  return ensureTrailingPeriod ? `${clean}.` : clean;
+}
 
 function selectScopedPeople(
   archive: RedactedBookArchive,
@@ -331,6 +499,7 @@ export function compileArchivalBook(params: CompileArchivalBookParams): Compiled
   const generatedAt = opts.generatedAtIso ?? new Date().toISOString();
   const editionYear = generatedAt.slice(0, 4) || '2026';
   const humanCompiledDate = formatLongProseDate(generatedAt);
+  const referenceYear = opts.referenceYear ?? 2026;
 
   const redacted = runBookPrivacyGate({
     bundle: params.bundle,
@@ -339,7 +508,7 @@ export function compileArchivalBook(params: CompileArchivalBookParams): Compiled
     includeLiving: opts.includeLiving,
     allowLivingPortraits: opts.allowLivingPortraits,
     acknowledgeReviewFlags: opts.acknowledgeReviewFlags,
-    referenceYear: opts.referenceYear ?? 2026,
+    referenceYear,
     dedication: opts.dedication,
   });
 
@@ -536,17 +705,30 @@ export function compileArchivalBook(params: CompileArchivalBookParams): Compiled
       ? buildChronologicalChapters(scopedPeople, redacted.kinship, redacted.events)
       : groupPeopleIntoChapters(scopedPeople, params.siteConfig);
 
+  // Full-archive ancestral context for sliced multi-volume generation depth & pedigree plates
+  // while strictly enforcing public-edition living-person privacy redaction!
+  const includeLiving = edition === 'private' && opts.includeLiving === true;
+  const { rawFullPeople, rawFullKinship } = extractFullArchiveAncestralContext(params.bundle, opts);
+  const safeFullPeople = rawFullPeople.filter(
+    (p) =>
+      includeLiving || (!p.is_living && !resolveEffectiveLiving(p, params.siteConfig.privacy, referenceYear))
+  );
+  const safeFullPersonIds = new Set(safeFullPeople.map((p) => p.id));
+  const safeFullKinship = rawFullKinship.filter(
+    (edge) => safeFullPersonIds.has(edge.from) && safeFullPersonIds.has(edge.to)
+  );
+
   // Precompute visual plates
   const generationalModel = computeGenerationalModel({
-    fullPeople: params.bundle.people,
-    fullKinship: params.bundle.kinship,
+    fullPeople: safeFullPeople,
+    fullKinship: safeFullKinship,
     scopedPeople,
     scopedKinship: redacted.kinship,
   });
   const timelineSvg = renderBookTimelineSvg(scopedPeople, params.siteConfig);
   const pedigreeChartsSet = buildAhnentafelPedigreeCharts({
-    fullPeople: params.bundle.people,
-    fullKinship: params.bundle.kinship,
+    fullPeople: safeFullPeople,
+    fullKinship: safeFullKinship,
     scopedPeople,
     scopedKinship: redacted.kinship,
     places: redacted.places,
@@ -659,22 +841,6 @@ export function compileArchivalBook(params: CompileArchivalBookParams): Compiled
     }
   };
 
-  const ensureNextIsVerso = (): void => {
-    // Next page index is pages.length + 1. Verso is even (2, 4, 6...).
-    // If pages.length is even, next page would be odd (recto), so insert a blind blank leaf if needed.
-    if (pages.length % 2 === 0) {
-      pushPage({
-        kind: 'blank-verso',
-        sectionTitle: '',
-        heading: '',
-        lines: [],
-        footnotes: [],
-        suppressRunningHead: true,
-        suppressFolio: true,
-      });
-    }
-  };
-
   // =========================================================================
   // PART I: FRONT MATTER (CMOS 17th Ed., Ch. 1 — Lowercase Roman Folios)
   // =========================================================================
@@ -694,11 +860,17 @@ export function compileArchivalBook(params: CompileArchivalBookParams): Compiled
     </div>`,
   });
 
-  // p. ii (Verso): Frontispiece (if a real archival plate exists) or Blank Verso
+  // p. ii (Verso): Frontispiece (portrait/milestone/family_photo first, falling back to archival place/headstone/scan plates) or Blank Verso
   const isAnnotatedGroupPhoto = (m: MediaItem): boolean =>
     /moomey-sr-family|albert moomey \(seated left\)|annotated|labeled|marked/i.test(
       `${m.id} ${m.caption} ${m.provenance ?? ''}`
     );
+  const isArchivalFallbackFrontispieceKind = (m: MediaItem): boolean => {
+    const kindStr: string = m.kind;
+    return (
+      kindStr === 'place' || m.kind === 'headstone' || m.kind === 'document_scan' || m.kind === 'record_scan'
+    );
+  };
   const frontispieceMedia =
     scopedMedia.find(
       (m) =>
@@ -710,7 +882,12 @@ export function compileArchivalBook(params: CompileArchivalBookParams): Compiled
       (m) =>
         isRenderableImageUri(m.file) &&
         (m.kind === 'family_photo' || m.kind === 'milestone' || m.kind === 'portrait')
-    );
+    ) ??
+    scopedMedia.find(
+      (m) =>
+        isRenderableImageUri(m.file) && !isAnnotatedGroupPhoto(m) && isArchivalFallbackFrontispieceKind(m)
+    ) ??
+    scopedMedia.find((m) => isRenderableImageUri(m.file) && !isAnnotatedGroupPhoto(m));
   if (frontispieceMedia) {
     const fpMeta = formatUniquePlateMeta(
       frontispieceMedia.caption,
@@ -738,7 +915,7 @@ export function compileArchivalBook(params: CompileArchivalBookParams): Compiled
           .map((s) => s.trim())
           .filter(Boolean)
       : [];
-    const fpPrimaryPersonId = frontispieceMedia.person_ids?.[0];
+    const fpPrimaryPersonId = frontispieceMedia.person_ids?.[0] ?? (frontispieceMedia.person_id || undefined);
     const fpSeeToken = fpPrimaryPersonId ? `see p.\u00A0{{PERSON_PG:${fpPrimaryPersonId}}}` : '';
     const fpProvParts = [...fpMetaParts, fpSeeToken].filter(Boolean);
     const fpCaption = fpProvParts.length > 0 ? `${fpDesc}. ${fpProvParts.join(' · ')}.` : `${fpDesc}.`;
@@ -870,7 +1047,6 @@ export function compileArchivalBook(params: CompileArchivalBookParams): Compiled
     suppressRunningHead: true,
     isDropFolio: true,
   });
-  ensureNextIsRecto();
 
   // Compute reconciled Gazetteer & Citation counts up front so Preface matches 100%
   const gazetteerPlaces = redacted.places
@@ -878,7 +1054,7 @@ export function compileArchivalBook(params: CompileArchivalBookParams): Compiled
     .toSorted((a, b) => a.full_name.localeCompare(b.full_name));
   const validSourceCount = redacted.sources.filter((s) => !isDraftPlaceholderSource(s)).length;
 
-  // Archival Preface & Methodology (Recto)
+  // Archival Preface & Methodology
   const prefaceRef = pushPage({
     kind: 'preface',
     sectionTitle: 'Archival Preface',
@@ -907,33 +1083,36 @@ export function compileArchivalBook(params: CompileArchivalBookParams): Compiled
         <p><strong>Genealogical Proof Standard.</strong> In keeping with the Board for Certification of Genealogists (BCG) Genealogical Proof Standard, citations distinguish original, derivative, and authored sources, and each documented life event carries an explicit evidentiary tier distinguishing direct documentary confirmation from indirect evidence or working hypotheses.</p>
       </div>
       <aside class="preface-aside">
-        <div class="rail-section-label">Archive Inventory</div>
-        <table class="metrics-ledger">
-          <thead>
-            <tr><th scope="col">Category</th><th scope="col">Count</th></tr>
-          </thead>
-          <tbody>
-            <tr><td>Documented Generations</td><td>${totalGenerations}</td></tr>
-            <tr><td>Included Ancestors</td><td>${scopedPeople.length}</td></tr>
-            <tr><td>Excluded Living Individuals</td><td>${redacted.excludedLivingPeopleCount}</td></tr>
-            <tr><td>Chronological Life Events</td><td>${scopedEvents.length}</td></tr>
-            <tr><td>Documented Historic Localities</td><td>${gazetteerPlaces.length}</td></tr>
-            <tr><td>Archival &amp; Documentary Sources</td><td>${validSourceCount}</td></tr>
-            <tr><td>Archival Plates &amp; Portraits</td><td>${scopedMedia.length}</td></tr>
-          </tbody>
-        </table>
-        <div class="rail-section-label">Evidentiary Confidence Tiers</div>
-        <ul class="confidence-list">
-          <li><span class="conf-badge conf-confirmed">Confirmed</span><span>Directly corroborated by contemporary vital, census, probate, or parish records.</span></li>
-          <li><span class="conf-badge conf-inferred">Inferred</span><span>Reasoned conclusion supported by converging indirect evidence and kinship context.</span></li>
-          <li><span class="conf-badge conf-possible">Possible</span><span>Provisional lead retained transparently for future archival verification.</span></li>
-        </ul>
+        <div class="preface-aside-block">
+          <div class="rail-section-label">Archive Inventory</div>
+          <table class="metrics-ledger">
+            <thead>
+              <tr><th scope="col">Category</th><th scope="col">Count</th></tr>
+            </thead>
+            <tbody>
+              <tr><td>Documented Generations</td><td>${totalGenerations}</td></tr>
+              <tr><td>Included Ancestors</td><td>${scopedPeople.length}</td></tr>
+              <tr><td>Excluded Living Individuals</td><td>${redacted.excludedLivingPeopleCount}</td></tr>
+              <tr><td>Chronological Life Events</td><td>${scopedEvents.length}</td></tr>
+              <tr><td>Documented Historic Localities</td><td>${gazetteerPlaces.length}</td></tr>
+              <tr><td>Archival &amp; Documentary Sources</td><td>${validSourceCount}</td></tr>
+              <tr><td>Archival Plates &amp; Portraits</td><td>${scopedMedia.length}</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <div class="preface-aside-block">
+          <div class="rail-section-label">Evidentiary Confidence Tiers</div>
+          <ul class="confidence-list">
+            <li><span class="conf-badge conf-confirmed">Confirmed</span><span>Directly corroborated by contemporary vital, census, probate, or parish records.</span></li>
+            <li><span class="conf-badge conf-inferred">Inferred</span><span>Reasoned conclusion supported by converging indirect evidence and kinship context.</span></li>
+            <li><span class="conf-badge conf-possible">Possible</span><span>Provisional lead retained transparently for future archival verification.</span></li>
+          </ul>
+        </div>
       </aside>
     </div>`,
   });
 
-  // Family Overview & Synoptic Timeline (CMOS 1.4 Recto Start)
-  ensureNextIsRecto();
+  // Family Overview & Synoptic Timeline
   const minLineageYear = Number(lifeSpanForSubtitle.earliestYear);
   const datedEvents = scopedEvents.filter((e) => {
     if (!e.edtf_date) return false;
@@ -942,13 +1121,22 @@ export function compileArchivalBook(params: CompileArchivalBookParams): Compiled
   });
   const { earliestYear, latestYear } = computeArchiveYearSpan(datedEvents, scopedPeople);
 
-  // Sample 9 representative milestones evenly across the ENTIRE documented timeline (not just first 12!)
+  // Trim-adaptive representative milestone sampling across the full documented timeline
+  const targetMilestones =
+    trimPreset === 'quarto-8.5x11'
+      ? 12
+      : trimPreset === 'trade-6x9'
+        ? 8
+        : trimPreset === 'small-9x7-landscape'
+          ? 6
+          : 9;
   const milestoneSample: typeof datedEvents = [];
-  if (datedEvents.length <= 9) {
+  if (datedEvents.length <= targetMilestones) {
     milestoneSample.push(...datedEvents);
   } else {
-    for (let i = 0; i < 9; i += 1) {
-      const idx = Math.round((i * (datedEvents.length - 1)) / 8);
+    const stepDenom = Math.max(1, targetMilestones - 1);
+    for (let i = 0; i < targetMilestones; i += 1) {
+      const idx = Math.round((i * (datedEvents.length - 1)) / stepDenom);
       const item = datedEvents[idx];
       if (item && !milestoneSample.some((x) => x.id === item.id)) {
         milestoneSample.push(item);
@@ -1025,8 +1213,7 @@ export function compileArchivalBook(params: CompileArchivalBookParams): Compiled
     htmlContent: overviewHtml,
   });
 
-  // Classical 4-Generation Horizontal Ahnentafel Pedigree Charts (starts on even VERSO for clean facing spreads!)
-  ensureNextIsVerso();
+  // Classical 4-Generation Horizontal Ahnentafel Pedigree Charts
   let pedigreeRef: {
     readonly physicalPage: number;
     readonly displayFolio: string;
@@ -1081,7 +1268,7 @@ export function compileArchivalBook(params: CompileArchivalBookParams): Compiled
       });
       pages[pIdx] = { ...pg, htmlContent: resolved };
     }
-  } else {
+  } else if (scopedPeople.length === 0) {
     pedigreeRef = pushPage({
       kind: 'pedigree',
       sectionTitle: 'Ancestor Pedigree Charts',
@@ -1108,61 +1295,50 @@ export function compileArchivalBook(params: CompileArchivalBookParams): Compiled
   const dossierPageIndicesByPersonId = new Map<string, number>();
   const placeBodyPagesMap = new Map<string, Set<number>>();
   const chapterSummaries: BookChapterSummary[] = [];
+  const allDossierDisplayedMediaIds = new Set<string>();
 
   let globalDossierNum = 0;
   let globalPlateNum = 0;
 
-  // Compute trim-aware pagination budgets so 6x9 Trade, 8.5x11 Quarto, 9x7 Compact, and 11x8.5 Landscape never clip
+  // Compute exact trim-aware live box geometry (matching bookStyles.ts gutter & rail predicates 1:1!)
+  const presetDims = BOOK_TRIM_PRESETS[trimPreset];
+  const isNarrowPortraitTrim = presetDims.trimWidthIn <= 6.8;
+  const isMediumWidthTrim = presetDims.trimWidthIn <= 8.8;
+  const isCompactLandscapeTrim = presetDims.trimHeightIn <= 7.5;
+  const isTallPortraitTrim = presetDims.trimHeightIn >= 10.5;
+  const isMidLandscapeTrim = !isCompactLandscapeTrim && presetDims.trimHeightIn < 8.2;
+
+  const conservativePageEstimate = Math.max(
+    24,
+    scopedPeople.length * (isNarrowPortraitTrim ? 15 : isCompactLandscapeTrim ? 14 : 9) + 48
+  );
   const previewGeom = computeInteriorGeometry({
     trimPreset,
     binding,
     paperStock,
-    interiorPageCount: Math.max(24, scopedPeople.length * 2 + 16),
+    interiorPageCount: conservativePageEstimate,
   });
-  const isNarrowPortraitTrim = previewGeom.trimWidthIn <= 6.8;
-  const isCompactLandscapeTrim = previewGeom.trimHeightIn <= 7.5;
-  const isTallPortraitTrim = previewGeom.trimHeightIn >= 10.5;
-  const isMidLandscapeTrim = !isCompactLandscapeTrim && previewGeom.trimHeightIn < 8.2;
 
-  const railMaxPt = isNarrowPortraitTrim
-    ? 235
-    : isCompactLandscapeTrim
-      ? 175
-      : isTallPortraitTrim
-        ? 390
-        : 255;
-  const openerCharsPerLine = isNarrowPortraitTrim
-    ? 37
-    : isCompactLandscapeTrim
-      ? 54
-      : isTallPortraitTrim
-        ? 58
-        : 74;
-  const openerEventDescCharsPerLine = isNarrowPortraitTrim
-    ? 23
-    : isCompactLandscapeTrim
-      ? 34
-      : isTallPortraitTrim
-        ? 38
-        : 50;
-  const openerMainBudgetPt = isNarrowPortraitTrim
-    ? 342
-    : isCompactLandscapeTrim
-      ? 258
-      : isTallPortraitTrim
-        ? 515
-        : isMidLandscapeTrim
-          ? 324
-          : 364;
-  const unillustratedOpenerBudgetPt = isNarrowPortraitTrim
-    ? 388
-    : isCompactLandscapeTrim
-      ? 294
-      : isTallPortraitTrim
-        ? 560
-        : isMidLandscapeTrim
-          ? 360
-          : 402;
+  const innerMarginIn = Math.max(previewGeom.insideGutterIn, isNarrowPortraitTrim ? 0.65 : 0.875);
+  const outerMarginIn = isNarrowPortraitTrim ? 0.55 : isMediumWidthTrim ? 0.68 : 0.825;
+  const topMarginIn = isCompactLandscapeTrim ? 0.66 : isNarrowPortraitTrim ? 0.68 : 0.78;
+  const bottomMarginIn = isCompactLandscapeTrim ? 0.82 : isNarrowPortraitTrim ? 0.84 : 0.96;
+
+  const liveContentHeightPt = (previewGeom.trimHeightIn - topMarginIn - bottomMarginIn) * 72;
+  const liveContentWidthPt = (previewGeom.trimWidthIn - innerMarginIn - outerMarginIn) * 72;
+
+  const railOuterWidthIn = isNarrowPortraitTrim ? 1.58 : isMediumWidthTrim ? 2.36 : 3.04;
+  const railPadRightIn = isNarrowPortraitTrim ? 0.14 : 0.24;
+  const dossierGapIn = isNarrowPortraitTrim ? 0.18 : isMediumWidthTrim ? 0.28 : 0.36;
+
+  const railInnerWidthPt = (railOuterWidthIn - railPadRightIn) * 72 - 0.6;
+  const mainWidthPt = liveContentWidthPt - (railOuterWidthIn + dossierGapIn) * 72;
+  const railGapPt = isNarrowPortraitTrim ? 6.0 : 9.0;
+  const railLabelPt = isNarrowPortraitTrim ? 16.0 : 17.5;
+
+  const railMaxBudgetPt = liveContentHeightPt - (isTallPortraitTrim ? 14.0 : 13.0);
+  const mainMaxBudgetPt = liveContentHeightPt - (isTallPortraitTrim ? 15.0 : 14.0);
+
   const continuationMaxColPt = isNarrowPortraitTrim
     ? 428
     : isCompactLandscapeTrim
@@ -1191,6 +1367,38 @@ export function compileArchivalBook(params: CompileArchivalBookParams): Compiled
       : isTallPortraitTrim
         ? 66
         : 48;
+
+  const lookupMediaDims = (fileUri: string): ImageDimensions | null => {
+    const map = opts.imageDimensionsByFile;
+    if (map) {
+      const direct = map[fileUri];
+      if (direct && direct.widthPx > 0 && direct.heightPx > 0) {
+        return {
+          width: direct.widthPx,
+          height: direct.heightPx,
+          aspectRatio: Number((direct.widthPx / direct.heightPx).toFixed(3)),
+        };
+      }
+      const cleanPath = fileUri.split('?')[0] ?? fileUri;
+      const lastSlash = cleanPath.lastIndexOf('/');
+      const rawBase = lastSlash >= 0 ? cleanPath.slice(lastSlash + 1) : cleanPath;
+      let decodedBase = rawBase;
+      try {
+        decodedBase = decodeURIComponent(rawBase);
+      } catch {
+        decodedBase = rawBase;
+      }
+      const byBase = map[decodedBase] ?? map[rawBase];
+      if (byBase && byBase.widthPx > 0 && byBase.heightPx > 0) {
+        return {
+          width: byBase.widthPx,
+          height: byBase.heightPx,
+          aspectRatio: Number((byBase.widthPx / byBase.heightPx).toFixed(3)),
+        };
+      }
+    }
+    return parseImageDataUriDimensions(fileUri);
+  };
 
   // Precompile O(1) given-name token lookup + single alternation regex for narrative place cross-references
   const givenNameTokenSet = new Set<string>();
@@ -1244,16 +1452,114 @@ export function compileArchivalBook(params: CompileArchivalBookParams): Compiled
     }
   }
 
-  const renderInlineProofExhibitHtml = (
+  const prepareProofExhibitText = (
     ex: SelectedInlineProofExhibit,
     variant: 'rail' | 'opener' | 'continuation'
-  ): string => {
-    const cleanCap = formatInlineProofCaption(ex.media.caption || `${ex.media.kind.replaceAll('_', ' ')}`);
-    const metaLine = formatUniquePlateMeta(ex.media.caption, ex.media.date_edtf, ex.media.provenance)
+  ): {
+    readonly cleanCap: string;
+    readonly metaLine: string;
+    readonly figPlainText: string;
+  } => {
+    const maxCapChars =
+      variant === 'rail'
+        ? isNarrowPortraitTrim || isCompactLandscapeTrim
+          ? 148
+          : 205
+        : variant === 'opener'
+          ? isNarrowPortraitTrim
+            ? 170
+            : isCompactLandscapeTrim
+              ? 195
+              : 265
+          : isNarrowPortraitTrim || isCompactLandscapeTrim
+            ? 240
+            : 320;
+    const maxProvChars =
+      variant === 'rail'
+        ? isNarrowPortraitTrim || isCompactLandscapeTrim
+          ? 86
+          : 132
+        : variant === 'opener'
+          ? isNarrowPortraitTrim
+            ? 96
+            : 145
+          : 185;
+
+    const baseCap = formatInlineProofCaption(
+      ex.media.caption || `${ex.media.kind.replaceAll('_', ' ')}`,
+      maxCapChars
+    );
+    const cleanCap = trimTextToClauseBoundary(baseCap, maxCapChars + 12, true);
+
+    const rawMeta = formatUniquePlateMeta(ex.media.caption, ex.media.date_edtf, ex.media.provenance)
       .replace(/,?\s*\b(?:IO_)?[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi, '')
       .replace(/\b(leaves|pp\.?|pages|fols?\.?)\s+(\d+)-(\d+)\b/gi, '$1 $2–$3')
       .replace(/,\s*$/, '')
       .trim();
+    const metaLine = trimTextToClauseBoundary(rawMeta, maxProvChars, false);
+    const noteText =
+      ex.footnoteNums.length > 0
+        ? ` · ${ex.footnoteNums.length === 1 ? 'Note' : 'Notes'} ${ex.footnoteNums.join(', ')}`
+        : '';
+    const figPlainText = `Fig.\u00A0${ex.figNum}${noteText}`;
+
+    return { cleanCap, metaLine, figPlainText };
+  };
+
+  const estimateRailProofExhibitPt = (ex: SelectedInlineProofExhibit): number => {
+    const { cleanCap, metaLine, figPlainText } = prepareProofExhibitText(ex, 'rail');
+    const innerW = Math.max(64, railInnerWidthPt - 14.0);
+    const maxImgH = isCompactLandscapeTrim ? 104.4 : 131.04;
+    const imgH = Math.min(maxImgH, innerW / Math.max(0.45, ex.aspectRatio)) + 1.0;
+    const figPt = countWrappedTextLines(figPlainText, Math.max(10, Math.floor(innerW / 4.7))) * 9.2;
+    const provPt = metaLine
+      ? 1.5 + countWrappedTextLines(metaLine, Math.max(12, Math.floor(innerW / 3.95))) * 8.3
+      : 0;
+    const capPt = 3.5 + countWrappedTextLines(cleanCap, Math.max(12, Math.floor(innerW / 3.85))) * 10.5;
+    return railGapPt + 14.5 + imgH + 9.5 + figPt + provPt + capPt;
+  };
+
+  const estimateOpenerMainProofExhibitPt = (ex: SelectedInlineProofExhibit): number => {
+    const { cleanCap, metaLine, figPlainText } = prepareProofExhibitText(ex, 'opener');
+    const marginTop = isNarrowPortraitTrim ? 5.5 : 8.0;
+    if (ex.layout === 'portrait-card') {
+      const padY = isNarrowPortraitTrim ? 11.0 : 14.0;
+      const padX = isNarrowPortraitTrim ? 14.0 : 17.0;
+      const gap = isNarrowPortraitTrim ? 7.0 : 10.0;
+      const maxImgW = isNarrowPortraitTrim ? 93.6 : 154.8;
+      const maxImgH = isNarrowPortraitTrim ? 77.76 : 106.56;
+      const ar = Math.max(0.45, ex.aspectRatio);
+      const scaleH = Math.min(maxImgH, maxImgW / ar);
+      const imgH = scaleH + 1.0;
+      const imgW = Math.min(maxImgW, scaleH * ar) + 1.0;
+      const sideCapW = Math.max(68, mainWidthPt - padX - imgW - gap);
+      const figPt = countWrappedTextLines(figPlainText, Math.max(10, Math.floor(sideCapW / 4.7))) * 9.2;
+      const provPt = metaLine
+        ? 1.5 + countWrappedTextLines(metaLine, Math.max(12, Math.floor(sideCapW / 3.95))) * 8.3
+        : 0;
+      const capPt = 3.5 + countWrappedTextLines(cleanCap, Math.max(12, Math.floor(sideCapW / 3.85))) * 10.5;
+      const sideTextPt = figPt + provPt + 4.5 + capPt;
+      return marginTop + padY + Math.max(imgH, sideTextPt);
+    }
+
+    const padY = isNarrowPortraitTrim ? 10.5 : 13.5;
+    const padX = isNarrowPortraitTrim ? 14.0 : 17.0;
+    const innerW = Math.max(96, mainWidthPt - padX);
+    const maxImgH = isNarrowPortraitTrim ? 64.8 : isCompactLandscapeTrim ? 75.6 : 92.16;
+    const imgH = Math.min(maxImgH, innerW / Math.max(0.65, ex.aspectRatio)) + 1.0;
+    const figPt = countWrappedTextLines(figPlainText, Math.max(12, Math.floor(innerW / 4.7))) * 9.2;
+    const provPt = metaLine
+      ? 1.5 + countWrappedTextLines(metaLine, Math.max(14, Math.floor(innerW / 3.95))) * 8.3
+      : 0;
+    const capPt = 3.5 + countWrappedTextLines(cleanCap, Math.max(14, Math.floor(innerW / 3.85))) * 10.5;
+    return marginTop + padY + imgH + 9.5 + figPt + provPt + capPt;
+  };
+
+  const renderInlineProofExhibitHtml = (
+    ex: SelectedInlineProofExhibit,
+    variant: 'rail' | 'opener' | 'continuation'
+  ): string => {
+    const { cleanCap, metaLine } = prepareProofExhibitText(ex, variant);
     const noteLabel =
       ex.footnoteNums.length > 0
         ? ` · <span class="proof-exhibit-note">${ex.footnoteNums.length === 1 ? 'Note' : 'Notes'} ${ex.footnoteNums.join(', ')}</span>`
@@ -1297,6 +1603,97 @@ export function compileArchivalBook(params: CompileArchivalBookParams): Compiled
       /\((\d{4}–\d{4})\)/g,
       '<span class="nowrap">($1)</span>'
     );
+
+    const isSmallChapterCohort = chapter.people.length > 0 && chapter.people.length <= 6;
+    const chapterRosterBodyHtml = isSmallChapterCohort
+      ? `<div class="chapter-roster-cards${chapter.people.length <= 3 ? ' roster-cards-single' : ''}">
+          ${chapter.people
+            .map((p, pIdx) => {
+              const pName = cleanPersonDisplayName(p.full_name);
+              const life = formatDeceasedLifespan(p).replace('Dates unknown', 'n.d.');
+              const pGen = generationalModel.displayGenerationByPersonId.get(p.id) ?? 1;
+              const pEvents = eventsByPersonId.get(p.id) ?? [];
+              const pBirthYrMatch = p.birth_edtf ? /(\d{4})/.exec(p.birth_edtf) : null;
+              const pBirthYr = pBirthYrMatch ? Number(pBirthYrMatch[1]) : null;
+              const pOwnEvents = pBirthYr
+                ? pEvents.filter((ev) => {
+                    const m = ev.edtf_date ? /(\d{4})/.exec(ev.edtf_date) : null;
+                    const y = m ? Number(m[1]) : ev.year;
+                    return !(typeof y === 'number' && y < pBirthYr - 1);
+                  })
+                : pEvents;
+              const pDedupedEvents = deduplicateChronologicalEvents(pOwnEvents);
+              const pPlaceId = p.primary_place_id ?? pEvents.find((e) => e.place_id)?.place_id;
+              const rawPlace = pPlaceId ? (placeById.get(pPlaceId)?.full_name ?? '') : '';
+              const cleanPlace = rawPlace
+                ? restoreNordicPlaceDiacritics(
+                    typographize(
+                      rawPlace.replace(/,\s*(?:United States(?: of America)?|U\.S\.A\.|USA)$/i, '').trim()
+                    )
+                  )
+                : '';
+              const pDedicatedNar = dedicatedNarrativesByPersonId.get(p.id)?.[0];
+              const pSharedNar = sharedNarrativesByPersonId.get(p.id)?.[0];
+              const pNar = pDedicatedNar ?? pSharedNar;
+              let narNote = '';
+              if (pNar) {
+                const colonIdx = pNar.title.indexOf(':');
+                if (colonIdx > 0 && colonIdx + 1 < pNar.title.length) {
+                  narNote = trimTextToClauseBoundary(
+                    restoreNordicPlaceDiacritics(typographize(pNar.title.slice(colonIdx + 1).trim())),
+                    88,
+                    false
+                  );
+                } else if (!pNar.title.toLowerCase().includes(pName.toLowerCase())) {
+                  narNote = trimTextToClauseBoundary(
+                    restoreNordicPlaceDiacritics(typographize(pNar.title)),
+                    88,
+                    false
+                  );
+                } else {
+                  narNote = 'Biographical dossier & archival narrative';
+                }
+              } else if (
+                'bio_summary' in p &&
+                typeof p.bio_summary === 'string' &&
+                p.bio_summary.trim().length > 0
+              ) {
+                narNote = 'Biographical summary';
+              }
+              const metaSegments = [
+                `Generation ${toRomanUpper(pGen)}`,
+                ...(cleanPlace ? [cleanPlace] : []),
+                ...(pDedupedEvents.length > 0 ? [pluralize(pDedupedEvents.length, 'documented event')] : []),
+                ...(narNote ? [narNote] : []),
+              ];
+              return `<div class="roster-card">
+                <div class="roster-card-head">
+                  <span class="roster-name">${globalDossierNum + pIdx + 1}. ${escapeHtml(pName)}</span>
+                  <span class="roster-dates">${escapeHtml(life)}<span class="kinship-pg">{{PG:${p.id}}}</span></span>
+                </div>
+                <div class="roster-card-meta">${metaSegments.map((seg) => escapeHtml(seg)).join('<span class="middot">·</span>')}</div>
+              </div>`;
+            })
+            .join('')}
+        </div>`
+      : `<div class="chapter-roster-grid">
+          ${chapter.people
+            .slice(0, maxChapterRosterRows)
+            .map((p) => {
+              const life = formatDeceasedLifespan(p).replace('Dates unknown', 'n.d.');
+              return `<div class="roster-row">
+                <span class="roster-name">${escapeHtml(cleanPersonDisplayName(p.full_name))}</span>
+                <span class="roster-dates">${escapeHtml(life)}</span>
+              </div>`;
+            })
+            .join('')}
+        </div>
+        ${
+          chapter.people.length > maxChapterRosterRows
+            ? `<p style="margin:6pt 0 0;font-size:7.6pt;font-style:italic;color:#6B6458;text-indent:0;">…and ${pluralize(chapter.people.length - maxChapterRosterRows, 'additional biographical dossier')} in this chapter.</p>`
+            : ''
+        }`;
+
     const openerRef = pushPage({
       kind: 'chapter-opener',
       sectionTitle: `Chapter ${chapterRoman} · ${chapter.title}`,
@@ -1315,23 +1712,7 @@ export function compileArchivalBook(params: CompileArchivalBookParams): Compiled
         </div>
         <div class="chapter-roster-box">
           <div class="chapter-roster-title">Biographical Dossiers in This Chapter (${pluralize(chapter.people.length, 'Individual')})</div>
-          <div class="chapter-roster-grid">
-            ${chapter.people
-              .slice(0, maxChapterRosterRows)
-              .map((p) => {
-                const life = formatDeceasedLifespan(p).replace('Dates unknown', 'n.d.');
-                return `<div class="roster-row">
-                  <span class="roster-name">${escapeHtml(cleanPersonDisplayName(p.full_name))}</span>
-                  <span class="roster-dates">${escapeHtml(life)}</span>
-                </div>`;
-              })
-              .join('')}
-          </div>
-          ${
-            chapter.people.length > maxChapterRosterRows
-              ? `<p style="margin:6pt 0 0;font-size:7.6pt;font-style:italic;color:#6B6458;text-indent:0;">…and ${pluralize(chapter.people.length - maxChapterRosterRows, 'additional biographical dossier')} in this chapter.</p>`
-              : ''
-          }
+          ${chapterRosterBodyHtml}
         </div>
       </div>`,
     });
@@ -1352,7 +1733,7 @@ export function compileArchivalBook(params: CompileArchivalBookParams): Compiled
       const personMedia = mediaByPersonId.get(person.id) ?? [];
       chapterMediaCount += personMedia.length;
 
-      // Primary portrait cameo (portrait first, else renderable photo)
+      // Primary portrait cameo (portrait first, else renderable person.portrait_url)
       const cameoMedia =
         personMedia.find((m) => m.kind === 'portrait' && isRenderableImageUri(m.file)) ??
         (person.portrait_url && isRenderableImageUri(person.portrait_url)
@@ -1363,6 +1744,14 @@ export function compileArchivalBook(params: CompileArchivalBookParams): Compiled
               kind: 'portrait',
             } as MediaItem)
           : undefined);
+      if (cameoMedia) {
+        allDossierDisplayedMediaIds.add(cameoMedia.id);
+        for (const sm of scopedMedia) {
+          if (sm.file === cameoMedia.file) {
+            allDossierDisplayedMediaIds.add(sm.id);
+          }
+        }
+      }
 
       // Vital records extraction
       const isPrimarySubject = (e: (typeof personEvents)[number]): boolean =>
@@ -1386,33 +1775,77 @@ export function compileArchivalBook(params: CompileArchivalBookParams): Compiled
       const firstPlaceId = personEvents.find((e) => e.place_id)?.place_id;
       const primaryPlace = firstPlaceId ? (placeById.get(firstPlaceId)?.full_name ?? '') : '';
 
-      // Collect narrative paragraphs & citations
+      const birthLine = [formatArchivalDate(person.birth_edtf), birthPlace ? typographize(birthPlace) : '']
+        .filter(Boolean)
+        .join(' · ');
+      const deathLine = [formatArchivalDate(person.death_edtf), deathPlace ? typographize(deathPlace) : '']
+        .filter(Boolean)
+        .join(' · ');
+
+      // Compute exact `.dossier-banner` height (accounting for 2-line flex wrap on narrow/long names)
+      const nameFontPt = isNarrowPortraitTrim ? 16 : 19;
+      const nameLinePt = nameFontPt * 1.15;
+      const lifeFontPt = isNarrowPortraitTrim ? 9.2 : 10.5;
+      const lifeLinePt = lifeFontPt * 1.22;
+      const bannerNamePlain = `${globalDossierNum}. ${cleanName}`;
+      const bannerLifePlain = `Generation ${toRomanUpper(gen)} · ${lifespan}`;
+      const estBannerNameW = bannerNamePlain.length * 0.53 * nameFontPt;
+      const estBannerLifeW = bannerLifePlain.length * 0.49 * lifeFontPt;
+      const bannerChromePt = (isNarrowPortraitTrim ? 4.5 + 6.5 : 6.0 + 9.0) + 0.75;
+      const bannerPt =
+        estBannerNameW + 10 + estBannerLifeW <= mainWidthPt
+          ? nameLinePt + bannerChromePt
+          : Math.max(1, Math.ceil(estBannerNameW / mainWidthPt)) * nameLinePt +
+            4.0 +
+            lifeLinePt +
+            bannerChromePt;
+
+      // Exact `.dossier-main` block height estimators
+      const proseFontPt = isNarrowPortraitTrim ? 9.4 : 10.0;
+      const proseLinePt = isNarrowPortraitTrim ? 14.0 : 14.9;
+      const proseCpl = Math.max(24, Math.floor(mainWidthPt / (0.5 * proseFontPt)));
+      const subheadCpl = Math.max(18, Math.floor(mainWidthPt / (0.62 * 8.6)));
+      const quoteFontPt = isNarrowPortraitTrim ? 8.8 : 9.3;
+      const quoteLinePt = isNarrowPortraitTrim ? 12.8 : 13.5;
+      const quoteCpl = Math.max(18, Math.floor(Math.max(90, mainWidthPt - 22) / (0.5 * quoteFontPt)));
+
+      const estimateSubheadPt = (text: string): number =>
+        11.5 + countWrappedTextLines(text, subheadCpl) * 11.3;
+      const estimateMainBlockPt = (blk: RenderedNarrativeBlock): number => {
+        if (blk.kind === 'heading') {
+          return estimateSubheadPt(blk.plainText);
+        }
+        if (blk.kind === 'blockquote') {
+          return 11.5 + countWrappedTextLines(blk.plainText, quoteCpl) * quoteLinePt;
+        }
+        return countWrappedTextLines(`Indent ${blk.plainText}`, proseCpl) * proseLinePt;
+      };
+
+      // Collect bio_summary & narrative structured blocks
       const narrativeHtmlBlocks: string[] = [];
       const plainNarrativeLines: string[] = [];
       let usedDropCap = false;
+      let bioSummaryPt = 0;
 
       const bioText =
-        typeof (person as { readonly bio_summary?: unknown }).bio_summary === 'string'
-          ? ((person as { readonly bio_summary?: string }).bio_summary ?? '').trim()
-          : '';
+        'bio_summary' in person && typeof person.bio_summary === 'string' ? person.bio_summary.trim() : '';
       if (bioText) {
-        const blocks = renderMarkdownParagraphsHtml(bioText, { dropCapFirst: true });
-        narrativeHtmlBlocks.push(...blocks);
-        usedDropCap = blocks.length > 0;
+        const bioStructured = renderMarkdownBlocksWithProofs(bioText, { dropCapFirst: true });
+        narrativeHtmlBlocks.push(...bioStructured.map((b) => b.html));
+        bioSummaryPt = bioStructured.reduce((acc, b) => acc + estimateMainBlockPt(b), 0);
+        usedDropCap = bioStructured.length > 0;
         plainNarrativeLines.push(stripMarkdownToPlain(bioText));
       }
 
+      // Parse primary narrative blocks FIRST so inline narrative footnotes register before event-only footnotes
+      const primaryNar = personNarratives[0];
       let allNarStructuredBlocks: RenderedNarrativeBlock[] = [];
-      let openingBlockCount = 2;
-      const continuationBioBlocks: RenderedNarrativeBlock[] = [];
-      let continuationBioTitle = '';
-      for (const nar of personNarratives.slice(0, 1)) {
-        const citeNums = nar.source_ids
+      if (primaryNar) {
+        const citeNums = primaryNar.source_ids
           .map((sid) => registerSource(sid))
           .filter((n): n is number => n !== null);
         const citeSup = citeNums.length > 0 ? citeNums.toSorted((a, b) => a - b).join(',') : undefined;
-        // Strip Markdown tables/rules that do not belong inside flowing print paragraphs
-        const cleanedMd = nar.body_md
+        const cleanedMd = primaryNar.body_md
           .split(/\r?\n/)
           .filter((ln) => !/^\s*\|/.test(ln) && !/^\s*---+$/.test(ln))
           .join('\n');
@@ -1422,28 +1855,229 @@ export function compileArchivalBook(params: CompileArchivalBookParams): Compiled
           resolveFootnote: (sid) => registerSource(sid),
           stripLeadingH1: true,
         });
-        // Never orphan a heading at the end of the opener (e.g. if block 0 is heading + block 1 is para, take 2; if block 1 is heading, take 1)
-        openingBlockCount = Math.min(2, allNarStructuredBlocks.length);
-        if (openingBlockCount === 2 && allNarStructuredBlocks[1]?.kind === 'heading') {
-          openingBlockCount = 1;
+      }
+
+      // Pre-filter, deduplicate, and pre-format ALL chronological life events up front so exact wrapped
+      // row heights and Full-Fit Override budgets match the rendered DOM 1-to-1!
+      const birthYrMatch = person.birth_edtf ? /(\d{4})/.exec(person.birth_edtf) : null;
+      const personBirthYear = birthYrMatch ? Number(birthYrMatch[1]) : null;
+      const ownTimelineEvents = personBirthYear
+        ? personEvents.filter((ev) => {
+            const evStartMatch = ev.edtf_date ? /(\d{4})/.exec(ev.edtf_date) : null;
+            const evStartYear = evStartMatch ? Number(evStartMatch[1]) : ev.year;
+            if (typeof evStartYear === 'number' && evStartYear < personBirthYear - 1) return false;
+            return true;
+          })
+        : personEvents;
+      const dedupedEvents = deduplicateChronologicalEvents(ownTimelineEvents);
+
+      const evDateColPt = isNarrowPortraitTrim ? 56.16 : 80.64;
+      const evGapPt = isNarrowPortraitTrim ? 5.0 : 8.0;
+      const evBadgeWidthPt = isNarrowPortraitTrim ? 45.0 : 53.0;
+      const evDescWidthPt = Math.max(70, mainWidthPt - evDateColPt - 2 * evGapPt - evBadgeWidthPt);
+      const evFontPt = isNarrowPortraitTrim ? 8.1 : 8.6;
+      const evLinePt = isNarrowPortraitTrim ? 10.65 : 11.75;
+      const evDescCpl = Math.max(13, Math.floor(evDescWidthPt / (0.5 * evFontPt)));
+      const evDateCpl = isNarrowPortraitTrim ? 13 : 17;
+      const evDateLinePt = isNarrowPortraitTrim ? 9.0 : 10.0;
+      const evPadBorderPt = isNarrowPortraitTrim ? 6.2 : 7.6;
+      const timelineHeadPt = 7.0 + railLabelPt;
+      const overflowNoticePt =
+        4.0 +
+        countWrappedTextLines(
+          'Additional life events continue on p. 999 (99 additional events recorded).',
+          Math.max(20, Math.floor(mainWidthPt / 3.85))
+        ) *
+          10.4;
+
+      const formattedEvents = dedupedEvents.map((ev) => {
+        const dateStr = formatArchivalDate(ev.edtf_date) || 'Undated';
+        const placeObj = ev.place_id ? placeById.get(ev.place_id) : undefined;
+        const placeName = placeObj?.name ?? '';
+        const cleanPlName = placeName ? typographize(placeName.replace(/\s*\([^)]*\)/g, '').trim()) : '';
+        const baseCounty = cleanPlName.replace(/\s+County$/i, '').trim();
+        let evTitle = typographize(ev.title)
+          .replace(/\bresided in Rural\b/gi, 'resided in rural township')
+          .replace(/\bResided in\b/g, 'resided in')
+          .replace(/\bGraduated from\b/g, 'graduated from')
+          .replace(/\bAttended\b/g, 'attended');
+        if (
+          cleanPlName &&
+          baseCounty &&
+          baseCounty !== cleanPlName &&
+          evTitle.toLowerCase().endsWith(`in ${baseCounty.toLowerCase()}`)
+        ) {
+          evTitle = `${evTitle.slice(0, evTitle.length - baseCounty.length)}${cleanPlName}`;
         }
+        const showPlace =
+          Boolean(cleanPlName) &&
+          !evTitle.toLowerCase().includes(cleanPlName.toLowerCase()) &&
+          !(baseCounty && baseCounty.length >= 4 && evTitle.toLowerCase().includes(baseCounty.toLowerCase()));
+        const citeNums = ev.sources
+          .map((s) => registerSource(s.source_id))
+          .filter((n): n is number => n !== null);
+        const compactRefs = citeNums.length > 0 ? formatCompactNoteRefs(citeNums) : '';
+        const badge = formatConfidenceBadge(ev.sources[0]?.confidence);
+        const html = `<div class="event-row">
+          <span class="event-date">${escapeHtml(dateStr)}</span>
+          <span class="event-desc">${escapeHtml(evTitle)}${showPlace ? ` — <span class="event-place">${escapeHtml(cleanPlName)}</span>` : ''}${compactRefs ? `<sup class="cite-ref">${compactRefs}</sup>` : ''}</span>
+          <span class="conf-badge conf-${badge.tier}">${badge.label}</span>
+        </div>`;
+
+        const plainTitle = typographize(ev.title);
+        const plainSuffix =
+          placeName && !plainTitle.toLowerCase().includes(placeName.toLowerCase())
+            ? ` — ${typographize(placeName)}`
+            : '';
+        const plainLine = `• ${dateStr}: ${plainTitle}${plainSuffix}`;
+
+        const fullDescForWrap = `${evTitle}${showPlace ? ` — ${cleanPlName}` : ''}${compactRefs ? ` ${compactRefs}` : ''}`;
+        const descLines = countWrappedTextLines(fullDescForWrap, evDescCpl);
+        const dateLines = countWrappedTextLines(dateStr, evDateCpl);
+        const rowPt = Math.max(dateLines * evDateLinePt, descLines * evLinePt) + evPadBorderPt;
+
+        return {
+          html,
+          plainLine,
+          citeNums,
+          rowPt,
+        };
+      });
+
+      // Solve trim-aware `openingBlockCount` (up to 3 prose paragraphs on Quarto when short,
+      // full-biography absorption when all prose + events fit, and stepping down to 1 paragraph on
+      // compact trims when Paragraph 1 + Paragraph 2 would overflow!).
+      let openingBlockCount = 0;
+      let openingProsePt = bioSummaryPt;
+      const continuationBioBlocks: RenderedNarrativeBlock[] = [];
+      let continuationBioTitle = '';
+
+      if (primaryNar && allNarStructuredBlocks.length > 0) {
+        const titleDuplicatesPerson = primaryNar.title.toLowerCase().includes(cleanName.toLowerCase());
+        const syntheticTitlePt =
+          !titleDuplicatesPerson && allNarStructuredBlocks[0]?.kind !== 'heading'
+            ? estimateSubheadPt(typographize(primaryNar.title))
+            : 0;
+
+        // Group blocks into atomic [optional-headings..., proseBlock] units so headings never orphan
+        const atomicUnits: Array<{
+          readonly endIndex: number;
+          readonly unitPt: number;
+          readonly plainLen: number;
+        }> = [];
+        {
+          let pendingPt = 0;
+          for (let bi = 0; bi < allNarStructuredBlocks.length; bi += 1) {
+            const blk = allNarStructuredBlocks[bi];
+            if (!blk) continue;
+            const bPt = estimateMainBlockPt(blk);
+            if (blk.kind === 'heading') {
+              pendingPt += bPt;
+            } else {
+              atomicUnits.push({
+                endIndex: bi + 1,
+                unitPt: pendingPt + bPt,
+                plainLen: blk.plainText.length,
+              });
+              pendingPt = 0;
+            }
+          }
+        }
+
+        const totalAllEventsPt =
+          formattedEvents.length > 0
+            ? timelineHeadPt + formattedEvents.reduce((acc, e) => acc + e.rowPt, 0)
+            : 0;
+        const totalAllBioProsePt =
+          bioSummaryPt + syntheticTitlePt + atomicUnits.reduce((acc, u) => acc + u.unitPt, 0);
+        const hasAnyInlineProofCandidate =
+          allNarStructuredBlocks.some((b) => b.proofRefs.length > 0) ||
+          personMedia.some(
+            (m) => m.id !== cameoMedia?.id && m.kind !== 'portrait' && isRenderableImageUri(m.file)
+          );
+
+        if (
+          atomicUnits.length > 0 &&
+          !hasAnyInlineProofCandidate &&
+          bannerPt + totalAllBioProsePt + totalAllEventsPt <= mainMaxBudgetPt
+        ) {
+          // Full-biography absorption override: every paragraph and every event fits on the opener!
+          const lastUnit = atomicUnits[atomicUnits.length - 1];
+          openingBlockCount = lastUnit ? lastUnit.endIndex : 0;
+          openingProsePt = totalAllBioProsePt;
+        } else if (atomicUnits.length > 0) {
+          const minEventsReserveCount = Math.min(2, formattedEvents.length);
+          const minTimelineReservePt =
+            formattedEvents.length === 0
+              ? 0
+              : timelineHeadPt +
+                formattedEvents.slice(0, minEventsReserveCount).reduce((acc, e) => acc + e.rowPt, 0) +
+                (formattedEvents.length > minEventsReserveCount ? overflowNoticePt : 0);
+          const hardProseMaxPt = mainMaxBudgetPt - bannerPt - minTimelineReservePt;
+          const thirdParaTargetCapPt = formattedEvents.length > 4 ? 405 : 475;
+          const maxProseUnits = isTallPortraitTrim ? 3 : 2;
+
+          let curPt = bioSummaryPt + syntheticTitlePt;
+          let acceptedUnits = 0;
+          for (let ui = 0; ui < atomicUnits.length; ui += 1) {
+            const unit = atomicUnits[ui];
+            if (!unit) continue;
+            if (acceptedUnits === 0) {
+              if (bioSummaryPt > 0 && curPt + unit.unitPt > hardProseMaxPt) {
+                break;
+              }
+              curPt += unit.unitPt;
+              openingBlockCount = unit.endIndex;
+              acceptedUnits += 1;
+              continue;
+            }
+            if (acceptedUnits >= maxProseUnits) {
+              break;
+            }
+            const unitCapPt =
+              acceptedUnits >= 2 ? Math.min(hardProseMaxPt, thirdParaTargetCapPt) : hardProseMaxPt;
+            if (curPt + unit.unitPt > unitCapPt) {
+              break;
+            }
+            // Anti-orphan guard for 3rd paragraph on Quarto: never strand a single tiny trailing paragraph alone
+            if (acceptedUnits === 2 && primaryNar.subject_person_id === person.id) {
+              const remUnits = atomicUnits.slice(ui + 1);
+              if (remUnits.length === 1 && (remUnits[0]?.plainLen ?? 0) < 380) {
+                break;
+              }
+            }
+            curPt += unit.unitPt;
+            openingBlockCount = unit.endIndex;
+            acceptedUnits += 1;
+          }
+          openingProsePt = acceptedUnits > 0 ? curPt : bioSummaryPt;
+        } else {
+          // Edge case: narrative contained only a heading
+          openingBlockCount = bioSummaryPt === 0 ? Math.min(1, allNarStructuredBlocks.length) : 0;
+        }
+
+        while (openingBlockCount > 1 && allNarStructuredBlocks[openingBlockCount - 1]?.kind === 'heading') {
+          openingBlockCount -= 1;
+        }
+
         const openingBlocks = allNarStructuredBlocks.slice(0, openingBlockCount);
-        const titleDuplicatesPerson = nar.title.toLowerCase().includes(cleanName.toLowerCase());
         if (openingBlocks.length > 0) {
           if (!titleDuplicatesPerson && openingBlocks[0]?.kind !== 'heading') {
-            narrativeHtmlBlocks.push(`<h4 class="bio-subhead">${escapeHtml(typographize(nar.title))}</h4>`);
+            narrativeHtmlBlocks.push(
+              `<h4 class="bio-subhead">${escapeHtml(typographize(primaryNar.title))}</h4>`
+            );
+            plainNarrativeLines.push(typographize(primaryNar.title));
           }
           narrativeHtmlBlocks.push(...openingBlocks.map((b) => b.html));
           usedDropCap = true;
-          const firstProse =
-            openingBlocks.find((b) => b.kind === 'paragraph')?.plainText ?? stripMarkdownToPlain(cleanedMd);
-          if (!titleDuplicatesPerson) {
-            plainNarrativeLines.push(typographize(nar.title));
+          for (const b of openingBlocks) {
+            if (b.plainText) {
+              plainNarrativeLines.push(b.plainText);
+            }
           }
-          plainNarrativeLines.push(firstProse);
         }
-        if (nar.subject_person_id === person.id && allNarStructuredBlocks.length > openingBlockCount) {
-          continuationBioTitle = typographize(nar.title);
+        if (primaryNar.subject_person_id === person.id && allNarStructuredBlocks.length > openingBlockCount) {
+          continuationBioTitle = typographize(primaryNar.title);
           continuationBioBlocks.push(...allNarStructuredBlocks.slice(openingBlockCount));
         }
       }
@@ -1463,50 +2097,178 @@ export function compileArchivalBook(params: CompileArchivalBookParams): Compiled
         imageDimensionsByFile: opts.imageDimensionsByFile,
       });
 
-      // (Fig callouts inserted after monotonic opener+continuation figure renumbering below)
+      // Exact `.dossier-rail` point-height solver: portrait cameo + wrapped vitals + wrapped kinship + rail exhibit
+      const parents = kinship.parentsOf.get(person.id) ?? [];
+      const spouses = kinship.spousesOf.get(person.id) ?? [];
+      const children = (kinship.childrenOf.get(person.id) ?? []).toSorted((a, b) =>
+        (a.birth_edtf ?? '9999').localeCompare(b.birth_edtf ?? '9999')
+      );
 
-      // Chronological Life Events: deduplicate same-year residence clutter and fill opener cleanly (~78-82% height);
-      // ALL remaining events flow cleanly to the continuation timeline with ZERO silent drops!
-      const birthYrMatch = person.birth_edtf ? /(\d{4})/.exec(person.birth_edtf) : null;
-      const personBirthYear = birthYrMatch ? Number(birthYrMatch[1]) : null;
-      const ownTimelineEvents = personBirthYear
-        ? personEvents.filter((ev) => {
-            const evStartMatch = ev.edtf_date ? /(\d{4})/.exec(ev.edtf_date) : null;
-            const evStartYear = evStartMatch ? Number(evStartMatch[1]) : ev.year;
-            if (typeof evStartYear === 'number' && evStartYear < personBirthYear - 1) return false;
-            return true;
-          })
-        : personEvents;
-      const dedupedEvents = deduplicateChronologicalEvents(ownTimelineEvents);
-      // Estimate left-rail height so openerRailExhibit never clips tall kinship rails (e.g. 2 spouses + 8 children)
-      const railParentCnt = (kinship.parentsOf.get(person.id) ?? []).length;
-      const railSpouseCnt = (kinship.spousesOf.get(person.id) ?? []).length;
-      const railChildCnt = (kinship.childrenOf.get(person.id) ?? []).length;
-      const railVitalPt = 20 + (person.birth_edtf ? 30 : 0) + (person.death_edtf ? 28 : 0);
-      const railKinPt =
-        (railParentCnt > 0 ? 20 + railParentCnt * 14 : 0) +
-        (railSpouseCnt > 0 ? 20 + railSpouseCnt * 24 : 0) +
-        (railChildCnt > 0 ? 20 + Math.min(railChildCnt, 6) * 14 + (railChildCnt > 6 ? 14 : 0) : 0);
+      const cameoMeta = cameoMedia
+        ? formatUniquePlateMeta(cameoMedia.caption, cameoMedia.date_edtf, cameoMedia.provenance)
+            .replace(/\s*\(\s*cropped(?:\s+[a-z]+)?\s*\)/gi, '')
+            .trim()
+        : '';
+      const cleanCameoCap = cameoMedia
+        ? cleanArchivalCaptionText(cameoMedia.caption)
+            .replace(/\s*\(\s*cropped(?:\s+[a-z]+)?\s*\)/gi, '')
+            .trim()
+        : '';
+      const portraitPt = (() => {
+        if (!cameoMedia) return 0;
+        const innerCameoW = Math.max(60, railInnerWidthPt - (isNarrowPortraitTrim ? 8.0 : 11.0));
+        const maxCameoImgH = isNarrowPortraitTrim ? 87.84 : isCompactLandscapeTrim ? 118.8 : 147.6;
+        const cameoDims = lookupMediaDims(cameoMedia.file);
+        const cameoImgH =
+          (cameoDims
+            ? Math.min(maxCameoImgH, innerCameoW / Math.max(0.45, cameoDims.aspectRatio))
+            : maxCameoImgH) + 1.0;
+        const cameoCapFull = `${cleanCameoCap}${cameoMeta ? ` · ${cameoMeta}` : ''}.`;
+        const capFontPt = isNarrowPortraitTrim ? 6.8 : 7.5;
+        const capLinePt = isNarrowPortraitTrim ? 8.6 : 9.9;
+        const capCpl = Math.max(12, Math.floor(innerCameoW / (0.5 * capFontPt)));
+        const capLines = countWrappedTextLines(cameoCapFull, capCpl);
+        return (
+          (isNarrowPortraitTrim ? 8.0 : 11.0) +
+          cameoImgH +
+          (isNarrowPortraitTrim ? 3.0 : 4.0) +
+          capLines * capLinePt
+        );
+      })();
+
+      const vitalTdWidthPt = Math.max(48, railInnerWidthPt - (isNarrowPortraitTrim ? 36.0 : 44.64));
+      const vitalFontPt = isNarrowPortraitTrim ? 7.7 : 8.3;
+      const vitalLinePt = isNarrowPortraitTrim ? 10.0 : 11.4;
+      const vitalCpl = Math.max(10, Math.floor(vitalTdWidthPt / (0.5 * vitalFontPt)));
+      const activeVitalStrings: string[] = [];
+      if (birthLine) activeVitalStrings.push(birthLine);
+      if (deathLine) activeVitalStrings.push(deathLine);
+      if (!birthLine && !deathLine) activeVitalStrings.push(lifespan);
+      if (!birthLine && primaryPlace) activeVitalStrings.push(typographize(primaryPlace));
+      const railVitalPt =
+        railLabelPt +
+        activeVitalStrings.reduce(
+          (acc, s) => acc + countWrappedTextLines(s, vitalCpl) * vitalLinePt + 4.2,
+          0
+        );
+
+      const kinFontPt = isNarrowPortraitTrim ? 7.6 : 8.2;
+      const kinLinePt = isNarrowPortraitTrim ? 9.9 : 11.3;
+      const kinItemMarginPt = isNarrowPortraitTrim ? 1.2 : 2.0;
+      const kinGroupHeadPt = 11.2 + (isNarrowPortraitTrim ? 3.5 : 5.0);
+      const kinCpl = Math.max(14, Math.floor(railInnerWidthPt / (0.5 * kinFontPt)));
+
+      const estimateKinEntryPt = (rel: Person, prefix = ''): number => {
+        const rName = cleanPersonDisplayName(rel.full_name);
+        const rLife = formatDeceasedLifespan(rel).replace('Dates unknown', '');
+        const pgSuffix = scopedPersonIds.has(rel.id) ? ' p.\u00A0999' : '';
+        const plain = `${prefix ? `${prefix} ` : ''}${rName}${rLife ? ` (${rLife})` : ''}${pgSuffix}`;
+        return countWrappedTextLines(plain, kinCpl) * kinLinePt + kinItemMarginPt;
+      };
+
+      const adoptParents = parents.filter((p) => (p.lineage_group ?? '').toLowerCase().includes('adopt'));
+      const bioParents = parents.filter((p) => !(p.lineage_group ?? '').toLowerCase().includes('adopt'));
+      const parentGroupCount =
+        parents.length === 0 ? 0 : adoptParents.length > 0 && bioParents.length > 0 ? 2 : 1;
+      const railParentsPt =
+        parentGroupCount * kinGroupHeadPt + parents.reduce((acc, p) => acc + estimateKinEntryPt(p), 0);
+
+      const spouseWithDates = spouses.map((s) => {
+        const mEv = personEvents.find(
+          (e) =>
+            ((e.category ?? '').toLowerCase() === 'marriage' || /\bmarri/i.test(e.title)) &&
+            (e.participants.some((pt) => pt.person_id === s.id) ||
+              e.title.toLowerCase().includes(cleanPersonDisplayName(s.full_name).toLowerCase()))
+        );
+        const mDate = mEv?.edtf_date ? formatArchivalDate(mEv.edtf_date) : '';
+        const marriagePt = mDate ? countWrappedTextLines(`m. ${mDate}`, kinCpl) * 9.8 : 0;
+        return { spouse: s, mDate, itemPt: estimateKinEntryPt(s) + marriagePt };
+      });
+      const railSpousesPt =
+        spouseWithDates.length > 0
+          ? kinGroupHeadPt + spouseWithDates.reduce((acc, x) => acc + x.itemPt, 0)
+          : 0;
+
+      const childItemPts = children.map((c, ci) => estimateKinEntryPt(c, `${toRomanLower(ci + 1)}.`));
+      const estimateChildrenGroupPt = (shownCount: number): number => {
+        if (children.length === 0) return 0;
+        let pt = kinGroupHeadPt;
+        for (let i = 0; i < shownCount; i += 1) {
+          pt += childItemPts[i] ?? 0;
+        }
+        if (shownCount < children.length) {
+          const morePlain = `+${children.length - shownCount} additional children recorded`;
+          pt += countWrappedTextLines(morePlain, kinCpl) * kinLinePt + kinItemMarginPt;
+        }
+        return pt;
+      };
+
+      const hasAnyKin = parents.length > 0 || spouses.length > 0 || children.length > 0;
+      const railBaseBeforeChildrenPt =
+        (cameoMedia ? portraitPt + railGapPt : 0) +
+        railVitalPt +
+        (hasAnyKin ? railGapPt + railLabelPt + railParentsPt + railSpousesPt : 0);
+
+      const minChildrenWithRailProof = Math.min(
+        children.length,
+        isNarrowPortraitTrim ? 4 : isCompactLandscapeTrim ? 3 : 5
+      );
+      const railExhibitPt =
+        !cameoMedia && proofSelection.openerRailExhibit
+          ? estimateRailProofExhibitPt(proofSelection.openerRailExhibit)
+          : Number.POSITIVE_INFINITY;
       const canFitOpenerRailProof =
-        !cameoMedia && Boolean(proofSelection.openerRailExhibit) && railVitalPt + railKinPt <= railMaxPt;
-      const activeOpenerRailExhibit = canFitOpenerRailProof ? proofSelection.openerRailExhibit : undefined;
+        !cameoMedia &&
+        Boolean(proofSelection.openerRailExhibit) &&
+        railBaseBeforeChildrenPt + estimateChildrenGroupPt(minChildrenWithRailProof) + railExhibitPt <=
+          railMaxBudgetPt;
+      const activeOpenerRailExhibit =
+        canFitOpenerRailProof && proofSelection.openerRailExhibit
+          ? proofSelection.openerRailExhibit
+          : undefined;
+
+      // Solve dynamic `maxRailChildren` strictly within the remaining `.dossier-rail` point budget
+      const remainingRailForChildrenPt =
+        railMaxBudgetPt - railBaseBeforeChildrenPt - (activeOpenerRailExhibit ? railExhibitPt : 0);
+      const editorialChildCap =
+        isNarrowPortraitTrim || isCompactLandscapeTrim ? 7 : isTallPortraitTrim ? 14 : 9;
+      let maxRailChildren = 0;
+      let omitChildOverflowLine = false;
+      if (children.length > 0) {
+        let fitted = -1;
+        for (let k = Math.min(children.length, editorialChildCap); k >= 0; k -= 1) {
+          if (estimateChildrenGroupPt(k) <= remainingRailForChildrenPt) {
+            fitted = k;
+            break;
+          }
+        }
+        if (fitted >= 0) {
+          maxRailChildren = fitted;
+        } else {
+          maxRailChildren = 0;
+          omitChildOverflowLine = true;
+        }
+      }
+
       // If rail exhibit couldn't fit in a tall left rail, promote it gracefully to the right main column!
       const candidateMainExhibit =
         proofSelection.openerMainExhibit ??
-        (!canFitOpenerRailProof && !cameoMedia ? proofSelection.openerRailExhibit : undefined);
+        (!canFitOpenerRailProof && !cameoMedia ? (proofSelection.openerRailExhibit ?? undefined) : undefined);
 
-      const openingProseLen = plainNarrativeLines.join(' ').length;
-      const openingProsePt = Math.max(2, Math.ceil(openingProseLen / openerCharsPerLine)) * 14.8 + 34;
-      const OPENER_MAIN_BUDGET_PT = openerMainBudgetPt;
-      const UNILLUSTRATED_OPENER_BUDGET_PT = unillustratedOpenerBudgetPt;
-      const OPENER_PROOF_PT = isNarrowPortraitTrim
-        ? 148
-        : candidateMainExhibit?.layout === 'portrait-card'
-          ? 124
-          : 144;
+      const candidateMainExhibitPt = candidateMainExhibit
+        ? estimateOpenerMainProofExhibitPt(candidateMainExhibit)
+        : Number.POSITIVE_INFINITY;
+      const minEventsForMainProofCount = Math.min(2, formattedEvents.length);
+      const minEventsForMainProofPt =
+        formattedEvents.length === 0
+          ? 0
+          : timelineHeadPt +
+            formattedEvents.slice(0, minEventsForMainProofCount).reduce((acc, e) => acc + e.rowPt, 0) +
+            (formattedEvents.length > minEventsForMainProofCount ? overflowNoticePt : 0);
       const canFitOpenerMainProof =
         Boolean(candidateMainExhibit) &&
-        openingProsePt + OPENER_PROOF_PT + (dedupedEvents.length > 0 ? 74 : 0) <= OPENER_MAIN_BUDGET_PT;
+        bannerPt + openingProsePt + proseLinePt + candidateMainExhibitPt + minEventsForMainProofPt <=
+          mainMaxBudgetPt;
       const promotedMainToCont: SelectedInlineProofExhibit[] =
         !canFitOpenerMainProof && candidateMainExhibit && continuationBioBlocks.length > 0
           ? [
@@ -1538,51 +2300,63 @@ export function compileArchivalBook(params: CompileArchivalBookParams): Compiled
       for (const ex of renumberedContinuationExhibits) {
         actuallyEmbeddedMediaIds.add(ex.media.id);
       }
-      let usedOpenerPt = openingProsePt + (activeOpenerMainExhibit ? OPENER_PROOF_PT : 0) + 34;
-      let maxVisibleEvents = 0;
-      const hardCap = activeOpenerMainExhibit ? 4 : isCompactLandscapeTrim ? 6 : 9;
-      for (const ev of dedupedEvents) {
-        if (maxVisibleEvents >= hardCap) break;
-        const evLines = Math.max(1, Math.ceil((ev.title.length + 14) / openerEventDescCharsPerLine));
-        const rowPt = evLines * 13.5 + 10;
-        const effectiveBudget = activeOpenerMainExhibit
-          ? OPENER_MAIN_BUDGET_PT
-          : UNILLUSTRATED_OPENER_BUDGET_PT;
-        if (maxVisibleEvents > 0 && usedOpenerPt + rowPt > effectiveBudget) break;
-        usedOpenerPt += rowPt;
-        maxVisibleEvents += 1;
+      for (const id of actuallyEmbeddedMediaIds) {
+        allDossierDisplayedMediaIds.add(id);
       }
-      const visibleEvents = dedupedEvents.slice(0, maxVisibleEvents);
-      const overflowEvents = dedupedEvents.slice(maxVisibleEvents);
+
+      // Dynamic `visibleEvents` solver with Full-Fit Override (keeps ALL events on the opener whenever
+      // they physically fit, eliminating 1–3 event overflow runt pages!)
+      const usedMainBeforeEventsPt =
+        bannerPt + openingProsePt + (activeOpenerMainExhibit ? proseLinePt + candidateMainExhibitPt : 0);
+      const remainingEventsBudgetPt = mainMaxBudgetPt - usedMainBeforeEventsPt;
+      let maxVisibleEvents = 0;
+
+      if (formattedEvents.length > 0) {
+        const fullFitEventsPt = timelineHeadPt + formattedEvents.reduce((acc, e) => acc + e.rowPt, 0);
+        if (fullFitEventsPt <= remainingEventsBudgetPt) {
+          maxVisibleEvents = formattedEvents.length;
+        } else {
+          let runningRowsPt = 0;
+          let kFit = 0;
+          for (let i = 0; i < formattedEvents.length; i += 1) {
+            const evItem = formattedEvents[i];
+            if (!evItem) continue;
+            if (timelineHeadPt + runningRowsPt + evItem.rowPt + overflowNoticePt > remainingEventsBudgetPt) {
+              break;
+            }
+            runningRowsPt += evItem.rowPt;
+            kFit = i + 1;
+          }
+          const splitHardCap = isTallPortraitTrim
+            ? activeOpenerMainExhibit
+              ? 9
+              : 16
+            : isCompactLandscapeTrim
+              ? activeOpenerMainExhibit
+                ? 4
+                : 6
+              : activeOpenerMainExhibit
+                ? 5
+                : 10;
+          maxVisibleEvents = Math.min(kFit, splitHardCap);
+          // Anti-runt tail split when there is no continuation prose to share the overflow leaf
+          const remCount = formattedEvents.length - maxVisibleEvents;
+          if (continuationBioBlocks.length === 0 && remCount > 0 && remCount < 4 && maxVisibleEvents > 3) {
+            maxVisibleEvents = Math.max(3, formattedEvents.length - 4);
+          }
+        }
+      }
+
+      const visibleFormattedEvents = formattedEvents.slice(0, maxVisibleEvents);
+      const overflowFormattedEvents = formattedEvents.slice(maxVisibleEvents);
+      const eventRowsHtml = visibleFormattedEvents.map((e) => e.html);
+      const overflowEventRowsHtml = overflowFormattedEvents.map((e) => e.html);
+      const plainEventLines = visibleFormattedEvents.map((e) => e.plainLine);
+
       const pageFootnotes: string[] = [];
       const seenPageFn = new Set<number>();
-      const eventRowsHtml = visibleEvents.map((ev) => {
-        const dateStr = formatArchivalDate(ev.edtf_date) || 'Undated';
-        const placeObj = ev.place_id ? placeById.get(ev.place_id) : undefined;
-        const placeName = placeObj?.name ?? '';
-        const cleanPlName = placeName ? typographize(placeName.replace(/\s*\([^)]*\)/g, '').trim()) : '';
-        const baseCounty = cleanPlName.replace(/\s+County$/i, '').trim();
-        let evTitle = typographize(ev.title)
-          .replace(/\bresided in Rural\b/gi, 'resided in rural township')
-          .replace(/\bResided in\b/g, 'resided in')
-          .replace(/\bGraduated from\b/g, 'graduated from')
-          .replace(/\bAttended\b/g, 'attended');
-        if (
-          cleanPlName &&
-          baseCounty &&
-          baseCounty !== cleanPlName &&
-          evTitle.toLowerCase().endsWith(`in ${baseCounty.toLowerCase()}`)
-        ) {
-          evTitle = `${evTitle.slice(0, evTitle.length - baseCounty.length)}${cleanPlName}`;
-        }
-        const showPlace =
-          Boolean(cleanPlName) &&
-          !evTitle.toLowerCase().includes(cleanPlName.toLowerCase()) &&
-          !(baseCounty && baseCounty.length >= 4 && evTitle.toLowerCase().includes(baseCounty.toLowerCase()));
-        const citeNums = ev.sources
-          .map((s) => registerSource(s.source_id))
-          .filter((n): n is number => n !== null);
-        for (const num of citeNums) {
+      for (const e of visibleFormattedEvents) {
+        for (const num of e.citeNums) {
           if (!seenPageFn.has(num)) {
             seenPageFn.add(num);
             const src = citedSourcesOrdered[num - 1];
@@ -1591,84 +2365,20 @@ export function compileArchivalBook(params: CompileArchivalBookParams): Compiled
             }
           }
         }
-        const badge = formatConfidenceBadge(ev.sources[0]?.confidence);
-        return `<div class="event-row">
-          <span class="event-date">${escapeHtml(dateStr)}</span>
-          <span class="event-desc">${escapeHtml(evTitle)}${showPlace ? ` — <span class="event-place">${escapeHtml(cleanPlName)}</span>` : ''}${citeNums.length > 0 ? `<sup class="cite-ref">${formatCompactNoteRefs(citeNums)}</sup>` : ''}</span>
-          <span class="conf-badge conf-${badge.tier}">${badge.label}</span>
-        </div>`;
-      });
-
-      const overflowEventRowsHtml = overflowEvents.map((ev) => {
-        const dateStr = formatArchivalDate(ev.edtf_date) || 'Undated';
-        const placeObj = ev.place_id ? placeById.get(ev.place_id) : undefined;
-        const placeName = placeObj?.name ?? '';
-        const cleanPlName = placeName ? typographize(placeName.replace(/\s*\([^)]*\)/g, '').trim()) : '';
-        const baseCounty = cleanPlName.replace(/\s+County$/i, '').trim();
-        let evTitle = typographize(ev.title)
-          .replace(/\bresided in Rural\b/gi, 'resided in rural township')
-          .replace(/\bResided in\b/g, 'resided in')
-          .replace(/\bGraduated from\b/g, 'graduated from')
-          .replace(/\bAttended\b/g, 'attended');
-        if (
-          cleanPlName &&
-          baseCounty &&
-          baseCounty !== cleanPlName &&
-          evTitle.toLowerCase().endsWith(`in ${baseCounty.toLowerCase()}`)
-        ) {
-          evTitle = `${evTitle.slice(0, evTitle.length - baseCounty.length)}${cleanPlName}`;
-        }
-        const showPlace =
-          Boolean(cleanPlName) &&
-          !evTitle.toLowerCase().includes(cleanPlName.toLowerCase()) &&
-          !(baseCounty && baseCounty.length >= 4 && evTitle.toLowerCase().includes(baseCounty.toLowerCase()));
-        const citeNums = ev.sources
-          .map((s) => registerSource(s.source_id))
-          .filter((n): n is number => n !== null);
-        const badge = formatConfidenceBadge(ev.sources[0]?.confidence);
-        return `<div class="event-row">
-          <span class="event-date">${escapeHtml(dateStr)}</span>
-          <span class="event-desc">${escapeHtml(evTitle)}${showPlace ? ` — <span class="event-place">${escapeHtml(cleanPlName)}</span>` : ''}${citeNums.length > 0 ? `<sup class="cite-ref">${formatCompactNoteRefs(citeNums)}</sup>` : ''}</span>
-          <span class="conf-badge conf-${badge.tier}">${badge.label}</span>
-        </div>`;
-      });
-
-      const plainEventLines = visibleEvents.map((ev) => {
-        const dateStr = formatArchivalDate(ev.edtf_date) || 'Undated';
-        const placeName = ev.place_id ? placeById.get(ev.place_id)?.name : '';
-        const evTitle = typographize(ev.title);
-        const suffix =
-          placeName && !evTitle.toLowerCase().includes(placeName.toLowerCase())
-            ? ` — ${typographize(placeName)}`
-            : '';
-        return `• ${dateStr}: ${evTitle}${suffix}`;
-      });
+      }
 
       // Structured Kinship Block (with placeholder tokens `{{PG:personId}}` resolved after all chapters!)
-      const parents = kinship.parentsOf.get(person.id) ?? [];
-      const spouses = kinship.spousesOf.get(person.id) ?? [];
-      const children = (kinship.childrenOf.get(person.id) ?? []).toSorted((a, b) =>
-        (a.birth_edtf ?? '9999').localeCompare(b.birth_edtf ?? '9999')
-      );
-
       const renderKinshipEntry = (rel: Person, prefix = ''): string => {
         const rName = cleanPersonDisplayName(rel.full_name);
         const rLife = formatDeceasedLifespan(rel).replace('Dates unknown', '');
         return `<p class="kinship-item">${prefix ? `<em>${prefix}</em> ` : ''}${escapeHtml(rName)}${rLife ? ` (${escapeHtml(rLife)})` : ''}<span class="kinship-pg">{{PG:${rel.id}}}</span></p>`;
       };
 
-      const kinshipHtml =
-        parents.length > 0 || spouses.length > 0 || children.length > 0
-          ? `<div>
+      const kinshipHtml = hasAnyKin
+        ? `<div>
               <div class="rail-section-label">Documented Kinship</div>
               ${(() => {
                 if (parents.length === 0) return '';
-                const adoptParents = parents.filter((p) =>
-                  (p.lineage_group ?? '').toLowerCase().includes('adopt')
-                );
-                const bioParents = parents.filter(
-                  (p) => !(p.lineage_group ?? '').toLowerCase().includes('adopt')
-                );
                 if (adoptParents.length > 0 && bioParents.length > 0) {
                   return `<div class="kinship-group"><span class="kinship-role">Biological Parents</span>${bioParents.map((p) => renderKinshipEntry(p)).join('')}</div>
                     <div class="kinship-group"><span class="kinship-role">Adoptive Parents</span>${adoptParents.map((p) => renderKinshipEntry(p)).join('')}</div>`;
@@ -1676,18 +2386,9 @@ export function compileArchivalBook(params: CompileArchivalBookParams): Compiled
                 return `<div class="kinship-group"><span class="kinship-role">Parents</span>${parents.map((p) => renderKinshipEntry(p)).join('')}</div>`;
               })()}
               ${
-                spouses.length > 0
-                  ? `<div class="kinship-group"><span class="kinship-role">${spouses.length === 1 ? 'Spouse' : 'Spouses'}</span>${spouses
-                      .map((s) => {
-                        const mEv = personEvents.find(
-                          (e) =>
-                            ((e.category ?? '').toLowerCase() === 'marriage' || /\bmarri/i.test(e.title)) &&
-                            (e.participants.some((pt) => pt.person_id === s.id) ||
-                              e.title
-                                .toLowerCase()
-                                .includes(cleanPersonDisplayName(s.full_name).toLowerCase()))
-                        );
-                        const mDate = mEv?.edtf_date ? formatArchivalDate(mEv.edtf_date) : '';
+                spouseWithDates.length > 0
+                  ? `<div class="kinship-group"><span class="kinship-role">${spouseWithDates.length === 1 ? 'Spouse' : 'Spouses'}</span>${spouseWithDates
+                      .map(({ spouse: s, mDate }) => {
                         const entry = renderKinshipEntry(s);
                         return mDate
                           ? `${entry.slice(0, -4)}<span style="display:block;font-size:7.4pt;font-style:italic;color:#6B6458;margin-left:2pt;">m. ${escapeHtml(mDate)}</span></p>`
@@ -1698,17 +2399,9 @@ export function compileArchivalBook(params: CompileArchivalBookParams): Compiled
               }
               ${(() => {
                 if (children.length === 0) return '';
-                const maxRailChildren = isNarrowPortraitTrim
-                  ? cameoMedia || renumberedRailExhibit
-                    ? spouses.length >= 2
-                      ? 3
-                      : 4
-                    : spouses.length >= 2
-                      ? 5
-                      : 6
-                  : !cameoMedia && !renumberedRailExhibit
-                    ? 12
-                    : 6;
+                if (omitChildOverflowLine && maxRailChildren === 0) {
+                  return `<div class="kinship-group"><span class="kinship-role">Children (${children.length} recorded)</span></div>`;
+                }
                 return `<div class="kinship-group"><span class="kinship-role">Children (${children.length})</span>${children
                   .slice(0, maxRailChildren)
                   .map((c, ci) => renderKinshipEntry(c, `${toRomanLower(ci + 1)}.`))
@@ -1719,31 +2412,14 @@ export function compileArchivalBook(params: CompileArchivalBookParams): Compiled
                 }</div>`;
               })()}
             </div>`
-          : '';
+        : '';
 
-      const cameoMeta = cameoMedia
-        ? formatUniquePlateMeta(cameoMedia.caption, cameoMedia.date_edtf, cameoMedia.provenance)
-            .replace(/\s*\(\s*cropped(?:\s+[a-z]+)?\s*\)/gi, '')
-            .trim()
-        : '';
-      const cleanCameoCap = cameoMedia
-        ? cleanArchivalCaptionText(cameoMedia.caption)
-            .replace(/\s*\(\s*cropped(?:\s+[a-z]+)?\s*\)/gi, '')
-            .trim()
-        : '';
       const portraitHtml = cameoMedia
         ? `<div class="portrait-bay">
             <div class="portrait-crop-frame"><img src="${escapeHtml(cameoMedia.file)}" alt="${escapeHtml(cleanCameoCap)}" /></div>
             <p class="portrait-caption">${escapeHtml(cleanCameoCap)}${cameoMeta ? `<span class="middot">·</span>${escapeHtml(cameoMeta)}` : ''}.</p>
           </div>`
         : '';
-
-      const birthLine = [formatArchivalDate(person.birth_edtf), birthPlace ? typographize(birthPlace) : '']
-        .filter(Boolean)
-        .join(' · ');
-      const deathLine = [formatArchivalDate(person.death_edtf), deathPlace ? typographize(deathPlace) : '']
-        .filter(Boolean)
-        .join(' · ');
 
       const dossierHtml = `<div class="dossier-grid">
         <aside class="dossier-rail">
@@ -1788,9 +2464,11 @@ export function compileArchivalBook(params: CompileArchivalBookParams): Compiled
               ? `<div class="timeline-ledger-wrap">
                   <div class="rail-section-label">Chronological Life Events</div>
                   ${eventRowsHtml.join('\n')}
-                  ${overflowEvents.length > 0 ? `<p style="margin:4pt 0 0;font-size:7.6pt;font-style:italic;color:#6B6458;">Additional life events continue on p.\u00A0{{EVENTS_PG}} (${pluralize(overflowEvents.length, 'additional event')} recorded).</p>` : ''}
+                  ${overflowFormattedEvents.length > 0 ? `<p style="margin:4pt 0 0;font-size:7.6pt;font-style:italic;color:#6B6458;">Additional life events continue on p.\u00A0{{EVENTS_PG}} (${pluralize(overflowFormattedEvents.length, 'additional event')} recorded).</p>` : ''}
                 </div>`
-              : ''
+              : overflowFormattedEvents.length > 0 && remainingEventsBudgetPt >= 22
+                ? `<p style="margin:6pt 0 0;font-size:7.6pt;font-style:italic;color:#6B6458;">Chronological life events continue on p.\u00A0{{EVENTS_PG}} (${pluralize(overflowFormattedEvents.length, 'documented event')} recorded).</p>`
+                : ''
           }
           ${activeOpenerMainExhibit ? renderInlineProofExhibitHtml(activeOpenerMainExhibit, 'opener') : ''}
         </div>
@@ -1871,7 +2549,7 @@ export function compileArchivalBook(params: CompileArchivalBookParams): Compiled
           blockIndexOffset: openingBlockCount,
           continuationExhibits: renumberedContinuationExhibits,
           overflowEventCount: overflowEventRowsHtml.length,
-          maxPages: 8,
+          maxPages: 28,
           maxColPt: continuationMaxColPt,
           charsPerColLine: continuationCharsPerLine,
         });
@@ -2001,7 +2679,7 @@ export function compileArchivalBook(params: CompileArchivalBookParams): Compiled
         }
       }
 
-      // Museum Exhibition Photo Plates (only for non-portrait or additional plates so we don't duplicate a lone cameo, OR all renderable plates when person has plates!)
+      // Museum Exhibition Photo Plates (only for non-portrait or additional plates so we don't duplicate a lone cameo)
       const exhibitionPlates = personMedia.filter(
         (m) =>
           isRenderableImageUri(m.file) &&
@@ -2011,8 +2689,11 @@ export function compileArchivalBook(params: CompileArchivalBookParams): Compiled
           m.kind !== 'document_scan' &&
           m.kind !== 'headstone'
       );
+      for (const m of exhibitionPlates) {
+        allDossierDisplayedMediaIds.add(m.id);
+      }
       const plateChunks = chunkArray(exhibitionPlates, 2);
-      for (const chunk of plateChunks) {
+      for (const [pChunkIdx, chunk] of plateChunks.entries()) {
         const isSingle = chunk.length === 1;
         const plateCardsHtml = chunk
           .map((m) => {
@@ -2052,8 +2733,11 @@ export function compileArchivalBook(params: CompileArchivalBookParams): Compiled
         const plateRef = pushPage({
           kind: 'photo-plate',
           sectionTitle: `${chapter.title} · Archival Plates`,
-          heading: `Archival Plates — ${cleanName}`,
-          subtitle: pluralize(chunk.length, 'exhibition archival plate'),
+          heading: pChunkIdx === 0 ? `Archival Plates — ${cleanName}` : 'Archival Plates (Continued)',
+          subtitle:
+            pChunkIdx === 0
+              ? pluralize(chunk.length, 'exhibition archival plate')
+              : `${cleanName} · ${pluralize(chunk.length, 'exhibition archival plate')}`,
           lines: chunk.map((m, idx) => {
             const meta = [
               m.date_edtf ? formatArchivalDate(m.date_edtf) : '',
@@ -2082,7 +2766,7 @@ export function compileArchivalBook(params: CompileArchivalBookParams): Compiled
     });
   }
 
-  // Resolve `{{PG:personId}}` dossier folio cross-reference placeholders across ALL pages (pedigree charts + dossiers)
+  // Resolve `{{PG:personId}}` dossier folio cross-reference placeholders across ALL pages (pedigree charts, chapter openers, dossiers)
   for (let pageIdx = 0; pageIdx < pages.length; pageIdx += 1) {
     const p = pages[pageIdx];
     if (p?.htmlContent?.includes('{{PG:')) {
@@ -2098,17 +2782,22 @@ export function compileArchivalBook(params: CompileArchivalBookParams): Compiled
   // PART III: BACK MATTER — GAZETTEER, ATLAS, ENDNOTES, INDEX, COLOPHON
   // =========================================================================
 
-  // Archival Photographic & Documentary Plates Gallery (for milestone/family/document plates)
-  const galleryMedia = scopedMedia.filter(
+  // Archival Photographic & Documentary Plates Gallery (excludes media already displayed in frontispiece or dossiers,
+  // falling back to a single documentary plate leaf only when the entire volume otherwise has zero exhibition plates)
+  const candidateGalleryMedia = scopedMedia.filter(
     (m) =>
       isRenderableImageUri(m.file) &&
       m.kind !== 'portrait' &&
       m.id !== frontispieceMedia?.id &&
       !/lincoln tomb and oak ridge/i.test(m.caption)
   );
+  const unplacedGalleryMedia = candidateGalleryMedia.filter((m) => !allDossierDisplayedMediaIds.has(m.id));
+  const galleryMedia =
+    unplacedGalleryMedia.length > 0 || globalPlateNum > 0
+      ? unplacedGalleryMedia
+      : candidateGalleryMedia.slice(0, 2);
   let platesStartFolio = '';
   if (galleryMedia.length > 0) {
-    ensureNextIsRecto();
     const galleryChunks = chunkArray(galleryMedia.slice(0, 8), 2);
     galleryChunks.forEach((chunk, chunkIdx) => {
       const isFirst = chunkIdx === 0;
@@ -2171,8 +2860,7 @@ export function compileArchivalBook(params: CompileArchivalBookParams): Compiled
     });
   }
 
-  // Historical Place Gazetteer (Recto, paginated cleanly by trim size — zero truncation!)
-  ensureNextIsRecto();
+  // Historical Place Gazetteer (paginated cleanly by trim size — zero truncation!)
   const gazetteerHardCap = isNarrowPortraitTrim || isCompactLandscapeTrim ? 6 : isTallPortraitTrim ? 8 : 9;
   const gazetteerWeightBudget =
     isNarrowPortraitTrim || isCompactLandscapeTrim ? 5.6 : isTallPortraitTrim ? 7.6 : 8.6;
@@ -2319,8 +3007,7 @@ export function compileArchivalBook(params: CompileArchivalBookParams): Compiled
     registerSource(src.id);
   }
 
-  // Source Citations & Provenance Endnotes (Recto, paginated cleanly by trim line budget!)
-  ensureNextIsRecto();
+  // Source Citations & Provenance Endnotes (paginated cleanly by trim line budget!)
   const endnotePaginationOpts = isNarrowPortraitTrim
     ? { charsPerLine: 66, maxLinesPerPage: 44, maxItemsPerPage: 12 }
     : isCompactLandscapeTrim
@@ -2381,8 +3068,7 @@ export function compileArchivalBook(params: CompileArchivalBookParams): Compiled
     });
   }
 
-  // Back-of-Book Index (Recto, separated into Personal Names & Places, 3-column CSS dot leaders, zero (person)/(place) tags!)
-  ensureNextIsRecto();
+  // Back-of-Book Index (separated into Personal Names & Places, 3-column CSS dot leaders, zero (person)/(place) tags!)
   const normalizeIndexTerm = (term: string, category: 'person' | 'place'): string => {
     let out = restoreNordicPlaceDiacritics(term);
     if (category === 'person') {
@@ -2580,8 +3266,7 @@ export function compileArchivalBook(params: CompileArchivalBookParams): Compiled
     });
   }
 
-  // Colophon (Recto, human-readable archival prose — zero raw ISO timestamps or developer slugs!)
-  ensureNextIsRecto();
+  // Colophon (human-readable archival prose — zero raw ISO timestamps or developer slugs!)
   const trimLabel = BOOK_TRIM_PRESETS[trimPreset].label;
   const bindingProse = formatBindingProse(binding);
   const paperProse = formatPaperStockProse(paperStock);
@@ -2608,15 +3293,16 @@ export function compileArchivalBook(params: CompileArchivalBookParams): Compiled
     </div>`,
   });
 
-  // Populate Table of Contents now that every Roman & Arabic folio is finalized!
+  // Populate Adaptive Editorial Table of Contents now that every Roman & Arabic folio is finalized!
   const frontTocItems = [
     { label: 'Archival Preface & Methodology', folio: prefaceRef.displayFolio },
     { label: 'Family Overview & Synoptic Timeline', folio: overviewRef.displayFolio },
-    { label: 'Ancestor Pedigree Charts', folio: pedigreeRef?.displayFolio ?? '' },
+    ...(pedigreeRef ? [{ label: 'Ancestor Pedigree Charts', folio: pedigreeRef.displayFolio }] : []),
   ];
   const chapterTocItems = chapterSummaries.map((ch, idx) => ({
     num: toRomanUpper(idx + 1),
     label: ch.title,
+    subtitle: chapters[idx]?.subtitle ?? '',
     meta: pluralize(ch.personCount, 'dossier'),
     folio: ch.displayStartFolio ?? String(ch.startPage),
   }));
@@ -2631,15 +3317,43 @@ export function compileArchivalBook(params: CompileArchivalBookParams): Compiled
     { label: 'Colophon', folio: colophonRef.displayFolio },
   ];
 
-  const renderTocRow = (label: string, folio: string, num?: string, meta?: string): string =>
-    `<div class="toc-row">
+  const totalTocRows = frontTocItems.length + chapterTocItems.length + backTocItems.length;
+  const useSingleColToc = isNarrowPortraitTrim || (isTallPortraitTrim && totalTocRows <= 20);
+  const useSpaciousToc = isTallPortraitTrim && totalTocRows <= 16;
+  const isSpaciousLandscapeTrim = !isNarrowPortraitTrim && !isCompactLandscapeTrim && !isTallPortraitTrim;
+  const showTocChapterSubtitles =
+    (isTallPortraitTrim && chapterTocItems.length <= 7) ||
+    (isSpaciousLandscapeTrim && chapterTocItems.length <= 5);
+
+  const renderTocRow = (
+    label: string,
+    folio: string,
+    num?: string,
+    meta?: string,
+    chapterSub?: string
+  ): string => {
+    const rowHtml = `<div class="toc-row">
       ${num ? `<span class="toc-chapter-num">${escapeHtml(num)}</span>` : ''}
       <span class="toc-label">${escapeHtml(label)}${meta ? `<span class="toc-meta">(${escapeHtml(meta)})</span>` : ''}</span>
       <span class="toc-dots"></span>
       <span class="toc-folio">${escapeHtml(folio)}</span>
     </div>`;
+    if (chapterSub?.trim()) {
+      return `<div class="toc-row-block">
+        ${rowHtml}
+        <div class="toc-chapter-sub">${escapeHtml(chapterSub.trim())}</div>
+      </div>`;
+    }
+    return rowHtml;
+  };
 
-  const tocHtml = `<div class="toc-grid">
+  const tocGridClasses = [
+    'toc-grid',
+    ...(useSingleColToc ? ['toc-single-col'] : []),
+    ...(useSpaciousToc ? ['toc-spacious'] : []),
+  ].join(' ');
+
+  const tocHtml = `<div class="${tocGridClasses}">
     <div>
       <div class="toc-group">
         <div class="toc-group-label">Front Matter</div>
@@ -2647,7 +3361,17 @@ export function compileArchivalBook(params: CompileArchivalBookParams): Compiled
       </div>
       <div class="toc-group">
         <div class="toc-group-label">Lineage Chapters</div>
-        ${chapterTocItems.map((it) => renderTocRow(it.label, it.folio, it.num, it.meta)).join('')}
+        ${chapterTocItems
+          .map((it) =>
+            renderTocRow(
+              it.label,
+              it.folio,
+              it.num,
+              it.meta,
+              showTocChapterSubtitles ? it.subtitle : undefined
+            )
+          )
+          .join('')}
       </div>
     </div>
     <div>
