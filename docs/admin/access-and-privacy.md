@@ -154,7 +154,17 @@ Generate a fresh 32-byte secret and update the Worker secret whenever you suspec
 openssl rand -base64 32 | npx wrangler secret put SESSION_SECRET
 ```
 
-Rotating `SESSION_SECRET` immediately invalidates every active browser session cookie (`__Host-kinloom_session`) and in-flight OAuth cookie (`__Host-kinloom_oauth`). Signed-in members sign in again; agent bearer tokens in D1 are unaffected because they authenticate by SHA-256 hash.
+Rotating `SESSION_SECRET` immediately invalidates every active browser session cookie (`__Host-kinloom_session`) and in-flight OAuth cookie (`__Host-kinloom_oauth`). Signed-in members sign in again; agent bearer tokens in D1 are unaffected because they authenticate by SHA-256 hash. To rotate `SESSION_SECRET` without breaking existing personal calendar subscriptions, set `SESSION_SECRET_PREVIOUS` to the outgoing secret during the transition window.
+
+### Built-in ICS calendar feeds and encrypted feed tokens
+
+Server-hosted Kinloom archives expose three built-in calendar routes under `/api/calendar/*`:
+
+- `GET /api/calendar/milestones.ics`: Serves an RFC 5545 `text/calendar; charset=utf-8` feed of deceased-only historical birthdays, anniversaries, and memorials with revision-aware `ETag` (`304 Not Modified`), `X-Robots-Tag: noindex, nofollow`, and `Referrer-Policy: no-referrer`. Living relatives and events naming living relatives are excluded in both `'public'` and `'private'` modes.
+- `GET /api/calendar/token`: Issues a signed-in user's domain-bound, AES-256-GCM encrypted feed token (`v2.<base64url>`). Because the payload is authenticated-encrypted, long-lived `?token=` subscription URLs never expose plaintext email addresses in browser history, proxies, or external calendar server logs.
+- `POST /api/calendar/token/rotate`: Increments `users.calendar_token_nonce` (added in D1 migration `packages/worker/migrations/0013_user_calendar_token_nonce.sql`) and issues a fresh encrypted token, immediately revoking all previously issued links with HTTP `401`. Deleting a member account in `/admin` also revokes their calendar token immediately.
+
+Private-archive invite-only viewers (`invite_viewer`) cannot mint personal calendar tokens and must sign in with an enrolled member account to subscribe. Static site deployments do not expose `/api/calendar/*` and hide the **Subscribe to Calendar** trigger.
 
 ### Default HTTP security headers and Content Security Policy
 

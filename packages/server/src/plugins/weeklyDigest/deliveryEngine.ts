@@ -4,6 +4,7 @@
  */
 
 import type { EmailSender } from '@kinloom/core';
+import { applyRecipientSalutation } from './emailTemplate.js';
 import { RESEND_MAX_BATCH_SIZE, sendResendEmailBatch } from './resendSender.js';
 import type { DigestRunRow, WeeklyDigestStore } from './store.js';
 import { sanitizeDigestError, signDigestToken } from './unsubscribeToken.js';
@@ -235,14 +236,19 @@ export async function processDigestRunChunk(options: ProcessRunChunkOptions): Pr
           options.hmacSecret
         );
         const unsubUrl = `${options.siteOrigin.replace(/\/+$/, '')}/api/plugins/weekly-digest/unsubscribe?token=${encodeURIComponent(token)}`;
+        const personalized = applyRecipientSalutation({
+          html: snapshot.htmlTemplate.replaceAll('{{UNSUBSCRIBE_URL}}', unsubUrl),
+          text: snapshot.textTemplate.replaceAll('{{UNSUBSCRIBE_URL}}', unsubUrl),
+          displayName: sub?.display_name,
+        });
         batchItems.push({
           to: row.email,
           from: options.fromEmail,
           fromName: options.fromName,
           ...(options.replyToEmail ? { replyTo: options.replyToEmail } : {}),
           subject: snapshot.subject,
-          html: snapshot.htmlTemplate.replaceAll('{{UNSUBSCRIBE_URL}}', unsubUrl),
-          text: snapshot.textTemplate.replaceAll('{{UNSUBSCRIBE_URL}}', unsubUrl),
+          html: personalized.html,
+          text: personalized.text,
           headers: {
             'List-Unsubscribe': `<${unsubUrl}>`,
             'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click',
@@ -321,14 +327,19 @@ export async function processDigestRunChunk(options: ProcessRunChunkOptions): Pr
           if (!options.emailSender?.sendEmail) {
             throw new Error('EmailSender.sendEmail is not configured');
           }
+          const personalized = applyRecipientSalutation({
+            html: snapshot.htmlTemplate.replaceAll('{{UNSUBSCRIBE_URL}}', unsubUrl),
+            text: snapshot.textTemplate.replaceAll('{{UNSUBSCRIBE_URL}}', unsubUrl),
+            displayName: sub?.display_name,
+          });
           const res = await options.emailSender.sendEmail({
             to: row.email,
             from: options.fromEmail,
             fromName: options.fromName,
             ...(options.replyToEmail ? { replyTo: options.replyToEmail } : {}),
             subject: snapshot.subject,
-            html: snapshot.htmlTemplate.replaceAll('{{UNSUBSCRIBE_URL}}', unsubUrl),
-            text: snapshot.textTemplate.replaceAll('{{UNSUBSCRIBE_URL}}', unsubUrl),
+            html: personalized.html,
+            text: personalized.text,
             headers: {
               'List-Unsubscribe': `<${unsubUrl}>`,
               'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click',

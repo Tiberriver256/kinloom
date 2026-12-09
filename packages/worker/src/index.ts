@@ -66,7 +66,7 @@ import type {
   ScheduledController,
 } from './types.js';
 
-export const KINLOOM_WORKER_VERSION = '0.135.6';
+export const KINLOOM_WORKER_VERSION = '0.139.2';
 
 export const BUILTIN_SERVER_PLUGIN_IDS: readonly string[] = [
   BOOK_PUBLISHING_PLUGIN_ID,
@@ -761,6 +761,9 @@ export function createCloudflareWorker(
         siteConfig: options.siteConfig,
         mode,
         sessionSecret: env.SESSION_SECRET,
+        ...(env.SESSION_SECRET_PREVIOUS !== undefined
+          ? { previousSessionSecret: env.SESSION_SECRET_PREVIOUS }
+          : {}),
         ...(env.BOOTSTRAP_ADMIN_EMAIL !== undefined
           ? { bootstrapAdminEmail: env.BOOTSTRAP_ADMIN_EMAIL }
           : {}),

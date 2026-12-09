@@ -514,6 +514,65 @@ describe('OpenFinanceAdminPanel & OpenFinanceSupportPage behavioral branch cover
     expect(container.textContent).toContain('1 line item tracked');
     expect(container.querySelector('a[href*="evil.example"]')).toBeNull();
   });
+
+  it('disables form fieldsets and submit button until initial admin config hydration settles', async () => {
+    let resolveAdminConfig!: (payload: UiOpenFinanceAdminConfigPayload | null) => void;
+    const pendingAdminConfig = new Promise<UiOpenFinanceAdminConfigPayload | null>((resolve) => {
+      resolveAdminConfig = resolve;
+    });
+
+    const client: OpenFinanceClient = {
+      getPublicSummary: vi.fn(async () => null),
+      getAdminConfig: vi.fn(() => pendingAdminConfig),
+      saveAdminConfig: vi.fn(async () => INITIAL_ADMIN_RESPONSE),
+    };
+
+    const dom = await mountPanel(client);
+    const form = dom.querySelector('form')!;
+    const fieldsets = Array.from(form.querySelectorAll('fieldset'));
+    const saveBtn = Array.from(form.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('Save Open Finance Settings')
+    )!;
+    const addPlatformBtn = Array.from(form.querySelectorAll('button')).find(
+      (b) => b.textContent?.trim() === 'Add Platform'
+    )!;
+
+    expect(form.getAttribute('aria-busy')).toBe('true');
+    expect(fieldsets.length).toBe(4);
+    expect(fieldsets.every((fs) => fs.disabled)).toBe(true);
+    expect(saveBtn.disabled).toBe(true);
+
+    // Submitting while loading must be ignored so empty defaults cannot overwrite server state
+    await act(async () => {
+      form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    });
+    expect(client.saveAdminConfig).not.toHaveBeenCalled();
+
+    // Once hydration resolves, fieldsets and submit button unlock cleanly
+    await act(async () => {
+      resolveAdminConfig({
+        ...INITIAL_ADMIN_RESPONSE,
+        config: normalizeUiOpenFinanceConfig({}),
+      });
+      await pendingAdminConfig;
+      await Promise.resolve();
+    });
+
+    expect(form.getAttribute('aria-busy')).toBe('false');
+    expect(fieldsets.every((fs) => !fs.disabled)).toBe(true);
+    expect(saveBtn.disabled).toBe(false);
+
+    const platformSelect = form.querySelector<HTMLSelectElement>(
+      'select[aria-label="Choose donation platform to add"]'
+    )!;
+    act(() => {
+      setValue(platformSelect, 'github_sponsors');
+    });
+    act(() => {
+      addPlatformBtn.click();
+    });
+    expect(dom.querySelector('[data-testid="admin-of-platform-github_sponsors"]')).not.toBeNull();
+  });
 });
 
 describe('OpenFinance HTTPS receipt links, invoice dates, lossless notes metadata, and zero-baseline category bars', () => {
