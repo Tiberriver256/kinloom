@@ -238,7 +238,7 @@ export const TreeFocusHeader: React.FC<TreeFocusHeaderProps> = ({
     <button
       type="button"
       className={joinClasses(cx(controlStyles, 'pill-btn'), cx(treeFocusStyles, 'tree-focus-close-btn'))}
-      aria-label="Clear focus"
+      aria-label="Clear focus — Esc"
       onClick={onClearFocus}
     >
       <kbd className={joinClasses('kl-kbd', cx(treeFocusStyles, 'tree-focus-close-kbd'))}>Esc</kbd>

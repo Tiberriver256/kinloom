@@ -170,7 +170,6 @@ export const PlaceOccupancySection: React.FC<{
                 key={row.person.id}
                 to={`/person/${row.person.slug}?event=${row.firstEventId}`}
                 className={cx(placeStyles, 'occupancy-row')}
-                aria-label={`Jump to ${row.person.full_name} (${yearLabel})`}
               >
                 <span className={cx(placeStyles, 'occupancy-row-header')}>
                   <span className={cx(placeStyles, 'occupancy-person-identity')}>
@@ -183,7 +182,7 @@ export const PlaceOccupancySection: React.FC<{
                       loading="lazy"
                     />
                     <span className={cx(placeStyles, 'occupancy-person-name')}>{row.person.full_name}</span>
-                  </span>
+                  </span>{' '}
                   <span className={cx(placeStyles, 'occupancy-year-label')}>{yearLabel}</span>
                 </span>
                 <span className={cx(placeStyles, 'occupancy-track')} aria-hidden="true">
