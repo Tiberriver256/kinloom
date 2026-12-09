@@ -17,6 +17,7 @@ import {
 } from '@kinloom/core';
 import { CliValidationError } from '../../../errors.js';
 import { loadLocalArchiveRepo } from '../../dataFiles.js';
+import { deepEqualCanonical, mergeEntity3Way, normalizeSyncEntityForMerge } from './merge.js';
 import {
   type LocalArchiveFiles,
   type RemoteEntityEntry,
@@ -25,6 +26,8 @@ import {
   SYNC_DEPENDENCY_ORDER,
   type SyncChangedSample,
   type SyncDeleteTarget,
+  type SyncLocalPullUpdate,
+  type SyncMergeConflict,
   type SyncPlan,
   type SyncTypeCounts,
 } from './types.js';
@@ -264,14 +267,492 @@ export function indexRemoteSnapshot(
   return byType;
 }
 
-export function computeSyncPlan(params: {
+const SYNC_DELETE_ORDER: readonly EntityType[] = [...SYNC_DEPENDENCY_ORDER].toReversed();
+
+function computeThreeWaySyncPlan(params: {
   selectedTypes: readonly EntityType[];
+  baseByType: Readonly<Record<EntityType, ReadonlyMap<string, EntityPayload>>>;
   localByType: Readonly<Record<EntityType, readonly SanitizedLocalEntry[]>>;
   remoteByType: Readonly<Record<EntityType, ReadonlyMap<string, RemoteEntityEntry>>>;
   includeLiving: boolean;
   allowDeletes: boolean;
   explicitDeletes: readonly SyncDeleteTarget[];
 }): SyncPlan {
+  const upsertPatches: EntityPatch[] = [];
+  const deletePatchesByType = new Map<EntityType, EntityPatch[]>(SYNC_DEPENDENCY_ORDER.map((t) => [t, []]));
+  const countsByType: Partial<Record<EntityType, SyncTypeCounts>> = {};
+  const changedSamples: SyncChangedSample[] = [];
+  const localUpdatesToPull: SyncLocalPullUpdate[] = [];
+  const conflicts: SyncMergeConflict[] = [];
+  const plannedDeleteKeys = new Set<string>();
+  const explicitDeleteKeys = new Set<string>(
+    params.explicitDeletes.map((target) => `${target.entity_type}:${target.entity_id}`)
+  );
+  let skippedDeletes = 0;
+  const skippedDeletesByType: Partial<Record<EntityType, number>> = {};
+  let autoMergedEntities = 0;
+  let skippedPeerChanges = 0;
+
+  // Track projected remote state across all types so cross-worker dangling references are caught pre-submit
+  const projectedRemote: Record<EntityType, Map<string, EntityPayload>> = {
+    place: new Map(),
+    source: new Map(),
+    person: new Map(),
+    event: new Map(),
+    kinship_edge: new Map(),
+    media: new Map(),
+    narrative: new Map(),
+  };
+  for (const entityType of SYNC_DEPENDENCY_ORDER) {
+    const remoteMap = params.remoteByType[entityType] ?? new Map<string, RemoteEntityEntry>();
+    for (const [id, entry] of remoteMap.entries()) {
+      projectedRemote[entityType].set(id, normalizeSyncEntityForMerge(entityType, entry.data));
+    }
+  }
+
+  for (const entityType of params.selectedTypes) {
+    const baseMap = params.baseByType[entityType] ?? new Map<string, EntityPayload>();
+    const localEntries = params.localByType[entityType] ?? [];
+    const localById = new Map<string, SanitizedLocalEntry>(
+      localEntries.map((entry) => [entry.entity_id, entry])
+    );
+    const remoteMap = params.remoteByType[entityType] ?? new Map<string, RemoteEntityEntry>();
+
+    let created = 0;
+    let updated = 0;
+    let unchanged = 0;
+    let deleted = 0;
+    let skippedLiving = 0;
+    let skippedDeleteCount = 0;
+
+    const allIds = new Set<string>([...baseMap.keys(), ...localById.keys(), ...remoteMap.keys()]);
+    const sortedIds = [...allIds].toSorted((a, b) => a.localeCompare(b));
+
+    for (const id of sortedIds) {
+      const localEntry = localById.get(id);
+      const remoteEntry = remoteMap.get(id);
+      const baseRaw = baseMap.get(id);
+
+      // Privacy gate: living people are never pushed when includeLiving is false
+      if (entityType === 'person' && !params.includeLiving) {
+        const remoteIsLiving = remoteEntry?.data['is_living'] === true;
+        if (localEntry?.isLiving || remoteIsLiving) {
+          skippedLiving += 1;
+          if (remoteIsLiving && localEntry && !localEntry.isLiving) {
+            localUpdatesToPull.push({
+              entity_type: 'person',
+              entity_id: id,
+              action: 'upsert',
+              data: { ...localEntry.data, is_living: true },
+            });
+          }
+          continue;
+        }
+      }
+
+      const b = baseRaw ? normalizeSyncEntityForMerge(entityType, baseRaw) : undefined;
+      const l = localEntry ? normalizeSyncEntityForMerge(entityType, localEntry.data) : undefined;
+      const r = remoteEntry ? normalizeSyncEntityForMerge(entityType, remoteEntry.data) : undefined;
+      const key = `${entityType}:${id}`;
+
+      if (l && r && deepEqualCanonical(l, r)) {
+        unchanged += 1;
+        continue;
+      }
+      if (!l && !r) {
+        continue;
+      }
+
+      // Absent in base: pure local create, pure peer create, or concurrent same-ID create
+      if (!b) {
+        if (l && !r && localEntry) {
+          upsertPatches.push({
+            action: 'create',
+            entity_type: entityType,
+            entity_id: id,
+            data: localEntry.data,
+            has_primary_source: localEntry.has_primary_source,
+          });
+          projectedRemote[entityType].set(id, l);
+          created += 1;
+          if (changedSamples.length < 25) {
+            changedSamples.push({ action: 'create', entity_type: entityType, entity_id: id });
+          }
+        } else if (!l && r && remoteEntry) {
+          if (explicitDeleteKeys.has(key)) {
+            plannedDeleteKeys.add(key);
+            deletePatchesByType.get(entityType)?.push({
+              action: 'delete',
+              entity_type: entityType,
+              entity_id: id,
+              ...(remoteEntry.revisionId > 0 ? { parent_revision_id: remoteEntry.revisionId } : {}),
+            });
+            projectedRemote[entityType].delete(id);
+            deleted += 1;
+            if (changedSamples.length < 25) {
+              changedSamples.push({ action: 'delete', entity_type: entityType, entity_id: id });
+            }
+          } else {
+            // Peer created this entity remotely -> NEVER delete even if allowDeletes is true!
+            localUpdatesToPull.push({
+              entity_type: entityType,
+              entity_id: id,
+              action: 'upsert',
+              data: remoteEntry.data,
+            });
+            skippedPeerChanges += 1;
+          }
+        } else if (l && r && localEntry && remoteEntry) {
+          const merged = mergeEntity3Way(entityType, null, localEntry.data, remoteEntry.data);
+          if (merged.conflicts.length > 0) {
+            conflicts.push({
+              entity_type: entityType,
+              entity_id: id,
+              reason: 'concurrent_create_same_id',
+              fields: merged.conflicts,
+            });
+          } else {
+            autoMergedEntities += 1;
+            if (merged.changedVsRemote) {
+              upsertPatches.push({
+                action: 'update',
+                entity_type: entityType,
+                entity_id: id,
+                ...(remoteEntry.revisionId > 0 ? { parent_revision_id: remoteEntry.revisionId } : {}),
+                data: merged.merged,
+                merge: false,
+                has_primary_source: localEntry.has_primary_source,
+              });
+              projectedRemote[entityType].set(id, merged.merged);
+              updated += 1;
+              if (changedSamples.length < 25) {
+                const diff = computeEntityDiff(r, merged.merged);
+                changedSamples.push({
+                  action: 'update',
+                  entity_type: entityType,
+                  entity_id: id,
+                  changedFields: diff.fields.slice(0, 6).map((f) => f.path),
+                });
+              }
+            } else {
+              unchanged += 1;
+            }
+            if (merged.changedVsLocal) {
+              localUpdatesToPull.push({
+                entity_type: entityType,
+                entity_id: id,
+                action: 'upsert',
+                data: merged.merged,
+              });
+            }
+          }
+        }
+        continue;
+      }
+
+      // Existed in base, deleted locally
+      if (!l && r && remoteEntry) {
+        const remoteUnchanged = deepEqualCanonical(b, r);
+        const wantDelete = params.allowDeletes || explicitDeleteKeys.has(key);
+        if (!wantDelete) {
+          skippedDeleteCount += 1;
+          localUpdatesToPull.push({
+            entity_type: entityType,
+            entity_id: id,
+            action: 'upsert',
+            data: remoteEntry.data,
+          });
+          skippedPeerChanges += 1;
+        } else if (remoteUnchanged) {
+          plannedDeleteKeys.add(key);
+          deletePatchesByType.get(entityType)?.push({
+            action: 'delete',
+            entity_type: entityType,
+            entity_id: id,
+            ...(remoteEntry.revisionId > 0 ? { parent_revision_id: remoteEntry.revisionId } : {}),
+          });
+          projectedRemote[entityType].delete(id);
+          deleted += 1;
+          if (changedSamples.length < 25) {
+            changedSamples.push({ action: 'delete', entity_type: entityType, entity_id: id });
+          }
+        } else {
+          conflicts.push({
+            entity_type: entityType,
+            entity_id: id,
+            reason: 'delete_vs_remote_update',
+            fields: [{ path: entityType, base: b, local: null, remote: r }],
+          });
+        }
+        continue;
+      }
+
+      // Existed in base, deleted remotely
+      if (l && !r && localEntry) {
+        if (deepEqualCanonical(b, l)) {
+          localUpdatesToPull.push({
+            entity_type: entityType,
+            entity_id: id,
+            action: 'delete',
+          });
+          skippedPeerChanges += 1;
+        } else {
+          conflicts.push({
+            entity_type: entityType,
+            entity_id: id,
+            reason: 'local_update_vs_remote_delete',
+            fields: [{ path: entityType, base: b, local: l, remote: null }],
+          });
+        }
+        continue;
+      }
+
+      // Exists in base, local, and remote (and local !== remote)
+      if (l && r && localEntry && remoteEntry) {
+        const localChanged = !deepEqualCanonical(b, l);
+        const remoteChanged = !deepEqualCanonical(b, r);
+        if (!localChanged && remoteChanged) {
+          // Peer-only remote update -> NEVER revert! Pull into local.
+          localUpdatesToPull.push({
+            entity_type: entityType,
+            entity_id: id,
+            action: 'upsert',
+            data: remoteEntry.data,
+          });
+          skippedPeerChanges += 1;
+          unchanged += 1;
+        } else if (localChanged && !remoteChanged) {
+          const diff = computeEntityDiff(r, l);
+          upsertPatches.push({
+            action: 'update',
+            entity_type: entityType,
+            entity_id: id,
+            ...(remoteEntry.revisionId > 0 ? { parent_revision_id: remoteEntry.revisionId } : {}),
+            data: localEntry.data,
+            merge: false,
+            has_primary_source: localEntry.has_primary_source,
+          });
+          projectedRemote[entityType].set(id, l);
+          updated += 1;
+          if (changedSamples.length < 25) {
+            changedSamples.push({
+              action: 'update',
+              entity_type: entityType,
+              entity_id: id,
+              changedFields: diff.fields.slice(0, 6).map((f) => f.path),
+            });
+          }
+        } else {
+          // Both changed -> 3-way field & set-union merge
+          const merged = mergeEntity3Way(entityType, b, localEntry.data, remoteEntry.data);
+          if (merged.conflicts.length > 0) {
+            conflicts.push({
+              entity_type: entityType,
+              entity_id: id,
+              reason: 'concurrent_field_conflict',
+              fields: merged.conflicts,
+            });
+          } else {
+            autoMergedEntities += 1;
+            if (merged.changedVsRemote) {
+              const diff = computeEntityDiff(r, merged.merged);
+              upsertPatches.push({
+                action: 'update',
+                entity_type: entityType,
+                entity_id: id,
+                ...(remoteEntry.revisionId > 0 ? { parent_revision_id: remoteEntry.revisionId } : {}),
+                data: merged.merged,
+                merge: false,
+                has_primary_source: localEntry.has_primary_source,
+              });
+              projectedRemote[entityType].set(id, merged.merged);
+              updated += 1;
+              if (changedSamples.length < 25) {
+                changedSamples.push({
+                  action: 'update',
+                  entity_type: entityType,
+                  entity_id: id,
+                  changedFields: diff.fields.slice(0, 6).map((f) => f.path),
+                });
+              }
+            } else {
+              unchanged += 1;
+            }
+            if (merged.changedVsLocal) {
+              localUpdatesToPull.push({
+                entity_type: entityType,
+                entity_id: id,
+                action: 'upsert',
+                data: merged.merged,
+              });
+            }
+          }
+        }
+      }
+    }
+
+    if (skippedDeleteCount > 0) {
+      skippedDeletes += skippedDeleteCount;
+      skippedDeletesByType[entityType] = skippedDeleteCount;
+    }
+
+    countsByType[entityType] = {
+      local: localEntries.length,
+      remote: remoteMap.size,
+      create: created,
+      update: updated,
+      delete: deleted,
+      unchanged,
+      skippedLiving,
+    };
+  }
+
+  // Handle explicitDeletes targeting types outside selectedTypes if any remain
+  for (const target of params.explicitDeletes) {
+    const key = `${target.entity_type}:${target.entity_id}`;
+    if (plannedDeleteKeys.has(key)) continue;
+    const remoteMap = params.remoteByType[target.entity_type];
+    const remote = remoteMap.get(target.entity_id);
+    if (!remote) continue;
+    plannedDeleteKeys.add(key);
+    deletePatchesByType.get(target.entity_type)?.push({
+      action: 'delete',
+      entity_type: target.entity_type,
+      entity_id: target.entity_id,
+      ...(remote.revisionId > 0 ? { parent_revision_id: remote.revisionId } : {}),
+    });
+    projectedRemote[target.entity_type].delete(target.entity_id);
+    const existingCounts = countsByType[target.entity_type];
+    if (existingCounts) {
+      existingCounts.delete += 1;
+    } else {
+      countsByType[target.entity_type] = {
+        local: params.localByType[target.entity_type].length,
+        remote: remoteMap.size,
+        create: 0,
+        update: 0,
+        delete: 1,
+        unchanged: 0,
+        skippedLiving: 0,
+      };
+    }
+    if (changedSamples.length < 25) {
+      changedSamples.push({ action: 'delete', entity_type: target.entity_type, entity_id: target.entity_id });
+    }
+  }
+
+  // Referential integrity preflight: catch cross-worker dangling references before submitting!
+  for (const patch of upsertPatches) {
+    if (patch.action !== 'create' && patch.action !== 'update') continue;
+    if (patch.entity_type === 'event') {
+      const placeId = patch.data['place_id'];
+      if (typeof placeId === 'string' && placeId.length > 0 && !projectedRemote.place.has(placeId)) {
+        conflicts.push({
+          entity_type: 'event',
+          entity_id: patch.entity_id,
+          reason: 'dangling_reference_after_merge',
+          fields: [{ path: 'event.place_id', base: null, local: placeId, remote: null }],
+        });
+      }
+      const sources = patch.data['sources'];
+      if (Array.isArray(sources)) {
+        for (const ref of sources) {
+          const sid =
+            typeof ref === 'object' && ref !== null && 'source_id' in ref
+              ? (ref as { source_id?: unknown }).source_id
+              : undefined;
+          if (typeof sid === 'string' && !projectedRemote.source.has(sid)) {
+            conflicts.push({
+              entity_type: 'event',
+              entity_id: patch.entity_id,
+              reason: 'dangling_reference_after_merge',
+              fields: [{ path: 'event.sources', base: null, local: sid, remote: null }],
+            });
+          }
+        }
+      }
+    }
+  }
+
+  for (const delPlace of deletePatchesByType.get('place') ?? []) {
+    for (const [eventId, eventData] of projectedRemote.event.entries()) {
+      if (eventData['place_id'] === delPlace.entity_id) {
+        conflicts.push({
+          entity_type: 'place',
+          entity_id: delPlace.entity_id,
+          reason: 'delete_referenced_by_remote',
+          fields: [
+            { path: `event/${eventId}.place_id`, base: null, local: null, remote: delPlace.entity_id },
+          ],
+        });
+      }
+    }
+  }
+
+  for (const delSource of deletePatchesByType.get('source') ?? []) {
+    for (const [eventId, eventData] of projectedRemote.event.entries()) {
+      const sources = eventData['sources'];
+      if (
+        Array.isArray(sources) &&
+        sources.some(
+          (ref) =>
+            typeof ref === 'object' &&
+            ref !== null &&
+            'source_id' in ref &&
+            (ref as { source_id?: unknown }).source_id === delSource.entity_id
+        )
+      ) {
+        conflicts.push({
+          entity_type: 'source',
+          entity_id: delSource.entity_id,
+          reason: 'delete_referenced_by_remote',
+          fields: [
+            { path: `event/${eventId}.sources`, base: null, local: null, remote: delSource.entity_id },
+          ],
+        });
+      }
+    }
+  }
+
+  const orderedDeletes: EntityPatch[] = [];
+  for (const entityType of SYNC_DELETE_ORDER) {
+    orderedDeletes.push(...(deletePatchesByType.get(entityType) ?? []));
+  }
+
+  return {
+    patches: [...upsertPatches, ...orderedDeletes],
+    countsByType,
+    changedSamples,
+    skippedDeletes,
+    skippedDeletesByType,
+    localUpdatesToPull,
+    conflicts,
+    autoMergedEntities,
+    skippedPeerChanges,
+  };
+}
+
+export function computeSyncPlan(params: {
+  selectedTypes: readonly EntityType[];
+  localByType: Readonly<Record<EntityType, readonly SanitizedLocalEntry[]>>;
+  remoteByType: Readonly<Record<EntityType, ReadonlyMap<string, RemoteEntityEntry>>>;
+  baseByType?: Readonly<Record<EntityType, ReadonlyMap<string, EntityPayload>>> | null | undefined;
+  includeLiving: boolean;
+  allowDeletes: boolean;
+  explicitDeletes: readonly SyncDeleteTarget[];
+}): SyncPlan {
+  if (params.baseByType) {
+    return computeThreeWaySyncPlan({
+      selectedTypes: params.selectedTypes,
+      baseByType: params.baseByType,
+      localByType: params.localByType,
+      remoteByType: params.remoteByType,
+      includeLiving: params.includeLiving,
+      allowDeletes: params.allowDeletes,
+      explicitDeletes: params.explicitDeletes,
+    });
+  }
+
   const patches: EntityPatch[] = [];
   const countsByType: Partial<Record<EntityType, SyncTypeCounts>> = {};
   const changedSamples: SyncChangedSample[] = [];
@@ -439,5 +920,15 @@ export function computeSyncPlan(params: {
     }
   }
 
-  return { patches, countsByType, changedSamples, skippedDeletes, skippedDeletesByType };
+  return {
+    patches,
+    countsByType,
+    changedSamples,
+    skippedDeletes,
+    skippedDeletesByType,
+    localUpdatesToPull: [],
+    conflicts: [],
+    autoMergedEntities: 0,
+    skippedPeerChanges: 0,
+  };
 }

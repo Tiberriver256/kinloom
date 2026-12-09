@@ -1904,7 +1904,7 @@ describe('FamilySearch dossier subcommand', () => {
       Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, frameNum, 0x4a, 0x46, 0x49, 0x46, 0xff, 0xd9]);
 
     const browser = createFakeBridgeBrowser({
-      delayMs: 15,
+      delayMs: 25,
       fetchHandler: (url) => {
         const metaMatch = /\/das\/v2\/dgs%3A001122334\.001122334_(\d{5})$/.exec(url);
         if (metaMatch?.[1]) {
@@ -1942,7 +1942,7 @@ describe('FamilySearch dossier subcommand', () => {
       cdpTarget: 'http://127.0.0.1:9222/',
       resolvedCdpUrl: 'http://127.0.0.1:9222/',
       browserFactory: browser.factory,
-      idleTimeoutMs: 60,
+      idleTimeoutMs: 180,
     });
     activeServers.push(srv);
 

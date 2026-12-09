@@ -58,6 +58,9 @@ export interface SyncCommandOptions {
   allowDeletes?: boolean | undefined;
   explicitDeletes?: readonly SyncDeleteTarget[] | undefined;
   includeLiving?: boolean | undefined;
+  threeWay?: boolean | undefined;
+  pull?: boolean | undefined;
+  maxRetries?: number | undefined;
   verifyLive?: boolean | undefined;
   dryRun?: boolean | undefined;
   json?: boolean | undefined;
@@ -98,12 +101,58 @@ export interface SyncChangedSample {
   changedFields?: string[];
 }
 
+export type SyncBaseSource = 'sync-base' | 'git-merge-base' | 'git-head' | 'none';
+
+export type SyncMergeConflictReason =
+  | 'concurrent_field_conflict'
+  | 'concurrent_create_same_id'
+  | 'delete_vs_remote_update'
+  | 'local_update_vs_remote_delete'
+  | 'dangling_reference_after_merge'
+  | 'delete_referenced_by_remote';
+
+export interface SyncMergeFieldConflict {
+  path: string;
+  base: unknown;
+  local: unknown;
+  remote: unknown;
+}
+
+export interface SyncMergeConflict {
+  entity_type: EntityType;
+  entity_id: string;
+  reason: SyncMergeConflictReason;
+  fields: SyncMergeFieldConflict[];
+}
+
+export interface SyncLocalPullUpdate {
+  entity_type: EntityType;
+  entity_id: string;
+  action: 'upsert' | 'delete';
+  data?: EntityPayload | undefined;
+}
+
+export interface SyncCoAuthorSummary {
+  enabled: boolean;
+  baseSource: SyncBaseSource;
+  gitRef: string | null;
+  autoMergedEntities: number;
+  pulledUpdates: number;
+  writtenLocalFiles: string[];
+  retriesOnConflict: number;
+  syncBasePath: string | null;
+}
+
 export interface SyncPlan {
   patches: EntityPatch[];
   countsByType: Partial<Record<EntityType, SyncTypeCounts>>;
   changedSamples: SyncChangedSample[];
   skippedDeletes: number;
   skippedDeletesByType: Partial<Record<EntityType, number>>;
+  localUpdatesToPull: SyncLocalPullUpdate[];
+  conflicts: SyncMergeConflict[];
+  autoMergedEntities: number;
+  skippedPeerChanges: number;
 }
 
 export interface SyncSubmittedBatch {
@@ -179,6 +228,8 @@ export interface SyncCommandResult {
   recompile: SyncRecompileSummary | null;
   liveVerification: SyncLiveVerificationSummary | null;
   cleanup: SyncCleanupSummary | null;
+  coAuthor?: SyncCoAuthorSummary | undefined;
+  conflicts?: SyncMergeConflict[] | undefined;
   rendered: string;
 }
 

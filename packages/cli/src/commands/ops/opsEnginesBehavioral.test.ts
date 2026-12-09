@@ -2565,7 +2565,7 @@ describe('sync/remoteClient.ts', () => {
     expect(vMixed.mediaChecked).toBe(6);
     expect(vMixed.mediaFailed).toBe(5);
     expect(vMixed.failures.map((f) => [f.target, f.reason])).toEqual([
-      ['bundle', 'Bundle revision mismatch: expected r10, got r9'],
+      ['bundle', 'Bundle revision mismatch: expected >= r10, got r9'],
       ['media/notfound.jpg', 'Expected HTTP 200, got HTTP 404'],
       ['media/zeroheader.jpg', 'Empty response (content-length: 0)'],
       ['media/emptystream.jpg', 'Empty response body (0 bytes)'],

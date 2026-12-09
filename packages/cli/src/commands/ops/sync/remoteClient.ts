@@ -27,6 +27,27 @@ function isApiResponseValidationError(err: KinloomApiError): boolean {
   return err.code === 'INVALID_JSON_RESPONSE' || err.code === 'INVALID_RESPONSE_SCHEMA';
 }
 
+const TRANSIENT_SYNC_NET_ERROR_RE =
+  /\b(?:ECONNRESET|ETIMEDOUT|EPIPE|ECONNABORTED|AbortError)\b|fetch failed/i;
+
+export function isRetryableSyncConflictError(err: unknown): boolean {
+  if (err instanceof KinloomApiError) {
+    return err.status === 409;
+  }
+  if (err instanceof Error) {
+    if (err.cause instanceof KinloomApiError && err.cause.status === 409) {
+      return true;
+    }
+    if (TRANSIENT_SYNC_NET_ERROR_RE.test(err.message)) {
+      return true;
+    }
+    if (err.cause instanceof Error && TRANSIENT_SYNC_NET_ERROR_RE.test(err.cause.message)) {
+      return true;
+    }
+  }
+  return false;
+}
+
 export async function fetchRemoteSnapshot(
   ctx: SyncExecutionContext,
   readToken: string
@@ -217,12 +238,15 @@ export async function verifyLiveEndpoints(params: {
     } else {
       bundleStatus = 200;
       bundleRevision = res.bundle.meta.max_revision_id ?? null;
-      if (params.expectedRevision !== null && bundleRevision !== params.expectedRevision) {
+      if (
+        params.expectedRevision !== null &&
+        (bundleRevision === null || bundleRevision < params.expectedRevision)
+      ) {
         failures.push({
           target: 'bundle',
           url: bundleUrl,
           status: 200,
-          reason: `Bundle revision mismatch: expected r${params.expectedRevision}, got ${bundleRevision !== null ? `r${bundleRevision}` : 'none'}`,
+          reason: `Bundle revision mismatch: expected >= r${params.expectedRevision}, got ${bundleRevision !== null ? `r${bundleRevision}` : 'none'}`,
         });
       }
     }

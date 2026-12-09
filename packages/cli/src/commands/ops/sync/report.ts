@@ -74,6 +74,25 @@ export function formatSyncReport(report: Omit<SyncCommandResult, 'rendered'>): s
     }
   }
 
+  if (report.coAuthor?.enabled) {
+    const ca = report.coAuthor;
+    const baseLabel = ca.gitRef ? `${ca.baseSource} (${ca.gitRef.slice(0, 8)})` : ca.baseSource;
+    lines.push(
+      `Co-author 3-way sync: base=${baseLabel}, auto_merged=${ca.autoMergedEntities}, pulled_peer_updates=${ca.pulledUpdates}, retries=${ca.retriesOnConflict}`
+    );
+    if (ca.writtenLocalFiles.length > 0) {
+      lines.push(`  Updated local YAML files: ${ca.writtenLocalFiles.length}`);
+    }
+  }
+
+  if (report.conflicts && report.conflicts.length > 0) {
+    lines.push(`CONFLICTS DETECTED (${report.conflicts.length}) — no remote patches were committed:`);
+    for (const conflict of report.conflicts) {
+      const paths = conflict.fields.map((f) => f.path).join(', ');
+      lines.push(`  - [${conflict.reason}] ${conflict.entity_type}:${conflict.entity_id} (${paths})`);
+    }
+  }
+
   if (report.batchesSubmitted.length > 0) {
     lines.push(`Batches submitted: ${report.batchesSubmitted.length}`);
     const last = report.batchesSubmitted[report.batchesSubmitted.length - 1];

@@ -10,6 +10,7 @@ import {
   resolveMediaUploadTarget,
   uploadMediaTargets,
 } from './sync/media.js';
+import { applyLocalDeltaUpdatesToArchive, resolveSyncBase, writeSyncBaseFile } from './sync/merge.js';
 import {
   buildSanitizedLocalEntries,
   computeSyncPlan,
@@ -18,6 +19,7 @@ import {
 } from './sync/planner.js';
 import {
   fetchRemoteSnapshot,
+  isRetryableSyncConflictError,
   purgeCompiledBundleAndRecompile,
   submitPatchChunks,
   verifyLiveEndpoints,
@@ -27,10 +29,13 @@ import {
   type MediaUploadTarget,
   SYNC_DEPENDENCY_ORDER,
   type SyncCleanupSummary,
+  type SyncCoAuthorSummary,
   type SyncCommandOptions,
   type SyncCommandResult,
   type SyncExecutionContext,
   type SyncLiveVerificationSummary,
+  type SyncMergeConflict,
+  type SyncPlan,
   type SyncRecompileSummary,
   type SyncSubmittedBatch,
 } from './sync/types.js';
@@ -44,6 +49,14 @@ import {
 } from './sync/wrangler.js';
 
 export { SYNC_HELP } from './help.js';
+export {
+  applyLocalDeltaUpdatesToArchive,
+  mergeEntity3Way,
+  normalizeSyncEntityForMerge,
+  resolveSyncBase,
+  SYNC_BASE_RELATIVE_PATH,
+  writeSyncBaseFile,
+} from './sync/merge.js';
 export {
   buildSanitizedLocalEntries,
   computeSyncPlan,
@@ -104,6 +117,9 @@ export async function runSyncCommand(options: SyncCommandOptions = {}): Promise<
   const verifyLive = Boolean(options.verifyLive);
   const includeLiving = Boolean(options.includeLiving);
   const allowDeletes = Boolean(options.allowDeletes);
+  const threeWay = options.threeWay !== false;
+  const pullRemoteUpdates = options.pull !== false;
+  const maxRetries = options.maxRetries ?? 4;
   const syncMissingMedia = Boolean(options.syncMissingMedia);
   const uploadMediaPaths = options.uploadMediaPaths ?? [];
   const explicitDeletes = options.explicitDeletes ?? [];
@@ -114,6 +130,9 @@ export async function runSyncCommand(options: SyncCommandOptions = {}): Promise<
   }
   if (!Number.isInteger(chunkSize) || chunkSize <= 0) {
     throw new CliValidationError('Option `--chunk-size` must be a positive integer.');
+  }
+  if (!Number.isInteger(maxRetries) || maxRetries < 0) {
+    throw new CliValidationError('Option `--max-retries` must be a non-negative integer.');
   }
 
   // Two-tier changeset validation BEFORE ephemeral D1 auth or any HTTP call:
@@ -157,6 +176,13 @@ export async function runSyncCommand(options: SyncCommandOptions = {}): Promise<
 
   const local = await loadLocalArchive(repoDir);
   const sanitizedLocal = buildSanitizedLocalEntries(local);
+  const resolvedBase = await resolveSyncBase({
+    repoDir,
+    localArchive: local,
+    enabled: threeWay,
+    buildSanitized: buildSanitizedLocalEntries,
+  });
+  const baseByType = resolvedBase.byType;
 
   const { value: baseReport, cleanup: ephemeralCleanup } = await withEphemeralD1Auth(
     {
@@ -178,18 +204,6 @@ export async function runSyncCommand(options: SyncCommandOptions = {}): Promise<
       if (!readToken || !writeToken) {
         throw new Error('Ephemeral D1 auth did not mint required read_backup and write_batch tokens.');
       }
-
-      const remoteSnap = await fetchRemoteSnapshot(ctx, readToken);
-      const remoteByType = indexRemoteSnapshot(remoteSnap.snapshot);
-
-      const plan = computeSyncPlan({
-        selectedTypes,
-        localByType: sanitizedLocal.byType,
-        remoteByType,
-        includeLiving,
-        allowDeletes,
-        explicitDeletes,
-      });
 
       const mediaUploadTargetsMap = new Map<string, MediaUploadTarget>();
       for (const rawMediaPath of uploadMediaPaths) {
@@ -218,42 +232,130 @@ export async function runSyncCommand(options: SyncCommandOptions = {}): Promise<
       }
       const mediaUploadTargets = [...mediaUploadTargetsMap.values()];
       let uploadedKeys: string[] = [];
-      let batchesSubmitted: SyncSubmittedBatch[] = [];
+
+      let remoteSnap = await fetchRemoteSnapshot(ctx, readToken);
+      let plan: SyncPlan = computeSyncPlan({
+        selectedTypes,
+        localByType: sanitizedLocal.byType,
+        remoteByType: indexRemoteSnapshot(remoteSnap.snapshot),
+        baseByType,
+        includeLiving,
+        allowDeletes,
+        explicitDeletes,
+      });
+
+      const remoteHeadBefore = remoteSnap.headRevisionId;
+      const remoteEtagBefore = remoteSnap.etag;
+      const batchesSubmitted: SyncSubmittedBatch[] = [];
       let recompile: SyncRecompileSummary | null = null;
       let liveVerification: SyncLiveVerificationSummary | null = null;
+      let retriesOnConflict = 0;
+      let writtenLocalFiles: string[] = [];
+      let syncBasePath: string | null = null;
+      const allPushedPatches: typeof plan.patches = [];
 
-      if (!dryRun) {
+      if (!dryRun && plan.conflicts.length === 0) {
         if (mediaUploadTargets.length > 0) {
           uploadedKeys = await uploadMediaTargets(ctx, mediaUploadTargets, concurrency);
         }
-        if (plan.patches.length > 0 && resolvedChangeset !== null && batchGroupId !== null) {
-          batchesSubmitted = await submitPatchChunks({
-            ctx,
-            writeToken,
-            batchLabel: local.siteConfig.site.familyName,
-            batchGroupId,
-            changeKind: resolvedChangeset.change_kind,
-            title: resolvedChangeset.title,
-            notes: resolvedChangeset.notes,
-            includeInDigest: resolvedChangeset.include_in_digest,
-            summary: resolvedChangeset.summary,
-            patches: plan.patches,
-            chunkSize,
-          });
-          recompile = await purgeCompiledBundleAndRecompile(ctx, writeToken);
+
+        let attempt = 0;
+        while (true) {
+          if (plan.conflicts.length > 0) {
+            break;
+          }
+          if (plan.patches.length > 0 && resolvedChangeset !== null && batchGroupId !== null) {
+            try {
+              const submitted = await submitPatchChunks({
+                ctx,
+                writeToken,
+                batchLabel: local.siteConfig.site.familyName,
+                batchGroupId,
+                changeKind: resolvedChangeset.change_kind,
+                title: resolvedChangeset.title,
+                notes: resolvedChangeset.notes,
+                includeInDigest: resolvedChangeset.include_in_digest,
+                summary: resolvedChangeset.summary,
+                patches: plan.patches,
+                chunkSize,
+              });
+              batchesSubmitted.push(...submitted);
+              allPushedPatches.push(...plan.patches);
+              break;
+            } catch (err: unknown) {
+              if (baseByType !== null && attempt < maxRetries && isRetryableSyncConflictError(err)) {
+                attempt += 1;
+                retriesOnConflict += 1;
+                remoteSnap = await fetchRemoteSnapshot(ctx, readToken);
+                plan = computeSyncPlan({
+                  selectedTypes,
+                  localByType: sanitizedLocal.byType,
+                  remoteByType: indexRemoteSnapshot(remoteSnap.snapshot),
+                  baseByType,
+                  includeLiving,
+                  allowDeletes,
+                  explicitDeletes,
+                });
+                continue;
+              }
+              throw err;
+            }
+          }
+          break;
         }
-        if (verifyLive) {
-          const expectedRevision =
-            batchesSubmitted[batchesSubmitted.length - 1]?.head_revision_id ?? remoteSnap.headRevisionId;
-          liveVerification = await verifyLiveEndpoints({
-            ctx,
-            writeToken,
-            expectedRevision,
-            uploadedKeys,
-            concurrency,
-          });
+
+        if (plan.conflicts.length === 0) {
+          if (batchesSubmitted.length > 0) {
+            recompile = await purgeCompiledBundleAndRecompile(ctx, writeToken);
+          }
+
+          if (verifyLive) {
+            const expectedRevision =
+              batchesSubmitted[batchesSubmitted.length - 1]?.head_revision_id ?? remoteSnap.headRevisionId;
+            liveVerification = await verifyLiveEndpoints({
+              ctx,
+              writeToken,
+              expectedRevision,
+              uploadedKeys,
+              concurrency,
+            });
+          }
+
+          if (baseByType !== null) {
+            let postSyncArchive = local;
+            if (pullRemoteUpdates && (plan.localUpdatesToPull.length > 0 || allPushedPatches.length > 0)) {
+              const deltaResult = applyLocalDeltaUpdatesToArchive({
+                repoDir,
+                localArchive: local,
+                pullUpdates: plan.localUpdatesToPull,
+                pushedPatches: allPushedPatches,
+              });
+              postSyncArchive = deltaResult.updatedArchive;
+              writtenLocalFiles = deltaResult.writtenFiles;
+            }
+            const postSanitized = buildSanitizedLocalEntries(postSyncArchive);
+            const postHeadRev =
+              batchesSubmitted[batchesSubmitted.length - 1]?.head_revision_id ?? remoteSnap.headRevisionId;
+            syncBasePath = writeSyncBaseFile({
+              repoDir,
+              headRevisionId: postHeadRev,
+              sanitizedByType: postSanitized.byType,
+            });
+          }
         }
       }
+
+      const coAuthor: SyncCoAuthorSummary = {
+        enabled: baseByType !== null,
+        baseSource: resolvedBase.source,
+        gitRef: resolvedBase.gitRef,
+        autoMergedEntities: plan.autoMergedEntities,
+        pulledUpdates: plan.localUpdatesToPull.length,
+        writtenLocalFiles,
+        retriesOnConflict,
+        syncBasePath,
+      };
+      const conflicts: SyncMergeConflict[] = plan.conflicts;
 
       const report: Omit<SyncCommandResult, 'rendered'> = {
         repoDir,
@@ -268,8 +370,8 @@ export async function runSyncCommand(options: SyncCommandOptions = {}): Promise<
           resolvedChangeset !== null ? resolvedChangeset.include_in_digest : options.noDigest ? false : null,
         batch_group_id: batchGroupId,
         selectedTypes,
-        remoteHeadBefore: remoteSnap.headRevisionId,
-        remoteEtagBefore: remoteSnap.etag,
+        remoteHeadBefore,
+        remoteEtagBefore,
         countsByType: plan.countsByType,
         skippedDeletes: plan.skippedDeletes,
         skippedDeletesByType: plan.skippedDeletesByType,
@@ -290,6 +392,8 @@ export async function runSyncCommand(options: SyncCommandOptions = {}): Promise<
         recompile,
         liveVerification,
         cleanup: null,
+        coAuthor,
+        conflicts,
       };
       return report;
     }
