@@ -890,6 +890,7 @@ function estimateSlicePages(
   let cleanProseSum = 0;
   let subheadSum = 0;
   let eventSum = 0;
+  let proseFreeEventOverflowSum = 0;
   let exhibitionChunkSum = 0;
   const uniqueSources = new Set<string>();
   const uniquePlaces = new Set<string>();
@@ -900,12 +901,19 @@ function estimateSlicePages(
   for (const person of people) {
     const m = metricsCtx.byPerson.get(person.id);
     if (!m) {
-      eventSum += person.event_count ?? 0;
+      const rawEv = person.event_count ?? 0;
+      eventSum += rawEv;
+      if (rawEv > 7) {
+        proseFreeEventOverflowSum += 0.85 + (rawEv - 7) * 0.08;
+      }
       continue;
     }
     cleanProseSum += m.cleanProseChars;
     subheadSum += m.subheadCount;
     eventSum += m.eventCount;
+    if (m.cleanProseChars === 0 && m.eventCount > 7) {
+      proseFreeEventOverflowSum += 0.85 + (m.eventCount - 7) * 0.08;
+    }
     exhibitionChunkSum += m.personExhibitionChunks;
     for (const sid of m.citedSourceIds) {
       uniqueSources.add(sid);
@@ -936,6 +944,7 @@ function estimateSlicePages(
     cleanProseSum / 2850 +
     subheadSum * 0.06 +
     eventSum * 0.055 +
+    proseFreeEventOverflowSum +
     Math.min(uniqueProofMedia.size, personCount * 2.4) * 0.05;
 
   const effectiveExhibitionItems = 0.5 * uniqueExhibitionMedia.size + 0.5 * exhibitionChunkSum;

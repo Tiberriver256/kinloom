@@ -79,17 +79,34 @@ export function runBookPrivacyGate(input: BookPrivacyGateInput): RedactedBookArc
     );
   }
 
+  const bundleLivingIds = new Set<string>();
   const effectiveLivingIds = new Set<string>();
   const effectiveLivingPeople: Pick<Person, 'is_living' | 'full_name' | 'alt_names'>[] = [];
-  for (const person of bundle.people) {
+  const registerLivingCandidate = (person: Person, inPrimarySlice: boolean): void => {
     const isLiving = resolveEffectiveLiving(person, siteConfig.privacy, referenceYear);
-    if (isLiving) {
+    if (!isLiving) {
+      return;
+    }
+    if (inPrimarySlice) {
+      bundleLivingIds.add(person.id);
+    }
+    if (!effectiveLivingIds.has(person.id)) {
       effectiveLivingIds.add(person.id);
       effectiveLivingPeople.push({
         is_living: true,
         full_name: person.full_name,
         alt_names: person.alt_names,
       });
+    }
+  };
+  for (const person of bundle.people) {
+    registerLivingCandidate(person, true);
+  }
+  if ('ancestralContext' in bundle) {
+    const ctx = (bundle as { readonly ancestralContext?: { readonly people?: readonly Person[] } })
+      .ancestralContext;
+    for (const person of ctx?.people ?? []) {
+      registerLivingCandidate(person, false);
     }
   }
 
@@ -217,7 +234,7 @@ export function runBookPrivacyGate(input: BookPrivacyGateInput): RedactedBookArc
       ? scrubLivingNames(input.dedication?.trim() ?? '', livingPattern)
       : (input.dedication?.trim() ?? '');
 
-  const excludedLivingPeopleCount = edition === 'public' ? effectiveLivingIds.size : 0;
+  const excludedLivingPeopleCount = edition === 'public' ? bundleLivingIds.size : 0;
   const excludedLivingMediaCount = Math.max(0, rawMedia.length - filteredMedia.length);
 
   return {

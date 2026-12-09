@@ -3469,12 +3469,25 @@ export function compileArchivalBook(params: CompileArchivalBookParams): Compiled
   // Resolve `{{PG:personId}}` dossier folio cross-reference placeholders across ALL pages (pedigree charts, chapter openers, dossiers)
   for (let pageIdx = 0; pageIdx < pages.length; pageIdx += 1) {
     const p = pages[pageIdx];
-    if (p?.htmlContent?.includes('{{PG:')) {
-      const resolvedHtml = p.htmlContent.replace(/\{\{PG:([^}]+)\}\}/g, (_match, targetId: string) => {
-        const targetBodyPage = dossierBodyPageByPersonId.get(targetId);
-        return targetBodyPage ? `p.\u00A0${targetBodyPage}` : '';
-      });
-      pages[pageIdx] = { ...p, htmlContent: resolvedHtml };
+    if (!p) continue;
+    const hasHtmlToken = Boolean(p.htmlContent?.includes('{{PG:'));
+    const hasLineToken = p.lines.some((ln) => ln.includes('{{PG:'));
+    if (hasHtmlToken || hasLineToken) {
+      const resolvedHtml = hasHtmlToken
+        ? p.htmlContent?.replace(/\{\{PG:([^}]+)\}\}/g, (_match, targetId: string) => {
+            const targetBodyPage = dossierBodyPageByPersonId.get(targetId);
+            return targetBodyPage ? `p.\u00A0${targetBodyPage}` : '';
+          })
+        : p.htmlContent;
+      const resolvedLines = hasLineToken
+        ? p.lines.map((ln) =>
+            ln.replace(/\{\{PG:([^}]+)\}\}/g, (_match, targetId: string) => {
+              const targetBodyPage = dossierBodyPageByPersonId.get(targetId);
+              return targetBodyPage ? ` (p.\u00A0${targetBodyPage})` : '';
+            })
+          )
+        : p.lines;
+      pages[pageIdx] = { ...p, htmlContent: resolvedHtml, lines: resolvedLines };
     }
   }
 
@@ -3901,14 +3914,29 @@ export function compileArchivalBook(params: CompileArchivalBookParams): Compiled
   // Resolve any {{PERSON_PG:<id>}} cross-reference tokens (e.g. Frontispiece dossier link)
   for (let i = 0; i < pages.length; i += 1) {
     const pg = pages[i];
-    if (pg?.htmlContent?.includes('{{PERSON_PG:')) {
-      const resolvedHtml = pg.htmlContent
-        .replace(/\{\{PERSON_PG:([^}]+)\}\}/g, (_m, pid: string) => {
-          const folio = dossierBodyPageByPersonId.get(pid);
-          return folio ? String(folio) : '';
-        })
-        .replace(/<span class="middot">·<\/span>see p\. \./g, '.');
-      pages[i] = { ...pg, htmlContent: resolvedHtml };
+    if (!pg) continue;
+    const hasHtmlPersonToken = Boolean(pg.htmlContent?.includes('{{PERSON_PG:'));
+    const hasLinePersonToken = pg.lines.some((ln) => ln.includes('{{PERSON_PG:'));
+    if (hasHtmlPersonToken || hasLinePersonToken) {
+      const resolvedHtml = hasHtmlPersonToken
+        ? pg.htmlContent
+            ?.replace(/\{\{PERSON_PG:([^}]+)\}\}/g, (_m, pid: string) => {
+              const folio = dossierBodyPageByPersonId.get(pid);
+              return folio ? String(folio) : '';
+            })
+            .replace(/<span class="middot">·<\/span>see p\. \./g, '.')
+        : pg.htmlContent;
+      const resolvedLines = hasLinePersonToken
+        ? pg.lines.map((ln) =>
+            ln
+              .replace(/\{\{PERSON_PG:([^}]+)\}\}/g, (_m, pid: string) => {
+                const folio = dossierBodyPageByPersonId.get(pid);
+                return folio ? String(folio) : '';
+              })
+              .replace(/\s*·\s*see p\.\s*\.?$/, '')
+          )
+        : pg.lines;
+      pages[i] = { ...pg, htmlContent: resolvedHtml, lines: resolvedLines };
     }
   }
 

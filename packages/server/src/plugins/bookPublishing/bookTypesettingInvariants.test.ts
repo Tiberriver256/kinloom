@@ -874,6 +874,28 @@ function buildLivingBridgeMultiVolumeFixture(): {
       event_count: 0,
       media_count: 0,
       primary_place_id: 'plc_grand_rapids',
+    },
+    {
+      id: 'per_living_modern_spouse',
+      slug: 'hannah-confidential-spouse',
+      gedcom_xref: '@I903@',
+      full_name: 'Hannah ConfidentialSpouse',
+      given_name: 'Hannah',
+      surname: 'ConfidentialSpouse',
+      alt_names: [],
+      sex: 'F',
+      is_living: true,
+      lineage_group: 'pivot_modern',
+      branch: 'van_dijk',
+      birth_edtf: '1980-11-04',
+      death_edtf: '',
+      portrait_url: null,
+      has_primary_source: true,
+      birth_year: 1980,
+      death_year: null,
+      event_count: 1,
+      media_count: 0,
+      primary_place_id: 'plc_grand_rapids',
     }
   );
 
@@ -897,8 +919,34 @@ function buildLivingBridgeMultiVolumeFixture(): {
     { from: 'per_gp_mat_m', to: 'per_living_bridge_mother', relation: 'parent' },
     { from: 'per_living_bridge_father', to: 'per_living_bridge_mother', relation: 'spouse' },
     { from: 'per_living_bridge_father', to: modernDeceasedChildId, relation: 'parent' },
-    { from: 'per_living_bridge_mother', to: modernDeceasedChildId, relation: 'parent' }
+    { from: 'per_living_bridge_mother', to: modernDeceasedChildId, relation: 'parent' },
+    { from: modernDeceasedChildId, to: 'per_living_modern_spouse', relation: 'spouse' }
   );
+
+  events.push({
+    id: 'evt_modern_shared_marriage_with_living_spouse',
+    title: 'Marriage of Lucas ModernRoot and Hannah ConfidentialSpouse',
+    scope: 'family',
+    event_kind: 'point_event',
+    category: 'marriage',
+    edtf_date: '2004-06-12',
+    alternate_dates: [],
+    place_id: 'plc_grand_rapids',
+    place_precision: 'city',
+    summary: 'Civil marriage of Lucas ModernRoot and Hannah ConfidentialSpouse in Grand Rapids.',
+    severity_rank: 1,
+    participants: [
+      { person_id: modernDeceasedChildId, role: 'primary' },
+      { person_id: 'per_living_modern_spouse', role: 'spouse' },
+    ],
+    sources: [],
+    has_primary_source: true,
+    time_min: 2004,
+    time_max: 2004,
+    display_date: '12 June 2004',
+    year: 2004,
+    place_ancestors: [],
+  });
 
   const bundle: ArchiveBundle = {
     meta: {
@@ -994,8 +1042,11 @@ function buildLivingBridgeMultiVolumeFixture(): {
       'Victor ConfidentialBridge',
       'PrivateBridge',
       'Evelyn PrivateBridge',
+      'ConfidentialSpouse',
+      'Hannah ConfidentialSpouse',
       '1948-05-19',
       '1952-09-14',
+      '1980-11-04',
     ],
     modernDeceasedChildId,
   };
