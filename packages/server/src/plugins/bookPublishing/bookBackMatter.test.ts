@@ -543,13 +543,19 @@ describe('Index Collation & Uniform K-Page Balanced Partitioner', () => {
     expect(multiGaz.length).toBeGreaterThanOrEqual(2);
     expect(multiGaz.reduce((sum, pg) => sum + pg.items.length, 0)).toBe(11);
 
+    const longPlainCitation = [
+      '1880 United States Federal Census, Kent County, Michigan, Population Schedule, Grand Rapids Ward 2, p. 14B, dwelling 102, family 118, Sidney Alder household;',
+      'digital image, National Archives Microfilm Publication T9, roll 587, citing county clerk register;',
+      'additional archival provenance notes preserved in the county courthouse vault, liber 14, folio 220, inspected and transcribed in full for the family chronicle.',
+    ].join(' ');
+
     const endnotePages = paginateScholarlyEndnotes(
       [
         {
           footnoteNum: 1,
           source: {
             id: 'src_long',
-            citation: longTaggedCitation.replace(/<[^>]+>/g, ''),
+            citation: longPlainCitation,
             source_type: 'census',
             repository: 'NARA',
             has_primary_source: true,
