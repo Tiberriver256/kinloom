@@ -21,6 +21,9 @@ export const NotFoundPage: React.FC = () => {
   useEffect(() => {
     const archiveTitle = siteConfig.site.title.trim();
     document.title = archiveTitle ? `Page Not Found — ${archiveTitle}` : 'Page Not Found';
+    return () => {
+      document.title = archiveTitle;
+    };
   }, [siteConfig.site.title]);
 
   return (

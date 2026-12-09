@@ -11,7 +11,7 @@ import { formatCardLifespan, formatEarlyLossAgeLabel, toRomanNumeral } from '../
 import { cx } from '../../lib/cx.js';
 import { resolvePersonPortraitUrl } from '../../lib/personPortrait.js';
 import { fitTreeCardNameToWidth } from '../../lib/treeNodeDisplay.js';
-import { KINLOOM_VOCABULARY } from '../../lib/vocabulary.js';
+import { formatTreeLabelWithSuffix, KINLOOM_VOCABULARY } from '../../lib/vocabulary.js';
 import { initialsOf, resolveAssetUrl } from '../Atoms.js';
 import treeCanvasStyles from './TreeCanvas.module.css';
 import { GenBandsLayer, HangingRailItem, OrthogonalBusItem } from './TreeEdgesLayer.js';
@@ -303,7 +303,7 @@ export const TreeOrthogonalCanvas: React.FC<TreeOrthogonalCanvasProps> = React.m
         height={layout.bounds.maxY}
         viewBox={`${layout.bounds.minX} ${layout.bounds.minY} ${layout.bounds.maxX - layout.bounds.minX} ${layout.bounds.maxY - layout.bounds.minY}`}
         role="group"
-        aria-label={`${activeBranchLabel} ${KINLOOM_VOCABULARY.tree.chartCanvasSuffix}`}
+        aria-label={formatTreeLabelWithSuffix(activeBranchLabel, KINLOOM_VOCABULARY.tree.chartCanvasSuffix)}
       >
         <defs>
           {cardClipSpecs.map((spec) => (

@@ -2,12 +2,13 @@
 import type { ArchiveBundle, KinloomSiteConfig } from '@kinloom/core';
 import { compileArchive, parseKinloomConfig } from '@kinloom/core';
 import type React from 'react';
-import { act } from 'react';
+import { act, useEffect } from 'react';
 import { createRoot } from 'react-dom/client';
 import { Link, MemoryRouter, Route, Routes, useNavigate } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ArchiveProvider } from '../context/ArchiveProvider.js';
 import { KinloomApp } from '../KinloomApp.js';
+import { resolveRouteDocumentTitle } from '../lib/routeDocumentTitle.js';
 import { NotFoundPage } from '../pages/NotFoundPage.js';
 import type { KinloomUiPlugin } from '../plugins/types.js';
 import { ExplorerTopBar } from './ExplorerTopBar.js';
@@ -36,6 +37,77 @@ const { bundle: sampleBundle }: { bundle: ArchiveBundle } = compileArchive({
   sources: [],
   kinship: [],
 });
+
+const { bundle: richSampleBundle }: { bundle: ArchiveBundle } = compileArchive({
+  siteConfig,
+  mode: 'public',
+  people: [
+    {
+      id: 'p_sidney',
+      slug: 'sidney-jones',
+      full_name: 'Sidney Jones',
+      given_name: 'Sidney',
+      surname: 'Jones',
+      alt_names: [],
+      sex: 'U',
+      is_living: false,
+      lineage_group: 'ancestor',
+      branch: 'main',
+      birth_edtf: '1850',
+      death_edtf: '1920',
+      portrait_url: null,
+    },
+  ],
+  places: [
+    {
+      id: 'plc_harbor',
+      slug: 'harbor-town',
+      name: 'Harbor Town',
+      full_name: 'Harbor Town, Maine, USA',
+      place_type: 'town',
+      parent_id: null,
+      lat: 43.65,
+      lng: -70.25,
+    },
+    {
+      id: 'plc_short',
+      slug: 'cove-landing',
+      name: 'Cove Landing',
+      full_name: '',
+      place_type: 'town',
+      parent_id: null,
+      lat: 43.6,
+      lng: -70.2,
+    },
+  ],
+  events: [],
+  sources: [],
+  kinship: [],
+});
+
+let activeTestNavigate: ((path: string) => void) | null = null;
+
+const TestNavigationBridge: React.FC = () => {
+  const nav = useNavigate();
+  useEffect(() => {
+    activeTestNavigate = (path: string) => {
+      void nav(path);
+    };
+    return () => {
+      activeTestNavigate = null;
+    };
+  }, [nav]);
+  return null;
+};
+
+const BlankPluginPage: React.FC = () => <main id="main-content">Plugin View</main>;
+
+const TitledPluginPage: React.FC = () => {
+  useEffect(() => {
+    document.title = 'Custom Plugin — Alder Shell Archive';
+  }, []);
+  return <main id="main-content">Titled Plugin View</main>;
+};
 
 const RouteHarness: React.FC = () => {
   const navigate = useNavigate();
@@ -516,6 +588,168 @@ describe('ScrollMemory, KinloomFooter aria-current, ExplorerTopBar menu actions,
       );
     });
     expect(document.title).toBe('Page Not Found');
+
+    act(() => {
+      root.unmount();
+    });
+    container.remove();
+  });
+
+  it('resolves document.title across static, dynamic, loading, missing, blank-title, and unmanaged routes', () => {
+    const peopleBySlug = new Map(richSampleBundle.people.map((p) => [p.slug, p]));
+    const placesBySlug = new Map(richSampleBundle.places.map((p) => [p.slug, p]));
+    const base = {
+      siteTitle: 'Alder Shell Archive',
+      loading: false,
+      peopleBySlug,
+      placesBySlug,
+    };
+
+    expect(resolveRouteDocumentTitle({ ...base, pathname: '/' })).toBe('Alder Shell Archive');
+    expect(resolveRouteDocumentTitle({ ...base, pathname: '/people' })).toBe('Alder Shell Archive');
+    expect(resolveRouteDocumentTitle({ ...base, pathname: '/', siteTitle: '   ' })).toBeNull();
+    expect(resolveRouteDocumentTitle({ ...base, pathname: '/places' })).toBe('Places — Alder Shell Archive');
+    expect(resolveRouteDocumentTitle({ ...base, pathname: '/places/' })).toBe('Places — Alder Shell Archive');
+    expect(resolveRouteDocumentTitle({ ...base, pathname: '/time' })).toBe('Time — Alder Shell Archive');
+    expect(resolveRouteDocumentTitle({ ...base, pathname: '/tree' })).toBe(
+      'Family Tree — Alder Shell Archive'
+    );
+    expect(resolveRouteDocumentTitle({ ...base, pathname: '/map' })).toBe(
+      'Migration Map — Alder Shell Archive'
+    );
+    expect(resolveRouteDocumentTitle({ ...base, pathname: '/kinship' })).toBe(
+      'Kinship Finder — Alder Shell Archive'
+    );
+    expect(resolveRouteDocumentTitle({ ...base, pathname: '/evidence' })).toBe(
+      'Evidence & Sources — Alder Shell Archive'
+    );
+    expect(resolveRouteDocumentTitle({ ...base, pathname: '/changes' })).toBe(
+      'Revision History — Alder Shell Archive'
+    );
+    expect(resolveRouteDocumentTitle({ ...base, pathname: '/admin' })).toBe(
+      'Site Administration — Alder Shell Archive'
+    );
+
+    // Dynamic person and place routes: loaded, loading, missing, and blank siteTitle
+    expect(resolveRouteDocumentTitle({ ...base, pathname: '/person/sidney-jones' })).toBe(
+      'Sidney Jones — Alder Shell Archive'
+    );
+    expect(resolveRouteDocumentTitle({ ...base, pathname: '/person/missing-person', loading: true })).toBe(
+      'People — Alder Shell Archive'
+    );
+    expect(resolveRouteDocumentTitle({ ...base, pathname: '/person/missing-person', loading: false })).toBe(
+      'Person Not Found — Alder Shell Archive'
+    );
+    expect(resolveRouteDocumentTitle({ ...base, pathname: '/person/%E0%A4%A', loading: false })).toBe(
+      'Person Not Found — Alder Shell Archive'
+    );
+    expect(resolveRouteDocumentTitle({ ...base, pathname: '/place/harbor-town' })).toBe(
+      'Harbor Town, Maine, USA — Alder Shell Archive'
+    );
+    expect(resolveRouteDocumentTitle({ ...base, pathname: '/place/cove-landing' })).toBe(
+      'Cove Landing — Alder Shell Archive'
+    );
+    expect(resolveRouteDocumentTitle({ ...base, pathname: '/place/missing-place', loading: true })).toBe(
+      'Places — Alder Shell Archive'
+    );
+    expect(resolveRouteDocumentTitle({ ...base, pathname: '/place/missing-place', loading: false })).toBe(
+      'Place Not Found — Alder Shell Archive'
+    );
+    expect(resolveRouteDocumentTitle({ ...base, pathname: '/places', siteTitle: '   ' })).toBe('Places');
+    expect(resolveRouteDocumentTitle({ ...base, pathname: '/person/sidney-jones', siteTitle: '   ' })).toBe(
+      'Sidney Jones'
+    );
+
+    // Unmatched, assistant, and plugin routes stay under child page control
+    expect(resolveRouteDocumentTitle({ ...base, pathname: '/ai-assistants' })).toBeNull();
+    expect(resolveRouteDocumentTitle({ ...base, pathname: '/custom-plugin' })).toBeNull();
+    expect(resolveRouteDocumentTitle({ ...base, pathname: '/person/a/b' })).toBeNull();
+  });
+
+  it('updates document.title across built-in routes and clears stale titles when leaving NotFoundPage or AiAssistantsPage', async () => {
+    const plugin: KinloomUiPlugin = {
+      id: 'title-test-plugin',
+      name: 'Title Test Plugin',
+      slots: { appShell: () => <TestNavigationBridge /> },
+      routes: [
+        { path: '/plugin-view', component: BlankPluginPage },
+        { path: '/plugin-titled', component: TitledPluginPage },
+      ],
+    };
+
+    const container = document.createElement('div');
+    document.body.append(container);
+    const root = createRoot(container);
+
+    await act(async () => {
+      root.render(
+        <KinloomApp
+          siteConfig={siteConfig}
+          initialBundle={richSampleBundle}
+          plugins={[plugin]}
+          initialEntries={['/missing-route']}
+        />
+      );
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(document.title).toBe('Page Not Found — Alder Shell Archive');
+
+    // Navigating from 404 to a plugin route that does not set document.title clears the stale 404 title
+    await act(async () => {
+      activeTestNavigate?.('/plugin-view');
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(document.title).toBe('Alder Shell Archive');
+
+    // Navigating from 404 to a plugin route that sets its own document.title preserves the plugin title
+    await act(async () => {
+      activeTestNavigate?.('/missing-route');
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(document.title).toBe('Page Not Found — Alder Shell Archive');
+    await act(async () => {
+      activeTestNavigate?.('/plugin-titled');
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(document.title).toBe('Custom Plugin — Alder Shell Archive');
+
+    // Navigating across built-in static and dynamic routes updates document.title
+    const expectedTitles: ReadonlyArray<readonly [string, string]> = [
+      ['/places', 'Places — Alder Shell Archive'],
+      ['/time', 'Time — Alder Shell Archive'],
+      ['/tree', 'Family Tree — Alder Shell Archive'],
+      ['/map', 'Migration Map — Alder Shell Archive'],
+      ['/kinship', 'Kinship Finder — Alder Shell Archive'],
+      ['/evidence', 'Evidence & Sources — Alder Shell Archive'],
+      ['/changes', 'Revision History — Alder Shell Archive'],
+      ['/admin', 'Site Administration — Alder Shell Archive'],
+      ['/person/sidney-jones', 'Sidney Jones — Alder Shell Archive'],
+      ['/person/unknown-person', 'Person Not Found — Alder Shell Archive'],
+      ['/place/harbor-town', 'Harbor Town, Maine, USA — Alder Shell Archive'],
+      ['/place/unknown-place', 'Place Not Found — Alder Shell Archive'],
+    ];
+
+    for (const [path, expectedTitle] of expectedTitles) {
+      await act(async () => {
+        activeTestNavigate?.(path);
+        await new Promise((resolve) => setTimeout(resolve, 40));
+      });
+      expect(document.title).toBe(expectedTitle);
+    }
+
+    // Navigating to /ai-assistants and then away to a plugin route restores archive title cleanly
+    await act(async () => {
+      activeTestNavigate?.('/ai-assistants');
+      await new Promise((resolve) => setTimeout(resolve, 40));
+    });
+    expect(await waitForLazySelector(container, 'main#main-content h1')).not.toBeNull();
+    expect(document.title).toBe('Use with an AI Assistant — Alder Shell Archive');
+
+    await act(async () => {
+      activeTestNavigate?.('/plugin-view');
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(document.title).toBe('Alder Shell Archive');
 
     act(() => {
       root.unmount();

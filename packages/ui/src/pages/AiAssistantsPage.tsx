@@ -134,7 +134,10 @@ export const AiAssistantsPage: React.FC = () => {
 
   useEffect(() => {
     document.title = `Use with an AI Assistant — ${archiveTitle}`;
-  }, [archiveTitle]);
+    return () => {
+      document.title = siteConfig.site.title.trim();
+    };
+  }, [archiveTitle, siteConfig.site.title]);
 
   useEffect(() => {
     isMountedRef.current = true;

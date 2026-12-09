@@ -16,6 +16,7 @@ import {
 import { TreeToolbar } from '../components/tree/TreeToolbar.js';
 import { ArchiveProvider } from '../context/ArchiveProvider.js';
 import { buildSynthetic145PersonArchive } from '../lib/tree/largeMultiBranchTree.test.js';
+import { formatTreeLabelWithSuffix, KINLOOM_VOCABULARY } from '../lib/vocabulary.js';
 import { TreePage } from './TreePage.js';
 import treePageStyles from './TreePage.module.css';
 import { TreeZoomControls } from './tree/TreeZoomControls.js';
@@ -1847,5 +1848,101 @@ describe('Round 2 mobile Family Tree polish (#6)', () => {
         .querySelector<SVGGElement>(`.kinship-loom-node[data-person-id="${expectedPersonId}"]`)
         ?.getAttribute('aria-pressed')
     ).toBe('true');
+  });
+
+  it('deduplicates Family in tree headings, loading skeleton, and chart aria-label without altering non-Family labels', () => {
+    expect(formatTreeLabelWithSuffix('Lincoln & Todd Family', KINLOOM_VOCABULARY.tree.pageTitleSuffix)).toBe(
+      'Lincoln & Todd Family Tree'
+    );
+    expect(
+      formatTreeLabelWithSuffix('Lincoln & Todd Family', KINLOOM_VOCABULARY.tree.chartCanvasSuffix)
+    ).toBe('Lincoln & Todd family tree chart');
+    expect(formatTreeLabelWithSuffix('Hale', KINLOOM_VOCABULARY.tree.pageTitleSuffix)).toBe(
+      'Hale Family Tree'
+    );
+    expect(formatTreeLabelWithSuffix('Hale', KINLOOM_VOCABULARY.tree.chartCanvasSuffix)).toBe(
+      'Hale family tree chart'
+    );
+    expect(
+      formatTreeLabelWithSuffix('Lincoln & Todd Family Tree', KINLOOM_VOCABULARY.tree.pageTitleSuffix)
+    ).toBe('Lincoln & Todd Family Tree');
+    expect(formatTreeLabelWithSuffix('Family', KINLOOM_VOCABULARY.tree.pageTitleSuffix)).toBe('Family Tree');
+    expect(formatTreeLabelWithSuffix('   ', KINLOOM_VOCABULARY.tree.pageTitleSuffix)).toBe('Family Tree');
+    expect(formatTreeLabelWithSuffix('Hale', '')).toBe('Hale');
+    expect(formatTreeLabelWithSuffix('McFamily', KINLOOM_VOCABULARY.tree.pageTitleSuffix)).toBe(
+      'McFamily Family Tree'
+    );
+
+    const familySuffixConfig: KinloomSiteConfig = parseKinloomConfig({
+      site: {
+        title: 'Lincoln & Todd Historical Archive',
+        familyName: 'Lincoln & Todd Family',
+        gedcomSourceName: 'LINCOLN_TODD_TEST',
+      },
+      branches: TEST_SITE_CONFIG.branches,
+    });
+    const bundle = buildTestBundle();
+
+    const mountWithConfig = (config: KinloomSiteConfig, initialBundle: ArchiveBundle | null) => {
+      const container = document.createElement('div');
+      document.body.append(container);
+      const root = createRoot(container);
+      act(() => {
+        root.render(
+          <MemoryRouter initialEntries={['/tree?surface=diagram&branch=all']}>
+            <ArchiveProvider
+              siteConfig={config}
+              initialBundle={initialBundle}
+              loader={
+                initialBundle
+                  ? undefined
+                  : {
+                      loadArchive: () => new Promise<ArchiveBundle>(() => {}),
+                      loadReadings: () => new Promise(() => {}),
+                    }
+              }
+            >
+              <TreePage />
+            </ArchiveProvider>
+          </MemoryRouter>
+        );
+      });
+      return {
+        container,
+        unmount: () => {
+          act(() => {
+            root.unmount();
+          });
+          container.remove();
+        },
+      };
+    };
+
+    const lincolnLoaded = mountWithConfig(familySuffixConfig, bundle);
+    try {
+      expect(lincolnLoaded.container.querySelector('h1')?.textContent).toBe('Lincoln & Todd Family Tree');
+      expect(lincolnLoaded.container.querySelector('svg[role="group"]')?.getAttribute('aria-label')).toBe(
+        'Lincoln & Todd family tree chart'
+      );
+    } finally {
+      lincolnLoaded.unmount();
+    }
+
+    const lincolnLoading = mountWithConfig(familySuffixConfig, null);
+    try {
+      expect(lincolnLoading.container.querySelector('h1')?.textContent).toBe('Lincoln & Todd Family Tree');
+    } finally {
+      lincolnLoading.unmount();
+    }
+
+    const haleLoaded = mountWithConfig(TEST_SITE_CONFIG, bundle);
+    try {
+      expect(haleLoaded.container.querySelector('h1')?.textContent).toBe('Hale Family Tree');
+      expect(haleLoaded.container.querySelector('svg[role="group"]')?.getAttribute('aria-label')).toBe(
+        'Hale family tree chart'
+      );
+    } finally {
+      haleLoaded.unmount();
+    }
   });
 });
