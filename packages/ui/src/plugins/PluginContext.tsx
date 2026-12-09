@@ -41,13 +41,9 @@ import type {
   CompiledKinloomUiPlugins,
 } from './validatePlugins.js';
 
-export {
-  type CompiledKinloomOnboardingStep,
-  type CompiledKinloomTutorialChapter,
-  RESERVED_UI_ROUTE_PATHS,
-  resolveDynamicPluginOnboardingSteps,
-  resolveDynamicPluginTutorialChapters,
-  validateAndCompileUiPlugins,
+export type {
+  CompiledKinloomOnboardingStep,
+  CompiledKinloomTutorialChapter,
 } from './validatePlugins.js';
 
 export interface PluginSettingsSyncEvent {

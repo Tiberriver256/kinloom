@@ -21,16 +21,12 @@ import {
 import { ArchiveProvider } from '../context/ArchiveProvider.js';
 import { KinloomApp } from '../KinloomApp.js';
 import type { UiRecipeComment, UiRecipeDetail, UiRecipePhoto } from '../lib/recipesModel.js';
-import {
-  KinloomPluginProvider,
-  useKinloomPluginContext,
-  useKinloomPlugins,
-  validateAndCompileUiPlugins,
-} from './PluginContext.js';
+import { KinloomPluginProvider, useKinloomPluginContext, useKinloomPlugins } from './PluginContext.js';
 import { IndexRecipesWidget, PersonRecipesSlot } from './recipes/RecipeSlots.js';
 import { useRecipesPlugin } from './recipes/RecipesContext.js';
 import { createRecipesUiPlugin } from './recipesPlugin.js';
 import type { KinloomUiPlugin } from './types.js';
+import { validateAndCompileUiPlugins } from './validatePlugins.js';
 
 const activeRoots = new Set<{ readonly root: Root; readonly container: Element }>();
 
