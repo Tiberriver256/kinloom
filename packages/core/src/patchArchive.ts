@@ -86,6 +86,8 @@ export function patchCompiledBundle(
     applyPatchMutation(state, m);
   }
 
+  state.finalizeCollections();
+
   reconcileNewlyLivingEntities(state);
   reconcileAffectedMedia(state);
   reconcilePlaceAncestorsAndSpans(state);

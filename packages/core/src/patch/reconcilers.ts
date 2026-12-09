@@ -122,6 +122,7 @@ export function reconcileAffectedMedia(state: PatchWorkingState): void {
     }
     if (drop) {
       state.media.splice(i, 1);
+      state.invalidateMediaIndex();
       state.mediaMutated = true;
       updateUncitedKey(state.uncitedKeys, 'media', item.id, undefined, true, state);
       for (const pid of linkedPids) {
@@ -178,6 +179,7 @@ export function reconcilePlaceAncestorsAndSpans(state: PatchWorkingState): void 
     oldPlacesById.set(pid, oldPlace);
   }
 
+  const proximityAffectedByPlaceId = new Map<string, boolean>();
   state.events.forEach((ev, i) => {
     if (ev.place_id && changedAncestorPlaceIds.has(ev.place_id)) {
       state.events[i] = {
@@ -186,19 +188,23 @@ export function reconcilePlaceAncestorsAndSpans(state: PatchWorkingState): void 
       };
     }
     if (ev.event_kind === 'residence_anchor' && ev.place_id) {
-      let placeProximityAffected = state.mutatedPlaceIds.has(ev.place_id);
-      if (!placeProximityAffected) {
-        for (const mPid of state.mutatedPlaceIds) {
-          if (
-            samePlaceOrWithin15Miles(pMap, ev.place_id, mPid) ||
-            samePlaceOrWithin15Miles(oldPlacesById, ev.place_id, mPid) ||
-            pMap.get(ev.place_id)?.parent_id === mPid ||
-            oldPlacesById.get(ev.place_id)?.parent_id === mPid
-          ) {
-            placeProximityAffected = true;
-            break;
+      let placeProximityAffected = proximityAffectedByPlaceId.get(ev.place_id);
+      if (placeProximityAffected === undefined) {
+        placeProximityAffected = state.mutatedPlaceIds.has(ev.place_id);
+        if (!placeProximityAffected) {
+          for (const mPid of state.mutatedPlaceIds) {
+            if (
+              samePlaceOrWithin15Miles(pMap, ev.place_id, mPid) ||
+              samePlaceOrWithin15Miles(oldPlacesById, ev.place_id, mPid) ||
+              pMap.get(ev.place_id)?.parent_id === mPid ||
+              oldPlacesById.get(ev.place_id)?.parent_id === mPid
+            ) {
+              placeProximityAffected = true;
+              break;
+            }
           }
         }
+        proximityAffectedByPlaceId.set(ev.place_id, placeProximityAffected);
       }
       if (placeProximityAffected) {
         for (const pt of ev.participants) {
