@@ -241,4 +241,517 @@ describe('layeredChannels behavioral branch coverage', () => {
     expect(minimized.layers[1]).toHaveLength(5);
     expect(minimized.layers[2]).toHaveLength(4);
   });
+
+  it('matches reference pairwise crossing counts and exact node order across edge cases', () => {
+    interface RefPortEdge {
+      neighborIdx: number;
+      neighborPortNorm: number;
+      selfPortNorm: number;
+    }
+
+    function referenceCountPair(
+      leftRefs: readonly RefPortEdge[],
+      rightRefs: readonly RefPortEdge[],
+      posInLayer: Int32Array
+    ): number {
+      let crossings = 0;
+      for (const leftRef of leftRefs) {
+        const aPos = (posInLayer[leftRef.neighborIdx] ?? 0) + leftRef.neighborPortNorm;
+        for (const rightRef of rightRefs) {
+          const bPos = (posInLayer[rightRef.neighborIdx] ?? 0) + rightRef.neighborPortNorm;
+          if (aPos > bPos + 1e-6) {
+            crossings += 1;
+          }
+        }
+      }
+      return crossings;
+    }
+
+    function referenceCountGraphCrossings(graph: LayeredGraph): number {
+      const idToIdx = new Map<string, number>();
+      const rows: number[][] = [];
+      let totalItems = 0;
+      for (const layer of graph.layers) {
+        totalItems += layer.length;
+      }
+      const posInLayer = new Int32Array(totalItems);
+      let cursor = 0;
+      for (const layer of graph.layers) {
+        const row: number[] = [];
+        for (const [r, item] of layer.entries()) {
+          idToIdx.set(item.id, cursor);
+          row.push(cursor);
+          posInLayer[cursor] = r;
+          cursor += 1;
+        }
+        rows.push(row);
+      }
+      const downRefs: RefPortEdge[][] = Array.from({ length: totalItems }, () => []);
+      for (const edge of graph.edges) {
+        const s = idToIdx.get(edge.sourceId);
+        const t = idToIdx.get(edge.targetId);
+        if (s === undefined || t === undefined) continue;
+        downRefs[s]!.push({
+          neighborIdx: t,
+          neighborPortNorm: edge.targetPortNorm,
+          selfPortNorm: edge.sourcePortNorm,
+        });
+      }
+      let total = 0;
+      for (let l = 0; l < rows.length - 1; l += 1) {
+        const row = rows[l]!;
+        for (let i = 0; i < row.length; i += 1) {
+          const aDown = downRefs[row[i]!]!;
+          if (aDown.length === 0) continue;
+          for (let j = i + 1; j < row.length; j += 1) {
+            const bDown = downRefs[row[j]!]!;
+            if (bDown.length === 0) continue;
+            total += referenceCountPair(aDown, bDown, posInLayer);
+          }
+        }
+      }
+      return total;
+    }
+
+    function referenceMinimize(graph: LayeredGraph): LayeredGraph {
+      const numLayers = graph.layers.length;
+      let totalItems = 0;
+      for (const layer of graph.layers) totalItems += layer.length;
+      if (totalItems <= 1 || graph.edges.length === 0) return graph;
+
+      const allItems: LayerItem[] = [];
+      const idToIdx = new Map<string, number>();
+      const rows: number[][] = [];
+      const posInLayer = new Int32Array(totalItems);
+      const bary = new Float64Array(totalItems);
+      let cursor = 0;
+      for (const layer of graph.layers) {
+        const row: number[] = [];
+        for (const [r, item] of layer.entries()) {
+          allItems.push(item);
+          idToIdx.set(item.id, cursor);
+          row.push(cursor);
+          posInLayer[cursor] = r;
+          cursor += 1;
+        }
+        rows.push(row);
+      }
+      const upRefs: RefPortEdge[][] = Array.from({ length: totalItems }, () => []);
+      const downRefs: RefPortEdge[][] = Array.from({ length: totalItems }, () => []);
+      for (const edge of graph.edges) {
+        const s = idToIdx.get(edge.sourceId);
+        const t = idToIdx.get(edge.targetId);
+        if (s === undefined || t === undefined) continue;
+        downRefs[s]!.push({
+          neighborIdx: t,
+          neighborPortNorm: edge.targetPortNorm,
+          selfPortNorm: edge.sourcePortNorm,
+        });
+        upRefs[t]!.push({
+          neighborIdx: s,
+          neighborPortNorm: edge.sourcePortNorm,
+          selfPortNorm: edge.targetPortNorm,
+        });
+      }
+
+      const countAll = (): number => {
+        let total = 0;
+        for (let l = 0; l < rows.length - 1; l += 1) {
+          const row = rows[l]!;
+          for (let i = 0; i < row.length; i += 1) {
+            const aDown = downRefs[row[i]!]!;
+            if (aDown.length === 0) continue;
+            for (let j = i + 1; j < row.length; j += 1) {
+              const bDown = downRefs[row[j]!]!;
+              if (bDown.length === 0) continue;
+              total += referenceCountPair(aDown, bDown, posInLayer);
+            }
+          }
+        }
+        return total;
+      };
+
+      const computeSpan = (
+        nodeIdx: number,
+        candPos: number,
+        curLen: number,
+        upLen: number,
+        downLen: number
+      ) => {
+        const normSelf = curLen <= 1 ? 0.5 : candPos / (curLen - 1);
+        const upDenom = Math.max(1, upLen - 1);
+        const downDenom = Math.max(1, downLen - 1);
+        let penalty = 0;
+        for (const ref of upRefs[nodeIdx]!) {
+          const normNbr =
+            upLen <= 1 ? 0.5 : ((posInLayer[ref.neighborIdx] ?? 0) + ref.neighborPortNorm) / upDenom;
+          penalty += Math.abs(normSelf - normNbr);
+        }
+        for (const ref of downRefs[nodeIdx]!) {
+          const normNbr =
+            downLen <= 1 ? 0.5 : ((posInLayer[ref.neighborIdx] ?? 0) + ref.neighborPortNorm) / downDenom;
+          penalty += Math.abs(normSelf - normNbr);
+        }
+        return penalty;
+      };
+
+      const refineBary = (layerIdx: number, refs: readonly (readonly RefPortEdge[])[], adjLen: number) => {
+        const row = rows[layerIdx]!;
+        const curLen = row.length;
+        if (curLen <= 1) return false;
+        let outOfOrder = false;
+        let prevVal = Number.NEGATIVE_INFINITY;
+        const scale = adjLen > 1 && curLen > 1 ? (adjLen - 1) / (curLen - 1) : 1;
+        for (const idx of row) {
+          const list = refs[idx]!;
+          const val =
+            list.length > 0
+              ? list.reduce(
+                  (acc, r) => acc + (posInLayer[r.neighborIdx] ?? 0) + r.neighborPortNorm - r.selfPortNorm,
+                  0
+                ) / list.length
+              : (posInLayer[idx] ?? 0) * scale;
+          bary[idx] = val;
+          if (val < prevVal - 1e-6) outOfOrder = true;
+          else if (val > prevVal) prevVal = val;
+        }
+        let changed = false;
+        if (outOfOrder) {
+          row.sort((a, b) => {
+            const diff = (bary[a] ?? 0) - (bary[b] ?? 0);
+            return Math.abs(diff) > 1e-6 ? diff : (posInLayer[a] ?? 0) - (posInLayer[b] ?? 0);
+          });
+          for (const [r, idx] of row.entries()) {
+            if (posInLayer[idx] !== r) {
+              posInLayer[idx] = r;
+              changed = true;
+            }
+          }
+        }
+        return changed;
+      };
+
+      const greedySwitch = (layerIdx: number) => {
+        const row = rows[layerIdx]!;
+        if (row.length <= 1) return false;
+        let changed = false;
+        let swapped = true;
+        while (swapped) {
+          swapped = false;
+          for (let r = 0; r < row.length - 1; r += 1) {
+            const a = row[r]!;
+            const b = row[r + 1]!;
+            const cur =
+              referenceCountPair(upRefs[a]!, upRefs[b]!, posInLayer) +
+              referenceCountPair(downRefs[a]!, downRefs[b]!, posInLayer);
+            if (cur === 0) continue;
+            const swp =
+              referenceCountPair(upRefs[b]!, upRefs[a]!, posInLayer) +
+              referenceCountPair(downRefs[b]!, downRefs[a]!, posInLayer);
+            if (swp < cur) {
+              row[r] = b;
+              row[r + 1] = a;
+              posInLayer[b] = r;
+              posInLayer[a] = r + 1;
+              swapped = true;
+              changed = true;
+            }
+          }
+        }
+        return changed;
+      };
+
+      const sift = (layerIdx: number) => {
+        const row = rows[layerIdx]!;
+        const curLen = row.length;
+        if (curLen <= 2) return;
+        const upLen = layerIdx > 0 ? rows[layerIdx - 1]!.length : 0;
+        const downLen = layerIdx < numLayers - 1 ? rows[layerIdx + 1]!.length : 0;
+        const snapshot = row.slice();
+        const buf = new Int32Array(curLen);
+        for (const x of snapshot) {
+          if (upRefs[x]!.length === 0 && downRefs[x]!.length === 0) continue;
+          const origPos = posInLayer[x]!;
+          row.splice(origPos, 1);
+          let rel = 0;
+          let origRel = 0;
+          buf[0] = 0;
+          for (let p = 0; p < curLen - 1; p += 1) {
+            const y = row[p]!;
+            const xBy =
+              referenceCountPair(upRefs[x]!, upRefs[y]!, posInLayer) +
+              referenceCountPair(downRefs[x]!, downRefs[y]!, posInLayer);
+            const yBx =
+              referenceCountPair(upRefs[y]!, upRefs[x]!, posInLayer) +
+              referenceCountPair(downRefs[y]!, downRefs[x]!, posInLayer);
+            rel += yBx - xBy;
+            buf[p + 1] = rel;
+            if (p + 1 === origPos) origRel = rel;
+          }
+          let bestPos = origPos;
+          let bestCross = origRel;
+          let bestSpan = computeSpan(x, origPos, curLen, upLen, downLen);
+          for (let cand = 0; cand < curLen; cand += 1) {
+            if (cand === origPos) continue;
+            const cc = buf[cand]!;
+            if (cc < bestCross) {
+              bestCross = cc;
+              bestSpan = computeSpan(x, cand, curLen, upLen, downLen);
+              bestPos = cand;
+            } else if (cc === bestCross) {
+              const cs = computeSpan(x, cand, curLen, upLen, downLen);
+              if (cs < bestSpan - 1e-4) {
+                bestSpan = cs;
+                bestPos = cand;
+              }
+            }
+          }
+          row.splice(bestPos, 0, x);
+          if (bestPos !== origPos) {
+            for (let r = Math.min(origPos, bestPos); r <= Math.max(origPos, bestPos); r += 1) {
+              posInLayer[row[r]!] = r;
+            }
+          }
+        }
+      };
+
+      let bestCrossings = countAll();
+      let bestSnap = rows.map((r) => r.slice());
+      const maybeRecord = () => {
+        const cur = countAll();
+        if (cur <= bestCrossings) {
+          bestCrossings = cur;
+          bestSnap = rows.map((r) => r.slice());
+        }
+      };
+      for (let sweep = 0; sweep < 4; sweep += 1) {
+        let changed = false;
+        for (let l = 1; l < numLayers; l += 1) {
+          if (refineBary(l, upRefs, rows[l - 1]!.length)) changed = true;
+          if (greedySwitch(l)) changed = true;
+        }
+        maybeRecord();
+        for (let l = numLayers - 2; l >= 0; l -= 1) {
+          if (refineBary(l, downRefs, rows[l + 1]!.length)) changed = true;
+          if (greedySwitch(l)) changed = true;
+        }
+        maybeRecord();
+        if (!changed) break;
+      }
+      for (let l = 0; l < numLayers; l += 1) {
+        rows[l] = bestSnap[l]!.slice();
+        for (const [r, idx] of rows[l]!.entries()) posInLayer[idx] = r;
+      }
+      for (let l = 0; l < numLayers; l += 1) sift(l);
+      for (let l = numLayers - 1; l >= 0; l -= 1) sift(l);
+
+      return {
+        ...graph,
+        layers: rows.map((row) => row.map((idx) => allItems[idx]!)),
+      };
+    }
+
+    function makeEdge(
+      sourceId: string,
+      targetId: string,
+      sourceLayer: number,
+      targetLayer: number,
+      sourcePortNorm = 0,
+      targetPortNorm = 0
+    ) {
+      return {
+        sourceId,
+        targetId,
+        sourceLayer,
+        targetLayer,
+        sourcePortOffsetX: 10,
+        targetPortOffsetX: 10,
+        sourcePortNorm,
+        targetPortNorm,
+        isInnerSegment: false,
+        isDirect: true,
+      };
+    }
+
+    function assertMatchesReference(graph: LayeredGraph): void {
+      const actual = minimizeLayeredCrossings(graph);
+      const expected = referenceMinimize(graph);
+      expect(actual.layers.map((layer) => layer.map((item) => item.id))).toEqual(
+        expected.layers.map((layer) => layer.map((item) => item.id))
+      );
+      expect(referenceCountGraphCrossings(actual)).toBe(referenceCountGraphCrossings(expected));
+    }
+
+    // 1. Empty intermediate layer + isolated nodes + dangling edges
+    assertMatchesReference({
+      layers: [
+        [makeDummyLayerItem('a0', 0), makeDummyLayerItem('a1', 0), makeDummyLayerItem('a-iso', 0)],
+        [],
+        [makeDummyLayerItem('c0', 2), makeDummyLayerItem('c1', 2), makeDummyLayerItem('c2', 2)],
+        [makeDummyLayerItem('d0', 3), makeDummyLayerItem('d1', 3), makeDummyLayerItem('d-iso', 3)],
+      ],
+      edges: [
+        makeEdge('c0', 'd1', 2, 3, -0.1, 0.1),
+        makeEdge('c1', 'd0', 2, 3, 0.1, -0.1),
+        makeEdge('c2', 'd0', 2, 3, 0, 0),
+        makeEdge('c0', 'missing-target', 2, 3),
+        makeEdge('missing-source', 'd1', 2, 3),
+      ],
+      dummyChainsByEdgeKey: new Map(),
+      portsByUnitId: new Map(),
+    });
+
+    // 2. Tied coordinates and near-ties within and just outside 1e-6 epsilon
+    assertMatchesReference({
+      layers: [
+        [
+          makeDummyLayerItem('u0', 0),
+          makeDummyLayerItem('u1', 0),
+          makeDummyLayerItem('u2', 0),
+          makeDummyLayerItem('u3', 0),
+          makeDummyLayerItem('u4', 0),
+        ],
+        [
+          makeDummyLayerItem('v0', 1),
+          makeDummyLayerItem('v1', 1),
+          makeDummyLayerItem('v2', 1),
+          makeDummyLayerItem('v3', 1),
+        ],
+        [makeDummyLayerItem('w0', 2), makeDummyLayerItem('w1', 2), makeDummyLayerItem('w2', 2)],
+      ],
+      edges: [
+        makeEdge('u0', 'v1', 0, 1, 0, 5e-7),
+        makeEdge('u0', 'v1', 0, 1, 0, 2e-6),
+        makeEdge('u1', 'v1', 0, 1, 0, 0),
+        makeEdge('u2', 'v1', 0, 1, 0, -5e-7),
+        makeEdge('u3', 'v1', 0, 1, 0, -2e-6),
+        makeEdge('u4', 'v0', 0, 1, 0, 0),
+        makeEdge('u4', 'v3', 0, 1, 0, 0),
+        makeEdge('v0', 'w2', 1, 2, 0, 4e-7),
+        makeEdge('v1', 'w1', 1, 2, 0, 0),
+        makeEdge('v2', 'w1', 1, 2, 0, -4e-7),
+        makeEdge('v3', 'w0', 1, 2, 0, 0),
+      ],
+      dummyChainsByEdgeKey: new Map(),
+      portsByUnitId: new Map(),
+    });
+
+    // 3. All edges targeting the exact same coordinate (uniqueLen === 1 branch)
+    assertMatchesReference({
+      layers: [
+        [makeDummyLayerItem('s0', 0), makeDummyLayerItem('s1', 0), makeDummyLayerItem('s2', 0)],
+        [makeDummyLayerItem('t0', 1)],
+      ],
+      edges: [
+        makeEdge('s0', 't0', 0, 1, -0.2, 0),
+        makeEdge('s1', 't0', 0, 1, 0, 0),
+        makeEdge('s2', 't0', 0, 1, 0.2, 0),
+      ],
+      dummyChainsByEdgeKey: new Map(),
+      portsByUnitId: new Map(),
+    });
+
+    // 4. Wide layers exceeding 64 items (72 / 80 / 72) with deterministic tangled edges
+    const wideTop = Array.from({ length: 72 }, (_, i) => makeDummyLayerItem(`wt${i}`, 0));
+    const wideMid = Array.from({ length: 80 }, (_, i) => makeDummyLayerItem(`wm${i}`, 1));
+    const wideBot = Array.from({ length: 72 }, (_, i) => makeDummyLayerItem(`wb${i}`, 2));
+    const wideEdges = [];
+    let seed = 1337;
+    const nextRand = () => {
+      seed = (seed * 1103515245 + 12345) & 0x7fffffff;
+      return seed;
+    };
+    for (let i = 0; i < 72; i += 1) {
+      if (i % 11 === 0) continue; // keep some isolated nodes
+      const deg = 1 + (nextRand() % 3);
+      for (let d = 0; d < deg; d += 1) {
+        const tgt = nextRand() % 80;
+        const pNorm = ((nextRand() % 5) - 2) * 0.1;
+        wideEdges.push(makeEdge(`wt${i}`, `wm${tgt}`, 0, 1, pNorm, -pNorm));
+      }
+    }
+    for (let i = 0; i < 80; i += 1) {
+      if (i % 13 === 0) continue;
+      const deg = 1 + (nextRand() % 2);
+      for (let d = 0; d < deg; d += 1) {
+        const tgt = nextRand() % 72;
+        const pNorm = ((nextRand() % 5) - 2) * 0.1;
+        wideEdges.push(makeEdge(`wm${i}`, `wb${tgt}`, 1, 2, pNorm, pNorm));
+      }
+    }
+    assertMatchesReference({
+      layers: [wideTop, wideMid, wideBot],
+      edges: wideEdges,
+      dummyChainsByEdgeKey: new Map(),
+      portsByUnitId: new Map(),
+    });
+
+    // 5. Multi-generation dummy chains built with buildLayeredGraphWithDummyChannels
+    const g0a = {
+      id: 'g0a',
+      orderedMemberIds: ['p0a', 'p0b'],
+      unionIds: ['u0a'],
+    } as unknown as TreeFamilyUnit;
+    const g0b = { id: 'g0b', orderedMemberIds: ['p0c'], unionIds: ['u0b'] } as unknown as TreeFamilyUnit;
+    const g1a = { id: 'g1a', orderedMemberIds: ['p1a'], unionIds: ['u1a'] } as unknown as TreeFamilyUnit;
+    const g1b = { id: 'g1b', orderedMemberIds: ['p1b'], unionIds: ['u1b'] } as unknown as TreeFamilyUnit;
+    const g2a = { id: 'g2a', orderedMemberIds: ['p2a'], unionIds: [] } as unknown as TreeFamilyUnit;
+    const g2b = { id: 'g2b', orderedMemberIds: ['p2b'], unionIds: [] } as unknown as TreeFamilyUnit;
+    const g3a = { id: 'g3a', orderedMemberIds: ['p3a'], unionIds: [] } as unknown as TreeFamilyUnit;
+    const g3b = { id: 'g3b', orderedMemberIds: ['p3b'], unionIds: [] } as unknown as TreeFamilyUnit;
+
+    const multiUnions = [
+      {
+        id: 'u0a',
+        primaryPartnerId: 'p0a',
+        secondaryPartnerId: 'p0b',
+        marriageOrder: 0,
+        partnerIds: ['p0a', 'p0b'],
+        visibleChildIds: ['p1b', 'p3b'],
+        isDirect: true,
+      },
+      {
+        id: 'u0b',
+        primaryPartnerId: 'p0c',
+        marriageOrder: 0,
+        partnerIds: ['p0c'],
+        visibleChildIds: ['p1a', 'p3a'],
+        isDirect: true,
+      },
+      {
+        id: 'u1a',
+        primaryPartnerId: 'p1a',
+        marriageOrder: 0,
+        partnerIds: ['p1a'],
+        visibleChildIds: ['p2b'],
+        isDirect: false,
+      },
+      {
+        id: 'u1b',
+        primaryPartnerId: 'p1b',
+        marriageOrder: 0,
+        partnerIds: ['p1b'],
+        visibleChildIds: ['p2a'],
+        isDirect: false,
+      },
+    ];
+    const multiModel: ArchivalTreeModel = {
+      generations: [
+        { units: [g0a, g0b] },
+        { units: [g1a, g1b] },
+        { units: [g2a, g2b] },
+        { units: [g3a, g3b] },
+      ],
+      unions: multiUnions,
+      directPersonIds: new Set(['p1a', 'p1b', 'p3a', 'p3b']),
+      unionsById: new Map(multiUnions.map((u) => [u.id, u])),
+    } as unknown as ArchivalTreeModel;
+
+    const dummyGraph = buildLayeredGraphWithDummyChannels(multiModel, () => ({
+      width: 220,
+      memberOffsetX: 10,
+    }));
+    expect(dummyGraph.dummyChainsByEdgeKey.size).toBe(2);
+    assertMatchesReference(dummyGraph);
+  });
 });
