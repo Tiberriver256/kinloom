@@ -14,11 +14,14 @@ import { BOOK_TRIM_PRESET_IDS } from './types.js';
 import {
   buildChronologicalChapters,
   buildChronologicalSortYears,
+  DEFAULT_UNPROBED_IMAGE_BYTES,
   doesPersonMatchLineageSection,
+  estimateRenderableImageBytes,
   filterBundleForBookVolume,
   isLandscapeTrimPreset,
   LANDSCAPE_MAX_VOLUME_PAGES,
   LANDSCAPE_TARGET_VOLUME_PAGES,
+  MAX_VOLUME_MEDIA_BYTES,
   PORTRAIT_MAX_VOLUME_PAGES,
   PORTRAIT_TARGET_VOLUME_PAGES,
   planArchivalBookVolumes,
@@ -685,6 +688,591 @@ describe('planArchivalBookVolumes & chronological oldest-to-youngest splitting',
       const resliced = filterBundleForBookVolume(finalSlice, ['per_modern_deceased_child']);
       expect(resliced.ancestralContext).toEqual(finalSlice.ancestralContext);
     }
+  });
+
+  it('splits photo-heavy archives exceeding MAX_VOLUME_MEDIA_BYTES into balanced Worker-safe volumes even when total pages fit under PORTRAIT_MAX_VOLUME_PAGES', () => {
+    expect(estimateRenderableImageBytes(null)).toBe(0);
+    expect(estimateRenderableImageBytes('media/audio.mp3')).toBe(0);
+    expect(estimateRenderableImageBytes(TINY_PNG_DATA_URI)).toBeLessThan(200);
+    expect(estimateRenderableImageBytes('/media/unprobed-portrait.jpg')).toBe(DEFAULT_UNPROBED_IMAGE_BYTES);
+    expect(
+      estimateRenderableImageBytes('/media/probed-scan.png', { 'media/probed-scan.png': 4_200_000 })
+    ).toBe(4_200_000);
+    expect(
+      estimateRenderableImageBytes('media/probed-direct.jpg', { 'media/probed-direct.jpg': 3_100_000 })
+    ).toBe(3_100_000);
+
+    // Simulate a 62-person archive (~330 pages total <= 420 Portrait cap) where 19th/20th-century descendants
+    // carry 38 high-resolution R2 scans totaling ~125.4 MiB (mirroring the Gillman production Worker profile).
+    const { bundle: baseBundle, siteConfig } = makeLargeBundle(62);
+    const mediaBytesByFile: Record<string, number> = {};
+    const photoMedia: MediaItem[] = [];
+    for (let i = 0; i < 38; i += 1) {
+      const personIdx = 25 + (i % 37);
+      const fileKey = `media/highres-scan-${i + 1}.jpg`;
+      mediaBytesByFile[`/${fileKey}`] = 3_300_000;
+      photoMedia.push({
+        id: `med_hi_${i + 1}`,
+        kind: i % 3 === 0 ? 'record_scan' : 'family_photo',
+        person_id: `per_${personIdx}`,
+        source_id: `src_${personIdx}`,
+        file: `/${fileKey}`,
+        caption: `High-resolution archival plate ${i + 1}`,
+      });
+    }
+
+    const photoHeavyBundle: ArchiveBundle = {
+      ...baseBundle,
+      media: photoMedia,
+    };
+
+    const portraitPlan = planArchivalBookVolumes({
+      bundle: photoHeavyBundle,
+      siteConfig,
+      mediaBytesByFile,
+      options: { trimPreset: 'quarto-8.5x11' },
+    });
+
+    expect(portraitPlan.isMultiVolume).toBe(true);
+    expect(portraitPlan.totalVolumes).toBeGreaterThanOrEqual(3);
+    expect(portraitPlan.volumes.flatMap((v) => v.personIds)).toHaveLength(62);
+
+    for (const vol of portraitPlan.volumes) {
+      expect(vol.estimatedPages).toBeLessThanOrEqual(PORTRAIT_MAX_VOLUME_PAGES);
+      expect(vol.estimatedPages % 2).toBe(0);
+      const sliced = filterBundleForBookVolume(photoHeavyBundle, vol.personIds);
+      const sliceFiles = new Set((sliced.media ?? []).map((m) => m.file));
+      let sliceMediaBytes = 0;
+      for (const f of sliceFiles) {
+        sliceMediaBytes += estimateRenderableImageBytes(f, mediaBytesByFile);
+      }
+      expect(sliceMediaBytes).toBeLessThanOrEqual(MAX_VOLUME_MEDIA_BYTES);
+    }
+  });
+
+  it('matches lineage sections across shared branch groups, branch-only fallback, and missing groups', () => {
+    const sections: KinloomSiteConfig['lineageSections'] = [
+      { id: 'sec_a', title: 'Alpha Branch', branchId: 'branch_a', lineageGroups: ['shared_grp'] },
+      { id: 'sec_b', title: 'Beta Branch', branchId: 'branch_b', lineageGroups: ['shared_grp'] },
+      { id: 'sec_branch_only', title: 'Gamma Branch', branchId: 'branch_gamma', lineageGroups: [] },
+    ];
+
+    expect(
+      doesPersonMatchLineageSection(
+        { lineage_group: 'shared_grp', branch: 'branch_a' },
+        sections[0]!,
+        sections
+      )
+    ).toBe(true);
+    expect(
+      doesPersonMatchLineageSection(
+        { lineage_group: 'shared_grp', branch: 'branch_b' },
+        sections[0]!,
+        sections
+      )
+    ).toBe(false);
+    expect(
+      doesPersonMatchLineageSection({ lineage_group: '', branch: 'branch_gamma' }, sections[2]!, sections)
+    ).toBe(true);
+    expect(
+      doesPersonMatchLineageSection({ lineage_group: '', branch: 'branch_other' }, sections[2]!, sections)
+    ).toBe(false);
+    expect(isLandscapeTrimPreset(undefined)).toBe(false);
+  });
+
+  it('infers chronological sort years from parent, child, event EDTF, death year, and fallback order', () => {
+    const parentKnown = makeTestPerson(1, {
+      id: 'per_parent',
+      full_name: 'Sidney Jones Sr.',
+      birth_year: 1760,
+      birth_edtf: '1760-03-01',
+    });
+    const childFromParent = makeTestPerson(2, {
+      id: 'per_child_inferred',
+      full_name: 'Sidney Jones Jr.',
+      birth_year: null,
+      birth_edtf: '',
+      death_year: null,
+      death_edtf: '',
+    });
+    const childKnown = makeTestPerson(3, {
+      id: 'per_child_known',
+      full_name: 'Alex Garcia',
+      birth_year: null,
+      birth_edtf: '1840-06-15',
+    });
+    const parentFromChild = makeTestPerson(4, {
+      id: 'per_parent_inferred',
+      full_name: 'Zhang Wei',
+      birth_year: null,
+      birth_edtf: '',
+      death_year: null,
+      death_edtf: '',
+    });
+    const fromEvent = makeTestPerson(5, {
+      id: 'per_from_event',
+      full_name: 'Morgan Lee',
+      birth_year: null,
+      birth_edtf: '',
+      death_year: null,
+      death_edtf: '',
+    });
+    const fromDeathYear = makeTestPerson(6, {
+      id: 'per_from_death_num',
+      full_name: 'Taylor Brooks',
+      birth_year: null,
+      birth_edtf: '',
+      death_year: 1875,
+      death_edtf: '1875',
+    });
+    const fromDeathEdtf = makeTestPerson(7, {
+      id: 'per_from_death_edtf',
+      full_name: 'Jordan Brooks',
+      birth_year: null,
+      birth_edtf: '',
+      death_year: null,
+      death_edtf: '1880-09-12',
+    });
+    const completelyUndatedA = makeTestPerson(8, {
+      id: 'per_undated_b',
+      full_name: 'Casey Reed',
+      birth_year: null,
+      birth_edtf: '',
+      death_year: null,
+      death_edtf: '',
+    });
+    const completelyUndatedB = makeTestPerson(9, {
+      id: 'per_undated_a',
+      full_name: 'Casey Reed',
+      birth_year: null,
+      birth_edtf: '',
+      death_year: null,
+      death_edtf: '',
+    });
+    const sameYearEarlierEdtf = makeTestPerson(10, {
+      id: 'per_tie_1',
+      full_name: 'Avery Quinn',
+      birth_year: 1820,
+      birth_edtf: '1820-01-05',
+    });
+    const sameYearLaterEdtf = makeTestPerson(11, {
+      id: 'per_tie_2',
+      full_name: 'Avery Quinn',
+      birth_year: 1820,
+      birth_edtf: '1820-11-12',
+    });
+
+    const kinship = [
+      { from: 'per_parent', to: 'per_child_inferred', relation: 'parent' as const },
+      { from: 'per_parent_inferred', to: 'per_child_known', relation: 'parent' as const },
+    ];
+    const events: ArchiveEvent[] = [
+      {
+        id: 'evt_undated',
+        title: 'Undated note',
+        scope: 'personal',
+        event_kind: 'point_event',
+        category: 'other',
+        edtf_date: 'not-a-year',
+        alternate_dates: [],
+        place_id: null,
+        place_precision: 'unknown',
+        summary: '',
+        severity_rank: 1,
+        participants: [{ person_id: 'per_from_event', role: 'primary' }],
+        sources: [],
+        has_primary_source: false,
+        time_min: null,
+        time_max: null,
+        display_date: '',
+        year: null,
+        place_ancestors: [],
+      },
+      {
+        id: 'evt_dated_edtf',
+        title: 'Land patent',
+        scope: 'personal',
+        event_kind: 'point_event',
+        category: 'residence',
+        edtf_date: '1815-04-02',
+        alternate_dates: [],
+        place_id: null,
+        place_precision: 'unknown',
+        summary: '',
+        severity_rank: 1,
+        participants: [{ person_id: 'per_from_event', role: 'primary' }],
+        sources: [],
+        has_primary_source: true,
+        time_min: 1815,
+        time_max: 1815,
+        display_date: '1815',
+        year: null,
+        place_ancestors: [],
+      },
+    ];
+
+    const people = [
+      completelyUndatedA,
+      completelyUndatedB,
+      sameYearLaterEdtf,
+      sameYearEarlierEdtf,
+      fromDeathEdtf,
+      fromDeathYear,
+      fromEvent,
+      parentFromChild,
+      childKnown,
+      childFromParent,
+      parentKnown,
+    ];
+    const sortYears = buildChronologicalSortYears(people, kinship, events);
+    expect(sortYears.get('per_parent')).toBe(1760);
+    expect(sortYears.get('per_child_inferred')).toBe(1788);
+    expect(sortYears.get('per_parent_inferred')).toBe(1812);
+    expect(sortYears.get('per_from_event')).toBe(1815);
+    expect(sortYears.get('per_from_death_num')).toBe(1820);
+    expect(sortYears.get('per_from_death_edtf')).toBe(1825);
+    expect(sortYears.get('per_undated_a')).toBe(9999);
+
+    const { sorted } = sortPeopleOldestToYoungest(people, kinship, events);
+    expect(sorted[0]?.id).toBe('per_parent');
+    expect(sorted.indexOf(sameYearEarlierEdtf)).toBeLessThan(sorted.indexOf(sameYearLaterEdtf));
+    expect(sorted.indexOf(completelyUndatedB)).toBeLessThan(sorted.indexOf(completelyUndatedA));
+  });
+
+  it('builds chronological chapters across centuries 14th-21st, undated buckets, and edge merges', () => {
+    expect(buildChronologicalChapters([], [], [])).toEqual([]);
+
+    // All undated single bucket -> Documented Family Chronicle
+    const undatedOnly = [
+      makeTestPerson(1, {
+        id: 'u1',
+        full_name: 'Sidney Jones',
+        birth_year: null,
+        birth_edtf: '',
+        death_year: null,
+        death_edtf: '',
+      }),
+    ];
+    const undatedCh = buildChronologicalChapters(undatedOnly, [], []);
+    expect(undatedCh).toHaveLength(1);
+    expect(undatedCh[0]?.title).toBe('Documented Family Chronicle');
+    expect(undatedCh[0]?.subtitle).toBe('Chronological biographical dossiers and archival records');
+
+    // Distinct centuries (3+ per bucket so none merge) plus an undated bucket of 3
+    const centuryStarts = [1350, 1450, 1550, 1650, 1750, 1850, 1950, 2010];
+    const multiCenturyPeople: Person[] = [];
+    let counter = 1;
+    for (const yr of centuryStarts) {
+      for (let k = 0; k < 3; k++) {
+        multiCenturyPeople.push(
+          makeTestPerson(counter++, {
+            id: `p_${yr}_${k}`,
+            full_name: `Synthetic Person ${yr}-${k}`,
+            birth_year: yr + k,
+            birth_edtf: `${yr + k}`,
+          })
+        );
+      }
+    }
+    for (let k = 0; k < 3; k++) {
+      multiCenturyPeople.push(
+        makeTestPerson(counter++, {
+          id: `p_undated_${k}`,
+          full_name: `Undated Relative ${k}`,
+          birth_year: null,
+          birth_edtf: '',
+          death_year: null,
+          death_edtf: '',
+        })
+      );
+    }
+
+    const chapters = buildChronologicalChapters(multiCenturyPeople, [], []);
+    const titles = chapters.map((c) => c.title);
+    expect(titles.some((t) => t.startsWith('14th-Century Generations'))).toBe(true);
+    expect(titles.some((t) => t.startsWith('Fifteenth-Century Origins'))).toBe(true);
+    expect(titles.some((t) => t.startsWith('Sixteenth-Century Origins'))).toBe(true);
+    expect(titles.some((t) => t.startsWith('Seventeenth-Century Generations'))).toBe(true);
+    expect(titles.some((t) => t.startsWith('Eighteenth-Century Generations'))).toBe(true);
+    expect(titles.some((t) => t.startsWith('Nineteenth-Century Generations'))).toBe(true);
+    expect(titles.some((t) => t.startsWith('Twentieth-Century Generations'))).toBe(true);
+    expect(titles.some((t) => t.startsWith('Twenty-First-Century Generations'))).toBe(true);
+    expect(titles).toContain('Additional Documented Relatives');
+    expect(chapters.at(-1)?.id).toContain('era-undated');
+
+    // Tiny head (<3) and tiny tail (<3) merge into adjacent century buckets
+    const mergedPeople = [
+      makeTestPerson(1, { id: 'head_1', birth_year: 1690, birth_edtf: '1690' }),
+      makeTestPerson(2, { id: 'mid_1', birth_year: 1720, birth_edtf: '1720' }),
+      makeTestPerson(3, { id: 'mid_2', birth_year: 1730, birth_edtf: '1730' }),
+      makeTestPerson(4, { id: 'mid_3', birth_year: 1740, birth_edtf: '1740' }),
+      makeTestPerson(5, { id: 'late_1', birth_year: 1810, birth_edtf: '1810' }),
+      makeTestPerson(6, { id: 'late_2', birth_year: 1820, birth_edtf: '1820' }),
+      makeTestPerson(7, { id: 'late_3', birth_year: 1830, birth_edtf: '1830' }),
+      makeTestPerson(8, { id: 'tail_1', birth_year: 1910, birth_edtf: '1910' }),
+    ];
+    const mergedCh = buildChronologicalChapters(mergedPeople, [], []);
+    expect(mergedCh).toHaveLength(2);
+    expect(mergedCh[0]?.people.map((p) => p.id)).toEqual(['head_1', 'mid_1', 'mid_2', 'mid_3']);
+    expect(mergedCh[1]?.people.map((p) => p.id)).toEqual(['late_1', 'late_2', 'late_3', 'tail_1']);
+  });
+
+  it('handles empty eligible rosters, branch filtering, private living inclusion, smoothing both directions, and spouse-pair nudging', () => {
+    const { bundle: baseBundle, siteConfig } = makeLargeBundle(24);
+
+    // Branch filter with zero matches returns empty plan
+    const emptyPlan = planArchivalBookVolumes({
+      bundle: baseBundle,
+      siteConfig,
+      options: { branchId: 'nonexistent-branch' },
+    });
+    expect(emptyPlan.totalPeopleCount).toBe(0);
+    expect(emptyPlan.volumes).toEqual([]);
+
+    // Branch filter + living person excluded in public edition, included in private + includeLiving
+    const mixedPeople = baseBundle.people.map((p, idx) =>
+      idx === 0
+        ? { ...p, branch: 'target_branch', lineage_group: 'grp_x', is_living: true }
+        : idx < 4
+          ? { ...p, branch: 'other', lineage_group: 'target_branch', is_living: false }
+          : { ...p, branch: 'other', lineage_group: 'other_grp', is_living: false }
+    );
+    const mixedBundle: ArchiveBundle = { ...baseBundle, people: mixedPeople };
+    const pubFiltered = planArchivalBookVolumes({
+      bundle: mixedBundle,
+      siteConfig,
+      options: { branchId: 'target_branch', edition: 'public' },
+    });
+    expect(pubFiltered.totalPeopleCount).toBe(3);
+
+    const privFiltered = planArchivalBookVolumes({
+      bundle: mixedBundle,
+      siteConfig,
+      options: { branchId: 'target_branch', edition: 'private', includeLiving: true },
+    });
+    expect(privFiltered.totalPeopleCount).toBe(4);
+
+    // Construct heavily asymmetric weights + spouse pairs straddling boundaries + rich exhibition media (>20 items)
+    // + prose-free high-event people + object/string source refs + place_ancestors
+    const heavyMedia: MediaItem[] = [];
+    for (let i = 0; i < 24; i++) {
+      heavyMedia.push({
+        id: `med_ex_${i}`,
+        kind: i % 5 === 0 ? 'portrait' : i % 5 === 1 ? 'headstone' : 'family_photo',
+        person_id: `per_${(i % 12) + 1}`,
+        source_id: `src_${i + 1}`,
+        file: i === 23 ? 'document.pdf' : TINY_PNG_DATA_URI,
+        caption: `Archival item ${i}`,
+      });
+    }
+    const richNarratives = (baseBundle.narratives ?? []).map((n, idx) =>
+      idx === 0
+        ? {
+            ...n,
+            body_md: `## Early Years\n\n### Later Settlement\n\n${'Detailed archival prose for Sidney Jones. '.repeat(900)}`,
+            source_ids: ['src_1', { id: 'src_2' } as unknown as string],
+          }
+        : idx >= 18
+          ? { ...n, body_md: '' }
+          : n
+    );
+    const richEvents = baseBundle.events.map((ev, idx) => ({
+      ...ev,
+      place_ancestors: idx === 0 ? ['plc_1'] : [],
+      sources: idx === 0 ? (['src_1', { id: 'src_2' }] as unknown as ArchiveEvent['sources']) : ev.sources,
+    }));
+    const heavyPeople = baseBundle.people.map((p, idx) => ({
+      ...p,
+      event_count: idx >= 18 ? 14 : 4,
+    }));
+    const spouseKinship = Array.from({ length: 11 }, (_, idx) => ({
+      from: `per_${idx * 2 + 1}`,
+      to: `per_${idx * 2 + 2}`,
+      relation: 'spouse' as const,
+    }));
+
+    const heavyBundle: ArchiveBundle = {
+      ...baseBundle,
+      people: heavyPeople,
+      events: richEvents,
+      narratives: richNarratives,
+      media: heavyMedia,
+      kinship: spouseKinship,
+    };
+
+    const tightPlan = planArchivalBookVolumes({
+      bundle: heavyBundle,
+      siteConfig,
+      targetVolumePages: 34,
+      maxVolumePages: 42,
+    });
+    expect(tightPlan.isMultiVolume).toBe(true);
+    expect(tightPlan.volumes.length).toBeGreaterThanOrEqual(2);
+    expect(tightPlan.volumes.flatMap((v) => v.personIds)).toHaveLength(24);
+
+    // Shared multi-person sources on one side create a weight vs deduped-page skew that triggers
+    // monotonic boundary smoothing (both left-shift and right-shift) and spouse-pair move-left nudging
+    const sharedSources: SourceRecord[] = Array.from({ length: 180 }, (_, i) => ({
+      id: `src_shared_${i}`,
+      citation: `Riverbend County General Survey Volume ${i + 1}, lengthy archival citation record describing multiple township residents and property bounds across the valley.`,
+      author: 'County Surveyor',
+      publisher: 'Riverbend Press',
+      source_type: 'census',
+      repository: 'State Archives',
+      url: null,
+      has_primary_source: true,
+    }));
+    const sharedSourceRefs = sharedSources.map((s) => ({
+      source_id: s.id,
+      confidence: 'high' as const,
+      citation_detail: 'p. 1',
+    }));
+
+    const skewedEvents = baseBundle.events.map((ev, idx) => ({
+      ...ev,
+      place_ancestors: ['plc_1', 'plc_2'],
+      sources: idx < 10 ? sharedSourceRefs : ev.sources,
+    }));
+    const skewedBundle: ArchiveBundle = {
+      ...baseBundle,
+      sources: [...baseBundle.sources, ...sharedSources],
+      events: skewedEvents,
+      kinship: spouseKinship,
+    };
+    const smoothedLeftToRight = planArchivalBookVolumes({
+      bundle: skewedBundle,
+      siteConfig,
+      targetVolumePages: 75,
+      maxVolumePages: 110,
+    });
+    expect(smoothedLeftToRight.isMultiVolume).toBe(true);
+    expect(smoothedLeftToRight.volumes.flatMap((v) => v.personIds)).toHaveLength(24);
+
+    const reverseSkewedEvents = baseBundle.events.map((ev, idx) => ({
+      ...ev,
+      place_ancestors: ['plc_1'],
+      sources: idx >= 14 ? sharedSourceRefs : ev.sources,
+    }));
+    const reverseSkewedBundle: ArchiveBundle = {
+      ...baseBundle,
+      sources: [...baseBundle.sources, ...sharedSources],
+      events: reverseSkewedEvents,
+      kinship: spouseKinship,
+    };
+    const smoothedRightToLeft = planArchivalBookVolumes({
+      bundle: reverseSkewedBundle,
+      siteConfig,
+      targetVolumePages: 75,
+      maxVolumePages: 110,
+    });
+    expect(smoothedRightToLeft.isMultiVolume).toBe(true);
+    expect(smoothedRightToLeft.volumes.flatMap((v) => v.personIds)).toHaveLength(24);
+
+    const slicedAncestors = filterBundleForBookVolume(skewedBundle, ['per_1']);
+    expect(slicedAncestors.places.map((p) => p.id)).toContain('plc_1');
+  });
+
+  it('estimates prose-free event overflow, exhibition vs proof media tiers, undated single-person subtitles, and volume-count escalation', () => {
+    const { bundle: soloBase, siteConfig } = makeLargeBundle(1);
+
+    // 1. Undated single-person bundle hits single-name subtitle fallback without year span and prose-free event overflow
+    const soloUndated = makeTestPerson(1, {
+      id: 'per_solo',
+      full_name: 'Sidney Jones',
+      birth_year: null,
+      birth_edtf: '',
+      death_year: null,
+      death_edtf: '',
+      event_count: 10,
+    });
+    const soloBundle: ArchiveBundle = {
+      ...soloBase,
+      people: [soloUndated],
+      narratives: [],
+      events: Array.from({ length: 10 }, (_, idx) => ({
+        id: `evt_solo_${idx}`,
+        title: `Archive Record ${idx + 1}`,
+        scope: 'personal' as const,
+        event_kind: 'point_event' as const,
+        category: 'other' as const,
+        edtf_date: '',
+        alternate_dates: [],
+        place_id: null,
+        place_precision: 'unknown' as const,
+        summary: '',
+        severity_rank: 1,
+        participants: [{ person_id: 'per_solo', role: 'primary' as const }],
+        sources: [],
+        has_primary_source: true,
+        time_min: null,
+        time_max: null,
+        display_date: '',
+        year: null,
+        place_ancestors: [],
+      })),
+    };
+    const soloPlan = planArchivalBookVolumes({ bundle: soloBundle, siteConfig });
+    expect(soloPlan.isMultiVolume).toBe(false);
+    expect(soloPlan.volumes[0]?.subtitle).toBe('Sidney Jones');
+
+    // 2. Exhibition vs proof media tiers: mid-tier (8..19 exhibition items) and high-tier (20+ exhibition items)
+    const { bundle: base20 } = makeLargeBundle(20);
+    const makeMediaTierBundle = (exhibitionCount: number): ArchiveBundle => {
+      const exhibitionMedia: MediaItem[] = Array.from({ length: exhibitionCount }, (_, idx) => ({
+        id: `med_exh_${idx}`,
+        kind: 'family_photo',
+        person_id: base20.people[idx % base20.people.length]!.id,
+        person_ids: [base20.people[(idx + 1) % base20.people.length]!.id],
+        file: TINY_PNG_DATA_URI,
+        caption: `Homestead photo ${idx + 1}`,
+        mime_type: 'image/png',
+      }));
+      const proofMedia: MediaItem[] = Array.from({ length: 6 }, (_, idx) => ({
+        id: `med_proof_${idx}`,
+        kind: 'record_scan',
+        person_id: base20.people[idx]!.id,
+        event_id: base20.events[idx]?.id ?? null,
+        source_id: base20.sources[idx % base20.sources.length]?.id ?? null,
+        file: TINY_PNG_DATA_URI,
+        caption: `Deed scan ${idx + 1}`,
+        mime_type: 'image/png',
+      }));
+      const inlineNar = {
+        id: 'nar_inline_metrics',
+        slug: 'inline-metrics',
+        kind: 'biography' as const,
+        title: 'Inline Metrics',
+        subject_person_id: base20.people[0]!.id,
+        person_ids: [base20.people[0]!.id, base20.people[1]!.id],
+        place_ids: [base20.places[0]!.id],
+        event_ids: [],
+        source_ids: [base20.sources[0]!.id],
+        body_md: `Archival note citing deed.[^${base20.sources[0]!.id}|med_proof_0]`,
+      };
+      return {
+        ...base20,
+        narratives: [inlineNar],
+        media: [...exhibitionMedia, ...proofMedia],
+      };
+    };
+
+    const midTierPlan = planArchivalBookVolumes({
+      bundle: makeMediaTierBundle(12),
+      siteConfig,
+      targetVolumePages: 600,
+      maxVolumePages: 700,
+    });
+    expect(midTierPlan.isMultiVolume).toBe(false);
+    expect(midTierPlan.volumes[0]?.mediaCount).toBe(18);
+
+    const highTierPlan = planArchivalBookVolumes({
+      bundle: makeMediaTierBundle(24),
+      siteConfig,
+      targetVolumePages: 50,
+      maxVolumePages: 58,
+    });
+    expect(highTierPlan.isMultiVolume).toBe(true);
+    expect(highTierPlan.totalVolumes).toBeGreaterThanOrEqual(3);
   });
 
   it('covers lineage matching, chronological year inference, century chapters, filtering, and spouse-nudge volume splits', () => {
