@@ -122,6 +122,55 @@ export const HistoricalNameSchema = z.object({
  * Raw person records may contain living-person details. Always pass them through
  * {@link applyPrivacyFilter} or {@link compileArchive} before rendering public views.
  */
+const ARCHIVE_MEDIA_URI_SCHEME_RE = /^[a-z][a-z0-9+.-]*:/i;
+
+function hasControlChar(value: string): boolean {
+  for (let i = 0; i < value.length; i += 1) {
+    const code = value.charCodeAt(i);
+    if (code <= 0x1f || code === 0x7f) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Rejects dangerous or non-archive URI schemes (`javascript:`, `file:`, `data:text/html`, etc.)
+ * and protocol-relative (`//`) references while preserving relative media keys, root-relative
+ * archive paths, `data:image/` URIs, and syntactically valid `http(s)://` URLs.
+ */
+export function isSafeArchiveMediaRef(value: string): boolean {
+  const trimmed = value.trim();
+  if (!trimmed) {
+    return true;
+  }
+  if (hasControlChar(trimmed) || /^[/\\]{2}/.test(trimmed)) {
+    return false;
+  }
+  if (/^data:image\//i.test(trimmed)) {
+    return true;
+  }
+  if (ARCHIVE_MEDIA_URI_SCHEME_RE.test(trimmed)) {
+    if (!/^https?:\/\//i.test(trimmed)) {
+      return false;
+    }
+    try {
+      const parsed = new URL(trimmed);
+      return parsed.protocol === 'http:' || parsed.protocol === 'https:';
+    } catch {
+      return false;
+    }
+  }
+  return true;
+}
+
+const ArchiveMediaRefSchema = z
+  .string()
+  .refine(
+    isSafeArchiveMediaRef,
+    'Media reference must not use disallowed URI schemes or protocol-relative URLs'
+  );
+
 export const RawPersonSchema = z.object({
   id: z.string().min(1),
   slug: z.string().min(1),
@@ -136,8 +185,8 @@ export const RawPersonSchema = z.object({
   branch: z.string().optional(),
   birth_edtf: CoercedEdtfStringSchema.default(''),
   death_edtf: CoercedEdtfStringSchema.default(''),
-  portrait_url: z.string().nullable().default(null),
-  thumb_url: z.string().nullable().optional(),
+  portrait_url: ArchiveMediaRefSchema.nullable().default(null),
+  thumb_url: ArchiveMediaRefSchema.nullable().optional(),
   pronunciation: PronunciationSchema.nullable().optional(),
   has_primary_source: z.boolean().optional(),
   extensions: z.record(z.string(), z.unknown()).optional(),
@@ -280,14 +329,14 @@ export const MediaItemSchema = z.object({
   person_slug: z.string().nullable().optional(),
   person_name: z.string().nullable().optional(),
   event_id: z.string().nullable().optional(),
-  file: z.string().min(1),
-  thumb_file: z.string().nullable().optional(),
+  file: ArchiveMediaRefSchema.pipe(z.string().min(1)),
+  thumb_file: ArchiveMediaRefSchema.nullable().optional(),
   caption: z.string(),
   date_edtf: OptionalCoercedStringSchema,
   provenance: z.string().nullable().optional(),
   mime_type: z.string().min(1).nullable().optional(),
   duration_seconds: z.number().nonnegative().nullable().optional(),
-  poster_url: z.string().min(1).nullable().optional(),
+  poster_url: ArchiveMediaRefSchema.pipe(z.string().min(1)).nullable().optional(),
   transcript_url: z.string().min(1).nullable().optional(),
   has_primary_source: z.boolean().optional(),
   extensions: z.record(z.string(), z.unknown()).optional(),
