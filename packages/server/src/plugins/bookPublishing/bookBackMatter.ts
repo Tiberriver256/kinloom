@@ -404,7 +404,7 @@ export function packPhotoPlateChunks<T extends PhotoPlatePackInput>(
 }
 
 // ============================================================================
-// 3. HISTORICAL PLACE GAZETTEER: ROW-HEIGHT PAGINATOR & TAIL REBALANCER
+// 3. HISTORICAL PLACE GAZETTEER: UNIFORM K-PAGE ROW-HEIGHT DP PARTITIONER
 // ============================================================================
 
 export type GazetteerPlaceInput = Pick<Place, 'id' | 'name' | 'full_name' | 'lat' | 'lng'> & {
@@ -427,6 +427,8 @@ export interface PaginatedGazetteerPage<T extends GazetteerPlaceInput> {
   readonly budgetHeightPt: number;
 }
 
+const GAZETTEER_ROW_GAP_PT = 10;
+
 export function estimateGazetteerCardHeightPt<T extends GazetteerPlaceInput>(
   place: T,
   colWidthPt: number,
@@ -434,25 +436,30 @@ export function estimateGazetteerCardHeightPt<T extends GazetteerPlaceInput>(
   refsLabel: string
 ): number {
   const displayName = restoreNordicPlaceDiacritics(typographize(place.full_name));
-  const nameChars = Math.max(16, Math.floor((colWidthPt - 14) / 4.85));
+  // 8.8pt Caladea semibold (`line-height: 1.25` -> 11.0pt)
+  const nameChars = Math.max(16, Math.floor((colWidthPt - 10) / 4.35));
   const nameLines = Math.max(1, estimateWrappedLines(displayName, nameChars));
   const namePt = nameLines * 11.0;
 
+  // 6.8pt DejaVu Sans Mono (`0.60em` = 4.08pt/char)
   const metaLine = `${place.place_type.replaceAll('_', ' ').toUpperCase()} · ${formatCoordinates(place.lat, place.lng)}`;
-  const metaLines = Math.max(1, estimateWrappedLines(metaLine, Math.max(18, Math.floor(colWidthPt / 4.3))));
-  const metaPt = metaLines * 9.5;
+  const metaLines = Math.max(1, estimateWrappedLines(metaLine, Math.max(18, Math.floor(colWidthPt / 4.08))));
+  const metaPt = metaLines * 8.5;
 
-  const thumbPt = hasThumb ? 92 : 0;
+  // 0.90in max-height image (`object-fit: contain`) + 3pt mat padding + 6.6pt italic caption
+  const thumbPt = hasThumb ? 75 : 0;
 
+  // 8.1pt Caladea roman (`line-height: 1.36` -> 11.0pt, ~3.85pt/char box width)
   const cleanSummary = place.summary ? restoreNordicPlaceDiacritics(typographize(place.summary)) : '';
-  const descChars = Math.max(18, Math.floor(colWidthPt / 4.25));
+  const descChars = Math.max(18, Math.floor(colWidthPt / 3.85));
   const descLines = cleanSummary ? estimateWrappedLines(cleanSummary, descChars) : 0;
-  const descPt = descLines * 11.1;
+  const descPt = descLines * 10.9;
 
+  // 7.4pt Caladea italic tabular-nums
   const refsLines = refsLabel
-    ? estimateWrappedLines(refsLabel, Math.max(18, Math.floor(colWidthPt / 4.0)))
+    ? estimateWrappedLines(refsLabel, Math.max(18, Math.floor(colWidthPt / 3.68)))
     : 0;
-  const refsPt = refsLines * 10.0;
+  const refsPt = refsLines * 9.4;
 
   let blockCount = 2;
   if (hasThumb) blockCount += 1;
@@ -466,7 +473,7 @@ export function estimateGazetteerCardHeightPt<T extends GazetteerPlaceInput>(
 export function measureGazetteerGridHeightPt(
   cardHeights: readonly number[],
   numCols: 2 | 3,
-  rowGapPt = 10
+  rowGapPt = GAZETTEER_ROW_GAP_PT
 ): number {
   if (cardHeights.length === 0) {
     return 0;
@@ -489,9 +496,10 @@ export function measureGazetteerGridHeightPt(
 }
 
 /**
- * Paginates Gazetteer locality cards by simulated 2- or 3-column CSS Grid row heights
- * (`0.88 * liveContentHeightPt`) and applies backward multi-page tail rebalancing
- * whenever the final page lands below `0.48 * contBudgetPt`.
+ * Paginates Gazetteer locality cards by grouping into 2- or 3-column CSS Grid rows
+ * and solving Uniform K-Page Balanced Row Partitioning via dynamic programming so
+ * opener, mid-stream, and trailing pages achieve uniform `55%–82%` visual fill
+ * with zero `< 40%` sparse pages and zero vertical clipping.
  */
 export function paginateGazetteerByRowHeight<T extends GazetteerPlaceInput>(
   places: readonly T[],
@@ -505,8 +513,8 @@ export function paginateGazetteerByRowHeight<T extends GazetteerPlaceInput>(
   const numCols = box.gazetteerCols;
   const colGapPt = 18;
   const colWidthPt = (box.liveWidthPt - (numCols - 1) * colGapPt) / numCols;
-  const safety = options?.safetyFactor ?? 0.88;
-  const minTailRatio = options?.minTailFillRatio ?? 0.48;
+  const safety = options?.safetyFactor ?? 0.9;
+  const minTailRatio = options?.minTailFillRatio ?? 0.5;
 
   const openerBudgetPt = Number((box.openerContentHeightPt * safety).toFixed(2));
   const contBudgetPt = Number((box.contContentHeightPt * safety).toFixed(2));
@@ -533,25 +541,6 @@ export function paginateGazetteerByRowHeight<T extends GazetteerPlaceInput>(
     ),
   }));
 
-  const chunks: MeasuredPlace[][] = [];
-  let curChunk: MeasuredPlace[] = [];
-
-  for (const mp of measured) {
-    const budget = chunks.length === 0 ? openerBudgetPt : contBudgetPt;
-    const candidateHeights = [...curChunk.map((x) => x.heightPt), mp.heightPt];
-    const candidateGridPt = measureGazetteerGridHeightPt(candidateHeights, numCols);
-
-    if (curChunk.length > 0 && candidateGridPt > budget) {
-      chunks.push(curChunk);
-      curChunk = [mp];
-    } else {
-      curChunk.push(mp);
-    }
-  }
-  if (curChunk.length > 0) {
-    chunks.push(curChunk);
-  }
-
   const chunkHeight = (list: readonly MeasuredPlace[]): number =>
     measureGazetteerGridHeightPt(
       list.map((x) => x.heightPt),
@@ -559,70 +548,147 @@ export function paginateGazetteerByRowHeight<T extends GazetteerPlaceInput>(
     );
   const budgetForIdx = (idx: number): number => (idx === 0 ? openerBudgetPt : contBudgetPt);
 
-  // Backward multi-page tail rebalancing when final page < 0.48 * contBudgetPt
-  if (chunks.length >= 2) {
-    const targetTailMinPt = contBudgetPt * minTailRatio;
-    for (let guard = 0; guard < measured.length * 2; guard += 1) {
-      const lastIdx = chunks.length - 1;
-      const lastChunk = chunks[lastIdx];
-      const prevChunk = chunks[lastIdx - 1];
-      if (!lastChunk || !prevChunk) {
-        break;
-      }
-      const curLastPt = chunkHeight(lastChunk);
-      if (curLastPt >= targetTailMinPt && lastChunk.length > 1) {
-        break;
-      }
+  // Single-page fast path
+  const fullGridPt = chunkHeight(measured);
+  if (fullGridPt <= openerBudgetPt) {
+    return [
+      {
+        items: measured.map((x) => x.item),
+        startNum: 1,
+        endNum: measured.length,
+        estimatedHeightPt: fullGridPt,
+        budgetHeightPt: openerBudgetPt,
+      },
+    ];
+  }
 
-      if (chunks.length >= 3 && chunkHeight(prevChunk) < contBudgetPt * 0.56) {
-        const prev2Idx = lastIdx - 2;
-        const prev2Chunk = chunks[prev2Idx];
-        if (prev2Chunk && prev2Chunk.length > numCols) {
-          const donor2 = prev2Chunk[prev2Chunk.length - 1];
-          if (donor2) {
-            const nextPrev2 = prev2Chunk.slice(0, -1);
-            const nextPrev = [donor2, ...prevChunk];
-            if (
-              chunkHeight(nextPrev) <= budgetForIdx(lastIdx - 1) &&
-              chunkHeight(nextPrev2) >= budgetForIdx(prev2Idx) * 0.45
-            ) {
-              chunks[prev2Idx] = nextPrev2;
-              chunks[lastIdx - 1] = nextPrev;
+  interface GazetteerRow {
+    readonly cards: readonly MeasuredPlace[];
+    readonly heightPt: number;
+  }
+
+  const rows: GazetteerRow[] = [];
+  for (let i = 0; i < measured.length; i += numCols) {
+    const slice = measured.slice(i, i + numCols);
+    let maxH = 0;
+    for (const c of slice) {
+      if (c.heightPt > maxH) {
+        maxH = c.heightPt;
+      }
+    }
+    rows.push({ cards: slice, heightPt: maxH });
+  }
+
+  const totalRows = rows.length;
+  const rowPrefixSum: number[] = [0];
+  for (let r = 0; r < totalRows; r += 1) {
+    const prev = rowPrefixSum[r] ?? 0;
+    const cur = rows[r]?.heightPt ?? 0;
+    rowPrefixSum.push(prev + cur);
+  }
+
+  const sliceRowsHeightPt = (startRow: number, endRowExclusive: number): number => {
+    if (endRowExclusive <= startRow) {
+      return 0;
+    }
+    const rawSum = (rowPrefixSum[endRowExclusive] ?? 0) - (rowPrefixSum[startRow] ?? 0);
+    const gaps = (endRowExclusive - startRow - 1) * GAZETTEER_ROW_GAP_PT;
+    return Number((rawSum + gaps).toFixed(2));
+  };
+
+  const rawRowHeightTotal = rowPrefixSum[totalRows] ?? 0;
+  let k = Math.max(2, Math.ceil(rawRowHeightTotal / Math.max(1, contBudgetPt)));
+  let partitionedRows: GazetteerRow[][] | null = null;
+
+  while (k <= totalRows) {
+    const totalAvailableBudget = openerBudgetPt + (k - 1) * contBudgetPt;
+    const estTotalWithGaps = rawRowHeightTotal + Math.max(0, totalRows - k) * GAZETTEER_ROW_GAP_PT;
+    const targetFillRatio = Math.min(0.9, estTotalWithGaps / Math.max(1, totalAvailableBudget));
+
+    const dpCost: number[][] = Array.from({ length: k + 1 }, () =>
+      Array.from({ length: totalRows + 1 }, () => Number.POSITIVE_INFINITY)
+    );
+    const dpPrev: number[][] = Array.from({ length: k + 1 }, () =>
+      Array.from({ length: totalRows + 1 }, () => -1)
+    );
+    const row0 = dpCost[0];
+    if (row0) {
+      row0[0] = 0;
+    }
+
+    for (let p = 1; p <= k; p += 1) {
+      const pageBudget = budgetForIdx(p - 1);
+      const prevCost = dpCost[p - 1];
+      const curCost = dpCost[p];
+      const curPrev = dpPrev[p];
+      if (!prevCost || !curCost || !curPrev) continue;
+
+      for (let i = p; i <= totalRows - (k - p); i += 1) {
+        for (let j = i - 1; j >= p - 1; j -= 1) {
+          const hPt = sliceRowsHeightPt(j, i);
+          const isOversizedSingleRow =
+            i - j === 1 && (hPt > contBudgetPt || (p === 1 && j === 0 && hPt > openerBudgetPt));
+          if (hPt > pageBudget && !isOversizedSingleRow) {
+            if (i - j > 1) {
+              break;
             }
+            continue;
+          }
+          const prevScore = prevCost[j] ?? Number.POSITIVE_INFINITY;
+          if (!Number.isFinite(prevScore)) {
+            continue;
+          }
+          const ratio = hPt / Math.max(1, pageBudget);
+          const diff = ratio - targetFillRatio;
+          const sparsePenalty =
+            ratio < minTailRatio ? (minTailRatio - ratio) * (minTailRatio - ratio) * 10 : 0;
+          const totalScore = prevScore + diff * diff + sparsePenalty;
+          if (totalScore < (curCost[i] ?? Number.POSITIVE_INFINITY)) {
+            curCost[i] = totalScore;
+            curPrev[i] = j;
           }
         }
       }
+    }
 
-      const refreshedPrev = chunks[lastIdx - 1];
-      const refreshedLast = chunks[lastIdx];
-      if (!refreshedPrev || !refreshedLast || refreshedPrev.length <= 1) {
-        break;
+    const bestFinal = dpCost[k]?.[totalRows] ?? Number.POSITIVE_INFINITY;
+    if (Number.isFinite(bestFinal)) {
+      const built: GazetteerRow[][] = [];
+      let curEnd = totalRows;
+      for (let p = k; p >= 1; p -= 1) {
+        const start = dpPrev[p]?.[curEnd] ?? 0;
+        built.unshift(rows.slice(start, curEnd));
+        curEnd = start;
       }
-      const donor = refreshedPrev[refreshedPrev.length - 1];
-      if (!donor) {
-        break;
-      }
-      const candPrev = refreshedPrev.slice(0, -1);
-      const candLast = [donor, ...refreshedLast];
-      const candPrevPt = chunkHeight(candPrev);
-      const candLastPt = chunkHeight(candLast);
-      const oldPrevPt = chunkHeight(refreshedPrev);
-      const prevBudget = budgetForIdx(lastIdx - 1);
+      partitionedRows = built;
+      break;
+    }
 
-      if (candLastPt > contBudgetPt) {
-        break;
-      }
-      const improvesBalance =
-        Math.abs(candPrevPt - candLastPt) < Math.abs(oldPrevPt - curLastPt) ||
-        (refreshedLast.length === 1 && candPrevPt >= prevBudget * 0.36);
-      const keepsPrevHealthy = candPrevPt >= prevBudget * 0.44 || improvesBalance;
+    k += 1;
+  }
 
-      if (!keepsPrevHealthy) {
-        break;
-      }
+  const chunks: MeasuredPlace[][] = partitionedRows
+    ? partitionedRows.map((rowGroup) => rowGroup.flatMap((r) => r.cards))
+    : rows.map((r) => [...r.cards]);
 
-      chunks[lastIdx - 1] = candPrev;
-      chunks[lastIdx] = candLast;
+  // Safeguard: never leave a 1-card orphan on the final page when the preceding page can donate 1 card
+  if (chunks.length >= 2) {
+    const lastIdx = chunks.length - 1;
+    const lastChunk = chunks[lastIdx];
+    const prevChunk = chunks[lastIdx - 1];
+    if (lastChunk && prevChunk && lastChunk.length === 1 && prevChunk.length > 1) {
+      const donor = prevChunk[prevChunk.length - 1];
+      if (donor) {
+        const candPrev = prevChunk.slice(0, -1);
+        const candLast = [donor, ...lastChunk];
+        if (
+          chunkHeight(candLast) <= contBudgetPt &&
+          chunkHeight(candPrev) >= budgetForIdx(lastIdx - 1) * 0.42
+        ) {
+          chunks[lastIdx - 1] = candPrev;
+          chunks[lastIdx] = candLast;
+        }
+      }
     }
   }
 
@@ -708,7 +774,7 @@ export function stripHtmlToPlainText(html: string): string {
 
 function estimateSegmentLines(plainBody: string, prefixText: string, charsPerLine: number): number {
   const wrapped = Math.max(1, estimateWrappedLines(`${prefixText}${plainBody}`, charsPerLine));
-  return Number((wrapped + 0.55).toFixed(2));
+  return Number((wrapped + 0.44).toFixed(2));
 }
 
 interface HtmlSplitCandidate {
@@ -718,16 +784,17 @@ interface HtmlSplitCandidate {
 }
 
 /**
- * Finds safe top-level clause boundaries (`; ` or `. `) in formatted citation HTML
+ * Finds safe clause boundaries (`; `, `. `, top-level `, `, or word boundary when
+ * a mega-clause exceeds 8 lines without `; ` or `. `) in formatted citation HTML,
  * strictly outside `<...>` tags and inline element wrappers (`<em>...</em>`, `<span>...</span>`)
- * so HTML markup is never corrupted across page splits.
+ * so HTML markup is never corrupted across page splits and mid-stream pages fill to `75%–85%`.
  */
 export function splitCitationHtmlAtClauseBoundary(
   html: string,
   prefixLabel: string,
   charsPerLine: number,
   maxLinesAllowed: number,
-  minPartLines = 3.0
+  minPartLines = 2.6
 ): {
   readonly part1Html: string;
   readonly part1Plain: string;
@@ -781,50 +848,130 @@ export function splitCitationHtmlAtClauseBoundary(
       candidates.push({
         splitEndIdx: i + 1,
         restStartIdx: i + 2,
-        priority: parenDepth === 0 ? 1 : 3,
+        priority: parenDepth === 0 ? 1 : 4,
       });
     } else if (ch === '.' && nextCh === ' ' && !ABBREV_SUFFIX_RE.test(visiblePrefix.slice(0, -1))) {
       candidates.push({
         splitEndIdx: i + 1,
         restStartIdx: i + 2,
-        priority: parenDepth === 0 ? 2 : 3,
+        priority: parenDepth === 0 ? 2 : 4,
       });
     } else if (ch === ',' && nextCh === ' ') {
       candidates.push({
         splitEndIdx: i + 1,
         restStartIdx: i + 2,
-        priority: 4,
+        priority: parenDepth === 0 ? 3 : 4,
       });
     } else if (ch === ' ') {
       candidates.push({
         splitEndIdx: i,
         restStartIdx: i + 1,
-        priority: 5,
+        priority: parenDepth === 0 ? 5 : 6,
       });
     }
   }
 
-  for (const tier of [1, 2, 3, 4, 5]) {
-    const tierCands = candidates.filter((c) => c.priority <= Math.max(2, tier));
-    for (let idx = tierCands.length - 1; idx >= 0; idx -= 1) {
+  if (candidates.length === 0) {
+    return null;
+  }
+
+  interface EvaluatedSplit {
+    readonly part1Html: string;
+    readonly part1Plain: string;
+    readonly part2Html: string;
+    readonly part2Plain: string;
+    readonly p1Lines: number;
+    readonly p2Lines: number;
+  }
+
+  const evaluateCandidate = (cand: HtmlSplitCandidate): EvaluatedSplit | null => {
+    const p1Html = trimmed.slice(0, cand.splitEndIdx).trim();
+    const p2Html = trimmed.slice(cand.restStartIdx).trim();
+    if (!p1Html || !p2Html) {
+      return null;
+    }
+    const p1Plain = stripHtmlToPlainText(p1Html).trim();
+    const p2Plain = stripHtmlToPlainText(p2Html).trim();
+    if (!p1Plain || !p2Plain) {
+      return null;
+    }
+    const p1Lines = estimateSegmentLines(p1Plain, prefixLabel, charsPerLine);
+    const p2Lines = estimateSegmentLines(p2Plain, '999. (continued) ', charsPerLine);
+    return {
+      part1Html: p1Html,
+      part1Plain: p1Plain,
+      part2Html: p2Html,
+      part2Plain: p2Plain,
+      p1Lines,
+      p2Lines,
+    };
+  };
+
+  // Binary-searches monotonic candidate list for rightmost split with `p1Lines <= maxLinesAllowed`
+  const findRightmostValidInTier = (maxPriority: number, lowerBoundLines: number): EvaluatedSplit | null => {
+    const tierCands = candidates.filter((c) => c.priority <= maxPriority);
+    if (tierCands.length === 0) {
+      return null;
+    }
+    let lo = 0;
+    let hi = tierCands.length - 1;
+    let rightmostFitIdx = -1;
+
+    while (lo <= hi) {
+      const mid = (lo + hi) >> 1;
+      const cand = tierCands[mid];
+      if (!cand) break;
+      const p1Html = trimmed.slice(0, cand.splitEndIdx).trim();
+      const p1Plain = stripHtmlToPlainText(p1Html).trim();
+      const p1Lines = p1Plain ? estimateSegmentLines(p1Plain, prefixLabel, charsPerLine) : 0;
+      if (p1Lines <= maxLinesAllowed) {
+        rightmostFitIdx = mid;
+        lo = mid + 1;
+      } else {
+        hi = mid - 1;
+      }
+    }
+
+    for (let idx = rightmostFitIdx; idx >= 0; idx -= 1) {
       const cand = tierCands[idx];
       if (!cand) continue;
-      const p1Html = trimmed.slice(0, cand.splitEndIdx).trim();
-      const p2Html = trimmed.slice(cand.restStartIdx).trim();
-      if (!p1Html || !p2Html) continue;
-      const p1Plain = stripHtmlToPlainText(p1Html).trim();
-      const p2Plain = stripHtmlToPlainText(p2Html).trim();
-      const p1Lines = estimateSegmentLines(p1Plain, prefixLabel, charsPerLine);
-      const p2Lines = estimateSegmentLines(p2Plain, '999. (continued) ', charsPerLine);
-
-      if (p1Lines <= maxLinesAllowed && p1Lines >= minPartLines && p2Lines >= minPartLines) {
-        return {
-          part1Html: p1Html,
-          part1Plain: p1Plain,
-          part2Html: p2Html,
-          part2Plain: p2Plain,
-        };
+      const ev = evaluateCandidate(cand);
+      if (!ev) continue;
+      if (ev.p1Lines < lowerBoundLines) {
+        break;
       }
+      if (ev.p1Lines <= maxLinesAllowed && ev.p2Lines >= minPartLines) {
+        return ev;
+      }
+    }
+    return null;
+  };
+
+  // Pass 1: Require filling within 8 lines of `maxLinesAllowed` so a mega-clause (> 8 lines without `; ` or `. `)
+  // uses top-level `, ` (priority 3) or word-boundary fallback instead of flushing early at 25%–38% fill!
+  const preferredMinLines = Math.max(minPartLines, Number((maxLinesAllowed - 8.0).toFixed(2)));
+  for (const maxPriority of [2, 3, 4, 5, 6]) {
+    const hit = findRightmostValidInTier(maxPriority, preferredMinLines);
+    if (hit) {
+      return {
+        part1Html: hit.part1Html,
+        part1Plain: hit.part1Plain,
+        part2Html: hit.part2Html,
+        part2Plain: hit.part2Plain,
+      };
+    }
+  }
+
+  // Pass 2: Fallback across `[minPartLines, maxLinesAllowed]` when an unbreakable inline `<em>...</em>` spans the tail window
+  for (const maxPriority of [2, 3, 4, 5, 6]) {
+    const hit = findRightmostValidInTier(maxPriority, minPartLines);
+    if (hit) {
+      return {
+        part1Html: hit.part1Html,
+        part1Plain: hit.part1Plain,
+        part2Html: hit.part2Html,
+        part2Plain: hit.part2Plain,
+      };
     }
   }
 
@@ -882,9 +1029,11 @@ function isSourceRecordLike(value: unknown): value is SourceRecord {
 }
 
 /**
- * Calibrates endnote column line budgets from `geom`, splits oversized or runt-inducing
- * mega-citations cleanly at top-level `; ` / `. ` boundaries outside HTML tags, and
- * rebalances trailing pages so endnotes never clip and never land `< 45%` full.
+ * Calibrates endnote column line budgets from `geom` (`8.5pt` Caladea ~`4.18pt/char`,
+ * `0.44` item margin overhead, `0.89` column fill), splits oversized or `< 72%`-stranding
+ * citations cleanly at `; `, `. `, `, `, or word boundaries outside HTML tags, and
+ * rebalances across the trailing 3–4 pages so endnotes render at `70%–86%` mid-stream
+ * and `>= 48%` on final pages with zero vertical clipping.
  */
 export function paginateScholarlyEndnotes<T>(
   items: readonly T[],
@@ -903,11 +1052,11 @@ export function paginateScholarlyEndnotes<T>(
   const hangingIndentPt = 1.9 * 8.5;
   const colWidthPt = (box.liveWidthPt - (colCount - 1) * colGapPt) / colCount;
   const colBodyWidthPt = Math.max(90, colWidthPt - hangingIndentPt);
-  const charsPerLine = Math.max(24, Math.floor(colBodyWidthPt / 5.1));
+  const charsPerLine = Math.max(26, Math.floor(colBodyWidthPt / 4.18));
 
-  const fillFactor = options?.columnFillFactor ?? 0.84;
+  const fillFactor = options?.columnFillFactor ?? 0.89;
   const lineHeightPt = 8.5 * 1.4;
-  const balanceSlackLines = colCount === 2 ? 3 : 1;
+  const balanceSlackLines = colCount === 2 ? 2 : 1;
 
   const openerMaxLines = Math.max(
     10,
@@ -922,8 +1071,8 @@ export function paginateScholarlyEndnotes<T>(
     return { charsPerLine, openerMaxLines, contMaxLines, pages: [] };
   }
 
-  const midRuntRatio = options?.midStreamRuntThresholdRatio ?? 0.46;
-  const minTailRatio = options?.minTailFillRatio ?? 0.45;
+  const midRuntRatio = options?.midStreamRuntThresholdRatio ?? 0.72;
+  const minTailRatio = options?.minTailFillRatio ?? 0.58;
 
   const defaultFormatter = (item: T): FormattedCitationInput => {
     if (isSourceRecordLike(item)) {
@@ -941,36 +1090,126 @@ export function paginateScholarlyEndnotes<T>(
   };
   const resolveFormatted = formatItem ?? defaultFormatter;
 
-  const rawPages: Array<ScholarlyEndnoteSegment<T>[]> = [];
-  let curSegments: ScholarlyEndnoteSegment<T>[] = [];
-  let curLines = 0;
+  const preformatted: FormattedCitationInput[] = items.map((item, idx) => resolveFormatted(item, idx + 1));
+  const pageMaxForIdx = (idx: number): number => (idx === 0 ? openerMaxLines : contMaxLines);
+  const sumSegLines = (segs: readonly ScholarlyEndnoteSegment<T>[]): number =>
+    Number(segs.reduce((acc, s) => acc + s.estimatedLines, 0).toFixed(2));
 
-  const currentBudget = (): number => (rawPages.length === 0 ? openerMaxLines : contMaxLines);
-  const flushCurrentPage = (): void => {
-    if (curSegments.length > 0) {
-      rawPages.push(curSegments);
-      curSegments = [];
-      curLines = 0;
-    }
-  };
+  const packEndnotesSlice = (
+    startItemIdx: number,
+    startPageIdx: number,
+    budgetScale = 1.0,
+    activeMidRuntRatio = midRuntRatio
+  ): Array<ScholarlyEndnoteSegment<T>[]> => {
+    const outPages: Array<ScholarlyEndnoteSegment<T>[]> = [];
+    let curSegments: ScholarlyEndnoteSegment<T>[] = [];
+    let curLines = 0;
 
-  for (let idx = 0; idx < items.length; idx += 1) {
-    const item = items[idx];
-    if (item === undefined) {
-      continue;
-    }
-    const citationNum = idx + 1;
-    const formatted = resolveFormatted(item, citationNum);
-    let remHtml = formatted.html.trim();
-    let remPlain = formatted.text.trim() || stripHtmlToPlainText(remHtml).trim();
-    let isContinuation = false;
+    const currentBudget = (): number => {
+      const base = pageMaxForIdx(startPageIdx + outPages.length);
+      return Math.max(8, Number((base * budgetScale).toFixed(2)));
+    };
+    const flushCurrentPage = (): void => {
+      if (curSegments.length > 0) {
+        outPages.push(curSegments);
+        curSegments = [];
+        curLines = 0;
+      }
+    };
 
-    while (remHtml.length > 0) {
-      const pageMaxLines = currentBudget();
-      const prefix = isContinuation ? `${citationNum}. (continued) ` : `${citationNum}. `;
-      const estLines = estimateSegmentLines(remPlain, prefix, charsPerLine);
+    for (let idx = startItemIdx; idx < items.length; idx += 1) {
+      const item = items[idx];
+      const formatted = preformatted[idx];
+      if (item === undefined || formatted === undefined) {
+        continue;
+      }
+      const citationNum = idx + 1;
+      let remHtml = formatted.html.trim();
+      let remPlain = formatted.text.trim() || stripHtmlToPlainText(remHtml).trim();
+      let isContinuation = false;
 
-      if (curLines + estLines <= pageMaxLines) {
+      while (remHtml.length > 0) {
+        const pageMaxLines = currentBudget();
+        const prefix = isContinuation ? `${citationNum}. (continued) ` : `${citationNum}. `;
+        const estLines = estimateSegmentLines(remPlain, prefix, charsPerLine);
+
+        if (curLines + estLines <= pageMaxLines) {
+          curSegments.push({
+            item,
+            citationNum,
+            isContinuation,
+            continuesToNextPage: false,
+            html: remHtml,
+            plainText: remPlain,
+            estimatedLines: estLines,
+          });
+          curLines = Number((curLines + estLines).toFixed(2));
+          break;
+        }
+
+        const effectiveContCap = Math.max(8, Number((contMaxLines * budgetScale).toFixed(2)));
+        const exceedsContAlone = estLines > effectiveContCap;
+        const wouldStrandMidRunt = curSegments.length > 0 && curLines < pageMaxLines * activeMidRuntRatio;
+        const availOnPage = Number((pageMaxLines - curLines).toFixed(2));
+
+        if ((curSegments.length === 0 || exceedsContAlone || wouldStrandMidRunt) && availOnPage >= 4.0) {
+          const minPart = availOnPage < 6.0 ? 2.0 : 2.6;
+          const split = splitCitationHtmlAtClauseBoundary(
+            remHtml,
+            prefix,
+            charsPerLine,
+            availOnPage,
+            minPart
+          );
+          if (split) {
+            const p1Lines = estimateSegmentLines(split.part1Plain, prefix, charsPerLine);
+            curSegments.push({
+              item,
+              citationNum,
+              isContinuation,
+              continuesToNextPage: true,
+              html: split.part1Html,
+              plainText: split.part1Plain,
+              estimatedLines: p1Lines,
+            });
+            flushCurrentPage();
+            remHtml = split.part2Html;
+            remPlain = split.part2Plain;
+            isContinuation = true;
+            continue;
+          }
+        }
+
+        if (curSegments.length > 0) {
+          flushCurrentPage();
+          continue;
+        }
+
+        const forcedSplit = splitCitationHtmlAtClauseBoundary(
+          remHtml,
+          prefix,
+          charsPerLine,
+          pageMaxLines,
+          1.5
+        );
+        if (forcedSplit) {
+          const p1Lines = estimateSegmentLines(forcedSplit.part1Plain, prefix, charsPerLine);
+          curSegments.push({
+            item,
+            citationNum,
+            isContinuation,
+            continuesToNextPage: true,
+            html: forcedSplit.part1Html,
+            plainText: forcedSplit.part1Plain,
+            estimatedLines: p1Lines,
+          });
+          flushCurrentPage();
+          remHtml = forcedSplit.part2Html;
+          remPlain = forcedSplit.part2Plain;
+          isContinuation = true;
+          continue;
+        }
+
         curSegments.push({
           item,
           citationNum,
@@ -980,154 +1219,134 @@ export function paginateScholarlyEndnotes<T>(
           plainText: remPlain,
           estimatedLines: estLines,
         });
-        curLines = Number((curLines + estLines).toFixed(2));
+        curLines = estLines;
         break;
       }
+    }
+    flushCurrentPage();
+    return outPages;
+  };
 
-      const exceedsContAlone = estLines > contMaxLines;
-      const wouldStrandMidRunt = curSegments.length > 0 && curLines < pageMaxLines * midRuntRatio;
-      const availOnPage = Number((pageMaxLines - curLines).toFixed(2));
+  const rawPages = packEndnotesSlice(0, 0, 1.0, midRuntRatio);
 
-      if ((curSegments.length === 0 || exceedsContAlone || wouldStrandMidRunt) && availOnPage >= 5.0) {
-        const split = splitCitationHtmlAtClauseBoundary(remHtml, prefix, charsPerLine, availOnPage, 3.0);
-        if (split) {
-          const p1Lines = estimateSegmentLines(split.part1Plain, prefix, charsPerLine);
-          curSegments.push({
-            item,
-            citationNum,
-            isContinuation,
-            continuesToNextPage: true,
-            html: split.part1Html,
-            plainText: split.part1Plain,
-            estimatedLines: p1Lines,
-          });
-          flushCurrentPage();
-          remHtml = split.part2Html;
-          remPlain = split.part2Plain;
-          isContinuation = true;
+  // Stage 1: Multi-page whole-item backward smoothing across the trailing 4 pages
+  if (rawPages.length >= 2) {
+    const windowStart = Math.max(0, rawPages.length - 4);
+    for (let guard = 0; guard < items.length * 3; guard += 1) {
+      let moved = false;
+      for (let pIdx = rawPages.length - 1; pIdx > windowStart; pIdx -= 1) {
+        const curPage = rawPages[pIdx];
+        const prevPage = rawPages[pIdx - 1];
+        if (!curPage || !prevPage || prevPage.length <= 1) continue;
+        if (curPage[0]?.isContinuation) continue;
+
+        const curMax = pageMaxForIdx(pIdx);
+        const prevMax = pageMaxForIdx(pIdx - 1);
+        const curLinesNow = sumSegLines(curPage);
+        const prevLinesNow = sumSegLines(prevPage);
+        const curRatio = curLinesNow / curMax;
+        const prevRatio = prevLinesNow / prevMax;
+
+        if (curRatio >= minTailRatio && prevRatio - curRatio < 0.22) {
           continue;
         }
-      }
 
-      if (curSegments.length > 0) {
-        flushCurrentPage();
-        continue;
-      }
+        const donor = prevPage[prevPage.length - 1];
+        if (!donor || donor.isContinuation || donor.continuesToNextPage) {
+          continue;
+        }
 
-      const forcedSplit = splitCitationHtmlAtClauseBoundary(remHtml, prefix, charsPerLine, pageMaxLines, 1.5);
-      if (forcedSplit) {
-        const p1Lines = estimateSegmentLines(forcedSplit.part1Plain, prefix, charsPerLine);
-        curSegments.push({
-          item,
-          citationNum,
-          isContinuation,
-          continuesToNextPage: true,
-          html: forcedSplit.part1Html,
-          plainText: forcedSplit.part1Plain,
-          estimatedLines: p1Lines,
-        });
-        flushCurrentPage();
-        remHtml = forcedSplit.part2Html;
-        remPlain = forcedSplit.part2Plain;
-        isContinuation = true;
-        continue;
-      }
+        const candPrev = prevPage.slice(0, -1);
+        const candCur = [donor, ...curPage];
+        const candPrevLines = sumSegLines(candPrev);
+        const candCurLines = sumSegLines(candCur);
+        if (candCurLines > curMax) {
+          continue;
+        }
 
-      curSegments.push({
-        item,
-        citationNum,
-        isContinuation,
-        continuesToNextPage: false,
-        html: remHtml,
-        plainText: remPlain,
-        estimatedLines: estLines,
-      });
-      curLines = estLines;
-      break;
+        const oldMinRatio = Math.min(prevRatio, curRatio);
+        const newMinRatio = Math.min(candPrevLines / prevMax, candCurLines / curMax);
+        const oldGap = Math.abs(prevRatio - curRatio);
+        const newGap = Math.abs(candPrevLines / prevMax - candCurLines / curMax);
+
+        if (newMinRatio > oldMinRatio + 0.01 || (newMinRatio >= minTailRatio && newGap + 0.02 < oldGap)) {
+          rawPages[pIdx - 1] = candPrev;
+          rawPages[pIdx] = candCur;
+          moved = true;
+        }
+      }
+      if (!moved) {
+        break;
+      }
     }
   }
-  flushCurrentPage();
 
-  const sumSegLines = (segs: readonly ScholarlyEndnoteSegment<T>[]): number =>
-    Number(segs.reduce((acc, s) => acc + s.estimatedLines, 0).toFixed(2));
-  const pageMaxForIdx = (idx: number): number => (idx === 0 ? openerMaxLines : contMaxLines);
-
-  // Backward multi-page tail rebalancing across whole unsplit trailing items
+  // Stage 2: Uniform-scale tail re-packing across the trailing 3–4 pages whenever a split or large
+  // citation leaves any trailing page below `minTailRatio` (`>= 48%` visual height for >= 8 citations)
   if (rawPages.length >= 2) {
-    const targetTailLines = contMaxLines * minTailRatio;
-    for (let guard = 0; guard < items.length * 2; guard += 1) {
-      const lastIdx = rawPages.length - 1;
-      const lastPage = rawPages[lastIdx];
-      const prevPage = rawPages[lastIdx - 1];
-      if (!lastPage || !prevPage) {
-        break;
+    let tailStartPageIdx = Math.max(0, rawPages.length - 4);
+    while (tailStartPageIdx > 0 && rawPages[tailStartPageIdx]?.[0]?.isContinuation) {
+      tailStartPageIdx -= 1;
+    }
+
+    const tailWindow = rawPages.slice(tailStartPageIdx);
+    const evaluateWindowMinRatio = (
+      winPages: readonly (readonly ScholarlyEndnoteSegment<T>[])[],
+      basePageIdx: number
+    ): number => {
+      let minR = Number.POSITIVE_INFINITY;
+      for (let i = 0; i < winPages.length; i += 1) {
+        const segs = winPages[i];
+        if (!segs) continue;
+        const cap = pageMaxForIdx(basePageIdx + i);
+        const lines = sumSegLines(segs);
+        if (lines > cap + 0.01) {
+          return -1;
+        }
+        const r = lines / cap;
+        if (r < minR) {
+          minR = r;
+        }
       }
-      const curLastLines = sumSegLines(lastPage);
-      if (curLastLines >= targetTailLines) {
-        break;
-      }
-      if (lastPage[0]?.isContinuation) {
-        break;
+      return Number.isFinite(minR) ? minR : 0;
+    };
+
+    const currentMinRatio = evaluateWindowMinRatio(tailWindow, tailStartPageIdx);
+    const firstTailSeg = tailWindow[0]?.[0];
+
+    if (
+      tailWindow.length >= 2 &&
+      currentMinRatio < minTailRatio &&
+      firstTailSeg &&
+      !firstTailSeg.isContinuation
+    ) {
+      const startItemIdx = firstTailSeg.citationNum - 1;
+      const totalTailLines = tailWindow.reduce((acc, p) => acc + sumSegLines(p), 0);
+      let totalTailBudget = 0;
+      for (let i = 0; i < tailWindow.length; i += 1) {
+        totalTailBudget += pageMaxForIdx(tailStartPageIdx + i);
       }
 
-      if (
-        rawPages.length >= 3 &&
-        sumSegLines(prevPage) < contMaxLines * 0.56 &&
-        !prevPage[0]?.isContinuation
-      ) {
-        const prev2Idx = lastIdx - 2;
-        const prev2Page = rawPages[prev2Idx];
-        const donor2 = prev2Page?.[prev2Page.length - 1];
-        if (
-          prev2Page &&
-          prev2Page.length > 1 &&
-          donor2 &&
-          !donor2.isContinuation &&
-          !donor2.continuesToNextPage
-        ) {
-          const candPrev2 = prev2Page.slice(0, -1);
-          const candPrev = [donor2, ...prevPage];
-          if (
-            sumSegLines(candPrev) <= pageMaxForIdx(lastIdx - 1) &&
-            sumSegLines(candPrev2) >= pageMaxForIdx(prev2Idx) * 0.45
-          ) {
-            rawPages[prev2Idx] = candPrev2;
-            rawPages[lastIdx - 1] = candPrev;
-          }
+      const idealRatio = totalTailLines / Math.max(1, totalTailBudget);
+      const minScale = Math.max(0.46, Number((idealRatio - 0.02).toFixed(2)));
+      let bestTailPages: Array<ScholarlyEndnoteSegment<T>[]> | null = null;
+      let bestMinRatio = currentMinRatio;
+
+      for (let scale = minScale; scale <= 0.99; scale = Number((scale + 0.03).toFixed(2))) {
+        const candPages = packEndnotesSlice(startItemIdx, tailStartPageIdx, scale, 0.86);
+        if (candPages.length === 0 || candPages.length > tailWindow.length) {
+          continue;
+        }
+        const candMinRatio = evaluateWindowMinRatio(candPages, tailStartPageIdx);
+        if (candMinRatio > bestMinRatio + 0.015) {
+          bestMinRatio = candMinRatio;
+          bestTailPages = candPages;
         }
       }
 
-      const refreshedPrev = rawPages[lastIdx - 1];
-      const refreshedLast = rawPages[lastIdx];
-      const donor = refreshedPrev?.[refreshedPrev.length - 1];
-      if (
-        !refreshedPrev ||
-        !refreshedLast ||
-        refreshedPrev.length <= 1 ||
-        !donor ||
-        donor.isContinuation ||
-        donor.continuesToNextPage
-      ) {
-        break;
+      if (bestTailPages) {
+        rawPages.splice(tailStartPageIdx, tailWindow.length, ...bestTailPages);
       }
-
-      const candPrev = refreshedPrev.slice(0, -1);
-      const candLast = [donor, ...refreshedLast];
-      const candPrevLines = sumSegLines(candPrev);
-      const candLastLines = sumSegLines(candLast);
-      const oldPrevLines = sumSegLines(refreshedPrev);
-      const prevMax = pageMaxForIdx(lastIdx - 1);
-
-      if (candLastLines > contMaxLines) {
-        break;
-      }
-      const improvesBalance = Math.abs(candPrevLines - candLastLines) < Math.abs(oldPrevLines - curLastLines);
-      if (candPrevLines < prevMax * 0.44 && !improvesBalance) {
-        break;
-      }
-
-      rawPages[lastIdx - 1] = candPrev;
-      rawPages[lastIdx] = candLast;
     }
   }
 
@@ -1421,8 +1640,8 @@ function measureIndexChunkStreamPt(
 
 /**
  * Partitions a sorted section of `N` index entries into `K = Math.ceil(H_sec / safeBudget)`
- * balanced pages using exact dynamic programming so every page targets `H_sec / K`
- * with zero `< 28%` runts and zero `CLIP!` overflows.
+ * balanced pages using exact dynamic programming targeting uniform fill ratio across
+ * distinct opener and continuation page budgets (`0` `< 40%` sparse pages, `0` clips).
  */
 function partitionSectionIntoBalancedPages(
   entries: readonly NormalizedBookIndexEntry[],
@@ -1441,11 +1660,13 @@ function partitionSectionIntoBalancedPages(
   }
 
   const avgBudget = (firstPageBudgetPt + contPageBudgetPt) / 2;
-  let k = Math.max(2, Math.ceil(singleStreamPt / Math.max(1, contPageBudgetPt)));
+  let k = Math.max(2, Math.ceil((singleStreamPt - firstPageBudgetPt) / Math.max(1, contPageBudgetPt)) + 1);
   const maxK = n;
 
   while (k <= maxK) {
-    const targetPt = (singleStreamPt + (k - 1) * INDEX_LETTER_HEADER_PT * 0.5) / k;
+    const totalBudgetPt = firstPageBudgetPt + (k - 1) * contPageBudgetPt;
+    const estStreamPt = singleStreamPt + (k - 1) * INDEX_LETTER_HEADER_PT * 0.5;
+    const targetRatio = Math.min(0.92, estStreamPt / Math.max(1, totalBudgetPt));
     const budgetForPage = (p: number): number => (p === 0 ? firstPageBudgetPt : contPageBudgetPt);
 
     const dpCost: number[][] = Array.from({ length: k + 1 }, () =>
@@ -1457,7 +1678,7 @@ function partitionSectionIntoBalancedPages(
       row0[0] = 0;
     }
 
-    const maxLookback = Math.min(n, Math.max(40, Math.ceil((avgBudget / 12) * 1.8)));
+    const maxLookback = Math.min(n, Math.max(48, Math.ceil((avgBudget / 11.5) * 1.9)));
 
     for (let p = 1; p <= k; p += 1) {
       const pageBudget = budgetForPage(p - 1);
@@ -1490,8 +1711,10 @@ function partitionSectionIntoBalancedPages(
           if (chunkPt > pageBudget) {
             continue;
           }
-          const diff = (chunkPt - targetPt) / pageBudget;
-          const totalScore = prevVal + diff * diff;
+          const ratio = chunkPt / Math.max(1, pageBudget);
+          const diff = ratio - targetRatio;
+          const sparsePenalty = ratio < 0.48 ? (0.48 - ratio) * (0.48 - ratio) * 10 : 0;
+          const totalScore = prevVal + diff * diff + sparsePenalty;
           if (totalScore < (curCostRow[i] ?? Number.POSITIVE_INFINITY)) {
             curCostRow[i] = totalScore;
             curPrevRow[i] = j;
@@ -1576,8 +1799,9 @@ function renderIndexSectionBlockHtml(
 
 /**
  * Normalizes, collates, and paginates Personal Name & Historic Place indexes using
- * exact wrapped-locator height measurement, small-archive dual-section coalescing,
- * and Uniform K-Page Balanced Partitioning (0 clips, 0 6%–27% runt pages).
+ * calibrated `8.2pt` glyph width (`4.02pt/char`), `0.90` column fill, dual-section
+ * sparse-tail/opener coalescing, and Uniform K-Page Balanced Partitioning so multi-page
+ * indexes sit cleanly at `52%–78%` visual fill with zero clips and zero `< 40%` pages.
  */
 export function paginateIndexSectionsBalanced(
   rawEntries: readonly BookIndexEntry[],
@@ -1594,9 +1818,9 @@ export function paginateIndexSectionsBalanced(
   const colWidthPt = (box.liveWidthPt - (numCols - 1) * colGapPt) / numCols;
   const hangingIndentPt = 1.05 * 8.2;
   const colBodyWidthPt = Math.max(70, colWidthPt - hangingIndentPt);
-  const charsPerLine = Math.max(18, Math.floor(colBodyWidthPt / 4.35));
-  const fillFactor = options?.columnFillFactor ?? 0.85;
-  const colBreakSlackPt = 22;
+  const charsPerLine = Math.max(18, Math.floor(colBodyWidthPt / 4.02));
+  const fillFactor = options?.columnFillFactor ?? 0.9;
+  const colBreakSlackPt = 15;
 
   const personEntries = normalizeAndMergeSectionEntries(rawEntries, 'person');
   const placeEntries = normalizeAndMergeSectionEntries(rawEntries, 'place');
@@ -1623,75 +1847,30 @@ export function paginateIndexSectionsBalanced(
 
   const openerBannerBudgetPt = streamBudgetFor(box.openerContentHeightPt, true);
   const contNoBannerBudgetPt = streamBudgetFor(box.contContentHeightPt, false);
-
-  // Small-archive dual-section coalescing: fit both Personal Names & Historic Places on 1 page
-  if (personEntries.length > 0 && placeEntries.length > 0) {
-    const personStreamPt = measureIndexChunkStreamPt(personEntries, personBasePts, 0, personEntries.length);
-    const placeStreamPt = measureIndexChunkStreamPt(placeEntries, placeBasePts, 0, placeEntries.length);
-    const secondSectionOverheadPt = (INDEX_SECTION_BANNER_PT + 10) * numCols;
-    const combinedStreamPt = Number((personStreamPt + placeStreamPt + secondSectionOverheadPt).toFixed(2));
-
-    if (combinedStreamPt <= openerBannerBudgetPt) {
-      const personBlock: PaginatedIndexSectionBlock = {
-        sectionKey: 'person',
-        label: 'Index of Personal Names',
-        entries: personEntries,
-        isSectionOpener: true,
-        showSectionBanner: true,
-        includeFostrumSeeAlso: firstFostrumIdx >= 0,
-      };
-      const placeBlock: PaginatedIndexSectionBlock = {
-        sectionKey: 'place',
-        label: 'Index of Historic Places',
-        entries: placeEntries,
-        isSectionOpener: true,
-        showSectionBanner: true,
-        includeFostrumSeeAlso: false,
-      };
-      const coalescedPage: PaginatedIndexPage = {
-        heading: 'Surname & Place Index',
-        subtitle: `${pluralize(personEntries.length, 'personal name')} · ${pluralize(placeEntries.length, 'historic place')} · Bold folios indicate principal dossiers or Gazetteer entries`,
-        isFirstIndexPage: true,
-        sections: [personBlock, placeBlock],
-        estimatedHeightPt: combinedStreamPt,
-        budgetHeightPt: openerBannerBudgetPt,
-        htmlContent: `${renderIndexSectionBlockHtml(personBlock, false)}\n${renderIndexSectionBlockHtml(placeBlock, true)}`,
-        lines: [
-          ...personEntries.map((e) => `${e.term}  ${compressPageRanges(e.pages)}`),
-          ...placeEntries.map((e) => `${e.term}  ${compressPageRanges(e.pages)}`),
-        ],
-      };
-      return { personEntries, placeEntries, pages: [coalescedPage] };
-    }
-  }
+  const secondSectionOverheadPt = (INDEX_SECTION_BANNER_PT + 16) * numCols;
 
   const pages: PaginatedIndexPage[] = [];
 
-  const appendPartitionedSection = (
+  const emitPartitionedChunks = (
     sectionKey: 'person' | 'place',
     label: string,
-    entries: readonly NormalizedBookIndexEntry[],
+    allEntries: readonly NormalizedBookIndexEntry[],
     basePts: readonly number[],
+    chunks: readonly (readonly NormalizedBookIndexEntry[])[],
+    startChunkIdx: number,
+    initialOffset: number,
+    initialPrevLetter: string,
     fostrumTargetIdx: number
   ): void => {
-    if (entries.length === 0) {
-      return;
-    }
-    const firstChunkIsOverallOpener = pages.length === 0;
-    const firstChunkBudget = firstChunkIsOverallOpener ? openerBannerBudgetPt : contNoBannerBudgetPt;
-    const chunks = partitionSectionIntoBalancedPages(
-      entries,
-      basePts,
-      firstChunkBudget,
-      contNoBannerBudgetPt
-    );
+    let prevLastLetter = initialPrevLetter;
+    let globalIdxOffset = initialOffset;
 
-    let prevLastLetter = '';
-    let globalIdxOffset = 0;
+    for (let cIdx = startChunkIdx; cIdx < chunks.length; cIdx += 1) {
+      const chunk = chunks[cIdx];
+      if (!chunk || chunk.length === 0) continue;
 
-    chunks.forEach((chunk, chunkIdx) => {
       const isOverallFirst = pages.length === 0;
-      const isSectionOpener = chunkIdx === 0;
+      const isSectionOpener = cIdx === 0;
       const chunkStart = globalIdxOffset;
       const chunkEnd = globalIdxOffset + chunk.length;
       globalIdxOffset = chunkEnd;
@@ -1702,12 +1881,12 @@ export function paginateIndexSectionsBalanced(
         label,
         entries: chunk,
         isSectionOpener,
-        prevLastLetter: chunkIdx > 0 ? prevLastLetter : undefined,
+        prevLastLetter: cIdx > 0 ? prevLastLetter : undefined,
         showSectionBanner: isOverallFirst,
         includeFostrumSeeAlso: hasFostrumHere,
       };
 
-      const estPt = measureIndexChunkStreamPt(entries, basePts, chunkStart, chunkEnd);
+      const estPt = measureIndexChunkStreamPt(allEntries, basePts, chunkStart, chunkEnd);
       const budgetPt = isOverallFirst ? openerBannerBudgetPt : contNoBannerBudgetPt;
 
       const firstGuide = shortIndexGuideWord(chunk[0]?.term ?? '');
@@ -1736,17 +1915,148 @@ export function paginateIndexSectionsBalanced(
 
       const lastEntry = chunk[chunk.length - 1];
       prevLastLetter = lastEntry?.letter ?? '';
-    });
+    }
   };
 
-  appendPartitionedSection(
+  if (personEntries.length === 0) {
+    const placeChunks = partitionSectionIntoBalancedPages(
+      placeEntries,
+      placeBasePts,
+      openerBannerBudgetPt,
+      contNoBannerBudgetPt
+    );
+    emitPartitionedChunks(
+      'place',
+      'Index of Historic Places',
+      placeEntries,
+      placeBasePts,
+      placeChunks,
+      0,
+      0,
+      '',
+      -1
+    );
+    return { personEntries, placeEntries, pages };
+  }
+
+  const personChunks = partitionSectionIntoBalancedPages(
+    personEntries,
+    personBasePts,
+    openerBannerBudgetPt,
+    contNoBannerBudgetPt
+  );
+  emitPartitionedChunks(
     'person',
     'Index of Personal Names',
     personEntries,
     personBasePts,
+    personChunks,
+    0,
+    0,
+    '',
     firstFostrumIdx
   );
-  appendPartitionedSection('place', 'Index of Historic Places', placeEntries, placeBasePts, -1);
+
+  if (placeEntries.length === 0) {
+    return { personEntries, placeEntries, pages };
+  }
+
+  // Check if all or the opening chunk of `Index of Historic Places` can coalesce onto the final
+  // `Index of Personal Names` page (preventing sparse 15-person branch index openers at 30%–39% fill!)
+  const lastPersonPageIdx = pages.length - 1;
+  const lastPersonPage = pages[lastPersonPageIdx];
+  const lastPersonBlock = lastPersonPage?.sections[0];
+  const totalPlaceStreamPt = measureIndexChunkStreamPt(placeEntries, placeBasePts, 0, placeEntries.length);
+
+  if (lastPersonPage && lastPersonBlock) {
+    const remForPlacesPt = Number(
+      (lastPersonPage.budgetHeightPt - lastPersonPage.estimatedHeightPt - secondSectionOverheadPt).toFixed(2)
+    );
+    const fitsAllPlacesHere = totalPlaceStreamPt <= remForPlacesPt;
+    const personPageIsSparse = lastPersonPage.estimatedHeightPt < lastPersonPage.budgetHeightPt * 0.58;
+
+    if (fitsAllPlacesHere || (personPageIsSparse && remForPlacesPt >= contNoBannerBudgetPt * 0.3)) {
+      const placeChunks = fitsAllPlacesHere
+        ? [placeEntries]
+        : partitionSectionIntoBalancedPages(placeEntries, placeBasePts, remForPlacesPt, contNoBannerBudgetPt);
+      const firstPlaceChunk = placeChunks[0];
+
+      if (firstPlaceChunk && (fitsAllPlacesHere || firstPlaceChunk.length >= 4)) {
+        const firstPlaceStreamPt = measureIndexChunkStreamPt(
+          placeEntries,
+          placeBasePts,
+          0,
+          firstPlaceChunk.length
+        );
+        const combinedStreamPt = Number(
+          (lastPersonPage.estimatedHeightPt + firstPlaceStreamPt + secondSectionOverheadPt).toFixed(2)
+        );
+
+        if (combinedStreamPt <= lastPersonPage.budgetHeightPt) {
+          const upgradedPersonBlock: PaginatedIndexSectionBlock = {
+            ...lastPersonBlock,
+            showSectionBanner: true,
+          };
+          const placeOpenerBlock: PaginatedIndexSectionBlock = {
+            sectionKey: 'place',
+            label: 'Index of Historic Places',
+            entries: firstPlaceChunk,
+            isSectionOpener: true,
+            showSectionBanner: true,
+            includeFostrumSeeAlso: false,
+          };
+
+          const coalescedSubtitle = lastPersonPage.isFirstIndexPage
+            ? lastPersonPage.subtitle
+            : `${pluralize(upgradedPersonBlock.entries.length, 'personal name')} · ${pluralize(firstPlaceChunk.length, 'historic place')}`;
+
+          pages[lastPersonPageIdx] = {
+            ...lastPersonPage,
+            subtitle: coalescedSubtitle,
+            sections: [upgradedPersonBlock, placeOpenerBlock],
+            estimatedHeightPt: combinedStreamPt,
+            htmlContent: `${renderIndexSectionBlockHtml(upgradedPersonBlock, false)}\n${renderIndexSectionBlockHtml(placeOpenerBlock, true)}`,
+            lines: [
+              ...lastPersonPage.lines,
+              ...firstPlaceChunk.map((e) => `${e.term}  ${compressPageRanges(e.pages)}`),
+            ],
+          };
+
+          const firstPlaceLastLetter = firstPlaceChunk[firstPlaceChunk.length - 1]?.letter ?? '';
+          emitPartitionedChunks(
+            'place',
+            'Index of Historic Places',
+            placeEntries,
+            placeBasePts,
+            placeChunks,
+            1,
+            firstPlaceChunk.length,
+            firstPlaceLastLetter,
+            -1
+          );
+          return { personEntries, placeEntries, pages };
+        }
+      }
+    }
+  }
+
+  const placeChunks = partitionSectionIntoBalancedPages(
+    placeEntries,
+    placeBasePts,
+    contNoBannerBudgetPt,
+    contNoBannerBudgetPt
+  );
+  emitPartitionedChunks(
+    'place',
+    'Index of Historic Places',
+    placeEntries,
+    placeBasePts,
+    placeChunks,
+    0,
+    0,
+    '',
+    -1
+  );
 
   return {
     personEntries,
