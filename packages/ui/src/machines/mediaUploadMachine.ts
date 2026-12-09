@@ -33,7 +33,7 @@ export { defaultAttachMediaActor, defaultHashFileSha256, defaultUploadMediaActor
 const DEFAULT_METADATA: MediaUploadMetadata = {
   kind: 'family_photo',
   caption: '',
-  summary: 'Upload archival media',
+  summary: 'Upload photo or document',
 };
 
 export const mediaUploadMachine = setup({

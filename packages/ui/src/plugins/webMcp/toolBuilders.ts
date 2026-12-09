@@ -111,7 +111,7 @@ function buildGlobalTools(params: BuildWebMcpToolsParams): WebMcpRegisteredToolD
     {
       name: 'kinloom_get_person',
       description:
-        'Returns a deceased person dossier (vital dates, deceased relatives, places, and truncated biography). Refuses living people.',
+        'Returns a deceased Person Profile (vital dates, deceased relatives, places, and truncated biography). Refuses living people.',
       inputSchema: {
         type: 'object',
         properties: { slug: { type: 'string', description: 'Person URL slug' } },
@@ -391,7 +391,7 @@ function buildRouteScopedTools(params: BuildWebMcpToolsParams): WebMcpRegistered
     return [
       {
         name: 'kinloom_open_source_reader',
-        description: 'Opens the primary source reader drawer for a verified readable source ID.',
+        description: 'Opens the Source Reader drawer for a verified readable source ID.',
         inputSchema: {
           type: 'object',
           properties: { sourceId: { type: 'string' } },

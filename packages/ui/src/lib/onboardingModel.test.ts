@@ -262,4 +262,62 @@ describe('onboardingModel pure view-model helpers', () => {
     expect(resolveOnboardingSignalStepId('changes_visit', 'editor')).toBe('core:editor:review-changes');
     expect(resolveOnboardingSignalStepId('admin_invite_created', 'admin')).toBe('core:admin:create-invite');
   });
+
+  it('hides invite retention note when canEdit is true and standardizes Archive Guide step for viewer, editor, and admin roles', () => {
+    const editableInviteCtx = makeCtx({
+      bundle: SEEDED_BUNDLE,
+      role: 'editor',
+      session: {
+        authenticated: false,
+        principal_kind: 'invite_viewer',
+        role: 'editor',
+        inviteLabel: 'Family',
+      },
+      capabilities: {
+        canEdit: true,
+        canUploadMedia: true,
+        hasRevisionHistory: true,
+        hasTalk: true,
+        canManageSite: false,
+      },
+    });
+    const editorSteps = buildCoreOnboardingSteps(editableInviteCtx);
+    const editorVm = resolveOnboardingChecklistViewModel({
+      ctx: editableInviteCtx,
+      state: {
+        ...createDefaultUserOnboardingState(null),
+        completed_step_ids: editorSteps.slice(0, 2).map((s) => s.id),
+      },
+      coreSteps: editorSteps,
+      pluginSteps: [],
+    });
+    expect(editorVm.showInviteRetentionNote).toBe(false);
+
+    const viewerSteps = buildCoreOnboardingSteps(makeCtx({ bundle: SEEDED_BUNDLE, role: 'viewer' }));
+    const guideStep = viewerSteps.find((s) => s.id === 'core:viewer:open-tutorials');
+    expect(guideStep?.title).toBe('Explore the Archive Guide');
+    expect(guideStep?.action?.label).toBe('Open Archive Guide');
+
+    const adminCtx = makeCtx({
+      bundle: SEEDED_BUNDLE,
+      role: 'admin',
+      session: { authenticated: true, principal_kind: 'user', role: 'admin', email: 'steward@example.org' },
+      capabilities: {
+        canEdit: true,
+        canUploadMedia: true,
+        hasRevisionHistory: true,
+        hasTalk: true,
+        canManageSite: true,
+      },
+    });
+    const adminSteps = buildCoreOnboardingSteps(adminCtx);
+    const adminVm = resolveOnboardingChecklistViewModel({
+      ctx: adminCtx,
+      state: createDefaultUserOnboardingState(null),
+      coreSteps: adminSteps,
+      pluginSteps: [],
+    });
+    expect(adminVm.items.length).toBeGreaterThan(0);
+    expect(adminVm.showInviteRetentionNote).toBe(false);
+  });
 });

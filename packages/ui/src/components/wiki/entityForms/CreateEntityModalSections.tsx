@@ -315,7 +315,7 @@ export const CreateEntitySummaryField: React.FC<CreateEntitySummaryFieldProps> =
         <div
           className={cx(wikiFormStyles, 'wiki-summary-chips')}
           role="group"
-          aria-label="Quick note suggestions"
+          aria-label="Suggested edit notes"
         >
           {summarySuggestions.map((chip) => {
             const selected = summary.trim() === chip;

@@ -41,8 +41,8 @@ export const SearchZeroQueryView: React.FC<{
       </section>
     )}
 
-    <section className={cx(searchModalStyles, 'global-search-zero-section')} aria-label="Quick actions">
-      <div className={cx(searchModalStyles, 'global-search-section-label')}>Quick actions</div>
+    <section className={cx(searchModalStyles, 'global-search-zero-section')} aria-label="Archive shortcuts">
+      <div className={cx(searchModalStyles, 'global-search-section-label')}>Archive shortcuts</div>
       <div className={cx(searchModalStyles, 'global-search-quick-actions')}>
         {COMMAND_BAR_QUICK_ACTIONS.map((action) => (
           <button

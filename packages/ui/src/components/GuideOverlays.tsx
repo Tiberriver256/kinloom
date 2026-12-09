@@ -73,7 +73,7 @@ export const KeyboardShortcutsDialog: React.FC = () => {
               Keyboard Shortcuts
             </h2>
             <p id="kinloom-shortcuts-desc" className={cx(styles, 'guide-dialog-desc')}>
-              Navigate the Reading Room, Evidence views, and family records without leaving your keyboard.
+              Navigate the Source Reader, Evidence views, and family records without leaving your keyboard.
             </p>
           </div>
           <button

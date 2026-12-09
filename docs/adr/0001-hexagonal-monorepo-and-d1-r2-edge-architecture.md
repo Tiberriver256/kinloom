@@ -13,7 +13,7 @@ Accepted
 `Tiberriver256/kinloom` is an open-source, privacy-first, local-first collaborative family archive wiki and genealogy research toolkit. Family archives run in three distinct environments:
 
 1. **Static public-domain or read-only builds** (such as `examples/demo`) hosted on static object storage or GitHub Pages with zero backend infrastructure.
-2. **Collaborative edge deployments** hosted on Cloudflare Workers with Cloudflare D1 (serverless SQLite) for relational state and Cloudflare R2 for content-addressed archival media and compiled archive bundles.
+2. **Collaborative edge deployments** hosted on Cloudflare Workers with Cloudflare D1 (serverless SQLite) for relational state and Cloudflare R2 for content-addressed photos, documents, and compiled archive bundles.
 3. **Local Node.js operator workflows and CI contract tests** driven by `@kinloom/cli` and Vitest without requiring a live Cloudflare account.
 
 Coupling domain rules, HTTP routing, or React components directly to Cloudflare bindings or browser globals would prevent fast in-memory testing, block non-Cloudflare self-hosting adapters, and risk circular dependencies across packages. At the same time, recomputing an entire compiled `ArchiveBundle` from D1 on every single wiki edit would introduce avoidable latency and D1 row-read costs on larger family archives.

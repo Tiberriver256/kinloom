@@ -23,7 +23,7 @@ const RAW_CORE_TUTORIAL_CHAPTERS: readonly KinloomTutorialChapter[] = [
         highlights: [
           'People lists relatives by generation, surname, or family branch.',
           'Places groups towns, counties, and historic residences.',
-          'Reading Room opens primary record transcriptions from any page.',
+          'Sources opens original and derivative record transcriptions from any page.',
         ],
       },
       {

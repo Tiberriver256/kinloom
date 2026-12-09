@@ -93,7 +93,7 @@ export const RecipeEditorReferenceSidebar: React.FC<PhotoReferenceCardProps> = (
   <>
     <details className={cx(recipeStyles, 'recipe-ref-mobile-drawer')}>
       <summary className={cx(recipeStyles, 'recipe-ref-mobile-summary')}>
-        Reference Card Photos ({props.photos.length}) — tap to view while transcribing
+        Reference Card Photos ({props.photos.length}) — open to view while transcribing
       </summary>
       <div className={cx(recipeStyles, 'recipe-ref-mobile-body')}>
         <PhotoReferenceCard {...props} />
