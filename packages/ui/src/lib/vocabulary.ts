@@ -239,6 +239,27 @@ export function formatEventCount(count: number): string {
   return `${count} ${count === 1 ? 'event' : 'events'}`;
 }
 
+export function formatTreeLabelWithSuffix(label: string, suffix: string): string {
+  const trimmedLabel = label.trim();
+  const trimmedSuffix = suffix.trim();
+  if (!trimmedLabel) {
+    return trimmedSuffix;
+  }
+  if (!trimmedSuffix) {
+    return trimmedLabel;
+  }
+  const lowerLabel = trimmedLabel.toLowerCase();
+  const lowerSuffix = trimmedSuffix.toLowerCase();
+  if (lowerLabel === lowerSuffix || lowerLabel.endsWith(` ${lowerSuffix}`)) {
+    return trimmedLabel;
+  }
+  if (/^family\b/i.test(trimmedSuffix) && /(?:^|\s)family$/i.test(trimmedLabel)) {
+    const baseLabel = trimmedLabel.replace(/(?:^|\s)family$/i, '').trim();
+    return baseLabel ? `${baseLabel} ${trimmedSuffix}` : trimmedSuffix;
+  }
+  return `${trimmedLabel} ${trimmedSuffix}`;
+}
+
 export function formatPhotoDocumentCount(count: number): string {
   return `${count} ${count === 1 ? 'photo or document' : 'photos & documents'}`;
 }
