@@ -202,7 +202,7 @@ const GEN_COLUMN_LABELS_COMPACT = [
   'I · SUBJECT',
   'II · PARENTS',
   'III · GRANDPARENTS',
-  'IV · GT.-GRANDPAR.',
+  'IV · GT-GRANDPARENTS',
 ] as const;
 
 function resolveTrimProfile(options?: PedigreeLayoutOptions): PedigreeTrimProfile {
@@ -224,6 +224,31 @@ function resolveTrimProfile(options?: PedigreeLayoutOptions): PedigreeTrimProfil
 
 function effectiveMaxPlateHeight(heading: string, profile: PedigreeTrimProfile): number {
   return heading.length > profile.headingWrapChars ? profile.maxPlateH2Line : profile.maxPlateH1Line;
+}
+
+/**
+ * Estimates final rendered character length after compiler token substitution
+ * (`{{CHART_PG:Chart 2}}` -> `p. viii`, `{{PG:id}}` -> `p. 128`).
+ */
+function estimateDisplayText(rawText: string): string {
+  return rawText
+    .replace(/\{\{CHART_PG:[^}]+\}\}–\{\{CHART_PG:[^}]+\}\}/g, 'pp.\u00A0viii–xii')
+    .replace(/\{\{CHART_PG:[^}]+\}\}/g, 'p.\u00A0viii')
+    .replace(/\{\{PG:[^}]+\}\}/g, 'p.\u00A0128');
+}
+
+function estimateDisplayLength(rawText: string): number {
+  return estimateDisplayText(rawText).length;
+}
+
+function truncateCleanly(text: string, maxChars: number): string {
+  if (text.length <= maxChars) {
+    return text;
+  }
+  const cut = text.slice(0, Math.max(1, maxChars - 1));
+  const lastSpace = cut.lastIndexOf(' ');
+  const wordSafe = lastSpace >= Math.floor(maxChars * 0.58) ? cut.slice(0, lastSpace) : cut;
+  return `${wordSafe.replace(/[,;·:\s]+$/, '')}…`;
 }
 
 function formatBranchLegendLabel(rawLabel: string, maxChars = 24): string {
@@ -250,23 +275,189 @@ function wrapCardName(name: string, maxCharsSingle = 24, maxCharsLine = 26): rea
     return [name.length > maxCharsLine ? `${name.slice(0, Math.max(1, maxCharsLine - 1))}…` : name];
   }
   let bestIdx = 1;
+  let bestMaxLen = Number.POSITIVE_INFINITY;
   let bestDiff = Number.POSITIVE_INFINITY;
   for (let i = 1; i < words.length; i += 1) {
     const a = words.slice(0, i).join(' ');
     const b = words.slice(i).join(' ');
+    const maxLen = Math.max(a.length, b.length);
     const diff = Math.abs(a.length - b.length);
-    if (diff < bestDiff) {
+    const bothFit = maxLen <= maxCharsLine;
+    const prevFit = bestMaxLen <= maxCharsLine;
+    if (
+      (bothFit && !prevFit) ||
+      (bothFit && prevFit && diff < bestDiff) ||
+      (!bothFit && !prevFit && (maxLen < bestMaxLen || (maxLen === bestMaxLen && diff < bestDiff)))
+    ) {
+      bestMaxLen = maxLen;
       bestDiff = diff;
       bestIdx = i;
     }
   }
   const l1 = words.slice(0, bestIdx).join(' ');
   const l2 = words.slice(bestIdx).join(' ');
-  const cap = maxCharsLine + 2;
-  return [
-    l1.length > cap ? `${l1.slice(0, Math.max(1, cap - 1))}…` : l1,
-    l2.length > cap ? `${l2.slice(0, Math.max(1, cap - 1))}…` : l2,
-  ];
+  return [truncateCleanly(l1, maxCharsLine), truncateCleanly(l2, maxCharsLine)];
+}
+
+/**
+ * Compacts mini-header subtitles semantically on narrow `trade-6x9` and `stacked-1plus2` half-plates
+ * so subtitles never slice mid-word (e.g. `"7 documented anc…"` -> `"4-Gen. Pedigree · 7 ancestors"`).
+ */
+function compactMiniHeaderSubtitle(rawSubtitle: string, maxChars: number): string {
+  const spaced = rawSubtitle.replaceAll(' · ', ' \u00A0·\u00A0 ');
+  if (spaced.length <= maxChars) {
+    return spaced;
+  }
+
+  const tier2 = rawSubtitle
+    .replace(/\bAncestor Pedigree\b/g, 'Pedigree')
+    .replace(/\bdocumented ancestor\b/g, 'ancestor')
+    .replace(/\bdocumented ancestors\b/g, 'ancestors')
+    .replace(/\s*·\s*Generations\s+[IVXLC–-]+$/i, '')
+    .replaceAll(' · ', ' \u00A0·\u00A0 ');
+  if (tier2.length <= maxChars) {
+    return tier2;
+  }
+
+  const wordToNum: Readonly<Record<string, string>> = {
+    One: '1',
+    Two: '2',
+    Three: '3',
+    Four: '4',
+  };
+  const tier3 = tier2
+    .replace(/\b(One|Two|Three|Four)-Generation\b/g, (_m, w: string) => `${wordToNum[w] ?? w}-Gen.`)
+    .replace(/\bContinuation\b/g, 'Cont.');
+  if (tier3.length <= maxChars) {
+    return tier3;
+  }
+
+  const tier4 = tier3.replace(/\b(\d-Gen\.)\s+(?:Pedigree|Cont\.)/g, '$1');
+  if (tier4.length <= maxChars) {
+    return tier4;
+  }
+
+  if (maxChars < 14) {
+    return '';
+  }
+  return truncateCleanly(tier4, maxChars);
+}
+
+/**
+ * Formats a Column-0 top callout (`← From Chart 1, #8 (...)` or `Biological Line → Chart 1B (...)`)
+ * strictly inside `cardW` (1 or 2 centered lines) so it never crosses the Column 0->1 gutter
+ * or collides with Column 1 Card `#2` or vertical elbow connectors.
+ */
+function layoutColumnZeroCalloutLines(rawText: string, maxCharsPerLine: number): readonly string[] {
+  if (estimateDisplayLength(rawText) <= maxCharsPerLine) {
+    return [rawText];
+  }
+  const shortSingle = rawText.replace(/\bChart\s+/g, 'Ch.\u00A0');
+  if (estimateDisplayLength(shortSingle) <= maxCharsPerLine) {
+    return [shortSingle];
+  }
+
+  const fitCalloutLine = (line: string): string => {
+    if (estimateDisplayLength(line) <= maxCharsPerLine) {
+      return line;
+    }
+    const compact = line.replace(/\bCharts\s+/g, 'Ch.\u00A0').replace(/\bChart\s+/g, 'Ch.\u00A0');
+    if (estimateDisplayLength(compact) <= maxCharsPerLine) {
+      return compact;
+    }
+    // Never slice inside an unresolved `{{CHART_PG:...}}` placeholder token
+    if (compact.includes('{{')) {
+      return compact;
+    }
+    return truncateCleanly(compact, maxCharsPerLine);
+  };
+
+  const dotIdx = rawText.indexOf(' · ');
+  if (dotIdx > 0) {
+    return [
+      fitCalloutLine(rawText.slice(0, dotIdx).trim()),
+      fitCalloutLine(rawText.slice(dotIdx + 3).trim()),
+    ];
+  }
+
+  const arrowIdx = rawText.indexOf(' → ');
+  if (arrowIdx > 0) {
+    return [
+      fitCalloutLine(`${rawText.slice(0, arrowIdx).trim()} →`),
+      fitCalloutLine(rawText.slice(arrowIdx + 3).trim()),
+    ];
+  }
+
+  const parenIdx = rawText.indexOf(' ({{CHART_PG:');
+  if (parenIdx > 0) {
+    return [
+      fitCalloutLine(rawText.slice(0, parenIdx).trim()),
+      fitCalloutLine(rawText.slice(parenIdx + 1).trim()),
+    ];
+  }
+
+  const plainParenIdx = rawText.lastIndexOf(' (');
+  if (plainParenIdx > 0) {
+    return [
+      fitCalloutLine(rawText.slice(0, plainParenIdx).trim()),
+      fitCalloutLine(rawText.slice(plainParenIdx + 1).trim()),
+    ];
+  }
+
+  return [fitCalloutLine(rawText)];
+}
+
+/**
+ * Formats a Column-0 spouse cross-reference (`m. Name · Chart 2 (...)`) strictly inside `maxW`
+ * (1 or 2 flush-left italic lines) so it never crosses vertical connector stems or `#3`.
+ */
+function layoutColumnZeroSpouseLines(rawSpouse: string, maxCharsPerLine: number): readonly string[] {
+  const clean = rawSpouse.replaceAll(' · ', ' \u00A0·\u00A0 ');
+  if (estimateDisplayLength(clean) <= maxCharsPerLine) {
+    return [clean];
+  }
+
+  const abbreviateMiddleNames = (spousePart: string): string => {
+    if (spousePart.length <= maxCharsPerLine) {
+      return spousePart;
+    }
+    const prefixMatch = /^(m\.\s+)(.+)$/.exec(spousePart);
+    const prefix = prefixMatch ? (prefixMatch[1] ?? '') : '';
+    const nameBody = prefixMatch ? (prefixMatch[2] ?? spousePart) : spousePart;
+    const tokens = nameBody.trim().split(/\s+/);
+    if (tokens.length >= 3) {
+      const first = tokens[0] ?? '';
+      const last = tokens[tokens.length - 1] ?? '';
+      const mids = tokens
+        .slice(1, -1)
+        .map((t) => `${t.charAt(0)}.`)
+        .join(' ');
+      const abbr = `${prefix}${first} ${mids} ${last}`;
+      if (abbr.length <= maxCharsPerLine) {
+        return abbr;
+      }
+      const firstLast = `${prefix}${first} ${last}`;
+      if (firstLast.length <= maxCharsPerLine) {
+        return firstLast;
+      }
+    }
+    return truncateCleanly(spousePart, maxCharsPerLine);
+  };
+
+  const dotIdx = rawSpouse.indexOf(' · ');
+  if (dotIdx > 0) {
+    const left = abbreviateMiddleNames(rawSpouse.slice(0, dotIdx).trim());
+    let right = rawSpouse.slice(dotIdx + 3).trim();
+    if (estimateDisplayLength(right) > maxCharsPerLine) {
+      right = right.replace(/\bCharts\s+/g, 'Ch.\u00A0').replace(/\bChart\s+/g, 'Ch.\u00A0');
+    }
+    if (!right.includes('{{') && estimateDisplayLength(right) > maxCharsPerLine) {
+      right = truncateCleanly(right, maxCharsPerLine);
+    }
+    return [left, right];
+  }
+
+  return [abbreviateMiddleNames(rawSpouse.trim())];
 }
 
 interface SubtreeContourResult {
@@ -902,8 +1093,8 @@ function renderChartIntoRegion(
 
   const miniHeaderH = region.showMiniHeader ? 15.5 : 0;
   const colHeaderH = 13;
-  const topRegionPad = 3.5;
-  const bottomRegionPad = 3.5;
+  const topRegionPad = 3.8;
+  const bottomRegionPad = 3.8;
   const contentTop = region.y + miniHeaderH + colHeaderH + topRegionPad;
   const contentBottom = region.y + region.h - bottomRegionPad;
   const availH = Math.max(44, contentBottom - contentTop);
@@ -936,7 +1127,7 @@ function renderChartIntoRegion(
         : depth === 3
           ? 24
           : 26;
-  const adoptiveGutterW = isCompactRegion ? 25 : depth === 4 ? 33 : 35;
+  const adoptiveGutterW = isCompactRegion ? 27 : depth === 4 ? 35 : 37;
 
   const gapWidths: number[] = [];
   let totalGuttersW = 0;
@@ -956,8 +1147,25 @@ function renderChartIntoRegion(
   const colXOf = (col: number): number => region.x + (colOffsets[col] ?? 0);
 
   const rootSlot = chart.slots.find((s) => s.col === 0);
-  const hasTopCallout = Boolean(rootSlot && (chart.backRef || rootSlot.companionChartRef));
-  const hasBottomSpouse = Boolean(rootSlot?.spouseChartRef);
+  const rawRootCallout = rootSlot ? (chart.backRef ?? rootSlot.companionChartRef ?? '') : '';
+  const calloutBoxW = depth >= 2 ? cardW : Math.min(region.w, Math.max(cardW, 180));
+  const calloutFontPt = Math.max(profile.minFontPt, 6.2);
+  const useSerifCallout = cardW < 118;
+  const calloutCharW = useSerifCallout ? calloutFontPt * 0.46 : calloutFontPt * 0.59;
+  const maxCalloutCharsPerLine = Math.max(12, Math.floor((calloutBoxW - 6.0) / calloutCharW));
+  const rootCalloutLines = rawRootCallout
+    ? layoutColumnZeroCalloutLines(rawRootCallout, maxCalloutCharsPerLine)
+    : [];
+  const topCalloutReserve = rootCalloutLines.length >= 2 ? 23.8 : rootCalloutLines.length === 1 ? 17.8 : 0;
+
+  const rawRootSpouse = rootSlot?.spouseChartRef ?? '';
+  const spouseMaxW = depth >= 2 ? cardW - 1.0 : region.w - 4.0;
+  const spouseFontPt = Math.max(profile.minFontPt, 6.45);
+  const maxSpouseCharsPerLine = Math.max(15, Math.floor(spouseMaxW / (spouseFontPt * 0.47)));
+  const rootSpouseLines = rawRootSpouse
+    ? layoutColumnZeroSpouseLines(rawRootSpouse, maxSpouseCharsPerLine)
+    : [];
+  const bottomSpouseReserve = rootSpouseLines.length >= 2 ? 19.6 : rootSpouseLines.length === 1 ? 13.2 : 0;
 
   const measureVerticalBounds = (
     cH: number,
@@ -968,8 +1176,8 @@ function renderChartIntoRegion(
     for (const slot of chart.slots) {
       const u = contour.uByAhnentafel.get(slot.ahnentafelNum) ?? 0;
       const cy = u * p;
-      const slotTop = cy - cH / 2 - (slot.col === 0 && hasTopCallout ? 19.5 : 0);
-      const slotBot = cy + cH / 2 + (slot.col === 0 && hasBottomSpouse ? 14.5 : 0);
+      const slotTop = cy - cH / 2 - (slot.col === 0 ? topCalloutReserve : 0);
+      const slotBot = cy + cH / 2 + (slot.col === 0 ? bottomSpouseReserve : 0);
       if (slotTop < minTop) minTop = slotTop;
       if (slotBot > maxBot) maxBot = slotBot;
     }
@@ -979,10 +1187,11 @@ function renderChartIntoRegion(
     return { minTop, maxBot, extent: maxBot - minTop };
   };
 
-  const approxHead = hasTopCallout ? Math.max(0, 19.5 - contour.rootU * 40) : 0;
-  const approxFoot = hasBottomSpouse
-    ? Math.max(0, 14.5 - Math.max(0, contour.spanU - contour.rootU) * 40)
-    : 0;
+  const approxHead = topCalloutReserve > 0 ? Math.max(0, topCalloutReserve - contour.rootU * 40) : 0;
+  const approxFoot =
+    bottomSpouseReserve > 0
+      ? Math.max(0, bottomSpouseReserve - Math.max(0, contour.spanU - contour.rootU) * 40)
+      : 0;
   const usableH = Math.max(36, availH - approxHead - approxFoot);
 
   let cardH = 44;
@@ -993,8 +1202,13 @@ function renderChartIntoRegion(
     const gap = availH >= 200 ? 4.8 : 3.8;
     const ratio = contour.spanU / contour.minSameColDeltaU;
     const maxCardH = Math.floor((usableH - ratio * gap) / (1 + ratio));
-    cardH = Math.max(35, Math.min(maxCardCap, maxCardH));
-    const minPitch = (cardH + gap) / contour.minSameColDeltaU;
+    // Preserve >= 35pt standard cards whenever feasible, stepping down to >= 28pt only on dense
+    // 8-row compact landscape frames (e.g. 15-slot 9x7) so #15 never overflows into the footer legend.
+    const standardFloorExtent = 35 + ratio * (35 + 3.4);
+    const minCardFloor = standardFloorExtent <= usableH + 0.2 ? 35 : 28;
+    cardH = Math.max(minCardFloor, Math.min(maxCardCap, maxCardH));
+    const effMinGap = cardH < 34 ? 3.2 : gap;
+    const minPitch = (cardH + effMinGap) / contour.minSameColDeltaU;
     const maxPitch = contour.spanU > 0 ? Math.max(minPitch, (usableH - cardH) / contour.spanU) : minPitch;
     const idealPitch = cardH + (profile.isPortrait ? 7.5 : 6.0);
     pitch = Math.max(minPitch, Math.min(maxPitch, idealPitch));
@@ -1004,22 +1218,24 @@ function renderChartIntoRegion(
     pitch = Math.min(maxPitch, cardH + 6);
   }
 
-  // Exact closed-form fit refinement so callouts or spouse tags never clip contentTop/contentBottom
-  for (let step = 0; step < 12; step += 1) {
+  // Exact closed-form fit refinement so cards, callouts, or spouse tags never clip contentTop/contentBottom
+  for (let step = 0; step < 20; step += 1) {
     const bounds = measureVerticalBounds(cardH, pitch);
     if (bounds.extent <= availH + 0.1) {
       break;
     }
+    const minGapFloor = cardH < 34 ? 3.2 : 3.5;
     const minAllowedPitch = Number.isFinite(contour.minSameColDeltaU)
-      ? (cardH + 3.5) / contour.minSameColDeltaU
+      ? (cardH + minGapFloor) / contour.minSameColDeltaU
       : 20;
-    if (contour.spanU > 0 && pitch > minAllowedPitch + 0.4) {
+    if (contour.spanU > 0 && pitch > minAllowedPitch + 0.35) {
       const excess = bounds.extent - availH;
-      pitch = Math.max(minAllowedPitch, pitch - Math.max(0.6, excess / Math.max(0.5, contour.spanU)));
-    } else if (cardH > 35) {
+      pitch = Math.max(minAllowedPitch, pitch - Math.max(0.5, excess / Math.max(0.5, contour.spanU)));
+    } else if (cardH > 28) {
       cardH -= 1;
+      const nextGapFloor = cardH < 34 ? 3.2 : 3.5;
       if (Number.isFinite(contour.minSameColDeltaU)) {
-        pitch = Math.max((cardH + 3.5) / contour.minSameColDeltaU, pitch - 1);
+        pitch = Math.max((cardH + nextGapFloor) / contour.minSameColDeltaU, pitch - 1);
       }
     } else {
       break;
@@ -1031,42 +1247,39 @@ function renderChartIntoRegion(
   const yOrigin = targetTop - finalBounds.minTop;
   const slotCenterY = (ahnNum: number): number => yOrigin + (contour.uByAhnentafel.get(ahnNum) ?? 0) * pitch;
 
-  // Mini-header with width-aware subtitle truncation to prevent overlap on compact or 1+2 half-plates
+  // Mini-header with semantic subtitle compaction (zero mid-word "7 documented anc…" slices)
   let miniHeaderSvg = '';
   if (region.showMiniHeader) {
     const titleSize = isCompactRegion ? 8.6 : 9.4;
     const subSize = Math.max(profile.minFontPt, isCompactRegion ? 6.5 : 7.1);
-    const titleEstW = chart.title.length * (titleSize * 0.52);
-    const availSubW = region.w - titleEstW - 14;
-    const rawSub = chart.subtitle.replaceAll(' · ', ' \u00A0·\u00A0 ');
-    const maxSubChars = Math.floor(availSubW / (subSize * 0.49));
-    let subText = '';
-    if (maxSubChars >= 16) {
-      subText = rawSub.length > maxSubChars ? `${rawSub.slice(0, maxSubChars - 1).trimEnd()}…` : rawSub;
-    }
+    const titleEstW = chart.title.length * (titleSize * 0.51);
+    const availSubW = region.w - titleEstW - 12;
+    const maxSubChars = Math.floor(availSubW / (subSize * 0.48));
+    const subText = maxSubChars >= 14 ? compactMiniHeaderSubtitle(chart.subtitle, maxSubChars) : '';
     miniHeaderSvg = `<g>
       <text x="${region.x.toFixed(1)}" y="${(region.y + 11.5).toFixed(1)}" font-family="${SERIF_FONT}" font-size="${fs(titleSize)}" font-weight="700" fill="${INK_NAVY}">${escapeXml(chart.title)}</text>
       ${subText ? `<text x="${(region.x + region.w).toFixed(1)}" y="${(region.y + 11.5).toFixed(1)}" text-anchor="end" font-family="${SERIF_FONT}" font-size="${fs(subSize)}" font-style="italic" fill="${INK_MUTED}">${escapeXml(subText)}</text>` : ''}
     </g>`;
   }
 
-  // Width-tiered column generation headers (zero inter-column collision at 336pt 4-gen)
+  // Width-tiered column generation headers (`IV · GT-GRANDPARENTS` with zero inter-column collision at 336pt 4-gen)
   const colLabels =
     cardW >= 115
       ? GEN_COLUMN_LABELS_WIDE
       : cardW >= 88
         ? GEN_COLUMN_LABELS_MEDIUM
         : GEN_COLUMN_LABELS_COMPACT;
-  const colLetterSpacing = cardW >= 115 ? '0.45' : cardW >= 88 ? '0.25' : '0.12';
   const headerY = region.y + miniHeaderH + 9.6;
   const headerRuleY = region.y + miniHeaderH + colHeaderH;
   const headerMarkup = Array.from({ length: depth }, (_, col) => {
     const label = colLabels[col] ?? '';
     const cx = colXOf(col) + cardW / 2;
+    const colLetterSpacing =
+      cardW >= 115 ? '0.45' : cardW >= 88 ? '0.25' : label.length >= 19 ? '-0.22' : '0.02';
     return `<text x="${cx.toFixed(1)}" y="${headerY.toFixed(1)}" text-anchor="middle" font-family="${MONO_FONT}" font-size="${fs(6.35)}" font-weight="600" letter-spacing="${colLetterSpacing}" fill="${INK_MUTED}">${escapeXml(label)}</text>`;
   }).join('\n');
 
-  // Orthogonal connectors + cream knockout Adoptive badge above cards
+  // Orthogonal connectors + cream knockout Adoptive badge centered with >= 1.8pt card clearance
   const adoptiveLabeledChildren = new Set<number>();
   const adoptTagOverlays: string[] = [];
   const connectorMarkup = chart.connectors
@@ -1085,12 +1298,12 @@ function renderChartIntoRegion(
       const dash = isAdoptive ? ' stroke-dasharray="3.2 2.2"' : '';
       if (isAdoptive && !adoptiveLabeledChildren.has(conn.childAhnentafel)) {
         adoptiveLabeledChildren.add(conn.childAhnentafel);
-        const tagW = isCompactRegion ? 23.5 : 31;
+        const tagW = isCompactRegion ? 23.0 : 30.5;
         const tagX = Math.max(region.x, x1 + (localGutterW - tagW) * 0.5);
-        const tagY = y1 - 13.2;
+        const tagY = y1 - 13.0;
         const adoptLabel = isCompactRegion ? 'Adopt.' : 'Adoptive';
         adoptTagOverlays.push(
-          `<g><rect x="${tagX.toFixed(1)}" y="${tagY.toFixed(1)}" width="${tagW.toFixed(1)}" height="10.2" rx="1.5" fill="${PAPER}" stroke="${INK_TERRACOTTA}" stroke-width="0.45" stroke-opacity="0.35" /><text x="${(tagX + tagW / 2).toFixed(1)}" y="${(tagY + 7.4).toFixed(1)}" text-anchor="middle" font-family="${SERIF_FONT}" font-size="${fs(6.3)}" font-style="italic" font-weight="600" fill="${INK_TERRACOTTA}">${adoptLabel}</text></g>`
+          `<g><rect x="${tagX.toFixed(1)}" y="${tagY.toFixed(1)}" width="${tagW.toFixed(1)}" height="10.0" rx="1.5" fill="${PAPER}" stroke="${INK_TERRACOTTA}" stroke-width="0.45" stroke-opacity="0.35" /><text x="${(tagX + tagW / 2).toFixed(1)}" y="${(tagY + 7.3).toFixed(1)}" text-anchor="middle" font-family="${SERIF_FONT}" font-size="${fs(6.3)}" font-style="italic" font-weight="600" fill="${INK_TERRACOTTA}">${adoptLabel}</text></g>`
         );
       }
       return `<path d="M ${x1.toFixed(1)} ${y1.toFixed(1)} H ${midX.toFixed(1)} V ${y2.toFixed(1)} H ${x2.toFixed(1)}" fill="none" stroke="${stroke}" stroke-width="${isAdoptive ? '0.95' : '0.80'}"${dash} />`;
@@ -1098,7 +1311,8 @@ function renderChartIntoRegion(
     .join('\n');
 
   const isCompactCard = cardW < 92;
-  const leftPad = isCompactCard ? 5.6 : 7.5;
+  const isUltraDenseCard = cardH < 34;
+  const leftPad = isCompactCard ? 5.2 : 7.5;
 
   const cardMarkup = chart.slots
     .map((slot) => {
@@ -1110,69 +1324,74 @@ function renderChartIntoRegion(
         const redactedLabel = isCompactCard && cardW < 78 ? 'Living' : slot.name;
         return `<g>
           <rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${cardW.toFixed(1)}" height="${cardH.toFixed(1)}" rx="1.5" fill="#F4EFE6" stroke="#B8B0A0" stroke-width="0.70" stroke-dasharray="3 2.5" />
-          <text x="${(x + leftPad).toFixed(1)}" y="${(y + 9.2).toFixed(1)}" font-family="${MONO_FONT}" font-size="${fs(6.2)}" fill="#7A7469">#${slot.ahnentafelNum}</text>
-          <text x="${(x + cardW / 2).toFixed(1)}" y="${(y + cardH / 2 + 2.8).toFixed(1)}" text-anchor="middle" font-family="${SERIF_FONT}" font-size="${fs(isCompactCard ? 7.2 : 8.0)}" font-style="italic" fill="${INK_MUTED}">${escapeXml(redactedLabel)}</text>
+          <text x="${(x + leftPad).toFixed(1)}" y="${(y + (isUltraDenseCard ? 7.6 : 9.0)).toFixed(1)}" font-family="${MONO_FONT}" font-size="${fs(6.2)}" fill="#7A7469">#${slot.ahnentafelNum}</text>
+          <text x="${(x + cardW / 2).toFixed(1)}" y="${(y + cardH / 2 + 2.6).toFixed(1)}" text-anchor="middle" font-family="${SERIF_FONT}" font-size="${fs(isCompactCard ? 7.2 : 8.0)}" font-style="italic" fill="${INK_MUTED}">${escapeXml(redactedLabel)}</text>
         </g>`;
       }
 
       const isRoot = slot.col === 0;
       const singleNamePt = Math.max(
         profile.minFontPt,
-        isCompactCard ? (isRoot ? 7.6 : 7.2) : isRoot ? 8.8 : 8.2
+        isUltraDenseCard ? (isRoot ? 7.5 : 7.1) : isCompactCard ? (isRoot ? 7.5 : 7.1) : isRoot ? 8.8 : 8.1
       );
-      const twoLineNamePt = Math.max(profile.minFontPt, isCompactCard ? 6.7 : 7.6);
-      const innerTextW = Math.max(36, cardW - leftPad - (isCompactCard ? 4.4 : 6.5));
-      const singleLineMaxChars = Math.max(11, Math.floor(innerTextW / (singleNamePt * 0.53)));
-      const wrapLineMaxChars = Math.max(12, Math.floor(innerTextW / (twoLineNamePt * 0.52)));
-      const nameLines = wrapCardName(slot.name, singleLineMaxChars, wrapLineMaxChars);
+      const twoLineNamePt = Math.max(profile.minFontPt, cardW < 84 ? 6.5 : isCompactCard ? 6.7 : 7.5);
+      const innerTextW = Math.max(36, cardW - leftPad - (isCompactCard ? 4.0 : 6.2));
+      const singleLineMaxChars = Math.max(11, Math.floor(innerTextW / (singleNamePt * 0.515)));
+      const wrapLineMaxChars = Math.max(12, Math.floor(innerTextW / (twoLineNamePt * 0.505)));
+      const nameLines = isUltraDenseCard
+        ? [truncateCleanly(slot.name, singleLineMaxChars)]
+        : wrapCardName(slot.name, singleLineMaxChars, wrapLineMaxChars);
       const nameSize = nameLines.length === 1 ? singleNamePt : twoLineNamePt;
 
-      const hasPlace = Boolean(slot.vitalPlaces);
-      const hasBirthNote = Boolean(slot.birthNameNote);
-      const topMetaY = y + (cardH <= 38 ? 8.3 : 8.8);
-      const bottomMetaY = y + cardH - (cardH <= 38 ? 3.8 : 4.4);
+      const hasPlace = Boolean(slot.vitalPlaces) && !isUltraDenseCard;
+      const hasBirthNote = Boolean(slot.birthNameNote) && !isUltraDenseCard;
+      const topMetaY = y + (isUltraDenseCard ? 7.5 : cardH <= 38 ? 8.1 : 8.7);
+      const bottomMetaY = y + cardH - (isUltraDenseCard ? 3.0 : cardH <= 38 ? 3.4 : 4.3);
 
       let nameSvg = '';
       if (nameLines.length === 1) {
-        const contOffset = slot.continuationChartCode ? 1.3 : 0;
+        const contOffset = slot.continuationChartCode ? (isUltraDenseCard ? 0.6 : 1.3) : 0;
         const ny =
-          (hasPlace || hasBirthNote
-            ? y + (cardH <= 38 ? 16.5 : cardH <= 41 ? 17.8 : 19.8)
-            : y + cardH * 0.54) + contOffset;
+          (isUltraDenseCard
+            ? y + cardH * 0.59
+            : hasPlace || hasBirthNote
+              ? y + (cardH <= 38 ? 16.5 : cardH <= 41 ? 17.8 : 19.8)
+              : y + cardH * 0.54) + contOffset;
         nameSvg = `<text x="${(x + leftPad).toFixed(1)}" y="${ny.toFixed(1)}" font-family="${SERIF_FONT}" font-size="${fs(nameSize)}" font-weight="700" fill="${INK_DARK}">${escapeXml(nameLines[0] ?? '')}</text>`;
-        if (slot.birthNameNote) {
-          const maxBirthChars = Math.max(13, Math.floor(innerTextW / 3.45));
+        if (hasBirthNote && slot.birthNameNote) {
+          const maxBirthChars = Math.max(13, Math.floor(innerTextW / 3.25));
           const rawBirth = `(${slot.birthNameNote})`;
           const birthText =
             rawBirth.length > maxBirthChars ? `${rawBirth.slice(0, maxBirthChars - 2)}…)` : rawBirth;
-          nameSvg += `<text x="${(x + leftPad).toFixed(1)}" y="${(ny + (cardH <= 38 ? 7.2 : 8.2)).toFixed(1)}" font-family="${SERIF_FONT}" font-size="${fs(6.3)}" font-style="italic" fill="${INK_TERRACOTTA}">${escapeXml(birthText)}</text>`;
-        } else if (slot.vitalPlaces) {
-          const maxPlaceChars = Math.max(13, Math.floor(innerTextW / 3.45));
+          nameSvg += `<text x="${(x + leftPad).toFixed(1)}" y="${(ny + (cardH <= 38 ? 7.1 : 8.2)).toFixed(1)}" font-family="${SERIF_FONT}" font-size="${fs(6.3)}" font-style="italic" fill="${INK_TERRACOTTA}">${escapeXml(birthText)}</text>`;
+        } else if (hasPlace && slot.vitalPlaces) {
+          const maxPlaceChars = Math.max(13, Math.floor(innerTextW / 3.2));
           const plText =
             slot.vitalPlaces.length > maxPlaceChars
               ? `${slot.vitalPlaces.slice(0, maxPlaceChars - 1)}…`
               : slot.vitalPlaces;
-          nameSvg += `<text x="${(x + leftPad).toFixed(1)}" y="${(ny + (cardH <= 38 ? 7.1 : 8.2)).toFixed(1)}" font-family="${SERIF_FONT}" font-size="${fs(6.25)}" font-style="italic" fill="${INK_MUTED}">${escapeXml(plText)}</text>`;
+          nameSvg += `<text x="${(x + leftPad).toFixed(1)}" y="${(ny + (cardH <= 38 ? 7.0 : 8.2)).toFixed(1)}" font-family="${SERIF_FONT}" font-size="${fs(6.25)}" font-style="italic" fill="${INK_MUTED}">${escapeXml(plText)}</text>`;
         }
       } else {
-        const ny1 = y + (cardH <= 38 ? 16.2 : 17.4);
-        const ny2 = ny1 + (isCompactCard ? 7.3 : 8.0);
+        const contTwoLineShift = slot.continuationChartCode ? 1.4 : 0;
+        const ny1 = y + (cardH <= 38 ? 16.2 : 17.3) + contTwoLineShift;
+        const ny2 = ny1 + (isCompactCard ? (cardH <= 38 ? 6.9 : 7.3) : 7.9);
         const [l0 = '', l1 = ''] = nameLines;
         nameSvg = `<text x="${(x + leftPad).toFixed(1)}" y="${ny1.toFixed(1)}" font-family="${SERIF_FONT}" font-size="${fs(nameSize)}" font-weight="700" fill="${INK_DARK}">${escapeXml(l0)}</text>
           <text x="${(x + leftPad).toFixed(1)}" y="${ny2.toFixed(1)}" font-family="${SERIF_FONT}" font-size="${fs(nameSize)}" font-weight="700" fill="${INK_DARK}">${escapeXml(l1)}</text>`;
         if (slot.vitalPlaces && cardH >= 44) {
-          const maxPlaceChars = Math.max(13, Math.floor(innerTextW / 3.45));
+          const maxPlaceChars = Math.max(13, Math.floor(innerTextW / 3.2));
           const plText =
             slot.vitalPlaces.length > maxPlaceChars
               ? `${slot.vitalPlaces.slice(0, maxPlaceChars - 1)}…`
               : slot.vitalPlaces;
-          nameSvg += `<text x="${(x + leftPad).toFixed(1)}" y="${(ny2 + 7.3).toFixed(1)}" font-family="${SERIF_FONT}" font-size="${fs(6.2)}" font-style="italic" fill="${INK_MUTED}">${escapeXml(plText)}</text>`;
+          nameSvg += `<text x="${(x + leftPad).toFixed(1)}" y="${(ny2 + 7.2).toFixed(1)}" font-family="${SERIF_FONT}" font-size="${fs(6.2)}" font-style="italic" fill="${INK_MUTED}">${escapeXml(plText)}</text>`;
         }
       }
 
       const folioToken = slot.personId ? `{{PG:${slot.personId}}}` : '';
-      const folioReserveW = folioToken ? (isCompactCard ? 22 : 27) : 0;
-      const availLifeW = Math.max(24, cardW - leftPad - 4.5 - folioReserveW);
+      const folioReserveW = folioToken ? (isCompactCard ? 21 : 27) : 0;
+      const availLifeW = Math.max(24, cardW - leftPad - 4.2 - folioReserveW);
 
       const normalizedLifespan =
         availLifeW < 64 && slot.lifespan === 'dates unrecorded' ? 'n.d.' : slot.lifespan;
@@ -1186,44 +1405,78 @@ function renderChartIntoRegion(
           ? normalizedLifespan
           : candidateWithMarriage;
 
-      // Continuation badge sized cleanly inside [leftPad + 16 .. cardW - 2]
+      // Post-token-sized continuation badge guaranteed clear of `#ahnNum` on left and card border on right
       let contPill = '';
       if (slot.continuationChartCode) {
-        const shortCode =
-          cardW < 108
-            ? slot.continuationChartCode.replace(/^Chart\s+/i, 'Ch.\u00A0')
-            : slot.continuationChartCode;
-        const contLabel = `${shortCode} ({{CHART_PG:${slot.continuationChartCode}}}) →`;
-        const maxPillW = Math.max(44, cardW - (isCompactCard ? 19 : 25));
-        const desiredPillW = Math.max(isCompactCard ? 46 : 74, contLabel.length * 3.65 + 6);
-        const contPillW = Math.min(maxPillW, desiredPillW);
+        const ahnTextW = `#${slot.ahnentafelNum}`.length * 3.85;
+        const minPillX = x + leftPad + ahnTextW + 2.6;
+        const maxPillW = Math.max(34, cardW - (minPillX - x) - 2.0);
+        const useSerifBadge = cardW < 100;
+        const badgeFont = useSerifBadge ? SERIF_FONT : MONO_FONT;
+        const badgeFontPt = Math.max(profile.minFontPt, 6.2);
+        const badgeCharW = useSerifBadge ? badgeFontPt * 0.445 : badgeFontPt * 0.595;
+
+        const fullLabel = `${slot.continuationChartCode} ({{CHART_PG:${slot.continuationChartCode}}}) →`;
+        const shortCode = slot.continuationChartCode.replace(/^Chart\s+/i, 'Ch.\u00A0');
+        const shortLabel = `${shortCode} ({{CHART_PG:${slot.continuationChartCode}}}) →`;
+        const ultraShortLabel = `${shortCode}·{{CHART_PG:${slot.continuationChartCode}}}→`;
+
+        const fullEstW = estimateDisplayLength(fullLabel) * badgeCharW + 6.0;
+        const shortEstW = estimateDisplayLength(shortLabel) * badgeCharW + 4.8;
+        const contLabel =
+          !useSerifBadge && fullEstW <= maxPillW
+            ? fullLabel
+            : shortEstW <= maxPillW + 1.0
+              ? shortLabel
+              : ultraShortLabel;
+        const desiredPillW = estimateDisplayLength(contLabel) * badgeCharW + (useSerifBadge ? 4.6 : 6.0);
+        const contPillW = Math.min(maxPillW, Math.max(useSerifBadge ? 42 : 66, desiredPillW));
         const pillX = x + cardW - contPillW - 2.0;
+        const pillY = y + (isUltraDenseCard ? 1.1 : 1.4);
+        const pillH = isUltraDenseCard ? 8.4 : 9.0;
+        const pillTextY = pillY + (isUltraDenseCard ? 6.2 : 6.6);
         contPill = `<g>
-          <rect x="${pillX.toFixed(1)}" y="${(y + 1.8).toFixed(1)}" width="${contPillW.toFixed(1)}" height="9.8" rx="1.5" fill="${PARCHMENT}" stroke="${GOLD}" stroke-width="0.60" />
-          <text x="${(pillX + contPillW / 2).toFixed(1)}" y="${(y + 8.6).toFixed(1)}" text-anchor="middle" font-family="${MONO_FONT}" font-size="${fs(6.2)}" font-weight="600" fill="${INK_NAVY}">${escapeXml(contLabel)}</text>
+          <rect x="${pillX.toFixed(1)}" y="${pillY.toFixed(1)}" width="${contPillW.toFixed(1)}" height="${pillH.toFixed(1)}" rx="1.4" fill="${PARCHMENT}" stroke="${GOLD}" stroke-width="0.58" />
+          <text x="${(pillX + contPillW / 2).toFixed(1)}" y="${pillTextY.toFixed(1)}" text-anchor="middle" font-family="${badgeFont}" font-size="${fs(6.2)}" font-weight="${useSerifBadge ? '700' : '600'}" fill="${INK_NAVY}">${escapeXml(contLabel)}</text>
         </g>`;
       }
 
-      // Top callout pill clamped inside [region.x .. region.x + region.w] so narrow col-0 cards never bleed past x = 0
-      const topCalloutText = slot.col === 0 ? (chart.backRef ?? slot.companionChartRef ?? '') : '';
+      // Column-0 top callout pill flush with Card #1 (`calloutW === cardW` when depth >= 2)
       let topCalloutSvg = '';
-      if (topCalloutText) {
-        const desiredCalloutW = topCalloutText.length * 3.75 + 10;
-        const calloutW = Math.min(region.w, Math.max(cardW, desiredCalloutW));
+      if (slot.col === 0 && rootCalloutLines.length > 0) {
+        const calloutFont = useSerifCallout ? SERIF_FONT : MONO_FONT;
+        const maxEstLineW = Math.max(
+          ...rootCalloutLines.map((ln) => estimateDisplayLength(ln) * calloutCharW + 8.0)
+        );
+        const calloutW = depth >= 2 ? cardW : Math.min(region.w, Math.max(cardW, maxEstLineW));
         const calloutX = Math.max(region.x, Math.min(x, region.x + region.w - calloutW));
-        topCalloutSvg = `<g>
-          <rect x="${calloutX.toFixed(1)}" y="${(y - 19.2).toFixed(1)}" width="${calloutW.toFixed(1)}" height="14.0" rx="1.5" fill="${PARCHMENT}" stroke="${GOLD}" stroke-width="0.65" />
-          <text x="${(calloutX + calloutW / 2).toFixed(1)}" y="${(y - 10.1).toFixed(1)}" text-anchor="middle" font-family="${MONO_FONT}" font-size="${fs(6.2)}" font-weight="600" fill="${INK_NAVY}">${escapeXml(topCalloutText)}</text>
-        </g>`;
+        if (rootCalloutLines.length === 1) {
+          const pillH = 13.4;
+          const pillY = y - 17.2;
+          topCalloutSvg = `<g>
+            <rect x="${calloutX.toFixed(1)}" y="${pillY.toFixed(1)}" width="${calloutW.toFixed(1)}" height="${pillH.toFixed(1)}" rx="1.5" fill="${PARCHMENT}" stroke="${GOLD}" stroke-width="0.62" />
+            <text x="${(calloutX + calloutW / 2).toFixed(1)}" y="${(pillY + 9.0).toFixed(1)}" text-anchor="middle" font-family="${calloutFont}" font-size="${fs(6.2)}" font-weight="${useSerifCallout ? '700' : '600'}" fill="${INK_NAVY}">${escapeXml(rootCalloutLines[0] ?? '')}</text>
+          </g>`;
+        } else {
+          const pillH = 19.6;
+          const pillY = y - 23.2;
+          topCalloutSvg = `<g>
+            <rect x="${calloutX.toFixed(1)}" y="${pillY.toFixed(1)}" width="${calloutW.toFixed(1)}" height="${pillH.toFixed(1)}" rx="1.5" fill="${PARCHMENT}" stroke="${GOLD}" stroke-width="0.62" />
+            <text x="${(calloutX + calloutW / 2).toFixed(1)}" y="${(pillY + 8.2).toFixed(1)}" text-anchor="middle" font-family="${calloutFont}" font-size="${fs(6.2)}" font-weight="${useSerifCallout ? '700' : '600'}" fill="${INK_NAVY}">${escapeXml(rootCalloutLines[0] ?? '')}</text>
+            <text x="${(calloutX + calloutW / 2).toFixed(1)}" y="${(pillY + 15.8).toFixed(1)}" text-anchor="middle" font-family="${calloutFont}" font-size="${fs(6.2)}" font-weight="${useSerifCallout ? '700' : '600'}" fill="${INK_NAVY}">${escapeXml(rootCalloutLines[1] ?? '')}</text>
+          </g>`;
+        }
       }
 
+      // Column-0 spouse cross-reference wrapped cleanly within Column 0 (`<= cardW`)
       let spouseSvg = '';
-      if (slot.col === 0 && slot.spouseChartRef) {
-        const maxSpouseChars = Math.max(24, Math.floor((region.w - 4) / 3.4));
-        const rawSpouse = slot.spouseChartRef.replaceAll(' · ', ' \u00A0·\u00A0 ');
-        const spouseText =
-          rawSpouse.length > maxSpouseChars ? `${rawSpouse.slice(0, maxSpouseChars - 1)}…` : rawSpouse;
-        spouseSvg = `<text x="${(x + 1).toFixed(1)}" y="${(y + cardH + 12.0).toFixed(1)}" font-family="${SERIF_FONT}" font-size="${fs(6.7)}" font-style="italic" fill="${INK_MUTED}">${escapeXml(spouseText)}</text>`;
+      if (slot.col === 0 && rootSpouseLines.length > 0) {
+        spouseSvg = rootSpouseLines
+          .map(
+            (ln, idx) =>
+              `<text x="${(x + 1.0).toFixed(1)}" y="${(y + cardH + (rootSpouseLines.length === 1 ? 10.8 : 9.4 + idx * 7.3)).toFixed(1)}" font-family="${SERIF_FONT}" font-size="${fs(6.45)}" font-style="italic" fill="${INK_MUTED}">${escapeXml(ln)}</text>`
+          )
+          .join('');
       }
 
       const rootAccentBorder = isRoot
@@ -1243,7 +1496,7 @@ function renderChartIntoRegion(
             ? `<text x="${(x + leftPad).toFixed(1)}" y="${bottomMetaY.toFixed(1)}" font-family="${isDatesItalic ? SERIF_FONT : MONO_FONT}" font-size="${fs(6.25)}" ${isDatesItalic ? 'font-style="italic" ' : ''}fill="${INK_MUTED}">${escapeXml(lifeText)}</text>`
             : ''
         }
-        ${folioToken ? `<text x="${(x + cardW - (isCompactCard ? 3.8 : 5.0)).toFixed(1)}" y="${bottomMetaY.toFixed(1)}" text-anchor="end" font-family="${SERIF_FONT}" font-size="${fs(6.7)}" font-weight="700" fill="${INK_NAVY}">${folioToken}</text>` : ''}
+        ${folioToken ? `<text x="${(x + cardW - (isCompactCard ? 3.5 : 5.0)).toFixed(1)}" y="${bottomMetaY.toFixed(1)}" text-anchor="end" font-family="${SERIF_FONT}" font-size="${fs(6.7)}" font-weight="700" fill="${INK_NAVY}">${folioToken}</text>` : ''}
         ${spouseSvg}
       </g>`;
     })
@@ -1320,7 +1573,8 @@ export function renderAhnentafelPedigreePlateSvg(
   }
 
   const activeBranches = branchLegend.filter((b) => usedColors.has(b.color.toLowerCase()));
-  const shownBranches = activeBranches.length > 0 ? activeBranches : branchLegend.slice(0, 1);
+  const rawShownBranches = activeBranches.length > 0 ? activeBranches : branchLegend.slice(0, 1);
+  const shownBranches = rawShownBranches.slice(0, width <= 380 ? 5 : 6);
 
   const isCompactFooter = width <= 380;
   const ahnNote =
@@ -1361,7 +1615,7 @@ export function renderAhnentafelPedigreePlateSvg(
     bodyMarkup = renderChartIntoRegion(
       c0,
       k0,
-      { x: 0, y: 0, w: width, h: bodyH - 4, showMiniHeader: false },
+      { x: 0, y: 0, w: width, h: bodyH - 2.5, showMiniHeader: false },
       profile
     );
   } else if (plate.layout === 'stacked-2up' && c0 && k0 && plate.charts[1] && contours[1]) {
@@ -1388,16 +1642,17 @@ export function renderAhnentafelPedigreePlateSvg(
       [k0.spanU + 1.0, k1.spanU + 1.0],
       bodyH - DIVIDER_BAND_PT
     );
-    const divY = Math.round(h0 + 4.5);
-    const band2Top = divY + 6.5;
+    const band0H = Math.round(h0);
+    const divY = band0H + 3;
+    const band2Top = divY + 6;
 
     bodyMarkup = [
-      renderChartIntoRegion(c0, k0, { x: 0, y: 0, w: width, h: divY - 4, showMiniHeader: true }, profile),
+      renderChartIntoRegion(c0, k0, { x: 0, y: 0, w: width, h: band0H, showMiniHeader: true }, profile),
       `<line x1="0" y1="${divY}" x2="${width}" y2="${divY}" stroke="${GOLD}" stroke-width="0.65" stroke-opacity="0.7" />`,
       renderChartIntoRegion(
         c1,
         k1,
-        { x: 0, y: band2Top, w: width, h: Math.max(44, bodyH - band2Top - 3), showMiniHeader: true },
+        { x: 0, y: band2Top, w: width, h: Math.max(44, bodyH - band2Top - 2), showMiniHeader: true },
         profile
       ),
     ].join('\n');
@@ -1436,25 +1691,27 @@ export function renderAhnentafelPedigreePlateSvg(
       availBandsH
     );
 
-    const div1Y = Math.round(h0 + 4.5);
-    const band2Top = div1Y + 6.5;
-    const div2Y = Math.round(band2Top + h1 + 4.5);
-    const band3Top = div2Y + 6.5;
+    const band0H = Math.round(h0);
+    const div1Y = band0H + 3;
+    const band2Top = div1Y + 6;
+    const band1H = Math.round(h1);
+    const div2Y = band2Top + band1H + 3;
+    const band3Top = div2Y + 6;
 
     bodyMarkup = [
-      renderChartIntoRegion(c0, k0, { x: 0, y: 0, w: width, h: div1Y - 4, showMiniHeader: true }, profile),
+      renderChartIntoRegion(c0, k0, { x: 0, y: 0, w: width, h: band0H, showMiniHeader: true }, profile),
       `<line x1="0" y1="${div1Y}" x2="${width}" y2="${div1Y}" stroke="${GOLD}" stroke-width="0.65" stroke-opacity="0.7" />`,
       renderChartIntoRegion(
         c1,
         k1,
-        { x: 0, y: band2Top, w: width, h: Math.max(44, div2Y - band2Top - 4), showMiniHeader: true },
+        { x: 0, y: band2Top, w: width, h: Math.max(44, band1H), showMiniHeader: true },
         profile
       ),
       `<line x1="0" y1="${div2Y}" x2="${width}" y2="${div2Y}" stroke="${GOLD}" stroke-width="0.65" stroke-opacity="0.7" />`,
       renderChartIntoRegion(
         c2,
         k2,
-        { x: 0, y: band3Top, w: width, h: Math.max(44, bodyH - band3Top - 3), showMiniHeader: true },
+        { x: 0, y: band3Top, w: width, h: Math.max(44, bodyH - band3Top - 2), showMiniHeader: true },
         profile
       ),
     ].join('\n');
@@ -1493,18 +1750,19 @@ export function renderAhnentafelPedigreePlateSvg(
       bodyH - DIVIDER_BAND_PT
     );
 
-    const midY = Math.round(hTop + 4.5);
-    const botTop = midY + 6.5;
-    const botH = Math.max(44, bodyH - botTop - 3);
+    const topBandH = Math.round(hTop);
+    const midY = topBandH + 3;
+    const botTop = midY + 6;
+    const botH = Math.max(44, bodyH - botTop - 2);
     const colGap = width <= 530 ? 16 : 24;
     const halfW = (width - colGap) / 2;
     const splitRuleX = halfW + colGap / 2;
 
     bodyMarkup = [
-      renderChartIntoRegion(c0, k0, { x: 0, y: 0, w: width, h: midY - 4, showMiniHeader: true }, profile),
+      renderChartIntoRegion(c0, k0, { x: 0, y: 0, w: width, h: topBandH, showMiniHeader: true }, profile),
       `<line x1="0" y1="${midY}" x2="${width}" y2="${midY}" stroke="${GOLD}" stroke-width="0.65" stroke-opacity="0.7" />`,
       renderChartIntoRegion(c1, k1, { x: 0, y: botTop, w: halfW, h: botH, showMiniHeader: true }, profile),
-      `<line x1="${splitRuleX.toFixed(1)}" y1="${midY + 10}" x2="${splitRuleX.toFixed(1)}" y2="${bodyH - 8}" stroke="${RULE}" stroke-width="0.60" />`,
+      `<line x1="${splitRuleX.toFixed(1)}" y1="${midY + 9}" x2="${splitRuleX.toFixed(1)}" y2="${bodyH - 7}" stroke="${RULE}" stroke-width="0.60" />`,
       renderChartIntoRegion(
         c2,
         k2,
