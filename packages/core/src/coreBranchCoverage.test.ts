@@ -2611,7 +2611,28 @@ describe('brandkit and brandkitSvg branch coverage', () => {
     });
     expect(deceasedMeta.ogType).toBe('profile');
     expect(deceasedMeta.title).toContain('Historical Person');
-    expect(deceasedMeta.imagePath).toBe('/og/person/p2.svg');
+    expect(deceasedMeta.imagePath).toBe('/og/person/p2.png');
+
+    expect(resolveRouteOgMetadata({ siteConfig: config, route: { kind: 'place' } }).imagePath).toBe(
+      '/og/site.png'
+    );
+    expect(resolveRouteOgMetadata({ siteConfig: config, route: { kind: 'person' } }).imagePath).toBe(
+      '/og/site.png'
+    );
+    const placeMeta = resolveRouteOgMetadata({
+      siteConfig: config,
+      place: makePlace({
+        id: 'plc_1',
+        slug: 'plc-1',
+        name: 'Harbor',
+        full_name: '   ',
+        place_type: 'town',
+        lat: 40,
+        lng: -82,
+      }),
+    });
+    expect(placeMeta.title).toContain('Harbor');
+    expect(placeMeta.imagePath).toBe('/og/place/plc_1.png');
   });
 });
 

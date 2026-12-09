@@ -24,6 +24,10 @@
       "types": "./dist/selfHostedEntry.d.ts",
       "import": "./dist/selfHostedEntry.js"
     },
+    "./og-resvg": {
+      "types": "./dist/ogResvgEntry.d.ts",
+      "import": "./dist/ogResvgEntry.js"
+    },
     "./migrations/*": "./migrations/*"
   },
   "files": [
@@ -37,6 +41,7 @@
   "dependencies": {
     "@kinloom/core": "^0.151.0",
     "@kinloom/server": "^0.151.0",
+    "@resvg/resvg-wasm": "^2.6.2",
     "zod": "^4.6.7"
   },
   "devDependencies": {

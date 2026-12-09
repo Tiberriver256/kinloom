@@ -20,6 +20,8 @@ import {
   type KinloomServerPlugin,
   type KinloomServerPorts,
   MCP_SERVER_PLUGIN_ID,
+  type OgImageCache,
+  type OgImageRasterizer,
   OPEN_FINANCE_PLUGIN_ID,
   PAGE_VISIT_STATS_PLUGIN_ID,
   type PageVisitStatsStore,
@@ -36,6 +38,7 @@ import {
 } from '@kinloom/server';
 import { createCloudflareAssetHandler } from './adapters/cloudflareAssets.js';
 import { CloudflareEmailSender } from './adapters/cloudflareEmailSender.js';
+import { createCloudflareOgImageCache } from './adapters/cloudflareOgCache.js';
 import {
   CloudflareWorkersSelfUpdateAdapter,
   createWebhookSiteUpdateDeployHook,
@@ -297,6 +300,10 @@ export {
   encodeRfc2047Base64,
 } from './adapters/cloudflareEmailSender.js';
 export {
+  type CloudflareOgImageCacheOptions,
+  createCloudflareOgImageCache,
+} from './adapters/cloudflareOgCache.js';
+export {
   CLOUDFLARE_WORKERS_SECRET_KEYS,
   type CloudflareWorkersCredentials,
   CloudflareWorkersSelfUpdateAdapter,
@@ -417,6 +424,8 @@ export interface CreateCloudflareWorkerOptions {
   pluginDatabaseFactory?: PluginDatabaseFactory;
   pageVisitStatsStore?: PageVisitStatsStore;
   userOnboardingStore?: UserOnboardingStore;
+  ogImageRasterizer?: OgImageRasterizer;
+  ogImageCache?: OgImageCache;
   siteUpdatePort?: SiteUpdatePort;
   siteUpdateDeployHook?: D1SiteUpdateApplyHook;
   siteUpdateFetch?: typeof fetch;
@@ -733,6 +742,8 @@ export function createCloudflareWorker(
       const pluginDatabaseFactory = options.pluginDatabaseFactory ?? new D1PluginDatabaseFactory(env.DB);
       const pageVisitStatsStore = options.pageVisitStatsStore ?? new D1PageVisitStatsStore(env.DB);
       const userOnboardingStore = options.userOnboardingStore ?? new D1UserOnboardingStore(env.DB);
+      const ogImageRasterizer = options.ogImageRasterizer;
+      const ogImageCache = options.ogImageCache ?? createCloudflareOgImageCache({ bucket: env.MEDIA_BUCKET });
 
       let requestPathname = '';
       try {
@@ -794,6 +805,8 @@ export function createCloudflareWorker(
           pluginDatabaseFactory,
           pageVisitStatsStore,
           userOnboardingStore,
+          ...(ogImageRasterizer !== undefined ? { ogImageRasterizer } : {}),
+          ogImageCache,
           siteUpdatePort,
           ...(env.BROWSER !== undefined ? { browserBinding: env.BROWSER } : {}),
           plugins,

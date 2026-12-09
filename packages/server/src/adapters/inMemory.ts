@@ -1,10 +1,10 @@
+import type { ArchiveRepository, Clock, KinloomSiteConfig, PrivacyConfig } from '@kinloom/core';
 import type {
-  ArchiveRepository,
-  Clock,
   KinloomServerPorts,
-  KinloomSiteConfig,
-  PrivacyConfig,
-} from '@kinloom/core';
+  OgImageCache,
+  OgImageCacheGetOptions,
+  OgImageCachePutOptions,
+} from '../http/pluginLifecycle.js';
 import { InMemoryAccessAndTalkStore } from './inMemory/accessAndTalkStore.js';
 import { FakeAuthProvider, InMemoryEmailSender } from './inMemory/authAndEmailFakes.js';
 import {
@@ -81,6 +81,27 @@ export const InMemoryArchiveRepository = class InMemoryArchiveRepository {
   options?: InMemoryArchiveRepositoryOptions
 ) => ArchiveRepository;
 
+export class InMemoryOgImageCache implements OgImageCache {
+  private readonly entries = new Map<string, Uint8Array>();
+
+  async get(cacheKey: string, _options?: OgImageCacheGetOptions): Promise<Uint8Array | null> {
+    const existing = this.entries.get(cacheKey);
+    return existing ? new Uint8Array(existing) : null;
+  }
+
+  async put(cacheKey: string, pngBytes: Uint8Array, _options?: OgImageCachePutOptions): Promise<void> {
+    this.entries.set(cacheKey, new Uint8Array(pngBytes));
+  }
+
+  clear(): void {
+    this.entries.clear();
+  }
+
+  get size(): number {
+    return this.entries.size;
+  }
+}
+
 export interface InMemoryServerPortsBundle extends KinloomServerPorts {
   repository: InMemoryArchiveRepository;
   bundleCache: InMemoryIncrementalBundleCache;
@@ -91,6 +112,7 @@ export interface InMemoryServerPortsBundle extends KinloomServerPorts {
   pronunciationLexiconStore: InMemoryPronunciationLexiconStore;
   pluginSettingsStore: InMemoryPluginSettingsStore;
   userOnboardingStore: InMemoryUserOnboardingStore;
+  ogImageCache: InMemoryOgImageCache;
 }
 
 export function createInMemoryServerPorts(
@@ -106,6 +128,7 @@ export function createInMemoryServerPorts(
   const pronunciationLexiconStore = new InMemoryPronunciationLexiconStore();
   const pluginSettingsStore = new InMemoryPluginSettingsStore();
   const userOnboardingStore = new InMemoryUserOnboardingStore();
+  const ogImageCache = new InMemoryOgImageCache();
 
   return {
     repository,
@@ -117,5 +140,6 @@ export function createInMemoryServerPorts(
     pronunciationLexiconStore,
     pluginSettingsStore,
     userOnboardingStore,
+    ogImageCache,
   };
 }

@@ -22,7 +22,7 @@ import { edtfYear } from './edtf.js';
 import { isPersonLivingPublic } from './privacy.js';
 import { joinPwaBasePath, normalizePwaBaseUrl } from './pwa.js';
 import type { KinloomSiteConfig, PrivacyConfig } from './schemas/config.js';
-import type { RawPerson } from './schemas/entities.js';
+import type { Place, RawPerson } from './schemas/entities.js';
 
 export {
   type BrandIconVariant,
@@ -99,6 +99,16 @@ export interface KinloomWebManifest {
   readonly theme_color: string;
   readonly icons: readonly WebManifestIcon[];
 }
+
+export type OgRouteKind = 'site' | 'person' | 'place' | 'tree' | 'map' | 'kinship';
+
+export type OgRouteDescriptor =
+  | { readonly kind: 'site' }
+  | { readonly kind: 'person'; readonly id?: string | undefined }
+  | { readonly kind: 'place'; readonly id?: string | undefined }
+  | { readonly kind: 'tree' }
+  | { readonly kind: 'map' }
+  | { readonly kind: 'kinship' };
 
 export interface RouteOgMetadata {
   readonly title: string;
@@ -332,21 +342,102 @@ export function formatDeceasedLifespan(person: Pick<RawPerson, 'birth_edtf' | 'd
   return 'Historical Record';
 }
 
+function normalizeOgRouteKind(
+  route: OgRouteKind | OgRouteDescriptor | undefined,
+  person: RawPerson | null | undefined,
+  place: Place | null | undefined
+): OgRouteKind {
+  if (typeof route === 'string') {
+    return route;
+  }
+  if (route) {
+    return route.kind;
+  }
+  if (person) {
+    return 'person';
+  }
+  if (place) {
+    return 'place';
+  }
+  return 'site';
+}
+
 export function resolveRouteOgMetadata(options: {
   siteConfig: KinloomSiteConfig;
+  route?: OgRouteKind | OgRouteDescriptor;
   person?: RawPerson | null;
+  place?: Place | null;
   privacyConfig?: PrivacyConfig;
   referenceYear?: number;
 }): RouteOgMetadata {
   const spec = resolveBrandSpec(options.siteConfig);
+  const siteImagePath = spec.dynamicOg ? '/og/site.png' : spec.ogImagePath;
   const fallback: RouteOgMetadata = {
     title: spec.title,
     description: spec.description,
-    imagePath: spec.ogImagePath,
+    imagePath: siteImagePath,
     imageAlt: spec.ogImageAlt,
     ogType: 'website',
     redacted: false,
   };
+
+  const routeKind = normalizeOgRouteKind(options.route, options.person, options.place);
+
+  if (routeKind === 'site') {
+    return fallback;
+  }
+
+  if (routeKind === 'tree') {
+    return {
+      title: `Family Tree | ${spec.title}`,
+      description: `Interactive family tree for ${spec.title}.`,
+      imagePath: spec.dynamicOg ? '/og/tree.png' : spec.ogImagePath,
+      imageAlt: `Family Tree — ${spec.title}`,
+      ogType: 'website',
+      redacted: false,
+    };
+  }
+
+  if (routeKind === 'map') {
+    return {
+      title: `Migration Map | ${spec.title}`,
+      description: `Geographic places and migration map for ${spec.title}.`,
+      imagePath: spec.dynamicOg ? '/og/map.png' : spec.ogImagePath,
+      imageAlt: `Migration Map — ${spec.title}`,
+      ogType: 'website',
+      redacted: false,
+    };
+  }
+
+  if (routeKind === 'kinship') {
+    return {
+      title: `Kinship Finder | ${spec.title}`,
+      description: `Explore family relationships in ${spec.title}.`,
+      imagePath: spec.dynamicOg ? '/og/kinship.png' : spec.ogImagePath,
+      imageAlt: `Kinship Finder — ${spec.title}`,
+      ogType: 'website',
+      redacted: false,
+    };
+  }
+
+  if (routeKind === 'place') {
+    const place = options.place;
+    if (!place) {
+      return fallback;
+    }
+    const placeName = place.full_name.trim() || place.name.trim() || 'Historical Place';
+    const summary = place.summary?.trim();
+    const imagePath = spec.dynamicOg ? `/og/place/${encodeURIComponent(place.id)}.png` : spec.ogImagePath;
+
+    return {
+      title: `${placeName} | ${spec.title}`,
+      description: summary || `${placeName} in ${spec.title}.`,
+      imagePath,
+      imageAlt: `${placeName} — ${spec.title}`,
+      ogType: 'website',
+      redacted: false,
+    };
+  }
 
   if (!options.person) {
     return fallback;
@@ -376,7 +467,7 @@ export function resolveRouteOgMetadata(options: {
   const personTitle = `${displayName} (${lifespan}) | ${spec.title}`;
   const personDescription = `${displayName} (${lifespan}) in ${spec.title}.`;
   const imagePath = spec.dynamicOg
-    ? `/og/person/${encodeURIComponent(options.person.id)}.svg`
+    ? `/og/person/${encodeURIComponent(options.person.id)}.png`
     : spec.ogImagePath;
 
   return {

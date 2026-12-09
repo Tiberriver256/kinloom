@@ -25,6 +25,7 @@ import { KINLOOM_SERVER_VERSION } from '../version.js';
 import { enforceCsrfOrigin, requireMinRole, resolveCallerPrincipal } from './authMiddleware.js';
 import { compilePluginDocumentContributions, finalizeServerResponse } from './documentContributions.js';
 import { type HttpRequestContext, type HttpRouteHandler, jsonResponse } from './httpPrimitives.js';
+import { resolveRouteHeadTagsBlock, rewriteHtmlHeadWithOgTags } from './ogHeadRewrite.js';
 import {
   createPluginSigningKeyDeriver,
   createRequestTelemetryTracker,
@@ -46,7 +47,7 @@ import { createBootstrapRouteHandler } from './routes/bootstrapRoutes.js';
 import { createCalendarRouteHandler } from './routes/calendarRoutes.js';
 import { createInviteRouteHandler } from './routes/inviteRoutes.js';
 import { createMediaAndTalkRouteHandler } from './routes/mediaAndTalkRoutes.js';
-import { createPrivacyAndOgRouteHandler } from './routes/privacyAndOgRoutes.js';
+import { createDynamicOgRouteHandler, createPrivacyAndOgRouteHandler } from './routes/privacyAndOgRoutes.js';
 import { createPronunciationRouteHandler } from './routes/pronunciationRoutes.js';
 import { createPublicPwaRouteHandler } from './routes/pwaRoutes.js';
 import { createWikiRouteHandler } from './routes/wikiRoutes.js';
@@ -375,6 +376,10 @@ export function createKinloomServer(config: KinloomServerConfig): KinloomServer 
     entityStore: config.ports.repository,
     clock: config.ports.clock,
     mode,
+    mediaStore: config.ports.mediaStore,
+    assetHandler: config.ports.assetHandler,
+    ogImageRasterizer: config.ports.ogImageRasterizer,
+    ogImageCache: config.ports.ogImageCache,
     privacyDisclosures: documentContributions?.privacyDisclosures,
   });
 
@@ -423,6 +428,16 @@ export function createKinloomServer(config: KinloomServerConfig): KinloomServer 
   };
 
   const routeHandlers: readonly HttpRouteHandler[] = [
+    createDynamicOgRouteHandler({
+      siteConfig: config.siteConfig,
+      entityStore: config.ports.repository,
+      clock: config.ports.clock,
+      mode,
+      mediaStore: config.ports.mediaStore,
+      assetHandler: config.ports.assetHandler,
+      ogImageRasterizer: config.ports.ogImageRasterizer,
+      ogImageCache: config.ports.ogImageCache,
+    }),
     createBootstrapRouteHandler({
       authService,
       pronunciationService,
@@ -469,7 +484,8 @@ export function createKinloomServer(config: KinloomServerConfig): KinloomServer 
   async function handleRequest(
     request: Request,
     telemetry?: ServerRequestTelemetryTracker,
-    onPrincipalResolved?: (principal: CallerPrincipal) => void
+    onPrincipalResolved?: (principal: CallerPrincipal) => void,
+    waitUntil?: (promise: Promise<unknown>) => void
   ): Promise<Response> {
     const url = new URL(request.url);
     const pathname = url.pathname;
@@ -520,7 +536,13 @@ export function createKinloomServer(config: KinloomServerConfig): KinloomServer 
       });
     }
 
-    const publicDocResponse = await handlePublicPrivacyOrOg({ pathname, method, isSecure });
+    const publicDocResponse = await handlePublicPrivacyOrOg({
+      pathname,
+      origin: url.origin,
+      method,
+      isSecure,
+      waitUntil,
+    });
     if (publicDocResponse !== null) {
       return publicDocResponse;
     }
@@ -551,6 +573,7 @@ export function createKinloomServer(config: KinloomServerConfig): KinloomServer 
       segments,
       auth,
       telemetry,
+      ...(waitUntil ? { waitUntil } : {}),
     };
 
     for (const handle of routeHandlers) {
@@ -637,9 +660,29 @@ export function createKinloomServer(config: KinloomServerConfig): KinloomServer 
       const isSecure = isSecureRequestUrl(url);
       const isMediaPath = url.pathname.startsWith('/media/') || url.pathname.startsWith('/sources/');
 
+      const buildHeadRewriter = (principal: CallerPrincipal) => async (html: string) => {
+        const tagsBlock = await resolveRouteHeadTagsBlock({
+          url,
+          mode,
+          principal,
+          siteConfig: config.siteConfig,
+          entityStore: config.ports.repository,
+          clock: config.ports.clock,
+        });
+        return tagsBlock ? rewriteHtmlHeadWithOgTags(html, tagsBlock) : html;
+      };
+
       if (!hasLifecyclePlugins && !hasSecurityPlugins) {
+        let fastPrincipal: CallerPrincipal = { kind: 'anonymous' };
         try {
-          const response = await handleRequest(request);
+          const response = await handleRequest(
+            request,
+            undefined,
+            (principal) => {
+              fastPrincipal = principal;
+            },
+            fetchOptions?.waitUntil
+          );
           return finalizeServerResponse({
             request,
             pathname: url.pathname,
@@ -647,6 +690,7 @@ export function createKinloomServer(config: KinloomServerConfig): KinloomServer 
             isSecure,
             isMediaPath,
             documentContributions,
+            rewriteHeadHtml: buildHeadRewriter(fastPrincipal),
             mode,
           });
         } catch (error) {
@@ -689,9 +733,14 @@ export function createKinloomServer(config: KinloomServerConfig): KinloomServer 
       let resolvedPrincipal: CallerPrincipal = { kind: 'anonymous' };
 
       try {
-        const response = await handleRequest(request, tracker, (principal) => {
-          resolvedPrincipal = principal;
-        });
+        const response = await handleRequest(
+          request,
+          tracker,
+          (principal) => {
+            resolvedPrincipal = principal;
+          },
+          fetchOptions?.waitUntil
+        );
         const secured = await finalizeServerResponse({
           request,
           pathname: url.pathname,
@@ -699,6 +748,7 @@ export function createKinloomServer(config: KinloomServerConfig): KinloomServer 
           isSecure,
           isMediaPath,
           documentContributions,
+          rewriteHeadHtml: buildHeadRewriter(resolvedPrincipal),
           mode,
         });
         await tracker.flushSecurityEvents();

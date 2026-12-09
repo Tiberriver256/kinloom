@@ -392,7 +392,7 @@ describe('brandkit core primitives', () => {
     expect(livingOg.title).toBe('Alder Family Archive');
     expect(livingOg.title).not.toContain('Jordan');
     expect(livingOg.description).not.toContain('Jordan');
-    expect(livingOg.imagePath).toBe('/og-default.png');
+    expect(livingOg.imagePath).toBe('/og/site.png');
 
     const deceasedPerson: RawPerson = {
       id: 'per_arthur_alder',
@@ -415,6 +415,43 @@ describe('brandkit core primitives', () => {
     expect(deceasedOg.redacted).toBe(false);
     expect(deceasedOg.ogType).toBe('profile');
     expect(deceasedOg.title).toBe('Arthur Alder (1842–1918) | Alder Family Archive');
-    expect(deceasedOg.imagePath).toBe('/og/person/per_arthur_alder.svg');
+    expect(deceasedOg.imagePath).toBe('/og/person/per_arthur_alder.png');
+
+    const placeOg = resolveRouteOgMetadata({
+      siteConfig: config,
+      route: { kind: 'place', id: 'plc_harbor' },
+      place: {
+        id: 'plc_harbor',
+        slug: 'harbor-ohio',
+        name: 'Harbor',
+        full_name: 'Harbor, Ohio',
+        place_type: 'town',
+        parent_id: null,
+        lat: 41.5,
+        lng: -81.7,
+        summary: 'Historic lakefront settlement of the Alder family.',
+      },
+    });
+    expect(placeOg.ogType).toBe('website');
+    expect(placeOg.title).toBe('Harbor, Ohio | Alder Family Archive');
+    expect(placeOg.description).toBe('Historic lakefront settlement of the Alder family.');
+    expect(placeOg.imagePath).toBe('/og/place/plc_harbor.png');
+
+    expect(resolveRouteOgMetadata({ siteConfig: config, route: 'tree' }).imagePath).toBe('/og/tree.png');
+    expect(resolveRouteOgMetadata({ siteConfig: config, route: 'map' }).imagePath).toBe('/og/map.png');
+    expect(resolveRouteOgMetadata({ siteConfig: config, route: 'kinship' }).imagePath).toBe(
+      '/og/kinship.png'
+    );
+    expect(resolveRouteOgMetadata({ siteConfig: config, route: { kind: 'site' } }).imagePath).toBe(
+      '/og/site.png'
+    );
+
+    const staticConfig = makeSampleConfig({ dynamicOg: false });
+    expect(resolveRouteOgMetadata({ siteConfig: staticConfig, route: 'tree' }).imagePath).toBe(
+      '/og-default.png'
+    );
+    expect(resolveRouteOgMetadata({ siteConfig: staticConfig, person: livingPerson }).imagePath).toBe(
+      '/og-default.png'
+    );
   });
 });

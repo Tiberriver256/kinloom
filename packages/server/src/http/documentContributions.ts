@@ -141,8 +141,9 @@ export function compilePluginDocumentContributions(
 }
 
 /**
- * Applies optional plugin HTML contributions (only to 2xx text/html documents outside API/media/OG paths)
- * and standard security headers (with scoped CSP additions on HTML documents only).
+ * Applies optional route HTML `<head>` rewriting and plugin HTML contributions
+ * (only to 2xx text/html documents outside API/media/OG paths) and standard
+ * security headers (with scoped CSP additions on HTML documents only).
  */
 export async function finalizeServerResponse(params: {
   readonly request: Request;
@@ -151,13 +152,15 @@ export async function finalizeServerResponse(params: {
   readonly isSecure: boolean;
   readonly isMediaPath: boolean;
   readonly documentContributions: CompiledDocumentContributions | null;
+  readonly rewriteHeadHtml?: ((html: string) => Promise<string> | string) | undefined;
   readonly mode?: 'private' | 'public' | undefined;
 }): Promise<Response> {
-  const { request, pathname, response, isSecure, isMediaPath, documentContributions, mode } = params;
+  const { request, pathname, response, isSecure, isMediaPath, documentContributions, rewriteHeadHtml, mode } =
+    params;
   const isMediaResponse = isMediaPath && (response.status === 200 || response.status === 206);
   const noIndex = mode === 'private';
 
-  if (isMediaResponse || !documentContributions) {
+  if (isMediaResponse || (!documentContributions && !rewriteHeadHtml)) {
     return applySecurityHeaders(response, { isSecure, isMedia: isMediaResponse, noIndex });
   }
 
@@ -166,8 +169,9 @@ export async function finalizeServerResponse(params: {
     return applySecurityHeaders(response, { isSecure, isMedia: false, noIndex });
   }
 
+  const hasBodyEndHtml = Boolean(documentContributions && documentContributions.bodyEndHtml.length > 0);
   const canRewriteBody =
-    documentContributions.bodyEndHtml.length > 0 &&
+    (hasBodyEndHtml || Boolean(rewriteHeadHtml)) &&
     request.method.toUpperCase() !== 'HEAD' &&
     response.status >= 200 &&
     response.status < 300 &&
@@ -176,7 +180,13 @@ export async function finalizeServerResponse(params: {
   let targetResponse = response;
   if (canRewriteBody) {
     const originalHtml = await response.text();
-    const rewrittenHtml = injectHtmlSnippets(originalHtml, documentContributions.bodyEndHtml);
+    let rewrittenHtml = originalHtml;
+    if (rewriteHeadHtml) {
+      rewrittenHtml = await rewriteHeadHtml(rewrittenHtml);
+    }
+    if (documentContributions && documentContributions.bodyEndHtml.length > 0) {
+      rewrittenHtml = injectHtmlSnippets(rewrittenHtml, documentContributions.bodyEndHtml);
+    }
     const headers = new Headers(response.headers);
     headers.delete('content-length');
     headers.delete('content-encoding');
@@ -199,7 +209,9 @@ export async function finalizeServerResponse(params: {
   return applySecurityHeaders(targetResponse, {
     isSecure,
     isMedia: false,
-    contentSecurityPolicy: documentContributions.contentSecurityPolicy,
+    ...(documentContributions?.contentSecurityPolicy !== undefined
+      ? { contentSecurityPolicy: documentContributions.contentSecurityPolicy }
+      : {}),
     noIndex,
   });
 }

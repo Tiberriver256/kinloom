@@ -123,11 +123,35 @@ export interface KinloomServerPlugin extends CoreKinloomServerPlugin {
   onSecurityEvent?(event: ServerSecurityEvent): void | Promise<void>;
 }
 
+export interface OgImageRasterizeOptions {
+  readonly width?: number | undefined;
+  readonly height?: number | undefined;
+}
+
+export interface OgImageRasterizer {
+  rasterizeSvgToPng(svg: string, options?: OgImageRasterizeOptions): Promise<Uint8Array>;
+}
+
+export interface OgImageCacheGetOptions {
+  readonly waitUntil?: ((promise: Promise<unknown>) => void) | undefined;
+}
+
+export interface OgImageCachePutOptions {
+  readonly waitUntil?: ((promise: Promise<unknown>) => void) | undefined;
+}
+
+export interface OgImageCache {
+  get(cacheKey: string, options?: OgImageCacheGetOptions): Promise<Uint8Array | null>;
+  put(cacheKey: string, pngBytes: Uint8Array, options?: OgImageCachePutOptions): Promise<void>;
+}
+
 export interface KinloomServerPorts extends Omit<CoreKinloomServerPorts, 'plugins'> {
   plugins?: readonly KinloomServerPlugin[];
   pageVisitStatsStore?: PageVisitStatsStore;
   siteUpdatePort?: SiteUpdatePort;
   browserBinding?: CloudflareBrowserBinding;
+  ogImageRasterizer?: OgImageRasterizer;
+  ogImageCache?: OgImageCache;
 }
 
 export interface CompiledRoutePrefixMatcher {
@@ -185,7 +209,14 @@ const EXACT_STATIC_ROUTES = new Set<string>([
   '/api/observability/page-visits',
   '/api/observability/page-visits/beacon',
   '/privacy',
+  '/og/site.png',
   '/og/site.svg',
+  '/og/tree.png',
+  '/og/tree.svg',
+  '/og/map.png',
+  '/og/map.svg',
+  '/og/kinship.png',
+  '/og/kinship.svg',
   '/data/bundle.json',
   '/favicon.ico',
   '/favicon.svg',
@@ -328,7 +359,10 @@ export function normalizeServerRouteTemplate(
     return '/sources/:key';
   }
   if (segments[0] === 'og' && segments[1] === 'person' && segments.length === 3) {
-    return '/og/person/:id.svg';
+    return segments[2]?.endsWith('.svg') ? '/og/person/:id.svg' : '/og/person/:id.png';
+  }
+  if (segments[0] === 'og' && segments[1] === 'place' && segments.length === 3) {
+    return segments[2]?.endsWith('.svg') ? '/og/place/:id.svg' : '/og/place/:id.png';
   }
   if (segments[0] === 'data' && segments.length >= 2) {
     return '/data/:file';
