@@ -150,6 +150,8 @@
 .source-action-btn {
   display: inline-flex;
   align-items: center;
+  min-height: var(--control-height-min-pointer);
+  min-width: var(--control-height-min-pointer);
   gap: 4px;
   padding: 3px 8px;
   background: var(--surface-card);

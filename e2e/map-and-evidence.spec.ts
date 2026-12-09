@@ -171,7 +171,7 @@ test('map toolbar prevents desktop era clipping, keeps mobile selects and route 
   expect(mobileMetrics.modeButtons).toHaveLength(2);
   expect(mobileMetrics.modeButtons.map((b) => b.text)).toEqual(['By person', 'Chronological']);
   expect(mobileMetrics.modeButtons.every((b) => b.height >= 44)).toBe(true);
-  expect(mobileMetrics.zoomButtons).toHaveLength(3);
+  expect(mobileMetrics.zoomButtons).toHaveLength(7);
   expect(mobileMetrics.zoomButtons.every((b) => b.width >= 44 && b.height >= 44)).toBe(true);
   expect(mobileMetrics.zoomBottomGapToDock).toBeGreaterThanOrEqual(4);
   expect(mobileMetrics.zoomBottomGapToDock).toBeLessThanOrEqual(24);

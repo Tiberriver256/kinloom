@@ -25,7 +25,7 @@ export interface TutorialModalProps {
 
 export const TutorialModal: React.FC<TutorialModalProps> = ({ reducedMotionOverride }) => {
   const onboarding = useOptionalOnboarding();
-  const { siteConfig, baseUrl } = useArchiveData();
+  const { siteConfig, baseUrl, session } = useArchiveData();
   const navigate = useNavigate();
 
   const open = Boolean(onboarding?.tutorialModalOpen);
@@ -157,9 +157,8 @@ export const TutorialModal: React.FC<TutorialModalProps> = ({ reducedMotionOverr
   };
 
   const showFirstLoginControls =
-    onboarding.tutorialAutoOpened ||
-    onboarding.shouldAutoOpenTutorialModal ||
-    onboarding.state.tutorial_modal_dismissed_at === null;
+    session?.principal_kind === 'user' &&
+    (onboarding.tutorialAutoOpened || onboarding.shouldAutoOpenTutorialModal);
 
   return (
     <dialog

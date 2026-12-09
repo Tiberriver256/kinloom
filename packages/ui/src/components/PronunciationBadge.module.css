@@ -608,7 +608,8 @@
     display: inline-flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: 8px 6px;
+    gap: 6px;
+    width: 100%;
     max-width: 100%;
   }
 
@@ -617,11 +618,26 @@
   }
 
   .pronunciation-primary-row {
-    display: inline-flex;
+    display: flex;
     align-items: center;
-    flex-wrap: wrap;
-    gap: 4px 6px;
+    flex-wrap: nowrap;
+    gap: 6px;
+    width: 100%;
+    min-width: 0;
     max-width: 100%;
+  }
+
+  .pronunciation-guide {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .pronunciation-lang,
+  .pronunciation-prefix {
+    flex-shrink: 0;
+    white-space: nowrap;
   }
 
   .pronunciation-details-toggle {
@@ -629,12 +645,22 @@
     display: inline-flex;
     align-items: center;
     gap: 3px;
+    margin-left: auto;
+    flex-shrink: 0;
     min-height: var(--control-height-touch);
-    padding: 4px 8px;
+    padding: 4px 6px;
     border: var(--border-width-thin) solid transparent;
     border-radius: var(--radius-sm);
     background: transparent;
     color: var(--text-secondary);
+  }
+
+  .pronunciation-details-label-prefix {
+    display: none;
+  }
+
+  .pronunciation-details-label-short {
+    text-transform: capitalize;
   }
 
   .pronunciation-details-toggle:global(.is-open) {

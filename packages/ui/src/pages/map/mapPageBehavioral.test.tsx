@@ -9,7 +9,11 @@ import { MemoryRouter, useLocation, useNavigate } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 const { FakeMap, mapInstances } = vi.hoisted(() => {
-  const mapInstances: Array<{ emit: (event: string, payload?: unknown) => void }> = [];
+  const mapInstances: Array<{
+    emit: (event: string, payload?: unknown) => void;
+    panByCalls: Array<{ offset: [number, number]; options?: { duration?: number } | undefined }>;
+    getCanvas: () => HTMLCanvasElement;
+  }> = [];
   class FakeMap {
     private listeners = new Map<string, Array<(...args: unknown[]) => void>>();
     private sources = new Map<string, { data: unknown; setData: (d: unknown) => void }>();
@@ -17,9 +21,13 @@ const { FakeMap, mapInstances } = vi.hoisted(() => {
     private canvas = document.createElement('canvas');
     private container: HTMLElement;
     private zoom = 4;
+    panByCalls: Array<{ offset: [number, number]; options?: { duration?: number } | undefined }> = [];
 
     constructor(opts: { container: HTMLElement }) {
       this.container = opts.container;
+      this.canvas.className = 'maplibregl-canvas';
+      this.canvas.tabIndex = 0;
+      this.container.append(this.canvas);
       mapInstances.push(this);
       queueMicrotask(() => {
         this.emit('load');
@@ -111,6 +119,10 @@ const { FakeMap, mapInstances } = vi.hoisted(() => {
     zoomOut(): void {
       this.zoom -= 1;
     }
+    panBy(offset: [number, number], options?: { duration?: number }): void {
+      this.panByCalls.push({ offset, options });
+      this.emit('moveend');
+    }
     getZoom(): number {
       return this.zoom;
     }
@@ -149,8 +161,10 @@ vi.mock('@openhistoricalmap/maplibre-gl-dates', () => ({
 }));
 
 import { ArchiveProvider } from '../../context/ArchiveProvider.js';
+import type { OnboardingContextValue } from '../../context/OnboardingContext.js';
 import { OFFLINE_BASEMAP_LAYER_IDS } from '../../lib/mapOfflineBasemap.js';
 import { MapPage } from '../MapPage.js';
+import { MapEmptyCanvasOverlay, MapErrorShell, MapLoadingShell } from './MapStatusShells.js';
 import { OPTICAL_PLAY_ICON_PATH } from './MapStopDrawerAndDock.js';
 import { MapToolbar } from './MapToolbar.js';
 import { applyMapThemeToLayers, computeSafeFitPadding, syncFamilyOverlay } from './mapLibreLayers.js';
@@ -861,7 +875,7 @@ describe('MapPage behavioral migration journey flows, URL sync, optical Play ico
 });
 
 describe('MapPage affordance honesty and zoom control accessibility', () => {
-  it('omits non-draggable drawer handle when a stop is selected, marks coordinates translate=no, and exposes 3 zoom/fit controls', async () => {
+  it('omits non-draggable drawer handle when a stop is selected, marks coordinates translate=no, and exposes pan and zoom/fit controls', async () => {
     vi.spyOn(globalThis, 'fetch').mockResolvedValue(
       new Response(JSON.stringify({ version: 8, sources: {}, layers: [] }), {
         status: 200,
@@ -887,7 +901,10 @@ describe('MapPage affordance honesty and zoom control accessibility', () => {
 
     const zoomGroup = container.querySelector('[role="group"][aria-label="Map zoom controls"]');
     expect(zoomGroup).not.toBeNull();
-    expect(zoomGroup?.querySelectorAll('button')).toHaveLength(3);
+    expect(zoomGroup?.querySelectorAll('[role="group"][aria-label="Map pan controls"] button')).toHaveLength(
+      4
+    );
+    expect(zoomGroup?.querySelectorAll(':scope > button')).toHaveLength(3);
   });
 
   it('resets journey to All (N) when dismissing a stepped stop via close button or Escape, sets data-drawer-expanded, and uses variable-anchor labels + dark-mode route contrast', async () => {
@@ -1022,5 +1039,211 @@ describe('MapPage affordance honesty and zoom control accessibility', () => {
     applyMapThemeToLayers(darkMapStub, false);
     expect(painted).toContainEqual(['migration-route', 'line-opacity', 0.78]);
     expect(painted).toContainEqual(['migration-guide', 'line-opacity', 0.32]);
+  });
+
+  it('pans the map via CanvasPanControls D-pad (respecting reduced motion) and scopes ArrowLeft/ArrowRight off the MapLibre canvas', async () => {
+    const startCount = mapInstances.length;
+    const container = mountEl(
+      <MemoryRouter initialEntries={['/map']}>
+        <ArchiveProvider siteConfig={SITE_CONFIG} initialBundle={SAMPLE_BUNDLE}>
+          <MapPage />
+        </ArchiveProvider>
+      </MemoryRouter>
+    );
+    await flushUi();
+    await flushUi();
+
+    const mapInstance = mapInstances[startCount];
+    expect(mapInstance).toBeDefined();
+
+    // Clicking each directional pan button calls map.panBy with expected offsets
+    const panUp = container.querySelector<HTMLButtonElement>('button[aria-label="Pan up"]');
+    const panDown = container.querySelector<HTMLButtonElement>('button[aria-label="Pan down"]');
+    const panLeft = container.querySelector<HTMLButtonElement>('button[aria-label="Pan left"]');
+    const panRight = container.querySelector<HTMLButtonElement>('button[aria-label="Pan right"]');
+    expect(panUp).not.toBeNull();
+    expect(panDown).not.toBeNull();
+    expect(panLeft).not.toBeNull();
+    expect(panRight).not.toBeNull();
+
+    act(() => {
+      panUp?.click();
+      panDown?.click();
+      panLeft?.click();
+      panRight?.click();
+    });
+
+    expect(mapInstance?.panByCalls.map((c) => c.offset)).toEqual([
+      [0, -120],
+      [0, 120],
+      [-120, 0],
+      [120, 0],
+    ]);
+
+    // Respects prefers-reduced-motion: reduce with duration: 0
+    const origMatchMedia = window.matchMedia;
+    window.matchMedia = vi.fn().mockImplementation((query: string) => ({
+      matches: query === '(prefers-reduced-motion: reduce)',
+      media: query,
+      onchange: null,
+      addListener: vi.fn(),
+      removeListener: vi.fn(),
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      dispatchEvent: vi.fn(),
+    }));
+    try {
+      act(() => {
+        panRight?.click();
+      });
+      expect(mapInstance?.panByCalls.at(-1)).toEqual({
+        offset: [120, 0],
+        options: { duration: 0 },
+      });
+    } finally {
+      window.matchMedia = origMatchMedia;
+    }
+
+    // Focusing the MapLibre canvas and pressing ArrowRight/ArrowLeft does NOT preventDefault or step stops
+    const canvas = mapInstance?.getCanvas();
+    expect(canvas).toBeDefined();
+    canvas?.focus();
+    const rightOnCanvas = new KeyboardEvent('keydown', {
+      key: 'ArrowRight',
+      bubbles: true,
+      cancelable: true,
+    });
+    const leftOnCanvas = new KeyboardEvent('keydown', {
+      key: 'ArrowLeft',
+      bubbles: true,
+      cancelable: true,
+    });
+    act(() => {
+      canvas?.dispatchEvent(rightOnCanvas);
+      canvas?.dispatchEvent(leftOnCanvas);
+    });
+    await flushUi();
+    expect(rightOnCanvas.defaultPrevented).toBe(false);
+    expect(leftOnCanvas.defaultPrevented).toBe(false);
+    expect(container.querySelector('[aria-label="Selected stop details"]')).toBeNull();
+
+    // Pressing ArrowRight on an interactive control outside .map-bottom-dock (e.g., Pan right button) does NOT step stops
+    const rightOnControl = new KeyboardEvent('keydown', {
+      key: 'ArrowRight',
+      bubbles: true,
+      cancelable: true,
+    });
+    act(() => {
+      panRight?.focus();
+      panRight?.dispatchEvent(rightOnControl);
+    });
+    await flushUi();
+    expect(rightOnControl.defaultPrevented).toBe(false);
+    expect(container.querySelector('[aria-label="Selected stop details"]')).toBeNull();
+
+    // Pressing ArrowRight inside .map-bottom-dock DOES step to the first stop
+    const nextBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('.map-bottom-dock button')).find(
+      (b) => /next/i.test(b.textContent ?? '') || /next/i.test(b.getAttribute('aria-label') ?? '')
+    );
+    expect(nextBtn).not.toBeNull();
+    const rightInDock = new KeyboardEvent('keydown', {
+      key: 'ArrowRight',
+      bubbles: true,
+      cancelable: true,
+    });
+    act(() => {
+      nextBtn?.focus();
+      nextBtn?.dispatchEvent(rightInDock);
+    });
+    await flushUi();
+    expect(rightInDock.defaultPrevented).toBe(true);
+    expect(container.querySelector('[aria-label="Selected stop details"]')).not.toBeNull();
+  });
+
+  it('renders MapErrorShell, MapLoadingShell, and MapEmptyCanvasOverlay across edit/onboarding variants', async () => {
+    const openGuide = vi.fn();
+    const fakeOnboarding = {
+      openGuide,
+    } as unknown as OnboardingContextValue;
+
+    const emptyEditable = mountEl(
+      <MemoryRouter initialEntries={['/map']}>
+        <MapEmptyCanvasOverlay canEdit onboarding={fakeOnboarding} />
+      </MemoryRouter>
+    );
+    await flushUi();
+    expect(emptyEditable.textContent).toContain('Add a place or event');
+    const guideBtn = Array.from(emptyEditable.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('Open Map guide')
+    );
+    expect(guideBtn).toBeDefined();
+    act(() => {
+      guideBtn?.click();
+    });
+    expect(openGuide).toHaveBeenCalledWith('core-map-timeline');
+
+    const emptyReadOnly = mountEl(
+      <MemoryRouter initialEntries={['/map']}>
+        <MapEmptyCanvasOverlay canEdit={false} onboarding={null} />
+      </MemoryRouter>
+    );
+    await flushUi();
+    expect(emptyReadOnly.textContent).toContain('Browse People');
+    expect(emptyReadOnly.querySelectorAll('button')).toHaveLength(0);
+
+    const baseEmptyConfig = parseKinloomConfig({
+      site: {
+        title: 'Empty Archive',
+        familyName: 'Alder',
+        gedcomSourceName: 'EMPTY_TEST',
+      },
+    });
+    const { bundle: emptyBundle } = compileArchive({
+      siteConfig: baseEmptyConfig,
+      mode: 'public',
+      people: [],
+      places: [],
+      sources: [],
+      events: [],
+      kinship: [],
+    });
+    const noFamilyConfig: KinloomSiteConfig = {
+      ...baseEmptyConfig,
+      site: {
+        ...baseEmptyConfig.site,
+        familyName: '',
+      },
+    };
+
+    const emptyMapPage = mountEl(
+      <MemoryRouter initialEntries={['/map']}>
+        <ArchiveProvider siteConfig={noFamilyConfig} initialBundle={emptyBundle}>
+          <MapPage />
+        </ArchiveProvider>
+      </MemoryRouter>
+    );
+    await flushUi();
+    expect(emptyMapPage.textContent).toContain('No mapped locations yet');
+
+    const loadingShell = mountEl(
+      <MemoryRouter initialEntries={['/map']}>
+        <ArchiveProvider siteConfig={noFamilyConfig} initialBundle={emptyBundle}>
+          <MapLoadingShell pageHeading="Migration Map" />
+        </ArchiveProvider>
+      </MemoryRouter>
+    );
+    await flushUi();
+    expect(loadingShell.querySelector('output')).not.toBeNull();
+
+    const errorShell = mountEl(
+      <MemoryRouter initialEntries={['/map']}>
+        <ArchiveProvider siteConfig={noFamilyConfig} initialBundle={emptyBundle}>
+          <MapErrorShell pageHeading="Migration Map" error="Network offline" />
+        </ArchiveProvider>
+      </MemoryRouter>
+    );
+    await flushUi();
+    expect(errorShell.textContent).toContain('Network offline');
+    expect(errorShell.querySelector('[role="alert"] button')?.textContent).toContain('Reload archive');
   });
 });

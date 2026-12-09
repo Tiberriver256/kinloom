@@ -393,7 +393,8 @@
   margin-top: 14px;
 }
 
-.of-table-wrapper:focus-visible {
+.of-table-wrapper:focus-visible,
+.of-admin-preview-wrap:focus-visible {
   outline: var(--border-width-emphasis) solid var(--action-focus);
   outline-offset: 2px;
 }

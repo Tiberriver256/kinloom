@@ -337,6 +337,7 @@ ${sizeLines}
   --radius-control: ${dim.radius.control.$value};
   --radius-pill: ${dim.radius.pill.$value};
   --radius-sheet: ${dim.radius.sheet.$value};
+  --control-height-min-pointer: ${dim.controlHeight.minPointer.$value};
   --control-height-sm: ${dim.controlHeight.sm.$value};
   --control-height-md: ${dim.controlHeight.md.$value};
   --control-height-touch: ${dim.controlHeight.touch.$value};

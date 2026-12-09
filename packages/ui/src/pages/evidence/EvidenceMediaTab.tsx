@@ -6,6 +6,7 @@ import { ArchivalLightbox, type ArchivalLightboxItem } from '../../components/Ar
 import { resolveAssetUrl } from '../../components/Atoms.js';
 import mediaGalleryStyles from '../../components/MediaGallery.module.css';
 import { MediaPlayer } from '../../components/MediaPlayer.js';
+import { TogglePillGroup, type TogglePillOption } from '../../components/TogglePillGroup.js';
 import { useArchiveData } from '../../context/ArchiveDataContext.js';
 import { useHorizontalScrollFade } from '../../hooks/useHorizontalScrollFade.js';
 import { cx, joinClasses } from '../../lib/cx.js';
@@ -62,6 +63,16 @@ export const EvidenceMediaTab: React.FC<EvidenceMediaTabProps> = ({
   const [viewMode, setViewMode] = useState<'contact' | 'table'>('contact');
   const displayedMedia = filteredMedia.slice(0, mediaLimit);
   const availableKinds = MEDIA_KIND_FILTER_ORDER.filter((k) => (mediaCountsByKind[k] || 0) > 0);
+  const mediaKindOptions: readonly TogglePillOption<MediaKindFilter>[] = [
+    {
+      value: 'all',
+      label: `${KINLOOM_VOCABULARY.evidence.allMediaItems} (${allMedia.length})`,
+    },
+    ...availableKinds.map((k) => ({
+      value: k,
+      label: `${MEDIA_KIND_LABELS[k]} (${mediaCountsByKind[k] || 0})`,
+    })),
+  ];
 
   useHorizontalScrollFade(
     mediaKindBarRef,
@@ -132,37 +143,17 @@ export const EvidenceMediaTab: React.FC<EvidenceMediaTabProps> = ({
           </div>
         </div>
 
-        <div
-          ref={mediaKindBarRef}
+        <TogglePillGroup
+          containerRef={mediaKindBarRef}
           className={joinClasses(
             cx(controlStyles, 'filter-bar'),
             cx(evidenceStyles, 'evidence-media-kind-bar')
           )}
-          role="group"
-          aria-label="Filter photos and documents by category"
-        >
-          <button
-            type="button"
-            className={cx(controlStyles, `pill-btn ${mediaKindFilter === 'all' ? 'active' : ''}`)}
-            onClick={() => {
-              onMediaKindFilterChange('all');
-            }}
-          >
-            {KINLOOM_VOCABULARY.evidence.allMediaItems} ({allMedia.length})
-          </button>
-          {availableKinds.map((k) => (
-            <button
-              key={k}
-              type="button"
-              className={cx(controlStyles, `pill-btn ${mediaKindFilter === k ? 'active' : ''}`)}
-              onClick={() => {
-                onMediaKindFilterChange(k);
-              }}
-            >
-              {MEDIA_KIND_LABELS[k]} ({mediaCountsByKind[k] || 0})
-            </button>
-          ))}
-        </div>
+          ariaLabel="Filter photos and documents by category"
+          options={mediaKindOptions}
+          value={mediaKindFilter}
+          onChange={onMediaKindFilterChange}
+        />
 
         {displayedMedia.length === 0 ? (
           <EvidenceMediaEmptyState

@@ -71,8 +71,6 @@ export interface ArchiveUiContextValue {
   closeSearch: () => void;
   inviteBannerVisible: boolean;
   setInviteBannerVisible: (visible: boolean) => void;
-  inlineGuideBannerVisible: boolean;
-  setInlineGuideBannerVisible: (visible: boolean) => void;
   singleKeyShortcutsEnabled: boolean;
   setSingleKeyShortcutsEnabled: (enabled: boolean) => void;
 }
@@ -87,7 +85,6 @@ export const ArchiveUiProvider: React.FC<{ children: React.ReactNode }> = ({ chi
   const [sourceInspector, setSourceInspector] = useState<SourceInspectorRequest | null>(null);
   const [searchOpen, setSearchOpen] = useState(false);
   const [inviteBannerVisible, setInviteBannerVisible] = useState(false);
-  const [inlineGuideBannerVisible, setInlineGuideBannerVisible] = useState(false);
   const [singleKeyShortcutsEnabled, setSingleKeyShortcutsEnabledState] = useState<boolean>(() =>
     readStoredSingleKeyShortcutsPreference()
   );
@@ -201,8 +198,6 @@ export const ArchiveUiProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       closeSearch,
       inviteBannerVisible,
       setInviteBannerVisible,
-      inlineGuideBannerVisible,
-      setInlineGuideBannerVisible,
       singleKeyShortcutsEnabled,
       setSingleKeyShortcutsEnabled,
     }),
@@ -220,7 +215,6 @@ export const ArchiveUiProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       openSearch,
       closeSearch,
       inviteBannerVisible,
-      inlineGuideBannerVisible,
       singleKeyShortcutsEnabled,
       setSingleKeyShortcutsEnabled,
     ]

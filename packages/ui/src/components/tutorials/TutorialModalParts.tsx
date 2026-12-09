@@ -273,7 +273,7 @@ export const TutorialModalHeader: React.FC<TutorialModalHeaderProps> = ({
       <div className={cx(styles, 'tutorial-header-top')}>
         <div className={cx(styles, 'tutorial-header-meta')}>
           <span className={cx(styles, 'tutorial-eyebrow')}>
-            Reading Room · {completedCount} of {totalCount} complete
+            Archive Orientation · {completedCount} of {totalCount} complete
           </span>
           <h2 id={titleId} className={cx(styles, 'tutorial-title')}>
             Kinloom Archive Guide
@@ -473,8 +473,6 @@ export const TutorialStepStage: React.FC<TutorialStepStageProps> = ({
 
     <TutorialMediaStage
       step={activeStep}
-      stepIndex={clampedStepIndex}
-      totalSteps={activeChapter.steps.length}
       baseUrl={baseUrl}
       mediaBaseUrl={mediaBaseUrl}
       reducedMotionOverride={reducedMotionOverride}
@@ -492,17 +490,17 @@ export const TutorialStepStage: React.FC<TutorialStepStageProps> = ({
             ))}
           </ul>
         )}
+
+        <details
+          key={`${activeChapter.id}:${activeStep.id}:${showTranscriptOpenByDefault ? 'open' : 'closed'}`}
+          open={showTranscriptOpenByDefault}
+          className={cx(styles, 'tutorial-transcript')}
+        >
+          <summary className={cx(styles, 'tutorial-transcript-summary')}>Read full transcript</summary>
+          <p className={cx(styles, 'tutorial-transcript-body')}>{activeStep.transcript}</p>
+        </details>
       </>
     )}
-
-    <details
-      key={`${activeChapter.id}:${activeStep.id}:${showTranscriptOpenByDefault ? 'open' : 'closed'}`}
-      open={showTranscriptOpenByDefault}
-      className={cx(styles, 'tutorial-transcript')}
-    >
-      <summary className={cx(styles, 'tutorial-transcript-summary')}>Read full transcript</summary>
-      <p className={cx(styles, 'tutorial-transcript-body')}>{activeStep.transcript}</p>
-    </details>
   </section>
 );
 
