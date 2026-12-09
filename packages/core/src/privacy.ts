@@ -28,6 +28,7 @@ export {
   isPersonLivingPublic,
   type LivingStatusInput,
   type MediaPrivacyCheckResult,
+  normalizeMediaReferencePath,
   PrivacyViolationError,
   type RedactOptions,
   redactCompiledPerson,
