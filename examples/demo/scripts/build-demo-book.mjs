@@ -166,28 +166,38 @@ async function main() {
 
   const compiled = compileEdition(TRIM_PRESET);
   const compiledPortrait = compileEdition('quarto-8.5x11');
-  const compiledEpub = await compileArchivalBookEpub({
-    bundle: bundleForBook,
-    siteConfig,
-    options: {
-      trimPreset: 'quarto-8.5x11',
-      binding: BINDING,
-      paperStock: PAPER_STOCK,
-      edition: 'public',
-      includeLiving: false,
-      allowLivingPortraits: false,
-      proofMarks: false,
-      generatedAtIso: GENERATED_AT_ISO,
-      referenceYear,
-    },
-  });
-
-  const browser = await launchChromium();
+  const [epubResult, browserResult] = await Promise.allSettled([
+    compileArchivalBookEpub({
+      bundle: bundleForBook,
+      siteConfig,
+      options: {
+        trimPreset: 'quarto-8.5x11',
+        binding: BINDING,
+        paperStock: PAPER_STOCK,
+        edition: 'public',
+        includeLiving: false,
+        allowLivingPortraits: false,
+        proofMarks: false,
+        generatedAtIso: GENERATED_AT_ISO,
+        referenceYear,
+      },
+    }),
+    launchChromium(),
+  ]);
+  if (browserResult.status === 'rejected') {
+    throw browserResult.reason;
+  }
+  const browser = browserResult.value;
+  let compiledEpub;
   let interiorPdf;
   let coverPdf;
   let portraitInteriorPdf;
   let portraitCoverPdf;
   try {
+    if (epubResult.status === 'rejected') {
+      throw epubResult.reason;
+    }
+    compiledEpub = epubResult.value;
     const geom = compiled.report.interiorGeometry;
     const coverDims = compiled.report.coverDimensions;
     interiorPdf = await renderHtmlToPdf(browser, compiled.interiorHtml, geom.bleedWidthIn, geom.bleedHeightIn);
