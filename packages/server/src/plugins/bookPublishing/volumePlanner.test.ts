@@ -14,11 +14,14 @@ import { BOOK_TRIM_PRESET_IDS } from './types.js';
 import {
   buildChronologicalChapters,
   buildChronologicalSortYears,
+  DEFAULT_UNPROBED_IMAGE_BYTES,
   doesPersonMatchLineageSection,
+  estimateRenderableImageBytes,
   filterBundleForBookVolume,
   isLandscapeTrimPreset,
   LANDSCAPE_MAX_VOLUME_PAGES,
   LANDSCAPE_TARGET_VOLUME_PAGES,
+  MAX_VOLUME_MEDIA_BYTES,
   PORTRAIT_MAX_VOLUME_PAGES,
   PORTRAIT_TARGET_VOLUME_PAGES,
   planArchivalBookVolumes,
@@ -1026,5 +1029,65 @@ describe('planArchivalBookVolumes & chronological oldest-to-youngest splitting',
     });
     expect(skewedPlan.isMultiVolume).toBe(true);
     expect(skewedPlan.volumes.length).toBeGreaterThanOrEqual(2);
+  });
+
+  it('splits photo-heavy archives exceeding MAX_VOLUME_MEDIA_BYTES into balanced Worker-safe volumes even when total pages fit under PORTRAIT_MAX_VOLUME_PAGES', () => {
+    expect(estimateRenderableImageBytes(null)).toBe(0);
+    expect(estimateRenderableImageBytes('media/audio.mp3')).toBe(0);
+    expect(estimateRenderableImageBytes(TINY_PNG_DATA_URI)).toBeLessThan(200);
+    expect(estimateRenderableImageBytes('/media/unprobed-portrait.jpg')).toBe(DEFAULT_UNPROBED_IMAGE_BYTES);
+    expect(
+      estimateRenderableImageBytes('/media/probed-scan.png', { 'media/probed-scan.png': 4_200_000 })
+    ).toBe(4_200_000);
+    expect(
+      estimateRenderableImageBytes('media/probed-direct.jpg', { 'media/probed-direct.jpg': 3_100_000 })
+    ).toBe(3_100_000);
+
+    // Simulate a 62-person archive (~330 pages total <= 420 Portrait cap) where 19th/20th-century descendants
+    // carry 38 high-resolution R2 scans totaling ~125.4 MiB (mirroring the Gillman production Worker profile).
+    const { bundle: baseBundle, siteConfig } = makeLargeBundle(62);
+    const mediaBytesByFile: Record<string, number> = {};
+    const photoMedia: MediaItem[] = [];
+    for (let i = 0; i < 38; i += 1) {
+      const personIdx = 25 + (i % 37);
+      const fileKey = `media/highres-scan-${i + 1}.jpg`;
+      mediaBytesByFile[`/${fileKey}`] = 3_300_000;
+      photoMedia.push({
+        id: `med_hi_${i + 1}`,
+        kind: i % 3 === 0 ? 'record_scan' : 'family_photo',
+        person_id: `per_${personIdx}`,
+        source_id: `src_${personIdx}`,
+        file: `/${fileKey}`,
+        caption: `High-resolution archival plate ${i + 1}`,
+      });
+    }
+
+    const photoHeavyBundle: ArchiveBundle = {
+      ...baseBundle,
+      media: photoMedia,
+    };
+
+    const portraitPlan = planArchivalBookVolumes({
+      bundle: photoHeavyBundle,
+      siteConfig,
+      mediaBytesByFile,
+      options: { trimPreset: 'quarto-8.5x11' },
+    });
+
+    expect(portraitPlan.isMultiVolume).toBe(true);
+    expect(portraitPlan.totalVolumes).toBeGreaterThanOrEqual(3);
+    expect(portraitPlan.volumes.flatMap((v) => v.personIds)).toHaveLength(62);
+
+    for (const vol of portraitPlan.volumes) {
+      expect(vol.estimatedPages).toBeLessThanOrEqual(PORTRAIT_MAX_VOLUME_PAGES);
+      expect(vol.estimatedPages % 2).toBe(0);
+      const sliced = filterBundleForBookVolume(photoHeavyBundle, vol.personIds);
+      const sliceFiles = new Set((sliced.media ?? []).map((m) => m.file));
+      let sliceMediaBytes = 0;
+      for (const f of sliceFiles) {
+        sliceMediaBytes += estimateRenderableImageBytes(f, mediaBytesByFile);
+      }
+      expect(sliceMediaBytes).toBeLessThanOrEqual(MAX_VOLUME_MEDIA_BYTES);
+    }
   });
 });
