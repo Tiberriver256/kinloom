@@ -652,7 +652,7 @@ describe('R2MediaStore, R2IncrementalPatchBundleCache, and CloudflareAssetHandle
 
   it('handles missing optional customMetadata etag/generated_at and lower-revision mutations in R2IncrementalPatchBundleCache', async () => {
     const siteConfig = createSyntheticSiteConfig();
-    const configHash = computeSiteConfigHash(siteConfig);
+    const configHash = computeSiteConfigHash(siteConfig, 'private');
     const clock = new FixedClock(new Date('2026-11-26T12:00:00.000Z'));
     const uploadedAt = new Date('2026-11-26T10:00:00.000Z');
     const serialized = JSON.stringify(
@@ -682,6 +682,7 @@ describe('R2MediaStore, R2IncrementalPatchBundleCache, and CloudflareAssetHandle
           customMetadata: {
             revision: '5',
             config_hash: configHash,
+            build_mode: 'private',
             // Intentionally omit etag and generated_at to exercise fallbacks
           },
         };
@@ -695,6 +696,7 @@ describe('R2MediaStore, R2IncrementalPatchBundleCache, and CloudflareAssetHandle
           customMetadata: {
             revision: '5',
             config_hash: configHash,
+            build_mode: 'private',
           },
         });
       },

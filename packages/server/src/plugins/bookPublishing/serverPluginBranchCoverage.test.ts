@@ -1,5 +1,6 @@
 import {
   type AtomicMutationOp,
+  asSha256Hex,
   type KinloomSiteConfig,
   parseKinloomConfig,
   toEntityPayload,
@@ -7,6 +8,7 @@ import {
 import { describe, expect, it } from 'vitest';
 import { createInMemoryServerPorts } from '../../adapters/inMemory.js';
 import type { FixedClock } from '../../adapters/systemClock.js';
+import { KinloomHttpError } from '../../errors.js';
 import { createKinloomServer } from '../../http/router.js';
 import { getSessionCookieName, signSessionToken } from '../../http/session.js';
 import {
@@ -2078,5 +2080,890 @@ describe('BookPublishing serverPlugin behavioral edge cases and HTTP error contr
       })
     );
     expect(epubWithDataUri.status).toBe(200);
+  });
+
+  it('uses mediaStore.head() byte sizes to split media-heavy archives, keeps latest.json isolated from volume renders, and names failed volumes in 413/504 errors', async () => {
+    const siteConfig = makeSiteConfig();
+    const basePorts = createInMemoryServerPorts(siteConfig);
+    const adminCookie = await seedAdminAndPerson(basePorts);
+    const authHeaders = {
+      cookie: adminCookie,
+      'content-type': 'application/json',
+      origin: 'https://archive.example',
+    };
+
+    // Seed 6 additional deceased relatives with archival photo items whose R2 HEAD size is 12 MiB each (72 MiB > 46 MiB cap)
+    const ops: AtomicMutationOp[] = [
+      {
+        entity_type: 'source',
+        entity_id: 'src-heavy-album',
+        slug: 'src-heavy-album',
+        action: 'create',
+        expected_parent_revision_id: null,
+        summary: 'Seed source for heavy scans',
+        has_primary_source: true,
+        before_json: null,
+        after_json: toEntityPayload({
+          id: 'src-heavy-album',
+          citation: 'Alder Family High-Resolution Glass Plate Negatives (1870–1915).',
+          source_type: 'photograph',
+          repository: 'Alder Archive',
+        }),
+      },
+    ];
+
+    for (let i = 1; i <= 6; i += 1) {
+      const pid = `p-heavy-${i}`;
+      const mid = `m-heavy-${i}`;
+      const mediaKey = `media/heavy-plate-${i}.jpg`;
+      await basePorts.mediaStore.put({
+        key: mediaKey,
+        body: new Uint8Array([0xff, 0xd8, 0xff, 0xe0]).buffer,
+        contentType: 'image/jpeg',
+        sha256: asSha256Hex(`${String(i).repeat(64)}`.slice(0, 64)),
+      });
+      ops.push(
+        {
+          entity_type: 'person',
+          entity_id: pid,
+          slug: `alder-heavy-${i}`,
+          action: 'create',
+          expected_parent_revision_id: null,
+          summary: `Seed ${pid}`,
+          has_primary_source: true,
+          before_json: null,
+          after_json: toEntityPayload({
+            id: pid,
+            slug: `alder-heavy-${i}`,
+            full_name: `Ancestor ${i} Alder`,
+            given_name: `Ancestor ${i}`,
+            surname: 'Alder',
+            alt_names: [],
+            sex: i % 2 === 0 ? 'F' : 'M',
+            is_living: false,
+            lineage_group: 'direct',
+            branch: 'alder',
+            birth_edtf: `${1840 + i * 6}`,
+            death_edtf: `${1905 + i * 6}`,
+            portrait_url: null,
+          }),
+        },
+        {
+          entity_type: 'media',
+          entity_id: mid,
+          slug: mid,
+          action: 'create',
+          expected_parent_revision_id: null,
+          summary: `Seed ${mid}`,
+          has_primary_source: true,
+          before_json: null,
+          after_json: toEntityPayload({
+            id: mid,
+            kind: 'family_photo',
+            person_id: pid,
+            source_id: 'src-heavy-album',
+            file: `/${mediaKey}`,
+            caption: `Glass plate ${i}`,
+          }),
+        }
+      );
+    }
+
+    await basePorts.repository.commitAtomicMutations({
+      batch_id: null,
+      author: { author_id: 'seed', author_name: 'Seed', author_type: 'system_seed' },
+      nowIso: '2026-12-08T00:00:00.000Z',
+      operations: ops,
+    });
+
+    // Wrap mediaStore.head so high-res archival plates report 12 MiB each without allocating 72 MiB in test memory
+    const originalHead = basePorts.mediaStore.head.bind(basePorts.mediaStore);
+    const wrappedMediaStore = {
+      ...basePorts.mediaStore,
+      async head(key: string) {
+        if (key.startsWith('media/heavy-plate-')) {
+          return { exists: true, sizeBytes: 12 * 1024 * 1024, contentType: 'image/jpeg' };
+        }
+        return originalHead(key);
+      },
+      get: basePorts.mediaStore.get.bind(basePorts.mediaStore),
+      put: basePorts.mediaStore.put.bind(basePorts.mediaStore),
+    };
+
+    let failVol2With413 = false;
+    const baseRenderer = createDeterministicPdfRenderer();
+    const customRenderer = {
+      adapterKind: 'cloudflare-browser-binding',
+      async renderInterior(doc: Parameters<typeof baseRenderer.renderInterior>[0]) {
+        if (failVol2With413) {
+          throw new Error('HTTP 413 Payload Too Large: Worker exceeded memory limit');
+        }
+        return baseRenderer.renderInterior(doc);
+      },
+      async renderCover(
+        doc: Parameters<typeof baseRenderer.renderCover>[0],
+        dims?: Parameters<typeof baseRenderer.renderCover>[1]
+      ) {
+        return baseRenderer.renderCover(doc, dims);
+      },
+    };
+
+    const plugin = createBookPublishingServerPlugin({
+      pdfRenderer: customRenderer,
+      defaultProvider: 'mock',
+      defaultEnvironment: 'sandbox',
+      artifactSigningSecret: 'fixed-signing-secret-heavy-media-test-32',
+    });
+    const server = createKinloomServer({
+      siteConfig,
+      ports: { ...basePorts, mediaStore: wrappedMediaStore, plugins: [plugin] },
+      sessionSecret: SESSION_SECRET,
+    });
+
+    // 1. GET /member/status splits into 2+ volumes via R2 HEAD byte budget despite having only 7 people (< 40 pages)
+    const status1 = await server.fetch(
+      new Request(`https://archive.example${BOOK_PUBLISHING_MEMBER_STATUS_ROUTE}`, {
+        headers: { cookie: adminCookie },
+      })
+    );
+    expect(status1.status).toBe(200);
+    const status1Json = (await status1.json()) as {
+      volume_plans_by_format: Record<
+        string,
+        Record<string, { is_multi_volume: boolean; total_volumes: number }>
+      >;
+    };
+    const portraitPlan = status1Json.volume_plans_by_format['portrait-pdf']?.[''];
+    expect(portraitPlan?.is_multi_volume).toBe(true);
+    expect(portraitPlan?.total_volumes).toBeGreaterThanOrEqual(2);
+
+    // 2. Compiling Volume 1 populates cached_renders_by_volume without polluting cached_render / cached_renders_by_format
+    const vol1Res = await server.fetch(
+      new Request(`https://archive.example${BOOK_PUBLISHING_MEMBER_COMPILE_ROUTE}`, {
+        method: 'POST',
+        headers: authHeaders,
+        body: JSON.stringify({ format: 'portrait-pdf', volumeNumber: 1 }),
+      })
+    );
+    expect(vol1Res.status).toBe(200);
+
+    const status2 = await server.fetch(
+      new Request(`https://archive.example${BOOK_PUBLISHING_MEMBER_STATUS_ROUTE}`, {
+        headers: { cookie: adminCookie },
+      })
+    );
+    const status2Json = (await status2.json()) as {
+      cached_render: unknown;
+      cached_renders_by_format: Record<string, unknown>;
+      cached_renders_by_volume: Record<string, unknown>;
+    };
+    expect(status2Json.cached_render).toBeNull();
+    expect(status2Json.cached_renders_by_format['portrait-pdf']).toBeUndefined();
+    expect(status2Json.cached_renders_by_volume['portrait-pdf::::vol-1']).toBeDefined();
+
+    // 3. A 413 memory failure on Volume 2 names "Volume II of ..." rather than "This complete archive"
+    failVol2With413 = true;
+    const vol2FailRes = await server.fetch(
+      new Request(`https://archive.example${BOOK_PUBLISHING_MEMBER_COMPILE_ROUTE}`, {
+        method: 'POST',
+        headers: authHeaders,
+        body: JSON.stringify({ format: 'portrait-pdf', volumeNumber: 2 }),
+      })
+    );
+    expect(vol2FailRes.status).toBe(413);
+    const vol2FailText = await vol2FailRes.text();
+    expect(vol2FailText).toContain('Volume II of');
+    expect(vol2FailText).not.toContain('This complete archive');
+  });
+
+  it('streams NDJSON progress/result/error events and classifies 429, 504, 413, and 502 PDF renderer failures', async () => {
+    const siteConfig = makeSiteConfig();
+    const ports = createInMemoryServerPorts(siteConfig);
+    const adminCookie = await seedAdminAndPerson(ports);
+    const authHeaders = {
+      cookie: adminCookie,
+      'content-type': 'application/json',
+      origin: 'https://archive.example',
+    };
+
+    // 1. Streaming NDJSON success on member compile with explicit portrait/landscape trim presets
+    const okPlugin = createBookPublishingServerPlugin({
+      pdfRenderer: createDeterministicPdfRenderer(),
+      defaultProvider: 'mock',
+      defaultEnvironment: 'sandbox',
+      artifactSigningSecret: 'stream-signing-secret-32-chars-minimum!',
+    });
+    const okServer = createKinloomServer({
+      siteConfig,
+      ports: { ...ports, plugins: [okPlugin] },
+      sessionSecret: SESSION_SECRET,
+    });
+
+    const streamRes = await okServer.fetch(
+      new Request(`https://archive.example${BOOK_PUBLISHING_MEMBER_COMPILE_ROUTE}`, {
+        method: 'POST',
+        headers: { ...authHeaders, accept: 'application/x-ndjson' },
+        body: JSON.stringify({ format: 'portrait-pdf', trimPreset: 'trade-6x9' }),
+      })
+    );
+    expect(streamRes.status).toBe(200);
+    expect(streamRes.headers.get('content-type')).toContain('application/x-ndjson');
+    const ndjsonLines = (await streamRes.text())
+      .trim()
+      .split('\n')
+      .map(
+        (line) =>
+          JSON.parse(line) as { type: string; data?: { format?: string; spec?: { trimPreset?: string } } }
+      );
+    const resultEvent = ndjsonLines.find((e) => e.type === 'result');
+    expect(resultEvent?.data?.format).toBe('portrait-pdf');
+    expect(resultEvent?.data?.spec?.trimPreset).toBe('trade-6x9');
+
+    // Landscape explicit trim preset resolution
+    const landRes = await okServer.fetch(
+      new Request(`https://archive.example${BOOK_PUBLISHING_MEMBER_COMPILE_ROUTE}`, {
+        method: 'POST',
+        headers: authHeaders,
+        body: JSON.stringify({ format: 'landscape-pdf', trimPreset: 'small-9x7-landscape' }),
+      })
+    );
+    expect(landRes.status).toBe(200);
+    const landBody = (await landRes.json()) as { spec: { trimPreset: string } };
+    expect(landBody.spec.trimPreset).toBe('small-9x7-landscape');
+
+    // 2. Renderer error mapping across 429, 504 timeout, 413 OOM, and 502 generic errors (both JSON & NDJSON)
+    const errorCases: readonly {
+      readonly message: string;
+      readonly throwRawString?: boolean;
+      readonly expectedStatus: number;
+      readonly expectedCode: string;
+    }[] = [
+      {
+        message: 'HTTP 429 too many requests from browser pool',
+        expectedStatus: 429,
+        expectedCode: 'PDF_RENDERER_BUSY',
+      },
+      {
+        message: 'Navigation timeout exceeded after 30000ms',
+        expectedStatus: 504,
+        expectedCode: 'PDF_RENDER_TIMEOUT',
+      },
+      {
+        message: '413 payload too large: renderer out of memory',
+        expectedStatus: 413,
+        expectedCode: 'BOOK_TOO_LARGE',
+      },
+      { message: '', expectedStatus: 502, expectedCode: 'PDF_RENDER_FAILED' },
+      {
+        message: 'raw non-error timeout 504 string',
+        throwRawString: true,
+        expectedStatus: 504,
+        expectedCode: 'PDF_RENDER_TIMEOUT',
+      },
+    ];
+
+    for (const errCase of errorCases) {
+      const failPorts = createInMemoryServerPorts(siteConfig);
+      const failCookie = await seedAdminAndPerson(failPorts);
+      const failPlugin = createBookPublishingServerPlugin({
+        pdfRenderer: {
+          adapterKind: 'deterministic-fallback',
+          async renderInterior() {
+            if (errCase.throwRawString) {
+              throw errCase.message;
+            }
+            throw new Error(errCase.message);
+          },
+          async renderCover() {
+            if (errCase.throwRawString) {
+              throw errCase.message;
+            }
+            throw new Error(errCase.message);
+          },
+        },
+        defaultProvider: 'mock',
+        defaultEnvironment: 'sandbox',
+        fetchImpl: globalThis.fetch,
+      });
+      const failServer = createKinloomServer({
+        siteConfig,
+        ports: { ...failPorts, plugins: [failPlugin] },
+        sessionSecret: SESSION_SECRET,
+      });
+
+      const jsonFail = await failServer.fetch(
+        new Request(`https://archive.example${BOOK_PUBLISHING_MEMBER_COMPILE_ROUTE}`, {
+          method: 'POST',
+          headers: {
+            cookie: failCookie,
+            'content-type': 'application/json',
+            origin: 'https://archive.example',
+          },
+          body: JSON.stringify({ format: 'portrait-pdf' }),
+        })
+      );
+      expect(jsonFail.status).toBe(errCase.expectedStatus);
+      const jsonErrBody = (await jsonFail.json()) as { error?: { code?: string }; code?: string };
+      expect(jsonErrBody.error?.code ?? jsonErrBody.code).toBe(errCase.expectedCode);
+
+      if (errCase.expectedStatus === 429) {
+        const streamFail = await failServer.fetch(
+          new Request(`https://archive.example${BOOK_PUBLISHING_MEMBER_COMPILE_ROUTE}`, {
+            method: 'POST',
+            headers: {
+              cookie: failCookie,
+              'content-type': 'application/json',
+              origin: 'https://archive.example',
+              accept: 'application/x-ndjson',
+            },
+            body: JSON.stringify({ format: 'portrait-pdf' }),
+          })
+        );
+        expect(streamFail.status).toBe(200);
+        const failEvents = (await streamFail.text())
+          .trim()
+          .split('\n')
+          .map((l) => JSON.parse(l) as { type: string; status?: number; code?: string });
+        const errEvt = failEvents.find((e) => e.type === 'error');
+        expect(errEvt?.status).toBe(429);
+        expect(errEvt?.code).toBe('PDF_RENDERER_BUSY');
+      }
+    }
+  });
+
+  it('uses fast bundleCache hits (parsedBundle, JSON string, ReadableStream, and fallback) and counts living media on status', async () => {
+    const siteConfig = makeSiteConfig();
+    const basePorts = createInMemoryServerPorts(siteConfig);
+    const adminCookie = await seedAdminAndPerson(basePorts);
+
+    // Add a living person and 3 media items (one by person_id living, one by person_ids living, one deceased)
+    await basePorts.repository.commitAtomicMutations({
+      batch_id: null,
+      author: { author_id: 'seed', author_name: 'Seed', author_type: 'system_seed' },
+      nowIso: '2026-12-08T01:00:00.000Z',
+      operations: [
+        {
+          entity_type: 'person',
+          entity_id: 'p-living-status',
+          slug: 'casey-living',
+          action: 'create',
+          expected_parent_revision_id: null,
+          summary: 'Add living person for readiness count',
+          has_primary_source: false,
+          before_json: null,
+          after_json: toEntityPayload({
+            id: 'p-living-status',
+            slug: 'casey-living',
+            full_name: 'Casey Living',
+            given_name: 'Casey',
+            surname: 'Living',
+            alt_names: [],
+            sex: 'U',
+            is_living: true,
+            lineage_group: 'direct',
+            birth_edtf: '1995',
+          }),
+        },
+        {
+          entity_type: 'media',
+          entity_id: 'm-liv-1',
+          slug: 'm-liv-1',
+          action: 'create',
+          expected_parent_revision_id: null,
+          summary: 'Media linked by person_id to living person',
+          has_primary_source: false,
+          before_json: null,
+          after_json: toEntityPayload({
+            id: 'm-liv-1',
+            kind: 'portrait',
+            file: '/media/liv1.jpg',
+            caption: 'Living portrait',
+            person_id: 'p-living-status',
+          }),
+        },
+        {
+          entity_type: 'media',
+          entity_id: 'm-liv-2',
+          slug: 'm-liv-2',
+          action: 'create',
+          expected_parent_revision_id: null,
+          summary: 'Media linked by person_ids to living person',
+          has_primary_source: false,
+          before_json: null,
+          after_json: toEntityPayload({
+            id: 'm-liv-2',
+            kind: 'family_photo',
+            file: '/media/liv2.jpg',
+            caption: 'Group with living person',
+            person_ids: ['p-thomas', 'p-living-status'],
+          }),
+        },
+        {
+          entity_type: 'media',
+          entity_id: 'm-dec-1',
+          slug: 'm-dec-1',
+          action: 'create',
+          expected_parent_revision_id: null,
+          summary: 'Historical media for deceased person',
+          has_primary_source: true,
+          before_json: null,
+          after_json: toEntityPayload({
+            id: 'm-dec-1',
+            kind: 'record_scan',
+            file: '/media/dec1.jpg',
+            caption: 'Historical census scan',
+            person_id: 'p-thomas',
+          }),
+        },
+      ],
+    });
+
+    const cachedBundle = {
+      meta: {
+        build_mode: 'private' as const,
+        generated_at: '2026-12-08T01:00:00.000Z',
+        counts: {
+          people: 2,
+          living_redacted: 1,
+          places: 0,
+          events: 0,
+          residence_spans: 0,
+          sources: 0,
+          media: 3,
+          narratives: 0,
+        },
+      },
+      people: [
+        {
+          id: 'p-thomas',
+          slug: 'thomas-alder',
+          full_name: 'Thomas Alder',
+          given_name: 'Thomas',
+          surname: 'Alder',
+          alt_names: [],
+          sex: 'M',
+          is_living: false,
+          lineage_group: 'direct',
+          branch: 'alder',
+          birth_edtf: '1840',
+          death_edtf: '1912',
+          portrait_url: null,
+          extensions: {},
+          has_primary_source: true,
+        },
+        {
+          id: 'p-living-status',
+          slug: 'casey-living',
+          full_name: 'Casey Living',
+          given_name: 'Casey',
+          surname: 'Living',
+          alt_names: [],
+          sex: 'U',
+          is_living: true,
+          lineage_group: 'direct',
+          birth_edtf: '1995',
+          death_edtf: '',
+          portrait_url: null,
+          extensions: {},
+          has_primary_source: false,
+        },
+      ],
+      places: [],
+      place_ancestors: {},
+      residence_spans: [],
+      events: [],
+      sources: [],
+      media: [
+        {
+          id: 'm-liv-1',
+          kind: 'portrait',
+          file: '/media/liv1.jpg',
+          caption: 'Living',
+          person_id: 'p-living-status',
+        },
+        {
+          id: 'm-liv-2',
+          kind: 'family_photo',
+          file: '/media/liv2.jpg',
+          caption: 'Group',
+          person_ids: ['p-living-status'],
+        },
+        {
+          id: 'm-dec-1',
+          kind: 'record_scan',
+          file: '/media/dec1.jpg',
+          caption: 'Historical',
+          person_id: 'p-thomas',
+        },
+      ],
+      kinship: [],
+      narratives: [],
+    };
+    const serialized = JSON.stringify(cachedBundle);
+
+    const cacheVariants = [
+      async () => ({ status: 'hit' as const, object: { body: serialized, parsedBundle: cachedBundle } }),
+      async () => ({ status: 'hit' as const, object: { body: serialized } }),
+      async () => ({
+        status: 'hit' as const,
+        object: {
+          body: new ReadableStream<Uint8Array>({
+            start(c) {
+              c.enqueue(new TextEncoder().encode(serialized));
+              c.close();
+            },
+          }),
+        },
+      }),
+      async () => {
+        throw new Error('simulated cache outage');
+      },
+    ];
+
+    for (const [idx, getCached] of cacheVariants.entries()) {
+      const plugin = createBookPublishingServerPlugin({
+        pdfRenderer: createDeterministicPdfRenderer(),
+        defaultProvider: 'mock',
+        defaultEnvironment: 'sandbox',
+        artifactSigningSecret: 'status-cache-secret-32-chars-minimum!!',
+      });
+      const srv = createKinloomServer({
+        siteConfig,
+        ports: {
+          ...basePorts,
+          bundleCache: {
+            getCached,
+            setCached: async () => undefined,
+            invalidate: async () => undefined,
+          } as unknown as typeof basePorts.bundleCache,
+          plugins: [plugin],
+        },
+        sessionSecret: SESSION_SECRET,
+      });
+      const statusUrl =
+        idx === 0
+          ? `https://archive.example${BOOK_PUBLISHING_MEMBER_STATUS_ROUTE}?lite=1`
+          : `https://archive.example${BOOK_PUBLISHING_MEMBER_STATUS_ROUTE}`;
+      const res = await srv.fetch(
+        new Request(statusUrl, {
+          headers: { cookie: adminCookie },
+        })
+      );
+      expect(res.status).toBe(200);
+      const body = (await res.json()) as {
+        readiness: {
+          included_people: number;
+          excluded_living_people: number;
+          included_media: number;
+          excluded_living_media: number;
+        };
+      };
+      expect(body.readiness.included_people).toBe(1);
+      expect(body.readiness.excluded_living_people).toBe(1);
+      expect(body.readiness.included_media).toBe(1);
+      expect(body.readiness.excluded_living_media).toBe(idx < 3 ? 2 : 0);
+    }
+  });
+
+  it('validates multi-volume member compile bounds, caches volume renders, and reports cached_renders_by_volume on member/status', async () => {
+    const siteConfig = makeSiteConfig();
+    const ports = createInMemoryServerPorts(siteConfig);
+    const adminCookie = await seedAdminAndPerson(ports);
+
+    // Seed 80 synthetic people with narratives so landscape-pdf plans >= 2 volumes
+    const ops: AtomicMutationOp[] = [];
+    for (let i = 1; i <= 80; i += 1) {
+      const pid = `p-mv-${i}`;
+      ops.push({
+        entity_type: 'person',
+        entity_id: pid,
+        slug: `mv-person-${i}`,
+        action: 'create',
+        expected_parent_revision_id: null,
+        summary: `Seed synthetic person ${i}`,
+        has_primary_source: true,
+        before_json: null,
+        after_json: toEntityPayload({
+          id: pid,
+          slug: `mv-person-${i}`,
+          full_name: `Sidney Jones ${i}`,
+          given_name: `Sidney ${i}`,
+          surname: 'Jones',
+          alt_names: [],
+          sex: i % 2 === 0 ? 'F' : 'M',
+          is_living: false,
+          lineage_group: 'direct',
+          branch: 'alder',
+          birth_edtf: `${1750 + i * 2}`,
+          death_edtf: `${1815 + i * 2}`,
+          portrait_url: null,
+        }),
+      });
+      ops.push({
+        entity_type: 'narrative',
+        entity_id: `nar-mv-${i}`,
+        slug: `nar-mv-${i}`,
+        action: 'create',
+        expected_parent_revision_id: null,
+        summary: `Seed biography ${i}`,
+        has_primary_source: true,
+        before_json: null,
+        after_json: toEntityPayload({
+          id: `nar-mv-${i}`,
+          slug: `nar-mv-${i}`,
+          kind: 'biography',
+          subject_person_id: pid,
+          title: `Biography of Sidney Jones ${i}`,
+          summary: `Biography ${i}`,
+          body_md: `Documented Riverbend Township biography for Sidney Jones ${i}. `.repeat(155),
+          person_ids: [pid],
+          place_ids: [],
+          event_ids: [],
+          source_ids: [],
+        }),
+      });
+    }
+    await ports.repository.commitAtomicMutations({
+      batch_id: null,
+      author: { author_id: 'seed', author_name: 'Seed', author_type: 'system_seed' },
+      nowIso: '2026-12-08T02:00:00.000Z',
+      operations: ops,
+    });
+
+    const plugin = createBookPublishingServerPlugin({
+      pdfRenderer: {
+        adapterKind: 'deterministic-fallback',
+        async renderInterior() {
+          return new TextEncoder().encode('%PDF-1.4\n%%EOF\n');
+        },
+        async renderCover() {
+          return new TextEncoder().encode('%PDF-1.4\n%%EOF\n');
+        },
+      },
+      defaultProvider: 'mock',
+      defaultEnvironment: 'sandbox',
+      artifactSigningSecret: 'multivolume-cache-secret-32-chars-min!',
+    });
+    const server = createKinloomServer({
+      siteConfig,
+      ports: { ...ports, plugins: [plugin] },
+      sessionSecret: SESSION_SECRET,
+    });
+    const authHeaders = {
+      cookie: adminCookie,
+      'content-type': 'application/json',
+      origin: 'https://archive.example',
+    };
+
+    // Out-of-range volumeNumber (within schema bounds) returns 422 INVALID_VOLUME_NUMBER
+    const badVol = await server.fetch(
+      new Request(`https://archive.example${BOOK_PUBLISHING_MEMBER_COMPILE_ROUTE}`, {
+        method: 'POST',
+        headers: authHeaders,
+        body: JSON.stringify({ format: 'landscape-pdf', volumeNumber: 12 }),
+      })
+    );
+    expect(badVol.status).toBe(422);
+    const badBody = (await badVol.json()) as { error?: { code?: string }; code?: string };
+    expect(badBody.error?.code ?? badBody.code).toBe('INVALID_VOLUME_NUMBER');
+
+    // Compile Volume 1 (cold cache)
+    const firstVol = await server.fetch(
+      new Request(`https://archive.example${BOOK_PUBLISHING_MEMBER_COMPILE_ROUTE}`, {
+        method: 'POST',
+        headers: authHeaders,
+        body: JSON.stringify({ format: 'landscape-pdf', volumeNumber: 1 }),
+      })
+    );
+    expect(firstVol.status).toBe(200);
+    const firstBody = (await firstVol.json()) as {
+      cached: boolean;
+      volume_number: number | null;
+      total_volumes: number;
+    };
+    expect(firstBody.cached).toBe(false);
+    expect(firstBody.total_volumes).toBeGreaterThanOrEqual(2);
+    expect(firstBody.volume_number).toBe(1);
+
+    // Repeat Volume 1 (warm cache hit)
+    const secondVol = await server.fetch(
+      new Request(`https://archive.example${BOOK_PUBLISHING_MEMBER_COMPILE_ROUTE}`, {
+        method: 'POST',
+        headers: authHeaders,
+        body: JSON.stringify({ format: 'landscape-pdf', volumeNumber: 1 }),
+      })
+    );
+    expect(secondVol.status).toBe(200);
+    const secondBody = (await secondVol.json()) as { cached: boolean; volume_number: number | null };
+    expect(secondBody.cached).toBe(true);
+    expect(secondBody.volume_number).toBe(1);
+
+    // Member status surfaces cached_renders_by_volume for landscape-pdf vol-1
+    const statusRes = await server.fetch(
+      new Request(`https://archive.example${BOOK_PUBLISHING_MEMBER_STATUS_ROUTE}`, {
+        headers: { cookie: adminCookie },
+      })
+    );
+    expect(statusRes.status).toBe(200);
+    const statusBody = (await statusRes.json()) as {
+      cached_renders_by_volume: Record<string, { volume_number: number; up_to_date: boolean }>;
+    };
+    const cachedVol = statusBody.cached_renders_by_volume['landscape-pdf::::vol-1'];
+    expect(cachedVol?.volume_number).toBe(1);
+    expect(cachedVol?.up_to_date).toBe(true);
+  }, 30_000);
+
+  it('validates estimate/jobs error paths, odd interiorPageCount rounding, KinloomHttpError passthrough, and fallback signing secret', async () => {
+    const siteConfig = makeSiteConfig();
+    const ports = createInMemoryServerPorts(siteConfig);
+    const adminCookie = await seedAdminAndPerson(ports);
+    const authHeaders = {
+      cookie: adminCookie,
+      'content-type': 'application/json',
+      origin: 'https://archive.example',
+    };
+
+    const plugin = createBookPublishingServerPlugin({
+      pdfRenderer: createDeterministicPdfRenderer(),
+      defaultProvider: 'mock',
+      defaultEnvironment: 'sandbox',
+    });
+    const server = createKinloomServer({
+      siteConfig,
+      ports: { ...ports, plugins: [plugin] },
+      sessionSecret: SESSION_SECRET,
+    });
+
+    // POST /estimate: 404 trailing path, 400 malformed JSON, 422 schema failure, 200 odd interiorPageCount rounding
+    expect(
+      (
+        await server.fetch(
+          new Request(`https://archive.example${BOOK_PUBLISHING_ESTIMATE_ROUTE}/extra`, {
+            method: 'POST',
+            headers: authHeaders,
+            body: '{}',
+          })
+        )
+      ).status
+    ).toBe(404);
+    expect(
+      (
+        await server.fetch(
+          new Request(`https://archive.example${BOOK_PUBLISHING_ESTIMATE_ROUTE}`, {
+            method: 'POST',
+            headers: authHeaders,
+            body: '{bad-json',
+          })
+        )
+      ).status
+    ).toBe(400);
+    expect(
+      (
+        await server.fetch(
+          new Request(`https://archive.example${BOOK_PUBLISHING_ESTIMATE_ROUTE}`, {
+            method: 'POST',
+            headers: authHeaders,
+            body: JSON.stringify({ interiorPageCount: -1 }),
+          })
+        )
+      ).status
+    ).toBe(422);
+    const oddEst = await server.fetch(
+      new Request(`https://archive.example${BOOK_PUBLISHING_ESTIMATE_ROUTE}`, {
+        method: 'POST',
+        headers: authHeaders,
+        body: JSON.stringify({
+          interiorPageCount: 31,
+          quantity: 1,
+          shippingAddress: SAMPLE_ADDRESS,
+        }),
+      })
+    );
+    expect(oddEst.status).toBe(200);
+    const oddEstBody = (await oddEst.json()) as { cover_dimensions: { interiorPageCount?: number } };
+    expect(oddEstBody.cover_dimensions).toBeDefined();
+
+    // POST /jobs: 404 trailing path, 400 malformed JSON, 422 schema failure
+    expect(
+      (
+        await server.fetch(
+          new Request(`https://archive.example${BOOK_PUBLISHING_JOBS_ROUTE}/extra`, {
+            method: 'POST',
+            headers: authHeaders,
+            body: '{}',
+          })
+        )
+      ).status
+    ).toBe(404);
+    expect(
+      (
+        await server.fetch(
+          new Request(`https://archive.example${BOOK_PUBLISHING_JOBS_ROUTE}`, {
+            method: 'POST',
+            headers: authHeaders,
+            body: '{bad-json',
+          })
+        )
+      ).status
+    ).toBe(400);
+    expect(
+      (
+        await server.fetch(
+          new Request(`https://archive.example${BOOK_PUBLISHING_JOBS_ROUTE}`, {
+            method: 'POST',
+            headers: authHeaders,
+            body: JSON.stringify({ quantity: 0 }),
+          })
+        )
+      ).status
+    ).toBe(422);
+
+    // KinloomHttpError thrown by pdfRenderer passes through wrapBookRenderError unchanged
+    const customErrPlugin = createBookPublishingServerPlugin({
+      pdfRenderer: {
+        adapterKind: 'deterministic-fallback',
+        async renderInterior() {
+          throw new KinloomHttpError(409, 'CUSTOM_BOOK_CONFLICT', 'Custom renderer conflict');
+        },
+        async renderCover() {
+          throw new KinloomHttpError(409, 'CUSTOM_BOOK_CONFLICT', 'Custom renderer conflict');
+        },
+      },
+      defaultProvider: 'mock',
+      defaultEnvironment: 'sandbox',
+    });
+    const customErrServer = createKinloomServer({
+      siteConfig,
+      ports: { ...ports, plugins: [customErrPlugin] },
+      sessionSecret: SESSION_SECRET,
+    });
+    const customErrRes = await customErrServer.fetch(
+      new Request(`https://archive.example${BOOK_PUBLISHING_MEMBER_COMPILE_ROUTE}`, {
+        method: 'POST',
+        headers: authHeaders,
+        body: JSON.stringify({ format: 'portrait-pdf' }),
+      })
+    );
+    expect(customErrRes.status).toBe(409);
+    const customErrJson = (await customErrRes.json()) as { error?: { code?: string }; code?: string };
+    expect(customErrJson.error?.code ?? customErrJson.code).toBe('CUSTOM_BOOK_CONFLICT');
+
+    // Direct plugin route call without derivePluginSigningKey exercises fallback random signing secret
+    const compileRoute = plugin.routes?.find(
+      (r) => r.method === 'POST' && r.pathPrefix === BOOK_PUBLISHING_MEMBER_COMPILE_ROUTE
+    );
+    const directRes = await compileRoute!.handle({
+      request: new Request(`https://archive.example${BOOK_PUBLISHING_MEMBER_COMPILE_ROUTE}`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ format: 'epub', branchId: 'alder' }),
+      }),
+      url: new URL(`https://archive.example${BOOK_PUBLISHING_MEMBER_COMPILE_ROUTE}`),
+      principal: { kind: 'user', email: 'admin@archive.example', display_name: 'Admin', role: 'admin' },
+      siteConfig,
+      ports,
+      mode: 'private',
+    });
+    expect(directRes.status).toBe(200);
   });
 });

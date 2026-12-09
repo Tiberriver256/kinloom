@@ -2968,6 +2968,7 @@ describe('router, mediaAndTalkRoutes, and privacyAndOgRoutes branch coverage', (
       siteConfig: siteConfigNoRefYear,
       repository: ogRepo,
       clock,
+      mode: 'public',
     });
     expect(deletedOg?.status).toBe(200);
 
@@ -2978,6 +2979,7 @@ describe('router, mediaAndTalkRoutes, and privacyAndOgRoutes branch coverage', (
       siteConfig: siteConfigNoRefYear,
       repository: ogRepo,
       clock,
+      mode: 'public',
     });
     expect(await blankNameOg?.text()).toContain('Historical Person');
   });
