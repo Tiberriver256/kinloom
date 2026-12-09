@@ -203,6 +203,7 @@ export const PronunciationBadge: React.FC<PronunciationBadgeProps> = ({
               pronunciationBadgeStyles,
               `pronunciation-details-toggle print-hide${detailsOpen ? ' is-open' : ''}`
             )}
+            aria-label="Pronunciation details"
             aria-expanded={detailsOpen}
             aria-controls={detailsId}
             onClick={(e) => {

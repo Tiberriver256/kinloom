@@ -436,9 +436,10 @@
 .person-family-disclosure-toggle {
   width: 100%;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  gap: 2px 8px;
   padding: 3px 0;
   border: none;
   border-radius: var(--radius-sm);
@@ -472,6 +473,8 @@
   display: inline-flex;
   align-items: center;
   gap: 5px;
+  margin-left: auto;
+  max-width: 100%;
   font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
   font-size: var(--text-2xs);

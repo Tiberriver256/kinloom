@@ -30,7 +30,10 @@ function formatCompactYearRange(birthEdtf?: string | null, deathEdtf?: string | 
 }
 
 function formatNamesakeLabel(other: Person): string {
-  const cleanName = other.full_name.replace(/\s*\(\d{4}(?:[–-]\d{4})?\)\s*$/, '').trim();
+  const cleanName = other.full_name
+    .trim()
+    .replace(/\(\d{4}(?:[–-]\d{4})?\)$/, '')
+    .trimEnd();
   return `${cleanName} (${formatCompactYearRange(other.birth_edtf, other.death_edtf)})`;
 }
 
