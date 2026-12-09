@@ -3,6 +3,7 @@ import {
   ensureSiteUpdateCheckpointsWorkerVersionColumn,
   SITE_RUNTIME_CONFIG_DDL,
 } from './runtimeConfigStore.js';
+import { setD1SchemaCapability } from './schemaCapabilities.js';
 
 const verifiedRevisionsChangesetColumnsDbs = new WeakSet<D1Database>();
 const verifiedMagicLinksNextPathColumnDbs = new WeakSet<D1Database>();
@@ -319,6 +320,7 @@ export interface AutoBootstrapResult {
  */
 export async function ensureRevisionsChangesetColumns(db: D1Database): Promise<boolean> {
   if (verifiedRevisionsChangesetColumnsDbs.has(db)) {
+    setD1SchemaCapability(db, 'changesetSchema', true);
     return true;
   }
   try {
@@ -358,6 +360,7 @@ export async function ensureRevisionsChangesetColumns(db: D1Database): Promise<b
       }
     }
     verifiedRevisionsChangesetColumnsDbs.add(db);
+    setD1SchemaCapability(db, 'changesetSchema', true);
     return true;
   } catch {
     return false;
@@ -370,6 +373,7 @@ export async function ensureRevisionsChangesetColumns(db: D1Database): Promise<b
  */
 export async function ensureMagicLinksNextPathColumn(db: D1Database): Promise<boolean> {
   if (verifiedMagicLinksNextPathColumnDbs.has(db)) {
+    setD1SchemaCapability(db, 'magicLinksNextPath', true);
     return true;
   }
   try {
@@ -390,6 +394,7 @@ export async function ensureMagicLinksNextPathColumn(db: D1Database): Promise<bo
       }
     }
     verifiedMagicLinksNextPathColumnDbs.add(db);
+    setD1SchemaCapability(db, 'magicLinksNextPath', true);
     return true;
   } catch {
     return false;
@@ -417,6 +422,7 @@ export async function ensureD1SchemaBootstrapped(db: D1Database): Promise<AutoBo
   for (const sql of CORE_BOOTSTRAP_STATEMENTS) {
     await db.prepare(sql).run();
   }
+  setD1SchemaCapability(db, 'stewardReviews', true);
   await ensureSiteUpdateCheckpointsWorkerVersionColumn(db);
   await ensureRevisionsChangesetColumns(db);
   await ensureMagicLinksNextPathColumn(db);

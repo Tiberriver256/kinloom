@@ -24,6 +24,7 @@ import {
   parseDbTalkRow,
   parseDbUserRow,
 } from './rowMappers.js';
+import { getD1SchemaCapability, setD1SchemaCapability } from './schemaCapabilities.js';
 import { extractErrorMessages, prepareD1Statement, withTransientD1Retry } from './sqlHelpers.js';
 
 function isMissingMagicLinkNextPathColumnError(error: unknown): boolean {
@@ -268,6 +269,25 @@ export class D1AccessAndTalkStore implements AccessControlStore, TalkCommentStor
   async insertMagicLink(record: MagicLinkRecord): Promise<void> {
     const normalizedEmail = record.email.trim().toLowerCase();
     const nextPath = record.next_path ?? null;
+    const runLegacyInsert = () =>
+      withTransientD1Retry(
+        () =>
+          prepareD1Statement(
+            this.db,
+            `INSERT INTO magic_links (token_hash, email, invite_token, expires_at, used_at)
+               VALUES (?, ?, ?, ?, ?)`
+          )
+            .bind(record.token_hash, normalizedEmail, record.invite_token, record.expires_at, record.used_at)
+            .run(),
+        { retryTransportErrors: false }
+      );
+
+    const hasNextPath = getD1SchemaCapability(this.db, 'magicLinksNextPath');
+    if (hasNextPath === false) {
+      await runLegacyInsert();
+      return;
+    }
+
     try {
       await withTransientD1Retry(
         () =>
@@ -287,42 +307,21 @@ export class D1AccessAndTalkStore implements AccessControlStore, TalkCommentStor
             .run(),
         { retryTransportErrors: false }
       );
+      if (hasNextPath === undefined) {
+        setD1SchemaCapability(this.db, 'magicLinksNextPath', true);
+      }
     } catch (error) {
       if (!isMissingMagicLinkNextPathColumnError(error)) {
         throw error;
       }
-      await withTransientD1Retry(
-        () =>
-          prepareD1Statement(
-            this.db,
-            `INSERT INTO magic_links (token_hash, email, invite_token, expires_at, used_at)
-               VALUES (?, ?, ?, ?, ?)`
-          )
-            .bind(record.token_hash, normalizedEmail, record.invite_token, record.expires_at, record.used_at)
-            .run(),
-        { retryTransportErrors: false }
-      );
+      setD1SchemaCapability(this.db, 'magicLinksNextPath', false);
+      await runLegacyInsert();
     }
   }
 
   async getMagicLink(tokenHash: Sha256Hex): Promise<MagicLinkRecord | null> {
-    let rawRow: unknown;
-    try {
-      rawRow = await withTransientD1Retry(() =>
-        prepareD1Statement(
-          this.db,
-          `SELECT token_hash, email, invite_token, next_path, expires_at, used_at
-             FROM magic_links
-             WHERE token_hash = ?`
-        )
-          .bind(tokenHash)
-          .first<unknown>()
-      );
-    } catch (error) {
-      if (!isMissingMagicLinkNextPathColumnError(error)) {
-        throw error;
-      }
-      rawRow = await withTransientD1Retry(() =>
+    const runLegacySelect = () =>
+      withTransientD1Retry(() =>
         prepareD1Statement(
           this.db,
           `SELECT token_hash, email, invite_token, expires_at, used_at
@@ -332,6 +331,33 @@ export class D1AccessAndTalkStore implements AccessControlStore, TalkCommentStor
           .bind(tokenHash)
           .first<unknown>()
       );
+
+    const hasNextPath = getD1SchemaCapability(this.db, 'magicLinksNextPath');
+    let rawRow: unknown;
+    if (hasNextPath === false) {
+      rawRow = await runLegacySelect();
+    } else {
+      try {
+        rawRow = await withTransientD1Retry(() =>
+          prepareD1Statement(
+            this.db,
+            `SELECT token_hash, email, invite_token, next_path, expires_at, used_at
+               FROM magic_links
+               WHERE token_hash = ?`
+          )
+            .bind(tokenHash)
+            .first<unknown>()
+        );
+        if (hasNextPath === undefined) {
+          setD1SchemaCapability(this.db, 'magicLinksNextPath', true);
+        }
+      } catch (error) {
+        if (!isMissingMagicLinkNextPathColumnError(error)) {
+          throw error;
+        }
+        setD1SchemaCapability(this.db, 'magicLinksNextPath', false);
+        rawRow = await runLegacySelect();
+      }
     }
     return rawRow !== null ? mapMagicLinkRow(parseDbMagicLinkRow(rawRow)) : null;
   }
@@ -354,28 +380,8 @@ export class D1AccessAndTalkStore implements AccessControlStore, TalkCommentStor
 
   async consumeMagicLink(tokenHash: Sha256Hex, nowIso: string): Promise<MagicLinkRecord | null> {
     // Single atomic UPDATE prevents replay races across concurrent verification requests.
-    let rawRow: unknown;
-    try {
-      rawRow = await withTransientD1Retry(
-        () =>
-          prepareD1Statement(
-            this.db,
-            `UPDATE magic_links
-               SET used_at = ?
-               WHERE token_hash = ?
-                 AND used_at IS NULL
-                 AND expires_at > ?
-               RETURNING token_hash, email, invite_token, next_path, expires_at, used_at`
-          )
-            .bind(nowIso, tokenHash, nowIso)
-            .first<unknown>(),
-        { retryTransportErrors: false }
-      );
-    } catch (error) {
-      if (!isMissingMagicLinkNextPathColumnError(error)) {
-        throw error;
-      }
-      rawRow = await withTransientD1Retry(
+    const runLegacyConsume = () =>
+      withTransientD1Retry(
         () =>
           prepareD1Statement(
             this.db,
@@ -390,6 +396,38 @@ export class D1AccessAndTalkStore implements AccessControlStore, TalkCommentStor
             .first<unknown>(),
         { retryTransportErrors: false }
       );
+
+    const hasNextPath = getD1SchemaCapability(this.db, 'magicLinksNextPath');
+    let rawRow: unknown;
+    if (hasNextPath === false) {
+      rawRow = await runLegacyConsume();
+    } else {
+      try {
+        rawRow = await withTransientD1Retry(
+          () =>
+            prepareD1Statement(
+              this.db,
+              `UPDATE magic_links
+                 SET used_at = ?
+                 WHERE token_hash = ?
+                   AND used_at IS NULL
+                   AND expires_at > ?
+                 RETURNING token_hash, email, invite_token, next_path, expires_at, used_at`
+            )
+              .bind(nowIso, tokenHash, nowIso)
+              .first<unknown>(),
+          { retryTransportErrors: false }
+        );
+        if (hasNextPath === undefined) {
+          setD1SchemaCapability(this.db, 'magicLinksNextPath', true);
+        }
+      } catch (error) {
+        if (!isMissingMagicLinkNextPathColumnError(error)) {
+          throw error;
+        }
+        setD1SchemaCapability(this.db, 'magicLinksNextPath', false);
+        rawRow = await runLegacyConsume();
+      }
     }
     return rawRow !== null ? mapMagicLinkRow(parseDbMagicLinkRow(rawRow)) : null;
   }
