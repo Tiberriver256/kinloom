@@ -11,6 +11,7 @@ import {
   paginateScholarlyEndnotes,
   resolveIndexCollationKey,
   splitArchivalPlateCaption,
+  splitCitationHtmlAtClauseBoundary,
 } from './bookBackMatter.js';
 import { computeInteriorGeometry } from './geometry.js';
 import { BOOK_TRIM_PRESET_IDS, type BookIndexEntry, type BookTrimPresetId } from './types.js';
@@ -130,11 +131,11 @@ describe('Photo Plates: splitArchivalPlateCaption & packPhotoPlateChunks', () =>
   });
 });
 
-describe('Gazetteer: paginateGazetteerByRowHeight', () => {
+describe('Gazetteer: paginateGazetteerByRowHeight (Uniform K-Page Row DP)', () => {
   function buildSamplePlaces(count: number): GazetteerPlaceInput[] {
     return Array.from({ length: count }, (_, idx) => {
       const n = idx + 1;
-      const isLong = n % 4 === 0;
+      const isLong = n % 3 === 0;
       return {
         id: `pla_${n}`,
         name: `Locality ${n}`,
@@ -149,9 +150,9 @@ describe('Gazetteer: paginateGazetteerByRowHeight', () => {
     });
   }
 
-  it('respects 0.88 height budget with thumbnails and rebalances trailing 1-card runts across all 6 trim presets', () => {
-    const samplePlaces = buildSamplePlaces(25);
-    const thumbIds = new Set<string>(['pla_2', 'pla_5', 'pla_9', 'pla_14']);
+  it('partitions alternating tall thumbnail rows and short county rows uniformly across K pages without sparse openers or 1-card tail runts across all 6 trims', () => {
+    const samplePlaces = buildSamplePlaces(37);
+    const thumbIds = new Set<string>(['pla_3', 'pla_6', 'pla_12', 'pla_18', 'pla_24', 'pla_30']);
 
     for (const preset of BOOK_TRIM_PRESET_IDS) {
       const geom = makeGeom(preset, 590);
@@ -170,11 +171,11 @@ describe('Gazetteer: paginateGazetteerByRowHeight', () => {
 
       for (const pg of pages) {
         expect(pg.estimatedHeightPt).toBeLessThanOrEqual(pg.budgetHeightPt);
+        expect(pg.estimatedHeightPt / pg.budgetHeightPt).toBeGreaterThanOrEqual(0.48);
       }
 
       const lastPage = pages[pages.length - 1];
       expect(lastPage?.items.length).toBeGreaterThan(1);
-      expect(lastPage?.estimatedHeightPt).toBeGreaterThanOrEqual((lastPage?.budgetHeightPt ?? 0) * 0.42);
     }
   });
 });
@@ -198,25 +199,42 @@ describe('Scholarly Endnotes: paginateScholarlyEndnotes', () => {
     expect(out.pages[0]?.htmlContent).toContain('<em>Vital Records of Hingham</em>');
   });
 
-  it('splits mega-citations cleanly outside HTML tags, prevents mid-stream 1-item runts before mega-citations, and rebalances trailing pages across all 6 trims', () => {
+  it('uses top-level comma-clause fallback when a mega-clause exceeds 8 lines without semicolons or periods instead of flushing early', () => {
+    const commaClausesHtml = Array.from(
+      { length: 22 },
+      (_, idx) =>
+        `conveying parcel ${idx + 1} of <em>Old Norfolk County Deeds</em> bounded north by Exeter River and west by highway lot ${100 + idx}`
+    ).join(', ');
+    const fullHtml = `Rockingham Land Office Abstract; ${commaClausesHtml}.`;
+
+    const split = splitCitationHtmlAtClauseBoundary(fullHtml, '14. ', 52, 20, 2.6);
+    expect(split).not.toBeNull();
+    const p1Wrapped = estimateWrappedLines(`14. ${split?.part1Plain ?? ''}`, 52);
+    expect(p1Wrapped).toBeGreaterThanOrEqual(12);
+    expect(p1Wrapped).toBeLessThanOrEqual(20);
+    expect((split?.part1Html.match(/<em\b/g) ?? []).length).toBe(
+      (split?.part1Html.match(/<\/em>/g) ?? []).length
+    );
+    expect((split?.part2Html.match(/<em\b/g) ?? []).length).toBe(
+      (split?.part2Html.match(/<\/em>/g) ?? []).length
+    );
+  });
+
+  it('splits mega-citations cleanly outside HTML tags, fills <72%-full mid-stream pages via comma/clause splits, and rebalances trailing 3–4 pages across all 6 trims', () => {
     const items: Array<{ readonly text: string; readonly html: string }> = [];
 
     for (let i = 1; i <= 9; i += 1) {
-      const text = `Rockingham County Probate Records, Vol. ${i}, pp. 110–118, Estate of Edward Gilman (${1650 + i}), New Hampshire State Archives, Concord.`;
+      const text = `Rockingham County Probate Records, Vol. ${i}, pp. 110–118, Estate of Edward Gilman (${1650 + i}), New Hampshire State Archives, Concord, recording homestead parcels, sawmill shares, and household inventory items.`;
       items.push({
         text,
-        html: `<em>Rockingham County Probate Records</em>, Vol. ${i}, pp. 110–118, Estate of Edward Gilman (${1650 + i}), New Hampshire State Archives, Concord.`,
+        html: `<em>Rockingham County Probate Records</em>, Vol. ${i}, pp. 110–118, Estate of Edward Gilman (${1650 + i}), New Hampshire State Archives, Concord, recording homestead parcels, sawmill shares, and household inventory items.`,
       });
     }
 
-    items.push({
-      text: 'Charles H. Bell, History of the Town of Exeter, New Hampshire (Exeter: J. E. Farwell & Co., 1888), pp. 42–45.',
-      html: 'Charles H. Bell, <em>History of the Town of Exeter, New Hampshire</em> (Exeter: J. E. Farwell &amp; Co., 1888), pp. 42–45.',
-    });
-
+    // Mega-citation #10 with semicolon clauses (> single-page capacity on every trim)
     const clausesPlain: string[] = [];
     const clausesHtml: string[] = [];
-    for (let c = 1; c <= 16; c += 1) {
+    for (let c = 1; c <= 28; c += 1) {
       clausesPlain.push(
         `Old Norfolk County Deeds, Book ${c}, fol. ${c * 12}, recorded 14 October ${1652 + c}, conveying forty acres of upland and marsh along Exeter River bounded by Moses Gilman and John Folsom (FamilySearch FHL Film 00813456${c}, image ${200 + c})`
       );
@@ -229,11 +247,27 @@ describe('Scholarly Endnotes: paginateScholarlyEndnotes', () => {
       html: `${clausesHtml.join('; ')}.`,
     });
 
-    for (let i = 12; i <= 25; i += 1) {
-      const text = `1850 U.S. Federal Census, Allegany County, New York, population schedule, Centerville, p. ${i * 7}, dwelling ${i * 3}, family ${i * 3}, Luther Gilman household; NARA microfilm M432, roll 475.`;
+    // Mega-citation #11 with ONLY comma-separated clauses (no semicolons or periods mid-citation!)
+    const commaOnlyPlain = Array.from(
+      { length: 44 },
+      (_, k) =>
+        `household member ${k + 1} enumerated in 1850 U.S. Federal Census Allegany County New York Centerville dwelling ${40 + k}`
+    ).join(', ');
+    const commaOnlyHtml = Array.from(
+      { length: 44 },
+      (_, k) =>
+        `household member ${k + 1} enumerated in <em>1850 U.S. Federal Census</em> Allegany County New York Centerville dwelling ${40 + k}`
+    ).join(', ');
+    items.push({
+      text: `${commaOnlyPlain}.`,
+      html: `${commaOnlyHtml}.`,
+    });
+
+    for (let i = 12; i <= 32; i += 1) {
+      const text = `1860 U.S. Federal Census, Clinton County, Michigan, population schedule, Dallas Township, p. ${i * 5}, dwelling ${i * 3}, family ${i * 3}, Luther Gilman household; NARA microfilm M653, roll 540, National Archives, Washington.`;
       items.push({
         text,
-        html: `1850 U.S. Federal Census, Allegany County, New York, population schedule, Centerville, p. ${i * 7}, dwelling ${i * 3}, family ${i * 3}, Luther Gilman household; <em>NARA</em> microfilm M432, roll 475.`,
+        html: `1860 U.S. Federal Census, Clinton County, Michigan, population schedule, Dallas Township, p. ${i * 5}, dwelling ${i * 3}, family ${i * 3}, Luther Gilman household; <em>NARA</em> microfilm M653, roll 540, National Archives, Washington.`,
       });
     }
 
@@ -241,7 +275,7 @@ describe('Scholarly Endnotes: paginateScholarlyEndnotes', () => {
       const geom = makeGeom(preset, 590);
       const result = paginateScholarlyEndnotes(items, geom, (it) => it);
 
-      expect(result.pages.length).toBeGreaterThanOrEqual(2);
+      expect(result.pages.length).toBeGreaterThanOrEqual(3);
 
       const seenNums = new Set<number>();
       for (const pg of result.pages) {
@@ -256,15 +290,21 @@ describe('Scholarly Endnotes: paginateScholarlyEndnotes', () => {
       }
       expect(seenNums.size).toBe(items.length);
 
+      const cit10Segs = result.pages.flatMap((p) => p.segments.filter((s) => s.citationNum === 10));
+      expect(cit10Segs.length).toBeGreaterThanOrEqual(2);
+      expect(cit10Segs[0]?.isContinuation).toBe(false);
+      expect(cit10Segs[0]?.continuesToNextPage).toBe(true);
+      expect(cit10Segs[1]?.isContinuation).toBe(true);
+
       const cit11Segs = result.pages.flatMap((p) => p.segments.filter((s) => s.citationNum === 11));
       expect(cit11Segs.length).toBeGreaterThanOrEqual(2);
-      expect(cit11Segs[0]?.isContinuation).toBe(false);
       expect(cit11Segs[0]?.continuesToNextPage).toBe(true);
       expect(cit11Segs[1]?.isContinuation).toBe(true);
+
       expect(result.pages.some((p) => p.subtitle.includes('(cont.)'))).toBe(true);
 
       for (const pg of result.pages) {
-        expect(pg.totalEstimatedLines / pg.maxLinesBudget).toBeGreaterThanOrEqual(0.44);
+        expect(pg.totalEstimatedLines / pg.maxLinesBudget).toBeGreaterThanOrEqual(0.54);
       }
     }
   });
@@ -304,7 +344,7 @@ describe('Index Collation & Uniform K-Page Balanced Partitioner', () => {
     expect(ordinalStreet.letter).toBe('F');
   });
 
-  it('coalesces small dual-section indexes onto a single page when both fit cleanly', () => {
+  it('coalesces small dual-section indexes onto a single page and coalesces sparse branch Personal Names with opening Historic Places', () => {
     const smallEntries: BookIndexEntry[] = [
       { term: 'Gilman, Edward (1617–1653)', category: 'person', pages: [2, 3, 4], principalPages: [2] },
       { term: 'Fostrom, Anders', category: 'person', pages: [12] },
@@ -323,9 +363,36 @@ describe('Index Collation & Uniform K-Page Balanced Partitioner', () => {
     expect(res.pages[0]?.htmlContent).toContain('Index of Historic Places');
     expect(res.pages[0]?.htmlContent).toContain('See also');
     expect(res.pages[0]?.htmlContent).not.toContain('>#<');
+
+    // Branch volume scenario: 15 people + 120 places should coalesce the opening places chunk onto Page 1!
+    const branchEntries: BookIndexEntry[] = [
+      ...Array.from({ length: 15 }, (_, idx) => ({
+        term: `Maat, Ancestor ${idx + 1} (${1840 + idx}–${1910 + idx})`,
+        category: 'person' as const,
+        pages: [10 + idx, 24 + idx],
+        principalPages: [10 + idx],
+      })),
+      ...Array.from({ length: 120 }, (_, idx) => ({
+        term: `Grand Rapids Locality ${idx + 1}, Kent County, Michigan`,
+        category: 'place' as const,
+        pages: [12 + idx, 48 + idx, 96 + idx, 144 + idx],
+        principalPages: [144 + idx],
+      })),
+    ];
+
+    for (const preset of BOOK_TRIM_PRESET_IDS) {
+      const branchGeom = makeGeom(preset, 520);
+      const branchRes = paginateIndexSectionsBalanced(branchEntries, branchGeom);
+      expect(branchRes.pages.length).toBeGreaterThanOrEqual(2);
+      expect(branchRes.pages[0]?.sections).toHaveLength(2);
+      for (const pg of branchRes.pages) {
+        expect(pg.estimatedHeightPt).toBeLessThanOrEqual(pg.budgetHeightPt);
+        expect(pg.estimatedHeightPt / pg.budgetHeightPt).toBeGreaterThanOrEqual(0.5);
+      }
+    }
   });
 
-  it('eliminates 6%–27% trailing index runts and +61px locator overflows across all 6 trim presets via Uniform K-Page Partitioning', () => {
+  it('eliminates trailing index runts and locator overflows across all 6 trim presets via Uniform K-Page Partitioning', () => {
     const entries: BookIndexEntry[] = [];
     const surnames = [
       'Burton',
@@ -339,7 +406,7 @@ describe('Index Collation & Uniform K-Page Balanced Partitioner', () => {
       'Smith',
       'Thing',
     ];
-    for (let i = 0; i < 44; i += 1) {
+    for (let i = 0; i < 52; i += 1) {
       const surname = surnames[i % surnames.length] ?? 'Gilman';
       entries.push({
         term: `${surname}, Ancestor ${i + 1} (${1580 + i}–${1645 + i})`,
@@ -370,7 +437,7 @@ describe('Index Collation & Uniform K-Page Balanced Partitioner', () => {
       'Walden, Caledonia County, Vermont',
       'York County, Maine',
     ];
-    for (let i = 0; i < 70; i += 1) {
+    for (let i = 0; i < 84; i += 1) {
       const base = placePrefixes[i % placePrefixes.length] ?? 'Exeter, New Hampshire';
       const pages = Array.from({ length: 14 }, (_, k) => 5 + i * 2 + k * 19);
       entries.push({
@@ -385,13 +452,13 @@ describe('Index Collation & Uniform K-Page Balanced Partitioner', () => {
       const geom = makeGeom(preset, 610);
       const res = paginateIndexSectionsBalanced(entries, geom);
 
-      expect(res.personEntries).toHaveLength(44);
-      expect(res.placeEntries).toHaveLength(70);
+      expect(res.personEntries).toHaveLength(52);
+      expect(res.placeEntries).toHaveLength(84);
       expect(res.pages.length).toBeGreaterThanOrEqual(3);
 
       for (const pg of res.pages) {
         expect(pg.estimatedHeightPt).toBeLessThanOrEqual(pg.budgetHeightPt);
-        expect(pg.estimatedHeightPt / pg.budgetHeightPt).toBeGreaterThanOrEqual(0.42);
+        expect(pg.estimatedHeightPt / pg.budgetHeightPt).toBeGreaterThanOrEqual(0.48);
         expect(pg.htmlContent).not.toContain('<div class="index-letter">#');
       }
     }
