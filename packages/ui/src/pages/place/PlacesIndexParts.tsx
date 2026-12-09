@@ -1,8 +1,9 @@
 import type { PlaceDirectoryEntry } from '@kinloom/core';
 import type React from 'react';
-import { memo } from 'react';
+import { memo, useEffect, useId, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import atomStyles from '../../components/Atoms.module.css';
+import { useDialogFocusTrap } from '../../hooks/useDialogFocusTrap.js';
 import { cx, joinClasses } from '../../lib/cx.js';
 import type {
   PlaceRegionFilterOption,
@@ -90,6 +91,49 @@ export const PlaceLedgerEntry: React.FC<{
 
 PlaceLedgerEntry.displayName = 'PlaceLedgerEntry';
 
+function attachPlacesMobileScrollLock(): () => void {
+  const html = document.documentElement;
+  const body = document.body;
+  let locked = false;
+  let prevHtmlOverflow = '';
+  let prevBodyOverflow = '';
+
+  const lockScroll = (): void => {
+    if (locked) {
+      return;
+    }
+    prevHtmlOverflow = html.style.overflow;
+    prevBodyOverflow = body.style.overflow;
+    html.style.overflow = 'hidden';
+    body.style.overflow = 'hidden';
+    locked = true;
+  };
+
+  const unlockScroll = (): void => {
+    if (!locked) {
+      return;
+    }
+    html.style.overflow = prevHtmlOverflow;
+    body.style.overflow = prevBodyOverflow;
+    locked = false;
+  };
+
+  const syncLock = (): void => {
+    if (window.innerWidth <= 768) {
+      lockScroll();
+    } else {
+      unlockScroll();
+    }
+  };
+
+  syncLock();
+  window.addEventListener('resize', syncLock, { passive: true });
+  return (): void => {
+    window.removeEventListener('resize', syncLock);
+    unlockScroll();
+  };
+}
+
 export const PlacesIndexToolbar: React.FC<{
   readonly styles: Readonly<Record<string, string>>;
   readonly query: string;
@@ -114,70 +158,213 @@ export const PlacesIndexToolbar: React.FC<{
   onViewChange,
   onRegionChange,
   onClearFilters,
-}) => (
-  <div className={cx(styles, 'places-toolbar')}>
-    <div className={joinClasses(cx(styles, 'places-search-wrap'), 'places-search-bar')}>
-      <input
-        type="search"
-        className={cx(controlStyles, 'search-input')}
-        placeholder={PLACES_SEARCH_PLACEHOLDER}
-        value={query}
-        spellCheck={false}
-        autoComplete="off"
-        onChange={(e) => {
-          onQueryChange(e.target.value);
-        }}
-        aria-label={KINLOOM_VOCABULARY.place.filterAria}
-      />
-    </div>
+}) => {
+  const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false);
+  const filtersPanelId = useId();
+  const toolbarRef = useRef<HTMLDivElement | null>(null);
+  const filtersTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const filtersCloseBtnRef = useRef<HTMLButtonElement | null>(null);
 
-    <div className={cx(styles, 'places-toolbar-controls')}>
-      <div role="group" aria-label="Places directory view" className={cx(styles, 'places-view-segmented')}>
-        {VIEW_MODES.map((mode) => (
-          <button
-            key={mode.id}
-            type="button"
-            className={cx(styles, view === mode.id ? 'places-view-btn is-active' : 'places-view-btn')}
-            aria-pressed={view === mode.id}
-            onClick={() => {
-              onViewChange(mode.id);
+  const filtersDialogRef = useDialogFocusTrap<HTMLDivElement>({
+    open: mobileFiltersOpen,
+    onClose: () => {
+      setMobileFiltersOpen(false);
+    },
+    initialFocusRef: filtersCloseBtnRef,
+  });
+
+  useEffect(() => {
+    if (!mobileFiltersOpen) {
+      return undefined;
+    }
+    const onPointerDown = (e: MouseEvent): void => {
+      if (e.target instanceof Element && e.target.closest('[data-places-filters-backdrop="true"]')) {
+        return;
+      }
+      if (toolbarRef.current && e.target instanceof Node && !toolbarRef.current.contains(e.target)) {
+        setMobileFiltersOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent): void => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        setMobileFiltersOpen(false);
+        filtersTriggerRef.current?.focus();
+      }
+    };
+    document.addEventListener('mousedown', onPointerDown);
+    document.addEventListener('keydown', onKeyDown);
+    return (): void => {
+      document.removeEventListener('mousedown', onPointerDown);
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, [mobileFiltersOpen]);
+
+  useEffect(() => {
+    if (!mobileFiltersOpen || typeof window === 'undefined') {
+      return undefined;
+    }
+    return attachPlacesMobileScrollLock();
+  }, [mobileFiltersOpen]);
+
+  const activeSheetFilterCount = (effectiveRegion !== 'all' ? 1 : 0) + (view !== 'region' ? 1 : 0);
+  const dialogProps = mobileFiltersOpen
+    ? {
+        role: 'dialog' as const,
+        'aria-modal': 'true' as const,
+        'aria-labelledby': `${filtersPanelId}-title`,
+      }
+    : {};
+
+  return (
+    <>
+      {mobileFiltersOpen && (
+        <div
+          className={cx(styles, 'places-filters-backdrop')}
+          data-places-filters-backdrop="true"
+          aria-hidden="true"
+          onMouseDown={(e) => {
+            e.preventDefault();
+          }}
+          onClick={() => {
+            setMobileFiltersOpen(false);
+          }}
+        />
+      )}
+      <div
+        ref={toolbarRef}
+        className={cx(styles, `places-toolbar${mobileFiltersOpen ? ' is-filters-open' : ''}`)}
+      >
+        <div className={joinClasses(cx(styles, 'places-search-wrap'), 'places-search-bar')}>
+          <input
+            type="search"
+            className={cx(controlStyles, 'search-input')}
+            placeholder={PLACES_SEARCH_PLACEHOLDER}
+            value={query}
+            spellCheck={false}
+            autoComplete="off"
+            onChange={(e) => {
+              onQueryChange(e.target.value);
             }}
-          >
-            {mode.label}
-          </button>
-        ))}
-      </div>
+            aria-label={KINLOOM_VOCABULARY.place.filterAria}
+          />
+        </div>
 
-      {view === 'region' && regionFilters.length > 1 && (
-        <select
-          className={cx(styles, 'places-stage-select')}
-          aria-label="Filter places by region"
-          value={effectiveRegion}
-          onChange={(e) => {
-            onRegionChange(e.target.value);
+        <button
+          ref={filtersTriggerRef}
+          type="button"
+          className={joinClasses(
+            cx(controlStyles, 'pill-btn'),
+            cx(
+              styles,
+              `places-filters-toggle-btn${mobileFiltersOpen ? ' active' : ''}${activeSheetFilterCount > 0 ? ' has-active' : ''}`
+            )
+          )}
+          aria-expanded={mobileFiltersOpen}
+          aria-controls={filtersPanelId}
+          aria-label={activeSheetFilterCount > 0 ? `Filters (${activeSheetFilterCount} active)` : 'Filters'}
+          onClick={() => {
+            setMobileFiltersOpen((open) => !open);
           }}
         >
-          <option value="all">All Regions ({directoryCount})</option>
-          {regionFilters.map((opt) => (
-            <option key={opt.id} value={opt.id}>
-              {opt.heading} ({opt.count})
-            </option>
-          ))}
-        </select>
-      )}
-
-      {showClearButton && (
-        <button
-          type="button"
-          className={joinClasses(cx(controlStyles, 'pill-btn'), cx(styles, 'places-clear-btn'))}
-          onClick={onClearFilters}
-        >
-          Clear
+          <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" focusable="false">
+            <path
+              d="M2.5 4h11M4.5 8h7M6.5 12h3"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.6"
+              strokeLinecap="round"
+            />
+          </svg>
+          <span>Filters</span>
+          {activeSheetFilterCount > 0 && (
+            <span
+              className={cx(styles, 'places-filters-badge')}
+              data-active-count={activeSheetFilterCount}
+              aria-hidden="true"
+            >
+              {activeSheetFilterCount}
+            </span>
+          )}
         </button>
-      )}
-    </div>
-  </div>
-);
+
+        <div
+          ref={filtersDialogRef}
+          id={filtersPanelId}
+          {...dialogProps}
+          className={cx(styles, `places-toolbar-controls${mobileFiltersOpen ? ' is-open' : ''}`)}
+          data-filters-open={mobileFiltersOpen ? 'true' : 'false'}
+        >
+          <div className={cx(styles, 'places-filters-sheet-header')}>
+            <span id={`${filtersPanelId}-title`} className={cx(styles, 'places-filters-sheet-title')}>
+              Filter places
+            </span>
+            <button
+              ref={filtersCloseBtnRef}
+              type="button"
+              className={cx(styles, 'places-filters-sheet-close')}
+              aria-label="Close filters"
+              onClick={() => {
+                setMobileFiltersOpen(false);
+                filtersTriggerRef.current?.focus();
+              }}
+            >
+              Done
+            </button>
+          </div>
+
+          <div
+            role="group"
+            aria-label="Places directory view"
+            className={cx(styles, 'places-view-segmented')}
+          >
+            {VIEW_MODES.map((mode) => (
+              <button
+                key={mode.id}
+                type="button"
+                className={cx(styles, view === mode.id ? 'places-view-btn is-active' : 'places-view-btn')}
+                aria-pressed={view === mode.id}
+                onClick={() => {
+                  onViewChange(mode.id);
+                }}
+              >
+                {mode.label}
+              </button>
+            ))}
+          </div>
+
+          {view === 'region' && regionFilters.length > 1 && (
+            <select
+              className={cx(styles, 'places-stage-select')}
+              aria-label="Filter places by region"
+              value={effectiveRegion}
+              onChange={(e) => {
+                onRegionChange(e.target.value);
+              }}
+            >
+              <option value="all">All Regions ({directoryCount})</option>
+              {regionFilters.map((opt) => (
+                <option key={opt.id} value={opt.id}>
+                  {opt.heading} ({opt.count})
+                </option>
+              ))}
+            </select>
+          )}
+
+          {showClearButton && (
+            <button
+              type="button"
+              className={joinClasses(cx(controlStyles, 'pill-btn'), cx(styles, 'places-clear-btn'))}
+              onClick={onClearFilters}
+            >
+              Clear
+            </button>
+          )}
+        </div>
+      </div>
+    </>
+  );
+};
 
 export const PlacesIndexSectionList: React.FC<{
   readonly styles: Readonly<Record<string, string>>;

@@ -60,15 +60,6 @@ export const TopBarGuideMenu: React.FC<TopBarGuideMenuProps> = ({
         onClick={onToggleGuide}
       >
         <span>Guide</span>
-        {totalCount > 0 && completedCount < totalCount && (
-          <span
-            className={cx(topBarStyles, 'topbar-guide-badge')}
-            aria-hidden="true"
-            title={`${completedCount} of ${totalCount} chapters completed`}
-          >
-            {completedCount}/{totalCount}
-          </span>
-        )}
       </button>
       {guideOpen && (
         <div

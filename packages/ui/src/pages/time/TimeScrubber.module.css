@@ -14,15 +14,15 @@
 }
 
 .time-anchor-sheet {
-  padding: 8px 14px 10px;
-  margin-bottom: 12px;
+  padding: 6px 14px 8px;
+  margin-bottom: 8px;
   background: var(--surface-subtle);
   background-clip: padding-box;
   border: var(--border-width-thin) solid var(--border-decorative);
   border-radius: var(--radius-control);
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 4px;
 }
 
 .time-anchor-block {
@@ -83,13 +83,19 @@
   width: 100%;
   appearance: none;
   -webkit-appearance: none;
-  height: 44px;
+  height: 32px;
   margin: 0;
   padding: 0;
   border: 0;
   background: transparent;
   cursor: pointer;
   touch-action: none;
+}
+
+@media (max-width: 768px), (pointer: coarse) {
+  .ink-range-slider {
+    height: 44px;
+  }
 }
 
 .ink-range-slider:focus-visible,

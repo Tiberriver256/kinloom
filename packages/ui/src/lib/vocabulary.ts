@@ -127,7 +127,7 @@ export const KINLOOM_VOCABULARY = {
     filterAria: 'Filter places by name or person',
   },
   time: {
-    lead: 'Slide the year to see where each relative alive in this year stood, their age, and what the wider world was reporting.',
+    lead: 'See where each living relative stood in this year.',
     unlocatedHeadingPrefix: 'Also Alive in',
     unlocatedHeadingSuffix: 'Place Unrecorded',
     unlocatedAria: 'Relatives alive in this year without a documented place',
@@ -151,7 +151,7 @@ export const KINLOOM_VOCABULARY = {
   },
   kinship: {
     heading: 'Kinship Finder',
-    lead: 'Select any two people in the archive to trace their shortest documented kinship path, overlapping years alive, and shared places.',
+    lead: 'Trace documented kinship paths, lifespan overlap, and shared places.',
     familyTreeCta: 'Family Tree →',
     migrationMapCta: 'Migration Map →',
     shortestPathHint: 'Documented family line:',

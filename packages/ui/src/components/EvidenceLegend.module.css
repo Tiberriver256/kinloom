@@ -26,6 +26,15 @@
   touch-action: manipulation;
 }
 
+.evidence-legend-toggle-inline {
+  min-height: auto;
+  padding: 0;
+  gap: 4px;
+  font-size: inherit;
+  line-height: inherit;
+  vertical-align: baseline;
+}
+
 .evidence-legend-toggle-label {
   text-decoration: underline dotted;
   text-underline-offset: 3px;

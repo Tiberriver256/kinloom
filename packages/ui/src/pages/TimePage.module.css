@@ -4,13 +4,13 @@
 .time-page {
   max-width: 1180px;
   margin: 0 auto;
-  padding: 16px 26px 56px;
+  padding: 12px 26px 56px;
 }
 
 .time-folio-header {
   border-bottom: none;
   padding-bottom: 0;
-  margin-bottom: 6px;
+  margin-bottom: 8px;
 }
 
 .time-header-top {
@@ -18,20 +18,27 @@
   flex-wrap: wrap;
   justify-content: space-between;
   align-items: flex-end;
-  gap: 6px 16px;
-  margin-bottom: 4px;
+  gap: 4px 16px;
+  margin-bottom: 0;
 }
 
 .time-header-summary {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 4px;
   font-family: var(--font-ui);
   font-size: var(--text-2xs);
   color: var(--text-secondary);
   font-variant-numeric: tabular-nums;
-  white-space: nowrap;
 }
 
-.time-legend-wrap {
-  margin-bottom: 8px;
+.time-header-sep {
+  color: var(--text-secondary);
+}
+
+.time-legend-panel {
+  margin-bottom: 10px;
 }
 
 .time-error-row {

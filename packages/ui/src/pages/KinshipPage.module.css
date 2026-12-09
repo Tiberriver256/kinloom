@@ -68,11 +68,17 @@
   }
 }
 
+.kinship-page {
+  padding-top: 10px;
+}
+
 .kinship-banner {
-  margin-bottom: 18px;
+  padding-bottom: 8px;
+  margin-bottom: 10px;
 }
 
 .kinship-banner h1 {
+  margin-bottom: 4px;
   text-wrap: balance;
 }
 
@@ -96,23 +102,23 @@
   border: none;
   border-bottom: 1px solid var(--border-decorative);
   border-radius: 0;
-  padding: 0 0 20px;
-  margin-bottom: 22px;
+  padding: 0 0 10px;
+  margin-bottom: 10px;
 }
 
 .kinship-search-row {
   display: flex;
   align-items: center;
   gap: 8px;
-  margin-bottom: 12px;
+  margin-bottom: 6px;
 }
 
 .kinship-search-input {
   flex: 1 1 220px;
   min-width: 0;
   max-width: 360px;
-  min-height: var(--control-height-md);
-  padding: 6px 12px;
+  min-height: 32px;
+  padding: 4px 10px;
   border: var(--border-width-thin) solid var(--border-control);
   border-radius: var(--radius-control);
   background: var(--surface-card);
