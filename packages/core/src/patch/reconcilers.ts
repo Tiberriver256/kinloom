@@ -1,7 +1,5 @@
 import { EVENT_HERO_MEDIA_KINDS } from '../compileArchive.js';
 import {
-  collectLivingNames,
-  compileLivingNamePattern,
   compileLivingNameRegex,
   redactSingleEvent,
   redactSingleNarrative,
@@ -26,17 +24,8 @@ export function reconcileNewlyLivingEntities(state: PatchWorkingState): void {
   }
   const { living } = state.ensurePeopleIndex();
   const newlyLivingEntries = [...state.newlyLivingNamesById.values()];
-  const extraLivingNames = collectLivingNames(
-    newlyLivingEntries.map((entry) => ({
-      is_living: true,
-      full_name: entry.full_name,
-      alt_names: entry.alt_names,
-    }))
-  );
-  const livingPattern =
-    state.mode === 'public'
-      ? compileLivingNamePattern([...new Set([...collectLivingNames(state.people), ...extraLivingNames])])
-      : null;
+  const livingPattern = state.mode === 'public' ? state.getLivingPattern() : null;
+  const unlinkedLivingPattern = state.mode === 'public' ? state.getUnlinkedLivingPattern() : null;
   const sourceLivingPattern =
     state.mode === 'public'
       ? compileLivingNameRegex(
@@ -75,10 +64,13 @@ export function reconcileNewlyLivingEntities(state: PatchWorkingState): void {
       const hitsNewlyLiving =
         (nar.subject_person_id !== undefined && state.newlyLivingPersonIds.has(nar.subject_person_id)) ||
         nar.person_ids.some((pid) => state.newlyLivingPersonIds.has(pid));
-      if (!livingPattern && !hitsNewlyLiving) {
+      if (!hitsNewlyLiving && !unlinkedLivingPattern) {
         return;
       }
-      narratives[i] = redactSingleNarrative(nar, living, livingPattern, state.mode, { clone: true });
+      narratives[i] = redactSingleNarrative(nar, living, livingPattern, state.mode, {
+        clone: true,
+        unlinkedLivingPattern,
+      });
     });
   }
 

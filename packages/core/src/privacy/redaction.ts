@@ -434,6 +434,13 @@ export function filterMediaForPrivacy(
 
 export interface RedactNarrativeOptions {
   clone?: boolean | undefined;
+  /**
+   * Optional pattern used to scrub narratives that do not link any living person ID
+   * (typically compiled with `{ excludeDeceasedNamesakes: true }` so deceased ancestors
+   * sharing a full name with a living descendant are not clobbered to `'Living'`).
+   * Defaults to `livingPattern` when omitted.
+   */
+  unlinkedLivingPattern?: RegExp | null | undefined;
 }
 
 /**
@@ -442,13 +449,15 @@ export interface RedactNarrativeOptions {
  * @remarks
  * Returns an unmodified clone in `'private'` mode. In `'public'` mode, removes living IDs
  * from `subject_person_id` and `person_ids` and scrubs living names from title, summary,
- * and `body_md`.
+ * and `body_md`. Narratives linked to a living person use `livingPattern`; unlinked
+ * narratives use `options.unlinkedLivingPattern` when provided (falling back to
+ * `livingPattern`) so deceased namesakes can be spared.
  *
  * @param narrative - Narrative record to redact.
  * @param livingIds - Set of effective living person IDs.
  * @param livingPattern - Pattern from {@link compileLivingNamePattern}, or `null`.
  * @param mode - Target archive visibility mode (`'public'` or `'private'`).
- * @param options - Optional cloning control.
+ * @param options - Optional cloning and unlinked-narrative scrubbing pattern controls.
  * @returns Redacted narrative record.
  */
 export function redactSingleNarrative(
@@ -472,12 +481,18 @@ export function redactSingleNarrative(
   if (hasLivingPerson) {
     copy.person_ids = copy.person_ids.filter((pid) => !livingIds.has(pid));
   }
-  if (livingPattern) {
-    copy.title = scrubLivingNames(copy.title, livingPattern);
+  const effectivePattern =
+    hasLivingSubject || hasLivingPerson
+      ? livingPattern
+      : options?.unlinkedLivingPattern !== undefined
+        ? options.unlinkedLivingPattern
+        : livingPattern;
+  if (effectivePattern) {
+    copy.title = scrubLivingNames(copy.title, effectivePattern);
     if (copy.summary) {
-      copy.summary = scrubLivingNames(copy.summary, livingPattern);
+      copy.summary = scrubLivingNames(copy.summary, effectivePattern);
     }
-    copy.body_md = scrubLivingNames(copy.body_md, livingPattern);
+    copy.body_md = scrubLivingNames(copy.body_md, effectivePattern);
   }
   return copy;
 }
@@ -489,7 +504,7 @@ export function redactSingleNarrative(
  * @param livingIds - Set of effective living person IDs.
  * @param livingPattern - Pattern from {@link compileLivingNamePattern}, or `null`.
  * @param mode - Target archive visibility mode (`'public'` or `'private'`).
- * @param options - Optional `cloneInputs` flag (default `true`).
+ * @param options - Optional `cloneInputs` flag (default `true`) and `unlinkedLivingPattern`.
  * @returns Array of privacy-filtered narratives.
  */
 export function filterNarrativesForPrivacy(
@@ -497,10 +512,14 @@ export function filterNarrativesForPrivacy(
   livingIds: ReadonlySet<string>,
   livingPattern: RegExp | null,
   mode: BuildMode,
-  options?: { cloneInputs?: boolean | undefined }
+  options?: { cloneInputs?: boolean | undefined; unlinkedLivingPattern?: RegExp | null | undefined }
 ): Narrative[] {
   const clone = options?.cloneInputs ?? true;
-  return narratives.map((n) => redactSingleNarrative(n, livingIds, livingPattern, mode, { clone }));
+  const redactOpts: RedactNarrativeOptions =
+    options?.unlinkedLivingPattern !== undefined
+      ? { clone, unlinkedLivingPattern: options.unlinkedLivingPattern }
+      : { clone };
+  return narratives.map((n) => redactSingleNarrative(n, livingIds, livingPattern, mode, redactOpts));
 }
 
 export interface RedactSourceOptions {

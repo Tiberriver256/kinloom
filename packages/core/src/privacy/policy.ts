@@ -156,27 +156,58 @@ export function resolveEffectiveLiving(
   return false;
 }
 
+export interface CollectLivingNamesOptions {
+  /**
+   * When `true`, exclude any living name that matches (case-insensitively) a deceased
+   * person's `full_name` or `alt_names` in `people`.
+   */
+  excludeDeceasedNamesakes?: boolean | undefined;
+}
+
 /**
  * Collects unique non-placeholder full and alternate names for living people, longest first.
  *
  * @param people - Person records to scan for living names.
+ * @param options - Optional filtering controls (e.g. `excludeDeceasedNamesakes`).
  * @returns Deduplicated array of living-person name strings ordered longest-first for regex scrubbing.
  */
 export function collectLivingNames(
-  people: readonly Pick<RawPerson, 'is_living' | 'full_name' | 'alt_names'>[]
+  people: readonly Pick<RawPerson, 'is_living' | 'full_name' | 'alt_names'>[],
+  options?: CollectLivingNamesOptions
 ): string[] {
+  let deceasedNamesLower: Set<string> | null = null;
+  if (options?.excludeDeceasedNamesakes) {
+    deceasedNamesLower = new Set<string>();
+    for (const p of people) {
+      if (p.is_living) {
+        continue;
+      }
+      const full = p.full_name.trim();
+      if (full) {
+        deceasedNamesLower.add(full.toLowerCase());
+      }
+      for (const alt of p.alt_names) {
+        const trimmed = alt.trim();
+        if (trimmed) {
+          deceasedNamesLower.add(trimmed.toLowerCase());
+        }
+      }
+    }
+  }
   const names = new Set<string>();
   for (const p of people) {
     if (!p.is_living) {
       continue;
     }
     const full = p.full_name.trim();
-    if (full && full.toLowerCase() !== 'living') {
+    const fullLower = full.toLowerCase();
+    if (full && fullLower !== 'living' && !deceasedNamesLower?.has(fullLower)) {
       names.add(full);
     }
     for (const alt of p.alt_names) {
       const trimmed = alt.trim();
-      if (trimmed && trimmed.toLowerCase() !== 'living') {
+      const trimmedLower = trimmed.toLowerCase();
+      if (trimmed && trimmedLower !== 'living' && !deceasedNamesLower?.has(trimmedLower)) {
         names.add(trimmed);
       }
     }

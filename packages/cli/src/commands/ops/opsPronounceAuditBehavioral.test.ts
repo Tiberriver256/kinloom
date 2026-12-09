@@ -2452,8 +2452,8 @@ describe('stagedOverlaps loader, verify checks, and verify mediaCheck behavioral
       makePerson({ id: 'p_martin', full_name: 'Martin Vance', birth_edtf: '1880', death_edtf: '1950' }),
       makePerson({
         id: 'p_living',
-        full_name: 'Evelyn Claire Riverstone',
-        given_name: 'Evelyn Claire',
+        full_name: 'Evelyn Riverstone',
+        given_name: 'Evelyn',
         surname: 'Riverstone',
         birth_edtf: '1992',
         death_edtf: '',
@@ -2529,7 +2529,22 @@ describe('stagedOverlaps loader, verify checks, and verify mediaCheck behavioral
         source_ids: ['src_1'],
       },
     ];
-    const livingScan = scanPublicLivingNames({
+    // 1. Unredacted exact-name detection when precomputed public narratives contain a leaked living name.
+    const livingScanUnredacted = scanPublicLivingNames({
+      people,
+      events: [],
+      sources,
+      media: [],
+      narratives,
+      precomputedPublicNarratives: narratives,
+      privacy: { livingCutoffYears: 110, referenceYear: 2026 },
+    });
+    expect(livingScanUnredacted.ok).toBe(false);
+    expect(livingScanUnredacted.hits.some((h) => h.location === 'narrative:nar_a:title')).toBe(true);
+
+    // 2. When precomputedPublicNarratives is omitted and there is no deceased namesake,
+    // public narrative filtering scrubs the unlinked living name cleanly.
+    const livingScanScrubbed = scanPublicLivingNames({
       people,
       events: [],
       sources,
@@ -2537,8 +2552,33 @@ describe('stagedOverlaps loader, verify checks, and verify mediaCheck behavioral
       narratives,
       privacy: { livingCutoffYears: 110, referenceYear: 2026 },
     });
-    expect(livingScan.ok).toBe(false);
-    expect(livingScan.hits.some((h) => h.location === 'narrative:nar_a:title')).toBe(true);
+    expect(livingScanScrubbed.ok).toBe(true);
+    expect(livingScanScrubbed.hits).toEqual([]);
+
+    // 3. When a deceased namesake exists, public narrative filtering spares the shared name in
+    // unlinked narratives while scanPublicLivingNames still flags the ambiguous exact-name collision.
+    const peopleWithDeceasedNamesake: RawPerson[] = [
+      ...people,
+      makePerson({
+        id: 'p_evelyn_dec',
+        full_name: 'Evelyn Riverstone',
+        given_name: 'Evelyn',
+        surname: 'Riverstone',
+        birth_edtf: '1860',
+        death_edtf: '1930',
+        is_living: false,
+      }),
+    ];
+    const livingScanNamesake = scanPublicLivingNames({
+      people: peopleWithDeceasedNamesake,
+      events: [],
+      sources,
+      media: [],
+      narratives,
+      privacy: { livingCutoffYears: 110, referenceYear: 2026 },
+    });
+    expect(livingScanNamesake.ok).toBe(false);
+    expect(livingScanNamesake.hits.some((h) => h.location === 'narrative:nar_a:title')).toBe(true);
   });
 
   it('verifies media files on disk including external URLs, traversal segments, directories, empty files, and valid files', async () => {
