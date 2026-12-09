@@ -321,8 +321,10 @@ export {
   createMockBookPublisherAdapter,
   DEFAULT_MAX_VOLUME_PAGES,
   DEFAULT_TARGET_VOLUME_PAGES,
+  DEFAULT_UNPROBED_IMAGE_BYTES,
   doesPersonMatchLineageSection,
   encodePdfLiteralString,
+  estimateRenderableImageBytes,
   evaluateImageDpi,
   filterBundleForBookVolume,
   HARDCOVER_WRAP_ALLOWANCE_IN,
@@ -339,6 +341,7 @@ export {
   LULU_SANDBOX_BASE_URL,
   type LuluBookPublisherOptions,
   MAX_HARDCOVER_PAGES,
+  MAX_VOLUME_MEDIA_BYTES,
   MIN_HARDCOVER_PAGES,
   MM_PER_INCH,
   type MockBookPublisherOptions,
@@ -367,6 +370,7 @@ export {
   signLuluWebhookHmacHex,
   sortPeopleOldestToYoungest,
   stampPdfPrepressBoxes,
+  TARGET_VOLUME_MEDIA_BYTES,
   verifyLuluWebhookHmac,
 } from './plugins/bookPublishing.js';
 export {
