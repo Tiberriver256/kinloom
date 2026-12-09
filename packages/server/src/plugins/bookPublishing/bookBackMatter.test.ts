@@ -581,4 +581,108 @@ describe('Index Collation & Uniform K-Page Balanced Partitioner', () => {
     expect(compactPages.length).toBeGreaterThanOrEqual(2);
     expect(compactPages.reduce((sum, p) => sum + p.items.length, 0)).toBe(places.length);
   });
+
+  it('handles gazetteer orphan-card donation, oversized single row, and Pass-2 endnote splitting across long italic spans', () => {
+    // 1. Gazetteer pagination with an oversized single card row and odd card count triggering orphan donation
+    const oversizedPlaces: GazetteerPlaceInput[] = [
+      {
+        id: 'plc_mega',
+        name: 'Riverbend Mega Township',
+        full_name: 'Riverbend Mega Township, Kent County, Michigan, United States',
+        place_type: 'town',
+        lat: 42.9,
+        lng: -85.6,
+        summary: 'Extended historical gazetteer survey covering land patents and township records. '.repeat(
+          28
+        ),
+      },
+      ...Array.from({ length: 11 }, (_, idx) => ({
+        id: `plc_g_${idx}`,
+        name: `Township ${idx + 1}`,
+        full_name: `Township ${idx + 1}, Kent County, Michigan`,
+        place_type: 'town',
+        lat: 42.8 + idx * 0.01,
+        lng: -85.5,
+        summary: `Historical locality summary ${idx + 1} for Sidney Jones and Alex Garcia records.`,
+      })),
+    ];
+    const gazPages = paginateGazetteerByRowHeight(oversizedPlaces, makeGeom('trade-6x9', 220));
+    expect(gazPages.length).toBeGreaterThanOrEqual(2);
+    expect(gazPages.flatMap((p) => p.items)).toHaveLength(12);
+
+    // 2. splitCitationHtmlAtClauseBoundary Pass 2 fallback: long unbreakable <em>...</em> spanning the tail window
+    const longEmTail = `<em>${'UnbreakableItalicArchivalTitleSegment '.repeat(35)}</em>`;
+    const splitRes = splitCitationHtmlAtClauseBoundary(
+      `Lead archival citation clause for Sidney Jones; ${longEmTail} trailing note.`,
+      '1. ',
+      42,
+      14,
+      1
+    );
+    expect(splitRes).not.toBeNull();
+    expect(splitRes?.part1Html).toContain('Lead archival citation');
+    expect(splitRes?.part2Html).toContain('<em>');
+
+    // 3. Single massive endnote spanning >2 pages triggers single-citation continuation subtitle (`Citations 1–1 (cont.) of 1`)
+    const megaSource: SourceRecord = {
+      id: 'src_mega',
+      source_type: 'original',
+      citation: Array.from(
+        { length: 45 },
+        (_, idx) =>
+          `Kent County Deed Liber ${idx + 1}, folio ${100 + idx}, Sidney Jones grant in Riverbend Township`
+      ).join('; '),
+      repository: 'State Archives of Michigan',
+    };
+    const endnoteOut = paginateScholarlyEndnotes([megaSource], makeGeom('trade-6x9', 120));
+    expect(endnoteOut.pages.length).toBeGreaterThanOrEqual(2);
+    expect(endnoteOut.pages[1]?.subtitle).toContain('1–1 (cont.)');
+
+    // 4. splitArchivalPlateCaption across all delimiter tiers (colon, dash, semicolon, period, comma, word-fallback, unbroken-fallback)
+    expect(
+      splitArchivalPlateCaption(
+        'Riverbend Township Homestead Photograph: taken from the south meadow facing the timber barn and orchard in late autumn 1894'
+      ).title
+    ).toBe('Riverbend Township Homestead Photograph');
+    expect(
+      splitArchivalPlateCaption(
+        'Riverbend Township Homestead Photograph — taken from the south meadow facing the timber barn and orchard in late autumn 1894'
+      ).title
+    ).toBe('Riverbend Township Homestead Photograph');
+    expect(
+      splitArchivalPlateCaption(
+        'Riverbend Township Homestead Photograph; taken from the south meadow facing the timber barn and orchard in late autumn 1894'
+      ).title
+    ).toBe('Riverbend Township Homestead Photograph');
+    expect(
+      splitArchivalPlateCaption(
+        'Riverbend Township Homestead Photograph. Taken from the south meadow facing the timber barn and orchard in late autumn 1894'
+      ).title
+    ).toBe('Riverbend Township Homestead Photograph');
+    expect(
+      splitArchivalPlateCaption(
+        'Riverbend Township Homestead Photograph, Kent County, Michigan, taken from the south meadow facing the timber barn in 1894'
+      ).context
+    ).toContain('1894');
+    expect(
+      splitArchivalPlateCaption(
+        'Riverbend Township Homestead Photograph taken from the south meadow facing the timber barn and orchard during late autumn harvest 1894'
+      ).context.length
+    ).toBeGreaterThan(10);
+    expect(splitArchivalPlateCaption('A'.repeat(110)).title.length).toBe(88);
+
+    // 5. defaultFormatter fallback for plain { citation } object & raw string items + resolveIndexCollationKey ordinals & numeric fallback
+    const mixedEndnotes = paginateScholarlyEndnotes(
+      [
+        { citation: 'Plain citation object for Sidney Jones' },
+        'Bare archival string citation',
+      ] as unknown as SourceRecord[],
+      makeGeom('trade-6x9', 120)
+    );
+    expect(mixedEndnotes.pages[0]?.htmlContent).toContain('Plain citation object');
+    expect(mixedEndnotes.pages[0]?.htmlContent).toContain('Bare archival string citation');
+    expect(resolveIndexCollationKey('4th Street NW', 'place').letter).toBe('F');
+    expect(resolveIndexCollationKey('1945', 'place').letter).toBe('#');
+    expect(resolveIndexCollationKey('"Quoted Place"', 'place').letter).toBe('Q');
+  });
 });
