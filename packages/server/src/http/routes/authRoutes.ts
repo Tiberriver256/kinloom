@@ -426,6 +426,10 @@ export function createAuthRouteHandler(deps: AuthRouteHandlerDeps): HttpRouteHan
       }
 
       // Already-authenticated members and active invite guests bypass the invite gate straight to the destination route.
+      // Trade-off: for an active `invite_viewer`, bypassing before inspecting the new token intentionally avoids extra
+      // DB lookups or burning invite uses and keeps the existing guest cookie unchanged (even if the new link is a fresh
+      // 30-day invite or a revoked invite). Once the current pass expires or is revoked, `auth.principal.kind` becomes
+      // `'anonymous'` and opening a fresh invite link lands on the gate to redeem the new token normally.
       if (auth.principal.kind === 'user' || auth.principal.kind === 'invite_viewer') {
         const res = redirectResponse(nextPath);
         res.headers.set('referrer-policy', 'no-referrer');
