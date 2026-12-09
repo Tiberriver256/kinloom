@@ -180,13 +180,13 @@ describe('ExplorerTopBar mobile & account menu behavior', () => {
 
     const menu = container.querySelector('.topbar-account-menu');
     expect(menu?.textContent).toContain('Morgan Reid');
-    expect(menu?.textContent).toContain('Reading Room');
+    expect(menu?.textContent).toContain('Sources');
     expect(menu?.textContent).toContain('Revision History');
     expect(menu?.textContent).toContain('Site Administration');
     expect(menu?.textContent).toContain('Sign Out');
 
     const sourcesItem = [...(menu?.querySelectorAll('button') ?? [])].find(
-      (b) => b.textContent?.trim() === 'Reading Room'
+      (b) => b.textContent?.trim() === 'Sources'
     );
     act(() => {
       sourcesItem?.click();
@@ -215,7 +215,7 @@ describe('ExplorerTopBar mobile & account menu behavior', () => {
     });
 
     const menu = container.querySelector('.topbar-account-menu');
-    expect(menu?.textContent).toContain('Reading Room');
+    expect(menu?.textContent).toContain('Sources');
     expect(menu?.textContent).toContain('Evidence & Sources');
     expect(menu?.textContent).toContain('Kinship Finder');
     expect(menu?.textContent).not.toContain('Sign Out');
@@ -338,7 +338,7 @@ describe('ExplorerTopBar mobile & account menu behavior', () => {
     expect(archiveBtn?.className).toContain('topbar-menu-active-mobile');
     expect(kinshipView.container.querySelectorAll('nav[aria-label="Primary"] a.nav-axis')).toHaveLength(0);
     const readingRoomBtn = [...kinshipView.container.querySelectorAll('header button')].find(
-      (b) => b.textContent?.trim() === 'Reading Room'
+      (b) => b.textContent?.trim() === 'Sources'
     );
     expect(readingRoomBtn?.className).toContain('topbar-utility-btn');
     expect(readingRoomBtn?.className).not.toContain('nav-pill ');

@@ -119,7 +119,7 @@ Stateful asynchronous UI flows run as explicit XState v5 actors exported from `p
 - `entityEditorMachine` (aliased as `wikiEditorMachine`): Drives entity edit, save, delete, `409 Conflict` detection, reload-latest, and merge resolution.
 - `mediaUploadMachine`: Coordinates client-side SHA-256 hashing (`defaultHashFileSha256`), file upload (`defaultUploadMediaActor`), and entity attachment (`defaultAttachMediaActor`).
 
-### Archival media components
+### Photo and document media components
 
 All archive photography and person avatars render through two deterministic media components in `packages/ui/src/components/Atoms.tsx`:
 

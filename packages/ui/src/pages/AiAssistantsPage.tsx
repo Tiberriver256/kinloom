@@ -209,7 +209,7 @@ export const AiAssistantsPage: React.FC = () => {
       <h1 className={styles['title']}>Use This Archive with an AI Assistant</h1>
       <p className={styles['lead']}>
         You can connect {archiveTitle} to Claude, ChatGPT, Grok, Meta Muse, or Gemini CLI to ask questions
-        about ancestors, historical places, and primary sources in plain English.
+        about ancestors, historical places, and original or derivative sources in plain English.
       </p>
 
       <div className={styles['privacyCallout']} role="note">

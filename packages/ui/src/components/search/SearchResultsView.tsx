@@ -104,7 +104,7 @@ export const SearchPreviewPanel: React.FC<{
       <div
         className={cx(searchModalStyles, 'global-search-preview-actions')}
         role="group"
-        aria-label="Quick navigation shortcuts"
+        aria-label="Navigation shortcuts"
       >
         {previewSlip.actions.map((action) => (
           <button

@@ -926,7 +926,7 @@ describe('Reading Room calm orientation copy and ArrowLeft / ArrowRight step nav
     await waitFor(() => mounted.container.querySelector('[data-testid="tutorial-modal"]') !== null);
     const modal = mounted.container.querySelector<HTMLDialogElement>('[data-testid="tutorial-modal"]');
     expect(modal).not.toBeNull();
-    expect(modal?.textContent).toContain('Reading Room');
+    expect(modal?.textContent).toContain('Archive Guide');
     expect(modal?.textContent).toContain('Calm, step-by-step orientation');
     expect(modal?.textContent).not.toContain('permissions');
     expect(modal?.textContent).toContain('Step 1 of 2');

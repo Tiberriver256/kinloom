@@ -76,6 +76,7 @@ export const BookPublishingKpiGrid: React.FC<BookPublishingKpiGridProps> = ({
         </strong>{' '}
         Bind <code>{'"browser": { "binding": "BROWSER" }'}</code> with{' '}
         <code>{'compatibility_date >= "2026-03-24"'}</code> in <code>wrangler.jsonc</code> (for{' '}
+        {/* check-prose-disable-next-line -- Cloudflare Browser Rendering product name ("Quick Actions") */}
         <code>env.BROWSER</code> Quick Actions), or add your <strong>Cloudflare Account ID</strong> and{' '}
         <strong>Cloudflare Browser Rendering API Token</strong> in{' '}
         <strong>Plugins &amp; Publishing → Archival Book Publishing</strong> to compile print-ready hardcover
@@ -86,6 +87,7 @@ export const BookPublishingKpiGrid: React.FC<BookPublishingKpiGridProps> = ({
     {status.pdf_renderer === 'cloudflare-browser-binding' && (
       <div className={cx(styles, 'bp-info-box')} role="status" data-testid="bp-native-browser-binding-notice">
         <strong>Native Worker Browser binding active (env.BROWSER):</strong> Print-ready PDFs render directly
+        {/* check-prose-disable-next-line -- Cloudflare Browser Rendering product name ("Quick Actions") */}
         through Cloudflare Browser Run Quick Actions (<code>{"env.BROWSER.quickAction('pdf', ...)"}</code>,{' '}
         <code>{'compatibility_date >= "2026-03-24"'}</code>) — no API token configuration required.
       </div>

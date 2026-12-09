@@ -199,7 +199,7 @@ export const AuthInviteHelperPanel: React.FC<AuthInviteHelperPanelProps> = ({
               Family invite link or code
             </label>
             <span id={inviteHintId} className={cx(wikiAuthStyles, 'wiki-field-hint')}>
-              Paste the full link from your family message or just the invite code.
+              Paste the full link from your family message or the invite code.
             </span>
             <input
               ref={inviteInputRef}

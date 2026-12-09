@@ -272,7 +272,7 @@ export const TutorialModalHeader: React.FC<TutorialModalHeaderProps> = ({
       <div className={cx(styles, 'tutorial-header-top')}>
         <div className={cx(styles, 'tutorial-header-meta')}>
           <span className={cx(styles, 'tutorial-eyebrow')}>
-            Reading Room · {completedCount} of {totalCount} complete
+            Archive Guide · {completedCount} of {totalCount} complete
           </span>
           <h2 id={titleId} className={cx(styles, 'tutorial-title')}>
             Kinloom Archive Guide
