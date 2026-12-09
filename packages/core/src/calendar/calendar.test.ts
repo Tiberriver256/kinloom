@@ -188,6 +188,75 @@ describe('extractCalendarMilestones', () => {
     });
     expect(onlyBirthdays.map((m) => m.category)).toEqual(['birthday']);
   });
+
+  it('handles fallback names, skipped Living placeholders, event scopes/kinds, keyword titles, and missing participants', () => {
+    const fallbackNamePerson = makePerson({
+      id: 'p-fallback',
+      slug: 'zhang-wei-elder',
+      full_name: '   ',
+      given_name: 'Zhang',
+      surname: 'Wei',
+      birth_edtf: '1890-01-31',
+      death_edtf: '1960-12-31',
+    });
+    const livingPlaceholder = makePerson({
+      id: 'p-placeholder',
+      slug: 'living-placeholder',
+      full_name: 'Living',
+      given_name: 'Living',
+      surname: '',
+      is_living: false,
+      birth_edtf: '1850-03-10',
+      death_edtf: '1920-03-10',
+    });
+    const worldEvent = makeEvent({
+      id: 'e-world',
+      title: 'Royal Wedding',
+      scope: 'global',
+      category: 'marriage',
+      edtf_date: '1911-06-22',
+      participants: [],
+    });
+    const spanEvent = makeEvent({
+      id: 'e-span',
+      title: 'Family Anniversary Span',
+      event_kind: 'context_span',
+      category: 'anniversary',
+      edtf_date: '1912-06-22',
+      participants: [],
+    });
+    const keywordNoParticipant = makeEvent({
+      id: 'e-keyword',
+      title: 'Golden Wedding Celebration',
+      category: 'community',
+      edtf_date: '1935-06-20',
+      summary: '   ',
+      participants: [],
+    });
+    const blankTitleEvent = makeEvent({
+      id: 'e-blank-title',
+      title: '   ',
+      category: 'marriage',
+      edtf_date: '1936-06-20',
+      participants: [],
+    });
+
+    const milestones = extractCalendarMilestones({
+      people: [fallbackNamePerson, livingPlaceholder],
+      events: [worldEvent, spanEvent, keywordNoParticipant, blankTitleEvent],
+      referenceYear: 2026,
+      categories: [],
+    });
+
+    expect(milestones.map((m) => m.id)).toEqual([
+      'birthday-p-fallback',
+      'anniversary-e-keyword',
+      'memorial-p-fallback',
+    ]);
+    expect(milestones[0]?.title).toBe("Zhang Wei's Birthday");
+    expect(milestones[1]?.canonicalPath).toBe('/');
+    expect(milestones[1]?.summary).toBe('Golden Wedding Celebration (1935-06-20)');
+  });
 });
 
 describe('extractUpcomingMilestones', () => {
@@ -229,6 +298,34 @@ describe('extractUpcomingMilestones', () => {
       { id: 'birthday-p-dec', date: '2026-12-28', display: 'Dec 28' },
       { id: 'birthday-p-jan', date: '2027-01-04', display: 'Jan 4' },
     ]);
+  });
+
+  it('skips Feb 29 in non-leap years, includes it in leap years, and sorts same-day milestones deterministically', () => {
+    const leapPerson = makePerson({
+      id: 'p-leap',
+      slug: 'leap-ancestor',
+      full_name: 'Clara Jones',
+      birth_edtf: '1880-02-29',
+      death_edtf: '1940-02-29',
+    });
+
+    const nonLeap = extractUpcomingMilestones({
+      people: [leapPerson],
+      events: [],
+      referenceYear: 2026,
+      fromDate: new Date(Date.UTC(2026, 1, 25)),
+    });
+    expect(nonLeap).toEqual([]);
+
+    const leap = extractUpcomingMilestones({
+      people: [leapPerson],
+      events: [],
+      referenceYear: 2028,
+      fromDate: new Date(Date.UTC(2028, 1, 25)),
+      windowDays: 10,
+    });
+    expect(leap.map((m) => m.id)).toEqual(['birthday-p-leap', 'memorial-p-leap']);
+    expect(leap[0]?.occurrenceDate).toBe('2028-02-29');
   });
 });
 
@@ -272,8 +369,75 @@ describe('serializeMilestonesToIcs', () => {
     }
   });
 
+  it('handles month-end/year-end DTEND rollover, fallback origin/host/name, default dtstamp, and relative paths', () => {
+    const ics = serializeMilestonesToIcs(
+      [
+        {
+          id: 'birthday-jan31',
+          category: 'birthday',
+          title: 'Jan End',
+          summary: 'Born 1884-01-31',
+          month: 1,
+          day: 31,
+          originYear: 1884,
+          edtfDate: '1884-01-31',
+          personIds: ['p-1'],
+          canonicalPath: 'person/jan-end',
+          isLiving: false,
+        },
+        {
+          id: 'memorial-dec31',
+          category: 'memorial',
+          title: 'Dec End',
+          summary: 'Passed away 1899-12-31',
+          month: 12,
+          day: 31,
+          originYear: 1899,
+          edtfDate: '1899-12-31',
+          personIds: ['p-2'],
+          canonicalPath: '/person/dec-end',
+          isLiving: false,
+        },
+      ],
+      {
+        calendarName: '   ',
+        siteOrigin: 'not-a-valid-origin',
+      }
+    );
+
+    expect(ics).toContain('X-WR-CALNAME:Family Archive Milestones\r\n');
+    expect(ics).toContain('DTSTAMP:20260101T000000Z\r\n');
+    expect(ics).toContain('UID:kinloom-birthday-jan31@kinloom.local\r\n');
+    expect(ics).toContain('DTEND;VALUE=DATE:18840201\r\n');
+    expect(ics).toContain('DTEND;VALUE=DATE:19000101\r\n');
+    expect(ics).toContain('URL:not-a-valid-origin/person/jan-end\r\n');
+
+    const emptyOriginIcs = serializeMilestonesToIcs(
+      [
+        {
+          id: 'birthday-empty-origin',
+          category: 'birthday',
+          title: 'Empty Origin',
+          summary: 'Born 1900-05-05',
+          month: 5,
+          day: 5,
+          originYear: 1900,
+          edtfDate: '1900-05-05',
+          personIds: ['p-3'],
+          canonicalPath: 'person/empty-origin',
+          isLiving: false,
+        },
+      ],
+      {
+        calendarName: 'Test',
+        siteOrigin: '   ',
+      }
+    );
+    expect(emptyOriginIcs).toContain('URL:/person/empty-origin\r\n');
+  });
+
   it('escapes RFC 5545 special characters and folds long UTF-8 lines safely', () => {
-    expect(escapeIcsText('a\\b;c,d\ne')).toBe('a\\\\b\\;c\\,d\\ne');
+    expect(escapeIcsText('a\\b;c,d\r\ne\rf\ng')).toBe('a\\\\b\\;c\\,d\\ne\\nf\\ng');
     const longLine = `SUMMARY:${'A'.repeat(120)}`;
     const folded = foldIcsLine(longLine);
     expect(folded).toContain('\r\n ');

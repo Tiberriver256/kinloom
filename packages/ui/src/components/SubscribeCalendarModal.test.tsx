@@ -60,6 +60,16 @@ describe('buildCalendarFeedUrls', () => {
     expect(res.webcalUrl).toBe(
       'webcal://archive.example.org/api/calendar/milestones.ics?token=abc&categories=birthday%2Cmemorial&include_living=1'
     );
+
+    // Invalid baseFeedUrl falls back safely to window.location.origin and strips query params when all selected
+    const fallback = buildCalendarFeedUrls({
+      baseFeedUrl: ':::invalid-url:::',
+      categories: ['birthday', 'anniversary', 'memorial'],
+      includeLiving: false,
+    });
+    expect(fallback.httpsUrl).toContain('/api/calendar/milestones.ics');
+    expect(fallback.httpsUrl).not.toContain('categories=');
+    expect(fallback.httpsUrl).not.toContain('include_living=');
   });
 });
 
@@ -279,6 +289,93 @@ describe('SubscribeCalendarModal', () => {
       rotateBtn?.click();
     });
     expect(document.querySelector('[role="alert"]')?.textContent).toContain('Rotate failed');
+
+    await act(async () => {
+      root.unmount();
+    });
+  });
+
+  it('guards minimum 1 selected category, handles re-checking, clipboard failure, input focus, and backdrop close', async () => {
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const root = createRoot(container);
+    const onClose = vi.fn();
+
+    const dataSource: ArchiveDataSource = {
+      async loadArchive() {
+        return { bundle: makeBundle('public'), etag: null, notModified: false };
+      },
+      async loadReadings() {
+        return null;
+      },
+      getCalendarToken: vi.fn().mockRejectedValue('non-error-failure'),
+      rotateCalendarToken: vi.fn().mockRejectedValue('non-error-rotate'),
+    };
+
+    const writeText = vi.fn().mockRejectedValue(new Error('Clipboard denied'));
+    Object.defineProperty(navigator, 'clipboard', {
+      value: { writeText },
+      configurable: true,
+    });
+
+    await act(async () => {
+      root.render(
+        <ArchiveDataProvider
+          siteConfig={SITE_CONFIG}
+          dataSource={dataSource}
+          initialBundle={makeBundle('public')}
+        >
+          <SubscribeCalendarModal open={true} onClose={onClose} />
+        </ArchiveDataProvider>
+      );
+    });
+
+    const modal = document.querySelector('[data-testid="subscribe-calendar-modal"]');
+    const checkboxes = modal?.querySelectorAll<HTMLInputElement>('input[type="checkbox"]') ?? [];
+
+    // Uncheck Anniversaries and Memorials, then attempt to uncheck Birthdays (last remaining stays checked)
+    await act(async () => {
+      checkboxes[1]?.click();
+    });
+    await act(async () => {
+      checkboxes[2]?.click();
+    });
+    await act(async () => {
+      checkboxes[0]?.click();
+    });
+    expect(checkboxes[0]?.checked).toBe(true);
+
+    // Re-check Memorials
+    await act(async () => {
+      checkboxes[2]?.click();
+    });
+    expect(checkboxes[2]?.checked).toBe(true);
+
+    // Focus input triggers select()
+    const input = modal?.querySelector<HTMLInputElement>('input[type="text"]');
+    const selectSpy = vi.spyOn(input as HTMLInputElement, 'select');
+    await act(async () => {
+      input?.focus();
+    });
+    expect(selectSpy).toHaveBeenCalled();
+
+    // Clipboard rejection shows fallback status message
+    const copyBtn = Array.from(modal?.querySelectorAll('button') ?? []).find(
+      (b) => b.textContent?.trim() === 'Copy Link'
+    );
+    await act(async () => {
+      copyBtn?.click();
+    });
+    expect(document.querySelector('output')?.textContent).toContain('Select the link field');
+
+    // Backdrop dismiss calls onClose
+    const backdropDismiss = document.querySelector<HTMLButtonElement>(
+      'button[aria-label="Close calendar subscription dialog"]'
+    );
+    await act(async () => {
+      backdropDismiss?.click();
+    });
+    expect(onClose).toHaveBeenCalledTimes(1);
 
     await act(async () => {
       root.unmount();

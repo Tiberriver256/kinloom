@@ -1,6 +1,7 @@
 import { type KinloomSiteConfig, KinloomSiteConfigSchema } from '@kinloom/core';
 import { describe, expect, it } from 'vitest';
 import { createInMemoryServerPorts } from '../../adapters/inMemory.js';
+import { sha256Hex } from '../../crypto.js';
 import { signCalendarToken, verifyCalendarToken } from '../../services/calendarToken.js';
 import { createKinloomServer } from '../router.js';
 import { PROD_SESSION_COOKIE_NAME, signSessionToken } from '../session.js';
@@ -205,6 +206,68 @@ describe('calendarToken verification', () => {
       nowUnixSeconds: 1_780_000_010,
     });
     expect(malformed).toEqual({ ok: false, code: 'MALFORMED_TOKEN' });
+
+    // Empty, oversized, invalid base64url, invalid UTF-8, bad payload shape, bad nonce/purpose/signature
+    const toB64Url = (bytes: Uint8Array) =>
+      Buffer.from(bytes).toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '');
+    const dummySig = toB64Url(new Uint8Array(32));
+
+    for (const badToken of [
+      '',
+      'a'.repeat(1025),
+      'a.b.c',
+      'bad!chars.' + dummySig,
+      // Non-canonical base64url (trailing non-zero bits)
+      `AB.${dummySig}`,
+      // Invalid UTF-8 bytes
+      `${toB64Url(new Uint8Array([0xff, 0xfe]))}.${dummySig}`,
+      // Wrong version / part count
+      `${toB64Url(new TextEncoder().encode('v2\ncalendar_feed\nhttps://archive.example.org\na@example.org\n1\n100'))}.${dummySig}`,
+      // Empty field
+      `${toB64Url(new TextEncoder().encode('v1\ncalendar_feed\n\na@example.org\n1\n100'))}.${dummySig}`,
+      // Non-digit nonce
+      `${toB64Url(new TextEncoder().encode('v1\ncalendar_feed\nhttps://archive.example.org\na@example.org\nabc\n100'))}.${dummySig}`,
+      // Nonce < 1
+      `${toB64Url(new TextEncoder().encode('v1\ncalendar_feed\nhttps://archive.example.org\na@example.org\n0\n100'))}.${dummySig}`,
+    ]) {
+      const res = await verifyCalendarToken({
+        token: badToken,
+        expectedOrigin: ORIGIN,
+        primarySecret: SESSION_SECRET,
+        nowUnixSeconds: 1_780_000_010,
+      });
+      expect(res).toEqual({ ok: false, code: 'MALFORMED_TOKEN' });
+    }
+
+    // Valid structure with wrong signature (primary + previous secret both fail)
+    const invalidSig = await verifyCalendarToken({
+      token,
+      expectedOrigin: ORIGIN,
+      primarySecret: 'wrong-primary-secret-123456',
+      previousSecret: 'wrong-previous-secret-123456',
+      nowUnixSeconds: 1_780_000_010,
+    });
+    expect(invalidSig).toEqual({ ok: false, code: 'INVALID_SIGNATURE' });
+
+    // Signed token with wrong purpose returns WRONG_PURPOSE
+    const enc = new TextEncoder();
+    const wrongPurposePayload = `v1\nother_purpose\n${ORIGIN}\nrelative@example.org\n1\n1780000000`;
+    const key = await crypto.subtle.importKey(
+      'raw',
+      enc.encode(`kinloom:calendar-feed:v1:${SESSION_SECRET}`),
+      { name: 'HMAC', hash: 'SHA-256' },
+      false,
+      ['sign']
+    );
+    const sigBuf = new Uint8Array(await crypto.subtle.sign('HMAC', key, enc.encode(wrongPurposePayload)));
+    const wrongPurposeToken = `${toB64Url(enc.encode(wrongPurposePayload))}.${toB64Url(sigBuf)}`;
+    const wrongPurposeRes = await verifyCalendarToken({
+      token: wrongPurposeToken,
+      expectedOrigin: ORIGIN,
+      primarySecret: SESSION_SECRET,
+      nowUnixSeconds: 1_780_000_010,
+    });
+    expect(wrongPurposeRes).toEqual({ ok: false, code: 'WRONG_PURPOSE' });
   });
 });
 
@@ -384,5 +447,113 @@ describe('built-in /api/calendar routes', () => {
     expect(
       (await priv.server.fetch(new Request(`${ORIGIN}/api/calendar/milestones.ics?token=bad.sig`))).status
     ).toBe(401);
+  });
+
+  it('covers CalendarService edge cases: non-user 403, missing user 401, pre-account token revocation, and legacy rotate fallback', async () => {
+    const { ports, server, editorCookie } = await setupArchive('private');
+
+    // Session-authenticated private ICS with duplicate categories and include_living=true
+    const sessionFeedRes = await server.fetch(
+      new Request(
+        `${ORIGIN}/api/calendar/milestones.ics?categories=birthday,birthday,unknown&include_living=true`,
+        {
+          headers: { cookie: `${PROD_SESSION_COOKIE_NAME}=${editorCookie}` },
+        }
+      )
+    );
+    expect(sessionFeedRes.status).toBe(200);
+    expect(await sessionFeedRes.text()).toContain('Alex Garcia');
+
+    // Token issued before user.added_at is rejected with 401 REVOKED_CALENDAR_TOKEN
+    const preAccountToken = await signCalendarToken(
+      {
+        canonicalOrigin: ORIGIN,
+        email: 'relative@example.org',
+        nonce: 1,
+        issuedAtUnix: Math.floor(Date.parse('2025-12-01T00:00:00.000Z') / 1000),
+      },
+      SESSION_SECRET
+    );
+    const preAccountRes = await server.fetch(
+      new Request(`${ORIGIN}/api/calendar/milestones.ics?token=${encodeURIComponent(preAccountToken)}`)
+    );
+    expect(preAccountRes.status).toBe(401);
+
+    // Non-user principal (agent bearer token) cannot mint personal calendar tokens -> 403
+    const rawAgentToken = 'kinloom_agent_calendar_test_secret_token';
+    const tokenHash = await sha256Hex(rawAgentToken);
+    await ports.repository.createAgentToken({
+      token_id: 'tok-agent-cal-1',
+      label: 'Research Agent',
+      token_hash: tokenHash,
+      scope: 'write_batch',
+      created_by: 'steward@example.org',
+      created_at: '2026-06-01T12:00:00.000Z',
+      revoked_at: null,
+    });
+    const agentTokenRes = await server.fetch(
+      new Request(`${ORIGIN}/api/calendar/token`, {
+        headers: { authorization: `Bearer ${rawAgentToken}` },
+      })
+    );
+    expect(agentTokenRes.status).toBe(403);
+
+    // Missing user in repository returns 401 on GET /token and POST /token/rotate
+    const ghostCookie = await signSessionToken({
+      secret: SESSION_SECRET,
+      clock: ports.clock,
+      ttlSeconds: 3600,
+      payload: {
+        kind: 'user',
+        email: 'ghost@example.org',
+        display_name: 'Ghost User',
+        role: 'editor',
+      },
+    });
+    expect(
+      (
+        await server.fetch(
+          new Request(`${ORIGIN}/api/calendar/token`, {
+            headers: { cookie: `${PROD_SESSION_COOKIE_NAME}=${ghostCookie}` },
+          })
+        )
+      ).status
+    ).toBe(401);
+    expect(
+      (
+        await server.fetch(
+          new Request(`${ORIGIN}/api/calendar/token/rotate`, {
+            method: 'POST',
+            headers: {
+              cookie: `${PROD_SESSION_COOKIE_NAME}=${ghostCookie}`,
+              origin: ORIGIN,
+            },
+          })
+        )
+      ).status
+    ).toBe(401);
+
+    // Legacy repository without bumpUserCalendarTokenNonce falls back to getUser + upsertUser
+    const legacyRepo = Object.assign(
+      Object.create(Object.getPrototypeOf(ports.repository) as object),
+      ports.repository,
+      { bumpUserCalendarTokenNonce: undefined }
+    );
+    const legacyServer = createKinloomServer({
+      siteConfig: TEST_SITE_CONFIG,
+      ports: { ...ports, repository: legacyRepo },
+      sessionSecret: SESSION_SECRET,
+      mode: 'private',
+    });
+    const legacyRotateRes = await legacyServer.fetch(
+      new Request(`${ORIGIN}/api/calendar/token/rotate`, {
+        method: 'POST',
+        headers: {
+          cookie: `${PROD_SESSION_COOKIE_NAME}=${editorCookie}`,
+          origin: ORIGIN,
+        },
+      })
+    );
+    expect(legacyRotateRes.status).toBe(200);
   });
 });
