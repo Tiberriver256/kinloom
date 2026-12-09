@@ -20,7 +20,7 @@ const ROLE_COPY = {
     shortLabel: 'Reader guide',
     eyebrow: 'Getting Started · Reader Guide',
     heading: 'Explore this family archive',
-    summary: 'Follow a few quick steps to trace relatives, read cited stories, and map migrations.',
+    summary: 'Follow these steps to trace relatives, read cited stories, and map migrations.',
   },
   editor: {
     shortLabel: 'Contributor guide',
@@ -316,7 +316,8 @@ const ExpandedChecklistBody: React.FC<{
     {checklist.showInviteRetentionNote && (
       <div className={cx(styles, 'onboarding-footer-note')}>
         <span>
-          Have family photos or corrections to share? Sign in with your invite link to contribute edits.
+          Have family photos or corrections to share? Ask an archive administrator for contributor access, or
+          sign in with an editor account.
         </span>
         {onRequestSignIn && (
           <button type="button" className={cx(styles, 'onboarding-ctrl-btn')} onClick={onRequestSignIn}>

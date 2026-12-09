@@ -192,11 +192,11 @@ describe('Issue #66: IA topbar grouping, semantic disclosure, cross-object links
     );
     expect(navLinks.slice(0, 7)).toEqual(['People', 'Places', 'Evidence', 'Time', 'Tree', 'Map', 'Kinship']);
 
-    // Slide-over reader trigger is renamed to Reading Room
-    const readingRoomBtn = Array.from(container.querySelectorAll('header button')).find(
-      (b) => b.textContent?.trim() === 'Reading Room'
+    // Slide-over reader trigger uses canonical Sources label
+    const sourcesBtn = Array.from(container.querySelectorAll('header button')).find(
+      (b) => b.textContent?.trim() === 'Sources'
     );
-    expect(readingRoomBtn).toBeDefined();
+    expect(sourcesBtn).toBeDefined();
 
     // Mobile archive disclosure opens a semantic <ul> without role="menu" or role="menuitem"
     const menuTrigger = container.querySelector(

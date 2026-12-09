@@ -57,7 +57,7 @@ export const FirstRunChecklist: React.FC<FirstRunChecklistProps> = ({
             id="admin-first-run-heading"
             className={`${cx(wikiPanelStyles, 'wiki-panel-title')} ${cx(styles, 'checklist-title')}`}
           >
-            Your Archive Is Live — 3 Quick First Steps
+            Your Archive Is Live — 3 First Steps
           </h2>
           <p className={cx(styles, 'checklist-subtitle')}>
             Your database, privacy defaults, and automatic update safety checks are ready.

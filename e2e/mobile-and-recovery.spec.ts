@@ -354,7 +354,7 @@ test('Mobile 360px/390px Dark Mode & Desktop 1280px: zero title truncation, Trun
       };
     });
     const readingRoom = [...document.querySelectorAll('header button')].find(
-      (b) => b.textContent?.trim() === 'Reading Room'
+      (b) => b.textContent?.trim() === 'Sources'
     );
     const readingRoomStyle = readingRoom ? window.getComputedStyle(readingRoom) : null;
     const yearEl = document.querySelector('header a[href^="/time?year="]');

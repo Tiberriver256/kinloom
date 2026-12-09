@@ -63,7 +63,7 @@ export const EvidenceMediaEmptyState: React.FC<EvidenceMediaEmptyStateProps> = (
 
   return (
     <EmptyStateNotice
-      eyebrow={isArchiveEmpty ? 'Archival Media' : undefined}
+      eyebrow={isArchiveEmpty ? KINLOOM_VOCABULARY.evidence.mediaTab : undefined}
       title={isArchiveEmpty ? 'No archival scans or photographs yet' : KINLOOM_VOCABULARY.evidence.mediaEmpty}
       body={
         isArchiveEmpty
