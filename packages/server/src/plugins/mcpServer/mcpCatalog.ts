@@ -1,5 +1,8 @@
 import {
   type ArchiveBundle,
+  type ArchiveEvent,
+  collectLivingNames,
+  compileLivingNamePattern,
   findKinshipPath,
   type KinloomMcpPromptContribution,
   type KinloomMcpResourceContribution,
@@ -19,10 +22,14 @@ import {
   McpSearchPeopleInputSchema,
   McpSearchPlacesInputSchema,
   McpSearchSourcesInputSchema,
+  type Narrative,
   namespaceAgentToolName,
   type Person,
   type Place,
   type RevisionRecord,
+  redactSingleSource,
+  scrubLivingNames,
+  validateMediaForPrivacy,
 } from '@kinloom/core';
 import { frameUntrustedArchivalText } from './mcpProtocol.js';
 
@@ -69,6 +76,38 @@ export interface McpCatalogExecutionContext {
 
 function isLivingOrRedacted(person: Person): boolean {
   return Boolean(person.is_living) || person.full_name.trim() === 'Living';
+}
+
+function collectLivingPersonIds(bundle: ArchiveBundle): ReadonlySet<string> {
+  return new Set(bundle.people.filter(isLivingOrRedacted).map((p) => p.id));
+}
+
+function getLivingNamePattern(bundle: ArchiveBundle): RegExp | null {
+  const deceasedNames = new Set<string>();
+  for (const person of bundle.people) {
+    if (isLivingOrRedacted(person)) continue;
+    const full = person.full_name.trim().toLowerCase();
+    if (full) deceasedNames.add(full);
+    for (const alt of person.alt_names) {
+      const trimmed = alt.trim().toLowerCase();
+      if (trimmed) deceasedNames.add(trimmed);
+    }
+  }
+  const livingNames = collectLivingNames(bundle.people).filter(
+    (name) => !deceasedNames.has(name.trim().toLowerCase())
+  );
+  return compileLivingNamePattern(livingNames);
+}
+
+function eventReferencesLivingPerson(event: ArchiveEvent, livingIds: ReadonlySet<string>): boolean {
+  return event.participants.some((part) => livingIds.has(part.person_id));
+}
+
+function narrativeReferencesLivingPerson(narrative: Narrative, livingIds: ReadonlySet<string>): boolean {
+  return (
+    Boolean(narrative.subject_person_id && livingIds.has(narrative.subject_person_id)) ||
+    narrative.person_ids.some((pid) => livingIds.has(pid))
+  );
 }
 
 function parseOffsetCursor(cursor: string | undefined): number {
@@ -360,6 +399,13 @@ export function listMcpPrompts(
   return [...CORE_PROMPTS, ...sibling].sort((a, b) => a.name.localeCompare(b.name));
 }
 
+/**
+ * Executes a read-only MCP tool against the compiled archive bundle.
+ *
+ * Privacy boundary: `ctx.bundle` may be either pre-filtered (`public` mode) or raw/unredacted
+ * (`private` mode). This handler enforces living-person redaction on both modes before returning
+ * people, events, narratives, sources, revisions, or aggregate counts.
+ */
 export async function executeMcpTool(
   toolName: string,
   rawArgs: unknown,
@@ -371,7 +417,14 @@ export async function executeMcpTool(
   switch (toolName) {
     case 'archive_overview': {
       McpEmptyInputSchema.parse(rawArgs ?? {});
+      const livingIds = collectLivingPersonIds(bundle);
       const deceasedCount = bundle.people.filter((p) => !isLivingOrRedacted(p)).length;
+      const visibleEventCount = bundle.events.filter(
+        (e) => !eventReferencesLivingPerson(e, livingIds)
+      ).length;
+      const visibleNarrativeCount = narratives.filter(
+        (n) => !narrativeReferencesLivingPerson(n, livingIds)
+      ).length;
       return {
         found: true,
         payload: {
@@ -383,9 +436,9 @@ export async function executeMcpTool(
           counts: {
             deceased_people: deceasedCount,
             places: bundle.places.length,
-            events: bundle.events.length,
+            events: visibleEventCount,
             sources: bundle.sources.length,
-            narratives: narratives.length,
+            narratives: visibleNarrativeCount,
           },
         },
       };
@@ -442,7 +495,7 @@ export async function executeMcpTool(
         };
       }
       const peopleById = new Map(bundle.people.map((p) => [p.id, p]));
-      const livingIds = new Set(bundle.people.filter(isLivingOrRedacted).map((p) => p.id));
+      const livingIds = collectLivingPersonIds(bundle);
       const relatives: { id: string; slug: string; full_name: string; relation: string }[] = [];
       for (const edge of bundle.kinship) {
         if (edge.from !== person.id && edge.to !== person.id) continue;
@@ -529,7 +582,7 @@ export async function executeMcpTool(
       if (!parsed.success) {
         return { found: true, isError: true, payload: { error: 'Invalid search_events arguments.' } };
       }
-      const livingIds = new Set(bundle.people.filter(isLivingOrRedacted).map((p) => p.id));
+      const livingIds = collectLivingPersonIds(bundle);
       const needle = parsed.data.query?.toLowerCase();
       const matched = bundle.events
         .filter((e) => !e.participants.some((part) => livingIds.has(part.person_id)))
@@ -574,7 +627,7 @@ export async function executeMcpTool(
       if (!parsed.success) {
         return { found: true, isError: true, payload: { error: 'Invalid get_event arguments.' } };
       }
-      const livingIds = new Set(bundle.people.filter(isLivingOrRedacted).map((p) => p.id));
+      const livingIds = collectLivingPersonIds(bundle);
       const ev = bundle.events.find((e) => e.id === parsed.data.id);
       if (!ev || ev.participants.some((part) => livingIds.has(part.person_id))) {
         return { found: true, isError: true, payload: { error: 'Event not found or redacted.' } };
@@ -622,8 +675,10 @@ export async function executeMcpTool(
       if (!parsed.success) {
         return { found: true, isError: true, payload: { error: 'Invalid search_sources arguments.' } };
       }
+      const livingNamePattern = getLivingNamePattern(bundle);
       const needle = parsed.data.query.toLowerCase();
       const matched = bundle.sources
+        .map((s) => redactSingleSource(s, livingNamePattern, 'public'))
         .filter((s) => `${s.citation} ${s.author ?? ''} ${s.repository ?? ''}`.toLowerCase().includes(needle))
         .map((s) => ({
           id: s.id,
@@ -643,19 +698,27 @@ export async function executeMcpTool(
       if (!parsed.success) {
         return { found: true, isError: true, payload: { error: 'Invalid get_narrative arguments.' } };
       }
+      const livingIds = collectLivingPersonIds(bundle);
       const nar = narratives.find(
         (n) => n.id === parsed.data.id_or_slug || n.slug === parsed.data.id_or_slug
       );
-      if (!nar) {
-        return { found: true, isError: true, payload: { error: 'Narrative not found.' } };
+      if (!nar || narrativeReferencesLivingPerson(nar, livingIds)) {
+        return {
+          found: true,
+          isError: true,
+          payload: { error: 'Narrative not found or is living/redacted.' },
+        };
       }
+      const livingNamePattern = getLivingNamePattern(bundle);
+      const scrubbedTitle = scrubLivingNames(nar.title, livingNamePattern);
+      const scrubbedBody = scrubLivingNames(nar.body_md ?? '', livingNamePattern);
       return {
         found: true,
         payload: {
           id: nar.id,
           slug: nar.slug,
-          title: nar.title,
-          body: frameUntrustedArchivalText(nar.body_md ?? '', 24 * 1024),
+          title: scrubbedTitle,
+          body: frameUntrustedArchivalText(scrubbedBody, 24 * 1024),
           resource_uri: `kinloom://narrative/${nar.slug}`,
         },
       };
@@ -670,18 +733,24 @@ export async function executeMcpTool(
           payload: { error: 'Invalid list_recent_revisions arguments.' },
         };
       }
-      const livingIds = new Set(bundle.people.filter(isLivingOrRedacted).map((p) => p.id));
+      const livingIds = collectLivingPersonIds(bundle);
+      const livingNamePattern = getLivingNamePattern(bundle);
+      const eventsById = new Map(bundle.events.map((e) => [e.id, e]));
       const allowedByType: Readonly<Record<string, ReadonlySet<string>>> = {
         person: new Set(bundle.people.filter((p) => !isLivingOrRedacted(p)).map((p) => p.id)),
         event: new Set(
-          bundle.events
-            .filter((e) => !e.participants.some((part) => livingIds.has(part.person_id)))
-            .map((e) => e.id)
+          bundle.events.filter((e) => !eventReferencesLivingPerson(e, livingIds)).map((e) => e.id)
         ),
         place: new Set(bundle.places.map((p) => p.id)),
         source: new Set(bundle.sources.map((s) => s.id)),
-        narrative: new Set((bundle.narratives ?? []).map((n) => n.id)),
-        media: new Set((bundle.media ?? []).map((m) => m.id)),
+        narrative: new Set(
+          narratives.filter((n) => !narrativeReferencesLivingPerson(n, livingIds)).map((n) => n.id)
+        ),
+        media: new Set(
+          (bundle.media ?? [])
+            .filter((m) => validateMediaForPrivacy(m, livingIds, eventsById).ok)
+            .map((m) => m.id)
+        ),
       };
       const isAllowedRevision = (entityType: string, entityId: string): boolean => {
         if (entityType === 'kinship_edge') {
@@ -713,7 +782,7 @@ export async function executeMcpTool(
             entity_id: r.entity_id,
             created_at: r.created_at,
             author_type: r.author_type,
-            summary: r.summary,
+            summary: scrubLivingNames(r.summary, livingNamePattern),
           })),
         },
       };
@@ -763,6 +832,12 @@ export async function executeMcpTool(
   }
 }
 
+/**
+ * Reads an MCP `kinloom://` resource from the compiled archive bundle.
+ *
+ * Privacy boundary: `ctx.bundle` may be pre-filtered (`public`) or raw/unredacted (`private`).
+ * Core resource readers enforce living-person redaction on both modes.
+ */
 export async function readMcpResource(
   uri: string,
   ctx: McpCatalogExecutionContext
@@ -785,15 +860,16 @@ export async function readMcpResource(
     const id = uri.slice('kinloom://source/'.length);
     const src = ctx.bundle.sources.find((s) => s.id === id);
     if (!src) return { found: false };
+    const redacted = redactSingleSource(src, getLivingNamePattern(ctx.bundle), 'public');
     return {
       found: true,
       mimeType: 'application/json',
       text: JSON.stringify(
         {
-          id: src.id,
-          source_type: src.source_type,
-          repository: src.repository ?? null,
-          citation: frameUntrustedArchivalText(src.citation, 2048),
+          id: redacted.id,
+          source_type: redacted.source_type,
+          repository: redacted.repository ?? null,
+          citation: frameUntrustedArchivalText(redacted.citation, 2048),
         },
         null,
         2

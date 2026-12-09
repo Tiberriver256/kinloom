@@ -23,7 +23,11 @@ import {
   isDueForScheduledDigest,
   processDigestRunChunk,
 } from './weeklyDigest/deliveryEngine.js';
-import { renderWeeklyDigestEmail } from './weeklyDigest/emailTemplate.js';
+import {
+  DISPLAY_NAME_PLACEHOLDER,
+  renderWeeklyDigestEmail,
+  UNSUBSCRIBE_URL_PLACEHOLDER,
+} from './weeklyDigest/emailTemplate.js';
 import {
   WEEKLY_DIGEST_DB_NAMESPACE,
   WEEKLY_DIGEST_PLUGIN_ID,
@@ -183,7 +187,10 @@ export function createWeeklyDigestPlugin(options: WeeklyDigestPluginOptions = {}
     return new SqlWeeklyDigestStore(pluginDb);
   }
 
-  async function loadSettings(ports?: Pick<KinloomServerPorts, 'pluginSettingsStore'>) {
+  async function loadSettings(
+    ports?: Pick<KinloomServerPorts, 'pluginSettingsStore'>,
+    derivePluginSigningKey?: ((purpose?: string) => Promise<string>) | undefined
+  ) {
     const stored = await ports?.pluginSettingsStore?.getSettings(WEEKLY_DIGEST_PLUGIN_ID);
     const values = stored?.values ?? {};
     const enabled = values['enabled'] === true;
@@ -225,11 +232,16 @@ export function createWeeklyDigestPlugin(options: WeeklyDigestPluginOptions = {}
         'resend_webhook_secret'
       )) ||
       null;
-    const hmacPrimary =
+    const storedHmacPrimary =
       (await ports?.pluginSettingsStore?.getSecretValue?.(
         WEEKLY_DIGEST_PLUGIN_ID,
         'unsubscribe_hmac_secret'
-      )) || 'kinloom-default-digest-hmac-fallback';
+      )) || null;
+    const derivedHmacPrimary =
+      !storedHmacPrimary && typeof derivePluginSigningKey === 'function'
+        ? (await derivePluginSigningKey('kinloom-weekly-digest-unsub-v1')) || null
+        : null;
+    const hmacPrimary = storedHmacPrimary || derivedHmacPrimary;
     const hmacPrev =
       (await ports?.pluginSettingsStore?.getSecretValue?.(
         WEEKLY_DIGEST_PLUGIN_ID,
@@ -336,7 +348,8 @@ export function createWeeklyDigestPlugin(options: WeeklyDigestPluginOptions = {}
       siteTitle: siteConfig.site.title,
       siteOrigin,
       archiveMode: mode,
-      unsubscribeUrl: '{{UNSUBSCRIBE_URL}}',
+      displayName: DISPLAY_NAME_PLACEHOLDER,
+      unsubscribeUrl: UNSUBSCRIBE_URL_PLACEHOLDER,
       replyToEmail: settings.replyToEmail,
     });
 
@@ -371,7 +384,7 @@ export function createWeeklyDigestPlugin(options: WeeklyDigestPluginOptions = {}
     },
 
     async onScheduled(ctx: KinloomServerPluginScheduledContext) {
-      const settings = await loadSettings(ctx.ports);
+      const settings = await loadSettings(ctx.ports, ctx.derivePluginSigningKey);
       if (!settings.enabled) {
         return;
       }
@@ -386,6 +399,18 @@ export function createWeeklyDigestPlugin(options: WeeklyDigestPluginOptions = {}
           observed_interval_minutes: null,
           last_outcome: 'skipped',
           last_skip_reason: 'MISCONFIGURED_SITE_ORIGIN',
+          next_scheduled_send_utc: null,
+          updated_at: nowIso,
+        });
+        return;
+      }
+      if (!settings.hmacPrimary) {
+        await store.upsertCronState({
+          last_tick_at: nowIso,
+          last_cron_expr: ctx.cron,
+          observed_interval_minutes: null,
+          last_outcome: 'skipped',
+          last_skip_reason: 'MISCONFIGURED_HMAC_SECRET',
           next_scheduled_send_utc: null,
           updated_at: nowIso,
         });
@@ -707,7 +732,7 @@ export function createWeeklyDigestPlugin(options: WeeklyDigestPluginOptions = {}
           }
 
           const store = resolveStore(ctx.pluginDb);
-          const settings = await loadSettings(ctx.ports);
+          const settings = await loadSettings(ctx.ports, ctx.derivePluginSigningKey);
           const siteOrigin = options.siteOrigin;
           if (!isValidHttpsOrigin(siteOrigin)) {
             return jsonResp(
@@ -718,6 +743,17 @@ export function createWeeklyDigestPlugin(options: WeeklyDigestPluginOptions = {}
                 },
               },
               400
+            );
+          }
+          if (!settings.hmacPrimary) {
+            return jsonResp(
+              {
+                error: {
+                  code: 'MISCONFIGURED_HMAC_SECRET',
+                  message: 'Unsubscribe signing key is not configured',
+                },
+              },
+              503
             );
           }
 
@@ -943,9 +979,18 @@ export function createWeeklyDigestPlugin(options: WeeklyDigestPluginOptions = {}
         minRole: 'public',
         csrfExempt: true,
         handle: async (ctx: KinloomServerPluginContext) => {
+          const settings = await loadSettings(ctx.ports, ctx.derivePluginSigningKey);
+          if (!settings.enabled) {
+            return htmlResp('<!DOCTYPE html><html lang="en"><body><h1>Not Found</h1></body></html>', 404);
+          }
+          if (!settings.hmacPrimary) {
+            return htmlResp(
+              '<!DOCTYPE html><html lang="en"><body><h1>Service unavailable</h1></body></html>',
+              503
+            );
+          }
           const url = new URL(ctx.request.url);
           const token = url.searchParams.get('token') ?? '';
-          const settings = await loadSettings(ctx.ports);
           const siteOrigin = options.siteOrigin ?? url.origin;
           const verified = await verifyDigestToken({
             token,
@@ -973,6 +1018,24 @@ export function createWeeklyDigestPlugin(options: WeeklyDigestPluginOptions = {}
         minRole: 'public',
         csrfExempt: true,
         handle: async (ctx: KinloomServerPluginContext) => {
+          const settings = await loadSettings(ctx.ports, ctx.derivePluginSigningKey);
+          if (!settings.enabled) {
+            return jsonResp({ error: { code: 'NOT_FOUND', message: 'Not Found' } }, 404, {
+              ...UNSUB_SECURITY_HEADERS,
+            });
+          }
+          if (!settings.hmacPrimary) {
+            return jsonResp(
+              {
+                error: {
+                  code: 'SERVICE_UNAVAILABLE',
+                  message: 'Unsubscribe signing key is not configured',
+                },
+              },
+              503,
+              { ...UNSUB_SECURITY_HEADERS }
+            );
+          }
           const url = new URL(ctx.request.url);
           const token = url.searchParams.get('token') ?? '';
           const ip = ctx.request.headers.get('cf-connecting-ip') ?? 'unknown';
@@ -980,7 +1043,6 @@ export function createWeeklyDigestPlugin(options: WeeklyDigestPluginOptions = {}
           if (invalidTokenLimiter.isBlocked(ip, nowMs)) {
             return jsonResp({ error: { code: 'RATE_LIMITED', message: 'Too many invalid attempts' } }, 429);
           }
-          const settings = await loadSettings(ctx.ports);
           const siteOrigin = options.siteOrigin ?? url.origin;
           const verified = await verifyDigestToken({
             token,
@@ -1000,6 +1062,13 @@ export function createWeeklyDigestPlugin(options: WeeklyDigestPluginOptions = {}
           }
 
           const store = resolveStore(ctx.pluginDb);
+          const existing = await store.getSubscriber(verified.claims.email);
+          if (!existing) {
+            return jsonResp({ unsubscribed: true }, 200, {
+              ...UNSUB_SECURITY_HEADERS,
+            });
+          }
+
           const updated = await store.upsertSubscriber({
             email: verified.claims.email,
             subscribed: false,
@@ -1030,6 +1099,24 @@ export function createWeeklyDigestPlugin(options: WeeklyDigestPluginOptions = {}
         minRole: 'public',
         csrfExempt: false,
         handle: async (ctx: KinloomServerPluginContext) => {
+          const settings = await loadSettings(ctx.ports, ctx.derivePluginSigningKey);
+          if (!settings.enabled) {
+            return jsonResp({ error: { code: 'NOT_FOUND', message: 'Not Found' } }, 404, {
+              ...UNSUB_SECURITY_HEADERS,
+            });
+          }
+          if (!settings.hmacPrimary) {
+            return jsonResp(
+              {
+                error: {
+                  code: 'SERVICE_UNAVAILABLE',
+                  message: 'Unsubscribe signing key is not configured',
+                },
+              },
+              503,
+              { ...UNSUB_SECURITY_HEADERS }
+            );
+          }
           const url = new URL(ctx.request.url);
           let body: { token?: string } = {};
           try {
@@ -1038,7 +1125,6 @@ export function createWeeklyDigestPlugin(options: WeeklyDigestPluginOptions = {}
             body = {};
           }
           const token = body.token ?? url.searchParams.get('token') ?? '';
-          const settings = await loadSettings(ctx.ports);
           const siteOrigin = options.siteOrigin ?? url.origin;
           const nowMs = ctx.ports.clock.now().getTime();
           const verified = await verifyDigestToken({
@@ -1107,6 +1193,11 @@ export function createWeeklyDigestPlugin(options: WeeklyDigestPluginOptions = {}
         csrfExempt: true,
         handle: async (ctx: KinloomServerPluginContext) => {
           const settings = await loadSettings(ctx.ports);
+          if (!settings.enabled) {
+            return jsonResp({ error: { code: 'NOT_FOUND', message: 'Not Found' } }, 404, {
+              ...UNSUB_SECURITY_HEADERS,
+            });
+          }
           const rawBody = await ctx.request.text();
           const result = await verifyResendWebhook({
             secret: settings.resendWebhookSecret,

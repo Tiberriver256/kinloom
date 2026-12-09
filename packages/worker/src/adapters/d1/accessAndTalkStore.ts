@@ -36,6 +36,16 @@ function isMissingMagicLinkNextPathColumnError(error: unknown): boolean {
   });
 }
 
+function isMissingCalendarTokenNonceColumnError(error: unknown): boolean {
+  return extractErrorMessages(error).some((text) => {
+    const lower = text.toLowerCase();
+    return (
+      (lower.includes('no such column') || lower.includes('has no column named')) &&
+      lower.includes('calendar_token_nonce')
+    );
+  });
+}
+
 export class D1AccessAndTalkStore implements AccessControlStore, TalkCommentStore {
   constructor(private readonly db: D1Database) {}
 
@@ -107,16 +117,33 @@ export class D1AccessAndTalkStore implements AccessControlStore, TalkCommentStor
 
   async getUser(email: string): Promise<UserRecord | null> {
     const normalized = email.trim().toLowerCase();
-    const rawRow = await withTransientD1Retry(() =>
-      prepareD1Statement(
-        this.db,
-        `SELECT email, display_name, role, added_by, added_at, last_login_at
-           FROM users
-           WHERE email = ?`
-      )
-        .bind(normalized)
-        .first<unknown>()
-    );
+    let rawRow: unknown;
+    try {
+      rawRow = await withTransientD1Retry(() =>
+        prepareD1Statement(
+          this.db,
+          `SELECT email, display_name, role, added_by, added_at, last_login_at, calendar_token_nonce
+             FROM users
+             WHERE email = ?`
+        )
+          .bind(normalized)
+          .first<unknown>()
+      );
+    } catch (error) {
+      if (!isMissingCalendarTokenNonceColumnError(error)) {
+        throw error;
+      }
+      rawRow = await withTransientD1Retry(() =>
+        prepareD1Statement(
+          this.db,
+          `SELECT email, display_name, role, added_by, added_at, last_login_at
+             FROM users
+             WHERE email = ?`
+        )
+          .bind(normalized)
+          .first<unknown>()
+      );
+    }
     return rawRow !== null ? mapUserRow(parseDbUserRow(rawRow)) : null;
   }
 
@@ -188,6 +215,25 @@ export class D1AccessAndTalkStore implements AccessControlStore, TalkCommentStor
         .bind(atIso, normalized)
         .run()
     );
+  }
+
+  async bumpUserCalendarTokenNonce(email: string): Promise<number | null> {
+    const normalized = email.trim().toLowerCase();
+    const row = await withTransientD1Retry(() =>
+      prepareD1Statement(
+        this.db,
+        `UPDATE users
+           SET calendar_token_nonce = COALESCE(calendar_token_nonce, 1) + 1
+           WHERE email = ?
+           RETURNING calendar_token_nonce`
+      )
+        .bind(normalized)
+        .first<{ calendar_token_nonce?: unknown }>()
+    );
+    if (row === null || typeof row.calendar_token_nonce !== 'number') {
+      return null;
+    }
+    return row.calendar_token_nonce;
   }
 
   async getInvite(token: string): Promise<InviteRecord | null> {

@@ -3,6 +3,8 @@
 // Brandkit SVG, Manifest, Head Tags & Privacy-Safe OG Metadata
 export * from './brandkit.js';
 export * from './bundleFastValidate.js';
+export * from './calendar/extractMilestones.js';
+export * from './calendar/serializeIcs.js';
 export * from './changelogs/builtinModuleChangelogs.js';
 // Core Domain Algorithms (UI-agnostic)
 export * from './citations.js';

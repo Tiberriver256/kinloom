@@ -142,11 +142,11 @@ export function buildShareCopy(params: {
     const modalTitle = params.isPrivate ? `Invite family to ${archive}` : `Share ${archive}`;
     const modalSubtitle =
       params.isPrivate && params.includeInvite
-        ? 'Send a private link so relatives can explore right away — no password or account needed.'
+        ? 'Send a private guest link so relatives can open the archive in one tap — no password or account needed.'
         : 'Send a link so family can explore our stories, photos, and family tree.';
     const intro =
       params.isPrivate && params.includeInvite
-        ? `Thought you’d enjoy seeing our ${archive} — lots of photos and family stories in here. Tap the link to look around, no sign-in needed:`
+        ? `Thought you’d enjoy seeing our ${archive} — lots of photos and family stories in here. Open it as a guest in one tap, no account or password needed:`
         : `Thought you’d enjoy seeing our ${archive} — lots of photos and family stories in here:`;
     return {
       modalTitle,
@@ -162,8 +162,8 @@ export function buildShareCopy(params: {
   const modalSubtitle =
     params.isPrivate && params.includeInvite
       ? safePageTitle
-        ? `Sends a private family link straight to ${safePageTitle} — they can open and read right away, no password needed.`
-        : 'Sends a private family link straight to this page — they can open and read right away, no password needed.'
+        ? `Sends a private guest link to ${safePageTitle} — they can open it in one tap without an account or password.`
+        : 'Sends a private guest link to this page — they can open it in one tap without an account or password.'
       : safePageTitle
         ? `Send a direct link to ${safePageTitle} so family can read it.`
         : 'Send a direct link to this page so family can read it.';
@@ -171,7 +171,10 @@ export function buildShareCopy(params: {
   const intro = safePageTitle
     ? `Thought you’d like seeing ${safePageTitle} in our ${archive}:`
     : `I wanted to share a page from our ${archive} with you:`;
-  const inviteNote = params.isPrivate && params.includeInvite ? '\n\nNo sign-in needed to read it.' : '';
+  const inviteNote =
+    params.isPrivate && params.includeInvite
+      ? '\n\nOpen as a guest in one tap — no account or password needed.'
+      : '';
 
   return {
     modalTitle,

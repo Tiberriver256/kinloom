@@ -45,14 +45,48 @@ export function resolveInviteRouteContext(
   return { resolvedInviteToken, resolvedNextPath };
 }
 
+export type PrivateGateDestinationMode = 'signin' | 'invite';
+
 /**
- * Zero-oracle route-class copy for unauthenticated private-archive sign-in gates.
+ * Selects the primary guest entry button label from the sanitized destination route.
+ */
+export function resolveGuestEntryButtonLabel(rawNextPath: string | null | undefined): string {
+  const safeNext = sanitizeUiNextPath(rawNextPath);
+  return safeNext === '/' ? 'Open family archive' : 'Open shared page';
+}
+
+function matchesRoute(pathname: string, base: string): boolean {
+  return pathname === base || pathname.startsWith(`${base}/`);
+}
+
+const INVITE_PREFIX_COPY: ReadonlyArray<readonly [string, string]> = [
+  ['/changes', 'A relative shared recent archive changes with you.'],
+  ['/tree', 'A relative shared the family tree with you.'],
+  ['/time', 'A relative shared the family timeline with you.'],
+  ['/map', 'A relative shared the family map with you.'],
+  ['/kinship', 'A relative shared family relationships with you.'],
+  ['/evidence', 'A relative shared family sources and evidence with you.'],
+];
+
+const SIGNIN_PREFIX_COPY: ReadonlyArray<readonly [string, string]> = [
+  ['/changes', 'Sign in to view Recent Changes'],
+  ['/tree', 'Sign in to explore the family tree'],
+  ['/time', 'Sign in to explore the family timeline'],
+  ['/map', 'Sign in to explore the family map'],
+  ['/kinship', 'Sign in to explore family relationships'],
+  ['/evidence', 'Sign in to review family sources and evidence'],
+  ['/admin', 'Sign in to open archive administration'],
+];
+
+/**
+ * Zero-oracle route-class copy for unauthenticated private-archive gates and invite landings.
  * Maps a sanitized `?next=` path (or current pathname) strictly to static route-class copy
  * without ever interpolating raw URL slugs or querying archive data while unauthenticated.
  */
 export function resolvePrivateGateDestinationCopy(
   rawNextPath: string | null | undefined,
-  siteTitle: string
+  siteTitle: string,
+  mode: PrivateGateDestinationMode = 'signin'
 ): string | null {
   const safeNext = sanitizeUiNextPath(rawNextPath);
   if (safeNext === '/') {
@@ -64,6 +98,31 @@ export function resolvePrivateGateDestinationCopy(
   } catch {
     return null;
   }
+
+  if (mode === 'invite') {
+    if (pathname.startsWith('/person/')) {
+      return "A relative shared a family member's page with you.";
+    }
+    if (pathname.startsWith('/stories/') || pathname.startsWith('/story/')) {
+      return 'A relative shared a family story with you.';
+    }
+    if (pathname === '/stories') {
+      return 'A relative shared family stories with you.';
+    }
+    if (pathname.startsWith('/place/')) {
+      return 'A relative shared a family place with you.';
+    }
+    if (pathname === '/places') {
+      return 'A relative shared family places with you.';
+    }
+    for (const [prefix, copy] of INVITE_PREFIX_COPY) {
+      if (matchesRoute(pathname, prefix)) {
+        return copy;
+      }
+    }
+    return null;
+  }
+
   const normalizedTitle = siteTitle.trim();
   if (pathname.startsWith('/person/')) {
     return normalizedTitle
@@ -76,32 +135,16 @@ export function resolvePrivateGateDestinationCopy(
   if (pathname === '/stories') {
     return 'Sign in to read family stories';
   }
-  if (pathname === '/changes' || pathname.startsWith('/changes/')) {
-    return 'Sign in to view Recent Changes';
-  }
   if (pathname.startsWith('/place/')) {
     return 'Sign in to view this family place';
   }
   if (pathname === '/places') {
     return 'Sign in to explore family places';
   }
-  if (pathname === '/tree' || pathname.startsWith('/tree/')) {
-    return 'Sign in to explore the family tree';
-  }
-  if (pathname === '/time' || pathname.startsWith('/time/')) {
-    return 'Sign in to explore the family timeline';
-  }
-  if (pathname === '/map' || pathname.startsWith('/map/')) {
-    return 'Sign in to explore the family map';
-  }
-  if (pathname === '/kinship' || pathname.startsWith('/kinship/')) {
-    return 'Sign in to explore family relationships';
-  }
-  if (pathname === '/evidence' || pathname.startsWith('/evidence/')) {
-    return 'Sign in to review family sources and evidence';
-  }
-  if (pathname === '/admin' || pathname.startsWith('/admin/')) {
-    return 'Sign in to open archive administration';
+  for (const [prefix, copy] of SIGNIN_PREFIX_COPY) {
+    if (matchesRoute(pathname, prefix)) {
+      return copy;
+    }
   }
   return null;
 }
@@ -112,13 +155,7 @@ export function resolveGateLeadCopy(
   hasMagicLink: boolean
 ): string {
   if (isActiveInvite) {
-    if (canSignInWithGoogle && hasMagicLink) {
-      return 'Sign in with Google or your email below for permanent family access — no password needed.';
-    }
-    if (canSignInWithGoogle) {
-      return 'Sign in with your Google account below for permanent family access.';
-    }
-    return 'Enter your email below to receive a one-click sign-in link for permanent family access.';
+    return 'A relative shared this family archive with you.';
   }
   if (canSignInWithGoogle && hasMagicLink) {
     return 'Sign in with an invited family email link or your Google account. No password is needed.';
@@ -127,6 +164,62 @@ export function resolveGateLeadCopy(
     return 'Sign in with your invited Google account to open this family archive.';
   }
   return 'Enter your invited family email address. No password is needed, and we’ll email you a one-click sign-in link.';
+}
+
+export interface GateDisplayState {
+  readonly isActiveInvite: boolean;
+  readonly isExpiredInvite: boolean;
+  readonly leadCopy: string;
+  readonly guestButtonLabel: string;
+  readonly guestCaption: string;
+  readonly cardAriaLabel: string;
+  readonly kickerText: string;
+  readonly headingText: string;
+  readonly headingAriaLabel: string | undefined;
+}
+
+export function deriveGateDisplayState(params: {
+  readonly resolvedInviteToken: string | null;
+  readonly inviteLoading: boolean;
+  readonly invitePreview: InvitePreviewResponse | null;
+  readonly siteTitle: string;
+  readonly resolvedNextPath: string | undefined;
+  readonly fallbackNextPath: string | undefined;
+  readonly canSignInWithGoogle: boolean;
+  readonly hasMagicLink: boolean;
+}): GateDisplayState {
+  const {
+    resolvedInviteToken,
+    inviteLoading,
+    invitePreview,
+    siteTitle,
+    resolvedNextPath,
+    fallbackNextPath,
+    canSignInWithGoogle,
+    hasMagicLink,
+  } = params;
+  const isActiveInvite = Boolean(resolvedInviteToken && !inviteLoading && invitePreview?.status === 'active');
+  const isExpiredInvite = Boolean(
+    resolvedInviteToken && !inviteLoading && invitePreview && invitePreview.status !== 'active'
+  );
+  const destinationCopy = resolvePrivateGateDestinationCopy(
+    resolvedNextPath ?? fallbackNextPath,
+    siteTitle,
+    isActiveInvite ? 'invite' : 'signin'
+  );
+  const leadCopy = destinationCopy ?? resolveGateLeadCopy(isActiveInvite, canSignInWithGoogle, hasMagicLink);
+  const inviteHeading = `You’ve been invited to ${siteTitle}`;
+  return {
+    isActiveInvite,
+    isExpiredInvite,
+    leadCopy,
+    guestButtonLabel: resolveGuestEntryButtonLabel(resolvedNextPath),
+    guestCaption: formatGuestPassCaption(isActiveInvite, invitePreview?.expires_at),
+    cardAriaLabel: isActiveInvite ? `Invitation to ${siteTitle}` : `Sign in to ${siteTitle}`,
+    kickerText: isActiveInvite ? 'Family Invitation' : 'Private Family Archive',
+    headingText: isActiveInvite ? inviteHeading : siteTitle,
+    headingAriaLabel: isActiveInvite ? inviteHeading : undefined,
+  };
 }
 
 export function formatGuestPassCaption(isActiveInvite: boolean, expiresAt?: string | null): string {

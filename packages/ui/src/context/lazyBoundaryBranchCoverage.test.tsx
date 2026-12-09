@@ -848,9 +848,9 @@ describe('privateArchiveGateHelpers branch coverage', () => {
     expect(resolvePrivateGateDestinationCopy('/admin', 'A')).toBe('Sign in to open archive administration');
     expect(resolvePrivateGateDestinationCopy('/unknown-route', 'A')).toBeNull();
 
-    expect(resolveGateLeadCopy(true, true, true)).toContain('Google or your email');
-    expect(resolveGateLeadCopy(true, true, false)).toContain('Google account');
-    expect(resolveGateLeadCopy(true, false, true)).toContain('one-click sign-in link');
+    expect(resolveGateLeadCopy(true, true, true)).toBe('A relative shared this family archive with you.');
+    expect(resolveGateLeadCopy(true, true, false)).toBe('A relative shared this family archive with you.');
+    expect(resolveGateLeadCopy(true, false, true)).toBe('A relative shared this family archive with you.');
     expect(resolveGateLeadCopy(false, true, true)).toContain('invited family email');
     expect(resolveGateLeadCopy(false, true, false)).toContain('invited Google account');
     expect(resolveGateLeadCopy(false, false, true)).toContain('invited family email address');

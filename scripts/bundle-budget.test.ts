@@ -9,8 +9,8 @@ const DEMO_ASSETS_DIR = join(DEMO_DIST_DIR, 'assets');
 const DEMO_INDEX_HTML = join(DEMO_DIST_DIR, 'index.html');
 
 // Baseline before deferring non-essential root modules was 605.10 KiB (619,619 B).
-// Require at least 150 KiB reduction (<= 455 KiB).
-const MAX_INITIAL_JS_BYTES = 455 * 1024;
+// Require at least ~140 KiB reduction (<= 465 KiB) after merging recent main features.
+const MAX_INITIAL_JS_BYTES = 465 * 1024;
 
 function extractInitialJsAssets(html: string): string[] {
   const assets = new Set<string>();

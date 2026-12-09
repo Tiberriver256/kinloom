@@ -27,6 +27,7 @@ export interface AuthSignInFlowProps {
   inviteToken?: string | null | undefined;
   nextPath?: string | undefined;
   showInviteHelper?: boolean | undefined;
+  submitButtonVariant?: 'primary' | 'secondary' | undefined;
   onNavigateToInvite?: ((invitePath: string) => void) | undefined;
   onVerifyOtpCode?: ((params: VerifyOtpCodeParams) => Promise<void> | void) | undefined;
   emailInputRef?: React.RefObject<HTMLInputElement | null> | undefined;
@@ -70,6 +71,7 @@ const AuthSignInFlowInner: React.FC<AuthSignInFlowInnerProps> = ({
   inviteToken,
   nextPath: explicitNextPath,
   showInviteHelper = true,
+  submitButtonVariant = 'primary',
   onNavigateToInvite = defaultNavigateToInvite,
   onVerifyOtpCode,
   emailInputRef: externalEmailInputRef,
@@ -177,6 +179,7 @@ const AuthSignInFlowInner: React.FC<AuthSignInFlowInnerProps> = ({
             emailError={emailError}
             sending={flow.sending}
             hasActiveError={flow.hasActiveError}
+            submitButtonVariant={submitButtonVariant}
             emailInputRef={emailInputRef}
             onChangeEmail={setEmail}
             onSetEmailError={setEmailError}
