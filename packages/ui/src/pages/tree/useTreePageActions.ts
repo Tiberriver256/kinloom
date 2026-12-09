@@ -2,11 +2,12 @@ import type { ArchiveBundle, Person } from '@kinloom/core';
 import type React from 'react';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { OnboardingContextValue } from '../../context/OnboardingContext.js';
-import { isRedactedLivingPlaceholder, resolveAnchorBranchFilter } from '../../lib/archivalTreeModel.js';
+import { resolveAnchorBranchFilter } from '../../lib/archivalTreeModel.js';
 import {
   applyTreeFocusPlan,
   attachTreeBackgroundClickListener,
   attachTreeEscapeListener,
+  isUrlSerializableFocusPerson,
   reconcileTreeViewportLayout,
 } from './treeFocusEffects.js';
 import type { useTreeDerivedModel } from './useTreeDerivedModel.js';
@@ -43,6 +44,7 @@ export function useTreePageActions({
   const [focusRequestSeq, setFocusRequestSeq] = useState<number>(0);
 
   const appliedFocusSlugRef = useRef<string | null>(null);
+  const pendingUrlFocusClearRef = useRef<boolean>(false);
   const pendingFocusPersonIdRef = useRef<string | null>(null);
   const pendingAnimateRef = useRef<boolean>(false);
   const prevAnchorIdRef = useRef<string | null>(null);
@@ -61,6 +63,7 @@ export function useTreePageActions({
 
   const handleClearFocus = useCallback((): void => {
     appliedFocusSlugRef.current = null;
+    pendingUrlFocusClearRef.current = Boolean(searchParams.get('focus')?.trim());
     state.setSelectedPersonId(null);
     state.commitTreeSearchParams({ focusSlug: null });
     setLiveAnnouncement('Lineage focus cleared.');
@@ -69,7 +72,7 @@ export function useTreePageActions({
       (prev as HTMLElement).focus();
     }
     lastFocusedNodeRef.current = null;
-  }, [state.setSelectedPersonId, state.commitTreeSearchParams]);
+  }, [searchParams, state.setSelectedPersonId, state.commitTreeSearchParams]);
 
   useEffect(() => {
     if (!state.selectedPersonId || createPersonOpen || wallPrintOpen) {
@@ -104,20 +107,36 @@ export function useTreePageActions({
         lastFocusedNodeRef.current = document.activeElement;
       }
       state.setSelectedPersonId(person.id);
-      if (!isRedactedLivingPlaceholder(person)) {
+      if (isUrlSerializableFocusPerson(person)) {
+        pendingUrlFocusClearRef.current = false;
         appliedFocusSlugRef.current = person.slug;
         state.commitTreeSearchParams({ focusSlug: person.slug });
+      } else {
+        appliedFocusSlugRef.current = null;
+        pendingUrlFocusClearRef.current = Boolean(searchParams.get('focus')?.trim());
+        state.commitTreeSearchParams({ focusSlug: null });
       }
       onboarding?.recordSignal('tree_focus');
       setLiveAnnouncement(`Focused ${person.full_name} and traced direct lineage.`);
     },
-    [state.surface, state.setSelectedPersonId, state.commitTreeSearchParams, didDragMoveRef, onboarding]
+    [
+      searchParams,
+      state.surface,
+      state.setSelectedPersonId,
+      state.commitTreeSearchParams,
+      didDragMoveRef,
+      onboarding,
+    ]
   );
 
   const handleFocusAndCenterPerson = useCallback(
     (person: Person): void => {
-      if (!isRedactedLivingPlaceholder(person)) {
+      if (isUrlSerializableFocusPerson(person)) {
+        pendingUrlFocusClearRef.current = false;
         appliedFocusSlugRef.current = person.slug;
+      } else {
+        appliedFocusSlugRef.current = null;
+        pendingUrlFocusClearRef.current = Boolean(searchParams.get('focus')?.trim());
       }
       applyTreeFocusPlan({
         person,
@@ -137,7 +156,7 @@ export function useTreePageActions({
       setFocusRequestSeq((seq) => seq + 1);
       setLiveAnnouncement(`Focused ${person.full_name} and centered them in the tree.`);
     },
-    [state]
+    [searchParams, state]
   );
 
   const handleSelectAnchorPerson = useCallback(
@@ -212,6 +231,7 @@ export function useTreePageActions({
         }
       }
       appliedFocusSlugRef.current = null;
+      pendingUrlFocusClearRef.current = Boolean(searchParams.get('focus')?.trim());
       state.setBranchFilter(nextBranch);
       state.setSelectedPersonId(null);
       state.setExpandedUnionIds(new Set());
@@ -222,7 +242,7 @@ export function useTreePageActions({
       });
       setMobileSearchOpen(false);
     },
-    [bundle, state, setMobileSearchOpen]
+    [bundle, searchParams, state, setMobileSearchOpen]
   );
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: focusRequestSeq is an intentional re-centering trigger
@@ -241,6 +261,7 @@ export function useTreePageActions({
       expandedUnionIds: state.expandedUnionIds,
       diagramLayout: state.diagramLayout,
       appliedFocusSlugRef,
+      pendingUrlFocusClearRef,
       pendingFocusPersonIdRef,
       pendingAnimateRef,
       prevAnchorIdRef,
@@ -271,11 +292,13 @@ export function useTreePageActions({
     }
     return attachTreeBackgroundClickListener(containerRef.current, didDragMoveRef, () => {
       appliedFocusSlugRef.current = null;
+      pendingUrlFocusClearRef.current = Boolean(searchParams.get('focus')?.trim());
       state.setSelectedPersonId(null);
       state.commitTreeSearchParams({ focusSlug: null });
     });
   }, [
     isReady,
+    searchParams,
     state.surface,
     state.setSelectedPersonId,
     state.commitTreeSearchParams,

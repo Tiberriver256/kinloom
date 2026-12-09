@@ -17,6 +17,10 @@ import type { TreeSearchParamsPatch } from './treePageHelpers.js';
 export const TREE_INTERACTIVE_SELECTOR =
   'button, a, select, input, .tree-toolbar, .tree-toolbar-shell, .tree-search-popover, .tree-anchor-picker, .tree-anchor-popover, .tree-popover, .tree-controls, .tree-minimap, .tree-node-card, .tree-diagram-sibling-btn';
 
+export function isUrlSerializableFocusPerson(person: Person): boolean {
+  return !(person.is_living || isRedactedLivingPlaceholder(person));
+}
+
 export function attachTreeBackgroundClickListener(
   container: HTMLElement,
   didDragMoveRef: React.RefObject<boolean>,
@@ -104,7 +108,7 @@ export function applyTreeFocusPlan(params: ApplyFocusPlanParams): void {
 
   commitTreeSearchParams({
     branch: plan.nextBranchFilter !== branchFilter ? plan.nextBranchFilter : undefined,
-    focusSlug: !isRedactedLivingPlaceholder(person) ? person.slug : undefined,
+    focusSlug: isUrlSerializableFocusPerson(person) ? person.slug : null,
     mode: plan.nextMode !== mode ? plan.nextMode : undefined,
     maxGenerations: clearMaxGenerations ? null : undefined,
   });
@@ -128,6 +132,7 @@ export interface ReconcileTreeViewportParams {
   readonly expandedUnionIds: ReadonlySet<string>;
   readonly diagramLayout: ArchivalDiagramLayout;
   readonly appliedFocusSlugRef: React.MutableRefObject<string | null>;
+  readonly pendingUrlFocusClearRef: React.MutableRefObject<boolean>;
   readonly pendingFocusPersonIdRef: React.MutableRefObject<string | null>;
   readonly pendingAnimateRef: React.MutableRefObject<boolean>;
   readonly prevAnchorIdRef: React.MutableRefObject<string | null>;
@@ -166,7 +171,12 @@ export function reconcileTreeViewportLayout(p: ReconcileTreeViewportParams): voi
   }
 
   const focusSlug = p.searchParams.get('focus')?.trim() || null;
-  if (!focusSlug) {
+  if (p.pendingUrlFocusClearRef.current) {
+    if (!focusSlug) {
+      p.pendingUrlFocusClearRef.current = false;
+      p.appliedFocusSlugRef.current = null;
+    }
+  } else if (!focusSlug) {
     if (p.appliedFocusSlugRef.current !== null) {
       p.appliedFocusSlugRef.current = null;
       p.setSelectedPersonId(null);

@@ -171,32 +171,85 @@ const StoryCitationsFooter: React.FC<{ readonly citations: readonly StoryCitatio
   );
 };
 
+function useStoryUrlSync(
+  paramName: 'beat' | 'stop',
+  totalCount: number,
+  onExternalIndexChange: (nextIndex: number) => void
+): {
+  readonly initialIndex: number;
+  readonly commitIndexToUrl: (nextIndex: number) => void;
+} {
+  const [searchParams, setSearchParams] = useSearchParams();
+  const rawParam = searchParams.get(paramName);
+  const initialIndexRef = useRef<number>(parseStoryIndexParam(rawParam, totalCount));
+  const lastObservedParamRef = useRef<string | null>(rawParam);
+
+  const commitIndexToUrl = useCallback(
+    (nextIndex: number): void => {
+      const clamped = clampBeatIndex(nextIndex, totalCount);
+      const expected = clamped > 0 ? String(clamped + 1) : null;
+      lastObservedParamRef.current = expected;
+      setSearchParams(
+        (prev) => {
+          if (prev.get(paramName) === expected) {
+            return prev;
+          }
+          return buildStoryIndexSearchParams(prev, paramName, clamped);
+        },
+        { replace: true }
+      );
+    },
+    [paramName, totalCount, setSearchParams]
+  );
+
+  useEffect(() => {
+    if (rawParam === lastObservedParamRef.current) {
+      return;
+    }
+    lastObservedParamRef.current = rawParam;
+    onExternalIndexChange(parseStoryIndexParam(rawParam, totalCount));
+  }, [rawParam, totalCount, onExternalIndexChange]);
+
+  return {
+    initialIndex: initialIndexRef.current,
+    commitIndexToUrl,
+  };
+}
+
 const DocumentaryPlayer: React.FC<{
   readonly story: DocumentaryStory;
   readonly citationsById: ReadonlyMap<string, StoryCitation>;
 }> = ({ story, citationsById }) => {
-  const [searchParams, setSearchParams] = useSearchParams();
   const reducedMotion = usePrefersReducedMotion();
-  const [beatIndex, setBeatIndex] = useState(() =>
-    parseStoryIndexParam(searchParams.get('beat'), story.beats.length)
-  );
-  const [playing, setPlaying] = useState(false);
-  const [captionsVisible, setCaptionsVisible] = useState(true);
-  const [elapsedMs, setElapsedMs] = useState(() => {
-    const initialIdx = parseStoryIndexParam(searchParams.get('beat'), story.beats.length);
-    return story.beats[initialIdx]?.startMs ?? 0;
-  });
-  const [playbackRate, setPlaybackRate] = useState<StoryPlaybackRate>(1);
-  const [audioError, setAudioError] = useState<string | null>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const scrubPointerIdRef = useRef<number | null>(null);
+  const [playing, setPlaying] = useState(false);
+  const [captionsVisible, setCaptionsVisible] = useState(true);
+  const [playbackRate, setPlaybackRate] = useState<StoryPlaybackRate>(1);
+  const [audioError, setAudioError] = useState<string | null>(null);
 
-  useEffect(() => {
-    const expected = beatIndex > 0 ? String(beatIndex + 1) : null;
-    if (searchParams.get('beat') !== expected) {
-      setSearchParams((prev) => buildStoryIndexSearchParams(prev, 'beat', beatIndex), { replace: true });
-    }
-  }, [beatIndex, searchParams, setSearchParams]);
+  const applyBeatIndexFromUrl = useCallback(
+    (nextIndex: number) => {
+      const clamped = clampBeatIndex(nextIndex, story.beats.length);
+      setBeatIndex(clamped);
+      const target = story.beats[clamped];
+      if (target) {
+        setElapsedMs(target.startMs);
+        if (audioRef.current) {
+          audioRef.current.currentTime = target.startMs / 1000;
+        }
+      }
+    },
+    [story.beats]
+  );
+
+  const { initialIndex, commitIndexToUrl } = useStoryUrlSync(
+    'beat',
+    story.beats.length,
+    applyBeatIndexFromUrl
+  );
+  const [beatIndex, setBeatIndex] = useState(initialIndex);
+  const [elapsedMs, setElapsedMs] = useState(() => story.beats[initialIndex]?.startMs ?? 0);
 
   const activeBeat = story.beats[beatIndex] ?? story.beats[0];
   const isPortrait = story.aspectRatio === '9:16';
@@ -221,17 +274,19 @@ const DocumentaryPlayer: React.FC<{
       setElapsedMs(clampedMs);
       const nextBeatIdx = resolveDocumentaryBeatAtTime(story, clampedMs);
       setBeatIndex(nextBeatIdx);
+      commitIndexToUrl(nextBeatIdx);
       if (audioRef.current) {
         audioRef.current.currentTime = clampedMs / 1000;
       }
     },
-    [story, totalDurationMs]
+    [story, totalDurationMs, commitIndexToUrl]
   );
 
   const selectBeat = useCallback(
     (nextIndex: number) => {
       const clamped = clampBeatIndex(nextIndex, story.beats.length);
       setBeatIndex(clamped);
+      commitIndexToUrl(clamped);
       const target = story.beats[clamped];
       if (target) {
         setElapsedMs(target.startMs);
@@ -240,7 +295,7 @@ const DocumentaryPlayer: React.FC<{
         }
       }
     },
-    [story.beats]
+    [story.beats, commitIndexToUrl]
   );
 
   const togglePlay = useCallback(() => {
@@ -406,6 +461,7 @@ const DocumentaryPlayer: React.FC<{
             const nextIdx = resolveDocumentaryBeatAtTime(story, ms);
             if (nextIdx !== beatIndex) {
               setBeatIndex(nextIdx);
+              commitIndexToUrl(nextIdx);
             }
           }}
           onCanPlay={() => setAudioError(null)}
@@ -587,25 +643,38 @@ const ScrollStoryPlayer: React.FC<{
   readonly story: ScrollStory;
   readonly citationsById: ReadonlyMap<string, StoryCitation>;
 }> = ({ story, citationsById }) => {
-  const [searchParams, setSearchParams] = useSearchParams();
-  const initialIndexRef = useRef(parseStoryIndexParam(searchParams.get('beat'), story.beats.length));
-  const [activeIndex, setActiveIndex] = useState(initialIndexRef.current);
   const beatRefs = useRef<Array<HTMLElement | null>>([]);
   const hasScrolledRef = useRef(false);
+
+  const applyChapterFromUrl = useCallback(
+    (nextIndex: number) => {
+      const clamped = clampBeatIndex(nextIndex, story.beats.length);
+      initialIndexRef.current = clamped;
+      setActiveIndex(clamped);
+      beatRefs.current[clamped]?.scrollIntoView?.({ block: 'nearest' });
+    },
+    [story.beats.length]
+  );
+
+  const { initialIndex, commitIndexToUrl } = useStoryUrlSync('beat', story.beats.length, applyChapterFromUrl);
+  const initialIndexRef = useRef(initialIndex);
+  const [activeIndex, setActiveIndex] = useState(initialIndex);
   const activeBeat = story.beats[activeIndex] ?? story.beats[0];
+
+  const selectChapter = useCallback(
+    (nextIndex: number) => {
+      const clamped = clampBeatIndex(nextIndex, story.beats.length);
+      setActiveIndex(clamped);
+      commitIndexToUrl(clamped);
+    },
+    [story.beats.length, commitIndexToUrl]
+  );
 
   useEffect(() => {
     if (initialIndexRef.current > 0) {
       beatRefs.current[initialIndexRef.current]?.scrollIntoView?.({ block: 'nearest' });
     }
   }, []);
-
-  useEffect(() => {
-    const expected = activeIndex > 0 ? String(activeIndex + 1) : null;
-    if (searchParams.get('beat') !== expected) {
-      setSearchParams((prev) => buildStoryIndexSearchParams(prev, 'beat', activeIndex), { replace: true });
-    }
-  }, [activeIndex, searchParams, setSearchParams]);
 
   useEffect(() => {
     hasScrolledRef.current = false;
@@ -646,11 +715,11 @@ const ScrollStoryPlayer: React.FC<{
             return;
           }
           if (intersectingIndices.includes(0)) {
-            setActiveIndex(0);
+            selectChapter(0);
             return;
           }
         }
-        setActiveIndex(intersectingIndices[intersectingIndices.length - 1] ?? 0);
+        selectChapter(intersectingIndices[intersectingIndices.length - 1] ?? 0);
       },
       { threshold: 0.5 }
     );
@@ -662,7 +731,7 @@ const ScrollStoryPlayer: React.FC<{
     return (): void => {
       observer.disconnect();
     };
-  }, [story.beats.length]);
+  }, [story.beats.length, selectChapter]);
 
   if (!activeBeat) {
     return null;
@@ -682,7 +751,7 @@ const ScrollStoryPlayer: React.FC<{
               }}
               data-beat-index={idx}
               aria-current={isActive ? 'step' : undefined}
-              onClick={() => setActiveIndex(idx)}
+              onClick={() => selectChapter(idx)}
               className={cx(
                 styles,
                 isActive ? 'scroll-beat-card scroll-beat-card-active' : 'scroll-beat-card'
@@ -698,9 +767,9 @@ const ScrollStoryPlayer: React.FC<{
                   type="button"
                   onClick={(event) => {
                     event.stopPropagation();
-                    setActiveIndex(idx);
+                    selectChapter(idx);
                   }}
-                  onFocus={() => setActiveIndex(idx)}
+                  onFocus={() => selectChapter(idx)}
                   aria-pressed={isActive}
                   className={cx(styles, 'player-btn')}
                 >
@@ -740,19 +809,26 @@ const MapJourneyPlayer: React.FC<{
   readonly story: MapStory;
   readonly citationsById: ReadonlyMap<string, StoryCitation>;
 }> = ({ story, citationsById }) => {
-  const [searchParams, setSearchParams] = useSearchParams();
-  const [stopIndex, setStopIndex] = useState(() =>
-    parseStoryIndexParam(searchParams.get('stop'), story.beats.length)
+  const applyStopFromUrl = useCallback(
+    (nextIndex: number) => {
+      setStopIndex(clampBeatIndex(nextIndex, story.beats.length));
+    },
+    [story.beats.length]
   );
+
+  const { initialIndex, commitIndexToUrl } = useStoryUrlSync('stop', story.beats.length, applyStopFromUrl);
+  const [stopIndex, setStopIndex] = useState(initialIndex);
   const projected = useMemo(() => projectMapStops(story.beats, 640, 360, 56), [story.beats]);
   const activeStop = story.beats[stopIndex] ?? story.beats[0];
 
-  useEffect(() => {
-    const expected = stopIndex > 0 ? String(stopIndex + 1) : null;
-    if (searchParams.get('stop') !== expected) {
-      setSearchParams((prev) => buildStoryIndexSearchParams(prev, 'stop', stopIndex), { replace: true });
-    }
-  }, [stopIndex, searchParams, setSearchParams]);
+  const selectStop = useCallback(
+    (nextIndex: number) => {
+      const clamped = clampBeatIndex(nextIndex, story.beats.length);
+      setStopIndex(clamped);
+      commitIndexToUrl(clamped);
+    },
+    [story.beats.length, commitIndexToUrl]
+  );
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent): void => {
@@ -761,17 +837,17 @@ const MapJourneyPlayer: React.FC<{
       }
       if (event.key === 'ArrowRight') {
         event.preventDefault();
-        setStopIndex((idx) => clampBeatIndex(idx + 1, story.beats.length));
+        selectStop(stopIndex + 1);
       } else if (event.key === 'ArrowLeft') {
         event.preventDefault();
-        setStopIndex((idx) => clampBeatIndex(idx - 1, story.beats.length));
+        selectStop(stopIndex - 1);
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return (): void => {
       window.removeEventListener('keydown', onKeyDown);
     };
-  }, [story.beats.length]);
+  }, [stopIndex, selectStop]);
 
   if (!activeStop) {
     return null;
@@ -806,11 +882,11 @@ const MapJourneyPlayer: React.FC<{
                   tabIndex={0}
                   aria-label={`Stop ${pt.index + 1}: ${pt.stop.year} ${pt.stop.placeLabel}`}
                   className={cx(styles, active ? 'map-stop-pin map-stop-pin-active' : 'map-stop-pin')}
-                  onClick={() => setStopIndex(pt.index)}
+                  onClick={() => selectStop(pt.index)}
                   onKeyDown={(e) => {
                     if (e.key === 'Enter' || e.key === ' ') {
                       e.preventDefault();
-                      setStopIndex(pt.index);
+                      selectStop(pt.index);
                     }
                   }}
                 >
@@ -833,7 +909,7 @@ const MapJourneyPlayer: React.FC<{
           <button
             type="button"
             disabled={stopIndex === 0}
-            onClick={() => setStopIndex((i) => clampBeatIndex(i - 1, story.beats.length))}
+            onClick={() => selectStop(stopIndex - 1)}
             className={cx(styles, 'player-btn')}
           >
             Previous Stop
@@ -842,7 +918,7 @@ const MapJourneyPlayer: React.FC<{
             <button
               key={stop.id}
               type="button"
-              onClick={() => setStopIndex(idx)}
+              onClick={() => selectStop(idx)}
               aria-current={idx === stopIndex ? 'step' : undefined}
               className={cx(styles, idx === stopIndex ? 'player-btn player-btn-primary' : 'player-btn')}
             >
@@ -852,7 +928,7 @@ const MapJourneyPlayer: React.FC<{
           <button
             type="button"
             disabled={stopIndex === story.beats.length - 1}
-            onClick={() => setStopIndex((i) => clampBeatIndex(i + 1, story.beats.length))}
+            onClick={() => selectStop(stopIndex + 1)}
             className={cx(styles, 'player-btn')}
           >
             Next Stop
@@ -1354,11 +1430,11 @@ export const StoryPlayerPage: React.FC = () => {
             ) : null}
 
             {story.format === 'documentary' ? (
-              <DocumentaryPlayer story={story} citationsById={citationsById} />
+              <DocumentaryPlayer key={story.id} story={story} citationsById={citationsById} />
             ) : story.format === 'scroll' ? (
-              <ScrollStoryPlayer story={story} citationsById={citationsById} />
+              <ScrollStoryPlayer key={story.id} story={story} citationsById={citationsById} />
             ) : (
-              <MapJourneyPlayer story={story} citationsById={citationsById} />
+              <MapJourneyPlayer key={story.id} story={story} citationsById={citationsById} />
             )}
 
             <StoryCitationsFooter citations={story.citations} />

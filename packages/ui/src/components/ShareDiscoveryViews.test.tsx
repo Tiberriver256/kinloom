@@ -9,7 +9,7 @@ import type {
 import { compileArchive, parseKinloomConfig } from '@kinloom/core';
 import { act, useEffect } from 'react';
 import { createRoot } from 'react-dom/client';
-import { MemoryRouter, useLocation } from 'react-router-dom';
+import { MemoryRouter, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createStaticRecipesClient } from '../adapters/recipesClient.js';
 import { STATIC_READONLY_CAPABILITIES } from '../adapters/staticDemoDataSource.js';
@@ -17,8 +17,12 @@ import { createStaticStoriesClient } from '../adapters/storiesClient.js';
 import { ArchiveProvider } from '../context/ArchiveProvider.js';
 import { KinloomApp } from '../KinloomApp.js';
 import { buildStoryIndexSearchParams, parseStoryIndexParam } from '../lib/storiesModel.js';
+import { TreePage } from '../pages/TreePage.js';
+import { applyTreeFocusPlan, isUrlSerializableFocusPerson } from '../pages/tree/treeFocusEffects.js';
 import { buildNextTreeSearchParams, readInitialTreePreferences } from '../pages/tree/treePageHelpers.js';
 import { createRecipesUiPlugin } from '../plugins/recipesPlugin.js';
+import { StoriesPluginProvider } from '../plugins/stories/StoriesContext.js';
+import { StoryPlayerPage } from '../plugins/stories/StoryPlayerPage.js';
 import { createStoriesUiPlugin } from '../plugins/storiesPlugin.js';
 import { WikiActionBar } from './wiki/WikiActionBar.js';
 
@@ -347,8 +351,44 @@ const MAP_STORY: MapStory = {
   ],
 };
 
+const DOC_STORY_B: DocumentaryStory = {
+  schemaVersion: 1,
+  id: 'story-doc-b',
+  slug: 'harbor-epilogue',
+  format: 'documentary',
+  title: 'Harbor Epilogue',
+  summary: 'Two beats closing the chronicle.',
+  personId: 'per_clara',
+  aspectRatio: '16:9',
+  citations: [],
+  beats: [
+    {
+      id: 'eb1',
+      title: 'Epilogue One',
+      narration: 'First epilogue beat.',
+      caption: 'Ep 1',
+      startMs: 0,
+      durationMs: 4000,
+      citationIds: [],
+    },
+    {
+      id: 'eb2',
+      title: 'Epilogue Two',
+      narration: 'Second epilogue beat.',
+      caption: 'Ep 2',
+      startMs: 4000,
+      durationMs: 4000,
+      citationIds: [],
+    },
+  ],
+};
+
+const STATIC_STORIES_CLIENT = createStaticStoriesClient({
+  stories: [DOC_STORY, DOC_STORY_B, SCROLL_STORY, MAP_STORY],
+});
+
 const STORIES_PLUGIN = createStoriesUiPlugin({
-  client: createStaticStoriesClient({ stories: [DOC_STORY, SCROLL_STORY, MAP_STORY] }),
+  client: STATIC_STORIES_CLIENT,
 });
 
 const RECIPES_PLUGIN = createRecipesUiPlugin({
@@ -428,6 +468,23 @@ const SearchLocationProbe = (): null => {
   useEffect(() => {
     latestObservedSearch = loc.search;
   }, [loc.search]);
+  return null;
+};
+
+interface RouterProbeState {
+  pathname: string;
+  search: string;
+  navigate: ReturnType<typeof useNavigate> | null;
+}
+
+const RouterStateProbe: React.FC<{ readonly state: RouterProbeState }> = ({ state }) => {
+  const loc = useLocation();
+  const nav = useNavigate();
+  useEffect(() => {
+    state.pathname = loc.pathname;
+    state.search = loc.search;
+    state.navigate = nav;
+  }, [state, loc.pathname, loc.search, nav]);
   return null;
 };
 
@@ -731,5 +788,189 @@ describe('SharePageButton static-archive visibility across all nine discovery vi
     expect(mapReload.container.textContent).toContain('Stop 4\u00A0/\u00A04');
     expect(mapReload.container.textContent).toContain('Stop Four');
     mapReload.unmount();
+  });
+
+  it('syncs external story URL changes without clobbering and isolates state across stories', async () => {
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const root = createRoot(container);
+    cleanups.push(() => {
+      act(() => {
+        root.unmount();
+      });
+      container.remove();
+    });
+
+    const routerState: RouterProbeState = { pathname: '', search: '', navigate: null };
+
+    act(() => {
+      root.render(
+        <MemoryRouter initialEntries={['/stories/harbor-chronicle?beat=3']}>
+          <ArchiveProvider
+            siteConfig={SITE_CONFIG}
+            initialBundle={STATIC_BUNDLE}
+            capabilities={STATIC_READONLY_CAPABILITIES}
+          >
+            <StoriesPluginProvider
+              client={STATIC_STORIES_CLIENT}
+              basePath="/stories"
+              pageTitle="Specialty Stories"
+              pageDescription="Test stories"
+            >
+              <RouterStateProbe state={routerState} />
+              <Routes>
+                <Route path="/stories/:slug" element={<StoryPlayerPage />} />
+              </Routes>
+            </StoriesPluginProvider>
+          </ArchiveProvider>
+        </MemoryRouter>
+      );
+    });
+
+    await waitForCondition(() => container.textContent?.includes('Beat Three') ?? false);
+    expect(routerState.search).toBe('?beat=3');
+
+    // External navigation on the same story (e.g. Back/Forward or deep link) must not be clobbered
+    act(() => {
+      routerState.navigate?.('/stories/harbor-chronicle?beat=2');
+    });
+    await flushUi();
+    expect(routerState.search).toBe('?beat=2');
+    expect(container.textContent).toContain('Beat Two');
+
+    // Navigating from Story A (?beat=2) to Story B must reset player state and not write ?beat=2 onto Story B
+    act(() => {
+      routerState.navigate?.('/stories/harbor-epilogue');
+    });
+    await waitForCondition(() => container.textContent?.includes('Epilogue One') ?? false);
+    await flushUi();
+    expect(routerState.pathname).toBe('/stories/harbor-epilogue');
+    expect(routerState.search).toBe('');
+    expect(container.textContent).toContain('Epilogue One');
+
+    // Map story external ?stop= navigation must update stop without clobbering URL
+    act(() => {
+      routerState.navigate?.('/stories/harbor-journey?stop=4');
+    });
+    await waitForCondition(() => container.textContent?.includes('Stop Four') ?? false);
+    expect(routerState.search).toBe('?stop=4');
+
+    act(() => {
+      routerState.navigate?.('/stories/harbor-journey?stop=2');
+    });
+    await flushUi();
+    expect(routerState.search).toBe('?stop=2');
+    expect(container.textContent).toContain('Stop Two');
+
+    // Scroll story external ?beat= navigation must update active chapter without clobbering URL
+    act(() => {
+      routerState.navigate?.('/stories/harbor-chapters?beat=3');
+    });
+    await waitForCondition(
+      () => container.textContent?.includes('Active Chapter · 3\u00A0/\u00A03') ?? false
+    );
+    expect(routerState.search).toBe('?beat=3');
+
+    act(() => {
+      routerState.navigate?.('/stories/harbor-chapters?beat=1');
+    });
+    await flushUi();
+    expect(routerState.search).toBe('?beat=1');
+    expect(container.textContent).toContain('Active Chapter · 1\u00A0/\u00A03');
+  });
+
+  it('clears stale ?focus= when selecting a redacted or private living person on TreePage', async () => {
+    const deceasedPerson = STATIC_BUNDLE.people.find((p) => p.id === 'per_elias');
+    const redactedLivingPerson = STATIC_BUNDLE.people.find((p) => p.id === 'per_sidney');
+    expect(deceasedPerson).toBeDefined();
+    expect(redactedLivingPerson).toBeDefined();
+
+    // 1. Unit check: isUrlSerializableFocusPerson and applyTreeFocusPlan clear focusSlug for redacted & living people
+    expect(deceasedPerson && isUrlSerializableFocusPerson(deceasedPerson)).toBe(true);
+    expect(redactedLivingPerson && isUrlSerializableFocusPerson(redactedLivingPerson)).toBe(false);
+    const namedLivingPerson = redactedLivingPerson
+      ? { ...redactedLivingPerson, full_name: 'Sidney Jones', slug: 'sidney-jones', is_living: true }
+      : undefined;
+    expect(namedLivingPerson && isUrlSerializableFocusPerson(namedLivingPerson)).toBe(false);
+
+    if (redactedLivingPerson) {
+      const commitSpy = vi.fn();
+      applyTreeFocusPlan({
+        person: redactedLivingPerson,
+        model: {
+          effectiveMode: 'full',
+          peopleById: new Map(),
+          genByPersonId: new Map(),
+          generations: [],
+          unions: [],
+          edges: [],
+          totalVisibleCount: 0,
+          pivotPersonId: null,
+          anchorPersonId: null,
+        } as unknown as Parameters<typeof applyTreeFocusPlan>[0]['model'],
+        branchFilter: 'alder_line',
+        defaultBranchId: 'alder_line',
+        mode: 'full',
+        maxGenerations: null,
+        setBranchFilter: vi.fn(),
+        setMode: vi.fn(),
+        setMaxGenerations: vi.fn(),
+        commitTreeSearchParams: commitSpy,
+        setExpandedUnionIds: vi.fn(),
+      });
+      expect(commitSpy).toHaveBeenCalledWith(expect.objectContaining({ focusSlug: null }));
+    }
+
+    // 2. Private archive mode on TreePage: clicking a named living person clears stale ?focus=elias-alder
+    // and never writes ?focus=sidney-jones into the URL
+    const privateLivingBundle: ArchiveBundle = {
+      ...STATIC_BUNDLE,
+      meta: { ...STATIC_BUNDLE.meta, build_mode: 'private' },
+      people: STATIC_BUNDLE.people.map((p) =>
+        p.id === 'per_sidney' ? { ...p, full_name: 'Sidney Jones', slug: 'sidney-jones', is_living: true } : p
+      ),
+    };
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const root = createRoot(container);
+    cleanups.push(() => {
+      act(() => {
+        root.unmount();
+      });
+      container.remove();
+    });
+    const treeRouterState: RouterProbeState = { pathname: '', search: '', navigate: null };
+    act(() => {
+      root.render(
+        <MemoryRouter
+          initialEntries={['/tree?surface=diagram&mode=full&branch=alder_line&focus=elias-alder']}
+        >
+          <ArchiveProvider
+            siteConfig={SITE_CONFIG}
+            initialBundle={privateLivingBundle}
+            capabilities={STATIC_READONLY_CAPABILITIES}
+          >
+            <RouterStateProbe state={treeRouterState} />
+            <TreePage />
+          </ArchiveProvider>
+        </MemoryRouter>
+      );
+    });
+
+    await waitForShareButton(container);
+    expect(treeRouterState.search).toContain('focus=elias-alder');
+
+    const privateLivingNode = container.querySelector('g[data-person-id="per_sidney"]');
+    expect(privateLivingNode).not.toBeNull();
+    act(() => {
+      privateLivingNode?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    });
+    await flushUi();
+    expect(treeRouterState.search).not.toContain('focus=');
+    expect(treeRouterState.search).not.toContain('sidney-jones');
+    expect(container.querySelector('main')?.getAttribute('data-has-selection')).toBe('true');
+    expect(container.querySelector('[data-testid="share-page-btn"]')?.getAttribute('aria-label')).toBe(
+      'Share this page'
+    );
   });
 });
