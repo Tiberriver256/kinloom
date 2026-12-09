@@ -1194,4 +1194,155 @@ describe('bookPlates, bookStyles, compiler, and pdfEngine end-to-end archival co
       );
     }
   });
+
+  it('covers bookFormatting edge cases: splitPlateTitleAndContext, formatInlineProofCaption, typographize, dates, and compact note refs', async () => {
+    const { formatCompactNoteRefs, formatInlineProofCaption, splitPlateTitleAndContext } = await import(
+      './bookFormatting.js'
+    );
+
+    // bindNonBreakingJoins: empty string, em-dash nbsp release, chained nbsp > 18 chars
+    expect(bindNonBreakingJoins('')).toBe('');
+    expect(bindNonBreakingJoins('Record —\u00A0next')).toBe('Record — next');
+    expect(bindNonBreakingJoins('42°\u00A052\'\u00A014"\u00A0N')).toBe('42°\u00A052\' 14"\u00A0N');
+    expect(bindNonBreakingJoins('SuperLongArchivalIdentifier\u00A0SecondPart')).toBe(
+      'SuperLongArchivalIdentifier SecondPart'
+    );
+
+    // typographize: DMS without seconds, dimension pairs with single and double quotes, URIs
+    expect(typographize("Survey at 42° 52' N and 8' × 10' and 4\" × 5\"")).toContain("42° 52' N");
+    expect(typographize('See https://archive.example.com/1850-1860 for details')).toContain(
+      'https://archive.example.com/1850-1860'
+    );
+
+    // formatArchivalDate & formatLongProseDate edge cases
+    expect(formatArchivalDate('1850/1860')).toBe('1850–1860');
+    expect(formatArchivalDate('../1850-05-12?')).toBe('Before 12 May 1850 (uncertain)');
+    expect(formatArchivalDate('1850-05?/..')).toBe('After May 1850 (uncertain)');
+    expect(formatArchivalDate('1850-13-40')).toBe('1850–13-40');
+    expect(formatArchivalDate('1850-99')).toBe('1850–99');
+    expect(formatLongProseDate('1850-99-01')).toBe('1850-99-01');
+    expect(formatLongProseDate('circa 1850')).toBe('circa 1850');
+
+    // splitPlateTitleAndContext: undefined, short, sentence split, comma split, colon/dash split, space fallback, hard-slice fallback
+    expect(splitPlateTitleAndContext(undefined)).toEqual({ title: '', context: '' });
+    expect(splitPlateTitleAndContext('Short plate title')).toEqual({
+      title: 'Short plate title',
+      context: '',
+    });
+    const sentSplit = splitPlateTitleAndContext(
+      'Portrait of Dr. Sidney Jones in studio. Photographed in Springfield during the winter of 1882 with original mount.',
+      60
+    );
+    expect(sentSplit.title).toBe('Portrait of Dr. Sidney Jones in studio');
+    expect(sentSplit.context).toContain('Photographed in Springfield');
+
+    const commaSplit = splitPlateTitleAndContext(
+      'Homestead of Sidney Jones (built 1874, renovated 1880), south pasture view facing the timberline road in autumn',
+      70
+    );
+    expect(commaSplit.title).toBe('Homestead of Sidney Jones (built 1874, renovated 1880)');
+    expect(commaSplit.context).toContain('south pasture view');
+
+    const colonSplit = splitPlateTitleAndContext(
+      'Deed Book Four (unclosed: note) — Second clause: full legal description of eighty acres along the creek bottomland',
+      65
+    );
+    expect(colonSplit.title).toBe('Deed Book Four (unclosed: note) — Second clause');
+    expect(colonSplit.context).toContain('full legal description');
+
+    const spaceSplit = splitPlateTitleAndContext(
+      'Unpunctuated archival ledger heading describing a long sequence of township land transfers without delimiters',
+      45
+    );
+    expect(spaceSplit.title.length).toBeLessThanOrEqual(45);
+    expect(spaceSplit.context.length).toBeGreaterThan(0);
+
+    const hardSplit = splitPlateTitleAndContext('X'.repeat(120), 40);
+    expect(hardSplit.title).toHaveLength(40);
+    expect(hardSplit.context).toHaveLength(80);
+
+    // formatUniquePlateMeta: Find a Grave studio echo (matching and non-matching)
+    expect(
+      formatUniquePlateMeta(
+        'Headstone of Alex Garcia at Oakwood Cemetery',
+        '1920',
+        'Find a Grave Memorial 12345, Oakwood Studio, Springfield'
+      )
+    ).toBe('1920 · Find a Grave Memorial 12345');
+    expect(
+      formatUniquePlateMeta(
+        'Portrait of Alex Garcia',
+        '1920',
+        'Find a Grave Memorial 12345, Beacon Studio, Springfield'
+      )
+    ).toContain('Beacon Studio');
+
+    // formatInlineProofCaption: empty, sentence boundary (skipping open paren), semicolon, <= 130, comma, space, hard limit
+    expect(formatInlineProofCaption('   ')).toBe('');
+    expect(
+      formatInlineProofCaption(
+        'United States Census entry for Sidney Jones (see note. continued here). Second sentence provides household enumeration details and occupation notes for the county ledger.',
+        110
+      )
+    ).toBe('United States Census entry for Sidney Jones (see note. continued here).');
+    expect(
+      formatInlineProofCaption(
+        'Enumeration district ledger entry for Sidney Jones in rural township; additional marginalia recorded by clerk in subsequent audit review',
+        95
+      )
+    ).toBe('Enumeration district ledger entry for Sidney Jones in rural township.');
+    expect(
+      formatInlineProofCaption(
+        'Short single clause without punctuation exceeding custom small limit but under 130 characters total',
+        80
+      )
+    ).toContain('under 130 characters total.');
+    expect(
+      formatInlineProofCaption(
+        'Long unpunctuated archival census transcription describing multiple adjoining farmsteads, county road boundaries, timber acreage, and livestock totals across the valley',
+        140
+      )
+    ).toMatch(/…$/);
+    expect(
+      formatInlineProofCaption(
+        'Long unpunctuated archival census transcription describing multiple adjoining farmsteads and county road boundaries and timber acreage and livestock totals across the valley',
+        140
+      )
+    ).toMatch(/…$/);
+    expect(formatInlineProofCaption('A'.repeat(180), 140)).toMatch(/…$/);
+
+    // renderMarkdownBlocksWithProofs: empty, empty blockquote/paragraph after stripping entity id, duplicate/null footnotes
+    expect(renderMarkdownBlocksWithProofs('   ')).toEqual([]);
+    const edgeBlocks = renderMarkdownBlocksWithProofs(
+      '> `per_1`\n\n`per_2`\n\nProse with duplicate [^src_1|med_1][^src_1] and missing [^src_missing].',
+      {
+        resolveFootnote: (id) => (id === 'src_1' ? 3 : null),
+      }
+    );
+    expect(edgeBlocks).toHaveLength(1);
+    expect(edgeBlocks[0]?.html).toContain('<sup class="cite-ref">3</sup>');
+
+    // formatEvidenceExplainedSource: duplicate institutional phrases & already-italicized book title
+    const dedupedSrc = formatEvidenceExplainedSource(
+      {
+        id: 'src_dup',
+        citation:
+          '1880 U.S. Census, Record Group 64, National Archives, Library of Congress, Library of Virginia, History of the Town of Hingham (Boston: Press, 1893)',
+        author: 'National Archives',
+        publisher: 'Library of Congress',
+        repository: 'Library of Virginia',
+        source_type: 'census',
+        url: null,
+        has_primary_source: true,
+      },
+      true
+    );
+    expect(dedupedSrc.text).toContain('Record Group 29');
+    expect(dedupedSrc.html).toContain('<em>History of the Town of Hingham</em>');
+
+    // formatCompactNoteRefs
+    expect(formatCompactNoteRefs([])).toBe('');
+    expect(formatCompactNoteRefs([5])).toBe('5');
+    expect(formatCompactNoteRefs([74, 93, 104, 105, 107, 108, 109, 104])).toBe('74,93,104–105,107–109');
+  });
 });
