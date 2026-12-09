@@ -1,7 +1,15 @@
+import type {
+  EmailSender,
+  PluginDatabasePort,
+  PluginSqlRunResult,
+  PluginSqlStatement,
+  PluginSqlValue,
+} from '@kinloom/core';
 import {
   createWeeklyDigestPlugin,
   type DigestRunRow,
   FixedClock,
+  processDigestRunChunk,
   SqlWeeklyDigestStore,
 } from '@kinloom/server';
 import { Miniflare } from 'miniflare';
@@ -208,6 +216,218 @@ describe('SqlWeeklyDigestStore on real Miniflare D1', () => {
       next_scheduled_send_utc: '2026-12-13T14:00:00.000Z',
       updated_at: nowIso,
     });
-    expect((await store.getCronState())?.observed_interval_minutes).toBe(60);
+    const cron2 = await store.getCronState();
+    expect(cron2?.observed_interval_minutes).toBe(60);
+  });
+
+  it('bounds D1 round-trips and status aggregation rows for Resend and Cloudflare Email chunks', async () => {
+    const factory = new D1PluginDatabaseFactory(db);
+    const rawPort = factory.forPlugin('kinloom-weekly-digest', 'weekly_digest');
+
+    let roundTrips = 0;
+    let maxStatusQueryRows = 0;
+    const countingPort: PluginDatabasePort = {
+      adapterKind: rawPort.adapterKind,
+      namespace: rawPort.namespace,
+      async query<T>(
+        sql: string,
+        params: readonly PluginSqlValue[],
+        parseRow: (raw: Record<string, unknown>) => T
+      ): Promise<readonly T[]> {
+        roundTrips += 1;
+        const rows = await rawPort.query(sql, params, parseRow);
+        if (sql.includes('GROUP BY status')) {
+          maxStatusQueryRows = Math.max(maxStatusQueryRows, rows.length);
+        }
+        return rows;
+      },
+      async first<T>(
+        sql: string,
+        params: readonly PluginSqlValue[],
+        parseRow: (raw: Record<string, unknown>) => T
+      ): Promise<T | null> {
+        roundTrips += 1;
+        return rawPort.first(sql, params, parseRow);
+      },
+      async run(sql: string, params?: readonly PluginSqlValue[]): Promise<PluginSqlRunResult> {
+        roundTrips += 1;
+        return rawPort.run(sql, params);
+      },
+      async batch(statements: readonly PluginSqlStatement[]): Promise<readonly PluginSqlRunResult[]> {
+        roundTrips += 1;
+        return rawPort.batch(statements);
+      },
+    };
+
+    const store = new SqlWeeklyDigestStore(countingPort);
+    const nowIso = '2026-12-07T14:00:00.000Z';
+    const hmacSecret = 'd1-round-trip-regression-test-secret-32-chars';
+    const snapshot = JSON.stringify({
+      subject: 'Weekly Update',
+      htmlTemplate: '<p>Updates <a href="{{UNSUBSCRIBE_URL}}">Unsubscribe</a></p>',
+      textTemplate: 'Updates {{UNSUBSCRIBE_URL}}',
+      includedBatchIds: ['batch_rt_1'],
+    });
+    const okResendFetch: typeof fetch = async (_url, init) => {
+      const payload = JSON.parse(String(init?.body)) as unknown[];
+      return new Response(JSON.stringify({ data: payload.map((_, idx) => ({ id: `re_rt_${idx}` })) }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      });
+    };
+
+    // 1. 50-recipient Resend chunk: <= 10 D1 round-trips (expected 9) and <= 5 aggregate rows
+    const emails50 = Array.from({ length: 50 }, (_, i) => `r50-${String(i).padStart(3, '0')}@example.com`);
+    await rawPort.batch(
+      emails50.map((email) => ({
+        sql: `INSERT OR REPLACE INTO plugin_weekly_digest_subscribers (
+          email, subscribed, consent_source, subscription_nonce, updated_at
+        ) VALUES (?, 1, 'self_opt_in', 1, ?)`,
+        params: [email, nowIso],
+      }))
+    );
+    const run50: DigestRunRow = {
+      run_id: 'run_d1_rt_50',
+      week_key: '2026-W50',
+      trigger_kind: 'manual',
+      triggered_by: 'admin',
+      window_start: '2026-11-30T14:00:00.000Z',
+      window_end: nowIso,
+      status: 'partial',
+      lease_owner: null,
+      lease_expires_at: null,
+      last_heartbeat_at: nowIso,
+      tick_count: 0,
+      frozen_digest_json: snapshot,
+      batch_count: 1,
+      recipient_count: 50,
+      sent_count: 0,
+      failed_count: 0,
+      excluded_summary_json: '{}',
+      subject: 'Weekly Update',
+      error_summary: null,
+      started_at: nowIso,
+      completed_at: null,
+    };
+    await store.createRunWithDeliveries({ run: run50, recipientEmails: emails50 });
+
+    roundTrips = 0;
+    maxStatusQueryRows = 0;
+    const res50 = await processDigestRunChunk({
+      store,
+      run: run50,
+      provider: 'resend',
+      fromEmail: 'updates@archive.example.org',
+      fromName: 'Archive Updates',
+      siteOrigin: 'https://archive.example.org',
+      hmacSecret,
+      resendApiKey: 're_test_key',
+      leaseOwner: 'worker-rt-50',
+      nowDate: new Date(nowIso),
+      fetchImpl: okResendFetch,
+      sleepImpl: async () => {},
+    });
+    expect(res50.status).toBe('sent');
+    expect(res50.sentCount).toBe(50);
+    expect(res50.failedCount).toBe(0);
+    expect(roundTrips).toBeLessThanOrEqual(10);
+    expect(roundTrips).toBe(9);
+    expect(maxStatusQueryRows).toBeLessThanOrEqual(5);
+
+    // 2. 100-recipient Resend run across two chunks: <= 20 total D1 round-trips
+    const emails100 = Array.from({ length: 100 }, (_, i) => `r100-${String(i).padStart(3, '0')}@example.com`);
+    await rawPort.batch(
+      emails100.map((email) => ({
+        sql: `INSERT OR REPLACE INTO plugin_weekly_digest_subscribers (
+          email, subscribed, consent_source, subscription_nonce, updated_at
+        ) VALUES (?, 1, 'self_opt_in', 1, ?)`,
+        params: [email, nowIso],
+      }))
+    );
+    const run100: DigestRunRow = {
+      ...run50,
+      run_id: 'run_d1_rt_100',
+      recipient_count: 100,
+    };
+    await store.createRunWithDeliveries({ run: run100, recipientEmails: emails100 });
+
+    roundTrips = 0;
+    maxStatusQueryRows = 0;
+    const res100Chunk1 = await processDigestRunChunk({
+      store,
+      run: run100,
+      provider: 'resend',
+      fromEmail: 'updates@archive.example.org',
+      fromName: 'Archive Updates',
+      siteOrigin: 'https://archive.example.org',
+      hmacSecret,
+      resendApiKey: 're_test_key',
+      leaseOwner: 'worker-rt-100-1',
+      nowDate: new Date(nowIso),
+      fetchImpl: okResendFetch,
+      sleepImpl: async () => {},
+    });
+    expect(res100Chunk1.status).toBe('partial');
+    expect(res100Chunk1.sentCount).toBe(50);
+    const run100AfterChunk1 = (await rawPort.first<Record<string, unknown>>(
+      'SELECT * FROM plugin_weekly_digest_runs WHERE run_id = ?',
+      ['run_d1_rt_100'],
+      (r) => r
+    )) as unknown as DigestRunRow;
+    const res100Chunk2 = await processDigestRunChunk({
+      store,
+      run: run100AfterChunk1,
+      provider: 'resend',
+      fromEmail: 'updates@archive.example.org',
+      fromName: 'Archive Updates',
+      siteOrigin: 'https://archive.example.org',
+      hmacSecret,
+      resendApiKey: 're_test_key',
+      leaseOwner: 'worker-rt-100-2',
+      nowDate: new Date('2026-12-07T14:01:00.000Z'),
+      fetchImpl: okResendFetch,
+      sleepImpl: async () => {},
+    });
+    expect(res100Chunk2.status).toBe('sent');
+    expect(res100Chunk2.sentCount).toBe(100);
+    expect(res100Chunk2.failedCount).toBe(0);
+    expect(roundTrips).toBeLessThanOrEqual(20);
+    expect(roundTrips).toBe(18);
+    expect(maxStatusQueryRows).toBeLessThanOrEqual(5);
+
+    // 3. 10-recipient Cloudflare Email chunk: <= 10 D1 round-trips (expected 9)
+    const emails10 = Array.from({ length: 10 }, (_, i) => `cf10-${String(i).padStart(2, '0')}@example.com`);
+    const run10: DigestRunRow = {
+      ...run50,
+      run_id: 'run_d1_rt_cf10',
+      recipient_count: 10,
+    };
+    await store.createRunWithDeliveries({ run: run10, recipientEmails: emails10 });
+
+    const emailSender: EmailSender = {
+      sendMagicLink: async () => {},
+      sendEmail: async () => ({ messageId: 'cf_rt_ok' }),
+    };
+
+    roundTrips = 0;
+    maxStatusQueryRows = 0;
+    const res10 = await processDigestRunChunk({
+      store,
+      run: run10,
+      provider: 'cloudflare_email',
+      fromEmail: 'updates@archive.example.org',
+      fromName: 'Archive Updates',
+      siteOrigin: 'https://archive.example.org',
+      hmacSecret,
+      emailSender,
+      leaseOwner: 'worker-rt-cf10',
+      nowDate: new Date(nowIso),
+    });
+    expect(res10.status).toBe('sent');
+    expect(res10.sentCount).toBe(10);
+    expect(res10.failedCount).toBe(0);
+    expect(roundTrips).toBeLessThanOrEqual(10);
+    expect(roundTrips).toBe(9);
+    expect(maxStatusQueryRows).toBeLessThanOrEqual(5);
   });
 });
