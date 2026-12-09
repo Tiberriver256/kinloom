@@ -109,6 +109,7 @@ export function dispatchLightboxKeyDown(params: {
   dialog: HTMLDialogElement | null;
   zoom: number;
   isZoomable: boolean;
+  singleKeyShortcutsEnabled?: boolean;
   onClose: () => void;
   applyZoom: (nextZoom: number) => void;
   applyPan: (updater: (currentPan: LightboxPanOffset) => LightboxPanOffset) => void;
@@ -126,6 +127,7 @@ export function dispatchLightboxKeyDown(params: {
     dialog,
     zoom,
     isZoomable,
+    singleKeyShortcutsEnabled = true,
     onClose,
     applyZoom,
     applyPan,
@@ -163,59 +165,65 @@ export function dispatchLightboxKeyDown(params: {
     return;
   }
 
-  if (event.key === '[') {
-    event.preventDefault();
-    handlePrev();
-    return;
-  }
-  if (event.key === ']') {
-    event.preventDefault();
-    handleNext();
-    return;
-  }
-  if (event.key === 'i' || event.key === 'I') {
-    event.preventDefault();
-    onToggleDrawer();
-    return;
-  }
-  if (event.key === 'l' || event.key === 'L') {
-    event.preventDefault();
-    onToggleQuiet();
-    return;
+  if (singleKeyShortcutsEnabled) {
+    if (event.key === '[') {
+      event.preventDefault();
+      handlePrev();
+      return;
+    }
+    if (event.key === ']') {
+      event.preventDefault();
+      handleNext();
+      return;
+    }
+    if (event.key === 'i' || event.key === 'I') {
+      event.preventDefault();
+      onToggleDrawer();
+      return;
+    }
+    if (event.key === 'l' || event.key === 'L') {
+      event.preventDefault();
+      onToggleQuiet();
+      return;
+    }
   }
 
   if (isZoomable) {
-    if (event.key === '+' || event.key === '=') {
-      event.preventDefault();
-      applyZoom(stepLightboxZoom(zoom, 'in'));
-      return;
-    }
-    if (event.key === '-' || event.key === '_') {
-      event.preventDefault();
-      applyZoom(stepLightboxZoom(zoom, 'out'));
-      return;
-    }
-    if (event.key === '0') {
-      event.preventDefault();
-      onResetAll();
-      return;
-    }
-    if (event.key === 'r' || event.key === 'R') {
-      event.preventDefault();
-      onRotate();
-      return;
-    }
-    if (event.key === 'g' || event.key === 'G') {
-      event.preventDefault();
-      onToggleRuler();
-      return;
+    if (singleKeyShortcutsEnabled) {
+      if (event.key === '+' || event.key === '=') {
+        event.preventDefault();
+        applyZoom(stepLightboxZoom(zoom, 'in'));
+        return;
+      }
+      if (event.key === '-' || event.key === '_') {
+        event.preventDefault();
+        applyZoom(stepLightboxZoom(zoom, 'out'));
+        return;
+      }
+      if (event.key === '0') {
+        event.preventDefault();
+        onResetAll();
+        return;
+      }
+      if (event.key === 'r' || event.key === 'R') {
+        event.preventDefault();
+        onRotate();
+        return;
+      }
+      if (event.key === 'g' || event.key === 'G') {
+        event.preventDefault();
+        onToggleRuler();
+        return;
+      }
     }
     if (zoom > LIGHTBOX_MIN_ZOOM) {
-      const quad = QUADRANT_BY_KEY.get(event.key);
-      if (quad) {
-        event.preventDefault();
-        onSelectQuadrant(quad);
-        return;
+      if (singleKeyShortcutsEnabled) {
+        const quad = QUADRANT_BY_KEY.get(event.key);
+        if (quad) {
+          event.preventDefault();
+          onSelectQuadrant(quad);
+          return;
+        }
       }
       const delta = PAN_KEY_DELTAS[event.key];
       if (delta) {

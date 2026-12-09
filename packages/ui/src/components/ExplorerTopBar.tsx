@@ -428,6 +428,8 @@ export const ExplorerTopBar: React.FC<ExplorerTopBarProps> = ({ canvasChromeColl
       preference={preference}
       systemTheme={systemTheme}
       setPreference={setPreference}
+      singleKeyShortcutsEnabled={ui.singleKeyShortcutsEnabled}
+      setSingleKeyShortcutsEnabled={ui.setSingleKeyShortcutsEnabled}
       onCloseAccount={menus.closeAccount}
       onOpenShareModal={menus.setShareModalMode}
       onOpenCalendarModal={supportsCalendarFeeds ? () => menus.setCalendarModalOpen(true) : undefined}
@@ -523,6 +525,7 @@ export const ExplorerTopBar: React.FC<ExplorerTopBarProps> = ({ canvasChromeColl
           accountTriggerRef={menus.accountTriggerRef}
           accountMenuNode={accountMenuNode}
           guideMenuNode={guideMenuNode}
+          singleKeyShortcutsEnabled={ui.singleKeyShortcutsEnabled}
           onOpenSources={actions.handleOpenSources}
           onOpenSearch={() => {
             menus.closeAllMenus();

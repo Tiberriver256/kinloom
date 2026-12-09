@@ -1132,4 +1132,126 @@ describe('storiesUiPlugin behavioral rendering', () => {
     const errStoryDom = await renderAt('/stories/any-slug', { client: failClient });
     await waitForCondition(() => (errStoryDom.textContent ?? '').includes('Story not found'));
   });
+
+  it('exercises StoryPlayerPage draft editor across scroll and map formats (validation, dirty discard, save, and reset)', async () => {
+    const dom = await renderAt('/stories/ada-letters-scroll');
+    await waitForCondition(() => (dom.textContent ?? '').includes('Edit Story'));
+
+    const clickBtn = async (label: string) => {
+      const btn = Array.from(dom.querySelectorAll('button')).find((b) =>
+        (b.textContent ?? '').includes(label)
+      );
+      expect(btn).toBeDefined();
+      await act(async () => {
+        btn?.click();
+      });
+    };
+
+    const setInputValue = async (el: HTMLInputElement | HTMLTextAreaElement, value: string) => {
+      const proto =
+        el instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+      const setter = Object.getOwnPropertyDescriptor(proto, 'value')?.set;
+      await act(async () => {
+        setter?.call(el, value);
+        el.dispatchEvent(new Event('input', { bubbles: true }));
+        el.dispatchEvent(new Event('change', { bubbles: true }));
+      });
+    };
+
+    await clickBtn('Edit Story');
+    expect(dom.textContent).toContain('Chapters & Narration');
+
+    const titleInput = dom.querySelector<HTMLInputElement>('input[name="story_title"]');
+    const summaryInput = dom.querySelector<HTMLTextAreaElement>('textarea[name="story_summary"]');
+    expect(titleInput).not.toBeNull();
+    expect(summaryInput).not.toBeNull();
+
+    // Edit title with whitespace and blur to trigger trim
+    if (titleInput) {
+      await setInputValue(titleInput, '  Revised Notes on the Engine  ');
+      await act(async () => {
+        titleInput.dispatchEvent(new FocusEvent('blur', { bubbles: true }));
+      });
+    }
+    if (summaryInput) {
+      await setInputValue(summaryInput, 'Updated editorial summary for preview.');
+    }
+
+    // Edit chapter heading, prose, pull quote, and stage caption
+    const beatInputs = Array.from(dom.querySelectorAll<HTMLInputElement>('fieldset input[type="text"]'));
+    const beatTextareas = Array.from(dom.querySelectorAll<HTMLTextAreaElement>('fieldset textarea'));
+    for (const input of beatInputs) {
+      if (input.name !== 'story_title') {
+        await setInputValue(input, `${input.value} edited`);
+      }
+    }
+    for (const ta of beatTextareas) {
+      if (ta.name !== 'story_summary') {
+        await setInputValue(ta, `${ta.value}\n\nAdded paragraph.`);
+      }
+    }
+
+    // Trigger validation error with empty title
+    if (titleInput) {
+      await setInputValue(titleInput, '   ');
+    }
+    await clickBtn('Save Draft Preview');
+    expect(dom.querySelector('[role="alert"]')).not.toBeNull();
+
+    // Cancel while dirty opens discard confirmation; confirm discard closes editor
+    await clickBtn('Cancel');
+    const discardBtn = Array.from(dom.querySelectorAll('button')).find((b) =>
+      /discard/i.test(b.textContent ?? '')
+    );
+    expect(discardBtn).toBeDefined();
+    await act(async () => {
+      discardBtn?.click();
+    });
+    expect(dom.textContent).not.toContain('Save Draft Preview');
+
+    // Re-open, edit title, click back link while dirty -> discard to index
+    await clickBtn('Edit Story');
+    const titleInput2 = dom.querySelector<HTMLInputElement>('input[name="story_title"]');
+    if (titleInput2) {
+      await setInputValue(titleInput2, 'Valid Saved Draft Title');
+    }
+    await clickBtn('Save Draft Preview');
+    expect(dom.textContent).toContain('Story draft saved locally for preview.');
+    expect(dom.textContent).toContain('Draft');
+
+    // Reset to published
+    await clickBtn('Edit Story');
+    const resetBtn = Array.from(dom.querySelectorAll('button')).find((b) =>
+      /reset|restore/i.test(b.textContent ?? '')
+    );
+    if (resetBtn) {
+      await act(async () => {
+        resetBtn.click();
+      });
+      expect(dom.textContent).toContain('Restored published story.');
+    }
+
+    // Also open editor on map story to cover map-specific labels and clean cancel
+    act(() => {
+      root?.unmount();
+    });
+    container?.remove();
+    const mapDom = await renderAt('/stories/ada-england-map');
+    await waitForCondition(() => (mapDom.textContent ?? '').includes('Edit Story'));
+    const editMapBtn = Array.from(mapDom.querySelectorAll('button')).find((b) =>
+      (b.textContent ?? '').includes('Edit Story')
+    );
+    await act(async () => {
+      editMapBtn?.click();
+    });
+    expect(mapDom.textContent).toContain('Journey Stops');
+    expect(mapDom.textContent).toContain('Stop 1');
+    const cancelMapBtn = Array.from(mapDom.querySelectorAll('button')).find((b) =>
+      (b.textContent ?? '').includes('Cancel')
+    );
+    await act(async () => {
+      cancelMapBtn?.click();
+    });
+    expect(mapDom.textContent).not.toContain('Journey Stops');
+  });
 });

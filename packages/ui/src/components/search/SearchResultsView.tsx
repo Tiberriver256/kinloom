@@ -55,8 +55,9 @@ export const SearchEmptyState: React.FC<{
 export const SearchPreviewPanel: React.FC<{
   readonly previewSlip: SearchPreviewSlipData;
   readonly baseUrl: string;
+  readonly singleKeyShortcutsEnabled?: boolean;
   readonly onActivateAction: (action: SearchShortcutAction) => void;
-}> = ({ previewSlip, baseUrl, onActivateAction }) => (
+}> = ({ previewSlip, baseUrl, singleKeyShortcutsEnabled = true, onActivateAction }) => (
   <aside className={cx(searchModalStyles, 'global-search-preview')} aria-label="Selected result preview">
     <div className={cx(searchModalStyles, 'global-search-preview-header')}>
       {previewSlip.kind === 'person' && previewSlip.portraitName && (
@@ -114,14 +115,16 @@ export const SearchPreviewPanel: React.FC<{
             title={
               action.key === 'Enter'
                 ? `Press Enter to open ${action.label}`
-                : `Press ${action.key} (or Alt+${action.key} while typing) to open ${action.label}`
+                : singleKeyShortcutsEnabled
+                  ? `Press ${action.key} (or Alt+${action.key} while typing) to open ${action.label}`
+                  : `Press Alt+${action.key} to open ${action.label}`
             }
             onClick={() => {
               onActivateAction(action);
             }}
           >
             <kbd translate="no" className="kl-kbd">
-              {action.key}
+              {action.key === 'Enter' || singleKeyShortcutsEnabled ? action.key : `Alt+${action.key}`}
             </kbd>
             <span>{action.label}</span>
           </button>
@@ -139,6 +142,7 @@ export const SearchResultsSplitPane: React.FC<{
   readonly query: string;
   readonly previewSlip: SearchPreviewSlipData | null;
   readonly baseUrl: string;
+  readonly singleKeyShortcutsEnabled?: boolean;
   readonly onHoverIndex: (idx: number) => void;
   readonly onActivateResult: (item: ArchiveSearchResult) => void;
   readonly onActivateAction: (action: SearchShortcutAction) => void;
@@ -150,6 +154,7 @@ export const SearchResultsSplitPane: React.FC<{
   query,
   previewSlip,
   baseUrl,
+  singleKeyShortcutsEnabled = true,
   onHoverIndex,
   onActivateResult,
   onActivateAction,
@@ -205,7 +210,12 @@ export const SearchResultsSplitPane: React.FC<{
       </div>
 
       {previewSlip && (
-        <SearchPreviewPanel previewSlip={previewSlip} baseUrl={baseUrl} onActivateAction={onActivateAction} />
+        <SearchPreviewPanel
+          previewSlip={previewSlip}
+          baseUrl={baseUrl}
+          singleKeyShortcutsEnabled={singleKeyShortcutsEnabled}
+          onActivateAction={onActivateAction}
+        />
       )}
     </div>
   );

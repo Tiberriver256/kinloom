@@ -1,5 +1,6 @@
 import type React from 'react';
 import { useCallback, useId, useRef, useState } from 'react';
+import { useOptionalArchiveUi } from '../context/ArchiveUiContext.js';
 import { cx } from '../lib/cx.js';
 import {
   clampLightboxPan2D,
@@ -402,6 +403,8 @@ export const ArchivalLightbox: React.FC<ArchivalLightboxProps> = ({
   thumbnailsAriaLabel = 'Archival photo thumbnails',
 }) => {
   const headingId = useId();
+  const archiveUi = useOptionalArchiveUi();
+  const singleKeyShortcutsEnabled = archiveUi?.singleKeyShortcutsEnabled ?? true;
   const dialogRef = useRef<HTMLDialogElement | null>(null);
   const closeButtonRef = useRef<HTMLButtonElement | null>(null);
   const stageRef = useRef<HTMLDivElement | null>(null);
@@ -541,6 +544,7 @@ export const ArchivalLightbox: React.FC<ArchivalLightboxProps> = ({
           dialog: dialogRef.current,
           zoom: transform.zoom,
           isZoomable,
+          singleKeyShortcutsEnabled,
           onClose,
           applyZoom: applyZoomWithStatus,
           applyPan: transform.applyPan,
@@ -623,6 +627,7 @@ export const ArchivalLightbox: React.FC<ArchivalLightboxProps> = ({
           rotation={transform.rotation}
           opticalFilter={transform.opticalFilter}
           rulerOn={transform.rulerOn}
+          singleKeyShortcutsEnabled={singleKeyShortcutsEnabled}
           onToggleOpen={toggleDrawer}
           onRotate={rotateWithStatus}
           onSetFilter={(filter) => {

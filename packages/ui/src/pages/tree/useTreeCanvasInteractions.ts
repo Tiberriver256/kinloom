@@ -1,5 +1,6 @@
 import type React from 'react';
 import { useCallback, useEffect, useRef } from 'react';
+import { useOptionalArchiveUi } from '../../context/ArchiveUiContext.js';
 import type { TreeViewSurface } from '../../lib/archivalTreeModel.js';
 import type { Point2D } from '../../lib/treeGestures.js';
 import {
@@ -33,6 +34,8 @@ export function useTreeCanvasInteractions({
   containerRef,
   viewport,
 }: UseTreeCanvasInteractionsParams): TreeCanvasInteractions {
+  const archiveUi = useOptionalArchiveUi();
+  const singleKeyShortcutsEnabled = archiveUi?.singleKeyShortcutsEnabled ?? true;
   const {
     transformRef,
     animationTargetRef,
@@ -401,16 +404,16 @@ export function useTreeCanvasInteractions({
       if (targetEl?.closest('dialog')) {
         return;
       }
-      if (e.key === '+' || e.key === '=') {
+      if (singleKeyShortcutsEnabled && (e.key === '+' || e.key === '=')) {
         e.preventDefault();
         handleDiagramZoomBy(1.28);
-      } else if (e.key === '-' || e.key === '_') {
+      } else if (singleKeyShortcutsEnabled && (e.key === '-' || e.key === '_')) {
         e.preventDefault();
         handleDiagramZoomBy(1 / 1.28);
-      } else if (e.key === '0') {
+      } else if (singleKeyShortcutsEnabled && e.key === '0') {
         e.preventDefault();
         animateFitToViewport();
-      } else if (e.key === '1') {
+      } else if (singleKeyShortcutsEnabled && e.key === '1') {
         e.preventDefault();
         handleDiagramResetZoom();
       } else if (
@@ -438,6 +441,7 @@ export function useTreeCanvasInteractions({
   }, [
     surface,
     createPersonOpen,
+    singleKeyShortcutsEnabled,
     animationTargetRef,
     transformRef,
     handleDiagramZoomBy,

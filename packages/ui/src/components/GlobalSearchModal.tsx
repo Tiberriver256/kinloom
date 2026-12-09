@@ -40,6 +40,7 @@ import {
 
 function useSearchKeyboardNavigation(params: {
   searchOpen: boolean;
+  singleKeyShortcutsEnabled: boolean;
   results: readonly ArchiveSearchResult[];
   activeIdx: number;
   previewSlip: SearchPreviewSlip | null;
@@ -51,6 +52,7 @@ function useSearchKeyboardNavigation(params: {
 }): void {
   const {
     searchOpen,
+    singleKeyShortcutsEnabled,
     results,
     activeIdx,
     previewSlip,
@@ -82,7 +84,7 @@ function useSearchKeyboardNavigation(params: {
     if (!previewSlip || e.ctrlKey || e.metaKey) {
       return;
     }
-    if (e.altKey || document.activeElement !== inputRef.current) {
+    if (e.altKey || (singleKeyShortcutsEnabled && document.activeElement !== inputRef.current)) {
       const matchedAction = findPreviewShortcutAction(previewSlip, e.key);
       if (matchedAction) {
         e.preventDefault();
@@ -108,7 +110,7 @@ function useSearchKeyboardNavigation(params: {
 export const GlobalSearchModal: React.FC = () => {
   const { bundle, baseUrl, peopleById, placesById, eventsById, readings, readingsLoading, siteConfig } =
     useArchiveData();
-  const { searchOpen, closeSearch, openSourceReader } = useArchiveUi();
+  const { searchOpen, closeSearch, openSourceReader, singleKeyShortcutsEnabled } = useArchiveUi();
   const navigate = useNavigate();
   const listboxId = useId();
   const inputRef = useRef<HTMLInputElement | null>(null);
@@ -205,6 +207,7 @@ export const GlobalSearchModal: React.FC = () => {
 
   useSearchKeyboardNavigation({
     searchOpen,
+    singleKeyShortcutsEnabled,
     results,
     activeIdx,
     previewSlip,
@@ -319,6 +322,7 @@ export const GlobalSearchModal: React.FC = () => {
                 query={deferredQuery}
                 previewSlip={previewSlip}
                 baseUrl={baseUrl}
+                singleKeyShortcutsEnabled={singleKeyShortcutsEnabled}
                 onHoverIndex={setActiveIdx}
                 onActivateResult={activateTarget}
                 onActivateAction={activateTarget}
@@ -338,6 +342,7 @@ export const GlobalSearchModal: React.FC = () => {
 
         <SearchModalFooter
           showResultShortcuts={!searchable || results.length > 0}
+          singleKeyShortcutsEnabled={singleKeyShortcutsEnabled}
           countLabel={buildFooterCountLabel(searchable, results.length, Boolean(readings), totalSourcePages)}
         />
       </div>

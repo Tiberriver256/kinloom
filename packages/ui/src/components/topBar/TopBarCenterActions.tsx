@@ -24,6 +24,7 @@ export interface TopBarCenterActionsProps {
   readonly accountTriggerRef: React.RefObject<HTMLButtonElement | null>;
   readonly accountMenuNode: React.ReactNode;
   readonly guideMenuNode: React.ReactNode;
+  readonly singleKeyShortcutsEnabled?: boolean;
   readonly onOpenSources: () => void;
   readonly onOpenSearch: () => void;
   readonly onTopBarShare: () => void;
@@ -49,6 +50,7 @@ export const TopBarCenterActions: React.FC<TopBarCenterActionsProps> = ({
   accountTriggerRef,
   accountMenuNode,
   guideMenuNode,
+  singleKeyShortcutsEnabled = true,
   onOpenSources,
   onOpenSearch,
   onTopBarShare,
@@ -82,14 +84,25 @@ export const TopBarCenterActions: React.FC<TopBarCenterActionsProps> = ({
       type="button"
       className={cx(topBarStyles, 'topbar-utility-btn nav-search-btn nav-pill-desktop-only')}
       onClick={onOpenSearch}
-      aria-label={KINLOOM_VOCABULARY.nav.searchDesktop}
-      aria-keyshortcuts="/ Meta+K Control+K"
-      title={KINLOOM_VOCABULARY.nav.searchTooltip}
+      aria-label={
+        singleKeyShortcutsEnabled ? KINLOOM_VOCABULARY.nav.searchDesktop : KINLOOM_VOCABULARY.nav.searchAria
+      }
+      aria-keyshortcuts={singleKeyShortcutsEnabled ? '/ Meta+K Control+K' : 'Meta+K Control+K'}
+      title={
+        singleKeyShortcutsEnabled
+          ? KINLOOM_VOCABULARY.nav.searchTooltip
+          : 'Search people, places, events, and source pages (⌘K)'
+      }
     >
-      <span>Search</span>{' '}
-      <kbd translate="no" className="kl-kbd">
-        /
-      </kbd>
+      <span>Search</span>
+      {singleKeyShortcutsEnabled && (
+        <>
+          {' '}
+          <kbd translate="no" className="kl-kbd">
+            /
+          </kbd>
+        </>
+      )}
     </button>
 
     {canShowTopBarShare && (
