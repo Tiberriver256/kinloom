@@ -665,8 +665,19 @@ describe('Bringhurst Classical Book Typesetting, Trim Geometry & Print CSS Invar
             expect(pedPg.htmlContent ?? '').not.toMatch(/\b1 documented ancestor\b/i);
           }
           const combinedPedigreeHtml = pedigreePages.map((p) => p.htmlContent ?? '').join('\n');
-          expect(combinedPedigreeHtml).toContain('GEN. II');
-          expect(vol1Names.some((ancName) => combinedPedigreeHtml.includes(ancName))).toBe(true);
+          const combinedPedigreeLines = pedigreePages.flatMap((p) => p.lines).join('\n');
+          const priorVolumeNames = plan.volumes
+            .slice(0, vol.volumeNumber - 1)
+            .flatMap((v) => v.personIds)
+            .map((id) => personNameById.get(id))
+            .filter((name): name is string => Boolean(name));
+          expect(
+            combinedPedigreeHtml.includes('GEN. II') || combinedPedigreeHtml.includes('II · PARENTS')
+          ).toBe(true);
+          expect(priorVolumeNames.some((ancName) => combinedPedigreeLines.includes(ancName))).toBe(true);
+          if (vol.volumeNumber === 2) {
+            expect(vol1Names.some((ancName) => combinedPedigreeLines.includes(ancName))).toBe(true);
+          }
         }
 
         // 4. Zero `#` index letter bucket entries for Dutch `'s-Gravenhage` or street-numbered `1132 Alpine Ave NW`

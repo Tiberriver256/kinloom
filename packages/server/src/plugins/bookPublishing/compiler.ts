@@ -12,15 +12,20 @@ import {
 } from '@kinloom/core';
 import { KINLOOM_SERVER_VERSION } from '../../version.js';
 import {
+  packPhotoPlateChunks,
+  paginateGazetteerByRowHeight,
+  paginateIndexSectionsBalanced,
+  paginateScholarlyEndnotes,
+  stripHtmlToPlainText,
+} from './bookBackMatter.js';
+import {
   buildAhnentafelPedigreeCharts,
   type ContinuationPagePlan,
   computeArchiveYearSpan,
   computeGenerationalModel,
   deduplicateChronologicalEvents,
   type ImageDimensions,
-  packPedigreeChartsIntoPlates,
   paginateBiographyContinuationPages,
-  paginateEndnotesByLineBudget,
   parseImageDataUriDimensions,
   type SelectedInlineProofExhibit,
   selectInlineBiographyProofMedia,
@@ -55,6 +60,7 @@ import {
   toRomanUpper,
   typographize,
 } from './bookFormatting.js';
+import { packPedigreeChartsIntoPlates } from './bookPedigreeLayout.js';
 import {
   renderAhnentafelPedigreePlateSvg,
   renderBookMigrationAtlasSvg,
@@ -466,17 +472,6 @@ function buildKinshipIndex(archive: RedactedBookArchive, people: readonly Person
   return { parentsOf, spousesOf, childrenOf, genNum };
 }
 
-function chunkArray<T>(items: readonly T[], chunkSize: number): T[][] {
-  if (items.length === 0) {
-    return [];
-  }
-  const result: T[][] = [];
-  for (let i = 0; i < items.length; i += chunkSize) {
-    result.push(items.slice(i, i + chunkSize));
-  }
-  return result;
-}
-
 export interface CompileArchivalBookParams {
   readonly bundle: ArchiveBundle;
   readonly siteConfig: KinloomSiteConfig;
@@ -709,37 +704,39 @@ export function compileArchivalBook(params: CompileArchivalBookParams): Compiled
   // while strictly enforcing public-edition living-person privacy redaction!
   const includeLiving = edition === 'private' && opts.includeLiving === true;
   const { rawFullPeople, rawFullKinship } = extractFullArchiveAncestralContext(params.bundle, opts);
-  const safeFullPeople = rawFullPeople.filter(
-    (p) =>
-      includeLiving || (!p.is_living && !resolveEffectiveLiving(p, params.siteConfig.privacy, referenceYear))
-  );
-  const safeFullPersonIds = new Set(safeFullPeople.map((p) => p.id));
-  const safeFullKinship = rawFullKinship.filter(
-    (edge) => safeFullPersonIds.has(edge.from) && safeFullPersonIds.has(edge.to)
+  const redactedFullLivingIds = new Set<string>(
+    includeLiving
+      ? []
+      : rawFullPeople
+          .filter((p) => p.is_living || resolveEffectiveLiving(p, params.siteConfig.privacy, referenceYear))
+          .map((p) => p.id)
   );
 
   // Precompute visual plates
   const generationalModel = computeGenerationalModel({
-    fullPeople: safeFullPeople,
-    fullKinship: safeFullKinship,
+    fullPeople: rawFullPeople,
+    fullKinship: rawFullKinship,
     scopedPeople,
     scopedKinship: redacted.kinship,
   });
-  const timelineSvg = renderBookTimelineSvg(scopedPeople, params.siteConfig);
+  const timelineSvg = renderBookTimelineSvg(scopedPeople, params.siteConfig, { trimPreset });
   const pedigreeChartsSet = buildAhnentafelPedigreeCharts({
-    fullPeople: safeFullPeople,
-    fullKinship: safeFullKinship,
+    fullPeople: rawFullPeople,
+    fullKinship: rawFullKinship,
     scopedPeople,
     scopedKinship: redacted.kinship,
+    redactedLivingIds: redactedFullLivingIds,
     places: redacted.places,
     events: redacted.events,
     siteConfig: params.siteConfig,
     rootPersonId: opts.rootPersonId,
     maxCharts: 10,
   });
-  const pedigreePlates = packPedigreeChartsIntoPlates(pedigreeChartsSet.charts);
+  const pedigreePlates = packPedigreeChartsIntoPlates(pedigreeChartsSet.charts, { trimPreset });
   const totalGenerations = Math.max(1, generationalModel.generationCount);
-  const migrationPlate = renderBookMigrationAtlasSvg(redacted, scopedPeople, params.siteConfig);
+  const migrationPlate = renderBookMigrationAtlasSvg(redacted, scopedPeople, params.siteConfig, {
+    trimPreset,
+  });
 
   // Index tracking (using display Arabic page numbers for body/back matter)
   const indexPageMap = new Map<
@@ -1224,7 +1221,9 @@ export function compileArchivalBook(params: CompileArchivalBookParams): Compiled
   if (pedigreePlates.length > 0) {
     pedigreePlates.forEach((plate, idx) => {
       const isOpener = idx === 0;
-      const plateSvg = renderAhnentafelPedigreePlateSvg(plate, pedigreeChartsSet.branchLegend);
+      const plateSvg = renderAhnentafelPedigreePlateSvg(plate, pedigreeChartsSet.branchLegend, {
+        trimPreset,
+      });
       const pageIdx = pages.length;
       const ref = pushPage({
         kind: 'pedigree',
@@ -1306,7 +1305,6 @@ export function compileArchivalBook(params: CompileArchivalBookParams): Compiled
   const isMediumWidthTrim = presetDims.trimWidthIn <= 8.8;
   const isCompactLandscapeTrim = presetDims.trimHeightIn <= 7.5;
   const isTallPortraitTrim = presetDims.trimHeightIn >= 10.5;
-  const isMidLandscapeTrim = !isCompactLandscapeTrim && presetDims.trimHeightIn < 8.2;
 
   const conservativePageEstimate = Math.max(
     24,
@@ -1339,27 +1337,14 @@ export function compileArchivalBook(params: CompileArchivalBookParams): Compiled
   const railMaxBudgetPt = liveContentHeightPt - (isTallPortraitTrim ? 14.0 : 13.0);
   const mainMaxBudgetPt = liveContentHeightPt - (isTallPortraitTrim ? 15.0 : 14.0);
 
-  const continuationMaxColPt = isNarrowPortraitTrim
-    ? 428
-    : isCompactLandscapeTrim
-      ? 570
-      : isTallPortraitTrim
-        ? 1040
-        : isMidLandscapeTrim
-          ? 690
-          : 778;
-  const continuationCharsPerLine = isNarrowPortraitTrim
-    ? 62
-    : isCompactLandscapeTrim || isTallPortraitTrim
-      ? 48
-      : 58;
-  const standaloneOverflowEventsPerPage = isNarrowPortraitTrim
-    ? 15
-    : isCompactLandscapeTrim
-      ? 13
-      : isTallPortraitTrim
-        ? 24
-        : 19;
+  const contColCount: 1 | 2 = isNarrowPortraitTrim ? 1 : 2;
+  const contColGapPt = 0.36 * 72;
+  const contColWidthPt = contColCount === 1 ? liveContentWidthPt : (liveContentWidthPt - contColGapPt) / 2;
+  const continuationCharsPerLine = Math.max(24, Math.floor(contColWidthPt / 4.85));
+  const contEventDescCharsPerLine = Math.max(
+    18,
+    Math.floor((liveContentWidthPt - (isNarrowPortraitTrim ? 112 : 148)) / 4.55)
+  );
   const maxChapterRosterRows = isNarrowPortraitTrim
     ? 36
     : isCompactLandscapeTrim
@@ -2544,36 +2529,51 @@ export function compileArchivalBook(params: CompileArchivalBookParams): Compiled
             };
           }
         }
+        const contBannerPt =
+          cleanName.length > (isNarrowPortraitTrim ? 22 : 36)
+            ? isNarrowPortraitTrim
+              ? 50
+              : 58
+            : isNarrowPortraitTrim
+              ? 33
+              : 38;
+        const contSafetyPt = isCompactLandscapeTrim ? 18 : isNarrowPortraitTrim ? 20 : 22;
+        const contMaxVerticalPt = Math.max(140, liveContentHeightPt - contBannerPt - contSafetyPt);
+        const overflowEventRowHeightsPt = overflowEventRowsHtml.map((rowHtml) => {
+          const plainRow = stripHtmlToPlainText(rowHtml);
+          const descChars = Math.max(1, plainRow.length - 18);
+          const lines = Math.max(1, Math.ceil(descChars / contEventDescCharsPerLine));
+          return 7.5 + lines * 10.6;
+        });
         const contPlans = paginateBiographyContinuationPages({
           continuationBlocks: continuationBioBlocks,
           blockIndexOffset: openingBlockCount,
           continuationExhibits: renumberedContinuationExhibits,
           overflowEventCount: overflowEventRowsHtml.length,
           maxPages: 28,
-          maxColPt: continuationMaxColPt,
+          maxColPt: contMaxVerticalPt * contColCount,
           charsPerColLine: continuationCharsPerLine,
+          colCount: contColCount,
+          maxVerticalPt: contMaxVerticalPt,
+          contentHeightPt: liveContentHeightPt,
+          contentWidthPt: liveContentWidthPt,
+          colWidthPt: contColWidthPt,
+          bannerPt: contBannerPt,
+          isCompactHeight: isCompactLandscapeTrim,
+          isNarrowPortrait: isNarrowPortraitTrim,
+          overflowEventRowHeightsPt,
         });
-        // Split standalone overflow timelines into trim-sized pages so 20+ event ledgers never clip!
         const expandedPlans: Array<{
           readonly items: ContinuationPagePlan['items'];
           readonly eventRows: readonly string[];
-        }> = [];
-        for (const plan of contPlans) {
-          if (plan.includeOverflowEvents && overflowEventRowsHtml.length > 0) {
-            if (plan.items.length > 0 || overflowEventRowsHtml.length <= standaloneOverflowEventsPerPage) {
-              expandedPlans.push({ items: plan.items, eventRows: overflowEventRowsHtml });
-            } else {
-              for (let ei = 0; ei < overflowEventRowsHtml.length; ei += standaloneOverflowEventsPerPage) {
-                expandedPlans.push({
-                  items: [],
-                  eventRows: overflowEventRowsHtml.slice(ei, ei + standaloneOverflowEventsPerPage),
-                });
-              }
-            }
-          } else {
-            expandedPlans.push({ items: plan.items, eventRows: [] });
-          }
-        }
+        }> = contPlans.map((plan) => {
+          const evStart = plan.eventStartIndex ?? 0;
+          const evCount = plan.eventCount ?? (plan.includeOverflowEvents ? overflowEventRowsHtml.length : 0);
+          return {
+            items: plan.items,
+            eventRows: evCount > 0 ? overflowEventRowsHtml.slice(evStart, evStart + evCount) : [],
+          };
+        });
         expandedPlans.forEach((plan, cIdx) => {
           const renderedItems = plan.items.map((item) =>
             item.type === 'block'
@@ -2692,16 +2692,20 @@ export function compileArchivalBook(params: CompileArchivalBookParams): Compiled
       for (const m of exhibitionPlates) {
         allDossierDisplayedMediaIds.add(m.id);
       }
-      const plateChunks = chunkArray(exhibitionPlates, 2);
-      for (const [pChunkIdx, chunk] of plateChunks.entries()) {
-        const isSingle = chunk.length === 1;
-        const plateCardsHtml = chunk
-          .map((m) => {
+      const packedPersonPlates = packPhotoPlateChunks(exhibitionPlates, previewGeom, {
+        fallbackTitlePrefix: `${cleanName} Archival Plate`,
+      });
+      for (const [pChunkIdx, packedChunk] of packedPersonPlates.entries()) {
+        const chunk = packedChunk.items;
+        const isSingle = packedChunk.layout === 'hero-1up';
+        const plateCardsHtml = packedChunk.cards
+          .map((card) => {
+            const m = card.item;
             globalPlateNum += 1;
-            const plateTitle = cleanPlateTitle(m.caption || `${cleanName} Archival Plate`);
-            const metaLine = formatUniquePlateMeta(m.caption, m.date_edtf, m.provenance);
-            const rightsLine = metaLine ? '' : 'Archival Family Collection';
-
+            const plateTitle = card.title || cleanPlateTitle(m.caption || `${cleanName} Archival Plate`);
+            const heroContext =
+              card.context ||
+              `Archival photographic and documentary record associated with ${cleanName} (${lifespan}).`;
             if (isSingle) {
               return `<div class="plate-hero-grid">
                 <div class="plate-mat-frame">
@@ -2710,23 +2714,24 @@ export function compileArchivalBook(params: CompileArchivalBookParams): Compiled
                 <div class="plate-label">
                   <div class="plate-num">Plate ${globalPlateNum}</div>
                   <h3 class="plate-title">${escapeHtml(plateTitle)}</h3>
-                  <p class="plate-context">Archival photographic and documentary record associated with ${escapeHtml(cleanName)} (${escapeHtml(lifespan)}).</p>
-                  ${metaLine ? `<p class="plate-provenance">${escapeHtml(metaLine)}</p>` : ''}
-                  ${rightsLine ? `<p class="plate-rights">${escapeHtml(rightsLine)}</p>` : ''}
+                  <p class="plate-context">${escapeHtml(heroContext)}</p>
+                  ${card.metaLine ? `<p class="plate-provenance">${escapeHtml(card.metaLine)}</p>` : ''}
+                  ${card.rightsLine ? `<p class="plate-rights">${escapeHtml(card.rightsLine)}</p>` : ''}
                 </div>
               </div>`;
             }
-            return `<div>
+            return `<figure class="plate-card-inner">
               <div class="plate-mat-frame">
                 <img src="${escapeHtml(m.file)}" alt="${escapeHtml(plateTitle)}" />
               </div>
-              <div class="plate-label">
+              <figcaption class="plate-label">
                 <div class="plate-num">Plate ${globalPlateNum}</div>
                 <h3 class="plate-title">${escapeHtml(plateTitle)}</h3>
-                ${metaLine ? `<p class="plate-provenance">${escapeHtml(metaLine)}</p>` : ''}
-                ${rightsLine ? `<p class="plate-rights">${escapeHtml(rightsLine)}</p>` : ''}
-              </div>
-            </div>`;
+                ${card.context ? `<p class="plate-context">${escapeHtml(card.context)}</p>` : ''}
+                ${card.metaLine ? `<p class="plate-provenance">${escapeHtml(card.metaLine)}</p>` : ''}
+                ${card.rightsLine ? `<p class="plate-rights">${escapeHtml(card.rightsLine)}</p>` : ''}
+              </figcaption>
+            </figure>`;
           })
           .join('\n');
 
@@ -2796,18 +2801,29 @@ export function compileArchivalBook(params: CompileArchivalBookParams): Compiled
     unplacedGalleryMedia.length > 0 || globalPlateNum > 0
       ? unplacedGalleryMedia
       : candidateGalleryMedia.slice(0, 2);
+  const backMatterGeom = computeInteriorGeometry({
+    trimPreset,
+    binding,
+    paperStock,
+    interiorPageCount: Math.max(24, pages.length + 60),
+  });
+
   let platesStartFolio = '';
   if (galleryMedia.length > 0) {
-    const galleryChunks = chunkArray(galleryMedia.slice(0, 8), 2);
-    galleryChunks.forEach((chunk, chunkIdx) => {
+    const gallerySlice = galleryMedia.slice(0, 8);
+    const galleryChunks = packPhotoPlateChunks(gallerySlice, backMatterGeom, {
+      firstPageIsSectionOpener: true,
+      fallbackTitlePrefix: 'Archival Plate',
+    });
+    galleryChunks.forEach((packedChunk, chunkIdx) => {
+      const chunk = packedChunk.items;
       const isFirst = chunkIdx === 0;
-      const isSingle = chunk.length === 1;
-      const cardsHtml = chunk
-        .map((m) => {
+      const isSingle = packedChunk.layout === 'hero-1up';
+      const cardsHtml = packedChunk.cards
+        .map((card) => {
+          const m = card.item;
           globalPlateNum += 1;
-          const plateTitle = cleanPlateTitle(m.caption || `Archival Plate ${globalPlateNum}`);
-          const metaLine = formatUniquePlateMeta(m.caption, m.date_edtf, m.provenance);
-          const rightsLine = metaLine ? '' : 'Archival Family Collection';
+          const plateTitle = card.title || cleanPlateTitle(m.caption || `Archival Plate ${globalPlateNum}`);
           const needsNegativeCrop = /lccn|glass[- ]plate|gettysburg/i.test(
             `${m.caption} ${m.provenance ?? ''}`
           );
@@ -2820,8 +2836,9 @@ export function compileArchivalBook(params: CompileArchivalBookParams): Compiled
               <div class="plate-label">
                 <div class="plate-num">Plate ${globalPlateNum}</div>
                 <h3 class="plate-title">${escapeHtml(plateTitle)}</h3>
-                ${metaLine ? `<p class="plate-provenance">${escapeHtml(metaLine)}</p>` : ''}
-                ${rightsLine ? `<p class="plate-rights">${escapeHtml(rightsLine)}</p>` : ''}
+                ${card.context ? `<p class="plate-context">${escapeHtml(card.context)}</p>` : ''}
+                ${card.metaLine ? `<p class="plate-provenance">${escapeHtml(card.metaLine)}</p>` : ''}
+                ${card.rightsLine ? `<p class="plate-rights">${escapeHtml(card.rightsLine)}</p>` : ''}
               </div>
             </div>`;
           }
@@ -2830,8 +2847,9 @@ export function compileArchivalBook(params: CompileArchivalBookParams): Compiled
             <figcaption class="plate-label">
               <div class="plate-num">Plate ${globalPlateNum}</div>
               <h3 class="plate-title">${escapeHtml(plateTitle)}</h3>
-              ${metaLine ? `<p class="plate-provenance">${escapeHtml(metaLine)}</p>` : ''}
-              ${rightsLine ? `<p class="plate-rights">${escapeHtml(rightsLine)}</p>` : ''}
+              ${card.context ? `<p class="plate-context">${escapeHtml(card.context)}</p>` : ''}
+              ${card.metaLine ? `<p class="plate-provenance">${escapeHtml(card.metaLine)}</p>` : ''}
+              ${card.rightsLine ? `<p class="plate-rights">${escapeHtml(card.rightsLine)}</p>` : ''}
             </figcaption>
           </figure>`;
         })
@@ -2842,8 +2860,8 @@ export function compileArchivalBook(params: CompileArchivalBookParams): Compiled
         sectionTitle: 'Archival Plates',
         heading: isFirst ? 'Selected Archival Plates & Historic Sites' : 'Archival Plates (Continued)',
         subtitle: isFirst
-          ? `${pluralize(Math.min(8, galleryMedia.length), 'exhibition plate')} from the ${familyName} collection`
-          : `Exhibition plates`,
+          ? `${pluralize(gallerySlice.length, 'exhibition plate')} from the ${familyName} collection`
+          : 'Exhibition plates',
         lines: chunk.map(
           (m, idx) => `Plate ${globalPlateNum - chunk.length + idx + 1}: ${typographize(m.caption)}`
         ),
@@ -2860,37 +2878,20 @@ export function compileArchivalBook(params: CompileArchivalBookParams): Compiled
     });
   }
 
-  // Historical Place Gazetteer (paginated cleanly by trim size — zero truncation!)
-  const gazetteerHardCap = isNarrowPortraitTrim || isCompactLandscapeTrim ? 6 : isTallPortraitTrim ? 8 : 9;
-  const gazetteerWeightBudget =
-    isNarrowPortraitTrim || isCompactLandscapeTrim ? 5.6 : isTallPortraitTrim ? 7.6 : 8.6;
-  const gazetteerChunks: Place[][] = [];
-  {
-    let curChunk: Place[] = [];
-    let curWeight = 0;
-    for (const pl of gazetteerPlaces) {
-      const hasThumb = placeMediaByPlaceId.has(pl.id);
-      const longDesc = (pl.summary ?? '').length > 95;
-      const w = (hasThumb ? 1.65 : 1.0) + (longDesc ? 0.25 : 0);
-      if (
-        curChunk.length > 0 &&
-        (curChunk.length >= gazetteerHardCap || curWeight + w > gazetteerWeightBudget)
-      ) {
-        gazetteerChunks.push(curChunk);
-        curChunk = [];
-        curWeight = 0;
-      }
-      curChunk.push(pl);
-      curWeight += w;
-    }
-    if (curChunk.length > 0) {
-      gazetteerChunks.push(curChunk);
-    }
-  }
+  // Historical Place Gazetteer (paginated by simulated 2- or 3-column CSS Grid row heights + tail rebalancing!)
+  const formatGazetteerRefsLabel = (pl: Place): string => {
+    const linkedPages = [...(placeBodyPagesMap.get(pl.id) ?? [])].toSorted((a, b) => a - b);
+    if (linkedPages.length === 1) return `See p. ${linkedPages[0]}`;
+    if (linkedPages.length > 1) return `See pp. ${compressPageRanges(linkedPages)}`;
+    return '';
+  };
+  const gazetteerPages = paginateGazetteerByRowHeight(gazetteerPlaces, backMatterGeom, {
+    hasThumbnail: (pl) => placeMediaByPlaceId.has(pl.id),
+    getRefsLabel: formatGazetteerRefsLabel,
+  });
   let gazetteerStartFolio = '';
-  let gazetteerStartPhysical = pages.length + 1;
 
-  if (gazetteerChunks.length === 0) {
+  if (gazetteerPages.length === 0) {
     const ref = pushPage({
       kind: 'gazetteer',
       sectionTitle: 'Place Gazetteer',
@@ -2903,27 +2904,17 @@ export function compileArchivalBook(params: CompileArchivalBookParams): Compiled
       htmlContent: '<p class="bio-para">No places documented in this archive scope.</p>',
     });
     gazetteerStartFolio = ref.displayFolio;
-    gazetteerStartPhysical = ref.physicalPage;
   } else {
-    let gazetteerOffset = 0;
-    gazetteerChunks.forEach((chunk, chunkIdx) => {
+    gazetteerPages.forEach((gazPage, chunkIdx) => {
+      const chunk = gazPage.items;
       const isFirst = chunkIdx === 0;
-      const chunkStartNum = gazetteerOffset + 1;
-      const chunkEndNum = gazetteerOffset + chunk.length;
-      gazetteerOffset += chunk.length;
       const cardsHtml = chunk
         .map((pl) => {
           const stopNum = migrationPlate.stopNumberByPlaceId.get(pl.id);
           const stopColor = migrationPlate.stopColorByPlaceId.get(pl.id) ?? '#1B2A4A';
           const coords = formatCoordinates(pl.lat, pl.lng);
           const thumb = placeMediaByPlaceId.get(pl.id);
-          const linkedPages = [...(placeBodyPagesMap.get(pl.id) ?? [])].toSorted((a, b) => a - b);
-          const refsLabel =
-            linkedPages.length === 1
-              ? `See p.\u00A0${linkedPages[0]}`
-              : linkedPages.length > 1
-                ? `See pp.\u00A0${compressPageRanges(linkedPages)}`
-                : '';
+          const refsLabel = formatGazetteerRefsLabel(pl);
           const typeLabel = pl.place_type.replaceAll('_', ' ').toUpperCase();
           const displayPlaceName = restoreNordicPlaceDiacritics(typographize(pl.full_name));
           const formattedPlaceNameHtml = escapeHtml(displayPlaceName).replace(
@@ -2954,8 +2945,8 @@ export function compileArchivalBook(params: CompileArchivalBookParams): Compiled
         sectionTitle: 'Place Gazetteer',
         heading: isFirst ? 'Historical Place Gazetteer' : 'Historical Place Gazetteer (Continued)',
         subtitle: isFirst
-          ? `${pluralize(gazetteerPlaces.length, 'documented locality', 'documented localities')} · Numbered markers (1–${migrationPlate.stopCount}) correspond to the Migration Atlas (p.\u00A0{{ATLAS_PG}})`
-          : `${restoreNordicPlaceDiacritics(chunk[0]?.name ?? '')}–${restoreNordicPlaceDiacritics(chunk[chunk.length - 1]?.name ?? '')} · Localities ${chunkStartNum}–${chunkEndNum} of ${gazetteerPlaces.length}`,
+          ? `${pluralize(gazetteerPlaces.length, 'documented locality', 'documented localities')} · Numbered markers (1–${migrationPlate.stopCount}) correspond to the Migration Atlas (p. {{ATLAS_PG}})`
+          : `${restoreNordicPlaceDiacritics(chunk[0]?.name ?? '')}–${restoreNordicPlaceDiacritics(chunk[chunk.length - 1]?.name ?? '')} · Localities ${gazPage.startNum}–${gazPage.endNum} of ${gazetteerPlaces.length}`,
         lines: chunk.map((pl) => {
           const stopNum = migrationPlate.stopNumberByPlaceId.get(pl.id);
           const coords = formatCoordinates(pl.lat, pl.lng);
@@ -2968,7 +2959,6 @@ export function compileArchivalBook(params: CompileArchivalBookParams): Compiled
       });
       if (isFirst) {
         gazetteerStartFolio = ref.displayFolio;
-        gazetteerStartPhysical = ref.physicalPage;
       }
       for (const pl of chunk) {
         for (const bioPg of placeBodyPagesMap.get(pl.id) ?? []) {
@@ -3007,21 +2997,12 @@ export function compileArchivalBook(params: CompileArchivalBookParams): Compiled
     registerSource(src.id);
   }
 
-  // Source Citations & Provenance Endnotes (paginated cleanly by trim line budget!)
-  const endnotePaginationOpts = isNarrowPortraitTrim
-    ? { charsPerLine: 66, maxLinesPerPage: 44, maxItemsPerPage: 12 }
-    : isCompactLandscapeTrim
-      ? { charsPerLine: 44, maxLinesPerPage: 64, maxItemsPerPage: 12 }
-      : isTallPortraitTrim
-        ? { charsPerLine: 44, maxLinesPerPage: 112, maxItemsPerPage: 18 }
-        : { charsPerLine: 52, maxLinesPerPage: 94 };
-  const endnotePages = paginateEndnotesByLineBudget(
-    citedSourcesOrdered,
-    (src, idx) => `${idx + 1}. ${getFormattedSource(src).text}`,
-    endnotePaginationOpts
+  // Source Citations & Provenance Endnotes (word-wrap calibrated + clause-split mega-citations + tail rebalancing!)
+  const scholarlyEndnotes = paginateScholarlyEndnotes(citedSourcesOrdered, backMatterGeom, (src) =>
+    getFormattedSource(src, true)
   );
   let endnotesStartFolio = '';
-  if (endnotePages.length === 0) {
+  if (scholarlyEndnotes.pages.length === 0) {
     const ref = pushPage({
       kind: 'endnotes',
       sectionTitle: 'Source Endnotes',
@@ -3035,32 +3016,18 @@ export function compileArchivalBook(params: CompileArchivalBookParams): Compiled
     });
     endnotesStartFolio = ref.displayFolio;
   } else {
-    endnotePages.forEach((pg, chunkIdx) => {
-      const isFirst = chunkIdx === 0;
-      const startNum = pg.startNum;
-      const chunk = pg.items;
-      const listItemsHtml = chunk
-        .map((src, i) => {
-          const num = startNum + i;
-          const formatted = getFormattedSource(src, true);
-          return `<li><span class="endnote-num">${num}.</span>${formatted.html}</li>`;
-        })
-        .join('\n');
-
+    scholarlyEndnotes.pages.forEach((endnotePage) => {
+      const isFirst = endnotePage.isFirstPage;
       const ref = pushPage({
         kind: 'endnotes',
         sectionTitle: 'Source Endnotes',
-        heading: isFirst
-          ? 'Source Citations & Provenance Endnotes'
-          : 'Source Citations & Provenance Endnotes (Continued)',
-        subtitle: isFirst
-          ? `${pluralize(citedSourcesOrdered.length, 'archival source & documentary citation')} formatted to scholarly genealogical standards`
-          : `Citations ${startNum}–${startNum + chunk.length - 1} of ${citedSourcesOrdered.length}`,
-        lines: chunk.map((src, i) => `${startNum + i}. ${getFormattedSource(src).text}`),
+        heading: endnotePage.heading,
+        subtitle: endnotePage.subtitle,
+        lines: endnotePage.lines,
         footnotes: [],
         suppressRunningHead: isFirst,
         isDropFolio: isFirst,
-        htmlContent: `<ol class="endnotes-list">${listItemsHtml}</ol>`,
+        htmlContent: endnotePage.htmlContent,
       });
       if (isFirst) {
         endnotesStartFolio = ref.displayFolio;
@@ -3068,162 +3035,20 @@ export function compileArchivalBook(params: CompileArchivalBookParams): Compiled
     });
   }
 
-  // Back-of-Book Index (separated into Personal Names & Places, 3-column CSS dot leaders, zero (person)/(place) tags!)
-  const normalizeIndexTerm = (term: string, category: 'person' | 'place'): string => {
-    let out = restoreNordicPlaceDiacritics(term);
-    if (category === 'person') {
-      if (/^(?:Unknown|UNK),\s*(.+)$/i.test(out)) {
-        const given = out.replace(/^(?:Unknown|UNK),\s*/i, '').trim();
-        out = given === 'Maja' ? 'Maja (1747–1815)' : `${given} (—)`;
-      }
-      out = out
-        .replace(/\bHogkull\b/g, 'Högkull')
-        .replace(/\bNystrom\b/g, 'Nyström')
-        .replace(/\bSjogren\b/g, 'Sjögren')
-        .replace(/,\s*([A-Z][a-z]+)\s+([A-Z])(?=$|\s*\()/g, ', $1 $2.');
-    } else {
-      out = out.replace(/,\s*(?:United States(?: of America)?|U\.S\.A\.|USA)$/i, '');
-    }
-    return out;
-  };
-
-  const mergedNormalizedIndexMap = new Map<
-    string,
-    { term: string; category: 'person' | 'place'; pages: Set<number>; principalPages: Set<number> }
-  >();
-  for (const entry of indexPageMap.values()) {
-    const normTerm = normalizeIndexTerm(entry.term, entry.category);
-    if (!normTerm) continue;
-    const normKey = `${entry.category}::${normTerm.toLowerCase()}`;
-    const existing = mergedNormalizedIndexMap.get(normKey);
-    if (existing) {
-      for (const p of entry.pages) existing.pages.add(p);
-      for (const pp of entry.principalPages) existing.principalPages.add(pp);
-    } else {
-      mergedNormalizedIndexMap.set(normKey, {
-        term: normTerm,
-        category: entry.category,
-        pages: new Set(entry.pages),
-        principalPages: new Set(entry.principalPages),
-      });
-    }
-  }
-  const indexEntries: BookIndexEntry[] = [...mergedNormalizedIndexMap.values()]
-    .map((entry) => ({
-      term: entry.term,
-      category: entry.category,
-      pages: [...entry.pages].toSorted((a, b) => a - b),
-      principalPages: [...entry.principalPages].toSorted((a, b) => a - b),
-    }))
-    .toSorted(
-      (a, b) =>
-        a.category.localeCompare(b.category) || a.term.localeCompare(b.term, 'en', { sensitivity: 'base' })
-    );
-
-  const personIndexEntries = indexEntries.filter((e) => e.category === 'person');
-  const placeIndexEntries = indexEntries.filter((e) => e.category === 'place');
+  // Back-of-Book Index (Dutch proclitic & street-address scholarly collation + Uniform K-Page Balanced Partitioning!)
+  const rawIndexSnapshot: BookIndexEntry[] = [...indexPageMap.values()].map((entry) => ({
+    term: entry.term,
+    category: entry.category,
+    pages: [...entry.pages].toSorted((a, b) => a - b),
+    principalPages: [...entry.principalPages].toSorted((a, b) => a - b),
+  }));
+  const balancedIndex = paginateIndexSectionsBalanced(rawIndexSnapshot, backMatterGeom);
+  const indexEntries: BookIndexEntry[] = [...balancedIndex.personEntries, ...balancedIndex.placeEntries].map(
+    ({ letter: _letter, sortKey: _sortKey, ...rest }) => rest
+  );
 
   let indexStartFolio = '';
-  const hasFostrom = personIndexEntries.some((e) => e.term.startsWith('Fostrom,'));
-  const hasFostrum = personIndexEntries.some((e) => e.term.startsWith('Fostrum,'));
-  const buildIndexColumnsHtml = (
-    entries: readonly BookIndexEntry[],
-    sectionLabel: string,
-    prevPageLastLetter?: string | undefined,
-    showSectionBanner = true
-  ): string => {
-    if (entries.length === 0) {
-      return '';
-    }
-    let lastLetter = '';
-    let emittedFostrumSeeAlso = false;
-    const itemsHtml = entries
-      .map((entry, eIdx) => {
-        const rawFirst = (entry.term[0] ?? '#')
-          .normalize('NFD')
-          .replace(/[\u0300-\u036f]/g, '')
-          .toUpperCase();
-        const letter = /[A-Z]/.test(rawFirst) ? rawFirst : '#';
-        const isNewLetter = letter !== lastLetter;
-        const isContinuedFromPrev =
-          eIdx === 0 && Boolean(prevPageLastLetter) && prevPageLastLetter === letter;
-        lastLetter = letter;
-        const principalSet = new Set(entry.principalPages ?? []);
-        const rangeHtml = compressPageRanges(entry.pages, principalSet, true);
-        const safeTermHtml = escapeHtml(entry.term).replace(
-          /\(([^)]*\d{4}[^)]*)\)$/,
-          '<span class="nowrap">($1)</span>'
-        );
-        const entryDiv = `<div class="index-entry"><span class="index-term">${safeTermHtml}</span>, <span class="index-pages">${rangeHtml}</span></div>`;
-        let prefixSeeAlso = '';
-        if (hasFostrom && hasFostrum && !emittedFostrumSeeAlso && entry.term.startsWith('Fostrum,')) {
-          emittedFostrumSeeAlso = true;
-          prefixSeeAlso = `<div class="index-entry"><span class="index-term">Fostrum.</span> <em>See also</em> Fostrom</div>`;
-        }
-        if (isNewLetter) {
-          const letterLabelHtml = isContinuedFromPrev
-            ? `${escapeHtml(letter)} <span class="no-caps" style="font-weight:400;font-size:8pt;color:#6B6458;">(continued)</span>`
-            : escapeHtml(letter);
-          return `<div class="index-letter-block"><div class="index-letter">${letterLabelHtml}</div>${prefixSeeAlso}${entryDiv}</div>`;
-        }
-        return `${prefixSeeAlso}${entryDiv}`;
-      })
-      .join('\n');
-    return `${showSectionBanner ? `<div class="index-section-title">${escapeHtml(sectionLabel)}</div>` : ''}<div class="index-columns">${itemsHtml}</div>`;
-  };
-
-  const shortGuideWord = (term: string): string => {
-    const commaIdx = term.indexOf(',');
-    return commaIdx > 0 ? term.slice(0, commaIdx).trim() : term.trim();
-  };
-
-  const combinedIndexPages: Array<{
-    readonly label: string;
-    readonly entries: readonly BookIndexEntry[];
-    readonly isSectionOpener: boolean;
-    readonly prevLastLetter?: string | undefined;
-  }> = [];
-  const personIndexChunkSize = isCompactLandscapeTrim ? 38 : isNarrowPortraitTrim ? 42 : 54;
-  const placeIndexChunkSize = isCompactLandscapeTrim ? 28 : isNarrowPortraitTrim ? 32 : 42;
-  const pushSectionChunks = (
-    label: string,
-    allEntries: readonly BookIndexEntry[],
-    chunkSize: number
-  ): void => {
-    let prevLast = '';
-    chunkArray(allEntries, chunkSize).forEach((chunk, cIdx) => {
-      combinedIndexPages.push({
-        label,
-        entries: chunk,
-        isSectionOpener: cIdx === 0,
-        prevLastLetter: cIdx > 0 ? prevLast : undefined,
-      });
-      const lastTerm = chunk[chunk.length - 1]?.term ?? '';
-      prevLast = (lastTerm[0] ?? '')
-        .normalize('NFD')
-        .replace(/[\u0300-\u036f]/g, '')
-        .toUpperCase();
-    });
-  };
-  pushSectionChunks('Index of Personal Names', personIndexEntries, personIndexChunkSize);
-  {
-    let prevLast = '';
-    chunkArray(placeIndexEntries, placeIndexChunkSize).forEach((chunk, cIdx) => {
-      combinedIndexPages.push({
-        label: 'Index of Historic Places',
-        entries: chunk,
-        isSectionOpener: cIdx === 0,
-        prevLastLetter: cIdx > 0 ? prevLast : undefined,
-      });
-      const lastTerm = chunk[chunk.length - 1]?.term ?? '';
-      prevLast = (lastTerm[0] ?? '')
-        .normalize('NFD')
-        .replace(/[\u0300-\u036f]/g, '')
-        .toUpperCase();
-    });
-  }
-
-  if (combinedIndexPages.length === 0) {
+  if (balancedIndex.pages.length === 0) {
     const ref = pushPage({
       kind: 'index',
       sectionTitle: 'Index',
@@ -3237,28 +3062,18 @@ export function compileArchivalBook(params: CompileArchivalBookParams): Compiled
     });
     indexStartFolio = ref.displayFolio;
   } else {
-    combinedIndexPages.forEach((group, idx) => {
-      const isFirst = idx === 0;
-      const firstGuide = shortGuideWord(group.entries[0]?.term ?? '');
-      const lastGuide = shortGuideWord(group.entries[group.entries.length - 1]?.term ?? '');
-      const guideRange = firstGuide && lastGuide ? `${firstGuide}–${lastGuide} · ` : '';
-      const headingText = isFirst
-        ? 'Surname & Place Index'
-        : group.isSectionOpener
-          ? group.label
-          : `${group.label} (Continued)`;
+    balancedIndex.pages.forEach((idxPage) => {
+      const isFirst = idxPage.isFirstIndexPage;
       const ref = pushPage({
         kind: 'index',
         sectionTitle: 'Index',
-        heading: headingText,
-        subtitle: isFirst
-          ? `${pluralize(personIndexEntries.length, 'personal name')} · ${pluralize(placeIndexEntries.length, 'historic place')} · Bold folios indicate principal dossiers or Gazetteer entries`
-          : `${guideRange}${pluralize(group.entries.length, 'indexed entry', 'indexed entries')}`,
-        lines: group.entries.map((entry) => `${entry.term}  ${compressPageRanges(entry.pages)}`),
+        heading: idxPage.heading,
+        subtitle: idxPage.subtitle,
+        lines: idxPage.lines,
         footnotes: [],
         suppressRunningHead: isFirst,
         isDropFolio: isFirst,
-        htmlContent: buildIndexColumnsHtml(group.entries, group.label, group.prevLastLetter, isFirst),
+        htmlContent: idxPage.htmlContent,
       });
       if (isFirst) {
         indexStartFolio = ref.displayFolio;
@@ -3558,9 +3373,6 @@ export function compileArchivalBook(params: CompileArchivalBookParams): Compiled
       reviewFlagsAcknowledged: redacted.reviewFlagsAcknowledged,
     },
   };
-
-  // Ensure gazetteerStartPhysical is referenced cleanly
-  void gazetteerStartPhysical;
 
   return {
     report,

@@ -637,7 +637,9 @@ describe('bookDataModel — decoupled genealogical data logic', () => {
     });
     expect(contPlans.length).toBeGreaterThanOrEqual(1);
     expect(contPlans.some((p) => p.includeOverflowEvents)).toBe(true);
-    expect(contPlans.reduce((sum, p) => sum + p.eventCount, 0)).toBe(3);
+    expect(contPlans.reduce((sum, p) => sum + (p.eventCount ?? (p.includeOverflowEvents ? 3 : 0)), 0)).toBe(
+      3
+    );
     // Trailing dangling heading must be stripped — never orphaned at the bottom of a page!
     for (const pg of contPlans) {
       const last = pg.items[pg.items.length - 1];

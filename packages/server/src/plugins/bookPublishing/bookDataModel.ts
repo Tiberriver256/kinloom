@@ -782,6 +782,7 @@ export function buildAhnentafelPedigreeCharts(params: {
   readonly fullKinship: readonly KinshipEdge[];
   readonly scopedPeople: readonly Person[];
   readonly scopedKinship?: readonly KinshipEdge[] | undefined;
+  readonly redactedLivingIds?: ReadonlySet<string> | undefined;
   readonly places?: readonly Place[] | undefined;
   readonly events?: readonly ArchiveEvent[] | undefined;
   readonly siteConfig?: KinloomSiteConfig | undefined;
@@ -925,6 +926,17 @@ export function buildAhnentafelPedigreeCharts(params: {
       job.preferredRootKind
     );
 
+    const isPersonRedactedLiving = (pid: string): boolean => {
+      if (scopedById.has(pid)) {
+        return false;
+      }
+      if (params.redactedLivingIds) {
+        return params.redactedLivingIds.has(pid);
+      }
+      const fp = fullById.get(pid);
+      return !fp || Boolean(fp.is_living);
+    };
+
     const makeSlot = (
       ahnNum: number,
       col: 0 | 1 | 2 | 3,
@@ -932,8 +944,8 @@ export function buildAhnentafelPedigreeCharts(params: {
       personId: string,
       parentageKind?: ParentageKind
     ): AhnentafelSlot => {
-      const scoped = scopedById.get(personId);
-      if (!scoped) {
+      const subject = scopedById.get(personId) ?? fullById.get(personId);
+      if (!subject || isPersonRedactedLiving(personId)) {
         return {
           ahnentafelNum: ahnNum,
           col,
@@ -946,6 +958,7 @@ export function buildAhnentafelPedigreeCharts(params: {
           parentageKind,
         };
       }
+      const scoped = subject;
       const birthY = extractEdtfYear(scoped.birth_edtf);
       let displayName = restoreHistoricalNordicNameDiacritics(
         cleanPersonDisplayName(scoped.full_name),
@@ -975,7 +988,10 @@ export function buildAhnentafelPedigreeCharts(params: {
         }
       }
 
-      const spouseCount = (scopedAdj.spousesOf.get(scoped.id) ?? []).length;
+      const rawSpouses = scopedById.has(scoped.id)
+        ? (scopedAdj.spousesOf.get(scoped.id) ?? [])
+        : (fullAdj.spousesOf.get(scoped.id) ?? []).filter((sid) => !isPersonRedactedLiving(sid));
+      const spouseCount = rawSpouses.length;
       const rawLife = formatDeceasedLifespan(scoped);
       let lifespan = rawLife;
       if (!lifespan || lifespan === 'Dates unknown' || lifespan === 'Historical Record') {
@@ -1539,8 +1555,8 @@ export interface ContinuationPagePlan {
     | { readonly type: 'proof'; readonly exhibit: SelectedInlineProofExhibit }
   )[];
   readonly includeOverflowEvents: boolean;
-  readonly eventStartIndex: number;
-  readonly eventCount: number;
+  readonly eventStartIndex?: number | undefined;
+  readonly eventCount?: number | undefined;
 }
 
 export type ContinuationPlanItem = ContinuationPagePlan['items'][number];
@@ -2484,6 +2500,14 @@ export function paginateBiographyContinuationPages(params: {
       return [];
     }
     const standalone = partitionStandaloneEvents(0, totalEvents);
+    if (
+      standalone.slices.length === 1 &&
+      standalone.slices[0]?.[0] === 0 &&
+      standalone.slices[0]?.[1] === totalEvents &&
+      params.overflowEventRowHeightsPt === undefined
+    ) {
+      return [{ items: [], includeOverflowEvents: totalEvents > 0 }];
+    }
     return standalone.slices.map(([start, end]) => ({
       items: [],
       includeOverflowEvents: end > start,
@@ -2634,9 +2658,18 @@ export function paginateBiographyContinuationPages(params: {
       )
     : solved.tailPlan;
 
+  const hasExplicitMaxPages = params.maxPages !== undefined;
+  const maxTotalPages = hasExplicitMaxPages ? Math.max(1, params.maxPages ?? 1) : Number.POSITIVE_INFINITY;
+  const forceEventsOntoLastProse =
+    hasExplicitMaxPages && cappedProseSpans.length >= maxTotalPages && totalEvents > 0;
+
   const plans: ContinuationPagePlan[] = cappedProseSpans.map(([a, b], idx) => {
     const isFinalProse = idx === cappedProseSpans.length - 1;
-    const evCount = isFinalProse ? activeTailPlan.eventsOnProsePage : 0;
+    const evCount = isFinalProse
+      ? forceEventsOntoLastProse
+        ? totalEvents
+        : activeTailPlan.eventsOnProsePage
+      : 0;
     return {
       items: spanItemsCache.get(`${a}:${b}`) ?? [],
       includeOverflowEvents: evCount > 0,
@@ -2645,15 +2678,48 @@ export function paginateBiographyContinuationPages(params: {
     };
   });
 
-  for (const [start, end] of activeTailPlan.standaloneSlices) {
-    const cnt = Math.max(0, end - start);
-    if (cnt > 0) {
-      plans.push({
-        items: [],
-        includeOverflowEvents: true,
-        eventStartIndex: start,
-        eventCount: cnt,
-      });
+  if (!forceEventsOntoLastProse) {
+    const rawSlices = activeTailPlan.standaloneSlices.filter(([s, e]) => e > s);
+    const allowedStandalone = Number.isFinite(maxTotalPages)
+      ? Math.max(0, maxTotalPages - plans.length)
+      : rawSlices.length;
+    if (allowedStandalone === 0 && rawSlices.length > 0 && plans.length > 0) {
+      const lastIdx = plans.length - 1;
+      const lastPlan = plans[lastIdx];
+      if (lastPlan) {
+        plans[lastIdx] = {
+          ...lastPlan,
+          includeOverflowEvents: totalEvents > 0,
+          eventStartIndex: 0,
+          eventCount: totalEvents,
+        };
+      }
+    } else if (rawSlices.length > allowedStandalone && allowedStandalone > 0) {
+      const kept = rawSlices.slice(0, allowedStandalone - 1);
+      const mergeStart = rawSlices[allowedStandalone - 1]?.[0] ?? 0;
+      for (const [start, end] of [...kept, [mergeStart, totalEvents] as const]) {
+        const cnt = Math.max(0, end - start);
+        if (cnt > 0) {
+          plans.push({
+            items: [],
+            includeOverflowEvents: true,
+            eventStartIndex: start,
+            eventCount: cnt,
+          });
+        }
+      }
+    } else {
+      for (const [start, end] of rawSlices) {
+        const cnt = Math.max(0, end - start);
+        if (cnt > 0) {
+          plans.push({
+            items: [],
+            includeOverflowEvents: true,
+            eventStartIndex: start,
+            eventCount: cnt,
+          });
+        }
+      }
     }
   }
 

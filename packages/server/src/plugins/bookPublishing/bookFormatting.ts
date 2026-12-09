@@ -640,6 +640,9 @@ export function formatInlineProofCaption(caption: string, maxChars = 340): strin
   if (semiIdx >= 65) {
     return `${cleaned.slice(0, semiIdx).trim()}.`;
   }
+  if (cleaned.length <= Math.max(maxChars, 130)) {
+    return `${cleaned}.`;
+  }
   const limit = Math.max(1, maxChars - 1);
   const commaIdx = cleaned.lastIndexOf(', ', limit);
   const spaceIdx = cleaned.lastIndexOf(' ', limit);

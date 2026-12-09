@@ -802,7 +802,7 @@ describe('bookPlates, bookStyles, compiler, and pdfEngine end-to-end archival co
     // 18 extra sources so Endnotes paginate across 2 pages ("Continued")
     const extraSources: SourceRecord[] = Array.from({ length: 18 }, (_, i) => ({
       id: `src-extra-${i}`,
-      citation: `Archival Record ${i}, Evening Star, Washington, D.C., Library of Congress`,
+      citation: `Archival Record ${i}, Evening Star, Washington, D.C., chronicling nineteenth-century county land patents, probate abstracts, and frontier parish registers across central Illinois, Microfilm Series M432, Roll ${100 + i}, Library of Congress`,
       repository: 'Library of Congress',
     })) as unknown as SourceRecord[];
 
