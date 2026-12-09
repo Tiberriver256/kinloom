@@ -380,8 +380,21 @@ describe('Deep-link invites & personal family sharing (#129)', () => {
     expect(sentMail?.toEmail).toBe('aunt.sue@stout.family');
     expect(sentMail?.magicLinkUrl).toContain('next=%2Fperson%2Farthur-stout');
 
-    const mlVerify = await server.fetch(new Request(sentMail!.magicLinkUrl));
-    expect(mlVerify.status).toBe(302);
+    const sentUrl = new URL(sentMail!.magicLinkUrl);
+    const mlVerify = await server.fetch(
+      new Request(`${ORIGIN}/api/auth/magic-link/verify`, {
+        method: 'POST',
+        headers: {
+          origin: ORIGIN,
+          'content-type': 'application/x-www-form-urlencoded',
+        },
+        body: new URLSearchParams({
+          token: sentUrl.searchParams.get('token') ?? '',
+          next: sentUrl.searchParams.get('next') ?? '/',
+        }).toString(),
+      })
+    );
+    expect(mlVerify.status).toBe(303);
     expect(mlVerify.headers.get('location')).toBe('/person/arthur-stout');
     const sueCookie = mlVerify.headers.get('set-cookie')?.split(';')[0] ?? '';
     expect(sueCookie).toContain(getSessionCookieName(true));
