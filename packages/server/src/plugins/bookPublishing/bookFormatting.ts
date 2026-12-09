@@ -85,22 +85,87 @@ export function pluralize(count: number, singular: string, plural?: string): str
 }
 
 /**
+ * Inserts zero-width break opportunities (`\u200B`) inside long unbreakable tokens
+ * (ARKs, archive slugs, underscore/dot identifiers, slash compounds, and long hex hashes)
+ * so narrow 1.28in–1.82in `.dossier-rail` cells never overflow horizontally.
+ */
+function softWrapLongArchivalTokens(text: string, maxSegmentLen = 18): string {
+  if (!text) {
+    return '';
+  }
+  return text.replace(/[^\s\u00A0]+/g, (token) => {
+    if (token.length <= maxSegmentLen) {
+      return token;
+    }
+    const withDelimiterBreaks = token
+      .replace(/([/_:.])(?=[A-Za-z0-9(])/g, '$1\u200B')
+      .replace(/([a-z])(?=[A-Z])/g, '$1\u200B');
+
+    return withDelimiterBreaks
+      .split('\u200B')
+      .map((part) =>
+        part.replace(/[^\s\u00A0–—-]{19,}/g, (longRun) => {
+          let chunked = '';
+          for (let i = 0; i < longRun.length; i += 14) {
+            if (i > 0) chunked += '\u200B';
+            chunked += longRun.slice(i, i + 14);
+          }
+          return chunked;
+        })
+      )
+      .join('\u200B');
+  });
+}
+
+/**
  * Binds section/page/generation/number markers (`p.\u00A014`, `Gen.\u00A0III`, `§\u00A02`, `No.\u00A04`)
  * and numeric counts + short units (`80\u00A0acres`, `300\u00A0DPI`) with non-breaking spaces (`U+00A0`)
- * so line wraps never orphan numerals, Roman generations, or units (Bringhurst §2.4).
+ * so line wraps never orphan numerals, Roman generations, or units (Bringhurst §2.4), while never
+ * chaining more than one `U+00A0` in a row or creating >18-char unbreakable runs in narrow rails.
  */
 export function bindNonBreakingJoins(text: string): string {
   if (!text) {
     return '';
   }
-  return text
+  const bound = text
+    // Always preserve a natural line-break opportunity immediately after em/en dashes
+    .replace(/([—–])\u00A0+/g, '$1 ')
     .replace(
-      /\b(pp?\.|fols?\.|Vol\.|Lib\.|No\.|Nos\.|Gen\.|Fig\.|Figs\.|Ch\.|Sec\.|Art\.|Ward)\s+(\d+|[IVXLCDM]+\b)/g,
+      /\b(pp?\.|fols?\.|Vol\.|Lib\.|No\.|Nos\.|Gen\.|Fig\.|Figs\.|Ch\.|Sec\.|Art\.|Ward)[ \t]+(\d{1,6}(?:[–-]\d{1,6})?(?![_A-Za-z/\d])|[IVXLCDM]+\b)/g,
       '$1\u00A0$2'
     )
-    .replace(/\bc\.\s+(\d{3,4}|[A-Z][a-z]+)/g, 'c.\u00A0$1')
-    .replace(/§\s*(\d+|[IVXLCDM]+\b)/g, '§\u00A0$1')
-    .replace(/\b(\d+(?:\.\d+)?)\s+(acres?|miles?|ft\.|in\.|lb\.|mm|cm|DPI|dpi)\b/g, '$1\u00A0$2');
+    .replace(/\bc\.[ \t]+(\d{3,4}(?![_A-Za-z/\d])|[A-Z][a-z]{1,9}\b)/g, 'c.\u00A0$1')
+    .replace(/§[ \t]*(\d{1,6}(?![_A-Za-z/\d])|[IVXLCDM]+\b)/g, '§\u00A0$1')
+    .replace(
+      /(?<!\u00A0)\b(\d{1,6}(?:\.\d{1,3})?)[ \t]+(acres?|miles?|ft\.|in\.|lb\.|mm|cm|DPI|dpi)\b/g,
+      '$1\u00A0$2'
+    );
+
+  // Never chain >1 non-breaking space in a row (e.g. 42°\u00A052'\u00A014"\u00A0N -> 42°\u00A052' 14"\u00A0N)
+  // and release \u00A0 when a bound compound run exceeds 18 visible characters.
+  return bound.replace(/[^ \t\r\n]*\u00A0[^ \t\r\n]+/g, (run) => {
+    const parts = run.split('\u00A0');
+    if (parts.length <= 1) {
+      return run;
+    }
+    let out = parts[0] ?? '';
+    let curLen = out.replaceAll('\u200B', '').length;
+    let curHasNbsp = false;
+    for (let i = 1; i < parts.length; i += 1) {
+      const next = parts[i] ?? '';
+      const nextLen = next.replaceAll('\u200B', '').length;
+      if (!curHasNbsp && curLen + 1 + nextLen <= 18) {
+        out += `\u00A0${next}`;
+        curLen += 1 + nextLen;
+        curHasNbsp = true;
+      } else {
+        out += ` ${next}`;
+        curLen = nextLen;
+        curHasNbsp = false;
+      }
+    }
+    return out;
+  });
 }
 
 /**
@@ -152,20 +217,27 @@ export function typographize(raw: string): string {
         `${d1}${q1 === "'" ? PRIME_SINGLE_SENTINEL : PRIME_DOUBLE_SENTINEL}${mid}${q2 === "'" ? PRIME_SINGLE_SENTINEL : PRIME_DOUBLE_SENTINEL}`
     );
 
-  // 2. Ellipses, em/en dashes, numeric/locator ranges, directional quotes, and elided years
+  // 2. Ellipses, em/en dashes, numeric/locator ranges, directional quotes, elided years, and slash wrap points
   text = text
     .replaceAll('...', '…')
     .replaceAll(' -- ', ' — ')
     .replaceAll('--', '—')
     .replace(/(\d{4})-(\d{4})/g, '$1–$2')
     .replace(/(\d{4})-(\d{2})\b/g, '$1–$2')
-    .replace(/\b(pp?\.|fols?\.|ll\.)\s*(\d+)-(\d+)\b/g, '$1\u00A0$2–$3')
+    .replace(/\b(pp?\.|fols?\.|ll\.)[ \t]*(\d+)-(\d+)\b/g, '$1\u00A0$2–$3')
     // Leading decade/year elision ('98 -> ’98) uses true apostrophe U+2019 rather than opening single quote
     .replace(/(^|[\s([{\u2014\u2013])'(?=\d{2}s?\b)/g, '$1’')
     .replace(/(^|[\s([{\u2014\u2013])"([^\s"])/g, '$1“$2')
     .replaceAll('"', '”')
     .replace(/(^|[\s([{\u2014\u2013])'([^\s'])/g, '$1‘$2')
-    .replaceAll("'", '’');
+    .replaceAll("'", '’')
+    // Allow narrow columns to wrap after '/' in long unspaced slash-joined compounds (e.g. "Grand Rapids/Hudsonville")
+    .replace(/[^\s]+\/[^\s]+/g, (token) => {
+      if (token.includes('\uE010') || token.length < 12 || /^[\d/.,–—-]+$/.test(token)) {
+        return token;
+      }
+      return token.replace(/([A-Za-z0-9)])\/(?=[A-Za-z(])/g, '$1/\u200B');
+    });
 
   // 3. Restore protected straight primes + URIs and bind non-breaking markers/units
   const withPrimes = bindNonBreakingJoins(
@@ -286,22 +358,32 @@ export function cleanPersonDisplayName(fullName: string): string {
  */
 export function cleanArchivalProvenance(raw?: string | null): string {
   if (!raw?.trim()) return '';
-  return typographize(
-    raw
-      .replace(/\s*\(Public Domain[^)]*\)/gi, '')
-      .replace(/\s*via Wikimedia Commons/gi, '')
-      .replace(/;?\s*all subjects confirmed deceased/gi, '')
-      .replace(/\s*\([^)]*\.(?:jpe?g|png|webp|tif)\)/gi, '')
-      .replace(/,?\s*image\s+\S+\.(?:jpe?g|png|webp|tif)/gi, '')
-      .replace(/,?\s*\S+\.(?:jpe?g|png|webp|tif)\b/gi, '')
-      .replace(/\s*·\s*$/g, '')
-      .replace(/\.+$/g, '')
-      .trim()
-  );
+  const stripped = raw
+    .replace(/[.;,|]?\s*\bSource:\s*https?:\/\/\S+/gi, '')
+    .replace(/\s*\|\s*https?:\/\/\S+/gi, '')
+    .replace(/\s*\(\s*https?:\/\/[^)\s]+\s*\)/gi, '')
+    .replace(/[,;]?\s*https?:\/\/[^\s;)]+;?/gi, '')
+    .replace(/\s*\|\?\S+/g, '')
+    .replace(/\s*\((?:src|med|per|evt|pla)_[a-z0-9_]+\)/gi, '')
+    .replace(/\.?\s*Companion to\s+(?:med|src)_[a-z0-9_]+\.?/gi, '')
+    .replace(/\s*\([0-9a-f]{32,64}\)/gi, '')
+    .replace(/\s*\(Public Domain[^)]*\)/gi, '')
+    .replace(/\s*via Wikimedia Commons/gi, '')
+    .replace(/;?\s*all subjects confirmed deceased/gi, '')
+    .replace(/;\s*approved public[- ]obituary portrait[^;|.]*/gi, '')
+    .replace(/\s*\([^)]*\.(?:jpe?g|png|webp|tiff?|pdf)\)/gi, '')
+    .replace(/,?\s*image\s+\S+\.(?:jpe?g|png|webp|tiff?|pdf)/gi, '')
+    .replace(/,?\s*\S+\.(?:jpe?g|png|webp|tiff?|pdf)\b/gi, '')
+    .replace(/\*+([^*]+)\*+/g, '$1')
+    .replace(/\s*->\s*/g, ' — ')
+    .replace(/\s*[·|,;]+\s*$/g, '')
+    .replace(/\.+$/g, '')
+    .trim();
+  return softWrapLongArchivalTokens(typographize(stripped));
 }
 
 export function cleanArchivalCaptionText(caption: string): string {
-  return typographize(
+  const cleaned = typographize(
     caption
       .replace(/;?\s*all subjects confirmed deceased/gi, '')
       .replace(/,?\s*captioned\s+[‘'""][^’'""]+[’'""]/gi, '')
@@ -310,6 +392,7 @@ export function cleanArchivalCaptionText(caption: string): string {
       .replace(/\.+$/g, '')
       .trim()
   );
+  return softWrapLongArchivalTokens(cleaned);
 }
 
 export function restoreNordicPlaceDiacritics(text: string): string {
@@ -330,6 +413,111 @@ export function restoreNordicPlaceDiacritics(text: string): string {
 
 export function cleanPlateTitle(caption: string): string {
   return typographize(caption.replace(/\s*\(LCCN\s+[^)]+\)/gi, '').trim());
+}
+
+function hasBalancedParens(text: string): boolean {
+  let depth = 0;
+  for (let i = 0; i < text.length; i += 1) {
+    const ch = text[i];
+    if (ch === '(') depth += 1;
+    else if (ch === ')' && depth > 0) depth -= 1;
+  }
+  return depth === 0;
+}
+
+const PLATE_SENTENCE_SPLIT_RE =
+  /(?<!\b[A-Z])(?<!\b(?:St|Dr|Sr|Jr|Mr|Mrs|Ms|No|Nos|Ed|Vol|Rev|ca|c|pp|p|fol|fols|Co|Twp|Dist|Dept|Sec|Fig|approx|vs|etc))\.\s+/g;
+
+/**
+ * Splits a cleaned archival plate caption into a concise display title (`<= maxTitleChars`)
+ * and remaining descriptive context so verbose multi-clause captions never overflow plate headers.
+ */
+export function splitPlateTitleAndContext(
+  rawCaption: string | undefined,
+  maxTitleChars = 92
+): { readonly title: string; readonly context: string } {
+  const cleaned = cleanPlateTitle(rawCaption ?? '');
+  if (cleaned.length <= maxTitleChars) {
+    return { title: cleaned, context: '' };
+  }
+
+  const minTitleChars = Math.min(18, Math.max(1, Math.floor(maxTitleChars * 0.5)));
+  const clauseSeparators = [': ', ' — ', ' – ', '; ', '. ', ', '] as const;
+
+  for (const sep of clauseSeparators) {
+    if (sep === '. ') {
+      for (const match of cleaned.matchAll(PLATE_SENTENCE_SPLIT_RE)) {
+        const idx = match.index ?? -1;
+        if (idx < minTitleChars) continue;
+        if (idx > maxTitleChars) break;
+        const candidateTitle = cleaned.slice(0, idx).trim();
+        const candidateContext = cleaned.slice(idx + match[0].length).trim();
+        if (
+          candidateTitle.length >= minTitleChars &&
+          candidateTitle.length <= maxTitleChars &&
+          candidateContext.length > 0 &&
+          hasBalancedParens(candidateTitle)
+        ) {
+          return { title: candidateTitle, context: candidateContext };
+        }
+      }
+      continue;
+    }
+
+    if (sep === ', ') {
+      let searchFrom = Math.min(maxTitleChars, cleaned.length - 1);
+      while (searchFrom >= minTitleChars) {
+        const idx = cleaned.lastIndexOf(sep, searchFrom);
+        if (idx < minTitleChars) break;
+        const candidateTitle = cleaned.slice(0, idx).trim();
+        const candidateContext = cleaned.slice(idx + sep.length).trim();
+        if (
+          candidateTitle.length >= minTitleChars &&
+          candidateTitle.length <= maxTitleChars &&
+          candidateContext.length > 0 &&
+          hasBalancedParens(candidateTitle)
+        ) {
+          return { title: candidateTitle, context: candidateContext };
+        }
+        searchFrom = idx - 1;
+      }
+      continue;
+    }
+
+    let searchFrom = minTitleChars;
+    while (searchFrom <= maxTitleChars) {
+      const idx = cleaned.indexOf(sep, searchFrom);
+      if (idx === -1 || idx > maxTitleChars) break;
+      const candidateTitle = cleaned.slice(0, idx).trim();
+      const candidateContext = cleaned.slice(idx + sep.length).trim();
+      if (
+        candidateTitle.length >= minTitleChars &&
+        candidateTitle.length <= maxTitleChars &&
+        candidateContext.length > 0 &&
+        hasBalancedParens(candidateTitle)
+      ) {
+        return { title: candidateTitle, context: candidateContext };
+      }
+      searchFrom = idx + sep.length;
+    }
+  }
+
+  const spaceIdx = cleaned.lastIndexOf(' ', maxTitleChars);
+  if (spaceIdx > 0) {
+    const title = cleaned
+      .slice(0, spaceIdx)
+      .replace(/[,:;–—-]+$/g, '')
+      .trim();
+    const context = cleaned.slice(spaceIdx + 1).trim();
+    if (title) {
+      return { title, context };
+    }
+  }
+
+  return {
+    title: cleaned.slice(0, maxTitleChars).trim(),
+    context: cleaned.slice(maxTitleChars).trim(),
+  };
 }
 
 export function formatUniquePlateMeta(
@@ -491,24 +679,26 @@ export interface RenderedNarrativeBlock {
  * at a natural sentence or clause boundary so captions stay crisp (2–3 lines).
  */
 export function formatInlineProofCaption(caption: string, maxChars = 340): string {
-  const cleaned = typographize(
-    caption
-      .replace(/\s*Stitched header[^.]*\.?/gi, '')
-      .replace(/\s*Unrelated neighbor rows[^.]*\.?/gi, '')
-      .replace(/\s*Names of potentially living[^.]*\.?/gi, '')
-      .replace(/\s*Living children[^.]*\.?/gi, '')
-      .replace(/;\s*line\s+\d+\s+redacted[^.]*\.?/gi, '.')
-      .replace(/;\s*younger children[^.]*\.?/gi, '.')
-      .replace(/;\s*all subjects confirmed deceased/gi, '')
-      .replace(/\s*\(Find a Grave Memorial[^)]+\)/gi, '')
-      // Convert numeric page/line/year ranges to en-dashes while preserving NARA ED codes (ED 59-33, ED 21-7)
-      .replace(/(?<!\bED\s)(\d+)-(\d+)/g, '$1–$2')
-      .replace(/\b(ED\s+\d+)–(\d+)/g, '$1-$2')
-      // Close spaced date ranges per CMOS 6.78 (FEB 25 1924 - AUG 24 2005 -> FEB 25 1924–AUG 24 2005)
-      .replace(/(\d{4})\s+[-–]\s+([A-Z]{3,9}\s+\d{1,2}\s+\d{4}|\d{4})/g, '$1–$2')
-      .replace(/\s{2,}/g, ' ')
-      .replace(/\.+$/g, '')
-      .trim()
+  const cleaned = softWrapLongArchivalTokens(
+    typographize(
+      caption
+        .replace(/\s*Stitched header[^.]*\.?/gi, '')
+        .replace(/\s*Unrelated neighbor rows[^.]*\.?/gi, '')
+        .replace(/\s*Names of potentially living[^.]*\.?/gi, '')
+        .replace(/\s*Living children[^.]*\.?/gi, '')
+        .replace(/;\s*line\s+\d+\s+redacted[^.]*\.?/gi, '.')
+        .replace(/;\s*younger children[^.]*\.?/gi, '.')
+        .replace(/;\s*all subjects confirmed deceased/gi, '')
+        .replace(/\s*\(Find a Grave Memorial[^)]+\)/gi, '')
+        // Convert numeric page/line/year ranges to en-dashes while preserving NARA ED codes (ED 59-33, ED 21-7)
+        .replace(/(?<!\bED\s)(\d+)-(\d+)/g, '$1–$2')
+        .replace(/\b(ED\s+\d+)–(\d+)/g, '$1-$2')
+        // Close spaced date ranges per CMOS 6.78 (FEB 25 1924 - AUG 24 2005 -> FEB 25 1924–AUG 24 2005)
+        .replace(/(\d{4})\s+[-–]\s+([A-Z]{3,9}\s+\d{1,2}\s+\d{4}|\d{4})/g, '$1–$2')
+        .replace(/\s{2,}/g, ' ')
+        .replace(/\.+$/g, '')
+        .trim()
+    )
   );
   if (!cleaned) return '';
   if (cleaned.length <= maxChars) {
@@ -535,7 +725,18 @@ export function formatInlineProofCaption(caption: string, maxChars = 340): strin
   if (semiIdx >= 65) {
     return `${cleaned.slice(0, semiIdx).trim()}.`;
   }
-  return `${cleaned}.`;
+  if (cleaned.length <= Math.max(maxChars, 130)) {
+    return `${cleaned}.`;
+  }
+  const limit = Math.max(1, maxChars - 1);
+  const commaIdx = cleaned.lastIndexOf(', ', limit);
+  const spaceIdx = cleaned.lastIndexOf(' ', limit);
+  const cutIdx = commaIdx >= Math.floor(limit * 0.55) ? commaIdx : spaceIdx > 0 ? spaceIdx : limit;
+  const truncated = cleaned
+    .slice(0, cutIdx)
+    .replace(/[,:;\s–—-]+$/g, '')
+    .trim();
+  return `${truncated || cleaned.slice(0, limit)}…`;
 }
 
 function formatInlineMarkdownAndFootnotes(
@@ -584,10 +785,11 @@ export function renderMarkdownBlocksWithProofs(
     readonly stripLeadingH1?: boolean | undefined;
   }
 ): RenderedNarrativeBlock[] {
-  const cleaned = stripMarkdownLinksAndImages(md).replaceAll(/\r\n/g, '\n').trim();
+  let cleaned = stripMarkdownLinksAndImages(md).replaceAll(/\r\n/g, '\n').trim();
   if (!cleaned) {
     return [];
   }
+  cleaned = cleaned.replace(/(?:^|\n)[ \t]*(#{1,6}[ \t]+[^\n]+)(?=\n|$)/g, '\n\n$1\n\n');
 
   const rawBlocks = cleaned
     .split(/\n{2,}/)

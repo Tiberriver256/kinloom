@@ -1,3 +1,4 @@
+import type { ArchiveBundle } from '@kinloom/core';
 import { z } from 'zod';
 
 export const BOOK_PUBLISHING_PLUGIN_ID = 'kinloom-book-publishing';
@@ -131,6 +132,15 @@ export interface BookImageDpiAudit {
   readonly recommendedHeightIn: number;
 }
 
+export interface VolumeAncestralContext {
+  readonly people: ArchiveBundle['people'];
+  readonly kinship: ArchiveBundle['kinship'];
+}
+
+export type VolumeScopedArchiveBundle = ArchiveBundle & {
+  readonly ancestralContext?: VolumeAncestralContext | undefined;
+};
+
 export interface BookCompileOptions {
   readonly title?: string | undefined;
   readonly subtitle?: string | undefined;
@@ -151,6 +161,8 @@ export interface BookCompileOptions {
   readonly referenceYear?: number | undefined;
   readonly generatedAtIso?: string | undefined;
   readonly imageDimensionsByFile?: Readonly<Record<string, BookImageDimensions>> | undefined;
+  readonly fullArchivePeople?: ArchiveBundle['people'] | undefined;
+  readonly fullArchiveKinship?: ArchiveBundle['kinship'] | undefined;
 }
 
 export const BookShippingAddressSchema = z.object({

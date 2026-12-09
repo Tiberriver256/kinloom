@@ -251,13 +251,19 @@ export function stampPdfPrepressBoxes(
   const rootRef = rootMatch[1] ?? '1 0 R';
   const boxes = `/BleedBox ${formatPdfBox(bleedBox)} /TrimBox ${formatPdfBox(trimBox)}`;
 
-  const objRe = /(\d+)\s+0\s+obj\s*(<<[\s\S]*?>>)\s*endobj/g;
+  const objRe = /(\d+)\s+0\s+obj\b\s*([\s\S]*?)\s*endobj\b/g;
   const updates: Array<{ id: number; body: string }> = [];
   let m: RegExpExecArray | null;
   while ((m = objRe.exec(raw)) !== null) {
     const id = Number(m[1]);
     const dict = m[2] ?? '';
-    if (/\/Type\s*\/Page\b(?!s)/.test(dict) && /\/MediaBox\s*\[/.test(dict) && !/\/TrimBox\b/.test(dict)) {
+    if (
+      dict.startsWith('<<') &&
+      dict.endsWith('>>') &&
+      /\/Type\s*\/Page\b(?!s)/.test(dict) &&
+      /\/MediaBox\s*\[/.test(dict) &&
+      !/\/TrimBox\b/.test(dict)
+    ) {
       const updatedDict = dict.replace(/(\/MediaBox\s*\[[^\]]+\])/, `$1 ${boxes}`);
       updates.push({ id, body: updatedDict });
     }
@@ -1424,14 +1430,24 @@ export function createCloudflareBrowserPdfRenderer(
     adapterKind: 'cloudflare-browser-rendering',
     async renderInterior(doc: CompiledBookDocument): Promise<Uint8Array> {
       const geom = doc.report.interiorGeometry;
-      return renderHtmlToPdf(doc.interiorHtml, geom.bleedWidthIn, geom.bleedHeightIn);
+      const rawBytes = await renderHtmlToPdf(doc.interiorHtml, geom.bleedWidthIn, geom.bleedHeightIn);
+      return stampPdfPrepressBoxes(rawBytes, geom.bleedBoxPt, geom.trimBoxPt);
     },
     async renderCover(
       doc: CompiledBookDocument,
       overrideCoverDimensions?: CoverDimensionsResult
     ): Promise<Uint8Array> {
       const dims = overrideCoverDimensions ?? doc.report.coverDimensions;
-      return renderHtmlToPdf(doc.coverHtml, dims.totalWidthIn, dims.totalHeightIn);
+      const wrapPt = inchesToPoints(dims.wrapAllowanceIn);
+      const bleedBox: PdfBoxPt = { x0: 0, y0: 0, x1: dims.totalWidthPt, y1: dims.totalHeightPt };
+      const trimBox: PdfBoxPt = {
+        x0: wrapPt,
+        y0: wrapPt,
+        x1: roundToThousandth(dims.totalWidthPt - wrapPt),
+        y1: roundToThousandth(dims.totalHeightPt - wrapPt),
+      };
+      const rawBytes = await renderHtmlToPdf(doc.coverHtml, dims.totalWidthIn, dims.totalHeightIn);
+      return stampPdfPrepressBoxes(rawBytes, bleedBox, trimBox);
     },
   };
 }
@@ -1501,14 +1517,24 @@ export function createCloudflareBrowserBindingPdfRenderer(
     adapterKind: 'cloudflare-browser-binding',
     async renderInterior(doc: CompiledBookDocument): Promise<Uint8Array> {
       const geom = doc.report.interiorGeometry;
-      return renderHtmlToPdf(doc.interiorHtml, geom.bleedWidthIn, geom.bleedHeightIn);
+      const rawBytes = await renderHtmlToPdf(doc.interiorHtml, geom.bleedWidthIn, geom.bleedHeightIn);
+      return stampPdfPrepressBoxes(rawBytes, geom.bleedBoxPt, geom.trimBoxPt);
     },
     async renderCover(
       doc: CompiledBookDocument,
       overrideCoverDimensions?: CoverDimensionsResult
     ): Promise<Uint8Array> {
       const dims = overrideCoverDimensions ?? doc.report.coverDimensions;
-      return renderHtmlToPdf(doc.coverHtml, dims.totalWidthIn, dims.totalHeightIn);
+      const wrapPt = inchesToPoints(dims.wrapAllowanceIn);
+      const bleedBox: PdfBoxPt = { x0: 0, y0: 0, x1: dims.totalWidthPt, y1: dims.totalHeightPt };
+      const trimBox: PdfBoxPt = {
+        x0: wrapPt,
+        y0: wrapPt,
+        x1: roundToThousandth(dims.totalWidthPt - wrapPt),
+        y1: roundToThousandth(dims.totalHeightPt - wrapPt),
+      };
+      const rawBytes = await renderHtmlToPdf(doc.coverHtml, dims.totalWidthIn, dims.totalHeightIn);
+      return stampPdfPrepressBoxes(rawBytes, bleedBox, trimBox);
     },
   };
 }

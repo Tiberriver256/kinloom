@@ -5,12 +5,14 @@ export {
   BARCODE_INSET_IN,
   BARCODE_WIDTH_IN,
   BOOK_TRIM_PRESETS,
+  type BookTrimLiveAreaSpec,
   buildCoverDimensionsFromValues,
   ceilToSixteenthInch,
   computeCoverDimensionsOffline,
   computeInsideGutterIn,
   computeInteriorGeometry,
   computeOfflineSpineWidthIn,
+  computeTrimLiveTextArea,
   evaluateImageDpi,
   HARDCOVER_WRAP_ALLOWANCE_IN,
   INTERIOR_BLEED_IN,
@@ -142,6 +144,8 @@ export {
   type CoverDimensionsResult,
   type PdfBoxPt,
   type PdfRendererPort,
+  type VolumeAncestralContext,
+  type VolumeScopedArchiveBundle,
 } from './bookPublishing/types.js';
 export {
   type BookVolumePlan,

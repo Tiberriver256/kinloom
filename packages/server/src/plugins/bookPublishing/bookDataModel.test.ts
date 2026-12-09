@@ -1,8 +1,9 @@
-import type { KinloomSiteConfig, KinshipEdge, Person } from '@kinloom/core';
+import type { KinloomSiteConfig, KinshipEdge, MediaItem, Person } from '@kinloom/core';
 import { describe, expect, it } from 'vitest';
 import {
   buildAhnentafelPedigreeCharts,
   buildBranchLegend,
+  type ContinuationGeometryConfig,
   computeArchiveYearSpan,
   computeGenerationalModel,
   deduplicateChronologicalEvents,
@@ -12,13 +13,16 @@ import {
   paginateBiographyContinuationPages,
   paginateEndnotesByLineBudget,
   parseImageDataUriDimensions,
+  type SelectedInlineProofExhibit,
   selectInlineBiographyProofMedia,
   selectPersonNarratives,
+  simulateContinuationVerticalPt,
   sortEventsChronologically,
 } from './bookDataModel.js';
 import {
   formatArchivalDate,
   formatInlineProofCaption,
+  type RenderedNarrativeBlock,
   renderMarkdownBlocksWithProofs,
 } from './bookFormatting.js';
 
@@ -37,13 +41,79 @@ function makePerson(
     surname: fullName.split(' ').slice(-1)[0] ?? '',
     alt_names: [],
     sex: 'M',
-    living: false,
-    birth_edtf: birthEdtf ?? undefined,
-    death_edtf: undefined,
+    is_living: false,
+    birth_edtf: birthEdtf ?? '',
+    death_edtf: '',
+    portrait_url: null,
     branch,
     lineage_group: 'ancestor',
+    birth_year: birthEdtf ? Number.parseInt(birthEdtf.slice(0, 4), 10) || null : null,
+    death_year: null,
+    event_count: 0,
+    primary_place_id: null,
     ...overrides,
-  } as unknown as Person;
+  };
+}
+
+function makeMediaItem(
+  id: string,
+  kind: MediaItem['kind'],
+  file: string,
+  caption: string,
+  sourceId?: string,
+  provenance?: string
+): MediaItem {
+  return {
+    id,
+    kind,
+    file,
+    caption,
+    source_id: sourceId ?? null,
+    date_edtf: undefined,
+    provenance: provenance ?? null,
+  };
+}
+
+function makeExhibit(
+  id: string,
+  figNum: number,
+  layout: SelectedInlineProofExhibit['layout'],
+  aspectRatio: number,
+  afterBlockIndex: number,
+  caption = 'Original parish register leaf documenting marriage and household bounds.'
+): SelectedInlineProofExhibit {
+  return {
+    media: makeMediaItem(
+      id,
+      'record_scan',
+      `http://127.0.0.1:4321/media/${id}.jpg`,
+      caption,
+      `src_${id}`,
+      'Norfolk Record Office, PD 218/1'
+    ),
+    figNum,
+    footnoteNums: [figNum],
+    layout,
+    aspectRatio,
+    placement: 'continuation-inline',
+    afterBlockIndex,
+  };
+}
+
+function makeParagraphBlock(
+  charCount: number,
+  seed = 'Archival deed and probate evidence confirms this household. '
+): RenderedNarrativeBlock {
+  const repeated = seed
+    .repeat(Math.ceil(charCount / seed.length))
+    .slice(0, charCount)
+    .trim();
+  return {
+    kind: 'paragraph',
+    html: `<p class="bio-para">${repeated}</p>`,
+    plainText: repeated,
+    proofRefs: [],
+  };
 }
 
 describe('bookDataModel — decoupled genealogical data logic', () => {
@@ -101,12 +171,12 @@ describe('bookDataModel — decoupled genealogical data logic', () => {
       { from: 'p-1638', to: 'p-1924', relation: 'parent' },
       { from: 'p-1924', to: 'p-living', relation: 'parent' },
       { from: 'p-living', to: 'p-1972', relation: 'parent' },
-    ] as unknown as KinshipEdge[];
+    ];
 
     const scopedKinship: KinshipEdge[] = [
       { from: 'p-1605', to: 'p-1638', relation: 'parent' },
       { from: 'p-1638', to: 'p-1924', relation: 'parent' },
-    ] as unknown as KinshipEdge[];
+    ];
 
     const model = computeGenerationalModel({
       fullPeople,
@@ -129,31 +199,34 @@ describe('bookDataModel — decoupled genealogical data logic', () => {
       { id: 'n-era', subject_person_id: undefined, person_ids: ['p-abe', 'p-rob'] },
       { id: 'n-abe', subject_person_id: 'p-abe', person_ids: ['p-abe', 'p-rob'] },
     ];
-    expect(selectPersonNarratives('p-abe', narratives).map((n) => (n as { id: string }).id)).toEqual([
-      'n-abe',
-    ]);
-    expect(selectPersonNarratives('p-rob', narratives).map((n) => (n as { id: string }).id)).toEqual([
-      'n-era',
-    ]);
+    expect(selectPersonNarratives('p-abe', narratives).map((n) => n.id)).toEqual(['n-abe']);
+    expect(selectPersonNarratives('p-rob', narratives).map((n) => n.id)).toEqual(['n-era']);
     expect(selectPersonNarratives('p-other', narratives)).toEqual([]);
   });
 
   it('builds dynamic branch legends from siteConfig without hardcoding Lincoln/Hanks', () => {
-    const cfg = {
+    const cfg: Pick<KinloomSiteConfig, 'branches'> & Partial<KinloomSiteConfig> = {
       branches: [
-        { id: 'rairdon', label: 'Rairdon Line', lineageGroups: ['adoptive_ancestor'], surnames: ['Rairdon'] },
+        {
+          id: 'rairdon',
+          label: 'Rairdon Line',
+          lineageGroups: ['adoptive_ancestor'],
+          surnames: ['Rairdon'],
+          supportsDirectMode: true,
+        },
         {
           id: 'fostrom',
           label: 'Fostrom Line',
           lineageGroups: ['biological_ancestor'],
           surnames: ['Fostrom'],
+          supportsDirectMode: true,
         },
       ],
-    } as unknown as KinloomSiteConfig;
+    };
 
     const { legend, colorForPerson } = buildBranchLegend(
       [makePerson('p1', 'A', '1900', 'rairdon'), makePerson('p2', 'B', '1900', 'fostrom')],
-      cfg
+      cfg as KinloomSiteConfig
     );
     expect(legend.map((l) => l.label)).toEqual(['Rairdon Line', 'Fostrom Line']);
     expect(colorForPerson({ branch: 'rairdon', lineage_group: '' })).not.toBe(
@@ -254,7 +327,7 @@ describe('bookDataModel — decoupled genealogical data logic', () => {
       // Remarriage on John Jacob Fostrom (2 spouses)
       { from: 'p-john', to: 'p-bertha', relation: 'spouse' },
       { from: 'p-john', to: 'p-spouse2', relation: 'spouse' },
-    ] as unknown as KinshipEdge[];
+    ];
 
     const result = buildAhnentafelPedigreeCharts({
       fullPeople: people,
@@ -313,7 +386,7 @@ describe('bookDataModel — decoupled genealogical data logic', () => {
     const fullKinship: KinshipEdge[] = [
       { from: 'p-living-dad', to: 'p-child', relation: 'parent' },
       { from: 'p-grandpa', to: 'p-living-dad', relation: 'parent' },
-    ] as unknown as KinshipEdge[];
+    ];
 
     const result = buildAhnentafelPedigreeCharts({
       fullPeople,
@@ -334,12 +407,11 @@ describe('bookDataModel — decoupled genealogical data logic', () => {
     // Grandfather #4 still connects cleanly behind the redacted bridge!
     expect(slots.find((s) => s.ahnentafelNum === 4)?.personId).toBe('p-grandpa');
   });
+
   it('paginates long Evidence Explained endnotes dynamically by line budget without dropping or clipping notes', () => {
     const notes = Array.from({ length: 12 }, (_, i) => ({
       id: `s-${i + 1}`,
-      text:
-        `${i + 1}. ` +
-        'U.S. Federal Census, Osceola County, Michigan, Rose Lake Township, ED 67-14, Sheet 3A. '.repeat(4),
+      text: `${i + 1}. ${'U.S. Federal Census, Osceola County, Michigan, Rose Lake Township, ED 67-14, Sheet 3A. '.repeat(4)}`,
     }));
     const pages = paginateEndnotesByLineBudget(notes, (n) => n.text, {
       charsPerLine: 46,
@@ -350,6 +422,29 @@ describe('bookDataModel — decoupled genealogical data logic', () => {
     expect(totalItems).toBe(12);
     expect(pages[0]?.startNum).toBe(1);
     expect(pages[1]?.startNum).toBe((pages[0]?.items.length ?? 0) + 1);
+  });
+
+  it('wraps long URL/ARK endnote tokens under hanging indent and rebalances runt tail endnote pages', () => {
+    // 9 notes of ~10 wrapped lines each under maxLinesPerPage: 42 -> greedy would produce [4, 4, 1] (10-line runt < 0.45 * 42);
+    // backward rebalancing pulls from page 2 to produce [4, 3, 2] (>= 20 lines on final page!)
+    const notes = Array.from({ length: 9 }, (_, i) => ({
+      id: `note-${i + 1}`,
+      text: `${i + 1}. Norfolk Archdeaconry Court Probate Register, Will of Edward Gilman of Caston, proved 7 July 1573, https://www.familysearch.org/ark:/61903/3:1:3Q9M-CSN9-G9Z1-8?i=142&cat=278814 accessed 8 December 2026; digital image verified against original folio.`,
+    }));
+    const pages = paginateEndnotesByLineBudget(notes, (n) => n.text, {
+      charsPerLine: 44,
+      maxLinesPerPage: 42,
+    });
+
+    expect(pages.reduce((acc, p) => acc + p.items.length, 0)).toBe(9);
+    const finalPage = pages[pages.length - 1]!;
+    expect(finalPage.items.length).toBeGreaterThanOrEqual(2);
+    // Verify monotonic 1-based startNum invariant across all rebalanced pages
+    let expectedStart = 1;
+    for (const pg of pages) {
+      expect(pg.startNum).toBe(expectedStart);
+      expectedStart += pg.items.length;
+    }
   });
 
   it('deduplicates redundant same-year residence events while preserving distinct life events', () => {
@@ -426,7 +521,7 @@ describe('bookDataModel — decoupled genealogical data logic', () => {
       { from: 'p-bdad', to: 'p-ggf-bot', relation: 'parent' },
       { from: 'p-bmom', to: 'p-ggf-bot', relation: 'parent' },
       { from: 'p-bgdad', to: 'p-bdad', relation: 'parent' },
-    ] as unknown as KinshipEdge[];
+    ];
 
     const { charts } = buildAhnentafelPedigreeCharts({
       fullPeople: people,
@@ -495,23 +590,11 @@ describe('bookDataModel — decoupled genealogical data logic', () => {
     expect(parseImageDataUriDimensions(censusUri)).toEqual({ width: 1600, height: 420, aspectRatio: 3.81 });
     expect(parseImageDataUriDimensions(certUri)).toEqual({ width: 600, height: 800, aspectRatio: 0.75 });
 
-    const mediaItems = [
-      { id: 'med_stone', kind: 'headstone', file: stoneUri, caption: 'VA Marker', source_id: 'src_stone' },
-      {
-        id: 'med_census',
-        kind: 'record_scan',
-        file: censusUri,
-        caption: '1930 Census',
-        source_id: 'src_census',
-      },
-      {
-        id: 'med_cert',
-        kind: 'document_scan',
-        file: certUri,
-        caption: '1931 Death Certificate',
-        source_id: 'src_cert',
-      },
-    ] as unknown as import('@kinloom/core').MediaItem[];
+    const mediaItems: MediaItem[] = [
+      makeMediaItem('med_stone', 'headstone', stoneUri, 'VA Marker', 'src_stone'),
+      makeMediaItem('med_census', 'record_scan', censusUri, '1930 Census', 'src_census'),
+      makeMediaItem('med_cert', 'document_scan', certUri, '1931 Death Certificate', 'src_cert'),
+    ];
 
     const md = [
       '## Early Childhood',
@@ -520,7 +603,7 @@ describe('bookDataModel — decoupled genealogical data logic', () => {
       '',
       '## Great Depression',
       '',
-      'Brother died in 1931.[^src_cert|med_cert] ' + 'Archival context sentence. '.repeat(24),
+      `Brother died in 1931.[^src_cert|med_cert] ${'Archival context sentence. '.repeat(24)}`,
       '',
       '## Dangling Trailing Heading With No Paragraph',
     ].join('\n');
@@ -554,11 +637,229 @@ describe('bookDataModel — decoupled genealogical data logic', () => {
     });
     expect(contPlans.length).toBeGreaterThanOrEqual(1);
     expect(contPlans.some((p) => p.includeOverflowEvents)).toBe(true);
+    expect(contPlans.reduce((sum, p) => sum + (p.eventCount ?? (p.includeOverflowEvents ? 3 : 0)), 0)).toBe(
+      3
+    );
     // Trailing dangling heading must be stripped — never orphaned at the bottom of a page!
     for (const pg of contPlans) {
       const last = pg.items[pg.items.length - 1];
       expect(last?.type === 'block' && last.block.kind === 'heading').toBe(false);
     }
+  });
+
+  it('packs multiple inline proof exhibits onto one tall Quarto continuation page without single-exhibit lockout', () => {
+    const blocks: RenderedNarrativeBlock[] = [
+      makeParagraphBlock(420),
+      makeParagraphBlock(440),
+      makeParagraphBlock(380),
+    ];
+    const ex1 = makeExhibit('ex_will', 2, 'landscape-card', 1.5, 2);
+    const ex2 = makeExhibit('ex_register', 3, 'portrait-card', 0.78, 3);
+
+    const plans = paginateBiographyContinuationPages({
+      continuationBlocks: blocks,
+      blockIndexOffset: 2,
+      continuationExhibits: [ex1, ex2],
+      overflowEventCount: 0,
+      colCount: 2,
+      maxVerticalPt: 606,
+      contentHeightPt: 666,
+      contentWidthPt: 495,
+      colWidthPt: 234,
+      charsPerColLine: 48,
+    });
+
+    expect(plans).toHaveLength(1);
+    const proofIds = plans[0]!.items
+      .filter(
+        (it): it is Extract<(typeof plans)[number]['items'][number], { type: 'proof' }> => it.type === 'proof'
+      )
+      .map((it) => it.exhibit.media.id);
+    expect(proofIds).toEqual(['ex_will', 'ex_register']);
+  });
+
+  it('simulates panoramic column-span:all full-width height and atomic column-break asymmetry to prevent clipping', () => {
+    const compactGeom: ContinuationGeometryConfig = {
+      colCount: 2,
+      charsPerColLine: 49,
+      contentWidthPt: 520,
+      colWidthPt: 247,
+      isCompactHeight: true,
+      isNarrowPortrait: false,
+    };
+
+    const p1 = makeParagraphBlock(520);
+    const pan = makeExhibit('pan_census', 2, 'panoramic-strip', 2.7, 2);
+    const card = makeExhibit('card_deed', 3, 'landscape-card', 1.35, 3);
+    const p2 = makeParagraphBlock(520);
+
+    // Panoramic strip spans both columns (full vertical height) + card + 2 paragraphs exceeds compact 9x7 341pt budget
+    const combinedVertPt = simulateContinuationVerticalPt(
+      [
+        { type: 'block', block: p1 },
+        { type: 'proof', exhibit: pan },
+        { type: 'block', block: p2 },
+        { type: 'proof', exhibit: card },
+      ],
+      compactGeom
+    );
+    expect(combinedVertPt).toBeGreaterThan(341);
+
+    const compactPlans = paginateBiographyContinuationPages({
+      continuationBlocks: [p1, p2],
+      blockIndexOffset: 2,
+      continuationExhibits: [pan, card],
+      overflowEventCount: 0,
+      colCount: 2,
+      maxVerticalPt: 341,
+      contentHeightPt: 397,
+      contentWidthPt: 520,
+      colWidthPt: 247,
+      charsPerColLine: 49,
+      isCompactHeight: true,
+    });
+
+    expect(compactPlans.length).toBeGreaterThanOrEqual(2);
+    for (const plan of compactPlans) {
+      expect(simulateContinuationVerticalPt(plan.items, compactGeom)).toBeLessThanOrEqual(341);
+    }
+  });
+
+  it('eliminates prose continuation tail runts by collapsing 1-page fits and rebalancing multi-page prose', () => {
+    // Case A: [~55% + ~18%] fits on 1 Quarto page -> collapses to 1 page instead of stranding a tail runt
+    const twoMediumParas = [makeParagraphBlock(900), makeParagraphBlock(300)];
+    const collapsed = paginateBiographyContinuationPages({
+      continuationBlocks: twoMediumParas,
+      blockIndexOffset: 2,
+      continuationExhibits: [],
+      overflowEventCount: 0,
+      colCount: 2,
+      maxVerticalPt: 606,
+      contentHeightPt: 666,
+      charsPerColLine: 48,
+    });
+    expect(collapsed).toHaveLength(1);
+
+    // Case B: 7 paragraphs totaling ~1.35 pages on Quarto -> must split into 2 balanced pages (e.g. 4 + 3),
+    // NEVER [6 paragraphs (89%), 1 tiny paragraph (16% runt)]!
+    const sevenParas = Array.from({ length: 7 }, (_, i) => makeParagraphBlock(i === 6 ? 260 : 820));
+    const quartoGeom: ContinuationGeometryConfig = {
+      colCount: 2,
+      charsPerColLine: 48,
+      contentWidthPt: 495,
+      colWidthPt: 234,
+      isCompactHeight: false,
+      isNarrowPortrait: false,
+    };
+    const balancedTwoPage = paginateBiographyContinuationPages({
+      continuationBlocks: sevenParas,
+      blockIndexOffset: 2,
+      continuationExhibits: [],
+      overflowEventCount: 0,
+      colCount: 2,
+      maxVerticalPt: 606,
+      contentHeightPt: 666,
+      contentWidthPt: 495,
+      colWidthPt: 234,
+      charsPerColLine: 48,
+    });
+    expect(balancedTwoPage).toHaveLength(2);
+    const lastPageVertPt = simulateContinuationVerticalPt(balancedTwoPage[1]!.items, quartoGeom);
+    const lastPageFill = (38 + lastPageVertPt) / 666;
+    expect(lastPageFill).toBeGreaterThanOrEqual(0.43);
+  });
+
+  it('merges 11+ overflow events onto sparse prose pages, supports partial flow, and splits 26 standalone events 13+13 instead of 24+2', () => {
+    // 1. Removes `overflowEventCount <= 10` gate: 14 events (14 * 18.5 = 259pt) merge below short concluding prose on 1 Quarto page!
+    const shortTailProse = [makeParagraphBlock(480)];
+    const merged14 = paginateBiographyContinuationPages({
+      continuationBlocks: shortTailProse,
+      blockIndexOffset: 2,
+      continuationExhibits: [],
+      overflowEventCount: 14,
+      overflowEventRowHeightsPt: Array.from({ length: 14 }, () => 18.5),
+      colCount: 2,
+      maxVerticalPt: 606,
+      contentHeightPt: 666,
+      charsPerColLine: 48,
+    });
+    expect(merged14).toHaveLength(1);
+    expect(merged14[0]?.includeOverflowEvents).toBe(true);
+    expect(merged14[0]?.eventStartIndex).toBe(0);
+    expect(merged14[0]?.eventCount).toBe(14);
+
+    // 2. Single-column `trade-6x9` (`colCount: 1`) does NOT double event height by `* 2`: 5 events merge below 310pt of prose
+    const tradePlans = paginateBiographyContinuationPages({
+      continuationBlocks: [makeParagraphBlock(1350)],
+      blockIndexOffset: 2,
+      continuationExhibits: [],
+      overflowEventCount: 5,
+      overflowEventRowHeightsPt: Array.from({ length: 5 }, () => 22),
+      colCount: 1,
+      isNarrowPortrait: true,
+      maxVerticalPt: 485,
+      contentHeightPt: 538,
+      charsPerColLine: 63,
+    });
+    expect(tradePlans).toHaveLength(1);
+    expect(tradePlans[0]?.eventCount).toBe(5);
+
+    // 3. Standalone 26 events with 24-row single-page capacity (`maxVerticalPt = 499`, `19 + 24 * 20 = 499`):
+    // splits evenly 13 + 13 instead of greedy 24 + 2 runt!
+    const split26 = paginateBiographyContinuationPages({
+      continuationBlocks: [],
+      blockIndexOffset: 2,
+      continuationExhibits: [],
+      overflowEventCount: 26,
+      overflowEventRowHeightsPt: Array.from({ length: 26 }, () => 20),
+      colCount: 2,
+      maxVerticalPt: 499,
+      contentHeightPt: 559,
+      charsPerColLine: 48,
+    });
+    expect(split26).toHaveLength(2);
+    expect(split26[0]?.eventStartIndex).toBe(0);
+    expect(split26[0]?.eventCount).toBe(13);
+    expect(split26[1]?.eventStartIndex).toBe(13);
+    expect(split26[1]?.eventCount).toBe(13);
+
+    // 4. Partial prefix flow: ~260pt prose page + 26 events (20pt each) under maxVerticalPt=499 ->
+    // flows prefix events onto the prose page so remaining events fit on 1 standalone page (2 pages total instead of 3!)
+    const partialFlow = paginateBiographyContinuationPages({
+      continuationBlocks: [makeParagraphBlock(1600)],
+      blockIndexOffset: 2,
+      continuationExhibits: [],
+      overflowEventCount: 26,
+      overflowEventRowHeightsPt: Array.from({ length: 26 }, () => 20),
+      colCount: 2,
+      maxVerticalPt: 499,
+      contentHeightPt: 559,
+      charsPerColLine: 48,
+    });
+    expect(partialFlow).toHaveLength(2);
+    expect(partialFlow[0]?.items.length).toBeGreaterThan(0);
+    expect(partialFlow[0]?.eventCount).toBeGreaterThanOrEqual(3);
+    expect(partialFlow[1]?.items).toHaveLength(0);
+    expect(partialFlow[1]?.eventStartIndex).toBe(partialFlow[0]?.eventCount);
+    expect((partialFlow[0]?.eventCount ?? 0) + (partialFlow[1]?.eventCount ?? 0)).toBe(26);
+
+    // 5. Joint prose + tiny-event tail coupling: when 2 dense prose pages (~95% of maxVerticalPt each) cannot fit 3 events,
+    // DP rebalances prose across 3 pages and tucks all 3 events onto Page 3 instead of emitting a 3-event runt leaf!
+    const denseProseParas = Array.from({ length: 8 }, () => makeParagraphBlock(1020));
+    const coupled = paginateBiographyContinuationPages({
+      continuationBlocks: denseProseParas,
+      blockIndexOffset: 2,
+      continuationExhibits: [],
+      overflowEventCount: 3,
+      overflowEventRowHeightsPt: [20, 20, 20],
+      colCount: 2,
+      maxVerticalPt: 606,
+      contentHeightPt: 666,
+      charsPerColLine: 48,
+    });
+    expect(coupled).toHaveLength(3);
+    expect(coupled[2]?.items.length).toBeGreaterThan(0);
+    expect(coupled[2]?.eventCount).toBe(3);
   });
 
   it('prefers higher-confidence primary residence over low-confidence unverified tree entry in the same year', () => {
@@ -583,20 +884,20 @@ describe('bookDataModel — decoupled genealogical data logic', () => {
   });
 
   it('classifies HTTP-hosted proof scans by imageDimensionsByFile and never truncates captions inside parentheses or after pp.', () => {
-    const ledgerMedia = {
-      id: 'med_1820',
-      kind: 'record_scan',
-      file: 'http://127.0.0.1:4321/media/census_1820.jpg',
-      caption: '1820 U.S. Federal Census, Bullitt County, Kentucky (Sheet 9, stamped pp. 168-169)',
-      source_id: 'src_1820',
-    } as unknown as import('@kinloom/core').MediaItem;
-    const stripMedia = {
-      id: 'med_1930_strip',
-      kind: 'record_scan',
-      file: 'http://127.0.0.1:4321/media/census_1930_strip.jpg',
-      caption: '1930 U.S. Federal Census, Osceola County, Michigan',
-      source_id: 'src_1930',
-    } as unknown as import('@kinloom/core').MediaItem;
+    const ledgerMedia = makeMediaItem(
+      'med_1820',
+      'record_scan',
+      'http://127.0.0.1:4321/media/census_1820.jpg',
+      '1820 U.S. Federal Census, Bullitt County, Kentucky (Sheet 9, stamped pp. 168-169)',
+      'src_1820'
+    );
+    const stripMedia = makeMediaItem(
+      'med_1930_strip',
+      'record_scan',
+      'http://127.0.0.1:4321/media/census_1930_strip.jpg',
+      '1930 U.S. Federal Census, Osceola County, Michigan',
+      'src_1930'
+    );
     const md = [
       '## Opening',
       '',
@@ -634,9 +935,10 @@ describe('bookDataModel — decoupled genealogical data logic', () => {
       'panoramic-strip'
     );
 
-    const longCap =
-      '1820 U.S. Federal Census, Bullitt County, Kentucky (Sheet 9, stamped pp. 168-169, NARA M33 Roll 18): household of Henry Rearaden. ' +
-      'Additional historical provenance note that pushes the total caption length well past the 340 character boundary so sentence splitting runs cleanly and does not break inside the stamped pages parenthetical at all.';
+    const longCap = [
+      '1820 U.S. Federal Census, Bullitt County, Kentucky (Sheet 9, stamped pp. 168-169, NARA M33 Roll 18): household of Henry Rearaden.',
+      'Additional historical provenance note that pushes the total caption length well past the 340 character boundary so sentence splitting runs cleanly and does not break inside the stamped pages parenthetical at all.',
+    ].join(' ');
     const formatted = formatInlineProofCaption(longCap, 160);
     expect(formatted).toContain('stamped pp.\u00A0168–169, NARA M33 Roll 18)');
     expect(formatted.endsWith('pp.')).toBe(false);

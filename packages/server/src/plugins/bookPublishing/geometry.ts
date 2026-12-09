@@ -168,6 +168,46 @@ export function computeInsideGutterIn(pageCount: number): number {
   return 1.0;
 }
 
+export interface BookTrimLiveAreaSpec {
+  readonly trimPreset: BookTrimPresetId;
+  readonly isLandscape: boolean;
+  readonly liveWidthIn: number;
+  readonly liveHeightIn: number;
+  readonly liveAreaSqIn: number;
+}
+
+/**
+ * Computes the live printable text-block dimensions and area (in square inches)
+ * for a given trim preset, matching the asymmetric recto/verso margins in `buildBookInteriorCss`.
+ */
+export function computeTrimLiveTextArea(
+  trimPreset: BookTrimPresetId,
+  referencePageCount = 340
+): BookTrimLiveAreaSpec {
+  const preset = BOOK_TRIM_PRESETS[trimPreset];
+  const isNarrowPortrait = preset.trimWidthIn <= 6.8;
+  const isMediumWidth = preset.trimWidthIn <= 8.8;
+  const isCompactHeight = preset.trimHeightIn <= 7.5;
+
+  const insideGutterIn = computeInsideGutterIn(referencePageCount);
+  const innerMarginIn = Math.max(insideGutterIn, isNarrowPortrait ? 0.65 : 0.875);
+  const outerMarginIn = isNarrowPortrait ? 0.55 : isMediumWidth ? 0.68 : 0.825;
+  const topMarginIn = isCompactHeight ? 0.66 : isNarrowPortrait ? 0.68 : 0.78;
+  const bottomMarginIn = isCompactHeight ? 0.82 : isNarrowPortrait ? 0.84 : 0.96;
+
+  const liveWidthIn = roundToThousandth(preset.trimWidthIn - innerMarginIn - outerMarginIn);
+  const liveHeightIn = roundToThousandth(preset.trimHeightIn - topMarginIn - bottomMarginIn);
+  const liveAreaSqIn = roundToThousandth(liveWidthIn * liveHeightIn);
+
+  return {
+    trimPreset,
+    isLandscape: preset.trimWidthIn > preset.trimHeightIn,
+    liveWidthIn,
+    liveHeightIn,
+    liveAreaSqIn,
+  };
+}
+
 /**
  * Deterministic offline Casewrap hardcover spine width calculation in inches.
  * Uses Lulu's documented stepped binder-board spine tiers for 80# Coated White (444 PPI)
