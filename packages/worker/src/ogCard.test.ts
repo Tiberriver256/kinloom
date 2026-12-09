@@ -1,6 +1,7 @@
-import { parseKinloomConfig, type RawPerson } from '@kinloom/core';
+import { parseKinloomConfig, type RawPerson, renderOgCardSvg } from '@kinloom/core';
 import { handleDynamicOgRequest } from '@kinloom/server';
 import { describe, expect, it } from 'vitest';
+import { createResvgOgImageRasterizer } from './adapters/resvgOgRasterizer.js';
 
 function makeSiteConfig() {
   return parseKinloomConfig({
@@ -114,5 +115,24 @@ describe('worker dynamic OG SVG handler', () => {
     expect(body).toContain('Alder Family Archive');
     expect(body).not.toContain('Jordan');
     expect(body).not.toContain('1990');
+  });
+
+  it('rasterizes private invite OG SVG to a valid 1200x630 PNG with bundled Newsreader and IBM Plex Mono fonts via @resvg/resvg-wasm', async () => {
+    const rasterizer = createResvgOgImageRasterizer();
+    const svg = renderOgCardSvg({
+      kicker: 'Stout Family Archive',
+      title: 'Arthur Stout',
+      subtitle: '1878–1949',
+      metadataLine: 'Shared by Father-in-Law · Private Invite',
+      footerCredit: 'Built with Kinloom',
+      privateInvite: true,
+    });
+    const png = await rasterizer.rasterizeSvgToPng(svg, { width: 1200, height: 630 });
+    expect(png.byteLength).toBeGreaterThan(5000);
+    // Verify PNG signature and 1200x630 IHDR dimensions
+    expect(png.slice(0, 8)).toEqual(new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]));
+    const view = new DataView(png.buffer, png.byteOffset, png.byteLength);
+    expect(view.getUint32(16, false)).toBe(1200);
+    expect(view.getUint32(20, false)).toBe(630);
   });
 });

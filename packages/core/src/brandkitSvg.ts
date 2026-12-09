@@ -340,11 +340,13 @@ export function renderOgCardSvg(options: {
   accent?: string;
   customMarkInnerSvg?: string;
   vignetteDataUri?: string;
+  privateInvite?: boolean;
 }): string {
   const { width, height } = KINLOOM_OG_DIMENSIONS;
   const surface: BrandSurface = options.surface ?? 'parchment';
   const accent = normalizeHex(options.accent, KINLOOM_BRAND_PALETTE.ochre);
   const isNavy = surface === 'navy';
+  const isPrivateInvite = options.privateInvite === true;
   const bg = isNavy ? KINLOOM_BRAND_PALETTE.navy : KINLOOM_BRAND_PALETTE.parchment;
   const cardBg = isNavy ? '#22344F' : KINLOOM_BRAND_PALETTE.ivory;
   const panelBg = isNavy ? '#17253A' : KINLOOM_BRAND_PALETTE.parchment;
@@ -366,9 +368,32 @@ export function renderOgCardSvg(options: {
   const kickerText = (options.kicker?.trim() || 'FAMILY ARCHIVE').toUpperCase();
   const titleLines = wrapTextLines(options.title, 20, 2);
   const longestTitleLine = Math.max(...titleLines.map((line) => line.length), 0);
-  const titleFontSize =
-    titleLines.length === 1 ? (longestTitleLine > 15 ? 78 : 92) : longestTitleLine > 15 ? 76 : 86;
-  const titleStartY = titleLines.length === 1 ? 298 : 264;
+  const titleFontSize = isPrivateInvite
+    ? titleLines.length === 1
+      ? longestTitleLine > 17
+        ? 64
+        : longestTitleLine > 14
+          ? 74
+          : 88
+      : longestTitleLine > 17
+        ? 62
+        : longestTitleLine > 14
+          ? 70
+          : 80
+    : titleLines.length === 1
+      ? longestTitleLine > 15
+        ? 78
+        : 92
+      : longestTitleLine > 15
+        ? 76
+        : 86;
+  const titleStartY = isPrivateInvite
+    ? titleLines.length === 1
+      ? 262
+      : 236
+    : titleLines.length === 1
+      ? 298
+      : 264;
   const titleLineStep = titleFontSize + 14;
   const titleSvg = titleLines
     .map(
@@ -388,13 +413,18 @@ export function renderOgCardSvg(options: {
     )
     .join('\n  ');
 
-  const metaY = Math.min(subtitleY + (subtitleLines.length - 1) * (subtitleFontSize + 10) + 46, 548);
-  const metaSvg = options.metadataLine?.trim()
-    ? `<text x="80" y="${metaY}" fill="${titleColor}" font-family="${monoFont}" font-size="22" font-weight="600" letter-spacing="1.6">${escapeXml(options.metadataLine.trim().toUpperCase())}</text>`
+  const effectiveMeta = options.metadataLine?.trim() || (isPrivateInvite ? 'Private Invite' : '');
+  const metaY = isPrivateInvite
+    ? 534
+    : Math.min(subtitleY + (subtitleLines.length - 1) * (subtitleFontSize + 10) + 46, 548);
+  const metaSvg = effectiveMeta
+    ? isPrivateInvite
+      ? `<text x="80" y="${metaY}" fill="${subtitleColor}" font-family="${monoFont}" font-size="18" font-weight="500" letter-spacing="1.4">${escapeXml(effectiveMeta.toUpperCase())}</text>`
+      : `<text x="80" y="${metaY}" fill="${titleColor}" font-family="${monoFont}" font-size="22" font-weight="600" letter-spacing="1.6">${escapeXml(effectiveMeta.toUpperCase())}</text>`
     : '';
 
   const footerCreditSvg = options.footerCredit?.trim()
-    ? `<text x="1146" y="576" text-anchor="end" fill="${subtitleColor}" opacity="0.58" font-family="${monoFont}" font-size="13" letter-spacing="1.4">${escapeXml(options.footerCredit.trim().toUpperCase())}</text>`
+    ? `<text x="${isPrivateInvite ? '1118' : '1146'}" y="576" text-anchor="end" fill="${subtitleColor}" opacity="0.58" font-family="${monoFont}" font-size="13" letter-spacing="1.4">${escapeXml(options.footerCredit.trim().toUpperCase())}</text>`
     : '';
 
   const rightPanelDefs = options.vignetteDataUri
@@ -429,19 +459,26 @@ export function renderOgCardSvg(options: {
     <circle cx="265" cy="82" r="5" fill="${treeInk}" opacity="0.25"/>
   </g>`;
 
+  const topAccentWidth = isPrivateInvite ? 440 : 320;
+  const ruleEndX = isPrivateInvite ? 220 : 740;
+  const ruleStrokeWidth = isPrivateInvite ? 3 : 5;
+  const headerMarkAndKickerSvg = isPrivateInvite
+    ? `  <text x="80" y="136" fill="${accent}" font-family="${monoFont}" font-size="22" font-weight="600" letter-spacing="2.2">${escapeXml(kickerText)}</text>`
+    : `  <g transform="translate(80, 86) scale(3.2)">
+    ${markContent}
+  </g>
+  <text x="178" y="136" fill="${accent}" font-family="${monoFont}" font-size="24" font-weight="600" letter-spacing="2.4">${escapeXml(kickerText)}</text>`;
+
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${height}" width="${width}" height="${height}" fill="none">
 ${rightPanelDefs}
   <rect x="0" y="0" width="${width}" height="${height}" fill="${bg}"/>
   <rect x="28" y="28" width="${width - 56}" height="${height - 56}" fill="${cardBg}" stroke="${ruleColor}" stroke-width="2"/>
   <rect x="38" y="38" width="${width - 76}" height="${height - 76}" stroke="${innerRuleColor}" stroke-width="1"/>
   <rect x="28" y="28" width="${width - 56}" height="8" fill="${topBarColor}"/>
-  <rect x="28" y="28" width="320" height="8" fill="${accent}"/>
-  <g transform="translate(80, 86) scale(3.2)">
-    ${markContent}
-  </g>
-  <text x="178" y="136" fill="${accent}" font-family="${monoFont}" font-size="24" font-weight="600" letter-spacing="2.4">${escapeXml(kickerText)}</text>
+  <rect x="28" y="28" width="${topAccentWidth}" height="8" fill="${accent}"/>
+${headerMarkAndKickerSvg}
   ${titleSvg}
-  <line x1="80" y1="${ruleY}" x2="740" y2="${ruleY}" stroke="${accent}" stroke-width="5"/>
+  <line x1="80" y1="${ruleY}" x2="${ruleEndX}" y2="${ruleY}" stroke="${accent}" stroke-width="${ruleStrokeWidth}"/>
   ${subtitleSvg}
   ${metaSvg}
 ${rightPanelSvg}

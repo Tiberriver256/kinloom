@@ -10,6 +10,7 @@ import { AdminService } from '../services/adminService.js';
 import { AuthService } from '../services/authService.js';
 import { BundleReadService } from '../services/bundleReadService.js';
 import { ChangelogService } from '../services/changelogService.js';
+import { InvitePreviewService } from '../services/invitePreviewService.js';
 import { MediaService } from '../services/mediaService.js';
 import { PluginSettingsService } from '../services/pluginSettingsService.js';
 import { PronunciationService } from '../services/pronunciationService.js';
@@ -41,6 +42,7 @@ import { assertValidPluginNamespace, validateRegisteredPluginDatabases } from '.
 import { RecentErrorRingBuffer } from './recentErrorBuffer.js';
 import { createAdminRouteHandler } from './routes/adminRoutes.js';
 import { createAuthRouteHandler } from './routes/authRoutes.js';
+import { createInviteOgRouteHandler } from './routes/inviteOgRoutes.js';
 import { createInviteRouteHandler } from './routes/inviteRoutes.js';
 import { createMediaAndTalkRouteHandler } from './routes/mediaAndTalkRoutes.js';
 import { createPrivacyAndOgRouteHandler } from './routes/privacyAndOgRoutes.js';
@@ -126,6 +128,7 @@ export const RESERVED_SERVER_ROUTE_PREFIXES: readonly string[] = [
   '/api/batches',
   '/api/export',
   '/api/auth',
+  '/api/og',
   '/api/media',
   '/api/talk',
   '/api/invites',
@@ -364,7 +367,20 @@ export function createKinloomServer(config: KinloomServerConfig): KinloomServer 
     assetHandler: config.ports.assetHandler,
   });
 
+  const invitePreviewService = new InvitePreviewService({
+    siteConfig: config.siteConfig,
+    repository: config.ports.repository,
+    mediaStore: config.ports.mediaStore,
+    clock: config.ports.clock,
+    sessionSecret: config.sessionSecret,
+    ogImageRasterizer: config.ports.ogImageRasterizer,
+  });
+
   const routeHandlers: readonly HttpRouteHandler[] = [
+    createInviteOgRouteHandler({
+      invitePreviewService,
+      assetHandler: config.ports.assetHandler,
+    }),
     createAuthRouteHandler({
       authService,
       clock: config.ports.clock,
@@ -372,6 +388,7 @@ export function createKinloomServer(config: KinloomServerConfig): KinloomServer 
       sessionTtlSeconds,
       oauthCookieTtlSeconds,
       siteTitle: config.siteConfig.site.title,
+      invitePreviewService,
       resolveMcpCapability: async (origin: string) => {
         const mcpPlugin = plugins.find((pl) => pl.id === 'kinloom-mcp-server');
         if (!mcpPlugin || typeof mcpPlugin.getStatus !== 'function') {

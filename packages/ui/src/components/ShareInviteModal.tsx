@@ -7,6 +7,7 @@ import { cx } from '../lib/cx.js';
 import styles from './ShareInviteModal.module.css';
 import { ShareAccessToggle } from './share/ShareAccessToggle.js';
 import { ShareActionsSection } from './share/ShareActionsSection.js';
+import { ShareLinkPreviewCard } from './share/ShareLinkPreviewCard.js';
 import { buildPlainUrl, useShareInviteState } from './share/useShareInviteState.js';
 import {
   buildShareCopy,
@@ -195,6 +196,18 @@ const ShareInviteModalContent: React.FC<ShareInviteModalProps> = ({
         </div>
 
         <p className={cx(styles, 'share-subtitle')}>{copy.modalSubtitle}</p>
+
+        <ShareLinkPreviewCard
+          siteConfig={siteConfig}
+          bundle={bundle}
+          mode={mode}
+          targetPath={targetPath}
+          pageTitle={pageTitle}
+          isLiving={isLiving}
+          includeInvite={vm.includeInvite}
+          isPrivate={isPrivate}
+          sharerDisplayName={session?.displayName}
+        />
 
         {vm.showPrivacyCue && (
           <p className={cx(styles, 'share-privacy-cue')}>

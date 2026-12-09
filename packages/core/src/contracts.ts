@@ -533,6 +533,11 @@ export interface UserOnboardingStore {
   ): Promise<StoredUserOnboardingRecord>;
 }
 
+export interface OgImageRasterizer {
+  readonly adapterKind?: string;
+  rasterizeSvgToPng(svg: string, options?: { width?: number; height?: number }): Promise<Uint8Array>;
+}
+
 /**
  * Hexagonal port container injected into Kinloom server handlers and plugins.
  */
@@ -544,6 +549,7 @@ export interface KinloomServerPorts {
   authProvider?: AuthProvider;
   clock: Clock;
   assetHandler?: AssetHandler;
+  ogImageRasterizer?: OgImageRasterizer;
   pronunciationGenerator?: PronunciationAudioGenerator;
   pronunciationEnv?: PronunciationEnvDefaults;
   pronunciationLexiconStore?: PronunciationLexiconStore;

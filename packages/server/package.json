@@ -38,9 +38,13 @@
     "zod": "^4.6.7"
   },
   "peerDependencies": {
+    "sharp": "^0.35.0",
     "vitest": "^4.0.0 || ^5.0.0"
   },
   "peerDependenciesMeta": {
+    "sharp": {
+      "optional": true
+    },
     "vitest": {
       "optional": true
     }

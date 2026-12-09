@@ -8,6 +8,7 @@ export type {
   KinloomServerPluginSettingsUpdatedEvent,
   KinloomServerPluginStatusContext,
   KinloomServerPluginUserDeletedEvent,
+  OgImageRasterizer,
   PluginDatabaseFactory,
   PluginDatabasePort,
   PluginRouteMinRole,
@@ -48,6 +49,7 @@ export {
   type SentMagicLinkEmail,
 } from './adapters/inMemory.js';
 // Layer 4: Portable Built-in Adapters
+export { createSharpOgImageRasterizer } from './adapters/sharpOgRasterizer.js';
 export { FixedClock, SystemClock } from './adapters/systemClock.js';
 export {
   base64UrlDecodeBytes,
@@ -161,6 +163,10 @@ export {
   validateAndCompilePluginRoutes,
 } from './http/router.js';
 export {
+  createInviteOgRouteHandler,
+  type InviteOgRouteHandlerDeps,
+} from './http/routes/inviteOgRoutes.js';
+export {
   createPrivacyAndOgRouteHandler,
   type DynamicOgRequestOptions,
   handleDynamicOgRequest,
@@ -192,6 +198,7 @@ export {
   DEV_SESSION_COOKIE_NAME,
   getOAuthCookieName,
   getSessionCookieName,
+  type InviteOgCapabilityPayload,
   isSecureRequestUrl,
   type OAuthStateCookiePayload,
   PROD_OAUTH_COOKIE_NAME,
@@ -202,8 +209,10 @@ export {
   type SessionCookiePayload,
   serializeClearCookie,
   serializeSetCookie,
+  signInviteOgCapabilityToken,
   signOAuthStateToken,
   signSessionToken,
+  verifyInviteOgCapabilityToken,
   verifyOAuthStateToken,
   verifySessionToken,
 } from './http/session.js';
@@ -629,6 +638,17 @@ export {
   type StrippedImageResult,
   stripImageMetadata,
 } from './services/imageMetadataStripper.js';
+export {
+  buildInviteOgHtmlDocument,
+  DEFAULT_OG_RASTERIZE_TIMEOUT_MS,
+  INVITE_OG_CAPABILITY_TTL_SECONDS,
+  InvitePreviewService,
+  type InvitePreviewServiceDeps,
+  type InvitePreviewTarget,
+  MAX_OG_PORTRAIT_BYTES,
+  parseInvitePreviewTarget,
+  type ResolvedInvitePreviewMetadata,
+} from './services/invitePreviewService.js';
 export {
   MediaService,
   type MediaServiceDeps,

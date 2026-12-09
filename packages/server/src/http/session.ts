@@ -40,8 +40,16 @@ const OAuthStateCookiePayloadSchema = z.object({
   exp: z.number().int().positive(),
 });
 
+const InviteOgCapabilityPayloadSchema = z.object({
+  kind: z.literal('invite_og'),
+  invite_hash: z.string().min(1),
+  target: z.string().min(1),
+  exp: z.number().int().positive(),
+});
+
 export type SessionCookiePayload = z.infer<typeof SessionCookiePayloadSchema>;
 export type OAuthStateCookiePayload = z.infer<typeof OAuthStateCookiePayloadSchema>;
+export type InviteOgCapabilityPayload = z.infer<typeof InviteOgCapabilityPayloadSchema>;
 
 export function isSecureRequestUrl(url: URL): boolean {
   return url.protocol === 'https:';
@@ -204,6 +212,31 @@ export async function verifyOAuthStateToken(
   clock: Clock
 ): Promise<OAuthStateCookiePayload | null> {
   return verifySignedPayload(secret, token, OAuthStateCookiePayloadSchema, clock);
+}
+
+export async function signInviteOgCapabilityToken(params: {
+  secret: string;
+  clock: Clock;
+  ttlSeconds: number;
+  invite_hash: string;
+  target: string;
+}): Promise<string> {
+  const exp = Math.floor(params.clock.now().getTime() / 1000) + params.ttlSeconds;
+  const fullPayload: InviteOgCapabilityPayload = {
+    kind: 'invite_og',
+    invite_hash: params.invite_hash,
+    target: params.target,
+    exp,
+  };
+  return signPayload(params.secret, fullPayload);
+}
+
+export async function verifyInviteOgCapabilityToken(
+  secret: string,
+  token: string,
+  clock: Clock
+): Promise<InviteOgCapabilityPayload | null> {
+  return verifySignedPayload(secret, token, InviteOgCapabilityPayloadSchema, clock);
 }
 
 export function serializeSetCookie(params: {

@@ -170,6 +170,7 @@ const EXACT_STATIC_ROUTES = new Set<string>([
   '/api/auth/magic-link/request',
   '/api/auth/magic-link/verify',
   '/api/auth/logout',
+  '/api/og/invite-card.png',
   '/api/media/upload',
   '/api/pronunciation/generate',
   '/api/pronunciations',

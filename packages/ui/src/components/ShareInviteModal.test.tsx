@@ -916,4 +916,225 @@ describe('shareHelpers & ShareInviteModal (#129)', () => {
     });
     expect(document.body.querySelector('input[aria-label="Shareable link"]')).not.toBeNull();
   });
+
+  it('renders archival link preview card for deceased ancestor and redaction notice for living relative', async () => {
+    const { bundle: richBundle } = compileArchive({
+      siteConfig,
+      mode: 'private',
+      people: [
+        {
+          id: 'per_arthur_stout',
+          slug: 'arthur-stout',
+          full_name: 'Arthur Stout',
+          given_name: 'Arthur',
+          surname: 'Stout',
+          alt_names: [],
+          sex: 'M',
+          birth_edtf: '1878',
+          death_edtf: '1949',
+          is_living: false,
+          lineage_group: 'ancestor',
+          branch: 'stout',
+          has_primary_source: true,
+          portrait_url: '/media/arthur-portrait.jpg',
+          thumb_url: null,
+        },
+        {
+          id: 'per_carol_living',
+          slug: 'carol-living',
+          full_name: 'Carol Living',
+          given_name: 'Carol',
+          surname: 'Living',
+          alt_names: [],
+          sex: 'F',
+          birth_edtf: '1988-05-12',
+          death_edtf: '',
+          is_living: true,
+          lineage_group: 'descendant',
+          branch: 'stout',
+          has_primary_source: false,
+          portrait_url: null,
+          thumb_url: null,
+        },
+      ],
+      places: [
+        {
+          id: 'plc_bedford_ma',
+          slug: 'bedford-ma',
+          name: 'Bedford',
+          full_name: 'Bedford, Massachusetts',
+          place_type: 'town',
+          parent_id: null,
+          lat: 42.4906,
+          lng: -71.276,
+          summary: 'Historic town in Middlesex County.',
+          photo_url: null,
+        },
+      ],
+      events: [],
+      sources: [],
+      kinship: [],
+    });
+
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const root = createRoot(container);
+    cleanups.push(() => {
+      act(() => {
+        root.unmount();
+      });
+      container.remove();
+    });
+
+    const dataSource: ArchiveDataSource = {
+      loadArchive: async () => ({ bundle: richBundle, etag: '"r2"', notModified: false }),
+      loadReadings: async () => null,
+      getOrCreatePersonalShareInvite: async ({ next } = {}) => ({
+        invite: {
+          token: 'inv_preview_test_1',
+          label: 'Shared by Father-in-Law',
+          created_by: 'grandpa@stout.family',
+          created_at: '2026-06-01T12:00:00Z',
+          expires_at: '2026-07-01T12:00:00Z',
+          uses: 0,
+          last_used_at: null,
+          revoked_at: null,
+        },
+        invite_url: 'https://stout.family/invite/inv_preview_test_1',
+        share_url: `https://stout.family/invite/inv_preview_test_1?next=${encodeURIComponent(next ?? '/')}`,
+        reused: false,
+      }),
+    };
+
+    // 1. Deceased ancestor preview card shows name, lifespan, portrait, and sharer attribution
+    await act(async () => {
+      root.render(
+        <MemoryRouter>
+          <ArchiveProvider
+            siteConfig={siteConfig}
+            initialBundle={richBundle}
+            session={{
+              authenticated: true,
+              principal_kind: 'user',
+              role: 'editor',
+              email: 'grandpa@stout.family',
+              displayName: 'Father-in-Law',
+            }}
+            capabilities={{
+              canEdit: true,
+              canUploadMedia: true,
+              hasRevisionHistory: true,
+              hasTalk: true,
+              canManageSite: false,
+            }}
+            dataSource={dataSource}
+          >
+            <ShareInviteModal
+              open={true}
+              onClose={() => {}}
+              mode="page"
+              targetPath="/person/arthur-stout"
+              pageTitle="Arthur Stout"
+              isLiving={false}
+            />
+          </ArchiveProvider>
+        </MemoryRouter>
+      );
+      await Promise.resolve();
+    });
+
+    const previewEl = document.body.querySelector('[data-testid="share-link-preview"]');
+    expect(previewEl).not.toBeNull();
+    expect(previewEl?.textContent).toContain('Arthur Stout');
+    expect(previewEl?.textContent).toContain('1878–1949');
+    expect(previewEl?.textContent).toContain('Shared by Father-in-Law · Private Invite');
+    expect(previewEl?.querySelector('img')?.getAttribute('src')).toBe('/media/arthur-portrait.jpg');
+    expect(document.body.querySelector('[data-testid="share-living-redaction-notice"]')).toBeNull();
+
+    // 2. Living relative preview hides personal details and shows redaction notice
+    await act(async () => {
+      root.render(
+        <MemoryRouter>
+          <ArchiveProvider
+            siteConfig={siteConfig}
+            initialBundle={richBundle}
+            session={{
+              authenticated: true,
+              principal_kind: 'user',
+              role: 'editor',
+              email: 'grandpa@stout.family',
+              displayName: 'Father-in-Law',
+            }}
+            capabilities={{
+              canEdit: true,
+              canUploadMedia: true,
+              hasRevisionHistory: true,
+              hasTalk: true,
+              canManageSite: false,
+            }}
+            dataSource={dataSource}
+          >
+            <ShareInviteModal
+              open={true}
+              onClose={() => {}}
+              mode="page"
+              targetPath="/person/carol-living"
+              pageTitle="Carol Living"
+              isLiving={true}
+            />
+          </ArchiveProvider>
+        </MemoryRouter>
+      );
+      await Promise.resolve();
+    });
+
+    const livingPreviewEl = document.body.querySelector('[data-testid="share-link-preview"]');
+    expect(livingPreviewEl?.textContent).toContain('Stout Family Archive');
+    expect(livingPreviewEl?.textContent).not.toContain('Carol Living');
+    expect(livingPreviewEl?.textContent).not.toContain('1988');
+    expect(livingPreviewEl?.querySelector('img')).toBeNull();
+    const notice = document.body.querySelector('[data-testid="share-living-redaction-notice"]');
+    expect(notice?.textContent).toContain('generic archive cover');
+
+    // 3. Place preview shows place name and summary
+    await act(async () => {
+      root.render(
+        <MemoryRouter>
+          <ArchiveProvider
+            siteConfig={siteConfig}
+            initialBundle={richBundle}
+            session={{
+              authenticated: true,
+              principal_kind: 'user',
+              role: 'editor',
+              email: 'grandpa@stout.family',
+              displayName: 'Father-in-Law',
+            }}
+            capabilities={{
+              canEdit: true,
+              canUploadMedia: true,
+              hasRevisionHistory: true,
+              hasTalk: true,
+              canManageSite: false,
+            }}
+            dataSource={dataSource}
+          >
+            <ShareInviteModal
+              open={true}
+              onClose={() => {}}
+              mode="page"
+              targetPath="/place/bedford-ma"
+              pageTitle="Bedford, Massachusetts"
+              isLiving={false}
+            />
+          </ArchiveProvider>
+        </MemoryRouter>
+      );
+      await Promise.resolve();
+    });
+
+    const placePreviewEl = document.body.querySelector('[data-testid="share-link-preview"]');
+    expect(placePreviewEl?.textContent).toContain('Bedford, Massachusetts');
+    expect(placePreviewEl?.textContent).toContain('Historic town in Middlesex County.');
+  });
 });

@@ -4,6 +4,7 @@ import {
   type EmailSender,
   isWithinMaintenanceWindowUtc,
   type KinloomSiteConfig,
+  type OgImageRasterizer,
   type PluginDatabaseFactory,
   type PluginSettingsStore,
   type PronunciationAudioGenerator,
@@ -58,6 +59,7 @@ import { D1SiteUpdateAdapter, type D1SiteUpdateApplyHook } from './adapters/d1Si
 import { D1UserOnboardingStore } from './adapters/d1UserOnboardingStore.js';
 import { R2IncrementalPatchBundleCache } from './adapters/r2BundleCache.js';
 import { R2MediaStore } from './adapters/r2MediaStore.js';
+import { createResvgOgImageRasterizer } from './adapters/resvgOgRasterizer.js';
 import type {
   D1Database,
   ExecutionContext,
@@ -377,6 +379,10 @@ export {
   type R2IncrementalPatchBundleCacheOptions,
 } from './adapters/r2BundleCache.js';
 export { R2MediaStore } from './adapters/r2MediaStore.js';
+export {
+  createResvgOgImageRasterizer,
+  type ResvgOgImageRasterizerOptions,
+} from './adapters/resvgOgRasterizer.js';
 export type {
   BrowserRunBinding,
   D1Database,
@@ -410,6 +416,7 @@ export interface CreateCloudflareWorkerOptions {
   clock?: Clock;
   emailSender?: EmailSender;
   authProvider?: AuthProvider;
+  ogImageRasterizer?: OgImageRasterizer;
   pronunciationGenerator?: PronunciationAudioGenerator;
   pronunciationFetch?: typeof fetch;
   pronunciationLexiconStore?: PronunciationLexiconStore;
@@ -501,6 +508,7 @@ export function createCloudflareWorker(
   const ensurePluginMigrations = createLazyD1PluginMigrator();
   const { enabledBuiltinPluginIds, customServerPluginIds } = classifyWorkerServerPlugins(plugins);
   const isolateRecentErrors = new RecentErrorRingBuffer(options.recentErrorsCapacity);
+  const ogImageRasterizer = options.ogImageRasterizer ?? createResvgOgImageRasterizer();
   const runtimeConfigPersistedOriginByDb = new WeakMap<D1Database, string | null>();
   const runtimeConfigInFlightByDb = new WeakMap<D1Database, Promise<void>>();
   let d1Bootstrapped = false;
@@ -784,6 +792,7 @@ export function createCloudflareWorker(
           ...(authProvider !== undefined ? { authProvider } : {}),
           clock,
           assetHandler,
+          ogImageRasterizer,
           ...(pronunciationGenerator !== undefined ? { pronunciationGenerator } : {}),
           ...(pronunciationEnv !== undefined ? { pronunciationEnv } : {}),
           pronunciationLexiconStore,

@@ -2,6 +2,7 @@ import type { AssetHandler, Clock } from '@kinloom/core';
 import { z } from 'zod';
 import { KinloomHttpError } from '../../errors.js';
 import { type AuthService, sanitizeNextPath } from '../../services/authService.js';
+import type { InvitePreviewService } from '../../services/invitePreviewService.js';
 import { enforceCsrfOrigin } from '../authMiddleware.js';
 import {
   buildAuthErrorRedirectUrl,
@@ -116,6 +117,7 @@ export interface AuthRouteHandlerDeps {
   readonly oauthCookieTtlSeconds: number;
   readonly siteTitle?: string | undefined;
   readonly assetHandler?: AssetHandler | undefined;
+  readonly invitePreviewService?: InvitePreviewService | undefined;
   readonly resolveMcpCapability?: (origin: string) => Promise<{
     hasMcp: boolean;
     mcpEndpointUrl?: string;
@@ -132,6 +134,7 @@ export function createAuthRouteHandler(deps: AuthRouteHandlerDeps): HttpRouteHan
     oauthCookieTtlSeconds,
     siteTitle,
     assetHandler,
+    invitePreviewService,
     resolveMcpCapability,
   } = deps;
 
@@ -419,10 +422,23 @@ export function createAuthRouteHandler(deps: AuthRouteHandlerDeps): HttpRouteHan
           'referrer-policy': 'no-referrer',
           'x-robots-tag': 'noindex, nofollow',
         });
-        return new Response(
-          method === 'HEAD' ? null : buildGenericInvitePreviewHtml(siteTitle ?? 'Family Archive'),
-          { status: 200, headers }
-        );
+        if (method === 'HEAD') {
+          return new Response(null, { status: 200, headers });
+        }
+        const inviteToken = decodeSegment(isLandingPageRoute ? segments[1] : segments[3]);
+        const preview = await authService.previewInvite(inviteToken);
+        if (preview.status === 'active' && preview.invite && invitePreviewService) {
+          const html = await invitePreviewService.buildCrawlerPreviewHtml({
+            inviteToken,
+            nextPath,
+            origin: url.origin,
+          });
+          return new Response(html, { status: 200, headers });
+        }
+        const fallbackHtml = invitePreviewService
+          ? invitePreviewService.buildGenericFallbackHtml(url.origin)
+          : buildGenericInvitePreviewHtml(siteTitle ?? 'Family Archive');
+        return new Response(fallbackHtml, { status: 200, headers });
       }
 
       // Already-signed-in members bypass the invite gate straight to the destination route.

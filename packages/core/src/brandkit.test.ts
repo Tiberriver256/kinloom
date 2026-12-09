@@ -327,4 +327,30 @@ describe('brandkit core primitives', () => {
     expect(deceasedOg.title).toBe('Arthur Alder (1842–1918) | Alder Family Archive');
     expect(deceasedOg.imagePath).toBe('/og/person/per_arthur_alder.svg');
   });
+
+  it('renders private invite framing with optional portrait vignette in renderOgCardSvg', () => {
+    const svg = renderOgCardSvg({
+      kicker: 'Stout Family Archive',
+      title: 'Arthur Stout',
+      subtitle: '1878–1949',
+      metadataLine: 'Shared by Father-in-Law · Private Invite',
+      footerCredit: 'Built with Kinloom',
+      privateInvite: true,
+      vignetteDataUri: 'data:image/png;base64,iVBORw0KGgo=',
+    });
+    expect(svg).toContain('viewBox="0 0 1200 630"');
+    expect(svg).toContain('STOUT FAMILY ARCHIVE');
+    expect(svg).toContain('Arthur Stout');
+    expect(svg).toContain('1878–1949');
+    expect(svg).toContain('SHARED BY FATHER-IN-LAW · PRIVATE INVITE');
+    expect(svg).toContain('data:image/png;base64,iVBORw0KGgo=');
+    expect(svg).toContain('width="440"');
+
+    const fallbackMetaSvg = renderOgCardSvg({
+      title: 'Alder Family Archive',
+      subtitle: 'Family Archive',
+      privateInvite: true,
+    });
+    expect(fallbackMetaSvg).toContain('PRIVATE INVITE');
+  });
 });
