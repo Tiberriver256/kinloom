@@ -6,9 +6,8 @@ import atomStyles from '../components/Atoms.module.css';
 import { ExplorerTopBar } from '../components/ExplorerTopBar.js';
 import { KinloomFooter } from '../components/KinloomFooter.js';
 import { lazyImport } from '../components/lazyImport.js';
-import { OnboardingChecklistCard } from '../components/OnboardingChecklistCard.js';
 import { useArchiveData } from '../context/ArchiveDataContext.js';
-import { useOptionalOnboarding } from '../context/OnboardingContext.js';
+import { type OnboardingContextValue, useOptionalOnboarding } from '../context/OnboardingContext.js';
 import { cx, joinClasses } from '../lib/cx.js';
 import type { PeopleDirectoryView } from '../lib/peopleDirectoryModel.js';
 import {
@@ -33,6 +32,10 @@ const VIRTUALIZE_PEOPLE_THRESHOLD = 150;
 const LazyCreateEntityModal = lazyImport(async () => {
   const module = await import('../components/wiki/CreateEntityModal.js');
   return { default: module.CreateEntityModal };
+});
+const LazyOnboardingChecklistCard = lazyImport(async () => {
+  const module = await import('../components/OnboardingChecklistCard.js');
+  return { default: module.OnboardingChecklistCard };
 });
 const LazySubscribeCalendarModal = lazyImport(async () => {
   const module = await import('../components/SubscribeCalendarModal.js');
@@ -112,6 +115,14 @@ const IndexArchiveUtilityBar: React.FC<{
     )}
   </>
 );
+
+function isIndexOnboardingChecklistVisible(onboarding: OnboardingContextValue | null): boolean {
+  return Boolean(
+    onboarding &&
+      (onboarding.role === 'viewer' || onboarding.role === 'editor') &&
+      onboarding.state.checklist_visibility !== 'dismissed'
+  );
+}
 
 export const IndexPage: React.FC = () => {
   const {
@@ -274,7 +285,11 @@ export const IndexPage: React.FC = () => {
         />
 
         <PluginSlot name="indexHero" />
-        <OnboardingChecklistCard surface="index" />
+        {isIndexOnboardingChecklistVisible(onboarding) && (
+          <Suspense fallback={null}>
+            <LazyOnboardingChecklistCard surface="index" />
+          </Suspense>
+        )}
 
         {loading && <p>Loading family archive…</p>}
         {error && <IndexErrorBanner error={error} onRetry={reloadArchive} />}

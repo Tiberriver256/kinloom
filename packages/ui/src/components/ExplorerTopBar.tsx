@@ -9,7 +9,6 @@ import { cx } from '../lib/cx.js';
 import { isPluginNavRouteActive, selectVisiblePluginNavRoutes } from '../lib/pluginNav.js';
 import { trackedImport } from '../lib/trackedImport.js';
 import { KINLOOM_VOCABULARY } from '../lib/vocabulary.js';
-import { AuthSessionActorContext } from '../machines/authSessionMachine.js';
 import { useKinloomPlugins } from '../plugins/PluginContext.js';
 import type { KinloomUiPluginRoute } from '../plugins/types.js';
 import controlStyles from '../styles/Controls.module.css';
@@ -334,9 +333,9 @@ export const ExplorerTopBar: React.FC<ExplorerTopBarProps> = ({ canvasChromeColl
     capabilities,
     session,
     dataSource,
+    signOut,
+    signingOut,
   } = useArchiveData();
-  const authActorRef = AuthSessionActorContext.useActorRef();
-  const signingOut = AuthSessionActorContext.useSelector((state) => state.matches('signingOut'));
   const hasShellSkipLink = useContext(ShellSkipLinkContext);
   const ui = useArchiveUi();
   const onboarding = useOptionalOnboarding();
@@ -405,7 +404,7 @@ export const ExplorerTopBar: React.FC<ExplorerTopBarProps> = ({ canvasChromeColl
     location,
     navigate,
     hasLogout: Boolean(dataSource.logout),
-    sendSignOut: () => authActorRef.send({ type: 'SIGN_OUT' }),
+    sendSignOut: signOut,
   });
 
   const accountMenuNode = menus.accountOpen ? (
@@ -461,7 +460,11 @@ export const ExplorerTopBar: React.FC<ExplorerTopBarProps> = ({ canvasChromeColl
         menus.setAccountOpen(false);
         menus.setMoreOpen(false);
         menus.setChapterPickerOpen(false);
-        menus.setGuideOpen((open) => !open);
+        const nextOpen = !menus.guideOpen;
+        if (nextOpen) {
+          onboarding.ensureTutorialCatalogLoaded();
+        }
+        menus.setGuideOpen(nextOpen);
       }}
       onToggleChapterPicker={() => menus.setChapterPickerOpen((open) => !open)}
       onOpenGuideDialog={actions.handleOpenGuideDialog}

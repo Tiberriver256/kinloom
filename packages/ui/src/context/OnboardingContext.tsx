@@ -6,20 +6,15 @@ import {
   type UserOnboardingState,
 } from '@kinloom/core';
 import type React from 'react';
-import { createContext, useContext, useEffect, useMemo } from 'react';
-import { buildCoreTutorialChapters } from '../lib/coreTutorialChapters.js';
+import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import type { OnboardingChecklistViewModel } from '../lib/onboardingModel.js';
+import type { OnboardingClientSignal } from '../lib/onboardingStorage.js';
 import {
-  buildCoreOnboardingSteps,
-  type OnboardingChecklistViewModel,
-  type OnboardingClientSignal,
-  resolveOnboardingChecklistViewModel,
-} from '../lib/onboardingModel.js';
-import { type ResolvedTutorialCatalog, resolveTutorialCatalog } from '../lib/tutorialModel.js';
-import {
-  resolveDynamicPluginOnboardingSteps,
-  resolveDynamicPluginTutorialChapters,
-  useKinloomPlugins,
-} from '../plugins/PluginContext.js';
+  createLightweightTutorialCatalog,
+  type ResolvedTutorialCatalog,
+  resolveTutorialCatalog,
+} from '../lib/tutorialModel.js';
+import { useKinloomPlugins } from '../plugins/PluginContext.js';
 import type { KinloomOnboardingContext, KinloomTutorialContext } from '../plugins/types.js';
 import { useArchiveData } from './ArchiveDataContext.js';
 import { useArchiveUi } from './ArchiveUiContext.js';
@@ -49,6 +44,8 @@ export interface OnboardingContextValue {
   readonly activeTutorialChapterId: string | null;
   readonly tutorialAutoOpened: boolean;
   readonly hasTutorialLauncher: boolean;
+  readonly ensureChecklistLoaded: () => void;
+  readonly ensureTutorialCatalogLoaded: () => void;
   readonly completeStep: (stepId: string) => void;
   readonly skipStep: (stepId: string) => void;
   readonly completeChapter: (chapterId: string) => void;
@@ -65,6 +62,71 @@ export interface OnboardingContextValue {
   readonly openGuide: (chapterId?: string) => void;
   readonly closeGuideDialog: () => void;
   readonly registerTutorialLauncher: (launcher: TutorialLauncher) => () => void;
+}
+
+type OnboardingModelModule = typeof import('../lib/onboardingModel.js');
+type CoreTutorialChaptersModule = typeof import('../lib/coreTutorialChapters.js');
+type ValidatePluginsModule = typeof import('../plugins/validatePlugins.js');
+
+let cachedOnboardingModel: OnboardingModelModule | null = null;
+let onboardingModelPromise: Promise<OnboardingModelModule> | null = null;
+let cachedCoreTutorialChapters: CoreTutorialChaptersModule | null = null;
+let coreTutorialChaptersPromise: Promise<CoreTutorialChaptersModule> | null = null;
+let cachedValidatePlugins: ValidatePluginsModule | null = null;
+let validatePluginsPromise: Promise<ValidatePluginsModule> | null = null;
+
+function loadOnboardingModel(): Promise<OnboardingModelModule> {
+  if (cachedOnboardingModel) {
+    return Promise.resolve(cachedOnboardingModel);
+  }
+  if (!onboardingModelPromise) {
+    onboardingModelPromise = import('../lib/onboardingModel.js').then((mod) => {
+      cachedOnboardingModel = mod;
+      return mod;
+    });
+  }
+  return onboardingModelPromise;
+}
+
+function loadCoreTutorialChapters(): Promise<CoreTutorialChaptersModule> {
+  if (cachedCoreTutorialChapters) {
+    return Promise.resolve(cachedCoreTutorialChapters);
+  }
+  if (!coreTutorialChaptersPromise) {
+    coreTutorialChaptersPromise = import('../lib/coreTutorialChapters.js').then((mod) => {
+      cachedCoreTutorialChapters = mod;
+      return mod;
+    });
+  }
+  return coreTutorialChaptersPromise;
+}
+
+function loadValidatePlugins(): Promise<ValidatePluginsModule> {
+  if (cachedValidatePlugins) {
+    return Promise.resolve(cachedValidatePlugins);
+  }
+  if (!validatePluginsPromise) {
+    validatePluginsPromise = import('../plugins/validatePlugins.js').then((mod) => {
+      cachedValidatePlugins = mod;
+      return mod;
+    });
+  }
+  return validatePluginsPromise;
+}
+
+function createEmptyChecklist(role: OnboardingRole): OnboardingChecklistViewModel {
+  return {
+    role,
+    items: [],
+    primaryItems: [],
+    overflowPluginItems: [],
+    completedCount: 0,
+    resolvedCount: 0,
+    totalCount: 0,
+    allResolved: false,
+    percentComplete: 0,
+    showInviteRetentionNote: false,
+  };
 }
 
 const OnboardingContext = createContext<OnboardingContextValue | null>(null);
@@ -97,7 +159,7 @@ export const OnboardingProvider: React.FC<{
     recordSignal,
     setChecklistVisibility,
     dismissChecklist,
-    reopenChecklist,
+    reopenChecklist: persistReopenChecklist,
     dismissTutorialModal,
     resetProgress,
   } = useOnboardingPersistence({
@@ -107,6 +169,84 @@ export const OnboardingProvider: React.FC<{
     role,
     initialOnboarding,
   });
+
+  const [onboardingModelMod, setOnboardingModelMod] = useState<OnboardingModelModule | null>(
+    () => cachedOnboardingModel
+  );
+  const [coreChaptersMod, setCoreChaptersMod] = useState<CoreTutorialChaptersModule | null>(
+    () => cachedCoreTutorialChapters
+  );
+  const [validatePluginsMod, setValidatePluginsMod] = useState<ValidatePluginsModule | null>(
+    () => cachedValidatePlugins
+  );
+  const [checklistRequested, setChecklistRequested] = useState<boolean>(false);
+  const [tutorialCatalogRequested, setTutorialCatalogRequested] = useState<boolean>(false);
+
+  const ensureChecklistLoaded = useCallback((): void => {
+    setChecklistRequested(true);
+  }, []);
+
+  const ensureTutorialCatalogLoaded = useCallback((): void => {
+    setTutorialCatalogRequested(true);
+  }, []);
+
+  const reopenChecklist = useCallback((): void => {
+    setChecklistRequested(true);
+    persistReopenChecklist();
+  }, [persistReopenChecklist]);
+
+  const shouldAutoOpenTutorialModal = firstLoginPending && state.tutorial_modal_dismissed_at === null;
+  const needsChecklist = checklistRequested || state.checklist_visibility !== 'dismissed';
+  const needsTutorialCatalog = tutorialCatalogRequested || shouldAutoOpenTutorialModal;
+  const hasPlugins = plugins.length > 0;
+
+  useEffect(() => {
+    if (!needsChecklist) {
+      return;
+    }
+    let cancelled = false;
+    if (!onboardingModelMod) {
+      void loadOnboardingModel().then((mod) => {
+        if (!cancelled) {
+          setOnboardingModelMod(mod);
+        }
+      });
+    }
+    if (hasPlugins && !validatePluginsMod) {
+      void loadValidatePlugins().then((mod) => {
+        if (!cancelled) {
+          setValidatePluginsMod(mod);
+        }
+      });
+    }
+    return () => {
+      cancelled = true;
+    };
+  }, [needsChecklist, onboardingModelMod, hasPlugins, validatePluginsMod]);
+
+  useEffect(() => {
+    if (!needsTutorialCatalog) {
+      return;
+    }
+    let cancelled = false;
+    if (!coreChaptersMod) {
+      void loadCoreTutorialChapters().then((mod) => {
+        if (!cancelled) {
+          setCoreChaptersMod(mod);
+        }
+      });
+    }
+    if (hasPlugins && !validatePluginsMod) {
+      void loadValidatePlugins().then((mod) => {
+        if (!cancelled) {
+          setValidatePluginsMod(mod);
+        }
+      });
+    }
+    return () => {
+      cancelled = true;
+    };
+  }, [needsTutorialCatalog, coreChaptersMod, hasPlugins, validatePluginsMod]);
 
   // Auto-complete source inspection signal when an editor opens SourceReaderDrawer.
   useEffect(() => {
@@ -146,38 +286,74 @@ export const OnboardingProvider: React.FC<{
   );
 
   const checklist = useMemo<OnboardingChecklistViewModel>(() => {
-    const coreSteps = buildCoreOnboardingSteps(onboardingContext);
+    if (!needsChecklist || !onboardingModelMod) {
+      return createEmptyChecklist(role);
+    }
+    const coreSteps = onboardingModelMod.buildCoreOnboardingSteps(onboardingContext);
     const staticIds = new Set(staticPluginSteps.map((s) => s.id));
-    const dynamicPluginSteps = resolveDynamicPluginOnboardingSteps(plugins, staticIds, onboardingContext);
-    return resolveOnboardingChecklistViewModel({
+    const dynamicPluginSteps =
+      hasPlugins && validatePluginsMod
+        ? validatePluginsMod.resolveDynamicPluginOnboardingSteps(plugins, staticIds, onboardingContext)
+        : [];
+    return onboardingModelMod.resolveOnboardingChecklistViewModel({
       ctx: onboardingContext,
       state,
       coreSteps,
       pluginSteps: [...staticPluginSteps, ...dynamicPluginSteps],
     });
-  }, [onboardingContext, state, staticPluginSteps, plugins]);
+  }, [
+    needsChecklist,
+    onboardingModelMod,
+    role,
+    onboardingContext,
+    state,
+    staticPluginSteps,
+    hasPlugins,
+    validatePluginsMod,
+    plugins,
+  ]);
 
   const tutorialCatalog = useMemo<ResolvedTutorialCatalog>(() => {
-    const coreChapters = buildCoreTutorialChapters(bundle);
+    if (!needsTutorialCatalog || !coreChaptersMod) {
+      return createLightweightTutorialCatalog({
+        role,
+        pluginChapters: staticPluginChapters,
+        completedChapterIds: state.completed_chapter_ids,
+      });
+    }
+    const coreChapters = coreChaptersMod.buildCoreTutorialChapters(bundle);
     const staticIds = new Set(staticPluginChapters.map((c) => c.id));
-    const dynamicPluginChapters = resolveDynamicPluginTutorialChapters(plugins, staticIds, tutorialContext);
+    const dynamicPluginChapters =
+      hasPlugins && validatePluginsMod
+        ? validatePluginsMod.resolveDynamicPluginTutorialChapters(plugins, staticIds, tutorialContext)
+        : [];
     return resolveTutorialCatalog({
       role,
       coreChapters,
       pluginChapters: [...staticPluginChapters, ...dynamicPluginChapters],
       completedChapterIds: state.completed_chapter_ids,
     });
-  }, [bundle, role, staticPluginChapters, plugins, tutorialContext, state.completed_chapter_ids]);
+  }, [
+    needsTutorialCatalog,
+    coreChaptersMod,
+    bundle,
+    role,
+    staticPluginChapters,
+    hasPlugins,
+    validatePluginsMod,
+    plugins,
+    tutorialContext,
+    state.completed_chapter_ids,
+  ]);
 
   const dialogs = useOnboardingDialogs({
     tutorialCatalog,
+    onRequestTutorialCatalog: ensureTutorialCatalogLoaded,
     recordSignal,
     dismissTutorialModal,
     stateRef,
     firstLoginPendingRef,
   });
-
-  const shouldAutoOpenTutorialModal = firstLoginPending && state.tutorial_modal_dismissed_at === null;
 
   const value = useMemo<OnboardingContextValue>(
     () => ({
@@ -190,6 +366,8 @@ export const OnboardingProvider: React.FC<{
       tutorialCatalog,
       onboardingContext,
       lastAnnouncement,
+      ensureChecklistLoaded,
+      ensureTutorialCatalogLoaded,
       ...dialogs,
       completeStep,
       skipStep,
@@ -211,6 +389,8 @@ export const OnboardingProvider: React.FC<{
       tutorialCatalog,
       onboardingContext,
       lastAnnouncement,
+      ensureChecklistLoaded,
+      ensureTutorialCatalogLoaded,
       dialogs,
       completeStep,
       skipStep,

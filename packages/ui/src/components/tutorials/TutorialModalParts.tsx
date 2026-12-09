@@ -1,5 +1,5 @@
 import type React from 'react';
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import { prefersReducedMotion } from '../../browser/motion.js';
 import { getFocusableElements } from '../../hooks/useDialogFocusTrap.js';
 import { createManagedTimeout } from '../../hooks/useTransientFlag.js';
@@ -8,12 +8,57 @@ import { cx } from '../../lib/cx.js';
 import {
   formatTutorialDuration,
   type ResolvedTutorialCatalog,
+  resolveInitialTutorialChapterId,
   resolveTutorialMediaMode,
   type TutorialMediaDisplayMode,
 } from '../../lib/tutorialModel.js';
 import type { CompiledKinloomTutorialChapter } from '../../plugins/validatePlugins.js';
 import { TutorialMediaStage } from './TutorialMediaStage.js';
 import styles from './TutorialModal.module.css';
+
+export function useTutorialModalSessionState(params: {
+  readonly open: boolean;
+  readonly activeTutorialChapterId: string | null | undefined;
+  readonly catalog: ResolvedTutorialCatalog | undefined;
+  readonly ensureTutorialCatalogLoaded: (() => void) | undefined;
+}) {
+  const { open, activeTutorialChapterId, catalog, ensureTutorialCatalogLoaded } = params;
+  const openSessionKey = open ? (activeTutorialChapterId ?? '__open__') : null;
+  const [prevOpenSessionKey, setPrevOpenSessionKey] = useState<string | null>(null);
+  const [selectedChapterId, setSelectedChapterId] = useState<string | null>(null);
+  const [stepIndex, setStepIndex] = useState(0);
+  const [mobileRailOpen, setMobileRailOpen] = useState(false);
+  const [suppressAutoOpenChecked, setSuppressAutoOpenChecked] = useState(true);
+
+  useEffect(() => {
+    if (open) {
+      ensureTutorialCatalogLoaded?.();
+    }
+  }, [open, ensureTutorialCatalogLoaded]);
+
+  if (openSessionKey !== prevOpenSessionKey) {
+    setPrevOpenSessionKey(openSessionKey);
+    if (open && catalog) {
+      setSelectedChapterId(resolveInitialTutorialChapterId(catalog, activeTutorialChapterId));
+      setStepIndex(0);
+      setMobileRailOpen(false);
+      setSuppressAutoOpenChecked(true);
+    }
+  } else if (open && catalog && catalog.chapters.length > 0 && selectedChapterId === null) {
+    setSelectedChapterId(resolveInitialTutorialChapterId(catalog, activeTutorialChapterId));
+  }
+
+  return {
+    selectedChapterId,
+    setSelectedChapterId,
+    stepIndex,
+    setStepIndex,
+    mobileRailOpen,
+    setMobileRailOpen,
+    suppressAutoOpenChecked,
+    setSuppressAutoOpenChecked,
+  };
+}
 
 export function isStepKeyInteractiveElement(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) {

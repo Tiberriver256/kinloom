@@ -3,6 +3,7 @@ import type React from 'react';
 import { useCallback, useRef, useState } from 'react';
 import { useArchiveData } from '../context/ArchiveDataContext.js';
 import { cx } from '../lib/cx.js';
+import { formatDurationSeconds } from '../lib/formatDuration.js';
 import { buildNarrativeAudioDownload } from '../lib/narrativeAudioDownload.js';
 import audioPluginStyles from '../plugins/narrativeAudioPlugin.module.css';
 import { useKinloomPlugins } from '../plugins/PluginContext.js';
@@ -12,7 +13,7 @@ import { ArchivalImage, resolveAssetUrl } from './Atoms.js';
 import atomStyles from './Atoms.module.css';
 import mediaGalleryStyles from './MediaGallery.module.css';
 
-export { ArchivalPdfViewer, supportsInlinePdfViewer };
+export { ArchivalPdfViewer, formatDurationSeconds, supportsInlinePdfViewer };
 
 const BANNED_ALT_LEAD_IN = /^(?:this\s+is\s+(?:an?\s+)?)?(?:image|photo|picture)\s+of\s+/i;
 
@@ -85,16 +86,6 @@ export function isPdfMedia(media: MediaItem): boolean {
     return true;
   }
   return getLowerExtension(media.file) === 'pdf';
-}
-
-export function formatDurationSeconds(seconds: number | null | undefined): string | null {
-  if (seconds === null || seconds === undefined || !Number.isFinite(seconds) || seconds < 0) {
-    return null;
-  }
-  const total = Math.round(seconds);
-  const mins = Math.floor(total / 60);
-  const secs = total % 60;
-  return `${mins}:${String(secs).padStart(2, '0')}`;
 }
 
 export function formatAudioTimecode(seconds: number | null | undefined): string {

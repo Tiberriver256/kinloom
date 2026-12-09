@@ -33,7 +33,7 @@ function hasModuleSideEffects(rawId: string): boolean | undefined {
   if (/\.css(?:$|\?)/.test(id)) {
     return true;
   }
-  if (id.includes('/packages/core/dist/')) {
+  if (id.includes('/packages/core/dist/') || id.includes('/packages/ui/dist/')) {
     return false;
   }
   return undefined;

@@ -5,7 +5,7 @@ import { useArchiveData } from '../../context/ArchiveDataContext.js';
 import { useOptionalOnboarding } from '../../context/OnboardingContext.js';
 import { useDialogFocusTrap } from '../../hooks/useDialogFocusTrap.js';
 import { cx } from '../../lib/cx.js';
-import { resolveInitialTutorialChapterId, type TutorialMediaDisplayMode } from '../../lib/tutorialModel.js';
+import type { TutorialMediaDisplayMode } from '../../lib/tutorialModel.js';
 import styles from './TutorialModal.module.css';
 import {
   findNextIncompleteChapterId,
@@ -17,6 +17,7 @@ import {
   TutorialModalHeader,
   TutorialStepStage,
   useTutorialDialogListeners,
+  useTutorialModalSessionState,
 } from './TutorialModalParts.js';
 
 export interface TutorialModalProps {
@@ -35,26 +36,26 @@ export const TutorialModal: React.FC<TutorialModalProps> = ({ reducedMotionOverr
     [onboarding?.state.completed_chapter_ids]
   );
 
-  const openSessionKey = open ? (onboarding?.activeTutorialChapterId ?? '__open__') : null;
-  const [prevOpenSessionKey, setPrevOpenSessionKey] = useState<string | null>(null);
-  const [selectedChapterId, setSelectedChapterId] = useState<string | null>(null);
-  const [stepIndex, setStepIndex] = useState(0);
-  const [mobileRailOpen, setMobileRailOpen] = useState(false);
-  const [suppressAutoOpenChecked, setSuppressAutoOpenChecked] = useState(true);
+  const {
+    selectedChapterId,
+    setSelectedChapterId,
+    stepIndex,
+    setStepIndex,
+    mobileRailOpen,
+    setMobileRailOpen,
+    suppressAutoOpenChecked,
+    setSuppressAutoOpenChecked,
+  } = useTutorialModalSessionState({
+    open,
+    activeTutorialChapterId: onboarding?.activeTutorialChapterId,
+    catalog,
+    ensureTutorialCatalogLoaded: onboarding?.ensureTutorialCatalogLoaded,
+  });
+
   const [stageModeOverride, setStageModeOverride] = useState<{
     readonly key: string;
     readonly kind: TutorialMediaDisplayMode['kind'];
   } | null>(null);
-
-  if (openSessionKey !== prevOpenSessionKey) {
-    setPrevOpenSessionKey(openSessionKey);
-    if (open && catalog) {
-      setSelectedChapterId(resolveInitialTutorialChapterId(catalog, onboarding?.activeTutorialChapterId));
-      setStepIndex(0);
-      setMobileRailOpen(false);
-      setSuppressAutoOpenChecked(true);
-    }
-  }
 
   const shellRef = useRef<HTMLDivElement | null>(null);
   const stageRef = useRef<HTMLElement | null>(null);
@@ -104,24 +105,26 @@ export const TutorialModal: React.FC<TutorialModalProps> = ({ reducedMotionOverr
     handleCloseRef.current = handleClose;
   }, [handleClose]);
 
+  const { activeChapter, activeStep } = derived;
+  const isDialogRendered = Boolean(open && onboarding && catalog && activeChapter && activeStep);
+
   const dialogRef = useDialogFocusTrap<HTMLDialogElement>({
-    open,
+    open: isDialogRendered,
     onClose: handleClose,
     initialFocusRef: shellRef,
   });
 
   useTutorialDialogListeners({
-    open,
+    open: isDialogRendered,
     dialogRef,
     shellRef,
     clampedStepIndex: derived.clampedStepIndex,
-    activeChapterStepsLength: derived.activeChapter?.steps.length ?? 0,
+    activeChapterStepsLength: activeChapter?.steps.length ?? 0,
     setStepIndex,
     handleCloseRef,
   });
 
-  const { activeChapter, activeStep } = derived;
-  if (!open || !onboarding || !catalog || !activeChapter || !activeStep) {
+  if (!isDialogRendered || !onboarding || !catalog || !activeChapter || !activeStep) {
     return null;
   }
 

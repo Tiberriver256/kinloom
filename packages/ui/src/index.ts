@@ -381,12 +381,8 @@ export type {
 export {
   KinloomPluginProvider,
   PluginSlot,
-  RESERVED_UI_ROUTE_PATHS,
-  resolveDynamicPluginOnboardingSteps,
-  resolveDynamicPluginTutorialChapters,
   useKinloomPluginContext,
   useKinloomPlugins,
-  validateAndCompileUiPlugins,
 } from './plugins/PluginContext.js';
 export type { RecipesUiPluginOptions } from './plugins/recipesPlugin.js';
 export { createRecipesUiPlugin, RECIPES_UI_PLUGIN_ID } from './plugins/recipesPlugin.js';
@@ -412,6 +408,12 @@ export type {
   KinloomUiPluginSlots,
   OnboardingRole,
 } from './plugins/types.js';
+export {
+  RESERVED_UI_ROUTE_PATHS,
+  resolveDynamicPluginOnboardingSteps,
+  resolveDynamicPluginTutorialChapters,
+  validateAndCompileUiPlugins,
+} from './plugins/validatePlugins.js';
 export {
   createWebMcpPlugin,
   WEBMCP_UI_PLUGIN_ID,

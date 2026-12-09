@@ -335,10 +335,7 @@ export function formatGenerationLabel(genIndex: number): string {
   return `Gen\u00A0${formatGenerationNumeral(genIndex + 1)}`;
 }
 
-export function isRedactedLivingPlaceholder(person: Pick<Person, 'is_living' | 'full_name'>): boolean {
-  const trimmed = person.full_name.trim();
-  return (person.is_living && trimmed === '') || trimmed === 'Living';
-}
+export { isRedactedLivingPlaceholder } from '../redactedLiving.js';
 
 export function isDirectAncestorOrPivot(person: Pick<Person, 'lineage_group'>): boolean {
   return person.lineage_group === 'ancestor' || person.lineage_group === 'pivot_ancestor';

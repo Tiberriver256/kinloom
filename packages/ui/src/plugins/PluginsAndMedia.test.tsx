@@ -13,8 +13,8 @@ import type {
 } from '../components/wiki/entityForms/fieldTypes.js';
 import { ArchiveProvider } from '../context/ArchiveProvider.js';
 import { KinloomApp } from '../KinloomApp.js';
-import { validateAndCompileUiPlugins } from './PluginContext.js';
 import type { KinloomUiPlugin } from './types.js';
+import { validateAndCompileUiPlugins } from './validatePlugins.js';
 
 const PluginSourceEditFields: React.FC<EntityEditFieldProps> = ({ draft, updateField }) => (
   <label>

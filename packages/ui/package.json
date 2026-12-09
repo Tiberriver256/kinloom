@@ -31,6 +31,10 @@
       "types": "./dist/plugins/bookPublishingPlugin.d.ts",
       "import": "./dist/plugins/bookPublishingPlugin.js"
     },
+    "./plugins/narrativeAudioPlugin": {
+      "types": "./dist/plugins/narrativeAudioPlugin.d.ts",
+      "import": "./dist/plugins/narrativeAudioPlugin.js"
+    },
     "./plugins/observabilityStatsPlugin": {
       "types": "./dist/plugins/observabilityStatsPlugin.d.ts",
       "import": "./dist/plugins/observabilityStatsPlugin.js"

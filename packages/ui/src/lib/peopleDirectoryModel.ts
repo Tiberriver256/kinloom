@@ -9,7 +9,7 @@ import type {
   ResidenceSpan,
 } from '@kinloom/core';
 import { fastLocaleCompare, resolveDefaultBranchId } from '@kinloom/core';
-import { isRedactedLivingPlaceholder } from './tree/types.js';
+import { isRedactedLivingPlaceholder } from './redactedLiving.js';
 
 export type PeopleDirectoryView = 'era' | 'az';
 

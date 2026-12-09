@@ -25,6 +25,7 @@ export * from './domain/geoMap.js';
 export * from './domain/kinshipFinder.js';
 export * from './domain/mapJourney.js';
 export * from './domain/narratives.js';
+export * from './domain/personThumbs.js';
 export * from './domain/publicDisplay.js';
 export * from './domain/radarEngine.js';
 export * from './domain/radarGeometry.js';

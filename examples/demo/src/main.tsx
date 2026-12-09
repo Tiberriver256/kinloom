@@ -1,13 +1,7 @@
 // Side-effect CSS import for Kinloom archival styles and design tokens.
 import '@kinloom/ui/styles/archival.css';
-import type { ArchiveDataSource } from '@kinloom/core';
 import type { KinloomUiPlugin } from '@kinloom/ui';
-import {
-  createNarrativeAudioPlugin,
-  createStaticArchiveDataSource,
-  installGlobalErrorHandlers,
-  KinloomApp,
-} from '@kinloom/ui';
+import { createStaticArchiveDataSource, installGlobalErrorHandlers, KinloomApp } from '@kinloom/ui';
 import React from 'react';
 import ReactDOM from 'react-dom/client';
 import { demoSiteConfig } from './generated/siteConfig.js';
@@ -59,22 +53,27 @@ function isAllPluginsEnabled(): boolean {
 }
 
 async function bootstrap(container: Element): Promise<void> {
-  const narrativeAudioPlugin = createNarrativeAudioPlugin();
   const backendMode = resolveBackendMode();
 
-  const dataSource: ArchiveDataSource =
+  const [dataSource, narrativeAudioMod] = await Promise.all([
     backendMode === 'http'
-      ? (await import('@kinloom/ui/adapters/httpWikiDataSource')).createHttpWikiDataSource({
-          apiBaseUrl: '',
-          assetBaseUrl: import.meta.env.BASE_URL,
-          fetchImpl: (input, init) => globalThis.fetch(input, init),
-        })
-      : createStaticArchiveDataSource(import.meta.env.BASE_URL, (input, init) =>
-          globalThis.fetch(input, init)
-        );
+      ? import('@kinloom/ui/adapters/httpWikiDataSource').then((mod) =>
+          mod.createHttpWikiDataSource({
+            apiBaseUrl: '',
+            assetBaseUrl: import.meta.env.BASE_URL,
+            fetchImpl: (input, init) => globalThis.fetch(input, init),
+          })
+        )
+      : Promise.resolve(
+          createStaticArchiveDataSource(import.meta.env.BASE_URL, (input, init) =>
+            globalThis.fetch(input, init)
+          )
+        ),
+    import('@kinloom/ui/plugins/narrativeAudioPlugin'),
+  ]);
 
   const hasStaticBook = typeof __DEMO_HAS_STATIC_BOOK__ === 'boolean' && __DEMO_HAS_STATIC_BOOK__;
-  const plugins: KinloomUiPlugin[] = [narrativeAudioPlugin];
+  const plugins: KinloomUiPlugin[] = [narrativeAudioMod.createNarrativeAudioPlugin()];
   if (backendMode === 'static' && !isAllPluginsEnabled() && hasStaticBook) {
     const { createBookPublishingPlugin, createStaticBookPublishingClient } = await import(
       '@kinloom/ui/plugins/bookPublishingPlugin'
