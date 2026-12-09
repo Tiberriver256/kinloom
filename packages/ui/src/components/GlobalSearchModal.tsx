@@ -16,6 +16,7 @@ import { type RecentlyViewedItem, readRecentlyViewed } from '../browser/recently
 import { useArchiveData } from '../context/ArchiveDataContext.js';
 import { useArchiveUi } from '../context/ArchiveUiContext.js';
 import { useDialogFocusTrap } from '../hooks/useDialogFocusTrap.js';
+import { buildAccessibleName } from '../lib/accessibleName.js';
 import { cx, joinClasses } from '../lib/cx.js';
 import { isSearchableQuery, searchNavNext, searchNavPrev, searchNavReset } from '../lib/searchNavigation.js';
 import {
@@ -281,7 +282,7 @@ export const GlobalSearchModal: React.FC = () => {
               cx(controlStyles, 'pill-btn'),
               cx(searchModalStyles, 'global-search-close-btn')
             )}
-            aria-label="Close search"
+            aria-label={buildAccessibleName('Close search', 'Esc')}
             onClick={closeSearch}
           >
             <kbd

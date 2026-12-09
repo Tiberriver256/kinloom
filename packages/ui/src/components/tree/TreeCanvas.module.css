@@ -68,11 +68,13 @@
   stroke-width: 2px;
 }
 
-.tree-canvas:global(.has-selection) :global(.tree-node-card) {
+.tree-canvas:global(.has-selection) :global(.tree-node-card),
+.tree-canvas:global(.has-selection) :global(.tree-node-card-monogram) {
   opacity: 0.16;
 }
 
-.tree-canvas:global(.has-selection) :global(.tree-node-card):global(.is-lit) {
+.tree-canvas:global(.has-selection) :global(.tree-node-card):global(.is-lit),
+.tree-canvas:global(.has-selection) :global(.tree-node-card-monogram):global(.is-lit) {
   opacity: 1;
 }
 

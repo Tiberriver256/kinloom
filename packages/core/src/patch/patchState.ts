@@ -14,6 +14,7 @@ import type {
   ResidenceSpan,
   SourceRecord,
 } from '../schemas/entities.js';
+import { deriveKinshipEdgeId } from '../schemas/pureHelpers.js';
 import type { EntityPayload, EntityType, RevisionAction } from '../schemas/revisions.js';
 
 export interface BundlePatchMutation {
@@ -46,6 +47,11 @@ export interface BundleIndexMemo {
   livingIds: Set<string> | null;
   eventsIdxById: Map<string, number> | null;
   placesById: Map<string, Place> | null;
+  placesIdxById: Map<string, number> | null;
+  sourcesIdxById: Map<string, number> | null;
+  kinshipIdxById: Map<string, number> | null;
+  mediaIdxById: Map<string, number> | null;
+  narrativesIdxById: Map<string, number> | null;
   publicLivingPatternComputed: boolean;
   publicLivingPattern: RegExp | null;
 }
@@ -60,6 +66,11 @@ function getOrCreateBundleMemo(bundle: ArchiveBundle): BundleIndexMemo {
       livingIds: null,
       eventsIdxById: null,
       placesById: null,
+      placesIdxById: null,
+      sourcesIdxById: null,
+      kinshipIdxById: null,
+      mediaIdxById: null,
+      narrativesIdxById: null,
       publicLivingPatternComputed: false,
       publicLivingPattern: null,
     };
@@ -70,6 +81,24 @@ function getOrCreateBundleMemo(bundle: ArchiveBundle): BundleIndexMemo {
 
 export function attachBundleIndexMemo(bundle: ArchiveBundle, memo: BundleIndexMemo): void {
   bundleIndexCache.set(bundle, memo);
+}
+
+export function setTombstone<T>(arr: T[], idx: number): void {
+  (arr as Array<T | undefined>)[idx] = undefined;
+}
+
+export function compactInPlace<T>(arr: T[]): void {
+  let write = 0;
+  for (let read = 0; read < arr.length; read += 1) {
+    const item = arr[read];
+    if (item !== undefined) {
+      if (write !== read) {
+        arr[write] = item;
+      }
+      write += 1;
+    }
+  }
+  arr.length = write;
 }
 
 export interface PatchWorkingState {
@@ -120,6 +149,14 @@ export interface PatchWorkingState {
   readonly placesBeforeMutation: Map<string, Place>;
   placesMutated: boolean;
   mediaMutated: boolean;
+  peopleHasDeletions: boolean;
+  eventsHasDeletions: boolean;
+  eventsOrderDirty: boolean;
+  placesHasDeletions: boolean;
+  sourcesHasDeletions: boolean;
+  kinshipHasDeletions: boolean;
+  mediaHasDeletions: boolean;
+  narrativesHasDeletions: boolean;
   readonly mutatedPlaceIds: Set<string>;
   readonly newlyLivingPersonIds: Set<string>;
   readonly newlyLivingNamesById: Map<
@@ -133,6 +170,13 @@ export interface PatchWorkingState {
   ensureEventsIndex(forMutation?: boolean): Map<string, number>;
   invalidateEventsIndex(): void;
   ensurePlacesById(forMutation?: boolean): Map<string, Place>;
+  ensurePlacesIndex(forMutation?: boolean): Map<string, number>;
+  ensureSourcesIndex(forMutation?: boolean): Map<string, number>;
+  ensureKinshipIndex(forMutation?: boolean): Map<string, number>;
+  ensureMediaIndex(forMutation?: boolean): Map<string, number>;
+  invalidateMediaIndex(): void;
+  ensureNarrativesIndex(forMutation?: boolean): Map<string, number>;
+  finalizeCollections(): void;
   markLivingPatternDirty(): void;
   getLivingPattern(): RegExp | null;
   getUnlinkedLivingPattern(): RegExp | null;
@@ -174,12 +218,35 @@ export function createPatchWorkingState(
   let peopleIdxById: Map<string, number> | null = baseMemo.peopleIdxById;
   let livingIds: Set<string> | null = baseMemo.livingIds;
   let peopleIndexCloned = false;
+  let livingIdsCloned = false;
+  let peopleStructurallyMutated = false;
 
   let eventsIdxById: Map<string, number> | null = baseMemo.eventsIdxById;
   let eventsIndexCloned = false;
+  let eventsStructurallyMutated = false;
 
   let placesById: Map<string, Place> | null = baseMemo.placesById;
+  let placesByIdCloned = false;
+
+  let placesIdxById: Map<string, number> | null = baseMemo.placesIdxById;
   let placesIndexCloned = false;
+  let placesIndexStructurallyMutated = false;
+
+  let sourcesIdxById: Map<string, number> | null = baseMemo.sourcesIdxById;
+  let sourcesIndexCloned = false;
+  let sourcesStructurallyMutated = false;
+
+  let kinshipIdxById: Map<string, number> | null = baseMemo.kinshipIdxById;
+  let kinshipIndexCloned = false;
+  let kinshipStructurallyMutated = false;
+
+  let mediaIdxById: Map<string, number> | null = baseMemo.mediaIdxById;
+  let mediaIndexCloned = false;
+  let mediaStructurallyMutated = false;
+
+  let narrativesIdxById: Map<string, number> | null = baseMemo.narrativesIdxById;
+  let narrativesIndexCloned = false;
+  let narrativesStructurallyMutated = false;
 
   const extraLivingNames: string[] = [];
   if (options?.livingNames) {
@@ -201,11 +268,14 @@ export function createPatchWorkingState(
     { full_name: string; given_name: string; surname: string; alt_names: string[] }
   >();
 
-  const buildLivingNameSources = (): Pick<Person, 'is_living' | 'full_name' | 'alt_names'>[] => {
+  const buildLivingNameSources = (
+    hasDeletions: boolean
+  ): Pick<Person, 'is_living' | 'full_name' | 'alt_names'>[] => {
+    const activePeople = hasDeletions ? people.filter((p): p is Person => p !== undefined) : people;
     if (extraLivingNames.length === 0 && newlyLivingNamesById.size === 0) {
-      return people;
+      return activePeople;
     }
-    const combined: Pick<Person, 'is_living' | 'full_name' | 'alt_names'>[] = [...people];
+    const combined: Pick<Person, 'is_living' | 'full_name' | 'alt_names'>[] = [...activePeople];
     if (extraLivingNames.length > 0) {
       combined.push({ is_living: true, full_name: '', alt_names: extraLivingNames });
     }
@@ -336,6 +406,14 @@ export function createPatchWorkingState(
     placesBeforeMutation: new Map<string, Place>(),
     placesMutated: false,
     mediaMutated: false,
+    peopleHasDeletions: false,
+    eventsHasDeletions: false,
+    eventsOrderDirty: false,
+    placesHasDeletions: false,
+    sourcesHasDeletions: false,
+    kinshipHasDeletions: false,
+    mediaHasDeletions: false,
+    narrativesHasDeletions: false,
     mutatedPlaceIds: new Set<string>(),
     newlyLivingPersonIds: new Set<string>(),
     newlyLivingNamesById,
@@ -344,28 +422,52 @@ export function createPatchWorkingState(
 
     ensurePeopleIndex(forMutation = false) {
       if (peopleIdxById === null || livingIds === null) {
-        const idxMap = new Map<string, number>();
-        const livSet = new Set<string>();
-        people.forEach((p, i) => {
-          idxMap.set(p.id, i);
-          if (p.is_living) {
+        const needIdx = peopleIdxById === null;
+        const needLiving = livingIds === null;
+        const idxMap = peopleIdxById ?? new Map<string, number>();
+        const livSet = livingIds ?? new Set<string>();
+        for (let i = 0; i < people.length; i += 1) {
+          const p = people[i];
+          if (p === undefined) {
+            continue;
+          }
+          if (needIdx) {
+            idxMap.set(p.id, i);
+          }
+          if (needLiving && p.is_living) {
             livSet.add(p.id);
           }
-        });
+        }
         peopleIdxById = idxMap;
         livingIds = livSet;
-        if (!peopleCloned) {
-          baseMemo.peopleIdxById = peopleIdxById;
-          baseMemo.livingIds = livingIds;
-          peopleIndexCloned = false;
+        if (!peopleCloned && !peopleStructurallyMutated) {
+          if (needIdx) {
+            baseMemo.peopleIdxById = peopleIdxById;
+            peopleIndexCloned = false;
+          }
+          if (needLiving) {
+            baseMemo.livingIds = livingIds;
+            livingIdsCloned = false;
+          }
         } else {
-          peopleIndexCloned = true;
+          if (needIdx) {
+            peopleIndexCloned = true;
+          }
+          if (needLiving) {
+            livingIdsCloned = true;
+          }
         }
       }
-      if (forMutation && !peopleIndexCloned) {
-        peopleIdxById = new Map(peopleIdxById);
-        livingIds = new Set(livingIds);
-        peopleIndexCloned = true;
+      if (forMutation) {
+        peopleStructurallyMutated = true;
+        if (!peopleIndexCloned) {
+          peopleIdxById = new Map(peopleIdxById);
+          peopleIndexCloned = true;
+        }
+        if (!livingIdsCloned) {
+          livingIds = new Set(livingIds);
+          livingIdsCloned = true;
+        }
       }
       return { idxById: peopleIdxById, living: livingIds };
     },
@@ -373,20 +475,26 @@ export function createPatchWorkingState(
     ensureEventsIndex(forMutation = false) {
       if (eventsIdxById === null) {
         const idxMap = new Map<string, number>();
-        events.forEach((ev, i) => {
-          idxMap.set(ev.id, i);
-        });
+        for (let i = 0; i < events.length; i += 1) {
+          const ev = events[i];
+          if (ev !== undefined) {
+            idxMap.set(ev.id, i);
+          }
+        }
         eventsIdxById = idxMap;
-        if (!eventsCloned) {
+        if (!eventsCloned && !eventsStructurallyMutated) {
           baseMemo.eventsIdxById = eventsIdxById;
           eventsIndexCloned = false;
         } else {
           eventsIndexCloned = true;
         }
       }
-      if (forMutation && !eventsIndexCloned) {
-        eventsIdxById = new Map(eventsIdxById);
-        eventsIndexCloned = true;
+      if (forMutation) {
+        eventsStructurallyMutated = true;
+        if (!eventsIndexCloned) {
+          eventsIdxById = new Map(eventsIdxById);
+          eventsIndexCloned = true;
+        }
       }
       return eventsIdxById;
     },
@@ -394,27 +502,227 @@ export function createPatchWorkingState(
     invalidateEventsIndex() {
       eventsIdxById = null;
       eventsIndexCloned = false;
+      eventsStructurallyMutated = true;
     },
 
     ensurePlacesById(forMutation = false) {
       if (placesById === null) {
         const map = new Map<string, Place>();
         for (const pl of places) {
-          map.set(pl.id, pl);
+          if (pl !== undefined) {
+            map.set(pl.id, pl);
+          }
         }
         placesById = map;
         if (!this.placesMutated && !placesCloned) {
           baseMemo.placesById = placesById;
+          placesByIdCloned = false;
+        } else {
+          placesByIdCloned = true;
+        }
+      }
+      if (forMutation && !placesByIdCloned) {
+        placesById = new Map(placesById);
+        placesByIdCloned = true;
+      }
+      return placesById;
+    },
+
+    ensurePlacesIndex(forMutation = false) {
+      if (placesIdxById === null) {
+        const idxMap = new Map<string, number>();
+        for (let i = 0; i < places.length; i += 1) {
+          const pl = places[i];
+          if (pl !== undefined) {
+            idxMap.set(pl.id, i);
+          }
+        }
+        placesIdxById = idxMap;
+        if (!placesIndexStructurallyMutated) {
+          baseMemo.placesIdxById = placesIdxById;
           placesIndexCloned = false;
         } else {
           placesIndexCloned = true;
         }
       }
-      if (forMutation && !placesIndexCloned) {
-        placesById = new Map(placesById);
-        placesIndexCloned = true;
+      if (forMutation) {
+        placesIndexStructurallyMutated = true;
+        if (!placesIndexCloned) {
+          placesIdxById = new Map(placesIdxById);
+          placesIndexCloned = true;
+        }
       }
-      return placesById;
+      return placesIdxById;
+    },
+
+    ensureSourcesIndex(forMutation = false) {
+      if (sourcesIdxById === null) {
+        const idxMap = new Map<string, number>();
+        for (let i = 0; i < sources.length; i += 1) {
+          const src = sources[i];
+          if (src !== undefined) {
+            idxMap.set(src.id, i);
+          }
+        }
+        sourcesIdxById = idxMap;
+        if (!sourcesStructurallyMutated) {
+          baseMemo.sourcesIdxById = sourcesIdxById;
+          sourcesIndexCloned = false;
+        } else {
+          sourcesIndexCloned = true;
+        }
+      }
+      if (forMutation) {
+        sourcesStructurallyMutated = true;
+        if (!sourcesIndexCloned) {
+          sourcesIdxById = new Map(sourcesIdxById);
+          sourcesIndexCloned = true;
+        }
+      }
+      return sourcesIdxById;
+    },
+
+    ensureKinshipIndex(forMutation = false) {
+      if (kinshipIdxById === null) {
+        const idxMap = new Map<string, number>();
+        for (let i = 0; i < kinship.length; i += 1) {
+          const edge = kinship[i];
+          if (edge !== undefined) {
+            idxMap.set(deriveKinshipEdgeId(edge), i);
+          }
+        }
+        kinshipIdxById = idxMap;
+        if (!kinshipStructurallyMutated) {
+          baseMemo.kinshipIdxById = kinshipIdxById;
+          kinshipIndexCloned = false;
+        } else {
+          kinshipIndexCloned = true;
+        }
+      }
+      if (forMutation) {
+        kinshipStructurallyMutated = true;
+        if (!kinshipIndexCloned) {
+          kinshipIdxById = new Map(kinshipIdxById);
+          kinshipIndexCloned = true;
+        }
+      }
+      return kinshipIdxById;
+    },
+
+    ensureMediaIndex(forMutation = false) {
+      if (mediaIdxById === null) {
+        const idxMap = new Map<string, number>();
+        for (let i = 0; i < media.length; i += 1) {
+          const item = media[i];
+          if (item !== undefined) {
+            idxMap.set(item.id, i);
+          }
+        }
+        mediaIdxById = idxMap;
+        if (!mediaStructurallyMutated) {
+          baseMemo.mediaIdxById = mediaIdxById;
+          mediaIndexCloned = false;
+        } else {
+          mediaIndexCloned = true;
+        }
+      }
+      if (forMutation) {
+        mediaStructurallyMutated = true;
+        if (!mediaIndexCloned) {
+          mediaIdxById = new Map(mediaIdxById);
+          mediaIndexCloned = true;
+        }
+      }
+      return mediaIdxById;
+    },
+
+    invalidateMediaIndex() {
+      mediaIdxById = null;
+      mediaIndexCloned = false;
+      mediaStructurallyMutated = true;
+    },
+
+    ensureNarrativesIndex(forMutation = false) {
+      if (narrativesIdxById === null) {
+        const idxMap = new Map<string, number>();
+        const list = this.narratives;
+        if (list) {
+          for (let i = 0; i < list.length; i += 1) {
+            const nar = list[i];
+            if (nar !== undefined) {
+              idxMap.set(nar.id, i);
+            }
+          }
+        }
+        narrativesIdxById = idxMap;
+        if (!narrativesStructurallyMutated) {
+          baseMemo.narrativesIdxById = narrativesIdxById;
+          narrativesIndexCloned = false;
+        } else {
+          narrativesIndexCloned = true;
+        }
+      }
+      if (forMutation) {
+        narrativesStructurallyMutated = true;
+        if (!narrativesIndexCloned) {
+          narrativesIdxById = new Map(narrativesIdxById);
+          narrativesIndexCloned = true;
+        }
+      }
+      return narrativesIdxById;
+    },
+
+    finalizeCollections() {
+      if (this.peopleHasDeletions) {
+        compactInPlace(people);
+        this.peopleHasDeletions = false;
+        peopleIdxById = null;
+        peopleIndexCloned = false;
+        peopleStructurallyMutated = true;
+      }
+      if (this.eventsHasDeletions) {
+        compactInPlace(events);
+        this.eventsHasDeletions = false;
+        this.invalidateEventsIndex();
+      }
+      if (this.eventsOrderDirty) {
+        events.sort(compareArchiveEvents);
+        this.eventsOrderDirty = false;
+        this.invalidateEventsIndex();
+      }
+      if (this.placesHasDeletions) {
+        compactInPlace(places);
+        this.placesHasDeletions = false;
+        placesIdxById = null;
+        placesIndexCloned = false;
+        placesIndexStructurallyMutated = true;
+      }
+      if (this.sourcesHasDeletions) {
+        compactInPlace(sources);
+        this.sourcesHasDeletions = false;
+        sourcesIdxById = null;
+        sourcesIndexCloned = false;
+        sourcesStructurallyMutated = true;
+      }
+      if (this.kinshipHasDeletions) {
+        compactInPlace(kinship);
+        this.kinshipHasDeletions = false;
+        kinshipIdxById = null;
+        kinshipIndexCloned = false;
+        kinshipStructurallyMutated = true;
+      }
+      if (this.mediaHasDeletions) {
+        compactInPlace(media);
+        this.mediaHasDeletions = false;
+        this.invalidateMediaIndex();
+      }
+      if (this.narrativesHasDeletions && narratives) {
+        compactInPlace(narratives);
+        this.narrativesHasDeletions = false;
+        narrativesIdxById = null;
+        narrativesIndexCloned = false;
+        narrativesStructurallyMutated = true;
+      }
     },
 
     markLivingPatternDirty() {
@@ -427,12 +735,14 @@ export function createPatchWorkingState(
         return null;
       }
       if (livingPatternDirty) {
-        const sources = buildLivingNameSources();
+        const sources = buildLivingNameSources(this.peopleHasDeletions);
         cachedLivingPattern = compileLivingNamePattern(collectLivingNames(sources));
         livingPatternDirty = false;
         if (
           !peopleCloned &&
+          !peopleStructurallyMutated &&
           !peopleIndexCloned &&
+          !livingIdsCloned &&
           extraLivingNames.length === 0 &&
           newlyLivingNamesById.size === 0
         ) {
@@ -448,14 +758,16 @@ export function createPatchWorkingState(
         return null;
       }
       if (unlinkedLivingPatternDirty) {
-        const sources = buildLivingNameSources();
+        const sources = buildLivingNameSources(this.peopleHasDeletions);
         const allNames = collectLivingNames(sources);
         if (livingPatternDirty) {
           cachedLivingPattern = compileLivingNamePattern(allNames);
           livingPatternDirty = false;
           if (
             !peopleCloned &&
+            !peopleStructurallyMutated &&
             !peopleIndexCloned &&
+            !livingIdsCloned &&
             extraLivingNames.length === 0 &&
             newlyLivingNamesById.size === 0
           ) {
@@ -486,26 +798,16 @@ export function createPatchWorkingState(
         livingIds,
         eventsIdxById,
         placesById,
+        placesIdxById,
+        sourcesIdxById,
+        kinshipIdxById,
+        mediaIdxById,
+        narrativesIdxById,
         publicLivingPatternComputed: canCachePattern,
         publicLivingPattern: canCachePattern ? cachedLivingPattern : null,
       };
     },
   };
-}
-
-export function binarySearchEventInsertIndex(events: readonly ArchiveEvent[], target: ArchiveEvent): number {
-  let lo = 0;
-  let hi = events.length;
-  while (lo < hi) {
-    const mid = (lo + hi) >>> 1;
-    const midEv = events[mid];
-    if (midEv && compareArchiveEvents(midEv, target) <= 0) {
-      lo = mid + 1;
-    } else {
-      hi = mid;
-    }
-  }
-  return lo;
 }
 
 export function arraysEqualStrings(
@@ -532,14 +834,19 @@ export function updateUncitedKey(
   entityId: string,
   hasPrimarySource: boolean | undefined,
   deleted: boolean,
-  state?: Pick<PatchWorkingState, 'previousBundle' | 'markUncitedChanged'>
+  state?: Pick<PatchWorkingState, 'previousBundle' | 'markUncitedChanged' | 'hasUncitedChanges'>
 ): void {
   if (entityType === 'kinship_edge') {
     return;
   }
   const shouldBeUncited = !deleted && hasPrimarySource === false;
-  // Fast short-circuit when the previous bundle had zero uncited entities and this mutation is cited!
-  if (!shouldBeUncited && state && !state.previousBundle.meta.uncited_entity_keys) {
+  // Fast short-circuit when the previous bundle had zero uncited entities, none were added in this batch, and this mutation is cited!
+  if (
+    !shouldBeUncited &&
+    state &&
+    !state.previousBundle.meta.uncited_entity_keys &&
+    !state.hasUncitedChanges()
+  ) {
     return;
   }
   const key = `${entityType}:${entityId}`;

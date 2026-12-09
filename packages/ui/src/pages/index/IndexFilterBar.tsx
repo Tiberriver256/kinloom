@@ -357,7 +357,6 @@ export const IndexFilterBar: React.FC<IndexFilterBarProps> = ({
                 ref={filtersCloseBtnRef}
                 type="button"
                 className={cx(indexStyles, 'index-filters-sheet-close')}
-                aria-label="Close filters"
                 onClick={() => {
                   onSetMobileFiltersOpen(false);
                   filtersTriggerRef.current?.focus();

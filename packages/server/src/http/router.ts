@@ -9,6 +9,7 @@ import { AdminDocsService } from '../services/adminDocsService.js';
 import { AdminService } from '../services/adminService.js';
 import { AuthService } from '../services/authService.js';
 import { BundleReadService } from '../services/bundleReadService.js';
+import { CalendarService } from '../services/calendarService.js';
 import { ChangelogService } from '../services/changelogService.js';
 import { MediaService } from '../services/mediaService.js';
 import { PluginSettingsService } from '../services/pluginSettingsService.js';
@@ -41,6 +42,8 @@ import { assertValidPluginNamespace, validateRegisteredPluginDatabases } from '.
 import { RecentErrorRingBuffer } from './recentErrorBuffer.js';
 import { createAdminRouteHandler } from './routes/adminRoutes.js';
 import { createAuthRouteHandler } from './routes/authRoutes.js';
+import { createBootstrapRouteHandler } from './routes/bootstrapRoutes.js';
+import { createCalendarRouteHandler } from './routes/calendarRoutes.js';
 import { createInviteRouteHandler } from './routes/inviteRoutes.js';
 import { createMediaAndTalkRouteHandler } from './routes/mediaAndTalkRoutes.js';
 import { createPrivacyAndOgRouteHandler } from './routes/privacyAndOgRoutes.js';
@@ -61,6 +64,7 @@ export interface KinloomServerConfig {
   siteConfig: KinloomSiteConfig;
   ports: KinloomServerPorts;
   sessionSecret: string;
+  previousSessionSecret?: string | undefined;
   mode?: 'private' | 'public';
   hasReadings?: boolean;
   hasMediaChecklist?: boolean;
@@ -119,12 +123,14 @@ function pluginMethodsOverlap(methodA: string, methodB: string): boolean {
 
 export const RESERVED_SERVER_ROUTE_PREFIXES: readonly string[] = [
   '/api/health',
+  '/api/bootstrap',
   '/api/site-config',
   '/api/bundle',
   '/api/entities',
   '/api/revisions',
   '/api/batches',
   '/api/export',
+  '/api/calendar',
   '/api/auth',
   '/api/media',
   '/api/talk',
@@ -141,6 +147,7 @@ export const RESERVED_SERVER_ROUTE_PREFIXES: readonly string[] = [
   '/api/pronunciation',
   '/privacy',
   '/og',
+  '/robots.txt',
   '/invite',
   '/media',
   '/sources',
@@ -298,6 +305,15 @@ export function createKinloomServer(config: KinloomServerConfig): KinloomServer 
     mode,
   });
 
+  const calendarService = new CalendarService({
+    repository: config.ports.repository,
+    clock: config.ports.clock,
+    siteConfig: config.siteConfig,
+    sessionSecret: config.sessionSecret,
+    previousSessionSecret: config.previousSessionSecret,
+    mode,
+  });
+
   const mediaService = new MediaService({
     repository: config.ports.repository,
     mediaStore: config.ports.mediaStore,
@@ -367,7 +383,54 @@ export function createKinloomServer(config: KinloomServerConfig): KinloomServer 
     assetHandler: config.ports.assetHandler,
   });
 
+  const resolveMcpCapability = async (
+    origin: string
+  ): Promise<{
+    hasMcp: boolean;
+    mcpEndpointUrl?: string;
+    mcpAuthMode?: 'bearer' | 'oauth' | 'public_anonymous';
+  }> => {
+    const mcpPlugin = plugins.find((pl) => pl.id === 'kinloom-mcp-server');
+    if (!mcpPlugin || typeof mcpPlugin.getStatus !== 'function') {
+      return { hasMcp: false };
+    }
+    const status = await mcpPlugin.getStatus({
+      siteConfig: config.siteConfig,
+      ports: config.ports,
+      mode,
+    });
+    if (status.status === 'active') {
+      let mcpAuthMode: 'bearer' | 'oauth' | 'public_anonymous' = 'bearer';
+      if (typeof mcpPlugin.getReadonlySettings === 'function') {
+        const stored = config.ports.pluginSettingsStore
+          ? await config.ports.pluginSettingsStore.getSettings('kinloom-mcp-server')
+          : null;
+        const ro = await mcpPlugin.getReadonlySettings({
+          siteConfig: config.siteConfig,
+          ports: config.ports,
+          mode,
+          values: stored?.values ?? {},
+          configuredSecrets: {},
+        });
+        const rawMode = ro['auth_mode'];
+        if (rawMode === 'oauth' || rawMode === 'public_anonymous' || rawMode === 'bearer') {
+          mcpAuthMode = rawMode;
+        }
+      }
+      return { hasMcp: true, mcpEndpointUrl: `${origin}/mcp`, mcpAuthMode };
+    }
+    return { hasMcp: false };
+  };
+
   const routeHandlers: readonly HttpRouteHandler[] = [
+    createBootstrapRouteHandler({
+      authService,
+      pronunciationService,
+      siteConfig: config.siteConfig,
+      enabledServerPluginIds,
+      mode,
+      resolveMcpCapability,
+    }),
     createAuthRouteHandler({
       authService,
       clock: config.ports.clock,
@@ -376,41 +439,11 @@ export function createKinloomServer(config: KinloomServerConfig): KinloomServer 
       oauthCookieTtlSeconds,
       magicLinkTtlMinutes: config.magicLinkTtlMinutes,
       siteTitle: config.siteConfig.site.title,
-      resolveMcpCapability: async (origin: string) => {
-        const mcpPlugin = plugins.find((pl) => pl.id === 'kinloom-mcp-server');
-        if (!mcpPlugin || typeof mcpPlugin.getStatus !== 'function') {
-          return { hasMcp: false };
-        }
-        const status = await mcpPlugin.getStatus({
-          siteConfig: config.siteConfig,
-          ports: config.ports,
-          mode,
-        });
-        if (status.status === 'active') {
-          let mcpAuthMode: 'bearer' | 'oauth' | 'public_anonymous' = 'bearer';
-          if (typeof mcpPlugin.getReadonlySettings === 'function') {
-            const stored = config.ports.pluginSettingsStore
-              ? await config.ports.pluginSettingsStore.getSettings('kinloom-mcp-server')
-              : null;
-            const ro = await mcpPlugin.getReadonlySettings({
-              siteConfig: config.siteConfig,
-              ports: config.ports,
-              mode,
-              values: stored?.values ?? {},
-              configuredSecrets: {},
-            });
-            const rawMode = ro['auth_mode'];
-            if (rawMode === 'oauth' || rawMode === 'public_anonymous' || rawMode === 'bearer') {
-              mcpAuthMode = rawMode;
-            }
-          }
-          return { hasMcp: true, mcpEndpointUrl: `${origin}/mcp`, mcpAuthMode };
-        }
-        return { hasMcp: false };
-      },
+      resolveMcpCapability,
       assetHandler: config.ports.assetHandler,
     }),
     createInviteRouteHandler({ adminService }),
+    createCalendarRouteHandler({ calendarService }),
     createWikiRouteHandler({
       bundleReadService,
       wikiWriteService,
@@ -442,6 +475,50 @@ export function createKinloomServer(config: KinloomServerConfig): KinloomServer 
     const pathname = url.pathname;
     const method = request.method.toUpperCase();
     const isSecure = isSecureRequestUrl(url);
+
+    if (pathname === '/robots.txt' && (method === 'GET' || method === 'HEAD')) {
+      const headOnly = method === 'HEAD';
+      if (mode === 'private') {
+        return new Response(headOnly ? null : 'User-agent: *\nDisallow: /\n', {
+          status: 200,
+          headers: {
+            'content-type': 'text/plain; charset=utf-8',
+            'cache-control': 'public, max-age=3600',
+          },
+        });
+      }
+      if (config.ports.assetHandler) {
+        const assetResponse = await config.ports.assetHandler.fetch(request);
+        const contentType = assetResponse.headers.get('content-type')?.toLowerCase() ?? '';
+        const isHtml = contentType.includes('text/html');
+        if (assetResponse.status === 304) {
+          return new Response(null, {
+            status: 304,
+            statusText: assetResponse.statusText,
+            headers: new Headers(assetResponse.headers),
+          });
+        }
+        if (assetResponse.ok && !isHtml) {
+          const headers = new Headers(assetResponse.headers);
+          headers.set('content-type', 'text/plain; charset=utf-8');
+          if (!headers.has('cache-control')) {
+            headers.set('cache-control', 'public, max-age=3600');
+          }
+          return new Response(headOnly ? null : assetResponse.body, {
+            status: assetResponse.status,
+            statusText: assetResponse.statusText,
+            headers,
+          });
+        }
+      }
+      return new Response(headOnly ? null : 'User-agent: *\nAllow: /\n', {
+        status: 200,
+        headers: {
+          'content-type': 'text/plain; charset=utf-8',
+          'cache-control': 'public, max-age=3600',
+        },
+      });
+    }
 
     const publicDocResponse = await handlePublicPrivacyOrOg({ pathname, method, isSecure });
     if (publicDocResponse !== null) {
@@ -570,6 +647,7 @@ export function createKinloomServer(config: KinloomServerConfig): KinloomServer 
             isSecure,
             isMediaPath,
             documentContributions,
+            mode,
           });
         } catch (error) {
           const mapped = toErrorResponseData(error);
@@ -582,6 +660,7 @@ export function createKinloomServer(config: KinloomServerConfig): KinloomServer 
           return applySecurityHeaders(jsonResponse(mapped.body, mapped.status, mapped.headers), {
             isSecure,
             isMedia: false,
+            noIndex: mode === 'private',
           });
         }
       }
@@ -620,6 +699,7 @@ export function createKinloomServer(config: KinloomServerConfig): KinloomServer 
           isSecure,
           isMediaPath,
           documentContributions,
+          mode,
         });
         await tracker.flushSecurityEvents();
         if (!hasLifecyclePlugins) {
@@ -656,6 +736,7 @@ export function createKinloomServer(config: KinloomServerConfig): KinloomServer 
         const errorResponse = applySecurityHeaders(jsonResponse(mapped.body, mapped.status, mapped.headers), {
           isSecure,
           isMedia: false,
+          noIndex: mode === 'private',
         });
         await tracker.flushSecurityEvents();
         if (!hasLifecyclePlugins) {

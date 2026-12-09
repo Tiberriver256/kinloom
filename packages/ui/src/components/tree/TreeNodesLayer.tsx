@@ -1,5 +1,6 @@
 import type { Person } from '@kinloom/core';
 import React, { useState } from 'react';
+import { buildAccessibleName } from '../../lib/accessibleName.js';
 import type {
   DiagramEarlyLossStrip,
   DiagramPlacedNode,
@@ -19,6 +20,46 @@ import {
 } from './TreeNodeCardContent.js';
 
 const MIN_SVG_TOUCH_TARGET = 54;
+
+function resolveNodeCardAriaLabel(params: {
+  readonly semanticZoom: SemanticZoomLevel;
+  readonly surnameOrGiven: string;
+  readonly compactName: string | undefined;
+  readonly displayName: string;
+  readonly lifespan: string;
+  readonly fullName: string;
+}): string {
+  const { semanticZoom, surnameOrGiven, compactName, displayName, lifespan, fullName } = params;
+  const visibleName =
+    semanticZoom === 'overview'
+      ? surnameOrGiven
+      : semanticZoom === 'compact'
+        ? (compactName ?? displayName)
+        : displayName;
+  return buildAccessibleName([visibleName, lifespan], fullName !== visibleName ? fullName : undefined);
+}
+
+const NodeCardMonogram: React.FC<{
+  readonly initials: string;
+  readonly isSelected: boolean;
+  readonly isLit: boolean;
+}> = ({ initials, isSelected, isLit }) => (
+  // biome-ignore lint/a11y/noAriaHiddenOnFocusable: decorative SVG avatar monogram is not focusable
+  <g aria-hidden="true" pointerEvents="none">
+    <text
+      className={`tree-node-card-monogram${isLit ? ' is-lit' : ''}`}
+      x={24}
+      y={29.5}
+      textAnchor="middle"
+      fontSize="10"
+      fontWeight="700"
+      fontFamily="var(--font-mono)"
+      fill={isSelected ? 'var(--text-inverse)' : 'var(--accent-primary)'}
+    >
+      {initials}
+    </text>
+  </g>
+);
 
 export const DiagramNodeCard: React.FC<{
   readonly node: DiagramPlacedNode;
@@ -71,77 +112,88 @@ export const DiagramNodeCard: React.FC<{
     const cardClipId = sharedCardClipId ?? `tree-card-clip-${safeId}`;
     const needsLocalCardClip = !sharedCardClipId;
     const needsLocalAvatarClip = !sharedAvatarClipId && semanticZoom === 'detail' && showSvgPortrait;
+    const nodeAriaLabel = resolveNodeCardAriaLabel({
+      semanticZoom,
+      surnameOrGiven,
+      compactName,
+      displayName,
+      lifespan,
+      fullName: person.full_name,
+    });
 
     return (
-      <g
-        role="button"
-        className={visuals.className}
-        data-person-id={person.id}
-        data-anchor={visuals.dataAnchor}
-        tabIndex={0}
-        aria-label={`Inspect ${person.full_name}`}
-        aria-pressed={isSelected}
-        transform={`translate(${node.x}, ${node.y})`}
-        onClick={(e) => {
-          e.stopPropagation();
-          onSelect(person, false);
-        }}
-        onKeyDown={(e) => {
-          handleSvgButtonKeyDown(e, () => {
-            onSelect(person, true);
-          });
-        }}
-        onKeyUp={(e) => {
-          handleSvgButtonKeyUp(e, () => {
-            onSelect(person, true);
-          });
-        }}
-      >
-        <title>{person.full_name}</title>
-        {(needsLocalCardClip || needsLocalAvatarClip) && (
-          <defs>
-            {needsLocalCardClip && (
-              <clipPath id={cardClipId}>
-                <rect x={2} y={2} width={node.width - 4} height={node.height - 4} rx={2} />
-              </clipPath>
-            )}
-            {needsLocalAvatarClip && (
-              <clipPath id={clipId}>
-                <circle cx={24} cy={26} r={13} />
-              </clipPath>
-            )}
-          </defs>
-        )}
-        <rect
-          width={node.width}
-          height={node.height}
-          rx={4}
-          fill={visuals.fill}
-          stroke={visuals.stroke}
-          strokeWidth={visuals.strokeWidth}
-          strokeDasharray={visuals.strokeDasharray}
-        />
-
-        <DiagramNodeCardContent
-          node={node}
-          semanticZoom={semanticZoom}
-          cardClipId={cardClipId}
-          clipId={clipId}
-          displayName={displayName}
-          compactName={compactName}
-          surnameOrGiven={surnameOrGiven}
-          lifespan={lifespan}
-          thumbUrl={thumbUrl}
-          showSvgPortrait={showSvgPortrait}
-          initials={initials}
-          isSelected={isSelected}
-          isLit={isLit}
-          primaryTextFill={visuals.primaryTextFill}
-          secondaryTextFill={visuals.secondaryTextFill}
-          onThumbError={() => {
-            setThumbFailed(true);
+      <g transform={`translate(${node.x}, ${node.y})`}>
+        <g
+          role="button"
+          className={visuals.className}
+          data-person-id={person.id}
+          data-anchor={visuals.dataAnchor}
+          tabIndex={0}
+          aria-label={nodeAriaLabel}
+          aria-pressed={isSelected}
+          onClick={(e) => {
+            e.stopPropagation();
+            onSelect(person, false);
           }}
-        />
+          onKeyDown={(e) => {
+            handleSvgButtonKeyDown(e, () => {
+              onSelect(person, true);
+            });
+          }}
+          onKeyUp={(e) => {
+            handleSvgButtonKeyUp(e, () => {
+              onSelect(person, true);
+            });
+          }}
+        >
+          <title>{person.full_name}</title>
+          {(needsLocalCardClip || needsLocalAvatarClip) && (
+            <defs>
+              {needsLocalCardClip && (
+                <clipPath id={cardClipId}>
+                  <rect x={2} y={2} width={node.width - 4} height={node.height - 4} rx={2} />
+                </clipPath>
+              )}
+              {needsLocalAvatarClip && (
+                <clipPath id={clipId}>
+                  <circle cx={24} cy={26} r={13} />
+                </clipPath>
+              )}
+            </defs>
+          )}
+          <rect
+            width={node.width}
+            height={node.height}
+            rx={4}
+            fill={visuals.fill}
+            stroke={visuals.stroke}
+            strokeWidth={visuals.strokeWidth}
+            strokeDasharray={visuals.strokeDasharray}
+          />
+
+          <DiagramNodeCardContent
+            node={node}
+            semanticZoom={semanticZoom}
+            cardClipId={cardClipId}
+            clipId={clipId}
+            displayName={displayName}
+            compactName={compactName}
+            surnameOrGiven={surnameOrGiven}
+            lifespan={lifespan}
+            thumbUrl={thumbUrl}
+            showSvgPortrait={showSvgPortrait}
+            isSelected={isSelected}
+            isLit={isLit}
+            primaryTextFill={visuals.primaryTextFill}
+            secondaryTextFill={visuals.secondaryTextFill}
+            onThumbError={() => {
+              setThumbFailed(true);
+            }}
+          />
+        </g>
+        {semanticZoom === 'detail' && !showSvgPortrait && (
+          <NodeCardMonogram initials={initials} isSelected={isSelected} isLit={isLit} />
+        )}
       </g>
     );
   }
@@ -197,13 +249,23 @@ const EarlyLossChipItem: React.FC<{
   const hitHeight = Math.max(chip.height, MIN_SVG_TOUCH_TARGET);
   const hitX = (chip.width - hitWidth) / 2;
   const hitY = (chip.height - hitHeight) / 2;
+  const chipName = fitTreeCardNameToWidth(
+    chip.person.given_name || chip.person.full_name,
+    chip.width - 16,
+    10.5
+  );
+  const chipAgeLabel = formatEarlyLossAgeLabel(chip.person);
+  const chipAriaLabel = buildAccessibleName(
+    [chipName, chipAgeLabel],
+    chip.person.full_name !== chipName ? chip.person.full_name : undefined
+  );
 
   return (
     <g
       role="button"
       tabIndex={0}
       className={`tree-node-card tree-diagram-early-chip${isSelected ? ' is-selected' : ''}${isLit ? ' is-lit' : ''}`}
-      aria-label={`Inspect ${chip.person.full_name}`}
+      aria-label={chipAriaLabel}
       aria-pressed={isSelected}
       transform={`translate(${chip.x}, ${chip.y})`}
       onClick={(e) => {
@@ -259,8 +321,8 @@ const EarlyLossChipItem: React.FC<{
           fontFamily="var(--font-serif)"
           fill={isSelected ? 'var(--text-on-action-primary)' : 'var(--text-primary)'}
         >
-          {fitTreeCardNameToWidth(chip.person.given_name || chip.person.full_name, chip.width - 16, 10.5)}
-        </text>
+          {chipName}
+        </text>{' '}
         <text
           x={8}
           y={25}
@@ -269,7 +331,7 @@ const EarlyLossChipItem: React.FC<{
           style={TABULAR_NUMS_STYLE}
           fill={isSelected ? 'var(--text-on-action-primary-muted)' : 'var(--text-secondary)'}
         >
-          {formatEarlyLossAgeLabel(chip.person)}
+          {chipAgeLabel}
         </text>
       </g>
     </g>

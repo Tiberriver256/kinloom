@@ -5,6 +5,7 @@ import {
   buildArchiveSummaryLine,
   buildDirectoryJumpTargetId,
   buildDirectoryUrlParams,
+  buildPeopleDirectoryArchiveBase,
   buildPeopleDirectoryModel,
   buildPersonStoryHookMap,
   compareByBirthThenName,
@@ -1077,5 +1078,168 @@ describe('peopleDirectoryModel', () => {
     expect(resolvePersonStoryHook({ person: pLivingRedacted, bundle, placesById })).toBeNull();
     expect(resolvePersonStoryHook({ person: pBio, bundle: null, placesById })).toBeNull();
     expect(buildPersonStoryHookMap(null, placesById).size).toBe(0);
+  });
+
+  it('produces identical directory models with and without precomputed archiveBase across filters and handles null bundles', () => {
+    const places = [
+      makePlace('plc_hud', 'Hudsonville', 'Hudsonville, Ottawa County, Michigan'),
+      makePlace('plc_me', 'Camden', 'Camden, Knox County, Maine'),
+    ];
+    const placesById = new Map(places.map((p) => [p.id, p]));
+    const siteConfig = makeSiteConfig();
+
+    // Null bundle edge case
+    const nullBase = buildPeopleDirectoryArchiveBase({ bundle: null, siteConfig, placesById });
+    expect(nullBase.publicPeople).toEqual([]);
+    expect(nullBase.populatedBranches).toEqual([]);
+    expect(nullBase.branchCounts).toEqual({ all: 0 });
+    expect(nullBase.storyHooks.size).toBe(0);
+
+    const nullWithBase = buildPeopleDirectoryModel({
+      bundle: null,
+      siteConfig,
+      placesById,
+      archiveBase: nullBase,
+      filter: { view: 'era', branch: 'all', onlyWithPhotos: false, query: '' },
+    });
+    const nullWithoutBase = buildPeopleDirectoryModel({
+      bundle: null,
+      siteConfig,
+      placesById,
+      filter: { view: 'era', branch: 'all', onlyWithPhotos: false, query: '' },
+    });
+    expect(nullWithBase).toEqual(nullWithoutBase);
+
+    const people: Person[] = [
+      makePerson({
+        id: 'p_alder_1',
+        full_name: 'Henry Alder',
+        birth_year: 1855,
+        death_year: 1928,
+        branch: 'alder',
+        media_count: 2,
+        primary_place_id: 'plc_hud',
+      }),
+      makePerson({
+        id: 'p_birch_1',
+        full_name: 'Clara Birch',
+        birth_year: 1820,
+        death_year: 1891,
+        branch: 'birch',
+        portrait_url: 'img/clara.jpg',
+        primary_place_id: 'plc_me',
+      }),
+      makePerson({
+        id: 'p_birch_2',
+        full_name: 'Nora Birch',
+        birth_year: 1882,
+        death_year: 1960,
+        branch: 'birch',
+      }),
+      makePerson({
+        id: 'p_living',
+        full_name: 'Sam Alder',
+        birth_year: 1991,
+        is_living: true,
+        branch: 'alder',
+        event_count: 0,
+      }),
+      makePerson({
+        id: 'p_redacted',
+        full_name: 'Living',
+        given_name: 'Living',
+        surname: '',
+        is_living: true,
+        branch: 'alder',
+      }),
+    ];
+
+    const bundle: ArchiveBundle = {
+      ...makeBundle(people, places),
+      narratives: [
+        {
+          id: 'nar_alder_1',
+          slug: 'henry-alder-bio',
+          kind: 'biography',
+          subject_person_id: 'p_alder_1',
+          title: 'Henry Alder Biography',
+          summary: 'Henry Alder cleared an orchard homestead in Hudsonville. Second sentence.',
+          body_md: 'Body',
+          person_ids: ['p_alder_1'],
+          place_ids: ['plc_hud'],
+          event_ids: [],
+          source_ids: [],
+        },
+      ],
+      events: [
+        {
+          id: 'evt_birch_1',
+          title: 'Launched schooner from Camden harbor',
+          scope: 'personal',
+          event_kind: 'point_event',
+          category: 'career',
+          edtf_date: '1852',
+          display_date: '1852',
+          year: 1852,
+          time_min: 1852,
+          time_max: 1852,
+          place_id: 'plc_me',
+          summary: '',
+          participants: [{ person_id: 'p_birch_1', role: 'principal' }],
+          sources: [],
+        },
+        {
+          id: 'evt_living',
+          title: 'Private living career detail',
+          scope: 'personal',
+          event_kind: 'point_event',
+          category: 'career',
+          edtf_date: '2020',
+          display_date: '2020',
+          year: 2020,
+          time_min: 2020,
+          time_max: 2020,
+          place_id: 'plc_hud',
+          summary: '',
+          participants: [{ person_id: 'p_living', role: 'principal' }],
+          sources: [],
+        },
+      ],
+    };
+
+    const archiveBase = buildPeopleDirectoryArchiveBase({ bundle, siteConfig, placesById });
+    expect(archiveBase.publicPeople.map((p) => p.id)).not.toContain('p_redacted');
+    expect(archiveBase.storyHooks.get('p_alder_1')).toBe('Cleared an orchard homestead in Hudsonville.');
+    expect(archiveBase.storyHooks.get('p_birch_1')).toBe('Launched schooner from Camden harbor');
+    expect(archiveBase.storyHooks.has('p_living')).toBe(false);
+    expect(archiveBase.storyHooks.has('p_redacted')).toBe(false);
+
+    const filterCases = [
+      { view: 'era' as const, branch: 'all', onlyWithPhotos: false, query: '' },
+      { view: 'az' as const, branch: 'all', onlyWithPhotos: false, query: '' },
+      { view: 'era' as const, branch: 'birch', onlyWithPhotos: false, query: '' },
+      { view: 'era' as const, branch: 'alder', onlyWithPhotos: true, query: '' },
+      { view: 'az' as const, branch: 'birch', onlyWithPhotos: true, query: 'camden' },
+      { view: 'era' as const, branch: 'all', onlyWithPhotos: false, query: 'hudsonville' },
+    ];
+
+    for (const filter of filterCases) {
+      const withBase = buildPeopleDirectoryModel({
+        bundle,
+        siteConfig,
+        placesById,
+        archiveBase,
+        filter,
+      });
+      const withoutBase = buildPeopleDirectoryModel({
+        bundle,
+        siteConfig,
+        placesById,
+        filter,
+      });
+      expect(withBase).toEqual(withoutBase);
+      expect(withBase.storyHooks).toBe(archiveBase.storyHooks);
+      expect(withBase.publicPeople).toBe(archiveBase.publicPeople);
+    }
   });
 });

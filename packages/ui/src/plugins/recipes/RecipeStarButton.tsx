@@ -1,4 +1,5 @@
 import type React from 'react';
+import { buildAccessibleName } from '../../lib/accessibleName.js';
 import { cx } from '../../lib/cx.js';
 import recipeStyles from './Recipes.module.css';
 
@@ -30,16 +31,18 @@ function buildStarPresentation(
   if (starred) {
     buttonClasses.push('recipe-star-btn-active');
   }
-  const ariaLabel = starred
-    ? `Remove star from recipe ${recipeTitle} (${ariaCountText})`
-    : `Star recipe ${recipeTitle} (${ariaCountText})`;
+  const detailLabel = starred ? 'Starred' : 'Star';
+  const ariaLabel = buildAccessibleName(
+    [detailLabel, starCount],
+    `${starred ? 'remove star from' : 'star'} recipe ${recipeTitle} (${ariaCountText})`
+  );
 
   return {
     displayCountText,
     badgeClass,
     buttonClass: buttonClasses.join(' '),
     ariaLabel,
-    detailLabel: starred ? 'Starred' : 'Star',
+    detailLabel,
   };
 }
 

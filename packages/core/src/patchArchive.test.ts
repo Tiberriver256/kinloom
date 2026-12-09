@@ -1221,4 +1221,441 @@ describe('patchCompiledBundle differential equivalence', () => {
     // Original deeply-frozen bundle remains completely intact
     expect(initial).toEqual(initialSnapshot);
   });
+
+  it('matches compileArchive for mixed event inserts, date-reordering updates, deletes, same-ID create-then-delete, and co-batched media', () => {
+    for (const mode of ['private', 'public'] as const) {
+      const base = buildBaseState();
+      const initial = compileState(base, mode, 100);
+      const initialSnapshot = structuredClone(initial);
+
+      const newInsertedEvent: RawEvent = {
+        id: 'evt_batch_inserted',
+        title: 'Arthur Alder land patent',
+        scope: 'personal',
+        event_kind: 'point_event',
+        category: 'property',
+        edtf_date: '1875-04-01',
+        place_id: 'plc_riverdale',
+        summary: 'Land patent recorded in Cedar County.',
+        severity_rank: 4,
+        participants: [{ person_id: 'per_arthur', role: 'principal' }],
+        sources: [{ source_id: 'src_1880', confidence: 'high' }],
+        has_primary_source: true,
+      };
+      const ephemeralEvent: RawEvent = {
+        id: 'evt_batch_ephemeral',
+        title: 'Temporary draft event',
+        scope: 'personal',
+        event_kind: 'point_event',
+        category: 'other',
+        edtf_date: '1860-01-01',
+        place_id: 'plc_oakton',
+        summary: 'Created and deleted in the same batch.',
+        severity_rank: 2,
+        participants: [{ person_id: 'per_clara', role: 'participant' }],
+        sources: [],
+        has_primary_source: false,
+      };
+      const reorderedEvent: RawEvent = {
+        ...base.events[1]!, // evt_arthur_1890 -> move earlier to 1870
+        edtf_date: '1870-02-15',
+        summary: 'Reordered earlier in timeline.',
+      };
+      const recreatedEvent: RawEvent = {
+        ...base.events[2]!, // evt_clara_1885 -> deleted then recreated with new date
+        edtf_date: '1899-11-20',
+        summary: 'Recreated after delete in same batch.',
+      };
+      const mediaOnInsertedEvent: MediaItem = {
+        id: 'med_on_inserted_evt',
+        file: '/media/land-patent.jpg',
+        kind: 'document_scan',
+        caption: 'Land patent scan',
+        event_id: newInsertedEvent.id,
+        person_ids: ['per_arthur'],
+        has_primary_source: true,
+      };
+      const mediaOnDeletedEvent: MediaItem = {
+        id: 'med_on_deleted_evt',
+        file: '/media/ephemeral-doc.jpg',
+        kind: 'document_scan',
+        caption: 'Attached after ephemeral event deleted',
+        event_id: ephemeralEvent.id,
+        person_ids: ['per_clara'],
+        has_primary_source: true,
+      };
+
+      const mutations: BundlePatchMutation[] = [
+        {
+          revision_id: 101,
+          entity_type: 'event',
+          entity_id: newInsertedEvent.id,
+          action: 'create',
+          after_json: newInsertedEvent as unknown as EntityPayload,
+          has_primary_source: true,
+        },
+        {
+          revision_id: 102,
+          entity_type: 'event',
+          entity_id: ephemeralEvent.id,
+          action: 'create',
+          after_json: ephemeralEvent as unknown as EntityPayload,
+          has_primary_source: false,
+        },
+        {
+          revision_id: 103,
+          entity_type: 'event',
+          entity_id: reorderedEvent.id,
+          action: 'update',
+          after_json: reorderedEvent as unknown as EntityPayload,
+          has_primary_source: true,
+        },
+        {
+          revision_id: 104,
+          entity_type: 'event',
+          entity_id: ephemeralEvent.id,
+          action: 'delete',
+          after_json: null,
+        },
+        {
+          revision_id: 105,
+          entity_type: 'event',
+          entity_id: base.events[2]!.id,
+          action: 'delete',
+          after_json: null,
+        },
+        {
+          revision_id: 106,
+          entity_type: 'event',
+          entity_id: recreatedEvent.id,
+          action: 'create',
+          after_json: recreatedEvent as unknown as EntityPayload,
+          has_primary_source: true,
+        },
+        {
+          revision_id: 107,
+          entity_type: 'media',
+          entity_id: mediaOnInsertedEvent.id,
+          action: 'create',
+          after_json: mediaOnInsertedEvent as unknown as EntityPayload,
+          has_primary_source: true,
+        },
+        {
+          revision_id: 108,
+          entity_type: 'media',
+          entity_id: mediaOnDeletedEvent.id,
+          action: 'create',
+          after_json: mediaOnDeletedEvent as unknown as EntityPayload,
+          has_primary_source: true,
+        },
+      ];
+
+      const patched = patchCompiledBundle(initial, mutations, TEST_CONFIG, mode, {
+        generatedAt: FIXED_GENERATED_AT,
+      });
+
+      let expectedState = base;
+      for (const m of mutations) {
+        expectedState = applyMutationToRawState(expectedState, m);
+      }
+      const expected = compileState(expectedState, mode, 108);
+
+      expect(patched).toEqual(expected);
+      expect(initial).toEqual(initialSnapshot);
+    }
+  });
+
+  it('preserves kinship key-change semantics, deletes, and bulk inserts with lazy kinshipIdxById', () => {
+    for (const mode of ['private', 'public'] as const) {
+      const base = buildBaseState();
+      const existingEdge: KinshipEdge = {
+        from: 'per_arthur',
+        relation: 'spouse',
+        to: 'per_clara',
+      };
+      const secondEdge: KinshipEdge = {
+        from: 'per_arthur',
+        relation: 'parent',
+        to: 'per_henry',
+      };
+      base.kinship = [existingEdge, secondEdge];
+      const initial = compileState(base, mode, 200);
+      const initialSnapshot = structuredClone(initial);
+
+      const renamedEdge: KinshipEdge = {
+        from: 'per_clara',
+        relation: 'spouse',
+        to: 'per_arthur',
+        family_xref: '@F_UPDATED@',
+      };
+      const updatedInPlaceByParsedId: KinshipEdge = {
+        ...secondEdge,
+        family_xref: '@F_SECOND@',
+      };
+      const insertedEdge: KinshipEdge = {
+        from: 'per_clara',
+        relation: 'parent',
+        to: 'per_henry',
+      };
+
+      const mutations: BundlePatchMutation[] = [
+        // Update where entity_id differs from deriveKinshipEdgeId(parsed) -> updates key in place
+        {
+          revision_id: 201,
+          entity_type: 'kinship_edge',
+          entity_id: deriveKinshipEdgeId(existingEdge),
+          action: 'update',
+          after_json: renamedEdge as unknown as EntityPayload,
+        },
+        // Follow-up update targeting the newly changed key
+        {
+          revision_id: 202,
+          entity_type: 'kinship_edge',
+          entity_id: deriveKinshipEdgeId(renamedEdge),
+          action: 'update',
+          after_json: { ...renamedEdge, family_xref: '@F_UPDATED_2@' } as unknown as EntityPayload,
+        },
+        // Fallback lookup by deriveKinshipEdgeId(parsed) when entity_id doesn't match
+        {
+          revision_id: 203,
+          entity_type: 'kinship_edge',
+          entity_id: 'per_nonexistent:parent:per_henry',
+          action: 'update',
+          after_json: updatedInPlaceByParsedId as unknown as EntityPayload,
+        },
+        // Insert new edge
+        {
+          revision_id: 204,
+          entity_type: 'kinship_edge',
+          entity_id: deriveKinshipEdgeId(insertedEdge),
+          action: 'create',
+          after_json: insertedEdge as unknown as EntityPayload,
+        },
+        // Delete secondEdge
+        {
+          revision_id: 205,
+          entity_type: 'kinship_edge',
+          entity_id: deriveKinshipEdgeId(secondEdge),
+          action: 'delete',
+          after_json: null,
+        },
+      ];
+
+      const patched = patchCompiledBundle(initial, mutations, TEST_CONFIG, mode, {
+        generatedAt: FIXED_GENERATED_AT,
+      });
+
+      const expectedState = structuredClone(base);
+      expectedState.kinship = [{ ...renamedEdge, family_xref: '@F_UPDATED_2@' }, insertedEdge];
+      const expected = compileState(expectedState, mode, 205);
+
+      expect(patched).toEqual(expected);
+      expect(initial).toEqual(initialSnapshot);
+    }
+  });
+
+  it('handles person deletes with mid-batch public redaction and living_redacted count accurately', () => {
+    for (const mode of ['private', 'public'] as const) {
+      const base = buildBaseState();
+      const secondLiving: RawPerson = {
+        id: 'per_jordan',
+        slug: 'jordan-alder',
+        full_name: 'Jordan Alder',
+        given_name: 'Jordan',
+        surname: 'Alder',
+        alt_names: [],
+        sex: 'X',
+        is_living: true,
+        lineage_group: 'descendant',
+        birth_edtf: '1992-08-12',
+        death_edtf: '',
+        portrait_url: null,
+      };
+      base.people.push(secondLiving);
+      const initial = compileState(base, mode, 300);
+
+      const newSourceMentioningLiving: SourceRecord = {
+        id: 'src_letter_living',
+        citation: 'Family letter from Jordan Alder in Riverdale',
+        source_type: 'correspondence',
+        repository: 'Family Papers',
+      };
+      const newEventForLiving: RawEvent = {
+        id: 'evt_jordan_milestone',
+        title: 'Note about Jordan Alder',
+        scope: 'personal',
+        event_kind: 'point_event',
+        category: 'other',
+        edtf_date: '1910-05-01',
+        place_id: 'plc_riverdale',
+        summary: 'Mentions Jordan Alder in archival index.',
+        severity_rank: 3,
+        participants: [{ person_id: 'per_henry', role: 'participant' }],
+        sources: [],
+      };
+      const newNarrativeMentioningLiving: Narrative = {
+        id: 'nar_tombstone_redaction',
+        slug: 'tombstone-redaction-story',
+        title: 'Story mentioning Arthur Alder and Elena Alder',
+        body_md: 'Arthur Alder built the mill; Elena Alder preserved the ledger.',
+        person_ids: ['per_henry'],
+        place_ids: ['plc_riverdale'],
+        event_ids: [],
+        source_ids: [],
+      };
+
+      const mutations: BundlePatchMutation[] = [
+        // Delete living person per_jordan and deceased person per_clara first
+        {
+          revision_id: 301,
+          entity_type: 'person',
+          entity_id: 'per_jordan',
+          action: 'delete',
+          after_json: null,
+        },
+        {
+          revision_id: 302,
+          entity_type: 'person',
+          entity_id: 'per_clara',
+          action: 'delete',
+          after_json: null,
+        },
+        // Now mutate source, event, and narrative mid-batch (triggers getLivingPattern() and
+        // getUnlinkedLivingPattern() while state.people has undefined tombstones)
+        {
+          revision_id: 303,
+          entity_type: 'source',
+          entity_id: newSourceMentioningLiving.id,
+          action: 'create',
+          after_json: newSourceMentioningLiving as unknown as EntityPayload,
+        },
+        {
+          revision_id: 304,
+          entity_type: 'event',
+          entity_id: newEventForLiving.id,
+          action: 'create',
+          after_json: newEventForLiving as unknown as EntityPayload,
+        },
+        {
+          revision_id: 305,
+          entity_type: 'narrative',
+          entity_id: newNarrativeMentioningLiving.id,
+          action: 'create',
+          after_json: newNarrativeMentioningLiving as unknown as EntityPayload,
+        },
+      ];
+
+      const patched = patchCompiledBundle(initial, mutations, TEST_CONFIG, mode, {
+        generatedAt: FIXED_GENERATED_AT,
+        ...(mode === 'public' ? { livingNames: ['Elena Alder'] } : {}),
+      });
+
+      let expectedState = base;
+      for (const m of mutations) {
+        expectedState = applyMutationToRawState(expectedState, m);
+      }
+      const expected = compileState(expectedState, mode, 305);
+
+      expect(patched).toEqual(expected);
+      expect(patched.meta.counts.living_redacted).toBe(expected.meta.counts.living_redacted);
+      if (mode === 'public') {
+        const createdNar = patched.narratives?.find((n) => n.id === newNarrativeMentioningLiving.id);
+        expect(createdNar?.body_md).not.toContain('Elena Alder');
+        expect(createdNar?.body_md).toContain('Arthur Alder');
+      }
+    }
+  });
+
+  it('matches compileArchive across multi-place updates and 100-item event/kinship batches', () => {
+    const base = buildBaseState();
+    // Add 100 events so we can reorder 100 events in one batch
+    for (let i = 0; i < 100; i += 1) {
+      base.events.push({
+        id: `evt_bulk_${String(i).padStart(3, '0')}`,
+        title: `Bulk event ${i}`,
+        scope: 'personal',
+        event_kind: i % 2 === 0 ? 'residence_anchor' : 'point_event',
+        category: i % 2 === 0 ? 'homestead' : 'other',
+        edtf_date: `${1860 + (i % 40)}-03-15`,
+        place_id: i % 2 === 0 ? 'plc_riverdale' : 'plc_oakton',
+        summary: `Bulk summary ${i}`,
+        severity_rank: (i % 5) + 1,
+        participants: [{ person_id: i % 2 === 0 ? 'per_arthur' : 'per_henry', role: 'resident' }],
+        sources: [{ source_id: 'src_1880', confidence: 'high' }],
+      });
+    }
+
+    for (const mode of ['private', 'public'] as const) {
+      const initial = compileState(base, mode, 400);
+
+      const mutations: BundlePatchMutation[] = [];
+      // 100 reordering event date edits
+      for (let i = 0; i < 100; i += 1) {
+        const orig = base.events[5 + i]!;
+        mutations.push({
+          revision_id: 401 + i,
+          entity_type: 'event',
+          entity_id: orig.id,
+          action: 'update',
+          after_json: {
+            ...orig,
+            edtf_date: `${1920 - (i % 50)}-07-01`,
+          } as unknown as EntityPayload,
+        });
+      }
+      // 100 kinship inserts
+      for (let i = 0; i < 100; i += 1) {
+        const edge: KinshipEdge = {
+          from: `per_arthur`,
+          relation: i % 3 === 0 ? 'parent' : i % 3 === 1 ? 'child' : 'spouse',
+          to: `per_synth_${String(i).padStart(3, '0')}`,
+        };
+        mutations.push({
+          revision_id: 501 + i,
+          entity_type: 'kinship_edge',
+          entity_id: deriveKinshipEdgeId(edge),
+          action: 'create',
+          after_json: edge as unknown as EntityPayload,
+        });
+      }
+      // Multi-place updates (coordinates + parent) affecting shared residence anchor places
+      mutations.push(
+        {
+          revision_id: 601,
+          entity_type: 'place',
+          entity_id: 'plc_oakton',
+          action: 'update',
+          after_json: {
+            ...base.places[4]!,
+            lat: 45.5,
+            lng: -122.6,
+            parent_id: 'plc_usa',
+          } as unknown as EntityPayload,
+        },
+        {
+          revision_id: 602,
+          entity_type: 'place',
+          entity_id: 'plc_riverdale',
+          action: 'update',
+          after_json: {
+            ...base.places[3]!,
+            name: 'Riverdale Historic',
+            full_name: 'Riverdale Historic, Cedar County, Ohio, USA',
+          } as unknown as EntityPayload,
+        }
+      );
+
+      const patched = patchCompiledBundle(initial, mutations, TEST_CONFIG, mode, {
+        generatedAt: FIXED_GENERATED_AT,
+      });
+
+      let expectedState = base;
+      for (const m of mutations) {
+        expectedState = applyMutationToRawState(expectedState, m);
+      }
+      const expected = compileState(expectedState, mode, 602);
+
+      expect(patched).toEqual(expected);
+    }
+  });
 });
