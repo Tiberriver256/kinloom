@@ -20,18 +20,6 @@ export function isValidAgentToolSlug(name: string): boolean {
   return TOOL_SLUG_PATTERN.test(name.trim());
 }
 
-function trimUnderscores(value: string): string {
-  let start = 0;
-  let end = value.length;
-  while (start < end && value.charCodeAt(start) === 95) {
-    start += 1;
-  }
-  while (end > start && value.charCodeAt(end - 1) === 95) {
-    end -= 1;
-  }
-  return value.slice(start, end);
-}
-
 /**
  * Normalizes a plugin ID into a safe lowercase snake_case prefix and namespaces a tool slug
  * as `<prefix>_<name>` so sibling plugins cannot collide with core `kinloom_*` tools or each other.
@@ -43,13 +31,12 @@ export function namespaceAgentToolName(pluginId: string, toolName: string): stri
       `Agent tool name '${toolName}' from plugin '${pluginId}' must match ${TOOL_SLUG_PATTERN.source}.`
     );
   }
-  const normalizedPrefix = trimUnderscores(
-    pluginId
-      .trim()
-      .toLowerCase()
-      .replace(/^kinloom[-_]/, '')
-      .replace(PLUGIN_PREFIX_CLEAN_PATTERN, '_')
-  );
+  const normalizedPrefix = pluginId
+    .trim()
+    .toLowerCase()
+    .replace(/^kinloom[-_]/, '')
+    .replace(PLUGIN_PREFIX_CLEAN_PATTERN, '_')
+    .replace(/^_+|_+$/g, '');
   if (!normalizedPrefix) {
     throw new RangeError(`Plugin ID '${pluginId}' cannot produce an empty tool namespace prefix.`);
   }

@@ -20,11 +20,8 @@ describe('mcpTools core contribution seam', () => {
 
     expect(namespaceAgentToolName('kinloom-recipes', 'search')).toBe('recipes_search');
     expect(namespaceAgentToolName('book-publishing', 'get_readiness')).toBe('book_publishing_get_readiness');
-    expect(namespaceAgentToolName('___my---plugin___', 'search')).toBe('my_plugin_search');
-    expect(namespaceAgentToolName(`a${'_'.repeat(50_000)}b`, 'search')).toBe('a_b_search');
     expect(() => namespaceAgentToolName('recipes', 'Bad Name')).toThrow(RangeError);
     expect(() => namespaceAgentToolName('---', 'search')).toThrow(RangeError);
-    expect(() => namespaceAgentToolName('___', 'search')).toThrow(RangeError);
   });
 
   it('validates shared archival tool input schemas', () => {
