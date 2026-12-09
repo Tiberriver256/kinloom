@@ -12,6 +12,7 @@ import {
   formatConfidenceBadge,
   formatCoordinates,
   formatEvidenceExplainedSource,
+  formatInlineProofCaption,
   formatLongProseDate,
   formatPaperStockProse,
   formatUniquePlateMeta,
@@ -20,6 +21,7 @@ import {
   pluralize,
   renderMarkdownBlocksWithProofs,
   renderMarkdownParagraphsHtml,
+  splitPlateTitleAndContext,
   stripMarkdownLinksAndImages,
   stripMarkdownToPlain,
   toRomanLower,
@@ -1193,5 +1195,135 @@ describe('bookPlates, bookStyles, compiler, and pdfEngine end-to-end archival co
         preset === 'trade-6x9' ? '0600X0900' : '0850X1100'
       );
     }
+  });
+
+  it('exercises bookFormatting edge cases: DMS primes, dimension pairs, plate title splitting, inline proof captions, and CMOS source deduplication', () => {
+    // 1. typographize: DMS coordinates with/without seconds and dimension pairs with single/double primes
+    expect(
+      typographize("Surveyed at 42° 52' 14\" N, 85° 51.4' W; cabin 8' × 10' and glass 4\" × 5\"")
+    ).toContain('42° 52\' 14" N');
+    expect(typographize('Glass negative 4" × 5" and timber 8\' × 10\'')).toContain('4" × 5"');
+    expect(typographize("42° 52' W")).toContain("42° 52' W");
+    expect(typographize('Visit https://archive.example.com/record-1850-1860 for scans')).toContain(
+      'https://archive.example.com/record-1850-1860'
+    );
+
+    // 2. splitPlateTitleAndContext: short, undefined, sentence split (ignoring abbrev/unbalanced parens), comma split, colon/dash split, space fallback, hard-cut fallback
+    expect(splitPlateTitleAndContext(undefined)).toEqual({ title: '', context: '' });
+    expect(splitPlateTitleAndContext('Short plate title')).toEqual({
+      title: 'Short plate title',
+      context: '',
+    });
+    const sentenceSplit = splitPlateTitleAndContext(
+      'Probate inventory of Dr. Samuel Lincoln recorded in Exeter, New Hampshire. Original manuscript held in Rockingham County Archives with full estate appraisal.',
+      80
+    );
+    expect(sentenceSplit.title).toContain('Exeter, New Hampshire');
+    expect(sentenceSplit.context).toContain('Original manuscript');
+
+    const unbalancedParenSentence = splitPlateTitleAndContext(
+      'Homestead map of Allegany County (surveyed 1856. Plate II) showing farm parcels and roads across the valley floor in northern New York.',
+      70
+    );
+    expect(unbalancedParenSentence.title.length).toBeLessThanOrEqual(70);
+    expect(unbalancedParenSentence.context.length).toBeGreaterThan(0);
+
+    const commaSplit = splitPlateTitleAndContext(
+      'Map of western Michigan settlements (including Kent, Ottawa, and Allegan), drawn from county land office surveys and township plat books.',
+      80
+    );
+    expect(commaSplit.title).toContain('Allegan)');
+    expect(commaSplit.context).toContain('drawn from county land office');
+
+    const colonUnbalancedThenBalanced = splitPlateTitleAndContext(
+      'Archival docket (series: A) — Town of Exeter probate register with complete witness signatures and seal impressions.',
+      60
+    );
+    expect(colonUnbalancedThenBalanced.title).toBe('Archival docket (series: A)');
+    expect(colonUnbalancedThenBalanced.context).toContain('Town of Exeter');
+
+    const spaceFallback = splitPlateTitleAndContext(
+      'Unpunctuated archival photograph description without any clause separators spanning many consecutive words across the line',
+      45
+    );
+    expect(spaceFallback.title.length).toBeLessThanOrEqual(45);
+    expect(spaceFallback.context.length).toBeGreaterThan(0);
+
+    const hardCutFallback = splitPlateTitleAndContext('A'.repeat(120), 40);
+    expect(hardCutFallback.title).toHaveLength(40);
+    expect(hardCutFallback.context).toHaveLength(80);
+
+    // 3. formatUniquePlateMeta: Find a Grave studio echo trimming (matched vs unmatched)
+    const fgTrimmed = formatUniquePlateMeta(
+      'Headstone photographed at Greenwood Cemetery in 1892',
+      '1892',
+      'Find a Grave Memorial 98765, Greenwood Studio, Exeter, NH'
+    );
+    expect(fgTrimmed).toBe('Find a Grave Memorial 98765');
+    const fgKept = formatUniquePlateMeta(
+      'Headstone photographed at Pine Hill Cemetery',
+      '1892',
+      'Find a Grave Memorial 98765, Oakridge Studio, Exeter, NH'
+    );
+    expect(fgKept).toContain('Oakridge Studio');
+
+    // 4. formatInlineProofCaption: empty, short, sentence boundary (skipping open paren and > maxChars), semicolon fallback, comma/space/hard-cut ellipsis
+    expect(formatInlineProofCaption('')).toBe('');
+    expect(formatInlineProofCaption('Short census record.')).toBe('Short census record.');
+    const sentCap = formatInlineProofCaption(
+      'Federal census schedule (1880. Enumerated June 4) for Exeter Township, Rockingham County, New Hampshire. Lists household members, ages, occupations, and birthplaces across lines 12-18 in complete detail for archival verification.',
+      125
+    );
+    expect(sentCap.endsWith('.')).toBe(true);
+    expect(sentCap).toContain('New Hampshire.');
+
+    const semiCap = formatInlineProofCaption(
+      'Township warranty deed conveying eighty acres of timberland in Section 14 of Kent County; recorded in Liber A Folio 42 before the county register of deeds with full metes and bounds survey notes',
+      110
+    );
+    expect(semiCap).toContain('Kent County.');
+
+    const commaEllipsis = formatInlineProofCaption(
+      'Unbroken archival description listing parcel boundaries, adjoining homestead owners, township assessors, and county clerks across multiple generations without periods or semicolons',
+      100
+    );
+    expect(commaEllipsis.endsWith('…')).toBe(true);
+
+    const spaceEllipsis = formatInlineProofCaption(
+      'Unbroken archival description without commas or semicolons or periods spanning well over one hundred and forty characters of continuous text for testing space fallback truncation',
+      140
+    );
+    expect(spaceEllipsis.endsWith('…')).toBe(true);
+
+    const hardEllipsis = formatInlineProofCaption('X'.repeat(180), 140);
+    expect(hardEllipsis.endsWith('…')).toBe(true);
+
+    // 5. formatEvidenceExplainedSource: institutional deduplication (Library of Virginia, Library of Congress, NARA) and already-italicized imprint title
+    const lovSrc: SourceRecord = {
+      id: 'src_lov',
+      citation: 'Land Office Grants, Library of Virginia, Richmond, Library of Virginia.',
+      author: 'Clerk of Grants',
+      publisher: 'Library of Virginia',
+      source_type: 'land_deed',
+      repository: 'Library of Virginia',
+      url: null,
+      has_primary_source: true,
+    };
+    const lovFmt = formatEvidenceExplainedSource(lovSrc, true);
+    expect(lovFmt.text).not.toContain('Library of Virginia; Library of Virginia');
+
+    const locSrc: SourceRecord = {
+      id: 'src_loc',
+      citation: 'Smith, New York Times (New York: Herald Press, 1890), Library of Congress.',
+      author: null,
+      publisher: 'Library of Congress',
+      source_type: 'newspaper',
+      repository: 'Library of Congress',
+      url: null,
+      has_primary_source: true,
+    };
+    const locFmt = formatEvidenceExplainedSource(locSrc, true);
+    expect(locFmt.html).toContain('<em>New York Times</em>');
+    expect(locFmt.text).not.toContain('; Library of Congress');
   });
 });

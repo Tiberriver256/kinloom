@@ -777,4 +777,108 @@ describe('bookPedigreeLayout — compact contour solver, DP plate packer, and tr
       }
     }
   });
+
+  it('exercises ultra-dense 15-slot frames, depth-1 single-slot charts, callout/spouse/subtitle compaction, and long legend labels across compact trims', () => {
+    const dense15Chart = makeSyntheticChart({
+      chartCode: 'Chart 1A',
+      rootName: 'Bartholomew Alexander Montgomery-Fitzwilliam',
+      ahnentafelNums: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15],
+      adoptiveFromRoot: true,
+      continuationOn8: 'Chart 2A',
+      backRef: 'From Chart 1, #8 ({{CHART_PG:Chart 1}}) · Continuation of Adoptive Line',
+      spouseChartRef:
+        'm. Wilhelmina Evangeline Katherine Montgomery-Fitzwilliam · Chart 2B ({{CHART_PG:Chart 2B}})',
+      redactedNums: new Set([14]),
+    });
+
+    // Mutate a couple of slots for single-word long name & very long birthNameNote / vitalPlaces
+    const customSlots: AhnentafelSlot[] = dense15Chart.slots.map((slot) => {
+      if (slot.ahnentafelNum === 2) {
+        return {
+          ...slot,
+          name: 'Superlongsinglewordnamewithoutanyspaces',
+          vitalPlaces: 'Very Long Historic Parish Settlement Name, County Region, United States',
+        };
+      }
+      if (slot.ahnentafelNum === 1) {
+        return {
+          ...slot,
+          birthNameNote: 'b. Extremely Long Original Maiden Birth Surname',
+        };
+      }
+      return slot;
+    });
+    const denseCustomized: AhnentafelPedigreeChart = {
+      ...dense15Chart,
+      subtitle: 'Four-Generation Ancestor Pedigree · 15 documented ancestors · Generations I–IV',
+      slots: customSlots,
+    };
+
+    const calloutArrowChart = makeSyntheticChart({
+      chartCode: 'Chart 1B',
+      rootName: 'Alex Garcia',
+      ahnentafelNums: [1, 2, 3],
+      backRef: 'Biological Line → Chart 1C ({{CHART_PG:Chart 1C}})',
+      spouseChartRef: 'm. Sidney Eleanor Margaret Jones',
+    });
+
+    const calloutTokenChart = makeSyntheticChart({
+      chartCode: 'Chart 1C',
+      rootName: 'Sidney Jones',
+      ahnentafelNums: [1, 2],
+      backRef: 'Continuation from Primary Ancestral Pedigree ({{CHART_PG:Chart 1A}})',
+    });
+
+    const calloutPlainParenChart = makeSyntheticChart({
+      chartCode: 'Chart 1D',
+      rootName: 'Zhang Wei',
+      ahnentafelNums: [1],
+      backRef: 'Direct Ancestral Line from Eastern Province (Vol. I Continuation)',
+      spouseChartRef: 'm. VeryLongSingleSpouseSurnameWithoutSpaces · Chart 3A',
+    });
+
+    const longLegend: readonly BranchLegendEntry[] = [
+      {
+        id: 'long1',
+        label: 'Extraordinarily Long Colonial Pioneer Family Branch Label (1600–1950)',
+        color: '#1B2A4A',
+      },
+      {
+        id: 'long2',
+        label: 'UnbrokenSingleTokenBranchLegendNameExceedingTwentyFourChars',
+        color: '#8C4A32',
+      },
+    ];
+
+    for (const preset of ['trade-6x9', 'small-9x7-landscape', 'quarto-8.5x11'] as const) {
+      const plates = packPedigreeChartsIntoPlates(
+        [denseCustomized, calloutArrowChart, calloutTokenChart, calloutPlainParenChart],
+        { trimPreset: preset }
+      );
+      expect(plates.length).toBeGreaterThanOrEqual(1);
+      for (const plate of plates) {
+        const svg = renderAhnentafelPedigreePlateSvg(plate, longLegend, { trimPreset: preset });
+        expect(svg).toContain('<svg');
+        expect(svg).toContain('</svg>');
+      }
+
+      // Direct single-chart renderer on depth-1 and dense-15 charts
+      const singleSvg = renderAhnentafelPedigreeChartSvg(calloutPlainParenChart, longLegend, {
+        trimPreset: preset,
+      });
+      expect(singleSvg).toContain('Zhang Wei');
+      const denseSvg = renderAhnentafelPedigreeChartSvg(denseCustomized, longLegend, {
+        trimPreset: preset,
+      });
+      expect(denseSvg).toContain('Chart 1A');
+    }
+
+    // Empty chart contour check
+    const emptyContour = computeCompactPedigreeContour({
+      ...calloutPlainParenChart,
+      slots: [],
+      connectors: [],
+    });
+    expect(emptyContour.uByAhnentafel.size).toBe(0);
+  });
 });
