@@ -13,6 +13,7 @@ import { cx, joinClasses } from '../lib/cx.js';
 import type { PeopleDirectoryView } from '../lib/peopleDirectoryModel.js';
 import {
   buildDirectoryUrlParams,
+  buildPeopleDirectoryArchiveBase,
   buildPeopleDirectoryModel,
   parseDirectoryFilterUrlParams,
   resolveArchiveFrontispiece,
@@ -32,6 +33,10 @@ const VIRTUALIZE_PEOPLE_THRESHOLD = 150;
 const LazyCreateEntityModal = lazyImport(async () => {
   const module = await import('../components/wiki/CreateEntityModal.js');
   return { default: module.CreateEntityModal };
+});
+const LazySubscribeCalendarModal = lazyImport(async () => {
+  const module = await import('../components/SubscribeCalendarModal.js');
+  return { default: module.SubscribeCalendarModal };
 });
 
 const IndexErrorBanner: React.FC<{ readonly error: string; readonly onRetry: () => void }> = ({
@@ -70,21 +75,35 @@ const IndexArchiveUtilityBar: React.FC<{
   readonly publicCount: number;
   readonly exportStatus: string;
   readonly onExport: () => void;
-}> = ({ filteredCount, publicCount, exportStatus, onExport }) => (
+  readonly onOpenCalendar?: (() => void) | undefined;
+}> = ({ filteredCount, publicCount, exportStatus, onExport, onOpenCalendar }) => (
   <>
     <div className={cx(indexStyles, 'index-archive-utility-bar')}>
       <span className={cx(indexStyles, 'index-archive-utility-summary')}>
         Showing {filteredCount} of {publicCount} {publicCount === 1 ? 'person' : 'people'}
       </span>
-      <button
-        type="button"
-        className={joinClasses(cx(atomStyles, 'ink-link-btn'), cx(indexStyles, 'index-export-link'))}
-        disabled={filteredCount === 0}
-        onClick={onExport}
-        title="Download a family tree file of the relatives currently shown"
-      >
-        Export GEDCOM ({filteredCount})
-      </button>
+      <div className={cx(indexStyles, 'index-archive-utility-actions')}>
+        {onOpenCalendar && (
+          <button
+            type="button"
+            className={cx(atomStyles, 'ink-link-btn')}
+            data-testid="index-subscribe-calendar-btn"
+            onClick={onOpenCalendar}
+            title="Subscribe to recurring family birthdays, anniversaries, and memorials in your calendar app"
+          >
+            Subscribe to Calendar
+          </button>
+        )}
+        <button
+          type="button"
+          className={joinClasses(cx(atomStyles, 'ink-link-btn'), cx(indexStyles, 'index-export-link'))}
+          disabled={filteredCount === 0}
+          onClick={onExport}
+          title="Download a family tree file of the relatives currently shown"
+        >
+          Export GEDCOM ({filteredCount})
+        </button>
+      </div>
     </div>
     {exportStatus && (
       <output aria-live="polite" className={cx(indexStyles, 'index-export-status')}>
@@ -102,6 +121,7 @@ export const IndexPage: React.FC = () => {
     placesById,
     sourcesById,
     capabilities,
+    dataSource,
     loading,
     error,
     reloadArchive,
@@ -130,6 +150,7 @@ export const IndexPage: React.FC = () => {
     };
   }, []);
   const [createOpen, setCreateOpen] = useState<boolean>(false);
+  const [calendarOpen, setCalendarOpen] = useState<boolean>(false);
   const [mobileFiltersOpen, setMobileFiltersOpen] = useState<boolean>(false);
   const [expandedSectionIds, setExpandedSectionIds] = useState<ReadonlySet<string>>(() => new Set());
   const [livingExpanded, setLivingExpanded] = useState<boolean>(false);
@@ -139,15 +160,20 @@ export const IndexPage: React.FC = () => {
     [bundle]
   );
   const frontispiece = useMemo(() => resolveArchiveFrontispiece(siteConfig, bundle), [siteConfig, bundle]);
+  const archiveBase = useMemo(
+    () => buildPeopleDirectoryArchiveBase({ bundle, siteConfig, placesById }),
+    [bundle, siteConfig, placesById]
+  );
   const model = useMemo(
     () =>
       buildPeopleDirectoryModel({
         bundle,
         siteConfig,
         placesById,
+        archiveBase,
         filter: { view: rawView, branch: rawBranch, onlyWithPhotos, query: queryInput },
       }),
-    [bundle, siteConfig, placesById, rawView, rawBranch, onlyWithPhotos, queryInput]
+    [bundle, siteConfig, placesById, archiveBase, rawView, rawBranch, onlyWithPhotos, queryInput]
   );
   const { view, branch } = useMemo(
     () => parseDirectoryFilterUrlParams(searchParams, model.populatedBranches),
@@ -320,6 +346,13 @@ export const IndexPage: React.FC = () => {
               publicCount={model.publicPeople.length}
               exportStatus={exportStatus}
               onExport={handleExportFilteredGedcom}
+              onOpenCalendar={
+                dataSource.getCalendarToken
+                  ? () => {
+                      setCalendarOpen(true);
+                    }
+                  : undefined
+              }
             />
           </>
         ) : (
@@ -332,6 +365,16 @@ export const IndexPage: React.FC = () => {
             open={createOpen}
             onClose={() => {
               setCreateOpen(false);
+            }}
+          />
+        </Suspense>
+      )}
+      {calendarOpen && (
+        <Suspense fallback={null}>
+          <LazySubscribeCalendarModal
+            open={calendarOpen}
+            onClose={() => {
+              setCalendarOpen(false);
             }}
           />
         </Suspense>

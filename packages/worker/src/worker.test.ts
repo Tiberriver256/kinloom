@@ -483,8 +483,23 @@ describe('createCloudflareWorker full HTTP lifecycle (Miniflare)', () => {
       expect(magicUrlMatch).not.toBeNull();
       expect(sentEmails[0]!.html).toContain(magicUrlMatch![0]);
 
-      const verifyRes = await worker.fetch(new Request(magicUrlMatch![0]), env);
-      expect(verifyRes.status).toBe(302);
+      const interstitialRes = await worker.fetch(new Request(magicUrlMatch![0]), env);
+      expect(interstitialRes.status).toBe(200);
+      expect(await interstitialRes.text()).toContain('method="POST" action="/api/auth/magic-link/verify"');
+
+      const magicToken = new URL(magicUrlMatch![0]).searchParams.get('token') ?? '';
+      const verifyRes = await worker.fetch(
+        new Request(`${CONTRACT_TEST_ORIGIN}/api/auth/magic-link/verify`, {
+          method: 'POST',
+          headers: {
+            origin: CONTRACT_TEST_ORIGIN,
+            'content-type': 'application/x-www-form-urlencoded',
+          },
+          body: new URLSearchParams({ token: magicToken }).toString(),
+        }),
+        env
+      );
+      expect(verifyRes.status).toBe(303);
       const adminCookie = cookiePairFromSetCookie(extractSetCookies(verifyRes)[0] ?? '');
       expect(adminCookie).toContain('__Host-kinloom_session=');
 
@@ -739,7 +754,16 @@ describe('createCloudflareWorker full HTTP lifecycle (Miniflare)', () => {
       const livingPortraitForm = new FormData();
       livingPortraitForm.append(
         'file',
-        new File([new Uint8Array([0xff, 0xd8, 0xff, 0xe0])], 'clara.jpg', { type: 'image/jpeg' })
+        new File(
+          [
+            new Uint8Array([
+              0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0x01, 0x01, 0x00, 0x00, 0x01,
+              0x00, 0x01, 0x00, 0x00, 0xff, 0xd9,
+            ]),
+          ],
+          'clara.jpg',
+          { type: 'image/jpeg' }
+        )
       );
       livingPortraitForm.append(
         'metadata',
@@ -796,8 +820,19 @@ describe('createCloudflareWorker full HTTP lifecycle (Miniflare)', () => {
       const cousinVerifyUrl = /https:\/\/archive\.example\.test\/api\/auth\/magic-link\/verify\?[^\s]+/.exec(
         cousinEmail.text ?? ''
       );
-      const cousinVerifyRes = await worker.fetch(new Request(cousinVerifyUrl![0]), env);
-      expect(cousinVerifyRes.status).toBe(302);
+      const cousinToken = new URL(cousinVerifyUrl![0]).searchParams.get('token') ?? '';
+      const cousinVerifyRes = await worker.fetch(
+        new Request(`${CONTRACT_TEST_ORIGIN}/api/auth/magic-link/verify`, {
+          method: 'POST',
+          headers: {
+            origin: CONTRACT_TEST_ORIGIN,
+            'content-type': 'application/x-www-form-urlencoded',
+          },
+          body: new URLSearchParams({ token: cousinToken }).toString(),
+        }),
+        env
+      );
+      expect(cousinVerifyRes.status).toBe(303);
       const cousinCookie = cookiePairFromSetCookie(extractSetCookies(cousinVerifyRes)[0] ?? '');
 
       const cousinMeRes = await worker.fetch(
@@ -1119,6 +1154,107 @@ describe('createCloudflareWorker full HTTP lifecycle (Miniflare)', () => {
     }
   });
 
+  it('rebuilds and redacts living people when ARCHIVE_MODE switches from private to public without a new revision', async () => {
+    const fixture = await createMiniflareFixture();
+    try {
+      const siteConfig = createSyntheticSiteConfig();
+      const clock = new FixedClock('2026-08-01T10:00:00.000Z');
+      const repo = new D1ArchiveRepository(fixture.db, { privacyConfig: siteConfig.privacy });
+
+      const livingPerson = createSyntheticLivingPerson({
+        id: 'per_mode_switch_living',
+        slug: 'sidney-jones',
+        full_name: 'Sidney Jones',
+        given_name: 'Sidney',
+        surname: 'Jones',
+      });
+      const commit = await repo.commitAtomicMutations({
+        batch_id: asBatchId('batch_mode_switch'),
+        author: { author_id: 'admin@example.test', author_name: 'Admin', author_type: 'human' },
+        nowIso: clock.nowIso(),
+        operations: [
+          {
+            entity_type: 'person',
+            entity_id: livingPerson.id,
+            slug: livingPerson.slug,
+            action: 'create',
+            expected_parent_revision_id: null,
+            summary: 'Seed synthetic living person',
+            has_primary_source: true,
+            before_json: null,
+            after_json: livingPerson as unknown as Record<string, unknown>,
+          },
+        ],
+      });
+      expect(commit.kind).toBe('committed');
+
+      await repo.upsertUser({
+        email: 'admin@example.test',
+        display_name: 'Admin',
+        role: 'admin',
+        added_by: 'bootstrap',
+        added_at: clock.nowIso(),
+        last_login_at: clock.nowIso(),
+      });
+      const adminToken = await signSessionToken({
+        secret: CONTRACT_SESSION_SECRET,
+        clock,
+        ttlSeconds: 3600,
+        payload: { kind: 'user', email: 'admin@example.test', display_name: 'Admin', role: 'admin' },
+      });
+      const adminCookie = `__Host-kinloom_session=${adminToken}`;
+
+      const worker = createCloudflareWorker({ siteConfig, clock });
+
+      // 1. Warm R2 cache in private mode via authenticated GET /api/bundle
+      const privateEnv: KinloomWorkerEnv = {
+        DB: fixture.db,
+        MEDIA_BUCKET: fixture.bucket,
+        SESSION_SECRET: CONTRACT_SESSION_SECRET,
+        ARCHIVE_MODE: 'private',
+      };
+      const privRes = await worker.fetch(
+        new Request(`${CONTRACT_TEST_ORIGIN}/api/bundle`, { headers: { cookie: adminCookie } }),
+        privateEnv
+      );
+      expect(privRes.status).toBe(200);
+      const privEtag = privRes.headers.get('etag') ?? '';
+      const privBundle = (await privRes.json()) as ArchiveBundle;
+      expect(privBundle.meta.build_mode).toBe('private');
+      expect(privBundle.people.find((p) => p.id === livingPerson.id)?.full_name).toBe('Sidney Jones');
+      expect((await fixture.bucket.head(DEFAULT_COMPILED_BUNDLE_KEY))?.customMetadata?.['build_mode']).toBe(
+        'private'
+      );
+
+      // 2. Switch ARCHIVE_MODE to public on the same D1 + R2 bindings at the same revision
+      const publicEnv: KinloomWorkerEnv = {
+        DB: fixture.db,
+        MEDIA_BUCKET: fixture.bucket,
+        SESSION_SECRET: CONTRACT_SESSION_SECRET,
+        ARCHIVE_MODE: 'public',
+      };
+
+      // Unauthenticated GET /api/bundle (even with private ETag in If-None-Match) must rebuild in public mode
+      const pubRes = await worker.fetch(
+        new Request(`${CONTRACT_TEST_ORIGIN}/api/bundle`, {
+          headers: { 'if-none-match': privEtag },
+        }),
+        publicEnv
+      );
+      expect(pubRes.status).toBe(200);
+      const pubEtag = pubRes.headers.get('etag') ?? '';
+      expect(pubEtag).not.toBe(privEtag);
+      const pubBundle = (await pubRes.json()) as ArchiveBundle;
+      expect(pubBundle.meta.build_mode).toBe('public');
+      expect(pubBundle.people.find((p) => p.id === livingPerson.id)?.full_name).not.toBe('Sidney Jones');
+      expect((await fixture.bucket.head(DEFAULT_COMPILED_BUNDLE_KEY))?.customMetadata?.['build_mode']).toBe(
+        'public'
+      );
+    } finally {
+      await fixture.dispose();
+    }
+  });
+
   it('uses incremental R2 bundle patching on warm writes and falls back to full rebuild on cache miss', async () => {
     const fixture = await createMiniflareFixture();
     try {
@@ -1379,8 +1515,19 @@ describe('createCloudflareWorker full HTTP lifecycle (Miniflare)', () => {
       const sentLink = emailSender.sentMessages[0]?.magicLinkUrl;
       expect(sentLink).toBeDefined();
 
-      const verifyRes = await worker.fetch(new Request(sentLink!), env);
-      expect(verifyRes.status).toBe(302);
+      const verifyToken = new URL(sentLink!).searchParams.get('token') ?? '';
+      const verifyRes = await worker.fetch(
+        new Request(`${CONTRACT_TEST_ORIGIN}/api/auth/magic-link/verify`, {
+          method: 'POST',
+          headers: {
+            origin: CONTRACT_TEST_ORIGIN,
+            'content-type': 'application/x-www-form-urlencoded',
+          },
+          body: new URLSearchParams({ token: verifyToken }).toString(),
+        }),
+        env
+      );
+      expect(verifyRes.status).toBe(303);
       const cookie = cookiePairFromSetCookie(extractSetCookies(verifyRes)[0] ?? '');
       expect(cookie).toContain('kinloom_session=');
 
@@ -1494,6 +1641,48 @@ describe('createCloudflareWorker full HTTP lifecycle (Miniflare)', () => {
       'https://archive.example.test/api/auth/magic-link/verify?token=secret_tok_123&amp;next=%2Fpeople'
     );
     expect(msg.html).not.toContain('<Oak>');
+    expect(msg.headers).toEqual({ 'Auto-Submitted': 'auto-generated' });
+    expect(msg.html).toContain('prefers-color-scheme: dark');
+    expect(msg.html).toContain('#F5EFE2');
+    expect(msg.html).toContain('#FCF9F2');
+    expect(msg.html).toContain('#1B2A41');
+    expect(msg.html).toContain('<v:roundrect');
+
+    // Default sender uses noreply@kinloom.org, and non-ASCII site titles are RFC-2047 Base64 encoded
+    const defaultCaptured: SendEmailMessageBuilder[] = [];
+    const defaultSender = new CloudflareEmailSender({
+      binding: {
+        async send(message) {
+          defaultCaptured.push(message);
+          return { messageId: '<ok@kinloom.org>' };
+        },
+      },
+    });
+    await defaultSender.sendMagicLink({
+      toEmail: 'reader@example.test',
+      siteTitle: 'Müller & Çelik Family Archive — 家族',
+      magicLinkUrl,
+      expiresMinutes: 15,
+    });
+    expect(defaultCaptured).toHaveLength(1);
+    const defaultMsg = defaultCaptured[0]!;
+    expect(defaultMsg.from).toEqual({
+      email: 'noreply@kinloom.org',
+      name: expect.stringMatching(/^=\?UTF-8\?B\?.*\?=$/),
+    });
+    expect(defaultMsg.subject).toMatch(/^=\?UTF-8\?B\?.*\?=$/);
+    expect(defaultMsg.headers).toEqual({ 'Auto-Submitted': 'auto-generated' });
+
+    const nonAsciiMime = buildMagicLinkMimeMessage({
+      fromEmail: 'noreply@kinloom.org',
+      toEmail: 'reader@example.test',
+      siteTitle: 'Müller Family Archive',
+      magicLinkUrl,
+      expiresMinutes: 15,
+    });
+    expect(nonAsciiMime).toContain('From: =?UTF-8?B?');
+    expect(nonAsciiMime).toContain('Subject: =?UTF-8?B?');
+    expect(nonAsciiMime).toContain('Auto-Submitted: auto-generated\r\n');
 
     const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
     try {

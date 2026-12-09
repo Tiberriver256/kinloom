@@ -1,6 +1,6 @@
 import { parseKinloomConfig, type RawPerson } from '@kinloom/core';
 import { handleDynamicOgRequest } from '@kinloom/server';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 function makeSiteConfig() {
   return parseKinloomConfig({
@@ -87,32 +87,75 @@ describe('worker dynamic OG SVG handler', () => {
     expect(body).toContain('viewBox="0 0 1200 630"');
   });
 
-  it('renders deceased ancestor card for /og/person/:id.svg', async () => {
+  it('renders deceased ancestor card for /og/person/:id.svg in public mode', async () => {
     const res = await handleDynamicOgRequest({
       pathname: '/og/person/per_arthur_alder.svg',
       headOnly: false,
       isSecure: true,
       siteConfig: makeSiteConfig(),
       repository: mockRepo,
+      mode: 'public',
     });
     expect(res?.status).toBe(200);
+    expect(res?.headers.get('cache-control')).toBe('public, max-age=3600');
     const body = await res?.text();
     expect(body).toContain('Arthur Alder');
     expect(body).toContain('1842–1918');
   });
 
-  it('strictly redacts living person OG card and falls back to generic site card', async () => {
+  it('strictly redacts living person OG card and falls back to generic site card in public mode', async () => {
     const res = await handleDynamicOgRequest({
       pathname: '/og/person/per_jordan_alder.svg',
       headOnly: false,
       isSecure: true,
       siteConfig: makeSiteConfig(),
       repository: mockRepo,
+      mode: 'public',
     });
     expect(res?.status).toBe(200);
+    expect(res?.headers.get('cache-control')).toBe('public, max-age=3600');
     const body = await res?.text();
     expect(body).toContain('Alder Family Archive');
     expect(body).not.toContain('Jordan');
     expect(body).not.toContain('1990');
+  });
+
+  it('returns generic site card without querying repository in private mode', async () => {
+    const getEntity = vi.fn(mockRepo.getEntity);
+    const res = await handleDynamicOgRequest({
+      pathname: '/og/person/per_arthur_alder.svg',
+      headOnly: false,
+      isSecure: true,
+      siteConfig: makeSiteConfig(),
+      repository: { getEntity },
+      mode: 'private',
+    });
+    expect(res?.status).toBe(200);
+    expect(res?.headers.get('cache-control')).toBe('private, no-store');
+    expect(getEntity).not.toHaveBeenCalled();
+    const body = await res?.text();
+    expect(body).toContain('Alder Family Archive');
+    expect(body).not.toContain('Arthur Alder');
+    expect(body).not.toContain('1842');
+    expect(body).not.toContain('1918');
+  });
+
+  it('fails closed to private mode when mode is omitted', async () => {
+    const getEntity = vi.fn(mockRepo.getEntity);
+    const res = await handleDynamicOgRequest({
+      pathname: '/og/person/per_arthur_alder.svg',
+      headOnly: false,
+      isSecure: true,
+      siteConfig: makeSiteConfig(),
+      repository: { getEntity },
+    });
+    expect(res?.status).toBe(200);
+    expect(res?.headers.get('cache-control')).toBe('private, no-store');
+    expect(getEntity).not.toHaveBeenCalled();
+    const body = await res?.text();
+    expect(body).toContain('Alder Family Archive');
+    expect(body).not.toContain('Arthur Alder');
+    expect(body).not.toContain('1842');
+    expect(body).not.toContain('1918');
   });
 });

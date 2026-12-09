@@ -1178,7 +1178,13 @@ describe('httpPrimitives, session, authMiddleware, authService, and authRoutes b
     // Magic-link verify: missing token, revoked invite attached to magic link, unenrolled without invite, browser stale cookie clear
     const verifyMissing = await serverWithGoogle.fetch(
       new Request(`${CONTRACT_TEST_ORIGIN}/api/auth/magic-link/verify`, {
-        headers: { accept: 'application/json' },
+        method: 'POST',
+        headers: {
+          origin: CONTRACT_TEST_ORIGIN,
+          accept: 'application/json',
+          'content-type': 'application/json',
+        },
+        body: 'null',
       })
     );
     expect(verifyMissing.status).toBe(400);
@@ -1198,17 +1204,18 @@ describe('httpPrimitives, session, authMiddleware, authService, and authRoutes b
       used_at: null,
     });
     const verifyRevokedInvite = await serverWithGoogle.fetch(
-      new Request(
-        `${CONTRACT_TEST_ORIGIN}/api/auth/magic-link/verify?token=${encodeURIComponent(rawRevokedToken)}`,
-        {
-          headers: {
-            accept: 'text/html',
-            cookie: `__Host-kinloom_session=${deletedUserToken}`,
-          },
-        }
-      )
+      new Request(`${CONTRACT_TEST_ORIGIN}/api/auth/magic-link/verify`, {
+        method: 'POST',
+        headers: {
+          origin: CONTRACT_TEST_ORIGIN,
+          accept: 'text/html',
+          'content-type': 'application/x-www-form-urlencoded',
+          cookie: `__Host-kinloom_session=${deletedUserToken}`,
+        },
+        body: new URLSearchParams({ token: rawRevokedToken }).toString(),
+      })
     );
-    expect(verifyRevokedInvite.status).toBe(302);
+    expect(verifyRevokedInvite.status).toBe(303);
     expect(verifyRevokedInvite.headers.get('set-cookie')).toContain('Max-Age=0');
 
     // Magic link for unenrolled email with invite_token=null -> INVITE_REQUIRED without invite_status
@@ -1225,11 +1232,14 @@ describe('httpPrimitives, session, authMiddleware, authService, and authRoutes b
       expires_at: '2026-11-26T13:00:00.000Z',
       used_at: null,
     });
+    const noInviteForm = new FormData();
+    noInviteForm.set('token', rawNoInviteToken);
     const verifyNoInvite = await serverWithGoogle.fetch(
-      new Request(
-        `${CONTRACT_TEST_ORIGIN}/api/auth/magic-link/verify?token=${encodeURIComponent(rawNoInviteToken)}`,
-        { headers: { accept: 'application/json' } }
-      )
+      new Request(`${CONTRACT_TEST_ORIGIN}/api/auth/magic-link/verify`, {
+        method: 'POST',
+        headers: { origin: CONTRACT_TEST_ORIGIN, accept: 'application/json' },
+        body: noInviteForm,
+      })
     );
     expect(verifyNoInvite.status).toBe(403);
 
@@ -2968,6 +2978,7 @@ describe('router, mediaAndTalkRoutes, and privacyAndOgRoutes branch coverage', (
       siteConfig: siteConfigNoRefYear,
       repository: ogRepo,
       clock,
+      mode: 'public',
     });
     expect(deletedOg?.status).toBe(200);
 
@@ -2978,6 +2989,7 @@ describe('router, mediaAndTalkRoutes, and privacyAndOgRoutes branch coverage', (
       siteConfig: siteConfigNoRefYear,
       repository: ogRepo,
       clock,
+      mode: 'public',
     });
     expect(await blankNameOg?.text()).toContain('Historical Person');
   });

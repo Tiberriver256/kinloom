@@ -17,9 +17,11 @@ import {
   inferLegacyChangeKind,
   isChangeKind,
   type KinshipEdge,
+  normalizeMediaReferencePath,
   type OptimisticConflictError,
   type PrivacyConfig,
   parseEntityPayload,
+  type RawEvent,
   type RevisionAuthor,
   type RevisionBatchDigestMetadataPatch,
   type RevisionBatchInput,
@@ -34,7 +36,9 @@ import {
   type StoredEntityRecord,
   type StoredEntityRow,
   type StoredKinshipRow,
+  safeParseEntityPayload,
   storedRecordToEntityPayload,
+  validateMediaForPrivacy,
 } from '@kinloom/core';
 import { KinloomHttpError } from '../../errors.js';
 import { SystemClock } from '../systemClock.js';
@@ -64,6 +68,24 @@ function cloneJsonValue<T>(value: T): T {
 
 function getRowPayload(row: StoredEntityRow | StoredKinshipRow): EntityPayload {
   return storedRecordToEntityPayload(row);
+}
+
+function personPayloadReferencesUrl(payload: EntityPayload | null, canonicalUrl: string): boolean {
+  return (
+    payload !== null &&
+    (normalizeMediaReferencePath(payload['portrait_url']) === canonicalUrl ||
+      normalizeMediaReferencePath(payload['thumb_url']) === canonicalUrl)
+  );
+}
+
+function mediaPayloadReferencesUrl(payload: EntityPayload | null, canonicalUrl: string): boolean {
+  return (
+    payload !== null &&
+    (normalizeMediaReferencePath(payload['file']) === canonicalUrl ||
+      normalizeMediaReferencePath(payload['thumb_file']) === canonicalUrl ||
+      normalizeMediaReferencePath(payload['poster_url']) === canonicalUrl ||
+      normalizeMediaReferencePath(payload['transcript_url']) === canonicalUrl)
+  );
 }
 
 /**
@@ -165,6 +187,83 @@ export class InMemoryEntityAndMutationStore
       }
     }
     return living;
+  }
+
+  private isMediaPayloadLinkedToLiving(
+    payload: EntityPayload,
+    livingPersonIds: ReadonlySet<string>
+  ): boolean {
+    const parsedMedia = safeParseEntityPayload('media', payload);
+    if (!parsedMedia.success) {
+      return true;
+    }
+    const eventsById = new Map<string, Pick<RawEvent, 'id' | 'participants'>>();
+    if (parsedMedia.data.event_id) {
+      const evRow = this.entities.get(entityCompositeKey('event', parsedMedia.data.event_id));
+      if (evRow) {
+        const parsedEv = safeParseEntityPayload('event', evRow.data);
+        if (parsedEv.success) {
+          eventsById.set(parsedEv.data.id, {
+            id: parsedEv.data.id,
+            participants: parsedEv.data.participants,
+          });
+        }
+      }
+    }
+    return !validateMediaForPrivacy(parsedMedia.data, livingPersonIds, eventsById).ok;
+  }
+
+  async isMediaUrlLinkedToLivingPerson(
+    mediaUrl: string,
+    livingPersonIds: ReadonlySet<string>
+  ): Promise<boolean> {
+    if (livingPersonIds.size === 0) {
+      return false;
+    }
+    const canonicalUrl = normalizeMediaReferencePath(mediaUrl);
+    if (!canonicalUrl) {
+      return false;
+    }
+
+    for (const row of this.entities.values()) {
+      if (row.entity_type === 'person') {
+        if (livingPersonIds.has(row.entity_id) && personPayloadReferencesUrl(row.data, canonicalUrl)) {
+          return true;
+        }
+      } else if (row.entity_type === 'media' && mediaPayloadReferencesUrl(row.data, canonicalUrl)) {
+        if (this.isMediaPayloadLinkedToLiving(row.data, livingPersonIds)) {
+          return true;
+        }
+      }
+    }
+
+    for (const rev of this.revisions) {
+      if (rev.entity_type === 'person' && livingPersonIds.has(rev.entity_id)) {
+        if (
+          personPayloadReferencesUrl(rev.before_json, canonicalUrl) ||
+          personPayloadReferencesUrl(rev.after_json, canonicalUrl)
+        ) {
+          return true;
+        }
+      } else if (rev.entity_type === 'media') {
+        if (
+          mediaPayloadReferencesUrl(rev.before_json, canonicalUrl) &&
+          rev.before_json !== null &&
+          this.isMediaPayloadLinkedToLiving(rev.before_json, livingPersonIds)
+        ) {
+          return true;
+        }
+        if (
+          mediaPayloadReferencesUrl(rev.after_json, canonicalUrl) &&
+          rev.after_json !== null &&
+          this.isMediaPayloadLinkedToLiving(rev.after_json, livingPersonIds)
+        ) {
+          return true;
+        }
+      }
+    }
+
+    return false;
   }
 
   async loadActiveSnapshot(): Promise<ArchiveRawSnapshot> {

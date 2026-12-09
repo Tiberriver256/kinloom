@@ -151,17 +151,19 @@ export async function finalizeServerResponse(params: {
   readonly isSecure: boolean;
   readonly isMediaPath: boolean;
   readonly documentContributions: CompiledDocumentContributions | null;
+  readonly mode?: 'private' | 'public' | undefined;
 }): Promise<Response> {
-  const { request, pathname, response, isSecure, isMediaPath, documentContributions } = params;
+  const { request, pathname, response, isSecure, isMediaPath, documentContributions, mode } = params;
   const isMediaResponse = isMediaPath && (response.status === 200 || response.status === 206);
+  const noIndex = mode === 'private';
 
   if (isMediaResponse || !documentContributions) {
-    return applySecurityHeaders(response, { isSecure, isMedia: isMediaResponse });
+    return applySecurityHeaders(response, { isSecure, isMedia: isMediaResponse, noIndex });
   }
 
   const isHtml = !isExcludedHtmlInjectionPath(pathname) && isHtmlDocumentResponse(response);
   if (!isHtml) {
-    return applySecurityHeaders(response, { isSecure, isMedia: false });
+    return applySecurityHeaders(response, { isSecure, isMedia: false, noIndex });
   }
 
   const canRewriteBody =
@@ -198,5 +200,6 @@ export async function finalizeServerResponse(params: {
     isSecure,
     isMedia: false,
     contentSecurityPolicy: documentContributions.contentSecurityPolicy,
+    noIndex,
   });
 }

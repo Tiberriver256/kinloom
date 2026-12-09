@@ -247,6 +247,9 @@ test.describe('Wave 50B UX regression suite', () => {
       page.locator('.topbar-account-menu').getByRole('button', { name: 'Reading Room', exact: true })
     ).toBeVisible();
     await expect(
+      page.locator('.topbar-account-menu').getByRole('button', { name: 'Subscribe to Calendar', exact: true })
+    ).toHaveCount(0);
+    await expect(
       page.locator('.topbar-account-menu').getByRole('link', { name: 'Evidence & Sources' })
     ).toBeVisible();
     await expect(
@@ -466,6 +469,7 @@ test.describe('Wave 50B UX regression suite', () => {
       const magicEmail = wiki.ports.emailSender.sentMessages.at(-1);
       expect(magicEmail).toBeDefined();
       await page.goto(magicEmail!.magicLinkUrl);
+      await page.getByRole('button', { name: /Continue to/ }).click();
       await expect(page.getByRole('button', { name: /Account menu for/ })).toBeVisible();
       const firstLoginTutorial = page.getByTestId('tutorial-modal');
       await expect(firstLoginTutorial).toBeVisible();

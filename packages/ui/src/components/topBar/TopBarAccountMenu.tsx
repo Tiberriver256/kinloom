@@ -10,7 +10,7 @@ import { PluginSlot } from '../../plugins/PluginContext.js';
 import { initialsOf } from '../Atoms.js';
 import topBarStyles from '../ExplorerTopBar.module.css';
 import wikiChromeStyles from '../wiki/WikiChrome.module.css';
-import { CaretDownIcon, MenuToggleIcon, ShareIcon } from './TopBarIcons.js';
+import { CalendarIcon, CaretDownIcon, MenuToggleIcon, ShareIcon } from './TopBarIcons.js';
 import type { VisiblePluginNavRoute } from './TopBarPrimaryNav.js';
 
 export type TopBarThemePreference = ReturnType<typeof useThemePreference>['preference'];
@@ -396,6 +396,7 @@ export interface TopBarAccountMenuProps {
   readonly setPreference: (pref: TopBarThemePreference) => void;
   readonly onCloseAccount: () => void;
   readonly onOpenShareModal: (mode: 'archive' | 'page') => void;
+  readonly onOpenCalendarModal?: (() => void) | undefined;
   readonly onTopBarShare: () => void;
   readonly onOpenSignIn: () => void;
   readonly onOpenSources: () => void;
@@ -427,6 +428,7 @@ export const TopBarAccountMenu: React.FC<TopBarAccountMenuProps> = ({
   setPreference,
   onCloseAccount,
   onOpenShareModal,
+  onOpenCalendarModal,
   onTopBarShare,
   onOpenSignIn,
   onOpenSources,
@@ -463,6 +465,23 @@ export const TopBarAccountMenu: React.FC<TopBarAccountMenuProps> = ({
         onTopBarShare={onTopBarShare}
         onOpenSignIn={onOpenSignIn}
       />
+
+      {onOpenCalendarModal && (
+        <li>
+          <button
+            type="button"
+            className={cx(wikiChromeStyles, 'topbar-account-item')}
+            data-testid="account-menu-subscribe-calendar"
+            onClick={() => {
+              onCloseAccount();
+              onOpenCalendarModal();
+            }}
+          >
+            <CalendarIcon size={15} strokeWidth={1.6} />
+            <span>Subscribe to Calendar</span>
+          </button>
+        </li>
+      )}
 
       <AccountMobileNavItems
         pathname={pathname}
