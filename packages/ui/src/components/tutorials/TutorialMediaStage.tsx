@@ -8,8 +8,6 @@ import styles from './TutorialModal.module.css';
 
 export interface TutorialMediaStageProps {
   readonly step: KinloomTutorialStep;
-  readonly stepIndex: number;
-  readonly totalSteps: number;
   readonly baseUrl: string;
   readonly mediaBaseUrl?: string | undefined;
   readonly reducedMotionOverride?: boolean | undefined;
@@ -18,8 +16,6 @@ export interface TutorialMediaStageProps {
 
 export const TutorialMediaStage: React.FC<TutorialMediaStageProps> = ({
   step,
-  stepIndex,
-  totalSteps,
   baseUrl,
   mediaBaseUrl,
   reducedMotionOverride,
@@ -127,16 +123,6 @@ export const TutorialMediaStage: React.FC<TutorialMediaStageProps> = ({
       data-testid="tutorial-card-stage"
     >
       <div className={cx(styles, 'tutorial-card-stage')}>
-        <div className={cx(styles, 'tutorial-card-top')}>
-          <span className={cx(styles, 'tutorial-step-badge')}>
-            Step {stepIndex + 1} of {totalSteps}
-          </span>
-          {step.targetRoute && (
-            <code className={cx(styles, 'tutorial-route-badge')} translate="no">
-              {step.targetRoute}
-            </code>
-          )}
-        </div>
         <h4 className={cx(styles, 'tutorial-step-title')}>{step.title}</h4>
         <p className={cx(styles, 'tutorial-step-instructions')}>{step.instructions}</p>
         {step.highlights && step.highlights.length > 0 && (
