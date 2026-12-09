@@ -1,6 +1,10 @@
+import { readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import { parseKinloomConfig, type RawPerson, renderOgCardSvg } from '@kinloom/core';
 import { handleDynamicOgRequest } from '@kinloom/server';
+import { Miniflare } from 'miniflare';
 import { describe, expect, it } from 'vitest';
+import { getBundledOgFontBuffers } from './adapters/ogFontData.js';
 import { createResvgOgImageRasterizer } from './adapters/resvgOgRasterizer.js';
 
 function makeSiteConfig() {
@@ -142,5 +146,95 @@ describe('worker dynamic OG SVG handler', () => {
       fontBuffers: async () => [],
     }).rasterizeSvgToPng(svg);
     expect(pngWithLoader.byteLength).toBeGreaterThan(1000);
+  });
+
+  it('decodes and caches bundled Newsreader and IBM Plex Mono TTF fonts without node:fs', () => {
+    const fontsA = getBundledOgFontBuffers();
+    const fontsB = getBundledOgFontBuffers();
+    expect(fontsA).toBe(fontsB);
+    expect(fontsA).toHaveLength(4);
+    for (const buf of fontsA) {
+      expect(buf.byteLength).toBeGreaterThan(50_000);
+      // TrueType sfnt version 0x00010000
+      expect(Array.from(buf.slice(0, 4))).toEqual([0x00, 0x01, 0x00, 0x00]);
+    }
+  });
+
+  it('keeps @resvg/resvg-wasm out of default worker entrypoint and rasterizes inside real Miniflare workerd via opt-in subpath', async () => {
+    const workerIndexSource = readFileSync(new URL('./index.ts', import.meta.url), 'utf8');
+    expect(workerIndexSource).not.toContain('@resvg/resvg-wasm');
+    expect(workerIndexSource).not.toContain('resvgOgRasterizer');
+
+    const req = createRequire(import.meta.url);
+    const wasmPath = req.resolve('@resvg/resvg-wasm/index_bg.wasm');
+    const wasmBytes = readFileSync(wasmPath);
+
+    // Build an isolated bundle of the opt-in @kinloom/worker/og-rasterizer subpath with esbuild
+    // (keeping @resvg/resvg-wasm/index_bg.wasm as an external CompiledWasm module just like Wrangler)
+    const esbuild = req('esbuild') as typeof import('esbuild');
+    const built = await esbuild.build({
+      stdin: {
+        contents: `
+          import { renderOgCardSvg } from '@kinloom/core';
+          import { createWorkersResvgOgImageRasterizer } from './ogRasterizerEntry.ts';
+          const rasterizer = createWorkersResvgOgImageRasterizer();
+          export default {
+            async fetch() {
+              const svg = renderOgCardSvg({
+                kicker: 'Stout Family Archive',
+                title: 'Arthur Stout',
+                subtitle: '1878–1949',
+                metadataLine: 'Shared by Archivist · Private Invite',
+                footerCredit: 'Built with Kinloom',
+                privateInvite: true,
+              });
+              const png = await rasterizer.rasterizeSvgToPng(svg, { width: 1200, height: 630 });
+              return new Response(png, { headers: { 'content-type': 'image/png' } });
+            },
+          };
+        `,
+        resolveDir: new URL('.', import.meta.url).pathname,
+        loader: 'ts',
+      },
+      bundle: true,
+      format: 'esm',
+      platform: 'neutral',
+      mainFields: ['module', 'main'],
+      conditions: ['workerd', 'worker', 'browser', 'import'],
+      external: ['@resvg/resvg-wasm/index_bg.wasm'],
+      write: false,
+    });
+    const workerCode = built.outputFiles[0]?.text ?? '';
+    expect(workerCode.length).toBeGreaterThan(0);
+
+    const mf = new Miniflare({
+      compatibilityDate: '2026-03-24',
+      modules: [
+        {
+          type: 'ESModule',
+          path: 'index.mjs',
+          contents: workerCode.replaceAll('@resvg/resvg-wasm/index_bg.wasm', './resvg.wasm'),
+        },
+        {
+          type: 'CompiledWasm',
+          path: 'resvg.wasm',
+          contents: wasmBytes,
+        },
+      ],
+    });
+    try {
+      const res = await mf.dispatchFetch('https://archive.example/test');
+      expect(res.status).toBe(200);
+      expect(res.headers.get('content-type')).toBe('image/png');
+      const png = new Uint8Array(await res.arrayBuffer());
+      // Must be substantially larger than a blank/fontless render (> 15 KB with Newsreader + IBM Plex Mono)
+      expect(png.byteLength).toBeGreaterThan(15_000);
+      expect(png.slice(0, 8)).toEqual(new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]));
+      const view = new DataView(png.buffer, png.byteOffset, png.byteLength);
+      expect(view.getUint32(16, false)).toBe(1200);
+      expect(view.getUint32(20, false)).toBe(630);
+    } finally {
+      await mf.dispose();
+    }
   });
 });

@@ -24,10 +24,13 @@
       "types": "./dist/selfHostedEntry.d.ts",
       "import": "./dist/selfHostedEntry.js"
     },
+    "./og-rasterizer": {
+      "types": "./dist/ogRasterizerEntry.d.ts",
+      "import": "./dist/ogRasterizerEntry.js"
+    },
     "./migrations/*": "./migrations/*"
   },
   "files": [
-    "assets",
     "dist",
     "migrations"
   ],

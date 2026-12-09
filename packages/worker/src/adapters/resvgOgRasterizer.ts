@@ -1,20 +1,15 @@
 import { KINLOOM_OG_DIMENSIONS, type OgImageRasterizer } from '@kinloom/core';
 import { type InitInput, initWasm, Resvg } from '@resvg/resvg-wasm';
+import { getBundledOgFontBuffers } from './ogFontData.js';
 
 export interface ResvgOgImageRasterizerOptions {
   readonly wasmModule?: InitInput | (() => Promise<InitInput> | InitInput);
-  readonly fontBuffers?: readonly Uint8Array[] | (() => Promise<readonly Uint8Array[]>);
+  readonly fontBuffers?:
+    | readonly Uint8Array[]
+    | (() => Promise<readonly Uint8Array[]> | readonly Uint8Array[]);
 }
 
-const BUNDLED_FONT_FILES = [
-  'newsreader-500.ttf',
-  'newsreader-700.ttf',
-  'ibm-plex-mono-500.ttf',
-  'ibm-plex-mono-600.ttf',
-] as const;
-
 let wasmInitPromise: Promise<void> | null = null;
-let defaultFontsPromise: Promise<readonly Uint8Array[]> | null = null;
 
 interface NodeProcessWithBuiltin {
   getBuiltinModule?: (id: string) => unknown;
@@ -28,10 +23,6 @@ interface NodeModuleBuiltin {
   createRequire(url: string): { resolve(specifier: string): string };
 }
 
-interface NodeUrlBuiltin {
-  fileURLToPath(url: URL): string;
-}
-
 function getNodeBuiltin<T>(id: string): T | null {
   const proc = (globalThis as { process?: NodeProcessWithBuiltin }).process;
   const mod = proc?.getBuiltinModule?.(id);
@@ -43,30 +34,12 @@ async function loadDefaultWasmBytes(): Promise<Uint8Array> {
   const moduleMod = getNodeBuiltin<NodeModuleBuiltin>('node:module');
   if (!fsMod || !moduleMod) {
     throw new Error(
-      'Default @resvg/resvg-wasm binary requires an explicit wasmModule option in edge Worker runtimes.'
+      'Default @resvg/resvg-wasm binary requires an explicit wasmModule option in edge Worker runtimes; import createWorkersResvgOgImageRasterizer from @kinloom/worker/og-rasterizer.'
     );
   }
   const req = moduleMod.createRequire(import.meta.url);
   const wasmPath = req.resolve('@resvg/resvg-wasm/index_bg.wasm');
   return new Uint8Array(fsMod.readFileSync(wasmPath));
-}
-
-async function loadDefaultBundledFonts(): Promise<readonly Uint8Array[]> {
-  try {
-    const fsMod = getNodeBuiltin<NodeFsBuiltin>('node:fs');
-    const urlMod = getNodeBuiltin<NodeUrlBuiltin>('node:url');
-    if (!fsMod || !urlMod) {
-      return [];
-    }
-    const fontBuffers: Uint8Array[] = [];
-    for (const fileName of BUNDLED_FONT_FILES) {
-      const url = new URL(`../../assets/fonts/${fileName}`, import.meta.url);
-      fontBuffers.push(new Uint8Array(fsMod.readFileSync(urlMod.fileURLToPath(url))));
-    }
-    return fontBuffers;
-  } catch {
-    return [];
-  }
 }
 
 async function ensureWasmInitialized(
@@ -98,8 +71,7 @@ async function resolveFontBuffers(
   if (fontBuffersOption !== undefined) {
     return fontBuffersOption;
   }
-  defaultFontsPromise ??= loadDefaultBundledFonts();
-  return defaultFontsPromise;
+  return getBundledOgFontBuffers();
 }
 
 /**
