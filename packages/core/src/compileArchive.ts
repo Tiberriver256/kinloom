@@ -302,10 +302,17 @@ function compileArchiveInternal(
     timedEvents.sort(compareArchiveEvents);
   }
 
-  const narrativeLivingPattern =
-    mode === 'public' && input.narratives && input.narratives.length > 0
-      ? compileLivingNamePattern(collectLivingNames(rawPeople))
-      : null;
+  let narrativeLivingPattern: RegExp | null = null;
+  let narrativeUnlinkedLivingPattern: RegExp | null = null;
+  if (mode === 'public' && input.narratives && input.narratives.length > 0) {
+    const allLivingNames = collectLivingNames(rawPeople);
+    narrativeLivingPattern = compileLivingNamePattern(allLivingNames);
+    const unlinkedLivingNames = collectLivingNames(rawPeople, { excludeDeceasedNamesakes: true });
+    narrativeUnlinkedLivingPattern =
+      unlinkedLivingNames.length === allLivingNames.length
+        ? narrativeLivingPattern
+        : compileLivingNamePattern(unlinkedLivingNames);
+  }
 
   // Stage 3: Apply living-person privacy filter before deriving residence spans so redacted events cannot leak.
   const {
@@ -541,6 +548,7 @@ function compileArchiveInternal(
   const narratives = input.narratives
     ? filterNarrativesForPrivacy(input.narratives, livingIds, narrativeLivingPattern, mode, {
         cloneInputs: true,
+        unlinkedLivingPattern: narrativeUnlinkedLivingPattern,
       })
     : undefined;
 
