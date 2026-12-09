@@ -522,6 +522,7 @@ export function buildBookInteriorCss(geom: BookInteriorGeometry, proofMarks: boo
   const isMediumWidth = geom.trimWidthIn <= 8.8;
   const isCompactHeight = geom.trimHeightIn <= 7.5;
   const isTallPortrait = !isNarrowPortrait && geom.trimHeightIn >= 10.0;
+  const isWideLandscape = !isNarrowPortrait && !isCompactHeight && !isTallPortrait;
 
   const innerPadIn = Number(
     (bleedIn + Math.max(geom.insideGutterIn, isNarrowPortrait ? 0.65 : 0.875)).toFixed(4)
@@ -934,6 +935,30 @@ export function buildBookInteriorCss(geom: BookInteriorGeometry, proofMarks: boo
       max-width: 92%;
       text-indent: 0;
     }
+    ${
+      isWideLandscape
+        ? `.toc-grid:not(.toc-single-col):not(:has(.toc-group:nth-child(2) > :nth-child(5))) {
+      padding-top: 22pt;
+    }
+    .toc-grid:not(.toc-single-col):not(:has(.toc-group:nth-child(2) > :nth-child(5))) .toc-group-label {
+      font-size: 8.2pt;
+      padding-bottom: 4.5pt;
+      margin-bottom: 10.5pt;
+    }
+    .toc-grid:not(.toc-single-col):not(:has(.toc-group:nth-child(2) > :nth-child(5))) .toc-group + .toc-group {
+      margin-top: 22pt;
+    }
+    .toc-grid:not(.toc-single-col):not(:has(.toc-group:nth-child(2) > :nth-child(5))) .toc-row {
+      font-size: 10pt;
+      line-height: 1.46;
+      margin-bottom: 9.8pt;
+    }
+    .toc-grid:not(.toc-single-col):not(:has(.toc-group:nth-child(2) > :nth-child(5))) .toc-chapter-sub {
+      margin: -3.5pt 0 10pt;
+      line-height: 1.38;
+    }`
+        : ''
+    }
     .toc-chapter-num {
       font-size: 8pt;
       letter-spacing: 0.08em;
@@ -1111,65 +1136,83 @@ export function buildBookInteriorCss(geom: BookInteriorGeometry, proofMarks: boo
       color: #6B6458;
     }
 
-    /* Chapter Opener (Recto, Optical Sink + Multi-Column Subject Roster) */
+    /* Chapter Opener (Recto, Optical Vertical Centering + Multi-Column Subject Roster) */
     .chapter-opener-wrap {
       height: 100%;
+      min-height: 82%;
+      max-height: 100%;
       display: flex;
       flex-direction: column;
       justify-content: flex-start;
-      padding-top: ${isCompactHeight ? '0.45in' : '0.72in'};
+      padding: 0;
+    }
+    .chapter-opener-wrap::before {
+      content: '';
+      flex: 1.15 1 0px;
+      min-height: 0;
+    }
+    .chapter-opener-wrap::after {
+      content: '';
+      flex: 0.85 1 0px;
+      min-height: 0;
     }
     .chapter-opener-hero {
+      flex-shrink: 0;
       text-align: center;
-      margin-bottom: ${isCompactHeight ? '0.24in' : '0.34in'};
+      margin-bottom: ${isCompactHeight ? '0.13in' : isNarrowPortrait ? '0.16in' : '0.32in'};
+    }
+    .chapter-opener-hero .orn-rule {
+      margin: ${isCompactHeight ? '7.5pt 0' : isNarrowPortrait ? '8.5pt 0' : '14pt 0'};
     }
     .chapter-kicker {
-      font-size: 9pt;
+      font-size: ${isCompactHeight || isNarrowPortrait ? '8.2pt' : '9pt'};
       letter-spacing: 0.28em;
       text-transform: uppercase;
       color: #8A6B3E;
-      margin: 0 0 8pt;
+      margin: 0 0 ${isCompactHeight || isNarrowPortrait ? '5pt' : '8pt'};
     }
     .chapter-title-main {
       margin: 0;
-      font-size: ${isNarrowPortrait ? '21pt' : '28pt'};
-      line-height: 1.15;
+      font-size: ${isNarrowPortrait ? '18pt' : isCompactHeight ? '20.5pt' : '28pt'};
+      line-height: ${isCompactHeight || isNarrowPortrait ? '1.13' : '1.15'};
       font-weight: 400;
       color: #1B2A4A;
       text-wrap: balance;
     }
     .chapter-epigraph {
-      margin: 8pt auto 0;
-      font-size: ${isNarrowPortrait ? '10pt' : '11pt'};
+      margin: ${isCompactHeight || isNarrowPortrait ? '4pt auto 0' : '8pt auto 0'};
+      font-size: ${isNarrowPortrait ? '9.3pt' : isCompactHeight ? '9.8pt' : '11pt'};
+      line-height: ${isCompactHeight || isNarrowPortrait ? '1.32' : '1.42'};
       font-style: italic;
       color: #5C5549;
       max-width: 6.2in;
       text-wrap: balance;
     }
     .chapter-roster-box {
+      flex-shrink: 0;
       border-top: 0.6pt solid #D4C8B4;
-      padding-top: 12pt;
+      padding-top: ${isCompactHeight ? '7.5pt' : isNarrowPortrait ? '8pt' : '12pt'};
       break-inside: avoid;
     }
     .chapter-roster-title {
-      font-size: 7.6pt;
+      font-size: ${isCompactHeight || isNarrowPortrait ? '7.2pt' : '7.6pt'};
       letter-spacing: 0.18em;
       text-transform: uppercase;
       color: #8A6B3E;
-      margin: 0 0 8pt;
+      margin: 0 0 ${isCompactHeight || isNarrowPortrait ? '5pt' : '8pt'};
     }
     .chapter-roster-grid {
       column-count: ${rosterColCount};
-      column-gap: 0.28in;
+      column-gap: ${isNarrowPortrait ? '0.20in' : '0.28in'};
     }
     .roster-row {
       display: flex;
       justify-content: space-between;
       align-items: baseline;
       gap: 6pt;
-      font-size: 8.6pt;
-      line-height: 1.45;
-      margin-bottom: 2.5pt;
+      font-size: ${isNarrowPortrait ? '8.0pt' : isCompactHeight ? '8.2pt' : '8.6pt'};
+      line-height: ${isCompactHeight || isNarrowPortrait ? '1.32' : '1.45'};
+      margin-bottom: ${isCompactHeight || isNarrowPortrait ? '1.5pt' : '2.5pt'};
       break-inside: avoid;
     }
     .roster-name { color: #1A1D23; }
@@ -1184,15 +1227,15 @@ export function buildBookInteriorCss(geom: BookInteriorGeometry, proofMarks: boo
     .chapter-roster-cards {
       display: grid;
       grid-template-columns: ${isNarrowPortrait ? '1fr' : '1fr 1fr'};
-      gap: 8pt 16pt;
-      margin-top: 4pt;
+      gap: ${isCompactHeight ? '5.5pt 12pt' : isNarrowPortrait ? '5pt 12pt' : '8pt 16pt'};
+      margin-top: ${isCompactHeight || isNarrowPortrait ? '2.5pt' : '4pt'};
     }
     .chapter-roster-cards.roster-cards-single {
       grid-template-columns: 1fr;
       max-width: 5.8in;
     }
     .roster-card {
-      padding: 7pt 9pt;
+      padding: ${isCompactHeight ? '5pt 7.5pt' : isNarrowPortrait ? '4.5pt 7.5pt' : '7pt 9pt'};
       border-left: 1.5pt solid #B08D57;
       background: rgba(242, 236, 224, 0.42);
       break-inside: avoid;
@@ -1203,13 +1246,13 @@ export function buildBookInteriorCss(geom: BookInteriorGeometry, proofMarks: boo
       align-items: baseline;
       gap: 8pt;
       font-weight: 700;
-      font-size: 9.4pt;
+      font-size: ${isCompactHeight || isNarrowPortrait ? '8.7pt' : '9.4pt'};
       color: #1B2A4A;
     }
     .roster-card-meta {
-      margin: 2pt 0 0;
-      font-size: 8.0pt;
-      line-height: 1.35;
+      margin: ${isCompactHeight || isNarrowPortrait ? '1.5pt 0 0' : '2pt 0 0'};
+      font-size: ${isCompactHeight || isNarrowPortrait ? '7.4pt' : '8.0pt'};
+      line-height: ${isCompactHeight || isNarrowPortrait ? '1.28' : '1.35'};
       color: #5C5549;
       text-indent: 0;
     }
@@ -1217,7 +1260,7 @@ export function buildBookInteriorCss(geom: BookInteriorGeometry, proofMarks: boo
     /* Biographical Dossier: Modular Museum Grid */
     .dossier-grid {
       display: grid;
-      grid-template-columns: ${dossierRailWidth} 1fr;
+      grid-template-columns: minmax(0, ${dossierRailWidth}) minmax(0, 1fr);
       gap: ${dossierGap};
       align-items: start;
     }
@@ -1228,15 +1271,46 @@ export function buildBookInteriorCss(geom: BookInteriorGeometry, proofMarks: boo
       flex-direction: column;
       gap: ${isNarrowPortrait ? '6pt' : '9pt'};
       align-self: stretch;
-      overflow: hidden;
+      width: 100%;
+      min-width: 0;
+      max-width: 100%;
+      box-sizing: border-box;
+      overflow-x: hidden;
+      overflow-y: hidden;
+    }
+    .dossier-rail > * {
+      width: 100%;
+      min-width: 0;
+      max-width: 100%;
+      box-sizing: border-box;
+      overflow-x: hidden;
+    }
+    .dossier-rail * {
+      min-width: 0;
+      max-width: 100%;
+      box-sizing: border-box;
+    }
+    .dossier-rail .nowrap {
+      white-space: normal;
+      overflow-wrap: anywhere;
+      word-break: break-word;
     }
     .portrait-bay {
+      width: 100%;
+      min-width: 0;
+      max-width: 100%;
+      box-sizing: border-box;
+      overflow: hidden;
       background: #F3EFE6;
       border: 0.5pt solid #C8C1B4;
       padding: ${isNarrowPortrait ? '3.5pt' : '5pt'};
       break-inside: avoid;
     }
     .portrait-crop-frame {
+      width: 100%;
+      min-width: 0;
+      max-width: 100%;
+      box-sizing: border-box;
       overflow: hidden;
       display: flex;
       align-items: center;
@@ -1247,8 +1321,10 @@ export function buildBookInteriorCss(geom: BookInteriorGeometry, proofMarks: boo
       display: block;
       width: auto;
       height: auto;
+      min-width: 0;
       max-width: 100%;
       max-height: ${isNarrowPortrait ? '1.22in' : isCompactHeight ? '1.65in' : '2.05in'};
+      box-sizing: border-box;
       object-fit: contain;
       border: 0.5pt solid #B8AD99;
       outline: 1px solid rgba(26, 29, 35, 0.10);
@@ -1263,6 +1339,8 @@ export function buildBookInteriorCss(geom: BookInteriorGeometry, proofMarks: boo
       font-size: 7.9pt;
       line-height: 1.38;
       color: #3B362E;
+      overflow-wrap: anywhere;
+      word-break: break-word;
       break-inside: avoid;
     }
     .rail-summary-card strong {
@@ -1276,6 +1354,8 @@ export function buildBookInteriorCss(geom: BookInteriorGeometry, proofMarks: boo
       font-style: italic;
       color: #5C5549;
       text-indent: 0;
+      overflow-wrap: anywhere;
+      word-break: break-word;
     }
     .rail-section-label {
       font-size: 7.2pt;
@@ -1285,9 +1365,13 @@ export function buildBookInteriorCss(geom: BookInteriorGeometry, proofMarks: boo
       border-bottom: 0.5pt solid #D4C8B4;
       padding-bottom: 2pt;
       margin: 0 0 ${isNarrowPortrait ? '3.5pt' : '5pt'};
+      overflow-wrap: anywhere;
+      word-break: break-word;
     }
     .vital-table {
       width: 100%;
+      max-width: 100%;
+      table-layout: fixed;
       border-collapse: collapse;
       font-size: ${isNarrowPortrait ? '7.7pt' : '8.3pt'};
       line-height: ${isNarrowPortrait ? '1.28' : '1.35'};
@@ -1298,25 +1382,34 @@ export function buildBookInteriorCss(geom: BookInteriorGeometry, proofMarks: boo
       vertical-align: top;
       font-weight: 600;
       color: #5C5549;
-      padding: 2pt 6pt 2pt 0;
-      width: ${isNarrowPortrait ? '0.50in' : '0.62in'};
+      padding: 2pt 4pt 2pt 0;
+      width: ${isNarrowPortrait ? '30pt' : '34pt'};
       font-size: 7.6pt;
       text-transform: uppercase;
       letter-spacing: 0.05em;
+      overflow-wrap: anywhere;
+      word-break: break-word;
       border: none;
     }
     .vital-table td {
       vertical-align: top;
       color: #1A1D23;
       padding: 2pt 0;
+      min-width: 0;
+      max-width: 100%;
       font-variant-numeric: tabular-nums;
-      overflow-wrap: break-word;
+      overflow-wrap: anywhere;
+      word-break: break-word;
       border: none;
     }
     .kinship-group {
+      min-width: 0;
+      max-width: 100%;
       font-size: ${isNarrowPortrait ? '7.6pt' : '8.2pt'};
       line-height: ${isNarrowPortrait ? '1.28' : '1.36'};
       margin-bottom: ${isNarrowPortrait ? '3.5pt' : '5pt'};
+      overflow-wrap: anywhere;
+      word-break: break-word;
       break-inside: avoid;
     }
     .kinship-role {
@@ -1327,11 +1420,17 @@ export function buildBookInteriorCss(geom: BookInteriorGeometry, proofMarks: boo
       letter-spacing: 0.10em;
       display: block;
       margin-bottom: 1.5pt;
+      overflow-wrap: anywhere;
+      word-break: break-word;
     }
     .kinship-item {
       margin: 0 0 ${isNarrowPortrait ? '1.2pt' : '2pt'};
       text-indent: 0;
       color: #2B2F36;
+      min-width: 0;
+      max-width: 100%;
+      overflow-wrap: anywhere;
+      word-break: break-word;
     }
     .kinship-pg {
       font-family: ${ARCHIVAL_MONO_STACK};
@@ -1341,10 +1440,15 @@ export function buildBookInteriorCss(geom: BookInteriorGeometry, proofMarks: boo
       margin-left: 3pt;
       white-space: nowrap;
     }
+    .dossier-rail .kinship-pg {
+      max-width: 100%;
+      overflow-wrap: anywhere;
+    }
 
     .dossier-main {
       display: flex;
       flex-direction: column;
+      min-width: 0;
       min-height: 0;
       overflow: hidden;
     }
@@ -1480,6 +1584,11 @@ export function buildBookInteriorCss(geom: BookInteriorGeometry, proofMarks: boo
     .proof-exhibit-rail {
       margin: 2pt 0 0;
       padding: 6pt 6.5pt 5.5pt;
+      width: 100%;
+      min-width: 0;
+      max-width: 100%;
+      box-sizing: border-box;
+      overflow-x: hidden;
     }
     .proof-exhibit-opener {
       margin: ${isNarrowPortrait ? '5.5pt 0 0' : '8pt 0 0'};
@@ -1494,6 +1603,12 @@ export function buildBookInteriorCss(geom: BookInteriorGeometry, proofMarks: boo
       border: none;
       background: transparent;
     }
+    .proof-exhibit-rail .proof-exhibit-frame {
+      width: 100%;
+      min-width: 0;
+      max-width: 100%;
+      box-sizing: border-box;
+    }
     .proof-exhibit-frame img {
       display: block;
       border: 0.5pt solid #B8AD99;
@@ -1503,6 +1618,7 @@ export function buildBookInteriorCss(geom: BookInteriorGeometry, proofMarks: boo
     }
     .proof-exhibit-panoramic .proof-exhibit-frame img {
       width: auto;
+      height: auto;
       max-width: 100%;
       max-height: ${isCompactHeight ? '1.65in' : '2.15in'};
       object-fit: contain;
@@ -1533,12 +1649,16 @@ export function buildBookInteriorCss(geom: BookInteriorGeometry, proofMarks: boo
     }
     .proof-exhibit-rail .proof-exhibit-frame img {
       width: auto;
+      height: auto;
+      min-width: 0;
       max-width: 100%;
       max-height: ${isNarrowPortrait ? '1.28in' : isCompactHeight ? '1.20in' : '1.80in'};
+      box-sizing: border-box;
       object-fit: contain;
     }
     .proof-exhibit-opener .proof-exhibit-frame img {
       width: auto;
+      height: auto;
       max-width: 100%;
       max-height: ${isNarrowPortrait ? '0.90in' : isCompactHeight ? '1.05in' : '1.28in'};
       object-fit: contain;
@@ -1552,6 +1672,7 @@ export function buildBookInteriorCss(geom: BookInteriorGeometry, proofMarks: boo
     }
     .proof-exhibit-opener-side .proof-exhibit-frame img {
       width: auto;
+      height: auto;
       max-width: ${isNarrowPortrait ? '1.30in' : '2.15in'};
       max-height: ${isNarrowPortrait ? '1.08in' : '1.48in'};
       object-fit: contain;
@@ -1585,7 +1706,9 @@ export function buildBookInteriorCss(geom: BookInteriorGeometry, proofMarks: boo
       letter-spacing: 0.14em;
       text-transform: uppercase;
       color: #1B2A4A;
-      white-space: nowrap;
+      white-space: normal;
+      overflow-wrap: anywhere;
+      word-break: break-word;
     }
     .proof-exhibit-note {
       color: #8A6B3E;
