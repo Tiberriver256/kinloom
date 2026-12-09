@@ -225,54 +225,101 @@ function drawKinloomMarkVector(
   ops.push('Q');
 }
 
+interface TransferableArrayBuffer {
+  transfer?(newByteLength?: number): ArrayBuffer;
+}
+
+export interface StampPdfPrepressBoxesOptions {
+  readonly allowTransferInputBuffer?: boolean | undefined;
+}
+
 /**
  * Stamps exact PDF /BleedBox and /TrimBox entries into every /Type /Page dictionary
- * of a Chromium/Playwright-generated PDF so Lulu and IngramSpark RIP preflight
- * reads exact inset trim boundaries.
+ * of a Chromium/Playwright-generated PDF using 64 KiB overlapping byte windows so
+ * large photo-heavy volumes never decode multi-megabyte image streams into a single
+ * JS string inside 128 MiB Cloudflare Workers isolates.
  */
 export function stampPdfPrepressBoxes(
   pdfBytes: Uint8Array,
   bleedBox: PdfBoxPt,
-  trimBox: PdfBoxPt
+  trimBox: PdfBoxPt,
+  options?: StampPdfPrepressBoxesOptions
 ): Uint8Array {
-  const raw = TEXT_DECODER.decode(pdfBytes);
-  if (!raw.startsWith('%PDF-') || !raw.includes('\nxref\n')) {
+  if (pdfBytes.byteLength < 32) {
     return pdfBytes;
   }
-  const startxrefMatch = /startxref\s+(\d+)\s+%%EOF\s*$/.exec(raw);
-  const tail = raw.slice(Math.max(0, raw.length - 1024));
-  const sizeMatch = /\/Size\s+(\d+)/.exec(tail);
-  const rootMatch = /\/Root\s+(\d+\s+\d+\s+R)/.exec(tail);
+  const headerSlice = TEXT_DECODER.decode(pdfBytes.subarray(0, Math.min(16, pdfBytes.byteLength)));
+  if (!headerSlice.startsWith('%PDF-')) {
+    return pdfBytes;
+  }
+  const tailWindow = TEXT_DECODER.decode(pdfBytes.subarray(Math.max(0, pdfBytes.byteLength - 4096)));
+  const startxrefMatch = /startxref\s+(\d+)\s+%%EOF\s*$/.exec(tailWindow);
+  const trailerSlice = tailWindow.slice(Math.max(0, tailWindow.length - 1024));
+  const sizeMatch = /\/Size\s+(\d+)/.exec(trailerSlice);
+  const rootMatch = /\/Root\s+(\d+\s+\d+\s+R)/.exec(trailerSlice);
   if (!startxrefMatch || !sizeMatch || !rootMatch) {
     return pdfBytes;
   }
+
+  let hasXrefTable = false;
+  const XREF_SCAN_CHUNK = 65536;
+  const XREF_SCAN_OVERLAP = 16;
+  for (let end = pdfBytes.byteLength; end > 0; end -= XREF_SCAN_CHUNK - XREF_SCAN_OVERLAP) {
+    const start = Math.max(0, end - XREF_SCAN_CHUNK);
+    if (TEXT_DECODER.decode(pdfBytes.subarray(start, end)).includes('\nxref\n')) {
+      hasXrefTable = true;
+      break;
+    }
+    if (start === 0) {
+      break;
+    }
+  }
+  if (!hasXrefTable) {
+    return pdfBytes;
+  }
+
   const prevXref = Number(startxrefMatch[1]);
   const size = Number(sizeMatch[1]);
   const rootRef = rootMatch[1] ?? '1 0 R';
   const boxes = `/BleedBox ${formatPdfBox(bleedBox)} /TrimBox ${formatPdfBox(trimBox)}`;
 
-  const objRe = /(\d+)\s+0\s+obj\b\s*([\s\S]*?)\s*endobj\b/g;
+  const PAGE_SCAN_CHUNK = 65536;
+  const PAGE_SCAN_OVERLAP = 16384;
+  const seenObjIds = new Set<number>();
   const updates: Array<{ id: number; body: string }> = [];
-  let m: RegExpExecArray | null;
-  while ((m = objRe.exec(raw)) !== null) {
-    const id = Number(m[1]);
-    const dict = m[2] ?? '';
-    if (
-      dict.startsWith('<<') &&
-      dict.endsWith('>>') &&
-      /\/Type\s*\/Page\b(?!s)/.test(dict) &&
-      /\/MediaBox\s*\[/.test(dict) &&
-      !/\/TrimBox\b/.test(dict)
-    ) {
-      const updatedDict = dict.replace(/(\/MediaBox\s*\[[^\]]+\])/, `$1 ${boxes}`);
-      updates.push({ id, body: updatedDict });
+
+  for (let offset = 0; offset < pdfBytes.byteLength; offset += PAGE_SCAN_CHUNK - PAGE_SCAN_OVERLAP) {
+    const end = Math.min(pdfBytes.byteLength, offset + PAGE_SCAN_CHUNK);
+    const windowText = TEXT_DECODER.decode(pdfBytes.subarray(offset, end));
+    if (windowText.includes('/Page')) {
+      const pageObjRe = /(\d+)\s+0\s+obj\b\s*(<<(?:(?!\bendobj\b|\bobj\b|\bstream\b)[\s\S])*?>>)\s*endobj\b/g;
+      let m: RegExpExecArray | null = pageObjRe.exec(windowText);
+      while (m !== null) {
+        const id = Number(m[1]);
+        const dict = m[2] ?? '';
+        if (
+          !seenObjIds.has(id) &&
+          /\/Type\s*\/Page\b(?!s)/.test(dict) &&
+          /\/MediaBox\s*\[/.test(dict) &&
+          !/\/TrimBox\b/.test(dict)
+        ) {
+          seenObjIds.add(id);
+          const updatedDict = dict.replace(/(\/MediaBox\s*\[[^\]]+\])/, `$1 ${boxes}`);
+          updates.push({ id, body: updatedDict });
+        }
+        m = pageObjRe.exec(windowText);
+      }
+    }
+    if (end === pdfBytes.byteLength) {
+      break;
     }
   }
   if (updates.length === 0) {
     return pdfBytes;
   }
 
-  let cursor = pdfBytes.byteLength;
+  const oldByteLength = pdfBytes.byteLength;
+  let cursor = oldByteLength;
   const parts: string[] = ['\n'];
   cursor += 1;
   const xrefEntries: Array<{ id: number; offset: number }> = [];
@@ -292,9 +339,23 @@ export function stampPdfPrepressBoxes(
   );
 
   const appendBytes = TEXT_ENCODER.encode(parts.join(''));
-  const combined = new Uint8Array(pdfBytes.byteLength + appendBytes.byteLength);
+  const newByteLength = oldByteLength + appendBytes.byteLength;
+  const backingBuffer = pdfBytes.buffer as ArrayBuffer & TransferableArrayBuffer;
+  if (
+    options?.allowTransferInputBuffer &&
+    pdfBytes.byteOffset === 0 &&
+    oldByteLength === backingBuffer.byteLength &&
+    typeof backingBuffer.transfer === 'function'
+  ) {
+    const grownBuffer = backingBuffer.transfer(newByteLength);
+    const combined = new Uint8Array(grownBuffer);
+    combined.set(appendBytes, oldByteLength);
+    return combined;
+  }
+
+  const combined = new Uint8Array(newByteLength);
   combined.set(pdfBytes, 0);
-  combined.set(appendBytes, pdfBytes.byteLength);
+  combined.set(appendBytes, oldByteLength);
   return combined;
 }
 
@@ -1398,7 +1459,9 @@ export function createCloudflareBrowserPdfRenderer(
 
   async function renderHtmlToPdf(html: string, widthIn: number, heightIn: number): Promise<Uint8Array> {
     const endpoint = `${baseUrl}/accounts/${encodeURIComponent(options.accountId)}/browser-rendering/pdf`;
-    const payloadJson = JSON.stringify(buildCloudflareBrowserPdfPayload(html, widthIn, heightIn));
+    let payloadJson: string | null = JSON.stringify(
+      buildCloudflareBrowserPdfPayload(html, widthIn, heightIn)
+    );
     let lastStatus = 0;
     let lastDetail = '';
     for (let attempt = 0; attempt < 2; attempt += 1) {
@@ -1411,6 +1474,7 @@ export function createCloudflareBrowserPdfRenderer(
         body: payloadJson,
       });
       if (res.ok) {
+        payloadJson = null;
         return new Uint8Array(await res.arrayBuffer());
       }
       lastStatus = res.status;
@@ -1431,7 +1495,9 @@ export function createCloudflareBrowserPdfRenderer(
     async renderInterior(doc: CompiledBookDocument): Promise<Uint8Array> {
       const geom = doc.report.interiorGeometry;
       const rawBytes = await renderHtmlToPdf(doc.interiorHtml, geom.bleedWidthIn, geom.bleedHeightIn);
-      return stampPdfPrepressBoxes(rawBytes, geom.bleedBoxPt, geom.trimBoxPt);
+      return stampPdfPrepressBoxes(rawBytes, geom.bleedBoxPt, geom.trimBoxPt, {
+        allowTransferInputBuffer: true,
+      });
     },
     async renderCover(
       doc: CompiledBookDocument,
@@ -1447,7 +1513,9 @@ export function createCloudflareBrowserPdfRenderer(
         y1: roundToThousandth(dims.totalHeightPt - wrapPt),
       };
       const rawBytes = await renderHtmlToPdf(doc.coverHtml, dims.totalWidthIn, dims.totalHeightIn);
-      return stampPdfPrepressBoxes(rawBytes, bleedBox, trimBox);
+      return stampPdfPrepressBoxes(rawBytes, bleedBox, trimBox, {
+        allowTransferInputBuffer: true,
+      });
     },
   };
 }
@@ -1467,7 +1535,7 @@ export function createCloudflareBrowserBindingPdfRenderer(
       );
     }
 
-    const payload = buildCloudflareBrowserPdfPayload(html, widthIn, heightIn);
+    let payload: Record<string, unknown> | null = buildCloudflareBrowserPdfPayload(html, widthIn, heightIn);
     let res: Response | null = null;
     let lastStatus = 0;
     let lastDetail = '';
@@ -1504,6 +1572,7 @@ export function createCloudflareBrowserBindingPdfRenderer(
       );
     }
 
+    payload = null;
     const bytes = new Uint8Array(await res.arrayBuffer());
     if (!hasPdfMagicBytes(bytes)) {
       throw new Error(
@@ -1518,7 +1587,9 @@ export function createCloudflareBrowserBindingPdfRenderer(
     async renderInterior(doc: CompiledBookDocument): Promise<Uint8Array> {
       const geom = doc.report.interiorGeometry;
       const rawBytes = await renderHtmlToPdf(doc.interiorHtml, geom.bleedWidthIn, geom.bleedHeightIn);
-      return stampPdfPrepressBoxes(rawBytes, geom.bleedBoxPt, geom.trimBoxPt);
+      return stampPdfPrepressBoxes(rawBytes, geom.bleedBoxPt, geom.trimBoxPt, {
+        allowTransferInputBuffer: true,
+      });
     },
     async renderCover(
       doc: CompiledBookDocument,
@@ -1534,7 +1605,9 @@ export function createCloudflareBrowserBindingPdfRenderer(
         y1: roundToThousandth(dims.totalHeightPt - wrapPt),
       };
       const rawBytes = await renderHtmlToPdf(doc.coverHtml, dims.totalWidthIn, dims.totalHeightIn);
-      return stampPdfPrepressBoxes(rawBytes, bleedBox, trimBox);
+      return stampPdfPrepressBoxes(rawBytes, bleedBox, trimBox, {
+        allowTransferInputBuffer: true,
+      });
     },
   };
 }
