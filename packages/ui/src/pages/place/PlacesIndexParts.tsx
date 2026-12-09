@@ -91,7 +91,7 @@ export const PlaceLedgerEntry: React.FC<{
 
 PlaceLedgerEntry.displayName = 'PlaceLedgerEntry';
 
-function attachPlacesMobileScrollLock(): () => void {
+function attachPlacesMobileScrollLock(onExceedMobileBreakpoint: () => void): () => void {
   const html = document.documentElement;
   const body = document.body;
   let locked = false;
@@ -123,6 +123,7 @@ function attachPlacesMobileScrollLock(): () => void {
       lockScroll();
     } else {
       unlockScroll();
+      onExceedMobileBreakpoint();
     }
   };
 
@@ -204,7 +205,9 @@ export const PlacesIndexToolbar: React.FC<{
     if (!mobileFiltersOpen || typeof window === 'undefined') {
       return undefined;
     }
-    return attachPlacesMobileScrollLock();
+    return attachPlacesMobileScrollLock(() => {
+      setMobileFiltersOpen(false);
+    });
   }, [mobileFiltersOpen]);
 
   const activeSheetFilterCount = (effectiveRegion !== 'all' ? 1 : 0) + (view !== 'region' ? 1 : 0);

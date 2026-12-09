@@ -266,16 +266,31 @@ describe('Compact archive headers and top bar disclosures', () => {
       expect(panel?.getAttribute('role')).toBe('dialog');
       expect(document.documentElement.style.overflow).toBe('hidden');
 
-      // Resizing to desktop unlocks scroll; resizing back to mobile locks it again
+      // Resizing past 768px closes the mobile sheet, unlocks scroll, and disengages modal dialog semantics
       Object.defineProperty(window, 'innerWidth', { configurable: true, writable: true, value: 1280 });
       act(() => {
         window.dispatchEvent(new Event('resize'));
       });
       expect(document.documentElement.style.overflow).toBe('');
+      expect(trigger?.getAttribute('aria-expanded')).toBe('false');
+      expect(panel?.getAttribute('data-filters-open')).toBe('false');
+      expect(panel?.getAttribute('role')).toBeNull();
+      expect(panel?.getAttribute('aria-modal')).toBeNull();
+      expect(container.querySelector('[data-places-filters-backdrop="true"]')).toBeNull();
+
+      // Resizing back to mobile keeps sheet closed until reopened
       Object.defineProperty(window, 'innerWidth', { configurable: true, writable: true, value: 390 });
       act(() => {
         window.dispatchEvent(new Event('resize'));
       });
+      expect(trigger?.getAttribute('aria-expanded')).toBe('false');
+      expect(document.documentElement.style.overflow).toBe('');
+
+      // Reopen on mobile viewport
+      act(() => {
+        trigger?.click();
+      });
+      expect(trigger?.getAttribute('aria-expanded')).toBe('true');
       expect(document.documentElement.style.overflow).toBe('hidden');
 
       // Switch view to A–Z -> active badge shows 1
