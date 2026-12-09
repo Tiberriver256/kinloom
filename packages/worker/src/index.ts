@@ -4,6 +4,7 @@ import {
   type EmailSender,
   isWithinMaintenanceWindowUtc,
   type KinloomSiteConfig,
+  type OgImageRasterizer,
   type PluginDatabaseFactory,
   type PluginSettingsStore,
   type PronunciationAudioGenerator,
@@ -58,6 +59,11 @@ import { D1SiteUpdateAdapter, type D1SiteUpdateApplyHook } from './adapters/d1Si
 import { D1UserOnboardingStore } from './adapters/d1UserOnboardingStore.js';
 import { R2IncrementalPatchBundleCache } from './adapters/r2BundleCache.js';
 import { R2MediaStore } from './adapters/r2MediaStore.js';
+import {
+  canLoadDefaultNodeResvgWasm,
+  createResvgOgImageRasterizer,
+  type ResvgWasmInput,
+} from './adapters/resvgOgImageRasterizer.js';
 import type {
   D1Database,
   ExecutionContext,
@@ -377,6 +383,12 @@ export {
   type R2IncrementalPatchBundleCacheOptions,
 } from './adapters/r2BundleCache.js';
 export { R2MediaStore } from './adapters/r2MediaStore.js';
+export {
+  createResvgOgImageRasterizer,
+  ensureResvgOgWasmReady,
+  type ResvgOgImageRasterizerOptions,
+  type ResvgWasmInput,
+} from './adapters/resvgOgImageRasterizer.js';
 export type {
   BrowserRunBinding,
   D1Database,
@@ -410,6 +422,8 @@ export interface CreateCloudflareWorkerOptions {
   clock?: Clock;
   emailSender?: EmailSender;
   authProvider?: AuthProvider;
+  ogImageRasterizer?: OgImageRasterizer;
+  ogResvgWasm?: ResvgWasmInput;
   pronunciationGenerator?: PronunciationAudioGenerator;
   pronunciationFetch?: typeof fetch;
   pronunciationLexiconStore?: PronunciationLexiconStore;
@@ -708,6 +722,14 @@ export function createCloudflareWorker(
       const assetHandler = createCloudflareAssetHandler(env.ASSETS, {
         siteConfig: options.siteConfig,
       });
+      const resolvedOgWasm = options.ogResvgWasm ?? env.OG_RESVG_WASM;
+      const ogImageRasterizer =
+        options.ogImageRasterizer ??
+        (resolvedOgWasm !== undefined || canLoadDefaultNodeResvgWasm()
+          ? createResvgOgImageRasterizer(
+              resolvedOgWasm !== undefined ? { wasmInput: resolvedOgWasm } : undefined
+            )
+          : undefined);
       const pronunciationGenerator = options.pronunciationGenerator;
       const pronunciationEnv =
         env.GEMINI_API_KEY ||
@@ -784,6 +806,7 @@ export function createCloudflareWorker(
           ...(authProvider !== undefined ? { authProvider } : {}),
           clock,
           assetHandler,
+          ...(ogImageRasterizer !== undefined ? { ogImageRasterizer } : {}),
           ...(pronunciationGenerator !== undefined ? { pronunciationGenerator } : {}),
           ...(pronunciationEnv !== undefined ? { pronunciationEnv } : {}),
           pronunciationLexiconStore,

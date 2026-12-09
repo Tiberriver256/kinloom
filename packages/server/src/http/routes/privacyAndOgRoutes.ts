@@ -5,11 +5,13 @@ import {
   formatPersonOgMetadataLine,
   type KinloomSiteConfig,
   type MediaStore,
+  type OgImageRasterizer,
   parseEntityPayload,
   renderOgCardSvg,
   resolveBrandSpec,
   resolveRouteOgMetadata,
 } from '@kinloom/core';
+import { SystemClock } from '../../adapters/systemClock.js';
 import { readStreamToBytes } from '../../crypto.js';
 import type { AuthService } from '../../services/authService.js';
 import type { ServerPrivacyDisclosure } from '../documentContributions.js';
@@ -400,19 +402,21 @@ export interface ShareOgPngRequestOptions {
   readonly isSecure: boolean;
   readonly siteConfig: KinloomSiteConfig;
   readonly repository: Pick<EntityReadStore, 'getEntity'>;
-  readonly authService?: Pick<AuthService, 'previewInvite'> | undefined;
+  readonly authService?: Pick<AuthService, 'previewInviteByHash'> | undefined;
   readonly sessionSecret?: string | undefined;
   readonly mediaStore?: MediaStore | undefined;
   readonly clock?: Clock | undefined;
+  readonly ogImageRasterizer?: OgImageRasterizer | undefined;
   readonly rasterizeOgPng?: ((svg: string) => Promise<Uint8Array>) | undefined;
 }
 
 /**
  * Handles token-gated `GET /og/share/:token.png` requests.
- * Verifies the HMAC capability token, re-checks invite liveness in D1, confirms
- * the target person is deceased, and renders/caches a 1200x630 PNG card.
- * Any invalid, revoked, expired, deleted, or living-person request strictly falls
- * back to the generic site PNG card with zero person data.
+ * Verifies the short-lived HMAC capability token (which embeds only `sha256(inviteToken)`
+ * and an expiration timestamp), re-checks invite liveness in D1, confirms the target person
+ * is deceased, and renders/caches a 1200x630 PNG card via the injected `OgImageRasterizer` port.
+ * Any invalid, expired, revoked, deleted, or living-person request strictly falls back to
+ * the generic site PNG card with zero person data.
  */
 export async function handleShareOgPngRequest(options: ShareOgPngRequestOptions): Promise<Response | null> {
   const {
@@ -425,6 +429,7 @@ export async function handleShareOgPngRequest(options: ShareOgPngRequestOptions)
     sessionSecret,
     mediaStore,
     clock,
+    ogImageRasterizer,
     rasterizeOgPng,
   } = options;
 
@@ -434,10 +439,28 @@ export async function handleShareOgPngRequest(options: ShareOgPngRequestOptions)
     return null;
   }
 
+  const rasterize =
+    rasterizeOgPng ?? (ogImageRasterizer ? (svg: string) => ogImageRasterizer.rasterizeSvgToPng(svg) : null);
+  if (!rasterize) {
+    return applySecurityHeaders(
+      new Response(headOnly ? null : 'OG PNG rasterizer is not configured on this host.', {
+        status: 503,
+        headers: {
+          'content-type': 'text/plain; charset=utf-8',
+          'cache-control': 'private, no-store',
+          'referrer-policy': 'no-referrer',
+          'x-robots-tag': 'noindex, nofollow',
+        },
+      }),
+      { isSecure }
+    );
+  }
+
   if (headOnly) {
     return buildShareOgPngResponse(null, true, isSecure);
   }
 
+  const effectiveClock = clock ?? new SystemClock();
   const spec = resolveBrandSpec(siteConfig);
   const brandHash = await computeBrandOgConfigHash(spec);
 
@@ -454,7 +477,7 @@ export async function handleShareOgPngRequest(options: ShareOgPngRequestOptions)
           accent: spec.accent,
         }),
       mediaStore,
-      rasterize: rasterizeOgPng,
+      rasterize,
     });
     return buildShareOgPngResponse(pngBytes, false, isSecure);
   };
@@ -470,12 +493,12 @@ export async function handleShareOgPngRequest(options: ShareOgPngRequestOptions)
     token = rawToken;
   }
 
-  const payload = await verifyOgShareToken(sessionSecret, token);
+  const payload = await verifyOgShareToken(sessionSecret, token, effectiveClock);
   if (!payload) {
     return renderGenericSitePng();
   }
 
-  const invitePreview = await authService.previewInvite(payload.inv);
+  const invitePreview = await authService.previewInviteByHash(payload.invHash);
   if (invitePreview.status !== 'active' || !invitePreview.invite) {
     return renderGenericSitePng();
   }
@@ -486,7 +509,7 @@ export async function handleShareOgPngRequest(options: ShareOgPngRequestOptions)
   }
 
   const person = parseEntityPayload('person', entity.data);
-  const refYear = siteConfig.privacy.referenceYear ?? clock?.currentYear();
+  const refYear = siteConfig.privacy.referenceYear ?? effectiveClock.currentYear();
   const ogMeta = resolveRouteOgMetadata({
     siteConfig,
     person,
@@ -518,7 +541,7 @@ export async function handleShareOgPngRequest(options: ShareOgPngRequestOptions)
       }),
     ...(vignetteDataUri ? { renderFallbackSvgWithoutPortrait: () => renderOgCardSvg(baseCardOptions) } : {}),
     mediaStore,
-    rasterize: rasterizeOgPng,
+    rasterize,
   });
 
   return buildShareOgPngResponse(pngBytes, false, isSecure);
@@ -529,9 +552,10 @@ export interface PrivacyAndOgRouteHandlerDeps {
   readonly entityStore: Pick<EntityReadStore, 'getEntity'>;
   readonly clock: Clock;
   readonly mode?: 'private' | 'public' | undefined;
-  readonly authService?: Pick<AuthService, 'previewInvite'> | undefined;
+  readonly authService?: Pick<AuthService, 'previewInviteByHash'> | undefined;
   readonly sessionSecret?: string | undefined;
   readonly mediaStore?: MediaStore | undefined;
+  readonly ogImageRasterizer?: OgImageRasterizer | undefined;
   readonly rasterizeOgPng?: ((svg: string) => Promise<Uint8Array>) | undefined;
   readonly privacyDisclosures?: readonly ServerPrivacyDisclosure[] | undefined;
 }
@@ -547,6 +571,7 @@ export function createPrivacyAndOgRouteHandler(
     authService,
     sessionSecret,
     mediaStore,
+    ogImageRasterizer,
     rasterizeOgPng,
     privacyDisclosures,
   } = deps;
@@ -582,6 +607,7 @@ export function createPrivacyAndOgRouteHandler(
         sessionSecret,
         mediaStore,
         clock,
+        ogImageRasterizer,
         rasterizeOgPng,
       });
     }

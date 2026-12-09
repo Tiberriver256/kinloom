@@ -1,6 +1,13 @@
-import { parseKinloomConfig, type RawPerson } from '@kinloom/core';
+import {
+  KINLOOM_OG_DIMENSIONS,
+  parseKinloomConfig,
+  type RawPerson,
+  renderOgCardSvg,
+  resolveBrandSpec,
+} from '@kinloom/core';
 import { handleDynamicOgRequest } from '@kinloom/server';
 import { describe, expect, it } from 'vitest';
+import { createResvgOgImageRasterizer } from './adapters/resvgOgImageRasterizer.js';
 
 function makeSiteConfig() {
   return parseKinloomConfig({
@@ -114,5 +121,30 @@ describe('worker dynamic OG SVG handler', () => {
     expect(body).toContain('Alder Family Archive');
     expect(body).not.toContain('Jordan');
     expect(body).not.toContain('1990');
+  });
+
+  it('rasterizes a 1200x630 Paper & Ink OG SVG to PNG under 300 KiB via ResvgOgImageRasterizer', async () => {
+    const rasterizer = createResvgOgImageRasterizer();
+    expect(rasterizer.adapterKind).toBe('resvg-wasm');
+
+    const spec = resolveBrandSpec(makeSiteConfig());
+    const svg = renderOgCardSvg({
+      kicker: spec.title,
+      title: 'Arthur Alder',
+      subtitle: '1842–1918',
+      metadataLine: 'ALDER LINEAGE',
+      footerCredit: spec.footerCredit,
+      surface: spec.surface,
+      accent: spec.accent,
+    });
+
+    const png = await rasterizer.rasterizeSvgToPng(svg);
+    const magic = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
+    expect(png.byteLength).toBeGreaterThan(24);
+    expect(magic.every((b, idx) => png[idx] === b)).toBe(true);
+    const view = new DataView(png.buffer, png.byteOffset, png.byteLength);
+    expect(view.getUint32(16)).toBe(KINLOOM_OG_DIMENSIONS.width);
+    expect(view.getUint32(20)).toBe(KINLOOM_OG_DIMENSIONS.height);
+    expect(png.byteLength).toBeLessThan(KINLOOM_OG_DIMENSIONS.recommendedMaxBytes);
   });
 });

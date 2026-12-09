@@ -534,6 +534,16 @@ export interface UserOnboardingStore {
 }
 
 /**
+ * Hexagonal port for rasterizing 1200x630 Open Graph SVG cards to PNG bytes.
+ * Keeps `@kinloom/server` runtime-agnostic and free of WASM/font bundles while
+ * allowing Cloudflare Workers, Node.js, and test hosts to provide their own backend.
+ */
+export interface OgImageRasterizer {
+  readonly adapterKind?: string;
+  rasterizeSvgToPng(svg: string): Promise<Uint8Array>;
+}
+
+/**
  * Hexagonal port container injected into Kinloom server handlers and plugins.
  */
 export interface KinloomServerPorts {
@@ -544,6 +554,7 @@ export interface KinloomServerPorts {
   authProvider?: AuthProvider;
   clock: Clock;
   assetHandler?: AssetHandler;
+  ogImageRasterizer?: OgImageRasterizer;
   pronunciationGenerator?: PronunciationAudioGenerator;
   pronunciationEnv?: PronunciationEnvDefaults;
   pronunciationLexiconStore?: PronunciationLexiconStore;

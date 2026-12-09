@@ -8,6 +8,7 @@ export type {
   KinloomServerPluginSettingsUpdatedEvent,
   KinloomServerPluginStatusContext,
   KinloomServerPluginUserDeletedEvent,
+  OgImageRasterizer,
   PluginDatabaseFactory,
   PluginDatabasePort,
   PluginRouteMinRole,
@@ -82,12 +83,11 @@ export {
   buildPersonOgCacheKey,
   buildSiteOgCacheKey,
   computeBrandOgConfigHash,
-  ensureOgPngWasmReady,
   type RenderAndCacheOgPngParams,
-  rasterizeOgSvgToPng,
   renderAndCacheOgPng,
 } from './http/ogPngRenderer.js';
 export {
+  DEFAULT_OG_SHARE_TOKEN_TTL_SECONDS,
   type OgShareTokenPayload,
   signOgShareToken,
   verifyOgShareToken,

@@ -1,3 +1,5 @@
+import type { InitInput } from '@resvg/resvg-wasm';
+
 /**
  * Structural Cloudflare Workers binding interfaces compatible with both
  * Cloudflare's runtime (@cloudflare/workers-types) and local Miniflare without
@@ -161,6 +163,7 @@ export interface KinloomWorkerEnv {
   MEDIA_BUCKET: R2Bucket;
   ASSETS?: Fetcher;
   BROWSER?: BrowserRunBinding;
+  OG_RESVG_WASM?: InitInput;
   SEND_EMAIL?: SendEmailBinding;
   SESSION_SECRET: string;
   BOOTSTRAP_ADMIN_EMAIL?: string;

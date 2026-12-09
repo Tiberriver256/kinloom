@@ -360,6 +360,7 @@ export function createKinloomServer(config: KinloomServerConfig): KinloomServer 
     authService,
     sessionSecret: config.sessionSecret,
     mediaStore: config.ports.mediaStore,
+    ogImageRasterizer: config.ports.ogImageRasterizer,
     privacyDisclosures: documentContributions?.privacyDisclosures,
   });
 
@@ -378,6 +379,7 @@ export function createKinloomServer(config: KinloomServerConfig): KinloomServer 
       siteTitle: config.siteConfig.site.title,
       siteConfig: config.siteConfig,
       repository: config.ports.repository,
+      hasOgImageRasterizer: Boolean(config.ports.ogImageRasterizer),
       resolveMcpCapability: async (origin: string) => {
         const mcpPlugin = plugins.find((pl) => pl.id === 'kinloom-mcp-server');
         if (!mcpPlugin || typeof mcpPlugin.getStatus !== 'function') {

@@ -525,7 +525,22 @@ describe('Deep-link invites & personal family sharing (#129)', () => {
 
     const server = createKinloomServer({
       siteConfig,
-      ports,
+      ports: {
+        ...ports,
+        ogImageRasterizer: {
+          adapterKind: 'test-stub',
+          async rasterizeSvgToPng(svg: string): Promise<Uint8Array> {
+            const payload = new TextEncoder().encode(svg);
+            const out = new Uint8Array(24 + payload.byteLength);
+            out.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a], 0);
+            const view = new DataView(out.buffer);
+            view.setUint32(16, 1200);
+            view.setUint32(20, 630);
+            out.set(payload, 24);
+            return out;
+          },
+        },
+      },
       sessionSecret: SESSION_SECRET,
       mode: 'private',
     });
@@ -564,6 +579,13 @@ describe('Deep-link invites & personal family sharing (#129)', () => {
         new RegExp(`^${ORIGIN.replaceAll('.', '\\.')}\\/og\\/share\\/[^"]+\\.png$`)
       );
       signedImageUrl = imgMatch?.[1] ?? '';
+      // Security invariant: raw invite secret must never appear in the og:image URL or its base64url payload
+      expect(signedImageUrl).not.toContain('inv_og_share_active');
+      const tokenPart = signedImageUrl.replace(`${ORIGIN}/og/share/`, '').replace(/\.png$/, '');
+      const decodedPayload = Buffer.from(tokenPart.split('.')[0] ?? '', 'base64url').toString('utf8');
+      expect(decodedPayload).not.toContain('inv_og_share_active');
+      expect(decodedPayload).toContain('"invHash"');
+      expect(decodedPayload).toContain('"exp"');
     }
     expect((await ports.repository.getInvite('inv_og_share_active'))?.uses).toBe(0);
 

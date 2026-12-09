@@ -134,15 +134,24 @@ function extractPersonSlugFromNextPath(nextPath: string): string | null {
 function buildPersonInvitePreviewHtml(params: {
   readonly title: string;
   readonly description: string;
-  readonly imageUrl: string;
+  readonly imageUrl?: string | undefined;
   readonly imageAlt: string;
   readonly siteTitle: string;
 }): string {
   const safeTitle = escapeHtmlAttr(params.title);
   const safeDescription = escapeHtmlAttr(params.description);
-  const safeImageUrl = escapeHtmlAttr(params.imageUrl);
   const safeImageAlt = escapeHtmlAttr(params.imageAlt);
   const safeSiteTitle = escapeHtmlAttr(params.siteTitle);
+  const imageTags = params.imageUrl
+    ? `<meta property="og:image" content="${escapeHtmlAttr(params.imageUrl)}" />` +
+      `<meta property="og:image:type" content="image/png" />` +
+      `<meta property="og:image:width" content="${KINLOOM_OG_DIMENSIONS.width}" />` +
+      `<meta property="og:image:height" content="${KINLOOM_OG_DIMENSIONS.height}" />` +
+      `<meta property="og:image:alt" content="${safeImageAlt}" />` +
+      `<meta name="twitter:card" content="summary_large_image" />` +
+      `<meta name="twitter:image" content="${escapeHtmlAttr(params.imageUrl)}" />` +
+      `<meta name="twitter:image:alt" content="${safeImageAlt}" />`
+    : `<meta name="twitter:card" content="summary" />`;
   return (
     `<!doctype html><html lang="en"><head><meta charset="utf-8" />` +
     `<title>${safeTitle}</title>` +
@@ -150,16 +159,9 @@ function buildPersonInvitePreviewHtml(params: {
     `<meta property="og:title" content="${safeTitle}" />` +
     `<meta property="og:description" content="${safeDescription}" />` +
     `<meta property="og:type" content="profile" />` +
-    `<meta property="og:image" content="${safeImageUrl}" />` +
-    `<meta property="og:image:type" content="image/png" />` +
-    `<meta property="og:image:width" content="${KINLOOM_OG_DIMENSIONS.width}" />` +
-    `<meta property="og:image:height" content="${KINLOOM_OG_DIMENSIONS.height}" />` +
-    `<meta property="og:image:alt" content="${safeImageAlt}" />` +
-    `<meta name="twitter:card" content="summary_large_image" />` +
+    imageTags +
     `<meta name="twitter:title" content="${safeTitle}" />` +
     `<meta name="twitter:description" content="${safeDescription}" />` +
-    `<meta name="twitter:image" content="${safeImageUrl}" />` +
-    `<meta name="twitter:image:alt" content="${safeImageAlt}" />` +
     `<meta name="robots" content="noindex, nofollow" />` +
     `</head><body><p>${safeDescription}</p></body></html>`
   );
@@ -174,6 +176,7 @@ export interface AuthRouteHandlerDeps {
   readonly siteTitle?: string | undefined;
   readonly siteConfig?: KinloomSiteConfig | undefined;
   readonly repository?: Pick<EntityReadStore, 'getEntity' | 'getEntityBySlug'> | undefined;
+  readonly hasOgImageRasterizer?: boolean | undefined;
   readonly assetHandler?: AssetHandler | undefined;
   readonly resolveMcpCapability?: (origin: string) => Promise<{
     hasMcp: boolean;
@@ -192,6 +195,7 @@ export function createAuthRouteHandler(deps: AuthRouteHandlerDeps): HttpRouteHan
     siteTitle,
     siteConfig,
     repository,
+    hasOgImageRasterizer = false,
     assetHandler,
     resolveMcpCapability,
   } = deps;
@@ -502,13 +506,17 @@ export function createAuthRouteHandler(deps: AuthRouteHandlerDeps): HttpRouteHan
                 ...(refYear !== undefined ? { referenceYear: refYear } : {}),
               });
               if (!ogMeta.redacted) {
-                const signedToken = await signOgShareToken({
-                  secret: sessionSecret,
-                  inviteToken: preview.invite.token,
-                  personId: person.id,
-                  revisionId: Number(entity.current_revision_id),
-                });
-                const imageUrl = `${url.origin}/og/share/${signedToken}.png`;
+                let imageUrl: string | undefined;
+                if (hasOgImageRasterizer) {
+                  const signedToken = await signOgShareToken({
+                    secret: sessionSecret,
+                    inviteToken: preview.invite.token,
+                    personId: person.id,
+                    revisionId: Number(entity.current_revision_id),
+                    clock,
+                  });
+                  imageUrl = `${url.origin}/og/share/${signedToken}.png`;
+                }
                 return new Response(
                   buildPersonInvitePreviewHtml({
                     title: ogMeta.title,

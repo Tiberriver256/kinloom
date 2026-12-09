@@ -239,6 +239,33 @@ export class AuthService {
     };
   }
 
+  /**
+   * Checks live invite status by lowercase hex SHA-256 hash of the invite token
+   * without incrementing `uses` or requiring the raw invite secret in URLs.
+   */
+  async previewInviteByHash(inviteTokenHash: string): Promise<{
+    status: 'active' | 'expired' | 'revoked' | 'not_found';
+    invite: InviteRecord | null;
+  }> {
+    const normalized = inviteTokenHash.trim().toLowerCase();
+    if (!/^[0-9a-f]{64}$/.test(normalized)) {
+      return { status: 'not_found', invite: null };
+    }
+    const invites = await this.repository.listInvites();
+    const nowIso = this.clock.nowIso();
+    for (const invite of invites) {
+      if ((await sha256Hex(invite.token)) === normalized) {
+        const rawStatus = evaluateInviteStatus(invite, nowIso);
+        const status = rawStatus === 'missing' ? 'not_found' : rawStatus;
+        return {
+          status,
+          invite: status === 'active' ? invite : null,
+        };
+      }
+    }
+    return { status: 'not_found', invite: null };
+  }
+
   async redeemInvite(token: string): Promise<{ invite: InviteRecord }> {
     const trimmed = token.trim();
     if (!trimmed) {

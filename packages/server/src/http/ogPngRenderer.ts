@@ -1,81 +1,5 @@
 import { KINLOOM_OG_DIMENSIONS, type MediaStore, type ResolvedBrandSpec } from '@kinloom/core';
-import { type InitInput, initWasm, Resvg } from '@resvg/resvg-wasm';
 import { readStreamToBytes, sha256Hex } from '../crypto.js';
-import { getBundledOgFontBuffers } from './ogFonts.js';
-
-let wasmInitPromise: Promise<void> | null = null;
-
-interface NodeBuiltinProcess {
-  readonly getBuiltinModule?: (id: string) => unknown;
-}
-
-function loadDefaultResvgWasm(): Uint8Array {
-  const proc = (globalThis as { readonly process?: NodeBuiltinProcess }).process;
-  const getBuiltin = proc?.getBuiltinModule;
-  if (typeof getBuiltin === 'function') {
-    const mod = getBuiltin('node:module') as
-      | { readonly createRequire?: (url: string) => { readonly resolve: (id: string) => string } }
-      | undefined;
-    const fs = getBuiltin('node:fs') as { readonly readFileSync?: (path: string) => Uint8Array } | undefined;
-    if (mod?.createRequire && fs?.readFileSync) {
-      const req = mod.createRequire(import.meta.url);
-      const wasmPath = req.resolve('@resvg/resvg-wasm/index_bg.wasm');
-      const buf = fs.readFileSync(wasmPath);
-      return new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength);
-    }
-  }
-  throw new Error('resvg WASM module must be supplied via ensureOgPngWasmReady() on non-Node runtimes');
-}
-
-/**
- * Initializes the `@resvg/resvg-wasm` runtime once per isolate/process.
- * Cloudflare Worker hosts may pass a statically imported WASM module;
- * Node.js hosts automatically resolve `@resvg/resvg-wasm/index_bg.wasm`.
- */
-export function ensureOgPngWasmReady(wasmInput?: InitInput): Promise<void> {
-  if (!wasmInitPromise) {
-    wasmInitPromise = (async () => {
-      const input = wasmInput ?? loadDefaultResvgWasm();
-      await initWasm(input);
-    })().catch((err: unknown) => {
-      wasmInitPromise = null;
-      throw err;
-    });
-  }
-  return wasmInitPromise;
-}
-
-/**
- * Rasterizes a 1200x630 Open Graph SVG string to PNG bytes using bundled
- * Newsreader and IBM Plex Mono Latin font subsets.
- */
-export async function rasterizeOgSvgToPng(
-  svg: string,
-  options?: { readonly wasmInput?: InitInput }
-): Promise<Uint8Array> {
-  await ensureOgPngWasmReady(options?.wasmInput);
-  const resvg = new Resvg(svg, {
-    fitTo: {
-      mode: 'width',
-      value: KINLOOM_OG_DIMENSIONS.width,
-    },
-    font: {
-      fontBuffers: getBundledOgFontBuffers(),
-      defaultFontFamily: 'Newsreader',
-      serifFamily: 'Newsreader',
-      monospaceFamily: 'IBM Plex Mono',
-    },
-  });
-  let rendered: ReturnType<typeof resvg.render> | null = null;
-  try {
-    rendered = resvg.render();
-    const png = rendered.asPng();
-    return new Uint8Array(png);
-  } finally {
-    rendered?.free();
-    resvg.free();
-  }
-}
 
 export async function computeBrandOgConfigHash(spec: ResolvedBrandSpec): Promise<string> {
   const digest = await sha256Hex(
@@ -108,21 +32,16 @@ export interface RenderAndCacheOgPngParams {
   readonly renderSvg: () => string;
   readonly renderFallbackSvgWithoutPortrait?: () => string;
   readonly mediaStore?: MediaStore | undefined;
-  readonly rasterize?: ((svg: string) => Promise<Uint8Array>) | undefined;
+  readonly rasterize: (svg: string) => Promise<Uint8Array>;
 }
 
 /**
  * Returns cached 1200x630 PNG bytes from R2 / MediaStore when present,
- * otherwise rasterizes the OG SVG, enforces the 300 KiB size budget, and caches the bytes.
+ * otherwise rasterizes the OG SVG via the injected `OgImageRasterizer` port,
+ * enforces the 300 KiB size budget, and caches the bytes.
  */
 export async function renderAndCacheOgPng(params: RenderAndCacheOgPngParams): Promise<Uint8Array> {
-  const {
-    cacheKey,
-    renderSvg,
-    renderFallbackSvgWithoutPortrait,
-    mediaStore,
-    rasterize = rasterizeOgSvgToPng,
-  } = params;
+  const { cacheKey, renderSvg, renderFallbackSvgWithoutPortrait, mediaStore, rasterize } = params;
 
   if (mediaStore) {
     try {

@@ -1,16 +1,34 @@
 import {
   asRevisionId,
   KINLOOM_OG_DIMENSIONS,
+  type OgImageRasterizer,
   parseKinloomConfig,
   type RawPerson,
   toEntityPayload,
 } from '@kinloom/core';
 import { describe, expect, it } from 'vitest';
 import { createInMemoryServerPorts } from '../adapters/inMemory.js';
-import { base64UrlEncodeString, hmacSignBase64Url, sha256Hex } from '../crypto.js';
+import { FixedClock } from '../adapters/systemClock.js';
+import { base64UrlDecodeString, base64UrlEncodeString, hmacSignBase64Url, sha256Hex } from '../crypto.js';
 import { renderAndCacheOgPng } from './ogPngRenderer.js';
-import { signOgShareToken, verifyOgShareToken } from './ogShareToken.js';
+import { DEFAULT_OG_SHARE_TOKEN_TTL_SECONDS, signOgShareToken, verifyOgShareToken } from './ogShareToken.js';
 import { createKinloomServer } from './router.js';
+
+function createDeterministicTestOgRasterizer(): OgImageRasterizer {
+  return {
+    adapterKind: 'test-stub',
+    async rasterizeSvgToPng(svg: string): Promise<Uint8Array> {
+      const payload = new TextEncoder().encode(svg);
+      const out = new Uint8Array(24 + payload.byteLength);
+      out.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a], 0);
+      const view = new DataView(out.buffer);
+      view.setUint32(16, KINLOOM_OG_DIMENSIONS.width);
+      view.setUint32(20, KINLOOM_OG_DIMENSIONS.height);
+      out.set(payload, 24);
+      return out;
+    },
+  };
+}
 
 function readPngDimensions(bytes: Uint8Array): { width: number; height: number } {
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
@@ -185,7 +203,12 @@ describe('portable /privacy and /og/* routes on createKinloomServer', () => {
         referenceYear: 2026,
       },
     });
-    const ports = createInMemoryServerPorts(siteConfig);
+    const baseIso = '2026-06-01T12:00:00.000Z';
+    const baseClock = new FixedClock(baseIso);
+    const ports = {
+      ...createInMemoryServerPorts(siteConfig, { initialIso: baseIso }),
+      ogImageRasterizer: createDeterministicTestOgRasterizer(),
+    };
     await ports.mediaStore.put({
       key: 'portraits/arthur.png',
       body: new Uint8Array(TINY_PNG_BYTES).buffer,
@@ -237,20 +260,44 @@ describe('portable /privacy and /og/* routes on createKinloomServer', () => {
 
     const server = createKinloomServer({ siteConfig, ports, sessionSecret, mode: 'private' });
 
+    const expectedInvHash = await sha256Hex('inv_active_og_1');
+    const expectedExp = Math.floor(baseClock.now().getTime() / 1000) + DEFAULT_OG_SHARE_TOKEN_TTL_SECONDS;
     const deceasedToken = await signOgShareToken({
       secret: sessionSecret,
       inviteToken: 'inv_active_og_1',
       personId: deceased.id,
       revisionId: 1,
+      clock: baseClock,
     });
-    expect(await verifyOgShareToken(sessionSecret, deceasedToken)).toEqual({
+    // Raw invite secret must never appear in the base64url token payload
+    const decodedPayloadStr = base64UrlDecodeString(deceasedToken.split('.')[0] ?? '') ?? '';
+    expect(decodedPayloadStr).not.toContain('inv_active_og_1');
+    expect(decodedPayloadStr).toContain(expectedInvHash);
+
+    expect(await verifyOgShareToken(sessionSecret, deceasedToken, baseClock)).toEqual({
       v: 1,
-      inv: 'inv_active_og_1',
+      invHash: expectedInvHash,
       pid: deceased.id,
       rev: 1,
+      exp: expectedExp,
     });
-    expect(await verifyOgShareToken(sessionSecret, `${deceasedToken}tampered`)).toBeNull();
-    expect(await verifyOgShareToken(sessionSecret, 'malformed-token')).toBeNull();
+    expect(await verifyOgShareToken(sessionSecret, `${deceasedToken}tampered`, baseClock)).toBeNull();
+    expect(await verifyOgShareToken(sessionSecret, 'malformed-token', baseClock)).toBeNull();
+
+    // Expired token (past 5-minute TTL) is rejected by verifyOgShareToken and falls back to generic site PNG
+    const expiredClock = new FixedClock(
+      new Date(baseClock.now().getTime() + (DEFAULT_OG_SHARE_TOKEN_TTL_SECONDS + 1) * 1000).toISOString()
+    );
+    expect(await verifyOgShareToken(sessionSecret, deceasedToken, expiredClock)).toBeNull();
+    const expiredServer = createKinloomServer({
+      siteConfig,
+      ports: { ...ports, clock: expiredClock },
+      sessionSecret,
+      mode: 'private',
+    });
+    const expiredRes = await expiredServer.fetch(new Request(`${origin}/og/share/${deceasedToken}.png`));
+    expect(expiredRes.status).toBe(200);
+    const expiredBytes = new Uint8Array(await expiredRes.arrayBuffer());
 
     // 1. Valid signed token renders 1200x630 PNG under 300 KiB and caches in mediaStore
     const res1 = await server.fetch(new Request(`${origin}/og/share/${deceasedToken}.png`));
@@ -266,6 +313,7 @@ describe('portable /privacy and /og/* routes on createKinloomServer', () => {
       height: KINLOOM_OG_DIMENSIONS.height,
     });
     expect(bytes1.byteLength).toBeLessThan(KINLOOM_OG_DIMENSIONS.recommendedMaxBytes);
+    expect(expiredBytes).not.toEqual(bytes1);
 
     // 2. Second request serves identical cached bytes
     const res2 = await server.fetch(new Request(`${origin}/og/share/${deceasedToken}.png`));
@@ -289,12 +337,14 @@ describe('portable /privacy and /og/* routes on createKinloomServer', () => {
     expect(isPngMagic(genericBytes)).toBe(true);
     expect(readPngDimensions(genericBytes)).toEqual({ width: 1200, height: 630 });
     expect(genericBytes).not.toEqual(bytes1);
+    expect(expiredBytes).toEqual(genericBytes);
 
     const livingToken = await signOgShareToken({
       secret: sessionSecret,
       inviteToken: 'inv_active_og_1',
       personId: living.id,
       revisionId: 2,
+      clock: baseClock,
     });
     const livingRes = await server.fetch(new Request(`${origin}/og/share/${livingToken}.png`));
     expect(livingRes.status).toBe(200);
@@ -304,13 +354,28 @@ describe('portable /privacy and /og/* routes on createKinloomServer', () => {
     // 5. Token verification rejects signed non-JSON or invalid-schema payloads
     const nonJsonEncoded = base64UrlEncodeString('{not-json');
     const nonJsonSig = await hmacSignBase64Url(sessionSecret, `og-share-v1:${nonJsonEncoded}`);
-    expect(await verifyOgShareToken(sessionSecret, `${nonJsonEncoded}.${nonJsonSig}`)).toBeNull();
+    expect(await verifyOgShareToken(sessionSecret, `${nonJsonEncoded}.${nonJsonSig}`, baseClock)).toBeNull();
 
     const badSchemaEncoded = base64UrlEncodeString(JSON.stringify({ v: 2, inv: '', pid: '', rev: -1 }));
     const badSchemaSig = await hmacSignBase64Url(sessionSecret, `og-share-v1:${badSchemaEncoded}`);
-    expect(await verifyOgShareToken(sessionSecret, `${badSchemaEncoded}.${badSchemaSig}`)).toBeNull();
+    expect(
+      await verifyOgShareToken(sessionSecret, `${badSchemaEncoded}.${badSchemaSig}`, baseClock)
+    ).toBeNull();
 
-    // 6. renderAndCacheOgPng falls back to portrait-free SVG when PNG exceeds 300 KiB budget
+    // 6. Unconfigured ogImageRasterizer returns 503 with privacy headers
+    const serverWithoutRasterizer = createKinloomServer({
+      siteConfig,
+      ports: createInMemoryServerPorts(siteConfig, { initialIso: baseIso }),
+      sessionSecret,
+      mode: 'private',
+    });
+    const unconfiguredRes = await serverWithoutRasterizer.fetch(
+      new Request(`${origin}/og/share/${deceasedToken}.png`)
+    );
+    expect(unconfiguredRes.status).toBe(503);
+    expect(unconfiguredRes.headers.get('cache-control')).toBe('private, no-store');
+
+    // 7. renderAndCacheOgPng falls back to portrait-free SVG when PNG exceeds 300 KiB budget
     const oversizedBytes = new Uint8Array(KINLOOM_OG_DIMENSIONS.recommendedMaxBytes + 128);
     const compactBytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
     const renderedSvgs: string[] = [];
