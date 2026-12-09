@@ -13,7 +13,7 @@ import { isRedactedLivingPlaceholder } from '../lib/archivalTreeModel.js';
 import { cx, joinClasses } from '../lib/cx.js';
 import { resolvePersonPortraitUrl } from '../lib/personPortrait.js';
 import { KINSHIP_LOOM_ZOOM_THRESHOLD } from '../lib/tree/kinshipLoomModel.js';
-import { KINLOOM_VOCABULARY } from '../lib/vocabulary.js';
+import { formatTreeLabelWithSuffix, KINLOOM_VOCABULARY } from '../lib/vocabulary.js';
 import treePageStyles from './TreePage.module.css';
 import { TreeLoadingSkeleton } from './tree/TreeLoadingSkeleton.js';
 import { TreeSurfaceViewport } from './tree/TreeSurfaceViewport.js';
@@ -124,7 +124,7 @@ export const TreePage: React.FC = () => {
         onPointerDown={interactions.handlePointerDown}
       >
         <h1 className={cx(canvasSurfaceStyles, 'canvas-sr-heading')}>
-          {state.activeBranchLabel} {KINLOOM_VOCABULARY.tree.pageTitleSuffix}
+          {formatTreeLabelWithSuffix(state.activeBranchLabel, KINLOOM_VOCABULARY.tree.pageTitleSuffix)}
         </h1>
 
         <TreeToolbar
