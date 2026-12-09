@@ -15,11 +15,9 @@ import { Link } from 'react-router-dom';
 import { ExplorerTopBar } from '../../components/ExplorerTopBar.js';
 import { KinloomFooter } from '../../components/KinloomFooter.js';
 import { lazyImport } from '../../components/lazyImport.js';
-import { SharePageButton } from '../../components/SharePageButton.js';
 import type { RelativeCreateContext } from '../../components/wiki/CreateEntityModal.js';
 import type { EntityEditDrawerSection } from '../../components/wiki/EntityEditDrawer.js';
 import type { WikiEntityTab } from '../../components/wiki/WikiActionBar.js';
-import wikiChromeStyles from '../../components/wiki/WikiChrome.module.css';
 import { cx } from '../../lib/cx.js';
 import { formatReaderLoadError, KINLOOM_VOCABULARY } from '../../lib/vocabulary.js';
 import { PluginSlot } from '../../plugins/PluginContext.js';
@@ -200,21 +198,7 @@ export const PersonWikiActionBarSlot: React.FC<{
     capabilities.canUploadMedia;
   const effectiveIsLiving = isLiving || entityLabel.trim().toLowerCase() === 'living';
   if (!hasAnyCapability) {
-    return (
-      <div
-        className={cx(wikiChromeStyles, 'wiki-action-bar print-hide')}
-        role="region"
-        aria-label={effectiveIsLiving ? 'Page actions' : `Actions for ${entityLabel}`}
-      >
-        <div className={cx(wikiChromeStyles, 'wiki-action-secondary')}>
-          <SharePageButton
-            pageTitle={entityLabel}
-            isLiving={effectiveIsLiving}
-            className={cx(controlStyles, 'pill-btn')}
-          />
-        </div>
-      </div>
-    );
+    return null;
   }
   return (
     <Suspense fallback={null}>
