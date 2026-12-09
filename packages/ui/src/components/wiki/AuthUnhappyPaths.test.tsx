@@ -23,7 +23,10 @@ import {
   validateOtpCodeInput,
 } from './authErrorCopy.js';
 import { PrivateArchiveGate } from './PrivateArchiveGate.js';
-import { resolvePrivateGateDestinationCopy } from './privateArchiveGateHelpers.js';
+import {
+  resolveGuestEntryButtonLabel,
+  resolvePrivateGateDestinationCopy,
+} from './privateArchiveGateHelpers.js';
 import { SignInModal } from './SignInModal.js';
 
 declare global {
@@ -791,7 +794,7 @@ describe('Issue #133: Invite landing on Sign-In gate with subtle guest preview',
     });
   });
 
-  it('lands valid /invite/:token?next=... on Sign-In gate with warm copy, Google/Magic-Link invite enrollment, and subtle View without logging in option', async () => {
+  it('lands valid /invite/:token?next=... on guest-first gate with safe page-type copy, primary Open shared page CTA above secondary sign-in, and Google/Magic-Link enrollment', async () => {
     const magicCalls: Array<{
       email: string;
       options?: { next?: string; inviteToken?: string; signal?: AbortSignal } | undefined;
@@ -841,6 +844,32 @@ describe('Issue #133: Invite landing on Sign-In gate with subtle guest preview',
     expect(container.querySelector('h1')?.getAttribute('aria-label')).toBe(
       'You’ve been invited to Alder Family Archive'
     );
+    expect(container.textContent).toContain("A relative shared a family member's page with you.");
+    expect(container.textContent).not.toContain('arthur-stout');
+
+    const guestBtn = [...container.querySelectorAll<HTMLButtonElement>('button')].find((b) =>
+      b.textContent?.includes('Open shared page')
+    );
+    expect(guestBtn).toBeDefined();
+    expect(guestBtn?.className).toContain('wiki-btn-primary');
+    expect(container.textContent).toContain('Temporary guest pass — expires Dec 29, 2026');
+    expect(container.textContent).toContain('Have a family account?');
+    expect(container.textContent).toContain('Sign in for permanent access and editing.');
+
+    const emailInput = container.querySelector<HTMLInputElement>('input[name="email"]')!;
+    const magicSubmitBtn = [...container.querySelectorAll<HTMLButtonElement>('button[type="submit"]')].find(
+      (b) => b.textContent?.includes('Email Magic Link')
+    );
+    expect(magicSubmitBtn?.className).toContain('wiki-btn-secondary');
+    // Guest CTA must appear before the secondary sign-in form in DOM order
+    expect(
+      Boolean(
+        guestBtn &&
+          emailInput &&
+          (guestBtn.compareDocumentPosition(emailInput) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0
+      )
+    ).toBe(true);
+
     const googleLink = [...container.querySelectorAll<HTMLAnchorElement>('a')].find((a) =>
       a.textContent?.includes('Sign in with Google')
     );
@@ -848,19 +877,12 @@ describe('Issue #133: Invite landing on Sign-In gate with subtle guest preview',
       '/api/auth/google/start?next=%2Fperson%2Farthur-stout&invite_token=inv_family_133'
     );
 
-    const guestBtn = [...container.querySelectorAll<HTMLButtonElement>('button')].find((b) =>
-      b.textContent?.includes('View without logging in')
-    );
-    expect(guestBtn).toBeDefined();
-    expect(container.textContent).toContain('Temporary guest pass — expires Dec 29, 2026');
-
     act(() => {
       guestBtn?.click();
     });
     expect(guestUrls).toEqual(['/api/auth/invite/inv_family_133?next=%2Fperson%2Farthur-stout']);
     expect(window.sessionStorage.getItem(getInviteStripDismissKey('Shared by Grandpa'))).toBe('1');
 
-    const emailInput = container.querySelector<HTMLInputElement>('input[name="email"]')!;
     act(() => {
       setInputValue(emailInput, 'cousin.ann@example.test');
     });
@@ -878,7 +900,7 @@ describe('Issue #133: Invite landing on Sign-In gate with subtle guest preview',
     unmount();
   });
 
-  it('renders warm expired-invite message without View without logging in option for expired/revoked invites and supports no-expiry caption', async () => {
+  it('renders warm expired-invite message without guest button for expired/revoked invites and uses Open family archive for root invite links', async () => {
     const expiredDs: ArchiveDataSource = {
       ...makeAuthDataSource({ google: true, magicLink: true }),
       previewInvite: async () => ({ status: 'expired', label: null, expires_at: null }),
@@ -895,7 +917,12 @@ describe('Issue #133: Invite landing on Sign-In gate with subtle guest preview',
     expect(expiredRender.container.textContent).toContain(
       'This guest invite link has expired. Sign in below if you already have an account, or ask the family member who invited you for a fresh link.'
     );
-    expect(expiredRender.container.textContent).not.toContain('View without logging in');
+    expect(expiredRender.container.textContent).not.toContain('Open shared page');
+    expect(expiredRender.container.textContent).not.toContain('Open family archive');
+    const expiredSubmitBtn = [
+      ...expiredRender.container.querySelectorAll<HTMLButtonElement>('button[type="submit"]'),
+    ].find((b) => b.textContent?.includes('Email Magic Link'));
+    expect(expiredSubmitBtn?.className).toContain('wiki-btn-primary');
     expiredRender.unmount();
 
     const noExpiryDs: ArchiveDataSource = {
@@ -910,7 +937,8 @@ describe('Issue #133: Invite landing on Sign-In gate with subtle guest preview',
     await act(async () => {
       await new Promise((r) => setTimeout(r, 30));
     });
-    expect(noExpiryRender.container.textContent).toContain('View without logging in');
+    expect(noExpiryRender.container.textContent).toContain('Open family archive');
+    expect(noExpiryRender.container.textContent).toContain('A relative shared this family archive with you.');
     expect(noExpiryRender.container.textContent).toContain('Temporary guest pass');
     expect(noExpiryRender.container.textContent).not.toContain('expires');
     noExpiryRender.unmount();
@@ -943,9 +971,10 @@ describe('Issue #133: Invite landing on Sign-In gate with subtle guest preview',
       await new Promise((r) => setTimeout(r, 30));
     });
     expect(winRender.container.textContent).toContain('You’ve been invited to Alder Family Archive');
-    expect(winRender.container.textContent).toContain('Sign in with your Google account below');
+    expect(winRender.container.textContent).toContain('A relative shared the family tree with you.');
+    expect(winRender.container.textContent).toContain('Sign in for permanent access and editing.');
     const winGuestBtn = [...winRender.container.querySelectorAll<HTMLButtonElement>('button')].find((b) =>
-      b.textContent?.includes('View without logging in')
+      b.textContent?.includes('Open shared page')
     );
     act(() => {
       winGuestBtn?.click();
@@ -954,7 +983,7 @@ describe('Issue #133: Invite landing on Sign-In gate with subtle guest preview',
     expect(parseInviteRoutePath('/invite/%20', '')).toBeNull();
   });
 
-  it('bypasses the invite gate in KinloomApp for already-authenticated members and shows Sign-In gate for anonymous visitors', async () => {
+  it('bypasses the invite gate in KinloomApp for authenticated members and active invite_viewer guests while gating anonymous visitors', async () => {
     const anonDs: ArchiveDataSource = {
       ...makeAuthDataSource({ google: true, magicLink: true }),
       previewInvite: async () => ({ status: 'active', label: 'Family Link', expires_at: null }),
@@ -970,7 +999,8 @@ describe('Issue #133: Invite landing on Sign-In gate with subtle guest preview',
       Boolean(anonRender.container.textContent?.includes('You’ve been invited to Alder Family Archive'))
     );
     expect(anonRender.container.textContent).toContain('You’ve been invited to Alder Family Archive');
-    expect(anonRender.container.textContent).toContain('View without logging in');
+    expect(anonRender.container.textContent).toContain('Open shared page');
+    expect(anonRender.container.textContent).toContain('A relative shared family places with you.');
     anonRender.unmount();
 
     const authedDs: ArchiveDataSource = {
@@ -1008,12 +1038,93 @@ describe('Issue #133: Invite landing on Sign-In gate with subtle guest preview',
         authedRender.container.querySelector('h1')?.textContent === 'Places'
     );
     expect(authedRender.container.querySelector('h1')?.textContent).toBe('Places');
-    expect(authedRender.container.textContent).not.toContain('View without logging in');
+    expect(authedRender.container.textContent).not.toContain('Open shared page');
     expect(authedRender.container.textContent).not.toContain('You’ve been invited to');
     authedRender.unmount();
+
+    const inviteViewerDs: ArchiveDataSource = {
+      ...makeAuthDataSource({ google: true, magicLink: true }),
+      getSession: async () => ({
+        session: {
+          authenticated: false,
+          principal_kind: 'invite_viewer',
+          role: 'viewer',
+          inviteLabel: 'Shared by Grandpa',
+        },
+        capabilities: {
+          canEdit: false,
+          canUploadMedia: false,
+          hasRevisionHistory: false,
+          hasTalk: false,
+          canManageSite: false,
+          canReadArchive: true,
+        },
+        authProviders: { google: true, magicLink: true },
+      }),
+    };
+    const inviteViewerRender = renderIntoDom(
+      <KinloomApp
+        siteConfig={siteConfig}
+        dataSource={inviteViewerDs}
+        initialBundle={testBundle}
+        initialEntries={['/invite/inv_app_133?next=%2Fplaces']}
+      />
+    );
+    await waitForCondition(
+      () =>
+        inviteViewerRender.container.querySelector('.archive-loading-shell') === null &&
+        inviteViewerRender.container.querySelector('h1')?.textContent === 'Places'
+    );
+    expect(inviteViewerRender.container.querySelector('h1')?.textContent).toBe('Places');
+    expect(inviteViewerRender.container.textContent).not.toContain('Open shared page');
+    expect(inviteViewerRender.container.textContent).not.toContain('You’ve been invited to');
+    inviteViewerRender.unmount();
   });
 
-  it('maps ?next= strictly to static zero-oracle route-class copy without leaking raw slugs or querying archive data', async () => {
+  it('maps ?next= strictly to static zero-oracle route-class copy for both sign-in and invite modes without leaking raw slugs or querying archive data', async () => {
+    expect(resolveGuestEntryButtonLabel(undefined)).toBe('Open family archive');
+    expect(resolveGuestEntryButtonLabel('/')).toBe('Open family archive');
+    expect(resolveGuestEntryButtonLabel('//evil.com/person/phish')).toBe('Open family archive');
+    expect(resolveGuestEntryButtonLabel('/person/ada')).toBe('Open shared page');
+
+    expect(
+      resolvePrivateGateDestinationCopy('/person/secret-living-relative', 'Alder Family Archive', 'invite')
+    ).toBe("A relative shared a family member's page with you.");
+    expect(
+      resolvePrivateGateDestinationCopy('/stories/hidden-diary-1922', 'Alder Family Archive', 'invite')
+    ).toBe('A relative shared a family story with you.');
+    expect(resolvePrivateGateDestinationCopy('/stories', 'Alder Family Archive', 'invite')).toBe(
+      'A relative shared family stories with you.'
+    );
+    expect(
+      resolvePrivateGateDestinationCopy('/place/secret-homestead', 'Alder Family Archive', 'invite')
+    ).toBe('A relative shared a family place with you.');
+    expect(resolvePrivateGateDestinationCopy('/places', 'Alder Family Archive', 'invite')).toBe(
+      'A relative shared family places with you.'
+    );
+    expect(resolvePrivateGateDestinationCopy('/tree', 'Alder Family Archive', 'invite')).toBe(
+      'A relative shared the family tree with you.'
+    );
+    expect(resolvePrivateGateDestinationCopy('/time', 'Alder Family Archive', 'invite')).toBe(
+      'A relative shared the family timeline with you.'
+    );
+    expect(resolvePrivateGateDestinationCopy('/map', 'Alder Family Archive', 'invite')).toBe(
+      'A relative shared the family map with you.'
+    );
+    expect(resolvePrivateGateDestinationCopy('/kinship', 'Alder Family Archive', 'invite')).toBe(
+      'A relative shared family relationships with you.'
+    );
+    expect(resolvePrivateGateDestinationCopy('/evidence', 'Alder Family Archive', 'invite')).toBe(
+      'A relative shared family sources and evidence with you.'
+    );
+    expect(resolvePrivateGateDestinationCopy('/changes?kind=story', 'Alder Family Archive', 'invite')).toBe(
+      'A relative shared recent archive changes with you.'
+    );
+    expect(resolvePrivateGateDestinationCopy('/unknown-route', 'Alder Family Archive', 'invite')).toBeNull();
+    expect(
+      resolvePrivateGateDestinationCopy('//evil.com/person/phish', 'Alder Family Archive', 'invite')
+    ).toBeNull();
+
     expect(resolvePrivateGateDestinationCopy('/person/secret-living-relative', 'Alder Family Archive')).toBe(
       "Sign in to view this family member's page in Alder Family Archive"
     );

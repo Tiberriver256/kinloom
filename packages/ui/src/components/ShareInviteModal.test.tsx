@@ -112,6 +112,8 @@ describe('shareHelpers & ShareInviteModal (#129)', () => {
       url: 'https://stout.family/invite/inv_123?next=%2Fperson%2Fliving',
     });
     expect(livingCopy.modalTitle).toBe('Share this page');
+    expect(livingCopy.modalSubtitle).toContain('open it in one tap without an account or password');
+    expect(livingCopy.emailBody).toContain('Open as a guest in one tap — no account or password needed.');
     expect(livingCopy.messageText).not.toContain('Living Relative Name');
     expect(livingCopy.emailSubject).not.toContain('Living Relative Name');
 
@@ -123,7 +125,9 @@ describe('shareHelpers & ShareInviteModal (#129)', () => {
       url: 'https://stout.family/invite/inv_1',
     });
     expect(archivePrivate.modalTitle).toContain('Invite family');
+    expect(archivePrivate.modalSubtitle).toContain('open the archive in one tap');
     expect(archivePrivate.messageText).toContain('Thought you’d enjoy');
+    expect(archivePrivate.messageText).toContain('Open it as a guest in one tap');
 
     const archivePublic = buildShareCopy({
       archiveTitle: 'Stout Family Archive',
