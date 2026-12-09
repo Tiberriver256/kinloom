@@ -6,6 +6,7 @@ import type {
   ArchiveDataSource,
   ArchiveSessionState,
   BatchId,
+  CalendarTokenResponse,
   EntityPayload,
   EntityType,
   EntityWriteInput,
@@ -68,7 +69,12 @@ export type {
   PublicAgentTokenRecord,
 } from '@kinloom/core';
 export type { HttpWikiDataSourceOptions };
-export { ApiClientError };
+export {
+  ApiClientError,
+  parseOnboardingSessionResponse,
+  parsePronunciationLexiconResponse,
+  parseSessionResponse,
+};
 
 /**
  * Live HTTP Wiki adapter implementing ArchiveDataSource with segregated `admin` sub-port.
@@ -89,6 +95,7 @@ export class HttpWikiDataSource implements ArchiveDataSource {
     this.assetBase = normalizeAssetBase(options.assetBaseUrl);
     this.hasReadingsOption = options.hasReadings;
     this.hasMediaChecklistOption = options.hasMediaChecklist;
+    this.cachedCapabilities = options.initialCapabilities ?? null;
     this.fetchImpl = options.fetchImpl ?? ((...args) => fetch(...args));
     this.admin = createHttpAdminDataSource({
       apiUrl: (path) => this.apiUrl(path),
@@ -713,6 +720,42 @@ export class HttpWikiDataSource implements ArchiveDataSource {
     const base = `/api/auth/invite/${encodeURIComponent(token)}`;
     const qs = nextPath && nextPath !== '/' ? `?next=${encodeURIComponent(nextPath)}` : '';
     return this.apiUrl(`${base}${qs}`);
+  }
+
+  async getCalendarToken(): Promise<CalendarTokenResponse> {
+    return this.requestJson('/api/calendar/token', (raw): CalendarTokenResponse => {
+      if (
+        typeof raw !== 'object' ||
+        raw === null ||
+        !('token' in raw) ||
+        !('feed_url' in raw) ||
+        !('webcal_url' in raw)
+      ) {
+        throw new Error('Invalid calendar token response');
+      }
+      return raw as CalendarTokenResponse;
+    });
+  }
+
+  async rotateCalendarToken(): Promise<CalendarTokenResponse> {
+    return this.requestJson(
+      '/api/calendar/token/rotate',
+      (raw): CalendarTokenResponse => {
+        if (
+          typeof raw !== 'object' ||
+          raw === null ||
+          !('token' in raw) ||
+          !('feed_url' in raw) ||
+          !('webcal_url' in raw)
+        ) {
+          throw new Error('Invalid calendar token rotation response');
+        }
+        return raw as CalendarTokenResponse;
+      },
+      {
+        method: 'POST',
+      }
+    );
   }
 }
 

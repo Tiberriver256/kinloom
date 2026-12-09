@@ -244,7 +244,7 @@ describe('WebMcpShellBridge and WebMcpContext navigation stability', () => {
 
     await clickPrimaryNavLink(container, 'Map');
     await waitForCondition(
-      () => container?.querySelector('[aria-label="Filter migration map by person"]') !== null,
+      () => container?.querySelector('[data-map-trace-label="true"] select') !== null,
       'Map filter should render after navbar click'
     );
 
@@ -358,7 +358,7 @@ describe('WebMcpShellBridge and WebMcpContext navigation stability', () => {
     await clickPrimaryNavLink(container, 'Map');
     await waitForCondition(
       () =>
-        container?.querySelector('[aria-label="Filter migration map by person"]') !== null &&
+        container?.querySelector('[data-map-trace-label="true"] select') !== null &&
         fake.waitForToolsCalls.length === 5,
       'Map route and tool batch should settle'
     );

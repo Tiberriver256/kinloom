@@ -147,7 +147,7 @@ export function useOpenFinanceAdmin() {
 
   const handleSubmit = async (e: React.FormEvent<HTMLFormElement>): Promise<void> => {
     e.preventDefault();
-    if (saving || !client) {
+    if (loading || saving || !client) {
       return;
     }
     setFeedback({ kind: 'idle' });

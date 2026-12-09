@@ -224,6 +224,36 @@ describe('stripImageMetadata (pure-TS JPEG/PNG/WebP EXIF/XMP/IPTC scrubber)', ()
     const secondPass = stripImageMetadata(stripped.bytes, 'image/jpeg');
     expect(secondPass.strippedMetadataBytes).toBe(0);
     expect(secondPass.bytes).toEqual(stripped.bytes);
+
+    // preserveOrientation: true emits a minimal 36-byte APP1 Exif segment for orientations 2..8
+    const preserved = stripImageMetadata(raw, 'image/jpeg', { preserveOrientation: true });
+    const preservedText = new TextDecoder('latin1').decode(preserved.bytes);
+    expect(preserved.orientation).toBe(6);
+    expect(preserved.strippedMetadataBytes).toBeGreaterThan(0);
+    expect(preservedText).not.toContain('GPS_LAT_40_7128');
+    expect(preservedText).not.toContain('XMP_SECRET');
+    expect(preservedText).not.toContain('IPTC_SECRET');
+    expect(preservedText).toContain('Exif\0\0');
+    expect(preserved.bytes.byteLength).toBe(stripped.bytes.byteLength + 36);
+
+    // Re-stripping with preserveOrientation: true is idempotent (0 net bytes removed)
+    const preservedSecondPass = stripImageMetadata(preserved.bytes, 'image/jpeg', {
+      preserveOrientation: true,
+    });
+    expect(preservedSecondPass.orientation).toBe(6);
+    expect(preservedSecondPass.strippedMetadataBytes).toBe(0);
+    expect(preservedSecondPass.bytes).toEqual(preserved.bytes);
+
+    // Orientation 1 omits APP1 even when preserveOrientation: true
+    const rawNormal = buildSyntheticJpegWithMetadata({
+      width: 640,
+      height: 480,
+      littleEndian: true,
+      orientation: 1,
+    });
+    const preservedNormal = stripImageMetadata(rawNormal, 'image/jpeg', { preserveOrientation: true });
+    expect(preservedNormal.orientation).toBe(1);
+    expect(new TextDecoder('latin1').decode(preservedNormal.bytes)).not.toContain('Exif\0\0');
   });
 
   it('handles JPEG EOI terminator and rejects malformed JPEG structures', () => {

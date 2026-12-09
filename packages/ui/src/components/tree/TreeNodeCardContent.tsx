@@ -94,7 +94,6 @@ export interface DiagramNodeCardContentProps {
   readonly lifespan: string;
   readonly thumbUrl: string | null;
   readonly showSvgPortrait: boolean;
-  readonly initials: string;
   readonly isSelected: boolean;
   readonly isLit: boolean;
   readonly primaryTextFill: string;
@@ -106,11 +105,10 @@ const NodeCardDetailAvatar: React.FC<{
   readonly thumbUrl: string | null;
   readonly showSvgPortrait: boolean;
   readonly clipId: string;
-  readonly initials: string;
   readonly isSelected: boolean;
   readonly isDirectOrLit: boolean;
   readonly onThumbError: () => void;
-}> = ({ thumbUrl, showSvgPortrait, clipId, initials, isSelected, isDirectOrLit, onThumbError }) => (
+}> = ({ thumbUrl, showSvgPortrait, clipId, isSelected, isDirectOrLit, onThumbError }) => (
   <>
     <circle
       cx={24}
@@ -143,19 +141,7 @@ const NodeCardDetailAvatar: React.FC<{
           pointerEvents="none"
         />
       </>
-    ) : (
-      <text
-        x={24}
-        y={29.5}
-        textAnchor="middle"
-        fontSize="10"
-        fontWeight="700"
-        fontFamily="var(--font-mono)"
-        fill={isSelected ? 'var(--text-inverse)' : 'var(--accent-primary)'}
-      >
-        {initials}
-      </text>
-    )}
+    ) : null}
   </>
 );
 
@@ -170,7 +156,6 @@ export const DiagramNodeCardContent: React.FC<DiagramNodeCardContentProps> = ({
   lifespan,
   thumbUrl,
   showSvgPortrait,
-  initials,
   isSelected,
   isLit,
   primaryTextFill,
@@ -190,7 +175,7 @@ export const DiagramNodeCardContent: React.FC<DiagramNodeCardContentProps> = ({
           fill={primaryTextFill}
         >
           {surnameOrGiven}
-        </text>
+        </text>{' '}
         <text
           x={node.width / 2}
           y={39}
@@ -218,7 +203,7 @@ export const DiagramNodeCardContent: React.FC<DiagramNodeCardContentProps> = ({
           fill={primaryTextFill}
         >
           {compactName ?? displayName}
-        </text>
+        </text>{' '}
         <text
           x={12}
           y={39}
@@ -239,7 +224,6 @@ export const DiagramNodeCardContent: React.FC<DiagramNodeCardContentProps> = ({
         thumbUrl={thumbUrl}
         showSvgPortrait={showSvgPortrait}
         clipId={clipId}
-        initials={initials}
         isSelected={isSelected}
         isDirectOrLit={node.isDirect || isLit}
         onThumbError={onThumbError}
@@ -253,7 +237,7 @@ export const DiagramNodeCardContent: React.FC<DiagramNodeCardContentProps> = ({
         fill={primaryTextFill}
       >
         {displayName}
-      </text>
+      </text>{' '}
       <text
         x={44}
         y={38}

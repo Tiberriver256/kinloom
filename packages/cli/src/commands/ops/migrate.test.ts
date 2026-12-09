@@ -190,6 +190,7 @@ function createFullyMigratedCoreState(): MockD1State {
     tables: new Set([
       'revisions',
       'magic_links',
+      'users',
       'pronunciation_lexicon',
       'plugin_settings',
       'plugin_setting_secrets',
@@ -223,6 +224,7 @@ function createFullyMigratedCoreState(): MockD1State {
       ['pronunciation_lexicon', new Set(['source_url', 'source_label', 'region', 'variants_json'])],
       ['revisions', new Set(['change_kind', 'include_in_digest'])],
       ['magic_links', new Set(['next_path'])],
+      ['users', new Set(['calendar_token_nonce'])],
     ]),
     trackedMigrations: new Set(),
     pluginLedger: [],
@@ -248,6 +250,7 @@ describe('kinloom migrate', () => {
       '0010_site_update_runtime.sql',
       '0011_revision_batches.sql',
       '0012_magic_link_next_path.sql',
+      '0013_user_calendar_token_nonce.sql',
     ]);
     expect(migrations[0]!.requirements.isInitialSchema).toBe(true);
     expect(migrations[0]!.requirements.createdTables).toContain('revisions');
@@ -343,6 +346,7 @@ database_name = "example-toml-db" # archive database
       '0010_site_update_runtime.sql',
       '0011_revision_batches.sql',
       '0012_magic_link_next_path.sql',
+      '0013_user_calendar_token_nonce.sql',
     ]);
     expect(calls.every((c) => !c.args.includes('--file'))).toBe(true);
     expect(calls.every((c) => c.args.includes('--remote'))).toBe(true);
@@ -366,7 +370,7 @@ database_name = "example-toml-db" # archive database
     );
 
     const state: MockD1State = {
-      tables: new Set(['entities', 'revisions', 'magic_links']),
+      tables: new Set(['entities', 'revisions', 'magic_links', 'users']),
       indexes: new Set(),
       columnsByTable: new Map(),
       trackedMigrations: new Set(),
@@ -396,6 +400,7 @@ database_name = "example-toml-db" # archive database
       '0010_site_update_runtime.sql',
       '0011_revision_batches.sql',
       '0012_magic_link_next_path.sql',
+      '0013_user_calendar_token_nonce.sql',
     ]);
     expect(first.applied.map((m) => [m.id, m.satisfiedBy])).toEqual([
       ['0001_initial.sql', 'schema'],
@@ -410,10 +415,11 @@ database_name = "example-toml-db" # archive database
       ['0010_site_update_runtime.sql', 'applied_now'],
       ['0011_revision_batches.sql', 'applied_now'],
       ['0012_magic_link_next_path.sql', 'applied_now'],
+      ['0013_user_calendar_token_nonce.sql', 'applied_now'],
     ]);
 
     const fileExecs = calls.filter((c) => c.args.includes('--file'));
-    expect(fileExecs).toHaveLength(11);
+    expect(fileExecs).toHaveLength(12);
     expect(path.basename(fileExecs[0]!.args[fileExecs[0]!.args.indexOf('--file') + 1]!)).toBe(
       '0002_pronunciations.sql'
     );
@@ -448,7 +454,7 @@ database_name = "example-toml-db" # archive database
     expect(second.verified).toBe(true);
     expect(second.executed).toEqual([]);
     expect(second.pending).toEqual([]);
-    expect(second.applied).toHaveLength(12);
+    expect(second.applied).toHaveLength(13);
     const secondCalls = calls.slice(callCountBeforeSecond);
     expect(secondCalls.every((c) => !c.args.includes('--file'))).toBe(true);
   });
@@ -465,6 +471,7 @@ database_name = "example-toml-db" # archive database
       tables: new Set([
         'revisions',
         'magic_links',
+        'users',
         'pronunciation_lexicon',
         'plugin_settings',
         'plugin_setting_secrets',
@@ -498,6 +505,7 @@ database_name = "example-toml-db" # archive database
         ['pronunciation_lexicon', new Set(['term', 'phonetic', 'source_url', 'source_label'])],
         ['revisions', new Set(['change_kind', 'include_in_digest'])],
         ['magic_links', new Set(['next_path'])],
+        ['users', new Set(['calendar_token_nonce'])],
       ]),
       trackedMigrations: new Set(),
     };
@@ -627,6 +635,7 @@ database_name = "example-toml-db" # archive database
       tables: new Set([
         'revisions',
         'magic_links',
+        'users',
         'pronunciation_lexicon',
         'plugin_settings',
         'plugin_setting_secrets',
@@ -658,6 +667,7 @@ database_name = "example-toml-db" # archive database
         ['pronunciation_lexicon', new Set(['source_url', 'source_label', 'region', 'variants_json'])],
         ['revisions', new Set(['change_kind', 'include_in_digest'])],
         ['magic_links', new Set(['next_path'])],
+        ['users', new Set(['calendar_token_nonce'])],
       ]),
       trackedMigrations: new Set(),
       pluginLedger: [],
@@ -1071,7 +1081,7 @@ export const plugins = [createRecipesServerPlugin(), createBookPublishingServerP
       });
       expect(first.ok).toBe(true);
       expect(first.verified).toBe(true);
-      expect(first.executed).toHaveLength(12);
+      expect(first.executed).toHaveLength(13);
       expect(first.pluginExecuted).toEqual([
         'book_publishing/0001_book_publishing_initial',
         'recipes/0001_recipes_initial',

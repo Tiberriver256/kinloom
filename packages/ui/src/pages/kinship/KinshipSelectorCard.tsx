@@ -103,7 +103,6 @@ export const KinshipSelectorCard: React.FC<KinshipSelectorCardProps> = ({
             onChange={(e) => {
               onSyncPair(e.target.value, effectiveToId);
             }}
-            aria-label="Select first relative"
           >
             {fromOptions.map((p) => (
               <option key={p.id} value={p.id}>
@@ -137,7 +136,6 @@ export const KinshipSelectorCard: React.FC<KinshipSelectorCardProps> = ({
             onChange={(e) => {
               onSyncPair(effectiveFromId, e.target.value);
             }}
-            aria-label="Select second relative"
           >
             {toOptions.map((p) => (
               <option key={p.id} value={p.id}>

@@ -112,12 +112,38 @@ export function registerAuthAndTokenContractTests(withHarness: WithContractHarne
         return;
       }
 
-      const verify1Res = await server.fetch(new Request(noraEmail.magicLinkUrl));
-      expect(verify1Res.status).toBe(302);
+      // HEAD and GET scanner prefetches must return 200 without consuming the token
+      const headRes = await server.fetch(new Request(noraEmail.magicLinkUrl, { method: 'HEAD' }));
+      expect(headRes.status).toBe(200);
+      const getRes = await server.fetch(new Request(noraEmail.magicLinkUrl, { method: 'GET' }));
+      expect(getRes.status).toBe(200);
+      expect(await getRes.text()).toContain('method="POST" action="/api/auth/magic-link/verify"');
+
+      const noraToken = new URL(noraEmail.magicLinkUrl).searchParams.get('token') ?? '';
+      const verify1Res = await server.fetch(
+        new Request(`${CONTRACT_TEST_ORIGIN}/api/auth/magic-link/verify`, {
+          method: 'POST',
+          headers: {
+            origin: CONTRACT_TEST_ORIGIN,
+            'content-type': 'application/x-www-form-urlencoded',
+          },
+          body: new URLSearchParams({ token: noraToken }).toString(),
+        })
+      );
+      expect(verify1Res.status).toBe(303);
       const noraUser = await ports.repository.getUser('nora.alder@example.test');
       expect(noraUser?.role).toBe('editor');
 
-      const verify2Res = await server.fetch(new Request(noraEmail.magicLinkUrl));
+      const verify2Res = await server.fetch(
+        new Request(`${CONTRACT_TEST_ORIGIN}/api/auth/magic-link/verify`, {
+          method: 'POST',
+          headers: {
+            origin: CONTRACT_TEST_ORIGIN,
+            'content-type': 'application/x-www-form-urlencoded',
+          },
+          body: new URLSearchParams({ token: noraToken }).toString(),
+        })
+      );
       expect(verify2Res.status).toBe(400);
       const verify2Body = (await verify2Res.json()) as { error: { code: string } };
       expect(verify2Body.error.code).toBe('TOKEN_INVALID_OR_EXPIRED');
@@ -139,7 +165,17 @@ export function registerAuthAndTokenContractTests(withHarness: WithContractHarne
         return;
       }
       advanceClockMs(16 * 60 * 1000);
-      const expiredRes = await server.fetch(new Request(eliEmail.magicLinkUrl));
+      const eliToken = new URL(eliEmail.magicLinkUrl).searchParams.get('token') ?? '';
+      const expiredRes = await server.fetch(
+        new Request(`${CONTRACT_TEST_ORIGIN}/api/auth/magic-link/verify`, {
+          method: 'POST',
+          headers: {
+            origin: CONTRACT_TEST_ORIGIN,
+            'content-type': 'application/json',
+          },
+          body: JSON.stringify({ token: eliToken }),
+        })
+      );
       expect(expiredRes.status).toBe(400);
     });
   });
