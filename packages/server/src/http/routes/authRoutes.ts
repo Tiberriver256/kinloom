@@ -122,10 +122,13 @@ function buildMagicLinkConfirmationHtml(params: {
   readonly siteTitle: string;
   readonly rawToken: string;
   readonly nextPath: string;
+  readonly magicLinkTtlMinutes?: number | undefined;
 }): string {
   const safeTitle = escapeHtmlAttr(params.siteTitle.trim() || 'Family Archive');
   const safeToken = escapeHtmlAttr(params.rawToken);
   const safeNext = escapeHtmlAttr(params.nextPath);
+  const ttlMinutes = params.magicLinkTtlMinutes ?? 15;
+  const ttlLabel = ttlMinutes === 1 ? '1 minute' : `${ttlMinutes} minutes`;
 
   const styles = [
     ':root{color-scheme:light dark;}',
@@ -193,7 +196,7 @@ function buildMagicLinkConfirmationHtml(params: {
     '</div>',
     `<h1 id="signin-heading">Sign in to ${safeTitle}</h1>`,
     '<p class="kl-body">Confirm your one-time sign-in link to open your family archive. This extra step protects your link from automated email scanners.</p>',
-    '<div class="kl-strip"><strong>One-time sign-in link</strong> &middot; Valid for 15 minutes</div>',
+    `<div class="kl-strip"><strong>One-time sign-in link</strong> &middot; Valid for ${ttlLabel}</div>`,
     '<form class="kl-form" method="POST" action="/api/auth/magic-link/verify">',
     `<input type="hidden" name="token" value="${safeToken}" />`,
     `<input type="hidden" name="next" value="${safeNext}" />`,
@@ -248,6 +251,7 @@ export interface AuthRouteHandlerDeps {
   readonly sessionSecret: string;
   readonly sessionTtlSeconds: number;
   readonly oauthCookieTtlSeconds: number;
+  readonly magicLinkTtlMinutes?: number | undefined;
   readonly siteTitle?: string | undefined;
   readonly assetHandler?: AssetHandler | undefined;
   readonly resolveMcpCapability?: (origin: string) => Promise<{
@@ -264,6 +268,7 @@ export function createAuthRouteHandler(deps: AuthRouteHandlerDeps): HttpRouteHan
     sessionSecret,
     sessionTtlSeconds,
     oauthCookieTtlSeconds,
+    magicLinkTtlMinutes,
     siteTitle,
     assetHandler,
     resolveMcpCapability,
@@ -466,6 +471,7 @@ export function createAuthRouteHandler(deps: AuthRouteHandlerDeps): HttpRouteHan
         siteTitle: siteTitle ?? 'Family Archive',
         rawToken,
         nextPath,
+        magicLinkTtlMinutes,
       });
       return new Response(html, { status: 200, headers });
     }

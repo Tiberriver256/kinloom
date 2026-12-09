@@ -408,4 +408,53 @@ describe('magic_links.next_path persistence and redirect round-trip (P2a.2)', ()
     expect(botInviteRes.status).toBe(200);
     expect(await botInviteRes.text()).toContain('Family Archive');
   });
+
+  it('threads configured magicLinkTtlMinutes into the confirmation interstitial copy', async () => {
+    const repo = new InMemoryArchiveRepository();
+    const clock = new FixedClock('2026-12-05T18:00:00.000Z');
+    const { sender } = createRecordingEmailSender();
+
+    const makeServer = (magicLinkTtlMinutes?: number) =>
+      createKinloomServer({
+        ports: {
+          repository: repo,
+          bundleCache: {
+            getCached: async () => ({ status: 'miss' }),
+            rebuildAndStore: async () => ({
+              etag: '"r1"',
+              revision_id: 1 as never,
+              body: '{}',
+              byteLength: 2,
+              generated_at: clock.nowIso(),
+            }),
+          },
+          mediaStore: new InMemoryMediaStore(),
+          emailSender: sender,
+          clock,
+        },
+        siteConfig: testSiteConfig,
+        mode: 'private',
+        sessionSecret: 'test-session-secret-0123456789abcdef',
+        ...(magicLinkTtlMinutes === undefined ? {} : { magicLinkTtlMinutes }),
+      });
+
+    const thirtyMinHtml = await (
+      await makeServer(30).fetch(
+        new Request('https://archive.jones.example/api/auth/magic-link/verify?token=abc', {
+          headers: { accept: 'text/html' },
+        })
+      )
+    ).text();
+    expect(thirtyMinHtml).toContain('Valid for 30 minutes');
+
+    const oneMinHtml = await (
+      await makeServer(1).fetch(
+        new Request('https://archive.jones.example/api/auth/magic-link/verify?token=abc', {
+          headers: { accept: 'text/html' },
+        })
+      )
+    ).text();
+    expect(oneMinHtml).toContain('Valid for 1 minute');
+    expect(oneMinHtml).not.toContain('Valid for 1 minutes');
+  });
 });
