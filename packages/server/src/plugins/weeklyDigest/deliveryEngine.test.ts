@@ -456,4 +456,45 @@ describe('processDigestRunChunk', () => {
     expect(deliveries.find((d) => d.email === 'alex@example.com')?.status).toBe('sent');
     expect(deliveries.find((d) => d.email === 'steward@example.org')?.status).toBe('sending');
   });
+
+  it('strips trailing slashes from siteOrigin without polynomial regex backtracking', async () => {
+    const store = new InMemoryWeeklyDigestStore();
+    const run = makeRun({ run_id: 'run_trailing_slash', recipient_count: 1 });
+    await store.createRunWithDeliveries({
+      run,
+      recipientEmails: ['alex@example.com'],
+    });
+
+    const sentPayloads: Array<{ html: string; headers: Readonly<Record<string, string>> | undefined }> = [];
+    const emailSender: EmailSender = {
+      sendMagicLink: async () => {},
+      sendEmail: async (payload) => {
+        sentPayloads.push({ html: payload.html, headers: payload.headers });
+        return { messageId: 'cf_msg_slash' };
+      },
+    };
+
+    const res = await processDigestRunChunk({
+      store,
+      run,
+      provider: 'cloudflare_email',
+      fromEmail: 'updates@archive.example.org',
+      fromName: 'Archive Updates',
+      siteOrigin: `${SITE_ORIGIN}///`,
+      hmacSecret: HMAC_SECRET,
+      emailSender,
+      leaseOwner: 'cron-slash',
+      nowDate: new Date('2026-12-06T14:01:00.000Z'),
+    });
+
+    expect(res.status).toBe('sent');
+    expect(sentPayloads).toHaveLength(1);
+    const listUnsub = sentPayloads[0]?.headers?.['List-Unsubscribe'] ?? '';
+    expect(listUnsub).toMatch(
+      /^<https:\/\/archive\.example\.org\/api\/plugins\/weekly-digest\/unsubscribe\?token=/
+    );
+    expect(sentPayloads[0]?.html).toContain(
+      'https://archive.example.org/api/plugins/weekly-digest/unsubscribe?token='
+    );
+  });
 });

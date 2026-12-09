@@ -22,6 +22,14 @@ export const CLOUDFLARE_CHUNK_LIMIT = 10;
 export const MAX_DELIVERY_ATTEMPTS = 3;
 const RETRY_BACKOFF_MS = [15 * 60 * 1000, 60 * 60 * 1000, 4 * 60 * 60 * 1000] as const;
 
+function stripTrailingSlashes(value: string): string {
+  let end = value.length;
+  while (end > 0 && value.charCodeAt(end - 1) === 47) {
+    end -= 1;
+  }
+  return end === value.length ? value : value.slice(0, end);
+}
+
 export interface FrozenDigestSnapshot {
   readonly subject: string;
   readonly htmlTemplate: string;
@@ -225,6 +233,7 @@ export async function processDigestRunChunk(options: ProcessRunChunkOptions): Pr
 
   if (claimed.length > 0) {
     const subscriberNonces = await options.store.getSubscriberNonces(claimed.map((row) => row.email));
+    const normalizedSiteOrigin = stripTrailingSlashes(options.siteOrigin);
 
     if (options.provider === 'resend') {
       const apiKey = options.resendApiKey ?? '';
@@ -241,7 +250,7 @@ export async function processDigestRunChunk(options: ProcessRunChunkOptions): Pr
           },
           options.hmacSecret
         );
-        const unsubUrl = `${options.siteOrigin.replace(/\/+$/, '')}/api/plugins/weekly-digest/unsubscribe?token=${encodeURIComponent(token)}`;
+        const unsubUrl = `${normalizedSiteOrigin}/api/plugins/weekly-digest/unsubscribe?token=${encodeURIComponent(token)}`;
         batchItems.push({
           to: row.email,
           from: options.fromEmail,
@@ -337,7 +346,7 @@ export async function processDigestRunChunk(options: ProcessRunChunkOptions): Pr
             },
             options.hmacSecret
           );
-          const unsubUrl = `${options.siteOrigin.replace(/\/+$/, '')}/api/plugins/weekly-digest/unsubscribe?token=${encodeURIComponent(token)}`;
+          const unsubUrl = `${normalizedSiteOrigin}/api/plugins/weekly-digest/unsubscribe?token=${encodeURIComponent(token)}`;
           try {
             if (!options.emailSender?.sendEmail) {
               throw new Error('EmailSender.sendEmail is not configured');
