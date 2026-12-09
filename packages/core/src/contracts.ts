@@ -119,6 +119,7 @@ export interface PrefetchedWriteContext {
   headRevisionId: RevisionId;
   livingPersonIds: ReadonlySet<string>;
   entities: Map<string, StoredEntityRecord | null>;
+  batchIdExists?: boolean;
 }
 
 export interface EntityReadStore {
@@ -129,7 +130,10 @@ export interface EntityReadStore {
     slugOrId: string
   ): Promise<StoredEntityRow | null>;
   getEntitiesBatch?(keys: readonly EntityLookupKey[]): Promise<Map<string, StoredEntityRecord | null>>;
-  prefetchWriteContext?(keys: readonly EntityLookupKey[]): Promise<PrefetchedWriteContext>;
+  prefetchWriteContext?(
+    keys: readonly EntityLookupKey[],
+    options?: { readonly checkBatchId?: BatchId }
+  ): Promise<PrefetchedWriteContext>;
   getLivingPersonIds(): Promise<ReadonlySet<string>>;
   /**
    * Returns `true` when `mediaUrl` (normalized across `/media/<key>`, `media/<key>`, bare `<key>`,
