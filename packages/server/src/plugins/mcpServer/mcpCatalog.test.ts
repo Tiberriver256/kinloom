@@ -531,4 +531,263 @@ describe('mcpCatalog tools, resources, prompts, and privacy redaction', () => {
     });
     expect(getMcpPrompt('unknown_prompt', {}, [siblingPlugin])).toEqual({ found: false });
   });
+
+  it('enforces living-person redaction on private-mode narratives, sources, resources, revisions, and counts', async () => {
+    const siteConfig = createSyntheticSiteConfig();
+    const deceased = createSyntheticHistoricalPerson({
+      id: 'per_sidney',
+      slug: 'sidney-jones',
+      full_name: 'Sidney Jones',
+      given_name: 'Sidney',
+      surname: 'Jones',
+      birth_edtf: '1875-04-12',
+      death_edtf: '1945-10-03',
+      has_primary_source: true,
+    });
+    const living = createSyntheticLivingPerson({
+      id: 'per_living_alice',
+      slug: 'alice-livingmarker',
+      full_name: 'Alice LivingMarker',
+      given_name: 'Alice',
+      surname: 'LivingMarker',
+      alt_names: ['Ally LivingMarker'],
+    });
+    const historicalNarrative: Narrative = {
+      id: 'nar_historical',
+      slug: 'sidney-homestead',
+      title: 'Sidney Jones Homestead',
+      body_md: 'Sidney Jones settled the farm in 1898.',
+      subject_person_id: deceased.id,
+      person_ids: [deceased.id],
+      place_ids: [],
+      event_ids: [],
+      source_ids: [],
+    };
+    const livingSubjectNarrative: Narrative = {
+      id: 'nar_living_subject',
+      slug: 'alice-living-bio',
+      title: 'Biography of Alice LivingMarker',
+      body_md: 'Private notes about Alice LivingMarker.',
+      subject_person_id: living.id,
+      person_ids: [],
+      place_ids: [],
+      event_ids: [],
+      source_ids: [],
+    };
+    const livingParticipantNarrative: Narrative = {
+      id: 'nar_living_participant',
+      slug: 'family-gathering-modern',
+      title: 'Modern Family Gathering',
+      body_md: 'Sidney Jones descendants including Alice LivingMarker met in 2024.',
+      person_ids: [deceased.id, living.id],
+      place_ids: [],
+      event_ids: [],
+      source_ids: [],
+    };
+    const proseMentionNarrative: Narrative = {
+      id: 'nar_prose_mention',
+      slug: 'heirloom-quilt-notes',
+      title: 'Heirloom Quilt Held by Alice LivingMarker',
+      body_md: 'Preserved from Sidney Jones and currently kept by Ally LivingMarker.',
+      person_ids: [deceased.id],
+      place_ids: [],
+      event_ids: [],
+      source_ids: [],
+    };
+    const livingMentionSource: SourceRecord = {
+      id: 'src_living_notes',
+      source_type: 'authored',
+      citation: 'Oral history interview with Alice LivingMarker regarding Sidney Jones',
+      author: 'Alice LivingMarker',
+      publisher: 'Family Press',
+      repository: 'Private collection of Ally LivingMarker',
+    };
+    const historicalSource: SourceRecord = {
+      id: 'src_historical_census',
+      source_type: 'original',
+      citation: '1900 U.S. Federal Census, Sidney Jones household',
+      author: 'U.S. Census Bureau',
+      repository: 'National Archives',
+    };
+
+    const compiled = compileArchive({
+      mode: 'private',
+      referenceYear: 2026,
+      siteConfig,
+      people: [deceased, living],
+      events: [],
+      places: [],
+      sources: [livingMentionSource, historicalSource],
+      media: [],
+      narratives: [
+        historicalNarrative,
+        livingSubjectNarrative,
+        livingParticipantNarrative,
+        proseMentionNarrative,
+      ],
+      kinship: [],
+    });
+
+    const revisions: RevisionRecord[] = [
+      {
+        revision_id: 10,
+        entity_type: 'narrative',
+        entity_id: historicalNarrative.id,
+        action: 'create',
+        created_at: '2026-12-02T10:00:00.000Z',
+        author_type: 'human',
+        author_id: 'steward@example.org',
+        author_name: 'Steward',
+        summary: 'Created historical narrative',
+        batch_id: null,
+        parent_revision_id: null,
+        reverted_revision_id: null,
+        before_json: null,
+        after_json: null,
+        has_primary_source: true,
+      },
+      {
+        revision_id: 11,
+        entity_type: 'narrative',
+        entity_id: livingSubjectNarrative.id,
+        action: 'create',
+        created_at: '2026-12-02T10:05:00.000Z',
+        author_type: 'human',
+        author_id: 'steward@example.org',
+        author_name: 'Steward',
+        summary: 'Created living subject narrative',
+        batch_id: null,
+        parent_revision_id: null,
+        reverted_revision_id: null,
+        before_json: null,
+        after_json: null,
+        has_primary_source: false,
+      },
+      {
+        revision_id: 12,
+        entity_type: 'narrative',
+        entity_id: livingParticipantNarrative.id,
+        action: 'create',
+        created_at: '2026-12-02T10:10:00.000Z',
+        author_type: 'human',
+        author_id: 'steward@example.org',
+        author_name: 'Steward',
+        summary: 'Created living participant narrative',
+        batch_id: null,
+        parent_revision_id: null,
+        reverted_revision_id: null,
+        before_json: null,
+        after_json: null,
+        has_primary_source: false,
+      },
+    ];
+
+    const privateCtx: McpCatalogExecutionContext = {
+      bundle: compiled.bundle,
+      siteConfig,
+      mode: 'private',
+      origin: 'https://archive.example.org',
+      scope: 'archive:read',
+      listRevisions: async ({ entityId }) =>
+        entityId ? revisions.filter((r) => r.entity_id === entityId) : revisions,
+      siblingPlugins: [],
+    };
+
+    // archive_overview excludes living-person narratives from counts
+    const overview = await executeMcpTool('archive_overview', {}, privateCtx);
+    expect((overview.payload as { counts: { narratives: number } }).counts.narratives).toBe(2);
+
+    // get_narrative rejects living subject and living participant narratives by ID and slug
+    const livingSubById = await executeMcpTool(
+      'get_narrative',
+      { id_or_slug: 'nar_living_subject' },
+      privateCtx
+    );
+    expect(livingSubById.isError).toBe(true);
+    expect((livingSubById.payload as { error: string }).error).toBe(
+      'Narrative not found or is living/redacted.'
+    );
+    expect(
+      (await executeMcpTool('get_narrative', { id_or_slug: 'alice-living-bio' }, privateCtx)).isError
+    ).toBe(true);
+    expect(
+      (await executeMcpTool('get_narrative', { id_or_slug: 'nar_living_participant' }, privateCtx)).isError
+    ).toBe(true);
+
+    // get_narrative scrubs living names (including alt_names) in prose on non-living narratives
+    const proseNar = await executeMcpTool('get_narrative', { id_or_slug: 'nar_prose_mention' }, privateCtx);
+    expect(proseNar.isError).toBeUndefined();
+    const prosePayload = proseNar.payload as { title: string; body: { text: string } };
+    expect(prosePayload.title).toContain('Living');
+    expect(prosePayload.title).not.toContain('Alice LivingMarker');
+    expect(prosePayload.body.text).toContain('Living');
+    expect(prosePayload.body.text).not.toContain('Ally LivingMarker');
+
+    // Historical narrative remains accessible unchanged
+    const histNar = await executeMcpTool('get_narrative', { id_or_slug: 'sidney-homestead' }, privateCtx);
+    expect(histNar.isError).toBeUndefined();
+    expect((histNar.payload as { title: string }).title).toBe('Sidney Jones Homestead');
+
+    // kinloom://narrative/* blocks living narratives and scrubs prose mentions
+    expect((await readMcpResource('kinloom://narrative/alice-living-bio', privateCtx)).found).toBe(false);
+    expect((await readMcpResource('kinloom://narrative/nar_living_participant', privateCtx)).found).toBe(
+      false
+    );
+    const proseRes = await readMcpResource('kinloom://narrative/heirloom-quilt-notes', privateCtx);
+    expect(proseRes.found).toBe(true);
+    expect(proseRes.text).not.toContain('Alice LivingMarker');
+    expect(proseRes.text).not.toContain('Ally LivingMarker');
+
+    // search_sources scrubs living names before matching so living names yield zero hits
+    const livingNameSearch = await executeMcpTool(
+      'search_sources',
+      { query: 'Alice LivingMarker' },
+      privateCtx
+    );
+    expect((livingNameSearch.payload as { items: unknown[] }).items).toEqual([]);
+    const livingAltSearch = await executeMcpTool(
+      'search_sources',
+      { query: 'Ally LivingMarker' },
+      privateCtx
+    );
+    expect((livingAltSearch.payload as { items: unknown[] }).items).toEqual([]);
+
+    // Matching by non-living text returns scrubbed citation and repository
+    const oralSearch = await executeMcpTool('search_sources', { query: 'Oral history' }, privateCtx);
+    const oralItems = (
+      oralSearch.payload as {
+        items: Array<{ id: string; citation: { text: string }; repository: string | null }>;
+      }
+    ).items;
+    expect(oralItems).toHaveLength(1);
+    expect(oralItems[0]?.id).toBe('src_living_notes');
+    expect(oralItems[0]?.citation.text).toContain('Living');
+    expect(oralItems[0]?.citation.text).not.toContain('Alice LivingMarker');
+    expect(oralItems[0]?.repository).toContain('Living');
+    expect(oralItems[0]?.repository).not.toContain('Ally LivingMarker');
+
+    // kinloom://source/* scrubs living names
+    const srcResource = await readMcpResource('kinloom://source/src_living_notes', privateCtx);
+    expect(srcResource.found).toBe(true);
+    expect(srcResource.text).toContain('Living');
+    expect(srcResource.text).not.toContain('Alice LivingMarker');
+    expect(srcResource.text).not.toContain('Ally LivingMarker');
+
+    // Historical source remains intact
+    const histSrcResource = await readMcpResource('kinloom://source/src_historical_census', privateCtx);
+    expect(histSrcResource.found).toBe(true);
+    expect(histSrcResource.text).toContain('Sidney Jones');
+
+    // list_recent_revisions excludes revisions for living-person narratives
+    const revAll = await executeMcpTool('list_recent_revisions', { limit: 20 }, privateCtx);
+    expect(
+      (revAll.payload as { revisions: Array<{ revision_id: number }> }).revisions.map((r) => r.revision_id)
+    ).toEqual([10]);
+    const revLivingNar = await executeMcpTool(
+      'list_recent_revisions',
+      { entity_id: 'nar_living_subject' },
+      privateCtx
+    );
+    expect(revLivingNar.payload).toEqual({ revisions: [] });
+  });
 });

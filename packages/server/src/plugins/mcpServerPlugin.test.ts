@@ -1376,4 +1376,211 @@ describe('kinloom-mcp-server plugin', () => {
     expect(unknownPromptRes.status).toBe(200);
     expect(((await unknownPromptRes.json()) as { error: { code: number } }).error.code).toBe(-32602);
   });
+
+  it('enforces living-person redaction for narratives, sources, and revisions on private-mode MCP endpoints', async () => {
+    const { server, ports } = await makeServer({ mode: 'private', defaultEnabled: true });
+
+    await ports.repository.commitAtomicMutations({
+      batch_id: null,
+      author: { author_type: 'human', author_id: 'admin@archive.example', author_name: 'Admin' },
+      nowIso: '2026-12-04T12:15:00.000Z',
+      operations: [
+        {
+          action: 'create',
+          entity_type: 'narrative',
+          entity_id: 'N-LIVING-SUBJECT',
+          slug: 'secret-living-bio',
+          expected_parent_revision_id: null,
+          summary: 'Seed living-subject narrative',
+          has_primary_source: false,
+          before_json: null,
+          after_json: {
+            id: 'N-LIVING-SUBJECT',
+            slug: 'secret-living-bio',
+            title: 'Biography of Secret Living Relative',
+            body_md: 'Private biography of Secret Living Relative.',
+            subject_person_id: 'P-LIVING',
+            person_ids: [],
+          },
+        },
+        {
+          action: 'create',
+          entity_type: 'narrative',
+          entity_id: 'N-PROSE-MENTION',
+          slug: 'stout-heirloom-notes',
+          expected_parent_revision_id: null,
+          summary: 'Seed historical narrative mentioning living relative in prose',
+          has_primary_source: true,
+          before_json: null,
+          after_json: {
+            id: 'N-PROSE-MENTION',
+            slug: 'stout-heirloom-notes',
+            title: 'John Stout Clock Held by Secret Living Relative',
+            body_md: 'Originally owned by John Stout; now held by Secret Living Relative.',
+            person_ids: ['P-DECEASED'],
+          },
+        },
+        {
+          action: 'create',
+          entity_type: 'source',
+          entity_id: 'S-LIVING-INTERVIEW',
+          slug: null,
+          expected_parent_revision_id: null,
+          summary: 'Seed source mentioning living relative',
+          has_primary_source: false,
+          before_json: null,
+          after_json: {
+            id: 'S-LIVING-INTERVIEW',
+            source_type: 'authored',
+            citation: 'Interview with Secret Living Relative about John Stout',
+            author: 'Secret Living Relative',
+            repository: 'Home archive of Secret Living Relative',
+          },
+        },
+      ],
+    });
+
+    await ports.repository.upsertUser({
+      email: 'admin@archive.example',
+      display_name: 'Archive Admin',
+      role: 'admin',
+      added_by: 'bootstrap',
+      added_at: '2026-12-04T12:00:00.000Z',
+      last_login_at: '2026-12-04T12:00:00.000Z',
+    });
+    const adminSession = await signSessionToken({
+      secret: TEST_SESSION_SECRET,
+      clock: ports.clock,
+      ttlSeconds: 3600,
+      payload: {
+        kind: 'user',
+        email: 'admin@archive.example',
+        display_name: 'Archive Admin',
+        role: 'admin',
+      },
+    });
+    const tokRes = await server.fetch(
+      new Request('https://archive.example/api/admin/agent-tokens', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Origin: 'https://archive.example',
+          Cookie: `${getSessionCookieName(true)}=${adminSession}`,
+        },
+        body: JSON.stringify({ label: 'Private MCP Reader', scope: 'read_backup' }),
+      })
+    );
+    expect(tokRes.status).toBe(201);
+    const { plaintext_secret } = (await tokRes.json()) as { plaintext_secret: string };
+
+    const postMcp = (body: unknown) =>
+      server.fetch(
+        new Request('https://archive.example/mcp', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${plaintext_secret}`,
+          },
+          body: JSON.stringify(body),
+        })
+      );
+
+    // get_narrative rejects living-subject narrative
+    const livingNarRes = await postMcp({
+      jsonrpc: '2.0',
+      id: 1,
+      method: 'tools/call',
+      params: { name: 'get_narrative', arguments: { id_or_slug: 'N-LIVING-SUBJECT' } },
+    });
+    expect(livingNarRes.status).toBe(200);
+    const livingNarJson = (await livingNarRes.json()) as {
+      result: { isError?: boolean; content: { text: string }[] };
+    };
+    expect(livingNarJson.result.isError).toBe(true);
+    expect(livingNarJson.result.content[0]?.text).not.toContain('Secret Living Relative');
+
+    // kinloom://narrative/* returns JSON-RPC not-found error for living-subject narrative
+    const livingNarResourceRes = await postMcp({
+      jsonrpc: '2.0',
+      id: 2,
+      method: 'resources/read',
+      params: { uri: 'kinloom://narrative/secret-living-bio' },
+    });
+    expect(livingNarResourceRes.status).toBe(200);
+    expect(((await livingNarResourceRes.json()) as { error: { code: number } }).error.code).toBe(-32602);
+
+    // get_narrative scrubs living names on non-living narratives
+    const proseNarRes = await postMcp({
+      jsonrpc: '2.0',
+      id: 3,
+      method: 'tools/call',
+      params: { name: 'get_narrative', arguments: { id_or_slug: 'stout-heirloom-notes' } },
+    });
+    expect(proseNarRes.status).toBe(200);
+    const proseNarJson = (await proseNarRes.json()) as {
+      result: { isError?: boolean; content: { text: string }[] };
+    };
+    expect(proseNarJson.result.isError).toBeUndefined();
+    expect(proseNarJson.result.content[0]?.text).toContain('Living');
+    expect(proseNarJson.result.content[0]?.text).not.toContain('Secret Living Relative');
+
+    // search_sources does not match living name and scrubs living name on other queries
+    const livingSrcSearchRes = await postMcp({
+      jsonrpc: '2.0',
+      id: 4,
+      method: 'tools/call',
+      params: { name: 'search_sources', arguments: { query: 'Secret Living Relative' } },
+    });
+    expect(livingSrcSearchRes.status).toBe(200);
+    const livingSrcSearchJson = (await livingSrcSearchRes.json()) as {
+      result: { content: { text: string }[] };
+    };
+    const livingSrcPayload = JSON.parse(livingSrcSearchJson.result.content[0]?.text ?? '{}') as {
+      items: unknown[];
+    };
+    expect(livingSrcPayload.items).toEqual([]);
+
+    const interviewSrcSearchRes = await postMcp({
+      jsonrpc: '2.0',
+      id: 5,
+      method: 'tools/call',
+      params: { name: 'search_sources', arguments: { query: 'Interview' } },
+    });
+    expect(interviewSrcSearchRes.status).toBe(200);
+    const interviewSrcText = (
+      (await interviewSrcSearchRes.json()) as { result: { content: { text: string }[] } }
+    ).result.content[0]?.text;
+    expect(interviewSrcText).toContain('S-LIVING-INTERVIEW');
+    expect(interviewSrcText).toContain('Living');
+    expect(interviewSrcText).not.toContain('Secret Living Relative');
+
+    // kinloom://source/* scrubs living name
+    const srcResourceRes = await postMcp({
+      jsonrpc: '2.0',
+      id: 6,
+      method: 'resources/read',
+      params: { uri: 'kinloom://source/S-LIVING-INTERVIEW' },
+    });
+    expect(srcResourceRes.status).toBe(200);
+    const srcResourceText = ((await srcResourceRes.json()) as { result: { contents: { text: string }[] } })
+      .result.contents[0]?.text;
+    expect(srcResourceText).toContain('Living');
+    expect(srcResourceText).not.toContain('Secret Living Relative');
+
+    // list_recent_revisions excludes living-subject narrative revisions
+    const revisionsRes = await postMcp({
+      jsonrpc: '2.0',
+      id: 7,
+      method: 'tools/call',
+      params: { name: 'list_recent_revisions', arguments: { limit: 20 } },
+    });
+    expect(revisionsRes.status).toBe(200);
+    const revisionsPayload = JSON.parse(
+      ((await revisionsRes.json()) as { result: { content: { text: string }[] } }).result.content[0]?.text ??
+        '{}'
+    ) as { revisions: Array<{ entity_id: string }> };
+    const revEntityIds = revisionsPayload.revisions.map((r) => r.entity_id);
+    expect(revEntityIds).toContain('N-PROSE-MENTION');
+    expect(revEntityIds).not.toContain('N-LIVING-SUBJECT');
+  });
 });
