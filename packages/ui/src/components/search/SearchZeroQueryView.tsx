@@ -96,8 +96,9 @@ export const SearchZeroQueryView: React.FC<{
 
 export const SearchModalFooter: React.FC<{
   readonly showResultShortcuts: boolean;
+  readonly singleKeyShortcutsEnabled?: boolean;
   readonly countLabel: string;
-}> = ({ showResultShortcuts, countLabel }) => (
+}> = ({ showResultShortcuts, singleKeyShortcutsEnabled = true, countLabel }) => (
   <div className={cx(searchModalStyles, 'global-search-footer')}>
     <span className={cx(searchModalStyles, 'global-search-kbd-hint')}>
       {showResultShortcuts && (
@@ -114,7 +115,7 @@ export const SearchModalFooter: React.FC<{
           </kbd>{' '}
           open ·{' '}
           <kbd translate="no" className="kl-kbd">
-            T
+            {singleKeyShortcutsEnabled ? 'T' : 'Alt+T'}
           </kbd>
           /
           <kbd translate="no" className="kl-kbd">
