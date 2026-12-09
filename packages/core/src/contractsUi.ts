@@ -190,7 +190,6 @@ export interface CalendarTokenResponse {
   readonly feed_url: string;
   readonly webcal_url: string;
   readonly archive_mode: 'public' | 'private';
-  readonly can_include_living: boolean;
 }
 
 export interface ArchiveDataSource {

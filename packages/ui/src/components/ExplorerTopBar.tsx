@@ -183,6 +183,7 @@ const TopBarOverlaysAndModals: React.FC<{
   readonly onCloseSignIn: () => void;
   readonly onCloseShare: () => void;
   readonly onCloseCalendar: () => void;
+  readonly onRequestCalendarSignIn?: (() => void) | undefined;
 }> = ({
   canvasChromeCollapsible,
   isMobileViewport,
@@ -200,6 +201,7 @@ const TopBarOverlaysAndModals: React.FC<{
   onCloseSignIn,
   onCloseShare,
   onCloseCalendar,
+  onRequestCalendarSignIn,
 }) => (
   <>
     {canvasChromeCollapsible && isMobileViewport && effectiveHidden && (
@@ -239,10 +241,41 @@ const TopBarOverlaysAndModals: React.FC<{
           onClose={onCloseShare}
         />
       )}
-      {calendarModalOpen && <LazySubscribeCalendarModal open={true} onClose={onCloseCalendar} />}
+      {calendarModalOpen && (
+        <LazySubscribeCalendarModal
+          open={true}
+          onClose={onCloseCalendar}
+          onRequestSignIn={isInviteViewer ? onRequestCalendarSignIn : undefined}
+        />
+      )}
     </Suspense>
   </>
 );
+
+function deriveTopBarSessionState(params: {
+  session: ReturnType<typeof useArchiveData>['session'];
+  bundle: ReturnType<typeof useArchiveData>['bundle'];
+  dataSource: ReturnType<typeof useArchiveData>['dataSource'];
+  pathname: string;
+  inviteBannerVisible: boolean;
+}) {
+  const isSignedInMember = Boolean(params.session?.authenticated && params.session.principal_kind === 'user');
+  const isInviteViewer = Boolean(params.session && params.session.principal_kind === 'invite_viewer');
+  const isShareableSubpage = params.pathname !== '/' && !params.pathname.startsWith('/admin');
+  const memberLabel = params.session?.displayName || params.session?.email || 'Member';
+  const canShowTopBarShare = isSignedInMember || params.bundle?.meta.build_mode !== 'private';
+  const supportsCalendarFeeds = Boolean(params.dataSource.getCalendarToken);
+  const showInviteSignIn = isInviteViewer && !params.inviteBannerVisible;
+  return {
+    isSignedInMember,
+    isInviteViewer,
+    isShareableSubpage,
+    memberLabel,
+    canShowTopBarShare,
+    supportsCalendarFeeds,
+    showInviteSignIn,
+  };
+}
 
 export const ExplorerTopBar: React.FC<ExplorerTopBarProps> = ({ canvasChromeCollapsible = false }) => {
   const { siteConfig, bundle, featuredDocumentId, capabilities, session, dataSource } = useArchiveData();
@@ -288,12 +321,21 @@ export const ExplorerTopBar: React.FC<ExplorerTopBarProps> = ({ canvasChromeColl
   }, []);
 
   const activeOverflowSection = resolveOverflowNavSection(location.pathname, navPluginRoutes);
-  const isSignedInMember = Boolean(session?.authenticated && session.principal_kind === 'user');
-  const isInviteViewer = Boolean(session && session.principal_kind === 'invite_viewer');
-  const isShareableSubpage = location.pathname !== '/' && !location.pathname.startsWith('/admin');
-  const memberLabel = session?.displayName || session?.email || 'Member';
-  const canShowTopBarShare = isSignedInMember || bundle?.meta.build_mode !== 'private';
-  const showInviteSignIn = isInviteViewer && !ui.inviteBannerVisible;
+  const {
+    isSignedInMember,
+    isInviteViewer,
+    isShareableSubpage,
+    memberLabel,
+    canShowTopBarShare,
+    supportsCalendarFeeds,
+    showInviteSignIn,
+  } = deriveTopBarSessionState({
+    session,
+    bundle,
+    dataSource,
+    pathname: location.pathname,
+    inviteBannerVisible: ui.inviteBannerVisible,
+  });
 
   const actions = createTopBarActions({
     closeAllMenus: menus.closeAllMenus,
@@ -332,7 +374,7 @@ export const ExplorerTopBar: React.FC<ExplorerTopBarProps> = ({ canvasChromeColl
       setPreference={setPreference}
       onCloseAccount={menus.closeAccount}
       onOpenShareModal={menus.setShareModalMode}
-      onOpenCalendarModal={() => menus.setCalendarModalOpen(true)}
+      onOpenCalendarModal={supportsCalendarFeeds ? () => menus.setCalendarModalOpen(true) : undefined}
       onTopBarShare={actions.handleTopBarShare}
       onOpenSignIn={() => {
         menus.setAccountOpen(false);
@@ -453,6 +495,10 @@ export const ExplorerTopBar: React.FC<ExplorerTopBarProps> = ({ canvasChromeColl
         onCloseSignIn={() => menus.setSignInOpen(false)}
         onCloseShare={() => menus.setShareModalMode(null)}
         onCloseCalendar={() => menus.setCalendarModalOpen(false)}
+        onRequestCalendarSignIn={() => {
+          menus.setCalendarModalOpen(false);
+          menus.setSignInOpen(true);
+        }}
       />
     </>
   );

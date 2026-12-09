@@ -63,6 +63,7 @@ export interface KinloomServerConfig {
   siteConfig: KinloomSiteConfig;
   ports: KinloomServerPorts;
   sessionSecret: string;
+  previousSessionSecret?: string | undefined;
   mode?: 'private' | 'public';
   hasReadings?: boolean;
   hasMediaChecklist?: boolean;
@@ -305,6 +306,7 @@ export function createKinloomServer(config: KinloomServerConfig): KinloomServer 
     clock: config.ports.clock,
     siteConfig: config.siteConfig,
     sessionSecret: config.sessionSecret,
+    previousSessionSecret: config.previousSessionSecret,
     mode,
   });
 

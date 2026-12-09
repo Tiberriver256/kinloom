@@ -74,7 +74,7 @@ const IndexArchiveUtilityBar: React.FC<{
   readonly publicCount: number;
   readonly exportStatus: string;
   readonly onExport: () => void;
-  readonly onOpenCalendar: () => void;
+  readonly onOpenCalendar?: (() => void) | undefined;
 }> = ({ filteredCount, publicCount, exportStatus, onExport, onOpenCalendar }) => (
   <>
     <div className={cx(indexStyles, 'index-archive-utility-bar')}>
@@ -82,15 +82,17 @@ const IndexArchiveUtilityBar: React.FC<{
         Showing {filteredCount} of {publicCount} {publicCount === 1 ? 'person' : 'people'}
       </span>
       <div className={cx(indexStyles, 'index-archive-utility-actions')}>
-        <button
-          type="button"
-          className={cx(atomStyles, 'ink-link-btn')}
-          data-testid="index-subscribe-calendar-btn"
-          onClick={onOpenCalendar}
-          title="Subscribe to recurring family birthdays, anniversaries, and memorials in your calendar app"
-        >
-          Subscribe to Calendar
-        </button>
+        {onOpenCalendar && (
+          <button
+            type="button"
+            className={cx(atomStyles, 'ink-link-btn')}
+            data-testid="index-subscribe-calendar-btn"
+            onClick={onOpenCalendar}
+            title="Subscribe to recurring family birthdays, anniversaries, and memorials in your calendar app"
+          >
+            Subscribe to Calendar
+          </button>
+        )}
         <button
           type="button"
           className={joinClasses(cx(atomStyles, 'ink-link-btn'), cx(indexStyles, 'index-export-link'))}
@@ -118,6 +120,7 @@ export const IndexPage: React.FC = () => {
     placesById,
     sourcesById,
     capabilities,
+    dataSource,
     loading,
     error,
     reloadArchive,
@@ -337,9 +340,13 @@ export const IndexPage: React.FC = () => {
               publicCount={model.publicPeople.length}
               exportStatus={exportStatus}
               onExport={handleExportFilteredGedcom}
-              onOpenCalendar={() => {
-                setCalendarOpen(true);
-              }}
+              onOpenCalendar={
+                dataSource.getCalendarToken
+                  ? () => {
+                      setCalendarOpen(true);
+                    }
+                  : undefined
+              }
             />
           </>
         ) : (

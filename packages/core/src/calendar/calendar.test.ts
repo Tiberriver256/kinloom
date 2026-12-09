@@ -149,7 +149,7 @@ describe('extractCalendarMilestones', () => {
     participants: [{ person_id: 'p-deceased', role: 'resident' }],
   });
 
-  it('excludes all living people by default (fail-closed) and skips approximate/partial EDTF dates', () => {
+  it('excludes all living people (fail-closed) and skips approximate/partial EDTF dates', () => {
     const milestones = extractCalendarMilestones({
       people: [deceased, livingExplicit, livingByCutoff, approxPerson],
       events: [marriageEvent, livingMarriageEvent, approxMarriageEvent, nonMilestoneEvent],
@@ -162,21 +162,69 @@ describe('extractCalendarMilestones', () => {
       'memorial-p-deceased',
     ]);
     expect(milestones[0]?.title).toBe("Sidney Jones' Birthday");
-    expect(milestones.every((m) => !m.isLiving)).toBe(true);
   });
 
-  it('includes living relatives only when includeLiving is explicitly true', () => {
-    const milestones = extractCalendarMilestones({
-      people: [deceased, livingExplicit, livingByCutoff],
-      events: [marriageEvent, livingMarriageEvent],
-      referenceYear: 2026,
-      includeLiving: true,
+  it('excludes anniversary events whose title or summary names a living person even without living participants', () => {
+    const livingWithAlt = makePerson({
+      id: 'p-living-alt',
+      slug: 'alex-garcia',
+      full_name: 'Alex Garcia',
+      given_name: 'Alex',
+      surname: 'Garcia',
+      alt_names: ['Lexi Garcia'],
+      is_living: true,
+      birth_edtf: '1992-06-18',
+      death_edtf: '',
     });
 
-    const ids = milestones.map((m) => m.id);
-    expect(ids).toContain('birthday-p-living-flag');
-    expect(ids).toContain('birthday-p-living-cutoff');
-    expect(ids).toContain('anniversary-e-living-marriage');
+    const unlinkedTitleLeak = makeEvent({
+      id: 'e-title-leak',
+      title: 'Marriage of Sidney Jones and Alex Garcia',
+      category: 'marriage',
+      edtf_date: '2015-06-20',
+      summary: 'Ceremony in Springfield.',
+      participants: [],
+    });
+
+    const deceasedOnlySummaryLeak = makeEvent({
+      id: 'e-summary-leak',
+      title: 'Family Anniversary Celebration',
+      category: 'anniversary',
+      edtf_date: '2016-06-21',
+      summary: 'Hosted by Sidney Jones with Lexi Garcia attending.',
+      participants: [{ person_id: 'p-deceased', role: 'honoree' }],
+    });
+
+    const diacriticTitleLeak = makeEvent({
+      id: 'e-diacritic-leak',
+      title: 'Wedding of Aléx-Garcia',
+      category: 'marriage',
+      edtf_date: '2017-06-22',
+      summary: 'Private ceremony.',
+      participants: [],
+    });
+
+    const milestones = extractCalendarMilestones({
+      people: [deceased, livingWithAlt],
+      events: [marriageEvent, unlinkedTitleLeak, deceasedOnlySummaryLeak, diacriticTitleLeak],
+      referenceYear: 2026,
+    });
+
+    expect(milestones.map((m) => m.id)).toEqual([
+      'birthday-p-deceased',
+      'anniversary-e-marriage',
+      'memorial-p-deceased',
+    ]);
+
+    // Verify extractUpcomingMilestones also excludes unlinked living-name leaks
+    const upcoming = extractUpcomingMilestones({
+      people: [deceased, livingWithAlt],
+      events: [marriageEvent, unlinkedTitleLeak, deceasedOnlySummaryLeak, diacriticTitleLeak],
+      referenceYear: 2026,
+      fromDate: new Date(Date.UTC(2026, 5, 19)), // 2026-06-19
+      windowDays: 14,
+    });
+    expect(upcoming.map((m) => m.id)).toEqual(['anniversary-e-marriage']);
   });
 
   it('filters by requested milestone categories', () => {
@@ -383,7 +431,6 @@ describe('serializeMilestonesToIcs', () => {
           edtfDate: '1884-01-31',
           personIds: ['p-1'],
           canonicalPath: 'person/jan-end',
-          isLiving: false,
         },
         {
           id: 'memorial-dec31',
@@ -396,7 +443,6 @@ describe('serializeMilestonesToIcs', () => {
           edtfDate: '1899-12-31',
           personIds: ['p-2'],
           canonicalPath: '/person/dec-end',
-          isLiving: false,
         },
       ],
       {
@@ -425,7 +471,6 @@ describe('serializeMilestonesToIcs', () => {
           edtfDate: '1900-05-05',
           personIds: ['p-3'],
           canonicalPath: 'person/empty-origin',
-          isLiving: false,
         },
       ],
       {

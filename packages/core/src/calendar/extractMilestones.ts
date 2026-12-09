@@ -3,14 +3,24 @@
  * and Weekly Digest upcoming-milestone summaries.
  *
  * @remarks
- * Privacy state: Accepts raw person and event collections and enforces
- * {@link resolveEffectiveLiving} deterministically. Public feeds and digests MUST pass
- * `includeLiving: false` (the default) so zero living-person names or birth dates appear.
+ * Privacy state (raw vs. pre-filtered contract):
+ * - Designed to accept raw `people` and `events` collections (from `ArchiveRepository.loadActiveSnapshot()`)
+ *   so that {@link resolveEffectiveLiving} and {@link compileLivingNameMatcher} / {@link compileLivingNamePattern}
+ *   have complete visibility into living relatives' names before redaction.
+ * - Strictly excludes all living people and all events involving or naming a living relative in BOTH
+ *   public and private modes, matching Kinloom's privacy invariant (`AGENTS.md` and `applyPrivacyFilter` in
+ *   `packages/core/src/privacy/policy.ts`, which strips living exact birth dates even in private mode).
+ * - Safe to call on pre-filtered collections as well: living records remain excluded fail-closed.
  */
 
 import { lastDayOfMonth } from '../edtf/calendar.js';
 import { fastLocaleCompare } from '../fastCompare.js';
-import { resolveEffectiveLiving } from '../privacy/policy.js';
+import {
+  collectLivingNameHitsWithMatcher,
+  compileLivingNameMatcher,
+  type LivingNamePerson,
+} from '../privacy/livingNameMatcher.js';
+import { collectLivingNames, compileLivingNamePattern, resolveEffectiveLiving } from '../privacy/policy.js';
 import type { PrivacyConfig } from '../schemas/config.js';
 import type { RawEvent, RawPerson } from '../schemas/entities.js';
 
@@ -35,7 +45,6 @@ export interface CalendarMilestone {
   readonly edtfDate: string;
   readonly personIds: readonly string[];
   readonly canonicalPath: string;
-  readonly isLiving: boolean;
 }
 
 export interface ExtractCalendarMilestonesInput {
@@ -43,12 +52,6 @@ export interface ExtractCalendarMilestonesInput {
   readonly events: readonly RawEvent[];
   readonly privacy?: Partial<PrivacyConfig> | undefined;
   readonly referenceYear: number;
-  /**
-   * When `false` (default, required for public feeds and digests), all milestones involving
-   * any person classified as living by {@link resolveEffectiveLiving} are excluded.
-   * May be set to `true` only for authenticated private-archive user calendar tokens.
-   */
-  readonly includeLiving?: boolean | undefined;
   /** Subset of milestone categories to include (defaults to all three). */
   readonly categories?: readonly CalendarMilestoneCategory[] | undefined;
 }
@@ -160,35 +163,139 @@ function formatPersonPossessiveBirthday(fullName: string): string {
   return `${clean}'s Birthday`;
 }
 
+const FOLD_PUNCTUATION_RE = /['’‘`\-–—_/]+/g;
+const COMBINING_MARKS_RE = /\p{Mn}+/gu;
+const WHITESPACE_RE = /\s+/g;
+
+function foldTextForLivingScan(value: string): string {
+  return value
+    .normalize('NFKD')
+    .replace(COMBINING_MARKS_RE, '')
+    .replace(FOLD_PUNCTUATION_RE, ' ')
+    .replace(WHITESPACE_RE, ' ')
+    .trim()
+    .toLowerCase();
+}
+
+function toFoldedLivingPerson(person: RawPerson): LivingNamePerson {
+  return {
+    full_name: foldTextForLivingScan(person.full_name),
+    given_name: foldTextForLivingScan(person.given_name),
+    surname: foldTextForLivingScan(person.surname),
+    alt_names: person.alt_names.map((alt) => foldTextForLivingScan(alt)).filter((alt) => alt.length > 0),
+    birth_edtf: person.birth_edtf,
+  };
+}
+
+function createEventLivingNameChecker(
+  livingPeople: readonly RawPerson[],
+  deceasedPeople: readonly RawPerson[],
+  referenceYear: number
+): (title: string, summary: string, eventYear: number) => boolean {
+  if (livingPeople.length === 0) {
+    return () => false;
+  }
+
+  const rawMatcher = compileLivingNameMatcher(livingPeople, deceasedPeople, { referenceYear });
+  const foldedMatcher = compileLivingNameMatcher(
+    livingPeople.map(toFoldedLivingPerson),
+    deceasedPeople.map(toFoldedLivingPerson),
+    { referenceYear }
+  );
+
+  const livingAsFlagged = livingPeople.map((p) => ({
+    is_living: true as const,
+    full_name: p.full_name,
+    alt_names: p.alt_names,
+  }));
+  const exactPattern = compileLivingNamePattern(collectLivingNames(livingAsFlagged));
+  const foldedExactNames = collectLivingNames(
+    livingPeople.map((p) => ({
+      is_living: true as const,
+      full_name: foldTextForLivingScan(p.full_name),
+      alt_names: p.alt_names.map(foldTextForLivingScan),
+    }))
+  );
+  const foldedExactPattern = compileLivingNamePattern(foldedExactNames);
+
+  return (title: string, summary: string, eventYear: number): boolean => {
+    const rawTargets = [
+      { location: 'title', text: title, maxYear: eventYear },
+      { location: 'summary', text: summary, maxYear: eventYear },
+    ];
+    if (collectLivingNameHitsWithMatcher(rawMatcher, rawTargets).length > 0) {
+      return true;
+    }
+
+    if (exactPattern) {
+      exactPattern.lastIndex = 0;
+      if (exactPattern.test(title)) {
+        return true;
+      }
+      exactPattern.lastIndex = 0;
+      if (exactPattern.test(summary)) {
+        return true;
+      }
+    }
+
+    const foldedTitle = foldTextForLivingScan(title);
+    const foldedSummary = foldTextForLivingScan(summary);
+    const foldedTargets = [
+      { location: 'title', text: foldedTitle, maxYear: eventYear },
+      { location: 'summary', text: foldedSummary, maxYear: eventYear },
+    ];
+    if (collectLivingNameHitsWithMatcher(foldedMatcher, foldedTargets).length > 0) {
+      return true;
+    }
+
+    if (foldedExactPattern) {
+      foldedExactPattern.lastIndex = 0;
+      if (foldedExactPattern.test(foldedTitle)) {
+        return true;
+      }
+      foldedExactPattern.lastIndex = 0;
+      if (foldedExactPattern.test(foldedSummary)) {
+        return true;
+      }
+    }
+
+    return false;
+  };
+}
+
 /**
- * Extracts recurring annual family milestones from archive people and events with
+ * Extracts recurring annual historical milestones from archive people and events with
  * fail-closed living-person privacy enforcement.
+ *
+ * @remarks
+ * Always excludes all living people (classified via {@link resolveEffectiveLiving}) and
+ * excludes any anniversary/milestone event whose participants include a living person or
+ * whose `title` or `summary` mentions a living relative's name.
  */
 export function extractCalendarMilestones(input: ExtractCalendarMilestonesInput): CalendarMilestone[] {
-  const includeLiving = input.includeLiving === true;
   const activeCategories = new Set<CalendarMilestoneCategory>(
     input.categories && input.categories.length > 0 ? input.categories : CALENDAR_MILESTONE_CATEGORIES
   );
 
   const peopleById = new Map<string, RawPerson>();
   const livingPersonIds = new Set<string>();
+  const livingPeople: RawPerson[] = [];
+  const deceasedPeople: RawPerson[] = [];
 
   for (const person of input.people) {
     peopleById.set(person.id, person);
     const isLiving = resolveEffectiveLiving(person, input.privacy, input.referenceYear);
     if (isLiving) {
       livingPersonIds.add(person.id);
+      livingPeople.push(person);
+    } else {
+      deceasedPeople.push(person);
     }
   }
 
   const milestones: CalendarMilestone[] = [];
 
-  for (const person of input.people) {
-    const isLiving = livingPersonIds.has(person.id);
-    if (isLiving && !includeLiving) {
-      continue;
-    }
-
+  for (const person of deceasedPeople) {
     const displayName = person.full_name.trim() || `${person.given_name} ${person.surname}`.trim();
     if (!displayName || displayName.toLowerCase() === 'living') {
       continue;
@@ -210,12 +317,11 @@ export function extractCalendarMilestones(input: ExtractCalendarMilestonesInput)
           edtfDate: birth.isoDate,
           personIds: [person.id],
           canonicalPath,
-          isLiving,
         });
       }
     }
 
-    if (activeCategories.has('memorial') && !isLiving) {
+    if (activeCategories.has('memorial')) {
       const death = parseExactCalendarDay(person.death_edtf);
       if (death) {
         milestones.push({
@@ -229,13 +335,18 @@ export function extractCalendarMilestones(input: ExtractCalendarMilestonesInput)
           edtfDate: death.isoDate,
           personIds: [person.id],
           canonicalPath,
-          isLiving: false,
         });
       }
     }
   }
 
   if (activeCategories.has('anniversary')) {
+    const eventMentionsLivingName = createEventLivingNameChecker(
+      livingPeople,
+      deceasedPeople,
+      input.referenceYear
+    );
+
     for (const event of input.events) {
       if (!isAnniversaryOrMilestoneEvent(event)) {
         continue;
@@ -258,7 +369,7 @@ export function extractCalendarMilestones(input: ExtractCalendarMilestonesInput)
         }
       }
 
-      if (involvesLiving && !includeLiving) {
+      if (involvesLiving) {
         continue;
       }
 
@@ -267,8 +378,13 @@ export function extractCalendarMilestones(input: ExtractCalendarMilestonesInput)
         continue;
       }
 
+      const rawSummary = event.summary.trim();
+      if (eventMentionsLivingName(title, rawSummary, exactDay.year)) {
+        continue;
+      }
+
       const canonicalPath = primaryPerson ? `/person/${encodeURIComponent(primaryPerson.slug)}` : '/';
-      const summaryText = event.summary.trim() || `${title} (${exactDay.isoDate})`;
+      const summaryText = rawSummary || `${title} (${exactDay.isoDate})`;
 
       milestones.push({
         id: `anniversary-${event.id}`,
@@ -281,7 +397,6 @@ export function extractCalendarMilestones(input: ExtractCalendarMilestonesInput)
         edtfDate: exactDay.isoDate,
         personIds: participantIds,
         canonicalPath,
-        isLiving: involvesLiving,
       });
     }
   }
@@ -306,7 +421,8 @@ function pad2(n: number): string {
  * (inclusive, default 14) starting from `fromDate` (UTC calendar date).
  *
  * @remarks
- * Always fail-closed: forces `includeLiving: false` so zero living-person records
+ * Always fail-closed: delegates to {@link extractCalendarMilestones} which excludes all
+ * living people and any events naming a living relative so zero living-person records
  * ever appear in Weekly Digest emails.
  */
 export function extractUpcomingMilestones(input: ExtractUpcomingMilestonesInput): UpcomingDigestMilestone[] {
@@ -327,7 +443,6 @@ export function extractUpcomingMilestones(input: ExtractUpcomingMilestonesInput)
     events: input.events,
     privacy: input.privacy,
     referenceYear: input.referenceYear,
-    includeLiving: false,
   });
 
   const upcoming: { readonly sortMs: number; readonly item: UpcomingDigestMilestone }[] = [];

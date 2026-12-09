@@ -166,6 +166,15 @@ describe('calendarToken verification', () => {
       SESSION_SECRET
     );
 
+    // Token must NEVER contain plaintext email PII (raw or base64url-decoded)
+    expect(token.startsWith('v2.')).toBe(true);
+    expect(token).not.toContain('relative@example.org');
+    const decodedRaw = Buffer.from(token.slice(3).replace(/-/g, '+').replace(/_/g, '/'), 'base64').toString(
+      'utf8'
+    );
+    expect(decodedRaw).not.toContain('relative@example.org');
+    expect(decodedRaw).not.toContain('archive.example.org');
+
     const ok = await verifyCalendarToken({
       token,
       expectedOrigin: ORIGIN,
@@ -207,28 +216,50 @@ describe('calendarToken verification', () => {
     });
     expect(malformed).toEqual({ ok: false, code: 'MALFORMED_TOKEN' });
 
-    // Empty, oversized, invalid base64url, invalid UTF-8, bad payload shape, bad nonce/purpose/signature
+    // Helper to encrypt arbitrary raw payload bytes with the AES-GCM calendar key
     const toB64Url = (bytes: Uint8Array) =>
       Buffer.from(bytes).toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '');
-    const dummySig = toB64Url(new Uint8Array(32));
+    const enc = new TextEncoder();
+    const encryptRaw = async (rawBytes: Uint8Array): Promise<string> => {
+      const digest = await crypto.subtle.digest(
+        'SHA-256',
+        enc.encode(`kinloom:calendar-feed-enc:v2:${SESSION_SECRET}`)
+      );
+      const key = await crypto.subtle.importKey('raw', digest, { name: 'AES-GCM' }, false, ['encrypt']);
+      const iv = new Uint8Array(12);
+      const ct = new Uint8Array(
+        await crypto.subtle.encrypt(
+          { name: 'AES-GCM', iv, additionalData: enc.encode('kinloom:calendar-feed:v2') },
+          key,
+          new Uint8Array(rawBytes)
+        )
+      );
+      const combined = new Uint8Array(iv.length + ct.length);
+      combined.set(iv, 0);
+      combined.set(ct, iv.length);
+      return `v2.${toB64Url(combined)}`;
+    };
 
     for (const badToken of [
       '',
       'a'.repeat(1025),
-      'a.b.c',
-      'bad!chars.' + dummySig,
+      'v2.a.b',
+      'v1.abcdef',
+      'v2.bad!chars',
       // Non-canonical base64url (trailing non-zero bits)
-      `AB.${dummySig}`,
-      // Invalid UTF-8 bytes
-      `${toB64Url(new Uint8Array([0xff, 0xfe]))}.${dummySig}`,
-      // Wrong version / part count
-      `${toB64Url(new TextEncoder().encode('v2\ncalendar_feed\nhttps://archive.example.org\na@example.org\n1\n100'))}.${dummySig}`,
+      'v2.AB',
+      // Too short to hold IV + tag
+      `v2.${toB64Url(new Uint8Array(20))}`,
+      // Invalid UTF-8 bytes inside encrypted payload
+      await encryptRaw(new Uint8Array([0xff, 0xfe])),
+      // Wrong version / part count inside encrypted payload
+      await encryptRaw(enc.encode('v1\ncalendar_feed\nhttps://archive.example.org\na@example.org\n1\n100')),
       // Empty field
-      `${toB64Url(new TextEncoder().encode('v1\ncalendar_feed\n\na@example.org\n1\n100'))}.${dummySig}`,
+      await encryptRaw(enc.encode('v2\ncalendar_feed\n\na@example.org\n1\n100')),
       // Non-digit nonce
-      `${toB64Url(new TextEncoder().encode('v1\ncalendar_feed\nhttps://archive.example.org\na@example.org\nabc\n100'))}.${dummySig}`,
+      await encryptRaw(enc.encode('v2\ncalendar_feed\nhttps://archive.example.org\na@example.org\nabc\n100')),
       // Nonce < 1
-      `${toB64Url(new TextEncoder().encode('v1\ncalendar_feed\nhttps://archive.example.org\na@example.org\n0\n100'))}.${dummySig}`,
+      await encryptRaw(enc.encode('v2\ncalendar_feed\nhttps://archive.example.org\na@example.org\n0\n100')),
     ]) {
       const res = await verifyCalendarToken({
         token: badToken,
@@ -239,7 +270,7 @@ describe('calendarToken verification', () => {
       expect(res).toEqual({ ok: false, code: 'MALFORMED_TOKEN' });
     }
 
-    // Valid structure with wrong signature (primary + previous secret both fail)
+    // Valid structure with wrong key (primary + previous secret both fail)
     const invalidSig = await verifyCalendarToken({
       token,
       expectedOrigin: ORIGIN,
@@ -249,18 +280,10 @@ describe('calendarToken verification', () => {
     });
     expect(invalidSig).toEqual({ ok: false, code: 'INVALID_SIGNATURE' });
 
-    // Signed token with wrong purpose returns WRONG_PURPOSE
-    const enc = new TextEncoder();
-    const wrongPurposePayload = `v1\nother_purpose\n${ORIGIN}\nrelative@example.org\n1\n1780000000`;
-    const key = await crypto.subtle.importKey(
-      'raw',
-      enc.encode(`kinloom:calendar-feed:v1:${SESSION_SECRET}`),
-      { name: 'HMAC', hash: 'SHA-256' },
-      false,
-      ['sign']
+    // Encrypted token with wrong purpose returns WRONG_PURPOSE
+    const wrongPurposeToken = await encryptRaw(
+      enc.encode(`v2\nother_purpose\n${ORIGIN}\nrelative@example.org\n1\n1780000000`)
     );
-    const sigBuf = new Uint8Array(await crypto.subtle.sign('HMAC', key, enc.encode(wrongPurposePayload)));
-    const wrongPurposeToken = `${toB64Url(enc.encode(wrongPurposePayload))}.${toB64Url(sigBuf)}`;
     const wrongPurposeRes = await verifyCalendarToken({
       token: wrongPurposeToken,
       expectedOrigin: ORIGIN,
@@ -278,6 +301,8 @@ describe('built-in /api/calendar routes', () => {
     const res = await server.fetch(new Request(`${ORIGIN}/api/calendar/milestones.ics`));
     expect(res.status).toBe(200);
     expect(res.headers.get('content-type')).toBe('text/calendar; charset=utf-8');
+    expect(res.headers.get('x-robots-tag')).toBe('noindex, nofollow');
+    expect(res.headers.get('referrer-policy')).toBe('no-referrer');
     const etag = res.headers.get('etag');
     expect(etag).toBeTruthy();
 
@@ -297,18 +322,20 @@ describe('built-in /api/calendar routes', () => {
     const bodyWithLivingParam = await resWithLivingParam.text();
     expect(bodyWithLivingParam).not.toContain('Alex Garcia');
 
-    // ETag conditional request returns 304 Not Modified
+    // ETag conditional request returns 304 Not Modified with security headers preserved
     const notMod = await server.fetch(
       new Request(`${ORIGIN}/api/calendar/milestones.ics`, {
         headers: { 'if-none-match': etag ?? '' },
       })
     );
     expect(notMod.status).toBe(304);
+    expect(notMod.headers.get('x-robots-tag')).toBe('noindex, nofollow');
+    expect(notMod.headers.get('referrer-policy')).toBe('no-referrer');
     expect(await notMod.text()).toBe('');
   });
 
-  it('requires auth on private archive, issues personal token, allows optional include_living, and revokes on rotate', async () => {
-    const { server, editorCookie } = await setupArchive('private');
+  it('requires auth on private archive, excludes living relatives even if include_living=1, revokes on rotate, and honors previousSessionSecret', async () => {
+    const { ports, server, editorCookie } = await setupArchive('private');
 
     // Anonymous request on private archive fails with 401
     const anonRes = await server.fetch(new Request(`${ORIGIN}/api/calendar/milestones.ics`));
@@ -321,34 +348,50 @@ describe('built-in /api/calendar routes', () => {
       })
     );
     expect(tokenRes.status).toBe(200);
+    expect(tokenRes.headers.get('x-robots-tag')).toBe('noindex, nofollow');
+    expect(tokenRes.headers.get('referrer-policy')).toBe('no-referrer');
     const tokenJson = (await tokenRes.json()) as {
       token: string;
       feed_url: string;
       webcal_url: string;
       archive_mode: string;
-      can_include_living: boolean;
     };
     expect(tokenJson.archive_mode).toBe('private');
-    expect(tokenJson.can_include_living).toBe(true);
     expect(tokenJson.webcal_url.startsWith('webcal://')).toBe(true);
+    expect(tokenJson.feed_url).not.toContain('relative@example.org');
 
-    // Tokenized feed without include_living excludes living people by default
+    // Tokenized feed serves deceased milestones and strictly excludes living people
     const defaultFeedRes = await server.fetch(new Request(tokenJson.feed_url));
     expect(defaultFeedRes.status).toBe(200);
+    expect(defaultFeedRes.headers.get('x-robots-tag')).toBe('noindex, nofollow');
+    expect(defaultFeedRes.headers.get('referrer-policy')).toBe('no-referrer');
     const defaultFeedBody = await defaultFeedRes.text();
     expect(defaultFeedBody).toContain('Sidney Jones');
     expect(defaultFeedBody).not.toContain('Alex Garcia');
 
-    // Tokenized feed with include_living=1 includes living relatives on private archive
-    const livingFeedRes = await server.fetch(
+    // Even when include_living=1 is passed on a private archive, living people are NEVER exported
+    const livingAttemptRes = await server.fetch(
       new Request(`${tokenJson.feed_url}&include_living=1&categories=birthday`)
     );
-    expect(livingFeedRes.status).toBe(200);
-    const livingFeedBody = await livingFeedRes.text();
-    expect(livingFeedBody).toContain('Alex Garcia');
-    expect(livingFeedBody).not.toContain('Marriage of Sidney Jones');
+    expect(livingAttemptRes.status).toBe(200);
+    const livingAttemptBody = await livingAttemptRes.text();
+    expect(livingAttemptBody).toContain('Sidney Jones');
+    expect(livingAttemptBody).not.toContain('Alex Garcia');
+    expect(livingAttemptBody).not.toContain('19920618');
+    expect(livingAttemptBody).not.toContain('Marriage of Sidney Jones');
 
-    // Rotate token -> old token returns 401 Unauthorized, new token returns 200 OK
+    // Zero-downtime key rotation: token signed with previousSessionSecret still authenticates
+    const rotatedKeyServer = createKinloomServer({
+      siteConfig: TEST_SITE_CONFIG,
+      ports,
+      sessionSecret: 'brand-new-rotated-session-secret-0123456789',
+      previousSessionSecret: SESSION_SECRET,
+      mode: 'private',
+    });
+    const rotatedKeyRes = await rotatedKeyServer.fetch(new Request(tokenJson.feed_url));
+    expect(rotatedKeyRes.status).toBe(200);
+
+    // Rotate user token -> old token returns 401 Unauthorized, new token returns 200 OK
     const rotateRes = await server.fetch(
       new Request(`${ORIGIN}/api/calendar/token/rotate`, {
         method: 'POST',
@@ -417,16 +460,15 @@ describe('built-in /api/calendar routes', () => {
       ).status
     ).toBe(401);
 
-    // Authenticated user on public archive receives public-mode token with can_include_living=false
+    // Authenticated user on public archive receives public-mode token
     const pubTokRes = await server.fetch(
       new Request(`${ORIGIN}/api/calendar/token`, {
         headers: { cookie: `${PROD_SESSION_COOKIE_NAME}=${editorCookie}` },
       })
     );
     expect(pubTokRes.status).toBe(200);
-    const pubTok = (await pubTokRes.json()) as { archive_mode: string; can_include_living: boolean };
+    const pubTok = (await pubTokRes.json()) as { archive_mode: string };
     expect(pubTok.archive_mode).toBe('public');
-    expect(pubTok.can_include_living).toBe(false);
 
     // Invalid categories query param falls back safely to all categories
     const fallbackRes = await server.fetch(
@@ -452,7 +494,7 @@ describe('built-in /api/calendar routes', () => {
   it('covers CalendarService edge cases: non-user 403, missing user 401, pre-account token revocation, and legacy rotate fallback', async () => {
     const { ports, server, editorCookie } = await setupArchive('private');
 
-    // Session-authenticated private ICS with duplicate categories and include_living=true
+    // Session-authenticated private ICS with duplicate categories still excludes living people
     const sessionFeedRes = await server.fetch(
       new Request(
         `${ORIGIN}/api/calendar/milestones.ics?categories=birthday,birthday,unknown&include_living=true`,
@@ -462,7 +504,9 @@ describe('built-in /api/calendar routes', () => {
       )
     );
     expect(sessionFeedRes.status).toBe(200);
-    expect(await sessionFeedRes.text()).toContain('Alex Garcia');
+    const sessionFeedBody = await sessionFeedRes.text();
+    expect(sessionFeedBody).toContain('Sidney Jones');
+    expect(sessionFeedBody).not.toContain('Alex Garcia');
 
     // Token issued before user.added_at is rejected with 401 REVOKED_CALENDAR_TOKEN
     const preAccountToken = await signCalendarToken(

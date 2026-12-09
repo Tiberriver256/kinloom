@@ -242,13 +242,13 @@ test.describe('Wave 50B UX regression suite', () => {
 
     await archiveMenuBtn.click();
     const menuItems = page.locator('.topbar-account-menu ul li > a, .topbar-account-menu ul li > button');
-    await expect(menuItems).toHaveCount(5);
+    await expect(menuItems).toHaveCount(4);
     await expect(
       page.locator('.topbar-account-menu').getByRole('button', { name: 'Reading Room', exact: true })
     ).toBeVisible();
     await expect(
       page.locator('.topbar-account-menu').getByRole('button', { name: 'Subscribe to Calendar', exact: true })
-    ).toBeVisible();
+    ).toHaveCount(0);
     await expect(
       page.locator('.topbar-account-menu').getByRole('link', { name: 'Evidence & Sources' })
     ).toBeVisible();

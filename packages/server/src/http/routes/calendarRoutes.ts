@@ -39,6 +39,8 @@ export function createCalendarRouteHandler(deps: CalendarRouteHandlerDeps): Http
       );
       return jsonResponse(result, 200, {
         'cache-control': 'no-store',
+        'x-robots-tag': 'noindex, nofollow',
+        'referrer-policy': 'no-referrer',
       });
     }
 
@@ -53,6 +55,8 @@ export function createCalendarRouteHandler(deps: CalendarRouteHandlerDeps): Http
       );
       return jsonResponse(result, 200, {
         'cache-control': 'no-store',
+        'x-robots-tag': 'noindex, nofollow',
+        'referrer-policy': 'no-referrer',
       });
     }
 
@@ -64,7 +68,6 @@ export function createCalendarRouteHandler(deps: CalendarRouteHandlerDeps): Http
           token: url.searchParams.get('token'),
           authenticatedUserEmail,
           categoriesParam: url.searchParams.get('categories'),
-          includeLivingParam: url.searchParams.get('include_living'),
           ifNoneMatch: request.headers.get('if-none-match'),
         })
       );
@@ -74,6 +77,8 @@ export function createCalendarRouteHandler(deps: CalendarRouteHandlerDeps): Http
         'x-kinloom-revision': String(feed.headRevisionId),
         'cache-control': feed.isPrivateCache ? 'private, no-cache' : 'public, max-age=300, must-revalidate',
         vary: 'Cookie, Authorization',
+        'x-robots-tag': 'noindex, nofollow',
+        'referrer-policy': 'no-referrer',
       };
 
       if (feed.status === 'not_modified') {

@@ -48,24 +48,22 @@ function makeBundle(mode: 'public' | 'private'): ArchiveBundle {
 }
 
 describe('buildCalendarFeedUrls', () => {
-  it('appends category and include_living query parameters and converts to webcal://', () => {
+  it('appends category query parameters, strips include_living, and converts to webcal://', () => {
     const res = buildCalendarFeedUrls({
-      baseFeedUrl: 'https://archive.example.org/api/calendar/milestones.ics?token=abc',
+      baseFeedUrl: 'https://archive.example.org/api/calendar/milestones.ics?token=abc&include_living=1',
       categories: ['birthday', 'memorial'],
-      includeLiving: true,
     });
     expect(res.httpsUrl).toBe(
-      'https://archive.example.org/api/calendar/milestones.ics?token=abc&categories=birthday%2Cmemorial&include_living=1'
+      'https://archive.example.org/api/calendar/milestones.ics?token=abc&categories=birthday%2Cmemorial'
     );
     expect(res.webcalUrl).toBe(
-      'webcal://archive.example.org/api/calendar/milestones.ics?token=abc&categories=birthday%2Cmemorial&include_living=1'
+      'webcal://archive.example.org/api/calendar/milestones.ics?token=abc&categories=birthday%2Cmemorial'
     );
 
     // Invalid baseFeedUrl falls back safely to window.location.origin and strips query params when all selected
     const fallback = buildCalendarFeedUrls({
       baseFeedUrl: ':::invalid-url:::',
       categories: ['birthday', 'anniversary', 'memorial'],
-      includeLiving: false,
     });
     expect(fallback.httpsUrl).toContain('/api/calendar/milestones.ics');
     expect(fallback.httpsUrl).not.toContain('categories=');
@@ -91,6 +89,7 @@ describe('SubscribeCalendarModal', () => {
       async loadReadings() {
         return null;
       },
+      getCalendarToken: vi.fn(),
     };
 
     const writeText = vi.fn().mockResolvedValue(undefined);
@@ -144,7 +143,7 @@ describe('SubscribeCalendarModal', () => {
     });
   });
 
-  it('loads personal token, supports include_living toggle, and rotates feed link for signed-in private archive users', async () => {
+  it('loads personal token without living toggle and rotates feed link for signed-in private archive users', async () => {
     const container = document.createElement('div');
     document.body.appendChild(container);
     const root = createRoot(container);
@@ -154,14 +153,12 @@ describe('SubscribeCalendarModal', () => {
       feed_url: 'https://archive.example.org/api/calendar/milestones.ics?token=tok-v1',
       webcal_url: 'webcal://archive.example.org/api/calendar/milestones.ics?token=tok-v1',
       archive_mode: 'private' as const,
-      can_include_living: true,
     });
     const rotateCalendarToken = vi.fn().mockResolvedValue({
       token: 'tok-v2',
       feed_url: 'https://archive.example.org/api/calendar/milestones.ics?token=tok-v2',
       webcal_url: 'webcal://archive.example.org/api/calendar/milestones.ics?token=tok-v2',
       archive_mode: 'private' as const,
-      can_include_living: true,
     });
 
     const dataSource: ArchiveDataSource = {
@@ -199,13 +196,9 @@ describe('SubscribeCalendarModal', () => {
     const input = modal?.querySelector<HTMLInputElement>('input[type="text"]');
     expect(input?.value).toContain('token=tok-v1');
 
-    // Toggle include living checkbox
+    // Only the 3 historical category checkboxes render (no living-relative opt-in)
     const checkboxes = modal?.querySelectorAll<HTMLInputElement>('input[type="checkbox"]') ?? [];
-    expect(checkboxes.length).toBe(4);
-    await act(async () => {
-      checkboxes[3]?.click();
-    });
-    expect(input?.value).toContain('include_living=1');
+    expect(checkboxes.length).toBe(3);
 
     // Rotate feed link
     const rotateBtn = Array.from(modal?.querySelectorAll('button') ?? []).find(
@@ -217,6 +210,78 @@ describe('SubscribeCalendarModal', () => {
     });
     expect(rotateCalendarToken).toHaveBeenCalledTimes(1);
     expect(input?.value).toContain('token=tok-v2');
+
+    await act(async () => {
+      root.unmount();
+    });
+  });
+
+  it('gates private-archive invite viewers behind a signed-in user prompt and blocks static sites', async () => {
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const root = createRoot(container);
+    const onRequestSignIn = vi.fn();
+
+    const serverDataSource: ArchiveDataSource = {
+      async loadArchive() {
+        return { bundle: makeBundle('private'), etag: null, notModified: false };
+      },
+      async loadReadings() {
+        return null;
+      },
+      getCalendarToken: vi.fn(),
+    };
+
+    await act(async () => {
+      root.render(
+        <ArchiveDataProvider
+          siteConfig={SITE_CONFIG}
+          dataSource={serverDataSource}
+          initialBundle={makeBundle('private')}
+          session={{
+            authenticated: true,
+            principal_kind: 'invite_viewer',
+            inviteLabel: 'Family Reunion',
+          }}
+        >
+          <SubscribeCalendarModal open={true} onClose={() => {}} onRequestSignIn={onRequestSignIn} />
+        </ArchiveDataProvider>
+      );
+    });
+
+    expect(document.querySelector('[data-testid="calendar-signin-required"]')).not.toBeNull();
+    expect(document.querySelector('input[type="text"]')).toBeNull();
+    const signInBtn = Array.from(document.querySelectorAll('button')).find(
+      (b) => b.textContent?.trim() === 'Sign In to Subscribe'
+    );
+    expect(signInBtn).toBeTruthy();
+    await act(async () => {
+      signInBtn?.click();
+    });
+    expect(onRequestSignIn).toHaveBeenCalledTimes(1);
+
+    // Static site (no getCalendarToken on dataSource) shows unsupported notice and no feed URL
+    const staticDataSource: ArchiveDataSource = {
+      async loadArchive() {
+        return { bundle: makeBundle('public'), etag: null, notModified: false };
+      },
+      async loadReadings() {
+        return null;
+      },
+    };
+    await act(async () => {
+      root.render(
+        <ArchiveDataProvider
+          siteConfig={SITE_CONFIG}
+          dataSource={staticDataSource}
+          initialBundle={makeBundle('public')}
+        >
+          <SubscribeCalendarModal open={true} onClose={() => {}} />
+        </ArchiveDataProvider>
+      );
+    });
+    expect(document.querySelector('[data-testid="calendar-static-unsupported"]')).not.toBeNull();
+    expect(document.querySelector('input[type="text"]')).toBeNull();
 
     await act(async () => {
       root.unmount();

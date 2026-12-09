@@ -1,13 +1,18 @@
 /**
- * Domain-bound, purpose-bound, rotation-safe WebCrypto HMAC-SHA256 calendar feed tokens.
+ * Domain-bound, purpose-bound, rotation-safe WebCrypto AES-256-GCM encrypted calendar feed tokens.
  *
- * Follows the same cryptographic construction as `packages/server/src/plugins/weeklyDigest/unsubscribeToken.ts`
- * with domain separation (`calendar_feed`), canonical origin binding, per-user nonce binding,
- * and constant-time MAC verification.
+ * Uses authenticated encryption (AES-256-GCM) with a SHA-256 domain-separated key derived from
+ * the server session secret so long-lived `?token=` query URLs never expose plaintext email PII
+ * in browser history, proxies, or external calendar server logs.
  */
 
 export const CALENDAR_TOKEN_PURPOSE = 'calendar_feed' as const;
 export const CALENDAR_TOKEN_MAX_FUTURE_SKEW_SECONDS = 5 * 60;
+
+const TOKEN_VERSION = 'v2' as const;
+const AES_GCM_IV_BYTES = 12;
+const AES_GCM_TAG_BYTES = 16;
+const AAD_BYTES = new TextEncoder().encode('kinloom:calendar-feed:v2');
 
 export interface CalendarTokenClaims {
   readonly purpose: typeof CALENDAR_TOKEN_PURPOSE;
@@ -57,24 +62,18 @@ function fromBase64Url(str: string): Uint8Array | null {
   }
 }
 
-function constantTimeEqualBytes(a: Uint8Array, b: Uint8Array): boolean {
-  if (a.length !== b.length) {
-    return false;
-  }
-  let diff = 0;
-  for (let i = 0; i < a.length; i += 1) {
-    diff |= (a[i] ?? 0) ^ (b[i] ?? 0);
-  }
-  return diff === 0;
-}
-
 function normalizeOrigin(origin: string): string {
-  return origin.trim().replace(/\/+$/, '');
+  const trimmed = origin.trim();
+  let end = trimmed.length;
+  while (end > 0 && trimmed.charCodeAt(end - 1) === 47) {
+    end -= 1;
+  }
+  return trimmed.slice(0, end);
 }
 
 function buildCanonicalPayload(claims: CalendarTokenClaims): string {
   return [
-    'v1',
+    TOKEN_VERSION,
     claims.purpose,
     normalizeOrigin(claims.canonicalOrigin),
     claims.email.trim().toLowerCase(),
@@ -83,22 +82,38 @@ function buildCanonicalPayload(claims: CalendarTokenClaims): string {
   ].join('\n');
 }
 
-async function computeCalendarHmac(secret: string, payload: string): Promise<Uint8Array> {
+async function deriveCalendarAesKey(secret: string, usage: 'encrypt' | 'decrypt'): Promise<CryptoKey> {
   const enc = new TextEncoder();
-  const domainSecret = `kinloom:calendar-feed:v1:${secret}`;
-  const key = await crypto.subtle.importKey(
-    'raw',
-    enc.encode(domainSecret),
-    { name: 'HMAC', hash: 'SHA-256' },
-    false,
-    ['sign']
+  const digest = await crypto.subtle.digest(
+    'SHA-256',
+    enc.encode(`kinloom:calendar-feed-enc:${TOKEN_VERSION}:${secret}`)
   );
-  const sig = await crypto.subtle.sign('HMAC', key, enc.encode(payload));
-  return new Uint8Array(sig);
+  return crypto.subtle.importKey('raw', digest, { name: 'AES-GCM' }, false, [usage]);
+}
+
+async function tryDecryptPayload(
+  secret: string,
+  iv: Uint8Array,
+  ciphertext: Uint8Array
+): Promise<Uint8Array | null> {
+  try {
+    const key = await deriveCalendarAesKey(secret, 'decrypt');
+    const ivBuf = new Uint8Array(iv);
+    const ctBuf = new Uint8Array(ciphertext);
+    const decrypted = await crypto.subtle.decrypt(
+      { name: 'AES-GCM', iv: ivBuf, additionalData: AAD_BYTES },
+      key,
+      ctBuf
+    );
+    return new Uint8Array(decrypted);
+  } catch {
+    return null;
+  }
 }
 
 /**
- * Signs a domain-bound, per-user nonce-bound calendar subscription token using WebCrypto HMAC-SHA256.
+ * Encrypts and authenticates a domain-bound, per-user nonce-bound calendar subscription token
+ * using WebCrypto AES-256-GCM. Zero plaintext email PII appears in the resulting token string.
  */
 export async function signCalendarToken(
   claims: Omit<CalendarTokenClaims, 'purpose'>,
@@ -111,15 +126,21 @@ export async function signCalendarToken(
     nonce: Math.trunc(claims.nonce),
     issuedAtUnix: Math.trunc(claims.issuedAtUnix),
   };
-  const payload = buildCanonicalPayload(normalized);
-  const payloadBytes = new TextEncoder().encode(payload);
-  const mac = await computeCalendarHmac(secret, payload);
-  return `${toBase64Url(payloadBytes)}.${toBase64Url(mac)}`;
+  const payloadBytes = new TextEncoder().encode(buildCanonicalPayload(normalized));
+  const iv = crypto.getRandomValues(new Uint8Array(AES_GCM_IV_BYTES));
+  const key = await deriveCalendarAesKey(secret, 'encrypt');
+  const encrypted = new Uint8Array(
+    await crypto.subtle.encrypt({ name: 'AES-GCM', iv, additionalData: AAD_BYTES }, key, payloadBytes)
+  );
+  const combined = new Uint8Array(iv.length + encrypted.length);
+  combined.set(iv, 0);
+  combined.set(encrypted, iv.length);
+  return `${TOKEN_VERSION}.${toBase64Url(combined)}`;
 }
 
 /**
- * Pure WebCrypto verification (zero DB I/O). Checks HMAC-SHA256 signature across primary
- * and optional previous rotation secret before validating purpose, origin, and future skew.
+ * Pure WebCrypto verification (zero DB I/O). Decrypts and authenticates the AES-256-GCM token
+ * across primary and optional previous rotation secrets before validating purpose, origin, and future skew.
  */
 export async function verifyCalendarToken(params: {
   readonly token: string;
@@ -136,23 +157,36 @@ export async function verifyCalendarToken(params: {
   if (dotIdx <= 0 || dotIdx !== raw.lastIndexOf('.')) {
     return { ok: false, code: 'MALFORMED_TOKEN' };
   }
-  const payloadB64 = raw.slice(0, dotIdx);
-  const sigB64 = raw.slice(dotIdx + 1);
-  const payloadBytes = fromBase64Url(payloadB64);
-  const sigBytes = fromBase64Url(sigB64);
-  if (!payloadBytes || !sigBytes || sigBytes.length !== 32) {
+  const version = raw.slice(0, dotIdx);
+  if (version !== TOKEN_VERSION) {
     return { ok: false, code: 'MALFORMED_TOKEN' };
+  }
+  const bodyB64 = raw.slice(dotIdx + 1);
+  const combined = fromBase64Url(bodyB64);
+  if (!combined || combined.length <= AES_GCM_IV_BYTES + AES_GCM_TAG_BYTES) {
+    return { ok: false, code: 'MALFORMED_TOKEN' };
+  }
+
+  const iv = combined.subarray(0, AES_GCM_IV_BYTES);
+  const ciphertext = combined.subarray(AES_GCM_IV_BYTES);
+
+  let decryptedBytes = await tryDecryptPayload(params.primarySecret, iv, ciphertext);
+  if (!decryptedBytes && params.previousSecret && params.previousSecret.length > 0) {
+    decryptedBytes = await tryDecryptPayload(params.previousSecret, iv, ciphertext);
+  }
+  if (!decryptedBytes) {
+    return { ok: false, code: 'INVALID_SIGNATURE' };
   }
 
   let payloadText: string;
   try {
-    payloadText = new TextDecoder('utf-8', { fatal: true }).decode(payloadBytes);
+    payloadText = new TextDecoder('utf-8', { fatal: true }).decode(decryptedBytes);
   } catch {
     return { ok: false, code: 'MALFORMED_TOKEN' };
   }
 
   const parts = payloadText.split('\n');
-  if (parts.length !== 6 || parts[0] !== 'v1') {
+  if (parts.length !== 6 || parts[0] !== TOKEN_VERSION) {
     return { ok: false, code: 'MALFORMED_TOKEN' };
   }
   const [, purpose, canonicalOrigin, email, nonceStr, issuedAtStr] = parts;
@@ -166,16 +200,6 @@ export async function verifyCalendarToken(params: {
   const issuedAtUnix = Number(issuedAtStr);
   if (!Number.isSafeInteger(nonce) || nonce < 1 || !Number.isSafeInteger(issuedAtUnix)) {
     return { ok: false, code: 'MALFORMED_TOKEN' };
-  }
-
-  const expectedPrimary = await computeCalendarHmac(params.primarySecret, payloadText);
-  let sigValid = constantTimeEqualBytes(sigBytes, expectedPrimary);
-  if (!sigValid && params.previousSecret && params.previousSecret.length > 0) {
-    const expectedPrev = await computeCalendarHmac(params.previousSecret, payloadText);
-    sigValid = constantTimeEqualBytes(sigBytes, expectedPrev);
-  }
-  if (!sigValid) {
-    return { ok: false, code: 'INVALID_SIGNATURE' };
   }
 
   if (purpose !== CALENDAR_TOKEN_PURPOSE) {

@@ -3,10 +3,13 @@
  * per-user nonce revocation, and revision-aware ETag caching.
  *
  * @remarks
- * Privacy state: Reads raw snapshots from `ArchiveRepository.loadActiveSnapshot()` and passes
- * them through {@link extractCalendarMilestones} which enforces {@link resolveEffectiveLiving}.
- * Public feeds ALWAYS force `includeLiving: false`. Only authenticated private-archive users
- * may request `includeLiving: true`.
+ * Privacy state (raw vs. pre-filtered contract):
+ * - Reads raw snapshots from `ArchiveRepository.loadActiveSnapshot()` so
+ *   {@link extractCalendarMilestones} has complete living-person name lists for
+ *   {@link resolveEffectiveLiving} and living-name title/summary scanning before redaction.
+ * - Strictly excludes all living people and all events involving or naming a living relative
+ *   in BOTH `public` and `private` modes (consistent with `AGENTS.md` and `applyPrivacyFilter`,
+ *   which strips living exact birth dates even in private mode).
  */
 
 import {
@@ -32,6 +35,7 @@ export interface CalendarServiceDeps {
   readonly clock: Clock;
   readonly siteConfig: KinloomSiteConfig;
   readonly sessionSecret: string;
+  readonly previousSessionSecret?: string | undefined;
   readonly mode: 'public' | 'private';
 }
 
@@ -69,8 +73,17 @@ export function parseRequestedCalendarCategories(raw: string | null): readonly C
   return parsed.length > 0 ? parsed : CALENDAR_MILESTONE_CATEGORIES;
 }
 
+function stripTrailingSlashes(value: string): string {
+  const trimmed = value.trim();
+  let end = trimmed.length;
+  while (end > 0 && trimmed.charCodeAt(end - 1) === 47) {
+    end -= 1;
+  }
+  return trimmed.slice(0, end);
+}
+
 function buildCalendarUrls(origin: string, token: string): { feedUrl: string; webcalUrl: string } {
-  const cleanOrigin = origin.trim().replace(/\/+$/, '');
+  const cleanOrigin = stripTrailingSlashes(origin);
   const feedUrl = `${cleanOrigin}/api/calendar/milestones.ics?token=${encodeURIComponent(token)}`;
   const webcalUrl = feedUrl.replace(/^https?:\/\//i, 'webcal://');
   return { feedUrl, webcalUrl };
@@ -81,6 +94,7 @@ export class CalendarService {
   private readonly clock: Clock;
   private readonly siteConfig: KinloomSiteConfig;
   private readonly sessionSecret: string;
+  private readonly previousSessionSecret: string | undefined;
   private readonly mode: 'public' | 'private';
 
   constructor(deps: CalendarServiceDeps) {
@@ -88,6 +102,7 @@ export class CalendarService {
     this.clock = deps.clock;
     this.siteConfig = deps.siteConfig;
     this.sessionSecret = deps.sessionSecret;
+    this.previousSessionSecret = deps.previousSessionSecret;
     this.mode = deps.mode;
   }
 
@@ -119,7 +134,6 @@ export class CalendarService {
       feed_url: feedUrl,
       webcal_url: webcalUrl,
       archive_mode: this.mode,
-      can_include_living: this.mode === 'private',
     };
   }
 
@@ -164,7 +178,6 @@ export class CalendarService {
       feed_url: feedUrl,
       webcal_url: webcalUrl,
       archive_mode: this.mode,
-      can_include_living: this.mode === 'private',
     };
   }
 
@@ -177,6 +190,7 @@ export class CalendarService {
       token: params.token,
       expectedOrigin: params.expectedOrigin,
       primarySecret: this.sessionSecret,
+      previousSecret: this.previousSessionSecret,
       nowUnixSeconds,
     });
     if (!verified.ok) {
@@ -222,7 +236,6 @@ export class CalendarService {
     readonly token: string | null;
     readonly authenticatedUserEmail: string | null;
     readonly categoriesParam: string | null;
-    readonly includeLivingParam: string | null;
     readonly ifNoneMatch: string | null;
   }): Promise<CalendarFeedResult> {
     let isAuthenticatedUser = params.authenticatedUserEmail !== null;
@@ -242,15 +255,11 @@ export class CalendarService {
     }
 
     const categories = parseRequestedCalendarCategories(params.categoriesParam);
-    const wantsLiving =
-      params.includeLivingParam === '1' || params.includeLivingParam?.toLowerCase() === 'true';
-    // Fail-closed: living relatives are STRICTLY excluded on public archives.
-    const includeLiving = this.mode === 'private' && isAuthenticatedUser && wantsLiving;
     const referenceYear = this.clock.currentYear();
 
     const headRevisionId = await this.repository.getHeadRevisionId();
     const catsKey = [...categories].toSorted().join('.');
-    const etag = `W/"cal-r${headRevisionId}-${this.mode}-${catsKey}-${includeLiving ? '1' : '0'}-${referenceYear}"`;
+    const etag = `W/"cal-r${headRevisionId}-${this.mode}-${catsKey}-${referenceYear}"`;
     const isPrivateCache = this.mode === 'private' || isAuthenticatedUser;
 
     if (matchesIfNoneMatch(params.ifNoneMatch, etag)) {
@@ -265,12 +274,12 @@ export class CalendarService {
     const snapshot = await this.repository.loadActiveSnapshot();
     const collections = extractCollectionsFromSnapshot(snapshot);
 
+    // Strictly deceased/historical milestones only (zero living people or living-named events).
     const milestones = extractCalendarMilestones({
       people: collections.people,
       events: collections.events,
       privacy: this.siteConfig.privacy,
       referenceYear,
-      includeLiving,
       categories,
     });
 

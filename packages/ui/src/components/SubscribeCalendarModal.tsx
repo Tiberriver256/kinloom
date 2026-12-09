@@ -14,6 +14,7 @@ import styles from './SubscribeCalendarModal.module.css';
 export interface SubscribeCalendarModalProps {
   readonly open: boolean;
   readonly onClose: () => void;
+  readonly onRequestSignIn?: (() => void) | undefined;
 }
 
 const CATEGORY_OPTIONS: readonly {
@@ -28,7 +29,6 @@ const CATEGORY_OPTIONS: readonly {
 export function buildCalendarFeedUrls(params: {
   readonly baseFeedUrl: string;
   readonly categories: readonly CalendarMilestoneCategory[];
-  readonly includeLiving: boolean;
 }): { readonly httpsUrl: string; readonly webcalUrl: string } {
   let url: URL;
   try {
@@ -44,26 +44,18 @@ export function buildCalendarFeedUrls(params: {
   } else {
     url.searchParams.delete('categories');
   }
-
-  if (params.includeLiving) {
-    url.searchParams.set('include_living', '1');
-  } else {
-    url.searchParams.delete('include_living');
-  }
+  url.searchParams.delete('include_living');
 
   const httpsUrl = url.toString();
   const webcalUrl = httpsUrl.replace(/^https?:\/\//i, 'webcal://');
   return { httpsUrl, webcalUrl };
 }
 
-function computePrivacyNoticeText(effectivePrivate: boolean, showingLiving: boolean): string {
+function computePrivacyNoticeText(effectivePrivate: boolean): string {
   if (!effectivePrivate) {
     return 'Public archive feed: living relatives are automatically excluded to protect privacy.';
   }
-  if (showingLiving) {
-    return "Private archive feed: includes living relatives' birthdays. Keep your personal subscription link private and rotate it if shared.";
-  }
-  return 'Private archive feed: living relatives are excluded unless you opt in above. Keep your personal subscription link private.';
+  return 'Private archive feed: living relatives are automatically excluded to protect privacy. Keep your personal subscription link private and rotate it if shared.';
 }
 
 function toggleCategorySelection(
@@ -78,11 +70,8 @@ function toggleCategorySelection(
 
 const CalendarCategorySection: React.FC<{
   readonly selectedCategories: readonly CalendarMilestoneCategory[];
-  readonly canIncludeLiving: boolean;
-  readonly includeLiving: boolean;
   readonly onToggleCategory: (category: CalendarMilestoneCategory) => void;
-  readonly onChangeIncludeLiving: (checked: boolean) => void;
-}> = ({ selectedCategories, canIncludeLiving, includeLiving, onToggleCategory, onChangeIncludeLiving }) => (
+}> = ({ selectedCategories, onToggleCategory }) => (
   <div className={cx(styles, 'calendar-section')}>
     <span className={cx(styles, 'calendar-section-label')}>Milestone Categories</span>
     <div className={cx(styles, 'calendar-categories')}>
@@ -100,22 +89,6 @@ const CalendarCategorySection: React.FC<{
         </label>
       ))}
     </div>
-
-    {canIncludeLiving && (
-      <div className={cx(styles, 'calendar-living-option')}>
-        <label className={cx(styles, 'calendar-checkbox-label')}>
-          <input
-            type="checkbox"
-            className={cx(styles, 'calendar-checkbox')}
-            checked={includeLiving}
-            onChange={(e) => {
-              onChangeIncludeLiving(e.currentTarget.checked);
-            }}
-          />
-          <span>Include living relatives&apos; birthdays</span>
-        </label>
-      </div>
-    )}
   </div>
 );
 
@@ -186,36 +159,26 @@ const CalendarFooter: React.FC<{
   </div>
 );
 
-const SubscribeCalendarModalContent: React.FC<SubscribeCalendarModalProps> = ({ open, onClose }) => {
-  const { bundle, session, dataSource } = useArchiveData();
-  const titleId = useId();
-  const inputId = useId();
-  const dialogRef = useDialogFocusTrap<HTMLDivElement>({ open, onClose });
+interface CalendarFeedTokenState {
+  tokenInfo: CalendarTokenResponse | null;
+  loadingToken: boolean;
+  rotating: boolean;
+  errorMessage: string | null;
+  statusMessage: string;
+  setStatusMessage: React.Dispatch<React.SetStateAction<string>>;
+  handleRotateToken: () => Promise<void>;
+}
 
-  const isSignedInUser = Boolean(session?.authenticated && session.principal_kind === 'user');
-  const isPrivateArchive = bundle?.meta.build_mode === 'private';
-  const canFetchPersonalToken = Boolean(isSignedInUser && dataSource.getCalendarToken);
-
-  const [selectedCategories, setSelectedCategories] = useState<readonly CalendarMilestoneCategory[]>(
-    CALENDAR_MILESTONE_CATEGORIES
-  );
-  const [includeLiving, setIncludeLiving] = useState<boolean>(false);
+function useCalendarFeedToken(
+  open: boolean,
+  canFetchPersonalToken: boolean,
+  dataSource: ReturnType<typeof useArchiveData>['dataSource']
+): CalendarFeedTokenState {
   const [tokenInfo, setTokenInfo] = useState<CalendarTokenResponse | null>(null);
   const [loadingToken, setLoadingToken] = useState<boolean>(false);
   const [rotating, setRotating] = useState<boolean>(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
-  const [copied, setCopied] = useState<boolean>(false);
   const [statusMessage, setStatusMessage] = useState<string>('');
-  const copyTimerRef = useRef<number | null>(null);
-
-  useEffect(() => {
-    return () => {
-      if (copyTimerRef.current !== null) {
-        window.clearTimeout(copyTimerRef.current);
-        copyTimerRef.current = null;
-      }
-    };
-  }, []);
 
   useEffect(() => {
     const fetchToken = dataSource.getCalendarToken;
@@ -249,6 +212,179 @@ const SubscribeCalendarModalContent: React.FC<SubscribeCalendarModalProps> = ({ 
     };
   }, [open, canFetchPersonalToken, dataSource]);
 
+  const handleRotateToken = async (): Promise<void> => {
+    if (!dataSource.rotateCalendarToken || rotating) {
+      return;
+    }
+    setRotating(true);
+    setErrorMessage(null);
+    try {
+      const next = await dataSource.rotateCalendarToken();
+      setTokenInfo(next);
+      setStatusMessage('Feed link rotated. Previous calendar links have been revoked.');
+    } catch (err: unknown) {
+      setErrorMessage(err instanceof Error ? err.message : 'Unable to rotate your calendar link.');
+    } finally {
+      setRotating(false);
+    }
+  };
+
+  return {
+    tokenInfo,
+    loadingToken,
+    rotating,
+    errorMessage,
+    statusMessage,
+    setStatusMessage,
+    handleRotateToken,
+  };
+}
+
+const SubscribeCalendarBody: React.FC<{
+  supportsCalendarFeeds: boolean;
+  requiresSignInForPrivate: boolean;
+  onRequestSignIn?: (() => void) | undefined;
+  errorMessage: string | null;
+  selectedCategories: readonly CalendarMilestoneCategory[];
+  onToggleCategory: (category: CalendarMilestoneCategory) => void;
+  privacyNoticeText: string;
+  inputId: string;
+  canFetchPersonalToken: boolean;
+  canRotate: boolean;
+  loadingToken: boolean;
+  rotating: boolean;
+  feedReady: boolean;
+  httpsUrl: string;
+  webcalUrl: string;
+  copied: boolean;
+  onCopy: () => void;
+  onRotate: () => void;
+}> = ({
+  supportsCalendarFeeds,
+  requiresSignInForPrivate,
+  onRequestSignIn,
+  errorMessage,
+  selectedCategories,
+  onToggleCategory,
+  privacyNoticeText,
+  inputId,
+  canFetchPersonalToken,
+  canRotate,
+  loadingToken,
+  rotating,
+  feedReady,
+  httpsUrl,
+  webcalUrl,
+  copied,
+  onCopy,
+  onRotate,
+}) => {
+  if (!supportsCalendarFeeds) {
+    return (
+      <div className={cx(styles, 'calendar-privacy-box')} data-testid="calendar-static-unsupported">
+        <p className={cx(styles, 'calendar-privacy-text')}>
+          Live calendar subscriptions are available on server-hosted Kinloom archives and are not supported on
+          static sites.
+        </p>
+      </div>
+    );
+  }
+  if (requiresSignInForPrivate) {
+    return (
+      <div data-testid="calendar-signin-required">
+        <div className={cx(styles, 'calendar-privacy-box')}>
+          <p className={cx(styles, 'calendar-privacy-text')}>
+            Private archive calendar subscriptions require a signed-in family member account. Invite-only
+            viewing links do not issue personal calendar feed tokens.
+          </p>
+        </div>
+        {onRequestSignIn && (
+          <div className={cx(styles, 'calendar-footer')}>
+            <button type="button" className={cx(styles, 'calendar-primary-btn')} onClick={onRequestSignIn}>
+              Sign In to Subscribe
+            </button>
+          </div>
+        )}
+      </div>
+    );
+  }
+  return (
+    <>
+      {errorMessage && (
+        <div className={cx(styles, 'calendar-error')} role="alert">
+          {errorMessage}
+        </div>
+      )}
+
+      <CalendarCategorySection selectedCategories={selectedCategories} onToggleCategory={onToggleCategory} />
+
+      <div className={cx(styles, 'calendar-privacy-box')}>
+        <p className={cx(styles, 'calendar-privacy-text')}>{privacyNoticeText}</p>
+      </div>
+
+      <CalendarLinkSection
+        inputId={inputId}
+        isPersonal={canFetchPersonalToken}
+        loadingToken={loadingToken}
+        feedReady={feedReady}
+        httpsUrl={httpsUrl}
+        copied={copied}
+        onCopy={onCopy}
+      />
+
+      <CalendarFooter
+        feedReady={feedReady}
+        webcalUrl={webcalUrl}
+        canRotate={canRotate}
+        rotating={rotating}
+        loadingToken={loadingToken}
+        onRotate={onRotate}
+      />
+    </>
+  );
+};
+
+const SubscribeCalendarModalContent: React.FC<SubscribeCalendarModalProps> = ({
+  open,
+  onClose,
+  onRequestSignIn,
+}) => {
+  const { bundle, session, dataSource } = useArchiveData();
+  const titleId = useId();
+  const inputId = useId();
+  const dialogRef = useDialogFocusTrap<HTMLDivElement>({ open, onClose });
+
+  const supportsCalendarFeeds = Boolean(dataSource.getCalendarToken);
+  const isSignedInUser = Boolean(session?.authenticated && session.principal_kind === 'user');
+  const isPrivateArchive = bundle?.meta.build_mode === 'private';
+  const requiresSignInForPrivate = isPrivateArchive && !isSignedInUser;
+  const canFetchPersonalToken = Boolean(isSignedInUser && dataSource.getCalendarToken);
+
+  const [selectedCategories, setSelectedCategories] = useState<readonly CalendarMilestoneCategory[]>(
+    CALENDAR_MILESTONE_CATEGORIES
+  );
+  const [copied, setCopied] = useState<boolean>(false);
+  const copyTimerRef = useRef<number | null>(null);
+
+  const {
+    tokenInfo,
+    loadingToken,
+    rotating,
+    errorMessage,
+    statusMessage,
+    setStatusMessage,
+    handleRotateToken,
+  } = useCalendarFeedToken(open, canFetchPersonalToken, dataSource);
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+        copyTimerRef.current = null;
+      }
+    };
+  }, []);
+
   const fallbackOrigin =
     typeof window !== 'undefined' && window.location.origin
       ? window.location.origin
@@ -256,16 +392,14 @@ const SubscribeCalendarModalContent: React.FC<SubscribeCalendarModalProps> = ({ 
 
   const baseFeedUrl = tokenInfo?.feed_url ?? `${fallbackOrigin}/api/calendar/milestones.ics`;
   const effectivePrivate = tokenInfo ? tokenInfo.archive_mode === 'private' : isPrivateArchive;
-  const canIncludeLiving = Boolean(tokenInfo?.can_include_living);
 
   const { httpsUrl, webcalUrl } = useMemo(
     () =>
       buildCalendarFeedUrls({
         baseFeedUrl,
         categories: selectedCategories,
-        includeLiving: canIncludeLiving && includeLiving,
       }),
-    [baseFeedUrl, selectedCategories, canIncludeLiving, includeLiving]
+    [baseFeedUrl, selectedCategories]
   );
 
   const handleCopyLink = async (): Promise<void> => {
@@ -285,25 +419,12 @@ const SubscribeCalendarModalContent: React.FC<SubscribeCalendarModalProps> = ({ 
     }
   };
 
-  const handleRotateToken = async (): Promise<void> => {
-    if (!dataSource.rotateCalendarToken || rotating) {
-      return;
-    }
-    setRotating(true);
-    setErrorMessage(null);
-    try {
-      const next = await dataSource.rotateCalendarToken();
-      setTokenInfo(next);
-      setStatusMessage('Feed link rotated. Previous calendar links have been revoked.');
-    } catch (err: unknown) {
-      setErrorMessage(err instanceof Error ? err.message : 'Unable to rotate your calendar link.');
-    } finally {
-      setRotating(false);
-    }
-  };
-
-  const privacyNoticeText = computePrivacyNoticeText(effectivePrivate, canIncludeLiving && includeLiving);
-  const feedReady = !loadingToken && (!canFetchPersonalToken || Boolean(tokenInfo));
+  const privacyNoticeText = computePrivacyNoticeText(effectivePrivate);
+  const feedReady =
+    supportsCalendarFeeds &&
+    !requiresSignInForPrivate &&
+    !loadingToken &&
+    (!canFetchPersonalToken || Boolean(tokenInfo));
 
   const modalContent = (
     <div className={cx(styles, 'calendar-backdrop')} data-testid="subscribe-calendar-backdrop">
@@ -337,48 +458,32 @@ const SubscribeCalendarModalContent: React.FC<SubscribeCalendarModalProps> = ({ 
         </div>
 
         <p className={cx(styles, 'calendar-subtitle')}>
-          Follow recurring family birthdays, anniversaries, and memorials in Apple Calendar, Google Calendar,
-          or Outlook.
+          Follow recurring historical birthdays, anniversaries, and memorials in Apple Calendar, Google
+          Calendar, or Outlook.
         </p>
 
-        {errorMessage && (
-          <div className={cx(styles, 'calendar-error')} role="alert">
-            {errorMessage}
-          </div>
-        )}
-
-        <CalendarCategorySection
+        <SubscribeCalendarBody
+          supportsCalendarFeeds={supportsCalendarFeeds}
+          requiresSignInForPrivate={requiresSignInForPrivate}
+          onRequestSignIn={onRequestSignIn}
+          errorMessage={errorMessage}
           selectedCategories={selectedCategories}
-          canIncludeLiving={canIncludeLiving}
-          includeLiving={includeLiving}
           onToggleCategory={(category) => {
             setSelectedCategories((prev) => toggleCategorySelection(prev, category));
           }}
-          onChangeIncludeLiving={setIncludeLiving}
-        />
-
-        <div className={cx(styles, 'calendar-privacy-box')}>
-          <p className={cx(styles, 'calendar-privacy-text')}>{privacyNoticeText}</p>
-        </div>
-
-        <CalendarLinkSection
+          privacyNoticeText={privacyNoticeText}
           inputId={inputId}
-          isPersonal={canFetchPersonalToken}
+          canFetchPersonalToken={canFetchPersonalToken}
+          canRotate={Boolean(canFetchPersonalToken && dataSource.rotateCalendarToken)}
           loadingToken={loadingToken}
+          rotating={rotating}
           feedReady={feedReady}
           httpsUrl={httpsUrl}
+          webcalUrl={webcalUrl}
           copied={copied}
           onCopy={() => {
             void handleCopyLink();
           }}
-        />
-
-        <CalendarFooter
-          feedReady={feedReady}
-          webcalUrl={webcalUrl}
-          canRotate={Boolean(canFetchPersonalToken && dataSource.rotateCalendarToken)}
-          rotating={rotating}
-          loadingToken={loadingToken}
           onRotate={() => {
             void handleRotateToken();
           }}
