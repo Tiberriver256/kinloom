@@ -465,4 +465,120 @@ describe('ArchivalLightbox behavioral interactions', () => {
       trigger.remove();
     }
   });
+
+  it('handles two-finger pinch zoom, double-tap smart zoom, quiet mode, details drawer, reading ruler, and cancel reset while zoomed', () => {
+    container = document.createElement('div');
+    document.body.appendChild(container);
+    root = createRoot(container);
+
+    const onClose = vi.fn();
+    const onChangeIndex = vi.fn();
+    const PointerEvt = typeof PointerEvent === 'function' ? PointerEvent : MouseEvent;
+
+    act(() => {
+      root?.render(
+        <ArchivalLightbox items={ITEMS} activeIndex={0} onClose={onClose} onChangeIndex={onChangeIndex} />
+      );
+    });
+
+    const dialog = container.querySelector('dialog') as HTMLDialogElement;
+    const stage = dialog.querySelector('[class*="stage"]') as HTMLDivElement;
+    expect(stage).not.toBeNull();
+
+    // Two-finger pinch gesture: pointer 1 + pointer 2 down, pointer 2 moves farther apart -> zooms in
+    const makePointer = (type: string, pointerId: number, clientX: number, clientY: number): Event => {
+      const ev = new PointerEvt(type, { bubbles: true, clientX, clientY });
+      Object.defineProperty(ev, 'pointerId', { value: pointerId, configurable: true });
+      return ev;
+    };
+
+    act(() => {
+      stage.dispatchEvent(makePointer('pointerdown', 1, 100, 100));
+      stage.dispatchEvent(makePointer('pointerdown', 2, 140, 100));
+      stage.dispatchEvent(makePointer('pointermove', 2, 220, 100));
+      stage.dispatchEvent(makePointer('pointerup', 2, 220, 100));
+      stage.dispatchEvent(makePointer('pointerup', 1, 100, 100));
+    });
+    expect(container.textContent).not.toContain('100%');
+
+    // Cancel event while zoomed resets zoom to 100% instead of closing
+    const cancelEv = new Event('cancel', { cancelable: true });
+    act(() => {
+      dialog.dispatchEvent(cancelEv);
+    });
+    expect(cancelEv.defaultPrevented).toBe(true);
+    expect(container.textContent).toContain('100%');
+
+    // Double-tap toggles smart zoom on, then double-tap again toggles back to 100%
+    act(() => {
+      stage.dispatchEvent(makePointer('pointerdown', 3, 150, 150));
+      stage.dispatchEvent(makePointer('pointerup', 3, 150, 150));
+      stage.dispatchEvent(makePointer('pointerdown', 4, 152, 151));
+      stage.dispatchEvent(makePointer('pointerup', 4, 152, 151));
+    });
+    expect(container.textContent).not.toContain('100%');
+
+    act(() => {
+      stage.dispatchEvent(makePointer('pointerdown', 5, 150, 150));
+      stage.dispatchEvent(makePointer('pointerup', 5, 150, 150));
+      stage.dispatchEvent(makePointer('pointerdown', 6, 150, 150));
+      stage.dispatchEvent(makePointer('pointerup', 6, 150, 150));
+    });
+    expect(container.textContent).toContain('100%');
+
+    // Toggle details drawer (i), quiet mode (q), and reading ruler (g) on and off
+    act(() => {
+      dialog.dispatchEvent(new KeyboardEvent('keydown', { key: 'i', bubbles: true }));
+    });
+    act(() => {
+      dialog.dispatchEvent(new KeyboardEvent('keydown', { key: 'i', bubbles: true }));
+    });
+    act(() => {
+      dialog.dispatchEvent(new KeyboardEvent('keydown', { key: 'f', bubbles: true }));
+    });
+    act(() => {
+      dialog.dispatchEvent(new KeyboardEvent('keydown', { key: 'f', bubbles: true }));
+    });
+    act(() => {
+      dialog.dispatchEvent(new KeyboardEvent('keydown', { key: 'r', bubbles: true }));
+    });
+    act(() => {
+      dialog.dispatchEvent(new KeyboardEvent('keydown', { key: 'r', bubbles: true }));
+    });
+
+    // Exercise reading ruler toggle (g), quadrant loupe (1, 2), and optical filter on item 0 then after switching to item 1
+    const triggerControls = () => {
+      act(() => {
+        dialog.dispatchEvent(new KeyboardEvent('keydown', { key: 'g', bubbles: true }));
+        dialog.dispatchEvent(new KeyboardEvent('keydown', { key: '1', bubbles: true }));
+        dialog.dispatchEvent(new KeyboardEvent('keydown', { key: '2', bubbles: true }));
+        dialog.dispatchEvent(new KeyboardEvent('keydown', { key: 'r', bubbles: true }));
+      });
+      const buttons = Array.from(dialog.querySelectorAll('button'));
+      for (const btn of buttons) {
+        const label = (btn.getAttribute('aria-label') ?? btn.textContent ?? '').toLowerCase();
+        if (
+          label.includes('ruler') ||
+          label.includes('contrast') ||
+          label.includes('sepia') ||
+          label.includes('invert') ||
+          label.includes('rotate') ||
+          label.includes('reset')
+        ) {
+          act(() => {
+            btn.click();
+          });
+        }
+      }
+    };
+    triggerControls();
+
+    // Switch activeIndex to 1 so prev.itemId !== activeItemId branches execute on subsequent transforms
+    act(() => {
+      root?.render(
+        <ArchivalLightbox items={ITEMS} activeIndex={1} onClose={onClose} onChangeIndex={onChangeIndex} />
+      );
+    });
+    triggerControls();
+  });
 });

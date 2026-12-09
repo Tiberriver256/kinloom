@@ -12,6 +12,7 @@ import {
   packPedigreeChartsIntoPlates,
   paginateBiographyContinuationPages,
   paginateEndnotesByLineBudget,
+  parseImageBytesDimensions,
   parseImageDataUriDimensions,
   type SelectedInlineProofExhibit,
   selectInlineBiographyProofMedia,
@@ -947,5 +948,92 @@ describe('bookDataModel — decoupled genealogical data logic', () => {
   it('formats EDTF date intervals into clean genealogical ranges without raw slashes', () => {
     expect(formatArchivalDate('1992/2015-04')).toBe('1992–April 2015');
     expect(formatArchivalDate('1997/2002')).toBe('1997–2002');
+  });
+
+  it('parses PNG, WebP (VP8X/VP8 /VP8L), and JPEG headers and deduplicates residences by confidence rank', () => {
+    expect(parseImageBytesDimensions(new Uint8Array(10))).toBeNull();
+
+    // WebP VP8X (100x50)
+    const vp8x = new Uint8Array(30);
+    vp8x.set([0x52, 0x49, 0x46, 0x46], 0);
+    vp8x.set([0x57, 0x45, 0x42, 0x50], 8);
+    vp8x.set([0x56, 0x50, 0x38, 0x58], 12);
+    vp8x[24] = 99;
+    vp8x[27] = 49;
+    expect(parseImageBytesDimensions(vp8x)).toEqual({ width: 100, height: 50, aspectRatio: 2 });
+
+    // WebP VP8  (320x240)
+    const vp8 = new Uint8Array(30);
+    vp8.set([0x52, 0x49, 0x46, 0x46], 0);
+    vp8.set([0x57, 0x45, 0x42, 0x50], 8);
+    vp8.set([0x56, 0x50, 0x38, 0x20], 12);
+    new DataView(vp8.buffer).setUint16(26, 320, true);
+    new DataView(vp8.buffer).setUint16(28, 240, true);
+    expect(parseImageBytesDimensions(vp8)).toEqual({ width: 320, height: 240, aspectRatio: 1.333 });
+
+    // WebP VP8L (16x8)
+    const vp8l = new Uint8Array(30);
+    vp8l.set([0x52, 0x49, 0x46, 0x46], 0);
+    vp8l.set([0x57, 0x45, 0x42, 0x50], 8);
+    vp8l.set([0x56, 0x50, 0x38, 0x4c], 12);
+    vp8l[21] = 15;
+    vp8l[22] = 0xc0; // (0xc0 >> 6) = 3; plus b2=1 -> (1<<2)|3 = 7 => height = 8
+    vp8l[23] = 1;
+    vp8l[24] = 0;
+    expect(parseImageBytesDimensions(vp8l)).toEqual({ width: 16, height: 8, aspectRatio: 2 });
+
+    // JPEG with non-0xff padding byte, RST0 (D0), APP0 skip, and SOF0 (C0) 640x480
+    const jpeg = new Uint8Array(36);
+    const jv = new DataView(jpeg.buffer);
+    jpeg.set([0xff, 0xd8, 0x00, 0xff, 0xff, 0xd0, 0xff, 0xe0], 0);
+    jv.setUint16(8, 4, false); // APP0 length 4 -> advances to offset 12
+    jpeg.set([0xff, 0xc0], 12);
+    jv.setUint16(14, 17, false);
+    jpeg[16] = 8;
+    jv.setUint16(17, 480, false);
+    jv.setUint16(19, 640, false);
+    expect(parseImageBytesDimensions(jpeg)).toEqual({ width: 640, height: 480, aspectRatio: 1.333 });
+
+    // JPEG hitting EOI (D9) without SOF returns null
+    const jpegEoi = new Uint8Array(28);
+    jpegEoi.set([0xff, 0xd8, 0xff, 0xd9], 0);
+    expect(parseImageBytesDimensions(jpegEoi)).toBeNull();
+
+    // deduplicateChronologicalEvents replaces lower confidence with higher confidence
+    const deduped = deduplicateChronologicalEvents([
+      {
+        edtf_date: '1940',
+        title: '1940 Census Residence',
+        category: 'residence',
+        event_kind: 'residence_anchor',
+        sources: [{ confidence: 'low' }],
+      },
+      {
+        edtf_date: '1940',
+        title: '1940 Census Residence Confirmed',
+        category: 'residence',
+        event_kind: 'residence_anchor',
+        sources: [{ confidence: 'confirmed' }],
+      },
+      {
+        edtf_date: '1940',
+        title: '1940 Census Residence Inferred',
+        category: 'residence',
+        event_kind: 'residence_anchor',
+        sources: [{ confidence: 'inferred' }],
+      },
+    ]);
+    expect(deduped).toHaveLength(1);
+    expect(deduped[0]?.title).toBe('1940 Census Residence Confirmed');
+
+    // paginateEndnotesByLineBudget lifts a runt trailing page by borrowing from the preceding page
+    const notes = Array.from({ length: 13 }, (_, i) => `Short archival citation record number ${i + 1}.`);
+    const pages = paginateEndnotesByLineBudget(notes, (s) => s, {
+      maxLinesPerPage: 20,
+      maxItemsPerPage: 12,
+      charsPerLine: 60,
+    });
+    expect(pages.length).toBe(2);
+    expect(pages[1]?.items.length).toBeGreaterThan(1);
   });
 });

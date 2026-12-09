@@ -777,4 +777,73 @@ describe('bookPedigreeLayout — compact contour solver, DP plate packer, and tr
       }
     }
   });
+
+  it('exercises dense 15-slot fit refinement, long/single-token name wrapping, callout/spouse line compaction, and adoptive badges across compact trims', () => {
+    const full15 = makeSyntheticChart({
+      chartCode: 'Chart 1',
+      rootName: 'Alexander Maximilian Bartholomew Worthington-Harrington III',
+      ahnentafelNums: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15],
+      spouseChartRef: 'm. Elizabeth Mary Catherine Swenson-Aldridge · Chart 2 ({{CHART_PG:Chart 2}})',
+    });
+    const dense15 = {
+      ...full15,
+      subtitle: 'Four-Generation Ancestor Pedigree · 15 documented ancestors · Generations I–IV',
+      continuedFromRef:
+        '← From Chart 1, #8 (Northern Branch) · Biological Line → Chart 1B ({{CHART_PG:Chart 1B}})',
+      slots: full15.slots.map((s) =>
+        s.ahnentafelNum === 2
+          ? { ...s, name: 'SupercalifragilisticexpialidociousName', parentageKind: 'adoptive' as const }
+          : s.ahnentafelNum === 3
+            ? { ...s, name: 'Margaret Anne Elizabeth Victoria Montgomery-Fitzwilliam' }
+            : s
+      ),
+      connectors: full15.connectors.map((c) =>
+        c.parentAhnentafel === 2 ? { ...c, kind: 'adoptive' as const } : c
+      ),
+    };
+
+    const calloutVariants = [
+      'Biological Line → Chart 2B ({{CHART_PG:Chart 2B}})',
+      '← From Chart 1, #4 ({{CHART_PG:Chart 1}})',
+      '← From Chart 1 (see western branch appendix note)',
+      'VeryLongUnbrokenContinuationCalloutWithoutSeparatorsOrSpaces',
+    ];
+    const spouseVariants = [
+      'm. Jonathan Frederick William Beauregard-Henderson · Chart 3 (very long suffix without token)',
+      'm. Anna Marie Louise Peterson',
+      'm. VeryLongSingleTokenSpouseSurnameWithoutMiddleNames',
+    ];
+
+    const legends = [
+      { id: 'l1', label: 'Very Long Western Michigan Branch Name (1620–1940)', color: '#1B2A4A' },
+      { id: 'l2', label: '(Parenthetical Only)', color: '#8C4A32' },
+    ];
+
+    for (const trimPreset of BOOK_TRIM_PRESET_IDS) {
+      const plates = packPedigreeChartsIntoPlates([dense15], { trimPreset });
+      expect(plates.length).toBeGreaterThanOrEqual(1);
+      for (const plate of plates) {
+        const svg = renderAhnentafelPedigreePlateSvg(plate, legends, { trimPreset });
+        expect(svg).toContain('<svg');
+      }
+    }
+
+    // Stacked 1+2 and 2-up compact regions with callout & spouse variants
+    const compactCharts = calloutVariants.map((callout, idx) => ({
+      ...makeSyntheticChart({
+        chartCode: `Chart ${idx + 2}`,
+        rootName: `Ancestor ${idx + 2} FamilyName`,
+        ahnentafelNums: [1, 2, 3, 4, 5, 6, 7],
+        spouseChartRef: spouseVariants[idx % spouseVariants.length],
+      }),
+      subtitle: 'Three-Generation Ancestor Pedigree · 7 documented ancestors · Generations I–III',
+      continuedFromRef: callout,
+    }));
+    const stackedPlates = packPedigreeChartsIntoPlates(compactCharts, { trimPreset: 'trade-6x9' });
+    expect(stackedPlates.length).toBeGreaterThanOrEqual(1);
+    for (const plate of stackedPlates) {
+      const svg = renderAhnentafelPedigreePlateSvg(plate, legends, { trimPreset: 'trade-6x9' });
+      expect(svg).toContain('<svg');
+    }
+  });
 });

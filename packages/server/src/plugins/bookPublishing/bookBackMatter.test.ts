@@ -463,4 +463,32 @@ describe('Index Collation & Uniform K-Page Balanced Partitioner', () => {
       }
     }
   });
+
+  it('handles defaultFormatter fallbacks, ordinal/symbol index collation keys, and duplicate index entry merging', () => {
+    const geom = makeGeom('trade-6x9', 240);
+
+    // defaultFormatter: plain citation object (non-SourceRecord) and primitive string
+    const formatted = paginateScholarlyEndnotes(
+      [{ citation: 'Parish Register of Caston, Norfolk, 1622.' }, 'Plain archival note without wrapper'],
+      geom
+    );
+    expect(formatted.pages).toHaveLength(1);
+    expect(formatted.pages[0]?.htmlContent).toContain('Parish Register of Caston');
+    expect(formatted.pages[0]?.htmlContent).toContain('Plain archival note without wrapper');
+
+    // Index collation: ordinal prefix, numeric-only symbol fallback '#', empty term skipped, duplicate merge
+    const merged = paginateIndexSectionsBalanced(
+      [
+        { term: '   ', category: 'person', pages: [1] },
+        { term: '1st Ward, Grand Rapids', category: 'place', pages: [12] },
+        { term: '42', category: 'place', pages: [15] },
+        { term: 'Lincoln, Samuel', category: 'person', pages: [10], principalPages: [10] },
+        { term: 'Lincoln, Samuel', category: 'person', pages: [18], principalPages: [18] },
+      ],
+      geom
+    );
+    expect(merged.personEntries).toHaveLength(1);
+    expect(merged.personEntries[0]?.pages).toEqual([10, 18]);
+    expect(merged.placeEntries.map((e) => e.letter)).toContain('#');
+  });
 });

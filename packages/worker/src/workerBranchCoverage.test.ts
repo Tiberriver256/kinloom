@@ -596,6 +596,47 @@ describe('CloudflareEmailSender branch coverage', () => {
           expiresMinutes: 15,
         })
       ).rejects.toMatchObject({ status: 502, code: 'EMAIL_DELIVERY_FAILED' });
+
+      // sendEmail: invalid custom headers skipped, non-object result returns {}, KinloomHttpError rethrown, generic error -> 502
+      const captured: unknown[] = [];
+      const nonObjectResultSender = new CloudflareEmailSender({
+        binding: {
+          async send(msg) {
+            captured.push(msg);
+            return null as unknown as { messageId: string };
+          },
+        },
+      });
+      const res = await nonObjectResultSender.sendEmail({
+        from: '',
+        to: 'reader@alder.test',
+        subject: 'Digest',
+        text: 'Hello',
+        html: '<p>Hello</p>',
+        headers: { 'Bad:Key': 'val', 'Space Key': 'val', '': 'val', 'X-Valid': 'ok' },
+      });
+      expect(res).toEqual({});
+      expect(captured).toHaveLength(1);
+
+      await expect(
+        rethrowSender.sendEmail({
+          from: 'noreply@kinloom.org',
+          to: 'reader@alder.test',
+          subject: 'Digest',
+          text: 'Hello',
+          html: '<p>Hello</p>',
+        })
+      ).rejects.toBe(httpErr);
+
+      await expect(
+        emptyCodeSender.sendEmail({
+          from: 'noreply@kinloom.org',
+          to: 'reader@alder.test',
+          subject: 'Digest',
+          text: 'Hello',
+          html: '<p>Hello</p>',
+        })
+      ).rejects.toMatchObject({ status: 502, code: 'EMAIL_DELIVERY_FAILED' });
     } finally {
       errorSpy.mockRestore();
     }

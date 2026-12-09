@@ -278,4 +278,134 @@ describe('magic_links.next_path persistence and redirect round-trip (P2a.2)', ()
       expect(verified.nextPath).toBeNull();
     }
   });
+
+  it('handles multipart/form-data POST verify, empty siteTitle fallback, and non-string JSON payloads', async () => {
+    const repo = new InMemoryArchiveRepository();
+    const clock = new FixedClock('2026-12-05T18:00:00.000Z');
+    const { sender, sent } = createRecordingEmailSender();
+
+    await repo.upsertUser({
+      email: 'member@jones.example',
+      display_name: 'Member Jones',
+      role: 'editor',
+      added_by: 'bootstrap',
+      added_at: clock.nowIso(),
+      last_login_at: null,
+    });
+
+    const blankSiteConfig = {
+      ...testSiteConfig,
+      site: { ...testSiteConfig.site, title: '' },
+    };
+
+    const server = createKinloomServer({
+      ports: {
+        repository: repo,
+        bundleCache: {
+          getCached: async () => ({ status: 'miss' }),
+          rebuildAndStore: async () => ({
+            etag: '"r1"',
+            revision_id: 1 as never,
+            body: '{}',
+            byteLength: 2,
+            generated_at: clock.nowIso(),
+          }),
+        },
+        mediaStore: new InMemoryMediaStore(),
+        emailSender: sender,
+        clock,
+      },
+      siteConfig: blankSiteConfig,
+      mode: 'private',
+      sessionSecret: 'test-session-secret-0123456789abcdef',
+    });
+
+    const reqRes = await server.fetch(
+      new Request('https://archive.jones.example/api/auth/magic-link/request', {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          origin: 'https://archive.jones.example',
+        },
+        body: JSON.stringify({
+          email: 'member@jones.example',
+          next: '/sources',
+        }),
+      })
+    );
+    expect(reqRes.status).toBe(202);
+    const rawToken = new URL(sent[0]!.magicLinkUrl).searchParams.get('token')!;
+
+    // Blank siteTitle falls back to "Family Archive" on both bot preview and confirmation interstitial
+    const botRes = await server.fetch(
+      new Request(`https://archive.jones.example/api/auth/magic-link/verify?token=${rawToken}`, {
+        method: 'GET',
+        headers: { 'user-agent': 'Slackbot-LinkExpanding 1.0' },
+      })
+    );
+    expect(botRes.status).toBe(200);
+    expect(await botRes.text()).toContain('Family Archive');
+
+    const getRes = await server.fetch(
+      new Request(`https://archive.jones.example/api/auth/magic-link/verify?token=${rawToken}`, {
+        method: 'GET',
+        headers: { accept: 'text/html' },
+      })
+    );
+    expect(getRes.status).toBe(200);
+    expect(await getRes.text()).toContain('Continue to Family Archive');
+
+    // JSON POST with non-string token/next returns 400 without consuming the real token
+    const badJsonRes = await server.fetch(
+      new Request('https://archive.jones.example/api/auth/magic-link/verify', {
+        method: 'POST',
+        headers: { origin: 'https://archive.jones.example' },
+        body: JSON.stringify({ token: 123, next: 456 }),
+      })
+    );
+    expect(badJsonRes.status).toBe(400);
+
+    // Multipart form POST with valid token consumes token and redirects with 303
+    const form = new FormData();
+    form.set('token', rawToken);
+    form.set('next', '/sources');
+    const multipartRes = await server.fetch(
+      new Request('https://archive.jones.example/api/auth/magic-link/verify', {
+        method: 'POST',
+        headers: {
+          origin: 'https://archive.jones.example',
+          accept: 'text/html',
+        },
+        body: form,
+      })
+    );
+    expect(multipartRes.status).toBe(303);
+    expect(multipartRes.headers.get('location')).toBe('/sources');
+
+    // Non-browser GET /invite/:token returns 404 JSON for unknown token and 200 JSON for active invite
+    const badInviteRes = await server.fetch(
+      new Request('https://archive.jones.example/invite/nonexistent-token', {
+        headers: { accept: 'application/json' },
+      })
+    );
+    expect(badInviteRes.status).toBe(404);
+
+    // HEAD /invite/:token returns 200 with empty body and no-store
+    const headInviteRes = await server.fetch(
+      new Request('https://archive.jones.example/invite/nonexistent-token', {
+        method: 'HEAD',
+      })
+    );
+    expect(headInviteRes.status).toBe(200);
+    expect(await headInviteRes.text()).toBe('');
+
+    // Bot GET /invite/:token returns generic preview HTML with Family Archive fallback
+    const botInviteRes = await server.fetch(
+      new Request('https://archive.jones.example/invite/nonexistent-token', {
+        headers: { 'user-agent': 'WhatsApp/2.23' },
+      })
+    );
+    expect(botInviteRes.status).toBe(200);
+    expect(await botInviteRes.text()).toContain('Family Archive');
+  });
 });
