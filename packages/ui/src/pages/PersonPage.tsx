@@ -9,8 +9,11 @@ import { ExplorerTopBar } from '../components/ExplorerTopBar.js';
 import { KinloomFooter } from '../components/KinloomFooter.js';
 import { useArchiveData } from '../context/ArchiveDataContext.js';
 import { useArchiveUi } from '../context/ArchiveUiContext.js';
+import { useDocumentTitle } from '../hooks/useDocumentTitle.js';
 import { cx } from '../lib/cx.js';
 import { resolvePersonPortraitUrl } from '../lib/personPortrait.js';
+import { isRedactedLivingPlaceholder } from '../lib/tree/types.js';
+import { KINLOOM_VOCABULARY } from '../lib/vocabulary.js';
 import { PluginSlot } from '../plugins/PluginContext.js';
 import personStyles from './PersonPage.module.css';
 import { PersonMediaLightbox } from './person/PersonMediaSection.js';
@@ -61,6 +64,24 @@ function normalizeNamesakeBase(fullName: string): string {
     .toLowerCase();
 }
 
+function resolvePersonPageTitle(
+  loading: boolean,
+  error: string | null,
+  bundle: ArchiveBundle | null,
+  person: Person | undefined
+): string | undefined {
+  if (loading) {
+    return undefined;
+  }
+  if (error || !bundle || !person) {
+    return KINLOOM_VOCABULARY.person.notFoundHeading;
+  }
+  if (person.is_living || isRedactedLivingPlaceholder(person)) {
+    return 'Living Person';
+  }
+  return person.full_name;
+}
+
 export const PersonPage: React.FC = () => {
   const { slug } = useParams<{ slug: string }>();
   const navigate = useNavigate();
@@ -82,6 +103,11 @@ export const PersonPage: React.FC = () => {
 
   const person = slug ? peopleBySlug.get(slug) : undefined;
   useRecordPersonRecentlyViewed(person);
+
+  useDocumentTitle(resolvePersonPageTitle(loading, error, bundle, person), {
+    siteTitle: siteConfig.site.title,
+    enabled: !loading,
+  });
 
   const ui = usePersonUiState(slug);
   const data = usePersonArchiveData({ bundle, person, siteConfig, peopleById, sourcesById });

@@ -68,6 +68,8 @@ export const authSessionMachine = setup({
   actions: {
     clearToAnonymous: assign(() => ({
       initialSession: undefined,
+      initialCapabilities: undefined,
+      initialAuthProviders: undefined,
       pendingInviteToken: null,
       inviteLabel: null,
       email: null,
@@ -101,15 +103,17 @@ export const authSessionMachine = setup({
     authError: null,
     authErrorDetail: null,
     urlError: null,
-    serverCapabilities: null,
+    serverCapabilities: input?.initialCapabilities ?? null,
     capabilitiesOverride: input?.capabilitiesOverride,
-    authProviders: {
+    authProviders: input?.initialAuthProviders ?? {
       google: false,
       magicLink: Boolean(input?.dataSource?.requestMagicLink),
     },
-    hasServerAuthProviders: false,
+    hasServerAuthProviders: input?.initialAuthProviders !== undefined,
     hasExplicitSession: Boolean(input?.hasExplicitSession),
     initialSession: input?.initialSession,
+    initialCapabilities: input?.initialCapabilities,
+    initialAuthProviders: input?.initialAuthProviders,
     dataSource: input?.dataSource,
   }),
   on: {
@@ -146,6 +150,8 @@ export const authSessionMachine = setup({
       actions: assign(({ event }) => ({
         hasExplicitSession: true,
         initialSession: event.session,
+        initialCapabilities: undefined,
+        initialAuthProviders: undefined,
         serverCapabilities: null,
       })),
     },
@@ -159,11 +165,18 @@ export const authSessionMachine = setup({
           target: 'authenticated.admin',
           actions: assign(({ context }) =>
             context.initialSession
-              ? buildHydratedPatch(
-                  hydrateOutcomeFromSession(context.initialSession),
-                  context.authProviders,
-                  context.hasServerAuthProviders
-                )
+              ? {
+                  ...buildHydratedPatch(
+                    hydrateOutcomeFromSession(context.initialSession, {
+                      capabilities: context.initialCapabilities,
+                      authProviders: context.initialAuthProviders,
+                    }),
+                    context.authProviders,
+                    context.hasServerAuthProviders
+                  ),
+                  initialCapabilities: undefined,
+                  initialAuthProviders: undefined,
+                }
               : {}
           ),
         },
@@ -172,11 +185,18 @@ export const authSessionMachine = setup({
           target: 'authenticated.editor',
           actions: assign(({ context }) =>
             context.initialSession
-              ? buildHydratedPatch(
-                  hydrateOutcomeFromSession(context.initialSession),
-                  context.authProviders,
-                  context.hasServerAuthProviders
-                )
+              ? {
+                  ...buildHydratedPatch(
+                    hydrateOutcomeFromSession(context.initialSession, {
+                      capabilities: context.initialCapabilities,
+                      authProviders: context.initialAuthProviders,
+                    }),
+                    context.authProviders,
+                    context.hasServerAuthProviders
+                  ),
+                  initialCapabilities: undefined,
+                  initialAuthProviders: undefined,
+                }
               : {}
           ),
         },
@@ -185,11 +205,18 @@ export const authSessionMachine = setup({
           target: 'authenticated.viewer',
           actions: assign(({ context }) =>
             context.initialSession
-              ? buildHydratedPatch(
-                  hydrateOutcomeFromSession(context.initialSession),
-                  context.authProviders,
-                  context.hasServerAuthProviders
-                )
+              ? {
+                  ...buildHydratedPatch(
+                    hydrateOutcomeFromSession(context.initialSession, {
+                      capabilities: context.initialCapabilities,
+                      authProviders: context.initialAuthProviders,
+                    }),
+                    context.authProviders,
+                    context.hasServerAuthProviders
+                  ),
+                  initialCapabilities: undefined,
+                  initialAuthProviders: undefined,
+                }
               : {}
           ),
         },
@@ -198,18 +225,59 @@ export const authSessionMachine = setup({
           target: 'readOnlyInvite',
           actions: assign(({ context }) =>
             context.initialSession
-              ? buildHydratedPatch(
-                  hydrateOutcomeFromSession(context.initialSession),
-                  context.authProviders,
-                  context.hasServerAuthProviders
-                )
+              ? {
+                  ...buildHydratedPatch(
+                    hydrateOutcomeFromSession(context.initialSession, {
+                      capabilities: context.initialCapabilities,
+                      authProviders: context.initialAuthProviders,
+                    }),
+                    context.authProviders,
+                    context.hasServerAuthProviders
+                  ),
+                  initialCapabilities: undefined,
+                  initialAuthProviders: undefined,
+                }
               : {}
           ),
         },
         {
           guard: 'isInitialAnonymousSession',
           target: 'anonymous',
-          actions: [{ type: 'clearToAnonymous' }],
+          actions: assign(({ context }) => {
+            if (
+              context.initialSession != null &&
+              (context.initialCapabilities !== undefined || context.initialAuthProviders !== undefined)
+            ) {
+              return {
+                ...buildHydratedPatch(
+                  hydrateOutcomeFromSession(context.initialSession, {
+                    capabilities: context.initialCapabilities,
+                    authProviders: context.initialAuthProviders,
+                  }),
+                  context.authProviders,
+                  context.hasServerAuthProviders
+                ),
+                initialCapabilities: undefined,
+                initialAuthProviders: undefined,
+              };
+            }
+            return {
+              initialSession: undefined,
+              initialCapabilities: undefined,
+              initialAuthProviders: undefined,
+              pendingInviteToken: null,
+              inviteLabel: null,
+              email: null,
+              displayName: null,
+              role: null,
+              magicLinkResendCount: 0,
+              magicLinkNextPath: null,
+              magicLinkInviteToken: null,
+              authError: null,
+              authErrorDetail: null,
+              serverCapabilities: null,
+            };
+          }),
         },
       ],
       invoke: {
@@ -274,7 +342,12 @@ export const authSessionMachine = setup({
         },
         REFRESH_SESSION: {
           target: 'hydrating',
-          actions: assign(() => ({ hasExplicitSession: false, initialSession: undefined })),
+          actions: assign(() => ({
+            hasExplicitSession: false,
+            initialSession: undefined,
+            initialCapabilities: undefined,
+            initialAuthProviders: undefined,
+          })),
         },
       },
     },
@@ -295,7 +368,12 @@ export const authSessionMachine = setup({
         },
         REFRESH_SESSION: {
           target: 'hydrating',
-          actions: assign(() => ({ hasExplicitSession: false, initialSession: undefined })),
+          actions: assign(() => ({
+            hasExplicitSession: false,
+            initialSession: undefined,
+            initialCapabilities: undefined,
+            initialAuthProviders: undefined,
+          })),
         },
       },
     },
@@ -393,7 +471,12 @@ export const authSessionMachine = setup({
         ],
         REFRESH_SESSION: {
           target: 'hydrating',
-          actions: assign(() => ({ hasExplicitSession: false, initialSession: undefined })),
+          actions: assign(() => ({
+            hasExplicitSession: false,
+            initialSession: undefined,
+            initialCapabilities: undefined,
+            initialAuthProviders: undefined,
+          })),
         },
       },
     },
@@ -418,7 +501,12 @@ export const authSessionMachine = setup({
         ],
         REFRESH_SESSION: {
           target: '#authSession.hydrating',
-          actions: assign(() => ({ hasExplicitSession: false, initialSession: undefined })),
+          actions: assign(() => ({
+            hasExplicitSession: false,
+            initialSession: undefined,
+            initialCapabilities: undefined,
+            initialAuthProviders: undefined,
+          })),
         },
       },
     },
@@ -433,7 +521,12 @@ export const authSessionMachine = setup({
         },
         onError: {
           target: 'hydrating',
-          actions: assign(() => ({ hasExplicitSession: false, initialSession: undefined })),
+          actions: assign(() => ({
+            hasExplicitSession: false,
+            initialSession: undefined,
+            initialCapabilities: undefined,
+            initialAuthProviders: undefined,
+          })),
         },
       },
     },

@@ -532,7 +532,7 @@ describe('CloudflareEmailSender branch coverage', () => {
       magicLinkUrl: 'https://alder.test/auth/verify?token=abc',
       expiresMinutes: 15,
     });
-    expect(mimeNoAt).toContain('@familyloom.org>');
+    expect(mimeNoAt).toContain('@kinloom.org>');
     expect(mimeNoAt).toContain('Date: ');
 
     const mimeTrailingAt = buildMagicLinkMimeMessage({
@@ -543,7 +543,7 @@ describe('CloudflareEmailSender branch coverage', () => {
       expiresMinutes: 15,
       now: new Date('2026-11-26T12:00:00.000Z'),
     });
-    expect(mimeTrailingAt).toContain('@familyloom.org>');
+    expect(mimeTrailingAt).toContain('@kinloom.org>');
   });
 
   it('rethrows KinloomHttpError directly and handles non-Error throws, empty magicLinkUrl, and invalid error codes', async () => {
@@ -594,6 +594,47 @@ describe('CloudflareEmailSender branch coverage', () => {
           siteTitle: 'Alder Archive',
           magicLinkUrl: 'https://alder.test/verify?t=2',
           expiresMinutes: 15,
+        })
+      ).rejects.toMatchObject({ status: 502, code: 'EMAIL_DELIVERY_FAILED' });
+
+      // sendEmail: invalid custom headers skipped, non-object result returns {}, KinloomHttpError rethrown, generic error -> 502
+      const captured: unknown[] = [];
+      const nonObjectResultSender = new CloudflareEmailSender({
+        binding: {
+          async send(msg) {
+            captured.push(msg);
+            return null as unknown as { messageId: string };
+          },
+        },
+      });
+      const res = await nonObjectResultSender.sendEmail({
+        from: '',
+        to: 'reader@alder.test',
+        subject: 'Digest',
+        text: 'Hello',
+        html: '<p>Hello</p>',
+        headers: { 'Bad:Key': 'val', 'Space Key': 'val', '': 'val', 'X-Valid': 'ok' },
+      });
+      expect(res).toEqual({});
+      expect(captured).toHaveLength(1);
+
+      await expect(
+        rethrowSender.sendEmail({
+          from: 'noreply@kinloom.org',
+          to: 'reader@alder.test',
+          subject: 'Digest',
+          text: 'Hello',
+          html: '<p>Hello</p>',
+        })
+      ).rejects.toBe(httpErr);
+
+      await expect(
+        emptyCodeSender.sendEmail({
+          from: 'noreply@kinloom.org',
+          to: 'reader@alder.test',
+          subject: 'Digest',
+          text: 'Hello',
+          html: '<p>Hello</p>',
         })
       ).rejects.toMatchObject({ status: 502, code: 'EMAIL_DELIVERY_FAILED' });
     } finally {
@@ -652,7 +693,7 @@ describe('R2MediaStore, R2IncrementalPatchBundleCache, and CloudflareAssetHandle
 
   it('handles missing optional customMetadata etag/generated_at and lower-revision mutations in R2IncrementalPatchBundleCache', async () => {
     const siteConfig = createSyntheticSiteConfig();
-    const configHash = computeSiteConfigHash(siteConfig);
+    const configHash = computeSiteConfigHash(siteConfig, 'private');
     const clock = new FixedClock(new Date('2026-11-26T12:00:00.000Z'));
     const uploadedAt = new Date('2026-11-26T10:00:00.000Z');
     const serialized = JSON.stringify(
@@ -682,6 +723,7 @@ describe('R2MediaStore, R2IncrementalPatchBundleCache, and CloudflareAssetHandle
           customMetadata: {
             revision: '5',
             config_hash: configHash,
+            build_mode: 'private',
             // Intentionally omit etag and generated_at to exercise fallbacks
           },
         };
@@ -695,6 +737,7 @@ describe('R2MediaStore, R2IncrementalPatchBundleCache, and CloudflareAssetHandle
           customMetadata: {
             revision: '5',
             config_hash: configHash,
+            build_mode: 'private',
           },
         });
       },

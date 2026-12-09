@@ -164,7 +164,7 @@ test.describe('TreeFocusDrawer viewport positioning (#104)', () => {
 
       // Open drawer via keyboard Enter on a person node so test never depends on pan coordinates
       const targetNode = page
-        .locator('.tree-node-card[aria-label="Inspect Abraham Lincoln"]')
+        .locator('.tree-node-card[aria-label^="Abraham Lincoln"]')
         .or(page.locator('.tree-node-card'))
         .first();
       await targetNode.focus();

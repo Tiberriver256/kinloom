@@ -1,6 +1,6 @@
 {
   "name": "@kinloom/tokens",
-  "version": "0.135.1",
+  "version": "0.141.3",
   "type": "module",
   "sideEffects": [
     "**/*.css"

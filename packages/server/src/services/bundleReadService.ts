@@ -3,10 +3,12 @@ import {
   type BundleCache,
   type CachedBundleObject,
   type Clock,
+  type EntityLookupKey,
   type EntityPayload,
   type EntityReadStore,
   type EntityType,
   type ExtractedSnapshotCollections,
+  entityLookupCompositeKey,
   extractCollectionsFromSnapshot,
   filterMediaForPrivacy,
   type KinloomSiteConfig,
@@ -21,6 +23,7 @@ import {
   redactSingleRawPerson,
   resolveEffectiveLiving,
   type StoredEntityRow,
+  safeParseEntityPayload,
   sanitizeRawEventForWrite,
   serializeEventsYaml,
   serializeKinshipYaml,
@@ -31,6 +34,7 @@ import {
   serializeSourcesYaml,
   storedRecordToEntityPayload,
   toEntityPayload,
+  validateMediaForPrivacy,
 } from '@kinloom/core';
 import { matchesIfNoneMatch } from '../crypto.js';
 import { KinloomHttpError } from '../errors.js';
@@ -40,6 +44,7 @@ export interface BundleReadServiceDeps {
   bundleCache: BundleCache;
   clock: Clock;
   siteConfig: KinloomSiteConfig;
+  mode?: 'private' | 'public';
 }
 
 export type GetBundleResult =
@@ -104,12 +109,18 @@ export class BundleReadService {
   private readonly bundleCache: BundleCache;
   private readonly clock: Clock;
   private readonly siteConfig: KinloomSiteConfig;
+  private readonly mode: 'private' | 'public';
 
   constructor(deps: BundleReadServiceDeps) {
     this.repository = deps.repository;
     this.bundleCache = deps.bundleCache;
     this.clock = deps.clock;
     this.siteConfig = deps.siteConfig;
+    this.mode = deps.mode ?? 'private';
+  }
+
+  private get stripLivingPortraits(): boolean {
+    return this.mode === 'public' || this.siteConfig.privacy.stripLivingPortraits;
   }
 
   async getBundle(params: {
@@ -151,6 +162,11 @@ export class BundleReadService {
     return { status: 'hit', object: rebuilt };
   }
 
+  /**
+   * Reads a single entity record with living-person privacy pre-filtering applied against current
+   * effective living status using `this.mode` (`'private'` or `'public'`). Living-linked `media`
+   * entities fail closed with `404 NOT_FOUND` when portrait stripping is enabled.
+   */
   async getEntity(params: { entityType: EntityType; entityId: string }): Promise<{
     entity: EntityPayload;
     current_revision_id: RevisionId;
@@ -187,6 +203,11 @@ export class BundleReadService {
     };
   }
 
+  /**
+   * Lists revision records with `person`, `event`, and `media` `before_json`/`after_json` payloads
+   * pre-filtered against current effective living status using `this.mode` (`'private'` or
+   * `'public'`). Malformed legacy payloads fail closed by stripping sensitive fields.
+   */
   async listRevisions(query: RevisionQuery): Promise<{
     items: readonly RevisionRecord[];
     next_cursor: RevisionId | null;
@@ -200,23 +221,50 @@ export class BundleReadService {
 
     const batchIds: string[] = [];
     const seen = new Set<string>();
+    let needsLivingRedaction = false;
+    const mediaEventIds: string[] = [];
     for (const item of listed.items) {
       if (item.batch_id && !seen.has(item.batch_id)) {
         seen.add(item.batch_id);
         batchIds.push(item.batch_id);
       }
+      if (item.entity_type === 'person' || item.entity_type === 'event' || item.entity_type === 'media') {
+        needsLivingRedaction = true;
+        if (item.entity_type === 'media') {
+          for (const payload of [item.before_json, item.after_json]) {
+            const eventId = payload?.['event_id'];
+            if (typeof eventId === 'string' && eventId.length > 0) {
+              mediaEventIds.push(eventId);
+            }
+          }
+        }
+      }
     }
 
+    const [metaMap, livingIds, mediaEventsById] = await Promise.all([
+      batchIds.length > 0 && this.repository.listRevisionBatchesByIds
+        ? this.repository.listRevisionBatchesByIds(batchIds)
+        : Promise.resolve(null),
+      needsLivingRedaction ? this.repository.getLivingPersonIds() : Promise.resolve(null),
+      mediaEventIds.length > 0 && this.stripLivingPortraits
+        ? this.loadEventsForMediaIds(mediaEventIds)
+        : Promise.resolve(new Map<string, Pick<RawEvent, 'id' | 'participants'>>()),
+    ]);
+
     const batches: Record<string, RevisionBatchMeta> = {};
-    if (batchIds.length > 0 && this.repository.listRevisionBatchesByIds) {
-      const metaMap = await this.repository.listRevisionBatchesByIds(batchIds);
+    if (metaMap) {
       for (const [batchId, meta] of metaMap.entries()) {
         batches[batchId] = meta;
       }
     }
 
+    const items =
+      needsLivingRedaction && livingIds
+        ? this.redactRevisionItems(listed.items, livingIds, mediaEventsById)
+        : listed.items;
+
     return {
-      items: listed.items,
+      items,
       next_cursor: listed.next_cursor,
       batches,
     };
@@ -431,13 +479,166 @@ export class BundleReadService {
     };
   }
 
+  private async loadEventsForMediaIds(
+    eventIds: readonly string[]
+  ): Promise<Map<string, Pick<RawEvent, 'id' | 'participants'>>> {
+    const uniqueIds = [...new Set(eventIds.filter((id) => id.length > 0))];
+    const eventsById = new Map<string, Pick<RawEvent, 'id' | 'participants'>>();
+    if (uniqueIds.length === 0) {
+      return eventsById;
+    }
+
+    if (this.repository.getEntitiesBatch) {
+      const keys: EntityLookupKey[] = uniqueIds.map((entityId) => ({ entityType: 'event', entityId }));
+      const rows = await this.repository.getEntitiesBatch(keys);
+      for (const eventId of uniqueIds) {
+        const row = rows.get(entityLookupCompositeKey('event', eventId));
+        if (row && !('edge' in row)) {
+          const parsed = safeParseEntityPayload('event', row.data);
+          if (parsed.success) {
+            eventsById.set(parsed.data.id, { id: parsed.data.id, participants: parsed.data.participants });
+          }
+        }
+      }
+      return eventsById;
+    }
+
+    const rows = await Promise.all(uniqueIds.map((id) => this.repository.getEntity('event', id)));
+    for (const row of rows) {
+      if (row && !('edge' in row)) {
+        const parsed = safeParseEntityPayload('event', row.data);
+        if (parsed.success) {
+          eventsById.set(parsed.data.id, { id: parsed.data.id, participants: parsed.data.participants });
+        }
+      }
+    }
+    return eventsById;
+  }
+
+  private redactRevisionItems(
+    items: readonly RevisionRecord[],
+    livingIds: ReadonlySet<string>,
+    mediaEventsById: ReadonlyMap<string, Pick<RawEvent, 'id' | 'participants'>>
+  ): RevisionRecord[] {
+    const referenceYear = this.clock.currentYear();
+    return items.map((item) => {
+      if (item.entity_type !== 'person' && item.entity_type !== 'event' && item.entity_type !== 'media') {
+        return item;
+      }
+      const nextBefore = this.redactRevisionPayload(
+        item.entity_type,
+        item.entity_id,
+        item.before_json,
+        livingIds,
+        mediaEventsById,
+        referenceYear
+      );
+      const nextAfter = this.redactRevisionPayload(
+        item.entity_type,
+        item.entity_id,
+        item.after_json,
+        livingIds,
+        mediaEventsById,
+        referenceYear
+      );
+      if (nextBefore === item.before_json && nextAfter === item.after_json) {
+        return item;
+      }
+      return {
+        ...item,
+        before_json: nextBefore,
+        after_json: nextAfter,
+      };
+    });
+  }
+
+  private redactRevisionPayload(
+    entityType: 'person' | 'event' | 'media',
+    entityId: string,
+    payload: EntityPayload | null,
+    livingIds: ReadonlySet<string>,
+    mediaEventsById: ReadonlyMap<string, Pick<RawEvent, 'id' | 'participants'>>,
+    referenceYear: number
+  ): EntityPayload | null {
+    if (payload === null) {
+      return null;
+    }
+
+    if (entityType === 'person') {
+      const parsed = safeParseEntityPayload('person', payload);
+      const isCurrentlyLiving = livingIds.has(entityId) || (parsed.success && livingIds.has(parsed.data.id));
+      if (parsed.success) {
+        const candidate =
+          isCurrentlyLiving && !parsed.data.is_living ? { ...parsed.data, is_living: true } : parsed.data;
+        const redacted = redactSingleRawPerson(candidate, this.mode, {
+          privacy: this.siteConfig.privacy,
+          referenceYear,
+        });
+        return toEntityPayload(redacted);
+      }
+      // Fail closed on malformed legacy person payloads by omitting sensitive fields.
+      const safeCopy: EntityPayload = structuredClone(payload);
+      if (this.mode === 'public') {
+        safeCopy['full_name'] = 'Living';
+        safeCopy['given_name'] = 'Living';
+        safeCopy['surname'] = '';
+        safeCopy['alt_names'] = [];
+        safeCopy['death_edtf'] = '';
+      }
+      safeCopy['birth_edtf'] = '';
+      safeCopy['portrait_url'] = null;
+      safeCopy['thumb_url'] = null;
+      delete safeCopy['pronunciation'];
+      return safeCopy;
+    }
+
+    if (entityType === 'event') {
+      const parsed = safeParseEntityPayload('event', payload);
+      if (parsed.success) {
+        const sanitized = sanitizeRawEventForWrite(parsed.data, livingIds, this.siteConfig.privacy);
+        return toEntityPayload(sanitized);
+      }
+      // Fail closed on malformed legacy event payloads by omitting sensitive fields.
+      const safeCopy: EntityPayload = structuredClone(payload);
+      safeCopy['edtf_date'] = '';
+      safeCopy['place_id'] = null;
+      safeCopy['summary'] = 'Living relative record (location and exact date omitted).';
+      delete safeCopy['photo_url'];
+      delete safeCopy['photo_placeholder_caption'];
+      if (Array.isArray(safeCopy['sources'])) {
+        safeCopy['sources'] = [];
+      }
+      return safeCopy;
+    }
+
+    if (!this.stripLivingPortraits) {
+      return payload;
+    }
+    const parsed = safeParseEntityPayload('media', payload);
+    if (parsed.success) {
+      const check = validateMediaForPrivacy(parsed.data, livingIds, mediaEventsById);
+      if (check.ok) {
+        return payload;
+      }
+    }
+    // Fail closed for living-linked or malformed media revision payloads.
+    const redactedMedia: EntityPayload = { redacted: true };
+    if (typeof payload['id'] === 'string') {
+      redactedMedia['id'] = payload['id'];
+    }
+    if (typeof payload['kind'] === 'string') {
+      redactedMedia['kind'] = payload['kind'];
+    }
+    return redactedMedia;
+  }
+
   private async redactEntityForRead(
     entityType: Exclude<EntityType, 'kinship_edge'>,
     rawData: EntityPayload
   ): Promise<EntityPayload> {
     if (entityType === 'person') {
       const parsed = parseEntityPayload('person', rawData);
-      const redacted = redactSingleRawPerson(parsed, 'private', {
+      const redacted = redactSingleRawPerson(parsed, this.mode, {
         privacy: this.siteConfig.privacy,
         referenceYear: this.clock.currentYear(),
       });
@@ -448,6 +649,18 @@ export class BundleReadService {
       const livingIds = await this.repository.getLivingPersonIds();
       const sanitized = sanitizeRawEventForWrite(parsed, livingIds, this.siteConfig.privacy);
       return toEntityPayload(sanitized);
+    }
+    if (entityType === 'media') {
+      const parsed = parseEntityPayload('media', rawData);
+      if (this.stripLivingPortraits) {
+        const livingIds = await this.repository.getLivingPersonIds();
+        const eventsById = parsed.event_id ? await this.loadEventsForMediaIds([parsed.event_id]) : undefined;
+        const check = validateMediaForPrivacy(parsed, livingIds, eventsById);
+        if (!check.ok) {
+          throw new KinloomHttpError(404, 'NOT_FOUND', `Entity media/${parsed.id} was not found.`);
+        }
+      }
+      return toEntityPayload(parsed);
     }
     return structuredClone(rawData);
   }

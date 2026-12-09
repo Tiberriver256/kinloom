@@ -80,7 +80,8 @@ export const PersonMediaLightboxHeader: React.FC<PersonMediaLightboxHeaderProps>
                 onStepGallery('prev');
               }}
             >
-              ←<span className={cx(mediaGalleryStyles, 'media-lightbox-btn-text')}> Prev</span>
+              <span aria-hidden="true">←</span>
+              <span className={cx(mediaGalleryStyles, 'media-lightbox-btn-text')}> Prev</span>
             </button>
             <button
               type="button"
@@ -90,7 +91,8 @@ export const PersonMediaLightboxHeader: React.FC<PersonMediaLightboxHeaderProps>
                 onStepGallery('next');
               }}
             >
-              <span className={cx(mediaGalleryStyles, 'media-lightbox-btn-text')}>Next </span>→
+              <span className={cx(mediaGalleryStyles, 'media-lightbox-btn-text')}>Next </span>
+              <span aria-hidden="true">→</span>
             </button>
           </>
         )}

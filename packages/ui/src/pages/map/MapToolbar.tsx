@@ -274,12 +274,7 @@ const MapToolbarFiltersPanel: React.FC<MapToolbarFiltersPanelProps> = ({
   >
     <div className={cx(mapStyles, 'map-filters-sheet-header')}>
       <span className={cx(mapStyles, 'map-filters-sheet-title')}>Filters &amp; Stages</span>
-      <button
-        type="button"
-        className={cx(mapStyles, 'map-filters-sheet-close')}
-        aria-label="Close map filters"
-        onClick={onClosePanel}
-      >
+      <button type="button" className={cx(mapStyles, 'map-filters-sheet-close')} onClick={onClosePanel}>
         Done
       </button>
     </div>
@@ -288,7 +283,6 @@ const MapToolbarFiltersPanel: React.FC<MapToolbarFiltersPanelProps> = ({
       <span className={cx(mapStyles, 'map-trace-label-text')}>Trace:</span>
       <select
         className={joinClasses(cx(controlStyles, 'pill-btn'), cx(mapStyles, 'map-trace-select'))}
-        aria-label={KINLOOM_VOCABULARY.map.filterByPersonAria}
         value={selectedPersonId}
         onChange={(event) => {
           onSelectPersonId(event.target.value);
@@ -307,7 +301,6 @@ const MapToolbarFiltersPanel: React.FC<MapToolbarFiltersPanelProps> = ({
       <span className={cx(mapStyles, 'map-trace-label-text')}>Stage:</span>
       <select
         className={joinClasses(cx(controlStyles, 'pill-btn'), cx(mapStyles, 'map-stage-select'))}
-        aria-label="Filter migration map by stage"
         value={selectedEraId}
         onChange={(event) => {
           onSelectEraId(event.target.value);

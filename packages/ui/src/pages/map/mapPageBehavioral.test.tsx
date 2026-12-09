@@ -508,9 +508,7 @@ describe('MapPage behavioral migration journey flows, URL sync, optical Play ico
     await flushUi();
 
     // Deep link ?era=seaboard selects seaboard stage and opens first stop with curly apostrophes + DMS coords
-    const stageSelect = container.querySelector<HTMLSelectElement>(
-      'select[aria-label="Filter migration map by stage"]'
-    );
+    const stageSelect = container.querySelector<HTMLSelectElement>('[data-map-stage-label="true"] select');
     expect(stageSelect?.value).toBe('seaboard');
     expect(container.textContent).toContain('Henry’s birth at St. Andrew’s Parish');
     expect(container.textContent).toContain(`42°39'00"N, 73°45'00"W`);
@@ -540,9 +538,7 @@ describe('MapPage behavioral migration journey flows, URL sync, optical Play ico
     expect(container.querySelector('[data-testid="map-url"]')?.textContent).toBe('/map');
 
     // Filter by person select -> serializes slug into ?person=henry-alder
-    const personSelect = container.querySelector<HTMLSelectElement>(
-      'select[aria-label="Filter migration map by person"]'
-    );
+    const personSelect = container.querySelector<HTMLSelectElement>('[data-map-trace-label="true"] select');
     expect(personSelect).not.toBeNull();
     if (personSelect) {
       setSelectValue(personSelect, 'per_henry');
@@ -742,9 +738,7 @@ describe('MapPage behavioral migration journey flows, URL sync, optical Play ico
     expect(host.querySelector('fieldset[aria-label="Filter migration map by era"]')).toBeNull();
     expect(host.querySelector('button[aria-haspopup="menu"]')).toBeNull();
 
-    const stageSelect = host.querySelector<HTMLSelectElement>(
-      'select[aria-label="Filter migration map by stage"]'
-    );
+    const stageSelect = host.querySelector<HTMLSelectElement>('[data-map-stage-label="true"] select');
     expect(stageSelect).not.toBeNull();
     expect([...(stageSelect?.options ?? [])].map((o) => o.textContent)).toEqual([
       'All Stages (69)',
@@ -803,7 +797,9 @@ describe('MapPage behavioral migration journey flows, URL sync, optical Play ico
       filtersTrigger?.click();
     });
     await flushUi();
-    const doneBtn = host.querySelector<HTMLButtonElement>('button[aria-label="Close map filters"]');
+    const doneBtn = [...host.querySelectorAll<HTMLButtonElement>('button')].find(
+      (b) => b.textContent?.trim() === 'Done'
+    );
     act(() => {
       doneBtn?.click();
     });
@@ -857,7 +853,7 @@ describe('MapPage behavioral migration journey flows, URL sync, optical Play ico
       );
       await flushUi();
       expect(mapInstances.length).toBeGreaterThanOrEqual(1);
-      expect(container.querySelector('select[aria-label="Filter migration map by stage"]')).not.toBeNull();
+      expect(container.querySelector('[data-map-stage-label="true"] select')).not.toBeNull();
     } finally {
       document.documentElement.removeAttribute('data-theme');
     }

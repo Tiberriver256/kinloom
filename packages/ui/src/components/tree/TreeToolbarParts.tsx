@@ -241,7 +241,6 @@ export const TreeToolbarFiltersPanel: React.FC<TreeToolbarFiltersPanelProps> = (
       <button
         type="button"
         className={cx(treeToolbarStyles, 'tree-filters-sheet-close')}
-        aria-label="Close filters and trace"
         onClick={onCloseMobileFiltersToTrigger}
       >
         Done

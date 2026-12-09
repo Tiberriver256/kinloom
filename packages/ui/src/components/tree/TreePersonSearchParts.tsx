@@ -292,7 +292,6 @@ export const TreePersonSearchMobile: React.FC<TreePersonSearchMobileProps> = ({
               cx(controlStyles, 'pill-btn'),
               cx(treeToolbarStyles, 'tree-search-mobile-close')
             )}
-            aria-label="Close person search"
             onClick={onCloseMobile}
           >
             Done
