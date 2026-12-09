@@ -10,6 +10,7 @@
  *   duplicate-event warnings).
  */
 
+import { extractUpcomingMilestones, type UpcomingDigestMilestone } from '../calendar/extractMilestones.js';
 import { fastLocaleCompare } from '../fastCompare.js';
 import {
   type CompiledLivingNameMatcher,
@@ -179,6 +180,7 @@ export interface CompiledWeeklyDigest {
   readonly excluded_items: readonly DigestExcludedItem[];
   readonly held_unreviewed_batches: readonly HeldUnreviewedBatch[];
   readonly duplicate_event_warnings: readonly DuplicateEventWarning[];
+  readonly upcomingMilestones?: readonly UpcomingDigestMilestone[];
 }
 
 const FOLD_PUNCTUATION_RE = /['’‘`\-–—_/]+/g;
@@ -1559,6 +1561,18 @@ export function compileWeeklyDigest(input: CompileWeeklyDigestInput): CompiledWe
 
   const totalSubstantiveItems = clearedItems.length;
 
+  const parsedWindowEndMs = Date.parse(input.windowEnd);
+  const upcomingMilestones = Number.isFinite(parsedWindowEndMs)
+    ? extractUpcomingMilestones({
+        people: input.rawPeople,
+        events: input.rawEvents ?? [],
+        privacy: input.siteConfig.privacy,
+        referenceYear: input.referenceYear,
+        fromDate: new Date(parsedWindowEndMs),
+        windowDays: 14,
+      })
+    : [];
+
   return {
     subject,
     subjectFallbackUsed,
@@ -1574,5 +1588,6 @@ export function compileWeeklyDigest(input: CompileWeeklyDigestInput): CompiledWe
     excluded_items,
     held_unreviewed_batches,
     duplicate_event_warnings,
+    upcomingMilestones,
   };
 }

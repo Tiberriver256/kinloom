@@ -4,6 +4,7 @@ import { EmptyStateNotice } from '../../components/Atoms.js';
 import wikiChromeStyles from '../../components/wiki/WikiChrome.module.css';
 import wikiFormStyles from '../../components/wiki/WikiForms.module.css';
 import wikiPanelStyles from '../../components/wiki/WikiPanels.module.css';
+import { buildAccessibleName } from '../../lib/accessibleName.js';
 import { cx, joinClasses } from '../../lib/cx.js';
 import controlStyles from '../../styles/Controls.module.css';
 import layoutStyles from '../../styles/Layout.module.css';
@@ -83,7 +84,6 @@ export const AgentTokensSection: React.FC<AgentTokensSectionProps> = ({
         <span className={cx(wikiFormStyles, 'wiki-field-label')}>Permission scope</span>
         <select
           className={joinClasses(cx(wikiFormStyles, 'wiki-input'), cx(navStyles, 'admin-mobile-input'))}
-          aria-label="Agent token scope"
           value={tokenScope}
           onChange={(e) => {
             onTokenScopeChange(e.target.value as AgentTokenScope);
@@ -209,7 +209,10 @@ export const AgentTokensSection: React.FC<AgentTokensSectionProps> = ({
                         <button
                           type="button"
                           className={cx(navStyles, 'admin-id-copy-btn')}
-                          aria-label={`Copy token ID for ${tok.label}`}
+                          aria-label={buildAccessibleName(
+                            isIdCopied ? 'Copied' : 'Copy ID',
+                            `token ID for ${tok.label}`
+                          )}
                           title={tok.token_id}
                           onClick={() => {
                             onCopyText(copyTokenKey, tok.token_id);

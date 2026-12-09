@@ -250,6 +250,7 @@ export type {
   ArchiveDataLoader,
   ArchiveDataProviderProps,
   ArchiveSession,
+  InitialAuthState,
 } from './context/ArchiveDataContext.js';
 // Contexts & Hooks
 export {
@@ -274,6 +275,8 @@ export type {
   UseRovingTabIndexResult,
 } from './hooks/keyboardNav.js';
 export { useRovingTabIndex } from './hooks/keyboardNav.js';
+export type { UseDocumentTitleOptions } from './hooks/useDocumentTitle.js';
+export { formatDocumentTitle, useDocumentTitle } from './hooks/useDocumentTitle.js';
 export type { ThemePreferenceState } from './hooks/useThemePreference.js';
 export {
   applyThemeToDocument,

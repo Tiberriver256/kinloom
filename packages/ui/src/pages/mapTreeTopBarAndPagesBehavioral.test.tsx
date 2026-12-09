@@ -824,7 +824,9 @@ describe('Map, Tree, TopBar, Context, Telemetry, NarrativeAudio, and Pages behav
     await flushUi();
 
     // Early-loss chip click + keyboard Enter/Space
-    const earlyChip = container.querySelector<SVGGElement>('[aria-label="Inspect Thomas Alder"]');
+    const earlyChip = container.querySelector<SVGGElement>(
+      '.tree-diagram-early-chip[aria-label*="Thomas Alder"]'
+    );
     expect(earlyChip).toBeTruthy();
     act(() => {
       earlyChip?.dispatchEvent(new MouseEvent('click', { bubbles: true }));

@@ -25,13 +25,16 @@ export type { BundlePatchMutation, PatchCompiledBundleOptions } from './patch/pa
  * @remarks
  * Pure function that never mutates `previousBundle`. Re-evaluates living-person privacy,
  * affected media, place ancestors, derived person stats, and residence spans for touched
- * entities before returning the updated bundle.
+ * entities before returning the updated bundle. When patching an already-redacted `'public'`
+ * bundle, pass `options.livingNames` from raw storage (or rebuild with {@link compileArchive})
+ * so newly created or updated narratives, sources, and events can scrub pre-existing living
+ * names whose `full_name` in `previousBundle.people` is already `'Living'`.
  *
  * @param previousBundle - Existing compiled archive bundle.
  * @param mutations - Ordered list of entity create, update, or delete mutations.
  * @param siteConfig - Active {@link KinloomSiteConfig} supplying privacy and branch rules.
  * @param mode - Target archive visibility mode (`'public'` or `'private'`).
- * @param options - Optional `generatedAt` timestamp and `referenceYear` overrides.
+ * @param options - Optional `generatedAt`, `referenceYear`, `legacyContainerSourceIds`, and `livingNames` overrides.
  * @returns New compiled {@link ArchiveBundle} reflecting all mutations.
  */
 export function patchCompiledBundle(
@@ -85,6 +88,8 @@ export function patchCompiledBundle(
   for (const m of mutations) {
     applyPatchMutation(state, m);
   }
+
+  state.finalizeCollections();
 
   reconcileNewlyLivingEntities(state);
   reconcileAffectedMedia(state);

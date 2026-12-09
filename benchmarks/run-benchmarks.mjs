@@ -823,6 +823,68 @@ async function main() {
     })
   );
 
+  // 4b. Incremental patchCompiledBundle (100 reordering event date edits across private + public)
+  const reorderingEventMutations = [];
+  for (let k = 0; k < 100; k += 1) {
+    const targetEvent = dataset.events[k * 20];
+    reorderingEventMutations.push({
+      revision_id: 200 + k,
+      entity_type: 'event',
+      entity_id: targetEvent.id,
+      action: 'update',
+      before_json: targetEvent,
+      after_json: {
+        ...targetEvent,
+        edtf_date: `${1800 + ((k * 7) % 120)}-06-15`,
+      },
+      has_primary_source: true,
+    });
+  }
+  results.push(
+    await measureAsync('core.patch_compiled_bundle_reordering_events', '@kinloom/core', 2, 7, () => {
+      patchCompiledBundle(compiledPrivate.bundle, reorderingEventMutations, dataset.siteConfig, 'private', {
+        generatedAt: '2026-11-27T01:00:00.000Z',
+        referenceYear: 2026,
+      });
+      patchCompiledBundle(compiledPublic.bundle, reorderingEventMutations, dataset.siteConfig, 'public', {
+        generatedAt: '2026-11-27T01:00:00.000Z',
+        referenceYear: 2026,
+      });
+    })
+  );
+
+  // 4c. Incremental patchCompiledBundle (100 kinship inserts across private + public)
+  const kinshipInsertMutations = [];
+  for (let k = 0; k < 100; k += 1) {
+    const edge = {
+      from: dataset.people[k].id,
+      to: dataset.people[k + 200].id,
+      relation: 'child',
+      family_xref: `@F_BENCH_INS_${k}@`,
+    };
+    kinshipInsertMutations.push({
+      revision_id: 350 + k,
+      entity_type: 'kinship_edge',
+      entity_id: deriveKinshipEdgeId(edge),
+      action: 'create',
+      before_json: null,
+      after_json: edge,
+      has_primary_source: true,
+    });
+  }
+  results.push(
+    await measureAsync('core.patch_compiled_bundle_kinship_inserts', '@kinloom/core', 2, 7, () => {
+      patchCompiledBundle(compiledPrivate.bundle, kinshipInsertMutations, dataset.siteConfig, 'private', {
+        generatedAt: '2026-11-27T01:00:00.000Z',
+        referenceYear: 2026,
+      });
+      patchCompiledBundle(compiledPublic.bundle, kinshipInsertMutations, dataset.siteConfig, 'public', {
+        generatedAt: '2026-11-27T01:00:00.000Z',
+        referenceYear: 2026,
+      });
+    })
+  );
+
   // 5. Server + Worker D1/R2 batch submit & incremental R2 bundle sync (Miniflare)
   const mf = new Miniflare({
     modules: true,

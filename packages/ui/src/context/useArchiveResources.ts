@@ -11,6 +11,7 @@ export interface UseArchiveResourcesParams {
   readonly resolvedDataSource: ArchiveDataSource;
   readonly initialBundle: ArchiveBundle | null;
   readonly initialReadings: ReadingsBundle | null;
+  readonly initialPronunciations?: Readonly<Record<string, Pronunciation>> | undefined;
   readonly sessionHydrating: boolean;
   readonly blockedByPrivateGate: boolean;
   readonly capabilities: CoreArchiveCapabilities;
@@ -35,6 +36,7 @@ export function useArchiveResources({
   resolvedDataSource,
   initialBundle,
   initialReadings,
+  initialPronunciations,
   sessionHydrating,
   blockedByPrivateGate,
   capabilities,
@@ -48,14 +50,23 @@ export function useArchiveResources({
   const [readings, setReadings] = useState<ReadingsBundle | null>(initialReadings);
   const [readingsLoading, setReadingsLoading] = useState(false);
   const [readingsError, setReadingsError] = useState<string | null>(null);
-  const [livePronunciations, setLivePronunciations] = useState<Record<string, Pronunciation>>({});
-  const [archiveLoadedOverHttp, setArchiveLoadedOverHttp] = useState(false);
+  const [livePronunciations, setLivePronunciations] = useState<Record<string, Pronunciation>>(() =>
+    initialPronunciations ? { ...initialPronunciations } : {}
+  );
 
   const readingsFetchedRef = useRef(initialReadings !== null);
   const etagRef = useRef<string | null>(null);
   const hasBundleRef = useRef(initialBundle !== null);
+  const hasHydratedPronunciationsRef = useRef(initialPronunciations !== undefined);
   const readingsGenerationRef = useRef(0);
   const mountedRef = useRef(true);
+
+  useEffect(() => {
+    if (initialPronunciations !== undefined) {
+      hasHydratedPronunciationsRef.current = true;
+      setLivePronunciations({ ...initialPronunciations });
+    }
+  }, [initialPronunciations]);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -79,6 +90,8 @@ export function useArchiveResources({
     setReadingsLoading(false);
     setReadingsError(null);
     readingsFetchedRef.current = false;
+    hasHydratedPronunciationsRef.current = false;
+    setLivePronunciations({});
   }, []);
 
   const reloadArchive = useCallback(() => {
@@ -140,7 +153,6 @@ export function useArchiveResources({
         etagRef.current = result.etag;
         setEtag(result.etag);
         setBundle(result.bundle);
-        setArchiveLoadedOverHttp(true);
         setLoading(false);
       })
       .catch((error_: unknown) => {
@@ -155,23 +167,26 @@ export function useArchiveResources({
     };
   }, [resolvedDataSource, initialBundle, reloadTick, sessionHydrating, blockedByPrivateGate]);
 
-  // Quietly load readings once archive is ready so dynamic readableSourceIds
-  // populate without hardcoding any source IDs in code.
+  // Load readings in parallel with the archive bundle once session hydration settles
+  // and the visitor is not blocked by the private archive gate.
   useEffect(() => {
-    if (!loading && bundle && !readingsFetchedRef.current) {
-      if (capabilities.hasReadings === false) {
-        readingsFetchedRef.current = true;
-        return;
-      }
-      ensureReadings();
+    if (sessionHydrating || blockedByPrivateGate || readingsFetchedRef.current) {
+      return;
     }
-  }, [loading, bundle, capabilities.hasReadings, ensureReadings]);
+    if (capabilities.hasReadings === false) {
+      return;
+    }
+    ensureReadings();
+  }, [sessionHydrating, blockedByPrivateGate, capabilities.hasReadings, ensureReadings]);
 
-  // Fetch live pronunciation overrides through the ArchiveDataSource port when available.
-  // Fails silently in static/offline mode.
+  // Fetch live pronunciation overrides through the ArchiveDataSource port when available
+  // and not already pre-hydrated from bootstrap. Fails silently in static/offline mode.
   // biome-ignore lint/correctness/useExhaustiveDependencies: re-fetch live pronunciations when reloadTick increments
   useEffect(() => {
-    if ((!capabilities.canEdit && !archiveLoadedOverHttp) || !resolvedDataSource.loadPronunciations) {
+    if (sessionHydrating || blockedByPrivateGate || !resolvedDataSource.loadPronunciations) {
+      return;
+    }
+    if (hasHydratedPronunciationsRef.current && reloadTick === 0) {
       return;
     }
     const controller = new AbortController();
@@ -190,7 +205,7 @@ export function useArchiveResources({
       cancelled = true;
       controller.abort();
     };
-  }, [resolvedDataSource, capabilities.canEdit, archiveLoadedOverHttp, reloadTick]);
+  }, [resolvedDataSource, sessionHydrating, blockedByPrivateGate, reloadTick]);
 
   return {
     bundle,

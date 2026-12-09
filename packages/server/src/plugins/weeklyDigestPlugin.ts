@@ -23,7 +23,11 @@ import {
   isDueForScheduledDigest,
   processDigestRunChunk,
 } from './weeklyDigest/deliveryEngine.js';
-import { renderWeeklyDigestEmail } from './weeklyDigest/emailTemplate.js';
+import {
+  DISPLAY_NAME_PLACEHOLDER,
+  renderWeeklyDigestEmail,
+  UNSUBSCRIBE_URL_PLACEHOLDER,
+} from './weeklyDigest/emailTemplate.js';
 import {
   WEEKLY_DIGEST_DB_NAMESPACE,
   WEEKLY_DIGEST_PLUGIN_ID,
@@ -344,7 +348,8 @@ export function createWeeklyDigestPlugin(options: WeeklyDigestPluginOptions = {}
       siteTitle: siteConfig.site.title,
       siteOrigin,
       archiveMode: mode,
-      unsubscribeUrl: '{{UNSUBSCRIBE_URL}}',
+      displayName: DISPLAY_NAME_PLACEHOLDER,
+      unsubscribeUrl: UNSUBSCRIBE_URL_PLACEHOLDER,
       replyToEmail: settings.replyToEmail,
     });
 
