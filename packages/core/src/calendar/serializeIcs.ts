@@ -112,7 +112,12 @@ function extractUidHost(siteOrigin: string): string {
 }
 
 function normalizeOrigin(siteOrigin: string): string {
-  return siteOrigin.trim().replace(/\/+$/, '');
+  const trimmed = siteOrigin.trim();
+  let end = trimmed.length;
+  while (end > 0 && trimmed.charCodeAt(end - 1) === 47) {
+    end -= 1;
+  }
+  return end === trimmed.length ? trimmed : trimmed.slice(0, end);
 }
 
 function buildCanonicalUrl(origin: string, canonicalPath: string): string {

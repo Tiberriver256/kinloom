@@ -360,9 +360,43 @@ function renderSectionHtml(section: MutableSection, canonicalOrigin: string): st
   ].join('');
 }
 
-const SALUTATION_HTML_PLACEHOLDER_RE =
-  /<p\b[^>]*data-digest-salutation="true"[^>]*>Hi \{\{DISPLAY_NAME\}\},<\/p>/g;
+const SALUTATION_HTML_SUFFIX = `>Hi ${DISPLAY_NAME_PLACEHOLDER},</p>`;
+const SALUTATION_ATTR = 'data-digest-salutation="true"';
 const SALUTATION_TEXT_PLACEHOLDER_RE = /Hi \{\{DISPLAY_NAME\}\},\r?\n(?:\r?\n)?/g;
+
+function stripSalutationPlaceholderHtml(html: string): string {
+  let result = '';
+  let cursor = 0;
+
+  while (cursor < html.length) {
+    const suffixIndex = html.indexOf(SALUTATION_HTML_SUFFIX, cursor);
+    if (suffixIndex === -1) {
+      result += html.slice(cursor);
+      break;
+    }
+
+    const segment = html.slice(cursor, suffixIndex);
+    const openRel = segment.lastIndexOf('<p');
+    const nextChar = openRel >= 0 ? segment.charCodeAt(openRel + 2) : -1;
+    const isWordBoundary =
+      nextChar === 32 || nextChar === 9 || nextChar === 10 || nextChar === 13 || nextChar === 12;
+
+    if (
+      openRel >= 0 &&
+      isWordBoundary &&
+      segment.indexOf('>', openRel) === -1 &&
+      segment.indexOf(SALUTATION_ATTR, openRel) !== -1
+    ) {
+      result += segment.slice(0, openRel);
+    } else {
+      result += segment + SALUTATION_HTML_SUFFIX;
+    }
+
+    cursor = suffixIndex + SALUTATION_HTML_SUFFIX.length;
+  }
+
+  return result;
+}
 
 /**
  * Substitutes `{{DISPLAY_NAME}}` in frozen HTML and plain-text digest templates.
@@ -377,7 +411,7 @@ export function applyRecipientSalutation(params: {
   const trimmed = params.displayName?.trim() ?? '';
   if (trimmed.length === 0) {
     return {
-      html: params.html.replace(SALUTATION_HTML_PLACEHOLDER_RE, ''),
+      html: stripSalutationPlaceholderHtml(params.html),
       text: params.text.replace(SALUTATION_TEXT_PLACEHOLDER_RE, ''),
     };
   }
