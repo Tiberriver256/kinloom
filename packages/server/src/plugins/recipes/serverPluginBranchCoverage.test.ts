@@ -614,4 +614,424 @@ describe('Recipes serverPlugin permission helpers and HTTP error/edge branches',
       })
     ).toMatchObject({ recipe_count: 0 });
   });
+
+  it('covers whitespace segments, multipart field types, anonymous reads, error causes, invalid settings fallback, and repo race 404s', async () => {
+    const siteConfig = makeSiteConfig();
+    const ports = createInMemoryServerPorts(siteConfig);
+    await ports.repository.upsertUser({
+      email: 'admin@archive.example',
+      display_name: 'Admin',
+      role: 'admin',
+      added_by: 'system',
+      added_at: '2026-11-27T10:00:00.000Z',
+      last_login_at: '2026-11-27T10:00:00.000Z',
+    });
+    await ports.repository.commitAtomicMutations({
+      batch_id: null,
+      author: { author_id: 'seed', author_name: 'Seed', author_type: 'system_seed' },
+      nowIso: '2026-11-27T12:00:00.000Z',
+      operations: [
+        {
+          entity_type: 'person',
+          entity_id: 'p-sidney',
+          slug: 'sidney-jones',
+          action: 'create',
+          expected_parent_revision_id: null,
+          summary: 'Seed Sidney',
+          has_primary_source: true,
+          before_json: null,
+          after_json: toEntityPayload({
+            id: 'p-sidney',
+            slug: 'sidney-jones',
+            full_name: 'Sidney Jones',
+            given_name: 'Sidney',
+            surname: 'Jones',
+            alt_names: [],
+            sex: 'M',
+            is_living: false,
+            lineage_group: 'direct',
+            birth_edtf: '1880',
+            death_edtf: '1950',
+            portrait_url: null,
+          }),
+        },
+      ],
+    });
+
+    // Store invalid/out-of-range plugin settings so mergeRecipesSettings falls back to defaults
+    await ports.pluginSettingsStore?.savePluginSettings({
+      pluginId: 'kinloom-recipes',
+      values: {
+        create_edit_min_role: 'invalid',
+        upload_min_role: 'invalid',
+        star_min_role: 'invalid',
+        comment_min_role: 'invalid',
+        max_photo_mb: 999,
+        max_photos_per_recipe: 0,
+        show_home_widget: 'not-a-bool' as unknown as boolean,
+      },
+      secretMutations: [],
+      updatedBy: 'admin@archive.example',
+      updatedAt: '2026-11-27T12:00:00.000Z',
+    });
+
+    const repo = new InMemoryRecipesRepository();
+    const plugin = createRecipesServerPlugin({
+      repository: repo,
+      readMinRole: 'public',
+    });
+    const server = createKinloomServer({
+      siteConfig,
+      ports: { ...ports, plugins: [plugin] },
+      sessionSecret: SESSION_SECRET,
+    });
+
+    const adminCookie = await createCookie(
+      ports.clock as FixedClock,
+      'admin@archive.example',
+      'admin',
+      'Admin'
+    );
+    const adminHeaders = {
+      cookie: adminCookie,
+      origin: 'https://archive.example',
+      'content-type': 'application/json',
+    };
+
+    // Create a recipe attributed to Sidney Jones
+    const createRes = await server.fetch(
+      new Request(`https://archive.example${RECIPES_API_PREFIX}`, {
+        method: 'POST',
+        headers: adminHeaders,
+        body: JSON.stringify({ title: 'Sourdough', slug: 'sourdough', attributed_person_id: 'p-sidney' }),
+      })
+    );
+    expect(createRes.status).toBe(201);
+
+    // Anonymous reads covering viewerActorKey === null branches
+    expect(
+      (await server.fetch(new Request(`https://archive.example${RECIPES_API_PREFIX}?favorites=1`))).status
+    ).toBe(200);
+    expect(
+      (await server.fetch(new Request(`https://archive.example${RECIPES_API_PREFIX}/by-person/p-sidney`)))
+        .status
+    ).toBe(200);
+    expect(
+      (await server.fetch(new Request(`https://archive.example${RECIPES_API_PREFIX}/sourdough`))).status
+    ).toBe(200);
+
+    // Whitespace-encoded segments across GET/POST/PATCH/DELETE -> 404/400
+    const whitespaceCases: Array<{ method: string; path: string; expected: number; body?: string }> = [
+      { method: 'GET', path: '/photos/%20', expected: 404 },
+      { method: 'GET', path: '/%20/photos/p1', expected: 404 },
+      { method: 'GET', path: '/no-such-recipe/photos/p1', expected: 404 },
+      { method: 'GET', path: '/by-person/%20', expected: 400 },
+      { method: 'GET', path: '/%20/comments', expected: 404 },
+      { method: 'GET', path: '/%20', expected: 404 },
+      { method: 'PATCH', path: '/%20', expected: 404, body: '{}' },
+      { method: 'POST', path: '/%20/comments', expected: 404, body: JSON.stringify({ body_md: 'x' }) },
+      { method: 'POST', path: '/%20/star', expected: 404 },
+      { method: 'POST', path: '/%20/photos', expected: 404 },
+      {
+        method: 'POST',
+        path: '/%20/photos/reorder',
+        expected: 404,
+        body: JSON.stringify({ photo_ids: ['p1'] }),
+      },
+      {
+        method: 'PATCH',
+        path: '/%20/comments/c1',
+        expected: 404,
+        body: JSON.stringify({ body_md: 'x' }),
+      },
+      {
+        method: 'PATCH',
+        path: '/sourdough/comments/%20',
+        expected: 404,
+        body: JSON.stringify({ body_md: 'x' }),
+      },
+      { method: 'PATCH', path: '/%20/photos/p1', expected: 404, body: '{}' },
+      { method: 'DELETE', path: '/%20/star', expected: 404 },
+      { method: 'DELETE', path: '/%20', expected: 404 },
+      { method: 'DELETE', path: '/%20/comments/c1', expected: 404 },
+      { method: 'DELETE', path: '/sourdough/comments/%20', expected: 404 },
+      { method: 'DELETE', path: '/%20/photos/p1', expected: 404 },
+    ];
+    for (const tc of whitespaceCases) {
+      const res = await server.fetch(
+        new Request(`https://archive.example${RECIPES_API_PREFIX}${tc.path}`, {
+          method: tc.method,
+          ...(tc.method === 'GET' ? {} : { headers: adminHeaders }),
+          ...(tc.body ? { body: tc.body } : {}),
+        })
+      );
+      expect(res.status, `${tc.method} ${tc.path}`).toBe(tc.expected);
+    }
+
+    // Multipart upload field validation branches (non-string caption/card_side/set_cover/sort_order, empty/invalid sort_order, false set_cover)
+    const pngBlob = new Blob(
+      [
+        new Uint8Array([
+          0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
+          0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00, 0x00, 0x1f, 0x15, 0xc4,
+          0x89, 0x00, 0x00, 0x00, 0x0a, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9c, 0x63, 0x00, 0x01, 0x00, 0x00,
+          0x05, 0x00, 0x01, 0x0d, 0x0a, 0x2d, 0xb4, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4e, 0x44, 0xae,
+          0x42, 0x60, 0x82,
+        ]),
+      ],
+      { type: 'image/png' }
+    );
+
+    const badCaptionFile = new FormData();
+    badCaptionFile.append('file', pngBlob, 'a.png');
+    badCaptionFile.append('caption', new Blob(['x']), 'cap.txt');
+    expect(
+      (
+        await server.fetch(
+          new Request(`https://archive.example${RECIPES_API_PREFIX}/sourdough/photos`, {
+            method: 'POST',
+            headers: { cookie: adminCookie, origin: 'https://archive.example' },
+            body: badCaptionFile,
+          })
+        )
+      ).status
+    ).toBe(400);
+
+    const badSideFile = new FormData();
+    badSideFile.append('file', pngBlob, 'a.png');
+    badSideFile.append('card_side', new Blob(['front']), 'side.txt');
+    expect(
+      (
+        await server.fetch(
+          new Request(`https://archive.example${RECIPES_API_PREFIX}/sourdough/photos`, {
+            method: 'POST',
+            headers: { cookie: adminCookie, origin: 'https://archive.example' },
+            body: badSideFile,
+          })
+        )
+      ).status
+    ).toBe(400);
+
+    const badSetCoverFile = new FormData();
+    badSetCoverFile.append('file', pngBlob, 'a.png');
+    badSetCoverFile.append('set_cover', new Blob(['true']), 'cov.txt');
+    expect(
+      (
+        await server.fetch(
+          new Request(`https://archive.example${RECIPES_API_PREFIX}/sourdough/photos`, {
+            method: 'POST',
+            headers: { cookie: adminCookie, origin: 'https://archive.example' },
+            body: badSetCoverFile,
+          })
+        )
+      ).status
+    ).toBe(400);
+
+    const badSortFile = new FormData();
+    badSortFile.append('file', pngBlob, 'a.png');
+    badSortFile.append('sort_order', new Blob(['1']), 'sort.txt');
+    expect(
+      (
+        await server.fetch(
+          new Request(`https://archive.example${RECIPES_API_PREFIX}/sourdough/photos`, {
+            method: 'POST',
+            headers: { cookie: adminCookie, origin: 'https://archive.example' },
+            body: badSortFile,
+          })
+        )
+      ).status
+    ).toBe(400);
+
+    const nonIntSort = new FormData();
+    nonIntSort.append('file', pngBlob, 'a.png');
+    nonIntSort.append('sort_order', 'abc');
+    expect(
+      (
+        await server.fetch(
+          new Request(`https://archive.example${RECIPES_API_PREFIX}/sourdough/photos`, {
+            method: 'POST',
+            headers: { cookie: adminCookie, origin: 'https://archive.example' },
+            body: nonIntSort,
+          })
+        )
+      ).status
+    ).toBe(400);
+
+    const validBlankSort = new FormData();
+    validBlankSort.append('file', pngBlob, 'a.png');
+    validBlankSort.append('set_cover', '0');
+    validBlankSort.append('sort_order', '   ');
+    expect(
+      (
+        await server.fetch(
+          new Request(`https://archive.example${RECIPES_API_PREFIX}/sourdough/photos`, {
+            method: 'POST',
+            headers: { cookie: adminCookie, origin: 'https://archive.example' },
+            body: validBlankSort,
+          })
+        )
+      ).status
+    ).toBe(201);
+
+    // isMissingRecipesTableError cause branches (Error cause, string cause, plain string error)
+    const errCausePlugin = createRecipesServerPlugin({
+      repository: {
+        ...repo,
+        adapterKind: 'd1',
+        countActiveRecipes: async () => {
+          throw new Error('wrapper', { cause: new Error('no such table: plugin_recipes_items') });
+        },
+      } as unknown as InMemoryRecipesRepository,
+    });
+    expect(await errCausePlugin.getStatus?.()).toMatchObject({ status: 'degraded' });
+
+    const strCausePlugin = createRecipesServerPlugin({
+      repository: {
+        ...repo,
+        adapterKind: 'd1',
+        countActiveRecipes: async () => {
+          throw new Error('wrapper', { cause: 'no such table: plugin_recipes_items' });
+        },
+      } as unknown as InMemoryRecipesRepository,
+    });
+    expect(await strCausePlugin.getStatus?.()).toMatchObject({ status: 'degraded' });
+
+    const plainStrPlugin = createRecipesServerPlugin({
+      repository: {
+        ...repo,
+        adapterKind: 'd1',
+        countActiveRecipes: () => Promise.reject('no such table: plugin_recipes_items'),
+      } as unknown as InMemoryRecipesRepository,
+    });
+    expect(await plainStrPlugin.getStatus?.()).toMatchObject({ status: 'degraded' });
+
+    // Repository race-condition not_found branches across update/comment/star/unstar/delete/photo
+    const commentRes = await server.fetch(
+      new Request(`https://archive.example${RECIPES_API_PREFIX}/sourdough/comments`, {
+        method: 'POST',
+        headers: adminHeaders,
+        body: JSON.stringify({ body_md: 'Great recipe' }),
+      })
+    );
+    const { comment: seededComment } = (await commentRes.json()) as { comment: { id: string } };
+
+    const raceRepo = Object.assign(Object.create(Object.getPrototypeOf(repo)), repo, {
+      updateRecipe: async () => ({ kind: 'not_found' as const }),
+      addComment: async () => ({ kind: 'recipe_not_found' as const }),
+      starRecipe: async () => ({ kind: 'not_found' as const }),
+      unstarRecipe: async () => ({ kind: 'not_found' as const }),
+      addPhoto: async () => null,
+      reorderPhotos: async () => null,
+      updateComment: async () => ({ kind: 'not_found' as const }),
+      softDeleteRecipe: async () => false,
+      softDeleteComment: async () => ({ kind: 'not_found' as const }),
+    }) as InMemoryRecipesRepository;
+
+    const raceServer = createKinloomServer({
+      siteConfig,
+      ports: {
+        ...ports,
+        plugins: [createRecipesServerPlugin({ repository: raceRepo, readMinRole: 'public' })],
+      },
+      sessionSecret: SESSION_SECRET,
+    });
+
+    expect(
+      (
+        await raceServer.fetch(
+          new Request(`https://archive.example${RECIPES_API_PREFIX}/sourdough`, {
+            method: 'PATCH',
+            headers: adminHeaders,
+            body: JSON.stringify({ title: 'Updated', expected_version: 1 }),
+          })
+        )
+      ).status
+    ).toBe(404);
+    expect(
+      (
+        await raceServer.fetch(
+          new Request(`https://archive.example${RECIPES_API_PREFIX}/sourdough/comments`, {
+            method: 'POST',
+            headers: adminHeaders,
+            body: JSON.stringify({ body_md: 'Race' }),
+          })
+        )
+      ).status
+    ).toBe(404);
+    expect(
+      (
+        await raceServer.fetch(
+          new Request(`https://archive.example${RECIPES_API_PREFIX}/sourdough/star`, {
+            method: 'POST',
+            headers: adminHeaders,
+          })
+        )
+      ).status
+    ).toBe(404);
+    expect(
+      (
+        await raceServer.fetch(
+          new Request(`https://archive.example${RECIPES_API_PREFIX}/sourdough/star`, {
+            method: 'DELETE',
+            headers: adminHeaders,
+          })
+        )
+      ).status
+    ).toBe(404);
+    const racePhotoForm = new FormData();
+    racePhotoForm.append('file', pngBlob, 'race.png');
+    expect(
+      (
+        await raceServer.fetch(
+          new Request(`https://archive.example${RECIPES_API_PREFIX}/sourdough/photos`, {
+            method: 'POST',
+            headers: { cookie: adminCookie, origin: 'https://archive.example' },
+            body: racePhotoForm,
+          })
+        )
+      ).status
+    ).toBe(404);
+    expect(
+      (
+        await raceServer.fetch(
+          new Request(`https://archive.example${RECIPES_API_PREFIX}/sourdough/photos/reorder`, {
+            method: 'POST',
+            headers: adminHeaders,
+            body: JSON.stringify({ photo_ids: ['p1'] }),
+          })
+        )
+      ).status
+    ).toBe(404);
+    expect(
+      (
+        await raceServer.fetch(
+          new Request(`https://archive.example${RECIPES_API_PREFIX}/sourdough/comments/${seededComment.id}`, {
+            method: 'PATCH',
+            headers: adminHeaders,
+            body: JSON.stringify({ body_md: 'Race edit' }),
+          })
+        )
+      ).status
+    ).toBe(404);
+    expect(
+      (
+        await raceServer.fetch(
+          new Request(`https://archive.example${RECIPES_API_PREFIX}/sourdough`, {
+            method: 'DELETE',
+            headers: adminHeaders,
+          })
+        )
+      ).status
+    ).toBe(404);
+    expect(
+      (
+        await raceServer.fetch(
+          new Request(`https://archive.example${RECIPES_API_PREFIX}/sourdough/comments/${seededComment.id}`, {
+            method: 'DELETE',
+            headers: adminHeaders,
+          })
+        )
+      ).status
+    ).toBe(404);
+  });
 });
