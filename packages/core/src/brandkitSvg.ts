@@ -389,25 +389,29 @@ export function renderOgCardSvg(options: {
     .join('\n  ');
 
   const metaY = Math.min(subtitleY + (subtitleLines.length - 1) * (subtitleFontSize + 10) + 46, 548);
-  const metaSvg = options.metadataLine?.trim()
-    ? `<text x="80" y="${metaY}" fill="${titleColor}" font-family="${monoFont}" font-size="22" font-weight="600" letter-spacing="1.6">${escapeXml(options.metadataLine.trim().toUpperCase())}</text>`
+  const rawMeta = options.metadataLine?.trim() ?? '';
+  const clampedMeta = rawMeta.length > 44 ? `${rawMeta.slice(0, 43).trimEnd()}…` : rawMeta;
+  const metaSvg = clampedMeta
+    ? `<text x="80" y="${metaY}" fill="${titleColor}" font-family="${monoFont}" font-size="22" font-weight="600" letter-spacing="1.6">${escapeXml(clampedMeta.toUpperCase())}</text>`
     : '';
 
   const footerCreditSvg = options.footerCredit?.trim()
     ? `<text x="1146" y="576" text-anchor="end" fill="${subtitleColor}" opacity="0.58" font-family="${monoFont}" font-size="13" letter-spacing="1.4">${escapeXml(options.footerCredit.trim().toUpperCase())}</text>`
     : '';
 
+  const matteBg = isNavy ? '#22344F' : KINLOOM_BRAND_PALETTE.ivory;
   const rightPanelDefs = options.vignetteDataUri
     ? `  <defs>
     <clipPath id="kl-vignette-clip">
-      <rect x="816" y="100" width="294" height="430" rx="2"/>
+      <rect x="826" y="110" width="274" height="410" rx="2"/>
     </clipPath>
   </defs>`
     : '';
 
   const rightPanelSvg = options.vignetteDataUri
     ? `  <rect x="808" y="92" width="310" height="446" rx="4" fill="${panelBg}" stroke="${ruleColor}" stroke-width="1.5"/>
-  <image href="${escapeXml(options.vignetteDataUri)}" x="816" y="100" width="294" height="430" preserveAspectRatio="xMidYMid slice" clip-path="url(#kl-vignette-clip)"/>`
+  <rect x="818" y="102" width="290" height="426" rx="2" fill="${matteBg}" stroke="${innerRuleColor}" stroke-width="1"/>
+  <image href="${escapeXml(options.vignetteDataUri)}" x="826" y="110" width="274" height="410" preserveAspectRatio="xMidYMid slice" clip-path="url(#kl-vignette-clip)"/>`
     : `  <g transform="translate(808, 92)">
     <rect x="0" y="0" width="310" height="446" rx="4" fill="${panelBg}" stroke="${ruleColor}" stroke-width="1.5"/>
     <path d="M155 376 V300 M85 300 H225 M85 300 V220 M225 300 V220 M45 220 H125 M185 220 H265 M45 220 V140 M125 220 V140 M185 220 V140 M265 220 V140 M45 140 V82 M125 140 V82 M185 140 V82 M265 140 V82" stroke="${treeInk}" stroke-width="3" stroke-linecap="round" opacity="0.28"/>

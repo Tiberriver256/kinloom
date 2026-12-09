@@ -79,6 +79,20 @@ export {
   resolveCallerPrincipal,
 } from './http/authMiddleware.js';
 export {
+  buildPersonOgCacheKey,
+  buildSiteOgCacheKey,
+  computeBrandOgConfigHash,
+  ensureOgPngWasmReady,
+  type RenderAndCacheOgPngParams,
+  rasterizeOgSvgToPng,
+  renderAndCacheOgPng,
+} from './http/ogPngRenderer.js';
+export {
+  type OgShareTokenPayload,
+  signOgShareToken,
+  verifyOgShareToken,
+} from './http/ogShareToken.js';
+export {
   type AgentTokenRejectedReason,
   type CompiledDocumentContributions,
   type CompiledRoutePrefixMatcher,
@@ -164,9 +178,11 @@ export {
   createPrivacyAndOgRouteHandler,
   type DynamicOgRequestOptions,
   handleDynamicOgRequest,
+  handleShareOgPngRequest,
   type PrivacyAndOgRouteHandlerDeps,
   type RenderPrivacyPolicyOptions,
   renderPrivacyPolicyHtml,
+  type ShareOgPngRequestOptions,
 } from './http/routes/privacyAndOgRoutes.js';
 export {
   buildPublicPwaFallbackResponse,

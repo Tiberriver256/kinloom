@@ -327,4 +327,23 @@ describe('brandkit core primitives', () => {
     expect(deceasedOg.title).toBe('Arthur Alder (1842–1918) | Alder Family Archive');
     expect(deceasedOg.imagePath).toBe('/og/person/per_arthur_alder.svg');
   });
+
+  it('formats person OG metadata lines with primary place and lineage summary and clamps long metadata in SVG', async () => {
+    const { formatPersonOgMetadataLine } = await import('./brandkit.js');
+    expect(formatPersonOgMetadataLine({ lineage_group: 'ancestor', branch: 'alder' }, 'Oakville, Ohio')).toBe(
+      'Oakville, Ohio · Direct Line'
+    );
+    expect(formatPersonOgMetadataLine({ lineage_group: 'custom', branch: 'Cedar' })).toBe('Cedar Branch');
+    expect(formatPersonOgMetadataLine({ lineage_group: 'extended' }, null)).toBe('Extended Family');
+
+    const longMetaSvg = renderOgCardSvg({
+      kicker: 'Alder Family Archive',
+      title: 'Arthur Alder',
+      subtitle: '1874–1948',
+      metadataLine: 'Oakville, Washington County, Ohio, United States · Direct Line',
+      vignetteDataUri: 'data:image/png;base64,AAAA',
+    });
+    expect(longMetaSvg).toContain('…');
+    expect(longMetaSvg).toContain('x="818" y="102" width="290" height="426"');
+  });
 });

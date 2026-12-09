@@ -4,9 +4,12 @@ import { createPortal } from 'react-dom';
 import { useArchiveData } from '../context/ArchiveDataContext.js';
 import { useDialogFocusTrap } from '../hooks/useDialogFocusTrap.js';
 import { cx } from '../lib/cx.js';
+import { resolvePersonPortraitUrl } from '../lib/personPortrait.js';
+import { resolveAssetUrl } from './Atoms.js';
 import styles from './ShareInviteModal.module.css';
 import { ShareAccessToggle } from './share/ShareAccessToggle.js';
 import { ShareActionsSection } from './share/ShareActionsSection.js';
+import { ShareOgCardPreview } from './share/ShareOgCardPreview.js';
 import { buildPlainUrl, useShareInviteState } from './share/useShareInviteState.js';
 import {
   buildShareCopy,
@@ -118,6 +121,48 @@ const ShareInviteLinkDetails: React.FC<{
   </>
 );
 
+function extractPersonSlugFromTargetPath(targetPath?: string): string | null {
+  if (!targetPath) {
+    return null;
+  }
+  const match = targetPath.match(/^\/person\/([^/?#]+)/);
+  if (!match?.[1]) {
+    return null;
+  }
+  try {
+    return decodeURIComponent(match[1]);
+  } catch {
+    return match[1];
+  }
+}
+
+function resolveTargetPersonPreview(params: {
+  readonly mode: 'archive' | 'page';
+  readonly targetPath?: string | undefined;
+  readonly isLiving: boolean;
+  readonly baseUrl: string;
+  readonly peopleBySlug: ReturnType<typeof useArchiveData>['peopleBySlug'];
+  readonly placesById: ReturnType<typeof useArchiveData>['placesById'];
+}) {
+  if (params.mode !== 'page') {
+    return null;
+  }
+  const personSlug = extractPersonSlugFromTargetPath(params.targetPath);
+  if (!personSlug) {
+    return null;
+  }
+  const person = params.peopleBySlug.get(personSlug) ?? null;
+  if (!person) {
+    return null;
+  }
+  const primaryPlaceName = person.primary_place_id
+    ? (params.placesById.get(person.primary_place_id)?.name ?? null)
+    : null;
+  const rawPortraitUrl = !params.isLiving && !person.is_living ? resolvePersonPortraitUrl(person) : null;
+  const portraitUrl = rawPortraitUrl ? resolveAssetUrl(rawPortraitUrl, params.baseUrl) || null : null;
+  return { person, primaryPlaceName, portraitUrl };
+}
+
 const ShareInviteModalContent: React.FC<ShareInviteModalProps> = ({
   open,
   onClose,
@@ -126,7 +171,8 @@ const ShareInviteModalContent: React.FC<ShareInviteModalProps> = ({
   pageTitle,
   isLiving = false,
 }) => {
-  const { siteConfig, bundle, session, capabilities, dataSource } = useArchiveData();
+  const { siteConfig, baseUrl, bundle, session, capabilities, dataSource, peopleBySlug, placesById } =
+    useArchiveData();
   const titleId = useId();
   const isPrivate = bundle?.meta.build_mode === 'private';
   const canCreate =
@@ -136,9 +182,14 @@ const ShareInviteModalContent: React.FC<ShareInviteModalProps> = ({
   const sheetRef = useDialogFocusTrap<HTMLDivElement>({ open, onClose });
   const state = useShareInviteState({ open, mode, targetPath, canMintInvite, dataSource });
 
-  if (!open) {
-    return null;
-  }
+  const personPreview = resolveTargetPersonPreview({
+    mode,
+    targetPath,
+    isLiving,
+    baseUrl,
+    peopleBySlug,
+    placesById,
+  });
 
   const vm = deriveShareModalFlags({
     isPrivate,
@@ -200,6 +251,16 @@ const ShareInviteModalContent: React.FC<ShareInviteModalProps> = ({
           <p className={cx(styles, 'share-privacy-cue')}>
             Includes private details for living family — share only with trusted relatives.
           </p>
+        )}
+
+        {personPreview && (
+          <ShareOgCardPreview
+            siteConfig={siteConfig}
+            person={personPreview.person}
+            primaryPlaceName={personPreview.primaryPlaceName}
+            portraitUrl={personPreview.portraitUrl}
+            isLiving={isLiving}
+          />
         )}
 
         {vm.showAccessToggle && (

@@ -916,4 +916,182 @@ describe('shareHelpers & ShareInviteModal (#129)', () => {
     });
     expect(document.body.querySelector('input[aria-label="Shareable link"]')).not.toBeNull();
   });
+
+  it('displays a Paper and Ink OG card preview for deceased people and a generic archive fallback notice for living people', async () => {
+    const { bundle: personBundle } = compileArchive({
+      siteConfig,
+      mode: 'private',
+      people: [
+        {
+          id: 'per_arthur_stout',
+          slug: 'arthur-stout',
+          full_name: 'Arthur Stout',
+          given_name: 'Arthur',
+          surname: 'Stout',
+          alt_names: [],
+          sex: 'M',
+          birth_edtf: '1874',
+          death_edtf: '1948',
+          is_living: false,
+          lineage_group: 'ancestor',
+          branch: 'stout',
+          portrait_url: '/media/arthur.jpg',
+        },
+        {
+          id: 'per_jordan_stout',
+          slug: 'jordan-stout',
+          full_name: 'Jordan Stout',
+          given_name: 'Jordan',
+          surname: 'Stout',
+          alt_names: [],
+          sex: 'U',
+          birth_edtf: '1992-05-10',
+          death_edtf: '',
+          is_living: true,
+          lineage_group: 'descendant',
+          branch: 'stout',
+          portrait_url: null,
+        },
+      ],
+      places: [
+        {
+          id: 'plc_oakville',
+          slug: 'oakville-ohio',
+          name: 'Oakville, Ohio',
+          full_name: 'Oakville, Ohio',
+          place_type: 'town',
+          parent_id: null,
+          lat: 41.2,
+          lng: -82.5,
+        },
+      ],
+      events: [
+        {
+          id: 'evt_birth_arthur',
+          title: 'Birth of Arthur Stout',
+          scope: 'personal',
+          event_kind: 'point_event',
+          category: 'birth',
+          edtf_date: '1874',
+          summary: 'Born in Oakville, Ohio.',
+          place_id: 'plc_oakville',
+          participants: [{ person_id: 'per_arthur_stout', role: 'principal' }],
+          sources: [],
+        },
+      ],
+      sources: [],
+      kinship: [],
+    });
+
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const root = createRoot(container);
+    cleanups.push(() => {
+      act(() => {
+        root.unmount();
+      });
+      container.remove();
+    });
+
+    const personalInviteFn = vi.fn().mockResolvedValue({
+      invite: {
+        token: 'inv_preview_1',
+        label: 'Shared by Alice',
+        created_by: 'alice@example.com',
+        created_at: '2026-01-01T00:00:00.000Z',
+        expires_at: null,
+        revoked_at: null,
+        uses: 0,
+        last_used_at: null,
+      },
+      share_url: 'https://stout.family/invite/inv_preview_1?next=%2Fperson%2Farthur-stout',
+      reused: false,
+    });
+
+    const dataSource: ArchiveDataSource = {
+      loadArchive: async () => ({ bundle: personBundle, etag: '"r1"', notModified: false }),
+      loadReadings: async () => null,
+      getOrCreatePersonalShareInvite: personalInviteFn,
+    };
+
+    // 1. Deceased ancestor shows person OG preview with name, lifespan, place, and portrait
+    await act(async () => {
+      root.render(
+        <MemoryRouter initialEntries={['/person/arthur-stout']}>
+          <ArchiveProvider
+            siteConfig={siteConfig}
+            initialBundle={personBundle}
+            session={{
+              authenticated: true,
+              principal_kind: 'user',
+              role: 'editor',
+              email: 'alice@example.com',
+              displayName: 'Alice',
+            }}
+            dataSource={dataSource}
+          >
+            <ShareInviteModal
+              open={true}
+              onClose={() => {}}
+              mode="page"
+              targetPath="/person/arthur-stout"
+              pageTitle="Arthur Stout"
+              isLiving={false}
+            />
+          </ArchiveProvider>
+        </MemoryRouter>
+      );
+      await Promise.resolve();
+    });
+
+    const deceasedPreview = document.body.querySelector('[data-testid="share-og-preview"]');
+    expect(deceasedPreview).not.toBeNull();
+    expect(deceasedPreview?.querySelector('[data-preview-kind="person"]')).not.toBeNull();
+    expect(deceasedPreview?.textContent).toContain('Arthur Stout');
+    expect(deceasedPreview?.textContent).toContain('1874–1948');
+    expect(deceasedPreview?.textContent).toContain('Oakville, Ohio · Direct Line');
+    expect(deceasedPreview?.querySelector('img[alt="Arthur Stout portrait"]')).not.toBeNull();
+    expect(document.body.querySelector('[data-testid="share-og-living-note"]')).toBeNull();
+
+    // 2. Living relative shows generic archive preview + living privacy note with zero living-person data
+    await act(async () => {
+      root.render(
+        <MemoryRouter initialEntries={['/person/jordan-stout']}>
+          <ArchiveProvider
+            siteConfig={siteConfig}
+            initialBundle={personBundle}
+            session={{
+              authenticated: true,
+              principal_kind: 'user',
+              role: 'editor',
+              email: 'alice@example.com',
+              displayName: 'Alice',
+            }}
+            dataSource={dataSource}
+          >
+            <ShareInviteModal
+              open={true}
+              onClose={() => {}}
+              mode="page"
+              targetPath="/person/jordan-stout"
+              pageTitle="Jordan Stout"
+              isLiving={true}
+            />
+          </ArchiveProvider>
+        </MemoryRouter>
+      );
+      await Promise.resolve();
+    });
+
+    const livingPreview = document.body.querySelector('[data-testid="share-og-preview"]');
+    expect(livingPreview).not.toBeNull();
+    expect(livingPreview?.querySelector('[data-preview-kind="generic"]')).not.toBeNull();
+    expect(livingPreview?.textContent).toContain('Stout Family Archive');
+    expect(livingPreview?.textContent).not.toContain('Jordan Stout');
+    expect(livingPreview?.textContent).not.toContain('1992');
+    expect(livingPreview?.querySelector('img')).toBeNull();
+    expect(document.body.querySelector('[data-testid="share-og-living-note"]')?.textContent).toContain(
+      'generic archive card'
+    );
+  });
 });

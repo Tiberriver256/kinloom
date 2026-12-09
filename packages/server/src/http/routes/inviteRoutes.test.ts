@@ -427,4 +427,199 @@ describe('Deep-link invites & personal family sharing (#129)', () => {
     expect(bypassRes.headers.get('location')).toBe('/person/arthur-stout');
     expect(bypassRes.headers.get('set-cookie')).toBeNull();
   });
+
+  it('serves invite-gated person OG metadata and 1200x630 PNG to link-preview crawlers, revokes immediately, and redacts living people', async () => {
+    const { toEntityPayload } = await import('@kinloom/core');
+    const siteConfig = parseKinloomConfig({
+      schemaVersion: 1,
+      site: {
+        title: 'Stout Family Archive',
+        familyName: 'Stout Family',
+        gedcomSourceName: 'STOUT_OG_TEST',
+      },
+      privacy: {
+        livingCutoffYears: 101,
+        referenceYear: 2026,
+      },
+    });
+    const ports = createInMemoryServerPorts(siteConfig);
+    await ports.repository.upsertUser({
+      email: 'admin@stout.family',
+      display_name: 'Archive Steward',
+      role: 'admin',
+      added_at: ports.clock.nowIso(),
+      added_by: 'bootstrap',
+      last_login_at: ports.clock.nowIso(),
+    });
+    await ports.repository.createInvite({
+      token: 'inv_og_share_active',
+      label: 'Family Share',
+      created_by: 'admin@stout.family',
+      created_at: ports.clock.nowIso(),
+      expires_at: null,
+      revoked_at: null,
+      uses: 0,
+      last_used_at: null,
+    });
+    await ports.repository.commitAtomicMutations({
+      batch_id: null,
+      author: { author_id: 'seed', author_name: 'Seed', author_type: 'system_seed' },
+      nowIso: ports.clock.nowIso(),
+      operations: [
+        {
+          entity_type: 'person',
+          entity_id: 'per_arthur_stout',
+          slug: 'arthur-stout',
+          action: 'create',
+          expected_parent_revision_id: null,
+          summary: 'Seed deceased ancestor',
+          has_primary_source: true,
+          before_json: null,
+          after_json: toEntityPayload({
+            id: 'per_arthur_stout',
+            slug: 'arthur-stout',
+            full_name: 'Arthur Stout',
+            given_name: 'Arthur',
+            surname: 'Stout',
+            alt_names: [],
+            sex: 'M',
+            birth_edtf: '1874',
+            death_edtf: '1948',
+            is_living: false,
+            lineage_group: 'ancestor',
+            branch: 'stout',
+            has_primary_source: true,
+            portrait_url: null,
+            thumb_url: null,
+          }),
+        },
+        {
+          entity_type: 'person',
+          entity_id: 'per_jordan_stout',
+          slug: 'jordan-stout',
+          action: 'create',
+          expected_parent_revision_id: null,
+          summary: 'Seed living relative',
+          has_primary_source: false,
+          before_json: null,
+          after_json: toEntityPayload({
+            id: 'per_jordan_stout',
+            slug: 'jordan-stout',
+            full_name: 'Jordan Stout',
+            given_name: 'Jordan',
+            surname: 'Stout',
+            alt_names: [],
+            sex: 'U',
+            birth_edtf: '1992-05-10',
+            death_edtf: '',
+            is_living: true,
+            lineage_group: 'descendant',
+            branch: 'stout',
+            has_primary_source: false,
+            portrait_url: null,
+            thumb_url: null,
+          }),
+        },
+      ],
+    });
+
+    const server = createKinloomServer({
+      siteConfig,
+      ports,
+      sessionSecret: SESSION_SECRET,
+      mode: 'private',
+    });
+
+    const adminToken = await signSessionToken({
+      secret: SESSION_SECRET,
+      clock: ports.clock,
+      ttlSeconds: 3600,
+      payload: {
+        kind: 'user',
+        email: 'admin@stout.family',
+        role: 'admin',
+        display_name: 'Archive Steward',
+      },
+    });
+    const adminCookie = `${getSessionCookieName(true)}=${adminToken}`;
+
+    // 1. WhatsApp and Applebot crawlers receive person-specific OG HTML + signed /og/share/:token.png URL while invite.uses stays 0
+    let signedImageUrl = '';
+    for (const ua of ['WhatsApp/2.23.20 A', 'Applebot/0.1']) {
+      const botRes = await server.fetch(
+        new Request(`${ORIGIN}/invite/inv_og_share_active?next=%2Fperson%2Farthur-stout`, {
+          headers: { 'user-agent': ua },
+        })
+      );
+      expect(botRes.status).toBe(200);
+      expect(botRes.headers.get('set-cookie')).toBeNull();
+      expect(botRes.headers.get('cache-control')).toBe('private, no-store');
+      expect(botRes.headers.get('referrer-policy')).toBe('no-referrer');
+      expect(botRes.headers.get('x-robots-tag')).toBe('noindex, nofollow');
+      const html = await botRes.text();
+      expect(html).toContain('Arthur Stout (1874–1948) | Stout Family Archive');
+      expect(html).toContain('property="og:image:type" content="image/png"');
+      const imgMatch = html.match(/property="og:image" content="([^"]+)"/);
+      expect(imgMatch?.[1]).toMatch(
+        new RegExp(`^${ORIGIN.replaceAll('.', '\\.')}\\/og\\/share\\/[^"]+\\.png$`)
+      );
+      signedImageUrl = imgMatch?.[1] ?? '';
+    }
+    expect((await ports.repository.getInvite('inv_og_share_active'))?.uses).toBe(0);
+
+    // 2. GET /og/share/:signedToken.png returns a valid 1200x630 PNG card
+    const pngRes = await server.fetch(new Request(signedImageUrl));
+    expect(pngRes.status).toBe(200);
+    expect(pngRes.headers.get('content-type')).toBe('image/png');
+    expect(pngRes.headers.get('cache-control')).toBe('private, no-store');
+    expect(pngRes.headers.get('referrer-policy')).toBe('no-referrer');
+    expect(pngRes.headers.get('x-robots-tag')).toBe('noindex, nofollow');
+    const personPng = new Uint8Array(await pngRes.arrayBuffer());
+    expect(personPng[0]).toBe(0x89);
+    expect(personPng[1]).toBe(0x50);
+    const pngView = new DataView(personPng.buffer, personPng.byteOffset, personPng.byteLength);
+    expect(pngView.getUint32(16)).toBe(1200);
+    expect(pngView.getUint32(20)).toBe(630);
+    expect(personPng.byteLength).toBeLessThan(300 * 1024);
+
+    // 3. Living person crawler request returns generic invite HTML with zero living-person data
+    const livingBotRes = await server.fetch(
+      new Request(`${ORIGIN}/invite/inv_og_share_active?next=%2Fperson%2Fjordan-stout`, {
+        headers: { 'user-agent': 'WhatsApp/2.23.20 A' },
+      })
+    );
+    expect(livingBotRes.status).toBe(200);
+    const livingHtml = await livingBotRes.text();
+    expect(livingHtml).toContain('You&#39;re invited to Stout Family Archive');
+    expect(livingHtml).not.toContain('Jordan');
+    expect(livingHtml).not.toContain('1992');
+    expect(livingHtml).not.toContain('/og/share/');
+    expect((await ports.repository.getInvite('inv_og_share_active'))?.uses).toBe(0);
+
+    // 4. Revoking the invite via /api/admin/invites/:token immediately invalidates BOTH HTML and PNG
+    const revokeRes = await server.fetch(
+      new Request(`${ORIGIN}/api/admin/invites/inv_og_share_active`, {
+        method: 'DELETE',
+        headers: { cookie: adminCookie, origin: ORIGIN },
+      })
+    );
+    expect(revokeRes.status).toBe(204);
+
+    const revokedBotRes = await server.fetch(
+      new Request(`${ORIGIN}/invite/inv_og_share_active?next=%2Fperson%2Farthur-stout`, {
+        headers: { 'user-agent': 'WhatsApp/2.23.20 A' },
+      })
+    );
+    expect(revokedBotRes.status).toBe(200);
+    const revokedHtml = await revokedBotRes.text();
+    expect(revokedHtml).toContain('You&#39;re invited to Stout Family Archive');
+    expect(revokedHtml).not.toContain('Arthur Stout');
+    expect(revokedHtml).not.toContain('/og/share/');
+
+    const revokedPngRes = await server.fetch(new Request(signedImageUrl));
+    expect(revokedPngRes.status).toBe(200);
+    expect(revokedPngRes.headers.get('content-type')).toBe('image/png');
+    const genericPng = new Uint8Array(await revokedPngRes.arrayBuffer());
+    expect(genericPng.byteLength).not.toBe(personPng.byteLength);
+  });
 });

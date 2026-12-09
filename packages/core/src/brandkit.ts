@@ -289,6 +289,39 @@ export function formatDeceasedLifespan(person: Pick<RawPerson, 'birth_edtf' | 'd
   return 'Historical Record';
 }
 
+const PERSON_LINEAGE_OG_LABELS: Readonly<Record<string, string>> = {
+  direct: 'Direct Line',
+  ancestor: 'Direct Line',
+  descendant: 'Descendant',
+  collateral: 'Collateral Line',
+  spouse: 'Spouse Line',
+  extended: 'Extended Family',
+};
+
+/**
+ * Formats the uppercase-ready metadata line for a deceased person's Open Graph card
+ * combining primary place (when available) with their lineage or branch summary.
+ * Only call after verifying the person is deceased via {@link resolveRouteOgMetadata}.
+ */
+export function formatPersonOgMetadataLine(
+  person: Pick<RawPerson, 'lineage_group' | 'branch'>,
+  primaryPlaceName?: string | null
+): string {
+  const parts: string[] = [];
+  const trimmedPlace = primaryPlaceName?.trim();
+  if (trimmedPlace) {
+    parts.push(trimmedPlace);
+  }
+  const lineageKey = person.lineage_group.trim().toLowerCase();
+  const lineageLabel = PERSON_LINEAGE_OG_LABELS[lineageKey];
+  if (lineageLabel) {
+    parts.push(lineageLabel);
+  } else if (person.branch?.trim()) {
+    parts.push(`${person.branch.trim()} Branch`);
+  }
+  return parts.join(' · ');
+}
+
 export function resolveRouteOgMetadata(options: {
   siteConfig: KinloomSiteConfig;
   person?: RawPerson | null;

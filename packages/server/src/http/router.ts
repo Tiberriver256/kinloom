@@ -356,6 +356,10 @@ export function createKinloomServer(config: KinloomServerConfig): KinloomServer 
     siteConfig: config.siteConfig,
     entityStore: config.ports.repository,
     clock: config.ports.clock,
+    mode,
+    authService,
+    sessionSecret: config.sessionSecret,
+    mediaStore: config.ports.mediaStore,
     privacyDisclosures: documentContributions?.privacyDisclosures,
   });
 
@@ -372,6 +376,8 @@ export function createKinloomServer(config: KinloomServerConfig): KinloomServer 
       sessionTtlSeconds,
       oauthCookieTtlSeconds,
       siteTitle: config.siteConfig.site.title,
+      siteConfig: config.siteConfig,
+      repository: config.ports.repository,
       resolveMcpCapability: async (origin: string) => {
         const mcpPlugin = plugins.find((pl) => pl.id === 'kinloom-mcp-server');
         if (!mcpPlugin || typeof mcpPlugin.getStatus !== 'function') {

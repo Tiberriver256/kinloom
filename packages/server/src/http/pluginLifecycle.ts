@@ -329,6 +329,9 @@ export function normalizeServerRouteTemplate(
   if (segments[0] === 'og' && segments[1] === 'person' && segments.length === 3) {
     return '/og/person/:id.svg';
   }
+  if (segments[0] === 'og' && segments[1] === 'share' && segments.length === 3) {
+    return '/og/share/:token.png';
+  }
   if (segments[0] === 'data' && segments.length >= 2) {
     return '/data/:file';
   }

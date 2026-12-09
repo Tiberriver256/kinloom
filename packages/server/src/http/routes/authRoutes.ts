@@ -1,4 +1,12 @@
-import type { AssetHandler, Clock } from '@kinloom/core';
+import {
+  type AssetHandler,
+  type Clock,
+  type EntityReadStore,
+  KINLOOM_OG_DIMENSIONS,
+  type KinloomSiteConfig,
+  parseEntityPayload,
+  resolveRouteOgMetadata,
+} from '@kinloom/core';
 import { z } from 'zod';
 import { KinloomHttpError } from '../../errors.js';
 import { type AuthService, sanitizeNextPath } from '../../services/authService.js';
@@ -13,6 +21,7 @@ import {
   readJsonBody,
   redirectResponse,
 } from '../httpPrimitives.js';
+import { signOgShareToken } from '../ogShareToken.js';
 import type { InviteInvalidReason, MagicLinkInvalidReason, OAuthFailureReason } from '../securityEvents.js';
 import {
   getOAuthCookieName,
@@ -105,7 +114,55 @@ function escapeHtmlAttr(value: string): string {
 
 function buildGenericInvitePreviewHtml(siteTitle: string): string {
   const safeTitle = escapeHtmlAttr(siteTitle || 'Family Archive');
-  return `<!doctype html><html lang="en"><head><meta charset="utf-8" /><title>You&#39;re invited to ${safeTitle}</title><meta property="og:title" content="You&#39;re invited to ${safeTitle}" /><meta property="og:description" content="Tap to open our private family archive — no password needed." /><meta name="robots" content="noindex, nofollow" /></head><body><p>You&#39;re invited to ${safeTitle}.</p></body></html>`;
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8" /><title>You&#39;re invited to ${safeTitle}</title><meta property="og:title" content="You&#39;re invited to ${safeTitle}" /><meta property="og:description" content="Tap to open our private family archive — no password needed." /><meta property="og:type" content="website" /><meta name="robots" content="noindex, nofollow" /></head><body><p>You&#39;re invited to ${safeTitle}.</p></body></html>`;
+}
+
+function extractPersonSlugFromNextPath(nextPath: string): string | null {
+  try {
+    const parsed = new URL(nextPath, 'https://placeholder.invalid');
+    const match = parsed.pathname.match(/^\/person\/([^/]+)$/);
+    if (!match?.[1]) {
+      return null;
+    }
+    const slug = decodeSegment(match[1]).trim();
+    return slug || null;
+  } catch {
+    return null;
+  }
+}
+
+function buildPersonInvitePreviewHtml(params: {
+  readonly title: string;
+  readonly description: string;
+  readonly imageUrl: string;
+  readonly imageAlt: string;
+  readonly siteTitle: string;
+}): string {
+  const safeTitle = escapeHtmlAttr(params.title);
+  const safeDescription = escapeHtmlAttr(params.description);
+  const safeImageUrl = escapeHtmlAttr(params.imageUrl);
+  const safeImageAlt = escapeHtmlAttr(params.imageAlt);
+  const safeSiteTitle = escapeHtmlAttr(params.siteTitle);
+  return (
+    `<!doctype html><html lang="en"><head><meta charset="utf-8" />` +
+    `<title>${safeTitle}</title>` +
+    `<meta property="og:site_name" content="${safeSiteTitle}" />` +
+    `<meta property="og:title" content="${safeTitle}" />` +
+    `<meta property="og:description" content="${safeDescription}" />` +
+    `<meta property="og:type" content="profile" />` +
+    `<meta property="og:image" content="${safeImageUrl}" />` +
+    `<meta property="og:image:type" content="image/png" />` +
+    `<meta property="og:image:width" content="${KINLOOM_OG_DIMENSIONS.width}" />` +
+    `<meta property="og:image:height" content="${KINLOOM_OG_DIMENSIONS.height}" />` +
+    `<meta property="og:image:alt" content="${safeImageAlt}" />` +
+    `<meta name="twitter:card" content="summary_large_image" />` +
+    `<meta name="twitter:title" content="${safeTitle}" />` +
+    `<meta name="twitter:description" content="${safeDescription}" />` +
+    `<meta name="twitter:image" content="${safeImageUrl}" />` +
+    `<meta name="twitter:image:alt" content="${safeImageAlt}" />` +
+    `<meta name="robots" content="noindex, nofollow" />` +
+    `</head><body><p>${safeDescription}</p></body></html>`
+  );
 }
 
 export interface AuthRouteHandlerDeps {
@@ -115,6 +172,8 @@ export interface AuthRouteHandlerDeps {
   readonly sessionTtlSeconds: number;
   readonly oauthCookieTtlSeconds: number;
   readonly siteTitle?: string | undefined;
+  readonly siteConfig?: KinloomSiteConfig | undefined;
+  readonly repository?: Pick<EntityReadStore, 'getEntity' | 'getEntityBySlug'> | undefined;
   readonly assetHandler?: AssetHandler | undefined;
   readonly resolveMcpCapability?: (origin: string) => Promise<{
     hasMcp: boolean;
@@ -131,6 +190,8 @@ export function createAuthRouteHandler(deps: AuthRouteHandlerDeps): HttpRouteHan
     sessionTtlSeconds,
     oauthCookieTtlSeconds,
     siteTitle,
+    siteConfig,
+    repository,
     assetHandler,
     resolveMcpCapability,
   } = deps;
@@ -419,10 +480,51 @@ export function createAuthRouteHandler(deps: AuthRouteHandlerDeps): HttpRouteHan
           'referrer-policy': 'no-referrer',
           'x-robots-tag': 'noindex, nofollow',
         });
-        return new Response(
-          method === 'HEAD' ? null : buildGenericInvitePreviewHtml(siteTitle ?? 'Family Archive'),
-          { status: 200, headers }
-        );
+        if (method === 'HEAD') {
+          return new Response(null, { status: 200, headers });
+        }
+
+        const fallbackTitle = siteTitle ?? siteConfig?.site.title ?? 'Family Archive';
+        const personSlug = extractPersonSlugFromNextPath(nextPath);
+        if (siteConfig && repository && personSlug) {
+          const inviteToken = decodeSegment(segments[segments.length - 1]);
+          const preview = await authService.previewInvite(inviteToken);
+          if (preview.status === 'active' && preview.invite) {
+            const entity = repository.getEntityBySlug
+              ? await repository.getEntityBySlug('person', personSlug)
+              : await repository.getEntity('person', personSlug);
+            if (entity && !entity.deleted_at && 'data' in entity) {
+              const person = parseEntityPayload('person', entity.data);
+              const refYear = siteConfig.privacy.referenceYear ?? clock.currentYear();
+              const ogMeta = resolveRouteOgMetadata({
+                siteConfig,
+                person,
+                ...(refYear !== undefined ? { referenceYear: refYear } : {}),
+              });
+              if (!ogMeta.redacted) {
+                const signedToken = await signOgShareToken({
+                  secret: sessionSecret,
+                  inviteToken: preview.invite.token,
+                  personId: person.id,
+                  revisionId: Number(entity.current_revision_id),
+                });
+                const imageUrl = `${url.origin}/og/share/${signedToken}.png`;
+                return new Response(
+                  buildPersonInvitePreviewHtml({
+                    title: ogMeta.title,
+                    description: ogMeta.description,
+                    imageUrl,
+                    imageAlt: ogMeta.imageAlt,
+                    siteTitle: siteConfig.site.title,
+                  }),
+                  { status: 200, headers }
+                );
+              }
+            }
+          }
+        }
+
+        return new Response(buildGenericInvitePreviewHtml(fallbackTitle), { status: 200, headers });
       }
 
       // Already-signed-in members bypass the invite gate straight to the destination route.
