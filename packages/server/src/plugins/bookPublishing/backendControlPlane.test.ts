@@ -16,6 +16,7 @@ import {
   BOOK_PUBLISHING_BACKEND_SYNC_ROUTE,
   BOOK_PUBLISHING_BACKEND_TRIGGER_ROUTE,
   BOOK_PUBLISHING_BUILD_CHECK_ROUTE,
+  BOOK_PUBLISHING_BUNDLE_ROUTE,
   BOOK_PUBLISHING_PREBUILT_DOWNLOAD_ROUTE,
   BOOK_PUBLISHING_PREBUILT_ROUTE,
   createBookPublishingServerPlugin,
@@ -29,10 +30,10 @@ const CI_TOKEN = 'ci-secret-token-for-book-builds-12345';
 function makeSiteConfig() {
   return parseKinloomConfig({
     site: {
-      title: 'Gillman Family Archive',
-      familyName: 'Gillman',
+      title: 'Alder Family Archive',
+      familyName: 'Alder',
       description: 'Test archive',
-      gedcomSourceName: 'GILLMAN_ARCHIVE',
+      gedcomSourceName: 'ALDER_ARCHIVE',
     },
     branches: [{ id: 'main', label: 'Main Line' }],
   });
@@ -226,11 +227,56 @@ describe('Book Publishing Backend Control Plane & Auto-Sync', () => {
       expect(res.status, `${method} ${path} must reject member`).toBe(403);
     }
 
-    // Anonymous cannot access prebuilt manifest in private mode
+    // Anonymous cannot access prebuilt manifest or CI bundle in private mode
     const anonPrebuilt = await server.fetch(
       new Request(`https://archive.example${BOOK_PUBLISHING_PREBUILT_ROUTE}`)
     );
     expect(anonPrebuilt.status).toBe(401);
+
+    const anonBundle = await server.fetch(
+      new Request(`https://archive.example${BOOK_PUBLISHING_BUNDLE_ROUTE}`)
+    );
+    expect(anonBundle.status).toBe(401);
+
+    // Editor session and invalid bearer token are rejected on CI bundle endpoint
+    const memberBundle = await server.fetch(
+      new Request(`https://archive.example${BOOK_PUBLISHING_BUNDLE_ROUTE}`, {
+        headers: { cookie: memberCookie },
+      })
+    );
+    expect(memberBundle.status).toBe(401);
+
+    const badCiBundle = await server.fetch(
+      new Request(`https://archive.example${BOOK_PUBLISHING_BUNDLE_ROUTE}`, {
+        headers: { authorization: 'Bearer wrong-token' },
+      })
+    );
+    expect(badCiBundle.status).toBe(401);
+
+    // Valid Book CI Publish bearer token CAN fetch bundle + siteConfig on a private archive
+    const ciBundleRes = await server.fetch(
+      new Request(`https://archive.example${BOOK_PUBLISHING_BUNDLE_ROUTE}`, {
+        headers: { authorization: `Bearer ${CI_TOKEN}` },
+      })
+    );
+    expect(ciBundleRes.status).toBe(200);
+    expect(ciBundleRes.headers.get('cache-control')).toBe('private, no-store');
+    expect(ciBundleRes.headers.get('x-robots-tag')).toBe('noindex, nofollow');
+    const ciBundleJson = (await ciBundleRes.json()) as {
+      bundle: { people: unknown[] };
+      siteConfig: { site: { title: string; familyName: string } };
+    };
+    expect(Array.isArray(ciBundleJson.bundle.people)).toBe(true);
+    expect(ciBundleJson.siteConfig.site.title).toBe('Alder Family Archive');
+    expect(ciBundleJson.siteConfig.site.familyName).toBe('Alder');
+
+    // Admin session CAN also fetch CI bundle endpoint
+    const adminBundleRes = await server.fetch(
+      new Request(`https://archive.example${BOOK_PUBLISHING_BUNDLE_ROUTE}`, {
+        headers: { cookie: adminCookie },
+      })
+    );
+    expect(adminBundleRes.status).toBe(200);
 
     // Member CAN read prebuilt manifest
     const memberPrebuilt = await server.fetch(
@@ -371,7 +417,7 @@ describe('Book Publishing Backend Control Plane & Auto-Sync', () => {
               volumeNumber: 1,
               totalVolumes: 1,
               volumeTitle: 'Volume I',
-              filename: 'gillman-vol-1-portrait.pdf',
+              filename: 'alder-vol-1-portrait.pdf',
               contentType: 'application/pdf',
               pageCount: 64,
               contentBase64: fakePdfBytes,

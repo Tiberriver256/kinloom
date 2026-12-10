@@ -26,6 +26,7 @@ import type { BookPublishingStateStore } from './stateStore.js';
 import { BOOK_PUBLISHING_ROUTE_PREFIX } from './types.js';
 
 export const BOOK_PUBLISHING_BUILD_CHECK_ROUTE = `${BOOK_PUBLISHING_ROUTE_PREFIX}/build-check`;
+export const BOOK_PUBLISHING_BUNDLE_ROUTE = `${BOOK_PUBLISHING_ROUTE_PREFIX}/bundle`;
 export const BOOK_PUBLISHING_ARTIFACTS_PUBLISH_ROUTE = `${BOOK_PUBLISHING_ROUTE_PREFIX}/artifacts/publish`;
 export const BOOK_PUBLISHING_PREBUILT_ROUTE = `${BOOK_PUBLISHING_ROUTE_PREFIX}/prebuilt`;
 export const BOOK_PUBLISHING_PREBUILT_DOWNLOAD_ROUTE = `${BOOK_PUBLISHING_ROUTE_PREFIX}/prebuilt/download`;
@@ -145,7 +146,7 @@ async function assertAdminOrCiToken(
 
 /**
  * Creates the routes for:
- * - External scheduler polling (`GET /build-check`) & authenticated R2 artifact upload (`POST /artifacts/publish`)
+ * - External scheduler polling (`GET /build-check`), CI bundle fetch (`GET /bundle`), and authenticated R2 artifact upload (`POST /artifacts/publish`)
  * - Read-only member prebuilt manifest (`GET /prebuilt`) & direct download (`GET /prebuilt/download/:artifactId`)
  * - Admin-only live backend controls (trigger, schedule get/update, health, setup preflight, deployment sync)
  */
@@ -181,6 +182,31 @@ export function createBookBackendControlPlaneRoutes(
           backendKind: backend.kind,
           ...check,
         });
+      },
+    },
+
+    // 1b. Authenticated CI bundle read endpoint -> serves raw private-mode ArchiveBundle + siteConfig
+    // exclusively to admin sessions or the Book CI Publish bearer token so `kinloom book publish`
+    // can run `runBookPrivacyGate()` before Typst/EPUB compilation and match `currentContentHash`.
+    {
+      method: 'GET',
+      pathPrefix: BOOK_PUBLISHING_BUNDLE_ROUTE,
+      minRole: 'public',
+      csrfExempt: true,
+      async handle(ctx) {
+        await assertAdminOrCiToken(ctx, deps.resolveCiPublishToken);
+        const bundle = await deps.loadArchiveBundle(ctx);
+        return jsonResponse(
+          {
+            bundle,
+            siteConfig: ctx.siteConfig,
+          },
+          200,
+          {
+            'cache-control': 'private, no-store',
+            'x-robots-tag': 'noindex, nofollow',
+          }
+        );
       },
     },
 

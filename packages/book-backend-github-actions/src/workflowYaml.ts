@@ -87,8 +87,14 @@ jobs:
         if: steps.check.outputs.should_build == 'true'
         run: |
           set -euo pipefail
-          curl -fsSL https://typst.community/typst-install/install.sh | sh
-          echo "$HOME/.typst/bin" >> "$GITHUB_PATH"
+          tmp_dir="$(mktemp -d)"
+          mkdir -p "$HOME/.local/bin"
+          curl -fsSL "https://github.com/typst/typst/releases/latest/download/typst-x86_64-unknown-linux-musl.tar.xz" \\
+            | tar -xJf - -C "\${tmp_dir}"
+          install -m 0755 "\${tmp_dir}"/typst-*/typst "$HOME/.local/bin/typst"
+          rm -rf "\${tmp_dir}"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          "$HOME/.local/bin/typst" --version
 
       - name: Compile Typst Books & Upload Artifacts to Kinloom Server R2
         if: steps.check.outputs.should_build == 'true'

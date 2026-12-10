@@ -27,6 +27,7 @@ export function escapeTypst(raw: string | null | undefined): string {
     .replaceAll('\u2122', '')
     .replaceAll('\u00ae', '')
     .replaceAll('\\', '\\\\')
+    .replaceAll('/', '\\/')
     .replaceAll('#', '\\#')
     .replaceAll('$', '\\$')
     .replaceAll('@', '\\@')
@@ -38,11 +39,25 @@ export function escapeTypst(raw: string | null | undefined): string {
     .replaceAll('[', '\\[')
     .replaceAll(']', '\\]')
     .replaceAll('~', '\\~')
+    .replaceAll('=', '\\=')
     .replaceAll(' — ', '\u200a—\u200a');
 }
 
 function escapeTypstStringLiteral(raw: string): string {
   return raw.replaceAll('\\', '/').replaceAll('"', '\\"');
+}
+
+export function escapeTypstString(raw: string | null | undefined): string {
+  if (!raw) {
+    return '';
+  }
+  return String(raw)
+    .replaceAll('\u2122', '')
+    .replaceAll('\u00ae', '')
+    .replaceAll('\\', '\\\\')
+    .replaceAll('"', '\\"')
+    .replaceAll('\r', ' ')
+    .replaceAll('\n', ' ');
 }
 
 function formatCitationRanges(nums: readonly number[]): string {
@@ -80,7 +95,8 @@ function emitTypstPreamble(
   const trim = BOOK_TRIM_PRESETS[trimPreset];
   const landscape = isLandscapePreset(trimPreset);
   const titleEsc = escapeTypst(volume.volumeTitle);
-  const familyEsc = escapeTypst(ir.familyName);
+  const titleStrEsc = escapeTypstString(volume.volumeTitle);
+  const authorStrEsc = escapeTypstString(ir.familyName);
   const editionLbl = landscape ? 'Landscape Hardcover Edition' : 'Portrait Archival Edition';
 
   const margins = landscape
@@ -97,8 +113,8 @@ function emitTypstPreamble(
 #let rule = rgb("#C8BFA8")
 
 #set document(
-  title: "${titleEsc}",
-  author: "${familyEsc}",
+  title: "${titleStrEsc}",
+  author: "${authorStrEsc}",
 )
 
 #set page(

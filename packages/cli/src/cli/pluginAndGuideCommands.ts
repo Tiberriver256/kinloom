@@ -3,6 +3,7 @@ import { resolveRecordCommand } from '../commands/records/registry.js';
 import { type CliExitCode, EXIT_ERROR, EXIT_OK, EXIT_USAGE } from '../errors.js';
 import { renderEmbeddedGuide, resolveEmbeddedGuide } from '../guides/index.js';
 import type { CliIo } from '../io.js';
+import { BOOK_PUBLISH_HELP } from '../plugins/bookPublishingPublish.js';
 import {
   type DiscoverSiteCliPluginsResult,
   discoverSiteCliPlugins,
@@ -152,7 +153,10 @@ export function tryHandleCommandHelpOrGuideFlag(
   }
 
   if (rest.includes('-h') || rest.includes('--help')) {
-    const help = COMMAND_HELP[command] ?? mergedPlugins.commands.get(command)?.help;
+    const help =
+      COMMAND_HELP[command] ??
+      mergedPlugins.commands.get(command)?.help ??
+      (command === 'book' && rest[0] === 'publish' ? BOOK_PUBLISH_HELP : undefined);
     if (!help) {
       io.stderr(`Unknown command '${command}'. Run \`kinloom --help\` for available commands.`);
       return EXIT_USAGE;
@@ -179,6 +183,16 @@ export async function dispatchPluginOrUnknownCommand(
       siteConfig: loadedPlugins.discovered.siteConfig,
     };
     return normalizeExitCode(await pluginCmd.run(rest, pluginCtx));
+  }
+  if (command === 'book' && rest[0] === 'publish') {
+    const { runBookPublishSubcommand } = await import('../plugins/bookPublishingPublish.js');
+    const pluginCtx: KinloomCliPluginContext = {
+      cwd: ctx.cwd,
+      io: ctx.io,
+      fetchImpl: ctx.fetchImpl,
+      siteConfig: loadedPlugins.discovered.siteConfig,
+    };
+    return normalizeExitCode(await runBookPublishSubcommand(rest.slice(1), pluginCtx));
   }
   ctx.io.stderr(`Unknown command '${command}'. Run \`kinloom --help\` for available commands.`);
   return EXIT_USAGE;

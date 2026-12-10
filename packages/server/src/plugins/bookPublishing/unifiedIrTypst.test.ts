@@ -3,15 +3,20 @@ import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 import { compileBookIr } from './bookIrCompiler.js';
 import { emitEpubFromBookIr } from './epubFromIr.js';
-import { emitTypstCoverFromIr, emitTypstVolumeFromIr, escapeTypst } from './typstEmitter.js';
+import {
+  emitTypstCoverFromIr,
+  emitTypstVolumeFromIr,
+  escapeTypst,
+  escapeTypstString,
+} from './typstEmitter.js';
 
-function makeSiteConfig(title = 'Gillman Family Archive'): KinloomSiteConfig {
+function makeSiteConfig(title = 'Alder Family Archive'): KinloomSiteConfig {
   return {
     site: {
       title,
       subtitle: 'Archival Family Chronicle',
       description: 'Test archive',
-      base_url: 'https://gillman.familyloom.org',
+      base_url: 'https://archive.example.com',
       mode: 'public',
     },
     branches: [
@@ -33,7 +38,7 @@ function makePerson(
     slug: id,
     full_name: fullName,
     given_name: fullName.split(' ')[0] ?? fullName,
-    surname: 'Gillman',
+    surname: 'Alder',
     alt_names: [],
     sex: 'U',
     birth_edtf: `${birthYear}-03-14`,
@@ -82,7 +87,7 @@ function makeArchiveBundle(params: {
     const birth = 1750 + (i % 180);
     const death = birth + 62;
     const lineage = i % 3 === 0 ? 'collateral' : 'main';
-    people.push(makePerson(id, `Ancestor ${i + 1} Gillman`, birth, death, lineage));
+    people.push(makePerson(id, `Ancestor ${i + 1} Alder`, birth, death, lineage));
 
     if (bioParas > 0) {
       const paragraphs: string[] = [];
@@ -179,7 +184,7 @@ describe('Unified Single-IR -> Typst + EPUB Book Publishing Engine', () => {
     const typst = emitTypstVolumeFromIr(singleIr, singleIr.volumes[0]!, {
       trimPreset: 'us-letter-landscape',
     });
-    expect(typst).toContain('Ancestor 1 Gillman');
+    expect(typst).toContain('Ancestor 1 Alder');
     expect(typst).toContain('BIO\\_MARKER\\_p-0001\\_P3');
   });
 
@@ -325,12 +330,21 @@ describe('Unified Single-IR -> Typst + EPUB Book Publishing Engine', () => {
     expect(withResolver).toContain('Lincoln Tomb at Oak Ridge Cemetery, Springfield');
   });
 
-  it('safely escapes hostile Typst syntax characters in archival text', () => {
-    const escaped = escapeTypst('Price: $50 #import @preview <tag> *bold* _it_ `code` [arr] ~tilde~ — dash');
+  it('safely escapes hostile Typst syntax characters in archival text and document string metadata', () => {
+    const escaped = escapeTypst(
+      'Price: $50 #import @preview <tag> *bold* _it_ `code` [arr] ~tilde~ // url https://example.com = eq — dash'
+    );
     expect(escaped).toContain('\\$50');
     expect(escaped).toContain('\\#import');
     expect(escaped).toContain('\\@preview');
     expect(escaped).toContain('\\<tag\\>');
+    expect(escaped).toContain('\\/\\/');
+    expect(escaped).toContain('\\= eq');
+
+    expect(escapeTypstString(null)).toBe('');
+    expect(escapeTypstString('Archive "Heritage" #1\\Vol\nLine2')).toBe(
+      'Archive \\"Heritage\\" #1\\\\Vol Line2'
+    );
   });
 
   it('satisfies scale, conservation, privacy, and determinism invariants across arbitrary family shapes (property-based)', async () => {

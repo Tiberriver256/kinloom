@@ -11,6 +11,7 @@ import {
 import {
   BOOK_PUBLISHING_ARTIFACTS_PUBLISH_ROUTE,
   BOOK_PUBLISHING_BUILD_CHECK_ROUTE,
+  BOOK_PUBLISHING_BUNDLE_ROUTE,
   compileBookIr,
   emitEpubFromBookIr,
   emitTypstCoverFromIr,
@@ -92,11 +93,50 @@ function defaultSiteConfigFromBundle(bundle: ArchiveBundle): KinloomSiteConfig {
   });
 }
 
+export const BOOK_PUBLISH_HELP = `Usage: kinloom book publish [options]
+
+Poll Kinloom Server for archive or Typst engine changes, compile Portrait PDF,
+Landscape PDF, and EPUB 3.0 from the unified Book IR, and upload artifacts to R2.
+
+Options:
+  --site-url <url>     Target Kinloom server URL (or KINLOOM_SITE_URL)
+  --token <secret>     Book CI Publish bearer token (or KINLOOM_BOOK_CI_TOKEN)
+  --repo <dir>         Compile from a local archive repository instead of fetching from server
+  --data <dir>         Override local data/ directory when using --repo
+  --out <dir>          Output directory for compiled files (default: dist-book-publish)
+  --typst-bin <path>   Typst binary path (default: typst or KINLOOM_TYPST_BIN)
+  --formats <list>     Comma-separated formats: portrait-pdf,landscape-pdf,epub
+  --edition <mode>     Book edition: public (default) or private
+  --force              Rebuild and upload even if content hash is unchanged
+  --json               Emit structured JSON summary
+  -h, --help           Show this help message`;
+
+function parseBundleAndSiteConfigResponse(raw: unknown): {
+  readonly bundle: ArchiveBundle;
+  readonly siteConfig: KinloomSiteConfig;
+} {
+  if (typeof raw === 'object' && raw !== null && 'bundle' in raw) {
+    const envelope = raw as { readonly bundle: ArchiveBundle; readonly siteConfig?: unknown };
+    const siteConfig =
+      envelope.siteConfig !== undefined
+        ? parseKinloomConfig(envelope.siteConfig)
+        : defaultSiteConfigFromBundle(envelope.bundle);
+    return { bundle: envelope.bundle, siteConfig };
+  }
+  const bundle = raw as ArchiveBundle;
+  return { bundle, siteConfig: defaultSiteConfigFromBundle(bundle) };
+}
+
 export async function runBookPublishSubcommand(
   args: readonly string[],
   ctx: KinloomCliPluginContext,
   options: RunBookPublishOptions = {}
 ): Promise<CliExitCode> {
+  if (args.includes('-h') || args.includes('--help')) {
+    ctx.io.stdout(BOOK_PUBLISH_HELP);
+    return EXIT_OK;
+  }
+
   const { values } = safeParseArgs({
     args,
     allowPositionals: false,
@@ -192,15 +232,23 @@ export async function runBookPublishSubcommand(
     });
     bundle = compiled.bundle;
   } else {
-    const bundleRes = await fetchImpl(`${siteUrl}/api/bundle`, {
+    const headers = { authorization: `Bearer ${token}`, accept: 'application/json' };
+    let bundleRes = await fetchImpl(`${siteUrl}${BOOK_PUBLISHING_BUNDLE_ROUTE}`, {
       method: 'GET',
-      headers: { authorization: `Bearer ${token}`, accept: 'application/json' },
+      headers,
     });
+    if (bundleRes.status === 404 || bundleRes.status === 405) {
+      bundleRes = await fetchImpl(`${siteUrl}/api/bundle`, {
+        method: 'GET',
+        headers,
+      });
+    }
     if (!bundleRes.ok) {
       throw new CliValidationError(`Failed to fetch archive bundle (HTTP ${bundleRes.status}).`);
     }
-    bundle = (await bundleRes.json()) as ArchiveBundle;
-    siteConfig = defaultSiteConfigFromBundle(bundle);
+    const parsedPayload = parseBundleAndSiteConfigResponse(await bundleRes.json());
+    bundle = parsedPayload.bundle;
+    siteConfig = parsedPayload.siteConfig;
   }
 
   const outDir = path.resolve(ctx.cwd, values.out?.trim() || 'dist-book-publish');

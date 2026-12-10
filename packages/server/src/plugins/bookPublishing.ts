@@ -6,6 +6,7 @@ export {
   BOOK_PUBLISHING_BACKEND_SYNC_ROUTE,
   BOOK_PUBLISHING_BACKEND_TRIGGER_ROUTE,
   BOOK_PUBLISHING_BUILD_CHECK_ROUTE,
+  BOOK_PUBLISHING_BUNDLE_ROUTE,
   BOOK_PUBLISHING_PREBUILT_DOWNLOAD_ROUTE,
   BOOK_PUBLISHING_PREBUILT_ROUTE,
   type BookBackendControlPlaneDeps,
@@ -176,6 +177,7 @@ export {
   emitTypstCoverFromIr,
   emitTypstVolumeFromIr,
   escapeTypst,
+  escapeTypstString,
   type TypstEmitOptions,
 } from './bookPublishing/typstEmitter.js';
 export {

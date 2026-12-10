@@ -8,7 +8,7 @@ import {
 
 function makeCtx(overrides: Partial<BookBackendContext> = {}): BookBackendContext {
   return {
-    siteOrigin: 'https://gillman.familyloom.org',
+    siteOrigin: 'https://archive.example.com',
     currentContentHash: 'sha256:current',
     publishedContentHash: 'sha256:old',
     engineVersion: '2.0.0',
@@ -36,6 +36,12 @@ describe('@kinloom/book-backend-github-actions', () => {
     expect(yaml).toContain('@kinloom/cli@0.142.0');
     expect(yaml).toContain('/api/plugins/book-publishing/build-check');
     expect(yaml).toContain('cron: "30 5 * * *"');
+    expect(yaml).toContain(
+      'https://github.com/typst/typst/releases/latest/download/typst-x86_64-unknown-linux-musl.tar.xz'
+    );
+    expect(yaml).toContain('echo "$HOME/.local/bin" >> "$GITHUB_PATH"');
+    expect(yaml).toContain('"$HOME/.local/bin/typst" --version');
+    expect(yaml).not.toContain('typst.community');
 
     const parsed = parseBookPublishWorkflowYaml(yaml);
     expect(parsed).toEqual({
@@ -59,8 +65,8 @@ describe('@kinloom/book-backend-github-actions', () => {
   it('dispatches workflow_dispatch when content changed or forced, and skips when up to date', async () => {
     const fetchMock = vi.fn(async () => new Response(null, { status: 204 }));
     const backend = createGitHubActionsBookBackend({
-      owner: 'Tiberriver256',
-      repo: 'gillman-archive',
+      owner: 'example-org',
+      repo: 'example-archive',
       githubToken: 'ghp_test',
       fetchImpl: fetchMock as unknown as typeof fetch,
     });
@@ -95,7 +101,9 @@ describe('@kinloom/book-backend-github-actions', () => {
         const body = JSON.parse(String(init.body)) as { content: string };
         storedYaml = Buffer.from(body.content, 'base64').toString('utf8');
         return new Response(
-          JSON.stringify({ commit: { html_url: 'https://github.com/Tiberriver256/gillman/commit/abc' } }),
+          JSON.stringify({
+            commit: { html_url: 'https://github.com/example-org/example-archive/commit/abc' },
+          }),
           { status: 200 }
         );
       }
@@ -105,8 +113,8 @@ describe('@kinloom/book-backend-github-actions', () => {
     });
 
     const backend = createGitHubActionsBookBackend({
-      owner: 'Tiberriver256',
-      repo: 'gillman-archive',
+      owner: 'example-org',
+      repo: 'example-archive',
       githubToken: 'ghp_test',
       fetchImpl: fetchMock as unknown as typeof fetch,
     });
@@ -139,7 +147,7 @@ describe('@kinloom/book-backend-github-actions', () => {
                 id: 99,
                 status: 'completed',
                 conclusion: 'success',
-                html_url: 'https://github.com/Tiberriver256/gillman/actions/runs/99',
+                html_url: 'https://github.com/example-org/example-archive/actions/runs/99',
                 updated_at: '2026-12-09T03:46:00Z',
               },
             ],
@@ -151,7 +159,9 @@ describe('@kinloom/book-backend-github-actions', () => {
         const body = JSON.parse(String(init.body)) as { content: string };
         storedYaml = Buffer.from(body.content, 'base64').toString('utf8');
         return new Response(
-          JSON.stringify({ commit: { html_url: 'https://github.com/Tiberriver256/gillman/commit/def' } }),
+          JSON.stringify({
+            commit: { html_url: 'https://github.com/example-org/example-archive/commit/def' },
+          }),
           { status: 200 }
         );
       }
@@ -161,8 +171,8 @@ describe('@kinloom/book-backend-github-actions', () => {
     });
 
     const backend = createGitHubActionsBookBackend({
-      owner: 'Tiberriver256',
-      repo: 'gillman-archive',
+      owner: 'example-org',
+      repo: 'example-archive',
       githubToken: 'ghp_test',
       ciPublishTokenConfigured: true,
       fetchImpl: fetchMock as unknown as typeof fetch,
