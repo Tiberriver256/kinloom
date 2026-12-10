@@ -738,27 +738,74 @@ function formatPersonPedigreePlaces(
   const resolveId = (id?: string | null): string => {
     if (!id) return '';
     const pl = placeById.get(id);
-    return pl ? compactPlaceName(pl.name) : '';
+    return pl ? compactPlaceName(pl.full_name ?? pl.name) : '';
   };
 
+  const nonSubjectRoles = new Set([
+    'parent',
+    'spouse',
+    'child',
+    'sibling',
+    'household',
+    'witness',
+    'kin',
+    'estate',
+  ]);
+  const cleanNameLow = cleanPersonDisplayName(person.full_name).toLowerCase();
+  const givenTok = (person.given_name ?? '').trim().split(/\s+/)[0]?.toLowerCase() ?? '';
+  const surnameTok = (person.surname ?? '').trim().toLowerCase();
+  const isPrimarySubjectEv = (ev: ArchiveEvent): boolean => {
+    const myPt = (ev.participants ?? []).find((pt) => pt.person_id === person.id);
+    if (myPt?.role) {
+      if (myPt.role === 'principal' || myPt.role === 'subject' || myPt.role === 'primary') return true;
+      if (nonSubjectRoles.has(myPt.role)) return false;
+    }
+    const tLow = (ev.title ?? '').toLowerCase();
+    if (cleanNameLow && tLow.includes(cleanNameLow)) return true;
+    return Boolean(givenTok && surnameTok && tLow.includes(givenTok) && tLow.includes(surnameTok));
+  };
+  const extractSpecificTitlePlace = (ev: ArchiveEvent, fallbackPlace: string): string => {
+    const t = ev.title ?? '';
+    const m = /\bin\s+([A-Z][A-Za-z.'’ -]+(?:,\s*[A-Z][A-Za-z.'’ -]+){0,2}?)(?:\s*\(|$)/.exec(t);
+    if (m?.[1]) {
+      const cand = compactPlaceName(m[1].trim());
+      if (cand.length >= 4 && cand.includes(',')) {
+        return cand;
+      }
+      if (/^London$/i.test(m[1].trim())) {
+        return 'London, England';
+      }
+    }
+    return fallbackPlace;
+  };
+
+  const pBirthYr = extractEdtfYear(person.birth_edtf);
+  const pDeathYr = extractEdtfYear(person.death_edtf);
   let birthPlace = '';
   let deathPlace = '';
   let anyPlace = resolveId(person.primary_place_id);
 
   for (const ev of pevs) {
-    const pName = resolveId(ev.place_id);
-    if (!pName) continue;
+    const basePlName = resolveId(ev.place_id);
+    if (!basePlName) continue;
+    if (!anyPlace) anyPlace = basePlName;
+    if (!isPrimarySubjectEv(ev)) continue;
     const cat = (ev.category ?? '').toLowerCase();
-    const titleLow = (ev.title ?? '').toLowerCase();
-    if (!birthPlace && (cat === 'birth' || titleLow.includes('born') || titleLow.includes('bapti'))) {
-      birthPlace = pName;
+    const titleStr = ev.title ?? '';
+    const evYr = extractEdtfYear(ev.edtf_date) ?? ev.year ?? null;
+    if (
+      !birthPlace &&
+      (cat === 'birth' || /\b(?:birth|born|bapti)/i.test(titleStr)) &&
+      !(pBirthYr !== null && evYr !== null && Math.abs(evYr - pBirthYr) > 5)
+    ) {
+      birthPlace = extractSpecificTitlePlace(ev, basePlName);
     } else if (
       !deathPlace &&
-      (cat === 'death' || cat === 'burial' || titleLow.includes('died') || titleLow.includes('buried'))
+      (cat === 'death' || cat === 'burial' || /\b(?:death|died|burial|buried|assassinat)/i.test(titleStr)) &&
+      !(pDeathYr !== null && evYr !== null && Math.abs(evYr - pDeathYr) > 5)
     ) {
-      deathPlace = pName;
+      deathPlace = extractSpecificTitlePlace(ev, basePlName);
     }
-    if (!anyPlace) anyPlace = pName;
   }
 
   if (fallbackFarmPlace) {
@@ -1731,6 +1778,10 @@ export function classifyProofPrintLayout(
  */
 export function selectInlineBiographyProofMedia(params: {
   readonly personId?: string | undefined;
+  readonly isDedicatedNarrative?: boolean | undefined;
+  readonly personBirthYear?: number | null | undefined;
+  readonly personDeathYear?: number | null | undefined;
+  readonly excludeSharedMediaIds?: ReadonlySet<string> | undefined;
   readonly blocks: readonly RenderedNarrativeBlock[];
   readonly openingBlockCount: number;
   readonly personMedia: readonly MediaItem[];
@@ -1782,6 +1833,35 @@ export function selectInlineBiographyProofMedia(params: {
       media.person_id !== params.personId
     ) {
       return;
+    }
+    // On shared multi-person fallback narratives, prevent cloning scans that belong to a different relative
+    // or have already been featured inline in an earlier dossier, or fall outside the subject's lifespan!
+    if (params.personId && params.isDedicatedNarrative === false) {
+      const linkedPeople = [...(media.person_id ? [media.person_id] : []), ...(media.person_ids ?? [])];
+      if (linkedPeople.length > 0 && !linkedPeople.includes(params.personId)) {
+        return;
+      }
+      if (!explicitPipe && params.excludeSharedMediaIds?.has(media.id)) {
+        return;
+      }
+    }
+    if (media.date_edtf && (params.personBirthYear || params.personDeathYear)) {
+      const mediaYr = extractEdtfYear(media.date_edtf);
+      const isPosthumousRecord = /tomb|headstone|cemetery|probate|estate|treasury|evening star|death/i.test(
+        `${media.caption ?? ''} ${media.file}`
+      );
+      if (mediaYr !== null && params.personBirthYear && mediaYr < params.personBirthYear && !explicitPipe) {
+        return;
+      }
+      if (
+        mediaYr !== null &&
+        params.personDeathYear &&
+        mediaYr > params.personDeathYear &&
+        !isPosthumousRecord &&
+        !explicitPipe
+      ) {
+        return;
+      }
     }
 
     const existing = candidatesById.get(media.id);
@@ -1938,6 +2018,8 @@ export function selectInlineBiographyProofMedia(params: {
       )
       .toSorted((a, b) => {
         const score = (c: CandidateProof): number =>
+          (c.explicitPipeInOpener ? 120 : 0) +
+          (params.personId && c.media.person_id === params.personId ? 18 : 0) +
           (c.layout === 'panoramic-strip' ? 25 : c.layout === 'landscape-card' ? 15 : 10) +
           (c.media.kind === 'record_scan' || c.media.kind === 'document_scan' ? 10 : 0);
         return score(b) - score(a);
@@ -1953,14 +2035,16 @@ export function selectInlineBiographyProofMedia(params: {
     .filter(
       (c) =>
         !usedIds.has(c.media.id) &&
-        (c.firstBlockIndex >= params.openingBlockCount || c.firstContinuationBlockIndex !== undefined)
+        (c.firstBlockIndex >= params.openingBlockCount ||
+          c.firstContinuationBlockIndex !== undefined ||
+          (c.citedInProse && c.firstBlockIndex !== openerMainRaw?.firstBlockIndex))
     )
     .map((c) => ({
       candidate: c,
       anchorBlockIndex:
         c.firstBlockIndex >= params.openingBlockCount
           ? c.firstBlockIndex
-          : (c.firstContinuationBlockIndex ?? params.openingBlockCount),
+          : (c.firstContinuationBlockIndex ?? c.firstBlockIndex),
     }))
     .toSorted((a, b) => a.anchorBlockIndex - b.anchorBlockIndex);
 
@@ -2018,11 +2102,43 @@ export function selectInlineBiographyProofMedia(params: {
     };
   };
 
-  const openerRailExhibit = openerRailRaw ? toExhibit(openerRailRaw, 'opener-rail') : null;
-  const openerMainExhibit = openerMainRaw ? toExhibit(openerMainRaw, 'opener-main') : null;
-  const continuationExhibits = contSelectedRaw.map((entry) =>
-    toExhibit(entry.candidate, 'continuation-inline', entry.anchorBlockIndex)
-  );
+  const openerRailExhibit = openerRailRaw
+    ? toExhibit(openerRailRaw, 'opener-rail', openerRailRaw.firstBlockIndex)
+    : null;
+
+  // Order main + continuation inline exhibits monotonically by prose block anchor so Fig. 1..N
+  // and inline `(see Fig. N)` callouts never appear out of numerical sequence!
+  const proseStreamRaw: Array<{
+    readonly candidate: CandidateProof;
+    readonly placement: 'opener-main' | 'continuation-inline';
+    readonly anchorBlockIndex: number;
+  }> = [
+    ...(openerMainRaw
+      ? [
+          {
+            candidate: openerMainRaw,
+            placement: 'opener-main' as const,
+            anchorBlockIndex: openerMainRaw.firstBlockIndex,
+          },
+        ]
+      : []),
+    ...contSelectedRaw.map((entry) => ({
+      candidate: entry.candidate,
+      placement: 'continuation-inline' as const,
+      anchorBlockIndex: entry.anchorBlockIndex,
+    })),
+  ].toSorted((a, b) => a.anchorBlockIndex - b.anchorBlockIndex);
+
+  let openerMainExhibit: SelectedInlineProofExhibit | null = null;
+  const continuationExhibits: SelectedInlineProofExhibit[] = [];
+  for (const item of proseStreamRaw) {
+    const built = toExhibit(item.candidate, item.placement, item.anchorBlockIndex);
+    if (item.placement === 'opener-main' && openerMainExhibit === null) {
+      openerMainExhibit = built;
+    } else {
+      continuationExhibits.push(built);
+    }
+  }
 
   return {
     openerRailExhibit,

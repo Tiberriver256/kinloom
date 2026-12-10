@@ -31,7 +31,7 @@ const INK_DARK = '#162133';
 const INK_MUTED = '#5A5349';
 const INK_TERRACOTTA = '#8C4A32';
 const INK_SAGE = '#3E5C4E';
-const INK_OCHRE = '#9A7434';
+const INK_OCHRE = '#7D5D26';
 const GOLD = '#B08D57';
 const PAPER = '#FCF9F2';
 const PARCHMENT = '#F2ECE0';
@@ -510,38 +510,57 @@ export function renderBookMigrationAtlasSvg(
   const michiganHubIds = useMichiganInset ? candidateMichiganIds : new Set<string>();
   const continentalHubs = useMichiganInset ? candidateContinentalHubs : selectedPrimary;
 
-  // Exact 1:1 print-point dimensions per trim orientation
-  const width = isQuarto ? 496 : isTrade ? 328 : 668;
-  const height = isQuarto ? 536 : isTrade ? 420 : 418;
+  // Exact 1:1 print-point dimensions per trim orientation (including native 532x334 for 9x7 Landscape)
+  const width = isQuarto ? 496 : isTrade ? 328 : isCompactLandscape ? 532 : 668;
+  const height = isQuarto ? 576 : isTrade ? 464 : isCompactLandscape ? 334 : 418;
   const hasDetailDeck = isPortrait && (useDualViewport || useMichiganInset);
 
   const mainBox = isPortrait
     ? hasDetailDeck
       ? isQuarto
-        ? { x: 0.5, y: 0.5, w: 495, h: 308 }
-        : { x: 0.5, y: 0.5, w: 327, h: 230 }
+        ? { x: 0.5, y: 0.5, w: 495, h: 338 }
+        : { x: 0.5, y: 0.5, w: 327, h: 258 }
       : { x: 0.5, y: 0.5, w: width - 1, h: height - 42 }
-    : { x: 0.5, y: 0.5, w: 667, h: 374 };
+    : { x: 0.5, y: 0.5, w: width - 1, h: height - 42 };
 
-  const deckY = isQuarto ? 326 : 246;
-  const deckH = isQuarto ? 182 : 140;
+  const deckY = isQuarto ? 356 : 274;
+  const deckH = isQuarto ? 190 : 154;
   const deckGap = isTrade ? 6 : 8;
   const portraitMiSplitW = isQuarto ? 250 : 164;
   const portraitInsetSplitW = mainBox.w - portraitMiSplitW - deckGap;
+
+  const landInsetW = isCompactLandscape ? 170 : 200;
+  const landInsetH = isCompactLandscape ? 114 : 138;
+  const landMiW = isCompactLandscape ? 206 : 248;
 
   const miInsetBox = isPortrait
     ? useMichiganInset && useDualViewport
       ? { x: mainBox.x, y: deckY, w: portraitMiSplitW, h: deckH }
       : { x: mainBox.x, y: deckY, w: mainBox.w, h: deckH }
     : useDualViewport
-      ? { x: mainBox.x + mainBox.w - 464, y: mainBox.y + mainBox.h - 146, w: 248, h: 138 }
-      : { x: mainBox.x + mainBox.w - 256, y: mainBox.y + mainBox.h - 146, w: 248, h: 138 };
+      ? {
+          x: mainBox.x + mainBox.w - landInsetW - landMiW - 16,
+          y: mainBox.y + mainBox.h - landInsetH - 8,
+          w: landMiW,
+          h: landInsetH,
+        }
+      : {
+          x: mainBox.x + mainBox.w - landMiW - 8,
+          y: mainBox.y + mainBox.h - landInsetH - 8,
+          w: landMiW,
+          h: landInsetH,
+        };
 
   const insetBox = isPortrait
     ? useMichiganInset && useDualViewport
       ? { x: mainBox.x + portraitMiSplitW + deckGap, y: deckY, w: portraitInsetSplitW, h: deckH }
       : { x: mainBox.x, y: deckY, w: mainBox.w, h: deckH }
-    : { x: mainBox.x + mainBox.w - 208, y: mainBox.y + mainBox.h - 146, w: 200, h: 138 };
+    : {
+        x: mainBox.x + mainBox.w - landInsetW - 8,
+        y: mainBox.y + mainBox.h - landInsetH - 8,
+        w: landInsetW,
+        h: landInsetH,
+      };
 
   // Number ONLY plotted hubs 1..N (1..insetCount = Trans-Atlantic Origins, rest = North America chronologically)
   const stopNumberByPlaceId = new Map<string, number>();
@@ -604,7 +623,7 @@ export function renderBookMigrationAtlasSvg(
   };
 
   const hasLandscapeOverlayInsets = !isPortrait && (useDualViewport || useMichiganInset);
-  const pBounds = computePanelBounds(
+  const rawPrimaryBounds = computePanelBounds(
     selectedPrimary,
     {
       minLat: 34,
@@ -614,6 +633,28 @@ export function renderBookMigrationAtlasSvg(
     },
     hasLandscapeOverlayInsets
   );
+  // Shift eastern ocean boundary slightly east on Landscape overlay maps so the Atlantic inset sits over water without Cape Hatteras peeking below
+  if (hasLandscapeOverlayInsets && rawPrimaryBounds.maxLng < -66.5) {
+    rawPrimaryBounds.maxLng += 1.9;
+  }
+  // Aspect-aware Great Lakes framing guard: either frame 100% of Lake Superior (visibleTopLat = 49.18°N when visibleSpanLat >= 15°)
+  // or pass cleanly through the 46.10°–46.50°N land corridor between Lakes Huron/Michigan and Lake Superior (visibleTopLat = 46.30°N)
+  for (let pass = 0; pass < 2; pass += 1) {
+    const mid0 = (rawPrimaryBounds.minLat + rawPrimaryBounds.maxLat) / 2;
+    const c0 = Math.cos((mid0 * Math.PI) / 180);
+    const rw = (rawPrimaryBounds.maxLng - rawPrimaryBounds.minLng) * c0;
+    const rh = rawPrimaryBounds.maxLat - rawPrimaryBounds.minLat;
+    const sc = Math.min(mainBox.w / Math.max(0.1, rw), mainBox.h / Math.max(0.1, rh));
+    const visibleSpanLat = mainBox.h / sc;
+    const visibleTopLat = mid0 + visibleSpanLat / 2;
+    if (visibleTopLat > 44.2 && visibleTopLat < 49.1) {
+      const targetTopLat = visibleSpanLat >= 15.0 ? 49.18 : 46.3;
+      const delta = targetTopLat - visibleTopLat;
+      rawPrimaryBounds.minLat += delta;
+      rawPrimaryBounds.maxLat += delta;
+    }
+  }
+  const pBounds = rawPrimaryBounds;
   const midLat = (pBounds.minLat + pBounds.maxLat) / 2;
   const cosLat = Math.cos((midLat * Math.PI) / 180);
 
@@ -661,12 +702,18 @@ export function renderBookMigrationAtlasSvg(
     maxLng: 3,
   });
   const insetHasNordic = selectedInset.some((s) => s.place.lat >= 57);
-  const insetBounds = {
-    minLat: rawInsetBounds.minLat - 1.2,
-    maxLat: insetHasNordic ? Math.max(66.4, rawInsetBounds.maxLat + 2.4) : rawInsetBounds.maxLat + 2.2,
-    minLng: rawInsetBounds.minLng - 2.6,
-    maxLng: rawInsetBounds.maxLng + 3.4,
-  };
+  const isBritishIslesOnly =
+    !insetHasNordic &&
+    selectedInset.length > 0 &&
+    selectedInset.every((s) => s.place.lng < 2.2 && s.place.lat >= 49.8 && s.place.lat < 56.5);
+  const insetBounds = isBritishIslesOnly
+    ? { minLat: 49.55, maxLat: 59.45, minLng: -11.4, maxLng: 3.1 }
+    : {
+        minLat: rawInsetBounds.minLat - 1.2,
+        maxLat: insetHasNordic ? Math.max(66.4, rawInsetBounds.maxLat + 2.4) : rawInsetBounds.maxLat + 2.2,
+        minLng: rawInsetBounds.minLng - 2.6,
+        maxLng: rawInsetBounds.maxLng + 3.4,
+      };
 
   // Smooth, museum-grade Natural-Earth-style coastlines (North America + Great Lakes + Western/Central/Nordic Europe + UK)
   const DETAILED_LANDMASSES: ReadonlyArray<{ readonly coords: ReadonlyArray<readonly [number, number]> }> = [
@@ -725,11 +772,30 @@ export function renderBookMigrationAtlasSvg(
         [34.0, -77.9],
         [35.2, -75.5],
         [36.9, -76.0],
-        [38.8, -75.1],
-        [40.5, -74.0],
-        [41.2, -72.0],
-        [41.7, -70.0],
-        [42.4, -71.0],
+        [37.3, -76.35],
+        [38.05, -76.32],
+        [38.52, -77.02],
+        [38.88, -77.03],
+        [38.35, -76.42],
+        [39.45, -76.05],
+        [38.5, -76.12],
+        [37.2, -75.95],
+        [37.9, -75.4],
+        [38.78, -75.08],
+        [39.45, -75.52],
+        [39.15, -74.95],
+        [38.95, -74.88],
+        [39.8, -74.1],
+        [40.48, -74.02],
+        [40.75, -73.96],
+        [41.25, -72.1],
+        [41.55, -70.6],
+        [41.7, -69.95],
+        [42.05, -70.16],
+        [41.95, -70.62],
+        [42.19, -70.71],
+        [42.36, -71.04],
+        [42.85, -70.82],
         [43.6, -70.2],
         [44.8, -67.0],
         [45.2, -66.0],
@@ -1005,6 +1071,18 @@ export function renderBookMigrationAtlasSvg(
         [55.0, 11.8],
       ],
     },
+    // Long Island, New York
+    {
+      coords: [
+        [40.6, -74.02],
+        [40.82, -73.55],
+        [41.12, -72.25],
+        [41.06, -71.88],
+        [40.85, -72.45],
+        [40.62, -73.55],
+        [40.6, -74.02],
+      ],
+    },
     // Estonia / Baltic south shore (visual grounding at bottom of Nordic inset)
     {
       coords: [
@@ -1139,34 +1217,120 @@ export function renderBookMigrationAtlasSvg(
       [41.76, -84.8],
       [41.7, -83.4],
     ],
-    // Minnesota / Dakotas & Iowa borders
+    // Minnesota / Dakotas & Iowa borders (connected cleanly to WI/IL/IA tri-point)
     [
       [49.0, -97.2],
       [45.9, -96.6],
       [43.5, -96.45],
-      [43.5, -91.2],
+      [43.5, -91.22],
+      [42.5, -90.64],
     ],
     // Wisconsin / Illinois border
     [
-      [42.5, -90.6],
+      [42.5, -90.64],
       [42.5, -87.8],
     ],
-    // Ohio River / Kentucky northern border (approx)
+    // Ohio River / Kentucky northern border + PA/WV/OH Upper Ohio corridor (joined at Wabash mouth 37.80, -88.02)
     [
-      [37.0, -89.1],
+      [37.0, -89.13],
+      [37.8, -88.02],
       [37.9, -87.5],
       [38.2, -85.8],
-      [39.1, -84.5],
+      [39.1, -84.82],
       [38.4, -82.6],
+      [39.1, -81.58],
+      [39.72, -80.52],
+      [41.98, -80.52],
+    ],
+    // Indiana / Ohio meridian
+    [
+      [41.76, -84.8],
+      [39.1, -84.82],
+    ],
+    // Mason-Dixon / Pennsylvania southern border & PA Erie Triangle + New York southern line
+    [
+      [39.72, -80.52],
+      [39.72, -75.78],
+    ],
+    [
+      [42.26, -79.76],
+      [42.0, -79.76],
+      [42.0, -73.5],
+    ],
+    // Hudson / New England (VT/Quebec 45th parallel, NY/VT, VT/MA/NH, MA/CT/RI) state borders
+    [
+      [45.0, -71.5],
+      [45.0, -73.35],
+      [42.75, -73.26],
+      [42.02, -73.5],
+      [41.0, -73.65],
+    ],
+    [
+      [42.75, -73.26],
+      [42.73, -72.55],
+      [42.86, -70.82],
+    ],
+    [
+      [42.02, -73.5],
+      [42.02, -71.8],
+      [42.05, -70.68],
+    ],
+    // Indiana / Illinois meridian & Wabash River corridor to Ohio confluence
+    [
+      [41.76, -87.52],
+      [39.4, -87.53],
+      [37.8, -88.02],
+    ],
+    // Iowa / Illinois / Missouri Mississippi River corridor through Cairo to KY/TN western tip
+    [
+      [42.5, -90.64],
+      [41.5, -90.55],
+      [40.4, -91.38],
+      [38.9, -90.15],
+      [38.62, -90.18],
+      [37.98, -89.95],
+      [37.0, -89.13],
+      [36.6, -89.5],
+    ],
+    // Virginia / Kentucky Cumberland Gap border
+    [
+      [38.4, -82.6],
+      [37.2, -82.0],
+      [36.6, -83.68],
+      [36.6, -89.5],
     ],
   ];
+
+  const pointInPolygonLatLng = (
+    lat: number,
+    lng: number,
+    poly: ReadonlyArray<readonly [number, number]>
+  ): boolean => {
+    let inside = false;
+    for (let i = 0, j = poly.length - 1; i < poly.length; j = i, i += 1) {
+      const pi = poly[i];
+      const pj = poly[j];
+      if (!pi || !pj) continue;
+      const yi = pi[0];
+      const xi = pi[1];
+      const yj = pj[0];
+      const xj = pj[1];
+      const intersect = yi > lat !== yj > lat && lng < ((xj - xi) * (lat - yi)) / (yj - yi + 1e-12) + xi;
+      if (intersect) inside = !inside;
+    }
+    return inside;
+  };
 
   const renderLandmassesInBox = (
     bounds: { minLat: number; maxLat: number; minLng: number; maxLng: number },
     box: { x: number; y: number; w: number; h: number },
-    includeBorders = true
+    includeBorders = true,
+    britishIslesOnly = false
   ): string => {
-    const landPolys = DETAILED_LANDMASSES.map((poly) => {
+    const activeLandmasses = britishIslesOnly
+      ? DETAILED_LANDMASSES.filter((_, idx) => idx <= 3 || idx === 8)
+      : DETAILED_LANDMASSES;
+    const landPolys = activeLandmasses.map((poly) => {
       const pts = poly.coords
         .map(([lat, lng]) => {
           const p = projectInBox(lat, lng, bounds, box);
@@ -1198,40 +1362,61 @@ export function renderBookMigrationAtlasSvg(
     return [...landPolys, ...borderPaths, ...lakePolys].join('\n');
   };
 
-  // Graticules: crisp lines inside map frame, haloed ticks inside left border & below bottom border
-  const graticuleFontSize = isTrade ? '6.0' : isCompactLandscape ? '6.8' : '6.2';
-  const latTickPillW = isCompactLandscape ? 23 : 21;
+  // Graticules: crisp lines inside map frame, unslashed Caladea serif ticks, and exact tick boxes (zero full-height dead zone)
+  const graticuleFontSize = isTrade ? '6.1' : '6.4';
+  const latTickPillW = 20;
   const latStep = pBounds.maxLat - pBounds.minLat < 7 ? 2 : 5;
   const lngStep =
-    pBounds.maxLng - pBounds.minLng < 9 ? 2 : isTrade && pBounds.maxLng - pBounds.minLng > 32 ? 10 : 5;
+    pBounds.maxLng - pBounds.minLng < 9 ? 2 : isTrade && pBounds.maxLng - pBounds.minLng > 24 ? 10 : 5;
+  // Compute actual visible lat/lng span inside aspect-expanded mainBox so 45°N / 35°N parallels render whenever visible!
+  const gratMidLat = (pBounds.minLat + pBounds.maxLat) / 2;
+  const gratMidLng = (pBounds.minLng + pBounds.maxLng) / 2;
+  const gratCos = Math.cos((gratMidLat * Math.PI) / 180);
+  const gratRawW = Math.max(0.1, (pBounds.maxLng - pBounds.minLng) * gratCos);
+  const gratRawH = Math.max(0.1, pBounds.maxLat - pBounds.minLat);
+  const gratScale = Math.min(mainBox.w / gratRawW, mainBox.h / gratRawH);
+  const visHalfLat = mainBox.h / (2 * gratScale);
+  const visHalfLng = mainBox.w / (2 * gratScale * Math.max(0.2, gratCos));
+  const gratMinLat = gratMidLat - visHalfLat;
+  const gratMaxLat = gratMidLat + visHalfLat;
+  const gratMinLng = gratMidLng - visHalfLng;
+  const gratMaxLng = gratMidLng + visHalfLng;
+
   const graticuleLines: string[] = [];
   const graticuleLabels: string[] = [];
-  for (let lat = Math.ceil(pBounds.minLat / latStep) * latStep; lat <= pBounds.maxLat; lat += latStep) {
+  const latTickBoxes: Array<{ x0: number; y0: number; x1: number; y1: number }> = [];
+  for (let lat = Math.ceil(gratMinLat / latStep) * latStep; lat <= gratMaxLat; lat += latStep) {
     const p1 = projectInBox(lat, pBounds.minLng, pBounds, mainBox);
     const p2 = projectInBox(lat, pBounds.maxLng, pBounds, mainBox);
-    if (p1.y >= mainBox.y + 14 && p1.y <= mainBox.y + mainBox.h - 24) {
+    if (p1.y >= mainBox.y + 14 && p1.y <= mainBox.y + mainBox.h - 32) {
       graticuleLines.push(
         `<line x1="${mainBox.x}" y1="${p1.y.toFixed(1)}" x2="${mainBox.x + mainBox.w}" y2="${p2.y.toFixed(1)}" stroke="#B8C7D4" stroke-width="0.55" opacity="0.76" />`
       );
+      latTickBoxes.push({
+        x0: mainBox.x + 2,
+        y0: p1.y - 5.8,
+        x1: mainBox.x + 5 + latTickPillW,
+        y1: p1.y + 5.2,
+      });
       graticuleLabels.push(
         `<rect x="${(mainBox.x + 3.5).toFixed(1)}" y="${(p1.y - 4.9).toFixed(1)}" width="${latTickPillW}" height="9.2" rx="1.2" fill="${PAPER}" fill-opacity="0.92" />`,
-        `<text x="${(mainBox.x + 5.5).toFixed(1)}" y="${(p1.y + 2.1).toFixed(1)}" font-family="${MONO_FONT}" font-size="${graticuleFontSize}" fill="${INK_MUTED}">${Math.abs(lat)}°${lat >= 0 ? 'N' : 'S'}</text>`
+        `<text x="${(mainBox.x + 5.2).toFixed(1)}" y="${(p1.y + 2.0).toFixed(1)}" font-family="${SERIF_FONT}" font-size="${graticuleFontSize}" font-weight="600" fill="${INK_MUTED}">${Math.abs(lat)}°${lat >= 0 ? 'N' : 'S'}</text>`
       );
     }
   }
   const lngTickBaselineOffset = isTrade ? 9.5 : 10.6;
-  const lngTickPillW = isCompactLandscape ? 24 : 22;
-  for (let lng = Math.ceil(pBounds.minLng / lngStep) * lngStep; lng <= pBounds.maxLng; lng += lngStep) {
+  const lngTickPillW = 21;
+  for (let lng = Math.ceil(gratMinLng / lngStep) * lngStep; lng <= gratMaxLng; lng += lngStep) {
     const p1 = projectInBox(pBounds.maxLat, lng, pBounds, mainBox);
     const p2 = projectInBox(pBounds.minLat, lng, pBounds, mainBox);
-    if (p1.x >= mainBox.x + 28 && p1.x <= mainBox.x + mainBox.w - 18) {
+    if (p1.x >= mainBox.x + 24 && p1.x <= mainBox.x + mainBox.w - 18) {
       const ly = mainBox.y + mainBox.h + lngTickBaselineOffset;
       graticuleLines.push(
         `<line x1="${p1.x.toFixed(1)}" y1="${mainBox.y}" x2="${p2.x.toFixed(1)}" y2="${mainBox.y + mainBox.h}" stroke="#B8C7D4" stroke-width="0.55" opacity="0.76" />`
       );
       graticuleLabels.push(
         `<rect x="${(p1.x - lngTickPillW / 2).toFixed(1)}" y="${(ly - 6.8).toFixed(1)}" width="${lngTickPillW}" height="8.6" rx="1.2" fill="${PAPER}" fill-opacity="0.94" />`,
-        `<text x="${p1.x.toFixed(1)}" y="${ly.toFixed(1)}" text-anchor="middle" font-family="${MONO_FONT}" font-size="${graticuleFontSize}" fill="${INK_MUTED}">${Math.abs(lng)}°${lng >= 0 ? 'E' : 'W'}</text>`
+        `<text x="${p1.x.toFixed(1)}" y="${ly.toFixed(1)}" text-anchor="middle" font-family="${SERIF_FONT}" font-size="${graticuleFontSize}" font-weight="600" fill="${INK_MUTED}">${Math.abs(lng)}°${lng >= 0 ? 'E' : 'W'}</text>`
       );
     }
   }
@@ -1311,22 +1496,33 @@ export function renderBookMigrationAtlasSvg(
     }
   };
 
+  const scaleMiles = isTrade ? 200 : isCompactLandscape ? 250 : 300;
   const degPer100Mi = 100 / (69.17 * Math.max(0.4, cosLat));
   const pScale0 = projectInBox(midLat, pBounds.minLng, pBounds, mainBox);
-  const pScale1 = projectInBox(midLat, pBounds.minLng + degPer100Mi * 3, pBounds, mainBox);
-  const scalePx = Math.max(isTrade ? 30 : 36, Math.min(isTrade ? 64 : 86, Math.abs(pScale1.x - pScale0.x)));
+  const pScale1 = projectInBox(midLat, pBounds.minLng + degPer100Mi * (scaleMiles / 100), pBounds, mainBox);
+  const scalePx = Math.abs(pScale1.x - pScale0.x);
   const scaleBarObstacle: AvoidObstacle = {
     x: mainBox.x + 6,
     y: mainBox.y + mainBox.h - 28,
-    w: scalePx + 54,
+    w: scalePx + 48,
     h: 22,
     pushDir: 'up',
   };
 
-  // Project continental (non-Michigan-inset) hubs; on Portrait stacked layout avoidInsets = [] so zero pins are occluded!
+  // Project continental (non-Michigan-inset) hubs; clamp Atlantic coastal settlements onshore of simplified polygon!
+  const northAmericaCoast = DETAILED_LANDMASSES[0]?.coords ?? [];
   const continentalProjected = continentalHubs.map((stop) => {
     const num = stopNumberByPlaceId.get(stop.place.id) ?? 1;
-    const rawPos = projectInBox(stop.place.lat, stop.place.lng, pBounds, mainBox);
+    let adjLng = stop.place.lng;
+    const isAtlanticSeaboard =
+      stop.place.lat >= 40.0 && stop.place.lat <= 44.5 && stop.place.lng >= -72.2 && stop.place.lng <= -69.8;
+    if (isAtlanticSeaboard && northAmericaCoast.length > 0) {
+      for (let step = 0; step < 8; step += 1) {
+        if (pointInPolygonLatLng(stop.place.lat, adjLng, northAmericaCoast)) break;
+        adjLng -= 0.045;
+      }
+    }
+    const rawPos = projectInBox(stop.place.lat, adjLng, pBounds, mainBox);
     const evCount = stopCountsByPlace.get(stop.place.id) ?? 1;
     const baseR = isTrade ? 5.1 : isCompactLandscape ? 5.7 : 5.4;
     const maxR = isTrade ? 5.9 : isCompactLandscape ? 6.6 : 6.3;
@@ -1345,16 +1541,29 @@ export function renderBookMigrationAtlasSvg(
         ...(useDualViewport ? [{ ...insetBox, pushDir: 'up' as const }] : []),
         ...(useMichiganInset ? [{ ...miInsetBox, pushDir: 'up' as const }] : []),
       ];
+  const latTickAvoid: AvoidObstacle[] = latTickBoxes.map((b) => ({
+    x: b.x0,
+    y: b.y0,
+    w: b.x1 - b.x0,
+    h: b.y1 - b.y0,
+    pushDir: 'up' as const,
+  }));
   relaxPoints(
     continentalProjected,
     mainBox,
-    isTrade ? 25 : isCompactLandscape ? 29 : 27,
-    isTrade ? 12 : 14,
+    isTrade ? 13 : 16,
+    isTrade ? 11 : 14,
     13,
     13,
-    isTrade ? 3.8 : 4.5,
-    [...avoidInsets, scaleBarObstacle]
+    isTrade ? 4.4 : 4.8,
+    [...avoidInsets, scaleBarObstacle, ...latTickAvoid]
   );
+  // Keep New England coastal pins from drifting eastward into Massachusetts Bay during cluster relaxation
+  for (const item of continentalProjected) {
+    if (item.stop.place.lat >= 41.5 && item.stop.place.lng >= -71.5 && item.pos.x > item.anchor.x) {
+      item.pos.x = item.anchor.x;
+    }
+  }
 
   // Compute Michigan hub anchors on main map so continental arcs connect seamlessly into the Michigan zoom box
   const allPrimaryWithMainPos = [
@@ -1403,9 +1612,10 @@ export function renderBookMigrationAtlasSvg(
       count: number;
       year: number;
       color: string;
+      isMidAtlanticPort: boolean;
     }
   >();
-  const maxOpenEastY = !isPortrait && useDualViewport ? insetBox.y - 14 : mainBox.y + mainBox.h - 24;
+  const maxOpenEastY = !isPortrait && useDualViewport ? insetBox.y - 6 : mainBox.y + mainBox.h - 24;
 
   for (const seg of segments) {
     const fromEur = seg.from.place.lng > -20;
@@ -1423,11 +1633,14 @@ export function renderBookMigrationAtlasSvg(
         primaryById.get(americasStop.place.id) ??
         nearestPrimaryHub(americasStop.place.lat, americasStop.place.lng);
       if (!americasHub) continue;
-      const approachLat = Math.min(
-        pBounds.maxLat - 0.4,
-        americasHub.stop.place.lat +
-          Math.max(0.8, Math.min(3.0, (europeStop.place.lat - americasHub.stop.place.lat) * 0.24))
-      );
+      const isMidAtlanticPort = americasHub.stop.place.lat < 41.2;
+      const approachLat = isMidAtlanticPort
+        ? Math.max(pBounds.minLat + 0.8, americasHub.stop.place.lat - 0.85)
+        : Math.min(
+            pBounds.maxLat - 0.4,
+            americasHub.stop.place.lat +
+              Math.max(0.8, Math.min(3.0, (europeStop.place.lat - americasHub.stop.place.lat) * 0.24))
+          );
       const rawEntry = projectInBox(approachLat, pBounds.maxLng, pBounds, mainBox);
       const entryY = Math.max(mainBox.y + 18, Math.min(maxOpenEastY, rawEntry.y));
       const entryX = mainBox.x + mainBox.w - 2;
@@ -1447,6 +1660,7 @@ export function renderBookMigrationAtlasSvg(
           count: 1,
           year: seg.from.year,
           color: eraColorForYear(seg.from.year),
+          isMidAtlanticPort,
         });
       }
       continue;
@@ -1496,7 +1710,11 @@ export function renderBookMigrationAtlasSvg(
       if (dist < 8) return '';
       const lift = Math.min(24, dist * 0.13);
       const cx = (arc.entry.x + arc.to.x) / 2;
-      const cy = Math.max(mainBox.y + 10, (arc.entry.y + arc.to.y) / 2 - lift);
+      const bowsSeawardSouth = arc.isMidAtlanticPort || arc.entry.y > arc.to.y + 3;
+      const maxControlY = !isPortrait && useDualViewport ? insetBox.y - 4 : maxOpenEastY;
+      const cy = bowsSeawardSouth
+        ? Math.min(maxControlY, Math.max(arc.entry.y, arc.to.y) + lift * 0.52)
+        : Math.max(mainBox.y + 10, (arc.entry.y + arc.to.y) / 2 - lift);
       const strokeW = Math.min(1.65, Math.max(0.8, 0.76 + Math.log2(arc.count + 1) * 0.24));
       return `<path d="M ${arc.entry.x.toFixed(1)} ${arc.entry.y.toFixed(1)} Q ${cx.toFixed(1)} ${cy.toFixed(1)} ${arc.to.x.toFixed(1)} ${arc.to.y.toFixed(1)}" fill="none" stroke="${arc.color}" stroke-width="${strokeW.toFixed(2)}" stroke-dasharray="4.2 2.4" opacity="0.56" />`;
     }),
@@ -1505,9 +1723,14 @@ export function renderBookMigrationAtlasSvg(
       const dy = arc.to.y - arc.from.y;
       const dist = Math.hypot(dx, dy);
       if (dist < 6) return '';
-      const lift = Math.min(24, dist * 0.13);
-      const cx = (arc.from.x + arc.to.x) / 2 - (dy / dist) * lift;
-      const cy = (arc.from.y + arc.to.y) / 2 + (dx / dist) * lift;
+      const lift = Math.min(20, dist * 0.11);
+      // Bow predominantly east-west arcs gently northward (cy < midY) so Great Lakes -> New England routes never dip south through Virginia
+      let cx = (arc.from.x + arc.to.x) / 2 - (dy / dist) * lift;
+      let cy = (arc.from.y + arc.to.y) / 2 + (dx / dist) * lift;
+      if (Math.abs(dx) > Math.abs(dy) * 1.4 && cy > (arc.from.y + arc.to.y) / 2) {
+        cx = (arc.from.x + arc.to.x) / 2 + (dy / dist) * lift;
+        cy = Math.max(mainBox.y + 8, (arc.from.y + arc.to.y) / 2 - (dx / dist) * lift);
+      }
       const strokeW = Math.min(2.0, Math.max(0.75, 0.72 + Math.log2(arc.count + 1) * 0.3));
       return `<path d="M ${arc.from.x.toFixed(1)} ${arc.from.y.toFixed(1)} Q ${cx.toFixed(1)} ${cy.toFixed(1)} ${arc.to.x.toFixed(1)} ${arc.to.y.toFixed(1)}" fill="none" stroke="${arc.color}" stroke-width="${strokeW.toFixed(2)}" opacity="0.66" />`;
     }),
@@ -1567,7 +1790,9 @@ export function renderBookMigrationAtlasSvg(
   const estimateLabelPillWidth = (text: string, fontSize: number): number => {
     let emSum = 0;
     for (const ch of text) {
-      if ('WMQODGNHU@#%&'.includes(ch)) {
+      if ('mw'.includes(ch)) {
+        emSum += 0.77;
+      } else if ('WMQODGNHU@#%&'.includes(ch)) {
         emSum += 0.67;
       } else if ("ijlI1.,'’·;:!| ".includes(ch)) {
         emSum += 0.33;
@@ -1606,13 +1831,10 @@ export function renderBookMigrationAtlasSvg(
       y1: avoid.y + avoid.h + 5,
     });
   }
-  // Protect left graticule ticks & lower-left scale bar
-  occupied.push({
-    x0: mainBox.x,
-    y0: mainBox.y,
-    x1: mainBox.x + (isCompactLandscape ? 28 : 26),
-    y1: mainBox.y + mainBox.h,
-  });
+  // Protect ONLY exact latitude tick boxes & lower-left scale bar (opening up western margin for clean left-side labels)
+  for (const tb of latTickBoxes) {
+    occupied.push(tb);
+  }
   occupied.push({
     x0: scaleBarObstacle.x - 2,
     y0: scaleBarObstacle.y - 4,
@@ -1624,10 +1846,10 @@ export function renderBookMigrationAtlasSvg(
   }
   for (const item of continentalProjected) {
     occupied.push({
-      x0: item.pos.x - item.r - 1.4,
-      y0: item.pos.y - item.r - 1.4,
-      x1: item.pos.x + item.r + 1.4,
-      y1: item.pos.y + item.r + 1.4,
+      x0: item.pos.x - item.r - 0.7,
+      y0: item.pos.y - item.r - 0.7,
+      x1: item.pos.x + item.r + 0.7,
+      y1: item.pos.y + item.r + 0.7,
     });
   }
 
@@ -1637,6 +1859,59 @@ export function renderBookMigrationAtlasSvg(
     readonly pinMarkup: string;
   }
 
+  interface PlacedLeaderSeg {
+    readonly x1: number;
+    readonly y1: number;
+    readonly x2: number;
+    readonly y2: number;
+  }
+  const segsIntersect = (
+    ax: number,
+    ay: number,
+    bx: number,
+    by: number,
+    cx: number,
+    cy: number,
+    dx: number,
+    dy: number
+  ): boolean => {
+    const ccw = (p1x: number, p1y: number, p2x: number, p2y: number, p3x: number, p3y: number) =>
+      (p3y - p1y) * (p2x - p1x) > (p2y - p1y) * (p3x - p1x);
+    return (
+      ccw(ax, ay, cx, cy, dx, dy) !== ccw(bx, by, cx, cy, dx, dy) &&
+      ccw(ax, ay, bx, by, cx, cy) !== ccw(ax, ay, bx, by, dx, dy)
+    );
+  };
+  const segHitsCircle = (
+    x1: number,
+    y1: number,
+    x2: number,
+    y2: number,
+    cx: number,
+    cy: number,
+    cr: number
+  ): boolean => {
+    const dx = x2 - x1;
+    const dy = y2 - y1;
+    const lenSq = dx * dx + dy * dy;
+    if (lenSq < 0.01) return false;
+    const t = Math.max(0, Math.min(1, ((cx - x1) * dx + (cy - y1) * dy) / lenSq));
+    const px = x1 + t * dx;
+    const py = y1 + t * dy;
+    return Math.hypot(cx - px, cy - py) < cr;
+  };
+  const segHitsRect = (x1: number, y1: number, x2: number, y2: number, rect: LabelBox): boolean => {
+    if (x1 >= rect.x0 && x1 <= rect.x1 && y1 >= rect.y0 && y1 <= rect.y1) return true;
+    return (
+      segsIntersect(x1, y1, x2, y2, rect.x0, rect.y0, rect.x1, rect.y0) ||
+      segsIntersect(x1, y1, x2, y2, rect.x1, rect.y0, rect.x1, rect.y1) ||
+      segsIntersect(x1, y1, x2, y2, rect.x1, rect.y1, rect.x0, rect.y1) ||
+      segsIntersect(x1, y1, x2, y2, rect.x0, rect.y1, rect.x0, rect.y0)
+    );
+  };
+  const placedLeaders: PlacedLeaderSeg[] = [];
+  const placedLabelPills: LabelBox[] = [];
+
   const placeStopAndLabel = (
     stop: (typeof stops)[number],
     stopNum: number,
@@ -1645,23 +1920,43 @@ export function renderBookMigrationAtlasSvg(
     clipBox: { x: number; y: number; w: number; h: number },
     boxOccupied: LabelBox[],
     labelFontSize = 6.7,
-    forceLeaderThreshold = 6
+    forceLeaderThreshold = 6,
+    allPins: ReadonlyArray<{
+      readonly num: number;
+      readonly pos: { x: number; y: number };
+      readonly r: number;
+    }> = []
   ): LayeredStopMarkup => {
     const pinColor = stopColorByPlaceId.get(stop.place.id) ?? eraColorForYear(stop.year);
-    const maxChars = clipBox.w < 185 ? 16 : 20;
-    const directText = formatMapHubName(stop.place.name, maxChars);
-    const leaderBase = formatMapHubName(stop.place.name, Math.max(12, maxChars - 3));
-    const leaderText = `${stopNum} · ${leaderBase}`;
+    const maxChars = clipBox.w < 185 ? 19 : clipBox.w < 380 ? 21 : 22;
+    let rawPlaceName = stop.place.name;
+    if (/\(Norfolk\)/i.test(rawPlaceName)) {
+      rawPlaceName = rawPlaceName.replace(/\s*\(Norfolk\)\s*$/i, ', Norfolk');
+    } else if (clipBox.w < 260) {
+      rawPlaceName = rawPlaceName.replace(/\s*\([^)]*\)\s*$/, '');
+    }
+    if (isTrade || rawPlaceName.length * labelFontSize * 0.56 > clipBox.w * 0.62) {
+      rawPlaceName = rawPlaceName.replace(/\bCounty\b/g, 'Co.').replace(/\bCreek\b/g, 'Cr.');
+    }
+    const cleanBase = formatMapHubName(rawPlaceName, Math.max(13, maxChars - 3));
+    const directText = `${stopNum} · ${cleanBase}`;
+    const leaderText = directText;
     const lwDirect = estimateLabelPillWidth(directText, labelFontSize);
-    const lwLeader = estimateLabelPillWidth(leaderText, labelFontSize);
+    const lwLeader = lwDirect;
+    const clampCenteredLx = (rawLx: number): number =>
+      Math.max(clipBox.x + 5.5, Math.min(clipBox.x + clipBox.w - lwDirect - 1.5, rawLx));
 
     const candidates: Array<{ lx: number; ly: number; anchor: 'start' | 'end' }> = [
-      { lx: pos.x + r + 3.4, ly: pos.y + 2.2, anchor: 'start' },
-      { lx: pos.x - r - 3.4, ly: pos.y + 2.2, anchor: 'end' },
-      { lx: pos.x + r + 2.8, ly: pos.y - r - 2.4, anchor: 'start' },
-      { lx: pos.x - r - 2.8, ly: pos.y - r - 2.4, anchor: 'end' },
-      { lx: pos.x + r + 2.8, ly: pos.y + r + 8.2, anchor: 'start' },
-      { lx: pos.x - r - 2.8, ly: pos.y + r + 8.2, anchor: 'end' },
+      { lx: pos.x + r + 3.8, ly: pos.y + 2.2, anchor: 'start' },
+      { lx: pos.x - r - 3.8, ly: pos.y + 2.2, anchor: 'end' },
+      { lx: clampCenteredLx(pos.x - lwDirect / 2 + 2), ly: pos.y + r + 8.4, anchor: 'start' },
+      { lx: clampCenteredLx(pos.x - lwDirect / 2 + 2), ly: pos.y - r - 2.8, anchor: 'start' },
+      { lx: pos.x + r + 2.0, ly: pos.y - r - 3.0, anchor: 'start' },
+      { lx: pos.x - r - 2.0, ly: pos.y - r - 3.0, anchor: 'end' },
+      { lx: pos.x + r + 2.0, ly: pos.y + r + 8.6, anchor: 'start' },
+      { lx: pos.x - r - 2.0, ly: pos.y + r + 8.6, anchor: 'end' },
+      { lx: clampCenteredLx(pos.x - lwDirect - 3), ly: pos.y + r + 7.5, anchor: 'start' },
+      { lx: clampCenteredLx(pos.x - lwDirect - 3), ly: pos.y - r - 3.5, anchor: 'start' },
       { lx: pos.x + r + 12, ly: pos.y - 10.5, anchor: 'start' },
       { lx: pos.x - r - 12, ly: pos.y + 13.5, anchor: 'end' },
       { lx: pos.x + r + 15, ly: pos.y + 13.5, anchor: 'start' },
@@ -1709,16 +2004,44 @@ export function renderBookMigrationAtlasSvg(
         box.x1 <= clipBox.x + clipBox.w - 3.2 &&
         box.y0 >= clipBox.y + 3.2 &&
         box.y1 <= clipBox.y + clipBox.h - 3.2;
-      if (inside && !boxOccupied.some((o) => overlaps(o, box))) {
+      const midX = (box.x0 + box.x1) / 2;
+      const midY = (box.y0 + box.y1) / 2;
+      const crossesPin =
+        isLeader &&
+        allPins.some(
+          (p) => p.num !== stopNum && segHitsCircle(pos.x, pos.y, midX, midY, p.pos.x, p.pos.y, p.r + 3.2)
+        );
+      const attachX = Math.max(box.x0 + 2.5, Math.min(box.x1 - 2.5, pos.x));
+      const attachY = Math.max(box.y0 + 1.2, Math.min(box.y1 - 1.2, pos.y));
+      const crossesLeader =
+        isLeader &&
+        placedLeaders.some((pl) => segsIntersect(pos.x, pos.y, attachX, attachY, pl.x1, pl.y1, pl.x2, pl.y2));
+      const crossesLabelPill =
+        isLeader && placedLabelPills.some((pb) => segHitsRect(pos.x, pos.y, attachX, attachY, pb));
+      const pillHitsExistingLeader = placedLeaders.some((pl) => segHitsRect(pl.x1, pl.y1, pl.x2, pl.y2, box));
+      if (
+        inside &&
+        !crossesPin &&
+        !crossesLeader &&
+        !crossesLabelPill &&
+        !pillHitsExistingLeader &&
+        !boxOccupied.some((o) => overlaps(o, box))
+      ) {
         boxOccupied.push(box);
+        placedLabelPills.push(box);
+        if (isLeader) {
+          placedLeaders.push({ x1: pos.x, y1: pos.y, x2: attachX, y2: attachY });
+        }
         chosen = { ...c, leader: isLeader, text, lw };
         break;
       }
     }
 
-    // Extended multi-ring radial spiral fallback (up to 132 pt across 32 angles) so 100% of dense cluster hubs get labeled!
+    // Extended multi-ring radial spiral fallback (capped radius on compact trade-6x9 so no long spaghetti lines cross states)
+    const maxRadii =
+      clipBox.w < 380 ? [14, 19, 25, 32, 40, 49, 58, 68] : [16, 22, 28, 36, 45, 56, 68, 82, 98, 114];
     if (!chosen) {
-      for (const rad of [16, 22, 28, 36, 45, 56, 68, 82, 98, 114, 132]) {
+      for (const rad of maxRadii) {
         for (let a = 0; a < 32; a += 1) {
           const theta = (a * Math.PI * 2) / 32;
           const lx = pos.x + Math.cos(theta) * rad;
@@ -1735,8 +2058,33 @@ export function renderBookMigrationAtlasSvg(
               box.x1 <= clipBox.x + clipBox.w - 3.2 &&
               box.y0 >= clipBox.y + 3.2 &&
               box.y1 <= clipBox.y + clipBox.h - 3.2;
-            if (inside && !boxOccupied.some((o) => overlaps(o, box))) {
+            const attachX = Math.max(box.x0 + 2.5, Math.min(box.x1 - 2.5, pos.x));
+            const attachY = Math.max(box.y0 + 1.2, Math.min(box.y1 - 1.2, pos.y));
+            const crossesPin = allPins.some(
+              (p) =>
+                p.num !== stopNum &&
+                segHitsCircle(pos.x, pos.y, attachX, attachY, p.pos.x, p.pos.y, p.r + 2.6)
+            );
+            const crossesLeader = placedLeaders.some((pl) =>
+              segsIntersect(pos.x, pos.y, attachX, attachY, pl.x1, pl.y1, pl.x2, pl.y2)
+            );
+            const crossesLabelPill = placedLabelPills.some((pb) =>
+              segHitsRect(pos.x, pos.y, attachX, attachY, pb)
+            );
+            const pillHitsExistingLeader = placedLeaders.some((pl) =>
+              segHitsRect(pl.x1, pl.y1, pl.x2, pl.y2, box)
+            );
+            if (
+              inside &&
+              !crossesPin &&
+              !crossesLeader &&
+              !crossesLabelPill &&
+              !pillHitsExistingLeader &&
+              !boxOccupied.some((o) => overlaps(o, box))
+            ) {
               boxOccupied.push(box);
+              placedLabelPills.push(box);
+              placedLeaders.push({ x1: pos.x, y1: pos.y, x2: attachX, y2: attachY });
               chosen = { lx, ly, anchor, leader: true, text: leaderText, lw: lwLeader };
               break;
             }
@@ -1747,22 +2095,55 @@ export function renderBookMigrationAtlasSvg(
       }
     }
 
-    const pinNumFontSize = isTrade ? '6.0' : isCompactLandscape ? '6.7' : '6.2';
+    if (!chosen) {
+      for (const rad of [20, 28, 38, 50, 64, 80, 98, 116]) {
+        for (let a = 0; a < 32; a += 1) {
+          const theta = (a * Math.PI * 2) / 32;
+          const lx = pos.x + Math.cos(theta) * rad;
+          const ly = pos.y + Math.sin(theta) * rad;
+          const anchor: 'start' | 'end' = Math.cos(theta) >= 0 ? 'start' : 'end';
+          const box: LabelBox =
+            anchor === 'start'
+              ? { x0: lx - 2, y0: ly - pillTopOff, x1: lx + lwLeader - 2, y1: ly + pillBotOff }
+              : { x0: lx - lwLeader + 2, y0: ly - pillTopOff, x1: lx + 2, y1: ly + pillBotOff };
+          const inside =
+            box.x0 >= clipBox.x + 3.2 &&
+            box.x1 <= clipBox.x + clipBox.w - 3.2 &&
+            box.y0 >= clipBox.y + 3.2 &&
+            box.y1 <= clipBox.y + clipBox.h - 3.2;
+          const attachX = Math.max(box.x0 + 2.5, Math.min(box.x1 - 2.5, pos.x));
+          const attachY = Math.max(box.y0 + 1.2, Math.min(box.y1 - 1.2, pos.y));
+          const pillHitsExistingLeader = placedLeaders.some((pl) =>
+            segHitsRect(pl.x1, pl.y1, pl.x2, pl.y2, box)
+          );
+          if (inside && !pillHitsExistingLeader && !boxOccupied.some((o) => overlaps(o, box))) {
+            boxOccupied.push(box);
+            placedLabelPills.push(box);
+            placedLeaders.push({ x1: pos.x, y1: pos.y, x2: attachX, y2: attachY });
+            chosen = { lx, ly, anchor, leader: true, text: leaderText, lw: lwLeader };
+            break;
+          }
+        }
+        if (chosen) break;
+      }
+    }
+
+    const pinNumFontSize = isTrade ? '6.1' : '6.4';
     const pinMarkup = `<g>
       <circle cx="${pos.x.toFixed(1)}" cy="${pos.y.toFixed(1)}" r="${r.toFixed(1)}" fill="${pinColor}" stroke="${PAPER}" stroke-width="1.05" />
-      <text x="${pos.x.toFixed(1)}" y="${(pos.y + 2.1).toFixed(1)}" text-anchor="middle" font-family="${MONO_FONT}" font-size="${pinNumFontSize}" font-weight="700" fill="${PAPER}">${stopNum}</text>
+      <text x="${pos.x.toFixed(1)}" y="${(pos.y + 2.1).toFixed(1)}" text-anchor="middle" font-family="${SERIF_FONT}" font-size="${pinNumFontSize}" font-weight="700" fill="${PAPER}">${stopNum}</text>
     </g>`;
 
     if (!chosen) {
       return { leaderMarkup: '', labelMarkup: '', pinMarkup };
     }
 
-    const pillW = Math.max(16, chosen.lw - 1.6);
-    const bridgePad = !chosen.leader && Math.abs(chosen.ly - (pos.y + 2.2)) < 2 ? 3.8 : 0;
+    const pillW = Math.max(16, chosen.lw - 0.4);
+    const bridgePad = 0;
     const pillX = chosen.anchor === 'start' ? chosen.lx - 2.4 - bridgePad : chosen.lx - pillW + 2.4;
     const pillY = chosen.ly - 6.6;
-    const leaderTargetX = chosen.anchor === 'start' ? pillX + 1.2 : pillX + pillW + bridgePad - 1.2;
-    const leaderTargetY = pillY + 4.3;
+    const leaderTargetX = Math.max(pillX + 2.5, Math.min(pillX + pillW + bridgePad - 2.5, pos.x));
+    const leaderTargetY = Math.max(pillY + 1.2, Math.min(pillY + 7.4, pos.y));
     const leaderMarkup = chosen.leader
       ? `<line x1="${pos.x.toFixed(1)}" y1="${pos.y.toFixed(1)}" x2="${leaderTargetX.toFixed(1)}" y2="${leaderTargetY.toFixed(1)}" stroke="#7A8896" stroke-width="0.55" opacity="0.82" />`
       : '';
@@ -1781,11 +2162,35 @@ export function renderBookMigrationAtlasSvg(
       ...layers.map((l) => l.pinMarkup),
     ].join('\n');
 
-  const mainLabelFontSize = isTrade ? 6.3 : isCompactLandscape ? 7.3 : 6.7;
+  const mainLabelFontSize = isTrade ? 6.2 : 6.6;
+  // Place densest-cluster hubs first so tight clusters fan outward without crossing leaders
+  const densityScored = continentalProjected
+    .map((item, origIdx) => {
+      const neighborScore = continentalProjected.reduce((acc, other) => {
+        if (other.num === item.num) return acc;
+        const d = Math.hypot(other.pos.x - item.pos.x, other.pos.y - item.pos.y);
+        return d < 42 ? acc + (42 - d) : acc;
+      }, 0);
+      return { item, origIdx, neighborScore };
+    })
+    .toSorted((a, b) => b.neighborScore - a.neighborScore || a.origIdx - b.origIdx);
+  const placedPrimaryByIdx = new Array<LayeredStopMarkup>(continentalProjected.length);
+  for (const entry of densityScored) {
+    const { stop, num, pos, r } = entry.item;
+    placedPrimaryByIdx[entry.origIdx] = placeStopAndLabel(
+      stop,
+      num,
+      pos,
+      r,
+      mainBox,
+      occupied,
+      mainLabelFontSize,
+      isTrade ? 6 : 8,
+      continentalProjected
+    );
+  }
   const primaryStopsMarkup = assembleStopLayers(
-    continentalProjected.map(({ stop, num, pos, r }) =>
-      placeStopAndLabel(stop, num, pos, r, mainBox, occupied, mainLabelFontSize)
-    )
+    placedPrimaryByIdx.filter((x): x is LayeredStopMarkup => Boolean(x))
   );
 
   // Dedicated LOWER MICHIGAN DETAIL INSET (dynamic cluster zoom, intra-Michigan arcs, 3-layer crisp stops!)
@@ -1900,8 +2305,8 @@ export function renderBookMigrationAtlasSvg(
         y1: item.pos.y + item.r + 1.1,
       });
     }
-    const miLabelFont = isTrade ? 6.0 : isCompactLandscape ? 6.9 : 6.3;
-    const miHeaderFont = isTrade ? '6.0' : isCompactLandscape ? '6.8' : '6.2';
+    const miLabelFont = isTrade ? 6.0 : 6.3;
+    const miHeaderFont = isTrade ? '6.0' : '6.2';
     const miStopsMarkup = assembleStopLayers(
       miProjected.map(({ stop, num, pos, r }) =>
         placeStopAndLabel(stop, num, pos, r, miInsetBox, miOccupied, miLabelFont, 2)
@@ -1923,7 +2328,8 @@ export function renderBookMigrationAtlasSvg(
   // Inset panel (TRANS-ATLANTIC ORIGINS) with Continental Western/Central Europe coastlines & intra-European arcs!
   let insetMarkup = '';
   if (useDualViewport) {
-    const insetTitleW = isTrade ? 114 : isCompactLandscape ? 136 : 126;
+    const insetHeaderFontNum = isTrade ? 6.0 : 6.2;
+    const insetTitleW = Math.round('TRANS-ATLANTIC ORIGINS'.length * insetHeaderFontNum * 0.61 + 9);
     const insetBannerObstacle: AvoidObstacle = {
       x: insetBox.x + 3,
       y: insetBox.y + 3,
@@ -2015,18 +2421,18 @@ export function renderBookMigrationAtlasSvg(
         y1: item.pos.y + item.r + 1.4,
       });
     }
-    const insetLabelFont = isTrade ? 6.0 : isCompactLandscape ? 6.9 : 6.4;
-    const insetHeaderFont = isTrade ? '6.0' : isCompactLandscape ? '6.8' : '6.2';
+    const insetLabelFont = isTrade ? 6.0 : 6.4;
+    const insetHeaderFont = insetHeaderFontNum.toFixed(1);
     const insetStopsMarkup = assembleStopLayers(
       insetProjected.map(({ stop, num, pos, r }) =>
-        placeStopAndLabel(stop, num, pos, r, insetBox, insetOccupied, insetLabelFont, 2)
+        placeStopAndLabel(stop, num, pos, r, insetBox, insetOccupied, insetLabelFont, 4)
       )
     );
     insetMarkup = `<g>
       <rect x="${insetBox.x}" y="${insetBox.y}" width="${insetBox.w}" height="${insetBox.h}" fill="${SEA}" stroke="${INK_NAVY}" stroke-width="0.95" />
       <rect x="${insetBox.x + 2.5}" y="${insetBox.y + 2.5}" width="${insetBox.w - 5}" height="${insetBox.h - 5}" fill="none" stroke="${GOLD}" stroke-width="0.55" />
       <g clip-path="url(#book-atlas-inset-clip)">
-        ${renderLandmassesInBox(insetBounds, insetBox, false)}
+        ${renderLandmassesInBox(insetBounds, insetBox, false, isBritishIslesOnly)}
         ${insetRouteParts.join('\n')}
         ${insetStopsMarkup}
       </g>
@@ -2041,11 +2447,11 @@ export function renderBookMigrationAtlasSvg(
       ? `HUBS 1–${totalPlotted} MATCH GAZETTEER · ${segments.length} JOURNEYS`
       : `${stops.length} MAPPED LOCALITIES · ${segments.length} JOURNEYS`;
 
-  const legendEraFont = isCompactLandscape ? '7.1' : '6.5';
-  const legendKeyFont = isCompactLandscape ? '6.7' : '6.2';
-  const s1X = isCompactLandscape ? 62 : 56;
-  const s2X = isCompactLandscape ? 128 : 116;
-  const s3X = isCompactLandscape ? 194 : 176;
+  const legendEraFont = '6.5';
+  const legendKeyFont = '6.2';
+  const s1X = 56;
+  const s2X = 116;
+  const s3X = 176;
 
   const footerLegendMarkup = isTrade
     ? `<g transform="translate(0, ${height - 17})">
@@ -2082,13 +2488,13 @@ export function renderBookMigrationAtlasSvg(
       </clipPath>`
     : '';
 
-  const scaleFontSize = isTrade ? '6.0' : isCompactLandscape ? '6.8' : '6.2';
-  const scaleBoxExtraW = isCompactLandscape ? 52 : 48;
+  const scaleFontSize = isTrade ? '6.1' : '6.4';
+  const scaleBoxExtraW = 38;
 
   const svg = `<svg class="book-map-svg" viewBox="0 0 ${width} ${height}" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Archival family migration atlas">
     <defs>
       <clipPath id="book-atlas-main-clip">
-        <rect x="${mainBox.x}" y="${mainBox.y}" width="${mainBox.w}" height="${mainBox.h}" />
+        <rect x="${mainBox.x + 3}" y="${mainBox.y + 3}" width="${mainBox.w - 6}" height="${mainBox.h - 6}" />
       </clipPath>
       ${insetClipDef}
       ${miClipDef}
@@ -2113,7 +2519,7 @@ export function renderBookMigrationAtlasSvg(
       <line x1="2" y1="0" x2="${(2 + scalePx).toFixed(1)}" y2="0" stroke="${INK_NAVY}" stroke-width="1.4" />
       <line x1="2" y1="-3" x2="2" y2="3" stroke="${INK_NAVY}" stroke-width="0.95" />
       <line x1="${(2 + scalePx).toFixed(1)}" y1="-3" x2="${(2 + scalePx).toFixed(1)}" y2="3" stroke="${INK_NAVY}" stroke-width="0.95" />
-      <text x="${(7 + scalePx).toFixed(1)}" y="2.2" font-family="${MONO_FONT}" font-size="${scaleFontSize}" fill="${INK_DARK}">300 mi</text>
+      <text x="${(7 + scalePx).toFixed(1)}" y="2.2" font-family="${SERIF_FONT}" font-size="${scaleFontSize}" font-weight="600" fill="${INK_DARK}">${scaleMiles} mi</text>
     </g>
     <!-- Neutral chronological era legend & hub key (1:1 print scale, >= 6.0 pt) -->
     ${footerLegendMarkup}

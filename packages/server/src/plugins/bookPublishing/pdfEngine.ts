@@ -254,9 +254,15 @@ export function stampPdfPrepressBoxes(
   }
   const tailWindow = TEXT_DECODER.decode(pdfBytes.subarray(Math.max(0, pdfBytes.byteLength - 4096)));
   const startxrefMatch = /startxref\s+(\d+)\s+%%EOF\s*$/.exec(tailWindow);
-  const trailerSlice = tailWindow.slice(Math.max(0, tailWindow.length - 1024));
+  const lastTrailerIdx = tailWindow.lastIndexOf('trailer');
+  const trailerSlice =
+    lastTrailerIdx >= 0
+      ? tailWindow.slice(lastTrailerIdx)
+      : tailWindow.slice(Math.max(0, tailWindow.length - 1024));
   const sizeMatch = /\/Size\s+(\d+)/.exec(trailerSlice);
   const rootMatch = /\/Root\s+(\d+\s+\d+\s+R)/.exec(trailerSlice);
+  const infoMatch = /\/Info\s+(\d+\s+\d+\s+R)/.exec(trailerSlice);
+  const idMatch = /\/ID\s*(\[[\s\S]*?\])/.exec(trailerSlice);
   if (!startxrefMatch || !sizeMatch || !rootMatch) {
     return pdfBytes;
   }
@@ -291,21 +297,28 @@ export function stampPdfPrepressBoxes(
   for (let offset = 0; offset < pdfBytes.byteLength; offset += PAGE_SCAN_CHUNK - PAGE_SCAN_OVERLAP) {
     const end = Math.min(pdfBytes.byteLength, offset + PAGE_SCAN_CHUNK);
     const windowText = TEXT_DECODER.decode(pdfBytes.subarray(offset, end));
-    if (windowText.includes('/Page')) {
+    if (windowText.includes('/Page') || windowText.includes('/Suspects')) {
       const pageObjRe = /(\d+)\s+0\s+obj\b\s*(<<(?:(?!\bendobj\b|\bobj\b|\bstream\b)[\s\S])*?>>)\s*endobj\b/g;
       let m: RegExpExecArray | null = pageObjRe.exec(windowText);
       while (m !== null) {
         const id = Number(m[1]);
         const dict = m[2] ?? '';
-        if (
-          !seenObjIds.has(id) &&
-          /\/Type\s*\/Page\b(?!s)/.test(dict) &&
-          /\/MediaBox\s*\[/.test(dict) &&
-          !/\/TrimBox\b/.test(dict)
-        ) {
-          seenObjIds.add(id);
-          const updatedDict = dict.replace(/(\/MediaBox\s*\[[^\]]+\])/, `$1 ${boxes}`);
-          updates.push({ id, body: updatedDict });
+        if (!seenObjIds.has(id)) {
+          if (
+            /\/Type\s*\/Page\b(?!s)/.test(dict) &&
+            /\/MediaBox\s*\[/.test(dict) &&
+            !/\/TrimBox\b/.test(dict)
+          ) {
+            seenObjIds.add(id);
+            const updatedDict = dict.replace(/(\/MediaBox\s*\[[^\]]+\])/, `$1 ${boxes}`);
+            updates.push({ id, body: updatedDict });
+          } else if (/\/Marked\s+true\b/.test(dict) && /\/Suspects\s+false\b/.test(dict)) {
+            // ISO 32000-1 Table 321 defaults /Suspects to false when omitted; omitting explicit `/Suspects false`
+            // preserves Tagged PDF compliance while silencing Poppler <= 23.08's Catalog::getMarkInfo boolean bug.
+            seenObjIds.add(id);
+            const cleanedMarkDict = dict.replace(/\s*\/Suspects\s+false\b/g, '');
+            updates.push({ id, body: cleanedMarkDict });
+          }
         }
         m = pageObjRe.exec(windowText);
       }
@@ -318,27 +331,40 @@ export function stampPdfPrepressBoxes(
     return pdfBytes;
   }
 
+  updates.sort((a, b) => a.id - b.id);
   const oldByteLength = pdfBytes.byteLength;
   let cursor = oldByteLength;
-  const parts: string[] = ['\n'];
-  cursor += 1;
+  const encodedParts: Uint8Array[] = [];
+  const pushUtf8 = (str: string): void => {
+    const bytes = TEXT_ENCODER.encode(str);
+    encodedParts.push(bytes);
+    cursor += bytes.byteLength;
+  };
+  pushUtf8('\n');
   const xrefEntries: Array<{ id: number; offset: number }> = [];
   for (const upd of updates) {
     xrefEntries.push({ id: upd.id, offset: cursor });
-    const chunk = `${upd.id} 0 obj\n${upd.body}\nendobj\n`;
-    parts.push(chunk);
-    cursor += chunk.length;
+    pushUtf8(`${upd.id} 0 obj\n${upd.body}\nendobj\n`);
   }
   const newXrefOffset = cursor;
-  parts.push('xref\n');
+  const trailerLines: string[] = ['xref\n'];
   for (const entry of xrefEntries) {
-    parts.push(`${entry.id} 1\n${String(entry.offset).padStart(10, '0')} 00000 n \n`);
+    trailerLines.push(`${entry.id} 1\n${String(entry.offset).padStart(10, '0')} 00000 n \n`);
   }
-  parts.push(
-    `trailer\n<< /Size ${size} /Root ${rootRef} /Prev ${prevXref} >>\nstartxref\n${newXrefOffset}\n%%EOF\n`
+  const infoPart = infoMatch?.[1] ? ` /Info ${infoMatch[1]}` : '';
+  const idPart = idMatch?.[1] ? ` /ID ${idMatch[1].replace(/\s+/g, ' ')}` : '';
+  trailerLines.push(
+    `trailer\n<< /Size ${size} /Root ${rootRef}${infoPart}${idPart} /Prev ${prevXref} >>\nstartxref\n${newXrefOffset}\n%%EOF\n`
   );
+  pushUtf8(trailerLines.join(''));
 
-  const appendBytes = TEXT_ENCODER.encode(parts.join(''));
+  const totalAppendLen = encodedParts.reduce((sum, arr) => sum + arr.byteLength, 0);
+  const appendBytes = new Uint8Array(totalAppendLen);
+  let writeOff = 0;
+  for (const partBytes of encodedParts) {
+    appendBytes.set(partBytes, writeOff);
+    writeOff += partBytes.byteLength;
+  }
   const newByteLength = oldByteLength + appendBytes.byteLength;
   const backingBuffer = pdfBytes.buffer as ArrayBuffer & TransferableArrayBuffer;
   if (
@@ -1329,19 +1355,25 @@ export interface InspectedPdfPrepress {
   readonly rawText: string;
 }
 
-function parseFirstPdfBox(raw: string, boxName: 'MediaBox' | 'BleedBox' | 'TrimBox'): PdfBoxPt | null {
+function parseLastPdfBox(raw: string, boxName: 'MediaBox' | 'BleedBox' | 'TrimBox'): PdfBoxPt | null {
   const re = new RegExp(
-    `\\/${boxName}\\s*\\[\\s*(-?\\d+(?:\\.\\d+)?)\\s+(-?\\d+(?:\\.\\d+)?)\\s+(-?\\d+(?:\\.\\d+)?)\\s+(-?\\d+(?:\\.\\d+)?)\\s*\\]`
+    `\\/${boxName}\\s*\\[\\s*(-?\\d+(?:\\.\\d+)?)\\s+(-?\\d+(?:\\.\\d+)?)\\s+(-?\\d+(?:\\.\\d+)?)\\s+(-?\\d+(?:\\.\\d+)?)\\s*\\]`,
+    'g'
   );
-  const match = re.exec(raw);
-  if (!match) {
+  let lastMatch: RegExpExecArray | null = null;
+  let m: RegExpExecArray | null = re.exec(raw);
+  while (m !== null) {
+    lastMatch = m;
+    m = re.exec(raw);
+  }
+  if (!lastMatch) {
     return null;
   }
   return {
-    x0: Number(match[1]),
-    y0: Number(match[2]),
-    x1: Number(match[3]),
-    y1: Number(match[4]),
+    x0: Number(lastMatch[1]),
+    y0: Number(lastMatch[2]),
+    x1: Number(lastMatch[3]),
+    y1: Number(lastMatch[4]),
   };
 }
 
@@ -1352,17 +1384,28 @@ export function inspectPdfPrepress(bytes: Uint8Array): InspectedPdfPrepress {
   const raw = TEXT_DECODER.decode(bytes);
   const validHeader = raw.startsWith('%PDF-');
   const validEof = raw.trimEnd().endsWith('%%EOF');
+  const seenPageObjIds = new Set<number>();
+  const pageObjRe = /(\d+)\s+0\s+obj\b\s*(<<(?:(?!\bendobj\b|\bobj\b|\bstream\b)[\s\S])*?>>)\s*endobj\b/g;
+  let objMatch: RegExpExecArray | null = pageObjRe.exec(raw);
+  while (objMatch !== null) {
+    const objId = Number(objMatch[1]);
+    const dict = objMatch[2] ?? '';
+    if (/\/Type\s*\/Page\b(?!s)/.test(dict)) {
+      seenPageObjIds.add(objId);
+    }
+    objMatch = pageObjRe.exec(raw);
+  }
   const pageMatches = raw.match(/\/Type\s*\/Page\b(?!s)/g);
-  const pageCount = pageMatches ? pageMatches.length : 0;
+  const pageCount = seenPageObjIds.size > 0 ? seenPageObjIds.size : pageMatches ? pageMatches.length : 0;
 
   return {
     validHeader,
     validEof,
     byteLength: bytes.byteLength,
     pageCount,
-    mediaBoxPt: parseFirstPdfBox(raw, 'MediaBox'),
-    bleedBoxPt: parseFirstPdfBox(raw, 'BleedBox'),
-    trimBoxPt: parseFirstPdfBox(raw, 'TrimBox'),
+    mediaBoxPt: parseLastPdfBox(raw, 'MediaBox'),
+    bleedBoxPt: parseLastPdfBox(raw, 'BleedBox'),
+    trimBoxPt: parseLastPdfBox(raw, 'TrimBox'),
     rawText: raw,
   };
 }

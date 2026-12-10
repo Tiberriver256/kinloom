@@ -2050,10 +2050,15 @@ export function compileArchivalBook(params: CompileArchivalBookParams): Compiled
       }
 
       // Vital records extraction
-      const isPrimarySubject = (e: (typeof personEvents)[number]): boolean =>
-        e.participants.some(
-          (pt) => pt.person_id === person.id && (pt.role === 'subject' || pt.role === 'primary')
-        ) || e.title.toLowerCase().includes(cleanName.toLowerCase());
+      const nonSubjectRoles = new Set(['parent', 'spouse', 'child', 'sibling', 'household', 'witness']);
+      const isPrimarySubject = (e: (typeof personEvents)[number]): boolean => {
+        const myPt = e.participants.find((pt) => pt.person_id === person.id);
+        if (myPt?.role) {
+          if (myPt.role === 'principal' || myPt.role === 'subject' || myPt.role === 'primary') return true;
+          if (nonSubjectRoles.has(myPt.role)) return false;
+        }
+        return e.title.toLowerCase().includes(cleanName.toLowerCase());
+      };
       const birthEv = personEvents.find(
         (e) =>
           isPrimarySubject(e) &&

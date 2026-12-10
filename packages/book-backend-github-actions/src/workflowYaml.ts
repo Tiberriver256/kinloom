@@ -83,10 +83,12 @@ jobs:
         with:
           node-version: "24"
 
-      - name: Install Typst CLI
+      - name: Install Typst CLI and archival fonts
         if: steps.check.outputs.should_build == 'true'
         run: |
           set -euo pipefail
+          sudo apt-get update -y
+          sudo apt-get install -y --no-install-recommends fonts-crosextra-caladea fonts-dejavu-core
           tmp_dir="$(mktemp -d)"
           mkdir -p "$HOME/.local/bin"
           curl -fsSL "https://github.com/typst/typst/releases/latest/download/typst-x86_64-unknown-linux-musl.tar.xz" \\

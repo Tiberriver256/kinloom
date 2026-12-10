@@ -167,7 +167,10 @@ describe('Unified Single-IR -> Typst + EPUB Book Publishing Engine', () => {
     });
     expect(emptyIr.volumes.length).toBe(1);
     expect(emptyIr.stats.includedPeople).toBe(0);
-    const emptyTypst = emitTypstVolumeFromIr(emptyIr, emptyIr.volumes[0]!, {
+    const firstEmptyVol = emptyIr.volumes[0];
+    expect(firstEmptyVol).toBeDefined();
+    if (!firstEmptyVol) return;
+    const emptyTypst = emitTypstVolumeFromIr(emptyIr, firstEmptyVol, {
       trimPreset: 'quarto-8.5x11',
     });
     expect(emptyTypst).toContain('#set page(');
@@ -181,7 +184,10 @@ describe('Unified Single-IR -> Typst + EPUB Book Publishing Engine', () => {
     });
     expect(singleIr.stats.includedPeople).toBe(1);
     expect(singleIr.volumes.length).toBe(1);
-    const typst = emitTypstVolumeFromIr(singleIr, singleIr.volumes[0]!, {
+    const firstSingleVol = singleIr.volumes[0];
+    expect(firstSingleVol).toBeDefined();
+    if (!firstSingleVol) return;
+    const typst = emitTypstVolumeFromIr(singleIr, firstSingleVol, {
       trimPreset: 'us-letter-landscape',
     });
     expect(typst).toContain('Ancestor 1 Alder');
@@ -273,7 +279,10 @@ describe('Unified Single-IR -> Typst + EPUB Book Publishing Engine', () => {
     expect(ir.stats.includedPeople).toBe(5);
     expect(ir.stats.excludedLivingPeople).toBe(3);
 
-    const typst = emitTypstVolumeFromIr(ir, ir.volumes[0]!, { trimPreset: 'quarto-8.5x11' });
+    const firstVol = ir.volumes[0];
+    expect(firstVol).toBeDefined();
+    if (!firstVol) return;
+    const typst = emitTypstVolumeFromIr(ir, firstVol, { trimPreset: 'quarto-8.5x11' });
     expect(typst).not.toContain('Secret Living Relative');
 
     const epubText = new TextDecoder().decode(emitEpubFromBookIr(ir).bytes);
@@ -313,20 +322,27 @@ describe('Unified Single-IR -> Typst + EPUB Book Publishing Engine', () => {
       options: { edition: 'public', generatedAtIso: '2026-12-09T12:00:00Z' },
     });
 
-    expect(ir.volumes[0]?.photoPlates.map((p) => p.id)).toEqual(['med-shared-monument']);
+    const firstVol = ir.volumes[0];
+    expect(firstVol).toBeDefined();
+    if (!firstVol) return;
+    expect(firstVol.photoPlates.map((p) => p.id)).toEqual(['med-shared-monument']);
 
-    const withoutResolver = emitTypstVolumeFromIr(ir, ir.volumes[0]!, {
+    const withoutResolver = emitTypstVolumeFromIr(ir, firstVol, {
       trimPreset: 'quarto-8.5x11',
     });
-    expect(withoutResolver).not.toContain('#image(');
+    // Vector SVG timelines, crests, and maps render via `bytes("<svg...")` even without a raster media resolver,
+    // while raster file paths are omitted cleanly.
+    expect(withoutResolver).toContain('#image(bytes("<svg');
+    expect(withoutResolver).not.toContain('/media/portrait-lincoln.jpg');
+    expect(withoutResolver).not.toContain('/media/oak-ridge-tomb.jpg');
 
-    const withResolver = emitTypstVolumeFromIr(ir, ir.volumes[0]!, {
+    const withResolver = emitTypstVolumeFromIr(ir, firstVol, {
       trimPreset: 'quarto-8.5x11',
       resolveMediaPath: (file) => (file.endsWith('.jpg') ? file : null),
     });
-    expect(withResolver).toContain('#image("/media/portrait-lincoln.jpg"');
-    expect(withResolver).toContain('= Archival Photo & Document Plates');
-    expect(withResolver).toContain('#image("/media/oak-ridge-tomb.jpg"');
+    expect(withResolver).toContain('#kin-tight-art("/media/portrait-lincoln.jpg"');
+    expect(withResolver).toContain('[Selected Archival Plates & Historic Sites]');
+    expect(withResolver).toContain('#kin-tight-art("/media/oak-ridge-tomb.jpg"');
     expect(withResolver).toContain('Lincoln Tomb at Oak Ridge Cemetery, Springfield');
   });
 

@@ -1,7 +1,7 @@
 import { z } from 'zod';
 
 export const BOOK_IR_SCHEMA_VERSION = '2.0.0' as const;
-export const BOOK_TYPST_ENGINE_VERSION = '2.0.0' as const;
+export const BOOK_TYPST_ENGINE_VERSION = '2.2.0' as const;
 
 export const BOOK_BACKEND_KINDS = ['static', 'github-actions', 'cloudflare-container'] as const;
 export const BookBackendKindSchema = z.enum(BOOK_BACKEND_KINDS);
@@ -318,6 +318,10 @@ export interface BookIrCitationRef {
   readonly author?: string | undefined;
   readonly date?: string | undefined;
   readonly url?: string | undefined;
+  /** Evidence-Explained formatted plain text citation. */
+  readonly formattedText?: string | undefined;
+  /** Evidence-Explained formatted citation HTML with `<em>...</em>` around published titles. */
+  readonly formattedHtml?: string | undefined;
 }
 
 export interface BookIrEventItem {
@@ -327,7 +331,17 @@ export interface BookIrEventItem {
   readonly sortYear: number | null;
   readonly placeName?: string | undefined;
   readonly description?: string | undefined;
+  /** Clean typographized archival event title without redundant place duplication. */
+  readonly titleLabel?: string | undefined;
+  /** Clean locality suffix displayed when not already embedded in `titleLabel`. */
+  readonly placeLabel?: string | undefined;
+  readonly confidenceTier?: 'confirmed' | 'inferred' | 'possible' | undefined;
+  readonly confidenceLabel?: 'Confirmed' | 'Inferred' | 'Possible' | undefined;
   readonly citationIndices: readonly number[];
+  /** Linked place ID plus ancestor county/state place IDs for page-exact Gazetteer/Index hits. */
+  readonly placeIds?: readonly string[] | undefined;
+  /** Participating in-scope relative IDs mentioned on this event row. */
+  readonly participantPersonIds?: readonly string[] | undefined;
 }
 
 export interface BookIrMediaItem {
@@ -337,13 +351,192 @@ export interface BookIrMediaItem {
   readonly caption?: string | undefined;
   readonly dateLabel?: string | undefined;
   readonly placeName?: string | undefined;
+  readonly provenance?: string | undefined;
+  readonly kind?: string | undefined;
   readonly personIds: readonly string[];
+}
+
+export type BookIrInlineRun =
+  | {
+      readonly kind: 'text';
+      readonly text: string;
+      readonly bold?: boolean | undefined;
+      readonly italic?: boolean | undefined;
+    }
+  | {
+      readonly kind: 'cite';
+      readonly citationIndices: readonly number[];
+    }
+  | {
+      readonly kind: 'fig-callout';
+      readonly text: string;
+      readonly figNums?: readonly number[] | undefined;
+    };
+
+export interface BookIrNarrativeBlock {
+  readonly kind: 'heading' | 'paragraph' | 'blockquote';
+  readonly plainText: string;
+  readonly runs: readonly BookIrInlineRun[];
+  readonly dropCap?: boolean | undefined;
+  readonly mentionedPlaceIds?: readonly string[] | undefined;
+  readonly mentionedPersonIds?: readonly string[] | undefined;
+}
+
+export interface BookIrCropInsets {
+  readonly top: number;
+  readonly right: number;
+  readonly bottom: number;
+  readonly left: number;
+}
+
+export interface BookIrInlineExhibit {
+  readonly figNum: number;
+  readonly mediaId: string;
+  readonly file: string;
+  readonly placement: 'rail' | 'opener-main' | 'continuation';
+  readonly afterBlockIndex?: number | undefined;
+  readonly layout: 'portrait-card' | 'landscape-card' | 'panoramic-strip';
+  readonly aspectRatio: number;
+  readonly footnoteNums: readonly number[];
+  readonly provenanceLine: string;
+  readonly caption: string;
+  readonly needsNegativeCrop?: boolean | undefined;
+  readonly cropInsets?: BookIrCropInsets | undefined;
+}
+
+export interface BookIrKinLink {
+  readonly personId: string;
+  readonly displayName: string;
+  readonly lifespan?: string | undefined;
+  readonly marriageDateLabel?: string | undefined;
+  readonly numeral?: string | undefined;
+  readonly isAdoptive?: boolean | undefined;
+  readonly coParentLabel?: string | undefined;
+  readonly inScope: boolean;
+}
+
+export interface BookIrStubSegment {
+  readonly text: string;
+  readonly bold?: boolean | undefined;
+  readonly italic?: boolean | undefined;
+  readonly middot?: boolean | undefined;
+  readonly personRefId?: string | undefined;
+  readonly personInScope?: boolean | undefined;
+}
+
+export interface BookIrStubContext {
+  readonly leadSegments?: readonly BookIrStubSegment[] | undefined;
+  readonly rows: readonly {
+    readonly label: string;
+    readonly segments: readonly BookIrStubSegment[];
+    readonly placeIds?: readonly string[] | undefined;
+  }[];
+  readonly citedSources: readonly {
+    readonly citationNum: number | null;
+    readonly formattedText: string;
+    readonly formattedHtml: string;
+  }[];
+  readonly archivalScans: readonly string[];
+  readonly scanPlaceIds?: readonly string[] | undefined;
+  readonly scanPersonIds?: readonly string[] | undefined;
+}
+
+export interface BookIrExhibitionPlateCard {
+  readonly plateNumber: number;
+  readonly mediaId: string;
+  readonly file: string;
+  readonly title: string;
+  readonly context: string;
+  readonly metaLine: string;
+  readonly rightsLine: string;
+  readonly needsNegativeCrop?: boolean | undefined;
+  readonly cropInsets?: BookIrCropInsets | undefined;
+  readonly maxHeightIn?: number | undefined;
+  readonly mentionedPersonIds?: readonly string[] | undefined;
+  readonly mentionedPlaceIds?: readonly string[] | undefined;
+}
+
+export interface BookIrFrontispiece {
+  readonly mediaId: string;
+  readonly file: string;
+  readonly caption: string;
+  readonly metaParts: readonly string[];
+  readonly linkedPersonId?: string | undefined;
+  readonly maxWidthIn: number;
+  readonly cropBottomLabel?: boolean | undefined;
+  readonly cropInsets?: BookIrCropInsets | undefined;
+}
+
+export interface BookIrPreface {
+  readonly heading: string;
+  readonly subtitle: string;
+  readonly openingParagraph: string;
+  readonly privacyParagraph: string;
+  readonly conventionsBody: string;
+  readonly gpsBody: string;
+  readonly inventoryRows: readonly {
+    readonly category: string;
+    readonly count: number;
+  }[];
+  readonly confidenceTiers: readonly {
+    readonly tier: 'confirmed' | 'inferred' | 'possible';
+    readonly label: string;
+    readonly description: string;
+  }[];
+}
+
+export interface BookIrOverviewMilestone {
+  readonly id: string;
+  readonly year: string;
+  readonly body: string;
+  readonly placeLabel?: string | undefined;
+}
+
+export interface BookIrOverview {
+  readonly heading: string;
+  readonly subtitle: string;
+  readonly timelineSvgByTrim: Readonly<Record<string, string>>;
+  readonly milestonesByTrim: Readonly<Record<string, readonly BookIrOverviewMilestone[]>>;
+}
+
+export interface BookIrPedigreePlate {
+  readonly plateId: string;
+  readonly heading: string;
+  readonly subtitle: string;
+  readonly chartCodes: readonly string[];
+  readonly svg: string;
+}
+
+export interface BookIrMigrationAtlas {
+  readonly heading: string;
+  readonly subtitle: string;
+  readonly stopCount: number;
+  readonly geolocatedPlaceCount: number;
+  readonly segmentCount: number;
+  readonly svg: string;
+  readonly stopNumberByPlaceId: Readonly<Record<string, number>>;
+  readonly stopColorByPlaceId: Readonly<Record<string, string>>;
+}
+
+export interface BookIrIndexTarget {
+  readonly term: string;
+  readonly category: 'person' | 'place';
+  readonly letter: string;
+  readonly sortKey: string;
+  readonly principalPersonId?: string | undefined;
+  readonly principalPersonIds?: readonly string[] | undefined;
+  readonly principalPlaceId?: string | undefined;
+  readonly mentioningPersonIds: readonly string[];
 }
 
 export interface BookIrPersonDossier {
   readonly id: string;
+  readonly dossierNumber?: number | undefined;
+  readonly generationNumber?: number | undefined;
+  readonly generationRoman?: string | undefined;
   readonly displayName: string;
   readonly sortName: string;
+  readonly indexName?: string | undefined;
   readonly lifespan: string;
   readonly birthYear: number | null;
   readonly deathYear: number | null;
@@ -351,13 +544,42 @@ export interface BookIrPersonDossier {
   readonly birthPlace?: string | undefined;
   readonly deathDateLabel?: string | undefined;
   readonly deathPlace?: string | undefined;
+  readonly vitalBirthLabel?: string | undefined;
+  readonly vitalDeathLabel?: string | undefined;
+  readonly vitalBirthLine?: string | undefined;
+  readonly vitalDeathLine?: string | undefined;
+  readonly vitalPlaceIds?: readonly string[] | undefined;
+  readonly primaryPlaceLabel?: string | undefined;
   readonly parentNames: readonly string[];
   readonly spouseNames: readonly string[];
   readonly childNames: readonly string[];
+  readonly kinship?:
+    | {
+        readonly parents: readonly BookIrKinLink[];
+        readonly spouses: readonly BookIrKinLink[];
+        readonly children: readonly BookIrKinLink[];
+        readonly siblings?: readonly BookIrKinLink[] | undefined;
+        readonly halfSiblings?: readonly BookIrKinLink[] | undefined;
+      }
+    | undefined;
   readonly portraitMediaId?: string | undefined;
   readonly portraitFile?: string | undefined;
+  readonly portraitCaption?: string | undefined;
+  readonly portraitProvenance?: string | undefined;
+  readonly portraitCropInsets?: BookIrCropInsets | undefined;
+  readonly portraitMaxWidthIn?: number | undefined;
   /** Full, untruncated biography paragraphs (never capped by an arbitrary page count). */
   readonly biographyParagraphs: readonly string[];
+  /** Optional editorial subhead when primary narrative title differs from the subject's name. */
+  readonly narrativeLeadTitle?: string | undefined;
+  /** Rich structured narrative blocks (headings, blockquotes, paragraphs, citations, fig callouts). */
+  readonly narrativeBlocks?: readonly BookIrNarrativeBlock[] | undefined;
+  /** Primary-source proof photos, census scans, patents, and headstones embedded inside the biography. */
+  readonly inlineExhibits?: readonly BookIrInlineExhibit[] | undefined;
+  /** Grounded archival kinship & record ledger for sparse stub individuals without prose narratives. */
+  readonly stubContext?: BookIrStubContext | undefined;
+  /** Per-person museum exhibition plates for additional non-cameo, non-inline photographs. */
+  readonly personExhibitionPlates?: readonly BookIrExhibitionPlateCard[] | undefined;
   readonly events: readonly BookIrEventItem[];
   readonly media: readonly BookIrMediaItem[];
   readonly citationIndices: readonly number[];
@@ -367,6 +589,7 @@ export interface BookIrPersonDossier {
 export interface BookIrChapter {
   readonly id: string;
   readonly number: number;
+  readonly romanNumeral?: string | undefined;
   readonly title: string;
   readonly subtitle?: string | undefined;
   readonly yearSpan?: string | undefined;
@@ -376,10 +599,19 @@ export interface BookIrChapter {
 export interface BookIrGazetteerEntry {
   readonly id: string;
   readonly name: string;
+  readonly fullName?: string | undefined;
+  readonly placeTypeLabel?: string | undefined;
+  readonly coordinatesLabel?: string | undefined;
+  readonly stopNumber?: number | undefined;
+  readonly stopColor?: string | undefined;
+  readonly thumbnailFile?: string | undefined;
+  readonly thumbnailCaption?: string | undefined;
+  readonly thumbnailCropInsets?: BookIrCropInsets | undefined;
   readonly summary?: string | undefined;
   readonly latitude?: number | undefined;
   readonly longitude?: number | undefined;
   readonly linkedPeopleCount: number;
+  readonly linkedPersonIds?: readonly string[] | undefined;
 }
 
 export interface BookIrVolume {
@@ -390,6 +622,11 @@ export interface BookIrVolume {
   readonly personRangeLabel: string;
   readonly chapters: readonly BookIrChapter[];
   readonly photoPlates: readonly BookIrMediaItem[];
+  readonly galleryPlates?: readonly BookIrExhibitionPlateCard[] | undefined;
+  readonly timelineSvgByTrim?: Readonly<Record<string, string>> | undefined;
+  readonly pedigreePlatesByTrim?: Readonly<Record<string, readonly BookIrPedigreePlate[]>> | undefined;
+  readonly migrationAtlasByTrim?: Readonly<Record<string, BookIrMigrationAtlas>> | undefined;
+  readonly indexEntries?: readonly BookIrIndexTarget[] | undefined;
   readonly estimatedPages: number;
   readonly personCount: number;
 }
@@ -403,6 +640,17 @@ export interface BookIntermediateRepresentation {
   readonly familyName: string;
   readonly dedication?: string | undefined;
   readonly edition: 'public' | 'private';
+  readonly editionLabel?: string | undefined;
+  readonly editionYear?: string | undefined;
+  readonly compiledDateLabel?: string | undefined;
+  readonly archiveYearSpan?:
+    | {
+        readonly earliestYear: string;
+        readonly latestYear: string;
+      }
+    | undefined;
+  readonly totalGenerations?: number | undefined;
+  readonly editorialSummary?: string | undefined;
   readonly generatedAt: string;
   readonly privacyNotice: string;
   readonly stats: {
@@ -414,6 +662,12 @@ export interface BookIntermediateRepresentation {
     readonly includedMedia: number;
     readonly excludedLivingMedia: number;
   };
+  readonly frontispiece?: BookIrFrontispiece | undefined;
+  readonly preface?: BookIrPreface | undefined;
+  readonly overview?: BookIrOverview | undefined;
+  readonly pedigreePlatesByTrim?: Readonly<Record<string, readonly BookIrPedigreePlate[]>> | undefined;
+  readonly migrationAtlasByTrim?: Readonly<Record<string, BookIrMigrationAtlas>> | undefined;
+  readonly indexEntries?: readonly BookIrIndexTarget[] | undefined;
   readonly volumes: readonly BookIrVolume[];
   readonly gazetteer: readonly BookIrGazetteerEntry[];
   readonly endnotes: readonly BookIrCitationRef[];

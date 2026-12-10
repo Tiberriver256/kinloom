@@ -733,9 +733,18 @@ function computeChartRegionDemand(
   const regionPad = mode === 'min' ? 5.5 : showMiniHeader ? 12 : 16;
 
   const minCardH = layoutHint === 'stacked-3up' ? 36 : profile.isPortrait ? (showMiniHeader ? 37 : 42) : 36;
-  const idealCardH = profile.isPortrait ? (showMiniHeader ? 45 : 48) : showMiniHeader ? 42 : 45;
+  const idealCardH = profile.isPortrait ? (showMiniHeader ? 45 : 50) : showMiniHeader ? 42 : 52;
   const cardH = mode === 'min' ? minCardH : idealCardH;
-  const gap = mode === 'min' ? (layoutHint === 'stacked-3up' ? 3.8 : 4.2) : profile.isPortrait ? 7.5 : 6.0;
+  const gap =
+    mode === 'min'
+      ? layoutHint === 'stacked-3up'
+        ? 3.8
+        : 4.2
+      : showMiniHeader
+        ? profile.isPortrait
+          ? 7.5
+          : 6.0
+        : 8.5;
   const pitch = cardH + gap;
 
   const rootSlot = chart.slots.find((s) => s.col === 0);
@@ -963,6 +972,9 @@ export function packPedigreeChartsIntoPlates(
       const c1 = slice[1];
       const k1 = sliceContours[1];
       if (!c1 || !k1) return null;
+      if (!profile.isPortrait && (k0.spanU + k1.spanU > 3.8 || c0.slots.length + c1.slots.length > 10)) {
+        return null;
+      }
       minBodyDemand =
         computeChartRegionDemand(c0, k0, profile, true, 'min', 'stacked-2up') +
         DIVIDER_BAND_PT +
@@ -1150,7 +1162,7 @@ function renderChartIntoRegion(
   const rawRootCallout = rootSlot ? (chart.backRef ?? rootSlot.companionChartRef ?? '') : '';
   const calloutBoxW = depth >= 2 ? cardW : Math.min(region.w, Math.max(cardW, 180));
   const calloutFontPt = Math.max(profile.minFontPt, 6.2);
-  const useSerifCallout = cardW < 118;
+  const useSerifCallout = cardW < 100;
   const calloutCharW = useSerifCallout ? calloutFontPt * 0.46 : calloutFontPt * 0.59;
   const maxCalloutCharsPerLine = Math.max(12, Math.floor((calloutBoxW - 6.0) / calloutCharW));
   const rootCalloutLines = rawRootCallout
@@ -1194,9 +1206,18 @@ function renderChartIntoRegion(
       : 0;
   const usableH = Math.max(36, availH - approxHead - approxFoot);
 
-  let cardH = 44;
-  let pitch = 48;
-  const maxCardCap = profile.isPortrait ? 49 : 47;
+  let cardH = 46;
+  let pitch = 52;
+  const maxCardCap =
+    profile.width <= 380
+      ? 46
+      : region.showMiniHeader
+        ? profile.isPortrait
+          ? 49
+          : 47
+        : profile.isPortrait
+          ? 51
+          : 53;
 
   if (Number.isFinite(contour.minSameColDeltaU)) {
     const gap = availH >= 200 ? 4.8 : 3.8;
@@ -1210,7 +1231,7 @@ function renderChartIntoRegion(
     const effMinGap = cardH < 34 ? 3.2 : gap;
     const minPitch = (cardH + effMinGap) / contour.minSameColDeltaU;
     const maxPitch = contour.spanU > 0 ? Math.max(minPitch, (usableH - cardH) / contour.spanU) : minPitch;
-    const idealPitch = cardH + (profile.isPortrait ? 7.5 : 6.0);
+    const idealPitch = cardH + (region.showMiniHeader ? (profile.isPortrait ? 7.5 : 6.0) : 8.5);
     pitch = Math.max(minPitch, Math.min(maxPitch, idealPitch));
   } else {
     cardH = Math.max(36, Math.min(maxCardCap - 1, Math.floor(usableH * 0.62)));
@@ -1264,7 +1285,7 @@ function renderChartIntoRegion(
 
   // Width-tiered column generation headers (`IV · GT-GRANDPARENTS` with zero inter-column collision at 336pt 4-gen)
   const colLabels =
-    cardW >= 115
+    cardW >= 126
       ? GEN_COLUMN_LABELS_WIDE
       : cardW >= 88
         ? GEN_COLUMN_LABELS_MEDIUM
@@ -1274,8 +1295,7 @@ function renderChartIntoRegion(
   const headerMarkup = Array.from({ length: depth }, (_, col) => {
     const label = colLabels[col] ?? '';
     const cx = colXOf(col) + cardW / 2;
-    const colLetterSpacing =
-      cardW >= 115 ? '0.45' : cardW >= 88 ? '0.25' : label.length >= 19 ? '-0.22' : '0.02';
+    const colLetterSpacing = cardW >= 136 ? '0.45' : cardW >= 88 ? '0.25' : '-0.04';
     return `<text x="${cx.toFixed(1)}" y="${headerY.toFixed(1)}" text-anchor="middle" font-family="${MONO_FONT}" font-size="${fs(6.35)}" font-weight="600" letter-spacing="${colLetterSpacing}" fill="${INK_MUTED}">${escapeXml(label)}</text>`;
   }).join('\n');
 
@@ -1314,6 +1334,85 @@ function renderChartIntoRegion(
   const isUltraDenseCard = cardH < 34;
   const leftPad = isCompactCard ? 5.2 : 7.5;
 
+  const estimateItalicPlaceWidthPt = (str: string, pt: number): number => {
+    let em = 0;
+    for (const ch of str) {
+      if ("ijlI1.,'’;:!| ".includes(ch)) em += 0.28;
+      else if ('mwWMQODGNHU'.includes(ch)) em += 0.68;
+      else if (ch === '→') em += 0.74;
+      else if (ch >= 'A' && ch <= 'Z') em += 0.54;
+      else em += 0.43;
+    }
+    return em * pt;
+  };
+
+  const fitPedigreeVitalPlaces = (raw: string, maxWidthPt: number, pt: number): string => {
+    const clean = raw.trim();
+    if (!clean) return '';
+    if (estimateItalicPlaceWidthPt(clean, pt) <= maxWidthPt) {
+      return clean;
+    }
+    const stripCounty = (s: string): string => s.replace(/\s+Co\./g, '');
+    if (!clean.includes(' → ')) {
+      const noCo = stripCounty(clean);
+      if (estimateItalicPlaceWidthPt(noCo, pt) <= maxWidthPt) return noCo;
+      const maxCh = Math.max(12, Math.floor(maxWidthPt / (pt * 0.44)));
+      return clean.length > maxCh ? `${clean.slice(0, maxCh - 1).trimEnd()}…` : clean;
+    }
+    const [origRaw = '', destRaw = ''] = clean.split(' → ').map((s) => s.trim());
+    const candidates: string[] = [];
+    // 1. Strip "Co." on both sides
+    candidates.push(`${stripCounty(origRaw)} → ${stripCounty(destRaw)}`);
+    // 2. Deduplicate shared trailing state/country ("Hingham, MA → Scituate, MA" -> "Hingham → Scituate, MA")
+    const origParts = origRaw
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean);
+    const destParts = destRaw
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean);
+    const origRegion = origParts.length >= 2 ? origParts[origParts.length - 1] : '';
+    const destRegion = destParts.length >= 2 ? destParts[destParts.length - 1] : '';
+    if (origRegion && destRegion && origRegion === destRegion && origParts[0]) {
+      candidates.push(`${stripCounty(origParts[0])} → ${stripCounty(destRaw)}`);
+    }
+    // 3. Abbreviate Washington, D.C. -> Wash., D.C. or D.C. when paired with long origin
+    if (/Washington,\s*D\.C\./i.test(destRaw)) {
+      candidates.push(`${stripCounty(origRaw)} → Wash., D.C.`);
+      if (origRegion) {
+        candidates.push(`${origRegion} → Washington, D.C.`);
+      }
+    }
+    // 4. Origin region/state -> stripped-Co. destination ("VA → Coles, IL", "PA → Jefferson, KY", "England → Hingham, MA")
+    if (origRegion) {
+      candidates.push(`${origRegion} → ${stripCounty(destRaw)}`);
+    }
+    // 5. Bare locality names without states ("Monmouth → Rockingham")
+    if (origParts[0] && destParts[0]) {
+      candidates.push(`${stripCounty(origParts[0])} → ${stripCounty(destParts[0])}`);
+    }
+    // 6. Origin locality alone (never leave a dangling "→ …")
+    candidates.push(stripCounty(origRaw));
+
+    for (const cand of candidates) {
+      if (cand && estimateItalicPlaceWidthPt(cand, pt) <= maxWidthPt) {
+        return cand;
+      }
+    }
+    const maxCh = Math.max(12, Math.floor(maxWidthPt / (pt * 0.44)));
+    const fallback = stripCounty(origRaw);
+    return fallback.length > maxCh ? `${fallback.slice(0, maxCh - 1).trimEnd()}…` : fallback;
+  };
+
+  const renderPedigreePlaceMarkup = (text: string): string => {
+    if (!text.includes('→')) return escapeXml(text);
+    return text
+      .split('→')
+      .map((seg) => escapeXml(seg))
+      .join('<tspan font-style="normal">→</tspan>');
+  };
+
   const cardMarkup = chart.slots
     .map((slot) => {
       const x = colXOf(slot.col);
@@ -1330,12 +1429,18 @@ function renderChartIntoRegion(
       }
 
       const isRoot = slot.col === 0;
-      const singleNamePt = Math.max(
-        profile.minFontPt,
-        isUltraDenseCard ? (isRoot ? 7.5 : 7.1) : isCompactCard ? (isRoot ? 7.5 : 7.1) : isRoot ? 8.8 : 8.1
-      );
-      const twoLineNamePt = Math.max(profile.minFontPt, cardW < 84 ? 6.5 : isCompactCard ? 6.7 : 7.5);
       const innerTextW = Math.max(36, cardW - leftPad - (isCompactCard ? 4.0 : 6.2));
+      const nonRootSinglePt = Math.max(profile.minFontPt, isUltraDenseCard || isCompactCard ? 7.1 : 8.1);
+      const rawRootSinglePt = Math.max(profile.minFontPt, isUltraDenseCard || isCompactCard ? 7.5 : 8.8);
+      const rawRootMaxChars = Math.max(
+        11,
+        Math.floor((innerTextW - (isRoot ? 3.5 : 0)) / (rawRootSinglePt * 0.515))
+      );
+      const nonRootMaxChars = Math.max(11, Math.floor(innerTextW / (nonRootSinglePt * 0.515)));
+      const fitsAtNonRootPt =
+        isRoot && slot.name.length > rawRootMaxChars && slot.name.length <= nonRootMaxChars;
+      const singleNamePt = isRoot ? (fitsAtNonRootPt ? nonRootSinglePt : rawRootSinglePt) : nonRootSinglePt;
+      const twoLineNamePt = Math.max(profile.minFontPt, cardW < 84 ? 6.5 : isCompactCard ? 6.7 : 7.5);
       const singleLineMaxChars = Math.max(11, Math.floor(innerTextW / (singleNamePt * 0.515)));
       const wrapLineMaxChars = Math.max(12, Math.floor(innerTextW / (twoLineNamePt * 0.505)));
       const nameLines = isUltraDenseCard
@@ -1365,27 +1470,19 @@ function renderChartIntoRegion(
             rawBirth.length > maxBirthChars ? `${rawBirth.slice(0, maxBirthChars - 2)}…)` : rawBirth;
           nameSvg += `<text x="${(x + leftPad).toFixed(1)}" y="${(ny + (cardH <= 38 ? 7.1 : 8.2)).toFixed(1)}" font-family="${SERIF_FONT}" font-size="${fs(6.3)}" font-style="italic" fill="${INK_TERRACOTTA}">${escapeXml(birthText)}</text>`;
         } else if (hasPlace && slot.vitalPlaces) {
-          const maxPlaceChars = Math.max(13, Math.floor(innerTextW / 3.2));
-          const plText =
-            slot.vitalPlaces.length > maxPlaceChars
-              ? `${slot.vitalPlaces.slice(0, maxPlaceChars - 1)}…`
-              : slot.vitalPlaces;
-          nameSvg += `<text x="${(x + leftPad).toFixed(1)}" y="${(ny + (cardH <= 38 ? 7.0 : 8.2)).toFixed(1)}" font-family="${SERIF_FONT}" font-size="${fs(6.25)}" font-style="italic" fill="${INK_MUTED}">${escapeXml(plText)}</text>`;
+          const plText = fitPedigreeVitalPlaces(slot.vitalPlaces, innerTextW, 6.25);
+          nameSvg += `<text x="${(x + leftPad).toFixed(1)}" y="${(ny + (cardH <= 38 ? 7.0 : 8.2)).toFixed(1)}" font-family="${SERIF_FONT}" font-size="${fs(6.25)}" font-style="italic" fill="${INK_MUTED}">${renderPedigreePlaceMarkup(plText)}</text>`;
         }
       } else {
         const contTwoLineShift = slot.continuationChartCode ? 1.4 : 0;
-        const ny1 = y + (cardH <= 38 ? 16.2 : 17.3) + contTwoLineShift;
-        const ny2 = ny1 + (isCompactCard ? (cardH <= 38 ? 6.9 : 7.3) : 7.9);
+        const ny1 = y + (cardH <= 38 ? 15.9 : 17.1) + contTwoLineShift;
+        const ny2 = ny1 + (isCompactCard ? (cardH <= 38 ? 7.5 : 7.8) : 8.0);
         const [l0 = '', l1 = ''] = nameLines;
         nameSvg = `<text x="${(x + leftPad).toFixed(1)}" y="${ny1.toFixed(1)}" font-family="${SERIF_FONT}" font-size="${fs(nameSize)}" font-weight="700" fill="${INK_DARK}">${escapeXml(l0)}</text>
           <text x="${(x + leftPad).toFixed(1)}" y="${ny2.toFixed(1)}" font-family="${SERIF_FONT}" font-size="${fs(nameSize)}" font-weight="700" fill="${INK_DARK}">${escapeXml(l1)}</text>`;
         if (slot.vitalPlaces && cardH >= 44) {
-          const maxPlaceChars = Math.max(13, Math.floor(innerTextW / 3.2));
-          const plText =
-            slot.vitalPlaces.length > maxPlaceChars
-              ? `${slot.vitalPlaces.slice(0, maxPlaceChars - 1)}…`
-              : slot.vitalPlaces;
-          nameSvg += `<text x="${(x + leftPad).toFixed(1)}" y="${(ny2 + 7.2).toFixed(1)}" font-family="${SERIF_FONT}" font-size="${fs(6.2)}" font-style="italic" fill="${INK_MUTED}">${escapeXml(plText)}</text>`;
+          const plText = fitPedigreeVitalPlaces(slot.vitalPlaces, innerTextW, 6.2);
+          nameSvg += `<text x="${(x + leftPad).toFixed(1)}" y="${(ny2 + 7.2).toFixed(1)}" font-family="${SERIF_FONT}" font-size="${fs(6.2)}" font-style="italic" fill="${INK_MUTED}">${renderPedigreePlaceMarkup(plText)}</text>`;
         }
       }
 
@@ -1400,10 +1497,14 @@ function renderChartIntoRegion(
         normalizedLifespan === 'n.d.' ||
         normalizedLifespan.startsWith('fl.');
       const candidateWithMarriage = [normalizedLifespan, slot.marriageTag].filter(Boolean).join(' · ');
-      const lifeText =
+      const droppedMarriageFromBottom = Boolean(
         slot.marriageTag && candidateWithMarriage.length * 3.65 > availLifeW
-          ? normalizedLifespan
-          : candidateWithMarriage;
+      );
+      const lifeText = droppedMarriageFromBottom ? normalizedLifespan : candidateWithMarriage;
+      const topRightMarriageSvg =
+        droppedMarriageFromBottom && slot.marriageTag && !slot.continuationChartCode
+          ? `<text x="${(x + cardW - (isCompactCard ? 3.5 : 5.0)).toFixed(1)}" y="${topMetaY.toFixed(1)}" text-anchor="end" font-family="${SERIF_FONT}" font-size="${fs(6.1)}" font-style="italic" fill="${INK_MUTED}">${escapeXml(slot.marriageTag)}</text>`
+          : '';
 
       // Post-token-sized continuation badge guaranteed clear of `#ahnNum` on left and card border on right
       let contPill = '';
@@ -1489,6 +1590,7 @@ function renderChartIntoRegion(
         ${rootAccentBorder}
         <rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="3.0" height="${cardH.toFixed(1)}" rx="1" fill="${slot.branchColor}" />
         <text x="${(x + leftPad).toFixed(1)}" y="${topMetaY.toFixed(1)}" font-family="${MONO_FONT}" font-size="${fs(6.2)}" fill="#6E675C">#${slot.ahnentafelNum}</text>
+        ${topRightMarriageSvg}
         ${contPill}
         ${nameSvg}
         ${
@@ -1577,13 +1679,17 @@ export function renderAhnentafelPedigreePlateSvg(
   const shownBranches = rawShownBranches.slice(0, width <= 380 ? 5 : 6);
 
   const isCompactFooter = width <= 380;
+  const chartTheoreticalMaxAhn = Math.max(
+    maxAhn,
+    ...plate.charts.map((c) => (c.maxDepth >= 2 ? (1 << c.maxDepth) - 1 : maxAhn))
+  );
   const ahnNote =
     maxAhn > 3
       ? isCompactFooter
-        ? ` \u00A0·\u00A0 Ahnentafel 1–${maxAhn}`
-        : ` \u00A0·\u00A0 Chart-local Ahnentafel nos. 1–${maxAhn}`
+        ? ` \u00A0·\u00A0 Ahnentafel 1–${chartTheoreticalMaxAhn}`
+        : ` \u00A0·\u00A0 Chart-local Ahnentafel nos. 1–${chartTheoreticalMaxAhn}`
       : '';
-  const dossierPhrase = isCompactFooter ? ' = Dossier' : ' = Biographical dossier';
+  const dossierPhrase = width < 310 ? ' = Dossier' : ' = Biographical dossier';
   const rightLegendEstW = `p. n${dossierPhrase}${ahnNote}`.length * 3.55;
   const connectorKeyEstW = hasAdoptive ? 128 : 66;
 
@@ -1782,7 +1888,7 @@ export function renderAhnentafelPedigreePlateSvg(
 
   const swatchRowY = useTwoRowFooter ? legendTopY + 5.2 : legendTopY + 7.0;
   const swatchTextY = useTwoRowFooter ? legendTopY + 10.8 : legendTopY + 12.6;
-  let lx = 0;
+  let lx = 2;
   const swatchGap = width <= 380 ? 16 : 22;
   const legendSwatches = shownBranches
     .map((item) => {
@@ -1804,7 +1910,7 @@ export function renderAhnentafelPedigreePlateSvg(
     : '';
   const connectorKeySvg = `<line x1="${keyStartX.toFixed(1)}" y1="${keyRowLineY.toFixed(1)}" x2="${(keyStartX + 13).toFixed(1)}" y2="${keyRowLineY.toFixed(1)}" stroke="#7A7469" stroke-width="0.85" /><text x="${(keyStartX + 16.5).toFixed(1)}" y="${keyRowTextY.toFixed(1)}" font-family="${SERIF_FONT}" font-size="${fs(6.6)}" fill="${INK_MUTED}">Biological</text>${adoptiveKeySvg}`;
 
-  const rightLegendSvg = `<text x="${width}" y="${keyRowTextY.toFixed(1)}" text-anchor="end" font-family="${SERIF_FONT}" font-size="${fs(6.6)}" fill="${INK_MUTED}"><tspan font-weight="700" fill="${INK_NAVY}">p.\u00A0n</tspan>${escapeXml(dossierPhrase)}${escapeXml(ahnNote)}</text>`;
+  const rightLegendSvg = `<text x="${width - 2}" y="${keyRowTextY.toFixed(1)}" text-anchor="end" font-family="${SERIF_FONT}" font-size="${fs(6.6)}" fill="${INK_MUTED}"><tspan font-weight="700" fill="${INK_NAVY}">p.\u00A0n</tspan>${escapeXml(dossierPhrase)}${escapeXml(ahnNote)}</text>`;
 
   return `<svg class="book-pedigree-svg" viewBox="0 0 ${width} ${height}" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="${escapeXml(plate.heading)}">
     <rect x="0" y="0" width="${width}" height="${height}" fill="${PAPER}" />
@@ -1813,7 +1919,6 @@ export function renderAhnentafelPedigreePlateSvg(
     ${legendSwatches}
     ${connectorKeySvg}
     ${rightLegendSvg}
-    <rect x="0.5" y="0.5" width="${width - 1}" height="${height - 1}" fill="none" stroke="#1A1D23" stroke-width="0.75" stroke-opacity="0.10" />
   </svg>`;
 }
 

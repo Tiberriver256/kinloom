@@ -701,7 +701,7 @@
       "lineage_group": "ancestor",
       "branch": "hanks",
       "birth_edtf": "1725~",
-      "death_edtf": "1793",
+      "death_edtf": "1793-05",
       "portrait_url": null,
       "birth_year": 1725,
       "death_year": 1793,
@@ -2400,9 +2400,9 @@
       ],
       "sources": [
         {
-          "source_id": "src_berks_probate_1736",
-          "confidence": "high",
-          "citation_detail": "Berks County family register and Shenandoah Valley deeds."
+          "source_id": "src_lincoln_scripps_1860",
+          "confidence": "medium",
+          "citation_detail": "Lincoln family genealogical account of Pennsylvania marriage prior to Virginia migration."
         }
       ],
       "time_min": -82725,
@@ -2417,7 +2417,7 @@
     },
     {
       "id": "evt_1744_birt_capt_abraham",
-      "title": "Birth of Capt. Abraham Lincoln in Berks County, Pennsylvania",
+      "title": "Birth of Capt. Abraham Lincoln in Philadelphia (later Berks) County, Pennsylvania",
       "scope": "personal",
       "event_kind": "residence_anchor",
       "category": "life_milestone",
@@ -2448,14 +2448,9 @@
       ],
       "sources": [
         {
-          "source_id": "src_berks_probate_1736",
-          "confidence": "high",
-          "citation_detail": "Berks County birth record prior to the 1768 move to Linville Creek, Virginia."
-        },
-        {
           "source_id": "src_lincoln_scripps_1860",
-          "confidence": "medium",
-          "citation_detail": "Page 1, family tradition of Berks County and Rockingham County origins."
+          "confidence": "high",
+          "citation_detail": "Page 1, paternal grandfather Abraham Lincoln lineage and Pennsylvania origins."
         }
       ],
       "time_min": -82412,
@@ -4026,7 +4021,7 @@
     },
     {
       "id": "evt_1820_birt_james_harlan",
-      "title": "Birth of James Harlan in Illinois",
+      "title": "Birth of James Harlan in Clark County, Illinois",
       "scope": "personal",
       "event_kind": "residence_anchor",
       "category": "life_milestone",
@@ -4628,7 +4623,7 @@
     },
     {
       "id": "evt_1846_birt_mary_harlan",
-      "title": "Birth of Mary Eunice Harlan",
+      "title": "Birth of Mary Eunice Harlan in Iowa City, Iowa",
       "scope": "personal",
       "event_kind": "residence_anchor",
       "category": "life_milestone",
@@ -5171,7 +5166,7 @@
       "participants": [],
       "sources": [
         {
-          "source_id": "src_lincoln_autobiography_1859",
+          "source_id": "src_lincoln_scripps_1860",
           "confidence": "high"
         }
       ],
@@ -5374,7 +5369,7 @@
       ],
       "sources": [
         {
-          "source_id": "src_nara_harlan_brady",
+          "source_id": "src_chronam_evening_star_1865",
           "confidence": "high",
           "citation_detail": "Library of Congress LCCN 2009630691, Gardner studio sitting, 5 February 1865."
         }
@@ -5467,11 +5462,6 @@
           "citation_detail": "Evening Star (Washington, D.C.), 15 April 1865, p. 1 (LCCN sn83045462).",
           "scan_url": "/media/scan-chronam-evening-star-1865.jpg",
           "scan_title": "Evening Star (Washington, D.C.), April 15, 1865, Page 1"
-        },
-        {
-          "source_id": "src_sangamon_marriage_1842",
-          "confidence": "high",
-          "citation_detail": "Interred at Oak Ridge Cemetery, Springfield, Illinois, May 4, 1865."
         }
       ],
       "time_min": -38246,
@@ -5706,7 +5696,7 @@
       ],
       "sources": [
         {
-          "source_id": "src_census_1870_chicago",
+          "source_id": "src_hanks_research_1899",
           "confidence": "high",
           "citation_detail": "Chicago death record and Oak Ridge Cemetery interment, July 1871."
         }
@@ -5917,9 +5907,9 @@
       ],
       "sources": [
         {
-          "source_id": "src_sangamon_marriage_1842",
+          "source_id": "src_fayette_history_1882",
           "confidence": "high",
-          "citation_detail": "Oak Ridge Cemetery interment beside Abraham Lincoln, July 1882."
+          "citation_detail": "Todd Family Biographical Register and Oak Ridge Cemetery interment, July 1882."
         }
       ],
       "time_min": -31945,
@@ -5967,7 +5957,7 @@
     },
     {
       "id": "evt_1890_death_jack_lincoln",
-      "title": "Death of Abraham Lincoln II “Jack” in London during his father’s ministry",
+      "title": "Death of Abraham Lincoln II “Jack” in London (interred at Washington, D.C.)",
       "scope": "personal",
       "event_kind": "point_event",
       "category": "life_milestone",
@@ -5990,7 +5980,7 @@
       ],
       "sources": [
         {
-          "source_id": "src_census_1880_iowa_harlan",
+          "source_id": "src_hanks_research_1899",
           "confidence": "high",
           "citation_detail": "U.S. Legation London death certificate, 5 March 1890."
         }
@@ -6006,13 +5996,13 @@
     },
     {
       "id": "evt_1892_death_dennis_hanks",
-      "title": "Death of Dennis Friend Hanks in Paris and Charleston, Illinois",
+      "title": "Death of Dennis Friend Hanks in Paris, Edgar County, Illinois",
       "scope": "personal",
       "event_kind": "point_event",
       "category": "life_milestone",
       "edtf_date": "1892-10-31",
       "place_id": "pl_coles_il",
-      "summary": "Dennis Friend Hanks, the last surviving childhood companion of Abraham Lincoln from Kentucky and Indiana, died at age 93 on October 31, 1892, in Coles County, Illinois.",
+      "summary": "Dennis Friend Hanks, the last surviving childhood companion of Abraham Lincoln from Kentucky and Indiana, died at age 93 on October 31, 1892, in Paris, Edgar County, Illinois, and was interred in Charleston, Coles County.",
       "participants": [
         {
           "person_id": "p_dennis_friend_hanks",
@@ -6057,7 +6047,7 @@
       ],
       "sources": [
         {
-          "source_id": "src_census_1880_iowa_harlan",
+          "source_id": "src_hanks_research_1899",
           "confidence": "high",
           "citation_detail": "Henry County, Iowa death record, 5 October 1899."
         }
@@ -6074,13 +6064,13 @@
     },
     {
       "id": "evt_1904_birt_robert_beckwith",
-      "title": "Birth of Robert Todd Lincoln Beckwith, tenth-generation Lincoln descendant",
+      "title": "Birth of Robert Todd Lincoln Beckwith in Riverside, Illinois",
       "scope": "personal",
       "event_kind": "residence_anchor",
       "category": "life_milestone",
       "edtf_date": "1904-07-19",
       "place_id": "pl_mount_pleasant_ia",
-      "summary": "Robert Todd Lincoln Beckwith, son of Jessie Harlan Lincoln and Warren Wallace Beckwith, was born on July 19, 1904. He became the final direct descendant of Abraham Lincoln.",
+      "summary": "Robert Todd Lincoln Beckwith, son of Jessie Harlan Lincoln and Warren Wallace Beckwith, was born in Riverside, Cook County, Illinois, on July 19, 1904. He became the final direct descendant of Abraham Lincoln.",
       "participants": [
         {
           "person_id": "p_robert_todd_lincoln_beckwith",
@@ -6139,7 +6129,7 @@
       ],
       "sources": [
         {
-          "source_id": "src_fayette_history_1882",
+          "source_id": "src_nara_beckwith_1954",
           "confidence": "medium",
           "citation_detail": "Manchester, Bennington County, Vermont property annals, 1905."
         }
@@ -6210,7 +6200,7 @@
       ],
       "sources": [
         {
-          "source_id": "src_fayette_history_1882",
+          "source_id": "src_nara_beckwith_1954",
           "confidence": "high",
           "citation_detail": "Bennington County death record, 26 July 1926."
         }
@@ -6242,7 +6232,7 @@
       ],
       "sources": [
         {
-          "source_id": "src_fayette_history_1882",
+          "source_id": "src_nara_beckwith_1954",
           "confidence": "high",
           "citation_detail": "Fayette County, Kentucky death record, February 1930."
         }
@@ -6298,7 +6288,7 @@
     },
     {
       "id": "evt_1948_death_jessie_harlan_lincoln",
-      "title": "Death of Jessie Harlan Lincoln in Rutland, Vermont",
+      "title": "Death of Jessie Harlan Lincoln in Bennington, Vermont",
       "scope": "personal",
       "event_kind": "point_event",
       "category": "life_milestone",
@@ -6365,13 +6355,13 @@
     },
     {
       "id": "evt_1985_death_robert_beckwith",
-      "title": "Death of Robert Todd Lincoln Beckwith, last direct descendant of Abraham Lincoln",
+      "title": "Death of Robert Todd Lincoln Beckwith in Saluda, Virginia",
       "scope": "personal",
       "event_kind": "point_event",
       "category": "life_milestone",
       "edtf_date": "1985-12-24",
       "place_id": "pl_washington_dc",
-      "summary": "Robert Todd Lincoln Beckwith died in Virginia near Washington, D.C., on December 24, 1985, at age 81. His death closed the ten-generation direct line from Samuel Lincoln (1622) and Abraham Lincoln (1809).",
+      "summary": "Robert Todd Lincoln Beckwith died in Saluda, Middlesex County, Virginia, on December 24, 1985, at age 81. His death closed the ten-generation direct line from Samuel Lincoln (1622) and Abraham Lincoln (1809).",
       "participants": [
         {
           "person_id": "p_robert_todd_lincoln_beckwith",
@@ -6381,7 +6371,7 @@
       "sources": [
         {
           "source_id": "src_nara_beckwith_1954",
-          "confidence": "high",
+          "confidence": "medium",
           "citation_detail": "Obituary and lineage record, December 1985."
         }
       ],
@@ -8647,16 +8637,16 @@
     },
     {
       "id": "src_scituate_vital_1686",
-      "citation": "Vital Records of Scituate, Massachusetts, to the Year 1850, Vol. I (Births) & Vol. II (Marriages and Deaths)",
+      "citation": "Vital Records of Scituate, Massachusetts, to the Year 1850, Vol. I (Births) & Vol. II (Marriages and Deaths) (Boston: New England Historic Genealogical Society, 1909)",
       "author": "New England Historic Genealogical Society",
-      "publisher": "NEHGS, Boston (1909)",
+      "publisher": "New England Historic Genealogical Society, Boston",
       "source_type": "vital_record",
       "repository": "New England Historic Genealogical Society",
       "url": "https://archive.org/details/vitalrecordsofsc01scit"
     },
     {
       "id": "src_berks_probate_1736",
-      "citation": "Philadelphia County, Pennsylvania Will Book E, p. 370 (Will of Mordecai Lincoln of Amity/Exeter, proved 7 June 1736)",
+      "citation": "Philadelphia County, Pennsylvania, Will Book E, p. 370 (Will of Mordecai Lincoln of Amity/Exeter, proved 7 June 1736)",
       "author": "Register of Wills, Philadelphia County",
       "publisher": "Pennsylvania Historical and Museum Commission",
       "source_type": "probate_record",
@@ -8672,7 +8662,7 @@
     },
     {
       "id": "src_jefferson_probate_1786",
-      "citation": "Jefferson County, Kentucky Will Book 1, p. 25 (Appraisement of the Estate of Capt. Abraham Lincoln, 1788)",
+      "citation": "Jefferson County, Kentucky, Will Book 1, p. 25 (Appraisement of the Estate of Capt. Abraham Lincoln, 1788)",
       "author": "Jefferson County Court",
       "publisher": "Kentucky Department for Libraries and Archives",
       "source_type": "probate_record",
@@ -8680,7 +8670,7 @@
     },
     {
       "id": "src_washington_marriage_1806",
-      "citation": "Washington County, Kentucky Marriage Bond and Minister’s Return (Thomas Lincoln and Nancy Hanks, 12 June 1806, the Reverend Jesse Head)",
+      "citation": "Washington County, Kentucky, Marriage Bond and Minister’s Return (Thomas Lincoln and Nancy Hanks, 12 June 1806, the Reverend Jesse Head)",
       "author": "Washington County Clerk",
       "publisher": "Kentucky Department for Libraries and Archives",
       "source_type": "vital_record",
@@ -8688,7 +8678,7 @@
     },
     {
       "id": "src_hanks_research_1899",
-      "citation": "William E. Barton, The Paternity of Abraham Lincoln (1920) & Caroline Hanks Hitchcock, Nancy Hanks (1899)",
+      "citation": "William E. Barton, The Paternity of Abraham Lincoln (New York: George H. Doran Company, 1920), and Caroline Hanks Hitchcock, Nancy Hanks: The Story of Abraham Lincoln’s Mother (New York: Doubleday & McClure Co., 1899)",
       "author": "William E. Barton",
       "publisher": "George H. Doran Company, New York",
       "source_type": "compiled_genealogy",
@@ -8697,7 +8687,7 @@
     },
     {
       "id": "src_fayette_history_1882",
-      "citation": "William Henry Perrin, History of Fayette County, Kentucky (1882), Todd Family Biographical Register",
+      "citation": "William Henry Perrin, History of Fayette County, Kentucky (Chicago: O. L. Baskin & Co., 1882), Todd Family Biographical Register",
       "author": "William Henry Perrin",
       "publisher": "O. L. Baskin & Co., Chicago",
       "source_type": "county_history",
@@ -8710,11 +8700,11 @@
       "author": "U.S. Bureau of the Census",
       "publisher": "National Archives and Records Administration (M33, Roll 14)",
       "source_type": "census",
-      "repository": "National Archives (NARA)"
+      "repository": "National Archives (NARA), Washington, D.C."
     },
     {
       "id": "src_sangamon_marriage_1842",
-      "citation": "Sangamon County, Illinois Marriage Register, Vol. 2 (4 November 1842), Abraham Lincoln and Mary Todd",
+      "citation": "Sangamon County, Illinois, Marriage Register, Vol. 2 (4 November 1842), Abraham Lincoln and Mary Todd",
       "author": "Sangamon County Clerk",
       "publisher": "Illinois State Archives",
       "source_type": "vital_record",
@@ -8723,7 +8713,7 @@
     {
       "id": "src_nara_patent_6469",
       "citation": "U.S. Patent No. 6,469, “Manner of Buoying Vessels,” Abraham Lincoln (22 May 1849), NARA NAID 2524934 (RG 241, Selected Patent Files)",
-      "author": "Abraham Lincoln & U.S. Patent Office",
+      "author": "U.S. Patent Office",
       "publisher": "National Archives and Records Administration (RG 241, Series NAID 1122319)",
       "source_type": "federal_record",
       "repository": "National Archives (NARA), Washington, D.C.",
@@ -8731,11 +8721,11 @@
     },
     {
       "id": "src_census_1850_springfield",
-      "citation": "1850 U.S. Federal Census, Springfield, Sangamon County, Illinois, p. 129A, family 375",
+      "citation": "1850 U.S. Federal Census, Springfield, Sangamon County, Illinois, p. 129A, family 375, Abraham Lincoln household",
       "author": "U.S. Bureau of the Census",
       "publisher": "National Archives and Records Administration (M432, Roll 127)",
       "source_type": "census",
-      "repository": "National Archives (NARA)"
+      "repository": "National Archives (NARA), Washington, D.C."
     },
     {
       "id": "src_lincoln_autobiography_1859",
@@ -8757,11 +8747,11 @@
     },
     {
       "id": "src_census_1860_springfield",
-      "citation": "1860 U.S. Federal Census, Springfield, Sangamon County, Illinois, p. 113, dwelling 827",
+      "citation": "1860 U.S. Federal Census, Springfield, Sangamon County, Illinois, p. 113, dwelling 827, Abraham Lincoln household",
       "author": "U.S. Bureau of the Census",
       "publisher": "National Archives and Records Administration (M653, Roll 226)",
       "source_type": "census",
-      "repository": "National Archives (NARA)"
+      "repository": "National Archives (NARA), Washington, D.C."
     },
     {
       "id": "src_nara_emancipation_1863",
@@ -8805,7 +8795,7 @@
       "author": "U.S. Bureau of the Census",
       "publisher": "National Archives and Records Administration (M593, Roll 198)",
       "source_type": "census",
-      "repository": "National Archives (NARA)"
+      "repository": "National Archives (NARA), Washington, D.C."
     },
     {
       "id": "src_census_1880_iowa_harlan",
@@ -8813,7 +8803,7 @@
       "author": "U.S. Bureau of the Census",
       "publisher": "National Archives and Records Administration (T9, Roll 344)",
       "source_type": "census",
-      "repository": "National Archives (NARA)"
+      "repository": "National Archives (NARA), Washington, D.C."
     },
     {
       "id": "src_nara_beckwith_1954",
@@ -8904,7 +8894,7 @@
       "subject_person_id": "p_abraham_lincoln_1809",
       "title": "Abraham Lincoln in Original Records (1809–1865)",
       "summary": "Public-domain federal records, county registers, and contemporary press documenting Abraham Lincoln from Springfield to Washington.",
-      "body_md": "In December 1859, Abraham Lincoln sketched his frontier upbringing from Hardin County, Kentucky, through Indiana to Illinois for Jesse W. Fell.[^src_lincoln_autobiography_1859]\nAfter settling in Springfield, he married Mary Ann Todd on November 4, 1842.[^src_sangamon_marriage_1842]\nIn May 1849, he received U.S. Patent No. 6,469 for buoying river vessels over shoals.[^src_nara_patent_6469|med_scan_nara_patent_6469_petition]\n\nThe 1850 and 1860 federal censuses record the growing Eighth Street household in Springfield.[^src_census_1850_springfield][^src_census_1860_springfield]\nHis presidential papers preserve the signed Emancipation Proclamation of January 1, 1863.[^src_nara_emancipation_1863]\nContemporary Washington newspapers documented his death on April 15, 1865, closing a career anchored across both family and federal archives.[^src_chronam_evening_star_1865][^src_nara_patent_6469]\n",
+      "body_md": "In December 1859, Abraham Lincoln sketched his frontier upbringing from Hardin County, Kentucky, through Indiana to Illinois for Jesse W. Fell.[^src_lincoln_autobiography_1859]\nAfter settling in Springfield, he married Mary Ann Todd on November 4, 1842.[^src_sangamon_marriage_1842]\nIn May 1849, he received U.S. Patent No. 6,469 for buoying river vessels over shoals.[^src_nara_patent_6469|med_scan_nara_patent_6469_petition]\n\nThe 1850 and 1860 federal censuses record the growing Eighth Street household in Springfield.[^src_census_1850_springfield][^src_census_1860_springfield]\nHis presidential papers preserve the signed Emancipation Proclamation of January 1, 1863.[^src_nara_emancipation_1863]\nContemporary Washington newspapers documented his death on April 15, 1865, closing a career anchored across both family and federal archives.[^src_chronam_evening_star_1865]\n",
       "date_edtf": "1809/1865",
       "person_ids": [
         "p_abraham_lincoln_1809",

@@ -2,6 +2,7 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import zlib from 'node:zlib';
 import {
   compileArchive,
   parseEventsYaml,
@@ -14,12 +15,19 @@ import {
   parseSourcesYaml,
 } from '@kinloom/core';
 import {
+  BOOK_TRIM_PRESETS,
   compileBookIr,
   computeCoverDimensionsOffline,
   emitEpubFromBookIr,
   emitTypstCoverFromIr,
   emitTypstVolumeFromIr,
+  INTERIOR_BLEED_IN,
+  inchesToPoints,
   inspectPdfPrepress,
+  normalizeBookPageCount,
+  parseImageBytesDimensions,
+  parseTypstPageMapEntries,
+  stampPdfPrepressBoxes,
 } from '@kinloom/server';
 
 const demoRoot = path.resolve(import.meta.dirname, '..');
@@ -59,6 +67,28 @@ function resolveTypstBinary() {
   );
 }
 
+function queryTypstPageMap({ typstBin, typPath, rootDir }) {
+  try {
+    const raw = execFileSync(
+      typstBin,
+      ['eval', 'query(<kinloom-page-map>).first().value', '--in', typPath, '--root', rootDir],
+      { stdio: ['ignore', 'pipe', 'pipe'], encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 }
+    );
+    return parseTypstPageMapEntries(JSON.parse(raw));
+  } catch {
+    try {
+      const raw = execFileSync(
+        typstBin,
+        ['query', typPath, '<kinloom-page-map>', '--field', 'value', '--one', '--root', rootDir],
+        { stdio: ['ignore', 'pipe', 'pipe'], encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 }
+      );
+      return parseTypstPageMapEntries(JSON.parse(raw));
+    } catch {
+      return { chartFolios: {}, personPages: {} };
+    }
+  }
+}
+
 function compileTypstToPdfBytes({ typstBin, source, rootDir, workParentDir, label }) {
   fs.mkdirSync(workParentDir, { recursive: true });
   const tmpDir = fs.mkdtempSync(path.join(workParentDir, '.typst-tmp-'));
@@ -73,6 +103,99 @@ function compileTypstToPdfBytes({ typstBin, source, rootDir, workParentDir, labe
     return new Uint8Array(fs.readFileSync(pdfPath));
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+}
+
+function compileTwoPassInteriorTypst({
+  typstBin,
+  ir,
+  volume,
+  trimPreset,
+  binding,
+  paperStock,
+  resolveMediaPath,
+  rootDir,
+  workParentDir,
+  label,
+}) {
+  fs.mkdirSync(workParentDir, { recursive: true });
+  const tmpDir = fs.mkdtempSync(path.join(workParentDir, '.typst-2pass-'));
+  const pass1TypPath = path.join(tmpDir, `${label}-pass1.typ`);
+  const pass1PdfPath = path.join(tmpDir, `${label}-pass1.pdf`);
+  const pass2TypPath = path.join(tmpDir, `${label}.typ`);
+  const pass2PdfPath = path.join(tmpDir, `${label}.pdf`);
+  try {
+    const pass1Source = emitTypstVolumeFromIr(ir, volume, {
+      trimPreset,
+      binding,
+      paperStock,
+      resolveMediaPath,
+    });
+    fs.writeFileSync(pass1TypPath, pass1Source, 'utf8');
+    execFileSync(typstBin, ['compile', '--root', rootDir, pass1TypPath, pass1PdfPath], {
+      stdio: 'pipe',
+      maxBuffer: 32 * 1024 * 1024,
+    });
+    const pass1PdfBytes = new Uint8Array(fs.readFileSync(pass1PdfPath));
+    const pass1Check = inspectPdfPrepress(pass1PdfBytes);
+    const rawContentPages = pass1Check.pageCount;
+    const normalized = normalizeBookPageCount(rawContentPages);
+    const { chartFolios, personPages } = queryTypstPageMap({
+      typstBin,
+      typPath: pass1TypPath,
+      rootDir,
+    });
+
+    const pass2Source = emitTypstVolumeFromIr(ir, volume, {
+      trimPreset,
+      binding,
+      paperStock,
+      actualPageCount: normalized.finalPages,
+      resolveMediaPath,
+      resolvedChartFolios: chartFolios,
+      resolvedPersonPages: personPages,
+      padLedgerPages: normalized.ledgerPages,
+      padEvenVerso: normalized.versoPad,
+    });
+    fs.writeFileSync(pass2TypPath, pass2Source, 'utf8');
+    execFileSync(typstBin, ['compile', '--root', rootDir, pass2TypPath, pass2PdfPath], {
+      stdio: 'pipe',
+      maxBuffer: 32 * 1024 * 1024,
+    });
+    const spec = BOOK_TRIM_PRESETS[trimPreset];
+    const bleedPt = inchesToPoints(INTERIOR_BLEED_IN);
+    const fullW = inchesToPoints(spec.trimWidthIn + 2 * INTERIOR_BLEED_IN);
+    const fullH = inchesToPoints(spec.trimHeightIn + 2 * INTERIOR_BLEED_IN);
+    const rawFinalPdfBytes = new Uint8Array(fs.readFileSync(pass2PdfPath));
+    const finalPdfBytes = stampPdfPrepressBoxes(
+      rawFinalPdfBytes,
+      { x0: 0, y0: 0, x1: fullW, y1: fullH },
+      { x0: bleedPt, y0: bleedPt, x1: fullW - bleedPt, y1: fullH - bleedPt }
+    );
+    const finalCheck = inspectPdfPrepress(finalPdfBytes);
+    return {
+      pdfBytes: finalPdfBytes,
+      rawContentPages,
+      paddingPages: Math.max(0, finalCheck.pageCount - rawContentPages),
+      finalPageCount: finalCheck.pageCount,
+    };
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+}
+
+function mimeForExtension(ext) {
+  switch (ext) {
+    case '.png':
+      return 'image/png';
+    case '.gif':
+      return 'image/gif';
+    case '.webp':
+      return 'image/webp';
+    case '.svg':
+      return 'image/svg+xml';
+    default:
+      return 'image/jpeg';
   }
 }
 
@@ -121,6 +244,36 @@ async function main() {
     return `/${relPath}`;
   };
 
+  const resolveMediaAsset = (url) => {
+    if (!url || !url.startsWith('/media/')) {
+      return null;
+    }
+    const relPath = url.slice(1);
+    const absPath = path.join(publicDir, relPath);
+    if (!fs.existsSync(absPath)) {
+      return null;
+    }
+    const ext = path.extname(absPath).toLowerCase();
+    if (!['.jpg', '.jpeg', '.png', '.gif', '.webp', '.svg'].includes(ext)) {
+      return null;
+    }
+    return {
+      bytes: new Uint8Array(fs.readFileSync(absPath)),
+      mediaType: mimeForExtension(ext),
+    };
+  };
+
+  const imageDimensionsByFile = {};
+  for (const m of bundle.media ?? []) {
+    if (!m.file?.startsWith('/media/')) continue;
+    const absPath = path.join(publicDir, m.file.slice(1));
+    if (!fs.existsSync(absPath)) continue;
+    const dims = parseImageBytesDimensions(new Uint8Array(fs.readFileSync(absPath)));
+    if (dims) {
+      imageDimensionsByFile[m.file] = { widthPx: dims.width, heightPx: dims.height };
+    }
+  }
+
   // Single canonical Book IR feeds Portrait Typst PDF, Landscape Typst PDF, and EPUB 3.0.
   const ir = await compileBookIr({
     bundle,
@@ -131,6 +284,7 @@ async function main() {
       allowLivingPortraits: false,
       generatedAtIso: GENERATED_AT_ISO,
       referenceYear,
+      imageDimensionsByFile,
     },
   });
 
@@ -139,79 +293,100 @@ async function main() {
     throw new Error('Expected at least one compiled Book IR volume for the Abraham Lincoln demo archive.');
   }
 
-  // 1. Portrait Print PDF (8.5 x 11 in) via Typst
-  const portraitInteriorTyp = emitTypstVolumeFromIr(ir, primaryVolume, {
+  // 1. Portrait Print PDF (8.5 x 11 in) via 2-pass Typst
+  const portraitResult = compileTwoPassInteriorTypst({
+    typstBin,
+    ir,
+    volume: primaryVolume,
     trimPreset: PORTRAIT_TRIM_PRESET,
     binding: BINDING,
     paperStock: PAPER_STOCK,
     resolveMediaPath,
-  });
-  const portraitInteriorPdf = compileTypstToPdfBytes({
-    typstBin,
-    source: portraitInteriorTyp,
     rootDir: publicDir,
     workParentDir: booksOutDir,
     label: 'portrait-interior',
   });
-  const portraitInteriorCheck = inspectPdfPrepress(portraitInteriorPdf);
+  const portraitInteriorPdf = portraitResult.pdfBytes;
   const portraitCoverDims = computeCoverDimensionsOffline({
     trimPreset: PORTRAIT_TRIM_PRESET,
     binding: BINDING,
     paperStock: PAPER_STOCK,
-    interiorPageCount: Math.max(24, Math.min(800, portraitInteriorCheck.pageCount)),
+    interiorPageCount: Math.max(24, Math.min(800, portraitResult.finalPageCount)),
   });
   const portraitCoverTyp = emitTypstCoverFromIr(ir, primaryVolume, {
     trimPreset: PORTRAIT_TRIM_PRESET,
     binding: BINDING,
     paperStock: PAPER_STOCK,
-    actualPageCount: portraitInteriorCheck.pageCount,
+    actualPageCount: portraitResult.finalPageCount,
   });
-  const portraitCoverPdf = compileTypstToPdfBytes({
-    typstBin,
-    source: portraitCoverTyp,
-    rootDir: publicDir,
-    workParentDir: booksOutDir,
-    label: 'portrait-cover',
-  });
+  const pWrapPt = inchesToPoints(portraitCoverDims.wrapAllowanceIn);
+  const portraitCoverPdf = stampPdfPrepressBoxes(
+    compileTypstToPdfBytes({
+      typstBin,
+      source: portraitCoverTyp,
+      rootDir: publicDir,
+      workParentDir: booksOutDir,
+      label: 'portrait-cover',
+    }),
+    { x0: 0, y0: 0, x1: portraitCoverDims.totalWidthPt, y1: portraitCoverDims.totalHeightPt },
+    {
+      x0: pWrapPt,
+      y0: pWrapPt,
+      x1: portraitCoverDims.totalWidthPt - pWrapPt,
+      y1: portraitCoverDims.totalHeightPt - pWrapPt,
+    }
+  );
 
-  // 2. Landscape Monograph PDF (11 x 8.5 in) via Typst
-  const landscapeInteriorTyp = emitTypstVolumeFromIr(ir, primaryVolume, {
+  // 2. Landscape Monograph PDF (11 x 8.5 in) via 2-pass Typst
+  const landscapeResult = compileTwoPassInteriorTypst({
+    typstBin,
+    ir,
+    volume: primaryVolume,
     trimPreset: LANDSCAPE_TRIM_PRESET,
     binding: BINDING,
     paperStock: PAPER_STOCK,
     resolveMediaPath,
-  });
-  const interiorPdf = compileTypstToPdfBytes({
-    typstBin,
-    source: landscapeInteriorTyp,
     rootDir: publicDir,
     workParentDir: booksOutDir,
     label: 'landscape-interior',
   });
-  const interiorCheck = inspectPdfPrepress(interiorPdf);
+  const interiorPdf = landscapeResult.pdfBytes;
   const landscapeCoverDims = computeCoverDimensionsOffline({
     trimPreset: LANDSCAPE_TRIM_PRESET,
     binding: BINDING,
     paperStock: PAPER_STOCK,
-    interiorPageCount: Math.max(24, Math.min(800, interiorCheck.pageCount)),
+    interiorPageCount: Math.max(24, Math.min(800, landscapeResult.finalPageCount)),
   });
   const landscapeCoverTyp = emitTypstCoverFromIr(ir, primaryVolume, {
     trimPreset: LANDSCAPE_TRIM_PRESET,
     binding: BINDING,
     paperStock: PAPER_STOCK,
-    actualPageCount: interiorCheck.pageCount,
+    actualPageCount: landscapeResult.finalPageCount,
   });
-  const coverPdf = compileTypstToPdfBytes({
-    typstBin,
-    source: landscapeCoverTyp,
-    rootDir: publicDir,
-    workParentDir: booksOutDir,
-    label: 'landscape-cover',
-  });
+  const lWrapPt = inchesToPoints(landscapeCoverDims.wrapAllowanceIn);
+  const coverPdf = stampPdfPrepressBoxes(
+    compileTypstToPdfBytes({
+      typstBin,
+      source: landscapeCoverTyp,
+      rootDir: publicDir,
+      workParentDir: booksOutDir,
+      label: 'landscape-cover',
+    }),
+    { x0: 0, y0: 0, x1: landscapeCoverDims.totalWidthPt, y1: landscapeCoverDims.totalHeightPt },
+    {
+      x0: lWrapPt,
+      y0: lWrapPt,
+      x1: landscapeCoverDims.totalWidthPt - lWrapPt,
+      y1: landscapeCoverDims.totalHeightPt - lWrapPt,
+    }
+  );
   const coverCheck = inspectPdfPrepress(coverPdf);
 
-  // 3. Kindle / E-Reader EPUB 3.0 from the exact same Book IR
-  const compiledEpub = emitEpubFromBookIr(ir);
+  // 3. Kindle / E-Reader EPUB 3.0 from the exact same Book IR (with embedded SVGs + raster photos)
+  const compiledEpub = emitEpubFromBookIr(ir, {
+    resolveMediaAsset,
+    deflateRaw: (buf) => new Uint8Array(zlib.deflateRawSync(buf)),
+  });
 
   fs.mkdirSync(booksOutDir, { recursive: true });
   fs.writeFileSync(path.join(booksOutDir, 'interior.pdf'), interiorPdf);
@@ -220,7 +395,16 @@ async function main() {
   fs.writeFileSync(path.join(booksOutDir, 'portrait-cover.pdf'), portraitCoverPdf);
   fs.writeFileSync(path.join(booksOutDir, 'family-book.epub'), compiledEpub.bytes);
 
-  const buildCachedEntry = ({ format, trimPreset, renderer, pageCount, coverDims, artifacts }) => ({
+  const buildCachedEntry = ({
+    format,
+    trimPreset,
+    renderer,
+    rawContentPages,
+    paddingPages,
+    finalPageCount,
+    coverDims,
+    artifacts,
+  }) => ({
     content_hash: ir.contentHash,
     compiled_at: GENERATED_AT_ISO,
     renderer,
@@ -250,9 +434,9 @@ async function main() {
         excludedLivingPeople: ir.stats.excludedLivingPeople,
         includedMedia: ir.stats.includedMedia,
         excludedLivingMedia: ir.stats.excludedLivingMedia,
-        rawContentPages: pageCount,
-        paddingPages: 0,
-        finalPageCount: pageCount,
+        rawContentPages,
+        paddingPages,
+        finalPageCount,
       },
       coverDimensions: {
         totalWidthIn: coverDims.totalWidthIn,
@@ -270,7 +454,9 @@ async function main() {
     format: 'portrait-pdf',
     trimPreset: PORTRAIT_TRIM_PRESET,
     renderer: 'typst',
-    pageCount: portraitInteriorCheck.pageCount,
+    rawContentPages: portraitResult.rawContentPages,
+    paddingPages: portraitResult.paddingPages,
+    finalPageCount: portraitResult.finalPageCount,
     coverDims: portraitCoverDims,
     artifacts: {
       interior_pdf_url: 'books/portrait-interior.pdf',
@@ -285,7 +471,9 @@ async function main() {
     format: 'landscape-pdf',
     trimPreset: LANDSCAPE_TRIM_PRESET,
     renderer: 'typst',
-    pageCount: interiorCheck.pageCount,
+    rawContentPages: landscapeResult.rawContentPages,
+    paddingPages: landscapeResult.paddingPages,
+    finalPageCount: landscapeResult.finalPageCount,
     coverDims: landscapeCoverDims,
     artifacts: {
       interior_pdf_url: 'books/interior.pdf',
@@ -300,7 +488,9 @@ async function main() {
     format: 'epub',
     trimPreset: PORTRAIT_TRIM_PRESET,
     renderer: 'kinloom-epub3',
-    pageCount: portraitInteriorCheck.pageCount,
+    rawContentPages: portraitResult.rawContentPages,
+    paddingPages: portraitResult.paddingPages,
+    finalPageCount: portraitResult.finalPageCount,
     coverDims: portraitCoverDims,
     artifacts: {
       interior_pdf_url: '',
@@ -323,7 +513,7 @@ async function main() {
       excluded_living_people: ir.stats.excludedLivingPeople,
       included_media: ir.stats.includedMedia,
       excluded_living_media: ir.stats.excludedLivingMedia,
-      estimated_pages: portraitInteriorCheck.pageCount,
+      estimated_pages: portraitResult.finalPageCount,
     },
     content_changed: false,
     cached_render: portraitCached,
@@ -337,7 +527,7 @@ async function main() {
   fs.writeFileSync(path.join(booksOutDir, 'manifest.json'), `${JSON.stringify(manifest, null, 2)}\n`, 'utf8');
 
   console.log(
-    `Built demo archival Typst PDF & EPUB book: portrait ${portraitInteriorCheck.pageCount} pages (${(portraitInteriorPdf.byteLength / (1024 * 1024)).toFixed(2)} MB), landscape ${interiorCheck.pageCount} pages (${(interiorPdf.byteLength / (1024 * 1024)).toFixed(2)} MB), cover ${(coverPdf.byteLength / 1024).toFixed(1)} KB (${coverCheck.pageCount} page), EPUB ${(compiledEpub.bytes.byteLength / 1024).toFixed(1)} KB (${resolvedRasterFiles.size} raster assets embedded via Typst).`
+    `Built demo archival Typst PDF & EPUB book: portrait ${portraitResult.finalPageCount} pages (${(portraitInteriorPdf.byteLength / (1024 * 1024)).toFixed(2)} MB), landscape ${landscapeResult.finalPageCount} pages (${(landscapeResult.pdfBytes.byteLength / (1024 * 1024)).toFixed(2)} MB), cover ${(coverPdf.byteLength / 1024).toFixed(1)} KB (${coverCheck.pageCount} page), EPUB ${(compiledEpub.bytes.byteLength / 1024).toFixed(1)} KB (${resolvedRasterFiles.size} raster assets + vector SVGs embedded).`
   );
 }
 

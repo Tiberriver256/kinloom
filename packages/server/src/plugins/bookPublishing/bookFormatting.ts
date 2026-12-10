@@ -37,17 +37,19 @@ const PRIME_DOUBLE_SENTINEL = '\uE002';
 
 // Hoisted CMOS / Evidence Explained italicized book, serial, and database title patterns
 const TITLE_ITALIC_PATTERNS: readonly RegExp[] = [
-  /History of the Town of Hingham(?:, Massachusetts)?/g,
+  /History of (?:the Town of Hingham(?:, Massachusetts)?|Fayette County, Kentucky)/g,
   /The General Armory of England, Scotland, Ireland, and Wales/g,
   /The Paternity of Abraham Lincoln/g,
   /Nancy Hanks: The Story of Abraham Lincoln’s Mother/g,
-  /Evening Star/g,
+  /(?<=Caroline Hanks Hitchcock,\s+)Nancy Hanks(?=\s*\(\d{4}\))/g,
+  /Evening Star(?!\s+Newspaper\s+Co\.)/g,
+  /Chronicling America/g,
   /New York Times/g,
   /Illinois State Journal/g,
   /Sangamo Journal/g,
   /Chicago Tribune/g,
   /Lincoln Lore/g,
-  /Vital Records of Hingham/g,
+  /Vital Records of (?:Hingham|Scituate, Massachusetts, to the Year 1850)/g,
   /Register of Deeds/g,
   /The Rariden Story/g,
   /Bullitt County Marriages\s+1797[–-]1872/g,
@@ -219,6 +221,7 @@ export function typographize(raw: string): string {
 
   // 2. Ellipses, em/en dashes, numeric/locator ranges, directional quotes, elided years, and slash wrap points
   text = text
+    .replace(/\bca\.\s+/g, 'c. ')
     .replaceAll('...', '…')
     .replaceAll(' -- ', ' — ')
     .replaceAll('--', '—')
@@ -368,7 +371,11 @@ export function cleanArchivalProvenance(raw?: string | null): string {
     .replace(/\.?\s*Companion to\s+(?:med|src)_[a-z0-9_]+\.?/gi, '')
     .replace(/\s*\([0-9a-f]{32,64}\)/gi, '')
     .replace(/\s*\(Public Domain[^)]*\)/gi, '')
-    .replace(/\s*via Wikimedia Commons/gi, '')
+    .replace(/\s*(?:via|\/)\s*Wikimedia Commons/gi, '')
+    .replace(
+      /^(?:(?:early\s+|late\s+)?(?:(?:ca?\.|circa)\s*)?(?:\d{4}s?|nineteenth-century)\s+)?(?:u\.s\.\s+|illinois\s+|studio\s+)?(?:daguerreotype|ambrotype\/photograph|ambrotype|photograph|studio portrait|portrait)(?:,\s*|\s+via\s+)/i,
+      ''
+    )
     .replace(/;?\s*all subjects confirmed deceased/gi, '')
     .replace(/;\s*approved public[- ]obituary portrait[^;|.]*/gi, '')
     .replace(/\s*\([^)]*\.(?:jpe?g|png|webp|tiff?|pdf)\)/gi, '')
@@ -412,7 +419,15 @@ export function restoreNordicPlaceDiacritics(text: string): string {
 }
 
 export function cleanPlateTitle(caption: string): string {
-  return typographize(caption.replace(/\s*\(LCCN\s+[^)]+\)/gi, '').trim());
+  return typographize(
+    caption
+      .replace(/\s*\(LCCN\s+[^)]+\)/gi, '')
+      .replace(/\s*\(HABS\s+[^)]+\)/gi, '')
+      .replace(/,\s*Historic American Buildings Survey\s*$/gi, '')
+      .replace(/,\s*direct NARA catalog scan\b/gi, '')
+      .replace(/\(Chronicling America,\s*LCCN\s+[^)]+\)/gi, '(Chronicling America)')
+      .trim()
+  ).replace(/”,/g, ',”');
 }
 
 function hasBalancedParens(text: string): boolean {
@@ -528,11 +543,20 @@ export function formatUniquePlateMeta(
   const capLow = caption.toLowerCase();
   const yearMatch = dateEdtf ? /(\d{4})/.exec(dateEdtf) : null;
   const decadeStr = yearMatch?.[1] ? `${yearMatch[1].slice(0, 3)}0s` : '';
+  let cleanedProv = cleanArchivalProvenance(provenance);
+  if (cleanedProv && yearMatch?.[1]) {
+    // Strip redundant leading date prefix in provenance ("ca. 1849 ", "1861 ", "c. 1865 ") when datePart or caption renders it
+    cleanedProv = cleanedProv
+      .replace(new RegExp(`^(?:ca?\\.|circa)?[\\s\u00A0]*${yearMatch[1]}s?\\s+`, 'i'), '')
+      .trim();
+  }
   const hasYearOrDecade = Boolean(
-    yearMatch?.[1] && (capLow.includes(yearMatch[1]) || (decadeStr && capLow.includes(decadeStr)))
+    yearMatch?.[1] &&
+      (capLow.includes(yearMatch[1]) ||
+        (decadeStr && capLow.includes(decadeStr)) ||
+        (cleanedProv && cleanedProv.includes(yearMatch[1])))
   );
   const datePart = dateEdtf && !hasYearOrDecade ? formatArchivalDate(dateEdtf) : '';
-  let cleanedProv = cleanArchivalProvenance(provenance);
   if (cleanedProv) {
     // Strip leading photographer credit if already named in the caption (e.g. Alexander Gardner, Mathew Brady)
     const commaIdx = cleanedProv.indexOf(',');
@@ -554,8 +578,13 @@ export function formatUniquePlateMeta(
         return firstWord.length >= 4 && capLow.includes(firstWord) ? String(fgPart) : full;
       }
     );
-    const provLow = cleanedProv.toLowerCase();
-    if (capLow.includes(provLow.slice(0, Math.min(24, provLow.length)))) {
+    const provLow = cleanedProv.replace(/\u200B/g, '').toLowerCase();
+    if (
+      capLow.includes(provLow.slice(0, Math.min(24, provLow.length))) ||
+      /^(?:nineteenth-century|late nineteenth-century|early \d{4}s)?\s*(?:u\.s\.|illinois|studio)?\s*(?:daguerreotype|ambrotype\/photograph|ambrotype|photograph|studio portrait|portrait)$/i.test(
+        provLow
+      )
+    ) {
       cleanedProv = '';
     }
   }
@@ -648,6 +677,7 @@ export function stripMarkdownToPlain(md: string): string {
   return typographize(
     stripMarkdownLinksAndImages(md)
       .replaceAll(/\[\^[^\]]+\]/g, '')
+      .replaceAll(/\[src_[A-Za-z0-9_|-]+\]/g, '')
       .replaceAll(/^#{1,6}\s+/gm, '')
       .replaceAll(/^>\s?/gm, '')
       .replaceAll(/[*_`~]/g, '')
@@ -689,6 +719,7 @@ export function formatInlineProofCaption(caption: string, maxChars = 340): strin
         .replace(/;\s*line\s+\d+\s+redacted[^.]*\.?/gi, '.')
         .replace(/;\s*younger children[^.]*\.?/gi, '.')
         .replace(/;\s*all subjects confirmed deceased/gi, '')
+        .replace(/,\s*direct NARA catalog scan\b/gi, '')
         .replace(/\s*\(Find a Grave Memorial[^)]+\)/gi, '')
         // Convert numeric page/line/year ranges to en-dashes while preserving NARA ED codes (ED 59-33, ED 21-7)
         .replace(/(?<!\bED\s)(\d+)-(\d+)/g, '$1–$2')
@@ -747,10 +778,11 @@ function formatInlineMarkdownAndFootnotes(
   return escapeHtml(joined)
     .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
     .replace(/\*([^*]+)\*/g, '<em>$1</em>')
-    .replace(/(?:\s*\[\^[^\]]+\])+/g, (cluster) => {
+    .replace(/(?:\s*\[\^[^\]]+\]|\s*\[src_[A-Za-z0-9_|-]+\])+/g, (cluster) => {
       const nums: number[] = [];
-      for (const m of cluster.matchAll(/\[\^([^\]]+)\]/g)) {
-        const rawToken = (m[1] ?? '').trim();
+      for (const m of cluster.matchAll(/\[(?:\^([^\]]+)|(src_[A-Za-z0-9_|-]+))\]/g)) {
+        const matchedBody = m[1] ?? m[2] ?? '';
+        const rawToken = matchedBody.trim();
         const pipeIdx = rawToken.indexOf('|');
         const sourceId = (pipeIdx >= 0 ? rawToken.slice(0, pipeIdx) : rawToken).trim();
         const mediaId = pipeIdx >= 0 ? rawToken.slice(pipeIdx + 1).trim() || undefined : undefined;
@@ -843,6 +875,7 @@ export function renderMarkdownBlocksWithProofs(
         );
         const quotePlain = unwrappedQuote
           .replaceAll(/\[\^[^\]]+\]/g, '')
+          .replaceAll(/\[src_[A-Za-z0-9_|-]+\]/g, '')
           .replaceAll(/[*_`~]/g, '')
           .trim();
         blocks.push({
@@ -879,6 +912,7 @@ export function renderMarkdownBlocksWithProofs(
     const cls = isFirstProse ? 'bio-para bio-para-opening' : 'bio-para';
     const plainText = joined
       .replaceAll(/\[\^[^\]]+\]/g, '')
+      .replaceAll(/\[src_[A-Za-z0-9_|-]+\]/g, '')
       .replaceAll(/[*_`~]/g, '')
       .trim();
     blocks.push({
@@ -941,40 +975,154 @@ export function formatEvidenceExplainedSource(
   const parts: string[] = [rawCitation];
 
   const lowerCit = rawCitation.toLowerCase();
-  const extras: string[] = [];
-  if (src.author?.trim() && !lowerCit.includes(src.author.trim().toLowerCase())) {
-    extras.push(typographize(src.author.trim()));
+  const rawExtras: string[] = [];
+  if (src.author?.trim()) {
+    const authTrim = src.author.trim();
+    if (!lowerCit.includes(authTrim.toLowerCase())) {
+      rawExtras.push(typographize(authTrim));
+    }
   }
-  if (src.publisher?.trim() && !lowerCit.includes(src.publisher.trim().toLowerCase())) {
-    extras.push(typographize(src.publisher.trim()));
+  if (src.publisher?.trim()) {
+    const pubTrim = src.publisher.trim();
+    const pubLow = pubTrim.toLowerCase();
+    // Retain municipal/society publishers when their name only appeared inside a book title ("History of the Town of Hingham...")
+    const onlyInBookTitle =
+      lowerCit.includes(`history of the ${pubLow}`) &&
+      lowerCit.indexOf(pubLow) === lowerCit.indexOf(`history of the ${pubLow}`) + 'history of the '.length;
+    if (!lowerCit.includes(pubLow) || onlyInBookTitle) {
+      rawExtras.push(typographize(pubTrim));
+    }
   }
-  if (src.repository?.trim() && !lowerCit.includes(src.repository.trim().toLowerCase())) {
-    extras.push(typographize(src.repository.trim()));
+  if (src.repository?.trim()) {
+    const repoTrim = src.repository.trim();
+    if (!lowerCit.includes(repoTrim.toLowerCase())) {
+      rawExtras.push(typographize(repoTrim));
+    }
   }
 
-  if (extras.length > 0) {
-    parts.push(extras.join(', '));
-  }
-
-  // Deduplicate repeated institutional phrases (e.g. Library of Virginia, Library of Congress, NARA)
+  // Deduplicate repeated institutional prefixes across base citation and author/publisher/repository clauses
+  // while preserving NARA Series NAIDs, microfilm M/T roll locators, and repository cities/divisions.
   const basePart = parts[0] ?? '';
   const dedupedParts: string[] = [basePart];
   const baseLower = basePart.toLowerCase();
-  if (parts.length > 1) {
-    const filteredExtras = extras.filter((ex) => {
-      const exLow = ex.toLowerCase();
-      if (baseLower.includes(exLow)) return false;
+  if (rawExtras.length > 0) {
+    const cleanedExtras: string[] = [];
+    for (const rawEx of rawExtras) {
+      let ex = rawEx.trim();
+      if (!ex) continue;
+
+      // Normalize "Library of Congress, Abraham Lincoln papers..." -> "Abraham Lincoln Papers..." when LoC follows in repository
       if (
-        exLow.includes('national archives') &&
-        (baseLower.includes('national archives') || baseLower.includes('nara'))
-      )
-        return false;
-      if (exLow.includes('library of congress') && baseLower.includes('library of congress')) return false;
-      if (exLow.includes('library of virginia') && baseLower.includes('library of virginia')) return false;
-      return true;
-    });
-    if (filteredExtras.length > 0) {
-      dedupedParts.push(filteredExtras.join(', '));
+        /^Library of Congress,\s*Abraham Lincoln papers/i.test(ex) &&
+        rawExtras.some((other) => /Library of Congress\s+Manuscript Division/i.test(other))
+      ) {
+        ex = ex
+          .replace(/^Library of Congress,\s*/i, '')
+          .replace(/Abraham Lincoln papers/i, 'Abraham Lincoln Papers');
+      }
+      // Normalize "Chronicling America, Library of Congress" + "Library of Congress Serial..." -> "Chronicling America"
+      if (
+        /^Chronicling America,\s*Library of Congress$/i.test(ex) &&
+        rawExtras.some((other) => /Library of Congress\s+Serial/i.test(other))
+      ) {
+        ex = 'Chronicling America';
+      }
+      // Strip "NEHGS," acronym echo when full "New England Historic Genealogical Society" is already present
+      if (
+        /^NEHGS,\s*/i.test(ex) &&
+        (baseLower.includes('new england historic genealogical society') ||
+          cleanedExtras.some((p) => p.toLowerCase().includes('new england historic genealogical society')))
+      ) {
+        ex = ex.replace(/^NEHGS,\s*/i, '').trim();
+      }
+
+      // Handle NARA parenthetical publisher + NARA repository pairs cleanly without losing Series NAIDs or city
+      const naraParenMatch =
+        /^National Archives(?: and Records Administration|\s*\(NARA\))?\s*\(([^)]+)\)$/i.exec(ex);
+      if (naraParenMatch?.[1] && naraParenMatch[1].trim().toUpperCase() !== 'NARA') {
+        const novelBits = naraParenMatch[1]
+          .split(/,\s*/)
+          .map((b) => b.trim())
+          .filter((b) => b.length > 0 && !baseLower.includes(b.toLowerCase()));
+        if (baseLower.includes('national archives') || baseLower.includes('nara')) {
+          ex =
+            novelBits.length > 0
+              ? baseLower.includes('national archives')
+                ? novelBits.join(', ')
+                : `National Archives and Records Administration (${novelBits.join(', ')})`
+              : baseLower.includes('national archives')
+                ? ''
+                : 'National Archives and Records Administration';
+        } else {
+          ex =
+            novelBits.length > 0
+              ? `National Archives and Records Administration (${novelBits.join(', ')})`
+              : 'National Archives and Records Administration';
+        }
+      } else if (
+        /^National Archives(?: and Records Administration)?(?:\s*\(NARA\))?(?:,\s*(.+))?$/i.test(ex)
+      ) {
+        const cityMatch =
+          /^National Archives(?: and Records Administration)?(?:\s*\(NARA\))?(?:,\s*(.+))?$/i.exec(ex);
+        const hasNaraAlready =
+          baseLower.includes('national archives') ||
+          cleanedExtras.some((p) => p.toLowerCase().includes('national archives'));
+        if (hasNaraAlready) {
+          ex = cityMatch?.[1]?.trim() ?? '';
+        }
+      }
+
+      const isOnlyInBookTitle = (needleLow: string): boolean =>
+        (baseLower.includes(`history of the ${needleLow}`) &&
+          baseLower.indexOf(needleLow) ===
+            baseLower.indexOf(`history of the ${needleLow}`) + 'history of the '.length) ||
+        (baseLower.includes(`history of ${needleLow}`) &&
+          baseLower.indexOf(needleLow) ===
+            baseLower.indexOf(`history of ${needleLow}`) + 'history of '.length);
+
+      // Strip leading institutional prefix if already present in baseLower OR an earlier cleanedExtras item
+      const commaIdx = ex.indexOf(',');
+      if (commaIdx > 4 && !isOnlyInBookTitle(ex.toLowerCase())) {
+        const instPrefix = ex.slice(0, commaIdx).trim();
+        const instLow = instPrefix.toLowerCase();
+        const prefixAlreadyPresent =
+          instLow.length >= 8 &&
+          !isOnlyInBookTitle(instLow) &&
+          (baseLower.includes(instLow) ||
+            cleanedExtras.some((prev) => prev.toLowerCase().startsWith(instLow)));
+        if (prefixAlreadyPresent) {
+          ex = ex.slice(commaIdx + 1).trim();
+        }
+      }
+
+      if (!ex) continue;
+      const exLow = ex.toLowerCase();
+      if (baseLower.includes(exLow) && !isOnlyInBookTitle(exLow)) {
+        continue;
+      }
+
+      const hasBoundaryOverlap = (shorter: string, longer: string): boolean =>
+        longer === shorter ||
+        longer.startsWith(`${shorter},`) ||
+        longer.startsWith(`${shorter};`) ||
+        longer.startsWith(`${shorter} (`) ||
+        longer.endsWith(`, ${shorter}`);
+
+      const existingIdx = cleanedExtras.findIndex((prev) => {
+        const pLow = prev.toLowerCase();
+        return hasBoundaryOverlap(pLow, exLow) || hasBoundaryOverlap(exLow, pLow);
+      });
+      if (existingIdx >= 0) {
+        const prev = cleanedExtras[existingIdx] ?? '';
+        if (ex.length > prev.length) {
+          cleanedExtras[existingIdx] = ex;
+        }
+      } else {
+        cleanedExtras.push(ex);
+      }
+    }
+    if (cleanedExtras.length > 0) {
+      dedupedParts.push(cleanedExtras.join(', '));
     }
   }
   const text = `${dedupedParts.join('; ').replace(/\.+$/, '')}.`;
@@ -1015,7 +1163,21 @@ export function isDraftPlaceholderSource(src: SourceRecord): boolean {
  */
 export function buildPersonIndexName(person: Person, lifespan: string, hasHomonym: boolean): string {
   const cleanFull = cleanPersonDisplayName(person.full_name);
-  const base = person.surname ? `${person.surname}, ${cleanPersonDisplayName(person.given_name)}` : cleanFull;
+  let givenDisplay = cleanPersonDisplayName(person.given_name);
+  if (person.surname) {
+    const cleanSur = cleanPersonDisplayName(person.surname);
+    const strippedNickFull = cleanFull.replace(/\s+“[^”]+”/g, '').trim();
+    const escSur = cleanSur.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    // Extract full given + middle initial/name before surname (e.g. "Levi O. Todd" -> "Levi O.")
+    // while avoiding trailing married surnames when `person.surname` is an internal maiden token ("Elizabeth Todd Edwards" -> "Elizabeth").
+    const surMatch = new RegExp(
+      `^(.+?)\\s+${escSur}(?:\\s+(?:Jr\\.?|Sr\\.?|II|III|IV|V|[A-Z][a-z]+))?$`
+    ).exec(strippedNickFull);
+    if (surMatch?.[1] && surMatch[1].toLowerCase().startsWith(givenDisplay.toLowerCase())) {
+      givenDisplay = surMatch[1].trim();
+    }
+  }
+  const base = person.surname ? `${person.surname}, ${givenDisplay}` : cleanFull;
   if (hasHomonym && lifespan && lifespan !== 'Dates unknown') {
     return `${base} (${lifespan})`;
   }

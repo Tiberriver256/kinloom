@@ -1,5 +1,7 @@
-import { mkdtemp, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { execFileSync } from 'node:child_process';
+import fs from 'node:fs';
+import { mkdir, mkdtemp, writeFile } from 'node:fs/promises';
+import os, { tmpdir } from 'node:os';
 import path from 'node:path';
 import {
   BOOK_PUBLISHING_ARTIFACTS_PUBLISH_ROUTE,
@@ -11,8 +13,31 @@ import { runCli } from '../cli.js';
 import { EXIT_OK, EXIT_USAGE } from '../errors.js';
 import { createBookPublishingCliPlugin } from './bookPublishing.js';
 
+function findTypstBin(): string | null {
+  for (const candidate of [
+    process.env['KINLOOM_TYPST_BIN'] ?? '',
+    'typst',
+    path.join(os.homedir(), '.local', 'bin', 'typst'),
+    '/usr/local/bin/typst',
+  ]) {
+    if (!candidate) continue;
+    try {
+      execFileSync(candidate, ['--version'], { stdio: 'ignore' });
+      return candidate;
+    } catch {
+      // continue
+    }
+  }
+  return null;
+}
+
+const TINY_PNG_BYTES = Buffer.from(
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP48/MTAAXcAugik9sRAAAAAElFTkSuQmCC',
+  'base64'
+);
+
 describe('kinloom book publish (Unified Single-IR -> Typst + EPUB CI publisher)', () => {
-  it('skips rebuild cleanly when server /build-check reports up_to_date and --force is not set', async () => {
+  it('skips rebuild cleanly when server /build-check reports up_to_date (both --json and human stdout)', async () => {
     const stdout: string[] = [];
     const fetchImpl = vi.fn(async (input: string | URL | Request) => {
       const url = String(input);
@@ -21,8 +46,8 @@ describe('kinloom book publish (Unified Single-IR -> Typst + EPUB CI publisher)'
           JSON.stringify({
             needsRebuild: false,
             reason: 'up_to_date',
-            currentContentHash: 'sha256:abc123',
-            publishedContentHash: 'sha256:abc123',
+            currentContentHash: 'sha256:abc1234567890def',
+            publishedContentHash: 'sha256:abc1234567890def',
             engineVersion: '2.0.0',
           }),
           { status: 200, headers: { 'content-type': 'application/json' } }
@@ -46,9 +71,21 @@ describe('kinloom book publish (Unified Single-IR -> Typst + EPUB CI publisher)'
     expect(code).toBe(EXIT_OK);
     expect(typstCompile).not.toHaveBeenCalled();
     expect(JSON.parse(stdout.join(''))).toMatchObject({ skipped: true, reason: 'up_to_date' });
+
+    const humanOut: string[] = [];
+    const humanCode = await cmd.run(
+      ['publish', '--site-url', 'https://archive.example', '--token', 'secret-ci-token'],
+      {
+        cwd: tmpdir(),
+        io: { stdout: (l) => humanOut.push(l), stderr: () => {} },
+        fetchImpl,
+      }
+    );
+    expect(humanCode).toBe(EXIT_OK);
+    expect(humanOut.join('\n')).toContain('Books are already up to date');
   });
 
-  it('polls /build-check, compiles Portrait + Landscape PDFs via Typst and EPUB from Single IR, and uploads to /artifacts/publish', async () => {
+  it('polls /build-check, stages remote raster/SVG media, compiles Portrait + Landscape PDFs and EPUB, and uploads to /artifacts/publish', async () => {
     const workDir = await mkdtemp(path.join(tmpdir(), 'kinloom-book-pub-'));
     const stdout: string[] = [];
     let publishedBody: Record<string, unknown> | null = null;
@@ -92,7 +129,36 @@ describe('kinloom book publish (Unified Single-IR -> Typst + EPUB CI publisher)'
               events: [],
               places: [],
               sources: [],
-              media: [],
+              media: [
+                {
+                  id: 'm-png',
+                  kind: 'portrait',
+                  person_id: 'p1',
+                  file: '/media/sidney.png',
+                  caption: 'Sidney Jones portrait',
+                },
+                {
+                  id: 'm-svg',
+                  kind: 'document',
+                  person_id: 'p1',
+                  file: '/media/crest.svg',
+                  caption: 'Family crest',
+                },
+                {
+                  id: 'm-missing',
+                  kind: 'photo',
+                  person_id: 'p1',
+                  file: '/media/missing.jpg',
+                  caption: 'Missing scan',
+                },
+                {
+                  id: 'm-unsafe',
+                  kind: 'photo',
+                  person_id: 'p1',
+                  file: '/media/../secret.jpg',
+                  caption: 'Unsafe path',
+                },
+              ],
               narratives: [],
               kinship: [],
               residence_spans: [],
@@ -109,6 +175,18 @@ describe('kinloom book publish (Unified Single-IR -> Typst + EPUB CI publisher)'
           }),
           { status: 200, headers: { 'content-type': 'application/json' } }
         );
+      }
+      if (url.endsWith('/media/sidney.png')) {
+        return new Response(TINY_PNG_BYTES, { status: 200, headers: { 'content-type': 'image/png' } });
+      }
+      if (url.endsWith('/media/crest.svg')) {
+        return new Response('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"></svg>', {
+          status: 200,
+          headers: { 'content-type': 'image/svg+xml' },
+        });
+      }
+      if (url.endsWith('/media/missing.jpg')) {
+        return new Response('Not Found', { status: 404 });
       }
       if (url.endsWith('/artifacts/publish')) {
         publishedBody = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>;
@@ -135,7 +213,7 @@ describe('kinloom book publish (Unified Single-IR -> Typst + EPUB CI publisher)'
         'secret-ci-token',
         '--out',
         workDir,
-        '--json',
+        '--force',
       ],
       {
         cwd: workDir,
@@ -145,11 +223,12 @@ describe('kinloom book publish (Unified Single-IR -> Typst + EPUB CI publisher)'
     );
 
     expect(code).toBe(EXIT_OK);
-    // Portrait interior + cover, Landscape interior + cover = 4 typst compiles
     expect(typstCompile).toHaveBeenCalledTimes(4);
     expect(publishedBody).not.toBeNull();
     expect(publishedBody?.['contentHash']).toBe('sha256:newhash999');
-    expect(((publishedBody?.['artifacts'] ?? []) as unknown[]).length).toBe(5); // 4 PDFs + 1 EPUB
+    expect(((publishedBody?.['artifacts'] ?? []) as unknown[]).length).toBe(5);
+    expect(stdout.join('\n')).toContain('Published 5 book artifact(s)');
+    fs.rmSync(workDir, { recursive: true, force: true });
   });
 
   it('runs natively via runCli in a clean directory without extensions/book-publishing/cli.mjs and supports --help', async () => {
@@ -194,9 +273,10 @@ describe('kinloom book publish (Unified Single-IR -> Typst + EPUB CI publisher)'
     expect(code).toBe(EXIT_OK);
     expect(runErr).toEqual([]);
     expect(JSON.parse(runOut.join(''))).toMatchObject({ skipped: true, contentHash: 'sha256:cleanhash' });
+    fs.rmSync(cleanDir, { recursive: true, force: true });
   });
 
-  it('falls back to /api/bundle when older server returns 404 on /api/plugins/book-publishing/bundle', async () => {
+  it('falls back to /api/bundle when older server returns 404 on /api/plugins/book-publishing/bundle and validates auth/upload errors', async () => {
     const workDir = await mkdtemp(path.join(tmpdir(), 'kinloom-book-fallback-'));
     const requestedUrls: string[] = [];
     const fetchImpl = vi.fn(async (input: string | URL | Request) => {
@@ -220,6 +300,7 @@ describe('kinloom book publish (Unified Single-IR -> Typst + EPUB CI publisher)'
       if (url.endsWith('/api/bundle')) {
         return new Response(
           JSON.stringify({
+            meta: { site_title: 'Legacy Server Archive', family_name: 'Alder' },
             schemaVersion: 1,
             generatedAt: '2026-12-09T12:00:00Z',
             people: [],
@@ -281,6 +362,28 @@ describe('kinloom book publish (Unified Single-IR -> Typst + EPUB CI publisher)'
       `https://archive.example${BOOK_PUBLISHING_ARTIFACTS_PUBLISH_ROUTE}`,
     ]);
 
+    // Missing token error
+    const missingTokErr: string[] = [];
+    expect(
+      await runCli(['book', 'publish', '--site-url', 'https://archive.example'], {
+        cwd: workDir,
+        io: { stdout: () => {}, stderr: (l) => missingTokErr.push(l) },
+      })
+    ).toBe(EXIT_USAGE);
+    expect(missingTokErr.join('\n')).toContain('requires --token');
+
+    // Build check HTTP 500 error
+    const check500Err: string[] = [];
+    expect(
+      await runCli(['book', 'publish', '--site-url', 'https://archive.example', '--token', 'tok'], {
+        cwd: workDir,
+        io: { stdout: () => {}, stderr: (l) => check500Err.push(l) },
+        fetchImpl: vi.fn(async () => new Response('Server down', { status: 503 })) as unknown as typeof fetch,
+      })
+    ).toBe(EXIT_USAGE);
+    expect(check500Err.join('\n')).toContain('Build check failed with HTTP 503');
+
+    // Bundle HTTP 401 error
     const unauthorizedErr: string[] = [];
     const failCode = await runCli(
       ['book', 'publish', '--site-url', 'https://archive.example', '--token', 'bad-token'],
@@ -307,5 +410,155 @@ describe('kinloom book publish (Unified Single-IR -> Typst + EPUB CI publisher)'
     );
     expect(failCode).toBe(EXIT_USAGE);
     expect(unauthorizedErr.join('\n')).toContain('Failed to fetch archive bundle (HTTP 401)');
+
+    // Upload HTTP 500 error
+    const uploadErr: string[] = [];
+    expect(
+      await runCli(
+        [
+          'book',
+          'publish',
+          '--site-url',
+          'https://archive.example',
+          '--token',
+          'tok',
+          '--formats',
+          'epub',
+          '--out',
+          workDir,
+        ],
+        {
+          cwd: workDir,
+          io: { stdout: () => {}, stderr: (l) => uploadErr.push(l) },
+          fetchImpl: vi.fn(async (input: string | URL | Request) => {
+            const url = String(input);
+            if (url.endsWith(BOOK_PUBLISHING_BUILD_CHECK_ROUTE)) {
+              return new Response(
+                JSON.stringify({
+                  needsRebuild: true,
+                  reason: 'stale',
+                  currentContentHash: 'sha256:x',
+                  publishedContentHash: null,
+                  engineVersion: '2.0.0',
+                }),
+                { status: 200, headers: { 'content-type': 'application/json' } }
+              );
+            }
+            if (url.endsWith(BOOK_PUBLISHING_BUNDLE_ROUTE)) {
+              return new Response(
+                JSON.stringify({
+                  schemaVersion: 1,
+                  generatedAt: '2026-12-09T12:00:00Z',
+                  people: [],
+                  events: [],
+                  places: [],
+                  sources: [],
+                  media: [],
+                  narratives: [],
+                  kinship: [],
+                  residence_spans: [],
+                }),
+                { status: 200, headers: { 'content-type': 'application/json' } }
+              );
+            }
+            return new Response('R2 Bucket Quota Exceeded', { status: 507 });
+          }) as unknown as typeof fetch,
+        }
+      )
+    ).toBe(EXIT_USAGE);
+    expect(uploadErr.join('\n')).toContain('Artifact upload failed with HTTP 507');
+    fs.rmSync(workDir, { recursive: true, force: true });
   });
+
+  it('compiles a local --repo archive with public/media assets and real 2-pass Typst when installed', async () => {
+    const repoDir = await mkdtemp(path.join(tmpdir(), 'kinloom-local-book-repo-'));
+    const outDir = path.join(repoDir, 'out-books');
+    try {
+      await mkdir(path.join(repoDir, 'data'), { recursive: true });
+      await mkdir(path.join(repoDir, 'public', 'media'), { recursive: true });
+      await writeFile(path.join(repoDir, 'public', 'media', 'portrait.png'), TINY_PNG_BYTES);
+      await writeFile(
+        path.join(repoDir, 'kinloom.config.yaml'),
+        [
+          'site:',
+          '  title: Local Alder Archive',
+          '  familyName: Alder',
+          '  description: Local CLI book build test',
+          '  gedcomSourceName: ALDER_LOCAL',
+          'branches:',
+          '  - id: alder',
+          '    label: Alder Line',
+        ].join('\n'),
+        'utf8'
+      );
+      await writeFile(
+        path.join(repoDir, 'data', 'people.yaml'),
+        [
+          '  - id: p_clara',
+          '    slug: clara-alder',
+          '    full_name: Clara Alder',
+          '    given_name: Clara',
+          '    surname: Alder',
+          '    sex: F',
+          '    birth_edtf: "1845"',
+          '    death_edtf: "1918"',
+          '    is_living: false',
+          '    lineage_group: ancestor',
+          '    branch: alder',
+        ].join('\n'),
+        'utf8'
+      );
+      await writeFile(
+        path.join(repoDir, 'data', 'media.yaml'),
+        [
+          '  - id: m_clara',
+          '    kind: portrait',
+          '    person_id: p_clara',
+          '    file: /media/portrait.png',
+          '    caption: Clara Alder studio portrait',
+        ].join('\n'),
+        'utf8'
+      );
+
+      const typstBin = findTypstBin();
+      const formats = typstBin ? 'portrait-pdf,epub' : 'epub';
+      const args = [
+        'publish',
+        '--repo',
+        repoDir,
+        '--out',
+        outDir,
+        '--edition',
+        'private',
+        '--formats',
+        formats,
+        '--json',
+        ...(typstBin ? ['--typst-bin', typstBin] : []),
+      ];
+
+      const plugin = createBookPublishingCliPlugin();
+      const cmd = (plugin.commands ?? [])[0]!;
+      const stdout: string[] = [];
+      const code = await cmd.run(args, {
+        cwd: repoDir,
+        io: { stdout: (l) => stdout.push(l), stderr: () => {} },
+      });
+      expect(code).toBe(EXIT_OK);
+      const parsed = JSON.parse(stdout.join('')) as {
+        uploaded: boolean;
+        totalPeople: number;
+        artifactCount: number;
+      };
+      expect(parsed.uploaded).toBe(false);
+      expect(parsed.totalPeople).toBe(1);
+      expect(parsed.artifactCount).toBe(typstBin ? 3 : 1);
+      expect(fs.existsSync(path.join(outDir, 'book.epub'))).toBe(true);
+      if (typstBin) {
+        expect(fs.existsSync(path.join(outDir, 'book-portrait-v1.pdf'))).toBe(true);
+        expect(fs.existsSync(path.join(outDir, 'book-portrait-v1-cover.pdf'))).toBe(true);
+      }
+    } finally {
+      fs.rmSync(repoDir, { recursive: true, force: true });
+    }
+  }, 60_000);
 });

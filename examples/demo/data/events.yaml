@@ -408,12 +408,12 @@
     - person_id: p_rebecca_flowers_morris
       role: spouse
   sources:
-    - source_id: src_berks_probate_1736
-      confidence: high
-      citation_detail: Berks County family register and Shenandoah Valley deeds.
+    - source_id: src_lincoln_scripps_1860
+      confidence: medium
+      citation_detail: Lincoln family genealogical account of Pennsylvania marriage prior to Virginia migration.
 
 - id: evt_1744_birt_capt_abraham
-  title: Birth of Capt. Abraham Lincoln in Berks County, Pennsylvania
+  title: Birth of Capt. Abraham Lincoln in Philadelphia (later Berks) County, Pennsylvania
   scope: personal
   event_kind: residence_anchor
   category: life_milestone
@@ -433,12 +433,9 @@
     - person_id: p_rebecca_flowers_morris
       role: parent
   sources:
-    - source_id: src_berks_probate_1736
-      confidence: high
-      citation_detail: Berks County birth record prior to the 1768 move to Linville Creek, Virginia.
     - source_id: src_lincoln_scripps_1860
-      confidence: medium
-      citation_detail: Page 1, family tradition of Berks County and Rockingham County origins.
+      confidence: high
+      citation_detail: Page 1, paternal grandfather Abraham Lincoln lineage and Pennsylvania origins.
 
 - id: evt_1749_marr_david_hannah_todd
   title: Marriage of David Todd and Hannah Owen in Pennsylvania
@@ -1233,7 +1230,7 @@
       citation_detail: Spencer County, Indiana, p. 95, line 14.
 
 - id: evt_1820_birt_james_harlan
-  title: Birth of James Harlan in Illinois
+  title: Birth of James Harlan in Clark County, Illinois
   scope: personal
   event_kind: residence_anchor
   category: life_milestone
@@ -1530,7 +1527,7 @@
       citation_detail: Page 3, four children born in Springfield.
 
 - id: evt_1846_birt_mary_harlan
-  title: Birth of Mary Eunice Harlan
+  title: Birth of Mary Eunice Harlan in Iowa City, Iowa
   scope: personal
   event_kind: residence_anchor
   category: life_milestone
@@ -1811,7 +1808,7 @@
   severity_rank: 10
   participants: []
   sources:
-    - source_id: src_lincoln_autobiography_1859
+    - source_id: src_lincoln_scripps_1860
       confidence: high
 
 # ==============================================================================
@@ -1922,7 +1919,7 @@
     - person_id: p_thomas_tad_lincoln
       role: child
   sources:
-    - source_id: src_nara_harlan_brady
+    - source_id: src_chronam_evening_star_1865
       confidence: high
       citation_detail: Library of Congress LCCN 2009630691, Gardner studio sitting, 5 February 1865.
 
@@ -1973,9 +1970,6 @@
       citation_detail: Evening Star (Washington, D.C.), 15 April 1865, p. 1 (LCCN sn83045462).
       scan_url: /media/scan-chronam-evening-star-1865.jpg
       scan_title: Evening Star (Washington, D.C.), April 15, 1865, Page 1
-    - source_id: src_sangamon_marriage_1842
-      confidence: high
-      citation_detail: Interred at Oak Ridge Cemetery, Springfield, Illinois, May 4, 1865.
 
 - id: evt_1868_treasury_redemption
   title: Robert Todd Lincoln redeemed Abraham Lincoln’s $10,000 U.S. Treasury security (NARA NAID 280924039)
@@ -2095,7 +2089,7 @@
     - person_id: p_robert_todd_lincoln
       role: kin
   sources:
-    - source_id: src_census_1870_chicago
+    - source_id: src_hanks_research_1899
       confidence: high
       citation_detail: Chicago death record and Oak Ridge Cemetery interment, July 1871.
 
@@ -2203,9 +2197,9 @@
     - person_id: p_elizabeth_todd_edwards
       role: household
   sources:
-    - source_id: src_sangamon_marriage_1842
+    - source_id: src_fayette_history_1882
       confidence: high
-      citation_detail: Oak Ridge Cemetery interment beside Abraham Lincoln, July 1882.
+      citation_detail: Todd Family Biographical Register and Oak Ridge Cemetery interment, July 1882.
 
 - id: evt_1889_death_john_hanks
   title: Death of John Hanks in Macon County, Illinois
@@ -2224,7 +2218,7 @@
       citation_detail: Macon County, Illinois obituary and burial record, July 1889.
 
 - id: evt_1890_death_jack_lincoln
-  title: Death of Abraham Lincoln II “Jack” in London during his father’s ministry
+  title: Death of Abraham Lincoln II “Jack” in London (interred at Washington, D.C.)
   scope: personal
   event_kind: point_event
   category: life_milestone
@@ -2239,18 +2233,18 @@
     - person_id: p_mary_harlan_lincoln
       role: parent
   sources:
-    - source_id: src_census_1880_iowa_harlan
+    - source_id: src_hanks_research_1899
       confidence: high
       citation_detail: U.S. Legation London death certificate, 5 March 1890.
 
 - id: evt_1892_death_dennis_hanks
-  title: Death of Dennis Friend Hanks in Paris and Charleston, Illinois
+  title: Death of Dennis Friend Hanks in Paris, Edgar County, Illinois
   scope: personal
   event_kind: point_event
   category: life_milestone
   edtf_date: "1892-10-31"
   place_id: pl_coles_il
-  summary: Dennis Friend Hanks, the last surviving childhood companion of Abraham Lincoln from Kentucky and Indiana, died at age 93 on October 31, 1892, in Coles County, Illinois.
+  summary: Dennis Friend Hanks, the last surviving childhood companion of Abraham Lincoln from Kentucky and Indiana, died at age 93 on October 31, 1892, in Paris, Edgar County, Illinois, and was interred in Charleston, Coles County.
   participants:
     - person_id: p_dennis_friend_hanks
       role: principal
@@ -2273,18 +2267,18 @@
     - person_id: p_mary_harlan_lincoln
       role: child
   sources:
-    - source_id: src_census_1880_iowa_harlan
+    - source_id: src_hanks_research_1899
       confidence: high
       citation_detail: Henry County, Iowa death record, 5 October 1899.
 
 - id: evt_1904_birt_robert_beckwith
-  title: Birth of Robert Todd Lincoln Beckwith, tenth-generation Lincoln descendant
+  title: Birth of Robert Todd Lincoln Beckwith in Riverside, Illinois
   scope: personal
   event_kind: residence_anchor
   category: life_milestone
   edtf_date: "1904-07-19"
   place_id: pl_mount_pleasant_ia
-  summary: Robert Todd Lincoln Beckwith, son of Jessie Harlan Lincoln and Warren Wallace Beckwith, was born on July 19, 1904. He became the final direct descendant of Abraham Lincoln.
+  summary: Robert Todd Lincoln Beckwith, son of Jessie Harlan Lincoln and Warren Wallace Beckwith, was born in Riverside, Cook County, Illinois, on July 19, 1904. He became the final direct descendant of Abraham Lincoln.
   participants:
     - person_id: p_robert_todd_lincoln_beckwith
       role: principal
@@ -2315,7 +2309,7 @@
     - person_id: p_robert_todd_lincoln_beckwith
       role: household
   sources:
-    - source_id: src_fayette_history_1882
+    - source_id: src_nara_beckwith_1954
       confidence: medium
       citation_detail: Manchester, Bennington County, Vermont property annals, 1905.
 
@@ -2351,7 +2345,7 @@
     - person_id: p_mary_harlan_lincoln
       role: spouse
   sources:
-    - source_id: src_fayette_history_1882
+    - source_id: src_nara_beckwith_1954
       confidence: high
       citation_detail: Bennington County death record, 26 July 1926.
 
@@ -2367,7 +2361,7 @@
     - person_id: p_emilie_todd_helm
       role: principal
   sources:
-    - source_id: src_fayette_history_1882
+    - source_id: src_nara_beckwith_1954
       confidence: high
       citation_detail: Fayette County, Kentucky death record, February 1930.
 
@@ -2392,7 +2386,7 @@
       citation_detail: District of Columbia death record and Arlington interment, March 1937.
 
 - id: evt_1948_death_jessie_harlan_lincoln
-  title: Death of Jessie Harlan Lincoln in Rutland, Vermont
+  title: Death of Jessie Harlan Lincoln in Bennington, Vermont
   scope: personal
   event_kind: point_event
   category: life_milestone
@@ -2426,19 +2420,19 @@
       citation_detail: NARA NAID 674693185, RG 79, National Park Service White House Albums.
 
 - id: evt_1985_death_robert_beckwith
-  title: Death of Robert Todd Lincoln Beckwith, last direct descendant of Abraham Lincoln
+  title: Death of Robert Todd Lincoln Beckwith in Saluda, Virginia
   scope: personal
   event_kind: point_event
   category: life_milestone
   edtf_date: "1985-12-24"
   place_id: pl_washington_dc
-  summary: Robert Todd Lincoln Beckwith died in Virginia near Washington, D.C., on December 24, 1985, at age 81. His death closed the ten-generation direct line from Samuel Lincoln (1622) and Abraham Lincoln (1809).
+  summary: Robert Todd Lincoln Beckwith died in Saluda, Middlesex County, Virginia, on December 24, 1985, at age 81. His death closed the ten-generation direct line from Samuel Lincoln (1622) and Abraham Lincoln (1809).
   participants:
     - person_id: p_robert_todd_lincoln_beckwith
       role: principal
   sources:
     - source_id: src_nara_beckwith_1954
-      confidence: high
+      confidence: medium
       citation_detail: Obituary and lineage record, December 1985.
 
 # ==============================================================================

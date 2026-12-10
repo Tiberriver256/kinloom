@@ -250,10 +250,11 @@ describe('renderBookTimelineSvg', () => {
     expect(tradeSvg).toMatch(/CONCURRENT LIVES \(16 DATED · PEAK: \d+ · 12 SHOWN\)/);
     expect(tradeSvg).not.toContain('CONCURRENT DOCUMENTED RELATIVES');
 
-    // Legend uses 77pt spacing and <= 13-char branch labels without parenthetical years
-    expect(tradeSvg).toContain('x="77"');
-    expect(tradeSvg).toContain('x="154"');
-    expect(tradeSvg).toContain('x="231"');
+    // Legend uses proportional measured spacing with full untruncated branch labels and without parenthetical years
+    expect(tradeSvg).toContain('>Gilman Colonial Line</text>');
+    expect(tradeSvg).toContain('>Clark Hingham Line</text>');
+    expect(tradeSvg).toContain('>Maverick Maritime Line</text>');
+    expect(tradeSvg).toContain('>Folsom Exeter Line</text>');
     expect(tradeSvg).not.toContain('1559–1881');
 
     // Span is 1600..1925 (325 > 175), so narrow canvas uses 50-year ticks (no 1625/1675 tick labels)

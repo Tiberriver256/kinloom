@@ -940,7 +940,17 @@ describe('bookPlates, bookStyles, compiler, and pdfEngine end-to-end archival co
         } as unknown as SourceRecord,
         false
       ).text
-    ).not.toContain('National Archives and Records Administration');
+    ).toContain('National Archives and Records Administration');
+    expect(
+      formatEvidenceExplainedSource(
+        {
+          id: 's-nara-dup',
+          citation: '1850 Census, National Archives and Records Administration, Roll 123',
+          repository: 'National Archives and Records Administration',
+        } as unknown as SourceRecord,
+        false
+      ).text.match(/National Archives and Records Administration/g)?.length
+    ).toBe(1);
     expect(
       formatEvidenceExplainedSource(
         {
@@ -950,7 +960,17 @@ describe('bookPlates, bookStyles, compiler, and pdfEngine end-to-end archival co
         } as unknown as SourceRecord,
         false
       ).text
-    ).not.toContain('Prints Division');
+    ).toContain('Prints Division');
+    expect(
+      formatEvidenceExplainedSource(
+        {
+          id: 's-loc-dup',
+          citation: 'Evening Star, Library of Congress',
+          repository: 'Library of Congress',
+        } as unknown as SourceRecord,
+        false
+      ).text.match(/Library of Congress/g)?.length
+    ).toBe(1);
 
     // Index name without surname & unknown lifespan
     expect(

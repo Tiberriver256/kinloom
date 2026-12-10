@@ -767,7 +767,7 @@ describe('bookPedigreeLayout — compact contour solver, DP plate packer, and tr
         if (box.width <= 530) {
           const bioKeyMatch = /<text x="16\.5" y="(\d+(?:\.\d+)?)".*?>Biological<\/text>/.exec(svg);
           const swatchTextMatch =
-            /<rect x="0\.0" y="\d+(?:\.\d+)?" width="6\.2" height="6\.2".*?\/><text x="9\.2" y="(\d+(?:\.\d+)?)"/.exec(
+            /<rect x="2\.0" y="\d+(?:\.\d+)?" width="6\.2" height="6\.2".*?\/><text x="11\.2" y="(\d+(?:\.\d+)?)"/.exec(
               svg
             );
           expect(bioKeyMatch).not.toBeNull();

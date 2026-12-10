@@ -1,7 +1,9 @@
 import { execFile } from 'node:child_process';
+import { existsSync, readFileSync } from 'node:fs';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { promisify } from 'node:util';
+import zlib from 'node:zlib';
 import {
   type ArchiveBundle,
   compileArchive,
@@ -12,10 +14,20 @@ import {
   BOOK_PUBLISHING_ARTIFACTS_PUBLISH_ROUTE,
   BOOK_PUBLISHING_BUILD_CHECK_ROUTE,
   BOOK_PUBLISHING_BUNDLE_ROUTE,
+  BOOK_TRIM_PRESETS,
   compileBookIr,
+  computeCoverDimensionsOffline,
+  type EpubResolvedMediaAsset,
   emitEpubFromBookIr,
   emitTypstCoverFromIr,
   emitTypstVolumeFromIr,
+  INTERIOR_BLEED_IN,
+  inchesToPoints,
+  inspectPdfPrepress,
+  normalizeBookPageCount,
+  parseImageBytesDimensions,
+  parseTypstPageMapEntries,
+  stampPdfPrepressBoxes,
 } from '@kinloom/server';
 import { safeParseArgs } from '../cli/types.js';
 import { loadLocalArchiveRepo } from '../commands/dataFiles.js';
@@ -28,13 +40,59 @@ export type TypstCompileFn = (params: {
   readonly typstBin: string;
   readonly inputPath: string;
   readonly outputPath: string;
+  readonly rootDir?: string | undefined;
 }) => Promise<void>;
 
-export const defaultTypstCompile: TypstCompileFn = async ({ typstBin, inputPath, outputPath }) => {
-  await execFileAsync(typstBin, ['compile', inputPath, outputPath], {
+export const defaultTypstCompile: TypstCompileFn = async ({ typstBin, inputPath, outputPath, rootDir }) => {
+  const args = rootDir
+    ? ['compile', '--root', rootDir, inputPath, outputPath]
+    : ['compile', inputPath, outputPath];
+  await execFileAsync(typstBin, args, {
     maxBuffer: 32 * 1024 * 1024,
   });
 };
+
+async function queryTypstPageMapAsync(
+  typstBin: string,
+  typPath: string,
+  rootDir?: string
+): Promise<{ readonly chartFolios: Record<string, string>; readonly personPages: Record<string, number> }> {
+  const rootArgs = rootDir ? ['--root', rootDir] : [];
+  try {
+    const { stdout } = await execFileAsync(
+      typstBin,
+      ['eval', 'query(<kinloom-page-map>).first().value', '--in', typPath, ...rootArgs],
+      { maxBuffer: 16 * 1024 * 1024 }
+    );
+    return parseTypstPageMapEntries(JSON.parse(stdout));
+  } catch {
+    try {
+      const { stdout } = await execFileAsync(
+        typstBin,
+        ['query', typPath, '<kinloom-page-map>', '--field', 'value', '--one', ...rootArgs],
+        { maxBuffer: 16 * 1024 * 1024 }
+      );
+      return parseTypstPageMapEntries(JSON.parse(stdout));
+    } catch {
+      return { chartFolios: {}, personPages: {} };
+    }
+  }
+}
+
+function mimeForExtension(ext: string): string {
+  switch (ext) {
+    case '.png':
+      return 'image/png';
+    case '.gif':
+      return 'image/gif';
+    case '.webp':
+      return 'image/webp';
+    case '.svg':
+      return 'image/svg+xml';
+    default:
+      return 'image/jpeg';
+  }
+}
 
 export interface RunBookPublishOptions {
   readonly env?: Readonly<Record<string, string | undefined>> | undefined;
@@ -63,17 +121,18 @@ interface PublishArtifactUploadItem {
   readonly contentBase64: string;
 }
 
+function readDictString(dict: Readonly<Record<string, unknown>>, key: string): string | undefined {
+  const val = dict[key];
+  return typeof val === 'string' && val.trim().length > 0 ? val.trim() : undefined;
+}
+
 function readBundleMetaStrings(raw: unknown): { readonly title: string; readonly familyName: string } {
   if (typeof raw === 'object' && raw !== null && 'meta' in raw) {
     const meta = (raw as { readonly meta?: unknown }).meta;
     if (typeof meta === 'object' && meta !== null) {
       const rec = meta as Record<string, unknown>;
-      const title =
-        typeof rec['site_title'] === 'string' && rec['site_title']
-          ? rec['site_title']
-          : 'Family History Archive';
-      const familyName =
-        typeof rec['family_name'] === 'string' && rec['family_name'] ? rec['family_name'] : 'Family';
+      const title = readDictString(rec, 'site_title') ?? 'Family History Archive';
+      const familyName = readDictString(rec, 'family_name') ?? 'Family';
       return { title, familyName };
     }
   }
@@ -155,9 +214,13 @@ export async function runBookPublishSubcommand(
   });
 
   const env = options.env ?? process.env;
-  const siteUrl = (values['site-url']?.trim() || env['KINLOOM_SITE_URL']?.trim() || '').replace(/\/+$/, '');
-  const token = values.token?.trim() || env['KINLOOM_BOOK_CI_TOKEN']?.trim() || '';
-  const typstBin = values['typst-bin']?.trim() || env['KINLOOM_TYPST_BIN']?.trim() || 'typst';
+  const siteUrl = (values['site-url']?.trim() || readDictString(env, 'KINLOOM_SITE_URL') || '').replace(
+    /\/+$/,
+    ''
+  );
+  const token = values.token?.trim() || readDictString(env, 'KINLOOM_BOOK_CI_TOKEN') || '';
+  const typstBin = values['typst-bin']?.trim() || readDictString(env, 'KINLOOM_TYPST_BIN') || 'typst';
+  const useTwoPassRealTypst = options.typstCompile === undefined;
   const typstCompile = options.typstCompile ?? defaultTypstCompile;
   const fetchImpl = ctx.fetchImpl ?? fetch;
   const force = Boolean(values.force);
@@ -201,10 +264,17 @@ export async function runBookPublishSubcommand(
     }
   }
 
+  const outDir = path.resolve(ctx.cwd, values.out?.trim() || 'dist-book-publish');
+  await mkdir(outDir, { recursive: true });
+  const mediaRootDir = outDir;
+
   let bundle: ArchiveBundle;
   let siteConfig: KinloomSiteConfig;
+  let localRepoDir: string | null = null;
+
   if (values.repo?.trim() || !siteUrl) {
     const repoDir = path.resolve(ctx.cwd, values.repo?.trim() || '.');
+    localRepoDir = repoDir;
     const dataDirOverride = values.data?.trim() ? path.resolve(ctx.cwd, values.data.trim()) : undefined;
     const loaded = await loadLocalArchiveRepo(repoDir, {
       dataDirOverride,
@@ -249,19 +319,95 @@ export async function runBookPublishSubcommand(
     const parsedPayload = parseBundleAndSiteConfigResponse(await bundleRes.json());
     bundle = parsedPayload.bundle;
     siteConfig = parsedPayload.siteConfig;
+
+    // Stage any downloadable archive media files into mediaRootDir for Typst & EPUB embedding
+    for (const item of bundle.media ?? []) {
+      const fileRef = item.file?.trim();
+      if (!fileRef?.startsWith('/')) continue;
+      const ext = path.extname(fileRef).toLowerCase();
+      if (!['.jpg', '.jpeg', '.png', '.gif', '.svg'].includes(ext)) continue;
+      const safeRel = fileRef.replace(/^\/+/, '');
+      if (safeRel.includes('..')) continue;
+      try {
+        const mediaRes = await fetchImpl(`${siteUrl}${fileRef}`, {
+          method: 'GET',
+          headers: { authorization: `Bearer ${token}` },
+        });
+        if (mediaRes.ok) {
+          const dest = path.join(mediaRootDir, safeRel);
+          await mkdir(path.dirname(dest), { recursive: true });
+          await writeFile(dest, new Uint8Array(await mediaRes.arrayBuffer()));
+        }
+      } catch {
+        // Degrade gracefully when individual remote media files cannot be fetched.
+      }
+    }
   }
 
-  const outDir = path.resolve(ctx.cwd, values.out?.trim() || 'dist-book-publish');
-  await mkdir(outDir, { recursive: true });
+  if (localRepoDir) {
+    const candidateMedia = existsSync(path.join(localRepoDir, 'public', 'media'))
+      ? path.join(localRepoDir, 'public', 'media')
+      : existsSync(path.join(localRepoDir, 'media'))
+        ? path.join(localRepoDir, 'media')
+        : null;
+    if (candidateMedia && path.resolve(candidateMedia) !== path.resolve(path.join(outDir, 'media'))) {
+      const { cp } = await import('node:fs/promises');
+      await cp(candidateMedia, path.join(outDir, 'media'), { recursive: true });
+    }
+  }
+  const typstRootDir = outDir;
+
+  const resolveLocalFileAbs = (mediaFile: string): string | null => {
+    if (!mediaFile?.startsWith('/')) return null;
+    const rel = mediaFile.replace(/^\/+/, '');
+    if (rel.includes('..')) return null;
+    const abs = path.join(typstRootDir, rel);
+    if (!existsSync(abs)) return null;
+    return abs;
+  };
+
+  const resolveMediaPath = (mediaFile: string): string | null => {
+    const abs = resolveLocalFileAbs(mediaFile);
+    if (!abs) return null;
+    const ext = path.extname(abs).toLowerCase();
+    if (!['.jpg', '.jpeg', '.png', '.gif', '.svg'].includes(ext)) return null;
+    return `/${path.relative(typstRootDir, abs).replaceAll(path.sep, '/')}`;
+  };
+
+  const resolveMediaAsset = (mediaFile: string): EpubResolvedMediaAsset | null => {
+    const abs = resolveLocalFileAbs(mediaFile);
+    if (!abs) return null;
+    const ext = path.extname(abs).toLowerCase();
+    if (!['.jpg', '.jpeg', '.png', '.gif', '.webp', '.svg'].includes(ext)) return null;
+    return {
+      bytes: new Uint8Array(readFileSync(abs)),
+      mediaType: mimeForExtension(ext),
+    };
+  };
+
   const nowIso = options.nowIso ? options.nowIso() : new Date().toISOString();
   const artifactsToUpload: PublishArtifactUploadItem[] = [];
+
+  const imageDimensionsByFile: Record<string, { readonly widthPx: number; readonly heightPx: number }> = {};
+  for (const m of bundle.media ?? []) {
+    if (!m.file) continue;
+    const abs = resolveLocalFileAbs(m.file);
+    if (!abs) continue;
+    const dims = parseImageBytesDimensions(new Uint8Array(readFileSync(abs)));
+    if (dims) {
+      imageDimensionsByFile[m.file] = { widthPx: dims.width, heightPx: dims.height };
+    }
+  }
 
   const ir = await compileBookIr({
     bundle,
     siteConfig,
     options: {
       edition,
+      includeLiving: edition === 'private',
+      allowLivingPortraits: edition === 'private',
       generatedAtIso: nowIso,
+      imageDimensionsByFile,
     },
   });
 
@@ -282,10 +428,64 @@ export async function runBookPublishSubcommand(
       const base = `book-${target.slug}-v${vol.volumeNumber}`;
       const typPath = path.join(outDir, `${base}.typ`);
       const pdfPath = path.join(outDir, `${base}.pdf`);
-      const typSource = emitTypstVolumeFromIr(ir, vol, { trimPreset: target.trimPreset });
-      await writeFile(typPath, typSource, 'utf8');
-      await typstCompile({ typstBin, inputPath: typPath, outputPath: pdfPath });
-      const pdfBytes = await readFile(pdfPath);
+
+      const cliBinding = 'hardcover-casewrap-glossy' as const;
+      const cliPaperStock = '80lb-coated-white-color' as const;
+      const pass1Source = emitTypstVolumeFromIr(ir, vol, {
+        trimPreset: target.trimPreset,
+        binding: cliBinding,
+        paperStock: cliPaperStock,
+        resolveMediaPath,
+      });
+      await writeFile(typPath, pass1Source, 'utf8');
+      await typstCompile({
+        typstBin,
+        inputPath: typPath,
+        outputPath: pdfPath,
+        rootDir: typstRootDir,
+      });
+
+      let pdfBytes = await readFile(pdfPath);
+      let inspectedPages = inspectPdfPrepress(new Uint8Array(pdfBytes)).pageCount;
+
+      if (useTwoPassRealTypst && inspectedPages > 0) {
+        const normalized = normalizeBookPageCount(inspectedPages);
+        const { chartFolios, personPages } = await queryTypstPageMapAsync(typstBin, typPath, typstRootDir);
+        const pass2Source = emitTypstVolumeFromIr(ir, vol, {
+          trimPreset: target.trimPreset,
+          binding: cliBinding,
+          paperStock: cliPaperStock,
+          actualPageCount: normalized.finalPages,
+          resolveMediaPath,
+          resolvedChartFolios: chartFolios,
+          resolvedPersonPages: personPages,
+          padLedgerPages: normalized.ledgerPages,
+          padEvenVerso: normalized.versoPad,
+        });
+        await writeFile(typPath, pass2Source, 'utf8');
+        await typstCompile({
+          typstBin,
+          inputPath: typPath,
+          outputPath: pdfPath,
+          rootDir: typstRootDir,
+        });
+        const rawPass2Bytes = new Uint8Array(await readFile(pdfPath));
+        const spec = BOOK_TRIM_PRESETS[target.trimPreset];
+        const bleedPt = inchesToPoints(INTERIOR_BLEED_IN);
+        const fullW = inchesToPoints(spec.trimWidthIn + 2 * INTERIOR_BLEED_IN);
+        const fullH = inchesToPoints(spec.trimHeightIn + 2 * INTERIOR_BLEED_IN);
+        const stampedBytes = stampPdfPrepressBoxes(
+          rawPass2Bytes,
+          { x0: 0, y0: 0, x1: fullW, y1: fullH },
+          { x0: bleedPt, y0: bleedPt, x1: fullW - bleedPt, y1: fullH - bleedPt }
+        );
+        await writeFile(pdfPath, stampedBytes);
+        pdfBytes = Buffer.from(stampedBytes);
+        inspectedPages = inspectPdfPrepress(stampedBytes).pageCount;
+      }
+
+      const finalPageCount = inspectedPages > 0 ? inspectedPages : vol.estimatedPages;
+
       artifactsToUpload.push({
         artifactId: `${target.slug}-v${vol.volumeNumber}-interior`,
         format: target.format,
@@ -295,7 +495,7 @@ export async function runBookPublishSubcommand(
         volumeTitle: vol.volumeTitle,
         filename: `${base}.pdf`,
         contentType: 'application/pdf',
-        pageCount: vol.estimatedPages,
+        pageCount: finalPageCount,
         contentBase64: pdfBytes.toString('base64'),
       });
 
@@ -304,13 +504,39 @@ export async function runBookPublishSubcommand(
       const coverPdfPath = path.join(outDir, `${coverBase}.pdf`);
       const coverSource = emitTypstCoverFromIr(ir, vol, {
         trimPreset: target.trimPreset,
-        binding: 'hardcover-casewrap-matte',
-        paperStock: '80lb-coated-white-color',
-        actualPageCount: vol.estimatedPages,
+        binding: cliBinding,
+        paperStock: cliPaperStock,
+        actualPageCount: finalPageCount,
       });
       await writeFile(coverTypPath, coverSource, 'utf8');
-      await typstCompile({ typstBin, inputPath: coverTypPath, outputPath: coverPdfPath });
-      const coverBytes = await readFile(coverPdfPath);
+      await typstCompile({
+        typstBin,
+        inputPath: coverTypPath,
+        outputPath: coverPdfPath,
+        rootDir: typstRootDir,
+      });
+      let coverBytes = await readFile(coverPdfPath);
+      if (useTwoPassRealTypst) {
+        const cDims = computeCoverDimensionsOffline({
+          trimPreset: target.trimPreset,
+          binding: cliBinding,
+          paperStock: cliPaperStock,
+          interiorPageCount: Math.max(24, Math.min(800, finalPageCount)),
+        });
+        const wrapPt = inchesToPoints(cDims.wrapAllowanceIn);
+        const stampedCover = stampPdfPrepressBoxes(
+          new Uint8Array(coverBytes),
+          { x0: 0, y0: 0, x1: cDims.totalWidthPt, y1: cDims.totalHeightPt },
+          {
+            x0: wrapPt,
+            y0: wrapPt,
+            x1: cDims.totalWidthPt - wrapPt,
+            y1: cDims.totalHeightPt - wrapPt,
+          }
+        );
+        await writeFile(coverPdfPath, stampedCover);
+        coverBytes = Buffer.from(stampedCover);
+      }
       artifactsToUpload.push({
         artifactId: `${target.slug}-v${vol.volumeNumber}-cover`,
         format: target.format,
@@ -327,7 +553,10 @@ export async function runBookPublishSubcommand(
   }
 
   if (requestedFormats.has('epub')) {
-    const epub = emitEpubFromBookIr(ir);
+    const epub = emitEpubFromBookIr(ir, {
+      resolveMediaAsset,
+      deflateRaw: (buf) => new Uint8Array(zlib.deflateRawSync(buf)),
+    });
     const epubPath = path.join(outDir, 'book.epub');
     await writeFile(epubPath, epub.bytes);
     artifactsToUpload.push({
@@ -357,7 +586,7 @@ export async function runBookPublishSubcommand(
         irSchemaVersion: ir.schemaVersion,
         totalPeople: ir.stats.includedPeople,
         totalVolumes: ir.volumes.length,
-        publishedBy: env['GITHUB_ACTIONS'] === 'true' ? 'github-actions' : 'kinloom-cli',
+        publishedBy: readDictString(env, 'GITHUB_ACTIONS') === 'true' ? 'github-actions' : 'kinloom-cli',
         artifacts: artifactsToUpload,
       }),
     });

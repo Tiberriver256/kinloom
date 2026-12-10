@@ -86,7 +86,7 @@ describe('Photo Plates: splitArchivalPlateCaption & packPhotoPlateChunks', () =>
     const commaRes = splitArchivalPlateCaption(verboseComma);
     expect(commaRes.title.length).toBeLessThanOrEqual(96);
     expect(commaRes.title).toContain('Monroe County, New York');
-    expect(commaRes.context).toContain('showing Ogden where Daniel and Hannah Gilman lived');
+    expect(commaRes.context).toContain('Showing Ogden where Daniel and Hannah Gilman lived');
   });
 
   it('promotes verbose plates to 1-up hero pages on compact trims (small-9x7-landscape & trade-6x9) while pairing concise plates 2-up across all 6 trims', () => {

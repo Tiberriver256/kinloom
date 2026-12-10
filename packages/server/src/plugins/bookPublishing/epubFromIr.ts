@@ -1,9 +1,30 @@
-import type { BookIntermediateRepresentation } from '@kinloom/core';
+import {
+  type BookIntermediateRepresentation,
+  type BookIrInlineExhibit,
+  type BookIrInlineRun,
+  type BookIrNarrativeBlock,
+  type BookIrStubSegment,
+  renderKinloomMarkPaths,
+} from '@kinloom/core';
+import { pluralize } from './bookFormatting.js';
+import { resolvePedigreeSvgTokens } from './typstEmitter.js';
+
+export interface EpubResolvedMediaAsset {
+  readonly bytes: Uint8Array;
+  readonly mediaType: string;
+}
+
+export interface EpubEmitOptions {
+  readonly resolveMediaAsset?: ((mediaFile: string) => EpubResolvedMediaAsset | null) | undefined;
+  /** Optional raw RFC 1951 deflate compressor (e.g. `zlib.deflateRawSync`) for compact EPUB packaging. */
+  readonly deflateRaw?: ((uncompressed: Uint8Array) => Uint8Array | null) | undefined;
+}
 
 export interface CompiledIrEpub {
   readonly bytes: Uint8Array;
   readonly filename: string;
   readonly chapterCount: number;
+  readonly embeddedImageCount?: number | undefined;
   readonly contentHash: string;
 }
 
@@ -14,6 +35,9 @@ interface ZipEntry {
 }
 
 const UTF8_ENCODER = new TextEncoder();
+// Valid deterministic MS-DOS date/time: 2024-01-01 00:00:00 (avoids invalid 0x0000 month=0/day=0 in EPUBCheck)
+const VALID_DOS_TIME = 0x0000;
+const VALID_DOS_DATE = 0x5821;
 
 const CRC32_TABLE: Uint32Array = (() => {
   const table = new Uint32Array(256);
@@ -35,13 +59,28 @@ function crc32(bytes: Uint8Array): number {
   return (crc ^ 0xffffffff) >>> 0;
 }
 
-function escapeXml(raw: string): string {
+function escapeXml(raw: string | null | undefined): string {
+  if (!raw) return '';
   return raw
     .replaceAll('&', '&amp;')
     .replaceAll('<', '&lt;')
     .replaceAll('>', '&gt;')
     .replaceAll('"', '&quot;')
     .replaceAll("'", '&#39;');
+}
+
+const HTML_ENTITY_DEC_MAP: Readonly<Record<string, string>> = {
+  '&nbsp;': '\u00A0',
+  '&#160;': '\u00A0',
+  '&amp;': '&',
+  '&lt;': '<',
+  '&gt;': '>',
+  '&quot;': '"',
+  '&#39;': "'",
+};
+
+function unescapeHtml(raw: string): string {
+  return raw.replace(/&(?:nbsp|#160|amp|lt|gt|quot|#39);/g, (ent) => HTML_ENTITY_DEC_MAP[ent] ?? ent);
 }
 
 function slugify(raw: string): string {
@@ -53,29 +92,97 @@ function slugify(raw: string): string {
   );
 }
 
-function buildStoredZip(entries: readonly ZipEntry[]): Uint8Array {
+function safeXmlId(prefix: string, raw: string): string {
+  const clean = raw.replace(/[^A-Za-z0-9_-]/g, '_').replace(/^_+|_+$/g, '');
+  if (clean === raw && clean.length > 0) {
+    return `${prefix}-${clean}`;
+  }
+  let hash = 2166136261;
+  for (let i = 0; i < raw.length; i += 1) {
+    hash ^= raw.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  return `${prefix}-${clean || 'id'}-${(hash >>> 0).toString(16).slice(0, 6)}`;
+}
+
+function formatOpfModifiedUtc(rawIso: string): string {
+  const d = new Date(rawIso);
+  if (!Number.isNaN(d.getTime())) {
+    return d.toISOString().replace(/\.\d+Z$/, 'Z');
+  }
+  return '2026-01-01T00:00:00Z';
+}
+
+function parseInlineDataImageAsset(uri: string): EpubResolvedMediaAsset | null {
+  const match = /^data:(image\/(?:jpeg|jpg|png|webp|gif|svg\+xml));base64,([A-Za-z0-9+/=\s]+)$/i.exec(
+    uri.trim()
+  );
+  if (!match?.[1] || !match[2]) return null;
+  const rawMime = match[1].toLowerCase();
+  const mediaType = rawMime === 'image/jpg' ? 'image/jpeg' : rawMime;
+  const cleanB64 = match[2].replace(/\s+/g, '');
+  try {
+    if (typeof atob === 'function') {
+      const bin = atob(cleanB64);
+      const bytes = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i += 1) {
+        bytes[i] = bin.charCodeAt(i);
+      }
+      return { bytes, mediaType };
+    }
+    return { bytes: new Uint8Array(Buffer.from(cleanB64, 'base64')), mediaType };
+  } catch {
+    return null;
+  }
+}
+
+function extensionForMime(mime: string): string {
+  const low = mime.toLowerCase();
+  if (low.includes('png')) return 'png';
+  if (low.includes('webp')) return 'webp';
+  if (low.includes('gif')) return 'gif';
+  if (low.includes('svg')) return 'svg';
+  return 'jpg';
+}
+
+function buildEpubZip(
+  entries: readonly ZipEntry[],
+  deflateRaw?: ((uncompressed: Uint8Array) => Uint8Array | null) | undefined
+): Uint8Array {
   const localParts: Uint8Array[] = [];
   const centralParts: Uint8Array[] = [];
   let offset = 0;
 
   for (const entry of entries) {
     const nameBytes = UTF8_ENCODER.encode(entry.name);
-    const data = entry.data;
-    const crc = crc32(data);
+    const uncompressed = entry.data;
+    const crc = crc32(uncompressed);
+
+    let method = 0;
+    let payload = uncompressed;
+    if (!entry.storeOnly && deflateRaw && uncompressed.byteLength > 64) {
+      const compressed = deflateRaw(uncompressed);
+      if (compressed && compressed.byteLength < uncompressed.byteLength) {
+        method = 8;
+        payload = compressed;
+      }
+    }
 
     const localHeader = new Uint8Array(30 + nameBytes.length);
     const lv = new DataView(localHeader.buffer);
     lv.setUint32(0, 0x04034b50, true);
     lv.setUint16(4, 20, true);
     lv.setUint16(6, 0x0800, true);
-    lv.setUint16(8, 0, true);
+    lv.setUint16(8, method, true);
+    lv.setUint16(10, VALID_DOS_TIME, true);
+    lv.setUint16(12, VALID_DOS_DATE, true);
     lv.setUint32(14, crc, true);
-    lv.setUint32(18, data.byteLength, true);
-    lv.setUint32(22, data.byteLength, true);
+    lv.setUint32(18, payload.byteLength, true);
+    lv.setUint32(22, uncompressed.byteLength, true);
     lv.setUint16(26, nameBytes.length, true);
     localHeader.set(nameBytes, 30);
 
-    localParts.push(localHeader, data);
+    localParts.push(localHeader, payload);
 
     const centralHeader = new Uint8Array(46 + nameBytes.length);
     const cv = new DataView(centralHeader.buffer);
@@ -83,16 +190,18 @@ function buildStoredZip(entries: readonly ZipEntry[]): Uint8Array {
     cv.setUint16(4, 20, true);
     cv.setUint16(6, 20, true);
     cv.setUint16(8, 0x0800, true);
-    cv.setUint16(10, 0, true);
+    cv.setUint16(10, method, true);
+    cv.setUint16(12, VALID_DOS_TIME, true);
+    cv.setUint16(14, VALID_DOS_DATE, true);
     cv.setUint32(16, crc, true);
-    cv.setUint32(20, data.byteLength, true);
-    cv.setUint32(24, data.byteLength, true);
+    cv.setUint32(20, payload.byteLength, true);
+    cv.setUint32(24, uncompressed.byteLength, true);
     cv.setUint16(28, nameBytes.length, true);
     cv.setUint32(42, offset, true);
     centralHeader.set(nameBytes, 46);
 
     centralParts.push(centralHeader);
-    offset += localHeader.byteLength + data.byteLength;
+    offset += localHeader.byteLength + payload.byteLength;
   }
 
   let centralSize = 0;
@@ -126,7 +235,7 @@ function buildStoredZip(entries: readonly ZipEntry[]): Uint8Array {
 function wrapXhtml(title: string, body: string): string {
   return `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE html>
-<html xmlns="http://www.w3.org/1999/xhtml" xml:lang="en" lang="en">
+<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops" xml:lang="en" lang="en">
 <head>
   <meta charset="utf-8"/>
   <title>${escapeXml(title)}</title>
@@ -138,60 +247,840 @@ ${body}
 </html>`;
 }
 
+function sanitizeCitationXhtml(formattedHtml: string | undefined, fallbackText: string): string {
+  if (!formattedHtml) {
+    return styleCircaXhtml(escapeXml(fallbackText));
+  }
+  if (!formattedHtml.includes('<em>')) {
+    return styleCircaXhtml(escapeXml(unescapeHtml(formattedHtml.replace(/<[^>]+>/g, ''))));
+  }
+  const parts: string[] = [];
+  const emRe = /<em>([\s\S]*?)<\/em>/gi;
+  let cursor = 0;
+
+  for (const m of formattedHtml.matchAll(emRe)) {
+    const idx = m.index ?? 0;
+    if (idx > cursor) {
+      parts.push(
+        styleCircaXhtml(escapeXml(unescapeHtml(formattedHtml.slice(cursor, idx).replace(/<[^>]+>/g, ''))))
+      );
+    }
+    const italicTxt = unescapeHtml((m[1] ?? '').replace(/<[^>]+>/g, ''));
+    if (italicTxt) {
+      parts.push(`<em>${escapeXml(italicTxt)}</em>`);
+    }
+    cursor = idx + m[0].length;
+  }
+  if (cursor < formattedHtml.length) {
+    parts.push(styleCircaXhtml(escapeXml(unescapeHtml(formattedHtml.slice(cursor).replace(/<[^>]+>/g, '')))));
+  }
+  return parts.join('');
+}
+
+function cleanPedigreeSvgForEpub(rawSvg: string): string {
+  // Strip print-only `{{PG:...}}` / `{{CHART_PG:...}}` tokens and remove `p. n = Biographical dossier` legend
+  return resolvePedigreeSvgTokens(rawSvg)
+    .replace(/<tspan[^>]*>p\.\s*n<\/tspan>\s*=\s*Biographical dossier\s*(?:·\s*)?/g, '')
+    .replace(/<text[^>]*>\s*<\/text>/g, '');
+}
+
+function wrapSvgSubtitleLines(subtitle: string, maxChars = 50, maxLines = 6): readonly string[] {
+  const words = subtitle.trim().split(/\s+/).filter(Boolean);
+  const lines: string[] = [];
+  let cur = '';
+  for (const w of words) {
+    const next = cur ? `${cur} ${w}` : w;
+    if (next.length <= maxChars || !cur) {
+      cur = next;
+    } else {
+      lines.push(cur);
+      cur = w;
+    }
+  }
+  if (cur) lines.push(cur);
+  if (lines.length <= maxLines) return lines;
+  return [...lines.slice(0, maxLines - 1), `${lines[maxLines - 1]?.slice(0, maxChars - 1)}…`];
+}
+
+const EPUB_PLATE_ITALIC_TITLES_RE =
+  /(Evening Star|Chronicling America|New York Times|Illinois State Journal|Sangamo Journal|Chicago Tribune|History of the Town of Hingham|History of Fayette County)/g;
+
+function styleCircaXhtml(escapedXml: string): string {
+  return escapedXml.replace(/\bc\.(?=(?:\s|&#160;|\u00A0)*\d)/g, '<em>c.</em>');
+}
+
+function renderStyledPlateTextXhtml(raw: string): string {
+  const parts = raw.split(EPUB_PLATE_ITALIC_TITLES_RE);
+  if (parts.length <= 1) {
+    return styleCircaXhtml(escapeXml(raw));
+  }
+  return parts
+    .map((seg, idx) =>
+      idx % 2 === 1 ? `<em class="work-title">${escapeXml(seg)}</em>` : styleCircaXhtml(escapeXml(seg))
+    )
+    .join('');
+}
+
+function joinSeamlessPlateCaption(plateNumber: number, title: string, context: string): string {
+  const cleanT = title
+    .replace(/[.,]+$/, '')
+    .replace(/,(?=[”"]$)/, '')
+    .trim();
+  const cleanC = context.trim();
+  if (!cleanC) {
+    return `<strong>Plate ${plateNumber}: ${renderStyledPlateTextXhtml(cleanT)}.</strong>`;
+  }
+  const isPrepositionalCont = /^(?:on|in|at|during|before|after|by|from|with|for|near|outside)\b/i.test(
+    cleanC
+  );
+  const isParticipialCont =
+    isPrepositionalCont ||
+    /^[a-z]/.test(cleanC) ||
+    /^(?:Photographed|Taken|Reporting|Issued|Redeemed|Attended|Resting|Showing|Depicting|Filed|Signed|Granted)\b/.test(
+      cleanC
+    );
+  const formattedCtx = renderStyledPlateTextXhtml(
+    isParticipialCont &&
+      /^[A-Z][a-z]+\b/.test(cleanC) &&
+      !/^(?:Washington|Springfield|Lincoln|National|Library)\b/.test(cleanC)
+      ? `${cleanC[0]?.toLowerCase() ?? ''}${cleanC.slice(1)}`
+      : cleanC
+  );
+  const endDot = /[.!?]$/.test(cleanC) ? '' : '.';
+  if (isPrepositionalCont) {
+    return `<strong>Plate ${plateNumber}: ${renderStyledPlateTextXhtml(cleanT)}</strong> ${formattedCtx}${endDot}`;
+  }
+  if (isParticipialCont) {
+    return `<strong>Plate ${plateNumber}: ${renderStyledPlateTextXhtml(cleanT)}</strong> — ${formattedCtx}${endDot}`;
+  }
+  return `<strong>Plate ${plateNumber}: ${renderStyledPlateTextXhtml(cleanT)}.</strong> ${renderStyledPlateTextXhtml(cleanC)}${endDot}`;
+}
+
+function buildShelfCoverSvg(ir: BookIntermediateRepresentation, editionDisplay: string): string {
+  const editionYear = ir.editionYear ?? ir.generatedAt.slice(0, 4) ?? '2026';
+  const words = ir.title.trim().split(/\s+/);
+  const mid = Math.ceil(words.length / 2);
+  const line1 = words.length >= 3 ? words.slice(0, mid).join(' ') : ir.title;
+  const line2 = words.length >= 3 ? words.slice(mid).join(' ') : '';
+  const subLines = wrapSvgSubtitleLines(ir.subtitle, 50, 6);
+  const subLineStep = subLines.length >= 5 ? 21 : 24;
+  const subFontSize = subLines.length >= 5 ? '14.5' : '15.5';
+  const subMarkup = subLines
+    .map(
+      (ln, idx) =>
+        `<text x="300" y="${512 + idx * subLineStep}" text-anchor="middle" font-family="Georgia, serif" font-size="${subFontSize}" font-style="italic" fill="#D6CFC2">${escapeXml(ln)}</text>`
+    )
+    .join('\n  ');
+
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 900" width="600" height="900" role="img" aria-label="${escapeXml(ir.title)}">
+  <rect width="600" height="900" fill="#1D2D44"/>
+  <rect x="36" y="36" width="528" height="828" fill="none" stroke="#C9A45C" stroke-width="2"/>
+  <rect x="46" y="46" width="508" height="808" fill="none" stroke="#9E7F47" stroke-width="1"/>
+  <text x="300" y="132" text-anchor="middle" font-family="Georgia, serif" font-size="13" letter-spacing="3.2" fill="#C9A45C">${escapeXml(ir.familyName.toUpperCase())} · ARCHIVAL MONOGRAPH</text>
+  <g transform="translate(286, 168) scale(1.15)">${renderKinloomMarkPaths('#C9A45C', '#F5F0E6')}</g>
+  <text x="300" y="${line2 ? '374' : '405'}" text-anchor="middle" font-family="Georgia, serif" font-size="40" fill="#F5F0E6">${escapeXml(line1)}</text>
+  ${line2 ? `<text x="300" y="424" text-anchor="middle" font-family="Georgia, serif" font-size="40" fill="#F5F0E6">${escapeXml(line2)}</text>` : ''}
+  <line x1="230" y1="466" x2="288" y2="466" stroke="#C9A45C" stroke-width="1.2"/>
+  <polygon points="300,461 305,466 300,471 295,466" fill="#C9A45C"/>
+  <line x1="312" y1="466" x2="370" y2="466" stroke="#C9A45C" stroke-width="1.2"/>
+  ${subMarkup}
+  <text x="300" y="788" text-anchor="middle" font-family="Georgia, serif" font-size="12" letter-spacing="2.8" fill="#C9A45C">KINLOOM ARCHIVAL PRESS</text>
+  <text x="300" y="812" text-anchor="middle" font-family="Georgia, serif" font-size="11.5" font-style="italic" fill="#D6CFC2">${escapeXml(editionDisplay)} · ${escapeXml(editionYear)}</text>
+</svg>`;
+}
+
+interface EpubNoteRefTracker {
+  allocateRefId(noteNum: number, chapterHref: string, dossierHref?: string, dossierLabel?: string): string;
+  readonly firstRefHrefByNote: Map<number, string>;
+  readonly citingDossiersByNote: Map<number, Map<string, { readonly href: string; readonly label: string }>>;
+}
+
+function createEpubNoteRefTracker(): EpubNoteRefTracker {
+  const countByNote = new Map<number, number>();
+  const firstRefHrefByNote = new Map<number, string>();
+  const citingDossiersByNote = new Map<
+    number,
+    Map<string, { readonly href: string; readonly label: string }>
+  >();
+  return {
+    firstRefHrefByNote,
+    citingDossiersByNote,
+    allocateRefId(noteNum, chapterHref, dossierHref, dossierLabel) {
+      const prev = countByNote.get(noteNum) ?? 0;
+      const next = prev + 1;
+      countByNote.set(noteNum, next);
+      const id = next === 1 ? `noteref-${noteNum}` : `noteref-${noteNum}-${next}`;
+      if (next === 1) {
+        firstRefHrefByNote.set(noteNum, `${chapterHref}#${id}`);
+      }
+      if (dossierHref && dossierLabel) {
+        const dMap = citingDossiersByNote.get(noteNum) ?? new Map();
+        if (!dMap.has(dossierHref)) {
+          dMap.set(dossierHref, { href: dossierHref, label: dossierLabel });
+        }
+        citingDossiersByNote.set(noteNum, dMap);
+      }
+      return id;
+    },
+  };
+}
+
+function renderCiteSuperscriptXhtml(
+  nums: readonly number[],
+  hasEndnotes: boolean,
+  tracker?: EpubNoteRefTracker,
+  chapterHref = '',
+  dossierHref?: string,
+  dossierLabel?: string
+): string {
+  if (nums.length === 0) return '';
+  const sorted = [...new Set(nums)].sort((a, b) => a - b);
+  if (!hasEndnotes) {
+    return `<sup class="cite-ref">${sorted.join(',')}</sup>`;
+  }
+  const links = sorted.map((n) => {
+    const refId = tracker?.allocateRefId(n, chapterHref, dossierHref, dossierLabel);
+    return `<a${refId ? ` id="${escapeXml(refId)}"` : ''} epub:type="noteref" href="endnotes.xhtml#endnote-${n}">${n}</a>`;
+  });
+
+  return `<sup class="cite-ref">${links.join(',&#8203;')}</sup>`;
+}
+
+function renderInlineRunsXhtml(
+  runs: readonly BookIrInlineRun[],
+  hasEndnotes: boolean,
+  personIdPrefix = '',
+  tracker?: EpubNoteRefTracker,
+  chapterHref = '',
+  dossierHref?: string,
+  dossierLabel?: string
+): string {
+  return runs
+    .map((r) => {
+      if (r.kind === 'cite') {
+        return renderCiteSuperscriptXhtml(
+          r.citationIndices,
+          hasEndnotes,
+          tracker,
+          chapterHref,
+          dossierHref,
+          dossierLabel
+        );
+      }
+      if (r.kind === 'fig-callout') {
+        const firstFig = r.figNums?.[0];
+        if (firstFig && personIdPrefix) {
+          return `<a class="fig-callout" href="#${escapeXml(personIdPrefix)}-fig-${firstFig}">${escapeXml(r.text)}</a>`;
+        }
+        return `<span class="fig-callout">${escapeXml(r.text)}</span>`;
+      }
+      const esc = escapeXml(r.text);
+      if (r.bold && r.italic) return `<strong><em>${esc}</em></strong>`;
+      if (r.bold) return `<strong>${styleCircaXhtml(esc)}</strong>`;
+      if (r.italic) return `<em>${esc}</em>`;
+      return styleCircaXhtml(esc);
+    })
+    .join('');
+}
+
+function renderNarrativeBlockXhtml(
+  blk: BookIrNarrativeBlock,
+  hasEndnotes: boolean,
+  personIdPrefix = '',
+  tracker?: EpubNoteRefTracker,
+  chapterHref = '',
+  dossierHref?: string,
+  dossierLabel?: string
+): string {
+  if (blk.kind === 'heading') {
+    return `  <h3 class="bio-subhead">${escapeXml(blk.plainText)}</h3>`;
+  }
+  if (blk.kind === 'blockquote') {
+    return `  <blockquote class="bio-quote"><p>${renderInlineRunsXhtml(blk.runs, hasEndnotes, personIdPrefix, tracker, chapterHref, dossierHref, dossierLabel)}</p></blockquote>`;
+  }
+  const cls = blk.dropCap ? ' class="bio-opening"' : '';
+  return `  <p${cls}>${renderInlineRunsXhtml(blk.runs, hasEndnotes, personIdPrefix, tracker, chapterHref, dossierHref, dossierLabel)}</p>`;
+}
+
 /**
- * Emits a valid EPUB 3.0 archive directly from the canonical Book IR
+ * Emits a valid, richly illustrated EPUB 3.0 archive directly from the canonical Book IR
  * (the exact same IR that feeds Typst Portrait & Landscape PDFs).
  */
-export function emitEpubFromBookIr(ir: BookIntermediateRepresentation): CompiledIrEpub {
-  const chapters: {
+export function emitEpubFromBookIr(
+  ir: BookIntermediateRepresentation,
+  options?: EpubEmitOptions
+): CompiledIrEpub {
+  const chapters: Array<{
     readonly id: string;
     readonly href: string;
     readonly title: string;
     readonly xhtml: string;
-  }[] = [];
+  }> = [];
 
+  const assetItems: Array<{
+    readonly id: string;
+    readonly href: string;
+    readonly mediaType: string;
+    readonly bytes: Uint8Array;
+    readonly properties?: string | undefined;
+  }> = [];
+
+  const rasterHrefBySourceFile = new Map<string, string>();
+  const registerRasterImage = (sourceFile: string | undefined): string | null => {
+    if (!sourceFile) return null;
+    const cached = rasterHrefBySourceFile.get(sourceFile);
+    if (cached) return cached;
+    const resolved = sourceFile.startsWith('data:image/')
+      ? parseInlineDataImageAsset(sourceFile)
+      : options?.resolveMediaAsset
+        ? options.resolveMediaAsset(sourceFile)
+        : null;
+    if (!resolved || resolved.bytes.byteLength === 0) return null;
+    const idx = assetItems.length + 1;
+    const ext = extensionForMime(resolved.mediaType);
+    const baseSlug = slugify(
+      sourceFile
+        .split('/')
+        .pop()
+        ?.replace(/\.[a-z0-9]+$/i, '') ?? `img-${idx}`
+    );
+    const href = `media/${String(idx).padStart(3, '0')}-${baseSlug.slice(0, 36)}.${ext}`;
+    assetItems.push({
+      id: `asset-${idx}`,
+      href,
+      mediaType: resolved.mediaType,
+      bytes: resolved.bytes,
+    });
+    rasterHrefBySourceFile.set(sourceFile, href);
+    return href;
+  };
+
+  const registerSvgPlate = (slug: string, rawSvg: string, properties?: string): string => {
+    const idx = assetItems.length + 1;
+    const href = `plates/${String(idx).padStart(2, '0')}-${slug}.svg`;
+    const withIntrinsicDims = rawSvg.replace(/<svg\b([^>]*)>/, (full, attrs: string) => {
+      if (/\bwidth\s*=/.test(attrs) && /\bheight\s*=/.test(attrs)) {
+        return full;
+      }
+      const vb = /\bviewBox\s*=\s*"[^"]*?\s+[^"]*?\s+([0-9.]+)\s+([0-9.]+)"/.exec(attrs);
+      if (!vb?.[1] || !vb[2]) {
+        return full;
+      }
+      const addW = /\bwidth\s*=/.test(attrs) ? '' : ` width="${vb[1]}"`;
+      const addH = /\bheight\s*=/.test(attrs) ? '' : ` height="${vb[2]}"`;
+      return `<svg${attrs}${addW}${addH}>`;
+    });
+    const xmlPrefixed = withIntrinsicDims.trim().startsWith('<?xml')
+      ? withIntrinsicDims
+      : `<?xml version="1.0" encoding="UTF-8"?>\n${withIntrinsicDims}`;
+    assetItems.push({
+      id: `asset-${idx}`,
+      href,
+      mediaType: 'image/svg+xml',
+      bytes: UTF8_ENCODER.encode(xmlPrefixed),
+      properties,
+    });
+    return href;
+  };
+
+  const personTargetById = new Map<
+    string,
+    { readonly href: string; readonly displayName: string; readonly dossierNumber?: number | undefined }
+  >();
+  const gazetteerIds = new Set(ir.gazetteer.map((g) => g.id));
+  let preScanCounter = 0;
+  for (const volume of ir.volumes) {
+    for (const chapter of volume.chapters) {
+      preScanCounter += 1;
+      const chHref = `ch-${String(preScanCounter).padStart(3, '0')}.xhtml`;
+      for (const person of chapter.people) {
+        personTargetById.set(person.id, {
+          href: `${chHref}#${safeXmlId('person', person.id)}`,
+          displayName: person.displayName,
+          dossierNumber: person.dossierNumber,
+        });
+      }
+    }
+  }
+
+  const hasEndnotes = ir.endnotes.length > 0;
+  const hasGazetteer = ir.gazetteer.length > 0;
+  const editionDisplay =
+    ir.editionLabel ?? (ir.edition === 'public' ? 'Public Archival Edition' : 'Private Family Edition');
+  const editionYear = ir.editionYear ?? ir.generatedAt.slice(0, 4) ?? '2026';
+  const shortHash = ir.contentHash.replace(/^sha256:/, '').slice(0, 16);
+
+  const noteTracker = createEpubNoteRefTracker();
+
+  // 0. EPUB Shelf Cover (`properties="cover-image"`)
+  const coverImgHref = registerSvgPlate('cover', buildShelfCoverSvg(ir, editionDisplay), 'cover-image');
+  chapters.push({
+    id: 'ch-cover',
+    href: 'cover.xhtml',
+    title: 'Cover',
+    xhtml: wrapXhtml(
+      `${ir.title} — Cover`,
+      `<section class="cover-page"><figure class="cover-figure"><img src="${escapeXml(coverImgHref)}" alt="${escapeXml(ir.title)}"/></figure></section>`
+    ),
+  });
+
+  const crestHref = registerSvgPlate(
+    'kinloom-crest',
+    `<svg xmlns="http://www.w3.org/2000/svg" width="28" height="28" viewBox="-2 -2 28 28" fill="none"><rect x="-1.5" y="-1.5" width="27" height="27" rx="4" fill="#FCF9F2" stroke="#9E7B46" stroke-width="0.9"/>${renderKinloomMarkPaths('#1B2A4A', '#9E7B46')}</svg>`
+  );
+
+  // 1. Frontispiece (dedicated leaf when present)
+  const fpHref = ir.frontispiece ? registerRasterImage(ir.frontispiece.file) : null;
+  const fpPersonTarget = ir.frontispiece?.linkedPersonId
+    ? personTargetById.get(ir.frontispiece.linkedPersonId)
+    : undefined;
+  if (ir.frontispiece && fpHref) {
+    chapters.push({
+      id: 'ch-frontispiece',
+      href: 'frontispiece.xhtml',
+      title: 'Frontispiece',
+      xhtml: wrapXhtml(
+        'Frontispiece',
+        `<section class="frontispiece-page">
+  <figure class="frontispiece">
+    <img src="${escapeXml(fpHref)}" alt="${escapeXml(fpPersonTarget ? `Frontispiece portrait of ${fpPersonTarget.displayName}` : 'Frontispiece portrait')}"/>
+    <figcaption>${escapeXml(ir.frontispiece.caption)}.${
+      ir.frontispiece.metaParts.length > 0 ? ` ${escapeXml(ir.frontispiece.metaParts.join(' · '))}.` : ''
+    }${fpPersonTarget ? ` <a href="${escapeXml(fpPersonTarget.href)}">See biographical dossier</a>.` : ''}</figcaption>
+  </figure>
+</section>`
+      ),
+    });
+  }
+
+  // 2. Title Page & Copyright / Edition Notice
   chapters.push({
     id: 'ch-title',
     href: 'title.xhtml',
-    title: 'Title & Colophon',
+    title: 'Title & Copyright Notice',
     xhtml: wrapXhtml(
       ir.title,
       `<section class="title-page">
-  <p class="kicker">${escapeXml(ir.familyName)}</p>
+  <p class="kicker">${escapeXml(ir.familyName.toUpperCase())} · ARCHIVAL MONOGRAPH</p>
   <h1>${escapeXml(ir.title)}</h1>
   <p class="subtitle">${escapeXml(ir.subtitle)}</p>
-  ${ir.dedication ? `<p class="dedication">${escapeXml(ir.dedication)}</p>` : ''}
-  <aside class="colophon">
-    <p>${escapeXml(ir.privacyNotice)}</p>
-    <p>${ir.stats.includedPeople} individuals · ${ir.stats.includedEvents} events · ${ir.stats.includedSources} cited sources · Hash ${escapeXml(ir.contentHash.slice(0, 20))}</p>
-  </aside>
+  ${ir.dedication ? `<blockquote class="dedication"><p>${escapeXml(ir.dedication)}</p></blockquote>` : ''}
+  <p class="press-brand"><img src="${escapeXml(crestHref)}" alt="" class="crest-icon"/> <strong>Kinloom Archival Press</strong> · ${escapeXml(editionDisplay)} · ${escapeXml(editionYear)}</p>
+</section>
+<section class="copyright-leaf" aria-label="Copyright and Edition Notice">
+  <p>© ${escapeXml(editionYear)} ${escapeXml(ir.familyName)} Archive. Published by Kinloom Archival Press. Historical public-domain photographs and records remain in the public domain as credited in the endnotes.</p>
+  <p>${escapeXml(ir.privacyNotice)}</p>
+  <p>Compiled and typeset in accordance with <em>The Chicago Manual of Style</em> (17th edition) and the Genealogical Proof Standard of the Board for Certification of Genealogists.</p>
+  <p class="mono">${ir.stats.includedPeople} individuals · ${ir.stats.includedEvents} events · ${ir.stats.includedPlaces} localities · ${ir.stats.includedSources} cited sources · SHA-256 ${escapeXml(shortHash)}</p>
 </section>`
     ),
   });
+
+  // 3. Archival Preface & Methodology
+  if (ir.preface) {
+    const pf = ir.preface;
+    const invRows = pf.inventoryRows
+      .map((r) => `<tr><td>${escapeXml(r.category)}</td><td class="num">${r.count}</td></tr>`)
+      .join('\n');
+    const tierItems = pf.confidenceTiers
+      .map(
+        (t) =>
+          `<li><span class="badge badge-${t.tier}">${escapeXml(t.label)}</span> — ${escapeXml(t.description)}</li>`
+      )
+      .join('\n');
+    chapters.push({
+      id: 'ch-preface',
+      href: 'preface.xhtml',
+      title: pf.heading,
+      xhtml: wrapXhtml(
+        pf.heading,
+        `<section>
+  <h1>${escapeXml(pf.heading)}</h1>
+  <p class="section-sub">${escapeXml(pf.subtitle)}</p>
+  <p class="bio-opening">${escapeXml(pf.openingParagraph)}</p>
+  <p>${escapeXml(pf.privacyParagraph)}</p>
+  <p><strong>Editorial &amp; Dating Conventions.</strong> ${escapeXml(pf.conventionsBody).replace(/\bc\.(?=\s)/g, '<em>c.</em>')}</p>
+  <p><strong>Genealogical Proof Standard.</strong> ${escapeXml(pf.gpsBody)}</p>
+  <h2>Archive Inventory</h2>
+  <table><thead><tr><th scope="col">Category</th><th scope="col" class="num">Count</th></tr></thead><tbody>
+${invRows}
+  </tbody></table>
+  <h2>Evidentiary Confidence Tiers</h2>
+  <ul class="tier-list">
+${tierItems}
+  </ul>
+</section>`
+      ),
+    });
+  }
+
+  // 4. Family Overview & Synoptic Timeline SVG
+  const timelineSvg = ir.overview?.timelineSvgByTrim['quarto-8.5x11'] ?? '';
+  const overviewMilestones = ir.overview?.milestonesByTrim['quarto-8.5x11'] ?? [];
+  if (ir.overview && (timelineSvg.length > 0 || overviewMilestones.length > 0)) {
+    const tlHref = timelineSvg.length > 0 ? registerSvgPlate('synoptic-timeline', timelineSvg) : null;
+    const msRows = overviewMilestones
+      .map(
+        (m) =>
+          `<tr><td class="mono">${escapeXml(m.year)}</td><td>${escapeXml(m.body)}${m.placeLabel ? ` <em>(${escapeXml(m.placeLabel)})</em>` : ''}</td></tr>`
+      )
+      .join('\n');
+    chapters.push({
+      id: 'ch-overview',
+      href: 'overview.xhtml',
+      title: ir.overview.heading,
+      xhtml: wrapXhtml(
+        ir.overview.heading,
+        `<section>
+  <h1>${escapeXml(ir.overview.heading)}</h1>
+  <p class="section-sub">${escapeXml(ir.overview.subtitle)}</p>
+  ${tlHref ? `<figure class="svg-plate"><img src="${escapeXml(tlHref)}" alt="Synoptic Lifespan Timeline"/></figure>` : ''}
+  ${msRows ? `<h2>Representative Chronological Milestones</h2><table><thead><tr><th scope="col">Year</th><th scope="col">Milestone</th></tr></thead><tbody>\n${msRows}\n</tbody></table>` : ''}
+</section>`
+      ),
+    });
+  }
+
+  // 5. Ancestor Pedigree Charts SVGs (prefer individual landscape plates in e-readers so each chart fills screen cleanly!)
+  const pedigreePlates =
+    ir.pedigreePlatesByTrim?.['us-letter-landscape'] ?? ir.pedigreePlatesByTrim?.['quarto-8.5x11'] ?? [];
+  if (pedigreePlates.length > 0) {
+    const plateBlocks = pedigreePlates.map((plate, idx) => {
+      const cleanSvg = cleanPedigreeSvgForEpub(plate.svg);
+      const svgHref = registerSvgPlate(`pedigree-${idx + 1}`, cleanSvg);
+      return `<section class="pedigree-section">
+  <h2>${escapeXml(plate.heading)}</h2>
+  <p class="section-sub">${escapeXml(plate.subtitle)}</p>
+  <figure class="svg-plate"><img src="${escapeXml(svgHref)}" alt="${escapeXml(plate.heading)}"/></figure>
+</section>`;
+    });
+    chapters.push({
+      id: 'ch-pedigree',
+      href: 'pedigree.xhtml',
+      title: 'Ancestor Pedigree Charts',
+      xhtml: wrapXhtml(
+        'Ancestor Pedigree Charts',
+        `<h1>Ancestor Pedigree Charts</h1>\n${plateBlocks.join('\n')}`
+      ),
+    });
+  }
+
+  // 6. Lineage Chapters & Biographical Dossiers (with Chapter Roster + inline embedded photos!)
+  const renderStubSegmentsXhtml = (segs: readonly BookIrStubSegment[]): string =>
+    segs
+      .map((s) => {
+        if (s.middot) return ' · ';
+        let txt = escapeXml(s.text);
+        if (s.bold && s.italic) txt = `<strong><em>${txt}</em></strong>`;
+        else if (s.bold) txt = `<strong>${styleCircaXhtml(txt)}</strong>`;
+        else if (s.italic) txt = `<em>${txt}</em>`;
+        else txt = styleCircaXhtml(txt);
+        const target = s.personRefId && s.personInScope ? personTargetById.get(s.personRefId) : undefined;
+        return target ? `<a href="${escapeXml(target.href)}">${txt}</a>` : txt;
+      })
+      .join('');
 
   let chapterCounter = 0;
   for (const volume of ir.volumes) {
     for (const chapter of volume.chapters) {
       chapterCounter += 1;
-      const bodyParts: string[] = [`<h1>${escapeXml(chapter.title)}</h1>`];
+      const roman = chapter.romanNumeral ?? String(chapter.number);
+      const rosterItems = chapter.people
+        .map(
+          (p) =>
+            `    <li><a href="#${escapeXml(safeXmlId('person', p.id))}">${escapeXml(
+              (p.dossierNumber ? `${p.dossierNumber}. ` : '') + p.displayName
+            )}</a> <span class="mono">(${styleCircaXhtml(escapeXml(p.lifespan))})</span></li>`
+        )
+        .join('\n');
+
+      const bodyParts: string[] = [
+        `<header class="chapter-opener">`,
+        `  <p class="kicker">Chapter ${escapeXml(roman)}</p>`,
+        `  <h1>${escapeXml(chapter.title)}</h1>`,
+        chapter.subtitle ? `  <p class="section-sub">${escapeXml(chapter.subtitle)}</p>` : '',
+        chapter.people.length > 0
+          ? `  <nav class="chapter-roster" aria-label="Biographical Dossiers in Chapter ${escapeXml(roman)}">\n    <p class="kicker">Biographical Dossiers in This Chapter (${chapter.people.length})</p>\n    <ol class="roster-list">\n${rosterItems}\n    </ol>\n  </nav>`
+          : '',
+        `</header>`,
+      ].filter(Boolean);
+
+      const currentChHref = `ch-${String(chapterCounter).padStart(3, '0')}.xhtml`;
       for (const person of chapter.people) {
-        bodyParts.push(`<article class="dossier" id="person-${escapeXml(slugify(person.id))}">`);
-        bodyParts.push(`  <h2>${escapeXml(person.displayName)}</h2>`);
-        bodyParts.push(`  <p class="lifespan">${escapeXml(person.lifespan)}</p>`);
-        for (const para of person.biographyParagraphs) {
-          bodyParts.push(`  <p>${escapeXml(para)}</p>`);
+        const anchorId = safeXmlId('person', person.id);
+        const numPrefix = person.dossierNumber ? `${person.dossierNumber}. ` : '';
+        const genPrefix = person.generationRoman ? `Generation ${person.generationRoman} · ` : '';
+        const dossierFullHref = `${currentChHref}#${anchorId}`;
+        const dossierShortLabel = person.dossierNumber
+          ? `§${person.dossierNumber} ${person.displayName}`
+          : person.displayName;
+
+        bodyParts.push(`<article class="dossier" id="${escapeXml(anchorId)}">`);
+        bodyParts.push(`  <h2>${escapeXml(numPrefix + person.displayName)}</h2>`);
+        bodyParts.push(`  <p class="lifespan">${escapeXml(genPrefix + person.lifespan)}</p>`);
+
+        const portraitHref = registerRasterImage(person.portraitFile);
+        if (portraitHref) {
+          const cap = [person.portraitCaption || person.displayName, person.portraitProvenance]
+            .filter(Boolean)
+            .join(' · ');
+          bodyParts.push(
+            `  <figure class="portrait-cameo"><img src="${escapeXml(portraitHref)}" alt="${escapeXml(person.displayName)}"/><figcaption>${styleCircaXhtml(escapeXml(cap))}.</figcaption></figure>`
+          );
         }
-        if (person.events.length > 0) {
-          bodyParts.push('  <table><thead><tr><th>Date</th><th>Event</th><th>Place</th></tr></thead><tbody>');
-          for (const ev of person.events) {
+
+        // Vital & Kinship Summary Box
+        const vitalRows: string[] = [];
+        const bLbl = person.vitalBirthLabel === 'BAPTIZED' ? 'Baptized' : 'Born';
+        const dLbl = person.vitalDeathLabel === 'BURIED' ? 'Buried' : 'Died';
+        const bLine =
+          person.vitalBirthLine ??
+          ([person.birthDateLabel, person.birthPlace].filter(Boolean).join(' · ') || '');
+        const dLine =
+          person.vitalDeathLine ??
+          ([person.deathDateLabel, person.deathPlace].filter(Boolean).join(' · ') || '');
+        if (bLine) vitalRows.push(`<li><strong>${bLbl}:</strong> ${styleCircaXhtml(escapeXml(bLine))}</li>`);
+        if (dLine) vitalRows.push(`<li><strong>${dLbl}:</strong> ${styleCircaXhtml(escapeXml(dLine))}</li>`);
+
+        const kin = person.kinship;
+        if (kin) {
+          const fmtKinList = (list: typeof kin.parents): string =>
+            list
+              .map((k) => {
+                const span = k.lifespan ? ` (${styleCircaXhtml(escapeXml(k.lifespan))})` : '';
+                const mar = k.marriageDateLabel ? ` <em>(m. ${escapeXml(k.marriageDateLabel)})</em>` : '';
+                const target = k.inScope ? personTargetById.get(k.personId) : undefined;
+                const nameHtml = target
+                  ? `<a href="${escapeXml(target.href)}">${escapeXml(k.displayName)}</a>`
+                  : escapeXml(k.displayName);
+                const coPar = k.coParentLabel ? ` <em>(${escapeXml(k.coParentLabel)})</em>` : '';
+                return `${k.numeral ? `<em>${escapeXml(k.numeral)}</em> ` : ''}${nameHtml}${span}${mar}${coPar}`;
+              })
+              .join('; ');
+
+          if (kin.parents.length > 0) {
+            const bioP = kin.parents.filter((p) => !p.isAdoptive);
+            const adoptP = kin.parents.filter((p) => p.isAdoptive);
+            if (bioP.length > 0 && adoptP.length > 0) {
+              vitalRows.push(
+                `<li><strong>${bioP.length === 1 ? 'Biological Parent' : 'Biological Parents'}:</strong> ${fmtKinList(bioP)}</li>`
+              );
+              vitalRows.push(
+                `<li><strong>${adoptP.length === 1 ? 'Adoptive Parent' : 'Adoptive Parents'}:</strong> ${fmtKinList(adoptP)}</li>`
+              );
+            } else if (adoptP.length > 0) {
+              vitalRows.push(
+                `<li><strong>${adoptP.length === 1 ? 'Adoptive Parent' : 'Adoptive Parents'}:</strong> ${fmtKinList(adoptP)}</li>`
+              );
+            } else {
+              vitalRows.push(
+                `<li><strong>${kin.parents.length === 1 ? 'Parent' : 'Parents'}:</strong> ${fmtKinList(kin.parents)}</li>`
+              );
+            }
+          }
+          if (kin.spouses.length > 0) {
+            vitalRows.push(
+              `<li><strong>${kin.spouses.length === 1 ? 'Spouse' : 'Spouses'}:</strong> ${fmtKinList(kin.spouses)}</li>`
+            );
+          }
+          if (kin.children.length > 0) {
+            vitalRows.push(
+              `<li><strong>${kin.children.length === 1 ? 'Child' : `Children (${kin.children.length})`}:</strong> ${fmtKinList(kin.children)}</li>`
+            );
+          }
+          if (!person.stubContext && kin.siblings && kin.siblings.length > 0) {
+            vitalRows.push(
+              `<li><strong>${kin.siblings.length === 1 ? 'Sibling' : `Siblings (${kin.siblings.length})`}:</strong> ${fmtKinList(kin.siblings)}</li>`
+            );
+          }
+          if (!person.stubContext && kin.halfSiblings && kin.halfSiblings.length > 0) {
+            vitalRows.push(
+              `<li><strong>${kin.halfSiblings.length === 1 ? 'Half-Sibling' : `Half-Siblings (${kin.halfSiblings.length})`}:</strong> ${fmtKinList(kin.halfSiblings)}</li>`
+            );
+          }
+        }
+        if (vitalRows.length > 0) {
+          bodyParts.push(`  <ul class="vital-box">\n    ${vitalRows.join('\n    ')}\n  </ul>`);
+        }
+
+        if (person.narrativeLeadTitle) {
+          bodyParts.push(`  <h3 class="bio-subhead">${escapeXml(person.narrativeLeadTitle)}</h3>`);
+        }
+
+        // Interleave inline proof exhibits directly inside biography prose (rail exhibits first so Fig. 1 precedes Fig. 2!)
+        const exhibits = person.inlineExhibits ?? [];
+        const leadRailExhibits = exhibits.filter((ex) => ex.placement === 'rail');
+        const proseExhibits = exhibits.filter((ex) => ex.placement !== 'rail');
+        const exhibitsByBlock = new Map<number, BookIrInlineExhibit[]>();
+        const unanchoredExhibits: BookIrInlineExhibit[] = [];
+        const blocks = person.narrativeBlocks ?? [];
+
+        for (const rEx of leadRailExhibits) {
+          if (blocks.length > 0) {
+            const rAnchor = Math.max(0, Math.min(blocks.length - 1, rEx.afterBlockIndex ?? 0));
+            const list = exhibitsByBlock.get(rAnchor) ?? [];
+            list.push(rEx);
+            exhibitsByBlock.set(rAnchor, list);
+          } else {
+            unanchoredExhibits.push(rEx);
+          }
+        }
+        for (const ex of proseExhibits) {
+          if (
+            blocks.length > 0 &&
+            ex.afterBlockIndex !== undefined &&
+            ex.afterBlockIndex >= 0 &&
+            ex.afterBlockIndex < blocks.length
+          ) {
+            const list = exhibitsByBlock.get(ex.afterBlockIndex) ?? [];
+            list.push(ex);
+            exhibitsByBlock.set(ex.afterBlockIndex, list);
+          } else {
+            unanchoredExhibits.push(ex);
+          }
+        }
+
+        const renderInlineExhibitXhtml = (ex: BookIrInlineExhibit): string => {
+          const imgHref = registerRasterImage(ex.file);
+          const noteLinks =
+            ex.footnoteNums.length > 0
+              ? ` · ${ex.footnoteNums.length === 1 ? 'Note' : 'Notes'} ${ex.footnoteNums
+                  .map((n) => {
+                    if (!hasEndnotes) return String(n);
+                    const refId = noteTracker.allocateRefId(
+                      n,
+                      currentChHref,
+                      dossierFullHref,
+                      dossierShortLabel
+                    );
+                    return `<a id="${escapeXml(refId)}" epub:type="noteref" href="endnotes.xhtml#endnote-${n}">${n}</a>`;
+                  })
+                  .join(', ')}`
+              : '';
+          return `  <figure class="proof-exhibit" id="${escapeXml(anchorId)}-fig-${ex.figNum}">
+    ${imgHref ? `<img src="${escapeXml(imgHref)}" alt="${escapeXml(`Fig. ${ex.figNum} archival exhibit`)}"/>` : ''}
+    <figcaption><strong>Fig. ${ex.figNum}${noteLinks}</strong>${ex.provenanceLine ? ` <span class="prov">(${escapeXml(ex.provenanceLine)})</span>` : ''} — ${escapeXml(ex.caption)}</figcaption>
+  </figure>`;
+        };
+
+        if (blocks.length > 0) {
+          blocks.forEach((blk, bIdx) => {
             bodyParts.push(
-              `    <tr><td>${escapeXml(ev.dateLabel)}</td><td>${escapeXml(ev.description ? `${ev.kind}: ${ev.description}` : ev.kind)}</td><td>${escapeXml(ev.placeName ?? '')}</td></tr>`
+              renderNarrativeBlockXhtml(
+                blk,
+                hasEndnotes,
+                anchorId,
+                noteTracker,
+                currentChHref,
+                dossierFullHref,
+                dossierShortLabel
+              )
+            );
+            for (const ex of exhibitsByBlock.get(bIdx) ?? []) {
+              bodyParts.push(renderInlineExhibitXhtml(ex));
+            }
+          });
+        } else if (person.biographyParagraphs.length > 0) {
+          person.biographyParagraphs.forEach((para, pIdx) => {
+            bodyParts.push(`  <p${pIdx === 0 ? ' class="bio-opening"' : ''}>${escapeXml(para)}</p>`);
+          });
+        } else if (person.stubContext?.leadSegments) {
+          bodyParts.push(`  <p>${renderStubSegmentsXhtml(person.stubContext.leadSegments)}</p>`);
+        }
+
+        for (const ex of unanchoredExhibits) {
+          bodyParts.push(renderInlineExhibitXhtml(ex));
+        }
+
+        // Stub-person Archival Context Table + Cited Sources & Scans
+        if (person.stubContext) {
+          if (person.stubContext.rows.length > 0) {
+            bodyParts.push(`  <table class="context-ledger"><tbody>`);
+            for (const row of person.stubContext.rows) {
+              bodyParts.push(
+                `    <tr><th scope="row">${escapeXml(row.label)}</th><td>${renderStubSegmentsXhtml(row.segments)}</td></tr>`
+              );
+            }
+            bodyParts.push(`  </tbody></table>`);
+          }
+          if (person.stubContext.citedSources.length > 0 || person.stubContext.archivalScans.length > 0) {
+            bodyParts.push(
+              `  <h3>Cited Archival Sources &amp; Documentary Evidence</h3>\n  <ul class="stub-sources">`
+            );
+            for (const cs of person.stubContext.citedSources) {
+              const refId =
+                cs.citationNum !== null && hasEndnotes
+                  ? noteTracker.allocateRefId(
+                      cs.citationNum,
+                      currentChHref,
+                      dossierFullHref,
+                      dossierShortLabel
+                    )
+                  : undefined;
+              const noteLink =
+                cs.citationNum !== null && hasEndnotes
+                  ? `<a${refId ? ` id="${escapeXml(refId)}"` : ''} epub:type="noteref" href="endnotes.xhtml#endnote-${cs.citationNum}" class="mono"><strong>Note ${cs.citationNum}:</strong></a> `
+                  : cs.citationNum !== null
+                    ? `<strong class="mono">Note ${cs.citationNum}:</strong> `
+                    : '';
+              bodyParts.push(
+                `    <li>${noteLink}${sanitizeCitationXhtml(cs.formattedHtml, cs.formattedText)}</li>`
+              );
+            }
+            for (const scan of person.stubContext.archivalScans) {
+              bodyParts.push(
+                `    <li><strong class="mono">Archival Scan:</strong> <em>${escapeXml(scan)}</em></li>`
+              );
+            }
+            bodyParts.push(`  </ul>`);
+          }
+        }
+
+        // Chronological Life Events (suppress duplicate place echo when already embedded in titleLabel, and link to Gazetteer!)
+        if (person.events.length > 0) {
+          bodyParts.push(
+            '  <h3>Chronological Life Events</h3>\n  <table><thead><tr><th scope="col">Date</th><th scope="col">Event &amp; Locality</th><th scope="col">Tier</th></tr></thead><tbody>'
+          );
+          for (const ev of person.events) {
+            const titleTxt = ev.titleLabel ?? (ev.description ? `${ev.kind}: ${ev.description}` : ev.kind);
+            const rawPlaceDisp = ev.placeLabel ?? (!ev.titleLabel ? ev.placeName : undefined);
+            const linkedGazId = (ev.placeIds ?? []).find((pid) => gazetteerIds.has(pid));
+            const placeHtml = rawPlaceDisp
+              ? linkedGazId && hasGazetteer
+                ? ` — <a href="gazetteer.xhtml#${escapeXml(safeXmlId('gaz', linkedGazId))}"><em>${escapeXml(rawPlaceDisp)}</em></a>`
+                : ` — <em>${escapeXml(rawPlaceDisp)}</em>`
+              : '';
+            const cites = renderCiteSuperscriptXhtml(
+              ev.citationIndices,
+              hasEndnotes,
+              noteTracker,
+              currentChHref,
+              dossierFullHref,
+              dossierShortLabel
+            );
+            const tierLbl = ev.confidenceLabel ?? 'Confirmed';
+            const tierKey = ev.confidenceTier ?? 'confirmed';
+            bodyParts.push(
+              `    <tr><td class="mono">${styleCircaXhtml(escapeXml(ev.dateLabel))}</td><td>${styleCircaXhtml(escapeXml(titleTxt))}${placeHtml}${cites}</td><td><span class="badge badge-${tierKey}">${escapeXml(tierLbl)}</span></td></tr>`
             );
           }
           bodyParts.push('  </tbody></table>');
         }
+
+        // Per-person Exhibition Plates
+        for (const plate of person.personExhibitionPlates ?? []) {
+          const pHref = registerRasterImage(plate.file);
+          if (pHref) {
+            const captionLead = joinSeamlessPlateCaption(plate.plateNumber, plate.title, plate.context);
+            bodyParts.push(
+              `  <figure class="exhibition-plate"><img src="${escapeXml(pHref)}" alt="${escapeXml(`Plate ${plate.plateNumber} archival plate`)}"/><figcaption>${captionLead}${plate.metaLine ? ` <em>(${renderStyledPlateTextXhtml(plate.metaLine)})</em>` : ''}</figcaption></figure>`
+            );
+          }
+        }
+
         bodyParts.push('</article>');
       }
+
       const id = `ch-${String(chapterCounter).padStart(3, '0')}`;
       chapters.push({
         id,
@@ -202,62 +1091,338 @@ export function emitEpubFromBookIr(ir: BookIntermediateRepresentation): Compiled
     }
   }
 
-  if (ir.gazetteer.length > 0) {
-    const items = ir.gazetteer
-      .map(
-        (p) =>
-          `<li><strong>${escapeXml(p.name)}</strong>${p.summary ? ` — ${escapeXml(p.summary)}` : ''}</li>`
-      )
-      .join('\n');
+  // 7. Selected Archival Plates & Historic Sites Gallery
+  const allGalleryCards = ir.volumes.flatMap((v) => v.galleryPlates ?? []);
+  const renderedGalleryFigures: string[] = [];
+  for (const card of allGalleryCards) {
+    const gHref = registerRasterImage(card.file);
+    if (gHref) {
+      const captionLead = joinSeamlessPlateCaption(card.plateNumber, card.title, card.context);
+      renderedGalleryFigures.push(
+        `<figure class="exhibition-plate">
+  <img src="${escapeXml(gHref)}" alt="${escapeXml(`Plate ${card.plateNumber} archival plate`)}"/>
+  <figcaption>${captionLead}${card.metaLine || card.rightsLine ? ` <em>(${renderStyledPlateTextXhtml(card.metaLine || card.rightsLine)})</em>` : ''}</figcaption>
+</figure>`
+      );
+    }
+  }
+  if (renderedGalleryFigures.length > 0) {
     chapters.push({
-      id: 'ch-gazetteer',
-      href: 'gazetteer.xhtml',
-      title: 'Historical Places Gazetteer',
+      id: 'ch-plates',
+      href: 'plates.xhtml',
+      title: 'Selected Archival Plates & Historic Sites',
       xhtml: wrapXhtml(
-        'Historical Places Gazetteer',
-        `<h1>Historical Places Gazetteer</h1><ul>${items}</ul>`
+        'Selected Archival Plates & Historic Sites',
+        `<h1>Selected Archival Plates &amp; Historic Sites</h1>\n${renderedGalleryFigures.join('\n')}`
       ),
     });
   }
 
-  if (ir.endnotes.length > 0) {
+  // 8. Historical Place Gazetteer (full untruncated resident links!)
+  const atlas = ir.migrationAtlasByTrim?.['quarto-8.5x11'];
+  const hasAtlas = Boolean(atlas && atlas.stopCount > 0 && atlas.svg.length > 0);
+  if (hasGazetteer) {
+    const items = ir.gazetteer
+      .map((p) => {
+        const accessibleStopColor = p.stopColor?.toUpperCase() === '#9A7434' ? '#7D5D26' : p.stopColor;
+        const stopColAttr =
+          accessibleStopColor && /^#[0-9A-Fa-f]{6}$/.test(accessibleStopColor)
+            ? ` style="background:${accessibleStopColor}"`
+            : '';
+        const stopBadge =
+          p.stopNumber !== undefined ? `<span class="atlas-stop"${stopColAttr}>${p.stopNumber}</span> ` : '';
+        const meta = [p.placeTypeLabel, p.coordinatesLabel].filter(Boolean).join(' · ');
+        const thumbHref = registerRasterImage(p.thumbnailFile);
+        const linkedPeopleLinks = (p.linkedPersonIds ?? [])
+          .map((pid) => personTargetById.get(pid))
+          .filter(
+            (
+              t
+            ): t is {
+              readonly href: string;
+              readonly displayName: string;
+              readonly dossierNumber?: number | undefined;
+            } => Boolean(t)
+          )
+          .map(
+            (t) =>
+              `<a href="${escapeXml(t.href)}">${t.dossierNumber ? `§${t.dossierNumber} ` : ''}${escapeXml(t.displayName)}</a>`
+          )
+          .join(', ');
+        return `<li id="${escapeXml(safeXmlId('gaz', p.id))}">
+  ${stopBadge}<strong>${escapeXml(p.fullName ?? p.name)}</strong>${meta ? ` <span class="mono">(${escapeXml(meta)})</span>` : ''}
+  ${thumbHref ? `<figure class="gaz-thumb"><img src="${escapeXml(thumbHref)}" alt="${escapeXml(`Historical view of ${p.name}`)}"/>${p.thumbnailCaption ? `<figcaption>${escapeXml(p.thumbnailCaption)}</figcaption>` : ''}</figure>` : ''}
+  ${p.summary ? `<p>${escapeXml(p.summary)}</p>` : ''}
+  ${linkedPeopleLinks ? `<p class="gaz-refs"><em>Documented dossiers:</em> ${linkedPeopleLinks}</p>` : ''}
+</li>`;
+      })
+      .join('\n');
+
+    chapters.push({
+      id: 'ch-gazetteer',
+      href: 'gazetteer.xhtml',
+      title: 'Historical Place Gazetteer',
+      xhtml: wrapXhtml(
+        'Historical Place Gazetteer',
+        `<h1>Historical Place Gazetteer</h1>
+<p class="section-sub">${escapeXml(pluralize(ir.gazetteer.length, 'documented locality', 'documented localities'))}${hasAtlas ? ` · Numbered markers (1–${atlas?.stopCount}) correspond to the <a href="atlas.xhtml">Archival Migration Atlas</a>.` : ''}</p>
+<ul class="gazetteer-list">\n${items}\n</ul>`
+      ),
+    });
+  }
+
+  // 9. Archival Migration Atlas SVG Map
+  if (hasAtlas && atlas) {
+    const atlasHref = registerSvgPlate('migration-atlas', atlas.svg.replace(/#9A7434/gi, '#7D5D26'));
+    chapters.push({
+      id: 'ch-atlas',
+      href: 'atlas.xhtml',
+      title: atlas.heading,
+      xhtml: wrapXhtml(
+        atlas.heading,
+        `<h1>${escapeXml(atlas.heading)}</h1>
+<p class="section-sub">${escapeXml(atlas.subtitle)}</p>
+<figure class="svg-plate"><img src="${escapeXml(atlasHref)}" alt="Archival Migration Atlas"/></figure>`
+      ),
+    });
+  }
+
+  // 10. Source Citations & Provenance Endnotes (with bidirectional back-links & citing-dossier locators)
+  if (hasEndnotes) {
     const items = ir.endnotes
-      .map(
-        (n) =>
-          `<li><strong>${n.index}.</strong> ${escapeXml([n.title, n.author, n.date].filter(Boolean).join('. '))}</li>`
-      )
+      .map((n) => {
+        const fallback = [n.title, n.author, n.date].filter(Boolean).join('. ');
+        const formatted = sanitizeCitationXhtml(n.formattedHtml, n.formattedText ?? fallback);
+        const urlLink =
+          n.url && /^https?:\/\//i.test(n.url)
+            ? ` <a href="${escapeXml(n.url)}" class="ext-url">[Archival Record]</a>`
+            : '';
+        const citingMap = noteTracker.citingDossiersByNote.get(n.index);
+        const citingEntries = citingMap ? [...citingMap.values()] : [];
+        const citedInMarkup =
+          citingEntries.length > 0
+            ? ` <span class="idx-mentions">[Cited in ${citingEntries
+                .slice(0, 6)
+                .map((c) => `<a href="${escapeXml(c.href)}">${escapeXml(c.label)}</a>`)
+                .join(', ')}${citingEntries.length > 6 ? `, +${citingEntries.length - 6} more` : ''}]</span>`
+            : '';
+        const firstBackHref = noteTracker.firstRefHrefByNote.get(n.index);
+        const backArrow = firstBackHref
+          ? ` <a class="note-backlink" href="${escapeXml(firstBackHref)}" aria-label="Return to first citation of note ${n.index}">↩</a>`
+          : '';
+        return `<li id="endnote-${n.index}" epub:type="endnote"><strong>${n.index}.</strong> ${formatted}${urlLink}${citedInMarkup}${backArrow}</li>`;
+      })
       .join('\n');
     chapters.push({
       id: 'ch-endnotes',
       href: 'endnotes.xhtml',
-      title: 'Archive Source Directory',
-      xhtml: wrapXhtml('Archive Source Directory', `<h1>Archive Source Directory</h1><ol>${items}</ol>`),
+      title: 'Source Citations & Provenance Endnotes',
+      xhtml: wrapXhtml(
+        'Source Citations & Provenance Endnotes',
+        `<section epub:type="endnotes"><h1>Source Citations &amp; Provenance Endnotes</h1><ol class="endnotes-list">\n${items}\n</ol></section>`
+      ),
     });
   }
 
+  // 11. Surname & Place Index (links principal AND secondary mentioning dossiers!)
+  const indexTargets = ir.indexEntries ?? [];
+  if (indexTargets.length > 0) {
+    const renderIndexCat = (cat: 'person' | 'place', title: string): string => {
+      const subset = indexTargets.filter((e) => e.category === cat);
+      if (subset.length === 0) return '';
+      const groups: string[] = [];
+      let curLetter = '';
+      let curRows: string[] = [];
+      const flushGroup = (): void => {
+        if (curRows.length > 0) {
+          groups.push(
+            `<h3 class="idx-letter">${escapeXml(curLetter)}</h3>\n<ul class="index-list">\n${curRows.join('\n')}\n</ul>`
+          );
+          curRows = [];
+        }
+      };
+      for (const e of subset) {
+        if (e.letter !== curLetter) {
+          flushGroup();
+          curLetter = e.letter;
+        }
+        const principalIds = [
+          ...new Set([
+            ...(e.principalPersonId ? [e.principalPersonId] : []),
+            ...(e.principalPersonIds ?? []),
+          ]),
+        ];
+        const principalPersonTargets = principalIds
+          .map((pid) => personTargetById.get(pid))
+          .filter(
+            (
+              t
+            ): t is {
+              readonly href: string;
+              readonly displayName: string;
+              readonly dossierNumber?: number | undefined;
+            } => Boolean(t)
+          );
+        const primaryHref =
+          principalPersonTargets[0]?.href ??
+          (e.principalPlaceId && hasGazetteer
+            ? `gazetteer.xhtml#${safeXmlId('gaz', e.principalPlaceId)}`
+            : undefined);
+        const principalSet = new Set(principalIds);
+        const secondaryLinks = e.mentioningPersonIds
+          .filter((pid) => !principalSet.has(pid))
+          .map((pid) => personTargetById.get(pid))
+          .filter(
+            (
+              t
+            ): t is {
+              readonly href: string;
+              readonly displayName: string;
+              readonly dossierNumber?: number | undefined;
+            } => Boolean(t)
+          );
+
+        const label =
+          principalPersonTargets.length > 1
+            ? `<strong>${escapeXml(e.term)}</strong> (${principalPersonTargets
+                .map(
+                  (t, idx) =>
+                    `<a href="${escapeXml(t.href)}"><strong>${t.dossierNumber ? `§${t.dossierNumber}` : `dossier ${idx + 1}`}</strong></a>`
+                )
+                .join(', ')})`
+            : primaryHref
+              ? `<a href="${escapeXml(primaryHref)}"><strong>${escapeXml(e.term)}</strong></a>`
+              : secondaryLinks[0]
+                ? `<a href="${escapeXml(secondaryLinks[0].href)}">${escapeXml(e.term)}</a>`
+                : escapeXml(e.term);
+
+        const secSuffix =
+          secondaryLinks.length > 0
+            ? ` <span class="idx-mentions">(also ${secondaryLinks
+                .map(
+                  (t, idx) =>
+                    `<a href="${escapeXml(t.href)}">${t.dossierNumber ? `§${t.dossierNumber}` : `ref ${idx + 1}`}</a>`
+                )
+                .join(', ')})</span>`
+            : '';
+        curRows.push(`  <li>${label}${secSuffix}</li>`);
+      }
+      flushGroup();
+      return `<h2>${escapeXml(title)}</h2>\n${groups.join('\n')}`;
+    };
+    chapters.push({
+      id: 'ch-index',
+      href: 'index.xhtml',
+      title: 'Surname & Place Index',
+      xhtml: wrapXhtml(
+        'Surname & Place Index',
+        `<h1>Surname &amp; Place Index</h1>\n${renderIndexCat('person', 'Index of Personal Names')}\n${renderIndexCat('place', 'Index of Historic Places')}`
+      ),
+    });
+  }
+
+  // 12. Colophon
+  chapters.push({
+    id: 'ch-colophon',
+    href: 'colophon.xhtml',
+    title: 'Colophon',
+    xhtml: wrapXhtml(
+      'Colophon',
+      `<section class="colophon-page">
+  <p><img src="${escapeXml(crestHref)}" alt="" class="crest-icon"/></p>
+  <h1>Colophon</h1>
+  <p>This archival digital monograph of <em>${escapeXml(ir.title)}</em> was compiled on ${escapeXml(ir.compiledDateLabel ?? ir.generatedAt.slice(0, 10))} by Kinloom Archival Press.</p>
+  <p><em>${escapeXml(ir.privacyNotice)}</em></p>
+</section>`
+    ),
+  });
+
+  const dossierNavChildrenByHref = new Map<string, string>();
+  let navChCounter = 0;
+  for (const volume of ir.volumes) {
+    for (const chapter of volume.chapters) {
+      navChCounter += 1;
+      const href = `ch-${String(navChCounter).padStart(3, '0')}.xhtml`;
+      if (chapter.people.length > 0) {
+        const subItems = chapter.people
+          .map(
+            (p) =>
+              `          <li><a href="${href}#${escapeXml(safeXmlId('person', p.id))}">${escapeXml((p.dossierNumber ? `${p.dossierNumber}. ` : '') + p.displayName)}</a></li>`
+          )
+          .join('\n');
+        dossierNavChildrenByHref.set(href, `\n        <ol>\n${subItems}\n        </ol>`);
+      }
+    }
+  }
   const navItems = chapters
-    .map((ch) => `      <li><a href="${ch.href}">${escapeXml(ch.title)}</a></li>`)
+    .map(
+      (ch) =>
+        `      <li><a href="${ch.href}">${escapeXml(ch.title)}</a>${dossierNavChildrenByHref.get(ch.href) ?? ''}</li>`
+    )
     .join('\n');
+  const firstBodyChapterHref =
+    chapters.find((c) => c.id === 'ch-001')?.href ??
+    chapters.find((c) => !['ch-cover', 'ch-frontispiece', 'ch-title'].includes(c.id))?.href ??
+    'title.xhtml';
   const navXhtml = wrapXhtml(
     'Contents',
-    `<nav epub:type="toc" xmlns:epub="http://www.idpf.org/2007/ops"><h1>Contents</h1><ol>\n${navItems}\n</ol></nav>`
+    `<nav epub:type="toc"><h1>Contents</h1><ol>\n${navItems}\n</ol></nav>
+<nav epub:type="landmarks" hidden="hidden"><h2>Landmarks</h2><ol>
+  <li><a epub:type="cover" href="cover.xhtml">Cover</a></li>
+  <li><a epub:type="titlepage" href="title.xhtml">Title Page</a></li>
+  <li><a epub:type="toc" href="nav.xhtml">Contents</a></li>
+  <li><a epub:type="bodymatter" href="${escapeXml(firstBodyChapterHref)}">Biographical Dossiers</a></li>
+  ${hasEndnotes ? '<li><a epub:type="endnotes" href="endnotes.xhtml">Endnotes</a></li>' : ''}
+  ${indexTargets.length > 0 ? '<li><a epub:type="index" href="index.xhtml">Index</a></li>' : ''}
+</ol></nav>`
   );
 
   const manifestItems = [
     '    <item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>',
     '    <item id="css" href="styles.css" media-type="text/css"/>',
     ...chapters.map((ch) => `    <item id="${ch.id}" href="${ch.href}" media-type="application/xhtml+xml"/>`),
+    ...assetItems.map(
+      (a) =>
+        `    <item id="${a.id}" href="${escapeXml(a.href)}" media-type="${escapeXml(a.mediaType)}"${
+          a.properties ? ` properties="${escapeXml(a.properties)}"` : ''
+        }/>`
+    ),
   ].join('\n');
-  const spineItems = chapters.map((ch) => `    <itemref idref="${ch.id}"/>`).join('\n');
+  const spineIdrefs: string[] = [];
+  for (const ch of chapters) {
+    spineIdrefs.push(ch.id);
+    if (ch.id === 'ch-title') {
+      spineIdrefs.push('nav');
+    }
+  }
+  if (!spineIdrefs.includes('nav')) {
+    spineIdrefs.unshift('nav');
+  }
+  const spineItems = spineIdrefs.map((idref) => `    <itemref idref="${idref}"/>`).join('\n');
+  const opfDescription = (
+    ir.editorialSummary ?? `${ir.title} — ${ir.subtitle}. Compiled by Kinloom Archival Press.`
+  ).replace(/^This hardcover archival monograph\b/, 'This archival digital monograph');
 
   const opf = `<?xml version="1.0" encoding="UTF-8"?>
-<package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="bookid">
+<package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="bookid" xml:lang="en">
   <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
     <dc:identifier id="bookid">urn:kinloom:${escapeXml(ir.contentHash)}</dc:identifier>
     <dc:title>${escapeXml(ir.title)}</dc:title>
     <dc:language>en</dc:language>
     <dc:creator>${escapeXml(ir.familyName)}</dc:creator>
-    <meta property="dcterms:modified">${escapeXml(ir.generatedAt.replace(/\.\d+Z$/, 'Z'))}</meta>
+    <dc:publisher>Kinloom Archival Press</dc:publisher>
+    <dc:description>${escapeXml(opfDescription)}</dc:description>
+    <dc:rights>© ${escapeXml(editionYear)} ${escapeXml(ir.familyName)} Archive. ${escapeXml(ir.privacyNotice)}</dc:rights>
+    <meta property="dcterms:modified">${escapeXml(formatOpfModifiedUtc(ir.generatedAt))}</meta>
+    <meta property="schema:accessMode">textual</meta>
+    <meta property="schema:accessMode">visual</meta>
+    <meta property="schema:accessModeSufficient">textual</meta>
+    <meta property="schema:accessibilityFeature">structuralNavigation</meta>
+    <meta property="schema:accessibilityFeature">tableOfContents</meta>
+    <meta property="schema:accessibilityFeature">readingOrder</meta>
+    <meta property="schema:accessibilityFeature">alternativeText</meta>
+    <meta property="schema:accessibilityHazard">none</meta>
+    <meta property="schema:accessibilitySummary">Structured genealogical monograph with full semantic headings, hyperlinked table of contents, bidirectional endnotes, index navigation, and descriptive captions for archival imagery and vector charts.</meta>
   </metadata>
   <manifest>
 ${manifestItems}
@@ -274,13 +1439,45 @@ ${spineItems}
   </rootfiles>
 </container>`;
 
-  const css = `body{font-family:Georgia,serif;line-height:1.55;color:#1e1c1a;margin:1em;}
-h1{color:#1b2a41;border-bottom:1px solid #8c381e;padding-bottom:0.25em;}
-h2{color:#1b2a41;margin-top:1.4em;}
-.lifespan{color:#8c381e;font-style:italic;margin-top:-0.4em;}
-.colophon{background:#f7f3e9;padding:0.8em;border:1px solid #c8bfa8;font-size:0.9em;}
-table{width:100%;border-collapse:collapse;margin:0.8em 0;font-size:0.9em;}
-th,td{border-bottom:1px solid #c8bfa8;padding:0.3em 0.4em;text-align:left;}`;
+  const css = `:root{color-scheme:light dark;}
+[hidden]{display:none!important;}
+body{font-family:Georgia,"Caladea",serif;line-height:1.58;margin:1em;}
+em em.work-title{font-style:normal;}
+a,a:link,a:visited{color:#1b2a4a;text-decoration:underline;}
+a.note-backlink{text-decoration:none;font-style:normal;margin-left:0.25em;}
+h1,h2,h3{page-break-after:avoid;break-after:avoid;color:#1b2a4a;font-weight:normal;}
+h1{border-bottom:1px solid #d4c8b4;padding-bottom:0.25em;}
+h2{margin-top:1.5em;}
+h3.bio-subhead{font-size:0.86em;letter-spacing:0.09em;text-transform:uppercase;margin-top:1.2em;}
+h3.idx-letter{font-size:1.02em;font-weight:bold;border-bottom:1px solid #d4c8b4;margin-top:1em;margin-bottom:0.35em;}
+p.bio-opening::first-letter{float:left;font-size:2.65em;line-height:0.84;padding-right:0.12em;padding-top:0.04em;color:#1b2a4a;}
+p.bio-opening::after{content:"";display:block;clear:left;}
+.kicker{color:#7a5c30;font-size:0.78em;letter-spacing:0.18em;text-transform:uppercase;}
+.subtitle,.section-sub,.lifespan{color:#5c5549;font-style:italic;margin-top:-0.25em;}
+.copyright-leaf,.vital-box,.chapter-roster{background:#f3efe6;color:#1a1d23;padding:0.85em 1.1em;border:1px solid #c8c1b4;font-size:0.9em;list-style:none;margin:1em 0;}
+.roster-list{margin:0.4em 0 0;padding-left:1.3em;}
+.bio-quote{border-left:2px solid #b08d57;padding-left:0.9em;margin-left:0.6em;color:#5c5549;font-style:italic;}
+.cite-ref{font-size:0.75em;line-height:0;}
+.fig-callout,.idx-mentions,.ext-url{color:#5c5549;font-style:italic;font-size:0.9em;}
+figure{clear:both;background:#f3efe6;color:#1a1d23;border:1px solid #c8c1b4;padding:0.75em;margin:1em 0;text-align:center;page-break-inside:avoid;break-inside:avoid;}
+figure.cover-figure{padding:0;border:none;background:transparent;margin:0;}
+figure img{max-width:100%;max-height:72vh;width:auto;height:auto;}
+figure.svg-plate img{display:block;width:100%;max-width:100%;height:auto;max-height:82vh;object-fit:contain;margin:0 auto;box-sizing:border-box;background:#fcf9f2;padding:4px;border-radius:2px;}
+figcaption{font-size:0.86em;color:#4f483d;margin-top:0.45em;text-align:left;}
+.crest-icon{width:22px;height:22px;vertical-align:middle;}
+.atlas-stop{display:inline-block;background:#1b2a4a;color:#fcf9f2;padding:0.05em 0.42em;border-radius:2px;font-weight:bold;font-size:0.82em;}
+.badge{display:inline-block;font-size:0.74em;letter-spacing:0.08em;text-transform:uppercase;padding:0.1em 0.42em;white-space:nowrap;}
+.badge-confirmed{background:#eef3ef;color:#204237;border-bottom:1.5px solid #2d5a4c;}
+.badge-inferred{background:#f6f0e4;color:#6e4e1b;border-bottom:1.5px solid #9c712b;}
+.badge-possible{background:#f6ece8;color:#6e3622;border-bottom:1.5px solid #8c4a32;}
+.mono{font-family:monospace;font-size:0.88em;}
+.num{text-align:right;font-family:monospace;}
+table{width:100%;border-collapse:collapse;margin:0.85em 0;font-size:0.9em;}
+th,td{border-bottom:1px solid #e5dec9;padding:0.32em 0.4em;text-align:left;vertical-align:top;}
+.endnotes-list li,.gazetteer-list li,.stub-sources li{margin-bottom:0.55em;}
+.index-list{list-style:none;padding-left:0;}
+.index-list li{padding-left:1.2em;text-indent:-1.2em;margin-bottom:0.25em;}
+@media (prefers-color-scheme:dark){h1,h2,h3,p.bio-opening::first-letter{color:#e6cc96;}h1,h3.idx-letter{border-bottom-color:#3a4356;}a,a:link,a:visited,a.ext-url,a.fig-callout{color:#e2be78;}.kicker{color:#dfc084;}.subtitle,.section-sub,.lifespan,.bio-quote,.fig-callout,.idx-mentions,figcaption{color:#cbc3b4;}.copyright-leaf,.vital-box,.chapter-roster,figure{background:#1d2330;color:#ebe6dc;border-color:#3a4356;}.atlas-stop{border:1px solid #6b768e;}.badge-confirmed{background:#1c332b;color:#bfe3d4;border-bottom-color:#4fa385;}.badge-inferred{background:#362b18;color:#f0d7a8;border-bottom-color:#c89845;}.badge-possible{background:#382019;color:#f2c4b6;border-bottom-color:#c46d50;}th,td{border-bottom-color:#2e3646;}}`;
 
   const entries: ZipEntry[] = [
     { name: 'mimetype', data: UTF8_ENCODER.encode('application/epub+zip'), storeOnly: true },
@@ -292,12 +1489,17 @@ th,td{border-bottom:1px solid #c8bfa8;padding:0.3em 0.4em;text-align:left;}`;
       name: `OEBPS/${ch.href}`,
       data: UTF8_ENCODER.encode(ch.xhtml),
     })),
+    ...assetItems.map((asset) => ({
+      name: `OEBPS/${asset.href}`,
+      data: asset.bytes,
+    })),
   ];
 
   return {
-    bytes: buildStoredZip(entries),
+    bytes: buildEpubZip(entries, options?.deflateRaw),
     filename: `${slugify(ir.familyName)}-archival-book.epub`,
     chapterCount: chapters.length,
+    embeddedImageCount: assetItems.length,
     contentHash: ir.contentHash,
   };
 }

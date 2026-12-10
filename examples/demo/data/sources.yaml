@@ -14,15 +14,15 @@
   url: https://archive.org/details/historyoftownofh02hing
 
 - id: src_scituate_vital_1686
-  citation: Vital Records of Scituate, Massachusetts, to the Year 1850, Vol. I (Births) & Vol. II (Marriages and Deaths)
+  citation: "Vital Records of Scituate, Massachusetts, to the Year 1850, Vol. I (Births) & Vol. II (Marriages and Deaths) (Boston: New England Historic Genealogical Society, 1909)"
   author: New England Historic Genealogical Society
-  publisher: NEHGS, Boston (1909)
+  publisher: New England Historic Genealogical Society, Boston
   source_type: vital_record
   repository: New England Historic Genealogical Society
   url: https://archive.org/details/vitalrecordsofsc01scit
 
 - id: src_berks_probate_1736
-  citation: Philadelphia County, Pennsylvania Will Book E, p. 370 (Will of Mordecai Lincoln of Amity/Exeter, proved 7 June 1736)
+  citation: Philadelphia County, Pennsylvania, Will Book E, p. 370 (Will of Mordecai Lincoln of Amity/Exeter, proved 7 June 1736)
   author: Register of Wills, Philadelphia County
   publisher: Pennsylvania Historical and Museum Commission
   source_type: probate_record
@@ -36,21 +36,21 @@
   repository: Library of Virginia, Richmond
 
 - id: src_jefferson_probate_1786
-  citation: Jefferson County, Kentucky Will Book 1, p. 25 (Appraisement of the Estate of Capt. Abraham Lincoln, 1788)
+  citation: Jefferson County, Kentucky, Will Book 1, p. 25 (Appraisement of the Estate of Capt. Abraham Lincoln, 1788)
   author: Jefferson County Court
   publisher: Kentucky Department for Libraries and Archives
   source_type: probate_record
   repository: Jefferson County Courthouse, Louisville, Kentucky
 
 - id: src_washington_marriage_1806
-  citation: Washington County, Kentucky Marriage Bond and Minister’s Return (Thomas Lincoln and Nancy Hanks, 12 June 1806, the Reverend Jesse Head)
+  citation: Washington County, Kentucky, Marriage Bond and Minister’s Return (Thomas Lincoln and Nancy Hanks, 12 June 1806, the Reverend Jesse Head)
   author: Washington County Clerk
   publisher: Kentucky Department for Libraries and Archives
   source_type: vital_record
   repository: Washington County Courthouse, Springfield, Kentucky
 
 - id: src_hanks_research_1899
-  citation: William E. Barton, The Paternity of Abraham Lincoln (1920) & Caroline Hanks Hitchcock, Nancy Hanks (1899)
+  citation: "William E. Barton, The Paternity of Abraham Lincoln (New York: George H. Doran Company, 1920), and Caroline Hanks Hitchcock, Nancy Hanks: The Story of Abraham Lincoln’s Mother (New York: Doubleday & McClure Co., 1899)"
   author: William E. Barton
   publisher: George H. Doran Company, New York
   source_type: compiled_genealogy
@@ -58,7 +58,7 @@
   url: https://archive.org/details/paternityofabrah00bart
 
 - id: src_fayette_history_1882
-  citation: William Henry Perrin, History of Fayette County, Kentucky (1882), Todd Family Biographical Register
+  citation: "William Henry Perrin, History of Fayette County, Kentucky (Chicago: O. L. Baskin & Co., 1882), Todd Family Biographical Register"
   author: William Henry Perrin
   publisher: O. L. Baskin & Co., Chicago
   source_type: county_history
@@ -70,10 +70,10 @@
   author: U.S. Bureau of the Census
   publisher: National Archives and Records Administration (M33, Roll 14)
   source_type: census
-  repository: National Archives (NARA)
+  repository: National Archives (NARA), Washington, D.C.
 
 - id: src_sangamon_marriage_1842
-  citation: Sangamon County, Illinois Marriage Register, Vol. 2 (4 November 1842), Abraham Lincoln and Mary Todd
+  citation: Sangamon County, Illinois, Marriage Register, Vol. 2 (4 November 1842), Abraham Lincoln and Mary Todd
   author: Sangamon County Clerk
   publisher: Illinois State Archives
   source_type: vital_record
@@ -81,18 +81,18 @@
 
 - id: src_nara_patent_6469
   citation: U.S. Patent No. 6,469, “Manner of Buoying Vessels,” Abraham Lincoln (22 May 1849), NARA NAID 2524934 (RG 241, Selected Patent Files)
-  author: Abraham Lincoln & U.S. Patent Office
+  author: U.S. Patent Office
   publisher: National Archives and Records Administration (RG 241, Series NAID 1122319)
   source_type: federal_record
   repository: National Archives (NARA), Washington, D.C.
   url: https://catalog.archives.gov/id/2524934
 
 - id: src_census_1850_springfield
-  citation: 1850 U.S. Federal Census, Springfield, Sangamon County, Illinois, p. 129A, family 375
+  citation: 1850 U.S. Federal Census, Springfield, Sangamon County, Illinois, p. 129A, family 375, Abraham Lincoln household
   author: U.S. Bureau of the Census
   publisher: National Archives and Records Administration (M432, Roll 127)
   source_type: census
-  repository: National Archives (NARA)
+  repository: National Archives (NARA), Washington, D.C.
 
 - id: src_lincoln_autobiography_1859
   citation: Abraham Lincoln, Autobiographical Sketch Prepared for Jesse W. Fell (20 December 1859)
@@ -111,11 +111,11 @@
   url: https://www.loc.gov/collections/abraham-lincoln-papers/
 
 - id: src_census_1860_springfield
-  citation: 1860 U.S. Federal Census, Springfield, Sangamon County, Illinois, p. 113, dwelling 827
+  citation: 1860 U.S. Federal Census, Springfield, Sangamon County, Illinois, p. 113, dwelling 827, Abraham Lincoln household
   author: U.S. Bureau of the Census
   publisher: National Archives and Records Administration (M653, Roll 226)
   source_type: census
-  repository: National Archives (NARA)
+  repository: National Archives (NARA), Washington, D.C.
 
 - id: src_nara_emancipation_1863
   citation: Emancipation Proclamation (1 January 1863), NARA NAID 299998 (RG 11, General Records of the U.S. Government, Presidential Proclamations)
@@ -154,14 +154,14 @@
   author: U.S. Bureau of the Census
   publisher: National Archives and Records Administration (M593, Roll 198)
   source_type: census
-  repository: National Archives (NARA)
+  repository: National Archives (NARA), Washington, D.C.
 
 - id: src_census_1880_iowa_harlan
   citation: 1880 U.S. Federal Census, Mount Pleasant, Henry County, Iowa, James Harlan household (ED 95)
   author: U.S. Bureau of the Census
   publisher: National Archives and Records Administration (T9, Roll 344)
   source_type: census
-  repository: National Archives (NARA)
+  repository: National Archives (NARA), Washington, D.C.
 
 - id: src_nara_beckwith_1954
   citation: Photograph of President Dwight D. Eisenhower Meeting Robert Todd Lincoln Beckwith (1954), NARA NAID 674693185 (RG 79, National Park Service White House Albums)

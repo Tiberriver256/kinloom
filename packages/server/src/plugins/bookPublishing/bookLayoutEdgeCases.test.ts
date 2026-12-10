@@ -915,7 +915,7 @@ describe('Back-matter edge cases: caption splitting, single-page/oversized gazet
       'Last Will and Testament of Edward Gilman of Exeter in Old Norfolk County; proved before county magistrates and recorded in probate folio 48'
     );
     expect(semiSplit.title).toContain('Last Will and Testament');
-    expect(semiSplit.context).toContain('proved before county magistrates');
+    expect(semiSplit.context).toContain('Proved before county magistrates');
 
     const periodSplit = splitArchivalPlateCaption(
       'St. Andrew Parish Churchyard in Hingham, Co. Norfolk, c. 1635. Exterior stone nave where Robert Lincoln and Edward Gilman families worshipped before emigration.'

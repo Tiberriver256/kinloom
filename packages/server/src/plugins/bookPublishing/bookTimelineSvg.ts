@@ -176,10 +176,35 @@ function compactMiddleGivenNames(cleanName: string): string {
 }
 
 /**
+ * Compresses all given names to initials (e.g. "Robert Todd Lincoln" -> "R. T. Lincoln")
+ * as a narrow-canvas right-side fallback before flipping labels leftward across older generations.
+ */
+function initialedGivenNames(cleanName: string): string {
+  const parts = cleanName.trim().split(/\s+/).filter(Boolean);
+  if (parts.length < 2) {
+    return cleanName;
+  }
+  let endIdx = parts.length - 1;
+  if (/^(?:Jr\.?|Sr\.?|II|III|IV|V)$/i.test(parts[endIdx] ?? '') && endIdx >= 2) {
+    endIdx -= 1;
+  }
+  const givenParts = parts.slice(0, endIdx);
+  if (givenParts.some((tok) => NOBILIARY_PARTICLES_RE.test(tok))) {
+    return compactMiddleGivenNames(cleanName);
+  }
+  const initials = givenParts.map((tok) => {
+    const cleanTok = tok.replace(/^[“"‘']+|[”"’']+$/g, '');
+    const ch = [...cleanTok][0];
+    return ch ? `${ch}.` : tok;
+  });
+  return [...initials, ...parts.slice(endIdx)].join(' ');
+}
+
+/**
  * Formats a lineage branch label for timeline legends by stripping parenthetical year spans
  * cleanly (e.g. "Lincoln Line (1622–1985)" -> "Lincoln Line") and truncating on word boundaries.
  */
-function formatTimelineBranchLegendLabel(rawLabel: string, maxChars = 16): string {
+function formatTimelineBranchLegendLabel(rawLabel: string, maxChars = 24): string {
   const stripped = typographize(rawLabel)
     .replace(/\s*\([^)]*\)\s*$/, '')
     .replace(/\s*\([^)]*$/, '')
@@ -188,7 +213,11 @@ function formatTimelineBranchLegendLabel(rawLabel: string, maxChars = 16): strin
   if (base.length <= maxChars) {
     return base;
   }
-  const cut = base.slice(0, Math.max(1, maxChars - 1));
+  const withoutSuffix = base.replace(/\s+(?:Line|Branch|Lineage|Family)$/i, '').trim();
+  if (withoutSuffix.length <= maxChars) {
+    return withoutSuffix;
+  }
+  const cut = withoutSuffix.slice(0, Math.max(1, maxChars - 1));
   const lastSpace = cut.lastIndexOf(' ');
   const wordSafe = lastSpace >= Math.floor(maxChars * 0.5) ? cut.slice(0, lastSpace) : cut;
   return `${wordSafe.replace(/[,;:\s&]+$/, '')}…`;
@@ -291,19 +320,27 @@ export function renderBookTimelineSvg(
   const xOf = (year: number): number => plotLeft + ((year - minYear) / span) * plotW;
 
   type LabelPlacement = 'left' | 'right' | 'center';
-  const trackEnds: number[] = Array.from({ length: maxTracks }, () => -Infinity);
-  const placed: Array<
-    (typeof dated)[number] & {
-      track: number;
-      x1: number;
-      x2: number;
-      labelText: string;
-      labelWidthPt: number;
-      placement: LabelPlacement;
-    }
-  > = [];
+  interface MeasuredCandidate {
+    readonly item: (typeof dated)[number];
+    readonly x1: number;
+    readonly x2: number;
+    readonly labelText: string;
+    readonly labelWidthPt: number;
+    readonly placement: LabelPlacement;
+    readonly blockStart: number;
+    readonly blockEnd: number;
+    readonly priority: number;
+  }
 
-  for (const item of dated) {
+  const featuredIds = new Set<string>();
+  for (const pair of siteConfig?.featuredKinshipPairs ?? []) {
+    if (pair.fromId) featuredIds.add(pair.fromId);
+    if (pair.toId) featuredIds.add(pair.toId);
+  }
+  const earliestDatedStart = dated[0]?.start ?? rawMin;
+  const latestDatedEnd = rawMax;
+
+  const measuredCandidates: MeasuredCandidate[] = dated.map((item) => {
     const x1 = xOf(item.start);
     const x2 = Math.max(x1 + 8, xOf(item.end));
     const isMononym = !item.name.includes(' ');
@@ -318,12 +355,15 @@ export function renderBookTimelineSvg(
 
     const fullDisplayLabel = formatWithSuffix(item.name);
     const compactDisplayLabel = formatWithSuffix(compactMiddleGivenNames(item.name));
+    const initialedDisplayLabel = formatWithSuffix(initialedGivenNames(item.name));
     const fullW = estimateSerifWidthPt(fullDisplayLabel, 6.5);
     const compactW = estimateSerifWidthPt(compactDisplayLabel, 6.5);
+    const initialedW = estimateSerifWidthPt(initialedDisplayLabel, 6.5);
 
     const rightAvail = safeLabelRight - (x2 + 4);
     const leftAvail = x1 - 4 - safeLabelLeft;
     const barSpanW = x2 - x1;
+    const isLateEraBar = item.start >= minYear + span * 0.66;
 
     let displayLabel = fullDisplayLabel;
     let placement: LabelPlacement = 'right';
@@ -331,14 +371,30 @@ export function renderBookTimelineSvg(
     if (rightAvail >= fullW) {
       displayLabel = fullDisplayLabel;
       placement = 'right';
-    } else if (leftAvail >= fullW) {
-      displayLabel = fullDisplayLabel;
-      placement = 'left';
     } else if (rightAvail >= compactW) {
       displayLabel = compactDisplayLabel;
       placement = 'right';
+    } else if (rightAvail >= initialedW) {
+      displayLabel = initialedDisplayLabel;
+      placement = 'right';
+    } else if (isLateEraBar && !item.openEnd && barSpanW >= initialedW + 7) {
+      displayLabel = barSpanW >= compactW + 16 ? compactDisplayLabel : initialedDisplayLabel;
+      placement = 'center';
+    } else if (isLateEraBar && leftAvail >= initialedW) {
+      // Late-era bars (e.g. 1904-1985 Beckwith) prefer compact/initialed left labels so they don't project 100+ years into crowded mid-19th-century lanes
+      displayLabel =
+        !isNarrowCanvas && compactW <= 76 && leftAvail >= compactW
+          ? compactDisplayLabel
+          : initialedDisplayLabel;
+      placement = 'left';
+    } else if (leftAvail >= fullW) {
+      displayLabel = fullDisplayLabel;
+      placement = 'left';
     } else if (leftAvail >= compactW) {
       displayLabel = compactDisplayLabel;
+      placement = 'left';
+    } else if (leftAvail >= initialedW) {
+      displayLabel = initialedDisplayLabel;
       placement = 'left';
     } else if (!item.openEnd && Math.max(leftAvail, rightAvail) < 56 && barSpanW >= fullW + 24) {
       displayLabel = fullDisplayLabel;
@@ -357,24 +413,137 @@ export function renderBookTimelineSvg(
     const blockStart = placement === 'left' ? Math.max(plotLeft, x1 - haloPad) : x1;
     const blockEnd = placement === 'right' ? Math.min(plotRight, x2 + haloPad) : x2;
 
-    let chosen = -1;
-    for (let t = 0; t < maxTracks; t += 1) {
-      if ((trackEnds[t] ?? -Infinity) + 7 <= blockStart) {
-        chosen = t;
-        break;
+    const lg = (item.person.lineage_group ?? '').toLowerCase();
+    let priority = 0;
+    if (/direct|pivot|focal|nuclear|president/i.test(lg)) priority += 44;
+    else if (/descendant_spouse/i.test(lg)) priority += 34;
+    else if (/descendant/i.test(lg)) priority += 32;
+    else if (/ancestor|patriarch/i.test(lg)) priority += 22;
+    if (featuredIds.has(item.person.id)) priority += 28;
+    if (item.start === earliestDatedStart) priority += 22;
+    if (item.end === latestDatedEnd) priority += 46;
+    if (
+      item.person.portrait_url ||
+      (item.person as { portrait_media_id?: string | null }).portrait_media_id
+    ) {
+      priority += 18;
+    }
+    if (/descendant/i.test(lg) && item.end - item.start >= 70) {
+      priority += 24;
+    }
+    if (!item.approxStart && !item.approxEnd) priority += 10;
+
+    return {
+      item,
+      x1,
+      x2,
+      labelText: displayLabel,
+      labelWidthPt,
+      placement,
+      blockStart,
+      blockEnd,
+      priority,
+    };
+  });
+
+  type PlacedTimelineBar = (typeof dated)[number] & {
+    track: number;
+    x1: number;
+    x2: number;
+    labelText: string;
+    labelWidthPt: number;
+    placement: LabelPlacement;
+  };
+
+  /**
+   * Deterministic monotonic chronological track allocator shared by BOTH candidate admission (Phase A)
+   * and final rendering (Phase B):
+   * 1. Every admitted candidate is guaranteed to fit in the final layout (zero Phase-A -> Phase-B silent drops).
+   * 2. Within every horizontal column index `c = lane.length` (`0` = left staircase, `1` = second staircase,
+   *    `2` = third staircase), track indices strictly increase (`t > lastTrackByCol[c]`), making vertical
+   *    chronological inversions mathematically impossible across all trims.
+   */
+  const tryAllocateChronologicalTracks = (
+    subset: readonly MeasuredCandidate[]
+  ): PlacedTimelineBar[] | null => {
+    const chrono = [...subset].sort((a, b) => a.item.start - b.item.start || a.item.end - b.item.end);
+    const lanes: Array<Array<{ readonly s: number; readonly e: number }>> = Array.from(
+      { length: maxTracks },
+      () => []
+    );
+    const lastTrackByCol: number[] = [];
+    const out: PlacedTimelineBar[] = [];
+
+    for (const cand of chrono) {
+      const minAllowedTrack = cand.item.start > earliestDatedStart + 40 ? 1 : 0;
+      let chosen = -1;
+      let bestCol = Number.POSITIVE_INFINITY;
+      for (let t = minAllowedTrack; t < maxTracks; t += 1) {
+        const lane = lanes[t];
+        if (!lane) continue;
+        const colIdx = lane.length;
+        const minTrackForCol = (lastTrackByCol[colIdx] ?? -1) + 1;
+        if (t < minTrackForCol) continue;
+        const collides = lane.some((seg) => !(cand.blockEnd + 7 <= seg.s || cand.blockStart >= seg.e + 7));
+        if (!collides) {
+          // Prefer continuing the active leftmost column wave when starting near its cursor, else earliest track
+          if (colIdx < bestCol) {
+            bestCol = colIdx;
+            chosen = t;
+            if (colIdx === 0) break;
+          }
+        }
+      }
+      if (chosen === -1) {
+        return null;
+      }
+      const targetLane = lanes[chosen];
+      const assignedCol = targetLane ? targetLane.length : 0;
+      targetLane?.push({ s: cand.blockStart, e: cand.blockEnd });
+      lastTrackByCol[assignedCol] = chosen;
+      out.push({
+        ...cand.item,
+        track: chosen,
+        x1: cand.x1,
+        x2: cand.x2,
+        labelText: cand.labelText,
+        labelWidthPt: cand.labelWidthPt,
+        placement: cand.placement,
+      });
+    }
+    return out;
+  };
+
+  // Phase A + B unified: iterative branch-balanced selection verified directly by `tryAllocateChronologicalTracks`
+  const selectedCands: MeasuredCandidate[] = [];
+  const selectedIds = new Set<string>();
+  const rejectedIds = new Set<string>();
+  const branchSelectedCount = new Map<string, number>();
+  let placed: PlacedTimelineBar[] = [];
+
+  while (selectedIds.size + rejectedIds.size < measuredCandidates.length) {
+    let bestCand: MeasuredCandidate | null = null;
+    let bestScore = -Infinity;
+    for (const cand of measuredCandidates) {
+      const pid = cand.item.person.id;
+      if (selectedIds.has(pid) || rejectedIds.has(pid)) continue;
+      const bCount = branchSelectedCount.get(cand.item.color) ?? 0;
+      const branchAdjust = bCount === 0 ? 55 : -Math.min(45, bCount * 6);
+      const score = cand.priority + branchAdjust;
+      if (score > bestScore || (score === bestScore && bestCand && cand.item.start < bestCand.item.start)) {
+        bestScore = score;
+        bestCand = cand;
       }
     }
-    if (chosen !== -1) {
-      trackEnds[chosen] = blockEnd;
-      placed.push({
-        ...item,
-        track: chosen,
-        x1,
-        x2,
-        labelText: displayLabel,
-        labelWidthPt,
-        placement,
-      });
+    if (!bestCand) break;
+    const trial = tryAllocateChronologicalTracks([...selectedCands, bestCand]);
+    if (trial) {
+      selectedCands.push(bestCand);
+      selectedIds.add(bestCand.item.person.id);
+      branchSelectedCount.set(bestCand.item.color, (branchSelectedCount.get(bestCand.item.color) ?? 0) + 1);
+      placed = trial;
+    } else {
+      rejectedIds.add(bestCand.item.person.id);
     }
   }
 
@@ -506,6 +675,7 @@ export function renderBookTimelineSvg(
           : `<rect x="${item.x1.toFixed(1)}" y="${(y - barH / 2).toFixed(1)}" width="${(item.x2 - item.x1).toFixed(1)}" height="${barH.toFixed(1)}" rx="1.4" fill="${item.color}" opacity="${item.approxStart || item.approxEnd ? '0.74' : '0.94'}" />`
       }
       <rect x="${haloX.toFixed(1)}" y="${(y - 4.6).toFixed(1)}" width="${haloW.toFixed(1)}" height="8.6" rx="1.2" fill="${PAPER}" opacity="${item.placement === 'center' ? '0.96' : '0.94'}" />
+      ${item.placement === 'center' ? `<line x1="${item.x1.toFixed(1)}" y1="${(y + 3.3).toFixed(1)}" x2="${item.x2.toFixed(1)}" y2="${(y + 3.3).toFixed(1)}" stroke="${item.color}" stroke-width="0.75" opacity="0.52" />` : ''}
       <text x="${labelX.toFixed(1)}" y="${(y + 2.2).toFixed(1)}" text-anchor="${anchor}" font-family="${SERIF_FONT}" font-size="6.5" fill="${INK_DARK}">${escapeXml(item.labelText)}</text>
     </g>`;
   });
@@ -534,10 +704,34 @@ export function renderBookTimelineSvg(
   const concHaloW = Math.min(plotW - 4, concLabel.length * 3.74 + 5);
 
   const legendItems = branchLegend.slice(0, 4);
-  const legendSpacing = isNarrowCanvas ? 77 : width >= 580 ? 96 : 90;
-  const legendMaxChars = isNarrowCanvas ? 12 : width >= 580 ? 17 : 15;
-  const legendStartX = Math.max(plotLeft, plotRight - legendItems.length * legendSpacing + 6);
-  const legendY = isNarrowCanvas ? 11 : 9.5;
+  const legendFontPt = isNarrowCanvas ? 6.1 : 6.4;
+  const legendGap = isNarrowCanvas ? 8.5 : 15;
+  let formattedLegend = legendItems.map((item) => {
+    const text = formatTimelineBranchLegendLabel(item.label, 24);
+    const estW = 9.0 + estimateSerifWidthPt(text, legendFontPt);
+    return { color: item.color, text, estW };
+  });
+  let totalLegendW =
+    formattedLegend.reduce((sum, it) => sum + it.estW, 0) +
+    Math.max(0, formattedLegend.length - 1) * legendGap;
+  if (totalLegendW > plotW) {
+    formattedLegend = legendItems.map((item) => {
+      const text = formatTimelineBranchLegendLabel(item.label, isNarrowCanvas ? 13 : 20);
+      const estW = 9.0 + estimateSerifWidthPt(text, legendFontPt);
+      return { color: item.color, text, estW };
+    });
+    totalLegendW =
+      formattedLegend.reduce((sum, it) => sum + it.estW, 0) +
+      Math.max(0, formattedLegend.length - 1) * legendGap;
+  }
+  const legendStartX = Math.max(plotLeft, plotRight - totalLegendW);
+  const legendY = isNarrowCanvas ? 12.8 : 11.4;
+  let legendCursorX = 0;
+  const legendNodes = formattedLegend.map((it) => {
+    const node = `<rect x="${legendCursorX.toFixed(1)}" y="-5.5" width="7" height="3.8" rx="1" fill="${it.color}" /><text x="${(legendCursorX + 9.0).toFixed(1)}" y="-1.8" font-family="${SERIF_FONT}" font-size="${legendFontPt}" fill="${INK_MUTED}">${escapeXml(it.text)}</text>`;
+    legendCursorX += it.estW + legendGap;
+    return node;
+  });
 
   return `<svg class="book-timeline-svg" viewBox="0 0 ${width} ${height}" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Synoptic family lifespan timeline">
     <rect x="0" y="0" width="${width}" height="${height}" fill="${PAPER}" />
@@ -549,16 +743,10 @@ export function renderBookTimelineSvg(
     <line x1="${plotLeft}" y1="${sparkBottom}" x2="${plotRight}" y2="${sparkBottom}" stroke="${RULE}" stroke-width="0.6" />
     <path d="${areaPath}" fill="${INK_NAVY}" opacity="0.14" />
     <path d="${linePath}" fill="none" stroke="${INK_NAVY}" stroke-width="1.05" />
-    <rect x="${(plotLeft - 1.5).toFixed(1)}" y="${(sparkTop - 0.8).toFixed(1)}" width="${concHaloW.toFixed(1)}" height="8.8" rx="1.2" fill="${PAPER}" opacity="0.94" />
-    <text x="${plotLeft}" y="${sparkTop + 6.2}" font-family="${MONO_FONT}" font-size="6.2" fill="${INK_MUTED}">${concLabel}</text>
+    <rect x="${(plotLeft + 2.5).toFixed(1)}" y="${(sparkTop - 0.8).toFixed(1)}" width="${Math.min(plotW - 8, concHaloW).toFixed(1)}" height="8.8" rx="1.2" fill="${PAPER}" opacity="0.94" />
+    <text x="${(plotLeft + 4.5).toFixed(1)}" y="${sparkTop + 6.2}" font-family="${MONO_FONT}" font-size="6.2" fill="${INK_MUTED}">${concLabel}</text>
     <g transform="translate(${legendStartX.toFixed(1)}, ${legendY})">
-      ${legendItems
-        .map(
-          (item, idx) =>
-            `<rect x="${idx * legendSpacing}" y="-5.5" width="7" height="3.8" rx="1" fill="${item.color}" /><text x="${idx * legendSpacing + 10}" y="-1.8" font-family="${SERIF_FONT}" font-size="6.4" fill="${INK_MUTED}">${escapeXml(formatTimelineBranchLegendLabel(item.label, legendMaxChars))}</text>`
-        )
-        .join('')}
+      ${legendNodes.join('')}
     </g>
-    <rect x="0.5" y="0.5" width="${width - 1}" height="${height - 1}" fill="none" stroke="#1A1D23" stroke-width="0.75" stroke-opacity="0.10" />
   </svg>`;
 }

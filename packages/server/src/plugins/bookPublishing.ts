@@ -13,10 +13,16 @@ export {
   buildBookBackendContext,
   createBookBackendControlPlaneRoutes,
 } from './bookPublishing/backendControlPlane.js';
+export { parseImageBytesDimensions } from './bookPublishing/bookDataModel.js';
 export { type CompileBookIrOptions, compileBookIr } from './bookPublishing/bookIrCompiler.js';
 export { compileArchivalBook, renderBookCoverHtml } from './bookPublishing/compiler.js';
 export { type CompiledBookEpub, compileArchivalBookEpub } from './bookPublishing/epubEngine.js';
-export { type CompiledIrEpub, emitEpubFromBookIr } from './bookPublishing/epubFromIr.js';
+export {
+  type CompiledIrEpub,
+  type EpubEmitOptions,
+  type EpubResolvedMediaAsset,
+  emitEpubFromBookIr,
+} from './bookPublishing/epubFromIr.js';
 export {
   BARCODE_HEIGHT_IN,
   BARCODE_INSET_IN,
@@ -178,7 +184,10 @@ export {
   emitTypstVolumeFromIr,
   escapeTypst,
   escapeTypstString,
+  parseTypstPageMapEntries,
+  resolvePedigreeSvgTokens,
   type TypstEmitOptions,
+  type TypstPageMapEntry,
 } from './bookPublishing/typstEmitter.js';
 export {
   type BookVolumePlan,
