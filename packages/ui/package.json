@@ -65,10 +65,10 @@
     "@kinloom/tokens": "^0.154.0",
     "@openhistoricalmap/maplibre-gl-dates": "^2.0.0",
     "@xstate/react": "^6.1.0",
-    "maplibre-gl": "^6.20.0",
+    "maplibre-gl": "^6.21.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "react-router-dom": "^7.18.7",
-    "xstate": "^5.33.4"
+    "xstate": "^5.33.5"
   }
 }
