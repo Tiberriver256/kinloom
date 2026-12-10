@@ -142,6 +142,19 @@ function formatPersonRange(people: readonly BookIrPersonDossier[]): string {
   return `${first.displayName} to ${last.displayName}`;
 }
 
+function resolveMediaPersonIds(med: MediaItem): string[] {
+  const out: string[] = [];
+  if (med.person_id) {
+    out.push(med.person_id);
+  }
+  for (const pid of med.person_ids ?? []) {
+    if (pid && !out.includes(pid)) {
+      out.push(pid);
+    }
+  }
+  return out;
+}
+
 /**
  * Partitions chapters into print-safe volumes without EVER truncating or splitting
  * a single person's biography. Handles 0 people, 1 person, 5,000+ people, and
@@ -353,12 +366,11 @@ export async function compileBookIr(params: {
 
   const mediaByPerson = new Map<string, MediaItem[]>();
   for (const med of redacted.media) {
-    if (!med.person_id) {
-      continue;
+    for (const pid of resolveMediaPersonIds(med)) {
+      const list = mediaByPerson.get(pid) ?? [];
+      list.push(med);
+      mediaByPerson.set(pid, list);
     }
-    const list = mediaByPerson.get(med.person_id) ?? [];
-    list.push(med);
-    mediaByPerson.set(med.person_id, list);
   }
 
   const parentsByPerson = new Map<string, string[]>();
@@ -411,6 +423,7 @@ export async function compileBookIr(params: {
   const includedPeople = branchFilter
     ? redacted.people.filter((p) => (p.lineage_group ?? '').toLowerCase() === branchFilter)
     : redacted.people;
+  const includedPersonIdSet = new Set(includedPeople.map((p) => p.id));
 
   // Group into chapters by lineage_group, ordered chronologically inside each chapter
   const branchLabelById = new Map<string, string>();
@@ -429,7 +442,29 @@ export async function compileBookIr(params: {
   );
 
   const placePeopleCount = new Map<string, Set<string>>();
+  const seenPlateIds = new Set<string>();
   const allPhotoPlates: BookIrMediaItem[] = [];
+
+  const registerPhotoPlate = (med: MediaItem, fallbackTitle: string): void => {
+    if (
+      med.kind === 'portrait' ||
+      med.kind === 'audio_oral_history' ||
+      med.kind === 'video_story' ||
+      seenPlateIds.has(med.id)
+    ) {
+      return;
+    }
+    seenPlateIds.add(med.id);
+    allPhotoPlates.push({
+      id: med.id,
+      file: med.file,
+      title: med.caption || fallbackTitle,
+      caption: med.caption ?? undefined,
+      dateLabel: med.date_edtf ? formatArchivalDate(med.date_edtf) : undefined,
+      placeName: undefined,
+      personIds: resolveMediaPersonIds(med),
+    });
+  };
 
   const chapters: BookIrChapter[] = sortedGroups.map(([groupKey, people], idx) => {
     const sortedPeople = [...people].sort((a, b) => {
@@ -487,19 +522,16 @@ export async function compileBookIr(params: {
 
       const pMediaRaw = mediaByPerson.get(person.id) ?? [];
       const irMedia: BookIrMediaItem[] = pMediaRaw.map((med) => {
-        const item: BookIrMediaItem = {
+        registerPhotoPlate(med, person.full_name);
+        return {
           id: med.id,
           file: med.file,
           title: med.caption || person.full_name,
           caption: med.caption ?? undefined,
           dateLabel: med.date_edtf ? formatArchivalDate(med.date_edtf) : undefined,
           placeName: undefined,
-          personIds: [person.id],
+          personIds: resolveMediaPersonIds(med),
         };
-        if (med.kind !== 'portrait') {
-          allPhotoPlates.push(item);
-        }
-        return item;
       });
 
       const portrait = pMediaRaw.find((m) => m.kind === 'portrait');
@@ -546,6 +578,14 @@ export async function compileBookIr(params: {
       people: dossiers,
     };
   });
+
+  // Also include any unattached / place-level archival plates when unfiltered or matching included people
+  for (const med of redacted.media) {
+    const linked = resolveMediaPersonIds(med);
+    if (!branchFilter || linked.length === 0 || linked.some((id) => includedPersonIdSet.has(id))) {
+      registerPhotoPlate(med, familyName);
+    }
+  }
 
   // Register any remaining unreferenced sources so the Archive Source Directory is complete
   for (const src of redacted.sources) {

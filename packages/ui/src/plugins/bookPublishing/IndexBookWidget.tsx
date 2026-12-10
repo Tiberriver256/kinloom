@@ -2,15 +2,36 @@ import type React from 'react';
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useOptionalArchiveData } from '../../context/ArchiveDataContext.js';
-import type { UiBookMemberStatusResponse } from '../../lib/bookPublishingModel.js';
+import type { UiBookPrebuiltResponse } from '../../lib/bookBackendModel.js';
 import { cx } from '../../lib/cx.js';
 import styles from './BookPublishing.module.css';
 import { useBookPublishingContext } from './BookPublishingContext.js';
 
+interface WidgetAvailabilityState {
+  readonly available: boolean;
+  readonly estimatedPages?: number | undefined;
+}
+
+function resolvePrebuiltWidgetState(prebuilt: UiBookPrebuiltResponse | null): WidgetAvailabilityState | null {
+  const artifacts = prebuilt?.manifest?.artifacts;
+  if (!artifacts || artifacts.length === 0) {
+    return null;
+  }
+  const portraitPages = artifacts
+    .filter((a) => a.format === 'portrait-pdf' && a.kind === 'interior' && typeof a.pageCount === 'number')
+    .reduce((sum, a) => sum + (a.pageCount ?? 0), 0);
+  const anyInteriorPages = artifacts
+    .filter((a) => a.kind === 'interior' && typeof a.pageCount === 'number')
+    .reduce((sum, a) => sum + (a.pageCount ?? 0), 0);
+  const pages = portraitPages > 0 ? portraitPages : anyInteriorPages > 0 ? anyInteriorPages : undefined;
+  return { available: true, estimatedPages: pages };
+}
+
 /**
- * Compact IndexPage `indexWidgets` shelf strip surfacing PDF book download to signed-in family members.
- * Uses `?lite=1` readiness probing so it resolves in milliseconds without compiling book HTML or probing R2 caches.
- * Renders `null` when PDF rendering is not configured or the viewer cannot read the archive.
+ * Compact IndexPage `indexWidgets` shelf strip surfacing Family Book downloads to archive readers.
+ * Checks pre-built Typst backend manifests first (when supported) and falls back to `?lite=1`
+ * member readiness probing. Renders `null` when no book edition is available or the viewer
+ * cannot read the archive.
  */
 export const IndexBookWidget: React.FC = () => {
   const { client } = useBookPublishingContext();
@@ -22,45 +43,67 @@ export const IndexBookWidget: React.FC = () => {
     ? `${session.principal_kind}:${session.authenticated ? 'auth' : 'anon'}`
     : 'pending';
 
-  const [status, setStatus] = useState<UiBookMemberStatusResponse | null>(null);
+  const [widgetState, setWidgetState] = useState<WidgetAvailabilityState | null>(null);
 
   useEffect(() => {
-    if (!client.getMemberStatus) {
-      setStatus(null);
+    if (!client.getPrebuiltManifest && !client.getMemberStatus) {
+      setWidgetState(null);
       return undefined;
     }
     if (hasSessionLoader && sessionKey === 'pending') {
       return undefined;
     }
     if (hasSessionLoader && session?.principal_kind === 'anonymous' && canReadArchive === false) {
-      setStatus(null);
+      setWidgetState(null);
       return undefined;
     }
     const controller = new AbortController();
     let cancelled = false;
-    void client
-      .getMemberStatus({ signal: controller.signal, lite: true })
-      .then((res) => {
-        if (!cancelled) {
-          setStatus(res);
+
+    const probeAvailability = async (): Promise<void> => {
+      try {
+        if (client.getPrebuiltManifest) {
+          const prebuilt = await client.getPrebuiltManifest({ signal: controller.signal }).catch(() => null);
+          if (cancelled) {
+            return;
+          }
+          const resolvedPrebuilt = resolvePrebuiltWidgetState(prebuilt);
+          if (resolvedPrebuilt) {
+            setWidgetState(resolvedPrebuilt);
+            return;
+          }
         }
-      })
-      .catch(() => {
-        if (!cancelled) {
-          setStatus(null);
+        if (!client.getMemberStatus) {
+          if (!cancelled) {
+            setWidgetState(null);
+          }
+          return;
         }
-      });
+        const res = await client.getMemberStatus({ signal: controller.signal, lite: true });
+        if (!cancelled) {
+          setWidgetState(
+            res?.pdf_available ? { available: true, estimatedPages: res.readiness?.estimated_pages } : null
+          );
+        }
+      } catch {
+        if (!cancelled) {
+          setWidgetState(null);
+        }
+      }
+    };
+
+    void probeAvailability();
     return (): void => {
       cancelled = true;
       controller.abort();
     };
   }, [client, hasSessionLoader, sessionKey, session?.principal_kind, canReadArchive]);
 
-  if (!status?.pdf_available) {
+  if (!widgetState?.available) {
     return null;
   }
 
-  const pages = status.readiness?.estimated_pages;
+  const pages = widgetState.estimatedPages;
 
   return (
     <section

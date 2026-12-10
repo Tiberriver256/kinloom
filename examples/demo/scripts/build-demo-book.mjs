@@ -1,4 +1,6 @@
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import {
   compileArchive,
@@ -11,7 +13,14 @@ import {
   parsePlacesYaml,
   parseSourcesYaml,
 } from '@kinloom/core';
-import { compileArchivalBook, compileArchivalBookEpub, inspectPdfPrepress } from '@kinloom/server';
+import {
+  compileBookIr,
+  computeCoverDimensionsOffline,
+  emitEpubFromBookIr,
+  emitTypstCoverFromIr,
+  emitTypstVolumeFromIr,
+  inspectPdfPrepress,
+} from '@kinloom/server';
 
 const demoRoot = path.resolve(import.meta.dirname, '..');
 const dataDir = path.join(demoRoot, 'data');
@@ -19,7 +28,8 @@ const publicDir = path.join(demoRoot, 'public');
 const booksOutDir = path.join(publicDir, 'books');
 
 const GENERATED_AT_ISO = '2026-11-24T00:00:00.000Z';
-const TRIM_PRESET = 'us-letter-landscape';
+const LANDSCAPE_TRIM_PRESET = 'us-letter-landscape';
+const PORTRAIT_TRIM_PRESET = 'quarto-8.5x11';
 const BINDING = 'hardcover-casewrap-glossy';
 const PAPER_STOCK = '80lb-coated-white-color';
 
@@ -27,73 +37,47 @@ function readText(name) {
   return fs.readFileSync(path.join(dataDir, name), 'utf8');
 }
 
-function resolveMimeType(filePath) {
-  const ext = path.extname(filePath).toLowerCase();
-  if (ext === '.png') return 'image/png';
-  if (ext === '.webp') return 'image/webp';
-  if (ext === '.gif') return 'image/gif';
-  return 'image/jpeg';
-}
+function resolveTypstBinary() {
+  const candidates = [
+    process.env.KINLOOM_TYPST_BIN,
+    'typst',
+    path.join(os.homedir(), '.local', 'bin', 'typst'),
+    path.join(os.homedir(), '.typst', 'bin', 'typst'),
+    '/usr/local/bin/typst',
+  ].filter(Boolean);
 
-const dataUriCache = new Map();
-
-function inlineLocalMediaUrl(url) {
-  if (!url || !url.startsWith('/media/')) {
-    return url;
-  }
-  if (dataUriCache.has(url)) {
-    return dataUriCache.get(url);
-  }
-  const absPath = path.join(publicDir, url.slice(1));
-  if (!fs.existsSync(absPath)) {
-    dataUriCache.set(url, url);
-    return url;
-  }
-  const ext = path.extname(absPath).toLowerCase();
-  if (!['.jpg', '.jpeg', '.png', '.webp', '.gif'].includes(ext)) {
-    dataUriCache.set(url, url);
-    return url;
-  }
-  const b64 = fs.readFileSync(absPath).toString('base64');
-  const uri = `data:${resolveMimeType(absPath)};base64,${b64}`;
-  dataUriCache.set(url, uri);
-  return uri;
-}
-
-async function launchChromium() {
-  for (const specifier of ['playwright-core', 'playwright']) {
+  for (const bin of candidates) {
     try {
-      const mod = await import(specifier);
-      if (mod?.chromium && typeof mod.chromium.launch === 'function') {
-        return await mod.chromium.launch({ headless: true });
-      }
+      execFileSync(bin, ['--version'], { stdio: 'ignore' });
+      return bin;
     } catch {
-      // Try next Playwright package.
+      // Try next Typst binary candidate.
     }
   }
   throw new Error(
-    'Playwright Chromium is required to render the archival demo PDF book. Install via `npx playwright install chromium`.'
+    'Typst CLI (v0.13+) is required to build the archival demo PDF book. Install Typst or set KINLOOM_TYPST_BIN.'
   );
 }
 
-async function renderHtmlToPdf(browser, html, widthIn, heightIn) {
-  const page = await browser.newPage();
+function compileTypstToPdfBytes({ typstBin, source, rootDir, workParentDir, label }) {
+  fs.mkdirSync(workParentDir, { recursive: true });
+  const tmpDir = fs.mkdtempSync(path.join(workParentDir, '.typst-tmp-'));
+  const typPath = path.join(tmpDir, `${label}.typ`);
+  const pdfPath = path.join(tmpDir, `${label}.pdf`);
   try {
-    await page.setContent(html, { waitUntil: 'load' });
-    const raw = await page.pdf({
-      preferCSSPageSize: true,
-      printBackground: true,
-      width: `${widthIn}in`,
-      height: `${heightIn}in`,
-      margin: { top: '0in', right: '0in', bottom: '0in', left: '0in' },
+    fs.writeFileSync(typPath, source, 'utf8');
+    execFileSync(typstBin, ['compile', '--root', rootDir, typPath, pdfPath], {
+      stdio: 'pipe',
+      maxBuffer: 32 * 1024 * 1024,
     });
-    return new Uint8Array(raw);
+    return new Uint8Array(fs.readFileSync(pdfPath));
   } finally {
-    await page.close().catch(() => {});
+    fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 }
 
 async function main() {
+  const typstBin = resolveTypstBinary();
   const siteConfig = parseKinloomConfigYaml(readText('kinloom.config.yaml'));
   const people = parsePeopleYaml(readText('people.yaml'));
   const places = parsePlacesYaml(readText('places.yaml'));
@@ -119,100 +103,115 @@ async function main() {
     referenceYear,
   });
 
-  // Inline local raster images as base64 data URIs so compileArchivalBook reads exact pixel dimensions
-  // and Playwright Chromium embeds every portrait, place photo, and document scan cleanly.
-  const bundleForBook = {
-    ...bundle,
-    people: bundle.people.map((p) =>
-      p.portrait_url ? { ...p, portrait_url: inlineLocalMediaUrl(p.portrait_url) } : p
-    ),
-    places: bundle.places.map((pl) =>
-      pl.photo_url ? { ...pl, photo_url: inlineLocalMediaUrl(pl.photo_url) } : pl
-    ),
-    events: bundle.events.map((ev) => ({
-      ...ev,
-      ...(ev.photo_url ? { photo_url: inlineLocalMediaUrl(ev.photo_url) } : {}),
-      ...(ev.sources
-        ? {
-            sources: ev.sources.map((src) =>
-              src.scan_url ? { ...src, scan_url: inlineLocalMediaUrl(src.scan_url) } : src
-            ),
-          }
-        : {}),
-    })),
-    media: media.map((m) => ({
-      ...m,
-      file: inlineLocalMediaUrl(m.file),
-      ...(m.thumb_file ? { thumb_file: inlineLocalMediaUrl(m.thumb_file) } : {}),
-    })),
+  const resolvedRasterFiles = new Set();
+  const resolveMediaPath = (url) => {
+    if (!url || !url.startsWith('/media/')) {
+      return null;
+    }
+    const relPath = url.slice(1);
+    const absPath = path.join(publicDir, relPath);
+    if (!fs.existsSync(absPath)) {
+      return null;
+    }
+    const ext = path.extname(absPath).toLowerCase();
+    if (!['.jpg', '.jpeg', '.png', '.gif', '.svg'].includes(ext)) {
+      return null;
+    }
+    resolvedRasterFiles.add(relPath);
+    return `/${relPath}`;
   };
 
-  const compileEdition = (trimPreset) =>
-    compileArchivalBook({
-      bundle: bundleForBook,
-      siteConfig,
-      options: {
-        trimPreset,
-        binding: BINDING,
-        paperStock: PAPER_STOCK,
-        edition: 'public',
-        includeLiving: false,
-        allowLivingPortraits: false,
-        proofMarks: false,
-        generatedAtIso: GENERATED_AT_ISO,
-        referenceYear,
-      },
-    });
-
-  const compiled = compileEdition(TRIM_PRESET);
-  const compiledPortrait = compileEdition('quarto-8.5x11');
-  const compiledEpub = await compileArchivalBookEpub({
-    bundle: bundleForBook,
+  // Single canonical Book IR feeds Portrait Typst PDF, Landscape Typst PDF, and EPUB 3.0.
+  const ir = await compileBookIr({
+    bundle,
     siteConfig,
     options: {
-      trimPreset: 'quarto-8.5x11',
-      binding: BINDING,
-      paperStock: PAPER_STOCK,
       edition: 'public',
       includeLiving: false,
       allowLivingPortraits: false,
-      proofMarks: false,
       generatedAtIso: GENERATED_AT_ISO,
       referenceYear,
     },
   });
 
-  const browser = await launchChromium();
-  let interiorPdf;
-  let coverPdf;
-  let portraitInteriorPdf;
-  let portraitCoverPdf;
-  try {
-    const geom = compiled.report.interiorGeometry;
-    const coverDims = compiled.report.coverDimensions;
-    interiorPdf = await renderHtmlToPdf(browser, compiled.interiorHtml, geom.bleedWidthIn, geom.bleedHeightIn);
-    coverPdf = await renderHtmlToPdf(browser, compiled.coverHtml, coverDims.totalWidthIn, coverDims.totalHeightIn);
-
-    const pGeom = compiledPortrait.report.interiorGeometry;
-    const pCoverDims = compiledPortrait.report.coverDimensions;
-    portraitInteriorPdf = await renderHtmlToPdf(
-      browser,
-      compiledPortrait.interiorHtml,
-      pGeom.bleedWidthIn,
-      pGeom.bleedHeightIn
-    );
-    portraitCoverPdf = await renderHtmlToPdf(
-      browser,
-      compiledPortrait.coverHtml,
-      pCoverDims.totalWidthIn,
-      pCoverDims.totalHeightIn
-    );
-  } finally {
-    await browser.close().catch(() => {});
+  const primaryVolume = ir.volumes[0];
+  if (!primaryVolume) {
+    throw new Error('Expected at least one compiled Book IR volume for the Abraham Lincoln demo archive.');
   }
 
+  // 1. Portrait Print PDF (8.5 x 11 in) via Typst
+  const portraitInteriorTyp = emitTypstVolumeFromIr(ir, primaryVolume, {
+    trimPreset: PORTRAIT_TRIM_PRESET,
+    binding: BINDING,
+    paperStock: PAPER_STOCK,
+    resolveMediaPath,
+  });
+  const portraitInteriorPdf = compileTypstToPdfBytes({
+    typstBin,
+    source: portraitInteriorTyp,
+    rootDir: publicDir,
+    workParentDir: booksOutDir,
+    label: 'portrait-interior',
+  });
+  const portraitInteriorCheck = inspectPdfPrepress(portraitInteriorPdf);
+  const portraitCoverDims = computeCoverDimensionsOffline({
+    trimPreset: PORTRAIT_TRIM_PRESET,
+    binding: BINDING,
+    paperStock: PAPER_STOCK,
+    interiorPageCount: Math.max(24, Math.min(800, portraitInteriorCheck.pageCount)),
+  });
+  const portraitCoverTyp = emitTypstCoverFromIr(ir, primaryVolume, {
+    trimPreset: PORTRAIT_TRIM_PRESET,
+    binding: BINDING,
+    paperStock: PAPER_STOCK,
+    actualPageCount: portraitInteriorCheck.pageCount,
+  });
+  const portraitCoverPdf = compileTypstToPdfBytes({
+    typstBin,
+    source: portraitCoverTyp,
+    rootDir: publicDir,
+    workParentDir: booksOutDir,
+    label: 'portrait-cover',
+  });
+
+  // 2. Landscape Monograph PDF (11 x 8.5 in) via Typst
+  const landscapeInteriorTyp = emitTypstVolumeFromIr(ir, primaryVolume, {
+    trimPreset: LANDSCAPE_TRIM_PRESET,
+    binding: BINDING,
+    paperStock: PAPER_STOCK,
+    resolveMediaPath,
+  });
+  const interiorPdf = compileTypstToPdfBytes({
+    typstBin,
+    source: landscapeInteriorTyp,
+    rootDir: publicDir,
+    workParentDir: booksOutDir,
+    label: 'landscape-interior',
+  });
   const interiorCheck = inspectPdfPrepress(interiorPdf);
+  const landscapeCoverDims = computeCoverDimensionsOffline({
+    trimPreset: LANDSCAPE_TRIM_PRESET,
+    binding: BINDING,
+    paperStock: PAPER_STOCK,
+    interiorPageCount: Math.max(24, Math.min(800, interiorCheck.pageCount)),
+  });
+  const landscapeCoverTyp = emitTypstCoverFromIr(ir, primaryVolume, {
+    trimPreset: LANDSCAPE_TRIM_PRESET,
+    binding: BINDING,
+    paperStock: PAPER_STOCK,
+    actualPageCount: interiorCheck.pageCount,
+  });
+  const coverPdf = compileTypstToPdfBytes({
+    typstBin,
+    source: landscapeCoverTyp,
+    rootDir: publicDir,
+    workParentDir: booksOutDir,
+    label: 'landscape-cover',
+  });
   const coverCheck = inspectPdfPrepress(coverPdf);
+
+  // 3. Kindle / E-Reader EPUB 3.0 from the exact same Book IR
+  const compiledEpub = emitEpubFromBookIr(ir);
 
   fs.mkdirSync(booksOutDir, { recursive: true });
   fs.writeFileSync(path.join(booksOutDir, 'interior.pdf'), interiorPdf);
@@ -221,16 +220,16 @@ async function main() {
   fs.writeFileSync(path.join(booksOutDir, 'portrait-cover.pdf'), portraitCoverPdf);
   fs.writeFileSync(path.join(booksOutDir, 'family-book.epub'), compiledEpub.bytes);
 
-  const buildCachedEntry = (doc, format, trimPreset, renderer, artifacts) => ({
-    content_hash: `demo-${bundle.meta.version}-${format}`,
+  const buildCachedEntry = ({ format, trimPreset, renderer, pageCount, coverDims, artifacts }) => ({
+    content_hash: ir.contentHash,
     compiled_at: GENERATED_AT_ISO,
     renderer,
     format,
     up_to_date: true,
     spec: {
-      title: doc.report.title,
-      subtitle: doc.report.subtitle,
-      dedication: '',
+      title: ir.title,
+      subtitle: ir.subtitle,
+      dedication: ir.dedication ?? '',
       trimPreset,
       binding: BINDING,
       paperStock: PAPER_STOCK,
@@ -242,45 +241,76 @@ async function main() {
       proofMarks: false,
     },
     report: {
-      title: doc.report.title,
-      subtitle: doc.report.subtitle,
-      edition: doc.report.edition,
-      colophonNotice: doc.report.colophonNotice,
-      counts: doc.report.counts,
-      coverDimensions: doc.report.coverDimensions,
-      warnings: doc.report.warnings,
+      title: ir.title,
+      subtitle: ir.subtitle,
+      edition: ir.edition,
+      colophonNotice: ir.privacyNotice,
+      counts: {
+        includedPeople: ir.stats.includedPeople,
+        excludedLivingPeople: ir.stats.excludedLivingPeople,
+        includedMedia: ir.stats.includedMedia,
+        excludedLivingMedia: ir.stats.excludedLivingMedia,
+        rawContentPages: pageCount,
+        paddingPages: 0,
+        finalPageCount: pageCount,
+      },
+      coverDimensions: {
+        totalWidthIn: coverDims.totalWidthIn,
+        totalHeightIn: coverDims.totalHeightIn,
+        spineWidthIn: coverDims.spineWidthIn,
+        allowSpineText: coverDims.allowSpineText,
+        providerSku: coverDims.providerSku,
+      },
+      warnings: [],
     },
     artifacts,
   });
 
-  const landscapeCached = buildCachedEntry(compiled, 'landscape-pdf', TRIM_PRESET, 'playwright-chromium', {
-    interior_pdf_url: 'books/interior.pdf',
-    cover_pdf_url: 'books/cover.pdf',
-    interior_bytes: interiorPdf.byteLength,
-    cover_bytes: coverPdf.byteLength,
-    expires_at: '2099-12-31T23:59:59.000Z',
-  });
-  const portraitCached = buildCachedEntry(
-    compiledPortrait,
-    'portrait-pdf',
-    'quarto-8.5x11',
-    'playwright-chromium',
-    {
+  const portraitCached = buildCachedEntry({
+    format: 'portrait-pdf',
+    trimPreset: PORTRAIT_TRIM_PRESET,
+    renderer: 'typst',
+    pageCount: portraitInteriorCheck.pageCount,
+    coverDims: portraitCoverDims,
+    artifacts: {
       interior_pdf_url: 'books/portrait-interior.pdf',
       cover_pdf_url: 'books/portrait-cover.pdf',
       interior_bytes: portraitInteriorPdf.byteLength,
       cover_bytes: portraitCoverPdf.byteLength,
       expires_at: '2099-12-31T23:59:59.000Z',
-    }
-  );
-  const epubCached = buildCachedEntry(compiledEpub, 'epub', 'quarto-8.5x11', 'kinloom-epub3', {
-    interior_pdf_url: '',
-    cover_pdf_url: '',
-    interior_bytes: 0,
-    cover_bytes: 0,
-    epub_url: 'books/family-book.epub',
-    epub_bytes: compiledEpub.bytes.byteLength,
-    expires_at: '2099-12-31T23:59:59.000Z',
+    },
+  });
+
+  const landscapeCached = buildCachedEntry({
+    format: 'landscape-pdf',
+    trimPreset: LANDSCAPE_TRIM_PRESET,
+    renderer: 'typst',
+    pageCount: interiorCheck.pageCount,
+    coverDims: landscapeCoverDims,
+    artifacts: {
+      interior_pdf_url: 'books/interior.pdf',
+      cover_pdf_url: 'books/cover.pdf',
+      interior_bytes: interiorPdf.byteLength,
+      cover_bytes: coverPdf.byteLength,
+      expires_at: '2099-12-31T23:59:59.000Z',
+    },
+  });
+
+  const epubCached = buildCachedEntry({
+    format: 'epub',
+    trimPreset: PORTRAIT_TRIM_PRESET,
+    renderer: 'kinloom-epub3',
+    pageCount: portraitInteriorCheck.pageCount,
+    coverDims: portraitCoverDims,
+    artifacts: {
+      interior_pdf_url: '',
+      cover_pdf_url: '',
+      interior_bytes: 0,
+      cover_bytes: 0,
+      epub_url: 'books/family-book.epub',
+      epub_bytes: compiledEpub.bytes.byteLength,
+      expires_at: '2099-12-31T23:59:59.000Z',
+    },
   });
 
   const manifest = {
@@ -289,11 +319,11 @@ async function main() {
     epub_available: true,
     branches: [],
     readiness: {
-      included_people: compiledPortrait.report.counts.includedPeople,
-      excluded_living_people: compiledPortrait.report.counts.excludedLivingPeople,
-      included_media: compiledPortrait.report.counts.includedMedia,
-      excluded_living_media: compiledPortrait.report.counts.excludedLivingMedia,
-      estimated_pages: compiledPortrait.report.counts.finalPageCount,
+      included_people: ir.stats.includedPeople,
+      excluded_living_people: ir.stats.excludedLivingPeople,
+      included_media: ir.stats.includedMedia,
+      excluded_living_media: ir.stats.excludedLivingMedia,
+      estimated_pages: portraitInteriorCheck.pageCount,
     },
     content_changed: false,
     cached_render: portraitCached,
@@ -307,7 +337,7 @@ async function main() {
   fs.writeFileSync(path.join(booksOutDir, 'manifest.json'), `${JSON.stringify(manifest, null, 2)}\n`, 'utf8');
 
   console.log(
-    `Built demo archival PDF book: ${compiled.report.counts.finalPageCount} pages (interior ${(interiorPdf.byteLength / (1024 * 1024)).toFixed(2)} MB, ${interiorCheck.pageCount} PDF pages; cover ${(coverPdf.byteLength / 1024).toFixed(1)} KB, ${coverCheck.pageCount} PDF page; ${dataUriCache.size} raster assets inlined).`
+    `Built demo archival Typst PDF & EPUB book: portrait ${portraitInteriorCheck.pageCount} pages (${(portraitInteriorPdf.byteLength / (1024 * 1024)).toFixed(2)} MB), landscape ${interiorCheck.pageCount} pages (${(interiorPdf.byteLength / (1024 * 1024)).toFixed(2)} MB), cover ${(coverPdf.byteLength / 1024).toFixed(1)} KB (${coverCheck.pageCount} page), EPUB ${(compiledEpub.bytes.byteLength / 1024).toFixed(1)} KB (${resolvedRasterFiles.size} raster assets embedded via Typst).`
   );
 }
 

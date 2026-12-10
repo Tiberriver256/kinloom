@@ -1,4 +1,4 @@
-import type { ArchiveBundle, KinloomSiteConfig, Person } from '@kinloom/core';
+import type { ArchiveBundle, KinloomSiteConfig, MediaItem, Person } from '@kinloom/core';
 import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 import { compileBookIr } from './bookIrCompiler.js';
@@ -50,6 +50,7 @@ function makeArchiveBundle(params: {
   readonly charsPerParagraph?: number;
   readonly includeLivingCount?: number;
   readonly eventsPerPerson?: number;
+  readonly media?: readonly MediaItem[];
 }): ArchiveBundle {
   const people: Person[] = [];
   const narratives: NonNullable<ArchiveBundle['narratives']> = [];
@@ -145,7 +146,7 @@ function makeArchiveBundle(params: {
     events,
     places,
     sources,
-    media: [],
+    media: params.media ?? [],
     narratives,
     kinship: [],
     residence_spans: [],
@@ -272,6 +273,56 @@ describe('Unified Single-IR -> Typst + EPUB Book Publishing Engine', () => {
 
     const epubText = new TextDecoder().decode(emitEpubFromBookIr(ir).bytes);
     expect(epubText).not.toContain('Secret Living Relative');
+  });
+
+  it('embeds dossier portraits and multi-person archival photo plates when resolveMediaPath is provided', async () => {
+    const media: MediaItem[] = [
+      {
+        id: 'med-portrait-1',
+        kind: 'portrait',
+        person_id: 'p-0001',
+        file: '/media/portrait-lincoln.jpg',
+        caption: 'Alexander Gardner portrait, November 1863',
+        date_edtf: '1863-11-08',
+      } as unknown as MediaItem,
+      {
+        id: 'med-shared-monument',
+        kind: 'headstone',
+        person_ids: ['p-0001', 'p-0002'],
+        file: '/media/oak-ridge-tomb.jpg',
+        caption: 'Lincoln Tomb at Oak Ridge Cemetery, Springfield',
+        date_edtf: '1882',
+      } as unknown as MediaItem,
+      {
+        id: 'med-oral-audio',
+        kind: 'audio_oral_history',
+        person_id: 'p-0001',
+        file: '/media/reading.mp3',
+        caption: 'Spoken reading',
+      } as unknown as MediaItem,
+    ];
+    const bundle = makeArchiveBundle({ peopleCount: 2, media });
+    const ir = await compileBookIr({
+      bundle,
+      siteConfig: makeSiteConfig('Lincoln & Todd Historical Archive'),
+      options: { edition: 'public', generatedAtIso: '2026-12-09T12:00:00Z' },
+    });
+
+    expect(ir.volumes[0]?.photoPlates.map((p) => p.id)).toEqual(['med-shared-monument']);
+
+    const withoutResolver = emitTypstVolumeFromIr(ir, ir.volumes[0]!, {
+      trimPreset: 'quarto-8.5x11',
+    });
+    expect(withoutResolver).not.toContain('#image(');
+
+    const withResolver = emitTypstVolumeFromIr(ir, ir.volumes[0]!, {
+      trimPreset: 'quarto-8.5x11',
+      resolveMediaPath: (file) => (file.endsWith('.jpg') ? file : null),
+    });
+    expect(withResolver).toContain('#image("/media/portrait-lincoln.jpg"');
+    expect(withResolver).toContain('= Archival Photo & Document Plates');
+    expect(withResolver).toContain('#image("/media/oak-ridge-tomb.jpg"');
+    expect(withResolver).toContain('Lincoln Tomb at Oak Ridge Cemetery, Springfield');
   });
 
   it('safely escapes hostile Typst syntax characters in archival text', () => {

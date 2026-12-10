@@ -31,8 +31,15 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      - name: Install Playwright Chromium for archival PDF book build
-        run: npx playwright install --with-deps chromium
+      - name: Install Typst CLI for archival PDF book build
+        run: |
+          set -euo pipefail
+          mkdir -p "$HOME/.local/bin"
+          curl -fsSL https://github.com/typst/typst/releases/download/v0.15.1/typst-x86_64-unknown-linux-musl.tar.xz \
+            | tar -xJ --strip-components=1 -C "$HOME/.local/bin" typst-x86_64-unknown-linux-musl/typst
+          chmod +x "$HOME/.local/bin/typst"
+          "$HOME/.local/bin/typst" --version
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
 
       - name: Build workspace packages
         env:
@@ -40,7 +47,7 @@ jobs:
           VITE_CANONICAL_ORIGIN: https://tiberriver256.github.io
         run: npm run build
 
-      - name: Build archival PDF book for Abraham Lincoln demo
+      - name: Build archival Typst PDF & EPUB book for Abraham Lincoln demo
         run: npm run build:book --workspace=@kinloom/demo
 
       - name: Rebuild demo bundle with generated archival PDF book

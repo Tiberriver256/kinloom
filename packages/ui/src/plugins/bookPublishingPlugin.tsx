@@ -17,7 +17,7 @@ import { BookDownloadPage } from './bookPublishing/BookDownloadPage.js';
 import { BookPublishingAdminPanel } from './bookPublishing/BookPublishingAdminPanel.js';
 import { bindBookPublishingProvider } from './bookPublishing/BookPublishingContext.js';
 import { IndexBookWidget } from './bookPublishing/IndexBookWidget.js';
-import type { KinloomUiPlugin, KinloomUiPluginSlotContext } from './types.js';
+import type { KinloomUiPlugin, KinloomUiPluginNavMinRole, KinloomUiPluginSlotContext } from './types.js';
 
 export const BOOK_PUBLISHING_UI_PLUGIN_ID = 'kinloom-book-publishing-ui';
 
@@ -35,11 +35,13 @@ export interface BookPublishingUiPluginOptions {
   readonly client?: BookPublishingClient | undefined;
   /** Whether to show the compact Family Book strip in `indexWidgets` below the People directory. Defaults to true. */
   readonly showIndexWidget?: boolean | undefined;
+  /** Minimum role required to display the Family Book navigation link in ExplorerTopBar. Defaults to `'public'`. */
+  readonly navMinRole?: KinloomUiPluginNavMinRole | undefined;
 }
 
 /**
- * Optional, strictly off-by-default Kinloom UI plugin rendering the admin-only Archival Hardcover
- * Book Publishing panel inside AdminSettingsShell (`slots.adminSettings`).
+ * Optional, strictly off-by-default Kinloom UI plugin rendering the Family Book download page (`/books`),
+ * top-bar/mobile/footer navigation, and admin-only Archival Book Publishing controls (`slots.adminSettings`).
  */
 const BOOK_PUBLISHING_UI_DOCS = {
   id: 'docs-book-publishing-ui',
@@ -117,7 +119,7 @@ export function createBookPublishingPlugin(options: BookPublishingUiPluginOption
         navLabel: 'Family Book',
         navMatchPrefix: '/books',
         navIcon: FamilyBookIcon,
-        navMinRole: 'viewer',
+        navMinRole: options.navMinRole ?? 'public',
         component: BookDownloadPage,
       },
     ],

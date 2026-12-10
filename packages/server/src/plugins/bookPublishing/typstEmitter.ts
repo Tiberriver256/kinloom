@@ -11,6 +11,12 @@ export interface TypstEmitOptions {
   readonly trimPreset: BookTrimPresetId;
   readonly binding?: BookBindingStyle | undefined;
   readonly paperStock?: BookPaperStock | undefined;
+  /**
+   * Optional resolver mapping an archive media path (e.g. `/media/portraits/lincoln.jpg`)
+   * to a relative file path inside Typst's `--root` directory (e.g. `media/portraits/lincoln.jpg`).
+   * When omitted or returning `null`, portrait thumbnails and photo plates are omitted cleanly.
+   */
+  readonly resolveMediaPath?: ((mediaFile: string) => string | null) | undefined;
 }
 
 export function escapeTypst(raw: string | null | undefined): string {
@@ -33,6 +39,10 @@ export function escapeTypst(raw: string | null | undefined): string {
     .replaceAll(']', '\\]')
     .replaceAll('~', '\\~')
     .replaceAll(' — ', '\u200a—\u200a');
+}
+
+function escapeTypstStringLiteral(raw: string): string {
+  return raw.replaceAll('\\', '/').replaceAll('"', '\\"');
 }
 
 function formatCitationRanges(nums: readonly number[]): string {
@@ -126,7 +136,7 @@ function emitTypstPreamble(
 // Flatplan whitespace & pagination invariants:
 // 1. Justified body with disciplined leading (0.62em) prevents sparse airy pages
 // 2. Sticky headings prevent orphaned section headers at page bottoms
-// 3. Long biographies are NEVER wrapped in breakable: false, eliminating clipped pages
+// 3. Long biographies are NEVER wrapped in non-breakable containers, eliminating clipped pages
 #set par(justify: true, leading: 0.62em, spacing: 0.85em)
 #show heading: set block(sticky: true, above: 1.2em, below: 0.55em)
 #show heading.where(level: 1): it => {
@@ -193,18 +203,13 @@ function emitFrontMatter(ir: BookIntermediateRepresentation, volume: BookIrVolum
   return lines.join('\n');
 }
 
-function emitPersonDossier(dossier: BookIrPersonDossier): string {
+function emitPersonDossier(
+  dossier: BookIrPersonDossier,
+  resolveMediaPath?: ((mediaFile: string) => string | null) | undefined
+): string {
   const parts: string[] = [];
-
-  // Sticky dossier header lockup (small header stays with first paragraph; body flows freely!)
-  const headerLines: string[] = [];
-  headerLines.push(`#block(sticky: true, above: 1.1em, below: 0.45em, width: 100%)[`);
-  headerLines.push(`  #grid(columns: (1fr, auto), align: (left + bottom, right + bottom),`);
-  headerLines.push(`    heading(level: 2, outlined: true)[${escapeTypst(dossier.displayName)}],`);
-  headerLines.push(`    text(size: 8.8pt, fill: rust, weight: "medium")[${escapeTypst(dossier.lifespan)}]`);
-  headerLines.push(`  )`);
-  headerLines.push(`  #v(-4pt)`);
-  headerLines.push(`  #line(length: 100%, stroke: 0.45pt + rule)`);
+  const resolvedPortrait =
+    dossier.portraitFile && resolveMediaPath ? resolveMediaPath(dossier.portraitFile) : null;
 
   // Compact vital facts bar (CMOS dossier style)
   const facts: string[] = [];
@@ -225,12 +230,35 @@ function emitPersonDossier(dossier: BookIrPersonDossier): string {
   if (dossier.childNames.length > 0) {
     facts.push(`*Children:* ${escapeTypst(dossier.childNames.join(', '))}`);
   }
+
+  // Sticky dossier header lockup (small header stays with first paragraph; body flows freely!)
+  const detailsLines: string[] = [];
+  detailsLines.push(`  #grid(columns: (1fr, auto), align: (left + bottom, right + bottom),`);
+  detailsLines.push(`    heading(level: 2, outlined: true)[${escapeTypst(dossier.displayName)}],`);
+  detailsLines.push(`    text(size: 8.8pt, fill: rust, weight: "medium")[${escapeTypst(dossier.lifespan)}]`);
+  detailsLines.push(`  )`);
+  detailsLines.push(`  #v(-4pt)`);
+  detailsLines.push(`  #line(length: 100%, stroke: 0.45pt + rule)`);
   if (facts.length > 0) {
-    headerLines.push(`  #v(3pt)`);
-    headerLines.push(`  #block(fill: cream, inset: (x: 7pt, y: 5pt), width: 100%, radius: 1.5pt)[`);
-    headerLines.push(`    #set text(size: 8.3pt, fill: ink)`);
-    headerLines.push(`    ${facts.join('  ·  ')}`);
-    headerLines.push(`  ]`);
+    detailsLines.push(`  #v(3pt)`);
+    detailsLines.push(`  #block(fill: cream, inset: (x: 7pt, y: 5pt), width: 100%, radius: 1.5pt)[`);
+    detailsLines.push(`    #set text(size: 8.3pt, fill: ink)`);
+    detailsLines.push(`    ${facts.join('  ·  ')}`);
+    detailsLines.push(`  ]`);
+  }
+
+  const headerLines: string[] = [];
+  headerLines.push(`#block(sticky: true, above: 1.1em, below: 0.45em, width: 100%)[`);
+  if (resolvedPortrait) {
+    const safePath = escapeTypstStringLiteral(resolvedPortrait);
+    headerLines.push(`  #grid(columns: (0.86in, 1fr), column-gutter: 10pt, align: (left + top, left + top),`);
+    headerLines.push(
+      `    box(stroke: 0.45pt + rule, inset: 2pt, radius: 1.5pt)[#image("${safePath}", width: 100%, height: 1.05in, fit: "cover")],`
+    );
+    headerLines.push(`    [\n${detailsLines.join('\n')}\n    ]`);
+    headerLines.push(`  )`);
+  } else {
+    headerLines.push(...detailsLines);
   }
   headerLines.push(`]`);
   parts.push(headerLines.join('\n'));
@@ -287,7 +315,10 @@ function emitPersonDossier(dossier: BookIrPersonDossier): string {
   return parts.join('\n');
 }
 
-function emitChapter(chapter: BookIrChapter): string {
+function emitChapter(
+  chapter: BookIrChapter,
+  resolveMediaPath?: ((mediaFile: string) => string | null) | undefined
+): string {
   const parts: string[] = [];
   parts.push(`= ${escapeTypst(chapter.title)}`);
   if (chapter.yearSpan) {
@@ -299,7 +330,7 @@ function emitChapter(chapter: BookIrChapter): string {
   for (let i = 0; i < chapter.people.length; i += 1) {
     const person = chapter.people[i];
     if (!person) continue;
-    parts.push(emitPersonDossier(person));
+    parts.push(emitPersonDossier(person, resolveMediaPath));
     if (i < chapter.people.length - 1) {
       parts.push(`#align(center)[#text(size: 8pt, fill: rule)[✦ ✦ ✦]]`);
       parts.push(`#v(6pt, weak: true)`);
@@ -308,10 +339,65 @@ function emitChapter(chapter: BookIrChapter): string {
   return parts.join('\n');
 }
 
-function emitBackMatter(ir: BookIntermediateRepresentation, volume: BookIrVolume): string {
+function emitPhotoPlates(
+  volume: BookIrVolume,
+  resolveMediaPath?: ((mediaFile: string) => string | null) | undefined
+): string {
+  if (!resolveMediaPath || volume.photoPlates.length === 0) {
+    return '';
+  }
+  const seenFiles = new Set<string>();
+  const resolvedPlates: Array<{
+    readonly relPath: string;
+    readonly title: string;
+    readonly dateLabel?: string | undefined;
+  }> = [];
+  for (const plate of volume.photoPlates) {
+    const relPath = resolveMediaPath(plate.file);
+    if (!relPath || seenFiles.has(relPath)) {
+      continue;
+    }
+    seenFiles.add(relPath);
+    resolvedPlates.push({
+      relPath,
+      title: plate.caption || plate.title,
+      dateLabel: plate.dateLabel,
+    });
+  }
+  if (resolvedPlates.length === 0) {
+    return '';
+  }
+
+  const lines: string[] = [];
+  lines.push(`#pagebreak(weak: true)`);
+  lines.push(`= Archival Photo & Document Plates`);
+  lines.push(`#grid(columns: (1fr, 1fr), column-gutter: 12pt, row-gutter: 10pt,`);
+  for (const item of resolvedPlates) {
+    const safePath = escapeTypstStringLiteral(item.relPath);
+    const meta = item.dateLabel ? ` (${escapeTypst(item.dateLabel)})` : '';
+    lines.push(
+      `  box(stroke: 0.45pt + rule, fill: cream, inset: 6pt, radius: 2pt, width: 100%)[` +
+        `#align(center)[#image("${safePath}", width: 100%, height: 1.8in, fit: "contain")]` +
+        `#v(4pt)#text(size: 7.8pt, fill: ink)[*${escapeTypst(item.title)}*${meta}]],`
+    );
+  }
+  lines.push(`)`);
+  return lines.join('\n');
+}
+
+function emitBackMatter(
+  ir: BookIntermediateRepresentation,
+  volume: BookIrVolume,
+  resolveMediaPath?: ((mediaFile: string) => string | null) | undefined
+): string {
   const parts: string[] = [];
   const isFinalVolume = volume.volumeNumber === volume.totalVolumes;
   let startedBackMatterPage = false;
+
+  const platesSection = emitPhotoPlates(volume, resolveMediaPath);
+  if (platesSection) {
+    parts.push(platesSection);
+  }
 
   if (isFinalVolume && ir.gazetteer.length > 0) {
     parts.push(`#pagebreak(weak: true)`);
@@ -384,10 +470,10 @@ export function emitTypstVolumeFromIr(
   const sections: string[] = [emitTypstPreamble(ir, volume, options.trimPreset), emitFrontMatter(ir, volume)];
 
   for (const chapter of volume.chapters) {
-    sections.push(emitChapter(chapter));
+    sections.push(emitChapter(chapter, options.resolveMediaPath));
   }
 
-  const backMatter = emitBackMatter(ir, volume);
+  const backMatter = emitBackMatter(ir, volume, options.resolveMediaPath);
   if (backMatter) {
     sections.push(backMatter);
   }
