@@ -186,4 +186,10 @@ export interface KinloomWorkerEnv {
   CLOUDFLARE_WORKER_SCRIPT_NAME?: string;
   CLOUDFLARE_WORKERS_API_TOKEN?: string;
   SITE_ORIGIN?: string;
+  BOOK_CI_PUBLISH_TOKEN?: string;
+  BOOK_GITHUB_TOKEN?: string;
+  BOOK_GITHUB_OWNER?: string;
+  BOOK_GITHUB_REPO?: string;
+  BOOK_GITHUB_BRANCH?: string;
+  BOOK_GITHUB_WORKFLOW_FILE?: string;
 }

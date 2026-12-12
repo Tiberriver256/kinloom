@@ -1,3 +1,4 @@
+import { createGitHubActionsBookBackend } from '@kinloom/book-backend-github-actions';
 import { type Clock, type KinloomSiteConfig, parseKinloomConfig } from '@kinloom/core';
 import { hasScheduledPlugins, SystemClock } from '@kinloom/server';
 import {
@@ -194,6 +195,18 @@ export function resolveEnabledBuiltinPluginIds(params: {
   return [...BUILTIN_SERVER_PLUGIN_IDS];
 }
 
+function readNonEmptyString(value: unknown): string {
+  return typeof value === 'string' ? value.trim() : '';
+}
+
+function normalizeGithubWorkflowPath(raw: string | undefined): string | undefined {
+  const trimmed = raw?.trim();
+  if (!trimmed) {
+    return undefined;
+  }
+  return trimmed.includes('/') ? trimmed : `.github/workflows/${trimmed}`;
+}
+
 function instantiateBuiltinServerPlugins(
   enabledIds: readonly string[],
   env: Partial<KinloomWorkerEnv>
@@ -202,7 +215,39 @@ function instantiateBuiltinServerPlugins(
   const plugins: KinloomServerPlugin[] = [];
 
   if (idSet.has(BOOK_PUBLISHING_PLUGIN_ID)) {
-    plugins.push(createBookPublishingServerPlugin());
+    const ciPublishToken = env.BOOK_CI_PUBLISH_TOKEN?.trim();
+    const envGithubOwner = env.BOOK_GITHUB_OWNER?.trim() ?? '';
+    const envGithubRepo = env.BOOK_GITHUB_REPO?.trim() ?? '';
+    const envGithubBranch = env.BOOK_GITHUB_BRANCH?.trim() ?? '';
+    const envGithubToken = env.BOOK_GITHUB_TOKEN?.trim() ?? '';
+    const workflowPath = normalizeGithubWorkflowPath(env.BOOK_GITHUB_WORKFLOW_FILE);
+
+    plugins.push(
+      createBookPublishingServerPlugin({
+        ...(ciPublishToken ? { ciPublishToken } : {}),
+        bookBackendFactory: ({ settings, secrets, fetchImpl }) => {
+          const owner = readNonEmptyString(settings['github_owner']) || envGithubOwner;
+          const repo = readNonEmptyString(settings['github_repo']) || envGithubRepo;
+          if (!owner || !repo) {
+            return null;
+          }
+          const branch = readNonEmptyString(settings['github_branch']) || envGithubBranch || 'main';
+          const githubToken = readNonEmptyString(secrets['github_token']) || envGithubToken || null;
+          const ciPublishTokenConfigured = Boolean(
+            readNonEmptyString(secrets['book_ci_publish_token']) || ciPublishToken
+          );
+          return createGitHubActionsBookBackend({
+            owner,
+            repo,
+            branch,
+            ...(workflowPath ? { workflowPath } : {}),
+            githubToken,
+            ciPublishTokenConfigured,
+            fetchImpl,
+          });
+        },
+      })
+    );
   }
   if (idSet.has(RECIPES_PLUGIN_ID)) {
     plugins.push(createRecipesServerPlugin());
@@ -360,6 +405,12 @@ export function createSelfHostedCloudflareWorker(
       webAnalytics: env.CF_WEB_ANALYTICS_TOKEN ?? null,
       hasResendApiKey: Boolean(env.RESEND_API_KEY?.trim()),
       hasResendWebhookSecret: Boolean(env.RESEND_WEBHOOK_SECRET?.trim()),
+      hasBookCiPublishToken: Boolean(env.BOOK_CI_PUBLISH_TOKEN?.trim()),
+      hasBookGithubToken: Boolean(env.BOOK_GITHUB_TOKEN?.trim()),
+      bookGithubOwner: env.BOOK_GITHUB_OWNER?.trim() || null,
+      bookGithubRepo: env.BOOK_GITHUB_REPO?.trim() || null,
+      bookGithubBranch: env.BOOK_GITHUB_BRANCH?.trim() || null,
+      bookGithubWorkflowFile: env.BOOK_GITHUB_WORKFLOW_FILE?.trim() || null,
       skipPersistence: resolved.skipPersistence,
     });
 

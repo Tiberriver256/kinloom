@@ -39,6 +39,7 @@
     "typecheck": "tsc --noEmit -p tsconfig.json"
   },
   "dependencies": {
+    "@kinloom/book-backend-github-actions": "^0.154.0",
     "@kinloom/core": "^0.154.0",
     "@kinloom/server": "^0.154.0",
     "@resvg/resvg-wasm": "^2.6.2",

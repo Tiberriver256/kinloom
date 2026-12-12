@@ -442,6 +442,7 @@ describe('DirectoryJumpStrip shared primitive (#85)', () => {
     globalThis.ResizeObserver = MockResizeObserver;
     Object.defineProperty(globalThis, 'CSS', {
       configurable: true,
+      writable: true,
       value: { supports: () => true },
     });
 
@@ -516,14 +517,26 @@ describe('DirectoryJumpStrip shared primitive (#85)', () => {
       expect(disconnectSpy).toHaveBeenCalledTimes(1);
 
       // Also verify graceful no-op when ResizeObserver is unavailable.
-      Object.defineProperty(globalThis, 'ResizeObserver', { configurable: true, value: undefined });
+      Object.defineProperty(globalThis, 'ResizeObserver', {
+        configurable: true,
+        writable: true,
+        value: undefined,
+      });
       act(() => {
         root.render(<DirectoryJumpStrip items={eraItems} ariaLabel="Jump to era" compact={false} />);
       });
       expect(container.querySelector('nav')?.getAttribute('data-overflowing')).toBe('false');
     } finally {
-      Object.defineProperty(globalThis, 'ResizeObserver', { configurable: true, value: originalRO });
-      Object.defineProperty(globalThis, 'CSS', { configurable: true, value: originalCss });
+      Object.defineProperty(globalThis, 'ResizeObserver', {
+        configurable: true,
+        writable: true,
+        value: originalRO,
+      });
+      Object.defineProperty(globalThis, 'CSS', {
+        configurable: true,
+        writable: true,
+        value: originalCss,
+      });
     }
   });
   it('clamps bottom-item jumps to maxScrollY without oscillating when the last section cannot reach viewport top, and toggles data-stuck on sticky scroll', () => {

@@ -1,13 +1,15 @@
 import { type KinloomSiteConfig, parseKinloomConfig } from '@kinloom/core';
-import { FixedClock } from '@kinloom/server';
+import { FixedClock, getSessionCookieName, signSessionToken } from '@kinloom/server';
 import { Miniflare } from 'miniflare';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import {
   BOOK_PUBLISHING_PLUGIN_ID,
   BUILTIN_SERVER_PLUGIN_IDS,
   classifyWorkerServerPlugins,
+  D1PluginSettingsStore,
   D1SiteUpdateAdapter,
   type ExecutionContext,
+  ensureD1SchemaBootstrapped,
   ensureSiteUpdateCheckpointsWorkerVersionColumn,
   type KinloomServerPlugin,
   type KinloomWorkerEnv,
@@ -31,6 +33,8 @@ describe('selfHostedEntry, runtimeConfigStore, and legacy D1 checkpoint fallback
       DB_PERSISTED: 'self-hosted-persisted-db',
       DB_FALLBACK: 'self-hosted-fallback-db',
       DB_STORE: 'self-hosted-store-db',
+      DB_BOOK_CI: 'self-hosted-book-ci-db',
+      DB_BOOK_D1: 'self-hosted-book-d1-db',
     },
     r2Buckets: ['MEDIA_BUCKET'],
   });
@@ -601,5 +605,225 @@ describe('selfHostedEntry, runtimeConfigStore, and legacy D1 checkpoint fallback
       })
     ).rejects.toThrow('disk I/O error');
     await expect(ioAdapter.listCheckpoints()).rejects.toThrow('disk I/O error');
+  });
+
+  it('wires BOOK_CI_PUBLISH_TOKEN and GitHub Actions book backend env vars cleanly with static fallback and cache invalidation', async () => {
+    const clock = new FixedClock('2026-12-11T12:00:00Z');
+    const sessionSecret = 'self-hosted-book-ci-session-secret-32c';
+    const ciToken = 'synthetic-book-ci-token-0123456789';
+    const dbBookCi = (await mf.getD1Database('DB_BOOK_CI')) as unknown as D1Database;
+    await ensureD1SchemaBootstrapped(dbBookCi);
+
+    const adminEmail = 'steward@example.org';
+    await dbBookCi
+      .prepare(
+        'INSERT INTO users (email, display_name, role, added_by, added_at, last_login_at) VALUES (?, ?, ?, ?, ?, NULL)'
+      )
+      .bind(adminEmail, 'Alder Steward', 'admin', 'bootstrap', clock.nowIso())
+      .run();
+
+    const adminToken = await signSessionToken({
+      secret: sessionSecret,
+      clock,
+      ttlSeconds: 3600,
+      payload: {
+        kind: 'user',
+        email: adminEmail,
+        display_name: 'Alder Steward',
+        role: 'admin',
+      },
+    });
+    const adminCookie = `${getSessionCookieName(true)}=${adminToken}`;
+
+    const selfHosted = createSelfHostedCloudflareWorker({
+      clock,
+      siteUpdateFetch: async () => new Response('not found', { status: 404 }),
+    });
+
+    const baseEnv: KinloomWorkerEnv = {
+      DB: dbBookCi,
+      MEDIA_BUCKET: bucket,
+      SESSION_SECRET: sessionSecret,
+      ARCHIVE_MODE: 'private',
+      CLOUDFLARE_WORKER_SCRIPT_NAME: 'alder-archive',
+      BOOK_CI_PUBLISH_TOKEN: `  ${ciToken}  `,
+    };
+
+    const unauthCheck = await selfHosted.fetch(
+      new Request('https://alder.example.com/api/plugins/book-publishing/build-check'),
+      baseEnv
+    );
+    expect(unauthCheck.status).toBe(401);
+
+    const wrongTokenCheck = await selfHosted.fetch(
+      new Request('https://alder.example.com/api/plugins/book-publishing/build-check', {
+        headers: { authorization: 'Bearer wrong-token-value' },
+      }),
+      baseEnv
+    );
+    expect(wrongTokenCheck.status).toBe(401);
+
+    const wrongTokenBundle = await selfHosted.fetch(
+      new Request('https://alder.example.com/api/plugins/book-publishing/bundle', {
+        headers: { authorization: 'Bearer wrong-token-value' },
+      }),
+      baseEnv
+    );
+    expect(wrongTokenBundle.status).toBe(401);
+
+    const staticCheckRes = await selfHosted.fetch(
+      new Request('https://alder.example.com/api/plugins/book-publishing/build-check', {
+        headers: { authorization: `Bearer ${ciToken}` },
+      }),
+      baseEnv
+    );
+    expect(staticCheckRes.status).toBe(200);
+    const staticCheckJson = (await staticCheckRes.json()) as {
+      backendId: string;
+      backendKind: string;
+      needsRebuild: boolean;
+    };
+    expect(staticCheckJson.backendKind).toBe('static');
+    expect(staticCheckJson.needsRebuild).toBe(true);
+
+    const bundleRes = await selfHosted.fetch(
+      new Request('https://alder.example.com/api/plugins/book-publishing/bundle', {
+        headers: { authorization: `Bearer ${ciToken}` },
+      }),
+      baseEnv
+    );
+    expect(bundleRes.status).toBe(200);
+    const bundleJson = (await bundleRes.json()) as {
+      bundle: { people: unknown[] };
+      siteConfig: KinloomSiteConfig;
+    };
+    expect(Array.isArray(bundleJson.bundle.people)).toBe(true);
+    expect(bundleJson.siteConfig.site.familyName).toBe('Alder');
+
+    // Adding BOOK_GITHUB_OWNER + BOOK_GITHUB_REPO invalidates the cached Worker fingerprint and selects github-actions.
+    const ghEnv: KinloomWorkerEnv = {
+      ...baseEnv,
+      BOOK_GITHUB_OWNER: 'octo-org',
+      BOOK_GITHUB_REPO: 'alder-archive',
+      BOOK_GITHUB_BRANCH: 'release',
+      BOOK_GITHUB_WORKFLOW_FILE: 'alder-book-publish.yml',
+    };
+
+    const ghCheckRes = await selfHosted.fetch(
+      new Request('https://alder.example.com/api/plugins/book-publishing/build-check', {
+        headers: { authorization: `Bearer ${ciToken}` },
+      }),
+      ghEnv
+    );
+    expect(ghCheckRes.status).toBe(200);
+    const ghCheckJson = (await ghCheckRes.json()) as {
+      backendId: string;
+      backendKind: string;
+    };
+    expect(ghCheckJson.backendId).toBe('kinloom-book-backend-github-actions');
+    expect(ghCheckJson.backendKind).toBe('github-actions');
+
+    const scheduleRes = await selfHosted.fetch(
+      new Request('https://alder.example.com/api/plugins/book-publishing/backend/schedule', {
+        headers: { cookie: adminCookie },
+      }),
+      ghEnv
+    );
+    expect(scheduleRes.status).toBe(200);
+    const scheduleJson = (await scheduleRes.json()) as {
+      backendKind: string;
+      schedule: { source: string };
+    };
+    expect(scheduleJson.backendKind).toBe('github-actions');
+    expect(scheduleJson.schedule.source).toBe('.github/workflows/alder-book-publish.yml');
+
+    const setupRes = await selfHosted.fetch(
+      new Request('https://alder.example.com/api/plugins/book-publishing/backend/setup', {
+        headers: { cookie: adminCookie },
+      }),
+      ghEnv
+    );
+    expect(setupRes.status).toBe(200);
+    const setupJson = (await setupRes.json()) as {
+      backendKind: string;
+      checks: Array<{ id: string; status: string; detail: string }>;
+    };
+    expect(setupJson.backendKind).toBe('github-actions');
+    expect(setupJson.checks.find((c) => c.id === 'repo')?.detail).toBe(
+      'octo-org/alder-archive (branch: release)'
+    );
+    expect(setupJson.checks.find((c) => c.id === 'ci-publish-token')?.status).toBe('pass');
+
+    // Full workflow path and BOOK_GITHUB_TOKEN also invalidate the fingerprint cleanly.
+    const fullPathEnv: KinloomWorkerEnv = {
+      ...ghEnv,
+      BOOK_GITHUB_TOKEN: 'ghp_synthetic_token_0123456789',
+      BOOK_GITHUB_WORKFLOW_FILE: '.github/workflows/custom-books.yml',
+    };
+    const fullPathCheckRes = await selfHosted.fetch(
+      new Request('https://alder.example.com/api/plugins/book-publishing/build-check', {
+        headers: { authorization: `Bearer ${ciToken}` },
+      }),
+      fullPathEnv
+    );
+    expect(fullPathCheckRes.status).toBe(200);
+    const fullPathCheckJson = (await fullPathCheckRes.json()) as { backendKind: string };
+    expect(fullPathCheckJson.backendKind).toBe('github-actions');
+  });
+
+  it('wires GitHub Actions book backend from D1 plugin_settings and secrets when BOOK_* env vars are absent', async () => {
+    const clock = new FixedClock('2026-12-11T12:30:00Z');
+    const d1CiToken = 'd1-stored-book-ci-token-987654';
+    const dbBookD1 = (await mf.getD1Database('DB_BOOK_D1')) as unknown as D1Database;
+    await ensureD1SchemaBootstrapped(dbBookD1);
+
+    const settingsStore = new D1PluginSettingsStore(dbBookD1);
+    await settingsStore.savePluginSettings({
+      pluginId: BOOK_PUBLISHING_PLUGIN_ID,
+      values: {
+        github_owner: 'alder-org',
+        github_repo: 'alder-family-books',
+        github_branch: 'main',
+      },
+      secretMutations: [
+        { key: 'book_ci_publish_token', action: 'set', value: d1CiToken },
+        { key: 'github_token', action: 'set', value: 'ghp_d1_stored_synthetic_token' },
+      ],
+      updatedBy: 'steward@example.org',
+      updatedAt: clock.nowIso(),
+    });
+
+    const selfHosted = createSelfHostedCloudflareWorker({
+      clock,
+      siteUpdateFetch: async () => new Response('not found', { status: 404 }),
+    });
+
+    const envWithoutBookVars: KinloomWorkerEnv = {
+      DB: dbBookD1,
+      MEDIA_BUCKET: bucket,
+      SESSION_SECRET: 'self-hosted-book-d1-session-secret-32c',
+      ARCHIVE_MODE: 'private',
+      CLOUDFLARE_WORKER_SCRIPT_NAME: 'alder-archive',
+    };
+
+    const rejected = await selfHosted.fetch(
+      new Request('https://alder.example.com/api/plugins/book-publishing/build-check'),
+      envWithoutBookVars
+    );
+    expect(rejected.status).toBe(401);
+
+    const checkRes = await selfHosted.fetch(
+      new Request('https://alder.example.com/api/plugins/book-publishing/build-check', {
+        headers: { authorization: `Bearer ${d1CiToken}` },
+      }),
+      envWithoutBookVars
+    );
+    expect(checkRes.status).toBe(200);
+    const checkJson = (await checkRes.json()) as {
+      backendId: string;
+      backendKind: string;
+    };
+    expect(checkJson.backendId).toBe('kinloom-book-backend-github-actions');
+    expect(checkJson.backendKind).toBe('github-actions');
   });
 });
