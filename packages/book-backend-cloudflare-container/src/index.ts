@@ -18,7 +18,7 @@ import {
 } from '@kinloom/core';
 
 export const CLOUDFLARE_CONTAINER_BOOK_BACKEND_ID = 'kinloom-book-backend-cloudflare-container';
-export const CLOUDFLARE_CONTAINER_BOOK_BACKEND_VERSION = '0.154.0';
+export const CLOUDFLARE_CONTAINER_BOOK_BACKEND_VERSION = '0.154.1';
 export const DEFAULT_CONTAINER_IMAGE_REPOSITORY = 'ghcr.io/tiberriver256/kinloom-book-typst';
 
 export interface CloudflareContainerFetcher {
