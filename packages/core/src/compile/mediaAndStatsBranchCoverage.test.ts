@@ -11,7 +11,7 @@ function makeRawPerson(id: string, overrides: Partial<RawPerson> = {}): RawPerso
     id,
     slug: id,
     full_name: `Person ${id}`,
-    surname: 'Stout',
+    surname: 'Alder',
     birth_edtf: '1850',
     death_edtf: '1920',
     is_living: false,

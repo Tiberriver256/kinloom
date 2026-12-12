@@ -329,7 +329,7 @@ describe('PrebuiltBookEditionsSection (Read-only member downloads)', () => {
             kind: 'epub',
             volumeNumber: 1,
             totalVolumes: 1,
-            volumeTitle: 'Gillman Family Chronicle',
+            volumeTitle: 'Garland Family Chronicle',
             filename: 'book.epub',
             contentType: 'application/epub+zip',
             byteLength: 195_000,

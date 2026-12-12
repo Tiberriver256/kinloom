@@ -27,9 +27,9 @@ globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 
 const siteConfig: KinloomSiteConfig = parseKinloomConfig({
   site: {
-    title: 'Stout Family Archive',
-    familyName: 'Stout Family',
-    gedcomSourceName: 'STOUT_PERSON_UX_TEST',
+    title: 'Alder Family Archive',
+    familyName: 'Alder Family',
+    gedcomSourceName: 'ALDER_PERSON_UX_TEST',
   },
 });
 
@@ -256,11 +256,11 @@ describe('personFormAssist — forgiving historical dates, chronology poka-yoke,
 
     expect(
       buildPersonCreateSummarySuggestions(
-        'Martha Stout',
+        'Martha Alder',
         { relation: 'parent', anchorPersonName: 'Abraham Lincoln' },
         'create'
       )[0]
-    ).toBe('Added Martha Stout as parent of Abraham Lincoln');
+    ).toBe('Added Martha Alder as parent of Abraham Lincoln');
     expect(
       buildPersonCreateSummarySuggestions(
         'Mary Todd',
@@ -276,7 +276,7 @@ describe('Person authoring & editing UX behavioral flows', () => {
     const c = mountEl(
       <div>
         <PersonLivePreviewCard
-          fullName="Martha Stout"
+          fullName="Martha Alder"
           birthEdtf="about 1842"
           deathEdtf="June 14, 1915"
           isLiving={false}
@@ -316,7 +316,7 @@ describe('Person authoring & editing UX behavioral flows', () => {
       </div>
     );
 
-    expect(c.textContent).toContain('Martha Stout');
+    expect(c.textContent).toContain('Martha Alder');
     expect(c.textContent).toContain('About 1842 – June 14, 1915');
     expect(c.textContent).toContain('parent of');
     expect(c.textContent).toContain('child of');
@@ -355,7 +355,7 @@ describe('Person authoring & editing UX behavioral flows', () => {
     const inputs = Array.from(c.querySelectorAll<HTMLInputElement>('input[type="text"]'));
     const [givenInput, surnameInput, birthInput, deathInput, noteInput] = inputs;
     setInput(givenInput!, 'Martha');
-    setInput(surnameInput!, 'Stout');
+    setInput(surnameInput!, 'Alder');
     setInput(birthInput!, 'about 1842');
     setInput(deathInput!, 'June 14, 1915');
 

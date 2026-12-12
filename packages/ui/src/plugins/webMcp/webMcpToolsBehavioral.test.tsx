@@ -30,7 +30,7 @@ globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 const SITE_CONFIG: KinloomSiteConfig = parseKinloomConfig({
   site: {
     title: 'Behavioral WebMCP Archive',
-    familyName: 'Stout Family',
+    familyName: 'Alder Family',
     gedcomSourceName: 'WEBMCP_BEHAVIOR',
   },
 });
@@ -41,10 +41,10 @@ const { bundle: TEST_BUNDLE }: { bundle: ArchiveBundle } = compileArchive({
   people: [
     {
       id: 'p_alice',
-      slug: 'alice-stout',
-      full_name: 'Alice Stout',
+      slug: 'alice-alder',
+      full_name: 'Alice Alder',
       given_name: 'Alice',
-      surname: 'Stout',
+      surname: 'Alder',
       alt_names: [],
       sex: 'F',
       is_living: false,
@@ -55,10 +55,10 @@ const { bundle: TEST_BUNDLE }: { bundle: ArchiveBundle } = compileArchive({
     },
     {
       id: 'p_bob',
-      slug: 'bob-stout',
-      full_name: 'Bob Stout',
+      slug: 'bob-alder',
+      full_name: 'Bob Alder',
       given_name: 'Bob',
-      surname: 'Stout',
+      surname: 'Alder',
       alt_names: [],
       sex: 'M',
       is_living: false,
@@ -72,7 +72,7 @@ const { bundle: TEST_BUNDLE }: { bundle: ArchiveBundle } = compileArchive({
       slug: 'carol-living',
       full_name: 'Carol Living',
       given_name: 'Carol',
-      surname: 'Stout',
+      surname: 'Alder',
       alt_names: [],
       sex: 'F',
       is_living: true,
@@ -83,10 +83,10 @@ const { bundle: TEST_BUNDLE }: { bundle: ArchiveBundle } = compileArchive({
     },
     {
       id: 'p_dan',
-      slug: 'dan-stout',
-      full_name: 'Dan Stout',
+      slug: 'dan-alder',
+      full_name: 'Dan Alder',
       given_name: 'Dan',
-      surname: 'Stout',
+      surname: 'Alder',
       alt_names: [],
       sex: 'M',
       is_living: false,
@@ -125,7 +125,7 @@ const { bundle: TEST_BUNDLE }: { bundle: ArchiveBundle } = compileArchive({
   events: [
     {
       id: 'ev_alice_birth',
-      title: 'Birth of Alice Stout',
+      title: 'Birth of Alice Alder',
       summary: 'Born in Hudsonville.',
       event_kind: 'point_event',
       scope: 'personal',
@@ -267,7 +267,7 @@ async function renderHarness(options: {
                 title: '1880 Census',
                 author: 'US Census Bureau',
                 provenance: 'NARA',
-                pages: [{ page: 1, label: 'Page 1', file: 'p1.txt', text: 'Alice Stout household.' }],
+                pages: [{ page: 1, label: 'Page 1', file: 'p1.txt', text: 'Alice Alder household.' }],
               },
             },
             event_page_map: {},
@@ -425,10 +425,10 @@ describe('WebMCP all 11 tool handlers, privacy walls, route scoping, abort & rat
     // 2. kinloom_search_people
     const searchRes = await execTool<{ ok: boolean; data?: { slug: string }[] }>(
       fake.findTool('kinloom_search_people'),
-      { query: 'Stout' }
+      { query: 'Alder' }
     );
     expect(searchRes.ok).toBe(true);
-    expect(searchRes.data?.map((p) => p.slug).sort()).toEqual(['alice-stout', 'bob-stout', 'dan-stout']);
+    expect(searchRes.data?.map((p) => p.slug).sort()).toEqual(['alice-alder', 'bob-alder', 'dan-alder']);
     expect(await execTool(fake.findTool('kinloom_search_people'), { query: 'Carol' })).toEqual({
       ok: true,
       data: [],
@@ -442,10 +442,10 @@ describe('WebMCP all 11 tool handlers, privacy walls, route scoping, abort & rat
     const aliceRes = await execTool<{
       ok: boolean;
       data?: { slug: string; deceasedRelatives: { slug: string }[] };
-    }>(fake.findTool('kinloom_get_person'), { slug: 'alice-stout' });
+    }>(fake.findTool('kinloom_get_person'), { slug: 'alice-alder' });
     expect(aliceRes.ok).toBe(true);
-    expect(aliceRes.data?.slug).toBe('alice-stout');
-    expect(aliceRes.data?.deceasedRelatives.map((r) => r.slug)).toEqual(['bob-stout']);
+    expect(aliceRes.data?.slug).toBe('alice-alder');
+    expect(aliceRes.data?.deceasedRelatives.map((r) => r.slug)).toEqual(['bob-alder']);
 
     expect(await execTool(fake.findTool('kinloom_get_person'), { slug: 'carol-living' })).toMatchObject({
       ok: false,
@@ -469,9 +469,9 @@ describe('WebMCP all 11 tool handlers, privacy walls, route scoping, abort & rat
       ok: true,
       data: { navigatedTo: '/places' },
     });
-    expect(await execTool(fake.findTool('kinloom_navigate'), { route: '/person/alice-stout' })).toEqual({
+    expect(await execTool(fake.findTool('kinloom_navigate'), { route: '/person/alice-alder' })).toEqual({
       ok: true,
-      data: { navigatedTo: '/person/alice-stout' },
+      data: { navigatedTo: '/person/alice-alder' },
     });
     expect(
       await execTool(fake.findTool('kinloom_navigate'), { route: '/person/carol-living' })
@@ -503,7 +503,7 @@ describe('WebMCP all 11 tool handlers, privacy walls, route scoping, abort & rat
     // 6. kinloom_get_current_person_sources on deceased person
     const personHarness = await renderHarness({
       supported: true,
-      initialRoute: '/person/alice-stout',
+      initialRoute: '/person/alice-alder',
     });
     const personSourcesTool = personHarness.fake.findTool('kinloom_get_current_person_sources');
     expect(personSourcesTool).toBeDefined();
@@ -514,7 +514,7 @@ describe('WebMCP all 11 tool handlers, privacy walls, route scoping, abort & rat
       data?: { personSlug: string; sources: { id: string; readable: boolean }[] };
     }>(personSourcesTool, {});
     expect(sourcesRes.ok).toBe(true);
-    expect(sourcesRes.data?.personSlug).toBe('alice-stout');
+    expect(sourcesRes.data?.personSlug).toBe('alice-alder');
     expect(sourcesRes.data?.sources).toHaveLength(1);
     expect(sourcesRes.data?.sources[0]?.id).toBe('src_census_1880');
     expect(sourcesRes.data?.sources[0]?.readable).toBe(true);
@@ -538,7 +538,7 @@ describe('WebMCP all 11 tool handlers, privacy walls, route scoping, abort & rat
       ok: true,
       data: {
         placeSlug: 'hudsonville-michigan',
-        people: [{ slug: 'alice-stout', fullName: 'Alice Stout' }],
+        people: [{ slug: 'alice-alder', fullName: 'Alice Alder' }],
       },
     });
   });
@@ -547,10 +547,10 @@ describe('WebMCP all 11 tool handlers, privacy walls, route scoping, abort & rat
     // 8. kinloom_focus_tree_person
     const treeHarness = await renderHarness({ supported: true, initialRoute: '/tree' });
     expect(
-      await execTool(treeHarness.fake.findTool('kinloom_focus_tree_person'), { slug: 'alice-stout' })
+      await execTool(treeHarness.fake.findTool('kinloom_focus_tree_person'), { slug: 'alice-alder' })
     ).toEqual({
       ok: true,
-      data: { focusedSlug: 'alice-stout' },
+      data: { focusedSlug: 'alice-alder' },
     });
     expect(
       await execTool(treeHarness.fake.findTool('kinloom_focus_tree_person'), { slug: 'carol-living' })
@@ -578,15 +578,15 @@ describe('WebMCP all 11 tool handlers, privacy walls, route scoping, abort & rat
     const kinshipHarness = await renderHarness({ supported: true, initialRoute: '/kinship' });
     const directPath = await execTool<{ ok: boolean; data?: { path: { slug: string }[] } }>(
       kinshipHarness.fake.findTool('kinloom_compute_kinship'),
-      { fromSlug: 'alice-stout', toSlug: 'bob-stout' }
+      { fromSlug: 'alice-alder', toSlug: 'bob-alder' }
     );
     expect(directPath.ok).toBe(true);
-    expect(directPath.data?.path.map((n) => n.slug)).toEqual(['alice-stout', 'bob-stout']);
+    expect(directPath.data?.path.map((n) => n.slug)).toEqual(['alice-alder', 'bob-alder']);
 
     // Bob -> Carol (living) -> Dan (deceased) MUST be refused!
     const livingBridgePath = await execTool(kinshipHarness.fake.findTool('kinloom_compute_kinship'), {
-      fromSlug: 'bob-stout',
-      toSlug: 'dan-stout',
+      fromSlug: 'bob-alder',
+      toSlug: 'dan-alder',
     });
     expect(livingBridgePath).toMatchObject({
       ok: false,

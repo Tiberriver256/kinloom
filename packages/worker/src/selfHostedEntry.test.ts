@@ -59,12 +59,12 @@ describe('selfHostedEntry, runtimeConfigStore, and legacy D1 checkpoint fallback
     expect(fromPunctuation.defaultBranchId).toBe('main');
 
     const fromOrigin = buildFallbackSiteConfigFromEnv({
-      SITE_ORIGIN: 'https://stout-archive-worker.workers.dev',
+      SITE_ORIGIN: 'https://alder-archive-worker.workers.dev',
     });
-    expect(fromOrigin.site.familyName).toBe('Stout');
-    expect(fromOrigin.site.title).toBe('Stout Family Archive');
-    expect(fromOrigin.site.gedcomSourceName).toBe('STOUT_ARCHIVE');
-    expect(fromOrigin.defaultBranchId).toBe('stout');
+    expect(fromOrigin.site.familyName).toBe('Alder');
+    expect(fromOrigin.site.title).toBe('Alder Family Archive');
+    expect(fromOrigin.site.gedcomSourceName).toBe('ALDER_ARCHIVE');
+    expect(fromOrigin.defaultBranchId).toBe('alder');
 
     const fromBadOrigin = buildFallbackSiteConfigFromEnv({
       SITE_ORIGIN: ':::not-a-valid-url:::',

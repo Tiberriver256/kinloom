@@ -38,14 +38,14 @@ function makeTestPerson(idx: number, overrides: Partial<Person> = {}): Person {
     id: `per_${idx}`,
     slug: `person-${idx}`,
     gedcom_xref: `@I${idx}@`,
-    full_name: `Ancestor ${idx} Gillman`,
+    full_name: `Ancestor ${idx} Garland`,
     given_name: `Ancestor ${idx}`,
-    surname: 'Gillman',
+    surname: 'Garland',
     alt_names: [],
     sex: idx % 2 === 0 ? 'M' : 'F',
     is_living: false,
-    lineage_group: 'gillman_main',
-    branch: 'gillman',
+    lineage_group: 'garland_main',
+    branch: 'garland',
     birth_edtf: `${birthYear}`,
     death_edtf: `${birthYear + 65}`,
     portrait_url: null,
@@ -158,26 +158,26 @@ function makeLargeBundle(personCount: number): {
   const siteConfig: KinloomSiteConfig = {
     schemaVersion: 1,
     site: {
-      title: 'Gillman Family Archive',
-      familyName: 'Gillman',
-      gedcomSourceName: 'GILLMAN_ARCHIVE',
+      title: 'Garland Family Archive',
+      familyName: 'Garland',
+      gedcomSourceName: 'GARLAND_ARCHIVE',
       footerCredit: 'Built with Kinloom',
     },
     branches: [
       {
-        id: 'gillman',
-        label: 'Gillman Line',
-        surnames: ['Gillman'],
-        lineageGroups: ['gillman_main'],
+        id: 'garland',
+        label: 'Garland Line',
+        surnames: ['Garland'],
+        lineageGroups: ['garland_main'],
         supportsDirectMode: true,
       },
     ],
     lineageSections: [
       {
-        id: 'gillman_main',
-        title: 'Gillman Line & Descendants',
-        lineageGroups: ['gillman_main'],
-        branchId: 'gillman',
+        id: 'garland_main',
+        title: 'Garland Line & Descendants',
+        lineageGroups: ['garland_main'],
+        branchId: 'garland',
       },
     ],
     featuredKinshipPairs: [],
@@ -324,21 +324,21 @@ describe('planArchivalBookVolumes & chronological oldest-to-youngest splitting',
     const extraSources: SourceRecord[] = [
       {
         id: 'src_singular_portrait',
-        citation: 'Gillman Family Daguerreotype Case Collection, Item 1 (c. 1842).',
+        citation: 'Garland Family Daguerreotype Case Collection, Item 1 (c. 1842).',
         author: null,
         publisher: null,
         source_type: 'photograph',
-        repository: 'Gillman Family Collection',
+        repository: 'Garland Family Collection',
         url: null,
         has_primary_source: true,
       },
       {
         id: 'src_plural_family',
-        citation: 'Gillman Homestead Porch Album, Plate 4 (1858).',
+        citation: 'Garland Homestead Porch Album, Plate 4 (1858).',
         author: null,
         publisher: null,
         source_type: 'photograph',
-        repository: 'Gillman Family Collection',
+        repository: 'Garland Family Collection',
         url: null,
         has_primary_source: true,
       },
@@ -378,7 +378,7 @@ describe('planArchivalBookVolumes & chronological oldest-to-youngest splitting',
         author: null,
         publisher: null,
         source_type: 'photograph',
-        repository: 'Gillman Family Collection',
+        repository: 'Garland Family Collection',
         url: null,
         has_primary_source: true,
       },
@@ -391,7 +391,7 @@ describe('planArchivalBookVolumes & chronological oldest-to-youngest splitting',
         person_id: 'per_1',
         source_id: 'src_singular_portrait',
         file: TINY_PNG_DATA_URI,
-        caption: 'Daguerreotype portrait of Ancestor 1 Gillman',
+        caption: 'Daguerreotype portrait of Ancestor 1 Garland',
       },
       {
         id: 'med_plural_family',
@@ -399,7 +399,7 @@ describe('planArchivalBookVolumes & chronological oldest-to-youngest splitting',
         person_ids: ['per_1', 'per_2'],
         source_id: 'src_plural_family',
         file: TINY_PNG_DATA_URI,
-        caption: 'Ancestor 1 and Ancestor 2 Gillman family group',
+        caption: 'Ancestor 1 and Ancestor 2 Garland family group',
       },
       {
         id: 'med_event_place',
@@ -422,7 +422,7 @@ describe('planArchivalBookVolumes & chronological oldest-to-youngest splitting',
         person_id: 'per_72',
         source_id: 'src_tail_portrait',
         file: TINY_PNG_DATA_URI,
-        caption: 'Studio portrait of Ancestor 72 Gillman',
+        caption: 'Studio portrait of Ancestor 72 Garland',
       },
     ];
 
@@ -491,22 +491,22 @@ describe('planArchivalBookVolumes & chronological oldest-to-youngest splitting',
     const sections: KinloomSiteConfig['lineageSections'] = [
       {
         id: 'descendants',
-        title: 'Stout Descendants (MO -> TX -> CA)',
-        branchId: 'stout_fuller',
+        title: 'Alder Descendants (MO -> TX -> CA)',
+        branchId: 'alder_cedar',
         lineageGroups: ['pivot_ancestor', 'descendant'],
       },
       {
         id: 'ancestor',
         title: 'Colonial Ancestors (England -> NJ -> WV)',
-        branchId: 'stout_fuller',
+        branchId: 'alder_cedar',
         lineageGroups: ['ancestor'],
       },
     ];
 
     const john1584 = makeTestPerson(1, {
       id: 'per_john_1584',
-      full_name: 'John Stout',
-      branch: 'stout_fuller',
+      full_name: 'John Alder',
+      branch: 'alder_cedar',
       lineage_group: 'ancestor',
       birth_edtf: '1584',
       birth_year: 1584,
@@ -514,31 +514,31 @@ describe('planArchivalBookVolumes & chronological oldest-to-youngest splitting',
     const undated1584Wife = makeTestPerson(2, {
       id: 'per_elizabeth_bee',
       full_name: 'Elizabeth Bee',
-      branch: 'stout_fuller',
+      branch: 'alder_cedar',
       lineage_group: 'descendant_spouse',
       birth_edtf: '',
       birth_year: null,
     });
     const richard1615 = makeTestPerson(3, {
       id: 'per_richard_1615',
-      full_name: 'Richard Stout',
-      branch: 'stout_fuller',
+      full_name: 'Richard Alder',
+      branch: 'alder_cedar',
       lineage_group: 'ancestor',
       birth_edtf: '1615',
       birth_year: 1615,
     });
     const johnCalhoun1856 = makeTestPerson(4, {
       id: 'per_jcs_1856',
-      full_name: 'John Calhoun Stout',
-      branch: 'stout_fuller',
+      full_name: 'John Mason Alder',
+      branch: 'alder_cedar',
       lineage_group: 'pivot_ancestor',
       birth_edtf: '1856',
       birth_year: 1856,
     });
     const claiborne1895 = makeTestPerson(5, {
       id: 'per_cps_1895',
-      full_name: 'Claiborne Philip Stout',
-      branch: 'stout_fuller',
+      full_name: 'Charles Philip Alder',
+      branch: 'alder_cedar',
       lineage_group: 'descendant',
       birth_edtf: '1895',
       birth_year: 1895,
@@ -549,23 +549,23 @@ describe('planArchivalBookVolumes & chronological oldest-to-youngest splitting',
 
     const { bundle, siteConfig: baseConfig } = makeLargeBundle(5);
     // Deliberately put modern descendants FIRST in bundle.people to prove oldest-to-youngest sorting
-    const stoutBundle: ArchiveBundle = {
+    const alderBundle: ArchiveBundle = {
       ...bundle,
       people: [claiborne1895, johnCalhoun1856, undated1584Wife, richard1615, john1584],
       kinship: [{ from: 'per_john_1584', to: 'per_elizabeth_bee', relation: 'spouse' }],
     };
-    const stoutConfig: KinloomSiteConfig = {
+    const alderConfig: KinloomSiteConfig = {
       ...baseConfig,
       site: {
         ...baseConfig.site,
-        title: 'Stout Family Archive',
-        familyName: 'Stout',
+        title: 'Alder Family Archive',
+        familyName: 'Alder',
       },
       branches: [
         {
-          id: 'stout_fuller',
-          label: 'Stout Line',
-          surnames: ['Stout'],
+          id: 'alder_cedar',
+          label: 'Alder Line',
+          surnames: ['Alder'],
           lineageGroups: ['ancestor', 'pivot_ancestor', 'descendant'],
           supportsDirectMode: true,
         },
@@ -574,19 +574,19 @@ describe('planArchivalBookVolumes & chronological oldest-to-youngest splitting',
     };
 
     const plan = planArchivalBookVolumes({
-      bundle: stoutBundle,
-      siteConfig: stoutConfig,
+      bundle: alderBundle,
+      siteConfig: alderConfig,
       targetVolumePages: 20,
       maxVolumePages: 22,
     });
 
     expect(plan.volumes.length).toBeGreaterThanOrEqual(2);
-    // Volume I must begin with 1584 John Stout and his undated 16th-century wife Elizabeth Bee (NOT 1856/1895 descendants!)
+    // Volume I must begin with 1584 John Alder and his undated 16th-century wife Elizabeth Bee (NOT 1856/1895 descendants!)
     expect(plan.volumes[0]?.personIds).toContain('per_john_1584');
     expect(plan.volumes[0]?.personIds).toContain('per_elizabeth_bee');
     expect(plan.volumes[plan.volumes.length - 1]?.personIds).toContain('per_cps_1895');
 
-    const chapters = buildChronologicalChapters(stoutBundle.people, stoutBundle.kinship, stoutBundle.events);
+    const chapters = buildChronologicalChapters(alderBundle.people, alderBundle.kinship, alderBundle.events);
     expect(chapters[0]?.people[0]?.id).toBe('per_john_1584');
     expect(chapters[chapters.length - 1]?.people.at(-1)?.id).toBe('per_cps_1895');
   });
@@ -703,7 +703,7 @@ describe('planArchivalBookVolumes & chronological oldest-to-youngest splitting',
     ).toBe(3_100_000);
 
     // Simulate a 62-person archive (~330 pages total <= 420 Portrait cap) where 19th/20th-century descendants
-    // carry 38 high-resolution R2 scans totaling ~125.4 MiB (mirroring the Gillman production Worker profile).
+    // carry 38 high-resolution R2 scans totaling ~125.4 MiB (mirroring the Garland production Worker profile).
     const { bundle: baseBundle, siteConfig } = makeLargeBundle(62);
     const mediaBytesByFile: Record<string, number> = {};
     const photoMedia: MediaItem[] = [];

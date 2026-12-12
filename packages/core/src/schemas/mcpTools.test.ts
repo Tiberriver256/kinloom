@@ -25,13 +25,13 @@ describe('mcpTools core contribution seam', () => {
   });
 
   it('validates shared archival tool input schemas', () => {
-    expect(McpSearchPeopleInputSchema.parse({ query: 'Stout', limit: 10 })).toEqual({
-      query: 'Stout',
+    expect(McpSearchPeopleInputSchema.parse({ query: 'Alder', limit: 10 })).toEqual({
+      query: 'Alder',
       limit: 10,
     });
-    expect(() => McpSearchPeopleInputSchema.parse({ query: 'Stout', limit: 999 })).toThrow();
-    expect(McpGetPersonInputSchema.parse({ id_or_slug: 'john-stout' })).toEqual({
-      id_or_slug: 'john-stout',
+    expect(() => McpSearchPeopleInputSchema.parse({ query: 'Alder', limit: 999 })).toThrow();
+    expect(McpGetPersonInputSchema.parse({ id_or_slug: 'john-alder' })).toEqual({
+      id_or_slug: 'john-alder',
     });
   });
 });

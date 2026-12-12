@@ -187,11 +187,11 @@ describe('kinloom pdf-grep', () => {
     let execCalls = 0;
     const execFileImpl: ExecFileFn = async () => {
       execCalls += 1;
-      return { stdout: Buffer.from('Stout Family Roll\n1880 Census\f'), stderr: Buffer.alloc(0) };
+      return { stdout: Buffer.from('Alder Family Roll\n1880 Census\f'), stderr: Buffer.alloc(0) };
     };
 
     const url = 'https://archives.example.org/rolls/1880.pdf';
-    const r1 = await invokePdfGrep([url, localPath, '--pattern', 'Stout', '--json'], {
+    const r1 = await invokePdfGrep([url, localPath, '--pattern', 'Alder', '--json'], {
       cacheDir: tmp,
       fetchImpl,
       execFileImpl,
@@ -205,7 +205,7 @@ describe('kinloom pdf-grep', () => {
     expect(p1.cache_hit).toBe(false);
 
     // Repeat run hits both download and text caches.
-    const r2 = await invokePdfGrep([url, localPath, '--pattern', 'Stout', '--json'], {
+    const r2 = await invokePdfGrep([url, localPath, '--pattern', 'Alder', '--json'], {
       cacheDir: tmp,
       fetchImpl,
       execFileImpl,

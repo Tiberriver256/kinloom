@@ -88,14 +88,14 @@ function makeSiteConfig(overrides?: Partial<KinloomSiteConfig>): KinloomSiteConf
   const base = parseKinloomConfig({
     site: {
       title: 'West Michigan & Colonial Family Archive',
-      familyName: 'Gillman',
+      familyName: 'Garland',
       gedcomSourceName: 'ARCHIVE_TEST',
     },
     branches: [
       {
-        id: 'gillman',
-        label: 'Gillman Colonial Line (1540–1940)',
-        surnames: ['Gillman', 'Gilman'],
+        id: 'garland',
+        label: 'Garland Colonial Line (1540–1940)',
+        surnames: ['Garland', 'Gilman'],
         lineageGroups: ['ancestor', 'shared_kin'],
       },
       {
@@ -107,9 +107,9 @@ function makeSiteConfig(overrides?: Partial<KinloomSiteConfig>): KinloomSiteConf
     ],
     lineageSections: [
       {
-        id: 'sec_gillman',
-        title: 'Gillman Ancestors',
-        branchId: 'gillman',
+        id: 'sec_garland',
+        title: 'Garland Ancestors',
+        branchId: 'garland',
         lineageGroups: ['ancestor', 'shared_kin'],
       },
       {
@@ -141,7 +141,7 @@ function makePerson(id: string, overrides: Partial<Person> = {}): Person {
     sex: 'M',
     is_living: false,
     lineage_group: 'ancestor',
-    branch: 'gillman',
+    branch: 'garland',
     birth_edtf: '1820',
     death_edtf: '1888',
     portrait_url: null,
@@ -334,13 +334,13 @@ describe('Archival caption, provenance, and inline proof formatting invariants',
 describe('Volume planner: lineage matching, undated generational inference, century bucketing, and boundary smoothing', () => {
   it('disambiguates shared lineageGroups across branches and matches branch-only sections', () => {
     const config = makeSiteConfig();
-    const secGillman = config.lineageSections[0]!;
+    const secGarland = config.lineageSections[0]!;
     const secFolsom = config.lineageSections[1]!;
     const secBranchOnly = config.lineageSections[2]!;
 
-    // `shared_kin` appears in both gillman and folsom sections -> disambiguates via person.branch
+    // `shared_kin` appears in both garland and folsom sections -> disambiguates via person.branch
     const folsomKin = { lineage_group: 'shared_kin', branch: 'folsom' };
-    expect(doesPersonMatchLineageSection(folsomKin, secGillman, config.lineageSections)).toBe(false);
+    expect(doesPersonMatchLineageSection(folsomKin, secGarland, config.lineageSections)).toBe(false);
     expect(doesPersonMatchLineageSection(folsomKin, secFolsom, config.lineageSections)).toBe(true);
 
     // `sec_branch_only` has empty lineageGroups -> matches strictly on branchId
@@ -353,7 +353,7 @@ describe('Volume planner: lineage matching, undated generational inference, cent
     ).toBe(true);
     expect(
       doesPersonMatchLineageSection(
-        { lineage_group: 'unlisted', branch: 'gillman' },
+        { lineage_group: 'unlisted', branch: 'garland' },
         secBranchOnly,
         config.lineageSections
       )
@@ -365,7 +365,7 @@ describe('Volume planner: lineage matching, undated generational inference, cent
 
     // Single undated person produces fallback chronicle title & generic subtitle
     const loneUndated = makePerson('p_lone', {
-      full_name: 'Melchior Gillman',
+      full_name: 'Melchior Garland',
       birth_edtf: '',
       birth_year: null,
       death_edtf: '',
@@ -379,12 +379,12 @@ describe('Volume planner: lineage matching, undated generational inference, cent
     // Full inference chain: dated anchor + undated spouse, undated child (parent+28), undated parent (child-28),
     // undated event-only witness, undated death-only relative (death-55), and completely undated isolated kin
     const anchor1750 = makePerson('p_anchor', {
-      full_name: 'Daniel Gillman',
+      full_name: 'Daniel Garland',
       birth_edtf: '1750-03-10',
       birth_year: 1750,
     });
     const sameYearTie = makePerson('p_anchor_tie', {
-      full_name: 'Aaron Gillman',
+      full_name: 'Aaron Garland',
       birth_edtf: '1750-03-10',
       birth_year: null,
     });
@@ -614,7 +614,7 @@ describe('Volume planner: lineage matching, undated generational inference, cent
       const yr = 1700 + idx * 5;
       return makePerson(`per_asym_${idx + 1}`, {
         full_name: `Asymmetric Member ${idx + 1}`,
-        branch: idx < 18 ? 'gillman' : 'folsom',
+        branch: idx < 18 ? 'garland' : 'folsom',
         lineage_group: idx < 18 ? 'ancestor' : 'allied',
         birth_edtf: `${yr}`,
         birth_year: yr,
@@ -879,8 +879,8 @@ describe('Pedigree plate packing, compact mini-headers, callout wrapping, and sy
             ? `Willemina van der Laan ${i + 1}`
             : i % 3 === 1
               ? `Carl Erik Sjogren Andersson ${i + 1}`
-              : `Bartholomeus Theodorus Johannes Gillman ${i + 1}`,
-        branch: i % 2 === 0 ? 'gillman' : 'folsom',
+              : `Bartholomeus Theodorus Johannes Garland ${i + 1}`,
+        branch: i % 2 === 0 ? 'garland' : 'folsom',
         birth_edtf: `${1620 + i * 16}`,
         birth_year: 1620 + i * 16,
         death_edtf: `${1685 + i * 16}`,
@@ -1224,7 +1224,7 @@ describe('Migration Atlas multi-trim viewport topologies and compiler inline pro
   it('renders Trans-Atlantic + Michigan dual-inset, North-America Michigan-only inset, and single-region portrait Migration Atlas plates across trims', () => {
     const siteConfig = makeSiteConfig();
     const person = makePerson('p_atlas_1', {
-      full_name: 'Edward Gillman',
+      full_name: 'Edward Garland',
       birth_edtf: '1740',
       birth_year: 1740,
       death_edtf: '1815',
@@ -1389,14 +1389,14 @@ describe('Migration Atlas multi-trim viewport topologies and compiler inline pro
   it('compiles multi-trim books with portrait-card, panoramic-strip, and landscape-card inline proof exhibits, oversized opening paragraphs, and fullArchivePeople options', () => {
     const siteConfig = makeSiteConfig();
     const elderParent = makePerson('per_elder_parent', {
-      full_name: 'Edward Gillman Senior',
+      full_name: 'Edward Garland Senior',
       birth_edtf: '1690',
       birth_year: 1690,
       death_edtf: '1758',
       death_year: 1758,
     });
     const subject = makePerson('per_proof_subject', {
-      full_name: 'Daniel Gillman',
+      full_name: 'Daniel Garland',
       birth_edtf: '1725-04-12',
       birth_year: 1725,
       death_edtf: '1799-10-08',
@@ -1444,9 +1444,9 @@ describe('Migration Atlas multi-trim viewport topologies and compiler inline pro
         person_id: subject.id,
         source_id: 'src_p1',
         file: 'https://example.org/portrait_daniel.png',
-        caption: 'Miniature *portrait* of Daniel Gillman | https://example.org/raw_link',
+        caption: 'Miniature *portrait* of Daniel Garland | https://example.org/raw_link',
         provenance:
-          'Gillman Family Collection (https://example.org/prov), IO_0123456789abcdef0123456789abcdef -> Exeter',
+          'Garland Family Collection (https://example.org/prov), IO_0123456789abcdef0123456789abcdef -> Exeter',
       },
       {
         id: 'med_tall_proof',
@@ -1454,7 +1454,7 @@ describe('Migration Atlas multi-trim viewport topologies and compiler inline pro
         person_id: subject.id,
         source_id: 'src_p1',
         file: 'https://example.org/tall_deed.png',
-        caption: 'Narrow vertical probate bond and seal attestation of Daniel Gillman filed at Portsmouth.',
+        caption: 'Narrow vertical probate bond and seal attestation of Daniel Garland filed at Portsmouth.',
         date_edtf: '1762-06-14',
         provenance: 'New Hampshire State Archives',
       },
@@ -1495,7 +1495,7 @@ describe('Migration Atlas multi-trim viewport topologies and compiler inline pro
     const oversizedOpener = Array.from(
       { length: 14 },
       (_, idx) =>
-        `Sentence ${idx + 1} documents Daniel Gillman’s continuous proprietorship of sawmill shares, timber lots, and town meeting offices in Exeter (recorded in Liber 44, Folio ${18 + idx}).`
+        `Sentence ${idx + 1} documents Daniel Garland’s continuous proprietorship of sawmill shares, timber lots, and town meeting offices in Exeter (recorded in Liber 44, Folio ${18 + idx}).`
     ).join(' ');
 
     const singleNewlinePair = [
@@ -1529,14 +1529,14 @@ describe('Migration Atlas multi-trim viewport topologies and compiler inline pro
           death_year: 1801,
         }),
         makePerson('per_absorbed_bio', {
-          full_name: 'Josiah Gillman',
+          full_name: 'Josiah Garland',
           birth_edtf: '1752',
           birth_year: 1752,
           death_edtf: '1822',
           death_year: 1822,
         }),
         makePerson('per_antiorphan_bio', {
-          full_name: 'Nicholas Gillman',
+          full_name: 'Nicholas Garland',
           birth_edtf: '1755',
           birth_year: 1755,
           death_edtf: '1830',
@@ -1570,7 +1570,7 @@ describe('Migration Atlas multi-trim viewport topologies and compiler inline pro
         },
         {
           id: 'evt_daniel_1',
-          title: 'Birth of Daniel Gillman',
+          title: 'Birth of Daniel Garland',
           scope: 'personal',
           event_kind: 'point_event',
           category: 'birth',
@@ -1615,10 +1615,10 @@ describe('Migration Atlas multi-trim viewport topologies and compiler inline pro
       narratives: [
         {
           id: 'nar_daniel',
-          slug: 'daniel-gillman',
+          slug: 'daniel-garland',
           kind: 'biography',
           subject_person_id: subject.id,
-          title: 'Daniel Gillman (1725–1799)',
+          title: 'Daniel Garland (1725–1799)',
           summary: 'Sawmill proprietor of Exeter.',
           body_md: `${oversizedOpener}[^src_p1|med_tall_proof]\n\n## Sawmill & Probate Records\n\n${singleNewlinePair}`,
           date_edtf: '1725',
@@ -1631,13 +1631,13 @@ describe('Migration Atlas multi-trim viewport topologies and compiler inline pro
         },
         {
           id: 'nar_absorbed',
-          slug: 'josiah-gillman',
+          slug: 'josiah-garland',
           kind: 'biography',
           subject_person_id: 'per_absorbed_bio',
           title: 'Sawmill Stewardship on the Squamscott',
           summary: 'Concise two-paragraph biography absorbed wholly onto opener.',
           body_md:
-            'Josiah Gillman maintained the family fulling mill and river landing in Exeter throughout the 1780s.\n\nTown selectmen accounts confirm his service as surveyor of lumber and parish tithingman.',
+            'Josiah Garland maintained the family fulling mill and river landing in Exeter throughout the 1780s.\n\nTown selectmen accounts confirm his service as surveyor of lumber and parish tithingman.',
           date_edtf: '1752',
           person_ids: ['per_absorbed_bio'],
           place_ids: ['plc_exeter'],
@@ -1648,10 +1648,10 @@ describe('Migration Atlas multi-trim viewport topologies and compiler inline pro
         },
         {
           id: 'nar_antiorphan',
-          slug: 'nicholas-gillman',
+          slug: 'nicholas-garland',
           kind: 'biography',
           subject_person_id: 'per_antiorphan_bio',
-          title: 'Nicholas Gillman (1755–1830)',
+          title: 'Nicholas Garland (1755–1830)',
           summary: '',
           body_md: [
             'First medium archival paragraph detailing early apprenticeship and provincial militia service in Rockingham County during the 1770s. '.repeat(
@@ -1700,8 +1700,8 @@ describe('Migration Atlas multi-trim viewport topologies and compiler inline pro
       const bioPage = compiled.pages.find((pg) => pg.kind === 'biography');
       expect(bioPage?.htmlContent).not.toContain('https://example.org/raw_link');
       expect(bioPage?.htmlContent).not.toContain('IO_0123456789abcdef0123456789abcdef');
-      // Full-archive parent link passed via options resolves Edward Gillman Senior on Daniel's pedigree!
-      expect(compiled.interiorHtml).toContain('Edward Gillman Senior');
+      // Full-archive parent link passed via options resolves Edward Garland Senior on Daniel's pedigree!
+      expect(compiled.interiorHtml).toContain('Edward Garland Senior');
     }
   });
 });
@@ -1721,7 +1721,7 @@ describe('Additional multi-trim layout invariants: linear/disconnected pedigrees
           col,
           rowInCol: n - (1 << col),
           personId: n === 3 ? null : `p-${chartCode}-${n}`,
-          name: n === 3 ? 'Living — Private' : `Ancestor ${n} Gillman`,
+          name: n === 3 ? 'Living — Private' : `Ancestor ${n} Garland`,
           lifespan: n === 3 ? '' : '1740–1808',
           branchColor: '#1B2A4A',
           isRedactedLiving: n === 3,
@@ -1773,7 +1773,7 @@ describe('Additional multi-trim layout invariants: linear/disconnected pedigrees
     for (const trimPreset of ['small-9x7-landscape', 'trade-6x9', 'photo-10x8-landscape'] as const) {
       const svg15 = renderAhnentafelPedigreeChartSvg(full15, [], { trimPreset, interiorPageCount: 520 });
       expect(svg15).toContain('#15');
-      expect(svg15).toContain('15 Gillman');
+      expect(svg15).toContain('15 Garland');
     }
   });
 
@@ -1939,21 +1939,21 @@ describe('Additional multi-trim layout invariants: linear/disconnected pedigrees
 
     const siteConfig = makeSiteConfig();
     const gp = makePerson('per_ctx_gp', {
-      full_name: 'Hendrik Gillman',
+      full_name: 'Hendrik Garland',
       birth_edtf: '1660',
       birth_year: 1660,
       death_edtf: '1730',
       death_year: 1730,
     });
     const parent = makePerson('per_ctx_parent', {
-      full_name: 'Pieter Gillman',
+      full_name: 'Pieter Garland',
       birth_edtf: '1695',
       birth_year: 1695,
       death_edtf: '1768',
       death_year: 1768,
     });
     const child = makePerson('per_ctx_child', {
-      full_name: 'Cornelis Gillman',
+      full_name: 'Cornelis Garland',
       birth_edtf: '1732',
       birth_year: 1732,
       death_edtf: '1804',
@@ -2013,7 +2013,7 @@ describe('Additional multi-trim layout invariants: linear/disconnected pedigrees
         proofMarks: true,
       },
     });
-    expect(bookFromBundleCtx.interiorHtml).toContain('Hendrik Gillman');
+    expect(bookFromBundleCtx.interiorHtml).toContain('Hendrik Garland');
     expect(bookFromBundleCtx.interiorHtml).toContain('For the rising generations of West Michigan.');
 
     // 2. Options carrying `ancestralContext: { people, kinship }` and `{ fullPeople, fullKinship }`
@@ -2031,7 +2031,7 @@ describe('Additional multi-trim layout invariants: linear/disconnected pedigrees
       siteConfig,
       options: optsWithPeopleCtx,
     });
-    expect(bookFromOptsPeople.interiorHtml).toContain('Hendrik Gillman');
+    expect(bookFromOptsPeople.interiorHtml).toContain('Hendrik Garland');
 
     const optsWithFullPeopleCtx: BookCompileOptions & {
       readonly ancestralContext: {
@@ -2047,7 +2047,7 @@ describe('Additional multi-trim layout invariants: linear/disconnected pedigrees
       siteConfig,
       options: optsWithFullPeopleCtx,
     });
-    expect(bookFromOptsFull.interiorHtml).toContain('Hendrik Gillman');
+    expect(bookFromOptsFull.interiorHtml).toContain('Hendrik Garland');
   });
 
   it('stamps /BleedBox and /TrimBox across multi-chunk (>220 KiB) PDFs with binary image streams and supports in-place ArrayBuffer.transfer', () => {

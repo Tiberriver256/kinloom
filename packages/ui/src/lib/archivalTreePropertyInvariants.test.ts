@@ -16,7 +16,7 @@ const FIXED_SEED = 20261127;
 function makeSyntheticPerson(idx: number, overrides: Partial<Person> = {}): Person {
   const surnames = ['Alder', 'Mercer', 'Bramwell', 'Vance', 'Hale'] as const;
   const given = `Ancestor${idx}`;
-  const surname = surnames[idx % surnames.length] ?? 'Stout';
+  const surname = surnames[idx % surnames.length] ?? 'Alder';
   const birthYear = 1780 + idx * 6;
   return {
     id: `per_ui_${idx}`,

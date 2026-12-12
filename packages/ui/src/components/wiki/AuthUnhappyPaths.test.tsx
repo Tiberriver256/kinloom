@@ -832,7 +832,7 @@ describe('Issue #133: Invite landing on Sign-In gate with subtle guest preview',
       <ArchiveProvider siteConfig={siteConfig} dataSource={ds} initialBundle={testBundle}>
         <PrivateArchiveGate
           inviteToken="inv_family_133"
-          inviteNextPath="/person/arthur-stout"
+          inviteNextPath="/person/arthur-alder"
           onStartGuestPreview={(url) => {
             guestUrls.push(url);
           }}
@@ -850,7 +850,7 @@ describe('Issue #133: Invite landing on Sign-In gate with subtle guest preview',
       'You’ve been invited to Alder Family Archive'
     );
     expect(container.textContent).toContain("A relative shared a family member's page with you.");
-    expect(container.textContent).not.toContain('arthur-stout');
+    expect(container.textContent).not.toContain('arthur-alder');
 
     const guestBtn = [...container.querySelectorAll<HTMLButtonElement>('button')].find((b) =>
       b.textContent?.includes('Open shared page')
@@ -879,13 +879,13 @@ describe('Issue #133: Invite landing on Sign-In gate with subtle guest preview',
       a.textContent?.includes('Sign in with Google')
     );
     expect(googleLink?.getAttribute('href')).toBe(
-      '/api/auth/google/start?next=%2Fperson%2Farthur-stout&invite_token=inv_family_133'
+      '/api/auth/google/start?next=%2Fperson%2Farthur-alder&invite_token=inv_family_133'
     );
 
     act(() => {
       guestBtn?.click();
     });
-    expect(guestUrls).toEqual(['/api/auth/invite/inv_family_133?next=%2Fperson%2Farthur-stout']);
+    expect(guestUrls).toEqual(['/api/auth/invite/inv_family_133?next=%2Fperson%2Farthur-alder']);
     expect(window.sessionStorage.getItem(getInviteStripDismissKey('Shared by Grandpa'))).toBe('1');
 
     act(() => {
@@ -898,7 +898,7 @@ describe('Issue #133: Invite landing on Sign-In gate with subtle guest preview',
     expect(magicCalls).toEqual([
       {
         email: 'cousin.ann@example.test',
-        options: { next: '/person/arthur-stout', inviteToken: 'inv_family_133' },
+        options: { next: '/person/arthur-alder', inviteToken: 'inv_family_133' },
       },
     ]);
 

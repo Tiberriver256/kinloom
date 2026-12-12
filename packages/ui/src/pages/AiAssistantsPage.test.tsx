@@ -118,25 +118,25 @@ describe('AiAssistantsPage & aiOnboardingModel', () => {
     expect(resolveAiAssistantEndpointUrl('https://mcp.example.org/mcp', 'https://a.example')).toBe(
       'https://mcp.example.org/mcp'
     );
-    expect(resolveAiAssistantEndpointUrl(undefined, 'https://stout.familyloom.org/')).toBe(
-      'https://stout.familyloom.org/mcp'
+    expect(resolveAiAssistantEndpointUrl(undefined, 'https://alder.example.com/')).toBe(
+      'https://alder.example.com/mcp'
     );
     expect(AI_CLIENT_GUIDES.map((g) => g.id)).toEqual(['claude', 'chatgpt', 'grok', 'muse', 'gemini']);
 
     const museBearer = getAiClientGuides('bearer').find((g) => g.id === 'muse');
     expect(
-      museBearer?.chatPastePrompt?.('Rairdon Archive', 'https://rairdon.example/mcp', 'bearer')
+      museBearer?.chatPastePrompt?.('Oakwood Archive', 'https://oakwood.example.com/mcp', 'bearer')
     ).toContain('Auth: Bearer token');
 
     const musePublic = getAiClientGuides('public_anonymous').find((g) => g.id === 'muse');
     expect(
-      musePublic?.chatPastePrompt?.('Rairdon Archive', 'https://rairdon.example/mcp', 'public_anonymous')
+      musePublic?.chatPastePrompt?.('Oakwood Archive', 'https://oakwood.example.com/mcp', 'public_anonymous')
     ).toContain('Auth: None');
 
     const museOauth = getAiClientGuides('oauth').find((g) => g.id === 'muse');
-    expect(museOauth?.chatPastePrompt?.('Rairdon Archive', 'https://rairdon.example/mcp', 'oauth')).toContain(
-      'Auth: OAuth'
-    );
+    expect(
+      museOauth?.chatPastePrompt?.('Oakwood Archive', 'https://oakwood.example.com/mcp', 'oauth')
+    ).toContain('Auth: OAuth');
     expect(museOauth?.steps.join(' ')).toContain('Client ID');
     expect(museOauth?.steps.join(' ')).toContain('"meta-muse"');
     expect(museOauth?.steps.join(' ')).toContain('normal Kinloom archive account');
@@ -149,29 +149,29 @@ describe('AiAssistantsPage & aiOnboardingModel', () => {
 
   it('shows a calm disabled message when capabilities.hasMcp is false and sets landmark + document.title', async () => {
     const container = await renderAiAssistantsPage({
-      title: 'Stout Family Archive',
+      title: 'Alder Family Archive',
       capabilities: { hasMcp: false },
     });
     const main = container.querySelector('main#main-content');
     expect(main).not.toBeNull();
     expect(main?.getAttribute('tabindex')).toBe('-1');
-    expect(document.title).toContain('Stout Family Archive');
+    expect(document.title).toContain('Alder Family Archive');
     expect(container.textContent).toMatch(/not currently enabled/i);
     expect(container.querySelector('[role="tablist"]')).toBeNull();
   });
 
   it('renders Bearer token instructions accurately when mcpAuthMode is bearer', async () => {
     const container = await renderAiAssistantsPage({
-      title: 'Rairdon Family Archive',
+      title: 'Oakwood Family Archive',
       capabilities: {
         hasMcp: true,
-        mcpEndpointUrl: 'https://rairdon.familyloom.org/mcp',
+        mcpEndpointUrl: 'https://oakwood.example.com/mcp',
         mcpAuthMode: 'bearer',
         canManageSite: true,
       },
     });
 
-    expect(container.textContent).toContain('https://rairdon.familyloom.org/mcp');
+    expect(container.textContent).toContain('https://oakwood.example.com/mcp');
     expect(container.textContent).toContain('read_backup');
     expect(container.textContent).toContain('Admin → Agent & Backup Tokens');
 
@@ -191,7 +191,7 @@ describe('AiAssistantsPage & aiOnboardingModel', () => {
     act(() => {
       geminiTab?.click();
     });
-    expect(container.textContent).toContain('"httpUrl": "https://rairdon.familyloom.org/mcp"');
+    expect(container.textContent).toContain('"httpUrl": "https://oakwood.example.com/mcp"');
     expect(container.textContent).toContain('Bearer <PASTE_KLM_TOKEN>');
     const preEl = container.querySelector('pre[tabindex="0"]');
     expect(preEl?.getAttribute('aria-label')).toContain('Gemini (CLI)');

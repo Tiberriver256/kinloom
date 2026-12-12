@@ -36,7 +36,7 @@ describe('CloudflareEmailSender.sendEmail and RFC 2047 encoding', () => {
   });
 
   it('encodes non-ASCII Subject and From display names with RFC 2047 Base64 without splitting UTF-8 codepoints', () => {
-    const emDashSubject = 'Stout Family Archive — Weekly Updates (José’s Notes)';
+    const emDashSubject = 'Alder Family Archive — Weekly Updates (José’s Notes)';
     const encodedShort = encodeRfc2047Base64(emDashSubject);
     expect(encodedShort.startsWith('=?UTF-8?B?')).toBe(true);
     expect(encodedShort.endsWith('?=')).toBe(true);
@@ -70,7 +70,7 @@ describe('CloudflareEmailSender.sendEmail and RFC 2047 encoding', () => {
     const result = await sender.sendEmail({
       to: 'cousin@example.test',
       from: 'digest@alder.example.test',
-      fromName: 'Stout — Family Archive',
+      fromName: 'Alder — Family Archive',
       replyTo: 'steward@alder.example.test',
       subject: 'Weekly Updates — Dec 5, 2026',
       html: '<p>Hello family</p>',
@@ -91,7 +91,7 @@ describe('CloudflareEmailSender.sendEmail and RFC 2047 encoding', () => {
     const fromObj = payload.from as { email: string; name: string };
     expect(fromObj.email).toBe('digest@alder.example.test');
     expect(fromObj.name).toMatch(/^=\?UTF-8\?B\?/);
-    expect(decodeRfc2047Base64(fromObj.name)).toBe('Stout — Family Archive');
+    expect(decodeRfc2047Base64(fromObj.name)).toBe('Alder — Family Archive');
     expect(payload.subject).toMatch(/^=\?UTF-8\?B\?/);
     expect(decodeRfc2047Base64(payload.subject)).toBe('Weekly Updates — Dec 5, 2026');
     expect(payload.headers).toEqual({

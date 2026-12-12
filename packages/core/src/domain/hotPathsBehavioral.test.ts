@@ -33,7 +33,7 @@ const SITE_CONFIG = parseKinloomConfig({
   schemaVersion: 1,
   site: {
     title: 'Perf & Cache Invariants Archive',
-    familyName: 'Stout',
+    familyName: 'Alder',
     gedcomSourceName: 'PERF_SUITE',
     description: 'Behavioral Test Fixture',
   },
@@ -47,10 +47,10 @@ const SITE_CONFIG = parseKinloomConfig({
   },
   branches: [
     {
-      id: 'stout',
-      label: 'Stout Line',
-      surnames: ['Stout'],
-      lineageGroups: ['stout'],
+      id: 'alder',
+      label: 'Alder Line',
+      surnames: ['Alder'],
+      lineageGroups: ['alder'],
       supportsDirectMode: true,
     },
   ],
@@ -143,21 +143,21 @@ function createFixture() {
   const people: RawPerson[] = [
     {
       id: 'p1',
-      slug: 'clara-stout-1855',
-      full_name: 'Clara Stout',
+      slug: 'clara-alder-1855',
+      full_name: 'Clara Alder',
       given_name: 'Clara',
-      surname: 'Stout',
-      alt_names: ['Clara Mae Stout'],
+      surname: 'Alder',
+      alt_names: ['Clara Mae Alder'],
       sex: 'F',
       is_living: false,
-      lineage_group: 'stout',
+      lineage_group: 'alder',
       birth_edtf: '1855-04-12',
       death_edtf: '1932-11-03',
       portrait_url: '/media/clara.jpg',
       pronunciation: {
-        ipa: 'stɑʊt',
-        phonetic: 'STOWT',
-        variants: [{ label: 'Midwest', phonetic: 'STOWT' }],
+        ipa: 'ˈɔːldər',
+        phonetic: 'AWL-der',
+        variants: [{ label: 'Midwest', phonetic: 'AWL-der' }],
       },
       extensions: { researchPriority: 1 },
     },
@@ -170,7 +170,7 @@ function createFixture() {
       alt_names: [],
       sex: 'M',
       is_living: false,
-      lineage_group: 'stout',
+      lineage_group: 'alder',
       birth_edtf: '1853',
       death_edtf: '1925',
       portrait_url: null,
@@ -184,7 +184,7 @@ function createFixture() {
       alt_names: ['Edie'],
       sex: 'F',
       is_living: false,
-      lineage_group: 'stout',
+      lineage_group: 'alder',
       birth_edtf: '1882',
       death_edtf: '1964',
       portrait_url: null,
@@ -198,7 +198,7 @@ function createFixture() {
       alt_names: [],
       sex: 'M',
       is_living: false,
-      lineage_group: 'stout',
+      lineage_group: 'alder',
       birth_edtf: '',
       death_edtf: '',
       portrait_url: null,
@@ -212,7 +212,7 @@ function createFixture() {
       alt_names: [],
       sex: 'F',
       is_living: true,
-      lineage_group: 'stout',
+      lineage_group: 'alder',
       birth_edtf: '1995-06-01',
       death_edtf: '',
       portrait_url: '/media/nora.jpg',
@@ -231,7 +231,7 @@ function createFixture() {
   const events: RawEvent[] = [
     {
       id: 'ev-1880',
-      title: 'Clara Stout 1880 Census Enumeration',
+      title: 'Clara Alder 1880 Census Enumeration',
       scope: 'family',
       event_kind: 'residence_anchor',
       edtf_date: '1880-06-10',
@@ -363,7 +363,7 @@ function createFixture() {
       slug: 'rush-creek-homestead',
       subject_person_id: 'p1',
       title: 'Rush Creek Homestead',
-      body_md: 'Clara Stout settled in Hudsonville with Nora Baker visiting generations later.',
+      body_md: 'Clara Alder settled in Hudsonville with Nora Baker visiting generations later.',
       person_ids: ['p1'],
       place_ids: ['pl-hudsonville'],
       event_ids: ['ev-1888'],
@@ -383,7 +383,7 @@ describe('Core Hot-Path Caching, Shallow-Clone Invalidation & Behavioral Invaria
       siteConfig: {
         ...SITE_CONFIG,
         pronunciations: {
-          stout: { ipa: 'stɑʊt', phonetic: 'STOWT', match_full_name_contains: ['Stout'] },
+          alder: { ipa: 'ˈɔːldər', phonetic: 'AWL-der', match_full_name_contains: ['Alder'] },
           baker: { ipa: 'beɪkər', phonetic: 'BAY-ker' },
         },
       },
@@ -412,7 +412,7 @@ describe('Core Hot-Path Caching, Shallow-Clone Invalidation & Behavioral Invaria
       siteConfig: SITE_CONFIG,
       generatedAt: '2026-06-01T00:00:00Z',
     });
-    expect(dualCold.privateResult.bundle.events[0]?.title).toBe('Clara Stout 1880 Census Enumeration');
+    expect(dualCold.privateResult.bundle.events[0]?.title).toBe('Clara Alder 1880 Census Enumeration');
     expect(dualWarm.publicResult.bundle.residence_spans).toEqual(
       dualCold.publicResult.bundle.residence_spans
     );
@@ -441,7 +441,7 @@ describe('Core Hot-Path Caching, Shallow-Clone Invalidation & Behavioral Invaria
               page: 1,
               label: 'Page 1',
               file: '/scans/ledger-p1.txt',
-              text: 'Clara Stout paid homestead tax in Hudsonville, and Clara Stout signed the receipt.',
+              text: 'Clara Alder paid homestead tax in Hudsonville, and Clara Alder signed the receipt.',
             },
           ],
         },
@@ -453,7 +453,7 @@ describe('Core Hot-Path Caching, Shallow-Clone Invalidation & Behavioral Invaria
     expect(buildExcerpt('Short line without match', '', 10)).toBe('Short line without…');
     expect(buildExcerpt('Short line without match', 'missing', 10)).toBe('Short line without…');
 
-    const hit1 = searchArchive({ query: 'Clara Stout', bundle, placesById, readings });
+    const hit1 = searchArchive({ query: 'Clara Alder', bundle, placesById, readings });
     const hit2 = searchArchive({ query: 'clara', bundle, placesById, readings });
     expect(hit1.find((r) => r.id === 'person:p1')?.score).toBe(120);
     expect(hit2.find((r) => r.id === 'person:p1')?.score).toBe(105);
@@ -468,7 +468,7 @@ describe('Core Hot-Path Caching, Shallow-Clone Invalidation & Behavioral Invaria
       ...bundle,
       people: bundle.people.filter((p) => p.id !== 'p1'),
     };
-    const afterDrop = searchArchive({ query: 'Clara Stout', bundle: shallowUpdated, placesById });
+    const afterDrop = searchArchive({ query: 'Clara Alder', bundle: shallowUpdated, placesById });
     expect(afterDrop.some((r) => r.id === 'person:p1')).toBe(false);
   });
 
@@ -513,14 +513,14 @@ describe('Core Hot-Path Caching, Shallow-Clone Invalidation & Behavioral Invaria
     const fix = createFixture();
     const extraPeople: RawPerson[] = Array.from({ length: 10 }, (_, idx) => ({
       id: `p-tie-${idx}`,
-      slug: `stout-person-${idx}`,
-      full_name: idx < 3 ? 'Stout' : idx < 6 ? `Stout Alpha ${idx}` : `Middle Stout ${idx}`,
-      given_name: 'Stout',
+      slug: `alder-person-${idx}`,
+      full_name: idx < 3 ? 'Alder' : idx < 6 ? `Alder Alpha ${idx}` : `Middle Alder ${idx}`,
+      given_name: 'Alder',
       surname: `Person${idx}`,
       alt_names: [],
       sex: 'U',
       is_living: false,
-      lineage_group: 'stout',
+      lineage_group: 'alder',
       birth_edtf: '1880',
       death_edtf: '1950',
       portrait_url: null,
@@ -534,12 +534,12 @@ describe('Core Hot-Path Caching, Shallow-Clone Invalidation & Behavioral Invaria
     });
     const placesById = new Map(bundle.places.map((p) => [p.id, p]));
 
-    expect(searchArchive({ query: 'stout', bundle, placesById, limitPerKind: 0 })).toEqual([]);
+    expect(searchArchive({ query: 'alder', bundle, placesById, limitPerKind: 0 })).toEqual([]);
 
-    const limited = searchArchive({ query: 'stout', bundle, placesById, limitPerKind: 5 }).filter(
+    const limited = searchArchive({ query: 'alder', bundle, placesById, limitPerKind: 5 }).filter(
       (r) => r.kind === 'person'
     );
-    const unlimited = searchArchive({ query: 'stout', bundle, placesById, limitPerKind: 100 }).filter(
+    const unlimited = searchArchive({ query: 'alder', bundle, placesById, limitPerKind: 100 }).filter(
       (r) => r.kind === 'person'
     );
     expect(limited).toEqual(unlimited.slice(0, 5));

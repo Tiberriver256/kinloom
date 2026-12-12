@@ -1449,7 +1449,7 @@ describe('145-person 7-generation stress topology, typographic craft, and prepar
     ];
 
     const genSizes = [8, 14, 24, 34, 32, 20, 13];
-    const branches = ['stout', 'rairdon', 'vanderbilt', 'leeuwenhoek', 'aldridge', 'vermeer'];
+    const branches = ['alder', 'oakwood', 'vanderbilt', 'leeuwenhoek', 'aldridge', 'vermeer'];
     const people: Person[] = [];
     const kinship: KinshipEdge[] = [];
     const events: ArchiveEvent[] = [];
@@ -1469,10 +1469,10 @@ describe('145-person 7-generation stress topology, typographic craft, and prepar
           makePerson({
             id,
             full_name: isFocal
-              ? 'Catherine Elizabeth van der Berg-Stout'
+              ? 'Catherine Elizabeth van der Berg-Alder'
               : isFocalSpouse
-                ? 'Hendrikus Johannes VanderBilt-Rairdon'
-                : `Person${counter} Margaretha van der Berg-Stout`,
+                ? 'Hendrikus Johannes VanderBilt-Oakwood'
+                : `Person${counter} Margaretha van der Berg-Alder`,
             branch: branches[(counter + gIdx) % branches.length],
             birth_year: baseBirth + (i % 11),
             death_year: baseBirth + 64 + (i % 9),
@@ -1553,7 +1553,7 @@ describe('145-person 7-generation stress topology, typographic craft, and prepar
 
     const options = {
       focalPersonId: genBuckets[3]?.[0],
-      archiveTitle: "The van der Berg-Stout & VanderBilt-Rairdon Family's Archive",
+      archiveTitle: "The van der Berg-Alder & VanderBilt-Oakwood Family's Archive",
     };
 
     const prepared = preparePrintArchive(stressBundle, options);
@@ -1604,9 +1604,9 @@ describe('145-person 7-generation stress topology, typographic craft, and prepar
     const people: ArchiveBundle['people'] = [
       makePerson({
         id: 'p_amp_1',
-        full_name: 'Hendrik Van der Berg & Stout',
+        full_name: 'Hendrik Van der Berg & Alder',
         given_name: 'Hendrik',
-        surname: 'Van der Berg & Stout',
+        surname: 'Van der Berg & Alder',
         birth_edtf: '1810',
         death_edtf: '1882',
       }),
@@ -1659,7 +1659,7 @@ describe('145-person 7-generation stress topology, typographic craft, and prepar
       { preset: 'priestley-biography', size: '36x24' }
     );
     expect(spacious.svg).toContain('VAN DER BERG &amp;');
-    expect(spacious.svg).toContain('STOUT');
+    expect(spacious.svg).toContain('ALDER');
     expect(spacious.svg).toContain('FEATHERSTONEHAUGH');
 
     const ultraCompact = renderArchivalWallPrint(bundle, {

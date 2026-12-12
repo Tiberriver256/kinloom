@@ -4,7 +4,7 @@ import { createStaticBookBackend, STATIC_BOOK_BACKEND_ID } from './index.js';
 
 function makeCtx(overrides: Partial<BookBackendContext> = {}): BookBackendContext {
   return {
-    siteOrigin: 'https://stout.familyloom.org',
+    siteOrigin: 'https://alder.example.com',
     currentContentHash: 'sha256:new-hash',
     publishedContentHash: 'sha256:old-hash',
     engineVersion: '2.0.0',

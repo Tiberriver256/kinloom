@@ -160,7 +160,7 @@ export function renderPdfGrepHelp(): string {
     options: PDF_GREP_OPTIONS,
     notes: [
       'Examples:',
-      '  kinloom pdf-grep ./roll-1880.pdf --pattern "Lincoln|Stout" -i --json',
+      '  kinloom pdf-grep ./roll-1880.pdf --pattern "Lincoln|Alder" -i --json',
       '  kinloom pdf-grep https://example.org/doc.pdf ./local.pdf --pattern "Sangamon" --pages 1-20 --json',
     ],
   });

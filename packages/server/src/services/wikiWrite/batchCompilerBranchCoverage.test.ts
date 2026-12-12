@@ -12,8 +12,8 @@ import type { WikiCommitPipeline } from './commitPipeline.js';
 const SITE_CONFIG: KinloomSiteConfig = {
   site: {
     title: 'Test',
-    familyName: 'Stout',
-    gedcomSourceName: 'STOUT_GEDCOM',
+    familyName: 'Alder',
+    gedcomSourceName: 'ALDER_GEDCOM',
     baseUrl: 'https://example.com',
   },
   privacy: {

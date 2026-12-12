@@ -28,17 +28,17 @@ async function makeServer(opts: {
   });
   const deceased = createSyntheticHistoricalPerson({
     id: 'P-DECEASED',
-    slug: 'john-stout',
-    full_name: 'John Stout',
+    slug: 'john-alder',
+    full_name: 'John Alder',
     given_name: 'John',
-    surname: 'Stout',
+    surname: 'Alder',
   });
   const deceasedDescendant = createSyntheticHistoricalPerson({
     id: 'P-DECEASED-CHILD',
-    slug: 'thomas-stout',
-    full_name: 'Thomas Stout',
+    slug: 'thomas-alder',
+    full_name: 'Thomas Alder',
     given_name: 'Thomas',
-    surname: 'Stout',
+    surname: 'Alder',
     birth_edtf: '1905-03-10',
     death_edtf: '1975-08-21',
   });
@@ -51,14 +51,14 @@ async function makeServer(opts: {
   });
   const historicalEvent = createSyntheticEvent({
     id: 'E-HISTORICAL',
-    title: 'John Stout Homestead Purchase',
-    summary: 'John Stout purchased farmland in 1898.',
+    title: 'John Alder Homestead Purchase',
+    summary: 'John Alder purchased farmland in 1898.',
     participants: [{ person_id: deceased.id, role: 'principal' }],
   });
   const livingParticipantEvent = createSyntheticEvent({
     id: 'E-LIVING-MIXED',
     title: 'Private Family Gathering With Living Relative',
-    summary: 'Secret Living Relative attended a gathering with John Stout.',
+    summary: 'Secret Living Relative attended a gathering with John Alder.',
     participants: [
       { person_id: deceased.id, role: 'principal' },
       { person_id: living.id, role: 'participant' },
@@ -370,7 +370,7 @@ describe('kinloom-mcp-server plugin', () => {
     expect([...names].sort()).toEqual(names);
     expect(listBody.result.tools.every((t) => t.annotations.readOnlyHint === true)).toBe(true);
 
-    // Search people must return deceased John Stout and NEVER leak living person
+    // Search people must return deceased John Alder and NEVER leak living person
     const searchRes = await server.fetch(
       new Request('https://archive.example/mcp', {
         method: 'POST',
@@ -379,13 +379,13 @@ describe('kinloom-mcp-server plugin', () => {
           jsonrpc: '2.0',
           id: 2,
           method: 'tools/call',
-          params: { name: 'search_people', arguments: { query: 'Stout' } },
+          params: { name: 'search_people', arguments: { query: 'Alder' } },
         }),
       })
     );
     const searchJson = (await searchRes.json()) as { result: { content: { text: string }[] } };
     const text = searchJson.result.content[0]?.text ?? '';
-    expect(text).toContain('John Stout');
+    expect(text).toContain('John Alder');
     expect(text).not.toContain('Secret Living Relative');
 
     // Direct lookup of living person must be refused
@@ -578,14 +578,14 @@ describe('kinloom-mcp-server plugin', () => {
     // prompts/get
     const promptRes = await postMcp(4, 'prompts/get', {
       name: 'verify_person_citations',
-      arguments: { person_slug: 'john-stout' },
+      arguments: { person_slug: 'john-alder' },
     });
     expect(promptRes.status).toBe(200);
     const promptJson = (await promptRes.json()) as {
       result: { messages: { role: string; content: { text: string } }[] };
     };
     expect(promptJson.result.messages[0]?.role).toBe('user');
-    expect(promptJson.result.messages[0]?.content.text).toContain('john-stout');
+    expect(promptJson.result.messages[0]?.content.text).toContain('john-alder');
 
     // 64 KB truncation
     const hugeRes = await postMcp(5, 'tools/call', { name: 'recipes_huge_payload', arguments: {} });
@@ -939,14 +939,14 @@ describe('kinloom-mcp-server plugin', () => {
           entity_id: 'M-DECEASED-PHOTO',
           slug: null,
           expected_parent_revision_id: null,
-          summary: 'Upload historical portrait of John Stout',
+          summary: 'Upload historical portrait of John Alder',
           has_primary_source: true,
           before_json: null,
           after_json: {
             id: 'M-DECEASED-PHOTO',
             kind: 'portrait',
             file: '/api/media/historical-john.jpg',
-            caption: 'John Stout portrait circa 1900',
+            caption: 'John Alder portrait circa 1900',
             person_id: 'P-DECEASED',
             person_ids: ['P-DECEASED'],
           },
@@ -1087,8 +1087,8 @@ describe('kinloom-mcp-server plugin', () => {
       id: 'E-MIGRATION',
       event_kind: 'point_event',
       category: 'migration',
-      title: 'Stout Family Move to Hudsonville',
-      summary: 'John Stout relocated to Hudsonville, Michigan in 1899.',
+      title: 'Alder Family Move to Hudsonville',
+      summary: 'John Alder relocated to Hudsonville, Michigan in 1899.',
       place_id: 'PL-HUDSONVILLE',
       participants: [{ person_id: 'P-DECEASED', role: 'principal' }],
     });
@@ -1131,7 +1131,7 @@ describe('kinloom-mcp-server plugin', () => {
           after_json: {
             id: 'S-CENSUS-1900',
             source_type: 'census',
-            citation: '1900 U.S. Federal Census, Ottawa County, Michigan, household of John Stout.',
+            citation: '1900 U.S. Federal Census, Ottawa County, Michigan, household of John Alder.',
             author: 'U.S. Census Bureau',
             repository: 'National Archives',
           },
@@ -1149,7 +1149,7 @@ describe('kinloom-mcp-server plugin', () => {
             id: 'N-HOMESTEAD',
             slug: 'homestead-story',
             title: 'The 1898 Homestead',
-            body_md: 'John Stout settled the Ottawa County farm in 1898.',
+            body_md: 'John Alder settled the Ottawa County farm in 1898.',
           },
         },
         {
@@ -1340,7 +1340,7 @@ describe('kinloom-mcp-server plugin', () => {
 
     const getEventRes = await callTool(17, 'get_event', { id: 'E-MIGRATION' });
     expect(getEventRes.result?.isError).toBeUndefined();
-    expect(getEventRes.result?.content[0]?.text).toContain('Stout Family Move to Hudsonville');
+    expect(getEventRes.result?.content[0]?.text).toContain('Alder Family Move to Hudsonville');
 
     // Invalid JSON-RPC, unknown method, unknown tool, unknown resource, unknown prompt
     const malformedJsonRes = await postMcp('{not-valid-json');
@@ -1407,16 +1407,16 @@ describe('kinloom-mcp-server plugin', () => {
           action: 'create',
           entity_type: 'narrative',
           entity_id: 'N-PROSE-MENTION',
-          slug: 'stout-heirloom-notes',
+          slug: 'alder-heirloom-notes',
           expected_parent_revision_id: null,
           summary: 'Seed historical narrative mentioning living relative in prose',
           has_primary_source: true,
           before_json: null,
           after_json: {
             id: 'N-PROSE-MENTION',
-            slug: 'stout-heirloom-notes',
-            title: 'John Stout Clock Held by Secret Living Relative',
-            body_md: 'Originally owned by John Stout; now held by Secret Living Relative.',
+            slug: 'alder-heirloom-notes',
+            title: 'John Alder Clock Held by Secret Living Relative',
+            body_md: 'Originally owned by John Alder; now held by Secret Living Relative.',
             person_ids: ['P-DECEASED'],
           },
         },
@@ -1432,7 +1432,7 @@ describe('kinloom-mcp-server plugin', () => {
           after_json: {
             id: 'S-LIVING-INTERVIEW',
             source_type: 'authored',
-            citation: 'Interview with Secret Living Relative about John Stout',
+            citation: 'Interview with Secret Living Relative about John Alder',
             author: 'Secret Living Relative',
             repository: 'Home archive of Secret Living Relative',
           },
@@ -1514,7 +1514,7 @@ describe('kinloom-mcp-server plugin', () => {
       jsonrpc: '2.0',
       id: 3,
       method: 'tools/call',
-      params: { name: 'get_narrative', arguments: { id_or_slug: 'stout-heirloom-notes' } },
+      params: { name: 'get_narrative', arguments: { id_or_slug: 'alder-heirloom-notes' } },
     });
     expect(proseNarRes.status).toBe(200);
     const proseNarJson = (await proseNarRes.json()) as {

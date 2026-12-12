@@ -28,8 +28,8 @@ globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 
 const siteConfig: KinloomSiteConfig = parseKinloomConfig({
   site: {
-    title: 'Stout Family Archive',
-    familyName: 'Stout Family',
+    title: 'Alder Family Archive',
+    familyName: 'Alder Family',
     gedcomSourceName: 'SHARE_TEST',
   },
 });
@@ -104,13 +104,13 @@ afterEach(() => {
 describe('shareHelpers & ShareInviteModal (#129)', () => {
   it('redacts living-person names in share copy, middle-truncates long URLs with Unicode ellipsis, and encodes mailto/sms safely', () => {
     const livingCopy = buildShareCopy({
-      archiveTitle: 'Stout Family Archive',
+      archiveTitle: 'Alder Family Archive',
       mode: 'page',
       pageTitle: 'Living Relative Name',
       isLiving: true,
       isPrivate: true,
       includeInvite: true,
-      url: 'https://stout.family/invite/inv_123?next=%2Fperson%2Fliving',
+      url: 'https://alder.example.com/invite/inv_123?next=%2Fperson%2Fliving',
     });
     expect(livingCopy.modalTitle).toBe('Share this page');
     expect(livingCopy.modalSubtitle).toContain('open it in one tap without an account or password');
@@ -119,11 +119,11 @@ describe('shareHelpers & ShareInviteModal (#129)', () => {
     expect(livingCopy.emailSubject).not.toContain('Living Relative Name');
 
     const archivePrivate = buildShareCopy({
-      archiveTitle: 'Stout Family Archive',
+      archiveTitle: 'Alder Family Archive',
       mode: 'archive',
       isPrivate: true,
       includeInvite: true,
-      url: 'https://stout.family/invite/inv_1',
+      url: 'https://alder.example.com/invite/inv_1',
     });
     expect(archivePrivate.modalTitle).toContain('Invite family');
     expect(archivePrivate.modalSubtitle).toContain('open the archive in one tap');
@@ -131,40 +131,40 @@ describe('shareHelpers & ShareInviteModal (#129)', () => {
     expect(archivePrivate.messageText).toContain('Open it as a guest in one tap');
 
     const archivePublic = buildShareCopy({
-      archiveTitle: 'Stout Family Archive',
+      archiveTitle: 'Alder Family Archive',
       mode: 'archive',
       isPrivate: false,
       includeInvite: false,
-      url: 'https://stout.family/',
+      url: 'https://alder.example.com/',
     });
-    expect(archivePublic.modalTitle).toContain('Share Stout Family Archive');
+    expect(archivePublic.modalTitle).toContain('Share Alder Family Archive');
 
     const pagePublic = buildShareCopy({
-      archiveTitle: 'Stout Family Archive',
+      archiveTitle: 'Alder Family Archive',
       mode: 'page',
-      pageTitle: 'Arthur Stout',
+      pageTitle: 'Arthur Alder',
       isPrivate: false,
       includeInvite: false,
-      url: 'https://stout.family/person/arthur-stout',
+      url: 'https://alder.example.com/person/arthur-alder',
     });
-    expect(pagePublic.modalTitle).toBe('Share Arthur Stout');
+    expect(pagePublic.modalTitle).toBe('Share Arthur Alder');
     expect(pagePublic.messageText).toContain('Thought you’d like');
 
-    expect(middleTruncateUrl('https://stout.family/', 44)).toBe('https://stout.family/');
-    expect(middleTruncateUrl('https://stout.family/very/long/path', 8)).toBe(
-      'https://stout.family/very/long/path'
+    expect(middleTruncateUrl('https://alder.example/', 44)).toBe('https://alder.example/');
+    expect(middleTruncateUrl('https://alder.example/very/long/path', 8)).toBe(
+      'https://alder.example/very/long/path'
     );
     const truncated = middleTruncateUrl(
-      'https://stout.family/invite/inv_personal_998877665544?next=%2Fperson%2Farthur-stout',
+      'https://alder.example/invite/inv_personal_998877665544?next=%2Fperson%2Farthur-alder',
       44
     );
     expect(truncated).toContain('…');
     expect(truncated).not.toContain('...');
-    expect(truncated.startsWith('https://stout.family/')).toBe(true);
-    expect(truncated.endsWith('arthur-stout')).toBe(true);
+    expect(truncated.startsWith('https://alder.example/')).toBe(true);
+    expect(truncated.endsWith('arthur-alder')).toBe(true);
 
-    const mailto = buildMailtoUrl('Our Stout Family Archive', 'Hi Dave,\nCheck this out');
-    expect(mailto).toContain('subject=Our%20Stout%20Family%20Archive');
+    const mailto = buildMailtoUrl('Our Alder Family Archive', 'Hi Dave,\nCheck this out');
+    expect(mailto).toContain('subject=Our%20Alder%20Family%20Archive');
     expect(mailto).not.toContain('+');
 
     const sms = buildSmsUrl('Hi Dave check this out');
@@ -184,7 +184,10 @@ describe('shareHelpers & ShareInviteModal (#129)', () => {
       value: vi.fn().mockReturnValue(true),
     });
     expect(
-      await triggerNativeShare({ title: 'Stout Family Archive', url: 'https://stout.family/invite/inv_1' })
+      await triggerNativeShare({
+        title: 'Alder Family Archive',
+        url: 'https://alder.example.com/invite/inv_1',
+      })
     ).toBe('cancelled');
 
     Object.defineProperty(navigator, 'canShare', {
@@ -192,20 +195,26 @@ describe('shareHelpers & ShareInviteModal (#129)', () => {
       value: vi.fn().mockReturnValue(false),
     });
     expect(
-      await triggerNativeShare({ title: 'Stout Family Archive', url: 'https://stout.family/invite/inv_1' })
+      await triggerNativeShare({
+        title: 'Alder Family Archive',
+        url: 'https://alder.example.com/invite/inv_1',
+      })
     ).toBe('unsupported');
 
     Object.defineProperty(navigator, 'share', { configurable: true, value: undefined });
     Object.defineProperty(navigator, 'canShare', { configurable: true, value: undefined });
     expect(
-      await triggerNativeShare({ title: 'Stout Family Archive', url: 'https://stout.family/invite/inv_1' })
+      await triggerNativeShare({
+        title: 'Alder Family Archive',
+        url: 'https://alder.example.com/invite/inv_1',
+      })
     ).toBe('unsupported');
 
     Object.defineProperty(navigator, 'clipboard', {
       configurable: true,
       value: { writeText: vi.fn().mockResolvedValue(undefined) },
     });
-    expect(await copyToClipboard('https://stout.family')).toBe(true);
+    expect(await copyToClipboard('https://alder.example.com')).toBe(true);
 
     Object.defineProperty(navigator, 'clipboard', {
       configurable: true,
@@ -214,11 +223,11 @@ describe('shareHelpers & ShareInviteModal (#129)', () => {
     const origExec = document.execCommand;
     try {
       document.execCommand = vi.fn().mockReturnValue(true);
-      expect(await copyToClipboard('https://stout.family')).toBe(true);
+      expect(await copyToClipboard('https://alder.example.com')).toBe(true);
 
       Object.defineProperty(navigator, 'clipboard', { configurable: true, value: undefined });
       document.execCommand = undefined as unknown as typeof document.execCommand;
-      expect(await copyToClipboard('https://stout.family')).toBe(false);
+      expect(await copyToClipboard('https://alder.example.com')).toBe(false);
     } finally {
       document.execCommand = origExec;
     }
@@ -239,8 +248,8 @@ describe('shareHelpers & ShareInviteModal (#129)', () => {
         uses: 0,
         last_used_at: null,
       },
-      invite_url: 'https://stout.family/invite/inv_personal_99',
-      share_url: 'https://stout.family/invite/inv_personal_99?next=%2Fperson%2Farthur-stout',
+      invite_url: 'https://alder.example.com/invite/inv_personal_99',
+      share_url: 'https://alder.example.com/invite/inv_personal_99?next=%2Fperson%2Farthur-alder',
       reused: false,
     }));
 
@@ -261,7 +270,7 @@ describe('shareHelpers & ShareInviteModal (#129)', () => {
 
     await act(async () => {
       root.render(
-        <MemoryRouter initialEntries={['/person/arthur-stout']}>
+        <MemoryRouter initialEntries={['/person/arthur-alder']}>
           <ArchiveProvider
             siteConfig={siteConfig}
             initialBundle={privateBundle}
@@ -285,8 +294,8 @@ describe('shareHelpers & ShareInviteModal (#129)', () => {
               open={true}
               onClose={onClose}
               mode="page"
-              targetPath="/person/arthur-stout"
-              pageTitle="Arthur Stout"
+              targetPath="/person/arthur-alder"
+              pageTitle="Arthur Alder"
               isLiving={true}
             />
           </ArchiveProvider>
@@ -295,7 +304,7 @@ describe('shareHelpers & ShareInviteModal (#129)', () => {
       await Promise.resolve();
     });
 
-    expect(getOrCreatePersonalShareInvite).toHaveBeenCalledWith({ next: '/person/arthur-stout' });
+    expect(getOrCreatePersonalShareInvite).toHaveBeenCalledWith({ next: '/person/arthur-alder' });
     expect(document.body.textContent).toContain('Includes private details for living family');
 
     const shareBtn = document.body.querySelector<HTMLButtonElement>('[data-testid="share-native-cta"]');
@@ -305,7 +314,7 @@ describe('shareHelpers & ShareInviteModal (#129)', () => {
     });
     expect(shareMock).toHaveBeenCalledWith(
       expect.objectContaining({
-        url: 'https://stout.family/invite/inv_personal_99?next=%2Fperson%2Farthur-stout',
+        url: 'https://alder.example.com/invite/inv_personal_99?next=%2Fperson%2Farthur-alder',
       })
     );
     expect(document.body.textContent).toContain('Shared.');
@@ -333,7 +342,7 @@ describe('shareHelpers & ShareInviteModal (#129)', () => {
     });
     expect(shareMock).toHaveBeenLastCalledWith(
       expect.objectContaining({
-        url: expect.stringMatching(/\/person\/arthur-stout$/),
+        url: expect.stringMatching(/\/person\/arthur-alder$/),
       })
     );
 
@@ -359,7 +368,7 @@ describe('shareHelpers & ShareInviteModal (#129)', () => {
     });
 
     const fullShareUrl =
-      'https://stout.family/invite/inv_desktop_long_token_998877?next=%2Fperson%2Farthur-stout';
+      'https://alder.example.com/invite/inv_desktop_long_token_998877?next=%2Fperson%2Farthur-alder';
     let resolveMint:
       | ((v: {
           invite: {
@@ -398,7 +407,7 @@ describe('shareHelpers & ShareInviteModal (#129)', () => {
 
     await act(async () => {
       root.render(
-        <MemoryRouter initialEntries={['/person/arthur-stout']}>
+        <MemoryRouter initialEntries={['/person/arthur-alder']}>
           <ArchiveProvider
             siteConfig={siteConfig}
             initialBundle={privateBundle}
@@ -418,7 +427,7 @@ describe('shareHelpers & ShareInviteModal (#129)', () => {
               canManageSite: true,
             }}
           >
-            <ShareInviteModal open={true} onClose={() => {}} mode="page" targetPath="/person/arthur-stout" />
+            <ShareInviteModal open={true} onClose={() => {}} mode="page" targetPath="/person/arthur-alder" />
           </ArchiveProvider>
         </MemoryRouter>
       );
@@ -454,7 +463,7 @@ describe('shareHelpers & ShareInviteModal (#129)', () => {
           uses: 0,
           last_used_at: null,
         },
-        invite_url: 'https://stout.family/invite/inv_desktop_long_token_998877',
+        invite_url: 'https://alder.example.com/invite/inv_desktop_long_token_998877',
         share_url: fullShareUrl,
         reused: true,
       });
@@ -516,8 +525,8 @@ describe('shareHelpers & ShareInviteModal (#129)', () => {
           uses: 0,
           last_used_at: null,
         },
-        invite_url: 'https://stout.family/invite/inv_desktop_1',
-        share_url: 'https://stout.family/invite/inv_desktop_1',
+        invite_url: 'https://alder.example.com/invite/inv_desktop_1',
+        share_url: 'https://alder.example.com/invite/inv_desktop_1',
         reused: true,
       };
     });
@@ -603,7 +612,7 @@ describe('shareHelpers & ShareInviteModal (#129)', () => {
     });
     await act(async () => {
       pubRoot.render(
-        <MemoryRouter initialEntries={['/person/arthur-stout']}>
+        <MemoryRouter initialEntries={['/person/arthur-alder']}>
           <ArchiveProvider
             siteConfig={siteConfig}
             initialBundle={publicBundle}
@@ -612,7 +621,7 @@ describe('shareHelpers & ShareInviteModal (#129)', () => {
               loadReadings: async () => null,
             }}
           >
-            <SharePageButton pageTitle="Arthur Stout" />
+            <SharePageButton pageTitle="Arthur Alder" />
           </ArchiveProvider>
         </MemoryRouter>
       );
@@ -645,7 +654,7 @@ describe('shareHelpers & ShareInviteModal (#129)', () => {
 
     await act(async () => {
       root.render(
-        <MemoryRouter initialEntries={['/person/arthur-stout']}>
+        <MemoryRouter initialEntries={['/person/arthur-alder']}>
           <ArchiveProvider
             siteConfig={siteConfig}
             initialBundle={publicBundle}
@@ -654,7 +663,7 @@ describe('shareHelpers & ShareInviteModal (#129)', () => {
               loadReadings: async () => null,
             }}
           >
-            <SharePageButton pageTitle="Arthur Stout" />
+            <SharePageButton pageTitle="Arthur Alder" />
           </ArchiveProvider>
         </MemoryRouter>
       );
@@ -770,8 +779,8 @@ describe('shareHelpers & ShareInviteModal (#129)', () => {
         new Response(
           JSON.stringify({
             invite: { token: 'inv_http_1', label: 'Shared by Micah' },
-            invite_url: 'https://stout.family/invite/inv_http_1',
-            share_url: 'https://stout.family/invite/inv_http_1?next=%2Ftree',
+            invite_url: 'https://alder.example.com/invite/inv_http_1',
+            share_url: 'https://alder.example.com/invite/inv_http_1?next=%2Ftree',
             reused: false,
           }),
           { status: 201, headers: { 'content-type': 'application/json' } }
@@ -895,7 +904,7 @@ describe('shareHelpers & ShareInviteModal (#129)', () => {
     document.execCommand = undefined as unknown as typeof document.execCommand;
     await act(async () => {
       root.render(
-        <MemoryRouter initialEntries={['/person/arthur-stout']}>
+        <MemoryRouter initialEntries={['/person/arthur-alder']}>
           <ArchiveProvider
             siteConfig={siteConfig}
             initialBundle={publicBundle}
@@ -904,7 +913,7 @@ describe('shareHelpers & ShareInviteModal (#129)', () => {
               loadReadings: async () => null,
             }}
           >
-            <SharePageButton pageTitle="Arthur Stout" />
+            <SharePageButton pageTitle="Arthur Alder" />
           </ArchiveProvider>
         </MemoryRouter>
       );

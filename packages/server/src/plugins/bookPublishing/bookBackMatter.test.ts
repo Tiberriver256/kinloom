@@ -367,7 +367,7 @@ describe('Index Collation & Uniform K-Page Balanced Partitioner', () => {
     // Branch volume scenario: 15 people + 120 places should coalesce the opening places chunk onto Page 1!
     const branchEntries: BookIndexEntry[] = [
       ...Array.from({ length: 15 }, (_, idx) => ({
-        term: `Maat, Ancestor ${idx + 1} (${1840 + idx}–${1910 + idx})`,
+        term: `Maple, Ancestor ${idx + 1} (${1840 + idx}–${1910 + idx})`,
         category: 'person' as const,
         pages: [10 + idx, 24 + idx],
         principalPages: [10 + idx],

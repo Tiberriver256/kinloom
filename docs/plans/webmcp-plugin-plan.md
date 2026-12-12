@@ -191,7 +191,7 @@ Following Kinloom's behavioral testing discipline (structure-insensitive tests +
 1. **Mock `document.modelContext` Harness (`packages/ui/src/plugins/webMcp/__tests__/mockModelContext.ts`)**: Simulates `registerTool`, `AbortSignal` unregistration (including Chrome 153's in-flight non-cancellation semantics), `waitForToolsUntil`, and per-call execution `AbortSignal`.
 2. **Unit & Property Tests (Vitest + Hegel)**:
    - **Privacy Property Test**: Across randomly generated `Person` records (varying `is_living`, `full_name === 'Living'`, birth years), `projectDeceasedPersonForWebMcp()` **never** emits a living person or living-person relative name.
-   - **Lifecycle Cleanup Test**: Navigating `/` → `/person/john-stout` → `/tree` aborts previous route-scoped tools and leaves zero orphaned registrations after unmount or session revocation (`principal_kind` → `'anonymous'`).
+   - **Lifecycle Cleanup Test**: Navigating `/` → `/person/john-alder` → `/tree` aborts previous route-scoped tools and leaves zero orphaned registrations after unmount or session revocation (`principal_kind` → `'anonymous'`).
    - **Private Gate Test**: Rendering `KinloomApp` with `capabilities: { canReadArchive: false }` registers **0 tools**.
    - **Rate-Limit & Payload-Cap Tests**: Exceeding 30 calls / 10s returns `{ ok: false, error: 'RATE_LIMITED' }`; 50 KB biographies truncate cleanly to `<= 8 KB` with `truncated: true`.
 3. **Playwright E2E**: Verify in Chromium that (a) disabled plugin emits zero WebMCP DOM/listeners, (b) enabled plugin registers expected tools on a mock `document.modelContext`, (c) `kinloom_navigate` updates the live route and swaps route-scoped tools, and (d) clicking "Pause Agent Tools" unregisters all tools immediately.

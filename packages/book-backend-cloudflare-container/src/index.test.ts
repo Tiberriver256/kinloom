@@ -4,7 +4,7 @@ import { createCloudflareContainerBookBackend } from './index.js';
 
 function makeCtx(overrides: Partial<BookBackendContext> = {}): BookBackendContext {
   return {
-    siteOrigin: 'https://stout.familyloom.org',
+    siteOrigin: 'https://alder.example.com',
     currentContentHash: 'sha256:current',
     publishedContentHash: 'sha256:old',
     engineVersion: '2.0.0',

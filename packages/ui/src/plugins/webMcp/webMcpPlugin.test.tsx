@@ -18,8 +18,8 @@ import { createWebMcpPlugin, WEBMCP_UI_PLUGIN_ID } from '../webMcpPlugin.js';
 function makePerson(overrides: Partial<Person>): Person {
   return {
     id: 'P-1',
-    slug: 'john-stout',
-    full_name: 'John Stout',
+    slug: 'john-alder',
+    full_name: 'John Alder',
     is_living: false,
     alt_names: [],
     birth_year: 1820,
@@ -63,7 +63,7 @@ describe('WebMCP plugin & pure model', () => {
   });
 
   it('strictly refuses living people and Living placeholders in projections and search', () => {
-    const deceased = makePerson({ id: 'P-1', slug: 'john-stout', full_name: 'John Stout', is_living: false });
+    const deceased = makePerson({ id: 'P-1', slug: 'john-alder', full_name: 'John Alder', is_living: false });
     const living = makePerson({ id: 'P-2', slug: 'jane-living', full_name: 'Jane Living', is_living: true });
     const redacted = makePerson({ id: 'P-3', slug: 'living-3', full_name: 'Living', is_living: false });
     const bundle = makeBundle([deceased, living, redacted]);
@@ -74,7 +74,7 @@ describe('WebMCP plugin & pure model', () => {
 
     expect(projectDeceasedPersonForWebMcp(living, bundle)).toBeNull();
     expect(projectDeceasedPersonForWebMcp(redacted, bundle)).toBeNull();
-    expect(projectDeceasedPersonForWebMcp(deceased, bundle)?.slug).toBe('john-stout');
+    expect(projectDeceasedPersonForWebMcp(deceased, bundle)?.slug).toBe('john-alder');
 
     const matches = searchDeceasedPeopleForWebMcp(bundle, 'e', 10);
     expect(matches.every((m) => m.slug !== 'jane-living' && m.fullName !== 'Living')).toBe(true);
@@ -101,9 +101,9 @@ describe('WebMCP plugin & pure model', () => {
   });
 
   it('resolves route scopes and namespaces active sibling plugin webMcpTools', () => {
-    expect(resolveWebMcpRouteScope('/person/john-stout')).toEqual({
+    expect(resolveWebMcpRouteScope('/person/john-alder')).toEqual({
       scope: 'person_detail',
-      slug: 'john-stout',
+      slug: 'john-alder',
     });
     expect(resolveWebMcpRouteScope('/tree')).toEqual({ scope: 'tree' });
 

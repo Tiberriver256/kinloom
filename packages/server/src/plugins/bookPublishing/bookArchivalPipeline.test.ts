@@ -304,12 +304,12 @@ describe('Archival Book Publishing behavioral pipeline coverage', () => {
         slug: 'living-descendant',
         full_name: 'Living Descendant',
         given_name: 'Living',
-        surname: 'Rairdon',
+        surname: 'Oakwood',
         alt_names: [],
         sex: 'M',
         is_living: true,
         lineage_group: 'descendant',
-        branch: 'rairdon',
+        branch: 'oakwood',
         birth_edtf: '1985-05-12',
         death_edtf: '',
         portrait_url: null,
@@ -320,15 +320,15 @@ describe('Archival Book Publishing behavioral pipeline coverage', () => {
       },
       {
         id: 'p_pivot',
-        slug: 'albert-rairdon',
-        full_name: 'Albert Harry Rairdon',
+        slug: 'albert-oakwood',
+        full_name: 'Albert Harry Oakwood',
         given_name: 'Albert Harry',
-        surname: 'Rairdon',
+        surname: 'Oakwood',
         alt_names: ['Albert Fostrom'],
         sex: 'M',
         is_living: false,
         lineage_group: 'pivot_ancestor',
-        branch: 'rairdon',
+        branch: 'oakwood',
         birth_edtf: '1924-02-25',
         death_edtf: '2005-08-24',
         portrait_url: portraitUri,
@@ -358,15 +358,15 @@ describe('Archival Book Publishing behavioral pipeline coverage', () => {
       },
       {
         id: 'p_adopt_dad',
-        slug: 'george-rairdon',
-        full_name: 'George H Rairdon',
+        slug: 'george-oakwood',
+        full_name: 'George H Oakwood',
         given_name: 'George H',
-        surname: 'Rairdon',
+        surname: 'Oakwood',
         alt_names: [],
         sex: 'M',
         is_living: false,
         lineage_group: 'adoptive_ancestor',
-        branch: 'rairdon',
+        branch: 'oakwood',
         birth_edtf: '1880-03-10',
         death_edtf: '1961-04-12',
         portrait_url: null,
@@ -377,15 +377,15 @@ describe('Archival Book Publishing behavioral pipeline coverage', () => {
       },
       {
         id: 'p_adopt_mom',
-        slug: 'mary-rairdon',
-        full_name: 'Mary Jane Rairdon',
+        slug: 'mary-oakwood',
+        full_name: 'Mary Jane Oakwood',
         given_name: 'Mary Jane',
-        surname: 'Rairdon',
+        surname: 'Oakwood',
         alt_names: [],
         sex: 'F',
         is_living: false,
         lineage_group: 'adoptive_ancestor',
-        branch: 'rairdon',
+        branch: 'oakwood',
         birth_edtf: '1884-06-15',
         death_edtf: '1965-09-20',
         portrait_url: null,
@@ -504,7 +504,7 @@ describe('Archival Book Publishing behavioral pipeline coverage', () => {
     const events: ArchiveEvent[] = [
       {
         id: 'ev_b',
-        title: 'Birth of Albert Harry Rairdon',
+        title: 'Birth of Albert Harry Oakwood',
         summary: 'Born in Tustin, Michigan.',
         scope: 'personal',
         category: 'birth',
@@ -555,7 +555,7 @@ describe('Archival Book Publishing behavioral pipeline coverage', () => {
       },
       {
         id: 'ev_d',
-        title: 'Death of Albert Harry Rairdon',
+        title: 'Death of Albert Harry Oakwood',
         summary: 'Died in Michigan.',
         scope: 'personal',
         category: 'death',
@@ -574,8 +574,8 @@ describe('Archival Book Publishing behavioral pipeline coverage', () => {
     const narratives: Narrative[] = [
       {
         id: 'nar_pivot',
-        slug: 'albert-rairdon-bio',
-        title: 'Albert Harry Rairdon: Adoption and Service',
+        slug: 'albert-oakwood-bio',
+        title: 'Albert Harry Oakwood: Adoption and Service',
         kind: 'biography',
         subject_person_id: 'p_pivot',
         person_ids: ['p_pivot'],
@@ -585,7 +585,7 @@ describe('Archival Book Publishing behavioral pipeline coverage', () => {
         body_md: [
           '## Early Childhood in Michigan',
           '',
-          `Albert Harry Rairdon was born in Tustin, Michigan, in 1924.[^src_nara_1|med_pan] ${'Documented family history sentence. '.repeat(8)}`,
+          `Albert Harry Oakwood was born in Tustin, Michigan, in 1924.[^src_nara_1|med_pan] ${'Documented family history sentence. '.repeat(8)}`,
           '',
           '## Kentucky Heritage and 1820 Census',
           '',
@@ -600,15 +600,15 @@ describe('Archival Book Publishing behavioral pipeline coverage', () => {
 
     const siteConfig: KinloomSiteConfig = parseKinloomConfig({
       site: {
-        title: 'The Rairdon Family Archive',
-        familyName: 'Rairdon Family',
+        title: 'The Oakwood Family Archive',
+        familyName: 'Oakwood Family',
         subtitle: 'Adoption, Migration & Kinship',
-        gedcomSourceName: 'RAIRDON_TEST',
+        gedcomSourceName: 'OAKWOOD_TEST',
       },
       branches: [
         {
-          id: 'rairdon',
-          label: 'Rairdon Line',
+          id: 'oakwood',
+          label: 'Oakwood Line',
           lineageGroups: ['pivot_ancestor', 'adoptive_ancestor', 'descendant'],
         },
         { id: 'fostrom', label: 'Fostrom Line', lineageGroups: ['biological_ancestor'] },
@@ -616,9 +616,9 @@ describe('Archival Book Publishing behavioral pipeline coverage', () => {
       ],
       lineageSections: [
         {
-          id: 'rairdon',
-          title: 'The Rairdon & Adoptive Line',
-          branchId: 'rairdon',
+          id: 'oakwood',
+          title: 'The Oakwood & Adoptive Line',
+          branchId: 'oakwood',
           lineageGroups: ['pivot_ancestor', 'adoptive_ancestor'],
         },
         {
@@ -760,7 +760,7 @@ describe('Archival Book Publishing behavioral pipeline coverage', () => {
         sex: 'M',
         is_living: false,
         lineage_group: 'pivot_ancestor',
-        branch: 'rairdon',
+        branch: 'oakwood',
         birth_edtf: '1850',
         death_edtf: '1920',
         portrait_url: null,
@@ -779,7 +779,7 @@ describe('Archival Book Publishing behavioral pipeline coverage', () => {
         sex: 'F',
         is_living: false,
         lineage_group: 'pivot_ancestor',
-        branch: 'rairdon',
+        branch: 'oakwood',
         birth_edtf: '1854',
         death_edtf: '1928',
         portrait_url: null,
@@ -791,14 +791,14 @@ describe('Archival Book Publishing behavioral pipeline coverage', () => {
       {
         id: 'p3',
         slug: 'p3',
-        full_name: 'John A Rairdon',
+        full_name: 'John A Oakwood',
         given_name: 'John A',
-        surname: 'Rairdon',
+        surname: 'Oakwood',
         alt_names: [],
         sex: 'M',
         is_living: false,
         lineage_group: 'adoptive_ancestor',
-        branch: 'rairdon',
+        branch: 'oakwood',
         birth_edtf: '1880',
         death_edtf: '1955',
         portrait_url: null,
@@ -812,12 +812,12 @@ describe('Archival Book Publishing behavioral pipeline coverage', () => {
         slug: 'p4',
         full_name: 'Living Relative',
         given_name: 'Living',
-        surname: 'Rairdon',
+        surname: 'Oakwood',
         alt_names: [],
         sex: 'F',
         is_living: true,
         lineage_group: 'descendant',
-        branch: 'rairdon',
+        branch: 'oakwood',
         birth_edtf: '1990',
         death_edtf: '',
         portrait_url: null,
@@ -948,19 +948,19 @@ describe('Archival Book Publishing behavioral pipeline coverage', () => {
       },
     ];
     const siteConfig = parseKinloomConfig({
-      site: { title: 'Private Family Edition', familyName: 'Rairdon', gedcomSourceName: 'PRIV_TEST' },
+      site: { title: 'Private Family Edition', familyName: 'Oakwood', gedcomSourceName: 'PRIV_TEST' },
       branches: [
         {
-          id: 'rairdon',
-          label: 'Rairdon Line',
+          id: 'oakwood',
+          label: 'Oakwood Line',
           lineageGroups: ['pivot_ancestor', 'adoptive_ancestor', 'descendant'],
         },
       ],
       lineageSections: [
         {
-          id: 'rairdon',
-          title: 'Rairdon Line',
-          branchId: 'rairdon',
+          id: 'oakwood',
+          title: 'Oakwood Line',
+          branchId: 'oakwood',
           lineageGroups: ['pivot_ancestor', 'adoptive_ancestor', 'descendant'],
         },
       ],
@@ -1031,9 +1031,9 @@ describe('Archival Book Publishing behavioral pipeline coverage', () => {
       lng: i < 5 ? -85.5 - i * 0.3 : i < 10 ? 12.5 + (i - 5) * 1.1 : -85.2 - (i - 10) * 0.4,
     }));
 
-    const surnames = ['Swanson', 'Sjogren', 'Smith', 'Fostrum', 'Fostrom', 'Rairdon', 'Walker', 'White'];
+    const surnames = ['Swanson', 'Sjogren', 'Smith', 'Fostrum', 'Fostrom', 'Oakwood', 'Walker', 'White'];
     const people: Person[] = Array.from({ length: 34 }, (_, i) => {
-      const sn = surnames[i % surnames.length] ?? 'Rairdon';
+      const sn = surnames[i % surnames.length] ?? 'Oakwood';
       const given = i === 33 ? 'Maja' : `Ancestor ${String.fromCharCode(65 + (i % 26))}`;
       return {
         id: `mp_${i}`,
@@ -1045,7 +1045,7 @@ describe('Archival Book Publishing behavioral pipeline coverage', () => {
         sex: i % 2 === 0 ? 'M' : 'F',
         is_living: false,
         lineage_group: i < 18 ? 'pivot_ancestor' : 'biological_ancestor',
-        branch: i < 18 ? 'rairdon' : 'fostrom',
+        branch: i < 18 ? 'oakwood' : 'fostrom',
         birth_edtf: String(1760 + i * 4),
         death_edtf: String(1830 + i * 4),
         portrait_url: null,
@@ -1100,13 +1100,13 @@ describe('Archival Book Publishing behavioral pipeline coverage', () => {
     }));
 
     const siteConfig = parseKinloomConfig({
-      site: { title: 'Multi-Page Index Archive', familyName: 'Rairdon', gedcomSourceName: 'IDX_TEST' },
+      site: { title: 'Multi-Page Index Archive', familyName: 'Oakwood', gedcomSourceName: 'IDX_TEST' },
       branches: [
-        { id: 'rairdon', label: 'Rairdon Line', lineageGroups: ['pivot_ancestor'] },
+        { id: 'oakwood', label: 'Oakwood Line', lineageGroups: ['pivot_ancestor'] },
         { id: 'fostrom', label: 'Fostrom Line', lineageGroups: ['biological_ancestor'] },
       ],
       lineageSections: [
-        { id: 'rairdon', title: 'Rairdon Line', branchId: 'rairdon', lineageGroups: ['pivot_ancestor'] },
+        { id: 'oakwood', title: 'Oakwood Line', branchId: 'oakwood', lineageGroups: ['pivot_ancestor'] },
         { id: 'fostrom', title: 'Fostrom Line', branchId: 'fostrom', lineageGroups: ['biological_ancestor'] },
       ],
     });
@@ -1401,10 +1401,10 @@ describe('Archival Book Publishing behavioral pipeline coverage', () => {
 
   it('compiles empty-scope archives, branch-scoped archives with bio_summary, and narrow-spine 9x7 deterministic PDFs', async () => {
     const siteConfig = parseKinloomConfig({
-      site: { title: 'Scoped Archive', familyName: 'Rairdon', gedcomSourceName: 'SCOPE_TEST' },
-      branches: [{ id: 'rairdon', label: 'Rairdon Line', lineageGroups: ['pivot_ancestor'] }],
+      site: { title: 'Scoped Archive', familyName: 'Oakwood', gedcomSourceName: 'SCOPE_TEST' },
+      branches: [{ id: 'oakwood', label: 'Oakwood Line', lineageGroups: ['pivot_ancestor'] }],
       lineageSections: [
-        { id: 'rairdon', title: 'Rairdon Line', branchId: 'rairdon', lineageGroups: ['pivot_ancestor'] },
+        { id: 'oakwood', title: 'Oakwood Line', branchId: 'oakwood', lineageGroups: ['pivot_ancestor'] },
       ],
     });
 
@@ -1472,7 +1472,7 @@ describe('Archival Book Publishing behavioral pipeline coverage', () => {
             sex: 'M',
             is_living: false,
             lineage_group: 'pivot_ancestor',
-            branch: 'rairdon',
+            branch: 'oakwood',
             birth_edtf: '1890',
             death_edtf: '1965',
             portrait_url: null,
@@ -1495,7 +1495,7 @@ describe('Archival Book Publishing behavioral pipeline coverage', () => {
       siteConfig,
       options: {
         edition: 'public',
-        branchId: 'rairdon',
+        branchId: 'oakwood',
         trimPreset: 'small-9x7-landscape',
         mediaBaseUrl: 'https://cdn.example.com',
         generatedAtIso: '2026-11-28T20:00:00Z',
@@ -1559,7 +1559,7 @@ describe('Archival Book Publishing behavioral pipeline coverage', () => {
         sex: 'M',
         is_living: false,
         lineage_group: 'pivot',
-        branch: 'rairdon',
+        branch: 'oakwood',
         birth_edtf: '1771',
         death_edtf: '1824',
         portrait_url: null,
@@ -1578,7 +1578,7 @@ describe('Archival Book Publishing behavioral pipeline coverage', () => {
         sex: 'F',
         is_living: false,
         lineage_group: 'pivot',
-        branch: 'rairdon',
+        branch: 'oakwood',
         birth_edtf: '1785',
         death_edtf: '1855',
         portrait_url: null,
@@ -1597,7 +1597,7 @@ describe('Archival Book Publishing behavioral pipeline coverage', () => {
         sex: 'M',
         is_living: false,
         lineage_group: 'pivot',
-        branch: 'rairdon',
+        branch: 'oakwood',
         birth_edtf: '1811',
         death_edtf: '1888',
         portrait_url: null,
@@ -1616,7 +1616,7 @@ describe('Archival Book Publishing behavioral pipeline coverage', () => {
         sex: 'F',
         is_living: false,
         lineage_group: 'pivot',
-        branch: 'rairdon',
+        branch: 'oakwood',
         birth_edtf: '1818',
         death_edtf: '1892',
         portrait_url: null,
@@ -1628,14 +1628,14 @@ describe('Archival Book Publishing behavioral pipeline coverage', () => {
       {
         id: 'g3a',
         slug: 'g3a',
-        full_name: 'George H. Rairdon',
+        full_name: 'George H. Oakwood',
         given_name: 'George',
-        surname: 'Rairdon',
+        surname: 'Oakwood',
         alt_names: [],
         sex: 'M',
         is_living: false,
         lineage_group: 'adoptive',
-        branch: 'rairdon',
+        branch: 'oakwood',
         birth_edtf: '1850',
         death_edtf: '1922',
         portrait_url: null,
@@ -1666,14 +1666,14 @@ describe('Archival Book Publishing behavioral pipeline coverage', () => {
       {
         id: 'g4a',
         slug: 'g4a',
-        full_name: 'Albert Harry Rairdon',
+        full_name: 'Albert Harry Oakwood',
         given_name: 'Albert',
-        surname: 'Rairdon',
+        surname: 'Oakwood',
         alt_names: [],
         sex: 'M',
         is_living: false,
         lineage_group: 'pivot',
-        branch: 'rairdon',
+        branch: 'oakwood',
         birth_edtf: '1924',
         death_edtf: '2005',
         portrait_url: null,
@@ -1738,9 +1738,9 @@ describe('Archival Book Publishing behavioral pipeline coverage', () => {
       {
         id: 'pat',
         slug: 'pat',
-        full_name: 'Patriarch Rairdon',
+        full_name: 'Patriarch Oakwood',
         given_name: 'Patriarch',
-        surname: 'Rairdon',
+        surname: 'Oakwood',
         alt_names: [],
         sex: 'M',
         is_living: false,
@@ -1792,9 +1792,9 @@ describe('Archival Book Publishing behavioral pipeline coverage', () => {
       ...Array.from({ length: 8 }, (_, i) => ({
         id: `ch_${i}`,
         slug: `ch-${i}`,
-        full_name: `Child ${i + 1} Rairdon`,
+        full_name: `Child ${i + 1} Oakwood`,
         given_name: `Child ${i + 1}`,
-        surname: 'Rairdon',
+        surname: 'Oakwood',
         alt_names: [],
         sex: (i % 2 === 0 ? 'M' : 'F') as 'M' | 'F',
         is_living: false,
@@ -1834,7 +1834,7 @@ describe('Archival Book Publishing behavioral pipeline coverage', () => {
       },
     ];
     const siteConfig = parseKinloomConfig({
-      site: { title: 'Large Family Test', familyName: 'Rairdon', gedcomSourceName: 'LF_TEST' },
+      site: { title: 'Large Family Test', familyName: 'Oakwood', gedcomSourceName: 'LF_TEST' },
     });
     const compiled = compileArchivalBook({
       bundle: {
@@ -1900,9 +1900,9 @@ describe('Archival Book Publishing behavioral pipeline coverage', () => {
       {
         id: 'c_1',
         slug: 'c-1',
-        full_name: 'Bartholomew Maximillian Montgomery-Rairdon',
+        full_name: 'Bartholomew Maximillian Montgomery-Oakwood',
         given_name: 'Bartholomew',
-        surname: 'Rairdon',
+        surname: 'Oakwood',
         alt_names: [],
         sex: 'M',
         is_living: false,
@@ -1918,9 +1918,9 @@ describe('Archival Book Publishing behavioral pipeline coverage', () => {
       {
         id: 'c_2',
         slug: 'c-2',
-        full_name: 'John Rairdon',
+        full_name: 'John Oakwood',
         given_name: 'John',
-        surname: 'Rairdon',
+        surname: 'Oakwood',
         alt_names: [],
         sex: 'M',
         is_living: false,
@@ -1936,9 +1936,9 @@ describe('Archival Book Publishing behavioral pipeline coverage', () => {
       {
         id: 'c_3',
         slug: 'c-3',
-        full_name: 'John Rairdon',
+        full_name: 'John Oakwood',
         given_name: 'John',
-        surname: 'Rairdon',
+        surname: 'Oakwood',
         alt_names: [],
         sex: 'M',
         is_living: false,
@@ -1954,9 +1954,9 @@ describe('Archival Book Publishing behavioral pipeline coverage', () => {
       ...Array.from({ length: 7 }, (_, i) => ({
         id: `c_${i + 4}`,
         slug: `c-${i + 4}`,
-        full_name: `Relative ${i + 1} Rairdon`,
+        full_name: `Relative ${i + 1} Oakwood`,
         given_name: `Relative ${i + 1}`,
-        surname: 'Rairdon',
+        surname: 'Oakwood',
         alt_names: [],
         sex: (i % 2 === 0 ? 'F' : 'M') as 'M' | 'F',
         is_living: false,
@@ -2048,8 +2048,8 @@ describe('Archival Book Publishing behavioral pipeline coverage', () => {
       },
     ];
     const siteConfig = parseKinloomConfig({
-      site: { title: 'The Crowded Family Archive', familyName: 'Rairdon', gedcomSourceName: 'CROWD_TEST' },
-      branches: [{ id: 'rairdon', label: 'Rairdon Line', surnames: ['Rairdon'], lineageGroups: [] }],
+      site: { title: 'The Crowded Family Archive', familyName: 'Oakwood', gedcomSourceName: 'CROWD_TEST' },
+      branches: [{ id: 'oakwood', label: 'Oakwood Line', surnames: ['Oakwood'], lineageGroups: [] }],
     });
 
     const spread = renderBookPedigreeSpreadSvgs(
@@ -2104,7 +2104,7 @@ describe('Archival Book Publishing behavioral pipeline coverage', () => {
       siteConfig,
       options: {
         edition: 'public',
-        branchId: 'rairdon',
+        branchId: 'oakwood',
         acknowledgeReviewFlags: true,
         generatedAtIso: '2026-11-28T20:00:00Z',
         imageDimensionsByFile: {
@@ -2138,7 +2138,7 @@ describe('Archival Book Publishing behavioral pipeline coverage', () => {
       sex: i % 2 === 0 ? 'M' : 'F',
       is_living: false,
       lineage_group: 'pivot_ancestor',
-      branch: 'rairdon',
+      branch: 'oakwood',
       birth_edtf: String(1780 + i * 3),
       death_edtf: String(1845 + i * 3),
       portrait_url: null,
@@ -2236,7 +2236,7 @@ line ${i + 1}`,
           col: 1 as const,
           rowInCol: 0,
           personId: 'p2',
-          name: 'Albert Rairdon',
+          name: 'Albert Oakwood',
           birthNameNote: 'b. Fostrom',
           lifespan: '1924–2005',
           marriageTag: '2 unions',
@@ -2260,7 +2260,7 @@ line ${i + 1}`,
           col: 2 as const,
           rowInCol: 0,
           personId: 'p4',
-          name: 'George Rairdon',
+          name: 'George Oakwood',
           vitalPlaces: 'Bullitt Co., KY → Le Sueur Co., MN → Cadillac, MI (Extended Trail)',
           lifespan: 'dates unrecorded',
           branchColor: '#1B2A4A',
@@ -2291,7 +2291,7 @@ line ${i + 1}`,
     const singleSvg = renderAhnentafelPedigreePlateSvg(
       { plateId: 'plate-1', heading: 'Pedigree', subtitle: 'Sub', layout: 'single', charts: [richChart] },
       [
-        { id: 'rairdon', label: 'Rairdon', color: '#1B2A4A' },
+        { id: 'oakwood', label: 'Oakwood', color: '#1B2A4A' },
         { id: 'fostrom', label: 'Fostrom', color: '#8C4A32' },
       ]
     );
@@ -2307,7 +2307,7 @@ line ${i + 1}`,
         layout: 'stacked-2up',
         charts: [richChart, { ...richChart, chartCode: 'Chart 2', title: 'Chart 2 — Continuation' }],
       },
-      [{ id: 'rairdon', label: 'Rairdon', color: '#1B2A4A' }]
+      [{ id: 'oakwood', label: 'Oakwood', color: '#1B2A4A' }]
     );
     expect(stackedSvg).toContain('Chart 2 — Continuation');
 
@@ -2405,7 +2405,7 @@ line ${i + 1}`,
         sex: 'U',
         is_living: false,
         lineage_group: 'primary_sub',
-        branch: 'rairdon_sub',
+        branch: 'oakwood_sub',
         birth_edtf: '1900',
         death_edtf: '1970',
         portrait_url: null,
@@ -2493,7 +2493,7 @@ line ${i + 1}`,
     ];
     const siteConfig = parseKinloomConfig({
       site: { title: 'Unknown Sex Test', familyName: 'Person', gedcomSourceName: 'US_TEST' },
-      branches: [{ id: 'rairdon', label: 'Rairdon', lineageGroups: ['primary'] }],
+      branches: [{ id: 'oakwood', label: 'Oakwood', lineageGroups: ['primary'] }],
     });
     const res = buildAhnentafelPedigreeCharts({
       fullPeople: people,
@@ -2746,7 +2746,7 @@ line ${i + 1}`,
       sex: 'M',
       is_living: false,
       lineage_group: 'pivot_ancestor',
-      branch: 'rairdon',
+      branch: 'oakwood',
       birth_edtf: '1840',
       death_edtf: '1918',
       portrait_url: null,
@@ -2765,7 +2765,7 @@ line ${i + 1}`,
       sex: i % 2 === 0 ? 'M' : 'F',
       is_living: false,
       lineage_group: 'pivot_ancestor',
-      branch: 'rairdon',
+      branch: 'oakwood',
       birth_edtf: String(1865 + i),
       death_edtf: String(1930 + i),
       portrait_url: null,
@@ -2940,7 +2940,7 @@ line ${i + 1}`,
       sex: 'M',
       is_living: false,
       lineage_group: 'pivot_ancestor',
-      branch: 'rairdon',
+      branch: 'oakwood',
       birth_edtf: '1835',
       death_edtf: '1920',
       portrait_url: null,
@@ -3161,7 +3161,7 @@ line ${i + 1}`,
           heading: 'Name Index',
           subtitle: 'Alphabetical',
           lines: [
-            'Rairdon, Albert Harry  14, 22',
+            'Oakwood, Albert Harry  14, 22',
             'Montgomery-Nystrom-Sjogren-Lindqvist, Wilhelmina Catherine Elisabeth  102, 108, 114, 120',
             'Note: Unpaired line without double spaces',
           ],
@@ -3176,9 +3176,9 @@ line ${i + 1}`,
     const pChild: Person = {
       id: 'pc',
       slug: 'pc',
-      full_name: 'Albert Rairdon',
+      full_name: 'Albert Oakwood',
       given_name: 'Albert',
-      surname: 'Rairdon',
+      surname: 'Oakwood',
       alt_names: [],
       sex: 'M',
       is_living: false,
@@ -3212,16 +3212,16 @@ line ${i + 1}`,
       ...pChild,
       id: 'pad',
       slug: 'pad',
-      full_name: 'George Rairdon',
-      surname: 'Rairdon',
+      full_name: 'George Oakwood',
+      surname: 'Oakwood',
       lineage_group: 'adoptive_ancestor',
     };
     const pAdMom: Person = {
       ...pChild,
       id: 'pam',
       slug: 'pam',
-      full_name: 'Mary Rairdon',
-      surname: 'Rairdon',
+      full_name: 'Mary Oakwood',
+      surname: 'Oakwood',
       sex: 'F',
       lineage_group: 'adoptive_ancestor',
     };
@@ -3239,7 +3239,7 @@ line ${i + 1}`,
       scopedKinship: kin,
       rootPersonId: 'pc',
       siteConfig: parseKinloomConfig({
-        site: { title: 'Dual Lineage', familyName: 'Rairdon', gedcomSourceName: 'DL' },
+        site: { title: 'Dual Lineage', familyName: 'Oakwood', gedcomSourceName: 'DL' },
       }),
       events: [],
       places: [],
@@ -3251,14 +3251,14 @@ line ${i + 1}`,
     const p1: Person = {
       id: 'fp_1',
       slug: 'fp-1',
-      full_name: 'Hiram Rairdon',
+      full_name: 'Hiram Oakwood',
       given_name: 'Hiram',
-      surname: 'Rairdon',
+      surname: 'Oakwood',
       alt_names: [],
       sex: 'M',
       is_living: false,
       lineage_group: 'pivot_ancestor',
-      branch: 'rairdon',
+      branch: 'oakwood',
       birth_edtf: '1842',
       death_edtf: '1918',
       portrait_url: photoUri,
@@ -3271,7 +3271,7 @@ line ${i + 1}`,
       ...p1,
       id: 'fp_2',
       slug: 'fp-2',
-      full_name: 'Clara Rairdon',
+      full_name: 'Clara Oakwood',
       given_name: 'Clara',
       sex: 'F',
       primary_place_id: 'fpl_2',
@@ -3367,25 +3367,25 @@ line ${i + 1}`,
         kind: 'family_photo',
         person_id: 'fp_1',
         file: photoUri,
-        caption: 'Hiram Rairdon on the homestead porch',
+        caption: 'Hiram Oakwood on the homestead porch',
         date_edtf: '1885',
-        provenance: 'Rairdon Archive',
+        provenance: 'Oakwood Archive',
       },
     ];
     const siteConfig = parseKinloomConfig({
       site: {
         title: 'Frontispiece Chronicle',
-        familyName: 'Rairdon',
+        familyName: 'Oakwood',
         gedcomSourceName: 'FP_TEST',
       },
       frontispiece: {
         enabled: true,
         kicker: 'Archival Frontispiece',
-        headline: 'Hiram Rairdon Homestead',
+        headline: 'Hiram Oakwood Homestead',
         image: photoUri,
-        imageAlt: 'Hiram Rairdon portrait',
-        caption: 'Hiram Rairdon in 1885',
-        featuredLinks: [{ label: 'Hiram Rairdon', to: '/person/fp-1' }],
+        imageAlt: 'Hiram Oakwood portrait',
+        caption: 'Hiram Oakwood in 1885',
+        featuredLinks: [{ label: 'Hiram Oakwood', to: '/person/fp-1' }],
       },
     });
     const compiled = compileArchivalBook({
@@ -3496,13 +3496,13 @@ line ${i + 1}`,
     );
 
     const blocks = renderMarkdownBlocksWithProofs(
-      '### Early Years c. 1840\n\n`per_alpha`\n\nMoved to Michigan (`pla_mi`, 1845) with **Sarah** *Stout*[^src_1|med_1][^src_2].',
+      '### Early Years c. 1840\n\n`per_alpha`\n\nMoved to Michigan (`pla_mi`, 1845) with **Sarah** *Alder*[^src_1|med_1][^src_2].',
       { resolveFootnote: (id) => (id === 'src_1' ? 1 : null) }
     );
     expect(blocks.some((b) => b.kind === 'heading' && b.html.includes('no-caps'))).toBe(true);
     const body = blocks.find((b) => b.kind === 'paragraph');
     expect(body?.html).toContain('<strong>Sarah</strong>');
-    expect(body?.html).toContain('<em>Stout</em>');
+    expect(body?.html).toContain('<em>Alder</em>');
     expect(body?.plainText).not.toContain('per_alpha');
     expect(body?.plainText).not.toContain('pla_mi');
     expect(body?.proofRefs).toHaveLength(2);

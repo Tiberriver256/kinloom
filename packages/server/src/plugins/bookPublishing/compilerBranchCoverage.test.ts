@@ -16,10 +16,10 @@ import { compileArchivalBook } from './compiler.js';
 function makeSiteConfig(): KinloomSiteConfig {
   return parseKinloomConfigYaml(`
 site:
-  title: Stout Family Archive
-  familyName: Stout
-  gedcomSourceName: STOUT_GEDCOM
-  baseUrl: https://stout.example
+  title: Alder Family Archive
+  familyName: Alder
+  gedcomSourceName: ALDER_GEDCOM
+  baseUrl: https://alder.example.com
 privacy:
   livingCutoffYears: 110
   referenceYear: 2026
@@ -47,10 +47,10 @@ describe('compileArchivalBook behavioral branch coverage', () => {
       referenceYear: 2026,
       people: parsePeopleYaml(`
 - id: p1
-  slug: willem-stout
-  full_name: Willem Stout
+  slug: willem-alder
+  full_name: Willem Alder
   given_name: Willem
-  surname: Stout
+  surname: Alder
   branch: dutch-line
   lineage_group: dutch
   birth_edtf: "1840"
@@ -162,7 +162,7 @@ describe('compileArchivalBook behavioral branch coverage', () => {
       bundle,
       siteConfig,
       options: {
-        title: 'Stout Chronicle',
+        title: 'Alder Chronicle',
         subtitle: 'Four Generations',
         dedication: 'For the grandchildren',
         trimPreset: 'a4-landscape',
@@ -176,7 +176,7 @@ describe('compileArchivalBook behavioral branch coverage', () => {
     });
     expect(full.report.chapters.length).toBeGreaterThanOrEqual(1);
     expect(full.interiorHtml).toContain('For the grandchildren');
-    expect(full.coverHtml).toContain('Stout Chronicle');
+    expect(full.coverHtml).toContain('Alder Chronicle');
 
     const scoped = compileArchivalBook({
       bundle,

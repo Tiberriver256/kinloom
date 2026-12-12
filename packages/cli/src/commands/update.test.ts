@@ -21,7 +21,7 @@ describe('CLI static GitHub Pages auto-PR updater', () => {
     tempDirs.push(dir);
     await writeFile(
       path.join(dir, 'package.json'),
-      JSON.stringify({ name: 'stout-static-archive', dependencies: { '@kinloom/ui': '^0.91.0' } }, null, 2),
+      JSON.stringify({ name: 'alder-static-archive', dependencies: { '@kinloom/ui': '^0.91.0' } }, null, 2),
       'utf8'
     );
 

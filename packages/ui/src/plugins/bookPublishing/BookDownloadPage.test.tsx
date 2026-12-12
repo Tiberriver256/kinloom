@@ -900,7 +900,7 @@ describe('BookDownloadPage and IndexBookWidget (member PDF book download)', () =
               roman_numeral: 'I',
               volume_key: 'vol-1',
               title: 'Volume I of II',
-              subtitle: 'Gillman Line (Part 1 of 2) · 1525–1784',
+              subtitle: 'Garland Line (Part 1 of 2) · 1525–1784',
               people_count: 31,
               cited_sources_count: 250,
               media_count: 100,
@@ -913,7 +913,7 @@ describe('BookDownloadPage and IndexBookWidget (member PDF book download)', () =
               roman_numeral: 'II',
               volume_key: 'vol-2',
               title: 'Volume II of II',
-              subtitle: 'Gillman Line (Part 2 of 2) · 1811–1926',
+              subtitle: 'Garland Line (Part 2 of 2) · 1811–1926',
               people_count: 31,
               cited_sources_count: 240,
               media_count: 100,
@@ -1039,23 +1039,23 @@ describe('BookDownloadPage and IndexBookWidget (member PDF book download)', () =
     expect(noWidgetPlugin.slots?.footer).toBeDefined();
 
     const siteConfig = parseKinloomConfig({
-      site: { title: 'Stout Family Archive', familyName: 'Stout', gedcomSourceName: 'STOUT_TEST' },
+      site: { title: 'Alder Family Archive', familyName: 'Alder', gedcomSourceName: 'ALDER_TEST' },
       branches: [],
     });
     const { bundle } = compileArchive({
       people: [
         {
           id: 'p_john_1584',
-          slug: 'john-stout-1584',
+          slug: 'john-alder-1584',
           gedcom_xref: '@I1@',
-          full_name: 'John Stout',
+          full_name: 'John Alder',
           given_name: 'John',
-          surname: 'Stout',
+          surname: 'Alder',
           alt_names: [],
           sex: 'M',
           is_living: false,
           lineage_group: 'ancestor',
-          branch: 'stout',
+          branch: 'alder',
           birth_edtf: '1584',
           death_edtf: '1640',
           portrait_url: null,
@@ -1086,7 +1086,7 @@ describe('BookDownloadPage and IndexBookWidget (member PDF book download)', () =
     );
 
     expect(getMemberStatus).toHaveBeenCalledWith(expect.objectContaining({ lite: true }));
-    const personLink = appContainer.querySelector('a[href="/person/john-stout-1584"]');
+    const personLink = appContainer.querySelector('a[href="/person/john-alder-1584"]');
     const widgetSlot = appContainer.querySelector('[data-slot="indexWidgets"]');
     expect(personLink).toBeTruthy();
     expect(widgetSlot).toBeTruthy();

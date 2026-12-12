@@ -4,7 +4,7 @@ import { createInMemoryServerPorts } from '../../adapters/inMemory.js';
 import { createKinloomServer } from '../router.js';
 import { getSessionCookieName, signSessionToken } from '../session.js';
 
-const ORIGIN = 'https://stout.family';
+const ORIGIN = 'https://alder.example.com';
 const SESSION_SECRET = 'test-secret-for-invite-sharing-129';
 
 async function makeUserCookie(email: string, role: 'admin' | 'editor', displayName: string): Promise<string> {
@@ -25,11 +25,11 @@ async function makeUserCookie(email: string, role: 'admin' | 'editor', displayNa
 describe('Deep-link invites & personal family sharing (#129)', () => {
   it('supports editor idempotent POST /api/invites/personal, deep-link ?next= redemption, bot-unfurl safety, and session preservation', async () => {
     const siteConfig = parseKinloomConfig({
-      site: { title: 'Stout Family Archive', familyName: 'Stout Family', gedcomSourceName: 'STOUT_TEST' },
+      site: { title: 'Alder Family Archive', familyName: 'Alder Family', gedcomSourceName: 'ALDER_TEST' },
     });
     const ports = createInMemoryServerPorts(siteConfig);
     await ports.repository.upsertUser({
-      email: 'admin@stout.family',
+      email: 'admin@alder.example.com',
       display_name: 'Micah',
       role: 'admin',
       added_by: 'system',
@@ -37,10 +37,10 @@ describe('Deep-link invites & personal family sharing (#129)', () => {
       last_login_at: null,
     });
     await ports.repository.upsertUser({
-      email: 'grandpa@stout.family',
+      email: 'grandpa@alder.example.com',
       display_name: 'Father-in-Law',
       role: 'editor',
-      added_by: 'admin@stout.family',
+      added_by: 'admin@alder.example.com',
       added_at: '2026-01-02T00:00:00Z',
       last_login_at: null,
     });
@@ -52,7 +52,7 @@ describe('Deep-link invites & personal family sharing (#129)', () => {
       sessionSecret: SESSION_SECRET,
     });
 
-    const editorCookie = await makeUserCookie('grandpa@stout.family', 'editor', 'Father-in-Law');
+    const editorCookie = await makeUserCookie('grandpa@alder.example.com', 'editor', 'Father-in-Law');
 
     // 1. Editor mints personal share link for a specific person page -> 201, reused: false
     const firstRes = await server.fetch(
@@ -63,7 +63,7 @@ describe('Deep-link invites & personal family sharing (#129)', () => {
           origin: ORIGIN,
           'content-type': 'application/json',
         },
-        body: JSON.stringify({ next: '/person/arthur-stout' }),
+        body: JSON.stringify({ next: '/person/arthur-alder' }),
       })
     );
     expect(firstRes.status).toBe(201);
@@ -75,10 +75,10 @@ describe('Deep-link invites & personal family sharing (#129)', () => {
     };
     expect(firstJson.reused).toBe(false);
     expect(firstJson.invite.label).toBe('Shared by Father-in-Law');
-    expect(firstJson.invite.created_by).toBe('grandpa@stout.family');
+    expect(firstJson.invite.created_by).toBe('grandpa@alder.example.com');
     expect(firstJson.invite_url).toBe(`${ORIGIN}/invite/${firstJson.invite.token}`);
     expect(firstJson.share_url).toBe(
-      `${ORIGIN}/invite/${firstJson.invite.token}?next=%2Fperson%2Farthur-stout`
+      `${ORIGIN}/invite/${firstJson.invite.token}?next=%2Fperson%2Farthur-alder`
     );
 
     // 2. Second call reuses the same personal invite (zero orphan D1 bloat!) -> 200, reused: true
@@ -116,14 +116,14 @@ describe('Deep-link invites & personal family sharing (#129)', () => {
     expect(botRes.headers.get('set-cookie')).toBeNull();
     expect(botRes.headers.get('referrer-policy')).toBe('no-referrer');
     const botHtml = await botRes.text();
-    expect(botHtml).toContain('You&#39;re invited to Stout Family Archive');
+    expect(botHtml).toContain('You&#39;re invited to Alder Family Archive');
     expect(botHtml).toContain(
       'Open our private family archive as a guest in one tap — no account or password needed.'
     );
     const inviteAfterBot = await ports.repository.getInvite(firstJson.invite.token);
     expect(inviteAfterBot?.uses).toBe(0);
 
-    // 4. Signed-in editor clicking /invite/:token?next=/person/arthur-stout is NOT downgraded to invite_viewer!
+    // 4. Signed-in editor clicking /invite/:token?next=/person/arthur-alder is NOT downgraded to invite_viewer!
     const signedInClick = await server.fetch(
       new Request(firstJson.share_url, {
         method: 'GET',
@@ -131,10 +131,10 @@ describe('Deep-link invites & personal family sharing (#129)', () => {
       })
     );
     expect(signedInClick.status).toBe(302);
-    expect(signedInClick.headers.get('location')).toBe('/person/arthur-stout');
+    expect(signedInClick.headers.get('location')).toBe('/person/arthur-alder');
     expect(signedInClick.headers.get('set-cookie')).toBeNull();
 
-    // 5. Anonymous recipient (Dave) opening /invite/:token?next=/person/arthur-stout in a browser lands on the Sign-In gate WITHOUT auto-starting a guest session (#133)
+    // 5. Anonymous recipient (Dave) opening /invite/:token?next=/person/arthur-alder in a browser lands on the Sign-In gate WITHOUT auto-starting a guest session (#133)
     const daveLandingRes = await server.fetch(
       new Request(firstJson.share_url, { method: 'GET', headers: { accept: 'text/html' } })
     );
@@ -151,17 +151,17 @@ describe('Deep-link invites & personal family sharing (#129)', () => {
     expect(await daveJsonPreview.json()).toMatchObject({
       status: 'active',
       label: 'Shared by Father-in-Law',
-      next: '/person/arthur-stout',
+      next: '/person/arthur-alder',
     });
 
-    // Clicking "Open shared page" hits GET /api/auth/invite/:token?next=/person/arthur-stout -> sets invite_viewer cookie & redirects
+    // Clicking "Open shared page" hits GET /api/auth/invite/:token?next=/person/arthur-alder -> sets invite_viewer cookie & redirects
     const daveRes = await server.fetch(
-      new Request(`${ORIGIN}/api/auth/invite/${firstJson.invite.token}?next=%2Fperson%2Farthur-stout`, {
+      new Request(`${ORIGIN}/api/auth/invite/${firstJson.invite.token}?next=%2Fperson%2Farthur-alder`, {
         method: 'GET',
       })
     );
     expect(daveRes.status).toBe(302);
-    expect(daveRes.headers.get('location')).toBe('/person/arthur-stout');
+    expect(daveRes.headers.get('location')).toBe('/person/arthur-alder');
     const daveCookie = daveRes.headers.get('set-cookie');
     expect(daveCookie).toContain(getSessionCookieName(true));
     const usesAfterFirstRedemption = (await ports.repository.getInvite(firstJson.invite.token))?.uses;
@@ -219,11 +219,11 @@ describe('Deep-link invites & personal family sharing (#129)', () => {
 
   it('covers HEAD preview, custom labels, empty body, expired invite next-path preservation, and unconfigured book PDF 503', async () => {
     const siteConfig = parseKinloomConfig({
-      site: { title: 'Stout Family Archive', familyName: 'Stout Family', gedcomSourceName: 'STOUT_TEST2' },
+      site: { title: 'Alder Family Archive', familyName: 'Alder Family', gedcomSourceName: 'ALDER_TEST2' },
     });
     const ports = createInMemoryServerPorts(siteConfig);
     await ports.repository.upsertUser({
-      email: 'admin@stout.family',
+      email: 'admin@alder.example.com',
       display_name: 'Micah',
       role: 'admin',
       added_by: 'system',
@@ -236,7 +236,7 @@ describe('Deep-link invites & personal family sharing (#129)', () => {
       ports,
       sessionSecret: SESSION_SECRET,
     });
-    const adminCookie = await makeUserCookie('admin@stout.family', 'admin', 'Micah');
+    const adminCookie = await makeUserCookie('admin@alder.example.com', 'admin', 'Micah');
 
     // Empty body POST /api/invites/personal
     const emptyRes = await server.fetch(
@@ -267,7 +267,7 @@ describe('Deep-link invites & personal family sharing (#129)', () => {
 
     // Browser navigation to unknown /invite/:token lands on 200 Sign-In gate; explicit /api/auth/invite/:token preserves safe ?next= in error redirect
     const badLandingRes = await server.fetch(
-      new Request(`${ORIGIN}/invite/inv_nonexistent?next=%2Fperson%2Farthur-stout`, {
+      new Request(`${ORIGIN}/invite/inv_nonexistent?next=%2Fperson%2Farthur-alder`, {
         method: 'GET',
         headers: { accept: 'text/html' },
       })
@@ -276,22 +276,22 @@ describe('Deep-link invites & personal family sharing (#129)', () => {
     expect(badLandingRes.headers.get('set-cookie')).toBeNull();
 
     const badInviteRes = await server.fetch(
-      new Request(`${ORIGIN}/api/auth/invite/inv_nonexistent?next=%2Fperson%2Farthur-stout`, {
+      new Request(`${ORIGIN}/api/auth/invite/inv_nonexistent?next=%2Fperson%2Farthur-alder`, {
         method: 'GET',
         headers: { accept: 'text/html' },
       })
     );
     expect(badInviteRes.status).toBe(302);
-    expect(badInviteRes.headers.get('location')).toContain('/person/arthur-stout');
+    expect(badInviteRes.headers.get('location')).toContain('/person/arthur-alder');
   });
 
   it('enforces editor 25-active-invite cap and tolerates malformed JSON body on /api/invites/personal', async () => {
     const siteConfig = parseKinloomConfig({
-      site: { title: 'Stout Family Archive', familyName: 'Stout Family', gedcomSourceName: 'STOUT_CAP' },
+      site: { title: 'Alder Family Archive', familyName: 'Alder Family', gedcomSourceName: 'ALDER_CAP' },
     });
     const ports = createInMemoryServerPorts(siteConfig);
     await ports.repository.upsertUser({
-      email: 'ed@stout.family',
+      email: 'ed@alder.example.com',
       display_name: 'Editor',
       role: 'editor',
       added_by: 'system',
@@ -304,7 +304,7 @@ describe('Deep-link invites & personal family sharing (#129)', () => {
       ports,
       sessionSecret: SESSION_SECRET,
     });
-    const editorCookie = await makeUserCookie('ed@stout.family', 'editor', 'Editor');
+    const editorCookie = await makeUserCookie('ed@alder.example.com', 'editor', 'Editor');
 
     // Malformed JSON falls back to default personal share
     const malformed = await server.fetch(
@@ -321,7 +321,7 @@ describe('Deep-link invites & personal family sharing (#129)', () => {
       await ports.repository.createInvite({
         token: `inv_cap_${i}`,
         label: `Label ${i}`,
-        created_by: 'ed@stout.family',
+        created_by: 'ed@alder.example.com',
         created_at: '2026-11-29T12:00:00Z',
         expires_at: '2026-12-29T12:00:00Z',
         revoked_at: null,
@@ -341,13 +341,13 @@ describe('Deep-link invites & personal family sharing (#129)', () => {
 
   it('enrolls permanent members via Email Magic Link and Google OAuth directly from /invite/:token without prior guest cookie (#133)', async () => {
     const siteConfig = parseKinloomConfig({
-      site: { title: 'Stout Family Archive', familyName: 'Stout Family', gedcomSourceName: 'STOUT_133' },
+      site: { title: 'Alder Family Archive', familyName: 'Alder Family', gedcomSourceName: 'ALDER_133' },
     });
     const ports = createInMemoryServerPorts(siteConfig);
     await ports.repository.createInvite({
       token: 'inv_landing_133',
       label: 'Shared by Micah',
-      created_by: 'admin@stout.family',
+      created_by: 'admin@alder.example.com',
       created_at: '2026-11-29T12:00:00.000Z',
       expires_at: '2026-12-29T12:00:00.000Z',
       revoked_at: null,
@@ -371,9 +371,9 @@ describe('Deep-link invites & personal family sharing (#129)', () => {
       sessionSecret: SESSION_SECRET,
     });
 
-    // 1. Browser navigation to /invite/:token?next=/person/arthur-stout serves SPA HTML without setting a guest cookie
+    // 1. Browser navigation to /invite/:token?next=/person/arthur-alder serves SPA HTML without setting a guest cookie
     const landingRes = await server.fetch(
-      new Request(`${ORIGIN}/invite/inv_landing_133?next=%2Fperson%2Farthur-stout`, {
+      new Request(`${ORIGIN}/invite/inv_landing_133?next=%2Fperson%2Farthur-alder`, {
         headers: { accept: 'text/html' },
       })
     );
@@ -397,16 +397,16 @@ describe('Deep-link invites & personal family sharing (#129)', () => {
         method: 'POST',
         headers: { origin: ORIGIN, 'content-type': 'application/json' },
         body: JSON.stringify({
-          email: 'aunt.sue@stout.family',
-          next: '/person/arthur-stout',
+          email: 'aunt.sue@alder.example.com',
+          next: '/person/arthur-alder',
           invite_token: 'inv_landing_133',
         }),
       })
     );
     expect(mlReq.status).toBe(202);
     const sentMail = ports.emailSender.sentMessages.at(-1);
-    expect(sentMail?.toEmail).toBe('aunt.sue@stout.family');
-    expect(sentMail?.magicLinkUrl).toContain('next=%2Fperson%2Farthur-stout');
+    expect(sentMail?.toEmail).toBe('aunt.sue@alder.example.com');
+    expect(sentMail?.magicLinkUrl).toContain('next=%2Fperson%2Farthur-alder');
 
     const sentUrl = new URL(sentMail!.magicLinkUrl);
     const mlVerify = await server.fetch(
@@ -423,23 +423,23 @@ describe('Deep-link invites & personal family sharing (#129)', () => {
       })
     );
     expect(mlVerify.status).toBe(303);
-    expect(mlVerify.headers.get('location')).toBe('/person/arthur-stout');
+    expect(mlVerify.headers.get('location')).toBe('/person/arthur-alder');
     const sueCookie = mlVerify.headers.get('set-cookie')?.split(';')[0] ?? '';
     expect(sueCookie).toContain(getSessionCookieName(true));
 
-    const sueUser = await ports.repository.getUser('aunt.sue@stout.family');
+    const sueUser = await ports.repository.getUser('aunt.sue@alder.example.com');
     expect(sueUser?.role).toBe('editor');
     expect(sueUser?.added_by).toBe('invite:inv_landing_133');
 
     // 4. Google OAuth start with invite_token & next enrolls permanent editor and redirects to next
     ports.authProvider.registerCode('code_cousin_133', {
-      email: 'cousin.sam@stout.family',
-      displayName: 'Sam Stout',
+      email: 'cousin.sam@alder.example.com',
+      displayName: 'Sam Alder',
       emailVerified: true,
     });
     const googleStart = await server.fetch(
       new Request(
-        `${ORIGIN}/api/auth/google/start?next=%2Fperson%2Farthur-stout&invite_token=inv_landing_133`
+        `${ORIGIN}/api/auth/google/start?next=%2Fperson%2Farthur-alder&invite_token=inv_landing_133`
       )
     );
     expect(googleStart.status).toBe(302);
@@ -453,19 +453,19 @@ describe('Deep-link invites & personal family sharing (#129)', () => {
       )
     );
     expect(googleCb.status).toBe(302);
-    expect(googleCb.headers.get('location')).toBe('/person/arthur-stout');
-    const samUser = await ports.repository.getUser('cousin.sam@stout.family');
+    expect(googleCb.headers.get('location')).toBe('/person/arthur-alder');
+    const samUser = await ports.repository.getUser('cousin.sam@alder.example.com');
     expect(samUser?.role).toBe('editor');
     expect(samUser?.added_by).toBe('invite:inv_landing_133');
 
     // 5. Already-authenticated member visiting /invite/:token?next=... bypasses gate directly
     const bypassRes = await server.fetch(
-      new Request(`${ORIGIN}/invite/inv_landing_133?next=%2Fperson%2Farthur-stout`, {
+      new Request(`${ORIGIN}/invite/inv_landing_133?next=%2Fperson%2Farthur-alder`, {
         headers: { accept: 'text/html', cookie: sueCookie },
       })
     );
     expect(bypassRes.status).toBe(302);
-    expect(bypassRes.headers.get('location')).toBe('/person/arthur-stout');
+    expect(bypassRes.headers.get('location')).toBe('/person/arthur-alder');
     expect(bypassRes.headers.get('set-cookie')).toBeNull();
   });
 });

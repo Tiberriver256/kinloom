@@ -13,7 +13,7 @@ Search one or more local PDF files or remote PDF URLs using regular expressions 
 
 \`\`\`bash
 # Search one local PDF file
-kinloom pdf-grep ./county-history.pdf --pattern "Stout|Lincoln" --ignore-case --json
+kinloom pdf-grep ./county-history.pdf --pattern "Alder|Lincoln" --ignore-case --json
 
 # Search multiple PDFs or remote PDF URLs in one invocation
 kinloom pdf-grep ./vol1.pdf "https://example.org/rolls/1880.pdf" --pattern "Sangamon" --pages 1-50 --json

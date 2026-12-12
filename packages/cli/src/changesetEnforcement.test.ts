@@ -470,7 +470,7 @@ describe('P1.4: kinloom submit-batch changeset validation and CLI overrides', ()
 describe('P1.4: kinloom seed defaults, title clamping, and overrides', () => {
   it('defaults system_seed to chore + include_in_digest=false, clamps >120 char titles, and supports overrides', async () => {
     const longFamilyName =
-      'Van Der Berghen-Hoogenboom-Oosterkamp-Vandenberghe-Rairdon-Stout-DeVries-Koster-Huisman-Willemsen-Bakker';
+      'Van Der Berghen-Hoogenboom-Oosterkamp-Vandenberghe-Oakwood-Alder-DeVries-Koster-Huisman-Willemsen-Bakker';
     const { dataDir, configPath } = await createMinimalArchiveRepo(longFamilyName);
 
     const dryCap = createCaptureIo();

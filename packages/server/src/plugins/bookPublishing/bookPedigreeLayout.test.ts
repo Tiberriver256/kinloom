@@ -18,9 +18,9 @@ import { BOOK_TRIM_PRESET_IDS, type BookTrimPresetId } from './types.js';
 
 const SAMPLE_LEGEND: readonly BranchLegendEntry[] = [
   { id: 'navy', label: 'Gilman Colonial Line (1525–1881)', color: '#1B2A4A' },
-  { id: 'terracotta', label: 'Maat Zeeland Line (1717–1932)', color: '#8C4A32' },
+  { id: 'terracotta', label: 'Maple Zeeland Line (1717–1932)', color: '#8C4A32' },
   { id: 'sage', label: 'Forsbacka Nordic Line (1605–1910)', color: '#2D6A4F' },
-  { id: 'ochre', label: 'Stout Colonial Line (1584–1920)', color: '#A87628' },
+  { id: 'ochre', label: 'Alder Colonial Line (1584–1920)', color: '#A87628' },
 ];
 
 function colOfAhnentafel(ahnNum: number): 0 | 1 | 2 | 3 {
@@ -134,7 +134,7 @@ describe('bookPedigreeLayout — compact contour solver, DP plate packer, and tr
     });
     expect(computeCompactPedigreeContour(emptyChart).spanU).toBe(0);
 
-    // Sparse 7-slot 4-generation tree (Timothy Gilman / Joseph Stout topology: #1, #2, #3, #4, #5, #8, #9)
+    // Sparse 7-slot 4-generation tree (Timothy Gilman / Joseph Alder topology: #1, #2, #3, #4, #5, #8, #9)
     const sparse7 = makeSyntheticChart({
       chartCode: 'Chart 1',
       rootName: 'Timothy Gilman',
@@ -173,16 +173,16 @@ describe('bookPedigreeLayout — compact contour solver, DP plate packer, and tr
   it('prunes degenerate 1-slot 0-connector stub charts and cleans dangling spouse cross-references', () => {
     const stubOnly = makeSyntheticChart({
       chartCode: 'Chart 1',
-      rootName: 'Gerard Maat',
+      rootName: 'Gerard Maple',
       ahnentafelNums: [1],
     });
     expect(packPedigreeChartsIntoPlates([stubOnly])).toEqual([]);
     expect(packPedigreeChartsIntoPlates([stubOnly], { trimPreset: 'quarto-8.5x11' })).toEqual([]);
 
-    // Rairdon Vol 4 case: Chart 1 (2 slots, 1 connector) + Chart 2 (1 slot, 0 connectors)
+    // Oakwood Vol 4 case: Chart 1 (2 slots, 1 connector) + Chart 2 (1 slot, 0 connectors)
     const chart1 = makeSyntheticChart({
       chartCode: 'Chart 1',
-      rootName: 'Albert Harry Rairdon',
+      rootName: 'Albert Harry Oakwood',
       ahnentafelNums: [1, 2],
       spouseChartRef: 'm. Sylvia Lorraine Shogren · Chart 2 ({{CHART_PG:Chart 2}})',
     });
@@ -463,16 +463,16 @@ describe('bookPedigreeLayout — compact contour solver, DP plate packer, and tr
     expect(quartoPlates[0]?.charts).toHaveLength(3);
   });
 
-  it('packs Gillman Vol 1 into 1 Portrait Quarto stacked-3up plate, Maat & Rairdon Vol 1 into 1 stacked-2up plate, and Landscape 2-gen trios into stacked-1plus2', () => {
-    // Gillman Vol 1: Chart 1 (7 slots) + Chart 2 (7 slots, cont from #8) + Chart 3 (4 slots, cont from Chart 2 #8)
-    const gillman1 = makeSyntheticChart({
+  it('packs Garland Vol 1 into 1 Portrait Quarto stacked-3up plate, Maple & Oakwood Vol 1 into 1 stacked-2up plate, and Landscape 2-gen trios into stacked-1plus2', () => {
+    // Garland Vol 1: Chart 1 (7 slots) + Chart 2 (7 slots, cont from #8) + Chart 3 (4 slots, cont from Chart 2 #8)
+    const garland1 = makeSyntheticChart({
       chartCode: 'Chart 1',
       rootName: 'Timothy Gilman',
       ahnentafelNums: [1, 2, 3, 4, 5, 8, 9],
       continuationOn8: 'Chart 2',
     });
-    const bridgeId1 = gillman1.slots.find((s) => s.ahnentafelNum === 8)?.personId ?? 'p-bridge-1';
-    const gillman2 = makeSyntheticChart({
+    const bridgeId1 = garland1.slots.find((s) => s.ahnentafelNum === 8)?.personId ?? 'p-bridge-1';
+    const garland2 = makeSyntheticChart({
       chartCode: 'Chart 2',
       rootName: 'Edward Gilman',
       rootPersonId: bridgeId1,
@@ -481,8 +481,8 @@ describe('bookPedigreeLayout — compact contour solver, DP plate packer, and tr
       backRef: '← From Chart 1, #8 ({{CHART_PG:Chart 1}})',
       continuationOn8: 'Chart 3',
     });
-    const bridgeId2 = gillman2.slots.find((s) => s.ahnentafelNum === 8)?.personId ?? 'p-bridge-2';
-    const gillman3 = makeSyntheticChart({
+    const bridgeId2 = garland2.slots.find((s) => s.ahnentafelNum === 8)?.personId ?? 'p-bridge-2';
+    const garland3 = makeSyntheticChart({
       chartCode: 'Chart 3',
       rootName: 'Edward Gilman Sr.',
       rootPersonId: bridgeId2,
@@ -491,64 +491,64 @@ describe('bookPedigreeLayout — compact contour solver, DP plate packer, and tr
       backRef: '← From Chart 2, #8 ({{CHART_PG:Chart 2}})',
     });
 
-    const gillmanQuarto = packPedigreeChartsIntoPlates([gillman1, gillman2, gillman3], {
+    const garlandQuarto = packPedigreeChartsIntoPlates([garland1, garland2, garland3], {
       trimPreset: 'quarto-8.5x11',
     });
-    expect(gillmanQuarto).toHaveLength(1);
-    expect(gillmanQuarto[0]?.layout).toBe('stacked-3up');
-    expect(gillmanQuarto[0]?.heading).toBe('Ancestor Pedigree — Charts 1, 2 & 3');
+    expect(garlandQuarto).toHaveLength(1);
+    expect(garlandQuarto[0]?.layout).toBe('stacked-3up');
+    expect(garlandQuarto[0]?.heading).toBe('Ancestor Pedigree — Charts 1, 2 & 3');
     // 7 + 7 + 4 slots minus 2 bridge ancestors repeated as continuation roots = 16 distinct ancestors
-    expect(gillmanQuarto[0]?.subtitle).toContain('16 documented ancestors across three charts');
+    expect(garlandQuarto[0]?.subtitle).toContain('16 documented ancestors across three charts');
 
-    // Maat Vol 1: Chart 1 Johanna Maat (9 slots) + Chart 2 Marinus Maat (3 slots) -> 1 stacked-2up plate on Quarto & Trade 6x9
-    const maat1 = makeSyntheticChart({
+    // Maple Vol 1: Chart 1 Johanna Maple (9 slots) + Chart 2 Marinus Maple (3 slots) -> 1 stacked-2up plate on Quarto & Trade 6x9
+    const maple1 = makeSyntheticChart({
       chartCode: 'Chart 1',
-      rootName: 'Johanna Maat',
+      rootName: 'Johanna Maple',
       ahnentafelNums: [1, 2, 3, 4, 5, 6, 7, 8, 9],
       continuationOn8: 'Chart 2',
     });
-    const maatBridge = maat1.slots.find((s) => s.ahnentafelNum === 8)?.personId ?? 'p-marinus';
-    const maat2 = makeSyntheticChart({
+    const mapleBridge = maple1.slots.find((s) => s.ahnentafelNum === 8)?.personId ?? 'p-marinus';
+    const maple2 = makeSyntheticChart({
       chartCode: 'Chart 2',
-      rootName: 'Marinus Maat',
-      rootPersonId: maatBridge,
+      rootName: 'Marinus Maple',
+      rootPersonId: mapleBridge,
       ahnentafelNums: [1, 2, 3],
       parentChartCode: 'Chart 1',
       backRef: '← From Chart 1, #8 ({{CHART_PG:Chart 1}})',
     });
 
     for (const preset of ['quarto-8.5x11', 'trade-6x9'] as const) {
-      const maatPacked = packPedigreeChartsIntoPlates([maat1, maat2], { trimPreset: preset });
-      expect(maatPacked).toHaveLength(1);
-      expect(maatPacked[0]?.layout).toBe('stacked-2up');
-      expect(maatPacked[0]?.subtitle).toContain('11 documented ancestors across two charts');
+      const maplePacked = packPedigreeChartsIntoPlates([maple1, maple2], { trimPreset: preset });
+      expect(maplePacked).toHaveLength(1);
+      expect(maplePacked[0]?.layout).toBe('stacked-2up');
+      expect(maplePacked[0]?.subtitle).toContain('11 documented ancestors across two charts');
     }
 
-    // Rairdon Vol 1: Chart 1 Matts Henriksson Forsbacka (7 slots) + Chart 2 Anna Pehrsdotter (4-slot chain)
-    const rairdon1 = makeSyntheticChart({
+    // Oakwood Vol 1: Chart 1 Matts Henriksson Forsbacka (7 slots) + Chart 2 Anna Pehrsdotter (4-slot chain)
+    const oakwood1 = makeSyntheticChart({
       chartCode: 'Chart 1',
       rootName: 'Matts Henriksson Forsbacka',
       ahnentafelNums: [1, 2, 3, 4, 5, 8, 9],
       continuationOn8: 'Chart 2',
     });
-    const rairdon2 = makeSyntheticChart({
+    const oakwood2 = makeSyntheticChart({
       chartCode: 'Chart 2',
       rootName: 'Anna Pehrsdotter',
-      rootPersonId: rairdon1.slots.find((s) => s.ahnentafelNum === 8)?.personId ?? 'p-anna',
+      rootPersonId: oakwood1.slots.find((s) => s.ahnentafelNum === 8)?.personId ?? 'p-anna',
       ahnentafelNums: [1, 2, 4, 8],
       parentChartCode: 'Chart 1',
       backRef: '← From Chart 1, #8 ({{CHART_PG:Chart 1}})',
     });
-    const rairdonPacked = packPedigreeChartsIntoPlates([rairdon1, rairdon2], {
+    const oakwoodPacked = packPedigreeChartsIntoPlates([oakwood1, oakwood2], {
       trimPreset: 'quarto-8.5x11',
     });
-    expect(rairdonPacked).toHaveLength(1);
-    expect(rairdonPacked[0]?.layout).toBe('stacked-2up');
+    expect(oakwoodPacked).toHaveLength(1);
+    expect(oakwoodPacked[0]?.layout).toBe('stacked-2up');
 
     // Adoptive + Biological companion pair (Chart 1A + Chart 1B) packs cleanly with companion heading
     const comp1A = makeSyntheticChart({
       chartCode: 'Chart 1A',
-      rootName: 'Albert Harry Rairdon',
+      rootName: 'Albert Harry Oakwood',
       rootPersonId: 'p-albert',
       ahnentafelNums: [1, 2, 3, 4, 5],
       adoptiveFromRoot: true,
@@ -556,7 +556,7 @@ describe('bookPedigreeLayout — compact contour solver, DP plate packer, and tr
     });
     const comp1B = makeSyntheticChart({
       chartCode: 'Chart 1B',
-      rootName: 'Albert Harry Rairdon',
+      rootName: 'Albert Harry Oakwood',
       rootPersonId: 'p-albert',
       ahnentafelNums: [1, 2, 3],
       parentChartCode: 'Chart 1A',
@@ -567,7 +567,7 @@ describe('bookPedigreeLayout — compact contour solver, DP plate packer, and tr
     });
     expect(compPlates).toHaveLength(1);
     expect(compPlates[0]?.layout).toBe('stacked-2up');
-    expect(compPlates[0]?.heading).toBe('Ancestor Pedigree — Charts 1A & 1B: Albert Harry Rairdon');
+    expect(compPlates[0]?.heading).toBe('Ancestor Pedigree — Charts 1A & 1B: Albert Harry Oakwood');
     expect(compPlates[0]?.subtitle).toBe('Adoptive & Biological Lineages · 7 documented ancestors');
 
     // Landscape stacked-1plus2 when 3 sparse continuations have 2-gen bottom pair
@@ -635,10 +635,10 @@ describe('bookPedigreeLayout — compact contour solver, DP plate packer, and tr
       'a4-landscape': { width: 718, maxH: 400 },
     };
 
-    // Lone sparse 7-slot chart (Stout Vol 1 topology) with adoptive edge + redacted living bridge
+    // Lone sparse 7-slot chart (Alder Vol 1 topology) with adoptive edge + redacted living bridge
     const loneSparse = makeSyntheticChart({
       chartCode: 'Chart 1',
-      rootName: 'Joseph Stout',
+      rootName: 'Joseph Alder',
       ahnentafelNums: [1, 2, 3, 4, 5, 8, 9],
       adoptiveFromRoot: true,
       redactedNums: new Set([3]),
@@ -646,16 +646,16 @@ describe('bookPedigreeLayout — compact contour solver, DP plate packer, and tr
       spouseChartRef: 'm. Ruth Brinson · Chart 2 ({{CHART_PG:Chart 2}})',
     });
 
-    // Asymmetric 2-up pair (9 slots + 3 slots, Maat Vol 1 topology)
+    // Asymmetric 2-up pair (9 slots + 3 slots, Maple Vol 1 topology)
     const asymTop = makeSyntheticChart({
       chartCode: 'Chart 1',
-      rootName: 'Johanna Maat',
+      rootName: 'Johanna Maple',
       ahnentafelNums: [1, 2, 3, 4, 5, 6, 7, 8, 9],
       continuationOn8: 'Chart 2',
     });
     const asymBot = makeSyntheticChart({
       chartCode: 'Chart 2',
-      rootName: 'Marinus Maat',
+      rootName: 'Marinus Maple',
       rootPersonId: asymTop.slots.find((s) => s.ahnentafelNum === 8)?.personId ?? 'p-marinus',
       ahnentafelNums: [1, 2, 3],
       parentChartCode: 'Chart 1',

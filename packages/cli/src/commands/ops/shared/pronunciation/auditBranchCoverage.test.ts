@@ -39,8 +39,8 @@ describe('runPronounceAuditCommand behavioral branch coverage', () => {
     const siteConfig = {
       site: {
         title: 'Test',
-        familyName: 'Stout',
-        gedcomSourceName: 'STOUT_GEDCOM',
+        familyName: 'Alder',
+        gedcomSourceName: 'ALDER_GEDCOM',
         baseUrl: 'https://example.com',
       },
       privacy: {
@@ -52,10 +52,10 @@ describe('runPronounceAuditCommand behavioral branch coverage', () => {
         markGedcomLivingConfidential: true,
       },
       pronunciations: {
-        Stout: {
-          phonetic: 'STOWT',
-          ipa: '/staʊt/',
-          variants: [{ label: 'Dutch', phonetic: 'SHOWT', ipa: '/stʌut/' }],
+        Alder: {
+          phonetic: 'AWL-der',
+          ipa: '/ˈɔːldər/',
+          variants: [{ label: 'Dutch', phonetic: 'AHL-der', ipa: '/ˈɑːldər/' }],
         },
         Willem: {
           phonetic: 'VIL-em',
@@ -72,22 +72,22 @@ describe('runPronounceAuditCommand behavioral branch coverage', () => {
       // Full coverage via lexicon + redundant explicit override
       {
         id: 'p-redundant',
-        slug: 'willem-stout',
+        slug: 'willem-alder',
         given_name: 'Willem',
-        surname: 'Stout',
-        full_name: 'Willem Stout',
+        surname: 'Alder',
+        full_name: 'Willem Alder',
         birth_edtf: '1850',
         death_edtf: '1920',
         is_living: false,
-        pronunciation: { phonetic: 'VIL-em STOWT' },
+        pronunciation: { phonetic: 'VIL-em AWL-der' },
       } as unknown as RawPerson,
       // Partial coverage (surname matches lexicon, given name missing)
       {
         id: 'p-partial',
-        slug: 'hendrik-stout',
+        slug: 'hendrik-alder',
         given_name: 'Hendrik',
-        surname: 'Stout',
-        full_name: 'Hendrik Stout',
+        surname: 'Alder',
+        full_name: 'Hendrik Alder',
         birth_edtf: '1860',
         death_edtf: '1930',
         is_living: false,
@@ -138,7 +138,7 @@ describe('runPronounceAuditCommand behavioral branch coverage', () => {
         id: 'p-liv',
         slug: 'living',
         given_name: 'Living',
-        surname: 'Stout',
+        surname: 'Alder',
         full_name: 'Living',
         is_living: true,
       } as unknown as RawPerson,

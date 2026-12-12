@@ -32,7 +32,7 @@ function makePerson(
   id: string,
   fullName: string,
   birthEdtf?: string,
-  branch = 'rairdon',
+  branch = 'oakwood',
   overrides: Partial<Person> = {}
 ): Person {
   return {
@@ -160,9 +160,9 @@ describe('bookDataModel — decoupled genealogical data logic', () => {
     // Founder (1605) -> Gen 2 (1638) -> Gen 3 (1924) -> Living Parent (1950, REDACTED) -> Deceased Child (1972)
     const founder = makePerson('p-1605', 'Lars Michelsson', '1605');
     const gen2 = makePerson('p-1638', 'Hans Larsson', '1638');
-    const grandparent = makePerson('p-1924', 'Albert Harry Rairdon', '1924');
-    const livingParent = makePerson('p-living', 'Living Parent', '1950', 'rairdon', { is_living: true });
-    const deceasedChild = makePerson('p-1972', 'Sarah Ann Rairdon', '1972');
+    const grandparent = makePerson('p-1924', 'Albert Harry Oakwood', '1924');
+    const livingParent = makePerson('p-living', 'Living Parent', '1950', 'oakwood', { is_living: true });
+    const deceasedChild = makePerson('p-1972', 'Sarah Ann Oakwood', '1972');
     const disconnectedModern = makePerson('p-1940', 'Dennis Leonard Stanley', '1940');
 
     const fullPeople = [founder, gen2, grandparent, livingParent, deceasedChild, disconnectedModern];
@@ -210,10 +210,10 @@ describe('bookDataModel — decoupled genealogical data logic', () => {
     const cfg: Pick<KinloomSiteConfig, 'branches'> & Partial<KinloomSiteConfig> = {
       branches: [
         {
-          id: 'rairdon',
-          label: 'Rairdon Line',
+          id: 'oakwood',
+          label: 'Oakwood Line',
           lineageGroups: ['adoptive_ancestor'],
-          surnames: ['Rairdon'],
+          surnames: ['Oakwood'],
           supportsDirectMode: true,
         },
         {
@@ -227,59 +227,59 @@ describe('bookDataModel — decoupled genealogical data logic', () => {
     };
 
     const { legend, colorForPerson } = buildBranchLegend(
-      [makePerson('p1', 'A', '1900', 'rairdon'), makePerson('p2', 'B', '1900', 'fostrom')],
+      [makePerson('p1', 'A', '1900', 'oakwood'), makePerson('p2', 'B', '1900', 'fostrom')],
       cfg as KinloomSiteConfig
     );
-    expect(legend.map((l) => l.label)).toEqual(['Rairdon Line', 'Fostrom Line']);
-    expect(colorForPerson({ branch: 'rairdon', lineage_group: '' })).not.toBe(
+    expect(legend.map((l) => l.label)).toEqual(['Oakwood Line', 'Fostrom Line']);
+    expect(colorForPerson({ branch: 'oakwood', lineage_group: '' })).not.toBe(
       colorForPerson({ branch: 'fostrom', lineage_group: '' })
     );
   });
 
   it('builds classical 4-generation Ahnentafel pedigree charts with adoptive/biological separation and continuations', () => {
-    // 5-generation adoptive Rairdon line + biological Fostrom companion line
-    const albert = makePerson('p-albert', 'Albert Harry Rairdon', '1924-02-25', 'rairdon', {
+    // 5-generation adoptive Oakwood line + biological Fostrom companion line
+    const albert = makePerson('p-albert', 'Albert Harry Oakwood', '1924-02-25', 'oakwood', {
       sex: 'M',
       death_edtf: '2005-08-24',
       lineage_group: 'pivot_ancestor',
     });
-    const harry = makePerson('p-harry', 'Harry Hart Rairdon', '1886-10-11', 'rairdon', {
+    const harry = makePerson('p-harry', 'Harry Hart Oakwood', '1886-10-11', 'oakwood', {
       sex: 'M',
       death_edtf: '1973-03-16',
       lineage_group: 'adoptive_ancestor',
     });
-    const rose = makePerson('p-rose', 'Rose Mabel Potter', '1888-01-01', 'rairdon', {
+    const rose = makePerson('p-rose', 'Rose Mabel Potter', '1888-01-01', 'oakwood', {
       sex: 'F',
       death_edtf: '1970-01-01',
       lineage_group: 'adoptive_ancestor',
     });
-    const william = makePerson('p-william', 'William Norval Rairdon', '1851-10-10', 'rairdon', {
+    const william = makePerson('p-william', 'William Norval Oakwood', '1851-10-10', 'oakwood', {
       sex: 'M',
       death_edtf: '1931-07-17',
       lineage_group: 'adoptive_ancestor',
     });
-    const emma = makePerson('p-emma', 'Emma Jane Elwood', '1855-01-23', 'rairdon', {
+    const emma = makePerson('p-emma', 'Emma Jane Elwood', '1855-01-23', 'oakwood', {
       sex: 'F',
       death_edtf: '1920-06-20',
       lineage_group: 'adoptive_ancestor',
     });
-    const jefferson = makePerson('p-jefferson', 'Jefferson Ross Rardon', '1811', 'rairdon', {
+    const jefferson = makePerson('p-jefferson', 'Jefferson Ross Rardon', '1811', 'oakwood', {
       sex: 'M',
       death_edtf: '1883-06-12',
       lineage_group: 'adoptive_ancestor',
     });
-    const fannie = makePerson('p-fannie', 'Fannie Maria Caldwell', '1818-09-09', 'rairdon', {
+    const fannie = makePerson('p-fannie', 'Fannie Maria Caldwell', '1818-09-09', 'oakwood', {
       sex: 'F',
       death_edtf: '1909-09-16',
       lineage_group: 'adoptive_ancestor',
     });
     // Gen 5 parents of Jefferson -> should trigger a continuation chart from Chart 1, #8!
-    const henry = makePerson('p-henry', 'Henry Rariden', '1771', 'rairdon', {
+    const henry = makePerson('p-henry', 'Henry Rariden', '1771', 'oakwood', {
       sex: 'M',
       death_edtf: '1824-07-08',
       lineage_group: 'adoptive_ancestor',
     });
-    const jane = makePerson('p-jane', 'Jane Long', '1785', 'rairdon', {
+    const jane = makePerson('p-jane', 'Jane Long', '1785', 'oakwood', {
       sex: 'F',
       death_edtf: '1856',
       lineage_group: 'adoptive_ancestor',
@@ -376,12 +376,12 @@ describe('bookDataModel — decoupled genealogical data logic', () => {
   });
 
   it('preserves orthogonal topology across redacted living bridges without leaking PII', () => {
-    const child = makePerson('p-child', 'Sarah Ann Rairdon', '1972', 'rairdon', { sex: 'F' });
-    const livingFather = makePerson('p-living-dad', 'Private Living Dad', '1950', 'rairdon', {
+    const child = makePerson('p-child', 'Sarah Ann Oakwood', '1972', 'oakwood', { sex: 'F' });
+    const livingFather = makePerson('p-living-dad', 'Private Living Dad', '1950', 'oakwood', {
       sex: 'M',
       is_living: true,
     });
-    const grandpa = makePerson('p-grandpa', 'Albert Harry Rairdon', '1924', 'rairdon', { sex: 'M' });
+    const grandpa = makePerson('p-grandpa', 'Albert Harry Oakwood', '1924', 'oakwood', { sex: 'M' });
 
     const fullPeople = [child, livingFather, grandpa];
     const scopedPeople = [child, grandpa]; // livingFather redacted!
@@ -868,14 +868,14 @@ describe('bookDataModel — decoupled genealogical data logic', () => {
     const deduped = deduplicateChronologicalEvents([
       {
         edtf_date: '1935',
-        title: 'Albert Harry Rairdon resided in Cadillac',
+        title: 'Albert Harry Oakwood resided in Cadillac',
         category: 'residence',
         event_kind: 'residence_anchor',
         sources: [{ confidence: 'low' }],
       },
       {
         edtf_date: '1935',
-        title: 'Albert Harry Rairdon resided in Rural',
+        title: 'Albert Harry Oakwood resided in Rural',
         category: 'residence',
         event_kind: 'residence_anchor',
         sources: [{ confidence: 'high' }],

@@ -13,7 +13,7 @@ function makePerson(id: string, fullName: string, overrides: Partial<Person> = {
     id,
     slug: id,
     full_name: fullName,
-    surname: overrides.surname ?? 'Stout',
+    surname: overrides.surname ?? 'Alder',
     branch: overrides.branch ?? 'Main',
     birth_year: overrides.birth_year ?? null,
     death_year: overrides.death_year ?? null,

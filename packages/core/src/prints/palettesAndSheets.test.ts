@@ -166,9 +166,9 @@ describe('Archival Wall Prints — Multi-Palette Contrast, Sheet Sizes, & Cartog
       {
         id: 'p_1',
         slug: 'catherine',
-        full_name: 'Catherine Elizabeth van der Berg-Stout',
+        full_name: 'Catherine Elizabeth van der Berg-Alder',
         given_name: 'Catherine',
-        surname: 'Berg-Stout',
+        surname: 'Berg-Alder',
         alt_names: [],
         sex: 'F',
         is_living: false,
@@ -185,9 +185,9 @@ describe('Archival Wall Prints — Multi-Palette Contrast, Sheet Sizes, & Cartog
       {
         id: 'p_2',
         slug: 'hendrikus',
-        full_name: 'Hendrikus Johannes VanderBilt-Rairdon',
+        full_name: 'Hendrikus Johannes VanderBilt-Oakwood',
         given_name: 'Hendrikus',
-        surname: 'VanderBilt-Rairdon',
+        surname: 'VanderBilt-Oakwood',
         alt_names: [],
         sex: 'M',
         is_living: false,

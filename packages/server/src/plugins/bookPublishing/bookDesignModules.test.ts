@@ -1192,7 +1192,7 @@ describe('bookPlates, bookStyles, compiler, and pdfEngine end-to-end archival co
             col: 0,
             rowInCol: 0,
             personId: 'p1',
-            name: 'Albert Rairdon',
+            name: 'Albert Oakwood',
             lifespan: '1924–2005',
             branchColor: '#1B2A4A',
             isRedactedLiving: false,

@@ -14,8 +14,8 @@ function makeTempDir(): string {
 
 const BASE_CONFIG_YAML = `site:
   title: Test Archive
-  familyName: Stout
-  gedcomSourceName: STOUT_GEDCOM
+  familyName: Alder
+  gedcomSourceName: ALDER_GEDCOM
   baseUrl: https://example.com
 `;
 
@@ -90,8 +90,8 @@ describe('collectPronounceSynthTargets behavioral branch coverage', () => {
     ipa: "/ˈdrɛn.tə/"
     language: "nl"
     audio_url: "/media/existing.mp3"
-  "Stout":
-    phonetic: "STOWT"
+  "Alder":
+    phonetic: "AWL-der"
 `,
       'utf8'
     );
@@ -111,9 +111,9 @@ describe('collectPronounceSynthTargets behavioral branch coverage', () => {
         `    ipa: "/ˈdrɛn.tə/"`,
         `    language: "nl"`,
         `- id: pl-2`,
-        `  slug: stout-ohio`,
-        `  name: Stout`,
-        `  full_name: Stout, Ohio`,
+        `  slug: alder-ohio`,
+        `  name: Alder`,
+        `  full_name: Alder, Ohio`,
         `  place_type: town`,
         `  parent_id: ""`,
         `  lat: 38.6`,
@@ -125,25 +125,25 @@ describe('collectPronounceSynthTargets behavioral branch coverage', () => {
       path.join(repoDir, 'data', 'people.yaml'),
       [
         `- id: p-1`,
-        `  slug: willem-stout`,
+        `  slug: willem-alder`,
         `  given_name: Willem`,
-        `  surname: Stout`,
-        `  full_name: Willem Stout`,
+        `  surname: Alder`,
+        `  full_name: Willem Alder`,
         `  birth_edtf: "1850"`,
         `  death_edtf: "1920"`,
         `  pronunciation:`,
-        `    phonetic: "VIL-em STOWT"`,
+        `    phonetic: "VIL-em AWL-der"`,
         `- id: p-2`,
-        `  slug: jan-stout`,
+        `  slug: jan-alder`,
         `  given_name: Jan`,
-        `  surname: Stout`,
-        `  full_name: Jan Stout`,
+        `  surname: Alder`,
+        `  full_name: Jan Alder`,
         `  birth_edtf: "1875"`,
         `  death_edtf: "1940"`,
         `- id: p-living`,
         `  slug: living`,
         `  given_name: Living`,
-        `  surname: Stout`,
+        `  surname: Alder`,
         `  full_name: Living`,
         `  is_living: true`,
       ].join('\n'),

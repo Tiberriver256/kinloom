@@ -36,7 +36,7 @@ window.scrollTo = () => {};
 const SITE_CONFIG: KinloomSiteConfig = parseKinloomConfig({
   site: {
     title: 'Craft Polish Archive',
-    familyName: 'Stout',
+    familyName: 'Alder',
     gedcomSourceName: 'REC_CRAFT_TEST',
   },
 });

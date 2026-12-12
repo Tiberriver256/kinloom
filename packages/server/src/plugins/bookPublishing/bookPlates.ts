@@ -1694,7 +1694,7 @@ export function renderBookMigrationAtlasSvg(
   }
 
   // Cap transatlantic arrival arcs to the top 2 primary entry gateways (preferring Atlantic seaboard ports lng >= -80
-  // when present, else direct Great Lakes / regional arrival hubs as in Maat Vol 1) so mainBox stays clean & uncluttered!
+  // when present, else direct Great Lakes / regional arrival hubs as in regional archive volumes) so mainBox stays clean & uncluttered!
   const allCrossings = [...transatlanticCandidates.values()];
   const seaboardCrossings = allCrossings.filter((c) => c.lng >= -80);
   const crossingPool = seaboardCrossings.length > 0 ? seaboardCrossings : allCrossings;

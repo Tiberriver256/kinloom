@@ -1016,7 +1016,7 @@ describe('treeNodeDisplay Hegel properties', () => {
         gs.oneOf(
           gs.text({ maxSize: 80 }),
           gs.sampledFrom([
-            'John William "Jack" Alexander Stout Jr.',
+            'John William "Jack" Alexander Alder Jr.',
             'Mary Elizabeth Van Der Berg III',
             'Anna',
             '   ',

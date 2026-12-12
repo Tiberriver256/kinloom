@@ -762,10 +762,10 @@ describe('Issue #109 PersonProfileHeader badge consolidation, quiet living child
       people: [
         {
           id: 'p_parent_109',
-          slug: 'clara-stout',
-          full_name: 'Clara Stout',
+          slug: 'clara-alder',
+          full_name: 'Clara Alder',
           given_name: 'Clara',
-          surname: 'Stout',
+          surname: 'Alder',
           alt_names: [],
           sex: 'F',
           is_living: false,
@@ -777,10 +777,10 @@ describe('Issue #109 PersonProfileHeader badge consolidation, quiet living child
         },
         {
           id: 'p_child_109',
-          slug: 'david-stout',
-          full_name: 'David Stout',
+          slug: 'david-alder',
+          full_name: 'David Alder',
           given_name: 'David',
-          surname: 'Stout',
+          surname: 'Alder',
           alt_names: [],
           sex: 'M',
           is_living: true,
@@ -797,7 +797,7 @@ describe('Issue #109 PersonProfileHeader badge consolidation, quiet living child
           scope: 'personal',
           event_kind: 'point_event',
           category: 'birth',
-          title: 'Birth of Clara Stout',
+          title: 'Birth of Clara Alder',
           edtf_date: '1920-04-02',
           place_id: null,
           participants: [{ person_id: 'p_parent_109', role: 'subject' }],
@@ -831,7 +831,7 @@ describe('Issue #109 PersonProfileHeader badge consolidation, quiet living child
           kind: 'family_photo',
           file: '/media/clara-family.jpg',
           thumb_file: '/media/clara-family-thumb.jpg',
-          caption: 'Clara Stout family photo',
+          caption: 'Clara Alder family photo',
           person_ids: ['p_parent_109'],
         },
       ],
@@ -846,7 +846,7 @@ describe('Issue #109 PersonProfileHeader badge consolidation, quiet living child
     expect(personResolved).toBeTruthy();
 
     const personEl = mountEl(
-      <MemoryRouter initialEntries={['/person/clara-stout']}>
+      <MemoryRouter initialEntries={['/person/clara-alder']}>
         <ArchiveProvider siteConfig={SITE_CONFIG} initialBundle={bundle}>
           <Routes>
             <Route path="/person/:slug" element={<PersonPage />} />
@@ -862,12 +862,12 @@ describe('Issue #109 PersonProfileHeader badge consolidation, quiet living child
     expect(header.querySelector('.wiki-badge-cited')).toBeNull();
 
     // Quiet inline living text in children row (no boxed LIVING pills)
-    const childLink = header.querySelector<HTMLAnchorElement>('a[href="/person/david-stout"]');
+    const childLink = header.querySelector<HTMLAnchorElement>('a[href="/person/david-alder"]');
     expect(childLink?.textContent).toContain('(b. 1950, living)');
     expect(header.querySelector('.person-living-pill')).toBeNull();
 
     // PersonPage header renders the resolved archival portrait img (matching /tree) instead of monogram-only fallback
-    const portraitImg = header.querySelector<HTMLImageElement>('img[alt="Archival portrait of Clara Stout"]');
+    const portraitImg = header.querySelector<HTMLImageElement>('img[alt="Archival portrait of Clara Alder"]');
     expect(portraitImg).not.toBeNull();
   });
 });

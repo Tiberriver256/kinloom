@@ -1873,8 +1873,8 @@ describe('CloudflareWorkersSelfUpdateAdapter & scheduled() auto-updates', () => 
 
     // 9) selfHostedEntry & runtimeConfigStore edge cases
     expect(
-      buildFallbackSiteConfigFromEnv({ SITE_ORIGIN: 'https://stout-archive.workers.dev' }).site.title
-    ).toBe('Stout Family Archive');
+      buildFallbackSiteConfigFromEnv({ SITE_ORIGIN: 'https://alder-archive.workers.dev' }).site.title
+    ).toBe('Alder Family Archive');
     expect(buildFallbackSiteConfigFromEnv({ SITE_ORIGIN: ':::invalid' }).site.title).toBe('Family Archive');
 
     const shDb = (await mf.getD1Database('SELF_HOSTED_DB')) as unknown as D1Database;
