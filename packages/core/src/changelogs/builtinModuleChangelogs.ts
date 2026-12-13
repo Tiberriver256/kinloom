@@ -19,6 +19,18 @@ export const BUILTIN_MODULE_CHANGELOGS: readonly BuiltinModuleChangelogRecord[] 
     name: 'Kinloom Core',
     entries: [
       {
+        version: '0.155.0',
+        date: '2026-12-13',
+        summary:
+          'Aligned module version with v0.155.0 native Typst book layout, rendered-PDF linter, and memory optimizations.',
+        changes: [
+          {
+            category: 'changed',
+            text: 'Aligned @kinloom/core with Kinloom v0.155.0 book layout, rendered-PDF layout linting, and Typst memory optimizations.',
+          },
+        ],
+      },
+      {
         version: '0.154.1',
         date: '2026-12-12',
         summary: 'Kinloom v0.154.1 release.',
@@ -2398,6 +2410,26 @@ export const BUILTIN_MODULE_CHANGELOGS: readonly BuiltinModuleChangelogRecord[] 
     id: '@kinloom/server',
     name: 'Kinloom Server',
     entries: [
+      {
+        version: '0.155.0',
+        date: '2026-12-13',
+        summary:
+          'Replaced manual Typst chunking with native column flow, added rendered-PDF layout linting, and optimized Typst compile memory.',
+        changes: [
+          {
+            category: 'fixed',
+            text: 'Replaced manual Typst chunking with native #columns(...) and #kin-flow-cols continuation flow, state-driven continuation banners, Pass-1 opener-spill self-healing, breakable hanging-indent endnotes, token-wrap guards, and Pass-2 final-column balancing.',
+          },
+          {
+            category: 'added',
+            text: 'Added rendered-PDF layout linter (layoutLinter.ts and scripts/lint-book-layout.mjs) with property-based and differential layout tests (bookLayoutLinter.test.ts) wired into CI with Typst 0.15.1 and Poppler pdftotext.',
+          },
+          {
+            category: 'changed',
+            text: 'Optimized Typst memory usage via #kin-flow-cols >24 bypass, coordinate-identical --input kinloom-stub-images=true geometry stubs, and a serialized typst-pdf Vitest project.',
+          },
+        ],
+      },
       {
         version: '0.154.1',
         date: '2026-12-12',
@@ -4786,6 +4818,18 @@ export const BUILTIN_MODULE_CHANGELOGS: readonly BuiltinModuleChangelogRecord[] 
     name: 'Kinloom Cloudflare Worker',
     entries: [
       {
+        version: '0.155.0',
+        date: '2026-12-13',
+        summary:
+          'Bundled v0.155.0 book layout flow, rendered-PDF linter exports, and Typst compile optimizations.',
+        changes: [
+          {
+            category: 'changed',
+            text: 'Updated @kinloom/worker dependencies to Kinloom v0.155.0.',
+          },
+        ],
+      },
+      {
         version: '0.154.1',
         date: '2026-12-12',
         summary: 'Kinloom v0.154.1 release.',
@@ -7161,6 +7205,17 @@ export const BUILTIN_MODULE_CHANGELOGS: readonly BuiltinModuleChangelogRecord[] 
     id: '@kinloom/ui',
     name: 'Kinloom UI',
     entries: [
+      {
+        version: '0.155.0',
+        date: '2026-12-13',
+        summary: 'Kinloom v0.155.0 release.',
+        changes: [
+          {
+            category: 'changed',
+            text: 'Updated module for Kinloom v0.155.0.',
+          },
+        ],
+      },
       {
         version: '0.154.1',
         date: '2026-12-12',
@@ -9551,6 +9606,22 @@ export const BUILTIN_MODULE_CHANGELOGS: readonly BuiltinModuleChangelogRecord[] 
     name: 'Kinloom CLI',
     entries: [
       {
+        version: '0.155.0',
+        date: '2026-12-13',
+        summary:
+          'Added Pass-1 opener-spill self-healing, host-wide Typst runner lockfile serialization, and a 3G systemd cgroup memory cap.',
+        changes: [
+          {
+            category: 'fixed',
+            text: 'Wired Pass-1 opener-spill self-healing and Pass-2 final-column balancing into bookPublishingPublish.ts.',
+          },
+          {
+            category: 'changed',
+            text: 'Added host-wide lockfile serialization and a 3G systemd cgroup memory cap in typstRunner.ts to bound Typst memory during concurrent builds.',
+          },
+        ],
+      },
+      {
         version: '0.154.1',
         date: '2026-12-12',
         summary: 'Kinloom v0.154.1 release.',
@@ -11921,6 +11992,17 @@ export const BUILTIN_MODULE_CHANGELOGS: readonly BuiltinModuleChangelogRecord[] 
     id: '@kinloom/tokens',
     name: 'Kinloom Design Tokens',
     entries: [
+      {
+        version: '0.155.0',
+        date: '2026-12-13',
+        summary: 'Kinloom v0.155.0 release.',
+        changes: [
+          {
+            category: 'changed',
+            text: 'Updated module for Kinloom v0.155.0.',
+          },
+        ],
+      },
       {
         version: '0.154.1',
         date: '2026-12-12',
