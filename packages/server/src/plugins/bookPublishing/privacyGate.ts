@@ -4,8 +4,10 @@ import {
   applyPrivacyFilter,
   collectLivingNames,
   compileLivingNamePattern,
+  edtfYear,
   filterMediaForPrivacy,
   filterNarrativesForPrivacy,
+  getMediaPersonIds,
   type KinloomSiteConfig,
   type KinshipEdge,
   type MediaItem,
@@ -18,6 +20,35 @@ import {
   scrubLivingNames,
 } from '@kinloom/core';
 import type { BookEdition } from './types.js';
+
+function sanitizeLivingPersonTier2(person: Person, showBirthYear: boolean): Person {
+  const parsedYear =
+    typeof person.birth_year === 'number' && Number.isFinite(person.birth_year)
+      ? person.birth_year
+      : edtfYear(person.birth_edtf);
+  const birthYear = showBirthYear ? parsedYear : null;
+  return {
+    id: person.id,
+    slug: person.slug,
+    full_name: person.full_name,
+    given_name: person.given_name,
+    surname: person.surname,
+    alt_names: [],
+    sex: person.sex,
+    is_living: true,
+    lineage_group: person.lineage_group,
+    ...(person.branch !== undefined ? { branch: person.branch } : {}),
+    birth_edtf: birthYear !== null ? String(birthYear) : '',
+    death_edtf: '',
+    birth_year: birthYear,
+    death_year: null,
+    portrait_url: null,
+    thumb_url: null,
+    primary_place_id: null,
+    event_count: 0,
+    media_count: 0,
+  };
+}
 
 export class BookPrivacyError extends Error {
   readonly code: 'BOOK_PRIVATE_EDITION_OPT_IN_REQUIRED' | 'BOOK_PRIVACY_REVIEW_REQUIRED';
@@ -136,15 +167,25 @@ export function runBookPrivacyGate(input: BookPrivacyGateInput): RedactedBookArc
     eventsById.set(ev.id, ev);
   }
 
-  const rawMedia = bundle.media ?? [];
-  const stripLivingPortraits =
-    edition === 'public'
-      ? true
-      : input.allowLivingPortraits === true
-        ? false
-        : (siteConfig.privacy.stripLivingPortraits ?? true);
+  const rawLivingEventIds = new Set<string>(
+    bundle.events
+      .filter((ev) => ev.participants.some((pt) => effectiveLivingIds.has(pt.person_id)))
+      .map((ev) => ev.id)
+  );
 
-  const filteredMedia = filterMediaForPrivacy(rawMedia, peopleById, eventsById, {
+  const rawMedia = bundle.media ?? [];
+  const stripLivingPortraits = true;
+  const nonLivingMedia = rawMedia.filter((item) => {
+    if (item.event_id && rawLivingEventIds.has(item.event_id)) {
+      return false;
+    }
+    if (getMediaPersonIds(item).some((pid) => effectiveLivingIds.has(pid))) {
+      return false;
+    }
+    return true;
+  });
+
+  const filteredMedia = filterMediaForPrivacy(nonLivingMedia, peopleById, eventsById, {
     cloneInputs: true,
     stripLivingPortraits,
   }).map((item) => {
@@ -158,7 +199,19 @@ export function runBookPrivacyGate(input: BookPrivacyGateInput): RedactedBookArc
     };
   });
 
-  const rawNarratives = bundle.narratives ?? [];
+  const rawNarratives = (bundle.narratives ?? []).filter((narrative) => {
+    if (narrative.subject_person_id && effectiveLivingIds.has(narrative.subject_person_id)) {
+      return false;
+    }
+    if (
+      !narrative.subject_person_id &&
+      narrative.person_ids.length > 0 &&
+      narrative.person_ids.every((pid) => effectiveLivingIds.has(pid))
+    ) {
+      return false;
+    }
+    return true;
+  });
   const filteredNarratives = filterNarrativesForPrivacy(
     rawNarratives,
     effectiveLivingIds,
@@ -179,47 +232,104 @@ export function runBookPrivacyGate(input: BookPrivacyGateInput): RedactedBookArc
     };
   });
 
-  // In public edition, omit every living person's dossier and kinship edge completely so zero living
-  // records, placeholders, or portraits appear in book chapters, pedigree charts, or back-of-book index.
+  // Public edition omits every living person completely.
+  // Private edition enforces Tier 2 minimal living fields strictly at the gate boundary.
+  const showBirthYearInPrivate = siteConfig.privacy?.privateModeShowsBirthYear ?? true;
   const includedPeople =
     edition === 'public'
       ? filtered.people.filter((person) => !effectiveLivingIds.has(person.id) && !person.is_living)
-      : filtered.people;
+      : filtered.people.map((person) =>
+          effectiveLivingIds.has(person.id) || person.is_living
+            ? sanitizeLivingPersonTier2(person, showBirthYearInPrivate)
+            : person
+        );
 
   const includedPersonIds = new Set(includedPeople.map((p) => p.id));
 
-  const includedEvents =
-    edition === 'public'
-      ? filtered.events
-          .filter((ev) => !ev.participants.some((pt) => effectiveLivingIds.has(pt.person_id)))
-          .map((ev) => {
-            if (!livingPattern) {
-              return ev;
-            }
-            return {
-              ...ev,
-              title: scrubLivingNames(ev.title, livingPattern),
-              summary: scrubLivingNames(ev.summary, livingPattern),
-            };
-          })
-      : filtered.events;
+  // Strip ALL events involving any living participant in BOTH public and private editions
+  // so zero living marriage dates, marriage places, addresses, or placeholder lines ever print.
+  const includedEvents = filtered.events
+    .filter((ev) => !ev.participants.some((pt) => effectiveLivingIds.has(pt.person_id)))
+    .map((ev) => {
+      if (edition !== 'public' || !livingPattern) {
+        return ev;
+      }
+      return {
+        ...ev,
+        title: scrubLivingNames(ev.title, livingPattern),
+        summary: scrubLivingNames(ev.summary, livingPattern),
+      };
+    });
+
+  const includedResidenceSpans = filtered.residenceSpans.filter(
+    (span) => !effectiveLivingIds.has(span.person_id)
+  );
 
   const includedKinship = bundle.kinship.filter(
     (edge) => includedPersonIds.has(edge.from) && includedPersonIds.has(edge.to)
   );
 
-  const includedPlaces = bundle.places.map((place) => {
-    const copy: Place = { ...place };
-    if (edition === 'public' && livingPattern) {
-      if (copy.summary) {
-        copy.summary = scrubLivingNames(copy.summary, livingPattern);
-      }
-      if (copy.photo_caption) {
-        copy.photo_caption = scrubLivingNames(copy.photo_caption, livingPattern);
-      }
+  const livingReferencedPlaceIds = new Set<string>();
+  for (const person of bundle.people) {
+    if (effectiveLivingIds.has(person.id) && person.primary_place_id) {
+      livingReferencedPlaceIds.add(person.primary_place_id);
     }
-    return copy;
-  });
+  }
+  for (const ev of bundle.events) {
+    if (rawLivingEventIds.has(ev.id) && ev.place_id) {
+      livingReferencedPlaceIds.add(ev.place_id);
+    }
+  }
+  for (const span of bundle.residence_spans) {
+    if (effectiveLivingIds.has(span.person_id) && span.place_id) {
+      livingReferencedPlaceIds.add(span.place_id);
+    }
+  }
+
+  const retainedPlaceIds = new Set<string>();
+  const placeParentById = new Map<string, string | null>(
+    bundle.places.map((pl) => [pl.id, pl.parent_id ?? null])
+  );
+  const markPlaceWithAncestors = (placeId: string | null | undefined): void => {
+    let cur = placeId ?? null;
+    const visited = new Set<string>();
+    while (cur && !visited.has(cur)) {
+      visited.add(cur);
+      retainedPlaceIds.add(cur);
+      cur = placeParentById.get(cur) ?? null;
+    }
+  };
+  for (const person of includedPeople) {
+    if (!person.is_living) {
+      markPlaceWithAncestors(person.primary_place_id);
+    }
+  }
+  for (const ev of includedEvents) {
+    markPlaceWithAncestors(ev.place_id);
+  }
+  for (const span of includedResidenceSpans) {
+    markPlaceWithAncestors(span.place_id);
+  }
+  for (const nar of filteredNarratives) {
+    for (const pid of nar.place_ids ?? []) {
+      markPlaceWithAncestors(pid);
+    }
+  }
+
+  const includedPlaces = bundle.places
+    .filter((place) => !livingReferencedPlaceIds.has(place.id) || retainedPlaceIds.has(place.id))
+    .map((place) => {
+      const copy: Place = { ...place };
+      if (edition === 'public' && livingPattern) {
+        if (copy.summary) {
+          copy.summary = scrubLivingNames(copy.summary, livingPattern);
+        }
+        if (copy.photo_caption) {
+          copy.photo_caption = scrubLivingNames(copy.photo_caption, livingPattern);
+        }
+      }
+      return copy;
+    });
 
   const includedSources = bundle.sources.map((source) => {
     const copy: SourceRecord = { ...source };
@@ -245,7 +355,7 @@ export function runBookPrivacyGate(input: BookPrivacyGateInput): RedactedBookArc
         : 'Public Archival Edition. Living relatives and private living media redacted.',
     people: includedPeople,
     events: includedEvents,
-    residenceSpans: filtered.residenceSpans,
+    residenceSpans: includedResidenceSpans,
     places: includedPlaces,
     kinship: includedKinship,
     sources: includedSources,

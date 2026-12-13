@@ -789,4 +789,295 @@ describe('kinloom book publish (Unified Single-IR -> Typst + EPUB CI publisher)'
       fs.rmSync(lockDir, { recursive: true, force: true });
     }
   });
+
+  it('adopts server-declared private edition automatically on --site-url, strips living portraits, and blocks private builds on public sites', async () => {
+    const workDir = await mkdtemp(path.join(tmpdir(), 'kinloom-book-priv-adopt-'));
+    let publishedBody: Record<string, unknown> | null = null;
+    const emittedTypSources: string[] = [];
+
+    const privateFetch = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+      const url = String(input);
+      if (url.endsWith(BOOK_PUBLISHING_BUILD_CHECK_ROUTE)) {
+        return new Response(
+          JSON.stringify({
+            needsRebuild: true,
+            reason: 'never_published',
+            edition: 'private',
+            currentContentHash: 'sha256:privhash001',
+            publishedContentHash: null,
+            engineVersion: '2.3.0',
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } }
+        );
+      }
+      if (url.endsWith(BOOK_PUBLISHING_BUNDLE_ROUTE)) {
+        return new Response(
+          JSON.stringify({
+            edition: 'private',
+            bundle: {
+              schemaVersion: 1,
+              generatedAt: '2026-12-13T00:00:00Z',
+              people: [
+                {
+                  id: 'p_parent',
+                  slug: 'p-parent',
+                  full_name: 'Sidney Jones',
+                  given_name: 'Sidney',
+                  surname: 'Jones',
+                  alt_names: [],
+                  sex: 'M',
+                  birth_edtf: '1920',
+                  death_edtf: '1995',
+                  is_living: false,
+                  lineage_group: 'pivot',
+                  primary_place_id: null,
+                },
+                {
+                  id: 'p_living_child',
+                  slug: 'p-living-child',
+                  full_name: 'Alex Jones',
+                  given_name: 'Alex',
+                  surname: 'Jones',
+                  alt_names: [],
+                  sex: 'F',
+                  birth_edtf: '1952-07-19',
+                  death_edtf: '',
+                  is_living: true,
+                  lineage_group: 'direct',
+                  primary_place_id: null,
+                  portrait_url: '/media/alex-living.png',
+                },
+              ],
+              events: [],
+              places: [],
+              sources: [],
+              media: [
+                {
+                  id: 'm_living',
+                  kind: 'portrait',
+                  person_id: 'p_living_child',
+                  person_ids: ['p_living_child'],
+                  file: '/media/alex-living.png',
+                  caption: 'Secret living portrait',
+                },
+              ],
+              narratives: [],
+              kinship: [{ from: 'p_parent', to: 'p_living_child', relation: 'parent' }],
+              residence_spans: [],
+            },
+            siteConfig: {
+              site: {
+                title: 'Jones Family Archive',
+                familyName: 'Jones',
+                description: 'Synthetic private test archive',
+                gedcomSourceName: 'JONES_ARCHIVE',
+              },
+              branches: [{ id: 'main', label: 'Main Line' }],
+            },
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } }
+        );
+      }
+      if (url.endsWith('/media/alex-living.png')) {
+        return new Response(TINY_PNG_BYTES, { status: 200, headers: { 'content-type': 'image/png' } });
+      }
+      if (url.endsWith(BOOK_PUBLISHING_ARTIFACTS_PUBLISH_ROUTE)) {
+        publishedBody = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>;
+        return new Response(JSON.stringify({ ok: true }), {
+          status: 201,
+          headers: { 'content-type': 'application/json' },
+        });
+      }
+      throw new Error(`Unexpected fetch: ${url}`);
+    }) as unknown as typeof fetch;
+
+    const typstCompile = vi.fn(
+      async ({ inputPath, outputPath }: { inputPath: string; outputPath: string }) => {
+        emittedTypSources.push(fs.readFileSync(inputPath, 'utf8'));
+        await writeFile(outputPath, '%PDF-1.7\n%MockTypst\n');
+      }
+    );
+
+    const plugin = createBookPublishingCliPlugin({ typstCompile });
+    const cmd = (plugin.commands ?? [])[0]!;
+    const outLines: string[] = [];
+    try {
+      const code = await cmd.run(
+        [
+          'publish',
+          '--site-url',
+          'https://private.example',
+          '--token',
+          'secret-ci-token',
+          '--formats',
+          'portrait-pdf,epub',
+          '--out',
+          workDir,
+          '--json',
+        ],
+        {
+          cwd: workDir,
+          io: { stdout: (l) => outLines.push(l), stderr: () => {} },
+          fetchImpl: privateFetch,
+        }
+      );
+
+      expect(code).toBe(EXIT_OK);
+      expect(publishedBody?.['edition']).toBe('private');
+      expect(JSON.parse(outLines.join(''))).toMatchObject({ edition: 'private', totalPeople: 1 });
+      const interiorTyp = emittedTypSources[0] ?? '';
+      // Minimal living link present (b. 1952), NEVER exact birthdate or living portrait!
+      expect(interiorTyp).toContain('Alex Jones');
+      expect(interiorTyp).toContain('b. 1952');
+      expect(interiorTyp).not.toContain('1952-07-19');
+      expect(interiorTyp).not.toContain('alex-living.png');
+
+      // Explicitly passing --edition private against a server declaring edition='public' MUST fail fast
+      const publicFetch = vi.fn(
+        async () =>
+          new Response(
+            JSON.stringify({
+              needsRebuild: true,
+              reason: 'never_published',
+              edition: 'public',
+              currentContentHash: 'sha256:pubhash001',
+              publishedContentHash: null,
+              engineVersion: '2.3.0',
+            }),
+            { status: 200, headers: { 'content-type': 'application/json' } }
+          )
+      ) as unknown as typeof fetch;
+
+      await expect(
+        cmd.run(
+          [
+            'publish',
+            '--site-url',
+            'https://public.example',
+            '--token',
+            'secret-ci-token',
+            '--edition',
+            'private',
+            '--out',
+            workDir,
+          ],
+          {
+            cwd: workDir,
+            io: { stdout: () => {}, stderr: () => {} },
+            fetchImpl: publicFetch,
+          }
+        )
+      ).rejects.toThrow(/Refusing to compile a private-edition book for a public Kinloom archive site/);
+
+      // When /build-check omits edition, adopt edition from /bundle (and still block --edition private on public /bundle)
+      const bundleOnlyFetch = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+        const url = String(input);
+        if (url.endsWith(BOOK_PUBLISHING_BUILD_CHECK_ROUTE)) {
+          return new Response(
+            JSON.stringify({
+              needsRebuild: true,
+              reason: 'never_published',
+              currentContentHash: 'sha256:privhash002',
+              publishedContentHash: null,
+              engineVersion: '2.3.0',
+            }),
+            { status: 200, headers: { 'content-type': 'application/json' } }
+          );
+        }
+        return privateFetch(input, init);
+      }) as unknown as typeof fetch;
+
+      const out2: string[] = [];
+      const code2 = await cmd.run(
+        [
+          'publish',
+          '--site-url',
+          'https://private.example',
+          '--token',
+          'secret-ci-token',
+          '--formats',
+          'epub',
+          '--out',
+          workDir,
+          '--json',
+        ],
+        {
+          cwd: workDir,
+          io: { stdout: (l) => out2.push(l), stderr: () => {} },
+          fetchImpl: bundleOnlyFetch,
+        }
+      );
+      expect(code2).toBe(EXIT_OK);
+      expect(JSON.parse(out2.join(''))).toMatchObject({ edition: 'private' });
+
+      const bundlePublicFetch = vi.fn(async (input: string | URL | Request) => {
+        const url = String(input);
+        if (url.endsWith(BOOK_PUBLISHING_BUILD_CHECK_ROUTE)) {
+          return new Response(
+            JSON.stringify({
+              needsRebuild: true,
+              reason: 'never_published',
+              currentContentHash: 'sha256:pubhash002',
+              publishedContentHash: null,
+              engineVersion: '2.3.0',
+            }),
+            { status: 200, headers: { 'content-type': 'application/json' } }
+          );
+        }
+        if (url.endsWith(BOOK_PUBLISHING_BUNDLE_ROUTE)) {
+          return new Response(
+            JSON.stringify({
+              edition: 'public',
+              bundle: {
+                schemaVersion: 1,
+                generatedAt: '2026-12-13T00:00:00Z',
+                people: [],
+                events: [],
+                places: [],
+                sources: [],
+                media: [],
+                narratives: [],
+                kinship: [],
+                residence_spans: [],
+              },
+              siteConfig: {
+                site: {
+                  title: 'Jones Family Archive',
+                  familyName: 'Jones',
+                  description: 'Synthetic public test archive',
+                  gedcomSourceName: 'JONES_ARCHIVE',
+                },
+                branches: [{ id: 'main', label: 'Main Line' }],
+              },
+            }),
+            { status: 200, headers: { 'content-type': 'application/json' } }
+          );
+        }
+        throw new Error(`Unexpected fetch: ${url}`);
+      }) as unknown as typeof fetch;
+
+      await expect(
+        cmd.run(
+          [
+            'publish',
+            '--site-url',
+            'https://public.example',
+            '--token',
+            'secret-ci-token',
+            '--edition',
+            'private',
+            '--out',
+            workDir,
+          ],
+          {
+            cwd: workDir,
+            io: { stdout: () => {}, stderr: () => {} },
+            fetchImpl: bundlePublicFetch,
+          }
+        )
+      ).rejects.toThrow(/Refusing to compile a private-edition book for a public Kinloom archive site/);
+    } finally {
+      fs.rmSync(workDir, { recursive: true, force: true });
+    }
+  });
 });

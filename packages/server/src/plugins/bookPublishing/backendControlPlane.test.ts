@@ -589,4 +589,263 @@ describe('Book Publishing Backend Control Plane & Auto-Sync', () => {
     expect(loaded?.manifest?.totalPeople).toBe(12);
     expect(sqlStore.adapterKind).toBe('d1');
   });
+
+  it('declares server edition on /build-check, /bundle, and /prebuilt, and rejects private uploads on public sites', async () => {
+    const siteConfig = makeSiteConfig();
+    const pubPorts = createInMemoryServerPorts(siteConfig);
+    const pubServer = createKinloomServer({
+      siteConfig,
+      mode: 'public',
+      sessionSecret: SESSION_SECRET,
+      ports: {
+        ...pubPorts,
+        plugins: [
+          createBookPublishingServerPlugin({
+            bookBackend: createFakeLiveBackend(),
+            ciPublishToken: CI_TOKEN,
+          }),
+        ],
+      },
+    });
+
+    const pubCheck = await pubServer.fetch(
+      new Request(`https://public.example${BOOK_PUBLISHING_BUILD_CHECK_ROUTE}`, {
+        headers: { authorization: `Bearer ${CI_TOKEN}` },
+      })
+    );
+    expect(pubCheck.status).toBe(200);
+    expect(((await pubCheck.json()) as { edition: string }).edition).toBe('public');
+
+    const pubBundle = await pubServer.fetch(
+      new Request(`https://public.example${BOOK_PUBLISHING_BUNDLE_ROUTE}`, {
+        headers: { authorization: `Bearer ${CI_TOKEN}` },
+      })
+    );
+    expect(pubBundle.status).toBe(200);
+    expect(((await pubBundle.json()) as { edition: string }).edition).toBe('public');
+
+    // Public site MUST reject private-edition artifact uploads with HTTP 403
+    const forbiddenUpload = await pubServer.fetch(
+      new Request(`https://public.example${BOOK_PUBLISHING_ARTIFACTS_PUBLISH_ROUTE}`, {
+        method: 'POST',
+        headers: {
+          authorization: `Bearer ${CI_TOKEN}`,
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify({
+          contentHash: 'sha256:privleak123',
+          edition: 'private',
+          totalPeople: 4,
+          totalVolumes: 1,
+          artifacts: [
+            {
+              artifactId: 'portrait-v1-interior',
+              format: 'portrait-pdf',
+              kind: 'interior',
+              volumeNumber: 1,
+              totalVolumes: 1,
+              volumeTitle: 'Test',
+              filename: 'book-portrait-v1.pdf',
+              contentType: 'application/pdf',
+              contentBase64: Buffer.from('%PDF-1.7\n').toString('base64'),
+            },
+          ],
+        }),
+      })
+    );
+    expect(forbiddenUpload.status).toBe(403);
+
+    // Private site declares edition='private' and persists it onto published manifest
+    const privPorts = createInMemoryServerPorts(siteConfig);
+    const privServer = createKinloomServer({
+      siteConfig,
+      mode: 'private',
+      sessionSecret: SESSION_SECRET,
+      ports: {
+        ...privPorts,
+        plugins: [
+          createBookPublishingServerPlugin({
+            bookBackend: createFakeLiveBackend(),
+            ciPublishToken: CI_TOKEN,
+          }),
+        ],
+      },
+    });
+
+    const privCheck = await privServer.fetch(
+      new Request(`https://private.example${BOOK_PUBLISHING_BUILD_CHECK_ROUTE}`, {
+        headers: { authorization: `Bearer ${CI_TOKEN}` },
+      })
+    );
+    expect(privCheck.status).toBe(200);
+    expect(((await privCheck.json()) as { edition: string }).edition).toBe('private');
+
+    const privBundle = await privServer.fetch(
+      new Request(`https://private.example${BOOK_PUBLISHING_BUNDLE_ROUTE}`, {
+        headers: { authorization: `Bearer ${CI_TOKEN}` },
+      })
+    );
+    expect(privBundle.status).toBe(200);
+    expect(((await privBundle.json()) as { edition: string }).edition).toBe('private');
+
+    const privUpload = await privServer.fetch(
+      new Request(`https://private.example${BOOK_PUBLISHING_ARTIFACTS_PUBLISH_ROUTE}`, {
+        method: 'POST',
+        headers: {
+          authorization: `Bearer ${CI_TOKEN}`,
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify({
+          contentHash: 'sha256:privok123',
+          edition: 'private',
+          totalPeople: 4,
+          totalVolumes: 1,
+          artifacts: [
+            {
+              artifactId: 'portrait-v1-interior',
+              format: 'portrait-pdf',
+              kind: 'interior',
+              volumeNumber: 1,
+              totalVolumes: 1,
+              volumeTitle: 'Test',
+              filename: 'book-portrait-v1.pdf',
+              contentType: 'application/pdf',
+              contentBase64: Buffer.from('%PDF-1.7\n').toString('base64'),
+            },
+          ],
+        }),
+      })
+    );
+    expect(privUpload.status).toBe(201);
+    const privUploadJson = (await privUpload.json()) as { manifest: { edition?: string } };
+    expect(privUploadJson.manifest.edition).toBe('private');
+
+    // Public site /prebuilt reports edition='public'
+    const pubPrebuilt = await pubServer.fetch(
+      new Request(`https://public.example${BOOK_PUBLISHING_PREBUILT_ROUTE}`)
+    );
+    expect(pubPrebuilt.status).toBe(200);
+    expect(((await pubPrebuilt.json()) as { edition: string }).edition).toBe('public');
+
+    // Upload EPUB artifact on private site and test download 200 (EPUB attachment), 404 unknown, and 404 missing-from-storage
+    const epubUpload = await privServer.fetch(
+      new Request(`https://private.example${BOOK_PUBLISHING_ARTIFACTS_PUBLISH_ROUTE}`, {
+        method: 'POST',
+        headers: {
+          authorization: `Bearer ${CI_TOKEN}`,
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify({
+          contentHash: 'sha256:privok124',
+          edition: 'private',
+          totalPeople: 4,
+          totalVolumes: 1,
+          artifacts: [
+            {
+              artifactId: 'epub-v1',
+              format: 'epub',
+              kind: 'epub',
+              volumeNumber: 1,
+              totalVolumes: 1,
+              volumeTitle: 'Test EPUB',
+              filename: 'book.epub',
+              contentType: 'application/epub+zip',
+              contentBase64: Buffer.from('PK\x03\x04mock-epub').toString('base64'),
+            },
+          ],
+        }),
+      })
+    );
+    expect(epubUpload.status).toBe(201);
+    const epubUploadJson = (await epubUpload.json()) as {
+      manifest: { artifacts: Array<{ r2Key: string }> };
+    };
+    const epubR2Key = epubUploadJson.manifest.artifacts[0]!.r2Key;
+
+    await privPorts.repository.upsertUser({
+      email: 'admin@example.com',
+      role: 'admin',
+      display_name: 'Admin',
+      added_by: 'system',
+      added_at: privPorts.clock.nowIso(),
+      last_login_at: null,
+    });
+    const privAdminCookie = await makeSessionCookie('admin@example.com', 'admin', privPorts.clock);
+
+    const epubDl = await privServer.fetch(
+      new Request(`https://private.example${BOOK_PUBLISHING_PREBUILT_DOWNLOAD_ROUTE}/epub-v1`, {
+        headers: { cookie: privAdminCookie },
+      })
+    );
+    expect(epubDl.status).toBe(200);
+    expect(epubDl.headers.get('content-disposition')).toContain('attachment; filename="book.epub"');
+
+    const missingEntryDl = await privServer.fetch(
+      new Request(`https://private.example${BOOK_PUBLISHING_PREBUILT_DOWNLOAD_ROUTE}/no-such-id`, {
+        headers: { cookie: privAdminCookie },
+      })
+    );
+    expect(missingEntryDl.status).toBe(404);
+
+    await privPorts.mediaStore.delete(epubR2Key);
+    const missingBlobDl = await privServer.fetch(
+      new Request(`https://private.example${BOOK_PUBLISHING_PREBUILT_DOWNLOAD_ROUTE}/epub-v1`, {
+        headers: { cookie: privAdminCookie },
+      })
+    );
+    expect(missingBlobDl.status).toBe(404);
+
+    // Invalid trigger / schedule / sync JSON payloads and dryRun sync
+    const badTrigger = await privServer.fetch(
+      new Request(`https://private.example${BOOK_PUBLISHING_BACKEND_TRIGGER_ROUTE}`, {
+        method: 'POST',
+        headers: {
+          cookie: privAdminCookie,
+          origin: 'https://private.example',
+          'content-type': 'application/json',
+        },
+        body: '{invalid-json',
+      })
+    );
+    expect(badTrigger.status).toBe(400);
+
+    const badSched = await privServer.fetch(
+      new Request(`https://private.example${BOOK_PUBLISHING_BACKEND_SCHEDULE_ROUTE}`, {
+        method: 'PUT',
+        headers: {
+          cookie: privAdminCookie,
+          origin: 'https://private.example',
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify({ enabled: 'not-a-boolean' }),
+      })
+    );
+    expect(badSched.status).toBe(400);
+
+    const badSync = await privServer.fetch(
+      new Request(`https://private.example${BOOK_PUBLISHING_BACKEND_SYNC_ROUTE}`, {
+        method: 'POST',
+        headers: {
+          cookie: privAdminCookie,
+          origin: 'https://private.example',
+          'content-type': 'application/json',
+        },
+        body: '{invalid-sync',
+      })
+    );
+    expect(badSync.status).toBe(400);
+
+    const dryRunSync = await privServer.fetch(
+      new Request(`https://private.example${BOOK_PUBLISHING_BACKEND_SYNC_ROUTE}`, {
+        method: 'POST',
+        headers: {
+          cookie: privAdminCookie,
+          origin: 'https://private.example',
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify({ dryRun: true }),
+      })
+    );
+    expect(dryRunSync.status).toBe(200);
+  });
 });

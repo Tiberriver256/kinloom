@@ -1,7 +1,7 @@
 import { z } from 'zod';
 
-export const BOOK_IR_SCHEMA_VERSION = '2.0.0' as const;
-export const BOOK_TYPST_ENGINE_VERSION = '2.2.1' as const;
+export const BOOK_IR_SCHEMA_VERSION = '2.1.0' as const;
+export const BOOK_TYPST_ENGINE_VERSION = '2.3.0' as const;
 
 export const BOOK_BACKEND_KINDS = ['static', 'github-actions', 'cloudflare-container'] as const;
 export const BookBackendKindSchema = z.enum(BOOK_BACKEND_KINDS);
@@ -184,6 +184,7 @@ export const BookPublishedManifestSchema = z.object({
   contentHash: z.string().min(1),
   engineVersion: z.string().min(1),
   irSchemaVersion: z.string().min(1),
+  edition: z.enum(['public', 'private']).optional(),
   publishedAt: z.string().min(1),
   publishedBy: z.string().min(1),
   backendKind: BookBackendKindSchema,
@@ -411,8 +412,48 @@ export interface BookIrKinLink {
   readonly marriageDateLabel?: string | undefined;
   readonly numeral?: string | undefined;
   readonly isAdoptive?: boolean | undefined;
+  readonly isLiving?: boolean | undefined;
   readonly coParentLabel?: string | undefined;
   readonly inScope: boolean;
+}
+
+export interface BookIrDescentStep {
+  readonly personId: string;
+  readonly shortName: string;
+}
+
+export interface BookIrTwoHopGroup {
+  readonly label: 'Parents-in-law (2-Hop)' | 'Grandparents (2-Hop)';
+  readonly links: readonly BookIrKinLink[];
+}
+
+export interface BookIrLineageContext {
+  readonly kickerLabel: string;
+  readonly summaryText: string;
+  readonly summarySegments?: readonly BookIrStubSegment[] | undefined;
+  readonly anchorPersonId?: string | undefined;
+  readonly descentTrail?: readonly BookIrDescentStep[] | undefined;
+  readonly twoHopRelatives?: BookIrTwoHopGroup | undefined;
+}
+
+/**
+ * Strictly minimal living-member entry for Private Family Editions only (Tier 2 policy).
+ * Carries ONLY name, birth year, generation/branch label, and kinship links.
+ * Zero essays, portraits, scans, exact birthdates, addresses, or private events.
+ */
+export interface BookIrLivingRelativeEntry {
+  readonly id: string;
+  readonly displayName: string;
+  readonly givenName: string;
+  readonly surname: string;
+  readonly birthYear: number | null;
+  readonly generationNumber?: number | undefined;
+  readonly generationRoman?: string | undefined;
+  readonly branchLabel?: string | undefined;
+  readonly parents: readonly BookIrKinLink[];
+  readonly spouses: readonly BookIrKinLink[];
+  readonly children: readonly BookIrKinLink[];
+  readonly siblings: readonly BookIrKinLink[];
 }
 
 export interface BookIrStubSegment {
@@ -525,6 +566,7 @@ export interface BookIrIndexTarget {
   readonly sortKey: string;
   readonly principalPersonId?: string | undefined;
   readonly principalPersonIds?: readonly string[] | undefined;
+  readonly livingLedgerPersonId?: string | undefined;
   readonly principalPlaceId?: string | undefined;
   readonly mentioningPersonIds: readonly string[];
 }
@@ -562,6 +604,7 @@ export interface BookIrPersonDossier {
         readonly halfSiblings?: readonly BookIrKinLink[] | undefined;
       }
     | undefined;
+  readonly lineageContext?: BookIrLineageContext | undefined;
   readonly portraitMediaId?: string | undefined;
   readonly portraitFile?: string | undefined;
   readonly portraitCaption?: string | undefined;
@@ -626,6 +669,7 @@ export interface BookIrVolume {
   readonly timelineSvgByTrim?: Readonly<Record<string, string>> | undefined;
   readonly pedigreePlatesByTrim?: Readonly<Record<string, readonly BookIrPedigreePlate[]>> | undefined;
   readonly migrationAtlasByTrim?: Readonly<Record<string, BookIrMigrationAtlas>> | undefined;
+  readonly livingLedger?: readonly BookIrLivingRelativeEntry[] | undefined;
   readonly indexEntries?: readonly BookIrIndexTarget[] | undefined;
   readonly estimatedPages: number;
   readonly personCount: number;
@@ -655,6 +699,7 @@ export interface BookIntermediateRepresentation {
   readonly privacyNotice: string;
   readonly stats: {
     readonly includedPeople: number;
+    readonly includedLivingPeople?: number | undefined;
     readonly excludedLivingPeople: number;
     readonly includedEvents: number;
     readonly includedPlaces: number;
@@ -667,6 +712,7 @@ export interface BookIntermediateRepresentation {
   readonly overview?: BookIrOverview | undefined;
   readonly pedigreePlatesByTrim?: Readonly<Record<string, readonly BookIrPedigreePlate[]>> | undefined;
   readonly migrationAtlasByTrim?: Readonly<Record<string, BookIrMigrationAtlas>> | undefined;
+  readonly livingLedger?: readonly BookIrLivingRelativeEntry[] | undefined;
   readonly indexEntries?: readonly BookIrIndexTarget[] | undefined;
   readonly volumes: readonly BookIrVolume[];
   readonly gazetteer: readonly BookIrGazetteerEntry[];

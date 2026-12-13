@@ -40,6 +40,7 @@ const PublishArtifactsPayloadSchema = z.object({
   contentHash: z.string().min(1),
   engineVersion: z.string().min(1).default(BOOK_TYPST_ENGINE_VERSION),
   irSchemaVersion: z.string().min(1).default(BOOK_IR_SCHEMA_VERSION),
+  edition: z.enum(['public', 'private']).optional(),
   totalPeople: z.number().int().min(0),
   totalVolumes: z.number().int().min(1),
   publishedBy: z.string().min(1).default('github-actions'),
@@ -177,9 +178,11 @@ export function createBookBackendControlPlaneRoutes(
         const backend = await requireBackend(ctx);
         const backendCtx = await buildBookBackendContext(ctx, deps);
         const check = await backend.checkForChanges(backendCtx);
+        const siteEdition = ctx.mode === 'private' ? 'private' : 'public';
         return jsonResponse({
           backendId: backend.id,
           backendKind: backend.kind,
+          edition: siteEdition,
           ...check,
         });
       },
@@ -196,8 +199,10 @@ export function createBookBackendControlPlaneRoutes(
       async handle(ctx) {
         await assertAdminOrCiToken(ctx, deps.resolveCiPublishToken);
         const bundle = await deps.loadArchiveBundle(ctx);
+        const siteEdition = ctx.mode === 'private' ? 'private' : 'public';
         return jsonResponse(
           {
+            edition: siteEdition,
             bundle,
             siteConfig: ctx.siteConfig,
           },
@@ -229,6 +234,15 @@ export function createBookBackendControlPlaneRoutes(
             400,
             'INVALID_PUBLISH_PAYLOAD',
             err instanceof Error ? err.message : 'Invalid book artifact publish payload.'
+          );
+        }
+
+        const siteEdition = ctx.mode === 'private' ? 'private' : 'public';
+        if (payload.edition === 'private' && siteEdition !== 'private') {
+          throw new KinloomHttpError(
+            403,
+            'BOOK_EDITION_FORBIDDEN',
+            'Private-edition book artifacts cannot be published to a public archive site.'
           );
         }
 
@@ -267,6 +281,7 @@ export function createBookBackendControlPlaneRoutes(
           contentHash: payload.contentHash,
           engineVersion: payload.engineVersion,
           irSchemaVersion: payload.irSchemaVersion,
+          edition: payload.edition ?? siteEdition,
           publishedAt: nowIso,
           publishedBy: payload.publishedBy,
           backendKind: backend.kind,
@@ -334,6 +349,7 @@ export function createBookBackendControlPlaneRoutes(
         const backendCtx = await buildBookBackendContext(ctx, deps);
         const state = await deps.resolveStateStore(ctx).getState();
         return jsonResponse({
+          edition: ctx.mode === 'private' ? 'private' : 'public',
           currentContentHash: backendCtx.currentContentHash,
           publishedContentHash: backendCtx.publishedContentHash,
           isUpToDate:

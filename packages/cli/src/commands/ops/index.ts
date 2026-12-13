@@ -568,8 +568,10 @@ export {
 } from './verify.js';
 export {
   type AnonymousBundleGateResult,
+  evaluateLiveBookManifestPrivacy,
   evaluateLiveBundlePrivacy,
   formatVerifyLiveTextReport,
+  type LiveBookManifestPrivacyResult,
   type LiveBundlePrivacyCounts,
   type LiveBundlePrivacyResult,
   runVerifyLiveCommand,

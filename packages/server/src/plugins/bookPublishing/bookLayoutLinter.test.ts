@@ -25,6 +25,7 @@ import {
 } from '@kinloom/core';
 import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
+import { buildSyntheticArchetypeFixture } from '../../testing/syntheticArchetypeFixture.js';
 import { runTypstBoundedSync } from '../../testing/typstTestRunner.js';
 import { splitArchivalPlateCaption } from './bookBackMatter.js';
 import { parseImageBytesDimensions } from './bookDataModel.js';
@@ -1517,6 +1518,106 @@ describe.skipIf(!HAS_REAL_LAYOUT_TOOLCHAIN)(
         `Demo archive (quarto-8.5x11) failed layout lint:\n${formatLayoutScorecardMarkdown(demoSc, 'Demo quarto-8.5x11')}`
       ).toEqual([]);
       expect(demoSc.textConservationOk).toBe(true);
+    }, 180_000);
+
+    it('enforces zero opener spill and Tier 2 privacy across Prototype v2 stress Archetypes A–D on quarto-8.5x11 and trade-6x9', async () => {
+      if (!TYPST_BIN) return;
+      const { siteConfig, bundle, livingNames, livingSecretStrings } = buildSyntheticArchetypeFixture();
+      const extraFiles: Record<string, Uint8Array> = {
+        '/media/thomas-portrait.svg': makeSyntheticPng(240, 300),
+      };
+      const resolveFixtureMedia = (file: string): string | null =>
+        file === '/media/thomas-portrait.svg' ? '/media/thomas-portrait.svg' : null;
+      const dims = { '/media/thomas-portrait.svg': { widthPx: 240, heightPx: 300 } };
+
+      for (const edition of ['public', 'private'] as const) {
+        const ir = await compileBookIr({
+          bundle,
+          siteConfig,
+          options: {
+            edition,
+            includeLiving: edition === 'private',
+            allowLivingPortraits: false,
+            generatedAtIso: GENERATED_AT_ISO,
+            referenceYear: 2026,
+            imageDimensionsByFile: dims,
+          },
+        });
+        const vol = ir.volumes[0];
+        expect(vol).toBeDefined();
+        if (!vol) continue;
+
+        for (const trimPreset of ['quarto-8.5x11', 'trade-6x9'] as const) {
+          const typSource = emitTypstVolumeFromIr(ir, vol, {
+            trimPreset,
+            binding: 'hardcover-casewrap-glossy',
+            paperStock: '80lb-coated-white-color',
+            resolveMediaPath: resolveFixtureMedia,
+            imageDimensionsByFile: dims,
+          });
+
+          const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'kinloom-v2-arch-'));
+          try {
+            const mediaDest = path.join(tmpDir, 'media', 'thomas-portrait.svg');
+            fs.mkdirSync(path.dirname(mediaDest), { recursive: true });
+            fs.writeFileSync(mediaDest, extraFiles['/media/thomas-portrait.svg']!);
+            const typPath = path.join(tmpDir, 'book.typ');
+            const pdfPath = path.join(tmpDir, 'book.pdf');
+            fs.writeFileSync(typPath, typSource, 'utf8');
+            runTypstBoundedSync(TYPST_BIN, ['compile', '--root', tmpDir, typPath, pdfPath]);
+
+            const layoutProbes = queryTypstReport(
+              TYPST_BIN,
+              typPath,
+              tmpDir,
+              'query(<kinloom-layout-report>).first().value',
+              '<kinloom-layout-report>',
+              false
+            );
+            const bboxLayoutXml = execFileSync('pdftotext', ['-bbox-layout', pdfPath, '-'], {
+              encoding: 'utf8',
+              maxBuffer: 64 * 1024 * 1024,
+            });
+            const plainPdfText = execFileSync('pdftotext', [pdfPath, '-'], {
+              encoding: 'utf8',
+              maxBuffer: 64 * 1024 * 1024,
+            });
+
+            const sc = analyzeRenderedPdfLayout({
+              bboxLayoutXml,
+              layoutProbes,
+              trimPreset,
+              expectedVolume: vol,
+            });
+            expect(
+              sc.openerSpills,
+              `Opener spill on ${edition} ${trimPreset}:\n${formatLayoutScorecardMarkdown(sc, `${edition} ${trimPreset}`)}`
+            ).toBe(0);
+            expect(
+              sc.errorCount,
+              `Layout errors on ${edition} ${trimPreset}:\n${formatLayoutScorecardMarkdown(sc, `${edition} ${trimPreset}`)}`
+            ).toBe(0);
+
+            if (edition === 'public') {
+              for (const ln of livingNames) {
+                expect(plainPdfText).not.toContain(ln);
+              }
+              expect(plainPdfText).not.toContain('Living Family Connections');
+            } else {
+              const compactPdfText = plainPdfText.replace(/\s+/g, '');
+              expect(plainPdfText).toContain('Living Family Connections');
+              expect(compactPdfText).toContain('PARENTS-IN-LAW(2-HOP)');
+              expect(compactPdfText).toContain('GRANDPARENTS(2-HOP)');
+              expect(plainPdfText).toContain('b. 1948');
+              for (const secret of livingSecretStrings) {
+                expect(plainPdfText).not.toContain(secret);
+              }
+            }
+          } finally {
+            fs.rmSync(tmpDir, { recursive: true, force: true });
+          }
+        }
+      }
     }, 180_000);
   }
 );

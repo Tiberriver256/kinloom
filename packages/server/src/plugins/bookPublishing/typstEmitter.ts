@@ -556,10 +556,10 @@ function emitTypstPreamble(
   )[#align(center)[#text(font: serif-font, size: ${pillFontPt}, weight: "semibold", tracking: 0.08em, fill: fg)[#upper(lbl)]]]
 }
 
-#let rail-label(txt) = block(sticky: true, above: 8pt, below: 4pt, width: 100%)[
+#let rail-label(txt, above: 8pt, below: 4pt) = block(sticky: true, above: above, below: below, width: 100%)[
   #stack(
     dir: ttb,
-    spacing: 3.2pt,
+    spacing: 3.0pt,
     text(font: serif-font, size: 7.0pt, tracking: 0.14em, fill: kicker)[#upper(txt)],
     line(length: 100%, stroke: 0.45pt + rule),
   )
@@ -581,9 +581,85 @@ function emitTypstPreamble(
   if matches.len() > 0 {
     let loc = matches.first().location()
     let pg = counter(page).at(loc).first()
-    box[#link(loc)[#text(font: serif-font, size: 7.4pt, fill: kicker)[#emph[p.]#h(0.15em)#strong[#pg]]]]
+    box[#link(loc)[#text(font: serif-font, size: ${layout.isNarrowPortrait ? '6.9pt' : '7.3pt'}, fill: kicker)[#emph[p.]#h(0.14em)#strong[#pg]]]]
   }
 }
+
+#let kin-connection-callout(kicker-txt, body-content, anchor-lbl: none, above: 0pt) = {
+  block(
+    above: above,
+    below: ${layout.isNarrowPortrait ? '5.5pt' : '6.5pt'},
+    width: 100%,
+    fill: mat,
+    stroke: (left: 1.5pt + gold),
+    inset: (left: ${layout.isNarrowPortrait ? '5.2pt' : '6.5pt'}, right: ${layout.isNarrowPortrait ? '4.5pt' : '5.5pt'}, top: ${layout.isNarrowPortrait ? '3.8pt' : '4.5pt'}, bottom: ${layout.isNarrowPortrait ? '3.8pt' : '4.5pt'}),
+  )[
+    #grid(
+      columns: (1fr, auto),
+      column-gutter: 4pt,
+      align: (left + horizon, right + horizon),
+      text(size: ${layout.isNarrowPortrait ? '5.7pt' : '6.0pt'}, weight: "semibold", tracking: 0.12em, fill: kicker)[#upper(kicker-txt)],
+      if anchor-lbl != none { kin-person-ref(anchor-lbl) } else { [] },
+    )
+    #v(2.2pt)
+    #par(first-line-indent: 0pt, justify: false, leading: 0.42em)[
+      #text(size: ${layout.isNarrowPortrait ? '7.0pt' : '7.45pt'}, fill: ink, hyphenate: false)[#body-content]
+    ]
+  ]
+}
+
+#let kin-subhead(txt, first: false, above: 4.8pt) = {
+  block(
+    sticky: true,
+    above: if first { 1.5pt } else { above },
+    below: 2.2pt,
+    width: 100%,
+    stroke: if first { none } else { (top: 0.35pt + rule-soft) },
+    inset: (top: if first { 0pt } else { 3.5pt }, bottom: 0pt),
+  )[
+    #text(size: ${layout.isNarrowPortrait ? '5.7pt' : '6.0pt'}, weight: "semibold", tracking: 0.11em, fill: muted)[#upper(txt)]
+  ]
+}
+
+#let kin-row(name, span: none, ref-lbl: none, sub-note: none, numeral: none, below: 2.0pt, hits: none) = {
+  block(above: 0pt, below: below, width: 100%)[
+    #if numeral != none {
+      grid(
+        columns: (${layout.isNarrowPortrait ? '13pt' : '15pt'}, 1fr, auto),
+        column-gutter: (${layout.isNarrowPortrait ? '2.5pt' : '3pt'}, ${layout.isNarrowPortrait ? '3pt' : '4pt'}),
+        align: (right + top, left + top, right + top),
+        text(size: ${layout.isNarrowPortrait ? '6.5pt' : '6.9pt'}, style: "italic", fill: muted)[#numeral],
+        par(first-line-indent: 0pt, justify: false, leading: 0.38em, spacing: 0pt)[
+          #hits#text(size: ${layout.isNarrowPortrait ? '6.9pt' : '7.4pt'}, fill: ink, hyphenate: false)[#name]#if span != none { text(size: ${layout.isNarrowPortrait ? '6.3pt' : '6.7pt'}, fill: muted)[ (#span)] }
+          #if sub-note != none {
+            linebreak()
+            text(size: ${layout.isNarrowPortrait ? '6.2pt' : '6.6pt'}, style: "italic", fill: muted, hyphenate: false)[#sub-note]
+          }
+        ],
+        if ref-lbl != none { kin-person-ref(ref-lbl) } else { [] },
+      )
+    } else {
+      grid(
+        columns: (1fr, auto),
+        column-gutter: ${layout.isNarrowPortrait ? '3pt' : '4pt'},
+        align: (left + top, right + top),
+        par(first-line-indent: 0pt, hanging-indent: 0.5em, justify: false, leading: 0.38em, spacing: 0pt)[
+          #hits#text(size: ${layout.isNarrowPortrait ? '6.9pt' : '7.4pt'}, fill: ink, hyphenate: false)[#name]#if span != none { text(size: ${layout.isNarrowPortrait ? '6.3pt' : '6.7pt'}, fill: muted)[ (#span)] }
+          #if sub-note != none {
+            linebreak()
+            h(4pt)
+            text(size: ${layout.isNarrowPortrait ? '6.2pt' : '6.6pt'}, style: "italic", fill: muted, hyphenate: false)[#sub-note]
+          }
+        ],
+        if ref-lbl != none { kin-person-ref(ref-lbl) } else { [] },
+      )
+    }
+  ]
+}
+
+#let kin-sib-item(name, span: none, ref-lbl: none, hits: none) = box[
+  #hits#text(size: ${layout.isNarrowPortrait ? '6.8pt' : '7.2pt'}, fill: ink)[#name]#if span != none { text(size: ${layout.isNarrowPortrait ? '6.2pt' : '6.6pt'}, fill: muted)[ (#span)] }#if ref-lbl != none { [#h(2pt)#kin-person-ref(ref-lbl)] }
+]
 
 #let kin-page-ref(lbl-name, prefix: "p.\u{00A0}") = context {
   let matches = query(label(lbl-name))
@@ -1621,6 +1697,11 @@ function emitFrontMatter(
   if (isFinalVolume && ir.endnotes.length > 0) {
     refTarget.push(`#kin-toc-row("sec-endnotes", [Source Citations & Provenance Endnotes])`);
   }
+  const hasLivingLedger =
+    isFinalVolume && ir.edition === 'private' && (volume.livingLedger ?? ir.livingLedger ?? []).length > 0;
+  if (hasLivingLedger) {
+    refTarget.push(`#kin-toc-row("sec-living-connections", [Living Family Connections])`);
+  }
   const indexList = volume.indexEntries ?? ir.indexEntries ?? [];
   if (indexList.length > 0) {
     refTarget.push(`#kin-toc-row("sec-index", [Surname & Place Index])`);
@@ -2483,15 +2564,55 @@ function emitPersonDossier(
     Math.floor(((mainColWidthIn - openerDateColWIn - pillPlusGutterIn) * 72) / (8.2 * 0.425))
   );
 
-  // 1. Calibrated Left Rail height budget so rail NEVER spills onto Page 2
-  const railTextWidthPt = Math.max(84, (layout.railWidthIn - 0.14) * 72);
-  const railCharsPerLine = Math.max(14, Math.floor(railTextWidthPt / (7.8 * 0.49)));
-  const vitalLabelW =
-    (dossier.vitalBirthLabel?.length ?? 4) > 5 || (dossier.vitalDeathLabel?.length ?? 4) > 5 ? 44 : 32;
-  const vitalValChars = Math.max(11, Math.floor((railTextWidthPt - vitalLabelW - 5) / (7.8 * 0.5)));
+  // 1. Calibrated Left Rail height budget (Prototype v2 progressive disclosure) so rail NEVER spills onto Page 2
+  const railTextWidthPt = Math.max(84, (layout.railWidthIn - 0.12) * 72);
+  const railNameFontPt = layout.isNarrowPortrait ? 6.9 : 7.4;
+  const railVitalDateFontPt = layout.isNarrowPortrait ? 7.2 : 7.7;
+  const railVitalPlaceFontPt = layout.isNarrowPortrait ? 6.6 : 7.1;
+  const birthLbl = dossier.vitalBirthLabel ?? 'BORN';
+  const deathLbl = dossier.vitalDeathLabel ?? 'DIED';
+  const vitalLabelW = birthLbl.length > 5 || deathLbl.length > 5 ? 44 : 30;
+  const vitalDateChars = Math.max(
+    10,
+    Math.floor((railTextWidthPt - vitalLabelW - 5) / (railVitalDateFontPt * 0.49))
+  );
+  const vitalPlaceChars = Math.max(
+    12,
+    Math.floor((railTextWidthPt - vitalLabelW - 5) / (railVitalPlaceFontPt * 0.48))
+  );
+
+  const splitVitalDateAndPlace = (
+    dateLbl?: string,
+    placeLbl?: string,
+    combined?: string
+  ): { readonly date: string; readonly place: string } | null => {
+    if (dateLbl || placeLbl) {
+      return { date: dateLbl ?? '', place: placeLbl ?? '' };
+    }
+    if (!combined?.trim()) return null;
+    const sepIdx = combined.indexOf(' · ');
+    if (sepIdx >= 0) {
+      return {
+        date: combined.slice(0, sepIdx).trim(),
+        place: combined.slice(sepIdx + 3).trim(),
+      };
+    }
+    return { date: combined.trim(), place: '' };
+  };
+
+  const vitalBirthPair = splitVitalDateAndPlace(
+    dossier.birthDateLabel,
+    dossier.birthPlace,
+    dossier.vitalBirthLine
+  );
+  const vitalDeathPair = splitVitalDateAndPlace(
+    dossier.deathDateLabel,
+    dossier.deathPlace,
+    dossier.vitalDeathLine
+  );
 
   let portraitPt = 0;
-  const basePortraitMaxHIn = layout.isNarrowPortrait ? 1.3 : layout.isCompactHeight ? 1.58 : 2.02;
+  const basePortraitMaxHIn = layout.isNarrowPortrait ? 1.28 : layout.isCompactHeight ? 1.54 : 2.02;
   const effectivePortraitMaxHIn =
     clampedScale < 1.0
       ? roundToThousandth(basePortraitMaxHIn * Math.max(0.75, clampedScale))
@@ -2499,75 +2620,104 @@ function emitPersonDossier(
   if (resolvedPortrait) {
     const capText = (dossier.portraitCaption || dossier.displayName).replace(/\.+$/, '').trim();
     const provLen = dossier.portraitProvenance ? dossier.portraitProvenance.length + 3 : 0;
-    const capCharsPerLine = Math.max(14, Math.floor((railTextWidthPt - 12) / (7.3 * 0.48)));
+    const capCharsPerLine = Math.max(14, Math.floor((railTextWidthPt - 12) / (7.2 * 0.45)));
     const capLines = Math.max(1, Math.ceil((capText.length + provLen + 2) / capCharsPerLine));
-    portraitPt = effectivePortraitMaxHIn * 72 + 24 + capLines * 10.6;
+    portraitPt = effectivePortraitMaxHIn * 72 + 18 + capLines * 9.4;
   }
 
-  const vitalBirthStr =
-    dossier.vitalBirthLine ??
-    ([dossier.birthDateLabel, dossier.birthPlace].filter(Boolean).join(' · ') || '');
-  const vitalDeathStr =
-    dossier.vitalDeathLine ??
-    ([dossier.deathDateLabel, dossier.deathPlace].filter(Boolean).join(' · ') || '');
-  const vitalBirthLines = vitalBirthStr
-    ? Math.max(1, Math.ceil((vitalBirthStr.length * 1.06) / vitalValChars))
-    : 0;
-  const vitalDeathLines = vitalDeathStr
-    ? Math.max(1, Math.ceil((vitalDeathStr.length * 1.06) / vitalValChars))
-    : 0;
-  const vitalFallbackLines =
-    !vitalBirthStr && !vitalDeathStr
-      ? 1 +
+  // Orientation Callout height estimate (Prototype v2 gold-rule box)
+  const lineageCtx = dossier.lineageContext;
+  let calloutPt = 0;
+  if (lineageCtx) {
+    const calloutBodyW = Math.max(72, railTextWidthPt - (layout.isNarrowPortrait ? 12 : 14));
+    const calloutCharsPerLine = Math.max(
+      14,
+      Math.floor(calloutBodyW / ((layout.isNarrowPortrait ? 7.0 : 7.45) * 0.45))
+    );
+    const inlineRefExtra =
+      (lineageCtx.summarySegments ?? []).filter((s) => s.personRefId && s.personInScope).length * 7;
+    const summaryLines = Math.max(
+      1,
+      Math.ceil(((lineageCtx.summaryText.length + inlineRefExtra) * 1.04) / calloutCharsPerLine)
+    );
+    const descentChars =
+      lineageCtx.descentTrail && lineageCtx.descentTrail.length > 0
+        ? 9 + lineageCtx.descentTrail.reduce((acc, st) => acc + st.shortName.length + 10, 0)
+        : 0;
+    const descentLines = descentChars > 0 ? Math.max(1, Math.ceil(descentChars / calloutCharsPerLine)) : 0;
+    calloutPt = (resolvedPortrait ? 6.5 : 0) + 18 + summaryLines * 9.4 + descentLines * 9.0 + 6.5;
+  }
+
+  const estimateVitalPairPt = (pair: { readonly date: string; readonly place: string } | null): number => {
+    if (!pair) return 0;
+    const dLines = pair.date ? Math.max(1, Math.ceil((pair.date.length * 1.04) / vitalDateChars)) : 0;
+    const pLines = pair.place ? Math.max(1, Math.ceil((pair.place.length * 1.04) / vitalPlaceChars)) : 0;
+    return dLines * 9.6 + pLines * 8.8 + 4.4;
+  };
+  const vitalFallbackPt =
+    !vitalBirthPair && !vitalDeathPair
+      ? 14 +
         (dossier.primaryPlaceLabel
-          ? Math.max(1, Math.ceil(dossier.primaryPlaceLabel.length / vitalValChars))
+          ? Math.max(1, Math.ceil(dossier.primaryPlaceLabel.length / vitalPlaceChars)) * 9.4
           : 0)
       : 0;
-  const vitalLedgerPt = 26 + (vitalBirthLines + vitalDeathLines + vitalFallbackLines) * 11.4 + 10;
-
-  const estimateKinItemPt = (item: BookIrKinLink): number => {
-    const totalChars =
-      (item.numeral ? item.numeral.length + 1 : 0) +
-      item.displayName.length +
-      (item.lifespan ? item.lifespan.length + 3 : 0) +
-      (item.inScope ? 6 : 0);
-    const nameLines = Math.max(1, Math.ceil((totalChars * 1.08) / Math.max(12, railCharsPerLine - 2)));
-    const marExtra = item.marriageDateLabel
-      ? Math.max(1, Math.ceil((item.marriageDateLabel.length + 4) / Math.max(12, railCharsPerLine - 2))) *
-        10.5
-      : 0;
-    return nameLines * 11.2 + marExtra + 3.2;
-  };
+  const vitalLedgerPt =
+    17 + estimateVitalPairPt(vitalBirthPair) + estimateVitalPairPt(vitalDeathPair) + vitalFallbackPt + 4;
 
   const kin = dossier.kinship;
+  const compactKinSpacing =
+    Boolean(resolvedPortrait) || (kin?.children.length ?? 0) >= 6 || clampedScale < 0.92;
+  const kinRowBelowPt = compactKinSpacing ? 1.6 : 2.0;
+
+  const estimateKinRowPt = (item: BookIrKinLink): number => {
+    const numW = item.numeral ? (layout.isNarrowPortrait ? 15.5 : 18) : 0;
+    const refW = item.inScope && !item.isLiving ? (layout.isNarrowPortrait ? 22 : 25) : 0;
+    const availW = Math.max(48, railTextWidthPt - numW - refW);
+    const charsPerLine = Math.max(11, Math.floor(availW / (railNameFontPt * 0.46)));
+    const totalChars = item.displayName.length + (item.lifespan ? item.lifespan.length + 3 : 0);
+    const nameLines = Math.max(1, Math.ceil((totalChars * 1.04) / charsPerLine));
+    const marExtra =
+      !item.isLiving && item.marriageDateLabel
+        ? Math.max(1, Math.ceil((item.marriageDateLabel.length + 4) / charsPerLine)) * 8.8
+        : 0;
+    return nameLines * 8.4 + marExtra + kinRowBelowPt + 0.6;
+  };
+
   let kinshipBasePt = 0;
-  if (kin && (kin.parents.length > 0 || kin.spouses.length > 0 || kin.children.length > 0)) {
-    kinshipBasePt += 24; // #rail-label("Documented Kinship")
+  if (
+    kin &&
+    (kin.parents.length > 0 ||
+      kin.spouses.length > 0 ||
+      kin.children.length > 0 ||
+      (kin.siblings?.length ?? 0) > 0 ||
+      (lineageCtx?.twoHopRelatives?.links.length ?? 0) > 0)
+  ) {
+    kinshipBasePt += 21; // #rail-label("Kinship Ledger")
     if (kin.parents.length > 0) {
       const bioP = kin.parents.filter((p) => !p.isAdoptive);
       const adoptP = kin.parents.filter((p) => p.isAdoptive);
-      kinshipBasePt += bioP.length > 0 && adoptP.length > 0 ? 28 : 14;
-      for (const p of kin.parents) kinshipBasePt += estimateKinItemPt(p);
+      kinshipBasePt += bioP.length > 0 && adoptP.length > 0 ? 27 : 13;
+      for (const p of kin.parents) kinshipBasePt += estimateKinRowPt(p);
     }
     if (kin.spouses.length > 0) {
-      kinshipBasePt += 16;
-      for (const s of kin.spouses) kinshipBasePt += estimateKinItemPt(s);
+      kinshipBasePt += 15;
+      for (const s of kin.spouses) kinshipBasePt += estimateKinRowPt(s);
     }
     if (kin.children.length > 0) {
-      kinshipBasePt += 16; // CHILDREN (N) subhead
+      kinshipBasePt += 15; // Children (N) subhead
     }
   } else if (
     dossier.parentNames.length > 0 ||
     dossier.spouseNames.length > 0 ||
     dossier.childNames.length > 0
   ) {
-    kinshipBasePt += 24;
-    if (dossier.parentNames.length > 0) kinshipBasePt += 14 + dossier.parentNames.length * 14;
-    if (dossier.spouseNames.length > 0) kinshipBasePt += 16 + dossier.spouseNames.length * 14;
-    if (dossier.childNames.length > 0) kinshipBasePt += 16;
+    kinshipBasePt += 21;
+    if (dossier.parentNames.length > 0) kinshipBasePt += 13 + dossier.parentNames.length * 12;
+    if (dossier.spouseNames.length > 0) kinshipBasePt += 15 + dossier.spouseNames.length * 12;
+    if (dossier.childNames.length > 0) kinshipBasePt += 15;
   }
 
-  const railBasePt = portraitPt + vitalLedgerPt + kinshipBasePt;
+  const railBasePt = portraitPt + calloutPt + vitalLedgerPt + kinshipBasePt;
 
   const promotedFromRail: Array<{ ex: BookIrInlineExhibit; rel: string }> = [];
   if (railExhibits.length > 0) {
@@ -2576,9 +2726,9 @@ function emitPersonDossier(
       0
     );
     const minChildRowsPt = kin
-      ? kin.children.slice(0, 3).reduce((s, c) => s + estimateKinItemPt(c), 0) + 14
+      ? kin.children.slice(0, 3).reduce((s, c) => s + estimateKinRowPt(c), 0) + 14
       : 0;
-    if (railBasePt + minChildRowsPt + exPt > availHeightPt * 0.9 * clampedScale) {
+    if (railBasePt + minChildRowsPt + exPt > availHeightPt * 0.91 * clampedScale) {
       promotedFromRail.push(...railExhibits);
       railExhibits = [];
     }
@@ -2587,22 +2737,76 @@ function emitPersonDossier(
     (sum, item) => sum + estimateInlineExhibitPt(item.ex, 'rail', layout, railBoxWidthPt),
     0
   );
+
+  // Progressive Disclosure Tier 1 + Tier 2 budget allocation
+  const railLimitPt = availHeightPt * 0.95 * clampedScale;
+  let remRailPt = Math.max(0, railLimitPt - railBasePt - railExPt - 8);
+
+  // Prioritize 2-hop relatives (Parents-in-law / Grandparents) when a living bridge exists
+  const twoHopGroup = lineageCtx?.twoHopRelatives;
+  const twoHopPt =
+    twoHopGroup && twoHopGroup.links.length > 0
+      ? 15 + twoHopGroup.links.reduce((sum, lk) => sum + estimateKinRowPt(lk), 0)
+      : 0;
+  const hasLivingBridge = Boolean(
+    kin && (kin.parents.some((p) => p.isLiving) || kin.spouses.some((s) => s.isLiving))
+  );
+  let showTwoHopInRail = false;
+  if (twoHopPt > 0 && hasLivingBridge && remRailPt >= twoHopPt) {
+    showTwoHopInRail = true;
+    remRailPt -= twoHopPt;
+  }
+
   let dynamicMaxRailChildren = 0;
   if (kin && kin.children.length > 0) {
-    const remRailForChildrenPt = Math.max(
-      0,
-      availHeightPt * 0.91 * clampedScale - railBasePt - railExPt - 18
-    );
     let usedChildPt = 0;
     let prevCoParent = '';
     for (const c of kin.children) {
-      const coParentPt = c.coParentLabel && c.coParentLabel !== prevCoParent ? 12 : 0;
-      const cPt = estimateKinItemPt(c) + coParentPt;
-      if (usedChildPt + cPt > remRailForChildrenPt) break;
+      const coParentPt = c.coParentLabel && c.coParentLabel !== prevCoParent ? 11 : 0;
+      const cPt = estimateKinRowPt(c) + coParentPt;
+      if (usedChildPt + cPt > remRailPt) break;
       usedChildPt += cPt;
       if (c.coParentLabel) prevCoParent = c.coParentLabel;
       dynamicMaxRailChildren += 1;
-      if (dynamicMaxRailChildren >= 12) break;
+      if (dynamicMaxRailChildren >= 14) break;
+    }
+    remRailPt = Math.max(0, remRailPt - usedChildPt);
+  }
+
+  // If 2-hop wasn't reserved earlier (non-living portrait-less dossier), show if space remains
+  if (!showTwoHopInRail && twoHopPt > 0 && remRailPt >= twoHopPt) {
+    showTwoHopInRail = true;
+    remRailPt -= twoHopPt;
+  }
+
+  // Tier 2 Siblings: show only when remaining rail height cleanly accommodates them
+  const railSiblings = kin?.siblings ?? [];
+  const renderSiblingsAsRows =
+    (kin?.children.length ?? 0) === 0 && railSiblings.length > 0 && railSiblings.length <= 3;
+  let showSiblingsInRail = false;
+  if (railSiblings.length > 0) {
+    const estSibPt = renderSiblingsAsRows
+      ? 15 + railSiblings.reduce((sum, s) => sum + estimateKinRowPt({ ...s, numeral: 'i.' }), 0)
+      : (() => {
+          const sibCharsPerLine = Math.max(
+            14,
+            Math.floor(railTextWidthPt / ((layout.isNarrowPortrait ? 6.8 : 7.2) * 0.48))
+          );
+          const totalSibChars = railSiblings.reduce(
+            (sum, s) =>
+              sum +
+              Math.min(s.displayName.length, 16) +
+              (s.lifespan ? s.lifespan.length + 3 : 0) +
+              (s.inScope && !s.isLiving ? 7 : 0) +
+              2,
+            0
+          );
+          const sibLines = Math.max(1, Math.ceil((totalSibChars * 1.1) / sibCharsPerLine));
+          return 15 + sibLines * 10.6 + 4;
+        })();
+    if (remRailPt >= estSibPt) {
+      showSiblingsInRail = true;
+      remRailPt -= estSibPt;
     }
   }
 
@@ -2873,165 +3077,277 @@ function emitPersonDossier(
     railLines.push(`]`);
   }
 
-  // Vital Record Ledger (with BORN/BAPTIZED & DIED/BURIED labels + fine-grained place hit anchors)
-  const birthLbl = dossier.vitalBirthLabel ?? 'BORN';
-  const deathLbl = dossier.vitalDeathLabel ?? 'DIED';
-  const vitalLabelColW = birthLbl.length > 5 || deathLbl.length > 5 ? '44pt' : '32pt';
-  const vitalHits = hitRegistry.emitPlaceHits(dossier.vitalPlaceIds, dossier.id);
+  // Prototype v2 Top Gold-Rule Orientation Callout (links subject to focal anchor)
+  if (lineageCtx) {
+    const calloutBodyParts: string[] = [];
+    if (lineageCtx.summarySegments && lineageCtx.summarySegments.length > 0) {
+      for (const seg of lineageCtx.summarySegments) {
+        const hit =
+          seg.personRefId && seg.personInScope
+            ? hitRegistry.emitPersonMentionHits([seg.personRefId], dossier.id)
+            : '';
+        const esc = escapeTypst(seg.text).replace(/^;/, '\\;');
+        const styled = seg.bold ? `#strong[${esc}]` : seg.italic ? `#emph[${esc}]` : esc;
+        if (seg.personRefId && seg.personInScope) {
+          calloutBodyParts.push(
+            `${hit}${styled} #box[(#kin-person-ref("${safeLabelId('pstart', seg.personRefId)}"))]`
+          );
+        } else {
+          calloutBodyParts.push(`${hit}${styled}`);
+        }
+      }
+    } else {
+      calloutBodyParts.push(escapeTypst(lineageCtx.summaryText));
+    }
 
-  railLines.push(`#rail-label("Vital Record Ledger")`);
+    if (lineageCtx.descentTrail && lineageCtx.descentTrail.length > 0) {
+      const trailItems = lineageCtx.descentTrail.map((step) => {
+        const stepHit = hitRegistry.emitPersonMentionHits([step.personId], dossier.id);
+        return `#box[${stepHit}${escapeTypst(step.shortName)} (#kin-person-ref("${safeLabelId('pstart', step.personId)}"))]`;
+      });
+      calloutBodyParts.push(
+        `\\\n#text(size: ${layout.isNarrowPortrait ? '6.6pt' : '7.0pt'}, fill: muted)[#emph[Descent:] ${trailItems.join(' · ')}.]`
+      );
+    }
+
+    const anchorArg =
+      lineageCtx.anchorPersonId && lineageCtx.anchorPersonId !== dossier.id
+        ? `, anchor-lbl: "${safeLabelId('pstart', lineageCtx.anchorPersonId)}"`
+        : '';
+    const calloutAbove = resolvedPortrait ? '6.5pt' : '0pt';
+    railLines.push(
+      `#kin-connection-callout("${escapeTypstString(lineageCtx.kickerLabel)}", [${calloutBodyParts.join('')}]${anchorArg}, above: ${calloutAbove})`
+    );
+  }
+
+  // Prototype v2 Two-Line Vital Record Ledger (date line 1 + muted place line 2, killing single-word state widows)
+  const vitalLabelColW = `${vitalLabelW}pt`;
+  const vitalHits = hitRegistry.emitPlaceHits(dossier.vitalPlaceIds, dossier.id);
+  const vitalAbove = lineageCtx ? (resolvedPortrait ? '0.5pt' : '1pt') : resolvedPortrait ? '7pt' : '0pt';
+
+  railLines.push(`#rail-label("Vital Record Ledger", above: ${vitalAbove}, below: 3.5pt)`);
   if (vitalHits) {
     railLines.push(vitalHits);
   }
-  const vitalBirth =
-    dossier.vitalBirthLine ??
-    ([dossier.birthDateLabel, dossier.birthPlace].filter(Boolean).join(' · ') || undefined);
-  const vitalDeath =
-    dossier.vitalDeathLine ??
-    ([dossier.deathDateLabel, dossier.deathPlace].filter(Boolean).join(' · ') || undefined);
+
+  const formatTwoLineVitalCell = (pair: { readonly date: string; readonly place: string }): string => {
+    const partsCell: string[] = [];
+    if (pair.date) {
+      partsCell.push(
+        `#text(size: ${railVitalDateFontPt}pt, fill: ink, hyphenate: false)[${escapeTypst(pair.date)}]`
+      );
+    }
+    if (pair.place) {
+      partsCell.push(
+        `#text(size: ${railVitalPlaceFontPt}pt, fill: muted, hyphenate: false)[${escapeTypst(pair.place)}]`
+      );
+    }
+    return `#par(first-line-indent: 0pt, justify: false, leading: 0.40em)[${partsCell.join('\\\n')}]`;
+  };
 
   railLines.push(`#table(`);
   railLines.push(`  columns: (${vitalLabelColW}, 1fr),`);
   railLines.push(`  column-gutter: 5pt,`);
-  railLines.push(`  inset: (x: 0pt, y: 2.5pt),`);
+  railLines.push(`  inset: (x: 0pt, y: 2.2pt),`);
   railLines.push(`  stroke: none,`);
-  if (vitalBirth) {
+  if (vitalBirthPair) {
     railLines.push(
-      `  [#text(size: 6.4pt, weight: "semibold", tracking: 0.07em, fill: muted)[${escapeTypst(birthLbl)}]], [#par(first-line-indent: 0pt, justify: false, leading: 0.42em)[#text(size: 7.8pt, fill: ink, hyphenate: false)[${escapeTypst(vitalBirth)}]]],`
+      `  [#text(size: 6.3pt, weight: "semibold", tracking: 0.07em, fill: muted)[${escapeTypst(birthLbl)}]], [${formatTwoLineVitalCell(vitalBirthPair)}],`
     );
   }
-  if (vitalDeath) {
+  if (vitalDeathPair) {
     railLines.push(
-      `  [#text(size: 6.4pt, weight: "semibold", tracking: 0.07em, fill: muted)[${escapeTypst(deathLbl)}]], [#par(first-line-indent: 0pt, justify: false, leading: 0.42em)[#text(size: 7.8pt, fill: ink, hyphenate: false)[${escapeTypst(vitalDeath)}]]],`
+      `  [#text(size: 6.3pt, weight: "semibold", tracking: 0.07em, fill: muted)[${escapeTypst(deathLbl)}]], [${formatTwoLineVitalCell(vitalDeathPair)}],`
     );
   }
-  if (!vitalBirth && !vitalDeath) {
+  if (!vitalBirthPair && !vitalDeathPair) {
     railLines.push(
-      `  [#text(size: 6.4pt, weight: "semibold", tracking: 0.07em, fill: muted)[SPAN]], [#text(size: 7.8pt, fill: ink, hyphenate: false)[${escapeTypst(dossier.lifespan)}]],`
+      `  [#text(size: 6.3pt, weight: "semibold", tracking: 0.07em, fill: muted)[SPAN]], [#text(size: ${railVitalDateFontPt}pt, fill: ink, hyphenate: false)[${escapeTypst(dossier.lifespan)}]],`
     );
     if (dossier.primaryPlaceLabel) {
       railLines.push(
-        `  [#text(size: 6.4pt, weight: "semibold", tracking: 0.07em, fill: muted)[PLACE]], [#par(first-line-indent: 0pt, justify: false, leading: 0.42em)[#text(size: 7.8pt, fill: ink, hyphenate: false)[${escapeTypst(dossier.primaryPlaceLabel)}]]],`
+        `  [#text(size: 6.3pt, weight: "semibold", tracking: 0.07em, fill: muted)[PLACE]], [#par(first-line-indent: 0pt, justify: false, leading: 0.40em)[#text(size: ${railVitalPlaceFontPt}pt, fill: muted, hyphenate: false)[${escapeTypst(dossier.primaryPlaceLabel)}]]],`
       );
     }
   }
   railLines.push(`)`);
 
-  // Documented Kinship
+  // Prototype v2 Clean Single-Rule Kinship Ledger
   const hasStructuredKin =
-    kin && (kin.parents.length > 0 || kin.spouses.length > 0 || kin.children.length > 0);
+    kin &&
+    (kin.parents.length > 0 ||
+      kin.spouses.length > 0 ||
+      kin.children.length > 0 ||
+      (showTwoHopInRail && (twoHopGroup?.links.length ?? 0) > 0) ||
+      (showSiblingsInRail && railSiblings.length > 0));
   const hasFallbackKin =
     !hasStructuredKin &&
     (dossier.parentNames.length > 0 || dossier.spouseNames.length > 0 || dossier.childNames.length > 0);
 
-  const renderKinLinkItem = (item: BookIrKinLink): string => {
-    const hit = item.inScope ? hitRegistry.emitPersonMentionHits([item.personId], dossier.id) : '';
-    const numPart = item.numeral ? `#emph[${escapeTypst(item.numeral)}] ` : '';
-    const spanPart = item.lifespan ? ` #box[(${escapeTypst(item.lifespan)})]` : '';
-    const refPart = item.inScope ? ` #kin-person-ref("${safeLabelId('pstart', item.personId)}")` : '';
-    const marPart = item.marriageDateLabel
-      ? `\\ #h(3pt)#text(size: 7.2pt, style: "italic", fill: muted)[m. ${escapeTypst(item.marriageDateLabel)}]`
-      : '';
-    const hangOpt = item.numeral ? ', hanging-indent: 0.95em' : ', hanging-indent: 0.7em';
-    return `#par(first-line-indent: 0pt${hangOpt}, justify: false, leading: 0.40em, spacing: 0.28em)[${hit}#text(size: 7.8pt, fill: ink, hyphenate: false)[${numPart}${escapeTypst(item.displayName)}${spanPart}${refPart}${marPart}]]`;
+  const renderKinRowCall = (item: BookIrKinLink, overrideNumeral?: string): string => {
+    const canLink = item.inScope && !item.isLiving;
+    const hit = canLink ? hitRegistry.emitPersonMentionHits([item.personId], dossier.id) : '';
+    const args: string[] = [`[${escapeTypst(item.displayName)}]`];
+    const num = overrideNumeral ?? item.numeral;
+    if (num) {
+      args.push(`numeral: "${escapeTypstString(num)}"`);
+    }
+    if (item.lifespan) {
+      args.push(`span: "${escapeTypstString(item.lifespan)}"`);
+    }
+    if (canLink) {
+      args.push(`ref-lbl: "${safeLabelId('pstart', item.personId)}"`);
+    }
+    if (!item.isLiving && item.marriageDateLabel) {
+      args.push(`sub-note: "m. ${escapeTypstString(item.marriageDateLabel)}"`);
+    }
+    if (kinRowBelowPt !== 2.0) {
+      args.push(`below: ${kinRowBelowPt}pt`);
+    }
+    if (hit) {
+      args.push(`hits: [${hit}]`);
+    }
+    return `#kin-row(${args.join(', ')})`;
   };
 
   if (hasStructuredKin && kin) {
-    railLines.push(`#rail-label("Documented Kinship")`);
+    const kinLabelAbove = compactKinSpacing ? '6.5pt' : '7.5pt';
+    const subheadAbove = compactKinSpacing ? '4.2pt' : '4.8pt';
+    railLines.push(`#rail-label("Kinship Ledger", above: ${kinLabelAbove}, below: 2pt)`);
+    let isFirstKinGroup = true;
+    const emitSubhead = (label: string): void => {
+      if (isFirstKinGroup) {
+        railLines.push(`#kin-subhead("${escapeTypstString(label)}", first: true)`);
+        isFirstKinGroup = false;
+      } else {
+        railLines.push(`#kin-subhead("${escapeTypstString(label)}", above: ${subheadAbove})`);
+      }
+    };
+
     if (kin.parents.length > 0) {
       const bioP = kin.parents.filter((p) => !p.isAdoptive);
       const adoptP = kin.parents.filter((p) => p.isAdoptive);
       if (bioP.length > 0 && adoptP.length > 0) {
-        railLines.push(
-          `#block(above: 3pt, below: 2pt)[#text(size: 6.5pt, tracking: 0.1em, fill: muted)[BIOLOGICAL PARENTS]]`
-        );
-        for (const p of bioP) railLines.push(renderKinLinkItem(p));
-        railLines.push(
-          `#block(above: 4pt, below: 2pt)[#text(size: 6.5pt, tracking: 0.1em, fill: muted)[ADOPTIVE PARENTS]]`
-        );
-        for (const p of adoptP) railLines.push(renderKinLinkItem(p));
+        emitSubhead('Biological Parents');
+        for (const p of bioP) railLines.push(renderKinRowCall(p));
+        emitSubhead('Adoptive Parents');
+        for (const p of adoptP) railLines.push(renderKinRowCall(p));
       } else if (adoptP.length > 0) {
-        const adoptHead = adoptP.length === 1 ? 'ADOPTIVE PARENT' : 'ADOPTIVE PARENTS';
-        railLines.push(
-          `#block(above: 3pt, below: 2pt)[#text(size: 6.5pt, tracking: 0.1em, fill: muted)[${adoptHead}]]`
-        );
-        for (const p of adoptP) railLines.push(renderKinLinkItem(p));
+        emitSubhead(adoptP.length === 1 ? 'Adoptive Parent' : 'Adoptive Parents');
+        for (const p of adoptP) railLines.push(renderKinRowCall(p));
       } else {
-        const parHead = kin.parents.length === 1 ? 'PARENT' : 'PARENTS';
-        railLines.push(
-          `#block(above: 3pt, below: 2pt)[#text(size: 6.5pt, tracking: 0.1em, fill: muted)[${parHead}]]`
-        );
-        for (const p of kin.parents) railLines.push(renderKinLinkItem(p));
+        emitSubhead(kin.parents.length === 1 ? 'Parent' : 'Parents');
+        for (const p of kin.parents) railLines.push(renderKinRowCall(p));
       }
     }
-    if (kin.spouses.length > 0) {
-      const spHead = kin.spouses.length === 1 ? 'SPOUSE' : 'SPOUSES';
-      railLines.push(
-        `#block(above: 5pt, below: 2pt)[#text(size: 6.5pt, tracking: 0.1em, fill: muted)[${spHead}]]`
-      );
-      for (const s of kin.spouses) railLines.push(renderKinLinkItem(s));
+
+    if (showTwoHopInRail && twoHopGroup && twoHopGroup.label === 'Grandparents (2-Hop)') {
+      emitSubhead(twoHopGroup.label);
+      for (const gp of twoHopGroup.links) railLines.push(renderKinRowCall(gp));
     }
+
+    if (kin.spouses.length > 0) {
+      emitSubhead(kin.spouses.length === 1 ? 'Spouse' : `Spouses (${kin.spouses.length})`);
+      for (const s of kin.spouses) railLines.push(renderKinRowCall(s));
+    }
+
+    if (showTwoHopInRail && twoHopGroup && twoHopGroup.label === 'Parents-in-law (2-Hop)') {
+      emitSubhead(twoHopGroup.label);
+      for (const pil of twoHopGroup.links) railLines.push(renderKinRowCall(pil));
+    }
+
     if (kin.children.length > 0) {
       const shown = kin.children.slice(0, dynamicMaxRailChildren);
       const hiddenChildren = kin.children.slice(shown.length);
       if (hiddenChildren.length > 0) {
         const hiddenHits = hitRegistry.emitPersonMentionHits(
-          hiddenChildren.filter((c) => c.inScope).map((c) => c.personId),
+          hiddenChildren.filter((c) => c.inScope && !c.isLiving).map((c) => c.personId),
           dossier.id
         );
         if (hiddenHits) railLines.push(hiddenHits);
       }
-      const childHead = kin.children.length === 1 ? 'CHILD' : 'CHILDREN';
-      railLines.push(
-        `#block(above: 5pt, below: 2pt)[#text(size: 6.5pt, tracking: 0.1em, fill: muted)[${childHead} #text(tracking: 0pt)[(${kin.children.length})]]]`
-      );
+      emitSubhead(kin.children.length === 1 ? 'Child' : `Children (${kin.children.length})`);
       let prevCoParent = '';
       for (const c of shown) {
         if (c.coParentLabel && c.coParentLabel !== prevCoParent) {
+          const coTop = prevCoParent ? '3pt' : '0.5pt';
           prevCoParent = c.coParentLabel;
           railLines.push(
-            `#block(above: 2pt, below: 1.5pt)[#text(size: 6.3pt, style: "italic", fill: muted, hyphenate: false)[(${escapeTypst(c.coParentLabel)})]]`
+            `#block(above: ${coTop}, below: 1.5pt)[#text(size: 6.4pt, style: "italic", fill: muted, hyphenate: false)[(${escapeTypst(c.coParentLabel)})]]`
           );
         }
-        railLines.push(renderKinLinkItem(c));
+        railLines.push(renderKinRowCall(c));
       }
       if (hiddenChildren.length > 0) {
         railLines.push(
-          `#par(first-line-indent: 0pt, justify: false)[#text(size: 7.4pt, style: "italic", fill: muted)[+${escapeTypst(pluralize(hiddenChildren.length, 'additional child', 'additional children'))} recorded]]`
+          `#par(first-line-indent: 0pt, justify: false)[#text(size: 7.0pt, style: "italic", fill: muted)[+${escapeTypst(pluralize(hiddenChildren.length, 'additional child', 'additional children'))} recorded]]`
+        );
+      }
+    }
+
+    if (showSiblingsInRail && railSiblings.length > 0) {
+      emitSubhead(railSiblings.length === 1 ? 'Sibling' : `Siblings (${railSiblings.length})`);
+      if (renderSiblingsAsRows) {
+        railSiblings.forEach((sib, sIdx) => {
+          railLines.push(renderKinRowCall(sib, `${toRomanLower(sIdx + 1)}.`));
+        });
+      } else {
+        const subjectSurname = dossier.displayName.trim().split(/\s+/).at(-1)?.toLowerCase() ?? '';
+        const sibItems = railSiblings.map((sib) => {
+          const canLink = sib.inScope && !sib.isLiving;
+          const hit = canLink ? hitRegistry.emitPersonMentionHits([sib.personId], dossier.id) : '';
+          const sibParts = sib.displayName.trim().split(/\s+/);
+          const sibLabel =
+            sibParts.length >= 2 &&
+            subjectSurname.length >= 2 &&
+            sibParts.at(-1)?.toLowerCase() === subjectSurname
+              ? sibParts.slice(0, -1).join(' ')
+              : sib.displayName;
+          const args: string[] = [`[${escapeTypst(sibLabel)}]`];
+          if (sib.lifespan && !(compactKinSpacing && canLink && railSiblings.length >= 3)) {
+            args.push(`span: "${escapeTypstString(sib.lifespan)}"`);
+          }
+          if (canLink) {
+            args.push(`ref-lbl: "${safeLabelId('pstart', sib.personId)}"`);
+          }
+          if (hit) {
+            args.push(`hits: [${hit}]`);
+          }
+          return `#kin-sib-item(${args.join(', ')})`;
+        });
+        railLines.push(
+          `#block(above: 0pt, below: 0pt)[#par(first-line-indent: 0pt, justify: false, leading: 0.45em)[${sibItems.join(', ')}.]]`
         );
       }
     }
   } else if (hasFallbackKin) {
-    railLines.push(`#rail-label("Documented Kinship")`);
+    railLines.push(`#rail-label("Kinship Ledger", above: 7.5pt, below: 2pt)`);
+    let isFirstFallback = true;
+    const emitFallbackHead = (label: string): void => {
+      if (isFirstFallback) {
+        railLines.push(`#kin-subhead("${escapeTypstString(label)}", first: true)`);
+        isFirstFallback = false;
+      } else {
+        railLines.push(`#kin-subhead("${escapeTypstString(label)}")`);
+      }
+    };
     if (dossier.parentNames.length > 0) {
-      railLines.push(
-        `#block(above: 3pt, below: 2pt)[#text(size: 6.5pt, tracking: 0.1em, fill: muted)[PARENTS]]`
-      );
+      emitFallbackHead(dossier.parentNames.length === 1 ? 'Parent' : 'Parents');
       for (const nm of dossier.parentNames) {
-        railLines.push(
-          `#par(first-line-indent: 0pt, justify: false)[#text(size: 7.8pt)[${escapeTypst(nm)}]]`
-        );
+        railLines.push(`#kin-row([${escapeTypst(nm)}])`);
       }
     }
     if (dossier.spouseNames.length > 0) {
-      railLines.push(
-        `#block(above: 5pt, below: 2pt)[#text(size: 6.5pt, tracking: 0.1em, fill: muted)[SPOUSE(S)]]`
-      );
+      emitFallbackHead(dossier.spouseNames.length === 1 ? 'Spouse' : 'Spouses');
       for (const nm of dossier.spouseNames) {
-        railLines.push(
-          `#par(first-line-indent: 0pt, justify: false)[#text(size: 7.8pt)[${escapeTypst(nm)}]]`
-        );
+        railLines.push(`#kin-row([${escapeTypst(nm)}])`);
       }
     }
     if (dossier.childNames.length > 0) {
-      railLines.push(
-        `#block(above: 5pt, below: 2pt)[#text(size: 6.5pt, tracking: 0.1em, fill: muted)[CHILDREN]]`
-      );
-      for (const nm of dossier.childNames.slice(0, 8)) {
-        railLines.push(
-          `#par(first-line-indent: 0pt, justify: false)[#text(size: 7.8pt)[${escapeTypst(nm)}]]`
-        );
-      }
+      emitFallbackHead(dossier.childNames.length === 1 ? 'Child' : `Children (${dossier.childNames.length})`);
+      dossier.childNames.slice(0, 8).forEach((nm, idx) => {
+        railLines.push(`#kin-row([${escapeTypst(nm)}], numeral: "${toRomanLower(idx + 1)}.")`);
+      });
     }
   }
 
@@ -3754,6 +4070,78 @@ function emitBackMatter(
     parts.push(`#cont-banner-state.update(none)`);
   }
 
+  // 4b. Compact Living Family Connections Ledger (Private Family Editions ONLY; strictly Tier 2 minimal fields)
+  const livingLedgerEntries =
+    isFinalVolume && ir.edition === 'private' ? (volume.livingLedger ?? ir.livingLedger ?? []) : [];
+  if (livingLedgerEntries.length > 0) {
+    const livingCols = layout.isNarrowPortrait ? 1 : 2;
+    const formatLivingKinList = (links: readonly BookIrKinLink[]): string =>
+      links
+        .map((k) => {
+          const span = k.lifespan ? ` #text(size: 7.1pt, fill: muted)[(${escapeTypst(k.lifespan)})]` : '';
+          const ref =
+            k.inScope && !k.isLiving ? ` #kin-person-ref("${safeLabelId('pstart', k.personId)}")` : '';
+          return `#box[${escapeTypst(k.displayName)}${span}${ref}]`;
+        })
+        .join(', ');
+
+    const livingItems: FlowSectionItem[] = livingLedgerEntries.map((entry) => {
+      const lbl = safeLabelId('living', entry.id);
+      const yrPart =
+        entry.birthYear !== null ? ` #text(size: 7.5pt, fill: muted)[(b. ${entry.birthYear})]` : '';
+      const genPart = entry.generationRoman
+        ? ` #text(size: 6.8pt, tracking: 0.08em, fill: kicker)[GEN ${escapeTypst(entry.generationRoman)}]`
+        : '';
+      const relLines: string[] = [];
+      if (entry.parents.length > 0) {
+        relLines.push(`#emph[Parents:] ${formatLivingKinList(entry.parents)}`);
+      }
+      if (entry.spouses.length > 0) {
+        relLines.push(
+          `#emph[${entry.spouses.length === 1 ? 'Spouse' : 'Spouses'}:] ${formatLivingKinList(entry.spouses)}`
+        );
+      }
+      if (entry.children.length > 0) {
+        relLines.push(
+          `#emph[${entry.children.length === 1 ? 'Child' : 'Children'}:] ${formatLivingKinList(entry.children)}`
+        );
+      }
+      const relBlock =
+        relLines.length > 0
+          ? `\\\n#text(size: 7.4pt, fill: ink, hyphenate: false)[${relLines.join(' · ')}]`
+          : '';
+      return {
+        markup: [
+          `#block(breakable: false, above: 0pt, below: 5.5pt, inset: (bottom: 4pt), stroke: (bottom: 0.35pt + rule-soft), width: 100%)[`,
+          `  #metadata(none) <${lbl}>`,
+          `  #par(first-line-indent: 0pt, justify: false, leading: 0.44em)[#text(size: 8.2pt, weight: "semibold", fill: navy, hyphenate: false)[${escapeTypst(entry.displayName)}]${yrPart}${genPart}${relBlock}]`,
+          `]`,
+        ].join('\n'),
+      };
+    });
+
+    parts.push(emitSectionPageStart());
+    parts.push(
+      `#metadata((kind: "page-section", section: "living-ledger", cols: ${livingCols})) <kinloom-layout-probe>`
+    );
+    parts.push(`#metadata(none) <kinloom-drop-page>`);
+    parts.push(`#metadata(none) <sec-living-connections>`);
+    parts.push(`#set-sec("Living Family Connections")`);
+    parts.push(`#cont-banner-state.update((kind: "section", title: "Living Family Connections", meta: ""))`);
+    parts.push(
+      `#section-header([Living Family Connections], subtitle-txt: [${escapeTypst(pluralize(livingLedgerEntries.length, 'living family member'))} · Names, birth years, and kinship ties only])`
+    );
+    if (livingItems.length > 24 && livingCols > 1) {
+      parts.push(
+        `#columns(${livingCols}, gutter: 0.28in)[\n${livingItems.map((it) => it.markup).join('\n')}\n]`
+      );
+    } else {
+      const tuple = livingItems.map((it) => `[\n${it.markup}\n]`).join(', ');
+      parts.push(`#kin-flow-cols(${livingCols}, gutter: 0.28in, (${tuple},))`);
+    }
+    parts.push(`#cont-banner-state.update(none)`);
+  }
+
   // 5. Surname & Place Back-of-Book Index (page-exact hits, bold married-woman aliases, balanced columns, zero orphan tail pages)
   const indexTargets: readonly BookIrIndexTarget[] =
     volume.indexEntries && volume.indexEntries.length > 0
@@ -3822,7 +4210,11 @@ function emitBackMatter(
           const fallbackDossierStarts = entry.mentioningPersonIds
             .filter((pid) => !principalIds.has(pid) && !coveredSources.has(pid))
             .map((pid) => safeLabelId('pstart', pid));
-          mentionLabels = [...new Set([...fineMentions, ...fallbackDossierStarts])];
+          const livingLedgerLbl =
+            isFinalVolume && ir.edition === 'private' && entry.livingLedgerPersonId
+              ? [safeLabelId('living', entry.livingLedgerPersonId)]
+              : [];
+          mentionLabels = [...new Set([...fineMentions, ...fallbackDossierStarts, ...livingLedgerLbl])];
         }
 
         const mentionTuple =

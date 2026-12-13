@@ -771,7 +771,7 @@ export function analyzeRenderedPdfLayout(input: AnalyzeRenderedPdfLayoutInput): 
         pageRoleMap.set(p.physPage, { role: 'ledger-pad', cols: 1 });
       } else if (sec === 'verso-pad') {
         pageRoleMap.set(p.physPage, { role: 'blank-verso', cols: 1 });
-      } else if (sec === 'gazetteer' || sec === 'endnotes' || sec === 'index') {
+      } else if (sec === 'gazetteer' || sec === 'endnotes' || sec === 'index' || sec === 'living-ledger') {
         const isInter = p.pageIdx !== undefined && p.totalPages !== undefined && p.pageIdx < p.totalPages - 1;
         const role: PageLayoutRole =
           sec === 'gazetteer'
@@ -889,7 +889,10 @@ export function analyzeRenderedPdfLayout(input: AnalyzeRenderedPdfLayoutInput): 
     .filter(
       (p) =>
         p.kind === 'page-section' &&
-        (p.section === 'gazetteer' || p.section === 'endnotes' || p.section === 'index')
+        (p.section === 'gazetteer' ||
+          p.section === 'endnotes' ||
+          p.section === 'index' ||
+          p.section === 'living-ledger')
     )
     .sort((a, b) => a.physPage - b.physPage);
   for (let i = 0; i < sortedSectionStarts.length; i += 1) {

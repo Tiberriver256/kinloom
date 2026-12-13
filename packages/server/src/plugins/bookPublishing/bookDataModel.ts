@@ -59,6 +59,8 @@ export interface AhnentafelSlot {
   readonly vitalPlaces?: string | undefined;
   readonly branchColor: string;
   readonly isRedactedLiving: boolean;
+  /** True for Tier 2 minimal living slots in Private Family Editions (name + b. YYYY only, zero places). */
+  readonly isLiving?: boolean | undefined;
   /** Optional remarriage tag when this ancestor had multiple documented unions (e.g. '2 unions'). */
   readonly marriageTag?: string | undefined;
   /** Parentage kind connecting this parent to its child (col 1..3). */
@@ -994,12 +996,14 @@ export function buildAhnentafelPedigreeCharts(params: {
     return computed;
   };
 
-  // Step 1: Select primary focal roots
+  // Step 1: Select primary focal roots (prefer deceased ancestors over living descendants)
+  const deceasedScoped = params.scopedPeople.filter((p) => !p.is_living);
+  const rootCandidatePool = deceasedScoped.length > 0 ? deceasedScoped : params.scopedPeople;
   const focalRoots: string[] = [];
   if (params.rootPersonId && scopedById.has(params.rootPersonId)) {
     focalRoots.push(params.rootPersonId);
   } else {
-    const pivots = params.scopedPeople
+    const pivots = rootCandidatePool
       .filter((p) => (p.lineage_group ?? '').toLowerCase().includes('pivot'))
       .map((p) => ({ person: p, stats: getAncestorStats(p.id) }))
       .toSorted(
@@ -1014,7 +1018,7 @@ export function buildAhnentafelPedigreeCharts(params: {
         focalRoots.push(pv.person.id);
       }
     } else {
-      const ranked = params.scopedPeople
+      const ranked = rootCandidatePool
         .map((p) => {
           const stats = getAncestorStats(p.id);
           const birthY = extractEdtfYear(p.birth_edtf) ?? 0;
@@ -1127,7 +1131,29 @@ export function buildAhnentafelPedigreeCharts(params: {
         };
       }
       const scoped = subject;
-      const birthY = extractEdtfYear(scoped.birth_edtf);
+      const birthY =
+        typeof scoped.birth_year === 'number' && Number.isFinite(scoped.birth_year)
+          ? scoped.birth_year
+          : extractEdtfYear(scoped.birth_edtf);
+
+      // Private-edition Tier 2 minimal living slot: name + b. YYYY ONLY, zero vital places or marriage tags.
+      if (scoped.is_living) {
+        const displayName = cleanPersonDisplayName(scoped.full_name);
+        return {
+          ahnentafelNum: ahnNum,
+          col,
+          rowInCol,
+          personId: scoped.id,
+          name: displayName,
+          lifespan: birthY !== null ? `b. ${birthY}` : '',
+          vitalPlaces: undefined,
+          branchColor: colorForPerson(scoped),
+          isRedactedLiving: false,
+          isLiving: true,
+          parentageKind,
+        };
+      }
+
       let displayName = restoreHistoricalNordicNameDiacritics(
         cleanPersonDisplayName(scoped.full_name),
         birthY

@@ -107,8 +107,8 @@ describe('bookPublishing contracts & deterministic content hashing', () => {
       needsRebuild: true,
       reason: 'engine_updated',
     });
-    expect(BOOK_TYPST_ENGINE_VERSION).toBe('2.2.1');
-    expect(BOOK_IR_SCHEMA_VERSION).toBe('2.0.0');
+    expect(BOOK_TYPST_ENGINE_VERSION).toBe('2.3.0');
+    expect(BOOK_IR_SCHEMA_VERSION).toBe('2.1.0');
   });
 
   it('validates 5-field POSIX cron expressions strictly in schedule updates', () => {

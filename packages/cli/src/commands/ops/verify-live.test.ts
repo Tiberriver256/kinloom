@@ -7,6 +7,7 @@ import { EXIT_ERROR, EXIT_OK, EXIT_USAGE } from '../../errors.js';
 import type { SyntheticProbeClock } from '../../plugins/syntheticProbe.js';
 import type { WranglerExecutor } from './shared/wrangler.js';
 import {
+  evaluateLiveBookManifestPrivacy,
   evaluateLiveBundlePrivacy,
   formatVerifyLiveTextReport,
   runVerifyLiveCommand,
@@ -907,5 +908,132 @@ theme:
     });
     expect(badCfgRes.ok).toBe(true);
     expect(badCfgRes.pwa.status).toBe('pass');
+  });
+
+  it('verifies book manifest edition integrity and rejects private manifests on public sites', async () => {
+    const url = 'https://public.example.org/api/plugins/book-publishing/prebuilt';
+
+    const cleanPublic = evaluateLiveBookManifestPrivacy(
+      { edition: 'public', manifest: { edition: 'public', contentHash: 'sha256:abc' } },
+      'public',
+      url,
+      200
+    );
+    expect(cleanPublic.status).toBe('pass');
+    expect(cleanPublic.manifestEdition).toBe('public');
+    expect(cleanPublic.violations).toEqual([]);
+
+    const leakedManifest = evaluateLiveBookManifestPrivacy(
+      { edition: 'public', manifest: { edition: 'private', contentHash: 'sha256:priv' } },
+      'public',
+      url,
+      200
+    );
+    expect(leakedManifest.status).toBe('fail');
+    expect(leakedManifest.violations[0]).toContain('public site published a private-edition book manifest');
+
+    const leakedSiteFlag = evaluateLiveBookManifestPrivacy(
+      { edition: 'private', manifest: null },
+      'public',
+      url,
+      200
+    );
+    expect(leakedSiteFlag.status).toBe('fail');
+    expect(leakedSiteFlag.violations[0]).toContain('edition="private"');
+
+    const cleanPrivate = evaluateLiveBookManifestPrivacy(
+      { edition: 'private', manifest: { edition: 'private', contentHash: 'sha256:priv' } },
+      'private',
+      url,
+      200
+    );
+    expect(cleanPrivate.status).toBe('pass');
+
+    const badEdition = evaluateLiveBookManifestPrivacy(
+      { edition: 'public', manifest: { edition: 'unlisted' } },
+      'public',
+      url,
+      200
+    );
+    expect(badEdition.status).toBe('fail');
+    expect(badEdition.violations[0]).toContain("unexpected manifest.edition='unlisted'");
+
+    const nonObject = evaluateLiveBookManifestPrivacy('bad-body', 'public', url, 200);
+    expect(nonObject.status).toBe('fail');
+
+    const missingFields = evaluateLiveBookManifestPrivacy({ manifest: {} }, 'public', url, 200);
+    expect(missingFields.status).toBe('pass');
+    expect(missingFields.siteEdition).toBe('unknown');
+    expect(missingFields.manifestEdition).toBe('none');
+
+    // End-to-end runVerifyLiveCommand catches leaked private manifest on a public site
+    const baseFetch = makeLiveArchiveFetch({
+      bundlePayload: {
+        meta: { build_mode: 'public', generated_at: '2026-12-13T00:00:00.000Z' },
+        people: [
+          {
+            id: 'per_arthur_alder',
+            slug: 'arthur-alder',
+            full_name: 'Arthur Alder',
+            is_living: false,
+            birth_edtf: '1880-04-12',
+            death_edtf: '1952-08-03',
+            portrait_url: null,
+          },
+        ],
+        events: [],
+        residence_spans: [],
+        media: [],
+        narratives: [],
+      },
+    });
+    const fetchWithLeakedManifest: typeof fetch = async (input, init) => {
+      const rawUrl = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+      if (new URL(rawUrl).pathname === '/api/plugins/book-publishing/prebuilt') {
+        return new Response(
+          JSON.stringify({
+            edition: 'public',
+            manifest: { edition: 'private', contentHash: 'sha256:leak' },
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } }
+        );
+      }
+      return baseFetch(input, init);
+    };
+
+    const repoDir = await makeTempDir('kinloom-verify-book-manifest-');
+    const liveRes = await runVerifyLiveCommand({
+      repoDir,
+      url: 'https://public.example.org',
+      token: 'tok_pub_test',
+      fetchImpl: fetchWithLeakedManifest,
+      clock: deterministicClock,
+    });
+    expect(liveRes.ok).toBe(false);
+    expect(liveRes.bookManifest?.status).toBe('fail');
+    expect(liveRes.violations.some((v) => v.includes('private-edition book manifest'))).toBe(true);
+    expect(liveRes.rendered).toContain('Books:      FAIL');
+
+    // HTTP 500, non-JSON, and network error on /api/plugins/book-publishing/prebuilt all fail cleanly
+    for (const mode of ['500', 'nonjson', 'throw'] as const) {
+      const badFetch: typeof fetch = async (input, init) => {
+        const rawUrl = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+        if (new URL(rawUrl).pathname === '/api/plugins/book-publishing/prebuilt') {
+          if (mode === '500') return new Response('err', { status: 500 });
+          if (mode === 'nonjson') return new Response('<html>oops</html>', { status: 200 });
+          throw new Error('socket closed');
+        }
+        return baseFetch(input, init);
+      };
+      const res = await runVerifyLiveCommand({
+        repoDir,
+        url: 'https://public.example.org',
+        token: 'tok_pub_test',
+        fetchImpl: badFetch,
+        clock: deterministicClock,
+      });
+      expect(res.ok).toBe(false);
+      expect(res.bookManifest?.status).toBe('fail');
+    }
   });
 });

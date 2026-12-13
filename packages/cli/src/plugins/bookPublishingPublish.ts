@@ -146,6 +146,7 @@ interface BuildCheckResponse {
   readonly currentContentHash: string;
   readonly publishedContentHash: string | null;
   readonly engineVersion: string;
+  readonly edition?: 'public' | 'private' | undefined;
 }
 
 interface PublishArtifactUploadItem {
@@ -205,7 +206,7 @@ Options:
   --out <dir>          Output directory for compiled files (default: dist-book-publish)
   --typst-bin <path>   Typst binary path (default: typst or KINLOOM_TYPST_BIN)
   --formats <list>     Comma-separated formats: portrait-pdf,landscape-pdf,epub
-  --edition <mode>     Book edition: public (default) or private
+  --edition <mode>     Book edition: public or private (defaults to server mode with --site-url, or public with --repo)
   --force              Rebuild and upload even if content hash is unchanged
   --json               Emit structured JSON summary
   -h, --help           Show this help message`;
@@ -213,14 +214,21 @@ Options:
 function parseBundleAndSiteConfigResponse(raw: unknown): {
   readonly bundle: ArchiveBundle;
   readonly siteConfig: KinloomSiteConfig;
+  readonly edition?: 'public' | 'private' | undefined;
 } {
   if (typeof raw === 'object' && raw !== null && 'bundle' in raw) {
-    const envelope = raw as { readonly bundle: ArchiveBundle; readonly siteConfig?: unknown };
+    const envelope = raw as {
+      readonly bundle: ArchiveBundle;
+      readonly siteConfig?: unknown;
+      readonly edition?: unknown;
+    };
     const siteConfig =
       envelope.siteConfig !== undefined
         ? parseKinloomConfig(envelope.siteConfig)
         : defaultSiteConfigFromBundle(envelope.bundle);
-    return { bundle: envelope.bundle, siteConfig };
+    const edition =
+      envelope.edition === 'private' || envelope.edition === 'public' ? envelope.edition : undefined;
+    return { bundle: envelope.bundle, siteConfig, edition };
   }
   const bundle = raw as ArchiveBundle;
   return { bundle, siteConfig: defaultSiteConfigFromBundle(bundle) };
@@ -266,7 +274,8 @@ export async function runBookPublishSubcommand(
   const typstIntrospect = options.typstIntrospect ?? defaultTypstIntrospect;
   const fetchImpl = ctx.fetchImpl ?? fetch;
   const force = Boolean(values.force);
-  const edition = values.edition === 'private' ? 'private' : 'public';
+  const hasExplicitEdition = args.some((a) => a === '--edition' || a.startsWith('--edition='));
+  let edition: 'public' | 'private' = values.edition === 'private' ? 'private' : 'public';
   const requestedFormats = new Set(
     (values.formats ?? 'portrait-pdf,landscape-pdf,epub')
       .split(',')
@@ -275,6 +284,7 @@ export async function runBookPublishSubcommand(
   );
 
   let expectedContentHash: string | null = null;
+  let serverDeclaredEdition: 'public' | 'private' | undefined;
   if (siteUrl) {
     if (!token) {
       throw new CliValidationError(
@@ -292,6 +302,16 @@ export async function runBookPublishSubcommand(
     }
     const check = (await checkRes.json()) as BuildCheckResponse;
     expectedContentHash = check.currentContentHash;
+    if (check.edition === 'private' || check.edition === 'public') {
+      serverDeclaredEdition = check.edition;
+      if (!hasExplicitEdition) {
+        edition = check.edition;
+      } else if (edition === 'private' && check.edition === 'public') {
+        throw new CliValidationError(
+          'Refusing to compile a private-edition book for a public Kinloom archive site.'
+        );
+      }
+    }
     if (!check.needsRebuild && !force) {
       if (values.json) {
         ctx.io.stdout(
@@ -361,6 +381,15 @@ export async function runBookPublishSubcommand(
     const parsedPayload = parseBundleAndSiteConfigResponse(await bundleRes.json());
     bundle = parsedPayload.bundle;
     siteConfig = parsedPayload.siteConfig;
+    if (parsedPayload.edition) {
+      if (!hasExplicitEdition && !serverDeclaredEdition) {
+        edition = parsedPayload.edition;
+      } else if (hasExplicitEdition && edition === 'private' && parsedPayload.edition === 'public') {
+        throw new CliValidationError(
+          'Refusing to compile a private-edition book for a public Kinloom archive site.'
+        );
+      }
+    }
 
     // Stage any downloadable archive media files into mediaRootDir for Typst & EPUB embedding
     for (const item of bundle.media ?? []) {
@@ -447,7 +476,7 @@ export async function runBookPublishSubcommand(
     options: {
       edition,
       includeLiving: edition === 'private',
-      allowLivingPortraits: edition === 'private',
+      allowLivingPortraits: false,
       generatedAtIso: nowIso,
       imageDimensionsByFile,
     },
@@ -715,6 +744,7 @@ export async function runBookPublishSubcommand(
       },
       body: JSON.stringify({
         contentHash,
+        edition: ir.edition,
         engineVersion: ir.engineVersion,
         irSchemaVersion: ir.schemaVersion,
         totalPeople: ir.stats.includedPeople,
@@ -733,6 +763,7 @@ export async function runBookPublishSubcommand(
   const summary = {
     skipped: false,
     uploaded: Boolean(siteUrl),
+    edition: ir.edition,
     contentHash,
     totalPeople: ir.stats.includedPeople,
     totalVolumes: ir.volumes.length,

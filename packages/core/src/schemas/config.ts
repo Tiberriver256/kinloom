@@ -131,6 +131,7 @@ export const KinloomSiteConfigSchema = z.object({
   theme: SiteThemeConfigSchema.optional(),
   brand: SiteBrandConfigSchema.optional(),
   defaultBranchId: z.string().min(1).optional(),
+  focalPersonId: z.string().min(1).optional(),
   branches: z.array(BranchConfigSchema).default([]),
   lineageSections: z.array(LineageSectionConfigSchema).default([]),
   featuredDocumentId: z.string().min(1).optional(),

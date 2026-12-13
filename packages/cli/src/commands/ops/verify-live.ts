@@ -140,6 +140,15 @@ export interface VerifyLiveCommandOptions {
   readonly onSignalAfterCleanup?: ((signal: 'SIGINT' | 'SIGTERM') => void) | undefined;
 }
 
+export interface LiveBookManifestPrivacyResult {
+  readonly status: 'pass' | 'fail' | 'skipped';
+  readonly url: string;
+  readonly httpStatus: number | null;
+  readonly siteEdition: 'private' | 'public' | 'unknown';
+  readonly manifestEdition: 'private' | 'public' | 'none' | 'unknown';
+  readonly violations: readonly string[];
+}
+
 export interface VerifyLiveCommandResult {
   readonly ok: boolean;
   readonly targetUrl: string;
@@ -147,6 +156,7 @@ export interface VerifyLiveCommandResult {
   readonly anonymousGate: AnonymousBundleGateResult;
   readonly probe: SyntheticProbeReport;
   readonly privacy: LiveBundlePrivacyResult;
+  readonly bookManifest?: LiveBookManifestPrivacyResult | undefined;
   readonly browser: VerifyLiveBrowserCheckResult;
   readonly pwa: VerifyLivePwaCheckResult;
   readonly cleanup: EphemeralAuthCleanupSummary | null;
@@ -386,6 +396,136 @@ export function evaluateLiveBundlePrivacy(
     },
     violations,
   };
+}
+
+export function evaluateLiveBookManifestPrivacy(
+  payload: unknown,
+  bundleBuildMode: 'private' | 'public' | 'unknown',
+  url: string,
+  httpStatus: number
+): LiveBookManifestPrivacyResult {
+  if (!isRecord(payload)) {
+    return {
+      status: 'fail',
+      url,
+      httpStatus,
+      siteEdition: 'unknown',
+      manifestEdition: 'unknown',
+      violations: ['Live /api/plugins/book-publishing/prebuilt returned non-object JSON payload.'],
+    };
+  }
+
+  const rawSiteEdition = readTrimmedString(payload, 'edition');
+  const siteEdition: 'private' | 'public' | 'unknown' =
+    rawSiteEdition === 'private' || rawSiteEdition === 'public' ? rawSiteEdition : 'unknown';
+
+  const manifest = isRecord(payload['manifest']) ? payload['manifest'] : null;
+  const rawManifestEdition = manifest ? readTrimmedString(manifest, 'edition') : '';
+  const manifestEdition: 'private' | 'public' | 'none' | 'unknown' = !manifest
+    ? 'none'
+    : rawManifestEdition === 'private' || rawManifestEdition === 'public'
+      ? rawManifestEdition
+      : rawManifestEdition.length === 0
+        ? 'none'
+        : 'unknown';
+
+  const violations: string[] = [];
+  if (bundleBuildMode === 'public') {
+    if (siteEdition === 'private') {
+      violations.push(
+        'Book manifest privacy leak: public site reported edition="private" on /api/plugins/book-publishing/prebuilt.'
+      );
+    }
+    if (manifestEdition === 'private') {
+      violations.push('Book manifest privacy leak: public site published a private-edition book manifest.');
+    }
+  }
+  if (manifest && rawManifestEdition.length > 0 && manifestEdition === 'unknown') {
+    violations.push(`Book manifest edition invalid: unexpected manifest.edition='${rawManifestEdition}'.`);
+  }
+
+  return {
+    status: violations.length === 0 ? 'pass' : 'fail',
+    url,
+    httpStatus,
+    siteEdition,
+    manifestEdition,
+    violations,
+  };
+}
+
+async function checkLiveBookManifestPrivacy(input: {
+  readonly baseUrl: string;
+  readonly bundleBuildMode: 'private' | 'public' | 'unknown';
+  readonly bearerToken?: string | undefined;
+  readonly sessionCookie?: string | undefined;
+  readonly fetchImpl: typeof fetch;
+  readonly timeoutMs: number;
+}): Promise<LiveBookManifestPrivacyResult> {
+  const url = `${input.baseUrl}/api/plugins/book-publishing/prebuilt`;
+  const headers: Record<string, string> = { Accept: 'application/json' };
+  if (input.bearerToken) {
+    headers['Authorization'] = `Bearer ${input.bearerToken}`;
+  } else if (input.sessionCookie) {
+    headers['Cookie'] = input.sessionCookie;
+  }
+
+  try {
+    const response = await fetchWithTimeout(
+      input.fetchImpl,
+      url,
+      { method: 'GET', headers },
+      input.timeoutMs
+    );
+    if (response.status === 404 || response.status === 405 || response.status === 401) {
+      await response.body?.cancel().catch(() => undefined);
+      return {
+        status: 'skipped',
+        url,
+        httpStatus: response.status,
+        siteEdition: 'unknown',
+        manifestEdition: 'none',
+        violations: [],
+      };
+    }
+    const bodyText = await response.text();
+    if (response.status !== 200) {
+      return {
+        status: 'fail',
+        url,
+        httpStatus: response.status,
+        siteEdition: 'unknown',
+        manifestEdition: 'unknown',
+        violations: [
+          `GET /api/plugins/book-publishing/prebuilt returned HTTP ${response.status} (expected 200 or 404).`,
+        ],
+      };
+    }
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(bodyText);
+    } catch {
+      return {
+        status: 'fail',
+        url,
+        httpStatus: response.status,
+        siteEdition: 'unknown',
+        manifestEdition: 'unknown',
+        violations: ['GET /api/plugins/book-publishing/prebuilt returned non-JSON response body.'],
+      };
+    }
+    return evaluateLiveBookManifestPrivacy(parsed, input.bundleBuildMode, url, response.status);
+  } catch (err: unknown) {
+    const message = err instanceof Error ? err.message : String(err);
+    return {
+      status: 'fail',
+      url,
+      httpStatus: null,
+      siteEdition: 'unknown',
+      manifestEdition: 'unknown',
+      violations: [`GET /api/plugins/book-publishing/prebuilt request failed: ${message}`],
+    };
+  }
 }
 
 async function checkAnonymousBundleGate(
@@ -779,6 +919,11 @@ export function formatVerifyLiveTextReport(result: Omit<VerifyLiveCommandResult,
     `Anon Gate:  ${result.anonymousGate.status.toUpperCase()} (${result.anonymousGate.detail})`,
     `Probe:      ${result.probe.ok ? 'PASS' : 'FAIL'} (html=${result.probe.html.status}, bundle=${result.probe.bundle.status}, plugins=${result.probe.plugins?.status ?? 'skipped'})`,
     `Privacy:    ${result.privacy.status.toUpperCase()} (mode=${result.privacy.buildMode}, living=${result.privacy.counts.livingPeople}, portraits=${result.privacy.counts.livingPortraits}, exactBirth=${result.privacy.counts.livingExactBirthdates}, spans=${result.privacy.counts.livingResidenceSpans}, media=${result.privacy.counts.livingMedia}, narratives=${result.privacy.counts.livingNarratives})`,
+    ...(result.bookManifest && result.bookManifest.status !== 'skipped'
+      ? [
+          `Books:      ${result.bookManifest.status.toUpperCase()} (siteEdition=${result.bookManifest.siteEdition}, manifestEdition=${result.bookManifest.manifestEdition})`,
+        ]
+      : []),
     `Browser:    ${result.browser.status.toUpperCase()}${result.browser.status === 'skipped' ? ' (--browser not set)' : ` (h1Visible=${result.browser.h1Visible}, pageErrors=${result.browser.pageErrors.length}, failedReq=${result.browser.failedRequests.length}, failedRes=${result.browser.failedResponses.length})`}`,
     `PWA:        ${result.pwa.status.toUpperCase()}${result.pwa.status === 'skipped' ? ' (--check-pwa not set)' : ` (${result.pwa.assets.filter((a) => a.ok).length}/${result.pwa.assets.length} assets ok)`}`,
   ];
@@ -841,6 +986,14 @@ export async function runVerifyLiveCommand(
       fetchImpl,
       timeoutMs,
     });
+    const bookManifest = await checkLiveBookManifestPrivacy({
+      baseUrl: params.baseUrl,
+      bundleBuildMode: privacy.buildMode,
+      bearerToken: params.bearerToken,
+      sessionCookie: params.sessionCookie,
+      fetchImpl,
+      timeoutMs,
+    });
 
     const browser: VerifyLiveBrowserCheckResult = options.browser
       ? await runBrowserSmokeCheck({
@@ -881,6 +1034,7 @@ export async function runVerifyLiveCommand(
       ...anonymousGate.violations,
       ...probe.violations,
       ...privacy.violations,
+      ...bookManifest.violations,
       ...browser.violations,
       ...pwa.violations,
     ];
@@ -892,6 +1046,7 @@ export async function runVerifyLiveCommand(
       anonymousGate,
       probe,
       privacy,
+      bookManifest,
       browser,
       pwa,
       violations,

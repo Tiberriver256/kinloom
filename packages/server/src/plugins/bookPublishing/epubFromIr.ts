@@ -2,6 +2,7 @@ import {
   type BookIntermediateRepresentation,
   type BookIrInlineExhibit,
   type BookIrInlineRun,
+  type BookIrKinLink,
   type BookIrNarrativeBlock,
   type BookIrStubSegment,
   renderKinloomMarkPaths,
@@ -829,6 +830,50 @@ ${tierItems}
           );
         }
 
+        // Orientation Callout (Prototype v2 parity)
+        if (person.lineageContext) {
+          const lc = person.lineageContext;
+          const anchorTarget =
+            lc.anchorPersonId && lc.anchorPersonId !== person.id
+              ? personTargetById.get(lc.anchorPersonId)
+              : undefined;
+          const summaryHtml =
+            lc.summarySegments && lc.summarySegments.length > 0
+              ? lc.summarySegments
+                  .map((seg) => {
+                    const textHtml = escapeXml(seg.text);
+                    const target =
+                      seg.personRefId && seg.personInScope
+                        ? personTargetById.get(seg.personRefId)
+                        : undefined;
+                    const styled = seg.bold
+                      ? `<strong>${textHtml}</strong>`
+                      : seg.italic
+                        ? `<em>${textHtml}</em>`
+                        : textHtml;
+                    return target ? `<a href="${escapeXml(target.href)}">${styled}</a>` : styled;
+                  })
+                  .join('')
+              : escapeXml(lc.summaryText);
+          const descentHtml =
+            lc.descentTrail && lc.descentTrail.length > 0
+              ? `<p class="lineage-descent"><em>Descent:</em> ${lc.descentTrail
+                  .map((step) => {
+                    const target = personTargetById.get(step.personId);
+                    return target
+                      ? `<a href="${escapeXml(target.href)}">${escapeXml(step.shortName)}</a>`
+                      : escapeXml(step.shortName);
+                  })
+                  .join(' · ')}.</p>`
+              : '';
+          const anchorLinkHtml = anchorTarget
+            ? ` <a class="lineage-anchor-link" href="${escapeXml(anchorTarget.href)}">${anchorTarget.dossierNumber ? `§${anchorTarget.dossierNumber}` : escapeXml(anchorTarget.displayName)}</a>`
+            : '';
+          bodyParts.push(
+            `  <aside class="lineage-callout"><p class="lineage-kicker">${escapeXml(lc.kickerLabel)}${anchorLinkHtml}</p><p class="lineage-summary">${summaryHtml}</p>${descentHtml}</aside>`
+          );
+        }
+
         // Vital & Kinship Summary Box
         const vitalRows: string[] = [];
         const bLbl = person.vitalBirthLabel === 'BAPTIZED' ? 'Baptized' : 'Born';
@@ -848,8 +893,11 @@ ${tierItems}
             list
               .map((k) => {
                 const span = k.lifespan ? ` (${styleCircaXhtml(escapeXml(k.lifespan))})` : '';
-                const mar = k.marriageDateLabel ? ` <em>(m. ${escapeXml(k.marriageDateLabel)})</em>` : '';
-                const target = k.inScope ? personTargetById.get(k.personId) : undefined;
+                const mar =
+                  !k.isLiving && k.marriageDateLabel
+                    ? ` <em>(m. ${escapeXml(k.marriageDateLabel)})</em>`
+                    : '';
+                const target = k.inScope && !k.isLiving ? personTargetById.get(k.personId) : undefined;
                 const nameHtml = target
                   ? `<a href="${escapeXml(target.href)}">${escapeXml(k.displayName)}</a>`
                   : escapeXml(k.displayName);
@@ -857,6 +905,8 @@ ${tierItems}
                 return `${k.numeral ? `<em>${escapeXml(k.numeral)}</em> ` : ''}${nameHtml}${span}${mar}${coPar}`;
               })
               .join('; ');
+
+          const twoHop = person.lineageContext?.twoHopRelatives;
 
           if (kin.parents.length > 0) {
             const bioP = kin.parents.filter((p) => !p.isAdoptive);
@@ -878,9 +928,19 @@ ${tierItems}
               );
             }
           }
+          if (twoHop && twoHop.label === 'Grandparents (2-Hop)' && twoHop.links.length > 0) {
+            vitalRows.push(
+              `<li><strong>${escapeXml(twoHop.label)}:</strong> ${fmtKinList(twoHop.links)}</li>`
+            );
+          }
           if (kin.spouses.length > 0) {
             vitalRows.push(
               `<li><strong>${kin.spouses.length === 1 ? 'Spouse' : 'Spouses'}:</strong> ${fmtKinList(kin.spouses)}</li>`
+            );
+          }
+          if (twoHop && twoHop.label === 'Parents-in-law (2-Hop)' && twoHop.links.length > 0) {
+            vitalRows.push(
+              `<li><strong>${escapeXml(twoHop.label)}:</strong> ${fmtKinList(twoHop.links)}</li>`
             );
           }
           if (kin.children.length > 0) {
@@ -1224,6 +1284,57 @@ ${tierItems}
     });
   }
 
+  // 10b. Living Family Connections (Private Family Editions ONLY; strictly Tier 2 minimal fields)
+  const livingLedger = ir.edition === 'private' ? (ir.livingLedger ?? []) : [];
+  const hasLivingLedger = livingLedger.length > 0;
+  if (hasLivingLedger) {
+    const fmtLivingRel = (list: readonly BookIrKinLink[]): string =>
+      list
+        .map((k) => {
+          const span = k.lifespan ? ` (${styleCircaXhtml(escapeXml(k.lifespan))})` : '';
+          const target = k.inScope && !k.isLiving ? personTargetById.get(k.personId) : undefined;
+          const nameHtml = target
+            ? `<a href="${escapeXml(target.href)}">${escapeXml(k.displayName)}</a>`
+            : escapeXml(k.displayName);
+          return `${nameHtml}${span}`;
+        })
+        .join(', ');
+
+    const rows = livingLedger
+      .map((entry) => {
+        const yr = entry.birthYear !== null ? ` (b. ${entry.birthYear})` : '';
+        const gen = entry.generationRoman
+          ? ` <span class="kicker">Gen ${escapeXml(entry.generationRoman)}</span>`
+          : '';
+        const rels: string[] = [];
+        if (entry.parents.length > 0) rels.push(`<em>Parents:</em> ${fmtLivingRel(entry.parents)}`);
+        if (entry.spouses.length > 0) {
+          rels.push(
+            `<em>${entry.spouses.length === 1 ? 'Spouse' : 'Spouses'}:</em> ${fmtLivingRel(entry.spouses)}`
+          );
+        }
+        if (entry.children.length > 0) {
+          rels.push(
+            `<em>${entry.children.length === 1 ? 'Child' : 'Children'}:</em> ${fmtLivingRel(entry.children)}`
+          );
+        }
+        return `<li id="${escapeXml(safeXmlId('living', entry.id))}"><strong>${escapeXml(entry.displayName)}</strong>${escapeXml(yr)}${gen}${rels.length > 0 ? `<br/>${rels.join(' · ')}` : ''}</li>`;
+      })
+      .join('\n');
+
+    chapters.push({
+      id: 'ch-living-connections',
+      href: 'living-connections.xhtml',
+      title: 'Living Family Connections',
+      xhtml: wrapXhtml(
+        'Living Family Connections',
+        `<h1>Living Family Connections</h1>
+<p class="section-sub">${escapeXml(pluralize(livingLedger.length, 'living family member'))} · Names, birth years, and kinship ties only.</p>
+<ul class="living-ledger">\n${rows}\n</ul>`
+      ),
+    });
+  }
+
   // 11. Surname & Place Index (links principal AND secondary mentioning dossiers!)
   const indexTargets = ir.indexEntries ?? [];
   if (indexTargets.length > 0) {
@@ -1265,9 +1376,11 @@ ${tierItems}
           );
         const primaryHref =
           principalPersonTargets[0]?.href ??
-          (e.principalPlaceId && hasGazetteer
-            ? `gazetteer.xhtml#${safeXmlId('gaz', e.principalPlaceId)}`
-            : undefined);
+          (e.livingLedgerPersonId && hasLivingLedger
+            ? `living-connections.xhtml#${safeXmlId('living', e.livingLedgerPersonId)}`
+            : e.principalPlaceId && hasGazetteer
+              ? `gazetteer.xhtml#${safeXmlId('gaz', e.principalPlaceId)}`
+              : undefined);
         const principalSet = new Set(principalIds);
         const secondaryLinks = e.mentioningPersonIds
           .filter((pid) => !principalSet.has(pid))
@@ -1455,6 +1568,13 @@ p.bio-opening::after{content:"";display:block;clear:left;}
 .kicker{color:#7a5c30;font-size:0.78em;letter-spacing:0.18em;text-transform:uppercase;}
 .subtitle,.section-sub,.lifespan{color:#5c5549;font-style:italic;margin-top:-0.25em;}
 .copyright-leaf,.vital-box,.chapter-roster{background:#f3efe6;color:#1a1d23;padding:0.85em 1.1em;border:1px solid #c8c1b4;font-size:0.9em;list-style:none;margin:1em 0;}
+.lineage-callout{background:#f3efe6;color:#1a1d23;border-left:3px solid #b08d57;padding:0.65em 0.9em;margin:0.85em 0;font-size:0.9em;}
+.lineage-kicker{color:#7a5c30;font-size:0.78em;font-weight:bold;letter-spacing:0.12em;text-transform:uppercase;margin:0 0 0.25em;}
+.lineage-anchor-link{float:right;font-weight:normal;letter-spacing:normal;text-transform:none;}
+.lineage-summary{margin:0;}
+.lineage-descent{margin:0.3em 0 0;color:#5c5549;font-size:0.9em;}
+.living-ledger{list-style:none;padding-left:0;}
+.living-ledger li{border-bottom:1px solid #e5dec9;padding:0.45em 0;}
 .roster-list{margin:0.4em 0 0;padding-left:1.3em;}
 .bio-quote{border-left:2px solid #b08d57;padding-left:0.9em;margin-left:0.6em;color:#5c5549;font-style:italic;}
 .cite-ref{font-size:0.75em;line-height:0;}
@@ -1477,7 +1597,7 @@ th,td{border-bottom:1px solid #e5dec9;padding:0.32em 0.4em;text-align:left;verti
 .endnotes-list li,.gazetteer-list li,.stub-sources li{margin-bottom:0.55em;}
 .index-list{list-style:none;padding-left:0;}
 .index-list li{padding-left:1.2em;text-indent:-1.2em;margin-bottom:0.25em;}
-@media (prefers-color-scheme:dark){h1,h2,h3,p.bio-opening::first-letter{color:#e6cc96;}h1,h3.idx-letter{border-bottom-color:#3a4356;}a,a:link,a:visited,a.ext-url,a.fig-callout{color:#e2be78;}.kicker{color:#dfc084;}.subtitle,.section-sub,.lifespan,.bio-quote,.fig-callout,.idx-mentions,figcaption{color:#cbc3b4;}.copyright-leaf,.vital-box,.chapter-roster,figure{background:#1d2330;color:#ebe6dc;border-color:#3a4356;}.atlas-stop{border:1px solid #6b768e;}.badge-confirmed{background:#1c332b;color:#bfe3d4;border-bottom-color:#4fa385;}.badge-inferred{background:#362b18;color:#f0d7a8;border-bottom-color:#c89845;}.badge-possible{background:#382019;color:#f2c4b6;border-bottom-color:#c46d50;}th,td{border-bottom-color:#2e3646;}}`;
+@media (prefers-color-scheme:dark){h1,h2,h3,p.bio-opening::first-letter{color:#e6cc96;}h1,h3.idx-letter{border-bottom-color:#3a4356;}a,a:link,a:visited,a.ext-url,a.fig-callout{color:#e2be78;}.kicker{color:#dfc084;}.subtitle,.section-sub,.lifespan,.bio-quote,.fig-callout,.idx-mentions,figcaption{color:#cbc3b4;}.copyright-leaf,.vital-box,.chapter-roster,.lineage-callout,figure{background:#1d2330;color:#ebe6dc;border-color:#3a4356;}.lineage-kicker{color:#dfc084;}.lineage-descent{color:#cbc3b4;}.living-ledger li{border-bottom-color:#2e3646;}.atlas-stop{border:1px solid #6b768e;}.badge-confirmed{background:#1c332b;color:#bfe3d4;border-bottom-color:#4fa385;}.badge-inferred{background:#362b18;color:#f0d7a8;border-bottom-color:#c89845;}.badge-possible{background:#382019;color:#f2c4b6;border-bottom-color:#c46d50;}th,td{border-bottom-color:#2e3646;}}`;
 
   const entries: ZipEntry[] = [
     { name: 'mimetype', data: UTF8_ENCODER.encode('application/epub+zip'), storeOnly: true },

@@ -14,6 +14,7 @@ import {
   type BookIrInlineExhibit,
   type BookIrInlineRun,
   type BookIrKinLink,
+  type BookIrLivingRelativeEntry,
   type BookIrMediaItem,
   type BookIrMigrationAtlas,
   type BookIrNarrativeBlock,
@@ -70,6 +71,7 @@ import {
   toRomanUpper,
   typographize,
 } from './bookFormatting.js';
+import { buildDossierLineageContext, resolveFocalAnchorCouple } from './bookLineageContext.js';
 import { packPedigreeChartsIntoPlates } from './bookPedigreeLayout.js';
 import {
   renderAhnentafelPedigreePlateSvg,
@@ -713,11 +715,15 @@ function partitionChaptersIntoVolumes(params: {
   readonly chapters: readonly BookIrChapter[];
   readonly photoPlates: readonly BookIrMediaItem[];
   readonly galleryPlates: readonly BookIrExhibitionPlateCard[];
+  readonly livingLedger?: readonly BookIrLivingRelativeEntry[] | undefined;
   readonly baseTitle: string;
   readonly targetPagesPerVolume: number;
   readonly maxPagesPerVolume: number;
   readonly spousePairs?: ReadonlySet<string> | undefined;
-  readonly buildVolumeVisuals: (volumePeopleIds: ReadonlySet<string>) => {
+  readonly buildVolumeVisuals: (
+    volumePeopleIds: ReadonlySet<string>,
+    isFinalVolume: boolean
+  ) => {
     readonly timelineSvgByTrim: Readonly<Record<string, string>>;
     readonly pedigreePlatesByTrim: Readonly<Record<string, readonly BookIrPedigreePlate[]>>;
     readonly migrationAtlasByTrim: Readonly<Record<string, BookIrMigrationAtlas>>;
@@ -728,6 +734,7 @@ function partitionChaptersIntoVolumes(params: {
     chapters,
     photoPlates,
     galleryPlates,
+    livingLedger,
     baseTitle,
     targetPagesPerVolume,
     maxPagesPerVolume,
@@ -881,7 +888,8 @@ function partitionChaptersIntoVolumes(params: {
         ? baseTitle
         : `${baseTitle} — Volume ${toRomanUpper(volumeNumber)} of ${toRomanUpper(totalVolumes)}`;
 
-    const visuals = buildVolumeVisuals(volumePeopleIds);
+    const isFinalVol = volumeNumber === totalVolumes;
+    const visuals = buildVolumeVisuals(volumePeopleIds, isFinalVol);
 
     return {
       volumeNumber,
@@ -895,6 +903,7 @@ function partitionChaptersIntoVolumes(params: {
       timelineSvgByTrim: visuals.timelineSvgByTrim,
       pedigreePlatesByTrim: visuals.pedigreePlatesByTrim,
       migrationAtlasByTrim: visuals.migrationAtlasByTrim,
+      ...(isFinalVol && livingLedger && livingLedger.length > 0 ? { livingLedger } : {}),
       indexEntries: visuals.indexEntries,
       estimatedPages,
       personCount: allPeople.length,
@@ -962,7 +971,8 @@ export async function compileBookIr(params: {
     dedication: opts.dedication,
   });
 
-  const { people: scopedPeople, sortYears: scopedSortYears } = selectScopedPeople(
+  const includeLiving = edition === 'private' && opts.includeLiving === true;
+  const { people: scopedAllPeople, sortYears: scopedSortYears } = selectScopedPeople(
     redacted.people,
     [...redacted.kinship],
     [...redacted.events],
@@ -970,8 +980,12 @@ export async function compileBookIr(params: {
     opts.branchId,
     opts.rootPersonId
   );
+  // Full biographical dossiers are compiled ONLY for deceased individuals.
+  // In Private Family Editions, living relatives appear strictly via minimal Tier 2 links & livingLedger.
+  const scopedPeople = scopedAllPeople.filter((p) => !p.is_living);
+  const livingScopedPeople = includeLiving ? scopedAllPeople.filter((p) => p.is_living) : [];
   const scopedPersonIds = new Set(scopedPeople.map((p) => p.id));
-  const personById = new Map<string, Person>(scopedPeople.map((p) => [p.id, p]));
+  const personById = new Map<string, Person>(scopedAllPeople.map((p) => [p.id, p]));
   const placeById = new Map<string, Place>(redacted.places.map((pl) => [pl.id, pl]));
   const sourceById = new Map<string, SourceRecord>(redacted.sources.map((s) => [s.id, s]));
 
@@ -993,7 +1007,6 @@ export async function compileBookIr(params: {
   );
 
   // Ancestral full-archive context for generation depth & pedigree roots (strictly respecting living redaction!)
-  const includeLiving = edition === 'private' && opts.includeLiving === true;
   const rawFullPeople = rawBundlePeople.length > 0 ? rawBundlePeople : redacted.people;
   const rawFullKinship = Array.isArray(params.bundle.kinship) ? params.bundle.kinship : redacted.kinship;
   const privacyCfg = params.siteConfig.privacy;
@@ -1007,9 +1020,21 @@ export async function compileBookIr(params: {
           .map((p) => p.id)
   );
   const safeFullPersonById = new Map<string, Person>();
-  for (const fp of rawFullPeople) {
-    if (!redactedFullLivingIds.has(fp.id)) {
-      safeFullPersonById.set(fp.id, fp);
+  if (includeLiving) {
+    // Always populate from Tier-2-sanitized redacted.people first so unsanitized living fields never leak.
+    for (const rp of redacted.people) {
+      safeFullPersonById.set(rp.id, rp);
+    }
+    for (const fp of rawFullPeople) {
+      if (!safeFullPersonById.has(fp.id) && !fp.is_living) {
+        safeFullPersonById.set(fp.id, fp);
+      }
+    }
+  } else {
+    for (const fp of rawFullPeople) {
+      if (!redactedFullLivingIds.has(fp.id)) {
+        safeFullPersonById.set(fp.id, fp);
+      }
     }
   }
   const safeFullParentsOf = new Map<string, Person[]>();
@@ -1034,7 +1059,7 @@ export async function compileBookIr(params: {
   const generationalModel = computeGenerationalModel({
     fullPeople: rawFullPeople,
     fullKinship: rawFullKinship,
-    scopedPeople,
+    scopedPeople: scopedAllPeople,
     scopedKinship: redacted.kinship,
   });
   const totalGenerations = Math.max(1, generationalModel.generationCount);
@@ -1213,7 +1238,7 @@ export async function compileBookIr(params: {
       : cleanPersonDisplayName(person.full_name).toLowerCase();
   };
   const baseNameCounts = new Map<string, number>();
-  for (const person of scopedPeople) {
+  for (const person of scopedAllPeople) {
     const key = extractPrimaryGivenKey(person);
     baseNameCounts.set(key, (baseNameCounts.get(key) ?? 0) + 1);
     if (person.sex === 'F') {
@@ -1239,6 +1264,61 @@ export async function compileBookIr(params: {
     }
     return (baseNameCounts.get(extractPrimaryGivenKey(person)) ?? 0) > 1;
   };
+
+  const formatMinimalRelativeLifespan = (rel: Person): string => {
+    if (rel.is_living) {
+      const yr =
+        typeof rel.birth_year === 'number' && Number.isFinite(rel.birth_year)
+          ? rel.birth_year
+          : extractEdtfYear(rel.birth_edtf);
+      return yr !== null ? `b. ${yr}` : '';
+    }
+    return formatDeceasedLifespan(rel).replace('Dates unknown', '');
+  };
+
+  const buildMinimalKinLink = (
+    rel: Person,
+    extra?: {
+      marriageDateLabel?: string | undefined;
+      numeral?: string | undefined;
+      isAdoptive?: boolean | undefined;
+      coParentLabel?: string | undefined;
+    }
+  ): BookIrKinLink => {
+    const rLife = formatMinimalRelativeLifespan(rel);
+    if (rel.is_living) {
+      return {
+        personId: rel.id,
+        displayName: cleanPersonDisplayName(rel.full_name),
+        lifespan: rLife || undefined,
+        marriageDateLabel: undefined,
+        numeral: extra?.numeral,
+        isAdoptive: extra?.isAdoptive,
+        isLiving: true,
+        ...(extra?.coParentLabel ? { coParentLabel: extra.coParentLabel } : {}),
+        inScope: false,
+      };
+    }
+    return {
+      personId: rel.id,
+      displayName: cleanPersonDisplayName(rel.full_name),
+      lifespan: rLife || undefined,
+      marriageDateLabel: extra?.marriageDateLabel,
+      numeral: extra?.numeral,
+      isAdoptive: extra?.isAdoptive,
+      ...(extra?.coParentLabel ? { coParentLabel: extra.coParentLabel } : {}),
+      inScope: scopedPersonIds.has(rel.id),
+    };
+  };
+
+  const focalAnchorCouple = resolveFocalAnchorCouple({
+    deceasedPeople: scopedPeople,
+    parentsOf,
+    childrenOf,
+    spousesOf,
+    siteConfig: params.siteConfig,
+    rootPersonId: opts.rootPersonId,
+  });
 
   // Gazetteer places (excluding macro 'country' records when place_type is specified)
   const gazetteerPlaces = redacted.places
@@ -1451,26 +1531,38 @@ export async function compileBookIr(params: {
     term: string;
     category: 'person' | 'place';
     principalPersonId?: string | undefined;
+    livingLedgerPersonId?: string | undefined;
     principalPlaceId?: string | undefined;
     mentioningPersonIds: Set<string>;
   }
   const rawIndexAccum = new Map<string, MutableIndexAccum>();
-  const recordPersonIndexMention = (term: string, mentioningPersonId: string, isPrincipal = false): void => {
+  const recordPersonIndexMention = (
+    term: string,
+    mentioningPersonId: string | null,
+    isPrincipal = false,
+    livingLedgerPersonId?: string
+  ): void => {
     const cleaned = typographize(term.trim());
     if (!cleaned) return;
     const key = `person::${cleaned.toLowerCase()}`;
     const existing = rawIndexAccum.get(key);
     if (existing) {
-      existing.mentioningPersonIds.add(mentioningPersonId);
-      if (isPrincipal) {
-        existing.principalPersonId = mentioningPersonId;
+      if (mentioningPersonId) {
+        existing.mentioningPersonIds.add(mentioningPersonId);
+        if (isPrincipal) {
+          existing.principalPersonId = mentioningPersonId;
+        }
+      }
+      if (livingLedgerPersonId) {
+        existing.livingLedgerPersonId = livingLedgerPersonId;
       }
     } else {
       rawIndexAccum.set(key, {
         term: cleaned,
         category: 'person',
-        principalPersonId: isPrincipal ? mentioningPersonId : undefined,
-        mentioningPersonIds: new Set([mentioningPersonId]),
+        principalPersonId: isPrincipal && mentioningPersonId ? mentioningPersonId : undefined,
+        ...(livingLedgerPersonId ? { livingLedgerPersonId } : {}),
+        mentioningPersonIds: new Set(mentioningPersonId ? [mentioningPersonId] : []),
       });
     }
   };
@@ -1590,7 +1682,7 @@ export async function compileBookIr(params: {
       const birthEv = personEvents.find((e) => {
         if (!isPrimarySubject(e)) return false;
         const isBirthCat =
-          (e.category ?? '').toLowerCase() === 'birth' || /\b(?:birth|born|baptis)/i.test(e.title ?? '');
+          (e.category ?? '').toLowerCase() === 'birth' || /\b(?:birth|born|bapti[sz])/i.test(e.title ?? '');
         if (!isBirthCat) return false;
         const ey = extractEdtfYear(e.edtf_date) ?? e.year;
         return !(pBirthYear && typeof ey === 'number' && Math.abs(ey - pBirthYear) > 5);
@@ -1681,7 +1773,7 @@ export async function compileBookIr(params: {
 
       const vitalBirthLabel =
         birthEv &&
-        /\bbaptis/i.test(birthEv.title ?? '') &&
+        /\bbapti[sz]/i.test(birthEv.title ?? '') &&
         !/\bborn\b|\bbirth\b/i.test(birthEv.title ?? '') &&
         (!person.birth_edtf || person.birth_edtf === birthEv.edtf_date)
           ? 'BAPTIZED'
@@ -2219,32 +2311,15 @@ export async function compileBookIr(params: {
         comparePeopleChronologically(a, b, scopedSortYears)
       );
 
-      const toKinLink = (
-        rel: Person,
-        extra?: {
-          marriageDateLabel?: string | undefined;
-          numeral?: string | undefined;
-          isAdoptive?: boolean | undefined;
-          coParentLabel?: string | undefined;
-        }
-      ): BookIrKinLink => {
-        const rLife = formatDeceasedLifespan(rel).replace('Dates unknown', '');
-        return {
-          personId: rel.id,
-          displayName: cleanPersonDisplayName(rel.full_name),
-          lifespan: rLife || undefined,
-          marriageDateLabel: extra?.marriageDateLabel,
-          numeral: extra?.numeral,
-          isAdoptive: extra?.isAdoptive,
-          ...(extra?.coParentLabel ? { coParentLabel: extra.coParentLabel } : {}),
-          inScope: scopedPersonIds.has(rel.id),
-        };
-      };
+      const toKinLink = buildMinimalKinLink;
 
       const parentLinks = parents.map((p) =>
         toKinLink(p, { isAdoptive: (p.lineage_group ?? '').toLowerCase().includes('adopt') })
       );
       const spouseLinks = spouses.map((s) => {
+        if (s.is_living) {
+          return toKinLink(s, { marriageDateLabel: undefined });
+        }
         const sClean = cleanPersonDisplayName(s.full_name).toLowerCase();
         const mEv = personEvents.find(
           (e) =>
@@ -2379,11 +2454,11 @@ export async function compileBookIr(params: {
 
           const makePersonSeg = (rel: Person): BookIrStubSegment => {
             const rName = cleanPersonDisplayName(rel.full_name);
-            const rLife = formatDeceasedLifespan(rel).replace('Dates unknown', '');
+            const rLife = formatMinimalRelativeLifespan(rel);
             return {
               text: `${rName}${rLife ? ` (${rLife})` : ''}`,
-              personRefId: rel.id,
-              personInScope: scopedPersonIds.has(rel.id),
+              personRefId: rel.is_living ? undefined : rel.id,
+              personInScope: !rel.is_living && scopedPersonIds.has(rel.id),
             };
           };
 
@@ -2719,12 +2794,31 @@ export async function compileBookIr(params: {
         personIds: resolveMediaPersonIds(med),
       }));
 
+      const lineageContext = buildDossierLineageContext({
+        person,
+        genRoman,
+        familyName,
+        hasPortrait: Boolean(cameoMedia),
+        includeLiving,
+        anchor: focalAnchorCouple,
+        dossierPersonIds: scopedPersonIds,
+        parentsOf,
+        childrenOf,
+        spousesOf,
+        toKinLink: (rel) => toKinLink(rel),
+      });
+
       // Record index mentions (principal dossier + kinship appearances + married-woman maiden cross-ref)
       const idxName = buildPersonIndexName(person, lifespan, hasHomonym(person));
       recordPersonIndexMention(idxName, person.id, true);
       for (const rel of [...parents, ...spouses, ...children]) {
-        const relLife = formatDeceasedLifespan(rel);
-        recordPersonIndexMention(buildPersonIndexName(rel, relLife, hasHomonym(rel)), person.id, false);
+        const relLife = formatMinimalRelativeLifespan(rel);
+        recordPersonIndexMention(
+          buildPersonIndexName(rel, relLife, hasHomonym(rel)),
+          person.id,
+          false,
+          rel.is_living ? rel.id : undefined
+        );
       }
       if (person.sex === 'F') {
         const maidenClean = person.surname?.trim() ?? '';
@@ -2795,6 +2889,7 @@ export async function compileBookIr(params: {
           ...(siblingLinks.length > 0 ? { siblings: siblingLinks } : {}),
           ...(halfSiblingLinks.length > 0 ? { halfSiblings: halfSiblingLinks } : {}),
         },
+        ...(lineageContext ? { lineageContext } : {}),
         portraitMediaId: cameoMedia?.id,
         portraitFile: cameoMedia?.file,
         portraitCaption,
@@ -3048,8 +3143,66 @@ export async function compileBookIr(params: {
       .map(formatOverviewMilestone);
   };
 
+  // Build Tier 2 minimal living ledger for Private Family Editions ONLY (zero living entries in Public Edition)
+  const branchLabelMap = new Map<string, string>(
+    (params.siteConfig.branches ?? []).map((b) => [b.id.toLowerCase(), b.label])
+  );
+  const livingLedger: readonly BookIrLivingRelativeEntry[] | undefined =
+    includeLiving && livingScopedPeople.length > 0
+      ? livingScopedPeople
+          .map((lp) => {
+            const genNum = generationalModel.displayGenerationByPersonId.get(lp.id);
+            const genRoman = genNum !== undefined ? toRomanUpper(genNum) : undefined;
+            const birthYear =
+              typeof lp.birth_year === 'number' && Number.isFinite(lp.birth_year)
+                ? lp.birth_year
+                : extractEdtfYear(lp.birth_edtf);
+            const lpParents = parentsOf.get(lp.id) ?? [];
+            const lpSpouses = spousesOf.get(lp.id) ?? [];
+            const lpChildren = (childrenOf.get(lp.id) ?? []).toSorted((a, b) =>
+              comparePeopleChronologically(a, b, scopedSortYears)
+            );
+            const lpSibMap = new Map<string, Person>();
+            for (const par of lpParents) {
+              for (const sib of childrenOf.get(par.id) ?? []) {
+                if (sib.id !== lp.id) lpSibMap.set(sib.id, sib);
+              }
+            }
+            const lpSiblings = [...lpSibMap.values()].toSorted((a, b) =>
+              comparePeopleChronologically(a, b, scopedSortYears)
+            );
+            const lpLife = formatMinimalRelativeLifespan(lp);
+            recordPersonIndexMention(buildPersonIndexName(lp, lpLife, hasHomonym(lp)), null, false, lp.id);
+            return {
+              id: lp.id,
+              displayName: cleanPersonDisplayName(lp.full_name),
+              givenName: cleanPersonDisplayName(lp.given_name),
+              surname: lp.surname,
+              birthYear,
+              ...(genNum !== undefined ? { generationNumber: genNum } : {}),
+              ...(genRoman !== undefined ? { generationRoman: genRoman } : {}),
+              ...(lp.branch && branchLabelMap.get(lp.branch.toLowerCase())
+                ? { branchLabel: branchLabelMap.get(lp.branch.toLowerCase()) }
+                : {}),
+              parents: lpParents.map((p) => buildMinimalKinLink(p)),
+              spouses: lpSpouses.map((s) => buildMinimalKinLink(s, { marriageDateLabel: undefined })),
+              children: lpChildren.map((c, ci) =>
+                buildMinimalKinLink(c, { numeral: `${toRomanLower(ci + 1)}.` })
+              ),
+              siblings: lpSiblings.map((s) => buildMinimalKinLink(s)),
+            };
+          })
+          .toSorted(
+            (a, b) =>
+              (a.generationNumber ?? 99) - (b.generationNumber ?? 99) ||
+              a.surname.localeCompare(b.surname) ||
+              (a.birthYear ?? 9999) - (b.birthYear ?? 9999) ||
+              a.givenName.localeCompare(b.givenName)
+          )
+      : undefined;
+
   // Helper to build visual plates & index entries for either the full archive or a sliced multi-volume bucket
-  const buildVisualsForScope = (scopeIds: ReadonlySet<string>) => {
+  const buildVisualsForScope = (scopeIds: ReadonlySet<string>, includeLivingLedgerEntries = true) => {
     const subPeople =
       scopeIds.size === scopedPeople.length ? scopedPeople : scopedPeople.filter((p) => scopeIds.has(p.id));
 
@@ -3060,7 +3213,7 @@ export async function compileBookIr(params: {
     const pedSet =
       subPeople.length > 0
         ? buildAhnentafelPedigreeCharts({
-            fullPeople: rawFullPeople,
+            fullPeople: includeLiving ? [...safeFullPersonById.values()] : rawFullPeople,
             fullKinship: rawFullKinship,
             scopedPeople: subPeople,
             scopedKinship: redacted.kinship,
@@ -3131,6 +3284,7 @@ export async function compileBookIr(params: {
         letter: string;
         sortKey: string;
         principalPersonId?: string | undefined;
+        livingLedgerPersonId?: string | undefined;
         principalPlaceId?: string | undefined;
         mentioningPersonIds: Set<string>;
       }
@@ -3142,7 +3296,9 @@ export async function compileBookIr(params: {
         entry.principalPersonId && scopeIds.has(entry.principalPersonId)
           ? entry.principalPersonId
           : undefined;
-      if (!principalInScope && relevantMentions.length === 0) {
+      const livingInVol =
+        includeLivingLedgerEntries && entry.livingLedgerPersonId ? entry.livingLedgerPersonId : undefined;
+      if (!principalInScope && !livingInVol && relevantMentions.length === 0) {
         continue;
       }
       const col = resolveIndexCollationKey(entry.term, 'person');
@@ -3152,6 +3308,7 @@ export async function compileBookIr(params: {
       if (existing) {
         for (const pid of relevantMentions) existing.mentioningPersonIds.add(pid);
         if (principalInScope) existing.principalPersonId = principalInScope;
+        if (livingInVol) existing.livingLedgerPersonId = livingInVol;
       } else {
         collatedMap.set(key, {
           term: col.displayTerm,
@@ -3159,6 +3316,7 @@ export async function compileBookIr(params: {
           letter: col.letter,
           sortKey: col.sortKey,
           principalPersonId: principalInScope,
+          ...(livingInVol ? { livingLedgerPersonId: livingInVol } : {}),
           mentioningPersonIds: new Set(relevantMentions),
         });
       }
@@ -3198,6 +3356,7 @@ export async function compileBookIr(params: {
           letter: e.letter,
           sortKey: e.sortKey,
           principalPersonId: e.principalPersonId,
+          ...(e.livingLedgerPersonId ? { livingLedgerPersonId: e.livingLedgerPersonId } : {}),
           principalPlaceId: e.principalPlaceId,
           mentioningPersonIds: [...e.mentioningPersonIds],
         }));
@@ -3233,7 +3392,7 @@ export async function compileBookIr(params: {
     privacyParagraph:
       edition === 'public'
         ? `In keeping with archival privacy standards, ${pluralize(redacted.excludedLivingPeopleCount, 'living relative')} and private contemporary media have been withheld from this public edition.`
-        : 'This private family edition preserves documented records across both historic and contemporary generations for family archival stewardship.',
+        : `This private family edition includes ${pluralize(livingScopedPeople.length, 'living family member')} strictly via minimal kinship entries (name, birth year, and family ties only). No biographical essays, portraits, exact birthdates, addresses, or private contemporary events are printed for living individuals.`,
     conventionsBody:
       'Dates are standardized in genealogical day–month–year order (for example, 25 February 1924), with approximate dates denoted by c. and pre-1752 colonial entries reflecting historical parish and town records. Biographical dossiers present vital records, structured parent–spouse–child kinship blocks, continuous narrative prose, and chronological life timelines linked to numbered back-of-book endnotes.',
     gpsBody:
@@ -3241,7 +3400,9 @@ export async function compileBookIr(params: {
     inventoryRows: [
       { category: 'Documented Generations', count: totalGenerations },
       { category: 'Included Ancestors', count: scopedPeople.length },
-      { category: 'Excluded Living Individuals', count: redacted.excludedLivingPeopleCount },
+      edition === 'private'
+        ? { category: 'Living Family Connections', count: livingScopedPeople.length }
+        : { category: 'Excluded Living Individuals', count: redacted.excludedLivingPeopleCount },
       { category: 'Chronological Life Events', count: scopedEvents.length },
       { category: 'Documented Historic Localities', count: gazetteerPlaces.length },
       { category: 'Archival & Documentary Sources', count: validSourceCount },
@@ -3327,12 +3488,15 @@ export async function compileBookIr(params: {
     chapters,
     photoPlates: allPhotoPlatesBackwardCompat,
     galleryPlates,
+    livingLedger,
     baseTitle: title,
     targetPagesPerVolume: opts.targetPagesPerVolume ?? DEFAULT_TARGET_VOLUME_PAGES,
     maxPagesPerVolume: opts.maxPagesPerVolume ?? DEFAULT_MAX_VOLUME_PAGES,
     spousePairs,
-    buildVolumeVisuals: (volIds) =>
-      volIds.size === scopedPersonIds.size ? fullScopeVisuals : buildVisualsForScope(volIds),
+    buildVolumeVisuals: (volIds, isFinalVol) =>
+      volIds.size === scopedPersonIds.size && isFinalVol
+        ? fullScopeVisuals
+        : buildVisualsForScope(volIds, isFinalVol),
   });
 
   const editorialSummary = `This hardcover archival monograph preserves ${pluralize(scopedPeople.length, 'documented life', 'documented lives')} across ${pluralize(totalGenerations, 'generation')} of the ${familyName} lineage (${spanEarliest}–${latestYear}), uniting structured biographical dossiers, exhibition photographic plates, an archival migration atlas, and archival documentary provenance endnotes.`;
@@ -3360,6 +3524,7 @@ export async function compileBookIr(params: {
     privacyNotice: redacted.colophonNotice,
     stats: {
       includedPeople: scopedPeople.length,
+      includedLivingPeople: livingScopedPeople.length,
       excludedLivingPeople: redacted.excludedLivingPeopleCount,
       includedEvents: scopedEvents.length,
       includedPlaces: gazetteerPlaces.length,
@@ -3372,6 +3537,7 @@ export async function compileBookIr(params: {
     overview,
     pedigreePlatesByTrim: fullScopeVisuals.pedigreePlatesByTrim,
     migrationAtlasByTrim: fullScopeVisuals.migrationAtlasByTrim,
+    ...(livingLedger ? { livingLedger } : {}),
     indexEntries: fullScopeVisuals.indexEntries,
     volumes,
     gazetteer,
