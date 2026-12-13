@@ -377,7 +377,7 @@ export function useTreeViewportTransform(params: {
       }
     }
 
-    let right = isNarrow ? Math.max(MOBILE_ZOOM_CONTROLS_COLUMN_PX, 152) : 138;
+    let right = isNarrow ? MOBILE_ZOOM_CONTROLS_COLUMN_PX : 138;
     const ctrlEl = controlsRef?.current ?? container?.querySelector<HTMLElement>('.tree-controls') ?? null;
     if (ctrlEl) {
       const ctrlRect = ctrlEl.getBoundingClientRect();
@@ -417,8 +417,18 @@ export function useTreeViewportTransform(params: {
       return undefined;
     }
     const observer = new ResizeObserver(() => {
-      const insets = measureSafeInsets();
       const current = transformRef.current;
+      const isInteracting =
+        Boolean(
+          container &&
+            (container.classList.contains('is-dragging') || container.classList.contains('is-panning'))
+        ) || motionRafRef.current !== null;
+      if (isInteracting) {
+        notifySubscribers(current);
+        return;
+      }
+      readContainerOffset(true);
+      const insets = measureSafeInsets();
       const firstBandY = diagramLayout.genBands[0]?.y;
       if (firstBandY !== undefined) {
         const renderedFirstBandTop = firstBandY * current.zoom + current.pan.y;
@@ -458,6 +468,7 @@ export function useTreeViewportTransform(params: {
     measureSafeInsets,
     minimapRef,
     notifySubscribers,
+    readContainerOffset,
     toolbarRef,
   ]);
 

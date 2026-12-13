@@ -1,4 +1,6 @@
 /** @vitest-environment jsdom */
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import type { ArchiveBundle, ArchiveDataSource, KinloomSiteConfig, ReadingsBundle } from '@kinloom/core';
 import { compileArchive, parseKinloomConfig } from '@kinloom/core';
 import type React from 'react';
@@ -973,6 +975,500 @@ describe('TreePage canvas gestures, SourceReaderDrawer actions, and ArchivalMark
       );
       expect(searchDrawer).not.toBeNull();
       expect(document.activeElement).not.toBe(searchDrawer);
+    } finally {
+      window.matchMedia = origMatchMedia;
+    }
+  });
+
+  it('tracks touch drags started directly on a person card past 8px without firing card selection, while stationary touch taps still select', async () => {
+    const rafQueue: FrameRequestCallback[] = [];
+    const rafSpy = vi.spyOn(window, 'requestAnimationFrame').mockImplementation((cb) => {
+      rafQueue.push(cb);
+      return rafQueue.length;
+    });
+    const cancelRafSpy = vi.spyOn(window, 'cancelAnimationFrame').mockImplementation(() => {});
+    const flushRaf = (): void => {
+      while (rafQueue.length > 0) {
+        const cb = rafQueue.shift();
+        cb?.(performance.now());
+      }
+    };
+
+    try {
+      const container = mountEl(
+        <MemoryRouter initialEntries={['/tree?surface=diagram&mode=full']}>
+          <ArchiveProvider siteConfig={SITE_CONFIG} initialBundle={SAMPLE_BUNDLE}>
+            <TreePage />
+          </ArchiveProvider>
+        </MemoryRouter>
+      );
+      await flushUi();
+      await flushUi();
+
+      const mainEl = container.querySelector<HTMLElement>('main#main-content');
+      const personCard = container.querySelector<SVGGElement>('.tree-node-card[data-person-id="per_henry"]');
+      expect(mainEl).not.toBeNull();
+      expect(personCard).not.toBeNull();
+
+      const captureCalls: number[] = [];
+      const releaseCalls: number[] = [];
+      mainEl!.setPointerCapture = vi.fn((id: number) => {
+        captureCalls.push(id);
+      });
+      mainEl!.releasePointerCapture = vi.fn((id: number) => {
+        releaseCalls.push(id);
+      });
+
+      const readPan = () => ({
+        x: Number(mainEl?.getAttribute('data-pan-x') ?? '0'),
+        y: Number(mainEl?.getAttribute('data-pan-y') ?? '0'),
+      });
+
+      const startPan = readPan();
+
+      // Touch drag starting directly on .tree-node-card moves past the 8px touch threshold
+      act(() => {
+        personCard!.dispatchEvent(
+          new PointerEvent('pointerdown', {
+            pointerId: 11,
+            pointerType: 'touch',
+            clientX: 180,
+            clientY: 220,
+            bubbles: true,
+          })
+        );
+      });
+      // Capture must NOT fire before movement exceeds threshold so stationary taps keep native click targeting
+      expect(captureCalls).toEqual([]);
+      expect(mainEl?.classList.contains('is-dragging')).toBe(true);
+      expect(mainEl?.classList.contains('is-panning')).toBe(false);
+
+      act(() => {
+        window.dispatchEvent(
+          new PointerEvent('pointermove', {
+            pointerId: 11,
+            pointerType: 'touch',
+            clientX: 245,
+            clientY: 270,
+            bubbles: true,
+          })
+        );
+        flushRaf();
+      });
+
+      expect(captureCalls).toEqual([11]);
+      expect(mainEl?.classList.contains('is-panning')).toBe(true);
+      const midPan = readPan();
+      expect(midPan.x).toBeCloseTo(startPan.x + 65, 1);
+      expect(midPan.y).toBeCloseTo(startPan.y + 50, 1);
+
+      // Continuing the drag smoothly tracks further movement
+      act(() => {
+        window.dispatchEvent(
+          new PointerEvent('pointermove', {
+            pointerId: 11,
+            pointerType: 'touch',
+            clientX: 290,
+            clientY: 300,
+            bubbles: true,
+          })
+        );
+        flushRaf();
+      });
+
+      const endDragPan = readPan();
+      expect(endDragPan.x).toBeCloseTo(startPan.x + 110, 1);
+      expect(endDragPan.y).toBeCloseTo(startPan.y + 80, 1);
+
+      // Pause briefly before lifting so the drag settles without flick inertia, then verify trailing click is suppressed
+      await new Promise((resolve) => setTimeout(resolve, 75));
+      act(() => {
+        window.dispatchEvent(
+          new PointerEvent('pointerup', {
+            pointerId: 11,
+            pointerType: 'touch',
+            clientX: 290,
+            clientY: 300,
+            bubbles: true,
+          })
+        );
+        personCard!.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+      });
+      expect(releaseCalls).toEqual([11]);
+      expect(container.querySelector('aside[aria-label="Lineage focus for Henry Alder"]')).toBeNull();
+
+      // After the post-drag reset tick, a stationary touch tap selects the card cleanly
+      await flushUi();
+      act(() => {
+        personCard!.dispatchEvent(
+          new PointerEvent('pointerdown', {
+            pointerId: 12,
+            pointerType: 'touch',
+            clientX: 180,
+            clientY: 220,
+            bubbles: true,
+          })
+        );
+        window.dispatchEvent(
+          new PointerEvent('pointermove', {
+            pointerId: 12,
+            pointerType: 'touch',
+            clientX: 182,
+            clientY: 221,
+            bubbles: true,
+          })
+        );
+        window.dispatchEvent(
+          new PointerEvent('pointerup', {
+            pointerId: 12,
+            pointerType: 'touch',
+            clientX: 182,
+            clientY: 221,
+            bubbles: true,
+          })
+        );
+        personCard!.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+      });
+      await flushUi();
+
+      expect(captureCalls).toEqual([11]);
+      expect(container.querySelector('aside[aria-label="Lineage focus for Henry Alder"]')).not.toBeNull();
+    } finally {
+      rafSpy.mockRestore();
+      cancelRafSpy.mockRestore();
+    }
+  });
+
+  it('keeps two-finger pinch-zoom and double-tap zoom functional and guards ResizeObserver against mid-drag viewport jumps', async () => {
+    const origMatchMedia = window.matchMedia;
+    const origResizeObserver = globalThis.ResizeObserver;
+    const resizeCallbacks: ResizeObserverCallback[] = [];
+    class ControlledResizeObserver {
+      private readonly cb: ResizeObserverCallback;
+      constructor(cb: ResizeObserverCallback) {
+        this.cb = cb;
+        resizeCallbacks.push(cb);
+      }
+      observe(): void {}
+      unobserve(): void {}
+      disconnect(): void {}
+      trigger(): void {
+        this.cb([], this as unknown as ResizeObserver);
+      }
+    }
+    globalThis.ResizeObserver = ControlledResizeObserver as unknown as typeof ResizeObserver;
+    window.matchMedia = vi.fn().mockImplementation((query: string) => ({
+      matches: query === '(prefers-reduced-motion: reduce)',
+      media: query,
+      onchange: null,
+      addListener: vi.fn(),
+      removeListener: vi.fn(),
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      dispatchEvent: vi.fn(),
+    }));
+
+    const rafQueue: FrameRequestCallback[] = [];
+    const rafSpy = vi.spyOn(window, 'requestAnimationFrame').mockImplementation((cb) => {
+      rafQueue.push(cb);
+      return rafQueue.length;
+    });
+    const cancelRafSpy = vi.spyOn(window, 'cancelAnimationFrame').mockImplementation(() => {});
+    const flushRaf = (): void => {
+      while (rafQueue.length > 0) {
+        const cb = rafQueue.shift();
+        cb?.(performance.now());
+      }
+    };
+
+    try {
+      const container = mountEl(
+        <MemoryRouter initialEntries={['/tree?surface=diagram&mode=full']}>
+          <ArchiveProvider siteConfig={SITE_CONFIG} initialBundle={SAMPLE_BUNDLE}>
+            <TreePage />
+          </ArchiveProvider>
+        </MemoryRouter>
+      );
+      await flushUi();
+      await flushUi();
+
+      const mainEl = container.querySelector<HTMLElement>('main#main-content');
+      expect(mainEl).not.toBeNull();
+      Object.defineProperty(mainEl!, 'clientWidth', { configurable: true, value: 390 });
+      Object.defineProperty(mainEl!, 'clientHeight', { configurable: true, value: 844 });
+      mainEl!.setPointerCapture = vi.fn(() => {
+        throw new DOMException('Synthetic pointer', 'NotFoundError');
+      });
+      mainEl!.releasePointerCapture = vi.fn(() => {
+        throw new DOMException('Already released', 'NotFoundError');
+      });
+
+      const readTransform = () => ({
+        zoom: Number(mainEl?.getAttribute('data-zoom') ?? '1'),
+        panX: Number(mainEl?.getAttribute('data-pan-x') ?? '0'),
+        panY: Number(mainEl?.getAttribute('data-pan-y') ?? '0'),
+      });
+
+      // 1. Two-finger pinch-zoom starting from a 1-finger touch drag scales zoom cleanly
+      const beforePinch = readTransform();
+      act(() => {
+        mainEl!.dispatchEvent(
+          new PointerEvent('pointerdown', {
+            pointerId: 21,
+            pointerType: 'touch',
+            clientX: 120,
+            clientY: 300,
+            bubbles: true,
+          })
+        );
+        window.dispatchEvent(
+          new PointerEvent('pointermove', {
+            pointerId: 21,
+            pointerType: 'touch',
+            clientX: 135,
+            clientY: 300,
+            bubbles: true,
+          })
+        );
+        mainEl!.dispatchEvent(
+          new PointerEvent('pointerdown', {
+            pointerId: 22,
+            pointerType: 'touch',
+            clientX: 220,
+            clientY: 300,
+            bubbles: true,
+          })
+        );
+        window.dispatchEvent(
+          new PointerEvent('pointermove', {
+            pointerId: 22,
+            pointerType: 'touch',
+            clientX: 300,
+            clientY: 300,
+            bubbles: true,
+          })
+        );
+        flushRaf();
+      });
+      const afterPinch = readTransform();
+      expect(afterPinch.zoom).toBeGreaterThan(beforePinch.zoom);
+
+      // Fire ResizeObserver during active pinch/pan when panY is within [0, insets.top): pan.y must NOT jump
+      const panBeforeResize = readTransform().panY;
+      act(() => {
+        for (const cb of resizeCallbacks) {
+          cb([], {} as ResizeObserver);
+        }
+      });
+      expect(readTransform().panY).toBe(panBeforeResize);
+
+      // Also test active 1-finger drag with panY inside [0, insets.top) while ResizeObserver fires
+      act(() => {
+        window.dispatchEvent(
+          new PointerEvent('pointerup', {
+            pointerId: 22,
+            pointerType: 'touch',
+            clientX: 300,
+            clientY: 300,
+            bubbles: true,
+          })
+        );
+        window.dispatchEvent(
+          new PointerEvent('pointerup', {
+            pointerId: 21,
+            pointerType: 'touch',
+            clientX: 135,
+            clientY: 300,
+            bubbles: true,
+          })
+        );
+      });
+      await flushUi();
+
+      // Drag so panY lands near 10 (between 0 and insets.top = 116) while still holding the pointer down
+      const preDrag = readTransform();
+      act(() => {
+        mainEl!.dispatchEvent(
+          new PointerEvent('pointerdown', {
+            pointerId: 25,
+            pointerType: 'touch',
+            clientX: 160,
+            clientY: 200,
+            bubbles: true,
+          })
+        );
+        window.dispatchEvent(
+          new PointerEvent('pointermove', {
+            pointerId: 25,
+            pointerType: 'touch',
+            clientX: 160,
+            clientY: 200 + (10 - preDrag.panY),
+            bubbles: true,
+          })
+        );
+        flushRaf();
+      });
+      const heldPanY = readTransform().panY;
+      act(() => {
+        for (const cb of resizeCallbacks) {
+          cb([], {} as ResizeObserver);
+        }
+      });
+      expect(readTransform().panY).toBe(heldPanY);
+
+      act(() => {
+        window.dispatchEvent(
+          new PointerEvent('pointerup', {
+            pointerId: 25,
+            pointerType: 'touch',
+            clientX: 160,
+            clientY: 200 + (10 - preDrag.panY),
+            bubbles: true,
+          })
+        );
+      });
+      await flushUi();
+
+      // 2. Double-tap on empty canvas toggles zoom
+      const zoomBeforeDoubleTap = readTransform().zoom;
+      act(() => {
+        mainEl!.dispatchEvent(
+          new PointerEvent('pointerdown', {
+            pointerId: 31,
+            pointerType: 'touch',
+            clientX: 160,
+            clientY: 340,
+            bubbles: true,
+          })
+        );
+        window.dispatchEvent(
+          new PointerEvent('pointerup', {
+            pointerId: 31,
+            pointerType: 'touch',
+            clientX: 160,
+            clientY: 340,
+            bubbles: true,
+          })
+        );
+        mainEl!.dispatchEvent(
+          new PointerEvent('pointerdown', {
+            pointerId: 32,
+            pointerType: 'touch',
+            clientX: 162,
+            clientY: 341,
+            bubbles: true,
+          })
+        );
+        window.dispatchEvent(
+          new PointerEvent('pointerup', {
+            pointerId: 32,
+            pointerType: 'touch',
+            clientX: 162,
+            clientY: 341,
+            bubbles: true,
+          })
+        );
+      });
+      expect(readTransform().zoom).not.toBe(zoomBeforeDoubleTap);
+    } finally {
+      window.matchMedia = origMatchMedia;
+      globalThis.ResizeObserver = origResizeObserver;
+      rafSpy.mockRestore();
+      cancelRafSpy.mockRestore();
+    }
+  });
+
+  it('hides the 4-arrow D-pad on mobile CSS, keeps .tree-controls non-blocking around buttons, and reclaims mobile right safe inset', async () => {
+    const origMatchMedia = window.matchMedia;
+    window.matchMedia = vi.fn().mockImplementation((query: string) => ({
+      matches: query === '(prefers-reduced-motion: reduce)',
+      media: query,
+      onchange: null,
+      addListener: vi.fn(),
+      removeListener: vi.fn(),
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      dispatchEvent: vi.fn(),
+    }));
+
+    try {
+      const primitivesCss = readFileSync(
+        join(process.cwd(), 'packages/ui/src/components/CanvasSurfacePrimitives.module.css'),
+        'utf8'
+      );
+      const treeCanvasCss = readFileSync(
+        join(process.cwd(), 'packages/ui/src/components/tree/TreeCanvas.module.css'),
+        'utf8'
+      );
+
+      // Wrapper containers let canvas touches pass through; only interactive buttons capture pointer events
+      expect(primitivesCss).toMatch(/\.tree-controls\s*\{[^}]*pointer-events:\s*none;/s);
+      expect(primitivesCss).toMatch(/\.canvas-pan-pad\s*\{[^}]*pointer-events:\s*none;/s);
+      expect(primitivesCss).toMatch(
+        /\.tree-controls\s*:global\(\.pill-btn\)\s*\{[^}]*pointer-events:\s*auto;/s
+      );
+
+      // Mobile portrait and landscape hide the 4-arrow D-pad completely
+      const mobileBlock = primitivesCss.slice(primitivesCss.indexOf('@media (max-width: 768px)'));
+      expect(mobileBlock).toMatch(/\.canvas-pan-pad\s*\{\s*display:\s*none;\s*\}/);
+      expect(primitivesCss).toMatch(
+        /@media \(pointer: coarse\) and \(max-height: 500px\)\s*\{\s*\.canvas-pan-pad\s*\{\s*display:\s*none;\s*\}\s*\}/
+      );
+
+      // Panning CSS keeps cursor feedback without stripping pointer-events from touched cards
+      const panningRuleMatch = treeCanvasCss.match(
+        /:global\(\.tree-page\.is-panning\)\s+\.tree-canvas\s+:global\(\.tree-node-card\)[^}]*\}/
+      );
+      expect(panningRuleMatch).not.toBeNull();
+      expect(panningRuleMatch![0]).not.toContain('pointer-events: none');
+
+      // Mobile Fit transform uses reclaimed 58px/64px right inset instead of legacy 152px D-pad reserve
+      const container = mountEl(
+        <MemoryRouter initialEntries={['/tree?surface=diagram&mode=full']}>
+          <ArchiveProvider siteConfig={SITE_CONFIG} initialBundle={SAMPLE_BUNDLE}>
+            <TreePage />
+          </ArchiveProvider>
+        </MemoryRouter>
+      );
+      await flushUi();
+      await flushUi();
+
+      const mainEl = container.querySelector<HTMLElement>('main#main-content');
+      const controlsEl = container.querySelector<HTMLElement>('.tree-controls');
+      const stageEl = container.querySelector<HTMLElement>('.tree-stage');
+      expect(mainEl).not.toBeNull();
+      expect(controlsEl).not.toBeNull();
+      expect(stageEl).not.toBeNull();
+
+      Object.defineProperty(mainEl!, 'clientWidth', { configurable: true, value: 390 });
+      Object.defineProperty(mainEl!, 'clientHeight', { configurable: true, value: 844 });
+      controlsEl!.getBoundingClientRect = () =>
+        ({
+          width: 44,
+          height: 224,
+          top: 606,
+          left: 336,
+          right: 380,
+          bottom: 830,
+          x: 336,
+          y: 606,
+          toJSON: () => ({}),
+        }) as DOMRect;
+
+      const fitBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(
+        (b) => b.textContent?.trim() === 'Fit'
+      );
+      expect(fitBtn).toBeDefined();
+      act(() => {
+        fitBtn?.click();
+      });
+
+      const zoom = Number(mainEl!.getAttribute('data-zoom') ?? '0');
+      const stageW = Number.parseFloat(stageEl!.style.width);
+      // With reclaimed right inset (44 + 20 = 64px), safeW = 390 - 12 - 64 = 314px.
+      // Legacy 152px reserve gave safeW = 390 - 12 - 152 = 226px (zoom would be capped at 226 / stageW).
+      const legacyMaxZoom = 226 / stageW;
+      expect(zoom).toBeGreaterThan(legacyMaxZoom);
     } finally {
       window.matchMedia = origMatchMedia;
     }

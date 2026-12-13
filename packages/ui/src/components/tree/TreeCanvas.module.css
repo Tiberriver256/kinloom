@@ -43,7 +43,6 @@
 
 :global(.tree-page.is-panning) .tree-canvas :global(.tree-node-card),
 :global(.tree-page.is-panning) .tree-canvas :global(.tree-diagram-sibling-btn) {
-  pointer-events: none;
   cursor: grabbing;
 }
 

@@ -101,6 +101,7 @@ html:global(.tree-viewport-lock) body {
 
 :global(.tree-page.is-panning) :global(.tree-toolbar-shell),
 :global(.tree-page.is-panning) :global(.tree-controls),
+:global(.tree-page.is-panning) :global(.tree-controls) :global(.pill-btn),
 :global(.tree-page.is-panning) .tree-minimap,
 :global(.tree-page.is-panning) :global(.tree-popover) {
   pointer-events: none;

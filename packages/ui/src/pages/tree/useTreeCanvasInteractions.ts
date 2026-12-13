@@ -72,6 +72,34 @@ export function useTreeCanvasInteractions({
   const pinchReleaseAtRef = useRef(0);
   const lastCanvasTapRef = useRef<{ x: number; y: number; t: number } | null>(null);
   const didDragMoveRef = useRef(false);
+  const capturedPointerIdRef = useRef<number | null>(null);
+  const dragResetTimerRef = useRef<number | null>(null);
+
+  const releaseCapturedPointer = useCallback(
+    (pointerId?: number): void => {
+      const activeId = capturedPointerIdRef.current;
+      if (activeId === null || (pointerId !== undefined && activeId !== pointerId)) {
+        return;
+      }
+      capturedPointerIdRef.current = null;
+      const el = containerRef.current;
+      if (el && typeof el.releasePointerCapture === 'function') {
+        try {
+          el.releasePointerCapture(activeId);
+        } catch {
+          // Pointer capture may already be released by the browser on pointerup/pointercancel.
+        }
+      }
+    },
+    [containerRef]
+  );
+
+  const clearDragResetTimer = useCallback((): void => {
+    if (dragResetTimerRef.current !== null) {
+      window.clearTimeout(dragResetTimerRef.current);
+      dragResetTimerRef.current = null;
+    }
+  }, []);
 
   const setDraggingState = useCallback(
     (dragging: boolean, panning: boolean): void => {
@@ -86,12 +114,14 @@ export function useTreeCanvasInteractions({
   );
 
   const resetActiveGesture = useCallback((): void => {
+    releaseCapturedPointer();
+    clearDragResetTimer();
     activePointersRef.current.clear();
     dragStartRef.current = null;
     pinchStartRef.current = null;
     velocitySamplesRef.current = [];
     setDraggingState(false, false);
-  }, [setDraggingState]);
+  }, [clearDragResetTimer, releaseCapturedPointer, setDraggingState]);
 
   useEffect(() => {
     const el = containerRef.current;
@@ -146,6 +176,7 @@ export function useTreeCanvasInteractions({
         return;
       }
       const wasFastCoasting = inertiaSpeedRef.current > 0.15;
+      clearDragResetTimer();
       cancelMotion();
 
       const offset = readContainerOffset(true);
@@ -169,6 +200,7 @@ export function useTreeCanvasInteractions({
         };
         pinchStartRef.current = null;
       } else if (activePointersRef.current.size === 2) {
+        releaseCapturedPointer();
         didDragMoveRef.current = true;
         lastCanvasTapRef.current = null;
         velocitySamplesRef.current = [];
@@ -185,7 +217,17 @@ export function useTreeCanvasInteractions({
         markZooming();
       }
     },
-    [surface, inertiaSpeedRef, transformRef, cancelMotion, markZooming, readContainerOffset, setDraggingState]
+    [
+      surface,
+      inertiaSpeedRef,
+      transformRef,
+      cancelMotion,
+      clearDragResetTimer,
+      markZooming,
+      readContainerOffset,
+      releaseCapturedPointer,
+      setDraggingState,
+    ]
   );
 
   const handlePointerMoveNative = useCallback(
@@ -240,6 +282,15 @@ export function useTreeCanvasInteractions({
         if (!didDragMoveRef.current && isDragMovement(dx, dy, threshold)) {
           didDragMoveRef.current = true;
           setDraggingState(true, true);
+          const el = containerRef.current;
+          if (el && typeof el.setPointerCapture === 'function') {
+            try {
+              el.setPointerCapture(e.pointerId);
+              capturedPointerIdRef.current = e.pointerId;
+            } catch {
+              // Synthetic pointer events in tests or ended pointers cannot be captured.
+            }
+          }
           window.dispatchEvent(new CustomEvent('kinloom:canvas-interact'));
         }
 
@@ -264,6 +315,7 @@ export function useTreeCanvasInteractions({
     },
     [
       surface,
+      containerRef,
       containerRectRef,
       transformRef,
       clampTransform,
@@ -278,6 +330,7 @@ export function useTreeCanvasInteractions({
       if (!activePointersRef.current.has(e.pointerId)) {
         return;
       }
+      releaseCapturedPointer(e.pointerId);
       const wasPinch = activePointersRef.current.size >= 2;
       const releasePt = activePointersRef.current.get(e.pointerId);
       const isCancel = e.type === 'pointercancel';
@@ -355,12 +408,22 @@ export function useTreeCanvasInteractions({
           }
         }
 
-        window.setTimeout(() => {
+        clearDragResetTimer();
+        dragResetTimerRef.current = window.setTimeout(() => {
+          dragResetTimerRef.current = null;
           didDragMoveRef.current = false;
         }, 0);
       }
     },
-    [transformRef, animateToTransform, computeFitTransform, setDraggingState, startInertia]
+    [
+      transformRef,
+      animateToTransform,
+      clearDragResetTimer,
+      computeFitTransform,
+      releaseCapturedPointer,
+      setDraggingState,
+      startInertia,
+    ]
   );
 
   useEffect(() => {
