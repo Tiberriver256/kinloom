@@ -1,0 +1,1256 @@
+import type { BookIrPersonDossier, BookIrVolume } from '@kinloom/core';
+import type { BookTrimPresetId } from './types.js';
+import { resolveTrimLayout, type TrimLayoutConfig } from './typstEmitter.js';
+
+export interface BboxWord {
+  readonly xMin: number;
+  readonly yMin: number;
+  readonly xMax: number;
+  readonly yMax: number;
+  readonly text: string;
+}
+
+export interface BboxLine {
+  readonly xMin: number;
+  readonly yMin: number;
+  readonly xMax: number;
+  readonly yMax: number;
+  readonly words: readonly BboxWord[];
+  readonly text: string;
+}
+
+export interface BboxPage {
+  readonly physicalPage: number;
+  readonly widthPt: number;
+  readonly heightPt: number;
+  readonly lines: readonly BboxLine[];
+}
+
+export type LayoutProbeKind =
+  | 'dossier-opener-start'
+  | 'dossier-opener-rail-end'
+  | 'dossier-opener-main-end'
+  | 'dossier-cont-prose-start'
+  | 'dossier-cont-prose-end'
+  | 'dossier-events-start'
+  | 'dossier-events-end'
+  | 'dossier-stub-start'
+  | 'dossier-stub-end'
+  | 'dossier-end'
+  | 'subheading'
+  | 'exhibit'
+  | 'page-section';
+
+export interface LayoutProbeEntry {
+  readonly kind: LayoutProbeKind;
+  readonly physPage: number;
+  readonly bodyPage: number;
+  readonly xPt: number;
+  readonly yPt: number;
+  readonly id?: string | undefined;
+  readonly name?: string | undefined;
+  readonly text?: string | undefined;
+  readonly section?: string | undefined;
+  readonly cols?: number | undefined;
+  readonly pageIdx?: number | undefined;
+  readonly totalPages?: number | undefined;
+  readonly figNum?: number | undefined;
+  readonly variant?: string | undefined;
+}
+
+export type PageLayoutRole =
+  | 'front-matter'
+  | 'chapter-opener'
+  | 'dossier-opener'
+  | 'dossier-opener-spill'
+  | 'dossier-continuation-intermediate'
+  | 'dossier-continuation-final'
+  | 'dossier-events-intermediate'
+  | 'dossier-events-final'
+  | 'plates'
+  | 'gazetteer-intermediate'
+  | 'gazetteer-final'
+  | 'endnotes-intermediate'
+  | 'endnotes-final'
+  | 'index-intermediate'
+  | 'index-final'
+  | 'atlas'
+  | 'colophon'
+  | 'ledger-pad'
+  | 'blank-verso'
+  | 'other';
+
+export interface PageLayoutMetrics {
+  readonly physicalPage: number;
+  readonly pageWidthPt: number;
+  readonly pageHeightPt: number;
+  readonly role: PageLayoutRole;
+  readonly ownerId?: string | undefined;
+  readonly ownerName?: string | undefined;
+  readonly contentTopPt: number;
+  readonly contentBottomPt: number;
+  readonly contentLeftPt: number;
+  readonly contentRightPt: number;
+  readonly inkMinY: number | null;
+  readonly inkMaxY: number | null;
+  readonly verticalFillRatio: number;
+  readonly bottomWhitespaceRatio: number;
+  readonly columnCount: 1 | 2 | 3;
+  readonly columnLineCounts: readonly number[];
+  readonly columnBottomYs: readonly number[];
+  readonly columnBalanceRatio: number | null;
+  readonly bodyLineCount: number;
+  readonly proseLineCount: number;
+  readonly marginBleedCount: number;
+  readonly bboxOverlapCount: number;
+  readonly strandedHeadingCount: number;
+  readonly isEmptyContinuedPage: boolean;
+}
+
+export type LayoutViolationCode =
+  | 'OPENER_SPILL'
+  | 'SPARSE_INTERMEDIATE_PAGE'
+  | 'ORPHAN_PROSE_PAGE'
+  | 'STRANDED_HEADING'
+  | 'EMPTY_CONTINUED_PAGE'
+  | 'MARGIN_BLEED'
+  | 'BBOX_OVERLAP'
+  | 'TEXT_CONSERVATION_MISSING'
+  | 'TEXT_CONSERVATION_DUPLICATE';
+
+export interface LayoutLintViolation {
+  readonly code: LayoutViolationCode;
+  readonly severity: 'error' | 'warning';
+  readonly physicalPage: number;
+  readonly ownerId?: string | undefined;
+  readonly ownerName?: string | undefined;
+  readonly message: string;
+  readonly measured: Readonly<Record<string, number | string>>;
+}
+
+export interface DossierLayoutSpan {
+  readonly id: string;
+  readonly name: string;
+  readonly openerStartPage: number;
+  readonly openerRailEndPage: number;
+  readonly openerMainEndPage: number;
+  readonly openerEndPage: number;
+  readonly openerSpilled: boolean;
+  readonly proseStartPage: number | null;
+  readonly proseEndPage: number | null;
+  readonly eventsStartPage: number | null;
+  readonly eventsEndPage: number | null;
+  readonly stubStartPage: number | null;
+  readonly stubEndPage: number | null;
+  readonly dossierEndPage: number;
+  readonly continuationCols: 1 | 2;
+}
+
+export interface LayoutLintThresholds {
+  /** Minimum vertical fill ratio on intermediate continuation pages (default 0.78 -> <= 22% bottom whitespace). */
+  readonly minIntermediateFillRatio?: number | undefined;
+  /** Minimum body lines on a prose continuation page without events/stub/exhibits (default 8). */
+  readonly minProseContinuationLines?: number | undefined;
+  /** Bottom band percentage where a heading with zero following body lines is considered stranded (default 0.08). */
+  readonly strandedHeadingBottomBand?: number | undefined;
+  /** Margin bleed tolerance in points (default 5.5pt for italic overhangs and dropcaps). */
+  readonly marginTolerancePt?: number | undefined;
+}
+
+export interface LayoutScorecard {
+  readonly trimPreset: BookTrimPresetId;
+  readonly totalPages: number;
+  readonly dossierCount: number;
+  readonly openerSpills: number;
+  readonly sparseIntermediatePages: number;
+  readonly orphanProsePages: number;
+  readonly emptyContinuedPages: number;
+  readonly intermediatePageCount: number;
+  readonly minIntermediateFillRatio: number | null;
+  readonly p10IntermediateFillRatio: number | null;
+  readonly p50IntermediateFillRatio: number | null;
+  readonly maxIntermediateBottomWhitespacePct: number | null;
+  readonly marginBleeds: number;
+  readonly bboxOverlaps: number;
+  readonly strandedHeadings: number;
+  readonly textConservationOk: boolean;
+  readonly missingParagraphCount: number;
+  readonly duplicateParagraphCount: number;
+  readonly errorCount: number;
+  readonly warningCount: number;
+  readonly passed: boolean;
+  readonly violations: readonly LayoutLintViolation[];
+  readonly dossiers: readonly DossierLayoutSpan[];
+  readonly pages: readonly PageLayoutMetrics[];
+}
+
+export interface AnalyzeRenderedPdfLayoutInput {
+  readonly bboxLayoutXml: string;
+  readonly layoutProbes: unknown;
+  readonly trimPreset: BookTrimPresetId;
+  readonly actualPageCount?: number | undefined;
+  readonly expectedVolume?: BookIrVolume | undefined;
+  readonly thresholds?: LayoutLintThresholds | undefined;
+}
+
+function unescapeXmlEntities(raw: string): string {
+  return raw
+    .replaceAll('&amp;', '&')
+    .replaceAll('&lt;', '<')
+    .replaceAll('&gt;', '>')
+    .replaceAll('&quot;', '"')
+    .replaceAll('&apos;', "'")
+    .replaceAll('&#39;', "'")
+    .replace(/&#x([0-9a-fA-F]+);/g, (_m, hex: string) => String.fromCodePoint(Number.parseInt(hex, 16)))
+    .replace(/&#(\d+);/g, (_m, dec: string) => String.fromCodePoint(Number.parseInt(dec, 10)));
+}
+
+function parseAttrNumber(attrs: string, name: string): number {
+  const re = new RegExp(`\\b${name}="([^"]+)"`);
+  const match = re.exec(attrs);
+  if (!match?.[1]) return 0;
+  const parsed = Number.parseFloat(match[1]);
+  return Number.isFinite(parsed) ? parsed : 0;
+}
+
+/**
+ * Parses Poppler `pdftotext -bbox-layout` XHTML output into per-page lines and word bounding boxes.
+ */
+export function parsePdftotextBboxLayout(xml: string): readonly BboxPage[] {
+  const pages: BboxPage[] = [];
+  const pageRe = /<page\b([^>]*)>([\s\S]*?)<\/page>/g;
+  let pageMatch: RegExpExecArray | null = pageRe.exec(xml);
+  let physicalPage = 0;
+
+  while (pageMatch !== null) {
+    physicalPage += 1;
+    const pageAttrs = pageMatch[1] ?? '';
+    const pageBody = pageMatch[2] ?? '';
+    const widthPt = parseAttrNumber(pageAttrs, 'width');
+    const heightPt = parseAttrNumber(pageAttrs, 'height');
+
+    const lines: BboxLine[] = [];
+    const lineRe = /<line\b([^>]*)>([\s\S]*?)<\/line>/g;
+    let lineMatch: RegExpExecArray | null = lineRe.exec(pageBody);
+
+    while (lineMatch !== null) {
+      const lineAttrs = lineMatch[1] ?? '';
+      const lineBody = lineMatch[2] ?? '';
+      const words: BboxWord[] = [];
+      const wordRe = /<word\b([^>]*)>([\s\S]*?)<\/word>/g;
+      let wordMatch: RegExpExecArray | null = wordRe.exec(lineBody);
+
+      while (wordMatch !== null) {
+        const wAttrs = wordMatch[1] ?? '';
+        const wText = unescapeXmlEntities(wordMatch[2] ?? '');
+        if (wText.length > 0) {
+          words.push({
+            xMin: parseAttrNumber(wAttrs, 'xMin'),
+            yMin: parseAttrNumber(wAttrs, 'yMin'),
+            xMax: parseAttrNumber(wAttrs, 'xMax'),
+            yMax: parseAttrNumber(wAttrs, 'yMax'),
+            text: wText,
+          });
+        }
+        wordMatch = wordRe.exec(lineBody);
+      }
+
+      if (words.length > 0) {
+        lines.push({
+          xMin: parseAttrNumber(lineAttrs, 'xMin'),
+          yMin: parseAttrNumber(lineAttrs, 'yMin'),
+          xMax: parseAttrNumber(lineAttrs, 'xMax'),
+          yMax: parseAttrNumber(lineAttrs, 'yMax'),
+          words,
+          text: words.map((w) => w.text).join(' '),
+        });
+      }
+      lineMatch = lineRe.exec(pageBody);
+    }
+
+    pages.push({ physicalPage, widthPt, heightPt, lines });
+    pageMatch = pageRe.exec(xml);
+  }
+
+  return pages;
+}
+
+const VALID_PROBE_KINDS = new Set<string>([
+  'dossier-opener-start',
+  'dossier-opener-rail-end',
+  'dossier-opener-main-end',
+  'dossier-cont-prose-start',
+  'dossier-cont-prose-end',
+  'dossier-events-start',
+  'dossier-events-end',
+  'dossier-stub-start',
+  'dossier-stub-end',
+  'dossier-end',
+  'subheading',
+  'exhibit',
+  'page-section',
+]);
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null;
+}
+
+function readOptionalString(rec: Record<string, unknown>, key: string): string | undefined {
+  const val = rec[key];
+  return typeof val === 'string' ? val : undefined;
+}
+
+function readOptionalNumber(rec: Record<string, unknown>, key: string): number | undefined {
+  const val = rec[key];
+  return typeof val === 'number' && Number.isFinite(val) ? val : undefined;
+}
+
+/**
+ * Parses the JSON payload from `<kinloom-layout-report>` emitted by Typst 0.15+.
+ */
+export function parseTypstLayoutProbes(raw: unknown): readonly LayoutProbeEntry[] {
+  if (!Array.isArray(raw)) {
+    return [];
+  }
+  const out: LayoutProbeEntry[] = [];
+  for (const item of raw) {
+    if (!isRecord(item)) continue;
+    const val = item['val'];
+    if (!isRecord(val)) continue;
+    const kind = val['kind'];
+    if (typeof kind !== 'string' || !VALID_PROBE_KINDS.has(kind)) continue;
+    const physPage = readOptionalNumber(item, 'physPage');
+    const bodyPage = readOptionalNumber(item, 'bodyPage') ?? physPage ?? 0;
+    const xPt = readOptionalNumber(item, 'xPt') ?? 0;
+    const yPt = readOptionalNumber(item, 'yPt') ?? 0;
+    if (!physPage || physPage < 1) continue;
+
+    out.push({
+      kind: kind as LayoutProbeKind,
+      physPage,
+      bodyPage,
+      xPt,
+      yPt,
+      id: readOptionalString(val, 'id'),
+      name: readOptionalString(val, 'name'),
+      text: readOptionalString(val, 'text'),
+      section: readOptionalString(val, 'section'),
+      cols: readOptionalNumber(val, 'cols'),
+      pageIdx: readOptionalNumber(val, 'pageIdx'),
+      totalPages: readOptionalNumber(val, 'totalPages'),
+      figNum: readOptionalNumber(val, 'figNum'),
+      variant: readOptionalString(val, 'variant'),
+    });
+  }
+  return out;
+}
+
+function isIntermediateRole(role: PageLayoutRole): boolean {
+  return (
+    role === 'dossier-continuation-intermediate' ||
+    role === 'dossier-events-intermediate' ||
+    role === 'gazetteer-intermediate' ||
+    role === 'endnotes-intermediate' ||
+    role === 'index-intermediate'
+  );
+}
+
+function normalizeTokensForConservation(raw: string): readonly string[] {
+  const normalized = raw
+    .normalize('NFKD')
+    .replaceAll('\u00AD', '')
+    .replaceAll('\u2060', '')
+    .replaceAll('\u2009', ' ')
+    .replaceAll('\u00A0', ' ')
+    .replaceAll('\u2011', '-')
+    .replaceAll('\uFB01', 'fi')
+    .replaceAll('\uFB02', 'fl')
+    .replaceAll('\uFB00', 'ff')
+    .replaceAll('\uFB03', 'ffi')
+    .replaceAll('\uFB04', 'ffl')
+    .replace(/[\u2018\u2019\u201C\u201D'"`]/g, '')
+    .replace(/\[[0-9,\s–—-]+\]/g, ' ')
+    .replace(/\(See Fig\.\s*\d+\.?\)/gi, ' ')
+    .replace(/[–—-]/g, ' ')
+    .replace(/[^\p{L}\s]/gu, ' ')
+    .toLowerCase()
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!normalized) return [];
+  return normalized.split(' ').filter((w) => w.length >= 2);
+}
+
+function joinLineWithoutHyphenBreak(line: BboxLine): string {
+  // Drop tiny superscript citation tokens (digits/commas/dashes) and dropcap single-letter glyphs
+  const kept = line.words.filter((w) => {
+    const h = w.yMax - w.yMin;
+    const t = w.text.trim();
+    if (h < 8.5 && /^[\d,–—.\-\s]+$/.test(t)) {
+      return false;
+    }
+    return true;
+  });
+  return kept.map((w) => w.text).join(' ');
+}
+
+function extractBodyTextForConservation(
+  pages: readonly BboxPage[],
+  startPage: number,
+  endPage: number,
+  layout: TrimLayoutConfig
+): string {
+  const contentTopPt = layout.topMarginIn * 72;
+  const contentBottomPt = (layout.pageHeightIn - layout.bottomMarginIn) * 72;
+  const chunks: string[] = [];
+
+  for (const page of pages) {
+    if (page.physicalPage < startPage || page.physicalPage > endPage) continue;
+    const isMultiColPage = page.physicalPage > startPage && layout.continuationCols === 2;
+    const isRecto = page.physicalPage % 2 === 1;
+    const contentLeftPt = (isRecto ? layout.innerMarginIn : layout.outerMarginIn) * 72;
+    const contentRightPt =
+      (layout.pageWidthIn - (isRecto ? layout.outerMarginIn : layout.innerMarginIn)) * 72;
+    const midX = (contentLeftPt + contentRightPt) / 2;
+
+    const bodyLines = page.lines.filter((ln) => ln.yMax > contentTopPt - 2 && ln.yMin < contentBottomPt + 2);
+    if (isMultiColPage) {
+      const leftLines: BboxLine[] = [];
+      const rightLines: BboxLine[] = [];
+      const fullLines: BboxLine[] = [];
+      for (const ln of bodyLines) {
+        if (ln.xMax <= midX + 8) {
+          leftLines.push(ln);
+        } else if (ln.xMin >= midX - 8) {
+          rightLines.push(ln);
+        } else {
+          fullLines.push(ln);
+        }
+      }
+      const ordered = [...fullLines, ...leftLines, ...rightLines];
+      for (const ln of ordered) {
+        chunks.push(joinLineWithoutHyphenBreak(ln));
+      }
+    } else {
+      for (const ln of bodyLines) {
+        chunks.push(joinLineWithoutHyphenBreak(ln));
+      }
+    }
+  }
+
+  // Rejoin end-of-line hyphenated words (ASCII '-', Unicode hyphen '\u2010', non-breaking '\u2011', soft hyphen '\u00AD')
+  const rejoined = chunks.join('\n').replace(/(\p{L})[-\u00AD\u2010\u2011]\s*\n\s*(\p{L})/gu, '$1$2');
+  return normalizeTokensForConservation(rejoined).join(' ');
+}
+
+function extractParagraphWords(plainText: string): readonly string[] {
+  return normalizeTokensForConservation(plainText);
+}
+
+function countOccurrences(haystack: string, needle: string): number {
+  if (!needle) return 0;
+  let count = 0;
+  let idx = 0;
+  while (idx <= haystack.length - needle.length) {
+    const found = haystack.indexOf(needle, idx);
+    if (found < 0) break;
+    count += 1;
+    idx = found + Math.max(1, Math.floor(needle.length / 2));
+  }
+  return count;
+}
+
+function percentile(sorted: readonly number[], p: number): number | null {
+  if (sorted.length === 0) return null;
+  const idx = Math.min(sorted.length - 1, Math.max(0, Math.floor(p * (sorted.length - 1))));
+  return sorted[idx] ?? null;
+}
+
+function round4(n: number): number {
+  return Math.round(n * 10_000) / 10_000;
+}
+
+function buildDossierSpans(probes: readonly LayoutProbeEntry[]): readonly DossierLayoutSpan[] {
+  const byId = new Map<
+    string,
+    {
+      id: string;
+      name: string;
+      openerStartPage: number;
+      openerRailEndPage: number;
+      openerMainEndPage: number;
+      proseStartPage: number | null;
+      proseEndPage: number | null;
+      eventsStartPage: number | null;
+      eventsEndPage: number | null;
+      stubStartPage: number | null;
+      stubEndPage: number | null;
+      dossierEndPage: number;
+      continuationCols: 1 | 2;
+    }
+  >();
+
+  for (const p of probes) {
+    if (!p.id) continue;
+    if (p.kind === 'dossier-opener-start') {
+      byId.set(p.id, {
+        id: p.id,
+        name: p.name ?? p.id,
+        openerStartPage: p.physPage,
+        openerRailEndPage: p.physPage,
+        openerMainEndPage: p.physPage,
+        proseStartPage: null,
+        proseEndPage: null,
+        eventsStartPage: null,
+        eventsEndPage: null,
+        stubStartPage: null,
+        stubEndPage: null,
+        dossierEndPage: p.physPage,
+        continuationCols: 2,
+      });
+      continue;
+    }
+    const rec = byId.get(p.id);
+    if (!rec) continue;
+    if (p.kind === 'dossier-opener-rail-end') {
+      rec.openerRailEndPage = Math.max(rec.openerRailEndPage, p.physPage);
+    } else if (p.kind === 'dossier-opener-main-end') {
+      rec.openerMainEndPage = Math.max(rec.openerMainEndPage, p.physPage);
+    } else if (p.kind === 'dossier-cont-prose-start') {
+      rec.proseStartPage =
+        rec.proseStartPage === null ? p.physPage : Math.min(rec.proseStartPage, p.physPage);
+      if (p.cols === 1 || p.cols === 2) {
+        rec.continuationCols = p.cols;
+      }
+    } else if (p.kind === 'dossier-cont-prose-end') {
+      rec.proseEndPage = rec.proseEndPage === null ? p.physPage : Math.max(rec.proseEndPage, p.physPage);
+    } else if (p.kind === 'dossier-events-start') {
+      rec.eventsStartPage =
+        rec.eventsStartPage === null ? p.physPage : Math.min(rec.eventsStartPage, p.physPage);
+    } else if (p.kind === 'dossier-events-end') {
+      rec.eventsEndPage = rec.eventsEndPage === null ? p.physPage : Math.max(rec.eventsEndPage, p.physPage);
+    } else if (p.kind === 'dossier-stub-start') {
+      rec.stubStartPage = rec.stubStartPage === null ? p.physPage : Math.min(rec.stubStartPage, p.physPage);
+    } else if (p.kind === 'dossier-stub-end') {
+      rec.stubEndPage = rec.stubEndPage === null ? p.physPage : Math.max(rec.stubEndPage, p.physPage);
+    } else if (p.kind === 'dossier-end') {
+      rec.dossierEndPage = Math.max(rec.dossierEndPage, p.physPage);
+    }
+  }
+
+  return [...byId.values()].map((rec) => {
+    const openerEndPage = Math.max(rec.openerStartPage, rec.openerRailEndPage, rec.openerMainEndPage);
+    return {
+      ...rec,
+      openerEndPage,
+      openerSpilled: openerEndPage > rec.openerStartPage,
+    };
+  });
+}
+
+function isBannerLikeLine(line: BboxLine, contentTopPt: number, contentWidthPt: number): boolean {
+  if (line.yMin > contentTopPt + 38) return false;
+  if (/\(continued\)/i.test(line.text)) return true;
+  if (/Generation\s+[IVXLCDM]+/i.test(line.text) && line.xMax - line.xMin > contentWidthPt * 0.5) {
+    return true;
+  }
+  return false;
+}
+
+/**
+ * Evaluates exact rendered-PDF layout metrics and quantitative editorial invariants from
+ * `pdftotext -bbox-layout` output and `<kinloom-layout-report>` probes.
+ */
+export function analyzeRenderedPdfLayout(input: AnalyzeRenderedPdfLayoutInput): LayoutScorecard {
+  const bboxPages = parsePdftotextBboxLayout(input.bboxLayoutXml);
+  const probes = parseTypstLayoutProbes(input.layoutProbes);
+  const totalPages = bboxPages.length;
+  const layout = resolveTrimLayout(input.trimPreset, input.actualPageCount ?? totalPages);
+
+  const minIntermediateFillRatio = input.thresholds?.minIntermediateFillRatio ?? 0.78;
+  const minProseContinuationLines = input.thresholds?.minProseContinuationLines ?? 8;
+  const strandedHeadingBottomBand = input.thresholds?.strandedHeadingBottomBand ?? 0.08;
+  const marginTolerancePt = input.thresholds?.marginTolerancePt ?? 5.5;
+
+  const dossiers = buildDossierSpans(probes);
+  const violations: LayoutLintViolation[] = [];
+
+  // Map page-level roles, columns, exhibits, and subheadings from probes
+  const pageRoleMap = new Map<
+    number,
+    { role: PageLayoutRole; ownerId?: string | undefined; ownerName?: string | undefined; cols: 1 | 2 | 3 }
+  >();
+  const platesPages = new Set<number>();
+  const exhibitPages = new Set<number>();
+  const subheadingsByPage = new Map<number, LayoutProbeEntry[]>();
+
+  for (const p of probes) {
+    if (p.kind === 'exhibit') {
+      exhibitPages.add(p.physPage);
+    } else if (p.kind === 'subheading') {
+      const arr = subheadingsByPage.get(p.physPage) ?? [];
+      arr.push(p);
+      subheadingsByPage.set(p.physPage, arr);
+    } else if (p.kind === 'page-section') {
+      const sec = p.section ?? '';
+      if (sec === 'plates') {
+        platesPages.add(p.physPage);
+        pageRoleMap.set(p.physPage, { role: 'plates', ownerId: p.id, cols: 1 });
+      } else if (sec === 'chapter-opener') {
+        pageRoleMap.set(p.physPage, { role: 'chapter-opener', ownerId: p.id, cols: 1 });
+      } else if (sec === 'atlas') {
+        pageRoleMap.set(p.physPage, { role: 'atlas', cols: 1 });
+      } else if (sec === 'colophon') {
+        pageRoleMap.set(p.physPage, { role: 'colophon', cols: 1 });
+      } else if (sec === 'ledger-pad') {
+        pageRoleMap.set(p.physPage, { role: 'ledger-pad', cols: 1 });
+      } else if (sec === 'verso-pad') {
+        pageRoleMap.set(p.physPage, { role: 'blank-verso', cols: 1 });
+      } else if (sec === 'gazetteer' || sec === 'endnotes' || sec === 'index') {
+        const isInter = p.pageIdx !== undefined && p.totalPages !== undefined && p.pageIdx < p.totalPages - 1;
+        const role: PageLayoutRole =
+          sec === 'gazetteer'
+            ? isInter
+              ? 'gazetteer-intermediate'
+              : 'gazetteer-final'
+            : sec === 'endnotes'
+              ? isInter
+                ? 'endnotes-intermediate'
+                : 'endnotes-final'
+              : isInter
+                ? 'index-intermediate'
+                : 'index-final';
+        const cols: 1 | 2 | 3 = p.cols === 3 ? 3 : p.cols === 2 ? 2 : 1;
+        pageRoleMap.set(p.physPage, { role, cols });
+      }
+    }
+  }
+
+  // Assign dossier roles and detect OPENER_SPILL
+  const eventsPages = new Set<number>();
+  const stubPages = new Set<number>();
+  for (const d of dossiers) {
+    pageRoleMap.set(d.openerStartPage, {
+      role: 'dossier-opener',
+      ownerId: d.id,
+      ownerName: d.name,
+      cols: 2,
+    });
+    if (d.openerSpilled) {
+      const railSpilled = d.openerRailEndPage > d.openerStartPage;
+      const mainSpilled = d.openerMainEndPage > d.openerStartPage;
+      const which = railSpilled && mainSpilled ? 'rail+main' : railSpilled ? 'rail' : 'main';
+      violations.push({
+        code: 'OPENER_SPILL',
+        severity: 'error',
+        physicalPage: d.openerEndPage,
+        ownerId: d.id,
+        ownerName: d.name,
+        message: `Dossier "${d.name}" opener spilled from page ${d.openerStartPage} to page ${d.openerEndPage} (${which}).`,
+        measured: {
+          openerStartPage: d.openerStartPage,
+          openerEndPage: d.openerEndPage,
+          spilledColumn: which,
+        },
+      });
+      for (let sp = d.openerStartPage + 1; sp <= d.openerEndPage; sp += 1) {
+        if (!pageRoleMap.has(sp)) {
+          pageRoleMap.set(sp, {
+            role: 'dossier-opener-spill',
+            ownerId: d.id,
+            ownerName: d.name,
+            cols: 2,
+          });
+        }
+      }
+    }
+
+    if (d.eventsStartPage !== null && d.eventsEndPage !== null) {
+      for (let ep = d.eventsStartPage; ep <= d.eventsEndPage; ep += 1) {
+        eventsPages.add(ep);
+      }
+    }
+    if (d.stubStartPage !== null && d.stubEndPage !== null) {
+      for (let sp = d.stubStartPage; sp <= d.stubEndPage; sp += 1) {
+        stubPages.add(sp);
+      }
+    }
+
+    const contPageSet = new Set<number>();
+    const addRange = (a: number | null, b: number | null): void => {
+      if (a === null || b === null) return;
+      for (let p = a; p <= b; p += 1) {
+        if (p > d.openerEndPage && !platesPages.has(p)) {
+          contPageSet.add(p);
+        }
+      }
+    };
+    addRange(d.proseStartPage, d.proseEndPage);
+    addRange(d.eventsStartPage, d.eventsEndPage);
+    addRange(d.stubStartPage, d.stubEndPage);
+
+    const contPages = [...contPageSet].sort((a, b) => a - b);
+    const lastContPage = contPages[contPages.length - 1] ?? null;
+
+    for (const cp of contPages) {
+      const hasProse =
+        d.proseStartPage !== null &&
+        d.proseEndPage !== null &&
+        cp >= d.proseStartPage &&
+        cp <= d.proseEndPage;
+      const isLast = cp === lastContPage;
+      const role: PageLayoutRole = hasProse
+        ? isLast
+          ? 'dossier-continuation-final'
+          : 'dossier-continuation-intermediate'
+        : isLast
+          ? 'dossier-events-final'
+          : 'dossier-events-intermediate';
+      pageRoleMap.set(cp, {
+        role,
+        ownerId: d.id,
+        ownerName: d.name,
+        cols: hasProse ? d.continuationCols : 1,
+      });
+    }
+  }
+
+  // First non-frontmatter page boundary
+  const firstBodyPage = Math.min(...[...pageRoleMap.keys(), totalPages + 1]);
+
+  // Also infer continuation pages inside multi-page back-matter sections (gazetteer/endnotes/index)
+  // if Typst native flow overflows a section across multiple pages without per-page probes.
+  const sortedSectionStarts = probes
+    .filter(
+      (p) =>
+        p.kind === 'page-section' &&
+        (p.section === 'gazetteer' || p.section === 'endnotes' || p.section === 'index')
+    )
+    .sort((a, b) => a.physPage - b.physPage);
+  for (let i = 0; i < sortedSectionStarts.length; i += 1) {
+    const cur = sortedSectionStarts[i];
+    if (!cur?.section) continue;
+    const nextStart =
+      probes
+        .filter(
+          (p) => p.physPage > cur.physPage && (p.kind === 'page-section' || p.kind === 'dossier-opener-start')
+        )
+        .map((p) => p.physPage)
+        .sort((a, b) => a - b)[0] ?? totalPages + 1;
+    const spanEnd = nextStart - 1;
+    if (spanEnd > cur.physPage) {
+      const cols: 1 | 2 | 3 = cur.cols === 3 ? 3 : cur.cols === 2 ? 2 : 1;
+      for (let sp = cur.physPage; sp <= spanEnd; sp += 1) {
+        const isInter = sp < spanEnd;
+        const role: PageLayoutRole =
+          cur.section === 'gazetteer'
+            ? isInter
+              ? 'gazetteer-intermediate'
+              : 'gazetteer-final'
+            : cur.section === 'endnotes'
+              ? isInter
+                ? 'endnotes-intermediate'
+                : 'endnotes-final'
+              : isInter
+                ? 'index-intermediate'
+                : 'index-final';
+        pageRoleMap.set(sp, { role, cols });
+      }
+    }
+  }
+
+  const contentTopPt = layout.topMarginIn * 72;
+  const contentBottomPt = (layout.pageHeightIn - layout.bottomMarginIn) * 72;
+  const contentHeightPt = Math.max(1, contentBottomPt - contentTopPt);
+
+  const pageMetrics: PageLayoutMetrics[] = [];
+  const intermediateFillRatios: number[] = [];
+
+  for (const page of bboxPages) {
+    const pNum = page.physicalPage;
+    const isRecto = pNum % 2 === 1;
+    const contentLeftPt = (isRecto ? layout.innerMarginIn : layout.outerMarginIn) * 72;
+    const contentRightPt =
+      (layout.pageWidthIn - (isRecto ? layout.outerMarginIn : layout.innerMarginIn)) * 72;
+    const contentWidthPt = Math.max(1, contentRightPt - contentLeftPt);
+
+    const assigned = pageRoleMap.get(pNum);
+    let role: PageLayoutRole = assigned?.role ?? (pNum < firstBodyPage ? 'front-matter' : 'other');
+    if (page.lines.length === 0 && role !== 'ledger-pad') {
+      role = 'blank-verso';
+    }
+    const ownerId = assigned?.ownerId;
+    const ownerName = assigned?.ownerName;
+    const columnCount: 1 | 2 | 3 = assigned?.cols ?? 1;
+
+    const headerLines = page.lines.filter((ln) => ln.yMax <= contentTopPt - 2);
+    const footerLines = page.lines.filter((ln) => ln.yMin >= contentBottomPt + 2);
+    const bodyLines = page.lines.filter((ln) => ln.yMax > contentTopPt - 2 && ln.yMin < contentBottomPt + 2);
+
+    const inkMinY = bodyLines.length > 0 ? Math.min(...bodyLines.map((l) => l.yMin)) : null;
+    const inkMaxY = bodyLines.length > 0 ? Math.max(...bodyLines.map((l) => l.yMax)) : null;
+    const verticalFillRatio =
+      inkMaxY !== null ? round4(Math.max(0, Math.min(1.25, (inkMaxY - contentTopPt) / contentHeightPt))) : 0;
+    const bottomWhitespaceRatio = round4(Math.max(0, 1 - Math.min(1, verticalFillRatio)));
+
+    // Column breakdown
+    const nonBannerBodyLines = bodyLines.filter((ln) => !isBannerLikeLine(ln, contentTopPt, contentWidthPt));
+    const colLineCounts: number[] = [];
+    const colBottomYs: number[] = [];
+    let columnBalanceRatio: number | null = null;
+
+    if (columnCount === 2 && role !== 'dossier-opener' && role !== 'dossier-opener-spill') {
+      const midX = (contentLeftPt + contentRightPt) / 2;
+      const leftCol = nonBannerBodyLines.filter((ln) => ln.xMax <= midX + 8);
+      const rightCol = nonBannerBodyLines.filter((ln) => ln.xMin >= midX - 8);
+      const leftTop = leftCol.length > 0 ? Math.min(...leftCol.map((l) => l.yMin)) : contentTopPt;
+      const rightTop = rightCol.length > 0 ? Math.min(...rightCol.map((l) => l.yMin)) : contentTopPt;
+      const leftBot = leftCol.length > 0 ? Math.max(...leftCol.map((l) => l.yMax)) : leftTop;
+      const rightBot = rightCol.length > 0 ? Math.max(...rightCol.map((l) => l.yMax)) : rightTop;
+      colLineCounts.push(leftCol.length, rightCol.length);
+      colBottomYs.push(round4(leftBot), round4(rightBot));
+      const lSpan = Math.max(0, leftBot - leftTop);
+      const rSpan = Math.max(0, rightBot - rightTop);
+      const maxSpan = Math.max(lSpan, rSpan);
+      columnBalanceRatio = maxSpan > 12 ? round4(Math.min(lSpan, rSpan) / maxSpan) : null;
+    } else if (columnCount === 3) {
+      const colW = contentWidthPt / 3;
+      const spans: number[] = [];
+      for (let c = 0; c < 3; c += 1) {
+        const cLeft = contentLeftPt + c * colW;
+        const cRight = cLeft + colW;
+        const cLines = nonBannerBodyLines.filter(
+          (ln) => (ln.xMin + ln.xMax) / 2 >= cLeft && (ln.xMin + ln.xMax) / 2 <= cRight
+        );
+        colLineCounts.push(cLines.length);
+        const top = cLines.length > 0 ? Math.min(...cLines.map((l) => l.yMin)) : contentTopPt;
+        const bot = cLines.length > 0 ? Math.max(...cLines.map((l) => l.yMax)) : top;
+        colBottomYs.push(round4(bot));
+        spans.push(Math.max(0, bot - top));
+      }
+      const maxSpan = Math.max(...spans, 0);
+      columnBalanceRatio = maxSpan > 12 ? round4(Math.min(...spans) / maxSpan) : null;
+    } else {
+      colLineCounts.push(nonBannerBodyLines.length);
+      colBottomYs.push(inkMaxY !== null ? round4(inkMaxY) : 0);
+    }
+
+    // 1. Margin bleed check (strict on dossier & back-matter text pages; exempt SVG-heavy / graphic pages)
+    let marginBleedCount = 0;
+    const checkMargins =
+      role !== 'front-matter' &&
+      role !== 'atlas' &&
+      role !== 'plates' &&
+      role !== 'colophon' &&
+      role !== 'blank-verso' &&
+      role !== 'chapter-opener';
+    if (checkMargins) {
+      for (const ln of bodyLines) {
+        for (const w of ln.words) {
+          if (
+            w.xMin < contentLeftPt - marginTolerancePt ||
+            w.xMax > contentRightPt + marginTolerancePt ||
+            w.yMin < contentTopPt - marginTolerancePt ||
+            w.yMax > contentBottomPt + marginTolerancePt
+          ) {
+            marginBleedCount += 1;
+          }
+        }
+      }
+      if (marginBleedCount > 0) {
+        violations.push({
+          code: 'MARGIN_BLEED',
+          severity: 'error',
+          physicalPage: pNum,
+          ownerId,
+          ownerName,
+          message: `Page ${pNum} (${role}) has ${marginBleedCount} word(s) extending outside live content margins.`,
+          measured: {
+            marginBleedCount,
+            contentLeftPt: round4(contentLeftPt),
+            contentRightPt: round4(contentRightPt),
+            contentTopPt: round4(contentTopPt),
+            contentBottomPt: round4(contentBottomPt),
+          },
+        });
+      }
+    }
+
+    // 2. BBox overlap check (header/footer collisions, opener rail/main crossing, 2-col gutter crossing, same-col vertical overlap)
+    let bboxOverlapCount = 0;
+    if (checkMargins) {
+      const headerMaxY = headerLines.length > 0 ? Math.max(...headerLines.map((l) => l.yMax)) : -1;
+      const footerMinY = footerLines.length > 0 ? Math.min(...footerLines.map((l) => l.yMin)) : 99_999;
+      for (const ln of bodyLines) {
+        if (headerMaxY > 0 && ln.yMin < headerMaxY - 1.0) {
+          bboxOverlapCount += 1;
+        }
+        if (footerMinY < 99_000 && ln.yMax > footerMinY + 1.0) {
+          bboxOverlapCount += 1;
+        }
+      }
+
+      if (role === 'dossier-opener') {
+        const railSplitX = contentLeftPt + (layout.railWidthIn + layout.railGapIn / 2) * 72;
+        for (const ln of bodyLines) {
+          for (const w of ln.words) {
+            if (w.xMin < railSplitX - 5 && w.xMax > railSplitX + 5) {
+              bboxOverlapCount += 1;
+            }
+          }
+        }
+      }
+
+      if (
+        columnCount === 2 &&
+        (role === 'dossier-continuation-intermediate' || role === 'dossier-continuation-final') &&
+        !eventsPages.has(pNum) &&
+        !stubPages.has(pNum)
+      ) {
+        const midX = (contentLeftPt + contentRightPt) / 2;
+        for (const ln of nonBannerBodyLines) {
+          for (const w of ln.words) {
+            if (w.xMin < midX - 6 && w.xMax > midX + 6) {
+              bboxOverlapCount += 1;
+            }
+          }
+        }
+      }
+
+      // Same-column severe line overlap (ignoring dropcap boxes > 18pt tall and superscript citation runs)
+      const regularLines = nonBannerBodyLines.filter((ln) => {
+        const h = ln.yMax - ln.yMin;
+        if (h < 8.5 || h > 18.0) return false;
+        // Ignore pure citation-number superscript lines split off by Poppler
+        if (/^[\d,–—.\-\s]+$/.test(ln.text.trim())) return false;
+        return true;
+      });
+      for (let i = 0; i < regularLines.length; i += 1) {
+        const a = regularLines[i];
+        if (!a) continue;
+        for (let j = i + 1; j < regularLines.length; j += 1) {
+          const b = regularLines[j];
+          if (!b) continue;
+          const xOverlap = Math.min(a.xMax, b.xMax) - Math.max(a.xMin, b.xMin);
+          if (xOverlap <= 4) continue;
+          const yOverlap = Math.min(a.yMax, b.yMax) - Math.max(a.yMin, b.yMin);
+          const minH = Math.min(a.yMax - a.yMin, b.yMax - b.yMin);
+          if (minH > 0 && yOverlap > minH * 0.55) {
+            bboxOverlapCount += 1;
+          }
+        }
+      }
+
+      if (bboxOverlapCount > 0) {
+        violations.push({
+          code: 'BBOX_OVERLAP',
+          severity: 'error',
+          physicalPage: pNum,
+          ownerId,
+          ownerName,
+          message: `Page ${pNum} (${role}) has ${bboxOverlapCount} bounding-box overlap(s) or collision(s).`,
+          measured: { bboxOverlapCount },
+        });
+      }
+    }
+
+    // 3. Stranded heading check (bottom 8% of page/column with zero following body lines in same column)
+    let strandedHeadingCount = 0;
+    const pageSubheads = subheadingsByPage.get(pNum) ?? [];
+    const bottomThresholdY = contentTopPt + contentHeightPt * (1 - strandedHeadingBottomBand);
+    for (const sh of pageSubheads) {
+      const midX = (contentLeftPt + contentRightPt) / 2;
+      const isTwoCol = columnCount === 2 && role !== 'dossier-opener';
+      const inLeftCol = sh.xPt < midX;
+      const followingLines = nonBannerBodyLines.filter((ln) => {
+        if (ln.yMin <= sh.yPt + 10) return false;
+        if (!isTwoCol) return true;
+        return inLeftCol ? ln.xMax <= midX + 10 : ln.xMin >= midX - 10;
+      });
+      if (sh.yPt >= bottomThresholdY && followingLines.length === 0) {
+        strandedHeadingCount += 1;
+        violations.push({
+          code: 'STRANDED_HEADING',
+          severity: 'error',
+          physicalPage: pNum,
+          ownerId,
+          ownerName,
+          message: `Page ${pNum} has a stranded heading "${sh.text ?? ''}" in the bottom ${Math.round(strandedHeadingBottomBand * 100)}% of the column with zero following body lines.`,
+          measured: {
+            headingYPt: round4(sh.yPt),
+            bottomThresholdY: round4(bottomThresholdY),
+          },
+        });
+      }
+    }
+
+    // 4. Empty "(continued)" page check
+    const hasContinuedMarker =
+      headerLines.some((l) => /\(continued\)/i.test(l.text)) ||
+      bodyLines.some(
+        (l) => isBannerLikeLine(l, contentTopPt, contentWidthPt) && /\(continued\)/i.test(l.text)
+      );
+    const isEmptyContinuedPage =
+      hasContinuedMarker && nonBannerBodyLines.length === 0 && !exhibitPages.has(pNum);
+    if (isEmptyContinuedPage) {
+      violations.push({
+        code: 'EMPTY_CONTINUED_PAGE',
+        severity: 'error',
+        physicalPage: pNum,
+        ownerId,
+        ownerName,
+        message: `Page ${pNum} is an empty "(continued)" page with zero body lines.`,
+        measured: { nonBannerBodyLines: 0 },
+      });
+    }
+
+    // 5. Sparse intermediate continuation page check
+    if (isIntermediateRole(role)) {
+      intermediateFillRatios.push(verticalFillRatio);
+      if (verticalFillRatio < minIntermediateFillRatio) {
+        violations.push({
+          code: 'SPARSE_INTERMEDIATE_PAGE',
+          severity: 'error',
+          physicalPage: pNum,
+          ownerId,
+          ownerName,
+          message: `Intermediate page ${pNum} (${role}${ownerName ? ` · ${ownerName}` : ''}) has vertical fill ${(verticalFillRatio * 100).toFixed(1)}% (< ${Math.round(minIntermediateFillRatio * 100)}%, bottom whitespace ${(bottomWhitespaceRatio * 100).toFixed(1)}%).`,
+          measured: {
+            verticalFillRatio,
+            bottomWhitespacePct: round4(bottomWhitespaceRatio * 100),
+            inkMaxY: inkMaxY !== null ? round4(inkMaxY) : 0,
+            contentBottomPt: round4(contentBottomPt),
+          },
+        });
+      }
+    }
+
+    // 6. Orphan/widow prose continuation page check (< 8 lines unless short final tail with events/stub/exhibits)
+    const isProseCont = role === 'dossier-continuation-intermediate' || role === 'dossier-continuation-final';
+    const proseLineCount = isProseCont ? nonBannerBodyLines.length : 0;
+    const hasNonProseCompanion = eventsPages.has(pNum) || stubPages.has(pNum) || exhibitPages.has(pNum);
+    if (
+      isProseCont &&
+      proseLineCount > 0 &&
+      proseLineCount < minProseContinuationLines &&
+      !hasNonProseCompanion
+    ) {
+      violations.push({
+        code: 'ORPHAN_PROSE_PAGE',
+        severity: 'error',
+        physicalPage: pNum,
+        ownerId,
+        ownerName,
+        message: `Prose continuation page ${pNum}${ownerName ? ` (${ownerName})` : ''} has only ${proseLineCount} body line(s) (< ${minProseContinuationLines}) with no events, stub ledger, or exhibits.`,
+        measured: {
+          proseLineCount,
+          minProseContinuationLines,
+        },
+      });
+    }
+
+    pageMetrics.push({
+      physicalPage: pNum,
+      pageWidthPt: round4(page.widthPt),
+      pageHeightPt: round4(page.heightPt),
+      role,
+      ownerId,
+      ownerName,
+      contentTopPt: round4(contentTopPt),
+      contentBottomPt: round4(contentBottomPt),
+      contentLeftPt: round4(contentLeftPt),
+      contentRightPt: round4(contentRightPt),
+      inkMinY: inkMinY !== null ? round4(inkMinY) : null,
+      inkMaxY: inkMaxY !== null ? round4(inkMaxY) : null,
+      verticalFillRatio,
+      bottomWhitespaceRatio,
+      columnCount,
+      columnLineCounts: colLineCounts,
+      columnBottomYs: colBottomYs,
+      columnBalanceRatio,
+      bodyLineCount: bodyLines.length,
+      proseLineCount,
+      marginBleedCount,
+      bboxOverlapCount,
+      strandedHeadingCount,
+      isEmptyContinuedPage,
+    });
+  }
+
+  // 7. 100% Text conservation check (IR narrative paragraphs -> compiled PDF text)
+  let missingParagraphCount = 0;
+  let duplicateParagraphCount = 0;
+  if (input.expectedVolume) {
+    const allIrDossiers: BookIrPersonDossier[] = input.expectedVolume.chapters.flatMap((ch) => ch.people);
+    const spanById = new Map(dossiers.map((d) => [d.id, d]));
+
+    for (const irDossier of allIrDossiers) {
+      const span = spanById.get(irDossier.id);
+      if (!span) {
+        missingParagraphCount += Math.max(1, irDossier.biographyParagraphs.length);
+        violations.push({
+          code: 'TEXT_CONSERVATION_MISSING',
+          severity: 'error',
+          physicalPage: 0,
+          ownerId: irDossier.id,
+          ownerName: irDossier.displayName,
+          message: `Dossier "${irDossier.displayName}" (${irDossier.id}) missing from layout probes.`,
+          measured: { missingDossier: 1 },
+        });
+        continue;
+      }
+
+      const renderedText = extractBodyTextForConservation(
+        bboxPages,
+        span.openerStartPage,
+        span.dossierEndPage,
+        layout
+      );
+
+      const blocks =
+        irDossier.narrativeBlocks && irDossier.narrativeBlocks.length > 0
+          ? irDossier.narrativeBlocks.filter((b) => b.kind === 'paragraph' || b.kind === 'blockquote')
+          : irDossier.biographyParagraphs
+              .filter((p) => !(p.startsWith('**') && p.endsWith('**')))
+              .map((p) => ({ kind: 'paragraph' as const, plainText: p, runs: [] }));
+
+      const expectedAnchorCounts = new Map<string, number>();
+      const anchors: Array<{ readonly idx: number; readonly head: string; readonly tail: string }> = [];
+
+      blocks.forEach((blk, idx) => {
+        const words = extractParagraphWords(blk.plainText);
+        if (words.length < 4) return;
+        // Skip word 0 on dropcap-eligible opening paragraphs because the dropcap initial sits in a separate grid cell
+        const headStart = idx === 0 && words.length >= 6 ? 1 : 0;
+        const head = words.slice(headStart, Math.min(headStart + 5, words.length)).join(' ');
+        const tail = words.slice(Math.max(0, words.length - 5)).join(' ');
+        anchors.push({ idx, head, tail });
+        if (words.length >= 6) {
+          const dupAnchor = words.slice(headStart, Math.min(headStart + 9, words.length)).join(' ');
+          expectedAnchorCounts.set(dupAnchor, (expectedAnchorCounts.get(dupAnchor) ?? 0) + 1);
+        }
+      });
+
+      for (const a of anchors) {
+        const hasHead = renderedText.includes(a.head);
+        const hasTail = renderedText.includes(a.tail);
+        if (!hasHead || !hasTail) {
+          missingParagraphCount += 1;
+          violations.push({
+            code: 'TEXT_CONSERVATION_MISSING',
+            severity: 'error',
+            physicalPage: span.openerStartPage,
+            ownerId: irDossier.id,
+            ownerName: irDossier.displayName,
+            message: `Dossier "${irDossier.displayName}" paragraph #${a.idx + 1} missing from PDF text (head=${String(hasHead)}, tail=${String(hasTail)}).`,
+            measured: { paragraphIndex: a.idx, anchor: a.head.slice(0, 48) },
+          });
+        }
+      }
+
+      for (const [anchor, expectedCount] of expectedAnchorCounts.entries()) {
+        if (anchor.length < 24) continue;
+        const observed = countOccurrences(renderedText, anchor);
+        if (observed > expectedCount) {
+          duplicateParagraphCount += 1;
+          violations.push({
+            code: 'TEXT_CONSERVATION_DUPLICATE',
+            severity: 'error',
+            physicalPage: span.openerStartPage,
+            ownerId: irDossier.id,
+            ownerName: irDossier.displayName,
+            message: `Dossier "${irDossier.displayName}" anchor "${anchor.slice(0, 40)}..." appeared ${observed} times (expected ${expectedCount}).`,
+            measured: { observed, expectedCount },
+          });
+        }
+      }
+    }
+  }
+
+  const sortedInter = [...intermediateFillRatios].sort((a, b) => a - b);
+  const minInter = sortedInter[0] ?? null;
+  const p10Inter = percentile(sortedInter, 0.1);
+  const p50Inter = percentile(sortedInter, 0.5);
+  const maxInterBottomWsPct =
+    minInter !== null ? round4(Math.max(0, (1 - Math.min(1, minInter)) * 100)) : null;
+
+  const openerSpills = violations.filter((v) => v.code === 'OPENER_SPILL').length;
+  const sparseIntermediatePages = violations.filter((v) => v.code === 'SPARSE_INTERMEDIATE_PAGE').length;
+  const orphanProsePages = violations.filter((v) => v.code === 'ORPHAN_PROSE_PAGE').length;
+  const emptyContinuedPages = violations.filter((v) => v.code === 'EMPTY_CONTINUED_PAGE').length;
+  const marginBleeds = pageMetrics.reduce((s, p) => s + p.marginBleedCount, 0);
+  const bboxOverlaps = pageMetrics.reduce((s, p) => s + p.bboxOverlapCount, 0);
+  const strandedHeadings = pageMetrics.reduce((s, p) => s + p.strandedHeadingCount, 0);
+  const errorCount = violations.filter((v) => v.severity === 'error').length;
+  const warningCount = violations.filter((v) => v.severity === 'warning').length;
+
+  return {
+    trimPreset: input.trimPreset,
+    totalPages,
+    dossierCount: dossiers.length,
+    openerSpills,
+    sparseIntermediatePages,
+    orphanProsePages,
+    emptyContinuedPages,
+    intermediatePageCount: sortedInter.length,
+    minIntermediateFillRatio: minInter,
+    p10IntermediateFillRatio: p10Inter,
+    p50IntermediateFillRatio: p50Inter,
+    maxIntermediateBottomWhitespacePct: maxInterBottomWsPct,
+    marginBleeds,
+    bboxOverlaps,
+    strandedHeadings,
+    textConservationOk: missingParagraphCount === 0 && duplicateParagraphCount === 0,
+    missingParagraphCount,
+    duplicateParagraphCount,
+    errorCount,
+    warningCount,
+    passed: errorCount === 0,
+    violations,
+    dossiers,
+    pages: pageMetrics,
+  };
+}
+
+/**
+ * Formats a LayoutScorecard into a concise Markdown summary table for reports and CI logs.
+ */
+export function formatLayoutScorecardMarkdown(scorecard: LayoutScorecard, title?: string): string {
+  const fmtPct = (ratio: number | null): string => (ratio === null ? 'n/a' : `${(ratio * 100).toFixed(1)}%`);
+  const lines: string[] = [];
+  if (title) {
+    lines.push(`### ${title}`);
+    lines.push('');
+  }
+  lines.push('| Metric | Value |');
+  lines.push('| --- | --- |');
+  lines.push(`| Trim preset | \`${scorecard.trimPreset}\` |`);
+  lines.push(`| Status | ${scorecard.passed ? 'PASS' : `FAIL (${scorecard.errorCount} errors)`} |`);
+  lines.push(`| Total pages | ${scorecard.totalPages} |`);
+  lines.push(`| Dossiers | ${scorecard.dossierCount} |`);
+  lines.push(`| Opener spills | ${scorecard.openerSpills} |`);
+  lines.push(`| Intermediate pages | ${scorecard.intermediatePageCount} |`);
+  lines.push(`| Sparse intermediate pages (< 78% fill) | ${scorecard.sparseIntermediatePages} |`);
+  lines.push(
+    `| Min / P10 / P50 intermediate fill | ${fmtPct(scorecard.minIntermediateFillRatio)} / ${fmtPct(scorecard.p10IntermediateFillRatio)} / ${fmtPct(scorecard.p50IntermediateFillRatio)} |`
+  );
+  lines.push(
+    `| Max intermediate bottom whitespace | ${scorecard.maxIntermediateBottomWhitespacePct === null ? 'n/a' : `${scorecard.maxIntermediateBottomWhitespacePct.toFixed(1)}%`} |`
+  );
+  lines.push(`| Orphan prose pages | ${scorecard.orphanProsePages} |`);
+  lines.push(`| Empty continued pages | ${scorecard.emptyContinuedPages} |`);
+  lines.push(`| Stranded headings | ${scorecard.strandedHeadings} |`);
+  lines.push(`| Margin bleeds | ${scorecard.marginBleeds} |`);
+  lines.push(`| BBox overlaps | ${scorecard.bboxOverlaps} |`);
+  lines.push(
+    `| Text conservation | ${scorecard.textConservationOk ? 'OK (100%)' : `FAIL (${scorecard.missingParagraphCount} missing, ${scorecard.duplicateParagraphCount} dup)`} |`
+  );
+
+  if (scorecard.violations.length > 0) {
+    lines.push('');
+    lines.push('#### Violations (first 20)');
+    for (const v of scorecard.violations.slice(0, 20)) {
+      lines.push(`- \`[${v.code}]\` p.${v.physicalPage}: ${v.message}`);
+    }
+  }
+  return lines.join('\n');
+}

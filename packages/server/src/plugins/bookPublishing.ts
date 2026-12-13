@@ -66,6 +66,25 @@ export {
   type StoredBookJobRow,
 } from './bookPublishing/jobsStore.js';
 export {
+  type AnalyzeRenderedPdfLayoutInput,
+  analyzeRenderedPdfLayout,
+  type BboxLine,
+  type BboxPage,
+  type BboxWord,
+  type DossierLayoutSpan,
+  formatLayoutScorecardMarkdown,
+  type LayoutLintThresholds,
+  type LayoutLintViolation,
+  type LayoutProbeEntry,
+  type LayoutProbeKind,
+  type LayoutScorecard,
+  type LayoutViolationCode,
+  type PageLayoutMetrics,
+  type PageLayoutRole,
+  parsePdftotextBboxLayout,
+  parseTypstLayoutProbes,
+} from './bookPublishing/layoutLinter.js';
+export {
   CLOUDFLARE_BROWSER_BINDING_PDF_ENDPOINT,
   CLOUDFLARE_BROWSER_QUICK_ACTION_MIN_COMPATIBILITY_DATE,
   type CloudflareBrowserBinding,
@@ -186,6 +205,8 @@ export {
   escapeTypstString,
   parseTypstPageMapEntries,
   resolvePedigreeSvgTokens,
+  resolveTrimLayout,
+  type TrimLayoutConfig,
   type TypstEmitOptions,
   type TypstPageMapEntry,
 } from './bookPublishing/typstEmitter.js';
