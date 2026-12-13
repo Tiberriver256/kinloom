@@ -12,7 +12,12 @@ import { describe, expect, it, vi } from 'vitest';
 import { runCli } from '../cli.js';
 import { EXIT_OK, EXIT_USAGE } from '../errors.js';
 import { createBookPublishingCliPlugin } from './bookPublishing.js';
-import { buildBoundedTypstCommand } from './typstRunner.js';
+import {
+  buildBoundedTypstCommand,
+  runTypstAsync,
+  runTypstSync,
+  supportsSystemdMemoryScope,
+} from './typstRunner.js';
 
 function findTypstBin(): string | null {
   for (const candidate of [
@@ -729,7 +734,7 @@ describe('kinloom book publish (Unified Single-IR -> Typst + EPUB CI publisher)'
     }
   }, 60_000);
 
-  it('wraps Typst commands with bounded memory scope and job concurrency caps', () => {
+  it('wraps Typst commands with bounded memory scope, job caps, and serialized lock recovery', async () => {
     const capped = buildBoundedTypstCommand('typst', ['compile', 'in.typ', 'out.pdf'], {
       memoryMax: '3G',
       jobs: '2',
@@ -758,5 +763,30 @@ describe('kinloom book publish (Unified Single-IR -> Typst + EPUB CI publisher)'
     });
     expect(direct.cmd).toBe('typst');
     expect(direct.args).toEqual(['eval', '-j', '1', '1+1']);
+
+    expect(supportsSystemdMemoryScope({ KINLOOM_TYPST_DISABLE_CGROUP: '1' })).toBe(false);
+
+    // Exercise sync + async lock acquisition and stale dead-PID lock cleanup cleanly
+    const lockDir = await mkdtemp(path.join(tmpdir(), 'kinloom-lock-test-'));
+    const lockPath = path.join(lockDir, 'test.lock');
+    try {
+      await writeFile(lockPath, '99999999\n0\n', 'utf8');
+      const syncOut = runTypstSync(process.execPath, ['-e', 'process.stdout.write("ok-sync")'], {
+        lockPath,
+        useSystemdScope: false,
+      });
+      expect(syncOut).toBe('ok-sync');
+      expect(fs.existsSync(lockPath)).toBe(false);
+
+      await writeFile(lockPath, '99999999\n0\n', 'utf8');
+      const asyncRes = await runTypstAsync(process.execPath, ['-e', 'process.stdout.write("ok-async")'], {
+        lockPath,
+        useSystemdScope: false,
+      });
+      expect(asyncRes.stdout).toBe('ok-async');
+      expect(fs.existsSync(lockPath)).toBe(false);
+    } finally {
+      fs.rmSync(lockDir, { recursive: true, force: true });
+    }
   });
 });

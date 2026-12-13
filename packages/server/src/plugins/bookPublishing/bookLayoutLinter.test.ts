@@ -1065,12 +1065,19 @@ describe('Rendered-PDF Layout Linter Unit Contracts', () => {
     expect(address.title).not.toMatch(/\b1619$/);
     expect(address.context).not.toMatch(/^Maple Avenue/);
 
-    // Force fallback 88-char truncation right on a street number so the trailing street-number guard triggers
+    // Force fallback 88-char truncation right on a street number (no prepositional boundary) so the trailing street-number guard triggers
     const longAddress = splitArchivalPlateCaption(
       'Historical institutional brick classroom dormitory administration headquarters facade 1619 Maple Avenue campus quadrangle photograph'
     );
     expect(longAddress.title).not.toMatch(/\b1619$/);
     expect(longAddress.context).toMatch(/^1619 Maple Avenue/);
+
+    // Multi-word institution name after preposition must never be sliced mid-title
+    const institution = splitArchivalPlateCaption(
+      'The Observatory, Main Hall, and Administration Building at the Northern Coastal Maritime Academy north of Cedar Harbor in 1972 during the spring term.'
+    );
+    expect(institution.title).toBe('The Observatory, Main Hall, and Administration Building');
+    expect(institution.context).toMatch(/^At the Northern Coastal Maritime Academy/);
   });
 
   it('formats ISO 8601-2 EDTF open-start and open-end date intervals cleanly', () => {

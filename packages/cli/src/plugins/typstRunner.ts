@@ -20,8 +20,7 @@ function isPidAlive(pid: number): boolean {
     process.kill(pid, 0);
     return true;
   } catch (err) {
-    const code = (err as NodeJS.ErrnoException).code;
-    return code === 'EPERM';
+    return (err as NodeJS.ErrnoException).code === 'EPERM';
   }
 }
 
@@ -30,8 +29,7 @@ function tryClearStaleLock(lockPath: string): void {
     const stat = fs.statSync(lockPath);
     const raw = fs.readFileSync(lockPath, 'utf8');
     const holderPid = Number.parseInt(raw.split('\n')[0] ?? '', 10);
-    const ageMs = Date.now() - stat.mtimeMs;
-    if ((Number.isFinite(holderPid) && !isPidAlive(holderPid)) || ageMs > STALE_LOCK_MS) {
+    if ((Number.isFinite(holderPid) && !isPidAlive(holderPid)) || Date.now() - stat.mtimeMs > STALE_LOCK_MS) {
       fs.unlinkSync(lockPath);
     }
   } catch {
@@ -39,59 +37,47 @@ function tryClearStaleLock(lockPath: string): void {
   }
 }
 
-function sleepSync(ms: number): void {
-  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+function tryAcquireLockOnce(lockPath: string): (() => void) | null {
+  try {
+    const fd = fs.openSync(lockPath, 'wx');
+    fs.writeFileSync(fd, `${process.pid}\n${Date.now()}\n`, 'utf8');
+    fs.closeSync(fd);
+    return () => {
+      try {
+        fs.unlinkSync(lockPath);
+      } catch {
+        // Ignore cleanup race.
+      }
+    };
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== 'EEXIST') throw err;
+    tryClearStaleLock(lockPath);
+    return null;
+  }
 }
 
 function acquireTypstLockSync(lockPath = LOCK_PATH): () => void {
   const deadline = Date.now() + LOCK_WAIT_TIMEOUT_MS;
+  const sleepBuf = new Int32Array(new SharedArrayBuffer(4));
   while (true) {
-    try {
-      const fd = fs.openSync(lockPath, 'wx');
-      fs.writeFileSync(fd, `${process.pid}\n${Date.now()}\n`, 'utf8');
-      fs.closeSync(fd);
-      return () => {
-        try {
-          fs.unlinkSync(lockPath);
-        } catch {
-          // Ignore cleanup race.
-        }
-      };
-    } catch (err) {
-      const code = (err as NodeJS.ErrnoException).code;
-      if (code !== 'EEXIST') throw err;
-      tryClearStaleLock(lockPath);
-      if (Date.now() > deadline) {
-        throw new Error(`Timed out waiting for serialized Typst lock at ${lockPath}`);
-      }
-      sleepSync(150);
+    const release = tryAcquireLockOnce(lockPath);
+    if (release) return release;
+    if (Date.now() > deadline) {
+      throw new Error(`Timed out waiting for serialized Typst lock at ${lockPath}`);
     }
+    Atomics.wait(sleepBuf, 0, 0, 150);
   }
 }
 
 async function acquireTypstLockAsync(lockPath = LOCK_PATH): Promise<() => void> {
   const deadline = Date.now() + LOCK_WAIT_TIMEOUT_MS;
   while (true) {
-    try {
-      const fd = fs.openSync(lockPath, 'wx');
-      fs.writeFileSync(fd, `${process.pid}\n${Date.now()}\n`, 'utf8');
-      fs.closeSync(fd);
-      return () => {
-        try {
-          fs.unlinkSync(lockPath);
-        } catch {
-          // Ignore cleanup race.
-        }
-      };
-    } catch (err) {
-      const code = (err as NodeJS.ErrnoException).code;
-      if (code !== 'EEXIST') throw err;
-      tryClearStaleLock(lockPath);
-      if (Date.now() > deadline) {
-        throw new Error(`Timed out waiting for serialized Typst lock at ${lockPath}`);
-      }
-      await new Promise((resolve) => setTimeout(resolve, 150));
+    const release = tryAcquireLockOnce(lockPath);
+    if (release) return release;
+    if (Date.now() > deadline) {
+      throw new Error(`Timed out waiting for serialized Typst lock at ${lockPath}`);
     }
+    await new Promise((resolve) => setTimeout(resolve, 150));
   }
 }
 
@@ -162,13 +148,16 @@ export function runTypstSync(
     readonly maxBuffer?: number | undefined;
     readonly memoryMax?: string | undefined;
     readonly jobs?: string | undefined;
+    readonly lockPath?: string | undefined;
+    readonly useSystemdScope?: boolean | undefined;
   }
 ): string {
-  const release = acquireTypstLockSync();
+  const release = acquireTypstLockSync(options?.lockPath);
   try {
     const { cmd, args } = buildBoundedTypstCommand(typstBin, typstArgs, {
       memoryMax: options?.memoryMax,
       jobs: options?.jobs,
+      useSystemdScope: options?.useSystemdScope,
     });
     return execFileSync(cmd, args, {
       encoding: 'utf8',
@@ -187,13 +176,16 @@ export async function runTypstAsync(
     readonly maxBuffer?: number | undefined;
     readonly memoryMax?: string | undefined;
     readonly jobs?: string | undefined;
+    readonly lockPath?: string | undefined;
+    readonly useSystemdScope?: boolean | undefined;
   }
 ): Promise<{ readonly stdout: string; readonly stderr: string }> {
-  const release = await acquireTypstLockAsync();
+  const release = await acquireTypstLockAsync(options?.lockPath);
   try {
     const { cmd, args } = buildBoundedTypstCommand(typstBin, typstArgs, {
       memoryMax: options?.memoryMax,
       jobs: options?.jobs,
+      useSystemdScope: options?.useSystemdScope,
     });
     const { stdout, stderr } = await execFileAsync(cmd, args, {
       encoding: 'utf8',

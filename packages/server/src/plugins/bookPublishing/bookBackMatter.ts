@@ -262,13 +262,38 @@ export function splitArchivalPlateCaption(rawCaption: string, fallbackTitle = ''
     return { title: cleaned, context: '' };
   }
 
-  // Fallback for punctuation-free verbose strings: split at word boundary <= 88 chars without stranding stop-words
+  // Fallback for punctuation-free verbose strings: prefer a clean locative/prepositional phrase boundary
+  // between 36 and 88 chars so proper nouns and street addresses are never sliced in half.
+  let bestPrepSplit = -1;
+  const prepBoundaryRe =
+    /\s+(?:at|in|on|near|north of|south of|east of|west of|during|where|outside|beside|along)\s+/gi;
+  for (const m of cleaned.matchAll(prepBoundaryRe)) {
+    const idx = m.index ?? -1;
+    if (idx >= 36 && idx <= 88) {
+      const prefix = cleaned.slice(0, idx);
+      if (hasBalancedParens(prefix) && !TRAILING_STOPWORD_RE.test(prefix)) {
+        bestPrepSplit = idx;
+      }
+    }
+  }
+  if (bestPrepSplit >= 36) {
+    const rawPrepCtx = cleaned.slice(bestPrepSplit).trim();
+    const capPrepCtx =
+      rawPrepCtx.length > 1 && /^[a-z]/.test(rawPrepCtx)
+        ? `${rawPrepCtx[0]?.toUpperCase() ?? ''}${rawPrepCtx.slice(1)}`
+        : rawPrepCtx;
+    return {
+      title: cleaned.slice(0, bestPrepSplit).replace(/,$/, '').trim(),
+      context: capPrepCtx,
+    };
+  }
+
   let cut = cleaned.slice(0, 88);
   const lastSpace = cut.lastIndexOf(' ');
   if (lastSpace >= 24) {
     cut = cut.slice(0, lastSpace);
   }
-  while (cut.indexOf(' ') >= 16) {
+  while (cut.lastIndexOf(' ') >= 24) {
     if (TRAILING_STOPWORD_RE.test(cut)) {
       cut = cut.replace(TRAILING_STOPWORD_RE, '');
       continue;
