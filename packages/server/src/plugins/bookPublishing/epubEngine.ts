@@ -11,6 +11,7 @@ import {
 type BookEvent = ArchiveBundle['events'][number];
 type BookSource = ArchiveBundle['sources'][number];
 
+import { compareEdtfDates, extractEdtfYear } from './bookDataModel.js';
 import { formatArchivalDate, formatEvidenceExplainedSource } from './bookFormatting.js';
 import { compileArchivalBook } from './compiler.js';
 import { runBookPrivacyGate } from './privacyGate.js';
@@ -344,14 +345,6 @@ ol.sources-list { font-size: 0.86em; padding-left: 1.5em; }
 ol.sources-list li { margin-bottom: 0.4em; }
 `;
 
-function extractSortYear(edtf?: string | null): number {
-  if (!edtf) {
-    return 9999;
-  }
-  const match = /(\d{4})/.exec(edtf);
-  return match?.[1] ? Number.parseInt(match[1], 10) : 9999;
-}
-
 export async function compileArchivalBookEpub(params: {
   readonly bundle: ArchiveBundle;
   readonly siteConfig: KinloomSiteConfig;
@@ -512,7 +505,7 @@ export async function compileArchivalBookEpub(params: {
         : `${branchLabelById.get(brKey) ?? brKey.replaceAll('_', ' ')} Branch`;
     const sortedPeople = [...peopleInBranch].sort(
       (a, b) =>
-        extractSortYear(a.birth_edtf) - extractSortYear(b.birth_edtf) ||
+        (extractEdtfYear(a.birth_edtf) ?? 9999) - (extractEdtfYear(b.birth_edtf) ?? 9999) ||
         a.full_name.localeCompare(b.full_name)
     );
 
@@ -523,8 +516,8 @@ export async function compileArchivalBookEpub(params: {
         continue;
       }
       const lifespan = formatDeceasedLifespan(person);
-      const pEvents = [...(eventsByPerson.get(person.id) ?? [])].sort(
-        (a, b) => extractSortYear(a.edtf_date) - extractSortYear(b.edtf_date)
+      const pEvents = [...(eventsByPerson.get(person.id) ?? [])].sort((a, b) =>
+        compareEdtfDates(a.edtf_date, b.edtf_date)
       );
       const pNarratives = narrativesByPerson.get(person.id) ?? [];
       const pMedia = mediaByPerson.get(person.id) ?? [];

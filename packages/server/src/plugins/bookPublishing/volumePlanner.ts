@@ -1,4 +1,5 @@
 import { type ArchiveBundle, getMediaPersonIds, type KinloomSiteConfig, type Person } from '@kinloom/core';
+import { comparePeopleChronologically, extractEdtfYear } from './bookDataModel.js';
 import {
   cleanPersonDisplayName,
   isRenderableImageUri,
@@ -275,14 +276,6 @@ export function doesPersonMatchLineageSection(
   return Boolean(sectionBranch && personBranch === sectionBranch);
 }
 
-function extractEdtfYear(edtf?: string | null): number | null {
-  if (!edtf) {
-    return null;
-  }
-  const match = /\b(1[0-9]{3}|20[0-9]{2})\b/.exec(edtf);
-  return match?.[1] ? Number.parseInt(match[1], 10) : null;
-}
-
 /**
  * Computes an oldest-to-youngest chronological sort year for every person in an
  * archive, inferring generation-aligned years from spouses, parents, children, or
@@ -401,19 +394,7 @@ export function sortPeopleOldestToYoungest(
   events: readonly ArchiveBundle['events'][number][]
 ): { readonly sorted: Person[]; readonly sortYears: ReadonlyMap<string, number> } {
   const sortYears = buildChronologicalSortYears(people, kinship, events);
-  const sorted = [...people].sort((a, b) => {
-    const ya = sortYears.get(a.id) ?? 9999;
-    const yb = sortYears.get(b.id) ?? 9999;
-    if (ya !== yb) {
-      return ya - yb;
-    }
-    const ea = a.birth_edtf || '9999';
-    const eb = b.birth_edtf || '9999';
-    if (ea !== eb) {
-      return ea.localeCompare(eb);
-    }
-    return a.full_name.localeCompare(b.full_name) || a.id.localeCompare(b.id);
-  });
+  const sorted = [...people].sort((a, b) => comparePeopleChronologically(a, b, sortYears));
   return { sorted, sortYears };
 }
 

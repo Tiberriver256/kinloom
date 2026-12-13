@@ -5,6 +5,8 @@ import {
   buildBranchLegend,
   type ContinuationGeometryConfig,
   classifyProofPrintLayout,
+  compareEdtfDates,
+  comparePeopleChronologically,
   computeArchiveYearSpan,
   computeGenerationalModel,
   deduplicateChronologicalEvents,
@@ -13,6 +15,7 @@ import {
   packPedigreeChartsIntoPlates,
   paginateBiographyContinuationPages,
   paginateEndnotesByLineBudget,
+  parseEdtfSortDate,
   parseImageBytesDimensions,
   parseImageDataUriDimensions,
   type SelectedInlineProofExhibit,
@@ -1622,5 +1625,74 @@ describe('bookDataModel — decoupled genealogical data logic', () => {
     });
     expect(mergedStandaloneCap.length).toBeLessThanOrEqual(2);
     expect(mergedStandaloneCap.reduce((sum, p) => sum + (p.eventCount ?? 0), 0)).toBe(38);
+  });
+
+  it('parses and compares EDTF prefixes, qualifiers, wildcards, BCE years, and missing dates numerically', () => {
+    expect(parseEdtfSortDate('')).toBeNull();
+    expect(parseEdtfSortDate('   ')).toBeNull();
+    expect(parseEdtfSortDate('../..')).toBeNull();
+    expect(parseEdtfSortDate('/')).toBeNull();
+    expect(parseEdtfSortDate('unknown')).toBeNull();
+    expect(parseEdtfSortDate('..1617-12-26')).toEqual({ year: 1617, month: 12, day: 26 });
+    expect(parseEdtfSortDate('/1695')).toEqual({ year: 1695, month: null, day: null });
+    expect(parseEdtfSortDate('1525~')).toEqual({ year: 1525, month: null, day: null });
+    expect(parseEdtfSortDate('~1648')).toEqual({ year: 1648, month: null, day: null });
+    expect(parseEdtfSortDate('1710?')).toEqual({ year: 1710, month: null, day: null });
+    expect(parseEdtfSortDate('1710%')).toEqual({ year: 1710, month: null, day: null });
+    expect(parseEdtfSortDate('198X')).toEqual({ year: 1980, month: null, day: null });
+    expect(parseEdtfSortDate('18XX')).toEqual({ year: 1800, month: null, day: null });
+    expect(parseEdtfSortDate('1850-03')).toEqual({ year: 1850, month: 3, day: null });
+    expect(parseEdtfSortDate('1850-XX')).toEqual({ year: 1850, month: null, day: null });
+    expect(parseEdtfSortDate('1850-04-XX')).toEqual({ year: 1850, month: 4, day: null });
+    expect(parseEdtfSortDate('1850-13-01')).toEqual({ year: 1850, month: null, day: null });
+    expect(parseEdtfSortDate('1850-04-45')).toEqual({ year: 1850, month: 4, day: null });
+    expect(parseEdtfSortDate('-0500')).toEqual({ year: -500, month: null, day: null });
+    expect(parseEdtfSortDate('-0044-03-15')).toEqual({ year: -44, month: 3, day: 15 });
+    expect(parseEdtfSortDate('1695/1702')).toEqual({ year: 1695, month: null, day: null });
+    expect(parseEdtfSortDate('1850-03-14T12:00:00Z')).toEqual({ year: 1850, month: 3, day: 14 });
+    expect(parseEdtfSortDate('c. 1648')).toEqual({ year: 1648, month: null, day: null });
+
+    expect(eventChronologyKey('..1617-12-26')).toBe('1617-12-26');
+    expect(eventChronologyKey('1850-03')).toBe('1850-03-99');
+    expect(eventChronologyKey('-0500')).toBe('-0500-99-99');
+
+    const rawDates = [
+      '',
+      '1710?',
+      '..1617-12-26',
+      '/1700',
+      '1648',
+      '1617-01-05',
+      '1525~',
+      '/1695',
+      '-0500',
+      '1617-01-03',
+    ];
+    expect([...rawDates].toSorted((a, b) => compareEdtfDates(a, b))).toEqual([
+      '-0500',
+      '1525~',
+      '1617-01-03',
+      '1617-01-05',
+      '..1617-12-26',
+      '1648',
+      '/1695',
+      '/1700',
+      '1710?',
+      '',
+    ]);
+    expect(compareEdtfDates('', '')).toBe(0);
+    expect(compareEdtfDates('1648', '1648~')).toBe(0);
+
+    const datedSameYear = makePerson('p-a', 'Alex Garcia', '1648-05-01', 'oakwood', { birth_year: null });
+    const undatedSameYear = makePerson('p-b', 'Alex Garcia', '', 'oakwood', { birth_year: null });
+    const sameNameLaterId = makePerson('p-c', 'Alex Garcia', '1648-05-01', 'oakwood', { birth_year: null });
+    const sortYears = new Map<string, number>([
+      ['p-a', 1648],
+      ['p-b', 1648],
+      ['p-c', 1648],
+    ]);
+    expect(comparePeopleChronologically(datedSameYear, undatedSameYear, sortYears)).toBeLessThan(0);
+    expect(comparePeopleChronologically(undatedSameYear, datedSameYear, sortYears)).toBeGreaterThan(0);
+    expect(comparePeopleChronologically(datedSameYear, sameNameLaterId, sortYears)).toBeLessThan(0);
   });
 });

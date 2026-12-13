@@ -442,4 +442,418 @@ describe('Unified Single-IR -> Typst + EPUB Book Publishing Engine', () => {
       { numRuns: 20 }
     );
   });
+
+  it('sorts EDTF prefix/qualified dates numerically in lineageSections and fallback chapters', async () => {
+    const edtfSpecs = [
+      { id: 'p-1710', name: 'Riley Alder', birthEdtf: '1710?' },
+      { id: 'p-missing', name: 'Casey Alder', birthEdtf: '' },
+      { id: 'p-1617', name: 'Morgan Alder', birthEdtf: '..1617-12-26' },
+      { id: 'p-1700', name: 'Taylor Alder', birthEdtf: '/1700' },
+      { id: 'p-1695', name: 'Jordan Alder', birthEdtf: '/1695' },
+      { id: 'p-1525', name: 'Sidney Alder', birthEdtf: '1525~' },
+      { id: 'p-1648', name: 'Alex Alder', birthEdtf: '1648' },
+      { id: 'p-1617-early', name: 'Quinn Alder', birthEdtf: '1617-01-05' },
+    ];
+    const people: Person[] = edtfSpecs.map(
+      (spec) =>
+        ({
+          id: spec.id,
+          slug: spec.id,
+          full_name: spec.name,
+          given_name: spec.name.split(' ')[0] ?? spec.name,
+          surname: 'Alder',
+          alt_names: [],
+          sex: 'U',
+          birth_edtf: spec.birthEdtf,
+          death_edtf: '',
+          birth_year: null,
+          death_year: null,
+          is_living: false,
+          lineage_group: 'main',
+          branch: 'main',
+          primary_place_id: null,
+        }) as unknown as Person
+    );
+    const bundle: ArchiveBundle = {
+      schemaVersion: 1,
+      generatedAt: '2026-12-09T12:00:00Z',
+      people,
+      events: [],
+      places: [],
+      sources: [],
+      media: [],
+      narratives: [],
+      kinship: [],
+      residence_spans: [],
+    } as unknown as ArchiveBundle;
+
+    const siteConfigWithSections = {
+      ...makeSiteConfig(),
+      lineageSections: [
+        {
+          id: 'sec-main',
+          title: 'Main Lineage',
+          branchId: 'main',
+          lineageGroups: ['main'],
+        },
+      ],
+    } as unknown as KinloomSiteConfig;
+
+    const ir = await compileBookIr({
+      bundle,
+      siteConfig: siteConfigWithSections,
+      options: { edition: 'public', generatedAtIso: '2026-12-09T12:00:00Z' },
+    });
+
+    const orderedIds = ir.volumes.flatMap((v) => v.chapters.flatMap((c) => c.people.map((p) => p.id)));
+    expect(orderedIds).toEqual([
+      'p-1525',
+      'p-1617-early',
+      'p-1617',
+      'p-1648',
+      'p-1695',
+      'p-1700',
+      'p-1710',
+      'p-missing',
+    ]);
+  });
+
+  it('keeps adjacent married spouses together across Part 1 / Part 2 and volume boundaries when feasible', async () => {
+    const people: Person[] = [];
+    const narratives: NonNullable<ArchiveBundle['narratives']> = [];
+    const longParagraph = 'Historical parish register and probate inventory record. '.repeat(35).trim();
+
+    for (let i = 0; i < 8; i += 1) {
+      const id = `p-sp-${i + 1}`;
+      const birthYear = 1780 + i * 2;
+      people.push(makePerson(id, `Member ${i + 1} Alder`, birthYear, birthYear + 65, 'main'));
+      narratives.push({
+        id: `nar-${id}`,
+        slug: `nar-${id}`,
+        subject_person_id: id,
+        person_ids: [id],
+        event_ids: [],
+        place_ids: [],
+        media_ids: [],
+        source_ids: [],
+        tags: [],
+        title: `Life of Member ${i + 1}`,
+        body_md: [longParagraph, longParagraph, longParagraph, longParagraph].join('\n\n'),
+      } as unknown as NonNullable<ArchiveBundle['narratives']>[number]);
+    }
+
+    const baseBundle: ArchiveBundle = {
+      schemaVersion: 1,
+      generatedAt: '2026-12-09T12:00:00Z',
+      people,
+      events: [],
+      places: [],
+      sources: [],
+      media: [],
+      narratives,
+      kinship: [],
+      residence_spans: [],
+    } as unknown as ArchiveBundle;
+
+    const siteConfig = {
+      ...makeSiteConfig(),
+      lineageSections: [{ id: 'sec-main', title: 'Main Lineage', lineageGroups: ['main'] }],
+    } as unknown as KinloomSiteConfig;
+
+    // First discover the exact natural split index without spouse edges so the test targets a real boundary.
+    const uncoupledIr = await compileBookIr({
+      bundle: baseBundle,
+      siteConfig,
+      options: {
+        edition: 'public',
+        generatedAtIso: '2026-12-09T12:00:00Z',
+        targetPagesPerVolume: 34,
+        maxPagesPerVolume: 44,
+      },
+    });
+    expect(uncoupledIr.volumes.length).toBeGreaterThanOrEqual(2);
+    const vol1People = uncoupledIr.volumes[0]!.chapters.flatMap((c) => c.people);
+    const vol2People = uncoupledIr.volumes[1]!.chapters.flatMap((c) => c.people);
+    const leftId = vol1People[vol1People.length - 1]!.id;
+    const rightId = vol2People[0]!.id;
+
+    // Now mark the two boundary-straddling people as married spouses.
+    const coupledBundle: ArchiveBundle = {
+      ...baseBundle,
+      kinship: [{ from: leftId, to: rightId, relation: 'spouse' }],
+    } as unknown as ArchiveBundle;
+
+    const coupledIr = await compileBookIr({
+      bundle: coupledBundle,
+      siteConfig,
+      options: {
+        edition: 'public',
+        generatedAtIso: '2026-12-09T12:00:00Z',
+        targetPagesPerVolume: 34,
+        maxPagesPerVolume: 44,
+      },
+    });
+
+    const findVolumeFor = (personId: string): number =>
+      coupledIr.volumes.findIndex((v) => v.chapters.some((c) => c.people.some((p) => p.id === personId)));
+
+    expect(coupledIr.volumes.length).toBeGreaterThanOrEqual(2);
+    expect(findVolumeFor(leftId)).toBe(findVolumeFor(rightId));
+    expect(coupledIr.volumes.reduce((sum, v) => sum + v.personCount, 0)).toBe(people.length);
+
+    // Also verify the hard maxContentLines overflow path (tight ceiling where keeping both exceeds max,
+    // so the earlier spouse moves forward into the next volume alongside their partner) and fallback chapters.
+    const tightCoupledIr = await compileBookIr({
+      bundle: coupledBundle,
+      siteConfig: makeSiteConfig(),
+      options: {
+        edition: 'public',
+        generatedAtIso: '2026-12-09T12:00:00Z',
+        targetPagesPerVolume: 30,
+        maxPagesPerVolume: 32,
+      },
+    });
+    const findTightVol = (personId: string): number =>
+      tightCoupledIr.volumes.findIndex((v) =>
+        v.chapters.some((c) => c.people.some((p) => p.id === personId))
+      );
+    expect(tightCoupledIr.volumes.length).toBeGreaterThanOrEqual(2);
+    expect(findTightVol(leftId)).toBe(findTightVol(rightId));
+    expect(tightCoupledIr.volumes.reduce((sum, v) => sum + v.personCount, 0)).toBe(people.length);
+  });
+
+  it('infers missing birth dates via kinship/events and sorts dossier children and siblings numerically', async () => {
+    const parent = {
+      ...makePerson('p-par', 'Sidney Alder', 1620, 1688, 'main'),
+      birth_edtf: '1620~',
+      birth_year: null,
+    } as unknown as Person;
+    const undatedSpouse = {
+      ...makePerson('p-sp', 'Morgan Alder', 0, 0, 'main'),
+      birth_edtf: '',
+      death_edtf: '',
+      birth_year: null,
+      death_year: null,
+    } as unknown as Person;
+    const childLatePrefix = {
+      ...makePerson('p-c-late', 'Jordan Alder', 0, 0, 'main'),
+      birth_edtf: '..1652-09-14',
+      death_edtf: '1715',
+      birth_year: null,
+    } as unknown as Person;
+    const childEarlyApprox = {
+      ...makePerson('p-c-early', 'Alex Alder', 0, 0, 'main'),
+      birth_edtf: '1645~',
+      death_edtf: '1710',
+      birth_year: null,
+    } as unknown as Person;
+    const childSlash = {
+      ...makePerson('p-c-mid', 'Taylor Alder', 0, 0, 'main'),
+      birth_edtf: '/1649',
+      death_edtf: '1712',
+      birth_year: null,
+    } as unknown as Person;
+    const fromBaptism = {
+      ...makePerson('p-bap', 'Quinn Alder', 0, 0, 'main'),
+      birth_edtf: '',
+      death_edtf: '',
+      birth_year: null,
+      death_year: null,
+    } as unknown as Person;
+
+    const bundle: ArchiveBundle = {
+      schemaVersion: 1,
+      generatedAt: '2026-12-09T12:00:00Z',
+      people: [childLatePrefix, undatedSpouse, childSlash, fromBaptism, childEarlyApprox, parent],
+      events: [
+        {
+          id: 'ev-bap',
+          participants: [{ person_id: 'p-bap', role: 'subject' }],
+          scope: 'personal',
+          event_kind: 'point_event',
+          category: 'birth',
+          title: 'Baptism',
+          edtf_date: '1635-04-12',
+          place_id: null,
+          sources: [],
+        },
+      ],
+      places: [],
+      sources: [],
+      media: [],
+      narratives: [],
+      kinship: [
+        { from: 'p-par', to: 'p-sp', relation: 'spouse' },
+        { from: 'p-par', to: 'p-c-late', relation: 'parent' },
+        { from: 'p-par', to: 'p-c-early', relation: 'parent' },
+        { from: 'p-par', to: 'p-c-mid', relation: 'parent' },
+      ],
+      residence_spans: [],
+    } as unknown as ArchiveBundle;
+
+    const ir = await compileBookIr({
+      bundle,
+      siteConfig: makeSiteConfig(),
+      options: { edition: 'public', generatedAtIso: '2026-12-09T12:00:00Z' },
+    });
+
+    const dossiers = ir.volumes.flatMap((v) => v.chapters.flatMap((c) => c.people));
+    expect(dossiers.map((d) => d.id)).toEqual(['p-par', 'p-sp', 'p-bap', 'p-c-early', 'p-c-mid', 'p-c-late']);
+    const parentDossier = dossiers.find((d) => d.id === 'p-par');
+    expect(parentDossier?.kinship?.children.map((c) => c.personId)).toEqual([
+      'p-c-early',
+      'p-c-mid',
+      'p-c-late',
+    ]);
+    const midChildDossier = dossiers.find((d) => d.id === 'p-c-mid');
+    expect(midChildDossier?.kinship?.siblings?.map((s) => s.personId)).toEqual(['p-c-early', 'p-c-late']);
+  });
+
+  it('respects maxContentLines when two adjacent giant biographies cannot share a volume', async () => {
+    const giantPara = 'Comprehensive archival biography and documentary proof transcript. '
+      .repeat(260)
+      .trim();
+    const giantA = makePerson('p-giant-a', 'Sidney Alder', 1800, 1870, 'main');
+    const giantB = makePerson('p-giant-b', 'Morgan Alder', 1802, 1872, 'main');
+    const bundle: ArchiveBundle = {
+      schemaVersion: 1,
+      generatedAt: '2026-12-09T12:00:00Z',
+      people: [giantA, giantB],
+      events: [],
+      places: [],
+      sources: [],
+      media: [],
+      narratives: [
+        {
+          id: 'nar-ga',
+          slug: 'nar-ga',
+          subject_person_id: 'p-giant-a',
+          person_ids: ['p-giant-a'],
+          event_ids: [],
+          place_ids: [],
+          media_ids: [],
+          source_ids: [],
+          tags: [],
+          title: 'Giant A',
+          body_md: [giantPara, giantPara, giantPara, giantPara].join('\n\n'),
+        },
+        {
+          id: 'nar-gb',
+          slug: 'nar-gb',
+          subject_person_id: 'p-giant-b',
+          person_ids: ['p-giant-b'],
+          event_ids: [],
+          place_ids: [],
+          media_ids: [],
+          source_ids: [],
+          tags: [],
+          title: 'Giant B',
+          body_md: [giantPara, giantPara, giantPara, giantPara].join('\n\n'),
+        },
+      ],
+      kinship: [{ from: 'p-giant-a', to: 'p-giant-b', relation: 'spouse' }],
+      residence_spans: [],
+    } as unknown as ArchiveBundle;
+
+    const ir = await compileBookIr({
+      bundle,
+      siteConfig: makeSiteConfig(),
+      options: {
+        edition: 'public',
+        generatedAtIso: '2026-12-09T12:00:00Z',
+        targetPagesPerVolume: 20,
+        maxPagesPerVolume: 22,
+      },
+    });
+    expect(ir.volumes.length).toBe(2);
+    expect(ir.volumes[0]?.personCount).toBe(1);
+    expect(ir.volumes[1]?.personCount).toBe(1);
+  });
+
+  it('keeps an adjacent spouse in the current volume when doing so stays within maxContentLines and closer to target', async () => {
+    const mediumPara = 'Archival probate and parish record evidence for the household. '.repeat(45).trim();
+    const people: Person[] = [];
+    const narratives: NonNullable<ArchiveBundle['narratives']> = [];
+
+    for (let i = 0; i < 6; i += 1) {
+      const id = `p-keep-${i + 1}`;
+      const birthYear = 1750 + i * 2;
+      people.push(makePerson(id, `KeepMember ${i + 1} Alder`, birthYear, birthYear + 60, 'main'));
+      // Make member 4 long (crosses targetContentLines) and spouse member 5 very short (stays well under maxContentLines).
+      const paraCount = i === 3 ? 6 : i === 4 ? 0 : 4;
+      if (paraCount > 0) {
+        narratives.push({
+          id: `nar-${id}`,
+          slug: `nar-${id}`,
+          subject_person_id: id,
+          person_ids: [id],
+          event_ids: [],
+          place_ids: [],
+          media_ids: [],
+          source_ids: [],
+          tags: [],
+          title: `Life of KeepMember ${i + 1}`,
+          body_md: Array.from({ length: paraCount }, () => mediumPara).join('\n\n'),
+        } as unknown as NonNullable<ArchiveBundle['narratives']>[number]);
+      }
+    }
+
+    const baseBundle: ArchiveBundle = {
+      schemaVersion: 1,
+      generatedAt: '2026-12-09T12:00:00Z',
+      people,
+      events: [],
+      places: [],
+      sources: [],
+      media: [],
+      narratives,
+      kinship: [],
+      residence_spans: [],
+    } as unknown as ArchiveBundle;
+
+    const siteConfig = {
+      ...makeSiteConfig(),
+      lineageSections: [{ id: 'sec-main', title: 'Main Lineage', lineageGroups: ['main'] }],
+    } as unknown as KinloomSiteConfig;
+
+    const uncoupled = await compileBookIr({
+      bundle: baseBundle,
+      siteConfig,
+      options: {
+        edition: 'public',
+        generatedAtIso: '2026-12-09T12:00:00Z',
+        targetPagesPerVolume: 34,
+        maxPagesPerVolume: 50,
+      },
+    });
+    expect(uncoupled.volumes.length).toBeGreaterThanOrEqual(2);
+    const v1 = uncoupled.volumes[0]!.chapters.flatMap((c) => c.people);
+    const v2 = uncoupled.volumes[1]!.chapters.flatMap((c) => c.people);
+    const leftId = v1[v1.length - 1]!.id;
+    const rightId = v2[0]!.id;
+
+    // Pair the last person of Volume 1 with their short-bio spouse at the start of Volume 2,
+    // AND pair leftId with the person before them so moving leftId forward is blocked too.
+    const prevLeftId = v1.length >= 2 ? v1[v1.length - 2]!.id : undefined;
+    const coupled = await compileBookIr({
+      bundle: {
+        ...baseBundle,
+        kinship: [
+          { from: leftId, to: rightId, relation: 'spouse' },
+          ...(prevLeftId ? [{ from: prevLeftId, to: leftId, relation: 'spouse' as const }] : []),
+        ],
+      } as unknown as ArchiveBundle,
+      siteConfig,
+      options: {
+        edition: 'public',
+        generatedAtIso: '2026-12-09T12:00:00Z',
+        targetPagesPerVolume: 34,
+        maxPagesPerVolume: 50,
+      },
+    });
+
+    const v1CoupledIds = coupled.volumes[0]!.chapters.flatMap((c) => c.people.map((p) => p.id));
+    expect(v1CoupledIds).toContain(leftId);
+    expect(v1CoupledIds).toContain(rightId);
+  });
 });

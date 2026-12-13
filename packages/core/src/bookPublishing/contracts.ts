@@ -1,7 +1,7 @@
 import { z } from 'zod';
 
 export const BOOK_IR_SCHEMA_VERSION = '2.0.0' as const;
-export const BOOK_TYPST_ENGINE_VERSION = '2.2.0' as const;
+export const BOOK_TYPST_ENGINE_VERSION = '2.2.1' as const;
 
 export const BOOK_BACKEND_KINDS = ['static', 'github-actions', 'cloudflare-container'] as const;
 export const BookBackendKindSchema = z.enum(BOOK_BACKEND_KINDS);

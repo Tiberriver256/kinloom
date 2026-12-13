@@ -38,9 +38,11 @@ import {
 import { resolveIndexCollationKey, splitArchivalPlateCaption } from './bookBackMatter.js';
 import {
   buildAhnentafelPedigreeCharts,
+  comparePeopleChronologically,
   computeArchiveYearSpan,
   computeGenerationalModel,
   deduplicateChronologicalEvents,
+  extractEdtfYear,
   parseImageDataUriDimensions,
   type SelectedInlineProofExhibit,
   selectInlineBiographyProofMedia,
@@ -77,6 +79,7 @@ import {
 import { resolveOverviewMilestoneCount } from './bookTimelineSvg.js';
 import { runBookPrivacyGate } from './privacyGate.js';
 import type { BookEdition, BookTrimPresetId } from './types.js';
+import { sortPeopleOldestToYoungest } from './volumePlanner.js';
 
 export interface CompileBookIrOptions {
   readonly title?: string | undefined;
@@ -112,18 +115,6 @@ const ALL_BOOK_TRIM_PRESETS: readonly BookTrimPresetId[] = [
   'photo-10x8-landscape',
   'a4-landscape',
 ] as const;
-
-function extractSortYear(edtf: string | null | undefined): number | null {
-  if (!edtf) {
-    return null;
-  }
-  const match = /(-?\d{4})/.exec(edtf);
-  if (!match?.[1]) {
-    return null;
-  }
-  const parsed = Number.parseInt(match[1], 10);
-  return Number.isFinite(parsed) ? parsed : null;
-}
 
 function splitMarkdownParagraphs(markdown: string): string[] {
   return markdown
@@ -633,21 +624,18 @@ function groupScopedPeopleIntoChapters(
         ? `${familyName} Biographical Chronicles`
         : typographize(branchLabelById.get(groupKey) ?? groupKey),
     subtitle: 'Biographical dossiers and archival records',
-    people: [...members].sort((a, b) => {
-      const ya = extractSortYear(a.birth_edtf) ?? 9999;
-      const yb = extractSortYear(b.birth_edtf) ?? 9999;
-      return ya - yb || a.full_name.localeCompare(b.full_name);
-    }),
+    people: members,
   }));
 }
 
 function selectScopedPeople(
   peopleInput: readonly Person[],
   kinship: ArchiveBundle['kinship'],
+  events: ArchiveBundle['events'],
   siteConfig: KinloomSiteConfig,
   branchId?: string,
   rootPersonId?: string
-): readonly Person[] {
+): { readonly people: readonly Person[]; readonly sortYears: ReadonlyMap<string, number> } {
   let people = [...peopleInput];
 
   if (branchId?.trim()) {
@@ -698,9 +686,21 @@ function selectScopedPeople(
     people = people.filter((p) => ancestorIds.has(p.id));
   }
 
-  return people.toSorted(
-    (a, b) =>
-      (a.birth_edtf ?? '9999').localeCompare(b.birth_edtf ?? '9999') || a.full_name.localeCompare(b.full_name)
+  const { sorted, sortYears } = sortPeopleOldestToYoungest(people, kinship ?? [], events ?? []);
+  return { people: sorted, sortYears };
+}
+
+function areAdjacentSpouses(
+  a: BookIrPersonDossier,
+  b: BookIrPersonDossier,
+  spousePairs?: ReadonlySet<string>
+): boolean {
+  if (spousePairs?.has(`${a.id}::${b.id}`)) {
+    return true;
+  }
+  return (
+    Boolean(a.kinship?.spouses.some((s) => s.personId === b.id)) ||
+    Boolean(b.kinship?.spouses.some((s) => s.personId === a.id))
   );
 }
 
@@ -716,6 +716,7 @@ function partitionChaptersIntoVolumes(params: {
   readonly baseTitle: string;
   readonly targetPagesPerVolume: number;
   readonly maxPagesPerVolume: number;
+  readonly spousePairs?: ReadonlySet<string> | undefined;
   readonly buildVolumeVisuals: (volumePeopleIds: ReadonlySet<string>) => {
     readonly timelineSvgByTrim: Readonly<Record<string, string>>;
     readonly pedigreePlatesByTrim: Readonly<Record<string, readonly BookIrPedigreePlate[]>>;
@@ -730,6 +731,7 @@ function partitionChaptersIntoVolumes(params: {
     baseTitle,
     targetPagesPerVolume,
     maxPagesPerVolume,
+    spousePairs,
     buildVolumeVisuals,
   } = params;
 
@@ -788,9 +790,48 @@ function partitionChaptersIntoVolumes(params: {
         (current.chapters.length > 0 || slicePeople.length > 0);
 
       if (wouldExceed) {
-        flushSlice(false);
-        buckets.push(current);
-        current = { chapters: [], estimatedLines: 0 };
+        const prevPerson = slicePeople[slicePeople.length - 1];
+        const splitsAdjacentSpouses =
+          prevPerson !== undefined && areAdjacentSpouses(prevPerson, person, spousePairs);
+
+        if (splitsAdjacentSpouses && prevPerson) {
+          const curWithBoth = current.estimatedLines + sliceLines + person.estimatedLines;
+          const curWithoutPrev = current.estimatedLines + sliceLines - prevPerson.estimatedLines;
+          const prevBeforePrev = slicePeople.length >= 2 ? slicePeople[slicePeople.length - 2] : undefined;
+          const movingPrevBreaksEarlierCouple =
+            prevBeforePrev !== undefined && areAdjacentSpouses(prevBeforePrev, prevPerson, spousePairs);
+          const canKeepBothInCurrent = curWithBoth <= maxContentLines;
+          const canMovePrevToNext =
+            !movingPrevBreaksEarlierCouple &&
+            (current.chapters.length > 0 || slicePeople.length > 1) &&
+            chapterHeaderLines + prevPerson.estimatedLines + person.estimatedLines <= maxContentLines;
+
+          if (canKeepBothInCurrent || canMovePrevToNext) {
+            const preferMovePrevToNext =
+              canMovePrevToNext &&
+              (!canKeepBothInCurrent ||
+                (slicePeople.length === 1 && current.chapters.length > 0) ||
+                Math.abs(curWithoutPrev - targetContentLines) < Math.abs(curWithBoth - targetContentLines));
+
+            if (preferMovePrevToNext) {
+              slicePeople.pop();
+              sliceLines -= prevPerson.estimatedLines;
+              flushSlice(false);
+              buckets.push(current);
+              current = { chapters: [], estimatedLines: 0 };
+              slicePeople.push(prevPerson);
+              sliceLines += prevPerson.estimatedLines;
+            }
+          } else {
+            flushSlice(false);
+            buckets.push(current);
+            current = { chapters: [], estimatedLines: 0 };
+          }
+        } else {
+          flushSlice(false);
+          buckets.push(current);
+          current = { chapters: [], estimatedLines: 0 };
+        }
       }
 
       slicePeople.push(person);
@@ -921,9 +962,10 @@ export async function compileBookIr(params: {
     dedication: opts.dedication,
   });
 
-  const scopedPeople = selectScopedPeople(
+  const { people: scopedPeople, sortYears: scopedSortYears } = selectScopedPeople(
     redacted.people,
     [...redacted.kinship],
+    [...redacted.events],
     params.siteConfig,
     opts.branchId,
     opts.rootPersonId
@@ -1114,6 +1156,7 @@ export async function compileBookIr(params: {
   // Kinship graph across scoped people
   const parentsOf = new Map<string, Person[]>();
   const spousesOf = new Map<string, Person[]>();
+  const spousePairs = new Set<string>();
   const childrenOf = new Map<string, Person[]>();
   for (const edge of redacted.kinship) {
     const fromP = personById.get(edge.from);
@@ -1142,6 +1185,8 @@ export async function compileBookIr(params: {
         childrenOf.set(toP.id, cList);
       }
     } else if (edge.relation === 'spouse') {
+      spousePairs.add(`${fromP.id}::${toP.id}`);
+      spousePairs.add(`${toP.id}::${fromP.id}`);
       const sListA = spousesOf.get(fromP.id) ?? [];
       if (!sListA.some((x) => x.id === toP.id)) {
         sListA.push(toP);
@@ -1540,14 +1585,14 @@ export async function compileBookIr(params: {
         );
       };
 
-      const pBirthYear = extractSortYear(person.birth_edtf);
-      const pDeathYear = extractSortYear(person.death_edtf);
+      const pBirthYear = extractEdtfYear(person.birth_edtf);
+      const pDeathYear = extractEdtfYear(person.death_edtf);
       const birthEv = personEvents.find((e) => {
         if (!isPrimarySubject(e)) return false;
         const isBirthCat =
           (e.category ?? '').toLowerCase() === 'birth' || /\b(?:birth|born|baptis)/i.test(e.title ?? '');
         if (!isBirthCat) return false;
-        const ey = extractSortYear(e.edtf_date) ?? e.year;
+        const ey = extractEdtfYear(e.edtf_date) ?? e.year;
         return !(pBirthYear && typeof ey === 'number' && Math.abs(ey - pBirthYear) > 5);
       });
       const deathEv = personEvents.find((e) => {
@@ -1556,7 +1601,7 @@ export async function compileBookIr(params: {
           (e.category ?? '').toLowerCase() === 'death' ||
           /\b(?:death|died|burial|assassination)/i.test(e.title ?? '');
         if (!isDeathCat) return false;
-        const ey = extractSortYear(e.edtf_date) ?? e.year;
+        const ey = extractEdtfYear(e.edtf_date) ?? e.year;
         return !(pDeathYear && typeof ey === 'number' && Math.abs(ey - pDeathYear) > 5);
       });
       const resolveHistoricalPlaceDisplayName = (
@@ -1566,9 +1611,9 @@ export async function compileBookIr(params: {
         if (!plObj) return undefined;
         if (evYear !== null && Array.isArray(plObj.historical_names) && plObj.historical_names.length > 0) {
           for (const hn of plObj.historical_names) {
-            const fromYr = extractSortYear(hn.valid_from);
+            const fromYr = extractEdtfYear(hn.valid_from);
             const toYr =
-              !hn.valid_to || hn.valid_to === 'present' ? 9999 : (extractSortYear(hn.valid_to) ?? 9999);
+              !hn.valid_to || hn.valid_to === 'present' ? 9999 : (extractEdtfYear(hn.valid_to) ?? 9999);
             if ((fromYr === null || evYear >= fromYr) && evYear <= toYr && hn.name?.trim()) {
               return hn.name.trim();
             }
@@ -1624,8 +1669,8 @@ export async function compileBookIr(params: {
 
       const resolvedBirthEdtf = preferMoreSpecificEdtf(person.birth_edtf, birthEv?.edtf_date);
       const resolvedDeathEdtf = preferMoreSpecificEdtf(person.death_edtf, deathEv?.edtf_date);
-      const birthPlaceFull = resolveVitalEventPlaceFull(birthEv, extractSortYear(resolvedBirthEdtf));
-      const deathPlaceFull = resolveVitalEventPlaceFull(deathEv, extractSortYear(resolvedDeathEdtf));
+      const birthPlaceFull = resolveVitalEventPlaceFull(birthEv, extractEdtfYear(resolvedBirthEdtf));
+      const deathPlaceFull = resolveVitalEventPlaceFull(deathEv, extractEdtfYear(resolvedDeathEdtf));
       const firstPlaceId = person.primary_place_id ?? personEvents.find((e) => e.place_id)?.place_id;
       const primaryPlaceFull = firstPlaceId
         ? (placeById.get(firstPlaceId)?.full_name ?? placeById.get(firstPlaceId)?.name)?.replace(
@@ -1978,10 +2023,10 @@ export async function compileBookIr(params: {
       });
 
       // Chronological life events (own lifetime filtered + explicit posthumous estate/burial guard)
-      const birthYr = extractSortYear(person.birth_edtf);
-      const deathYr = extractSortYear(person.death_edtf);
+      const birthYr = extractEdtfYear(person.birth_edtf);
+      const deathYr = extractEdtfYear(person.death_edtf);
       const ownTimelineEvents = personEvents.filter((ev) => {
-        const y = extractSortYear(ev.edtf_date) ?? ev.year;
+        const y = extractEdtfYear(ev.edtf_date) ?? ev.year;
         if (birthYr && typeof y === 'number' && y < birthYr - 1) {
           return false;
         }
@@ -2024,7 +2069,7 @@ export async function compileBookIr(params: {
         ) {
           evTitle = `${evTitle.slice(0, evTitle.length - baseCounty.length)}${cleanPlName}`;
         }
-        const evYr = extractSortYear(ev.edtf_date) ?? ev.year;
+        const evYr = extractEdtfYear(ev.edtf_date) ?? ev.year;
         if (
           deathYr &&
           typeof evYr === 'number' &&
@@ -2140,7 +2185,7 @@ export async function compileBookIr(params: {
           id: ev.id,
           kind: ev.category ?? ev.event_kind ?? 'event',
           dateLabel: dateStr,
-          sortYear: extractSortYear(ev.edtf_date),
+          sortYear: extractEdtfYear(ev.edtf_date),
           placeName: rawPlaceName || undefined,
           description: ev.summary ?? ev.title,
           titleLabel: evTitle,
@@ -2171,7 +2216,7 @@ export async function compileBookIr(params: {
       const parents = parentsOf.get(person.id) ?? [];
       const spouses = spousesOf.get(person.id) ?? [];
       const children = (childrenOf.get(person.id) ?? []).toSorted((a, b) =>
-        (a.birth_edtf ?? '9999').localeCompare(b.birth_edtf ?? '9999')
+        comparePeopleChronologically(a, b, scopedSortYears)
       );
 
       const toKinLink = (
@@ -2243,7 +2288,7 @@ export async function compileBookIr(params: {
         }
       }
       const sortedAllSiblings = [...siblingMap.values()].toSorted((a, b) =>
-        (a.birth_edtf ?? '9999').localeCompare(b.birth_edtf ?? '9999')
+        comparePeopleChronologically(a, b, scopedSortYears)
       );
       const isHalfSibling = (sib: Person): boolean => {
         const sibParents = parentsOf.get(sib.id) ?? safeFullParentsOf.get(sib.id) ?? [];
@@ -2728,8 +2773,8 @@ export async function compileBookIr(params: {
         sortName: cleanName,
         indexName: idxName,
         lifespan,
-        birthYear: extractSortYear(resolvedBirthEdtf),
-        deathYear: extractSortYear(resolvedDeathEdtf),
+        birthYear: extractEdtfYear(resolvedBirthEdtf),
+        deathYear: extractEdtfYear(resolvedDeathEdtf),
         birthDateLabel: formatArchivalDate(resolvedBirthEdtf) || undefined,
         birthPlace: birthPlaceFull ? typographize(birthPlaceFull) : undefined,
         deathDateLabel: formatArchivalDate(resolvedDeathEdtf) || undefined,
@@ -3285,6 +3330,7 @@ export async function compileBookIr(params: {
     baseTitle: title,
     targetPagesPerVolume: opts.targetPagesPerVolume ?? DEFAULT_TARGET_VOLUME_PAGES,
     maxPagesPerVolume: opts.maxPagesPerVolume ?? DEFAULT_MAX_VOLUME_PAGES,
+    spousePairs,
     buildVolumeVisuals: (volIds) =>
       volIds.size === scopedPersonIds.size ? fullScopeVisuals : buildVisualsForScope(volIds),
   });

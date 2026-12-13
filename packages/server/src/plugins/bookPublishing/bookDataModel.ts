@@ -109,17 +109,152 @@ export interface AhnentafelPedigreeSet {
   readonly branchLegend: readonly BranchLegendEntry[];
 }
 
+export interface ParsedEdtfSortDate {
+  readonly year: number;
+  readonly month: number | null;
+  readonly day: number | null;
+}
+
 /**
- * Extracts the first 4-digit calendar year from any ISO or EDTF string,
- * including approximate (`1625~`), uncertain (`1814?`), open-start (`../1723-10-15`),
- * and open-end (`1942/..`) intervals.
+ * Parses an ISO or EDTF date string into a numeric `(year, month, day)` sort tuple.
+ * Handles approximate/uncertain qualifiers (`~`, `?`, `%`), open-interval prefixes
+ * and suffixes (`..`, `../`, `/`, `/..`), unspecified digits (`198X`, `18XX`,
+ * `1985-XX`), negative BCE years (`-0500`), and unstructured fallback strings
+ * containing a 4-digit year (for example, `before 1840`).
  */
-export function extractEdtfYear(edtf?: string | null): number | null {
+export function parseEdtfSortDate(edtf?: string | null): ParsedEdtfSortDate | null {
   if (!edtf) {
     return null;
   }
-  const match = /(\d{4})/.exec(edtf);
-  return match?.[1] ? Number(match[1]) : null;
+  const trimmed = edtf.trim();
+  if (!trimmed) {
+    return null;
+  }
+
+  let candidate = trimmed;
+  const slashIdx = candidate.indexOf('/');
+  if (slashIdx !== -1) {
+    const left = candidate.slice(0, slashIdx).trim();
+    const right = candidate.slice(slashIdx + 1).trim();
+    candidate = left && left !== '..' ? left : right;
+  }
+
+  const cleaned = candidate
+    .replace(/^\.\.+/, '')
+    .replace(/\.\.+$/, '')
+    .replaceAll(/[~?%]/g, '')
+    .split('T')[0]
+    ?.trim();
+
+  if (!cleaned) {
+    return null;
+  }
+
+  const structured = /^(-?\d{2,4}[Xx]{0,2})(?:-(\d{2}|[Xx]{2}))?(?:-(\d{2}|[Xx]{2}))?$/.exec(cleaned);
+  if (structured?.[1]) {
+    const rawYearToken = structured[1];
+    const isNegative = rawYearToken.startsWith('-');
+    const yearBody = isNegative ? rawYearToken.slice(1) : rawYearToken;
+    if (yearBody.length === 4) {
+      const normalizedYearStr = yearBody.replaceAll(/[Xx]/g, '0');
+      const parsedYear = Number.parseInt(isNegative ? `-${normalizedYearStr}` : normalizedYearStr, 10);
+      if (Number.isFinite(parsedYear)) {
+        const rawMonth = structured[2];
+        const monthNum = rawMonth && /^\d{2}$/.test(rawMonth) ? Number.parseInt(rawMonth, 10) : null;
+        const month = monthNum !== null && monthNum >= 1 && monthNum <= 12 ? monthNum : null;
+        const rawDay = structured[3];
+        const dayNum =
+          month !== null && rawDay && /^\d{2}$/.test(rawDay) ? Number.parseInt(rawDay, 10) : null;
+        const day = dayNum !== null && dayNum >= 1 && dayNum <= 31 ? dayNum : null;
+        return { year: parsedYear, month, day };
+      }
+    }
+  }
+
+  const fallback = /(?:^|[^\d-])(-?\d{4})(?!\d)/.exec(cleaned);
+  if (fallback?.[1]) {
+    const parsedYear = Number.parseInt(fallback[1], 10);
+    if (Number.isFinite(parsedYear)) {
+      return { year: parsedYear, month: null, day: null };
+    }
+  }
+
+  return null;
+}
+
+/**
+ * Extracts the numeric calendar year from any ISO or EDTF string,
+ * including approximate (`1625~`), uncertain (`1814?`), open-start (`../1723-10-15`,
+ * `..1617-12-26`, `/1695`), open-end (`1942/..`), wildcard (`198X`), and BCE (`-0500`) forms.
+ */
+export function extractEdtfYear(edtf?: string | null): number | null {
+  return parseEdtfSortDate(edtf)?.year ?? null;
+}
+
+/**
+ * Compares two EDTF dates chronologically using numeric year, month, and day values.
+ * Undated values sort strictly after dated values; unspecified months/days sort after
+ * dated months/days in the same year/month.
+ */
+export function compareEdtfDates(a?: string | null, b?: string | null): number {
+  const pa = parseEdtfSortDate(a);
+  const pb = parseEdtfSortDate(b);
+  if (pa === null && pb === null) {
+    return 0;
+  }
+  if (pa === null) {
+    return 1;
+  }
+  if (pb === null) {
+    return -1;
+  }
+  if (pa.year !== pb.year) {
+    return pa.year - pb.year;
+  }
+  const monthDiff = (pa.month ?? 99) - (pb.month ?? 99);
+  if (monthDiff !== 0) {
+    return monthDiff;
+  }
+  return (pa.day ?? 99) - (pb.day ?? 99);
+}
+
+/**
+ * Compares two people oldest-to-youngest using resolved numeric sort years (when provided),
+ * direct numeric `birth_year`, parsed EDTF birth dates, then deterministic name and id tie-breaks.
+ */
+export function comparePeopleChronologically(
+  a: Pick<Person, 'id' | 'full_name' | 'birth_edtf' | 'birth_year'>,
+  b: Pick<Person, 'id' | 'full_name' | 'birth_edtf' | 'birth_year'>,
+  sortYears?: ReadonlyMap<string, number>
+): number {
+  const pa = parseEdtfSortDate(a.birth_edtf);
+  const pb = parseEdtfSortDate(b.birth_edtf);
+  const ya =
+    sortYears?.get(a.id) ??
+    (typeof a.birth_year === 'number' && Number.isFinite(a.birth_year) ? a.birth_year : null) ??
+    pa?.year ??
+    9999;
+  const yb =
+    sortYears?.get(b.id) ??
+    (typeof b.birth_year === 'number' && Number.isFinite(b.birth_year) ? b.birth_year : null) ??
+    pb?.year ??
+    9999;
+  if (ya !== yb) {
+    return ya - yb;
+  }
+  if (pa !== null && pb === null) {
+    return -1;
+  }
+  if (pa === null && pb !== null) {
+    return 1;
+  }
+  if (pa !== null && pb !== null) {
+    const dateCmp = compareEdtfDates(a.birth_edtf, b.birth_edtf);
+    if (dateCmp !== 0) {
+      return dateCmp;
+    }
+  }
+  return a.full_name.localeCompare(b.full_name) || a.id.localeCompare(b.id);
 }
 
 /**
@@ -127,20 +262,21 @@ export function extractEdtfYear(edtf?: string | null): number | null {
  * Undated events return `null` so callers can sort them strictly after dated events.
  */
 export function eventChronologyKey(edtf?: string | null): string | null {
-  if (!edtf?.trim()) {
+  const parsed = parseEdtfSortDate(edtf);
+  if (!parsed) {
     return null;
   }
-  const cleaned = edtf
-    .trim()
-    .replace(/^\.\.\//, '')
-    .replace(/\/\.\.$/, '')
-    .replaceAll(/[~?]/g, '')
-    .split('T')[0];
-  if (!cleaned || !/^\d{4}/.test(cleaned)) {
-    const yr = extractEdtfYear(edtf);
-    return yr !== null ? `${String(yr).padStart(4, '0')}-99-99` : null;
+  const yearStr =
+    parsed.year < 0
+      ? `-${String(Math.abs(parsed.year)).padStart(4, '0')}`
+      : String(parsed.year).padStart(4, '0');
+  if (parsed.month !== null && parsed.day !== null) {
+    return `${yearStr}-${String(parsed.month).padStart(2, '0')}-${String(parsed.day).padStart(2, '0')}`;
   }
-  return cleaned;
+  if (parsed.month !== null) {
+    return `${yearStr}-${String(parsed.month).padStart(2, '0')}-99`;
+  }
+  return `${yearStr}-99-99`;
 }
 
 /**
@@ -151,18 +287,7 @@ export function sortEventsChronologically<T extends Pick<ArchiveEvent, 'edtf_dat
   events: readonly T[]
 ): T[] {
   return [...events].toSorted((a, b) => {
-    const ka = eventChronologyKey(a.edtf_date);
-    const kb = eventChronologyKey(b.edtf_date);
-    if (ka === null && kb === null) {
-      return a.title.localeCompare(b.title);
-    }
-    if (ka === null) {
-      return 1;
-    }
-    if (kb === null) {
-      return -1;
-    }
-    const cmp = ka.localeCompare(kb);
+    const cmp = compareEdtfDates(a.edtf_date, b.edtf_date);
     return cmp !== 0 ? cmp : a.title.localeCompare(b.title);
   });
 }
@@ -507,11 +632,7 @@ function pickFatherAndMother(
   const valid = parentIds
     .map((id) => fullById.get(id))
     .filter((p): p is Person => p !== undefined)
-    .toSorted(
-      (a, b) =>
-        (a.birth_edtf ?? '9999').localeCompare(b.birth_edtf ?? '9999') ||
-        a.full_name.localeCompare(b.full_name)
-    );
+    .toSorted((a, b) => comparePeopleChronologically(a, b));
 
   let father: Person | null = null;
   let mother: Person | null = null;

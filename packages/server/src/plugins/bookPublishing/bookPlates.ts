@@ -10,6 +10,7 @@ import {
 } from '@kinloom/core';
 import {
   buildBranchLegend,
+  comparePeopleChronologically,
   computeGenerationalModel,
   extractEdtfYear,
   type GenerationalModel,
@@ -174,11 +175,7 @@ export function renderBookPedigreeSpreadSvgs(
     gens.forEach((g, rowIdx) => {
       const rowPeople = scopedPeople
         .filter((p) => (genMap.get(p.id) ?? 0) === g)
-        .toSorted(
-          (a, b) =>
-            (a.birth_edtf ?? '9999').localeCompare(b.birth_edtf ?? '9999') ||
-            a.full_name.localeCompare(b.full_name)
-        );
+        .toSorted((a, b) => comparePeopleChronologically(a, b));
 
       const ordered: Person[] = [];
       const seen = new Set<string>();

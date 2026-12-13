@@ -21,6 +21,7 @@ import {
 import {
   buildAhnentafelPedigreeCharts,
   type ContinuationPagePlan,
+  comparePeopleChronologically,
   computeArchiveYearSpan,
   computeGenerationalModel,
   deduplicateChronologicalEvents,
@@ -91,7 +92,7 @@ import type {
   BookTrimPresetId,
   CompiledBookDocument,
 } from './types.js';
-import { buildChronologicalChapters } from './volumePlanner.js';
+import { buildChronologicalChapters, sortPeopleOldestToYoungest } from './volumePlanner.js';
 
 export { renderBookCoverHtml } from './bookStyles.js';
 
@@ -473,10 +474,7 @@ function selectScopedPeople(
     people = people.filter((p) => ancestorIds.has(p.id));
   }
 
-  return people.toSorted(
-    (a, b) =>
-      (a.birth_edtf ?? '9999').localeCompare(b.birth_edtf ?? '9999') || a.full_name.localeCompare(b.full_name)
-  );
+  return sortPeopleOldestToYoungest(people, archive.kinship, archive.events).sorted;
 }
 
 interface ChapterGroup {
@@ -2419,7 +2417,7 @@ export function compileArchivalBook(params: CompileArchivalBookParams): Compiled
       const parents = kinship.parentsOf.get(person.id) ?? [];
       const spouses = kinship.spousesOf.get(person.id) ?? [];
       const children = (kinship.childrenOf.get(person.id) ?? []).toSorted((a, b) =>
-        (a.birth_edtf ?? '9999').localeCompare(b.birth_edtf ?? '9999')
+        comparePeopleChronologically(a, b)
       );
 
       const maxCameoMetaChars = isNarrowPortraitTrim || isCompactLandscapeTrim ? 88 : 118;
@@ -2795,7 +2793,7 @@ export function compileArchivalBook(params: CompileArchivalBookParams): Compiled
           }
         }
         const sortedSiblings = [...siblingMap.values()].toSorted((a, b) =>
-          (a.birth_edtf ?? '9999').localeCompare(b.birth_edtf ?? '9999')
+          comparePeopleChronologically(a, b)
         );
 
         const relatedNarratives = mentioningSubjectNarrativesByPersonId.get(person.id) ?? [];
