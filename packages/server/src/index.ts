@@ -339,6 +339,7 @@ export {
   compileArchivalBook,
   compileArchivalBookEpub,
   compileBookIr,
+  computeBalancedContinuationBreaks,
   computeCoverDimensionsOffline,
   computeInsideGutterIn,
   computeInteriorGeometry,

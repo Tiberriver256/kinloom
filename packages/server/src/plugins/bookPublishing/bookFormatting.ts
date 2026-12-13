@@ -260,8 +260,8 @@ export function formatArchivalDate(raw?: string | null): string {
     return '';
   }
   const trimmed = raw.trim();
-  const isBefore = trimmed.startsWith('../');
-  const isAfter = trimmed.endsWith('/..');
+  const isBefore = trimmed.startsWith('../') || trimmed.startsWith('/');
+  const isAfter = trimmed.endsWith('/..') || (trimmed.endsWith('/') && trimmed.length > 1);
   if (trimmed.includes('/') && !isBefore && !isAfter) {
     const [rawStart, rawEnd] = trimmed.split('/', 2);
     const startFmt = formatArchivalDate(rawStart);
@@ -274,8 +274,8 @@ export function formatArchivalDate(raw?: string | null): string {
   const isUncertain = trimmed.includes('?');
   const cleaned =
     trimmed
-      .replace(/^\.\.\//, '')
-      .replace(/\/\.\.$/, '')
+      .replace(/^(?:\.\.)?\//, '')
+      .replace(/\/(?:\.\.)?$/, '')
       .replaceAll(/[~?]/g, '')
       .split('T')[0] ?? '';
   const boundPrefix = isBefore ? 'Before ' : isAfter ? 'After ' : isApprox ? 'c.\u00A0' : '';
@@ -778,6 +778,7 @@ function formatInlineMarkdownAndFootnotes(
   return escapeHtml(joined)
     .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
     .replace(/\*([^*]+)\*/g, '<em>$1</em>')
+    .replace(/`([^`]+)`/g, '<code>$1</code>')
     .replace(/(?:\s*\[\^[^\]]+\]|\s*\[src_[A-Za-z0-9_|-]+\])+/g, (cluster) => {
       const nums: number[] = [];
       for (const m of cluster.matchAll(/\[(?:\^([^\]]+)|(src_[A-Za-z0-9_|-]+))\]/g)) {

@@ -1,8 +1,6 @@
-import { execFile } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { promisify } from 'node:util';
 import zlib from 'node:zlib';
 import {
   type ArchiveBundle,
@@ -16,6 +14,7 @@ import {
   BOOK_PUBLISHING_BUNDLE_ROUTE,
   BOOK_TRIM_PRESETS,
   compileBookIr,
+  computeBalancedContinuationBreaks,
   computeCoverDimensionsOffline,
   computeTightenedOpenerBudgetScales,
   type EpubResolvedMediaAsset,
@@ -35,8 +34,7 @@ import { safeParseArgs } from '../cli/types.js';
 import { loadLocalArchiveRepo } from '../commands/dataFiles.js';
 import { type CliExitCode, CliValidationError, EXIT_OK } from '../errors.js';
 import type { KinloomCliPluginContext } from '../pluginTypes.js';
-
-const execFileAsync = promisify(execFile);
+import { runTypstAsync } from './typstRunner.js';
 
 export type TypstCompileFn = (params: {
   readonly typstBin: string;
@@ -53,13 +51,14 @@ export type TypstIntrospectFn = (params: {
   readonly chartFolios: Record<string, string>;
   readonly personPages: Record<string, number>;
   readonly layoutReport: unknown;
+  readonly totalPages?: number | undefined;
 }>;
 
 export const defaultTypstCompile: TypstCompileFn = async ({ typstBin, inputPath, outputPath, rootDir }) => {
   const args = rootDir
     ? ['compile', '--root', rootDir, inputPath, outputPath]
     : ['compile', inputPath, outputPath];
-  await execFileAsync(typstBin, args, {
+  await runTypstAsync(typstBin, args, {
     maxBuffer: 64 * 1024 * 1024,
   });
 };
@@ -68,12 +67,12 @@ async function queryTypstSingleLabelAsync(
   typstBin: string,
   typPath: string,
   label: string,
-  rootArgs: readonly string[]
+  extraArgs: readonly string[]
 ): Promise<unknown> {
   try {
-    const { stdout } = await execFileAsync(
+    const { stdout } = await runTypstAsync(
       typstBin,
-      ['query', typPath, label, '--field', 'value', '--one', ...rootArgs],
+      ['query', typPath, label, '--field', 'value', '--one', ...extraArgs],
       { maxBuffer: 64 * 1024 * 1024 }
     );
     return JSON.parse(stdout);
@@ -83,27 +82,37 @@ async function queryTypstSingleLabelAsync(
 }
 
 export const defaultTypstIntrospect: TypstIntrospectFn = async ({ typstBin, typPath, rootDir }) => {
-  const rootArgs = rootDir ? ['--root', rootDir] : [];
+  const extraArgs = ['--input', 'kinloom-stub-images=true', ...(rootDir ? ['--root', rootDir] : [])];
   try {
-    const { stdout } = await execFileAsync(
+    const { stdout } = await runTypstAsync(
       typstBin,
       [
         'eval',
-        '(pageMap: query(<kinloom-page-map>).first().value, layoutReport: query(<kinloom-layout-report>).first().value)',
+        '(pageMap: query(<kinloom-page-map>).first().value, layoutReport: query(<kinloom-layout-report>).first().value, totalPages: query(<kinloom-layout-report>).first().location().page())',
         '--in',
         typPath,
-        ...rootArgs,
+        ...extraArgs,
       ],
       { maxBuffer: 64 * 1024 * 1024 }
     );
-    const parsed = JSON.parse(stdout) as { readonly pageMap?: unknown; readonly layoutReport?: unknown };
+    const parsed = JSON.parse(stdout) as {
+      readonly pageMap?: unknown;
+      readonly layoutReport?: unknown;
+      readonly totalPages?: unknown;
+    };
     const { chartFolios, personPages } = parseTypstPageMapEntries(parsed.pageMap);
-    return { chartFolios, personPages, layoutReport: parsed.layoutReport ?? [] };
+    const totalPages =
+      typeof parsed.totalPages === 'number' && parsed.totalPages > 0 ? parsed.totalPages : undefined;
+    return { chartFolios, personPages, layoutReport: parsed.layoutReport ?? [], totalPages };
   } catch {
-    const [rawPageMap, rawLayoutReport] = await Promise.all([
-      queryTypstSingleLabelAsync(typstBin, typPath, '<kinloom-page-map>', rootArgs),
-      queryTypstSingleLabelAsync(typstBin, typPath, '<kinloom-layout-report>', rootArgs),
-    ]);
+    // Strictly sequential fallback — never spawn two Typst processes concurrently.
+    const rawPageMap = await queryTypstSingleLabelAsync(typstBin, typPath, '<kinloom-page-map>', extraArgs);
+    const rawLayoutReport = await queryTypstSingleLabelAsync(
+      typstBin,
+      typPath,
+      '<kinloom-layout-report>',
+      extraArgs
+    );
     const { chartFolios, personPages } = parseTypstPageMapEntries(rawPageMap);
     return { chartFolios, personPages, layoutReport: rawLayoutReport };
   }
@@ -469,20 +478,32 @@ export async function runBookPublishSubcommand(
         binding: cliBinding,
         paperStock: cliPaperStock,
         resolveMediaPath,
+        imageDimensionsByFile,
       });
       await writeFile(typPath, pass1Source, 'utf8');
-      await typstCompile({
-        typstBin,
-        inputPath: typPath,
-        outputPath: pdfPath,
-        rootDir: typstRootDir,
-      });
 
-      let pdfBytes = await readFile(pdfPath);
-      let inspectedPages = inspectPdfPrepress(new Uint8Array(pdfBytes)).pageCount;
+      let pdfBytes: Buffer | undefined;
+      let inspectedPages = 0;
 
-      if (runTwoPassFlow && (inspectedPages > 0 || options.typstIntrospect !== undefined)) {
+      if (!useTwoPassRealTypst) {
+        await typstCompile({
+          typstBin,
+          inputPath: typPath,
+          outputPath: pdfPath,
+          rootDir: typstRootDir,
+        });
+        pdfBytes = await readFile(pdfPath);
+        inspectedPages = inspectPdfPrepress(new Uint8Array(pdfBytes)).pageCount;
+      }
+
+      if (
+        runTwoPassFlow &&
+        (useTwoPassRealTypst || inspectedPages > 0 || options.typstIntrospect !== undefined)
+      ) {
         let introspected = await typstIntrospect({ typstBin, typPath, rootDir: typstRootDir });
+        if (typeof introspected.totalPages === 'number' && introspected.totalPages > 0) {
+          inspectedPages = introspected.totalPages;
+        }
         let spilledIds = extractSpilledOpenerPersonIds(introspected.layoutReport);
         let openerBudgetScaleByPersonId: Record<string, number> | undefined;
 
@@ -496,19 +517,59 @@ export async function runBookPublishSubcommand(
             binding: cliBinding,
             paperStock: cliPaperStock,
             resolveMediaPath,
+            imageDimensionsByFile,
             openerBudgetScaleByPersonId,
           });
           await writeFile(typPath, healedPass1Source, 'utf8');
-          await typstCompile({
-            typstBin,
-            inputPath: typPath,
-            outputPath: pdfPath,
-            rootDir: typstRootDir,
-          });
-          pdfBytes = await readFile(pdfPath);
-          inspectedPages = inspectPdfPrepress(new Uint8Array(pdfBytes)).pageCount;
+          if (!useTwoPassRealTypst) {
+            await typstCompile({
+              typstBin,
+              inputPath: typPath,
+              outputPath: pdfPath,
+              rootDir: typstRootDir,
+            });
+            pdfBytes = await readFile(pdfPath);
+            inspectedPages = inspectPdfPrepress(new Uint8Array(pdfBytes)).pageCount;
+          }
           introspected = await typstIntrospect({ typstBin, typPath, rootDir: typstRootDir });
+          if (typeof introspected.totalPages === 'number' && introspected.totalPages > 0) {
+            inspectedPages = introspected.totalPages;
+          }
           spilledIds = extractSpilledOpenerPersonIds(introspected.layoutReport);
+        }
+
+        const balancedBreaks = computeBalancedContinuationBreaks(
+          introspected.layoutReport,
+          target.trimPreset,
+          inspectedPages > 0 ? inspectedPages : vol.estimatedPages
+        );
+        const contColBreakIndexByPersonId =
+          Object.keys(balancedBreaks).length > 0 ? balancedBreaks : undefined;
+        if (contColBreakIndexByPersonId) {
+          const balancedPass1Source = emitTypstVolumeFromIr(ir, vol, {
+            trimPreset: target.trimPreset,
+            binding: cliBinding,
+            paperStock: cliPaperStock,
+            resolveMediaPath,
+            imageDimensionsByFile,
+            openerBudgetScaleByPersonId,
+            contColBreakIndexByPersonId,
+          });
+          await writeFile(typPath, balancedPass1Source, 'utf8');
+          if (!useTwoPassRealTypst) {
+            await typstCompile({
+              typstBin,
+              inputPath: typPath,
+              outputPath: pdfPath,
+              rootDir: typstRootDir,
+            });
+            pdfBytes = await readFile(pdfPath);
+            inspectedPages = inspectPdfPrepress(new Uint8Array(pdfBytes)).pageCount;
+          }
+          introspected = await typstIntrospect({ typstBin, typPath, rootDir: typstRootDir });
+          if (typeof introspected.totalPages === 'number' && introspected.totalPages > 0) {
+            inspectedPages = introspected.totalPages;
+          }
         }
 
         const normalized = normalizeBookPageCount(inspectedPages > 0 ? inspectedPages : vol.estimatedPages);
@@ -518,11 +579,13 @@ export async function runBookPublishSubcommand(
           paperStock: cliPaperStock,
           actualPageCount: normalized.finalPages,
           resolveMediaPath,
+          imageDimensionsByFile,
           resolvedChartFolios: introspected.chartFolios,
           resolvedPersonPages: introspected.personPages,
           padLedgerPages: normalized.ledgerPages,
           padEvenVerso: normalized.versoPad,
           openerBudgetScaleByPersonId,
+          contColBreakIndexByPersonId,
         });
         await writeFile(typPath, pass2Source, 'utf8');
         await typstCompile({
@@ -549,6 +612,9 @@ export async function runBookPublishSubcommand(
           pdfBytes = Buffer.from(rawPass2Bytes);
           inspectedPages = inspectPdfPrepress(rawPass2Bytes).pageCount;
         }
+      }
+      if (!pdfBytes) {
+        pdfBytes = await readFile(pdfPath);
       }
 
       const finalPageCount = inspectedPages > 0 ? inspectedPages : vol.estimatedPages;

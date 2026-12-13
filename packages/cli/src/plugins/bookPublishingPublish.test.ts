@@ -12,6 +12,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { runCli } from '../cli.js';
 import { EXIT_OK, EXIT_USAGE } from '../errors.js';
 import { createBookPublishingCliPlugin } from './bookPublishing.js';
+import { buildBoundedTypstCommand } from './typstRunner.js';
 
 function findTypstBin(): string | null {
   for (const candidate of [
@@ -727,4 +728,35 @@ describe('kinloom book publish (Unified Single-IR -> Typst + EPUB CI publisher)'
       fs.rmSync(repoDir, { recursive: true, force: true });
     }
   }, 60_000);
+
+  it('wraps Typst commands with bounded memory scope and job concurrency caps', () => {
+    const capped = buildBoundedTypstCommand('typst', ['compile', 'in.typ', 'out.pdf'], {
+      memoryMax: '3G',
+      jobs: '2',
+      useSystemdScope: true,
+    });
+    expect(capped.cmd).toBe('systemd-run');
+    expect(capped.args).toEqual([
+      '--user',
+      '--scope',
+      '-q',
+      '-p',
+      'MemoryMax=3G',
+      '-p',
+      'MemorySwapMax=0',
+      '--',
+      'typst',
+      'compile',
+      '-j',
+      '2',
+      'in.typ',
+      'out.pdf',
+    ]);
+
+    const direct = buildBoundedTypstCommand('typst', ['eval', '-j', '1', '1+1'], {
+      useSystemdScope: false,
+    });
+    expect(direct.cmd).toBe('typst');
+    expect(direct.args).toEqual(['eval', '-j', '1', '1+1']);
+  });
 });

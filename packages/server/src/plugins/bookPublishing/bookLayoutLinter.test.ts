@@ -25,11 +25,15 @@ import {
 } from '@kinloom/core';
 import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
+import { runTypstBoundedSync } from '../../testing/typstTestRunner.js';
+import { splitArchivalPlateCaption } from './bookBackMatter.js';
 import { parseImageBytesDimensions } from './bookDataModel.js';
+import { formatArchivalDate, renderMarkdownBlocksWithProofs } from './bookFormatting.js';
 import { compileBookIr } from './bookIrCompiler.js';
 import { computeTrimLiveTextArea, normalizeBookPageCount } from './geometry.js';
 import {
   analyzeRenderedPdfLayout,
+  computeBalancedContinuationBreaks,
   computeTightenedOpenerBudgetScales,
   extractSpilledOpenerPersonIds,
   formatLayoutScorecardMarkdown,
@@ -83,25 +87,33 @@ function queryTypstReport(
   typPath: string,
   rootDir: string,
   expr: string,
-  label: string
+  label: string,
+  stubImages = true
 ): unknown {
+  const inputArgs = stubImages ? ['--input', 'kinloom-stub-images=true'] : [];
   try {
-    const out = execFileSync(typstBin, ['eval', expr, '--in', typPath, '--root', rootDir], {
-      encoding: 'utf8',
-      stdio: ['ignore', 'pipe', 'pipe'],
-      maxBuffer: 32 * 1024 * 1024,
-    });
+    const out = runTypstBoundedSync(typstBin, [
+      'eval',
+      expr,
+      '--in',
+      typPath,
+      ...inputArgs,
+      '--root',
+      rootDir,
+    ]);
     return JSON.parse(out);
   } catch {
-    const out = execFileSync(
-      typstBin,
-      ['query', typPath, label, '--field', 'value', '--one', '--root', rootDir],
-      {
-        encoding: 'utf8',
-        stdio: ['ignore', 'pipe', 'pipe'],
-        maxBuffer: 32 * 1024 * 1024,
-      }
-    );
+    const out = runTypstBoundedSync(typstBin, [
+      'query',
+      typPath,
+      label,
+      '--field',
+      'value',
+      '--one',
+      ...inputArgs,
+      '--root',
+      rootDir,
+    ]);
     return JSON.parse(out);
   }
 }
@@ -112,10 +124,12 @@ function compileAndLintTypstVolume(params: {
   readonly expectedVolume?: BookIrVolume | undefined;
   readonly mediaSourceDir?: string | undefined;
   readonly extraFiles?: Readonly<Record<string, Uint8Array>> | undefined;
+  readonly stubImages?: boolean | undefined;
 }): LayoutScorecard {
   if (!TYPST_BIN) {
     throw new Error('Typst binary is required to run rendered-PDF layout linting.');
   }
+  const useStubImages = params.stubImages ?? Boolean(params.mediaSourceDir);
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'kinloom-layout-lint-'));
   try {
     if (params.mediaSourceDir && fs.existsSync(params.mediaSourceDir)) {
@@ -131,16 +145,22 @@ function compileAndLintTypstVolume(params: {
     const typPath = path.join(tmpDir, 'book.typ');
     const pdfPath = path.join(tmpDir, 'book.pdf');
     fs.writeFileSync(typPath, params.typSource, 'utf8');
-    execFileSync(TYPST_BIN, ['compile', '--root', tmpDir, typPath, pdfPath], {
-      stdio: 'pipe',
-      maxBuffer: 32 * 1024 * 1024,
-    });
+    const compileArgs = [
+      'compile',
+      ...(useStubImages ? ['--input', 'kinloom-stub-images=true'] : []),
+      '--root',
+      tmpDir,
+      typPath,
+      pdfPath,
+    ];
+    runTypstBoundedSync(TYPST_BIN, compileArgs);
     const layoutProbes = queryTypstReport(
       TYPST_BIN,
       typPath,
       tmpDir,
       'query(<kinloom-layout-report>).first().value',
-      '<kinloom-layout-report>'
+      '<kinloom-layout-report>',
+      useStubImages
     );
     const bboxLayoutXml = execFileSync('pdftotext', ['-bbox-layout', pdfPath, '-'], {
       encoding: 'utf8',
@@ -266,7 +286,7 @@ interface AdversarialScenarioConfig {
   readonly seed: number;
   readonly style:
     | 'wall-of-text-900'
-    | 'sylvia-4x350'
+    | 'long-4x350'
     | 'micro-30x1'
     | 'footnote-storm'
     | 'mixed-adversarial'
@@ -488,7 +508,7 @@ function buildAdversarialSyntheticBundle(cfg: AdversarialScenarioConfig): {
     mdBlocks.push(
       buildSyntheticParagraph(cfg.seed + 3, 240, { ...fnOpts, marker: 'Gamma closing chronicle:' })
     );
-  } else if (cfg.style === 'sylvia-4x350') {
+  } else if (cfg.style === 'long-4x350') {
     mdBlocks.push('## Pioneer Heritage in Cedar County');
     mdBlocks.push(
       buildSyntheticParagraph(cfg.seed + 10, 190, { ...fnOpts, marker: 'Opening heritage section:' })
@@ -890,6 +910,180 @@ describe('Rendered-PDF Layout Linter Unit Contracts', () => {
     const floorStep = computeTightenedOpenerBudgetScales(spilled, pass2Retry);
     expect(floorStep).toEqual({ p_spill: 0.65 });
   });
+
+  it('computes balanced Pass-2 #colbreak() indices for lopsided final 2-column continuation tails while respecting sticky headings and exhibits', () => {
+    const probes = [
+      // Dossier 1: multi-page 2-col continuation ending with col1 ~430pt full and col2 empty on page 4.
+      // Item 2 is a sticky subheading at y=280; item 3 is its following paragraph at y=300 (must NOT break between 2 and 3).
+      // Breaking at item 2 (y=280, linearY=222 vs endS=430 -> col1=222, col2=208) is optimal.
+      {
+        val: { kind: 'dossier-opener-start', id: 'p_bal', name: 'Sidney Jones' },
+        physPage: 2,
+        bodyPage: 2,
+        xPt: 72,
+        yPt: 58,
+      },
+      {
+        val: { kind: 'dossier-cont-prose-start', id: 'p_bal', cols: 2 },
+        physPage: 3,
+        bodyPage: 3,
+        xPt: 72,
+        yPt: 58,
+      },
+      {
+        val: { kind: 'cont-item', id: 'p_bal', idx: 0, sticky: false, isFloat: false },
+        physPage: 3,
+        bodyPage: 3,
+        xPt: 72,
+        yPt: 58,
+      },
+      {
+        val: { kind: 'cont-item', id: 'p_bal', idx: 1, sticky: false, isFloat: false },
+        physPage: 4,
+        bodyPage: 4,
+        xPt: 72,
+        yPt: 150,
+      },
+      {
+        val: { kind: 'cont-item', id: 'p_bal', idx: 2, sticky: true, isFloat: false },
+        physPage: 4,
+        bodyPage: 4,
+        xPt: 72,
+        yPt: 280,
+      },
+      {
+        val: { kind: 'cont-item', id: 'p_bal', idx: 3, sticky: false, isFloat: false },
+        physPage: 4,
+        bodyPage: 4,
+        xPt: 72,
+        yPt: 300,
+      },
+      { val: { kind: 'cont-prose-tail-end', id: 'p_bal' }, physPage: 4, bodyPage: 4, xPt: 72, yPt: 488 },
+      { val: { kind: 'dossier-cont-prose-end', id: 'p_bal' }, physPage: 4, bodyPage: 4, xPt: 72, yPt: 488 },
+      { val: { kind: 'dossier-end', id: 'p_bal' }, physPage: 4, bodyPage: 4, xPt: 72, yPt: 600 },
+      // Dossier 2: final page carries a floating exhibit -> must skip balancing
+      {
+        val: { kind: 'dossier-opener-start', id: 'p_ex', name: 'Alex Garcia' },
+        physPage: 5,
+        bodyPage: 5,
+        xPt: 72,
+        yPt: 58,
+      },
+      {
+        val: { kind: 'dossier-cont-prose-start', id: 'p_ex', cols: 2 },
+        physPage: 6,
+        bodyPage: 6,
+        xPt: 72,
+        yPt: 58,
+      },
+      {
+        val: { kind: 'cont-item', id: 'p_ex', idx: 0, sticky: false, isFloat: false },
+        physPage: 6,
+        bodyPage: 6,
+        xPt: 72,
+        yPt: 58,
+      },
+      {
+        val: { kind: 'cont-item', id: 'p_ex', idx: 1, sticky: false, isFloat: false },
+        physPage: 7,
+        bodyPage: 7,
+        xPt: 72,
+        yPt: 260,
+      },
+      {
+        val: { kind: 'exhibit', figNum: 1, variant: 'continuation' },
+        physPage: 7,
+        bodyPage: 7,
+        xPt: 320,
+        yPt: 60,
+      },
+      { val: { kind: 'cont-prose-tail-end', id: 'p_ex' }, physPage: 7, bodyPage: 7, xPt: 72, yPt: 460 },
+      { val: { kind: 'dossier-cont-prose-end', id: 'p_ex' }, physPage: 7, bodyPage: 7, xPt: 72, yPt: 460 },
+      { val: { kind: 'dossier-end', id: 'p_ex' }, physPage: 7, bodyPage: 7, xPt: 72, yPt: 480 },
+    ];
+
+    expect(computeBalancedContinuationBreaks(probes, 'quarto-8.5x11', 120)).toEqual({ p_bal: 2 });
+    expect(computeBalancedContinuationBreaks(probes, 'trade-6x9', 120)).toEqual({});
+  });
+
+  it('converts Markdown inline backtick spans cleanly without leaking raw backticks into prose', () => {
+    const blocks = renderMarkdownBlocksWithProofs(
+      'Ledger entry marked `Serial No. U 295` at `901 Cedar Street`.'
+    );
+    expect(blocks).toHaveLength(1);
+    expect(blocks[0]?.html).toContain('<code>Serial No. U 295</code>');
+    expect(blocks[0]?.html).not.toContain('`');
+    expect(blocks[0]?.plainText).toBe('Ledger entry marked Serial No. U 295 at 901 Cedar Street.');
+  });
+
+  it('strips IO_-prefixed archive UUIDs cleanly from inline exhibit provenance lines after soft-wrapping', async () => {
+    const { bundle, siteConfig } = buildAdversarialSyntheticBundle({
+      seed: 42,
+      style: 'mixed-adversarial',
+      childCount: 0,
+      spouseCount: 0,
+      eventCount: 1,
+      includePortrait: false,
+      includeExhibits: true,
+      includeBlockquotes: false,
+      includeConsecutiveHeadings: false,
+      nonEnglish: false,
+    });
+    const patchedBundle: ArchiveBundle = {
+      ...bundle,
+      media: (bundle.media ?? []).map((m) => ({
+        ...m,
+        provenance: 'State Historical Archive / Digital Collection IO_12345678-1234-1234-1234-1234567890ab',
+      })),
+    };
+    const ir = await compileBookIr({
+      bundle: patchedBundle,
+      siteConfig,
+      options: { generatedAtIso: GENERATED_AT_ISO },
+    });
+    const exhibits = ir.volumes.flatMap((v) =>
+      v.chapters.flatMap((c) => c.people.flatMap((d) => d.inlineExhibits ?? []))
+    );
+    expect(exhibits.length).toBeGreaterThan(0);
+    for (const ex of exhibits) {
+      expect(ex.provenanceLine).not.toContain('IO_');
+      expect(ex.provenanceLine).not.toContain('12345678');
+      expect(ex.provenanceLine).toContain('State Historical Archive');
+    }
+  });
+
+  it('preserves Oxford-comma series and street-number addresses when splitting archival plate captions', () => {
+    const oxford = splitArchivalPlateCaption(
+      'The Observatory, Main Hall, and Administration Building at the Regional College campus in 1962 during the autumn term.'
+    );
+    expect(oxford.title).toContain('Administration Building');
+    expect(oxford.context).not.toMatch(/^And\b/);
+
+    const address = splitArchivalPlateCaption(
+      'Brick seminary classroom and dormitory building nearing completion at 1619 Maple Avenue in Riverbend on 26 September 1929 where students gathered.'
+    );
+    expect(address.title).not.toMatch(/\b1619$/);
+    expect(address.context).not.toMatch(/^Maple Avenue/);
+
+    // Force fallback 88-char truncation right on a street number so the trailing street-number guard triggers
+    const longAddress = splitArchivalPlateCaption(
+      'Historical institutional brick classroom dormitory administration headquarters facade 1619 Maple Avenue campus quadrangle photograph'
+    );
+    expect(longAddress.title).not.toMatch(/\b1619$/);
+    expect(longAddress.context).toMatch(/^1619 Maple Avenue/);
+  });
+
+  it('formats ISO 8601-2 EDTF open-start and open-end date intervals cleanly', () => {
+    expect(formatArchivalDate('/1863-05-20')).toBe('Before 20 May 1863');
+    expect(formatArchivalDate('../1863-05-20')).toBe('Before 20 May 1863');
+    expect(formatArchivalDate('1880-06/')).toBe('After June 1880');
+    expect(formatArchivalDate('1880-06/..')).toBe('After June 1880');
+  });
+  it('enforces real Typst + Poppler availability when running under CI', () => {
+    if (process.env['CI'] === 'true') {
+      expect(HAS_REAL_LAYOUT_TOOLCHAIN).toBe(true);
+    }
+  });
 });
 
 describe.skipIf(!HAS_REAL_LAYOUT_TOOLCHAIN)(
@@ -899,7 +1093,7 @@ describe.skipIf(!HAS_REAL_LAYOUT_TOOLCHAIN)(
       const archetypes: readonly AdversarialScenarioConfig[] = [
         {
           seed: 101,
-          style: 'sylvia-4x350',
+          style: 'long-4x350',
           childCount: 11,
           spouseCount: 1,
           eventCount: 22,
@@ -948,7 +1142,7 @@ describe.skipIf(!HAS_REAL_LAYOUT_TOOLCHAIN)(
       ];
 
       for (const trimPreset of BOOK_TRIM_PRESET_IDS) {
-        // Run primary Sylvia-pattern + wall-of-text across EVERY trim preset, and micro/footnote-storm on portrait + narrow + landscape
+        // Run primary 4x350-word + wall-of-text across EVERY trim preset, and micro/footnote-storm on portrait + narrow + landscape
         const selected =
           trimPreset === 'quarto-8.5x11' || trimPreset === 'trade-6x9' || trimPreset === 'us-letter-landscape'
             ? archetypes
@@ -1046,7 +1240,7 @@ describe.skipIf(!HAS_REAL_LAYOUT_TOOLCHAIN)(
       const arbConfig = fc.record({
         seed: fc.integer({ min: 1, max: 9999 }),
         style: fc.constantFrom<AdversarialScenarioConfig['style']>(
-          'sylvia-4x350',
+          'long-4x350',
           'wall-of-text-900',
           'micro-30x1',
           'footnote-storm',
@@ -1093,7 +1287,189 @@ describe.skipIf(!HAS_REAL_LAYOUT_TOOLCHAIN)(
       );
     }, 180_000);
 
-    it('passes differential monotonicity, Pass-1 vs Pass-2 page convergence, and full layout lint on the real Abraham Lincoln Demo archive', async () => {
+    it('passes differential monotonicity, Pass-1 vs Pass-2 convergence, and stub-vs-real image geometry parity on compact synthetic fixtures plus Demo quarto smoke check', async () => {
+      // 1. Compact synthetic fixture differential monotonicity across 4 trims + Pass 1 vs Pass 2 convergence (fast, <180 MB RAM)
+      const {
+        bundle: synthBundle,
+        siteConfig: synthConfig,
+        extraFiles: synthFiles,
+      } = buildAdversarialSyntheticBundle({
+        seed: 4242,
+        style: 'long-4x350',
+        childCount: 8,
+        spouseCount: 1,
+        eventCount: 20,
+        includePortrait: true,
+        includeExhibits: true,
+        includeBlockquotes: true,
+        includeConsecutiveHeadings: true,
+        nonEnglish: false,
+      });
+      const synthDims: Record<string, { readonly widthPx: number; readonly heightPx: number }> = {};
+      for (const [file, bytes] of Object.entries(synthFiles)) {
+        const parsed = parseImageBytesDimensions(bytes);
+        if (parsed) {
+          synthDims[file] = { widthPx: parsed.width, heightPx: parsed.height };
+        } else {
+          const text = Buffer.from(bytes).toString('utf8');
+          const mW = /\bwidth="(\d+)"/.exec(text);
+          const mH = /\bheight="(\d+)"/.exec(text);
+          if (mW?.[1] && mH?.[1]) {
+            synthDims[file] = { widthPx: Number(mW[1]), heightPx: Number(mH[1]) };
+          }
+        }
+      }
+      const synthIr = await compileBookIr({
+        bundle: synthBundle,
+        siteConfig: synthConfig,
+        options: {
+          generatedAtIso: GENERATED_AT_ISO,
+          imageDimensionsByFile: synthDims,
+        },
+      });
+      const synthVol = synthIr.volumes[0];
+      expect(synthVol).toBeDefined();
+      if (!synthVol) return;
+
+      const resolveSynthMedia = (file: string) => (synthFiles[file] ? file : null);
+      const trims: readonly BookTrimPresetId[] = [
+        'trade-6x9',
+        'small-9x7-landscape',
+        'quarto-8.5x11',
+        'us-letter-landscape',
+      ];
+      const resultsByTrim: Array<{
+        readonly trimPreset: BookTrimPresetId;
+        readonly areaSqIn: number;
+        readonly scorecard: LayoutScorecard;
+      }> = [];
+
+      for (const trimPreset of trims) {
+        const typ1 = emitTypstVolumeFromIr(synthIr, synthVol, {
+          trimPreset,
+          binding: 'hardcover-casewrap-glossy',
+          paperStock: '80lb-coated-white-color',
+          resolveMediaPath: resolveSynthMedia,
+          imageDimensionsByFile: synthDims,
+        });
+        const sc1 = compileAndLintTypstVolume({
+          typSource: typ1,
+          trimPreset,
+          expectedVolume: synthVol,
+          extraFiles: synthFiles,
+          stubImages: true,
+        });
+        expect(
+          sc1.violations,
+          `Synthetic differential (${trimPreset}) failed layout lint:\n${formatLayoutScorecardMarkdown(sc1, `Synth ${trimPreset}`)}`
+        ).toEqual([]);
+        expect(sc1.textConservationOk).toBe(true);
+        resultsByTrim.push({
+          trimPreset,
+          areaSqIn: computeTrimLiveTextArea(trimPreset).liveAreaSqIn,
+          scorecard: sc1,
+        });
+      }
+
+      // Differential monotonicity: smallest printable area (trade-6x9) should never have fewer pages than largest (quarto)
+      const tradePages = resultsByTrim.find((r) => r.trimPreset === 'trade-6x9')?.scorecard.totalPages ?? 0;
+      const quartoPages =
+        resultsByTrim.find((r) => r.trimPreset === 'quarto-8.5x11')?.scorecard.totalPages ?? 0;
+      expect(tradePages).toBeGreaterThanOrEqual(quartoPages);
+
+      // 2. Stub-image vs real-image exact layout geometry parity + Pass-1 vs Pass-2 convergence on compact fixture
+      if (TYPST_BIN) {
+        const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'kinloom-diff-p1p2-'));
+        try {
+          for (const [relPath, bytes] of Object.entries(synthFiles)) {
+            const dest = path.join(tmpDir, relPath.replace(/^\/+/, ''));
+            fs.mkdirSync(path.dirname(dest), { recursive: true });
+            fs.writeFileSync(dest, bytes);
+          }
+          const p1Typ = path.join(tmpDir, 'p1.typ');
+          fs.writeFileSync(
+            p1Typ,
+            emitTypstVolumeFromIr(synthIr, synthVol, {
+              trimPreset: 'quarto-8.5x11',
+              resolveMediaPath: resolveSynthMedia,
+              imageDimensionsByFile: synthDims,
+            }),
+            'utf8'
+          );
+          const stubReport = queryTypstReport(
+            TYPST_BIN,
+            p1Typ,
+            tmpDir,
+            'query(<kinloom-layout-report>).first().value',
+            '<kinloom-layout-report>',
+            true
+          );
+          const realReport = queryTypstReport(
+            TYPST_BIN,
+            p1Typ,
+            tmpDir,
+            'query(<kinloom-layout-report>).first().value',
+            '<kinloom-layout-report>',
+            false
+          );
+          expect(stubReport).toEqual(realReport);
+
+          const rawIntro1 = queryTypstReport(
+            TYPST_BIN,
+            p1Typ,
+            tmpDir,
+            '(pageMap: query(<kinloom-page-map>).first().value, totalPages: query(<kinloom-layout-report>).first().location().page())',
+            '<kinloom-page-map>',
+            true
+          ) as { readonly pageMap?: unknown; readonly totalPages?: number };
+          const map1 = parseTypstPageMapEntries(rawIntro1.pageMap);
+          const norm = normalizeBookPageCount(rawIntro1.totalPages ?? synthVol.estimatedPages);
+
+          const p2Typ = path.join(tmpDir, 'p2.typ');
+          const p2Pdf = path.join(tmpDir, 'p2.pdf');
+          fs.writeFileSync(
+            p2Typ,
+            emitTypstVolumeFromIr(synthIr, synthVol, {
+              trimPreset: 'quarto-8.5x11',
+              actualPageCount: norm.finalPages,
+              resolveMediaPath: resolveSynthMedia,
+              imageDimensionsByFile: synthDims,
+              resolvedChartFolios: map1.chartFolios,
+              resolvedPersonPages: map1.personPages,
+              padLedgerPages: norm.ledgerPages,
+              padEvenVerso: norm.versoPad,
+            }),
+            'utf8'
+          );
+          runTypstBoundedSync(TYPST_BIN, [
+            'compile',
+            '--input',
+            'kinloom-stub-images=true',
+            '--root',
+            tmpDir,
+            p2Typ,
+            p2Pdf,
+          ]);
+          const rawP2Pages = inspectPdfPrepress(new Uint8Array(fs.readFileSync(p2Pdf))).pageCount;
+          expect(rawP2Pages).toBe(norm.finalPages);
+
+          const rawMap2 = queryTypstReport(
+            TYPST_BIN,
+            p2Typ,
+            tmpDir,
+            'query(<kinloom-page-map>).first().value',
+            '<kinloom-page-map>',
+            true
+          );
+          const map2 = parseTypstPageMapEntries(rawMap2);
+          expect(map2.personPages).toEqual(map1.personPages);
+          expect(map2.chartFolios).toEqual(map1.chartFolios);
+        } finally {
+          fs.rmSync(tmpDir, { recursive: true, force: true });
+        }
+      }
+
+      // 3. Single-trim public Demo archive smoke check using zero-decode image stubs (~300 MB RAM)
       const { siteConfig, bundle, referenceYear, imageDimensionsByFile } = loadDemoArchive();
       const ir = await compileBookIr({
         bundle,
@@ -1110,117 +1486,30 @@ describe.skipIf(!HAS_REAL_LAYOUT_TOOLCHAIN)(
       const vol = ir.volumes[0];
       expect(vol).toBeDefined();
       if (!vol) return;
-
       const resolveDemoMediaPath = (url: string) => {
         if (!url.startsWith('/media/')) return null;
         const rel = url.slice(1);
         return fs.existsSync(path.join(DEMO_PUBLIC_DIR, rel)) ? `/${rel}` : null;
       };
-
-      const trims: readonly BookTrimPresetId[] = [
-        'trade-6x9',
-        'small-9x7-landscape',
-        'quarto-8.5x11',
-        'us-letter-landscape',
-      ];
-      const resultsByTrim: Array<{
-        readonly trimPreset: BookTrimPresetId;
-        readonly areaSqIn: number;
-        readonly scorecard: LayoutScorecard;
-      }> = [];
-
-      for (const trimPreset of trims) {
-        const typ1 = emitTypstVolumeFromIr(ir, vol, {
-          trimPreset,
-          binding: 'hardcover-casewrap-glossy',
-          paperStock: '80lb-coated-white-color',
-          resolveMediaPath: resolveDemoMediaPath,
-        });
-        const sc1 = compileAndLintTypstVolume({
-          typSource: typ1,
-          trimPreset,
-          expectedVolume: vol,
-          mediaSourceDir: path.join(DEMO_PUBLIC_DIR, 'media'),
-        });
-
-        expect(
-          sc1.violations,
-          `Demo archive (${trimPreset}) failed layout lint:\n${formatLayoutScorecardMarkdown(sc1, `Demo ${trimPreset}`)}`
-        ).toEqual([]);
-        expect(sc1.textConservationOk).toBe(true);
-
-        resultsByTrim.push({
-          trimPreset,
-          areaSqIn: computeTrimLiveTextArea(trimPreset).liveAreaSqIn,
-          scorecard: sc1,
-        });
-      }
-
-      // Differential monotonicity: smallest printable area (trade-6x9) should never have fewer pages than largest (quarto / landscape)
-      const tradePages = resultsByTrim.find((r) => r.trimPreset === 'trade-6x9')?.scorecard.totalPages ?? 0;
-      const quartoPages =
-        resultsByTrim.find((r) => r.trimPreset === 'quarto-8.5x11')?.scorecard.totalPages ?? 0;
-      expect(tradePages).toBeGreaterThanOrEqual(quartoPages);
-
-      // Pass 1 vs Pass 2 convergence check on quarto-8.5x11
-      if (TYPST_BIN) {
-        const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'kinloom-diff-p1p2-'));
-        try {
-          fs.symlinkSync(path.join(DEMO_PUBLIC_DIR, 'media'), path.join(tmpDir, 'media'));
-          const p1Typ = path.join(tmpDir, 'p1.typ');
-          const p1Pdf = path.join(tmpDir, 'p1.pdf');
-          fs.writeFileSync(
-            p1Typ,
-            emitTypstVolumeFromIr(ir, vol, {
-              trimPreset: 'quarto-8.5x11',
-              resolveMediaPath: resolveDemoMediaPath,
-            }),
-            'utf8'
-          );
-          execFileSync(TYPST_BIN, ['compile', '--root', tmpDir, p1Typ, p1Pdf], { stdio: 'pipe' });
-          const rawP1Pages = inspectPdfPrepress(new Uint8Array(fs.readFileSync(p1Pdf))).pageCount;
-          const norm = normalizeBookPageCount(rawP1Pages);
-          const rawMap1 = queryTypstReport(
-            TYPST_BIN,
-            p1Typ,
-            tmpDir,
-            'query(<kinloom-page-map>).first().value',
-            '<kinloom-page-map>'
-          );
-          const map1 = parseTypstPageMapEntries(rawMap1);
-
-          const p2Typ = path.join(tmpDir, 'p2.typ');
-          const p2Pdf = path.join(tmpDir, 'p2.pdf');
-          fs.writeFileSync(
-            p2Typ,
-            emitTypstVolumeFromIr(ir, vol, {
-              trimPreset: 'quarto-8.5x11',
-              actualPageCount: norm.finalPages,
-              resolveMediaPath: resolveDemoMediaPath,
-              resolvedChartFolios: map1.chartFolios,
-              resolvedPersonPages: map1.personPages,
-              padLedgerPages: norm.ledgerPages,
-              padEvenVerso: norm.versoPad,
-            }),
-            'utf8'
-          );
-          execFileSync(TYPST_BIN, ['compile', '--root', tmpDir, p2Typ, p2Pdf], { stdio: 'pipe' });
-          const rawMap2 = queryTypstReport(
-            TYPST_BIN,
-            p2Typ,
-            tmpDir,
-            'query(<kinloom-page-map>).first().value',
-            '<kinloom-page-map>'
-          );
-          const map2 = parseTypstPageMapEntries(rawMap2);
-
-          // Exact Pass 1 -> Pass 2 person page convergence
-          expect(map2.personPages).toEqual(map1.personPages);
-          expect(map2.chartFolios).toEqual(map1.chartFolios);
-        } finally {
-          fs.rmSync(tmpDir, { recursive: true, force: true });
-        }
-      }
+      const demoTyp = emitTypstVolumeFromIr(ir, vol, {
+        trimPreset: 'quarto-8.5x11',
+        binding: 'hardcover-casewrap-glossy',
+        paperStock: '80lb-coated-white-color',
+        resolveMediaPath: resolveDemoMediaPath,
+        imageDimensionsByFile,
+      });
+      const demoSc = compileAndLintTypstVolume({
+        typSource: demoTyp,
+        trimPreset: 'quarto-8.5x11',
+        expectedVolume: vol,
+        mediaSourceDir: path.join(DEMO_PUBLIC_DIR, 'media'),
+        stubImages: true,
+      });
+      expect(
+        demoSc.violations,
+        `Demo archive (quarto-8.5x11) failed layout lint:\n${formatLayoutScorecardMarkdown(demoSc, 'Demo quarto-8.5x11')}`
+      ).toEqual([]);
+      expect(demoSc.textConservationOk).toBe(true);
     }, 180_000);
   }
 );

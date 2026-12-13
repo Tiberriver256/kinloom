@@ -71,6 +71,7 @@ export {
   type BboxLine,
   type BboxPage,
   type BboxWord,
+  computeBalancedContinuationBreaks,
   computeTightenedOpenerBudgetScales,
   DEFAULT_OPENER_HEAL_SCALES,
   type DossierLayoutSpan,

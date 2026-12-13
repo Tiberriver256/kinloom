@@ -32,6 +32,8 @@ export type LayoutProbeKind =
   | 'dossier-opener-main-end'
   | 'dossier-cont-prose-start'
   | 'dossier-cont-prose-end'
+  | 'cont-item'
+  | 'cont-prose-tail-end'
   | 'dossier-events-start'
   | 'dossier-events-end'
   | 'dossier-stub-start'
@@ -56,6 +58,9 @@ export interface LayoutProbeEntry {
   readonly totalPages?: number | undefined;
   readonly figNum?: number | undefined;
   readonly variant?: string | undefined;
+  readonly idx?: number | undefined;
+  readonly sticky?: boolean | undefined;
+  readonly isFloat?: boolean | undefined;
 }
 
 export type PageLayoutRole =
@@ -281,6 +286,8 @@ const VALID_PROBE_KINDS = new Set<string>([
   'dossier-opener-main-end',
   'dossier-cont-prose-start',
   'dossier-cont-prose-end',
+  'cont-item',
+  'cont-prose-tail-end',
   'dossier-events-start',
   'dossier-events-end',
   'dossier-stub-start',
@@ -303,6 +310,11 @@ function readOptionalString(rec: Record<string, unknown>, key: string): string |
 function readOptionalNumber(rec: Record<string, unknown>, key: string): number | undefined {
   const val = rec[key];
   return typeof val === 'number' && Number.isFinite(val) ? val : undefined;
+}
+
+function readOptionalBoolean(rec: Record<string, unknown>, key: string): boolean | undefined {
+  const val = rec[key];
+  return typeof val === 'boolean' ? val : undefined;
 }
 
 /**
@@ -340,6 +352,9 @@ export function parseTypstLayoutProbes(raw: unknown): readonly LayoutProbeEntry[
       totalPages: readOptionalNumber(val, 'totalPages'),
       figNum: readOptionalNumber(val, 'figNum'),
       variant: readOptionalString(val, 'variant'),
+      idx: readOptionalNumber(val, 'idx'),
+      sticky: readOptionalBoolean(val, 'sticky'),
+      isFloat: readOptionalBoolean(val, 'isFloat'),
     });
   }
   return out;
@@ -583,6 +598,119 @@ export function computeTightenedOpenerBudgetScales(
     }
   }
   return next;
+}
+
+/**
+ * Computes Pass-2 static `#colbreak()` item indices from Pass-1 `<kinloom-layout-report>` probes
+ * so partial final 2-column continuation pages (both multi-page and float-bearing) balance cleanly
+ * across both columns above Chronological Life Events with zero Typst convergence overhead.
+ */
+export function computeBalancedContinuationBreaks(
+  layoutProbes: unknown,
+  trimPreset: BookTrimPresetId,
+  estimatedPages = 120,
+  excludePersonIds?: ReadonlySet<string>
+): Record<string, number> {
+  const probes = parseTypstLayoutProbes(layoutProbes);
+  const layout = resolveTrimLayout(trimPreset, estimatedPages);
+  if (layout.continuationCols !== 2) {
+    return {};
+  }
+
+  const pageWidthPt = layout.pageWidthIn * 72;
+  const contentTopPt = layout.topMarginIn * 72;
+  const contentBottomPt = (layout.pageHeightIn - layout.bottomMarginIn) * 72;
+  const availHeightPt = Math.max(120, contentBottomPt - contentTopPt);
+  const midX = pageWidthPt * 0.45;
+
+  const exhibitPages = new Set<number>();
+  const spans = buildDossierSpans(probes);
+  const itemsByDossier = new Map<string, LayoutProbeEntry[]>();
+  const tailEndByDossier = new Map<string, LayoutProbeEntry>();
+
+  for (const p of probes) {
+    if (p.kind === 'exhibit') {
+      exhibitPages.add(p.physPage);
+    } else if (p.kind === 'cont-item' && p.id && p.idx !== undefined) {
+      const list = itemsByDossier.get(p.id) ?? [];
+      list.push(p);
+      itemsByDossier.set(p.id, list);
+    } else if (p.kind === 'cont-prose-tail-end' && p.id) {
+      tailEndByDossier.set(p.id, p);
+    }
+  }
+
+  const result: Record<string, number> = {};
+
+  for (const span of spans) {
+    if (excludePersonIds?.has(span.id)) continue;
+    if (span.continuationCols !== 2 || span.proseStartPage === null || span.proseEndPage === null) continue;
+    const tailEnd = tailEndByDossier.get(span.id);
+    if (!tailEnd) continue;
+    const finalPage = tailEnd.physPage;
+    if (exhibitPages.has(finalPage)) continue;
+
+    const allItems = (itemsByDossier.get(span.id) ?? []).sort((a, b) => (a.idx ?? 0) - (b.idx ?? 0));
+    if (allItems.length < 2) continue;
+
+    let lastFloatIdx = -1;
+    const itemByIdx = new Map<number, LayoutProbeEntry>();
+    for (const it of allItems) {
+      if (it.idx !== undefined) {
+        itemByIdx.set(it.idx, it);
+        if (it.isFloat && it.idx > lastFloatIdx) {
+          lastFloatIdx = it.idx;
+        }
+      }
+    }
+
+    // 1-page exhibit-free continuations are already balanced by #kin-flow-cols's #grid
+    if (finalPage === span.proseStartPage && lastFloatIdx < 0) continue;
+
+    const linearY = (probe: LayoutProbeEntry): number =>
+      probe.xPt < midX
+        ? Math.max(0, probe.yPt - contentTopPt)
+        : availHeightPt + Math.max(0, probe.yPt - contentTopPt);
+
+    const endS = linearY(tailEnd);
+    const col1H = Math.min(availHeightPt, endS);
+    const col2H = Math.max(0, endS - availHeightPt);
+    if (col1H < 90 || col2H >= col1H * 0.6) continue;
+
+    let bestIdx: number | null = null;
+    let bestMaxH = col1H;
+    let bestPrefersCol1 = false;
+
+    for (const it of allItems) {
+      if (it.physPage !== finalPage || it.idx === undefined || it.idx <= 0) continue;
+      if (it.idx <= lastFloatIdx) continue;
+      if (it.xPt >= midX) continue;
+      const prev = itemByIdx.get(it.idx - 1);
+      if (prev?.sticky) continue;
+
+      const col1IfBreak = linearY(it);
+      const col2IfBreak = endS - col1IfBreak;
+      if (col1IfBreak < 42 || col2IfBreak < 42) continue;
+      if (col2IfBreak > availHeightPt - 28) continue;
+
+      const candidateMaxH = Math.max(col1IfBreak, col2IfBreak);
+      const prefersCol1 = col1IfBreak >= col2IfBreak;
+      if (
+        candidateMaxH < bestMaxH - 1 ||
+        (Math.abs(candidateMaxH - bestMaxH) <= 1 && prefersCol1 && !bestPrefersCol1)
+      ) {
+        bestMaxH = candidateMaxH;
+        bestIdx = it.idx;
+        bestPrefersCol1 = prefersCol1;
+      }
+    }
+
+    if (bestIdx !== null && bestMaxH <= col1H - 36) {
+      result[span.id] = bestIdx;
+    }
+  }
+
+  return result;
 }
 
 function isBannerLikeLine(line: BboxLine, contentTopPt: number, contentWidthPt: number): boolean {

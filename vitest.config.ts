@@ -10,6 +10,11 @@ const MAPLIBRE_MOCK_UI_SUITES = [
 
 const JSDOM_TS_SUITES = ['packages/ui/src/machines/edgeStatesAndHelpersBehavioral.test.ts'];
 
+const TYPST_PDF_SUITES = [
+  'packages/server/src/plugins/bookPublishing/bookLayoutLinter.test.ts',
+  'packages/server/src/plugins/bookPublishing/bookTypstArchivalParity.test.ts',
+];
+
 const ENV_MAX_WORKERS = Number.parseInt(
   process.env['VITEST_MAX_WORKERS'] ?? process.env['VITEST_MAX_THREADS'] ?? '',
   10
@@ -41,7 +46,19 @@ export default defineConfig({
             'scripts/**/*.test.ts',
             'tools/tutorials-video/src/**/*.test.ts',
           ],
-          exclude: JSDOM_TS_SUITES,
+          exclude: [...JSDOM_TS_SUITES, ...TYPST_PDF_SUITES],
+        },
+      },
+      {
+        test: {
+          name: 'typst-pdf',
+          environment: 'node',
+          pool: 'forks',
+          isolate: true,
+          fileParallelism: false,
+          maxWorkers: 1,
+          setupFiles: ['scripts/vitest-node-setup.mjs'],
+          include: TYPST_PDF_SUITES,
         },
       },
       {

@@ -2,9 +2,13 @@
 /**
  * Rendered-PDF Layout Linter & Scorecard CLI for Kinloom Archival Books.
  *
+ * Runs strictly one serialized, memory-capped (`MemoryMax=3G`) Typst process at a time.
+ * Defaults to geometry-identical `--input kinloom-stub-images=true` so layout linting
+ * never decodes hundreds of megabytes of full-resolution archival scans into RAM.
+ *
  * Usage:
  *   node scripts/lint-book-layout.mjs --typ <path.typ> --pdf <path.pdf> [--root <dir>] [--trim quarto-8.5x11] [--out-json <file>] [--out-md <file>]
- *   node scripts/lint-book-layout.mjs --repo <archiveDir> --out <scratchDir> [--trim quarto-8.5x11] [--edition public|private] [--volume 1]
+ *   node scripts/lint-book-layout.mjs --repo <archiveDir> --out <scratchDir> [--trim quarto-8.5x11] [--edition public|private] [--volume 1] [--chapter 1] [--sample-dossiers 6] [--full-media] [--pages 13-18]
  */
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -12,16 +16,17 @@ import os from 'node:os';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
 import { loadLocalArchiveRepo } from '../packages/cli/dist/commands/dataFiles.js';
+import { runTypstSync } from '../packages/cli/dist/plugins/typstRunner.js';
 import { compileArchive, parseKinloomConfigYaml } from '../packages/core/dist/index.js';
 import {
   analyzeRenderedPdfLayout,
   BOOK_TRIM_PRESETS,
   compileBookIr,
+  computeBalancedContinuationBreaks,
   computeTightenedOpenerBudgetScales,
   emitTypstVolumeFromIr,
   extractSpilledOpenerPersonIds,
   formatLayoutScorecardMarkdown,
-  inspectPdfPrepress,
   normalizeBookPageCount,
   parseImageBytesDimensions,
   parseTypstPageMapEntries,
@@ -30,7 +35,7 @@ import {
 function findTypstBin(explicit) {
   const candidates = [
     explicit ?? '',
-    process.env['KINLOOM_TYPST_BIN'] ?? '',
+    process.env.KINLOOM_TYPST_BIN ?? '',
     'typst',
     path.join(os.homedir(), '.local', 'bin', 'typst'),
     '/usr/local/bin/typst',
@@ -48,50 +53,39 @@ function findTypstBin(explicit) {
 }
 
 function queryTypstExpression(typstBin, typPath, rootDir, expr, labelFallback) {
-  const rootArgs = rootDir ? ['--root', rootDir] : [];
+  const extraArgs = ['--input', 'kinloom-stub-images=true', ...(rootDir ? ['--root', rootDir] : [])];
   try {
-    const out = execFileSync(typstBin, ['eval', expr, '--in', typPath, ...rootArgs], {
-      encoding: 'utf8',
-      stdio: ['ignore', 'pipe', 'pipe'],
-      maxBuffer: 64 * 1024 * 1024,
-    });
+    const out = runTypstSync(typstBin, ['eval', expr, '--in', typPath, ...extraArgs]);
     return JSON.parse(out);
   } catch {
-    const out = execFileSync(
-      typstBin,
-      ['query', typPath, labelFallback, '--field', 'value', '--one', ...rootArgs],
-      {
-        encoding: 'utf8',
-        stdio: ['ignore', 'pipe', 'pipe'],
-        maxBuffer: 64 * 1024 * 1024,
-      }
-    );
+    const out = runTypstSync(typstBin, [
+      'query',
+      typPath,
+      labelFallback,
+      '--field',
+      'value',
+      '--one',
+      ...extraArgs,
+    ]);
     return JSON.parse(out);
   }
 }
 
 function queryTypstIntrospection(typstBin, typPath, rootDir) {
-  const rootArgs = rootDir ? ['--root', rootDir] : [];
+  const extraArgs = ['--input', 'kinloom-stub-images=true', ...(rootDir ? ['--root', rootDir] : [])];
   try {
-    const out = execFileSync(
-      typstBin,
-      [
-        'eval',
-        '(pageMap: query(<kinloom-page-map>).first().value, layoutReport: query(<kinloom-layout-report>).first().value)',
-        '--in',
-        typPath,
-        ...rootArgs,
-      ],
-      {
-        encoding: 'utf8',
-        stdio: ['ignore', 'pipe', 'pipe'],
-        maxBuffer: 64 * 1024 * 1024,
-      }
-    );
+    const out = runTypstSync(typstBin, [
+      'eval',
+      '(pageMap: query(<kinloom-page-map>).first().value, layoutReport: query(<kinloom-layout-report>).first().value, totalPages: query(<kinloom-layout-report>).first().location().page())',
+      '--in',
+      typPath,
+      ...extraArgs,
+    ]);
     const parsed = JSON.parse(out);
     return {
       ...parseTypstPageMapEntries(parsed.pageMap),
       layoutReport: parsed.layoutReport ?? [],
+      totalPages: typeof parsed.totalPages === 'number' ? parsed.totalPages : 0,
     };
   } catch {
     const rawMap = queryTypstExpression(
@@ -108,21 +102,53 @@ function queryTypstIntrospection(typstBin, typPath, rootDir) {
       'query(<kinloom-layout-report>).first().value',
       '<kinloom-layout-report>'
     );
+    const maxPhys = Array.isArray(rawLayout)
+      ? rawLayout.reduce(
+          (acc, el) => (typeof el?.physPage === 'number' ? Math.max(acc, el.physPage) : acc),
+          0
+        )
+      : 0;
     return {
       ...parseTypstPageMapEntries(rawMap),
       layoutReport: rawLayout,
+      totalPages: maxPhys,
     };
   }
 }
 
-function lintCompiledPdf({ typstBin, typPath, pdfPath, rootDir, trimPreset, expectedVolume }) {
-  const layoutProbes = queryTypstExpression(
-    typstBin,
-    typPath,
-    rootDir,
-    'query(<kinloom-layout-report>).first().value',
-    '<kinloom-layout-report>'
-  );
+function compileTypstPdf({ typstBin, typPath, pdfPath, rootDir, fullMedia, pages }) {
+  const args = ['compile'];
+  if (!fullMedia) {
+    args.push('--input', 'kinloom-stub-images=true');
+  }
+  if (pages) {
+    args.push('--pages', pages);
+  }
+  if (rootDir) {
+    args.push('--root', rootDir);
+  }
+  args.push(typPath, pdfPath);
+  runTypstSync(typstBin, args);
+}
+
+function lintCompiledPdf({
+  typstBin,
+  typPath,
+  pdfPath,
+  rootDir,
+  trimPreset,
+  expectedVolume,
+  precomputedLayoutProbes,
+}) {
+  const layoutProbes =
+    precomputedLayoutProbes ??
+    queryTypstExpression(
+      typstBin,
+      typPath,
+      rootDir,
+      'query(<kinloom-layout-report>).first().value',
+      '<kinloom-layout-report>'
+    );
   const bboxLayoutXml = execFileSync('pdftotext', ['-bbox-layout', pdfPath, '-'], {
     encoding: 'utf8',
     maxBuffer: 128 * 1024 * 1024,
@@ -133,6 +159,34 @@ function lintCompiledPdf({ typstBin, typPath, pdfPath, rootDir, trimPreset, expe
     trimPreset,
     expectedVolume,
   });
+}
+
+function sliceVolumeForSampling(vol, chapterNumber, sampleDossiers) {
+  let chapters = vol.chapters;
+  if (chapterNumber !== null) {
+    chapters = chapters.filter((ch) => ch.number === chapterNumber);
+  }
+  if (sampleDossiers !== null && sampleDossiers > 0) {
+    let remaining = sampleDossiers;
+    const sampled = [];
+    for (const ch of chapters) {
+      if (remaining <= 0) break;
+      const take = ch.people.slice(0, remaining);
+      if (take.length > 0) {
+        sampled.push({ ...ch, people: take });
+        remaining -= take.length;
+      }
+    }
+    chapters = sampled;
+  }
+  return {
+    ...vol,
+    chapters,
+    // Omit massive full-archive back-matter when sampling a subset of chapters/dossiers
+    ...(chapterNumber !== null || (sampleDossiers !== null && sampleDossiers > 0)
+      ? { galleryPlates: [], photoPlates: [], indexEntries: [] }
+      : {}),
+  };
 }
 
 async function main() {
@@ -146,6 +200,10 @@ async function main() {
       trim: { type: 'string', default: 'quarto-8.5x11' },
       edition: { type: 'string', default: 'public' },
       volume: { type: 'string' },
+      chapter: { type: 'string' },
+      'sample-dossiers': { type: 'string' },
+      pages: { type: 'string' },
+      'full-media': { type: 'boolean', default: false },
       'typst-bin': { type: 'string' },
       'out-json': { type: 'string' },
       'out-md': { type: 'string' },
@@ -256,7 +314,13 @@ async function main() {
   });
 
   const targetVolNum = values.volume ? Number.parseInt(values.volume, 10) : null;
-  const volumes = targetVolNum ? ir.volumes.filter((v) => v.volumeNumber === targetVolNum) : ir.volumes;
+  const targetChapterNum = values.chapter ? Number.parseInt(values.chapter, 10) : null;
+  const sampleDossiers = values['sample-dossiers'] ? Number.parseInt(values['sample-dossiers'], 10) : null;
+  const isSampled = targetChapterNum !== null || (sampleDossiers !== null && sampleDossiers > 0);
+  const effectiveIr = isSampled ? { ...ir, gazetteer: [], endnotes: [] } : ir;
+  const volumes = (
+    targetVolNum ? effectiveIr.volumes.filter((v) => v.volumeNumber === targetVolNum) : effectiveIr.volumes
+  ).map((v) => (isSampled ? sliceVolumeForSampling(v, targetChapterNum, sampleDossiers) : v));
 
   const allScorecards = [];
   const mdChunks = [];
@@ -266,21 +330,29 @@ async function main() {
     const typPath = path.join(outDir, `${base}.typ`);
     const pdfPath = path.join(outDir, `${base}.pdf`);
 
-    const pass1Src = emitTypstVolumeFromIr(ir, vol, {
+    const pass1Src = emitTypstVolumeFromIr(effectiveIr, vol, {
       trimPreset,
       binding: 'hardcover-casewrap-glossy',
       paperStock: '80lb-coated-white-color',
       resolveMediaPath,
+      imageDimensionsByFile,
     });
     fs.writeFileSync(typPath, pass1Src, 'utf8');
-    execFileSync(typstBin, ['compile', '--root', outDir, typPath, pdfPath], {
-      stdio: 'pipe',
-      maxBuffer: 64 * 1024 * 1024,
-    });
 
-    if (!values['no-pass2']) {
-      let inspectedPages = inspectPdfPrepress(new Uint8Array(fs.readFileSync(pdfPath))).pageCount;
+    let precomputedLayoutProbes;
+
+    if (values['no-pass2']) {
+      compileTypstPdf({
+        typstBin,
+        typPath,
+        pdfPath,
+        rootDir: outDir,
+        fullMedia: values['full-media'],
+        pages: values.pages,
+      });
+    } else {
       let introspected = queryTypstIntrospection(typstBin, typPath, outDir);
+      let inspectedPages = introspected.totalPages;
       let spilledIds = extractSpilledOpenerPersonIds(introspected.layoutReport);
       let openerBudgetScaleByPersonId;
 
@@ -292,41 +364,79 @@ async function main() {
         console.error(
           `[lint-book-layout] Self-healing ${spilledIds.length} spilled opener(s) on attempt ${healAttempt + 1}: ${JSON.stringify(openerBudgetScaleByPersonId)}`
         );
-        const healedSrc = emitTypstVolumeFromIr(ir, vol, {
+        const healedSrc = emitTypstVolumeFromIr(effectiveIr, vol, {
           trimPreset,
           binding: 'hardcover-casewrap-glossy',
           paperStock: '80lb-coated-white-color',
           resolveMediaPath,
+          imageDimensionsByFile,
           openerBudgetScaleByPersonId,
         });
         fs.writeFileSync(typPath, healedSrc, 'utf8');
-        execFileSync(typstBin, ['compile', '--root', outDir, typPath, pdfPath], {
-          stdio: 'pipe',
-          maxBuffer: 64 * 1024 * 1024,
-        });
-        inspectedPages = inspectPdfPrepress(new Uint8Array(fs.readFileSync(pdfPath))).pageCount;
         introspected = queryTypstIntrospection(typstBin, typPath, outDir);
+        inspectedPages = introspected.totalPages;
         spilledIds = extractSpilledOpenerPersonIds(introspected.layoutReport);
       }
 
+      const balancedBreaks = computeBalancedContinuationBreaks(
+        introspected.layoutReport,
+        trimPreset,
+        inspectedPages
+      );
+      const contColBreakIndexByPersonId = Object.keys(balancedBreaks).length > 0 ? balancedBreaks : undefined;
+      if (contColBreakIndexByPersonId) {
+        console.error(
+          `[lint-book-layout] Balancing ${Object.keys(contColBreakIndexByPersonId).length} partial final 2-column continuation tail(s).`
+        );
+        const balancedSrc = emitTypstVolumeFromIr(effectiveIr, vol, {
+          trimPreset,
+          binding: 'hardcover-casewrap-glossy',
+          paperStock: '80lb-coated-white-color',
+          resolveMediaPath,
+          imageDimensionsByFile,
+          openerBudgetScaleByPersonId,
+          contColBreakIndexByPersonId,
+        });
+        fs.writeFileSync(typPath, balancedSrc, 'utf8');
+        introspected = queryTypstIntrospection(typstBin, typPath, outDir);
+        inspectedPages = introspected.totalPages;
+      }
+
       const norm = normalizeBookPageCount(inspectedPages);
-      const pass2Src = emitTypstVolumeFromIr(ir, vol, {
+      const pass2Src = emitTypstVolumeFromIr(effectiveIr, vol, {
         trimPreset,
         binding: 'hardcover-casewrap-glossy',
         paperStock: '80lb-coated-white-color',
         actualPageCount: norm.finalPages,
         resolveMediaPath,
+        imageDimensionsByFile,
         resolvedChartFolios: introspected.chartFolios,
         resolvedPersonPages: introspected.personPages,
         padLedgerPages: norm.ledgerPages,
         padEvenVerso: norm.versoPad,
         openerBudgetScaleByPersonId,
+        contColBreakIndexByPersonId,
       });
       fs.writeFileSync(typPath, pass2Src, 'utf8');
-      execFileSync(typstBin, ['compile', '--root', outDir, typPath, pdfPath], {
-        stdio: 'pipe',
-        maxBuffer: 64 * 1024 * 1024,
+      compileTypstPdf({
+        typstBin,
+        typPath,
+        pdfPath,
+        rootDir: outDir,
+        fullMedia: values['full-media'],
+        pages: values.pages,
       });
+      // Reuse already-computed layout probes from the exact balanced Pass-1 eval
+      // (Pass 2 only injects resolved SVG page tokens and appends trailing pad pages)
+      // instead of re-evaluating the whole volume a second time!
+      precomputedLayoutProbes = introspected.layoutReport;
+    }
+
+    if (values.pages) {
+      console.error(
+        `[lint-book-layout] Exported page subset ${values.pages} to ${pdfPath}; skipping full-book lint.`
+      );
+      continue;
     }
 
     const sc = lintCompiledPdf({
@@ -336,18 +446,21 @@ async function main() {
       rootDir: outDir,
       trimPreset,
       expectedVolume: vol,
+      precomputedLayoutProbes,
     });
     allScorecards.push({ volumeNumber: vol.volumeNumber, volumeTitle: vol.volumeTitle, scorecard: sc });
     mdChunks.push(formatLayoutScorecardMarkdown(sc, `${vol.volumeTitle} (${trimPreset})`));
   }
 
-  const combinedMd = mdChunks.join('\n\n');
-  if (values['out-json']) fs.writeFileSync(values['out-json'], JSON.stringify(allScorecards, null, 2));
-  if (values['out-md']) fs.writeFileSync(values['out-md'], `${combinedMd}\n`);
-  console.log(combinedMd);
+  if (allScorecards.length > 0) {
+    const combinedMd = mdChunks.join('\n\n');
+    if (values['out-json']) fs.writeFileSync(values['out-json'], JSON.stringify(allScorecards, null, 2));
+    if (values['out-md']) fs.writeFileSync(values['out-md'], `${combinedMd}\n`);
+    console.log(combinedMd);
 
-  if (values['fail-on-error'] && allScorecards.some((x) => !x.scorecard.passed)) {
-    process.exit(1);
+    if (values['fail-on-error'] && allScorecards.some((x) => !x.scorecard.passed)) {
+      process.exit(1);
+    }
   }
 }
 

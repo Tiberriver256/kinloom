@@ -1811,8 +1811,15 @@ export async function compileBookIr(params: {
       ): BookIrInlineExhibit => {
         const maxCapChars = placement === 'rail' ? 205 : placement === 'opener-main' ? 265 : 320;
         const maxProvChars = placement === 'rail' ? 132 : placement === 'opener-main' ? 145 : 185;
-        const rawMeta = formatUniquePlateMeta(ex.media.caption ?? '', ex.media.date_edtf, ex.media.provenance)
-          .replace(/,?\s*\b(?:IO_)?[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi, '')
+        const cleanedProvenanceInput = ex.media.provenance?.replace(
+          /,?\s*\b(?:IO_)?[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi,
+          ''
+        );
+        const rawMeta = formatUniquePlateMeta(
+          ex.media.caption ?? '',
+          ex.media.date_edtf,
+          cleanedProvenanceInput
+        )
           .replace(/\b(leaves|pp\.?|pages|fols?\.?)\s+(\d+)-(\d+)\b/gi, '$1 $2–$3')
           .replace(/,\s*$/, '')
           .trim();

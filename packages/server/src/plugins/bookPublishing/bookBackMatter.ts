@@ -230,7 +230,13 @@ export function splitArchivalPlateCaption(rawCaption: string, fallbackTitle = ''
         contextStart: i + skipLen,
         priority: 4.5,
       });
-    } else if (rest2 === ', ' && i >= 28 && i <= 96 && !TRAILING_STOPWORD_RE.test(prefix)) {
+    } else if (
+      rest2 === ', ' &&
+      i >= 28 &&
+      i <= 96 &&
+      !TRAILING_STOPWORD_RE.test(prefix) &&
+      !/^(?:and|or|nor)\b/i.test(cleaned.slice(i + 2))
+    ) {
       candidates.push({ titleEnd: i, contextStart: i + 2, priority: 5 });
     }
   }
@@ -262,8 +268,16 @@ export function splitArchivalPlateCaption(rawCaption: string, fallbackTitle = ''
   if (lastSpace >= 24) {
     cut = cut.slice(0, lastSpace);
   }
-  while (TRAILING_STOPWORD_RE.test(cut) && cut.indexOf(' ') >= 16) {
-    cut = cut.replace(TRAILING_STOPWORD_RE, '');
+  while (cut.indexOf(' ') >= 16) {
+    if (TRAILING_STOPWORD_RE.test(cut)) {
+      cut = cut.replace(TRAILING_STOPWORD_RE, '');
+      continue;
+    }
+    if (/\s+\d+[A-Za-z]?$/.test(cut) && /^[A-Z]/.test(cleaned.slice(cut.length).trim())) {
+      cut = cut.replace(/\s+\d+[A-Za-z]?$/, '');
+      continue;
+    }
+    break;
   }
   const splitIdx = cut.length >= 20 ? cut.length : lastSpace >= 20 ? lastSpace : 88;
   const rawFallbackCtx = cleaned.slice(splitIdx).trim();

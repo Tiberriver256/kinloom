@@ -16,6 +16,7 @@ import {
   parseSourcesYaml,
 } from '@kinloom/core';
 import { describe, expect, it } from 'vitest';
+import { runTypstBoundedSync } from '../../testing/typstTestRunner.js';
 import { parseImageBytesDimensions } from '../bookPublishing.js';
 import { compileBookIr } from './bookIrCompiler.js';
 import { emitEpubFromBookIr } from './epubFromIr.js';
@@ -311,7 +312,6 @@ describe('Real Abraham Lincoln Archive: Unified Single-IR -> Typst 0.15+ & EPUB 
         fs.symlinkSync(path.join(DEMO_PUBLIC_DIR, 'media'), path.join(tmpDir, 'media'));
 
         const pass1Typ = path.join(tmpDir, 'pass1.typ');
-        const pass1Pdf = path.join(tmpDir, 'pass1.pdf');
         fs.writeFileSync(
           pass1Typ,
           emitTypstVolumeFromIr(ir, vol, {
@@ -319,31 +319,49 @@ describe('Real Abraham Lincoln Archive: Unified Single-IR -> Typst 0.15+ & EPUB 
             binding: 'hardcover-casewrap-glossy',
             paperStock: '80lb-coated-white-color',
             resolveMediaPath: resolveDemoMediaPath,
+            imageDimensionsByFile,
           }),
           'utf8'
         );
-        execFileSync(TYPST_BIN, ['compile', '--root', tmpDir, pass1Typ, pass1Pdf], {
-          stdio: 'pipe',
-          maxBuffer: 32 * 1024 * 1024,
-        });
-        const rawPages = inspectPdfPrepress(new Uint8Array(fs.readFileSync(pass1Pdf))).pageCount;
-        const norm = normalizeBookPageCount(rawPages);
-
-        let pageMapJson = '[]';
+        // Single-pass stub-image introspection gets both page map and exact total page count without decoding full media twice.
+        let pageMapEntries: unknown = [];
+        let rawPages = vol.estimatedPages;
         try {
-          pageMapJson = execFileSync(
-            TYPST_BIN,
-            ['eval', 'query(<kinloom-page-map>).first().value', '--in', pass1Typ, '--root', tmpDir],
-            { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 16 * 1024 * 1024 }
-          );
+          const evalJson = runTypstBoundedSync(TYPST_BIN, [
+            'eval',
+            '(pageMap: query(<kinloom-page-map>).first().value, totalPages: query(<kinloom-layout-report>).first().location().page())',
+            '--in',
+            pass1Typ,
+            '--input',
+            'kinloom-stub-images=true',
+            '--root',
+            tmpDir,
+          ]);
+          const parsed = JSON.parse(evalJson) as {
+            readonly pageMap?: unknown;
+            readonly totalPages?: unknown;
+          };
+          pageMapEntries = parsed.pageMap ?? [];
+          if (typeof parsed.totalPages === 'number' && parsed.totalPages > 0) {
+            rawPages = parsed.totalPages;
+          }
         } catch {
-          pageMapJson = execFileSync(
-            TYPST_BIN,
-            ['query', pass1Typ, '<kinloom-page-map>', '--field', 'value', '--one', '--root', tmpDir],
-            { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 16 * 1024 * 1024 }
-          );
+          const fallbackJson = runTypstBoundedSync(TYPST_BIN, [
+            'query',
+            pass1Typ,
+            '<kinloom-page-map>',
+            '--field',
+            'value',
+            '--one',
+            '--input',
+            'kinloom-stub-images=true',
+            '--root',
+            tmpDir,
+          ]);
+          pageMapEntries = JSON.parse(fallbackJson);
         }
-        const { chartFolios, personPages } = parseTypstPageMapEntries(JSON.parse(pageMapJson));
+        const norm = normalizeBookPageCount(rawPages);
+        const { chartFolios, personPages } = parseTypstPageMapEntries(pageMapEntries);
         expect(Object.keys(personPages).length).toBe(expectedDeceasedPeople.length);
         expect(chartFolios['Chart 1']).toBe('viii');
 
@@ -357,6 +375,7 @@ describe('Real Abraham Lincoln Archive: Unified Single-IR -> Typst 0.15+ & EPUB 
             paperStock: '80lb-coated-white-color',
             actualPageCount: norm.finalPages,
             resolveMediaPath: resolveDemoMediaPath,
+            imageDimensionsByFile,
             resolvedChartFolios: chartFolios,
             resolvedPersonPages: personPages,
             padLedgerPages: norm.ledgerPages,
@@ -364,10 +383,7 @@ describe('Real Abraham Lincoln Archive: Unified Single-IR -> Typst 0.15+ & EPUB 
           }),
           'utf8'
         );
-        execFileSync(TYPST_BIN, ['compile', '--root', tmpDir, pass2Typ, pass2Pdf], {
-          stdio: 'pipe',
-          maxBuffer: 32 * 1024 * 1024,
-        });
+        runTypstBoundedSync(TYPST_BIN, ['compile', '--root', tmpDir, pass2Typ, pass2Pdf]);
 
         const qSpec = BOOK_TRIM_PRESETS['quarto-8.5x11'];
         const bleedPt = inchesToPoints(INTERIOR_BLEED_IN);
@@ -439,9 +455,7 @@ describe('Real Abraham Lincoln Archive: Unified Single-IR -> Typst 0.15+ & EPUB 
           }),
           'utf8'
         );
-        execFileSync(TYPST_BIN, ['compile', '--root', tmpDir, coverTyp, coverPdfPath], {
-          stdio: 'pipe',
-        });
+        runTypstBoundedSync(TYPST_BIN, ['compile', '--root', tmpDir, coverTyp, coverPdfPath]);
         const wrapPt = inchesToPoints(coverDims.wrapAllowanceIn);
         const stampedCover = stampPdfPrepressBoxes(
           new Uint8Array(fs.readFileSync(coverPdfPath)),
