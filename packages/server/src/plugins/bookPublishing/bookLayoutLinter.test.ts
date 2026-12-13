@@ -30,6 +30,8 @@ import { compileBookIr } from './bookIrCompiler.js';
 import { computeTrimLiveTextArea, normalizeBookPageCount } from './geometry.js';
 import {
   analyzeRenderedPdfLayout,
+  computeTightenedOpenerBudgetScales,
+  extractSpilledOpenerPersonIds,
   formatLayoutScorecardMarkdown,
   type LayoutScorecard,
   parsePdftotextBboxLayout,
@@ -262,7 +264,13 @@ function makeSyntheticPng(width: number, height: number): Uint8Array {
 
 interface AdversarialScenarioConfig {
   readonly seed: number;
-  readonly style: 'wall-of-text-900' | 'sylvia-4x350' | 'micro-30x1' | 'footnote-storm' | 'mixed-adversarial';
+  readonly style:
+    | 'wall-of-text-900'
+    | 'sylvia-4x350'
+    | 'micro-30x1'
+    | 'footnote-storm'
+    | 'mixed-adversarial'
+    | 'exhibit-quote-event-gauntlet';
   readonly childCount: number;
   readonly spouseCount: number;
   readonly eventCount: number;
@@ -438,6 +446,30 @@ function buildAdversarialSyntheticBundle(cfg: AdversarialScenarioConfig): {
         source_id: 'src-2',
       } as unknown as MediaItem
     );
+    if (cfg.style === 'exhibit-quote-event-gauntlet') {
+      extraFiles['/media/exhibit-wide-2.svg'] = makeSyntheticPng(640, 290);
+      extraFiles['/media/exhibit-tall-2.svg'] = makeSyntheticPng(240, 460);
+      media.push(
+        {
+          id: 'med-ex-wide-2',
+          kind: 'document',
+          person_id: subjectId,
+          file: '/media/exhibit-wide-2.svg',
+          caption: 'Wide county probate ledger sheet listing homestead divisions and executor bonds.',
+          date_edtf: '1926',
+          source_id: 'src-3',
+        } as unknown as MediaItem,
+        {
+          id: 'med-ex-tall-2',
+          kind: 'document',
+          person_id: subjectId,
+          file: '/media/exhibit-tall-2.svg',
+          caption: 'Tall cemetery monument survey record for the Cedar Valley family burial plot.',
+          date_edtf: '1934',
+          source_id: 'src-4',
+        } as unknown as MediaItem
+      );
+    }
   }
 
   // Construct adversarial narrative body
@@ -491,6 +523,51 @@ function buildAdversarialSyntheticBundle(cfg: AdversarialScenarioConfig): {
         buildSyntheticParagraph(cfg.seed + 200 + i, 22, { ...fnOpts, marker: `Entry ${i + 1}:` })
       );
     }
+  } else if (cfg.style === 'exhibit-quote-event-gauntlet') {
+    // Long scholarly citations with slash chains and 64-char hashes to exercise breakable endnotes and token wrapping
+    for (let s = 1; s <= 12; s += 1) {
+      sources[s - 1] = {
+        id: `src-${s}`,
+        citation:
+          `Cedar County Archival Register Series ${s}, Catalog 1202017/1202021/1202023/1202125/1202008/1202127/1202011/1202143 ` +
+          `(digest 4481b1c4cbd3b3dcca9b8157da050571f3307cd4a2ce6a26a80cd2a5752929c1): ` +
+          `${'Detailed documentary provenance transcript confirming land tenure, household rolls, and probate witnesses across Cedar Valley townships. '.repeat(s % 3 === 0 ? 14 : 3)}`,
+        author: 'Cedar County Clerk',
+        source_type: 'vital_record',
+      } as unknown as SourceRecord;
+    }
+
+    mdBlocks.push('## Opening Homestead Record');
+    mdBlocks.push(
+      `${buildSyntheticParagraph(cfg.seed + 501, 185, fnOpts)} They remained married for thirty-eight years, two months, and twenty-five days.`
+    );
+    mdBlocks.push(
+      `${buildSyntheticParagraph(cfg.seed + 502, 195, fnOpts)} Both branches shared great-grandfather Arthur Jones and great-great-grandfather Thomas Jones.`
+    );
+    mdBlocks.push('## Consecutive Subheading One');
+    mdBlocks.push('## Consecutive Subheading Two');
+    mdBlocks.push(`> ${buildSyntheticParagraph(cfg.seed + 503, 55, fnOpts)}`);
+    mdBlocks.push(`> ${buildSyntheticParagraph(cfg.seed + 504, 60, fnOpts)}`);
+    for (let i = 0; i < 6; i += 1) {
+      if (i === 2) {
+        mdBlocks.push('## Mid-Century Probate Transition');
+        mdBlocks.push('## Estate Settlement & Deeds');
+      }
+      const suffix =
+        i === 5
+          ? ' Repository audit metadata confirms `archive_record_id` and `portrait_url` remain `null`.'
+          : '';
+      mdBlocks.push(
+        `${buildSyntheticParagraph(cfg.seed + 510 + i * 13, 250, {
+          ...fnOpts,
+          footnoteStorm: true,
+        })}${suffix}`
+      );
+      if (i === 1 || i === 4) {
+        mdBlocks.push(`> ${buildSyntheticParagraph(cfg.seed + 550 + i, 52, fnOpts)}`);
+        mdBlocks.push(`> ${buildSyntheticParagraph(cfg.seed + 560 + i, 48, fnOpts)}`);
+      }
+    }
   } else {
     // footnote-storm or mixed-adversarial
     mdBlocks.push('## Primary Archival Record');
@@ -525,7 +602,11 @@ function buildAdversarialSyntheticBundle(cfg: AdversarialScenarioConfig): {
       person_ids: [subjectId],
       event_ids: [],
       place_ids: ['pl-cedar', 'pl-oak'],
-      media_ids: cfg.includeExhibits ? ['med-ex-wide', 'med-ex-tall'] : [],
+      media_ids: cfg.includeExhibits
+        ? cfg.style === 'exhibit-quote-event-gauntlet'
+          ? ['med-ex-wide', 'med-ex-tall', 'med-ex-wide-2', 'med-ex-tall-2']
+          : ['med-ex-wide', 'med-ex-tall']
+        : [],
       source_ids: sources.map((s) => s.id),
       tags: [],
       title: 'Biographical Chronicle of Sidney Evelyn Jones',
@@ -783,6 +864,32 @@ describe('Rendered-PDF Layout Linter Unit Contracts', () => {
     expect(md).toContain('FAIL');
     expect(md).toContain('OPENER_SPILL');
   });
+
+  it('extracts spilled opener person IDs and computes step-wise tightened Pass-2 scales (0.84 -> 0.72 -> 0.65)', () => {
+    const probes = [
+      { val: { kind: 'dossier-opener-start', id: 'p_ok', name: 'Alex Garcia' }, physPage: 5, bodyPage: 1 },
+      { val: { kind: 'dossier-opener-rail-end', id: 'p_ok' }, physPage: 5, bodyPage: 1 },
+      { val: { kind: 'dossier-opener-main-end', id: 'p_ok' }, physPage: 5, bodyPage: 1 },
+      {
+        val: { kind: 'dossier-opener-start', id: 'p_spill', name: 'Sidney Jones' },
+        physPage: 6,
+        bodyPage: 2,
+      },
+      { val: { kind: 'dossier-opener-rail-end', id: 'p_spill' }, physPage: 6, bodyPage: 2 },
+      { val: { kind: 'dossier-opener-main-end', id: 'p_spill' }, physPage: 7, bodyPage: 3 },
+    ];
+    const spilled = extractSpilledOpenerPersonIds(probes);
+    expect(spilled).toEqual(['p_spill']);
+
+    const pass1Heal = computeTightenedOpenerBudgetScales(spilled);
+    expect(pass1Heal).toEqual({ p_spill: 0.84 });
+
+    const pass2Retry = computeTightenedOpenerBudgetScales(spilled, pass1Heal);
+    expect(pass2Retry).toEqual({ p_spill: 0.72 });
+
+    const floorStep = computeTightenedOpenerBudgetScales(spilled, pass2Retry);
+    expect(floorStep).toEqual({ p_spill: 0.65 });
+  });
 });
 
 describe.skipIf(!HAS_REAL_LAYOUT_TOOLCHAIN)(
@@ -881,6 +988,56 @@ describe.skipIf(!HAS_REAL_LAYOUT_TOOLCHAIN)(
           expect(sc.marginBleeds).toBe(0);
           expect(sc.bboxOverlaps).toBe(0);
           expect(sc.textConservationOk).toBe(true);
+        }
+      }
+    }, 180_000);
+
+    it('passes the mixed tall/wide exhibit, consecutive blockquote/subheading, 40-event table, and long-endnote gauntlet across quarto-8.5x11, narrow trade-6x9, and us-letter-landscape', async () => {
+      const trims: readonly BookTrimPresetId[] = ['quarto-8.5x11', 'trade-6x9', 'us-letter-landscape'];
+      for (const trimPreset of trims) {
+        const { bundle, siteConfig, extraFiles } = buildAdversarialSyntheticBundle({
+          seed: 909,
+          style: 'exhibit-quote-event-gauntlet',
+          childCount: 12,
+          spouseCount: 2,
+          eventCount: 40,
+          includePortrait: true,
+          includeExhibits: true,
+          includeBlockquotes: true,
+          includeConsecutiveHeadings: true,
+          nonEnglish: true,
+        });
+        const ir = await compileBookIr({
+          bundle,
+          siteConfig,
+          options: { generatedAtIso: GENERATED_AT_ISO },
+        });
+        const vol = ir.volumes[0];
+        expect(vol).toBeDefined();
+        if (!vol) continue;
+
+        const typSource = emitTypstVolumeFromIr(ir, vol, {
+          trimPreset,
+          resolveMediaPath: (file) => (extraFiles[file] ? file : null),
+        });
+        const sc = compileAndLintTypstVolume({
+          typSource,
+          trimPreset,
+          expectedVolume: vol,
+          extraFiles,
+        });
+
+        expect(
+          sc.violations,
+          `Gauntlet (${trimPreset}) failed:\n${formatLayoutScorecardMarkdown(sc, `Gauntlet ${trimPreset}`)}`
+        ).toEqual([]);
+        expect(sc.openerSpills).toBe(0);
+        expect(sc.sparseIntermediatePages).toBe(0);
+        expect(sc.marginBleeds).toBe(0);
+        expect(sc.bboxOverlaps).toBe(0);
+        expect(sc.textConservationOk).toBe(true);
+        if (sc.minIntermediateFillRatio !== null) {
+          expect(sc.minIntermediateFillRatio).toBeGreaterThanOrEqual(0.78);
         }
       }
     }, 180_000);

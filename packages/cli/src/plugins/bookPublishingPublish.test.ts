@@ -561,4 +561,170 @@ describe('kinloom book publish (Unified Single-IR -> Typst + EPUB CI publisher)'
       fs.rmSync(repoDir, { recursive: true, force: true });
     }
   }, 60_000);
+
+  it('self-heals spilled dossier openers between Pass 1 and Pass 2 (0.84 then retry to 0.72) from <kinloom-layout-report>', async () => {
+    const repoDir = await mkdtemp(path.join(tmpdir(), 'kinloom-opener-heal-'));
+    const outDir = path.join(repoDir, 'out-books');
+    try {
+      await mkdir(path.join(repoDir, 'data'), { recursive: true });
+      await mkdir(path.join(repoDir, 'public', 'media'), { recursive: true });
+      await writeFile(path.join(repoDir, 'public', 'media', 'portrait.png'), TINY_PNG_BYTES);
+      await writeFile(
+        path.join(repoDir, 'kinloom.config.yaml'),
+        [
+          'site:',
+          '  title: Synthetic Opener Heal Archive',
+          '  familyName: Morgan',
+          '  description: Synthetic test for Pass-1 opener spill self-healing',
+          '  gedcomSourceName: MORGAN_SYNTH',
+          'branches:',
+          '  - id: morgan',
+          '    label: Morgan Line',
+        ].join('\n'),
+        'utf8'
+      );
+      await writeFile(
+        path.join(repoDir, 'data', 'people.yaml'),
+        [
+          '  - id: p_sidney',
+          '    slug: sidney-morgan',
+          '    full_name: Sidney Morgan',
+          '    given_name: Sidney',
+          '    surname: Morgan',
+          '    sex: F',
+          '    birth_edtf: "1840"',
+          '    death_edtf: "1915"',
+          '    is_living: false',
+          '    lineage_group: ancestor',
+          '    branch: morgan',
+        ].join('\n'),
+        'utf8'
+      );
+      await writeFile(
+        path.join(repoDir, 'data', 'media.yaml'),
+        [
+          '  - id: m_sidney',
+          '    kind: portrait',
+          '    person_id: p_sidney',
+          '    file: /media/portrait.png',
+          '    caption: Sidney Morgan studio portrait',
+        ].join('\n'),
+        'utf8'
+      );
+      const longPara = (prefix: string) =>
+        `${prefix} ${'Cedar Valley township archival ledger documented homestead boundaries and probate records across decades. '.repeat(9)}`;
+      await writeFile(
+        path.join(repoDir, 'data', 'narratives.yaml'),
+        [
+          '  - id: nar_sidney',
+          '    slug: nar-sidney',
+          '    subject_person_id: p_sidney',
+          '    person_ids: [p_sidney]',
+          '    title: Biography of Sidney Morgan',
+          '    body_md: |',
+          `      ${longPara('First paragraph:')}`,
+          '',
+          `      ${longPara('Second paragraph:')}`,
+          '',
+          `      ${longPara('Third paragraph:')}`,
+          '',
+          `      ${longPara('Fourth paragraph:')}`,
+          '',
+          `      ${longPara('Fifth paragraph:')}`,
+        ].join('\n'),
+        'utf8'
+      );
+
+      const interiorSources: string[] = [];
+      const typstCompile = vi.fn(
+        async ({ inputPath, outputPath }: { inputPath: string; outputPath: string }) => {
+          if (!inputPath.endsWith('-cover.typ')) {
+            interiorSources.push(fs.readFileSync(inputPath, 'utf8'));
+          }
+          await writeFile(outputPath, '%PDF-1.7\n%MockCompiled\n');
+        }
+      );
+
+      let introspectCall = 0;
+      const typstIntrospect = vi.fn(async () => {
+        introspectCall += 1;
+        // Call 1 (after Pass 1): report opener spill -> triggers 0.84 tighten
+        // Call 2 (after 0.84 heal): still spilling -> triggers retry down to 0.72
+        // Call 3 (after 0.72 heal): healed!
+        const endPage = introspectCall <= 2 ? 11 : 10;
+        return {
+          chartFolios: { 'Chart 1': 'v' },
+          personPages: { p_sidney: 10 },
+          layoutReport: [
+            {
+              val: { kind: 'dossier-opener-start', id: 'p_sidney', name: 'Sidney Morgan' },
+              physPage: 10,
+              bodyPage: 10,
+              xPt: 72,
+              yPt: 72,
+            },
+            {
+              val: { kind: 'dossier-opener-rail-end', id: 'p_sidney' },
+              physPage: 10,
+              bodyPage: 10,
+              xPt: 72,
+              yPt: 400,
+            },
+            {
+              val: { kind: 'dossier-opener-main-end', id: 'p_sidney' },
+              physPage: endPage,
+              bodyPage: endPage,
+              xPt: 260,
+              yPt: 180,
+            },
+            {
+              val: { kind: 'dossier-end', id: 'p_sidney' },
+              physPage: 12,
+              bodyPage: 12,
+              xPt: 72,
+              yPt: 300,
+            },
+          ],
+        };
+      });
+
+      const plugin = createBookPublishingCliPlugin({ typstCompile, typstIntrospect });
+      const cmd = (plugin.commands ?? [])[0]!;
+      const code = await cmd.run(
+        ['publish', '--repo', repoDir, '--out', outDir, '--formats', 'portrait-pdf', '--json'],
+        {
+          cwd: repoDir,
+          io: { stdout: () => {}, stderr: () => {} },
+        }
+      );
+
+      expect(code).toBe(EXIT_OK);
+      // Pass 1 (1.0) -> Heal 1 (0.84) -> Heal 2 (0.72) -> Pass 2 (0.72 + resolved page map)
+      expect(interiorSources.length).toBe(4);
+      expect(typstIntrospect).toHaveBeenCalledTimes(3);
+
+      // Extract the portrait max-height emitted in the dossier opener rail to verify 1.0 -> 0.84 -> 0.72 tightening
+      const portraitHeights = interiorSources.map((src) => {
+        const start = src.indexOf('dossier-opener-start');
+        const end = src.indexOf('dossier-opener-rail-end');
+        const railSlice = start >= 0 && end > start ? src.slice(start, end) : '';
+        const m = /#kin-tight-art\("\/media\/portrait\.png",[^,]+,\s*([0-9.]+in)/.exec(railSlice);
+        return m?.[1] ?? null;
+      });
+      expect(portraitHeights[0]).toBe('2.02in');
+      expect(portraitHeights[1]).toBe('1.70in');
+      expect(portraitHeights[2]).toBe('1.51in');
+      expect(portraitHeights[3]).toBe('1.51in');
+
+      // Verify Pass 1 packed more opener text before continuation than tightened 0.72 Pass 2
+      const openerChunkLen = (src: string) => {
+        const start = src.indexOf('dossier-opener-start');
+        const end = src.indexOf('dossier-opener-main-end');
+        return start >= 0 && end > start ? end - start : 0;
+      };
+      expect(openerChunkLen(interiorSources[3] ?? '')).toBeLessThan(openerChunkLen(interiorSources[0] ?? ''));
+    } finally {
+      fs.rmSync(repoDir, { recursive: true, force: true });
+    }
+  }, 60_000);
 });

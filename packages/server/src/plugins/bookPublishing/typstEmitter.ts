@@ -221,9 +221,22 @@ function unescapeHtmlEntities(raw: string): string {
     .replaceAll('&#39;', "'");
 }
 
+function insertCitationBreakOpportunities(raw: string): string {
+  return raw.replace(/\S{24,}/g, (tok) => {
+    const withPunct = tok.replace(/([/?&=_;])(?=\S)/g, '$1\u200B');
+    return withPunct.replace(/[A-Za-z0-9]{26,}/g, (run) =>
+      run.replace(/([A-Za-z0-9]{16})(?=[A-Za-z0-9])/g, '$1\u200B')
+    );
+  });
+}
+
 function renderCitationHtmlToTypst(formattedHtml: string | undefined, fallbackText: string): string {
   if (!formattedHtml?.includes('<em>')) {
-    return escapeTypst(unescapeHtmlEntities((formattedHtml || fallbackText).replace(/<[^>]+>/g, '')));
+    return escapeTypst(
+      insertCitationBreakOpportunities(
+        unescapeHtmlEntities((formattedHtml || fallbackText).replace(/<[^>]+>/g, ''))
+      )
+    );
   }
   const parts: string[] = [];
   const emRe = /<em>([\s\S]*?)<\/em>/gi;
@@ -232,17 +245,17 @@ function renderCitationHtmlToTypst(formattedHtml: string | undefined, fallbackTe
     const idx = m.index ?? 0;
     if (idx > cursor) {
       const plain = unescapeHtmlEntities(formattedHtml.slice(cursor, idx).replace(/<[^>]+>/g, ''));
-      if (plain) parts.push(escapeTypst(plain));
+      if (plain) parts.push(escapeTypst(insertCitationBreakOpportunities(plain)));
     }
     const italicInner = unescapeHtmlEntities((m[1] ?? '').replace(/<[^>]+>/g, ''));
     if (italicInner) {
-      parts.push(`#emph[${escapeTypst(italicInner)}]`);
+      parts.push(`#emph[${escapeTypst(insertCitationBreakOpportunities(italicInner))}]`);
     }
     cursor = idx + m[0].length;
   }
   if (cursor < formattedHtml.length) {
     const tail = unescapeHtmlEntities(formattedHtml.slice(cursor).replace(/<[^>]+>/g, ''));
-    if (tail) parts.push(escapeTypst(tail));
+    if (tail) parts.push(escapeTypst(insertCitationBreakOpportunities(tail)));
   }
   return parts.join('');
 }
@@ -2386,13 +2399,17 @@ function emitPersonDossier(
   const vitalValChars = Math.max(11, Math.floor((railTextWidthPt - vitalLabelW - 5) / (7.8 * 0.5)));
 
   let portraitPt = 0;
+  const basePortraitMaxHIn = layout.isNarrowPortrait ? 1.3 : layout.isCompactHeight ? 1.58 : 2.02;
+  const effectivePortraitMaxHIn =
+    clampedScale < 1.0
+      ? roundToThousandth(basePortraitMaxHIn * Math.max(0.75, clampedScale))
+      : basePortraitMaxHIn;
   if (resolvedPortrait) {
-    const imgMaxHIn = layout.isNarrowPortrait ? 1.3 : layout.isCompactHeight ? 1.58 : 2.02;
     const capText = (dossier.portraitCaption || dossier.displayName).replace(/\.+$/, '').trim();
     const provLen = dossier.portraitProvenance ? dossier.portraitProvenance.length + 3 : 0;
     const capCharsPerLine = Math.max(14, Math.floor((railTextWidthPt - 12) / (7.3 * 0.48)));
     const capLines = Math.max(1, Math.ceil((capText.length + provLen + 2) / capCharsPerLine));
-    portraitPt = imgMaxHIn * 72 + 24 + capLines * 10.6;
+    portraitPt = effectivePortraitMaxHIn * 72 + 24 + capLines * 10.6;
   }
 
   const vitalBirthStr =
@@ -2469,7 +2486,7 @@ function emitPersonDossier(
     const minChildRowsPt = kin
       ? kin.children.slice(0, 3).reduce((s, c) => s + estimateKinItemPt(c), 0) + 14
       : 0;
-    if (railBasePt + minChildRowsPt + exPt > availHeightPt * 0.9) {
+    if (railBasePt + minChildRowsPt + exPt > availHeightPt * 0.9 * clampedScale) {
       promotedFromRail.push(...railExhibits);
       railExhibits = [];
     }
@@ -2480,7 +2497,10 @@ function emitPersonDossier(
   );
   let dynamicMaxRailChildren = 0;
   if (kin && kin.children.length > 0) {
-    const remRailForChildrenPt = Math.max(0, availHeightPt * 0.91 - railBasePt - railExPt - 18);
+    const remRailForChildrenPt = Math.max(
+      0,
+      availHeightPt * 0.91 * clampedScale - railBasePt - railExPt - 18
+    );
     let usedChildPt = 0;
     let prevCoParent = '';
     for (const c of kin.children) {
@@ -2716,7 +2736,7 @@ function emitPersonDossier(
     continuationBlocks.length === 0 &&
     finalContExhibits.length === 0 &&
     overflowEvents.length === 0 &&
-    usedMainPt + usedOpenerEventsPt + estStubLedgerPt <= availHeightPt - 8;
+    usedMainPt + usedOpenerEventsPt + estStubLedgerPt <= safeOpenerBudgetPt;
   const spillStubLedgerToContinuation = Boolean(dossier.stubContext) && !placeStubLedgerOnOpener;
 
   // Start dossier on its own archival page
@@ -2733,7 +2753,7 @@ function emitPersonDossier(
   const railLines: string[] = [];
   if (resolvedPortrait) {
     const safePortrait = escapeTypstPathLiteral(resolvedPortrait);
-    const maxPortraitH = layout.isNarrowPortrait ? '1.30in' : layout.isCompactHeight ? '1.58in' : '2.02in';
+    const maxPortraitH = `${effectivePortraitMaxHIn.toFixed(2)}in`;
     const railInnerMaxWIn = Math.max(0.95, layout.railWidthIn - 0.18);
     const maxPortraitWExpr =
       dossier.portraitMaxWidthIn !== undefined && dossier.portraitMaxWidthIn < railInnerMaxWIn
@@ -3548,18 +3568,20 @@ function emitBackMatter(
 
   // 4. Scholarly Source Citations & Provenance Endnotes (native multi-column flow + state continuation banner)
   if (isFinalVolume && ir.endnotes.length > 0) {
+    const maxNoteIndex = ir.endnotes.reduce((max, n) => Math.max(max, n.index), 0);
+    const noteNumColW = maxNoteIndex >= 1000 ? '24pt' : maxNoteIndex >= 100 ? '20pt' : '17pt';
     const noteItems: FlowSectionItem[] = ir.endnotes.map((note) => {
       const noteLbl = safeLabelId('endnote', String(note.index));
       const fallbackPlain = [note.title, note.author, note.date].filter(Boolean).join('. ');
       const plainText = note.formattedText ?? fallbackPlain;
       const richBody = renderCitationHtmlToTypst(note.formattedHtml, plainText);
       const markup = [
-        `#block(above: 0pt, below: 5.5pt, width: 100%)[#box(width: 100%)[`,
+        `#block(above: 0pt, below: 5.5pt, width: 100%)[`,
         `  #metadata(none) <${noteLbl}>`,
-        `  #grid(columns: (17pt, 1fr), column-gutter: 4pt, align: (right + top, left + top),` +
+        `  #grid(columns: (${noteNumColW}, 1fr), column-gutter: 4pt, align: (right + top, left + top),` +
           ` text(size: 8.1pt, weight: "bold", fill: navy)[${note.index}.],` +
           ` par(first-line-indent: 0pt, justify: false, leading: 0.44em)[#text(size: 8.1pt, fill: ink, hyphenate: false)[${richBody}]])`,
-        `]]`,
+        `]`,
       ].join('\n');
       return { markup };
     });

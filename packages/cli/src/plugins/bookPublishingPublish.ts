@@ -17,10 +17,12 @@ import {
   BOOK_TRIM_PRESETS,
   compileBookIr,
   computeCoverDimensionsOffline,
+  computeTightenedOpenerBudgetScales,
   type EpubResolvedMediaAsset,
   emitEpubFromBookIr,
   emitTypstCoverFromIr,
   emitTypstVolumeFromIr,
+  extractSpilledOpenerPersonIds,
   INTERIOR_BLEED_IN,
   inchesToPoints,
   inspectPdfPrepress,
@@ -43,41 +45,69 @@ export type TypstCompileFn = (params: {
   readonly rootDir?: string | undefined;
 }) => Promise<void>;
 
+export type TypstIntrospectFn = (params: {
+  readonly typstBin: string;
+  readonly typPath: string;
+  readonly rootDir?: string | undefined;
+}) => Promise<{
+  readonly chartFolios: Record<string, string>;
+  readonly personPages: Record<string, number>;
+  readonly layoutReport: unknown;
+}>;
+
 export const defaultTypstCompile: TypstCompileFn = async ({ typstBin, inputPath, outputPath, rootDir }) => {
   const args = rootDir
     ? ['compile', '--root', rootDir, inputPath, outputPath]
     : ['compile', inputPath, outputPath];
   await execFileAsync(typstBin, args, {
-    maxBuffer: 32 * 1024 * 1024,
+    maxBuffer: 64 * 1024 * 1024,
   });
 };
 
-async function queryTypstPageMapAsync(
+async function queryTypstSingleLabelAsync(
   typstBin: string,
   typPath: string,
-  rootDir?: string
-): Promise<{ readonly chartFolios: Record<string, string>; readonly personPages: Record<string, number> }> {
+  label: string,
+  rootArgs: readonly string[]
+): Promise<unknown> {
+  try {
+    const { stdout } = await execFileAsync(
+      typstBin,
+      ['query', typPath, label, '--field', 'value', '--one', ...rootArgs],
+      { maxBuffer: 64 * 1024 * 1024 }
+    );
+    return JSON.parse(stdout);
+  } catch {
+    return [];
+  }
+}
+
+export const defaultTypstIntrospect: TypstIntrospectFn = async ({ typstBin, typPath, rootDir }) => {
   const rootArgs = rootDir ? ['--root', rootDir] : [];
   try {
     const { stdout } = await execFileAsync(
       typstBin,
-      ['eval', 'query(<kinloom-page-map>).first().value', '--in', typPath, ...rootArgs],
-      { maxBuffer: 16 * 1024 * 1024 }
+      [
+        'eval',
+        '(pageMap: query(<kinloom-page-map>).first().value, layoutReport: query(<kinloom-layout-report>).first().value)',
+        '--in',
+        typPath,
+        ...rootArgs,
+      ],
+      { maxBuffer: 64 * 1024 * 1024 }
     );
-    return parseTypstPageMapEntries(JSON.parse(stdout));
+    const parsed = JSON.parse(stdout) as { readonly pageMap?: unknown; readonly layoutReport?: unknown };
+    const { chartFolios, personPages } = parseTypstPageMapEntries(parsed.pageMap);
+    return { chartFolios, personPages, layoutReport: parsed.layoutReport ?? [] };
   } catch {
-    try {
-      const { stdout } = await execFileAsync(
-        typstBin,
-        ['query', typPath, '<kinloom-page-map>', '--field', 'value', '--one', ...rootArgs],
-        { maxBuffer: 16 * 1024 * 1024 }
-      );
-      return parseTypstPageMapEntries(JSON.parse(stdout));
-    } catch {
-      return { chartFolios: {}, personPages: {} };
-    }
+    const [rawPageMap, rawLayoutReport] = await Promise.all([
+      queryTypstSingleLabelAsync(typstBin, typPath, '<kinloom-page-map>', rootArgs),
+      queryTypstSingleLabelAsync(typstBin, typPath, '<kinloom-layout-report>', rootArgs),
+    ]);
+    const { chartFolios, personPages } = parseTypstPageMapEntries(rawPageMap);
+    return { chartFolios, personPages, layoutReport: rawLayoutReport };
   }
-}
+};
 
 function mimeForExtension(ext: string): string {
   switch (ext) {
@@ -98,6 +128,7 @@ export interface RunBookPublishOptions {
   readonly env?: Readonly<Record<string, string | undefined>> | undefined;
   readonly nowIso?: (() => string) | undefined;
   readonly typstCompile?: TypstCompileFn | undefined;
+  readonly typstIntrospect?: TypstIntrospectFn | undefined;
 }
 
 interface BuildCheckResponse {
@@ -221,7 +252,9 @@ export async function runBookPublishSubcommand(
   const token = values.token?.trim() || readDictString(env, 'KINLOOM_BOOK_CI_TOKEN') || '';
   const typstBin = values['typst-bin']?.trim() || readDictString(env, 'KINLOOM_TYPST_BIN') || 'typst';
   const useTwoPassRealTypst = options.typstCompile === undefined;
+  const runTwoPassFlow = useTwoPassRealTypst || options.typstIntrospect !== undefined;
   const typstCompile = options.typstCompile ?? defaultTypstCompile;
+  const typstIntrospect = options.typstIntrospect ?? defaultTypstIntrospect;
   const fetchImpl = ctx.fetchImpl ?? fetch;
   const force = Boolean(values.force);
   const edition = values.edition === 'private' ? 'private' : 'public';
@@ -448,19 +481,48 @@ export async function runBookPublishSubcommand(
       let pdfBytes = await readFile(pdfPath);
       let inspectedPages = inspectPdfPrepress(new Uint8Array(pdfBytes)).pageCount;
 
-      if (useTwoPassRealTypst && inspectedPages > 0) {
-        const normalized = normalizeBookPageCount(inspectedPages);
-        const { chartFolios, personPages } = await queryTypstPageMapAsync(typstBin, typPath, typstRootDir);
+      if (runTwoPassFlow && (inspectedPages > 0 || options.typstIntrospect !== undefined)) {
+        let introspected = await typstIntrospect({ typstBin, typPath, rootDir: typstRootDir });
+        let spilledIds = extractSpilledOpenerPersonIds(introspected.layoutReport);
+        let openerBudgetScaleByPersonId: Record<string, number> | undefined;
+
+        for (let healAttempt = 0; healAttempt < 2 && spilledIds.length > 0; healAttempt += 1) {
+          openerBudgetScaleByPersonId = computeTightenedOpenerBudgetScales(
+            spilledIds,
+            openerBudgetScaleByPersonId
+          );
+          const healedPass1Source = emitTypstVolumeFromIr(ir, vol, {
+            trimPreset: target.trimPreset,
+            binding: cliBinding,
+            paperStock: cliPaperStock,
+            resolveMediaPath,
+            openerBudgetScaleByPersonId,
+          });
+          await writeFile(typPath, healedPass1Source, 'utf8');
+          await typstCompile({
+            typstBin,
+            inputPath: typPath,
+            outputPath: pdfPath,
+            rootDir: typstRootDir,
+          });
+          pdfBytes = await readFile(pdfPath);
+          inspectedPages = inspectPdfPrepress(new Uint8Array(pdfBytes)).pageCount;
+          introspected = await typstIntrospect({ typstBin, typPath, rootDir: typstRootDir });
+          spilledIds = extractSpilledOpenerPersonIds(introspected.layoutReport);
+        }
+
+        const normalized = normalizeBookPageCount(inspectedPages > 0 ? inspectedPages : vol.estimatedPages);
         const pass2Source = emitTypstVolumeFromIr(ir, vol, {
           trimPreset: target.trimPreset,
           binding: cliBinding,
           paperStock: cliPaperStock,
           actualPageCount: normalized.finalPages,
           resolveMediaPath,
-          resolvedChartFolios: chartFolios,
-          resolvedPersonPages: personPages,
+          resolvedChartFolios: introspected.chartFolios,
+          resolvedPersonPages: introspected.personPages,
           padLedgerPages: normalized.ledgerPages,
           padEvenVerso: normalized.versoPad,
+          openerBudgetScaleByPersonId,
         });
         await writeFile(typPath, pass2Source, 'utf8');
         await typstCompile({
@@ -470,18 +532,23 @@ export async function runBookPublishSubcommand(
           rootDir: typstRootDir,
         });
         const rawPass2Bytes = new Uint8Array(await readFile(pdfPath));
-        const spec = BOOK_TRIM_PRESETS[target.trimPreset];
-        const bleedPt = inchesToPoints(INTERIOR_BLEED_IN);
-        const fullW = inchesToPoints(spec.trimWidthIn + 2 * INTERIOR_BLEED_IN);
-        const fullH = inchesToPoints(spec.trimHeightIn + 2 * INTERIOR_BLEED_IN);
-        const stampedBytes = stampPdfPrepressBoxes(
-          rawPass2Bytes,
-          { x0: 0, y0: 0, x1: fullW, y1: fullH },
-          { x0: bleedPt, y0: bleedPt, x1: fullW - bleedPt, y1: fullH - bleedPt }
-        );
-        await writeFile(pdfPath, stampedBytes);
-        pdfBytes = Buffer.from(stampedBytes);
-        inspectedPages = inspectPdfPrepress(stampedBytes).pageCount;
+        if (useTwoPassRealTypst) {
+          const spec = BOOK_TRIM_PRESETS[target.trimPreset];
+          const bleedPt = inchesToPoints(INTERIOR_BLEED_IN);
+          const fullW = inchesToPoints(spec.trimWidthIn + 2 * INTERIOR_BLEED_IN);
+          const fullH = inchesToPoints(spec.trimHeightIn + 2 * INTERIOR_BLEED_IN);
+          const stampedBytes = stampPdfPrepressBoxes(
+            rawPass2Bytes,
+            { x0: 0, y0: 0, x1: fullW, y1: fullH },
+            { x0: bleedPt, y0: bleedPt, x1: fullW - bleedPt, y1: fullH - bleedPt }
+          );
+          await writeFile(pdfPath, stampedBytes);
+          pdfBytes = Buffer.from(stampedBytes);
+          inspectedPages = inspectPdfPrepress(stampedBytes).pageCount;
+        } else {
+          pdfBytes = Buffer.from(rawPass2Bytes);
+          inspectedPages = inspectPdfPrepress(rawPass2Bytes).pageCount;
+        }
       }
 
       const finalPageCount = inspectedPages > 0 ? inspectedPages : vol.estimatedPages;

@@ -27,7 +27,11 @@ import { loadLocalArchiveRepo } from '../commands/dataFiles.js';
 import { type CliExitCode, CliValidationError, EXIT_ERROR, EXIT_OK } from '../errors.js';
 import type { KinloomCliCommand, KinloomCliPlugin, KinloomCliPluginContext } from '../pluginTypes.js';
 import { createPlaywrightPdfRenderer, type PlaywrightPdfBrowserFactory } from './bookPublishingPdf.js';
-import { runBookPublishSubcommand, type TypstCompileFn } from './bookPublishingPublish.js';
+import {
+  runBookPublishSubcommand,
+  type TypstCompileFn,
+  type TypstIntrospectFn,
+} from './bookPublishingPublish.js';
 
 export const BOOK_PUBLISHING_CLI_PLUGIN_ID = 'kinloom-book-publishing-cli';
 export const BOOK_PUBLISHING_COMMAND_NAME = 'book';
@@ -68,6 +72,8 @@ export interface BookPublishingCliPluginOptions {
   readonly nowIso?: (() => string) | undefined;
   /** Optional Typst compiler override for hermetic tests. */
   readonly typstCompile?: TypstCompileFn | undefined;
+  /** Optional Typst `<kinloom-page-map>` / `<kinloom-layout-report>` introspector for hermetic tests. */
+  readonly typstIntrospect?: TypstIntrospectFn | undefined;
 }
 
 function resolveCliPublisher(params: {
@@ -598,6 +604,7 @@ function createBookCommand(pluginOptions: BookPublishingCliPluginOptions): Kinlo
             env: pluginOptions.env,
             nowIso: pluginOptions.nowIso,
             typstCompile: pluginOptions.typstCompile,
+            typstIntrospect: pluginOptions.typstIntrospect,
           });
         default:
           throw new CliValidationError(

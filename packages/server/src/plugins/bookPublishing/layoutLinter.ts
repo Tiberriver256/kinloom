@@ -359,6 +359,7 @@ function normalizeTokensForConservation(raw: string): readonly string[] {
   const normalized = raw
     .normalize('NFKD')
     .replaceAll('\u00AD', '')
+    .replaceAll('\u200B', '')
     .replaceAll('\u2060', '')
     .replaceAll('\u2009', ' ')
     .replaceAll('\u00A0', ' ')
@@ -437,8 +438,10 @@ function extractBodyTextForConservation(
     }
   }
 
-  // Rejoin end-of-line hyphenated words (ASCII '-', Unicode hyphen '\u2010', non-breaking '\u2011', soft hyphen '\u00AD')
-  const rejoined = chunks.join('\n').replace(/(\p{L})[-\u00AD\u2010\u2011]\s*\n\s*(\p{L})/gu, '$1$2');
+  // Rejoin end-of-line automatic soft-hyphenated words (\u00AD).
+  // Keep explicit literal hyphens ('-', '\u2010', '\u2011') as word boundaries so hyphenated compounds
+  // like "twenty-five" normalize to the same tokens as IR plainText.
+  const rejoined = chunks.join('\n').replace(/(\p{L})\u00AD[\u2060\s]*\n\s*(\p{L})/gu, '$1$2');
   return normalizeTokensForConservation(rejoined).join(' ');
 }
 
@@ -545,6 +548,41 @@ function buildDossierSpans(probes: readonly LayoutProbeEntry[]): readonly Dossie
       openerSpilled: openerEndPage > rec.openerStartPage,
     };
   });
+}
+
+export const DEFAULT_OPENER_HEAL_SCALES = [0.84, 0.72] as const;
+
+/**
+ * Extracts unique person IDs whose dossier opener spilled across more than one physical page
+ * from a raw `<kinloom-layout-report>` payload emitted by Typst 0.15+.
+ */
+export function extractSpilledOpenerPersonIds(layoutProbes: unknown): readonly string[] {
+  const probes = parseTypstLayoutProbes(layoutProbes);
+  const spans = buildDossierSpans(probes);
+  return spans.filter((span) => span.openerSpilled).map((span) => span.id);
+}
+
+/**
+ * Computes tightened `openerBudgetScaleByPersonId` overrides for Pass-2 self-healing.
+ * Steps each spilled dossier through `0.84` -> `0.72` (clamped at `0.65`) while preserving
+ * previously tightened scales for dossiers that already healed on an earlier pass.
+ */
+export function computeTightenedOpenerBudgetScales(
+  spilledPersonIds: readonly string[],
+  previousScales?: Readonly<Record<string, number>>
+): Record<string, number> {
+  const next: Record<string, number> = { ...(previousScales ?? {}) };
+  for (const personId of spilledPersonIds) {
+    const prev = next[personId] ?? 1.0;
+    if (prev > DEFAULT_OPENER_HEAL_SCALES[0]) {
+      next[personId] = DEFAULT_OPENER_HEAL_SCALES[0];
+    } else if (prev > DEFAULT_OPENER_HEAL_SCALES[1]) {
+      next[personId] = DEFAULT_OPENER_HEAL_SCALES[1];
+    } else {
+      next[personId] = Math.max(0.65, Math.round((prev - 0.07) * 100) / 100);
+    }
+  }
+  return next;
 }
 
 function isBannerLikeLine(line: BboxLine, contentTopPt: number, contentWidthPt: number): boolean {

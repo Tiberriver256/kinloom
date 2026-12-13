@@ -876,7 +876,8 @@ export function renderMarkdownBlocksWithProofs(
         const quotePlain = unwrappedQuote
           .replaceAll(/\[\^[^\]]+\]/g, '')
           .replaceAll(/\[src_[A-Za-z0-9_|-]+\]/g, '')
-          .replaceAll(/[*_`~]/g, '')
+          .replace(/(^|[^\p{L}\p{N}])_([^_]+)_(?=$|[^\p{L}\p{N}])/gu, '$1$2')
+          .replaceAll(/[*`~]/g, '')
           .trim();
         blocks.push({
           kind: 'blockquote',
@@ -913,7 +914,8 @@ export function renderMarkdownBlocksWithProofs(
     const plainText = joined
       .replaceAll(/\[\^[^\]]+\]/g, '')
       .replaceAll(/\[src_[A-Za-z0-9_|-]+\]/g, '')
-      .replaceAll(/[*_`~]/g, '')
+      .replace(/(^|[^\p{L}\p{N}])_([^_]+)_(?=$|[^\p{L}\p{N}])/gu, '$1$2')
+      .replaceAll(/[*`~]/g, '')
       .trim();
     blocks.push({
       kind: 'paragraph',

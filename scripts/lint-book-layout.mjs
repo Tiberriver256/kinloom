@@ -17,7 +17,9 @@ import {
   analyzeRenderedPdfLayout,
   BOOK_TRIM_PRESETS,
   compileBookIr,
+  computeTightenedOpenerBudgetScales,
   emitTypstVolumeFromIr,
+  extractSpilledOpenerPersonIds,
   formatLayoutScorecardMarkdown,
   inspectPdfPrepress,
   normalizeBookPageCount,
@@ -65,6 +67,51 @@ function queryTypstExpression(typstBin, typPath, rootDir, expr, labelFallback) {
       }
     );
     return JSON.parse(out);
+  }
+}
+
+function queryTypstIntrospection(typstBin, typPath, rootDir) {
+  const rootArgs = rootDir ? ['--root', rootDir] : [];
+  try {
+    const out = execFileSync(
+      typstBin,
+      [
+        'eval',
+        '(pageMap: query(<kinloom-page-map>).first().value, layoutReport: query(<kinloom-layout-report>).first().value)',
+        '--in',
+        typPath,
+        ...rootArgs,
+      ],
+      {
+        encoding: 'utf8',
+        stdio: ['ignore', 'pipe', 'pipe'],
+        maxBuffer: 64 * 1024 * 1024,
+      }
+    );
+    const parsed = JSON.parse(out);
+    return {
+      ...parseTypstPageMapEntries(parsed.pageMap),
+      layoutReport: parsed.layoutReport ?? [],
+    };
+  } catch {
+    const rawMap = queryTypstExpression(
+      typstBin,
+      typPath,
+      rootDir,
+      'query(<kinloom-page-map>).first().value',
+      '<kinloom-page-map>'
+    );
+    const rawLayout = queryTypstExpression(
+      typstBin,
+      typPath,
+      rootDir,
+      'query(<kinloom-layout-report>).first().value',
+      '<kinloom-layout-report>'
+    );
+    return {
+      ...parseTypstPageMapEntries(rawMap),
+      layoutReport: rawLayout,
+    };
   }
 }
 
@@ -232,26 +279,48 @@ async function main() {
     });
 
     if (!values['no-pass2']) {
-      const inspectedPages = inspectPdfPrepress(new Uint8Array(fs.readFileSync(pdfPath))).pageCount;
+      let inspectedPages = inspectPdfPrepress(new Uint8Array(fs.readFileSync(pdfPath))).pageCount;
+      let introspected = queryTypstIntrospection(typstBin, typPath, outDir);
+      let spilledIds = extractSpilledOpenerPersonIds(introspected.layoutReport);
+      let openerBudgetScaleByPersonId;
+
+      for (let healAttempt = 0; healAttempt < 2 && spilledIds.length > 0; healAttempt += 1) {
+        openerBudgetScaleByPersonId = computeTightenedOpenerBudgetScales(
+          spilledIds,
+          openerBudgetScaleByPersonId
+        );
+        console.error(
+          `[lint-book-layout] Self-healing ${spilledIds.length} spilled opener(s) on attempt ${healAttempt + 1}: ${JSON.stringify(openerBudgetScaleByPersonId)}`
+        );
+        const healedSrc = emitTypstVolumeFromIr(ir, vol, {
+          trimPreset,
+          binding: 'hardcover-casewrap-glossy',
+          paperStock: '80lb-coated-white-color',
+          resolveMediaPath,
+          openerBudgetScaleByPersonId,
+        });
+        fs.writeFileSync(typPath, healedSrc, 'utf8');
+        execFileSync(typstBin, ['compile', '--root', outDir, typPath, pdfPath], {
+          stdio: 'pipe',
+          maxBuffer: 64 * 1024 * 1024,
+        });
+        inspectedPages = inspectPdfPrepress(new Uint8Array(fs.readFileSync(pdfPath))).pageCount;
+        introspected = queryTypstIntrospection(typstBin, typPath, outDir);
+        spilledIds = extractSpilledOpenerPersonIds(introspected.layoutReport);
+      }
+
       const norm = normalizeBookPageCount(inspectedPages);
-      const rawMap = queryTypstExpression(
-        typstBin,
-        typPath,
-        outDir,
-        'query(<kinloom-page-map>).first().value',
-        '<kinloom-page-map>'
-      );
-      const { chartFolios, personPages } = parseTypstPageMapEntries(rawMap);
       const pass2Src = emitTypstVolumeFromIr(ir, vol, {
         trimPreset,
         binding: 'hardcover-casewrap-glossy',
         paperStock: '80lb-coated-white-color',
         actualPageCount: norm.finalPages,
         resolveMediaPath,
-        resolvedChartFolios: chartFolios,
-        resolvedPersonPages: personPages,
+        resolvedChartFolios: introspected.chartFolios,
+        resolvedPersonPages: introspected.personPages,
         padLedgerPages: norm.ledgerPages,
         padEvenVerso: norm.versoPad,
+        openerBudgetScaleByPersonId,
       });
       fs.writeFileSync(typPath, pass2Src, 'utf8');
       execFileSync(typstBin, ['compile', '--root', outDir, typPath, pdfPath], {
