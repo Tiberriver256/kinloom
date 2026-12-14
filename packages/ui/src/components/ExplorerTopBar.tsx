@@ -411,6 +411,7 @@ export const ExplorerTopBar: React.FC<ExplorerTopBarProps> = ({ canvasChromeColl
     <TopBarAccountMenu
       disclosureMenuId={disclosureMenuId}
       accountDropdownRef={menus.accountDropdownRef}
+      isMobileViewport={menus.isMobileViewport}
       pathname={location.pathname}
       isSignedInMember={isSignedInMember}
       isInviteViewer={isInviteViewer}

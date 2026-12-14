@@ -2131,18 +2131,36 @@ describe('ArchivalLightbox, ArchivalFileDropzone, and RecipeDetailPage photo man
       removeTagBtn?.click();
     });
 
-    // Clear ancestor & search deceased ancestor
+    // Clear ancestor & search deceased ancestor (verifying focus transfer without initial focus theft)
     const clearAncBtn = [...c2.querySelectorAll<HTMLButtonElement>('button')].find(
       (b) => b.textContent === 'Clear ancestor'
     );
+    expect(clearAncBtn).toBeDefined();
+    expect(document.activeElement).not.toBe(clearAncBtn);
     act(() => {
       clearAncBtn?.click();
     });
     const ancSearch = c2.querySelector<HTMLInputElement>('input[placeholder*="Search deceased ancestors"]');
+    expect(ancSearch).not.toBeNull();
+    expect(document.activeElement).toBe(ancSearch);
     act(() => {
-      setNativeValue(ancSearch!, 'Charles');
+      if (ancSearch) {
+        setNativeValue(ancSearch, 'Charles');
+      }
     });
     expect(c2.textContent).toContain('Charles Babbage');
+    const charlesOption = [...c2.querySelectorAll<HTMLButtonElement>('button')].find((b) =>
+      b.textContent?.includes('Charles Babbage')
+    );
+    expect(charlesOption).toBeDefined();
+    act(() => {
+      charlesOption?.click();
+    });
+    const nextClearAncBtn = [...c2.querySelectorAll<HTMLButtonElement>('button')].find(
+      (b) => b.textContent === 'Clear ancestor'
+    );
+    expect(nextClearAncBtn).toBeDefined();
+    expect(document.activeElement).toBe(nextClearAncBtn);
 
     // Move Down ingredient 1 and Remove ingredient 2; Add Step, Move Down, Move Up, Remove Step
     act(() => {

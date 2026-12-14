@@ -4,6 +4,21 @@ import { prefersReducedMotion, scrollBehaviorForMotion } from '../browser/motion
 
 export { prefersReducedMotion, scrollBehaviorForMotion };
 
+/**
+ * Safely moves DOM focus to a connected target element without triggering an abrupt scroll jump.
+ */
+export function focusTargetElement(element: HTMLElement | null | undefined): boolean {
+  if (!element || !element.isConnected || typeof element.focus !== 'function') {
+    return false;
+  }
+  try {
+    element.focus({ preventScroll: true });
+  } catch {
+    element.focus();
+  }
+  return true;
+}
+
 export type RovingOrientation = 'horizontal' | 'vertical' | 'both';
 
 export interface UseRovingTabIndexOptions<T extends string> {

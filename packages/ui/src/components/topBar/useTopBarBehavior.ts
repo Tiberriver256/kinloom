@@ -91,7 +91,20 @@ function resetTracker(tracker: TopBarScrollTracker, scrollY: number): void {
   tracker.lastDirection = 0;
 }
 
-const KEYBOARD_NAV_KEYS = new Set(['Tab', 'ArrowDown', 'ArrowUp', 'ArrowLeft', 'ArrowRight', 'Enter', ' ']);
+const KEYBOARD_NAV_KEYS = new Set([
+  'Tab',
+  'ArrowDown',
+  'ArrowUp',
+  'ArrowLeft',
+  'ArrowRight',
+  'Enter',
+  ' ',
+  'Escape',
+  '/',
+  'k',
+  'K',
+  '?',
+]);
 
 function evaluateMobileTopBarScroll(params: {
   tracker: TopBarScrollTracker;
@@ -240,7 +253,7 @@ export function useTopBarScrollAutoHide(params: {
     evaluateScroll();
     document.addEventListener('pointerdown', markPointer, { capture: true, passive: true });
     document.addEventListener('touchstart', markPointer, { capture: true, passive: true });
-    document.addEventListener('keydown', markKeyboard, { capture: true });
+    window.addEventListener('keydown', markKeyboard, { capture: true });
     window.addEventListener('scroll', scheduleEvaluate, { passive: true });
     window.addEventListener('resize', scheduleEvaluate, { passive: true });
     return (): void => {
@@ -249,7 +262,7 @@ export function useTopBarScrollAutoHide(params: {
       }
       document.removeEventListener('pointerdown', markPointer, { capture: true });
       document.removeEventListener('touchstart', markPointer, { capture: true });
-      document.removeEventListener('keydown', markKeyboard, { capture: true });
+      window.removeEventListener('keydown', markKeyboard, { capture: true });
       window.removeEventListener('scroll', scheduleEvaluate);
       window.removeEventListener('resize', scheduleEvaluate);
     };
@@ -389,19 +402,15 @@ export function useOverlayCloseFocusReset(params: {
       return;
     }
     const active = document.activeElement;
-    const keepFocus =
-      lastInteractionWasKeyboardRef.current && headerEl.contains(active) && isFocusVisibleElement(active);
-    if (!keepFocus) {
-      if (
-        wasOpen &&
-        !lastInteractionWasKeyboardRef.current &&
-        active instanceof HTMLElement &&
-        headerEl.contains(active)
-      ) {
-        active.blur();
-      }
-      setHeaderFocused(false);
+    const isHeaderTriggerActive = active instanceof HTMLElement && headerEl.contains(active);
+    if (lastInteractionWasKeyboardRef.current && isHeaderTriggerActive) {
+      setHeaderFocused(true);
+      return;
     }
+    if (wasOpen && !lastInteractionWasKeyboardRef.current && isHeaderTriggerActive) {
+      active.blur();
+    }
+    setHeaderFocused(false);
   }, [
     isOverlayOrMenuOpen,
     wasOverlayOpenRef,

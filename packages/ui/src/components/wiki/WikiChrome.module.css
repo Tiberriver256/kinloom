@@ -557,6 +557,8 @@
     top: 52px;
     right: 10px;
     left: auto;
+    margin: 0;
+    color: inherit;
     z-index: 60;
     width: min(272px, calc(100vw - 20px));
     max-width: calc(100vw - 20px);

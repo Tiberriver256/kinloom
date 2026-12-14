@@ -50,10 +50,11 @@ export function getFocusableElements(container: HTMLElement): HTMLElement[] {
   return result;
 }
 
-export interface UseDialogFocusTrapOptions {
+export interface UseDialogFocusTrapOptions<T extends HTMLElement = HTMLDialogElement> {
   readonly open: boolean;
   readonly onClose: () => void;
   readonly initialFocusRef?: React.RefObject<HTMLElement | null>;
+  readonly containerRef?: React.RefObject<T | null> | undefined;
 }
 
 /**
@@ -65,8 +66,10 @@ export function useDialogFocusTrap<T extends HTMLElement = HTMLDialogElement>({
   open,
   onClose,
   initialFocusRef,
-}: UseDialogFocusTrapOptions): React.RefObject<T | null> {
-  const containerRef = useRef<T | null>(null);
+  containerRef: externalContainerRef,
+}: UseDialogFocusTrapOptions<T>): React.RefObject<T | null> {
+  const internalContainerRef = useRef<T | null>(null);
+  const containerRef = externalContainerRef ?? internalContainerRef;
   const onCloseRef = useRef(onClose);
   useIsomorphicLayoutEffect(() => {
     onCloseRef.current = onClose;
@@ -160,7 +163,7 @@ export function useDialogFocusTrap<T extends HTMLElement = HTMLDialogElement>({
         }
       }
     };
-  }, [open, initialFocusRef]);
+  }, [open, initialFocusRef, containerRef]);
 
   return containerRef;
 }

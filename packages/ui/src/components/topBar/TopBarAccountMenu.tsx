@@ -454,6 +454,7 @@ const AccountAdminLinks: React.FC<{
 export interface TopBarAccountMenuProps {
   readonly disclosureMenuId: string;
   readonly accountDropdownRef: React.RefObject<HTMLElement | null>;
+  readonly isMobileViewport?: boolean;
   readonly pathname: string;
   readonly isSignedInMember: boolean;
   readonly isInviteViewer: boolean;
@@ -488,6 +489,7 @@ export interface TopBarAccountMenuProps {
 export const TopBarAccountMenu: React.FC<TopBarAccountMenuProps> = ({
   disclosureMenuId,
   accountDropdownRef,
+  isMobileViewport = false,
   pathname,
   isSignedInMember,
   isInviteViewer,
@@ -517,94 +519,120 @@ export const TopBarAccountMenu: React.FC<TopBarAccountMenuProps> = ({
   onOpenShortcuts,
   onResetOnboarding,
   onLogout,
-}) => (
-  <nav
-    id={disclosureMenuId}
-    ref={accountDropdownRef}
-    className={joinClasses(
-      cx(wikiChromeStyles, 'topbar-account-menu'),
-      cx(topBarStyles, 'topbar-disclosure-panel')
-    )}
-    aria-label={isSignedInMember ? 'Account options' : 'Archive menu'}
-  >
-    <AccountMenuHeader
-      isSignedInMember={isSignedInMember}
-      isInviteViewer={isInviteViewer}
-      memberLabel={memberLabel}
-      session={session}
-    />
-
-    <ul className={cx(topBarStyles, 'topbar-disclosure-list')}>
-      <AccountShareAndSignInItems
+}) => {
+  const menuClassName = joinClasses(
+    cx(wikiChromeStyles, 'topbar-account-menu'),
+    cx(topBarStyles, 'topbar-disclosure-panel')
+  );
+  const menuLabel = isSignedInMember ? 'Account options' : 'Archive menu';
+  const menuChildren = (
+    <>
+      <AccountMenuHeader
         isSignedInMember={isSignedInMember}
-        canShowTopBarShare={canShowTopBarShare}
-        isShareableSubpage={isShareableSubpage}
-        showInviteSignIn={showInviteSignIn}
-        onCloseAccount={onCloseAccount}
-        onOpenShareModal={onOpenShareModal}
-        onTopBarShare={onTopBarShare}
-        onOpenSignIn={onOpenSignIn}
+        isInviteViewer={isInviteViewer}
+        memberLabel={memberLabel}
+        session={session}
       />
 
-      {onOpenCalendarModal && (
-        <li>
-          <button
-            type="button"
-            className={cx(wikiChromeStyles, 'topbar-account-item')}
-            data-testid="account-menu-subscribe-calendar"
-            onClick={() => {
-              onCloseAccount();
-              onOpenCalendarModal();
-            }}
-          >
-            <CalendarIcon size={15} strokeWidth={1.6} />
-            <span>Subscribe to Calendar</span>
-          </button>
-        </li>
-      )}
-
-      <AccountMobileNavItems
-        pathname={pathname}
-        navPluginRoutes={navPluginRoutes}
-        onOpenSources={onOpenSources}
-        onCloseAccount={onCloseAccount}
-      />
-
-      {hasOnboarding && (
-        <MobileGuideMenuSection
-          onOpenGuide={onOpenGuide}
-          onOpenChecklist={onOpenChecklist}
-          onOpenShortcuts={onOpenShortcuts}
-          onResetOnboarding={onResetOnboarding}
+      <ul className={cx(topBarStyles, 'topbar-disclosure-list')}>
+        <AccountShareAndSignInItems
+          isSignedInMember={isSignedInMember}
+          canShowTopBarShare={canShowTopBarShare}
+          isShareableSubpage={isShareableSubpage}
+          showInviteSignIn={showInviteSignIn}
+          onCloseAccount={onCloseAccount}
+          onOpenShareModal={onOpenShareModal}
+          onTopBarShare={onTopBarShare}
+          onOpenSignIn={onOpenSignIn}
         />
-      )}
 
-      <AccountAdminLinks
-        pathname={pathname}
-        isSignedInMember={isSignedInMember}
-        capabilities={capabilities}
-        onCloseAccount={onCloseAccount}
-      />
+        {onOpenCalendarModal && (
+          <li>
+            <button
+              type="button"
+              className={cx(wikiChromeStyles, 'topbar-account-item')}
+              data-testid="account-menu-subscribe-calendar"
+              onClick={() => {
+                onCloseAccount();
+                onOpenCalendarModal();
+              }}
+            >
+              <CalendarIcon size={15} strokeWidth={1.6} />
+              <span>Subscribe to Calendar</span>
+            </button>
+          </li>
+        )}
 
-      <AppearanceRadioGroup preference={preference} systemTheme={systemTheme} setPreference={setPreference} />
+        <AccountMobileNavItems
+          pathname={pathname}
+          navPluginRoutes={navPluginRoutes}
+          onOpenSources={onOpenSources}
+          onCloseAccount={onCloseAccount}
+        />
 
-      <KeyboardPreferencesGroup
-        singleKeyShortcutsEnabled={singleKeyShortcutsEnabled}
-        setSingleKeyShortcutsEnabled={setSingleKeyShortcutsEnabled}
-      />
+        {hasOnboarding && (
+          <MobileGuideMenuSection
+            onOpenGuide={onOpenGuide}
+            onOpenChecklist={onOpenChecklist}
+            onOpenShortcuts={onOpenShortcuts}
+            onResetOnboarding={onResetOnboarding}
+          />
+        )}
 
-      {isSignedInMember && hasLogout && (
-        <li className={cx(topBarStyles, 'topbar-disclosure-danger-item')}>
-          <button
-            type="button"
-            className={cx(wikiChromeStyles, 'topbar-account-item is-danger')}
-            disabled={signingOut}
-            onClick={onLogout}
-          >
-            {signingOut ? 'Signing out…' : 'Sign Out'}
-          </button>
-        </li>
-      )}
-    </ul>
-  </nav>
-);
+        <AccountAdminLinks
+          pathname={pathname}
+          isSignedInMember={isSignedInMember}
+          capabilities={capabilities}
+          onCloseAccount={onCloseAccount}
+        />
+
+        <AppearanceRadioGroup
+          preference={preference}
+          systemTheme={systemTheme}
+          setPreference={setPreference}
+        />
+
+        <KeyboardPreferencesGroup
+          singleKeyShortcutsEnabled={singleKeyShortcutsEnabled}
+          setSingleKeyShortcutsEnabled={setSingleKeyShortcutsEnabled}
+        />
+
+        {isSignedInMember && hasLogout && (
+          <li className={cx(topBarStyles, 'topbar-disclosure-danger-item')}>
+            <button
+              type="button"
+              className={cx(wikiChromeStyles, 'topbar-account-item is-danger')}
+              disabled={signingOut}
+              onClick={onLogout}
+            >
+              {signingOut ? 'Signing out…' : 'Sign Out'}
+            </button>
+          </li>
+        )}
+      </ul>
+    </>
+  );
+
+  if (isMobileViewport) {
+    return (
+      <dialog
+        id={disclosureMenuId}
+        ref={(node) => {
+          accountDropdownRef.current = node;
+        }}
+        open
+        aria-modal="true"
+        className={menuClassName}
+        aria-label={menuLabel}
+      >
+        {menuChildren}
+      </dialog>
+    );
+  }
+
+  return (
+    <nav id={disclosureMenuId} ref={accountDropdownRef} className={menuClassName} aria-label={menuLabel}>
+      {menuChildren}
+    </nav>
+  );
+};

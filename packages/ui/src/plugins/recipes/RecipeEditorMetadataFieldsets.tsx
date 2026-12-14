@@ -1,7 +1,8 @@
 import type React from 'react';
-import { useId, useMemo, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { ArchivalMarkdown } from '../../components/ArchivalMarkdown.js';
 import { ArchivalTabs, ArchivalTagPill } from '../../components/ArchivalPrimitives.js';
+import { focusTargetElement } from '../../hooks/keyboardNav.js';
 import { cx } from '../../lib/cx.js';
 import {
   addDraftTag,
@@ -212,6 +213,9 @@ export const RecipeTimingProvenanceFieldset: React.FC<RecipeTimingProvenanceFiel
 }) => {
   const { getDeceasedPersonById, searchDeceasedPeople } = useKinloomPluginContext();
   const [ancestorQuery, setAncestorQuery] = useState<string>('');
+  const clearAncestorBtnRef = useRef<HTMLButtonElement | null>(null);
+  const ancestorSearchInputRef = useRef<HTMLInputElement | null>(null);
+  const pendingAncestorFocusRef = useRef<'clear' | 'search' | null>(null);
 
   const prepInputId = useId();
   const cookInputId = useId();
@@ -244,6 +248,20 @@ export const RecipeTimingProvenanceFieldset: React.FC<RecipeTimingProvenanceFiel
     () => searchDeceasedPeople(ancestorQuery, 12),
     [ancestorQuery, searchDeceasedPeople]
   );
+
+  useEffect(() => {
+    const target = pendingAncestorFocusRef.current;
+    if (!target) {
+      return;
+    }
+    if (target === 'clear' && selectedAncestor) {
+      pendingAncestorFocusRef.current = null;
+      focusTargetElement(clearAncestorBtnRef.current);
+    } else if (target === 'search' && !selectedAncestor) {
+      pendingAncestorFocusRef.current = null;
+      focusTargetElement(ancestorSearchInputRef.current);
+    }
+  }, [selectedAncestor]);
 
   return (
     <fieldset className={cx(recipeStyles, 'recipe-editor-fieldset')}>
@@ -388,9 +406,11 @@ export const RecipeTimingProvenanceFieldset: React.FC<RecipeTimingProvenanceFiel
           >
             <span className={cx(recipeStyles, 'recipe-ancestor-chip')}>{selectedAncestor.full_name}</span>
             <button
+              ref={clearAncestorBtnRef}
               type="button"
               className={cx(recipeStyles, 'recipe-photo-mini-btn')}
               onClick={() => {
+                pendingAncestorFocusRef.current = 'search';
                 onUpdateDraft((prev) => ({ ...prev, attributed_person_id: null }));
                 setAncestorQuery('');
               }}
@@ -401,6 +421,7 @@ export const RecipeTimingProvenanceFieldset: React.FC<RecipeTimingProvenanceFiel
         ) : (
           <>
             <input
+              ref={ancestorSearchInputRef}
               id={ancestorInputId}
               type="search"
               value={ancestorQuery}
@@ -420,6 +441,7 @@ export const RecipeTimingProvenanceFieldset: React.FC<RecipeTimingProvenanceFiel
                       type="button"
                       className={cx(recipeStyles, 'recipe-ancestor-option')}
                       onClick={() => {
+                        pendingAncestorFocusRef.current = 'clear';
                         onUpdateDraft((prev) => ({ ...prev, attributed_person_id: person.id }));
                         setAncestorQuery('');
                       }}

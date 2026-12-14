@@ -344,12 +344,26 @@ describe('KinshipPage URL persistence, relative filter, and edge states', () => 
     );
     expect(container.textContent).toContain('Springfield, Illinois');
 
-    // Top Shared places stat links smoothly to #kinship-shared-places and shared place chips bind arrow with nbsp
+    // Top Shared places stat links smoothly to #kinship-shared-places, moves focus there, and shared place chips bind arrow with nbsp
     const sharedPlacesAnchor = container.querySelector<HTMLAnchorElement>('a[href="#kinship-shared-places"]');
     expect(sharedPlacesAnchor).not.toBeNull();
     expect(sharedPlacesAnchor?.textContent).toContain('1 shared place');
     expect(sharedPlacesAnchor?.textContent).toContain('↓');
-    expect(container.querySelector('#kinship-shared-places')).not.toBeNull();
+    const sharedPlacesSection = container.querySelector<HTMLElement>('#kinship-shared-places');
+    expect(sharedPlacesSection).not.toBeNull();
+    expect(sharedPlacesSection?.tabIndex).toBe(-1);
+    const scrollIntoViewMock = vi.fn();
+    if (sharedPlacesSection) {
+      Object.defineProperty(sharedPlacesSection, 'scrollIntoView', {
+        configurable: true,
+        value: scrollIntoViewMock,
+      });
+    }
+    act(() => {
+      sharedPlacesAnchor?.click();
+    });
+    expect(scrollIntoViewMock).toHaveBeenCalledWith({ behavior: 'smooth', block: 'start' });
+    expect(document.activeElement).toBe(sharedPlacesSection);
     const sharedPlaceChip = container.querySelector<HTMLAnchorElement>('a[href="/place/springfield"]');
     expect(sharedPlaceChip?.textContent).toBe('Springfield, Illinois\u00A0→');
 
