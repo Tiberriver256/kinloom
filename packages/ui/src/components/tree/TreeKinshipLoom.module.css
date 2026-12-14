@@ -74,9 +74,14 @@
   touch-action: pan-x pan-y;
   -webkit-overflow-scrolling: touch;
   padding: 12px 16px 24px;
+  scroll-padding: 16px 76px 24px 16px;
   display: flex;
   justify-content: flex-start;
   align-items: flex-start;
+}
+
+.kinship-loom-shell[data-has-selection="true"] .kinship-loom-canvas-wrap {
+  scroll-padding-right: 460px;
 }
 
 .kinship-loom-svg {
@@ -204,8 +209,13 @@
 
 .kinship-loom-node {
   cursor: pointer;
-  outline: none;
+  outline: 2px solid transparent;
   transition: opacity 0.16s ease;
+}
+
+.kinship-loom-svg :global(.tree-focus-ring) {
+  opacity: 0;
+  pointer-events: none;
 }
 
 .kinship-loom-hit-target {
@@ -229,15 +239,16 @@
 }
 
 .kinship-loom-node:focus-visible {
-  outline: none;
+  outline: 2px solid transparent;
 }
 
-.kinship-loom-node:focus-visible .kinship-loom-dot {
-  stroke: var(--action-focus);
-  stroke-width: 2.5;
+.kinship-loom-node:focus-visible :global(.tree-focus-ring),
+.kinship-loom-node:global(.is-keyboard-focus) :global(.tree-focus-ring) {
+  opacity: 1;
 }
 
-.kinship-loom-node:focus-visible .kinship-loom-label-bg {
+.kinship-loom-node:global(.is-keyboard-focus) .kinship-loom-label-bg,
+.kinship-loom-label-bg:global(.is-keyboard-focus) {
   fill: var(--surface-card);
   fill-opacity: 1;
   stroke: var(--action-focus);
@@ -281,7 +292,10 @@
   opacity: 0.15;
 }
 
-.kinship-loom-svg:global(.has-spotlight) .kinship-loom-node:global(.is-lit) {
+.kinship-loom-svg:global(.has-spotlight) .kinship-loom-node:global(.is-lit),
+.kinship-loom-svg:global(.has-spotlight) .kinship-loom-node:focus-visible,
+.kinship-loom-svg:global(.has-spotlight) .kinship-loom-node:focus-within,
+.kinship-loom-svg:global(.has-spotlight) .kinship-loom-node:global(.is-keyboard-focus) {
   opacity: 1;
 }
 
@@ -293,10 +307,13 @@
   .kinship-loom-canvas-wrap {
     align-items: flex-start;
     padding: 8px 60px 96px 8px;
+    scroll-padding: 16px 68px 96px 12px;
   }
 
   .kinship-loom-shell[data-has-selection="true"] .kinship-loom-canvas-wrap {
     padding-bottom: min(56dvh, 420px);
+    scroll-padding-right: 68px;
+    scroll-padding-bottom: min(56dvh, 420px);
   }
 
   .kinship-loom-svg:global(.is-fit) {
@@ -411,5 +428,22 @@
 
   .kinship-loom-zoom-controls :global(.pill-btn).kinship-loom-zoom-btn:active {
     transform: none;
+  }
+}
+
+@media (forced-colors: active) {
+  .kinship-loom-svg :global(.tree-focus-ring-halo) {
+    stroke: Canvas;
+    stroke-width: 6px;
+  }
+
+  .kinship-loom-svg :global(.tree-focus-ring-stroke) {
+    stroke: Highlight;
+    stroke-width: 2.5px;
+  }
+
+  .kinship-loom-node:global(.is-keyboard-focus) .kinship-loom-label-bg,
+  .kinship-loom-label-bg:global(.is-keyboard-focus) {
+    stroke: Highlight;
   }
 }

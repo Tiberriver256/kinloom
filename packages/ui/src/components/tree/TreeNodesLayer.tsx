@@ -10,6 +10,8 @@ import type {
 import { formatEarlyLossAgeLabel, formatUnionOtherChildrenLabel } from '../../lib/archivalTreeModel.js';
 import { fitTreeCardNameToWidth } from '../../lib/treeNodeDisplay.js';
 import { KINLOOM_VOCABULARY } from '../../lib/vocabulary.js';
+import { SvgFocusRing } from './SvgFocusRing.js';
+import { isKeyboardFocusVisible } from './safeViewportFocus.js';
 import {
   DiagramNodeCardContent,
   handleSvgButtonKeyDown,
@@ -20,6 +22,13 @@ import {
 } from './TreeNodeCardContent.js';
 
 const MIN_SVG_TOUCH_TARGET = 54;
+
+export interface DiagramFocusRect {
+  readonly x: number;
+  readonly y: number;
+  readonly width: number;
+  readonly height: number;
+}
 
 function resolveNodeCardAriaLabel(params: {
   readonly semanticZoom: SemanticZoomLevel;
@@ -76,6 +85,7 @@ export const DiagramNodeCard: React.FC<{
   readonly sharedCardClipId?: string;
   readonly sharedAvatarClipId?: string;
   readonly onSelect: (person: Person, fromKeyboard: boolean) => void;
+  readonly onFocusRect?: ((rect: DiagramFocusRect) => void) | undefined;
 }> = React.memo(
   ({
     node,
@@ -92,6 +102,7 @@ export const DiagramNodeCard: React.FC<{
     sharedCardClipId,
     sharedAvatarClipId,
     onSelect,
+    onFocusRect,
   }) => {
     const { person } = node;
     const [prevThumbUrl, setPrevThumbUrl] = useState(thumbUrl);
@@ -122,7 +133,7 @@ export const DiagramNodeCard: React.FC<{
     });
 
     return (
-      <g transform={`translate(${node.x}, ${node.y})`}>
+      <g className="tree-node-group" transform={`translate(${node.x}, ${node.y})`}>
         <g
           role="button"
           className={visuals.className}
@@ -131,6 +142,11 @@ export const DiagramNodeCard: React.FC<{
           tabIndex={0}
           aria-label={nodeAriaLabel}
           aria-pressed={isSelected}
+          onFocus={(e) => {
+            if (isKeyboardFocusVisible(e.currentTarget)) {
+              onFocusRect?.({ x: node.x, y: node.y, width: node.width, height: node.height });
+            }
+          }}
           onClick={(e) => {
             e.stopPropagation();
             onSelect(person, false);
@@ -170,6 +186,7 @@ export const DiagramNodeCard: React.FC<{
             strokeWidth={visuals.strokeWidth}
             strokeDasharray={visuals.strokeDasharray}
           />
+          <SvgFocusRing shape="rect" x={0} y={0} width={node.width} height={node.height} rx={4} />
 
           <DiagramNodeCardContent
             node={node}
@@ -205,15 +222,17 @@ function areEarlyLossStripsEqual(
     readonly selectedPersonId: string | null;
     readonly highlightedIds: ReadonlySet<string> | null;
     readonly onSelect: (person: Person, fromKeyboard: boolean) => void;
+    readonly onFocusRect?: ((rect: DiagramFocusRect) => void) | undefined;
   },
   next: {
     readonly strip: DiagramEarlyLossStrip;
     readonly selectedPersonId: string | null;
     readonly highlightedIds: ReadonlySet<string> | null;
     readonly onSelect: (person: Person, fromKeyboard: boolean) => void;
+    readonly onFocusRect?: ((rect: DiagramFocusRect) => void) | undefined;
   }
 ): boolean {
-  if (prev.strip !== next.strip || prev.onSelect !== next.onSelect) {
+  if (prev.strip !== next.strip || prev.onSelect !== next.onSelect || prev.onFocusRect !== next.onFocusRect) {
     return false;
   }
   const prevParentLit = Boolean(
@@ -242,7 +261,8 @@ const EarlyLossChipItem: React.FC<{
   readonly isSelected: boolean;
   readonly isLit: boolean;
   readonly onSelect: (person: Person, fromKeyboard: boolean) => void;
-}> = ({ chip, isSelected, isLit, onSelect }) => {
+  readonly onFocusRect?: ((rect: DiagramFocusRect) => void) | undefined;
+}> = ({ chip, isSelected, isLit, onSelect, onFocusRect }) => {
   const safeChipId = chip.person.id.replace(/[^a-zA-Z0-9_-]/g, '_');
   const chipClipId = `tree-early-chip-clip-${safeChipId}`;
   const hitWidth = Math.max(chip.width, MIN_SVG_TOUCH_TARGET);
@@ -268,6 +288,11 @@ const EarlyLossChipItem: React.FC<{
       aria-label={chipAriaLabel}
       aria-pressed={isSelected}
       transform={`translate(${chip.x}, ${chip.y})`}
+      onFocus={(e) => {
+        if (isKeyboardFocusVisible(e.currentTarget)) {
+          onFocusRect?.({ x: chip.x, y: chip.y, width: chip.width, height: chip.height });
+        }
+      }}
       onClick={(e) => {
         e.stopPropagation();
         onSelect(chip.person, false);
@@ -312,6 +337,7 @@ const EarlyLossChipItem: React.FC<{
         stroke={isSelected || isLit ? 'var(--accent-primary)' : 'var(--border-control)'}
         strokeWidth={isSelected ? 1.8 : 1}
       />
+      <SvgFocusRing shape="rect" x={0} y={0} width={chip.width} height={chip.height} rx={3} />
       <g clipPath={`url(#${chipClipId})`}>
         <text
           x={8}
@@ -343,7 +369,8 @@ export const EarlyLossStripLayer: React.FC<{
   readonly selectedPersonId: string | null;
   readonly highlightedIds: ReadonlySet<string> | null;
   readonly onSelect: (person: Person, fromKeyboard: boolean) => void;
-}> = React.memo(({ strip, selectedPersonId, highlightedIds, onSelect }) => {
+  readonly onFocusRect?: ((rect: DiagramFocusRect) => void) | undefined;
+}> = React.memo(({ strip, selectedPersonId, highlightedIds, onSelect, onFocusRect }) => {
   const anyLit = Boolean(
     highlightedIds &&
       (strip.parentIds.some((pid) => highlightedIds.has(pid)) ||
@@ -400,6 +427,7 @@ export const EarlyLossStripLayer: React.FC<{
           isSelected={selectedPersonId === chip.person.id}
           isLit={Boolean(highlightedIds?.has(chip.person.id))}
           onSelect={onSelect}
+          onFocusRect={onFocusRect}
         />
       ))}
     </g>
@@ -410,7 +438,8 @@ export const SiblingToggleItem: React.FC<{
   readonly toggle: DiagramSiblingToggle;
   readonly isLit: boolean;
   readonly onToggle: (unionId: string) => void;
-}> = React.memo(({ toggle, isLit, onToggle }) => {
+  readonly onFocusRect?: ((rect: DiagramFocusRect) => void) | undefined;
+}> = React.memo(({ toggle, isLit, onToggle, onFocusRect }) => {
   const toggleLabels = formatUnionOtherChildrenLabel({
     hiddenCount: toggle.hiddenCount,
     totalCollateralCount: toggle.totalCollateralCount,
@@ -449,6 +478,11 @@ export const SiblingToggleItem: React.FC<{
         aria-expanded={toggle.isExpanded}
         aria-label={toggleLabels.ariaLabel}
         transform={`translate(${toggle.x}, ${toggle.y})`}
+        onFocus={(e) => {
+          if (isKeyboardFocusVisible(e.currentTarget)) {
+            onFocusRect?.({ x: toggle.x, y: toggle.y, width: toggle.width, height: toggle.height });
+          }
+        }}
         onClick={(e) => {
           e.stopPropagation();
           onToggle(toggle.unionId);
@@ -482,6 +516,7 @@ export const SiblingToggleItem: React.FC<{
           stroke="var(--accent-primary)"
           strokeWidth="1.5"
         />
+        <SvgFocusRing shape="rect" x={0} y={0} width={toggle.width} height={toggle.height} rx={14} />
         <text
           x={toggle.width / 2}
           y={toggle.height / 2 + 3.5}
