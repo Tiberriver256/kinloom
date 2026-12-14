@@ -47,6 +47,7 @@ import {
   type SigstoreTrustedRoot,
 } from './adapters/cloudflareWorkersSelfUpdate.js';
 import { ensureD1SchemaBootstrapped } from './adapters/d1/autoBootstrap.js';
+import { backfillMediaUrlReferences } from './adapters/d1/mediaUrlReferences.js';
 import {
   loadSiteRuntimeConfig,
   type PersistedWorkerRuntimeOptions,
@@ -331,6 +332,11 @@ export {
   CORE_BOOTSTRAP_STATEMENTS,
   ensureD1SchemaBootstrapped,
 } from './adapters/d1/autoBootstrap.js';
+export {
+  type BackfillMediaUrlReferencesOptions,
+  type BackfillMediaUrlReferencesResult,
+  backfillMediaUrlReferences,
+} from './adapters/d1/mediaUrlReferences.js';
 export {
   ensureSiteUpdateCheckpointsWorkerVersionColumn,
   loadSiteRuntimeConfig,
@@ -831,6 +837,14 @@ export function createCloudflareWorker(
         d1Bootstrapped = true;
       }
       const clock = options.clock ?? new SystemClock();
+      try {
+        await backfillMediaUrlReferences(env.DB, {
+          maxBatches: 10,
+          nowIso: clock.nowIso(),
+        });
+      } catch {
+        // Non-fatal: pre-0015 schemas without media_url_references fall back safely to legacy lookup.
+      }
       await ensureRuntimeConfigSavedOnce(env, clock);
       const persistedRuntime =
         !options.siteUpdateHealthOrigin && !env.SITE_ORIGIN ? await loadSiteRuntimeConfig(env.DB) : null;

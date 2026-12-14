@@ -205,6 +205,8 @@ function createFullyMigratedCoreState(): MockD1State {
       'site_update_runs',
       'site_runtime_config',
       'revision_batches',
+      'media_url_references',
+      'media_url_references_meta',
     ]),
     indexes: new Set([
       'idx_plugin_setting_secrets_plugin_id',
@@ -221,6 +223,8 @@ function createFullyMigratedCoreState(): MockD1State {
       'idx_revisions_created_at',
       'idx_revisions_reverted_target',
       'idx_revisions_type_rev_entity',
+      'idx_media_url_references_dedupe',
+      'idx_media_url_references_url',
     ]),
     columnsByTable: new Map([
       ['pronunciation_lexicon', new Set(['source_url', 'source_label', 'region', 'variants_json'])],
@@ -254,6 +258,7 @@ describe('kinloom migrate', () => {
       '0012_magic_link_next_path.sql',
       '0013_user_calendar_token_nonce.sql',
       '0014_revisions_type_rev_index.sql',
+      '0015_media_url_references.sql',
     ]);
     expect(migrations[0]!.requirements.isInitialSchema).toBe(true);
     expect(migrations[0]!.requirements.createdTables).toContain('revisions');
@@ -351,6 +356,7 @@ database_name = "example-toml-db" # archive database
       '0012_magic_link_next_path.sql',
       '0013_user_calendar_token_nonce.sql',
       '0014_revisions_type_rev_index.sql',
+      '0015_media_url_references.sql',
     ]);
     expect(calls.every((c) => !c.args.includes('--file'))).toBe(true);
     expect(calls.every((c) => c.args.includes('--remote'))).toBe(true);
@@ -406,6 +412,7 @@ database_name = "example-toml-db" # archive database
       '0012_magic_link_next_path.sql',
       '0013_user_calendar_token_nonce.sql',
       '0014_revisions_type_rev_index.sql',
+      '0015_media_url_references.sql',
     ]);
     expect(first.applied.map((m) => [m.id, m.satisfiedBy])).toEqual([
       ['0001_initial.sql', 'schema'],
@@ -422,10 +429,11 @@ database_name = "example-toml-db" # archive database
       ['0012_magic_link_next_path.sql', 'applied_now'],
       ['0013_user_calendar_token_nonce.sql', 'applied_now'],
       ['0014_revisions_type_rev_index.sql', 'applied_now'],
+      ['0015_media_url_references.sql', 'applied_now'],
     ]);
 
     const fileExecs = calls.filter((c) => c.args.includes('--file'));
-    expect(fileExecs).toHaveLength(13);
+    expect(fileExecs).toHaveLength(14);
     expect(path.basename(fileExecs[0]!.args[fileExecs[0]!.args.indexOf('--file') + 1]!)).toBe(
       '0002_pronunciations.sql'
     );
@@ -460,7 +468,7 @@ database_name = "example-toml-db" # archive database
     expect(second.verified).toBe(true);
     expect(second.executed).toEqual([]);
     expect(second.pending).toEqual([]);
-    expect(second.applied).toHaveLength(14);
+    expect(second.applied).toHaveLength(15);
     const secondCalls = calls.slice(callCountBeforeSecond);
     expect(secondCalls.every((c) => !c.args.includes('--file'))).toBe(true);
   });
@@ -491,6 +499,8 @@ database_name = "example-toml-db" # archive database
         'site_update_runs',
         'site_runtime_config',
         'revision_batches',
+        'media_url_references',
+        'media_url_references_meta',
       ]),
       indexes: new Set([
         'idx_plugin_setting_secrets_plugin_id',
@@ -507,6 +517,8 @@ database_name = "example-toml-db" # archive database
         'idx_revisions_created_at',
         'idx_revisions_reverted_target',
         'idx_revisions_type_rev_entity',
+        'idx_media_url_references_dedupe',
+        'idx_media_url_references_url',
       ]),
       columnsByTable: new Map([
         ['pronunciation_lexicon', new Set(['term', 'phonetic', 'source_url', 'source_label'])],
@@ -655,6 +667,8 @@ database_name = "example-toml-db" # archive database
         'site_update_runs',
         'site_runtime_config',
         'revision_batches',
+        'media_url_references',
+        'media_url_references_meta',
       ]),
       indexes: new Set([
         'idx_plugin_setting_secrets_plugin_id',
@@ -670,6 +684,8 @@ database_name = "example-toml-db" # archive database
         'idx_revisions_created_at',
         'idx_revisions_reverted_target',
         'idx_revisions_type_rev_entity',
+        'idx_media_url_references_dedupe',
+        'idx_media_url_references_url',
       ]),
       columnsByTable: new Map([
         ['pronunciation_lexicon', new Set(['source_url', 'source_label', 'region', 'variants_json'])],
@@ -1101,7 +1117,7 @@ export const plugins = [createRecipesServerPlugin(), createBookPublishingServerP
       });
       expect(first.ok).toBe(true);
       expect(first.verified).toBe(true);
-      expect(first.executed).toHaveLength(14);
+      expect(first.executed).toHaveLength(15);
       expect(first.pluginExecuted).toEqual([
         'book_publishing/0001_book_publishing_initial',
         'book_publishing/0002_book_publishing_state',

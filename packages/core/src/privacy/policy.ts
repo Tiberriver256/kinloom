@@ -564,7 +564,7 @@ export function normalizeMediaReferencePath(raw: unknown): string | null {
   return `/media/${cleaned}`;
 }
 
-function extractRawEventMediaUrls(payload: Record<string, unknown>): string[] {
+export function extractRawEventMediaUrls(payload: Record<string, unknown>): string[] {
   const urls = new Set<string>();
   const photoUrl = normalizeMediaReferencePath(payload['photo_url']);
   if (photoUrl !== null) {

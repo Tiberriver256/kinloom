@@ -26,6 +26,7 @@ export {
   collectLivingNames,
   compileLivingNamePattern,
   DEFAULT_LIVING_CUTOFF_YEARS,
+  extractRawEventMediaUrls,
   type FilterMediaPrivacyOptions,
   isPersonLivingPublic,
   type LivingStatusInput,

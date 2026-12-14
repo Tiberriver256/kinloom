@@ -134,6 +134,9 @@ export async function isMediaBlobLinkedToLiving(
   repository: EntityReadStore,
   mediaUrl: string
 ): Promise<boolean> {
+  if (repository.isMediaUrlLinkedToLiving) {
+    return repository.isMediaUrlLinkedToLiving(mediaUrl);
+  }
   const livingPersonIds = await repository.getLivingPersonIds();
   if (livingPersonIds.size === 0) {
     return false;
