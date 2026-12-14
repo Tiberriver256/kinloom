@@ -130,6 +130,7 @@ The privacy module (`packages/core/src/privacy.ts`) enforces deterministic redac
 | `sanitizePersonForWrite` | Function | Applies `'private'`-mode living-person rules before writing a person record to storage. |
 | `sanitizeEventForWrite` | Function | Clears location, photo, exact month/day, and summary on events with living participants before persistence. |
 | `validateMediaForPrivacy` | Function | Returns `{ ok: true }` or `{ ok: false, code: 'LIVING_MEDIA_FORBIDDEN', blockedPersonIds }`. |
+| `collectLivingEventMediaUrls` | Function | Extracts normalized `photo_url`, `source_url`, and `sources[].scan_url` paths from raw `event` payloads involving living participants (failing closed on malformed event payloads). |
 | `assertMediaAllowedForPrivacy` | Function | Throws `PrivacyViolationError` when a media record references any living person. |
 
 ### Filtering person records and validating media uploads
@@ -391,7 +392,7 @@ The calendar module (`packages/core/src/calendar/`) extracts recurring annual hi
 | `parseExactCalendarDay` | `(raw: string \| null \| undefined) => ExactCalendarDay \| null` | Accepts only unambiguous `YYYY-MM-DD` EDTF dates; skips approximate (`~`, `?`, `%`), year-only, month-only, decade, and interval values. |
 | `extractCalendarMilestones` | `(input: ExtractCalendarMilestonesInput) => CalendarMilestone[]` | Extracts deceased-only recurring birthdays, memorials, and marriage/milestone anniversaries with fail-closed living-person and living-name filtering. |
 | `extractUpcomingMilestones` | `(input: ExtractUpcomingMilestonesInput) => UpcomingDigestMilestone[]` | Computes public-safe upcoming milestones within `windowDays` (default `14`), handling December-to-January wraparound and leap days. |
-| `serializeMilestonesToIcs` | `(milestones, options) => string` | Emits RFC 5545 `VCALENDAR` with deterministic `UID`, `RRULE:FREQ=YEARLY`, canonical links, CRLF line endings, and 75-octet UTF-8 line folding. |
+| `serializeMilestonesToIcs` | `(milestones, options) => string` | Emits RFC 5545 `VCALENDAR` with leap-safe anchored `DTSTART` (default `minAnchorYear: 1972`), deterministic `UID`, `RRULE:FREQ=YEARLY`, canonical links, CRLF line endings, and 75-octet UTF-8 line folding. |
 | `escapeIcsText` | `(value: string) => string` | Escapes RFC 5545 text characters (`\`, `;`, `,`, and newlines). |
 | `foldIcsLine` | `(line: string) => string` | Folds a single ICS content line at 75 UTF-8 octets on code-point boundaries. |
 

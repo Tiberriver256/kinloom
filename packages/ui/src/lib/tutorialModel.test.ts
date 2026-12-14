@@ -66,10 +66,26 @@ describe('coreTutorialChapters and tutorialModel pure logic', () => {
     ]);
     expect(CORE_TUTORIAL_CHAPTERS.every((c) => c.source === 'core')).toBe(true);
 
+    const navChapter = CORE_TUTORIAL_CHAPTERS.find((c) => c.id === 'core-navigation-search');
+    const searchStep = navChapter?.steps.find((s) => s.id === 'nav-global-search');
+    expect(searchStep?.targetAction).toBe('open-search');
+    expect(searchStep?.targetRoute).toBeUndefined();
+    expect(searchStep?.targetRouteLabel).toBe('Open Global Search');
+
+    const unhydratedDossier = CORE_TUTORIAL_CHAPTERS.find((c) => c.id === 'core-person-dossier');
+    const unhydratedAudioStep = unhydratedDossier?.steps.find(
+      (s) => s.id === 'profile-pronunciations-and-audio'
+    );
+    expect(unhydratedAudioStep?.targetRoute).toBe('/');
+    expect(unhydratedAudioStep?.targetRouteLabel).toBe('Open a Person Profile');
+
     const hydrated = buildCoreTutorialChapters(SEEDED_BUNDLE);
     const dossier = hydrated.find((c) => c.id === 'core-person-dossier');
     expect(dossier?.steps[0]?.targetRoute).toBe('/person/abraham-lincoln-1809');
     expect(dossier?.steps[0]?.targetRouteLabel).toBe('Open Abraham Lincoln');
+    const hydratedAudioStep = dossier?.steps.find((s) => s.id === 'profile-pronunciations-and-audio');
+    expect(hydratedAudioStep?.targetRoute).toBe('/person/abraham-lincoln-1809');
+    expect(hydratedAudioStep?.targetRouteLabel).toBe('Open Abraham Lincoln');
 
     expect(buildCoreTutorialChapters(null)).toBe(CORE_TUTORIAL_CHAPTERS);
   });

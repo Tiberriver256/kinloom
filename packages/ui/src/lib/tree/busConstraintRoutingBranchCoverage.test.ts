@@ -40,4 +40,33 @@ describe('busConstraintRouting behavioral branch coverage', () => {
     expect(cyclic).toHaveLength(4);
     expect(new Set(cyclic.map((c) => c.id)).size).toBe(4);
   });
+
+  it('preserves deterministic tie-break rank ordering for identical span/hubX/id ties and cyclic buses', () => {
+    // Disjoint buses with identical spans and hubX values exercise localeCompare rank tie-breaking
+    // and stable index preservation for duplicate IDs.
+    const tiedBuses: BusConstraintInput[] = [
+      { id: 'u_zeta', hubX: 100, dropXs: [100], railMinX: 80, railMaxX: 120 },
+      { id: 'u_alpha', hubX: 100, dropXs: [100], railMinX: 80, railMaxX: 120 },
+      { id: 'u_beta', hubX: 100, dropXs: [100], railMinX: 80, railMaxX: 120 },
+      { id: 'u_alpha', hubX: 100, dropXs: [100], railMinX: 80, railMaxX: 120 },
+    ];
+    const assignedTies = assignBusTracksWithConstraintGraph(tiedBuses);
+    expect(assignedTies).toEqual([
+      { id: 'u_alpha', trackIndex: 0 },
+      { id: 'u_alpha', trackIndex: 1 },
+      { id: 'u_beta', trackIndex: 2 },
+      { id: 'u_zeta', trackIndex: 3 },
+    ]);
+
+    // Symmetric 3-cycle with equal incoming/outgoing weights resolved deterministically via tieRank.
+    const equalWeightCycle: BusConstraintInput[] = [
+      { id: 'cyc_c', hubX: 100, dropXs: [250, 260], railMinX: 100, railMaxX: 260 },
+      { id: 'cyc_b', hubX: 200, dropXs: [450, 460], railMinX: 200, railMaxX: 460 },
+      { id: 'cyc_a', hubX: 550, dropXs: [150, 160], railMinX: 150, railMaxX: 550 },
+    ];
+    const first = assignBusTracksWithConstraintGraph(equalWeightCycle);
+    const second = assignBusTracksWithConstraintGraph(equalWeightCycle);
+    expect(first).toEqual(second);
+    expect(first.map((a) => a.trackIndex)).toEqual([0, 1, 2]);
+  });
 });

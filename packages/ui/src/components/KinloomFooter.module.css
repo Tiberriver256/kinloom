@@ -60,6 +60,13 @@
   }
 }
 
+.kinloom-footer-meta {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+}
+
 .kinloom-footer-credit {
   display: inline-flex;
   align-items: center;

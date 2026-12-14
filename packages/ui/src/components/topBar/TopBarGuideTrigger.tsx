@@ -27,7 +27,7 @@ export const TopBarGuideTrigger: React.FC<TopBarGuideTriggerProps> = ({
   guideMenuPanelNode,
 }) => {
   const hasIncompleteBadge = totalCount > 0 && completedCount < totalCount;
-  const triggerProgressId = `${guideMenuId}-trigger-progress`;
+  const progressDescriptionId = `${guideMenuId}-tutorials-progress`;
 
   return (
     <div
@@ -44,15 +44,15 @@ export const TopBarGuideTrigger: React.FC<TopBarGuideTriggerProps> = ({
         aria-haspopup="menu"
         aria-expanded={guideOpen}
         aria-controls={guideMenuId}
-        aria-describedby={hasIncompleteBadge ? triggerProgressId : undefined}
+        aria-describedby={hasIncompleteBadge ? progressDescriptionId : undefined}
         onMouseEnter={onPreloadGuideMenu}
         onFocus={onPreloadGuideMenu}
         onClick={onToggleGuide}
       >
         <span>Guide</span>
       </button>
-      {hasIncompleteBadge && (
-        <span id={triggerProgressId} className="visually-hidden">
+      {totalCount > 0 && (
+        <span id={progressDescriptionId} className="visually-hidden">
           {`${completedCount} of ${totalCount} chapters completed`}
         </span>
       )}

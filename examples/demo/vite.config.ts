@@ -1,5 +1,11 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import {
+  buildCanonicalRouteUrl,
+  buildWebSiteJsonLd,
+  renderJsonLdScriptTag,
+  resolveSeoCanonicalOrigin,
+} from '@kinloom/core';
 import react from '@vitejs/plugin-react';
 import type { Plugin } from 'vite';
 import { defineConfig } from 'vite';
@@ -59,14 +65,47 @@ function resolveDemoOgImageUrl(base: string, rawCanonicalOrigin?: string): strin
   return relativePath;
 }
 
+const DEFAULT_DEMO_CANONICAL_ORIGIN = 'https://tiberriver256.github.io/kinloom';
+
+function resolveDemoCanonicalBase(base: string, rawCanonicalOrigin?: string): string {
+  const normalizedBase = base.endsWith('/') ? base : `${base}/`;
+  const trimmedOrigin = rawCanonicalOrigin?.trim();
+  if (trimmedOrigin) {
+    const combined = resolveSeoCanonicalOrigin(
+      `${trimmedOrigin.replace(/\/+$/, '')}${normalizedBase}`
+    );
+    if (combined) {
+      return combined;
+    }
+  }
+  return DEFAULT_DEMO_CANONICAL_ORIGIN;
+}
+
 function kinloomOgMetaPlugin(): Plugin {
   const base = process.env.VITE_BASE_PATH || '/';
   const ogImageUrl = resolveDemoOgImageUrl(base, process.env.VITE_CANONICAL_ORIGIN);
+  const canonicalBase = resolveDemoCanonicalBase(base, process.env.VITE_CANONICAL_ORIGIN);
+  const canonicalUrl = buildCanonicalRouteUrl(canonicalBase, '/');
+  const absoluteOgImageUrl = /^https?:\/\//i.test(ogImageUrl)
+    ? ogImageUrl
+    : buildCanonicalRouteUrl(canonicalBase, '/og-default.png');
+  const jsonLdTag = renderJsonLdScriptTag(
+    buildWebSiteJsonLd({
+      canonicalUrl,
+      name: 'Lincoln & Todd Historical Archive',
+      description:
+        'Explore ten generations of the Lincoln, Hanks, Todd, and Harlan families (1622–1985) with cited National Archives and Library of Congress records, maps, and trees.',
+      imageUrl: absoluteOgImageUrl,
+    })
+  );
 
   return {
     name: 'kinloom-og-meta-url',
     transformIndexHtml(html) {
-      return html.replaceAll('%KINLOOM_OG_IMAGE_URL%', ogImageUrl);
+      return html
+        .replaceAll('%KINLOOM_OG_IMAGE_URL%', ogImageUrl)
+        .replaceAll('%KINLOOM_CANONICAL_URL%', canonicalUrl)
+        .replaceAll('%KINLOOM_JSON_LD_TAG%', jsonLdTag);
     },
   };
 }

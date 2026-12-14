@@ -57,6 +57,7 @@ const STRIPPED_NEXT_PARAMS = [
   'email',
   'error',
   'error_description',
+  'og',
 ] as const;
 
 const MAX_NEXT_PATH_LENGTH = 256;
@@ -161,6 +162,10 @@ export class AuthService {
     return Boolean(this.authProvider && this.authProvider.configured !== false);
   }
 
+  private isMagicLinkConfigured(): boolean {
+    return this.emailSender.configured !== false;
+  }
+
   getSessionInfo(principal: CallerPrincipal): {
     session: ArchiveSessionState;
     capabilities: ArchiveCapabilities;
@@ -217,7 +222,7 @@ export class AuthService {
       capabilities,
       authProviders: {
         google: this.isGoogleAuthConfigured(),
-        magicLink: true,
+        magicLink: this.isMagicLinkConfigured(),
       },
     };
   }

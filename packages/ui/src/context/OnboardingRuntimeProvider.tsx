@@ -10,7 +10,7 @@ import {
 import { useKinloomPlugins } from '../plugins/PluginContext.js';
 import type { KinloomOnboardingContext, KinloomTutorialContext } from '../plugins/types.js';
 import { useArchiveData } from './ArchiveDataContext.js';
-import { useArchiveUi } from './ArchiveUiContext.js';
+import { useOptionalArchiveUi } from './ArchiveUiContext.js';
 import {
   createEmptyChecklist,
   OnboardingContext,
@@ -87,7 +87,7 @@ export function useOnboardingRuntime(
     onboardingSteps: staticPluginSteps,
     tutorialChapters: staticPluginChapters,
   } = useKinloomPlugins();
-  const { sourceReader } = useArchiveUi();
+  const sourceReader = useOptionalArchiveUi()?.sourceReader ?? null;
 
   const role = useMemo(() => resolveOnboardingRole(session, capabilities), [session, capabilities]);
   const isAuthenticatedUser = session?.principal_kind === 'user';

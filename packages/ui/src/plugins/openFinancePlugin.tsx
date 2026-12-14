@@ -55,7 +55,7 @@ const OPEN_FINANCE_UI_DOCS = {
       id: 'ui-slots',
       heading: 'Registered Routes & Admin Controls',
       markdown:
-        'Registers the `/support` transparency page and an Admin settings panel for editing operating costs and donation links. Requires `createOpenFinancePlugin()` on the server for live saves.',
+        'Registers the `/support` transparency page and an Admin settings panel for editing operating costs and donation links. Requires Open Finance to be enabled on the archive server for live saves.',
     },
   ],
 } as const;

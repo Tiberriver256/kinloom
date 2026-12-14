@@ -14,15 +14,15 @@
 }
 
 .time-anchor-sheet {
-  padding: 4px 14px 6px;
-  margin-bottom: 6px;
+  padding: 2px 12px 3px;
+  margin-bottom: 2px;
   background: var(--surface-subtle);
   background-clip: padding-box;
   border: var(--border-width-thin) solid var(--border-decorative);
   border-radius: var(--radius-control);
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 0;
 }
 
 .time-anchor-block {
@@ -83,7 +83,7 @@
   width: 100%;
   appearance: none;
   -webkit-appearance: none;
-  height: 44px;
+  height: var(--control-height-touch);
   margin: 0;
   padding: 0;
   border: 0;
@@ -182,7 +182,7 @@
 
 .time-anchor-year {
   font-family: var(--font-hand);
-  font-size: var(--text-xl);
+  font-size: var(--text-lg);
   font-weight: 700;
   font-variant-numeric: tabular-nums;
   line-height: 1;
@@ -207,7 +207,8 @@
   font-variant-numeric: tabular-nums;
   font-size: var(--text-2xs);
   color: var(--text-secondary);
-  margin-bottom: 4px;
+  margin-bottom: 0;
+  line-height: 1.2;
 }
 
 .time-filter-row {
@@ -215,8 +216,8 @@
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 6px 12px;
-  padding-top: 2px;
+  gap: 4px 12px;
+  padding-top: 0;
 }
 
 .time-filter-pills {

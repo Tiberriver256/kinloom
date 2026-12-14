@@ -10,7 +10,7 @@ import { KINLOOM_VOCABULARY } from '../../lib/vocabulary.js';
 import { PluginSlot } from '../../plugins/PluginContext.js';
 import topBarStyles from '../ExplorerTopBar.module.css';
 import wikiChromeStyles from '../wiki/WikiChrome.module.css';
-import { CalendarIcon, ShareIcon } from './TopBarIcons.js';
+import { CalendarIcon, PodcastIcon, ShareIcon } from './TopBarIcons.js';
 import type { VisiblePluginNavRoute } from './TopBarPrimaryNav.js';
 import { getVisibleMenuControls } from './useTopBarBehavior.js';
 
@@ -377,6 +377,7 @@ const AccountAdminLinks: React.FC<{
 export interface TopBarAccountMenuProps {
   readonly disclosureMenuId: string;
   readonly accountDropdownRef: React.RefObject<HTMLElement | null>;
+  readonly isMobileViewport?: boolean;
   readonly pathname: string;
   readonly isSignedInMember: boolean;
   readonly isInviteViewer: boolean;
@@ -398,6 +399,8 @@ export interface TopBarAccountMenuProps {
   readonly onCloseAccount: () => void;
   readonly onOpenShareModal: (mode: 'archive' | 'page') => void;
   readonly onOpenCalendarModal?: (() => void) | undefined;
+  readonly calendarMenuLabel?: string | undefined;
+  readonly onOpenPodcastModal?: (() => void) | undefined;
   readonly onTopBarShare: () => void;
   readonly onOpenSignIn: () => void;
   readonly onOpenSources: () => void;
@@ -411,6 +414,7 @@ export interface TopBarAccountMenuProps {
 export const TopBarAccountMenu: React.FC<TopBarAccountMenuProps> = ({
   disclosureMenuId,
   accountDropdownRef,
+  isMobileViewport = false,
   pathname,
   isSignedInMember,
   isInviteViewer,
@@ -432,6 +436,8 @@ export const TopBarAccountMenu: React.FC<TopBarAccountMenuProps> = ({
   onCloseAccount,
   onOpenShareModal,
   onOpenCalendarModal,
+  calendarMenuLabel = 'Subscribe to Calendar',
+  onOpenPodcastModal,
   onTopBarShare,
   onOpenSignIn,
   onOpenSources,
@@ -449,16 +455,13 @@ export const TopBarAccountMenu: React.FC<TopBarAccountMenuProps> = ({
     getVisibleMenuControls(dropdown)[0]?.focus({ preventScroll: true });
   }, [accountDropdownRef]);
 
-  return (
-    <nav
-      id={disclosureMenuId}
-      ref={accountDropdownRef}
-      className={joinClasses(
-        cx(wikiChromeStyles, 'topbar-account-menu'),
-        cx(topBarStyles, 'topbar-disclosure-panel')
-      )}
-      aria-label={isSignedInMember ? 'Account options' : 'Archive menu'}
-    >
+  const menuClassName = joinClasses(
+    cx(wikiChromeStyles, 'topbar-account-menu'),
+    cx(topBarStyles, 'topbar-disclosure-panel')
+  );
+  const menuLabel = isSignedInMember ? 'Account options' : 'Archive menu';
+  const menuChildren = (
+    <>
       <AccountMenuHeader
         isSignedInMember={isSignedInMember}
         isInviteViewer={isInviteViewer}
@@ -490,7 +493,24 @@ export const TopBarAccountMenu: React.FC<TopBarAccountMenuProps> = ({
               }}
             >
               <CalendarIcon size={15} strokeWidth={1.6} />
-              <span>Subscribe to Calendar</span>
+              <span>{calendarMenuLabel}</span>
+            </button>
+          </li>
+        )}
+
+        {onOpenPodcastModal && (
+          <li>
+            <button
+              type="button"
+              className={cx(wikiChromeStyles, 'topbar-account-item')}
+              data-testid="account-menu-subscribe-podcast"
+              onClick={() => {
+                onCloseAccount();
+                onOpenPodcastModal();
+              }}
+            >
+              <PodcastIcon size={15} strokeWidth={1.6} />
+              <span>Subscribe to Podcast</span>
             </button>
           </li>
         )}
@@ -510,7 +530,6 @@ export const TopBarAccountMenu: React.FC<TopBarAccountMenuProps> = ({
             onResetOnboarding={onResetOnboarding}
           />
         )}
-
         <AccountAdminLinks
           pathname={pathname}
           isSignedInMember={isSignedInMember}
@@ -542,6 +561,29 @@ export const TopBarAccountMenu: React.FC<TopBarAccountMenuProps> = ({
           </li>
         )}
       </ul>
+    </>
+  );
+
+  if (isMobileViewport) {
+    return (
+      <dialog
+        id={disclosureMenuId}
+        ref={(node) => {
+          accountDropdownRef.current = node;
+        }}
+        open
+        aria-modal="true"
+        className={menuClassName}
+        aria-label={menuLabel}
+      >
+        {menuChildren}
+      </dialog>
+    );
+  }
+
+  return (
+    <nav id={disclosureMenuId} ref={accountDropdownRef} className={menuClassName} aria-label={menuLabel}>
+      {menuChildren}
     </nav>
   );
 };

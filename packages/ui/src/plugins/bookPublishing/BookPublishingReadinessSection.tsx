@@ -1,5 +1,7 @@
 import type React from 'react';
-import { useId, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
+import { FieldError, RequiredMark } from '../../components/FormValidationPrimitives.js';
+import { StatusAnnouncer, useStatusAnnouncement } from '../../components/StatusAnnouncer.js';
 import wikiChromeStyles from '../../components/wiki/WikiChrome.module.css';
 import { useRovingTabIndex } from '../../hooks/keyboardNav.js';
 import {
@@ -16,15 +18,34 @@ import {
   type UiBookTrimPresetId,
 } from '../../lib/bookPublishingModel.js';
 import { cx } from '../../lib/cx.js';
+import { buildFieldAriaProps, type FieldErrorMap } from '../../lib/formValidation.js';
 import styles from './BookPublishing.module.css';
-import type { BookSpecFormState } from './bookPublishingAdminState.js';
+import type { BookPublishingFieldKey, BookSpecFormState } from './bookPublishingAdminState.js';
 import { type PrepressDiagramMode, PrepressSpreadDiagram } from './PrepressSpreadDiagram.js';
 import { type LivePrepressPreviewMetrics, UI_PREPRESS_TRIM_SPECS } from './prepressPreview.js';
+
+const EMPTY_FIELD_ERRORS: FieldErrorMap<BookPublishingFieldKey> = {};
 
 interface BookPublishingKpiGridProps {
   readonly status: UiBookStatusResponse;
   readonly livePrepress: LivePrepressPreviewMetrics;
   readonly trimShortLabel: string;
+}
+
+function formatPdfRendererLabel(renderer: string): string {
+  switch (renderer) {
+    case 'cloudflare-browser-binding':
+    case 'cloudflare-browser-rendering':
+    case 'playwright-chromium':
+    case 'typst':
+      return 'Print-ready PDF active';
+    case 'deterministic-pdf':
+      return 'Basic text-only PDF active';
+    case 'unconfigured':
+      return 'PDF renderer not set up';
+    default:
+      return 'PDF renderer configured';
+  }
 }
 
 export const BookPublishingKpiGrid: React.FC<BookPublishingKpiGridProps> = ({
@@ -35,19 +56,16 @@ export const BookPublishingKpiGrid: React.FC<BookPublishingKpiGridProps> = ({
   <>
     <div className={cx(styles, 'bp-kpi-grid')}>
       <div className={cx(styles, 'bp-kpi-card')}>
-        <span className={cx(styles, 'bp-kpi-label')}>Publisher Adapter</span>
+        <span className={cx(styles, 'bp-kpi-label')}>Print Publisher</span>
         <span className={cx(styles, 'bp-kpi-value')} data-testid="bp-active-publisher">
           {status.active_publisher}
         </span>
         <span className={cx(styles, 'bp-kpi-meta')} data-testid="bp-pdf-renderer-meta">
-          Renderer:{' '}
-          {status.pdf_renderer === 'cloudflare-browser-binding'
-            ? 'Native Worker Browser binding (env.BROWSER)'
-            : status.pdf_renderer}
+          {formatPdfRendererLabel(status.pdf_renderer)}
         </span>
       </div>
       <div className={cx(styles, 'bp-kpi-card')}>
-        <span className={cx(styles, 'bp-kpi-label')}>Redacted Readiness</span>
+        <span className={cx(styles, 'bp-kpi-label')}>Privacy Readiness</span>
         <span className={cx(styles, 'bp-kpi-value')} data-testid="bp-included-people">
           {status.readiness?.included_people ?? 0} people
         </span>
@@ -70,31 +88,83 @@ export const BookPublishingKpiGrid: React.FC<BookPublishingKpiGridProps> = ({
 
     {(status.pdf_renderer === 'unconfigured' || status.pdf_renderer === 'deterministic-pdf') && (
       <div className={cx(styles, 'bp-warning-box')} role="status" data-testid="bp-fallback-renderer-notice">
-        <strong>
-          {status.pdf_renderer === 'unconfigured'
-            ? 'Browser PDF renderer not configured:'
-            : 'Text-only fallback PDF renderer active (deterministic-pdf):'}
-        </strong>{' '}
-        Bind <code>{'"browser": { "binding": "BROWSER" }'}</code> with{' '}
-        <code>{'compatibility_date >= "2026-03-24"'}</code> in <code>wrangler.jsonc</code> (for{' '}
-        {/* check-prose-disable-next-line -- Cloudflare Browser Rendering product name ("Quick Actions") */}
-        <code>env.BROWSER</code> Quick Actions), or add your <strong>Cloudflare Account ID</strong> and{' '}
-        <strong>Cloudflare Browser Rendering API Token</strong> in{' '}
-        <strong>Plugins &amp; Publishing → Archival Book Publishing</strong> to compile print-ready hardcover
-        PDFs with web fonts, portraits, and archival plates.
+        <p className={cx(styles, 'bp-notice-summary')}>
+          {status.pdf_renderer === 'unconfigured' ? (
+            <>
+              <strong>Print-ready PDF rendering is not configured yet.</strong> Configure a PDF renderer in{' '}
+              <strong>Plugins &amp; Publishing → Archival Book Publishing</strong> to produce hardcover PDFs
+              with archival fonts, portraits, and full-bleed covers.
+            </>
+          ) : (
+            <>
+              <strong>Basic text-only PDF mode is active.</strong> Books currently render without archival
+              fonts or portraits. Configure a print-ready PDF renderer in{' '}
+              <strong>Plugins &amp; Publishing → Archival Book Publishing</strong> to include web fonts,
+              portraits, and archival plates.
+            </>
+          )}
+        </p>
+        <details className={cx(styles, 'bp-tech-details')} data-testid="bp-fallback-renderer-tech-details">
+          <summary className={cx(styles, 'bp-tech-summary')}>Technical setup details</summary>
+          <p className={cx(styles, 'bp-tech-body')}>
+            Active renderer: <code>{status.pdf_renderer}</code>. Bind{' '}
+            <code>{'"browser": { "binding": "BROWSER" }'}</code> with{' '}
+            <code>{'compatibility_date >= "2026-03-24"'}</code> in <code>wrangler.jsonc</code> (for{' '}
+            {/* check-prose-disable-next-line -- Cloudflare Browser Rendering product name ("Quick Actions") */}
+            <code>env.BROWSER</code> Quick Actions), or add your <strong>Cloudflare Account ID</strong> and{' '}
+            <strong>Cloudflare Browser Rendering API Token</strong> in{' '}
+            <strong>Plugins &amp; Publishing → Archival Book Publishing</strong>.
+          </p>
+        </details>
       </div>
     )}
 
     {status.pdf_renderer === 'cloudflare-browser-binding' && (
       <div className={cx(styles, 'bp-info-box')} role="status" data-testid="bp-native-browser-binding-notice">
-        <strong>Native Worker Browser binding active (env.BROWSER):</strong> Print-ready PDFs render directly
-        {/* check-prose-disable-next-line -- Cloudflare Browser Rendering product name ("Quick Actions") */}
-        through Cloudflare Browser Run Quick Actions (<code>{"env.BROWSER.quickAction('pdf', ...)"}</code>,{' '}
-        <code>{'compatibility_date >= "2026-03-24"'}</code>) — no API token configuration required.
+        <p className={cx(styles, 'bp-notice-summary')}>
+          Print-ready PDF rendering is active. Books include archival fonts, portraits, and full-bleed covers.
+        </p>
+        <details className={cx(styles, 'bp-tech-details')} data-testid="bp-native-browser-tech-details">
+          <summary className={cx(styles, 'bp-tech-summary')}>Technical setup details</summary>
+          <p className={cx(styles, 'bp-tech-body')}>
+            Native Worker Browser binding active (<code>env.BROWSER</code>). Print-ready PDFs render directly
+            {/* check-prose-disable-next-line -- Cloudflare Browser Rendering product name ("Quick Actions") */}
+            through Cloudflare Browser Run Quick Actions (<code>{"env.BROWSER.quickAction('pdf', ...)"}</code>
+            , <code>{'compatibility_date >= "2026-03-24"'}</code>) — no API token configuration required.
+            Renderer: <code>{status.pdf_renderer}</code>.
+          </p>
+        </details>
       </div>
     )}
   </>
 );
+
+const CompiledArtifactTechDetails: React.FC<{
+  readonly contentHash?: string | undefined;
+  readonly renderer?: string | undefined;
+}> = ({ contentHash, renderer }) => {
+  if (!contentHash && !renderer) {
+    return null;
+  }
+  return (
+    <details className={cx(styles, 'bp-tech-details')} data-testid="bp-compiled-tech-details">
+      <summary className={cx(styles, 'bp-tech-summary')}>Technical details</summary>
+      <p className={cx(styles, 'bp-tech-body')}>
+        {contentHash ? (
+          <>
+            Content hash: <code>{contentHash.slice(0, 8)}</code>
+            {renderer ? ' · ' : ''}
+          </>
+        ) : null}
+        {renderer ? (
+          <>
+            Renderer: <code>{renderer}</code>
+          </>
+        ) : null}
+      </p>
+    </details>
+  );
+};
 
 const CompiledArtifactPreview: React.FC<{
   readonly compiled: UiBookCompileResponse;
@@ -124,7 +194,6 @@ const CompiledArtifactPreview: React.FC<{
           data-testid="bp-cache-status-pill"
         >
           {statusLabel}
-          {compiled.content_hash ? ` · ${compiled.content_hash.slice(0, 8)}` : ''}
         </span>
       </div>
       <p className={cx(styles, 'bp-job-meta')}>
@@ -173,6 +242,7 @@ const CompiledArtifactPreview: React.FC<{
             : 'Book specification changed — regenerate PDFs to update pagination and cover spine.'}
         </p>
       )}
+      <CompiledArtifactTechDetails contentHash={compiled.content_hash} renderer={compiled.renderer} />
     </div>
   );
 };
@@ -286,6 +356,7 @@ interface BookPublishingSpecFieldsetProps {
   readonly compiling: boolean;
   readonly isCachedRenderUpToDate: boolean;
   readonly archiveContentChanged: boolean;
+  readonly fieldErrors?: FieldErrorMap<BookPublishingFieldKey>;
   readonly onUpdateSpec: (patch: Partial<BookSpecFormState>) => void;
   readonly onCompile: () => void;
 }
@@ -299,6 +370,7 @@ export const BookPublishingSpecFieldset: React.FC<BookPublishingSpecFieldsetProp
   compiling,
   isCachedRenderUpToDate,
   archiveContentChanged,
+  fieldErrors = EMPTY_FIELD_ERRORS,
   onUpdateSpec,
   onCompile,
 }) => {
@@ -308,10 +380,31 @@ export const BookPublishingSpecFieldset: React.FC<BookPublishingSpecFieldsetProp
     : compiled
       ? 'Regenerate Book PDFs'
       : 'Generate Book PDFs';
+  const privateWarningId = `${idPrefix}-private-edition-warning`;
+  const isPrivateEdition = specForm.edition === 'private';
+  const {
+    message: editionAnnouncement,
+    announce: announceEdition,
+    clear: clearEdition,
+  } = useStatusAnnouncement();
+  const prevPrivateEditionRef = useRef<boolean>(isPrivateEdition);
+
+  useEffect(() => {
+    const wasPrivate = prevPrivateEditionRef.current;
+    prevPrivateEditionRef.current = isPrivateEdition;
+    if (isPrivateEdition && !wasPrivate) {
+      announceEdition(
+        'Private Family Edition Warning: This edition includes living relatives and is not for public distribution. Confirmation required.'
+      );
+    } else if (!isPrivateEdition && wasPrivate) {
+      clearEdition();
+    }
+  }, [isPrivateEdition, announceEdition, clearEdition]);
 
   return (
     <fieldset className={cx(styles, 'bp-fieldset')}>
       <legend className={cx(styles, 'bp-legend')}>1. Edition, Scope &amp; Prepress Specification</legend>
+      <StatusAnnouncer message={editionAnnouncement} />
       <div className={cx(styles, 'bp-grid')}>
         <div className={cx(styles, 'bp-field')}>
           <label htmlFor={`${idPrefix}-title`} className={cx(styles, 'bp-label')}>
@@ -444,20 +537,32 @@ export const BookPublishingSpecFieldset: React.FC<BookPublishingSpecFieldsetProp
 
       <LivePrepressPreviewCard livePrepress={livePrepress} />
 
-      {specForm.edition === 'private' && (
-        <div className={cx(styles, 'bp-warning-box')} role="alert">
-          <strong>Private Family Edition Warning:</strong> This edition includes living relatives and stamps
-          “Private Family Edition. Not for Public Distribution.” on the colophon.
+      {isPrivateEdition && (
+        <div className={cx(styles, 'bp-warning-box')}>
+          <span id={privateWarningId}>
+            <strong>Private Family Edition Warning:</strong> This edition includes living relatives and stamps
+            “Private Family Edition. Not for Public Distribution.” on the colophon.
+          </span>
           <label className={cx(styles, 'bp-checkbox-row')}>
             <input
+              id={`${idPrefix}-confirm-private`}
               type="checkbox"
+              required
               className={cx(styles, 'bp-checkbox-input')}
+              aria-describedby={privateWarningId}
               checked={specForm.confirmPrivateLiving}
+              {...buildFieldAriaProps({
+                errorId: `${idPrefix}-confirm-private-error`,
+                hasError: Boolean(fieldErrors.confirmPrivateLiving),
+              })}
               onChange={(e) => onUpdateSpec({ confirmPrivateLiving: e.target.checked })}
               data-testid="bp-confirm-private-checkbox"
             />
-            <span>I confirm this book is strictly for private family distribution.</span>
+            <span>
+              I confirm this book is strictly for private family distribution. <RequiredMark />
+            </span>
           </label>
+          <FieldError id={`${idPrefix}-confirm-private-error`} message={fieldErrors.confirmPrivateLiving} />
         </div>
       )}
 

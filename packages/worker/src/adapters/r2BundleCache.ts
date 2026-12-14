@@ -55,8 +55,8 @@ interface StoredBundleMemo {
   readonly r2Etag: string;
   readonly generatedAt: string;
   readonly bundle: ArchiveBundle;
-  serialized: string | null;
   encoded: EncodedBundlePayload | null;
+  priorCollectionBlocks: ReadonlyMap<string, SerializedCollectionBlocks> | null;
   readonly deltaState: StoredDeltaState | null;
 }
 
@@ -81,25 +81,43 @@ const storedBundleMemos = new WeakMap<R2Bucket, Map<string, StoredBundleMemo>>()
 
 interface SerializedElementEntry {
   readonly json: string;
-  bytes: Uint8Array | null;
   byteLength: number | null;
+}
+
+interface CollectionBlock {
+  readonly items: readonly unknown[];
+  readonly bytes: Uint8Array;
+}
+
+interface SerializedCollectionBlocks {
+  readonly blocks: readonly CollectionBlock[];
+  readonly byteLength: number;
 }
 
 interface SerializedCollectionEntry {
   json: string | null;
   bytes: Uint8Array | null;
+  blocks: SerializedCollectionBlocks | null;
   byteLength: number | null;
 }
 
 const OPEN_BRACE_BYTES = new Uint8Array([0x7b]);
 const CLOSE_BRACE_BYTES = new Uint8Array([0x7d]);
+const OPEN_BRACKET_BYTES = new Uint8Array([0x5b]);
+const CLOSE_BRACKET_BYTES = new Uint8Array([0x5d]);
 const COMMA_BYTES = new Uint8Array([0x2c]);
 const EMPTY_ARRAY_BYTES = new Uint8Array([0x5b, 0x5d]);
+const COLLECTION_BLOCK_SIZE = 64;
+const MIN_REUSABLE_BLOCK_SIZE = 16;
+const EMPTY_COLLECTION_BLOCKS: SerializedCollectionBlocks = {
+  blocks: [],
+  byteLength: 2,
+};
 const keyPrefixBytesCache = new Map<string, Uint8Array>();
 
-// WeakMap caches for copy-on-write per-element and per-collection JSON + UTF-8 serialization.
-// Untouched collections reuse cached JSON/Uint8Array entries in O(1); mutated arrays reuse
-// cached per-element entries and only stringify/encode newly allocated elements.
+// WeakMap caches for copy-on-write per-element and per-collection JSON + UTF-8 block serialization.
+// Untouched collections reuse cached JSON/block entries in O(1); mutated arrays reuse
+// cached per-element JSON strings and unchanged UTF-8 block chunks without copying.
 const elementJsonCache = new WeakMap<object, SerializedElementEntry>();
 const collectionJsonCache = new WeakMap<object, SerializedCollectionEntry>();
 
@@ -115,7 +133,7 @@ function getKeyPrefixBytes(key: string): Uint8Array {
 function getOrCreateCollectionEntry(val: object): SerializedCollectionEntry {
   let entry = collectionJsonCache.get(val);
   if (entry === undefined) {
-    entry = { json: null, bytes: null, byteLength: null };
+    entry = { json: null, bytes: null, blocks: null, byteLength: null };
     collectionJsonCache.set(val, entry);
   }
   return entry;
@@ -127,7 +145,6 @@ function getOrSerializeElement(item: unknown): SerializedElementEntry {
     if (entry === undefined) {
       entry = {
         json: JSON.stringify(item) ?? 'null',
-        bytes: null,
         byteLength: null,
       };
       elementJsonCache.set(item, entry);
@@ -136,22 +153,13 @@ function getOrSerializeElement(item: unknown): SerializedElementEntry {
   }
   return {
     json: JSON.stringify(item) ?? 'null',
-    bytes: null,
     byteLength: null,
   };
 }
 
-function ensureElementBytes(entry: SerializedElementEntry): Uint8Array {
-  if (entry.bytes === null) {
-    entry.bytes = UTF8_ENCODER.encode(entry.json);
-    entry.byteLength = entry.bytes.byteLength;
-  }
-  return entry.bytes;
-}
-
 function ensureElementByteLength(entry: SerializedElementEntry): number {
   if (entry.byteLength === null) {
-    entry.byteLength = entry.bytes !== null ? entry.bytes.byteLength : utf8ByteLengthFast(entry.json);
+    entry.byteLength = utf8ByteLengthFast(entry.json);
   }
   return entry.byteLength;
 }
@@ -203,7 +211,7 @@ function serializeCollectionJson(val: object): string {
     const len = val.length;
     if (len === 0) {
       cached.json = '[]';
-      cached.bytes = EMPTY_ARRAY_BYTES;
+      cached.blocks = EMPTY_COLLECTION_BLOCKS;
       cached.byteLength = 2;
       return '[]';
     }
@@ -224,7 +232,12 @@ function serializeCollectionWithBytes(val: object): SerializedWithBytes {
   const cached = getOrCreateCollectionEntry(val);
   if (cached.json !== null) {
     if (cached.byteLength === null) {
-      cached.byteLength = cached.bytes !== null ? cached.bytes.byteLength : utf8ByteLengthFast(cached.json);
+      cached.byteLength =
+        cached.blocks !== null
+          ? cached.blocks.byteLength
+          : cached.bytes !== null
+            ? cached.bytes.byteLength
+            : utf8ByteLengthFast(cached.json);
     }
     return { json: cached.json, bytes: cached.byteLength };
   }
@@ -232,7 +245,7 @@ function serializeCollectionWithBytes(val: object): SerializedWithBytes {
     const len = val.length;
     if (len === 0) {
       cached.json = '[]';
-      cached.bytes = EMPTY_ARRAY_BYTES;
+      cached.blocks = EMPTY_COLLECTION_BLOCKS;
       cached.byteLength = 2;
       return { json: '[]', bytes: 2 };
     }
@@ -255,49 +268,176 @@ function serializeCollectionWithBytes(val: object): SerializedWithBytes {
   return { json, bytes: byteLength };
 }
 
-function serializeCollectionBytes(val: object): Uint8Array {
+function encodeBlockSlice(arr: readonly unknown[], start: number, end: number): CollectionBlock {
+  const count = end - start;
+  const items = new Array<unknown>(count);
+  const parts = new Array<string>(count);
+  for (let i = 0; i < count; i += 1) {
+    const item = arr[start + i];
+    items[i] = item;
+    parts[i] = getOrSerializeElement(item).json;
+  }
+  return {
+    items,
+    bytes: UTF8_ENCODER.encode(parts.join(',')),
+  };
+}
+
+function flushDirtyRange(arr: readonly unknown[], start: number, end: number, out: CollectionBlock[]): void {
+  for (let pos = start; pos < end; pos += COLLECTION_BLOCK_SIZE) {
+    const chunkEnd = Math.min(pos + COLLECTION_BLOCK_SIZE, end);
+    out.push(encodeBlockSlice(arr, pos, chunkEnd));
+  }
+}
+
+function blockMatchesAt(arr: readonly unknown[], offset: number, block: CollectionBlock): boolean {
+  const items = block.items;
+  const blockLen = items.length;
+  if (offset + blockLen > arr.length) {
+    return false;
+  }
+  for (let j = 0; j < blockLen; j += 1) {
+    if (arr[offset + j] !== items[j]) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function computeBlocksByteLength(blocks: readonly CollectionBlock[]): number {
+  if (blocks.length === 0) {
+    return 2;
+  }
+  let total = 2 + (blocks.length - 1);
+  for (const block of blocks) {
+    total += block.bytes.byteLength;
+  }
+  return total;
+}
+
+function buildCollectionBlocks(
+  arr: readonly unknown[],
+  prior: SerializedCollectionBlocks | null
+): SerializedCollectionBlocks {
+  const len = arr.length;
+  if (len === 0) {
+    return EMPTY_COLLECTION_BLOCKS;
+  }
+  const resultBlocks: CollectionBlock[] = [];
+  if (prior === null || prior.blocks.length === 0) {
+    flushDirtyRange(arr, 0, len, resultBlocks);
+    return {
+      blocks: resultBlocks,
+      byteLength: computeBlocksByteLength(resultBlocks),
+    };
+  }
+
+  const priorBlocks = prior.blocks;
+  let anchorMap: Map<unknown, number[]> | null = null;
+  let nextIdx = 0;
+  let priorIdx = 0;
+  let dirtyStart = -1;
+
+  while (nextIdx < len) {
+    if (priorIdx < priorBlocks.length) {
+      const candidate = priorBlocks[priorIdx];
+      if (candidate !== undefined) {
+        const atEnd = nextIdx + candidate.items.length === len;
+        const reusable = candidate.items.length >= MIN_REUSABLE_BLOCK_SIZE || (dirtyStart === -1 && atEnd);
+        if (reusable && blockMatchesAt(arr, nextIdx, candidate)) {
+          if (dirtyStart !== -1) {
+            flushDirtyRange(arr, dirtyStart, nextIdx, resultBlocks);
+            dirtyStart = -1;
+          }
+          resultBlocks.push(candidate);
+          nextIdx += candidate.items.length;
+          priorIdx += 1;
+          continue;
+        }
+      }
+    }
+
+    if (anchorMap === null) {
+      anchorMap = new Map();
+      for (let b = 0; b < priorBlocks.length; b += 1) {
+        const blk = priorBlocks[b];
+        if (blk === undefined || blk.items.length < MIN_REUSABLE_BLOCK_SIZE) {
+          continue;
+        }
+        const first = blk.items[0];
+        let indices = anchorMap.get(first);
+        if (indices === undefined) {
+          indices = [b];
+          anchorMap.set(first, indices);
+        } else {
+          indices.push(b);
+        }
+      }
+    }
+
+    const candidates = anchorMap.get(arr[nextIdx]);
+    let matchedIdx = -1;
+    if (candidates !== undefined) {
+      for (const b of candidates) {
+        const blk = priorBlocks[b];
+        if (blk !== undefined && blockMatchesAt(arr, nextIdx, blk)) {
+          matchedIdx = b;
+          break;
+        }
+      }
+    }
+
+    if (matchedIdx !== -1) {
+      const matched = priorBlocks[matchedIdx];
+      if (matched !== undefined) {
+        if (dirtyStart !== -1) {
+          flushDirtyRange(arr, dirtyStart, nextIdx, resultBlocks);
+          dirtyStart = -1;
+        }
+        resultBlocks.push(matched);
+        nextIdx += matched.items.length;
+        priorIdx = matchedIdx + 1;
+        continue;
+      }
+    }
+
+    if (dirtyStart === -1) {
+      dirtyStart = nextIdx;
+    }
+    nextIdx += 1;
+  }
+
+  if (dirtyStart !== -1) {
+    flushDirtyRange(arr, dirtyStart, len, resultBlocks);
+  }
+
+  return {
+    blocks: resultBlocks,
+    byteLength: computeBlocksByteLength(resultBlocks),
+  };
+}
+
+function serializeCollectionBlocks(
+  val: readonly unknown[],
+  prior: SerializedCollectionBlocks | null
+): SerializedCollectionBlocks {
+  const cached = getOrCreateCollectionEntry(val);
+  if (cached.blocks !== null) {
+    return cached.blocks;
+  }
+  const built = buildCollectionBlocks(val, prior);
+  if (val.length === 0) {
+    cached.json = '[]';
+  }
+  cached.blocks = built;
+  cached.byteLength = built.byteLength;
+  return built;
+}
+
+function serializeNonArrayCollectionBytes(val: object): Uint8Array {
   const cached = getOrCreateCollectionEntry(val);
   if (cached.bytes !== null) {
     return cached.bytes;
-  }
-  if (Array.isArray(val)) {
-    const len = val.length;
-    if (len === 0) {
-      cached.json = '[]';
-      cached.bytes = EMPTY_ARRAY_BYTES;
-      cached.byteLength = 2;
-      return EMPTY_ARRAY_BYTES;
-    }
-    if (cached.json !== null) {
-      const out = UTF8_ENCODER.encode(cached.json);
-      cached.bytes = out;
-      cached.byteLength = out.byteLength;
-      return out;
-    }
-    const itemSlices: Uint8Array[] = [];
-    let totalBytes = 2 + (len - 1);
-    for (let i = 0; i < len; i += 1) {
-      const slice = ensureElementBytes(getOrSerializeElement(val[i]));
-      itemSlices.push(slice);
-      totalBytes += slice.byteLength;
-    }
-    const out = new Uint8Array(totalBytes);
-    out[0] = 0x5b;
-    let offset = 1;
-    let first = true;
-    for (const slice of itemSlices) {
-      if (!first) {
-        out[offset] = 0x2c;
-        offset += 1;
-      }
-      first = false;
-      out.set(slice, offset);
-      offset += slice.byteLength;
-    }
-    out[offset] = 0x5d;
-    cached.bytes = out;
-    cached.byteLength = totalBytes;
-    return out;
   }
   const json = cached.json ?? JSON.stringify(val);
   const out = UTF8_ENCODER.encode(json);
@@ -307,7 +447,31 @@ function serializeCollectionBytes(val: object): Uint8Array {
   return out;
 }
 
-function encodeArchiveBundleChunks(bundle: ArchiveBundle): EncodedBundlePayload {
+function collectPriorCollectionBlocks(
+  bundle: ArchiveBundle,
+  fallback?: ReadonlyMap<string, SerializedCollectionBlocks> | null
+): Map<string, SerializedCollectionBlocks> | null {
+  let result: Map<string, SerializedCollectionBlocks> | null = null;
+  for (const [k, val] of Object.entries(bundle)) {
+    if (k === 'meta' || !Array.isArray(val)) {
+      continue;
+    }
+    const cached = collectionJsonCache.get(val);
+    const blocks = cached?.blocks ?? fallback?.get(k) ?? null;
+    if (blocks !== null && blocks.blocks.length > 0) {
+      if (result === null) {
+        result = new Map();
+      }
+      result.set(k, blocks);
+    }
+  }
+  return result;
+}
+
+function encodeArchiveBundleChunks(
+  bundle: ArchiveBundle,
+  priorCollectionBlocks?: ReadonlyMap<string, SerializedCollectionBlocks> | null
+): EncodedBundlePayload {
   const entries = Object.entries(bundle);
   const chunks: Uint8Array[] = [OPEN_BRACE_BYTES];
   let byteLength = 1;
@@ -327,16 +491,38 @@ function encodeArchiveBundleChunks(bundle: ArchiveBundle): EncodedBundlePayload 
     chunks.push(keyPrefix);
     byteLength += keyPrefix.byteLength;
 
-    let valBytes: Uint8Array;
     if (k === 'meta') {
-      valBytes = UTF8_ENCODER.encode(JSON.stringify(val));
+      const valBytes = UTF8_ENCODER.encode(JSON.stringify(val));
+      chunks.push(valBytes);
+      byteLength += valBytes.byteLength;
+    } else if (Array.isArray(val)) {
+      const serialized = serializeCollectionBlocks(val, priorCollectionBlocks?.get(k) ?? null);
+      if (serialized.blocks.length === 0) {
+        chunks.push(EMPTY_ARRAY_BYTES);
+      } else {
+        chunks.push(OPEN_BRACKET_BYTES);
+        for (let i = 0; i < serialized.blocks.length; i += 1) {
+          const block = serialized.blocks[i];
+          if (block === undefined) {
+            continue;
+          }
+          if (i > 0) {
+            chunks.push(COMMA_BYTES);
+          }
+          chunks.push(block.bytes);
+        }
+        chunks.push(CLOSE_BRACKET_BYTES);
+      }
+      byteLength += serialized.byteLength;
     } else if (val !== null && typeof val === 'object') {
-      valBytes = serializeCollectionBytes(val);
+      const valBytes = serializeNonArrayCollectionBytes(val);
+      chunks.push(valBytes);
+      byteLength += valBytes.byteLength;
     } else {
-      valBytes = UTF8_ENCODER.encode(JSON.stringify(val));
+      const valBytes = UTF8_ENCODER.encode(JSON.stringify(val));
+      chunks.push(valBytes);
+      byteLength += valBytes.byteLength;
     }
-    chunks.push(valBytes);
-    byteLength += valBytes.byteLength;
   }
 
   chunks.push(CLOSE_BRACE_BYTES);
@@ -402,12 +588,8 @@ export function stringifyArchiveBundleFast(bundle: ArchiveBundle): string {
 
 function ensureMemoEncoded(memo: StoredBundleMemo): EncodedBundlePayload {
   if (memo.encoded === null) {
-    if (memo.serialized !== null) {
-      const bytes = UTF8_ENCODER.encode(memo.serialized);
-      memo.encoded = { chunks: [bytes], byteLength: bytes.byteLength };
-    } else {
-      memo.encoded = encodeArchiveBundleChunks(memo.bundle);
-    }
+    memo.encoded = encodeArchiveBundleChunks(memo.bundle, memo.priorCollectionBlocks);
+    memo.priorCollectionBlocks = null;
   }
   return memo.encoded;
 }
@@ -699,8 +881,8 @@ export class R2IncrementalPatchBundleCache implements BundleCache {
         r2Etag: obj.etag,
         generatedAt,
         bundle: replayed,
-        serialized: delta.mutations.length === 0 ? baseText : null,
         encoded: null,
+        priorCollectionBlocks: null,
         deltaState: {
           baseRevision: asRevisionId(delta.base_revision),
           baseR2Etag: baseObj.etag,
@@ -797,8 +979,11 @@ export class R2IncrementalPatchBundleCache implements BundleCache {
             r2Etag: putResult.etag,
             generatedAt,
             bundle: patched,
-            serialized: null,
             encoded: null,
+            priorCollectionBlocks: collectPriorCollectionBlocks(
+              priorMemo.bundle,
+              priorMemo.priorCollectionBlocks
+            ),
             deltaState: {
               baseRevision: priorMemo.deltaState.baseRevision,
               baseR2Etag: priorMemo.deltaState.baseR2Etag,
@@ -854,8 +1039,8 @@ export class R2IncrementalPatchBundleCache implements BundleCache {
       r2Etag: putResult.etag,
       generatedAt,
       bundle: patched,
-      serialized: computed.json,
       encoded: null,
+      priorCollectionBlocks: collectPriorCollectionBlocks(priorMemo.bundle, priorMemo.priorCollectionBlocks),
       deltaState: null,
     });
 
@@ -1030,8 +1215,10 @@ export class R2IncrementalPatchBundleCache implements BundleCache {
           r2Etag: putResult.etag,
           generatedAt,
           bundle,
-          serialized,
           encoded: null,
+          priorCollectionBlocks: priorMemo
+            ? collectPriorCollectionBlocks(priorMemo.bundle, priorMemo.priorCollectionBlocks)
+            : null,
           deltaState:
             deltaBasePutEtag !== null
               ? {

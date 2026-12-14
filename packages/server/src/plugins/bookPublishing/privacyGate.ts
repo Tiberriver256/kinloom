@@ -7,6 +7,7 @@ import {
   edtfYear,
   filterMediaForPrivacy,
   filterNarrativesForPrivacy,
+  filterSourcesForPrivacy,
   getMediaPersonIds,
   type KinloomSiteConfig,
   type KinshipEdge,
@@ -98,7 +99,7 @@ export interface RedactedBookArchive {
 /**
  * Mandatory living-person privacy redaction gate for all book builds, HTML/PDF exports,
  * and POD publisher submissions. Delegates living detection, name scrubbing, event redaction,
- * media stripping, and narrative filtering directly to @kinloom/core.
+ * media stripping, narrative filtering, and source metadata redaction directly to @kinloom/core.
  */
 export function runBookPrivacyGate(input: BookPrivacyGateInput): RedactedBookArchive {
   const { bundle, siteConfig, edition, referenceYear } = input;
@@ -331,12 +332,8 @@ export function runBookPrivacyGate(input: BookPrivacyGateInput): RedactedBookArc
       return copy;
     });
 
-  const includedSources = bundle.sources.map((source) => {
-    const copy: SourceRecord = { ...source };
-    if (edition === 'public' && livingPattern) {
-      copy.citation = scrubLivingNames(copy.citation, livingPattern);
-    }
-    return copy;
+  const includedSources = filterSourcesForPrivacy(bundle.sources, livingPattern, edition, {
+    cloneInputs: true,
   });
 
   const cleanDedication =

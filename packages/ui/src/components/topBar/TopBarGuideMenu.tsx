@@ -32,7 +32,7 @@ export const TopBarGuideMenuPanel: React.FC<TopBarGuideMenuPanelProps> = ({
   onResetOnboarding,
 }) => {
   const { totalCount, completedCount, chapters } = onboarding.tutorialCatalog;
-  const tutorialsProgressId = `${guideMenuId}-tutorials-progress`;
+  const progressDescriptionId = `${guideMenuId}-tutorials-progress`;
 
   useEffect(() => {
     const dropdown = guideDropdownRef.current;
@@ -56,7 +56,7 @@ export const TopBarGuideMenuPanel: React.FC<TopBarGuideMenuPanelProps> = ({
       <button
         type="button"
         role="menuitem"
-        aria-describedby={totalCount > 0 ? tutorialsProgressId : undefined}
+        aria-describedby={totalCount > 0 ? progressDescriptionId : undefined}
         className={cx(wikiChromeStyles, 'topbar-account-item')}
         onClick={() => {
           onOpenGuideDialog();
@@ -69,11 +69,6 @@ export const TopBarGuideMenuPanel: React.FC<TopBarGuideMenuPanelProps> = ({
           </span>
         )}
       </button>
-      {totalCount > 0 && (
-        <span id={tutorialsProgressId} className="visually-hidden">
-          {`${completedCount} of ${totalCount} chapters completed`}
-        </span>
-      )}
       {chapters.length > 0 && (
         <>
           <button

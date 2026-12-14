@@ -85,6 +85,17 @@ export function entityLookupCompositeKey(entityType: EntityType, entityId: strin
   return `${entityType}:${entityId}`;
 }
 
+export type SlugLookupEntityType = 'person' | 'place' | 'narrative';
+
+export interface EntitySlugLookupKey {
+  readonly entityType: SlugLookupEntityType;
+  readonly slugOrId: string;
+}
+
+export function entitySlugLookupCompositeKey(entityType: SlugLookupEntityType, slugOrId: string): string {
+  return `${entityType}:${slugOrId}`;
+}
+
 export interface ArchiveRawSnapshot {
   head_revision_id: RevisionId;
   entities: readonly StoredEntityRow[];
@@ -157,6 +168,7 @@ export interface UserRecord {
   added_at: string;
   last_login_at: string | null;
   calendar_token_nonce?: number;
+  podcast_token_nonce?: number;
 }
 
 export interface InviteRecord {

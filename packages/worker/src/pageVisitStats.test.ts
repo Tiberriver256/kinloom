@@ -431,5 +431,40 @@ describe('Cloudflare Worker D1PageVisitStatsStore & opt-in page visit stats (Min
       dayUtc: '2026-11-27',
       delta: 0,
     });
+
+    // Verify D1 batch slug and ID queries use active indexes without full-table scanning entities:
+    const slugPlan = await db
+      .prepare(
+        `EXPLAIN QUERY PLAN
+         SELECT e.entity_type, e.entity_id, e.slug, e.data_json, e.current_revision_id,
+                e.has_primary_source, e.deleted_at, e.updated_at
+           FROM json_each(?) AS k
+           JOIN entities AS e
+             ON e.entity_type = json_extract(k.value, '$[0]')
+            AND e.slug = json_extract(k.value, '$[1]')
+          WHERE e.slug IS NOT NULL AND e.deleted_at IS NULL`
+      )
+      .bind(JSON.stringify([['person', 'arthur-worker']]))
+      .all<{ detail: string }>();
+    const slugPlanText = slugPlan.results.map((r) => r.detail).join(' | ');
+    expect(slugPlanText).toContain('idx_entities_active_slug');
+    expect(slugPlanText).not.toMatch(/\bSCAN\s+e\b|\bSCAN\s+entities\b/i);
+
+    const idPlan = await db
+      .prepare(
+        `EXPLAIN QUERY PLAN
+         SELECT e.entity_type, e.entity_id, e.slug, e.data_json, e.current_revision_id,
+                e.has_primary_source, e.deleted_at, e.updated_at
+           FROM json_each(?) AS k
+           JOIN entities AS e
+             ON e.entity_type = json_extract(k.value, '$[0]')
+            AND e.entity_id = json_extract(k.value, '$[1]')
+          WHERE e.deleted_at IS NULL`
+      )
+      .bind(JSON.stringify([['person', 'per_arthur_worker']]))
+      .all<{ detail: string }>();
+    const idPlanText = idPlan.results.map((r) => r.detail).join(' | ');
+    expect(idPlanText).toMatch(/idx_entities_active_type|sqlite_autoindex_entities_1/);
+    expect(idPlanText).not.toMatch(/\bSCAN\s+e\b|\bSCAN\s+entities\b/i);
   });
 });

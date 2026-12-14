@@ -175,6 +175,7 @@ export interface PatchWorkingState {
   ensureKinshipIndex(forMutation?: boolean): Map<string, number>;
   ensureMediaIndex(forMutation?: boolean): Map<string, number>;
   invalidateMediaIndex(): void;
+  invalidateNarrativesIndex(): void;
   ensureNarrativesIndex(forMutation?: boolean): Map<string, number>;
   finalizeCollections(): void;
   markLivingPatternDirty(): void;
@@ -640,6 +641,12 @@ export function createPatchWorkingState(
       mediaIdxById = null;
       mediaIndexCloned = false;
       mediaStructurallyMutated = true;
+    },
+
+    invalidateNarrativesIndex() {
+      narrativesIdxById = null;
+      narrativesIndexCloned = false;
+      narrativesStructurallyMutated = true;
     },
 
     ensureNarrativesIndex(forMutation = false) {

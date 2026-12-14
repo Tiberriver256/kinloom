@@ -61,7 +61,7 @@ export function bindStoriesProvider(
   const config: Omit<StoriesPluginProviderProps, 'children'> = {
     client: options.client,
     basePath: normalizedBasePath || DEFAULT_STORIES_ROUTE_BASE,
-    pageTitle: options.pageTitle?.trim() || 'Specialty Stories',
+    pageTitle: options.pageTitle?.trim() || 'Family Stories',
     pageDescription:
       options.pageDescription?.trim() ||
       'Interactive documentaries, scroll chapters, and chronological journey maps grounded in original archival sources.',

@@ -208,7 +208,7 @@ select.pill-btn optgroup {
 :global(.index-filter-actions) .pill-btn,
 :global(.ink-filter-bar) .pill-btn,
 .empty-state-notice-action .pill-btn {
-  border: var(--border-width-thin) solid var(--border-decorative);
+  border: var(--border-width-thin) solid var(--border-control);
   border-radius: var(--radius-control);
   min-height: var(--control-height-md);
   padding: 5px 11px;
@@ -334,6 +334,24 @@ select.pill-btn optgroup {
     background-color: var(--radar-copresence);
     color: var(--text-inverse);
   }
+}
+
+.pill-btn,
+:global(.ink-link-btn),
+:global(.tree-gen-jump-chip),
+:global(.map-bordered-btn),
+.source-read-inline,
+:global(.person-section-jump-link),
+:global(.pronunciation-variant-btn) {
+  min-height: var(--control-height-min-pointer);
+  display: inline-flex;
+  align-items: center;
+}
+
+:global(.person-family-chip) {
+  min-height: var(--control-height-min-pointer);
+  display: inline-flex;
+  align-items: baseline;
 }
 
 @media (max-width: 768px) {

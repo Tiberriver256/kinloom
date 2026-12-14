@@ -357,6 +357,7 @@ export const NarrativeSchema = z.object({
   source_ids: z.array(z.string().min(1)).default([]),
   updated_at: z.string().optional(),
   has_primary_source: z.boolean().optional(),
+  living_redacted: z.boolean().optional(),
   extensions: z.record(z.string(), z.unknown()).optional(),
 });
 

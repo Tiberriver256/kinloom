@@ -517,6 +517,12 @@ export const ArchivalLightbox: React.FC<ArchivalLightboxProps> = ({
     transform.applyToggleRuler();
     setLiveStatus(nextOn ? 'Reading ruler shown' : 'Reading ruler hidden');
   };
+  const updateRulerPctWithStatus = (nextPct: number, announce = true): void => {
+    transform.applyRulerPct(nextPct);
+    if (announce) {
+      setLiveStatus(`Reading ruler at ${nextPct}%`);
+    }
+  };
   const selectQuadrantWithStatus = (q: LightboxQuadrantSpec): void => {
     transform.applyQuadrant(q);
     setLiveStatus(`Loupe centered on ${q.ariaLabel}`);
@@ -613,7 +619,7 @@ export const ArchivalLightbox: React.FC<ArchivalLightboxProps> = ({
           onPointerDown={gestures.onPointerDown}
           onPointerMove={gestures.onPointerMove}
           onPointerEnd={gestures.onPointerEnd}
-          onRulerDragPct={transform.applyRulerPct}
+          onRulerDragPct={updateRulerPctWithStatus}
           onPrev={handlePrev}
           onNext={handleNext}
         />

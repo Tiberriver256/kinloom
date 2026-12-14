@@ -2,7 +2,14 @@
 import { readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import type { ArchiveBundle, ArchiveDataSource, KinloomSiteConfig, Narrative } from '@kinloom/core';
+import type {
+  ArchiveBundle,
+  ArchiveDataSource,
+  KinloomSiteConfig,
+  Narrative,
+  Person,
+  Place,
+} from '@kinloom/core';
 import { compileArchive, parseKinloomConfig } from '@kinloom/core';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
@@ -14,6 +21,7 @@ import { formatEventCount, KINLOOM_VOCABULARY } from '../lib/vocabulary.js';
 import { PersonPage } from '../pages/PersonPage.js';
 import { TreePage } from '../pages/TreePage.js';
 import { ExplorerTopBar, resolveOverflowNavSection, resolveSharePageContext } from './ExplorerTopBar.js';
+import { GlobalSearchModal } from './GlobalSearchModal.js';
 import { SourceReaderDrawer } from './SourceReaderDrawer.js';
 import { AuthStatusBanner, getInviteStripDismissKey } from './wiki/AuthStatusBanner.js';
 
@@ -478,6 +486,61 @@ describe('ExplorerTopBar mobile & account menu behavior', () => {
     expect(wikiAuthCss).toContain('flex-wrap: wrap;');
     expect(searchCss).toContain('grid-template-columns: repeat(2, minmax(0, 1fr));');
     expect(searchCss).toContain('border-color: transparent;');
+  });
+
+  it('moves Evidence, Kinship, and plugin routes into More on compact desktop (1024px-1279px) while keeping 5 primary links visible', () => {
+    const bundle = buildTestBundle([]);
+    const originalMatchMedia = window.matchMedia;
+    Object.defineProperty(window, 'matchMedia', {
+      configurable: true,
+      writable: true,
+      value: (query: string) => ({
+        matches: query.includes('min-width: 1024px') && query.includes('max-width: 1279px'),
+        media: query,
+        addEventListener: () => {},
+        removeEventListener: () => {},
+      }),
+    });
+
+    try {
+      const { container, unmount } = renderIntoDom(
+        <MemoryRouter initialEntries={['/evidence']}>
+          <ArchiveProvider siteConfig={siteConfig} initialBundle={bundle}>
+            <ExplorerTopBar />
+          </ArchiveProvider>
+        </MemoryRouter>
+      );
+
+      const directLinks = [...container.querySelectorAll<HTMLAnchorElement>('nav[aria-label="Primary"] > a')];
+      expect(directLinks.map((a) => a.textContent?.trim())).toEqual([
+        'People',
+        'Places',
+        'Time',
+        'Tree',
+        'Map',
+      ]);
+
+      const moreBtn = container.querySelector<HTMLButtonElement>(
+        'button[aria-label="More archive sections"]'
+      );
+      expect(moreBtn).not.toBeNull();
+      expect(moreBtn?.className).toContain('active');
+
+      act(() => {
+        moreBtn?.click();
+      });
+
+      const moreMenu = container.querySelector('.topbar-more-menu');
+      expect(moreMenu?.textContent).toContain('Evidence');
+      expect(moreMenu?.textContent).toContain('Kinship');
+      unmount();
+    } finally {
+      Object.defineProperty(window, 'matchMedia', {
+        configurable: true,
+        writable: true,
+        value: originalMatchMedia,
+      });
+    }
   });
 });
 
@@ -977,7 +1040,7 @@ describe('PersonPage biography narratives and plain-English copy', () => {
     }
   });
 
-  it('renders Family & Residences disclosure with count summary, collapses by default on mobile, expands on desktop, and omits when empty for viewers', () => {
+  it('renders Family & Residences disclosure with count summary, collapses by default on mobile and desktop, and omits when empty for viewers', () => {
     const { bundle } = compileArchive({
       siteConfig,
       mode: 'public',
@@ -1121,7 +1184,7 @@ describe('PersonPage biography narratives and plain-English copy', () => {
       });
       mobileView.unmount();
 
-      // Desktop viewport: defaults expanded and omits zero-count category ("places") for Stephen
+      // Desktop viewport: also defaults collapsed and omits zero-count category ("places") for Stephen
       const desktopView = renderIntoDom(
         <MemoryRouter initialEntries={['/person/stephen-barton']}>
           <ArchiveProvider siteConfig={siteConfig} initialBundle={bundle}>
@@ -1135,9 +1198,13 @@ describe('PersonPage biography narratives and plain-English copy', () => {
       const desktopToggle = desktopView.container.querySelector<HTMLButtonElement>(
         '.person-family-disclosure-toggle'
       );
-      expect(desktopToggle?.getAttribute('aria-expanded')).toBe('true');
+      expect(desktopToggle?.getAttribute('aria-expanded')).toBe('false');
       expect(desktopToggle?.textContent).toContain('1 relative');
       expect(desktopToggle?.textContent).not.toContain('place');
+      act(() => {
+        desktopToggle?.click();
+      });
+      expect(desktopToggle?.getAttribute('aria-expanded')).toBe('true');
       desktopView.unmount();
 
       // Viewer with 0 relatives and 0 residences omits disclosure entirely while keeping alt_names
@@ -1259,6 +1326,16 @@ describe('PersonPage biography narratives and plain-English copy', () => {
     });
     expect(resolveSharePageContext('page', '/tree', '', peopleBySlug, placesBySlug)).toEqual({
       targetPath: '/tree',
+      isLiving: false,
+    });
+    expect(resolveSharePageContext('page', '/books', '', peopleBySlug, placesBySlug)).toEqual({
+      targetPath: '/books',
+      pageTitle: 'Family Book',
+      isLiving: false,
+    });
+    expect(resolveSharePageContext('page', '/books/', '?format=epub', peopleBySlug, placesBySlug)).toEqual({
+      targetPath: '/books/?format=epub',
+      pageTitle: 'Family Book',
       isLiving: false,
     });
 
@@ -1404,5 +1481,296 @@ describe('PersonPage biography narratives and plain-English copy', () => {
     } finally {
       topBarPlaceView.unmount();
     }
+  });
+
+  it('traps focus in mobile drawer dialog, avoids focus bounce on outside dismiss, and preserves header trigger focus on Escape', async () => {
+    const bundle = buildTestBundle([]);
+    const originalInnerWidth = window.innerWidth;
+
+    const setWidth = (width: number): void => {
+      Object.defineProperty(window, 'innerWidth', { configurable: true, value: width });
+    };
+
+    // 1. Mobile viewport drawer has <dialog open aria-modal="true">, traps Tab/Shift+Tab, restores focus on Escape, and does NOT bounce on scrim dismiss
+    setWidth(390);
+    const mobileView = renderIntoDom(
+      <MemoryRouter initialEntries={['/']}>
+        <ArchiveProvider siteConfig={siteConfig} initialBundle={bundle}>
+          <ExplorerTopBar />
+          <main id="main-content">
+            <button type="button" data-testid="behind-scrim-btn">
+              Behind scrim
+            </button>
+          </main>
+        </ArchiveProvider>
+      </MemoryRouter>
+    );
+    try {
+      const menuBtn = mobileView.container.querySelector<HTMLButtonElement>(
+        'button[aria-label="Archive menu"]'
+      );
+      const behindBtn = mobileView.container.querySelector<HTMLButtonElement>(
+        '[data-testid="behind-scrim-btn"]'
+      );
+      expect(menuBtn).not.toBeNull();
+      expect(behindBtn).not.toBeNull();
+
+      act(() => {
+        document.dispatchEvent(new Event('pointerdown', { bubbles: true }));
+        menuBtn?.focus();
+        menuBtn?.click();
+      });
+
+      const drawer = mobileView.container.querySelector<HTMLElement>('.topbar-account-menu');
+      expect(drawer).not.toBeNull();
+      expect(drawer?.tagName).toBe('DIALOG');
+      expect(drawer?.hasAttribute('open')).toBe(true);
+      expect(drawer?.getAttribute('aria-modal')).toBe('true');
+      expect(drawer?.getAttribute('aria-label')).toBe('Archive menu');
+
+      const focusables = [
+        ...(drawer?.querySelectorAll<HTMLElement>(
+          'a[href], button:not([disabled]), summary, [tabindex]:not([tabindex="-1"])'
+        ) ?? []),
+      ].filter((el) => {
+        const cs = window.getComputedStyle(el);
+        return cs.display !== 'none' && cs.visibility !== 'hidden';
+      });
+      expect(focusables.length).toBeGreaterThan(1);
+      const first = focusables[0];
+      const last = focusables.at(-1);
+      expect(document.activeElement).toBe(first);
+
+      // Shift+Tab from first wraps to last without leaking to behind-scrim button
+      act(() => {
+        window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', shiftKey: true, bubbles: true }));
+      });
+      expect(document.activeElement).toBe(last);
+      expect(document.activeElement).not.toBe(behindBtn);
+
+      // Tab from last wraps to first
+      act(() => {
+        window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true }));
+      });
+      expect(document.activeElement).toBe(first);
+
+      // Escape closes and restores focus to trigger
+      act(() => {
+        window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      });
+      expect(mobileView.container.querySelector('.topbar-account-menu')).toBeNull();
+      expect(document.activeElement).toBe(menuBtn);
+
+      // Re-open and dismiss via scrim click -> must NOT bounce focus back onto trigger
+      act(() => {
+        document.dispatchEvent(new Event('pointerdown', { bubbles: true }));
+        menuBtn?.focus();
+        menuBtn?.click();
+      });
+      const scrim = mobileView.container.querySelector<HTMLDivElement>('[data-testid="mobile-menu-scrim"]');
+      expect(scrim).not.toBeNull();
+      act(() => {
+        document.dispatchEvent(new Event('pointerdown', { bubbles: true }));
+        scrim?.click();
+      });
+      expect(mobileView.container.querySelector('.topbar-account-menu')).toBeNull();
+      expect(document.activeElement).not.toBe(menuBtn);
+    } finally {
+      mobileView.unmount();
+    }
+
+    // 2. Desktop overlays preserve focus on header trigger after Escape
+    setWidth(1280);
+    const desktopView = renderIntoDom(
+      <MemoryRouter initialEntries={['/']}>
+        <ArchiveProvider
+          siteConfig={siteConfig}
+          initialBundle={bundle}
+          session={{
+            authenticated: true,
+            principal_kind: 'user',
+            email: 'steward@example.org',
+            role: 'admin',
+            displayName: 'Archive Steward',
+          }}
+          capabilities={{
+            canEdit: true,
+            canUploadMedia: true,
+            hasRevisionHistory: true,
+            hasTalk: true,
+            canManageSite: true,
+          }}
+        >
+          <ExplorerTopBar />
+          <GlobalSearchModal />
+          <SourceReaderDrawer />
+        </ArchiveProvider>
+      </MemoryRouter>
+    );
+    try {
+      // Desktop account/archive disclosure remains <nav> without modal dialog attributes
+      const desktopMenuBtn = desktopView.container.querySelector<HTMLButtonElement>(
+        'button[aria-label^="Account menu"], button[aria-label="Archive menu"]'
+      );
+      act(() => {
+        desktopMenuBtn?.click();
+      });
+      const desktopMenu = desktopView.container.querySelector<HTMLElement>('.topbar-account-menu');
+      expect(desktopMenu?.tagName).toBe('NAV');
+      expect(desktopMenu?.getAttribute('role')).toBeNull();
+      expect(desktopMenu?.getAttribute('aria-modal')).toBeNull();
+      act(() => {
+        document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      });
+
+      const searchBtn = desktopView.container.querySelector<HTMLButtonElement>('button.nav-search-btn');
+      expect(searchBtn).not.toBeNull();
+      act(() => {
+        document.dispatchEvent(new Event('pointerdown', { bubbles: true }));
+        searchBtn?.focus();
+        searchBtn?.click();
+      });
+      expect(document.querySelector('dialog[open]')).not.toBeNull();
+      // Typing k/K///? in inputs must not flip keyboard-nav mode on window
+      act(() => {
+        window.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', bubbles: true }));
+        window.dispatchEvent(new KeyboardEvent('keydown', { key: 'K', bubbles: true }));
+        window.dispatchEvent(new KeyboardEvent('keydown', { key: '/', bubbles: true }));
+        window.dispatchEvent(new KeyboardEvent('keydown', { key: '?', bubbles: true }));
+      });
+      act(() => {
+        window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      });
+      expect(document.querySelector('dialog[open]')).toBeNull();
+      expect(document.activeElement).toBe(searchBtn);
+
+      const shareBtn = desktopView.container.querySelector<HTMLButtonElement>(
+        '[data-testid="topbar-share-btn"]'
+      );
+      expect(shareBtn).not.toBeNull();
+      await act(async () => {
+        document.dispatchEvent(new Event('pointerdown', { bubbles: true }));
+        shareBtn?.focus();
+        shareBtn?.click();
+        await Promise.resolve();
+      });
+      await waitForLazySelector(document.body, '[data-testid="share-invite-modal"]');
+      act(() => {
+        window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      });
+      expect(document.querySelector('[data-testid="share-invite-modal"]')).toBeNull();
+      expect(document.activeElement).toBe(shareBtn);
+
+      const sourcesBtn = [...desktopView.container.querySelectorAll<HTMLButtonElement>('header button')].find(
+        (btn) => btn.textContent?.trim() === KINLOOM_VOCABULARY.nav.sources
+      );
+      expect(sourcesBtn).not.toBeNull();
+      act(() => {
+        document.dispatchEvent(new Event('pointerdown', { bubbles: true }));
+        sourcesBtn?.focus();
+        sourcesBtn?.click();
+      });
+      expect(document.querySelector('dialog[open]')).not.toBeNull();
+      act(() => {
+        window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      });
+      expect(document.querySelector('dialog[open]')).toBeNull();
+      expect(document.activeElement).toBe(sourcesBtn);
+    } finally {
+      desktopView.unmount();
+      Object.defineProperty(window, 'innerWidth', { configurable: true, value: originalInnerWidth });
+    }
+  });
+
+  it('resolves /kinship share pair title and enforces living-person privacy in resolveSharePageContext', () => {
+    const { bundle: kinshipBundle } = compileArchive({
+      siteConfig,
+      mode: 'private',
+      people: [
+        {
+          id: 'per_elias',
+          slug: 'elias-alder',
+          full_name: 'Elias Alder',
+          given_name: 'Elias',
+          surname: 'Alder',
+          alt_names: [],
+          sex: 'M',
+          is_living: false,
+          lineage_group: 'ancestor',
+          birth_edtf: '1840',
+          death_edtf: '1902',
+          portrait_url: null,
+        },
+        {
+          id: 'per_clara',
+          slug: 'clara-mercer',
+          full_name: 'Clara Mercer',
+          given_name: 'Clara',
+          surname: 'Mercer',
+          alt_names: [],
+          sex: 'F',
+          is_living: false,
+          lineage_group: 'ancestor',
+          birth_edtf: '1844',
+          death_edtf: '1910',
+          portrait_url: null,
+        },
+        {
+          id: 'per_sidney',
+          slug: 'sidney-jones',
+          full_name: 'Sidney Jones',
+          given_name: 'Sidney',
+          surname: 'Jones',
+          alt_names: [],
+          sex: 'X',
+          is_living: true,
+          lineage_group: 'descendant',
+          birth_edtf: '1988',
+          death_edtf: '',
+          portrait_url: null,
+        },
+      ],
+      places: [],
+      events: [],
+      sources: [],
+      kinship: [],
+    });
+    const peopleBySlug = new Map<string, Person>(kinshipBundle.people.map((p) => [p.slug, p]));
+    const peopleById = new Map<string, Person>(kinshipBundle.people.map((p) => [p.id, p]));
+    const placesBySlug = new Map<string, Place>();
+
+    const deceasedPair = resolveSharePageContext(
+      'page',
+      '/kinship',
+      '?from=elias-alder&to=clara-mercer',
+      peopleBySlug,
+      placesBySlug,
+      peopleById
+    );
+    expect(deceasedPair.isLiving).toBe(false);
+    expect(deceasedPair.pageTitle).toBe(`Elias Alder & Clara Mercer — ${KINLOOM_VOCABULARY.kinship.heading}`);
+
+    const livingPair = resolveSharePageContext(
+      'page',
+      '/kinship',
+      '?from=elias-alder&to=sidney-jones',
+      peopleBySlug,
+      placesBySlug,
+      peopleById
+    );
+    expect(livingPair.isLiving).toBe(true);
+    expect(livingPair.pageTitle).toBe(KINLOOM_VOCABULARY.kinship.heading);
+    expect(livingPair.pageTitle).not.toContain('Sidney');
+
+    const byIdLivingPair = resolveSharePageContext(
+      'page',
+      '/kinship',
+      '?from=per_elias&to=per_sidney',
+      peopleBySlug,
+      placesBySlug,
+      peopleById
+    );
+    expect(byIdLivingPair.isLiving).toBe(true);
+    expect(byIdLivingPair.pageTitle).toBe(KINLOOM_VOCABULARY.kinship.heading);
   });
 });

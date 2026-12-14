@@ -3968,10 +3968,11 @@ describe('Wave 2 branch coverage: telemetry, evidence, audio plugin, popovers, m
       </MemoryRouter>
     );
     const article = cardMount.container.querySelector<HTMLElement>('article');
+    const headingBtn = article?.querySelector<HTMLButtonElement>('h3 > button[type="button"]');
+    const prose = article?.querySelector<HTMLParagraphElement>('p');
     act(() => {
-      article?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
-      article?.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', bubbles: true }));
-      article?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      headingBtn?.click();
+      prose?.click();
     });
     expect(onSelectCard).toHaveBeenCalledTimes(2);
     const pivotBtn = cardMount.container.querySelector<HTMLButtonElement>('details button');

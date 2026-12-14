@@ -7,7 +7,12 @@ import { cx } from '../lib/cx.js';
 import styles from './ShareInviteModal.module.css';
 import { ShareAccessToggle } from './share/ShareAccessToggle.js';
 import { ShareActionsSection } from './share/ShareActionsSection.js';
-import { buildPlainUrl, useShareInviteState } from './share/useShareInviteState.js';
+import {
+  appendOgPreviewKey,
+  buildPlainUrl,
+  isOgPreviewablePath,
+  useShareInviteState,
+} from './share/useShareInviteState.js';
 import {
   buildShareCopy,
   canUseNativeShare,
@@ -31,22 +36,29 @@ function deriveShareModalFlags(params: {
   readonly targetPath?: string | undefined;
   readonly baseUrl?: string | undefined;
   readonly canMintInvite: boolean;
+  readonly canMintOgPreviewKey: boolean;
   readonly plainLinkOnly: boolean;
   readonly inviteShareUrl: string | null;
   readonly loadingInvite: boolean;
   readonly inviteError: string | null;
+  readonly ogPreviewKey: string | null;
+  readonly ogKeySettled: boolean;
 }) {
   const includeInvite = params.canMintInvite && !params.plainLinkOnly;
   const plainUrl = buildPlainUrl(params.mode === 'archive' ? '/' : params.targetPath, params.baseUrl);
-  const effectiveUrl = includeInvite ? (params.inviteShareUrl ?? plainUrl) : plainUrl;
+  const directUrl = appendOgPreviewKey(plainUrl, params.ogPreviewKey);
+  const effectiveUrl = includeInvite ? (params.inviteShareUrl ?? directUrl) : directUrl;
   const urlPreviewMaxChars = typeof window !== 'undefined' && window.innerWidth < 480 ? 32 : 44;
   const nativeShareAvailable = canUseNativeShare();
   const showSmsFallback = isCoarsePointerMobile() && !nativeShareAvailable;
-  const linkReady = !includeInvite || Boolean(params.inviteShareUrl);
-  const isPreparing =
+  const isPreparingInvite =
     includeInvite && (params.loadingInvite || (!params.inviteShareUrl && !params.inviteError));
+  const isPreparingDirect = !includeInvite && params.canMintOgPreviewKey && !params.ogKeySettled;
+  const linkReady = includeInvite ? Boolean(params.inviteShareUrl) : !isPreparingDirect;
+  const isPreparing = isPreparingInvite || isPreparingDirect;
   const hasInviteError = Boolean(params.inviteError && includeInvite);
   const showPrivacyCue = params.isPrivate && params.isLiving && includeInvite;
+  const showAccountRequiredNotice = params.isPrivate && !params.canMintInvite;
   const showAccessToggle = params.canMintInvite && params.mode === 'page';
   const linkPreviewText = isPreparing
     ? 'Preparing link…'
@@ -60,6 +72,7 @@ function deriveShareModalFlags(params: {
     isPreparing,
     hasInviteError,
     showPrivacyCue,
+    showAccountRequiredNotice,
     showAccessToggle,
     linkPreviewText,
   };
@@ -130,12 +143,31 @@ const ShareInviteModalContent: React.FC<ShareInviteModalProps> = ({
   const { siteConfig, baseUrl, bundle, session, capabilities, dataSource } = useArchiveData();
   const titleId = useId();
   const isPrivate = bundle?.meta.build_mode === 'private';
+  const effectiveTargetPath =
+    mode === 'page'
+      ? (targetPath ?? (typeof window !== 'undefined' ? window.location.pathname : undefined))
+      : undefined;
   const canCreate =
     capabilities.canCreateInvites ?? Boolean(session?.authenticated && session.principal_kind === 'user');
   const canMintInvite = Boolean(isPrivate && canCreate && dataSource.getOrCreatePersonalShareInvite);
+  const canMintOgPreviewKey = Boolean(
+    isPrivate &&
+      !isLiving &&
+      mode === 'page' &&
+      session?.authenticated &&
+      dataSource.mintOgPreviewKey &&
+      isOgPreviewablePath(effectiveTargetPath)
+  );
 
   const sheetRef = useDialogFocusTrap<HTMLDivElement>({ open, onClose });
-  const state = useShareInviteState({ open, mode, targetPath, canMintInvite, dataSource });
+  const state = useShareInviteState({
+    open,
+    mode,
+    targetPath: effectiveTargetPath,
+    canMintInvite,
+    canMintOgPreviewKey,
+    dataSource,
+  });
 
   if (!open) {
     return null;
@@ -145,13 +177,16 @@ const ShareInviteModalContent: React.FC<ShareInviteModalProps> = ({
     isPrivate,
     isLiving,
     mode,
-    targetPath,
+    targetPath: effectiveTargetPath,
     baseUrl,
     canMintInvite,
+    canMintOgPreviewKey,
     plainLinkOnly: state.plainLinkOnly,
     inviteShareUrl: state.inviteShareUrl,
     loadingInvite: state.loadingInvite,
     inviteError: state.inviteError,
+    ogPreviewKey: state.ogPreviewKey,
+    ogKeySettled: state.ogKeySettled,
   });
 
   const copy = buildShareCopy({
@@ -197,6 +232,18 @@ const ShareInviteModalContent: React.FC<ShareInviteModalProps> = ({
         </div>
 
         <p className={cx(styles, 'share-subtitle')}>{copy.modalSubtitle}</p>
+
+        {vm.showAccountRequiredNotice && (
+          <div
+            className={cx(styles, 'share-account-notice')}
+            role="note"
+            data-testid="share-account-required-notice"
+          >
+            <strong className={cx(styles, 'share-account-notice-title')}>Existing members only</strong>
+            Only editors and administrators can create new guest passes. Anyone who opens this link must sign
+            in with an existing family account.
+          </div>
+        )}
 
         {vm.showPrivacyCue && (
           <p className={cx(styles, 'share-privacy-cue')}>
@@ -253,7 +300,9 @@ const ShareInviteModalContent: React.FC<ShareInviteModalProps> = ({
             void state.handleCopy(
               vm.linkReady,
               copy.messageText,
-              'Invite message copied — paste into email or text.',
+              isPrivate && !vm.includeInvite
+                ? 'Message copied — paste into email or text.'
+                : 'Invite message copied — paste into email or text.',
               'message'
             );
           }}

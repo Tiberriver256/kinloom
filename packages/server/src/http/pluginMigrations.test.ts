@@ -174,6 +174,90 @@ describe('pluginMigrations static DDL guard, runtime SQL scope guard, and runner
     }
   });
 
+  it('enforces full FROM-clause scoping across subqueries, index hints, and JOIN comma-joins', () => {
+    const validQueries: string[] = [
+      'SELECT sub.id, i.title FROM (SELECT id FROM plugin_recipes_items) AS sub, plugin_recipes_items i WHERE sub.id = i.id',
+      'SELECT i.id FROM (SELECT 1) sub, plugin_recipes_items i',
+      'SELECT i.id FROM plugin_recipes_items NOT INDEXED, plugin_recipes_stars s WHERE s.recipe_id = i.id',
+      'SELECT i.id FROM plugin_recipes_items AS i NOT INDEXED, plugin_recipes_stars s WHERE s.recipe_id = i.id',
+      'SELECT i.id FROM plugin_recipes_items INDEXED BY idx_plugin_recipes_x, plugin_recipes_stars s WHERE s.recipe_id = i.id',
+      'SELECT a.id FROM plugin_recipes_items a JOIN plugin_recipes_items b ON a.id = b.id, plugin_recipes_stars s WHERE s.recipe_id = a.id',
+      'SELECT a.id FROM plugin_recipes_items a LEFT OUTER JOIN plugin_recipes_stars s USING (recipe_id), plugin_recipes_photos p WHERE p.recipe_id = a.id',
+      'SELECT a.id FROM plugin_recipes_items a CROSS JOIN plugin_recipes_stars s, plugin_recipes_photos p',
+      'SELECT a.id FROM (plugin_recipes_items a JOIN plugin_recipes_stars s ON s.recipe_id = a.id) WHERE a.id = ?',
+      'SELECT a.id FROM (WITH c AS (SELECT id FROM plugin_recipes_items) SELECT id FROM c) sub',
+    ];
+    for (const sql of validQueries) {
+      expect(assertScopedPluginSql('recipes', sql), `expected valid query: ${sql}`).toBe(sql);
+    }
+
+    const bypassQueries: string[] = [
+      'SELECT u.label FROM (SELECT 1) AS sub, users u',
+      'SELECT u.label FROM (SELECT 1) sub, users u',
+      'SELECT u.label FROM (SELECT 1), users u',
+      'SELECT u.label FROM ((SELECT 1)) AS sub, users u',
+      'SELECT u.label FROM (plugin_recipes_items a, users u)',
+      'SELECT u.label FROM plugin_recipes_items NOT INDEXED, users u',
+      'SELECT u.label FROM plugin_recipes_items r NOT INDEXED, users u',
+      'SELECT u.label FROM plugin_recipes_items INDEXED BY idx_plugin_recipes_x, users u',
+      'SELECT u.label FROM plugin_recipes_items INDEXED BY idx_other_x',
+      'SELECT u.label FROM plugin_recipes_items a JOIN plugin_recipes_items b ON a.id = b.id, users u',
+      'SELECT u.label FROM plugin_recipes_items a LEFT JOIN plugin_recipes_items b ON (a.id = b.id AND a.id IN (1, 2)), users u',
+      'SELECT u.label FROM plugin_recipes_items a JOIN plugin_recipes_stars s USING (recipe_id), users u',
+      'SELECT u.label FROM plugin_recipes_items a CROSS JOIN plugin_recipes_stars s, users u',
+      'SELECT a.id FROM plugin_recipes_items a JOIN plugin_recipes_stars s ON EXISTS (SELECT 1 FROM users WHERE id = a.id)',
+      'SELECT u.label FROM (SELECT 1) AS sub, plugin_other_items u',
+      'SELECT * FROM ()',
+      'SELECT * FROM (SELECT 1',
+      'SELECT * FROM plugin_recipes_items NOT foo',
+      'SELECT * FROM plugin_recipes_items INDEXED foo',
+      'SELECT * FROM plugin_recipes_items AS',
+      'SELECT * FROM plugin_recipes_items a LEFT users u',
+      'SELECT * FROM plugin_recipes_items a JOIN plugin_recipes_stars s USING id',
+    ];
+    for (const badSql of bypassQueries) {
+      let caught: unknown;
+      try {
+        assertScopedPluginSql('recipes', badSql);
+      } catch (err) {
+        caught = err;
+      }
+      expect(caught, `expected KinloomHttpError for: ${badSql}`).toBeInstanceOf(KinloomHttpError);
+      const httpErr = caught as KinloomHttpError;
+      expect(httpErr.status).toBe(500);
+      expect(httpErr.code).toBe('PLUGIN_SQL_SCOPE_VIOLATION');
+    }
+  });
+
+  it('validates CREATE TABLE ... AS SELECT (CTAS) queries in plugin migrations', () => {
+    const validCtas: string[] = [
+      'CREATE TABLE plugin_recipes_copy AS SELECT id, title FROM plugin_recipes_items;',
+      'CREATE TABLE IF NOT EXISTS plugin_recipes_copy AS WITH c AS (SELECT id FROM plugin_recipes_items) SELECT id FROM c;',
+      'CREATE TEMP TABLE plugin_recipes_tmp AS SELECT id FROM plugin_recipes_items;',
+    ];
+    for (const sql of validCtas) {
+      expect(validatePluginMigrationSql('recipes', sql), `expected valid CTAS: ${sql}`).toHaveLength(1);
+    }
+
+    const invalidCtas: string[] = [
+      'CREATE TABLE plugin_recipes_copy AS SELECT id, label FROM users;',
+      'CREATE TABLE plugin_recipes_copy AS WITH c AS (SELECT * FROM users) SELECT * FROM c;',
+      'CREATE TEMP TABLE plugin_recipes_copy AS SELECT id FROM users;',
+      'CREATE TEMPORARY TABLE IF NOT EXISTS plugin_recipes_copy AS SELECT id FROM agent_tokens;',
+      'CREATE TABLE plugin_recipes_copy AS SELECT id FROM plugin_other_items;',
+      'CREATE TABLE plugin_recipes_copy AS SELECT u.label FROM (SELECT 1) AS sub, users u;',
+      'CREATE TABLE plugin_recipes_copy AS;',
+      'CREATE TABLE plugin_recipes_copy AS DROP TABLE plugin_recipes_items;',
+      'CREATE TABLE plugin_recipes_copy INVALID;',
+    ];
+    for (const badSql of invalidCtas) {
+      expect(
+        () => validatePluginMigrationSql('recipes', badSql),
+        `expected RangeError for: ${badSql}`
+      ).toThrow(RangeError);
+    }
+  });
+
   it('validates plugin migration ordering, IDs, duplicate namespaces, and idempotent runner with checksum drift rejection', async () => {
     const validPlugin: KinloomServerPlugin = {
       id: 'kinloom-demo',
