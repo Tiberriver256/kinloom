@@ -1,5 +1,7 @@
 import {
   type AssetHandler,
+  buildCanonicalRouteUrl,
+  buildRouteJsonLd,
   type CallerPrincipal,
   type Clock,
   escapeXml,
@@ -12,8 +14,10 @@ import {
   type Place,
   type RawPerson,
   type RouteOgMetadata,
+  renderJsonLdScriptTag,
   resolveBrandSpec,
   resolveRouteOgMetadata,
+  resolveSeoCanonicalOrigin,
 } from '@kinloom/core';
 import { sanitizeNextPath } from '../services/authService.js';
 import {
@@ -97,8 +101,9 @@ function findHeadSection(
   return null;
 }
 
-function isOgOrTwitterOrDescMetaTag(tagLower: string): boolean {
-  let i = 5;
+function parseTagAttributesLower(tagLower: string, startOffset: number): Map<string, string> {
+  const attrs = new Map<string, string>();
+  let i = startOffset;
   const len = tagLower.length;
   while (i < len) {
     while (
@@ -122,6 +127,9 @@ function isOgOrTwitterOrDescMetaTag(tagLower: string): boolean {
       i += 1;
     }
     if (tagLower[i] !== '=') {
+      if (attrName) {
+        attrs.set(attrName, '');
+      }
       continue;
     }
     i += 1;
@@ -150,14 +158,40 @@ function isOgOrTwitterOrDescMetaTag(tagLower: string): boolean {
       }
       attrValue = tagLower.slice(valStart, i);
     }
-    if (attrName === 'property' && attrValue.startsWith('og:')) {
-      return true;
-    }
-    if (attrName === 'name' && (attrValue === 'description' || attrValue.startsWith('twitter:'))) {
-      return true;
+    if (attrName) {
+      attrs.set(attrName, attrValue);
     }
   }
-  return false;
+  return attrs;
+}
+
+function isOgOrTwitterOrDescMetaTag(tagLower: string): boolean {
+  const attrs = parseTagAttributesLower(tagLower, 5);
+  const property = attrs.get('property');
+  if (property?.startsWith('og:')) {
+    return true;
+  }
+  const name = attrs.get('name');
+  return name === 'description' || Boolean(name?.startsWith('twitter:'));
+}
+
+function isCanonicalLinkTag(tagLower: string): boolean {
+  const attrs = parseTagAttributesLower(tagLower, 5);
+  const rel = attrs.get('rel');
+  if (!rel) {
+    return false;
+  }
+  return rel.trim().split(/\s+/).includes('canonical');
+}
+
+function isJsonLdScriptTag(tagLower: string): boolean {
+  const attrs = parseTagAttributesLower(tagLower, 7);
+  const typeAttr = attrs.get('type');
+  if (!typeAttr) {
+    return false;
+  }
+  const mime = typeAttr.split(';', 1)[0]?.trim() ?? '';
+  return mime === 'application/ld+json';
 }
 
 function stripExistingOgAndTitleTags(innerHead: string): string {
@@ -166,6 +200,7 @@ function stripExistingOgAndTitleTags(innerHead: string): string {
   let cursor = 0;
   let search = 0;
   let noMoreClosingTitle = false;
+  let noMoreClosingScript = false;
 
   while (search < innerHead.length) {
     const lt = lower.indexOf('<', search);
@@ -197,6 +232,36 @@ function stripExistingOgAndTitleTags(innerHead: string): string {
         removeEnd = tagGt + 1;
       } else {
         search = tagGt + 1;
+        continue;
+      }
+    } else if (lower.startsWith('<link', lt) && isTagBoundary(lower[lt + 5])) {
+      const tagGt = lower.indexOf('>', lt + 5);
+      if (tagGt === -1) {
+        search = lt + 5;
+        continue;
+      }
+      if (isCanonicalLinkTag(lower.slice(lt, tagGt + 1))) {
+        removeEnd = tagGt + 1;
+      } else {
+        search = tagGt + 1;
+        continue;
+      }
+    } else if (!noMoreClosingScript && lower.startsWith('<script', lt) && isTagBoundary(lower[lt + 7])) {
+      const openGt = lower.indexOf('>', lt + 7);
+      if (openGt === -1) {
+        search = lt + 7;
+        continue;
+      }
+      if (isJsonLdScriptTag(lower.slice(lt, openGt + 1))) {
+        const closing = findClosingTag(lower, 'script', openGt + 1);
+        if (!closing) {
+          noMoreClosingScript = true;
+          search = openGt + 1;
+          continue;
+        }
+        removeEnd = closing.end;
+      } else {
+        search = openGt + 1;
         continue;
       }
     } else {
@@ -399,8 +464,9 @@ export function renderRouteOgHeadTags(params: {
   readonly siteName: string;
   readonly canonicalUrl: string;
   readonly absoluteImageUrl: string;
+  readonly jsonLd?: Record<string, unknown> | null | undefined;
 }): string {
-  const { metadata, siteName, canonicalUrl, absoluteImageUrl } = params;
+  const { metadata, siteName, canonicalUrl, absoluteImageUrl, jsonLd } = params;
   const title = escapeXml(metadata.title);
   const description = escapeXml(metadata.description);
   const escapedSiteName = escapeXml(siteName);
@@ -408,9 +474,10 @@ export function renderRouteOgHeadTags(params: {
   const escapedImage = escapeXml(absoluteImageUrl);
   const escapedAlt = escapeXml(metadata.imageAlt);
 
-  return [
+  const lines = [
     `    <title>${title}</title>`,
     `    <meta name="description" content="${description}" />`,
+    `    <link rel="canonical" href="${escapedUrl}" />`,
     `    <meta property="og:site_name" content="${escapedSiteName}" />`,
     `    <meta property="og:title" content="${title}" />`,
     `    <meta property="og:description" content="${description}" />`,
@@ -426,7 +493,13 @@ export function renderRouteOgHeadTags(params: {
     `    <meta name="twitter:description" content="${description}" />`,
     `    <meta name="twitter:image" content="${escapedImage}" />`,
     `    <meta name="twitter:image:alt" content="${escapedAlt}" />`,
-  ].join('\n');
+  ];
+
+  if (jsonLd) {
+    lines.push(`    ${renderJsonLdScriptTag(jsonLd)}`);
+  }
+
+  return lines.join('\n');
 }
 
 export function rewriteHtmlHeadWithOgTags(html: string, headTagsBlock: string): string {
@@ -462,9 +535,10 @@ function buildAuthorizedOgImageUrl(canonicalOrigin: string, imagePath: string, o
 }
 
 function resolveCanonicalOrigin(canonicalUrl: string | null, fallbackOrigin: string): string {
-  if (canonicalUrl) {
+  const normalized = resolveSeoCanonicalOrigin(canonicalUrl, fallbackOrigin);
+  if (normalized) {
     try {
-      return new URL(canonicalUrl).origin;
+      return new URL(normalized).origin;
     } catch {
       // Fall back to request origin when configured canonicalUrl is malformed.
     }
@@ -607,8 +681,9 @@ export async function resolveRouteHeadTagsBlock(params: {
     return renderRouteOgHeadTags({
       metadata: genericMeta,
       siteName: spec.siteName,
-      canonicalUrl: `${canonicalOrigin}${url.pathname}`,
+      canonicalUrl: buildCanonicalRouteUrl(canonicalOrigin, url.pathname),
       absoluteImageUrl: toAbsoluteOriginUrl(canonicalOrigin, genericMeta.imagePath),
+      jsonLd: null,
     });
   }
 
@@ -617,11 +692,19 @@ export async function resolveRouteHeadTagsBlock(params: {
       siteConfig,
       route: { kind: 'site' },
     });
+    const unmappedCanonicalUrl = buildCanonicalRouteUrl(canonicalOrigin, url.pathname);
+    const unmappedImageUrl = toAbsoluteOriginUrl(canonicalOrigin, genericMeta.imagePath);
     return renderRouteOgHeadTags({
       metadata: genericMeta,
       siteName: spec.siteName,
-      canonicalUrl: `${canonicalOrigin}${url.pathname}`,
-      absoluteImageUrl: toAbsoluteOriginUrl(canonicalOrigin, genericMeta.imagePath),
+      canonicalUrl: unmappedCanonicalUrl,
+      absoluteImageUrl: unmappedImageUrl,
+      jsonLd: buildRouteJsonLd({
+        siteConfig,
+        route: { kind: 'site' },
+        canonicalUrl: unmappedCanonicalUrl,
+        imageUrl: unmappedImageUrl,
+      }),
     });
   }
 
@@ -727,11 +810,23 @@ export async function resolveRouteHeadTagsBlock(params: {
     mapPlaceResolved: Boolean(place),
     kinshipResolved: Boolean(fromPerson && toPerson),
   });
+  const canonicalUrl = `${buildCanonicalRouteUrl(canonicalOrigin, url.pathname)}${canonicalQuery}`;
+  const absoluteImageUrl = toAbsoluteOriginUrl(canonicalOrigin, metadata.imagePath);
+  const jsonLd = buildRouteJsonLd({
+    siteConfig,
+    route,
+    canonicalUrl,
+    person,
+    place,
+    ...(refYear !== undefined ? { referenceYear: refYear } : {}),
+    imageUrl: absoluteImageUrl,
+  });
 
   return renderRouteOgHeadTags({
     metadata,
     siteName: spec.siteName,
-    canonicalUrl: `${canonicalOrigin}${url.pathname}${canonicalQuery}`,
-    absoluteImageUrl: toAbsoluteOriginUrl(canonicalOrigin, metadata.imagePath),
+    canonicalUrl,
+    absoluteImageUrl,
+    jsonLd,
   });
 }

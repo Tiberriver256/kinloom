@@ -693,4 +693,23 @@ describe('brandkit core primitives', () => {
     expect(livingMapMeta.redacted).toBe(true);
     expect(livingMapMeta.imagePath).toBe('/og/map.png');
   });
+
+  it('emits canonical link and WebSite JSON-LD in renderBrandkitHeadTags when canonicalUrl is set', () => {
+    const withoutCanonical = renderBrandkitHeadTags(makeSampleConfig());
+    expect(withoutCanonical).not.toContain('rel="canonical"');
+    expect(withoutCanonical).not.toContain('application/ld+json');
+
+    const withCanonical = renderBrandkitHeadTags(makeSampleConfig(), {
+      canonicalUrl: 'https://archive.example.com/family/',
+    });
+    expect(withCanonical).toContain('<link rel="canonical" href="https://archive.example.com/family/" />');
+    const jsonLdMatch = /<script type="application\/ld\+json">([^<]+)<\/script>/.exec(withCanonical);
+    expect(jsonLdMatch).not.toBeNull();
+    const parsed = JSON.parse(jsonLdMatch?.[1] ?? '{}') as Record<string, unknown>;
+    expect(parsed['@context']).toBe('https://schema.org');
+    expect(parsed['@type']).toBe('WebSite');
+    expect(parsed['name']).toBe('Alder Family Archive');
+    expect(parsed['url']).toBe('https://archive.example.com/family/');
+    expect(parsed['image']).toBe('https://archive.example.com/family/og-default.png');
+  });
 });
