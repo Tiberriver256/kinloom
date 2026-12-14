@@ -152,7 +152,7 @@ const PDF_PROGRESS_STEPS: readonly {
   readonly stage: UiBookCompileProgressStage;
   readonly label: string;
 }[] = [
-  { stage: 'checking_cache', label: 'Cache' },
+  { stage: 'checking_cache', label: 'Checking archive' },
   { stage: 'preparing_media', label: 'Photos & scans' },
   { stage: 'typesetting', label: 'Typesetting' },
   { stage: 'rendering_interior', label: 'Interior PDF' },
@@ -164,7 +164,7 @@ const EPUB_PROGRESS_STEPS: readonly {
   readonly stage: UiBookCompileProgressStage;
   readonly label: string;
 }[] = [
-  { stage: 'checking_cache', label: 'Cache' },
+  { stage: 'checking_cache', label: 'Checking archive' },
   { stage: 'typesetting', label: 'Building EPUB' },
   { stage: 'saving', label: 'Finalizing' },
 ];
@@ -219,8 +219,7 @@ const BookCompileProgressPanel: React.FC<{
       </ol>
       {elapsedSeconds >= 4 && format !== 'epub' && (
         <p className={cx(styles, 'bp-subtitle')}>
-          Large archival editions can take 15–45 seconds to render and are cached immediately for faster
-          future downloads.
+          Large archival editions can take 15–45 seconds to prepare and are saved for faster future downloads.
         </p>
       )}
     </div>
@@ -1013,7 +1012,7 @@ function useBookDownloadController() {
     setCompileProgress({
       stage: 'checking_cache',
       percent: 5,
-      message: 'Starting book compilation…',
+      message: 'Preparing your book…',
     });
     try {
       const res = await client.compileMemberBook(
@@ -1060,7 +1059,7 @@ function useBookDownloadController() {
       setCompileProgress({
         stage: 'checking_cache',
         percent: 5,
-        message: `Starting ${plannedTitle} compilation…`,
+        message: `Preparing ${plannedTitle}…`,
       });
       try {
         const res = await client.compileMemberBook(
@@ -1120,7 +1119,7 @@ function useBookDownloadController() {
       setCompileProgress({
         stage: 'checking_cache',
         percent: 5,
-        message: `${vol.title} · Checking archive & cached edition…`,
+        message: `${vol.title} · Checking archive…`,
       });
       const res = await compileFn(
         {
