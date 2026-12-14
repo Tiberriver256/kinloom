@@ -27,6 +27,8 @@ import {
 import { KinloomHttpError } from '../../errors.js';
 import { jsonResponse } from '../../http/httpPrimitives.js';
 import type { KinloomServerPlugin, KinloomServerPorts } from '../../http/pluginLifecycle.js';
+import { MEDIA_CONTENT_SECURITY_POLICY } from '../../http/securityHeaders.js';
+import { isMediaBlobLinkedToLiving, isSafeRelativeMediaKey } from '../../services/mediaService.js';
 import { KINLOOM_SERVER_VERSION } from '../../version.js';
 import { createBookBackendControlPlaneRoutes } from './backendControlPlane.js';
 import { parseImageBytesDimensions } from './bookDataModel.js';
@@ -1251,42 +1253,94 @@ export function createBookPublishingServerPlugin(
   const BOOK_MEDIA_TOKEN_TTL_SECONDS = 600;
   const HEADER_PROBE_BYTES = 65536;
 
+  interface BookMediaTokenClaims {
+    readonly key: string;
+    readonly includeLiving: boolean;
+    readonly exp: number;
+  }
+
+  function isValidBookMediaStoreKey(storeKey: string): boolean {
+    if (storeKey.startsWith('media/')) {
+      return isSafeRelativeMediaKey(storeKey.slice('media/'.length));
+    }
+    if (storeKey.startsWith('sources/')) {
+      return isSafeRelativeMediaKey(storeKey.slice('sources/'.length));
+    }
+    return false;
+  }
+
+  /**
+   * Signs a short-lived capability token scoped strictly to one canonical `storeKey`
+   * (`media/...` or `sources/...`) and its living-person privacy policy (`includeLiving`).
+   */
   async function signBookMediaToken(
     ctx: Pick<KinloomServerPluginContext, 'derivePluginSigningKey'>,
-    nowMs: number
+    nowMs: number,
+    storeKey: string,
+    includeLiving = false
   ): Promise<string> {
     const exp = nowMs + BOOK_MEDIA_TOKEN_TTL_SECONDS * 1000;
-    const payloadB64 = base64UrlEncodeString(JSON.stringify({ p: 'book-media', exp }));
+    const payload: { p: 'book-media'; exp: number; key: string; includeLiving?: boolean } = {
+      p: 'book-media',
+      exp,
+      key: storeKey,
+      ...(includeLiving ? { includeLiving: true } : {}),
+    };
+    const payloadB64 = base64UrlEncodeString(JSON.stringify(payload));
     const secret = `${await resolveArtifactSigningSecret(ctx)}:book-media`;
     const sig = await hmacSignBase64Url(secret, payloadB64);
     return `${payloadB64}.${sig}`;
   }
 
+  /**
+   * Verifies a book media capability token and returns its signed `key` and `includeLiving`
+   * claims. Fails closed (`null`) if the signature is invalid, expired, or lacks a bound `key`.
+   */
   async function verifyBookMediaToken(
     ctx: Pick<KinloomServerPluginContext, 'derivePluginSigningKey'>,
     token: string,
     nowMs: number
-  ): Promise<boolean> {
+  ): Promise<BookMediaTokenClaims | null> {
     const dot = token.indexOf('.');
     if (dot <= 0 || dot >= token.length - 1) {
-      return false;
+      return null;
     }
     const payloadB64 = token.slice(0, dot);
     const providedSig = token.slice(dot + 1);
     const secret = `${await resolveArtifactSigningSecret(ctx)}:book-media`;
     const valid = await hmacVerifyBase64Url(secret, payloadB64, providedSig);
     if (!valid) {
-      return false;
+      return null;
     }
     const decoded = base64UrlDecodeString(payloadB64);
     if (!decoded) {
-      return false;
+      return null;
     }
     try {
-      const parsed = JSON.parse(decoded) as { p?: unknown; exp?: unknown };
-      return parsed.p === 'book-media' && typeof parsed.exp === 'number' && nowMs <= parsed.exp;
+      const parsed = JSON.parse(decoded) as {
+        p?: unknown;
+        exp?: unknown;
+        key?: unknown;
+        includeLiving?: unknown;
+      };
+      if (
+        parsed.p !== 'book-media' ||
+        typeof parsed.exp !== 'number' ||
+        !Number.isFinite(parsed.exp) ||
+        nowMs > parsed.exp ||
+        typeof parsed.key !== 'string' ||
+        parsed.key.length === 0 ||
+        (parsed.includeLiving !== undefined && typeof parsed.includeLiving !== 'boolean')
+      ) {
+        return null;
+      }
+      return {
+        key: parsed.key,
+        includeLiving: parsed.includeLiving === true,
+        exp: parsed.exp,
+      };
     } catch {
-      return false;
+      return null;
     }
   }
 
@@ -1366,6 +1420,7 @@ export function createBookPublishingServerPlugin(
     readonly ports: KinloomServerPorts;
     readonly nowMs: number;
     readonly includeLiving?: boolean | undefined;
+    readonly allowLivingPortraits?: boolean | undefined;
     readonly branchId?: string | undefined;
     readonly onProgress?: ((completed: number, total: number) => void) | undefined;
   }): Promise<{
@@ -1374,7 +1429,8 @@ export function createBookPublishingServerPlugin(
       Record<string, { readonly widthPx: number; readonly heightPx: number }>
     >;
   }> {
-    const { bundle, ctx, ports, nowMs, includeLiving, branchId, onProgress } = params;
+    const { bundle, ctx, ports, nowMs, includeLiving, allowLivingPortraits, branchId, onProgress } = params;
+    const allowLivingMedia = includeLiving === true && allowLivingPortraits === true;
     const imageDimensionsByFile: Record<string, { readonly widthPx: number; readonly heightPx: number }> = {};
     if (!ports.mediaStore || typeof ports.mediaStore.get !== 'function') {
       return {
@@ -1394,13 +1450,12 @@ export function createBookPublishingServerPlugin(
     }
 
     const origin = ctx.url.origin;
-    const mediaToken = await signBookMediaToken(ctx, nowMs);
     const resolvedUrlCache = new Map<string, string | null>();
     const normalizedBranch = branchId?.trim().toLowerCase() ?? '';
 
     const eligiblePersonIds = new Set<string>();
     for (const person of bundle.people) {
-      if (!includeLiving && person.is_living) {
+      if (!allowLivingMedia && person.is_living) {
         continue;
       }
       if (normalizedBranch) {
@@ -1445,6 +1500,9 @@ export function createBookPublishingServerPlugin(
       const candidates = resolveMediaStoreCandidates(rawPath, origin);
       let resolved: string | null = null;
       for (const key of candidates) {
+        if (!isValidBookMediaStoreKey(key)) {
+          continue;
+        }
         try {
           const obj = await ports.mediaStore.get(key, {
             range: { offset: 0, length: HEADER_PROBE_BYTES },
@@ -1454,11 +1512,12 @@ export function createBookPublishingServerPlugin(
           }
           const mime =
             (obj.contentType || inferImageMimeFromPath(key) || '').split(';')[0]?.trim().toLowerCase() ?? '';
-          if (!mime.startsWith('image/')) {
+          if (!mime.startsWith('image/') || mime === 'image/svg+xml') {
             continue;
           }
           const headerBuf = await new Response(obj.body).arrayBuffer();
           const dims = parseImageBytesDimensions(new Uint8Array(headerBuf));
+          const mediaToken = await signBookMediaToken(ctx, nowMs, key, allowLivingMedia);
           const signedUrl = `${origin}${BOOK_PUBLISHING_MEDIA_ROUTE}/${mediaToken}/${encodeMediaKeyPath(key)}`;
           if (dims) {
             const entry = { widthPx: dims.width, heightPx: dims.height };
@@ -2146,6 +2205,7 @@ export function createBookPublishingServerPlugin(
             ports: serverPorts,
             nowMs,
             includeLiving: parsed.data.includeLiving,
+            allowLivingPortraits: parsed.data.allowLivingPortraits,
             branchId: parsed.data.branchId,
           });
 
@@ -3002,6 +3062,7 @@ export function createBookPublishingServerPlugin(
               ports: serverPorts,
               nowMs,
               includeLiving: false,
+              allowLivingPortraits: false,
               branchId: effectiveSpec.branchId || undefined,
               onProgress: (completed, total) => {
                 const pct = total > 0 ? Math.min(34, 10 + Math.round((completed / total) * 24)) : 20;
@@ -3364,6 +3425,7 @@ export function createBookPublishingServerPlugin(
             ports: serverPorts,
             nowMs,
             includeLiving: parsed.data.includeLiving,
+            allowLivingPortraits: parsed.data.allowLivingPortraits,
             branchId: parsed.data.branchId,
           });
 
@@ -3525,6 +3587,10 @@ export function createBookPublishingServerPlugin(
         },
       },
       {
+        // Serves a single key-scoped archival raster image for server-side book rendering.
+        // Enforces living-person privacy pre-filtering against raw repository state unless
+        // the token was minted with `includeLiving: true` on a private archive that allows
+        // living portraits; always fails closed with 404 for living-linked blobs otherwise.
         method: 'GET',
         pathPrefix: BOOK_PUBLISHING_MEDIA_ROUTE,
         minRole: 'public',
@@ -3542,8 +3608,8 @@ export function createBookPublishingServerPlugin(
           const rawKey = rest.slice(firstSlash + 1);
           const serverPorts = ctx.ports as KinloomServerPorts;
           const nowMs = Date.parse(serverPorts.clock.nowIso()) || Date.now();
-          const valid = await verifyBookMediaToken(ctx, token, nowMs);
-          if (!valid) {
+          const verified = await verifyBookMediaToken(ctx, token, nowMs);
+          if (!verified) {
             throw new KinloomHttpError(401, 'INVALID_MEDIA_TOKEN', 'Book media token is invalid or expired.');
           }
           let storeKey: string;
@@ -3555,11 +3621,23 @@ export function createBookPublishingServerPlugin(
           } catch {
             throw new KinloomHttpError(400, 'INVALID_MEDIA_KEY', 'Malformed media key.');
           }
-          if (
-            storeKey.includes('..') ||
-            (!storeKey.startsWith('media/') && !storeKey.startsWith('sources/'))
-          ) {
+          if (!isValidBookMediaStoreKey(storeKey)) {
             throw new KinloomHttpError(404, 'NOT_FOUND', 'Media object was not found.');
+          }
+          if (verified.key !== storeKey) {
+            throw new KinloomHttpError(
+              403,
+              'MEDIA_TOKEN_KEY_MISMATCH',
+              'Book media token is not valid for the requested media key.'
+            );
+          }
+          const mustRedactLiving =
+            !verified.includeLiving || ctx.mode === 'public' || ctx.siteConfig.privacy.stripLivingPortraits;
+          if (mustRedactLiving) {
+            const isLivingLinked = await isMediaBlobLinkedToLiving(serverPorts.repository, `/${storeKey}`);
+            if (isLivingLinked) {
+              throw new KinloomHttpError(404, 'NOT_FOUND', 'Media object was not found.');
+            }
           }
           const stored = await serverPorts.mediaStore.get(storeKey);
           if (!stored) {
@@ -3570,7 +3648,7 @@ export function createBookPublishingServerPlugin(
               .split(';')[0]
               ?.trim()
               .toLowerCase() ?? '';
-          if (!mime.startsWith('image/')) {
+          if (!mime.startsWith('image/') || mime === 'image/svg+xml') {
             throw new KinloomHttpError(404, 'NOT_FOUND', 'Media object was not found.');
           }
           return new Response(stored.body, {
@@ -3578,6 +3656,7 @@ export function createBookPublishingServerPlugin(
             headers: {
               'content-type': mime,
               'cache-control': 'private, no-store',
+              'content-security-policy': MEDIA_CONTENT_SECURITY_POLICY,
               'x-content-type-options': 'nosniff',
             },
           });
