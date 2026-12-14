@@ -1019,6 +1019,7 @@ export function createMcpServerPlugin(options: McpServerPluginOptions = {}): Kin
           bundleCache: ctx.ports.bundleCache,
           clock: ctx.ports.clock,
           siteConfig: ctx.siteConfig,
+          mode,
         });
         const bundleRes = await bundleService.getBundle({ ifNoneMatch: null });
         if (bundleRes.status !== 'hit') {

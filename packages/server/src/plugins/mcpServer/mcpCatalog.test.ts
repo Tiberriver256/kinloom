@@ -457,7 +457,7 @@ describe('mcpCatalog tools, resources, prompts, and privacy redaction', () => {
     // search_places & search_sources
     expect((await executeMcpTool('search_places', {}, ctx)).isError).toBe(true);
     const placesRes = await executeMcpTool('search_places', { query: 'grand rapids' }, ctx);
-    expect((placesRes.payload as { items: Array<{ event_count: number }> }).items[0]?.event_count).toBe(2);
+    expect((placesRes.payload as { items: Array<{ event_count: number }> }).items[0]?.event_count).toBe(1);
 
     expect((await executeMcpTool('search_sources', {}, ctx)).isError).toBe(true);
     const sourcesRes = await executeMcpTool('search_sources', { query: '1900' }, ctx);
@@ -1033,5 +1033,345 @@ describe('mcpCatalog tools, resources, prompts, and privacy redaction', () => {
       );
       expect(blockedRev.payload).toEqual({ revisions: [] });
     }
+  });
+
+  it('scrubs living names in get_person, search_events, get_event, search_places, and redacts bundles passed to sibling plugins', async () => {
+    const baseSiteConfig = createSyntheticSiteConfig();
+    const siteConfig = {
+      ...baseSiteConfig,
+      privacy: { ...baseSiteConfig.privacy, stripLivingPortraits: false },
+    };
+    const deceased = createSyntheticHistoricalPerson({
+      id: 'per_deceased',
+      slug: 'sidney-jones',
+      full_name: 'Sidney Jones',
+      given_name: 'Sidney',
+      surname: 'Jones',
+      birth_edtf: '1875-04-12',
+      death_edtf: '1945-10-03',
+      has_primary_source: true,
+    });
+    const livingNamesake = createSyntheticLivingPerson({
+      id: 'per_living_namesake',
+      slug: 'sidney-jones-jr',
+      full_name: 'Sidney Jones',
+      given_name: 'Sidney',
+      surname: 'Jones',
+      alt_names: ['Sidney Jones Jr.'],
+    });
+    const living = createSyntheticLivingPerson({
+      id: 'per_living_pat',
+      slug: 'pat-livingmarker',
+      full_name: 'Pat LivingMarker',
+      given_name: 'Pat',
+      surname: 'LivingMarker',
+      alt_names: ['Patty LivingMarker'],
+    });
+
+    const place: Place = {
+      id: 'plc_homestead',
+      slug: 'cedar-valley',
+      name: 'Cedar Valley',
+      full_name: 'Cedar Valley, Michigan, USA',
+      place_type: 'town',
+      parent_id: null,
+      lat: 42.9634,
+      lng: -85.6681,
+      summary: 'Historic valley homestead preserved by Pat LivingMarker and Sidney Jones.',
+    };
+    const source: SourceRecord = {
+      id: 'src_deed_1898',
+      source_type: 'original',
+      citation: '1898 County Deed for Sidney Jones, held by Pat LivingMarker',
+      author: 'Pat LivingMarker',
+      repository: 'Collection of Patty LivingMarker',
+    };
+    const deceasedEvent = createSyntheticEvent({
+      id: 'evt_deceased',
+      event_kind: 'point_event',
+      category: 'migration',
+      title: 'Sidney Jones deed archived by Pat LivingMarker',
+      summary: 'Original deed for Sidney Jones digitized by Patty LivingMarker in Cedar Valley.',
+      place_id: place.id,
+      edtf_date: '1898-06-01',
+      participants: [{ person_id: deceased.id, role: 'principal' }],
+      sources: [
+        {
+          source_id: source.id,
+          confidence: 'high',
+          citation_detail: 'Photocopy provided by Pat LivingMarker for Sidney Jones',
+          scan_title: 'Deed scan from Patty LivingMarker',
+        },
+      ],
+    });
+    const livingEvent = createSyntheticEvent({
+      id: 'evt_living_gathering',
+      event_kind: 'point_event',
+      category: 'family',
+      title: 'Modern Gathering With Pat LivingMarker',
+      summary: 'Private gathering.',
+      place_id: place.id,
+      edtf_date: '2024-07-04',
+      participants: [
+        { person_id: deceased.id, role: 'other' },
+        { person_id: living.id, role: 'principal' },
+      ],
+    });
+    const deceasedNarrative: Narrative = {
+      id: 'nar_deceased',
+      slug: 'cedar-valley-notes',
+      title: 'Cedar Valley Notes from Pat LivingMarker',
+      summary: 'Summary mentioning Patty LivingMarker.',
+      body_md: 'Sidney Jones settled Cedar Valley; notes compiled by Pat LivingMarker.',
+      subject_person_id: deceased.id,
+      person_ids: [deceased.id],
+      place_ids: [place.id],
+      event_ids: [deceasedEvent.id],
+      source_ids: [source.id],
+    };
+    const livingNarrative: Narrative = {
+      id: 'nar_living',
+      slug: 'pat-bio',
+      title: 'Biography of Pat LivingMarker',
+      body_md: 'Private living biography.',
+      subject_person_id: living.id,
+      person_ids: [living.id],
+      place_ids: [],
+      event_ids: [],
+      source_ids: [],
+    };
+    const deceasedMedia: MediaItem = {
+      id: 'med_deceased_deed',
+      kind: 'document_scan',
+      caption: '1898 Deed scan donated by Pat LivingMarker',
+      person_id: deceased.id,
+      event_id: deceasedEvent.id,
+      file: 'media/deed-1898.jpg',
+    };
+    const livingMedia: MediaItem = {
+      id: 'med_living_photo',
+      kind: 'portrait',
+      caption: 'Portrait of Pat LivingMarker',
+      person_id: living.id,
+      file: 'media/pat.jpg',
+    };
+
+    const siblingPlugin: KinloomServerPlugin = {
+      id: 'privacy-audit',
+      name: 'Privacy Audit',
+      mcpTools: [
+        {
+          name: 'inspect_bundle',
+          description: 'Inspects bundle contents received by sibling tool',
+          requiredScope: 'archive:read',
+          privacy: 'deceased_only',
+          readOnly: true,
+          inputSchema: z.object({}),
+          execute: async (_input, toolCtx) => ({
+            mode: toolCtx.mode,
+            bundle_mode: toolCtx.bundle.meta.build_mode,
+            people_ids: toolCtx.bundle.people.map((p) => p.id),
+            people_names: toolCtx.bundle.people.map((p) => p.full_name),
+            event_ids: toolCtx.bundle.events.map((e) => e.id),
+            event_titles: toolCtx.bundle.events.map((e) => e.title),
+            event_summaries: toolCtx.bundle.events.map((e) => e.summary),
+            event_source_details: toolCtx.bundle.events.flatMap((e) =>
+              e.sources.map((s) => `${s.citation_detail ?? ''}|${s.scan_title ?? ''}`)
+            ),
+            place_summaries: toolCtx.bundle.places.map((p) => p.summary ?? ''),
+            kinship_count: toolCtx.bundle.kinship.length,
+            source_citations: toolCtx.bundle.sources.map((s) => `${s.citation}|${s.repository ?? ''}`),
+            narrative_ids: (toolCtx.bundle.narratives ?? []).map((n) => n.id),
+            narrative_bodies: (toolCtx.bundle.narratives ?? []).map(
+              (n) => `${n.title}|${n.summary ?? ''}|${n.body_md}`
+            ),
+            media_ids: (toolCtx.bundle.media ?? []).map((m) => m.id),
+            media_captions: (toolCtx.bundle.media ?? []).map((m) => m.caption ?? ''),
+            pronunciation_keys: Object.keys(toolCtx.bundle.pronunciations ?? {}),
+            uncited_entity_keys: toolCtx.bundle.meta.uncited_entity_keys ?? [],
+          }),
+        },
+      ],
+      mcpResources: [
+        {
+          uri: 'kinloom://audit/bundle',
+          name: 'Audit Bundle',
+          description: 'Serializes sibling resource bundle snapshot',
+          mimeType: 'application/json',
+          requiredScope: 'archive:read',
+          privacy: 'deceased_only',
+          read: async (toolCtx) =>
+            JSON.stringify({
+              people_ids: toolCtx.bundle.people.map((p) => p.id),
+              people_names: toolCtx.bundle.people.map((p) => p.full_name),
+              event_ids: toolCtx.bundle.events.map((e) => e.id),
+              narrative_ids: (toolCtx.bundle.narratives ?? []).map((n) => n.id),
+              media_ids: (toolCtx.bundle.media ?? []).map((m) => m.id),
+            }),
+        },
+      ],
+    };
+
+    for (const mode of ['private', 'public'] as const) {
+      const compiled = compileArchive({
+        mode,
+        referenceYear: 2026,
+        siteConfig,
+        people: [deceased, livingNamesake, living],
+        events: [deceasedEvent, livingEvent],
+        places: [place],
+        sources: [source],
+        media: [deceasedMedia, livingMedia],
+        narratives: [deceasedNarrative, livingNarrative],
+        kinship: [{ from: deceased.id, to: living.id, relation: 'parent' }],
+      });
+
+      const ctx: McpCatalogExecutionContext = {
+        bundle: {
+          ...compiled.bundle,
+          meta: {
+            ...compiled.bundle.meta,
+            uncited_entity_keys: [
+              `person:${deceased.id}`,
+              `person:${living.id}`,
+              `event:${livingEvent.id}`,
+              'invalid_key',
+            ],
+          },
+          pronunciations: {
+            [deceased.id]: { ipa: '/ˈsɪdni dʒoʊnz/', phonetic: 'SID-nee johnz' },
+            [living.id]: { ipa: '/pæt/', phonetic: 'pat' },
+          },
+        },
+        siteConfig,
+        mode,
+        origin: 'https://archive.example.org',
+        scope: 'archive:read',
+        listRevisions: async () => [],
+        siblingPlugins: [siblingPlugin],
+      };
+
+      // get_event scrubs title, summary, and source citation_detail / scan_title in private mode
+      const getEventRes = await executeMcpTool('get_event', { id: 'evt_deceased' }, ctx);
+      expect(getEventRes.isError).toBeUndefined();
+      const eventText = JSON.stringify(getEventRes.payload);
+      expect(eventText).toContain('Sidney Jones');
+      expect(eventText).toContain('Living');
+      if (mode === 'private') {
+        expect(eventText).not.toContain('Pat LivingMarker');
+        expect(eventText).not.toContain('Patty LivingMarker');
+      }
+
+      // get_event always refuses living-participant events in both modes
+      expect((await executeMcpTool('get_event', { id: 'evt_living_gathering' }, ctx)).isError).toBe(true);
+
+      // search_events excludes living-participant events and in private mode scrubs living names before matching
+      if (mode === 'private') {
+        const searchEventsLiving = await executeMcpTool('search_events', { query: 'Pat LivingMarker' }, ctx);
+        expect((searchEventsLiving.payload as { items: unknown[] }).items).toEqual([]);
+        const searchEventsAlt = await executeMcpTool('search_events', { query: 'Patty LivingMarker' }, ctx);
+        expect((searchEventsAlt.payload as { items: unknown[] }).items).toEqual([]);
+      }
+      const searchEventsDeceased = await executeMcpTool('search_events', { query: 'Cedar Valley' }, ctx);
+      const searchEventItems = (
+        searchEventsDeceased.payload as { items: Array<{ id: string; title: string }> }
+      ).items;
+      expect(searchEventItems.map((e) => e.id)).toEqual(['evt_deceased']);
+      expect(searchEventItems[0]?.title).toContain('Sidney Jones');
+      if (mode === 'private') {
+        expect(searchEventItems[0]?.title).not.toContain('Pat LivingMarker');
+      }
+
+      // get_person excludes living-participant events and scrubs event titles in private mode
+      const getPersonRes = await executeMcpTool('get_person', { id_or_slug: 'per_deceased' }, ctx);
+      expect(getPersonRes.isError).toBeUndefined();
+      const personEvents = (getPersonRes.payload as { events: Array<{ id: string; title: string }> }).events;
+      expect(personEvents.map((e) => e.id)).toEqual(['evt_deceased']);
+      expect(personEvents[0]?.title).toContain('Sidney Jones');
+      if (mode === 'private') {
+        expect(personEvents[0]?.title).not.toContain('Pat LivingMarker');
+      }
+
+      // search_places excludes living-participant events from event_count and scrubs place summary in private mode
+      if (mode === 'private') {
+        const searchPlacesLiving = await executeMcpTool('search_places', { query: 'Pat LivingMarker' }, ctx);
+        expect((searchPlacesLiving.payload as { items: unknown[] }).items).toEqual([]);
+      }
+      const searchPlacesOk = await executeMcpTool('search_places', { query: 'Cedar Valley' }, ctx);
+      const placeItems = (searchPlacesOk.payload as { items: Array<{ id: string; event_count: number }> })
+        .items;
+      expect(placeItems).toHaveLength(1);
+      expect(placeItems[0]?.id).toBe('plc_homestead');
+      expect(placeItems[0]?.event_count).toBe(1);
+
+      // Sibling tool receives a deceased-only redacted bundle
+      const siblingToolRes = await executeMcpTool('privacy_audit_inspect_bundle', {}, ctx);
+      expect(siblingToolRes.isError).toBeUndefined();
+      const siblingPayload = siblingToolRes.payload as {
+        bundle_mode: string;
+        people_ids: string[];
+        people_names: string[];
+        event_ids: string[];
+        kinship_count: number;
+        narrative_ids: string[];
+        media_ids: string[];
+        pronunciation_keys: string[];
+        uncited_entity_keys: string[];
+      };
+      expect(siblingPayload.bundle_mode).toBe('public');
+      expect(siblingPayload.people_ids).toEqual(['per_deceased']);
+      expect(siblingPayload.people_names).toEqual(['Sidney Jones']);
+      expect(siblingPayload.event_ids).toEqual(['evt_deceased']);
+      expect(siblingPayload.kinship_count).toBe(0);
+      expect(siblingPayload.media_ids).toEqual(['med_deceased_deed']);
+      expect(siblingPayload.pronunciation_keys).toEqual(['per_deceased']);
+      expect(siblingPayload.uncited_entity_keys).toEqual(['person:per_deceased']);
+      if (mode === 'private') {
+        expect(siblingPayload.narrative_ids).toEqual(['nar_deceased']);
+        const siblingJson = JSON.stringify(siblingPayload);
+        expect(siblingJson).not.toContain('Pat LivingMarker');
+        expect(siblingJson).not.toContain('Patty LivingMarker');
+        expect(siblingJson).not.toContain('Sidney Jones Jr.');
+      }
+
+      // Sibling resource receives a deceased-only redacted bundle
+      const siblingResourceRes = await readMcpResource('kinloom://audit/bundle', ctx);
+      expect(siblingResourceRes.found).toBe(true);
+      expect(siblingResourceRes.text).not.toContain('Pat LivingMarker');
+      expect(siblingResourceRes.text).not.toContain('per_living_pat');
+      expect(siblingResourceRes.text).not.toContain('evt_living_gathering');
+      if (mode === 'private') {
+        expect(siblingResourceRes.text).not.toContain('nar_living');
+      }
+      expect(siblingResourceRes.text).not.toContain('med_living_photo');
+      expect(siblingResourceRes.text).toContain('Sidney Jones');
+    }
+
+    // Zero-living-people bundle works cleanly without regressions
+    const deceasedOnlyCompiled = compileArchive({
+      mode: 'private',
+      referenceYear: 2026,
+      siteConfig,
+      people: [deceased],
+      events: [deceasedEvent],
+      places: [place],
+      sources: [source],
+      media: [deceasedMedia],
+      narratives: [deceasedNarrative],
+      kinship: [],
+    });
+    const zeroLivingCtx: McpCatalogExecutionContext = {
+      bundle: deceasedOnlyCompiled.bundle,
+      siteConfig,
+      mode: 'private',
+      origin: 'https://archive.example.org',
+      scope: 'archive:read',
+      listRevisions: async () => [],
+      siblingPlugins: [siblingPlugin],
+    };
+    const zeroLivingEvent = await executeMcpTool('get_event', { id: 'evt_deceased' }, zeroLivingCtx);
+    expect(zeroLivingEvent.isError).toBeUndefined();
+    const zeroLivingSibling = await executeMcpTool('privacy_audit_inspect_bundle', {}, zeroLivingCtx);
+    expect((zeroLivingSibling.payload as { people_ids: string[] }).people_ids).toEqual(['per_deceased']);
   });
 });
