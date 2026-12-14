@@ -7,6 +7,11 @@ export {
 } from './palettes.js';
 export { preparePrintArchive } from './preparePrintArchive.js';
 export { getArchivalWallPrintPresetMeta, renderArchivalWallPrint } from './renderWallPrintSvg.js';
+export {
+  buildEmbeddedFontFaceCss,
+  type EmbeddedWallPrintFontFace,
+  embedWallPrintFontsInSvg,
+} from './svgHelpers.js';
 export type {
   ArchivalWallPrintOptions,
   ArchivalWallPrintPalette,

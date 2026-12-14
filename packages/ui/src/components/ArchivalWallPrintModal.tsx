@@ -7,7 +7,7 @@ import type {
 } from '@kinloom/core';
 import { getArchivalWallPrintPresetMeta, preparePrintArchive, renderArchivalWallPrint } from '@kinloom/core';
 import type React from 'react';
-import { useCallback, useId, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { useDialogFocusTrap } from '../hooks/useDialogFocusTrap.js';
 import { cx } from '../lib/cx.js';
 import overlayStyles from '../styles/Overlays.module.css';
@@ -17,11 +17,13 @@ import { WallPrintSidebar } from './wallPrint/WallPrintSidebar.js';
 import { WALL_PRINT_ZOOM_STEPS, WallPrintStage } from './wallPrint/WallPrintStage.js';
 import {
   openWallPrintPdfWindow,
+  preloadWallPrintFonts,
   REDACTED_NAME_RE,
   rasterizeSvgToPng,
   resolveArchivalAssetUrl,
   triggerBlobDownload,
   useWallPrintMediaInlining,
+  withWallPrintEmbeddedSvg,
 } from './wallPrint/wallPrintExport.js';
 
 export { resolveArchivalAssetUrl };
@@ -212,6 +214,12 @@ export const ArchivalWallPrintModal: React.FC<ArchivalWallPrintModalProps> = ({
     baseUrl,
   });
 
+  useEffect(() => {
+    if (open) {
+      preloadWallPrintFonts();
+    }
+  }, [open]);
+
   const branchLabels = useMemo(() => {
     const map: Record<string, string> = {};
     for (const b of branches) {
@@ -293,8 +301,11 @@ export const ArchivalWallPrintModal: React.FC<ArchivalWallPrintModalProps> = ({
       return;
     }
     const filename = buildExportFilename('svg');
-    triggerBlobDownload(new Blob([printResult.svg], { type: 'image/svg+xml;charset=utf-8' }), filename);
-    setExportStatus(`Downloaded ${filename} (${printResult.physicalSizeLabel}).`);
+    const physicalSizeLabel = printResult.physicalSizeLabel;
+    withWallPrintEmbeddedSvg(printResult.svg, (embeddedSvg) => {
+      triggerBlobDownload(new Blob([embeddedSvg], { type: 'image/svg+xml;charset=utf-8' }), filename);
+      setExportStatus(`Downloaded ${filename} (${physicalSizeLabel}).`);
+    });
   }, [printResult, buildExportFilename]);
 
   const handleDownloadPng = useCallback((): void => {
@@ -303,15 +314,19 @@ export const ArchivalWallPrintModal: React.FC<ArchivalWallPrintModalProps> = ({
     }
     setExportingPng(true);
     setExportStatus('Rendering high-resolution PNG…');
-    rasterizeSvgToPng({
-      svg: printResult.svg,
-      widthPx: printResult.widthPx,
-      heightPx: printResult.heightPx,
-      filename: buildExportFilename('png'),
-      onFinish: (status) => {
-        setExportingPng(false);
-        setExportStatus(status);
-      },
+    const { widthPx, heightPx } = printResult;
+    const filename = buildExportFilename('png');
+    withWallPrintEmbeddedSvg(printResult.svg, (embeddedSvg) => {
+      rasterizeSvgToPng({
+        svg: embeddedSvg,
+        widthPx,
+        heightPx,
+        filename,
+        onFinish: (status) => {
+          setExportingPng(false);
+          setExportStatus(status);
+        },
+      });
     });
   }, [printResult, exportingPng, buildExportFilename]);
 

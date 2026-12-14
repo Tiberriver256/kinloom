@@ -769,7 +769,7 @@
   }
 
   .person-header-actions {
-    gap: 2px 12px;
+    gap: 0 6px;
     width: 100%;
   }
 
@@ -777,9 +777,14 @@
     display: inline-flex;
     align-items: center;
     min-height: var(--control-height-touch);
-    padding: 4px 2px;
+    padding: 4px 0;
     font-size: var(--text-xs);
     white-space: nowrap;
+  }
+
+  .person-header-actions :global(.pill-btn) {
+    padding-inline: 8px;
+    font-size: var(--text-xs);
   }
 
   /* Keep button action affordance visually distinct from underlined navigation links */
