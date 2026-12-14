@@ -10,6 +10,9 @@ import { formatKinshipPersonOption, type ResolvedKinshipPreset } from './kinship
 
 export interface KinshipSelectorCardProps {
   readonly selectableCount: number;
+  readonly filterExpanded: boolean;
+  readonly filterPanelId: string;
+  readonly filterInputRef: React.RefObject<HTMLInputElement | null>;
   readonly personFilter: string;
   readonly normalizedFilter: string;
   readonly filteredCount: number;
@@ -23,6 +26,9 @@ export interface KinshipSelectorCardProps {
 
 export const KinshipSelectorCard: React.FC<KinshipSelectorCardProps> = ({
   selectableCount,
+  filterExpanded,
+  filterPanelId,
+  filterInputRef,
   personFilter,
   normalizedFilter,
   filteredCount,
@@ -33,7 +39,7 @@ export const KinshipSelectorCard: React.FC<KinshipSelectorCardProps> = ({
   onPersonFilterChange,
   onSyncPair,
 }) => {
-  const showSearch = selectableCount > 12;
+  const showSearch = selectableCount > 12 && (filterExpanded || Boolean(normalizedFilter));
   const trimmedFilter = personFilter.trim();
   const statusText =
     filteredCount === 0
@@ -43,8 +49,9 @@ export const KinshipSelectorCard: React.FC<KinshipSelectorCardProps> = ({
   return (
     <section className={cx(kinshipStyles, 'kinship-selector-card print-hide')}>
       {showSearch && (
-        <div className={cx(kinshipStyles, 'kinship-search-row')}>
+        <div id={filterPanelId} className={cx(kinshipStyles, 'kinship-search-row')}>
           <input
+            ref={filterInputRef}
             type="search"
             spellCheck={false}
             autoComplete="off"

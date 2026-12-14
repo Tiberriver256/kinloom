@@ -268,12 +268,33 @@ describe('KinshipPage URL persistence, relative filter, and edge states', () => 
     );
     expect(treeHighlightLink?.textContent).toBe('Highlight Path in Tree\u00A0→');
 
-    // Search input renders for > 12 people with spellCheck={false}
+    // Duplicate banner actions (Share, Family Tree, Migration Map) are absent from .kinship-banner
+    const banner = container.querySelector('section[class*="kinship-banner"]');
+    expect(banner).not.toBeNull();
+    expect(banner?.querySelector('[class*="kinship-banner-links"]')).toBeNull();
+    expect(banner?.querySelector('[data-testid="share-page-btn"]')).toBeNull();
+    expect(banner?.querySelector('a[href="/tree"]')).toBeNull();
+    expect(banner?.querySelector('a[href="/map"]')).toBeNull();
+
+    // Filter toggle renders for > 12 people and starts collapsed
+    const filterToggleBtn = banner?.querySelector<HTMLButtonElement>('button[aria-expanded]');
+    expect(filterToggleBtn).not.toBeNull();
+    expect(filterToggleBtn?.textContent?.trim()).toBe('Filter');
+    expect(filterToggleBtn?.getAttribute('aria-expanded')).toBe('false');
+    expect(filterToggleBtn?.getAttribute('aria-controls')).toBe('kinship-relative-filter');
+    expect(container.querySelector('input[aria-label="Filter relatives by name or year"]')).toBeNull();
+
+    // Clicking Filter opens and focuses the search input with spellCheck={false}
+    act(() => {
+      filterToggleBtn?.click();
+    });
+    expect(filterToggleBtn?.getAttribute('aria-expanded')).toBe('true');
     const searchInput = container.querySelector<HTMLInputElement>(
       'input[aria-label="Filter relatives by name or year"]'
     );
     expect(searchInput).not.toBeNull();
     expect(searchInput?.getAttribute('spellcheck')).toBe('false');
+    expect(document.activeElement).toBe(searchInput);
 
     // Consistent sentence-case DOM stat labels (styled uppercase via CSS) for screen readers
     expect(container.textContent).toContain('Kinship distance');
@@ -294,6 +315,15 @@ describe('KinshipPage URL persistence, relative filter, and edge states', () => 
       });
     }
     expect(searchInput?.value).toBe('Outsider');
+
+    // Clicking Filter while a query is active keeps the search row open and focuses the input
+    act(() => {
+      filterToggleBtn?.click();
+    });
+    expect(filterToggleBtn?.getAttribute('aria-expanded')).toBe('true');
+    expect(container.querySelector('input[aria-label="Filter relatives by name or year"]')).not.toBeNull();
+    expect(document.activeElement).toBe(searchInput);
+
     const selects = container.querySelectorAll<HTMLSelectElement>('select');
     expect(selects[0]?.value).toBe('per_thomas');
     expect(selects[1]?.value).toBe('per_abraham');
@@ -318,6 +348,13 @@ describe('KinshipPage URL persistence, relative filter, and edge states', () => 
       clearFilterBtn?.click();
     });
     expect(searchInput?.value).toBe('');
+
+    // Clicking Filter once cleared collapses the search row again
+    act(() => {
+      filterToggleBtn?.click();
+    });
+    expect(filterToggleBtn?.getAttribute('aria-expanded')).toBe('false');
+    expect(container.querySelector('input[aria-label="Filter relatives by name or year"]')).toBeNull();
 
     // Select Person A directly via dropdown (Sarah Lincoln) & Person B (Robert Todd Lincoln) -> V-topology MRCA & non-overlapping sparkline
     if (selects[0]) {
@@ -389,6 +426,57 @@ describe('KinshipPage URL persistence, relative filter, and edge states', () => 
       '/kinship?from=abraham-lincoln&to=john-outsider'
     );
     expect(container.textContent).toContain('No documented kinship path between');
+  });
+
+  it('omits both Filter toggle and search row when selectableCount is 12 or fewer', () => {
+    const siteConfig = parseKinloomConfig({
+      site: { title: 'Small Archive', familyName: 'Alder', gedcomSourceName: 'ALDER_SMALL' },
+    });
+    const smallPeople: Person[] = [
+      makePerson({
+        id: 'per_a',
+        slug: 'clara-alder',
+        full_name: 'Clara Alder',
+        birth_year: 1840,
+        death_year: 1905,
+      }),
+      makePerson({
+        id: 'per_b',
+        slug: 'henry-alder',
+        full_name: 'Henry Alder',
+        birth_year: 1865,
+        death_year: 1930,
+      }),
+    ];
+    const smallBundle: ArchiveBundle = {
+      meta: {
+        build_mode: 'public',
+        generated_at: '2026-01-01T00:00:00Z',
+        counts: { people: 2, living_redacted: 0, events: 0, residence_spans: 0, places: 0, sources: 0 },
+      },
+      people: smallPeople,
+      places: [],
+      events: [],
+      residence_spans: [],
+      place_ancestors: {},
+      sources: [],
+      kinship: [
+        { from: 'per_a', to: 'per_b', relation: 'parent' },
+        { from: 'per_b', to: 'per_a', relation: 'child' },
+      ],
+      narratives: [],
+      media: [],
+    };
+    const container = mountElement(
+      <MemoryRouter initialEntries={['/kinship']}>
+        <ArchiveProvider siteConfig={siteConfig} initialBundle={smallBundle}>
+          <KinshipPage />
+        </ArchiveProvider>
+      </MemoryRouter>
+    );
+    const banner = container.querySelector('section[class*="kinship-banner"]');
+    expect(banner?.querySelector('button[aria-expanded]')).toBeNull();
+    expect(container.querySelector('input[aria-label="Filter relatives by name or year"]')).toBeNull();
   });
 
   it('renders empty archive notice gracefully when fewer than two people exist', () => {

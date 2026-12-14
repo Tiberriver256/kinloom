@@ -69,27 +69,59 @@
 }
 
 .kinship-page {
-  padding-top: 10px;
+  padding-top: 8px;
 }
 
 .kinship-banner {
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px 16px;
   padding-bottom: 8px;
-  margin-bottom: 10px;
+  margin-bottom: 8px;
+}
+
+.kinship-banner-copy {
+  min-width: 0;
 }
 
 .kinship-banner h1 {
-  margin-bottom: 4px;
+  font-size: var(--text-2xl);
+  margin-bottom: 2px;
   text-wrap: balance;
 }
 
 .kinship-banner p {
+  font-size: var(--text-sm);
   text-wrap: pretty;
 }
 
-.kinship-banner-links {
-  display: flex;
+button.kinship-filter-toggle-btn {
+  display: inline-flex;
+  align-items: center;
   gap: 6px;
-  flex-wrap: wrap;
+  flex-shrink: 0;
+  min-height: var(--control-height-sm);
+  padding: 4px 12px;
+  background: var(--surface-card);
+  border: var(--border-width-thin) solid var(--border-control);
+  border-radius: var(--radius-control);
+  color: var(--text-primary);
+  font-family: var(--font-ui);
+  font-size: var(--text-xs);
+  font-weight: 500;
+  touch-action: manipulation;
+  transition:
+    background-color 120ms ease-out,
+    border-color 120ms ease-out,
+    color 120ms ease-out,
+    transform 100ms ease-out;
+}
+
+button.kinship-filter-toggle-btn:global(.is-open),
+button.kinship-filter-toggle-btn:global(.is-active) {
+  background: var(--surface-subtle);
+  border-color: var(--accent-primary);
+  color: var(--surface-header);
 }
 
 .kinship-empty-action-btn {
@@ -102,7 +134,7 @@
   border: none;
   border-bottom: 1px solid var(--border-decorative);
   border-radius: 0;
-  padding: 0 0 10px;
+  padding: 0 0 8px;
   margin-bottom: 10px;
 }
 
@@ -161,14 +193,14 @@ button.kinship-search-clear-btn {
 .kinship-selector-grid {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
-  gap: 14px;
+  gap: 12px;
   align-items: end;
 }
 
 .kinship-field {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 3px;
   min-width: 0;
 }
 
@@ -192,6 +224,7 @@ button.kinship-swap-btn {
     transform 100ms ease-out;
 }
 
+button.kinship-filter-toggle-btn:active:not(:disabled),
 button.kinship-swap-btn:active:not(:disabled),
 button.kinship-search-clear-btn:active:not(:disabled),
 .kinship-examples-bar :global(.pill-btn):active:not(:disabled),
@@ -201,6 +234,7 @@ a.kinship-shared-place-chip:active {
   transform: scale(0.97);
 }
 
+button.kinship-filter-toggle-btn:focus-visible,
 .kinship-field select:focus-visible,
 button.kinship-swap-btn:focus-visible,
 button.kinship-search-clear-btn:focus-visible,
@@ -624,8 +658,11 @@ a.kinship-shared-place-chip {
     color: var(--surface-header);
   }
 
+  button.kinship-filter-toggle-btn:hover,
   button.kinship-search-clear-btn:hover {
     background: var(--surface-linen);
+    border-color: var(--surface-header);
+    color: var(--surface-header);
   }
 }
 
@@ -648,6 +685,7 @@ a.kinship-shared-place-chip {
   }
 
   .kinship-search-input,
+  button.kinship-filter-toggle-btn,
   button.kinship-search-clear-btn,
   button.kinship-swap-btn,
   .kinship-node-pill,
@@ -657,6 +695,7 @@ a.kinship-shared-place-chip {
     transition: none;
   }
 
+  button.kinship-filter-toggle-btn:active:not(:disabled),
   button.kinship-swap-btn:active:not(:disabled),
   button.kinship-search-clear-btn:active:not(:disabled),
   .kinship-examples-bar :global(.pill-btn):active:not(:disabled),
@@ -674,16 +713,31 @@ a.kinship-shared-place-chip {
 
 /* Responsive overrides */
 
+@media (max-width: 960px) {
+  .kinship-banner {
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+  }
+}
+
 @media (max-width: 768px) {
   .kinship-banner {
     padding-bottom: 6px;
     margin-bottom: 8px;
-    gap: 6px;
+    gap: 6px 12px;
   }
 
-  .kinship-banner p,
-  .kinship-banner-links {
+  .kinship-banner h1 {
+    margin-bottom: 0;
+  }
+
+  .kinship-banner p {
     display: none;
+  }
+
+  button.kinship-filter-toggle-btn {
+    min-height: var(--control-height-touch);
+    padding: 0 12px;
   }
 
   :global(.empty-state-notice-action) :is(button, a).kinship-empty-action-btn,
@@ -694,12 +748,12 @@ a.kinship-shared-place-chip {
   }
 
   .kinship-selector-card {
-    padding: 0 0 10px;
-    margin-bottom: 10px;
+    padding: 0 0 8px;
+    margin-bottom: 8px;
   }
 
   .kinship-search-row {
-    margin-bottom: 8px;
+    margin-bottom: 6px;
   }
 
   .kinship-search-input {
@@ -715,8 +769,12 @@ a.kinship-shared-place-chip {
 
   .kinship-selector-grid {
     grid-template-columns: minmax(0, 1fr) auto;
-    gap: 6px 10px;
+    gap: 4px 8px;
     align-items: center;
+  }
+
+  .kinship-field {
+    gap: 2px;
   }
 
   .kinship-field-a {
@@ -738,7 +796,7 @@ a.kinship-shared-place-chip {
     grid-column: 2;
     grid-row: 1 / span 2;
     align-self: center;
-    margin-top: 20px;
+    margin-top: 16px;
     min-width: var(--control-height-touch);
     min-height: var(--control-height-touch);
     padding: 0 10px;
@@ -927,6 +985,7 @@ a.kinship-shared-place-chip {
 }
 
 @media print {
+  button.kinship-filter-toggle-btn,
   .kinship-selector-card,
   .kinship-examples-bar {
     display: none;
