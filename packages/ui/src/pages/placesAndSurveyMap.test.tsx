@@ -1282,3 +1282,157 @@ describe('Mobile polish R2-#04: county border hard rejection, anchored center la
     expect(badgeText?.getAttribute('text-anchor')).toBe('middle');
   });
 });
+
+describe('PlacePage inline utility Share, docked scope bar, compact pronunciation, and wiki capability gating', () => {
+  it('renders SharePageButton inline in .place-utility-actions without .wiki-action-bar, docks scope controls in .place-survey-stage, and renders compact inline pronunciation on static archives', () => {
+    const siteConfig = parseKinloomConfig({
+      site: { title: 'Alder Synthetic Archive', familyName: 'Alder', gedcomSourceName: 'ALDER_TEST' },
+    });
+    const { bundle } = compileArchive({
+      siteConfig,
+      mode: 'public',
+      places: [
+        makePlace({
+          id: 'pl_springfield',
+          slug: 'springfield',
+          name: 'Springfield',
+          full_name: 'Springfield, Sangamon County, Illinois, USA',
+          lat: 39.78,
+          lng: -89.65,
+          pronunciation: {
+            phonetic: 'SPRING-feeld',
+            ipa: '/ˈsprɪŋ.fiːld/',
+            language: 'en-US',
+          },
+        }),
+      ],
+      sources: [{ id: 'src_1', citation: '1860 Census', source_type: 'census', has_primary_source: true }],
+      people: [
+        {
+          id: 'per_a',
+          slug: 'clara-alder',
+          full_name: 'Clara Alder',
+          given_name: 'Clara',
+          surname: 'Alder',
+          alt_names: [],
+          sex: 'F',
+          is_living: false,
+          lineage_group: 'ancestor',
+          birth_edtf: '1835',
+          death_edtf: '1905',
+          portrait_url: null,
+        },
+      ],
+      events: [
+        {
+          id: 'evt_1850',
+          title: 'Residence',
+          summary: 'Lived in Springfield.',
+          event_kind: 'residence_anchor',
+          scope: 'family',
+          edtf_date: '1850',
+          place_id: 'pl_springfield',
+          participants: [{ person_id: 'per_a', role: 'head' }],
+          sources: [{ source_id: 'src_1', confidence: 'high' }],
+        },
+      ],
+      kinship: [],
+    });
+
+    const pageEl = mountEl(
+      <MemoryRouter initialEntries={['/place/springfield']}>
+        <ArchiveProvider siteConfig={siteConfig} initialBundle={bundle}>
+          <Routes>
+            <Route path="/place/:slug" element={<PlacePage />} />
+          </Routes>
+        </ArchiveProvider>
+      </MemoryRouter>
+    );
+
+    // Empty-wiki action bar must not render in static mode
+    expect(pageEl.querySelector('[class*="wiki-action-bar"]')).toBeNull();
+
+    // SharePageButton renders inline inside .place-utility-actions
+    const utilityActions = pageEl.querySelector('[class*="place-utility-actions"]');
+    expect(utilityActions).not.toBeNull();
+    const shareBtn = utilityActions?.querySelector('[data-testid="share-page-btn"]');
+    expect(shareBtn).not.toBeNull();
+    expect(shareBtn?.getAttribute('aria-label')).toBe('Share Springfield, Sangamon County, Illinois, USA');
+
+    // Scope bar is docked inside .place-survey-stage directly above the survey map, not inside .place-header-top
+    const headerTop = pageEl.querySelector('[class*="place-header-top"]');
+    expect(headerTop?.querySelector('[class*="place-scope-bar"]')).toBeNull();
+    const surveyStage = pageEl.querySelector('[class*="place-survey-stage"]');
+    expect(surveyStage).not.toBeNull();
+    const dockedScopeBar = surveyStage?.querySelector('[class*="place-scope-bar"]');
+    expect(dockedScopeBar).not.toBeNull();
+    const mapSvg = surveyStage?.querySelector('.local-survey-svg');
+    expect(mapSvg).not.toBeNull();
+    expect(
+      dockedScopeBar &&
+        mapSvg &&
+        Boolean(dockedScopeBar.compareDocumentPosition(mapSvg) & Node.DOCUMENT_POSITION_FOLLOWING)
+    ).toBe(true);
+
+    // Pronunciation renders compact inline inside .place-header-meta beside .place-front-door-summary
+    const headerMeta = pageEl.querySelector('[class*="place-header-meta"]');
+    expect(headerMeta).not.toBeNull();
+    expect(headerMeta?.querySelector('[class*="place-front-door-summary"]')).not.toBeNull();
+    const pronBadge = headerMeta?.querySelector('[class*="pronunciation-badge"]');
+    expect(pronBadge).not.toBeNull();
+    expect(pronBadge?.className).toContain('is-compact');
+  });
+
+  it('suppresses the inline header Share button and renders WikiActionBar when wiki capabilities are enabled', async () => {
+    const siteConfig = parseKinloomConfig({
+      site: { title: 'Alder Synthetic Archive', familyName: 'Alder', gedcomSourceName: 'ALDER_TEST' },
+    });
+    const { bundle } = compileArchive({
+      siteConfig,
+      mode: 'public',
+      places: [
+        makePlace({
+          id: 'pl_springfield',
+          slug: 'springfield',
+          name: 'Springfield',
+          full_name: 'Springfield, Sangamon County, Illinois, USA',
+          lat: 39.78,
+          lng: -89.65,
+        }),
+      ],
+      sources: [],
+      people: [],
+      events: [],
+      kinship: [],
+    });
+
+    const pageEl = mountEl(
+      <MemoryRouter initialEntries={['/place/springfield']}>
+        <ArchiveProvider
+          siteConfig={siteConfig}
+          initialBundle={bundle}
+          capabilities={{ canEdit: true, hasRevisionHistory: true, hasTalk: true, canUploadMedia: false }}
+        >
+          <Routes>
+            <Route path="/place/:slug" element={<PlacePage />} />
+          </Routes>
+        </ArchiveProvider>
+      </MemoryRouter>
+    );
+
+    // Inline header Share button must be suppressed when wiki capabilities are enabled
+    const utilityActions = pageEl.querySelector('[class*="place-utility-actions"]');
+    expect(utilityActions).not.toBeNull();
+    expect(utilityActions?.querySelector('[data-testid="share-page-btn"]')).toBeNull();
+
+    // Wait for lazy-loaded WikiActionBar to resolve
+    for (let i = 0; i < 20 && !pageEl.querySelector('[class*="wiki-action-bar"]'); i++) {
+      await act(async () => {
+        await new Promise((r) => setTimeout(r, 15));
+      });
+    }
+    const wikiBar = pageEl.querySelector('[class*="wiki-action-bar"]');
+    expect(wikiBar).not.toBeNull();
+    expect(wikiBar?.querySelector('[data-testid="share-page-btn"]')).not.toBeNull();
+  });
+});
