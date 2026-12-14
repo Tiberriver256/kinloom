@@ -1034,15 +1034,36 @@ describe('BookPublishing serverPlugin behavioral edge cases and HTTP error contr
     );
     expect(signedMatch?.[0]).toBeDefined();
 
-    // Unauthenticated headless browser fetches signed URL -> 200 image/png!
+    // Unauthenticated headless browser fetches signed URL -> 200 image/png with media CSP!
     const imgRes = await server.fetch(new Request(signedMatch![0]));
     expect(imgRes.status).toBe(200);
     expect(imgRes.headers.get('content-type')).toBe('image/png');
+    expect(imgRes.headers.get('content-security-policy')).toBe("default-src 'none'; sandbox");
 
-    // Invalid token -> 401; missing key / non-image / traversal -> 404
+    // Extract portrait token
     const tokenPart = new URL(signedMatch![0]).pathname
       .slice(`${BOOK_PUBLISHING_MEDIA_ROUTE}/`.length)
       .split('/')[0]!;
+
+    // Swapping :storeKey on a valid key-scoped token -> 403
+    expect(
+      (
+        await server.fetch(
+          new Request(`https://archive.example${BOOK_PUBLISHING_MEDIA_ROUTE}/${tokenPart}/media/missing.png`)
+        )
+      ).status
+    ).toBe(403);
+    expect(
+      (
+        await server.fetch(
+          new Request(
+            `https://archive.example${BOOK_PUBLISHING_MEDIA_ROUTE}/${tokenPart}/sources/scan-1890.png`
+          )
+        )
+      ).status
+    ).toBe(403);
+
+    // Invalid token -> 401; bad prefix -> 404
     expect(
       (
         await server.fetch(
@@ -1050,22 +1071,6 @@ describe('BookPublishing serverPlugin behavioral edge cases and HTTP error contr
         )
       ).status
     ).toBe(401);
-    expect(
-      (
-        await server.fetch(
-          new Request(`https://archive.example${BOOK_PUBLISHING_MEDIA_ROUTE}/${tokenPart}/media/missing.png`)
-        )
-      ).status
-    ).toBe(404);
-    expect(
-      (
-        await server.fetch(
-          new Request(
-            `https://archive.example${BOOK_PUBLISHING_MEDIA_ROUTE}/${tokenPart}/media/not-image.txt`
-          )
-        )
-      ).status
-    ).toBe(404);
     expect(
       (
         await server.fetch(
@@ -1090,13 +1095,6 @@ describe('BookPublishing serverPlugin behavioral edge cases and HTTP error contr
       ).status
     ).toBe(401);
 
-    // Sources prefix with empty stored contentType infers image/png
-    const sourceRes = await server.fetch(
-      new Request(`https://archive.example${BOOK_PUBLISHING_MEDIA_ROUTE}/${tokenPart}/sources/scan-1890.png`)
-    );
-    expect(sourceRes.status).toBe(200);
-    expect(sourceRes.headers.get('content-type')).toBe('image/png');
-
     // Malformed percent-encoding -> 400; encoded path traversal -> 404
     expect(
       (
@@ -1115,7 +1113,7 @@ describe('BookPublishing serverPlugin behavioral edge cases and HTTP error contr
       ).status
     ).toBe(404);
 
-    // Valid HMAC with non-JSON or wrong purpose payload -> 401
+    // Valid HMAC with non-JSON, wrong purpose, missing key, missing object, or non-image -> 401/404
     const mediaKey = await crypto.subtle.importKey(
       'raw',
       new TextEncoder().encode('book-media-test-secret-0123456789:book-media'),
@@ -1128,10 +1126,30 @@ describe('BookPublishing serverPlugin behavioral edge cases and HTTP error contr
       const sigBuf = await crypto.subtle.sign('HMAC', mediaKey, new TextEncoder().encode(b64));
       return `${b64}.${Buffer.from(sigBuf).toString('base64url')}`;
     };
+    const nowExp = Date.parse(ports.clock.nowIso()) + 60_000;
     const badJsonMediaTok = await signMediaPayload('{bad-json');
     const wrongPurposeTok = await signMediaPayload(
-      JSON.stringify({ p: 'wrong-purpose', exp: Date.parse(ports.clock.nowIso()) + 60_000 })
+      JSON.stringify({ p: 'wrong-purpose', exp: nowExp, key: 'media/portrait-1890.png' })
     );
+    const unscopedTok = await signMediaPayload(JSON.stringify({ p: 'book-media', exp: nowExp }));
+    const missingKeyTok = await signMediaPayload(
+      JSON.stringify({ p: 'book-media', exp: nowExp, key: 'media/missing.png' })
+    );
+    const nonImageKeyTok = await signMediaPayload(
+      JSON.stringify({ p: 'book-media', exp: nowExp, key: 'media/not-image.txt' })
+    );
+    const sourceScanTok = await signMediaPayload(
+      JSON.stringify({ p: 'book-media', exp: nowExp, key: 'sources/scan-1890.png' })
+    );
+    // Sources prefix with its own scoped token and empty stored contentType infers image/png + media CSP
+    const sourceRes = await server.fetch(
+      new Request(
+        `https://archive.example${BOOK_PUBLISHING_MEDIA_ROUTE}/${sourceScanTok}/sources/scan-1890.png`
+      )
+    );
+    expect(sourceRes.status).toBe(200);
+    expect(sourceRes.headers.get('content-type')).toBe('image/png');
+    expect(sourceRes.headers.get('content-security-policy')).toBe("default-src 'none'; sandbox");
     expect(
       (
         await server.fetch(
@@ -1150,10 +1168,278 @@ describe('BookPublishing serverPlugin behavioral edge cases and HTTP error contr
         )
       ).status
     ).toBe(401);
+    expect(
+      (
+        await server.fetch(
+          new Request(
+            `https://archive.example${BOOK_PUBLISHING_MEDIA_ROUTE}/${unscopedTok}/media/portrait-1890.png`
+          )
+        )
+      ).status
+    ).toBe(401);
+    expect(
+      (
+        await server.fetch(
+          new Request(
+            `https://archive.example${BOOK_PUBLISHING_MEDIA_ROUTE}/${missingKeyTok}/media/missing.png`
+          )
+        )
+      ).status
+    ).toBe(404);
+    expect(
+      (
+        await server.fetch(
+          new Request(
+            `https://archive.example${BOOK_PUBLISHING_MEDIA_ROUTE}/${nonImageKeyTok}/media/not-image.txt`
+          )
+        )
+      ).status
+    ).toBe(404);
 
     // Expired token (>10m) -> 401
     (ports.clock as FixedClock).advanceMs(15 * 60 * 1000);
     expect((await server.fetch(new Request(signedMatch![0]))).status).toBe(401);
+  });
+
+  it('blocks key-swapped living portrait fetches, enforces living-person redaction, rejects SVG, and sets media CSP', async () => {
+    const baseConfig = makeSiteConfig();
+    const siteConfig = {
+      ...baseConfig,
+      privacy: { ...baseConfig.privacy, stripLivingPortraits: false },
+    };
+    const ports = createInMemoryServerPorts(siteConfig);
+    const adminCookie = await seedAdminAndPerson(ports);
+
+    const pngHeader = new Uint8Array([
+      0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52, 0x00,
+      0x00, 0x01, 0x90, 0x00, 0x00, 0x01, 0x2c, 0x08, 0x02, 0x00, 0x00, 0x00,
+    ]);
+    await ports.mediaStore.put({
+      key: 'media/deceased-canary.png',
+      body: pngHeader.buffer,
+      contentType: 'image/png',
+      sha256: asSha256Hex('a'.repeat(64)),
+    });
+    await ports.mediaStore.put({
+      key: 'media/living-canary.png',
+      body: pngHeader.buffer,
+      contentType: 'image/png',
+      sha256: asSha256Hex('b'.repeat(64)),
+    });
+    const svgBytes = new TextEncoder().encode('<svg xmlns="http://www.w3.org/2000/svg"><script/></svg>');
+    await ports.mediaStore.put({
+      key: 'media/unsafe-vector.svg',
+      body: svgBytes.buffer,
+      contentType: 'image/svg+xml',
+      sha256: asSha256Hex('c'.repeat(64)),
+    });
+
+    const seedRes = await ports.repository.commitAtomicMutations({
+      batch_id: null,
+      author: { author_id: 'admin@archive.example', author_name: 'Archive Admin', author_type: 'human' },
+      nowIso: ports.clock.nowIso(),
+      operations: [
+        {
+          action: 'create',
+          entity_type: 'person',
+          entity_id: 'per_deceased_canary',
+          expected_parent_revision_id: null,
+          summary: 'seed deceased canary person',
+          has_primary_source: true,
+          before_json: null,
+          after_json: {
+            id: 'per_deceased_canary',
+            slug: 'sidney-jones-1890',
+            full_name: 'Sidney Jones',
+            given_name: 'Sidney',
+            surname: 'Jones',
+            sex: 'F',
+            is_living: false,
+            lineage_group: 'Maternal',
+            birth_edtf: '1890',
+            death_edtf: '1965',
+            birth_year: 1890,
+            death_year: 1965,
+            portrait_url: '/media/deceased-canary.png',
+            alt_names: [],
+            event_count: 0,
+            media_count: 1,
+          },
+        },
+        {
+          action: 'create',
+          entity_type: 'person',
+          entity_id: 'per_living_canary',
+          expected_parent_revision_id: null,
+          summary: 'seed living canary person',
+          has_primary_source: true,
+          before_json: null,
+          after_json: {
+            id: 'per_living_canary',
+            slug: 'alex-garcia-1992',
+            full_name: 'Alex Garcia',
+            given_name: 'Alex',
+            surname: 'Garcia',
+            sex: 'U',
+            is_living: true,
+            lineage_group: 'Maternal',
+            birth_edtf: '1992',
+            death_edtf: '',
+            birth_year: 1992,
+            death_year: null,
+            portrait_url: '/media/living-canary.png',
+            alt_names: [],
+            event_count: 0,
+            media_count: 0,
+          },
+        },
+      ],
+    });
+    expect(seedRes.kind).toBe('committed');
+
+    const secret = 'book-media-policy-secret-0123456789';
+    const plugin = createBookPublishingServerPlugin({
+      pdfRenderer: createDeterministicPdfRenderer(),
+      artifactSigningSecret: secret,
+    });
+    const server = createKinloomServer({
+      siteConfig,
+      mode: 'private',
+      ports: { ...ports, plugins: [plugin] },
+      sessionSecret: SESSION_SECRET,
+    });
+
+    // 1. Compile a public book (includeLiving: false) to obtain a minted mediaToken
+    const compileRes = await server.fetch(
+      new Request(`https://archive.example${BOOK_PUBLISHING_COMPILE_ROUTE}`, {
+        method: 'POST',
+        headers: {
+          cookie: adminCookie,
+          origin: 'https://archive.example',
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify({
+          edition: 'public',
+          includeLiving: false,
+          allowLivingPortraits: false,
+          acknowledgeReviewFlags: true,
+        }),
+      })
+    );
+    expect(compileRes.status).toBe(200);
+    const { preview } = (await compileRes.json()) as { preview: { interior_html: string } };
+    const tokenMatch =
+      /\/api\/plugins\/book-publishing\/media\/([^/"'\s]+)\/media\/deceased-canary\.png/.exec(
+        preview.interior_html
+      );
+    expect(tokenMatch?.[1]).toBeDefined();
+    const mediaToken = tokenMatch?.[1] ?? '';
+
+    // Legitimate deceased portrait works with strict media CSP
+    const deceasedRes = await server.fetch(
+      new Request(
+        `https://archive.example${BOOK_PUBLISHING_MEDIA_ROUTE}/${mediaToken}/media/deceased-canary.png`
+      )
+    );
+    expect(deceasedRes.status).toBe(200);
+    expect(deceasedRes.headers.get('content-security-policy')).toBe("default-src 'none'; sandbox");
+
+    // 2. Swapping :storeKey to a living person's portrait is rejected with 403
+    const swappedLivingRes = await server.fetch(
+      new Request(
+        `https://archive.example${BOOK_PUBLISHING_MEDIA_ROUTE}/${mediaToken}/media/living-canary.png`
+      )
+    );
+    expect(swappedLivingRes.status).toBe(403);
+
+    // 3. Even a validly signed token for the living portrait with includeLiving: false fails closed with 404
+    const mediaKey = await crypto.subtle.importKey(
+      'raw',
+      new TextEncoder().encode(`${secret}:book-media`),
+      { name: 'HMAC', hash: 'SHA-256' },
+      false,
+      ['sign']
+    );
+    const signPayload = async (payload: Record<string, unknown>): Promise<string> => {
+      const b64 = Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url');
+      const sigBuf = await crypto.subtle.sign('HMAC', mediaKey, new TextEncoder().encode(b64));
+      return `${b64}.${Buffer.from(sigBuf).toString('base64url')}`;
+    };
+    const exp = Date.parse(ports.clock.nowIso()) + 60_000;
+
+    const livingPublicTok = await signPayload({
+      p: 'book-media',
+      exp,
+      key: 'media/living-canary.png',
+      includeLiving: false,
+    });
+    expect(
+      (
+        await server.fetch(
+          new Request(
+            `https://archive.example${BOOK_PUBLISHING_MEDIA_ROUTE}/${livingPublicTok}/media/living-canary.png`
+          )
+        )
+      ).status
+    ).toBe(404);
+
+    // 4. Private edition token (includeLiving: true) on a private archive with stripLivingPortraits: false
+    // serves its own scoped key (200) while still rejecting swapped keys (403)
+    const livingPrivateTok = await signPayload({
+      p: 'book-media',
+      exp,
+      key: 'media/living-canary.png',
+      includeLiving: true,
+    });
+    const allowedLivingRes = await server.fetch(
+      new Request(
+        `https://archive.example${BOOK_PUBLISHING_MEDIA_ROUTE}/${livingPrivateTok}/media/living-canary.png`
+      )
+    );
+    expect(allowedLivingRes.status).toBe(200);
+    expect(allowedLivingRes.headers.get('content-security-policy')).toBe("default-src 'none'; sandbox");
+    expect(
+      (
+        await server.fetch(
+          new Request(
+            `https://archive.example${BOOK_PUBLISHING_MEDIA_ROUTE}/${livingPrivateTok}/media/deceased-canary.png`
+          )
+        )
+      ).status
+    ).toBe(403);
+
+    // 5. Public archive mode always redacts living portraits even when token has includeLiving: true
+    const publicServer = createKinloomServer({
+      siteConfig,
+      mode: 'public',
+      ports: { ...ports, plugins: [plugin] },
+      sessionSecret: SESSION_SECRET,
+    });
+    expect(
+      (
+        await publicServer.fetch(
+          new Request(
+            `https://archive.example${BOOK_PUBLISHING_MEDIA_ROUTE}/${livingPrivateTok}/media/living-canary.png`
+          )
+        )
+      ).status
+    ).toBe(404);
+
+    // 6. SVG blobs are rejected with 404 even with a validly signed scoped token
+    const svgTok = await signPayload({
+      p: 'book-media',
+      exp,
+      key: 'media/unsafe-vector.svg',
+    });
+    expect(
+      (
+        await server.fetch(
+          new Request(
+            `https://archive.example${BOOK_PUBLISHING_MEDIA_ROUTE}/${svgTok}/media/unsafe-vector.svg`
+          )
+        )
+      ).status
+    ).toBe(404);
   });
 
   it('caches compiled book PDFs by content hash, serves fresh download URLs across expiry, and invalidates when archive content changes', async () => {

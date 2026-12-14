@@ -676,7 +676,10 @@ export function createKinloomServer(config: KinloomServerConfig): KinloomServer 
     async fetch(request: Request, fetchOptions?: KinloomServerFetchOptions): Promise<Response> {
       const url = new URL(request.url);
       const isSecure = isSecureRequestUrl(url);
-      const isMediaPath = url.pathname.startsWith('/media/') || url.pathname.startsWith('/sources/');
+      const isMediaPath =
+        url.pathname.startsWith('/media/') ||
+        url.pathname.startsWith('/sources/') ||
+        url.pathname.startsWith('/api/plugins/book-publishing/media/');
 
       const buildHeadRewriter = (principal: CallerPrincipal) => async (html: string) => {
         const tagsBlock = await resolveRouteHeadTagsBlock({
