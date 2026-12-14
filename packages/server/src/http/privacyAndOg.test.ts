@@ -11,6 +11,8 @@ import { describe, expect, it, vi } from 'vitest';
 import { createInMemoryServerPorts, InMemoryOgImageCache } from '../adapters/inMemory.js';
 import { createSharpOgImageRasterizer } from '../adapters/sharpOgRasterizer.js';
 import { sha256Hex } from '../crypto.js';
+import { InMemoryRecipesRepository } from '../plugins/recipes/inMemoryRecipesRepository.js';
+import { createRecipesServerPlugin } from '../plugins/recipes/serverPlugin.js';
 import {
   appendOgPreviewKeyToUrl,
   isWellFormedOgPreviewKey,
@@ -1508,5 +1510,623 @@ describe('portable /privacy, /og/*.png, and HTML head rewriting on createKinloom
         sessionSecret,
       })
     ).toBe(false);
+  });
+
+  it('rewrites HTML OG tags and renders 1200x630 PNG cards for stories, recipes, time, evidence, places, filtered explorer views, allowlisted filters, deleted entities, and living-name scrubbing', async () => {
+    const siteConfig = parseKinloomConfig({
+      schemaVersion: 1,
+      site: {
+        title: 'Alder Family Archive',
+        familyName: 'Alder',
+        gedcomSourceName: 'ALDER_ARCHIVE',
+        description: 'Synthetic test archive for full-route OG cards.',
+        footerCredit: 'Built with Kinloom',
+      },
+      brand: { dynamicOg: true },
+      branches: [{ id: 'alder', label: 'Alder' }],
+      privacy: { livingCutoffYears: 101, referenceYear: 2026 },
+    });
+    const ports = createInMemoryServerPorts(siteConfig);
+    await seedArchive(ports);
+
+    const martha: RawPerson = {
+      ...deceased,
+      id: 'per_martha_alder',
+      slug: 'martha-alder',
+      full_name: 'Martha Alder',
+      given_name: 'Martha',
+      sex: 'F',
+      birth_edtf: '1846',
+      death_edtf: '1924',
+    };
+    const deletedAncestor: RawPerson = {
+      ...deceased,
+      id: 'per_deleted_alder',
+      slug: 'deleted-alder',
+      full_name: 'Deleted Alder',
+      given_name: 'Deleted',
+    };
+    await ports.repository.commitAtomicMutations({
+      batch_id: null,
+      author: { author_id: 'seed', author_name: 'Seed', author_type: 'system_seed' },
+      nowIso: ports.clock.nowIso(),
+      operations: [
+        {
+          entity_type: 'person',
+          entity_id: martha.id,
+          slug: martha.slug,
+          action: 'create',
+          expected_parent_revision_id: null,
+          summary: 'Seed Martha Alder',
+          has_primary_source: true,
+          before_json: null,
+          after_json: toEntityPayload(martha),
+        },
+        {
+          entity_type: 'person',
+          entity_id: deletedAncestor.id,
+          slug: deletedAncestor.slug,
+          action: 'create',
+          expected_parent_revision_id: null,
+          summary: 'Seed Deleted Alder',
+          has_primary_source: true,
+          before_json: null,
+          after_json: toEntityPayload(deletedAncestor),
+        },
+      ],
+    });
+    const deletedHead = await ports.repository.getEntity('person', deletedAncestor.id);
+    await ports.repository.commitAtomicMutations({
+      batch_id: null,
+      author: { author_id: 'seed', author_name: 'Seed', author_type: 'system_seed' },
+      nowIso: ports.clock.nowIso(),
+      operations: [
+        {
+          entity_type: 'person',
+          entity_id: deletedAncestor.id,
+          slug: deletedAncestor.slug,
+          action: 'delete',
+          expected_parent_revision_id: deletedHead?.current_revision_id ?? null,
+          summary: 'Soft-delete test ancestor',
+          has_primary_source: false,
+          before_json: toEntityPayload(deletedAncestor),
+          after_json: null,
+        },
+      ],
+    });
+
+    const recipesRepo = new InMemoryRecipesRepository();
+    const deceasedRecipe = await recipesRepo.createRecipe({
+      id: 'rec_cardamom',
+      data: {
+        slug: 'cardamom-rolls',
+        title: 'Cardamom Farmhouse Rolls',
+        summary: 'Sweet yeast rolls baked for winter holidays.',
+        story_md: '',
+        ingredients: [{ id: 'ing_1', quantity: '4', unit: 'cups', item: 'flour', note: '', group: '' }],
+        steps: [{ id: 'stp_1', instruction: 'Bake until golden', note: '' }],
+        prep_minutes: 30,
+        cook_minutes: 20,
+        servings: '12 rolls',
+        course: 'bread',
+        tags: ['holiday'],
+        provenance_note: 'Copied from Martha ledger',
+        source_era: '1910s',
+        attributed_person_id: martha.id,
+      },
+      actor: { id: 'editor@archive.example.test', name: 'Editor' },
+      nowIso: ports.clock.nowIso(),
+    });
+    const pngSha = await sha256Hex(TINY_PNG_BYTES);
+    await ports.mediaStore.put({
+      key: 'plugins/recipes/rec_cardamom/pho_cover.png',
+      body: new Uint8Array(TINY_PNG_BYTES).buffer,
+      contentType: 'image/png',
+      sha256: pngSha,
+    });
+    await recipesRepo.addPhoto({
+      id: 'pho_cover',
+      recipe_id: deceasedRecipe.id,
+      r2_key: 'plugins/recipes/rec_cardamom/pho_cover.png',
+      mime_type: 'image/png',
+      size_bytes: TINY_PNG_BYTES.byteLength,
+      sha256: pngSha,
+      width: 1,
+      height: 1,
+      orientation: 1,
+      caption: 'Recipe card cover',
+      card_side: 'front',
+      sort_order: 0,
+      set_cover: true,
+      uploaded_by: { id: 'editor@archive.example.test', name: 'Editor' },
+      nowIso: ports.clock.nowIso(),
+    });
+
+    await recipesRepo.createRecipe({
+      id: 'rec_living',
+      data: {
+        slug: 'living-attributed-chili',
+        title: 'Family Chili',
+        summary: 'Test recipe attributed to a living person.',
+        story_md: '',
+        ingredients: [{ id: 'ing_2', quantity: '2', unit: 'cups', item: 'beans', note: '', group: '' }],
+        steps: [{ id: 'stp_2', instruction: 'Simmer', note: '' }],
+        prep_minutes: 15,
+        cook_minutes: 45,
+        servings: '6',
+        course: 'main',
+        tags: [],
+        provenance_note: '',
+        source_era: '',
+        attributed_person_id: living.id,
+      },
+      actor: { id: 'editor@archive.example.test', name: 'Editor' },
+      nowIso: ports.clock.nowIso(),
+    });
+
+    await recipesRepo.createRecipe({
+      id: 'rec_living_named',
+      data: {
+        slug: 'named-after-living',
+        title: 'Jordan Alder Sunday Pancakes',
+        summary: 'Made with Jordan Alder every autumn.',
+        story_md: '',
+        ingredients: [{ id: 'ing_3', quantity: '2', unit: 'cups', item: 'flour', note: '', group: '' }],
+        steps: [{ id: 'stp_3', instruction: 'Cook on griddle', note: '' }],
+        prep_minutes: 10,
+        cook_minutes: 15,
+        servings: '4',
+        course: 'breakfast',
+        tags: [],
+        provenance_note: '',
+        source_era: '',
+        attributed_person_id: null,
+      },
+      actor: { id: 'editor@archive.example.test', name: 'Editor' },
+      nowIso: ports.clock.nowIso(),
+    });
+
+    const recipesPlugin = createRecipesServerPlugin({ repository: recipesRepo });
+
+    const deceasedStoryJson = JSON.stringify({
+      schemaVersion: 1,
+      id: 'story_harbor',
+      slug: 'harbor-crossing',
+      personId: deceased.id,
+      title: 'The Harbor Crossing',
+      summary: 'How Arthur Alder settled on Lake Erie.',
+      format: 'scroll',
+      citations: [],
+      beats: [
+        { id: 'b1', key: 'k1', title: 'Arrival', body: 'Arrived in 1868.', caption: '1868', citationIds: [] },
+      ],
+    });
+    const livingStoryJson = JSON.stringify({
+      schemaVersion: 1,
+      id: 'story_living',
+      slug: 'jordan-modern-story',
+      personId: living.id,
+      title: 'Jordan Today',
+      summary: 'Private living person story.',
+      format: 'scroll',
+      citations: [],
+      beats: [{ id: 'b1', key: 'k1', title: 'Today', body: 'Living.', caption: '2026', citationIds: [] }],
+    });
+    const livingMentionStoryJson = JSON.stringify({
+      schemaVersion: 1,
+      id: 'story_living_mention',
+      slug: 'reunion-memories',
+      personId: deceased.id,
+      title: 'Reunion Notes for Arthur Alder',
+      summary: 'Recalled by Jordan Alder in 2024.',
+      format: 'scroll',
+      citations: [],
+      beats: [{ id: 'b1', key: 'k1', title: 'Note', body: 'Memory.', caption: '2024', citationIds: [] }],
+    });
+
+    const storyAssetHandler: AssetHandler = {
+      async fetch(request: Request): Promise<Response> {
+        const u = new URL(request.url);
+        if (u.pathname === '/stories/harbor-crossing.story.json') {
+          return new Response(deceasedStoryJson, {
+            status: 200,
+            headers: { 'content-type': 'application/json' },
+          });
+        }
+        if (u.pathname === '/stories/jordan-modern-story.story.json') {
+          return new Response(livingStoryJson, {
+            status: 200,
+            headers: { 'content-type': 'application/json' },
+          });
+        }
+        if (u.pathname === '/stories/reunion-memories.story.json') {
+          return new Response(livingMentionStoryJson, {
+            status: 200,
+            headers: { 'content-type': 'application/json' },
+          });
+        }
+        return createStubAssetHandler().fetch(request);
+      },
+    };
+
+    const sharpRasterizer = createSharpOgImageRasterizer();
+    const capturedSvgs: string[] = [];
+    const capturingRasterizer: OgImageRasterizer = {
+      async rasterizeSvgToPng(svg, opts) {
+        capturedSvgs.push(svg);
+        return sharpRasterizer.rasterizeSvgToPng(svg, opts);
+      },
+    };
+
+    function readPngDimensions(bytes: Uint8Array): { width: number; height: number } {
+      const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+      return { width: view.getUint32(16, false), height: view.getUint32(20, false) };
+    }
+
+    const publicServer = createKinloomServer({
+      siteConfig,
+      ports: {
+        ...ports,
+        assetHandler: storyAssetHandler,
+        ogImageRasterizer: capturingRasterizer,
+        plugins: [recipesPlugin],
+      },
+      sessionSecret,
+      mode: 'public',
+    });
+
+    // 1. HTML head rewriting for all shareable routes in public mode
+    const storyHtml = await (
+      await publicServer.fetch(new Request(`${origin}/stories/harbor-crossing`))
+    ).text();
+    expect(storyHtml).toContain('<title>The Harbor Crossing | Alder Family Archive</title>');
+    expect(storyHtml).toContain('property="og:type" content="article"');
+    expect(storyHtml).toContain(`property="og:image" content="${origin}/og/story/harbor-crossing.png"`);
+
+    const recipeHtml = await (
+      await publicServer.fetch(new Request(`${origin}/recipes/cardamom-rolls`))
+    ).text();
+    expect(recipeHtml).toContain('<title>Cardamom Farmhouse Rolls | Alder Family Archive</title>');
+    expect(recipeHtml).toContain('Martha Alder');
+    expect(recipeHtml).toContain(`property="og:image" content="${origin}/og/recipe/cardamom-rolls.png"`);
+
+    const timeHtml = await (
+      await publicServer.fetch(new Request(`${origin}/time?year=1920&utm_source=chat`))
+    ).text();
+    expect(timeHtml).toContain('<title>Historical Snapshot 1920 | Alder Family Archive</title>');
+    expect(timeHtml).toContain(`property="og:url" content="${origin}/time?year=1920"`);
+    expect(timeHtml).toContain(`property="og:image" content="${origin}/og/time.png?year=1920"`);
+    expect(timeHtml).not.toContain('utm_source');
+
+    // Spoofed branch & era query params are rejected and never echoed
+    const spoofedTreeHtml = await (
+      await publicServer.fetch(new Request(`${origin}/tree?branch=Spoofed+Notice`))
+    ).text();
+    expect(spoofedTreeHtml).toContain('<title>Family Tree | Alder Family Archive</title>');
+    expect(spoofedTreeHtml).toContain(`property="og:url" content="${origin}/tree"`);
+    expect(spoofedTreeHtml).not.toContain('Spoofed');
+
+    const spoofedTimeHtml = await (
+      await publicServer.fetch(new Request(`${origin}/time?era=Fake+Era+Text`))
+    ).text();
+    expect(spoofedTimeHtml).toContain('<title>Historical Snapshot | Alder Family Archive</title>');
+    expect(spoofedTimeHtml).toContain(`property="og:url" content="${origin}/time"`);
+    expect(spoofedTimeHtml).not.toContain('Fake');
+
+    // Soft-deleted entities never appear in OG metadata
+    const deletedPersonHtml = await (
+      await publicServer.fetch(new Request(`${origin}/person/${deletedAncestor.slug}`))
+    ).text();
+    expect(deletedPersonHtml).toContain('<title>Alder Family Archive</title>');
+    expect(deletedPersonHtml).not.toContain('Deleted Alder');
+
+    const evidenceHtml = await (
+      await publicServer.fetch(new Request(`${origin}/evidence?tab=sources`))
+    ).text();
+    expect(evidenceHtml).toContain('<title>Evidence Registry — Sources | Alder Family Archive</title>');
+    expect(evidenceHtml).toContain(`property="og:url" content="${origin}/evidence?tab=sources"`);
+    expect(evidenceHtml).toContain(`property="og:image" content="${origin}/og/evidence.png?tab=sources"`);
+
+    const placesHtml = await (await publicServer.fetch(new Request(`${origin}/places`))).text();
+    expect(placesHtml).toContain('<title>Places | Alder Family Archive</title>');
+    expect(placesHtml).toContain(`property="og:image" content="${origin}/og/places.png"`);
+
+    const kinshipHtml = await (
+      await publicServer.fetch(
+        new Request(`${origin}/kinship?from=${deceased.slug}&to=${martha.slug}&extra=ignore`)
+      )
+    ).text();
+    expect(kinshipHtml).toContain(
+      '<title>Arthur Alder &amp; Martha Alder — Kinship | Alder Family Archive</title>'
+    );
+    expect(kinshipHtml).toContain(
+      `property="og:url" content="${origin}/kinship?from=${deceased.slug}&amp;to=${martha.slug}"`
+    );
+    expect(kinshipHtml).not.toContain('extra=ignore');
+
+    const treeHtml = await (
+      await publicServer.fetch(new Request(`${origin}/tree?focus=${deceased.slug}&branch=alder`))
+    ).text();
+    expect(treeHtml).toContain('<title>Arthur Alder — Family Tree | Alder Family Archive</title>');
+    expect(treeHtml).toContain(
+      `property="og:url" content="${origin}/tree?focus=${deceased.slug}&amp;branch=alder"`
+    );
+    expect(treeHtml).toContain(
+      `property="og:image" content="${origin}/og/tree.png?focus=${deceased.slug}&amp;branch=alder"`
+    );
+
+    const mapHtml = await (
+      await publicServer.fetch(new Request(`${origin}/map?person=${deceased.slug}`))
+    ).text();
+    expect(mapHtml).toContain('<title>Arthur Alder — Migration Map | Alder Family Archive</title>');
+    expect(mapHtml).toContain(`property="og:url" content="${origin}/map?person=${deceased.slug}"`);
+    expect(mapHtml).toContain(`property="og:image" content="${origin}/og/map.png?person=${deceased.slug}"`);
+
+    // 2. Unmapped HTML route falls back to rewritten site-level OG tags with absolute og:image URL
+    const unmappedHtml = await (
+      await publicServer.fetch(new Request(`${origin}/some/unmapped/route?foo=bar`))
+    ).text();
+    expect(unmappedHtml).toContain('<title>Alder Family Archive</title>');
+    expect(unmappedHtml).toContain(`property="og:url" content="${origin}/some/unmapped/route"`);
+    expect(unmappedHtml).toContain(`property="og:image" content="${origin}/og/site.png"`);
+    expect(unmappedHtml).not.toContain('content="/og-default.png"');
+
+    // 3. Living-person redaction & name scrubbing across stories, recipes, kinship, tree, and map
+    const livingStoryHtml = await (
+      await publicServer.fetch(new Request(`${origin}/stories/jordan-modern-story`))
+    ).text();
+    expect(livingStoryHtml).toContain('<title>Alder Family Archive</title>');
+    expect(livingStoryHtml).not.toContain('Jordan');
+
+    const scrubbedStoryHtml = await (
+      await publicServer.fetch(new Request(`${origin}/stories/reunion-memories`))
+    ).text();
+    expect(scrubbedStoryHtml).toContain('Reunion Notes for Arthur Alder');
+    expect(scrubbedStoryHtml).not.toContain('Jordan Alder');
+
+    const livingRecipeHtml = await (
+      await publicServer.fetch(new Request(`${origin}/recipes/living-attributed-chili`))
+    ).text();
+    expect(livingRecipeHtml).toContain('<title>Family Recipes | Alder Family Archive</title>');
+    expect(livingRecipeHtml).not.toContain('Jordan');
+
+    const livingNamedRecipeHtml = await (
+      await publicServer.fetch(new Request(`${origin}/recipes/named-after-living`))
+    ).text();
+    expect(livingNamedRecipeHtml).toContain('<title>Family Recipes | Alder Family Archive</title>');
+    expect(livingNamedRecipeHtml).not.toContain('Jordan');
+
+    const livingKinshipHtml = await (
+      await publicServer.fetch(new Request(`${origin}/kinship?from=${deceased.slug}&to=${living.slug}`))
+    ).text();
+    expect(livingKinshipHtml).toContain('<title>Kinship Finder | Alder Family Archive</title>');
+    expect(livingKinshipHtml).toContain(`property="og:url" content="${origin}/kinship"`);
+    expect(livingKinshipHtml).not.toContain('Jordan');
+
+    const livingTreeHtml = await (
+      await publicServer.fetch(new Request(`${origin}/tree?focus=${living.slug}`))
+    ).text();
+    expect(livingTreeHtml).toContain('<title>Family Tree | Alder Family Archive</title>');
+    expect(livingTreeHtml).toContain(`property="og:url" content="${origin}/tree"`);
+    expect(livingTreeHtml).not.toContain('Jordan');
+
+    const livingMapHtml = await (
+      await publicServer.fetch(new Request(`${origin}/map?person=${living.slug}`))
+    ).text();
+    expect(livingMapHtml).toContain('<title>Migration Map | Alder Family Archive</title>');
+    expect(livingMapHtml).toContain(`property="og:url" content="${origin}/map"`);
+    expect(livingMapHtml).not.toContain('Jordan');
+
+    // 4. Dynamic 1200x630 PNG cards for all new endpoints and query states
+    for (const ogUrl of [
+      '/og/story/harbor-crossing.png',
+      '/og/recipe/cardamom-rolls.png',
+      '/og/time.png?year=1920',
+      '/og/evidence.png?tab=sources',
+      '/og/places.png',
+      `/og/kinship.png?from=${deceased.slug}&to=${martha.slug}`,
+      `/og/tree.png?focus=${deceased.slug}`,
+      `/og/map.png?person=${deceased.slug}`,
+    ]) {
+      const res = await publicServer.fetch(new Request(`${origin}${ogUrl}`));
+      expect(res.status).toBe(200);
+      expect(res.headers.get('content-type')).toBe('image/png');
+      const bytes = new Uint8Array(await res.arrayBuffer());
+      expect(hasPngMagicBytes(bytes)).toBe(true);
+      expect(readPngDimensions(bytes)).toEqual({ width: 1200, height: 630 });
+    }
+
+    // Recipe card embeds local cover photo vignette
+    const recipeSvg = capturedSvgs.find((s) => s.includes('Cardamom Farmhouse')) ?? '';
+    expect(recipeSvg).toContain('data:image/png;base64,');
+
+    // Living story, living-mention story, and living recipes never leak living names in PNG SVGs
+    const livingStoryPngRes = await publicServer.fetch(
+      new Request(`${origin}/og/story/jordan-modern-story.png`)
+    );
+    expect(livingStoryPngRes.status).toBe(200);
+    expect(capturedSvgs.at(-1)).not.toContain('Jordan');
+
+    const scrubbedStoryPngRes = await publicServer.fetch(
+      new Request(`${origin}/og/story/reunion-memories.png`)
+    );
+    expect(scrubbedStoryPngRes.status).toBe(200);
+    expect(capturedSvgs.at(-1)).not.toContain('Jordan Alder');
+
+    const livingRecipePngRes = await publicServer.fetch(
+      new Request(`${origin}/og/recipe/living-attributed-chili.png`)
+    );
+    expect(livingRecipePngRes.status).toBe(200);
+    expect(capturedSvgs.at(-1)).not.toContain('Jordan');
+    expect(capturedSvgs.at(-1)).not.toContain('data:image/png;base64,');
+
+    const livingNamedRecipePngRes = await publicServer.fetch(
+      new Request(`${origin}/og/recipe/named-after-living.png`)
+    );
+    expect(livingNamedRecipePngRes.status).toBe(200);
+    expect(capturedSvgs.at(-1)).not.toContain('Jordan');
+
+    // 5. Cache key normalization & bounded length: unrecognized query params & spoofed branch/era hit same cache key
+    const cacheKeysSeen: string[] = [];
+    const trackingBacking = new InMemoryOgImageCache();
+    const trackingCache: OgImageCache = {
+      async get(key, opts) {
+        cacheKeysSeen.push(key);
+        return trackingBacking.get(key, opts);
+      },
+      async put(key, bytes, opts) {
+        await trackingBacking.put(key, bytes, opts);
+      },
+    };
+    const cacheTestRes1 = await handleDynamicOgRequest({
+      pathname: '/og/kinship.png',
+      searchParams: new URLSearchParams(`from=${deceased.slug}&to=${martha.slug}&utm_source=abc`),
+      origin,
+      headOnly: false,
+      isSecure: true,
+      mode: 'public',
+      siteConfig,
+      repository: ports.repository,
+      ogImageCache: trackingCache,
+      ogImageRasterizer: {
+        async rasterizeSvgToPng() {
+          return TINY_PNG_BYTES;
+        },
+      },
+    });
+    const cacheTestRes2 = await handleDynamicOgRequest({
+      pathname: '/og/kinship.png',
+      searchParams: new URLSearchParams(`to=${martha.slug}&from=${deceased.slug}&noise=999`),
+      origin,
+      headOnly: false,
+      isSecure: true,
+      mode: 'public',
+      siteConfig,
+      repository: ports.repository,
+      ogImageCache: trackingCache,
+      ogImageRasterizer: {
+        async rasterizeSvgToPng() {
+          return TINY_PNG_BYTES;
+        },
+      },
+    });
+    expect(cacheTestRes1?.headers.get('x-kinloom-og-cache')).toBe('miss');
+    expect(cacheTestRes2?.headers.get('x-kinloom-og-cache')).toBe('hit');
+    expect(cacheKeysSeen[0]).toBe(cacheKeysSeen[1]);
+    expect((cacheKeysSeen[0] ?? '').length).toBeLessThan(100);
+
+    // Spoofed era/branch does not fork the cache key
+    const spoofedEraRes1 = await handleDynamicOgRequest({
+      pathname: '/og/time.png',
+      searchParams: new URLSearchParams('era=SpoofOne'),
+      origin,
+      headOnly: false,
+      isSecure: true,
+      mode: 'public',
+      siteConfig,
+      repository: ports.repository,
+      ogImageCache: trackingCache,
+      ogImageRasterizer: {
+        async rasterizeSvgToPng() {
+          return TINY_PNG_BYTES;
+        },
+      },
+    });
+    const spoofedEraRes2 = await handleDynamicOgRequest({
+      pathname: '/og/time.png',
+      searchParams: new URLSearchParams('era=SpoofTwo'),
+      origin,
+      headOnly: false,
+      isSecure: true,
+      mode: 'public',
+      siteConfig,
+      repository: ports.repository,
+      ogImageCache: trackingCache,
+      ogImageRasterizer: {
+        async rasterizeSvgToPng() {
+          return TINY_PNG_BYTES;
+        },
+      },
+    });
+    expect(spoofedEraRes1?.headers.get('x-kinloom-og-cache')).toBe('miss');
+    expect(spoofedEraRes2?.headers.get('x-kinloom-og-cache')).toBe('hit');
+
+    // 6. Recipe cover vignette falls back to vignette-free card when exceeding recommendedMaxBytes
+    const oversizedRecipePng = new Uint8Array(305 * 1024);
+    oversizedRecipePng.set(PNG_MAGIC, 0);
+    const recipeSvgs: string[] = [];
+    const recipeBudgetRes = await handleDynamicOgRequest({
+      pathname: '/og/recipe/cardamom-rolls.png',
+      origin,
+      headOnly: false,
+      isSecure: true,
+      mode: 'public',
+      siteConfig,
+      repository: ports.repository,
+      mediaStore: ports.mediaStore,
+      plugins: [recipesPlugin],
+      ports: { ...ports, plugins: [recipesPlugin] },
+      ogImageRasterizer: {
+        async rasterizeSvgToPng(svg) {
+          recipeSvgs.push(svg);
+          return svg.includes('<image ') ? oversizedRecipePng : TINY_PNG_BYTES;
+        },
+      },
+    });
+    expect(recipeBudgetRes?.status).toBe(200);
+    expect(recipeSvgs).toHaveLength(2);
+    expect(recipeSvgs[0]).toContain('<image ');
+    expect(recipeSvgs[1]).not.toContain('<image ');
+
+    // 7. Private mode fails closed for all new HTML routes and /og/*.png endpoints (even with valid unrelated ?og= key)
+    const privateSvgs: string[] = [];
+    const privateServer = createKinloomServer({
+      siteConfig,
+      ports: {
+        ...ports,
+        assetHandler: storyAssetHandler,
+        ogImageRasterizer: {
+          async rasterizeSvgToPng(svg) {
+            privateSvgs.push(svg);
+            return TINY_PNG_BYTES;
+          },
+        },
+        plugins: [recipesPlugin],
+      },
+      sessionSecret,
+      mode: 'private',
+    });
+
+    const privateTimeHtml = await (await privateServer.fetch(new Request(`${origin}/time?year=1920`))).text();
+    expect(privateTimeHtml).toContain('<title>Alder Family Archive</title>');
+    expect(privateTimeHtml).toContain(`property="og:url" content="${origin}/time"`);
+    expect(privateTimeHtml).toContain(`property="og:image" content="${origin}/og/site.png"`);
+    expect(privateTimeHtml).not.toContain('1920');
+
+    const treeKey = await signOgPreviewKey({ kind: 'tree' }, sessionSecret);
+    // Valid tree key renders generic tree card only and ignores ?focus= entity param
+    const keyedTreeRes = await privateServer.fetch(
+      new Request(`${origin}/og/tree.png?focus=${deceased.slug}&og=${treeKey}`)
+    );
+    expect(keyedTreeRes.status).toBe(200);
+    expect(privateSvgs.at(-1)).toContain('Family Tree');
+    expect(privateSvgs.at(-1)).not.toContain('Arthur Alder');
+
+    for (const gatedPath of [
+      '/og/story/harbor-crossing.png',
+      `/og/story/harbor-crossing.png?og=${treeKey}`,
+      '/og/recipe/cardamom-rolls.png',
+      `/og/recipe/cardamom-rolls.png?og=${treeKey}`,
+      '/og/time.png?year=1920',
+      `/og/time.png?year=1920&og=${treeKey}`,
+      '/og/evidence.png?tab=sources',
+      '/og/places.png',
+      `/og/kinship.png?from=${deceased.slug}&to=${martha.slug}`,
+      `/og/tree.png?focus=${deceased.slug}`,
+    ]) {
+      const res = await privateServer.fetch(new Request(`${origin}${gatedPath}`));
+      expect(res.status, gatedPath).toBe(403);
+      expect(res.headers.get('cache-control')).toBe(PRIVATE_OG_CACHE_CONTROL);
+    }
   });
 });

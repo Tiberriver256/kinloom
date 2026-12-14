@@ -1,11 +1,14 @@
 import {
+  type AssetHandler,
   type CallerPrincipal,
   type Clock,
-  type EntityReadStore,
   escapeXml,
+  isOgPersonRedacted,
   KINLOOM_OG_DIMENSIONS,
   type KinloomSiteConfig,
+  type OgRecipeMetadataInput,
   type OgRouteDescriptor,
+  type OgStoryMetadataInput,
   type Place,
   type RawPerson,
   type RouteOgMetadata,
@@ -14,15 +17,26 @@ import {
 } from '@kinloom/core';
 import { sanitizeNextPath } from '../services/authService.js';
 import {
+  lookupOgPersonEntity,
+  lookupOgPlaceEntity,
+  type OgEntityStore,
+  resolvePluginOgContentForRoute,
+  resolveSafeStoryForOg,
+  sanitizeOgBranchValue,
+  sanitizeOgEraValue,
+  sanitizeOgEvidenceTab,
+  sanitizeOgQueryValue,
+  sanitizeOgYearValue,
+} from './ogContentResolvers.js';
+import {
   appendOgPreviewKeyToUrl,
   isWellFormedOgPreviewKey,
-  lookupActivePersonForOg,
-  lookupActivePlaceForOg,
   OG_PREVIEW_QUERY_PARAM,
   resolveOgPreviewTargetForPath,
   signOgPreviewKey,
   verifyOgPreviewKey,
 } from './ogPreviewKey.js';
+import type { KinloomServerPlugin, KinloomServerPorts } from './pluginLifecycle.js';
 
 function isHtmlWhitespace(code: number): boolean {
   return code === 32 || code === 9 || code === 10 || code === 13 || code === 12;
@@ -236,7 +250,7 @@ function safeDecodeSegment(raw: string): string {
   }
 }
 
-export function parseOgHtmlRoute(pathname: string): OgRouteDescriptor | null {
+function normalizeCleanPathname(pathname: string): string {
   let clean = pathname;
   if (clean.length > 1) {
     let end = clean.length;
@@ -245,18 +259,80 @@ export function parseOgHtmlRoute(pathname: string): OgRouteDescriptor | null {
     }
     clean = clean.slice(0, end);
   }
+  return clean;
+}
+
+export function parseOgHtmlRoute(
+  pathname: string,
+  searchParams?: URLSearchParams,
+  siteConfig?: Pick<KinloomSiteConfig, 'branches' | 'migrationEras'>
+): OgRouteDescriptor | null {
+  const clean = normalizeCleanPathname(pathname);
 
   if (clean === '/' || clean === '') {
     return { kind: 'site' };
   }
   if (clean === '/tree') {
-    return { kind: 'tree' };
+    const focus = sanitizeOgQueryValue(searchParams?.get('focus'));
+    const branch = siteConfig
+      ? sanitizeOgBranchValue(searchParams?.get('branch'), siteConfig)
+      : sanitizeOgQueryValue(searchParams?.get('branch'));
+    return {
+      kind: 'tree',
+      ...(focus ? { focus } : {}),
+      ...(branch ? { branch } : {}),
+    };
   }
   if (clean === '/map') {
-    return { kind: 'map' };
+    const person = sanitizeOgQueryValue(searchParams?.get('person'));
+    const place = sanitizeOgQueryValue(searchParams?.get('place'));
+    const era = siteConfig
+      ? sanitizeOgEraValue(searchParams?.get('era'), siteConfig)
+      : sanitizeOgQueryValue(searchParams?.get('era'));
+    const year = sanitizeOgYearValue(searchParams?.get('year'));
+    return {
+      kind: 'map',
+      ...(person ? { person } : {}),
+      ...(place ? { place } : {}),
+      ...(era ? { era } : {}),
+      ...(year ? { year } : {}),
+    };
   }
   if (clean === '/kinship') {
-    return { kind: 'kinship' };
+    const from = sanitizeOgQueryValue(searchParams?.get('from'));
+    const to = sanitizeOgQueryValue(searchParams?.get('to'));
+    return {
+      kind: 'kinship',
+      ...(from ? { from } : {}),
+      ...(to ? { to } : {}),
+    };
+  }
+  if (clean === '/time') {
+    const year = sanitizeOgYearValue(searchParams?.get('year'));
+    const era = siteConfig
+      ? sanitizeOgEraValue(searchParams?.get('era'), siteConfig)
+      : sanitizeOgQueryValue(searchParams?.get('era'));
+    return {
+      kind: 'time',
+      ...(year ? { year } : {}),
+      ...(era ? { era } : {}),
+    };
+  }
+  if (clean === '/evidence') {
+    const tab = sanitizeOgEvidenceTab(searchParams?.get('tab'));
+    return {
+      kind: 'evidence',
+      ...(tab ? { tab } : {}),
+    };
+  }
+  if (clean === '/places') {
+    return { kind: 'places' };
+  }
+  if (clean === '/stories') {
+    return { kind: 'stories' };
+  }
+  if (clean === '/recipes') {
+    return { kind: 'recipes' };
   }
 
   const segments = clean.split('/').filter(Boolean);
@@ -266,8 +342,56 @@ export function parseOgHtmlRoute(pathname: string): OgRouteDescriptor | null {
   if (segments.length === 2 && segments[0] === 'place' && segments[1]) {
     return { kind: 'place', id: safeDecodeSegment(segments[1]) };
   }
+  if (segments.length === 2 && segments[0] === 'stories' && segments[1]) {
+    return { kind: 'story', slug: safeDecodeSegment(segments[1]) };
+  }
+  if (segments.length === 2 && segments[0] === 'recipes' && segments[1]) {
+    return { kind: 'recipe', slug: safeDecodeSegment(segments[1]) };
+  }
 
   return null;
+}
+
+function buildCanonicalQueryString(
+  route: OgRouteDescriptor,
+  redacted: boolean,
+  resolvedFlags?: {
+    readonly focusResolved?: boolean;
+    readonly mapPersonResolved?: boolean;
+    readonly mapPlaceResolved?: boolean;
+    readonly kinshipResolved?: boolean;
+  }
+): string {
+  const params = new URLSearchParams();
+  if (route.kind === 'kinship') {
+    if (!redacted && resolvedFlags?.kinshipResolved !== false) {
+      if (route.from) params.set('from', route.from);
+      if (route.to) params.set('to', route.to);
+    }
+  } else if (route.kind === 'tree') {
+    if (!redacted && route.focus && resolvedFlags?.focusResolved !== false) {
+      params.set('focus', route.focus);
+    }
+    if (route.branch) {
+      params.set('branch', route.branch);
+    }
+  } else if (route.kind === 'map') {
+    if (!redacted && route.person && resolvedFlags?.mapPersonResolved !== false) {
+      params.set('person', route.person);
+    }
+    if (!redacted) {
+      if (route.place && resolvedFlags?.mapPlaceResolved !== false) params.set('place', route.place);
+      if (route.era) params.set('era', route.era);
+      if (route.year) params.set('year', route.year);
+    }
+  } else if (route.kind === 'time') {
+    if (route.year) params.set('year', route.year);
+    if (route.era) params.set('era', route.era);
+  } else if (route.kind === 'evidence') {
+    if (route.tab) params.set('tab', route.tab);
+  }
+  const qs = params.toString();
+  return qs ? `?${qs}` : '';
 }
 
 export function renderRouteOgHeadTags(params: {
@@ -348,13 +472,24 @@ function resolveCanonicalOrigin(canonicalUrl: string | null, fallbackOrigin: str
   return fallbackOrigin;
 }
 
+/**
+ * Resolves the HTML `<head>` OG/Twitter tag block for an incoming HTML request.
+ * Preserves signed `?og=v1.<hmac>` private-archive preview keys and `/invite/:token?next=...`
+ * link-preview rewriting without redeeming invites, evaluates living-person privacy rules on
+ * raw person records, strips unrecognized or redacted query parameters from `og:url`, fails
+ * closed in private mode for unauthenticated callers, and falls back to site-level metadata
+ * with an absolute `og:image` URL for unmapped SPA routes.
+ */
 export async function resolveRouteHeadTagsBlock(params: {
   readonly url: URL;
   readonly mode: 'private' | 'public';
   readonly principal: CallerPrincipal;
   readonly siteConfig: KinloomSiteConfig;
-  readonly entityStore: Pick<EntityReadStore, 'getEntity' | 'getEntityBySlug'>;
+  readonly entityStore: OgEntityStore;
   readonly clock?: Clock | undefined;
+  readonly assetHandler?: AssetHandler | undefined;
+  readonly plugins?: readonly KinloomServerPlugin[] | undefined;
+  readonly ports?: KinloomServerPorts | undefined;
   readonly sessionSecret?: string | undefined;
   readonly previousSessionSecret?: string | undefined;
   readonly previewInvite?: ((token: string) => Promise<{ readonly status: string }>) | undefined;
@@ -366,16 +501,24 @@ export async function resolveRouteHeadTagsBlock(params: {
     siteConfig,
     entityStore,
     clock,
+    assetHandler,
+    plugins,
+    ports,
     sessionSecret,
     previousSessionSecret,
     previewInvite,
   } = params;
 
+  const cleanPath = normalizeCleanPathname(url.pathname);
+  if (cleanPath === '/privacy' || cleanPath === '/invite') {
+    return null;
+  }
+
   const spec = resolveBrandSpec(siteConfig);
   const canonicalOrigin = resolveCanonicalOrigin(spec.canonicalUrl, url.origin);
   const refYear = siteConfig.privacy.referenceYear ?? clock?.currentYear();
 
-  const segments = url.pathname.split('/').filter(Boolean);
+  const segments = cleanPath.split('/').filter(Boolean);
   if (segments.length === 2 && segments[0] === 'invite' && segments[1]) {
     if (!sessionSecret || !previewInvite) {
       return null;
@@ -414,17 +557,16 @@ export async function resolveRouteHeadTagsBlock(params: {
       absoluteImageUrl: buildAuthorizedOgImageUrl(canonicalOrigin, metadata.imagePath, ogKey),
     });
   }
-
-  const route = parseOgHtmlRoute(url.pathname);
-  if (!route) {
+  if (cleanPath.startsWith('/invite/')) {
     return null;
   }
 
+  const route = parseOgHtmlRoute(url.pathname, url.searchParams, siteConfig);
   const canReadEntities = mode === 'public' || hasPrivateArchiveViewerAccess(principal);
 
   if (!canReadEntities) {
     const rawOgKey = url.searchParams.get(OG_PREVIEW_QUERY_PARAM);
-    if (route.kind !== 'site' && sessionSecret && isWellFormedOgPreviewKey(rawOgKey)) {
+    if (route && route.kind !== 'site' && sessionSecret && isWellFormedOgPreviewKey(rawOgKey)) {
       const resolved = await resolveOgPreviewTargetForPath({
         pathname: url.pathname,
         entityStore,
@@ -470,13 +612,100 @@ export async function resolveRouteHeadTagsBlock(params: {
     });
   }
 
+  if (!route) {
+    const genericMeta = resolveRouteOgMetadata({
+      siteConfig,
+      route: { kind: 'site' },
+    });
+    return renderRouteOgHeadTags({
+      metadata: genericMeta,
+      siteName: spec.siteName,
+      canonicalUrl: `${canonicalOrigin}${url.pathname}`,
+      absoluteImageUrl: toAbsoluteOriginUrl(canonicalOrigin, genericMeta.imagePath),
+    });
+  }
+
   let person: RawPerson | null = null;
   let place: Place | null = null;
+  let focusPerson: RawPerson | null = null;
+  let fromPerson: RawPerson | null = null;
+  let toPerson: RawPerson | null = null;
+  let story: OgStoryMetadataInput | null = null;
+  let recipe: OgRecipeMetadataInput | null = null;
 
   if (route.kind === 'person' && route.id) {
-    person = await lookupActivePersonForOg(entityStore, route.id);
+    person = await lookupOgPersonEntity(entityStore, route.id);
   } else if (route.kind === 'place' && route.id) {
-    place = await lookupActivePlaceForOg(entityStore, route.id);
+    place = await lookupOgPlaceEntity(entityStore, route.id);
+  } else if (route.kind === 'tree' && route.focus) {
+    focusPerson = await lookupOgPersonEntity(entityStore, route.focus);
+  } else if (route.kind === 'kinship') {
+    if (route.from) {
+      fromPerson = await lookupOgPersonEntity(entityStore, route.from);
+    }
+    if (route.to) {
+      toPerson = await lookupOgPersonEntity(entityStore, route.to);
+    }
+  } else if (route.kind === 'map') {
+    if (route.person) {
+      person = await lookupOgPersonEntity(entityStore, route.person);
+    }
+    if (route.place) {
+      place = await lookupOgPlaceEntity(entityStore, route.place);
+    }
+  } else if (route.kind === 'story' && route.slug) {
+    const resolvedStory = await resolveSafeStoryForOg({
+      slug: route.slug,
+      assetHandler,
+      origin: url.origin,
+      entityStore,
+      siteConfig,
+      referenceYear: refYear,
+    });
+    if (resolvedStory.status === 'redacted') {
+      const genericMeta = resolveRouteOgMetadata({
+        siteConfig,
+        route: { kind: 'site' },
+      });
+      return renderRouteOgHeadTags({
+        metadata: { ...genericMeta, redacted: true },
+        siteName: spec.siteName,
+        canonicalUrl: `${canonicalOrigin}${url.pathname}`,
+        absoluteImageUrl: toAbsoluteOriginUrl(canonicalOrigin, genericMeta.imagePath),
+      });
+    }
+    if (resolvedStory.status === 'ok') {
+      story = resolvedStory.story;
+    }
+  } else if (route.kind === 'recipe' && route.slug) {
+    const resolvedRecipe = await resolvePluginOgContentForRoute({
+      kind: 'recipe',
+      slug: route.slug,
+      plugins,
+      ports,
+      siteConfig,
+      mode,
+      clock,
+    });
+    if (resolvedRecipe) {
+      let attributedPerson: RawPerson | null = null;
+      if (resolvedRecipe.attributedPersonId) {
+        attributedPerson = await lookupOgPersonEntity(entityStore, resolvedRecipe.attributedPersonId);
+      }
+      const extraRedacted = Boolean(
+        attributedPerson && isOgPersonRedacted(attributedPerson, siteConfig.privacy, refYear)
+      );
+      recipe = {
+        slug: route.slug,
+        title: resolvedRecipe.title,
+        summary: resolvedRecipe.summary,
+        attributedPersonName: extraRedacted ? null : resolvedRecipe.attributedPersonName,
+        attributedPerson,
+        attributedPersonRedacted: resolvedRecipe.attributedPersonRedacted || extraRedacted,
+        sourceEra: resolvedRecipe.sourceEra,
+        course: resolvedRecipe.course,
+      };
+    }
   }
 
   const metadata = resolveRouteOgMetadata({
@@ -484,13 +713,25 @@ export async function resolveRouteHeadTagsBlock(params: {
     route,
     person,
     place,
+    focusPerson,
+    fromPerson,
+    toPerson,
+    story,
+    recipe,
     ...(refYear !== undefined ? { referenceYear: refYear } : {}),
+  });
+
+  const canonicalQuery = buildCanonicalQueryString(route, metadata.redacted, {
+    focusResolved: Boolean(focusPerson),
+    mapPersonResolved: Boolean(person),
+    mapPlaceResolved: Boolean(place),
+    kinshipResolved: Boolean(fromPerson && toPerson),
   });
 
   return renderRouteOgHeadTags({
     metadata,
     siteName: spec.siteName,
-    canonicalUrl: `${canonicalOrigin}${url.pathname}`,
+    canonicalUrl: `${canonicalOrigin}${url.pathname}${canonicalQuery}`,
     absoluteImageUrl: toAbsoluteOriginUrl(canonicalOrigin, metadata.imagePath),
   });
 }

@@ -251,6 +251,16 @@ const EXACT_STATIC_ROUTES = new Set<string>([
   '/og/map.svg',
   '/og/kinship.png',
   '/og/kinship.svg',
+  '/og/time.png',
+  '/og/time.svg',
+  '/og/evidence.png',
+  '/og/evidence.svg',
+  '/og/places.png',
+  '/og/places.svg',
+  '/og/stories.png',
+  '/og/stories.svg',
+  '/og/recipes.png',
+  '/og/recipes.svg',
   '/data/bundle.json',
   '/favicon.ico',
   '/favicon.svg',
@@ -265,11 +275,14 @@ const EXACT_STATIC_ROUTES = new Set<string>([
   '/index.html',
   '/people',
   '/places',
+  '/time',
   '/timeline',
   '/tree',
   '/map',
   '/kinship',
   '/evidence',
+  '/stories',
+  '/recipes',
   '/changes',
   '/admin',
   '/login',
@@ -398,6 +411,12 @@ export function normalizeServerRouteTemplate(
   if (segments[0] === 'og' && segments[1] === 'place' && segments.length === 3) {
     return segments[2]?.endsWith('.svg') ? '/og/place/:id.svg' : '/og/place/:id.png';
   }
+  if (segments[0] === 'og' && segments[1] === 'story' && segments.length === 3) {
+    return segments[2]?.endsWith('.svg') ? '/og/story/:slug.svg' : '/og/story/:slug.png';
+  }
+  if (segments[0] === 'og' && segments[1] === 'recipe' && segments.length === 3) {
+    return segments[2]?.endsWith('.svg') ? '/og/recipe/:slug.svg' : '/og/recipe/:slug.png';
+  }
   if (segments[0] === 'data' && segments.length >= 2) {
     return '/data/:file';
   }
@@ -408,6 +427,9 @@ export function normalizeServerRouteTemplate(
     return `/${segments[0]}/:slug`;
   }
   if ((segments[0] === 'places' || segments[0] === 'place') && segments.length >= 2) {
+    return `/${segments[0]}/:slug`;
+  }
+  if ((segments[0] === 'stories' || segments[0] === 'recipes') && segments.length >= 2) {
     return `/${segments[0]}/:slug`;
   }
 

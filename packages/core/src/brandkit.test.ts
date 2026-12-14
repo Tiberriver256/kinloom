@@ -454,4 +454,243 @@ describe('brandkit core primitives', () => {
       '/og-default.png'
     );
   });
+
+  it('resolves OG metadata for stories, recipes, time, evidence, places, and allowlisted explorer views with living-person redaction', () => {
+    const config = parseKinloomConfig({
+      schemaVersion: 1,
+      site: {
+        title: 'Alder Family Archive',
+        familyName: 'Alder',
+        gedcomSourceName: 'ALDER_ARCHIVE',
+        description: 'Five generations of the Alder family across Ohio and Oregon.',
+        footerCredit: 'Built with Kinloom',
+      },
+      theme: { accent: '#2F5245' },
+      brand: { dynamicOg: true },
+      branches: [{ id: 'alder', label: 'Alder' }],
+      privacy: { livingCutoffYears: 101 },
+    });
+    const arthur: RawPerson = {
+      id: 'per_arthur_alder',
+      slug: 'arthur-alder',
+      full_name: 'Arthur Alder',
+      given_name: 'Arthur',
+      surname: 'Alder',
+      alt_names: [],
+      sex: 'M',
+      birth_edtf: '1842',
+      death_edtf: '1918',
+      is_living: false,
+      lineage_group: 'ancestor',
+      branch: 'alder',
+      has_primary_source: true,
+      portrait_url: null,
+      thumb_url: null,
+    };
+    const martha: RawPerson = {
+      ...arthur,
+      id: 'per_martha_alder',
+      slug: 'martha-alder',
+      full_name: 'Martha Alder',
+      given_name: 'Martha',
+      sex: 'F',
+      birth_edtf: '1846',
+      death_edtf: '1924',
+    };
+    const livingPerson: RawPerson = {
+      ...arthur,
+      id: 'per_jordan_alder',
+      slug: 'jordan-alder',
+      full_name: 'Jordan Alder',
+      given_name: 'Jordan',
+      birth_edtf: '1990',
+      death_edtf: '',
+      is_living: true,
+    };
+    const livingPlaceholder: RawPerson = {
+      ...arthur,
+      id: 'per_placeholder',
+      slug: 'living-placeholder',
+      full_name: 'Living',
+      birth_edtf: '1840',
+      death_edtf: '1910',
+      is_living: false,
+    };
+
+    // Stories & Story
+    expect(resolveRouteOgMetadata({ siteConfig: config, route: 'stories' }).imagePath).toBe(
+      '/og/stories.png'
+    );
+    const storyMeta = resolveRouteOgMetadata({
+      siteConfig: config,
+      route: { kind: 'story', slug: 'harbor-crossing' },
+      story: {
+        slug: 'harbor-crossing',
+        title: 'The Harbor Crossing',
+        summary: 'How Arthur Alder arrived in Ohio.',
+        personId: arthur.id,
+        person: arthur,
+      },
+      referenceYear: 2026,
+    });
+    expect(storyMeta.redacted).toBe(false);
+    expect(storyMeta.ogType).toBe('article');
+    expect(storyMeta.title).toBe('The Harbor Crossing | Alder Family Archive');
+    expect(storyMeta.description).toBe('How Arthur Alder arrived in Ohio.');
+    expect(storyMeta.imagePath).toBe('/og/story/harbor-crossing.png');
+
+    const livingStoryMeta = resolveRouteOgMetadata({
+      siteConfig: config,
+      route: { kind: 'story', slug: 'jordan-story' },
+      story: {
+        slug: 'jordan-story',
+        title: 'Jordan Today',
+        summary: 'Living person story',
+        personId: livingPerson.id,
+        person: livingPerson,
+      },
+      referenceYear: 2026,
+    });
+    expect(livingStoryMeta.redacted).toBe(true);
+    expect(livingStoryMeta.imagePath).toBe('/og/site.png');
+    expect(livingStoryMeta.title).toBe('Alder Family Archive');
+
+    // Recipes & Recipe
+    expect(resolveRouteOgMetadata({ siteConfig: config, route: 'recipes' }).imagePath).toBe(
+      '/og/recipes.png'
+    );
+    const recipeMeta = resolveRouteOgMetadata({
+      siteConfig: config,
+      route: { kind: 'recipe', slug: 'cardamom-rolls' },
+      recipe: {
+        slug: 'cardamom-rolls',
+        title: 'Cardamom Farmhouse Rolls',
+        summary: 'Sweet yeast rolls baked for winter holidays.',
+        attributedPersonName: martha.full_name,
+        attributedPerson: martha,
+      },
+      referenceYear: 2026,
+    });
+    expect(recipeMeta.redacted).toBe(false);
+    expect(recipeMeta.ogType).toBe('article');
+    expect(recipeMeta.title).toBe('Cardamom Farmhouse Rolls | Alder Family Archive');
+    expect(recipeMeta.description).toContain('Martha Alder');
+    expect(recipeMeta.imagePath).toBe('/og/recipe/cardamom-rolls.png');
+
+    const redactedRecipeMeta = resolveRouteOgMetadata({
+      siteConfig: config,
+      route: { kind: 'recipe', slug: 'secret-chili' },
+      recipe: {
+        slug: 'secret-chili',
+        title: 'Jordan Chili',
+        summary: 'Living attribution test',
+        attributedPersonRedacted: true,
+      },
+      referenceYear: 2026,
+    });
+    expect(redactedRecipeMeta.redacted).toBe(true);
+    expect(redactedRecipeMeta.title).toBe('Family Recipes | Alder Family Archive');
+    expect(redactedRecipeMeta.imagePath).toBe('/og/recipes.png');
+
+    // Time, Evidence, Places
+    const timeYearMeta = resolveRouteOgMetadata({
+      siteConfig: config,
+      route: { kind: 'time', year: '1920' },
+    });
+    expect(timeYearMeta.title).toBe('Historical Snapshot 1920 | Alder Family Archive');
+    expect(timeYearMeta.imagePath).toBe('/og/time.png?year=1920');
+
+    const timeValidEraMeta = resolveRouteOgMetadata({
+      siteConfig: config,
+      route: { kind: 'time', era: 'western' },
+    });
+    expect(timeValidEraMeta.title).toBe('Historical Snapshot — Pacific West | Alder Family Archive');
+    expect(timeValidEraMeta.imagePath).toBe('/og/time.png?era=western');
+
+    // Unrecognized era is stripped to prevent card spoofing
+    const timeSpoofedEraMeta = resolveRouteOgMetadata({
+      siteConfig: config,
+      route: { kind: 'time', era: 'Arbitrary Spoofed Headline' },
+    });
+    expect(timeSpoofedEraMeta.title).toBe('Historical Snapshot | Alder Family Archive');
+    expect(timeSpoofedEraMeta.imagePath).toBe('/og/time.png');
+    expect(timeSpoofedEraMeta.title).not.toContain('Spoofed');
+
+    const evidenceTabMeta = resolveRouteOgMetadata({
+      siteConfig: config,
+      route: { kind: 'evidence', tab: 'sources' },
+    });
+    expect(evidenceTabMeta.title).toBe('Evidence Registry — Sources | Alder Family Archive');
+    expect(evidenceTabMeta.imagePath).toBe('/og/evidence.png?tab=sources');
+
+    expect(resolveRouteOgMetadata({ siteConfig: config, route: 'places' }).imagePath).toBe('/og/places.png');
+
+    // Kinship pair (deceased vs living/placeholder)
+    const kinshipMeta = resolveRouteOgMetadata({
+      siteConfig: config,
+      route: { kind: 'kinship', from: 'arthur-alder', to: 'martha-alder' },
+      fromPerson: arthur,
+      toPerson: martha,
+      referenceYear: 2026,
+    });
+    expect(kinshipMeta.redacted).toBe(false);
+    expect(kinshipMeta.title).toBe('Arthur Alder & Martha Alder — Kinship | Alder Family Archive');
+    expect(kinshipMeta.imagePath).toBe('/og/kinship.png?from=arthur-alder&to=martha-alder');
+
+    const livingKinshipMeta = resolveRouteOgMetadata({
+      siteConfig: config,
+      route: { kind: 'kinship', from: 'arthur-alder', to: 'living-placeholder' },
+      fromPerson: arthur,
+      toPerson: livingPlaceholder,
+      referenceYear: 2026,
+    });
+    expect(livingKinshipMeta.redacted).toBe(true);
+    expect(livingKinshipMeta.title).toBe('Kinship Finder | Alder Family Archive');
+    expect(livingKinshipMeta.imagePath).toBe('/og/kinship.png');
+
+    // Tree focus & allowlisted branch vs spoofed branch
+    const treeFocusMeta = resolveRouteOgMetadata({
+      siteConfig: config,
+      route: { kind: 'tree', focus: 'arthur-alder', branch: 'alder' },
+      focusPerson: arthur,
+      referenceYear: 2026,
+    });
+    expect(treeFocusMeta.title).toBe('Arthur Alder — Family Tree | Alder Family Archive');
+    expect(treeFocusMeta.imagePath).toBe('/og/tree.png?focus=arthur-alder&branch=alder');
+
+    const spoofedBranchTreeMeta = resolveRouteOgMetadata({
+      siteConfig: config,
+      route: { kind: 'tree', branch: 'Spoofed Phishing Banner' },
+    });
+    expect(spoofedBranchTreeMeta.title).toBe('Family Tree | Alder Family Archive');
+    expect(spoofedBranchTreeMeta.imagePath).toBe('/og/tree.png');
+    expect(spoofedBranchTreeMeta.title).not.toContain('Spoofed');
+
+    const livingTreeMeta = resolveRouteOgMetadata({
+      siteConfig: config,
+      route: { kind: 'tree', focus: 'jordan-alder' },
+      focusPerson: livingPerson,
+      referenceYear: 2026,
+    });
+    expect(livingTreeMeta.redacted).toBe(true);
+    expect(livingTreeMeta.imagePath).toBe('/og/tree.png');
+
+    const mapPersonMeta = resolveRouteOgMetadata({
+      siteConfig: config,
+      route: { kind: 'map', person: 'arthur-alder', year: '1880' },
+      person: arthur,
+      referenceYear: 2026,
+    });
+    expect(mapPersonMeta.title).toBe('Arthur Alder (1880) — Migration Map | Alder Family Archive');
+    expect(mapPersonMeta.imagePath).toBe('/og/map.png?person=arthur-alder&year=1880');
+
+    const livingMapMeta = resolveRouteOgMetadata({
+      siteConfig: config,
+      route: { kind: 'map', person: 'jordan-alder' },
+      person: livingPerson,
+      referenceYear: 2026,
+    });
+    expect(livingMapMeta.redacted).toBe(true);
+    expect(livingMapMeta.imagePath).toBe('/og/map.png');
+  });
 });

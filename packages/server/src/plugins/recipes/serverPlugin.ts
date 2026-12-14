@@ -1,6 +1,7 @@
 import {
   type CallerPrincipal,
   type EntityReadStore,
+  isOgPersonRedacted,
   type KinloomServerPluginContext,
   type KinloomServerPluginReadonlySettingsContext,
   type KinloomServerPluginStatusContext,
@@ -8,7 +9,6 @@ import {
   type PluginSettingScalarValue,
   type PluginSettingsSchema,
   parseEntityPayload,
-  resolveEffectiveLiving,
   scrubLivingNames,
   storedRecordToEntityPayload,
 } from '@kinloom/core';
@@ -1948,7 +1948,7 @@ export function createRecipesServerPlugin(options: RecipesServerPluginOptions = 
         const entity = await ctx.ports.repository.getEntity('person', recipe.attributed_person_id);
         if (entity && entity.deleted_at === null) {
           const person = parseEntityPayload('person', storedRecordToEntityPayload(entity));
-          if (resolveEffectiveLiving(person, ctx.siteConfig.privacy, refYear)) {
+          if (isOgPersonRedacted(person, ctx.siteConfig.privacy, refYear)) {
             attributedPersonRedacted = true;
           } else {
             attributedPersonId = person.id;
