@@ -1,7 +1,7 @@
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { KINLOOM_OG_DIMENSIONS, serializeKinloomConfigYaml } from '@kinloom/core';
+import { KINLOOM_OG_DIMENSIONS, parseKinloomConfig, serializeKinloomConfigYaml } from '@kinloom/core';
 import sharp from 'sharp';
 import { afterEach, describe, expect, it } from 'vitest';
 import { type CliIo, runCli } from '../cli.js';
@@ -325,5 +325,39 @@ describe('kinloom brandkit command', () => {
     ).toBe(EXIT_OK);
     expect(helpStdout.join('\n')).toContain('auto-detect ./kinloom.config.yaml');
     expect(helpStdout.join('\n')).toContain('--no-config');
+  });
+
+  it('outputs canonical link and WebSite JSON-LD in headTags when canonicalUrl is configured', async () => {
+    const dir = await makeTempDir('kinloom-brandkit-canonical-');
+    const outDir = path.join(dir, 'public');
+    const configPath = path.join(dir, 'kinloom.config.yaml');
+    await writeFile(
+      configPath,
+      serializeKinloomConfigYaml(
+        parseKinloomConfig({
+          schemaVersion: 1,
+          site: {
+            title: 'Alder Family Archive',
+            familyName: 'Alder',
+            gedcomSourceName: 'ALDER_ARCHIVE',
+            description: 'Public archive of the Alder family.',
+            canonicalUrl: 'https://archive.example.com',
+            footerCredit: 'Built with Kinloom',
+          },
+          theme: { accent: '#2F5245' },
+          privacy: { livingCutoffYears: 101, referenceYear: 2026 },
+        })
+      ),
+      'utf8'
+    );
+
+    const result = await runBrandkitCommand({ configPath, outDir, cwd: dir });
+    expect(result.headTags).toContain('<link rel="canonical" href="https://archive.example.com/" />');
+    const match = /<script type="application\/ld\+json">([^<]+)<\/script>/.exec(result.headTags);
+    expect(match).not.toBeNull();
+    const parsed = JSON.parse(match?.[1] ?? '{}') as Record<string, unknown>;
+    expect(parsed['@type']).toBe('WebSite');
+    expect(parsed['name']).toBe('Alder Family Archive');
+    expect(parsed['url']).toBe('https://archive.example.com/');
   });
 });

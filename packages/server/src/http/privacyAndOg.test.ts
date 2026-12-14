@@ -997,4 +997,152 @@ describe('portable /privacy, /og/*.png, and HTML head rewriting on createKinloom
     expect(timeoutRes?.headers.get('content-type')).toBe('image/png');
     expect(new Uint8Array(await timeoutRes!.arrayBuffer())).toEqual(TINY_PNG_BYTES);
   });
+
+  it('strips duplicate canonical/JSON-LD tags and emits single canonical link and XSS-safe route JSON-LD', async () => {
+    const siteConfig = makeDynamicOgSiteConfig();
+    const ports = createInMemoryServerPorts(siteConfig);
+    await seedArchive(ports);
+
+    const xssDeceased: RawPerson = {
+      id: 'per_xss_test',
+      slug: 'xss-test',
+      full_name: 'Clara </script><script>alert(1)</script> Alder',
+      given_name: 'Clara',
+      surname: 'Alder',
+      alt_names: [],
+      sex: 'F',
+      birth_edtf: '1850',
+      death_edtf: '1920',
+      is_living: false,
+      lineage_group: 'ancestor',
+      portrait_url: null,
+    };
+    const undated: RawPerson = {
+      id: 'per_undated_seo',
+      slug: 'undated-seo',
+      full_name: 'Zhang Wei',
+      given_name: 'Zhang',
+      surname: 'Wei',
+      alt_names: [],
+      sex: 'U',
+      birth_edtf: '',
+      death_edtf: '',
+      is_living: false,
+      lineage_group: 'extended',
+      portrait_url: null,
+    };
+    await ports.repository.commitAtomicMutations({
+      batch_id: null,
+      author: { author_id: 'seed', author_name: 'Seed', author_type: 'system_seed' },
+      nowIso: ports.clock.nowIso(),
+      operations: [
+        {
+          entity_type: 'person',
+          entity_id: xssDeceased.id,
+          slug: xssDeceased.slug,
+          action: 'create',
+          expected_parent_revision_id: null,
+          summary: 'Seed XSS deceased person',
+          has_primary_source: true,
+          before_json: null,
+          after_json: toEntityPayload(xssDeceased),
+        },
+        {
+          entity_type: 'person',
+          entity_id: undated.id,
+          slug: undated.slug,
+          action: 'create',
+          expected_parent_revision_id: null,
+          summary: 'Seed undated person',
+          has_primary_source: false,
+          before_json: null,
+          after_json: toEntityPayload(undated),
+        },
+      ],
+    });
+
+    const htmlWithExistingSeo = `<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <title>Old Title</title>
+    <link rel="icon" href="/favicon.ico" />
+    <link href="/no-rel.css" />
+    <link rel="canonical" href="https://stale.example.test/old" />
+    <script type="application/ld+json; charset=utf-8">{"@type":"WebSite","name":"Stale"}</script>
+    <script src="/theme-init.js"></script>
+  </head>
+  <body><div id="root"></div></body>
+</html>`;
+
+    const assetHandler: AssetHandler = {
+      async fetch(): Promise<Response> {
+        return new Response(htmlWithExistingSeo, {
+          status: 200,
+          headers: { 'content-type': 'text/html; charset=utf-8' },
+        });
+      },
+    };
+
+    const publicServer = createKinloomServer({
+      siteConfig,
+      ports: { ...ports, assetHandler },
+      sessionSecret,
+      mode: 'public',
+    });
+
+    const extractJsonLd = (html: string): Record<string, unknown> => {
+      const matches = [...html.matchAll(/<script type="application\/ld\+json">([^<]+)<\/script>/g)];
+      expect(matches).toHaveLength(1);
+      return JSON.parse(matches[0]?.[1] ?? '{}') as Record<string, unknown>;
+    };
+
+    // Deceased person with XSS payload in name
+    const xssRes = await publicServer.fetch(new Request(`${origin}/person/${xssDeceased.id}`));
+    expect(xssRes.status).toBe(200);
+    const xssHtml = await xssRes.text();
+    expect(xssHtml.match(/<link rel="canonical"/g)).toHaveLength(1);
+    expect(xssHtml).toContain(`<link rel="canonical" href="${origin}/person/${xssDeceased.id}" />`);
+    expect(xssHtml).not.toContain('stale.example.test');
+    expect(xssHtml).not.toContain('"Stale"');
+    expect(xssHtml).toContain('<script src="/theme-init.js"></script>');
+    expect(xssHtml).not.toContain('<script>alert(1)</script>');
+    const xssJsonLd = extractJsonLd(xssHtml);
+    expect(xssJsonLd['@type']).toBe('Person');
+    expect(xssJsonLd['name']).toBe('Clara </script><script>alert(1)</script> Alder');
+
+    // Living and undated people never produce Person JSON-LD
+    for (const hiddenId of [living.id, undated.id]) {
+      const hiddenHtml = await (await publicServer.fetch(new Request(`${origin}/person/${hiddenId}`))).text();
+      expect(hiddenHtml.match(/<link rel="canonical"/g)).toHaveLength(1);
+      const hiddenLd = extractJsonLd(hiddenHtml);
+      expect(hiddenLd['@type']).toBe('WebSite');
+      expect(hiddenHtml).not.toContain('Jordan Alder');
+      expect(hiddenHtml).not.toContain('Zhang Wei');
+    }
+
+    // Place emits Place JSON-LD with coordinates
+    const placeHtml = await (
+      await publicServer.fetch(new Request(`${origin}/place/${harborPlace.id}`))
+    ).text();
+    expect(placeHtml.match(/<link rel="canonical"/g)).toHaveLength(1);
+    const placeLd = extractJsonLd(placeHtml);
+    expect(placeLd['@type']).toBe('Place');
+    expect(placeLd['name']).toBe('Harbor, Ohio');
+    expect(placeLd['geo']).toEqual({ '@type': 'GeoCoordinates', latitude: 41.5, longitude: -81.7 });
+
+    // Private unauthenticated /person/:id omits entity JSON-LD
+    const privateServer = createKinloomServer({
+      siteConfig,
+      ports: { ...ports, assetHandler },
+      sessionSecret,
+      mode: 'private',
+    });
+    const privateHtml = await (
+      await privateServer.fetch(new Request(`${origin}/person/${deceased.id}`))
+    ).text();
+    expect(privateHtml.match(/<link rel="canonical"/g)).toHaveLength(1);
+    expect(privateHtml).not.toContain('application/ld+json');
+    expect(privateHtml).not.toContain('Arthur Alder');
+  });
 });

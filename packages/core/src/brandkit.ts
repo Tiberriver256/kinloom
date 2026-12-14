@@ -23,6 +23,12 @@ import { isPersonLivingPublic } from './privacy.js';
 import { joinPwaBasePath, normalizePwaBaseUrl } from './pwa.js';
 import type { KinloomSiteConfig, PrivacyConfig } from './schemas/config.js';
 import type { Place, RawPerson } from './schemas/entities.js';
+import {
+  buildCanonicalRouteUrl,
+  buildWebSiteJsonLd,
+  renderCanonicalLinkTag,
+  renderJsonLdScriptTag,
+} from './seo.js';
 
 export {
   type BrandIconVariant,
@@ -292,10 +298,11 @@ export function renderBrandkitHeadTags(
   const title = escapeXml(spec.title);
   const shortName = escapeXml(spec.shortName);
   const description = escapeXml(spec.description);
-  const ogImage = escapeXml(resolveOgImageUrl(spec.ogImagePath, baseUrl, spec.canonicalUrl));
+  const resolvedOgImageUrl = resolveOgImageUrl(spec.ogImagePath, baseUrl, spec.canonicalUrl);
+  const ogImage = escapeXml(resolvedOgImageUrl);
   const ogAlt = escapeXml(spec.ogImageAlt);
 
-  return [
+  const tags = [
     `<meta name="description" content="${description}" />`,
     `<meta name="color-scheme" content="light dark" />`,
     renderThemeInitScript(baseUrl),
@@ -324,7 +331,25 @@ export function renderBrandkitHeadTags(
     `<link rel="icon" type="image/svg+xml" href="${joinPwaBasePath(baseUrl, 'favicon.svg')}" />`,
     `<link rel="apple-touch-icon" sizes="180x180" href="${joinPwaBasePath(baseUrl, 'apple-touch-icon.png')}" />`,
     `<link rel="manifest" href="${joinPwaBasePath(baseUrl, 'site.webmanifest')}" />`,
-  ].join('\n');
+  ];
+
+  if (spec.canonicalUrl) {
+    const canonicalPageUrl = buildCanonicalRouteUrl(spec.canonicalUrl, '/');
+    tags.push(
+      renderCanonicalLinkTag(canonicalPageUrl),
+      renderJsonLdScriptTag(
+        buildWebSiteJsonLd({
+          siteConfig: config,
+          canonicalUrl: canonicalPageUrl,
+          name: spec.title,
+          description: spec.description,
+          imageUrl: resolvedOgImageUrl,
+        })
+      )
+    );
+  }
+
+  return tags.join('\n');
 }
 
 export function formatDeceasedLifespan(person: Pick<RawPerson, 'birth_edtf' | 'death_edtf'>): string {

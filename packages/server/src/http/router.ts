@@ -1,9 +1,14 @@
 import {
+  buildSitemapXml,
   type CallerPrincipal,
+  extractCollectionsFromSnapshot,
   type KinloomServerPluginRoute,
   type KinloomSiteConfig,
+  resolveBrandSpec,
+  resolveSeoCanonicalOrigin,
   validatePluginDocumentation,
 } from '@kinloom/core';
+import { matchesIfNoneMatch, sha256Hex } from '../crypto.js';
 import { KinloomHttpError, toErrorResponseData } from '../errors.js';
 import { AdminDocsService } from '../services/adminDocsService.js';
 import { AdminService } from '../services/adminService.js';
@@ -149,6 +154,7 @@ export const RESERVED_SERVER_ROUTE_PREFIXES: readonly string[] = [
   '/privacy',
   '/og',
   '/robots.txt',
+  '/sitemap.xml',
   '/invite',
   '/media',
   '/sources',
@@ -499,6 +505,9 @@ export function createKinloomServer(config: KinloomServerConfig): KinloomServer 
     ),
   ];
 
+  const brandSpec = resolveBrandSpec(config.siteConfig);
+  let cachedSitemap: { readonly key: string; readonly xml: string; readonly etag: string } | null = null;
+
   async function handleRequest(
     request: Request,
     telemetry?: ServerRequestTelemetryTracker,
@@ -545,11 +554,69 @@ export function createKinloomServer(config: KinloomServerConfig): KinloomServer 
           });
         }
       }
-      return new Response(headOnly ? null : 'User-agent: *\nAllow: /\n', {
+      const canonicalOrigin = resolveSeoCanonicalOrigin(brandSpec.canonicalUrl, url.origin) ?? url.origin;
+      return new Response(
+        headOnly ? null : `User-agent: *\nAllow: /\nSitemap: ${canonicalOrigin}/sitemap.xml\n`,
+        {
+          status: 200,
+          headers: {
+            'content-type': 'text/plain; charset=utf-8',
+            'cache-control': 'public, max-age=3600',
+          },
+        }
+      );
+    }
+
+    if (pathname === '/sitemap.xml' && (method === 'GET' || method === 'HEAD')) {
+      const headOnly = method === 'HEAD';
+      if (mode === 'private') {
+        return new Response(headOnly ? null : 'Not Found', {
+          status: 404,
+          headers: {
+            'content-type': 'text/plain; charset=utf-8',
+            'cache-control': 'no-store',
+          },
+        });
+      }
+      const canonicalOrigin = resolveSeoCanonicalOrigin(brandSpec.canonicalUrl, url.origin) ?? url.origin;
+      const headRevisionId = await config.ports.repository.getHeadRevisionId();
+      const cacheKey = `${headRevisionId}:${canonicalOrigin}`;
+      const etag = `"sitemap-r${headRevisionId}-${(await sha256Hex(canonicalOrigin)).slice(0, 12)}"`;
+      const cacheControl = 'public, max-age=300, must-revalidate';
+
+      if (matchesIfNoneMatch(request.headers.get('if-none-match'), etag)) {
+        return new Response(null, {
+          status: 304,
+          headers: {
+            etag,
+            'cache-control': cacheControl,
+          },
+        });
+      }
+
+      let xml: string;
+      if (cachedSitemap && cachedSitemap.key === cacheKey) {
+        xml = cachedSitemap.xml;
+      } else {
+        const snapshot = await config.ports.repository.loadActiveSnapshot();
+        const collections = extractCollectionsFromSnapshot(snapshot);
+        const refYear = config.siteConfig.privacy.referenceYear ?? config.ports.clock.currentYear();
+        xml = buildSitemapXml({
+          siteConfig: config.siteConfig,
+          canonicalOrigin,
+          people: collections.people,
+          places: collections.places,
+          referenceYear: refYear,
+        });
+        cachedSitemap = { key: cacheKey, xml, etag };
+      }
+
+      return new Response(headOnly ? null : xml, {
         status: 200,
         headers: {
-          'content-type': 'text/plain; charset=utf-8',
-          'cache-control': 'public, max-age=3600',
+          'content-type': 'application/xml; charset=utf-8',
+          etag,
+          'cache-control': cacheControl,
         },
       });
     }

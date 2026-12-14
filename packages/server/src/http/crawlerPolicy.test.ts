@@ -1,5 +1,11 @@
-import { type AssetHandler, parseKinloomConfig } from '@kinloom/core';
-import { describe, expect, it } from 'vitest';
+import {
+  type AssetHandler,
+  type Place,
+  parseKinloomConfig,
+  type RawPerson,
+  toEntityPayload,
+} from '@kinloom/core';
+import { describe, expect, it, vi } from 'vitest';
 import { createInMemoryServerPorts } from '../adapters/inMemory.js';
 import {
   createKinloomServer,
@@ -194,11 +200,207 @@ describe('mode-aware /robots.txt and X-Robots-Tag crawler policy', () => {
     expect(fallbackGet.status).toBe(200);
     expect(fallbackGet.headers.get('content-type')).toBe('text/plain; charset=utf-8');
     expect(fallbackGet.headers.get('x-robots-tag')).toBeNull();
-    expect(await fallbackGet.text()).toBe('User-agent: *\nAllow: /\n');
+    expect(await fallbackGet.text()).toBe(`User-agent: *\nAllow: /\nSitemap: ${origin}/sitemap.xml\n`);
 
     const fallbackHead = await fallbackServer.fetch(new Request(`${origin}/robots.txt`, { method: 'HEAD' }));
     expect(fallbackHead.status).toBe(200);
     expect(await fallbackHead.text()).toBe('');
+  });
+
+  it('reserves /sitemap.xml in RESERVED_SERVER_ROUTE_PREFIXES so plugins cannot override it', () => {
+    expect(RESERVED_SERVER_ROUTE_PREFIXES).toContain('/sitemap.xml');
+    expect(() =>
+      validateAndCompilePluginRoutes([
+        {
+          id: 'rogue-sitemap-plugin',
+          name: 'Rogue Sitemap Plugin',
+          routes: [
+            {
+              method: 'GET',
+              pathPrefix: '/sitemap.xml',
+              minRole: 'public',
+              handle: async () => new Response('<urlset/>'),
+            },
+          ],
+        },
+      ])
+    ).toThrow(/reserved built-in route prefix '\/sitemap\.xml'/);
+  });
+
+  it('returns 404 with X-Robots-Tag: noindex, nofollow for GET and HEAD /sitemap.xml in private mode', async () => {
+    const siteConfig = makeSiteConfig();
+    const ports = createInMemoryServerPorts(siteConfig);
+    const loadSnapshotSpy = vi.spyOn(ports.repository, 'loadActiveSnapshot');
+    const server = createKinloomServer({
+      siteConfig,
+      ports,
+      sessionSecret,
+      mode: 'private',
+    });
+
+    const getRes = await server.fetch(new Request(`${origin}/sitemap.xml`));
+    expect(getRes.status).toBe(404);
+    expect(getRes.headers.get('x-robots-tag')).toBe('noindex, nofollow');
+    expect(loadSnapshotSpy).not.toHaveBeenCalled();
+
+    const headRes = await server.fetch(new Request(`${origin}/sitemap.xml`, { method: 'HEAD' }));
+    expect(headRes.status).toBe(404);
+    expect(headRes.headers.get('x-robots-tag')).toBe('noindex, nofollow');
+    expect(await headRes.text()).toBe('');
+  });
+
+  it('serves revision-cached /sitemap.xml in public mode listing index routes, deceased people, and places with zero living or undated people', async () => {
+    const siteConfig = makeSiteConfig();
+    const ports = createInMemoryServerPorts(siteConfig);
+    const deceased: RawPerson = {
+      id: 'per_arthur_alder',
+      slug: 'arthur-alder',
+      full_name: 'Arthur Alder',
+      given_name: 'Arthur',
+      surname: 'Alder',
+      alt_names: [],
+      sex: 'M',
+      birth_edtf: '1842',
+      death_edtf: '1918',
+      is_living: false,
+      lineage_group: 'ancestor',
+      portrait_url: null,
+    };
+    const living: RawPerson = {
+      id: 'per_sidney_jones',
+      slug: 'sidney-jones',
+      full_name: 'Sidney Jones',
+      given_name: 'Sidney',
+      surname: 'Jones',
+      alt_names: [],
+      sex: 'U',
+      birth_edtf: '1990',
+      death_edtf: '',
+      is_living: true,
+      lineage_group: 'descendant',
+      portrait_url: null,
+    };
+    const undated: RawPerson = {
+      id: 'per_undated_relative',
+      slug: 'undated-relative',
+      full_name: 'Alex Garcia',
+      given_name: 'Alex',
+      surname: 'Garcia',
+      alt_names: [],
+      sex: 'U',
+      birth_edtf: '',
+      death_edtf: '',
+      is_living: false,
+      lineage_group: 'extended',
+      portrait_url: null,
+    };
+    const place: Place = {
+      id: 'plc_harbor_ohio',
+      slug: 'harbor-ohio',
+      name: 'Harbor',
+      full_name: 'Harbor, Ohio',
+      place_type: 'town',
+      parent_id: null,
+      lat: 41.5,
+      lng: -81.7,
+    };
+
+    await ports.repository.commitAtomicMutations({
+      batch_id: null,
+      author: { author_id: 'seed', author_name: 'Seed', author_type: 'system_seed' },
+      nowIso: ports.clock.nowIso(),
+      operations: [
+        {
+          entity_type: 'person',
+          entity_id: deceased.id,
+          slug: deceased.slug,
+          action: 'create',
+          expected_parent_revision_id: null,
+          summary: 'Seed deceased',
+          has_primary_source: true,
+          before_json: null,
+          after_json: toEntityPayload(deceased),
+        },
+        {
+          entity_type: 'person',
+          entity_id: living.id,
+          slug: living.slug,
+          action: 'create',
+          expected_parent_revision_id: null,
+          summary: 'Seed living',
+          has_primary_source: false,
+          before_json: null,
+          after_json: toEntityPayload(living),
+        },
+        {
+          entity_type: 'person',
+          entity_id: undated.id,
+          slug: undated.slug,
+          action: 'create',
+          expected_parent_revision_id: null,
+          summary: 'Seed undated',
+          has_primary_source: false,
+          before_json: null,
+          after_json: toEntityPayload(undated),
+        },
+        {
+          entity_type: 'place',
+          entity_id: place.id,
+          slug: place.slug,
+          action: 'create',
+          expected_parent_revision_id: null,
+          summary: 'Seed place',
+          has_primary_source: true,
+          before_json: null,
+          after_json: toEntityPayload(place),
+        },
+      ],
+    });
+
+    const loadSnapshotSpy = vi.spyOn(ports.repository, 'loadActiveSnapshot');
+    const server = createKinloomServer({
+      siteConfig,
+      ports,
+      sessionSecret,
+      mode: 'public',
+    });
+
+    const res1 = await server.fetch(new Request(`${origin}/sitemap.xml`));
+    expect(res1.status).toBe(200);
+    expect(res1.headers.get('content-type')).toBe('application/xml; charset=utf-8');
+    expect(res1.headers.get('cache-control')).toContain('public');
+    expect(res1.headers.get('x-robots-tag')).toBeNull();
+    const etag = res1.headers.get('etag');
+    expect(etag).toBeTruthy();
+    const xml = await res1.text();
+    expect(xml).toContain('<?xml version="1.0" encoding="UTF-8"?>');
+    expect(xml).toContain(`<loc>${origin}/</loc>`);
+    expect(xml).toContain(`<loc>${origin}/places</loc>`);
+    expect(xml).toContain(`<loc>${origin}/tree</loc>`);
+    expect(xml).toContain(`<loc>${origin}/person/${deceased.id}</loc>`);
+    expect(xml).toContain(`<loc>${origin}/place/${place.id}</loc>`);
+    expect(xml).not.toContain(living.id);
+    expect(xml).not.toContain(undated.id);
+    expect(loadSnapshotSpy).toHaveBeenCalledTimes(1);
+
+    // Second request at same revision hits in-memory cache
+    const res2 = await server.fetch(new Request(`${origin}/sitemap.xml`));
+    expect(res2.status).toBe(200);
+    expect(loadSnapshotSpy).toHaveBeenCalledTimes(1);
+
+    // HEAD request returns empty body with headers
+    const headRes = await server.fetch(new Request(`${origin}/sitemap.xml`, { method: 'HEAD' }));
+    expect(headRes.status).toBe(200);
+    expect(headRes.headers.get('content-type')).toBe('application/xml; charset=utf-8');
+    expect(headRes.headers.get('etag')).toBe(etag);
+    expect(await headRes.text()).toBe('');
+
+    // Conditional If-None-Match returns 304 Not Modified
+    const notModRes = await server.fetch(
+      new Request(`${origin}/sitemap.xml`, { headers: { 'if-none-match': etag ?? '' } })
+    );
+    expect(notModRes.status).toBe(304);
+    expect(notModRes.headers.get('etag')).toBe(etag);
   });
 
   it('preserves explicit route-level x-robots-tag headers when noIndex is enabled', () => {
