@@ -663,6 +663,26 @@ describe('peopleDirectoryModel', () => {
     expect(resolvedPlain.metadataLine).toBeNull();
     expect(resolvedPlain.intro).toContain('Original sources');
     expect(resolvedPlain.intro).not.toMatch(/primary sources/i);
+
+    // Generic "Family" familyName falls back to site.title for headline and imageAlt
+    const genericFamilyConfig = parseKinloomConfig({
+      site: { title: 'Kinloom Family Archive', familyName: 'Family', gedcomSourceName: 'KINLOOM' },
+    });
+    const resolvedGeneric = resolveArchiveFrontispiece(genericFamilyConfig, null);
+    expect(resolvedGeneric.headline).toBe('Kinloom Family Archive');
+    expect(resolvedGeneric.imageAlt).toBe('Kinloom Family Archive archival vignette');
+
+    const genericCustomIntroConfig = parseKinloomConfig({
+      site: { title: 'Kinloom Family Archive', familyName: 'family', gedcomSourceName: 'KINLOOM' },
+      extensions: {
+        frontispiece: {
+          intro: 'Stories across four generations.',
+        },
+      },
+    });
+    const resolvedGenericCustom = resolveArchiveFrontispiece(genericCustomIntroConfig, null);
+    expect(resolvedGenericCustom.headline).toBe('Kinloom Family Archive');
+    expect(resolvedGenericCustom.imageAlt).toBe('Kinloom Family Archive archival frontispiece');
   });
 
   it('formats lifespans, jump IDs, comparators, and helper predicates accurately', () => {

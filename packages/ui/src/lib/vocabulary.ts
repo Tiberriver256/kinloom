@@ -235,6 +235,23 @@ export const KINLOOM_VOCABULARY = {
   },
 } as const;
 
+export function isGenericFamilyName(familyName: string | undefined): boolean {
+  const trimmed = familyName?.trim();
+  return !trimmed || /^family$/i.test(trimmed);
+}
+
+export function normalizeFamilyPrefix(familyName: string | undefined): string {
+  const trimmed = familyName?.trim();
+  if (!trimmed || /^family$/i.test(trimmed)) {
+    return '';
+  }
+  const stripped = trimmed.replace(/\s+family$/i, '').trim();
+  if (!stripped || /^family$/i.test(stripped)) {
+    return '';
+  }
+  return stripped;
+}
+
 export function formatEventCount(count: number): string {
   return `${count} ${count === 1 ? 'event' : 'events'}`;
 }

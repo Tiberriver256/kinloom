@@ -271,7 +271,7 @@ const EmptyArchiveNotice: React.FC<EmptyArchiveNoticeProps> = ({
 
   const secondaryAction = canManageSite ? (
     <Link to="/admin" className={pillActionClass}>
-      Open Admin setup
+      Open archive settings
     </Link>
   ) : canEdit ? (
     guideButton
@@ -279,9 +279,9 @@ const EmptyArchiveNotice: React.FC<EmptyArchiveNoticeProps> = ({
 
   return (
     <EmptyStateNotice
-      eyebrow={canEdit ? 'Archive Setup' : 'Archive Preview'}
+      eyebrow={canEdit ? 'Archive Setup' : 'Family Archive'}
       title={canEdit ? 'Start your family archive' : 'This archive is in preparation'}
-      body="This archive has no people yet. Each person card links biographies, places, original source citations, and archival scans."
+      body="This archive has no people yet. Each person profile brings together biographies, places, original source citations, and archival scans."
       action={primaryAction}
       secondaryAction={secondaryAction}
     />
