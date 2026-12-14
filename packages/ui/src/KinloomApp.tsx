@@ -289,6 +289,7 @@ function useTutorialQueryParamSync(): void {
   const openTutorial = onboarding?.openTutorial;
   const ensureTutorialCatalogLoaded = onboarding?.ensureTutorialCatalogLoaded;
   const tutorialOpen = Boolean(onboarding?.tutorialModalOpen);
+  const prevTutorialOpenRef = useRef<boolean>(tutorialOpen);
   const requestedTutorialParam = readTutorialQueryParam(location.search);
   const chapterId = findAuthorizedTutorialChapter(location.search, onboarding?.tutorialCatalog.chapters);
 
@@ -306,10 +307,17 @@ function useTutorialQueryParamSync(): void {
   }, [openTutorial, chapterId]);
 
   useEffect(() => {
-    if (!openedRef.current || tutorialOpen) {
+    if (!chapterId && !tutorialOpen) {
+      openedRef.current = false;
+    }
+  }, [chapterId, tutorialOpen]);
+
+  useEffect(() => {
+    const wasOpen = prevTutorialOpenRef.current;
+    prevTutorialOpenRef.current = tutorialOpen;
+    if (!wasOpen || tutorialOpen || !openedRef.current) {
       return;
     }
-    openedRef.current = false;
     if (readTutorialQueryParam(location.search) !== null) {
       navigate(
         {
@@ -319,6 +327,8 @@ function useTutorialQueryParamSync(): void {
         },
         { replace: true }
       );
+    } else {
+      openedRef.current = false;
     }
   }, [tutorialOpen, location.pathname, location.search, location.hash, navigate]);
 }

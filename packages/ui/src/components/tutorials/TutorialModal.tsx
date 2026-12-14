@@ -2,6 +2,7 @@ import type React from 'react';
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useArchiveData } from '../../context/ArchiveDataContext.js';
+import { useOptionalArchiveUi } from '../../context/ArchiveUiContext.js';
 import { useOptionalOnboarding } from '../../context/OnboardingContext.js';
 import { useDialogFocusTrap } from '../../hooks/useDialogFocusTrap.js';
 import { cx } from '../../lib/cx.js';
@@ -26,6 +27,7 @@ export interface TutorialModalProps {
 
 export const TutorialModal: React.FC<TutorialModalProps> = ({ reducedMotionOverride }) => {
   const onboarding = useOptionalOnboarding();
+  const archiveUi = useOptionalArchiveUi();
   const { siteConfig, baseUrl, session } = useArchiveData();
   const navigate = useNavigate();
 
@@ -90,15 +92,19 @@ export const TutorialModal: React.FC<TutorialModalProps> = ({ reducedMotionOverr
     [derived.activeStepKey]
   );
 
+  const showFirstLoginControls = Boolean(
+    session?.principal_kind === 'user' &&
+      (onboarding?.tutorialAutoOpened || onboarding?.shouldAutoOpenTutorialModal)
+  );
+
   const handleClose = useCallback((): void => {
     if (!onboarding) {
       return;
     }
     onboarding.closeTutorial({
-      suppressAutoOpen:
-        suppressAutoOpenChecked || onboarding.tutorialAutoOpened || onboarding.shouldAutoOpenTutorialModal,
+      suppressAutoOpen: showFirstLoginControls ? suppressAutoOpenChecked : false,
     });
-  }, [onboarding, suppressAutoOpenChecked]);
+  }, [onboarding, showFirstLoginControls, suppressAutoOpenChecked]);
 
   const handleCloseRef = useRef(handleClose);
   useEffect(() => {
@@ -135,20 +141,41 @@ export const TutorialModal: React.FC<TutorialModalProps> = ({ reducedMotionOverr
   };
 
   const handleTryItNow = (): void => {
+    if (activeStep.targetAction === 'open-search') {
+      if (!archiveUi) {
+        return;
+      }
+      onboarding.closeTutorial({
+        suppressAutoOpen: showFirstLoginControls ? suppressAutoOpenChecked : false,
+      });
+      archiveUi.openSearch();
+      return;
+    }
     if (!activeStep.targetRoute) {
       return;
     }
-    onboarding.closeTutorial({ suppressAutoOpen: true });
+    onboarding.closeTutorial({
+      suppressAutoOpen: showFirstLoginControls ? suppressAutoOpenChecked : false,
+    });
     navigate(activeStep.targetRoute);
   };
 
+  const nextIncompleteChapterId = findNextIncompleteChapterId(
+    catalog.chapters,
+    activeChapter.id,
+    completedSet
+  );
+
   const handleCompleteChapter = (): void => {
-    onboarding.completeChapter(activeChapter.id);
-    const nextIncompleteId = findNextIncompleteChapterId(catalog.chapters, activeChapter.id, completedSet);
-    if (nextIncompleteId) {
-      setSelectedChapterId(nextIncompleteId);
-      setStepIndex(0);
+    if (!derived.isChapterComplete) {
+      onboarding.completeChapter(activeChapter.id);
     }
+    if (nextIncompleteChapterId) {
+      setSelectedChapterId(nextIncompleteChapterId);
+      setStepIndex(0);
+      return;
+    }
+    handleClose();
   };
 
   const handleSkipToChecklist = (): void => {
@@ -158,10 +185,6 @@ export const TutorialModal: React.FC<TutorialModalProps> = ({ reducedMotionOverr
     navigate(onboarding.role === 'admin' ? '/admin' : '/');
     focusOnboardingChecklistLater();
   };
-
-  const showFirstLoginControls =
-    session?.principal_kind === 'user' &&
-    (onboarding.tutorialAutoOpened || onboarding.shouldAutoOpenTutorialModal);
 
   return (
     <dialog
@@ -228,7 +251,9 @@ export const TutorialModal: React.FC<TutorialModalProps> = ({ reducedMotionOverr
           clampedStepIndex={derived.clampedStepIndex}
           isLastStep={derived.isLastStep}
           isChapterComplete={derived.isChapterComplete}
+          hasNextIncompleteChapter={nextIncompleteChapterId !== null}
           targetRoute={activeStep.targetRoute}
+          targetAction={archiveUi ? activeStep.targetAction : undefined}
           targetRouteLabel={activeStep.targetRouteLabel}
           showFirstLoginControls={showFirstLoginControls}
           suppressAutoOpenChecked={suppressAutoOpenChecked}

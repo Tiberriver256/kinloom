@@ -7,6 +7,7 @@ import {
   type OnboardingRole,
   type PluginDocumentation,
   type TutorialStepMedia,
+  type TutorialTargetAction,
 } from '@kinloom/core';
 import type {
   EntityCreateFormEntry,
@@ -58,6 +59,7 @@ export const RESERVED_UI_ROUTE_PATHS: readonly string[] = [
 ];
 
 const ONBOARDING_ROLES = new Set<string>(['viewer', 'editor', 'admin']);
+const TUTORIAL_TARGET_ACTIONS = new Set<string>(['open-search']);
 const TUTORIAL_ID_RE = /^[a-z0-9][a-z0-9:_-]{1,118}$/;
 const SAFE_TUTORIAL_ROUTE_RE = /^\/(?!\/)[^\s<>"]*$/;
 const SAFE_TUTORIAL_MEDIA_URL_RE = /^(?:\/(?!\/)|https:\/\/)[^\s<>"]+$/i;
@@ -90,6 +92,7 @@ const TUTORIAL_STEP_KEYS = new Set([
   'instructions',
   'transcript',
   'targetRoute',
+  'targetAction',
   'targetRouteLabel',
   'highlights',
   'media',
@@ -398,6 +401,18 @@ function parseTutorialStep(raw: unknown, index: number): ValidationResult<Kinloo
     targetRoute = trimmedRoute;
   }
 
+  let targetAction: TutorialTargetAction | undefined;
+  if (raw['targetAction'] !== undefined) {
+    if (typeof raw['targetAction'] !== 'string' || !TUTORIAL_TARGET_ACTIONS.has(raw['targetAction'])) {
+      return {
+        success: false,
+        path: `${prefix}.targetAction`,
+        message: 'Expected one of: open-search',
+      };
+    }
+    targetAction = raw['targetAction'] as TutorialTargetAction;
+  }
+
   let targetRouteLabel: string | undefined;
   if (raw['targetRouteLabel'] !== undefined) {
     const labelRes = validateTrimmedString(raw['targetRouteLabel'], `${prefix}.targetRouteLabel`, 1, 60);
@@ -444,6 +459,7 @@ function parseTutorialStep(raw: unknown, index: number): ValidationResult<Kinloo
       instructions: instructionsRes.data,
       transcript: transcriptRes.data,
       ...(targetRoute !== undefined ? { targetRoute } : {}),
+      ...(targetAction !== undefined ? { targetAction } : {}),
       ...(targetRouteLabel !== undefined ? { targetRouteLabel } : {}),
       ...(highlights !== undefined ? { highlights } : {}),
       ...(media !== undefined ? { media } : {}),
