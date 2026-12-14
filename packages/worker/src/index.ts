@@ -331,6 +331,11 @@ export {
   ensureD1SchemaBootstrapped,
 } from './adapters/d1/autoBootstrap.js';
 export {
+  type BackfillMediaUrlReferencesOptions,
+  type BackfillMediaUrlReferencesResult,
+  backfillMediaUrlReferences,
+} from './adapters/d1/mediaUrlReferences.js';
+export {
   ensureSiteUpdateCheckpointsWorkerVersionColumn,
   loadSiteRuntimeConfig,
   type PersistedSiteRuntimeRecord,

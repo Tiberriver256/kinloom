@@ -454,6 +454,9 @@ export class MediaService {
   }
 
   private async isMediaBlobLinkedToLiving(mediaUrl: string): Promise<boolean> {
+    if (this.repository.isMediaUrlLinkedToLiving) {
+      return this.repository.isMediaUrlLinkedToLiving(mediaUrl);
+    }
     const livingPersonIds = await this.repository.getLivingPersonIds();
     if (livingPersonIds.size === 0) {
       return false;
