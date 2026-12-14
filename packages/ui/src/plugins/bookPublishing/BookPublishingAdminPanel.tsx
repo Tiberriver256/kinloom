@@ -19,6 +19,7 @@ export const BookPublishingAdminPanel: React.FC = () => {
 
   return (
     <section
+      ref={admin.panelRef}
       className={cx(layoutStyles, 'place-map-box')}
       aria-labelledby={headingId}
       data-testid="admin-book-publishing-panel"
@@ -83,6 +84,7 @@ export const BookPublishingAdminPanel: React.FC = () => {
             compiling={admin.compiling}
             isCachedRenderUpToDate={admin.isCachedRenderUpToDate}
             archiveContentChanged={admin.archiveContentChanged}
+            fieldErrors={admin.fieldErrors}
             onUpdateSpec={admin.updateSpec}
             onCompile={() => {
               void admin.handleCompile();
@@ -96,6 +98,7 @@ export const BookPublishingAdminPanel: React.FC = () => {
             estimating={admin.estimating}
             submitting={admin.submitting}
             isProductionMode={admin.isProductionMode}
+            fieldErrors={admin.fieldErrors}
             onUpdateShipping={admin.updateShipping}
             onEstimate={() => {
               void admin.handleEstimate();

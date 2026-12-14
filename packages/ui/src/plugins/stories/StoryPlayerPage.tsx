@@ -5,12 +5,21 @@ import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { ArchivalEmptyState, ArchivalModal, ArchivalToast } from '../../components/ArchivalPrimitives.js';
 import { AudioScrubBar } from '../../components/AudioScrubBar.js';
 import { ExplorerTopBar } from '../../components/ExplorerTopBar.js';
+import { FieldError, RequiredMark } from '../../components/FormValidationPrimitives.js';
 import { KinloomFooter } from '../../components/KinloomFooter.js';
 import { SharePageButton } from '../../components/SharePageButton.js';
 import { useArchiveData } from '../../context/ArchiveDataContext.js';
 import { useOptionalArchiveUi } from '../../context/ArchiveUiContext.js';
 import { useDocumentTitle } from '../../hooks/useDocumentTitle.js';
+import { useManagedTimeout } from '../../hooks/useTransientFlag.js';
 import { cx, joinClasses } from '../../lib/cx.js';
+import {
+  buildFieldAriaProps,
+  clearFieldError,
+  type FieldErrorMap,
+  focusFirstInvalidControl,
+  getFirstFieldError,
+} from '../../lib/formValidation.js';
 import {
   buildStoryIndexSearchParams,
   clampBeatIndex,
@@ -32,13 +41,18 @@ import {
   loadStoredStoryDraft,
   resolveHalfOpenWordIndex,
   STORY_PLAYBACK_RATES,
+  type StoryDraftFieldKey,
   type StoryEditorDraft,
   type StoryPlaybackRate,
   saveStoredStoryDraft,
   splitStoryProseParagraphs,
+  storyBeatProseFieldKey,
+  storyBeatTitleFieldKey,
   storyToEditorDraft,
-  validateStoryEditorDraft,
+  validateStoryEditorDraftFields,
 } from './storyDraftHelpers.js';
+
+const EMPTY_STORY_FIELD_ERRORS: FieldErrorMap<StoryDraftFieldKey> = {};
 
 function usePrefersReducedMotion(): boolean {
   const [reduced, setReduced] = useState(() =>
@@ -925,21 +939,25 @@ const MapJourneyPlayer: React.FC<{
 };
 
 const StoryDraftEditorPanel: React.FC<{
+  readonly formRef: React.RefObject<HTMLFormElement | null>;
   readonly storyFormat: SpecialtyStory['format'];
   readonly draft: StoryEditorDraft;
   readonly isDirty: boolean;
   readonly hasSavedLocalDraft: boolean;
   readonly validationError: string | null;
-  readonly onChangeDraft: (next: StoryEditorDraft) => void;
+  readonly fieldErrors: FieldErrorMap<StoryDraftFieldKey>;
+  readonly onChangeDraft: (next: StoryEditorDraft, clearedKey?: StoryDraftFieldKey) => void;
   readonly onSaveDraft: () => void;
   readonly onResetToPublished: () => void;
   readonly onRequestCancel: () => void;
 }> = ({
+  formRef,
   storyFormat,
   draft,
   isDirty,
   hasSavedLocalDraft,
   validationError,
+  fieldErrors,
   onChangeDraft,
   onSaveDraft,
   onResetToPublished,
@@ -951,6 +969,7 @@ const StoryDraftEditorPanel: React.FC<{
 
   return (
     <form
+      ref={formRef}
       noValidate
       className={cx(styles, 'story-editor-form')}
       aria-label="Story draft editor"
@@ -964,17 +983,22 @@ const StoryDraftEditorPanel: React.FC<{
 
         <div className={cx(styles, 'story-editor-field')}>
           <label htmlFor={titleId} className={cx(styles, 'story-editor-label')}>
-            Story Title
+            Story Title <RequiredMark />
           </label>
           <input
             id={titleId}
             name="story_title"
             type="text"
+            required
             maxLength={160}
             value={draft.title}
             className={cx(styles, 'story-editor-input')}
+            {...buildFieldAriaProps({
+              errorId: `${titleId}-error`,
+              hasError: Boolean(fieldErrors.title),
+            })}
             onChange={(e) => {
-              onChangeDraft({ ...draft, title: e.target.value });
+              onChangeDraft({ ...draft, title: e.target.value }, 'title');
             }}
             onBlur={() => {
               const trimmed = draft.title.trim();
@@ -983,23 +1007,30 @@ const StoryDraftEditorPanel: React.FC<{
               }
             }}
           />
+          <FieldError id={`${titleId}-error`} message={fieldErrors.title} />
         </div>
 
         <div className={cx(styles, 'story-editor-field')}>
           <label htmlFor={summaryId} className={cx(styles, 'story-editor-label')}>
-            Editorial Summary
+            Editorial Summary <RequiredMark />
           </label>
           <textarea
             id={summaryId}
             name="story_summary"
+            required
             rows={2}
             maxLength={400}
             value={draft.summary}
             className={cx(styles, 'story-editor-textarea')}
+            {...buildFieldAriaProps({
+              errorId: `${summaryId}-error`,
+              hasError: Boolean(fieldErrors.summary),
+            })}
             onChange={(e) => {
-              onChangeDraft({ ...draft, summary: e.target.value });
+              onChangeDraft({ ...draft, summary: e.target.value }, 'summary');
             }}
           />
+          <FieldError id={`${summaryId}-error`} message={fieldErrors.summary} />
         </div>
       </fieldset>
 
@@ -1008,90 +1039,111 @@ const StoryDraftEditorPanel: React.FC<{
           {storyFormat === 'map' ? 'Journey Stops' : 'Chapters & Narration'}
         </legend>
 
-        {draft.beats.map((beat, idx) => (
-          <div key={beat.id} className={cx(styles, 'story-editor-beat-card')}>
-            <h3 className={cx(styles, 'story-editor-beat-heading')}>
-              {storyFormat === 'map' ? `Stop ${idx + 1}` : `Chapter ${idx + 1}`}
-            </h3>
+        {draft.beats.map((beat, idx) => {
+          const titleKey = storyBeatTitleFieldKey(idx);
+          const proseKey = storyBeatProseFieldKey(idx);
+          const beatTitleError = fieldErrors[titleKey];
+          const beatProseError = fieldErrors[proseKey];
+          const beatTitleErrorId = `${beatPrefix}-${idx}-title-error`;
+          const beatProseErrorId = `${beatPrefix}-${idx}-prose-error`;
 
-            <div className={cx(styles, 'story-editor-field')}>
-              <label htmlFor={`${beatPrefix}-${idx}-title`} className={cx(styles, 'story-editor-label')}>
-                Heading
-              </label>
-              <input
-                id={`${beatPrefix}-${idx}-title`}
-                type="text"
-                maxLength={140}
-                value={beat.title}
-                className={cx(styles, 'story-editor-input')}
-                onChange={(e) => {
-                  const nextBeats = draft.beats.map((item, i) =>
-                    i === idx ? { ...item, title: e.target.value } : item
-                  );
-                  onChangeDraft({ ...draft, beats: nextBeats });
-                }}
-              />
-            </div>
+          return (
+            <div key={beat.id} className={cx(styles, 'story-editor-beat-card')}>
+              <h3 className={cx(styles, 'story-editor-beat-heading')}>
+                {storyFormat === 'map' ? `Stop ${idx + 1}` : `Chapter ${idx + 1}`}
+              </h3>
 
-            <div className={cx(styles, 'story-editor-field')}>
-              <label htmlFor={`${beatPrefix}-${idx}-prose`} className={cx(styles, 'story-editor-label')}>
-                Narrative Prose (Blank Line Separates Paragraphs)
-              </label>
-              <textarea
-                id={`${beatPrefix}-${idx}-prose`}
-                rows={4}
-                value={beat.prose}
-                className={cx(styles, 'story-editor-textarea')}
-                onChange={(e) => {
-                  const nextBeats = draft.beats.map((item, i) =>
-                    i === idx ? { ...item, prose: e.target.value } : item
-                  );
-                  onChangeDraft({ ...draft, beats: nextBeats });
-                }}
-              />
-            </div>
-
-            {storyFormat === 'scroll' && (
               <div className={cx(styles, 'story-editor-field')}>
-                <label htmlFor={`${beatPrefix}-${idx}-quote`} className={cx(styles, 'story-editor-label')}>
-                  Pull Quote (Optional)
+                <label htmlFor={`${beatPrefix}-${idx}-title`} className={cx(styles, 'story-editor-label')}>
+                  Heading <RequiredMark />
                 </label>
                 <input
-                  id={`${beatPrefix}-${idx}-quote`}
+                  id={`${beatPrefix}-${idx}-title`}
                   type="text"
-                  maxLength={240}
-                  value={beat.pullQuote}
+                  required
+                  maxLength={140}
+                  value={beat.title}
+                  className={cx(styles, 'story-editor-input')}
+                  {...buildFieldAriaProps({
+                    errorId: beatTitleErrorId,
+                    hasError: Boolean(beatTitleError),
+                  })}
+                  onChange={(e) => {
+                    const nextBeats = draft.beats.map((item, i) =>
+                      i === idx ? { ...item, title: e.target.value } : item
+                    );
+                    onChangeDraft({ ...draft, beats: nextBeats }, titleKey);
+                  }}
+                />
+                <FieldError id={beatTitleErrorId} message={beatTitleError} />
+              </div>
+
+              <div className={cx(styles, 'story-editor-field')}>
+                <label htmlFor={`${beatPrefix}-${idx}-prose`} className={cx(styles, 'story-editor-label')}>
+                  Narrative Prose (Blank Line Separates Paragraphs) <RequiredMark />
+                </label>
+                <textarea
+                  id={`${beatPrefix}-${idx}-prose`}
+                  required
+                  rows={4}
+                  value={beat.prose}
+                  className={cx(styles, 'story-editor-textarea')}
+                  {...buildFieldAriaProps({
+                    errorId: beatProseErrorId,
+                    hasError: Boolean(beatProseError),
+                  })}
+                  onChange={(e) => {
+                    const nextBeats = draft.beats.map((item, i) =>
+                      i === idx ? { ...item, prose: e.target.value } : item
+                    );
+                    onChangeDraft({ ...draft, beats: nextBeats }, proseKey);
+                  }}
+                />
+                <FieldError id={beatProseErrorId} message={beatProseError} />
+              </div>
+
+              {storyFormat === 'scroll' && (
+                <div className={cx(styles, 'story-editor-field')}>
+                  <label htmlFor={`${beatPrefix}-${idx}-quote`} className={cx(styles, 'story-editor-label')}>
+                    Pull Quote (Optional)
+                  </label>
+                  <input
+                    id={`${beatPrefix}-${idx}-quote`}
+                    type="text"
+                    maxLength={240}
+                    value={beat.pullQuote}
+                    className={cx(styles, 'story-editor-input')}
+                    onChange={(e) => {
+                      const nextBeats = draft.beats.map((item, i) =>
+                        i === idx ? { ...item, pullQuote: e.target.value } : item
+                      );
+                      onChangeDraft({ ...draft, beats: nextBeats });
+                    }}
+                  />
+                </div>
+              )}
+
+              <div className={cx(styles, 'story-editor-field')}>
+                <label htmlFor={`${beatPrefix}-${idx}-caption`} className={cx(styles, 'story-editor-label')}>
+                  Stage Caption
+                </label>
+                <input
+                  id={`${beatPrefix}-${idx}-caption`}
+                  type="text"
+                  maxLength={280}
+                  value={beat.caption}
                   className={cx(styles, 'story-editor-input')}
                   onChange={(e) => {
                     const nextBeats = draft.beats.map((item, i) =>
-                      i === idx ? { ...item, pullQuote: e.target.value } : item
+                      i === idx ? { ...item, caption: e.target.value } : item
                     );
                     onChangeDraft({ ...draft, beats: nextBeats });
                   }}
                 />
               </div>
-            )}
-
-            <div className={cx(styles, 'story-editor-field')}>
-              <label htmlFor={`${beatPrefix}-${idx}-caption`} className={cx(styles, 'story-editor-label')}>
-                Stage Caption
-              </label>
-              <input
-                id={`${beatPrefix}-${idx}-caption`}
-                type="text"
-                maxLength={280}
-                value={beat.caption}
-                className={cx(styles, 'story-editor-input')}
-                onChange={(e) => {
-                  const nextBeats = draft.beats.map((item, i) =>
-                    i === idx ? { ...item, caption: e.target.value } : item
-                  );
-                  onChangeDraft({ ...draft, beats: nextBeats });
-                }}
-              />
             </div>
-          </div>
-        ))}
+          );
+        })}
       </fieldset>
 
       {validationError && (
@@ -1142,12 +1194,17 @@ export const StoryPlayerPage: React.FC = () => {
   const [draft, setDraft] = useState<StoryEditorDraft | null>(null);
   const [hasSavedLocalDraft, setHasSavedLocalDraft] = useState(false);
   const [draftValidationError, setDraftValidationError] = useState<string | null>(null);
+  const [draftFieldErrors, setDraftFieldErrors] =
+    useState<FieldErrorMap<StoryDraftFieldKey>>(EMPTY_STORY_FIELD_ERRORS);
   const [draftToast, setDraftToast] = useState<string | null>(null);
   const [leaveTarget, setLeaveTarget] = useState<'index' | 'close_editor' | null>(null);
+  const editorFormRef = useRef<HTMLFormElement | null>(null);
+  const invalidFocusTimer = useManagedTimeout();
 
   useEffect(() => {
     setEditing(false);
     setDraftValidationError(null);
+    setDraftFieldErrors(EMPTY_STORY_FIELD_ERRORS);
     setDraftToast(null);
     setLeaveTarget(null);
     if (!slug) {
@@ -1243,6 +1300,7 @@ export const StoryPlayerPage: React.FC = () => {
     setDraftBaseline(base);
     setDraft(base);
     setDraftValidationError(null);
+    setDraftFieldErrors(EMPTY_STORY_FIELD_ERRORS);
     setEditing(true);
   };
 
@@ -1250,9 +1308,14 @@ export const StoryPlayerPage: React.FC = () => {
     if (!story || !publishedStory || !draft || !slug) {
       return;
     }
-    const err = validateStoryEditorDraft(draft);
-    if (err) {
-      setDraftValidationError(err);
+    const fieldErrors = validateStoryEditorDraftFields(draft);
+    const firstError = getFirstFieldError(fieldErrors);
+    if (firstError) {
+      setDraftFieldErrors(fieldErrors);
+      setDraftValidationError(firstError);
+      invalidFocusTimer.schedule(() => {
+        focusFirstInvalidControl(editorFormRef.current);
+      }, 0);
       return;
     }
     const updatedStory = applyStoryEditorDraft(publishedStory, draft);
@@ -1263,6 +1326,7 @@ export const StoryPlayerPage: React.FC = () => {
     setDraft(normalizedDraft);
     setHasSavedLocalDraft(true);
     setDraftValidationError(null);
+    setDraftFieldErrors(EMPTY_STORY_FIELD_ERRORS);
     setEditing(false);
     setDraftToast('Story draft saved locally for preview.');
   };
@@ -1278,6 +1342,7 @@ export const StoryPlayerPage: React.FC = () => {
     setDraft(cleanDraft);
     setHasSavedLocalDraft(false);
     setDraftValidationError(null);
+    setDraftFieldErrors(EMPTY_STORY_FIELD_ERRORS);
     setEditing(false);
     setDraftToast('Restored published story.');
   };
@@ -1291,6 +1356,7 @@ export const StoryPlayerPage: React.FC = () => {
       setDraft(draftBaseline);
     }
     setDraftValidationError(null);
+    setDraftFieldErrors(EMPTY_STORY_FIELD_ERRORS);
     setEditing(false);
   };
 
@@ -1301,6 +1367,7 @@ export const StoryPlayerPage: React.FC = () => {
       setDraft(draftBaseline);
     }
     setDraftValidationError(null);
+    setDraftFieldErrors(EMPTY_STORY_FIELD_ERRORS);
     setEditing(false);
     if (target === 'index') {
       void navigate(basePath);
@@ -1376,13 +1443,18 @@ export const StoryPlayerPage: React.FC = () => {
 
             {editing && draft ? (
               <StoryDraftEditorPanel
+                formRef={editorFormRef}
                 storyFormat={story.format}
                 draft={draft}
                 isDirty={editorDirty}
                 hasSavedLocalDraft={hasSavedLocalDraft}
                 validationError={draftValidationError}
-                onChangeDraft={(next) => {
+                fieldErrors={draftFieldErrors}
+                onChangeDraft={(next, clearedKey) => {
                   setDraft(next);
+                  if (clearedKey) {
+                    setDraftFieldErrors((prev) => clearFieldError(prev, clearedKey));
+                  }
                   if (draftValidationError) {
                     setDraftValidationError(null);
                   }
