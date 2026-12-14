@@ -2,7 +2,7 @@ import type React from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import { ExplorerTopBar } from '../components/ExplorerTopBar.js';
 import { KinloomFooter } from '../components/KinloomFooter.js';
-import { middleTruncateUrl } from '../components/shareHelpers.js';
+import { middleTruncateUrl } from '../components/middleTruncateUrl.js';
 import { useArchiveData } from '../context/ArchiveDataContext.js';
 import { useArchiveUi } from '../context/ArchiveUiContext.js';
 import { useDocumentTitle } from '../hooks/useDocumentTitle.js';

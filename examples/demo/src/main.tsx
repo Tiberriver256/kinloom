@@ -1,12 +1,15 @@
 // Side-effect CSS import for Kinloom archival styles and design tokens.
 import '@kinloom/ui/styles/archival.css';
+import type { ArchiveDataSource } from '@kinloom/core';
 import type { KinloomUiPlugin } from '@kinloom/ui';
 import { createStaticArchiveDataSource, installGlobalErrorHandlers, KinloomApp } from '@kinloom/ui';
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import ReactDOM from 'react-dom/client';
 import { demoSiteConfig } from './generated/siteConfig.js';
 
 declare const __DEMO_HAS_STATIC_BOOK__: boolean | undefined;
+
+const EMPTY_PLUGINS: readonly KinloomUiPlugin[] = [];
 
 function readEnvFlag(name: string): string | undefined {
   const env = import.meta.env as Record<string, string | undefined>;
@@ -29,93 +32,176 @@ if (!rootElement) {
 
 type BackendMode = 'static' | 'http';
 
-function resolveBackendMode(): BackendMode {
-  const meta = document.querySelector<HTMLMetaElement>('meta[name="kinloom-backend"]');
-  if (meta?.content === 'http' || readEnvFlag('VITE_KINLOOM_BACKEND') === 'http') {
-    return 'http';
-  }
-  return 'static';
+interface DemoPluginConfig {
+  readonly backendMode: BackendMode;
+  readonly baseUrl: string;
+  readonly hasStaticBook: boolean;
+  readonly demoPluginEnabled: boolean;
+  readonly recipesPluginEnabled: boolean;
+  readonly allPluginsEnabled: boolean;
 }
 
-function isDemoPluginEnabled(): boolean {
-  const meta = document.querySelector<HTMLMetaElement>('meta[name="kinloom-demo-plugin"]');
-  return meta?.content === 'true' || readEnvFlag('VITE_KINLOOM_DEMO_PLUGIN') === 'true';
+interface PluginLoadBatchResult {
+  readonly plugins: readonly KinloomUiPlugin[];
+  readonly errors: readonly unknown[];
 }
 
-function isRecipesPluginEnabled(): boolean {
-  const meta = document.querySelector<HTMLMetaElement>('meta[name="kinloom-recipes-plugin"]');
-  return meta?.content === 'true' || readEnvFlag('VITE_KINLOOM_RECIPES_PLUGIN') === 'true';
+function hasFlag(metaName: string, envName: string, expected = 'true'): boolean {
+  const meta = document.querySelector<HTMLMetaElement>(`meta[name="${metaName}"]`);
+  return meta?.content === expected || readEnvFlag(envName) === expected;
 }
 
-function isAllPluginsEnabled(): boolean {
-  const meta = document.querySelector<HTMLMetaElement>('meta[name="kinloom-all-plugins"]');
-  return meta?.content === 'true' || readEnvFlag('VITE_KINLOOM_ALL_PLUGINS') === 'true';
-}
+const loadBookPublishing = () => import('@kinloom/ui/plugins/bookPublishingPlugin');
+const loadRecipes = () => import('@kinloom/ui/plugins/recipesPlugin');
 
-async function bootstrap(container: Element): Promise<void> {
-  const backendMode = resolveBackendMode();
-
-  const [dataSource, narrativeAudioMod] = await Promise.all([
-    backendMode === 'http'
-      ? import('@kinloom/ui/adapters/httpWikiDataSource').then((mod) =>
-          mod.createHttpWikiDataSource({
-            apiBaseUrl: '',
-            assetBaseUrl: import.meta.env.BASE_URL,
-            fetchImpl: (input, init) => globalThis.fetch(input, init),
-          })
-        )
-      : Promise.resolve(
-          createStaticArchiveDataSource(import.meta.env.BASE_URL, (input, init) =>
-            globalThis.fetch(input, init)
-          )
-        ),
-    import('@kinloom/ui/plugins/narrativeAudioPlugin'),
-  ]);
-
-  const hasStaticBook = typeof __DEMO_HAS_STATIC_BOOK__ === 'boolean' && __DEMO_HAS_STATIC_BOOK__;
-  const plugins: KinloomUiPlugin[] = [narrativeAudioMod.createNarrativeAudioPlugin()];
-  if (backendMode === 'static' && !isAllPluginsEnabled() && hasStaticBook) {
-    const { createBookPublishingPlugin, createStaticBookPublishingClient } = await import(
-      '@kinloom/ui/plugins/bookPublishingPlugin'
-    );
-    plugins.push(
-      createBookPublishingPlugin({
-        client: createStaticBookPublishingClient({ baseUrl: import.meta.env.BASE_URL }),
-      })
+function buildDemoPluginTasks(config: DemoPluginConfig): Array<Promise<KinloomUiPlugin>> {
+  const tasks: Array<Promise<KinloomUiPlugin>> = [
+    import('@kinloom/ui/plugins/narrativeAudioPlugin').then((m) => m.createNarrativeAudioPlugin()),
+  ];
+  if (config.backendMode === 'static' && !config.allPluginsEnabled && config.hasStaticBook) {
+    tasks.push(
+      loadBookPublishing().then((m) =>
+        m.createBookPublishingPlugin({
+          client: m.createStaticBookPublishingClient({ baseUrl: config.baseUrl }),
+        })
+      )
     );
   }
-  if (isDemoPluginEnabled()) {
-    plugins.push((await import('./demoStoryPlugin.js')).demoStoryPlugin);
+  if (config.demoPluginEnabled) {
+    tasks.push(import('./demoStoryPlugin.js').then((m) => m.demoStoryPlugin));
   }
-  if (isAllPluginsEnabled()) {
-    const [obsMod, financeMod, recipesMod, bookMod, webMcpMod] = await Promise.all([
-      import('@kinloom/ui/plugins/observabilityStatsPlugin'),
-      import('@kinloom/ui/plugins/openFinancePlugin'),
-      import('@kinloom/ui/plugins/recipesPlugin'),
-      import('@kinloom/ui/plugins/bookPublishingPlugin'),
-      import('@kinloom/ui/plugins/webMcpPlugin'),
-    ]);
-    plugins.push(
-      obsMod.createObservabilityStatsPlugin(),
-      financeMod.createOpenFinancePlugin(),
-      recipesMod.createRecipesUiPlugin(),
-      bookMod.createBookPublishingPlugin(),
-      webMcpMod.createWebMcpPlugin({ enabled: true })
+  if (config.allPluginsEnabled) {
+    tasks.push(
+      import('@kinloom/ui/plugins/observabilityStatsPlugin').then((m) => m.createObservabilityStatsPlugin()),
+      import('@kinloom/ui/plugins/openFinancePlugin').then((m) => m.createOpenFinancePlugin()),
+      loadRecipes().then((m) => m.createRecipesUiPlugin()),
+      loadBookPublishing().then((m) => m.createBookPublishingPlugin()),
+      import('@kinloom/ui/plugins/webMcpPlugin').then((m) => m.createWebMcpPlugin({ enabled: true }))
     );
-  } else if (isRecipesPluginEnabled()) {
-    plugins.push((await import('@kinloom/ui/plugins/recipesPlugin')).createRecipesUiPlugin());
+  } else if (config.recipesPluginEnabled) {
+    tasks.push(loadRecipes().then((m) => m.createRecipesUiPlugin()));
   }
+  return tasks;
+}
 
+async function loadDemoPlugins(config: DemoPluginConfig): Promise<PluginLoadBatchResult> {
+  const results = await Promise.allSettled(buildDemoPluginTasks(config));
+  const plugins: KinloomUiPlugin[] = [];
+  const errors: unknown[] = [];
+  for (const result of results) {
+    if (result.status === 'fulfilled') {
+      plugins.push(result.value);
+    } else {
+      errors.push(result.reason);
+    }
+  }
+  return { plugins, errors };
+}
+
+function reportDeferredPluginError(error: unknown): void {
+  if (typeof globalThis.reportError === 'function') {
+    globalThis.reportError(error);
+  } else if (typeof window !== 'undefined' && typeof ErrorEvent === 'function') {
+    window.dispatchEvent(
+      new ErrorEvent('error', { error, message: error instanceof Error ? error.message : String(error) })
+    );
+  }
+}
+
+interface DemoAppProps {
+  readonly dataSource: ArchiveDataSource;
+  readonly pluginConfig: DemoPluginConfig;
+  readonly initialPluginsPromise?: Promise<PluginLoadBatchResult> | undefined;
+}
+
+const DemoApp: React.FC<DemoAppProps> = ({ dataSource, pluginConfig, initialPluginsPromise }) => {
+  const [plugins, setPlugins] = useState<readonly KinloomUiPlugin[]>(EMPTY_PLUGINS);
+  const [pluginsPending, setPluginsPending] = useState(true);
+
+  useEffect(() => {
+    let cancelled = false;
+    void (initialPluginsPromise ?? loadDemoPlugins(pluginConfig)).then(
+      ({ plugins: loadedPlugins, errors }) => {
+        if (cancelled) {
+          return;
+        }
+        setPlugins(loadedPlugins);
+        setPluginsPending(false);
+        for (const error of errors) {
+          reportDeferredPluginError(error);
+        }
+      },
+      (error: unknown) => {
+        if (cancelled) {
+          return;
+        }
+        setPluginsPending(false);
+        reportDeferredPluginError(error);
+      }
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, [initialPluginsPromise, pluginConfig]);
+
+  return (
+    <KinloomApp
+      siteConfig={demoSiteConfig}
+      dataSource={dataSource}
+      plugins={plugins}
+      pluginsPending={pluginsPending}
+      baseUrl={pluginConfig.baseUrl}
+    />
+  );
+};
+
+function mountDemoApp(
+  container: Element,
+  dataSource: ArchiveDataSource,
+  pluginConfig: DemoPluginConfig,
+  initialPluginsPromise?: Promise<PluginLoadBatchResult>
+): void {
   ReactDOM.createRoot(container).render(
     <React.StrictMode>
-      <KinloomApp
-        siteConfig={demoSiteConfig}
+      <DemoApp
         dataSource={dataSource}
-        plugins={plugins}
-        baseUrl={import.meta.env.BASE_URL}
+        pluginConfig={pluginConfig}
+        initialPluginsPromise={initialPluginsPromise}
       />
     </React.StrictMode>
   );
 }
 
-void bootstrap(rootElement);
+function bootstrap(container: Element): void {
+  const backendMode: BackendMode = hasFlag('kinloom-backend', 'VITE_KINLOOM_BACKEND', 'http')
+    ? 'http'
+    : 'static';
+  const pluginConfig: DemoPluginConfig = {
+    backendMode,
+    baseUrl: import.meta.env.BASE_URL,
+    hasStaticBook: typeof __DEMO_HAS_STATIC_BOOK__ === 'boolean' && __DEMO_HAS_STATIC_BOOK__,
+    demoPluginEnabled: hasFlag('kinloom-demo-plugin', 'VITE_KINLOOM_DEMO_PLUGIN'),
+    recipesPluginEnabled: hasFlag('kinloom-recipes-plugin', 'VITE_KINLOOM_RECIPES_PLUGIN'),
+    allPluginsEnabled: hasFlag('kinloom-all-plugins', 'VITE_KINLOOM_ALL_PLUGINS'),
+  };
+
+  if (backendMode === 'static') {
+    const dataSource = createStaticArchiveDataSource(pluginConfig.baseUrl, (input, init) =>
+      globalThis.fetch(input, init)
+    );
+    mountDemoApp(container, dataSource, pluginConfig);
+    return;
+  }
+
+  const pluginsPromise = loadDemoPlugins(pluginConfig);
+  void import('@kinloom/ui/adapters/httpWikiDataSource').then((mod) => {
+    const dataSource = mod.createHttpWikiDataSource({
+      apiBaseUrl: '',
+      assetBaseUrl: pluginConfig.baseUrl,
+      fetchImpl: (input, init) => globalThis.fetch(input, init),
+    });
+    mountDemoApp(container, dataSource, pluginConfig, pluginsPromise);
+  });
+}
+
+bootstrap(rootElement);

@@ -7,7 +7,7 @@ import type {
   ReadingsBundle,
 } from '@kinloom/core';
 import type React from 'react';
-import { Suspense, useEffect, useRef } from 'react';
+import { Suspense, useEffect, useMemo, useRef } from 'react';
 import {
   BrowserRouter,
   MemoryRouter,
@@ -43,7 +43,14 @@ import { readTutorialQueryParam, stripTutorialQueryParam } from './lib/tutorialM
 import { KINLOOM_VOCABULARY } from './lib/vocabulary.js';
 import { IndexPage } from './pages/IndexPage.js';
 import { NotFoundPage } from './pages/NotFoundPage.js';
-import { PluginSlot, useKinloomPlugins } from './plugins/PluginContext.js';
+import {
+  type PluginPortalRegistry,
+  PluginProvidersPortalHost,
+  PluginSlot,
+  useKinloomPlugins,
+  usePluginPortalMount,
+  usePluginPortalRegistry,
+} from './plugins/PluginContext.js';
 import type { KinloomUiPlugin, KinloomUiPluginRoute } from './plugins/types.js';
 import layoutStyles from './styles/Layout.module.css';
 
@@ -126,6 +133,11 @@ export interface KinloomAppProps {
   loader?: ArchiveDataLoader;
   dataSource?: ArchiveDataSource;
   plugins?: readonly KinloomUiPlugin[];
+  /**
+   * When true, unmatched routes render `RouteLoading` instead of `NotFoundPage`
+   * while deferred plugins are still loading asynchronously.
+   */
+  pluginsPending?: boolean | undefined;
   baseUrl?: string;
   initialBundle?: ArchiveBundle | null;
   initialReadings?: ReadingsBundle | null;
@@ -347,7 +359,60 @@ function resolvePrivateGateOutcome(params: {
   return null;
 }
 
-const ArchiveRoutes: React.FC = () => {
+const PLUGIN_ROUTE_CONTAINER_STYLE: React.CSSProperties = { display: 'contents' };
+
+const PluginRoutePortalInner: React.FC<{
+  readonly registry: PluginPortalRegistry;
+  readonly path: string;
+  readonly component: React.ComponentType;
+  readonly siteTitle: string;
+  readonly baseUrl: string;
+}> = ({ registry, path, component: PluginComponent, siteTitle, baseUrl }) => {
+  const location = useLocation();
+  const containerRef = useRef<HTMLDivElement | null>(null);
+
+  const portalElement = useMemo(
+    () => (
+      <AppErrorBoundary key={location.pathname} siteTitle={siteTitle} baseUrl={baseUrl}>
+        <Routes>
+          <Route path={path} element={<PluginComponent />} />
+          <Route path="*" element={null} />
+        </Routes>
+      </AppErrorBoundary>
+    ),
+    [location.pathname, siteTitle, baseUrl, path, PluginComponent]
+  );
+
+  usePluginPortalMount(registry, () => containerRef.current, portalElement);
+  return <div ref={containerRef} style={PLUGIN_ROUTE_CONTAINER_STYLE} />;
+};
+
+const PluginRoutePortalOutlet: React.FC<{
+  readonly path: string;
+  readonly component: React.ComponentType;
+  readonly siteTitle: string;
+  readonly baseUrl: string;
+}> = ({ path, component: PluginComponent, siteTitle, baseUrl }) => {
+  const portalRegistry = usePluginPortalRegistry();
+  if (!portalRegistry) {
+    return <PluginComponent />;
+  }
+  return (
+    <PluginRoutePortalInner
+      registry={portalRegistry}
+      path={path}
+      component={PluginComponent}
+      siteTitle={siteTitle}
+      baseUrl={baseUrl}
+    />
+  );
+};
+
+const ArchiveRoutes: React.FC<{
+  readonly pluginsPending?: boolean | undefined;
+  readonly siteTitle: string;
+  readonly baseUrl: string;
+}> = ({ pluginsPending = false, siteTitle, baseUrl }) => {
   const { routes: pluginRoutes } = useKinloomPlugins();
   return (
     <Routes>
@@ -364,18 +429,30 @@ const ArchiveRoutes: React.FC = () => {
       <Route path="/changes" element={<RecentChangesPage />} />
       <Route path="/admin" element={<AdminPage />} />
       <Route path="/ai-assistants" element={<AiAssistantsPage />} />
-      {pluginRoutes.map((route) => {
-        const PluginComponent = route.component;
-        return (
-          <Route key={`${route.pluginId}:${route.path}`} path={route.path} element={<PluginComponent />} />
-        );
-      })}
-      <Route path="*" element={<NotFoundPage />} />
+      {pluginRoutes.map((route) => (
+        <Route
+          key={`${route.pluginId}:${route.path}`}
+          path={route.path}
+          element={
+            <PluginRoutePortalOutlet
+              path={route.path}
+              component={route.component}
+              siteTitle={siteTitle}
+              baseUrl={baseUrl}
+            />
+          }
+        />
+      ))}
+      <Route path="*" element={pluginsPending ? <RouteLoading /> : <NotFoundPage />} />
     </Routes>
   );
 };
 
-const RoutedAppShell: React.FC<{ siteTitle: string; baseUrl: string }> = ({ siteTitle, baseUrl }) => {
+const RoutedAppShell: React.FC<{
+  readonly siteTitle: string;
+  readonly baseUrl: string;
+  readonly pluginsPending?: boolean | undefined;
+}> = ({ siteTitle, baseUrl, pluginsPending }) => {
   const location = useLocation();
   const { bundle, loading, session, authProviders, dataSource } = useArchiveData();
   const { searchOpen } = useArchiveUi();
@@ -434,11 +511,12 @@ const RoutedAppShell: React.FC<{ siteTitle: string; baseUrl: string }> = ({ site
         <RouteDocumentTitle pathname={location.pathname} siteTitle={siteTitle} />
         <ScrollMemory />
         <Suspense fallback={<RouteLoading />}>
-          <ArchiveRoutes />
+          <ArchiveRoutes pluginsPending={pluginsPending} siteTitle={siteTitle} baseUrl={baseUrl} />
         </Suspense>
       </AppErrorBoundary>
       <ShellOverlays />
       <PluginSlot name="appShell" className={'kinloom-app-shell-slot'} />
+      <PluginProvidersPortalHost />
     </ShellSkipLinkContext.Provider>
   );
 };
@@ -448,6 +526,7 @@ export const KinloomApp: React.FC<KinloomAppProps> = ({
   loader,
   dataSource,
   plugins,
+  pluginsPending,
   baseUrl,
   initialBundle,
   initialReadings,
@@ -477,7 +556,13 @@ export const KinloomApp: React.FC<KinloomAppProps> = ({
         } as React.CSSProperties)
       : undefined;
 
-  const shell = <RoutedAppShell siteTitle={siteConfig.site.title} baseUrl={resolvedBase} />;
+  const shell = (
+    <RoutedAppShell
+      siteTitle={siteConfig.site.title}
+      baseUrl={resolvedBase}
+      pluginsPending={pluginsPending}
+    />
+  );
 
   return (
     <div className={cx(statusShellStyles, 'kinloom-app')} style={rootStyle}>
@@ -487,6 +572,7 @@ export const KinloomApp: React.FC<KinloomAppProps> = ({
           loader={loader}
           dataSource={dataSource}
           plugins={plugins}
+          pluginProviderHosting="portal"
           baseUrl={resolvedBase}
           initialBundle={initialBundle}
           initialReadings={initialReadings}

@@ -13,13 +13,18 @@ import type React from 'react';
 import {
   createContext,
   Fragment,
+  memo,
   useCallback,
   useContext,
   useEffect,
+  useId,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
 } from 'react';
+import { createPortal } from 'react-dom';
 import { createHttpPluginApiClient, type PluginApiClient } from '../adapters/pluginApiClient.js';
 import statusShellStyles from '../components/ArchiveStatusShell.module.css';
 import type {
@@ -164,6 +169,95 @@ const NOOP_UNSUBSCRIBE = (): void => {};
 const NOOP_SUBSCRIBE = (): (() => void) => NOOP_UNSUBSCRIBE;
 const NOOP_NOTIFY = (): void => {};
 
+export interface PluginPortalEntry {
+  readonly id: string;
+  readonly container: Element;
+  readonly element: React.ReactNode;
+}
+
+export interface PluginPortalRegistry {
+  readonly subscribe: (listener: () => void) => () => void;
+  readonly getSnapshot: () => readonly PluginPortalEntry[];
+  readonly upsert: (id: string, container: Element, element: React.ReactNode) => void;
+  readonly remove: (id: string) => void;
+}
+
+function createPluginPortalRegistry(): PluginPortalRegistry {
+  const entries = new Map<string, PluginPortalEntry>();
+  const listeners = new Set<() => void>();
+  let snapshot: readonly PluginPortalEntry[] = [];
+  const emit = (): void => {
+    snapshot = [...entries.values()];
+    for (const listener of listeners) {
+      listener();
+    }
+  };
+  return {
+    subscribe: (listener) => {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+    getSnapshot: () => snapshot,
+    upsert: (id, container, element) => {
+      const prev = entries.get(id);
+      if (prev && prev.container === container && prev.element === element) {
+        return;
+      }
+      entries.set(id, { id, container, element });
+      emit();
+    },
+    remove: (id) => {
+      if (entries.delete(id)) {
+        emit();
+      }
+    },
+  };
+}
+
+const PluginPortalRegistryContext = createContext<PluginPortalRegistry | null>(null);
+
+export function usePluginPortalRegistry(): PluginPortalRegistry | null {
+  return useContext(PluginPortalRegistryContext);
+}
+
+export function usePluginPortalMount(
+  registry: PluginPortalRegistry | null,
+  getTarget: () => Element | null,
+  element: React.ReactNode
+): void {
+  const portalId = useId();
+  const getTargetRef = useRef(getTarget);
+  getTargetRef.current = getTarget;
+
+  useLayoutEffect(() => {
+    if (!registry) {
+      return;
+    }
+    const target = getTargetRef.current();
+    if (!target || element === null) {
+      registry.remove(portalId);
+      return;
+    }
+    registry.upsert(portalId, target, element);
+  }, [registry, portalId, element]);
+  useLayoutEffect(() => () => registry?.remove(portalId), [registry, portalId]);
+}
+
+function wrapWithPluginProviders(
+  plugins: readonly KinloomUiPlugin[],
+  content: React.ReactNode
+): React.ReactNode {
+  return plugins.reduceRight<React.ReactNode>((acc, plugin) => {
+    if (!plugin.provider) {
+      return acc;
+    }
+    const Provider = plugin.provider;
+    return <Provider key={plugin.id}>{acc}</Provider>;
+  }, content);
+}
+
 const KinloomPluginContext = createContext<KinloomPluginContextValue>({
   plugins: EMPTY_PLUGINS,
   routes: [],
@@ -177,9 +271,18 @@ const KinloomPluginContext = createContext<KinloomPluginContextValue>({
   notifyPluginSettingsUpdated: NOOP_NOTIFY,
 });
 
+export type KinloomPluginProviderHosting = 'wrap' | 'portal';
+
 export interface KinloomPluginProviderProps {
   plugins?: readonly KinloomUiPlugin[] | undefined;
   apiClient?: PluginApiClient | undefined;
+  /**
+   * Controls how plugin `provider` components are mounted:
+   * - `'wrap'` (default): wraps `children` directly for backward-compatible standalone usage.
+   * - `'portal'`: keeps `children` mounted without subtree remounts when plugins hydrate later;
+   *   plugin providers mount inside `<PluginProvidersPortalHost />` around portaled slots and routes.
+   */
+  providerHosting?: KinloomPluginProviderHosting | undefined;
   children: React.ReactNode;
 }
 
@@ -191,8 +294,12 @@ interface PluginSettingsSubscription {
 export const KinloomPluginProvider: React.FC<KinloomPluginProviderProps> = ({
   plugins = EMPTY_PLUGINS,
   apiClient = DEFAULT_PLUGIN_API_CLIENT,
+  providerHosting = 'wrap',
   children,
 }) => {
+  const [portalRegistry] = useState<PluginPortalRegistry | null>(() =>
+    providerHosting === 'portal' ? createPluginPortalRegistry() : null
+  );
   const subscriptionsRef = useRef<Set<PluginSettingsSubscription>>(new Set());
 
   const subscribePluginSettings = useCallback(
@@ -277,16 +384,47 @@ export const KinloomPluginProvider: React.FC<KinloomPluginProviderProps> = ({
     [compiledPlugins, apiClient, subscribePluginSettings, notifyPluginSettingsUpdated]
   );
 
-  const wrappedChildren = plugins.reduceRight<React.ReactNode>((acc, plugin) => {
-    if (!plugin.provider) {
-      return acc;
-    }
-    const Provider = plugin.provider;
-    return <Provider key={plugin.id}>{acc}</Provider>;
-  }, children);
+  if (portalRegistry) {
+    return (
+      <KinloomPluginContext.Provider value={value}>
+        <PluginPortalRegistryContext.Provider value={portalRegistry}>
+          {children}
+        </PluginPortalRegistryContext.Provider>
+      </KinloomPluginContext.Provider>
+    );
+  }
 
-  return <KinloomPluginContext.Provider value={value}>{wrappedChildren}</KinloomPluginContext.Provider>;
+  return (
+    <KinloomPluginContext.Provider value={value}>
+      {wrapWithPluginProviders(plugins, children)}
+    </KinloomPluginContext.Provider>
+  );
 };
+
+const EMPTY_PORTAL_ENTRIES: readonly PluginPortalEntry[] = [];
+const EMPTY_PORTAL_SNAPSHOT = (): readonly PluginPortalEntry[] => EMPTY_PORTAL_ENTRIES;
+
+/**
+ * Mounts plugin `provider` trees in a sibling subtree when `KinloomPluginProvider` uses
+ * `providerHosting="portal"`. All portaled plugin slots and plugin routes render inside
+ * these providers so core application routes never remount when plugins hydrate asynchronously.
+ */
+export const PluginProvidersPortalHost: React.FC = memo(function PluginProvidersPortalHost() {
+  const { plugins } = useKinloomPlugins();
+  const registry = usePluginPortalRegistry();
+  const entries = useSyncExternalStore(
+    registry ? registry.subscribe : NOOP_SUBSCRIBE,
+    registry ? registry.getSnapshot : EMPTY_PORTAL_SNAPSHOT,
+    EMPTY_PORTAL_SNAPSHOT
+  );
+
+  if (!registry) {
+    return null;
+  }
+
+  const portals = entries.map((entry) => createPortal(entry.element, entry.container, entry.id));
+  return <>{wrapWithPluginProviders(plugins, portals)}</>;
+});
 
 export function useKinloomPlugins(): KinloomPluginContextValue {
   return useContext(KinloomPluginContext);
@@ -375,36 +513,12 @@ export interface PluginSlotProps {
   as?: 'div' | 'fragment' | undefined;
 }
 
-/**
- * Renders every plugin contribution registered for `name`.
- * Returns `null` when no plugins contribute output so empty slots add zero DOM clutter.
- */
-export const PluginSlot: React.FC<PluginSlotProps> = ({
-  name,
-  person,
-  place,
-  narrative,
-  className,
-  as = 'div',
-}) => {
-  const { plugins } = useKinloomPlugins();
-  const { bundle, siteConfig, baseUrl, session, capabilities } = useArchiveData();
-
-  if (plugins.length === 0) {
-    return null;
-  }
-
-  const slotCtx: KinloomUiPluginSlotContext = {
-    bundle,
-    siteConfig,
-    baseUrl,
-    session,
-    capabilities,
-    person,
-    place,
-    narrative,
-  };
-
+function renderPluginSlotItems(
+  plugins: readonly KinloomUiPlugin[],
+  name: KinloomUiPluginSlotName,
+  slotCtx: KinloomUiPluginSlotContext,
+  as: 'div' | 'fragment'
+): React.ReactNode[] {
   const rendered: React.ReactNode[] = [];
   for (const plugin of plugins) {
     const renderer = plugin.slots?.[name];
@@ -424,9 +538,81 @@ export const PluginSlot: React.FC<PluginSlotProps> = ({
       );
     }
   }
+  return rendered;
+}
+
+const PluginSlotPortal: React.FC<{
+  readonly registry: PluginPortalRegistry;
+  readonly name: KinloomUiPluginSlotName;
+  readonly className?: string | undefined;
+  readonly as: 'div' | 'fragment';
+  readonly rendered: readonly React.ReactNode[];
+}> = ({ registry, name, className, as, rendered }) => {
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const fragmentMarkerRef = useRef<HTMLTemplateElement | null>(null);
+  const portalContent = useMemo(() => <>{rendered}</>, [rendered]);
+
+  usePluginPortalMount(
+    registry,
+    () => (as === 'fragment' ? (fragmentMarkerRef.current?.parentElement ?? null) : containerRef.current),
+    portalContent
+  );
+
+  return as === 'fragment' ? (
+    <template ref={fragmentMarkerRef} />
+  ) : (
+    <div
+      ref={containerRef}
+      className={cx(
+        statusShellStyles,
+        className ? `kinloom-plugin-slot ${className}` : 'kinloom-plugin-slot'
+      )}
+      data-slot={name}
+    />
+  );
+};
+
+/**
+ * Renders every plugin contribution registered for `name`.
+ * Returns `null` when no plugins contribute output so empty slots add zero DOM clutter.
+ */
+export const PluginSlot: React.FC<PluginSlotProps> = memo(function PluginSlot({
+  name,
+  person,
+  place,
+  narrative,
+  className,
+  as = 'div',
+}) {
+  const { plugins } = useKinloomPlugins();
+  const { bundle, siteConfig, baseUrl, session, capabilities } = useArchiveData();
+  const portalRegistry = usePluginPortalRegistry();
+
+  if (plugins.length === 0) {
+    return null;
+  }
+
+  const rendered = renderPluginSlotItems(
+    plugins,
+    name,
+    { bundle, siteConfig, baseUrl, session, capabilities, person, place, narrative },
+    as
+  );
 
   if (rendered.length === 0) {
     return null;
+  }
+
+  if (portalRegistry) {
+    return (
+      <PluginSlotPortal
+        registry={portalRegistry}
+        name={name}
+        className={className}
+        as={as}
+        rendered={rendered}
+      />
+    );
   }
 
   if (as === 'fragment') {
@@ -444,4 +630,4 @@ export const PluginSlot: React.FC<PluginSlotProps> = ({
       {rendered}
     </div>
   );
-};
+});
