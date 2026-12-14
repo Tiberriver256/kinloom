@@ -727,4 +727,156 @@ describe('brandkit core primitives', () => {
     expect(parsed['url']).toBe('https://archive.example.com/family/');
     expect(parsed['image']).toBe('https://archive.example.com/family/og-default.png');
   });
+
+  it('covers static and dynamic OG route metadata fallbacks across all routes and redaction states', () => {
+    const staticConfig = parseKinloomConfig({
+      site: { title: 'Alder Family Archive', familyName: 'Alder', gedcomSourceName: 'ALDER_TEST' },
+      brand: { dynamicOg: false },
+      privacy: { livingCutoffYear: 1920, referenceYear: 2026 },
+      branches: [{ id: 'western', label: 'Western Branch', description: 'Western settlers' }],
+      migrationEras: [
+        { id: 'pioneer', label: 'Pioneer Era', startYear: 1850, endYear: 1900, description: 'Settlers' },
+      ],
+    });
+    const dynamicConfig = parseKinloomConfig({
+      site: { title: 'Alder Family Archive', familyName: 'Alder', gedcomSourceName: 'ALDER_TEST' },
+      brand: { dynamicOg: true },
+      privacy: { livingCutoffYear: 1920, referenceYear: 2026 },
+      branches: [{ id: 'western', label: 'Western Branch', description: 'Western settlers' }],
+      migrationEras: [
+        { id: 'pioneer', label: 'Pioneer Era', startYear: 1850, endYear: 1900, description: 'Settlers' },
+      ],
+    });
+
+    const deceased = {
+      id: 'p-1',
+      slug: 'sidney-jones',
+      full_name: 'Sidney Jones',
+      given_name: 'Sidney',
+      surname: 'Jones',
+      is_living: false,
+      birth_edtf: '1875',
+      death_edtf: '1945',
+      lineage_group: 'core',
+      alt_names: [],
+      sex: 'U' as const,
+      portrait_url: null,
+    };
+    const living = {
+      ...deceased,
+      id: 'p-2',
+      slug: 'alex-garcia',
+      full_name: 'Alex Garcia',
+      is_living: true,
+      birth_edtf: '1992',
+      death_edtf: '',
+    };
+    const place = {
+      id: 'pl-1',
+      slug: 'springfield',
+      name: 'Springfield',
+      full_name: 'Springfield, Illinois',
+      place_type: 'town' as const,
+      parent_id: null,
+      lat: 39.78,
+      lng: -89.65,
+    };
+
+    for (const siteConfig of [staticConfig, dynamicConfig]) {
+      expect(resolveRouteOgMetadata({ siteConfig, route: 'site' }).ogType).toBe('website');
+      expect(resolveRouteOgMetadata({ siteConfig, route: 'places' }).title).toContain('Places');
+      expect(resolveRouteOgMetadata({ siteConfig, route: 'books' }).title).toContain('Family Book');
+      expect(resolveRouteOgMetadata({ siteConfig, route: 'stories' }).title).toContain('Family Stories');
+      expect(resolveRouteOgMetadata({ siteConfig, route: 'recipes' }).title).toContain('Family Recipes');
+      expect(resolveRouteOgMetadata({ siteConfig, route: 'story' }).title).toContain('Family Stories');
+      expect(resolveRouteOgMetadata({ siteConfig, route: 'recipe' }).title).toContain('Family Recipes');
+      expect(resolveRouteOgMetadata({ siteConfig, route: 'place' }).title).toBe('Alder Family Archive');
+      expect(resolveRouteOgMetadata({ siteConfig, route: 'person' }).title).toBe('Alder Family Archive');
+
+      // Tree route variants
+      expect(resolveRouteOgMetadata({ siteConfig, route: 'tree' }).title).toContain('Family Tree');
+      expect(
+        resolveRouteOgMetadata({ siteConfig, route: { kind: 'tree', branch: 'western' } }).title
+      ).toContain('Western');
+      expect(
+        resolveRouteOgMetadata({
+          siteConfig,
+          route: { kind: 'tree', focus: 'sidney-jones', branch: 'western' },
+          focusPerson: deceased,
+        }).title
+      ).toContain('Sidney Jones');
+      expect(
+        resolveRouteOgMetadata({
+          siteConfig,
+          route: { kind: 'tree', branch: 'western' },
+          focusPerson: living,
+        }).redacted
+      ).toBe(true);
+
+      // Map route variants
+      expect(resolveRouteOgMetadata({ siteConfig, route: 'map' }).title).toContain('Migration Map');
+      expect(
+        resolveRouteOgMetadata({ siteConfig, route: { kind: 'map', year: '1880', era: 'pioneer' } }).title
+      ).toContain('1880');
+      expect(resolveRouteOgMetadata({ siteConfig, route: 'map', place }).title).toContain('Springfield');
+      expect(
+        resolveRouteOgMetadata({ siteConfig, route: { kind: 'map', era: 'pioneer' }, person: deceased }).title
+      ).toContain('Sidney Jones');
+      expect(resolveRouteOgMetadata({ siteConfig, route: 'map', person: living }).redacted).toBe(true);
+
+      // Kinship route variants
+      expect(resolveRouteOgMetadata({ siteConfig, route: 'kinship' }).title).toContain('Kinship Finder');
+      expect(
+        resolveRouteOgMetadata({
+          siteConfig,
+          route: { kind: 'kinship', from: 'p-1', to: 'p-1' },
+          fromPerson: deceased,
+          toPerson: deceased,
+        }).title
+      ).toContain('Sidney Jones');
+      expect(
+        resolveRouteOgMetadata({ siteConfig, route: 'kinship', fromPerson: living, toPerson: deceased })
+          .redacted
+      ).toBe(true);
+
+      // Time, evidence, story, recipe, place, person variants
+      expect(resolveRouteOgMetadata({ siteConfig, route: 'time' }).title).toContain('Historical Snapshot');
+      expect(resolveRouteOgMetadata({ siteConfig, route: { kind: 'time', year: '1890' } }).title).toContain(
+        '1890'
+      );
+      expect(resolveRouteOgMetadata({ siteConfig, route: { kind: 'time', era: 'pioneer' } }).title).toContain(
+        'Pioneer Era'
+      );
+      expect(resolveRouteOgMetadata({ siteConfig, route: 'evidence' }).title).toContain('Evidence Registry');
+      expect(
+        resolveRouteOgMetadata({ siteConfig, route: { kind: 'evidence', tab: 'sources' } }).title
+      ).toContain('Evidence Registry');
+
+      expect(
+        resolveRouteOgMetadata({
+          siteConfig,
+          story: { slug: 'homestead', title: 'Homestead', summary: '', person: deceased },
+        }).ogType
+      ).toBe('article');
+      expect(
+        resolveRouteOgMetadata({
+          siteConfig,
+          recipe: { slug: 'pie', title: 'Apple Pie', summary: null, attributedPersonName: null },
+        }).description
+      ).toContain('Apple Pie');
+      expect(
+        resolveRouteOgMetadata({
+          siteConfig,
+          recipe: { slug: 'pie', title: 'Apple Pie', summary: 'Warm pie', attributedPersonName: null },
+        }).description
+      ).toBe('Warm pie');
+      expect(
+        resolveRouteOgMetadata({
+          siteConfig,
+          recipe: { slug: 'pie', title: 'Apple Pie', summary: null, attributedPerson: deceased },
+        }).description
+      ).toContain('Sidney Jones');
+      expect(resolveRouteOgMetadata({ siteConfig, place }).title).toContain('Springfield');
+    }
+  });
 });
