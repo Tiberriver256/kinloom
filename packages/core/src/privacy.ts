@@ -22,6 +22,7 @@ export {
   type ApplyPrivacyFilterOptions,
   assertMediaAllowedForPrivacy,
   type CollectLivingNamesOptions,
+  collectLivingEventMediaUrls,
   collectLivingNames,
   compileLivingNamePattern,
   DEFAULT_LIVING_CUTOFF_YEARS,

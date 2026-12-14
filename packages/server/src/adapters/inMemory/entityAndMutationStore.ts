@@ -6,6 +6,7 @@ import {
   type BatchId,
   type Clock,
   type CommitMutationsResult,
+  collectLivingEventMediaUrls,
   computeEntityDiff,
   defaultIncludeInDigest,
   type EntityLookupKey,
@@ -234,6 +235,10 @@ export class InMemoryEntityAndMutationStore
         if (this.isMediaPayloadLinkedToLiving(row.data, livingPersonIds)) {
           return true;
         }
+      } else if (row.entity_type === 'event') {
+        if (collectLivingEventMediaUrls(row.data, livingPersonIds).includes(canonicalUrl)) {
+          return true;
+        }
       }
     }
 
@@ -257,6 +262,15 @@ export class InMemoryEntityAndMutationStore
           mediaPayloadReferencesUrl(rev.after_json, canonicalUrl) &&
           rev.after_json !== null &&
           this.isMediaPayloadLinkedToLiving(rev.after_json, livingPersonIds)
+        ) {
+          return true;
+        }
+      } else if (rev.entity_type === 'event') {
+        if (
+          (rev.before_json !== null &&
+            collectLivingEventMediaUrls(rev.before_json, livingPersonIds).includes(canonicalUrl)) ||
+          (rev.after_json !== null &&
+            collectLivingEventMediaUrls(rev.after_json, livingPersonIds).includes(canonicalUrl))
         ) {
           return true;
         }

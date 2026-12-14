@@ -4,6 +4,7 @@ import {
   asRevisionId,
   type BatchId,
   type Clock,
+  collectLivingEventMediaUrls,
   defaultIncludeInDigest,
   type EntityLookupKey,
   type EntityReadStore,
@@ -88,6 +89,21 @@ function addMediaPayloadUrls(target: Set<string>, payload: Record<string, unknow
   addNormalizedMediaUrl(target, payload['thumb_file']);
   addNormalizedMediaUrl(target, payload['poster_url']);
   addNormalizedMediaUrl(target, payload['transcript_url']);
+}
+
+function parseJsonRecord(rawJson: unknown): Record<string, unknown> | null {
+  if (typeof rawJson !== 'string') {
+    return null;
+  }
+  try {
+    const parsed: unknown = JSON.parse(rawJson);
+    return typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed)
+      ? (parsed as Record<string, unknown>)
+      : null;
+  } catch {
+    // Malformed JSON string cannot be parsed to extract a URL; ignore.
+    return null;
+  }
 }
 
 const HEAD_REV_SQL = 'SELECT COALESCE(MAX(revision_id), 0) AS head_revision_id FROM revisions';
@@ -667,6 +683,18 @@ export class D1EntityReadStore implements EntityReadStore, RevisionLogStore {
            FROM revisions
           WHERE entity_type = 'media'`
       ),
+      prepareD1Statement(
+        this.db,
+        `SELECT data_json
+           FROM entities
+          WHERE entity_type = 'event'`
+      ),
+      prepareD1Statement(
+        this.db,
+        `SELECT before_json, after_json
+           FROM revisions
+          WHERE entity_type = 'event'`
+      ),
     ];
 
     for (const chunkJson of livingChunks) {
@@ -703,15 +731,9 @@ export class D1EntityReadStore implements EntityReadStore, RevisionLogStore {
         typeof rawRow === 'object' && rawRow !== null
           ? (rawRow as { data_json?: unknown }).data_json
           : undefined;
-      if (typeof dataJson === 'string') {
-        try {
-          const parsed: unknown = JSON.parse(dataJson);
-          if (typeof parsed === 'object' && parsed !== null) {
-            mediaPayloads.push(parsed as Record<string, unknown>);
-          }
-        } catch {
-          // Malformed JSON string cannot be parsed to extract a URL; ignore.
-        }
+      const parsed = parseJsonRecord(dataJson);
+      if (parsed !== null) {
+        mediaPayloads.push(parsed);
       }
     }
 
@@ -721,20 +743,42 @@ export class D1EntityReadStore implements EntityReadStore, RevisionLogStore {
       }
       const rec = rawRow as { before_json?: unknown; after_json?: unknown };
       for (const rawJson of [rec.before_json, rec.after_json]) {
-        if (typeof rawJson === 'string') {
-          try {
-            const parsed: unknown = JSON.parse(rawJson);
-            if (typeof parsed === 'object' && parsed !== null) {
-              mediaPayloads.push(parsed as Record<string, unknown>);
-            }
-          } catch {
-            // Malformed JSON string cannot be parsed to extract a URL; ignore.
+        const parsed = parseJsonRecord(rawJson);
+        if (parsed !== null) {
+          mediaPayloads.push(parsed);
+        }
+      }
+    }
+
+    for (const rawRow of batchResults[2]?.results ?? []) {
+      const dataJson =
+        typeof rawRow === 'object' && rawRow !== null
+          ? (rawRow as { data_json?: unknown }).data_json
+          : undefined;
+      const parsed = parseJsonRecord(dataJson);
+      if (parsed !== null) {
+        for (const url of collectLivingEventMediaUrls(parsed, livingPersonIds)) {
+          livingMediaUrls.add(url);
+        }
+      }
+    }
+
+    for (const rawRow of batchResults[3]?.results ?? []) {
+      if (typeof rawRow !== 'object' || rawRow === null) {
+        continue;
+      }
+      const rec = rawRow as { before_json?: unknown; after_json?: unknown };
+      for (const rawJson of [rec.before_json, rec.after_json]) {
+        const parsed = parseJsonRecord(rawJson);
+        if (parsed !== null) {
+          for (const url of collectLivingEventMediaUrls(parsed, livingPersonIds)) {
+            livingMediaUrls.add(url);
           }
         }
       }
     }
 
-    for (let idx = 2; idx < batchResults.length; idx += 2) {
+    for (let idx = 4; idx < batchResults.length; idx += 2) {
       for (const rawRow of batchResults[idx]?.results ?? []) {
         if (typeof rawRow === 'object' && rawRow !== null) {
           const rec = rawRow as { portrait_url?: unknown; thumb_url?: unknown };

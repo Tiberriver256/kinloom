@@ -92,6 +92,7 @@ import {
 } from './privacy/livingNameMatcher.js';
 import {
   assertMediaAllowedForPrivacy,
+  collectLivingEventMediaUrls,
   collectLivingNames,
   isPersonLivingPublic,
   PrivacyViolationError,
@@ -2090,6 +2091,94 @@ describe('privacy policy, redaction, and livingNameMatcher branch coverage', () 
     expect(() => assertMediaAllowedForPrivacy({ id: 'm1', person_id: 'p_liv' }, new Set(['p_liv']))).toThrow(
       PrivacyViolationError
     );
+
+    const livingSet = new Set(['p_liv']);
+    expect(collectLivingEventMediaUrls(null, livingSet)).toEqual([]);
+    expect(collectLivingEventMediaUrls([], livingSet)).toEqual([]);
+    expect(
+      collectLivingEventMediaUrls(
+        {
+          id: 'evt_no_urls',
+          title: 'Reunion',
+          scope: 'family',
+          event_kind: 'point_event',
+          participants: [{ person_id: 'p_liv', role: 'principal' }],
+          sources: [],
+        },
+        livingSet
+      )
+    ).toEqual([]);
+    expect(
+      collectLivingEventMediaUrls(
+        {
+          id: 'evt_liv',
+          title: 'Reunion',
+          scope: 'family',
+          event_kind: 'point_event',
+          photo_url: 'media/ev-living.png?v=1',
+          source_url: 'sources/ev-direct-source.pdf?dl=1',
+          participants: [{ person_id: 'p_liv', role: 'principal' }],
+          sources: [
+            { source_id: 'src_1', confidence: 'high', scan_url: 'sources/ev-scan.png' },
+            { source_id: 'src_2', confidence: 'high', scan_url: 'https://example.com/external.png' },
+            { source_id: 'src_3', confidence: 'high', scan_url: '/media/ev-living.png' },
+          ],
+        },
+        livingSet
+      )
+    ).toEqual(['/media/ev-living.png', '/sources/ev-direct-source.pdf', '/sources/ev-scan.png']);
+    expect(
+      collectLivingEventMediaUrls(
+        {
+          id: 'evt_liv_ext_source',
+          title: 'External Article',
+          scope: 'family',
+          event_kind: 'point_event',
+          source_url: 'https://example.com/news/article',
+          participants: [{ person_id: 'p_liv', role: 'principal' }],
+          sources: [],
+        },
+        livingSet
+      )
+    ).toEqual([]);
+    expect(
+      collectLivingEventMediaUrls(
+        {
+          id: 'evt_liv',
+          title: 'Reunion',
+          scope: 'family',
+          event_kind: 'point_event',
+          photo_url: '/media/ev-living.png',
+          participants: [{ person_id: 'p_liv', role: 'principal' }],
+          sources: [],
+        },
+        new Set()
+      )
+    ).toEqual([]);
+    expect(
+      collectLivingEventMediaUrls(
+        {
+          id: 'evt_dec',
+          title: 'Historical Census',
+          scope: 'family',
+          event_kind: 'point_event',
+          photo_url: '/media/ev-dec.png',
+          participants: [{ person_id: 'p_dec', role: 'principal' }],
+          sources: [{ source_id: 'src_1', confidence: 'high', scan_url: '/sources/ev-dec-scan.png' }],
+        },
+        livingSet
+      )
+    ).toEqual([]);
+    expect(
+      collectLivingEventMediaUrls(
+        {
+          id: '',
+          photo_url: 'malformed-photo.png',
+          sources: [null, 'bad', { scan_url: 'sources/malformed-scan.png' }],
+        },
+        livingSet
+      )
+    ).toEqual(['/media/malformed-photo.png', '/sources/malformed-scan.png']);
 
     const filteredMedia = filterMediaForPrivacy(
       [{ id: 'm_ok', kind: 'portrait', file: '/ok.jpg', caption: 'Ok', person_id: 'p_dec' }],

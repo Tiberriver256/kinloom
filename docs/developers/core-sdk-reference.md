@@ -129,6 +129,7 @@ The privacy module (`packages/core/src/privacy.ts`) enforces deterministic redac
 | `sanitizePersonForWrite` | Function | Applies `'private'`-mode living-person rules before writing a person record to storage. |
 | `sanitizeEventForWrite` | Function | Clears location, photo, exact month/day, and summary on events with living participants before persistence. |
 | `validateMediaForPrivacy` | Function | Returns `{ ok: true }` or `{ ok: false, code: 'LIVING_MEDIA_FORBIDDEN', blockedPersonIds }`. |
+| `collectLivingEventMediaUrls` | Function | Extracts normalized `photo_url`, `source_url`, and `sources[].scan_url` paths from raw `event` payloads involving living participants (failing closed on malformed event payloads). |
 | `assertMediaAllowedForPrivacy` | Function | Throws `PrivacyViolationError` when a media record references any living person. |
 
 ### Filtering person records and validating media uploads

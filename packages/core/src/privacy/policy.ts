@@ -11,6 +11,7 @@ import type {
   SourceRecord,
 } from '../schemas/entities.js';
 import { getMediaPersonIds } from '../schemas/pureHelpers.js';
+import { safeParseEntityPayload } from '../schemas/revisions.js';
 import { mayMatchPattern, registerPatternPrefilter } from './prefilter.js';
 
 /**
@@ -561,6 +562,75 @@ export function normalizeMediaReferencePath(raw: unknown): string | null {
     return cleaned.length > 'sources/'.length ? `/${cleaned}` : null;
   }
   return `/media/${cleaned}`;
+}
+
+function extractRawEventMediaUrls(payload: Record<string, unknown>): string[] {
+  const urls = new Set<string>();
+  const photoUrl = normalizeMediaReferencePath(payload['photo_url']);
+  if (photoUrl !== null) {
+    urls.add(photoUrl);
+  }
+  const sourceUrl = normalizeMediaReferencePath(payload['source_url']);
+  if (sourceUrl !== null) {
+    urls.add(sourceUrl);
+  }
+  const rawSources = payload['sources'];
+  if (Array.isArray(rawSources)) {
+    for (const sourceEntry of rawSources) {
+      if (typeof sourceEntry !== 'object' || sourceEntry === null || Array.isArray(sourceEntry)) {
+        continue;
+      }
+      const scanUrl = normalizeMediaReferencePath((sourceEntry as Record<string, unknown>)['scan_url']);
+      if (scanUrl !== null) {
+        urls.add(scanUrl);
+      }
+    }
+  }
+  return [...urls];
+}
+
+/**
+ * Inspects a raw (unfiltered) `event` payload and returns all normalized local media/source URLs
+ * (`photo_url`, `source_url`, and `sources[].scan_url`) that must be blocked for living-person privacy.
+ *
+ * Returns an empty array when `livingPersonIds` is empty, when the payload contains no local media
+ * or source URLs, or when a schema-valid event has no participant in `livingPersonIds`.
+ * Fails closed on malformed or schema-invalid `event` payloads by returning every normalized
+ * `photo_url`, `source_url`, and `sources[].scan_url` string present on the raw object.
+ *
+ * @param rawPayload - Raw (unfiltered) event entity payload from storage or revision history.
+ * @param livingPersonIds - Set of effective living person IDs.
+ * @returns Deduplicated canonical `/media/...` and `/sources/...` paths to block.
+ */
+export function collectLivingEventMediaUrls(
+  rawPayload: unknown,
+  livingPersonIds: ReadonlySet<string>
+): string[] {
+  if (
+    livingPersonIds.size === 0 ||
+    typeof rawPayload !== 'object' ||
+    rawPayload === null ||
+    Array.isArray(rawPayload)
+  ) {
+    return [];
+  }
+
+  const candidateUrls = extractRawEventMediaUrls(rawPayload as Record<string, unknown>);
+  if (candidateUrls.length === 0) {
+    return [];
+  }
+
+  const parsed = safeParseEntityPayload('event', rawPayload);
+  if (!parsed.success) {
+    return candidateUrls;
+  }
+
+  for (const participant of parsed.data.participants) {
+    if (livingPersonIds.has(participant.person_id)) {
+      return candidateUrls;
+    }
+  }
+  return [];
 }
 
 /**
