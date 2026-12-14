@@ -160,6 +160,45 @@ describe('siteUpdates pure domain contracts & TUF-inspired security gates', () =
     expect(hashCheck.ok).toBe(false);
     expect(hashCheck.reasons).toContain('Release SHA-256 checksum mismatch.');
     expect(hashCheck.reasons).toContain('Release SPA assets SHA-256 checksum mismatch.');
+
+    const dynamicOgUnsafe = verifyReleaseSafety({
+      currentVersion: '0.91.0',
+      release: {
+        ...validRelease,
+        dynamic_og_bundle_url: 'https://evil.example/kinloom-worker-dynamic-og-v0.92.0.mjs',
+        dynamic_og_wasm_url:
+          'http://github.com/Tiberriver256/kinloom/releases/download/v0.92.0/kinloom-resvg-v0.92.0.wasm',
+        dynamic_og_sha256: 'bad-og-sha',
+        dynamic_og_wasm_sha256: 'bad-wasm-sha',
+      },
+      nowIso: '2026-11-29T12:00:00Z',
+    });
+    expect(dynamicOgUnsafe.ok).toBe(false);
+    expect(dynamicOgUnsafe.reasons).toContain(
+      'Untrusted dynamic-OG bundle URL origin "https://evil.example".'
+    );
+    expect(dynamicOgUnsafe.reasons).toContain('Untrusted dynamic-OG WASM URL: HTTPS is required.');
+    expect(dynamicOgUnsafe.reasons).toContain('Release dynamic-OG bundle SHA-256 digest is malformed.');
+    expect(dynamicOgUnsafe.reasons).toContain('Release dynamic-OG WASM SHA-256 digest is malformed.');
+
+    const dynamicOgMismatch = verifyReleaseSafety({
+      currentVersion: '0.91.0',
+      release: {
+        ...validRelease,
+        dynamic_og_bundle_url:
+          'https://github.com/Tiberriver256/kinloom/releases/download/v0.92.0/kinloom-worker-dynamic-og-v0.92.0.mjs',
+        dynamic_og_wasm_url:
+          'https://github.com/Tiberriver256/kinloom/releases/download/v0.92.0/kinloom-resvg-v0.92.0.wasm',
+        dynamic_og_sha256: 'd'.repeat(64),
+        dynamic_og_wasm_sha256: 'e'.repeat(64),
+      },
+      nowIso: '2026-11-29T12:00:00Z',
+      expectedDynamicOgSha256: '1'.repeat(64),
+      expectedDynamicOgWasmSha256: '2'.repeat(64),
+    });
+    expect(dynamicOgMismatch.ok).toBe(false);
+    expect(dynamicOgMismatch.reasons).toContain('Release dynamic-OG bundle SHA-256 checksum mismatch.');
+    expect(dynamicOgMismatch.reasons).toContain('Release dynamic-OG WASM SHA-256 checksum mismatch.');
   });
 
   it('enforces auto-update policy eligibility and UTC maintenance windows', () => {

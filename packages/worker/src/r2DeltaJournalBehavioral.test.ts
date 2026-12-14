@@ -1300,4 +1300,296 @@ describe('R2IncrementalPatchBundleCache delta journal & coalescing behavioral su
     expect(rev5Bundle.narratives?.find((n) => n.id === narInitial.id)?.body_md).not.toContain('Henry Alder');
     expect(rev5Bundle.sources.find((s) => s.id === srcInitial.id)?.citation).not.toContain('Henry Alder');
   });
+
+  it('reuses unchanged UTF-8 block Uint8Array chunks by reference across updates, start/middle/end inserts & deletes, back-to-back writes, and cold replay', async () => {
+    const siteConfig = createSyntheticSiteConfig();
+    const clock = new FixedClock(new Date('2026-12-01T12:00:00.000Z'));
+    const { bucket, cloneColdView } = createMemoryR2Bucket();
+    const cache = new R2IncrementalPatchBundleCache({
+      bucket,
+      siteConfig,
+      clock,
+      mode: 'private',
+      deltaThresholdBytes: 1024,
+    });
+
+    const person = createSyntheticHistoricalPerson({
+      id: 'per_block_1',
+      slug: 'sidney-alder',
+      given_name: 'Sidney',
+      surname: 'Alder',
+      full_name: 'Sidney Alder',
+    });
+
+    const makeEvent = (id: string, edtfDate: string, summary: string) => ({
+      id,
+      title: `Event ${id}`,
+      scope: 'personal' as const,
+      event_kind: 'point_event' as const,
+      category: 'life_milestone' as const,
+      edtf_date: edtfDate,
+      summary,
+      severity_rank: 3,
+      participants: [{ person_id: person.id, role: 'subject' as const }],
+      sources: [],
+    });
+
+    // 260 events -> 5 blocks (64, 64, 64, 64, 4) with multi-byte UTF-8 characters
+    const initialEvents = Array.from({ length: 260 }, (_, idx) => {
+      const year = 1810 + Math.floor(idx / 2);
+      const month = String((idx % 12) + 1).padStart(2, '0');
+      const day = String((idx % 28) + 1).padStart(2, '0');
+      const id = `evt_blk_${String(idx + 1).padStart(4, '0')}`;
+      return makeEvent(id, `${year}-${month}-${day}`, `Archival entry #${idx + 1} — café /ˈɔːldər/ 📜`);
+    });
+
+    const snapshot: ArchiveRawSnapshot = {
+      head_revision_id: asRevisionId(1),
+      entities: [
+        {
+          entity_type: 'person',
+          entity_id: person.id,
+          slug: person.slug,
+          data: toEntityPayload(person),
+          current_revision_id: asRevisionId(1),
+          has_primary_source: true,
+          deleted_at: null,
+          updated_at: clock.nowIso(),
+        },
+        ...initialEvents.map((ev) => ({
+          entity_type: 'event' as const,
+          entity_id: ev.id,
+          slug: null,
+          data: toEntityPayload(ev),
+          current_revision_id: asRevisionId(1),
+          has_primary_source: true,
+          deleted_at: null,
+          updated_at: clock.nowIso(),
+        })),
+      ],
+      kinship: [],
+    };
+
+    const readChunksAndAssertParity = async (
+      targetCache: R2IncrementalPatchBundleCache
+    ): Promise<{ chunks: Uint8Array[]; largeChunks: Uint8Array[]; bundle: ArchiveBundle }> => {
+      const hit = await targetCache.getCached(null);
+      expect(hit.status).toBe('hit');
+      if (hit.status !== 'hit' || !hit.object.parsedBundle || typeof hit.object.body === 'string') {
+        throw new Error('Expected ReadableStream cache hit with parsedBundle');
+      }
+      const chunks: Uint8Array[] = [];
+      const reader = hit.object.body.getReader();
+      let totalBytes = 0;
+      for (;;) {
+        const next = await reader.read();
+        if (next.done) {
+          break;
+        }
+        chunks.push(next.value);
+        totalBytes += next.value.byteLength;
+      }
+      const combined = new Uint8Array(totalBytes);
+      let offset = 0;
+      for (const chunk of chunks) {
+        combined.set(chunk, offset);
+        offset += chunk.byteLength;
+      }
+      const decoded = new TextDecoder().decode(combined);
+      const expectedJson = JSON.stringify(hit.object.parsedBundle);
+      const expectedBytes = new TextEncoder().encode(expectedJson);
+
+      expect(decoded).toBe(expectedJson);
+      expect(totalBytes).toBe(expectedBytes.byteLength);
+      expect(hit.object.byteLength).toBe(expectedBytes.byteLength);
+      expect(stringifyArchiveBundleJson(hit.object.parsedBundle)).toBe(expectedJson);
+      expect(stringifyArchiveBundleWithBytes(hit.object.parsedBundle)).toEqual({
+        json: expectedJson,
+        bytes: expectedBytes.byteLength,
+      });
+
+      // Filter for actual event block chunks (> 500 bytes, excluding delimiters/key prefixes/small collections)
+      const largeChunks = chunks.filter((c) => c.byteLength > 500);
+      return { chunks, largeChunks, bundle: hit.object.parsedBundle };
+    };
+
+    const baseRev = {
+      batch_id: null,
+      reverted_revision_id: null,
+      author_id: 'editor@example.com',
+      author_name: 'Editor Alder',
+      author_type: 'human' as const,
+      created_at: clock.nowIso(),
+      has_primary_source: true,
+    };
+
+    // Seed rev 1 and warm block chunk cache
+    await cache.rebuildAndStore(snapshot);
+    const rev1 = await readChunksAndAssertParity(cache);
+    // 260 events in 64-element blocks -> 5 large event blocks (not 1 monolithic buffer and not 260 per-element chunks)
+    expect(rev1.largeChunks.length).toBeGreaterThanOrEqual(5);
+    expect(rev1.chunks.length).toBeLessThan(80);
+    const rev1LargeSet = new Set(rev1.largeChunks);
+
+    // Rev 2: Update 1 event in block 1 (index ~70) -> at least 4 of 5 event blocks reused strictly by reference (===)
+    const targetEvent = initialEvents[70];
+    if (!targetEvent) {
+      throw new Error('Expected target event at index 70');
+    }
+    await cache.tryApplyMutationsFromMemo([
+      {
+        ...baseRev,
+        revision_id: asRevisionId(2),
+        entity_type: 'event',
+        entity_id: targetEvent.id,
+        parent_revision_id: asRevisionId(1),
+        action: 'update',
+        summary: 'Update single event in block 1',
+        before_json: toEntityPayload(targetEvent),
+        after_json: toEntityPayload({ ...targetEvent, summary: 'Updated single event — résumé ✓' }),
+      },
+    ]);
+    const rev2 = await readChunksAndAssertParity(cache);
+    const reusedAfterUpdate = rev2.largeChunks.filter((c) => rev1LargeSet.has(c));
+    expect(reusedAfterUpdate.length).toBeGreaterThanOrEqual(4);
+    expect(rev2.largeChunks.length - reusedAfterUpdate.length).toBe(1);
+
+    // Rev 3: Insert at array start (earliest date 1800-01-01) -> all 5 prior blocks reused by reference
+    const startEvent = makeEvent('evt_blk_start', '1800-01-01', 'Earliest event at start');
+    const rev2LargeSet = new Set(rev2.largeChunks);
+    await cache.tryApplyMutationsFromMemo([
+      {
+        ...baseRev,
+        revision_id: asRevisionId(3),
+        entity_type: 'event',
+        entity_id: startEvent.id,
+        parent_revision_id: null,
+        action: 'create',
+        summary: 'Insert event at start',
+        before_json: null,
+        after_json: toEntityPayload(startEvent),
+      },
+    ]);
+    const rev3 = await readChunksAndAssertParity(cache);
+    expect(rev3.bundle.events[0]?.id).toBe(startEvent.id);
+    const reusedAfterStartInsert = rev3.largeChunks.filter((c) => rev2LargeSet.has(c));
+    expect(reusedAfterStartInsert.length).toBeGreaterThanOrEqual(4);
+
+    // Rev 4: Delete at array start
+    const rev3LargeSet = new Set(rev3.largeChunks);
+    await cache.tryApplyMutationsFromMemo([
+      {
+        ...baseRev,
+        revision_id: asRevisionId(4),
+        entity_type: 'event',
+        entity_id: startEvent.id,
+        parent_revision_id: asRevisionId(3),
+        action: 'delete',
+        summary: 'Delete event at start',
+        before_json: toEntityPayload(startEvent),
+        after_json: null,
+      },
+    ]);
+    const rev4 = await readChunksAndAssertParity(cache);
+    expect(rev4.bundle.events[0]?.id).not.toBe(startEvent.id);
+    expect(rev4.largeChunks.filter((c) => rev3LargeSet.has(c)).length).toBeGreaterThanOrEqual(4);
+
+    // Rev 5: Insert in array middle (1875-06-15) -> unchanged prefix and suffix blocks reused
+    const midEvent = makeEvent('evt_blk_mid', '1875-06-15', 'Middle event insertion');
+    const rev4LargeSet = new Set(rev4.largeChunks);
+    await cache.tryApplyMutationsFromMemo([
+      {
+        ...baseRev,
+        revision_id: asRevisionId(5),
+        entity_type: 'event',
+        entity_id: midEvent.id,
+        parent_revision_id: null,
+        action: 'create',
+        summary: 'Insert event in middle',
+        before_json: null,
+        after_json: toEntityPayload(midEvent),
+      },
+    ]);
+    const rev5 = await readChunksAndAssertParity(cache);
+    expect(rev5.largeChunks.filter((c) => rev4LargeSet.has(c)).length).toBeGreaterThanOrEqual(3);
+
+    // Rev 6: Delete in array middle
+    const rev5LargeSet = new Set(rev5.largeChunks);
+    await cache.tryApplyMutationsFromMemo([
+      {
+        ...baseRev,
+        revision_id: asRevisionId(6),
+        entity_type: 'event',
+        entity_id: midEvent.id,
+        parent_revision_id: asRevisionId(5),
+        action: 'delete',
+        summary: 'Delete event in middle',
+        before_json: toEntityPayload(midEvent),
+        after_json: null,
+      },
+    ]);
+    const rev6 = await readChunksAndAssertParity(cache);
+    expect(rev6.largeChunks.filter((c) => rev5LargeSet.has(c)).length).toBeGreaterThanOrEqual(3);
+
+    // Rev 7 & 8: Back-to-back writes (insert at end + update another event) without intermediate read
+    const endEvent = makeEvent('evt_blk_end', '1999-12-31', 'Latest event at end');
+    const rev6LargeSet = new Set(rev6.largeChunks);
+    await cache.tryApplyMutationsFromMemo([
+      {
+        ...baseRev,
+        revision_id: asRevisionId(7),
+        entity_type: 'event',
+        entity_id: endEvent.id,
+        parent_revision_id: null,
+        action: 'create',
+        summary: 'Insert event at end',
+        before_json: null,
+        after_json: toEntityPayload(endEvent),
+      },
+    ]);
+    await cache.tryApplyMutationsFromMemo([
+      {
+        ...baseRev,
+        revision_id: asRevisionId(8),
+        entity_type: 'event',
+        entity_id: endEvent.id,
+        parent_revision_id: asRevisionId(7),
+        action: 'delete',
+        summary: 'Delete event at end',
+        before_json: toEntityPayload(endEvent),
+        after_json: null,
+      },
+    ]);
+    const rev8 = await readChunksAndAssertParity(cache);
+    expect(rev8.largeChunks.filter((c) => rev6LargeSet.has(c)).length).toBeGreaterThanOrEqual(4);
+
+    // Cold isolate delta-journal replay populates block chunks and reuses them on subsequent write
+    const coldCache = new R2IncrementalPatchBundleCache({
+      bucket: cloneColdView(),
+      siteConfig,
+      clock,
+      mode: 'private',
+      deltaThresholdBytes: 1024,
+    });
+    const coldRev8 = await readChunksAndAssertParity(coldCache);
+    expect(coldRev8.largeChunks.length).toBeGreaterThanOrEqual(5);
+    const coldRev8LargeSet = new Set(coldRev8.largeChunks);
+
+    const endEvent2 = makeEvent('evt_blk_end_2', '1999-12-30', 'Post-cold-replay event');
+    await coldCache.tryApplyMutationsFromMemo([
+      {
+        ...baseRev,
+        revision_id: asRevisionId(9),
+        entity_type: 'event',
+        entity_id: endEvent2.id,
+        parent_revision_id: null,
+        action: 'create',
+        summary: 'Insert event after cold replay',
+        before_json: null,
+        after_json: toEntityPayload(endEvent2),
+      },
+    ]);
+    const coldRev9 = await readChunksAndAssertParity(coldCache);
+    expect(coldRev9.largeChunks.filter((c) => coldRev8LargeSet.has(c)).length).toBeGreaterThanOrEqual(4);
+  });
 });

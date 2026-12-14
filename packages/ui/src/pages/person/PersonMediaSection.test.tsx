@@ -1,4 +1,7 @@
 /** @vitest-environment jsdom */
+import { readFileSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import type { ArchiveBundle, MediaItem, Person, SourceRecord } from '@kinloom/core';
 import { parseKinloomConfig } from '@kinloom/core';
 import type React from 'react';
@@ -434,5 +437,53 @@ describe('PersonProfileHeader lifespan typography, PersonMediaLightbox & Archiva
     const summary = storyContainer.querySelector('details summary');
     expect(summary?.textContent).toContain('▸');
     expect(summary?.textContent).toContain('Also here');
+  });
+
+  it('contains long EDTF date ranges inside mobile media and recipe cards without horizontal overflow', () => {
+    const longRangeMedia: readonly MediaItem[] = [
+      {
+        id: 'm_range',
+        kind: 'record_scan',
+        file: '/media/discharge-scan.jpg',
+        caption: 'Service Discharge Ledger',
+        date_edtf: '1945-05-27/1945-11-06',
+        provenance: 'National Archives',
+      },
+    ];
+    const container = mount(<LightboxHarness initialState={{ kind: 'closed' }} media={longRangeMedia} />);
+    const card = container.querySelector<HTMLButtonElement>('#person-media [class*="person-media-card"]');
+    const meta = card?.querySelector<HTMLElement>('[class*="person-media-card-meta"]');
+    const year = meta?.querySelector<HTMLElement>('[class*="person-media-year"]');
+    expect(meta?.textContent).toContain('Record Scan');
+    expect(year?.textContent).toBe('1945-05-27–1945-11-06');
+
+    const here = dirname(fileURLToPath(import.meta.url));
+    const mediaCss = readFileSync(resolve(here, '../../components/MediaGallery.module.css'), 'utf8');
+    const recipesCss = readFileSync(resolve(here, '../../plugins/recipes/Recipes.module.css'), 'utf8');
+
+    const blockFor = (css: string, selector: string): string => {
+      const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const match = css.match(new RegExp(`${escaped}\\s*\\{([^}]*)\\}`));
+      return match?.[1] ?? '';
+    };
+
+    expect(blockFor(mediaCss, '.person-media-grid')).toContain('minmax(min(156px, 100%), 1fr)');
+    const cardBlock = blockFor(mediaCss, '.person-media-card');
+    expect(cardBlock).toContain('min-width: 0;');
+    expect(cardBlock).toContain('width: 100%;');
+    expect(cardBlock).toContain('max-width: 100%;');
+
+    const metaBlock = blockFor(mediaCss, '.person-media-card-meta');
+    expect(metaBlock).toContain('flex-wrap: wrap;');
+    expect(metaBlock).toContain('min-width: 0;');
+    expect(metaBlock).toContain('max-width: 100%;');
+
+    const yearBlock = blockFor(mediaCss, '.person-media-year');
+    expect(yearBlock).not.toContain('white-space: nowrap');
+    expect(yearBlock).toContain('overflow-wrap: anywhere;');
+
+    const recipeCardBlock = blockFor(recipesCss, '.recipe-gallery-card');
+    expect(recipeCardBlock).toContain('min-width: 0;');
+    expect(recipeCardBlock).toContain('max-width: 100%;');
   });
 });

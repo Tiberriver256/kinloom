@@ -1,5 +1,12 @@
 import type React from 'react';
 import { useCallback, useEffect, useRef, useState } from 'react';
+import type { SafeViewportInsets } from '../../components/tree/safeViewportFocus.js';
+import {
+  computeMinimalSafeViewportDelta,
+  FOCUS_RING_CLEARANCE_PX,
+  measureSafeViewportInsets,
+  prefersReducedMotion,
+} from '../../components/tree/safeViewportFocus.js';
 import type {
   ArchivalDiagramLayout,
   DiagramGenBand,
@@ -32,13 +39,13 @@ export interface ContainerOffsetRect {
   readonly ts: number;
 }
 
-export interface SafeViewportInsets {
-  readonly top: number;
-  readonly right: number;
-  readonly bottom: number;
-  readonly left: number;
-  readonly viewportWidth: number;
-  readonly viewportHeight: number;
+export type { SafeViewportInsets };
+
+export interface DiagramFocusRect {
+  readonly x: number;
+  readonly y: number;
+  readonly width: number;
+  readonly height: number;
 }
 
 export interface ViewportSnapshot {
@@ -65,9 +72,10 @@ export interface TreeViewportTransformEngine {
   readonly cancelMotion: () => void;
   readonly scheduleTransform: (next: CanvasTransform) => void;
   readonly readContainerOffset: (forceRefresh: boolean) => ContainerOffsetRect;
-  readonly measureSafeInsets: () => SafeViewportInsets;
+  readonly measureSafeInsets: (options?: { readonly includeDrawer?: boolean }) => SafeViewportInsets;
   readonly clampTransform: (next: CanvasTransform) => CanvasTransform;
   readonly animateToTransform: (target: CanvasTransform, durationMs?: number) => void;
+  readonly ensureDiagramRectInSafeViewport: (rect: DiagramFocusRect) => boolean;
   readonly startInertia: (initialVx: number, initialVy: number) => void;
   readonly computeFitTransform: () => CanvasTransform;
   readonly computeInitialTransform: (req: InitialViewportRequest) => CanvasTransform;
@@ -359,51 +367,22 @@ export function useTreeViewportTransform(params: {
     [containerRef]
   );
 
-  const measureSafeInsets = useCallback((): SafeViewportInsets => {
-    const container = containerRef.current;
-    const { width: vw, height: vh } = getViewportSize();
-    const isNarrow = vw < MOBILE_TREE_BREAKPOINT_PX;
-
-    let top = isNarrow ? 116 : 68;
-    const toolbarEl =
-      toolbarRef?.current ?? container?.querySelector<HTMLElement>('.tree-toolbar-shell') ?? null;
-    if (toolbarEl && container) {
-      const tbRect = toolbarEl.getBoundingClientRect();
-      const cRect = container.getBoundingClientRect();
-      const bottomInContainer =
-        tbRect.height > 0 ? tbRect.bottom - cRect.top : toolbarEl.offsetTop + toolbarEl.offsetHeight;
-      if (bottomInContainer > 0) {
-        top = Math.ceil(bottomInContainer + 12);
-      }
-    }
-
-    let right = isNarrow ? MOBILE_ZOOM_CONTROLS_COLUMN_PX : 138;
-    const ctrlEl = controlsRef?.current ?? container?.querySelector<HTMLElement>('.tree-controls') ?? null;
-    if (ctrlEl) {
-      const ctrlRect = ctrlEl.getBoundingClientRect();
-      const measuredCtrlW = ctrlRect.width > 0 ? ctrlRect.width : ctrlEl.offsetWidth;
-      if (measuredCtrlW > 0) {
-        right = Math.max(right, Math.ceil(measuredCtrlW + (isNarrow ? 20 : 36)));
-      }
-    }
-
-    const left = isNarrow ? 12 : 20;
-    let bottom = isNarrow ? 24 : 28;
-    const minimapEl = minimapRef?.current ?? container?.querySelector<HTMLElement>('.tree-minimap') ?? null;
-    if (minimapEl) {
-      const minimapRect = minimapEl.getBoundingClientRect();
-      const measuredMinimapH = minimapRect.height > 0 ? minimapRect.height : minimapEl.offsetHeight;
-      const isCollapsed = minimapEl.classList.contains('is-collapsed');
-      const fallbackMinimapH = isCollapsed ? 34 : isNarrow ? 116 : 148;
-      const effectiveMinimapH = measuredMinimapH > 0 ? measuredMinimapH : fallbackMinimapH;
-      const maxBottomReserve = Math.floor(vh * 0.34);
-      bottom = Math.max(
-        bottom,
-        Math.min(maxBottomReserve, Math.ceil(effectiveMinimapH + (isNarrow ? 26 : 34)))
-      );
-    }
-    return { top, right, bottom, left, viewportWidth: vw, viewportHeight: vh };
-  }, [containerRef, controlsRef, getViewportSize, minimapRef, toolbarRef]);
+  const measureSafeInsets = useCallback(
+    (options?: { readonly includeDrawer?: boolean }): SafeViewportInsets => {
+      const container = containerRef.current;
+      const { width: vw, height: vh } = getViewportSize();
+      return measureSafeViewportInsets({
+        container,
+        viewportWidth: vw,
+        viewportHeight: vh,
+        toolbarEl: toolbarRef?.current ?? null,
+        controlsEl: controlsRef?.current ?? null,
+        minimapEl: minimapRef?.current ?? null,
+        includeDrawer: options?.includeDrawer ?? false,
+      });
+    },
+    [containerRef, controlsRef, getViewportSize, minimapRef, toolbarRef]
+  );
 
   // Keep top generation cards clear of the toolbar when responsive toolbar wrapping changes its height.
   useEffect(() => {
@@ -486,12 +465,7 @@ export function useTreeViewportTransform(params: {
   const animateToTransform = useCallback(
     (target: CanvasTransform, durationMs = 200): void => {
       const clampedTarget = clampTransform(target);
-      if (
-        durationMs <= 0 ||
-        (typeof window !== 'undefined' &&
-          typeof window.matchMedia === 'function' &&
-          window.matchMedia('(prefers-reduced-motion: reduce)').matches)
-      ) {
+      if (durationMs <= 0 || prefersReducedMotion()) {
         applyTransformNow(clampedTarget);
         return;
       }
@@ -690,6 +664,42 @@ export function useTreeViewportTransform(params: {
   const animateFitToViewport = useCallback(() => {
     animateToTransform(computeFitTransform(), 210);
   }, [animateToTransform, computeFitTransform]);
+
+  const ensureDiagramRectInSafeViewport = useCallback(
+    (rect: DiagramFocusRect): boolean => {
+      const container = containerRef.current;
+      if (
+        container &&
+        (container.classList.contains('is-dragging') || container.classList.contains('is-panning'))
+      ) {
+        return false;
+      }
+      const insets = measureSafeInsets({ includeDrawer: true });
+      const base = animationTargetRef.current ?? transformRef.current;
+      const screenRect = {
+        left: rect.x * base.zoom + base.pan.x - FOCUS_RING_CLEARANCE_PX,
+        right: (rect.x + rect.width) * base.zoom + base.pan.x + FOCUS_RING_CLEARANCE_PX,
+        top: rect.y * base.zoom + base.pan.y - FOCUS_RING_CLEARANCE_PX,
+        bottom: (rect.y + rect.height) * base.zoom + base.pan.y + FOCUS_RING_CLEARANCE_PX,
+      };
+      const { dx, dy } = computeMinimalSafeViewportDelta(screenRect, insets);
+      if (dx === 0 && dy === 0) {
+        return false;
+      }
+      animateToTransform(
+        {
+          zoom: base.zoom,
+          pan: {
+            x: Math.round(base.pan.x + dx),
+            y: Math.round(base.pan.y + dy),
+          },
+        },
+        180
+      );
+      return true;
+    },
+    [animateToTransform, containerRef, measureSafeInsets]
+  );
 
   const centerDiagramOnPoint = useCallback(
     (graphX: number, graphY: number, animate = false): void => {
@@ -894,6 +904,7 @@ export function useTreeViewportTransform(params: {
     measureSafeInsets,
     clampTransform,
     animateToTransform,
+    ensureDiagramRectInSafeViewport,
     startInertia,
     computeFitTransform,
     computeInitialTransform,

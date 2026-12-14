@@ -11,15 +11,9 @@ import { AuthMagicLinkSentPanel } from './AuthMagicLinkSentPanel.js';
 import { AuthSignInFeedbackBanners } from './AuthSignInFeedbackBanners.js';
 import { AuthEmailRequestForm, AuthInviteHelperPanel } from './AuthSignInForms.js';
 import type { AuthUrlError } from './authErrorCopy.js';
-import {
-  defaultNavigateToInvite,
-  deriveAuthFlowState,
-  type VerifyOtpCodeParams,
-} from './authSignInHelpers.js';
+import { defaultNavigateToInvite, deriveAuthFlowState } from './authSignInHelpers.js';
 import wikiAuthStyles from './WikiAuth.module.css';
 import wikiChromeStyles from './WikiChrome.module.css';
-
-export type { VerifyOtpCodeParams };
 
 export interface AuthSignInFlowProps {
   initialUrlError?: AuthUrlError | null | undefined;
@@ -29,7 +23,6 @@ export interface AuthSignInFlowProps {
   showInviteHelper?: boolean | undefined;
   submitButtonVariant?: 'primary' | 'secondary' | undefined;
   onNavigateToInvite?: ((invitePath: string) => void) | undefined;
-  onVerifyOtpCode?: ((params: VerifyOtpCodeParams) => Promise<void> | void) | undefined;
   emailInputRef?: React.RefObject<HTMLInputElement | null> | undefined;
   feedbackRef?: React.RefObject<HTMLDivElement | null> | undefined;
 }
@@ -73,7 +66,6 @@ const AuthSignInFlowInner: React.FC<AuthSignInFlowInnerProps> = ({
   showInviteHelper = true,
   submitButtonVariant = 'primary',
   onNavigateToInvite = defaultNavigateToInvite,
-  onVerifyOtpCode,
   emailInputRef: externalEmailInputRef,
   feedbackRef: externalFeedbackRef,
 }) => {
@@ -88,7 +80,6 @@ const AuthSignInFlowInner: React.FC<AuthSignInFlowInnerProps> = ({
 
   const [email, setEmail] = useState('');
   const [emailError, setEmailError] = useState<string | null>(null);
-  const [manualOtpOpen, setManualOtpOpen] = useState(false);
 
   useEffect(() => {
     authActorRef.send({ type: 'SET_URL_ERROR', urlError: initialUrlError });
@@ -136,6 +127,13 @@ const AuthSignInFlowInner: React.FC<AuthSignInFlowInnerProps> = ({
     }, 0);
   };
 
+  const isSelfHostedArchive = Boolean(
+    dataSource.requestMagicLink ||
+      dataSource.logout ||
+      dataSource.previewInvite ||
+      dataSource.getGoogleSignInUrl
+  );
+
   return (
     <div className={cx(wikiAuthStyles, 'wiki-auth-flow')}>
       <AuthSignInFeedbackBanners
@@ -144,6 +142,7 @@ const AuthSignInFlowInner: React.FC<AuthSignInFlowInnerProps> = ({
         sentTo={flow.sentTo}
         hasMagicLink={authProviders.magicLink}
         canSignInWithGoogle={flow.canSignInWithGoogle}
+        isSelfHostedArchive={isSelfHostedArchive}
         googleSwitchAccountUrl={flow.googleSwitchAccountUrl}
         feedbackRef={feedbackRef}
         onClearFeedback={clearFeedback}
@@ -153,14 +152,9 @@ const AuthSignInFlowInner: React.FC<AuthSignInFlowInnerProps> = ({
         (flow.sentTo ? (
           <AuthMagicLinkSentPanel
             key={flow.sentTo}
-            baseId={baseId}
             sentTo={flow.sentTo}
             resendCount={flow.resendCount}
             sending={flow.sending}
-            nextPath={flow.nextPath}
-            inviteToken={inviteToken}
-            manualOtpOpen={manualOtpOpen}
-            onSetManualOtpOpen={setManualOtpOpen}
             onResendMagicLink={() => {
               authActorRef.send({
                 type: 'RESEND_MAGIC_LINK',
@@ -170,7 +164,6 @@ const AuthSignInFlowInner: React.FC<AuthSignInFlowInnerProps> = ({
               });
             }}
             onUseDifferentEmail={handleUseDifferentEmail}
-            onVerifyOtpCode={onVerifyOtpCode}
           />
         ) : (
           <AuthEmailRequestForm

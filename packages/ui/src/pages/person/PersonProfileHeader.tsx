@@ -5,7 +5,7 @@ import { Link } from 'react-router-dom';
 import atomStyles from '../../components/Atoms.module.css';
 import { SharePageButton } from '../../components/SharePageButton.js';
 import type { RelativeCreateContext } from '../../components/wiki/CreateEntityModal.js';
-import { cx } from '../../lib/cx.js';
+import { cx, joinClasses } from '../../lib/cx.js';
 import { resolvePersonPortraitUrl } from '../../lib/personPortrait.js';
 import { isRedactedLivingPlaceholder } from '../../lib/tree/types.js';
 import controlStyles from '../../styles/Controls.module.css';
@@ -30,6 +30,7 @@ export interface PersonProfileHeaderProps {
   readonly routePlaceCount: number;
   readonly canEdit: boolean;
   readonly showShareButton?: boolean;
+  readonly shareButtonMobileOnly?: boolean;
   readonly pronunciations: Readonly<Record<string, Pronunciation>>;
   readonly immediateFamily: ImmediateFamilySummary;
   readonly residenceSpans: readonly ResidenceSpan[];
@@ -38,6 +39,7 @@ export interface PersonProfileHeaderProps {
   readonly onOpenPortraitLightbox: () => void;
   readonly onEditPronunciation: () => void;
   readonly onExportGedcom?: () => void;
+  readonly onOpenWallPrint?: () => void;
   readonly onOpenRelativeModal: (ctx: RelativeCreateContext) => void;
 }
 
@@ -59,6 +61,59 @@ function resolveHeaderLifespanText(person: Person, isRedactedPerson: boolean): s
 
 const EMPTY_NAMESAKES: readonly Person[] = [];
 
+const PersonHeaderActions: React.FC<{
+  readonly person: Person;
+  readonly isRedactedPerson: boolean;
+  readonly routePlaceCount: number;
+  readonly showShareButton: boolean;
+  readonly shareButtonMobileOnly: boolean;
+  readonly onOpenWallPrint?: (() => void) | undefined;
+}> = ({
+  person,
+  isRedactedPerson,
+  routePlaceCount,
+  showShareButton,
+  shareButtonMobileOnly,
+  onOpenWallPrint,
+}) => {
+  const showWallPrint = !person.is_living && !isRedactedPerson && Boolean(onOpenWallPrint);
+
+  return (
+    <div className={cx(personStyles, 'person-header-actions print-hide')}>
+      {!isRedactedPerson && (
+        <>
+          <Link to={`/tree?focus=${person.slug}`} className={cx(atomStyles, 'ink-link-btn')}>
+            In Tree
+          </Link>
+          <Link to={`/kinship?from=${person.slug}`} className={cx(atomStyles, 'ink-link-btn')}>
+            Trace Kinship
+          </Link>
+        </>
+      )}
+      {routePlaceCount > 1 && (
+        <Link to={`/map?person=${person.slug}`} className={cx(atomStyles, 'ink-link-btn')}>
+          Their route
+        </Link>
+      )}
+      {showWallPrint && (
+        <button type="button" className={cx(atomStyles, 'ink-link-btn')} onClick={onOpenWallPrint}>
+          Wall Print
+        </button>
+      )}
+      {showShareButton && (
+        <SharePageButton
+          pageTitle={person.full_name}
+          isLiving={person.is_living || isRedactedPerson}
+          className={joinClasses(
+            cx(controlStyles, 'pill-btn'),
+            shareButtonMobileOnly ? cx(personStyles, 'person-header-share-mobile-only') : ''
+          )}
+        />
+      )}
+    </div>
+  );
+};
+
 export const PersonProfileHeader: React.FC<PersonProfileHeaderProps> = ({
   person,
   portraitUrl,
@@ -68,6 +123,7 @@ export const PersonProfileHeader: React.FC<PersonProfileHeaderProps> = ({
   routePlaceCount,
   canEdit,
   showShareButton = false,
+  shareButtonMobileOnly = false,
   pronunciations,
   immediateFamily,
   residenceSpans,
@@ -75,6 +131,7 @@ export const PersonProfileHeader: React.FC<PersonProfileHeaderProps> = ({
   namesakes = EMPTY_NAMESAKES,
   onOpenPortraitLightbox,
   onEditPronunciation,
+  onOpenWallPrint,
   onOpenRelativeModal,
 }) => {
   const isRedactedPerson = isRedactedLivingPlaceholder(person);
@@ -93,6 +150,22 @@ export const PersonProfileHeader: React.FC<PersonProfileHeaderProps> = ({
 
   return (
     <header className={cx(personStyles, 'person-header')}>
+      <div className={cx(personStyles, 'person-header-utility-row print-hide')}>
+        <nav className={cx(personStyles, 'person-breadcrumb')} aria-label="Breadcrumb">
+          <Link to="/">People</Link>
+          <span aria-hidden="true">/</span>
+          <span aria-current="page">{person.full_name}</span>
+        </nav>
+        <PersonHeaderActions
+          person={person}
+          isRedactedPerson={isRedactedPerson}
+          routePlaceCount={routePlaceCount}
+          showShareButton={showShareButton}
+          shareButtonMobileOnly={shareButtonMobileOnly}
+          onOpenWallPrint={onOpenWallPrint}
+        />
+      </div>
+
       <div className={cx(personStyles, 'person-header-top')}>
         <div className={cx(personStyles, 'person-header-identity has-portrait')}>
           <PersonHeaderPortrait
@@ -121,30 +194,6 @@ export const PersonProfileHeader: React.FC<PersonProfileHeaderProps> = ({
           </div>
           {!showDisclosure && (
             <PersonHeaderSecondaryNotes altNames={person.alt_names} namesakes={namesakes} />
-          )}
-        </div>
-        <div className={cx(personStyles, 'person-header-actions print-hide')}>
-          {!isRedactedPerson && (
-            <>
-              <Link to={`/tree?focus=${person.slug}`} className={cx(atomStyles, 'ink-link-btn')}>
-                In Tree
-              </Link>
-              <Link to={`/kinship?from=${person.slug}`} className={cx(atomStyles, 'ink-link-btn')}>
-                Trace Kinship
-              </Link>
-            </>
-          )}
-          {routePlaceCount > 1 && (
-            <Link to={`/map?person=${person.slug}`} className={cx(atomStyles, 'ink-link-btn')}>
-              Their route
-            </Link>
-          )}
-          {showShareButton && (
-            <SharePageButton
-              pageTitle={person.full_name}
-              isLiving={person.is_living || isRedactedPerson}
-              className={cx(controlStyles, 'pill-btn')}
-            />
           )}
         </div>
       </div>

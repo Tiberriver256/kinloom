@@ -12,12 +12,16 @@ import type {
   EntityWriteInput,
   GeneratedPronunciationAudioResult,
   GeneratePronunciationAudioInput,
+  InvitePreviewDestination,
+  InvitePreviewDestinationKind,
   InvitePreviewResponse,
   MediaChecklistItem,
   MediaItem,
+  OgPreviewKeyResponse,
   OnboardingSessionResponse,
   OptimisticConflictError,
   PersonalShareInviteResponse,
+  PodcastTokenResponse,
   Pronunciation,
   PronunciationLexicon,
   ReadingsBundle,
@@ -79,6 +83,36 @@ export {
 /**
  * Live HTTP Wiki adapter implementing ArchiveDataSource with segregated `admin` sub-port.
  */
+const INVITE_PREVIEW_DESTINATION_KINDS: ReadonlySet<InvitePreviewDestinationKind> = new Set([
+  'person',
+  'story',
+  'place',
+  'recipe',
+  'book',
+]);
+
+function parseInvitePreviewDestination(raw: unknown): InvitePreviewDestination | null {
+  if (typeof raw !== 'object' || raw === null) {
+    return null;
+  }
+  const record = raw as { kind?: unknown; title?: unknown };
+  if (
+    typeof record.kind !== 'string' ||
+    !INVITE_PREVIEW_DESTINATION_KINDS.has(record.kind as InvitePreviewDestinationKind) ||
+    typeof record.title !== 'string'
+  ) {
+    return null;
+  }
+  const title = record.title.trim();
+  if (!title) {
+    return null;
+  }
+  return {
+    kind: record.kind as InvitePreviewDestinationKind,
+    title,
+  };
+}
+
 export class HttpWikiDataSource implements ArchiveDataSource {
   readonly admin: AdminDataSource;
   private readonly apiBase: string;
@@ -679,6 +713,34 @@ export class HttpWikiDataSource implements ArchiveDataSource {
     );
   }
 
+  async mintOgPreviewKey(
+    input: { readonly path: string },
+    options?: { readonly signal?: AbortSignal }
+  ): Promise<OgPreviewKeyResponse> {
+    return this.requestJson(
+      '/api/og/preview-key',
+      (raw): OgPreviewKeyResponse => {
+        if (typeof raw !== 'object' || raw === null || !('key' in raw)) {
+          throw new Error('Invalid OG preview key response');
+        }
+        const record = raw as { key?: unknown; query_param?: unknown };
+        if (record.key !== null && typeof record.key !== 'string') {
+          throw new Error('Invalid OG preview key value');
+        }
+        return {
+          key: record.key,
+          query_param: 'og',
+        };
+      },
+      {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(input),
+        ...(options?.signal ? { signal: options.signal } : {}),
+      }
+    );
+  }
+
   getGoogleSignInUrl(nextPath?: string, options?: { selectAccount?: boolean; inviteToken?: string }): string {
     const params = new URLSearchParams();
     if (nextPath) {
@@ -694,22 +756,33 @@ export class HttpWikiDataSource implements ArchiveDataSource {
     return this.apiUrl(`/api/auth/google/start${qs ? `?${qs}` : ''}`);
   }
 
-  async previewInvite(token: string, options?: { signal?: AbortSignal }): Promise<InvitePreviewResponse> {
+  async previewInvite(
+    token: string,
+    options?: { next?: string; signal?: AbortSignal }
+  ): Promise<InvitePreviewResponse> {
+    const qs = options?.next && options.next !== '/' ? `?next=${encodeURIComponent(options.next)}` : '';
     return this.requestJson(
-      `/api/auth/invite/${encodeURIComponent(token)}/preview`,
+      `/api/auth/invite/${encodeURIComponent(token)}/preview${qs}`,
       (raw): InvitePreviewResponse => {
         if (typeof raw !== 'object' || raw === null || !('status' in raw)) {
           throw new Error('Invalid invite preview response');
         }
-        const record = raw as { status?: unknown; label?: unknown; expires_at?: unknown };
+        const record = raw as {
+          status?: unknown;
+          label?: unknown;
+          expires_at?: unknown;
+          destination?: unknown;
+        };
         const status = record.status;
         if (status !== 'active' && status !== 'expired' && status !== 'revoked' && status !== 'not_found') {
           throw new Error('Invalid invite preview status');
         }
+        const destination = parseInvitePreviewDestination(record.destination);
         return {
           status,
           label: typeof record.label === 'string' ? record.label : null,
           expires_at: typeof record.expires_at === 'string' ? record.expires_at : null,
+          ...(destination !== null || 'destination' in record ? { destination } : {}),
         };
       },
       options?.signal ? { signal: options.signal } : undefined
@@ -722,39 +795,48 @@ export class HttpWikiDataSource implements ArchiveDataSource {
     return this.apiUrl(`${base}${qs}`);
   }
 
-  async getCalendarToken(): Promise<CalendarTokenResponse> {
-    return this.requestJson('/api/calendar/token', (raw): CalendarTokenResponse => {
-      if (
-        typeof raw !== 'object' ||
-        raw === null ||
-        !('token' in raw) ||
-        !('feed_url' in raw) ||
-        !('webcal_url' in raw)
-      ) {
-        throw new Error('Invalid calendar token response');
-      }
-      return raw as CalendarTokenResponse;
-    });
-  }
-
-  async rotateCalendarToken(): Promise<CalendarTokenResponse> {
+  private requestFeedToken<T>(path: string, urlKey: string, label: string, method?: 'POST'): Promise<T> {
     return this.requestJson(
-      '/api/calendar/token/rotate',
-      (raw): CalendarTokenResponse => {
+      path,
+      (raw): T => {
         if (
           typeof raw !== 'object' ||
           raw === null ||
           !('token' in raw) ||
           !('feed_url' in raw) ||
-          !('webcal_url' in raw)
+          !(urlKey in raw)
         ) {
-          throw new Error('Invalid calendar token rotation response');
+          throw new Error(`Invalid ${label} response`);
         }
-        return raw as CalendarTokenResponse;
+        return raw as T;
       },
-      {
-        method: 'POST',
-      }
+      method ? { method } : undefined
+    );
+  }
+
+  async getCalendarToken(): Promise<CalendarTokenResponse> {
+    return this.requestFeedToken('/api/calendar/token', 'webcal_url', 'calendar token');
+  }
+
+  async rotateCalendarToken(): Promise<CalendarTokenResponse> {
+    return this.requestFeedToken(
+      '/api/calendar/token/rotate',
+      'webcal_url',
+      'calendar token rotation',
+      'POST'
+    );
+  }
+
+  async getPodcastToken(): Promise<PodcastTokenResponse> {
+    return this.requestFeedToken('/api/podcast/token', 'podcast_url', 'podcast token');
+  }
+
+  async rotatePodcastToken(): Promise<PodcastTokenResponse> {
+    return this.requestFeedToken(
+      '/api/podcast/token/rotate',
+      'podcast_url',
+      'podcast token rotation',
+      'POST'
     );
   }
 }

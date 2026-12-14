@@ -1,14 +1,11 @@
-import type { Person } from '@kinloom/core';
 import { buildPersonThumbMap } from '@kinloom/core';
 import type React from 'react';
-import { useCallback, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { EmptyStateNotice } from '../components/Atoms.js';
 import { ExplorerTopBar } from '../components/ExplorerTopBar.js';
 import { KinloomFooter } from '../components/KinloomFooter.js';
-import { SharePageButton } from '../components/SharePageButton.js';
 import { useArchiveData } from '../context/ArchiveDataContext.js';
-import { isRedactedLivingPlaceholder } from '../lib/archivalTreeModel.js';
 import { cx, joinClasses } from '../lib/cx.js';
 import { KINLOOM_VOCABULARY } from '../lib/vocabulary.js';
 import controlStyles from '../styles/Controls.module.css';
@@ -17,6 +14,8 @@ import kinshipStyles from './KinshipPage.module.css';
 import { KinshipResultSection } from './kinship/KinshipResultSection.js';
 import { KinshipExamplesBar, KinshipSelectorCard } from './kinship/KinshipSelectorCard.js';
 import { computeKinshipPageView } from './kinship/kinshipPageHelpers.js';
+
+const KINSHIP_FILTER_PANEL_ID = 'kinship-relative-filter';
 
 const KinshipLoadingSkeleton: React.FC = () => (
   <div className={cx(layoutStyles, 'page-shell')}>
@@ -36,27 +35,12 @@ const KinshipLoadingSkeleton: React.FC = () => (
   </div>
 );
 
-function resolveKinshipShareMetadata(
-  personA: Person | null | undefined,
-  personB: Person | null | undefined
-): { isLiving: boolean; pageTitle: string } {
-  const isLiving = Boolean(
-    personA?.is_living ||
-      personB?.is_living ||
-      (personA && isRedactedLivingPlaceholder(personA)) ||
-      (personB && isRedactedLivingPlaceholder(personB))
-  );
-  const pageTitle =
-    !isLiving && personA && personB
-      ? `${personA.full_name} & ${personB.full_name} — ${KINLOOM_VOCABULARY.kinship.heading}`
-      : KINLOOM_VOCABULARY.kinship.heading;
-  return { isLiving, pageTitle };
-}
-
 export const KinshipPage: React.FC = () => {
   const { siteConfig, baseUrl, bundle, peopleById, peopleBySlug, placesById, loading } = useArchiveData();
   const [searchParams, setSearchParams] = useSearchParams();
   const [personFilter, setPersonFilter] = useState<string>('');
+  const [filterOpen, setFilterOpen] = useState<boolean>(false);
+  const filterInputRef = useRef<HTMLInputElement | null>(null);
   const resultSectionRef = useRef<HTMLElement | null>(null);
 
   const personThumbMap = useMemo(
@@ -79,6 +63,24 @@ export const KinshipPage: React.FC = () => {
     [bundle, loading, siteConfig, searchParams, personFilter, peopleById, peopleBySlug, placesById]
   );
 
+  const canFilter = view.selectablePeople.length > 12;
+  const isFilterExpanded = canFilter && (filterOpen || Boolean(view.normalizedFilter));
+
+  useEffect(() => {
+    if (filterOpen) {
+      filterInputRef.current?.focus();
+    }
+  }, [filterOpen]);
+
+  const handleToggleFilter = useCallback(() => {
+    if (view.normalizedFilter) {
+      setFilterOpen(true);
+      filterInputRef.current?.focus();
+      return;
+    }
+    setFilterOpen((prev) => !prev);
+  }, [view.normalizedFilter]);
+
   const syncPairToUrl = useCallback(
     (nextFromId: string, nextToId: string) => {
       const fromSlug = peopleById.get(nextFromId)?.slug || nextFromId;
@@ -100,8 +102,6 @@ export const KinshipPage: React.FC = () => {
     return <KinshipLoadingSkeleton />;
   }
 
-  const shareMeta = resolveKinshipShareMetadata(view.personA, view.personB);
-
   return (
     <div className={cx(layoutStyles, 'page-shell')}>
       <ExplorerTopBar />
@@ -112,23 +112,36 @@ export const KinshipPage: React.FC = () => {
         <section
           className={joinClasses(cx(layoutStyles, 'wire-banner'), cx(kinshipStyles, 'kinship-banner'))}
         >
-          <div>
+          <div className={cx(kinshipStyles, 'kinship-banner-copy')}>
             <h1>{KINLOOM_VOCABULARY.kinship.heading}</h1>
             <p>{KINLOOM_VOCABULARY.kinship.lead}</p>
           </div>
-          <div className={cx(kinshipStyles, 'kinship-banner-links print-hide')}>
-            <SharePageButton
-              pageTitle={shareMeta.pageTitle}
-              isLiving={shareMeta.isLiving}
-              className={cx(controlStyles, 'pill-btn')}
-            />
-            <Link to="/tree" className={cx(controlStyles, 'pill-btn')} style={{ textDecoration: 'none' }}>
-              {KINLOOM_VOCABULARY.kinship.familyTreeCta}
-            </Link>
-            <Link to="/map" className={cx(controlStyles, 'pill-btn')} style={{ textDecoration: 'none' }}>
-              {KINLOOM_VOCABULARY.kinship.migrationMapCta}
-            </Link>
-          </div>
+          {canFilter && (
+            <button
+              type="button"
+              className={joinClasses(
+                cx(controlStyles, 'pill-btn'),
+                cx(
+                  kinshipStyles,
+                  `kinship-filter-toggle-btn print-hide${isFilterExpanded ? ' is-open' : ''}${view.normalizedFilter ? ' is-active' : ''}`
+                )
+              )}
+              aria-expanded={isFilterExpanded}
+              aria-controls={KINSHIP_FILTER_PANEL_ID}
+              onClick={handleToggleFilter}
+            >
+              <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" focusable="false">
+                <path
+                  d="M2.5 4h11M4.5 8h7M6.5 12h3"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.6"
+                  strokeLinecap="round"
+                />
+              </svg>
+              <span>Filter</span>
+            </button>
+          )}
         </section>
 
         {view.selectablePeople.length < 2 ? (
@@ -151,6 +164,9 @@ export const KinshipPage: React.FC = () => {
           <>
             <KinshipSelectorCard
               selectableCount={view.selectablePeople.length}
+              filterExpanded={isFilterExpanded}
+              filterPanelId={KINSHIP_FILTER_PANEL_ID}
+              filterInputRef={filterInputRef}
               personFilter={personFilter}
               normalizedFilter={view.normalizedFilter}
               filteredCount={view.filteredPeople.length}

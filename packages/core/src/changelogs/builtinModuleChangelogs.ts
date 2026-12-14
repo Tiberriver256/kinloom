@@ -19,6 +19,38 @@ export const BUILTIN_MODULE_CHANGELOGS: readonly BuiltinModuleChangelogRecord[] 
     name: 'Kinloom Core',
     entries: [
       {
+        version: '0.157.0',
+        date: '2026-12-14',
+        summary:
+          'Added podcast RSS serialization, canonical-slug sitemap and JSON-LD helpers, fast book content hashing, calendar ICS fixes, self-hosted wall-print fonts, and event-media living privacy checks.',
+        changes: [
+          {
+            category: 'added',
+            text: 'Added podcast episode extraction and RSS feed serialization (podcast/extractEpisodes.ts, podcast/serializeRss.ts) with reference-year living-person privacy checks.',
+          },
+          {
+            category: 'added',
+            text: 'Added canonical-slug /sitemap.xml generation, living-only place filtering, /books route inclusion, and XSS-safe JSON-LD helpers in seo.ts.',
+          },
+          {
+            category: 'added',
+            text: 'Added fast canonical book content hashing (bookPublishing/contentHash.ts) and O(E+P+Y) archive year density computation with finite-integer guards in domain/timeSnapshot.ts.',
+          },
+          {
+            category: 'added',
+            text: 'Embedded self-hosted WOFF2 wall-print fonts with SIL OFL-1.1 notices and XML sanitization in prints/.',
+          },
+          {
+            category: 'fixed',
+            text: 'Anchored pre-1972 calendar ICS dates, added static export support, and blocked private tokens from third-party calendar links.',
+          },
+          {
+            category: 'security',
+            text: 'Inspected event media and source URLs in living-person privacy checks, delegated book source privacy redaction to filterSourcesForPrivacy, and fixed normalizePwaBaseUrl regular-expression backtracking.',
+          },
+        ],
+      },
+      {
         version: '0.156.0',
         date: '2026-12-13',
         summary:
@@ -2426,6 +2458,42 @@ export const BUILTIN_MODULE_CHANGELOGS: readonly BuiltinModuleChangelogRecord[] 
     id: '@kinloom/server',
     name: 'Kinloom Server',
     entries: [
+      {
+        version: '0.157.0',
+        date: '2026-12-14',
+        summary:
+          'Added signed social preview keys, built-in podcast RSS and audio range support, book showcase caching and Aho-Corasick mention matching, and security and living-person privacy hardening.',
+        changes: [
+          {
+            category: 'added',
+            text: 'Added signed ?og=v1.<hmac> social preview keys for private direct and guest share links, full-route Open Graph metadata rewriting, and dynamic 1200x630 PNG preview cards with living-name scrubbing and deleted-entity filtering.',
+          },
+          {
+            category: 'added',
+            text: 'Added built-in RSS podcast feed routes with tokenized audio enclosures, HEAD support, and 206 partial-content range responses.',
+          },
+          {
+            category: 'added',
+            text: 'Added revision-plus-config hash caching (migration 0003) and strict migration validation for book publishing, and replaced mention alternation regexes with an Aho-Corasick matcher.',
+          },
+          {
+            category: 'added',
+            text: 'Added CSP-safe iframe PDF framing opt-in (SAMEORIGIN) for book showcase editions and enriched invite preview cards with redacted destination metadata.',
+          },
+          {
+            category: 'security',
+            text: 'Removed CSRF exemptions on book control-plane routes, hardened book artifact publish validation, scoped book media tokens, enforced living-portrait policy, validated Cloudflare Container URLs, hardened GitHub Actions workflow YAML rendering, and enforced full FROM-clause and CTAS scoping in the plugin SQL guard.',
+          },
+          {
+            category: 'security',
+            text: 'Enforced living-person redaction across MCP tools, sibling plugins, and pageVisitStats, and reused parsedBundle in the MCP server plugin with an immutability guard.',
+          },
+          {
+            category: 'changed',
+            text: 'Batched observability slug lookups with narrative subject filtering and InMemory/D1 precedence parity.',
+          },
+        ],
+      },
       {
         version: '0.156.0',
         date: '2026-12-13',
@@ -4858,6 +4926,30 @@ export const BUILTIN_MODULE_CHANGELOGS: readonly BuiltinModuleChangelogRecord[] 
     name: 'Kinloom Cloudflare Worker',
     entries: [
       {
+        version: '0.157.0',
+        date: '2026-12-14',
+        summary:
+          'Added dynamic-og Worker release variant, D1 revision/media/podcast migrations (0014 to 0016), R2 block-chunk bundle encoding, Resend email adapter hardening, and Sigstore/DSSE verification.',
+        changes: [
+          {
+            category: 'added',
+            text: 'Added the dynamic-og Worker release variant with full-route Open Graph metadata rewriting, 1200x630 PNG social preview cards, signed ?og= preview key alignment, and removal of the one-way rasterizer latch.',
+          },
+          {
+            category: 'added',
+            text: 'Added D1 migrations 0014_revisions_type_rev_index.sql (covering revision index), 0015_media_url_references.sql (living-media URL index with soft-delete protection and bounded backfill), and 0016_user_podcast_token_nonce.sql (tokenized podcast feeds).',
+          },
+          {
+            category: 'changed',
+            text: 'Encoded mutated R2 collections as reusable UTF-8 block chunks and optimized hot D1 queries.',
+          },
+          {
+            category: 'security',
+            text: 'Verified DSSE signatures and hardened Sigstore provenance bundle checks, and added the Resend email adapter with capability gating, request timeouts, and hashed secret cache keys.',
+          },
+        ],
+      },
+      {
         version: '0.156.0',
         date: '2026-12-13',
         summary:
@@ -7257,6 +7349,30 @@ export const BUILTIN_MODULE_CHANGELOGS: readonly BuiltinModuleChangelogRecord[] 
     id: '@kinloom/ui',
     name: 'Kinloom UI',
     entries: [
+      {
+        version: '0.157.0',
+        date: '2026-12-14',
+        summary:
+          'Added Family Book showcase UI, accessible audio and form primitives, safe-viewport Tree Chart camera and SVG viewport culling, mobile layout polish, and automated UI prose linting.',
+        changes: [
+          {
+            category: 'added',
+            text: 'Added the Family Book showcase UI with Private Family Edition labels, a CSP-safe iframe PDF reader, and same-origin cover previews.',
+          },
+          {
+            category: 'added',
+            text: 'Added shared AudioScrubBar with spoken aria-valuetext, ArchivalPrimitives, FormValidationPrimitives, usePopoverFocusBridge, shared StatusAnnouncer with debounced live regions, and safe-viewport Tree Chart focus camera with two-color :focus-visible rings.',
+          },
+          {
+            category: 'changed',
+            text: 'Enforced a single-row desktop top bar, inline Place Share with map-docked controls, collapsed default family disclosures, mobile pronunciation visibility, 24px desktop pointer target tokens, unified filter control borders, and quantized SVG viewport culling with mobile zoom hysteresis on /tree.',
+          },
+          {
+            category: 'fixed',
+            text: 'Contained long EDTF date ranges in mobile Photos & Documents cards, aligned two-tier /privacy policy copy, removed dead-end OTP UI, fixed dark-mode focus contrast, reused useDialogFocusTrap for mobile archive drawers, and rewrote plugin copy in plain archive language backed by automated UI prose linting.',
+          },
+        ],
+      },
       {
         version: '0.156.0',
         date: '2026-12-13',
@@ -9674,6 +9790,21 @@ export const BUILTIN_MODULE_CHANGELOGS: readonly BuiltinModuleChangelogRecord[] 
     name: 'Kinloom CLI',
     entries: [
       {
+        version: '0.157.0',
+        date: '2026-12-14',
+        summary: 'Added kinloom prerender-static command with canonical slugs and stale-output cleanup.',
+        changes: [
+          {
+            category: 'added',
+            text: 'Added kinloom prerender-static with canonical-slug output, stale-output cleanup, and VITE_BASE_PATH fallback support.',
+          },
+          {
+            category: 'changed',
+            text: 'Updated CLI setup and init flows for Kinloom v0.157.0.',
+          },
+        ],
+      },
+      {
         version: '0.156.0',
         date: '2026-12-13',
         summary:
@@ -12076,6 +12207,17 @@ export const BUILTIN_MODULE_CHANGELOGS: readonly BuiltinModuleChangelogRecord[] 
     id: '@kinloom/tokens',
     name: 'Kinloom Design Tokens',
     entries: [
+      {
+        version: '0.157.0',
+        date: '2026-12-14',
+        summary: 'Updated Kinloom Design Tokens version metadata for Kinloom v0.157.0.',
+        changes: [
+          {
+            category: 'changed',
+            text: 'Updated package version to 0.157.0 to stay synchronized with the Kinloom v0.157.0 release.',
+          },
+        ],
+      },
       {
         version: '0.156.0',
         date: '2026-12-13',

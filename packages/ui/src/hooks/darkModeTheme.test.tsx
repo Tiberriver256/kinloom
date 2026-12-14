@@ -1,7 +1,7 @@
 /** @vitest-environment jsdom */
 import { execFileSync } from 'node:child_process';
 import { dirname, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import type { ArchiveBundle, KinloomSiteConfig } from '@kinloom/core';
 import { compileArchive, parseKinloomConfig } from '@kinloom/core';
 import type { Map as MapLibreMap, StyleSpecification } from 'maplibre-gl';
@@ -677,17 +677,37 @@ describe('MapLibre and token dark-mode parity', () => {
     expect(observed).toEqual([true, false, true]);
   });
 
-  it('passes all 48 light and dark WCAG contrast checks and kinloom.css parity checks', () => {
+  it('passes all 72 light and dark WCAG contrast checks, kinloom.css parity checks, and filter border checks', async () => {
     const here = dirname(fileURLToPath(import.meta.url));
     const scriptPath = resolve(here, '../../../../scripts/check-contrast.mjs');
     const stdout = execFileSync(process.execPath, [scriptPath], { encoding: 'utf8' });
     const lightPasses = stdout.match(/^PASS \[light\]/gm) ?? [];
     const darkPasses = stdout.match(/^PASS \[dark\]/gm) ?? [];
     const apcaPasses = stdout.match(/^PASS \[apca-(?:light|dark)\]/gm) ?? [];
-    expect(lightPasses).toHaveLength(34);
-    expect(darkPasses).toHaveLength(34);
+    expect(lightPasses).toHaveLength(36);
+    expect(darkPasses).toHaveLength(36);
     expect(apcaPasses).toHaveLength(21);
-    expect(stdout).toContain('All 68 Kinloom WCAG contrast checks (34 light + 34 dark), 21 APCA checks');
+    expect(stdout).toContain('All 72 Kinloom WCAG contrast checks (36 light + 36 dark), 21 APCA checks');
+    expect(stdout).toContain('border-control (#827A6A) on surface-subtle');
+    expect(stdout).toContain('border-control (#827A6A) on surface-linen');
     expect(stdout).not.toContain('FAIL');
+
+    const contrastMod = (await import(pathToFileURL(scriptPath).href)) as {
+      findInteractiveFilterDecorativeBorderViolations: (cssText: string, fileLabel: string) => string[];
+    };
+    const badCss = `
+      .section-heading { border-bottom: 1px solid var(--border-decorative); }
+      .index-view-segmented { border: 1px solid var(--border-decorative); }
+      @media (max-width: 768px) {
+        select.custom-filter { border: 1px solid var(--border-decorative); }
+      }
+    `;
+    const violations = contrastMod.findInteractiveFilterDecorativeBorderViolations(
+      badCss,
+      'synthetic.module.css'
+    );
+    expect(violations).toHaveLength(2);
+    expect(violations[0]).toContain('.index-view-segmented');
+    expect(violations[1]).toContain('select.custom-filter');
   });
 });

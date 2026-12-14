@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseKinloomConfig, type RawPerson, renderOgCardSvg } from '@kinloom/core';
-import { handleDynamicOgRequest } from '@kinloom/server';
+import { handleDynamicOgRequest, signOgPreviewKey } from '@kinloom/server';
 import { build as esbuildBuild } from 'esbuild';
 import { Miniflare } from 'miniflare';
 import { describe, expect, it, vi } from 'vitest';
@@ -733,5 +733,56 @@ describe('worker dynamic OG WASM PNG rasterizer and cache', () => {
     expect(svgRes?.status).toBe(404);
     expect(svgRes?.headers.get('cache-control')).toBe('private, no-store');
     expect(getEntity).not.toHaveBeenCalled();
+  });
+
+  it('serves a raster 1200x630 PNG via resvg WASM on private archives ONLY for a valid signed deceased-person ?og= key', async () => {
+    const rasterizer = createResvgOgImageRasterizer();
+    const secret = 'worker-og-preview-secret-0123456789';
+    const validKey = await signOgPreviewKey({ kind: 'person', id: deceased.id }, secret);
+    const livingKey = await signOgPreviewKey({ kind: 'person', id: living.id }, secret);
+
+    const allowedRes = await handleDynamicOgRequest({
+      pathname: `/og/person/${deceased.id}.png`,
+      headOnly: false,
+      isSecure: true,
+      mode: 'private',
+      ogPreviewKey: validKey,
+      sessionSecret: secret,
+      siteConfig: makeSiteConfig(),
+      repository: mockRepo,
+      ogImageRasterizer: rasterizer,
+    });
+    expect(allowedRes?.status).toBe(200);
+    expect(allowedRes?.headers.get('content-type')).toBe('image/png');
+    expect(allowedRes?.headers.get('cache-control')).toBe('private, no-store');
+    const allowedBytes = new Uint8Array(await allowedRes!.arrayBuffer());
+    expect(PNG_MAGIC.every((b, idx) => allowedBytes[idx] === b)).toBe(true);
+    expect(readPngDimensions(allowedBytes)).toEqual({ width: 1200, height: 630 });
+
+    const livingRes = await handleDynamicOgRequest({
+      pathname: `/og/person/${living.id}.png`,
+      headOnly: false,
+      isSecure: true,
+      mode: 'private',
+      ogPreviewKey: livingKey,
+      sessionSecret: secret,
+      siteConfig: makeSiteConfig(),
+      repository: mockRepo,
+      ogImageRasterizer: rasterizer,
+    });
+    expect(livingRes?.status).toBe(403);
+
+    const mismatchedRes = await handleDynamicOgRequest({
+      pathname: `/og/person/${deceased.id}.png`,
+      headOnly: false,
+      isSecure: true,
+      mode: 'private',
+      ogPreviewKey: livingKey,
+      sessionSecret: secret,
+      siteConfig: makeSiteConfig(),
+      repository: mockRepo,
+      ogImageRasterizer: rasterizer,
+    });
+    expect(mismatchedRes?.status).toBe(403);
   });
 });

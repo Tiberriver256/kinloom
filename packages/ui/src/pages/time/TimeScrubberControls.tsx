@@ -1,6 +1,7 @@
 import { TIME_MAX_YEAR, TIME_MIN_YEAR } from '@kinloom/core';
 import type React from 'react';
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { ArchivalToggleButton } from '../../components/ArchivalPrimitives.js';
 import { useDialogFocusTrap } from '../../hooks/useDialogFocusTrap.js';
 import { cx } from '../../lib/cx.js';
 import type { RidgelineGeometry, TimeCategoryFilter } from '../../lib/timeFormatting.js';
@@ -199,9 +200,9 @@ const TimeAnchorStrip: React.FC<TimeAnchorStripProps> = ({
         aria-label="Jump to notable family years"
       >
         {displayedAnchors.map((m) => (
-          <button
+          <ArchivalToggleButton
             key={m.year}
-            type="button"
+            pressed={activeYear === m.year}
             className={cx(scrubberStyles, `time-anchor-btn ${activeYear === m.year ? 'active' : ''}`)}
             onClick={() => {
               onSelectAnchor(m.year, true, false);
@@ -216,7 +217,7 @@ const TimeAnchorStrip: React.FC<TimeAnchorStripProps> = ({
             <span className={cx(scrubberStyles, 'time-anchor-count')} aria-hidden="true">
               {m.locatedCount}
             </span>
-          </button>
+          </ArchivalToggleButton>
         ))}
 
         {!yearSheetOpen && overflowAnchors.length > 0 && (
@@ -242,9 +243,9 @@ const TimeAnchorStrip: React.FC<TimeAnchorStripProps> = ({
                 className={cx(scrubberStyles, 'time-more-years-popover')}
               >
                 {overflowAnchors.map((m) => (
-                  <button
+                  <ArchivalToggleButton
                     key={m.year}
-                    type="button"
+                    pressed={activeYear === m.year}
                     className={cx(
                       scrubberStyles,
                       `time-more-year-item${activeYear === m.year ? ' active' : ''}`
@@ -262,7 +263,7 @@ const TimeAnchorStrip: React.FC<TimeAnchorStripProps> = ({
                     <span className={cx(scrubberStyles, 'time-anchor-count')} aria-hidden="true">
                       {m.locatedCount}
                     </span>
-                  </button>
+                  </ArchivalToggleButton>
                 ))}
               </div>
             )}

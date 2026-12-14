@@ -463,6 +463,7 @@ export function tryValidateArchiveBundle(raw: unknown): ArchiveBundle | null {
         !isStringArray(n['source_ids'], true) ||
         (n['updated_at'] !== undefined && typeof n['updated_at'] !== 'string') ||
         (n['has_primary_source'] !== undefined && typeof n['has_primary_source'] !== 'boolean') ||
+        (n['living_redacted'] !== undefined && typeof n['living_redacted'] !== 'boolean') ||
         (n['extensions'] !== undefined && !isPlainObj(n['extensions']))
       ) {
         return null;

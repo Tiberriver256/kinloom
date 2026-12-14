@@ -37,12 +37,12 @@ function isMissingMagicLinkNextPathColumnError(error: unknown): boolean {
   });
 }
 
-function isMissingCalendarTokenNonceColumnError(error: unknown): boolean {
+function isMissingUserTokenNonceColumnError(error: unknown): boolean {
   return extractErrorMessages(error).some((text) => {
     const lower = text.toLowerCase();
     return (
       (lower.includes('no such column') || lower.includes('has no column named')) &&
-      lower.includes('calendar_token_nonce')
+      (lower.includes('calendar_token_nonce') || lower.includes('podcast_token_nonce'))
     );
   });
 }
@@ -123,7 +123,7 @@ export class D1AccessAndTalkStore implements AccessControlStore, TalkCommentStor
       rawRow = await withTransientD1Retry(() =>
         prepareD1Statement(
           this.db,
-          `SELECT email, display_name, role, added_by, added_at, last_login_at, calendar_token_nonce
+          `SELECT email, display_name, role, added_by, added_at, last_login_at, calendar_token_nonce, podcast_token_nonce
              FROM users
              WHERE email = ?`
         )
@@ -131,7 +131,7 @@ export class D1AccessAndTalkStore implements AccessControlStore, TalkCommentStor
           .first<unknown>()
       );
     } catch (error) {
-      if (!isMissingCalendarTokenNonceColumnError(error)) {
+      if (!isMissingUserTokenNonceColumnError(error)) {
         throw error;
       }
       rawRow = await withTransientD1Retry(() =>
@@ -235,6 +235,25 @@ export class D1AccessAndTalkStore implements AccessControlStore, TalkCommentStor
       return null;
     }
     return row.calendar_token_nonce;
+  }
+
+  async bumpUserPodcastTokenNonce(email: string): Promise<number | null> {
+    const normalized = email.trim().toLowerCase();
+    const row = await withTransientD1Retry(() =>
+      prepareD1Statement(
+        this.db,
+        `UPDATE users
+           SET podcast_token_nonce = COALESCE(podcast_token_nonce, 1) + 1
+           WHERE email = ?
+           RETURNING podcast_token_nonce`
+      )
+        .bind(normalized)
+        .first<{ podcast_token_nonce?: unknown }>()
+    );
+    if (row === null || typeof row.podcast_token_nonce !== 'number') {
+      return null;
+    }
+    return row.podcast_token_nonce;
   }
 
   async getInvite(token: string): Promise<InviteRecord | null> {
