@@ -44,6 +44,7 @@ import {
   createWebhookSiteUpdateDeployHook,
   resolveCloudflareWorkersCredentials,
   resolveSiteUpdateDeployHookUrl,
+  type SigstoreTrustedRoot,
 } from './adapters/cloudflareWorkersSelfUpdate.js';
 import { ensureD1SchemaBootstrapped } from './adapters/d1/autoBootstrap.js';
 import {
@@ -431,6 +432,7 @@ export interface CreateCloudflareWorkerOptions {
   siteUpdateFetch?: typeof fetch;
   siteUpdateReleaseRepo?: string;
   siteUpdateHealthOrigin?: string;
+  siteUpdateProvenanceTrustedRoot?: SigstoreTrustedRoot;
   onPluginError?: (pluginId: string, error: unknown) => void;
   buildCommitSha?: string;
   buildTimestamp?: string;
@@ -649,6 +651,9 @@ export function createCloudflareWorker(
               : {}),
             ...(compatDate !== undefined ? { compatibilityDate: compatDate } : {}),
             ...(options.siteUpdateFetch !== undefined ? { fetchImpl: options.siteUpdateFetch } : {}),
+            ...(options.siteUpdateProvenanceTrustedRoot !== undefined
+              ? { provenanceTrustedRoot: options.siteUpdateProvenanceTrustedRoot }
+              : {}),
           })
         : undefined;
 

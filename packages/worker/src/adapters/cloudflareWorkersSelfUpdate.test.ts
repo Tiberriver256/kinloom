@@ -41,10 +41,12 @@ import {
   resolveSiteUpdateDeployHookUrl,
   resolveWorkerCompatibilityDate,
   SITE_UPDATE_SETTINGS_PLUGIN_ID,
+  type SigstoreTrustedRoot,
   validateAdditiveMigrationSql,
 } from './cloudflareWorkersSelfUpdate.js';
 import { D1PluginSettingsStore } from './d1PluginSettingsStore.js';
 import { D1SiteUpdateAdapter } from './d1SiteUpdateStore.js';
+import { buildDssePae } from './sigstoreProvenance.js';
 
 const THIS_DIR = dirname(fileURLToPath(import.meta.url));
 const MIGRATION_0001 = readFileSync(resolve(THIS_DIR, '../../migrations/0001_initial.sql'), 'utf8');
@@ -70,13 +72,477 @@ async function applySqlScript(db: D1Database, sqlScript: string): Promise<void> 
   }
 }
 
-const VALID_PROVENANCE_JSONL = `${JSON.stringify({
-  _type: 'https://in-toto.io/Statement/v1',
-  predicateType: 'https://slsa.dev/provenance/v1',
-  subject: [{ name: 'kinloom-worker-v0.97.1.mjs' }],
-})}\n`;
-
 const SAMPLE_WORKER_BUNDLE = 'export default { fetch() { return new Response("kinloom-v0.97.1"); } };\n';
+
+// ---------------------------------------------------------------------------
+// Minimal ASN.1 DER + Web Crypto Sigstore test PKI & bundle generator
+// ---------------------------------------------------------------------------
+
+function derLength(len: number): Uint8Array {
+  if (len < 128) {
+    return new Uint8Array([len]);
+  }
+  const bytes: number[] = [];
+  let n = len;
+  while (n > 0) {
+    bytes.unshift(n & 0xff);
+    n >>= 8;
+  }
+  return new Uint8Array([0x80 | bytes.length, ...bytes]);
+}
+
+function concatBytes(...chunks: readonly Uint8Array[]): Uint8Array {
+  let total = 0;
+  for (const c of chunks) total += c.byteLength;
+  const out = new Uint8Array(total);
+  let off = 0;
+  for (const c of chunks) {
+    out.set(c, off);
+    off += c.byteLength;
+  }
+  return out;
+}
+
+function derTag(tag: number, content: Uint8Array): Uint8Array {
+  return concatBytes(new Uint8Array([tag]), derLength(content.byteLength), content);
+}
+
+function derSeq(...items: readonly Uint8Array[]): Uint8Array {
+  return derTag(0x30, concatBytes(...items));
+}
+
+function derSet(...items: readonly Uint8Array[]): Uint8Array {
+  return derTag(0x31, concatBytes(...items));
+}
+
+function derInt(value: number | Uint8Array): Uint8Array {
+  let raw: Uint8Array;
+  if (typeof value === 'number') {
+    const arr: number[] = [];
+    let n = value;
+    do {
+      arr.unshift(n & 0xff);
+      n >>= 8;
+    } while (n > 0);
+    raw = new Uint8Array(arr);
+  } else {
+    let start = 0;
+    while (start < value.byteLength - 1 && value[start] === 0) {
+      start++;
+    }
+    raw = value.subarray(start);
+  }
+  if (((raw[0] ?? 0) & 0x80) !== 0) {
+    raw = concatBytes(new Uint8Array([0x00]), raw);
+  }
+  return derTag(0x02, raw);
+}
+
+function derOid(oid: string): Uint8Array {
+  const parts = oid.split('.').map(Number);
+  const out: number[] = [(parts[0] ?? 0) * 40 + (parts[1] ?? 0)];
+  for (let i = 2; i < parts.length; i++) {
+    let val = parts[i] ?? 0;
+    if (val === 0) {
+      out.push(0);
+      continue;
+    }
+    const enc: number[] = [];
+    while (val > 0) {
+      enc.unshift(val & 0x7f);
+      val = Math.floor(val / 128);
+    }
+    for (let j = 0; j < enc.length - 1; j++) {
+      enc[j] = (enc[j] ?? 0) | 0x80;
+    }
+    out.push(...enc);
+  }
+  return derTag(0x06, new Uint8Array(out));
+}
+
+function derUtf8(str: string): Uint8Array {
+  return derTag(0x0c, new TextEncoder().encode(str));
+}
+
+function derOctetString(bytes: Uint8Array): Uint8Array {
+  return derTag(0x04, bytes);
+}
+
+function derBitString(bytes: Uint8Array, unusedBits = 0): Uint8Array {
+  return derTag(0x03, concatBytes(new Uint8Array([unusedBits]), bytes));
+}
+
+function derGeneralizedTime(date: Date): Uint8Array {
+  const pad = (n: number, w = 2) => String(n).padStart(w, '0');
+  const s =
+    `${pad(date.getUTCFullYear(), 4)}${pad(date.getUTCMonth() + 1)}${pad(date.getUTCDate())}` +
+    `${pad(date.getUTCHours())}${pad(date.getUTCMinutes())}${pad(date.getUTCSeconds())}Z`;
+  return derTag(0x18, new TextEncoder().encode(s));
+}
+
+function derDn(cn: string): Uint8Array {
+  return derSeq(
+    derSet(derSeq(derOid('2.5.4.10'), derUtf8('sigstore-test.example'))),
+    derSet(derSeq(derOid('2.5.4.3'), derUtf8(cn)))
+  );
+}
+
+function p1363ToDerEcdsaSig(p1363: Uint8Array, coordBytes: number): Uint8Array {
+  const r = p1363.subarray(0, coordBytes);
+  const s = p1363.subarray(coordBytes, coordBytes * 2);
+  return derSeq(derInt(r), derInt(s));
+}
+
+function toBase64(bytes: Uint8Array): string {
+  return Buffer.from(bytes).toString('base64');
+}
+
+function toArrayBufferCopy(bytes: Uint8Array): ArrayBuffer {
+  const copy = new Uint8Array(bytes.byteLength);
+  copy.set(bytes);
+  return copy.buffer;
+}
+
+async function signEcdsaDer(
+  privateKey: CryptoKey,
+  hash: 'SHA-256' | 'SHA-384',
+  coordBytes: number,
+  data: Uint8Array
+): Promise<Uint8Array> {
+  const sigBuf = await crypto.subtle.sign(
+    { name: 'ECDSA', hash: { name: hash } },
+    privateKey,
+    toArrayBufferCopy(data)
+  );
+  return p1363ToDerEcdsaSig(new Uint8Array(sigBuf), coordBytes);
+}
+
+async function buildSignedX509Cert(params: {
+  readonly serial: number;
+  readonly subjectCn: string;
+  readonly issuerCn: string;
+  readonly notBefore: Date;
+  readonly notAfter: Date;
+  readonly subjectPublicKey: CryptoKey;
+  readonly issuerPrivateKey: CryptoKey;
+  readonly issuerHash: 'SHA-256' | 'SHA-384';
+  readonly issuerCoordBytes: number;
+  readonly extensions: readonly Uint8Array[];
+}): Promise<Uint8Array> {
+  const spki = new Uint8Array(await crypto.subtle.exportKey('spki', params.subjectPublicKey));
+  const sigAlgOid = params.issuerHash === 'SHA-384' ? '1.2.840.10045.4.3.3' : '1.2.840.10045.4.3.2';
+  const sigAlgSeq = derSeq(derOid(sigAlgOid));
+
+  const tbs = derSeq(
+    derTag(0xa0, derInt(2)), // v3
+    derInt(params.serial),
+    sigAlgSeq,
+    derDn(params.issuerCn),
+    derSeq(derGeneralizedTime(params.notBefore), derGeneralizedTime(params.notAfter)),
+    derDn(params.subjectCn),
+    spki,
+    derTag(0xa3, derSeq(...params.extensions))
+  );
+
+  const sigDer = await signEcdsaDer(params.issuerPrivateKey, params.issuerHash, params.issuerCoordBytes, tbs);
+  return derSeq(tbs, sigAlgSeq, derBitString(sigDer));
+}
+
+function derExt(oid: string, valueBytes: Uint8Array, critical = false): Uint8Array {
+  return critical
+    ? derSeq(derOid(oid), derTag(0x01, new Uint8Array([0xff])), derOctetString(valueBytes))
+    : derSeq(derOid(oid), derOctetString(valueBytes));
+}
+
+interface TestSigstoreSignOptions {
+  readonly sha256: string;
+  readonly subjectName?: string;
+  readonly statementType?: string;
+  readonly predicateType?: string;
+  readonly sanUri?: string;
+  readonly oidcIssuer?: string;
+  readonly sourceRepoUri?: string;
+  readonly githubWorkflowRepo?: string;
+  readonly integratedTimeSec?: number;
+  readonly certNotBefore?: Date;
+  readonly certNotAfter?: Date;
+  readonly proofMode?: 'set' | 'inclusionProof' | 'both' | 'none';
+  readonly tlogKind?: 'dsse' | 'intoto';
+  readonly bundleFormat?: 'v0.3' | 'v0.2';
+  readonly untrustedLeafCa?: boolean;
+}
+
+interface TestSigstorePki {
+  readonly trustedRoot: SigstoreTrustedRoot;
+  readonly signBundle: (opts: TestSigstoreSignOptions) => Promise<string>;
+}
+
+async function createTestSigstorePki(): Promise<TestSigstorePki> {
+  const rootKey = await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-384' }, true, [
+    'sign',
+    'verify',
+  ]);
+  const interKey = await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-384' }, true, [
+    'sign',
+    'verify',
+  ]);
+  const rekorKey = await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, true, [
+    'sign',
+    'verify',
+  ]);
+
+  const rootSki = new Uint8Array(
+    await crypto.subtle.digest('SHA-256', await crypto.subtle.exportKey('spki', rootKey.publicKey))
+  ).subarray(0, 20);
+  const interSki = new Uint8Array(
+    await crypto.subtle.digest('SHA-256', await crypto.subtle.exportKey('spki', interKey.publicKey))
+  ).subarray(0, 20);
+
+  const caNotBefore = new Date('2024-01-01T00:00:00Z');
+  const caNotAfter = new Date('2032-01-01T00:00:00Z');
+
+  const rootCertDer = await buildSignedX509Cert({
+    serial: 1,
+    subjectCn: 'sigstore-test-root',
+    issuerCn: 'sigstore-test-root',
+    notBefore: caNotBefore,
+    notAfter: caNotAfter,
+    subjectPublicKey: rootKey.publicKey,
+    issuerPrivateKey: rootKey.privateKey,
+    issuerHash: 'SHA-384',
+    issuerCoordBytes: 48,
+    extensions: [
+      derExt('2.5.29.19', derSeq(derTag(0x01, new Uint8Array([0xff]))), true),
+      derExt('2.5.29.15', derBitString(new Uint8Array([0x06]), 1), true),
+      derExt('2.5.29.14', derOctetString(rootSki)),
+      derExt('2.5.29.35', derSeq(derTag(0x80, rootSki))),
+    ],
+  });
+
+  const interCertDer = await buildSignedX509Cert({
+    serial: 2,
+    subjectCn: 'sigstore-test-intermediate',
+    issuerCn: 'sigstore-test-root',
+    notBefore: caNotBefore,
+    notAfter: caNotAfter,
+    subjectPublicKey: interKey.publicKey,
+    issuerPrivateKey: rootKey.privateKey,
+    issuerHash: 'SHA-384',
+    issuerCoordBytes: 48,
+    extensions: [
+      derExt('2.5.29.19', derSeq(derTag(0x01, new Uint8Array([0xff])), derInt(0)), true),
+      derExt('2.5.29.15', derBitString(new Uint8Array([0x06]), 1), true),
+      derExt('2.5.29.14', derOctetString(interSki)),
+      derExt('2.5.29.35', derSeq(derTag(0x80, rootSki))),
+    ],
+  });
+
+  const rekorSpki = new Uint8Array(await crypto.subtle.exportKey('spki', rekorKey.publicKey));
+  const rekorLogIdBytes = new Uint8Array(await crypto.subtle.digest('SHA-256', toArrayBufferCopy(rekorSpki)));
+  const rekorLogIdB64 = toBase64(rekorLogIdBytes);
+  const rekorLogIdHex = Buffer.from(rekorLogIdBytes).toString('hex');
+
+  const trustedRoot: SigstoreTrustedRoot = {
+    certificateAuthorities: [
+      {
+        uri: 'https://fulcio.sigstore.example',
+        validFor: { start: '2024-01-01T00:00:00.000Z' },
+        certChain: [toBase64(interCertDer), toBase64(rootCertDer)],
+      },
+    ],
+    tlogs: [
+      {
+        baseUrl: 'https://rekor.sigstore.example',
+        logId: rekorLogIdB64,
+        publicKey: toBase64(rekorSpki),
+        validFor: { start: '2024-01-01T00:00:00.000Z' },
+      },
+    ],
+  };
+
+  let serialCounter = 100;
+
+  const signBundle = async (opts: TestSigstoreSignOptions): Promise<string> => {
+    const integratedTimeSec = opts.integratedTimeSec ?? Math.floor(Date.parse('2026-11-29T03:00:00Z') / 1000);
+    const certNotBefore = opts.certNotBefore ?? new Date((integratedTimeSec - 60) * 1000);
+    const certNotAfter = opts.certNotAfter ?? new Date((integratedTimeSec + 600) * 1000);
+    const sanUri =
+      opts.sanUri ??
+      'https://github.com/Tiberriver256/kinloom/.github/workflows/publish.yml@refs/tags/v0.97.1';
+    const oidcIssuer = opts.oidcIssuer ?? 'https://token.actions.githubusercontent.com';
+    const sourceRepoUri = opts.sourceRepoUri ?? 'https://github.com/Tiberriver256/kinloom';
+    const githubWorkflowRepo = opts.githubWorkflowRepo ?? 'Tiberriver256/kinloom';
+
+    const leafKey = await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, true, [
+      'sign',
+      'verify',
+    ]);
+
+    const issuerPrivateKey = opts.untrustedLeafCa ? leafKey.privateKey : interKey.privateKey;
+    const issuerCn = opts.untrustedLeafCa ? 'rogue-self-signed' : 'sigstore-test-intermediate';
+    const issuerHash = opts.untrustedLeafCa ? 'SHA-256' : 'SHA-384';
+    const issuerCoordBytes = opts.untrustedLeafCa ? 32 : 48;
+
+    const leafExtensions: Uint8Array[] = [
+      derExt('2.5.29.15', derBitString(new Uint8Array([0x80]), 7), true), // KeyUsage: digitalSignature
+      derExt('2.5.29.37', derSeq(derOid('1.3.6.1.5.5.7.3.3'))), // EKU: codeSigning
+      derExt('2.5.29.17', derSeq(derTag(0x86, new TextEncoder().encode(sanUri))), true),
+      derExt('1.3.6.1.4.1.57264.1.8', derUtf8(oidcIssuer)),
+      derExt('1.3.6.1.4.1.57264.1.12', derUtf8(sourceRepoUri)),
+      derExt('1.3.6.1.4.1.57264.1.5', new TextEncoder().encode(githubWorkflowRepo)),
+    ];
+    if (!opts.untrustedLeafCa) {
+      leafExtensions.push(derExt('2.5.29.35', derSeq(derTag(0x80, interSki))));
+    }
+
+    const leafCertDer = await buildSignedX509Cert({
+      serial: ++serialCounter,
+      subjectCn: opts.untrustedLeafCa ? 'rogue-self-signed' : 'fulcio-leaf',
+      issuerCn,
+      notBefore: certNotBefore,
+      notAfter: certNotAfter,
+      subjectPublicKey: leafKey.publicKey,
+      issuerPrivateKey,
+      issuerHash,
+      issuerCoordBytes,
+      extensions: leafExtensions,
+    });
+
+    const statement = {
+      _type: opts.statementType ?? 'https://in-toto.io/Statement/v1',
+      subject: [
+        {
+          name: opts.subjectName ?? 'kinloom-worker-v0.97.1.mjs',
+          digest: { sha256: opts.sha256 },
+        },
+      ],
+      predicateType: opts.predicateType ?? 'https://slsa.dev/provenance/v1',
+      predicate: { buildDefinition: { buildType: 'https://actions.github.io/buildtypes/workflow/v1' } },
+    };
+    const payloadBytes = new TextEncoder().encode(JSON.stringify(statement));
+    const payloadType = 'application/vnd.in-toto+json';
+    const pae = buildDssePae(payloadType, payloadBytes);
+    const dsseSigDer = await signEcdsaDer(leafKey.privateKey, 'SHA-256', 32, pae);
+    const dsseSigB64 = toBase64(dsseSigDer);
+    const payloadSha256Hex = await computeSha256Hex(payloadBytes);
+
+    const tlogKind = opts.tlogKind ?? 'dsse';
+    const canonicalizedBodyObj =
+      tlogKind === 'intoto'
+        ? {
+            apiVersion: '0.0.2',
+            kind: 'intoto',
+            spec: {
+              content: {
+                envelope: {
+                  payloadType,
+                  signatures: [{ sig: Buffer.from(dsseSigB64, 'utf8').toString('base64') }],
+                },
+                payloadHash: { algorithm: 'sha256', value: payloadSha256Hex },
+              },
+            },
+          }
+        : {
+            apiVersion: '0.0.1',
+            kind: 'dsse',
+            spec: {
+              payloadHash: { algorithm: 'sha256', value: payloadSha256Hex },
+              signatures: [{ signature: dsseSigB64 }],
+            },
+          };
+    const canonicalizedBodyBytes = new TextEncoder().encode(JSON.stringify(canonicalizedBodyObj));
+    const canonicalizedBodyB64 = toBase64(canonicalizedBodyBytes);
+
+    const logIndex = 1;
+    const tlogEntry: Record<string, unknown> = {
+      logIndex: String(logIndex),
+      logId: { keyId: rekorLogIdB64 },
+      kindVersion: { kind: tlogKind, version: tlogKind === 'intoto' ? '0.0.2' : '0.0.1' },
+      integratedTime: String(integratedTimeSec),
+      canonicalizedBody: canonicalizedBodyB64,
+    };
+
+    const proofMode = opts.proofMode ?? 'both';
+    if (proofMode === 'set' || proofMode === 'both') {
+      const setPayload = JSON.stringify({
+        body: canonicalizedBodyB64,
+        integratedTime: integratedTimeSec,
+        logID: rekorLogIdHex,
+        logIndex,
+      });
+      const setSigDer = await signEcdsaDer(
+        rekorKey.privateKey,
+        'SHA-256',
+        32,
+        new TextEncoder().encode(setPayload)
+      );
+      tlogEntry['inclusionPromise'] = {
+        signedEntryTimestamp: toBase64(setSigDer),
+      };
+    }
+
+    if (proofMode === 'inclusionProof' || proofMode === 'both') {
+      const siblingHash = new Uint8Array(32).fill(0xab);
+      const leafHash = new Uint8Array(
+        await crypto.subtle.digest(
+          'SHA-256',
+          toArrayBufferCopy(concatBytes(new Uint8Array([0x00]), canonicalizedBodyBytes))
+        )
+      );
+      const rootHash = new Uint8Array(
+        await crypto.subtle.digest(
+          'SHA-256',
+          toArrayBufferCopy(concatBytes(new Uint8Array([0x01]), siblingHash, leafHash))
+        )
+      );
+      const rootHashB64 = toBase64(rootHash);
+      const noteText = `rekor.sigstore.example - 1\n2\n${rootHashB64}\n`;
+      const noteSigDer = await signEcdsaDer(
+        rekorKey.privateKey,
+        'SHA-256',
+        32,
+        new TextEncoder().encode(noteText)
+      );
+      const checkpointSigB64 = toBase64(concatBytes(rekorLogIdBytes.subarray(0, 4), noteSigDer));
+      const envelope = `${noteText}\n\u2014 rekor.sigstore.example ${checkpointSigB64}\n`;
+      tlogEntry['inclusionProof'] = {
+        logIndex: String(logIndex),
+        rootHash: rootHashB64,
+        treeSize: '2',
+        hashes: [toBase64(siblingHash)],
+        checkpoint: { envelope },
+      };
+    }
+
+    const verificationMaterial: Record<string, unknown> =
+      opts.bundleFormat === 'v0.2'
+        ? {
+            x509CertificateChain: {
+              certificates: [{ rawBytes: toBase64(leafCertDer) }, { rawBytes: toBase64(interCertDer) }],
+            },
+            tlogEntries: [tlogEntry],
+          }
+        : {
+            certificate: { rawBytes: toBase64(leafCertDer) },
+            tlogEntries: [tlogEntry],
+          };
+
+    return JSON.stringify({
+      mediaType: 'application/vnd.dev.sigstore.bundle.v0.3+json',
+      verificationMaterial,
+      dsseEnvelope: {
+        payloadType,
+        payload: toBase64(payloadBytes),
+        signatures: [{ sig: dsseSigB64 }],
+      },
+    });
+  };
+
+  return { trustedRoot, signBundle };
+}
+
+let testSigstore: TestSigstorePki;
+let VALID_PROVENANCE_JSONL = '';
 
 const ADDITIVE_MIGRATION_SQL = `
 -- Additive test migration
@@ -138,6 +604,9 @@ describe('CloudflareWorkersSelfUpdateAdapter & scheduled() auto-updates', () => 
     await applySqlScript(db, MIGRATION_0004);
     await applySqlScript(db, MIGRATION_0009);
     await applySqlScript(db, MIGRATION_0010);
+    testSigstore = await createTestSigstorePki();
+    const sampleSha = await computeSha256Hex(SAMPLE_WORKER_BUNDLE);
+    VALID_PROVENANCE_JSONL = `${await testSigstore.signBundle({ sha256: sampleSha })}\n`;
   });
 
   beforeEach(async () => {
@@ -387,6 +856,7 @@ describe('CloudflareWorkersSelfUpdateAdapter & scheduled() auto-updates', () => 
       credentials: { accountId: 'acc_123', scriptName: 'kinloom-site', apiToken: 'tok_secret' },
       healthCheckOrigin: 'https://archive.example.com',
       fetchImpl: mockFetch,
+      provenanceTrustedRoot: testSigstore.trustedRoot,
     });
 
     const adapter = new D1SiteUpdateAdapter({
@@ -771,6 +1241,7 @@ describe('CloudflareWorkersSelfUpdateAdapter & scheduled() auto-updates', () => 
         enabledBuiltinPluginIds: [RECIPES_PLUGIN_ID],
       },
       fetchImpl: mockFetch,
+      provenanceTrustedRoot: testSigstore.trustedRoot,
     });
 
     const adapter = new D1SiteUpdateAdapter({
@@ -1153,6 +1624,7 @@ describe('CloudflareWorkersSelfUpdateAdapter & scheduled() auto-updates', () => 
       credentials: { accountId: 'acc_123', scriptName: 'kinloom-site', apiToken: 'tok_secret' },
       healthCheckOrigin: 'https://archive.example.com',
       fetchImpl: mockFetch,
+      provenanceTrustedRoot: testSigstore.trustedRoot,
     });
 
     const baseRelease: SiteUpdateReleaseInfo = {
@@ -1309,6 +1781,7 @@ describe('CloudflareWorkersSelfUpdateAdapter & scheduled() auto-updates', () => 
       credentials: { accountId: 'acc_123', scriptName: 'kinloom-site', apiToken: 'tok_secret' },
       healthCheckOrigin: 'https://archive.example.com',
       fetchImpl: mockFetch,
+      provenanceTrustedRoot: testSigstore.trustedRoot,
     });
     const adapter = new D1SiteUpdateAdapter({
       db,
@@ -1480,6 +1953,7 @@ describe('CloudflareWorkersSelfUpdateAdapter & scheduled() auto-updates', () => 
       siteConfig: SYNTHETIC_SITE_CONFIG,
       clock: new FixedClock(new Date('2026-11-29T03:30:00Z')),
       siteUpdateFetch: mockFetch,
+      siteUpdateProvenanceTrustedRoot: testSigstore.trustedRoot,
     });
     await minorAndPatchWorker.scheduled!(makeController(), baseEnv);
     expect(promotedVersions).toEqual(['ver_cron_098']);
@@ -1578,6 +2052,7 @@ describe('CloudflareWorkersSelfUpdateAdapter & scheduled() auto-updates', () => 
         credentials: { accountId: 'acc_1', scriptName: 'script_1', apiToken: 'tok_1' },
         healthCheckOrigin: 'https://archive.example.com',
         fetchImpl,
+        provenanceTrustedRoot: testSigstore.trustedRoot,
       });
 
     const spaBaseRelease: SiteUpdateReleaseInfo = {
@@ -1966,6 +2441,7 @@ describe('CloudflareWorkersSelfUpdateAdapter & scheduled() auto-updates', () => 
         credentials: { accountId: 'acc_1', scriptName: 'script_1', apiToken: 'tok_1' },
         healthCheckOrigin: 'https://archive.example.com',
         fetchImpl,
+        provenanceTrustedRoot: testSigstore.trustedRoot,
       });
 
     // getCurrentWorkerVersionId handles non-OK, empty deployments, and thrown errors
@@ -2161,23 +2637,8 @@ describe('CloudflareWorkersSelfUpdateAdapter & scheduled() auto-updates', () => 
       ).ok
     ).toBe(false);
 
-    // DSSE provenance payload verification: matching digest succeeds, mismatched or corrupt base64 rejected
-    const matchingDsseStatement = JSON.stringify({
-      _type: 'https://in-toto.io/Statement/v1',
-      predicateType: 'https://slsa.dev/provenance/v1',
-      subject: [{ name: 'kinloom-worker-v0.97.1.mjs', digest: { sha256: bundleSha } }],
-    });
-    const mismatchedDsseStatement = JSON.stringify({
-      _type: 'https://in-toto.io/Statement/v1',
-      predicateType: 'https://slsa.dev/provenance/v1',
-      subject: [{ name: 'kinloom-worker-v0.97.1.mjs', digest: { sha256: 'f'.repeat(64) } }],
-    });
-    const mismatchDsseBundle = JSON.stringify({
-      dsseEnvelope: {
-        payloadType: 'application/vnd.in-toto+json',
-        payload: Buffer.from(mismatchedDsseStatement, 'utf8').toString('base64'),
-      },
-    });
+    // DSSE provenance payload verification: matching signed Sigstore bundle succeeds, mismatched or corrupt base64 rejected
+    const mismatchDsseBundle = await testSigstore.signBundle({ sha256: 'f'.repeat(64) });
     const mismatchRes = await makeAdapter(async (input) => {
       if (String(input).endsWith('.intoto.jsonl')) return new Response(mismatchDsseBundle);
       return new Response(SAMPLE_WORKER_BUNDLE);
@@ -2187,19 +2648,23 @@ describe('CloudflareWorkersSelfUpdateAdapter & scheduled() auto-updates', () => 
 
     const corruptDsseRes = await makeAdapter(async (input) => {
       if (String(input).endsWith('.intoto.jsonl')) {
-        return new Response(JSON.stringify({ payload: '!!!not-valid-base64!!!' }));
+        return new Response(
+          JSON.stringify({
+            dsseEnvelope: {
+              payloadType: 'application/vnd.in-toto+json',
+              payload: '!!!not-valid-base64!!!',
+              signatures: [{ sig: 'AAAA' }],
+            },
+            verificationMaterial: {},
+          })
+        );
       }
       return new Response(SAMPLE_WORKER_BUNDLE);
     }).applyRelease({ release: baseRelease, checkpoint: null });
     expect(corruptDsseRes.ok).toBe(false);
     expect(corruptDsseRes.detail).toContain('DSSE payload could not be decoded');
 
-    const matchingDsseBundle = JSON.stringify({
-      dsseEnvelope: {
-        payloadType: 'application/vnd.in-toto+json',
-        payload: Buffer.from(matchingDsseStatement, 'utf8').toString('base64'),
-      },
-    });
+    const matchingDsseBundle = await testSigstore.signBundle({ sha256: bundleSha });
     const matchingDsseRes = await makeAdapter(async (input) => {
       const u = String(input);
       if (u.endsWith('.intoto.jsonl')) return new Response(matchingDsseBundle);
@@ -2740,6 +3205,7 @@ describe('CloudflareWorkersSelfUpdateAdapter & scheduled() auto-updates', () => 
         credentials: { accountId: 'acc_cdn', scriptName: 'kinloom-cdn', apiToken: 'tok_cdn' },
         healthCheckOrigin: 'https://archive.example.com',
         fetchImpl,
+        provenanceTrustedRoot: testSigstore.trustedRoot,
       });
 
     // GitHub release-assets + objects CDN redirects succeed, and metadata preserves json/secret_key + SPA not_found_handling
@@ -2815,6 +3281,7 @@ describe('CloudflareWorkersSelfUpdateAdapter & scheduled() auto-updates', () => 
       const originWorker = createCloudflareWorker({
         siteConfig: SYNTHETIC_SITE_CONFIG,
         clock,
+        siteUpdateProvenanceTrustedRoot: testSigstore.trustedRoot,
         siteUpdateFetch: async (input, init) => {
           const url = String(input);
           const method = (init?.method ?? 'GET').toUpperCase();
@@ -2927,5 +3394,274 @@ describe('CloudflareWorkersSelfUpdateAdapter & scheduled() auto-updates', () => 
       warnSpy.mockRestore();
       errorSpy.mockRestore();
     }
+  });
+
+  it('cryptographically verifies DSSE signatures, Fulcio certificates, and Rekor proofs and fails closed on forged provenance', async () => {
+    const clock = new FixedClock(new Date('2026-11-29T03:30:00Z'));
+    const bundleSha = await computeSha256Hex(SAMPLE_WORKER_BUNDLE);
+    const release: SiteUpdateReleaseInfo = {
+      version: '0.97.1',
+      tag: 'v0.97.1',
+      published_at: '2026-11-29T03:00:00Z',
+      bump_kind: 'patch',
+      summary: 'Patch',
+      highlights: [],
+      sha256: bundleSha,
+      provenance_url:
+        'https://github.com/Tiberriver256/kinloom/releases/download/v0.97.1/kinloom-v0.97.1.intoto.jsonl',
+      release_url: 'https://github.com/Tiberriver256/kinloom/releases/tag/v0.97.1',
+      bundle_url:
+        'https://github.com/Tiberriver256/kinloom/releases/download/v0.97.1/kinloom-worker-v0.97.1.mjs',
+      migrations_url: null,
+      requires_migrations: [],
+      breaking_notes: null,
+    };
+
+    const runWithProvenance = async (
+      provenanceBody: string,
+      opts?: { readonly useDefaultTrustedRoot?: boolean }
+    ) => {
+      let versionsUploaded = false;
+      const adapter = new CloudflareWorkersSelfUpdateAdapter({
+        db,
+        bucket,
+        clock,
+        currentVersion: '0.97.0',
+        credentials: { accountId: 'acc_sec', scriptName: 'kinloom-site', apiToken: 'tok_sec' },
+        healthCheckOrigin: 'https://archive.example.com',
+        ...(opts?.useDefaultTrustedRoot ? {} : { provenanceTrustedRoot: testSigstore.trustedRoot }),
+        fetchImpl: async (input) => {
+          const u = String(input);
+          if (u.endsWith('/versions')) {
+            versionsUploaded = true;
+            return new Response(JSON.stringify({ success: true, result: { id: 'ver_sec_ok' } }));
+          }
+          if (u.endsWith('/deployments')) {
+            return new Response(JSON.stringify({ success: true, result: { id: 'dep_sec_ok' } }));
+          }
+          if (u.endsWith('.intoto.jsonl')) {
+            return new Response(provenanceBody, { status: 200 });
+          }
+          if (u.endsWith('.mjs')) {
+            return new Response(SAMPLE_WORKER_BUNDLE, { status: 200 });
+          }
+          return new Response('not found', { status: 404 });
+        },
+      });
+      const result = await adapter.applyRelease({ release, checkpoint: null });
+      return { result, versionsUploaded };
+    };
+
+    // 1) Empty JSON object must be rejected before any /versions upload
+    const emptyObjRes = await runWithProvenance('{}');
+    expect(emptyObjRes.result.ok).toBe(false);
+    expect(emptyObjRes.versionsUploaded).toBe(false);
+
+    // 2) Arbitrary JSON object (canary payload) must be rejected before any /versions upload
+    const canaryObjRes = await runWithProvenance(JSON.stringify({ canary: 'CANARY_MARKER' }));
+    expect(canaryObjRes.result.ok).toBe(false);
+    expect(canaryObjRes.versionsUploaded).toBe(false);
+
+    // 3) Unsigned DSSE envelope (signatures: [], no verificationMaterial) must be rejected
+    const unsignedDsse = JSON.stringify({
+      dsseEnvelope: {
+        payloadType: 'application/vnd.in-toto+json',
+        payload: Buffer.from(
+          JSON.stringify({
+            _type: 'https://in-toto.io/Statement/v1',
+            subject: [{ name: 'kinloom-worker-v0.97.1.mjs', digest: { sha256: bundleSha } }],
+            predicateType: 'https://slsa.dev/provenance/v1',
+            predicate: { canary: 'CANARY_MARKER' },
+          }),
+          'utf8'
+        ).toString('base64'),
+        signatures: [],
+      },
+    });
+    const unsignedRes = await runWithProvenance(unsignedDsse);
+    expect(unsignedRes.result.ok).toBe(false);
+    expect(unsignedRes.versionsUploaded).toBe(false);
+
+    // 4) Tampered DSSE payload after signing must be rejected
+    const validBundleObj = JSON.parse(await testSigstore.signBundle({ sha256: bundleSha })) as {
+      dsseEnvelope: { payload: string; signatures: Array<{ sig: string }> };
+      verificationMaterial: {
+        tlogEntries: Array<{
+          inclusionPromise?: { signedEntryTimestamp: string };
+          inclusionProof?: {
+            rootHash: string;
+            checkpoint: { envelope: string };
+          };
+          canonicalizedBody: string;
+        }>;
+      };
+    };
+    const tamperedPayloadBundle = structuredClone(validBundleObj);
+    tamperedPayloadBundle.dsseEnvelope.payload = Buffer.from(
+      JSON.stringify({
+        _type: 'https://in-toto.io/Statement/v1',
+        subject: [{ name: 'kinloom-worker-v0.97.1.mjs', digest: { sha256: bundleSha } }],
+        predicateType: 'https://slsa.dev/provenance/v1',
+        predicate: { tampered: true },
+      }),
+      'utf8'
+    ).toString('base64');
+    const tamperedPayloadRes = await runWithProvenance(JSON.stringify(tamperedPayloadBundle));
+    expect(tamperedPayloadRes.result.ok).toBe(false);
+    expect(tamperedPayloadRes.result.detail).toContain('DSSE signature verification failed');
+    expect(tamperedPayloadRes.versionsUploaded).toBe(false);
+
+    // 5) Corrupted DSSE signature must be rejected
+    const badSigBundle = structuredClone(validBundleObj);
+    const sigBytes = Buffer.from(badSigBundle.dsseEnvelope.signatures[0]!.sig, 'base64');
+    sigBytes[sigBytes.length - 1] = (sigBytes[sigBytes.length - 1]! ^ 0xff) & 0xff;
+    badSigBundle.dsseEnvelope.signatures[0]!.sig = sigBytes.toString('base64');
+    const badSigRes = await runWithProvenance(JSON.stringify(badSigBundle));
+    expect(badSigRes.result.ok).toBe(false);
+    expect(badSigRes.result.detail).toContain('DSSE signature verification failed');
+    expect(badSigRes.versionsUploaded).toBe(false);
+
+    // 6) Wrong-repo Fulcio certificate must be rejected
+    const wrongRepoBundle = await testSigstore.signBundle({
+      sha256: bundleSha,
+      sanUri: 'https://github.com/attacker/kinloom-fork/.github/workflows/publish.yml@refs/tags/v0.97.1',
+      sourceRepoUri: 'https://github.com/attacker/kinloom-fork',
+      githubWorkflowRepo: 'attacker/kinloom-fork',
+    });
+    const wrongRepoRes = await runWithProvenance(wrongRepoBundle);
+    expect(wrongRepoRes.result.ok).toBe(false);
+    expect(wrongRepoRes.result.detail).toContain('SAN does not match');
+    expect(wrongRepoRes.versionsUploaded).toBe(false);
+
+    // 7) Wrong workflow path in SAN must be rejected
+    const wrongWorkflowBundle = await testSigstore.signBundle({
+      sha256: bundleSha,
+      sanUri: 'https://github.com/Tiberriver256/kinloom/.github/workflows/ci.yml@refs/pull/42/merge',
+    });
+    const wrongWorkflowRes = await runWithProvenance(wrongWorkflowBundle);
+    expect(wrongWorkflowRes.result.ok).toBe(false);
+    expect(wrongWorkflowRes.result.detail).toContain('SAN does not match');
+    expect(wrongWorkflowRes.versionsUploaded).toBe(false);
+
+    // 8) Wrong OIDC issuer must be rejected
+    const wrongIssuerBundle = await testSigstore.signBundle({
+      sha256: bundleSha,
+      oidcIssuer: 'https://evil-oidc.example.com',
+    });
+    const wrongIssuerRes = await runWithProvenance(wrongIssuerBundle);
+    expect(wrongIssuerRes.result.ok).toBe(false);
+    expect(wrongIssuerRes.result.detail).toContain('OIDC issuer');
+    expect(wrongIssuerRes.versionsUploaded).toBe(false);
+
+    // 9) Self-signed / untrusted CA leaf certificate must be rejected
+    const untrustedCaBundle = await testSigstore.signBundle({
+      sha256: bundleSha,
+      untrustedLeafCa: true,
+    });
+    const untrustedCaRes = await runWithProvenance(untrustedCaBundle);
+    expect(untrustedCaRes.result.ok).toBe(false);
+    expect(untrustedCaRes.result.detail).toContain('certificate chain failed');
+    expect(untrustedCaRes.versionsUploaded).toBe(false);
+
+    // 10) Test-signed bundle must also fail against the real production Sigstore public-good trusted root
+    const againstProdRootRes = await runWithProvenance(JSON.stringify(validBundleObj), {
+      useDefaultTrustedRoot: true,
+    });
+    expect(againstProdRootRes.result.ok).toBe(false);
+    expect(againstProdRootRes.versionsUploaded).toBe(false);
+
+    // 11) Expired leaf certificate (not valid at Rekor integratedTime) must be rejected
+    const expiredCertBundle = await testSigstore.signBundle({
+      sha256: bundleSha,
+      integratedTimeSec: Math.floor(Date.parse('2026-11-29T03:00:00Z') / 1000),
+      certNotBefore: new Date('2026-11-28T00:00:00Z'),
+      certNotAfter: new Date('2026-11-28T00:10:00Z'),
+    });
+    const expiredCertRes = await runWithProvenance(expiredCertBundle);
+    expect(expiredCertRes.result.ok).toBe(false);
+    expect(expiredCertRes.result.detail).toContain('certificate chain failed');
+    expect(expiredCertRes.versionsUploaded).toBe(false);
+
+    // 12) Rekor entry without inclusionPromise (SET) must be rejected
+    const noRekorProofBundle = await testSigstore.signBundle({
+      sha256: bundleSha,
+      proofMode: 'none',
+    });
+    const noRekorProofRes = await runWithProvenance(noRekorProofBundle);
+    expect(noRekorProofRes.result.ok).toBe(false);
+    expect(noRekorProofRes.result.detail).toContain('inclusionPromise');
+    expect(noRekorProofRes.versionsUploaded).toBe(false);
+
+    // 13) Corrupted Rekor SET signature must be rejected
+    const badSetBundle = JSON.parse(
+      await testSigstore.signBundle({ sha256: bundleSha, proofMode: 'set' })
+    ) as typeof validBundleObj;
+    const setBytes = Buffer.from(
+      badSetBundle.verificationMaterial.tlogEntries[0]!.inclusionPromise!.signedEntryTimestamp,
+      'base64'
+    );
+    setBytes[setBytes.length - 1] = (setBytes[setBytes.length - 1]! ^ 0xff) & 0xff;
+    badSetBundle.verificationMaterial.tlogEntries[0]!.inclusionPromise!.signedEntryTimestamp =
+      setBytes.toString('base64');
+    const badSetRes = await runWithProvenance(JSON.stringify(badSetBundle));
+    expect(badSetRes.result.ok).toBe(false);
+    expect(badSetRes.result.detail).toContain('Signed Entry Timestamp');
+    expect(badSetRes.versionsUploaded).toBe(false);
+
+    // 14) Corrupted Rekor checkpoint signature must be rejected even when SET is valid
+    const badCheckpointBundle = JSON.parse(
+      await testSigstore.signBundle({ sha256: bundleSha, proofMode: 'both' })
+    ) as typeof validBundleObj;
+    badCheckpointBundle.verificationMaterial.tlogEntries[0]!.inclusionProof!.checkpoint.envelope =
+      badCheckpointBundle.verificationMaterial.tlogEntries[0]!.inclusionProof!.checkpoint.envelope.replace(
+        'rekor.sigstore.example - 1',
+        'rekor.sigstore.example - 9'
+      );
+    const badCheckpointRes = await runWithProvenance(JSON.stringify(badCheckpointBundle));
+    expect(badCheckpointRes.result.ok).toBe(false);
+    expect(badCheckpointRes.result.detail).toContain('checkpoint signature verification failed');
+    expect(badCheckpointRes.versionsUploaded).toBe(false);
+
+    // 15) Wrong predicateType must be rejected
+    const wrongPredicateBundle = await testSigstore.signBundle({
+      sha256: bundleSha,
+      predicateType: 'https://example.com/untrusted-predicate/v1',
+    });
+    const wrongPredicateRes = await runWithProvenance(wrongPredicateBundle);
+    expect(wrongPredicateRes.result.ok).toBe(false);
+    expect(wrongPredicateRes.result.detail).toContain('predicateType');
+    expect(wrongPredicateRes.versionsUploaded).toBe(false);
+
+    // 16a) inclusionProof-only without SET (unsigned integratedTime) must be rejected
+    const inclusionOnlyNoSetBundle = await testSigstore.signBundle({
+      sha256: bundleSha,
+      proofMode: 'inclusionProof',
+      sanUri: 'https://github.com/Tiberriver256/kinloom/.github/workflows/publish.yml@refs/heads/main',
+    });
+    const inclusionOnlyNoSetRes = await runWithProvenance(inclusionOnlyNoSetBundle);
+    expect(inclusionOnlyNoSetRes.result.ok).toBe(false);
+    expect(inclusionOnlyNoSetRes.result.detail).toContain('inclusionPromise');
+    expect(inclusionOnlyNoSetRes.versionsUploaded).toBe(false);
+
+    // 16b) Valid bundle with inclusionProof + SET + @refs/heads/main SAN succeeds
+    const inclusionAndSetMainBundle = await testSigstore.signBundle({
+      sha256: bundleSha,
+      proofMode: 'both',
+      sanUri: 'https://github.com/Tiberriver256/kinloom/.github/workflows/publish.yml@refs/heads/main',
+    });
+    const inclusionAndSetRes = await runWithProvenance(inclusionAndSetMainBundle);
+    expect(inclusionAndSetRes.result.ok).toBe(true);
+    expect(inclusionAndSetRes.versionsUploaded).toBe(true);
+
+    // 17) Valid v0.2 bundle (x509CertificateChain + intoto v0.0.2 tlog entry + SET-only) succeeds
+    const v02IntotoBundle = await testSigstore.signBundle({
+      sha256: bundleSha,
+      proofMode: 'set',
+      tlogKind: 'intoto',
+      bundleFormat: 'v0.2',
+    });
+    const v02IntotoRes = await runWithProvenance(v02IntotoBundle);
+    expect(v02IntotoRes.result.ok).toBe(true);
+    expect(v02IntotoRes.versionsUploaded).toBe(true);
   });
 });
