@@ -172,7 +172,6 @@ export function createBookBackendControlPlaneRoutes(
       method: 'GET',
       pathPrefix: BOOK_PUBLISHING_BUILD_CHECK_ROUTE,
       minRole: 'public',
-      csrfExempt: true,
       async handle(ctx) {
         await assertAdminOrCiToken(ctx, deps.resolveCiPublishToken);
         const backend = await requireBackend(ctx);
@@ -195,7 +194,6 @@ export function createBookBackendControlPlaneRoutes(
       method: 'GET',
       pathPrefix: BOOK_PUBLISHING_BUNDLE_ROUTE,
       minRole: 'public',
-      csrfExempt: true,
       async handle(ctx) {
         await assertAdminOrCiToken(ctx, deps.resolveCiPublishToken);
         const bundle = await deps.loadArchiveBundle(ctx);
@@ -220,7 +218,6 @@ export function createBookBackendControlPlaneRoutes(
       method: 'POST',
       pathPrefix: BOOK_PUBLISHING_ARTIFACTS_PUBLISH_ROUTE,
       minRole: 'public',
-      csrfExempt: true,
       async handle(ctx) {
         await assertAdminOrCiToken(ctx, deps.resolveCiPublishToken);
         const backend = await requireBackend(ctx);

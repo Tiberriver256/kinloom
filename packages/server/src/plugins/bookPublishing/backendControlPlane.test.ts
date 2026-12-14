@@ -848,4 +848,134 @@ describe('Book Publishing Backend Control Plane & Auto-Sync', () => {
     );
     expect(dryRunSync.status).toBe(200);
   });
+
+  it('enforces CSRF Origin checks on cookie-authenticated /artifacts/publish while allowing CI bearer uploads without Origin', async () => {
+    const siteConfig = makeSiteConfig();
+    const ports = createInMemoryServerPorts(siteConfig);
+    const server = createKinloomServer({
+      siteConfig,
+      mode: 'private',
+      sessionSecret: SESSION_SECRET,
+      ports: {
+        ...ports,
+        plugins: [
+          createBookPublishingServerPlugin({
+            bookBackend: createFakeLiveBackend(),
+            ciPublishToken: CI_TOKEN,
+          }),
+        ],
+      },
+    });
+
+    await ports.repository.upsertUser({
+      email: 'admin@example.com',
+      role: 'admin',
+      display_name: 'Site Admin',
+      added_by: 'system',
+      added_at: ports.clock.nowIso(),
+      last_login_at: null,
+    });
+    const adminCookie = await makeSessionCookie('admin@example.com', 'admin', ports.clock);
+
+    const makePayload = (contentHash: string, filename: string) => ({
+      contentHash,
+      totalPeople: 4,
+      totalVolumes: 1,
+      publishedBy: 'admin-ui',
+      artifacts: [
+        {
+          artifactId: 'vol-1-portrait',
+          format: 'portrait-pdf',
+          kind: 'interior',
+          volumeNumber: 1,
+          totalVolumes: 1,
+          volumeTitle: 'Volume I',
+          filename,
+          contentType: 'application/pdf',
+          pageCount: 12,
+          contentBase64: btoa('%PDF-1.7\n%CsrfTestBook\n'),
+        },
+      ],
+    });
+
+    // 1. Cookie-authenticated admin POST with mismatched Origin is rejected with 403 CSRF_ORIGIN_MISMATCH
+    const mismatchedPayload = makePayload('sha256:aaaaaaaaaaaaaaaa1111111111111111', 'blocked-mismatch.pdf');
+    const mismatchedRes = await server.fetch(
+      new Request(`https://archive.example${BOOK_PUBLISHING_ARTIFACTS_PUBLISH_ROUTE}`, {
+        method: 'POST',
+        headers: {
+          cookie: adminCookie,
+          origin: 'https://untrusted.example',
+          'content-type': 'text/plain',
+        },
+        body: JSON.stringify(mismatchedPayload),
+      })
+    );
+    expect(mismatchedRes.status).toBe(403);
+    expect(((await mismatchedRes.json()) as { error: { code: string } }).error.code).toBe(
+      'CSRF_ORIGIN_MISMATCH'
+    );
+    expect(await ports.mediaStore.get('books/aaaaaaaaaaaaaaaa/blocked-mismatch.pdf')).toBeNull();
+
+    // 2. Cookie-authenticated admin POST with missing Origin is rejected with 403 CSRF_ORIGIN_MISMATCH
+    const missingOriginPayload = makePayload(
+      'sha256:bbbbbbbbbbbbbbbb2222222222222222',
+      'blocked-missing.pdf'
+    );
+    const missingOriginRes = await server.fetch(
+      new Request(`https://archive.example${BOOK_PUBLISHING_ARTIFACTS_PUBLISH_ROUTE}`, {
+        method: 'POST',
+        headers: {
+          cookie: adminCookie,
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify(missingOriginPayload),
+      })
+    );
+    expect(missingOriginRes.status).toBe(403);
+    expect(((await missingOriginRes.json()) as { error: { code: string } }).error.code).toBe(
+      'CSRF_ORIGIN_MISMATCH'
+    );
+    expect(await ports.mediaStore.get('books/bbbbbbbbbbbbbbbb/blocked-missing.pdf')).toBeNull();
+
+    // Verify manifest state was not mutated by rejected requests
+    const prebuiltBefore = await server.fetch(
+      new Request(`https://archive.example${BOOK_PUBLISHING_PREBUILT_ROUTE}`, {
+        headers: { cookie: adminCookie },
+      })
+    );
+    expect(prebuiltBefore.status).toBe(200);
+    expect(((await prebuiltBefore.json()) as { manifest: unknown }).manifest).toBeNull();
+
+    // 3. Cookie-authenticated admin POST with matching Origin succeeds (201)
+    const sameOriginPayload = makePayload('sha256:cccccccccccccccc3333333333333333', 'allowed-admin.pdf');
+    const sameOriginRes = await server.fetch(
+      new Request(`https://archive.example${BOOK_PUBLISHING_ARTIFACTS_PUBLISH_ROUTE}`, {
+        method: 'POST',
+        headers: {
+          cookie: adminCookie,
+          origin: 'https://archive.example',
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify(sameOriginPayload),
+      })
+    );
+    expect(sameOriginRes.status).toBe(201);
+    expect(await ports.mediaStore.get('books/cccccccccccccccc/allowed-admin.pdf')).not.toBeNull();
+
+    // 4. CI bearer token POST without Origin header succeeds (201)
+    const ciPayload = makePayload('sha256:dddddddddddddddd4444444444444444', 'allowed-ci.pdf');
+    const ciRes = await server.fetch(
+      new Request(`https://archive.example${BOOK_PUBLISHING_ARTIFACTS_PUBLISH_ROUTE}`, {
+        method: 'POST',
+        headers: {
+          authorization: `Bearer ${CI_TOKEN}`,
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify(ciPayload),
+      })
+    );
+    expect(ciRes.status).toBe(201);
+    expect(await ports.mediaStore.get('books/dddddddddddddddd/allowed-ci.pdf')).not.toBeNull();
+  });
 });
