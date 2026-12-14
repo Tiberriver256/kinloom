@@ -55,6 +55,24 @@ interface MockMediaQueryController {
   setMatches: (next: boolean) => void;
 }
 
+async function waitForLazySelector(
+  parent: ParentNode,
+  selector: string,
+  timeoutMs = 2000
+): Promise<Element | null> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    const found = parent.querySelector(selector);
+    if (found) {
+      return found;
+    }
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 15));
+    });
+  }
+  return parent.querySelector(selector);
+}
+
 function installMatchMediaMock(initialMatches: boolean): MockMediaQueryController {
   let matches = initialMatches;
   const listeners = new Set<(event: MediaQueryListEvent) => void>();
@@ -236,7 +254,7 @@ describe('ExplorerTopBar theme toggle, persistence, OS tracking, and cross-tab s
     expect(meta?.content).toBe('light dark');
   });
 
-  it('exposes accessible 3-state radio controls in the Archive menu and syncs across tabs', () => {
+  it('exposes accessible 3-state radio controls in the Archive menu and syncs across tabs', async () => {
     installMatchMediaMock(true);
     const container = mountEl(
       <MemoryRouter initialEntries={['/']}>
@@ -251,9 +269,10 @@ describe('ExplorerTopBar theme toggle, persistence, OS tracking, and cross-tab s
       menuBtn?.click();
     });
 
-    const lightOption = container.querySelector<HTMLButtonElement>(
+    const lightOption = (await waitForLazySelector(
+      container,
       '[role="radio"][aria-label="Light theme"]'
-    );
+    )) as HTMLButtonElement | null;
     const darkOption = container.querySelector<HTMLButtonElement>('[role="radio"][aria-label="Dark theme"]');
     const systemOption = container.querySelector<HTMLButtonElement>(
       '[role="radio"][aria-label="System (dark) theme"]'

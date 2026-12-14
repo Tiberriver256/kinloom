@@ -126,6 +126,24 @@ async function mount(node: React.ReactNode): Promise<HTMLDivElement> {
   return container;
 }
 
+async function waitForLazySelector(
+  parent: ParentNode,
+  selector: string,
+  timeoutMs = 2000
+): Promise<Element | null> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    const found = parent.querySelector(selector);
+    if (found) {
+      return found;
+    }
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 15));
+    });
+  }
+  return parent.querySelector(selector);
+}
+
 afterEach(async () => {
   if (activeRoot) {
     await act(async () => {
@@ -798,9 +816,8 @@ describe('BookDownloadPage and IndexBookWidget (member PDF book download)', () =
         </ArchiveDataProvider>
       </MemoryRouter>
     );
-    expect(authEl.querySelector('[data-testid="index-book-widget-link"]')?.getAttribute('href')).toBe(
-      '/books'
-    );
+    const authBookLink = await waitForLazySelector(authEl, '[data-testid="index-book-widget-link"]');
+    expect(authBookLink?.getAttribute('href')).toBe('/books');
   });
 
   it('renders live stage progress, percentage, and progressbar while compiling', async () => {
@@ -1085,9 +1102,12 @@ describe('BookDownloadPage and IndexBookWidget (member PDF book download)', () =
       />
     );
 
+    const personLink = await waitForLazySelector(appContainer, 'a[href="/person/john-alder-1584"]');
+    const widgetSlot = await waitForLazySelector(appContainer, '[data-slot="indexWidgets"]');
+    await act(async () => {
+      await Promise.resolve();
+    });
     expect(getMemberStatus).toHaveBeenCalledWith(expect.objectContaining({ lite: true }));
-    const personLink = appContainer.querySelector('a[href="/person/john-alder-1584"]');
-    const widgetSlot = appContainer.querySelector('[data-slot="indexWidgets"]');
     expect(personLink).toBeTruthy();
     expect(widgetSlot).toBeTruthy();
     // People directory card MUST precede indexWidgets in DOM order so secondary widgets never clutter above the fold

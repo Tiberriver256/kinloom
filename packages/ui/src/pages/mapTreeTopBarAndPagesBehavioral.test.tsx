@@ -628,8 +628,13 @@ describe('Map, Tree, TopBar, Context, Telemetry, NarrativeAudio, and Pages behav
         </ArchiveProvider>
       </MemoryRouter>
     );
-    await flushUi();
-    await flushUi();
+    const authDeadline = Date.now() + 2000;
+    while (
+      Date.now() < authDeadline &&
+      container.querySelector('#main-content')?.getAttribute('data-phonetic') !== 'AWL-der'
+    ) {
+      await flushUi();
+    }
 
     expect(container.querySelector('#main-content')?.getAttribute('data-phonetic')).toBe('AWL-der');
     expect(container.textContent).toContain('Trail:');
@@ -644,10 +649,13 @@ describe('Map, Tree, TopBar, Context, Telemetry, NarrativeAudio, and Pages behav
 
     // Account menu open -> Escape closes -> reopen -> outside pointerdown closes -> reopen -> Sign Out
     const accountBtn = container.querySelector<HTMLButtonElement>('button[aria-expanded]');
-    await act(async () => {
+    act(() => {
       accountBtn?.click();
-      await new Promise((resolve) => setTimeout(resolve, 25));
     });
+    const menuDeadline = Date.now() + 2000;
+    while (Date.now() < menuDeadline && !container.querySelector('.topbar-account-menu')) {
+      await flushUi();
+    }
     expect(container.querySelector('.topbar-account-menu')).toBeTruthy();
     act(() => {
       document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));

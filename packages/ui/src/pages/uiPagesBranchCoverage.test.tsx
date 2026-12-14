@@ -2350,7 +2350,10 @@ describe('TreePage, ArchiveDataContext, and IndexPage branch coverage', () => {
         <ArchiveDataReader ctxHolder={ctxHolder} />
       </ArchiveDataProvider>
     );
-    await flushUi();
+    const authCtxDeadline = Date.now() + 2000;
+    while (Date.now() < authCtxDeadline && !ctxHolder.current) {
+      await flushUi();
+    }
     expect(await ctxHolder.current?.loadMediaChecklist()).toEqual([]);
     act(() => {
       ctxHolder.current?.setPronunciations({ Birch: { phonetic: 'BURCH' } });
@@ -4153,10 +4156,13 @@ describe('Wave 2 branch coverage: telemetry, evidence, audio plugin, popovers, m
       </MemoryRouter>
     );
     const acctBtn = topMount.container.querySelector<HTMLButtonElement>('button[aria-expanded]');
-    await act(async () => {
+    act(() => {
       acctBtn?.click();
-      await new Promise((resolve) => setTimeout(resolve, 25));
     });
+    const topMenuDeadline = Date.now() + 2000;
+    while (Date.now() < topMenuDeadline && !topMount.container.querySelector('.topbar-account-menu')) {
+      await flushUi();
+    }
     expect(topMount.container.textContent).toContain('Editor');
     act(() => {
       document.body.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
@@ -4177,11 +4183,26 @@ describe('Wave 2 branch coverage: telemetry, evidence, audio plugin, popovers, m
         </ArchiveProvider>
       </MemoryRouter>
     );
+    const inviteMountDeadline = Date.now() + 2000;
+    while (
+      Date.now() < inviteMountDeadline &&
+      !inviteTopMount.container.querySelector<HTMLButtonElement>('button[aria-expanded]')
+    ) {
+      await flushUi();
+    }
+    await flushUi();
     const inviteAcctBtn = inviteTopMount.container.querySelector<HTMLButtonElement>('button[aria-expanded]');
     if (inviteAcctBtn) {
       act(() => {
         inviteAcctBtn.click();
       });
+      const inviteMenuDeadline = Date.now() + 2000;
+      while (
+        Date.now() < inviteMenuDeadline &&
+        !inviteTopMount.container.textContent?.includes('Invite: Family invite')
+      ) {
+        await flushUi();
+      }
       expect(inviteTopMount.container.textContent).toContain('Invite: Family invite');
     } else {
       expect(inviteTopMount.container.textContent).toContain('Sign in to edit');

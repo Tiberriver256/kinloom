@@ -357,15 +357,16 @@ describe('ScrollMemory, KinloomFooter aria-current, ExplorerTopBar menu actions,
     });
     expect(document.activeElement).toBe(moreBtn);
 
-    const openAccount = () => {
+    const openAccount = async () => {
       const accountBtn = container.querySelector<HTMLButtonElement>('button[aria-label^="Account menu"]');
       act(() => {
         accountBtn?.click();
       });
+      await waitForLazySelector(container, '.topbar-account-menu');
     };
 
     // 1. Mobile plugin route item + ArrowDown focus cycling in Account menu
-    openAccount();
+    await openAccount();
     const inviteFamilyItem = container.querySelector<HTMLButtonElement>(
       '[data-testid="account-menu-invite-family"]'
     );
@@ -382,7 +383,7 @@ describe('ScrollMemory, KinloomFooter aria-current, ExplorerTopBar menu actions,
     });
 
     // 2. Mobile onboarding Guide & Tutorials actions
-    openAccount();
+    await openAccount();
     const guideItems = [
       ...container.querySelectorAll<HTMLButtonElement>('nav [aria-label="Guide and help"] button'),
     ];
@@ -391,7 +392,7 @@ describe('ScrollMemory, KinloomFooter aria-current, ExplorerTopBar menu actions,
       guideItems[0]?.click();
     });
 
-    openAccount();
+    await openAccount();
     const checklistBtn = [...container.querySelectorAll<HTMLButtonElement>('nav button')].find((b) =>
       b.textContent?.includes('Getting Started Checklist')
     );
@@ -399,7 +400,7 @@ describe('ScrollMemory, KinloomFooter aria-current, ExplorerTopBar menu actions,
       checklistBtn?.click();
     });
 
-    openAccount();
+    await openAccount();
     const shortcutsBtn = [...container.querySelectorAll<HTMLButtonElement>('nav button')].find((b) =>
       b.textContent?.includes('Keyboard Shortcuts')
     );
@@ -407,7 +408,7 @@ describe('ScrollMemory, KinloomFooter aria-current, ExplorerTopBar menu actions,
       shortcutsBtn?.click();
     });
 
-    openAccount();
+    await openAccount();
     const resetBtn = [...container.querySelectorAll<HTMLButtonElement>('nav button')].find((b) =>
       b.textContent?.includes('Reset Tutorial')
     );
@@ -416,17 +417,17 @@ describe('ScrollMemory, KinloomFooter aria-current, ExplorerTopBar menu actions,
     });
 
     // 3. Recent Changes, Site Settings, and Share This Page / Invite Family
-    openAccount();
+    await openAccount();
     act(() => {
       container.querySelector<HTMLAnchorElement>('nav a[href="/changes"]')?.click();
     });
 
-    openAccount();
+    await openAccount();
     act(() => {
       container.querySelector<HTMLAnchorElement>('nav a[href="/admin"]')?.click();
     });
 
-    openAccount();
+    await openAccount();
     await act(async () => {
       container.querySelector<HTMLButtonElement>('[data-testid="account-menu-invite-family"]')?.click();
       await new Promise((resolve) => setTimeout(resolve, 0));
@@ -451,7 +452,10 @@ describe('ScrollMemory, KinloomFooter aria-current, ExplorerTopBar menu actions,
     act(() => {
       container.querySelector<HTMLButtonElement>('button[aria-label="Archive menu"]')?.click();
     });
-    const pubShareBtn = container.querySelector<HTMLButtonElement>('[data-testid="archive-menu-share"]');
+    const pubShareBtn = (await waitForLazySelector(
+      container,
+      '[data-testid="archive-menu-share"]'
+    )) as HTMLButtonElement | null;
     expect(pubShareBtn?.textContent).toBe('Share This Page');
     await act(async () => {
       pubShareBtn?.click();

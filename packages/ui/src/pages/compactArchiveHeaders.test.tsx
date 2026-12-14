@@ -35,6 +35,24 @@ function mountEl(el: React.ReactElement): HTMLDivElement {
   return container;
 }
 
+async function waitForLazySelector(
+  parent: ParentNode,
+  selector: string,
+  timeoutMs = 2000
+): Promise<Element | null> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    const found = parent.querySelector(selector);
+    if (found) {
+      return found;
+    }
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 15));
+    });
+  }
+  return parent.querySelector(selector);
+}
+
 afterEach(() => {
   while (roots.length > 0) {
     const root = roots.pop();
@@ -209,7 +227,7 @@ describe('Compact archive headers and top bar disclosures', () => {
     expect(topBarCss).not.toContain('inset: 52px 0 0 0;');
   });
 
-  it('omits persistent badge on desktop Guide trigger while retaining completion count inside Interactive Tutorials menu item', () => {
+  it('omits persistent badge on desktop Guide trigger while retaining completion count inside Interactive Tutorials menu item', async () => {
     const { siteConfig, bundle } = createFixture();
     const container = mountEl(
       <MemoryRouter initialEntries={['/']}>
@@ -229,6 +247,7 @@ describe('Compact archive headers and top bar disclosures', () => {
     act(() => {
       guideBtn?.click();
     });
+    await waitForLazySelector(container, '[role="menu"] [role="menuitem"]');
     const tutorialsItem = Array.from(
       container.querySelectorAll<HTMLButtonElement>('[role="menu"] [role="menuitem"]')
     ).find((el) => el.textContent?.includes('Interactive Tutorials'));
