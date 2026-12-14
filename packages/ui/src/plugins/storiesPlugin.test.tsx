@@ -704,6 +704,7 @@ describe('storiesUiPlugin behavioral rendering', () => {
       // Off-axis pointer-capture scrubbing & range input seek on documentary timeline
       const rangeInput = dom.querySelector<HTMLInputElement>('input[type="range"]');
       const scrubWrap = rangeInput?.parentElement as HTMLElement | null;
+      expect(rangeInput?.getAttribute('aria-valuetext')).toBe('0 seconds of 9 seconds');
       if (scrubWrap && rangeInput) {
         vi.spyOn(scrubWrap, 'getBoundingClientRect').mockReturnValue({
           left: 0,
@@ -761,12 +762,14 @@ describe('storiesUiPlugin behavioral rendering', () => {
           );
           scrubWrap.dispatchEvent(new PointerEvent('pointercancel', { bubbles: true, pointerId: 3 }));
         });
+        expect(rangeInput.getAttribute('aria-valuetext')).toBe('1 second of 9 seconds');
 
         const rangeSetter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
         await act(async () => {
           rangeSetter?.call(rangeInput, '0');
           rangeInput.dispatchEvent(new Event('change', { bubbles: true }));
         });
+        expect(rangeInput.getAttribute('aria-valuetext')).toBe('0 seconds of 9 seconds');
       }
 
       // Keyboard ArrowLeft / ArrowRight / c / Space + ignored input/button target
