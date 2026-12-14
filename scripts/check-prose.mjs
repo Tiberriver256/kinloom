@@ -195,9 +195,37 @@ const PROSE_RULES = [
   {
     rule: 'kinloom/genealogy-terminology',
     severity: 'warning',
+    pattern: /\b(primary\s+records?)\b/gi,
+    formatMessage: (match) =>
+      `Use GPS 3-layer source terminology ('original source' or 'record scan') instead of '${match[0]}'.`,
+  },
+  {
+    rule: 'kinloom/genealogy-terminology',
+    severity: 'warning',
+    pattern: /\b(primary\s+citations?)\b/gi,
+    formatMessage: (match) =>
+      `Use GPS 3-layer source terminology ('source citation' or 'citation') instead of '${match[0]}'.`,
+  },
+  {
+    rule: 'kinloom/genealogy-terminology',
+    severity: 'warning',
+    pattern: /\b(primary\s+evidence)\b/gi,
+    formatMessage: (match) =>
+      `Use GPS 3-layer terminology ('direct evidence' or 'original source') instead of '${match[0]}'.`,
+  },
+  {
+    rule: 'kinloom/genealogy-terminology',
+    severity: 'warning',
     pattern: /\b(secondary\s+sources?)\b/gi,
     formatMessage: (match) =>
       `Use GPS 3-layer source terminology ('derivative source' or 'authored work') instead of '${match[0]}'.`,
+  },
+  {
+    rule: 'kinloom/genealogy-terminology',
+    severity: 'warning',
+    pattern: /\b(secondary\s+records?)\b/gi,
+    formatMessage: (match) =>
+      `Use GPS 3-layer source terminology ('derivative source' or 'authored source') instead of '${match[0]}'.`,
   },
   {
     rule: 'kinloom/input-neutral-ui',
@@ -216,6 +244,19 @@ const PROSE_RULES = [
     severity: 'warning',
     pattern: /\b(click\s+here)\b/gi,
     formatMessage: (match) => `Use descriptive link text instead of '${match[0]}'.`,
+  },
+  {
+    rule: 'kinloom/input-neutral-ui',
+    severity: 'warning',
+    pattern: /\b(one-click)\b/gi,
+    formatMessage: (match) =>
+      `Use input-neutral phrasing ('direct' or 'single-action') instead of '${match[0]}'.`,
+  },
+  {
+    rule: 'kinloom/input-neutral-ui',
+    severity: 'warning',
+    pattern: /\b(Click|Tap)\b(?!\s+(?:on|to|here)\b)/g,
+    formatMessage: (match) => `Use input-neutral verb 'Select' instead of '${match[0]}'.`,
   },
   {
     rule: 'kinloom/ubiquitous-language',
@@ -237,6 +278,44 @@ const PROSE_RULES = [
     formatMessage: (match) => `Use canonical Kinloom term 'Person Profile' instead of '${match[0]}'.`,
   },
   {
+    rule: 'kinloom/ubiquitous-language',
+    severity: 'warning',
+    pattern: /\b(pedigree\s+(?:diagram|view|roll))\b/gi,
+    formatMessage: (match) =>
+      `Use canonical Kinloom term 'Chart View' or 'List View' instead of '${match[0]}'.`,
+  },
+  {
+    rule: 'kinloom/ubiquitous-language',
+    severity: 'warning',
+    pattern: /\b(generation\s+roll)\b/gi,
+    formatMessage: (match) =>
+      `Use canonical Kinloom term 'List View' or 'generation list' instead of '${match[0]}'.`,
+  },
+  {
+    rule: 'kinloom/ubiquitous-language',
+    severity: 'warning',
+    pattern: /\b(media\s+gallery)\b/gi,
+    formatMessage: (match) => `Use canonical Kinloom term 'Photos & Documents' instead of '${match[0]}'.`,
+  },
+  {
+    rule: 'kinloom/ubiquitous-language',
+    severity: 'warning',
+    pattern: /\b(recent\s+changes)\b/gi,
+    formatMessage: (match) => `Use canonical Kinloom term 'Revision History' instead of '${match[0]}'.`,
+  },
+  {
+    rule: 'kinloom/ubiquitous-language',
+    severity: 'warning',
+    pattern: /\b(Updates\s+&\s+Rollback)\b/gi,
+    formatMessage: (match) => `Use canonical admin tab label 'Updates & Backups' instead of '${match[0]}'.`,
+  },
+  {
+    rule: 'kinloom/ubiquitous-language',
+    severity: 'warning',
+    pattern: /\b(Invites\s+&\s+Access)\b/gi,
+    formatMessage: (match) => `Use canonical admin tab label 'People & Access' instead of '${match[0]}'.`,
+  },
+  {
     rule: 'kinloom/anthropomorphism',
     severity: 'warning',
     pattern:
@@ -245,6 +324,88 @@ const PROSE_RULES = [
       `Describe system mechanics objectively instead of anthropomorphizing ('${match[0]}').`,
   },
 ];
+
+const UI_PROSE_RULES = [
+  {
+    rule: 'kinloom/ui-jargon',
+    severity: 'warning',
+    pattern: /\b(D1)\b/g,
+    formatMessage: () =>
+      `Avoid backend jargon 'D1' in UI copy; use reader-facing wording such as 'database'.`,
+  },
+  {
+    rule: 'kinloom/ui-jargon',
+    severity: 'warning',
+    pattern: /\b(R2)\b/g,
+    formatMessage: () =>
+      `Avoid backend jargon 'R2' in UI copy; use reader-facing wording such as 'media storage'.`,
+  },
+  {
+    rule: 'kinloom/ui-jargon',
+    severity: 'warning',
+    pattern: /\b(optimistic\s+concurrency)\b/gi,
+    formatMessage: (match) =>
+      `Avoid backend jargon '${match[0]}' in UI copy; describe concurrent edits in plain language.`,
+  },
+  {
+    rule: 'kinloom/ui-jargon',
+    severity: 'warning',
+    pattern: /\b(health\s+probes?)\b/gi,
+    formatMessage: (match) =>
+      `Avoid backend jargon '${match[0]}' in UI copy; use 'status checks' or 'diagnostics'.`,
+  },
+  {
+    rule: 'kinloom/ui-jargon',
+    severity: 'warning',
+    pattern: /\b(storage\s+backends?)\b/gi,
+    formatMessage: (match) =>
+      `Avoid backend jargon '${match[0]}' in UI copy; use 'database and media storage'.`,
+  },
+  {
+    rule: 'kinloom/ui-jargon',
+    severity: 'warning',
+    pattern: /\b(read_backup)\b/g,
+    formatMessage: () =>
+      `Avoid internal scope enum 'read_backup' in UI copy; use 'read-only archive backup'.`,
+  },
+  {
+    rule: 'kinloom/ui-jargon',
+    severity: 'warning',
+    pattern: /\b(write_batch)\b/g,
+    formatMessage: () =>
+      `Avoid internal scope enum 'write_batch' in UI copy; use 'research assistant updates'.`,
+  },
+  {
+    rule: 'kinloom/ui-jargon',
+    severity: 'warning',
+    pattern: /\b(klm_)/g,
+    formatMessage: () =>
+      `Avoid raw token prefix 'klm_' in UI prose; use 'access token' or 'read-only access token'.`,
+  },
+  {
+    rule: 'kinloom/ui-jargon',
+    severity: 'warning',
+    pattern: /\b(GitHub\s+write\s+tokens?)\b/gi,
+    formatMessage: (match) =>
+      `Avoid internal token jargon '${match[0]}' in UI copy; describe credentials in steward-friendly terms.`,
+  },
+  {
+    rule: 'kinloom/ui-jargon',
+    severity: 'warning',
+    pattern: /\b(living\s+relative)\b/gi,
+    formatMessage: (match) =>
+      `Avoid '${match[0]}' in historical UI copy; use 'Alive in' phrasing to stay distinct from the 'Living' privacy status.`,
+  },
+  {
+    rule: 'kinloom/ui-jargon',
+    severity: 'warning',
+    pattern: /\b(rollback)\b/gi,
+    formatMessage: (match) =>
+      `Use canonical Kinloom term 'Revert' or 'Restore' instead of '${match[0]}' in UI copy.`,
+  },
+];
+
+const UI_ALL_RULES = [...PROSE_RULES, ...UI_PROSE_RULES];
 
 const GENERIC_HEADING_RE = /^\s{0,3}(#{2,6})\s+(overview|introduction|known\s+limitations)\s*#*\s*$/i;
 const TABLE_SEPARATOR_RE = /^\s*\|?(?:\s*:?-{3,}:?\s*\|)+\s*:?-{3,}:?\s*\|?\s*$/;
@@ -700,7 +861,7 @@ function isTechnicalNonCopyString(rawText, isExplicitCopySurface) {
   return false;
 }
 
-function checkTextAgainstRules(text, relFile, baseLine, ignoredLines, violations) {
+function checkTextAgainstRules(text, relFile, baseLine, ignoredLines, violations, rules = PROSE_RULES) {
   const textLines = text.split(/\r?\n/);
   for (let offsetIdx = 0; offsetIdx < textLines.length; offsetIdx += 1) {
     const lineNo = baseLine + offsetIdx;
@@ -708,7 +869,7 @@ function checkTextAgainstRules(text, relFile, baseLine, ignoredLines, violations
       continue;
     }
     const segment = textLines[offsetIdx].replace(/https?:\/\/\S+/gi, (url) => ' '.repeat(url.length));
-    for (const ruleDef of PROSE_RULES) {
+    for (const ruleDef of rules) {
       ruleDef.pattern.lastIndex = 0;
       let match;
       while ((match = ruleDef.pattern.exec(segment)) !== null) {
@@ -736,7 +897,7 @@ export function lintUiSourceProse(sourceText, relFile = '<input>.tsx') {
       return;
     }
     const lineNo = offsetToLine(lineStarts, typeof startOffset === 'number' ? startOffset : 0);
-    checkTextAgainstRules(text, relFile, lineNo, ignoredLines, violations);
+    checkTextAgainstRules(text, relFile, lineNo, ignoredLines, violations, UI_ALL_RULES);
   }
 
   function walk(node, isExplicitCopySurface) {

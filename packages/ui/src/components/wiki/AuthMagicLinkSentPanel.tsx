@@ -159,7 +159,7 @@ export const AuthMagicLinkSentPanel: React.FC<AuthMagicLinkSentPanelProps> = ({
     setOtpError(null);
     if (!onVerifyOtpCode) {
       setOtpError(
-        'That verification code wasn’t recognized or has expired. Open the one-click link in your email or send another link.'
+        'That verification code wasn’t recognized or has expired. Open the direct sign-in link in your email or send another link.'
       );
       otpInputRef.current?.focus();
       return;

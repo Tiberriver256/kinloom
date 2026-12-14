@@ -5,13 +5,14 @@ import { scrollBehaviorForMotion } from '../../hooks/keyboardNav.js';
 import { useHorizontalScrollFade } from '../../hooks/useHorizontalScrollFade.js';
 import type { ChangelogCategoryFilter, ChangelogKindFilter } from '../../lib/adminChangelogsModel.js';
 import type { AdminDocsKindFilter } from '../../lib/adminDocsModel.js';
+import { ADMIN_TAB_LABELS } from '../../lib/vocabulary.js';
 import type { AdminSectionTabId } from './AdminSettingsShell.js';
 
 export const ADMIN_TABS: readonly { readonly id: AdminSectionTabId; readonly label: string }[] = [
-  { id: 'access', label: 'People & Access' },
-  { id: 'updates', label: 'Updates & Backups' },
-  { id: 'plugins', label: 'Plugins & Publishing' },
-  { id: 'system', label: 'Diagnostics & Docs' },
+  { id: 'access', label: ADMIN_TAB_LABELS.access },
+  { id: 'updates', label: ADMIN_TAB_LABELS.updates },
+  { id: 'plugins', label: ADMIN_TAB_LABELS.plugins },
+  { id: 'system', label: ADMIN_TAB_LABELS.system },
 ];
 
 const HASH_TAB_MAP: Readonly<Record<string, AdminSectionTabId>> = {

@@ -8,6 +8,7 @@ import type {
 import type React from 'react';
 import wikiPanelStyles from '../../components/wiki/WikiPanels.module.css';
 import { cx } from '../../lib/cx.js';
+import { ADMIN_TAB_LABELS } from '../../lib/vocabulary.js';
 import layoutStyles from '../../styles/Layout.module.css';
 import {
   SiteUpdateRunBanner,
@@ -67,11 +68,11 @@ export const SiteUpdatesSection: React.FC<SiteUpdatesSectionProps> = ({
             id="admin-updates-heading"
             className={`${cx(wikiPanelStyles, 'wiki-panel-title')} ${cx(styles, 'updates-title')}`}
           >
-            Updates &amp; Rollback
+            {ADMIN_TAB_LABELS.updates}
           </h2>
           <p className={cx(styles, 'updates-subtitle')}>
-            Upgrade Kinloom directly from this panel — no GitHub write tokens needed on the server. Kinloom
-            backs up your family archive data automatically before any change.
+            Upgrade Kinloom directly from this panel without extra repository credentials. Kinloom backs up
+            your family archive data automatically before any change.
           </p>
         </div>
         <div className={cx(styles, 'updates-actions')}>

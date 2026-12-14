@@ -355,7 +355,7 @@ describe('SiteUpdatesSection behavioral UX flows', () => {
         onRollbackUpdate={rejectFn}
       />
     );
-    expect(majorEl.textContent).toContain('Automatic rollback protected your site');
+    expect(majorEl.textContent).toContain('Automatic restore protected your site');
     const applyMajorBtn = Array.from(majorEl.querySelectorAll('button')).find(
       (b) => b.textContent === 'Update to v1.0.0'
     )!;
@@ -441,7 +441,7 @@ describe('SiteUpdatesSection behavioral UX flows', () => {
     expect(staticEl.textContent).toContain('Minor — New features');
     expect(staticEl.textContent).toContain('FAIL');
     expect(staticEl.textContent).toContain('No update checkpoints yet');
-    expect(staticEl.textContent).toContain('Rollback to v0.91.0 failed');
+    expect(staticEl.textContent).toContain('Restore to v0.91.0 failed');
   });
 
   it('distinguishes live_server vs static_github_pages guidance when supports_live_apply is false', () => {

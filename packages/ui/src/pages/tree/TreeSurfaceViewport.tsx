@@ -50,7 +50,7 @@ const TreeEmptyState: React.FC<TreeEmptyStateProps> = ({
       <EmptyStateNotice
         eyebrow="Family Tree"
         title="Your family tree is ready for its first branch"
-        body="This archive has no people yet. Add connected relatives to build the interactive pedigree diagram and printable roll."
+        body="This archive has no people yet. Add connected relatives to build the interactive Chart View and printable List View."
         action={
           canEdit ? (
             <button type="button" className={cx(controlStyles, 'pill-btn active')} onClick={onAddPerson}>

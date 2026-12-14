@@ -13,7 +13,7 @@ Kinloom (`Tiberriver256/kinloom`, the open-source, privacy-first, local-first co
 
 | Deployment mode | How updates run | GitHub write token on live server | Rollback path | Description |
 | --- | --- | --- | --- | --- |
-| **Live server** (Cloudflare Workers + D1/R2 or Node) | From the Admin Panel (**Updates & Rollback**) or on a scheduled auto-update policy | Never (reads signed release metadata over HTTPS only) | Automatic rollback on health-probe failure, plus single-action **Restore** from any saved checkpoint | Full-stack deployment backed by `SiteUpdateService` and D1/R2 checkpoints. |
+| **Live server** (Cloudflare Workers + D1/R2 or Node) | From the Admin Panel (**Updates & Backups**) or on a scheduled auto-update policy | Never (reads signed release metadata over HTTPS only) | Automatic rollback on health-probe failure, plus single-action **Restore** from any saved checkpoint | Full-stack deployment backed by `SiteUpdateService` and D1/R2 checkpoints. |
 | **Static site** (GitHub Pages without backend) | Weekly GitHub Actions workflow (`.github/workflows/kinloom-auto-update.yml`) opens a verified Pull Request | None (no live backend) | Select **Revert** on the merged Pull Request in GitHub (`data/*.yaml` stays untouched) | Static bundle rebuilt by GitHub Actions on branch `kinloom/auto-update`. |
 
 ## How live server updates run in the Admin Panel
@@ -45,7 +45,7 @@ All update endpoints require an authenticated `admin` session (enforced by `requ
 
 ### Configure automatic update policies
 
-In the Admin Panel (`/admin`), go to **Updates & Rollback** and choose one of three update cadences:
+In the Admin Panel (`/admin`), go to **Updates & Backups** and choose one of three update cadences:
 
 - **Patch updates only (recommended default):** Installs bug fixes and security patches automatically during your maintenance window.
 - **Minor & patch updates:** Installs new features and patches automatically; major upgrades always wait for explicit administrator review and confirmation.
@@ -70,7 +70,7 @@ npx wrangler secret put CLOUDFLARE_WORKERS_API_TOKEN
 
 ### Roll back from a safety checkpoint
 
-In the Admin Panel (`/admin`), go to **Updates & Rollback** > **Safety Checkpoints & Rollback**. Each checkpoint card provides a **Restore vX.Y.Z** action with a two-step inline confirmation:
+In the Admin Panel (`/admin`), go to **Updates & Backups** > **Safety Checkpoints & Restore**. Each checkpoint card provides a **Restore vX.Y.Z** action with a two-step inline confirmation:
 
 - **Default (code only):** Rolls back the Kinloom application version while keeping all recent family archive edits intact.
 - **Optional (with data snapshot):** Also restores archive data to the checkpoint's revision snapshot if a migration or edit corrupted data.
@@ -115,7 +115,7 @@ For full error runbooks and live edge log streaming with `npx wrangler tail`, se
 
 ### "Live in-panel updates are not enabled" on `POST /api/admin/updates/apply`
 
-- **Symptom:** Selecting **Apply update** in **Updates & Rollback** fails with `"Live in-panel updates are not enabled"`.
+- **Symptom:** Selecting **Apply update** in **Updates & Backups** fails with `"Live in-panel updates are not enabled"`.
 - **Cause:** Your Cloudflare Worker host does not have self-update credentials (`CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_WORKER_SCRIPT_NAME`, and `CLOUDFLARE_WORKERS_API_TOKEN`) or `siteUpdateDeployHook` configured, or the instance runs in a read-only static mode where `supportsLiveApply` is `false`.
 - **Resolution:** Configure the Cloudflare Workers API token credentials above or `siteUpdateDeployHook` in your Worker entry file (see [Configure a Kinloom archive](./configuration.md)), or upgrade manually via CLI using the steps in [Operate, back up, and upgrade a Kinloom archive](./operations.md).
 
@@ -127,6 +127,6 @@ For full error runbooks and live edge log streaming with `npx wrangler tail`, se
 
 ### Post-update health probe triggered automatic rollback
 
-- **Symptom:** **Safety Checkpoints & Rollback** shows a completed run that rolled back to the prior version after apply.
+- **Symptom:** **Safety Checkpoints & Restore** shows a completed run that rolled back to the prior version after apply.
 - **Cause:** The post-update probe detected an API, bundle, or auth failure on the new release.
 - **Resolution:** Stream live Worker logs with `npx wrangler tail`, inspect `recent_errors` in `/admin` **Core Application Settings & Diagnostics**, and confirm migrations `0009_site_updates.sql` and `0010_site_update_runtime.sql` are applied with `npx kinloom migrate --remote --dry-run`.

@@ -94,7 +94,7 @@ flowchart LR
 
 1. **Prefetch and privacy sanitization.** The service loads the current entity state and living-person set, validates the Zod payload, and strips disallowed living-person fields via `sanitizePersonForWrite()` and `sanitizeEventForWrite()`.
 2. **Optimistic concurrency check.** Updates and deletes carry `expected_parent_revision_id`. If the stored entity revision does not match, `AtomicMutationStore.commitAtomicMutations()` rejects the write with HTTP `409` (`OptimisticConflictError`) and returns the latest server record so the UI opens `ConflictMergeDialog`.
-3. **Append-only revision ledger.** Accepted mutations commit atomically to the `entities` and `revisions` tables (with an optional `batch_id` for multi-entity **Research Batches** that support one-click reverse-order revert).
+3. **Append-only revision ledger.** Accepted mutations commit atomically to the `entities` and `revisions` tables (with an optional `batch_id` for multi-entity **Research Batches** that support single-action reverse-order revert).
 4. **Incremental bundle patch.** Instead of recompiling the entire archive from D1 on every write, `BundleCache.applyMutationsAndStore()` (and `tryApplyMutationsFromMemo()`) calls `patchCompiledBundle()` in `packages/core/src/patchArchive.ts`. The patcher clones only affected structures in `O(affected_people)` time and reconciles five derived slices in order:
    - `reconcileNewlyLivingEntities`
    - `reconcileAffectedMedia`
@@ -107,7 +107,7 @@ flowchart LR
 
 ### Capability-driven application shell
 
-`<KinloomApp />` contains no demo-mode boolean flags. `StaticDemoDataSource.getSession()` reports an anonymous session where every write, history, talk, upload, and admin capability is `false`. `HttpWikiDataSource.getSession()` calls `/api/auth/me` and enables Edit, Create, History, Family Notes, Media Upload, Recent Changes, and Admin screens strictly from the returned `ArchiveCapabilities` object.
+`<KinloomApp />` contains no demo-mode boolean flags. `StaticDemoDataSource.getSession()` reports an anonymous session where every write, history, talk, upload, and admin capability is `false`. `HttpWikiDataSource.getSession()` calls `/api/auth/me` and enables Edit, Create, History, Family Notes, Media Upload, Revision History, and Admin screens strictly from the returned `ArchiveCapabilities` object.
 
 ### Pure view models and XState v5 actors
 

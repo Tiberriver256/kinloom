@@ -103,7 +103,7 @@ export const RecipeEditorReferenceSidebar: React.FC<PhotoReferenceCardProps> = (
     <aside aria-label="Reference recipe card photographs" className={cx(recipeStyles, 'recipe-ref-sidebar')}>
       <h2 className={cx(recipeStyles, 'recipe-section-heading')}>Reference Card</h2>
       <p className={cx(recipeStyles, 'recipe-editor-hint')}>
-        Transcribe directly beside the original scan. Click the image to zoom and pan.
+        Transcribe directly beside the original scan. Select the image to zoom and pan.
       </p>
       <PhotoReferenceCard {...props} />
     </aside>

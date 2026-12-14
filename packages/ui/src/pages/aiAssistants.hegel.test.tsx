@@ -171,7 +171,9 @@ function assertDomMatchesModel(params: {
   const pageText = container.textContent ?? '';
   if (effectiveAuthMode === 'bearer') {
     expect(pageText).toContain('Access token required:');
-    expect(pageText.includes('Admin → Agent & Backup Tokens')).toBe(canManageSite);
+    expect(pageText.includes('Site Administration → People & Access → Scoped AI Agent & Backup Tokens')).toBe(
+      canManageSite
+    );
   } else {
     expect(pageText).not.toContain('Access token required:');
   }

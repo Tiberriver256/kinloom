@@ -32,7 +32,7 @@ export const SiteUpdatesCheckpointsCard: React.FC<SiteUpdatesCheckpointsCardProp
 }) => (
   <div className={cx(styles, 'updates-card')}>
     <h3 id="admin-checkpoints-heading" className={cx(styles, 'updates-card-title')}>
-      Safety Checkpoints &amp; Rollback
+      Safety Checkpoints &amp; Restore
     </h3>
     {updates.checkpoints.length === 0 ? (
       <p className={cx(styles, 'updates-empty')}>

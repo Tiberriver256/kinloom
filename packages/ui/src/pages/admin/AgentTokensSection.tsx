@@ -6,6 +6,7 @@ import wikiFormStyles from '../../components/wiki/WikiForms.module.css';
 import wikiPanelStyles from '../../components/wiki/WikiPanels.module.css';
 import { buildAccessibleName } from '../../lib/accessibleName.js';
 import { cx, joinClasses } from '../../lib/cx.js';
+import { ADMIN_SECTION_HEADINGS } from '../../lib/vocabulary.js';
 import controlStyles from '../../styles/Controls.module.css';
 import layoutStyles from '../../styles/Layout.module.css';
 import navStyles from './AdminNavShell.module.css';
@@ -59,7 +60,7 @@ export const AgentTokensSection: React.FC<AgentTokensSectionProps> = ({
     aria-labelledby="admin-tokens-heading"
   >
     <h2 id="admin-tokens-heading" className={cx(wikiPanelStyles, 'wiki-section-title')}>
-      Scoped AI Agent &amp; Backup Tokens
+      {ADMIN_SECTION_HEADINGS.agentTokens}
     </h2>
     <form
       className={cx(wikiFormStyles, 'wiki-inline-form')}

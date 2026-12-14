@@ -127,7 +127,7 @@ export function buildCoreOnboardingSteps(ctx: KinloomOnboardingContext): readonl
     {
       id: 'core:viewer:open-tree',
       title: 'Explore the family tree',
-      description: 'Open the pedigree view and select any relative to trace direct parents and descendants.',
+      description: 'Open Family Tree and select any relative to trace direct parents and descendants.',
       roles: ['viewer'],
       order: 10,
       action: { kind: 'route', to: '/tree', label: 'Open Family Tree' },
@@ -145,14 +145,14 @@ export function buildCoreOnboardingSteps(ctx: KinloomOnboardingContext): readonl
     },
     {
       id: 'core:viewer:explore-map-time',
-      title: 'Trace places on the map or timeline',
+      title: 'Trace places on the Migration Map or Time view',
       description:
-        'Follow documented migration stops on the map or scrub a historical year on the Time view.',
+        'Follow documented migration stops on the Migration Map or scrub a historical year on the Time view.',
       roles: ['viewer'],
       order: 30,
       action: hasMappedStops
         ? { kind: 'route', to: '/map', label: 'Open Migration Map' }
-        : { kind: 'route', to: '/time', label: 'Open Timeline' },
+        : { kind: 'route', to: '/time', label: 'Open Time' },
       tutorialChapterId: 'core-map-timeline',
     },
     {
@@ -184,40 +184,40 @@ export function buildCoreOnboardingSteps(ctx: KinloomOnboardingContext): readonl
     {
       id: 'core:editor:cite-source',
       title: 'Attach or review an archival source',
-      description: 'Inspect the Evidence audit to see uncited milestones and connect records to citations.',
+      description: 'Inspect Evidence & Sources to see uncited milestones and connect records to citations.',
       roles: ['editor'],
       order: 20,
-      action: { kind: 'route', to: '/evidence?tab=citations', label: 'Open Evidence Audit' },
+      action: { kind: 'route', to: '/evidence?tab=citations', label: 'Open Evidence & Sources' },
       tutorialChapterId: 'core-editing-records',
     },
     {
       id: 'core:editor:upload-scan',
       title: 'Upload a photo or document scan',
       description:
-        'Add a portrait, family photograph, headstone, or archival document scan to preserve primary evidence.',
+        'Add a portrait, family photograph, headstone, or archival document scan to preserve original sources.',
       roles: ['editor'],
       order: 30,
       action: {
         kind: 'route',
         to: featuredPerson ? `/person/${featuredPerson.slug}` : '/evidence?tab=media',
-        label: featuredPerson ? 'Open Media on Profile' : 'Open Media Gallery',
+        label: featuredPerson ? 'Open Photos & Documents on Profile' : 'Open Photos & Documents',
       },
     },
     {
       id: 'core:editor:review-changes',
       title: 'Inspect revision history',
       description:
-        'Every change is versioned and reversible. Review Recent Changes to inspect human and agent edits.',
+        'Every change is versioned and reversible. Review Revision History to inspect human and agent edits.',
       roles: ['editor'],
       order: 40,
-      action: { kind: 'route', to: '/changes', label: 'Open Recent Changes' },
+      action: { kind: 'route', to: '/changes', label: 'Open Revision History' },
     },
 
     // Admin journey
     {
       id: 'core:admin:verify-diagnostics',
-      title: 'Verify archive health and bindings',
-      description: 'Check storage backends, active plugins, and health probes in System Diagnostics.',
+      title: 'Verify archive health and configuration',
+      description: 'Check database status, media storage, and active plugins in System Diagnostics.',
       roles: ['admin'],
       order: 10,
       action: { kind: 'route', to: '/admin#diagnostics', label: 'Inspect Diagnostics' },

@@ -693,7 +693,7 @@ All 13 slots in `KinloomUiPluginSlots` (`packages/ui/src/plugins/types.ts`) rece
 | `indexHero` | `IndexPage` header band | `bundle`, `siteConfig` | Renders a featured banner above the archive index. |
 | `indexWidgets` | `IndexPage` widget shelf | `bundle`, `siteConfig` | Renders below `indexHero` and above the people filter bar. |
 | `personDetail` | `PersonPage` main column | `person` | Adds custom panels inside a Person Profile. |
-| `personRelated` | `PersonPage` below media gallery | `person` (deceased only) | Renders strictly on deceased Person Profiles for linked plugin artifacts. |
+| `personRelated` | `PersonPage` below Photos & Documents | `person` (deceased only) | Renders strictly on deceased Person Profiles for linked plugin artifacts. |
 | `narrativeHeader` | Narrative reader header | `narrative` | Adds metadata or audio controls above a Biography or Family Story. |
 | `placeDetail` | `PlacePage` main column | `place` | Adds local history widgets or gazetteer panels to a Place Profile. |
 | `sourceReaderFooter` | `SourceReaderDrawer` footer | `bundle`, `siteConfig` | Adds citation or action controls at the bottom of the Source Reader. |

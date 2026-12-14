@@ -833,19 +833,15 @@ describe('privateArchiveGateHelpers branch coverage', () => {
     expect(resolvePrivateGateDestinationCopy('/stories/1', 'A')).toBe('Sign in to read this family story');
     expect(resolvePrivateGateDestinationCopy('/story/1', 'A')).toBe('Sign in to read this family story');
     expect(resolvePrivateGateDestinationCopy('/stories', 'A')).toBe('Sign in to read family stories');
-    expect(resolvePrivateGateDestinationCopy('/changes', 'A')).toBe('Sign in to view Recent Changes');
+    expect(resolvePrivateGateDestinationCopy('/changes', 'A')).toBe('Sign in to view Revision History');
     expect(resolvePrivateGateDestinationCopy('/place/p1', 'A')).toBe('Sign in to view this family place');
     expect(resolvePrivateGateDestinationCopy('/places', 'A')).toBe('Sign in to explore family places');
-    expect(resolvePrivateGateDestinationCopy('/tree', 'A')).toBe('Sign in to explore the family tree');
-    expect(resolvePrivateGateDestinationCopy('/time', 'A')).toBe('Sign in to explore the family timeline');
-    expect(resolvePrivateGateDestinationCopy('/map', 'A')).toBe('Sign in to explore the family map');
-    expect(resolvePrivateGateDestinationCopy('/kinship', 'A')).toBe(
-      'Sign in to explore family relationships'
-    );
-    expect(resolvePrivateGateDestinationCopy('/evidence', 'A')).toBe(
-      'Sign in to review family sources and evidence'
-    );
-    expect(resolvePrivateGateDestinationCopy('/admin', 'A')).toBe('Sign in to open archive administration');
+    expect(resolvePrivateGateDestinationCopy('/tree', 'A')).toBe('Sign in to explore the Family Tree');
+    expect(resolvePrivateGateDestinationCopy('/time', 'A')).toBe('Sign in to explore Time');
+    expect(resolvePrivateGateDestinationCopy('/map', 'A')).toBe('Sign in to explore the Migration Map');
+    expect(resolvePrivateGateDestinationCopy('/kinship', 'A')).toBe('Sign in to explore the Kinship Finder');
+    expect(resolvePrivateGateDestinationCopy('/evidence', 'A')).toBe('Sign in to review Evidence & Sources');
+    expect(resolvePrivateGateDestinationCopy('/admin', 'A')).toBe('Sign in to open Site Administration');
     expect(resolvePrivateGateDestinationCopy('/unknown-route', 'A')).toBeNull();
 
     expect(resolveGateLeadCopy(true, true, true)).toBe('A relative shared this family archive with you.');

@@ -382,7 +382,7 @@ All four request-lifecycle hooks below are fault-isolated: thrown errors are for
 | `indexHero` | `IndexPage` header band | `bundle`, `siteConfig` | Banner or featured callout rendered above the archive index. |
 | `indexWidgets` | `IndexPage` widget shelf | `bundle`, `siteConfig` | Renders below `indexHero` and above the people filter bar. |
 | `personDetail` | `PersonPage` main column | `person` | Additional panels rendered inside a Person Profile. |
-| `personRelated` | `PersonPage` below media gallery | `person` | Renders strictly on deceased Person Profiles for linked plugin items. |
+| `personRelated` | `PersonPage` below Photos & Documents | `person` | Renders strictly on deceased Person Profiles for linked plugin items. |
 | `narrativeHeader` | Narrative reader header | `narrative` | Metadata or audio controls rendered above a family narrative. |
 | `placeDetail` | `PlacePage` main column | `place` | Local history widgets or gazetteer panels on a Place page. |
 | `sourceReaderFooter` | `SourceReaderDrawer` footer | `bundle`, `siteConfig` | Action bar or citation helpers at the bottom of the Source Reader. |

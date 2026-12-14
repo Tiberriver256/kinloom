@@ -588,7 +588,7 @@ describe('PrivateArchiveGate, SignInModal, and AuthStatusBanner unhappy-path rec
     await act(async () => {
       otpInput.closest('form')?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
     });
-    expect(container.textContent).toContain('Open the one-click link in your email');
+    expect(container.textContent).toContain('Open the direct sign-in link in your email');
 
     unmount();
   });
@@ -976,7 +976,7 @@ describe('Issue #133: Invite landing on Sign-In gate with subtle guest preview',
       await new Promise((r) => setTimeout(r, 30));
     });
     expect(winRender.container.textContent).toContain('You’ve been invited to Alder Family Archive');
-    expect(winRender.container.textContent).toContain('A relative shared the family tree with you.');
+    expect(winRender.container.textContent).toContain('A relative shared the Family Tree with you.');
     expect(winRender.container.textContent).toContain('Sign in for permanent access and editing.');
     const winGuestBtn = [...winRender.container.querySelectorAll<HTMLButtonElement>('button')].find((b) =>
       b.textContent?.includes('Open shared page')
@@ -1108,22 +1108,22 @@ describe('Issue #133: Invite landing on Sign-In gate with subtle guest preview',
       'A relative shared family places with you.'
     );
     expect(resolvePrivateGateDestinationCopy('/tree', 'Alder Family Archive', 'invite')).toBe(
-      'A relative shared the family tree with you.'
+      'A relative shared the Family Tree with you.'
     );
     expect(resolvePrivateGateDestinationCopy('/time', 'Alder Family Archive', 'invite')).toBe(
-      'A relative shared the family timeline with you.'
+      'A relative shared the Time view with you.'
     );
     expect(resolvePrivateGateDestinationCopy('/map', 'Alder Family Archive', 'invite')).toBe(
-      'A relative shared the family map with you.'
+      'A relative shared the Migration Map with you.'
     );
     expect(resolvePrivateGateDestinationCopy('/kinship', 'Alder Family Archive', 'invite')).toBe(
-      'A relative shared family relationships with you.'
+      'A relative shared the Kinship Finder with you.'
     );
     expect(resolvePrivateGateDestinationCopy('/evidence', 'Alder Family Archive', 'invite')).toBe(
-      'A relative shared family sources and evidence with you.'
+      'A relative shared Evidence & Sources with you.'
     );
     expect(resolvePrivateGateDestinationCopy('/changes?kind=story', 'Alder Family Archive', 'invite')).toBe(
-      'A relative shared recent archive changes with you.'
+      'A relative shared Revision History with you.'
     );
     expect(resolvePrivateGateDestinationCopy('/unknown-route', 'Alder Family Archive', 'invite')).toBeNull();
     expect(
@@ -1137,7 +1137,7 @@ describe('Issue #133: Invite landing on Sign-In gate with subtle guest preview',
       'Sign in to read this family story'
     );
     expect(resolvePrivateGateDestinationCopy('/changes?kind=story', 'Alder Family Archive')).toBe(
-      'Sign in to view Recent Changes'
+      'Sign in to view Revision History'
     );
     expect(resolvePrivateGateDestinationCopy('//evil.com/person/phish', 'Alder Family Archive')).toBeNull();
     expect(resolvePrivateGateDestinationCopy('/person/bad\\path', 'Alder Family Archive')).toBeNull();
@@ -1225,7 +1225,7 @@ describe('Issue #133: Invite landing on Sign-In gate with subtle guest preview',
     await act(async () => {
       await new Promise((r) => setTimeout(r, 20));
     });
-    expect(changesRender.container.textContent).toContain('Sign in to view Recent Changes');
+    expect(changesRender.container.textContent).toContain('Sign in to view Revision History');
     changesRender.unmount();
 
     window.history.replaceState(null, '', '/?next=%2F%2Fevil.com%2Fphish-text');
@@ -1258,22 +1258,22 @@ describe('Issue #133: Invite landing on Sign-In gate with subtle guest preview',
       'A relative shared family places with you.'
     );
     expect(resolvePrivateGateDestinationCopy('/changes/2026', 'Alder', 'invite')).toBe(
-      'A relative shared recent archive changes with you.'
+      'A relative shared Revision History with you.'
     );
     expect(resolvePrivateGateDestinationCopy('/tree/per_1', 'Alder', 'invite')).toBe(
-      'A relative shared the family tree with you.'
+      'A relative shared the Family Tree with you.'
     );
     expect(resolvePrivateGateDestinationCopy('/time/1900', 'Alder', 'invite')).toBe(
-      'A relative shared the family timeline with you.'
+      'A relative shared the Time view with you.'
     );
     expect(resolvePrivateGateDestinationCopy('/map/region', 'Alder', 'invite')).toBe(
-      'A relative shared the family map with you.'
+      'A relative shared the Migration Map with you.'
     );
     expect(resolvePrivateGateDestinationCopy('/kinship/line', 'Alder', 'invite')).toBe(
-      'A relative shared family relationships with you.'
+      'A relative shared the Kinship Finder with you.'
     );
     expect(resolvePrivateGateDestinationCopy('/evidence/src_1', 'Alder', 'invite')).toBe(
-      'A relative shared family sources and evidence with you.'
+      'A relative shared Evidence & Sources with you.'
     );
     expect(resolvePrivateGateDestinationCopy('/unknown-section', 'Alder', 'invite')).toBeNull();
 
@@ -1294,25 +1294,23 @@ describe('Issue #133: Invite landing on Sign-In gate with subtle guest preview',
       'Sign in to explore family places'
     );
     expect(resolvePrivateGateDestinationCopy('/changes/recent', 'Alder', 'signin')).toBe(
-      'Sign in to view Recent Changes'
+      'Sign in to view Revision History'
     );
     expect(resolvePrivateGateDestinationCopy('/tree/root', 'Alder', 'signin')).toBe(
-      'Sign in to explore the family tree'
+      'Sign in to explore the Family Tree'
     );
-    expect(resolvePrivateGateDestinationCopy('/time/era', 'Alder', 'signin')).toBe(
-      'Sign in to explore the family timeline'
-    );
+    expect(resolvePrivateGateDestinationCopy('/time/era', 'Alder', 'signin')).toBe('Sign in to explore Time');
     expect(resolvePrivateGateDestinationCopy('/map/pins', 'Alder', 'signin')).toBe(
-      'Sign in to explore the family map'
+      'Sign in to explore the Migration Map'
     );
     expect(resolvePrivateGateDestinationCopy('/kinship/pair', 'Alder', 'signin')).toBe(
-      'Sign in to explore family relationships'
+      'Sign in to explore the Kinship Finder'
     );
     expect(resolvePrivateGateDestinationCopy('/evidence/doc', 'Alder', 'signin')).toBe(
-      'Sign in to review family sources and evidence'
+      'Sign in to review Evidence & Sources'
     );
     expect(resolvePrivateGateDestinationCopy('/admin/users', 'Alder', 'signin')).toBe(
-      'Sign in to open archive administration'
+      'Sign in to open Site Administration'
     );
     expect(resolvePrivateGateDestinationCopy('/unknown-section', 'Alder', 'signin')).toBeNull();
 

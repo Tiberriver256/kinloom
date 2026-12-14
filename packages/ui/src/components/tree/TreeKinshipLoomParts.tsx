@@ -172,7 +172,7 @@ export const KinshipLoomHeaderBar: React.FC<KinshipLoomHeaderBarProps> = ({
 
     {isCompactViewport && !activeTracePerson && (
       <div className={cx(loomStyles, 'kinship-loom-mobile-legend')}>
-        <span>Tap a dot to trace</span>
+        <span>Select a dot to trace</span>
         <span className={cx(loomStyles, 'kinship-loom-legend-key')} aria-hidden="true">
           <span>— Parent</span>
           <span>┄ Spouse</span>

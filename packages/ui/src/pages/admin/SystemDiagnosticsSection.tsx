@@ -77,7 +77,7 @@ export const SystemDiagnosticsSection: React.FC<SystemDiagnosticsSectionProps> =
       {state.bugReportLink && !state.bugReportLink.diagnosticsIncludedInUrl && (
         <div className={cx(wikiPanelStyles, 'wiki-status-banner is-info')} role="note">
           <p>
-            The diagnostics bundle is too long to pre-fill in the GitHub URL. Click{' '}
+            The diagnostics bundle is too long to pre-fill in the GitHub URL. Select{' '}
             <strong>Copy Diagnostics for GitHub Issue</strong> first, then paste it into the GitHub issue
             form.
           </p>

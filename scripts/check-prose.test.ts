@@ -271,6 +271,91 @@ describe('scripts/check-prose.mjs', () => {
       'packages/ui/src/lib/copy.ts',
     ]);
   });
+
+  it('flags expanded GPS phrases, deprecated synonyms, mismatched admin tabs, and bare Click/Tap/one-click', () => {
+    const md = [
+      '# Entry Copy Audit',
+      'Attach primary records, a primary citation, primary evidence, or secondary records.',
+      'Open the pedigree diagram, pedigree view, pedigree roll, or generation roll.',
+      'Visit Media Gallery, Recent Changes, Updates & Rollback, or Invites & Access.',
+      'Click Save, Tap Continue, or use a one-click link.',
+    ].join('\n');
+
+    const violations = lintMarkdownProse(md, 'docs/guide/audit.md');
+    const byRule = new Map<string, string[]>();
+    for (const v of violations) {
+      const list = byRule.get(v.rule) ?? [];
+      list.push(v.match);
+      byRule.set(v.rule, list);
+    }
+
+    expect(byRule.get('kinloom/genealogy-terminology')).toEqual([
+      'primary records',
+      'primary citation',
+      'primary evidence',
+      'secondary records',
+    ]);
+    expect(byRule.get('kinloom/ubiquitous-language')).toEqual([
+      'pedigree diagram',
+      'pedigree view',
+      'pedigree roll',
+      'generation roll',
+      'Media Gallery',
+      'Recent Changes',
+      'Updates & Rollback',
+      'Invites & Access',
+    ]);
+    expect(byRule.get('kinloom/input-neutral-ui')).toEqual(['one-click', 'Click', 'Tap']);
+  });
+
+  it('flags UI-scoped backend jargon in UI source while allowing it in developer markdown docs and non-copy code', () => {
+    const devDoc = [
+      '# Architecture Notes',
+      'Kinloom stores records in D1 and media in R2 using optimistic concurrency.',
+      'Health probes monitor storage backends, read_backup and write_batch tokens with klm_ prefixes.',
+      'No GitHub write tokens are stored on the server; Rollback restores checkpoints.',
+    ].join('\n');
+    expect(lintMarkdownProse(devDoc, 'docs/developers/arch.md')).toEqual([]);
+
+    const uiTsx = [
+      'export function AdminCopy({ scope, status }: { scope: string; status: string }) {',
+      '  const isBackup = scope === "read_backup" || scope === "write_batch";',
+      '  const isRollback = status === "rollback";',
+      '  const rev = "Revision r2 saved";',
+      '  const privacyNote = "We exclude living relatives from public feeds.";',
+      '  // check-prose-disable-next-line',
+      '  const rawSnippet = "Bearer <klm_example>";',
+      '  return (',
+      '    <div>',
+      '      <p>Check D1, R2, and plugin health probes across storage backends.</p>',
+      '      <p>Kinloom uses optimistic concurrency and supports Rollback without GitHub write tokens.</p>',
+      '      <p>Create a klm_ token with read_backup or write_batch scope.</p>',
+      '      <p>See where each living relative stood in this year.</p>',
+      '      <span>{isBackup ? rev : isRollback ? privacyNote : rawSnippet}</span>',
+      '    </div>',
+      '  );',
+      '}',
+    ].join('\n');
+
+    const violations = lintUiSourceProse(uiTsx, 'packages/ui/src/AdminCopy.tsx');
+    expect(violations.every((v) => v.rule === 'kinloom/ui-jargon')).toBe(true);
+    expect(violations.map((v) => v.match)).toEqual([
+      'D1',
+      'R2',
+      'health probes',
+      'storage backends',
+      'optimistic concurrency',
+      'GitHub write tokens',
+      'Rollback',
+      'read_backup',
+      'write_batch',
+      'klm_',
+      'living relative',
+    ]);
+
+    // Verify false-positive exclusions: code enum comparisons, lowercase r2, plural living relatives, disabled line
+    expect(violations.some((v) => v.line <= 7)).toBe(false);
+  });
 });
 
 describe('scripts/check-docs.mjs collectCheckedDocFiles', () => {

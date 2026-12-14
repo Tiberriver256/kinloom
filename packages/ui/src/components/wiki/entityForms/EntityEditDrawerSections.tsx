@@ -319,8 +319,8 @@ const EntityEditDrawerSavedFooter: React.FC<{
   onDone,
 }) => {
   const subline = isLivingPerson
-    ? `Recorded privately in Recent Changes · ${savedChangeKindLabel}`
-    : `Recorded in Recent Changes · ${savedChangeKindLabel}`;
+    ? `Recorded privately in Revision History · ${savedChangeKindLabel}`
+    : `Recorded in Revision History · ${savedChangeKindLabel}`;
 
   return (
     <div className={cx(wikiFormStyles, 'wiki-drawer-footer')}>

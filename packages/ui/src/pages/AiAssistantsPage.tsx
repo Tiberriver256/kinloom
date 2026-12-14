@@ -10,6 +10,7 @@ import {
   getAiClientGuides,
   resolveAiAssistantEndpointUrl,
 } from '../lib/aiOnboardingModel.js';
+import { ADMIN_SECTION_HEADINGS, ADMIN_TAB_LABELS, KINLOOM_VOCABULARY } from '../lib/vocabulary.js';
 import styles from './AiAssistantsPage.module.css';
 
 type CopyTarget = 'url' | 'message' | 'cli';
@@ -220,7 +221,11 @@ export const AiAssistantsPage: React.FC = () => {
         <section className={styles['disabledBox']}>
           <p className={styles['disabledText']}>
             AI assistant connections are not currently enabled for this archive. Site administrators can turn
-            this on under <strong>Admin → Plugins &amp; Publishing</strong>.
+            this on under{' '}
+            <strong>
+              {KINLOOM_VOCABULARY.nav.siteSettings} → {ADMIN_TAB_LABELS.plugins}
+            </strong>
+            .
           </p>
         </section>
       ) : (
@@ -247,11 +252,15 @@ export const AiAssistantsPage: React.FC = () => {
             </div>
             {authMode === 'bearer' && (
               <p className={styles['note']}>
-                <strong>Access token required:</strong> This archive uses a read-only <code>klm_</code> token
-                (<code>read_backup</code> scope).{' '}
+                <strong>Access token required:</strong> This archive uses a read-only archive backup token.{' '}
                 {capabilities.canManageSite ? (
                   <>
-                    Mint one in <Link to="/admin">Admin → Agent &amp; Backup Tokens</Link>.
+                    Create one in{' '}
+                    <Link to="/admin#agent-tokens">
+                      {KINLOOM_VOCABULARY.nav.siteSettings} → {ADMIN_TAB_LABELS.access} →{' '}
+                      {ADMIN_SECTION_HEADINGS.agentTokens}
+                    </Link>
+                    .
                   </>
                 ) : (
                   'Ask your archive administrator for a read-only token.'

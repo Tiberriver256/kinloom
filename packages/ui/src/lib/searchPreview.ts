@@ -38,7 +38,7 @@ export const COMMAND_BAR_QUICK_ACTIONS: readonly CommandBarQuickAction[] = [
     id: 'evidence',
     label: `Open ${KINLOOM_VOCABULARY.nav.evidence}`,
     route: '/evidence',
-    description: 'Browse primary records & citations',
+    description: 'Browse original sources & citations',
   },
 ];
 

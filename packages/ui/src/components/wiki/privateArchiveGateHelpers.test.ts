@@ -30,10 +30,10 @@ describe('privateArchiveGateHelpers', () => {
       'Sign in to read family stories'
     );
     expect(resolvePrivateGateDestinationCopy('/changes', 'Example Archive')).toBe(
-      'Sign in to view Recent Changes'
+      'Sign in to view Revision History'
     );
     expect(resolvePrivateGateDestinationCopy('/changes/rev-1', 'Example Archive')).toBe(
-      'Sign in to view Recent Changes'
+      'Sign in to view Revision History'
     );
     expect(resolvePrivateGateDestinationCopy('/place/exeter', 'Example Archive')).toBe(
       'Sign in to view this family place'
@@ -42,40 +42,38 @@ describe('privateArchiveGateHelpers', () => {
       'Sign in to explore family places'
     );
     expect(resolvePrivateGateDestinationCopy('/tree', 'Example Archive')).toBe(
-      'Sign in to explore the family tree'
+      'Sign in to explore the Family Tree'
     );
     expect(resolvePrivateGateDestinationCopy('/tree/sidney-jones', 'Example Archive')).toBe(
-      'Sign in to explore the family tree'
+      'Sign in to explore the Family Tree'
     );
-    expect(resolvePrivateGateDestinationCopy('/time', 'Example Archive')).toBe(
-      'Sign in to explore the family timeline'
-    );
+    expect(resolvePrivateGateDestinationCopy('/time', 'Example Archive')).toBe('Sign in to explore Time');
     expect(resolvePrivateGateDestinationCopy('/time/1890', 'Example Archive')).toBe(
-      'Sign in to explore the family timeline'
+      'Sign in to explore Time'
     );
     expect(resolvePrivateGateDestinationCopy('/map', 'Example Archive')).toBe(
-      'Sign in to explore the family map'
+      'Sign in to explore the Migration Map'
     );
     expect(resolvePrivateGateDestinationCopy('/map/north', 'Example Archive')).toBe(
-      'Sign in to explore the family map'
+      'Sign in to explore the Migration Map'
     );
     expect(resolvePrivateGateDestinationCopy('/kinship', 'Example Archive')).toBe(
-      'Sign in to explore family relationships'
+      'Sign in to explore the Kinship Finder'
     );
     expect(resolvePrivateGateDestinationCopy('/kinship/a/b', 'Example Archive')).toBe(
-      'Sign in to explore family relationships'
+      'Sign in to explore the Kinship Finder'
     );
     expect(resolvePrivateGateDestinationCopy('/evidence', 'Example Archive')).toBe(
-      'Sign in to review family sources and evidence'
+      'Sign in to review Evidence & Sources'
     );
     expect(resolvePrivateGateDestinationCopy('/evidence/src-1', 'Example Archive')).toBe(
-      'Sign in to review family sources and evidence'
+      'Sign in to review Evidence & Sources'
     );
     expect(resolvePrivateGateDestinationCopy('/admin', 'Example Archive')).toBe(
-      'Sign in to open archive administration'
+      'Sign in to open Site Administration'
     );
     expect(resolvePrivateGateDestinationCopy('/admin/plugins', 'Example Archive')).toBe(
-      'Sign in to open archive administration'
+      'Sign in to open Site Administration'
     );
     expect(resolvePrivateGateDestinationCopy('/unknown-route', 'Example Archive')).toBeNull();
   });

@@ -671,7 +671,7 @@ describe('entityEditorMachine saved -> editing and UNDO_SAVE -> Re-open', () => 
     expect(container.textContent).toContain('Saved changes to Sidney Jones.');
     const statusRegion = container.querySelector('[role="status"][aria-atomic="true"]');
     expect(statusRegion?.getAttribute('aria-live')).toBe('polite');
-    expect(statusRegion?.textContent).toContain('Recorded in Recent Changes · Correction');
+    expect(statusRegion?.textContent).toContain('Recorded in Revision History · Correction');
 
     const doneBtn = getButtonByName(container, 'Done');
     expect(document.activeElement).toBe(doneBtn);

@@ -121,7 +121,7 @@ export const TreeMinimap: React.FC<TreeMinimapProps> = ({
           type="button"
           id={panelId}
           className={cx(treePageStyles, 'tree-minimap-surface')}
-          aria-label="Interactive tree minimap. Click or drag to pan, or use arrow keys to move viewport and Home to fit."
+          aria-label="Interactive tree minimap. Select or drag to pan, or use arrow keys to move viewport and Home to fit."
           onKeyDown={(e) => {
             const stepX = Math.max(80, Math.round(snapshot.viewportWidth * 0.16));
             const stepY = Math.max(60, Math.round(snapshot.viewportHeight * 0.16));

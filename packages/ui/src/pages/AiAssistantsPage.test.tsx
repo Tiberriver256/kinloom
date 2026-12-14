@@ -172,8 +172,12 @@ describe('AiAssistantsPage & aiOnboardingModel', () => {
     });
 
     expect(container.textContent).toContain('https://oakwood.example.com/mcp');
-    expect(container.textContent).toContain('read_backup');
-    expect(container.textContent).toContain('Admin → Agent & Backup Tokens');
+    expect(container.textContent).toContain('read-only archive backup token');
+    expect(container.textContent).toContain(
+      'Site Administration → People & Access → Scoped AI Agent & Backup Tokens'
+    );
+    const tokenLink = container.querySelector<HTMLAnchorElement>('a[href="/admin#agent-tokens"]');
+    expect(tokenLink).not.toBeNull();
 
     const codeEl = container.querySelector('code[tabindex="0"]');
     expect(codeEl?.getAttribute('aria-label')).toBeTruthy();

@@ -307,7 +307,7 @@ export const RecentChangesPagination: React.FC<RecentChangesPaginationProps> = (
     <span className={cx(changesStyles, 'changes-pagination-summary')}>
       {totalCount !== null
         ? `Showing ${filteredCount.toLocaleString()} of ${totalCount.toLocaleString()} total changes`
-        : `Showing ${filteredCount.toLocaleString()} recent changes — older revisions available`}
+        : `Showing ${filteredCount.toLocaleString()} recent revisions — older revisions available`}
     </span>
     <button
       type="button"

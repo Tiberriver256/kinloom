@@ -1,4 +1,5 @@
 import type { ArchiveMcpAuthMode } from '@kinloom/core';
+import { ADMIN_TAB_LABELS, KINLOOM_VOCABULARY } from './vocabulary.js';
 
 export type AiClientGuideId = 'claude' | 'chatgpt' | 'grok' | 'muse' | 'gemini';
 
@@ -29,13 +30,13 @@ export function getAiClientGuides(authMode: ArchiveMcpAuthMode): readonly AiClie
       summary: isBearer
         ? 'Connect from Claude settings using your archive address and a read-only access token.'
         : isOauth
-          ? 'Connect in three clicks from Claude settings using your archive address and sign-in.'
-          : 'Connect in three clicks from Claude settings using your archive address — no sign-in needed.',
+          ? 'Connect from Claude settings using your archive address and archive sign-in.'
+          : 'Connect from Claude settings using your archive address — no sign-in needed.',
       steps: isBearer
         ? [
             'Open Claude and go to Customize → Connectors → + Add → Add custom connector.',
             'Give it your archive’s name, paste the archive address shown above, and choose No sign in.',
-            'Add a Request Header named Authorization with the value Bearer <your klm_ token>, save, and enable it from the + menu in any chat.',
+            'Add a Request Header named Authorization with the value Bearer <your access token>, save, and enable it from the + menu in any chat.',
           ]
         : isOauth
           ? [
@@ -59,16 +60,16 @@ export function getAiClientGuides(authMode: ArchiveMcpAuthMode): readonly AiClie
         : 'Add this archive as a read-only plugin inside ChatGPT on the web.',
       steps: isBearer
         ? [
-            'This archive currently authenticates AI assistants with a read-only klm_ token, which ChatGPT’s web connector dialog does not accept directly.',
-            'To use ChatGPT on the web, a site administrator can either enable OAuth 2.1 in Admin → Plugins & Publishing or (for public archives) allow anonymous read-only access.',
-            'In the meantime, Claude, Grok, Meta Muse, and Gemini CLI all work immediately with your read-only klm_ token.',
+            'This archive currently authenticates AI assistants with a read-only access token, which ChatGPT’s web connector dialog does not accept directly.',
+            `To use ChatGPT on the web, a site administrator can either enable archive sign-in in ${KINLOOM_VOCABULARY.nav.siteSettings} → ${ADMIN_TAB_LABELS.plugins} or (for public archives) allow anonymous read-only access.`,
+            'In the meantime, Claude, Grok, Meta Muse, and Gemini CLI all work immediately with your read-only access token.',
           ]
         : [
             'Open ChatGPT on the web and go to Plugins → + → Add custom MCP server.',
             isOauth
               ? 'Enter your archive’s name, paste the archive address shown above, and choose OAuth sign-in.'
               : 'Enter your archive’s name, paste the archive address shown above, and choose No authentication.',
-            'Click Create as a plugin, then mention the archive in a chat to ask questions about family history.',
+            'Select Create as a plugin, then mention the archive in a chat to ask questions about family history.',
           ],
       note: 'All tools are marked read-only so ChatGPT cannot alter your family records.',
     },
@@ -80,7 +81,7 @@ export function getAiClientGuides(authMode: ArchiveMcpAuthMode): readonly AiClie
       steps: isBearer
         ? [
             'Open grok.com/connectors and choose New Connector → Custom (or paste the setup message below into Grok Bot).',
-            'Paste the archive address shown above and add your read-only klm_ token as the Bearer token / Authorization header.',
+            'Paste the archive address shown above and enter your read-only access token when prompted for credentials.',
             'Start asking questions about ancestors, historical places, or family relationships.',
           ]
         : [
@@ -103,19 +104,19 @@ export function getAiClientGuides(authMode: ArchiveMcpAuthMode): readonly AiClie
       summary: 'The easiest option: copy the short message below and send it in a Meta Muse chat.',
       steps: isBearer
         ? [
-            'Click "Copy Setup Message" below and paste it into any Meta Muse conversation.',
-            'Tap the secure page link Meta Muse replies with and enter your read-only klm_ token.',
+            'Select "Copy Setup Message" below and paste it into any Meta Muse conversation.',
+            'Select the secure page link Meta Muse replies with and enter your read-only access token.',
             'Once saved, Meta Muse will wire up the connector and you can ask about anyone in your family history.',
           ]
         : isOauth
           ? [
-              'Click "Copy Setup Message" below and paste it into any Meta Muse conversation.',
-              'Tap the secure connect link that Meta Muse replies with.',
+              'Select "Copy Setup Message" below and paste it into any Meta Muse conversation.',
+              'Select the secure connect link that Meta Muse replies with.',
               'If Meta Muse asks for a Client ID, enter "meta-muse" (no Client Secret is needed), then sign in with your normal Kinloom archive account.',
               'Ask Meta Muse about anyone in your family history.',
             ]
           : [
-              'Click "Copy Setup Message" below and paste it into any Meta Muse conversation.',
+              'Select "Copy Setup Message" below and paste it into any Meta Muse conversation.',
               'Confirm the connection when Meta Muse replies (no sign-in or token required).',
               'Ask Meta Muse about anyone in your family history.',
             ],
@@ -137,7 +138,7 @@ export function getAiClientGuides(authMode: ArchiveMcpAuthMode): readonly AiClie
       steps: [
         'Open your terminal where Gemini CLI is installed.',
         isBearer
-          ? 'Add the server block below to ~/.gemini/settings.json and replace <PASTE_KLM_TOKEN> with your read-only klm_ token (note the httpUrl field for remote servers).'
+          ? 'Add the server block below to ~/.gemini/settings.json and replace <PASTE_KLM_TOKEN> with your read-only access token (note the httpUrl field for remote servers).'
           : 'Add the server block below to ~/.gemini/settings.json (note the httpUrl field for remote servers).',
         isOauth
           ? 'Restart Gemini CLI, run /mcp, and complete the browser OAuth sign-in prompt with your normal Kinloom archive account.'

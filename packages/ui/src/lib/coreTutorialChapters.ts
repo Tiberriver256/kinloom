@@ -13,11 +13,11 @@ const RAW_CORE_TUTORIAL_CHAPTERS: readonly KinloomTutorialChapter[] = [
     steps: [
       {
         id: 'nav-top-bar-axes',
-        title: 'Switch across primary archival views',
+        title: 'Switch across main archive views',
         instructions:
           'Use the top navigation bar to switch between People, Places, Evidence & Sources, Time, Family Tree, and Migration Map.',
         transcript:
-          'The top navigation bar organizes your archive into core axes: People, Places, Evidence and Sources, Time, Family Tree, and Migration Map. You can switch views at any time without losing your place.',
+          'The top navigation bar organizes your archive into main views: People, Places, Evidence and Sources, Time, Family Tree, and Migration Map. You can switch views at any time without losing your place.',
         targetRoute: '/',
         targetRouteLabel: 'Browse People',
         highlights: [
@@ -58,12 +58,12 @@ const RAW_CORE_TUTORIAL_CHAPTERS: readonly KinloomTutorialChapter[] = [
         instructions:
           'Open any Person Profile to review birth and death dates, immediate family links, Cited vs. Family memory badges, and the chronological Life Timeline.',
         transcript:
-          'Each Person Profile collects documented life events in chronological order. Green Cited badges mark facts backed by primary records, while amber Family memory badges indicate oral tradition still awaiting a document.',
+          'Each Person Profile collects documented life events in chronological order. Green Cited badges mark facts backed by original sources, while amber Family memory badges indicate oral tradition still awaiting a document.',
         targetRoute: '/',
         targetRouteLabel: 'Open a Person Profile',
         highlights: [
-          'Cited badges link directly to primary records and page citations.',
-          'Family memory badges distinguish oral history from verified documents.',
+          'Cited badges link directly to original sources and page citations.',
+          'Family memory badges distinguish oral history from cited documents.',
           'Immediate family links let you pivot smoothly between parents, spouses, and children.',
         ],
       },
@@ -78,7 +78,7 @@ const RAW_CORE_TUTORIAL_CHAPTERS: readonly KinloomTutorialChapter[] = [
         targetRouteLabel: 'Open Evidence & Sources',
         highlights: [
           'Switch between Text, Side-by-Side, and Original Scan modes.',
-          'Copy formatted archival citations with a single click.',
+          'Copy formatted archival citations with one selection.',
           'Open Photos & Documents to browse portraits, headstones, and record scans.',
         ],
       },
@@ -110,14 +110,14 @@ const RAW_CORE_TUTORIAL_CHAPTERS: readonly KinloomTutorialChapter[] = [
         id: 'tree-chart-and-list',
         title: 'Switch between Chart View and List View',
         instructions:
-          'Open Family Tree in the top bar and use the Chart and List buttons to move between the pan-and-zoom pedigree diagram and the generation card list.',
+          'Open Family Tree in the top bar and use the Chart and List buttons to move between the pan-and-zoom Chart View and the generation List View.',
         transcript:
-          'Open Family Tree in the top bar to view ancestors, marriages, and descendants across generations. Use the Chart and List buttons to switch between the pan-and-zoom diagram and a generation-by-generation card list.',
+          'Open Family Tree in the top bar to view ancestors, marriages, and descendants across generations. Use the Chart and List buttons to switch between the pan-and-zoom Chart View and a generation-by-generation card list.',
         targetRoute: '/tree',
         targetRouteLabel: 'Open Family Tree',
         highlights: [
           'Chart View supports pan, zoom, and keyboard navigation across generations.',
-          'List View provides a scannable, screen-reader-friendly generation roll.',
+          'List View provides a scannable, screen-reader-friendly generation list.',
         ],
       },
       {
@@ -148,14 +148,14 @@ const RAW_CORE_TUTORIAL_CHAPTERS: readonly KinloomTutorialChapter[] = [
         id: 'map-migration-routes',
         title: 'Play migration routes and filter historical eras',
         instructions:
-          'Open Migration Map to inspect geocoded residences, filter by person or historical era, and play chronological movement across stops.',
+          'Open Migration Map to inspect mapped residences, filter by person or historical era, and play chronological movement across stops.',
         transcript:
-          'Open the Migration Map to follow where generations settled over time. Filter by an individual or historical era, then press Play Route to step chronologically through every geocoded stop.',
+          'Open the Migration Map to follow where generations settled over time. Filter by an individual or historical era, then press Play Route to step chronologically through every mapped stop.',
         targetRoute: '/map',
         targetRouteLabel: 'Open Migration Map',
         highlights: [
           'Toggle between By person and Chronological route playback.',
-          'Click any mapped town to open its Place Profile and who passed through.',
+          'Select any mapped town to open its Place Profile and who passed through.',
         ],
       },
       {
@@ -178,7 +178,7 @@ const RAW_CORE_TUTORIAL_CHAPTERS: readonly KinloomTutorialChapter[] = [
     id: 'core-editing-records',
     title: 'Editing Records, Citations & Uploading Scans',
     summary:
-      'Add or edit cited records, resolve optimistic edit conflicts, inspect Revision History, and upload archival scans safely.',
+      'Add or edit cited records, resolve Edit Conflicts, inspect Revision History, and upload archival scans safely.',
     minRole: 'editor',
     order: 50,
     estimatedSeconds: 85,
@@ -187,9 +187,9 @@ const RAW_CORE_TUTORIAL_CHAPTERS: readonly KinloomTutorialChapter[] = [
         id: 'edit-record-and-citations',
         title: 'Create or edit records with source attribution',
         instructions:
-          'Use Edit Page or + Add Person to update people, places, or events, attaching a primary citation or marking oral history as Family memory.',
+          'Use Edit Page or + Add Person to update people, places, or events, attaching a source citation or marking oral history as Family memory.',
         transcript:
-          'Editors can open Edit Page on any Person Profile, Place Profile, or event to refine dates, biographies, and Family Notes. Attach an archival source citation whenever available, or label unverified oral history as Family memory.',
+          'Editors can open Edit Page on any Person Profile, Place Profile, or event to refine dates, biographies, and Family Notes. Attach an archival source citation whenever available, or label uncited oral history as Family memory.',
         targetRoute: '/',
         targetRouteLabel: 'Open People Directory',
         highlights: [
@@ -203,7 +203,7 @@ const RAW_CORE_TUTORIAL_CHAPTERS: readonly KinloomTutorialChapter[] = [
         instructions:
           'If two editors save the same record simultaneously, use the Conflict Merge dialog to compare versions, and review or revert any change in Revision History.',
         transcript:
-          'Kinloom uses optimistic concurrency to protect against accidental overwrites. If another editor saves while you are working, compare both versions side by side in the Conflict Merge dialog. Every saved change is recorded in Revision History and can be reverted.',
+          'Kinloom checks for concurrent edits to protect against accidental overwrites. If another editor saves while you are working, compare both versions side by side in the Conflict Merge dialog. Every saved change is recorded in Revision History and can be reverted.',
         targetRoute: '/changes',
         targetRouteLabel: 'Open Revision History',
         highlights: [
@@ -241,13 +241,13 @@ const RAW_CORE_TUTORIAL_CHAPTERS: readonly KinloomTutorialChapter[] = [
         id: 'admin-diagnostics-and-docs',
         title: 'Check System Diagnostics and Admin Docs',
         instructions:
-          'Open Site Administration to verify D1, R2, and plugin health probes in System Diagnostics and read built-in module Docs & Changelogs.',
+          'Open Site Administration to check database, media storage, and plugin status in System Diagnostics and read built-in module Docs & Changelogs.',
         transcript:
-          'In Site Administration, start with System Diagnostics to confirm database, media storage, and active plugin health. Expand the built-in Docs and Changelogs panels whenever you need version notes or configuration references.',
+          'In Site Administration, start with System Diagnostics to confirm database, media storage, and active plugin status. Expand the built-in Docs and Changelogs panels whenever you need version notes or configuration references.',
         targetRoute: '/admin#diagnostics',
         targetRouteLabel: 'Open System Diagnostics',
         highlights: [
-          'Live health probes surface binding issues before readers encounter errors.',
+          'Live status checks surface configuration issues before readers encounter errors.',
           'Module changelogs stay synchronized with installed package versions.',
         ],
       },
@@ -269,13 +269,13 @@ const RAW_CORE_TUTORIAL_CHAPTERS: readonly KinloomTutorialChapter[] = [
         id: 'admin-plugins-and-tokens',
         title: 'Configure Plugin Settings and scoped Agent Tokens',
         instructions:
-          'Adjust installed Plugin Settings and create least-privilege Agent Tokens (read_backup or write_batch) for automated backups and research workflows.',
+          'Adjust installed Plugin Settings and create scoped Agent Tokens for read-only archive backups or research assistant updates.',
         transcript:
           'Use Plugin Settings to customize installed modules without redeploying code. When connecting CLI backups or research scripts, generate scoped Agent Tokens with only the permissions each automation requires.',
         targetRoute: '/admin#plugin-settings',
         targetRouteLabel: 'Open Plugin Settings',
         highlights: [
-          'read_backup tokens allow safe offline archival exports.',
+          'Read-only archive backup tokens allow safe offline archival exports.',
           'Revoke any token immediately from Site Administration.',
         ],
       },

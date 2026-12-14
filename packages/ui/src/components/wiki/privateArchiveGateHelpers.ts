@@ -60,22 +60,22 @@ function matchesRoute(pathname: string, base: string): boolean {
 }
 
 const INVITE_PREFIX_COPY: ReadonlyArray<readonly [string, string]> = [
-  ['/changes', 'A relative shared recent archive changes with you.'],
-  ['/tree', 'A relative shared the family tree with you.'],
-  ['/time', 'A relative shared the family timeline with you.'],
-  ['/map', 'A relative shared the family map with you.'],
-  ['/kinship', 'A relative shared family relationships with you.'],
-  ['/evidence', 'A relative shared family sources and evidence with you.'],
+  ['/changes', 'A relative shared Revision History with you.'],
+  ['/tree', 'A relative shared the Family Tree with you.'],
+  ['/time', 'A relative shared the Time view with you.'],
+  ['/map', 'A relative shared the Migration Map with you.'],
+  ['/kinship', 'A relative shared the Kinship Finder with you.'],
+  ['/evidence', 'A relative shared Evidence & Sources with you.'],
 ];
 
 const SIGNIN_PREFIX_COPY: ReadonlyArray<readonly [string, string]> = [
-  ['/changes', 'Sign in to view Recent Changes'],
-  ['/tree', 'Sign in to explore the family tree'],
-  ['/time', 'Sign in to explore the family timeline'],
-  ['/map', 'Sign in to explore the family map'],
-  ['/kinship', 'Sign in to explore family relationships'],
-  ['/evidence', 'Sign in to review family sources and evidence'],
-  ['/admin', 'Sign in to open archive administration'],
+  ['/changes', 'Sign in to view Revision History'],
+  ['/tree', 'Sign in to explore the Family Tree'],
+  ['/time', 'Sign in to explore Time'],
+  ['/map', 'Sign in to explore the Migration Map'],
+  ['/kinship', 'Sign in to explore the Kinship Finder'],
+  ['/evidence', 'Sign in to review Evidence & Sources'],
+  ['/admin', 'Sign in to open Site Administration'],
 ];
 
 /**
@@ -163,7 +163,7 @@ export function resolveGateLeadCopy(
   if (canSignInWithGoogle) {
     return 'Sign in with your invited Google account to open this family archive.';
   }
-  return 'Enter your invited family email address. No password is needed, and we’ll email you a one-click sign-in link.';
+  return 'Enter your invited family email address. No password is needed, and we’ll email you a direct sign-in link.';
 }
 
 export interface GateDisplayState {

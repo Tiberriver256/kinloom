@@ -28,13 +28,13 @@ function formatRunHeadline(run: SiteUpdateRunRecord): string {
   if (run.kind === 'rollback') {
     return run.status === 'succeeded'
       ? `✓ Restored Kinloom to v${run.to_version}`
-      : `Rollback to v${run.to_version} failed`;
+      : `Restore to v${run.to_version} failed`;
   }
   if (run.status === 'succeeded') {
     return `✓ Updated Kinloom from v${run.from_version} to v${run.to_version}`;
   }
   if (run.status === 'rolled_back') {
-    return `Automatic rollback protected your site — restored v${run.to_version}`;
+    return `Automatic restore protected your site — restored v${run.to_version}`;
   }
   return `Update to v${run.to_version} stopped safely`;
 }
@@ -215,7 +215,7 @@ const ReleaseManualUpgradeNote: React.FC<{
 }> = ({ version, deploymentMode }) =>
   deploymentMode === 'live_server' ? (
     <p className={cx(styles, 'updates-summary')}>
-      This live Cloudflare Worker detects verified releases and runs preflight checks, but in-panel one-click
+      This live Cloudflare Worker detects verified releases and runs preflight checks, but in-panel direct
       apply requires configuring a deploy hook or self-update adapter. To upgrade to{' '}
       <span translate="no">v{version}</span> via CLI, bump <code translate="no">@kinloom/*</code>, run{' '}
       <code translate="no">npx kinloom migrate --remote</code>, and run{' '}
@@ -280,7 +280,7 @@ export const SiteUpdatesReleaseCard: React.FC<SiteUpdatesReleaseCardProps> = ({
       ) : (
         <p className={cx(styles, 'updates-summary')}>
           You are running the latest verified release (<span translate="no">v{updates.current_version}</span>
-          ). Click <strong>Check for Updates</strong> anytime to scan for new verified releases.
+          ). Select <strong>Check for Updates</strong> anytime to scan for new verified releases.
         </p>
       )}
 

@@ -222,7 +222,7 @@ const RuntimeBackendsCard: React.FC<{ readonly report: AdminDiagnosticsReport }>
     : 'not configured';
   return (
     <div className={cx(diagStyles, 'diag-card')}>
-      <h3 className={cx(diagStyles, 'diag-card-title')}>Runtime &amp; Storage Backends</h3>
+      <h3 className={cx(diagStyles, 'diag-card-title')}>Runtime &amp; Storage Services</h3>
       <dl className={cx(diagStyles, 'diag-dl')}>
         <dt>Platform</dt>
         <dd translate="no">{report.runtime.platform}</dd>

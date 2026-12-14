@@ -2,6 +2,7 @@ import type React from 'react';
 import { useState } from 'react';
 import wikiPanelStyles from '../../components/wiki/WikiPanels.module.css';
 import { cx } from '../../lib/cx.js';
+import { ADMIN_TAB_LABELS } from '../../lib/vocabulary.js';
 import type { AdminSectionTabId } from './AdminSettingsShell.js';
 import styles from './FirstRunChecklist.module.css';
 
@@ -74,8 +75,9 @@ export const FirstRunChecklist: React.FC<FirstRunChecklistProps> = ({
             {hasInvites ? '✓' : '1'}
           </span>
           <span>
-            <strong>Create a family invite link:</strong> Jump to <a href="#invites">Invites &amp; Access</a>{' '}
-            to share read-only or editor access with relatives.
+            <strong>Create a family invite link:</strong> Jump to{' '}
+            <a href="#invites">{ADMIN_TAB_LABELS.access}</a> to share read-only or editor access with
+            relatives.
           </span>
         </li>
         <li className={cx(styles, 'checklist-item')}>
@@ -90,10 +92,10 @@ export const FirstRunChecklist: React.FC<FirstRunChecklistProps> = ({
                   onSelectTab('updates');
                 }}
               >
-                Updates &amp; Rollback
+                {ADMIN_TAB_LABELS.updates}
               </button>
             ) : (
-              <a href="/admin?tab=updates">Updates &amp; Rollback</a>
+              <a href="/admin?tab=updates">{ADMIN_TAB_LABELS.updates}</a>
             )}
             .
           </span>
@@ -102,8 +104,8 @@ export const FirstRunChecklist: React.FC<FirstRunChecklistProps> = ({
           <span className={cx(styles, 'checklist-badge')}>3</span>
           <span>
             <strong>Add your first ancestor or import GEDCOM:</strong> Visit the{' '}
-            <a href="/">People Directory</a> to add a person inline or run{' '}
-            <code translate="no">npx kinloom slice-gedcom</code>.
+            <a href="/">People Directory</a> to add a person inline, or import an existing family tree file
+            using the Kinloom CLI.
           </span>
         </li>
       </ol>

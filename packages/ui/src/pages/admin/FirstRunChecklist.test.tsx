@@ -45,7 +45,7 @@ describe('FirstRunChecklist', () => {
     expect(c.textContent).toContain('Your Archive Is Live');
 
     const updatesBtn = [...c.querySelectorAll('button')].find((b) =>
-      b.textContent?.includes('Updates & Rollback')
+      b.textContent?.includes('Updates & Backups')
     )!;
     act(() => {
       updatesBtn.click();
@@ -72,7 +72,7 @@ describe('FirstRunChecklist', () => {
     const withInvite = mountEl(<FirstRunChecklist hasInvites hasAdditionalMembers={false} />);
     expect(withInvite.textContent).toContain('✓');
     const updatesLink = [...withInvite.querySelectorAll('a')].find((a) =>
-      a.textContent?.includes('Updates & Rollback')
+      a.textContent?.includes('Updates & Backups')
     );
     expect(updatesLink?.getAttribute('href')).toBe('/admin?tab=updates');
 

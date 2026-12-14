@@ -33,6 +33,17 @@ export const SEARCH_KIND_LABELS: Readonly<Record<SearchResultKind, string>> = {
   reading: 'Source Pages',
 };
 
+export const ADMIN_TAB_LABELS = {
+  access: 'People & Access',
+  updates: 'Updates & Backups',
+  plugins: 'Plugins & Publishing',
+  system: 'Diagnostics & Docs',
+} as const;
+
+export const ADMIN_SECTION_HEADINGS = {
+  agentTokens: 'Scoped AI Agent & Backup Tokens',
+} as const;
+
 export const KINLOOM_VOCABULARY = {
   nav: {
     people: 'People',
@@ -127,7 +138,7 @@ export const KINLOOM_VOCABULARY = {
     filterAria: 'Filter places by name or person',
   },
   time: {
-    lead: 'See where each living relative stood in this year.',
+    lead: 'See where each relative alive in this year stood.',
     unlocatedHeadingPrefix: 'Also Alive in',
     unlocatedHeadingSuffix: 'Place Unrecorded',
     unlocatedAria: 'Relatives alive in this year without a documented place',
@@ -232,6 +243,10 @@ export const KINLOOM_VOCABULARY = {
     clearReviewAria: 'Clear steward review stamp',
     needsReviewLabel: 'Needs review',
     fieldReportsHeading: 'Revision History',
+  },
+  admin: {
+    tabs: ADMIN_TAB_LABELS,
+    agentTokensHeading: ADMIN_SECTION_HEADINGS.agentTokens,
   },
 } as const;
 
