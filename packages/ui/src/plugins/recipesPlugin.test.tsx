@@ -877,6 +877,7 @@ describe('KinloomUiPlugin seams, ArchivalPrimitives, and Family Recipes UI (#47)
     });
     await flushUi();
     expect(container.textContent).toContain('Temporary network error');
+    expect(container.querySelectorAll('[role="alert"]').length).toBe(0);
 
     const retryBtn = [...container.querySelectorAll<HTMLButtonElement>('button')].find(
       (b) => b.textContent === 'Try again'
@@ -885,7 +886,7 @@ describe('KinloomUiPlugin seams, ArchivalPrimitives, and Family Recipes UI (#47)
       retryBtn?.click();
     });
     await flushUi();
-    expect(container.textContent).toContain('not enabled on this server');
+    expect(container.textContent).toContain('Family Recipe Box is currently unavailable');
 
     // Missing recipe detail -> clean 404 empty state
     await act(async () => {

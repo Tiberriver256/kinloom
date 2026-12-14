@@ -58,8 +58,7 @@ export const BookPublishingAdminPanel: React.FC = () => {
           data-testid="bp-disabled-banner"
         >
           <p>
-            Server book publishing endpoints are not registered on this instance. Register{' '}
-            <code>createBookPublishingServerPlugin()</code> in <code>@kinloom/server</code> to enable book
+            Book publishing is not turned on for this archive yet. Ask your archive host to enable book
             compilation and print-on-demand fulfillment.
           </p>
         </div>
