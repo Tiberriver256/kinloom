@@ -47,8 +47,8 @@ const RecipeCatalogBody: React.FC<{
   if (cat.disabledOnServer) {
     return (
       <ArchivalEmptyState
-        title="Family Recipe Box is not enabled on this server"
-        description="An archive administrator can enable the opt-in recipes plugin to share family recipe cards here."
+        title="Family Recipe Box is currently unavailable"
+        description="This archive does not have the Family Recipe Box turned on yet. Ask an archive steward to enable it."
       />
     );
   }
@@ -56,7 +56,7 @@ const RecipeCatalogBody: React.FC<{
     return (
       <ArchivalEmptyState
         title="Unable to load recipes"
-        description="Check your connection or try loading the recipe box again."
+        description={cat.error}
         action={
           <button type="button" className={cx(recipeStyles, 'recipe-clear-btn')} onClick={cat.triggerReload}>
             Try again
@@ -223,8 +223,6 @@ export const RecipeCatalogPage: React.FC<RecipeCatalogPageProps> = ({ initialTab
         {cat.starError && (
           <ArchivalToast tone="error" message={cat.starError} onDismiss={() => cat.setStarError(null)} />
         )}
-
-        {cat.error && <ArchivalToast tone="error" message={cat.error} onDismiss={() => cat.setError(null)} />}
 
         <RecipeCatalogBody cat={cat} onTagSelect={handleTagSelect} onOpenSignIn={() => setSignInOpen(true)} />
 

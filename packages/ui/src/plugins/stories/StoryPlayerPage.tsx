@@ -1367,7 +1367,7 @@ export const StoryPlayerPage: React.FC = () => {
               }
             }}
           >
-            ← All Specialty Stories
+            ← All Family Stories
           </Link>
           {story ? (
             <div className={cx(styles, 'player-topbar-actions')}>

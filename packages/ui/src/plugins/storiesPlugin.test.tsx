@@ -504,12 +504,12 @@ describe('storiesUiPlugin behavioral rendering', () => {
     });
   });
 
-  it('renders Specialty Stories in personDetail slot, handles errors, singular counts, and living redaction', async () => {
+  it('renders Family Stories in personDetail slot, handles errors, singular counts, and living redaction', async () => {
     const adaDom = await renderAt('/person/ada-lovelace', {
       basePath: '/stories///',
       stories: [SINGLE_BEAT_MINIMAL_DOC],
     });
-    await waitForCondition(() => (adaDom.textContent ?? '').includes('Specialty Stories'));
+    await waitForCondition(() => (adaDom.textContent ?? '').includes('Family Stories'));
     expect(adaDom.textContent).toContain('Single Beat Film');
     expect(adaDom.textContent).toContain('1\u00A0beat');
     expect(adaDom.textContent).toContain('15s');
@@ -522,7 +522,7 @@ describe('storiesUiPlugin behavioral rendering', () => {
 
     const livingDom = await renderAt('/person/living-descendant');
     await waitForCondition(() => (livingDom.textContent ?? '').includes('Living'));
-    expect(livingDom.textContent).not.toContain('Specialty Stories');
+    expect(livingDom.textContent).not.toContain('Family Stories');
 
     act(() => {
       root?.unmount();
@@ -531,7 +531,7 @@ describe('storiesUiPlugin behavioral rendering', () => {
 
     const emptyDom = await renderAt('/person/charles-babbage');
     await waitForCondition(() => (emptyDom.textContent ?? '').includes('Charles Babbage'));
-    expect(emptyDom.textContent).not.toContain('Specialty Stories');
+    expect(emptyDom.textContent).not.toContain('Family Stories');
 
     act(() => {
       root?.unmount();
@@ -548,7 +548,7 @@ describe('storiesUiPlugin behavioral rendering', () => {
     };
     const errPersonDom = await renderAt('/person/ada-lovelace', { client: errClient });
     await waitForCondition(() => (errPersonDom.textContent ?? '').includes('Ada Lovelace'));
-    expect(errPersonDom.textContent).not.toContain('Specialty Stories');
+    expect(errPersonDom.textContent).not.toContain('Family Stories');
   });
 
   it('renders /stories index with URL-serialized format & search filters, Clear search, curly quotes, and error/empty states', async () => {
@@ -616,8 +616,9 @@ describe('storiesUiPlugin behavioral rendering', () => {
       },
     };
     const errIndexDom = await renderAt('/stories', { client: errClient });
-    await waitForCondition(() => (errIndexDom.textContent ?? '').includes('No specialty stories found'));
-    expect(errIndexDom.textContent).toContain('kinloom stories publish');
+    await waitForCondition(() => (errIndexDom.textContent ?? '').includes('No family stories found'));
+    expect(errIndexDom.textContent).toContain('No family stories have been published yet.');
+    expect(errIndexDom.textContent).not.toContain('kinloom stories publish');
     expect(errIndexDom.textContent).not.toContain('`');
   });
 
@@ -988,7 +989,7 @@ describe('storiesUiPlugin behavioral rendering', () => {
 
       // Clicking Back link while dirty opens Discard modal; Keep Editing stays in editor
       const backLink = Array.from(scrollDom.querySelectorAll('a')).find((a) =>
-        a.textContent?.includes('All Specialty Stories')
+        a.textContent?.includes('All Family Stories')
       );
       await act(async () => {
         backLink?.click();
