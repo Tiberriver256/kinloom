@@ -8,6 +8,9 @@ import {
   ARCHIVAL_WALL_PRINT_SIZES,
   type ArchivalWallPrintPalette,
   type ArchivalWallPrintSize,
+  buildEmbeddedFontFaceCss,
+  type EmbeddedWallPrintFontFace,
+  embedWallPrintFontsInSvg,
   getArchivalWallPrintPaletteTheme,
   preparePrintArchive,
   renderArchivalWallPrint,
@@ -256,5 +259,41 @@ describe('Archival Wall Prints — Multi-Palette Contrast, Sheet Sizes, & Cartog
     );
     expect(emptyBlueprint.palette).toBe('blueprint');
     expect(emptyBlueprint.svg).toContain('#0D2B45');
+  });
+
+  it('injects embedded @font-face WOFF2 defs cleanly into exported SVGs without altering raw previews', () => {
+    const sampleFonts: readonly EmbeddedWallPrintFontFace[] = [
+      { family: 'Newsreader', weight: '400 700', style: 'normal', woff2Base64: 'd09GMgAB' },
+      { family: 'Newsreader', weight: 400, style: 'italic', woff2Base64: 'd09GMgAC' },
+      { family: 'IBM Plex Mono', weight: 600, woff2Base64: 'd09GMgAD' },
+    ];
+
+    const css = buildEmbeddedFontFaceCss(sampleFonts);
+    expect(css).toContain(
+      "@font-face{font-family:'Newsreader';font-style:normal;font-weight:400 700;font-display:block;src:url(data:font/woff2;base64,d09GMgAB) format('woff2');}"
+    );
+    expect(css).toContain("font-family:'Newsreader';font-style:italic;font-weight:400;");
+    expect(css).toContain("font-family:'IBM Plex Mono';font-style:normal;font-weight:600;");
+
+    const rawSvg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><rect /></svg>';
+    const embedded = embedWallPrintFontsInSvg(rawSvg, sampleFonts);
+    expect(embedded).toMatch(
+      /^<svg xmlns="http:\/\/www\.w3\.org\/2000\/svg" viewBox="0 0 100 100">\n {2}<defs><style>@font-face\{/
+    );
+    expect(embedded).not.toContain('<![CDATA[');
+    expect(embedded).toContain('<rect /></svg>');
+
+    // Edge cases: empty list, non-SVG string, invalid/empty entries, unsafe chars stripped
+    expect(embedWallPrintFontsInSvg(rawSvg, [])).toBe(rawSvg);
+    expect(embedWallPrintFontsInSvg('<div>not svg</div>', sampleFonts)).toBe('<div>not svg</div>');
+    expect(embedWallPrintFontsInSvg(rawSvg, [{ family: '  ', weight: 400, woff2Base64: 'd09GMg==' }])).toBe(
+      rawSvg
+    );
+    const sanitized = buildEmbeddedFontFaceCss([
+      { family: "News<reader>';{}", weight: 'abc', woff2Base64: 'd09GMg==!@#' },
+    ]);
+    expect(sanitized).toContain("font-family:'Newsreader';");
+    expect(sanitized).toContain('font-weight:400;');
+    expect(sanitized).toContain('data:font/woff2;base64,d09GMg==');
   });
 });
