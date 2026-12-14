@@ -57,6 +57,7 @@ const STRIPPED_NEXT_PARAMS = [
   'email',
   'error',
   'error_description',
+  'og',
 ] as const;
 
 const MAX_NEXT_PATH_LENGTH = 256;

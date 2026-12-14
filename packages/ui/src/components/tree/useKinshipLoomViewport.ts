@@ -1,6 +1,6 @@
 import type React from 'react';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { KinshipLoomLayout } from '../../lib/tree/kinshipLoomModel.js';
+import type { KinshipLoomLabelPlacement, KinshipLoomLayout } from '../../lib/tree/kinshipLoomModel.js';
 import {
   computeEffectiveHitRadius,
   computePinchDistance,
@@ -33,10 +33,19 @@ export interface KinshipLoomViewportState {
 export function useKinshipLoomViewport(params: {
   readonly layout: KinshipLoomLayout;
   readonly selectedPersonId: string | null;
+  readonly focusedPersonId?: string | null;
+  readonly labelPlacementsRef?: React.RefObject<ReadonlyMap<string, KinshipLoomLabelPlacement>>;
   readonly scrollWrapRef: React.RefObject<HTMLDivElement | null>;
   readonly svgRef: React.RefObject<SVGSVGElement | null>;
 }): KinshipLoomViewportState {
-  const { layout, selectedPersonId, scrollWrapRef, svgRef } = params;
+  const {
+    layout,
+    selectedPersonId,
+    focusedPersonId = null,
+    labelPlacementsRef,
+    scrollWrapRef,
+    svgRef,
+  } = params;
   const [zoomMode, setZoomMode] = useState<LoomZoomMode>(getInitialLoomZoomMode);
   const [zoomScale, setZoomScale] = useState<number>(1);
   const [isCompactViewport, setIsCompactViewport] = useState<boolean>(getIsCompactLoomViewport);
@@ -82,6 +91,8 @@ export function useKinshipLoomViewport(params: {
   useEffect(() => {
     scrollSelectedLoomNodeIntoView({
       selectedPersonId,
+      focusedPersonId,
+      labelPlacements: labelPlacementsRef?.current,
       wrap: scrollWrapRef.current,
       svg: svgRef.current,
       nodes: layout.nodes,
@@ -89,7 +100,17 @@ export function useKinshipLoomViewport(params: {
       layoutHeight: layout.height,
       zoomScale,
     });
-  }, [selectedPersonId, layout.nodes, layout.width, layout.height, zoomScale, scrollWrapRef, svgRef]);
+  }, [
+    selectedPersonId,
+    focusedPersonId,
+    labelPlacementsRef,
+    layout.nodes,
+    layout.width,
+    layout.height,
+    zoomScale,
+    scrollWrapRef,
+    svgRef,
+  ]);
 
   const handleZoomIn = useCallback(() => {
     setZoomMode('custom');

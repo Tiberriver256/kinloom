@@ -51,6 +51,17 @@ export function useTreePageActions({
   const prevAnchorIdRef = useRef<string | null>(null);
   const lastFitKeyRef = useRef<string | null>(null);
   const lastFocusedNodeRef = useRef<Element | null>(null);
+  const searchParamsRef = useRef<URLSearchParams>(searchParams);
+  const surfaceRef = useRef(state.surface);
+  const expandedUnionIdsRef = useRef<ReadonlySet<string>>(state.expandedUnionIds);
+  const onboardingRef = useRef<OnboardingContextValue | null>(onboarding);
+
+  useLayoutEffect(() => {
+    searchParamsRef.current = searchParams;
+    surfaceRef.current = state.surface;
+    expandedUnionIdsRef.current = state.expandedUnionIds;
+    onboardingRef.current = onboarding;
+  }, [searchParams, state.surface, state.expandedUnionIds, onboarding]);
 
   useEffect(() => {
     document.documentElement.classList.toggle(
@@ -64,7 +75,7 @@ export function useTreePageActions({
 
   const handleClearFocus = useCallback((): void => {
     appliedFocusSlugRef.current = null;
-    pendingUrlFocusClearRef.current = Boolean(searchParams.get('focus')?.trim());
+    pendingUrlFocusClearRef.current = Boolean(searchParamsRef.current.get('focus')?.trim());
     state.setSelectedPersonId(null);
     state.commitTreeSearchParams({ focusSlug: null });
     setDrawerFocusRequestSeq(0);
@@ -74,7 +85,7 @@ export function useTreePageActions({
       (prev as HTMLElement).focus();
     }
     lastFocusedNodeRef.current = null;
-  }, [searchParams, state.setSelectedPersonId, state.commitTreeSearchParams]);
+  }, [state.setSelectedPersonId, state.commitTreeSearchParams]);
 
   useEffect(() => {
     if (!state.selectedPersonId || createPersonOpen || wallPrintOpen) {
@@ -85,24 +96,24 @@ export function useTreePageActions({
 
   const handleToggleUnionSiblings = useCallback(
     (unionId: string): void => {
-      const isExpanded = state.expandedUnionIds.has(unionId);
+      const wasExpanded = expandedUnionIdsRef.current.has(unionId);
       state.setExpandedUnionIds((prev) => {
         const next = new Set(prev);
-        if (isExpanded) {
+        if (next.has(unionId)) {
           next.delete(unionId);
         } else {
           next.add(unionId);
         }
         return next;
       });
-      setLiveAnnouncement(isExpanded ? 'Collapsed sibling group.' : 'Expanded sibling group.');
+      setLiveAnnouncement(wasExpanded ? 'Collapsed sibling group.' : 'Expanded sibling group.');
     },
-    [state.expandedUnionIds, state.setExpandedUnionIds]
+    [state.setExpandedUnionIds]
   );
 
   const handleSelectPerson = useCallback(
     (person: Person, fromKeyboard = false): void => {
-      if (state.surface === 'diagram' && !fromKeyboard && didDragMoveRef.current) {
+      if (surfaceRef.current === 'diagram' && !fromKeyboard && didDragMoveRef.current) {
         return;
       }
       if (typeof document !== 'undefined' && document.activeElement) {
@@ -115,7 +126,7 @@ export function useTreePageActions({
         state.commitTreeSearchParams({ focusSlug: person.slug });
       } else {
         appliedFocusSlugRef.current = null;
-        pendingUrlFocusClearRef.current = Boolean(searchParams.get('focus')?.trim());
+        pendingUrlFocusClearRef.current = Boolean(searchParamsRef.current.get('focus')?.trim());
         state.commitTreeSearchParams({ focusSlug: null });
       }
       if (fromKeyboard) {
@@ -123,17 +134,10 @@ export function useTreePageActions({
       } else {
         setDrawerFocusRequestSeq(0);
       }
-      onboarding?.recordSignal('tree_focus');
+      onboardingRef.current?.recordSignal('tree_focus');
       setLiveAnnouncement(`Focused ${person.full_name} and traced direct lineage.`);
     },
-    [
-      searchParams,
-      state.surface,
-      state.setSelectedPersonId,
-      state.commitTreeSearchParams,
-      didDragMoveRef,
-      onboarding,
-    ]
+    [state.setSelectedPersonId, state.commitTreeSearchParams, didDragMoveRef]
   );
 
   const handleFocusAndCenterPerson = useCallback(

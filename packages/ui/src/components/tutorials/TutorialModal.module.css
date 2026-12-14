@@ -444,6 +444,10 @@
 }
 
 .tutorial-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
   min-height: var(--control-height-md);
   padding: 6px 13px;
   border: var(--border-width-thin) solid var(--border-control);

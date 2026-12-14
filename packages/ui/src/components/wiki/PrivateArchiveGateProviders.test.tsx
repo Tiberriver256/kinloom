@@ -4,6 +4,7 @@ import type React from 'react';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { describe, expect, it, vi } from 'vitest';
+import { StaticDemoDataSource } from '../../adapters/staticDemoDataSource.js';
 import { ArchiveDataProvider } from '../../context/ArchiveDataContext.js';
 import { PrivateArchiveGate } from './PrivateArchiveGate.js';
 import { SignInModal } from './SignInModal.js';
@@ -54,15 +55,6 @@ function createSelfHostedDataSource(
   };
 }
 
-function createStaticPreviewDataSource(): ArchiveDataSource {
-  return {
-    loadArchive: vi.fn(async () => {
-      throw new Error('Not needed in unit test');
-    }),
-    loadReadings: vi.fn(async () => null),
-  };
-}
-
 async function renderWithProvider(
   element: React.ReactElement,
   dataSource: ArchiveDataSource,
@@ -97,7 +89,6 @@ async function renderWithProvider(
     );
   });
 
-  // Flush microtasks (e.g. getSession / invite preview promises)
   await act(async () => {
     await new Promise((resolve) => setTimeout(resolve, 10));
   });
@@ -198,7 +189,7 @@ describe('PrivateArchiveGate and SignInModal provider capability gating', () => 
     }
   });
 
-  it('renders SignInModal cleanly for Google-only invite, unconfigured self-hosted, and read-only static preview', async () => {
+  it('renders SignInModal cleanly for Google-only invite, unconfigured self-hosted, and real StaticDemoDataSource preview', async () => {
     const googleOnly: ArchiveAuthProviders = { google: true, magicLink: false };
     const modalGoogle = await renderWithProvider(
       <SignInModal open onClose={() => {}} inviteLabel="Cousin Pass" />,
@@ -217,13 +208,19 @@ describe('PrivateArchiveGate and SignInModal provider capability gating', () => 
     }
 
     const noProviders: ArchiveAuthProviders = { google: false, magicLink: false };
+    // Real StaticDemoDataSource implements getSession() and must still be classified as read-only preview.
+    const staticSource = new StaticDemoDataSource(
+      '/',
+      vi.fn(async () => new Response('{}', { status: 404 }))
+    );
     const modalStatic = await renderWithProvider(
       <SignInModal open onClose={() => {}} />,
-      createStaticPreviewDataSource(),
+      staticSource,
       noProviders
     );
     try {
       expect(modalStatic.container.textContent).toContain('read-only archive preview');
+      expect(modalStatic.container.textContent).not.toContain('ask the archive owner to configure');
     } finally {
       await modalStatic.unmount();
     }

@@ -7,9 +7,12 @@ import { CloudflareEmailSender } from './cloudflareEmailSender.js';
 import { RESEND_EMAILS_ENDPOINT, ResendEmailSender } from './resendEmailSender.js';
 
 describe('ResendEmailSender', () => {
-  it('sends magic-link email to hardcoded Resend endpoint with RFC 2047 encoding and CRLF sanitization', async () => {
+  it('sends magic-link email to hardcoded Resend endpoint with RFC 2047 encoding, timeout signal, and CRLF sanitization', async () => {
     const calls: Array<{ url: string; init: RequestInit | undefined }> = [];
-    const fetchImpl: typeof fetch = vi.fn(async (input, init) => {
+    const fetchImpl: typeof fetch = vi.fn(async function (this: unknown, input, init) {
+      if (this instanceof ResendEmailSender) {
+        throw new TypeError('Illegal invocation');
+      }
       const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
       calls.push({ url, init });
       return new Response(JSON.stringify({ id: 're_msg_001' }), {
@@ -37,6 +40,7 @@ describe('ResendEmailSender', () => {
     expect(calls).toHaveLength(1);
     expect(calls[0]!.url).toBe(RESEND_EMAILS_ENDPOINT);
     expect(calls[0]!.init?.method).toBe('POST');
+    expect(calls[0]!.init?.signal).toBeInstanceOf(AbortSignal);
 
     const headers = calls[0]!.init?.headers as Record<string, string>;
     expect(headers['Authorization']).toBe('Bearer re_test_secret_12345678');
@@ -58,6 +62,36 @@ describe('ResendEmailSender', () => {
     expect(body.html).toContain('https://archive.example/api/auth/magic-link/verify?token=tok_secret_999');
     expect(body.text).toContain('https://archive.example/api/auth/magic-link/verify?token=tok_secret_999');
     expect(body.headers).toEqual({ 'Auto-Submitted': 'auto-generated' });
+  });
+
+  it('invokes globalThis.fetch with global receiver when fetchImpl is omitted (Cloudflare Workers safety)', async () => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async function (this: unknown) {
+      if (this !== globalThis) {
+        throw new TypeError('Illegal invocation');
+      }
+      return new Response(JSON.stringify({ id: 're_global_1' }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      });
+    });
+
+    try {
+      const sender = new ResendEmailSender({
+        apiKey: 're_test_global_12345678',
+        fromEmail: 'noreply@archive.example',
+      });
+      const res = await sender.sendEmail({
+        to: 'cousin@example.org',
+        from: 'noreply@archive.example',
+        subject: 'Hello',
+        html: '<p>Hello</p>',
+        text: 'Hello',
+      });
+      expect(res).toEqual({ messageId: 're_global_1' });
+      expect(fetchSpy).toHaveBeenCalledTimes(1);
+    } finally {
+      fetchSpy.mockRestore();
+    }
   });
 
   it('sends transactional email with reply_to, custom headers, Idempotency-Key, and returns messageId', async () => {
@@ -197,7 +231,7 @@ describe('ResendEmailSender', () => {
 
       const sender500 = new ResendEmailSender({
         apiKey,
-        fetchImpl: async () => new Response('Internal error ' + 'x'.repeat(400), { status: 500 }),
+        fetchImpl: async () => new Response(`Internal error ${'x'.repeat(400)}`, { status: 500 }),
       });
       await expect(
         sender500.sendEmail({

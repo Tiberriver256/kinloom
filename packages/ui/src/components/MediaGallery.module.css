@@ -212,7 +212,7 @@ button.person-media-show-all-btn:focus-visible {
 /* Contact Wall Grid */
 .person-media-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(156px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(156px, 100%), 1fr));
   gap: 18px 14px;
   align-items: start;
 }
@@ -228,6 +228,10 @@ button.person-media-show-all-btn:focus-visible {
   display: flex;
   flex-direction: column;
   gap: 7px;
+  min-width: 0;
+  width: 100%;
+  max-width: 100%;
+  box-sizing: border-box;
   padding: 0;
   background: transparent;
   border: none;
@@ -281,9 +285,14 @@ button.person-media-show-all-btn:focus-visible {
 
 .person-media-card-meta {
   display: flex;
+  flex-wrap: wrap;
   align-items: baseline;
   justify-content: space-between;
-  gap: 6px;
+  row-gap: 2px;
+  column-gap: 6px;
+  min-width: 0;
+  width: 100%;
+  max-width: 100%;
   font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
   font-size: var(--text-2xs);
@@ -292,13 +301,17 @@ button.person-media-show-all-btn:focus-visible {
 }
 
 .person-media-kind-kicker {
+  min-width: 0;
+  overflow-wrap: anywhere;
   text-transform: uppercase;
   letter-spacing: 0.05em;
   font-weight: 600;
 }
 
 .person-media-year {
-  white-space: nowrap;
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
 }
 
 .media-kind-badge {
@@ -332,6 +345,9 @@ button.person-media-show-all-btn:focus-visible {
 }
 
 .person-media-caption {
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
   font-family: var(--font-serif);
   font-size: var(--text-xs);
   font-style: italic;

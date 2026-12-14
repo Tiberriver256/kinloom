@@ -109,7 +109,7 @@ Kinloom validates `kinloom.config.yaml` against `KinloomSiteConfigSchema` (`pack
 | `brand.markSvg` | `string` | Optional | Path to a custom SVG mark embedded by `kinloom brandkit`. |
 | `brand.vignetteImage` | `string` | Optional | Path to an archival vignette image for split-layout Open Graph cards. |
 | `brand.showFooterCredit` | `boolean` | Default `true` | Controls whether `site.footerCredit` renders in the footer. |
-| `brand.dynamicOg` | `boolean` | Default `false` | Enables on-demand `1200x630` PNG Open Graph cards at `/og/site.png`, `/og/person/:id.png` (confirmed-deceased people with embedded portraits), `/og/place/:id.png`, `/og/tree.png`, `/og/map.png`, and `/og/kinship.png`, plus HTML `<head>` meta rewriting. On Cloudflare Workers, pass `ogImageRasterizer: createResvgOgImageRasterizer()` from `@kinloom/worker/og-resvg` (otherwise dynamic routes fall back to `/og-default.png`). On `private` archives, `/og/site.png` remains public while unauthenticated requests to entity or view cards return HTTP `403` with `cache-control: private, no-store` and HTML `<head>` emits generic site metadata. |
+| `brand.dynamicOg` | `boolean` | Default `false` | Enables on-demand `1200x630` PNG Open Graph cards at `/og/site.png`, `/og/person/:id.png` (confirmed-deceased people with embedded portraits), `/og/place/:id.png`, `/og/tree.png`, `/og/map.png`, `/og/kinship.png`, and `/og/books.png`, plus HTML `<head>` meta rewriting. On Cloudflare Workers, pass `ogImageRasterizer: createResvgOgImageRasterizer()` from `@kinloom/worker/og-resvg` (otherwise dynamic routes fall back to `/og-default.png`). On `private` archives, `/og/site.png` remains public while unauthenticated requests to entity or view cards return HTTP `403` with `cache-control: private, no-store` and HTML `<head>` emits generic site metadata. |
 
 ### Lineage, map, and timeline keys
 
@@ -278,10 +278,10 @@ To integrate another email provider, implement the `EmailSender` interface from 
 
 When neither `options.emailSender`, `RESEND_API_KEY`, nor `SEND_EMAIL` is configured, `GET /api/auth/me` returns `authProviders.magicLink: false`, `GET /api/admin/system` reports `auth_methods.magic_link: false`, and the sign-in gate hides the email form.
 
-<!-- kinloom-section id=dynamic-og-worker-rasterizer kind=configuration keywords=dynamicOg,og-resvg,wasm,resvg,open-graph,png,bundle-size,workers -->
+<!-- kinloom-section id=dynamic-og-worker-rasterizer kind=configuration keywords=dynamicOg,og-resvg,wasm,resvg,open-graph,png,bundle-size,workers,self-update,variants -->
 ## Enable dynamic Open Graph PNG cards on Cloudflare Workers
 
-The default `@kinloom/worker` entrypoint excludes `@resvg/resvg-wasm` (~2.4 MiB raw / ~0.91 MiB gzipped) and embedded TrueType fonts (~220 KiB raw / ~114 KiB gzipped) so archives with `brand.dynamicOg: false` stay lean (~0.26 MiB gzipped total). When `ogImageRasterizer` is omitted, dynamic `/og/*.png` routes fall back to `/og-default.png`.
+The default `@kinloom/worker` entrypoint and standard release artifact (`kinloom-worker-vX.Y.Z.mjs`) exclude `@resvg/resvg-wasm` (~2.4 MiB raw / ~0.91 MiB gzipped) and embedded TrueType fonts (~220 KiB raw / ~114 KiB gzipped) so archives with `brand.dynamicOg: false` stay lean (~0.26 MiB gzipped total). When `ogImageRasterizer` is omitted, `/og/*.png` routes fall back to `/og-default.png` and include the `x-kinloom-og-fallback: missing-rasterizer` response header.
 
 To enable on-demand `1200x630` PNG rasterization on Cloudflare Workers, set `brand.dynamicOg: true` in `kinloom.config.yaml` and wire the opt-in `@kinloom/worker/og-resvg` subpath export in `src/worker.ts`:
 
@@ -306,7 +306,26 @@ export default createCloudflareWorker({
 });
 ```
 
-`@kinloom/worker/og-resvg` statically imports `@resvg/resvg-wasm/index_bg.wasm` as a pre-compiled `WebAssembly.Module` for Wrangler and Miniflare (`workerd`) with zero Node.js filesystem dependencies. The opt-in Worker bundle totals ~1.28 MiB gzipped (within the 3 MiB Cloudflare Workers Free Tier compressed upload limit). Public cards are cached by archive revision and brand hash in Cloudflare `caches.default` and R2 (`compiled/og/`), while uncached WASM rasterization can exceed the Free Tier 10 ms CPU limit, so Cloudflare Workers Paid is recommended when enabling `brand.dynamicOg: true`.
+`@kinloom/worker/og-resvg` statically imports `@resvg/resvg-wasm/index_bg.wasm` as a pre-compiled `WebAssembly.Module` for Wrangler and Miniflare (`workerd`) with zero Node.js filesystem dependencies. Each GitHub Release publishes both the `standard` (`kinloom-worker-vX.Y.Z.mjs`) and `dynamic-og` (`kinloom-worker-dynamic-og-vX.Y.Z.mjs` plus `kinloom-resvg-vX.Y.Z.wasm`) variants. During Admin Panel or scheduled self-updates, `CloudflareWorkersSelfUpdateAdapter` selects the `dynamic-og` variant automatically when `brand.dynamicOg: true` is active, refuses to downgrade to the standard variant if a release omits `dynamic-og` metadata, and switches back to the standard variant if `brand.dynamicOg` is later set to `false`.
+
+The `dynamic-og` Worker bundle totals ~1.28 MiB gzipped (within the 3 MiB Cloudflare Workers Free Tier compressed upload limit). Public cards are cached by archive revision and brand hash in Cloudflare `caches.default` and R2 (`compiled/og/`), while uncached WASM rasterization can exceed the Free Tier 10 ms CPU limit, so Cloudflare Workers Paid is recommended when enabling `brand.dynamicOg: true`.
+
+<!-- kinloom-section id=static-prerender-config kind=configuration keywords=prerender-static,base-url,canonical-origin,github-pages,subpath,open-graph -->
+## Configure static pre-rendering and GitHub Pages subpaths
+
+Static GitHub Pages archives use `kinloom prerender-static` after `vite build` to rewrite route `<head>` tags (`<title>`, `<meta name="description">`, Open Graph, and Twitter tags) and rasterize `1200x630` PNG preview cards under `dist/og/`.
+
+| Flag or variable | Default | Description |
+| --- | --- | --- |
+| `--dist <dir>` | `dist` | Built Vite output directory containing `index.html`. |
+| `--data <dir>` | Auto-detect `dist/data/archive.json` or `./data` | YAML data directory compiled in `public` mode via `compileArchive` and `applyPrivacyFilter`. |
+| `--config <path>` | Auto-detect `./kinloom.config.yaml` or `<data>/kinloom.config.yaml` | Archive configuration file supplying site title, brand colors, privacy cutoff, and optional `site.canonicalUrl`. |
+| `--base-url <path>` / `VITE_BASE_PATH` | `site.canonicalUrl` path or `/` | Deployment base path normalized with leading and trailing slashes (for example, `/` or `/kinloom/`) without duplicate slashes. |
+| `--canonical-origin <url>` / `VITE_CANONICAL_ORIGIN` | `site.canonicalUrl` origin | Public `http://` or `https://` origin used to emit absolute `og:url` and `og:image` tags. |
+| `--reference-year <year>` | `privacy.referenceYear` or current UTC year | Reference year used to evaluate living-person cutoff rules. |
+| `--json` | Off | Prints structured JSON counts for CI verification scripts. |
+
+When `site.canonicalUrl` is set in `kinloom.config.yaml` (for example, `https://archive.example.com/kinloom`), `kinloom prerender-static` derives both the default origin and base path automatically unless overridden by `--canonical-origin`, `--base-url`, `VITE_CANONICAL_ORIGIN`, or `VITE_BASE_PATH`.
 
 <!-- kinloom-section id=optional-plugins-and-settings kind=configuration keywords=plugins,observability,plugin-settings,open-finance,book-publishing,recipes,audio,pronunciation,mcp,webmcp,ai-assistants -->
 ## Enable optional built-in plugins and runtime settings

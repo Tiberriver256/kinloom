@@ -202,6 +202,16 @@ export function isMissingChangesetSchemaError(error: unknown): boolean {
   });
 }
 
+export function isMissingMediaUrlReferencesSchemaError(error: unknown): boolean {
+  return extractErrorMessages(error).some((text) => {
+    const lower = text.toLowerCase();
+    return (
+      lower.includes('no such table') &&
+      (lower.includes('media_url_references') || lower.includes('media_url_references_meta'))
+    );
+  });
+}
+
 const TRANSIENT_SQLITE_LOCK_TOKENS: readonly string[] = [
   'SQLITE_BUSY',
   'SQLITE_LOCKED',

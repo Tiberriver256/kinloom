@@ -44,8 +44,10 @@ import {
   createWebhookSiteUpdateDeployHook,
   resolveCloudflareWorkersCredentials,
   resolveSiteUpdateDeployHookUrl,
+  type SigstoreTrustedRoot,
 } from './adapters/cloudflareWorkersSelfUpdate.js';
 import { ensureD1SchemaBootstrapped } from './adapters/d1/autoBootstrap.js';
+import { backfillMediaUrlReferences } from './adapters/d1/mediaUrlReferences.js';
 import {
   loadSiteRuntimeConfig,
   type PersistedWorkerRuntimeOptions,
@@ -70,7 +72,7 @@ import type {
   ScheduledController,
 } from './types.js';
 
-export const KINLOOM_WORKER_VERSION = '0.156.0';
+export const KINLOOM_WORKER_VERSION = '0.157.0';
 
 export const BUILTIN_SERVER_PLUGIN_IDS: readonly string[] = [
   BOOK_PUBLISHING_PLUGIN_ID,
@@ -332,6 +334,11 @@ export {
   ensureD1SchemaBootstrapped,
 } from './adapters/d1/autoBootstrap.js';
 export {
+  type BackfillMediaUrlReferencesOptions,
+  type BackfillMediaUrlReferencesResult,
+  backfillMediaUrlReferences,
+} from './adapters/d1/mediaUrlReferences.js';
+export {
   ensureSiteUpdateCheckpointsWorkerVersionColumn,
   loadSiteRuntimeConfig,
   type PersistedSiteRuntimeRecord,
@@ -437,6 +444,7 @@ export interface CreateCloudflareWorkerOptions {
   siteUpdateFetch?: typeof fetch;
   siteUpdateReleaseRepo?: string;
   siteUpdateHealthOrigin?: string;
+  siteUpdateProvenanceTrustedRoot?: SigstoreTrustedRoot;
   onPluginError?: (pluginId: string, error: unknown) => void;
   buildCommitSha?: string;
   buildTimestamp?: string;
@@ -574,6 +582,7 @@ export function createCloudflareWorker(
       enabledBuiltinPluginIds,
       hasCustomServerPlugins: customServerPluginIds.length > 0,
       customServerPluginIds,
+      hasOgImageRasterizer: Boolean(options.ogImageRasterizer),
       compatibilityDate: compatDate,
       ...(resolvedOrigin ? { siteOrigin: resolvedOrigin } : {}),
     };
@@ -677,6 +686,9 @@ export function createCloudflareWorker(
               : {}),
             ...(compatDate !== undefined ? { compatibilityDate: compatDate } : {}),
             ...(options.siteUpdateFetch !== undefined ? { fetchImpl: options.siteUpdateFetch } : {}),
+            ...(options.siteUpdateProvenanceTrustedRoot !== undefined
+              ? { provenanceTrustedRoot: options.siteUpdateProvenanceTrustedRoot }
+              : {}),
           })
         : undefined;
 
@@ -848,6 +860,14 @@ export function createCloudflareWorker(
         d1Bootstrapped = true;
       }
       const clock = options.clock ?? new SystemClock();
+      try {
+        await backfillMediaUrlReferences(env.DB, {
+          maxBatches: 10,
+          nowIso: clock.nowIso(),
+        });
+      } catch {
+        // Non-fatal: pre-0015 schemas without media_url_references fall back safely to legacy lookup.
+      }
       await ensureRuntimeConfigSavedOnce(env, clock);
       const persistedRuntime =
         !options.siteUpdateHealthOrigin && !env.SITE_ORIGIN ? await loadSiteRuntimeConfig(env.DB) : null;

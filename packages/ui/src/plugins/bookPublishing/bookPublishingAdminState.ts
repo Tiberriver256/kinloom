@@ -5,11 +5,22 @@ import {
   type UiBookEdition,
   type UiBookPaperStock,
   type UiBookShippingAddress,
+  type UiBookShippingFieldKey,
   type UiBookShippingLevel,
   type UiBookStatusResponse,
   type UiBookTrimPresetId,
-  validateUiShippingAddress,
+  validateUiShippingAddressFields,
 } from '../../lib/bookPublishingModel.js';
+import {
+  type FieldErrorMap,
+  getFirstFieldError,
+  type MutableFieldErrorMap,
+} from '../../lib/formValidation.js';
+
+export type BookPublishingFieldKey =
+  | 'confirmPrivateLiving'
+  | 'confirmProductionOrder'
+  | UiBookShippingFieldKey;
 
 export type ActionFeedback =
   | { readonly kind: 'idle' }
@@ -198,26 +209,60 @@ export function buildShippingAddress(shipping: ShippingFormState): UiBookShippin
   };
 }
 
+export function validateCompilePreconditions(specForm: BookSpecFormState):
+  | { readonly ok: true }
+  | {
+      readonly ok: false;
+      readonly error: string;
+      readonly fieldErrors: FieldErrorMap<BookPublishingFieldKey>;
+    } {
+  if (specForm.edition === 'private' && !specForm.confirmPrivateLiving) {
+    const message = 'Confirm the Private Family Edition living-relatives notice before compiling.';
+    return { ok: false, error: message, fieldErrors: { confirmPrivateLiving: message } };
+  }
+  return { ok: true };
+}
+
+export function validateEstimatePreconditions(shipping: ShippingFormState):
+  | { readonly ok: true; readonly address: UiBookShippingAddress }
+  | {
+      readonly ok: false;
+      readonly error: string;
+      readonly fieldErrors: FieldErrorMap<BookPublishingFieldKey>;
+    } {
+  const address = buildShippingAddress(shipping);
+  const fieldErrors = validateUiShippingAddressFields(address);
+  const firstError = getFirstFieldError(fieldErrors);
+  if (firstError) {
+    return { ok: false, error: firstError, fieldErrors };
+  }
+  return { ok: true, address };
+}
+
 export function validateSubmitJobPreconditions(
   specForm: BookSpecFormState,
   shipping: ShippingFormState,
   isProductionMode: boolean
 ):
   | { readonly ok: true; readonly address: UiBookShippingAddress }
-  | { readonly ok: false; readonly error: string } {
+  | {
+      readonly ok: false;
+      readonly error: string;
+      readonly fieldErrors: FieldErrorMap<BookPublishingFieldKey>;
+    } {
+  const fieldErrors: MutableFieldErrorMap<BookPublishingFieldKey> = {};
   if (specForm.edition === 'private' && !specForm.confirmPrivateLiving) {
-    return { ok: false, error: 'Confirm the Private Family Edition notice before submitting.' };
+    fieldErrors.confirmPrivateLiving = 'Confirm the Private Family Edition notice before submitting.';
   }
   if (isProductionMode && !shipping.confirmProductionOrder) {
-    return {
-      ok: false,
-      error: 'Confirm the paid production print order checkbox before submitting.',
-    };
+    fieldErrors.confirmProductionOrder =
+      'Confirm the paid production print order checkbox before submitting.';
   }
   const address = buildShippingAddress(shipping);
-  const validationErr = validateUiShippingAddress(address);
-  if (validationErr) {
-    return { ok: false, error: validationErr };
+  Object.assign(fieldErrors, validateUiShippingAddressFields(address));
+  const firstError = getFirstFieldError(fieldErrors);
+  if (firstError) {
+    return { ok: false, error: firstError, fieldErrors };
   }
   return { ok: true, address };
 }

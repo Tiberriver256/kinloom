@@ -102,6 +102,10 @@
   color: var(--text-secondary);
 }
 
+.archival-tab-panel[hidden] {
+  display: none;
+}
+
 /* Tag pill */
 .archival-tag-pill {
   display: inline-flex;
@@ -148,8 +152,8 @@ button.archival-tag-pill:focus-visible,
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-inline-size: 20px;
-  min-block-size: 20px;
+  min-inline-size: var(--control-height-min-pointer);
+  min-block-size: var(--control-height-min-pointer);
   padding: 0 2px;
   border: none;
   background: transparent;

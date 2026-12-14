@@ -49,6 +49,19 @@ export const SiteUpdateReleaseInfoSchema = z.object({
     .nullable()
     .optional(),
   migrations_url: z.string().url().nullable().optional(),
+  dynamic_og_bundle_url: z.string().url().nullable().optional(),
+  dynamic_og_sha256: z
+    .string()
+    .regex(/^[a-f0-9]{64}$/)
+    .nullable()
+    .optional(),
+  dynamic_og_wasm_url: z.string().url().nullable().optional(),
+  dynamic_og_wasm_sha256: z
+    .string()
+    .regex(/^[a-f0-9]{64}$/)
+    .nullable()
+    .optional(),
+  dynamic_og_wasm_module_name: z.string().min(1).nullable().optional(),
   requires_migrations: z.array(z.string().min(1)).default([]),
   breaking_notes: z.string().nullable().default(null),
 });
@@ -252,6 +265,8 @@ export interface ReleaseSafetyVerificationInput {
   readonly allowedOrigins?: readonly string[];
   readonly expectedSha256?: string | null;
   readonly expectedSpaAssetsSha256?: string | null;
+  readonly expectedDynamicOgSha256?: string | null;
+  readonly expectedDynamicOgWasmSha256?: string | null;
 }
 
 export interface ReleaseSafetyVerificationResult {
@@ -285,6 +300,8 @@ export function verifyReleaseSafety(input: ReleaseSafetyVerificationInput): Rele
     ['bundle URL', input.release.bundle_url ?? null],
     ['SPA assets URL', input.release.spa_assets_url ?? null],
     ['migrations URL', input.release.migrations_url ?? null],
+    ['dynamic-OG bundle URL', input.release.dynamic_og_bundle_url ?? null],
+    ['dynamic-OG WASM URL', input.release.dynamic_og_wasm_url ?? null],
   ] as const) {
     if (!rawUrl) continue;
     try {
@@ -331,6 +348,30 @@ export function verifyReleaseSafety(input: ReleaseSafetyVerificationInput): Rele
     spaSha256.toLowerCase() !== input.expectedSpaAssetsSha256.toLowerCase()
   ) {
     reasons.push('Release SPA assets SHA-256 checksum mismatch.');
+  }
+
+  const dynamicOgSha256 = input.release.dynamic_og_sha256 ?? null;
+  if (dynamicOgSha256 !== null && !/^[a-f0-9]{64}$/.test(dynamicOgSha256)) {
+    reasons.push('Release dynamic-OG bundle SHA-256 digest is malformed.');
+  }
+  if (
+    input.expectedDynamicOgSha256 &&
+    dynamicOgSha256 &&
+    dynamicOgSha256.toLowerCase() !== input.expectedDynamicOgSha256.toLowerCase()
+  ) {
+    reasons.push('Release dynamic-OG bundle SHA-256 checksum mismatch.');
+  }
+
+  const dynamicOgWasmSha256 = input.release.dynamic_og_wasm_sha256 ?? null;
+  if (dynamicOgWasmSha256 !== null && !/^[a-f0-9]{64}$/.test(dynamicOgWasmSha256)) {
+    reasons.push('Release dynamic-OG WASM SHA-256 digest is malformed.');
+  }
+  if (
+    input.expectedDynamicOgWasmSha256 &&
+    dynamicOgWasmSha256 &&
+    dynamicOgWasmSha256.toLowerCase() !== input.expectedDynamicOgWasmSha256.toLowerCase()
+  ) {
+    reasons.push('Release dynamic-OG WASM SHA-256 checksum mismatch.');
   }
 
   return { ok: reasons.length === 0, reasons };

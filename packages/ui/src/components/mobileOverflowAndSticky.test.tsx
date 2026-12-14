@@ -458,7 +458,9 @@ describe('WCAG 2.2 AA mobile touch targets, WCAG 1.4.12 text-spacing, and horizo
     expect(readCssBlock(placeMobile, '.place-breadcrumb a {')).toContain(
       'min-height: var(--control-height-touch);'
     );
-    expect(readCssBlock(placeMobile, '.place-scope-bar {')).toContain('flex-wrap: nowrap;');
+    const placeScopeRule = readCssBlock(placeMobile, '.place-scope-bar {');
+    expect(placeScopeRule).toContain('flex-wrap: wrap;');
+    expect(placeScopeRule).toContain('max-width: 100%;');
 
     const timeCss = readFileSync(resolve(UI_SRC, 'pages/TimePage.module.css'), 'utf8');
     const timeMobile = timeCss.slice(timeCss.lastIndexOf('@media (max-width: 768px)'));

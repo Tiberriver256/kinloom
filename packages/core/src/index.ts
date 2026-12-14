@@ -49,6 +49,8 @@ export * from './machines/index.js';
 export * from './mcpToolNames.js';
 export * from './onboardingHelpers.js';
 export * from './patchArchive.js';
+export * from './podcast/extractEpisodes.js';
+export * from './podcast/serializeRss.js';
 // Archival Wall Prints Engine (5 Heirloom Plates)
 export * from './prints/index.js';
 // Living-Person Privacy Filter
@@ -65,6 +67,8 @@ export * from './schemas/adminDocs.js';
 export * from './schemas/changelogs.js';
 export * from './schemas/index.js';
 export * from './schemas/siteUpdates.js';
+// Shared SEO Sitemap, Canonical Link & XSS-Safe Schema.org JSON-LD Builders
+export * from './seo.js';
 // Specialty Stories Validator & Portable Compiler
 export * from './stories/compileStory.js';
 export * from './stories/validateStory.js';

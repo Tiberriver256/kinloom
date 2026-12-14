@@ -11,6 +11,8 @@ import {
 /** Hardcoded Resend single-email API endpoint (prevents SSRF). */
 export const RESEND_EMAILS_ENDPOINT = 'https://api.resend.com/emails';
 
+const DEFAULT_RESEND_TIMEOUT_MS = 15_000;
+
 const RESEND_RECIPIENT_REJECTION_PATTERNS = [
   /only send testing emails/i,
   /not_allowed/i,
@@ -25,6 +27,7 @@ export interface ResendEmailSenderOptions {
   readonly apiKey: string;
   readonly fromEmail?: string | undefined;
   readonly fetchImpl?: typeof fetch | undefined;
+  readonly timeoutMs?: number | undefined;
 }
 
 function formatResendFrom(from: string | SendEmailAddress): string {
@@ -88,13 +91,18 @@ export class ResendEmailSender implements EmailSender {
   readonly configured: boolean;
   private readonly apiKey: string;
   private readonly fromEmail: string;
-  private readonly fetchImpl: typeof fetch;
+  private readonly fetchImpl?: typeof fetch | undefined;
+  private readonly timeoutMs: number;
 
   constructor(options: ResendEmailSenderOptions) {
     this.apiKey = options.apiKey.trim();
     this.configured = this.apiKey.length > 0;
     this.fromEmail = sanitizeHeaderValue(options.fromEmail ?? DEFAULT_EMAIL_FROM) || DEFAULT_EMAIL_FROM;
-    this.fetchImpl = options.fetchImpl ?? fetch;
+    this.fetchImpl = options.fetchImpl;
+    this.timeoutMs =
+      typeof options.timeoutMs === 'number' && Number.isFinite(options.timeoutMs) && options.timeoutMs > 0
+        ? options.timeoutMs
+        : DEFAULT_RESEND_TIMEOUT_MS;
   }
 
   private async postEmail(params: {
@@ -137,13 +145,23 @@ export class ResendEmailSender implements EmailSender {
       requestHeaders['Idempotency-Key'] = sanitizedIdempotencyKey;
     }
 
+    const timeoutSignal =
+      typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function'
+        ? AbortSignal.timeout(this.timeoutMs)
+        : undefined;
+    const customFetch = this.fetchImpl;
+
     let response: Response;
     try {
-      response = await this.fetchImpl(RESEND_EMAILS_ENDPOINT, {
+      const requestInit: RequestInit = {
         method: 'POST',
         headers: requestHeaders,
         body: JSON.stringify(payload),
-      });
+        ...(timeoutSignal !== undefined ? { signal: timeoutSignal } : {}),
+      };
+      response = customFetch
+        ? await customFetch(RESEND_EMAILS_ENDPOINT, requestInit)
+        : await globalThis.fetch(RESEND_EMAILS_ENDPOINT, requestInit);
     } catch (error) {
       if (error instanceof KinloomHttpError) {
         throw error;

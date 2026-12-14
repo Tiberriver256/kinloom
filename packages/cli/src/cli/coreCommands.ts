@@ -105,6 +105,43 @@ export async function runBrandkit(rest: readonly string[], ctx: CliDispatchConte
   return EXIT_OK;
 }
 
+export async function runPrerenderStatic(
+  rest: readonly string[],
+  ctx: CliDispatchContext
+): Promise<CliExitCode> {
+  const { values } = safeParseArgs({
+    args: rest,
+    allowPositionals: false,
+    options: {
+      dist: { type: 'string' },
+      data: { type: 'string' },
+      config: { type: 'string' },
+      'base-url': { type: 'string' },
+      'canonical-origin': { type: 'string' },
+      'reference-year': { type: 'string' },
+      json: { type: 'boolean', default: false },
+    },
+  });
+  const { runPrerenderStaticCommand } = await import('../commands/prerenderStatic.js');
+  const result = await runPrerenderStaticCommand({
+    distDir: values.dist,
+    dataDir: values.data,
+    configPath: values.config,
+    baseUrl: values['base-url'],
+    canonicalOrigin: values['canonical-origin'],
+    referenceYear: parseOptionalPositiveInt(values['reference-year'], '--reference-year'),
+    cwd: ctx.cwd,
+  });
+  if (values.json) {
+    ctx.io.stdout(JSON.stringify(result, null, 2));
+    return EXIT_OK;
+  }
+  ctx.io.stdout(
+    `Pre-rendered ${result.htmlFilesWritten} HTML files and ${result.ogImagesWritten} OG PNG cards into ${result.distDir} (${result.personRoutesWritten} people, ${result.placeRoutesWritten} places, ${result.skippedLivingPeople} living skipped, ${result.vignetteFallbacks} vignette fallbacks; baseUrl=${result.baseUrl}).`
+  );
+  return EXIT_OK;
+}
+
 export async function runSliceGedcom(rest: readonly string[], ctx: CliDispatchContext): Promise<CliExitCode> {
   const { values } = safeParseArgs({
     args: rest,

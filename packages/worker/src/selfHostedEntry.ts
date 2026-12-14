@@ -1,6 +1,6 @@
 import { createGitHubActionsBookBackend } from '@kinloom/book-backend-github-actions';
 import { type Clock, type KinloomSiteConfig, parseKinloomConfig } from '@kinloom/core';
-import { hasScheduledPlugins, SystemClock } from '@kinloom/server';
+import { hasScheduledPlugins, type OgImageRasterizer, SystemClock } from '@kinloom/server';
 import {
   BOOK_PUBLISHING_PLUGIN_ID,
   BUILTIN_SERVER_PLUGIN_IDS,
@@ -33,6 +33,7 @@ export interface SelfHostedWorkerOverrides {
   readonly clock?: Clock;
   readonly siteUpdateFetch?: typeof fetch;
   readonly autoBootstrapD1?: boolean;
+  readonly ogImageRasterizer?: OgImageRasterizer;
 }
 
 /**
@@ -383,6 +384,15 @@ export async function ensureSelfHostedD1PluginMigrations(
   return ensureSelfHostedPluginMigrations(env.DB, plugins, clock);
 }
 
+async function hashSecretForFingerprint(value: string | undefined): Promise<string | null> {
+  const trimmed = value?.trim();
+  if (!trimmed) {
+    return null;
+  }
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(trimmed));
+  return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, '0')).join('');
+}
+
 /**
  * Creates a self-contained Cloudflare Worker ES module handler (`{ fetch, scheduled }`)
  * that dynamically loads `siteConfig` and enabled built-in plugins from `KINLOOM_SITE_CONFIG_JSON`,
@@ -399,11 +409,12 @@ export function createSelfHostedCloudflareWorker(
     readonly effectiveEnv: KinloomWorkerEnv;
   }> {
     const resolved = await resolveRuntimeConfiguration(env);
+    const resendApiKeyHash = await hashSecretForFingerprint(env.RESEND_API_KEY);
     const fingerprint = JSON.stringify({
       siteConfig: resolved.siteConfig,
       plugins: resolved.enabledPluginIds,
       webAnalytics: env.CF_WEB_ANALYTICS_TOKEN ?? null,
-      resendApiKey: env.RESEND_API_KEY?.trim() || null,
+      resendApiKeyHash,
       emailFrom: env.EMAIL_FROM?.trim() || null,
       hasSendEmailBinding: Boolean(env.SEND_EMAIL),
       hasResendWebhookSecret: Boolean(env.RESEND_WEBHOOK_SECRET?.trim()),
@@ -422,6 +433,9 @@ export function createSelfHostedCloudflareWorker(
         plugins: instantiateBuiltinServerPlugins(resolved.enabledPluginIds, resolved.effectiveEnv),
         autoBootstrapD1: overrides?.autoBootstrapD1 ?? true,
         skipRuntimeConfigPersistence: resolved.skipPersistence,
+        ...(resolved.siteConfig.brand?.dynamicOg && overrides?.ogImageRasterizer !== undefined
+          ? { ogImageRasterizer: overrides.ogImageRasterizer }
+          : {}),
         ...(overrides?.clock !== undefined ? { clock: overrides.clock } : {}),
         ...(overrides?.siteUpdateFetch !== undefined ? { siteUpdateFetch: overrides.siteUpdateFetch } : {}),
       });

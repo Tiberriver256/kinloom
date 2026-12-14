@@ -25,7 +25,7 @@ function resolveInviteIntroCopy(hasMagicLink: boolean, canSignInWithGoogle: bool
     return 'Sign in with Google to add stories, photos, and updates.';
   }
   if (hasMagicLink) {
-    return 'Enter your email below to receive a one-click sign-in link and add stories, photos, and updates.';
+    return 'Enter your email below to receive a one-time sign-in link and add stories, photos, and updates.';
   }
   return 'Ask the archive owner to configure email or Google sign-in if you need a family editor account.';
 }

@@ -10,12 +10,37 @@ import { useBookPublishingContext } from './BookPublishingContext.js';
 interface WidgetAvailabilityState {
   readonly available: boolean;
   readonly estimatedPages?: number | undefined;
+  readonly formats: readonly string[];
+  readonly edition?: 'public' | 'private' | undefined;
+}
+
+function formatFormatList(formats: readonly string[]): string {
+  if (formats.length === 0) {
+    return 'Portrait PDF, Landscape Monograph, and Kindle EPUB 3.0';
+  }
+  if (formats.length === 1) {
+    return formats[0] ?? 'Portrait PDF';
+  }
+  if (formats.length === 2) {
+    return `${formats[0]} and ${formats[1]}`;
+  }
+  return `${formats.slice(0, -1).join(', ')}, and ${formats[formats.length - 1]}`;
 }
 
 function resolvePrebuiltWidgetState(prebuilt: UiBookPrebuiltResponse | null): WidgetAvailabilityState | null {
   const artifacts = prebuilt?.manifest?.artifacts;
   if (!artifacts || artifacts.length === 0) {
     return null;
+  }
+  const formats: string[] = [];
+  if (artifacts.some((a) => a.format === 'portrait-pdf')) {
+    formats.push('Portrait PDF');
+  }
+  if (artifacts.some((a) => a.format === 'landscape-pdf')) {
+    formats.push('Landscape Monograph');
+  }
+  if (artifacts.some((a) => a.format === 'epub')) {
+    formats.push('Kindle EPUB 3.0');
   }
   const portraitPages = artifacts
     .filter((a) => a.format === 'portrait-pdf' && a.kind === 'interior' && typeof a.pageCount === 'number')
@@ -24,7 +49,12 @@ function resolvePrebuiltWidgetState(prebuilt: UiBookPrebuiltResponse | null): Wi
     .filter((a) => a.kind === 'interior' && typeof a.pageCount === 'number')
     .reduce((sum, a) => sum + (a.pageCount ?? 0), 0);
   const pages = portraitPages > 0 ? portraitPages : anyInteriorPages > 0 ? anyInteriorPages : undefined;
-  return { available: true, estimatedPages: pages };
+  return {
+    available: true,
+    estimatedPages: pages,
+    formats,
+    ...(prebuilt?.manifest?.edition !== undefined ? { edition: prebuilt.manifest.edition } : {}),
+  };
 }
 
 /**
@@ -81,8 +111,17 @@ export const IndexBookWidget: React.FC = () => {
         }
         const res = await client.getMemberStatus({ signal: controller.signal, lite: true });
         if (!cancelled) {
+          const formats: string[] = [];
+          if (res?.pdf_available) {
+            formats.push('Portrait PDF', 'Landscape Monograph');
+          }
+          if (res?.epub_available) {
+            formats.push('Kindle EPUB 3.0');
+          }
           setWidgetState(
-            res?.pdf_available ? { available: true, estimatedPages: res.readiness?.estimated_pages } : null
+            formats.length > 0
+              ? { available: true, estimatedPages: res?.readiness?.estimated_pages, formats }
+              : null
           );
         }
       } catch {
@@ -104,6 +143,9 @@ export const IndexBookWidget: React.FC = () => {
   }
 
   const pages = widgetState.estimatedPages;
+  const formatSummary = formatFormatList(widgetState.formats);
+  const editionLabel =
+    widgetState.edition === 'private' ? 'Private Family Edition' : 'living relatives redacted';
 
   return (
     <section
@@ -113,15 +155,15 @@ export const IndexBookWidget: React.FC = () => {
     >
       <div className={cx(styles, 'bp-index-widget-copy')}>
         <h2 id="index-book-widget-heading" className={cx(styles, 'bp-index-widget-title')}>
-          Family Book (PDF)
+          Family Book
         </h2>
         <p className={cx(styles, 'bp-index-widget-desc')}>
-          Download a print-ready archival PDF edition
-          {pages ? ` (~${pages} pages · living relatives redacted)` : ''}.
+          Read in your browser or download {formatSummary}
+          {pages ? ` (~${pages} pages · ${editionLabel})` : ` (${editionLabel})`}.
         </p>
       </div>
       <Link to="/books" className={cx(styles, 'bp-index-widget-link')} data-testid="index-book-widget-link">
-        Download Book (PDF) →
+        Explore Family Book →
       </Link>
     </section>
   );

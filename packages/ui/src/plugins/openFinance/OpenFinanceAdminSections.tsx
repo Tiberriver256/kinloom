@@ -39,7 +39,7 @@ export const OpenFinanceAdminKpiGrid: React.FC<{
       <span className={cx(styles, 'of-kpi-value')} translate="no">
         {enabledPlatformCount}
       </span>
-      <span className={cx(styles, 'of-kpi-meta')}>Allowlisted HTTPS channels</span>
+      <span className={cx(styles, 'of-kpi-meta')}>Trusted external links</span>
     </div>
   </div>
 );
@@ -203,7 +203,7 @@ export const OpenFinancePlatformsFieldset: React.FC<OpenFinancePlatformsFieldset
   onAddPlatform,
 }) => (
   <fieldset className={cx(styles, 'of-admin-fieldset')} disabled={disabled}>
-    <legend className={cx(styles, 'of-admin-legend')}>Donation Platforms (Strict HTTPS Allowlist)</legend>
+    <legend className={cx(styles, 'of-admin-legend')}>Donation Platforms (Trusted HTTPS Links)</legend>
 
     {platforms.map((row, idx) => {
       const spec = UI_DONATION_PLATFORM_REGISTRY[row.platform];
@@ -226,7 +226,7 @@ export const OpenFinancePlatformsFieldset: React.FC<OpenFinancePlatformsFieldset
                   disabled={!row.enabled}
                   onChange={() => onSelectPrimary(row.platform)}
                 />
-                <span>Primary CTA</span>
+                <span>Primary button</span>
               </label>
               <label className={cx(styles, 'of-switch-row')}>
                 <input
@@ -271,7 +271,7 @@ export const OpenFinancePlatformsFieldset: React.FC<OpenFinancePlatformsFieldset
                 htmlFor={`${idPrefix}-plat-url-${row.platform}`}
                 className={cx(styles, 'of-admin-label')}
               >
-                Allowlisted URL or Handle
+                Platform URL or Handle
               </label>
               <input
                 id={`${idPrefix}-plat-url-${row.platform}`}
