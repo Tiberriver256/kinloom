@@ -8,9 +8,9 @@ import type {
   ReadingsBundle,
 } from '@kinloom/core';
 import type React from 'react';
-import { Suspense, useContext, useMemo } from 'react';
+import { useContext, useMemo } from 'react';
 import { createStaticArchiveDataSource, StaticDemoDataSource } from '../adapters/staticDemoDataSource.js';
-import { lazyImport } from '../components/lazyImport.js';
+import { AuthCapableArchiveDataProvider } from './AuthCapableArchiveDataProvider.js';
 import {
   ArchiveDataContext,
   type ArchiveDataContextValue,
@@ -146,11 +146,6 @@ const StaticArchiveDataProviderInner: React.FC<ArchiveDataProviderInnerProps> = 
   return <ArchiveDataContext.Provider value={value}>{children}</ArchiveDataContext.Provider>;
 };
 
-const LazyAuthCapableArchiveDataProvider = lazyImport(async () => {
-  const module = await import('./AuthCapableArchiveDataProvider.js');
-  return { default: module.AuthCapableArchiveDataProvider };
-});
-
 export const ArchiveDataProvider: React.FC<ArchiveDataProviderProps> = ({
   siteConfig,
   loader,
@@ -195,11 +190,7 @@ export const ArchiveDataProvider: React.FC<ArchiveDataProviderProps> = ({
     return <StaticArchiveDataProviderInner {...innerProps} />;
   }
 
-  return (
-    <Suspense fallback={null}>
-      <LazyAuthCapableArchiveDataProvider {...innerProps} />
-    </Suspense>
-  );
+  return <AuthCapableArchiveDataProvider {...innerProps} />;
 };
 
 export function useOptionalArchiveData(): ArchiveDataContextValue | null {

@@ -9,9 +9,11 @@ const DEMO_ASSETS_DIR = join(DEMO_DIST_DIR, 'assets');
 const DEMO_INDEX_HTML = join(DEMO_DIST_DIR, 'index.html');
 
 // Baseline before deferring non-essential root modules was 605.10 KiB (619,619 B),
-// then 463.63 KiB (474,758 B) before deferring IndexPage, AuthCapableArchiveDataProvider,
-// top-bar menus, onboarding runtime, and bundleFastValidate (~377.83 KiB after).
-const MAX_INITIAL_JS_BYTES = 380 * 1024;
+// then 463.63 KiB (474,758 B) before deferring IndexPage, top-bar menus,
+// onboarding runtime, and bundleFastValidate (~381.87 KiB after; AuthCapableArchiveDataProvider
+// stays eager so live Worker archives never suspend behind fallback={null}, while
+// authActorRuntime/vendor-xstate remain deferred).
+const MAX_INITIAL_JS_BYTES = 385 * 1024;
 
 function extractInitialJsAssets(html: string): string[] {
   const assets = new Set<string>();
@@ -46,7 +48,7 @@ describe('demo initial bundle budget regression', () => {
     // Ensure deferred chunks are absent from initial modulepreload/script tags.
     for (const asset of initialAssets) {
       expect(asset).not.toMatch(
-        /vendor-xstate|xstate-react|MediaPlayer|ArchivalPdfViewer|coreTutorialChapters|validatePlugins|IndexPage|AuthCapableArchiveDataProvider|TopBarAccountMenu|TopBarGuideMenu|OnboardingRuntimeProvider|bundleFastValidate/i
+        /vendor-xstate|xstate-react|MediaPlayer|ArchivalPdfViewer|coreTutorialChapters|validatePlugins|IndexPage|TopBarAccountMenu|TopBarGuideMenu|OnboardingRuntimeProvider|bundleFastValidate/i
       );
     }
 
@@ -57,7 +59,6 @@ describe('demo initial bundle budget regression', () => {
       { label: 'coreTutorialChapters', pattern: /Read vital facts, evidence badges/ },
       { label: 'validatePlugins', pattern: /Step IDs within a tutorial chapter must be unique\./ },
       { label: 'IndexPage', pattern: /View branch in Family Tree/ },
-      { label: 'AuthCapableArchiveDataProvider', pattern: /authActorRuntime/ },
       { label: 'TopBarAccountMenu', pattern: /account-menu-invite-family|Single-key shortcuts/ },
       { label: 'TopBarGuideMenuPanel', pattern: /Jump to chapter…|Reset Tutorial & Onboarding Progress/ },
       {
