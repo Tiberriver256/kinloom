@@ -208,7 +208,7 @@ select.pill-btn optgroup {
 :global(.index-filter-actions) .pill-btn,
 :global(.ink-filter-bar) .pill-btn,
 .empty-state-notice-action .pill-btn {
-  border: var(--border-width-thin) solid var(--border-decorative);
+  border: var(--border-width-thin) solid var(--border-control);
   border-radius: var(--radius-control);
   min-height: var(--control-height-md);
   padding: 5px 11px;
