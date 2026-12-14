@@ -31,7 +31,7 @@ import {
   renderPrivacyPolicyHtml,
   resolveVignetteDataUri,
 } from './routes/privacyAndOgRoutes.js';
-import { applySecurityHeaders } from './securityHeaders.js';
+import { applySecurityHeaders, PDF_MEDIA_CONTENT_SECURITY_POLICY } from './securityHeaders.js';
 import { PROD_SESSION_COOKIE_NAME, signSessionToken } from './session.js';
 
 const PNG_MAGIC = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a] as const;
@@ -2346,13 +2346,14 @@ describe('portable /privacy, /og/*.png, and HTML head rewriting on createKinloom
     const privateSvgRes = await privateServer.fetch(new Request(`${origin}/og/books.svg`));
     expect(privateSvgRes.status).toBe(404);
 
-    // Inline book PDF responses permit SAMEORIGIN framing for BookPdfReaderModal's <iframe>
+    // Inline book PDF responses opting in via PDF_MEDIA_CONTENT_SECURITY_POLICY permit SAMEORIGIN framing for BookPdfReaderModal's <iframe>
     const inlinePdfRes = applySecurityHeaders(
       new Response(new Uint8Array([0x25, 0x50, 0x44, 0x46]), {
         status: 200,
         headers: {
           'content-type': 'application/pdf',
           'content-disposition': 'inline; filename="alder-book.pdf"',
+          'content-security-policy': PDF_MEDIA_CONTENT_SECURITY_POLICY,
         },
       }),
       { isSecure: true }
@@ -2366,6 +2367,7 @@ describe('portable /privacy, /og/*.png, and HTML head rewriting on createKinloom
         headers: {
           'content-type': 'application/pdf',
           'content-disposition': 'attachment; filename="alder-book.pdf"',
+          'content-security-policy': PDF_MEDIA_CONTENT_SECURITY_POLICY,
         },
       }),
       { isSecure: true }

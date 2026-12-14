@@ -280,8 +280,13 @@ test('KinloomApp renders archival NotFoundPage on unknown routes with links back
         }}
       />
     );
-    await new Promise((resolve) => setTimeout(resolve, 40));
   });
+
+  for (let i = 0; i < 40 && !container.querySelector('h1'); i += 1) {
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 15));
+    });
+  }
 
   const heading = container.querySelector('h1');
   assert.equal(heading?.textContent, 'Page Not Found');

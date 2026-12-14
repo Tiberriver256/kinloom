@@ -93,7 +93,8 @@ export interface ApplySecurityHeadersOptions {
 
 /**
  * Applies standard edge HTTP security headers to API, HTML, static asset, and /media responses.
- * Permits same-origin framing exclusively for inline application/pdf responses so built-in
+ * Permits same-origin framing exclusively for application/pdf media responses or non-attachment
+ * PDF endpoints that explicitly opt in via `PDF_MEDIA_CONTENT_SECURITY_POLICY`, so built-in
  * browser PDF viewers render inside same-origin <iframe> elements without weakening non-PDF routes.
  */
 export function applySecurityHeaders(response: Response, options: ApplySecurityHeadersOptions): Response {
@@ -103,7 +104,10 @@ export function applySecurityHeaders(response: Response, options: ApplySecurityH
     .trim()
     .toLowerCase()
     .startsWith('attachment');
-  const allowSameOriginPdfFrame = isPdfResponse && (Boolean(options.isMedia) || !isAttachment);
+  const hasExplicitPdfFrameCsp =
+    headers.get('content-security-policy')?.trim() === PDF_MEDIA_CONTENT_SECURITY_POLICY;
+  const allowSameOriginPdfFrame =
+    isPdfResponse && (Boolean(options.isMedia) || (hasExplicitPdfFrameCsp && !isAttachment));
   headers.set('x-content-type-options', 'nosniff');
   headers.set('x-frame-options', allowSameOriginPdfFrame ? 'SAMEORIGIN' : 'DENY');
   if (!headers.has('referrer-policy')) {
