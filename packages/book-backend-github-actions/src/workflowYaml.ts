@@ -121,10 +121,10 @@ jobs:
  * Extracts managed version and schedule metadata from an existing GitHub Actions workflow YAML.
  */
 export function parseBookPublishWorkflowYaml(yaml: string): ParsedBookPublishWorkflow {
-  const versionMatch = /^#\s*kinloom-book-backend-version:\s*(.+?)\s*$/m.exec(yaml);
-  const enabledMatch = /^#\s*kinloom-book-schedule-enabled:\s*(true|false)\s*$/m.exec(yaml);
-  const headerCronMatch = /^#\s*kinloom-book-schedule-cron:\s*(.+?)\s*$/m.exec(yaml);
-  const activeCronMatch = /^\s*-\s*cron:\s*["']([^"']+)["']\s*$/m.exec(yaml);
+  const versionMatch = /^#[ \t]*kinloom-book-backend-version:([^\r\n]*)/m.exec(yaml);
+  const enabledMatch = /^#[ \t]*kinloom-book-schedule-enabled:[ \t]*(true|false)[ \t]*$/m.exec(yaml);
+  const headerCronMatch = /^#[ \t]*kinloom-book-schedule-cron:([^\r\n]*)/m.exec(yaml);
+  const activeCronMatch = /^[ \t]*-[ \t]*cron:[ \t]*["']([^"'\r\n]+)["'][ \t]*$/m.exec(yaml);
 
   const rawVersion = versionMatch?.[1]?.trim() ?? null;
   const parsedVersion = rawVersion !== null ? PluginVersionSchema.safeParse(rawVersion) : null;

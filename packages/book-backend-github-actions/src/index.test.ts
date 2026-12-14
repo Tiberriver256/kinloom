@@ -325,4 +325,23 @@ on:
       scheduleEnabled: true,
     });
   });
+
+  it('parses malformed headers with long whitespace runs in linear time without backtracking', () => {
+    const spaces = ' '.repeat(40_000);
+    const pathologicalYaml = [
+      `#kinloom-book-backend-version:a${spaces}b`,
+      `#kinloom-book-schedule-cron:a${spaces}b`,
+    ].join('\n');
+
+    const start = performance.now();
+    const parsed = parseBookPublishWorkflowYaml(pathologicalYaml);
+    const elapsedMs = performance.now() - start;
+
+    expect(parsed).toEqual({
+      pluginVersion: null,
+      cron: null,
+      scheduleEnabled: false,
+    });
+    expect(elapsedMs).toBeLessThan(100);
+  });
 });
