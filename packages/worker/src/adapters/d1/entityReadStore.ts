@@ -7,8 +7,10 @@ import {
   defaultIncludeInDigest,
   type EntityLookupKey,
   type EntityReadStore,
+  type EntitySlugLookupKey,
   type EntityType,
   entityLookupCompositeKey,
+  entitySlugLookupCompositeKey,
   fastLocaleCompare,
   inferLegacyChangeKind,
   isChangeKind,
@@ -24,6 +26,7 @@ import {
   type RevisionQuery,
   type RevisionRecord,
   resolveEffectiveLiving,
+  type SlugLookupEntityType,
   type StewardReviewStamp,
   type StewardReviewTargetKind,
   type StoredEntityRecord,
@@ -159,6 +162,26 @@ const REVISION_BATCH_SELECT = `SELECT batch_id, batch_group_id, change_kind, tit
          FROM revision_batches`;
 
 const BATCH_ID_EXISTS_SQL = 'SELECT 1 AS found FROM revision_batches WHERE batch_id = ? LIMIT 1';
+
+const ENTITIES_BY_ACTIVE_SLUG_BATCH_SQL = `SELECT e.entity_type, e.entity_id, e.slug, e.data_json, e.current_revision_id,
+          e.has_primary_source, e.deleted_at, e.updated_at
+     FROM json_each(?) AS k
+     JOIN entities AS e
+       ON e.entity_type = json_extract(k.value, '$[0]')
+      AND e.slug = json_extract(k.value, '$[1]')
+    WHERE e.slug IS NOT NULL AND e.deleted_at IS NULL`;
+
+const ENTITIES_BY_ACTIVE_ID_BATCH_SQL = `SELECT e.entity_type, e.entity_id, e.slug, e.data_json, e.current_revision_id,
+          e.has_primary_source, e.deleted_at, e.updated_at
+     FROM json_each(?) AS k
+     JOIN entities AS e
+       ON e.entity_type = json_extract(k.value, '$[0]')
+      AND e.entity_id = json_extract(k.value, '$[1]')
+    WHERE e.deleted_at IS NULL`;
+
+function isSlugLookupEntityType(value: EntityType): value is SlugLookupEntityType {
+  return value === 'person' || value === 'place' || value === 'narrative';
+}
 
 function isMissingStewardReviewsTableError(error: unknown): boolean {
   return extractErrorMessages(error).some((text) => {
@@ -419,6 +442,56 @@ export class D1EntityReadStore implements EntityReadStore, RevisionLogStore {
       .bind(entityType, slugOrId, slugOrId)
       .first<unknown>();
     return rawRow !== null ? mapEntityRow(parseDbEntityRow(rawRow)) : null;
+  }
+
+  async getEntitiesBySlugsBatch(
+    keys: readonly EntitySlugLookupKey[]
+  ): Promise<Map<string, StoredEntityRow | null>> {
+    const result = new Map<string, StoredEntityRow | null>();
+    if (keys.length === 0) {
+      return result;
+    }
+
+    const pairs: Array<[SlugLookupEntityType, string]> = [];
+    for (const key of keys) {
+      const composite = entitySlugLookupCompositeKey(key.entityType, key.slugOrId);
+      if (result.has(composite)) {
+        continue;
+      }
+      result.set(composite, null);
+      pairs.push([key.entityType, key.slugOrId]);
+    }
+
+    const statements: D1PreparedStatement[] = [];
+    const statementKinds: Array<'slug' | 'id'> = [];
+    for (const pairsJson of chunkJsonArray(pairs)) {
+      statements.push(prepareD1Statement(this.db, ENTITIES_BY_ACTIVE_SLUG_BATCH_SQL).bind(pairsJson));
+      statementKinds.push('slug');
+      statements.push(prepareD1Statement(this.db, ENTITIES_BY_ACTIVE_ID_BATCH_SQL).bind(pairsJson));
+      statementKinds.push('id');
+    }
+
+    const batchResults = await this.db.batch(statements);
+    for (let i = 0; i < batchResults.length; i += 1) {
+      const kind = statementKinds[i];
+      const rawRows = batchResults[i]?.results ?? [];
+      for (let j = 0; j < rawRows.length; j += 1) {
+        const mapped = mapEntityRow(parseDbEntityRow(rawRows[j]));
+        if (!isSlugLookupEntityType(mapped.entity_type)) {
+          continue;
+        }
+        const lookupToken = kind === 'slug' ? mapped.slug : mapped.entity_id;
+        if (lookupToken === null) {
+          continue;
+        }
+        const composite = entitySlugLookupCompositeKey(mapped.entity_type, lookupToken);
+        if (result.has(composite) && result.get(composite) === null) {
+          result.set(composite, mapped);
+        }
+      }
+    }
+
+    return result;
   }
 
   async getEntitiesBatch(keys: readonly EntityLookupKey[]): Promise<Map<string, StoredEntityRecord | null>> {
