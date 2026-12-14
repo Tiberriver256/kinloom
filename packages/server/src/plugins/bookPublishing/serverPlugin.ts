@@ -544,6 +544,15 @@ async function computeBookContentHash(params: {
 
 const CONTAINER_ENDPOINT_URL_MAX_LENGTH = 256;
 
+function stripTrailingChar(value: string, char: string): string {
+  const targetCode = char.charCodeAt(0);
+  let end = value.length;
+  while (end > 0 && value.charCodeAt(end - 1) === targetCode) {
+    end -= 1;
+  }
+  return end === value.length ? value : value.slice(0, end);
+}
+
 function parseContainerIpv4Octets(host: string): readonly [number, number, number, number] | null {
   const parts = host.split('.');
   if (parts.length !== 4 || !parts.every((part) => /^\d{1,3}$/.test(part))) {
@@ -635,7 +644,7 @@ function validateContainerEndpointUrlSetting(value: PluginSettingScalarValue): s
 
   const rawHostname = parsed.hostname.toLowerCase();
   const isBracketedIpv6 = rawHostname.startsWith('[') && rawHostname.endsWith(']');
-  const bareHost = isBracketedIpv6 ? rawHostname.slice(1, -1) : rawHostname.replace(/\.+$/, '');
+  const bareHost = isBracketedIpv6 ? rawHostname.slice(1, -1) : stripTrailingChar(rawHostname, '.');
   if (isBracketedIpv6) {
     return isPrivateOrReservedContainerIpv6(bareHost)
       ? `Cloudflare Container Endpoint URL must not target a private, loopback, or reserved IPv6 address ('${bareHost}').`

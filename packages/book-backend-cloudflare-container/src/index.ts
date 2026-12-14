@@ -55,6 +55,15 @@ interface ContainerSchedulePayload {
   readonly nextRunAt?: string | null;
 }
 
+function stripTrailingChar(value: string, char: string): string {
+  const targetCode = char.charCodeAt(0);
+  let end = value.length;
+  while (end > 0 && value.charCodeAt(end - 1) === targetCode) {
+    end -= 1;
+  }
+  return end === value.length ? value : value.slice(0, end);
+}
+
 function parseIpv4Octets(host: string): readonly [number, number, number, number] | null {
   const parts = host.split('.');
   if (parts.length !== 4) {
@@ -202,7 +211,7 @@ export function validateCloudflareContainerEndpointUrl(rawUrl: string): URL {
 
   const rawHostname = parsed.hostname.toLowerCase();
   const isBracketedIpv6 = rawHostname.startsWith('[') && rawHostname.endsWith(']');
-  const bareHost = isBracketedIpv6 ? rawHostname.slice(1, -1) : rawHostname.replace(/\.+$/, '');
+  const bareHost = isBracketedIpv6 ? rawHostname.slice(1, -1) : stripTrailingChar(rawHostname, '.');
   if (!bareHost) {
     throw new Error('Cloudflare Container endpoint URL must include a valid public hostname.');
   }
@@ -261,9 +270,9 @@ export function createCloudflareContainerBookBackend(
   options: CloudflareContainerBookBackendOptions = {}
 ): BookPublishingBackend {
   const rawContainerUrl = options.containerUrl?.trim() ?? '';
-  const baseUrl = (rawContainerUrl || (options.containerBinding ? 'https://container.internal' : '')).replace(
-    /\/+$/,
-    ''
+  const baseUrl = stripTrailingChar(
+    rawContainerUrl || (options.containerBinding ? 'https://container.internal' : ''),
+    '/'
   );
   const authToken = options.authToken?.trim() || '';
   const imageRepository = options.imageRepository?.trim() || DEFAULT_CONTAINER_IMAGE_REPOSITORY;
@@ -299,7 +308,7 @@ export function createCloudflareContainerBookBackend(
       return options.containerBinding.fetch(targetUrl, { ...init, headers });
     }
     const validatedBase = validateCloudflareContainerEndpointUrl(rawContainerUrl);
-    const normalizedBase = `${validatedBase.origin}${validatedBase.pathname.replace(/\/+$/, '')}`;
+    const normalizedBase = `${validatedBase.origin}${stripTrailingChar(validatedBase.pathname, '/')}`;
     const targetUrl = `${normalizedBase}${normalizedPath}`;
     validateCloudflareContainerEndpointUrl(targetUrl);
     const fetchFn = options.fetchImpl ?? ctx.fetchImpl ?? globalThis.fetch;
