@@ -126,11 +126,18 @@ export function normalizePwaBaseUrl(raw?: string): string {
   if (!trimmed) {
     return '/';
   }
-  const withoutEdgeSlashes = trimmed.replace(/^\/+|\/+$/g, '');
-  if (!withoutEdgeSlashes) {
+  let start = 0;
+  let end = trimmed.length;
+  while (start < end && trimmed[start] === '/') {
+    start += 1;
+  }
+  while (end > start && trimmed[end - 1] === '/') {
+    end -= 1;
+  }
+  if (start === end) {
     return '/';
   }
-  return `/${withoutEdgeSlashes}/`;
+  return `/${trimmed.slice(start, end)}/`;
 }
 
 export function joinPwaBasePath(baseUrl: string | undefined, assetPath: string): string {

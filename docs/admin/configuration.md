@@ -310,6 +310,23 @@ export default createCloudflareWorker({
 
 The `dynamic-og` Worker bundle totals ~1.28 MiB gzipped (within the 3 MiB Cloudflare Workers Free Tier compressed upload limit). Public cards are cached by archive revision and brand hash in Cloudflare `caches.default` and R2 (`compiled/og/`), while uncached WASM rasterization can exceed the Free Tier 10 ms CPU limit, so Cloudflare Workers Paid is recommended when enabling `brand.dynamicOg: true`.
 
+<!-- kinloom-section id=static-prerender-config kind=configuration keywords=prerender-static,base-url,canonical-origin,github-pages,subpath,open-graph -->
+## Configure static pre-rendering and GitHub Pages subpaths
+
+Static GitHub Pages archives use `kinloom prerender-static` after `vite build` to rewrite route `<head>` tags (`<title>`, `<meta name="description">`, Open Graph, and Twitter tags) and rasterize `1200x630` PNG preview cards under `dist/og/`.
+
+| Flag or variable | Default | Description |
+| --- | --- | --- |
+| `--dist <dir>` | `dist` | Built Vite output directory containing `index.html`. |
+| `--data <dir>` | Auto-detect `dist/data/archive.json` or `./data` | YAML data directory compiled in `public` mode via `compileArchive` and `applyPrivacyFilter`. |
+| `--config <path>` | Auto-detect `./kinloom.config.yaml` or `<data>/kinloom.config.yaml` | Archive configuration file supplying site title, brand colors, privacy cutoff, and optional `site.canonicalUrl`. |
+| `--base-url <path>` / `VITE_BASE_PATH` | `site.canonicalUrl` path or `/` | Deployment base path normalized with leading and trailing slashes (for example, `/` or `/kinloom/`) without duplicate slashes. |
+| `--canonical-origin <url>` / `VITE_CANONICAL_ORIGIN` | `site.canonicalUrl` origin | Public `http://` or `https://` origin used to emit absolute `og:url` and `og:image` tags. |
+| `--reference-year <year>` | `privacy.referenceYear` or current UTC year | Reference year used to evaluate living-person cutoff rules. |
+| `--json` | Off | Prints structured JSON counts for CI verification scripts. |
+
+When `site.canonicalUrl` is set in `kinloom.config.yaml` (for example, `https://archive.example.com/kinloom`), `kinloom prerender-static` derives both the default origin and base path automatically unless overridden by `--canonical-origin`, `--base-url`, `VITE_CANONICAL_ORIGIN`, or `VITE_BASE_PATH`.
+
 <!-- kinloom-section id=optional-plugins-and-settings kind=configuration keywords=plugins,observability,plugin-settings,open-finance,book-publishing,recipes,audio,pronunciation,mcp,webmcp,ai-assistants -->
 ## Enable optional built-in plugins and runtime settings
 
