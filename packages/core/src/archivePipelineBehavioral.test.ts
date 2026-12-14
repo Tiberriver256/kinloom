@@ -1,6 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import { compileArchive } from './compileArchive.js';
-import { asBatchId, asRevisionId, asSha256Hex, entityLookupCompositeKey } from './contracts.js';
+import {
+  asBatchId,
+  asRevisionId,
+  asSha256Hex,
+  entityLookupCompositeKey,
+  entitySlugLookupCompositeKey,
+} from './contracts.js';
 import {
   applyCitationCleanings,
   cleanAlternateNote,
@@ -60,6 +66,9 @@ describe('Branded contract value constructors', () => {
     expect(() => asSha256Hex('not-a-sha')).toThrow(RangeError);
 
     expect(entityLookupCompositeKey('person', 'per_1')).toBe('person:per_1');
+    expect(entitySlugLookupCompositeKey('person', 'arthur-alder')).toBe('person:arthur-alder');
+    expect(entitySlugLookupCompositeKey('place', 'oakridge-ohio')).toBe('place:oakridge-ohio');
+    expect(entitySlugLookupCompositeKey('narrative', 'mill-story')).toBe('narrative:mill-story');
   });
 });
 

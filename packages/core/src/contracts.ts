@@ -6,6 +6,7 @@ import type {
   Clock,
   CommitMutationsResult,
   EntityLookupKey,
+  EntitySlugLookupKey,
   InviteRecord,
   MagicLinkRecord,
   RevisionAuthor,
@@ -66,7 +67,9 @@ export {
   type Clock,
   type CommitMutationsResult,
   type EntityLookupKey,
+  type EntitySlugLookupKey,
   entityLookupCompositeKey,
+  entitySlugLookupCompositeKey,
   type InviteRecord,
   type MagicLinkRecord,
   type OptimisticConflictError,
@@ -76,6 +79,7 @@ export {
   type RevisionId,
   type RevisionQuery,
   type Sha256Hex,
+  type SlugLookupEntityType,
   type StoredEntityRecord,
   type StoredEntityRow,
   type StoredKinshipRow,
@@ -130,6 +134,14 @@ export interface EntityReadStore {
     entityType: 'person' | 'place' | 'narrative',
     slugOrId: string
   ): Promise<StoredEntityRow | null>;
+  /**
+   * Batch-resolves active (non-deleted) entities by slug or entity ID, returning raw stored rows
+   * keyed by `entitySlugLookupCompositeKey(key.entityType, key.slugOrId)` (unfiltered for living-person
+   * privacy; callers must apply living-person redaction).
+   */
+  getEntitiesBySlugsBatch?(
+    keys: readonly EntitySlugLookupKey[]
+  ): Promise<Map<string, StoredEntityRow | null>>;
   getEntitiesBatch?(keys: readonly EntityLookupKey[]): Promise<Map<string, StoredEntityRecord | null>>;
   prefetchWriteContext?(
     keys: readonly EntityLookupKey[],

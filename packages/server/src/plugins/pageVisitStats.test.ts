@@ -1,5 +1,5 @@
-import type { Narrative, Place } from '@kinloom/core';
-import { describe, expect, it } from 'vitest';
+import type { ArchiveRepository, Narrative, Place } from '@kinloom/core';
+import { describe, expect, it, vi } from 'vitest';
 import { createInMemoryServerPorts } from '../adapters/inMemory.js';
 import type { FixedClock } from '../adapters/systemClock.js';
 import { hasRequestLifecyclePlugins } from '../http/pluginLifecycle.js';
@@ -1033,5 +1033,391 @@ describe('Privacy-first Page Visit Stats plugin (Issue #39)', () => {
     expect(await publicStore.getPageTotalViews('/place/harbor-town')).toBe(1);
     expect(await publicStore.getPageTotalViews('/narrative/public-beacon-story')).toBe(1);
     expect(await publicStore.getPageTotalViews('/narrative/living-subject-only-story')).toBe(0);
+  });
+
+  it('never calls loadActiveSnapshot on GET /api/admin/observability/stats, skips getLivingPersonIds for route/place-only stats, and falls back cleanly', async () => {
+    const siteConfig = createSyntheticSiteConfig();
+    const ports = createInMemoryServerPorts(siteConfig, { initialIso: '2026-11-27T12:00:00.000Z' });
+    const clock = ports.clock;
+
+    await ports.repository.upsertUser({
+      email: 'admin@archive.example',
+      display_name: 'Archive Steward',
+      role: 'admin',
+      added_by: 'bootstrap',
+      added_at: clock.nowIso(),
+      last_login_at: null,
+    });
+    const adminCookie = await createUserCookie(clock, 'admin', 'admin@archive.example');
+
+    const deceased = createSyntheticHistoricalPerson({
+      id: 'per_deceased_batch',
+      slug: 'deceased-batch-alder',
+      full_name: 'Deceased Batch Alder',
+    });
+    const living = createSyntheticLivingPerson({
+      id: 'per_living_batch',
+      slug: 'living-batch-alder',
+      full_name: 'Living Batch Alder',
+    });
+    const redactedNamePerson = createSyntheticHistoricalPerson({
+      id: 'per_literal_living_name',
+      slug: 'literal-living-name',
+      full_name: 'Living',
+    });
+    const deletedPerson = createSyntheticHistoricalPerson({
+      id: 'per_deleted_batch',
+      slug: 'deleted-batch-alder',
+      full_name: 'Deleted Batch Alder',
+    });
+    const place = createSyntheticPlace();
+    const publicNarrative = createSyntheticNarrative({
+      id: 'nar_public_batch',
+      slug: 'public-batch-story',
+      title: 'Public Batch Story',
+      person_ids: [deceased.id],
+    });
+    const livingNarrative = createSyntheticNarrative({
+      id: 'nar_living_batch',
+      slug: 'living-batch-story',
+      title: 'Living Batch Story',
+      person_ids: [living.id],
+    });
+    const livingSubjectNarrative = createSyntheticNarrative({
+      id: 'nar_living_subject_batch',
+      slug: 'living-subject-batch-story',
+      title: 'Living Subject Batch Story',
+      subject_person_id: living.id,
+      person_ids: [],
+    });
+
+    await ports.repository.commitAtomicMutations({
+      batch_id: null,
+      author: { author_id: 'system:seed', author_name: 'Seed', author_type: 'system_seed' },
+      nowIso: clock.nowIso(),
+      operations: [
+        {
+          entity_type: 'person',
+          entity_id: deceased.id,
+          slug: deceased.slug,
+          action: 'create',
+          expected_parent_revision_id: null,
+          summary: 'Seed deceased',
+          has_primary_source: true,
+          before_json: null,
+          after_json: { ...deceased },
+        },
+        {
+          entity_type: 'person',
+          entity_id: living.id,
+          slug: living.slug,
+          action: 'create',
+          expected_parent_revision_id: null,
+          summary: 'Seed living',
+          has_primary_source: true,
+          before_json: null,
+          after_json: { ...living },
+        },
+        {
+          entity_type: 'person',
+          entity_id: redactedNamePerson.id,
+          slug: redactedNamePerson.slug,
+          action: 'create',
+          expected_parent_revision_id: null,
+          summary: 'Seed literal Living name person',
+          has_primary_source: true,
+          before_json: null,
+          after_json: { ...redactedNamePerson },
+        },
+        {
+          entity_type: 'person',
+          entity_id: deletedPerson.id,
+          slug: deletedPerson.slug,
+          action: 'create',
+          expected_parent_revision_id: null,
+          summary: 'Seed deleted person',
+          has_primary_source: true,
+          before_json: null,
+          after_json: { ...deletedPerson },
+        },
+        {
+          entity_type: 'place',
+          entity_id: place.id,
+          slug: place.slug,
+          action: 'create',
+          expected_parent_revision_id: null,
+          summary: 'Seed place',
+          has_primary_source: true,
+          before_json: null,
+          after_json: { ...place },
+        },
+        {
+          entity_type: 'narrative',
+          entity_id: publicNarrative.id,
+          slug: publicNarrative.slug,
+          action: 'create',
+          expected_parent_revision_id: null,
+          summary: 'Seed public narrative',
+          has_primary_source: true,
+          before_json: null,
+          after_json: { ...publicNarrative },
+        },
+        {
+          entity_type: 'narrative',
+          entity_id: livingNarrative.id,
+          slug: livingNarrative.slug,
+          action: 'create',
+          expected_parent_revision_id: null,
+          summary: 'Seed living narrative',
+          has_primary_source: true,
+          before_json: null,
+          after_json: { ...livingNarrative },
+        },
+        {
+          entity_type: 'narrative',
+          entity_id: livingSubjectNarrative.id,
+          slug: livingSubjectNarrative.slug,
+          action: 'create',
+          expected_parent_revision_id: null,
+          summary: 'Seed subject_person_id-only living narrative',
+          has_primary_source: true,
+          before_json: null,
+          after_json: { ...livingSubjectNarrative },
+        },
+      ],
+    });
+
+    const deletedRow = await ports.repository.getEntity('person', deletedPerson.id);
+    expect(deletedRow).not.toBeNull();
+    await ports.repository.commitAtomicMutations({
+      batch_id: null,
+      author: { author_id: 'system:seed', author_name: 'Seed', author_type: 'system_seed' },
+      nowIso: clock.nowIso(),
+      operations: [
+        {
+          entity_type: 'person',
+          entity_id: deletedPerson.id,
+          slug: deletedPerson.slug,
+          action: 'delete',
+          expected_parent_revision_id: deletedRow?.current_revision_id ?? null,
+          summary: 'Soft-delete person',
+          has_primary_source: true,
+          before_json: { ...deletedPerson },
+          after_json: null,
+          soft_delete: true,
+        },
+      ],
+    });
+
+    const fetchAdminStats = async (repo: ArchiveRepository, statsStore: PageVisitStatsStore) => {
+      const server = createKinloomServer({
+        siteConfig,
+        ports: {
+          ...ports,
+          repository: repo,
+          assetHandler: createHtmlAssetHandler(),
+          plugins: [createPageVisitStatsPlugin({ store: statsStore, clock })],
+        },
+        sessionSecret: SECRET,
+      });
+      const res = await server.fetch(
+        new Request(`${ORIGIN}${PAGE_VISIT_STATS_ADMIN_ROUTE}?window=30d`, {
+          headers: { cookie: adminCookie },
+        })
+      );
+      expect(res.status).toBe(200);
+      expect(res.headers.get('cache-control')).toBe('no-store');
+      return AdminObservabilityStatsResponseSchema.parse(await res.json());
+    };
+
+    // 1. Empty store skips both getEntitiesBySlugsBatch and getLivingPersonIds, never calls loadActiveSnapshot.
+    const emptyStore = new InMemoryPageVisitStatsStore();
+    const loadActiveSnapshotFail = vi.fn(async () => {
+      throw new Error('loadActiveSnapshot must not be called');
+    });
+    const getLivingSpy1 = vi.fn(() => ports.repository.getLivingPersonIds());
+    const getBatchSpy1 = vi.fn(
+      (keys: Parameters<NonNullable<ArchiveRepository['getEntitiesBySlugsBatch']>>[0]) =>
+        ports.repository.getEntitiesBySlugsBatch!(keys)
+    );
+    const emptyStats = await fetchAdminStats(
+      {
+        ...ports.repository,
+        loadActiveSnapshot: loadActiveSnapshotFail,
+        getLivingPersonIds: getLivingSpy1,
+        getEntitiesBySlugsBatch: getBatchSpy1,
+      },
+      emptyStore
+    );
+    expect(emptyStats.top_pages).toEqual([]);
+    expect(loadActiveSnapshotFail).not.toHaveBeenCalled();
+    expect(getLivingSpy1).not.toHaveBeenCalled();
+    expect(getBatchSpy1).not.toHaveBeenCalled();
+
+    // 2. Static routes and places only: calls getEntitiesBySlugsBatch for places, skips getLivingPersonIds and loadActiveSnapshot.
+    const routePlaceStore = new InMemoryPageVisitStatsStore();
+    await routePlaceStore.incrementVisit({
+      routeKey: '/',
+      entityKind: 'route',
+      entitySlug: null,
+      dayUtc: '2026-11-27',
+      delta: 5,
+    });
+    await routePlaceStore.incrementVisit({
+      routeKey: `/place/${place.slug}`,
+      entityKind: 'place',
+      entitySlug: place.slug,
+      dayUtc: '2026-11-27',
+      delta: 3,
+    });
+    const getLivingSpy2 = vi.fn(() => ports.repository.getLivingPersonIds());
+    const getBatchSpy2 = vi.fn(
+      (keys: Parameters<NonNullable<ArchiveRepository['getEntitiesBySlugsBatch']>>[0]) =>
+        ports.repository.getEntitiesBySlugsBatch!(keys)
+    );
+    const routePlaceStats = await fetchAdminStats(
+      {
+        ...ports.repository,
+        loadActiveSnapshot: loadActiveSnapshotFail,
+        getLivingPersonIds: getLivingSpy2,
+        getEntitiesBySlugsBatch: getBatchSpy2,
+      },
+      routePlaceStore
+    );
+    expect(loadActiveSnapshotFail).not.toHaveBeenCalled();
+    expect(getLivingSpy2).not.toHaveBeenCalled();
+    expect(getBatchSpy2).toHaveBeenCalledTimes(1);
+    expect(routePlaceStats.top_pages.map((p) => p.route_key)).toEqual(['/', `/place/${place.slug}`]);
+    expect(routePlaceStats.top_by_kind.places.map((p) => p.entity_slug)).toEqual([place.slug]);
+
+    // 3. Mixed entities (deceased, living, literal 'Living', deleted, missing, place, public/living narratives):
+    //    Compare batch path, getEntityBySlug fallback path, and buildSafeEntityCatalog fallback path for byte-identical payloads.
+    const mixedStore = new InMemoryPageVisitStatsStore();
+    await mixedStore.incrementVisit({
+      routeKey: '/',
+      entityKind: 'route',
+      entitySlug: null,
+      dayUtc: '2026-11-27',
+      delta: 20,
+    });
+    await mixedStore.incrementVisit({
+      routeKey: `/person/${deceased.slug}`,
+      entityKind: 'person',
+      entitySlug: deceased.slug,
+      dayUtc: '2026-11-27',
+      delta: 15,
+    });
+    await mixedStore.incrementVisit({
+      routeKey: `/person/${living.slug}`,
+      entityKind: 'person',
+      entitySlug: living.slug,
+      dayUtc: '2026-11-27',
+      delta: 14,
+    });
+    await mixedStore.incrementVisit({
+      routeKey: `/person/${redactedNamePerson.slug}`,
+      entityKind: 'person',
+      entitySlug: redactedNamePerson.slug,
+      dayUtc: '2026-11-27',
+      delta: 13,
+    });
+    await mixedStore.incrementVisit({
+      routeKey: `/person/${deletedPerson.slug}`,
+      entityKind: 'person',
+      entitySlug: deletedPerson.slug,
+      dayUtc: '2026-11-27',
+      delta: 12,
+    });
+    await mixedStore.incrementVisit({
+      routeKey: '/person/missing-slug',
+      entityKind: 'person',
+      entitySlug: 'missing-slug',
+      dayUtc: '2026-11-27',
+      delta: 11,
+    });
+    await mixedStore.incrementVisit({
+      routeKey: `/place/${place.id}`,
+      entityKind: 'place',
+      entitySlug: place.id,
+      dayUtc: '2026-11-27',
+      delta: 10,
+    });
+    await mixedStore.incrementVisit({
+      routeKey: `/narrative/${publicNarrative.slug}`,
+      entityKind: 'narrative',
+      entitySlug: publicNarrative.slug ?? null,
+      dayUtc: '2026-11-27',
+      delta: 9,
+    });
+    await mixedStore.incrementVisit({
+      routeKey: `/narrative/${livingNarrative.slug}`,
+      entityKind: 'narrative',
+      entitySlug: livingNarrative.slug ?? null,
+      dayUtc: '2026-11-27',
+      delta: 8,
+    });
+    await mixedStore.incrementVisit({
+      routeKey: `/narrative/${livingSubjectNarrative.slug}`,
+      entityKind: 'narrative',
+      entitySlug: livingSubjectNarrative.slug ?? null,
+      dayUtc: '2026-11-27',
+      delta: 7,
+    });
+
+    // 3a. Batch path (primary): never calls loadActiveSnapshot
+    const batchPayload = await fetchAdminStats(
+      {
+        ...ports.repository,
+        loadActiveSnapshot: loadActiveSnapshotFail,
+      },
+      mixedStore
+    );
+    expect(loadActiveSnapshotFail).not.toHaveBeenCalled();
+    expect(batchPayload.top_by_kind.people.map((p) => p.entity_slug)).toEqual([deceased.slug]);
+    expect(batchPayload.top_by_kind.places.map((p) => p.entity_slug)).toEqual([place.slug]);
+    expect(batchPayload.top_by_kind.narratives.map((p) => p.entity_slug)).toEqual([publicNarrative.slug]);
+
+    // 3b. Single-slug fallback path (no getEntitiesBySlugsBatch, has getEntityBySlug): never calls loadActiveSnapshot
+    const { getEntitiesBySlugsBatch: _omitBatch, ...repoWithoutBatch } = ports.repository;
+    const singleSlugSpy = vi.fn((type: 'person' | 'place' | 'narrative', slug: string) =>
+      ports.repository.getEntityBySlug!(type, slug)
+    );
+    const singleSlugPayload = await fetchAdminStats(
+      {
+        ...repoWithoutBatch,
+        getEntityBySlug: singleSlugSpy,
+        loadActiveSnapshot: loadActiveSnapshotFail,
+      },
+      mixedStore
+    );
+    expect(loadActiveSnapshotFail).not.toHaveBeenCalled();
+    expect(singleSlugSpy).toHaveBeenCalled();
+    expect(singleSlugPayload).toEqual(batchPayload);
+
+    // 3b-ii. Single-slug fallback with route/place only skips getLivingPersonIds
+    const getLivingSpySinglePlace = vi.fn(() => ports.repository.getLivingPersonIds());
+    const singlePlacePayload = await fetchAdminStats(
+      {
+        ...repoWithoutBatch,
+        getLivingPersonIds: getLivingSpySinglePlace,
+        loadActiveSnapshot: loadActiveSnapshotFail,
+      },
+      routePlaceStore
+    );
+    expect(getLivingSpySinglePlace).not.toHaveBeenCalled();
+    expect(singlePlacePayload).toEqual(routePlaceStats);
+
+    // 3c. Legacy snapshot fallback path (neither getEntitiesBySlugsBatch nor getEntityBySlug): calls loadActiveSnapshot
+    const { getEntityBySlug: _omitSingle, ...legacyRepo } = repoWithoutBatch;
+    const loadSnapshotSpy = vi.fn(() => ports.repository.loadActiveSnapshot());
+    const legacyPayload = await fetchAdminStats(
+      {
+        ...legacyRepo,
+        loadActiveSnapshot: loadSnapshotSpy,
+      },
+      mixedStore
+    );
+    expect(loadSnapshotSpy).toHaveBeenCalledTimes(1);
+    expect(legacyPayload).toEqual(batchPayload);
   });
 });

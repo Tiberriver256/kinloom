@@ -12,8 +12,10 @@ import {
   type EntityLookupKey,
   type EntityPayload,
   type EntityReadStore,
+  type EntitySlugLookupKey,
   type EntityType,
   entityLookupCompositeKey,
+  entitySlugLookupCompositeKey,
   fastLocaleCompare,
   inferLegacyChangeKind,
   isChangeKind,
@@ -32,6 +34,7 @@ import {
   type RevisionQuery,
   type RevisionRecord,
   resolveEffectiveLiving,
+  type SlugLookupEntityType,
   type StewardReviewStamp,
   type StewardReviewTargetKind,
   type StoredEntityRecord,
@@ -127,23 +130,92 @@ export class InMemoryEntityAndMutationStore
     entityType: 'person' | 'place' | 'narrative',
     slugOrId: string
   ): Promise<StoredEntityRow | null> {
-    const byId = this.entities.get(entityCompositeKey(entityType, slugOrId));
-    if (byId && byId.deleted_at === null) {
-      return structuredClone(byId);
-    }
+    // Match D1 precedence: active slug match takes precedence over entity_id match.
     for (const row of this.entities.values()) {
       if (row.entity_type !== entityType || row.deleted_at !== null) {
         continue;
       }
-      if (row.slug === slugOrId || row.entity_id === slugOrId) {
-        return structuredClone(row);
+      if (row.slug === slugOrId) {
+        return cloneJsonValue(row);
       }
-      const rawDataSlug = (row.data as Record<string, unknown>)['slug'];
-      if (typeof rawDataSlug === 'string' && rawDataSlug === slugOrId) {
-        return structuredClone(row);
+      if (row.slug === null) {
+        const rawDataSlug = (row.data as Record<string, unknown>)['slug'];
+        if (typeof rawDataSlug === 'string' && rawDataSlug === slugOrId) {
+          return cloneJsonValue(row);
+        }
       }
     }
+    const byId = this.entities.get(entityCompositeKey(entityType, slugOrId));
+    if (byId && byId.deleted_at === null) {
+      return cloneJsonValue(byId);
+    }
     return null;
+  }
+
+  async getEntitiesBySlugsBatch(
+    keys: readonly EntitySlugLookupKey[]
+  ): Promise<Map<string, StoredEntityRow | null>> {
+    const result = new Map<string, StoredEntityRow | null>();
+    if (keys.length === 0) {
+      return result;
+    }
+
+    const unresolvedByType = new Map<SlugLookupEntityType, Set<string>>();
+    for (const key of keys) {
+      const composite = entitySlugLookupCompositeKey(key.entityType, key.slugOrId);
+      if (result.has(composite)) {
+        continue;
+      }
+      result.set(composite, null);
+      let unresolved = unresolvedByType.get(key.entityType);
+      if (!unresolved) {
+        unresolved = new Set<string>();
+        unresolvedByType.set(key.entityType, unresolved);
+      }
+      unresolved.add(key.slugOrId);
+    }
+
+    // Pass 1: resolve active slug matches first (matches D1 slug-before-id precedence).
+    for (const row of this.entities.values()) {
+      if (row.deleted_at !== null) {
+        continue;
+      }
+      if (row.entity_type !== 'person' && row.entity_type !== 'place' && row.entity_type !== 'narrative') {
+        continue;
+      }
+      const unresolved = unresolvedByType.get(row.entity_type);
+      if (!unresolved || unresolved.size === 0) {
+        continue;
+      }
+      const effectiveSlug =
+        row.slug !== null
+          ? row.slug
+          : typeof (row.data as Record<string, unknown>)['slug'] === 'string'
+            ? ((row.data as Record<string, unknown>)['slug'] as string)
+            : null;
+      if (effectiveSlug !== null && unresolved.has(effectiveSlug)) {
+        result.set(entitySlugLookupCompositeKey(row.entity_type, effectiveSlug), cloneJsonValue(row));
+        unresolved.delete(effectiveSlug);
+        if (unresolved.size === 0) {
+          unresolvedByType.delete(row.entity_type);
+          if (unresolvedByType.size === 0) {
+            return result;
+          }
+        }
+      }
+    }
+
+    // Pass 2: fall back to active entity_id matches for remaining keys.
+    for (const [entityType, unresolved] of unresolvedByType) {
+      for (const slugOrId of unresolved) {
+        const byId = this.entities.get(entityCompositeKey(entityType, slugOrId));
+        if (byId && byId.deleted_at === null) {
+          result.set(entitySlugLookupCompositeKey(entityType, slugOrId), cloneJsonValue(byId));
+        }
+      }
+    }
+
+    return result;
   }
 
   async getEntitiesBatch(keys: readonly EntityLookupKey[]): Promise<Map<string, StoredEntityRecord | null>> {
