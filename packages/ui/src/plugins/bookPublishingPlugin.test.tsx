@@ -519,7 +519,15 @@ describe('createBookPublishingPlugin Admin UI isolation and interactive flows', 
       getJobStatus: async () => SAMPLE_JOB,
     };
     const disabledMounted = await mountAdminShell({ canManageSite: true, client: disabledClient });
-    expect(disabledMounted.container.querySelector('[data-testid="bp-disabled-banner"]')).not.toBeNull();
+    const disabledBanner = disabledMounted.container.querySelector('[data-testid="bp-disabled-banner"]');
+    expect(disabledBanner).not.toBeNull();
+    expect(disabledBanner?.textContent).toContain('Book publishing is not enabled on this server.');
+    const disabledDetails = disabledMounted.container.querySelector<HTMLDetailsElement>(
+      '[data-testid="bp-disabled-tech-details"]'
+    );
+    expect(disabledDetails).not.toBeNull();
+    expect(disabledDetails?.open).toBe(false);
+    expect(disabledDetails?.textContent).toContain('createBookPublishingServerPlugin()');
     await disabledMounted.unmount();
 
     const prodClient: BookPublishingClient = {
@@ -612,10 +620,19 @@ describe('createBookPublishingPlugin Admin UI isolation and interactive flows', 
     });
 
     expect(container.querySelector('[data-testid="bp-active-publisher"]')?.textContent).toBe('mock');
+    expect(container.querySelector('[data-testid="bp-pdf-renderer-meta"]')?.textContent).toBe(
+      'Basic text-only PDF active'
+    );
     const fallbackNotice = container.querySelector('[data-testid="bp-fallback-renderer-notice"]');
     expect(fallbackNotice).not.toBeNull();
-    expect(fallbackNotice?.textContent).toContain('"browser": { "binding": "BROWSER" }');
-    expect(fallbackNotice?.textContent).toContain('compatibility_date >= "2026-03-24"');
+    expect(fallbackNotice?.textContent).toContain('Basic text-only PDF mode is active.');
+    const fallbackDetails = fallbackNotice?.querySelector<HTMLDetailsElement>(
+      '[data-testid="bp-fallback-renderer-tech-details"]'
+    );
+    expect(fallbackDetails).not.toBeNull();
+    expect(fallbackDetails?.open).toBe(false);
+    expect(fallbackDetails?.textContent).toContain('"browser": { "binding": "BROWSER" }');
+    expect(fallbackDetails?.textContent).toContain('compatibility_date >= "2026-03-24"');
     expect(statusCalls).toBe(1);
 
     await act(async () => {
@@ -663,12 +680,22 @@ describe('createBookPublishingPlugin Admin UI isolation and interactive flows', 
       '[data-testid="bp-native-browser-binding-notice"]'
     );
     expect(bindingNotice).not.toBeNull();
-    expect(bindingNotice?.textContent).toContain("env.BROWSER.quickAction('pdf', ...)");
-    expect(bindingNotice?.textContent).toContain('compatibility_date >= "2026-03-24"');
-    expect(bindingNotice?.textContent).toContain('no API token configuration required');
-    expect(
-      bindingMounted.container.querySelector('[data-testid="bp-pdf-renderer-meta"]')?.textContent
-    ).toContain('env.BROWSER');
+    expect(bindingNotice?.textContent).toContain('Print-ready PDF rendering is active.');
+    const bindingDetails = bindingNotice?.querySelector<HTMLDetailsElement>(
+      '[data-testid="bp-native-browser-tech-details"]'
+    );
+    expect(bindingDetails).not.toBeNull();
+    expect(bindingDetails?.open).toBe(false);
+    expect(bindingDetails?.textContent).toContain("env.BROWSER.quickAction('pdf', ...)");
+    expect(bindingDetails?.textContent).toContain('compatibility_date >= "2026-03-24"');
+    expect(bindingDetails?.textContent).toContain('no API token configuration required');
+    await act(async () => {
+      bindingDetails?.querySelector('summary')?.click();
+    });
+    expect(bindingDetails?.open).toBe(true);
+    expect(bindingMounted.container.querySelector('[data-testid="bp-pdf-renderer-meta"]')?.textContent).toBe(
+      'Print-ready PDF active'
+    );
     await bindingMounted.unmount();
 
     await act(async () => {
@@ -718,8 +745,14 @@ describe('createBookPublishingPlugin Admin UI isolation and interactive flows', 
     const freshMounted = await mountAdminShell({ canManageSite: true, client: freshClient });
     expect(freshMounted.container.querySelector('[data-testid="bp-download-interior"]')).not.toBeNull();
     expect(freshMounted.container.querySelector('[data-testid="bp-cache-status-pill"]')?.textContent).toBe(
-      'Up to Date · abcdef12'
+      'Up to Date'
     );
+    const freshTechDetails = freshMounted.container.querySelector<HTMLDetailsElement>(
+      '[data-testid="bp-compiled-tech-details"]'
+    );
+    expect(freshTechDetails).not.toBeNull();
+    expect(freshTechDetails?.open).toBe(false);
+    expect(freshTechDetails?.textContent).toContain('abcdef12');
     expect(freshMounted.container.querySelector('[data-testid="bp-compile-btn"]')).toBeNull();
     expect(freshMounted.container.querySelector('[data-testid="bp-cache-up-to-date-note"]')).not.toBeNull();
     await freshMounted.unmount();
@@ -746,8 +779,14 @@ describe('createBookPublishingPlugin Admin UI isolation and interactive flows', 
     };
     const staleMounted = await mountAdminShell({ canManageSite: true, client: staleClient });
     expect(staleMounted.container.querySelector('[data-testid="bp-cache-status-pill"]')?.textContent).toBe(
-      'Archive Changed · abcdef12'
+      'Archive Changed'
     );
+    const staleTechDetails = staleMounted.container.querySelector<HTMLDetailsElement>(
+      '[data-testid="bp-compiled-tech-details"]'
+    );
+    expect(staleTechDetails).not.toBeNull();
+    expect(staleTechDetails?.open).toBe(false);
+    expect(staleTechDetails?.textContent).toContain('abcdef12');
     const regenBtn = staleMounted.container.querySelector(
       '[data-testid="bp-compile-btn"]'
     ) as HTMLButtonElement;
@@ -872,8 +911,16 @@ describe('createBookPublishingPlugin Admin UI isolation and interactive flows', 
     const mounted = await mountAdminShell({ canManageSite: true, client: stringFailClient });
     const { container } = mounted;
     const notice = container.querySelector('[data-testid="bp-fallback-renderer-notice"]');
-    expect(notice?.textContent).toContain('Browser PDF renderer not configured:');
-    expect(notice?.textContent).toContain('compatibility_date >= "2026-03-24"');
+    expect(notice?.textContent).toContain('Print-ready PDF rendering is not configured yet.');
+    const noticeDetails = notice?.querySelector<HTMLDetailsElement>(
+      '[data-testid="bp-fallback-renderer-tech-details"]'
+    );
+    expect(noticeDetails).not.toBeNull();
+    expect(noticeDetails?.open).toBe(false);
+    expect(noticeDetails?.textContent).toContain('compatibility_date >= "2026-03-24"');
+    expect(container.querySelector('[data-testid="bp-pdf-renderer-meta"]')?.textContent).toBe(
+      'PDF renderer not set up'
+    );
     expect(container.querySelector('[data-testid="bp-included-people"]')?.textContent).toBe('0 people');
 
     // Confirm private checkbox so compile & submit reach client calls

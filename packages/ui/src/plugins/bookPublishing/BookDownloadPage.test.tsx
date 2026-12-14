@@ -836,6 +836,10 @@ describe('BookDownloadPage and IndexBookWidget (member PDF book download)', () =
 
     const progressPanel = container.querySelector('[data-testid="member-book-progress"]');
     expect(progressPanel).toBeTruthy();
+    expect(progressPanel?.textContent).toContain('Preparing your book…');
+    expect(progressPanel?.textContent).toContain('Checking archive');
+    expect(progressPanel?.textContent).not.toContain('Cache');
+    expect(progressPanel?.textContent).not.toMatch(/compilation/i);
 
     await act(async () => {
       emitProgress?.({

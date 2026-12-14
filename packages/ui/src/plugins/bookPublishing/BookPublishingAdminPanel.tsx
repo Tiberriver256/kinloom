@@ -29,8 +29,8 @@ export const BookPublishingAdminPanel: React.FC = () => {
             Archival Hardcover Book Publishing
           </h2>
           <p className={cx(styles, 'bp-subtitle')}>
-            Compile print-ready hardcover interior and wraparound cover PDFs with mandatory living-person
-            privacy redaction, estimate Lulu Print API shipping costs, and track print jobs.
+            Prepare print-ready hardcover books with living-person privacy protection, estimate print
+            shipping, and manage automatic editions.
           </p>
         </div>
         <button
@@ -58,10 +58,17 @@ export const BookPublishingAdminPanel: React.FC = () => {
           data-testid="bp-disabled-banner"
         >
           <p>
-            Server book publishing endpoints are not registered on this instance. Register{' '}
-            <code>createBookPublishingServerPlugin()</code> in <code>@kinloom/server</code> to enable book
-            compilation and print-on-demand fulfillment.
+            Book publishing is not enabled on this server. Contact your site administrator or self-hosting
+            operator to enable print-ready editions and automatic publishing.
           </p>
+          <details className={cx(styles, 'bp-tech-details')} data-testid="bp-disabled-tech-details">
+            <summary className={cx(styles, 'bp-tech-summary')}>Technical details</summary>
+            <p className={cx(styles, 'bp-tech-body')}>
+              Server book publishing endpoints are not registered on this instance. Register{' '}
+              <code>createBookPublishingServerPlugin()</code> in <code>@kinloom/server</code> to enable book
+              compilation and print-on-demand fulfillment.
+            </p>
+          </details>
         </div>
       )}
 

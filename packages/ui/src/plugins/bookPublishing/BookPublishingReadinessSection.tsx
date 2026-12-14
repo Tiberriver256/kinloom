@@ -27,6 +27,22 @@ interface BookPublishingKpiGridProps {
   readonly trimShortLabel: string;
 }
 
+function formatPdfRendererLabel(renderer: string): string {
+  switch (renderer) {
+    case 'cloudflare-browser-binding':
+    case 'cloudflare-browser-rendering':
+    case 'playwright-chromium':
+    case 'typst':
+      return 'Print-ready PDF active';
+    case 'deterministic-pdf':
+      return 'Basic text-only PDF active';
+    case 'unconfigured':
+      return 'PDF renderer not set up';
+    default:
+      return 'PDF renderer configured';
+  }
+}
+
 export const BookPublishingKpiGrid: React.FC<BookPublishingKpiGridProps> = ({
   status,
   livePrepress,
@@ -35,19 +51,16 @@ export const BookPublishingKpiGrid: React.FC<BookPublishingKpiGridProps> = ({
   <>
     <div className={cx(styles, 'bp-kpi-grid')}>
       <div className={cx(styles, 'bp-kpi-card')}>
-        <span className={cx(styles, 'bp-kpi-label')}>Publisher Adapter</span>
+        <span className={cx(styles, 'bp-kpi-label')}>Print Publisher</span>
         <span className={cx(styles, 'bp-kpi-value')} data-testid="bp-active-publisher">
           {status.active_publisher}
         </span>
         <span className={cx(styles, 'bp-kpi-meta')} data-testid="bp-pdf-renderer-meta">
-          Renderer:{' '}
-          {status.pdf_renderer === 'cloudflare-browser-binding'
-            ? 'Native Worker Browser binding (env.BROWSER)'
-            : status.pdf_renderer}
+          {formatPdfRendererLabel(status.pdf_renderer)}
         </span>
       </div>
       <div className={cx(styles, 'bp-kpi-card')}>
-        <span className={cx(styles, 'bp-kpi-label')}>Redacted Readiness</span>
+        <span className={cx(styles, 'bp-kpi-label')}>Privacy Readiness</span>
         <span className={cx(styles, 'bp-kpi-value')} data-testid="bp-included-people">
           {status.readiness?.included_people ?? 0} people
         </span>
@@ -70,31 +83,83 @@ export const BookPublishingKpiGrid: React.FC<BookPublishingKpiGridProps> = ({
 
     {(status.pdf_renderer === 'unconfigured' || status.pdf_renderer === 'deterministic-pdf') && (
       <div className={cx(styles, 'bp-warning-box')} role="status" data-testid="bp-fallback-renderer-notice">
-        <strong>
-          {status.pdf_renderer === 'unconfigured'
-            ? 'Browser PDF renderer not configured:'
-            : 'Text-only fallback PDF renderer active (deterministic-pdf):'}
-        </strong>{' '}
-        Bind <code>{'"browser": { "binding": "BROWSER" }'}</code> with{' '}
-        <code>{'compatibility_date >= "2026-03-24"'}</code> in <code>wrangler.jsonc</code> (for{' '}
-        {/* check-prose-disable-next-line -- Cloudflare Browser Rendering product name ("Quick Actions") */}
-        <code>env.BROWSER</code> Quick Actions), or add your <strong>Cloudflare Account ID</strong> and{' '}
-        <strong>Cloudflare Browser Rendering API Token</strong> in{' '}
-        <strong>Plugins &amp; Publishing → Archival Book Publishing</strong> to compile print-ready hardcover
-        PDFs with web fonts, portraits, and archival plates.
+        <p className={cx(styles, 'bp-notice-summary')}>
+          {status.pdf_renderer === 'unconfigured' ? (
+            <>
+              <strong>Print-ready PDF rendering is not configured yet.</strong> Configure a PDF renderer in{' '}
+              <strong>Plugins &amp; Publishing → Archival Book Publishing</strong> to produce hardcover PDFs
+              with archival fonts, portraits, and full-bleed covers.
+            </>
+          ) : (
+            <>
+              <strong>Basic text-only PDF mode is active.</strong> Books currently render without archival
+              fonts or portraits. Configure a print-ready PDF renderer in{' '}
+              <strong>Plugins &amp; Publishing → Archival Book Publishing</strong> to include web fonts,
+              portraits, and archival plates.
+            </>
+          )}
+        </p>
+        <details className={cx(styles, 'bp-tech-details')} data-testid="bp-fallback-renderer-tech-details">
+          <summary className={cx(styles, 'bp-tech-summary')}>Technical setup details</summary>
+          <p className={cx(styles, 'bp-tech-body')}>
+            Active renderer: <code>{status.pdf_renderer}</code>. Bind{' '}
+            <code>{'"browser": { "binding": "BROWSER" }'}</code> with{' '}
+            <code>{'compatibility_date >= "2026-03-24"'}</code> in <code>wrangler.jsonc</code> (for{' '}
+            {/* check-prose-disable-next-line -- Cloudflare Browser Rendering product name ("Quick Actions") */}
+            <code>env.BROWSER</code> Quick Actions), or add your <strong>Cloudflare Account ID</strong> and{' '}
+            <strong>Cloudflare Browser Rendering API Token</strong> in{' '}
+            <strong>Plugins &amp; Publishing → Archival Book Publishing</strong>.
+          </p>
+        </details>
       </div>
     )}
 
     {status.pdf_renderer === 'cloudflare-browser-binding' && (
       <div className={cx(styles, 'bp-info-box')} role="status" data-testid="bp-native-browser-binding-notice">
-        <strong>Native Worker Browser binding active (env.BROWSER):</strong> Print-ready PDFs render directly
-        {/* check-prose-disable-next-line -- Cloudflare Browser Rendering product name ("Quick Actions") */}
-        through Cloudflare Browser Run Quick Actions (<code>{"env.BROWSER.quickAction('pdf', ...)"}</code>,{' '}
-        <code>{'compatibility_date >= "2026-03-24"'}</code>) — no API token configuration required.
+        <p className={cx(styles, 'bp-notice-summary')}>
+          Print-ready PDF rendering is active. Books include archival fonts, portraits, and full-bleed covers.
+        </p>
+        <details className={cx(styles, 'bp-tech-details')} data-testid="bp-native-browser-tech-details">
+          <summary className={cx(styles, 'bp-tech-summary')}>Technical setup details</summary>
+          <p className={cx(styles, 'bp-tech-body')}>
+            Native Worker Browser binding active (<code>env.BROWSER</code>). Print-ready PDFs render directly
+            {/* check-prose-disable-next-line -- Cloudflare Browser Rendering product name ("Quick Actions") */}
+            through Cloudflare Browser Run Quick Actions (<code>{"env.BROWSER.quickAction('pdf', ...)"}</code>
+            , <code>{'compatibility_date >= "2026-03-24"'}</code>) — no API token configuration required.
+            Renderer: <code>{status.pdf_renderer}</code>.
+          </p>
+        </details>
       </div>
     )}
   </>
 );
+
+const CompiledArtifactTechDetails: React.FC<{
+  readonly contentHash?: string | undefined;
+  readonly renderer?: string | undefined;
+}> = ({ contentHash, renderer }) => {
+  if (!contentHash && !renderer) {
+    return null;
+  }
+  return (
+    <details className={cx(styles, 'bp-tech-details')} data-testid="bp-compiled-tech-details">
+      <summary className={cx(styles, 'bp-tech-summary')}>Technical details</summary>
+      <p className={cx(styles, 'bp-tech-body')}>
+        {contentHash ? (
+          <>
+            Content hash: <code>{contentHash.slice(0, 8)}</code>
+            {renderer ? ' · ' : ''}
+          </>
+        ) : null}
+        {renderer ? (
+          <>
+            Renderer: <code>{renderer}</code>
+          </>
+        ) : null}
+      </p>
+    </details>
+  );
+};
 
 const CompiledArtifactPreview: React.FC<{
   readonly compiled: UiBookCompileResponse;
@@ -124,7 +189,6 @@ const CompiledArtifactPreview: React.FC<{
           data-testid="bp-cache-status-pill"
         >
           {statusLabel}
-          {compiled.content_hash ? ` · ${compiled.content_hash.slice(0, 8)}` : ''}
         </span>
       </div>
       <p className={cx(styles, 'bp-job-meta')}>
@@ -173,6 +237,7 @@ const CompiledArtifactPreview: React.FC<{
             : 'Book specification changed — regenerate PDFs to update pagination and cover spine.'}
         </p>
       )}
+      <CompiledArtifactTechDetails contentHash={compiled.content_hash} renderer={compiled.renderer} />
     </div>
   );
 };

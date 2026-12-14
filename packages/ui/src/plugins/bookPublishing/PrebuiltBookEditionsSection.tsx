@@ -1,11 +1,7 @@
 import type React from 'react';
 import wikiChromeStyles from '../../components/wiki/WikiChrome.module.css';
 import wikiPanelStyles from '../../components/wiki/WikiPanels.module.css';
-import {
-  formatShortHash,
-  type UiBookPrebuiltArtifact,
-  type UiBookPrebuiltResponse,
-} from '../../lib/bookBackendModel.js';
+import type { UiBookPrebuiltArtifact, UiBookPrebuiltResponse } from '../../lib/bookBackendModel.js';
 import {
   formatBookByteSize,
   formatBookTimestampLabel,
@@ -83,8 +79,7 @@ export const PrebuiltBookEditionsSection: React.FC<PrebuiltBookEditionsSectionPr
             {prebuilt.isUpToDate ? 'Up to Date' : 'Update Scheduled'}
           </span>
           <span className={cx(styles, 'bp-kpi-meta')}>
-            Published {formatBookTimestampLabel(manifest.publishedAt)} · #
-            {formatShortHash(manifest.contentHash)}
+            Published {formatBookTimestampLabel(manifest.publishedAt)}
           </span>
         </div>
         <div className={cx(styles, 'bp-kpi-card')}>
