@@ -146,6 +146,17 @@
   line-height: 1.5;
 }
 
+.bp-input[aria-invalid="true"],
+.bp-select[aria-invalid="true"],
+.bp-textarea[aria-invalid="true"] {
+  border-color: var(--diff-del-fg);
+}
+
+.bp-checkbox-input[aria-invalid="true"] {
+  outline: var(--border-width-emphasis) solid var(--diff-del-fg);
+  outline-offset: 2px;
+}
+
 .bp-input:focus-visible,
 .bp-select:focus-visible,
 .bp-textarea:focus-visible,

@@ -1,5 +1,6 @@
 import type React from 'react';
 import { useId, useState } from 'react';
+import { FieldError, RequiredMark } from '../../components/FormValidationPrimitives.js';
 import wikiChromeStyles from '../../components/wiki/WikiChrome.module.css';
 import { useRovingTabIndex } from '../../hooks/keyboardNav.js';
 import {
@@ -16,10 +17,13 @@ import {
   type UiBookTrimPresetId,
 } from '../../lib/bookPublishingModel.js';
 import { cx } from '../../lib/cx.js';
+import { buildFieldAriaProps, type FieldErrorMap } from '../../lib/formValidation.js';
 import styles from './BookPublishing.module.css';
-import type { BookSpecFormState } from './bookPublishingAdminState.js';
+import type { BookPublishingFieldKey, BookSpecFormState } from './bookPublishingAdminState.js';
 import { type PrepressDiagramMode, PrepressSpreadDiagram } from './PrepressSpreadDiagram.js';
 import { type LivePrepressPreviewMetrics, UI_PREPRESS_TRIM_SPECS } from './prepressPreview.js';
+
+const EMPTY_FIELD_ERRORS: FieldErrorMap<BookPublishingFieldKey> = {};
 
 interface BookPublishingKpiGridProps {
   readonly status: UiBookStatusResponse;
@@ -286,6 +290,7 @@ interface BookPublishingSpecFieldsetProps {
   readonly compiling: boolean;
   readonly isCachedRenderUpToDate: boolean;
   readonly archiveContentChanged: boolean;
+  readonly fieldErrors?: FieldErrorMap<BookPublishingFieldKey>;
   readonly onUpdateSpec: (patch: Partial<BookSpecFormState>) => void;
   readonly onCompile: () => void;
 }
@@ -299,6 +304,7 @@ export const BookPublishingSpecFieldset: React.FC<BookPublishingSpecFieldsetProp
   compiling,
   isCachedRenderUpToDate,
   archiveContentChanged,
+  fieldErrors = EMPTY_FIELD_ERRORS,
   onUpdateSpec,
   onCompile,
 }) => {
@@ -450,14 +456,23 @@ export const BookPublishingSpecFieldset: React.FC<BookPublishingSpecFieldsetProp
           “Private Family Edition. Not for Public Distribution.” on the colophon.
           <label className={cx(styles, 'bp-checkbox-row')}>
             <input
+              id={`${idPrefix}-confirm-private`}
               type="checkbox"
+              required
               className={cx(styles, 'bp-checkbox-input')}
               checked={specForm.confirmPrivateLiving}
+              {...buildFieldAriaProps({
+                errorId: `${idPrefix}-confirm-private-error`,
+                hasError: Boolean(fieldErrors.confirmPrivateLiving),
+              })}
               onChange={(e) => onUpdateSpec({ confirmPrivateLiving: e.target.checked })}
               data-testid="bp-confirm-private-checkbox"
             />
-            <span>I confirm this book is strictly for private family distribution.</span>
+            <span>
+              I confirm this book is strictly for private family distribution. <RequiredMark />
+            </span>
           </label>
+          <FieldError id={`${idPrefix}-confirm-private-error`} message={fieldErrors.confirmPrivateLiving} />
         </div>
       )}
 

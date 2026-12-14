@@ -5,6 +5,7 @@ import { useArchiveData } from '../../context/ArchiveDataContext.js';
 import { focusPrimaryDialogInput, useDialogFocusTrap } from '../../hooks/useDialogFocusTrap.js';
 import { useManagedTimeout } from '../../hooks/useTransientFlag.js';
 import { cx } from '../../lib/cx.js';
+import { focusFirstInvalidControl } from '../../lib/formValidation.js';
 import { useKinloomPlugins } from '../../plugins/PluginContext.js';
 import overlayStyles from '../../styles/Overlays.module.css';
 import {
@@ -59,16 +60,6 @@ export const CreateEntityModal: React.FC<CreateEntityModalProps> = (props) => {
   const resetKey = `${props.defaultKind ?? 'person'}:${props.defaultPersonId ?? ''}:${props.relativeContext?.anchorPersonId ?? ''}:${props.relativeContext?.relation ?? ''}`;
   return <CreateEntityModalContent key={resetKey} {...props} />;
 };
-
-function focusFirstInvalidControl(dialogEl: HTMLDialogElement | null): void {
-  const firstInvalid = dialogEl?.querySelector<HTMLElement>('[aria-invalid="true"]');
-  if (firstInvalid) {
-    if (typeof firstInvalid.scrollIntoView === 'function') {
-      firstInvalid.scrollIntoView({ block: 'center', behavior: 'smooth' });
-    }
-    firstInvalid.focus();
-  }
-}
 
 const CreateEntityModalContent: React.FC<CreateEntityModalProps> = ({
   defaultKind = 'person',

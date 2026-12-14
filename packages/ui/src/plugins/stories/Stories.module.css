@@ -979,6 +979,11 @@
   resize: vertical;
 }
 
+.story-editor-input[aria-invalid="true"],
+.story-editor-textarea[aria-invalid="true"] {
+  border-color: var(--diff-del-fg);
+}
+
 .story-editor-input:focus-visible,
 .story-editor-textarea:focus-visible {
   outline: 2px solid var(--action-focus);

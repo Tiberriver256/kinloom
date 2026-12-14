@@ -3,6 +3,8 @@ import { buildEntityId, deriveKinshipEdgeId } from '@kinloom/core';
 import type React from 'react';
 import { useId, useState } from 'react';
 import { cx } from '../../../lib/cx.js';
+import { buildFieldAriaProps } from '../../../lib/formValidation.js';
+import { FieldError, RequiredMark } from '../../FormValidationPrimitives.js';
 import formStyles from '../WikiForms.module.css';
 import type {
   BuildCreatePayloadResult,
@@ -170,65 +172,116 @@ const EventCreateFields: React.FC<EntityCreateFieldProps> = ({
   );
 };
 
+function resolveKinshipFieldErrors(
+  draft: CreateEntityDraft,
+  showFromError: boolean,
+  showToError: boolean
+): { readonly fromError: string | null; readonly toError: string | null } {
+  const fromError = showFromError && !draft.fromPersonId ? 'Choose the first person for this link.' : null;
+  let toError: string | null = null;
+  if (showToError) {
+    if (!draft.toPersonId) {
+      toError = 'Choose the second person for this link.';
+    } else if (draft.fromPersonId === draft.toPersonId) {
+      toError = 'Choose two distinct people for the kinship link.';
+    }
+  }
+  return { fromError, toError };
+}
+
 const KinshipCreateFields: React.FC<EntityCreateFieldProps> = ({
   draft,
   updateDraft,
   people,
+  showErrors = false,
   uiStyles = formStyles,
-}) => (
-  <div className={cx(uiStyles, 'wiki-field-grid')}>
-    <label className={cx(uiStyles, 'wiki-field')}>
-      <span className={cx(uiStyles, 'wiki-field-label')}>From person</span>
-      <select
-        className={cx(uiStyles, 'wiki-input')}
-        value={draft.fromPersonId}
-        onChange={(e) => {
-          updateDraft('fromPersonId', e.target.value);
-        }}
-      >
-        <option value="">Choose person…</option>
-        {people.map((p) => (
-          <option key={p.id} value={p.id}>
-            {p.full_name}
-          </option>
-        ))}
-      </select>
-    </label>
-    <label className={cx(uiStyles, 'wiki-field')}>
-      <span className={cx(uiStyles, 'wiki-field-label')}>Relationship</span>
-      <select
-        className={cx(uiStyles, 'wiki-input')}
-        value={draft.relation}
-        onChange={(e) => {
-          updateDraft('relation', parseKinshipRelation(e.target.value));
-        }}
-      >
-        <option value="parent">is parent of</option>
-        <option value="spouse">is spouse of</option>
-        <option value="child">is child of</option>
-      </select>
-    </label>
-    <label className={cx(uiStyles, 'wiki-field wiki-field-full')}>
-      <span className={cx(uiStyles, 'wiki-field-label')}>To person</span>
-      <select
-        className={cx(uiStyles, 'wiki-input')}
-        value={draft.toPersonId}
-        onChange={(e) => {
-          updateDraft('toPersonId', e.target.value);
-        }}
-      >
-        <option value="">Choose person…</option>
-        {people
-          .filter((p) => p.id !== draft.fromPersonId)
-          .map((p) => (
+}) => {
+  const fromErrorId = useId();
+  const toErrorId = useId();
+  const [fromTouched, setFromTouched] = useState(false);
+  const [toTouched, setToTouched] = useState(false);
+  const { fromError, toError } = resolveKinshipFieldErrors(
+    draft,
+    fromTouched || showErrors,
+    toTouched || showErrors
+  );
+
+  return (
+    <div className={cx(uiStyles, 'wiki-field-grid')}>
+      <label className={cx(uiStyles, 'wiki-field')}>
+        <span className={cx(uiStyles, 'wiki-field-label')}>
+          From person <RequiredMark />
+        </span>
+        <select
+          required
+          className={cx(uiStyles, 'wiki-input')}
+          value={draft.fromPersonId}
+          {...buildFieldAriaProps({ errorId: fromErrorId, hasError: Boolean(fromError) })}
+          onChange={(e) => {
+            updateDraft('fromPersonId', e.target.value);
+          }}
+          onBlur={() => {
+            setFromTouched(true);
+          }}
+        >
+          <option value="">Choose person…</option>
+          {people.map((p) => (
             <option key={p.id} value={p.id}>
               {p.full_name}
             </option>
           ))}
-      </select>
-    </label>
-  </div>
-);
+        </select>
+        <FieldError
+          as="span"
+          id={fromErrorId}
+          message={fromError}
+          className={cx(uiStyles, 'wiki-field-error')}
+        />
+      </label>
+      <label className={cx(uiStyles, 'wiki-field')}>
+        <span className={cx(uiStyles, 'wiki-field-label')}>Relationship</span>
+        <select
+          className={cx(uiStyles, 'wiki-input')}
+          value={draft.relation}
+          onChange={(e) => {
+            updateDraft('relation', parseKinshipRelation(e.target.value));
+          }}
+        >
+          <option value="parent">is parent of</option>
+          <option value="spouse">is spouse of</option>
+          <option value="child">is child of</option>
+        </select>
+      </label>
+      <label className={cx(uiStyles, 'wiki-field wiki-field-full')}>
+        <span className={cx(uiStyles, 'wiki-field-label')}>
+          To person <RequiredMark />
+        </span>
+        <select
+          required
+          className={cx(uiStyles, 'wiki-input')}
+          value={draft.toPersonId}
+          {...buildFieldAriaProps({ errorId: toErrorId, hasError: Boolean(toError) })}
+          onChange={(e) => {
+            updateDraft('toPersonId', e.target.value);
+          }}
+          onBlur={() => {
+            setToTouched(true);
+          }}
+        >
+          <option value="">Choose person…</option>
+          {people
+            .filter((p) => p.id !== draft.fromPersonId)
+            .map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.full_name}
+              </option>
+            ))}
+        </select>
+        <FieldError as="span" id={toErrorId} message={toError} className={cx(uiStyles, 'wiki-field-error')} />
+      </label>
+    </div>
+  );
+};
 
 export const LinkExistingRelativeFields: React.FC<{
   readonly linkHint: string;
