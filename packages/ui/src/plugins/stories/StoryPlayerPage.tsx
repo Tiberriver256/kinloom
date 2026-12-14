@@ -3,6 +3,7 @@ import type React from 'react';
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { ArchivalEmptyState, ArchivalModal, ArchivalToast } from '../../components/ArchivalPrimitives.js';
+import { AudioScrubBar } from '../../components/AudioScrubBar.js';
 import { ExplorerTopBar } from '../../components/ExplorerTopBar.js';
 import { KinloomFooter } from '../../components/KinloomFooter.js';
 import { SharePageButton } from '../../components/SharePageButton.js';
@@ -225,7 +226,6 @@ const DocumentaryPlayer: React.FC<{
   const singleKeyShortcutsEnabled = archiveUi?.singleKeyShortcutsEnabled ?? true;
   const reducedMotion = usePrefersReducedMotion();
   const audioRef = useRef<HTMLAudioElement | null>(null);
-  const scrubPointerIdRef = useRef<number | null>(null);
   const [playing, setPlaying] = useState(false);
   const [captionsVisible, setCaptionsVisible] = useState(true);
   const [playbackRate, setPlaybackRate] = useState<StoryPlaybackRate>(1);
@@ -388,18 +388,6 @@ const DocumentaryPlayer: React.FC<{
     Boolean(story.audio) ||
     story.beats.some((beat) => (beat.wordTimestamps?.length ?? 0) > 0 || beat.narration.length > 120);
 
-  const scrubTimelineFromPointer = (element: HTMLElement, clientX: number): void => {
-    if (totalDurationMs <= 0) {
-      return;
-    }
-    const rect = element.getBoundingClientRect();
-    if (rect.width <= 0) {
-      return;
-    }
-    const ratio = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
-    seekToTimeMs(Math.round(ratio * totalDurationMs));
-  };
-
   return (
     <div className={cx(styles, 'doc-stage-wrap')}>
       <section
@@ -494,55 +482,21 @@ const DocumentaryPlayer: React.FC<{
             <span className={cx(styles, 'doc-timecode')}>
               {formatStoryClockMs(elapsedMs)}&nbsp;/&nbsp;{formatStoryClockMs(totalDurationMs)}
             </span>
-            <div
+            <AudioScrubBar
+              ariaLabel={`Seek timeline for ${story.title}`}
+              value={elapsedMs}
+              duration={totalDurationMs}
+              unit="milliseconds"
+              step={100}
               className={cx(styles, 'doc-audio-scrub-wrap')}
-              onPointerDown={(event) => {
-                if (event.pointerType === 'mouse' && event.button !== 0) {
-                  return;
-                }
-                scrubPointerIdRef.current = event.pointerId;
-                event.currentTarget.setPointerCapture?.(event.pointerId);
-                scrubTimelineFromPointer(event.currentTarget, event.clientX);
-              }}
-              onPointerMove={(event) => {
-                if (scrubPointerIdRef.current !== event.pointerId) {
-                  return;
-                }
-                scrubTimelineFromPointer(event.currentTarget, event.clientX);
-              }}
-              onPointerUp={(event) => {
-                if (scrubPointerIdRef.current === event.pointerId) {
-                  scrubPointerIdRef.current = null;
-                  if (event.currentTarget.hasPointerCapture?.(event.pointerId)) {
-                    event.currentTarget.releasePointerCapture(event.pointerId);
-                  }
-                }
-              }}
-              onPointerCancel={(event) => {
-                if (scrubPointerIdRef.current === event.pointerId) {
-                  scrubPointerIdRef.current = null;
-                  if (event.currentTarget.hasPointerCapture?.(event.pointerId)) {
-                    event.currentTarget.releasePointerCapture(event.pointerId);
-                  }
-                }
-              }}
-            >
-              <div className={cx(styles, 'doc-audio-scrub-track')} aria-hidden="true">
-                <div className={cx(styles, 'doc-audio-scrub-fill')} style={{ width: `${progressPct}%` }} />
-              </div>
-              <input
-                type="range"
-                min={0}
-                max={totalDurationMs}
-                step={100}
-                value={Math.min(elapsedMs, totalDurationMs)}
-                aria-label={`Seek timeline for ${story.title}`}
-                className={cx(styles, 'doc-audio-scrub-input')}
-                onChange={(e) => {
-                  seekToTimeMs(Number(e.target.value));
-                }}
-              />
-            </div>
+              inputClassName={cx(styles, 'doc-audio-scrub-input')}
+              track={
+                <div className={cx(styles, 'doc-audio-scrub-track')} aria-hidden="true">
+                  <div className={cx(styles, 'doc-audio-scrub-fill')} style={{ width: `${progressPct}%` }} />
+                </div>
+              }
+              onSeek={seekToTimeMs}
+            />
           </div>
         )}
 
