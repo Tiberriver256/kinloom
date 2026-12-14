@@ -1,15 +1,15 @@
 import type { ArchiveDataSource, InvitePreviewDestinationKind, InvitePreviewResponse } from '@kinloom/core';
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { getInviteStripDismissKey } from './AuthStatusBanner.js';
 import {
+  type AuthFeedback,
   formatInviteExpiryDate,
   parseInviteRoutePath,
   readSafeNextQueryParam,
+  resolveAuthFeedback,
+  resolveClientAuthError,
   sanitizeUiNextPath,
 } from './authErrorCopy.js';
-
-export const EXPIRED_INVITE_MESSAGE =
-  'This guest invite link has expired. Sign in below if you already have an account, or ask the family member who invited you for a fresh link.';
 
 export function defaultStartGuestPreview(url: string): void {
   window.location.assign(url);
@@ -175,7 +175,10 @@ export function resolveGateLeadCopy(
   if (canSignInWithGoogle) {
     return 'Sign in with your invited Google account to open this family archive.';
   }
-  return 'Enter your invited family email address. No password is needed, and we’ll email you a one-click sign-in link.';
+  if (hasMagicLink) {
+    return 'Enter your invited family email address. No password is needed, and we’ll send you a one-time sign-in link.';
+  }
+  return 'This private family archive does not have email or Google sign-in configured yet.';
 }
 
 const DESTINATION_KIND_LABELS: Readonly<Record<InvitePreviewDestinationKind, string>> = {
@@ -191,9 +194,14 @@ export interface GateDestinationPreviewDisplay {
   readonly title: string;
 }
 
+export interface GateInviteNotice {
+  readonly feedback: AuthFeedback;
+  readonly canRetry: boolean;
+}
+
 export interface GateDisplayState {
   readonly isActiveInvite: boolean;
-  readonly isExpiredInvite: boolean;
+  readonly inviteNotice: GateInviteNotice | null;
   readonly leadCopy: string;
   readonly inviterBadgeText: string | null;
   readonly destinationPreview: GateDestinationPreviewDisplay | null;
@@ -230,10 +238,48 @@ function resolveDestinationPreviewDisplay(
   };
 }
 
+function resolveInviteNotice(params: {
+  readonly resolvedInviteToken: string | null;
+  readonly inviteLoading: boolean;
+  readonly invitePreview: InvitePreviewResponse | null;
+  readonly invitePreviewError: unknown;
+  readonly canSignInWithGoogle: boolean;
+}): GateInviteNotice | null {
+  const { resolvedInviteToken, inviteLoading, invitePreview, invitePreviewError, canSignInWithGoogle } =
+    params;
+  if (!resolvedInviteToken || inviteLoading) {
+    return null;
+  }
+  if (invitePreviewError !== undefined && invitePreviewError !== null) {
+    return {
+      feedback: resolveClientAuthError(invitePreviewError, 'invite', canSignInWithGoogle),
+      canRetry: true,
+    };
+  }
+  if (!invitePreview || invitePreview.status === 'active') {
+    return null;
+  }
+  const code =
+    invitePreview.status === 'expired'
+      ? 'INVITE_EXPIRED'
+      : invitePreview.status === 'revoked'
+        ? 'INVITE_REVOKED'
+        : 'INVITE_INVALID';
+  return {
+    feedback: resolveAuthFeedback({
+      code,
+      provider: 'invite',
+      hasGoogleProvider: canSignInWithGoogle,
+    }),
+    canRetry: false,
+  };
+}
+
 export function deriveGateDisplayState(params: {
   readonly resolvedInviteToken: string | null;
   readonly inviteLoading: boolean;
   readonly invitePreview: InvitePreviewResponse | null;
+  readonly invitePreviewError?: unknown;
   readonly siteTitle: string;
   readonly resolvedNextPath: string | undefined;
   readonly fallbackNextPath: string | undefined;
@@ -244,16 +290,26 @@ export function deriveGateDisplayState(params: {
     resolvedInviteToken,
     inviteLoading,
     invitePreview,
+    invitePreviewError,
     siteTitle,
     resolvedNextPath,
     fallbackNextPath,
     canSignInWithGoogle,
     hasMagicLink,
   } = params;
-  const isActiveInvite = Boolean(resolvedInviteToken && !inviteLoading && invitePreview?.status === 'active');
-  const isExpiredInvite = Boolean(
-    resolvedInviteToken && !inviteLoading && invitePreview && invitePreview.status !== 'active'
+  const isActiveInvite = Boolean(
+    resolvedInviteToken &&
+      !inviteLoading &&
+      (invitePreviewError === undefined || invitePreviewError === null) &&
+      invitePreview?.status === 'active'
   );
+  const inviteNotice = resolveInviteNotice({
+    resolvedInviteToken,
+    inviteLoading,
+    invitePreview,
+    invitePreviewError,
+    canSignInWithGoogle,
+  });
   const destinationCopy = resolvePrivateGateDestinationCopy(
     resolvedNextPath ?? fallbackNextPath,
     siteTitle,
@@ -263,7 +319,7 @@ export function deriveGateDisplayState(params: {
   const inviteHeading = `You’ve been invited to ${siteTitle}`;
   return {
     isActiveInvite,
-    isExpiredInvite,
+    inviteNotice,
     leadCopy,
     inviterBadgeText: formatInviterBadgeText(isActiveInvite, invitePreview?.label),
     destinationPreview: resolveDestinationPreviewDisplay(isActiveInvite, invitePreview),
@@ -294,23 +350,38 @@ export function useInvitePreview(
   resolvedInviteToken: string | null,
   dataSource: ArchiveDataSource,
   resolvedNextPath?: string
-): { invitePreview: InvitePreviewResponse | null; inviteLoading: boolean } {
+): {
+  invitePreview: InvitePreviewResponse | null;
+  invitePreviewError: unknown;
+  inviteLoading: boolean;
+  retryInvitePreview: () => void;
+} {
   const [invitePreview, setInvitePreview] = useState<InvitePreviewResponse | null>(null);
+  const [invitePreviewError, setInvitePreviewError] = useState<unknown>(null);
   const [inviteLoading, setInviteLoading] = useState<boolean>(Boolean(resolvedInviteToken));
+  const [retryCount, setRetryCount] = useState<number>(0);
+
+  const retryInvitePreview = useCallback(() => {
+    setRetryCount((count) => count + 1);
+  }, []);
 
   useEffect(() => {
+    void retryCount;
     if (!resolvedInviteToken) {
       setInvitePreview(null);
+      setInvitePreviewError(null);
       setInviteLoading(false);
       return undefined;
     }
     if (!dataSource.previewInvite) {
       setInvitePreview({ status: 'active', label: null, expires_at: null, destination: null });
+      setInvitePreviewError(null);
       setInviteLoading(false);
       return undefined;
     }
     const controller = new AbortController();
     setInviteLoading(true);
+    setInvitePreviewError(null);
     const previewOptions =
       resolvedNextPath && resolvedNextPath !== '/'
         ? { next: resolvedNextPath, signal: controller.signal }
@@ -320,19 +391,21 @@ export function useInvitePreview(
       .then((res) => {
         if (!controller.signal.aborted) {
           setInvitePreview(res);
+          setInvitePreviewError(null);
           setInviteLoading(false);
         }
       })
-      .catch(() => {
+      .catch((err: unknown) => {
         if (!controller.signal.aborted) {
-          setInvitePreview({ status: 'not_found', label: null, expires_at: null, destination: null });
+          setInvitePreview(null);
+          setInvitePreviewError(err ?? new Error('Invite preview failed'));
           setInviteLoading(false);
         }
       });
     return () => {
       controller.abort();
     };
-  }, [resolvedInviteToken, resolvedNextPath, dataSource]);
+  }, [resolvedInviteToken, resolvedNextPath, dataSource, retryCount]);
 
-  return { invitePreview, inviteLoading };
+  return { invitePreview, invitePreviewError, inviteLoading, retryInvitePreview };
 }

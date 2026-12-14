@@ -1,10 +1,15 @@
 import type { Person } from '@kinloom/core';
 import type React from 'react';
+import { useEffect, useRef } from 'react';
 import type { TreeSearchCandidate } from '../../lib/archivalTreeModel.js';
 import { cx } from '../../lib/cx.js';
 import { formatTreeCardName } from '../../lib/treeNodeDisplay.js';
 import { TREE_GENERATION_DEPTH_OPTIONS } from '../../pages/tree/treePageHelpers.js';
+import { StatusAnnouncer, useStatusAnnouncement } from '../StatusAnnouncer.js';
+import { formatTreeSearchStatusMessage } from './TreePersonSearchParts.js';
 import treeToolbarStyles from './TreeToolbar.module.css';
+
+const ANCHOR_SEARCH_ANNOUNCEMENT_DEBOUNCE_MS = 250;
 
 export interface AnchorDisplayLabels {
   readonly hasCustomState: boolean;
@@ -190,81 +195,110 @@ export const TreeAnchorPickerPopover: React.FC<TreeAnchorPickerPopoverProps> = (
   onSetActiveIdx,
   onCommitAnchor,
   onCommitReset,
-}) => (
-  <dialog
-    id={popoverId}
-    open
-    aria-label="Select focal person to trace ancestors from"
-    className={cx(treeToolbarStyles, 'tree-search-popover tree-anchor-popover')}
-    style={{ padding: 0, margin: 0, color: 'inherit' }}
-  >
-    <div className={cx(treeToolbarStyles, 'tree-anchor-popover-header')}>
-      <label htmlFor={inputId} className={'visually-hidden'}>
-        Trace ancestors from person
-      </label>
-      <input
-        ref={inputRef}
-        id={inputId}
-        type="search"
-        role="combobox"
-        className={cx(treeToolbarStyles, 'tree-anchor-search-input')}
-        placeholder="Trace ancestors from…"
-        value={query}
-        spellCheck={false}
-        autoComplete="off"
-        aria-autocomplete="list"
-        aria-expanded={true}
-        aria-controls={listboxId}
-        aria-activedescendant={activeOptionId}
-        onChange={(e) => {
-          onQueryChange(e.target.value);
-        }}
-        onKeyDown={onInputKeyDown}
-      />
+}) => {
+  const {
+    message: statusAnnouncement,
+    announce,
+    clear,
+  } = useStatusAnnouncement({
+    debounceMs: ANCHOR_SEARCH_ANNOUNCEMENT_DEBOUNCE_MS,
+  });
+  const prevSearchRef = useRef<{ readonly query: string; readonly count: number }>({
+    query,
+    count: candidates.length,
+  });
 
-      {onMaxGenerationsChange && (
-        <TreeAnchorDepthRow
-          maxGenerations={maxGenerations}
-          depthOptions={depthOptions}
-          onMaxGenerationsChange={onMaxGenerationsChange}
-        />
-      )}
+  useEffect(() => {
+    const prev = prevSearchRef.current;
+    prevSearchRef.current = { query, count: candidates.length };
+    if (prev.query === query && prev.count === candidates.length) {
+      return;
+    }
+    const nextMessage = formatTreeSearchStatusMessage(query, candidates.length);
+    if (nextMessage) {
+      announce(nextMessage);
+    } else {
+      clear();
+    }
+  }, [query, candidates.length, announce, clear]);
 
-      {activeAnchor && (
-        <button
-          type="button"
-          className={cx(treeToolbarStyles, 'tree-anchor-popover-reset')}
-          onClick={onCommitReset}
-        >
-          Reset to default
-        </button>
-      )}
-    </div>
-
-    <div
-      id={listboxId}
-      role="listbox"
-      aria-label="Focal person candidates"
-      className={cx(treeToolbarStyles, 'tree-search-listbox')}
+  return (
+    <dialog
+      id={popoverId}
+      open
+      aria-label="Select focal person to trace ancestors from"
+      className={cx(treeToolbarStyles, 'tree-search-popover tree-anchor-popover')}
+      style={{ padding: 0, margin: 0, color: 'inherit' }}
     >
-      {candidates.length === 0 ? (
-        <div className={cx(treeToolbarStyles, 'tree-search-empty')}>
-          No matching people for “{query.trim()}”.
-        </div>
-      ) : (
-        candidates.map((candidate, idx) => (
-          <TreeAnchorCandidateOption
-            key={candidate.person.id}
-            candidate={candidate}
-            idx={idx}
-            listboxId={listboxId}
-            isActive={idx === clampedActiveIdx}
-            isCurrentAnchor={activeAnchor?.id === candidate.person.id}
-            onSetActiveIdx={onSetActiveIdx}
-            onSelect={onCommitAnchor}
+      <div className={cx(treeToolbarStyles, 'tree-anchor-popover-header')}>
+        <label htmlFor={inputId} className={'visually-hidden'}>
+          Trace ancestors from person
+        </label>
+        <input
+          ref={inputRef}
+          id={inputId}
+          type="search"
+          role="combobox"
+          className={cx(treeToolbarStyles, 'tree-anchor-search-input')}
+          placeholder="Trace ancestors from…"
+          value={query}
+          spellCheck={false}
+          autoComplete="off"
+          aria-autocomplete="list"
+          aria-expanded={true}
+          aria-controls={listboxId}
+          aria-activedescendant={activeOptionId}
+          onChange={(e) => {
+            onQueryChange(e.target.value);
+          }}
+          onKeyDown={onInputKeyDown}
+        />
+
+        {onMaxGenerationsChange && (
+          <TreeAnchorDepthRow
+            maxGenerations={maxGenerations}
+            depthOptions={depthOptions}
+            onMaxGenerationsChange={onMaxGenerationsChange}
           />
-        ))
-      )}
-    </div>
-  </dialog>
-);
+        )}
+
+        {activeAnchor && (
+          <button
+            type="button"
+            className={cx(treeToolbarStyles, 'tree-anchor-popover-reset')}
+            onClick={onCommitReset}
+          >
+            Reset to default
+          </button>
+        )}
+      </div>
+
+      <div
+        id={listboxId}
+        role="listbox"
+        aria-label="Focal person candidates"
+        className={cx(treeToolbarStyles, 'tree-search-listbox')}
+      >
+        {candidates.length === 0 ? (
+          <div className={cx(treeToolbarStyles, 'tree-search-empty')}>
+            No matching people for “{query.trim()}”.
+          </div>
+        ) : (
+          candidates.map((candidate, idx) => (
+            <TreeAnchorCandidateOption
+              key={candidate.person.id}
+              candidate={candidate}
+              idx={idx}
+              listboxId={listboxId}
+              isActive={idx === clampedActiveIdx}
+              isCurrentAnchor={activeAnchor?.id === candidate.person.id}
+              onSetActiveIdx={onSetActiveIdx}
+              onSelect={onCommitAnchor}
+            />
+          ))
+        )}
+      </div>
+      <StatusAnnouncer message={statusAnnouncement} />
+    </dialog>
+  );
+};

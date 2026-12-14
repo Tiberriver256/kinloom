@@ -1110,6 +1110,24 @@ describe('Mobile polish #04: survey map county/ring/pin clearance, occupancy bou
     expect(placePageCss).toContain('min-width: var(--control-height-touch);');
     expect(placePageCss).toContain('.place-decade-bar {');
     expect(placePageCss).toContain('.occupancy-axis-tick:global(.tick-boundary)');
+
+    const boundarySelector = '.occupancy-axis-tick:global(.tick-boundary)';
+    const boundaryStart = placePageCss.indexOf(boundarySelector);
+    expect(boundaryStart).toBeGreaterThan(-1);
+    const openBrace = placePageCss.indexOf('{', boundaryStart);
+    const closeBrace = placePageCss.indexOf('}', openBrace);
+    expect(openBrace).toBeGreaterThan(boundaryStart);
+    expect(closeBrace).toBeGreaterThan(openBrace);
+    const boundaryBlock = placePageCss.slice(openBrace + 1, closeBrace);
+    expect(boundaryBlock).toContain('font-style: italic;');
+    const opacityMatch = /opacity\s*:\s*([^;]+);/i.exec(boundaryBlock);
+    if (opacityMatch?.[1] !== undefined) {
+      const rawOpacity = opacityMatch[1].trim();
+      const parsedOpacity = rawOpacity.endsWith('%')
+        ? Number.parseFloat(rawOpacity.slice(0, -1)) / 100
+        : Number.parseFloat(rawOpacity);
+      expect(parsedOpacity).toBeGreaterThanOrEqual(1);
+    }
   });
 });
 
@@ -1280,5 +1298,153 @@ describe('Mobile polish R2-#04: county border hard rejection, anchored center la
     const badgeText = container.querySelector<SVGTextElement>('.survey-edge-badge text');
     expect(badgeText).not.toBeNull();
     expect(badgeText?.getAttribute('text-anchor')).toBe('middle');
+  });
+});
+
+describe('PlacePage inline utility Share, docked scope bar, compact pronunciation, and wiki capability gating', () => {
+  it('renders SharePageButton inline in .place-utility-actions without .wiki-action-bar, docks scope controls in .place-survey-stage, and renders compact inline pronunciation on static archives', () => {
+    const siteConfig = parseKinloomConfig({
+      site: { title: 'Alder Synthetic Archive', familyName: 'Alder', gedcomSourceName: 'ALDER_TEST' },
+    });
+    const { bundle } = compileArchive({
+      siteConfig,
+      mode: 'public',
+      places: [
+        makePlace({
+          id: 'pl_springfield',
+          slug: 'springfield',
+          name: 'Springfield',
+          full_name: 'Springfield, Sangamon County, Illinois, USA',
+          lat: 39.78,
+          lng: -89.65,
+          pronunciation: {
+            phonetic: 'SPRING-feeld',
+            ipa: '/ˈsprɪŋ.fiːld/',
+            language: 'en-US',
+          },
+        }),
+      ],
+      sources: [{ id: 'src_1', citation: '1860 Census', source_type: 'census', has_primary_source: true }],
+      people: [
+        {
+          id: 'per_a',
+          slug: 'clara-alder',
+          full_name: 'Clara Alder',
+          given_name: 'Clara',
+          surname: 'Alder',
+          alt_names: [],
+          sex: 'F',
+          is_living: false,
+          lineage_group: 'ancestor',
+          birth_edtf: '1835',
+          death_edtf: '1905',
+          portrait_url: null,
+        },
+      ],
+      events: [
+        {
+          id: 'evt_1850',
+          title: 'Residence',
+          summary: 'Lived in Springfield.',
+          event_kind: 'residence_anchor',
+          scope: 'family',
+          edtf_date: '1850',
+          place_id: 'pl_springfield',
+          participants: [{ person_id: 'per_a', role: 'head' }],
+          sources: [{ source_id: 'src_1', confidence: 'high' }],
+        },
+      ],
+      kinship: [],
+    });
+
+    const pageEl = mountEl(
+      <MemoryRouter initialEntries={['/place/springfield']}>
+        <ArchiveProvider siteConfig={siteConfig} initialBundle={bundle}>
+          <Routes>
+            <Route path="/place/:slug" element={<PlacePage />} />
+          </Routes>
+        </ArchiveProvider>
+      </MemoryRouter>
+    );
+
+    expect(pageEl.querySelector('[class*="wiki-action-bar"]')).toBeNull();
+
+    const utilityActions = pageEl.querySelector('[class*="place-utility-actions"]');
+    expect(utilityActions).not.toBeNull();
+    const shareBtn = utilityActions?.querySelector('[data-testid="share-page-btn"]');
+    expect(shareBtn).not.toBeNull();
+    expect(shareBtn?.getAttribute('aria-label')).toBe('Share Springfield, Sangamon County, Illinois, USA');
+
+    const headerTop = pageEl.querySelector('[class*="place-header-top"]');
+    expect(headerTop?.querySelector('[class*="place-scope-bar"]')).toBeNull();
+    const surveyStage = pageEl.querySelector('[class*="place-survey-stage"]');
+    expect(surveyStage).not.toBeNull();
+    const dockedScopeBar = surveyStage?.querySelector('[class*="place-scope-bar"]');
+    expect(dockedScopeBar).not.toBeNull();
+    const mapSvg = surveyStage?.querySelector('.local-survey-svg');
+    expect(mapSvg).not.toBeNull();
+    expect(
+      dockedScopeBar &&
+        mapSvg &&
+        Boolean(dockedScopeBar.compareDocumentPosition(mapSvg) & Node.DOCUMENT_POSITION_FOLLOWING)
+    ).toBe(true);
+
+    const headerMeta = pageEl.querySelector('[class*="place-header-meta"]');
+    expect(headerMeta).not.toBeNull();
+    expect(headerMeta?.querySelector('[class*="place-front-door-summary"]')).not.toBeNull();
+    const pronBadge = headerMeta?.querySelector('[class*="pronunciation-badge"]');
+    expect(pronBadge).not.toBeNull();
+    expect(pronBadge?.className).toContain('is-compact');
+  });
+
+  it('suppresses the inline header Share button and renders WikiActionBar when wiki capabilities are enabled', async () => {
+    const siteConfig = parseKinloomConfig({
+      site: { title: 'Alder Synthetic Archive', familyName: 'Alder', gedcomSourceName: 'ALDER_TEST' },
+    });
+    const { bundle } = compileArchive({
+      siteConfig,
+      mode: 'public',
+      places: [
+        makePlace({
+          id: 'pl_springfield',
+          slug: 'springfield',
+          name: 'Springfield',
+          full_name: 'Springfield, Sangamon County, Illinois, USA',
+          lat: 39.78,
+          lng: -89.65,
+        }),
+      ],
+      sources: [],
+      people: [],
+      events: [],
+      kinship: [],
+    });
+
+    const pageEl = mountEl(
+      <MemoryRouter initialEntries={['/place/springfield']}>
+        <ArchiveProvider
+          siteConfig={siteConfig}
+          initialBundle={bundle}
+          capabilities={{ canEdit: true, hasRevisionHistory: true, hasTalk: true, canUploadMedia: false }}
+        >
+          <Routes>
+            <Route path="/place/:slug" element={<PlacePage />} />
+          </Routes>
+        </ArchiveProvider>
+      </MemoryRouter>
+    );
+
+    const utilityActions = pageEl.querySelector('[class*="place-utility-actions"]');
+    expect(utilityActions).not.toBeNull();
+    expect(utilityActions?.querySelector('[data-testid="share-page-btn"]')).toBeNull();
+
+    for (let i = 0; i < 20 && !pageEl.querySelector('[class*="wiki-action-bar"]'); i++) {
+      await act(async () => {
+        await new Promise((r) => setTimeout(r, 15));
+      });
+    }
+    const wikiBar = pageEl.querySelector('[class*="wiki-action-bar"]');
+    expect(wikiBar).not.toBeNull();
+    expect(wikiBar?.querySelector('[data-testid="share-page-btn"]')).not.toBeNull();
   });
 });

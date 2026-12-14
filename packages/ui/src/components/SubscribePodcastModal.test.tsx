@@ -1,0 +1,421 @@
+// @vitest-environment jsdom
+import { type ArchiveBundle, type ArchiveDataSource, KinloomSiteConfigSchema } from '@kinloom/core';
+import { act } from 'react';
+import { createRoot } from 'react-dom/client';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { ArchiveDataProvider } from '../context/ArchiveDataContext.js';
+import { buildPodcastFeedUrls, SubscribePodcastModal } from './SubscribePodcastModal.js';
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+const SITE_CONFIG = KinloomSiteConfigSchema.parse({
+  site: {
+    id: 'demo',
+    title: 'Lincoln & Todd Family Archive',
+    familyName: 'Lincoln & Todd',
+    gedcomSourceName: 'KINLOOM_DEMO',
+    tagline: 'Test archive',
+  },
+});
+
+function makeBundle(mode: 'public' | 'private'): ArchiveBundle {
+  return {
+    meta: {
+      version: '1.0',
+      generated_at: '2026-06-01T00:00:00.000Z',
+      build_mode: mode,
+      counts: {
+        people: 0,
+        living_redacted: 0,
+        events: 0,
+        residence_spans: 0,
+        places: 0,
+        sources: 0,
+        media: 0,
+        narratives: 0,
+      },
+    },
+    people: [],
+    places: [],
+    events: [],
+    sources: [],
+    media: [],
+    narratives: [],
+    residence_spans: [],
+    place_ancestors: {},
+    kinship: [],
+  };
+}
+
+describe('buildPodcastFeedUrls', () => {
+  it('appends kinds query parameters and converts to podcast://', () => {
+    const res = buildPodcastFeedUrls({
+      baseFeedUrl: 'https://archive.example.org/api/podcast/feed.xml?token=v1.abc',
+      kinds: ['biography', 'memoir'],
+    });
+    expect(res.httpsUrl).toBe(
+      'https://archive.example.org/api/podcast/feed.xml?token=v1.abc&kinds=biography%2Cmemoir'
+    );
+    expect(res.podcastUrl).toBe(
+      'podcast://archive.example.org/api/podcast/feed.xml?token=v1.abc&kinds=biography%2Cmemoir'
+    );
+
+    const fallback = buildPodcastFeedUrls({
+      baseFeedUrl: ':::invalid-url:::',
+      kinds: ['biography', 'family_story', 'memoir'],
+    });
+    expect(fallback.httpsUrl).toContain('/api/podcast/feed.xml');
+    expect(fallback.httpsUrl).not.toContain('kinds=');
+  });
+});
+
+describe('SubscribePodcastModal', () => {
+  afterEach(() => {
+    document.body.innerHTML = '';
+    vi.restoreAllMocks();
+  });
+
+  it('renders public archive modal with episode category filters, privacy notice, and copyable link', async () => {
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const root = createRoot(container);
+
+    const dataSource: ArchiveDataSource = {
+      async loadArchive() {
+        return { bundle: makeBundle('public'), etag: null, notModified: false };
+      },
+      async loadReadings() {
+        return null;
+      },
+      getPodcastToken: vi.fn(),
+    };
+
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, 'clipboard', {
+      value: { writeText },
+      configurable: true,
+    });
+
+    await act(async () => {
+      root.render(
+        <ArchiveDataProvider
+          siteConfig={SITE_CONFIG}
+          dataSource={dataSource}
+          initialBundle={makeBundle('public')}
+        >
+          <SubscribePodcastModal open={true} onClose={() => {}} />
+        </ArchiveDataProvider>
+      );
+    });
+
+    const modal = document.querySelector('[data-testid="subscribe-podcast-modal"]');
+    expect(modal).not.toBeNull();
+    expect(modal?.textContent).toContain('Subscribe to Family Podcast');
+    expect(modal?.textContent).toContain('Public archive feed: living relatives are automatically excluded');
+
+    // Uncheck Memoirs
+    const checkboxes = Array.from(modal!.querySelectorAll<HTMLInputElement>('input[type="checkbox"]'));
+    expect(checkboxes).toHaveLength(3);
+    await act(async () => {
+      checkboxes[2]!.click();
+    });
+
+    const input = modal!.querySelector<HTMLInputElement>('input[type="text"]')!;
+    expect(input.value).toContain('kinds=biography%2Cfamily_story');
+
+    const copyBtn = Array.from(modal!.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('Copy Link')
+    )!;
+    await act(async () => {
+      copyBtn.click();
+    });
+    expect(writeText).toHaveBeenCalledWith(input.value);
+    expect(copyBtn.textContent).toBe('Copied');
+
+    await act(async () => {
+      root.unmount();
+    });
+  });
+
+  it('fetches personal token for signed-in private user and rotates feed link', async () => {
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const root = createRoot(container);
+
+    const getPodcastToken = vi.fn().mockResolvedValue({
+      token: 'v1.initial',
+      feed_url: 'https://archive.example.org/api/podcast/feed.xml?token=v1.initial',
+      podcast_url: 'podcast://archive.example.org/api/podcast/feed.xml?token=v1.initial',
+      archive_mode: 'private' as const,
+    });
+    const rotatePodcastToken = vi.fn().mockResolvedValue({
+      token: 'v1.rotated',
+      feed_url: 'https://archive.example.org/api/podcast/feed.xml?token=v1.rotated',
+      podcast_url: 'podcast://archive.example.org/api/podcast/feed.xml?token=v1.rotated',
+      archive_mode: 'private' as const,
+    });
+
+    const dataSource: ArchiveDataSource = {
+      async loadArchive() {
+        return { bundle: makeBundle('private'), etag: null, notModified: false };
+      },
+      async loadReadings() {
+        return null;
+      },
+      getPodcastToken,
+      rotatePodcastToken,
+    };
+
+    await act(async () => {
+      root.render(
+        <ArchiveDataProvider
+          siteConfig={SITE_CONFIG}
+          dataSource={dataSource}
+          initialBundle={makeBundle('private')}
+          session={{
+            authenticated: true,
+            principal_kind: 'user',
+            email: 'alex@example.com',
+            role: 'viewer',
+          }}
+        >
+          <SubscribePodcastModal open={true} onClose={() => {}} />
+        </ArchiveDataProvider>
+      );
+    });
+
+    expect(getPodcastToken).toHaveBeenCalledTimes(1);
+    const modal = document.querySelector('[data-testid="subscribe-podcast-modal"]')!;
+    const input = modal.querySelector<HTMLInputElement>('input[type="text"]')!;
+    expect(input.value).toBe('https://archive.example.org/api/podcast/feed.xml?token=v1.initial');
+    expect(modal.textContent).toContain('Keep your personal subscription link private');
+
+    const openAppLink = modal.querySelector<HTMLAnchorElement>('a')!;
+    expect(openAppLink.getAttribute('href')).toBe(
+      'podcast://archive.example.org/api/podcast/feed.xml?token=v1.initial'
+    );
+
+    const rotateBtn = Array.from(modal.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('Rotate Feed Link')
+    )!;
+    await act(async () => {
+      rotateBtn.click();
+    });
+    expect(rotatePodcastToken).toHaveBeenCalledTimes(1);
+    expect(input.value).toBe('https://archive.example.org/api/podcast/feed.xml?token=v1.rotated');
+    expect(modal.textContent).toContain('Feed link rotated');
+
+    await act(async () => {
+      root.unmount();
+    });
+  });
+
+  it('shows sign-in prompt for invite viewers in private mode and unsupported notice on static sites', async () => {
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const root = createRoot(container);
+    const onRequestSignIn = vi.fn();
+
+    const privateDataSource: ArchiveDataSource = {
+      async loadArchive() {
+        return { bundle: makeBundle('private'), etag: null, notModified: false };
+      },
+      async loadReadings() {
+        return null;
+      },
+      getPodcastToken: vi.fn(),
+    };
+
+    await act(async () => {
+      root.render(
+        <ArchiveDataProvider
+          siteConfig={SITE_CONFIG}
+          dataSource={privateDataSource}
+          initialBundle={makeBundle('private')}
+          session={{
+            authenticated: true,
+            principal_kind: 'invite_viewer',
+            role: 'viewer',
+          }}
+        >
+          <SubscribePodcastModal open={true} onClose={() => {}} onRequestSignIn={onRequestSignIn} />
+        </ArchiveDataProvider>
+      );
+    });
+
+    expect(document.querySelector('[data-testid="podcast-signin-required"]')).not.toBeNull();
+    const signInBtn = document.querySelector<HTMLButtonElement>(
+      '[data-testid="podcast-signin-required"] button'
+    )!;
+    await act(async () => {
+      signInBtn.click();
+    });
+    expect(onRequestSignIn).toHaveBeenCalledTimes(1);
+
+    // Static site (no getPodcastToken)
+    const staticDataSource: ArchiveDataSource = {
+      async loadArchive() {
+        return { bundle: makeBundle('public'), etag: null, notModified: false };
+      },
+      async loadReadings() {
+        return null;
+      },
+    };
+
+    await act(async () => {
+      root.render(
+        <ArchiveDataProvider
+          siteConfig={SITE_CONFIG}
+          dataSource={staticDataSource}
+          initialBundle={makeBundle('public')}
+        >
+          <SubscribePodcastModal open={true} onClose={() => {}} />
+        </ArchiveDataProvider>
+      );
+    });
+
+    expect(document.querySelector('[data-testid="podcast-static-unsupported"]')).not.toBeNull();
+
+    await act(async () => {
+      root.unmount();
+    });
+  });
+
+  it('renders nothing when open is false', async () => {
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const root = createRoot(container);
+
+    await act(async () => {
+      root.render(<SubscribePodcastModal open={false} onClose={() => {}} />);
+    });
+    expect(document.querySelector('[data-testid="subscribe-podcast-modal"]')).toBeNull();
+
+    await act(async () => {
+      root.unmount();
+    });
+  });
+
+  it('handles token fetch errors, rotate errors, clipboard failure, and keeps at least one category selected', async () => {
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const root = createRoot(container);
+
+    const getPodcastToken = vi
+      .fn()
+      .mockRejectedValueOnce(new Error('Network unavailable'))
+      .mockResolvedValueOnce({
+        token: 'v1.ok',
+        feed_url: 'https://archive.example.org/api/podcast/feed.xml?token=v1.ok',
+        podcast_url: 'podcast://archive.example.org/api/podcast/feed.xml?token=v1.ok',
+        archive_mode: 'private' as const,
+      });
+    const rotatePodcastToken = vi.fn().mockRejectedValue(new Error('Rotate failed'));
+
+    const dataSource: ArchiveDataSource = {
+      async loadArchive() {
+        return { bundle: makeBundle('private'), etag: null, notModified: false };
+      },
+      async loadReadings() {
+        return null;
+      },
+      getPodcastToken,
+      rotatePodcastToken,
+    };
+
+    Object.defineProperty(navigator, 'clipboard', {
+      value: { writeText: vi.fn().mockRejectedValue(new Error('Clipboard blocked')) },
+      configurable: true,
+    });
+
+    const session = {
+      authenticated: true,
+      principal_kind: 'user' as const,
+      email: 'alex@example.com',
+      role: 'viewer' as const,
+    };
+
+    // 1. Initial token fetch error
+    await act(async () => {
+      root.render(
+        <ArchiveDataProvider
+          siteConfig={SITE_CONFIG}
+          dataSource={dataSource}
+          initialBundle={makeBundle('private')}
+          session={session}
+        >
+          <SubscribePodcastModal open={true} onClose={() => {}} />
+        </ArchiveDataProvider>
+      );
+    });
+    expect(document.querySelector('[role="alert"]')?.textContent).toContain('Network unavailable');
+
+    // 2. Re-open with successful token fetch, then test rotate error, clipboard fallback, focus select, and last-category guard
+    await act(async () => {
+      root.render(
+        <ArchiveDataProvider
+          siteConfig={SITE_CONFIG}
+          dataSource={dataSource}
+          initialBundle={makeBundle('private')}
+          session={session}
+        >
+          <SubscribePodcastModal open={false} onClose={() => {}} />
+        </ArchiveDataProvider>
+      );
+    });
+    await act(async () => {
+      root.render(
+        <ArchiveDataProvider
+          siteConfig={SITE_CONFIG}
+          dataSource={dataSource}
+          initialBundle={makeBundle('private')}
+          session={session}
+        >
+          <SubscribePodcastModal open={true} onClose={() => {}} />
+        </ArchiveDataProvider>
+      );
+    });
+
+    const modal = document.querySelector('[data-testid="subscribe-podcast-modal"]')!;
+    const checkboxes = Array.from(modal.querySelectorAll<HTMLInputElement>('input[type="checkbox"]'));
+    await act(async () => {
+      checkboxes[1]!.click();
+      checkboxes[2]!.click();
+      // Attempting to uncheck the final checked box keeps it checked
+      checkboxes[0]!.click();
+    });
+    expect(checkboxes[0]!.checked).toBe(true);
+    // Re-check second box
+    await act(async () => {
+      checkboxes[1]!.click();
+    });
+    expect(checkboxes[1]!.checked).toBe(true);
+
+    const input = modal.querySelector<HTMLInputElement>('input[type="text"]')!;
+    const selectSpy = vi.spyOn(input, 'select');
+    await act(async () => {
+      input.focus();
+    });
+    expect(selectSpy).toHaveBeenCalled();
+
+    const copyBtn = Array.from(modal.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('Copy Link')
+    )!;
+    await act(async () => {
+      copyBtn.click();
+    });
+    expect(modal.textContent).toContain('Select the link field to copy your subscription URL.');
+
+    const rotateBtn = Array.from(modal.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('Rotate Feed Link')
+    )!;
+    await act(async () => {
+      rotateBtn.click();
+    });
+    expect(document.querySelector('[role="alert"]')?.textContent).toContain('Rotate failed');
+
+    await act(async () => {
+      root.unmount();
+    });
+  });
+});

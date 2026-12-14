@@ -404,9 +404,10 @@ describe('serializeMilestonesToIcs', () => {
     expect(ics).toContain('PRODID:-//Kinloom//Family Archive Calendar//EN\r\n');
     expect(ics).toContain('BEGIN:VEVENT\r\n');
     expect(ics).toContain('UID:kinloom-birthday-p-lincoln@archive.example.org\r\n');
-    expect(ics).toContain('DTSTART;VALUE=DATE:18090212\r\n');
-    expect(ics).toContain('DTEND;VALUE=DATE:18090213\r\n');
+    expect(ics).toContain('DTSTART;VALUE=DATE:19720212\r\n');
+    expect(ics).toContain('DTEND;VALUE=DATE:19720213\r\n');
     expect(ics).toContain('RRULE:FREQ=YEARLY\r\n');
+    expect(ics).toContain('DESCRIPTION:Born 1809-02-12\\nView in archive:');
     expect(ics).toContain('URL:https://archive.example.org/person/abraham-lincoln\r\n');
     expect(ics).toContain('END:VCALENDAR\r\n');
 
@@ -415,6 +416,80 @@ describe('serializeMilestonesToIcs', () => {
     for (const line of ics.split('\r\n')) {
       expect(encoder.encode(line).byteLength).toBeLessThanOrEqual(75);
     }
+  });
+
+  it('anchors pre-1972 historical dates, preserves >=1972 years, and handles Feb 29 leap years safely', () => {
+    const milestones = extractCalendarMilestones({
+      people: [
+        makePerson({
+          id: 'p-samuel',
+          slug: 'samuel-lincoln',
+          full_name: 'Samuel Lincoln',
+          birth_edtf: '1622-08-24',
+          death_edtf: '1690-05-26',
+        }),
+        makePerson({
+          id: 'p-leap',
+          slug: 'leap-ancestor',
+          full_name: 'Clara Leap',
+          birth_edtf: '1864-02-29',
+          death_edtf: '1932-02-29',
+        }),
+        makePerson({
+          id: 'p-modern',
+          slug: 'modern-deceased',
+          full_name: 'Sidney Modern',
+          birth_edtf: '1972-05-10',
+          death_edtf: '1985-11-03',
+        }),
+      ],
+      events: [],
+      referenceYear: 2026,
+    });
+
+    const defaultIcs = serializeMilestonesToIcs(milestones, {
+      calendarName: 'Historical Milestones',
+      siteOrigin: 'https://archive.example.org',
+    });
+
+    // 1622-08-24 anchored to 19720824 with original year preserved in DESCRIPTION
+    expect(defaultIcs).toContain('UID:kinloom-birthday-p-samuel@archive.example.org\r\n');
+    expect(defaultIcs).toContain('DTSTART;VALUE=DATE:19720824\r\n');
+    expect(defaultIcs).toContain('DTEND;VALUE=DATE:19720825\r\n');
+    expect(defaultIcs).toContain('DESCRIPTION:Born 1622-08-24\\nView in archive:');
+
+    // 1864-02-29 anchored to leap year 19720229 -> DTEND 19720301, preserving Born 1864-02-29
+    expect(defaultIcs).toContain('UID:kinloom-birthday-p-leap@archive.example.org\r\n');
+    expect(defaultIcs).toContain('DTSTART;VALUE=DATE:19720229\r\n');
+    expect(defaultIcs).toContain('DTEND;VALUE=DATE:19720301\r\n');
+    expect(defaultIcs).toContain('DESCRIPTION:Born 1864-02-29\\nView in archive:');
+
+    // >= 1972 originYear preserved unchanged
+    expect(defaultIcs).toContain('DTSTART;VALUE=DATE:19720510\r\n');
+    expect(defaultIcs).toContain('DTSTART;VALUE=DATE:19851103\r\n');
+
+    // Custom non-leap anchor year advances Feb 29 to the next Gregorian leap year while keeping UID stable
+    const customAnchorIcs = serializeMilestonesToIcs(milestones, {
+      calendarName: 'Historical Milestones',
+      siteOrigin: 'https://archive.example.org',
+      minAnchorYear: 2025,
+    });
+    expect(customAnchorIcs).toContain('UID:kinloom-birthday-p-leap@archive.example.org\r\n');
+    expect(customAnchorIcs).toContain('DTSTART;VALUE=DATE:20280229\r\n');
+    expect(customAnchorIcs).toContain('DTEND;VALUE=DATE:20280301\r\n');
+    expect(customAnchorIcs).toContain('DTSTART;VALUE=DATE:20250824\r\n');
+
+    // Century non-leap year boundary (2100 is not a leap year -> advances to 2104)
+    const centuryAnchorIcs = serializeMilestonesToIcs(
+      milestones.filter((m) => m.id === 'birthday-p-leap'),
+      {
+        calendarName: 'Century Test',
+        siteOrigin: 'https://archive.example.org',
+        minAnchorYear: 2099,
+      }
+    );
+    expect(centuryAnchorIcs).toContain('DTSTART;VALUE=DATE:21040229\r\n');
+    expect(centuryAnchorIcs).toContain('DTEND;VALUE=DATE:21040301\r\n');
   });
 
   it('handles month-end/year-end DTEND rollover, fallback origin/host/name, default dtstamp, and relative paths', () => {
@@ -454,8 +529,8 @@ describe('serializeMilestonesToIcs', () => {
     expect(ics).toContain('X-WR-CALNAME:Family Archive Milestones\r\n');
     expect(ics).toContain('DTSTAMP:20260101T000000Z\r\n');
     expect(ics).toContain('UID:kinloom-birthday-jan31@kinloom.local\r\n');
-    expect(ics).toContain('DTEND;VALUE=DATE:18840201\r\n');
-    expect(ics).toContain('DTEND;VALUE=DATE:19000101\r\n');
+    expect(ics).toContain('DTEND;VALUE=DATE:19720201\r\n');
+    expect(ics).toContain('DTEND;VALUE=DATE:19730101\r\n');
     expect(ics).toContain('URL:not-a-valid-origin/person/jan-end\r\n');
 
     const emptyOriginIcs = serializeMilestonesToIcs(

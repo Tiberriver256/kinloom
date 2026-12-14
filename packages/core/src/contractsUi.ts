@@ -128,6 +128,11 @@ export interface PersonalShareInviteResponse {
   readonly reused: boolean;
 }
 
+export interface OgPreviewKeyResponse {
+  readonly key: string | null;
+  readonly query_param: 'og';
+}
+
 export interface EntityWriteInput {
   entity_id?: string;
   data: EntityPayload;
@@ -200,6 +205,13 @@ export interface CalendarTokenResponse {
   readonly archive_mode: 'public' | 'private';
 }
 
+export interface PodcastTokenResponse {
+  readonly token: string;
+  readonly feed_url: string;
+  readonly podcast_url: string;
+  readonly archive_mode: 'public' | 'private';
+}
+
 export interface ArchiveDataSource {
   readonly admin?: AdminDataSource;
   loadArchive(options?: { ifNoneMatch?: string }): Promise<{
@@ -211,6 +223,8 @@ export interface ArchiveDataSource {
   loadMediaChecklist?(): Promise<MediaChecklistItem[]>;
   getCalendarToken?(): Promise<CalendarTokenResponse>;
   rotateCalendarToken?(): Promise<CalendarTokenResponse>;
+  getPodcastToken?(): Promise<PodcastTokenResponse>;
+  rotatePodcastToken?(): Promise<PodcastTokenResponse>;
   getSession?(): Promise<{
     session: ArchiveSessionState;
     capabilities: ArchiveCapabilities;
@@ -328,4 +342,8 @@ export interface ArchiveDataSource {
     next?: string;
     label?: string;
   }): Promise<PersonalShareInviteResponse>;
+  mintOgPreviewKey?(
+    input: { readonly path: string },
+    options?: { readonly signal?: AbortSignal }
+  ): Promise<OgPreviewKeyResponse>;
 }

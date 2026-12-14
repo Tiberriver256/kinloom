@@ -113,6 +113,7 @@ describe('privateArchiveGateHelpers', () => {
     );
     expect(resolveGateLeadCopy(false, true, false)).toContain('invited Google account');
     expect(resolveGateLeadCopy(false, false, true)).toContain('Enter your invited family email address');
+    expect(resolveGateLeadCopy(false, false, false)).toContain('does not have email or Google sign-in');
   });
 
   it('formats guest pass captions and builds guest preview URLs with fallback paths', () => {
@@ -157,7 +158,7 @@ describe('privateArchiveGateHelpers', () => {
       hasMagicLink: true,
     });
     expect(activeDisplay.isActiveInvite).toBe(true);
-    expect(activeDisplay.isExpiredInvite).toBe(false);
+    expect(activeDisplay.inviteNotice).toBeNull();
     expect(activeDisplay.kickerText).toBe('Family Invitation');
     expect(activeDisplay.headingText).toBe('You’ve been invited to Example Archive');
     expect(activeDisplay.headingAriaLabel).toBe('You’ve been invited to Example Archive');
@@ -175,13 +176,56 @@ describe('privateArchiveGateHelpers', () => {
       hasMagicLink: true,
     });
     expect(expiredDisplay.isActiveInvite).toBe(false);
-    expect(expiredDisplay.isExpiredInvite).toBe(true);
+    expect(expiredDisplay.inviteNotice?.feedback.code).toBe('INVITE_EXPIRED');
+    expect(expiredDisplay.inviteNotice?.canRetry).toBe(false);
     expect(expiredDisplay.kickerText).toBe('Private Family Archive');
     expect(expiredDisplay.headingText).toBe('Example Archive');
     expect(expiredDisplay.headingAriaLabel).toBeUndefined();
     expect(expiredDisplay.leadCopy).toBe('Sign in to explore family places');
     expect(expiredDisplay.inviterBadgeText).toBeNull();
     expect(expiredDisplay.destinationPreview).toBeNull();
+
+    const revokedDisplay = deriveGateDisplayState({
+      resolvedInviteToken: 'tok-123',
+      inviteLoading: false,
+      invitePreview: { status: 'revoked', label: null, expires_at: null },
+      resolvedNextPath: undefined,
+      fallbackNextPath: '/',
+      siteTitle: 'Example Archive',
+      canSignInWithGoogle: false,
+      hasMagicLink: true,
+    });
+    expect(revokedDisplay.inviteNotice?.feedback.code).toBe('INVITE_REVOKED');
+    expect(revokedDisplay.inviteNotice?.canRetry).toBe(false);
+
+    const notFoundDisplay = deriveGateDisplayState({
+      resolvedInviteToken: 'tok-123',
+      inviteLoading: false,
+      invitePreview: { status: 'not_found', label: null, expires_at: null },
+      resolvedNextPath: undefined,
+      fallbackNextPath: '/',
+      siteTitle: 'Example Archive',
+      canSignInWithGoogle: false,
+      hasMagicLink: true,
+    });
+    expect(notFoundDisplay.inviteNotice?.feedback.code).toBe('INVITE_INVALID');
+    expect(notFoundDisplay.inviteNotice?.canRetry).toBe(false);
+
+    const errorDisplay = deriveGateDisplayState({
+      resolvedInviteToken: 'tok-123',
+      inviteLoading: false,
+      invitePreview: null,
+      invitePreviewError: new Error('offline'),
+      resolvedNextPath: undefined,
+      fallbackNextPath: '/',
+      siteTitle: 'Example Archive',
+      canSignInWithGoogle: true,
+      hasMagicLink: true,
+    });
+    expect(errorDisplay.isActiveInvite).toBe(false);
+    expect(errorDisplay.inviteNotice?.feedback.code).toBe('NETWORK_ERROR');
+    expect(errorDisplay.inviteNotice?.feedback.tone).toBe('error');
+    expect(errorDisplay.inviteNotice?.canRetry).toBe(true);
 
     const recipeDisplay = deriveGateDisplayState({
       resolvedInviteToken: 'tok-123',

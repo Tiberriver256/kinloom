@@ -107,13 +107,23 @@ export function assignBusTracksWithConstraintGraph(
     return busA.id.localeCompare(busB.id);
   };
 
+  const sortedByTieBreak = new Array<number>(n);
+  for (let i = 0; i < n; i += 1) {
+    sortedByTieBreak[i] = i;
+  }
+  sortedByTieBreak.sort(compareTieBreak);
+  const tieRank = new Int32Array(n);
+  for (let rank = 0; rank < n; rank += 1) {
+    tieRank[sortedByTieBreak[rank] as number] = rank;
+  }
+
   for (let step = 0; step < n; step += 1) {
     let bestZero = -1;
     for (let i = 0; i < n; i += 1) {
       if (placed[i] === 1 || inDegree[i] !== 0) {
         continue;
       }
-      if (bestZero === -1 || compareTieBreak(i, bestZero) < 0) {
+      if (bestZero === -1 || (tieRank[i] as number) < (tieRank[bestZero] as number)) {
         bestZero = i;
       }
     }
@@ -145,7 +155,7 @@ export function assignBusTracksWithConstraintGraph(
           }
           continue;
         }
-        if (compareTieBreak(i, chosen) < 0) {
+        if ((tieRank[i] as number) < (tieRank[chosen] as number)) {
           chosen = i;
         }
       }

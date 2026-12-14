@@ -1,20 +1,27 @@
-import type {
-  CallerPrincipal,
-  EntityReadStore,
-  KinloomServerPluginContext,
-  KinloomServerPluginReadonlySettingsContext,
-  KinloomServerPluginStatusContext,
-  PluginRouteMinRole,
-  PluginSettingScalarValue,
-  PluginSettingsSchema,
+import {
+  type CallerPrincipal,
+  type EntityReadStore,
+  isOgPersonRedacted,
+  type KinloomServerPluginContext,
+  type KinloomServerPluginReadonlySettingsContext,
+  type KinloomServerPluginStatusContext,
+  type PluginRouteMinRole,
+  type PluginSettingScalarValue,
+  type PluginSettingsSchema,
+  parseEntityPayload,
+  scrubLivingNames,
+  storedRecordToEntityPayload,
 } from '@kinloom/core';
 import { z } from 'zod';
 import { randomBytes, toHex } from '../../crypto.js';
 import { KinloomHttpError } from '../../errors.js';
 import { decodeSegment, jsonResponse, readJsonBody } from '../../http/httpPrimitives.js';
+import { compileLivingNamePatternFromStore } from '../../http/invitePreviewDestination.js';
 import {
   hasSecurityEventEmitter,
   type KinloomServerPlugin,
+  type PluginOgResolveContext,
+  type ResolvedPluginOgContent,
   sanitizeMediaContentType,
 } from '../../http/pluginLifecycle.js';
 import type { MediaUploadRejectionInfo } from '../../services/mediaService.js';
@@ -1900,38 +1907,89 @@ export function createRecipesServerPlugin(options: RecipesServerPluginOptions = 
     onSettingsUpdated(event) {
       cachedSettings = mergeRecipesSettings(initialSettings, event.values);
     },
-    async resolveInviteDestinationPreview({ pathname, ports }) {
-      const segments = pathname.split('/').filter(Boolean);
-      if (segments.length !== 2 || segments[0] !== 'recipes' || !segments[1]) {
+    async resolveOgContent(ctx: PluginOgResolveContext): Promise<ResolvedPluginOgContent | null> {
+      if (ctx.kind !== 'recipe') {
         return null;
       }
-      let slug: string;
+      const slugOrId = ctx.slug.trim();
+      if (!slugOrId) {
+        return null;
+      }
+      const repo = ctx.pluginDb
+        ? new SqlRecipesRepository(ctx.pluginDb)
+        : ctx.ports.pluginDatabaseFactory
+          ? new SqlRecipesRepository(
+              ctx.ports.pluginDatabaseFactory.forPlugin(pluginId, RECIPES_DATABASE_NAMESPACE)
+            )
+          : fallbackRepo;
+      let rawRecipe: RecipeRecord | null;
       try {
-        slug = decodeURIComponent(segments[1]);
-      } catch {
-        return null;
-      }
-      if (!slug) {
-        return null;
-      }
-      const repo = ports.pluginDatabaseFactory
-        ? new SqlRecipesRepository(
-            ports.pluginDatabaseFactory.forPlugin(pluginId, RECIPES_DATABASE_NAMESPACE)
-          )
-        : fallbackRepo;
-      try {
-        const recipe = await repo.getRecipeBySlugOrId(slug);
-        const title = recipe?.title.trim();
-        if (!recipe || recipe.deleted_at || !title) {
-          return null;
-        }
-        return { kind: 'recipe', title };
+        rawRecipe = await repo.getRecipeBySlugOrId(slugOrId);
       } catch (err) {
         if (isMissingRecipesTableError(err)) {
           return null;
         }
+        throw err;
+      }
+      if (!rawRecipe || rawRecipe.deleted_at) {
         return null;
       }
+
+      const refYear =
+        ctx.siteConfig.privacy.referenceYear ?? ctx.clock?.currentYear() ?? new Date().getUTCFullYear();
+      const livingIds = await ctx.ports.repository.getLivingPersonIds();
+      const recipe = redactLivingRecipeAttribution(rawRecipe, livingIds);
+      let attributedPersonRedacted =
+        rawRecipe.attributed_person_id !== null && recipe.attributed_person_id === null;
+      let attributedPersonId: string | null = null;
+      let attributedPersonName: string | null = null;
+
+      if (recipe.attributed_person_id !== null) {
+        const entity = await ctx.ports.repository.getEntity('person', recipe.attributed_person_id);
+        if (entity && entity.deleted_at === null) {
+          const person = parseEntityPayload('person', storedRecordToEntityPayload(entity));
+          if (isOgPersonRedacted(person, ctx.siteConfig.privacy, refYear)) {
+            attributedPersonRedacted = true;
+          } else {
+            attributedPersonId = person.id;
+            attributedPersonName = person.full_name.trim() || null;
+          }
+        }
+      }
+
+      const livingPattern = await compileLivingNamePatternFromStore(
+        ctx.ports.repository,
+        ctx.siteConfig,
+        refYear,
+        livingIds
+      );
+      const scrubbedTitle = scrubLivingNames(recipe.title, livingPattern).trim();
+      if (!scrubbedTitle) {
+        return null;
+      }
+      const scrubbedSummary = recipe.summary ? scrubLivingNames(recipe.summary, livingPattern).trim() : null;
+      const titleContainedLivingName = scrubbedTitle !== recipe.title.trim();
+
+      let coverMediaKey: string | null = null;
+      if (!attributedPersonRedacted && !titleContainedLivingName && recipe.cover_photo_id) {
+        try {
+          const photo = await repo.getPhotoById(recipe.cover_photo_id);
+          coverMediaKey = photo?.r2_key ?? null;
+        } catch {
+          coverMediaKey = null;
+        }
+      }
+
+      return {
+        title: scrubbedTitle,
+        summary: scrubbedSummary,
+        attributedPersonId,
+        attributedPersonName,
+        attributedPersonRedacted: attributedPersonRedacted || titleContainedLivingName,
+        sourceEra: recipe.source_era,
+        course: recipe.course,
+        coverMediaKey,
+      };
     },
   };
 }

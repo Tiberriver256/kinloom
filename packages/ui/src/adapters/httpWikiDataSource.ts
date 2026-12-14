@@ -17,9 +17,11 @@ import type {
   InvitePreviewResponse,
   MediaChecklistItem,
   MediaItem,
+  OgPreviewKeyResponse,
   OnboardingSessionResponse,
   OptimisticConflictError,
   PersonalShareInviteResponse,
+  PodcastTokenResponse,
   Pronunciation,
   PronunciationLexicon,
   ReadingsBundle,
@@ -711,6 +713,34 @@ export class HttpWikiDataSource implements ArchiveDataSource {
     );
   }
 
+  async mintOgPreviewKey(
+    input: { readonly path: string },
+    options?: { readonly signal?: AbortSignal }
+  ): Promise<OgPreviewKeyResponse> {
+    return this.requestJson(
+      '/api/og/preview-key',
+      (raw): OgPreviewKeyResponse => {
+        if (typeof raw !== 'object' || raw === null || !('key' in raw)) {
+          throw new Error('Invalid OG preview key response');
+        }
+        const record = raw as { key?: unknown; query_param?: unknown };
+        if (record.key !== null && typeof record.key !== 'string') {
+          throw new Error('Invalid OG preview key value');
+        }
+        return {
+          key: record.key,
+          query_param: 'og',
+        };
+      },
+      {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(input),
+        ...(options?.signal ? { signal: options.signal } : {}),
+      }
+    );
+  }
+
   getGoogleSignInUrl(nextPath?: string, options?: { selectAccount?: boolean; inviteToken?: string }): string {
     const params = new URLSearchParams();
     if (nextPath) {
@@ -765,39 +795,48 @@ export class HttpWikiDataSource implements ArchiveDataSource {
     return this.apiUrl(`${base}${qs}`);
   }
 
-  async getCalendarToken(): Promise<CalendarTokenResponse> {
-    return this.requestJson('/api/calendar/token', (raw): CalendarTokenResponse => {
-      if (
-        typeof raw !== 'object' ||
-        raw === null ||
-        !('token' in raw) ||
-        !('feed_url' in raw) ||
-        !('webcal_url' in raw)
-      ) {
-        throw new Error('Invalid calendar token response');
-      }
-      return raw as CalendarTokenResponse;
-    });
-  }
-
-  async rotateCalendarToken(): Promise<CalendarTokenResponse> {
+  private requestFeedToken<T>(path: string, urlKey: string, label: string, method?: 'POST'): Promise<T> {
     return this.requestJson(
-      '/api/calendar/token/rotate',
-      (raw): CalendarTokenResponse => {
+      path,
+      (raw): T => {
         if (
           typeof raw !== 'object' ||
           raw === null ||
           !('token' in raw) ||
           !('feed_url' in raw) ||
-          !('webcal_url' in raw)
+          !(urlKey in raw)
         ) {
-          throw new Error('Invalid calendar token rotation response');
+          throw new Error(`Invalid ${label} response`);
         }
-        return raw as CalendarTokenResponse;
+        return raw as T;
       },
-      {
-        method: 'POST',
-      }
+      method ? { method } : undefined
+    );
+  }
+
+  async getCalendarToken(): Promise<CalendarTokenResponse> {
+    return this.requestFeedToken('/api/calendar/token', 'webcal_url', 'calendar token');
+  }
+
+  async rotateCalendarToken(): Promise<CalendarTokenResponse> {
+    return this.requestFeedToken(
+      '/api/calendar/token/rotate',
+      'webcal_url',
+      'calendar token rotation',
+      'POST'
+    );
+  }
+
+  async getPodcastToken(): Promise<PodcastTokenResponse> {
+    return this.requestFeedToken('/api/podcast/token', 'podcast_url', 'podcast token');
+  }
+
+  async rotatePodcastToken(): Promise<PodcastTokenResponse> {
+    return this.requestFeedToken(
+      '/api/podcast/token/rotate',
+      'podcast_url',
+      'podcast token rotation',
+      'POST'
     );
   }
 }

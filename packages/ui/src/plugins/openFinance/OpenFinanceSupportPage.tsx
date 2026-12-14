@@ -80,7 +80,7 @@ const OpenFinancePublishedContent: React.FC<{
 };
 
 export const OpenFinanceSupportPage: React.FC = () => {
-  const { summary, loading, error } = useOpenFinanceContext();
+  const { summary, loading, error, refreshPublicSummary } = useOpenFinanceContext();
   const idPrefix = useId();
 
   let content: React.ReactNode;
@@ -95,6 +95,15 @@ export const OpenFinanceSupportPage: React.FC = () => {
       <section className={cx(styles, 'of-section')} role="alert" data-testid="open-finance-error">
         <h1 className={cx(styles, 'of-title')}>Open Finance &amp; Support</h1>
         <p className={cx(styles, 'of-message')}>Could not load archive operating cost details: {error}</p>
+        <button
+          type="button"
+          className={cx(styles, 'of-cta-link')}
+          onClick={() => {
+            void refreshPublicSummary();
+          }}
+        >
+          Try again
+        </button>
       </section>
     );
   } else if (!summary?.visibility.show_support_page) {

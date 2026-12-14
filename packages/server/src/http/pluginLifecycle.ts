@@ -4,7 +4,6 @@ import type {
   KinloomServerPlugin as CoreKinloomServerPlugin,
   KinloomServerPluginContext as CoreKinloomServerPluginContext,
   KinloomServerPorts as CoreKinloomServerPorts,
-  InvitePreviewDestination,
   KinloomServerPluginScheduledContext,
   KinloomServerPluginStatusContext,
   KinloomServerPluginUserDeletedEvent,
@@ -112,21 +111,49 @@ export function hasSecurityEventEmitter(
   );
 }
 
+export interface PluginOgResolveContext {
+  readonly kind: 'recipe' | string;
+  readonly slug: string;
+  readonly ports: KinloomServerPorts;
+  readonly siteConfig: KinloomSiteConfig;
+  readonly mode: 'private' | 'public';
+  readonly clock?: Clock | undefined;
+  readonly pluginDb?: PluginDatabasePort | undefined;
+}
+
+export interface ResolvedPluginOgContent {
+  readonly title: string;
+  readonly summary?: string | null | undefined;
+  /** Pre-filtered deceased person ID (null when unattributed or redacted). */
+  readonly attributedPersonId?: string | null | undefined;
+  /** Pre-filtered deceased person display name (null when unattributed or redacted). */
+  readonly attributedPersonName?: string | null | undefined;
+  /** True when a referenced person was living and redacted by the plugin privacy filter. */
+  readonly attributedPersonRedacted?: boolean | undefined;
+  readonly sourceEra?: string | null | undefined;
+  readonly course?: string | null | undefined;
+  /** Local relative mediaStore key for an optional cover vignette (never an external URL). */
+  readonly coverMediaKey?: string | null | undefined;
+}
+
 export interface KinloomServerPlugin extends CoreKinloomServerPlugin {
   readonly documentContributions?: ServerDocumentContributions;
   readonly observabilityFlags?: ServerPluginObservabilityFlags;
   getObservabilityFlags?(
     ctx?: KinloomServerPluginStatusContext
   ): ServerPluginObservabilityFlags | Promise<ServerPluginObservabilityFlags>;
+  /**
+   * Optional hook for plugins to resolve privacy-filtered preview and Open Graph metadata
+   * for plugin-owned routes (e.g. `/recipes/:slug`). Implementations must apply living-person
+   * privacy redaction before returning any person names, titles, summaries, or media keys.
+   */
+  resolveOgContent?(
+    ctx: PluginOgResolveContext
+  ): ResolvedPluginOgContent | null | Promise<ResolvedPluginOgContent | null>;
   onRequestStart?(event: ServerRequestStartEvent): void | Promise<void>;
   onResponse?(event: ServerRequestResponseEvent): void | Promise<void>;
   onError?(event: ServerRequestErrorEvent): void | Promise<void>;
   onSecurityEvent?(event: ServerSecurityEvent): void | Promise<void>;
-  resolveInviteDestinationPreview?(params: {
-    readonly pathname: string;
-    readonly ports: KinloomServerPorts;
-    readonly siteConfig: KinloomSiteConfig;
-  }): Promise<InvitePreviewDestination | null> | InvitePreviewDestination | null;
 }
 
 export interface OgImageRasterizeOptions {
@@ -205,6 +232,7 @@ const EXACT_STATIC_ROUTES = new Set<string>([
   '/api/pronunciation/generate',
   '/api/pronunciations',
   '/api/invites/personal',
+  '/api/og/preview-key',
   '/api/admin/invites',
   '/api/admin/agent-tokens',
   '/api/admin/users',
@@ -223,6 +251,18 @@ const EXACT_STATIC_ROUTES = new Set<string>([
   '/og/map.svg',
   '/og/kinship.png',
   '/og/kinship.svg',
+  '/og/time.png',
+  '/og/time.svg',
+  '/og/evidence.png',
+  '/og/evidence.svg',
+  '/og/places.png',
+  '/og/places.svg',
+  '/og/stories.png',
+  '/og/stories.svg',
+  '/og/recipes.png',
+  '/og/recipes.svg',
+  '/og/books.png',
+  '/og/books.svg',
   '/data/bundle.json',
   '/favicon.ico',
   '/favicon.svg',
@@ -237,11 +277,15 @@ const EXACT_STATIC_ROUTES = new Set<string>([
   '/index.html',
   '/people',
   '/places',
+  '/time',
   '/timeline',
   '/tree',
   '/map',
   '/kinship',
   '/evidence',
+  '/stories',
+  '/recipes',
+  '/books',
   '/changes',
   '/admin',
   '/login',
@@ -370,6 +414,12 @@ export function normalizeServerRouteTemplate(
   if (segments[0] === 'og' && segments[1] === 'place' && segments.length === 3) {
     return segments[2]?.endsWith('.svg') ? '/og/place/:id.svg' : '/og/place/:id.png';
   }
+  if (segments[0] === 'og' && segments[1] === 'story' && segments.length === 3) {
+    return segments[2]?.endsWith('.svg') ? '/og/story/:slug.svg' : '/og/story/:slug.png';
+  }
+  if (segments[0] === 'og' && segments[1] === 'recipe' && segments.length === 3) {
+    return segments[2]?.endsWith('.svg') ? '/og/recipe/:slug.svg' : '/og/recipe/:slug.png';
+  }
   if (segments[0] === 'data' && segments.length >= 2) {
     return '/data/:file';
   }
@@ -380,6 +430,9 @@ export function normalizeServerRouteTemplate(
     return `/${segments[0]}/:slug`;
   }
   if ((segments[0] === 'places' || segments[0] === 'place') && segments.length >= 2) {
+    return `/${segments[0]}/:slug`;
+  }
+  if ((segments[0] === 'stories' || segments[0] === 'recipes') && segments.length >= 2) {
     return `/${segments[0]}/:slug`;
   }
 

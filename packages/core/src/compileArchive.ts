@@ -19,6 +19,7 @@ import {
   compileLivingNamePattern,
   filterNarrativesForPrivacy,
   resolveEffectiveLiving,
+  scrubLivingNames,
 } from './privacy.js';
 import {
   appendResidenceSpansForPerson,
@@ -304,14 +305,18 @@ function compileArchiveInternal(
 
   let narrativeLivingPattern: RegExp | null = null;
   let narrativeUnlinkedLivingPattern: RegExp | null = null;
-  if (mode === 'public' && input.narratives && input.narratives.length > 0) {
-    const allLivingNames = collectLivingNames(rawPeople);
-    narrativeLivingPattern = compileLivingNamePattern(allLivingNames);
+  let publicUnlinkedTextPattern: RegExp | null = null;
+  if (mode === 'public') {
     const unlinkedLivingNames = collectLivingNames(rawPeople, { excludeDeceasedNamesakes: true });
-    narrativeUnlinkedLivingPattern =
-      unlinkedLivingNames.length === allLivingNames.length
-        ? narrativeLivingPattern
-        : compileLivingNamePattern(unlinkedLivingNames);
+    publicUnlinkedTextPattern = compileLivingNamePattern(unlinkedLivingNames);
+    if (input.narratives && input.narratives.length > 0) {
+      const allLivingNames = collectLivingNames(rawPeople);
+      narrativeLivingPattern = compileLivingNamePattern(allLivingNames);
+      narrativeUnlinkedLivingPattern =
+        unlinkedLivingNames.length === allLivingNames.length
+          ? narrativeLivingPattern
+          : publicUnlinkedTextPattern;
+    }
   }
 
   // Stage 3: Apply living-person privacy filter before deriving residence spans so redacted events cannot leak.
@@ -544,6 +549,25 @@ function compileArchiveInternal(
     resolveThumbUrl,
     mediaExists,
   });
+
+  if (publicUnlinkedTextPattern) {
+    for (const pl of places) {
+      if (pl.summary) {
+        pl.summary = scrubLivingNames(pl.summary, publicUnlinkedTextPattern);
+      }
+      if (pl.photo_caption) {
+        pl.photo_caption = scrubLivingNames(pl.photo_caption, publicUnlinkedTextPattern);
+      }
+    }
+    for (const item of finalMedia) {
+      if (item.caption) {
+        item.caption = scrubLivingNames(item.caption, publicUnlinkedTextPattern);
+      }
+      if (item.provenance) {
+        item.provenance = scrubLivingNames(item.provenance, publicUnlinkedTextPattern);
+      }
+    }
+  }
 
   const narratives = input.narratives
     ? filterNarrativesForPrivacy(input.narratives, livingIds, narrativeLivingPattern, mode, {

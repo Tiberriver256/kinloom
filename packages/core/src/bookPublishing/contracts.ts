@@ -34,14 +34,24 @@ export const BookBackendBuildStatusSchema = z.enum(BOOK_BACKEND_BUILD_STATUSES);
 export type BookBackendBuildStatus = z.infer<typeof BookBackendBuildStatusSchema>;
 
 /**
- * Validates a standard 5-field POSIX cron expression (minute hour dom month dow).
+ * Validates a standard 5-field POSIX cron expression (minute hour dom month dow)
+ * and normalizes runs of ASCII spaces to a single space.
  */
 export const CronExpressionSchema = z
   .string()
-  .trim()
+  .refine((value) => !/[\r\n\t\v\f]/.test(value), {
+    message: 'Cron expression must not contain newline or tab characters.',
+  })
+  .transform((value) =>
+    value
+      .trim()
+      .split(' ')
+      .filter((part) => part.length > 0)
+      .join(' ')
+  )
   .refine(
     (value) => {
-      const fields = value.split(/\s+/);
+      const fields = value.split(' ');
       if (fields.length !== 5) {
         return false;
       }
@@ -51,6 +61,21 @@ export const CronExpressionSchema = z
       message:
         'Cron expression must have 5 space-separated fields (minute hour day-of-month month day-of-week).',
     }
+  );
+
+export const PLUGIN_VERSION_MAX_LENGTH = 64;
+const PLUGIN_VERSION_SEMVER_PATTERN = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/;
+
+/**
+ * Validates a strict semver plugin version string (for example "0.156.0" or "0.156.0-rc.1").
+ */
+export const PluginVersionSchema = z
+  .string()
+  .min(1)
+  .max(PLUGIN_VERSION_MAX_LENGTH)
+  .regex(
+    PLUGIN_VERSION_SEMVER_PATTERN,
+    'Plugin version must be a valid semver string (for example, "0.156.0" or "0.156.0-rc.1").'
   );
 
 export const BookBackendCapabilitiesSchema = z.object({
@@ -147,8 +172,8 @@ export const BookBackendTriggerResultSchema = z.object({
 export type BookBackendTriggerResult = z.infer<typeof BookBackendTriggerResultSchema>;
 
 export const BookBackendSyncDeploymentRequestSchema = z.object({
-  targetVersion: z.string().trim().min(1),
-  previousVersion: z.string().trim().min(1).nullable().optional(),
+  targetVersion: PluginVersionSchema,
+  previousVersion: PluginVersionSchema.nullable().optional(),
   preserveSchedule: z.boolean().default(true),
   dryRun: z.boolean().default(false),
 });
@@ -165,6 +190,45 @@ export const BookBackendSyncDeploymentResultSchema = z.object({
 });
 export type BookBackendSyncDeploymentResult = z.infer<typeof BookBackendSyncDeploymentResultSchema>;
 
+// biome-ignore lint/suspicious/noControlCharactersInRegex: reject ASCII control characters in relative preview paths
+const RELATIVE_PATH_CONTROL_CHARS_RE = /[\u0000-\u001f\u007f]/;
+
+/**
+ * Validates that a cover preview URL is a safe same-origin relative path
+ * (starting with `/` or `./`, never protocol-relative `//`, absolute `http(s)://`,
+ * `javascript:`, `data:`, backslash, or `..` traversal).
+ */
+export function isSafeSameOriginRelativePath(raw: string | null | undefined): raw is string {
+  if (!raw) {
+    return false;
+  }
+  const trimmed = raw.trim();
+  if (trimmed.length === 0 || RELATIVE_PATH_CONTROL_CHARS_RE.test(trimmed)) {
+    return false;
+  }
+  if (trimmed.startsWith('//') || trimmed.includes('://') || trimmed.includes('\\')) {
+    return false;
+  }
+  if (!trimmed.startsWith('/') && !trimmed.startsWith('./')) {
+    return false;
+  }
+  const pathWithoutQuery = trimmed.split(/[?#]/, 1)[0] ?? '';
+  if (pathWithoutQuery.split('/').some((seg) => seg === '..')) {
+    return false;
+  }
+  return true;
+}
+
+/**
+ * Pre-filtered chapter outline entry for a published book artifact manifest.
+ * Living-person redaction must be applied before generating chapter outline entries.
+ */
+export const BookPublishedChapterOutlineEntrySchema = z.object({
+  title: z.string().min(1),
+  startPage: z.number().int().min(1).optional(),
+});
+export type BookPublishedChapterOutlineEntry = z.infer<typeof BookPublishedChapterOutlineEntrySchema>;
+
 export const BookPublishedArtifactEntrySchema = z.object({
   artifactId: z.string().min(1),
   format: z.enum(['portrait-pdf', 'landscape-pdf', 'epub']),
@@ -176,6 +240,16 @@ export const BookPublishedArtifactEntrySchema = z.object({
   contentType: z.string().min(1),
   byteLength: z.number().int().min(0),
   pageCount: z.number().int().min(0).optional(),
+  /** Optional privacy-safe same-origin relative cover thumbnail path (living-person portraits excluded). */
+  coverPreviewUrl: z
+    .string()
+    .min(1)
+    .refine((value) => isSafeSameOriginRelativePath(value), {
+      message: 'coverPreviewUrl must be a safe same-origin relative path.',
+    })
+    .optional(),
+  /** Optional privacy-safe chapter outline entries for this edition. */
+  chapterSummaries: z.array(BookPublishedChapterOutlineEntrySchema).optional(),
   sha256: z.string().min(1),
   r2Key: z.string().min(1),
 });

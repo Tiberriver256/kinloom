@@ -494,14 +494,14 @@ describe('kinloom-mcp-server plugin', () => {
       return (await res.json()) as { result: { isError?: boolean; content: { text: string }[] } };
     };
 
-    // 1. Living-bridge get_kinship_path refusal
+    // 1. Living-bridge get_kinship_path returns disconnected without disclosing the living bridge
     const kinshipRes = await callTool(1, 'get_kinship_path', {
       from_person: 'P-DECEASED',
       to_person: 'P-DECEASED-CHILD',
     });
-    expect(kinshipRes.result.isError).toBe(true);
+    expect(kinshipRes.result.isError).toBeUndefined();
     const kinshipText = kinshipRes.result.content[0]?.text ?? '';
-    expect(kinshipText).toContain('living/redacted');
+    expect(JSON.parse(kinshipText)).toEqual({ connected: false, path: [] });
     expect(kinshipText).not.toContain('Secret Living Relative');
 
     // 2. Living-participant event excluded from search_events, get_event, and get_person
@@ -2061,5 +2061,531 @@ describe('kinloom-mcp-server plugin', () => {
       })
     );
     expect(badJsonGrant.status).toBe(400);
+  });
+
+  it('enforces living-person redaction across get_event, search_events, get_person, search_places, and sibling tools in private and public modes', async () => {
+    for (const mode of ['private', 'public'] as const) {
+      const siteConfig = createSyntheticSiteConfig();
+      const ports = createInMemoryServerPorts(siteConfig, {
+        initialIso: '2026-12-04T12:00:00.000Z',
+      });
+      const deceased = createSyntheticHistoricalPerson({
+        id: 'per_deceased',
+        slug: 'sidney-jones',
+        full_name: 'Sidney Jones',
+        given_name: 'Sidney',
+        surname: 'Jones',
+        birth_edtf: '1875-04-12',
+        death_edtf: '1945-10-03',
+        has_primary_source: true,
+      });
+      const living = createSyntheticLivingPerson({
+        id: 'per_living_pat',
+        slug: 'pat-livingmarker',
+        full_name: 'Pat LivingMarker',
+        given_name: 'Pat',
+        surname: 'LivingMarker',
+      });
+      const place = {
+        id: 'plc_cedar_valley',
+        slug: 'cedar-valley',
+        name: 'Cedar Valley',
+        full_name: 'Cedar Valley, Michigan, USA',
+        place_type: 'town' as const,
+        parent_id: null,
+        lat: 42.9634,
+        lng: -85.6681,
+        summary: 'Historic town documented by Pat LivingMarker.',
+      };
+      const source = {
+        id: 'src_deed',
+        source_type: 'original' as const,
+        citation: '1898 County Deed for Sidney Jones',
+        author: 'County Clerk',
+        repository: 'County Archives',
+      };
+      const deceasedEvent = createSyntheticEvent({
+        id: 'evt_deceased',
+        title: 'Sidney Jones Homestead Deed held by Pat LivingMarker',
+        summary: 'Deed for Sidney Jones copied by Pat LivingMarker in Cedar Valley.',
+        place_id: place.id,
+        edtf_date: '1898-05-01',
+        participants: [{ person_id: deceased.id, role: 'principal' }],
+        sources: [
+          {
+            source_id: source.id,
+            confidence: 'high',
+            citation_detail: 'Box 4 folder transcribed by Pat LivingMarker',
+            scan_title: 'Scan supplied by Pat LivingMarker',
+          },
+        ],
+      });
+      const livingEvent = createSyntheticEvent({
+        id: 'evt_living',
+        title: 'Modern Gathering With Pat LivingMarker',
+        summary: 'Private gathering.',
+        place_id: place.id,
+        edtf_date: '2024-06-01',
+        participants: [
+          { person_id: deceased.id, role: 'other' },
+          { person_id: living.id, role: 'principal' },
+        ],
+      });
+
+      await ports.repository.commitAtomicMutations({
+        batch_id: null,
+        author: { author_type: 'human', author_id: 'admin@archive.example', author_name: 'Admin' },
+        nowIso: '2026-12-04T12:00:00.000Z',
+        operations: [
+          {
+            action: 'create',
+            entity_type: 'person',
+            entity_id: deceased.id,
+            slug: deceased.slug,
+            expected_parent_revision_id: null,
+            summary: 'Seed deceased ancestor',
+            has_primary_source: true,
+            before_json: null,
+            after_json: deceased,
+          },
+          {
+            action: 'create',
+            entity_type: 'person',
+            entity_id: living.id,
+            slug: living.slug,
+            expected_parent_revision_id: null,
+            summary: 'Seed living relative',
+            has_primary_source: false,
+            before_json: null,
+            after_json: living,
+          },
+          {
+            action: 'create',
+            entity_type: 'place',
+            entity_id: place.id,
+            slug: place.slug,
+            expected_parent_revision_id: null,
+            summary: 'Seed place',
+            has_primary_source: false,
+            before_json: null,
+            after_json: place,
+          },
+          {
+            action: 'create',
+            entity_type: 'source',
+            entity_id: source.id,
+            slug: null,
+            expected_parent_revision_id: null,
+            summary: 'Seed source',
+            has_primary_source: true,
+            before_json: null,
+            after_json: source,
+          },
+          {
+            action: 'create',
+            entity_type: 'event',
+            entity_id: deceasedEvent.id,
+            slug: null,
+            expected_parent_revision_id: null,
+            summary: 'Seed deceased event',
+            has_primary_source: true,
+            before_json: null,
+            after_json: deceasedEvent,
+          },
+          {
+            action: 'create',
+            entity_type: 'event',
+            entity_id: livingEvent.id,
+            slug: null,
+            expected_parent_revision_id: null,
+            summary: 'Seed living event',
+            has_primary_source: false,
+            before_json: null,
+            after_json: livingEvent,
+          },
+        ],
+      });
+
+      const siblingPlugin: KinloomServerPlugin = {
+        id: 'audit-ext',
+        name: 'Audit Extension',
+        mcpTools: [
+          {
+            name: 'list_people',
+            description: 'Lists people names from bundle',
+            inputSchema: z.object({}),
+            requiredScope: 'archive:read' as const,
+            privacy: 'deceased_only' as const,
+            readOnly: true,
+            execute: async (_input, toolCtx) => ({
+              people_names: toolCtx.bundle.people.map((p) => p.full_name),
+              event_titles: toolCtx.bundle.events.map((e) => e.title),
+              place_summaries: toolCtx.bundle.places.map((p) => p.summary ?? ''),
+            }),
+          },
+        ],
+      };
+
+      const mcpPlugin = createMcpServerPlugin({
+        defaultEnabled: true,
+        defaultAllowAnonymousPublicReads: mode === 'public',
+      });
+      const server = createKinloomServer({
+        sessionSecret: TEST_SESSION_SECRET,
+        mode,
+        siteConfig,
+        ports: {
+          ...ports,
+          plugins: [mcpPlugin, siblingPlugin],
+        },
+      });
+
+      const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+      if (mode === 'private') {
+        await ports.pluginSettingsStore.savePluginSettings({
+          pluginId: MCP_SERVER_PLUGIN_ID,
+          values: { enabled: true, builtin_oauth_enabled: true },
+          secretMutations: [],
+          updatedBy: 'admin@archive.example',
+          updatedAt: '2026-12-04T12:00:00.000Z',
+        });
+        const token = await mintOAuthAccessToken({
+          server,
+          ports,
+          email: 'steward@archive.example',
+          displayName: 'Archive Steward',
+        });
+        headers['Authorization'] = `Bearer ${token}`;
+      }
+
+      const callMcpTool = async (id: number, name: string, args: Record<string, unknown>) => {
+        const res = await server.fetch(
+          new Request('https://archive.example/mcp', {
+            method: 'POST',
+            headers,
+            body: JSON.stringify({
+              jsonrpc: '2.0',
+              id,
+              method: 'tools/call',
+              params: { name, arguments: args },
+            }),
+          })
+        );
+        expect(res.status).toBe(200);
+        const body = (await res.json()) as {
+          result: { isError?: boolean; content: Array<{ text: string }> };
+        };
+        expect(body.result.isError).toBeUndefined();
+        return body.result.content[0]?.text ?? '';
+      };
+
+      const getEventText = await callMcpTool(1, 'get_event', { id: 'evt_deceased' });
+      expect(getEventText).toContain('Sidney Jones');
+      expect(getEventText).not.toContain('Pat LivingMarker');
+
+      const searchEventsText = await callMcpTool(2, 'search_events', { query: 'Pat LivingMarker' });
+      expect(JSON.parse(searchEventsText).items).toEqual([]);
+      expect(searchEventsText).not.toContain('Pat LivingMarker');
+
+      const getPersonText = await callMcpTool(3, 'get_person', { id_or_slug: 'per_deceased' });
+      expect(getPersonText).toContain('evt_deceased');
+      expect(getPersonText).not.toContain('Pat LivingMarker');
+
+      const searchPlacesLivingText = await callMcpTool(4, 'search_places', { query: 'Pat LivingMarker' });
+      expect(JSON.parse(searchPlacesLivingText).items).toEqual([]);
+      expect(searchPlacesLivingText).not.toContain('Pat LivingMarker');
+
+      const searchPlacesCedarText = await callMcpTool(5, 'search_places', { query: 'Cedar Valley' });
+      expect(
+        (JSON.parse(searchPlacesCedarText) as { items: Array<{ event_count: number }> }).items[0]?.event_count
+      ).toBe(1);
+
+      const siblingText = await callMcpTool(6, 'audit_ext_list_people', {});
+      const siblingParsed = JSON.parse(siblingText) as { people_names: string[] };
+      expect(siblingParsed.people_names).toEqual(['Sidney Jones']);
+      expect(siblingText).not.toContain('Pat LivingMarker');
+    }
+  });
+
+  it('reuses parsedBundle, cancels unused ReadableStream body without reading, and never mutates the cached parsedBundle', async () => {
+    const mutatingSibling: KinloomServerPlugin = {
+      id: 'cache-guard',
+      name: 'Cache Guard Sibling',
+      mcpTools: [
+        {
+          name: 'mutate_bundle',
+          description: 'Attempts to mutate received bundle collections',
+          requiredScope: 'archive:read',
+          privacy: 'deceased_only',
+          readOnly: true,
+          inputSchema: z.object({}),
+          execute: async (_input, toolCtx) => {
+            if (toolCtx.bundle.people[0]) {
+              toolCtx.bundle.people[0].full_name = 'CORRUPTED_PERSON_NAME';
+            }
+            if (toolCtx.bundle.events[0]) {
+              toolCtx.bundle.events[0].title = 'CORRUPTED_EVENT_TITLE';
+            }
+            if (toolCtx.bundle.places[0]) {
+              toolCtx.bundle.places[0].summary = 'CORRUPTED_PLACE_SUMMARY';
+            }
+            return { ok: true, count: toolCtx.bundle.people.length };
+          },
+        },
+      ],
+      mcpResources: [
+        {
+          uri: 'kinloom://cache-guard/mutate',
+          name: 'Cache Guard Resource',
+          description: 'Attempts to mutate bundle via resource read',
+          mimeType: 'application/json',
+          requiredScope: 'archive:read',
+          privacy: 'deceased_only',
+          read: async (toolCtx) => {
+            if (toolCtx.bundle.people[0]) {
+              toolCtx.bundle.people[0].full_name = 'CORRUPTED_RESOURCE_NAME';
+            }
+            return JSON.stringify({ people: toolCtx.bundle.people.length });
+          },
+        },
+      ],
+    };
+
+    const { server, ports } = await makeServer({
+      mode: 'public',
+      defaultEnabled: true,
+      defaultAllowAnonymousPublicReads: true,
+      extraPlugins: [mutatingSibling],
+    });
+
+    const snapshot = await ports.repository.loadActiveSnapshot();
+    const built = await ports.bundleCache.rebuildAndStore(snapshot);
+    expect(built.parsedBundle).toBeDefined();
+    const parsedBundle = built.parsedBundle!;
+    const cachedSnapshotBefore = JSON.stringify(parsedBundle);
+    const encoded = new TextEncoder().encode(cachedSnapshotBefore);
+
+    let pullCount = 0;
+    let cancelCount = 0;
+    const makeSpyStream = (): ReadableStream<Uint8Array> =>
+      new ReadableStream<Uint8Array>(
+        {
+          pull(controller) {
+            pullCount += 1;
+            controller.enqueue(encoded);
+            controller.close();
+          },
+          cancel() {
+            cancelCount += 1;
+          },
+        },
+        { highWaterMark: 0 }
+      );
+
+    ports.bundleCache.getCached = async () => ({
+      status: 'hit',
+      object: {
+        etag: built.etag,
+        revision_id: built.revision_id,
+        body: makeSpyStream(),
+        byteLength: encoded.byteLength,
+        generated_at: built.generated_at,
+        parsedBundle,
+      },
+    });
+
+    // 1. tools/call reuses parsedBundle and cancels the stream without pulling bytes
+    const toolRes = await server.fetch(
+      new Request('https://archive.example/mcp', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          jsonrpc: '2.0',
+          id: 1,
+          method: 'tools/call',
+          params: { name: 'get_person', arguments: { id_or_slug: 'P-DECEASED' } },
+        }),
+      })
+    );
+    expect(toolRes.status).toBe(200);
+    const toolJson = (await toolRes.json()) as {
+      result?: { isError?: boolean; content?: { text?: string }[] };
+    };
+    expect(toolJson.result?.isError).not.toBe(true);
+    expect(toolJson.result?.content?.[0]?.text).toContain('P-DECEASED');
+    expect(toolJson.result?.content?.[0]?.text).toContain('John Alder');
+    expect(pullCount).toBe(0);
+    expect(cancelCount).toBe(1);
+
+    // 2. resources/read reuses parsedBundle and cancels the stream without pulling bytes
+    const resRead = await server.fetch(
+      new Request('https://archive.example/mcp', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          jsonrpc: '2.0',
+          id: 2,
+          method: 'resources/read',
+          params: { uri: 'kinloom://person/P-DECEASED' },
+        }),
+      })
+    );
+    expect(resRead.status).toBe(200);
+    const resReadJson = (await resRead.json()) as {
+      result?: { contents?: { text?: string }[] };
+    };
+    expect(resReadJson.result?.contents?.[0]?.text).toContain('John Alder');
+    expect(pullCount).toBe(0);
+    expect(cancelCount).toBe(2);
+
+    // 3. Mutating sibling tool and sibling resource calls never mutate the shared cached parsedBundle
+    const siblingToolRes = await server.fetch(
+      new Request('https://archive.example/mcp', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          jsonrpc: '2.0',
+          id: 3,
+          method: 'tools/call',
+          params: { name: 'cache_guard_mutate_bundle', arguments: {} },
+        }),
+      })
+    );
+    expect(siblingToolRes.status).toBe(200);
+    const siblingResourceRes = await server.fetch(
+      new Request('https://archive.example/mcp', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          jsonrpc: '2.0',
+          id: 4,
+          method: 'resources/read',
+          params: { uri: 'kinloom://cache-guard/mutate' },
+        }),
+      })
+    );
+    expect(siblingResourceRes.status).toBe(200);
+    expect(JSON.stringify(parsedBundle)).toBe(cachedSnapshotBefore);
+
+    // 4. Rejecting body.cancel() (e.g. already locked/closed stream) does not fail the MCP response
+    const lockedStream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(encoded);
+        controller.close();
+      },
+    });
+    const reader = lockedStream.getReader();
+    ports.bundleCache.getCached = async () => ({
+      status: 'hit',
+      object: {
+        etag: built.etag,
+        revision_id: built.revision_id,
+        body: lockedStream,
+        byteLength: encoded.byteLength,
+        generated_at: built.generated_at,
+        parsedBundle,
+      },
+    });
+    const lockedRes = await server.fetch(
+      new Request('https://archive.example/mcp', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          jsonrpc: '2.0',
+          id: 5,
+          method: 'tools/call',
+          params: { name: 'get_person', arguments: { id_or_slug: 'P-DECEASED' } },
+        }),
+      })
+    );
+    expect(lockedRes.status).toBe(200);
+    const lockedJson = (await lockedRes.json()) as {
+      result?: { isError?: boolean; content?: { text?: string }[] };
+    };
+    expect(lockedJson.result?.isError).not.toBe(true);
+    expect(lockedJson.result?.content?.[0]?.text).toContain('P-DECEASED');
+    reader.releaseLock();
+    expect(JSON.stringify(parsedBundle)).toBe(cachedSnapshotBefore);
+  });
+
+  it('falls back to decodeCompiledBundle when parsedBundle is omitted for both string and ReadableStream bodies', async () => {
+    const { server, ports } = await makeServer({
+      mode: 'public',
+      defaultEnabled: true,
+      defaultAllowAnonymousPublicReads: true,
+    });
+
+    const snapshot = await ports.repository.loadActiveSnapshot();
+    const built = await ports.bundleCache.rebuildAndStore(snapshot);
+    const serialized = JSON.stringify(built.parsedBundle);
+    const encoded = new TextEncoder().encode(serialized);
+
+    ports.bundleCache.getCached = async () => ({
+      status: 'hit',
+      object: {
+        etag: built.etag,
+        revision_id: built.revision_id,
+        body: serialized,
+        byteLength: encoded.byteLength,
+        generated_at: built.generated_at,
+      },
+    });
+
+    const stringRes = await server.fetch(
+      new Request('https://archive.example/mcp', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          jsonrpc: '2.0',
+          id: 1,
+          method: 'tools/call',
+          params: { name: 'get_person', arguments: { id_or_slug: 'P-DECEASED' } },
+        }),
+      })
+    );
+    expect(stringRes.status).toBe(200);
+    const stringJson = (await stringRes.json()) as {
+      result?: { isError?: boolean; content?: { text?: string }[] };
+    };
+    expect(stringJson.result?.isError).not.toBe(true);
+    expect(stringJson.result?.content?.[0]?.text).toContain('P-DECEASED');
+    expect(stringJson.result?.content?.[0]?.text).toContain('John Alder');
+
+    let streamReadCount = 0;
+    ports.bundleCache.getCached = async () => ({
+      status: 'hit',
+      object: {
+        etag: built.etag,
+        revision_id: built.revision_id,
+        body: new ReadableStream<Uint8Array>({
+          start(controller) {
+            streamReadCount += 1;
+            controller.enqueue(encoded);
+            controller.close();
+          },
+        }),
+        byteLength: encoded.byteLength,
+        generated_at: built.generated_at,
+      },
+    });
+
+    const streamRes = await server.fetch(
+      new Request('https://archive.example/mcp', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          jsonrpc: '2.0',
+          id: 2,
+          method: 'resources/read',
+          params: { uri: 'kinloom://person/P-DECEASED' },
+        }),
+      })
+    );
+    expect(streamRes.status).toBe(200);
+    const streamJson = (await streamRes.json()) as {
+      result?: { contents?: { text?: string }[] };
+    };
+    expect(streamJson.result?.contents?.[0]?.text).toContain('John Alder');
+    expect(streamReadCount).toBe(1);
   });
 });

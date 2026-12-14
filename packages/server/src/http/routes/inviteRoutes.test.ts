@@ -498,6 +498,48 @@ describe('Deep-link invites & personal family sharing (#129)', () => {
       actor: { id: 'clara@alder.example.com', name: 'Clara Alder' },
       nowIso: '2026-01-10T00:00:00.000Z',
     });
+    await recipesRepo.createRecipe({
+      id: 'rec_living_attributed',
+      data: {
+        title: 'Weekend Campfire Chili',
+        slug: 'weekend-campfire-chili',
+        summary: 'Family favorite chili',
+        story_md: '',
+        prep_minutes: null,
+        cook_minutes: null,
+        servings: '',
+        course: 'main',
+        tags: [],
+        provenance_note: '',
+        source_era: '',
+        attributed_person_id: 'per_living',
+        ingredients: [{ id: 'ing_2', quantity: '1', unit: 'pot', item: 'Beans', note: '', group: '' }],
+        steps: [{ id: 'step_2', instruction: 'Simmer slowly.', note: '' }],
+      },
+      actor: { id: 'clara@alder.example.com', name: 'Clara Alder' },
+      nowIso: '2026-01-10T00:00:00.000Z',
+    });
+    await recipesRepo.createRecipe({
+      id: 'rec_living_named',
+      data: {
+        title: 'Jordan Alder Berry Tart',
+        slug: 'berry-tart',
+        summary: 'Summer tart',
+        story_md: '',
+        prep_minutes: null,
+        cook_minutes: null,
+        servings: '',
+        course: 'dessert',
+        tags: [],
+        provenance_note: '',
+        source_era: '',
+        attributed_person_id: null,
+        ingredients: [{ id: 'ing_3', quantity: '2', unit: 'cups', item: 'Berries', note: '', group: '' }],
+        steps: [{ id: 'step_3', instruction: 'Bake until set.', note: '' }],
+      },
+      actor: { id: 'clara@alder.example.com', name: 'Clara Alder' },
+      nowIso: '2026-01-10T00:00:00.000Z',
+    });
 
     const ports = createInMemoryServerPorts(siteConfig);
     const nowIso = '2026-01-15T00:00:00.000Z';
@@ -621,6 +663,26 @@ describe('Deep-link invites & personal family sharing (#129)', () => {
           },
           summary: 'Seed living subject story',
         },
+        {
+          action: 'create',
+          entity_type: 'narrative',
+          entity_id: 'nar_living_linked',
+          slug: 'reunion-2024',
+          expected_parent_revision_id: null,
+          has_primary_source: true,
+          before_json: null,
+          after_json: {
+            id: 'nar_living_linked',
+            slug: 'reunion-2024',
+            title: 'Summer Reunion Memory',
+            body_md: 'Synthetic living-linked note.',
+            person_ids: ['per_arthur', 'per_living'],
+            place_ids: [],
+            event_ids: [],
+            source_ids: [],
+          },
+          summary: 'Seed story linking a living person without subject_person_id',
+        },
       ],
     });
 
@@ -700,8 +762,9 @@ describe('Deep-link invites & personal family sharing (#129)', () => {
       destination: { kind: 'story', title: 'The Winter Letters of 1918' },
     });
 
-    // Story with living subject -> redacted destination: null
+    // Story with living subject or living person_ids -> redacted destination: null
     expect((await preview('inv_active_preview', '/stories/jordan-notes')).destination).toBeNull();
+    expect((await preview('inv_active_preview', '/stories/reunion-2024')).destination).toBeNull();
 
     // Place -> safe preview
     expect(await preview('inv_active_preview', '/place/exeter-mill')).toMatchObject({
@@ -709,11 +772,16 @@ describe('Deep-link invites & personal family sharing (#129)', () => {
       destination: { kind: 'place', title: 'Exeter Mill, New Hampshire' },
     });
 
-    // Recipe -> safe preview via recipes plugin
+    // Recipe -> safe preview via recipes plugin, but living-attributed or living-named recipes redact to null
     expect(await preview('inv_active_preview', '/recipes/grandmas-sunday-sourdough')).toMatchObject({
       status: 'active',
       destination: { kind: 'recipe', title: "Grandma's Sunday Sourdough" },
     });
+    const livingAttrRecipe = await preview('inv_active_preview', '/recipes/weekend-campfire-chili');
+    expect(livingAttrRecipe.destination).toBeNull();
+    const livingNamedRecipe = await preview('inv_active_preview', '/recipes/berry-tart');
+    expect(livingNamedRecipe.destination).toBeNull();
+    expect(JSON.stringify(livingNamedRecipe)).not.toContain('Jordan');
 
     // Books -> safe preview
     expect(await preview('inv_active_preview', '/books')).toMatchObject({

@@ -203,7 +203,8 @@
 
 .wiki-auth-flow :global(.wiki-signin-section) :global(.wiki-btn-secondary),
 .wiki-auth-flow :global(.wiki-form-actions) :global(.wiki-btn-secondary),
-.wiki-auth-sent-actions :global(.wiki-btn-secondary) {
+.wiki-auth-sent-actions :global(.wiki-btn-secondary),
+.wiki-auth-feedback-actions :global(.wiki-btn-secondary) {
   background: var(--surface-card);
   border-color: var(--border-control);
 }
@@ -236,23 +237,6 @@
 .wiki-auth-sent p,
 .wiki-auth-sent strong {
   overflow-wrap: anywhere;
-}
-
-.wiki-otp-form {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  margin-top: 8px;
-  padding-top: 10px;
-  border-top: var(--border-width-thin) solid var(--border-decorative);
-}
-
-.wiki-auth-flow .wiki-otp-input {
-  font-family: var(--font-mono);
-  font-variant-numeric: tabular-nums;
-  font-size: max(18px, var(--text-lg));
-  letter-spacing: 0.22em;
-  min-height: var(--control-height-touch);
 }
 
 .wiki-auth-sent-actions {
@@ -505,12 +489,6 @@
     padding: 10px 12px;
   }
 
-  .wiki-otp-form {
-    gap: 7px;
-    margin-top: 6px;
-    padding-top: 8px;
-  }
-
   .wiki-divider-label {
     margin: 6px 0;
   }
@@ -583,22 +561,7 @@
   }
 }
 
-/* Invite landing expired callout, guest-first primary action & secondary sign-in section */
-.private-archive-gate-expired-notice {
-  margin: 0 0 1.25rem;
-  padding: 0.85rem 1rem;
-  border-radius: var(--radius-control);
-  border: var(--border-width-thin) solid var(--border-decorative);
-  background: var(--badge-memory-bg);
-  color: var(--badge-memory-fg);
-  font-size: var(--text-sm);
-  line-height: 1.5;
-}
-
-.private-archive-gate-expired-notice p {
-  margin: 0;
-}
-
+/* Invite landing guest-first primary action & secondary sign-in section */
 .private-archive-gate-guest-primary {
   display: flex;
   flex-direction: column;
