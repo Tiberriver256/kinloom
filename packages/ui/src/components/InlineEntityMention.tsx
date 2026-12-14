@@ -12,6 +12,7 @@ import {
   supportsFinePointerHover,
 } from '../browser/pointerModality.js';
 import { useOptionalArchiveData } from '../context/ArchiveDataContext.js';
+import { type ClosePopoverOptions, usePopoverFocusBridge } from '../hooks/usePopoverFocusBridge.js';
 import { cx } from '../lib/cx.js';
 import markdownStyles from './ArchivalMarkdown.module.css';
 import {
@@ -141,10 +142,17 @@ function useEntityMentionPopover(
     }
   }, []);
 
-  const closePopover = useCallback(() => {
+  const dismissPopover = useCallback(() => {
     clearCloseTimer();
     setOpenMode('closed');
   }, [clearCloseTimer]);
+
+  const { closePopover, isRestoringFocus } = usePopoverFocusBridge({
+    isOpen,
+    anchorRef,
+    popoverRef,
+    onDismiss: dismissPopover,
+  });
 
   const scheduleClose = useCallback(() => {
     clearCloseTimer();
@@ -184,19 +192,6 @@ function useEntityMentionPopover(
     }
   }, [isOpen, reposition]);
 
-  const handleEscapeKeyDown = useEffectEvent((event: KeyboardEvent): void => {
-    if (event.key !== 'Escape') {
-      return;
-    }
-    const focusWasInside = Boolean(
-      popoverRef.current && document.activeElement && popoverRef.current.contains(document.activeElement)
-    );
-    closePopover();
-    if (focusWasInside) {
-      anchorRef.current?.focus();
-    }
-  });
-
   const handleOutsidePointerDown = useEffectEvent((event: Event): void => {
     const target = event.target;
     if (!(target instanceof Node)) {
@@ -205,7 +200,7 @@ function useEntityMentionPopover(
     if (anchorRef.current?.contains(target) || popoverRef.current?.contains(target)) {
       return;
     }
-    closePopover();
+    closePopover({ restoreFocus: false });
   });
 
   const handleViewportChange = useEffectEvent((): void => {
@@ -216,22 +211,17 @@ function useEntityMentionPopover(
     if (!isOpen) {
       return undefined;
     }
-    const onKeyDown = (event: KeyboardEvent): void => {
-      handleEscapeKeyDown(event);
-    };
     const onOutsidePointerDown = (event: Event): void => {
       handleOutsidePointerDown(event);
     };
     const onViewportChange = (): void => {
       handleViewportChange();
     };
-    window.addEventListener('keydown', onKeyDown);
     document.addEventListener('pointerdown', onOutsidePointerDown);
     document.addEventListener('mousedown', onOutsidePointerDown);
     window.addEventListener('scroll', onViewportChange, { capture: true, passive: true });
     window.addEventListener('resize', onViewportChange, { passive: true });
     return (): void => {
-      window.removeEventListener('keydown', onKeyDown);
       document.removeEventListener('pointerdown', onOutsidePointerDown);
       document.removeEventListener('mousedown', onOutsidePointerDown);
       window.removeEventListener('scroll', onViewportChange, true);
@@ -277,6 +267,9 @@ function useEntityMentionPopover(
   }, [canUseHoverPreview, scheduleClose]);
 
   const handleFocus = useCallback(() => {
+    if (isRestoringFocus()) {
+      return;
+    }
     const now = Date.now();
     if (
       isWithinPointerWindow(lastTouchAtRef.current, RECENT_TOUCH_WINDOW_MS, now) ||
@@ -286,7 +279,7 @@ function useEntityMentionPopover(
     }
     clearCloseTimer();
     setOpenMode('focus');
-  }, [clearCloseTimer]);
+  }, [clearCloseTimer, isRestoringFocus]);
 
   const handleBlur = useCallback(
     (event: React.FocusEvent<HTMLElement>) => {
@@ -304,7 +297,7 @@ function useEntityMentionPopover(
 
   const handleAnchorClick = useCallback(() => {
     lastPointerDownAtRef.current = 0;
-    closePopover();
+    closePopover({ restoreFocus: false });
   }, [closePopover]);
 
   return {
@@ -392,7 +385,7 @@ const EntityMentionPopover: React.FC<{
   onMouseEnter: () => void;
   onMouseLeave: () => void;
   onBlur: (event: React.FocusEvent<HTMLElement>) => void;
-  onClose: () => void;
+  onClose: (options?: ClosePopoverOptions) => void;
 }> = ({
   kind,
   popoverId,
@@ -438,7 +431,9 @@ const EntityMentionPopover: React.FC<{
           type="button"
           className={cx(markdownStyles, 'citation-popover-close')}
           aria-label={`Close ${resolved.entityTitle} preview`}
-          onClick={onClose}
+          onClick={() => {
+            onClose({ restoreFocus: true });
+          }}
         >
           ×
         </button>
@@ -468,7 +463,9 @@ const EntityMentionPopover: React.FC<{
           inRouter={inRouter}
           href={resolved.href}
           className={cx(pronunciationBadgeStyles, 'entity-popover-profile-link')}
-          onClick={onClose}
+          onClick={() => {
+            onClose({ restoreFocus: false });
+          }}
         >
           View profile →
         </RouterAwareLink>

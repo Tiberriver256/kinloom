@@ -38,7 +38,11 @@ export interface InlineCitationRenderContext {
   onTriggerLeave: (occurrenceKey: string) => boolean;
   onTriggerFocus: (payload: InlineCitationPayload, anchorEl: HTMLButtonElement) => boolean;
   onTriggerBlur: (event: React.FocusEvent<HTMLButtonElement>) => void;
-  onTriggerClick: (payload: InlineCitationPayload, anchorEl: HTMLButtonElement) => void;
+  onTriggerClick: (
+    payload: InlineCitationPayload,
+    anchorEl: HTMLButtonElement,
+    options?: { readonly focusPopover?: boolean }
+  ) => void;
 }
 
 export function defaultResolveMediaUrl(media: MediaItem): string | null {
@@ -222,6 +226,14 @@ export function renderInlineMarkdownNodes(
               onBlur={(e) => {
                 citationCtx.onHoverSourceId?.(null);
                 citationCtx.onTriggerBlur(e);
+              }}
+              onKeyDown={(e) => {
+                if ((e.key === 'Enter' || e.key === ' ') && !e.altKey && !e.ctrlKey && !e.metaKey) {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  citationCtx.onHoverSourceId?.(null);
+                  citationCtx.onTriggerClick(payload, e.currentTarget, { focusPopover: true });
+                }
               }}
               onClick={(e) => {
                 e.stopPropagation();

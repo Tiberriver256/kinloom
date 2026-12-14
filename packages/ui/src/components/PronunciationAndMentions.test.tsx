@@ -1307,6 +1307,145 @@ describe('ArchivalMarkdown inline entity mentions and hover popovers', () => {
 
     unmount();
   });
+
+  it('bridges keyboard Tab, Shift+Tab, PronunciationBadge audio button, Escape, and close button focus restoration for EntityMentionPopover', () => {
+    const bundle = buildTestBundle();
+    const peopleById = new Map<string, Person>(bundle.people.map((p) => [p.id, p]));
+    const placesById = new Map<string, Place>(bundle.places.map((p) => [p.id, p]));
+
+    const playMock = vi.fn(() => Promise.resolve());
+    class MockAudio {
+      src: string;
+      currentTime = 0;
+      play = playMock;
+      pause = vi.fn();
+      constructor(src: string) {
+        this.src = src;
+      }
+      addEventListener(): void {}
+    }
+    vi.stubGlobal('Audio', MockAudio);
+
+    const { container, unmount } = renderIntoDom(
+      <MemoryRouter>
+        <div>
+          <ArchivalMarkdown
+            markdown="Sailed from [[place:plc_leiden|Leiden]] with [[person:per_hannah|Hannah Mercer]]."
+            subjectPersonId="per_thomas"
+            peopleById={peopleById}
+            placesById={placesById}
+            linkedPersonIds={['per_thomas', 'per_hannah']}
+            linkedPlaceIds={['plc_leiden']}
+            baseUrl="/"
+          />
+          <a href="#after-bio" data-testid="after-bio-link">
+            After biography
+          </a>
+        </div>
+      </MemoryRouter>
+    );
+
+    const leidenLink = container.querySelector<HTMLAnchorElement>(
+      'a.inline-entity-link[href="/place/leiden"]'
+    )!;
+    const hannahLink = container.querySelector<HTMLAnchorElement>(
+      'a.inline-entity-link[href="/person/hannah-mercer"]'
+    )!;
+    expect(leidenLink).not.toBeNull();
+    expect(hannahLink).not.toBeNull();
+
+    // 1. Focusing inline entity link opens EntityMentionPopover without stealing focus
+    act(() => {
+      leidenLink.focus();
+    });
+    const popover = document.body.querySelector<HTMLElement>('.entity-popover[role="dialog"]');
+    expect(popover).not.toBeNull();
+    expect(document.activeElement).toBe(leidenLink);
+
+    // 2. Pressing Tab moves focus into the popover close button, and popover exposes play button + profile link
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true }));
+    });
+    const closeBtn = popover!.querySelector<HTMLButtonElement>('.citation-popover-close')!;
+    const playBtn = popover!.querySelector<HTMLButtonElement>(
+      'button[aria-label="Listen to pronunciation of Leiden"]'
+    )!;
+    const profileLink = popover!.querySelector<HTMLAnchorElement>('a.entity-popover-profile-link')!;
+    expect(document.activeElement).toBe(closeBtn);
+    expect(playBtn).not.toBeNull();
+    expect(profileLink).not.toBeNull();
+
+    // 3. Focusing PronunciationBadge play button keeps popover open and plays audio
+    act(() => {
+      playBtn.focus();
+      playBtn.click();
+    });
+    expect(playMock).toHaveBeenCalledTimes(1);
+    expect(document.body.querySelector('.entity-popover')).not.toBeNull();
+
+    // 4. Shift+Tab from first control returns focus to inline entity link
+    act(() => {
+      closeBtn.focus();
+      window.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'Tab', shiftKey: true, bubbles: true, cancelable: true })
+      );
+    });
+    expect(document.activeElement).toBe(leidenLink);
+    expect(document.body.querySelector('.entity-popover')).not.toBeNull();
+
+    // 5. Tab past last control (View profile link) closes Leiden popover and moves focus to next prose link (Hannah)
+    act(() => {
+      profileLink.focus();
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true }));
+    });
+    expect(document.activeElement).toBe(hannahLink);
+
+    // 6. Close button restores focus to Hannah link without re-opening
+    const hannahPopover = document.body.querySelector<HTMLElement>('.entity-popover[role="dialog"]');
+    expect(hannahPopover?.getAttribute('aria-label')).toBe('Hannah Mercer preview');
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true }));
+    });
+    const hannahCloseBtn = hannahPopover!.querySelector<HTMLButtonElement>('.citation-popover-close')!;
+    expect(document.activeElement).toBe(hannahCloseBtn);
+    act(() => {
+      hannahCloseBtn.click();
+    });
+    expect(document.body.querySelector('.entity-popover')).toBeNull();
+    expect(document.activeElement).toBe(hannahLink);
+
+    // 7. Re-open Leiden popover via focus, Tab inside, press Escape -> closes and restores focus without re-opening
+    act(() => {
+      leidenLink.focus();
+    });
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true }));
+    });
+    expect(document.activeElement).toBe(
+      document.body.querySelector<HTMLButtonElement>('.entity-popover .citation-popover-close')
+    );
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    });
+    expect(document.body.querySelector('.entity-popover')).toBeNull();
+    expect(document.activeElement).toBe(leidenLink);
+
+    // 8. Activating View profile link closes popover without forcing focus back to entity link
+    act(() => {
+      hannahLink.focus();
+    });
+    const hannahProfileLink = document.body.querySelector<HTMLAnchorElement>(
+      '.entity-popover a.entity-popover-profile-link'
+    )!;
+    act(() => {
+      hannahProfileLink.focus();
+      hannahProfileLink.click();
+    });
+    expect(document.body.querySelector('.entity-popover')).toBeNull();
+    expect(document.activeElement).not.toBe(hannahLink);
+
+    unmount();
+  });
 });
 
 describe('Live-lexicon partial-update merge regression (PersonPage + EntityEditDrawer + InlineEntityMention)', () => {
