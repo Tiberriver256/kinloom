@@ -5,7 +5,7 @@ import { Link } from 'react-router-dom';
 import atomStyles from '../../components/Atoms.module.css';
 import { SharePageButton } from '../../components/SharePageButton.js';
 import type { RelativeCreateContext } from '../../components/wiki/CreateEntityModal.js';
-import { cx } from '../../lib/cx.js';
+import { cx, joinClasses } from '../../lib/cx.js';
 import { resolvePersonPortraitUrl } from '../../lib/personPortrait.js';
 import { isRedactedLivingPlaceholder } from '../../lib/tree/types.js';
 import controlStyles from '../../styles/Controls.module.css';
@@ -30,6 +30,7 @@ export interface PersonProfileHeaderProps {
   readonly routePlaceCount: number;
   readonly canEdit: boolean;
   readonly showShareButton?: boolean;
+  readonly shareButtonMobileOnly?: boolean;
   readonly pronunciations: Readonly<Record<string, Pronunciation>>;
   readonly immediateFamily: ImmediateFamilySummary;
   readonly residenceSpans: readonly ResidenceSpan[];
@@ -68,6 +69,7 @@ export const PersonProfileHeader: React.FC<PersonProfileHeaderProps> = ({
   routePlaceCount,
   canEdit,
   showShareButton = false,
+  shareButtonMobileOnly = false,
   pronunciations,
   immediateFamily,
   residenceSpans,
@@ -93,6 +95,41 @@ export const PersonProfileHeader: React.FC<PersonProfileHeaderProps> = ({
 
   return (
     <header className={cx(personStyles, 'person-header')}>
+      <div className={cx(personStyles, 'person-header-utility-row print-hide')}>
+        <nav className={cx(personStyles, 'person-breadcrumb')} aria-label="Breadcrumb">
+          <Link to="/">People</Link>
+          <span aria-hidden="true">/</span>
+          <span aria-current="page">{person.full_name}</span>
+        </nav>
+        <div className={cx(personStyles, 'person-header-actions print-hide')}>
+          {!isRedactedPerson && (
+            <>
+              <Link to={`/tree?focus=${person.slug}`} className={cx(atomStyles, 'ink-link-btn')}>
+                In Tree
+              </Link>
+              <Link to={`/kinship?from=${person.slug}`} className={cx(atomStyles, 'ink-link-btn')}>
+                Trace Kinship
+              </Link>
+            </>
+          )}
+          {routePlaceCount > 1 && (
+            <Link to={`/map?person=${person.slug}`} className={cx(atomStyles, 'ink-link-btn')}>
+              Their route
+            </Link>
+          )}
+          {showShareButton && (
+            <SharePageButton
+              pageTitle={person.full_name}
+              isLiving={person.is_living || isRedactedPerson}
+              className={joinClasses(
+                cx(controlStyles, 'pill-btn'),
+                shareButtonMobileOnly ? cx(personStyles, 'person-header-share-mobile-only') : ''
+              )}
+            />
+          )}
+        </div>
+      </div>
+
       <div className={cx(personStyles, 'person-header-top')}>
         <div className={cx(personStyles, 'person-header-identity has-portrait')}>
           <PersonHeaderPortrait
@@ -121,30 +158,6 @@ export const PersonProfileHeader: React.FC<PersonProfileHeaderProps> = ({
           </div>
           {!showDisclosure && (
             <PersonHeaderSecondaryNotes altNames={person.alt_names} namesakes={namesakes} />
-          )}
-        </div>
-        <div className={cx(personStyles, 'person-header-actions print-hide')}>
-          {!isRedactedPerson && (
-            <>
-              <Link to={`/tree?focus=${person.slug}`} className={cx(atomStyles, 'ink-link-btn')}>
-                In Tree
-              </Link>
-              <Link to={`/kinship?from=${person.slug}`} className={cx(atomStyles, 'ink-link-btn')}>
-                Trace Kinship
-              </Link>
-            </>
-          )}
-          {routePlaceCount > 1 && (
-            <Link to={`/map?person=${person.slug}`} className={cx(atomStyles, 'ink-link-btn')}>
-              Their route
-            </Link>
-          )}
-          {showShareButton && (
-            <SharePageButton
-              pageTitle={person.full_name}
-              isLiving={person.is_living || isRedactedPerson}
-              className={cx(controlStyles, 'pill-btn')}
-            />
           )}
         </div>
       </div>

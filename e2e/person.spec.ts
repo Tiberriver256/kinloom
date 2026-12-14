@@ -15,6 +15,7 @@ test('person profile displays vital facts, compositional pronunciation, residenc
   await expect(fullPron).toContainText('AY-bruh-ham LING-kun');
   await expect(fullPron.locator('.pronunciation-prefix')).toHaveCount(0);
 
+  await page.locator('.person-family-disclosure-toggle').click();
   await expect(page.getByLabel('Immediate family connections')).toBeVisible();
   await expect(page.getByLabel('Documented residence spans')).toBeVisible();
   await expect(page.getByLabel('Documented residence spans')).toContainText('Springfield');
@@ -112,7 +113,7 @@ test('compact person header places Biography above the fold on mobile and deskto
   });
   expect(mobileMetrics.overflow).toBeLessThanOrEqual(0);
   expect(mobileMetrics.headerHeight).toBeLessThanOrEqual(320);
-  expect(mobileMetrics.bioTop).toBeLessThanOrEqual(520);
+  expect(mobileMetrics.bioTop).toBeLessThanOrEqual(380);
   expect(mobileMetrics.pronRowHeight).toBeLessThanOrEqual(48);
   expect(mobileMetrics.toggleHeight).toBeGreaterThanOrEqual(44);
 
@@ -146,23 +147,42 @@ test('compact person header places Biography above the fold on mobile and deskto
   expect(printState.panelDisplay).not.toBe('none');
   await page.emulateMedia({ media: 'screen' });
 
-  // 2. Desktop 1280x800: Biography starts at y <= 400px with two-column expanded disclosure
+  // 2. Desktop 1280x800: collapsed by default, Biography starts at y <= 280px, no duplicate Share button in header actions
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.goto('/person/abraham-lincoln-1809');
+  await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+  await expect(page.locator('.person-header-actions [data-testid="share-page-btn"]')).toBeHidden();
+  await expect(page.locator('[data-testid="topbar-share-desktop-btn"]')).toBeVisible();
+
+  const desktopCollapsedBioTop = await page.evaluate(() => {
+    const bio = document.querySelector('section.person-biography-section');
+    return bio ? Math.round(bio.getBoundingClientRect().top) : 999;
+  });
+  expect(desktopCollapsedBioTop).toBeLessThanOrEqual(280);
+
+  // Expanding disclosure on desktop reveals two-column family & residence strips
+  await toggle.click();
   await expect(toggle).toHaveAttribute('aria-expanded', 'true');
   await expect(page.getByLabel('Immediate family connections')).toBeVisible();
   await expect(page.getByLabel('Documented residence spans')).toBeVisible();
 
-  const desktopMetrics = await page.evaluate(() => {
-    const bio = document.querySelector('section[aria-label="Biography"]');
+  const desktopExpandedMetrics = await page.evaluate(() => {
     const fam = document.querySelector('[aria-label="Immediate family connections"]');
     const res = document.querySelector('[aria-label="Documented residence spans"]');
     return {
-      bioTop: bio ? Math.round(bio.getBoundingClientRect().top) : 999,
       famLeft: fam ? Math.round(fam.getBoundingClientRect().left) : 0,
       resLeft: res ? Math.round(res.getBoundingClientRect().left) : 0,
     };
   });
-  expect(desktopMetrics.bioTop).toBeLessThanOrEqual(400);
-  expect(desktopMetrics.resLeft).toBeGreaterThan(desktopMetrics.famLeft);
+  expect(desktopExpandedMetrics.resLeft).toBeGreaterThan(desktopExpandedMetrics.famLeft);
+
+  // 3. Desktop 1024x768: collapsed by default, Biography starts at or above 45% viewport height (345px)
+  await page.setViewportSize({ width: 1024, height: 768 });
+  await page.goto('/person/abraham-lincoln-1809');
+  await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+  const laptopBioTop = await page.evaluate(() => {
+    const bio = document.querySelector('section.person-biography-section');
+    return bio ? Math.round(bio.getBoundingClientRect().top) : 999;
+  });
+  expect(laptopBioTop).toBeLessThanOrEqual(345);
 });

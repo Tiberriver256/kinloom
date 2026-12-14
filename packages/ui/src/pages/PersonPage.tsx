@@ -2,7 +2,7 @@ import type { ArchiveBundle, ArchiveEvent, CoPresenceItem, MediaItem, Person } f
 import { findNearestEventForPerson } from '@kinloom/core';
 import type React from 'react';
 import { useCallback } from 'react';
-import { Link, useNavigate, useParams } from 'react-router-dom';
+import { useNavigate, useParams } from 'react-router-dom';
 import { triggerPersonGedcomDownload } from '../browser/download.js';
 import { resolveAssetUrl } from '../components/Atoms.js';
 import { ExplorerTopBar } from '../components/ExplorerTopBar.js';
@@ -64,6 +64,28 @@ function normalizeNamesakeBase(fullName: string): string {
     .toLowerCase();
 }
 
+function resolveHasTopBarDesktopShare(
+  session: ReturnType<typeof useArchiveData>['session'],
+  bundle: ArchiveBundle
+): boolean {
+  const isSignedInMember = Boolean(session?.authenticated && session.principal_kind === 'user');
+  return isSignedInMember || bundle.meta.build_mode !== 'private';
+}
+
+function findPersonNamesakes(bundle: ArchiveBundle, person: Person): readonly Person[] {
+  if (person.is_living) {
+    return [];
+  }
+  const targetBase = normalizeNamesakeBase(person.full_name);
+  return bundle.people.filter(
+    (other) =>
+      other.id !== person.id &&
+      !other.is_living &&
+      other.full_name !== 'Living' &&
+      normalizeNamesakeBase(other.full_name) === targetBase
+  );
+}
+
 function resolvePersonPageTitle(
   loading: boolean,
   error: string | null,
@@ -90,6 +112,7 @@ export const PersonPage: React.FC = () => {
     baseUrl,
     bundle,
     capabilities,
+    session,
     loading,
     error,
     peopleById,
@@ -174,6 +197,7 @@ export const PersonPage: React.FC = () => {
     capabilities.hasRevisionHistory ||
     capabilities.hasTalk ||
     capabilities.canUploadMedia;
+  const hasTopBarDesktopShare = resolveHasTopBarDesktopShare(session, bundle);
   const sectionJumpItems = buildPersonSectionJumpItems({
     biographyCount: data.personBiographies.length,
     familyStoryCount: data.familyStories.length,
@@ -187,11 +211,6 @@ export const PersonPage: React.FC = () => {
 
       <div className={cx(personStyles, 'explorer-split')}>
         <main id="main-content" className={cx(personStyles, 'narrative-pane')}>
-          <nav className={cx(personStyles, 'person-breadcrumb print-hide')} aria-label="Breadcrumb">
-            <Link to="/">People</Link>
-            <span aria-hidden="true">/</span>
-            <span aria-current="page">{person.full_name}</span>
-          </nav>
           <PersonProfileHeader
             person={person}
             portraitUrl={resolvedPortraitUrl}
@@ -201,21 +220,12 @@ export const PersonPage: React.FC = () => {
             routePlaceCount={countUniqueEventPlaces(data.personEvents)}
             canEdit={capabilities.canEdit}
             showShareButton={!hasAnyWikiCapability}
+            shareButtonMobileOnly={hasTopBarDesktopShare}
             pronunciations={pronunciations}
             immediateFamily={data.immediateFamily}
             residenceSpans={data.personResidenceSpans}
             placesById={placesById}
-            namesakes={
-              bundle && !person.is_living
-                ? bundle.people.filter(
-                    (other) =>
-                      other.id !== person.id &&
-                      !other.is_living &&
-                      other.full_name !== 'Living' &&
-                      normalizeNamesakeBase(other.full_name) === normalizeNamesakeBase(person.full_name)
-                  )
-                : []
-            }
+            namesakes={findPersonNamesakes(bundle, person)}
             onOpenPortraitLightbox={() => {
               const next = resolvePortraitLightboxState(person, data.personMedia, resolvedPortraitUrl);
               if (next) {

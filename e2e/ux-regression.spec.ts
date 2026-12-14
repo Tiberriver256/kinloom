@@ -323,7 +323,7 @@ test.describe('Wave 50B UX regression suite', () => {
         chipDisplay,
       };
     });
-    expect(personMobileMetrics.pronWidth).toBeGreaterThanOrEqual(300);
+    expect(personMobileMetrics.pronWidth).toBeGreaterThanOrEqual(44);
     expect(personMobileMetrics.playWidth).toBeGreaterThanOrEqual(44);
     expect(personMobileMetrics.playHeight).toBeGreaterThanOrEqual(44);
     if (personMobileMetrics.audioTimeHeight > 0) {
@@ -331,6 +331,9 @@ test.describe('Wave 50B UX regression suite', () => {
       expect(personMobileMetrics.audioPlayHeight).toBeGreaterThanOrEqual(44);
     }
     expect(personMobileMetrics.chipDisplay).not.toBe('inline-flex');
+    await page.locator('.person-pronunciation-row .pronunciation-details-toggle').click();
+    await expect(page.locator('.person-pronunciation-row .pronunciation-guide')).toBeVisible();
+    await expect(page.locator('.person-pronunciation-row .pronunciation-ipa')).toBeVisible();
     await maybeScreenshot(page, 'person-lincoln-360x800.png');
 
     // 5. P0-4 & P1-5: Global Search mobile input >= 44px, Close label, no deprecated copy
