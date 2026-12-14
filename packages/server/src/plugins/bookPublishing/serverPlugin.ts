@@ -544,6 +544,143 @@ async function computeBookContentHash(params: {
   return sha256Hex(new TextEncoder().encode(JSON.stringify(payload)));
 }
 
+const CONTAINER_ENDPOINT_URL_MAX_LENGTH = 256;
+
+function stripTrailingChar(value: string, char: string): string {
+  const targetCode = char.charCodeAt(0);
+  let end = value.length;
+  while (end > 0 && value.charCodeAt(end - 1) === targetCode) {
+    end -= 1;
+  }
+  return end === value.length ? value : value.slice(0, end);
+}
+
+function parseContainerIpv4Octets(host: string): readonly [number, number, number, number] | null {
+  const parts = host.split('.');
+  if (parts.length !== 4 || !parts.every((part) => /^\d{1,3}$/.test(part))) {
+    return null;
+  }
+  const nums = parts.map((part) => Number.parseInt(part, 10));
+  if (nums.some((n) => n < 0 || n > 255)) {
+    return null;
+  }
+  return [nums[0] ?? 0, nums[1] ?? 0, nums[2] ?? 0, nums[3] ?? 0];
+}
+
+function isPrivateOrReservedContainerIpv4(octets: readonly [number, number, number, number]): boolean {
+  const [a, b, c] = octets;
+  return (
+    a === 0 || // 0.0.0.0/8 unspecified
+    a === 10 || // 10.0.0.0/8 RFC1918
+    (a === 100 && b >= 64 && b <= 127) || // 100.64.0.0/10 CGNAT
+    a === 127 || // 127.0.0.0/8 loopback
+    (a === 169 && b === 254) || // 169.254.0.0/16 link-local / cloud metadata
+    (a === 172 && b >= 16 && b <= 31) || // 172.16.0.0/12 RFC1918
+    (a === 192 && b === 0 && (c === 0 || c === 2)) || // 192.0.0.0/24, 192.0.2.0/24
+    (a === 192 && b === 168) || // 192.168.0.0/16 RFC1918
+    (a === 198 && (b === 18 || b === 19)) || // 198.18.0.0/15 benchmarking
+    (a === 198 && b === 51 && c === 100) || // 198.51.100.0/24 TEST-NET-2
+    (a === 203 && b === 0 && c === 113) || // 203.0.113.0/24 TEST-NET-3
+    a >= 224 // multicast + reserved + broadcast
+  );
+}
+
+function expandCanonicalIpv6(ip: string): readonly number[] {
+  const [leftPart = '', rightPart] = ip.split('::');
+  const parsePart = (segment: string): number[] =>
+    segment === '' ? [] : segment.split(':').map((part) => Number.parseInt(part, 16));
+  const left = parsePart(leftPart);
+  if (rightPart === undefined) {
+    return left;
+  }
+  const right = parsePart(rightPart);
+  const missing = Math.max(0, 8 - (left.length + right.length));
+  return [...left, ...Array.from({ length: missing }, () => 0), ...right];
+}
+
+function isPrivateOrReservedContainerIpv6(rawIp: string): boolean {
+  const groups = expandCanonicalIpv6(rawIp);
+  const g0 = groups[0] ?? 0;
+  const g1 = groups[1] ?? 0;
+  const g2 = groups[2] ?? 0;
+  const g3 = groups[3] ?? 0;
+  const g4 = groups[4] ?? 0;
+  const g5 = groups[5] ?? 0;
+
+  // Unspecified (::), loopback (::1), IPv4-compatible (::/96), IPv4-mapped (::ffff:0:0/96)
+  if (g0 === 0 && g1 === 0 && g2 === 0 && g3 === 0 && g4 === 0 && (g5 === 0 || g5 === 0xffff)) {
+    return true;
+  }
+  // NAT64 well-known prefix (64:ff9b::/96)
+  if (g0 === 0x0064 && g1 === 0xff9b && g2 === 0 && g3 === 0 && g4 === 0 && g5 === 0) {
+    return true;
+  }
+  // 6to4 (2002::/16) carrying an embedded IPv4 address
+  if (g0 === 0x2002) {
+    return isPrivateOrReservedContainerIpv4([g1 >> 8, g1 & 0xff, g2 >> 8, g2 & 0xff]);
+  }
+  return (
+    (g0 & 0xfe00) === 0xfc00 || // fc00::/7 unique-local
+    (g0 & 0xffc0) === 0xfe80 || // fe80::/10 link-local
+    (g0 & 0xffc0) === 0xfec0 || // fec0::/10 deprecated site-local
+    (g0 & 0xff00) === 0xff00 || // ff00::/8 multicast
+    (g0 === 0x2001 && g1 === 0x0db8) // 2001:db8::/32 documentation
+  );
+}
+
+export function validateContainerEndpointUrlSetting(value: PluginSettingScalarValue): string | null {
+  if (value === null || typeof value !== 'string' || value.trim().length === 0) {
+    return null;
+  }
+  const trimmed = value.trim();
+  if (trimmed.length > CONTAINER_ENDPOINT_URL_MAX_LENGTH) {
+    return `Cloudflare Container Endpoint URL must be at most ${CONTAINER_ENDPOINT_URL_MAX_LENGTH} characters.`;
+  }
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    return 'Cloudflare Container Endpoint URL must be a valid absolute HTTPS URL.';
+  }
+  if (parsed.protocol !== 'https:') {
+    return 'Cloudflare Container Endpoint URL must use the https:// protocol.';
+  }
+  if (parsed.username !== '' || parsed.password !== '') {
+    return 'Cloudflare Container Endpoint URL must not include embedded credentials.';
+  }
+  if (parsed.search !== '' || parsed.hash !== '' || trimmed.includes('?') || trimmed.includes('#')) {
+    return 'Cloudflare Container Endpoint URL must not include a query string or fragment.';
+  }
+
+  const rawHostname = parsed.hostname.toLowerCase();
+  const isBracketedIpv6 = rawHostname.startsWith('[') && rawHostname.endsWith(']');
+  const bareHost = isBracketedIpv6 ? rawHostname.slice(1, -1) : stripTrailingChar(rawHostname, '.');
+  if (!bareHost) {
+    return 'Cloudflare Container Endpoint URL must include a valid public hostname.';
+  }
+  if (isBracketedIpv6) {
+    return isPrivateOrReservedContainerIpv6(bareHost)
+      ? `Cloudflare Container Endpoint URL must not target a private, loopback, or reserved IPv6 address ('${bareHost}').`
+      : null;
+  }
+  const ipv4Octets = parseContainerIpv4Octets(bareHost);
+  if (ipv4Octets) {
+    return isPrivateOrReservedContainerIpv4(ipv4Octets)
+      ? `Cloudflare Container Endpoint URL must not target a private, loopback, link-local, or reserved IPv4 address ('${bareHost}').`
+      : null;
+  }
+  if (
+    bareHost === 'localhost' ||
+    bareHost.endsWith('.localhost') ||
+    bareHost.endsWith('.internal') ||
+    bareHost.endsWith('.local') ||
+    !bareHost.includes('.')
+  ) {
+    return `Cloudflare Container Endpoint URL must target a public multi-label hostname (rejected '${bareHost}').`;
+  }
+  return null;
+}
+
 function buildBookPublishingSettingsSchema(initial: BookPublishingRuntimeConfig): PluginSettingsSchema {
   return {
     title: 'Archival Book Publishing & POD',
@@ -784,10 +921,11 @@ function buildBookPublishingSettingsSchema(initial: BookPublishingRuntimeConfig)
           {
             key: 'container_endpoint_url',
             label: 'Cloudflare Container Endpoint URL',
-            type: 'string',
+            type: 'url',
+            allowedProtocols: ['https:'],
             defaultValue: '',
             placeholder: 'https://book-publisher.example.workers.dev',
-            maxLength: 256,
+            validate: (value) => validateContainerEndpointUrlSetting(value),
           },
           {
             key: 'container_auth_token',
