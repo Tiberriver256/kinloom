@@ -2,34 +2,50 @@
 import type {
   ArchiveBundle,
   KinloomSiteConfig,
+  KinshipPathResult,
+  LibrarianCitation,
   MediaItem,
   MigrationStop,
+  Person,
   ReadingDocument,
 } from '@kinloom/core';
 import { compileArchive, parseKinloomConfig } from '@kinloom/core';
 import type React from 'react';
-import { act, createRef, useState } from 'react';
+import { act, createRef, useEffect, useState } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { BookPublishingClient } from '../adapters/bookPublishingClient.js';
 import { ArchiveProvider } from '../context/ArchiveProvider.js';
+import { useArchiveUi } from '../context/ArchiveUiContext.js';
 import { handleTablistKeyDown, type RovingOrientation, useRovingTabIndex } from '../hooks/keyboardNav.js';
 import type {
+  UiBookCompileProgress,
   UiBookCompileResponse,
   UiBookMemberStatusResponse,
   UiBookStatusResponse,
 } from '../lib/bookPublishingModel.js';
+import type { KinshipSummaryPresentation } from '../lib/kinshipPresentation.js';
 import { EvidencePage } from '../pages/EvidencePage.js';
 import { EvidenceMediaLightbox, EvidenceMediaTab } from '../pages/evidence/EvidenceMediaTab.js';
+import { KinshipResultSection } from '../pages/kinship/KinshipResultSection.js';
+import { KinshipSelectorCard } from '../pages/kinship/KinshipSelectorCard.js';
+import { MapPlaybackBar } from '../pages/map/MapPlaybackBar.js';
 import { MapStopDrawerAndDock } from '../pages/map/MapStopDrawerAndDock.js';
 import { BookDownloadPage } from '../plugins/bookPublishing/BookDownloadPage.js';
 import { BookPublishingProvider } from '../plugins/bookPublishing/BookPublishingContext.js';
+import { BookPublishingOrderFieldset } from '../plugins/bookPublishing/BookPublishingOrderSection.js';
 import { BookPublishingSpecFieldset } from '../plugins/bookPublishing/BookPublishingReadinessSection.js';
 import { computeLivePrepressMetrics } from '../plugins/bookPublishing/prepressPreview.js';
-import { StatusAnnouncer } from './StatusAnnouncer.js';
+import { SourceReaderDrawer } from './SourceReaderDrawer.js';
+import { StatusAnnouncer, useStatusAnnouncement } from './StatusAnnouncer.js';
+import { SourceInspectorDetails } from './sourceInspector/SourceInspectorDetails.js';
+import { SourceReaderFooter } from './sourceReader/SourceReaderFooter.js';
 import { SourceReaderToolbar } from './sourceReader/SourceReaderToolbar.js';
 import { TogglePillGroup } from './TogglePillGroup.js';
+import { TreeAnchorPickerPopover } from './tree/TreeAnchorPickerPopover.js';
+import { KinshipLoomHeaderBar } from './tree/TreeKinshipLoomParts.js';
+import { TreePersonSearchDesktop } from './tree/TreePersonSearchParts.js';
 
 declare global {
   var IS_REACT_ACT_ENVIRONMENT: boolean | undefined;
@@ -322,11 +338,12 @@ describe('TogglePillGroup', () => {
 });
 
 describe('StatusAnnouncer', () => {
-  it('mounts persistently with visually-hidden, role=status, aria-live=polite, and aria-atomic=true', async () => {
+  it('mounts persistently with visually-hidden, role=status/alert, aria-live=polite/assertive, and aria-atomic=true', async () => {
     const { container, rerender } = await mount(<StatusAnnouncer message="" />);
 
     const region = container.querySelector<HTMLDivElement>('[role="status"]');
     expect(region).toBeTruthy();
+    expect(region?.getAttribute('role')).toBe('status');
     expect(region?.getAttribute('aria-live')).toBe('polite');
     expect(region?.getAttribute('aria-atomic')).toBe('true');
     expect(region?.className).toContain('visually-hidden');
@@ -335,9 +352,57 @@ describe('StatusAnnouncer', () => {
     await rerender(
       <StatusAnnouncer message="1880, Boston, Origin" politeness="assertive" className="extra" />
     );
+    expect(region?.getAttribute('role')).toBe('alert');
     expect(region?.getAttribute('aria-live')).toBe('assertive');
     expect(region?.className).toContain('extra');
     expect(region?.textContent).toBe('1880, Boston, Origin');
+  });
+
+  it('supports debouncing and repeat-message flushing via useStatusAnnouncement', async () => {
+    vi.useFakeTimers();
+    const rafQueue: FrameRequestCallback[] = [];
+    const origRaf = window.requestAnimationFrame;
+    const origCancelRaf = window.cancelAnimationFrame;
+    window.requestAnimationFrame = ((cb: FrameRequestCallback): number => {
+      rafQueue.push(cb);
+      return rafQueue.length;
+    }) as typeof window.requestAnimationFrame;
+    window.cancelAnimationFrame = vi.fn();
+
+    try {
+      const { container } = await mount(<StatusAnnouncementHarness debounceMs={250} />);
+      const region = container.querySelector<HTMLDivElement>('[role="status"]');
+      expect(region?.textContent).toBe('');
+
+      // Debounced rapid triggers coalesce to the latest message
+      await act(async () => {
+        container.querySelector<HTMLButtonElement>('[data-testid="announce-first"]')?.click();
+        container.querySelector<HTMLButtonElement>('[data-testid="announce-second"]')?.click();
+      });
+      expect(region?.textContent).toBe('');
+
+      await act(async () => {
+        vi.advanceTimersByTime(250);
+      });
+      expect(region?.textContent).toBe('Second message');
+
+      // Repeating the identical message clears immediately and re-inserts on next animation frame
+      await act(async () => {
+        container.querySelector<HTMLButtonElement>('[data-testid="announce-second-immediate"]')?.click();
+      });
+      expect(region?.textContent).toBe('');
+      expect(rafQueue.length).toBeGreaterThan(0);
+
+      await act(async () => {
+        const cb = rafQueue.shift();
+        cb?.(16);
+      });
+      expect(region?.textContent).toBe('Second message');
+    } finally {
+      window.requestAnimationFrame = origRaf;
+      window.cancelAnimationFrame = origCancelRaf;
+      vi.useRealTimers();
+    }
   });
 });
 
@@ -1412,3 +1477,874 @@ function LegacyTablist({
     </div>
   );
 }
+
+const StatusAnnouncementHarness: React.FC<{ readonly debounceMs?: number }> = ({ debounceMs }) => {
+  const { message, announce, clear } = useStatusAnnouncement({ debounceMs });
+  return (
+    <div>
+      <StatusAnnouncer message={message} />
+      <button
+        type="button"
+        data-testid="announce-first"
+        onClick={() => {
+          announce('First message');
+        }}
+      >
+        First
+      </button>
+      <button
+        type="button"
+        data-testid="announce-second"
+        onClick={() => {
+          announce('Second message');
+        }}
+      >
+        Second
+      </button>
+      <button
+        type="button"
+        data-testid="announce-second-immediate"
+        onClick={() => {
+          announce('Second message', { immediate: true });
+        }}
+      >
+        Repeat
+      </button>
+      <button type="button" data-testid="announce-clear" onClick={clear}>
+        Clear
+      </button>
+    </div>
+  );
+};
+
+const OpenSourceReaderOnMount: React.FC = () => {
+  const { openSourceReader } = useArchiveUi();
+  useEffect(() => {
+    openSourceReader({ sourceId: 'src_test' });
+  }, [openSourceReader]);
+  return null;
+};
+
+function makeSyntheticPerson(id: string, fullName: string, birthYear = 1870, deathYear = 1940): Person {
+  return {
+    id,
+    slug: id,
+    full_name: fullName,
+    given_name: fullName.split(' ')[0] ?? fullName,
+    surname: fullName.split(' ').slice(1).join(' ') || 'Jones',
+    alt_names: [],
+    sex: 'U',
+    is_living: false,
+    lineage_group: 'extended',
+    birth_edtf: String(birthYear),
+    death_edtf: String(deathYear),
+    portrait_url: null,
+    birth_year: birthYear,
+    death_year: deathYear,
+    event_count: 0,
+    primary_place_id: null,
+  };
+}
+
+function makeEmptyArchiveBundle(): {
+  readonly siteConfig: KinloomSiteConfig;
+  readonly bundle: ArchiveBundle;
+} {
+  const siteConfig = parseKinloomConfig({
+    site: {
+      title: 'Synthetic Status Archive',
+      familyName: 'Alder Family',
+      gedcomSourceName: 'STATUS_TEST',
+    },
+  });
+  const { bundle } = compileArchive({
+    siteConfig,
+    mode: 'private',
+    people: [],
+    places: [],
+    events: [],
+    sources: [],
+    kinship: [],
+  });
+  return { siteConfig, bundle };
+}
+
+describe('Surface 5: Shared StatusAnnouncer adoption & alert separation', () => {
+  it('announces copy feedback persistently in SourceReaderFooter and SourceInspectorDetails including repeat clicks', async () => {
+    const rafQueue: FrameRequestCallback[] = [];
+    const origRaf = window.requestAnimationFrame;
+    window.requestAnimationFrame = ((cb: FrameRequestCallback): number => {
+      rafQueue.push(cb);
+      return rafQueue.length;
+    }) as typeof window.requestAnimationFrame;
+
+    try {
+      const { siteConfig, bundle } = makeEmptyArchiveBundle();
+      const doc: ReadingDocument = {
+        source_id: 'src_copy',
+        title: 'Ledger 1882',
+        author: 'County Clerk',
+        provenance: 'Synthetic Archive',
+        pages: [{ page: 1, label: 'Page 1', file: 'p1.txt', text: 'Sample transcript.' }],
+      };
+      const onCopyFullText = vi.fn();
+
+      const { container, rerender } = await mount(
+        <MemoryRouter>
+          <ArchiveProvider siteConfig={siteConfig} initialBundle={bundle}>
+            <SourceReaderFooter
+              currentDoc={doc}
+              orderedDocsCount={1}
+              citedByLinks={[]}
+              pdfSrc=""
+              copyFeedback=""
+              onClose={vi.fn()}
+              onDownloadFullText={vi.fn()}
+              onCopyFullText={onCopyFullText}
+              onDownloadAllSources={vi.fn()}
+            />
+          </ArchiveProvider>
+        </MemoryRouter>
+      );
+
+      const footerStatus = container.querySelector<HTMLDivElement>('[role="status"]');
+      expect(footerStatus).toBeTruthy();
+      expect(footerStatus?.textContent).toBe('');
+
+      await rerender(
+        <MemoryRouter>
+          <ArchiveProvider siteConfig={siteConfig} initialBundle={bundle}>
+            <SourceReaderFooter
+              currentDoc={doc}
+              orderedDocsCount={1}
+              citedByLinks={[]}
+              pdfSrc=""
+              copyFeedback="Copied all pages"
+              onClose={vi.fn()}
+              onDownloadFullText={vi.fn()}
+              onCopyFullText={onCopyFullText}
+              onDownloadAllSources={vi.fn()}
+            />
+          </ArchiveProvider>
+        </MemoryRouter>
+      );
+      expect(footerStatus?.textContent).toBe('Copied all pages');
+
+      // Clicking copy again while feedback is active flushes via rAF
+      const copyBtn = Array.from(container.querySelectorAll('button')).find((b) =>
+        b.textContent?.includes('Copied all pages')
+      );
+      await act(async () => {
+        copyBtn?.click();
+      });
+      expect(footerStatus?.textContent).toBe('');
+      await act(async () => {
+        rafQueue.shift()?.(16);
+      });
+      expect(footerStatus?.textContent).toBe('Copied all pages');
+
+      // SourceInspectorDetails copy announcement
+      const citation: LibrarianCitation = {
+        sourceId: 'src_copy',
+        tier: 'primary',
+        tierLabel: 'Original',
+        tierDescription: 'Original archival record',
+        title: 'County Register 1882',
+        author: 'Clerk Office',
+        publisher: null,
+        repository: null,
+        recordDetail: null,
+        url: null,
+        urlHost: null,
+        evidenceBasis: 'Primary record',
+        bibliographicString: 'Clerk Office, County Register 1882.',
+      };
+      const onCopyCitation = vi.fn();
+      const inspector = await mount(
+        <MemoryRouter>
+          <SourceInspectorDetails
+            activeEvent={undefined}
+            activeSourceId="src_copy"
+            eventId={undefined}
+            sourceRecord={undefined}
+            citation={citation}
+            gpsTierLabel="Original"
+            copied={false}
+            isReadable={false}
+            previewScanUrl={null}
+            scanExpanded={false}
+            onCopy={onCopyCitation}
+            onOpenReader={vi.fn()}
+            onToggleScan={vi.fn()}
+            onClose={vi.fn()}
+          />
+        </MemoryRouter>
+      );
+      const inspectorStatus = inspector.container.querySelector<HTMLDivElement>('[role="status"]');
+      expect(inspectorStatus).toBeTruthy();
+      expect(inspectorStatus?.textContent).toBe('');
+
+      await inspector.rerender(
+        <MemoryRouter>
+          <SourceInspectorDetails
+            activeEvent={undefined}
+            activeSourceId="src_copy"
+            eventId={undefined}
+            sourceRecord={undefined}
+            citation={citation}
+            gpsTierLabel="Original"
+            copied={true}
+            isReadable={false}
+            previewScanUrl={null}
+            scanExpanded={false}
+            onCopy={onCopyCitation}
+            onOpenReader={vi.fn()}
+            onToggleScan={vi.fn()}
+            onClose={vi.fn()}
+          />
+        </MemoryRouter>
+      );
+      expect(inspectorStatus?.textContent).toBe('Citation copied to clipboard.');
+    } finally {
+      window.requestAnimationFrame = origRaf;
+    }
+  });
+
+  it('announces SourceReaderDrawer loading, empty, and assertive error notices inside the modal dialog', async () => {
+    const { siteConfig, bundle } = makeEmptyArchiveBundle();
+
+    let rejectReadings: ((err: Error) => void) | null = null;
+    const dataSource = {
+      loadArchive: vi.fn().mockResolvedValue(bundle),
+      loadReadings: vi.fn().mockImplementation(
+        () =>
+          new Promise((_resolve, reject) => {
+            rejectReadings = reject;
+          })
+      ),
+    };
+
+    const { container } = await mount(
+      <MemoryRouter>
+        <ArchiveProvider dataSource={dataSource} siteConfig={siteConfig}>
+          <OpenSourceReaderOnMount />
+          <SourceReaderDrawer />
+        </ArchiveProvider>
+      </MemoryRouter>
+    );
+
+    const dialog = container.querySelector<HTMLDialogElement>('dialog[aria-modal="true"]');
+    expect(dialog).toBeTruthy();
+
+    const politeRegion = dialog?.querySelector<HTMLDivElement>('[role="status"][aria-live="polite"]');
+    const assertiveRegion = dialog?.querySelector<HTMLDivElement>('[role="alert"][aria-live="assertive"]');
+    expect(politeRegion).toBeTruthy();
+    expect(assertiveRegion).toBeTruthy();
+    expect(politeRegion?.textContent).toBe('Loading archival transcripts…');
+    expect(assertiveRegion?.textContent).toBe('');
+
+    await act(async () => {
+      rejectReadings?.(new Error('Transcript archive unreachable'));
+      await Promise.resolve();
+    });
+    expect(assertiveRegion?.textContent).toBe(
+      'Error loading transcriptions: Error: Transcript archive unreachable'
+    );
+    expect(politeRegion?.textContent).toBe('');
+  });
+
+  it('announces debounced empty/count tree search results outside role=listbox and KinshipLoomHeaderBar trace updates', async () => {
+    vi.useFakeTimers();
+    try {
+      const inputRef = createRef<HTMLInputElement>();
+      const person = makeSyntheticPerson('p_sidney', 'Sidney Jones', 1862, 1938);
+
+      const searchMount = await mount(
+        <TreePersonSearchDesktop
+          inputId="tree-search-in"
+          listboxId="tree-search-lb"
+          desktopInputRef={inputRef}
+          query="zzz"
+          showDesktopDropdown={true}
+          activeOptionId={undefined}
+          candidates={[]}
+          clampedActiveIdx={-1}
+          onQueryChange={vi.fn()}
+          onDesktopOpenChange={vi.fn()}
+          onKeyDown={vi.fn()}
+          onSetActiveIdx={vi.fn()}
+          onCommitSelection={vi.fn()}
+        />
+      );
+
+      const listbox = searchMount.container.querySelector('[role="listbox"]');
+      const statusRegion = searchMount.container.querySelector('[role="status"]');
+      expect(statusRegion).toBeTruthy();
+      expect(listbox?.contains(statusRegion)).toBe(false);
+      expect(statusRegion?.textContent).toBe('');
+
+      await act(async () => {
+        vi.advanceTimersByTime(250);
+      });
+      expect(statusRegion?.textContent).toBe('No matching people for “zzz”.');
+
+      // TreeAnchorPickerPopover mounts StatusAnnouncer inside <dialog> and outside role="listbox"
+      const anchorInputRef = createRef<HTMLInputElement>();
+      const anchorMount = await mount(
+        <TreeAnchorPickerPopover
+          popoverId="anchor-pop"
+          inputId="anchor-in"
+          listboxId="anchor-lb"
+          inputRef={anchorInputRef}
+          activeAnchor={null}
+          query="nobody"
+          onQueryChange={vi.fn()}
+          onInputKeyDown={vi.fn()}
+          activeOptionId={undefined}
+          maxGenerations={null}
+          depthOptions={[2, 3]}
+          candidates={[]}
+          clampedActiveIdx={-1}
+          onSetActiveIdx={vi.fn()}
+          onCommitAnchor={vi.fn()}
+          onCommitReset={vi.fn()}
+        />
+      );
+      const anchorDialog = anchorMount.container.querySelector('dialog');
+      const anchorListbox = anchorDialog?.querySelector('[role="listbox"]');
+      const anchorStatus = anchorDialog?.querySelector('[role="status"]');
+      expect(anchorStatus).toBeTruthy();
+      expect(anchorListbox?.contains(anchorStatus ?? null)).toBe(false);
+
+      await act(async () => {
+        vi.advanceTimersByTime(250);
+      });
+      expect(anchorStatus?.textContent).toBe('No matching people for “nobody”.');
+
+      // KinshipLoomHeaderBar announces active trace person updates
+      const loomMount = await mount(
+        <KinshipLoomHeaderBar
+          minYear={1850}
+          maxYear={1950}
+          nodeCount={4}
+          activeTracePerson={null}
+          spotlight={null}
+          isCompactViewport={false}
+        />
+      );
+      const loomStatus = loomMount.container.querySelector('[role="status"]');
+      expect(loomStatus).toBeTruthy();
+      expect(loomStatus?.textContent).toBe('');
+
+      await loomMount.rerender(
+        <KinshipLoomHeaderBar
+          minYear={1850}
+          maxYear={1950}
+          nodeCount={4}
+          activeTracePerson={person}
+          spotlight={{
+            focusPersonId: person.id,
+            highlightedPersonIds: new Set([person.id]),
+            ancestorCount: 2,
+            descendantCount: 3,
+          }}
+          isCompactViewport={false}
+        />
+      );
+      expect(loomStatus?.textContent).toContain('Sidney Jones');
+      expect(loomStatus?.textContent).toContain('1862–1938');
+      expect(loomStatus?.textContent).toContain('2 ancestors, 3 descendants');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('keeps MapPlaybackBar Clear filters button outside any live region', async () => {
+    const { container } = await mount(
+      <MapPlaybackBar
+        playIconPath="M8 5L20 12L8 19Z"
+        stops={[]}
+        stopIds={[]}
+        stepIndex={-1}
+        playing={false}
+        journey={{ stepIndex: -1, playing: false, selectedStopId: null }}
+        selectedPersonId="p_sidney"
+        selectedEraId="all"
+        yearSpanLabel="—"
+        metricLabel="0 stops"
+        onClearFilters={vi.fn()}
+        onApplyJourney={vi.fn()}
+        onResetAllStops={vi.fn()}
+      />
+    );
+
+    const clearBtn = Array.from(container.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('Clear filters')
+    );
+    expect(clearBtn).toBeTruthy();
+    expect(clearBtn?.closest('[role="status"]')).toBeNull();
+    expect(clearBtn?.closest('[aria-live]')).toBeNull();
+  });
+
+  it('keeps KinshipSelectorCard and KinshipResultSection StatusAnnouncers persistently mounted and announces filter and pair updates', async () => {
+    vi.useFakeTimers();
+    try {
+      const personA = makeSyntheticPerson('p_a', 'Sidney Jones', 1860, 1930);
+      const personB = makeSyntheticPerson('p_b', 'Alex Garcia', 1885, 1960);
+      const personC = makeSyntheticPerson('p_c', 'Zhang Wei', 1910, 1985);
+      const baseSelectorProps = {
+        selectableCount: 15,
+        personFilter: '',
+        normalizedFilter: '',
+        filteredCount: 15,
+        effectiveFromId: personA.id,
+        effectiveToId: personB.id,
+        fromOptions: [personA, personB, personC],
+        toOptions: [personA, personB, personC],
+        onPersonFilterChange: vi.fn(),
+        onSyncPair: vi.fn(),
+      };
+
+      const selector = await mount(<KinshipSelectorCard {...baseSelectorProps} />);
+      const selectorStatus = selector.container.querySelector<HTMLDivElement>('[role="status"]');
+      expect(selectorStatus).toBeTruthy();
+      expect(selectorStatus?.className).toContain('visually-hidden');
+      expect(selectorStatus?.textContent).toBe('');
+
+      // Filtering updates debounced status and visual paragraph has no duplicate role="status"
+      await selector.rerender(
+        <KinshipSelectorCard
+          {...baseSelectorProps}
+          personFilter="Zhang"
+          normalizedFilter="zhang"
+          filteredCount={1}
+        />
+      );
+      const visibleNote = selector.container.querySelector('p');
+      expect(visibleNote?.getAttribute('role')).toBeNull();
+      expect(selectorStatus?.textContent).toBe('');
+
+      await act(async () => {
+        vi.advanceTimersByTime(250);
+      });
+      expect(selectorStatus?.textContent).toBe('1 relative matching “Zhang”');
+
+      // Clearing filter announces immediately
+      await selector.rerender(<KinshipSelectorCard {...baseSelectorProps} />);
+      expect(selectorStatus?.textContent).toBe('Relative filter cleared.');
+
+      // KinshipResultSection announces updated pair summary
+      const resultSectionRef = createRef<HTMLElement>();
+      const baseResult: KinshipPathResult = {
+        connected: true,
+        relationshipLabel: 'parent',
+        personIds: [personA.id, personB.id],
+        steps: [],
+        overlapYears: null,
+        sharedPlaces: [],
+      };
+      const initialPresentation: KinshipSummaryPresentation = {
+        kind: 'connected_of',
+        headingPrefix: 'Sidney Jones is the ',
+        highlight: 'parent',
+        headingSuffix: ' of Alex Garcia',
+        subtitle: 'Direct lineage (1 hop).',
+        hopsValue: '1 hop',
+        sharedPlacesEmptyText: 'None',
+      };
+      const nextPresentation: KinshipSummaryPresentation = {
+        kind: 'connected_of',
+        headingPrefix: 'Sidney Jones is the ',
+        highlight: 'grandparent',
+        headingSuffix: ' of Zhang Wei',
+        subtitle: 'Direct lineage (2 hops).',
+        hopsValue: '2 hops',
+        sharedPlacesEmptyText: 'None',
+      };
+      const peopleById = new Map<string, Person>([
+        [personA.id, personA],
+        [personB.id, personB],
+        [personC.id, personC],
+      ]);
+
+      const resultMount = await mount(
+        <MemoryRouter>
+          <KinshipResultSection
+            resultSectionRef={resultSectionRef}
+            effectiveFromId={personA.id}
+            effectiveToId={personB.id}
+            personA={personA}
+            personB={personB}
+            result={baseResult}
+            presentation={initialPresentation}
+            topology={null}
+            sparkline={null}
+            treePathUrl={null}
+            peopleById={peopleById}
+            personThumbMap={new Map()}
+            baseUrl="/"
+          />
+        </MemoryRouter>
+      );
+
+      const resultStatus = resultMount.container.querySelector<HTMLDivElement>('[role="status"]');
+      expect(resultStatus).toBeTruthy();
+      expect(resultStatus?.textContent).toBe('');
+
+      await resultMount.rerender(
+        <MemoryRouter>
+          <KinshipResultSection
+            resultSectionRef={resultSectionRef}
+            effectiveFromId={personA.id}
+            effectiveToId={personC.id}
+            personA={personA}
+            personB={personC}
+            result={baseResult}
+            presentation={nextPresentation}
+            topology={null}
+            sparkline={null}
+            treePathUrl={null}
+            peopleById={peopleById}
+            personThumbMap={new Map()}
+            baseUrl="/"
+          />
+        </MemoryRouter>
+      );
+      expect(resultStatus?.textContent).toBe(
+        'Sidney Jones is the grandparent of Zhang Wei. Direct lineage (2 hops).'
+      );
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('announces BookDownloadPage compile stages without mutating live regions on 1-second timer ticks', async () => {
+    vi.useFakeTimers();
+    try {
+      let emitProgress: ((evt: UiBookCompileProgress) => void) | undefined;
+      let finishCompile: ((res: UiBookCompileResponse) => void) | undefined;
+
+      const memberStatus: UiBookMemberStatusResponse = {
+        plugin_id: 'kinloom-book-publishing',
+        pdf_available: true,
+        epub_available: true,
+        branches: [],
+        readiness: {
+          included_people: 10,
+          excluded_living_people: 1,
+          included_media: 3,
+          excluded_living_media: 0,
+          estimated_pages: 48,
+        },
+        content_changed: true,
+        cached_render: null,
+      };
+
+      const client: BookPublishingClient = {
+        getStatus: vi.fn(async () => null),
+        compileBook: vi.fn(async () => {
+          throw new Error('unused');
+        }),
+        estimateCost: vi.fn(async () => {
+          throw new Error('unused');
+        }),
+        submitPrintJob: vi.fn(async () => {
+          throw new Error('unused');
+        }),
+        getJobStatus: vi.fn(async () => {
+          throw new Error('unused');
+        }),
+        getMemberStatus: vi.fn(async () => memberStatus),
+        compileMemberBook: vi.fn(
+          (_req, opts?: { readonly onProgress?: (evt: UiBookCompileProgress) => void }) => {
+            emitProgress = opts?.onProgress;
+            return new Promise<UiBookCompileResponse>((resolve) => {
+              finishCompile = resolve;
+            });
+          }
+        ),
+      };
+
+      const { container } = await mount(
+        <MemoryRouter>
+          <BookPublishingProvider client={client}>
+            <BookDownloadPage />
+          </BookPublishingProvider>
+        </MemoryRouter>
+      );
+
+      const statusRegion = container.querySelector<HTMLDivElement>('[role="status"][aria-live="polite"]');
+      expect(statusRegion).toBeTruthy();
+      expect(statusRegion?.textContent).toBe('');
+
+      const compileBtn = container.querySelector<HTMLButtonElement>(
+        '[data-testid="member-book-compile-btn"]'
+      );
+      await act(async () => {
+        compileBtn?.click();
+      });
+
+      const progressCard = container.querySelector<HTMLDivElement>('[data-testid="member-book-progress"]');
+      expect(progressCard).toBeTruthy();
+      expect(progressCard?.getAttribute('role')).toBeNull();
+      expect(progressCard?.getAttribute('aria-live')).toBeNull();
+      expect(progressCard?.querySelector('[role="progressbar"]')).toBeTruthy();
+      expect(statusRegion?.textContent).toBe('Starting book compilation…');
+
+      // Advance 1-second timer multiple times; live region must remain unchanged
+      await act(async () => {
+        vi.advanceTimersByTime(3000);
+      });
+      expect(progressCard?.textContent).toContain('0:03');
+      expect(statusRegion?.textContent).toBe('Starting book compilation…');
+
+      // Stage transition announces once
+      await act(async () => {
+        emitProgress?.({ stage: 'typesetting', percent: 45, message: 'Typesetting manuscript…' });
+      });
+      expect(statusRegion?.textContent).toBe('Typesetting manuscript…');
+
+      // Completion announces terminal state
+      await act(async () => {
+        finishCompile?.({
+          cached: false,
+          content_hash: 'h-stage',
+          compiled_at: '2026-12-06T00:00:00.000Z',
+          renderer: 'deterministic-pdf',
+          report: {
+            title: 'Archive',
+            subtitle: '',
+            edition: 'public',
+            colophonNotice: '',
+            counts: {
+              includedPeople: 10,
+              excludedLivingPeople: 1,
+              includedMedia: 3,
+              excludedLivingMedia: 0,
+              rawContentPages: 48,
+              paddingPages: 0,
+              finalPageCount: 48,
+            },
+            coverDimensions: {
+              totalWidthIn: 12.5,
+              totalHeightIn: 9.25,
+              spineWidthIn: 0.35,
+              allowSpineText: true,
+              providerSku: 'SKU',
+            },
+            warnings: [],
+          },
+          artifacts: {
+            interior_pdf_url: '/books/interior.pdf',
+            cover_pdf_url: '/books/cover.pdf',
+            interior_bytes: 1024,
+            cover_bytes: 512,
+            expires_at: '2026-12-06T02:00:00.000Z',
+          },
+        });
+        await Promise.resolve();
+      });
+      expect(statusRegion?.textContent).toContain('ready to download');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('keeps BookPublishingOrderFieldset and BookPublishingSpecFieldset checkboxes outside role=alert and quiet during recipientName typing', async () => {
+    const baseShipping = {
+      recipientName: 'Sidney Jones',
+      street1: '100 Archive Way',
+      city: 'Springfield',
+      stateCode: 'IL',
+      postalCode: '62701',
+      countryCode: 'US',
+      phoneNumber: '555-0100',
+      quantity: 1,
+      shippingLevel: 'mail' as const,
+      confirmProductionOrder: false,
+    };
+    const mockEstimate = {
+      quote: {
+        providerId: 'lulu',
+        providerSku: 'SKU-1',
+        currency: 'USD',
+        manufacturingCostCents: 1500,
+        shippingCostCents: 500,
+        taxCents: 100,
+        fulfillmentFeeCents: 50,
+        totalCostCents: 2150,
+        sandbox: false,
+      },
+      cover_dimensions: {
+        totalWidthIn: 14.5,
+        totalHeightIn: 9.25,
+        spineWidthIn: 0.75,
+        allowSpineText: true,
+        providerSku: 'SKU-1',
+      },
+    };
+
+    const orderMount = await mount(
+      <BookPublishingOrderFieldset
+        idPrefix="bp-order"
+        shippingForm={baseShipping}
+        estimate={mockEstimate}
+        estimating={false}
+        submitting={false}
+        isProductionMode={false}
+        onUpdateShipping={vi.fn()}
+        onEstimate={vi.fn()}
+        onSubmitJob={vi.fn()}
+      />
+    );
+
+    const orderStatus = orderMount.container.querySelector<HTMLDivElement>('[role="status"]');
+    expect(orderStatus).toBeTruthy();
+    expect(orderStatus?.textContent).toBe('');
+
+    // Entering production mode announces once and renders checkbox outside role="alert"
+    await orderMount.rerender(
+      <BookPublishingOrderFieldset
+        idPrefix="bp-order"
+        shippingForm={baseShipping}
+        estimate={mockEstimate}
+        estimating={false}
+        submitting={false}
+        isProductionMode={true}
+        onUpdateShipping={vi.fn()}
+        onEstimate={vi.fn()}
+        onSubmitJob={vi.fn()}
+      />
+    );
+
+    expect(orderMount.container.querySelector('[role="alert"]')).toBeNull();
+    const prodCheckbox = orderMount.container.querySelector<HTMLInputElement>(
+      '[data-testid="bp-confirm-production-checkbox"]'
+    );
+    expect(prodCheckbox).toBeTruthy();
+    expect(prodCheckbox?.closest('[role="alert"]')).toBeNull();
+    const prodWarningId = prodCheckbox?.getAttribute('aria-describedby');
+    expect(prodWarningId).toBeTruthy();
+    expect(orderMount.container.querySelector(`#${prodWarningId}`)?.textContent).toContain(
+      'Production Mode Active'
+    );
+    const initialModeAnnouncement = orderStatus?.textContent ?? '';
+    expect(initialModeAnnouncement).toContain('Production Mode Active');
+    expect(initialModeAnnouncement).not.toContain('Sidney Jones');
+
+    // Typing in recipientName does not mutate the live region
+    await orderMount.rerender(
+      <BookPublishingOrderFieldset
+        idPrefix="bp-order"
+        shippingForm={{ ...baseShipping, recipientName: 'Alex Garcia' }}
+        estimate={mockEstimate}
+        estimating={false}
+        submitting={false}
+        isProductionMode={true}
+        onUpdateShipping={vi.fn()}
+        onEstimate={vi.fn()}
+        onSubmitJob={vi.fn()}
+      />
+    );
+    expect(orderStatus?.textContent).toBe(initialModeAnnouncement);
+    expect(orderStatus?.textContent).not.toContain('Alex Garcia');
+
+    // BookPublishingSpecFieldset private edition warning
+    const statusResp: UiBookStatusResponse = {
+      plugin_id: 'kinloom-book-publishing',
+      active_publisher: 'lulu',
+      publisher_provider: 'lulu',
+      environment: 'sandbox',
+      lulu_credentials_configured: false,
+      pdf_renderer: 'deterministic-pdf',
+      branches: [],
+      jobs: [],
+      defaults: {
+        trim_preset: 'us-letter-landscape',
+        binding: 'hardcover-casewrap-glossy',
+        paper_stock: '80lb-coated-white-color',
+        shipping_level: 'mail',
+        contact_email: 'steward@example.org',
+      },
+      readiness: {
+        included_people: 10,
+        excluded_living_people: 2,
+        included_media: 3,
+        excluded_living_media: 0,
+        estimated_pages: 48,
+        spine_width_in: 0.4,
+        allow_spine_text: true,
+        provider_sku: 'SKU-1',
+        review_flags_detected: 0,
+      },
+    };
+    const baseSpec = {
+      title: 'Archive Book',
+      subtitle: '',
+      dedication: '',
+      trimPreset: 'us-letter-landscape' as const,
+      binding: 'hardcover-casewrap-glossy' as const,
+      paperStock: '80lb-coated-white-color' as const,
+      branchId: '',
+      edition: 'public' as const,
+      confirmPrivateLiving: false,
+      acknowledgeReviewFlags: false,
+    };
+    const livePrepress = computeLivePrepressMetrics({
+      trimPreset: baseSpec.trimPreset,
+      binding: baseSpec.binding,
+      paperStock: baseSpec.paperStock,
+      edition: baseSpec.edition,
+      includeLiving: false,
+      branchId: baseSpec.branchId,
+      status: statusResp,
+    });
+
+    const specMount = await mount(
+      <BookPublishingSpecFieldset
+        idPrefix="bp-spec"
+        status={statusResp}
+        specForm={baseSpec}
+        livePrepress={livePrepress}
+        compiling={false}
+        compiled={null}
+        isCachedRenderUpToDate={false}
+        archiveContentChanged={false}
+        onUpdateSpec={vi.fn()}
+        onCompile={vi.fn()}
+      />
+    );
+
+    const specStatus = specMount.container.querySelector<HTMLDivElement>('[role="status"]');
+    expect(specStatus).toBeTruthy();
+    expect(specStatus?.textContent).toBe('');
+
+    await specMount.rerender(
+      <BookPublishingSpecFieldset
+        idPrefix="bp-spec"
+        status={statusResp}
+        specForm={{ ...baseSpec, edition: 'private' }}
+        livePrepress={livePrepress}
+        compiling={false}
+        compiled={null}
+        isCachedRenderUpToDate={false}
+        archiveContentChanged={false}
+        onUpdateSpec={vi.fn()}
+        onCompile={vi.fn()}
+      />
+    );
+
+    expect(specMount.container.querySelector('[role="alert"]')).toBeNull();
+    const privateCheckbox = specMount.container.querySelector<HTMLInputElement>(
+      '[data-testid="bp-confirm-private-checkbox"]'
+    );
+    expect(privateCheckbox).toBeTruthy();
+    expect(privateCheckbox?.closest('[role="alert"]')).toBeNull();
+    const privateWarningId = privateCheckbox?.getAttribute('aria-describedby');
+    expect(privateWarningId).toBeTruthy();
+    expect(specMount.container.querySelector(`#${privateWarningId}`)?.textContent).toContain(
+      'Private Family Edition Warning'
+    );
+    expect(specStatus?.textContent).toContain('Private Family Edition Warning');
+  });
+});

@@ -1,4 +1,6 @@
 import type React from 'react';
+import { useEffect, useRef } from 'react';
+import { StatusAnnouncer, useStatusAnnouncement } from '../../components/StatusAnnouncer.js';
 import wikiChromeStyles from '../../components/wiki/WikiChrome.module.css';
 import {
   formatBookCurrencyCents,
@@ -41,10 +43,26 @@ export const BookPublishingOrderFieldset: React.FC<BookPublishingOrderFieldsetPr
     : isProductionMode
       ? 'Submit Paid Print Order'
       : 'Submit Sandbox Test Order';
+  const productionWarningId = `${idPrefix}-production-warning`;
+  const { message: modeAnnouncement, announce: announceMode, clear: clearMode } = useStatusAnnouncement();
+  const prevProductionModeRef = useRef<boolean>(false);
+
+  useEffect(() => {
+    const wasProduction = prevProductionModeRef.current;
+    prevProductionModeRef.current = isProductionMode;
+    if (isProductionMode && !wasProduction) {
+      announceMode(
+        'Production Mode Active: Submitting places a real paid hardcover print order with Lulu Print API. Confirmation required.'
+      );
+    } else if (!isProductionMode && wasProduction) {
+      clearMode();
+    }
+  }, [isProductionMode, announceMode, clearMode]);
 
   return (
     <fieldset className={cx(styles, 'bp-fieldset')}>
       <legend className={cx(styles, 'bp-legend')}>2. Print-on-Demand Quote &amp; Order Submission</legend>
+      <StatusAnnouncer message={modeAnnouncement} />
       <div className={cx(styles, 'bp-grid')}>
         <div className={cx(styles, 'bp-field')}>
           <label htmlFor={`${idPrefix}-ship-name`} className={cx(styles, 'bp-label')}>
@@ -212,17 +230,20 @@ export const BookPublishingOrderFieldset: React.FC<BookPublishingOrderFieldsetPr
       )}
 
       {isProductionMode && (
-        <div className={cx(styles, 'bp-warning-box')} role="alert">
-          <strong>Production Mode Active:</strong> Submitting places a real paid hardcover print order with
-          Lulu Print API
-          {estimate
-            ? ` (${formatBookCurrencyCents(estimate.quote.totalCostCents, estimate.quote.currency)} to ${shippingForm.recipientName || 'recipient'})`
-            : ''}
-          .
+        <div className={cx(styles, 'bp-warning-box')}>
+          <span id={productionWarningId}>
+            <strong>Production Mode Active:</strong> Submitting places a real paid hardcover print order with
+            Lulu Print API
+            {estimate
+              ? ` (${formatBookCurrencyCents(estimate.quote.totalCostCents, estimate.quote.currency)} to ${shippingForm.recipientName || 'recipient'})`
+              : ''}
+            .
+          </span>
           <label className={cx(styles, 'bp-checkbox-row')}>
             <input
               type="checkbox"
               className={cx(styles, 'bp-checkbox-input')}
+              aria-describedby={productionWarningId}
               checked={shippingForm.confirmProductionOrder}
               onChange={(e) => onUpdateShipping({ confirmProductionOrder: e.target.checked })}
               data-testid="bp-confirm-production-checkbox"

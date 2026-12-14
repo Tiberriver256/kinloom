@@ -1,11 +1,44 @@
 import type { Person } from '@kinloom/core';
 import type React from 'react';
+import { useEffect } from 'react';
 import { useManagedTimeout } from '../../hooks/useTransientFlag.js';
 import type { TreeSearchCandidate } from '../../lib/archivalTreeModel.js';
 import { cx, joinClasses } from '../../lib/cx.js';
 import { KINLOOM_VOCABULARY } from '../../lib/vocabulary.js';
 import controlStyles from '../../styles/Controls.module.css';
+import { StatusAnnouncer, useStatusAnnouncement } from '../StatusAnnouncer.js';
 import treeToolbarStyles from './TreeToolbar.module.css';
+
+const TREE_SEARCH_ANNOUNCEMENT_DEBOUNCE_MS = 250;
+
+export function formatTreeSearchStatusMessage(query: string, candidateCount: number): string {
+  const trimmed = query.trim();
+  if (!trimmed) {
+    return '';
+  }
+  if (candidateCount === 0) {
+    return `No matching people for “${trimmed}”.`;
+  }
+  const noun = candidateCount === 1 ? 'matching person' : 'matching people';
+  return `${candidateCount} ${noun} for “${trimmed}”.`;
+}
+
+function useTreeSearchAnnouncement(isOpen: boolean, query: string, candidateCount: number): string {
+  const { message, announce, clear } = useStatusAnnouncement({
+    debounceMs: TREE_SEARCH_ANNOUNCEMENT_DEBOUNCE_MS,
+  });
+
+  useEffect(() => {
+    const nextMessage = isOpen ? formatTreeSearchStatusMessage(query, candidateCount) : '';
+    if (nextMessage) {
+      announce(nextMessage);
+    } else {
+      clear();
+    }
+  }, [isOpen, query, candidateCount, announce, clear]);
+
+  return message;
+}
 
 function buildSearchCandidateMeta(candidate: TreeSearchCandidate): string {
   const metaBits: string[] = [candidate.lifespanLabel];
@@ -127,9 +160,11 @@ export const TreePersonSearchDesktop: React.FC<TreePersonSearchDesktopProps> = (
   onCommitSelection,
 }) => {
   const blurCloseTimer = useManagedTimeout();
+  const statusAnnouncement = useTreeSearchAnnouncement(showDesktopDropdown, query, candidates.length);
 
   return (
     <div className={cx(treeToolbarStyles, 'tree-search-desktop')}>
+      <StatusAnnouncer message={statusAnnouncement} />
       <label htmlFor={inputId} className={'visually-hidden'}>
         Find person in family tree
       </label>
@@ -240,72 +275,77 @@ export const TreePersonSearchMobile: React.FC<TreePersonSearchMobileProps> = ({
   onKeyDown,
   onSetActiveIdx,
   onCommitSelection,
-}) => (
-  <>
-    <button
-      type="button"
-      className={joinClasses(
-        cx(controlStyles, 'pill-btn'),
-        cx(treeToolbarStyles, 'tree-search-toggle-btn'),
-        mobileOpen ? ' active' : ''
-      )}
-      aria-label="Find person in tree"
-      aria-expanded={mobileOpen}
-      aria-controls={mobileOpen ? listboxId : undefined}
-      title="Find person"
-      onClick={onToggleMobileOpen}
-    >
-      <svg viewBox="0 0 20 20" width="16" height="16" aria-hidden="true" focusable="false">
-        <circle cx="8.5" cy="8.5" r="5.5" fill="none" stroke="currentColor" strokeWidth="1.8" />
-        <path d="M13 13l4 4" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
-      </svg>
-    </button>
+}) => {
+  const statusAnnouncement = useTreeSearchAnnouncement(mobileOpen, query, candidates.length);
 
-    {mobileOpen && (
-      <div ref={mobilePopoverRef} className={cx(treeToolbarStyles, 'tree-search-popover is-mobile-open')}>
-        <div className={cx(treeToolbarStyles, 'tree-search-mobile-bar')}>
-          <label htmlFor={`${inputId}-mobile`} className={'visually-hidden'}>
-            Find person in family tree
-          </label>
-          <input
-            ref={mobileInputRef}
-            id={`${inputId}-mobile`}
-            type="search"
-            role="combobox"
-            className={cx(treeToolbarStyles, 'tree-search-mobile-input')}
-            placeholder="Find person by name or year…"
-            value={query}
-            spellCheck={false}
-            autoComplete="off"
-            aria-autocomplete="list"
-            aria-expanded={true}
-            aria-controls={listboxId}
-            aria-activedescendant={activeOptionId}
-            onChange={(e) => {
-              onQueryChange(e.target.value);
-            }}
-            onKeyDown={onKeyDown}
+  return (
+    <>
+      <StatusAnnouncer message={statusAnnouncement} />
+      <button
+        type="button"
+        className={joinClasses(
+          cx(controlStyles, 'pill-btn'),
+          cx(treeToolbarStyles, 'tree-search-toggle-btn'),
+          mobileOpen ? ' active' : ''
+        )}
+        aria-label="Find person in tree"
+        aria-expanded={mobileOpen}
+        aria-controls={mobileOpen ? listboxId : undefined}
+        title="Find person"
+        onClick={onToggleMobileOpen}
+      >
+        <svg viewBox="0 0 20 20" width="16" height="16" aria-hidden="true" focusable="false">
+          <circle cx="8.5" cy="8.5" r="5.5" fill="none" stroke="currentColor" strokeWidth="1.8" />
+          <path d="M13 13l4 4" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
+        </svg>
+      </button>
+
+      {mobileOpen && (
+        <div ref={mobilePopoverRef} className={cx(treeToolbarStyles, 'tree-search-popover is-mobile-open')}>
+          <div className={cx(treeToolbarStyles, 'tree-search-mobile-bar')}>
+            <label htmlFor={`${inputId}-mobile`} className={'visually-hidden'}>
+              Find person in family tree
+            </label>
+            <input
+              ref={mobileInputRef}
+              id={`${inputId}-mobile`}
+              type="search"
+              role="combobox"
+              className={cx(treeToolbarStyles, 'tree-search-mobile-input')}
+              placeholder="Find person by name or year…"
+              value={query}
+              spellCheck={false}
+              autoComplete="off"
+              aria-autocomplete="list"
+              aria-expanded={true}
+              aria-controls={listboxId}
+              aria-activedescendant={activeOptionId}
+              onChange={(e) => {
+                onQueryChange(e.target.value);
+              }}
+              onKeyDown={onKeyDown}
+            />
+            <button
+              type="button"
+              className={joinClasses(
+                cx(controlStyles, 'pill-btn'),
+                cx(treeToolbarStyles, 'tree-search-mobile-close')
+              )}
+              onClick={onCloseMobile}
+            >
+              Done
+            </button>
+          </div>
+          <TreePersonSearchListbox
+            listboxId={listboxId}
+            query={query}
+            candidates={candidates}
+            clampedActiveIdx={clampedActiveIdx}
+            onSetActiveIdx={onSetActiveIdx}
+            onSelectCandidate={onCommitSelection}
           />
-          <button
-            type="button"
-            className={joinClasses(
-              cx(controlStyles, 'pill-btn'),
-              cx(treeToolbarStyles, 'tree-search-mobile-close')
-            )}
-            onClick={onCloseMobile}
-          >
-            Done
-          </button>
         </div>
-        <TreePersonSearchListbox
-          listboxId={listboxId}
-          query={query}
-          candidates={candidates}
-          clampedActiveIdx={clampedActiveIdx}
-          onSetActiveIdx={onSetActiveIdx}
-          onSelectCandidate={onCommitSelection}
-        />
-      </div>
-    )}
-  </>
-);
+      )}
+    </>
+  );
+};

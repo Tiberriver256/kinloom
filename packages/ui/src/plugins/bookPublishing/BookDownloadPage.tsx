@@ -1,8 +1,9 @@
 import type React from 'react';
-import { useCallback, useEffect, useId, useMemo, useState } from 'react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { ArchivalBanner, ArchivalPageShell } from '../../components/ArchivalLayout.js';
 import { ExplorerTopBar } from '../../components/ExplorerTopBar.js';
 import { KinloomFooter } from '../../components/KinloomFooter.js';
+import { StatusAnnouncer, useStatusAnnouncement } from '../../components/StatusAnnouncer.js';
 import wikiChromeStyles from '../../components/wiki/WikiChrome.module.css';
 import wikiPanelStyles from '../../components/wiki/WikiPanels.module.css';
 import { useOptionalArchiveData } from '../../context/ArchiveDataContext.js';
@@ -177,12 +178,7 @@ const BookCompileProgressPanel: React.FC<{
   const clampedPercent = Math.max(4, Math.min(100, Math.round(progress.percent)));
 
   return (
-    <div
-      className={cx(styles, 'bp-progress-card')}
-      role="status"
-      aria-live="polite"
-      data-testid="member-book-progress"
-    >
+    <div className={cx(styles, 'bp-progress-card')} data-testid="member-book-progress">
       <div className={cx(styles, 'bp-progress-header')}>
         <p className={cx(styles, 'bp-progress-message')}>{progress.message}</p>
         <span className={cx(styles, 'bp-progress-meta')}>
@@ -663,6 +659,42 @@ const BookCompileErrorAlert: React.FC<{
   );
 };
 
+function useBookCompileStatusAnnouncement(params: {
+  readonly compiling: boolean;
+  readonly stage: UiBookCompileProgressStage | null;
+  readonly stageMessage: string | null;
+  readonly compileError: string | null;
+  readonly selectedFormat: UiBookDownloadFormat;
+}): string {
+  const { compiling, stage, stageMessage, compileError, selectedFormat } = params;
+  const { message, announce, clear } = useStatusAnnouncement();
+  const wasCompilingRef = useRef<boolean>(false);
+  const lastStageRef = useRef<UiBookCompileProgressStage | null>(null);
+
+  useEffect(() => {
+    if (compiling) {
+      wasCompilingRef.current = true;
+      if (stage && stage !== lastStageRef.current && stageMessage) {
+        lastStageRef.current = stage;
+        announce(stageMessage);
+      }
+      return;
+    }
+    if (wasCompilingRef.current) {
+      wasCompilingRef.current = false;
+      lastStageRef.current = null;
+      if (compileError) {
+        clear();
+      } else {
+        const formatMeta = getFormatMeta(selectedFormat);
+        announce(`${formatMeta.label} ready to download.`);
+      }
+    }
+  }, [compiling, stage, stageMessage, compileError, selectedFormat, announce, clear]);
+
+  return message;
+}
+
 const BookDownloadReadyBody: React.FC<{
   readonly status: UiBookMemberStatusResponse;
   readonly formatGroupId: string;
@@ -713,9 +745,17 @@ const BookDownloadReadyBody: React.FC<{
     selectedFormat !== 'epub' && activeVolumePlan?.is_multi_volume && activeVolumePlan.volumes.length > 1
   );
   const epubAvailable = availableFormats.some((fmt) => fmt.id === 'epub');
+  const compileStatusAnnouncement = useBookCompileStatusAnnouncement({
+    compiling,
+    stage: compileProgress?.stage ?? null,
+    stageMessage: compileProgress?.message ?? null,
+    compileError,
+    selectedFormat,
+  });
 
   return (
     <>
+      <StatusAnnouncer message={compileStatusAnnouncement} />
       {status.readiness && (
         <BookKpiGrid
           readiness={status.readiness}

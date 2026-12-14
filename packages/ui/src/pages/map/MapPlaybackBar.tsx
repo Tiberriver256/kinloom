@@ -166,7 +166,7 @@ export const MapPlaybackBar: React.FC<MapPlaybackBarProps> = ({
   return (
     <div data-map-playback-bar="true" className={cx(mapStyles, 'map-overlay map-playback-bar')}>
       {stops.length === 0 && (
-        <div className={cx(mapStyles, 'map-empty-notice')} role="status">
+        <div className={cx(mapStyles, 'map-empty-notice')}>
           No mapped stops match the active filter.
           {hasFilters && (
             <button type="button" className={borderedPillClass} onClick={onClearFilters}>
