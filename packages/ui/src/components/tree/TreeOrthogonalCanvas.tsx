@@ -14,9 +14,10 @@ import { resolvePersonPortraitUrl } from '../../lib/personPortrait.js';
 import { fitTreeCardNameToWidth } from '../../lib/treeNodeDisplay.js';
 import { formatTreeLabelWithSuffix, KINLOOM_VOCABULARY } from '../../lib/vocabulary.js';
 import { initialsOf, resolveAssetUrl } from '../Atoms.js';
+import { SvgFocusRing } from './SvgFocusRing.js';
 import treeCanvasStyles from './TreeCanvas.module.css';
 import { GenBandsLayer, HangingRailItem, OrthogonalBusItem } from './TreeEdgesLayer.js';
-import { DiagramNodeCard, SiblingToggleItem } from './TreeNodesLayer.js';
+import { type DiagramFocusRect, DiagramNodeCard, SiblingToggleItem } from './TreeNodesLayer.js';
 
 const TABULAR_NUMS_STYLE: React.CSSProperties = { fontVariantNumeric: 'tabular-nums' };
 const MIN_SVG_TOUCH_TARGET = 54;
@@ -31,7 +32,8 @@ const CanvasEarlyLossStrip: React.FC<{
   readonly selectedPersonId: string | null;
   readonly highlightedIds: ReadonlySet<string> | null;
   readonly onSelect: (person: Person, fromKeyboard: boolean) => void;
-}> = React.memo(({ strip, selectedPersonId, highlightedIds, onSelect }) => {
+  readonly onFocusRect?: ((rect: DiagramFocusRect) => void) | undefined;
+}> = React.memo(({ strip, selectedPersonId, highlightedIds, onSelect, onFocusRect }) => {
   const anyLit = Boolean(
     highlightedIds &&
       (strip.parentIds.some((pid) => highlightedIds.has(pid)) ||
@@ -107,6 +109,9 @@ const CanvasEarlyLossStrip: React.FC<{
             )}
             aria-pressed={isSelected}
             transform={`translate(${chip.x}, ${chip.y})`}
+            onFocus={() => {
+              onFocusRect?.({ x: chip.x, y: chip.y, width: chip.width, height: chip.height });
+            }}
             onClick={(e) => {
               e.stopPropagation();
               onSelect(chip.person, false);
@@ -155,6 +160,7 @@ const CanvasEarlyLossStrip: React.FC<{
               stroke={isSelected || isLit ? 'var(--accent-primary)' : 'var(--border-control)'}
               strokeWidth={isSelected ? 1.8 : 1}
             />
+            <SvgFocusRing shape="rect" x={0} y={0} width={chip.width} height={chip.height} rx={3} />
             <g clipPath={`url(#${chipClipId})`}>
               <text
                 x={7}
@@ -248,6 +254,7 @@ export interface TreeOrthogonalCanvasProps {
   readonly baseUrl: string;
   readonly onSelectPerson: (person: Person, fromKeyboard: boolean) => void;
   readonly onToggleUnionSiblings: (unionId: string) => void;
+  readonly onFocusRect?: ((rect: DiagramFocusRect) => void) | undefined;
 }
 
 export const TreeOrthogonalCanvas: React.FC<TreeOrthogonalCanvasProps> = React.memo(
@@ -262,6 +269,7 @@ export const TreeOrthogonalCanvas: React.FC<TreeOrthogonalCanvasProps> = React.m
     baseUrl,
     onSelectPerson,
     onToggleUnionSiblings,
+    onFocusRect,
   }) => {
     const highlightedIds = spotlight?.highlightedPersonIds ?? null;
     const highlightedUnionIds = spotlight?.highlightedUnionIds ?? null;
@@ -359,6 +367,7 @@ export const TreeOrthogonalCanvas: React.FC<TreeOrthogonalCanvasProps> = React.m
               selectedPersonId={selectedPersonId}
               highlightedIds={highlightedIds}
               onSelect={onSelectPerson}
+              onFocusRect={onFocusRect}
             />
           ))}
         </g>
@@ -370,6 +379,7 @@ export const TreeOrthogonalCanvas: React.FC<TreeOrthogonalCanvasProps> = React.m
               toggle={toggle}
               isLit={Boolean(highlightedUnionIds?.has(toggle.unionId))}
               onToggle={onToggleUnionSiblings}
+              onFocusRect={onFocusRect}
             />
           ))}
         </g>
@@ -407,6 +417,7 @@ export const TreeOrthogonalCanvas: React.FC<TreeOrthogonalCanvasProps> = React.m
                 sharedCardClipId={prepared.cardClipId}
                 sharedAvatarClipId={SHARED_AVATAR_CLIP_ID}
                 onSelect={onSelectPerson}
+                onFocusRect={onFocusRect}
               />
             );
           })}

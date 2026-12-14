@@ -10,6 +10,7 @@ import type {
   KinshipLoomThread,
 } from '../../lib/tree/kinshipLoomModel.js';
 import controlStyles from '../../styles/Controls.module.css';
+import { SvgFocusRing } from './SvgFocusRing.js';
 import loomStyles from './TreeKinshipLoom.module.css';
 import { sortLoomLabelsForRender, sortLoomNodesForRender } from './treeKinshipLoomHelpers.js';
 
@@ -27,12 +28,68 @@ export const KinshipLoomThreadItem: React.FC<{
   />
 ));
 
+function resolveLoomNodeItemVisuals(params: {
+  readonly node: KinshipLoomNode;
+  readonly isLit: boolean;
+  readonly isFocus: boolean;
+  readonly isKeyboardFocused: boolean;
+  readonly isRestingFocal: boolean;
+  readonly placement: KinshipLoomLabelPlacement | undefined;
+}): {
+  readonly dotRadius: number;
+  readonly className: string;
+  readonly bridge: {
+    readonly x: number;
+    readonly y: number;
+    readonly width: number;
+    readonly height: number;
+  } | null;
+} {
+  const { node, isLit, isFocus, isKeyboardFocused, isRestingFocal, placement } = params;
+  const dotRadius = isFocus ? 7 : node.isAnchor ? 6.5 : 5;
+  const classes = ['kinship-loom-node'];
+  if (isLit) {
+    classes.push('is-lit');
+  }
+  if (isFocus) {
+    classes.push('is-focus');
+  }
+  if (isKeyboardFocused) {
+    classes.push('is-keyboard-focus');
+  }
+  if (node.isAnchor) {
+    classes.push('is-anchor');
+  }
+  if (isRestingFocal) {
+    classes.push('is-resting-focal');
+  }
+
+  let bridge: {
+    readonly x: number;
+    readonly y: number;
+    readonly width: number;
+    readonly height: number;
+  } | null = null;
+  if (placement) {
+    const relBoxX = Math.round((placement.boxX - node.x) * 10) / 10;
+    const relBoxY = Math.round((placement.boxY - node.y) * 10) / 10;
+    const minX = Math.min(-8, relBoxX);
+    const minY = Math.min(-8, relBoxY);
+    const maxX = Math.max(8, relBoxX + placement.width);
+    const maxY = Math.max(8, relBoxY + placement.height);
+    bridge = { x: minX, y: minY, width: maxX - minX, height: maxY - minY };
+  }
+
+  return { dotRadius, className: cx(loomStyles, classes.join(' ')), bridge };
+}
+
 export const KinshipLoomNodeItem: React.FC<{
   readonly node: KinshipLoomNode;
   readonly index: number;
   readonly isSelected: boolean;
   readonly isLit: boolean;
   readonly isFocus: boolean;
+  readonly isKeyboardFocused?: boolean;
   readonly isRestingFocal: boolean;
   readonly hitRadius: number;
   readonly placement: KinshipLoomLabelPlacement | undefined;
@@ -50,6 +107,7 @@ export const KinshipLoomNodeItem: React.FC<{
     isSelected,
     isLit,
     isFocus,
+    isKeyboardFocused = false,
     isRestingFocal,
     hitRadius,
     placement,
@@ -63,12 +121,14 @@ export const KinshipLoomNodeItem: React.FC<{
   }) => {
     const pid = node.person.id;
     const lifespan = formatCardLifespan(node.person);
-    const relBoxX = placement ? Math.round((placement.boxX - node.x) * 10) / 10 : 7;
-    const relBoxY = placement ? Math.round((placement.boxY - node.y) * 10) / 10 : -8;
-    const bridgeMinX = placement ? Math.min(-8, relBoxX) : 0;
-    const bridgeMinY = placement ? Math.min(-8, relBoxY) : 0;
-    const bridgeMaxX = placement ? Math.max(8, relBoxX + placement.width) : 0;
-    const bridgeMaxY = placement ? Math.max(8, relBoxY + placement.height) : 0;
+    const { dotRadius, className, bridge } = resolveLoomNodeItemVisuals({
+      node,
+      isLit,
+      isFocus,
+      isKeyboardFocused,
+      isRestingFocal,
+      placement,
+    });
 
     return (
       <g
@@ -82,10 +142,8 @@ export const KinshipLoomNodeItem: React.FC<{
         aria-pressed={isSelected}
         data-person-id={pid}
         data-lit={isLit ? 'true' : 'false'}
-        className={cx(
-          loomStyles,
-          `kinship-loom-node${isLit ? ' is-lit' : ''}${isFocus ? ' is-focus' : ''}${node.isAnchor ? ' is-anchor' : ''}${isRestingFocal ? ' is-resting-focal' : ''}`
-        )}
+        data-keyboard-focus={isKeyboardFocused ? 'true' : undefined}
+        className={className}
         onPointerEnter={(e) => {
           if (e.pointerType === 'mouse') {
             onHoverStart(pid);
@@ -110,17 +168,18 @@ export const KinshipLoomNodeItem: React.FC<{
         }}
       >
         <circle r={hitRadius} pointerEvents="none" className={cx(loomStyles, 'kinship-loom-hit-target')} />
-        {placement && (
+        {bridge && (
           <rect
-            x={bridgeMinX}
-            y={bridgeMinY}
-            width={bridgeMaxX - bridgeMinX}
-            height={bridgeMaxY - bridgeMinY}
+            x={bridge.x}
+            y={bridge.y}
+            width={bridge.width}
+            height={bridge.height}
             pointerEvents="none"
             className={cx(loomStyles, 'kinship-loom-hit-target kinship-loom-hit-bridge')}
           />
         )}
-        <circle r={isFocus ? 7 : node.isAnchor ? 6.5 : 5} className={cx(loomStyles, 'kinship-loom-dot')} />
+        <circle r={dotRadius} className={cx(loomStyles, 'kinship-loom-dot')} />
+        <SvgFocusRing shape="circle" r={dotRadius} outset={3.5} />
       </g>
     );
   }
@@ -186,6 +245,7 @@ export interface KinshipLoomLabelsLayerProps {
   readonly nodes: readonly KinshipLoomNode[];
   readonly labelPlacements: ReadonlyMap<string, KinshipLoomLabelPlacement>;
   readonly spotlight: KinshipLoomSpotlight | null;
+  readonly keyboardFocusedPersonId?: string | null;
   readonly activeTraceId: string | null;
   readonly focalPersonId: string | null;
   readonly hasSpotlight: boolean;
@@ -196,6 +256,7 @@ export const KinshipLoomLabelsLayer: React.FC<KinshipLoomLabelsLayerProps> = ({
   nodes,
   labelPlacements,
   spotlight,
+  keyboardFocusedPersonId = null,
   activeTraceId,
   focalPersonId,
   hasSpotlight,
@@ -212,15 +273,22 @@ export const KinshipLoomLabelsLayer: React.FC<KinshipLoomLabelsLayerProps> = ({
         }
         const isLit = Boolean(spotlight?.highlightedPersonIds.has(pid));
         const isFocus = activeTraceId === pid;
+        const isKeyboardFocused = keyboardFocusedPersonId === pid;
         const isRestingFocal = !hasSpotlight && focalPersonId === pid;
+        const boxX = placement.boxX - (isRestingFocal ? 3 : 0);
+        const boxY = placement.boxY - (isRestingFocal ? 2 : 0);
+        const boxWidth = placement.width + (isRestingFocal ? 6 : 0);
+        const boxHeight = placement.height + (isRestingFocal ? 4 : 0);
+        const boxRx = isRestingFocal ? 8 : 5;
         return (
           // biome-ignore lint/a11y/noStaticElementInteractions: keyboard interaction is handled by the focusable node button; label layer delegates fallback clicks in jsdom
           <g
             key={`lbl-${pid}`}
             data-label-person-id={pid}
+            data-keyboard-focus={isKeyboardFocused ? 'true' : undefined}
             className={cx(
               loomStyles,
-              `kinship-loom-node${isLit ? ' is-lit' : ''}${isFocus ? ' is-focus' : ''}${node.isAnchor ? ' is-anchor' : ''}${isRestingFocal ? ' is-resting-focal' : ''}`
+              `kinship-loom-node${isLit ? ' is-lit' : ''}${isFocus ? ' is-focus' : ''}${isKeyboardFocused ? ' is-keyboard-focus' : ''}${node.isAnchor ? ' is-anchor' : ''}${isRestingFocal ? ' is-resting-focal' : ''}`
             )}
             onClick={(e) => {
               onNodeFallbackClick(node.person, e);
@@ -236,13 +304,27 @@ export const KinshipLoomLabelsLayer: React.FC<KinshipLoomLabelsLayerProps> = ({
               />
             )}
             <rect
-              x={placement.boxX - (isRestingFocal ? 3 : 0)}
-              y={placement.boxY - (isRestingFocal ? 2 : 0)}
-              width={placement.width + (isRestingFocal ? 6 : 0)}
-              height={placement.height + (isRestingFocal ? 4 : 0)}
-              rx={isRestingFocal ? 8 : 5}
-              className={cx(loomStyles, `kinship-loom-label-bg${isRestingFocal ? ' is-focal-pill' : ''}`)}
+              x={boxX}
+              y={boxY}
+              width={boxWidth}
+              height={boxHeight}
+              rx={boxRx}
+              className={cx(
+                loomStyles,
+                `kinship-loom-label-bg${isRestingFocal ? ' is-focal-pill' : ''}${isKeyboardFocused ? ' is-keyboard-focus' : ''}`
+              )}
             />
+            {isKeyboardFocused && (
+              <SvgFocusRing
+                shape="rect"
+                x={boxX}
+                y={boxY}
+                width={boxWidth}
+                height={boxHeight}
+                rx={boxRx}
+                outset={2.5}
+              />
+            )}
             <text
               x={placement.x}
               y={placement.y + 4}
@@ -269,6 +351,7 @@ export interface KinshipLoomSvgCanvasProps {
   readonly svgStyle: React.CSSProperties | undefined;
   readonly spotlight: KinshipLoomSpotlight | null;
   readonly selectedPersonId: string | null;
+  readonly keyboardFocusedPersonId?: string | null;
   readonly activeTraceId: string | null;
   readonly focalPersonId: string | null;
   readonly visibleLabelIds: ReadonlySet<string>;
@@ -299,6 +382,7 @@ export const KinshipLoomSvgCanvas: React.FC<KinshipLoomSvgCanvasProps> = ({
   svgStyle,
   spotlight,
   selectedPersonId,
+  keyboardFocusedPersonId = null,
   activeTraceId,
   focalPersonId,
   visibleLabelIds,
@@ -383,6 +467,7 @@ export const KinshipLoomSvgCanvas: React.FC<KinshipLoomSvgCanvasProps> = ({
                 isSelected={selectedPersonId === pid}
                 isLit={Boolean(spotlight?.highlightedPersonIds.has(pid))}
                 isFocus={activeTraceId === pid}
+                isKeyboardFocused={keyboardFocusedPersonId === pid}
                 isRestingFocal={!hasSpotlight && focalPersonId === pid}
                 hitRadius={hitRadius}
                 placement={labelPlacements.get(pid)}
@@ -402,6 +487,7 @@ export const KinshipLoomSvgCanvas: React.FC<KinshipLoomSvgCanvasProps> = ({
           nodes={layout.nodes}
           labelPlacements={labelPlacements}
           spotlight={spotlight}
+          keyboardFocusedPersonId={keyboardFocusedPersonId}
           activeTraceId={activeTraceId}
           focalPersonId={focalPersonId}
           hasSpotlight={hasSpotlight}
