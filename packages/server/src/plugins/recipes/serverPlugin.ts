@@ -1900,5 +1900,38 @@ export function createRecipesServerPlugin(options: RecipesServerPluginOptions = 
     onSettingsUpdated(event) {
       cachedSettings = mergeRecipesSettings(initialSettings, event.values);
     },
+    async resolveInviteDestinationPreview({ pathname, ports }) {
+      const segments = pathname.split('/').filter(Boolean);
+      if (segments.length !== 2 || segments[0] !== 'recipes' || !segments[1]) {
+        return null;
+      }
+      let slug: string;
+      try {
+        slug = decodeURIComponent(segments[1]);
+      } catch {
+        return null;
+      }
+      if (!slug) {
+        return null;
+      }
+      const repo = ports.pluginDatabaseFactory
+        ? new SqlRecipesRepository(
+            ports.pluginDatabaseFactory.forPlugin(pluginId, RECIPES_DATABASE_NAMESPACE)
+          )
+        : fallbackRepo;
+      try {
+        const recipe = await repo.getRecipeBySlugOrId(slug);
+        const title = recipe?.title.trim();
+        if (!recipe || recipe.deleted_at || !title) {
+          return null;
+        }
+        return { kind: 'recipe', title };
+      } catch (err) {
+        if (isMissingRecipesTableError(err)) {
+          return null;
+        }
+        return null;
+      }
+    },
   };
 }

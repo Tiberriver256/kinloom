@@ -4,6 +4,7 @@ import type {
   KinloomServerPlugin as CoreKinloomServerPlugin,
   KinloomServerPluginContext as CoreKinloomServerPluginContext,
   KinloomServerPorts as CoreKinloomServerPorts,
+  InvitePreviewDestination,
   KinloomServerPluginScheduledContext,
   KinloomServerPluginStatusContext,
   KinloomServerPluginUserDeletedEvent,
@@ -121,6 +122,11 @@ export interface KinloomServerPlugin extends CoreKinloomServerPlugin {
   onResponse?(event: ServerRequestResponseEvent): void | Promise<void>;
   onError?(event: ServerRequestErrorEvent): void | Promise<void>;
   onSecurityEvent?(event: ServerSecurityEvent): void | Promise<void>;
+  resolveInviteDestinationPreview?(params: {
+    readonly pathname: string;
+    readonly ports: KinloomServerPorts;
+    readonly siteConfig: KinloomSiteConfig;
+  }): Promise<InvitePreviewDestination | null> | InvitePreviewDestination | null;
 }
 
 export interface OgImageRasterizeOptions {

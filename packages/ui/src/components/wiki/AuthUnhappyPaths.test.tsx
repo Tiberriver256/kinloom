@@ -988,6 +988,68 @@ describe('Issue #133: Invite landing on Sign-In gate with subtle guest preview',
     expect(parseInviteRoutePath('/invite/%20', '')).toBeNull();
   });
 
+  it('renders inviter attribution badge and destination preview card on PrivateArchiveGate and forwards next in HttpWikiDataSource.previewInvite', async () => {
+    const requestedUrls: string[] = [];
+    const httpDs = new HttpWikiDataSource({
+      fetchImpl: async (input) => {
+        const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+        requestedUrls.push(url);
+        return new Response(
+          JSON.stringify({
+            status: 'active',
+            label: 'Shared by Clara Alder',
+            expires_at: '2026-12-29T12:00:00.000Z',
+            destination: { kind: 'recipe', title: 'Grandma’s Sunday Sourdough' },
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } }
+        );
+      },
+    });
+
+    const parsed = await httpDs.previewInvite('inv_recipe_1', { next: '/recipes/sunday-sourdough' });
+    expect(requestedUrls).toEqual([
+      '/api/auth/invite/inv_recipe_1/preview?next=%2Frecipes%2Fsunday-sourdough',
+    ]);
+    expect(parsed).toEqual({
+      status: 'active',
+      label: 'Shared by Clara Alder',
+      expires_at: '2026-12-29T12:00:00.000Z',
+      destination: { kind: 'recipe', title: 'Grandma’s Sunday Sourdough' },
+    });
+
+    const previewCalls: Array<{ token: string; next?: string | undefined }> = [];
+    const recipeDs: ArchiveDataSource = {
+      ...makeAuthDataSource({ google: true, magicLink: true }),
+      previewInvite: async (token, options) => {
+        previewCalls.push({ token, next: options?.next });
+        return parsed;
+      },
+    };
+
+    const { container, unmount } = renderIntoDom(
+      <ArchiveProvider siteConfig={siteConfig} dataSource={recipeDs} initialBundle={testBundle}>
+        <PrivateArchiveGate
+          inviteToken="inv_recipe_1"
+          inviteNextPath="/recipes/sunday-sourdough"
+          onStartGuestPreview={() => {}}
+        />
+      </ArchiveProvider>
+    );
+
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 30));
+    });
+
+    expect(previewCalls).toEqual([{ token: 'inv_recipe_1', next: '/recipes/sunday-sourdough' }]);
+    expect(container.textContent).toContain('Shared by Clara Alder');
+    expect(container.textContent).toContain('Family Recipe');
+    expect(container.textContent).toContain('Grandma’s Sunday Sourdough');
+    expect(container.textContent).toContain('A relative shared a family recipe with you.');
+    expect(container.textContent).toContain('Open shared page');
+
+    unmount();
+  });
+
   it('bypasses the invite gate in KinloomApp for authenticated members and active invite_viewer guests while gating anonymous visitors', async () => {
     const anonDs: ArchiveDataSource = {
       ...makeAuthDataSource({ google: true, magicLink: true }),
@@ -1004,6 +1066,7 @@ describe('Issue #133: Invite landing on Sign-In gate with subtle guest preview',
       Boolean(anonRender.container.textContent?.includes('You’ve been invited to Alder Family Archive'))
     );
     expect(anonRender.container.textContent).toContain('You’ve been invited to Alder Family Archive');
+    expect(anonRender.container.textContent).toContain('Family Link');
     expect(anonRender.container.textContent).toContain('Open shared page');
     expect(anonRender.container.textContent).toContain('A relative shared family places with you.');
     anonRender.unmount();

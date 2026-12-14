@@ -1,6 +1,8 @@
 import { parseKinloomConfig } from '@kinloom/core';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { createInMemoryServerPorts } from '../../adapters/inMemory.js';
+import { InMemoryRecipesRepository } from '../../plugins/recipes/inMemoryRecipesRepository.js';
+import { createRecipesServerPlugin } from '../../plugins/recipes/serverPlugin.js';
 import { createKinloomServer } from '../router.js';
 import { getSessionCookieName, signSessionToken } from '../session.js';
 
@@ -388,6 +390,7 @@ describe('Deep-link invites & personal family sharing (#129)', () => {
       status: 'active',
       label: 'Shared by Micah',
       expires_at: '2026-12-29T12:00:00.000Z',
+      destination: null,
     });
     expect((await ports.repository.getInvite('inv_landing_133'))?.uses).toBe(0);
 
@@ -467,5 +470,287 @@ describe('Deep-link invites & personal family sharing (#129)', () => {
     expect(bypassRes.status).toBe(302);
     expect(bypassRes.headers.get('location')).toBe('/person/arthur-alder');
     expect(bypassRes.headers.get('set-cookie')).toBeNull();
+  });
+
+  it('resolves redacted destination metadata on GET /api/auth/invite/:token/preview while protecting living people and invalid tokens', async () => {
+    const siteConfig = parseKinloomConfig({
+      site: { title: 'Alder Family Archive', familyName: 'Alder Family', gedcomSourceName: 'ALDER_TEST' },
+    });
+    const recipesRepo = new InMemoryRecipesRepository();
+    await recipesRepo.createRecipe({
+      id: 'rec_sourdough',
+      data: {
+        title: "Grandma's Sunday Sourdough",
+        slug: 'grandmas-sunday-sourdough',
+        summary: 'Warm weekend loaf',
+        story_md: '',
+        prep_minutes: null,
+        cook_minutes: null,
+        servings: '',
+        course: 'bread',
+        tags: ['heirloom'],
+        provenance_note: '',
+        source_era: '',
+        attributed_person_id: null,
+        ingredients: [{ id: 'ing_1', quantity: '3', unit: 'cups', item: 'Flour', note: '', group: '' }],
+        steps: [{ id: 'step_1', instruction: 'Bake until golden.', note: '' }],
+      },
+      actor: { id: 'clara@alder.example.com', name: 'Clara Alder' },
+      nowIso: '2026-01-10T00:00:00.000Z',
+    });
+
+    const ports = createInMemoryServerPorts(siteConfig);
+    const nowIso = '2026-01-15T00:00:00.000Z';
+    const author = {
+      author_id: 'clara@alder.example.com',
+      author_name: 'Clara Alder',
+      author_type: 'human' as const,
+    };
+
+    await ports.repository.commitAtomicMutations({
+      batch_id: null,
+      author,
+      nowIso,
+      operations: [
+        {
+          action: 'create',
+          entity_type: 'person',
+          entity_id: 'per_arthur',
+          slug: 'arthur-alder',
+          expected_parent_revision_id: null,
+          has_primary_source: true,
+          before_json: null,
+          after_json: {
+            id: 'per_arthur',
+            slug: 'arthur-alder',
+            full_name: 'Arthur Alder',
+            given_name: 'Arthur',
+            surname: 'Alder',
+            is_living: false,
+            birth_edtf: '1882-04-12',
+            death_edtf: '1954-11-03',
+            lineage_group: 'core',
+            alt_names: [],
+            sex: 'M',
+            portrait_url: null,
+          },
+          summary: 'Seed deceased ancestor',
+        },
+        {
+          action: 'create',
+          entity_type: 'person',
+          entity_id: 'per_living',
+          slug: 'jordan-alder',
+          expected_parent_revision_id: null,
+          has_primary_source: true,
+          before_json: null,
+          after_json: {
+            id: 'per_living',
+            slug: 'jordan-alder',
+            full_name: 'Jordan Alder',
+            given_name: 'Jordan',
+            surname: 'Alder',
+            is_living: true,
+            birth_edtf: '1992-06-15',
+            death_edtf: '',
+            lineage_group: 'core',
+            alt_names: [],
+            sex: 'U',
+            portrait_url: null,
+          },
+          summary: 'Seed living relative',
+        },
+        {
+          action: 'create',
+          entity_type: 'place',
+          entity_id: 'plc_exeter',
+          slug: 'exeter-mill',
+          expected_parent_revision_id: null,
+          has_primary_source: true,
+          before_json: null,
+          after_json: {
+            id: 'plc_exeter',
+            slug: 'exeter-mill',
+            name: 'Exeter Mill',
+            full_name: 'Exeter Mill, New Hampshire',
+            place_type: 'homestead',
+            parent_id: null,
+            lat: 42.9814,
+            lng: -70.9478,
+          },
+          summary: 'Seed ancestral place',
+        },
+        {
+          action: 'create',
+          entity_type: 'narrative',
+          entity_id: 'nar_letters',
+          slug: 'winter-letters-1918',
+          expected_parent_revision_id: null,
+          has_primary_source: true,
+          before_json: null,
+          after_json: {
+            id: 'nar_letters',
+            slug: 'winter-letters-1918',
+            title: 'The Winter Letters of 1918',
+            body_md: 'Synthetic archival family story.',
+            person_ids: ['per_arthur'],
+            place_ids: ['plc_exeter'],
+            event_ids: [],
+            source_ids: [],
+          },
+          summary: 'Seed family story',
+        },
+        {
+          action: 'create',
+          entity_type: 'narrative',
+          entity_id: 'nar_living_bio',
+          slug: 'jordan-notes',
+          expected_parent_revision_id: null,
+          has_primary_source: true,
+          before_json: null,
+          after_json: {
+            id: 'nar_living_bio',
+            slug: 'jordan-notes',
+            subject_person_id: 'per_living',
+            title: 'Jordan Alder Childhood Notes',
+            body_md: 'Synthetic living note.',
+            person_ids: ['per_living'],
+            place_ids: [],
+            event_ids: [],
+            source_ids: [],
+          },
+          summary: 'Seed living subject story',
+        },
+      ],
+    });
+
+    await ports.repository.createInvite({
+      token: 'inv_active_preview',
+      label: 'Shared by Clara Alder',
+      created_by: 'clara@alder.example.com',
+      created_at: nowIso,
+      expires_at: '2026-12-31T00:00:00.000Z',
+      revoked_at: null,
+      uses: 0,
+      last_used_at: null,
+    });
+    await ports.repository.createInvite({
+      token: 'inv_expired_preview',
+      label: 'Shared by Clara Alder',
+      created_by: 'clara@alder.example.com',
+      created_at: '2025-01-01T00:00:00.000Z',
+      expires_at: '2025-02-01T00:00:00.000Z',
+      revoked_at: null,
+      uses: 0,
+      last_used_at: null,
+    });
+    await ports.repository.createInvite({
+      token: 'inv_revoked_preview',
+      label: 'Shared by Clara Alder',
+      created_by: 'clara@alder.example.com',
+      created_at: nowIso,
+      expires_at: '2026-12-31T00:00:00.000Z',
+      revoked_at: '2026-01-16T00:00:00.000Z',
+      uses: 0,
+      last_used_at: null,
+    });
+
+    const server = createKinloomServer({
+      siteConfig,
+      mode: 'private',
+      ports: { ...ports, plugins: [createRecipesServerPlugin({ repository: recipesRepo })] },
+      sessionSecret: SESSION_SECRET,
+    });
+
+    const preview = async (token: string, next?: string) => {
+      const qs = next ? `?next=${encodeURIComponent(next)}` : '';
+      const res = await server.fetch(new Request(`${ORIGIN}/api/auth/invite/${token}/preview${qs}`));
+      expect(res.status).toBe(200);
+      expect(res.headers.get('referrer-policy')).toBe('no-referrer');
+      expect(res.headers.get('cache-control')).toBe('private, no-store');
+      return (await res.json()) as {
+        status: string;
+        label: string | null;
+        expires_at: string | null;
+        destination: { kind: string; title: string } | null;
+      };
+    };
+
+    // Deceased person -> safe preview
+    expect(await preview('inv_active_preview', '/person/arthur-alder')).toEqual({
+      status: 'active',
+      label: 'Shared by Clara Alder',
+      expires_at: '2026-12-31T00:00:00.000Z',
+      destination: { kind: 'person', title: 'Arthur Alder' },
+    });
+
+    // Living person -> redacted destination: null (no living name or slug leaked)
+    const livingPreview = await preview('inv_active_preview', '/person/jordan-alder');
+    expect(livingPreview.destination).toBeNull();
+    expect(JSON.stringify(livingPreview)).not.toContain('Jordan');
+    expect(JSON.stringify(livingPreview)).not.toContain('jordan-alder');
+
+    // Story (/story/:slug and /stories/:slug) -> safe preview
+    expect(await preview('inv_active_preview', '/story/winter-letters-1918')).toMatchObject({
+      status: 'active',
+      destination: { kind: 'story', title: 'The Winter Letters of 1918' },
+    });
+    expect(await preview('inv_active_preview', '/stories/winter-letters-1918')).toMatchObject({
+      status: 'active',
+      destination: { kind: 'story', title: 'The Winter Letters of 1918' },
+    });
+
+    // Story with living subject -> redacted destination: null
+    expect((await preview('inv_active_preview', '/stories/jordan-notes')).destination).toBeNull();
+
+    // Place -> safe preview
+    expect(await preview('inv_active_preview', '/place/exeter-mill')).toMatchObject({
+      status: 'active',
+      destination: { kind: 'place', title: 'Exeter Mill, New Hampshire' },
+    });
+
+    // Recipe -> safe preview via recipes plugin
+    expect(await preview('inv_active_preview', '/recipes/grandmas-sunday-sourdough')).toMatchObject({
+      status: 'active',
+      destination: { kind: 'recipe', title: "Grandma's Sunday Sourdough" },
+    });
+
+    // Books -> safe preview
+    expect(await preview('inv_active_preview', '/books')).toMatchObject({
+      status: 'active',
+      destination: { kind: 'book', title: 'Alder Family Book' },
+    });
+
+    // Non-entity routes & missing slugs -> destination: null
+    expect((await preview('inv_active_preview', '/people')).destination).toBeNull();
+    expect((await preview('inv_active_preview', '/recipes')).destination).toBeNull();
+    expect((await preview('inv_active_preview', '/person/does-not-exist')).destination).toBeNull();
+    expect((await preview('inv_active_preview')).destination).toBeNull();
+
+    // Zero-oracle for expired, revoked, and unknown tokens: never query archive entities
+    const getEntitySpy = vi.spyOn(ports.repository, 'getEntity');
+    const getBySlugSpy = vi.spyOn(ports.repository, 'getEntityBySlug');
+
+    expect(await preview('inv_expired_preview', '/person/arthur-alder')).toEqual({
+      status: 'expired',
+      label: null,
+      expires_at: null,
+      destination: null,
+    });
+    expect(await preview('inv_revoked_preview', '/recipes/grandmas-sunday-sourdough')).toEqual({
+      status: 'revoked',
+      label: null,
+      expires_at: null,
+      destination: null,
+    });
+    expect(await preview('inv_unknown_preview', '/person/arthur-alder')).toEqual({
+      status: 'not_found',
+      label: null,
+      expires_at: null,
+      destination: null,
+    });
+
+    expect(getEntitySpy).not.toHaveBeenCalled();
+    expect(getBySlugSpy).not.toHaveBeenCalled();
   });
 });

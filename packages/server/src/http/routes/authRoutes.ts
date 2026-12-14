@@ -1,4 +1,4 @@
-import type { AssetHandler, Clock } from '@kinloom/core';
+import type { AssetHandler, Clock, InvitePreviewDestination } from '@kinloom/core';
 import { z } from 'zod';
 import { KinloomHttpError } from '../../errors.js';
 import { type AuthService, sanitizeNextPath } from '../../services/authService.js';
@@ -254,6 +254,9 @@ export interface AuthRouteHandlerDeps {
   readonly magicLinkTtlMinutes?: number | undefined;
   readonly siteTitle?: string | undefined;
   readonly assetHandler?: AssetHandler | undefined;
+  readonly resolveInviteDestination?:
+    | ((nextPath: string) => Promise<InvitePreviewDestination | null>)
+    | undefined;
   readonly resolveMcpCapability?: (origin: string) => Promise<{
     hasMcp: boolean;
     mcpEndpointUrl?: string;
@@ -271,6 +274,7 @@ export function createAuthRouteHandler(deps: AuthRouteHandlerDeps): HttpRouteHan
     magicLinkTtlMinutes,
     siteTitle,
     assetHandler,
+    resolveInviteDestination,
     resolveMcpCapability,
   } = deps;
 
@@ -563,18 +567,32 @@ export function createAuthRouteHandler(deps: AuthRouteHandlerDeps): HttpRouteHan
           status: 200,
           reason: preview.status === 'active' ? 'not_found' : preview.status,
         });
-        return jsonResponse({ status: preview.status, label: null, expires_at: null }, 200, {
-          'referrer-policy': 'no-referrer',
-        });
+        return jsonResponse(
+          { status: preview.status, label: null, expires_at: null, destination: null },
+          200,
+          {
+            'referrer-policy': 'no-referrer',
+            'cache-control': 'private, no-store',
+          }
+        );
       }
+      const nextPath = sanitizeNextPath(url.searchParams.get('next'));
+      const destination =
+        nextPath !== '/' && resolveInviteDestination
+          ? await resolveInviteDestination(nextPath).catch(() => null)
+          : null;
       return jsonResponse(
         {
           status: 'active',
           label: preview.invite.label,
           expires_at: preview.invite.expires_at,
+          destination,
         },
         200,
-        { 'referrer-policy': 'no-referrer' }
+        {
+          'referrer-policy': 'no-referrer',
+          'cache-control': 'private, no-store',
+        }
       );
     }
 
