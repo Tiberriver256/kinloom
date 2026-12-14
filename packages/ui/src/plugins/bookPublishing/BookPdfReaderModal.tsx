@@ -81,8 +81,7 @@ export const BookPdfReaderModal: React.FC<BookPdfReaderModalProps> = ({ selectio
 
         <div className={cx(styles, 'bp-reader-body')}>
           {inlineSupported ? (
-            // Same-origin PDF served with X-Frame-Options: SAMEORIGIN requires an un-sandboxed browsing context for Chrome's built-in PDF viewer.
-            // react-doctor-disable-next-line react-doctor/iframe-missing-sandbox
+            /* react-doctor-disable-next-line react-doctor/iframe-missing-sandbox -- Chromium PDFium blocks inline PDFs in sandboxed iframes; server enforces same-origin CSP */
             <iframe
               src={selection.url}
               title={selection.title}
