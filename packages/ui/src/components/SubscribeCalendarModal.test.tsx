@@ -1,10 +1,24 @@
 // @vitest-environment jsdom
-import { type ArchiveBundle, type ArchiveDataSource, KinloomSiteConfigSchema } from '@kinloom/core';
+import {
+  type ArchiveBundle,
+  type ArchiveDataSource,
+  KinloomSiteConfigSchema,
+  RawEventSchema,
+  RawPersonSchema,
+} from '@kinloom/core';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
+import { MemoryRouter } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ArchiveDataProvider } from '../context/ArchiveDataContext.js';
+import { ArchiveUiProvider } from '../context/ArchiveUiContext.js';
+import { IndexPage } from '../pages/IndexPage.js';
+import { KinloomPluginProvider } from '../plugins/PluginContext.js';
+import { ExplorerTopBar } from './ExplorerTopBar.js';
 import { buildCalendarFeedUrls, SubscribeCalendarModal } from './SubscribeCalendarModal.js';
+
+type BundlePerson = ArchiveBundle['people'][number];
+type BundleEvent = ArchiveBundle['events'][number];
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -18,16 +32,62 @@ const SITE_CONFIG = KinloomSiteConfigSchema.parse({
   },
 });
 
-function makeBundle(mode: 'public' | 'private'): ArchiveBundle {
+function makePerson(
+  overrides: Partial<BundlePerson> & { readonly id: string; readonly slug: string }
+): BundlePerson {
+  const raw = RawPersonSchema.parse({
+    full_name: 'Sidney Jones',
+    given_name: 'Sidney',
+    surname: 'Jones',
+    is_living: false,
+    birth_edtf: null,
+    death_edtf: null,
+    ...overrides,
+  });
+  return {
+    ...raw,
+    birth_year: overrides.birth_year ?? null,
+    death_year: overrides.death_year ?? null,
+    event_count: overrides.event_count ?? 0,
+    primary_place_id: overrides.primary_place_id ?? null,
+  };
+}
+
+function makeEvent(overrides: Partial<BundleEvent> & { readonly id: string }): BundleEvent {
+  const raw = RawEventSchema.parse({
+    scope: 'family',
+    event_kind: 'point_event',
+    category: 'marriage',
+    title: 'Marriage of Sidney Jones and Clara Jones',
+    summary: 'Married in Springfield.',
+    edtf_date: '1842-11-04',
+    participants: [],
+    ...overrides,
+  });
+  return {
+    ...raw,
+    display_date: overrides.display_date ?? (raw.edtf_date || ''),
+    year: overrides.year ?? null,
+    time_min: overrides.time_min ?? null,
+    time_max: overrides.time_max ?? null,
+  };
+}
+
+function makeBundle(
+  mode: 'public' | 'private',
+  options?: { readonly people?: readonly BundlePerson[]; readonly events?: readonly BundleEvent[] }
+): ArchiveBundle {
+  const people = [...(options?.people ?? [])];
+  const events = [...(options?.events ?? [])];
   return {
     meta: {
       version: '1.0',
       generated_at: '2026-06-01T00:00:00.000Z',
       build_mode: mode,
       counts: {
-        people: 0,
+        people: people.length,
         living_redacted: 0,
-        events: 0,
+        events: events.length,
         residence_spans: 0,
         places: 0,
         sources: 0,
@@ -35,9 +95,9 @@ function makeBundle(mode: 'public' | 'private'): ArchiveBundle {
         narratives: 0,
       },
     },
-    people: [],
+    people,
     places: [],
-    events: [],
+    events,
     sources: [],
     media: [],
     narratives: [],
@@ -47,17 +107,71 @@ function makeBundle(mode: 'public' | 'private'): ArchiveBundle {
   };
 }
 
+function makeSampleBundle(mode: 'public' | 'private'): ArchiveBundle {
+  const deceased = makePerson({
+    id: 'p-sidney',
+    slug: 'sidney-jones',
+    full_name: 'Sidney Jones',
+    given_name: 'Sidney',
+    surname: 'Jones',
+    is_living: false,
+    birth_edtf: '1809-02-12',
+    death_edtf: '1865-04-15',
+    birth_year: 1809,
+    death_year: 1865,
+  });
+  const living = makePerson({
+    id: 'p-alex',
+    slug: 'alex-garcia',
+    full_name: 'Alex Garcia',
+    given_name: 'Alex',
+    surname: 'Garcia',
+    is_living: true,
+    birth_edtf: '1992-06-18',
+    death_edtf: '',
+    birth_year: 1992,
+  });
+  const deceasedMarriage = makeEvent({
+    id: 'e-marriage',
+    category: 'marriage',
+    title: 'Marriage of Sidney Jones and Clara Jones',
+    summary: 'Married 1842-11-04',
+    edtf_date: '1842-11-04',
+    participants: [{ person_id: 'p-sidney', role: 'spouse' }],
+  });
+  const livingMentionEvent = makeEvent({
+    id: 'e-living-mention',
+    category: 'marriage',
+    title: 'Anniversary with Alex Garcia',
+    summary: 'Celebrated with Alex Garcia',
+    edtf_date: '1950-07-04',
+    participants: [{ person_id: 'p-sidney', role: 'participant' }],
+  });
+
+  return makeBundle(mode, {
+    people: [deceased, living],
+    events: [deceasedMarriage, livingMentionEvent],
+  });
+}
+
 describe('buildCalendarFeedUrls', () => {
-  it('appends category query parameters, strips include_living, and converts to webcal://', () => {
+  it('appends category query parameters, strips include_living, and builds webcal, Google Calendar, and Outlook Web URLs', () => {
     const res = buildCalendarFeedUrls({
       baseFeedUrl: 'https://archive.example.org/api/calendar/milestones.ics?token=abc&include_living=1',
       categories: ['birthday', 'memorial'],
+      calendarName: 'Lincoln & Todd Family Archive Milestones',
     });
     expect(res.httpsUrl).toBe(
       'https://archive.example.org/api/calendar/milestones.ics?token=abc&categories=birthday%2Cmemorial'
     );
     expect(res.webcalUrl).toBe(
       'webcal://archive.example.org/api/calendar/milestones.ics?token=abc&categories=birthday%2Cmemorial'
+    );
+    expect(res.googleCalendarUrl).toBe(
+      `https://calendar.google.com/calendar/r?cid=${encodeURIComponent(res.webcalUrl)}`
+    );
+    expect(res.outlookWebUrl).toBe(
+      `https://outlook.live.com/calendar/0/addfromweb?url=${encodeURIComponent(res.httpsUrl)}&name=${encodeURIComponent('Lincoln & Todd Family Archive Milestones')}`
     );
 
     // Invalid baseFeedUrl falls back safely to window.location.origin and strips query params when all selected
@@ -68,6 +182,7 @@ describe('buildCalendarFeedUrls', () => {
     expect(fallback.httpsUrl).toContain('/api/calendar/milestones.ics');
     expect(fallback.httpsUrl).not.toContain('categories=');
     expect(fallback.httpsUrl).not.toContain('include_living=');
+    expect(fallback.outlookWebUrl).toContain('name=Family%20Archive%20Milestones');
   });
 });
 
@@ -77,14 +192,15 @@ describe('SubscribeCalendarModal', () => {
     vi.restoreAllMocks();
   });
 
-  it('renders public archive modal with category filters, privacy notice, and copyable link', async () => {
+  it('renders public server-hosted modal with Google Calendar, Outlook Web, webcal, copy, and .ics download controls', async () => {
     const container = document.createElement('div');
     document.body.appendChild(container);
     const root = createRoot(container);
 
+    const bundle = makeSampleBundle('public');
     const dataSource: ArchiveDataSource = {
       async loadArchive() {
-        return { bundle: makeBundle('public'), etag: null, notModified: false };
+        return { bundle, etag: null, notModified: false };
       },
       async loadReadings() {
         return null;
@@ -98,49 +214,94 @@ describe('SubscribeCalendarModal', () => {
       configurable: true,
     });
 
-    await act(async () => {
-      root.render(
-        <ArchiveDataProvider
-          siteConfig={SITE_CONFIG}
-          dataSource={dataSource}
-          initialBundle={makeBundle('public')}
-        >
-          <SubscribeCalendarModal open={true} onClose={() => {}} />
-        </ArchiveDataProvider>
+    const capturedBlobs: Blob[] = [];
+    const originalCreateObjectURL = URL.createObjectURL;
+    const originalRevokeObjectURL = URL.revokeObjectURL;
+    const createObjectURLMock = vi.fn((blob: Blob) => {
+      capturedBlobs.push(blob);
+      return 'blob:mock-ics-url';
+    });
+    const revokeObjectURLMock = vi.fn();
+    Object.defineProperty(URL, 'createObjectURL', { value: createObjectURLMock, configurable: true });
+    Object.defineProperty(URL, 'revokeObjectURL', { value: revokeObjectURLMock, configurable: true });
+
+    try {
+      await act(async () => {
+        root.render(
+          <ArchiveDataProvider siteConfig={SITE_CONFIG} dataSource={dataSource} initialBundle={bundle}>
+            <SubscribeCalendarModal open={true} onClose={() => {}} />
+          </ArchiveDataProvider>
+        );
+      });
+
+      const modal = document.querySelector('[data-testid="subscribe-calendar-modal"]');
+      expect(modal).not.toBeNull();
+      expect(modal?.textContent).toContain('Subscribe to Family Calendar');
+      expect(modal?.textContent).toContain(
+        'Public archive feed: living relatives are automatically excluded to protect privacy.'
       );
-    });
 
-    const modal = document.querySelector('[data-testid="subscribe-calendar-modal"]');
-    expect(modal).not.toBeNull();
-    expect(modal?.textContent).toContain('Subscribe to Family Calendar');
-    expect(modal?.textContent).toContain(
-      'Public archive feed: living relatives are automatically excluded to protect privacy.'
-    );
+      // Verify Google Calendar, Outlook Web, and Open in Calendar App links
+      const links = Array.from(modal?.querySelectorAll('a') ?? []);
+      const googleLink = links.find((a) => a.textContent?.trim() === 'Add to Google Calendar');
+      const outlookLink = links.find((a) => a.textContent?.trim() === 'Add to Outlook Web');
+      const webcalLink = links.find((a) => a.textContent?.trim() === 'Open in Calendar App');
 
-    const checkboxes = modal?.querySelectorAll<HTMLInputElement>('input[type="checkbox"]') ?? [];
-    expect(checkboxes.length).toBe(3);
+      expect(googleLink?.getAttribute('href')).toContain('https://calendar.google.com/calendar/r?cid=');
+      expect(googleLink?.getAttribute('target')).toBe('_blank');
+      expect(googleLink?.getAttribute('rel')).toBe('noopener noreferrer');
 
-    // Uncheck Memorials -> updates URL query string
-    await act(async () => {
-      checkboxes[2]?.click();
-    });
-    const input = modal?.querySelector<HTMLInputElement>('input[type="text"]');
-    expect(input?.value).toContain('categories=birthday%2Canniversary');
+      expect(outlookLink?.getAttribute('href')).toContain(
+        'https://outlook.live.com/calendar/0/addfromweb?url='
+      );
+      expect(outlookLink?.getAttribute('target')).toBe('_blank');
+      expect(outlookLink?.getAttribute('rel')).toBe('noopener noreferrer');
 
-    // Click Copy Link
-    const copyBtn = Array.from(modal?.querySelectorAll('button') ?? []).find(
-      (b) => b.textContent?.trim() === 'Copy Link'
-    );
-    expect(copyBtn).toBeTruthy();
-    await act(async () => {
-      copyBtn?.click();
-    });
-    expect(writeText).toHaveBeenCalledTimes(1);
-    expect(copyBtn?.textContent).toBe('Copied');
+      expect(webcalLink?.getAttribute('href')).toMatch(/^webcal:\/\//);
 
-    await act(async () => {
-      root.unmount();
-    });
+      const checkboxes = modal?.querySelectorAll<HTMLInputElement>('input[type="checkbox"]') ?? [];
+      expect(checkboxes.length).toBe(3);
+
+      // Uncheck Memorials -> updates URL query string and milestone count (3 -> 2)
+      await act(async () => {
+        checkboxes[2]?.click();
+      });
+      const input = modal?.querySelector<HTMLInputElement>('input[type="text"]');
+      expect(input?.value).toContain('categories=birthday%2Canniversary');
+
+      // Click Copy Link
+      const copyBtn = Array.from(modal?.querySelectorAll('button') ?? []).find(
+        (b) => b.textContent?.trim() === 'Copy Link'
+      );
+      expect(copyBtn).toBeTruthy();
+      await act(async () => {
+        copyBtn?.click();
+      });
+      expect(writeText).toHaveBeenCalledTimes(1);
+      expect(copyBtn?.textContent).toBe('Copied');
+
+      // Click Download .ics File (2 milestones)
+      const downloadBtn = Array.from(modal?.querySelectorAll('button') ?? []).find((b) =>
+        b.textContent?.includes('Download .ics File')
+      );
+      expect(downloadBtn?.textContent).toContain('2 milestones');
+      await act(async () => {
+        downloadBtn?.click();
+      });
+      expect(createObjectURLMock).toHaveBeenCalledTimes(1);
+      const icsText = await capturedBlobs[0]?.text();
+      expect(icsText).toContain('BEGIN:VCALENDAR');
+      expect(icsText).toContain('DTSTART;VALUE=DATE:19720212');
+      expect(icsText).toContain('Marriage of Sidney Jones and Clara Jones');
+      expect(icsText).not.toContain('Alex Garcia');
+      expect(document.querySelector('output')?.textContent).toContain('Downloaded 2 milestones');
+    } finally {
+      Object.defineProperty(URL, 'createObjectURL', { value: originalCreateObjectURL, configurable: true });
+      Object.defineProperty(URL, 'revokeObjectURL', { value: originalRevokeObjectURL, configurable: true });
+      await act(async () => {
+        root.unmount();
+      });
+    }
   });
 
   it('loads personal token without living toggle and rotates feed link for signed-in private archive users', async () => {
@@ -216,7 +377,7 @@ describe('SubscribeCalendarModal', () => {
     });
   });
 
-  it('gates private-archive invite viewers behind a signed-in user prompt and blocks static sites', async () => {
+  it('gates private-archive invite viewers and static private archives behind sign-in', async () => {
     const container = document.createElement('div');
     document.body.appendChild(container);
     const root = createRoot(container);
@@ -224,7 +385,7 @@ describe('SubscribeCalendarModal', () => {
 
     const serverDataSource: ArchiveDataSource = {
       async loadArchive() {
-        return { bundle: makeBundle('private'), etag: null, notModified: false };
+        return { bundle: makeSampleBundle('private'), etag: null, notModified: false };
       },
       async loadReadings() {
         return null;
@@ -237,7 +398,7 @@ describe('SubscribeCalendarModal', () => {
         <ArchiveDataProvider
           siteConfig={SITE_CONFIG}
           dataSource={serverDataSource}
-          initialBundle={makeBundle('private')}
+          initialBundle={makeSampleBundle('private')}
           session={{
             authenticated: true,
             principal_kind: 'invite_viewer',
@@ -251,6 +412,7 @@ describe('SubscribeCalendarModal', () => {
 
     expect(document.querySelector('[data-testid="calendar-signin-required"]')).not.toBeNull();
     expect(document.querySelector('input[type="text"]')).toBeNull();
+    expect(document.querySelector('[data-testid="calendar-static-export"]')).toBeNull();
     const signInBtn = Array.from(document.querySelectorAll('button')).find(
       (b) => b.textContent?.trim() === 'Sign In to Subscribe'
     );
@@ -260,10 +422,10 @@ describe('SubscribeCalendarModal', () => {
     });
     expect(onRequestSignIn).toHaveBeenCalledTimes(1);
 
-    // Static site (no getCalendarToken on dataSource) shows unsupported notice and no feed URL
-    const staticDataSource: ArchiveDataSource = {
+    // Private archive without signed-in user and without getCalendarToken also requires sign-in
+    const staticPrivateDataSource: ArchiveDataSource = {
       async loadArchive() {
-        return { bundle: makeBundle('public'), etag: null, notModified: false };
+        return { bundle: makeSampleBundle('private'), etag: null, notModified: false };
       },
       async loadReadings() {
         return null;
@@ -273,15 +435,145 @@ describe('SubscribeCalendarModal', () => {
       root.render(
         <ArchiveDataProvider
           siteConfig={SITE_CONFIG}
-          dataSource={staticDataSource}
-          initialBundle={makeBundle('public')}
+          dataSource={staticPrivateDataSource}
+          initialBundle={makeSampleBundle('private')}
         >
           <SubscribeCalendarModal open={true} onClose={() => {}} />
         </ArchiveDataProvider>
       );
     });
-    expect(document.querySelector('[data-testid="calendar-static-unsupported"]')).not.toBeNull();
-    expect(document.querySelector('input[type="text"]')).toBeNull();
+    expect(document.querySelector('[data-testid="calendar-signin-required"]')).not.toBeNull();
+    expect(document.querySelector('[data-testid="calendar-static-export"]')).toBeNull();
+
+    await act(async () => {
+      root.unmount();
+    });
+  });
+
+  it('renders client-side .ics export view on static archives and downloads a valid living-redacted .ics file', async () => {
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const root = createRoot(container);
+
+    const bundle = makeSampleBundle('public');
+    const staticDataSource: ArchiveDataSource = {
+      async loadArchive() {
+        return { bundle, etag: null, notModified: false };
+      },
+      async loadReadings() {
+        return null;
+      },
+    };
+
+    const capturedBlobs: Blob[] = [];
+    const originalCreateObjectURL = URL.createObjectURL;
+    const originalRevokeObjectURL = URL.revokeObjectURL;
+    const createObjectURLMock = vi.fn((blob: Blob) => {
+      capturedBlobs.push(blob);
+      return 'blob:mock-static-ics-url';
+    });
+    const revokeObjectURLMock = vi.fn();
+    Object.defineProperty(URL, 'createObjectURL', { value: createObjectURLMock, configurable: true });
+    Object.defineProperty(URL, 'revokeObjectURL', { value: revokeObjectURLMock, configurable: true });
+
+    try {
+      await act(async () => {
+        root.render(
+          <ArchiveDataProvider siteConfig={SITE_CONFIG} dataSource={staticDataSource} initialBundle={bundle}>
+            <SubscribeCalendarModal open={true} onClose={() => {}} />
+          </ArchiveDataProvider>
+        );
+      });
+
+      const modal = document.querySelector('[data-testid="subscribe-calendar-modal"]');
+      expect(modal?.textContent).toContain('Export Family Calendar');
+      expect(document.querySelector('[data-testid="calendar-static-export"]')).not.toBeNull();
+      expect(document.querySelector('input[type="text"]')).toBeNull();
+      expect(modal?.textContent).toContain('living relatives are automatically excluded');
+      expect(document.querySelector('[data-testid="calendar-export-count"]')?.textContent).toContain(
+        '3 milestones'
+      );
+
+      const downloadBtn = Array.from(modal?.querySelectorAll('button') ?? []).find((b) =>
+        b.textContent?.includes('Download .ics File')
+      );
+      expect(downloadBtn).toBeTruthy();
+      await act(async () => {
+        downloadBtn?.click();
+      });
+
+      expect(createObjectURLMock).toHaveBeenCalledTimes(1);
+      const icsText = await capturedBlobs[0]?.text();
+      expect(icsText).toContain('BEGIN:VCALENDAR\r\n');
+      expect(icsText).toContain('DTSTART;VALUE=DATE:19720212\r\n');
+      expect(icsText).toContain('DTSTART;VALUE=DATE:19720415\r\n');
+      expect(icsText).toContain('DTSTART;VALUE=DATE:19721104\r\n');
+      expect(icsText).toContain('RRULE:FREQ=YEARLY\r\n');
+      expect(icsText).toContain('Born 1809-02-12');
+      // Fail-closed: living person and living-named event must never appear
+      expect(icsText).not.toContain('Alex Garcia');
+      expect(icsText).not.toContain('19920618');
+      expect(icsText).not.toContain('Anniversary with Alex Garcia');
+      expect(document.querySelector('output')?.textContent).toContain('Downloaded 3 milestones');
+    } finally {
+      Object.defineProperty(URL, 'createObjectURL', { value: originalCreateObjectURL, configurable: true });
+      Object.defineProperty(URL, 'revokeObjectURL', { value: originalRevokeObjectURL, configurable: true });
+      await act(async () => {
+        root.unmount();
+      });
+    }
+  });
+
+  it('exposes Export Calendar (.ics) entry points in IndexPage and ExplorerTopBar on static archives without getCalendarToken', async () => {
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const root = createRoot(container);
+
+    const bundle = makeSampleBundle('public');
+    const staticDataSource: ArchiveDataSource = {
+      async loadArchive() {
+        return { bundle, etag: null, notModified: false };
+      },
+      async loadReadings() {
+        return null;
+      },
+    };
+
+    await act(async () => {
+      root.render(
+        <MemoryRouter initialEntries={['/']}>
+          <ArchiveDataProvider siteConfig={SITE_CONFIG} dataSource={staticDataSource} initialBundle={bundle}>
+            <KinloomPluginProvider plugins={[]}>
+              <ArchiveUiProvider>
+                <ExplorerTopBar />
+                <IndexPage />
+              </ArchiveUiProvider>
+            </KinloomPluginProvider>
+          </ArchiveDataProvider>
+        </MemoryRouter>
+      );
+    });
+
+    // IndexPage utility bar shows Export Calendar (.ics)
+    const indexCalendarBtn = document.querySelector<HTMLButtonElement>(
+      '[data-testid="index-subscribe-calendar-btn"]'
+    );
+    expect(indexCalendarBtn).not.toBeNull();
+    expect(indexCalendarBtn?.textContent?.trim()).toBe('Export Calendar (.ics)');
+
+    // ExplorerTopBar account menu also exposes Export Calendar (.ics)
+    const archiveMenuBtn = Array.from(document.querySelectorAll('button')).find(
+      (b) => b.getAttribute('aria-label') === 'Archive menu'
+    );
+    expect(archiveMenuBtn).toBeTruthy();
+    await act(async () => {
+      archiveMenuBtn?.click();
+    });
+    const topBarCalendarBtn = document.querySelector<HTMLButtonElement>(
+      '[data-testid="account-menu-subscribe-calendar"]'
+    );
+    expect(topBarCalendarBtn).not.toBeNull();
+    expect(topBarCalendarBtn?.textContent?.trim()).toBe('Export Calendar (.ics)');
 
     await act(async () => {
       root.unmount();

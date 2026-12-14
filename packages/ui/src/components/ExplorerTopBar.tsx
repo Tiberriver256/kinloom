@@ -311,6 +311,7 @@ function deriveTopBarSessionState(params: {
   const memberLabel = params.session?.displayName || params.session?.email || 'Member';
   const canShowTopBarShare = isSignedInMember || params.bundle?.meta.build_mode !== 'private';
   const supportsCalendarFeeds = Boolean(params.dataSource.getCalendarToken);
+  const canOpenCalendar = Boolean(params.bundle) || supportsCalendarFeeds;
   const showInviteSignIn = isInviteViewer && !params.inviteBannerVisible;
   return {
     isSignedInMember,
@@ -319,6 +320,7 @@ function deriveTopBarSessionState(params: {
     memberLabel,
     canShowTopBarShare,
     supportsCalendarFeeds,
+    canOpenCalendar,
     showInviteSignIn,
   };
 }
@@ -383,6 +385,7 @@ export const ExplorerTopBar: React.FC<ExplorerTopBarProps> = ({ canvasChromeColl
     memberLabel,
     canShowTopBarShare,
     supportsCalendarFeeds,
+    canOpenCalendar,
     showInviteSignIn,
   } = deriveTopBarSessionState({
     session,
@@ -431,7 +434,8 @@ export const ExplorerTopBar: React.FC<ExplorerTopBarProps> = ({ canvasChromeColl
       setSingleKeyShortcutsEnabled={ui.setSingleKeyShortcutsEnabled}
       onCloseAccount={menus.closeAccount}
       onOpenShareModal={menus.setShareModalMode}
-      onOpenCalendarModal={supportsCalendarFeeds ? () => menus.setCalendarModalOpen(true) : undefined}
+      onOpenCalendarModal={canOpenCalendar ? () => menus.setCalendarModalOpen(true) : undefined}
+      calendarMenuLabel={supportsCalendarFeeds ? 'Subscribe to Calendar' : 'Export Calendar (.ics)'}
       onTopBarShare={actions.handleTopBarShare}
       onOpenSignIn={() => {
         menus.setAccountOpen(false);

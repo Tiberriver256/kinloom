@@ -79,7 +79,15 @@ const IndexArchiveUtilityBar: React.FC<{
   readonly exportStatus: string;
   readonly onExport: () => void;
   readonly onOpenCalendar?: (() => void) | undefined;
-}> = ({ filteredCount, publicCount, exportStatus, onExport, onOpenCalendar }) => (
+  readonly supportsCalendarFeeds?: boolean | undefined;
+}> = ({
+  filteredCount,
+  publicCount,
+  exportStatus,
+  onExport,
+  onOpenCalendar,
+  supportsCalendarFeeds = false,
+}) => (
   <>
     <div className={cx(indexStyles, 'index-archive-utility-bar')}>
       <span className={cx(indexStyles, 'index-archive-utility-summary')}>
@@ -92,9 +100,13 @@ const IndexArchiveUtilityBar: React.FC<{
             className={cx(atomStyles, 'ink-link-btn')}
             data-testid="index-subscribe-calendar-btn"
             onClick={onOpenCalendar}
-            title="Subscribe to recurring family birthdays, anniversaries, and memorials in your calendar app"
+            title={
+              supportsCalendarFeeds
+                ? 'Subscribe to recurring family birthdays, anniversaries, and memorials in your calendar app'
+                : 'Export recurring family birthdays, anniversaries, and memorials as an .ics calendar file'
+            }
           >
-            Subscribe to Calendar
+            {supportsCalendarFeeds ? 'Subscribe to Calendar' : 'Export Calendar (.ics)'}
           </button>
         )}
         <button
@@ -361,13 +373,10 @@ export const IndexPage: React.FC = () => {
               publicCount={model.publicPeople.length}
               exportStatus={exportStatus}
               onExport={handleExportFilteredGedcom}
-              onOpenCalendar={
-                dataSource.getCalendarToken
-                  ? () => {
-                      setCalendarOpen(true);
-                    }
-                  : undefined
-              }
+              supportsCalendarFeeds={Boolean(dataSource.getCalendarToken)}
+              onOpenCalendar={() => {
+                setCalendarOpen(true);
+              }}
             />
           </>
         ) : (
