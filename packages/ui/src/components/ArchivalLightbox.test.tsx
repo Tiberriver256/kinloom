@@ -766,7 +766,7 @@ describe('ArchivalLightbox behavioral interactions', () => {
         ruler.dispatchEvent(makePtr('pointerdown', 50));
         ruler.dispatchEvent(makePtr('pointermove', 60)); // zero-height stage in jsdom
       });
-      const stageEl = ruler.parentElement;
+      const stageEl = ruler.closest('[class*="archival-lightbox-stage"]');
       if (stageEl) {
         vi.spyOn(stageEl, 'getBoundingClientRect').mockReturnValue({
           top: 0,
@@ -805,5 +805,115 @@ describe('ArchivalLightbox behavioral interactions', () => {
     act(() => {
       customStageParent?.dispatchEvent(new WheelEvent('wheel', { deltaY: -100, bubbles: true }));
     });
+  });
+
+  it('nudges the Census Reading Ruler via sibling single-pointer buttons without nesting buttons inside role="slider"', () => {
+    container = document.createElement('div');
+    document.body.appendChild(container);
+    root = createRoot(container);
+
+    const scanItems: readonly ArchivalLightboxItem[] = [
+      {
+        id: 'census-scan',
+        url: '/media/census-1880.jpg',
+        alt: '1880 Census sheet',
+        caption: 'Harbor Census 1880',
+        kind: 'record_scan',
+      },
+    ];
+
+    act(() => {
+      root?.render(
+        <ArchivalLightbox items={scanItems} activeIndex={0} onClose={vi.fn()} onChangeIndex={vi.fn()} />
+      );
+    });
+
+    const dialog = container.querySelector('dialog') as HTMLDialogElement;
+    act(() => {
+      dialog.dispatchEvent(new KeyboardEvent('keydown', { key: 'g', bubbles: true }));
+    });
+
+    const ruler = dialog.querySelector<HTMLDivElement>('[role="slider"]');
+    expect(ruler).not.toBeNull();
+    expect(ruler?.textContent).toBe('Reading Ruler');
+    expect(ruler?.getAttribute('aria-valuenow')).toBe('48');
+    // Valid ARIA structure: zero interactive buttons nested inside role="slider"
+    expect(ruler?.querySelector('button')).toBeNull();
+
+    const upBtn = dialog.querySelector<HTMLButtonElement>('button[aria-label="Move ruler up"]');
+    const downBtn = dialog.querySelector<HTMLButtonElement>('button[aria-label="Move ruler down"]');
+    expect(upBtn).not.toBeNull();
+    expect(downBtn).not.toBeNull();
+    expect(upBtn?.disabled).toBe(false);
+    expect(downBtn?.disabled).toBe(false);
+
+    act(() => {
+      upBtn?.click();
+    });
+    expect(ruler?.getAttribute('aria-valuenow')).toBe('45');
+    expect(dialog.querySelector('[aria-live="polite"]')?.textContent).toBe('Reading ruler at 45%');
+
+    act(() => {
+      downBtn?.click();
+    });
+    expect(ruler?.getAttribute('aria-valuenow')).toBe('48');
+    expect(dialog.querySelector('[aria-live="polite"]')?.textContent).toBe('Reading ruler at 48%');
+
+    const stageEl = ruler?.closest('[class*="archival-lightbox-stage"]') as HTMLDivElement | null;
+    const rulerCaptureSpy = vi.fn();
+    const stageCaptureSpy = vi.fn();
+    if (ruler) {
+      ruler.setPointerCapture = rulerCaptureSpy;
+    }
+    if (stageEl) {
+      stageEl.setPointerCapture = stageCaptureSpy;
+    }
+
+    act(() => {
+      dialog.dispatchEvent(new KeyboardEvent('keydown', { key: '+', bubbles: true }));
+    });
+    act(() => {
+      const ptrDown = new MouseEvent('pointerdown', { bubbles: true, clientX: 100, clientY: 100 });
+      Object.defineProperty(ptrDown, 'pointerId', { value: 9 });
+      upBtn?.dispatchEvent(ptrDown);
+    });
+    expect(rulerCaptureSpy).not.toHaveBeenCalled();
+    expect(stageCaptureSpy).not.toHaveBeenCalled();
+
+    act(() => {
+      dialog.dispatchEvent(new KeyboardEvent('keydown', { key: 'i', bubbles: true }));
+      dialog.dispatchEvent(new KeyboardEvent('keydown', { key: 'l', bubbles: true }));
+    });
+    expect(dialog.querySelector<HTMLButtonElement>('button[aria-label="Move ruler up"]')).not.toBeNull();
+    act(() => {
+      dialog.querySelector<HTMLButtonElement>('button[aria-label="Move ruler down"]')?.click();
+    });
+    expect(ruler?.getAttribute('aria-valuenow')).toBe('51');
+
+    for (let i = 0; i < 20; i += 1) {
+      act(() => {
+        dialog.querySelector<HTMLButtonElement>('button[aria-label="Move ruler down"]')?.click();
+      });
+    }
+    expect(ruler?.getAttribute('aria-valuenow')).toBe('92');
+    expect(dialog.querySelector<HTMLButtonElement>('button[aria-label="Move ruler down"]')?.disabled).toBe(
+      true
+    );
+    expect(dialog.querySelector<HTMLButtonElement>('button[aria-label="Move ruler up"]')?.disabled).toBe(
+      false
+    );
+
+    for (let i = 0; i < 35; i += 1) {
+      act(() => {
+        dialog.querySelector<HTMLButtonElement>('button[aria-label="Move ruler up"]')?.click();
+      });
+    }
+    expect(ruler?.getAttribute('aria-valuenow')).toBe('8');
+    expect(dialog.querySelector<HTMLButtonElement>('button[aria-label="Move ruler up"]')?.disabled).toBe(
+      true
+    );
+    expect(dialog.querySelector<HTMLButtonElement>('button[aria-label="Move ruler down"]')?.disabled).toBe(
+      false
+    );
   });
 });

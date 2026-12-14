@@ -1,6 +1,7 @@
 import type React from 'react';
 import { cx } from '../../lib/cx.js';
 import styles from '../ArchivalWallPrintModal.module.css';
+import { CanvasPanControls, type CanvasPanDirection } from '../CanvasPanControls.js';
 import type { WallPrintRenderResult } from './wallPrintExport.js';
 
 export const WALL_PRINT_ZOOM_STEPS: readonly number[] = [1, 1.5, 2.25, 3.25];
@@ -14,6 +15,7 @@ export interface WallPrintStageProps {
   readonly onZoomOut: () => void;
   readonly onZoomIn: () => void;
   readonly onResetZoom: () => void;
+  readonly onPan: (direction: CanvasPanDirection) => void;
   readonly onPointerDown: (e: React.PointerEvent<HTMLDivElement>) => void;
   readonly onPointerMove: (e: React.PointerEvent<HTMLDivElement>) => void;
   readonly onPointerEnd: (e: React.PointerEvent<HTMLDivElement>) => void;
@@ -28,6 +30,7 @@ export const WallPrintStage: React.FC<WallPrintStageProps> = ({
   onZoomOut,
   onZoomIn,
   onResetZoom,
+  onPan,
   onPointerDown,
   onPointerMove,
   onPointerEnd,
@@ -117,6 +120,12 @@ export const WallPrintStage: React.FC<WallPrintStageProps> = ({
             dangerouslySetInnerHTML={{ __html: printResult.svg }}
           />
         </div>
+
+        {zoom > 1 && (
+          <div className={cx(styles, 'wall-print-pan-overlay')}>
+            <CanvasPanControls onPan={onPan} groupLabel="Wall print pan controls" />
+          </div>
+        )}
       </div>
     </section>
   );

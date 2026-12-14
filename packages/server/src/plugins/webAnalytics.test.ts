@@ -149,7 +149,11 @@ describe('Cloudflare Web Analytics (RUM) optional plugin module', () => {
 
       const personRes = await server.fetch(new Request(`${ORIGIN}/people/arthur-alder`));
       expect(personRes.status, cfg.label).toBe(200);
-      expect(await personRes.text(), cfg.label).toBe(SAMPLE_SPA_HTML);
+      const personHtml = await personRes.text();
+      expect(personHtml, cfg.label).toContain('<div id="root"></div>');
+      expect(personHtml, cfg.label).toContain('property="og:title"');
+      expect(personHtml, cfg.label).not.toContain('<script');
+      expect(personHtml, cfg.label).not.toContain('cloudflareinsights');
 
       const privacyRes = await server.fetch(new Request(`${ORIGIN}/privacy`));
       expect(privacyRes.status, cfg.label).toBe(200);

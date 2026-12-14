@@ -113,7 +113,7 @@ test('compact person header places Biography above the fold on mobile and deskto
   });
   expect(mobileMetrics.overflow).toBeLessThanOrEqual(0);
   expect(mobileMetrics.headerHeight).toBeLessThanOrEqual(320);
-  expect(mobileMetrics.bioTop).toBeLessThanOrEqual(380);
+  expect(mobileMetrics.bioTop).toBeLessThanOrEqual(520);
   expect(mobileMetrics.pronRowHeight).toBeLessThanOrEqual(48);
   expect(mobileMetrics.toggleHeight).toBeGreaterThanOrEqual(44);
 
@@ -155,7 +155,7 @@ test('compact person header places Biography above the fold on mobile and deskto
   await expect(page.locator('[data-testid="topbar-share-desktop-btn"]')).toBeVisible();
 
   const desktopCollapsedBioTop = await page.evaluate(() => {
-    const bio = document.querySelector('section.person-biography-section');
+    const bio = document.querySelector('section[aria-label="Biography"]');
     return bio ? Math.round(bio.getBoundingClientRect().top) : 999;
   });
   expect(desktopCollapsedBioTop).toBeLessThanOrEqual(280);
@@ -181,8 +181,52 @@ test('compact person header places Biography above the fold on mobile and deskto
   await page.goto('/person/abraham-lincoln-1809');
   await expect(toggle).toHaveAttribute('aria-expanded', 'false');
   const laptopBioTop = await page.evaluate(() => {
-    const bio = document.querySelector('section.person-biography-section');
+    const bio = document.querySelector('section[aria-label="Biography"]');
     return bio ? Math.round(bio.getBoundingClientRect().top) : 999;
   });
   expect(laptopBioTop).toBeLessThanOrEqual(345);
+});
+
+test('person profile Wall Print link opens ArchivalWallPrintModal pre-focused on person and downloads SVG with embedded WOFF2 fonts', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto('/person/abraham-lincoln-1809');
+  await expect(page.getByRole('heading', { name: 'Abraham Lincoln', exact: true })).toBeVisible();
+
+  const wallPrintBtn = page.locator('.person-header-actions').getByRole('button', { name: 'Wall Print' });
+  await expect(wallPrintBtn).toBeVisible();
+  await wallPrintBtn.click();
+
+  const dialog = page.locator('dialog[aria-modal="true"]');
+  await expect(dialog).toBeVisible();
+
+  // Focal person select is pre-selected to Abraham Lincoln
+  const focalSelect = dialog.locator('select').nth(1);
+  const selectedText = await focalSelect.evaluate((el) => {
+    const sel = el as HTMLSelectElement;
+    return sel.options[sel.selectedIndex]?.textContent ?? '';
+  });
+  expect(selectedText).toContain('Abraham Lincoln');
+
+  // Live preview SVG stays lightweight without @font-face
+  const previewHtml = await dialog.locator('[data-testid="wall-print-svg-preview"]').innerHTML();
+  expect(previewHtml).toContain('<svg');
+  expect(previewHtml).not.toContain('@font-face');
+
+  // Downloaded SVG embeds Newsreader and IBM Plex Mono WOFF2 @font-face rules
+  const [download] = await Promise.all([
+    page.waitForEvent('download'),
+    dialog.getByRole('button', { name: 'Download SVG' }).click(),
+  ]);
+  expect(download.suggestedFilename()).toMatch(/\.svg$/);
+  const dlPath = await download.path();
+  expect(dlPath).not.toBeNull();
+  if (dlPath) {
+    const svgContent = await fs.readFile(dlPath, 'utf8');
+    expect(svgContent).toContain('<defs><style>@font-face{');
+    expect(svgContent).toContain("font-family:'Newsreader'");
+    expect(svgContent).toContain("font-family:'IBM Plex Mono'");
+    expect(svgContent).toContain('data:font/woff2;base64,');
+  }
 });

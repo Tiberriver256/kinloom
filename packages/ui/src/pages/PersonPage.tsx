@@ -1,12 +1,13 @@
 import type { ArchiveBundle, ArchiveEvent, CoPresenceItem, MediaItem, Person } from '@kinloom/core';
 import { findNearestEventForPerson } from '@kinloom/core';
 import type React from 'react';
-import { useCallback } from 'react';
+import { Suspense, useCallback } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { triggerPersonGedcomDownload } from '../browser/download.js';
 import { resolveAssetUrl } from '../components/Atoms.js';
 import { ExplorerTopBar } from '../components/ExplorerTopBar.js';
 import { KinloomFooter } from '../components/KinloomFooter.js';
+import { lazyImport } from '../components/lazyImport.js';
 import { useArchiveData } from '../context/ArchiveDataContext.js';
 import { useArchiveUi } from '../context/ArchiveUiContext.js';
 import { useDocumentTitle } from '../hooks/useDocumentTitle.js';
@@ -41,6 +42,11 @@ import {
   useRecordPersonRecentlyViewed,
 } from './person/usePersonPageState.js';
 import { usePersonTimelineSync } from './person/usePersonTimelineSync.js';
+
+const ArchivalWallPrintModal = lazyImport(async () => {
+  const m = await import('../components/ArchivalWallPrintModal.js');
+  return { default: m.ArchivalWallPrintModal };
+});
 
 function buildPivotPersonUrl(
   bundle: ArchiveBundle,
@@ -236,6 +242,9 @@ export const PersonPage: React.FC = () => {
               ui.openEditDrawer('pronunciation');
             }}
             onExportGedcom={handleExportPersonGedcom}
+            onOpenWallPrint={() => {
+              ui.setWallPrintOpen(true);
+            }}
             onOpenRelativeModal={ui.setRelativeModal}
           />
 
@@ -344,6 +353,21 @@ export const PersonPage: React.FC = () => {
         baseUrl={baseUrl}
         onSetLightbox={ui.setLightbox}
       />
+      {ui.wallPrintOpen && (
+        <Suspense fallback={null}>
+          <ArchivalWallPrintModal
+            open={ui.wallPrintOpen}
+            bundle={bundle}
+            familyName={siteConfig.site.familyName}
+            baseUrl={baseUrl}
+            branches={siteConfig.branches}
+            initialFocalPersonId={person.id}
+            onClose={() => {
+              ui.setWallPrintOpen(false);
+            }}
+          />
+        </Suspense>
+      )}
       <KinloomFooter />
     </div>
   );

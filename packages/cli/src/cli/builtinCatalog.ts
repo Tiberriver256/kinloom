@@ -96,6 +96,22 @@ Options:
   -h, --help           Show this help message`,
   },
   {
+    name: 'prerender-static',
+    category: 'lifecycle',
+    summary: 'Pre-render per-route static HTML shells and 1200x630 Open Graph PNG cards into dist/',
+    help: `Usage: kinloom prerender-static [options]
+
+Options:
+  --dist <dir>               Built static dist directory containing index.html (default: dist)
+  --data <dir>               YAML data directory (default: auto-detect dist/data/archive.json or ./data)
+  --config <path>            Path to kinloom.config.yaml (default: auto-detect ./kinloom.config.yaml or <data>/kinloom.config.yaml)
+  --base-url <path>          Deployment base path (default: VITE_BASE_PATH, site.canonicalUrl path, or /)
+  --canonical-origin <url>   Public origin for absolute og:url and og:image tags (default: VITE_CANONICAL_ORIGIN or site.canonicalUrl)
+  --reference-year <year>    Reference year for living-person cutoff evaluation
+  --json                     Emit structured JSON output
+  -h, --help                 Show this help message`,
+  },
+  {
     name: 'slice-gedcom',
     category: 'lifecycle',
     summary: 'Slice a combined GEDCOM export into deterministic YAML files',

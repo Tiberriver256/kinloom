@@ -457,6 +457,7 @@
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
+  min-height: var(--control-height-min-pointer);
   gap: 2px 8px;
   padding: 2px 0;
   border: none;
@@ -563,7 +564,6 @@
 }
 
 .person-family-disclosure-panel .person-family-chip {
-  padding: 0;
   line-height: 1.35;
 }
 
@@ -596,6 +596,7 @@
 .person-family-chip {
   display: inline-flex;
   align-items: baseline;
+  min-height: var(--control-height-min-pointer);
   gap: 4px;
   padding: 2px 0;
   line-height: 1.5;
@@ -762,28 +763,17 @@
   }
 
   .person-header-utility-row {
-    flex-wrap: nowrap;
+    flex-wrap: wrap;
     align-items: center;
-    justify-content: flex-start;
-    gap: 10px;
-    margin-bottom: 2px;
-    overflow-x: auto;
-    scrollbar-width: none;
-    -webkit-overflow-scrolling: touch;
-    padding-right: 16px;
-    mask-image: linear-gradient(to right, black 88%, transparent 100%);
-    -webkit-mask-image: linear-gradient(to right, black 88%, transparent 100%);
-  }
-
-  .person-header-utility-row::-webkit-scrollbar {
-    display: none;
+    justify-content: space-between;
+    gap: 0 8px;
+    margin-bottom: 0;
   }
 
   .person-breadcrumb {
-    flex-shrink: 0;
-    flex-wrap: nowrap;
+    min-width: 0;
+    max-width: 100%;
     gap: 4px;
-    white-space: nowrap;
   }
 
   .person-breadcrumb a {
@@ -799,7 +789,15 @@
   }
 
   .person-header-top {
-    gap: 4px 10px;
+    gap: 2px 10px;
+  }
+
+  .person-header-identity {
+    row-gap: 2px;
+  }
+
+  .person-header-identity :global(.person-pronunciation-row) {
+    margin: 0;
   }
 
   .person-header-dates {
@@ -811,28 +809,28 @@
   }
 
   .person-header-actions {
-    flex-shrink: 0;
-    flex-wrap: nowrap;
-    gap: 10px;
+    flex-wrap: wrap;
+    gap: 0 8px;
+    min-width: 0;
+    max-width: 100%;
     width: auto;
-    margin-left: auto;
   }
 
   .person-header-actions :global(.ink-link-btn) {
-    flex-shrink: 0;
     display: inline-flex;
     align-items: center;
     min-height: var(--control-height-touch);
-    padding: 4px 2px;
+    padding: 4px 0;
     font-size: var(--text-xs);
     white-space: nowrap;
   }
 
   .person-header-actions :global(.pill-btn) {
-    flex-shrink: 0;
     display: inline-flex;
     align-items: center;
     min-height: var(--control-height-touch);
+    padding-inline: 8px;
+    font-size: var(--text-xs);
     white-space: nowrap;
   }
 
@@ -881,7 +879,7 @@
   }
 
   .person-family-disclosure {
-    margin-top: 2px;
+    margin-top: 0;
   }
 
   .person-family-disclosure-toggle {
@@ -997,86 +995,21 @@
     overflow-wrap: break-word;
   }
 
-  .person-header-identity:global(.has-portrait) {
-    grid-template-columns: auto minmax(0, 1fr) auto;
-    column-gap: 10px;
-  }
-
   .person-header-identity:global(.has-portrait) .person-portrait-btn,
   .person-header-identity:global(.has-portrait) .person-portrait-slot {
-    grid-column: 1;
     grid-row: 1 / span 2;
     align-self: start;
   }
 
-  .person-header-identity:global(.has-portrait) .person-header-title {
+  .person-header-identity:global(.has-portrait) .person-header-dates {
     grid-column: 2;
-    grid-row: 1;
-    align-self: center;
-  }
-
-  .person-header-identity:global(.has-portrait):has(:global(.pronunciation-edit-link)) .person-header-title {
-    grid-column: 2 / -1;
+    grid-row: 2;
   }
 
   .person-header-identity:global(.has-portrait) :global(.person-pronunciation-row) {
-    grid-column: 3;
-    grid-row: 1;
-    align-self: center;
-    width: auto;
-    margin: 0;
-    flex-wrap: nowrap;
-    gap: 4px;
-  }
-
-  .person-header-identity:global(.has-portrait)
-    :global(.person-pronunciation-row)
-    :global(.pronunciation-badge),
-  .person-header-identity:global(.has-portrait)
-    :global(.person-pronunciation-row)
-    :global(.pronunciation-primary-row) {
-    width: auto;
-  }
-
-  .person-header-identity:global(.has-portrait)
-    :global(.person-pronunciation-row)
-    :global(.pronunciation-badge):not(:global(.is-details-open))
-    :global(.pronunciation-guide),
-  .person-header-identity:global(.has-portrait)
-    :global(.person-pronunciation-row)
-    :global(.pronunciation-badge):not(:global(.is-details-open))
-    :global(.pronunciation-lang),
-  .person-header-identity:global(.has-portrait)
-    :global(.person-pronunciation-row)
-    :global(.pronunciation-badge):not(:global(.is-details-open))
-    :global(.pronunciation-prefix) {
-    display: none;
-  }
-
-  .person-header-identity:global(.has-portrait)
-    :global(.person-pronunciation-row):has(:global(.is-details-open)),
-  .person-header-identity:global(.has-portrait)
-    :global(.person-pronunciation-row):has(:global(.pronunciation-edit-link)) {
     grid-column: 1 / -1;
     grid-row: 3;
     width: 100%;
-    margin-top: 4px;
-    flex-wrap: wrap;
-  }
-
-  .person-header-identity:global(.has-portrait)
-    :global(.person-pronunciation-row)
-    :global(.pronunciation-badge):global(.is-details-open),
-  .person-header-identity:global(.has-portrait)
-    :global(.person-pronunciation-row)
-    :global(.pronunciation-badge):global(.is-details-open)
-    :global(.pronunciation-primary-row) {
-    width: 100%;
-  }
-
-  .person-header-identity:global(.has-portrait) .person-header-dates {
-    grid-column: 2 / -1;
-    grid-row: 2;
   }
 }
 

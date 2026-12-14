@@ -24,6 +24,10 @@ export interface D1SchemaCapabilities {
   stewardReviews?: boolean | undefined;
   /** Migration 0012_magic_link_next_path.sql (`magic_links.next_path` column). */
   magicLinksNextPath?: boolean | undefined;
+  /** Migration 0015_media_url_references.sql (`media_url_references` table exists and backfill is complete). */
+  mediaUrlReferences?: boolean | undefined;
+  /** Migration 0015_media_url_references.sql (`media_url_references` table exists for atomic write-side inserts). */
+  mediaUrlReferencesTable?: boolean | undefined;
 }
 
 export type D1SchemaCapabilityKey = keyof D1SchemaCapabilities;

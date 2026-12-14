@@ -93,9 +93,11 @@ export type {
   ArchivalFilterBarProps,
   ArchivalOverlayProps,
   ArchivalTabItem,
+  ArchivalTabPanelProps,
   ArchivalTabsProps,
   ArchivalTagPillProps,
   ArchivalToastProps,
+  ArchivalToggleButtonProps,
 } from './components/ArchivalPrimitives.js';
 export {
   ArchivalCardGrid,
@@ -103,9 +105,13 @@ export {
   ArchivalEmptyState,
   ArchivalFilterBar,
   ArchivalModal,
+  ArchivalTabPanel,
   ArchivalTabs,
   ArchivalTagPill,
   ArchivalToast,
+  ArchivalToggleButton,
+  getArchivalTabId,
+  getArchivalTabPanelId,
 } from './components/ArchivalPrimitives.js';
 export type {
   ArchivalImageProps,
@@ -126,6 +132,8 @@ export {
   ScopeGlyph,
   SourceCitationTag,
 } from './components/Atoms.js';
+export type { AudioScrubBarProps } from './components/AudioScrubBar.js';
+export { AudioScrubBar } from './components/AudioScrubBar.js';
 export { BlankScreenWatchdog } from './components/BlankScreenWatchdog.js';
 export type {
   CitationPopoverProps,
@@ -293,6 +301,8 @@ export * from './lib/archivalTreeModel.js';
 export * from './lib/bookBackendModel.js';
 export * from './lib/bookPublishingModel.js';
 export * from './lib/coreTutorialChapters.js';
+export type { AudioScrubUnit, FormatAudioScrubValueTextOptions } from './lib/formatDuration.js';
+export { formatAudioScrubValueText, formatSpokenDurationSeconds } from './lib/formatDuration.js';
 export * from './lib/lightboxModel.js';
 export * from './lib/observabilityStatsModel.js';
 export * from './lib/onboardingModel.js';

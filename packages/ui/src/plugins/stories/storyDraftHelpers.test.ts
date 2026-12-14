@@ -12,6 +12,7 @@ import {
   splitStoryProseParagraphs,
   storyToEditorDraft,
   validateStoryEditorDraft,
+  validateStoryEditorDraftFields,
 } from './storyDraftHelpers.js';
 
 function makeDocumentaryStory(): DocumentaryStory {
@@ -175,6 +176,22 @@ describe('storyDraftHelpers', () => {
       })
     ).toBe('Enter narrative prose for chapter 1.');
     expect(validateStoryEditorDraft(docDraft)).toBeNull();
+    expect(
+      validateStoryEditorDraftFields({
+        title: 'A',
+        summary: ' ',
+        beats: [
+          { ...docDraft.beats[0]!, title: '', prose: '   ' },
+          { ...docDraft.beats[1]!, title: 'Valid', prose: '' },
+        ],
+      })
+    ).toEqual({
+      title: 'Enter a story title of at least 2 characters.',
+      summary: 'Enter a short editorial summary for the story.',
+      'beat.0.title': 'Enter a heading for chapter 1.',
+      'beat.0.prose': 'Enter narrative prose for chapter 1.',
+      'beat.1.prose': 'Enter narrative prose for chapter 2.',
+    });
 
     // Documentary apply preserves unedited beats when draft omits a beat ID
     const updatedDoc = applyStoryEditorDraft(doc, {

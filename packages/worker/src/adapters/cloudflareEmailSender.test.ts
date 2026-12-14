@@ -66,6 +66,7 @@ describe('CloudflareEmailSender.sendEmail and RFC 2047 encoding', () => {
       binding,
       fromEmail: 'digest@alder.example.test',
     });
+    expect(sender.configured).toBe(true);
 
     const result = await sender.sendEmail({
       to: 'cousin@example.test',
@@ -114,6 +115,7 @@ describe('CloudflareEmailSender.sendEmail and RFC 2047 encoding', () => {
     expect('headers' in bare).toBe(false);
 
     const unconfigured = new CloudflareEmailSender();
+    expect(unconfigured.configured).toBe(false);
     await expect(
       unconfigured.sendEmail({
         to: 'reader@example.test',

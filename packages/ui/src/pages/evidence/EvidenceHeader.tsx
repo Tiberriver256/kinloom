@@ -1,7 +1,6 @@
 import type React from 'react';
 import atomStyles from '../../components/Atoms.module.css';
 import { ExplorerTopBar } from '../../components/ExplorerTopBar.js';
-import { SharePageButton } from '../../components/SharePageButton.js';
 import { handleTablistKeyDown } from '../../hooks/keyboardNav.js';
 import { cx, joinClasses } from '../../lib/cx.js';
 import { KINLOOM_VOCABULARY } from '../../lib/vocabulary.js';
@@ -36,7 +35,6 @@ export interface EvidenceBannerProps {
   readonly linkedRecordScanCount: number;
   readonly mediaCount: number;
   readonly unverifiedCount: number;
-  readonly activeTabLabel?: string | undefined;
   readonly legendTrigger?: React.ReactNode;
 }
 
@@ -46,7 +44,6 @@ export const EvidenceBanner: React.FC<EvidenceBannerProps> = ({
   linkedRecordScanCount,
   mediaCount,
   unverifiedCount,
-  activeTabLabel,
   legendTrigger,
 }) => (
   <section className={joinClasses(cx(layoutStyles, 'wire-banner'), cx(evidenceStyles, 'evidence-banner'))}>
@@ -57,16 +54,6 @@ export const EvidenceBanner: React.FC<EvidenceBannerProps> = ({
       </p>
     </div>
     <div className={cx(evidenceStyles, 'evidence-banner-side')}>
-      <div className={cx(evidenceStyles, 'evidence-banner-actions print-hide')}>
-        <SharePageButton
-          pageTitle={
-            activeTabLabel
-              ? `${KINLOOM_VOCABULARY.evidence.heading} — ${activeTabLabel}`
-              : KINLOOM_VOCABULARY.evidence.heading
-          }
-          className={cx(controlStyles, 'pill-btn')}
-        />
-      </div>
       <div
         className={joinClasses(
           cx(atomStyles, 'folio-metrics'),

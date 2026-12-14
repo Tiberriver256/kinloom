@@ -39,6 +39,7 @@ export interface PersonProfileHeaderProps {
   readonly onOpenPortraitLightbox: () => void;
   readonly onEditPronunciation: () => void;
   readonly onExportGedcom?: () => void;
+  readonly onOpenWallPrint?: () => void;
   readonly onOpenRelativeModal: (ctx: RelativeCreateContext) => void;
 }
 
@@ -60,6 +61,59 @@ function resolveHeaderLifespanText(person: Person, isRedactedPerson: boolean): s
 
 const EMPTY_NAMESAKES: readonly Person[] = [];
 
+const PersonHeaderActions: React.FC<{
+  readonly person: Person;
+  readonly isRedactedPerson: boolean;
+  readonly routePlaceCount: number;
+  readonly showShareButton: boolean;
+  readonly shareButtonMobileOnly: boolean;
+  readonly onOpenWallPrint?: (() => void) | undefined;
+}> = ({
+  person,
+  isRedactedPerson,
+  routePlaceCount,
+  showShareButton,
+  shareButtonMobileOnly,
+  onOpenWallPrint,
+}) => {
+  const showWallPrint = !person.is_living && !isRedactedPerson && Boolean(onOpenWallPrint);
+
+  return (
+    <div className={cx(personStyles, 'person-header-actions print-hide')}>
+      {!isRedactedPerson && (
+        <>
+          <Link to={`/tree?focus=${person.slug}`} className={cx(atomStyles, 'ink-link-btn')}>
+            In Tree
+          </Link>
+          <Link to={`/kinship?from=${person.slug}`} className={cx(atomStyles, 'ink-link-btn')}>
+            Trace Kinship
+          </Link>
+        </>
+      )}
+      {routePlaceCount > 1 && (
+        <Link to={`/map?person=${person.slug}`} className={cx(atomStyles, 'ink-link-btn')}>
+          Their route
+        </Link>
+      )}
+      {showWallPrint && (
+        <button type="button" className={cx(atomStyles, 'ink-link-btn')} onClick={onOpenWallPrint}>
+          Wall Print
+        </button>
+      )}
+      {showShareButton && (
+        <SharePageButton
+          pageTitle={person.full_name}
+          isLiving={person.is_living || isRedactedPerson}
+          className={joinClasses(
+            cx(controlStyles, 'pill-btn'),
+            shareButtonMobileOnly ? cx(personStyles, 'person-header-share-mobile-only') : ''
+          )}
+        />
+      )}
+    </div>
+  );
+};
+
 export const PersonProfileHeader: React.FC<PersonProfileHeaderProps> = ({
   person,
   portraitUrl,
@@ -77,6 +131,7 @@ export const PersonProfileHeader: React.FC<PersonProfileHeaderProps> = ({
   namesakes = EMPTY_NAMESAKES,
   onOpenPortraitLightbox,
   onEditPronunciation,
+  onOpenWallPrint,
   onOpenRelativeModal,
 }) => {
   const isRedactedPerson = isRedactedLivingPlaceholder(person);
@@ -101,33 +156,14 @@ export const PersonProfileHeader: React.FC<PersonProfileHeaderProps> = ({
           <span aria-hidden="true">/</span>
           <span aria-current="page">{person.full_name}</span>
         </nav>
-        <div className={cx(personStyles, 'person-header-actions print-hide')}>
-          {!isRedactedPerson && (
-            <>
-              <Link to={`/tree?focus=${person.slug}`} className={cx(atomStyles, 'ink-link-btn')}>
-                In Tree
-              </Link>
-              <Link to={`/kinship?from=${person.slug}`} className={cx(atomStyles, 'ink-link-btn')}>
-                Trace Kinship
-              </Link>
-            </>
-          )}
-          {routePlaceCount > 1 && (
-            <Link to={`/map?person=${person.slug}`} className={cx(atomStyles, 'ink-link-btn')}>
-              Their route
-            </Link>
-          )}
-          {showShareButton && (
-            <SharePageButton
-              pageTitle={person.full_name}
-              isLiving={person.is_living || isRedactedPerson}
-              className={joinClasses(
-                cx(controlStyles, 'pill-btn'),
-                shareButtonMobileOnly ? cx(personStyles, 'person-header-share-mobile-only') : ''
-              )}
-            />
-          )}
-        </div>
+        <PersonHeaderActions
+          person={person}
+          isRedactedPerson={isRedactedPerson}
+          routePlaceCount={routePlaceCount}
+          showShareButton={showShareButton}
+          shareButtonMobileOnly={shareButtonMobileOnly}
+          onOpenWallPrint={onOpenWallPrint}
+        />
       </div>
 
       <div className={cx(personStyles, 'person-header-top')}>

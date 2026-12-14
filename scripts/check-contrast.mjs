@@ -4,6 +4,7 @@ import { pathToFileURL } from 'node:url';
 
 const TOKENS_PATH = path.resolve(import.meta.dirname, '../packages/tokens/tokens.json');
 const CSS_PATH = path.resolve(import.meta.dirname, '../packages/tokens/kinloom.css');
+const UI_SRC_DIR = path.resolve(import.meta.dirname, '../packages/ui/src');
 
 // Published APCA 0.0.98G-4g-base-W3 constants (synced with packages/cli/src/commands/ops/design-audit/apca.ts)
 const APCA_MAIN_TRC = 2.4;
@@ -54,6 +55,8 @@ export const CONTRAST_PAIRS = [
   ['badge-cited-fg', 'badge-cited-bg', 7.0],
   ['border-control', 'surface-canvas', 3.0],
   ['border-control', 'surface-card', 3.0],
+  ['border-control', 'surface-subtle', 3.0],
+  ['border-control', 'surface-linen', 3.0],
   ['jump-active-fg', 'surface-canvas', 7.0],
   ['jump-active-fg', 'surface-subtle', 7.0],
   ['text-primary', 'surface-subtle', 7.0],
@@ -187,7 +190,132 @@ function extractRuleBlock(cssText, headerPattern) {
   return null;
 }
 
-export function runContrastAudit({ tokensPath = TOKENS_PATH, cssPath = CSS_PATH } = {}) {
+const INTERACTIVE_FILTER_SELECTOR_RE =
+  /(?:^|[\s>+~,(])(?:select|input)(?:$|[.#:[\s>+~)])|\.[a-z0-9-]*(?:-(?:select|search-input|filter-btn|filters-toggle-btn|filters-sheet-close|view-segmented|route-mode|anchor-control))\b/i;
+
+const FILTER_PILL_CONTAINER_RE =
+  /(?:person-header-actions|index-filter-actions|ink-filter-bar|empty-state-notice-action|places-section-expand-row)/i;
+
+function stripCssComments(cssText) {
+  let out = '';
+  let pos = 0;
+  while (pos < cssText.length) {
+    const start = cssText.indexOf('/*', pos);
+    if (start === -1) {
+      out += cssText.slice(pos);
+      break;
+    }
+    out += cssText.slice(pos, start);
+    const end = cssText.indexOf('*/', start + 2);
+    if (end === -1) {
+      break;
+    }
+    pos = end + 2;
+  }
+  return out;
+}
+
+function isInteractiveFilterSelector(selector) {
+  if (INTERACTIVE_FILTER_SELECTOR_RE.test(selector)) {
+    return true;
+  }
+  return selector.includes('.pill-btn') && FILTER_PILL_CONTAINER_RE.test(selector);
+}
+
+function hasDecorativeControlBorder(body) {
+  for (const rawDecl of body.split(';')) {
+    const colon = rawDecl.indexOf(':');
+    if (colon === -1) {
+      continue;
+    }
+    const prop = rawDecl.slice(0, colon).trim().toLowerCase();
+    if (prop !== 'border' && prop !== 'border-color') {
+      continue;
+    }
+    const value = rawDecl.slice(colon + 1);
+    if (value.includes('var(--border-decorative)')) {
+      return true;
+    }
+  }
+  return false;
+}
+
+export function findInteractiveFilterDecorativeBorderViolations(cssText, fileLabel) {
+  const cleaned = stripCssComments(cssText);
+  const violations = [];
+
+  function walkBlock(startIndex, endIndex) {
+    let i = startIndex;
+    while (i < endIndex) {
+      const open = cleaned.indexOf('{', i);
+      if (open === -1 || open >= endIndex) {
+        break;
+      }
+      const header = cleaned.slice(i, open).trim();
+      let depth = 1;
+      let j = open + 1;
+      while (j < endIndex && depth > 0) {
+        if (cleaned[j] === '{') {
+          depth += 1;
+        } else if (cleaned[j] === '}') {
+          depth -= 1;
+        }
+        j += 1;
+      }
+      const bodyStart = open + 1;
+      const bodyEnd = j - 1;
+      if (header.startsWith('@media') || header.startsWith('@supports')) {
+        walkBlock(bodyStart, bodyEnd);
+      } else if (!header.startsWith('@')) {
+        const body = cleaned.slice(bodyStart, bodyEnd);
+        if (hasDecorativeControlBorder(body)) {
+          const matchingSelectors = header
+            .split(',')
+            .map((sel) => sel.trim().replace(/\s+/g, ' '))
+            .filter((sel) => sel.length > 0 && isInteractiveFilterSelector(sel));
+          if (matchingSelectors.length > 0) {
+            violations.push(
+              `${fileLabel}: interactive filter control "${matchingSelectors.join(', ')}" uses --border-decorative instead of --border-control`
+            );
+          }
+        }
+      }
+      i = j;
+    }
+  }
+
+  walkBlock(0, cleaned.length);
+  return violations;
+}
+
+function collectModuleCssFiles(dir, out = []) {
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    const fullPath = path.join(dir, entry.name);
+    if (entry.isDirectory()) {
+      collectModuleCssFiles(fullPath, out);
+    } else if (entry.name.endsWith('.module.css')) {
+      out.push(fullPath);
+    }
+  }
+  return out.sort();
+}
+
+export function auditInteractiveFilterControlBorders({ uiSrcDir = UI_SRC_DIR } = {}) {
+  const repoRoot = path.resolve(import.meta.dirname, '..');
+  const violations = [];
+  for (const filePath of collectModuleCssFiles(uiSrcDir)) {
+    const cssText = fs.readFileSync(filePath, 'utf8');
+    const relPath = path.relative(repoRoot, filePath);
+    violations.push(...findInteractiveFilterDecorativeBorderViolations(cssText, relPath));
+  }
+  return violations;
+}
+
+export function runContrastAudit({
+  tokensPath = TOKENS_PATH,
+  cssPath = CSS_PATH,
+  uiSrcDir = UI_SRC_DIR,
+} = {}) {
   const tokens = JSON.parse(fs.readFileSync(tokensPath, 'utf8'));
   const cssText = fs.readFileSync(cssPath, 'utf8');
 
@@ -262,15 +390,21 @@ export function runContrastAudit({ tokensPath = TOKENS_PATH, cssPath = CSS_PATH 
     }
   }
 
+  const filterBorderViolations = auditInteractiveFilterControlBorders({ uiSrcDir });
   const failedPairs = results.filter((item) => !item.ok);
   const failedApca = apcaResults.filter((item) => !item.ok);
   return {
-    ok: failedPairs.length === 0 && failedApca.length === 0 && cssMismatches.length === 0,
+    ok:
+      failedPairs.length === 0 &&
+      failedApca.length === 0 &&
+      cssMismatches.length === 0 &&
+      filterBorderViolations.length === 0,
     results,
     apcaResults,
     failedPairs,
     failedApca,
     cssMismatches,
+    filterBorderViolations,
   };
 }
 
@@ -290,11 +424,14 @@ function main() {
   for (const mismatch of audit.cssMismatches) {
     console.error(`FAIL [css-parity] ${mismatch}`);
   }
+  for (const violation of audit.filterBorderViolations) {
+    console.error(`FAIL [filter-border] ${violation}`);
+  }
   if (!audit.ok) {
     process.exit(1);
   }
   console.log(
-    `All ${audit.results.length} Kinloom WCAG contrast checks (${CONTRAST_PAIRS.length} light + ${CONTRAST_PAIRS.length} dark), ${audit.apcaResults.length} APCA checks, and kinloom.css parity checks passed.`
+    `All ${audit.results.length} Kinloom WCAG contrast checks (${CONTRAST_PAIRS.length} light + ${CONTRAST_PAIRS.length} dark), ${audit.apcaResults.length} APCA checks, kinloom.css parity checks, and interactive filter control border checks passed.`
   );
 }
 

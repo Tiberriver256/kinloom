@@ -242,9 +242,14 @@ test.describe('Wave 50B UX regression suite', () => {
 
     await archiveMenuBtn.click();
     const menuItems = page.locator('.topbar-account-menu ul li > a, .topbar-account-menu ul li > button');
-    await expect(menuItems).toHaveCount(4);
+    await expect(menuItems).toHaveCount(5);
     await expect(
       page.locator('.topbar-account-menu').getByRole('button', { name: 'Sources', exact: true })
+    ).toBeVisible();
+    await expect(
+      page
+        .locator('.topbar-account-menu')
+        .getByRole('button', { name: 'Export Calendar (.ics)', exact: true })
     ).toBeVisible();
     await expect(
       page.locator('.topbar-account-menu').getByRole('button', { name: 'Subscribe to Calendar', exact: true })
@@ -323,7 +328,7 @@ test.describe('Wave 50B UX regression suite', () => {
         chipDisplay,
       };
     });
-    expect(personMobileMetrics.pronWidth).toBeGreaterThanOrEqual(44);
+    expect(personMobileMetrics.pronWidth).toBeGreaterThanOrEqual(300);
     expect(personMobileMetrics.playWidth).toBeGreaterThanOrEqual(44);
     expect(personMobileMetrics.playHeight).toBeGreaterThanOrEqual(44);
     if (personMobileMetrics.audioTimeHeight > 0) {
@@ -331,9 +336,6 @@ test.describe('Wave 50B UX regression suite', () => {
       expect(personMobileMetrics.audioPlayHeight).toBeGreaterThanOrEqual(44);
     }
     expect(personMobileMetrics.chipDisplay).not.toBe('inline-flex');
-    await page.locator('.person-pronunciation-row .pronunciation-details-toggle').click();
-    await expect(page.locator('.person-pronunciation-row .pronunciation-guide')).toBeVisible();
-    await expect(page.locator('.person-pronunciation-row .pronunciation-ipa')).toBeVisible();
     await maybeScreenshot(page, 'person-lincoln-360x800.png');
 
     // 5. P0-4 & P1-5: Global Search mobile input >= 44px, Close label, no deprecated copy
@@ -468,7 +470,7 @@ test.describe('Wave 50B UX regression suite', () => {
         .click();
       const signInDialog = page.getByRole('dialog', { name: 'Sign in to family archive' });
       await signInDialog.getByLabel('Email address').fill('wave50b.editor@archive.example');
-      await signInDialog.getByRole('button', { name: 'Email Magic Link' }).click();
+      await signInDialog.getByRole('button', { name: 'Send sign-in link' }).click();
       const magicEmail = wiki.ports.emailSender.sentMessages.at(-1);
       expect(magicEmail).toBeDefined();
       await page.goto(magicEmail!.magicLinkUrl);

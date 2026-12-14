@@ -50,10 +50,12 @@ export function getFocusableElements(container: HTMLElement): HTMLElement[] {
   return result;
 }
 
-export interface UseDialogFocusTrapOptions {
+export interface UseDialogFocusTrapOptions<T extends HTMLElement = HTMLDialogElement> {
   readonly open: boolean;
   readonly onClose: () => void;
   readonly initialFocusRef?: React.RefObject<HTMLElement | null>;
+  readonly containerRef?: React.RefObject<T | null> | undefined;
+  readonly shouldRestoreFocus?: (() => boolean) | undefined;
 }
 
 /**
@@ -65,12 +67,17 @@ export function useDialogFocusTrap<T extends HTMLElement = HTMLDialogElement>({
   open,
   onClose,
   initialFocusRef,
-}: UseDialogFocusTrapOptions): React.RefObject<T | null> {
-  const containerRef = useRef<T | null>(null);
+  containerRef: externalContainerRef,
+  shouldRestoreFocus,
+}: UseDialogFocusTrapOptions<T>): React.RefObject<T | null> {
+  const internalContainerRef = useRef<T | null>(null);
+  const containerRef = externalContainerRef ?? internalContainerRef;
   const onCloseRef = useRef(onClose);
+  const shouldRestoreFocusRef = useRef(shouldRestoreFocus);
   useIsomorphicLayoutEffect(() => {
     onCloseRef.current = onClose;
-  }, [onClose]);
+    shouldRestoreFocusRef.current = shouldRestoreFocus;
+  }, [onClose, shouldRestoreFocus]);
 
   useIsomorphicLayoutEffect(() => {
     if (!open || typeof document === 'undefined' || typeof window === 'undefined') {
@@ -147,6 +154,9 @@ export function useDialogFocusTrap<T extends HTMLElement = HTMLDialogElement>({
       if (stackIdx !== -1) {
         activeDialogStack.splice(stackIdx, 1);
       }
+      if (shouldRestoreFocusRef.current && !shouldRestoreFocusRef.current()) {
+        return;
+      }
       if (previousFocus && previousFocus !== document.body && previousFocus.isConnected) {
         previousFocus.focus({ preventScroll: true });
       } else {
@@ -160,7 +170,7 @@ export function useDialogFocusTrap<T extends HTMLElement = HTMLDialogElement>({
         }
       }
     };
-  }, [open, initialFocusRef]);
+  }, [open, initialFocusRef, containerRef]);
 
   return containerRef;
 }

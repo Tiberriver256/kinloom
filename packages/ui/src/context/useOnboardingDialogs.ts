@@ -115,9 +115,10 @@ export function useOnboardingDialogs({
     (options?: CloseTutorialOptions): void => {
       setTutorialModalOpen(false);
       const shouldSuppress =
-        Boolean(options?.suppressAutoOpen) ||
-        tutorialAutoOpenedRef.current ||
-        (firstLoginPendingRef.current && stateRef.current.tutorial_modal_dismissed_at === null);
+        options?.suppressAutoOpen !== undefined
+          ? options.suppressAutoOpen
+          : tutorialAutoOpenedRef.current ||
+            (firstLoginPendingRef.current && stateRef.current.tutorial_modal_dismissed_at === null);
       tutorialAutoOpenedRef.current = false;
       setTutorialAutoOpened(false);
       if (

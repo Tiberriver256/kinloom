@@ -4,13 +4,23 @@
 .time-page {
   max-width: 1180px;
   margin: 0 auto;
-  padding: 8px 26px 56px;
+  padding: 2px 26px 56px;
 }
 
 .time-folio-header {
   border-bottom: none;
   padding-bottom: 0;
-  margin-bottom: 4px;
+  margin-bottom: 0;
+}
+
+.time-folio-header :global(.folio-title) {
+  font-size: var(--text-2xl);
+  margin: 0;
+  line-height: 1.1;
+}
+
+.time-folio-header :global(.folio-lead) {
+  line-height: 1.3;
 }
 
 .time-header-top {
@@ -18,7 +28,7 @@
   flex-wrap: wrap;
   justify-content: space-between;
   align-items: flex-end;
-  gap: 4px 16px;
+  gap: 2px 14px;
   margin-bottom: 0;
 }
 
@@ -26,7 +36,7 @@
   display: inline-flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 8px 12px;
+  gap: 4px 10px;
 }
 
 .time-header-summary {
@@ -54,7 +64,7 @@
 
 .handwritten-year-hero {
   font-family: var(--font-hand);
-  font-size: var(--text-4xl);
+  font-size: var(--text-3xl);
   font-weight: 700;
   color: var(--radar-copresence);
   line-height: 0.95;
@@ -421,11 +431,11 @@
 
 @media (max-width: 768px) {
   .time-page {
-    padding: 12px 16px 40px;
+    padding: 8px 16px 40px;
   }
 
   .time-folio-header {
-    padding-bottom: 4px;
+    padding-bottom: 2px;
     margin-bottom: 0;
   }
 

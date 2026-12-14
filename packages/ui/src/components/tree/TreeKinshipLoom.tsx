@@ -1,7 +1,8 @@
 import type { Person } from '@kinloom/core';
 import type React from 'react';
-import { useCallback, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { cx } from '../../lib/cx.js';
+import type { KinshipLoomLabelPlacement } from '../../lib/tree/kinshipLoomModel.js';
 import {
   computeKinshipLoomLabelPlacements,
   computeKinshipLoomLayout,
@@ -76,6 +77,25 @@ export const TreeKinshipLoom: React.FC<TreeKinshipLoomProps> = ({
   const scrollWrapRef = useRef<HTMLDivElement | null>(null);
   const svgRef = useRef<SVGSVGElement | null>(null);
   const pointerInteractionRef = useRef<boolean>(false);
+  const labelPlacementsRef = useRef<ReadonlyMap<string, KinshipLoomLabelPlacement>>(new Map());
+
+  useEffect(() => {
+    if (typeof window === 'undefined') {
+      return undefined;
+    }
+    const onGlobalKeyDown = (e: KeyboardEvent): void => {
+      if (e.key === 'Tab' || e.key.startsWith('Arrow') || e.key === 'Home' || e.key === 'End') {
+        pointerInteractionRef.current = false;
+      }
+    };
+    window.addEventListener('keydown', onGlobalKeyDown, true);
+    return (): void => {
+      window.removeEventListener('keydown', onGlobalKeyDown, true);
+    };
+  }, []);
+
+  const hoveredPersonId = hoverPreview?.selectionKey === selectedPersonId ? hoverPreview.personId : null;
+  const focusedPersonId = focusPreview?.selectionKey === selectedPersonId ? focusPreview.personId : null;
 
   const initialCompact = getIsCompactLoomViewport();
   const baseLayout = useMemo(
@@ -89,6 +109,8 @@ export const TreeKinshipLoom: React.FC<TreeKinshipLoomProps> = ({
   const viewport = useKinshipLoomViewport({
     layout: baseLayout,
     selectedPersonId,
+    focusedPersonId,
+    labelPlacementsRef,
     scrollWrapRef,
     svgRef,
   });
@@ -101,8 +123,6 @@ export const TreeKinshipLoom: React.FC<TreeKinshipLoomProps> = ({
     [model, viewport.isCompactViewport]
   );
 
-  const hoveredPersonId = hoverPreview?.selectionKey === selectedPersonId ? hoverPreview.personId : null;
-  const focusedPersonId = focusPreview?.selectionKey === selectedPersonId ? focusPreview.personId : null;
   const activeTraceId = focusedPersonId ?? hoveredPersonId ?? selectedPersonId;
   const spotlight = useMemo(() => computeKinshipLoomSpotlight(model, activeTraceId), [model, activeTraceId]);
   const nodeById = useMemo(() => new Map(layout.nodes.map((n) => [n.person.id, n])), [layout.nodes]);
@@ -144,6 +164,10 @@ export const TreeKinshipLoom: React.FC<TreeKinshipLoomProps> = ({
       isSingleRestingFocal: spotlight === null && focalPersonId !== null && visibleLabelIds.size === 1,
     });
   }, [layout.nodes, visibleLabelIds, layout.width, layout.height, focalPersonId, spotlight]);
+
+  useLayoutEffect(() => {
+    labelPlacementsRef.current = labelPlacements;
+  }, [labelPlacements]);
 
   const registerNodeRef = useCallback((index: number, el: SVGGElement | null): void => {
     nodeRefs.current[index] = el;
@@ -256,6 +280,7 @@ export const TreeKinshipLoom: React.FC<TreeKinshipLoomProps> = ({
           svgStyle={viewport.svgStyle}
           spotlight={spotlight}
           selectedPersonId={selectedPersonId}
+          keyboardFocusedPersonId={focusedPersonId}
           activeTraceId={activeTraceId}
           focalPersonId={focalPersonId}
           visibleLabelIds={visibleLabelIds}

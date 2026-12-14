@@ -116,7 +116,7 @@ describe('ObservabilityStatsPanel URL sync, standalone mode, and PageVisitBadge 
     const probe = () => c.querySelector('[data-testid="obs-search-probe"]')?.textContent ?? '';
     expect(probe()).toContain('obsWin=7d');
     expect(probe()).toContain('obsCat=places');
-    expect(c.textContent).toContain('Standalone server counter');
+    expect(c.textContent).toContain('Built-in visit counter');
 
     await act(async () => {
       [...c.querySelectorAll('button')].find((b) => b.textContent === 'Ancestors')?.click();

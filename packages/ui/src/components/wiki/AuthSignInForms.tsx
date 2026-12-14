@@ -115,7 +115,7 @@ export const AuthEmailRequestForm: React.FC<AuthEmailRequestFormProps> = ({
           )}
           disabled={sending}
         >
-          {sending ? 'Sending link…' : 'Email Magic Link'}
+          {sending ? 'Sending link…' : 'Send sign-in link'}
         </button>
       </div>
     </form>

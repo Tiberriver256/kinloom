@@ -13,7 +13,7 @@
   z-index: 20;
   container-type: scroll-state;
   container-name: directory-jump-strip;
-  margin: 0 -4px 8px;
+  margin: 0 -4px 4px;
   padding: 0 4px;
   background: var(--surface-canvas);
   border-bottom: 1px solid transparent;
@@ -45,7 +45,7 @@
   overflow-x: auto;
   scrollbar-width: none;
   scroll-padding-inline: var(--jump-fade-size);
-  padding: 7px 0;
+  padding: 4px 0;
   border-top: 1px solid var(--border-decorative);
   border-bottom: 1px solid var(--border-decorative);
   background: var(--surface-canvas);
@@ -217,7 +217,7 @@
 
 @media (max-width: 768px) {
   .jump-strip-wrap {
-    margin: 0 -16px 8px;
+    margin: 0 -16px 0;
     margin-inline: -16px;
     padding: 0;
     padding-inline: 0;

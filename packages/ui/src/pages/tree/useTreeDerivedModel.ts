@@ -1,6 +1,6 @@
 import type { ArchiveBundle, Person, Place } from '@kinloom/core';
 import { buildPersonThumbMap, resolveDefaultBranchId } from '@kinloom/core';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { SetURLSearchParams } from 'react-router-dom';
 import type { ArchiveDataContextValue } from '../../context/ArchiveDataContext.js';
 import type { TreeLineageMode, TreeViewSurface } from '../../lib/archivalTreeModel.js';
@@ -49,18 +49,23 @@ export function useTreeDerivedModel({
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [anchorQuery, setAnchorQuery] = useState<string>('');
   const lastSyncedSearchRef = useRef<string | null>(null);
+  const searchParamsRef = useRef<URLSearchParams>(searchParams);
+  const setSearchParamsRef = useRef<SetURLSearchParams>(setSearchParams);
 
-  const commitTreeSearchParams = useCallback(
-    (patch: TreeSearchParamsPatch): void => {
-      const nextParams = buildNextTreeSearchParams(searchParams, patch);
-      const nextSerialized = nextParams.toString();
-      lastSyncedSearchRef.current = nextSerialized;
-      if (nextSerialized !== searchParams.toString()) {
-        setSearchParams(nextParams);
-      }
-    },
-    [searchParams, setSearchParams]
-  );
+  useLayoutEffect(() => {
+    searchParamsRef.current = searchParams;
+    setSearchParamsRef.current = setSearchParams;
+  }, [searchParams, setSearchParams]);
+
+  const commitTreeSearchParams = useCallback((patch: TreeSearchParamsPatch): void => {
+    const currentParams = searchParamsRef.current;
+    const nextParams = buildNextTreeSearchParams(currentParams, patch);
+    const nextSerialized = nextParams.toString();
+    lastSyncedSearchRef.current = nextSerialized;
+    if (nextSerialized !== currentParams.toString()) {
+      setSearchParamsRef.current(nextParams);
+    }
+  }, []);
 
   useEffect(() => {
     const serialized = searchParams.toString();
