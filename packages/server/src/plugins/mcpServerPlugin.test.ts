@@ -2062,4 +2062,214 @@ describe('kinloom-mcp-server plugin', () => {
     );
     expect(badJsonGrant.status).toBe(400);
   });
+
+  it('reuses parsedBundle and cancels unused ReadableStream body without reading on tools/call and resources/read', async () => {
+    const { server, ports } = await makeServer({
+      mode: 'public',
+      defaultEnabled: true,
+      defaultAllowAnonymousPublicReads: true,
+    });
+
+    // Populate the cache once to get a valid compiled ArchiveBundle and serialized JSON.
+    const snapshot = await ports.repository.loadActiveSnapshot();
+    const built = await ports.bundleCache.rebuildAndStore(snapshot);
+    expect(built.parsedBundle).toBeDefined();
+    const parsedBundle = built.parsedBundle!;
+    const encoded = new TextEncoder().encode(JSON.stringify(parsedBundle));
+
+    let pullCount = 0;
+    let cancelCount = 0;
+    const makeSpyStream = (): ReadableStream<Uint8Array> =>
+      new ReadableStream<Uint8Array>(
+        {
+          pull(controller) {
+            pullCount += 1;
+            controller.enqueue(encoded);
+            controller.close();
+          },
+          cancel() {
+            cancelCount += 1;
+          },
+        },
+        { highWaterMark: 0 }
+      );
+
+    ports.bundleCache.getCached = async () => ({
+      status: 'hit',
+      object: {
+        etag: built.etag,
+        revision_id: built.revision_id,
+        body: makeSpyStream(),
+        byteLength: encoded.byteLength,
+        generated_at: built.generated_at,
+        parsedBundle,
+      },
+    });
+
+    // 1. tools/call should reuse parsedBundle and cancel the stream without pulling bytes
+    const toolRes = await server.fetch(
+      new Request('https://archive.example/mcp', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          jsonrpc: '2.0',
+          id: 1,
+          method: 'tools/call',
+          params: { name: 'get_person', arguments: { id_or_slug: 'P-DECEASED' } },
+        }),
+      })
+    );
+    expect(toolRes.status).toBe(200);
+    const toolJson = (await toolRes.json()) as {
+      result?: { isError?: boolean; content?: { text?: string }[] };
+    };
+    expect(toolJson.result?.isError).not.toBe(true);
+    expect(toolJson.result?.content?.[0]?.text).toContain('P-DECEASED');
+    expect(toolJson.result?.content?.[0]?.text).toContain('John Alder');
+    expect(pullCount).toBe(0);
+    expect(cancelCount).toBe(1);
+
+    // 2. resources/read should also reuse parsedBundle and cancel the stream without pulling bytes
+    const resRead = await server.fetch(
+      new Request('https://archive.example/mcp', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          jsonrpc: '2.0',
+          id: 2,
+          method: 'resources/read',
+          params: { uri: 'kinloom://person/P-DECEASED' },
+        }),
+      })
+    );
+    expect(resRead.status).toBe(200);
+    const resReadJson = (await resRead.json()) as {
+      result?: { contents?: { text?: string }[] };
+    };
+    expect(resReadJson.result?.contents?.[0]?.text).toContain('John Alder');
+    expect(pullCount).toBe(0);
+    expect(cancelCount).toBe(2);
+
+    // 3. Rejecting body.cancel() (e.g. already locked/closed stream) must not fail the MCP response
+    const lockedStream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(encoded);
+        controller.close();
+      },
+    });
+    const reader = lockedStream.getReader();
+    ports.bundleCache.getCached = async () => ({
+      status: 'hit',
+      object: {
+        etag: built.etag,
+        revision_id: built.revision_id,
+        body: lockedStream,
+        byteLength: encoded.byteLength,
+        generated_at: built.generated_at,
+        parsedBundle,
+      },
+    });
+    const lockedRes = await server.fetch(
+      new Request('https://archive.example/mcp', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          jsonrpc: '2.0',
+          id: 3,
+          method: 'tools/call',
+          params: { name: 'get_person', arguments: { id_or_slug: 'P-DECEASED' } },
+        }),
+      })
+    );
+    expect(lockedRes.status).toBe(200);
+    const lockedJson = (await lockedRes.json()) as {
+      result?: { isError?: boolean; content?: { text?: string }[] };
+    };
+    expect(lockedJson.result?.isError).not.toBe(true);
+    expect(lockedJson.result?.content?.[0]?.text).toContain('P-DECEASED');
+    reader.releaseLock();
+  });
+
+  it('falls back to decodeCompiledBundle when parsedBundle is omitted for both string and ReadableStream bodies', async () => {
+    const { server, ports } = await makeServer({
+      mode: 'public',
+      defaultEnabled: true,
+      defaultAllowAnonymousPublicReads: true,
+    });
+
+    const snapshot = await ports.repository.loadActiveSnapshot();
+    const built = await ports.bundleCache.rebuildAndStore(snapshot);
+    const serialized = JSON.stringify(built.parsedBundle);
+    const encoded = new TextEncoder().encode(serialized);
+
+    // 1. String body without parsedBundle
+    ports.bundleCache.getCached = async () => ({
+      status: 'hit',
+      object: {
+        etag: built.etag,
+        revision_id: built.revision_id,
+        body: serialized,
+        byteLength: encoded.byteLength,
+        generated_at: built.generated_at,
+      },
+    });
+
+    const stringRes = await server.fetch(
+      new Request('https://archive.example/mcp', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          jsonrpc: '2.0',
+          id: 1,
+          method: 'tools/call',
+          params: { name: 'get_person', arguments: { id_or_slug: 'P-DECEASED' } },
+        }),
+      })
+    );
+    expect(stringRes.status).toBe(200);
+    const stringJson = (await stringRes.json()) as {
+      result?: { isError?: boolean; content?: { text?: string }[] };
+    };
+    expect(stringJson.result?.isError).not.toBe(true);
+    expect(stringJson.result?.content?.[0]?.text).toContain('P-DECEASED');
+    expect(stringJson.result?.content?.[0]?.text).toContain('John Alder');
+
+    // 2. ReadableStream body without parsedBundle
+    let streamReadCount = 0;
+    ports.bundleCache.getCached = async () => ({
+      status: 'hit',
+      object: {
+        etag: built.etag,
+        revision_id: built.revision_id,
+        body: new ReadableStream<Uint8Array>({
+          start(controller) {
+            streamReadCount += 1;
+            controller.enqueue(encoded);
+            controller.close();
+          },
+        }),
+        byteLength: encoded.byteLength,
+        generated_at: built.generated_at,
+      },
+    });
+
+    const streamRes = await server.fetch(
+      new Request('https://archive.example/mcp', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          jsonrpc: '2.0',
+          id: 2,
+          method: 'resources/read',
+          params: { uri: 'kinloom://person/P-DECEASED' },
+        }),
+      })
+    );
+    expect(streamRes.status).toBe(200);
+    const streamJson = (await streamRes.json()) as {
+      result?: { contents?: { text?: string }[] };
+    };
+    expect(streamJson.result?.contents?.[0]?.text).toContain('John Alder');
+    expect(streamReadCount).toBe(1);
+  });
 });
