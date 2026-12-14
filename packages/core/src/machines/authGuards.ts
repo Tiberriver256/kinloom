@@ -88,7 +88,7 @@ export function resolveCapabilities(
     };
   }
 
-  if (session.principal_kind === 'invite_viewer' || session.role === 'viewer') {
+  if (session.principal_kind === 'invite_viewer') {
     return {
       canEdit: false,
       canUploadMedia: false,
@@ -96,6 +96,17 @@ export function resolveCapabilities(
       hasTalk: allowTalk,
       canManageSite: false,
       canCreateInvites: false,
+    };
+  }
+
+  if (session.authenticated && session.principal_kind === 'user' && session.role === 'viewer') {
+    return {
+      canEdit: false,
+      canUploadMedia: false,
+      hasRevisionHistory: hasHistory,
+      hasTalk: allowTalk,
+      canManageSite: false,
+      canCreateInvites: true,
     };
   }
 
@@ -127,6 +138,7 @@ export function resolveCapabilities(
     hasRevisionHistory: false,
     hasTalk: false,
     canManageSite: false,
+    canCreateInvites: false,
   };
 }
 

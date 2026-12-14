@@ -24,7 +24,7 @@ export function createInviteRouteHandler(deps: InviteRouteHandlerDeps): HttpRout
       return null;
     }
 
-    requireMinRole(auth.principal, 'editor', {
+    requireMinRole(auth.principal, 'viewer', {
       allowAgentScopes: [],
       telemetry,
     });

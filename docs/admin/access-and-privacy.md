@@ -16,14 +16,15 @@ Use this guide to understand access scopes, choose between Cloudflare Custom Dom
 
 Every HTTP request resolves to one `CallerPrincipal` in `packages/server/src/http/authMiddleware.ts`. In default `ARCHIVE_MODE=private` deployments, anonymous requests are denied before archive data is returned. Read-only family visitors (`invite_viewer`) can browse the archive without editing records, while enrolled `editor` accounts can edit entities and upload compliant media. Regardless of mode, `@kinloom/core` enforces the living-person privacy filter (`resolveEffectiveLiving` in `packages/core/src/privacy/policy.ts`) across web views, API responses, Open Graph tags, and exports.
 
-| Principal / role | Auth mechanism | Read archive | Edit entities and upload media | Batch writes | Raw exports | Admin routes | Description |
-| --- | --- | --- | --- | --- | --- | --- | --- |
-| `anonymous` | None | Only when `ARCHIVE_MODE=public` | No (`401`) | No (`401`) | No (`401`) | No (`401`) | Unauthenticated browser or crawler visitor. |
-| `invite_viewer` | Signed cookie from active invite link | Yes (re-checked per request) | No (`403`) | No (`403`) | No (`403`) | No (`403`) | Read-only family guest using `/api/auth/invite/TOKEN`. |
-| `user` (`editor`) | Signed cookie via Google OAuth or magic link | Yes | Yes | No (`403`) | No (`403`) | No (`403`) | Family contributor who edits records, uploads media, and posts Talk notes. |
-| `user` (`admin`) | Signed cookie via Google OAuth or magic link | Yes | Yes | Yes | Yes | Yes | Archive steward with full access to `/api/admin/*` and backups. |
-| `agent` (`read_backup`) | `Authorization: Bearer klm_...` (SHA-256 hash) | Yes | No (`403`) | No (`403`) | Yes | No (`403`) | Automation token for nightly YAML exports and `kinloom reconcile`. |
-| `agent` (`write_batch`) | `Authorization: Bearer klm_...` (SHA-256 hash) | Yes | Media upload only | Yes | No (`403`) | No (`403`) | Automation token for trusted `POST /api/batches` and `kinloom seed` runs. |
+| Principal / role | Auth mechanism | Read archive | Personal guest passes | Edit entities and upload media | Batch writes | Raw exports | Admin routes | Description |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `anonymous` | None | Only when `ARCHIVE_MODE=public` | No (`401`) | No (`401`) | No (`401`) | No (`401`) | No (`401`) | Unauthenticated browser or crawler visitor. |
+| `invite_viewer` | Signed cookie from active invite link | Yes (re-checked per request) | No (`403`) | No (`403`) | No (`403`) | No (`403`) | No (`403`) | Read-only family guest using `/api/auth/invite/TOKEN`. |
+| `user` (`viewer`) | Signed cookie via Google OAuth or magic link | Yes | Yes (`POST /api/invites/personal`) | No (`403`) | No (`403`) | No (`403`) | No (`403`) | Enrolled read-only member who can browse and share 30-day personal guest passes. |
+| `user` (`editor`) | Signed cookie via Google OAuth or magic link | Yes | Yes (`POST /api/invites/personal`) | Yes | No (`403`) | No (`403`) | No (`403`) | Family contributor who edits records, uploads media, posts Talk notes, and shares personal guest passes. |
+| `user` (`admin`) | Signed cookie via Google OAuth or magic link | Yes | Yes (`POST /api/invites/personal`) | Yes | Yes | Yes | Yes | Archive steward with full access to `/api/admin/*` and backups. |
+| `agent` (`read_backup`) | `Authorization: Bearer klm_...` (SHA-256 hash) | Yes | No (`403`) | No (`403`) | No (`403`) | Yes | No (`403`) | Automation token for nightly YAML exports and `kinloom reconcile`. |
+| `agent` (`write_batch`) | `Authorization: Bearer klm_...` (SHA-256 hash) | Yes | No (`403`) | Media upload only | Yes | No (`403`) | No (`403`) | Automation token for trusted `POST /api/batches` and `kinloom seed` runs. |
 
 Agent bearer tokens never grant access to `/api/admin/*` routes and cannot post Talk comments. Mint `read_backup` tokens for automated backups and reconciliation jobs, and mint `write_batch` tokens only for trusted seeding or batch-import pipelines.
 
@@ -68,6 +69,8 @@ Manage invites, member accounts, and agent tokens in `/admin` (backed by `/api/a
 2. Enter a clear label (for example `Alder Reunion Spring 2026`) and an expiration window in days (`1` to `3650`, default `30`).
 3. Select **Create invite** and share the generated `https://archive.example.com/invite/INVITE_TOKEN` link with relatives.
 4. Opening the link sets a read-only `invite_viewer` session cookie. Because Kinloom checks the invite record in D1 on every request, revoking an invite removes read access immediately without waiting for cookie expiration.
+
+Signed-in family members (`viewer`, `editor`, and `admin`) can also select **Share** on private archive pages to mint or reuse a 30-day personal guest pass via `POST /api/invites/personal` (capped at 25 active invites per non-admin member and revocable anytime in `/admin`). Read-only `invite_viewer` guests cannot mint invites; when they open the share dialog on a private archive, Kinloom displays an **Existing members only** notice stating that recipients must sign in with an existing family account.
 
 ### Enroll editors and promote admins
 

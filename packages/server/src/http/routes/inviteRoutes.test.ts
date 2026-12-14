@@ -1,8 +1,10 @@
-import { parseKinloomConfig } from '@kinloom/core';
+import { parseKinloomConfig, type UserRole } from '@kinloom/core';
 import { describe, expect, it } from 'vitest';
 import { createInMemoryServerPorts } from '../../adapters/inMemory.js';
+import { AdminService } from '../../services/adminService.js';
 import { createKinloomServer } from '../router.js';
 import { getSessionCookieName, signSessionToken } from '../session.js';
+import { createInviteRouteHandler } from './inviteRoutes.js';
 
 const ORIGIN = 'https://alder.example.com';
 const SESSION_SECRET = 'test-secret-for-invite-sharing-129';
@@ -467,5 +469,167 @@ describe('Deep-link invites & personal family sharing (#129)', () => {
     expect(bypassRes.status).toBe(302);
     expect(bypassRes.headers.get('location')).toBe('/person/arthur-alder');
     expect(bypassRes.headers.get('set-cookie')).toBeNull();
+  });
+
+  it('allows signed-in viewer members to mint and reuse personal guest passes with 30-day expiry, 25-invite cap, CSRF check, and admin revocation while blocking invite_viewer guests', async () => {
+    const siteConfig = parseKinloomConfig({
+      site: { title: 'Alder Family Archive', familyName: 'Alder Family', gedcomSourceName: 'ALDER_VIEWER' },
+    });
+    const ports = createInMemoryServerPorts(siteConfig);
+    await ports.repository.upsertUser({
+      email: 'steward@example.org',
+      display_name: 'Archive Steward',
+      role: 'admin',
+      added_by: 'system',
+      added_at: '2026-01-01T00:00:00Z',
+      last_login_at: null,
+    });
+
+    const adminService = new AdminService({
+      repository: ports.repository,
+      clock: ports.clock,
+    });
+    const inviteRoute = createInviteRouteHandler({ adminService });
+    const viewerPrincipal = {
+      kind: 'user' as const,
+      email: 'alex@example.com',
+      display_name: 'Alex Garcia',
+      role: 'viewer' as unknown as UserRole,
+    };
+
+    const callPersonalInvite = async (params: {
+      origin?: string;
+      body?: Record<string, unknown>;
+      principal?: Parameters<typeof inviteRoute>[0]['auth']['principal'];
+    }) => {
+      const url = new URL(`${ORIGIN}/api/invites/personal`);
+      const headers = new Headers({ 'content-type': 'application/json' });
+      if (params.origin) {
+        headers.set('origin', params.origin);
+      }
+      const request = new Request(url, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify(params.body ?? {}),
+      });
+      return inviteRoute({
+        request,
+        url,
+        pathname: url.pathname,
+        method: 'POST',
+        isSecure: true,
+        segments: ['api', 'invites', 'personal'],
+        auth: {
+          principal: params.principal ?? viewerPrincipal,
+          authMethod: 'cookie',
+          inviteToken: null,
+        },
+        telemetry: undefined,
+      });
+    };
+
+    // Cross-origin CSRF request from signed-in viewer is rejected with 403
+    await expect(
+      callPersonalInvite({
+        origin: 'https://evil.example.net',
+        body: { next: '/person/sidney-jones' },
+      })
+    ).rejects.toMatchObject({ status: 403, code: 'CSRF_ORIGIN_MISMATCH' });
+
+    // First call mints a 30-day personal guest pass -> 201
+    const firstRes = await callPersonalInvite({
+      origin: ORIGIN,
+      body: { next: '/person/sidney-jones' },
+    });
+    expect(firstRes?.status).toBe(201);
+    const firstJson = (await firstRes?.json()) as {
+      invite: { token: string; label: string; created_by: string; expires_at: string | null };
+      invite_url: string;
+      share_url: string;
+      reused: boolean;
+    };
+    expect(firstJson.reused).toBe(false);
+    expect(firstJson.invite.created_by).toBe('alex@example.com');
+    expect(firstJson.invite.label).toBe('Shared by Alex Garcia');
+    expect(firstJson.invite.expires_at).not.toBeNull();
+    expect(firstJson.share_url).toBe(
+      `${ORIGIN}/invite/${firstJson.invite.token}?next=%2Fperson%2Fsidney-jones`
+    );
+
+    // Second call reuses the same personal guest pass -> 200
+    const secondRes = await callPersonalInvite({
+      origin: ORIGIN,
+      body: { next: '/person/zhang-wei' },
+    });
+    expect(secondRes?.status).toBe(200);
+    const secondJson = (await secondRes?.json()) as {
+      invite: { token: string };
+      share_url: string;
+      reused: boolean;
+    };
+    expect(secondJson.reused).toBe(true);
+    expect(secondJson.invite.token).toBe(firstJson.invite.token);
+
+    // invite_viewer guest is blocked (403 FORBIDDEN) from minting personal invites
+    await expect(
+      callPersonalInvite({
+        origin: ORIGIN,
+        body: { next: '/person/sidney-jones' },
+        principal: {
+          kind: 'invite_viewer',
+          invite_token: firstJson.invite.token,
+          label: firstJson.invite.label,
+        },
+      })
+    ).rejects.toMatchObject({ status: 403, code: 'FORBIDDEN' });
+
+    // Admin can inspect and revoke the viewer-created invite through the HTTP server
+    const server = createKinloomServer({
+      siteConfig,
+      mode: 'private',
+      ports,
+      sessionSecret: SESSION_SECRET,
+    });
+    const adminCookie = await makeUserCookie('steward@example.org', 'admin', 'Archive Steward');
+
+    const listRes = await server.fetch(
+      new Request(`${ORIGIN}/api/admin/invites`, {
+        method: 'GET',
+        headers: { cookie: adminCookie },
+      })
+    );
+    expect(listRes.status).toBe(200);
+    const listJson = (await listRes.json()) as { invites: Array<{ token: string; created_by: string }> };
+    expect(listJson.invites.some((inv) => inv.token === firstJson.invite.token)).toBe(true);
+
+    const revokeRes = await server.fetch(
+      new Request(`${ORIGIN}/api/admin/invites/${encodeURIComponent(firstJson.invite.token)}`, {
+        method: 'DELETE',
+        headers: { cookie: adminCookie, origin: ORIGIN },
+      })
+    );
+    expect(revokeRes.status).toBe(204);
+    const revokedRecord = await ports.repository.getInvite(firstJson.invite.token);
+    expect(revokedRecord?.revoked_at).not.toBeNull();
+
+    // Viewer is still subject to the 25-active-invite cap -> 429
+    for (let i = 0; i < 25; i += 1) {
+      await ports.repository.createInvite({
+        token: `inv_viewer_cap_${i}`,
+        label: `Viewer Label ${i}`,
+        created_by: 'alex@example.com',
+        created_at: '2026-11-29T12:00:00Z',
+        expires_at: '2026-12-29T12:00:00Z',
+        revoked_at: null,
+        uses: 0,
+        last_used_at: null,
+      });
+    }
+    await expect(
+      callPersonalInvite({
+        origin: ORIGIN,
+        body: { label: '26th Viewer Invite' },
+      })
+    ).rejects.toMatchObject({ status: 429, code: 'RATE_LIMITED' });
   });
 });

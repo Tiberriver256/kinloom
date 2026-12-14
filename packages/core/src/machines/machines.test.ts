@@ -186,6 +186,24 @@ describe('authGuards (Machine 2)', () => {
       canCreateInvites: false,
     });
 
+    expect(resolveCapabilities({ authenticated: true, principal_kind: 'user', role: 'viewer' })).toEqual({
+      canEdit: false,
+      canUploadMedia: false,
+      hasRevisionHistory: true,
+      hasTalk: true,
+      canManageSite: false,
+      canCreateInvites: true,
+    });
+
+    expect(resolveCapabilities({ authenticated: false, principal_kind: 'user', role: 'viewer' })).toEqual({
+      canEdit: false,
+      canUploadMedia: false,
+      hasRevisionHistory: false,
+      hasTalk: false,
+      canManageSite: false,
+      canCreateInvites: false,
+    });
+
     expect(
       resolveCapabilities(
         { authenticated: true, principal_kind: 'user', role: 'editor' },

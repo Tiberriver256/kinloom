@@ -1133,4 +1133,257 @@ describe('shareHelpers & ShareInviteModal (#129)', () => {
     });
     expect(clipboardSpy).toHaveBeenLastCalledWith(`${origin}/kinloom/`);
   });
+
+  it('returns honest account-required copy when private without an invite and preserves living-person redaction', () => {
+    const privateArchivePlain = buildShareCopy({
+      archiveTitle: 'Alder Family Archive',
+      mode: 'archive',
+      isPrivate: true,
+      includeInvite: false,
+      url: 'https://archive.example.com/',
+    });
+    expect(privateArchivePlain.modalTitle).toBe('Share Alder Family Archive');
+    expect(privateArchivePlain.modalTitle).not.toContain('Invite family');
+    expect(privateArchivePlain.modalSubtitle).toContain('sign in with an existing family account');
+    expect(privateArchivePlain.modalSubtitle).not.toContain('one tap');
+    expect(privateArchivePlain.messageText).toContain('sign in with your family account');
+    expect(privateArchivePlain.emailBody).toContain('sign in with an existing family account');
+
+    const privatePagePlain = buildShareCopy({
+      archiveTitle: 'Alder Family Archive',
+      mode: 'page',
+      pageTitle: 'Sidney Jones',
+      isLiving: false,
+      isPrivate: true,
+      includeInvite: false,
+      url: 'https://archive.example.com/person/sidney-jones',
+    });
+    expect(privatePagePlain.modalTitle).toBe('Share Sidney Jones');
+    expect(privatePagePlain.modalSubtitle).toContain('sign in with an existing family account');
+    expect(privatePagePlain.messageText).toContain('sign in with your family account');
+    expect(privatePagePlain.emailBody).toContain('sign in with an existing family account');
+
+    const privateLivingPlain = buildShareCopy({
+      archiveTitle: 'Alder Family Archive',
+      mode: 'page',
+      pageTitle: 'Living Relative Name',
+      isLiving: true,
+      isPrivate: true,
+      includeInvite: false,
+      url: 'https://archive.example.com/person/living-relative',
+    });
+    expect(privateLivingPlain.modalTitle).toBe('Share this page');
+    expect(privateLivingPlain.modalTitle).not.toContain('Living Relative Name');
+    expect(privateLivingPlain.modalSubtitle).not.toContain('Living Relative Name');
+    expect(privateLivingPlain.modalSubtitle).toContain('sign in with an existing family account');
+    expect(privateLivingPlain.emailSubject).not.toContain('Living Relative Name');
+    expect(privateLivingPlain.messageText).not.toContain('Living Relative Name');
+    expect(privateLivingPlain.emailBody).not.toContain('Living Relative Name');
+  });
+
+  it('mints a personal guest pass and renders ShareAccessToggle for a signed-in viewer on a private archive', async () => {
+    Object.defineProperty(navigator, 'share', { configurable: true, value: undefined });
+    const clipboardSpy = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText: clipboardSpy },
+    });
+
+    const getOrCreatePersonalShareInvite = vi.fn(async () => ({
+      invite: {
+        token: 'inv_viewer_pass_1',
+        label: 'Shared by Alex Garcia',
+        created_by: 'alex@example.com',
+        created_at: '2026-11-29T00:00:00Z',
+        expires_at: '2026-12-29T00:00:00Z',
+        revoked_at: null,
+        uses: 0,
+        last_used_at: null,
+      },
+      invite_url: 'https://archive.example.com/invite/inv_viewer_pass_1',
+      share_url: 'https://archive.example.com/invite/inv_viewer_pass_1?next=%2Fperson%2Fsidney-jones',
+      reused: false,
+    }));
+
+    const container = document.createElement('div');
+    document.body.append(container);
+    const root = createRoot(container);
+    cleanups.push(() => {
+      act(() => root.unmount());
+      container.remove();
+    });
+
+    await act(async () => {
+      root.render(
+        <MemoryRouter initialEntries={['/person/sidney-jones']}>
+          <ArchiveProvider
+            siteConfig={siteConfig}
+            initialBundle={privateBundle}
+            dataSource={{
+              loadArchive: async () => ({ bundle: privateBundle, etag: '"r1"', notModified: false }),
+              loadReadings: async () => null,
+              getOrCreatePersonalShareInvite,
+            }}
+            session={{
+              authenticated: true,
+              principal_kind: 'user',
+              email: 'alex@example.com',
+              displayName: 'Alex Garcia',
+              role: 'viewer',
+            }}
+            capabilities={{
+              canEdit: false,
+              canUploadMedia: false,
+              hasRevisionHistory: true,
+              hasTalk: true,
+              canManageSite: false,
+              canCreateInvites: true,
+            }}
+          >
+            <ShareInviteModal
+              open={true}
+              onClose={() => {}}
+              mode="page"
+              targetPath="/person/sidney-jones"
+              pageTitle="Sidney Jones"
+            />
+          </ArchiveProvider>
+        </MemoryRouter>
+      );
+      await Promise.resolve();
+    });
+
+    expect(getOrCreatePersonalShareInvite).toHaveBeenCalledWith({ next: '/person/sidney-jones' });
+    expect(document.body.querySelector('[data-testid="share-account-required-notice"]')).toBeNull();
+    expect(
+      document.body.querySelector('[role="radiogroup"][aria-label="Recipient link type"]')
+    ).not.toBeNull();
+
+    const copyBtn = document.body.querySelector<HTMLButtonElement>('[data-testid="share-copy-link-btn"]');
+    await act(async () => {
+      copyBtn?.click();
+      await Promise.resolve();
+    });
+    expect(clipboardSpy).toHaveBeenCalledWith(
+      'https://archive.example.com/invite/inv_viewer_pass_1?next=%2Fperson%2Fsidney-jones'
+    );
+  });
+
+  it('displays the Existing members only notice for invite_viewer guests on a private archive without minting invites or leaking living names', async () => {
+    Object.defineProperty(navigator, 'share', { configurable: true, value: undefined });
+    const clipboardSpy = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText: clipboardSpy },
+    });
+
+    const getOrCreatePersonalShareInvite = vi.fn();
+    const container = document.createElement('div');
+    document.body.append(container);
+    const root = createRoot(container);
+    cleanups.push(() => {
+      act(() => root.unmount());
+      container.remove();
+    });
+
+    await act(async () => {
+      root.render(
+        <MemoryRouter initialEntries={['/person/living-relative']}>
+          <ArchiveProvider
+            siteConfig={siteConfig}
+            initialBundle={privateBundle}
+            dataSource={{
+              loadArchive: async () => ({ bundle: privateBundle, etag: '"r1"', notModified: false }),
+              loadReadings: async () => null,
+              getOrCreatePersonalShareInvite,
+            }}
+            session={{
+              authenticated: false,
+              principal_kind: 'invite_viewer',
+              role: 'viewer',
+              inviteLabel: 'Shared by Alex Garcia',
+            }}
+            capabilities={{
+              canEdit: false,
+              canUploadMedia: false,
+              hasRevisionHistory: true,
+              hasTalk: true,
+              canManageSite: false,
+              canCreateInvites: false,
+            }}
+          >
+            <ShareInviteModal
+              open={true}
+              onClose={() => {}}
+              mode="page"
+              targetPath="/person/living-relative"
+              pageTitle="Living Relative Name"
+              isLiving={true}
+            />
+          </ArchiveProvider>
+        </MemoryRouter>
+      );
+      await Promise.resolve();
+    });
+
+    expect(getOrCreatePersonalShareInvite).not.toHaveBeenCalled();
+    const notice = document.body.querySelector('[data-testid="share-account-required-notice"]');
+    expect(notice).not.toBeNull();
+    expect(notice?.textContent).toContain('Existing members only');
+    expect(notice?.textContent).toContain('sign in with an existing family account');
+    expect(document.body.querySelector('[role="radiogroup"]')).toBeNull();
+    expect(document.body.textContent).not.toContain('Invite family');
+    expect(document.body.textContent).not.toContain('one tap');
+    expect(document.body.textContent).not.toContain('Living Relative Name');
+
+    const copyMsgBtn = [...document.body.querySelectorAll('button')].find((b) =>
+      b.textContent?.includes('Copy Message')
+    );
+    await act(async () => {
+      copyMsgBtn?.click();
+      await Promise.resolve();
+    });
+    expect(document.body.textContent).toContain('Message copied — paste into email or text.');
+    expect(document.body.textContent).not.toContain('Invite message copied');
+
+    // Archive mode for invite_viewer also never displays "Invite family" or one-tap copy
+    await act(async () => {
+      root.render(
+        <MemoryRouter initialEntries={['/']}>
+          <ArchiveProvider
+            siteConfig={siteConfig}
+            initialBundle={privateBundle}
+            dataSource={{
+              loadArchive: async () => ({ bundle: privateBundle, etag: '"r1"', notModified: false }),
+              loadReadings: async () => null,
+              getOrCreatePersonalShareInvite,
+            }}
+            session={{
+              authenticated: false,
+              principal_kind: 'invite_viewer',
+              role: 'viewer',
+              inviteLabel: 'Shared by Alex Garcia',
+            }}
+            capabilities={{
+              canEdit: false,
+              canUploadMedia: false,
+              hasRevisionHistory: true,
+              hasTalk: true,
+              canManageSite: false,
+              canCreateInvites: false,
+            }}
+          >
+            <ShareInviteModal open={true} onClose={() => {}} mode="archive" />
+          </ArchiveProvider>
+        </MemoryRouter>
+      );
+      await Promise.resolve();
+    });
+
+    expect(getOrCreatePersonalShareInvite).not.toHaveBeenCalled();
+    expect(document.body.querySelector('[data-testid="share-account-required-notice"]')).not.toBeNull();
+    expect(document.body.textContent).toContain('Share Alder Family Archive');
+    expect(document.body.textContent).not.toContain('Invite family');
+    expect(document.body.textContent).not.toContain('one tap');
+  });
 });

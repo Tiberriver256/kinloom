@@ -47,6 +47,7 @@ function deriveShareModalFlags(params: {
     includeInvite && (params.loadingInvite || (!params.inviteShareUrl && !params.inviteError));
   const hasInviteError = Boolean(params.inviteError && includeInvite);
   const showPrivacyCue = params.isPrivate && params.isLiving && includeInvite;
+  const showAccountRequiredNotice = params.isPrivate && !params.canMintInvite;
   const showAccessToggle = params.canMintInvite && params.mode === 'page';
   const linkPreviewText = isPreparing
     ? 'Preparing link…'
@@ -60,6 +61,7 @@ function deriveShareModalFlags(params: {
     isPreparing,
     hasInviteError,
     showPrivacyCue,
+    showAccountRequiredNotice,
     showAccessToggle,
     linkPreviewText,
   };
@@ -198,6 +200,18 @@ const ShareInviteModalContent: React.FC<ShareInviteModalProps> = ({
 
         <p className={cx(styles, 'share-subtitle')}>{copy.modalSubtitle}</p>
 
+        {vm.showAccountRequiredNotice && (
+          <div
+            className={cx(styles, 'share-account-notice')}
+            role="note"
+            data-testid="share-account-required-notice"
+          >
+            <strong className={cx(styles, 'share-account-notice-title')}>Existing members only</strong>
+            Guest sessions cannot create new guest passes. Anyone who opens this link must sign in with an
+            existing family account.
+          </div>
+        )}
+
         {vm.showPrivacyCue && (
           <p className={cx(styles, 'share-privacy-cue')}>
             Includes private details for living family — share only with trusted relatives.
@@ -253,7 +267,9 @@ const ShareInviteModalContent: React.FC<ShareInviteModalProps> = ({
             void state.handleCopy(
               vm.linkReady,
               copy.messageText,
-              'Invite message copied — paste into email or text.',
+              isPrivate && !vm.includeInvite
+                ? 'Message copied — paste into email or text.'
+                : 'Invite message copied — paste into email or text.',
               'message'
             );
           }}

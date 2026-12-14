@@ -718,11 +718,16 @@ describe('@kinloom/core authGuards and resolveCapabilities properties', () => {
 
       const caps = resolveCapabilities(session, { allowTalk, hasRevisionHistory });
 
-      if (principalKind === 'anonymous' || principalKind === 'invite_viewer' || role === 'viewer') {
+      if (principalKind === 'anonymous' || principalKind === 'invite_viewer') {
         expect(caps.canEdit).toBe(false);
         expect(caps.canUploadMedia).toBe(false);
         expect(caps.canManageSite).toBe(false);
         expect(caps.canCreateInvites).toBe(false);
+      } else if (authenticated && principalKind === 'user' && role === 'viewer') {
+        expect(caps.canEdit).toBe(false);
+        expect(caps.canUploadMedia).toBe(false);
+        expect(caps.canManageSite).toBe(false);
+        expect(caps.canCreateInvites).toBe(true);
       } else if (authenticated && principalKind === 'user' && role === 'admin') {
         expect(caps.canEdit).toBe(true);
         expect(caps.canUploadMedia).toBe(true);
@@ -736,6 +741,7 @@ describe('@kinloom/core authGuards and resolveCapabilities properties', () => {
       } else {
         expect(caps.canEdit).toBe(false);
         expect(caps.canManageSite).toBe(false);
+        expect(caps.canCreateInvites).toBe(false);
       }
     }, SETTINGS);
   });
