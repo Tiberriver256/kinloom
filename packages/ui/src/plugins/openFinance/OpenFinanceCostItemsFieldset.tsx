@@ -1,5 +1,6 @@
 import type React from 'react';
 import wikiChromeStyles from '../../components/wiki/WikiChrome.module.css';
+import { buildAccessibleName } from '../../lib/accessibleName.js';
 import { cx } from '../../lib/cx.js';
 import {
   formatCostCadenceLabel,
@@ -32,201 +33,208 @@ const CostItemDraftCard: React.FC<CostItemDraftCardProps> = ({
   fieldErrors,
   onUpdate,
   onRemove,
-}) => (
-  <div className={cx(styles, 'of-admin-row-card')} data-testid={`admin-of-cost-${item.id}`}>
-    <div className={cx(styles, 'of-admin-row-head')}>
-      <strong>{item.label || item.id}</strong>
-      <div className={cx(styles, 'of-admin-row-actions')}>
-        <label className={cx(styles, 'of-switch-row')}>
+}) => {
+  const itemName = item.label.trim() || item.id;
+  return (
+    <div className={cx(styles, 'of-admin-row-card')} data-testid={`admin-of-cost-${item.id}`}>
+      <div className={cx(styles, 'of-admin-row-head')}>
+        <strong>{itemName}</strong>
+        <div className={cx(styles, 'of-admin-row-actions')}>
+          <label className={cx(styles, 'of-switch-row')}>
+            <input
+              type="checkbox"
+              role="switch"
+              aria-checked={item.active}
+              aria-label={buildAccessibleName('Active', itemName)}
+              className={cx(styles, 'of-switch-input')}
+              checked={item.active}
+              onChange={(e) => onUpdate(item.id, { active: e.target.checked })}
+            />
+            <span>Active</span>
+          </label>
+          <button
+            type="button"
+            className={cx(wikiChromeStyles, 'wiki-btn-secondary wiki-btn-sm')}
+            aria-label={buildAccessibleName('Remove Item', itemName)}
+            onClick={() => onRemove(item.id)}
+          >
+            Remove Item
+          </button>
+        </div>
+      </div>
+
+      <div className={cx(styles, 'of-admin-grid')}>
+        <div className={cx(styles, 'of-admin-field')}>
+          <label htmlFor={`${idPrefix}-cost-label-${item.id}`} className={cx(styles, 'of-admin-label')}>
+            Item Label
+          </label>
           <input
-            type="checkbox"
-            role="switch"
-            aria-checked={item.active}
-            className={cx(styles, 'of-switch-input')}
-            checked={item.active}
-            onChange={(e) => onUpdate(item.id, { active: e.target.checked })}
+            id={`${idPrefix}-cost-label-${item.id}`}
+            type="text"
+            className={cx(styles, 'of-admin-input')}
+            value={item.label}
+            aria-invalid={fieldErrors[`cost.${item.id}.label`] ? 'true' : 'false'}
+            aria-describedby={
+              fieldErrors[`cost.${item.id}.label`] ? `${idPrefix}-cost-label-${item.id}-error` : undefined
+            }
+            onChange={(e) => onUpdate(item.id, { label: e.target.value })}
           />
-          <span>Active</span>
-        </label>
-        <button
-          type="button"
-          className={cx(wikiChromeStyles, 'wiki-btn-secondary wiki-btn-sm')}
-          onClick={() => onRemove(item.id)}
-        >
-          Remove Item
-        </button>
-      </div>
-    </div>
+          {fieldErrors[`cost.${item.id}.label`] && (
+            <span id={`${idPrefix}-cost-label-${item.id}-error`} className={cx(styles, 'of-field-error')}>
+              {fieldErrors[`cost.${item.id}.label`]}
+            </span>
+          )}
+        </div>
 
-    <div className={cx(styles, 'of-admin-grid')}>
-      <div className={cx(styles, 'of-admin-field')}>
-        <label htmlFor={`${idPrefix}-cost-label-${item.id}`} className={cx(styles, 'of-admin-label')}>
-          Item Label
-        </label>
-        <input
-          id={`${idPrefix}-cost-label-${item.id}`}
-          type="text"
-          className={cx(styles, 'of-admin-input')}
-          value={item.label}
-          aria-invalid={fieldErrors[`cost.${item.id}.label`] ? 'true' : 'false'}
-          aria-describedby={
-            fieldErrors[`cost.${item.id}.label`] ? `${idPrefix}-cost-label-${item.id}-error` : undefined
-          }
-          onChange={(e) => onUpdate(item.id, { label: e.target.value })}
-        />
-        {fieldErrors[`cost.${item.id}.label`] && (
-          <span id={`${idPrefix}-cost-label-${item.id}-error`} className={cx(styles, 'of-field-error')}>
-            {fieldErrors[`cost.${item.id}.label`]}
-          </span>
-        )}
-      </div>
-
-      <div className={cx(styles, 'of-admin-field')}>
-        <label htmlFor={`${idPrefix}-cost-cat-${item.id}`} className={cx(styles, 'of-admin-label')}>
-          Category
-        </label>
-        <select
-          id={`${idPrefix}-cost-cat-${item.id}`}
-          className={cx(styles, 'of-admin-select')}
-          value={item.category}
-          onChange={(e) => onUpdate(item.id, { category: e.target.value as UiOpenFinanceCostCategory })}
-        >
-          {UI_OPEN_FINANCE_COST_CATEGORIES.map((cat) => (
-            <option key={cat} value={cat}>
-              {formatCostCategoryLabel(cat)}
-            </option>
-          ))}
-        </select>
-      </div>
-
-      <div className={cx(styles, 'of-admin-field')}>
-        <label htmlFor={`${idPrefix}-cost-cad-${item.id}`} className={cx(styles, 'of-admin-label')}>
-          Cadence
-        </label>
-        <select
-          id={`${idPrefix}-cost-cad-${item.id}`}
-          className={cx(styles, 'of-admin-select')}
-          value={item.cadence}
-          onChange={(e) => onUpdate(item.id, { cadence: e.target.value as UiOpenFinanceCostCadence })}
-        >
-          {UI_OPEN_FINANCE_COST_CADENCES.map((cad) => (
-            <option key={cad} value={cad}>
-              {formatCostCadenceLabel(cad)}
-            </option>
-          ))}
-        </select>
-      </div>
-
-      <div className={cx(styles, 'of-admin-field')}>
-        <label htmlFor={`${idPrefix}-cost-amt-${item.id}`} className={cx(styles, 'of-admin-label')}>
-          Amount ({currency})
-        </label>
-        <input
-          id={`${idPrefix}-cost-amt-${item.id}`}
-          type="text"
-          inputMode="decimal"
-          spellCheck={false}
-          autoComplete="off"
-          className={cx(styles, 'of-admin-input of-admin-money-input')}
-          value={item.amountText}
-          aria-invalid={fieldErrors[`cost.${item.id}.amount`] ? 'true' : 'false'}
-          aria-describedby={
-            fieldErrors[`cost.${item.id}.amount`] ? `${idPrefix}-cost-amt-${item.id}-error` : undefined
-          }
-          onChange={(e) => onUpdate(item.id, { amountText: e.target.value })}
-        />
-        {fieldErrors[`cost.${item.id}.amount`] && (
-          <span id={`${idPrefix}-cost-amt-${item.id}-error`} className={cx(styles, 'of-field-error')}>
-            {fieldErrors[`cost.${item.id}.amount`]}
-          </span>
-        )}
-      </div>
-
-      <div className={cx(styles, 'of-admin-field')}>
-        <label htmlFor={`${idPrefix}-cost-vendor-${item.id}`} className={cx(styles, 'of-admin-label')}>
-          Vendor (optional)
-        </label>
-        <input
-          id={`${idPrefix}-cost-vendor-${item.id}`}
-          type="text"
-          className={cx(styles, 'of-admin-input')}
-          value={item.vendor}
-          onChange={(e) => onUpdate(item.id, { vendor: e.target.value })}
-        />
-      </div>
-
-      <div className={cx(styles, 'of-admin-field')}>
-        <label htmlFor={`${idPrefix}-cost-receipt-${item.id}`} className={cx(styles, 'of-admin-label')}>
-          Receipt URL (optional HTTPS)
-        </label>
-        <input
-          id={`${idPrefix}-cost-receipt-${item.id}`}
-          type="url"
-          spellCheck={false}
-          autoComplete="off"
-          placeholder="https://example.org/receipts/2026-hosting.pdf"
-          className={cx(styles, 'of-admin-input of-admin-mono-input')}
-          value={item.receiptUrl}
-          aria-invalid={fieldErrors[`cost.${item.id}.receiptUrl`] ? 'true' : 'false'}
-          aria-describedby={
-            fieldErrors[`cost.${item.id}.receiptUrl`]
-              ? `${idPrefix}-cost-receipt-${item.id}-error`
-              : undefined
-          }
-          onChange={(e) => onUpdate(item.id, { receiptUrl: e.target.value })}
-        />
-        {fieldErrors[`cost.${item.id}.receiptUrl`] && (
-          <span
-            id={`${idPrefix}-cost-receipt-${item.id}-error`}
-            className={cx(styles, 'of-field-error')}
-            role="alert"
+        <div className={cx(styles, 'of-admin-field')}>
+          <label htmlFor={`${idPrefix}-cost-cat-${item.id}`} className={cx(styles, 'of-admin-label')}>
+            Category
+          </label>
+          <select
+            id={`${idPrefix}-cost-cat-${item.id}`}
+            className={cx(styles, 'of-admin-select')}
+            value={item.category}
+            onChange={(e) => onUpdate(item.id, { category: e.target.value as UiOpenFinanceCostCategory })}
           >
-            {fieldErrors[`cost.${item.id}.receiptUrl`]}
-          </span>
-        )}
-      </div>
+            {UI_OPEN_FINANCE_COST_CATEGORIES.map((cat) => (
+              <option key={cat} value={cat}>
+                {formatCostCategoryLabel(cat)}
+              </option>
+            ))}
+          </select>
+        </div>
 
-      <div className={cx(styles, 'of-admin-field')}>
-        <label htmlFor={`${idPrefix}-cost-date-${item.id}`} className={cx(styles, 'of-admin-label')}>
-          Invoice Date (optional YYYY-MM-DD)
-        </label>
-        <input
-          id={`${idPrefix}-cost-date-${item.id}`}
-          type="date"
-          className={cx(styles, 'of-admin-input of-admin-mono-input')}
-          value={item.incurredDate}
-          aria-invalid={fieldErrors[`cost.${item.id}.incurredDate`] ? 'true' : 'false'}
-          aria-describedby={
-            fieldErrors[`cost.${item.id}.incurredDate`] ? `${idPrefix}-cost-date-${item.id}-error` : undefined
-          }
-          onChange={(e) => onUpdate(item.id, { incurredDate: e.target.value })}
-        />
-        {fieldErrors[`cost.${item.id}.incurredDate`] && (
-          <span
-            id={`${idPrefix}-cost-date-${item.id}-error`}
-            className={cx(styles, 'of-field-error')}
-            role="alert"
+        <div className={cx(styles, 'of-admin-field')}>
+          <label htmlFor={`${idPrefix}-cost-cad-${item.id}`} className={cx(styles, 'of-admin-label')}>
+            Cadence
+          </label>
+          <select
+            id={`${idPrefix}-cost-cad-${item.id}`}
+            className={cx(styles, 'of-admin-select')}
+            value={item.cadence}
+            onChange={(e) => onUpdate(item.id, { cadence: e.target.value as UiOpenFinanceCostCadence })}
           >
-            {fieldErrors[`cost.${item.id}.incurredDate`]}
-          </span>
-        )}
+            {UI_OPEN_FINANCE_COST_CADENCES.map((cad) => (
+              <option key={cad} value={cad}>
+                {formatCostCadenceLabel(cad)}
+              </option>
+            ))}
+          </select>
+        </div>
+
+        <div className={cx(styles, 'of-admin-field')}>
+          <label htmlFor={`${idPrefix}-cost-amt-${item.id}`} className={cx(styles, 'of-admin-label')}>
+            Amount ({currency})
+          </label>
+          <input
+            id={`${idPrefix}-cost-amt-${item.id}`}
+            type="text"
+            inputMode="decimal"
+            spellCheck={false}
+            autoComplete="off"
+            className={cx(styles, 'of-admin-input of-admin-money-input')}
+            value={item.amountText}
+            aria-invalid={fieldErrors[`cost.${item.id}.amount`] ? 'true' : 'false'}
+            aria-describedby={
+              fieldErrors[`cost.${item.id}.amount`] ? `${idPrefix}-cost-amt-${item.id}-error` : undefined
+            }
+            onChange={(e) => onUpdate(item.id, { amountText: e.target.value })}
+          />
+          {fieldErrors[`cost.${item.id}.amount`] && (
+            <span id={`${idPrefix}-cost-amt-${item.id}-error`} className={cx(styles, 'of-field-error')}>
+              {fieldErrors[`cost.${item.id}.amount`]}
+            </span>
+          )}
+        </div>
+
+        <div className={cx(styles, 'of-admin-field')}>
+          <label htmlFor={`${idPrefix}-cost-vendor-${item.id}`} className={cx(styles, 'of-admin-label')}>
+            Vendor (optional)
+          </label>
+          <input
+            id={`${idPrefix}-cost-vendor-${item.id}`}
+            type="text"
+            className={cx(styles, 'of-admin-input')}
+            value={item.vendor}
+            onChange={(e) => onUpdate(item.id, { vendor: e.target.value })}
+          />
+        </div>
+
+        <div className={cx(styles, 'of-admin-field')}>
+          <label htmlFor={`${idPrefix}-cost-receipt-${item.id}`} className={cx(styles, 'of-admin-label')}>
+            Receipt URL (optional HTTPS)
+          </label>
+          <input
+            id={`${idPrefix}-cost-receipt-${item.id}`}
+            type="url"
+            spellCheck={false}
+            autoComplete="off"
+            placeholder="https://example.org/receipts/2026-hosting.pdf"
+            className={cx(styles, 'of-admin-input of-admin-mono-input')}
+            value={item.receiptUrl}
+            aria-invalid={fieldErrors[`cost.${item.id}.receiptUrl`] ? 'true' : 'false'}
+            aria-describedby={
+              fieldErrors[`cost.${item.id}.receiptUrl`]
+                ? `${idPrefix}-cost-receipt-${item.id}-error`
+                : undefined
+            }
+            onChange={(e) => onUpdate(item.id, { receiptUrl: e.target.value })}
+          />
+          {fieldErrors[`cost.${item.id}.receiptUrl`] && (
+            <span
+              id={`${idPrefix}-cost-receipt-${item.id}-error`}
+              className={cx(styles, 'of-field-error')}
+              role="alert"
+            >
+              {fieldErrors[`cost.${item.id}.receiptUrl`]}
+            </span>
+          )}
+        </div>
+
+        <div className={cx(styles, 'of-admin-field')}>
+          <label htmlFor={`${idPrefix}-cost-date-${item.id}`} className={cx(styles, 'of-admin-label')}>
+            Invoice Date (optional YYYY-MM-DD)
+          </label>
+          <input
+            id={`${idPrefix}-cost-date-${item.id}`}
+            type="date"
+            className={cx(styles, 'of-admin-input of-admin-mono-input')}
+            value={item.incurredDate}
+            aria-invalid={fieldErrors[`cost.${item.id}.incurredDate`] ? 'true' : 'false'}
+            aria-describedby={
+              fieldErrors[`cost.${item.id}.incurredDate`]
+                ? `${idPrefix}-cost-date-${item.id}-error`
+                : undefined
+            }
+            onChange={(e) => onUpdate(item.id, { incurredDate: e.target.value })}
+          />
+          {fieldErrors[`cost.${item.id}.incurredDate`] && (
+            <span
+              id={`${idPrefix}-cost-date-${item.id}-error`}
+              className={cx(styles, 'of-field-error')}
+              role="alert"
+            >
+              {fieldErrors[`cost.${item.id}.incurredDate`]}
+            </span>
+          )}
+        </div>
+      </div>
+
+      <div className={cx(styles, 'of-admin-field')} style={{ marginTop: 10 }}>
+        <label htmlFor={`${idPrefix}-cost-notes-${item.id}`} className={cx(styles, 'of-admin-label')}>
+          Line Item Notes (optional)
+        </label>
+        <textarea
+          id={`${idPrefix}-cost-notes-${item.id}`}
+          rows={2}
+          className={cx(styles, 'of-admin-textarea of-admin-notes-textarea')}
+          value={item.notes}
+          onChange={(e) => onUpdate(item.id, { notes: e.target.value })}
+        />
       </div>
     </div>
-
-    <div className={cx(styles, 'of-admin-field')} style={{ marginTop: 10 }}>
-      <label htmlFor={`${idPrefix}-cost-notes-${item.id}`} className={cx(styles, 'of-admin-label')}>
-        Line Item Notes (optional)
-      </label>
-      <textarea
-        id={`${idPrefix}-cost-notes-${item.id}`}
-        rows={2}
-        className={cx(styles, 'of-admin-textarea of-admin-notes-textarea')}
-        value={item.notes}
-        onChange={(e) => onUpdate(item.id, { notes: e.target.value })}
-      />
-    </div>
-  </div>
-);
+  );
+};
 
 const DraftLedgerPreviewTable: React.FC<{
   readonly costItems: readonly CostItemDraftRow[];

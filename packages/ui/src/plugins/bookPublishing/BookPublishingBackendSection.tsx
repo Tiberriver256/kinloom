@@ -1,6 +1,7 @@
 import type { BookBackendHealthReport, BookBackendSetupReport } from '@kinloom/core';
 import type React from 'react';
 import { useCallback, useEffect, useState } from 'react';
+import { CheckStatusBadge } from '../../components/wiki/WikiBadges.js';
 import wikiChromeStyles from '../../components/wiki/WikiChrome.module.css';
 import { formatBackendKindLabel, type UiBookBackendScheduleResponse } from '../../lib/bookBackendModel.js';
 import { formatBookTimestampLabel } from '../../lib/bookPublishingModel.js';
@@ -27,12 +28,6 @@ function formatHealthStatusBadge(health: BookBackendHealthReport): string {
     case 'unconfigured':
       return 'Not Configured';
   }
-}
-
-function formatCheckIcon(status: 'pass' | 'warn' | 'fail'): string {
-  if (status === 'pass') return '✓';
-  if (status === 'warn') return '!';
-  return '✕';
 }
 
 const BackendHealthKpiGrid: React.FC<{ readonly health: BookBackendHealthReport }> = ({ health }) => (
@@ -81,10 +76,7 @@ const BackendSetupChecklist: React.FC<{ readonly setup: BookBackendSetupReport }
       <ul>
         {setup.checks.map((check) => (
           <li key={check.id} data-testid={`bp-setup-check-${check.id}`}>
-            <strong>
-              {formatCheckIcon(check.status)} {check.label}:
-            </strong>{' '}
-            {check.detail}
+            <CheckStatusBadge status={check.status} /> <strong>{check.label}:</strong> {check.detail}
             {check.remediation ? ` — ${check.remediation}` : ''}
           </li>
         ))}

@@ -56,6 +56,8 @@ export { createHttpStoriesClient, createStaticStoriesClient } from './adapters/s
 export * from './browser/clientTelemetry.js';
 export * from './browser/ohmStyle.js';
 export * from './browser/registerServiceWorker.js';
+export type { AccessibleTableProps } from './components/AccessibleTable.js';
+export { AccessibleTable } from './components/AccessibleTable.js';
 export type { AppErrorBoundaryProps } from './components/AppErrorBoundary.js';
 export { AppErrorBoundary } from './components/AppErrorBoundary.js';
 export type { ArchivalFileDropzoneProps } from './components/ArchivalFileDropzone.js';
@@ -239,11 +241,13 @@ export type { WikiActionBarProps, WikiEntityTab } from './components/wiki/WikiAc
 export { WikiActionBar } from './components/wiki/WikiActionBar.js';
 export type {
   AuthorPillProps,
+  CheckStatusBadgeProps,
+  CheckStatusKind,
   CitationBadgeProps,
   ConflictBadgeProps,
 } from './components/wiki/WikiBadges.js';
 // Wiki UI Components
-export { AuthorPill, CitationBadge, ConflictBadge } from './components/wiki/WikiBadges.js';
+export { AuthorPill, CheckStatusBadge, CitationBadge, ConflictBadge } from './components/wiki/WikiBadges.js';
 export type {
   ArchiveCapabilities,
   ArchiveDataContextValue,

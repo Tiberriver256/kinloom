@@ -1,5 +1,6 @@
 import type { AdminDiagnosticsReport } from '@kinloom/core';
 import type React from 'react';
+import { AccessibleTable } from '../../components/AccessibleTable.js';
 import type { mergePluginDiagnostics } from '../../lib/adminDiagnostics.js';
 import { cx, joinClasses } from '../../lib/cx.js';
 import controlStyles from '../../styles/Controls.module.css';
@@ -48,44 +49,41 @@ export const SystemDiagnosticsTables: React.FC<SystemDiagnosticsTablesProps> = (
       <h3 id="diag-health-heading" className={cx(diagStyles, 'diag-subsection-title')}>
         Live Health Checks
       </h3>
-      <div
-        // biome-ignore lint/a11y/noNoninteractiveTabindex: keyboard-scrollable responsive table region per WCAG
-        tabIndex={0}
-        role="region"
-        aria-labelledby="diag-health-heading"
-        className={cx(diagStyles, 'diag-table-wrapper')}
+      <AccessibleTable
+        ariaLabelledBy="diag-health-heading"
+        wrapperClassName={cx(diagStyles, 'diag-table-wrapper')}
+        tableClassName={cx(diagStyles, 'diag-table')}
+        stacked
       >
-        <table className={cx(diagStyles, 'diag-table')}>
-          <thead>
-            <tr>
-              <th scope="col">Check</th>
-              <th scope="col">Status</th>
-              <th scope="col" className={cx(diagStyles, 'diag-table-num')}>
-                Latency
+        <thead>
+          <tr>
+            <th scope="col">Check</th>
+            <th scope="col">Status</th>
+            <th scope="col" className={cx(diagStyles, 'diag-table-num')}>
+              Latency
+            </th>
+            <th scope="col">Detail</th>
+          </tr>
+        </thead>
+        <tbody>
+          {report.health_checks.map((check) => (
+            <tr key={check.name}>
+              <th scope="row" className={cx(diagStyles, 'diag-mono diag-nowrap')} translate="no">
+                {check.name}
               </th>
-              <th scope="col">Detail</th>
+              <td data-label="Status">
+                <span className={cx(diagStyles, `diag-status-pill is-${check.status}`)} translate="no">
+                  {check.status}
+                </span>
+              </td>
+              <td data-label="Latency" className={cx(diagStyles, 'diag-table-num')} translate="no">
+                {formatLatencyLabel(check.latency_ms)}
+              </td>
+              <td data-label="Detail">{check.detail ?? '—'}</td>
             </tr>
-          </thead>
-          <tbody>
-            {report.health_checks.map((check) => (
-              <tr key={check.name}>
-                <th scope="row" className={cx(diagStyles, 'diag-mono diag-nowrap')} translate="no">
-                  {check.name}
-                </th>
-                <td data-label="Status">
-                  <span className={cx(diagStyles, `diag-status-pill is-${check.status}`)} translate="no">
-                    {check.status}
-                  </span>
-                </td>
-                <td data-label="Latency" className={cx(diagStyles, 'diag-table-num')} translate="no">
-                  {formatLatencyLabel(check.latency_ms)}
-                </td>
-                <td data-label="Detail">{check.detail ?? '—'}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
+          ))}
+        </tbody>
+      </AccessibleTable>
     </div>
 
     <div className={cx(diagStyles, 'diag-subsection')}>
@@ -97,62 +95,59 @@ export const SystemDiagnosticsTables: React.FC<SystemDiagnosticsTablesProps> = (
           No server or UI plugins are currently registered.
         </p>
       ) : (
-        <div
-          // biome-ignore lint/a11y/noNoninteractiveTabindex: keyboard-scrollable responsive table region per WCAG
-          tabIndex={0}
-          role="region"
-          aria-labelledby="diag-plugins-heading"
-          className={cx(diagStyles, 'diag-table-wrapper')}
+        <AccessibleTable
+          ariaLabelledBy="diag-plugins-heading"
+          wrapperClassName={cx(diagStyles, 'diag-table-wrapper')}
+          tableClassName={cx(diagStyles, 'diag-table')}
+          stacked
         >
-          <table className={cx(diagStyles, 'diag-table')}>
-            <thead>
-              <tr>
-                <th scope="col">Plugin</th>
-                <th scope="col">ID</th>
-                <th scope="col">Surface</th>
-                <th scope="col">Version</th>
-                <th scope="col">Status</th>
-                <th scope="col" className={cx(diagStyles, 'diag-table-num')}>
-                  Routes
+          <thead>
+            <tr>
+              <th scope="col">Plugin</th>
+              <th scope="col">ID</th>
+              <th scope="col">Surface</th>
+              <th scope="col">Version</th>
+              <th scope="col">Status</th>
+              <th scope="col" className={cx(diagStyles, 'diag-table-num')}>
+                Routes
+              </th>
+              <th scope="col">Hooks &amp; Detail</th>
+            </tr>
+          </thead>
+          <tbody>
+            {mergedPlugins.map((plugin) => (
+              <tr key={`${plugin.surface}:${plugin.id}`}>
+                <th scope="row" className={cx(diagStyles, 'diag-nowrap')}>
+                  {plugin.name}
                 </th>
-                <th scope="col">Hooks &amp; Detail</th>
+                <td data-label="ID" className={cx(diagStyles, 'diag-mono diag-nowrap')} translate="no">
+                  {plugin.id}
+                </td>
+                <td data-label="Surface" className={cx(diagStyles, 'diag-mono diag-nowrap')} translate="no">
+                  {plugin.surface}
+                </td>
+                <td data-label="Version" className={cx(diagStyles, 'diag-mono diag-nowrap')} translate="no">
+                  {plugin.version}
+                </td>
+                <td data-label="Status">
+                  <span className={cx(diagStyles, `diag-status-pill is-${plugin.status}`)} translate="no">
+                    {plugin.status}
+                  </span>
+                </td>
+                <td data-label="Routes" className={cx(diagStyles, 'diag-table-num')} translate="no">
+                  {plugin.route_count}
+                </td>
+                <td
+                  data-label="Hooks & Detail"
+                  className={joinClasses(cx(diagStyles, 'diag-mono'), cx(diagStyles, 'diag-detail-col'))}
+                >
+                  {plugin.hooks.length > 0 ? plugin.hooks.join(', ') : 'none'}
+                  {plugin.detail ? ` · ${plugin.detail}` : ''}
+                </td>
               </tr>
-            </thead>
-            <tbody>
-              {mergedPlugins.map((plugin) => (
-                <tr key={`${plugin.surface}:${plugin.id}`}>
-                  <th scope="row" className={cx(diagStyles, 'diag-nowrap')}>
-                    {plugin.name}
-                  </th>
-                  <td data-label="ID" className={cx(diagStyles, 'diag-mono diag-nowrap')} translate="no">
-                    {plugin.id}
-                  </td>
-                  <td data-label="Surface" className={cx(diagStyles, 'diag-mono diag-nowrap')} translate="no">
-                    {plugin.surface}
-                  </td>
-                  <td data-label="Version" className={cx(diagStyles, 'diag-mono diag-nowrap')} translate="no">
-                    {plugin.version}
-                  </td>
-                  <td data-label="Status">
-                    <span className={cx(diagStyles, `diag-status-pill is-${plugin.status}`)} translate="no">
-                      {plugin.status}
-                    </span>
-                  </td>
-                  <td data-label="Routes" className={cx(diagStyles, 'diag-table-num')} translate="no">
-                    {plugin.route_count}
-                  </td>
-                  <td
-                    data-label="Hooks & Detail"
-                    className={joinClasses(cx(diagStyles, 'diag-mono'), cx(diagStyles, 'diag-detail-col'))}
-                  >
-                    {plugin.hooks.length > 0 ? plugin.hooks.join(', ') : 'none'}
-                    {plugin.detail ? ` · ${plugin.detail}` : ''}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+            ))}
+          </tbody>
+        </AccessibleTable>
       )}
     </div>
 
@@ -165,54 +160,51 @@ export const SystemDiagnosticsTables: React.FC<SystemDiagnosticsTablesProps> = (
           No server errors recorded in this runtime process.
         </p>
       ) : (
-        <div
-          // biome-ignore lint/a11y/noNoninteractiveTabindex: keyboard-scrollable responsive table region per WCAG
-          tabIndex={0}
-          role="region"
-          aria-labelledby="diag-errors-heading"
-          className={cx(diagStyles, 'diag-table-wrapper')}
+        <AccessibleTable
+          ariaLabelledBy="diag-errors-heading"
+          wrapperClassName={cx(diagStyles, 'diag-table-wrapper')}
+          tableClassName={cx(diagStyles, 'diag-table')}
+          stacked
         >
-          <table className={cx(diagStyles, 'diag-table')}>
-            <thead>
-              <tr>
-                <th scope="col">Timestamp</th>
-                <th scope="col">Route Template</th>
-                <th scope="col" className={cx(diagStyles, 'diag-table-num')}>
-                  HTTP Status
+          <thead>
+            <tr>
+              <th scope="col">Timestamp</th>
+              <th scope="col">Route Template</th>
+              <th scope="col" className={cx(diagStyles, 'diag-table-num')}>
+                HTTP Status
+              </th>
+              <th scope="col">Error Code</th>
+            </tr>
+          </thead>
+          <tbody>
+            {keyedRecentErrors.map(({ key, item }) => (
+              <tr key={key}>
+                <th scope="row" className={cx(diagStyles, 'diag-mono diag-nowrap')} translate="no">
+                  <time dateTime={item.timestamp} title={item.timestamp}>
+                    {formatTabularIsoDate(item.timestamp, true)}
+                  </time>
                 </th>
-                <th scope="col">Error Code</th>
+                <td
+                  data-label="Route Template"
+                  className={cx(diagStyles, 'diag-mono diag-nowrap')}
+                  translate="no"
+                >
+                  {item.route}
+                </td>
+                <td data-label="HTTP Status" className={cx(diagStyles, 'diag-table-num')} translate="no">
+                  {item.status}
+                </td>
+                <td
+                  data-label="Error Code"
+                  className={cx(diagStyles, 'diag-mono diag-nowrap')}
+                  translate="no"
+                >
+                  {item.error_code}
+                </td>
               </tr>
-            </thead>
-            <tbody>
-              {keyedRecentErrors.map(({ key, item }) => (
-                <tr key={key}>
-                  <th scope="row" className={cx(diagStyles, 'diag-mono diag-nowrap')} translate="no">
-                    <time dateTime={item.timestamp} title={item.timestamp}>
-                      {formatTabularIsoDate(item.timestamp, true)}
-                    </time>
-                  </th>
-                  <td
-                    data-label="Route Template"
-                    className={cx(diagStyles, 'diag-mono diag-nowrap')}
-                    translate="no"
-                  >
-                    {item.route}
-                  </td>
-                  <td data-label="HTTP Status" className={cx(diagStyles, 'diag-table-num')} translate="no">
-                    {item.status}
-                  </td>
-                  <td
-                    data-label="Error Code"
-                    className={cx(diagStyles, 'diag-mono diag-nowrap')}
-                    translate="no"
-                  >
-                    {item.error_code}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+            ))}
+          </tbody>
+        </AccessibleTable>
       )}
     </div>
 

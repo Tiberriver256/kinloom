@@ -4,6 +4,7 @@ import type React from 'react';
 import { useMemo, useState } from 'react';
 import { cx } from '../../lib/cx.js';
 import { formatFieldLabel, formatRevisionDiffValue } from '../../lib/revisionFieldFormat.js';
+import { AccessibleTable } from '../AccessibleTable.js';
 import wikiPanelStyles from './WikiPanels.module.css';
 
 export interface RevisionDiffViewProps {
@@ -112,88 +113,82 @@ export const RevisionDiffView: React.FC<RevisionDiffViewProps> = ({
         </button>
       </div>
 
-      <div
-        className={cx(wikiPanelStyles, 'wiki-diff-table-region')}
-        role="region"
-        aria-label="Field differences"
-        // biome-ignore lint/a11y/noNoninteractiveTabindex: horizontally scrollable region needs keyboard focus
-        tabIndex={0}
+      <AccessibleTable
+        caption={`Field differences between ${beforeLabel} and ${afterLabel}`}
+        regionAriaLabel="Field differences"
+        wrapperClassName={cx(wikiPanelStyles, 'wiki-diff-table-region')}
+        tableClassName={cx(wikiPanelStyles, 'wiki-diff-table')}
+        stacked
       >
-        <table className={cx(wikiPanelStyles, 'wiki-diff-table')}>
-          <thead>
-            <tr>
-              <th scope="col">Field</th>
-              <th scope="col">{beforeLabel}</th>
-              <th scope="col">{afterLabel}</th>
-            </tr>
-          </thead>
-          <tbody>
-            {summary.fields.map((field) => {
-              const sym = symbolForKind(field.kind);
-              const beforeText = formatEntityAwareDiffValue(
-                field.path,
-                field.before,
-                mode,
-                peopleById,
-                sourcesById
-              );
-              const afterText = formatEntityAwareDiffValue(
-                field.path,
-                field.after,
-                mode,
-                peopleById,
-                sourcesById
-              );
-              return (
-                <tr key={field.path} className={`wiki-diff-row kind-${field.kind}`}>
-                  <th scope="row" className={cx(wikiPanelStyles, 'wiki-diff-field-cell')}>
-                    <span
-                      className={cx(wikiPanelStyles, 'wiki-diff-glyph')}
-                      role="img"
-                      aria-label={sym.label}
-                    >
-                      {sym.glyph}
+        <thead>
+          <tr>
+            <th scope="col">Field</th>
+            <th scope="col">{beforeLabel}</th>
+            <th scope="col">{afterLabel}</th>
+          </tr>
+        </thead>
+        <tbody>
+          {summary.fields.map((field) => {
+            const sym = symbolForKind(field.kind);
+            const beforeText = formatEntityAwareDiffValue(
+              field.path,
+              field.before,
+              mode,
+              peopleById,
+              sourcesById
+            );
+            const afterText = formatEntityAwareDiffValue(
+              field.path,
+              field.after,
+              mode,
+              peopleById,
+              sourcesById
+            );
+            return (
+              <tr key={field.path} className={`wiki-diff-row kind-${field.kind}`}>
+                <th scope="row" className={cx(wikiPanelStyles, 'wiki-diff-field-cell')}>
+                  <span className={cx(wikiPanelStyles, 'wiki-diff-glyph')} role="img" aria-label={sym.label}>
+                    {sym.glyph}
+                  </span>
+                  {mode === 'raw' ? (
+                    <code className={cx(wikiPanelStyles, 'wiki-diff-raw-key')}>{field.path}</code>
+                  ) : (
+                    <span>{formatFieldLabel(field.path)}</span>
+                  )}
+                </th>
+                <td
+                  data-label={beforeLabel}
+                  className={cx(
+                    wikiPanelStyles,
+                    field.kind === 'added' ? 'wiki-diff-cell-empty' : 'wiki-diff-cell-del'
+                  )}
+                >
+                  {field.kind !== 'added' && (
+                    <span className={'wiki-diff-prefix'} aria-hidden="true">
+                      −{' '}
                     </span>
-                    {mode === 'raw' ? (
-                      <code className={cx(wikiPanelStyles, 'wiki-diff-raw-key')}>{field.path}</code>
-                    ) : (
-                      <span>{formatFieldLabel(field.path)}</span>
-                    )}
-                  </th>
-                  <td
-                    data-label={beforeLabel}
-                    className={cx(
-                      wikiPanelStyles,
-                      field.kind === 'added' ? 'wiki-diff-cell-empty' : 'wiki-diff-cell-del'
-                    )}
-                  >
-                    {field.kind !== 'added' && (
-                      <span className={'wiki-diff-prefix'} aria-hidden="true">
-                        −{' '}
-                      </span>
-                    )}
-                    <span className={cx(wikiPanelStyles, 'wiki-diff-value')}>{beforeText}</span>
-                  </td>
-                  <td
-                    data-label={afterLabel}
-                    className={cx(
-                      wikiPanelStyles,
-                      field.kind === 'removed' ? 'wiki-diff-cell-empty' : 'wiki-diff-cell-add'
-                    )}
-                  >
-                    {field.kind !== 'removed' && (
-                      <span className={'wiki-diff-prefix'} aria-hidden="true">
-                        +{' '}
-                      </span>
-                    )}
-                    <span className={cx(wikiPanelStyles, 'wiki-diff-value')}>{afterText}</span>
-                  </td>
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
-      </div>
+                  )}
+                  <span className={cx(wikiPanelStyles, 'wiki-diff-value')}>{beforeText}</span>
+                </td>
+                <td
+                  data-label={afterLabel}
+                  className={cx(
+                    wikiPanelStyles,
+                    field.kind === 'removed' ? 'wiki-diff-cell-empty' : 'wiki-diff-cell-add'
+                  )}
+                >
+                  {field.kind !== 'removed' && (
+                    <span className={'wiki-diff-prefix'} aria-hidden="true">
+                      +{' '}
+                    </span>
+                  )}
+                  <span className={cx(wikiPanelStyles, 'wiki-diff-value')}>{afterText}</span>
+                </td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </AccessibleTable>
     </div>
   );
 };

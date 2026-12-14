@@ -1,5 +1,6 @@
 import type { AgentTokenScope, CreatedAgentTokenResponse, PublicAgentTokenRecord } from '@kinloom/core';
 import type React from 'react';
+import { AccessibleTable } from '../../components/AccessibleTable.js';
 import { EmptyStateNotice } from '../../components/Atoms.js';
 import wikiChromeStyles from '../../components/wiki/WikiChrome.module.css';
 import wikiFormStyles from '../../components/wiki/WikiForms.module.css';
@@ -161,160 +162,156 @@ export const AgentTokensSection: React.FC<AgentTokensSectionProps> = ({
         />
       </div>
     ) : (
-      <div
-        // biome-ignore lint/a11y/noNoninteractiveTabindex: keyboard-scrollable responsive table region per WCAG
-        tabIndex={0}
-        role="region"
-        aria-labelledby="admin-tokens-heading"
-        className={cx(navStyles, 'admin-table-wrap')}
+      <AccessibleTable
+        ariaLabelledBy="admin-tokens-heading"
+        wrapperClassName={cx(navStyles, 'admin-table-wrap')}
+        tableClassName={cx(navStyles, 'admin-table')}
+        stacked
       >
-        <table className={cx(navStyles, 'admin-table')}>
-          <thead>
-            <tr>
-              <th scope="col">Token</th>
-              <th scope="col">Scope</th>
-              <th scope="col">Status</th>
-              <th scope="col">Created</th>
-              <th scope="col" className={cx(navStyles, 'is-actions')}>
-                Actions
-              </th>
-            </tr>
-          </thead>
-          <tbody>
-            {tokens.map((tok) => {
-              const confirmingRevoke =
-                pendingConfirm?.kind === 'revoke_token' && pendingConfirm.tokenId === tok.token_id;
-              const isRowBusy = busyKey === `revoke_token:${tok.token_id}`;
-              const copyTokenKey = `token_id:${tok.token_id}`;
-              const isIdCopied = copiedKey === copyTokenKey;
-              return (
-                <tr
-                  key={tok.token_id}
-                  className={joinClasses(
-                    cx(wikiPanelStyles, 'wiki-admin-row'),
-                    cx(navStyles, 'admin-table-row')
-                  )}
-                >
-                  <td className={cx(navStyles, 'admin-primary-cell')}>
-                    <span className={cx(navStyles, 'admin-primary-name')}>{tok.label}</span>
-                    <span className={cx(navStyles, 'admin-cell-sub-row')}>
-                      <span
-                        className={cx(navStyles, 'admin-cell-sub-inline')}
-                        translate="no"
-                        title={tok.token_id}
-                      >
-                        ID: {middleTruncateIdentifier(tok.token_id, 12, 6)}
-                      </span>
-                      {onCopyText && (
-                        <button
-                          type="button"
-                          className={cx(navStyles, 'admin-id-copy-btn')}
-                          aria-label={buildAccessibleName(
-                            isIdCopied ? 'Copied' : 'Copy ID',
-                            `token ID for ${tok.label}`
-                          )}
-                          title={tok.token_id}
-                          onClick={() => {
-                            onCopyText(copyTokenKey, tok.token_id);
-                          }}
-                        >
-                          <span>{isIdCopied ? 'Copied' : 'Copy ID'}</span>
-                        </button>
-                      )}
+        <thead>
+          <tr>
+            <th scope="col">Token</th>
+            <th scope="col">Scope</th>
+            <th scope="col">Status</th>
+            <th scope="col">Created</th>
+            <th scope="col" className={cx(navStyles, 'is-actions')}>
+              Actions
+            </th>
+          </tr>
+        </thead>
+        <tbody>
+          {tokens.map((tok) => {
+            const confirmingRevoke =
+              pendingConfirm?.kind === 'revoke_token' && pendingConfirm.tokenId === tok.token_id;
+            const isRowBusy = busyKey === `revoke_token:${tok.token_id}`;
+            const copyTokenKey = `token_id:${tok.token_id}`;
+            const isIdCopied = copiedKey === copyTokenKey;
+            return (
+              <tr
+                key={tok.token_id}
+                className={joinClasses(
+                  cx(wikiPanelStyles, 'wiki-admin-row'),
+                  cx(navStyles, 'admin-table-row')
+                )}
+              >
+                <td className={cx(navStyles, 'admin-primary-cell')}>
+                  <span className={cx(navStyles, 'admin-primary-name')}>{tok.label}</span>
+                  <span className={cx(navStyles, 'admin-cell-sub-row')}>
+                    <span
+                      className={cx(navStyles, 'admin-cell-sub-inline')}
+                      translate="no"
+                      title={tok.token_id}
+                    >
+                      ID: {middleTruncateIdentifier(tok.token_id, 12, 6)}
                     </span>
-                  </td>
-                  <td data-label="Scope">
+                    {onCopyText && (
+                      <button
+                        type="button"
+                        className={cx(navStyles, 'admin-id-copy-btn')}
+                        aria-label={buildAccessibleName(
+                          isIdCopied ? 'Copied' : 'Copy ID',
+                          `token ID for ${tok.label}`
+                        )}
+                        title={tok.token_id}
+                        onClick={() => {
+                          onCopyText(copyTokenKey, tok.token_id);
+                        }}
+                      >
+                        <span>{isIdCopied ? 'Copied' : 'Copy ID'}</span>
+                      </button>
+                    )}
+                  </span>
+                </td>
+                <td data-label="Scope">
+                  <span
+                    className={joinClasses(
+                      cx(wikiPanelStyles, 'wiki-batch-chip'),
+                      cx(navStyles, 'admin-nowrap-chip')
+                    )}
+                  >
+                    {formatTokenScopeLabel(tok.scope)}
+                  </span>
+                </td>
+                <td>
+                  {tok.revoked_at ? (
                     <span
                       className={joinClasses(
-                        cx(wikiPanelStyles, 'wiki-batch-chip'),
+                        cx(wikiChromeStyles, 'wiki-badge wiki-badge-conflict'),
                         cx(navStyles, 'admin-nowrap-chip')
                       )}
                     >
-                      {formatTokenScopeLabel(tok.scope)}
+                      Revoked
                     </span>
-                  </td>
-                  <td>
-                    {tok.revoked_at ? (
-                      <span
-                        className={joinClasses(
-                          cx(wikiChromeStyles, 'wiki-badge wiki-badge-conflict'),
-                          cx(navStyles, 'admin-nowrap-chip')
-                        )}
-                      >
-                        Revoked
-                      </span>
-                    ) : (
-                      <span
-                        className={joinClasses(
-                          cx(wikiChromeStyles, 'wiki-badge wiki-badge-cited'),
-                          cx(navStyles, 'admin-nowrap-chip')
-                        )}
-                      >
-                        Active
-                      </span>
-                    )}
-                  </td>
-                  <td data-label="Created" className={cx(navStyles, 'admin-date-cell')} translate="no">
-                    <time dateTime={tok.created_at} title={tok.created_at}>
-                      {formatTabularIsoDate(tok.created_at, false)}
-                    </time>
-                  </td>
-                  <td className={cx(navStyles, 'is-actions')}>
-                    {!tok.revoked_at &&
-                      (confirmingRevoke ? (
-                        <div className={cx(navStyles, 'admin-confirm-stack')}>
-                          <span className={cx(navStyles, 'admin-confirm-consequence')}>
-                            Permanently invalidates this token; automated backups or scripts using it will
-                            stop.
-                          </span>
-                          <div className={cx(navStyles, 'admin-action-cluster')}>
-                            <button
-                              type="button"
-                              className={joinClasses(
-                                cx(controlStyles, 'pill-btn'),
-                                cx(wikiFormStyles, 'wiki-danger-btn')
-                              )}
-                              disabled={busyKey !== null}
-                              onClick={() => {
-                                void onRevokeToken(tok.token_id);
-                              }}
-                            >
-                              Confirm Revoke
-                            </button>
-                            <button
-                              type="button"
-                              className={cx(wikiChromeStyles, 'wiki-btn-secondary wiki-btn-sm')}
-                              disabled={busyKey !== null}
-                              onClick={() => {
-                                onSetPendingConfirm(null);
-                              }}
-                            >
-                              Cancel
-                            </button>
-                          </div>
+                  ) : (
+                    <span
+                      className={joinClasses(
+                        cx(wikiChromeStyles, 'wiki-badge wiki-badge-cited'),
+                        cx(navStyles, 'admin-nowrap-chip')
+                      )}
+                    >
+                      Active
+                    </span>
+                  )}
+                </td>
+                <td data-label="Created" className={cx(navStyles, 'admin-date-cell')} translate="no">
+                  <time dateTime={tok.created_at} title={tok.created_at}>
+                    {formatTabularIsoDate(tok.created_at, false)}
+                  </time>
+                </td>
+                <td className={cx(navStyles, 'is-actions')}>
+                  {!tok.revoked_at &&
+                    (confirmingRevoke ? (
+                      <div className={cx(navStyles, 'admin-confirm-stack')}>
+                        <span className={cx(navStyles, 'admin-confirm-consequence')}>
+                          Permanently invalidates this token; automated backups or scripts using it will stop.
+                        </span>
+                        <div className={cx(navStyles, 'admin-action-cluster')}>
+                          <button
+                            type="button"
+                            className={joinClasses(
+                              cx(controlStyles, 'pill-btn'),
+                              cx(wikiFormStyles, 'wiki-danger-btn')
+                            )}
+                            disabled={busyKey !== null}
+                            onClick={() => {
+                              void onRevokeToken(tok.token_id);
+                            }}
+                          >
+                            Confirm Revoke
+                          </button>
+                          <button
+                            type="button"
+                            className={cx(wikiChromeStyles, 'wiki-btn-secondary wiki-btn-sm')}
+                            disabled={busyKey !== null}
+                            onClick={() => {
+                              onSetPendingConfirm(null);
+                            }}
+                          >
+                            Cancel
+                          </button>
                         </div>
-                      ) : (
-                        <button
-                          type="button"
-                          className={joinClasses(
-                            cx(controlStyles, 'pill-btn'),
-                            cx(wikiFormStyles, 'wiki-danger-btn')
-                          )}
-                          disabled={busyKey !== null}
-                          onClick={() => {
-                            onSetPendingConfirm({ kind: 'revoke_token', tokenId: tok.token_id });
-                          }}
-                        >
-                          {isRowBusy ? 'Revoking…' : 'Revoke'}
-                        </button>
-                      ))}
-                  </td>
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
-      </div>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        className={joinClasses(
+                          cx(controlStyles, 'pill-btn'),
+                          cx(wikiFormStyles, 'wiki-danger-btn')
+                        )}
+                        disabled={busyKey !== null}
+                        onClick={() => {
+                          onSetPendingConfirm({ kind: 'revoke_token', tokenId: tok.token_id });
+                        }}
+                      >
+                        {isRowBusy ? 'Revoking…' : 'Revoke'}
+                      </button>
+                    ))}
+                </td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </AccessibleTable>
     )}
   </section>
 );

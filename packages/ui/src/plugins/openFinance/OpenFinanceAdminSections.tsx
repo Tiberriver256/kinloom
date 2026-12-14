@@ -1,5 +1,6 @@
 import type React from 'react';
 import wikiChromeStyles from '../../components/wiki/WikiChrome.module.css';
+import { buildAccessibleName } from '../../lib/accessibleName.js';
 import { cx } from '../../lib/cx.js';
 import {
   formatUiCurrencyCents,
@@ -222,6 +223,7 @@ export const OpenFinancePlatformsFieldset: React.FC<OpenFinancePlatformsFieldset
                   type="radio"
                   className={cx(styles, 'of-radio-input')}
                   name={`${idPrefix}-primary-platform`}
+                  aria-label={buildAccessibleName('Primary CTA', spec.name)}
                   checked={primaryPlatform === row.platform}
                   disabled={!row.enabled}
                   onChange={() => onSelectPrimary(row.platform)}
@@ -233,6 +235,7 @@ export const OpenFinancePlatformsFieldset: React.FC<OpenFinancePlatformsFieldset
                   type="checkbox"
                   role="switch"
                   aria-checked={row.enabled}
+                  aria-label={buildAccessibleName('Enabled', spec.name)}
                   className={cx(styles, 'of-switch-input')}
                   checked={row.enabled}
                   onChange={(e) => onUpdatePlatform(row.platform, { enabled: e.target.checked })}
@@ -242,6 +245,7 @@ export const OpenFinancePlatformsFieldset: React.FC<OpenFinancePlatformsFieldset
               <button
                 type="button"
                 className={cx(wikiChromeStyles, 'wiki-btn-secondary wiki-btn-sm')}
+                aria-label={buildAccessibleName('Move Up', spec.name)}
                 disabled={idx === 0}
                 onClick={() => onMovePlatform(idx, -1)}
               >
@@ -250,6 +254,7 @@ export const OpenFinancePlatformsFieldset: React.FC<OpenFinancePlatformsFieldset
               <button
                 type="button"
                 className={cx(wikiChromeStyles, 'wiki-btn-secondary wiki-btn-sm')}
+                aria-label={buildAccessibleName('Move Down', spec.name)}
                 disabled={idx === platforms.length - 1}
                 onClick={() => onMovePlatform(idx, 1)}
               >
@@ -258,6 +263,7 @@ export const OpenFinancePlatformsFieldset: React.FC<OpenFinancePlatformsFieldset
               <button
                 type="button"
                 className={cx(wikiChromeStyles, 'wiki-btn-secondary wiki-btn-sm')}
+                aria-label={buildAccessibleName('Remove', spec.name)}
                 onClick={() => onRemovePlatform(row.platform)}
               >
                 Remove

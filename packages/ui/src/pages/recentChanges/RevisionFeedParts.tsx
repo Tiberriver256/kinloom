@@ -61,47 +61,50 @@ export const RevisionMainColumn: React.FC<RevisionMainColumnProps> = ({
   canClearDirectReview,
   busyKey,
   onClearReview,
-}) => (
-  <div className={cx(wikiPanelStyles, 'wiki-revision-main')}>
-    <div className={cx(wikiPanelStyles, 'wiki-report-headline-row')}>
-      <h3 className={cx(wikiPanelStyles, 'wiki-report-headline')}>
-        {headlineHref ? (
-          <Link to={headlineHref} className={cx(wikiPanelStyles, 'wiki-entity-link')}>
-            {headline}
-          </Link>
-        ) : (
-          headline
+}) => {
+  const HeadlineTag = standalone ? 'h2' : 'h3';
+  return (
+    <div className={cx(wikiPanelStyles, 'wiki-revision-main')}>
+      <div className={cx(wikiPanelStyles, 'wiki-report-headline-row')}>
+        <HeadlineTag className={cx(wikiPanelStyles, 'wiki-report-headline')}>
+          {headlineHref ? (
+            <Link to={headlineHref} className={cx(wikiPanelStyles, 'wiki-entity-link')}>
+              {headline}
+            </Link>
+          ) : (
+            headline
+          )}
+        </HeadlineTag>
+      </div>
+      <div className={cx(wikiPanelStyles, 'wiki-revision-summary')}>{rev.summary}</div>
+      <div className={cx(wikiPanelStyles, 'wiki-revision-topline')}>
+        {standalone && <AuthorPill authorType={rev.author_type} authorName={rev.author_name} />}
+        <CitationBadge hasPrimarySource={rev.has_primary_source} />
+        {showReviewStamp && rev.review && <StewardReviewBadge review={rev.review} />}
+        {canClearDirectReview && (
+          <button
+            type="button"
+            className={cx(wikiPanelStyles, 'wiki-review-undo-btn')}
+            aria-label={`${KINLOOM_VOCABULARY.stewardship.clearReviewAria} for revision ${rev.revision_id}`}
+            disabled={busyKey !== null}
+            onClick={() => {
+              void onClearReview?.(rev);
+            }}
+          >
+            {KINLOOM_VOCABULARY.stewardship.clearReview}
+          </button>
         )}
-      </h3>
-    </div>
-    <div className={cx(wikiPanelStyles, 'wiki-revision-summary')}>{rev.summary}</div>
-    <div className={cx(wikiPanelStyles, 'wiki-revision-topline')}>
-      {standalone && <AuthorPill authorType={rev.author_type} authorName={rev.author_name} />}
-      <CitationBadge hasPrimarySource={rev.has_primary_source} />
-      {showReviewStamp && rev.review && <StewardReviewBadge review={rev.review} />}
-      {canClearDirectReview && (
-        <button
-          type="button"
-          className={cx(wikiPanelStyles, 'wiki-review-undo-btn')}
-          aria-label={`${KINLOOM_VOCABULARY.stewardship.clearReviewAria} for revision ${rev.revision_id}`}
-          disabled={busyKey !== null}
-          onClick={() => {
-            void onClearReview?.(rev);
-          }}
-        >
-          {KINLOOM_VOCABULARY.stewardship.clearReview}
-        </button>
+      </div>
+      {standalone && (
+        <div className={cx(wikiPanelStyles, 'wiki-revision-time')}>
+          <time dateTime={rev.created_at} title={formatExactTimestampTitle(rev.created_at)}>
+            {formatArchivalTimestamp(rev.created_at)}
+          </time>
+        </div>
       )}
     </div>
-    {standalone && (
-      <div className={cx(wikiPanelStyles, 'wiki-revision-time')}>
-        <time dateTime={rev.created_at} title={formatExactTimestampTitle(rev.created_at)}>
-          {formatArchivalTimestamp(rev.created_at)}
-        </time>
-      </div>
-    )}
-  </div>
-);
+  );
+};
 
 export interface RevisionFeedActionsProps {
   readonly rev: RevisionRecord;

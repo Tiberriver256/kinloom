@@ -222,6 +222,39 @@ export const StewardReviewBadge: React.FC<StewardReviewBadgeProps> = ({ review, 
   );
 };
 
+export type CheckStatusKind = 'pass' | 'warn' | 'fail';
+
+export interface CheckStatusBadgeProps {
+  readonly status: CheckStatusKind;
+  readonly label?: string | undefined;
+  readonly className?: string | undefined;
+}
+
+const CHECK_STATUS_META: Record<
+  CheckStatusKind,
+  { readonly glyph: string; readonly label: string; readonly variantClass: string }
+> = {
+  pass: { glyph: '✓', label: 'Pass', variantClass: 'wiki-badge-cited' },
+  warn: { glyph: '!', label: 'Warning', variantClass: 'wiki-badge-memory' },
+  fail: { glyph: '✕', label: 'Fail', variantClass: 'wiki-badge-conflict' },
+};
+
+/**
+ * WCAG 1.1.1 / 1.4.1 compliant check status indicator: decorative glyph (`aria-hidden="true"`)
+ * paired with explicit status text (`Pass`, `Warning`, or `Fail`) and semantic token styling.
+ */
+export const CheckStatusBadge: React.FC<CheckStatusBadgeProps> = ({ status, label, className }) => {
+  const meta = CHECK_STATUS_META[status];
+  return (
+    <span
+      className={cx(wikiChromeStyles, `wiki-badge ${meta.variantClass}${className ? ` ${className}` : ''}`)}
+    >
+      <span aria-hidden="true">{meta.glyph}</span>
+      <span>{label ?? meta.label}</span>
+    </span>
+  );
+};
+
 export interface AuthorPillProps {
   authorType: AuthorType;
   authorName: string;

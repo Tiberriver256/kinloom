@@ -1,6 +1,7 @@
 import type { MediaChecklistItem, MediaItem } from '@kinloom/core';
 import type React from 'react';
 import { Link } from 'react-router-dom';
+import { AccessibleTable } from '../../components/AccessibleTable.js';
 import { ArchivalImage, EmptyStateNotice, resolveAssetUrl } from '../../components/Atoms.js';
 import mediaGalleryStyles from '../../components/MediaGallery.module.css';
 import { MediaPlayer } from '../../components/MediaPlayer.js';
@@ -105,61 +106,63 @@ export const EvidenceMediaGrid: React.FC<EvidenceMediaGridProps> = ({
   return (
     <>
       {viewMode === 'table' ? (
-        <div className={cx(mediaGalleryStyles, 'folio-table-wrap')}>
-          <table className={cx(mediaGalleryStyles, 'folio-table')}>
-            <thead>
-              <tr>
-                <th scope="col">Item</th>
-                <th scope="col">Kind</th>
-                <th scope="col">Date</th>
-                <th scope="col">Person</th>
-                <th scope="col">Source</th>
-              </tr>
-            </thead>
-            <tbody>
-              {displayedMedia.map((m) => {
-                const thumbSrc = resolveAssetUrl(m.thumb_file ?? m.file, effectiveBase);
-                return (
-                  <tr key={m.id}>
-                    <td>
-                      <button
-                        type="button"
-                        className={cx(mediaGalleryStyles, 'folio-table-open-btn')}
-                        onClick={() => {
-                          onOpenMediaItem(m);
-                        }}
-                      >
-                        <ArchivalImage
-                          src={thumbSrc}
-                          alt=""
-                          loading="lazy"
-                          frameClassName={cx(mediaGalleryStyles, 'folio-table-thumb-frame')}
-                          className={cx(mediaGalleryStyles, 'folio-table-thumb')}
-                          fallbackCompact
-                        />
-                        <span>{formatTombstoneCaption(m.caption)}</span>
-                      </button>
-                    </td>
-                    <td className={cx(mediaGalleryStyles, 'folio-table-mono')}>
-                      {MEDIA_KIND_LABELS[m.kind] || m.kind}
-                    </td>
-                    <td className={cx(mediaGalleryStyles, 'folio-table-mono')}>
-                      {m.date_edtf ? formatMediaDateEdtf(m.date_edtf) : '—'}
-                    </td>
-                    <td>
-                      {m.person_slug ? (
-                        <Link to={`/person/${m.person_slug}`}>{m.person_name || 'Open profile'}</Link>
-                      ) : (
-                        '—'
-                      )}
-                    </td>
-                    <td>{m.provenance || '—'}</td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
+        <AccessibleTable
+          caption="Archival photographs and document scans"
+          wrapperClassName={cx(mediaGalleryStyles, 'folio-table-wrap')}
+          tableClassName={cx(mediaGalleryStyles, 'folio-table')}
+        >
+          <thead>
+            <tr>
+              <th scope="col">Item</th>
+              <th scope="col">Kind</th>
+              <th scope="col">Date</th>
+              <th scope="col">Person</th>
+              <th scope="col">Source</th>
+            </tr>
+          </thead>
+          <tbody>
+            {displayedMedia.map((m) => {
+              const thumbSrc = resolveAssetUrl(m.thumb_file ?? m.file, effectiveBase);
+              return (
+                <tr key={m.id}>
+                  <td>
+                    <button
+                      type="button"
+                      className={cx(mediaGalleryStyles, 'folio-table-open-btn')}
+                      onClick={() => {
+                        onOpenMediaItem(m);
+                      }}
+                    >
+                      <ArchivalImage
+                        src={thumbSrc}
+                        alt=""
+                        loading="lazy"
+                        frameClassName={cx(mediaGalleryStyles, 'folio-table-thumb-frame')}
+                        className={cx(mediaGalleryStyles, 'folio-table-thumb')}
+                        fallbackCompact
+                      />
+                      <span>{formatTombstoneCaption(m.caption)}</span>
+                    </button>
+                  </td>
+                  <td className={cx(mediaGalleryStyles, 'folio-table-mono')}>
+                    {MEDIA_KIND_LABELS[m.kind] || m.kind}
+                  </td>
+                  <td className={cx(mediaGalleryStyles, 'folio-table-mono')}>
+                    {m.date_edtf ? formatMediaDateEdtf(m.date_edtf) : '—'}
+                  </td>
+                  <td>
+                    {m.person_slug ? (
+                      <Link to={`/person/${m.person_slug}`}>{m.person_name || 'Open profile'}</Link>
+                    ) : (
+                      '—'
+                    )}
+                  </td>
+                  <td>{m.provenance || '—'}</td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </AccessibleTable>
       ) : (
         <div
           className={joinClasses(
