@@ -762,13 +762,14 @@ test('Issue #133: /invite/:token lands on guest-first gate with Open shared page
   await expect(memberPage.getByRole('button', { name: 'Open shared page' })).toHaveCount(0);
   await memberContext.close();
 
-  // 5. Expired/invalid /invite/:token renders warm expired message on Sign-In page with NO guest button
+  // 5. Invalid /invite/:token renders distinct unrecognized-invite notice on Sign-In page with NO guest button
   const expiredContext = await context.browser()!.newContext();
   const expiredPage = await expiredContext.newPage();
   await expiredPage.goto(`${wiki.baseUrl}/invite/inv_nonexistent_133?next=${encodeURIComponent(targetPath)}`);
+  await expect(expiredPage.getByText('We didn’t recognize that family invite link')).toBeVisible();
   await expect(
     expiredPage.getByText(
-      'This guest invite link has expired. Sign in below if you already have an account, or ask the family member who invited you for a fresh link.'
+      'The link may be incomplete or no longer active. Ask the family archivist for a fresh invite link, or sign in below if your email is already enrolled.'
     )
   ).toBeVisible();
   await expect(expiredPage.getByRole('button', { name: 'Open shared page' })).toHaveCount(0);

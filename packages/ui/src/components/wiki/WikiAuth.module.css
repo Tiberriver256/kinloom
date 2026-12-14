@@ -146,7 +146,8 @@
 
 .wiki-auth-flow :global(.wiki-signin-section) :global(.wiki-btn-secondary),
 .wiki-auth-flow :global(.wiki-form-actions) :global(.wiki-btn-secondary),
-.wiki-auth-sent-actions :global(.wiki-btn-secondary) {
+.wiki-auth-sent-actions :global(.wiki-btn-secondary),
+.wiki-auth-feedback-actions :global(.wiki-btn-secondary) {
   background: var(--surface-card);
   border-color: var(--border-control);
 }
@@ -526,22 +527,7 @@
   }
 }
 
-/* Invite landing expired callout, guest-first primary action & secondary sign-in section */
-.private-archive-gate-expired-notice {
-  margin: 0 0 1.25rem;
-  padding: 0.85rem 1rem;
-  border-radius: var(--radius-control);
-  border: var(--border-width-thin) solid var(--border-decorative);
-  background: var(--badge-memory-bg);
-  color: var(--badge-memory-fg);
-  font-size: var(--text-sm);
-  line-height: 1.5;
-}
-
-.private-archive-gate-expired-notice p {
-  margin: 0;
-}
-
+/* Invite landing guest-first primary action & secondary sign-in section */
 .private-archive-gate-guest-primary {
   display: flex;
   flex-direction: column;

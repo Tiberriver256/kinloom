@@ -11,12 +11,12 @@ import {
   defaultStartGuestPreview,
   deriveGateDisplayState,
   dismissInviteBannerForGuestPreview,
-  EXPIRED_INVITE_MESSAGE,
   resolveInviteRouteContext,
   useInvitePreview,
 } from './privateArchiveGateHelpers.js';
 import wikiAuthStyles from './WikiAuth.module.css';
 import wikiChromeStyles from './WikiChrome.module.css';
+import wikiPanelStyles from './WikiPanels.module.css';
 
 export interface PrivateArchiveGateProps {
   onNavigateToInvite?: (invitePath: string) => void;
@@ -133,7 +133,10 @@ export const PrivateArchiveGate: React.FC<PrivateArchiveGateProps> = ({
   const { siteConfig, authProviders, dataSource } = useArchiveData();
   const [urlError, setUrlError] = useState<AuthUrlError | null>(null);
   const { resolvedInviteToken, resolvedNextPath } = resolveInviteRouteContext(inviteToken, inviteNextPath);
-  const { invitePreview, inviteLoading } = useInvitePreview(resolvedInviteToken, dataSource);
+  const { invitePreview, invitePreviewError, inviteLoading, retryInvitePreview } = useInvitePreview(
+    resolvedInviteToken,
+    dataSource
+  );
 
   useEffect(() => {
     const consumed = consumeAuthErrorFromWindow();
@@ -146,6 +149,7 @@ export const PrivateArchiveGate: React.FC<PrivateArchiveGateProps> = ({
     resolvedInviteToken,
     inviteLoading,
     invitePreview,
+    invitePreviewError,
     siteTitle: siteConfig.site.title,
     resolvedNextPath,
     fallbackNextPath: getCleanNextPath(),
@@ -186,13 +190,35 @@ export const PrivateArchiveGate: React.FC<PrivateArchiveGateProps> = ({
             <p className={cx(wikiAuthStyles, 'private-archive-gate-desc')}>{siteConfig.site.description}</p>
           )}
 
-          {display.isExpiredInvite && (
+          {display.inviteNotice && (
             <div
-              className={cx(wikiAuthStyles, 'private-archive-gate-expired-notice')}
-              role="status"
-              aria-live="polite"
+              className={joinClasses(
+                cx(wikiPanelStyles, `wiki-status-banner is-${display.inviteNotice.feedback.tone}`),
+                cx(wikiAuthStyles, 'wiki-auth-feedback')
+              )}
+              role={display.inviteNotice.feedback.tone === 'info' ? 'status' : 'alert'}
+              aria-live={display.inviteNotice.feedback.tone === 'info' ? 'polite' : 'assertive'}
             >
-              <p>{EXPIRED_INVITE_MESSAGE}</p>
+              <p className={cx(wikiAuthStyles, 'wiki-auth-feedback-title')}>
+                <strong>{display.inviteNotice.feedback.title}</strong>
+              </p>
+              <p>{display.inviteNotice.feedback.detail}</p>
+              {display.inviteNotice.feedback.hint && (
+                <p className={cx(wikiAuthStyles, 'wiki-auth-feedback-hint')}>
+                  {display.inviteNotice.feedback.hint}
+                </p>
+              )}
+              {display.inviteNotice.canRetry && (
+                <div className={cx(wikiAuthStyles, 'wiki-auth-feedback-actions')}>
+                  <button
+                    type="button"
+                    className={cx(wikiChromeStyles, 'wiki-btn-secondary')}
+                    onClick={retryInvitePreview}
+                  >
+                    Try Again
+                  </button>
+                </div>
+              )}
             </div>
           )}
 

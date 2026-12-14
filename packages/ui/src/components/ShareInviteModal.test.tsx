@@ -113,8 +113,10 @@ describe('shareHelpers & ShareInviteModal (#129)', () => {
       url: 'https://alder.example.com/invite/inv_123?next=%2Fperson%2Fliving',
     });
     expect(livingCopy.modalTitle).toBe('Share this page');
-    expect(livingCopy.modalSubtitle).toContain('open it in one tap without an account or password');
-    expect(livingCopy.emailBody).toContain('Open as a guest in one tap — no account or password needed.');
+    expect(livingCopy.modalSubtitle).toContain('open it right away without an account or password');
+    expect(livingCopy.modalSubtitle).not.toContain('in one tap');
+    expect(livingCopy.emailBody).toContain('Open as a guest right away — no account or password needed.');
+    expect(livingCopy.emailBody).not.toContain('in one tap');
     expect(livingCopy.messageText).not.toContain('Living Relative Name');
     expect(livingCopy.emailSubject).not.toContain('Living Relative Name');
 
@@ -126,9 +128,11 @@ describe('shareHelpers & ShareInviteModal (#129)', () => {
       url: 'https://alder.example.com/invite/inv_1',
     });
     expect(archivePrivate.modalTitle).toContain('Invite family');
-    expect(archivePrivate.modalSubtitle).toContain('open the archive in one tap');
+    expect(archivePrivate.modalSubtitle).toContain('open the archive right away');
+    expect(archivePrivate.modalSubtitle).not.toContain('in one tap');
     expect(archivePrivate.messageText).toContain('Thought you’d enjoy');
-    expect(archivePrivate.messageText).toContain('Open it as a guest in one tap');
+    expect(archivePrivate.messageText).toContain('Open it as a guest right away');
+    expect(archivePrivate.messageText).not.toContain('in one tap');
 
     const archivePublic = buildShareCopy({
       archiveTitle: 'Alder Family Archive',
@@ -327,6 +331,8 @@ describe('shareHelpers & ShareInviteModal (#129)', () => {
     const memberLinkRadio = radios.find((r) => r.textContent?.includes('Has an Account'));
     expect(guestPassRadio?.getAttribute('aria-checked')).toBe('true');
     expect(memberLinkRadio?.getAttribute('aria-checked')).toBe('false');
+    expect(document.body.textContent).toContain('open this page right away');
+    expect(document.body.textContent).not.toContain('in one tap');
 
     act(() => {
       memberLinkRadio?.click();
@@ -514,6 +520,9 @@ describe('shareHelpers & ShareInviteModal (#129)', () => {
       if (attempt === 2) {
         throw new Error('Network offline');
       }
+      if (attempt === 3) {
+        throw new Error('Invalid personal share invite response');
+      }
       return {
         invite: {
           token: 'inv_desktop_1',
@@ -582,7 +591,21 @@ describe('shareHelpers & ShareInviteModal (#129)', () => {
         ?.click();
       await Promise.resolve();
     });
-    expect(document.body.textContent).toContain('Network offline');
+    expect(document.body.textContent).toContain(
+      'We couldn’t reach the family archive. Check your internet connection and try again.'
+    );
+    expect(document.body.textContent).not.toContain('Network offline');
+
+    await act(async () => {
+      [...document.body.querySelectorAll('button')]
+        .find((b) => b.textContent?.includes('Try Again'))
+        ?.click();
+      await Promise.resolve();
+    });
+    expect(document.body.textContent).toContain(
+      'We couldn’t prepare a private family link right now. Please try again.'
+    );
+    expect(document.body.textContent).not.toContain('Invalid personal share invite response');
 
     await act(async () => {
       [...document.body.querySelectorAll('button')]
