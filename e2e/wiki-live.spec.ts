@@ -46,7 +46,7 @@ async function enrollEditorViaInviteAndMagicLink(page: Page, email: string): Pro
   const dialog = page.getByRole('dialog', { name: 'Sign in to family archive' });
   await expect(dialog).toBeVisible();
   await dialog.getByLabel('Email address').fill(email);
-  await dialog.getByRole('button', { name: 'Email Magic Link' }).click();
+  await dialog.getByRole('button', { name: 'Send sign-in link' }).click();
   await expect(dialog).toContainText(
     `If ${email} is enrolled in this archive, a one-time sign-in link is on its way`
   );
@@ -117,7 +117,7 @@ test('1. read-only invite shows viewer banner and magic-link sign-in auto-enroll
   await inviteBanner.getByRole('button', { name: 'Sign in to edit' }).click();
   const dialog = page.getByRole('dialog', { name: 'Sign in to family archive' });
   await dialog.getByLabel('Email address').fill('cousin.clara@archive.example');
-  await dialog.getByRole('button', { name: 'Email Magic Link' }).click();
+  await dialog.getByRole('button', { name: 'Send sign-in link' }).click();
   await expect(dialog).toContainText(
     'If cousin.clara@archive.example is enrolled in this archive, a one-time sign-in link is on its way'
   );
@@ -746,7 +746,7 @@ test('Issue #133: /invite/:token lands on guest-first gate with Open shared page
   await memberPage.goto(inviteLandingUrl);
   await expect(memberPage.getByRole('heading', { name: /You[’']ve been invited to/ })).toBeVisible();
   await memberPage.getByLabel('Email address').fill('invited.member.133@archive.example');
-  await memberPage.getByRole('button', { name: 'Email Magic Link' }).click();
+  await memberPage.getByRole('button', { name: 'Send sign-in link' }).click();
   await expect(memberPage.getByText(/Check your email for a sign-in link/i)).toBeVisible();
 
   const sent = wiki.ports.emailSender.sentMessages.at(-1);

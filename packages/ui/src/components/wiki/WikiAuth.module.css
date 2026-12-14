@@ -181,23 +181,6 @@
   overflow-wrap: anywhere;
 }
 
-.wiki-otp-form {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  margin-top: 8px;
-  padding-top: 10px;
-  border-top: var(--border-width-thin) solid var(--border-decorative);
-}
-
-.wiki-auth-flow .wiki-otp-input {
-  font-family: var(--font-mono);
-  font-variant-numeric: tabular-nums;
-  font-size: max(18px, var(--text-lg));
-  letter-spacing: 0.22em;
-  min-height: var(--control-height-touch);
-}
-
 .wiki-auth-sent-actions {
   display: flex;
   flex-wrap: wrap;
@@ -446,12 +429,6 @@
   .wiki-auth-sent {
     gap: 5px;
     padding: 10px 12px;
-  }
-
-  .wiki-otp-form {
-    gap: 7px;
-    margin-top: 6px;
-    padding-top: 8px;
   }
 
   .wiki-divider-label {

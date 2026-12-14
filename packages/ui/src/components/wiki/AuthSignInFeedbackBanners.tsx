@@ -37,7 +37,7 @@ export const AuthSignInFeedbackBanners: React.FC<AuthSignInFeedbackBannersProps>
             Invited via <strong>{inviteLabel}</strong>.{' '}
             {canSignInWithGoogle
               ? 'Sign in with your email or Google to add stories, photos, and updates.'
-              : 'Enter your email below to receive a one-click sign-in link and add stories, photos, and updates.'}
+              : 'Enter your email below to receive a one-time sign-in link and add stories, photos, and updates.'}
           </p>
         </div>
       )}

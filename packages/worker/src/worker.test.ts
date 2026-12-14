@@ -1635,8 +1635,10 @@ describe('createCloudflareWorker full HTTP lifecycle (Miniflare)', () => {
     expect(msg.subject).not.toContain('\r');
     expect(msg.subject).not.toContain('\n');
     expect(msg.text).toContain(magicLinkUrl);
+    expect(msg.text).toContain('select Continue on the confirmation page');
     expect(msg.text).toContain('expires in 15 minutes');
     expect(msg.html).toContain('Alder &amp; &lt;Oak&gt; Subject: Injected');
+    expect(msg.html).toContain('select Continue on the confirmation page');
     expect(msg.html).toContain(
       'https://archive.example.test/api/auth/magic-link/verify?token=secret_tok_123&amp;next=%2Fpeople'
     );

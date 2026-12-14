@@ -163,7 +163,7 @@ export function resolveGateLeadCopy(
   if (canSignInWithGoogle) {
     return 'Sign in with your invited Google account to open this family archive.';
   }
-  return 'Enter your invited family email address. No password is needed, and we’ll email you a one-click sign-in link.';
+  return 'Enter your invited family email address. No password is needed, and we’ll send you a one-time sign-in link.';
 }
 
 export interface GateDisplayState {

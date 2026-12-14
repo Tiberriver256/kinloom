@@ -181,6 +181,14 @@ describe('magic_links.next_path persistence and redirect round-trip (P2a.2)', ()
     expect(interstitialHtml).toContain(`name="token" value="${rawToken!}"`);
     expect(interstitialHtml).toContain('name="next" value="/"');
     expect(interstitialHtml).toContain('Continue to The Jones Family Archive');
+    expect(interstitialHtml).toContain('background-color:#f5efe2;color:#23272e');
+    expect(interstitialHtml).toContain('background-color:#fcf9f2;border:1px solid #eae1ce');
+    expect(interstitialHtml).toContain('background-color:#efe8d8;border:1px solid #eae1ce');
+    expect(interstitialHtml).toContain('background-color:#1b2a41;color:#fcf9f2');
+    expect(interstitialHtml).toContain('outline:2px solid #1d4e89');
+    expect(interstitialHtml).toContain('color:#4e4a42');
+    expect(interstitialHtml).toContain('<footer class="kl-footer">');
+    expect(interstitialHtml).not.toContain('kl-below');
     expect(interstitialHtml).not.toContain('<script');
     expect(interstitialHtml).not.toContain('member@jones.example');
 
