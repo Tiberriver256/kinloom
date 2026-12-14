@@ -6,6 +6,7 @@ import { middleTruncateId } from '../../lib/formatTimestamp.js';
 import { KINLOOM_VOCABULARY } from '../../lib/vocabulary.js';
 import citationStyles from '../../styles/Citations.module.css';
 import controlStyles from '../../styles/Controls.module.css';
+import { ArchivalToggleButton } from '../ArchivalPrimitives.js';
 import { DateStamp } from '../Atoms.js';
 import inspectorStyles from '../SourceInspectorDrawer.module.css';
 import { formatDacsSourceTypeLabel } from './sourceInspectorFormatters.js';
@@ -21,6 +22,7 @@ export interface SourceInspectorDetailsProps {
   readonly isReadable: boolean;
   readonly previewScanUrl: string | null;
   readonly scanExpanded: boolean;
+  readonly scanControlsId?: string | undefined;
   readonly onCopy: () => void;
   readonly onOpenReader: (payload: { sourceId: string; eventId?: string | undefined }) => void;
   readonly onToggleScan: () => void;
@@ -38,6 +40,7 @@ export const SourceInspectorDetails: React.FC<SourceInspectorDetailsProps> = ({
   isReadable,
   previewScanUrl,
   scanExpanded,
+  scanControlsId,
   onCopy,
   onOpenReader,
   onToggleScan,
@@ -138,9 +141,14 @@ export const SourceInspectorDetails: React.FC<SourceInspectorDetailsProps> = ({
         </button>
       )}
       {previewScanUrl && (
-        <button type="button" className={cx(controlStyles, 'pill-btn')} onClick={onToggleScan}>
+        <ArchivalToggleButton
+          expanded={scanExpanded}
+          controlsId={scanControlsId}
+          className={cx(controlStyles, 'pill-btn')}
+          onClick={onToggleScan}
+        >
           {scanExpanded ? KINLOOM_VOCABULARY.sources.hideScanCta : KINLOOM_VOCABULARY.sources.previewScanCta}
-        </button>
+        </ArchivalToggleButton>
       )}
       {citation.url && (
         <a

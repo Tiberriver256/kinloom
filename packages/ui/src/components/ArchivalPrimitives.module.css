@@ -102,6 +102,10 @@
   color: var(--text-secondary);
 }
 
+.archival-tab-panel[hidden] {
+  display: none;
+}
+
 /* Tag pill */
 .archival-tag-pill {
   display: inline-flex;

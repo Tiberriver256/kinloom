@@ -890,6 +890,7 @@ const MapJourneyPlayer: React.FC<{
                   role="button"
                   tabIndex={0}
                   aria-label={`Stop ${pt.index + 1}: ${pt.stop.year} ${pt.stop.placeLabel}`}
+                  aria-current={active ? 'step' : undefined}
                   className={cx(styles, active ? 'map-stop-pin map-stop-pin-active' : 'map-stop-pin')}
                   onClick={() => selectStop(pt.index)}
                   onKeyDown={(e) => {
