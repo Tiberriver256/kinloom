@@ -336,6 +336,19 @@ select.pill-btn optgroup {
   }
 }
 
+.pill-btn,
+:global(.ink-link-btn),
+:global(.tree-gen-jump-chip),
+:global(.map-bordered-btn),
+.source-read-inline,
+:global(.person-family-chip),
+:global(.person-section-jump-link),
+:global(.pronunciation-variant-btn) {
+  min-height: var(--control-height-min-pointer);
+  display: inline-flex;
+  align-items: center;
+}
+
 @media (max-width: 768px) {
   .search-input {
     padding: 8px 12px;

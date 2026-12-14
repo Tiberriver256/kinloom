@@ -111,4 +111,53 @@ describe('semantic geometry tokens & CSS module hygiene (#100)', () => {
       expect(css, `Expected ${relPath} to consume var(--radius-control)`).toContain('var(--radius-control)');
     }
   });
+
+  it('enforces var(--control-height-min-pointer) across desktop pointer controls instead of sub-24px pixel literals', () => {
+    const controlsCss = readFileSync(join(REPO_ROOT, 'packages/ui/src/styles/Controls.module.css'), 'utf8');
+    const personCss = readFileSync(join(REPO_ROOT, 'packages/ui/src/pages/PersonPage.module.css'), 'utf8');
+    const dockCss = readFileSync(
+      join(REPO_ROOT, 'packages/ui/src/plugins/narrativeAudioPlugin.module.css'),
+      'utf8'
+    );
+    const primitivesCss = readFileSync(
+      join(REPO_ROOT, 'packages/ui/src/components/ArchivalPrimitives.module.css'),
+      'utf8'
+    );
+
+    // Shared desktop baseline outside the mobile media query
+    const controlsBeforeMobile = controlsCss.split('@media (max-width: 768px)')[0] ?? '';
+    expect(controlsBeforeMobile).toMatch(
+      /\.pill-btn,\s*:global\(\.ink-link-btn\),[\s\S]*?:global\(\.person-family-chip\)[\s\S]*?\{[^}]*min-height:\s*var\(--control-height-min-pointer\);/
+    );
+
+    // Person page disclosure toggle and family/residence chips
+    expect(personCss).toMatch(
+      /\.person-family-disclosure-toggle\s*\{[^}]*min-height:\s*var\(--control-height-min-pointer\);/
+    );
+    expect(personCss).toMatch(
+      /\.person-family-chip\s*\{[^}]*min-height:\s*var\(--control-height-min-pointer\);/
+    );
+    expect(personCss).not.toMatch(
+      /\.person-family-disclosure-panel\s+\.person-family-chip\s*\{[^}]*padding:\s*0;/
+    );
+
+    // Audio dock scrubber wrapper (no 4px height or -6px downward hit overflow) and narrator link on desktop
+    const dockBeforeMobile = dockCss.split('@media (max-width: 768px)')[0] ?? '';
+    expect(dockBeforeMobile).toMatch(
+      /\.narrative-audio-dock-progress-wrap\s*\{[^}]*align-items:\s*center;[^}]*min-height:\s*var\(--control-height-min-pointer\);/
+    );
+    expect(dockBeforeMobile).not.toMatch(/\.narrative-audio-dock-progress-wrap\s*\{[^}]*height:\s*4px;/);
+    expect(dockBeforeMobile).not.toMatch(
+      /\.narrative-audio-dock-progress-wrap::before\s*\{[^}]*bottom:\s*-6px;/
+    );
+    expect(dockBeforeMobile).toMatch(
+      /\.narrative-audio-dock-link\s*\{[^}]*display:\s*inline-flex;[^}]*align-items:\s*center;[^}]*min-height:\s*var\(--control-height-min-pointer\);/
+    );
+
+    // ArchivalTagPill remove button uses 24px token rather than 20px literal
+    expect(primitivesCss).toMatch(
+      /\.archival-tag-remove\s*\{[^}]*min-inline-size:\s*var\(--control-height-min-pointer\);[^}]*min-block-size:\s*var\(--control-height-min-pointer\);/
+    );
+    expect(primitivesCss).not.toMatch(/\.archival-tag-remove\s*\{[^}]*\b20px\b/);
+  });
 });

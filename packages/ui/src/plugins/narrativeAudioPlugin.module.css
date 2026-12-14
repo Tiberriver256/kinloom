@@ -290,9 +290,9 @@
 .narrative-audio-dock-progress-wrap {
   position: relative;
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   width: 100%;
-  height: 4px;
+  min-height: var(--control-height-min-pointer);
   cursor: pointer;
   touch-action: none;
   user-select: none;
@@ -304,12 +304,20 @@
   left: 0;
   right: 0;
   top: -14px;
-  bottom: -6px;
+  bottom: 0;
 }
 
 .narrative-audio-dock-progress-wrap:has(.narrative-audio-scrub-input:focus-visible) {
   outline: 2px solid var(--text-chrome-bar);
   outline-offset: -2px;
+}
+
+@supports not selector(:has(*)) {
+  .narrative-audio-dock-progress-wrap:focus-within,
+  .narrative-audio-scrub-input:focus-visible + .narrative-audio-dock-progress {
+    outline: 2px solid var(--text-chrome-bar);
+    outline-offset: -2px;
+  }
 }
 
 .narrative-audio-dock-progress {
@@ -384,6 +392,9 @@
 }
 
 .narrative-audio-dock-link {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--control-height-min-pointer);
   color: var(--text-chrome-bar);
   font-weight: 600;
   text-decoration: underline;
@@ -526,6 +537,7 @@
 
   .narrative-audio-dock-progress-wrap {
     height: 4px;
+    min-height: 0;
   }
 
   .narrative-audio-play-btn {
