@@ -184,10 +184,18 @@ export interface AdminDataSource {
 
 export type InvitePreviewStatus = 'active' | 'expired' | 'revoked' | 'not_found';
 
+export type InvitePreviewDestinationKind = 'person' | 'story' | 'place' | 'recipe' | 'book';
+
+export interface InvitePreviewDestination {
+  readonly kind: InvitePreviewDestinationKind;
+  readonly title: string;
+}
+
 export interface InvitePreviewResponse {
   readonly status: InvitePreviewStatus;
   readonly label?: string | null;
   readonly expires_at?: string | null;
+  readonly destination?: InvitePreviewDestination | null;
 }
 
 export interface CalendarTokenResponse {
@@ -316,7 +324,10 @@ export interface ArchiveDataSource {
     options?: { signal?: AbortSignal }
   ): Promise<GeneratedPronunciationAudioResult>;
   getGoogleSignInUrl?(returnTo?: string, options?: { selectAccount?: boolean; inviteToken?: string }): string;
-  previewInvite?(token: string, options?: { signal?: AbortSignal }): Promise<InvitePreviewResponse>;
+  previewInvite?(
+    token: string,
+    options?: { next?: string; signal?: AbortSignal }
+  ): Promise<InvitePreviewResponse>;
   getInviteGuestPreviewUrl?(token: string, nextPath?: string): string;
   getOrCreatePersonalShareInvite?(input?: {
     next?: string;

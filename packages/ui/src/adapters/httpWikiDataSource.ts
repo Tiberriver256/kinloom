@@ -12,6 +12,8 @@ import type {
   EntityWriteInput,
   GeneratedPronunciationAudioResult,
   GeneratePronunciationAudioInput,
+  InvitePreviewDestination,
+  InvitePreviewDestinationKind,
   InvitePreviewResponse,
   MediaChecklistItem,
   MediaItem,
@@ -80,6 +82,36 @@ export {
 /**
  * Live HTTP Wiki adapter implementing ArchiveDataSource with segregated `admin` sub-port.
  */
+const INVITE_PREVIEW_DESTINATION_KINDS: ReadonlySet<InvitePreviewDestinationKind> = new Set([
+  'person',
+  'story',
+  'place',
+  'recipe',
+  'book',
+]);
+
+function parseInvitePreviewDestination(raw: unknown): InvitePreviewDestination | null {
+  if (typeof raw !== 'object' || raw === null) {
+    return null;
+  }
+  const record = raw as { kind?: unknown; title?: unknown };
+  if (
+    typeof record.kind !== 'string' ||
+    !INVITE_PREVIEW_DESTINATION_KINDS.has(record.kind as InvitePreviewDestinationKind) ||
+    typeof record.title !== 'string'
+  ) {
+    return null;
+  }
+  const title = record.title.trim();
+  if (!title) {
+    return null;
+  }
+  return {
+    kind: record.kind as InvitePreviewDestinationKind,
+    title,
+  };
+}
+
 export class HttpWikiDataSource implements ArchiveDataSource {
   readonly admin: AdminDataSource;
   private readonly apiBase: string;
@@ -723,22 +755,33 @@ export class HttpWikiDataSource implements ArchiveDataSource {
     return this.apiUrl(`/api/auth/google/start${qs ? `?${qs}` : ''}`);
   }
 
-  async previewInvite(token: string, options?: { signal?: AbortSignal }): Promise<InvitePreviewResponse> {
+  async previewInvite(
+    token: string,
+    options?: { next?: string; signal?: AbortSignal }
+  ): Promise<InvitePreviewResponse> {
+    const qs = options?.next && options.next !== '/' ? `?next=${encodeURIComponent(options.next)}` : '';
     return this.requestJson(
-      `/api/auth/invite/${encodeURIComponent(token)}/preview`,
+      `/api/auth/invite/${encodeURIComponent(token)}/preview${qs}`,
       (raw): InvitePreviewResponse => {
         if (typeof raw !== 'object' || raw === null || !('status' in raw)) {
           throw new Error('Invalid invite preview response');
         }
-        const record = raw as { status?: unknown; label?: unknown; expires_at?: unknown };
+        const record = raw as {
+          status?: unknown;
+          label?: unknown;
+          expires_at?: unknown;
+          destination?: unknown;
+        };
         const status = record.status;
         if (status !== 'active' && status !== 'expired' && status !== 'revoked' && status !== 'not_found') {
           throw new Error('Invalid invite preview status');
         }
+        const destination = parseInvitePreviewDestination(record.destination);
         return {
           status,
           label: typeof record.label === 'string' ? record.label : null,
           expires_at: typeof record.expires_at === 'string' ? record.expires_at : null,
+          ...(destination !== null || 'destination' in record ? { destination } : {}),
         };
       },
       options?.signal ? { signal: options.signal } : undefined

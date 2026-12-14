@@ -103,6 +103,63 @@
   color: var(--text-secondary);
 }
 
+.private-archive-gate-inviter-row {
+  margin: 0 0 1rem;
+}
+
+.private-archive-gate-inviter-badge {
+  display: inline-flex;
+  align-items: center;
+  max-width: 100%;
+  padding: 0.25rem 0.65rem;
+  border-radius: var(--radius-control);
+  background: var(--badge-memory-bg);
+  color: var(--badge-memory-fg);
+  font-family: var(--font-ui);
+  font-size: var(--text-xs);
+  font-weight: 600;
+  line-height: 1.35;
+  letter-spacing: 0.01em;
+  overflow-wrap: anywhere;
+}
+
+.private-archive-gate-preview {
+  margin: 0 0 1.25rem;
+  padding: 1rem 1.05rem;
+  background: var(--surface-linen);
+  border: var(--border-width-thin) solid var(--border-mat);
+  border-radius: var(--radius-control);
+}
+
+.private-archive-gate-preview-kind {
+  margin: 0 0 0.3rem;
+  font-family: var(--font-ui);
+  font-size: var(--text-2xs);
+  font-weight: 600;
+  font-feature-settings: "case" 1;
+  line-height: 1.35;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--text-secondary);
+}
+
+.private-archive-gate-preview-title {
+  margin: 0 0 0.4rem;
+  font-family: var(--font-serif);
+  font-size: var(--text-xl);
+  font-weight: 600;
+  line-height: 1.26;
+  color: var(--surface-header);
+  overflow-wrap: anywhere;
+}
+
+.private-archive-gate-preview-note {
+  margin: 0;
+  font-size: var(--text-sm);
+  line-height: 1.5;
+  color: var(--text-secondary);
+}
+
 .private-archive-gate-note {
   margin: 0 0 1.25rem;
   font-size: var(--text-sm);

@@ -1,4 +1,4 @@
-import type { ArchiveDataSource, InvitePreviewResponse } from '@kinloom/core';
+import type { ArchiveDataSource, InvitePreviewDestinationKind, InvitePreviewResponse } from '@kinloom/core';
 import { useCallback, useEffect, useState } from 'react';
 import { getInviteStripDismissKey } from './AuthStatusBanner.js';
 import {
@@ -60,6 +60,9 @@ function matchesRoute(pathname: string, base: string): boolean {
 }
 
 const INVITE_PREFIX_COPY: ReadonlyArray<readonly [string, string]> = [
+  ['/people', 'A relative shared the family directory with you.'],
+  ['/books', 'A relative shared the family book with you.'],
+  ['/recipes', 'A relative shared family recipes with you.'],
   ['/changes', 'A relative shared recent archive changes with you.'],
   ['/tree', 'A relative shared the family tree with you.'],
   ['/time', 'A relative shared the family timeline with you.'],
@@ -69,6 +72,9 @@ const INVITE_PREFIX_COPY: ReadonlyArray<readonly [string, string]> = [
 ];
 
 const SIGNIN_PREFIX_COPY: ReadonlyArray<readonly [string, string]> = [
+  ['/people', 'Sign in to explore family members'],
+  ['/books', 'Sign in to open the family book'],
+  ['/recipes', 'Sign in to explore family recipes'],
   ['/changes', 'Sign in to view Recent Changes'],
   ['/tree', 'Sign in to explore the family tree'],
   ['/time', 'Sign in to explore the family timeline'],
@@ -115,6 +121,9 @@ export function resolvePrivateGateDestinationCopy(
     if (pathname === '/places') {
       return 'A relative shared family places with you.';
     }
+    if (pathname.startsWith('/recipes/') && pathname !== '/recipes/') {
+      return 'A relative shared a family recipe with you.';
+    }
     for (const [prefix, copy] of INVITE_PREFIX_COPY) {
       if (matchesRoute(pathname, prefix)) {
         return copy;
@@ -140,6 +149,9 @@ export function resolvePrivateGateDestinationCopy(
   }
   if (pathname === '/places') {
     return 'Sign in to explore family places';
+  }
+  if (pathname.startsWith('/recipes/') && pathname !== '/recipes/') {
+    return 'Sign in to view this family recipe';
   }
   for (const [prefix, copy] of SIGNIN_PREFIX_COPY) {
     if (matchesRoute(pathname, prefix)) {
@@ -169,6 +181,19 @@ export function resolveGateLeadCopy(
   return 'This private family archive does not have email or Google sign-in configured yet.';
 }
 
+const DESTINATION_KIND_LABELS: Readonly<Record<InvitePreviewDestinationKind, string>> = {
+  person: 'Family Member',
+  story: 'Family Story',
+  place: 'Family Place',
+  recipe: 'Family Recipe',
+  book: 'Family Book',
+};
+
+export interface GateDestinationPreviewDisplay {
+  readonly kindLabel: string;
+  readonly title: string;
+}
+
 export interface GateInviteNotice {
   readonly feedback: AuthFeedback;
   readonly canRetry: boolean;
@@ -178,12 +203,39 @@ export interface GateDisplayState {
   readonly isActiveInvite: boolean;
   readonly inviteNotice: GateInviteNotice | null;
   readonly leadCopy: string;
+  readonly inviterBadgeText: string | null;
+  readonly destinationPreview: GateDestinationPreviewDisplay | null;
   readonly guestButtonLabel: string;
   readonly guestCaption: string;
   readonly cardAriaLabel: string;
   readonly kickerText: string;
   readonly headingText: string;
   readonly headingAriaLabel: string | undefined;
+}
+
+function formatInviterBadgeText(isActiveInvite: boolean, label?: string | null): string | null {
+  if (!isActiveInvite || typeof label !== 'string') {
+    return null;
+  }
+  const trimmed = label.trim();
+  return trimmed.length > 0 ? trimmed : null;
+}
+
+function resolveDestinationPreviewDisplay(
+  isActiveInvite: boolean,
+  invitePreview: InvitePreviewResponse | null
+): GateDestinationPreviewDisplay | null {
+  if (!isActiveInvite || !invitePreview?.destination) {
+    return null;
+  }
+  const title = invitePreview.destination.title.trim();
+  if (!title) {
+    return null;
+  }
+  return {
+    kindLabel: DESTINATION_KIND_LABELS[invitePreview.destination.kind],
+    title,
+  };
 }
 
 function resolveInviteNotice(params: {
@@ -269,6 +321,8 @@ export function deriveGateDisplayState(params: {
     isActiveInvite,
     inviteNotice,
     leadCopy,
+    inviterBadgeText: formatInviterBadgeText(isActiveInvite, invitePreview?.label),
+    destinationPreview: resolveDestinationPreviewDisplay(isActiveInvite, invitePreview),
     guestButtonLabel: resolveGuestEntryButtonLabel(resolvedNextPath),
     guestCaption: formatGuestPassCaption(isActiveInvite, invitePreview?.expires_at),
     cardAriaLabel: isActiveInvite ? `Invitation to ${siteTitle}` : `Sign in to ${siteTitle}`,
@@ -294,7 +348,8 @@ export function buildGuestPreviewUrl(dataSource: ArchiveDataSource, token: strin
 
 export function useInvitePreview(
   resolvedInviteToken: string | null,
-  dataSource: ArchiveDataSource
+  dataSource: ArchiveDataSource,
+  resolvedNextPath?: string
 ): {
   invitePreview: InvitePreviewResponse | null;
   invitePreviewError: unknown;
@@ -319,7 +374,7 @@ export function useInvitePreview(
       return undefined;
     }
     if (!dataSource.previewInvite) {
-      setInvitePreview({ status: 'active', label: null, expires_at: null });
+      setInvitePreview({ status: 'active', label: null, expires_at: null, destination: null });
       setInvitePreviewError(null);
       setInviteLoading(false);
       return undefined;
@@ -327,8 +382,12 @@ export function useInvitePreview(
     const controller = new AbortController();
     setInviteLoading(true);
     setInvitePreviewError(null);
+    const previewOptions =
+      resolvedNextPath && resolvedNextPath !== '/'
+        ? { next: resolvedNextPath, signal: controller.signal }
+        : { signal: controller.signal };
     dataSource
-      .previewInvite(resolvedInviteToken, { signal: controller.signal })
+      .previewInvite(resolvedInviteToken, previewOptions)
       .then((res) => {
         if (!controller.signal.aborted) {
           setInvitePreview(res);
@@ -346,7 +405,7 @@ export function useInvitePreview(
     return () => {
       controller.abort();
     };
-  }, [resolvedInviteToken, dataSource, retryCount]);
+  }, [resolvedInviteToken, resolvedNextPath, dataSource, retryCount]);
 
   return { invitePreview, invitePreviewError, inviteLoading, retryInvitePreview };
 }

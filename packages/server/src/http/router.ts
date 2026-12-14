@@ -25,6 +25,7 @@ import { KINLOOM_SERVER_VERSION } from '../version.js';
 import { enforceCsrfOrigin, requireMinRole, resolveCallerPrincipal } from './authMiddleware.js';
 import { compilePluginDocumentContributions, finalizeServerResponse } from './documentContributions.js';
 import { type HttpRequestContext, type HttpRouteHandler, jsonResponse } from './httpPrimitives.js';
+import { resolveInvitePreviewDestination } from './invitePreviewDestination.js';
 import { resolveRouteHeadTagsBlock, rewriteHtmlHeadWithOgTags } from './ogHeadRewrite.js';
 import {
   createPluginSigningKeyDeriver,
@@ -468,6 +469,15 @@ export function createKinloomServer(config: KinloomServerConfig): KinloomServer 
       oauthCookieTtlSeconds,
       magicLinkTtlMinutes: config.magicLinkTtlMinutes,
       siteTitle: config.siteConfig.site.title,
+      resolveInviteDestination: (nextPath) =>
+        resolveInvitePreviewDestination({
+          nextPath,
+          repository: config.ports.repository,
+          clock: config.ports.clock,
+          siteConfig: config.siteConfig,
+          plugins,
+          ports: config.ports,
+        }),
       resolveMcpCapability,
       assetHandler: config.ports.assetHandler,
     }),

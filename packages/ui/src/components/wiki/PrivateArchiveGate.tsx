@@ -11,6 +11,7 @@ import {
   defaultStartGuestPreview,
   deriveGateDisplayState,
   dismissInviteBannerForGuestPreview,
+  type GateDestinationPreviewDisplay,
   resolveInviteRouteContext,
   useInvitePreview,
 } from './privateArchiveGateHelpers.js';
@@ -28,6 +29,7 @@ export interface PrivateArchiveGateProps {
 interface PrivateArchiveGateBodyProps {
   inviteLoading: boolean;
   leadCopy: string;
+  destinationPreview: GateDestinationPreviewDisplay | null;
   urlError: AuthUrlError | null;
   isActiveInvite: boolean;
   hasAnySignInProvider: boolean;
@@ -42,6 +44,7 @@ interface PrivateArchiveGateBodyProps {
 const PrivateArchiveGateBody: React.FC<PrivateArchiveGateBodyProps> = ({
   inviteLoading,
   leadCopy,
+  destinationPreview,
   urlError,
   isActiveInvite,
   hasAnySignInProvider,
@@ -63,7 +66,19 @@ const PrivateArchiveGateBody: React.FC<PrivateArchiveGateBodyProps> = ({
   if (isActiveInvite && resolvedInviteToken) {
     return (
       <>
-        <p className={cx(wikiAuthStyles, 'private-archive-gate-note')}>{leadCopy}</p>
+        {destinationPreview ? (
+          <div className={cx(wikiAuthStyles, 'private-archive-gate-preview')}>
+            <p className={cx(wikiAuthStyles, 'private-archive-gate-preview-kind')}>
+              {destinationPreview.kindLabel}
+            </p>
+            <h2 className={cx(wikiAuthStyles, 'private-archive-gate-preview-title')}>
+              {destinationPreview.title}
+            </h2>
+            <p className={cx(wikiAuthStyles, 'private-archive-gate-preview-note')}>{leadCopy}</p>
+          </div>
+        ) : (
+          <p className={cx(wikiAuthStyles, 'private-archive-gate-note')}>{leadCopy}</p>
+        )}
 
         <div className={cx(wikiAuthStyles, 'private-archive-gate-guest-primary')}>
           <button
@@ -148,7 +163,8 @@ export const PrivateArchiveGate: React.FC<PrivateArchiveGateProps> = ({
   const { resolvedInviteToken, resolvedNextPath } = resolveInviteRouteContext(inviteToken, inviteNextPath);
   const { invitePreview, invitePreviewError, inviteLoading, retryInvitePreview } = useInvitePreview(
     resolvedInviteToken,
-    dataSource
+    dataSource,
+    resolvedNextPath
   );
 
   useEffect(() => {
@@ -202,6 +218,14 @@ export const PrivateArchiveGate: React.FC<PrivateArchiveGateProps> = ({
             {display.headingText}
           </h1>
 
+          {display.inviterBadgeText && (
+            <div className={cx(wikiAuthStyles, 'private-archive-gate-inviter-row')}>
+              <span className={cx(wikiAuthStyles, 'private-archive-gate-inviter-badge')}>
+                {display.inviterBadgeText}
+              </span>
+            </div>
+          )}
+
           {siteConfig.site.description && (
             <p className={cx(wikiAuthStyles, 'private-archive-gate-desc')}>{siteConfig.site.description}</p>
           )}
@@ -241,6 +265,7 @@ export const PrivateArchiveGate: React.FC<PrivateArchiveGateProps> = ({
           <PrivateArchiveGateBody
             inviteLoading={inviteLoading}
             leadCopy={display.leadCopy}
+            destinationPreview={display.destinationPreview}
             urlError={urlError}
             isActiveInvite={display.isActiveInvite}
             hasAnySignInProvider={hasAnySignInProvider}

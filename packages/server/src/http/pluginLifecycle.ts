@@ -111,12 +111,45 @@ export function hasSecurityEventEmitter(
   );
 }
 
+export interface PluginOgResolveContext {
+  readonly kind: 'recipe' | string;
+  readonly slug: string;
+  readonly ports: KinloomServerPorts;
+  readonly siteConfig: KinloomSiteConfig;
+  readonly mode: 'private' | 'public';
+  readonly clock?: Clock | undefined;
+  readonly pluginDb?: PluginDatabasePort | undefined;
+}
+
+export interface ResolvedPluginOgContent {
+  readonly title: string;
+  readonly summary?: string | null | undefined;
+  /** Pre-filtered deceased person ID (null when unattributed or redacted). */
+  readonly attributedPersonId?: string | null | undefined;
+  /** Pre-filtered deceased person display name (null when unattributed or redacted). */
+  readonly attributedPersonName?: string | null | undefined;
+  /** True when a referenced person was living and redacted by the plugin privacy filter. */
+  readonly attributedPersonRedacted?: boolean | undefined;
+  readonly sourceEra?: string | null | undefined;
+  readonly course?: string | null | undefined;
+  /** Local relative mediaStore key for an optional cover vignette (never an external URL). */
+  readonly coverMediaKey?: string | null | undefined;
+}
+
 export interface KinloomServerPlugin extends CoreKinloomServerPlugin {
   readonly documentContributions?: ServerDocumentContributions;
   readonly observabilityFlags?: ServerPluginObservabilityFlags;
   getObservabilityFlags?(
     ctx?: KinloomServerPluginStatusContext
   ): ServerPluginObservabilityFlags | Promise<ServerPluginObservabilityFlags>;
+  /**
+   * Optional hook for plugins to resolve privacy-filtered preview and Open Graph metadata
+   * for plugin-owned routes (e.g. `/recipes/:slug`). Implementations must apply living-person
+   * privacy redaction before returning any person names, titles, summaries, or media keys.
+   */
+  resolveOgContent?(
+    ctx: PluginOgResolveContext
+  ): ResolvedPluginOgContent | null | Promise<ResolvedPluginOgContent | null>;
   onRequestStart?(event: ServerRequestStartEvent): void | Promise<void>;
   onResponse?(event: ServerRequestResponseEvent): void | Promise<void>;
   onError?(event: ServerRequestErrorEvent): void | Promise<void>;
