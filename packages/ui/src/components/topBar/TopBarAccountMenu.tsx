@@ -475,6 +475,7 @@ export interface TopBarAccountMenuProps {
   readonly onCloseAccount: () => void;
   readonly onOpenShareModal: (mode: 'archive' | 'page') => void;
   readonly onOpenCalendarModal?: (() => void) | undefined;
+  readonly calendarMenuLabel?: string | undefined;
   readonly onOpenPodcastModal?: (() => void) | undefined;
   readonly onTopBarShare: () => void;
   readonly onOpenSignIn: () => void;
@@ -510,6 +511,7 @@ export const TopBarAccountMenu: React.FC<TopBarAccountMenuProps> = ({
   onCloseAccount,
   onOpenShareModal,
   onOpenCalendarModal,
+  calendarMenuLabel = 'Subscribe to Calendar',
   onOpenPodcastModal,
   onTopBarShare,
   onOpenSignIn,
@@ -560,7 +562,7 @@ export const TopBarAccountMenu: React.FC<TopBarAccountMenuProps> = ({
             }}
           >
             <CalendarIcon size={15} strokeWidth={1.6} />
-            <span>Subscribe to Calendar</span>
+            <span>{calendarMenuLabel}</span>
           </button>
         </li>
       )}

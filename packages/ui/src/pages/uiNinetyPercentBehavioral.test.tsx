@@ -424,9 +424,8 @@ describe('UI >=90% behavioral completion suite across pages, drawers, and machin
     act(() => {
       mediaFilterBtn?.click();
     });
-    const exportBtn = [...indexContainer.querySelectorAll<HTMLButtonElement>('button')].find(
-      (b) =>
-        b.textContent?.toLowerCase().includes('gedcom') || b.textContent?.toLowerCase().includes('export')
+    const exportBtn = [...indexContainer.querySelectorAll<HTMLButtonElement>('button')].find((b) =>
+      b.textContent?.toLowerCase().includes('gedcom')
     );
     await act(async () => {
       exportBtn?.click();

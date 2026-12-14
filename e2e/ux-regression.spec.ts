@@ -242,9 +242,14 @@ test.describe('Wave 50B UX regression suite', () => {
 
     await archiveMenuBtn.click();
     const menuItems = page.locator('.topbar-account-menu ul li > a, .topbar-account-menu ul li > button');
-    await expect(menuItems).toHaveCount(4);
+    await expect(menuItems).toHaveCount(5);
     await expect(
       page.locator('.topbar-account-menu').getByRole('button', { name: 'Sources', exact: true })
+    ).toBeVisible();
+    await expect(
+      page
+        .locator('.topbar-account-menu')
+        .getByRole('button', { name: 'Export Calendar (.ics)', exact: true })
     ).toBeVisible();
     await expect(
       page.locator('.topbar-account-menu').getByRole('button', { name: 'Subscribe to Calendar', exact: true })

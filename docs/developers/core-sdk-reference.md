@@ -391,7 +391,7 @@ The calendar module (`packages/core/src/calendar/`) extracts recurring annual hi
 | `parseExactCalendarDay` | `(raw: string \| null \| undefined) => ExactCalendarDay \| null` | Accepts only unambiguous `YYYY-MM-DD` EDTF dates; skips approximate (`~`, `?`, `%`), year-only, month-only, decade, and interval values. |
 | `extractCalendarMilestones` | `(input: ExtractCalendarMilestonesInput) => CalendarMilestone[]` | Extracts deceased-only recurring birthdays, memorials, and marriage/milestone anniversaries with fail-closed living-person and living-name filtering. |
 | `extractUpcomingMilestones` | `(input: ExtractUpcomingMilestonesInput) => UpcomingDigestMilestone[]` | Computes public-safe upcoming milestones within `windowDays` (default `14`), handling December-to-January wraparound and leap days. |
-| `serializeMilestonesToIcs` | `(milestones, options) => string` | Emits RFC 5545 `VCALENDAR` with deterministic `UID`, `RRULE:FREQ=YEARLY`, canonical links, CRLF line endings, and 75-octet UTF-8 line folding. |
+| `serializeMilestonesToIcs` | `(milestones, options) => string` | Emits RFC 5545 `VCALENDAR` with leap-safe anchored `DTSTART` (default `minAnchorYear: 1972`), deterministic `UID`, `RRULE:FREQ=YEARLY`, canonical links, CRLF line endings, and 75-octet UTF-8 line folding. |
 | `escapeIcsText` | `(value: string) => string` | Escapes RFC 5545 text characters (`\`, `;`, `,`, and newlines). |
 | `foldIcsLine` | `(line: string) => string` | Folds a single ICS content line at 75 UTF-8 octets on code-point boundaries. |
 

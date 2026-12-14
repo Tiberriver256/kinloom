@@ -305,6 +305,7 @@ describe('built-in /api/calendar routes', () => {
     expect(res.headers.get('referrer-policy')).toBe('no-referrer');
     const etag = res.headers.get('etag');
     expect(etag).toBeTruthy();
+    expect(etag).toMatch(/^W\/"cal-v2-r/);
 
     const body = await res.text();
     expect(body).toContain('BEGIN:VCALENDAR');
