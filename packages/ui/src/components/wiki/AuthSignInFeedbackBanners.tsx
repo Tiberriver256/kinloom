@@ -11,9 +11,23 @@ export interface AuthSignInFeedbackBannersProps {
   sentTo: string | null;
   hasMagicLink: boolean;
   canSignInWithGoogle: boolean;
+  isSelfHostedArchive?: boolean | undefined;
   googleSwitchAccountUrl: string | null;
   feedbackRef: React.RefObject<HTMLDivElement | null>;
   onClearFeedback: () => void;
+}
+
+function resolveInviteIntroCopy(hasMagicLink: boolean, canSignInWithGoogle: boolean): string {
+  if (hasMagicLink && canSignInWithGoogle) {
+    return 'Sign in with your email or Google to add stories, photos, and updates.';
+  }
+  if (canSignInWithGoogle) {
+    return 'Sign in with Google to add stories, photos, and updates.';
+  }
+  if (hasMagicLink) {
+    return 'Enter your email below to receive a one-time sign-in link and add stories, photos, and updates.';
+  }
+  return 'Ask the archive owner to configure email or Google sign-in if you need a family editor account.';
 }
 
 export const AuthSignInFeedbackBanners: React.FC<AuthSignInFeedbackBannersProps> = ({
@@ -22,22 +36,21 @@ export const AuthSignInFeedbackBanners: React.FC<AuthSignInFeedbackBannersProps>
   sentTo,
   hasMagicLink,
   canSignInWithGoogle,
+  isSelfHostedArchive = false,
   googleSwitchAccountUrl,
   feedbackRef,
   onClearFeedback,
 }) => {
   const showInviteIntro = Boolean(inviteLabel && !activeFeedback && !sentTo);
-  const showReadOnlyNotice = Boolean(!hasMagicLink && !canSignInWithGoogle && !activeFeedback);
+  const showNoProviderNotice = Boolean(!hasMagicLink && !canSignInWithGoogle && !activeFeedback);
+  const inviteIntroCopy = resolveInviteIntroCopy(hasMagicLink, canSignInWithGoogle);
 
   return (
     <>
       {showInviteIntro && (
         <div className={cx(wikiPanelStyles, 'wiki-status-banner is-info')}>
           <p>
-            Invited via <strong>{inviteLabel}</strong>.{' '}
-            {canSignInWithGoogle
-              ? 'Sign in with your email or Google to add stories, photos, and updates.'
-              : 'Enter your email below to receive a one-time sign-in link and add stories, photos, and updates.'}
+            Invited via <strong>{inviteLabel}</strong>. {inviteIntroCopy}
           </p>
         </div>
       )}
@@ -74,11 +87,12 @@ export const AuthSignInFeedbackBanners: React.FC<AuthSignInFeedbackBannersProps>
         </div>
       )}
 
-      {showReadOnlyNotice && (
+      {showNoProviderNotice && (
         <div className={cx(wikiPanelStyles, 'wiki-status-banner is-info')} role="status">
           <p>
-            Sign-in is not enabled on this read-only archive preview. Administrator and family editor sign-in
-            is available on self-hosted Kinloom archives.
+            {isSelfHostedArchive
+              ? 'Use a family invite link if you have one, or ask the archive owner to configure email or Google sign-in.'
+              : 'Sign-in is not enabled on this read-only archive preview. Administrator and family editor sign-in is available on self-hosted Kinloom archives.'}
           </p>
         </div>
       )}

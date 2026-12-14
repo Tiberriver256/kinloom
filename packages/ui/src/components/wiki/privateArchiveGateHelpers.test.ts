@@ -89,6 +89,7 @@ describe('privateArchiveGateHelpers', () => {
     );
     expect(resolveGateLeadCopy(false, true, false)).toContain('invited Google account');
     expect(resolveGateLeadCopy(false, false, true)).toContain('Enter your invited family email address');
+    expect(resolveGateLeadCopy(false, false, false)).toContain('does not have email or Google sign-in');
   });
 
   it('formats guest pass captions and builds guest preview URLs with fallback paths', () => {

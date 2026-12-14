@@ -163,7 +163,10 @@ export function resolveGateLeadCopy(
   if (canSignInWithGoogle) {
     return 'Sign in with your invited Google account to open this family archive.';
   }
-  return 'Enter your invited family email address. No password is needed, and we’ll send you a one-time sign-in link.';
+  if (hasMagicLink) {
+    return 'Enter your invited family email address. No password is needed, and we’ll send you a one-time sign-in link.';
+  }
+  return 'This private family archive does not have email or Google sign-in configured yet.';
 }
 
 export interface GateInviteNotice {

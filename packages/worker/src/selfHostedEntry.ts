@@ -383,6 +383,15 @@ export async function ensureSelfHostedD1PluginMigrations(
   return ensureSelfHostedPluginMigrations(env.DB, plugins, clock);
 }
 
+async function hashSecretForFingerprint(value: string | undefined): Promise<string | null> {
+  const trimmed = value?.trim();
+  if (!trimmed) {
+    return null;
+  }
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(trimmed));
+  return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, '0')).join('');
+}
+
 /**
  * Creates a self-contained Cloudflare Worker ES module handler (`{ fetch, scheduled }`)
  * that dynamically loads `siteConfig` and enabled built-in plugins from `KINLOOM_SITE_CONFIG_JSON`,
@@ -399,11 +408,14 @@ export function createSelfHostedCloudflareWorker(
     readonly effectiveEnv: KinloomWorkerEnv;
   }> {
     const resolved = await resolveRuntimeConfiguration(env);
+    const resendApiKeyHash = await hashSecretForFingerprint(env.RESEND_API_KEY);
     const fingerprint = JSON.stringify({
       siteConfig: resolved.siteConfig,
       plugins: resolved.enabledPluginIds,
       webAnalytics: env.CF_WEB_ANALYTICS_TOKEN ?? null,
-      hasResendApiKey: Boolean(env.RESEND_API_KEY?.trim()),
+      resendApiKeyHash,
+      emailFrom: env.EMAIL_FROM?.trim() || null,
+      hasSendEmailBinding: Boolean(env.SEND_EMAIL),
       hasResendWebhookSecret: Boolean(env.RESEND_WEBHOOK_SECRET?.trim()),
       hasBookCiPublishToken: Boolean(env.BOOK_CI_PUBLISH_TOKEN?.trim()),
       hasBookGithubToken: Boolean(env.BOOK_GITHUB_TOKEN?.trim()),

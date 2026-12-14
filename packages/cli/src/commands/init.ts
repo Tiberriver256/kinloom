@@ -301,8 +301,9 @@ function renderWranglerJsonc(branchId: string): string {
   "triggers": {
     "crons": ["0 * * * *"]
   },
-  // Optional Cloudflare Email Service binding for magic links and owner-only digest tests.
-  // For multi-recipient weekly family digests, configure Resend (RESEND_API_KEY) in /admin -> Plugins.
+  // Email delivery for magic-link sign-in:
+  // Recommended (works on Workers Free & Paid): set "npx wrangler secret put RESEND_API_KEY" and EMAIL_FROM in vars.
+  // Alternative (Workers Paid for arbitrary recipients): uncomment the Cloudflare Email Service SEND_EMAIL binding below.
   // "send_email": [
   //   {
   //     "name": "SEND_EMAIL"

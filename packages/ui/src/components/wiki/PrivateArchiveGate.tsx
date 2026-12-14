@@ -30,6 +30,7 @@ interface PrivateArchiveGateBodyProps {
   leadCopy: string;
   urlError: AuthUrlError | null;
   isActiveInvite: boolean;
+  hasAnySignInProvider: boolean;
   resolvedInviteToken: string | null;
   resolvedNextPath: string | undefined;
   guestButtonLabel: string;
@@ -43,6 +44,7 @@ const PrivateArchiveGateBody: React.FC<PrivateArchiveGateBodyProps> = ({
   leadCopy,
   urlError,
   isActiveInvite,
+  hasAnySignInProvider,
   resolvedInviteToken,
   resolvedNextPath,
   guestButtonLabel,
@@ -77,23 +79,40 @@ const PrivateArchiveGateBody: React.FC<PrivateArchiveGateBodyProps> = ({
           <p className={cx(wikiAuthStyles, 'private-archive-gate-guest-caption')}>{guestCaption}</p>
         </div>
 
-        <div className={cx(wikiAuthStyles, 'private-archive-gate-signin-divider')} role="separator">
-          <span>Have a family account?</span>
-        </div>
+        {hasAnySignInProvider ? (
+          <>
+            <div className={cx(wikiAuthStyles, 'private-archive-gate-signin-divider')} role="separator">
+              <span>Have a family account?</span>
+            </div>
 
-        <div className={cx(wikiAuthStyles, 'private-archive-gate-signin-secondary')}>
-          <h2 className={cx(wikiAuthStyles, 'private-archive-gate-signin-heading')}>
-            Sign in for permanent access and editing.
-          </h2>
-          <AuthSignInFlow
-            initialUrlError={urlError}
-            inviteToken={resolvedInviteToken}
-            nextPath={resolvedNextPath}
-            showInviteHelper={false}
-            submitButtonVariant="secondary"
-            onNavigateToInvite={onNavigateToInvite}
-          />
-        </div>
+            <div className={cx(wikiAuthStyles, 'private-archive-gate-signin-secondary')}>
+              <h2 className={cx(wikiAuthStyles, 'private-archive-gate-signin-heading')}>
+                Sign in for permanent access and editing.
+              </h2>
+              <AuthSignInFlow
+                initialUrlError={urlError}
+                inviteToken={resolvedInviteToken}
+                nextPath={resolvedNextPath}
+                showInviteHelper={false}
+                submitButtonVariant="secondary"
+                onNavigateToInvite={onNavigateToInvite}
+              />
+            </div>
+          </>
+        ) : (
+          urlError && (
+            <div className={cx(wikiAuthStyles, 'private-archive-gate-signin-secondary')}>
+              <AuthSignInFlow
+                initialUrlError={urlError}
+                inviteToken={resolvedInviteToken}
+                nextPath={resolvedNextPath}
+                showInviteHelper={false}
+                submitButtonVariant="secondary"
+                onNavigateToInvite={onNavigateToInvite}
+              />
+            </div>
+          )
+        )}
       </>
     );
   }
@@ -139,6 +158,9 @@ export const PrivateArchiveGate: React.FC<PrivateArchiveGateProps> = ({
     }
   }, []);
 
+  const canSignInWithGoogle = Boolean(authProviders.google && dataSource.getGoogleSignInUrl?.('/'));
+  const hasAnySignInProvider = Boolean(authProviders.magicLink || canSignInWithGoogle);
+
   const display = deriveGateDisplayState({
     resolvedInviteToken,
     inviteLoading,
@@ -147,7 +169,7 @@ export const PrivateArchiveGate: React.FC<PrivateArchiveGateProps> = ({
     siteTitle: siteConfig.site.title,
     resolvedNextPath,
     fallbackNextPath: getCleanNextPath(),
-    canSignInWithGoogle: Boolean(authProviders.google && dataSource.getGoogleSignInUrl?.('/')),
+    canSignInWithGoogle,
     hasMagicLink: authProviders.magicLink,
   });
 
@@ -221,6 +243,7 @@ export const PrivateArchiveGate: React.FC<PrivateArchiveGateProps> = ({
             leadCopy={display.leadCopy}
             urlError={urlError}
             isActiveInvite={display.isActiveInvite}
+            hasAnySignInProvider={hasAnySignInProvider}
             resolvedInviteToken={resolvedInviteToken}
             resolvedNextPath={resolvedNextPath}
             guestButtonLabel={display.guestButtonLabel}

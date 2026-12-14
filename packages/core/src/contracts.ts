@@ -331,6 +331,7 @@ export interface TransactionalEmailMessage {
 
 export interface EmailSender {
   readonly adapterKind?: string;
+  readonly configured?: boolean;
   sendMagicLink(params: {
     toEmail: string;
     siteTitle: string;
