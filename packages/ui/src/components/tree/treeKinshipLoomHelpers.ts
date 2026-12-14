@@ -5,6 +5,12 @@ import type {
   KinshipLoomSpotlight,
 } from '../../lib/tree/kinshipLoomModel.js';
 import type { ArchivalTreeModel } from '../../lib/tree/types.js';
+import {
+  computeMinimalSafeViewportDelta,
+  FOCUS_RING_CLEARANCE_PX,
+  measureSafeViewportInsets,
+  prefersReducedMotion,
+} from './safeViewportFocus.js';
 
 export type LoomZoomMode = 'auto' | 'fit' | 'custom';
 
@@ -405,6 +411,8 @@ export function findClickedLoomPerson(params: {
 
 export function scrollSelectedLoomNodeIntoView(params: {
   readonly selectedPersonId: string | null;
+  readonly focusedPersonId?: string | null | undefined;
+  readonly labelPlacements?: ReadonlyMap<string, KinshipLoomLabelPlacement> | undefined;
   readonly wrap: HTMLDivElement | null;
   readonly svg: SVGSVGElement | null;
   readonly nodes: readonly KinshipLoomNode[];
@@ -412,44 +420,100 @@ export function scrollSelectedLoomNodeIntoView(params: {
   readonly layoutHeight: number;
   readonly zoomScale: number;
 }): void {
-  const { selectedPersonId, wrap, svg, nodes, layoutWidth, layoutHeight, zoomScale } = params;
-  if (
-    !selectedPersonId ||
-    typeof window === 'undefined' ||
-    window.innerWidth > LOOM_MOBILE_DRAWER_BREAKPOINT_PX
-  ) {
+  const {
+    selectedPersonId,
+    focusedPersonId = null,
+    labelPlacements,
+    wrap,
+    svg,
+    nodes,
+    layoutWidth,
+    layoutHeight,
+    zoomScale,
+  } = params;
+  const targetPersonId = focusedPersonId ?? selectedPersonId;
+  if (!targetPersonId || typeof window === 'undefined' || !wrap || !svg) {
     return;
   }
-  if (!wrap || !svg) {
-    return;
-  }
-  const selectedNode = nodes.find((n) => n.person.id === selectedPersonId);
-  if (!selectedNode) {
+  const targetNode = nodes.find((n) => n.person.id === targetPersonId);
+  if (!targetNode) {
     return;
   }
   const svgRect = svg.getBoundingClientRect();
   const wrapRect = wrap.getBoundingClientRect();
+  const viewportWidth = wrap.clientWidth > 0 ? wrap.clientWidth : wrapRect.width || window.innerWidth;
+  const viewportHeight =
+    typeof wrap.clientHeight === 'number' && wrap.clientHeight > 0
+      ? wrap.clientHeight
+      : wrapRect.height || window.innerHeight;
+
+  const insets = measureSafeViewportInsets({
+    container: wrap,
+    viewportWidth,
+    viewportHeight,
+    includeDrawer: true,
+    defaultTop: 16,
+    defaultRight: viewportWidth <= LOOM_COMPACT_BREAKPOINT_PX ? 64 : 76,
+    defaultBottom: viewportWidth <= LOOM_COMPACT_BREAKPOINT_PX ? 24 : 20,
+    defaultLeft: 16,
+  });
+
   const scaleX = svgRect.width > 0 ? svgRect.width / layoutWidth : zoomScale;
   const scaleY = svgRect.height > 0 ? svgRect.height / layoutHeight : zoomScale;
-
-  const targetViewportY = Math.min(340, Math.max(180, window.innerHeight * 0.34));
-  const desiredOffsetInWrap = Math.max(48, targetViewportY - wrapRect.top);
   const svgOffsetTopInWrap = svgRect.top - wrapRect.top + wrap.scrollTop;
   const svgOffsetLeftInWrap = svgRect.left - wrapRect.left + wrap.scrollLeft;
 
-  const nodeContentY = svgOffsetTopInWrap + selectedNode.y * scaleY;
-  const nodeContentX = svgOffsetLeftInWrap + selectedNode.x * scaleX;
+  const dotContentX = svgOffsetLeftInWrap + targetNode.x * scaleX;
+  const dotContentY = svgOffsetTopInWrap + targetNode.y * scaleY;
+  const dotPad = Math.max(12, 10 * Math.max(scaleX, scaleY));
 
-  const targetScrollTop = Math.max(0, Math.round(nodeContentY - desiredOffsetInWrap));
-  const targetScrollLeft = Math.max(0, Math.round(nodeContentX - wrap.clientWidth / 2));
+  let contentLeft = dotContentX - dotPad;
+  let contentRight = dotContentX + dotPad;
+  let contentTop = dotContentY - dotPad;
+  let contentBottom = dotContentY + dotPad;
 
-  const prefersReduced =
-    typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const placement = labelPlacements?.get(targetPersonId);
+  if (placement) {
+    contentLeft = Math.min(
+      contentLeft,
+      svgOffsetLeftInWrap + placement.boxX * scaleX - FOCUS_RING_CLEARANCE_PX
+    );
+    contentRight = Math.max(
+      contentRight,
+      svgOffsetLeftInWrap + (placement.boxX + placement.width) * scaleX + FOCUS_RING_CLEARANCE_PX
+    );
+    contentTop = Math.min(contentTop, svgOffsetTopInWrap + placement.boxY * scaleY - FOCUS_RING_CLEARANCE_PX);
+    contentBottom = Math.max(
+      contentBottom,
+      svgOffsetTopInWrap + (placement.boxY + placement.height) * scaleY + FOCUS_RING_CLEARANCE_PX
+    );
+  }
+
+  const screenRect = {
+    left: contentLeft - wrap.scrollLeft,
+    right: contentRight - wrap.scrollLeft,
+    top: contentTop - wrap.scrollTop,
+    bottom: contentBottom - wrap.scrollTop,
+  };
+  const { dx, dy } = computeMinimalSafeViewportDelta(screenRect, insets);
+  if (dx === 0 && dy === 0) {
+    return;
+  }
+
+  let targetScrollLeft = Math.max(0, Math.round(wrap.scrollLeft - dx));
+  let targetScrollTop = Math.max(0, Math.round(wrap.scrollTop - dy));
+  if (typeof wrap.scrollWidth === 'number' && wrap.scrollWidth > viewportWidth) {
+    targetScrollLeft = Math.min(targetScrollLeft, Math.max(0, wrap.scrollWidth - viewportWidth));
+  }
+  if (typeof wrap.scrollHeight === 'number' && wrap.scrollHeight > viewportHeight) {
+    targetScrollTop = Math.min(targetScrollTop, Math.max(0, wrap.scrollHeight - viewportHeight));
+  }
+
   if (typeof wrap.scrollTo === 'function') {
     wrap.scrollTo({
       top: targetScrollTop,
       left: targetScrollLeft,
-      behavior: prefersReduced ? 'auto' : 'smooth',
+      behavior: prefersReducedMotion() ? 'auto' : 'smooth',
     });
   } else {
     wrap.scrollTop = targetScrollTop;

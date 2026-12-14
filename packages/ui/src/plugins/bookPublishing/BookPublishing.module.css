@@ -146,6 +146,17 @@
   line-height: 1.5;
 }
 
+.bp-input[aria-invalid="true"],
+.bp-select[aria-invalid="true"],
+.bp-textarea[aria-invalid="true"] {
+  border-color: var(--diff-del-fg);
+}
+
+.bp-checkbox-input[aria-invalid="true"] {
+  outline: var(--border-width-emphasis) solid var(--diff-del-fg);
+  outline-offset: 2px;
+}
+
 .bp-input:focus-visible,
 .bp-select:focus-visible,
 .bp-textarea:focus-visible,
@@ -1042,4 +1053,580 @@
     min-height: var(--control-height-touch);
     width: 100%;
   }
+}
+
+/* Family Book Banner Share Row */
+.bp-banner-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px 20px;
+}
+
+.bp-banner-copy {
+  flex: 1 1 320px;
+  min-width: 0;
+}
+
+.bp-banner-actions {
+  flex: 0 0 auto;
+  padding-top: 2px;
+}
+
+/* Family Book Showcase Layout */
+.bp-showcase-root {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+.bp-status-card {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 16px;
+}
+
+.bp-format-section {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.bp-format-heading {
+  margin: 0;
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--text-secondary);
+}
+
+.bp-format-cards {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.bp-showcase-card {
+  display: grid;
+  grid-template-columns: minmax(180px, 240px) minmax(0, 1fr);
+  gap: 24px;
+  align-items: start;
+  padding: 20px 24px;
+  background: var(--surface-card);
+  border: var(--border-width-thin) solid var(--border-decorative);
+  border-radius: var(--radius-control);
+}
+
+.bp-cover-column {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+}
+
+.bp-cover-mat {
+  width: 100%;
+  max-width: 240px;
+  background: var(--surface-subtle);
+  border: var(--border-width-thin) solid var(--border-decorative);
+  border-radius: var(--radius-control);
+  padding: 14px;
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+}
+
+.bp-cover-mat-portrait {
+  aspect-ratio: 8.5 / 11;
+}
+
+.bp-cover-mat-landscape {
+  aspect-ratio: 11 / 8.5;
+}
+
+.bp-cover-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+  border-radius: var(--radius-control);
+}
+
+.bp-cover-typographic {
+  width: 100%;
+  height: 100%;
+  box-sizing: border-box;
+  border: var(--border-width-thin) solid var(--border-decorative);
+  padding: 16px 12px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: space-between;
+  text-align: center;
+  gap: 8px;
+}
+
+.bp-cover-kicker {
+  font-family: var(--font-mono);
+  font-size: var(--text-2xs);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--text-secondary);
+}
+
+.bp-cover-title-block {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  margin: auto 0;
+}
+
+.bp-cover-title {
+  font-family: var(--font-serif);
+  font-size: var(--text-lg);
+  font-weight: 600;
+  line-height: 1.25;
+  color: var(--surface-header);
+  overflow-wrap: anywhere;
+}
+
+.bp-cover-rule {
+  display: block;
+  width: 40px;
+  height: 1px;
+  background: var(--border-decorative);
+}
+
+.bp-cover-edition {
+  font-family: var(--font-serif);
+  font-style: italic;
+  font-size: var(--text-xs);
+  color: var(--text-secondary);
+}
+
+.bp-cover-vol {
+  font-family: var(--font-mono);
+  font-size: var(--text-2xs);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--text-secondary);
+}
+
+.bp-cover-pages {
+  margin: 0;
+  font-family: var(--font-mono);
+  font-size: var(--text-2xs);
+  font-variant-numeric: tabular-nums;
+  color: var(--text-secondary);
+}
+
+.bp-showcase-details {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+}
+
+.bp-showcase-title {
+  margin: 0;
+  font-family: var(--font-serif);
+  font-size: var(--text-xl);
+  font-weight: 600;
+  line-height: 1.25;
+  color: var(--surface-header);
+}
+
+.bp-showcase-desc {
+  margin: 6px 0 0;
+  font-family: var(--font-ui);
+  font-size: var(--text-sm);
+  color: var(--text-secondary);
+  line-height: 1.5;
+}
+
+/* Collapsible Chapter Outline */
+.bp-chapters-details {
+  border-top: var(--border-width-thin) solid var(--border-decorative);
+  border-bottom: var(--border-width-thin) solid var(--border-decorative);
+}
+
+.bp-chapters-summary {
+  list-style: none;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: var(--control-height-md);
+  padding: 8px 0;
+  font-family: var(--font-mono);
+  font-size: var(--text-2xs);
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--text-secondary);
+  touch-action: manipulation;
+}
+
+.bp-chapters-summary:focus-visible {
+  outline: var(--border-width-emphasis) solid var(--action-focus);
+  outline-offset: 2px;
+}
+
+.bp-chapters-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.bp-chapters-item {
+  padding: 8px 0;
+  border-top: var(--border-width-thin) solid var(--border-decorative);
+  font-family: var(--font-serif);
+  font-size: var(--text-sm);
+  color: var(--text-primary);
+  line-height: 1.45;
+}
+
+/* Subtle Tertiary Action Buttons & Links */
+.bp-subtle-btn,
+.bp-subtle-link {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: var(--control-height-md);
+  padding: 6px 10px;
+  border: var(--border-width-thin) solid transparent;
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: var(--text-secondary);
+  font-family: var(--font-ui);
+  font-size: var(--text-xs);
+  font-weight: 600;
+  text-decoration: none;
+  cursor: pointer;
+  touch-action: manipulation;
+  transition: color 0.14s ease-out;
+}
+
+.bp-subtle-btn:hover,
+.bp-subtle-link:hover {
+  color: var(--text-primary);
+  text-decoration: underline;
+}
+
+.bp-subtle-btn:focus-visible,
+.bp-subtle-link:focus-visible {
+  outline: var(--border-width-emphasis) solid var(--action-focus);
+  outline-offset: 2px;
+}
+
+/* Compact Kindle / E-Reader EPUB Row */
+.bp-epub-card {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 16px 20px;
+  background: var(--surface-card);
+  border: var(--border-width-thin) solid var(--border-decorative);
+  border-radius: var(--radius-control);
+}
+
+.bp-epub-info {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  min-width: 0;
+  flex: 1 1 280px;
+}
+
+.bp-epub-thumb {
+  width: 58px;
+  aspect-ratio: 3 / 4;
+  flex: 0 0 auto;
+  background: var(--surface-subtle);
+  border: var(--border-width-thin) solid var(--border-decorative);
+  border-radius: var(--radius-control);
+  padding: 6px;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  gap: 4px;
+}
+
+.bp-epub-thumb-title {
+  font-family: var(--font-serif);
+  font-size: var(--text-2xs);
+  line-height: 1.15;
+  color: var(--surface-header);
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+}
+
+.bp-epub-thumb-rule {
+  display: block;
+  width: 20px;
+  height: 1px;
+  background: var(--border-decorative);
+}
+
+.bp-epub-thumb-tag {
+  font-family: var(--font-mono);
+  font-size: var(--text-2xs);
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--text-secondary);
+}
+
+.bp-epub-copy {
+  min-width: 0;
+}
+
+.bp-epub-title {
+  margin: 0;
+  font-family: var(--font-serif);
+  font-size: var(--text-base);
+  font-weight: 600;
+  color: var(--surface-header);
+  line-height: 1.3;
+}
+
+.bp-epub-desc {
+  margin: 4px 0 0;
+  font-family: var(--font-ui);
+  font-size: var(--text-xs);
+  color: var(--text-secondary);
+  line-height: 1.45;
+}
+
+.bp-epub-action {
+  flex: 0 0 auto;
+}
+
+/* Lazy-Loaded Inline PDF Preview Modal */
+.bp-reader-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  background: rgba(12, 16, 26, 0.72);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  box-sizing: border-box;
+}
+
+.bp-reader-backdrop-btn {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  border: 0;
+  padding: 0;
+  margin: 0;
+  background: transparent;
+  cursor: pointer;
+}
+
+.bp-reader-dialog {
+  position: relative;
+  z-index: 1;
+  width: min(1040px, 100%);
+  height: min(88vh, 860px);
+  display: flex;
+  flex-direction: column;
+  background: var(--surface-card);
+  border: var(--border-width-thin) solid var(--border-decorative);
+  border-radius: var(--radius-control);
+  overflow: hidden;
+  color: var(--text-primary);
+}
+
+.bp-reader-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 16px;
+  background: var(--surface-subtle);
+  border-bottom: var(--border-width-thin) solid var(--border-decorative);
+}
+
+.bp-reader-heading {
+  min-width: 0;
+}
+
+.bp-reader-title {
+  margin: 0;
+  font-family: var(--font-serif);
+  font-size: var(--text-base);
+  font-weight: 700;
+  color: var(--surface-header);
+  line-height: 1.25;
+}
+
+.bp-reader-subtitle {
+  margin: 2px 0 0;
+  font-family: var(--font-mono);
+  font-size: var(--text-2xs);
+  color: var(--text-secondary);
+}
+
+.bp-reader-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: var(--control-height-touch);
+  min-width: var(--control-height-touch);
+  padding: 0 12px;
+  border: var(--border-width-thin) solid var(--border-control);
+  border-radius: var(--radius-control);
+  background: var(--surface-card);
+  color: var(--text-primary);
+  font-family: var(--font-ui);
+  font-size: var(--text-xs);
+  font-weight: 600;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.bp-reader-close:focus-visible {
+  outline: var(--border-width-emphasis) solid var(--action-focus);
+  outline-offset: 2px;
+}
+
+.bp-reader-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  background: var(--surface-canvas);
+  display: flex;
+}
+
+.bp-reader-frame {
+  width: 100%;
+  height: 100%;
+  border: 0;
+  display: block;
+}
+
+.bp-reader-fallback {
+  margin: auto;
+  max-width: 46ch;
+  padding: 24px;
+  text-align: center;
+  font-family: var(--font-ui);
+  font-size: var(--text-sm);
+  color: var(--text-secondary);
+  line-height: 1.5;
+}
+
+.bp-reader-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+  padding: 12px 16px;
+  background: var(--surface-subtle);
+  border-top: var(--border-width-thin) solid var(--border-decorative);
+}
+
+@media (max-width: 760px) {
+  .bp-showcase-card {
+    grid-template-columns: minmax(0, 1fr);
+    padding: 16px;
+  }
+
+  .bp-cover-mat {
+    max-width: 220px;
+  }
+}
+
+@media (max-width: 640px) {
+  .bp-chapters-summary,
+  .bp-subtle-btn,
+  .bp-subtle-link,
+  .bp-epub-action :global(a),
+  .bp-reader-footer :global(a) {
+    min-height: var(--control-height-touch);
+  }
+
+  .bp-epub-action,
+  .bp-epub-action :global(a) {
+    width: 100%;
+    box-sizing: border-box;
+    justify-content: center;
+  }
+
+  .bp-reader-backdrop {
+    padding: 8px;
+  }
+
+  .bp-reader-dialog {
+    height: 92vh;
+  }
+
+  .bp-reader-footer {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .bp-reader-footer :global(a) {
+    width: 100%;
+    box-sizing: border-box;
+    justify-content: center;
+  }
+}
+
+.bp-notice-summary {
+  margin: 0;
+}
+
+.bp-tech-details {
+  margin-top: 8px;
+}
+
+.bp-tech-summary {
+  cursor: pointer;
+  width: fit-content;
+  font-family: var(--font-ui);
+  font-size: var(--text-xs);
+  font-weight: 600;
+  color: var(--text-secondary);
+  border-radius: var(--radius-sm);
+  touch-action: manipulation;
+}
+
+.bp-tech-summary:hover {
+  color: var(--text-primary);
+}
+
+.bp-tech-summary:focus-visible {
+  outline: var(--border-width-emphasis) solid var(--action-focus);
+  outline-offset: 2px;
+}
+
+.bp-tech-body {
+  margin: 8px 0 0;
+  padding-top: 8px;
+  border-top: var(--border-width-thin) solid var(--border-decorative);
+  font-family: var(--font-ui);
+  font-size: var(--text-xs);
+  line-height: 1.5;
+  color: var(--text-secondary);
+  overflow-wrap: anywhere;
 }

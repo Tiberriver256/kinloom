@@ -23,9 +23,13 @@ const TEST_SITE_CONFIG: KinloomSiteConfig = KinloomSiteConfigSchema.parse({
   },
 });
 
-async function setupArchive(mode: 'public' | 'private', options?: { previousSessionSecret?: string }) {
-  const ports = createInMemoryServerPorts(TEST_SITE_CONFIG, {
-    initialIso: '2026-06-01T12:00:00.000Z',
+async function setupArchive(
+  mode: 'public' | 'private',
+  options?: { previousSessionSecret?: string; siteConfig?: KinloomSiteConfig; initialIso?: string }
+) {
+  const siteConfig = options?.siteConfig ?? TEST_SITE_CONFIG;
+  const ports = createInMemoryServerPorts(siteConfig, {
+    initialIso: options?.initialIso ?? '2026-06-01T12:00:00.000Z',
   });
 
   await ports.repository.upsertUser({
@@ -202,7 +206,7 @@ async function setupArchive(mode: 'public' | 'private', options?: { previousSess
   await putBlob('media/portraits/sidney.jpg', 'JPEG_BYTES', 'image/jpeg');
 
   const server = createKinloomServer({
-    siteConfig: TEST_SITE_CONFIG,
+    siteConfig,
     ports,
     sessionSecret: SESSION_SECRET,
     previousSessionSecret: options?.previousSessionSecret,
@@ -484,5 +488,258 @@ describe('Podcast HTTP routes (/api/podcast/*)', () => {
     expect(rotateRes.status).toBe(200);
     const updatedUser = await ports.repository.getUser('relative@example.org');
     expect(updatedUser?.podcast_token_nonce).toBe(2);
+  });
+
+  it('supports HEAD on /api/podcast/feed.xml and /api/podcast/audio/* and emits exact Content-Length on 206 byte ranges', async () => {
+    const { server, ports } = await setupArchive('public');
+
+    const getFeed = await server.fetch(new Request(`${ORIGIN}/api/podcast/feed.xml`));
+    expect(getFeed.status).toBe(200);
+    const getXml = await getFeed.text();
+    const expectedFeedBytes = new TextEncoder().encode(getXml).byteLength;
+    expect(getFeed.headers.get('content-length')).toBe(String(expectedFeedBytes));
+
+    const headFeed = await server.fetch(new Request(`${ORIGIN}/api/podcast/feed.xml`, { method: 'HEAD' }));
+    expect(headFeed.status).toBe(200);
+    expect(headFeed.headers.get('content-type')).toBe('application/rss+xml; charset=utf-8');
+    expect(headFeed.headers.get('content-length')).toBe(String(expectedFeedBytes));
+    expect(headFeed.headers.get('etag')).toBe(getFeed.headers.get('etag'));
+    expect(await headFeed.text()).toBe('');
+
+    const headNotModified = await server.fetch(
+      new Request(`${ORIGIN}/api/podcast/feed.xml`, {
+        method: 'HEAD',
+        headers: { 'if-none-match': headFeed.headers.get('etag') ?? '' },
+      })
+    );
+    expect(headNotModified.status).toBe(304);
+    expect(await headNotModified.text()).toBe('');
+
+    // Simulate R2-like adapter where sizeBytes on a range response reports the TOTAL object size (26)
+    // rather than the slice size (5): route must still emit Content-Length: 5 for bytes 2-6/26.
+    const originalGet = ports.mediaStore.get.bind(ports.mediaStore);
+    vi.spyOn(ports.mediaStore, 'get').mockImplementation(async (key, opts) => {
+      const obj = await originalGet(key, opts);
+      if (!obj || !opts?.range) {
+        return obj;
+      }
+      return {
+        ...obj,
+        sizeBytes: obj.range?.total ?? 26,
+      };
+    });
+
+    const partialGet = await server.fetch(
+      new Request(`${ORIGIN}/api/podcast/audio/audio/sidney-bio.mp3`, {
+        headers: { range: 'bytes=2-6' },
+      })
+    );
+    expect(partialGet.status).toBe(206);
+    expect(partialGet.headers.get('content-range')).toBe('bytes 2-6/26');
+    expect(partialGet.headers.get('content-length')).toBe('5');
+    expect(partialGet.headers.get('accept-ranges')).toBe('bytes');
+    expect(await partialGet.text()).toBe('CDEFG');
+
+    const headAudioFull = await server.fetch(
+      new Request(`${ORIGIN}/api/podcast/audio/audio/sidney-bio.mp3`, { method: 'HEAD' })
+    );
+    expect(headAudioFull.status).toBe(200);
+    expect(headAudioFull.headers.get('content-length')).toBe('26');
+    expect(headAudioFull.headers.get('accept-ranges')).toBe('bytes');
+    expect(await headAudioFull.text()).toBe('');
+
+    const headAudioRange = await server.fetch(
+      new Request(`${ORIGIN}/api/podcast/audio/audio/sidney-bio.mp3`, {
+        method: 'HEAD',
+        headers: { range: 'bytes=0-3' },
+      })
+    );
+    expect(headAudioRange.status).toBe(206);
+    expect(headAudioRange.headers.get('content-range')).toBe('bytes 0-3/26');
+    expect(headAudioRange.headers.get('content-length')).toBe('4');
+    expect(await headAudioRange.text()).toBe('');
+  });
+
+  it('caches eligible deceased-only audio allowlist by headRevisionId across repeated 206 chunks and invalidates on archive edits', async () => {
+    const { server, ports } = await setupArchive('public');
+    const snapshotSpy = vi.spyOn(ports.repository, 'loadActiveSnapshot');
+
+    // First 206 chunk loads snapshot once and caches the eligible allowlist for headRevisionId
+    const chunk1 = await server.fetch(
+      new Request(`${ORIGIN}/api/podcast/audio/audio/sidney-bio.mp3`, {
+        headers: { range: 'bytes=0-3' },
+      })
+    );
+    expect(chunk1.status).toBe(206);
+    expect(await chunk1.text()).toBe('ABCD');
+    expect(snapshotSpy).toHaveBeenCalledTimes(1);
+
+    // Subsequent 206 chunks and HEAD probes at the same headRevisionId reuse the cached allowlist
+    const chunk2 = await server.fetch(
+      new Request(`${ORIGIN}/api/podcast/audio/audio/sidney-bio.mp3`, {
+        headers: { range: 'bytes=4-7' },
+      })
+    );
+    expect(chunk2.status).toBe(206);
+    expect(await chunk2.text()).toBe('EFGH');
+
+    const chunk3 = await server.fetch(
+      new Request(`${ORIGIN}/api/podcast/audio/audio/sidney-bio.mp3`, {
+        method: 'HEAD',
+        headers: { range: 'bytes=8-11' },
+      })
+    );
+    expect(chunk3.status).toBe(206);
+    expect(snapshotSpy).toHaveBeenCalledTimes(1);
+
+    // Committing a new revision advances headRevisionId and invalidates the allowlist cache
+    const newAudioBytes = new TextEncoder().encode('0123456789');
+    await ports.mediaStore.put({
+      key: 'media/audio/second-story.mp3',
+      body: newAudioBytes.buffer.slice(0),
+      contentType: 'audio/mpeg',
+      sha256: await sha256Hex(newAudioBytes),
+    });
+    await ports.repository.commitAtomicMutations({
+      batch_id: null,
+      author: { author_id: 'steward@example.org', author_name: 'Steward Admin', author_type: 'human' },
+      nowIso: '2026-06-02T12:00:00.000Z',
+      operations: [
+        {
+          action: 'create',
+          entity_type: 'narrative',
+          entity_id: 'n-second',
+          expected_parent_revision_id: null,
+          summary: 'Add second narrated story',
+          has_primary_source: true,
+          before_json: null,
+          after_json: {
+            id: 'n-second',
+            slug: 'second-story',
+            title: 'Second Historical Story',
+            kind: 'family_story',
+            body_md: 'A newly added historical family story.',
+            person_ids: ['p-deceased'],
+            place_ids: [],
+            event_ids: [],
+            source_ids: [],
+            extensions: {
+              narrative_audio: {
+                file: '/media/audio/second-story.mp3',
+                size_bytes: 10,
+              },
+            },
+          },
+        },
+      ],
+    });
+
+    const newAudioRes = await server.fetch(
+      new Request(`${ORIGIN}/api/podcast/audio/audio/second-story.mp3`, {
+        headers: { range: 'bytes=0-4' },
+      })
+    );
+    expect(newAudioRes.status).toBe(206);
+    expect(newAudioRes.headers.get('content-length')).toBe('5');
+    expect(await newAudioRes.text()).toBe('01234');
+    expect(snapshotSpy).toHaveBeenCalledTimes(2);
+  });
+
+  it('uses siteConfig.privacy.referenceYear over clock.currentYear() when filtering living people from podcast feed and audio', async () => {
+    // Person born in 1924 with no death date:
+    // - At clock year 2026 (2026 - 1924 = 102 >= 101): would look deceased!
+    // - At configured siteConfig.privacy.referenceYear 2020 (2020 - 1924 = 96 < 101): MUST be treated as living!
+    const pinnedYearConfig: KinloomSiteConfig = KinloomSiteConfigSchema.parse({
+      site: {
+        id: 'test-family',
+        title: 'Test Family Archive',
+        familyName: 'Test Family',
+        gedcomSourceName: 'KINLOOM_TEST',
+      },
+      privacy: {
+        livingCutoffYears: 101,
+        referenceYear: 2020,
+      },
+    });
+    const { server, ports } = await setupArchive('public', {
+      siteConfig: pinnedYearConfig,
+      initialIso: '2026-06-01T12:00:00.000Z',
+    });
+
+    const cutoffAudioBytes = new TextEncoder().encode('CUTOFF-AUDIO');
+    await ports.mediaStore.put({
+      key: 'media/audio/cutoff-person.mp3',
+      body: cutoffAudioBytes.buffer.slice(0),
+      contentType: 'audio/mpeg',
+      sha256: await sha256Hex(cutoffAudioBytes),
+    });
+    await ports.repository.commitAtomicMutations({
+      batch_id: null,
+      author: { author_id: 'steward@example.org', author_name: 'Steward Admin', author_type: 'human' },
+      nowIso: '2026-06-01T12:05:00.000Z',
+      operations: [
+        {
+          action: 'create',
+          entity_type: 'person',
+          entity_id: 'p-cutoff',
+          expected_parent_revision_id: null,
+          summary: 'Add person born in 1924 with no death date',
+          has_primary_source: true,
+          before_json: null,
+          after_json: {
+            id: 'p-cutoff',
+            slug: 'morgan-lee-1924',
+            given_name: 'Morgan',
+            surname: 'Lee',
+            full_name: 'Morgan Lee',
+            sex: 'U',
+            birth_edtf: '1924-05-10',
+            is_living: false,
+            lineage_group: 'direct',
+            alt_names: [],
+            portrait_url: null,
+          },
+        },
+        {
+          action: 'create',
+          entity_type: 'narrative',
+          entity_id: 'n-cutoff',
+          expected_parent_revision_id: null,
+          summary: 'Add biography for cutoff person',
+          has_primary_source: true,
+          before_json: null,
+          after_json: {
+            id: 'n-cutoff',
+            slug: 'morgan-lee-bio',
+            title: 'Morgan Lee Biography',
+            kind: 'biography',
+            subject_person_id: 'p-cutoff',
+            body_md: 'Private biography that must stay excluded under referenceYear 2020.',
+            person_ids: ['p-cutoff'],
+            place_ids: [],
+            event_ids: [],
+            source_ids: [],
+            extensions: {
+              narrative_audio: {
+                file: '/media/audio/cutoff-person.mp3',
+                size_bytes: cutoffAudioBytes.byteLength,
+              },
+            },
+          },
+        },
+      ],
+    });
+
+    const feedRes = await server.fetch(new Request(`${ORIGIN}/api/podcast/feed.xml`));
+    expect(feedRes.status).toBe(200);
+    const xml = await feedRes.text();
+    expect(xml).toContain('Sidney Jones Biography');
+    expect(xml).not.toContain('Morgan Lee');
+    expect(xml).not.toContain('cutoff-person.mp3');
+
+    const cutoffAudioRes = await server.fetch(
+      new Request(`${ORIGIN}/api/podcast/audio/audio/cutoff-person.mp3`)
+    );
+    expect(cutoffAudioRes.status).toBe(404);
   });
 });

@@ -1,6 +1,7 @@
 import type { EntityPayload } from '@kinloom/core';
 import type React from 'react';
 import { useEffect, useRef } from 'react';
+import { useOptionalOnboarding } from '../../../context/OnboardingContext.js';
 import { focusPrimaryDialogInput } from '../../../hooks/useDialogFocusTrap.js';
 
 export function useInitialSectionFocus(
@@ -64,6 +65,12 @@ export function useEditorMachineSideEffects(
   }>,
   onResetFormFlags: () => void
 ): void {
+  const onboarding = useOptionalOnboarding();
+  const recordSignalRef = useRef(onboarding?.recordSignal);
+  useEffect(() => {
+    recordSignalRef.current = onboarding?.recordSignal;
+  }, [onboarding?.recordSignal]);
+
   const resetFlagsRef = useRef(onResetFormFlags);
   useEffect(() => {
     resetFlagsRef.current = onResetFormFlags;
@@ -82,6 +89,7 @@ export function useEditorMachineSideEffects(
 
       if (nowSaved && !prevSaved) {
         resetFlagsRef.current();
+        recordSignalRef.current?.('entity_saved');
         callbacksRef.current.reloadArchive();
         callbacksRef.current.onSaved?.(state.context.baseRevisionId, state.context.baseSnapshot);
       } else if (nowReverted && !prevReverted) {

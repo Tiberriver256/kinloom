@@ -1,6 +1,7 @@
 import type { Person } from '@kinloom/core';
 import type React from 'react';
 import { useEffect, useRef } from 'react';
+import { StatusAnnouncer, useStatusAnnouncement } from '../../components/StatusAnnouncer.js';
 import { scrollBehaviorForMotion } from '../../hooks/keyboardNav.js';
 import { useHorizontalScrollFade } from '../../hooks/useHorizontalScrollFade.js';
 import { cx, joinClasses } from '../../lib/cx.js';
@@ -10,6 +11,9 @@ import { formatKinshipPersonOption, type ResolvedKinshipPreset } from './kinship
 
 export interface KinshipSelectorCardProps {
   readonly selectableCount: number;
+  readonly filterExpanded: boolean;
+  readonly filterPanelId: string;
+  readonly filterInputRef: React.RefObject<HTMLInputElement | null>;
   readonly personFilter: string;
   readonly normalizedFilter: string;
   readonly filteredCount: number;
@@ -23,6 +27,9 @@ export interface KinshipSelectorCardProps {
 
 export const KinshipSelectorCard: React.FC<KinshipSelectorCardProps> = ({
   selectableCount,
+  filterExpanded,
+  filterPanelId,
+  filterInputRef,
   personFilter,
   normalizedFilter,
   filteredCount,
@@ -33,18 +40,51 @@ export const KinshipSelectorCard: React.FC<KinshipSelectorCardProps> = ({
   onPersonFilterChange,
   onSyncPair,
 }) => {
-  const showSearch = selectableCount > 12;
+  const showSearch = selectableCount > 12 && (filterExpanded || Boolean(normalizedFilter));
   const trimmedFilter = personFilter.trim();
   const statusText =
     filteredCount === 0
       ? `No relatives match “${trimmedFilter}”.`
       : `${filteredCount} ${filteredCount === 1 ? 'relative' : 'relatives'} matching “${trimmedFilter}”`;
+  const {
+    message: filterAnnouncement,
+    announce: announceFilter,
+    clear: clearFilterAnnouncement,
+  } = useStatusAnnouncement({
+    debounceMs: 250,
+  });
+  const prevStateRef = useRef<{
+    readonly showSearch: boolean;
+    readonly filter: string;
+    readonly count: number;
+  }>({ showSearch, filter: normalizedFilter, count: filteredCount });
+
+  useEffect(() => {
+    const prev = prevStateRef.current;
+    prevStateRef.current = { showSearch, filter: normalizedFilter, count: filteredCount };
+    if (prev.showSearch === showSearch && prev.filter === normalizedFilter && prev.count === filteredCount) {
+      return;
+    }
+    if (!showSearch) {
+      clearFilterAnnouncement();
+      return;
+    }
+    if (normalizedFilter) {
+      announceFilter(statusText);
+    } else if (prev.filter) {
+      announceFilter('Relative filter cleared.', { immediate: true });
+    } else {
+      clearFilterAnnouncement();
+    }
+  }, [showSearch, normalizedFilter, filteredCount, statusText, announceFilter, clearFilterAnnouncement]);
 
   return (
     <section className={cx(kinshipStyles, 'kinship-selector-card print-hide')}>
+      <StatusAnnouncer message={filterAnnouncement} />
       {showSearch && (
-        <div className={cx(kinshipStyles, 'kinship-search-row')}>
+        <div id={filterPanelId} className={cx(kinshipStyles, 'kinship-search-row')}>
           <input
+            ref={filterInputRef}
             type="search"
             spellCheck={false}
             autoComplete="off"
@@ -86,8 +126,6 @@ export const KinshipSelectorCard: React.FC<KinshipSelectorCardProps> = ({
       {showSearch && normalizedFilter && (
         <p
           className={cx(controlStyles, 'empty-ring-note')}
-          role="status"
-          aria-live="polite"
           style={{ margin: '6px 0 0', fontSize: 'var(--text-xs)' }}
         >
           {statusText}

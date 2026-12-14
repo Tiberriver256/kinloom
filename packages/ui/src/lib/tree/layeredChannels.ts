@@ -322,112 +322,104 @@ interface FenwickScratch {
   bit: Int32Array;
 }
 
-function countAllGraphCrossings(
-  rowIndicesByLayer: readonly (readonly number[])[],
+function countBandCrossings(
+  row: readonly number[] | undefined,
   downRefs: readonly (readonly PortEdgeRef[])[],
   posInLayer: Int32Array,
   scratch: FenwickScratch
 ): number {
+  if (!row || row.length <= 1) {
+    return 0;
+  }
   const { edgeCoords, sortedCoords, uniqueCoords, bit } = scratch;
+  let edgeCount = 0;
+  let activeNodes = 0;
+  for (let i = 0; i < row.length; i += 1) {
+    const ri = row[i] as number;
+    const aDown = downRefs[ri];
+    if (!aDown || aDown.length === 0) {
+      continue;
+    }
+    activeNodes += 1;
+    for (const ref of aDown) {
+      const coord = (posInLayer[ref.neighborIdx] as number) + ref.neighborPortNorm;
+      edgeCoords[edgeCount] = coord;
+      sortedCoords[edgeCount] = coord;
+      edgeCount += 1;
+    }
+  }
+  if (activeNodes <= 1 || edgeCount <= 1) {
+    return 0;
+  }
+
+  sortedCoords.subarray(0, edgeCount).sort();
+  let uniqueLen = 0;
+  let prev = Number.NaN;
+  for (let i = 0; i < edgeCount; i += 1) {
+    const v = sortedCoords[i] as number;
+    if (uniqueLen === 0 || v !== prev) {
+      uniqueCoords[uniqueLen] = v;
+      uniqueLen += 1;
+      prev = v;
+    }
+  }
+  if (uniqueLen <= 1) {
+    return 0;
+  }
+
+  bit.fill(0, 0, uniqueLen + 1);
   let total = 0;
-  for (let l = 0; l < rowIndicesByLayer.length - 1; l += 1) {
-    const row = rowIndicesByLayer[l];
-    if (!row || row.length <= 1) continue;
-
-    let edgeCount = 0;
-    let activeNodes = 0;
-    for (let i = 0; i < row.length; i += 1) {
-      const ri = row[i] as number;
-      const aDown = downRefs[ri];
-      if (!aDown || aDown.length === 0) {
-        continue;
-      }
-      activeNodes += 1;
-      for (const ref of aDown) {
-        const coord = (posInLayer[ref.neighborIdx] as number) + ref.neighborPortNorm;
-        edgeCoords[edgeCount] = coord;
-        sortedCoords[edgeCount] = coord;
-        edgeCount += 1;
-      }
-    }
-    if (activeNodes <= 1 || edgeCount <= 1) {
+  let cursor = 0;
+  let insertedCount = 0;
+  for (let i = 0; i < row.length; i += 1) {
+    const ri = row[i] as number;
+    const aDown = downRefs[ri];
+    if (!aDown || aDown.length === 0) {
       continue;
     }
-
-    sortedCoords.subarray(0, edgeCount).sort();
-    let uniqueLen = 0;
-    let prev = Number.NaN;
-    for (let i = 0; i < edgeCount; i += 1) {
-      const v = sortedCoords[i] as number;
-      if (uniqueLen === 0 || v !== prev) {
-        uniqueCoords[uniqueLen] = v;
-        uniqueLen += 1;
-        prev = v;
-      }
-    }
-    if (uniqueLen <= 1) {
-      continue;
-    }
-
-    bit.fill(0, 0, uniqueLen + 1);
-    let cursor = 0;
-    let insertedCount = 0;
-    for (let i = 0; i < row.length; i += 1) {
-      const ri = row[i] as number;
-      const aDown = downRefs[ri];
-      if (!aDown || aDown.length === 0) {
-        continue;
-      }
-      const len = aDown.length;
-      const end = cursor + len;
-      if (insertedCount > 0) {
-        for (let e = cursor; e < end; e += 1) {
-          const bPos = edgeCoords[e] as number;
-          const ub = upperBoundFloat64(uniqueCoords, uniqueLen, bPos + CROSSING_EPS);
-          let leqCount = 0;
-          for (let k = ub; k > 0; k -= k & -k) {
-            leqCount += bit[k] as number;
-          }
-          total += insertedCount - leqCount;
-        }
-      }
+    const len = aDown.length;
+    const end = cursor + len;
+    if (insertedCount > 0) {
       for (let e = cursor; e < end; e += 1) {
-        const aPos = edgeCoords[e] as number;
-        const bitIdx = upperBoundFloat64(uniqueCoords, uniqueLen, aPos);
-        for (let k = bitIdx; k <= uniqueLen; k += k & -k) {
-          bit[k] = (bit[k] as number) + 1;
+        const bPos = edgeCoords[e] as number;
+        const ub = upperBoundFloat64(uniqueCoords, uniqueLen, bPos + CROSSING_EPS);
+        let leqCount = 0;
+        for (let k = ub; k > 0; k -= k & -k) {
+          leqCount += bit[k] as number;
         }
+        total += insertedCount - leqCount;
       }
-      insertedCount += len;
-      cursor = end;
     }
+    for (let e = cursor; e < end; e += 1) {
+      const aPos = edgeCoords[e] as number;
+      const bitIdx = upperBoundFloat64(uniqueCoords, uniqueLen, aPos);
+      for (let k = bitIdx; k <= uniqueLen; k += k & -k) {
+        bit[k] = (bit[k] as number) + 1;
+      }
+    }
+    insertedCount += len;
+    cursor = end;
   }
   return total;
 }
 
-function computeNodeSpanAtPos(
+function computeNodeSpanAtPosNorm(
   candPos: number,
-  curLen: number,
-  upVals: Float64Array,
+  curDenom: number,
+  upNormVals: Float64Array,
   upStart: number,
   upEnd: number,
-  downVals: Float64Array,
+  downNormVals: Float64Array,
   downStart: number,
-  downEnd: number,
-  upLen: number,
-  downLen: number
+  downEnd: number
 ): number {
-  const normSelf = candPos / (curLen - 1);
-  const upDenom = Math.max(1, upLen - 1);
-  const downDenom = Math.max(1, downLen - 1);
+  const normSelf = candPos / curDenom;
   let penalty = 0;
   for (let i = upStart; i < upEnd; i += 1) {
-    const normNbr = upLen <= 1 ? 0.5 : (upVals[i] as number) / upDenom;
-    penalty += Math.abs(normSelf - normNbr);
+    penalty += Math.abs(normSelf - (upNormVals[i] as number));
   }
   for (let i = downStart; i < downEnd; i += 1) {
-    const normNbr = downLen <= 1 ? 0.5 : (downVals[i] as number) / downDenom;
-    penalty += Math.abs(normSelf - normNbr);
+    penalty += Math.abs(normSelf - (downNormVals[i] as number));
   }
   return penalty;
 }
@@ -495,10 +487,13 @@ export function minimizeLayeredCrossings(graph: LayeredGraph): LayeredGraph {
   const edgeBufCap = Math.max(1, validEdgeCount);
   const upVals = new Float64Array(edgeBufCap);
   const downVals = new Float64Array(edgeBufCap);
+  const upNormVals = new Float64Array(edgeBufCap);
+  const downNormVals = new Float64Array(edgeBufCap);
   const upOffsets = new Int32Array(maxLayerLen + 1);
   const downOffsets = new Int32Array(maxLayerLen + 1);
   const localIdxOfNode = new Int32Array(totalItems);
   const dirtyBuf = new Uint8Array(Math.max(1, maxLayerLen));
+  const siftSnapshotBuf = new Int32Array(Math.max(1, maxLayerLen));
   const fenwickScratch: FenwickScratch = {
     edgeCoords: new Float64Array(edgeBufCap),
     sortedCoords: new Float64Array(edgeBufCap),
@@ -665,53 +660,84 @@ export function minimizeLayeredCrossings(graph: LayeredGraph): LayeredGraph {
       return false;
     }
     const curLen = row.length;
+    prepareLayerNeighbors(row, curLen);
+    const upTotal = upOffsets[curLen] as number;
+    const downTotal = downOffsets[curLen] as number;
+    if (upTotal === 0 && downTotal === 0) {
+      return false;
+    }
+
     const matrixSize = curLen * curLen;
     if (deltaMatrixBuf.length < matrixSize) {
       deltaMatrixBuf = new Int32Array(matrixSize);
+    } else {
+      deltaMatrixBuf.fill(0, 0, matrixSize);
     }
 
-    prepareLayerNeighbors(row, curLen);
+    const upLen = layerIdx > 0 ? (rowIndicesByLayer[layerIdx - 1]?.length ?? 0) : 0;
+    const downLen = layerIdx < numLayers - 1 ? (rowIndicesByLayer[layerIdx + 1]?.length ?? 0) : 0;
+    if (upTotal > 0) {
+      if (upLen <= 1) {
+        upNormVals.fill(0.5, 0, upTotal);
+      } else {
+        const upDenom = upLen - 1;
+        for (let k = 0; k < upTotal; k += 1) {
+          upNormVals[k] = (upVals[k] as number) / upDenom;
+        }
+      }
+    }
+    if (downTotal > 0) {
+      if (downLen <= 1) {
+        downNormVals.fill(0.5, 0, downTotal);
+      } else {
+        const downDenom = downLen - 1;
+        for (let k = 0; k < downTotal; k += 1) {
+          downNormVals[k] = (downVals[k] as number) / downDenom;
+        }
+      }
+    }
+
     for (let i = 0; i < curLen; i += 1) {
-      deltaMatrixBuf[i * curLen + i] = 0;
       const iUpStart = upOffsets[i] as number;
       const iUpEnd = upOffsets[i + 1] as number;
       const iDownStart = downOffsets[i] as number;
       const iDownEnd = downOffsets[i + 1] as number;
       const iHasUp = iUpEnd > iUpStart;
       const iHasDown = iDownEnd > iDownStart;
+      if (!iHasUp && !iHasDown) {
+        continue;
+      }
       const iRowBase = i * curLen;
       for (let j = i + 1; j < curLen; j += 1) {
         let d = 0;
         if (iHasUp) {
-          d += pairCrossingDeltaSorted(
-            upVals,
-            iUpStart,
-            iUpEnd,
-            upOffsets[j] as number,
-            upOffsets[j + 1] as number
-          );
+          const jUpStart = upOffsets[j] as number;
+          const jUpEnd = upOffsets[j + 1] as number;
+          if (jUpEnd > jUpStart) {
+            d += pairCrossingDeltaSorted(upVals, iUpStart, iUpEnd, jUpStart, jUpEnd);
+          }
         }
         if (iHasDown) {
-          d += pairCrossingDeltaSorted(
-            downVals,
-            iDownStart,
-            iDownEnd,
-            downOffsets[j] as number,
-            downOffsets[j + 1] as number
-          );
+          const jDownStart = downOffsets[j] as number;
+          const jDownEnd = downOffsets[j + 1] as number;
+          if (jDownEnd > jDownStart) {
+            d += pairCrossingDeltaSorted(downVals, iDownStart, iDownEnd, jDownStart, jDownEnd);
+          }
         }
-        deltaMatrixBuf[iRowBase + j] = d;
-        deltaMatrixBuf[j * curLen + i] = -d;
+        if (d !== 0) {
+          deltaMatrixBuf[iRowBase + j] = d;
+          deltaMatrixBuf[j * curLen + i] = -d;
+        }
       }
     }
 
-    const upLen = layerIdx > 0 ? (rowIndicesByLayer[layerIdx - 1]?.length ?? 0) : 0;
-    const downLen = layerIdx < numLayers - 1 ? (rowIndicesByLayer[layerIdx + 1]?.length ?? 0) : 0;
-    const snapshot = row.slice();
+    for (let r = 0; r < curLen; r += 1) {
+      siftSnapshotBuf[r] = row[r] as number;
+    }
+    const curDenom = curLen - 1;
     let changed = false;
 
     for (let lx = 0; lx < curLen; lx += 1) {
-      const x = snapshot[lx] as number;
       const xUpStart = upOffsets[lx] as number;
       const xUpEnd = upOffsets[lx + 1] as number;
       const xDownStart = downOffsets[lx] as number;
@@ -719,6 +745,7 @@ export function minimizeLayeredCrossings(graph: LayeredGraph): LayeredGraph {
       if (xUpStart === xUpEnd && xDownStart === xDownEnd) {
         continue;
       }
+      const x = siftSnapshotBuf[lx] as number;
       const origPos = posInLayer[x] as number;
 
       let relCross = 0;
@@ -742,18 +769,8 @@ export function minimizeLayeredCrossings(graph: LayeredGraph): LayeredGraph {
 
       let bestPos = origPos;
       let bestCross = origRelCross;
-      let bestSpan = computeNodeSpanAtPos(
-        origPos,
-        curLen,
-        upVals,
-        xUpStart,
-        xUpEnd,
-        downVals,
-        xDownStart,
-        xDownEnd,
-        upLen,
-        downLen
-      );
+      let bestSpan = 0;
+      let bestSpanValid = false;
 
       for (let candPos = 0; candPos < curLen; candPos += 1) {
         if (candPos === origPos) {
@@ -762,31 +779,31 @@ export function minimizeLayeredCrossings(graph: LayeredGraph): LayeredGraph {
         const candCross = crossAtPosBuf[candPos] as number;
         if (candCross < bestCross) {
           bestCross = candCross;
-          bestSpan = computeNodeSpanAtPos(
-            candPos,
-            curLen,
-            upVals,
-            xUpStart,
-            xUpEnd,
-            downVals,
-            xDownStart,
-            xDownEnd,
-            upLen,
-            downLen
-          );
           bestPos = candPos;
+          bestSpanValid = false;
         } else if (candCross === bestCross) {
-          const candSpan = computeNodeSpanAtPos(
+          if (!bestSpanValid) {
+            bestSpan = computeNodeSpanAtPosNorm(
+              bestPos,
+              curDenom,
+              upNormVals,
+              xUpStart,
+              xUpEnd,
+              downNormVals,
+              xDownStart,
+              xDownEnd
+            );
+            bestSpanValid = true;
+          }
+          const candSpan = computeNodeSpanAtPosNorm(
             candPos,
-            curLen,
-            upVals,
+            curDenom,
+            upNormVals,
             xUpStart,
             xUpEnd,
-            downVals,
+            downNormVals,
             xDownStart,
-            xDownEnd,
-            upLen,
-            downLen
+            xDownEnd
           );
           if (candSpan < bestSpan - 1e-4) {
             bestSpan = candSpan;
@@ -817,24 +834,66 @@ export function minimizeLayeredCrossings(graph: LayeredGraph): LayeredGraph {
     return changed;
   };
 
-  let bestCrossings = countAllGraphCrossings(rowIndicesByLayer, downRefs, posInLayer, fenwickScratch);
-  let bestSnapshot: number[][] = rowIndicesByLayer.map((row) => row.slice());
+  const bandCount = Math.max(0, numLayers - 1);
+  const bandCrossings = new Int32Array(bandCount);
+  const bandDirty = new Uint8Array(bandCount);
+  let currentTotalCrossings = 0;
+  for (let l = 0; l < bandCount; l += 1) {
+    const c = countBandCrossings(rowIndicesByLayer[l], downRefs, posInLayer, fenwickScratch);
+    bandCrossings[l] = c;
+    currentTotalCrossings += c;
+  }
+
+  let bestCrossings = currentTotalCrossings;
+  const bestSnapshot: Int32Array[] = rowIndicesByLayer.map((row) => Int32Array.from(row));
+
+  const copyCurrentToBestSnapshot = (): void => {
+    for (let l = 0; l < numLayers; l += 1) {
+      const row = rowIndicesByLayer[l];
+      const snap = bestSnapshot[l];
+      if (!row || !snap) continue;
+      for (let r = 0; r < row.length; r += 1) {
+        snap[r] = row[r] as number;
+      }
+    }
+  };
+
+  const markLayerDirty = (l: number): void => {
+    if (l > 0) {
+      bandDirty[l - 1] = 1;
+    }
+    if (l < bandCount) {
+      bandDirty[l] = 1;
+    }
+  };
 
   const maybeRecordBest = (): void => {
-    const cur = countAllGraphCrossings(rowIndicesByLayer, downRefs, posInLayer, fenwickScratch);
-    if (cur <= bestCrossings) {
-      bestCrossings = cur;
-      bestSnapshot = rowIndicesByLayer.map((row) => row.slice());
+    for (let l = 0; l < bandCount; l += 1) {
+      if (bandDirty[l] === 1) {
+        bandDirty[l] = 0;
+        const next = countBandCrossings(rowIndicesByLayer[l], downRefs, posInLayer, fenwickScratch);
+        currentTotalCrossings += next - (bandCrossings[l] as number);
+        bandCrossings[l] = next;
+      }
+    }
+    if (currentTotalCrossings <= bestCrossings) {
+      bestCrossings = currentTotalCrossings;
+      copyCurrentToBestSnapshot();
     }
   };
 
   for (let sweep = 0; sweep < 4; sweep += 1) {
     let downChanged = false;
     for (let l = 1; l < numLayers; l += 1) {
+      let layerChanged = false;
       if (refineLayerBarycenter(l, upRefs, rowIndicesByLayer[l - 1]?.length ?? 0)) {
-        downChanged = true;
+        layerChanged = true;
       }
       if (greedySwitchLayer(l)) {
+        layerChanged = true;
+      }
+      if (layerChanged) {
+        markLayerDirty(l);
         downChanged = true;
       }
     }
@@ -844,10 +903,15 @@ export function minimizeLayeredCrossings(graph: LayeredGraph): LayeredGraph {
 
     let upChanged = false;
     for (let l = numLayers - 2; l >= 0; l -= 1) {
+      let layerChanged = false;
       if (refineLayerBarycenter(l, downRefs, rowIndicesByLayer[l + 1]?.length ?? 0)) {
-        upChanged = true;
+        layerChanged = true;
       }
       if (greedySwitchLayer(l)) {
+        layerChanged = true;
+      }
+      if (layerChanged) {
+        markLayerDirty(l);
         upChanged = true;
       }
     }
@@ -862,18 +926,35 @@ export function minimizeLayeredCrossings(graph: LayeredGraph): LayeredGraph {
 
   // Restore best barycenter ordering, then run one fast O(k^2) top-down + bottom-up sifting pass.
   for (let l = 0; l < numLayers; l += 1) {
-    const restored = bestSnapshot[l]?.slice() ?? [];
-    rowIndicesByLayer[l] = restored;
-    for (const [r, idx] of restored.entries()) {
+    const row = rowIndicesByLayer[l];
+    const snap = bestSnapshot[l];
+    if (!row || !snap) continue;
+    for (let r = 0; r < snap.length; r += 1) {
+      const idx = snap[r] as number;
+      row[r] = idx;
       posInLayer[idx] = r;
     }
   }
 
+  const siftDirty = new Uint8Array(numLayers);
   for (let l = 0; l < numLayers; l += 1) {
-    siftLayerIncremental(l);
+    if (siftLayerIncremental(l)) {
+      siftDirty[l] = 1;
+      if (l > 0) {
+        siftDirty[l - 1] = 1;
+      }
+      if (l + 1 < numLayers) {
+        siftDirty[l + 1] = 1;
+      }
+    }
   }
   for (let l = numLayers - 1; l >= 0; l -= 1) {
-    siftLayerIncremental(l);
+    if (siftDirty[l] === 0) {
+      continue;
+    }
+    if (siftLayerIncremental(l) && l > 0) {
+      siftDirty[l - 1] = 1;
+    }
   }
 
   const orderedLayers: LayerItem[][] = rowIndicesByLayer.map((row) => {

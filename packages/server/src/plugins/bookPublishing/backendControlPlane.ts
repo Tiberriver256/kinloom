@@ -10,10 +10,14 @@ import {
   BookBackendSyncDeploymentRequestSchema,
   type BookBackendTriggerRequest,
   BookBackendTriggerRequestSchema,
+  type BookContentHashSiteConfigSlice,
   type BookPublishedArtifactEntry,
+  BookPublishedChapterOutlineEntrySchema,
   type BookPublishedManifest,
   type BookPublishingBackend,
+  computeBookConfigHash,
   computeBookContentHash,
+  isSafeSameOriginRelativePath,
   type KinloomServerPluginContext,
   type KinloomServerPluginRoute,
 } from '@kinloom/core';
@@ -22,7 +26,15 @@ import { sha256Bytes, toHex } from '../../crypto.js';
 import { KinloomHttpError } from '../../errors.js';
 import { jsonResponse } from '../../http/httpPrimitives.js';
 import type { KinloomServerPorts } from '../../http/pluginLifecycle.js';
-import type { BookPublishingStateStore } from './stateStore.js';
+import {
+  MEDIA_CONTENT_SECURITY_POLICY,
+  PDF_MEDIA_CONTENT_SECURITY_POLICY,
+} from '../../http/securityHeaders.js';
+import type {
+  BookContentHashCacheEntry,
+  BookPublishingStateRecord,
+  BookPublishingStateStore,
+} from './stateStore.js';
 import { BOOK_PUBLISHING_ROUTE_PREFIX } from './types.js';
 
 export const BOOK_PUBLISHING_BUILD_CHECK_ROUTE = `${BOOK_PUBLISHING_ROUTE_PREFIX}/build-check`;
@@ -36,30 +48,105 @@ export const BOOK_PUBLISHING_BACKEND_HEALTH_ROUTE = `${BOOK_PUBLISHING_ROUTE_PRE
 export const BOOK_PUBLISHING_BACKEND_SETUP_ROUTE = `${BOOK_PUBLISHING_ROUTE_PREFIX}/backend/setup`;
 export const BOOK_PUBLISHING_BACKEND_SYNC_ROUTE = `${BOOK_PUBLISHING_ROUTE_PREFIX}/backend/sync`;
 
+const PUBLISH_CONTENT_HASH_PATTERN = /^sha256:[0-9a-f]{64}$/i;
+const PUBLISH_ARTIFACT_FILENAME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}\.(pdf|epub)$/;
+const SHORT_HEX_HASH_PATTERN = /^[0-9a-f]{16}$/;
+
+function isValidArtifactFilename(filename: string): boolean {
+  return PUBLISH_ARTIFACT_FILENAME_PATTERN.test(filename) && !filename.includes('..');
+}
+
+function buildSafeBookArtifactKey(contentHash: string, filename: string): string {
+  const shortHash = contentHash.slice('sha256:'.length, 'sha256:'.length + 16).toLowerCase();
+  if (!SHORT_HEX_HASH_PATTERN.test(shortHash) || !isValidArtifactFilename(filename)) {
+    throw new KinloomHttpError(
+      400,
+      'INVALID_PUBLISH_PAYLOAD',
+      'Invalid book artifact storage key components.'
+    );
+  }
+  const r2Key = `books/${shortHash}/${filename}`;
+  if (!r2Key.startsWith('books/') || r2Key.includes('..') || r2Key.includes('\\')) {
+    throw new KinloomHttpError(
+      400,
+      'INVALID_PUBLISH_PAYLOAD',
+      'Computed book artifact storage key failed safety validation.'
+    );
+  }
+  return r2Key;
+}
+
+function sanitizeDownloadFilename(rawFilename: string, isEpub: boolean): string {
+  const expectedExtension = isEpub ? '.epub' : '.pdf';
+  if (isValidArtifactFilename(rawFilename) && rawFilename.endsWith(expectedExtension)) {
+    return rawFilename;
+  }
+  const basename = rawFilename.split(/[/\\]/).at(-1) ?? '';
+  const withoutExtension = basename.replace(/\.(?:pdf|epub)$/i, '');
+  const cleaned = withoutExtension
+    .replaceAll(/[^A-Za-z0-9_-]+/g, '-')
+    .replace(/^-+/, '')
+    .replace(/-+$/, '')
+    .slice(0, 100);
+  const safeStem = cleaned.length > 0 ? cleaned : 'book';
+  return `${safeStem}${expectedExtension}`;
+}
+
+const PublishArtifactItemSchema = z
+  .object({
+    artifactId: z.string().min(1),
+    format: z.enum(['portrait-pdf', 'landscape-pdf', 'epub']),
+    kind: z.enum(['interior', 'cover', 'epub']),
+    volumeNumber: z.number().int().min(1),
+    totalVolumes: z.number().int().min(1),
+    volumeTitle: z.string().min(1),
+    filename: z.string().refine(isValidArtifactFilename, {
+      message: 'Artifact filename must be a safe basename ending in .pdf or .epub.',
+    }),
+    contentType: z.enum(['application/pdf', 'application/epub+zip']),
+    pageCount: z.number().int().min(0).optional(),
+    coverPreviewUrl: z
+      .string()
+      .min(1)
+      .refine((value) => isSafeSameOriginRelativePath(value), {
+        message: 'coverPreviewUrl must be a safe same-origin relative path.',
+      })
+      .optional(),
+    chapterSummaries: z.array(BookPublishedChapterOutlineEntrySchema).optional(),
+    contentBase64: z.string().min(1),
+  })
+  .superRefine((item, ctx) => {
+    const isEpubFormat = item.format === 'epub';
+    const expectedExtension = isEpubFormat ? '.epub' : '.pdf';
+    const expectedContentType = isEpubFormat ? 'application/epub+zip' : 'application/pdf';
+
+    if (!item.filename.endsWith(expectedExtension)) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['filename'],
+        message: `Artifact format '${item.format}' requires a filename ending in '${expectedExtension}'.`,
+      });
+    }
+    if (item.contentType !== expectedContentType) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['contentType'],
+        message: `Artifact format '${item.format}' requires contentType '${expectedContentType}'.`,
+      });
+    }
+  });
+
 const PublishArtifactsPayloadSchema = z.object({
-  contentHash: z.string().min(1),
+  contentHash: z.string().regex(PUBLISH_CONTENT_HASH_PATTERN, {
+    message: 'contentHash must match sha256:<64 hex characters>.',
+  }),
   engineVersion: z.string().min(1).default(BOOK_TYPST_ENGINE_VERSION),
   irSchemaVersion: z.string().min(1).default(BOOK_IR_SCHEMA_VERSION),
   edition: z.enum(['public', 'private']).optional(),
   totalPeople: z.number().int().min(0),
   totalVolumes: z.number().int().min(1),
   publishedBy: z.string().min(1).default('github-actions'),
-  artifacts: z
-    .array(
-      z.object({
-        artifactId: z.string().min(1),
-        format: z.enum(['portrait-pdf', 'landscape-pdf', 'epub']),
-        kind: z.enum(['interior', 'cover', 'epub']),
-        volumeNumber: z.number().int().min(1),
-        totalVolumes: z.number().int().min(1),
-        volumeTitle: z.string().min(1),
-        filename: z.string().min(1),
-        contentType: z.string().min(1),
-        pageCount: z.number().int().min(0).optional(),
-        contentBase64: z.string().min(1),
-      })
-    )
-    .min(1),
+  artifacts: z.array(PublishArtifactItemSchema).min(1),
 });
 
 function decodeBase64ToBytes(encoded: string): Uint8Array {
@@ -91,23 +178,145 @@ export interface BookBackendControlPlaneDeps {
   readonly resolveCiPublishToken: (ctx: KinloomServerPluginContext) => Promise<string | null>;
 }
 
+export interface ResolveCachedBookContentHashInput {
+  readonly repository: Pick<KinloomServerPorts['repository'], 'getHeadRevisionId'>;
+  readonly stateStore: BookPublishingStateStore;
+  readonly loadArchiveBundle: () => Promise<ArchiveBundle>;
+  readonly edition: 'public' | 'private';
+  readonly engineVersion?: string | undefined;
+  readonly irSchemaVersion?: string | undefined;
+  readonly siteConfig?: BookContentHashSiteConfigSlice | undefined;
+  readonly referenceYear?: number | undefined;
+  readonly configHash?: string | undefined;
+  readonly nowIso: string;
+}
+
+export interface ResolveCachedBookContentHashResult {
+  readonly currentContentHash: string;
+  readonly state: BookPublishingStateRecord | null;
+  readonly cacheHit: boolean;
+}
+
+function parseReferenceYearFromIso(iso: string): number {
+  const year = Number.parseInt(iso.slice(0, 4), 10);
+  return Number.isInteger(year) && year >= 1900 ? year : 2026;
+}
+
 /**
- * Builds the backend control plane context by computing the live archive content hash
- * and reading the persisted published hash & synced plugin version from D1/SQL.
+ * Resolves the deterministic book content hash keyed by archive `headRevisionId`,
+ * `edition` (`public` or `private`), `engineVersion`, `irSchemaVersion`, and
+ * `configHash` (covering `siteConfig.book`, `privacy`, `branches`, `pronunciations`,
+ * and `referenceYear`).
+ *
+ * Privacy-filter state: on a cache miss, `loadArchiveBundle` returns the raw
+ * private-mode archive bundle, which is hashed with `edition` as an explicit
+ * discriminator so public and private editions never share cache entries.
+ */
+export async function resolveCachedBookContentHash(
+  input: ResolveCachedBookContentHashInput
+): Promise<ResolveCachedBookContentHashResult> {
+  const engineVersion = input.engineVersion ?? BOOK_TYPST_ENGINE_VERSION;
+  const irSchemaVersion = input.irSchemaVersion ?? BOOK_IR_SCHEMA_VERSION;
+  const effectiveReferenceYear =
+    input.referenceYear ??
+    input.siteConfig?.privacy?.referenceYear ??
+    parseReferenceYearFromIso(input.nowIso);
+
+  const [headRevisionId, state, configHash] = await Promise.all([
+    (async (): Promise<number | null> => {
+      try {
+        const rev = await input.repository.getHeadRevisionId();
+        return typeof rev === 'number' && Number.isFinite(rev) ? rev : null;
+      } catch {
+        return null;
+      }
+    })(),
+    input.stateStore.getState(),
+    input.configHash !== undefined
+      ? Promise.resolve(input.configHash)
+      : computeBookConfigHash({
+          siteConfig: input.siteConfig,
+          referenceYear: effectiveReferenceYear,
+        }),
+  ]);
+
+  const cachedEntry = state?.cachedContentHashes[input.edition];
+  if (
+    headRevisionId !== null &&
+    cachedEntry !== undefined &&
+    cachedEntry.headRevisionId === headRevisionId &&
+    cachedEntry.edition === input.edition &&
+    cachedEntry.engineVersion === engineVersion &&
+    cachedEntry.irSchemaVersion === irSchemaVersion &&
+    cachedEntry.configHash === configHash &&
+    cachedEntry.contentHash.length > 0
+  ) {
+    return {
+      currentContentHash: cachedEntry.contentHash,
+      state,
+      cacheHit: true,
+    };
+  }
+
+  const bundle = await input.loadArchiveBundle();
+  const currentContentHash = await computeBookContentHash(bundle, {
+    edition: input.edition,
+    engineVersion,
+    irSchemaVersion,
+  });
+
+  let nextState = state;
+  if (headRevisionId !== null) {
+    const nextEntry: BookContentHashCacheEntry = {
+      headRevisionId,
+      edition: input.edition,
+      engineVersion,
+      irSchemaVersion,
+      configHash,
+      contentHash: currentContentHash,
+      computedAt: input.nowIso,
+    };
+    try {
+      nextState = await input.stateStore.saveState({
+        cachedContentHashes: {
+          [input.edition]: nextEntry,
+        },
+        updatedAt: input.nowIso,
+      });
+    } catch {
+      // Non-fatal: return the freshly computed hash even if cache persistence fails.
+    }
+  }
+
+  return {
+    currentContentHash,
+    state: nextState,
+    cacheHit: false,
+  };
+}
+
+/**
+ * Builds the backend control plane context by resolving the revision-and-config-cached
+ * archive content hash and reading persisted published hash & synced plugin
+ * version metadata from D1/SQL.
  */
 export async function buildBookBackendContext(
   ctx: KinloomServerPluginContext,
   deps: Pick<BookBackendControlPlaneDeps, 'pluginVersion' | 'loadArchiveBundle' | 'resolveStateStore'>
 ): Promise<BookBackendContext> {
   const serverPorts = ctx.ports as KinloomServerPorts;
-  const bundle = await deps.loadArchiveBundle(ctx);
-  const currentContentHash = await computeBookContentHash(bundle, {
-    edition: ctx.mode === 'private' ? 'private' : 'public',
-    engineVersion: BOOK_TYPST_ENGINE_VERSION,
-    irSchemaVersion: BOOK_IR_SCHEMA_VERSION,
-  });
-  const state = await deps.resolveStateStore(ctx).getState();
   const nowIso = serverPorts.clock.nowIso();
+  const referenceYear = ctx.siteConfig.privacy.referenceYear ?? serverPorts.clock.currentYear();
+  const stateStore = deps.resolveStateStore(ctx);
+  const { currentContentHash, state } = await resolveCachedBookContentHash({
+    repository: serverPorts.repository,
+    stateStore,
+    loadArchiveBundle: () => deps.loadArchiveBundle(ctx),
+    edition: ctx.mode === 'private' ? 'private' : 'public',
+    siteConfig: ctx.siteConfig,
+    referenceYear,
+    nowIso,
+  });
   const siteOrigin = `${ctx.url.protocol}//${ctx.url.host}`;
 
   return {
@@ -172,7 +381,6 @@ export function createBookBackendControlPlaneRoutes(
       method: 'GET',
       pathPrefix: BOOK_PUBLISHING_BUILD_CHECK_ROUTE,
       minRole: 'public',
-      csrfExempt: true,
       async handle(ctx) {
         await assertAdminOrCiToken(ctx, deps.resolveCiPublishToken);
         const backend = await requireBackend(ctx);
@@ -195,7 +403,6 @@ export function createBookBackendControlPlaneRoutes(
       method: 'GET',
       pathPrefix: BOOK_PUBLISHING_BUNDLE_ROUTE,
       minRole: 'public',
-      csrfExempt: true,
       async handle(ctx) {
         await assertAdminOrCiToken(ctx, deps.resolveCiPublishToken);
         const bundle = await deps.loadArchiveBundle(ctx);
@@ -220,7 +427,6 @@ export function createBookBackendControlPlaneRoutes(
       method: 'POST',
       pathPrefix: BOOK_PUBLISHING_ARTIFACTS_PUBLISH_ROUTE,
       minRole: 'public',
-      csrfExempt: true,
       async handle(ctx) {
         await assertAdminOrCiToken(ctx, deps.resolveCiPublishToken);
         const backend = await requireBackend(ctx);
@@ -247,13 +453,12 @@ export function createBookBackendControlPlaneRoutes(
         }
 
         const nowIso = serverPorts.clock.nowIso();
-        const shortHash = payload.contentHash.replace(/^sha256:/, '').slice(0, 16);
 
         const storedEntries: BookPublishedArtifactEntry[] = [];
         for (const item of payload.artifacts) {
           const bytes = decodeBase64ToBytes(item.contentBase64);
           const digestHex = toHex(await sha256Bytes(bytes));
-          const r2Key = `books/${shortHash}/${item.filename}`;
+          const r2Key = buildSafeBookArtifactKey(payload.contentHash, item.filename);
           const arrayBuffer = bytes.slice().buffer;
           await serverPorts.mediaStore.put({
             key: r2Key,
@@ -272,6 +477,10 @@ export function createBookBackendControlPlaneRoutes(
             contentType: item.contentType,
             byteLength: bytes.byteLength,
             pageCount: item.pageCount,
+            ...(item.coverPreviewUrl ? { coverPreviewUrl: item.coverPreviewUrl } : {}),
+            ...(item.chapterSummaries && item.chapterSummaries.length > 0
+              ? { chapterSummaries: item.chapterSummaries }
+              : {}),
             sha256: `sha256:${digestHex}`,
             r2Key,
           });
@@ -335,12 +544,16 @@ export function createBookBackendControlPlaneRoutes(
               'Book file is no longer in storage.'
             );
           }
-          const isEpub = entry.format === 'epub' || entry.filename.endsWith('.epub');
+          const isEpub = entry.format === 'epub';
+          const safeFilename = sanitizeDownloadFilename(entry.filename, isEpub);
           return new Response(stored.body, {
             status: 200,
             headers: {
-              'content-type': entry.contentType || (isEpub ? 'application/epub+zip' : 'application/pdf'),
-              'content-disposition': `${isEpub ? 'attachment' : 'inline'}; filename="${entry.filename}"`,
+              'content-type': isEpub ? 'application/epub+zip' : 'application/pdf',
+              'content-disposition': `${isEpub ? 'attachment' : 'inline'}; filename="${safeFilename}"`,
+              'content-security-policy': isEpub
+                ? MEDIA_CONTENT_SECURITY_POLICY
+                : PDF_MEDIA_CONTENT_SECURITY_POLICY,
               'cache-control': 'private, max-age=300',
               'x-robots-tag': 'noindex, nofollow',
             },

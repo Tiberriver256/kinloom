@@ -5,7 +5,7 @@ import { useDialogFocusTrap } from '../../hooks/useDialogFocusTrap.js';
 import { cx, joinClasses } from '../../lib/cx.js';
 import controlStyles from '../../styles/Controls.module.css';
 import overlayStyles from '../../styles/Overlays.module.css';
-import { AuthSignInFlow, type AuthSignInFlowProps } from './AuthSignInFlow.js';
+import { AuthSignInFlow } from './AuthSignInFlow.js';
 import type { AuthUrlError } from './authErrorCopy.js';
 import wikiAuthStyles from './WikiAuth.module.css';
 import wikiFormStyles from './WikiForms.module.css';
@@ -16,7 +16,6 @@ export interface SignInModalProps {
   inviteLabel?: string | undefined;
   initialUrlError?: AuthUrlError | null | undefined;
   onNavigateToInvite?: ((invitePath: string) => void) | undefined;
-  onVerifyOtpCode?: AuthSignInFlowProps['onVerifyOtpCode'];
 }
 
 export const SignInModal: React.FC<SignInModalProps> = ({
@@ -25,7 +24,6 @@ export const SignInModal: React.FC<SignInModalProps> = ({
   inviteLabel,
   initialUrlError = null,
   onNavigateToInvite,
-  onVerifyOtpCode,
 }) => {
   const { siteConfig, authProviders } = useArchiveData();
   const closeBtnRef = useRef<HTMLButtonElement | null>(null);
@@ -80,7 +78,6 @@ export const SignInModal: React.FC<SignInModalProps> = ({
             inviteLabel={inviteLabel}
             showInviteHelper
             onNavigateToInvite={onNavigateToInvite}
-            onVerifyOtpCode={onVerifyOtpCode}
             emailInputRef={emailInputRef}
             feedbackRef={feedbackRef}
           />

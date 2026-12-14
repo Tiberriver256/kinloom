@@ -125,6 +125,11 @@ export class PodcastService {
   private readonly sessionSecret: string;
   private readonly previousSessionSecret: string | undefined;
   private readonly mode: 'public' | 'private';
+  private eligibleAudioAllowlistCache: {
+    readonly headRevisionId: RevisionId;
+    readonly referenceYear: number;
+    readonly keys: ReadonlySet<string>;
+  } | null = null;
 
   constructor(deps: PodcastServiceDeps) {
     this.repository = deps.repository;
@@ -257,6 +262,37 @@ export class PodcastService {
     return { email: user.email, nonce: expectedNonce };
   }
 
+  private resolveReferenceYear(): number {
+    return this.siteConfig.privacy.referenceYear ?? this.clock.currentYear();
+  }
+
+  private async getEligibleAudioAllowlist(referenceYear: number): Promise<ReadonlySet<string>> {
+    const headRevisionId = await this.repository.getHeadRevisionId();
+    if (
+      this.eligibleAudioAllowlistCache !== null &&
+      this.eligibleAudioAllowlistCache.headRevisionId === headRevisionId &&
+      this.eligibleAudioAllowlistCache.referenceYear === referenceYear
+    ) {
+      return this.eligibleAudioAllowlistCache.keys;
+    }
+
+    const snapshot = await this.repository.loadActiveSnapshot();
+    const collections = extractCollectionsFromSnapshot(snapshot);
+    const episodes = extractPodcastEpisodes({
+      people: collections.people,
+      narratives: collections.narratives,
+      privacy: this.siteConfig.privacy,
+      referenceYear,
+    });
+    const keys = new Set(episodes.map((ep) => ep.mediaKey));
+    this.eligibleAudioAllowlistCache = {
+      headRevisionId: snapshot.head_revision_id,
+      referenceYear,
+      keys,
+    };
+    return keys;
+  }
+
   async getFeedXml(params: {
     readonly origin: string;
     readonly token: string | null;
@@ -283,7 +319,7 @@ export class PodcastService {
     }
 
     const kinds = parseRequestedPodcastKinds(params.kindsParam);
-    const referenceYear = this.clock.currentYear();
+    const referenceYear = this.resolveReferenceYear();
 
     const headRevisionId = await this.repository.getHeadRevisionId();
     const kindsKey = [...kinds].toSorted().join('.');
@@ -311,6 +347,13 @@ export class PodcastService {
       referenceYear,
       kinds,
     });
+    if (kinds.length === PODCAST_EPISODE_KINDS.length) {
+      this.eligibleAudioAllowlistCache = {
+        headRevisionId: snapshot.head_revision_id,
+        referenceYear,
+        keys: new Set(episodes.map((ep) => ep.mediaKey)),
+      };
+    }
 
     const podcastTitle = `${this.siteConfig.site.title} Podcast`;
     const podcastDescription =
@@ -370,16 +413,10 @@ export class PodcastService {
     }
 
     // Restrict /api/podcast/audio/* strictly to audio files referenced by eligible (non-living) narratives.
-    const snapshot = await this.repository.loadActiveSnapshot();
-    const collections = extractCollectionsFromSnapshot(snapshot);
-    const episodes = extractPodcastEpisodes({
-      people: collections.people,
-      narratives: collections.narratives,
-      privacy: this.siteConfig.privacy,
-      referenceYear: this.clock.currentYear(),
-    });
-    const isEligibleAudio = episodes.some((ep) => ep.mediaKey === normalizedKey);
-    if (!isEligibleAudio) {
+    // Cached by (headRevisionId, referenceYear) so 206 byte-range chunk requests never reload the full snapshot.
+    const referenceYear = this.resolveReferenceYear();
+    const eligibleAudioKeys = await this.getEligibleAudioAllowlist(referenceYear);
+    if (!eligibleAudioKeys.has(normalizedKey)) {
       throw new KinloomHttpError(404, 'NOT_FOUND', 'Podcast audio enclosure was not found.');
     }
 

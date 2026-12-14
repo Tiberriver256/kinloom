@@ -64,7 +64,8 @@ export function createPodcastRouteHandler(deps: PodcastRouteHandlerDeps): HttpRo
       });
     }
 
-    if (method === 'GET' && pathname === '/api/podcast/feed.xml') {
+    if ((method === 'GET' || method === 'HEAD') && pathname === '/api/podcast/feed.xml') {
+      const headOnly = method === 'HEAD';
       const authenticatedUserEmail = auth.principal.kind === 'user' ? auth.principal.email : null;
       const feed = await timeSpan(telemetry, 'bundle', () =>
         podcastService.getFeedXml({
@@ -90,23 +91,26 @@ export function createPodcastRouteHandler(deps: PodcastRouteHandlerDeps): HttpRo
         return new Response(null, { status: 304, headers });
       }
 
+      const bodyByteLength = new TextEncoder().encode(feed.body).byteLength;
       telemetry?.setCacheStatus('hit');
-      return new Response(feed.body, {
+      return new Response(headOnly ? null : feed.body, {
         status: 200,
         headers: {
           ...headers,
           'content-type': 'application/rss+xml; charset=utf-8',
+          'content-length': String(bodyByteLength),
         },
       });
     }
 
     if (
-      method === 'GET' &&
+      (method === 'GET' || method === 'HEAD') &&
       segments.length >= 4 &&
       segments[0] === 'api' &&
       segments[1] === 'podcast' &&
       segments[2] === 'audio'
     ) {
+      const headOnly = method === 'HEAD';
       const authenticatedUserEmail = auth.principal.kind === 'user' ? auth.principal.email : null;
       const key = segments.slice(3).map(decodeAudioSegment).join('/');
       const result = await timeSpan(telemetry, 'r2', () =>
@@ -119,9 +123,13 @@ export function createPodcastRouteHandler(deps: PodcastRouteHandlerDeps): HttpRo
         })
       );
 
+      const contentLength =
+        result.status === 206 && result.object.range
+          ? result.object.range.end - result.object.range.start + 1
+          : result.object.sizeBytes;
       const headers = new Headers({
         'content-type': result.object.contentType,
-        'content-length': String(result.object.sizeBytes),
+        'content-length': String(contentLength),
         'accept-ranges': 'bytes',
         'cache-control': result.isPrivateCache ? 'private, no-store' : 'public, max-age=3600',
         'x-robots-tag': 'noindex, nofollow',
@@ -134,6 +142,15 @@ export function createPodcastRouteHandler(deps: PodcastRouteHandlerDeps): HttpRo
       if (result.status === 206 && result.object.range) {
         const { start, end, total } = result.object.range;
         headers.set('content-range', `bytes ${start}-${end}/${total}`);
+      }
+      if (headOnly) {
+        if (result.object.body instanceof ReadableStream) {
+          void result.object.body.cancel().catch(() => {});
+        }
+        return new Response(null, {
+          status: result.status,
+          headers,
+        });
       }
       return new Response(result.object.body, {
         status: result.status,

@@ -24,10 +24,7 @@ test.describe('Issue #54 Onboarding checklist, Guide menu, and 360px mobile over
       waitUntil: 'networkidle',
     });
     const card = page.getByTestId('onboarding-checklist-card');
-    await expect(card).toBeVisible();
-    await expect(card).toContainText('Reader guide');
-    const collapsedHeight = await card.evaluate((el) => Math.round(el.getBoundingClientRect().height));
-    expect(collapsedHeight).toBeLessThanOrEqual(48);
+    await expect(card).toHaveCount(0);
 
     const mobileOverflowCollapsed = await page.evaluate(
       () => document.documentElement.scrollWidth - window.innerWidth
@@ -98,9 +95,17 @@ test.describe('Issue #54 Onboarding checklist, Guide menu, and 360px mobile over
     // Opening Interactive Tutorials already auto-completed the guide step (1 of 5).
     await page.getByRole('button', { name: 'Mark "Explore the family tree" as completed' }).click();
     await expect(card).toContainText('2 of 5 steps completed');
+    await expect(card).toContainText('Have family photos or corrections to share?');
+    const signInToEditBtn = card.getByRole('button', { name: 'Sign in to edit' });
+    await expect(signInToEditBtn).toBeVisible();
+    await signInToEditBtn.click();
+    const signInDialog = page.locator('dialog[open]');
+    await expect(signInDialog).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(signInDialog).toHaveCount(0);
+
     await page.getByRole('button', { name: 'Mark "Open a Person Profile" as completed' }).click();
     await expect(card).toContainText('3 of 5 steps completed');
-    await expect(card).toContainText('Have family photos or corrections to share?');
 
     await page.getByRole('button', { name: 'Dismiss checklist' }).click();
     await expect(card).toHaveCount(0);
@@ -119,12 +124,13 @@ test.describe('Issue #54 Onboarding checklist, Guide menu, and 360px mobile over
     await page.getByRole('menuitem', { name: 'Getting Started Checklist' }).click();
     await expect(page.getByTestId('onboarding-checklist-card')).toBeVisible();
 
-    // Guide button remains visible while checklist is open, and Collapse shows the collapsed strip
+    // Guide button remains visible while checklist is open, and Collapse removes the inline strip
     await expect(guideBtn).toBeVisible();
     await page.getByRole('button', { name: 'Collapse' }).click();
-    await expect(page.getByTestId('onboarding-checklist-card')).toContainText('Reader guide');
+    await expect(page.getByTestId('onboarding-checklist-card')).toHaveCount(0);
     await expect(guideBtn).toBeVisible();
-    await page.getByRole('button', { name: 'Open Reader guide' }).click();
+    await guideBtn.click();
+    await page.getByRole('menuitem', { name: 'Getting Started Checklist' }).click();
     await expect(page.getByTestId('onboarding-checklist-card')).toContainText('Explore this family archive');
 
     await guideBtn.click();
@@ -198,5 +204,20 @@ test.describe('Issue #54 Onboarding checklist, Guide menu, and 360px mobile over
     await expect(
       page.getByRole('button', { name: 'Review plugin settings and backup tokens completed' })
     ).toBeDisabled();
+
+    // Dismiss admin checklist and verify no legacy FirstRunChecklist or CLI copy appears
+    await card.getByRole('button', { name: 'Dismiss checklist' }).click();
+    await expect(card).toHaveCount(0);
+    await expect(page.locator('main')).not.toContainText('npx kinloom slice-gedcom');
+
+    // Navigate to a non-Access tab (/admin?tab=updates) and reopen checklist via Guide menu
+    await page.goto(`${wiki.baseUrl}/admin?tab=updates`, { waitUntil: 'networkidle' });
+    await expect(card).toHaveCount(0);
+    const adminGuideBtn = page.getByRole('button', { name: 'Guide', exact: true });
+    await adminGuideBtn.click();
+    await page.getByRole('menuitem', { name: 'Getting Started Checklist' }).click();
+    await expect(card).toBeVisible();
+    await expect(card).toContainText('Verify your Kinloom archive');
+    await expect(card).toBeFocused();
   });
 });

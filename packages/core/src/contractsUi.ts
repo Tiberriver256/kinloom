@@ -128,6 +128,11 @@ export interface PersonalShareInviteResponse {
   readonly reused: boolean;
 }
 
+export interface OgPreviewKeyResponse {
+  readonly key: string | null;
+  readonly query_param: 'og';
+}
+
 export interface EntityWriteInput {
   entity_id?: string;
   data: EntityPayload;
@@ -179,10 +184,18 @@ export interface AdminDataSource {
 
 export type InvitePreviewStatus = 'active' | 'expired' | 'revoked' | 'not_found';
 
+export type InvitePreviewDestinationKind = 'person' | 'story' | 'place' | 'recipe' | 'book';
+
+export interface InvitePreviewDestination {
+  readonly kind: InvitePreviewDestinationKind;
+  readonly title: string;
+}
+
 export interface InvitePreviewResponse {
   readonly status: InvitePreviewStatus;
   readonly label?: string | null;
   readonly expires_at?: string | null;
+  readonly destination?: InvitePreviewDestination | null;
 }
 
 export interface CalendarTokenResponse {
@@ -320,10 +333,17 @@ export interface ArchiveDataSource {
     options?: { signal?: AbortSignal }
   ): Promise<GeneratedPronunciationAudioResult>;
   getGoogleSignInUrl?(returnTo?: string, options?: { selectAccount?: boolean; inviteToken?: string }): string;
-  previewInvite?(token: string, options?: { signal?: AbortSignal }): Promise<InvitePreviewResponse>;
+  previewInvite?(
+    token: string,
+    options?: { next?: string; signal?: AbortSignal }
+  ): Promise<InvitePreviewResponse>;
   getInviteGuestPreviewUrl?(token: string, nextPath?: string): string;
   getOrCreatePersonalShareInvite?(input?: {
     next?: string;
     label?: string;
   }): Promise<PersonalShareInviteResponse>;
+  mintOgPreviewKey?(
+    input: { readonly path: string },
+    options?: { readonly signal?: AbortSignal }
+  ): Promise<OgPreviewKeyResponse>;
 }
