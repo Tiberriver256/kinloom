@@ -303,10 +303,15 @@ function useTutorialQueryParamSync(): void {
   }, [openTutorial, chapterId]);
 
   useEffect(() => {
+    if (!chapterId && !tutorialOpen) {
+      openedRef.current = false;
+    }
+  }, [chapterId, tutorialOpen]);
+
+  useEffect(() => {
     if (!openedRef.current || tutorialOpen) {
       return;
     }
-    openedRef.current = false;
     if (readTutorialQueryParam(location.search) !== null) {
       navigate(
         {
@@ -316,6 +321,8 @@ function useTutorialQueryParamSync(): void {
         },
         { replace: true }
       );
+    } else {
+      openedRef.current = false;
     }
   }, [tutorialOpen, location.pathname, location.search, location.hash, navigate]);
 }
