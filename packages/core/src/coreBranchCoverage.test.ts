@@ -59,6 +59,7 @@ import {
 } from './domain/radarEngine.js';
 import {
   computeTimeSnapshot,
+  getPersonAliveYearBounds,
   getSuggestedSnapshotYears,
   isPersonAliveInYear,
   pickDefaultSnapshotYear,
@@ -288,6 +289,104 @@ describe('domain/timeSnapshot branch coverage', () => {
     expect(isPersonAliveInYear(eventOnly, 1882, [1880], 2026)).toBe(true);
     expect(isPersonAliveInYear(eventOnly, 1890, [1880], 2026)).toBe(false);
     expect(isPersonAliveInYear(eventOnly, 1880, [], 2026)).toBe(false);
+  });
+
+  it('returns exact alive-year bounds from getPersonAliveYearBounds matching isPersonAliveInYear', () => {
+    const refYear = 2026;
+    const redacted = makePerson({
+      id: 'b1',
+      slug: 'b1',
+      full_name: 'Living',
+      is_living: true,
+      birth_year: 1990,
+    });
+    expect(getPersonAliveYearBounds(redacted, null, null, refYear)).toBeNull();
+
+    const bothDates = makePerson({
+      id: 'b2',
+      slug: 'b2',
+      full_name: 'Sidney Jones',
+      birth_year: 1840,
+      death_year: 1912,
+    });
+    expect(getPersonAliveYearBounds(bothDates, null, null, refYear)).toEqual([1840, 1912]);
+
+    const invertedDates = makePerson({
+      id: 'b3',
+      slug: 'b3',
+      full_name: 'Alex Garcia',
+      birth_year: 1910,
+      death_year: 1890,
+    });
+    expect(getPersonAliveYearBounds(invertedDates, null, null, refYear)).toBeNull();
+
+    const birthOnlyOld = makePerson({
+      id: 'b4',
+      slug: 'b4',
+      full_name: 'Zhang Wei',
+      birth_year: 1850,
+    });
+    expect(getPersonAliveYearBounds(birthOnlyOld, null, null, refYear)).toEqual([1850, 1932]);
+
+    const birthOnlyRecent = makePerson({
+      id: 'b5',
+      slug: 'b5',
+      full_name: 'Robin Reed',
+      is_living: true,
+      birth_year: 1990,
+    });
+    expect(getPersonAliveYearBounds(birthOnlyRecent, null, null, refYear)).toEqual([1990, 2026]);
+
+    const birthInFuture = makePerson({
+      id: 'b6',
+      slug: 'b6',
+      full_name: 'Morgan Moss',
+      birth_year: 2030,
+    });
+    expect(getPersonAliveYearBounds(birthInFuture, null, null, refYear)).toBeNull();
+
+    const deathOnly = makePerson({
+      id: 'b7',
+      slug: 'b7',
+      full_name: 'Pat Pine',
+      death_year: 1900,
+    });
+    expect(getPersonAliveYearBounds(deathOnly, null, null, refYear)).toEqual([1828, 1900]);
+
+    const undated = makePerson({
+      id: 'b8',
+      slug: 'b8',
+      full_name: 'Casey Cedar',
+    });
+    expect(getPersonAliveYearBounds(undated, 1870, 1885, refYear)).toEqual([1865, 1890]);
+    expect(getPersonAliveYearBounds(undated, 1890, 1870, refYear)).toBeNull();
+    expect(getPersonAliveYearBounds(undated, null, null, refYear)).toBeNull();
+    expect(getPersonAliveYearBounds(undated)).toBeNull();
+
+    // Verify exact parity with isPersonAliveInYear across all cases
+    const cases: readonly {
+      readonly person: Person;
+      readonly events: readonly number[];
+      readonly minEv: number | null;
+      readonly maxEv: number | null;
+    }[] = [
+      { person: redacted, events: [], minEv: null, maxEv: null },
+      { person: bothDates, events: [], minEv: null, maxEv: null },
+      { person: invertedDates, events: [], minEv: null, maxEv: null },
+      { person: birthOnlyOld, events: [], minEv: null, maxEv: null },
+      { person: birthOnlyRecent, events: [], minEv: null, maxEv: null },
+      { person: birthInFuture, events: [], minEv: null, maxEv: null },
+      { person: deathOnly, events: [], minEv: null, maxEv: null },
+      { person: undated, events: [1870, 1885], minEv: 1870, maxEv: 1885 },
+      { person: undated, events: [], minEv: null, maxEv: null },
+    ];
+    for (const c of cases) {
+      const bounds = getPersonAliveYearBounds(c.person, c.minEv, c.maxEv, refYear);
+      for (let y = 1820; y <= 2035; y += 1) {
+        const fromBounds = bounds !== null && y >= bounds[0] && y <= bounds[1];
+        expect(fromBounds).toBe(isPersonAliveInYear(c.person, y, c.events, refYear));
+      }
+    }
   });
 
   it('computes snapshot across exact, span, nearest-event, unlocated, local, and macro branches', () => {

@@ -1,6 +1,6 @@
 /** @vitest-environment jsdom */
 import type { ArchiveBundle, KinloomSiteConfig } from '@kinloom/core';
-import { compileArchive, computeTimeSnapshot, parseKinloomConfig } from '@kinloom/core';
+import { compileArchive, computeTimeSnapshot, isPersonAliveInYear, parseKinloomConfig } from '@kinloom/core';
 import type React from 'react';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
@@ -303,6 +303,223 @@ describe('timeFormatting typography, coordinates, pointer range math, and snapsh
         migrationEras: SITE_CONFIG.migrationEras,
       }).lanes.map((l) => l.place.slug)
     ).toEqual(['springfield']);
+  });
+
+  it('computes archive year density with exact parity to isPersonAliveInYear across all branches and edge cases', () => {
+    const { bundle: baseBundle } = compileArchive({
+      siteConfig: SITE_CONFIG,
+      mode: 'public',
+      people: [
+        {
+          id: 'per_both',
+          slug: 'sidney-jones',
+          full_name: 'Sidney Jones',
+          given_name: 'Sidney',
+          surname: 'Jones',
+          alt_names: [],
+          sex: 'M',
+          is_living: false,
+          lineage_group: 'primary',
+          birth_edtf: '1820',
+          death_edtf: '1880',
+          portrait_url: null,
+        },
+        {
+          id: 'per_birth_only',
+          slug: 'zhang-wei',
+          full_name: 'Zhang Wei',
+          given_name: 'Zhang',
+          surname: 'Wei',
+          alt_names: [],
+          sex: 'F',
+          is_living: false,
+          lineage_group: 'primary',
+          birth_edtf: '1845',
+          death_edtf: '',
+          portrait_url: null,
+        },
+        {
+          id: 'per_death_only',
+          slug: 'alex-garcia',
+          full_name: 'Alex Garcia',
+          given_name: 'Alex',
+          surname: 'Garcia',
+          alt_names: [],
+          sex: 'U',
+          is_living: false,
+          lineage_group: 'extended',
+          birth_edtf: '',
+          death_edtf: '1890',
+          portrait_url: null,
+        },
+        {
+          id: 'per_undated_ev',
+          slug: 'casey-cedar',
+          full_name: 'Casey Cedar',
+          given_name: 'Casey',
+          surname: 'Cedar',
+          alt_names: [],
+          sex: 'U',
+          is_living: false,
+          lineage_group: 'extended',
+          birth_edtf: '',
+          death_edtf: '',
+          portrait_url: null,
+        },
+        {
+          id: 'per_undated_none',
+          slug: 'robin-reed',
+          full_name: 'Robin Reed',
+          given_name: 'Robin',
+          surname: 'Reed',
+          alt_names: [],
+          sex: 'U',
+          is_living: false,
+          lineage_group: 'extended',
+          birth_edtf: '',
+          death_edtf: '',
+          portrait_url: null,
+        },
+        {
+          id: 'per_redacted',
+          slug: 'living-person',
+          full_name: 'Living',
+          given_name: '',
+          surname: '',
+          alt_names: [],
+          sex: 'U',
+          is_living: true,
+          lineage_group: 'extended',
+          birth_edtf: '1860',
+          death_edtf: '',
+          portrait_url: null,
+        },
+        {
+          id: 'per_outside',
+          slug: 'pat-pine',
+          full_name: 'Pat Pine',
+          given_name: 'Pat',
+          surname: 'Pine',
+          alt_names: [],
+          sex: 'U',
+          is_living: false,
+          lineage_group: 'extended',
+          birth_edtf: '1700',
+          death_edtf: '1750',
+          portrait_url: null,
+        },
+        {
+          id: 'per_inverted',
+          slug: 'morgan-moss',
+          full_name: 'Morgan Moss',
+          given_name: 'Morgan',
+          surname: 'Moss',
+          alt_names: [],
+          sex: 'U',
+          is_living: false,
+          lineage_group: 'extended',
+          birth_edtf: '1875',
+          death_edtf: '1855',
+          portrait_url: null,
+        },
+      ],
+      places: [],
+      sources: [],
+      media: [],
+      narratives: [],
+      events: [
+        {
+          id: 'ev_undated_1',
+          title: 'Record for Casey Cedar',
+          summary: '',
+          category: 'life_milestone',
+          event_kind: 'point_event',
+          scope: 'personal',
+          edtf_date: '1850',
+          place_id: null,
+          participants: [{ person_id: 'per_undated_ev', role: 'principal' }],
+          sources: [],
+        },
+        {
+          id: 'ev_undated_2',
+          title: 'Family record for Casey Cedar',
+          summary: '',
+          category: 'residence',
+          event_kind: 'point_event',
+          scope: 'family',
+          edtf_date: '1862',
+          place_id: null,
+          participants: [
+            { person_id: 'per_undated_ev', role: 'principal' },
+            { person_id: 'per_both', role: 'witness' },
+          ],
+          sources: [],
+        },
+        {
+          id: 'ev_national_ignored',
+          title: 'National event',
+          summary: '',
+          category: 'historical_context',
+          event_kind: 'point_event',
+          scope: 'national',
+          edtf_date: '1862',
+          place_id: null,
+          participants: [],
+          sources: [],
+        },
+        {
+          id: 'ev_out_of_range',
+          title: 'Earlier personal event',
+          summary: '',
+          category: 'life_milestone',
+          event_kind: 'point_event',
+          scope: 'personal',
+          edtf_date: '1798',
+          place_id: null,
+          participants: [{ person_id: 'per_outside', role: 'principal' }],
+          sources: [],
+        },
+      ],
+      kinship: [],
+    });
+
+    const density = computeArchiveYearDensity(baseBundle, 1800, 1935);
+    expect(density).toHaveLength(136);
+
+    const eventYearsByPerson = new Map<string, number[]>();
+    const expectedEventCounts = new Map<number, number>();
+    for (const ev of baseBundle.events) {
+      if (ev.year === null || (ev.scope !== 'personal' && ev.scope !== 'family')) {
+        continue;
+      }
+      if (ev.year >= 1800 && ev.year <= 1935) {
+        expectedEventCounts.set(ev.year, (expectedEventCounts.get(ev.year) ?? 0) + 1);
+      }
+      for (const pt of ev.participants) {
+        const list = eventYearsByPerson.get(pt.person_id) ?? [];
+        list.push(ev.year);
+        eventYearsByPerson.set(pt.person_id, list);
+      }
+    }
+
+    for (const point of density) {
+      let expectedAlive = 0;
+      for (const person of baseBundle.people) {
+        if (isPersonAliveInYear(person, point.year, eventYearsByPerson.get(person.id))) {
+          expectedAlive += 1;
+        }
+      }
+      expect(point.aliveCount).toBe(expectedAlive);
+      expect(point.eventCount).toBe(expectedEventCounts.get(point.year) ?? 0);
+    }
+
+    // Reversed bounds reuse the same canonical cache key and reference
+    expect(computeArchiveYearDensity(baseBundle, 1935, 1800)).toBe(density);
+
+    // Single-year range (minYear === maxYear) stays in bounds and matches parity
+    const singleYear = computeArchiveYearDensity(baseBundle, 1862, 1862);
+    expect(singleYear).toEqual([density.find((pt) => pt.year === 1862)]);
+    expect(computeArchiveYearDensity(baseBundle, 1862, 1862)).toBe(singleYear);
   });
 
   it('syncs TimePage year/category/era with URL history (Back/Forward), scrubs off-axis, and resets empty filters', () => {

@@ -86,6 +86,48 @@ function epochDaysToDate(epochDays: number): Date {
   return new Date(epochDays * MS_PER_DAY);
 }
 
+/**
+ * Computes the inclusive `[startYear, endYear]` alive-year interval for a person,
+ * or `null` when no alive interval can be derived or the interval is empty.
+ *
+ * Living-person privacy: accepts raw or pre-filtered `Person` records and
+ * excludes redacted living people (`is_living && full_name === 'Living'`) by
+ * returning `null`.
+ */
+export function getPersonAliveYearBounds(
+  person: Person,
+  minEventYear: number | null = null,
+  maxEventYear: number | null = null,
+  referenceYear = getCurrentReferenceYear()
+): readonly [number, number] | null {
+  if (person.is_living && person.full_name === 'Living') {
+    return null;
+  }
+  const b = person.birth_year;
+  const d = person.death_year;
+  let startYear: number;
+  let endYear: number;
+  if (b !== null && d !== null) {
+    startYear = b;
+    endYear = d;
+  } else if (b !== null) {
+    startYear = b;
+    endYear = Math.min(referenceYear, b + DEFAULT_MAX_LIFESPAN);
+  } else if (d !== null) {
+    startYear = d - DEFAULT_LOOKBACK_WHEN_NO_BIRTH;
+    endYear = d;
+  } else if (minEventYear !== null && maxEventYear !== null) {
+    startYear = minEventYear - 5;
+    endYear = maxEventYear + 5;
+  } else {
+    return null;
+  }
+  if (startYear > endYear) {
+    return null;
+  }
+  return [startYear, endYear];
+}
+
 function isPersonAliveFromBounds(
   person: Person,
   year: number,
@@ -93,21 +135,8 @@ function isPersonAliveFromBounds(
   maxEventYear: number | null,
   referenceYear: number
 ): boolean {
-  const b = person.birth_year;
-  const d = person.death_year;
-  if (b !== null && d !== null) {
-    return year >= b && year <= d;
-  }
-  if (b !== null) {
-    return year >= b && year <= Math.min(referenceYear, b + DEFAULT_MAX_LIFESPAN);
-  }
-  if (d !== null) {
-    return year >= d - DEFAULT_LOOKBACK_WHEN_NO_BIRTH && year <= d;
-  }
-  if (minEventYear !== null && maxEventYear !== null) {
-    return year >= minEventYear - 5 && year <= maxEventYear + 5;
-  }
-  return false;
+  const bounds = getPersonAliveYearBounds(person, minEventYear, maxEventYear, referenceYear);
+  return bounds !== null && year >= bounds[0] && year <= bounds[1];
 }
 
 export function isPersonAliveInYear(
