@@ -18,6 +18,7 @@ import { CalendarService } from '../services/calendarService.js';
 import { ChangelogService } from '../services/changelogService.js';
 import { MediaService } from '../services/mediaService.js';
 import { PluginSettingsService } from '../services/pluginSettingsService.js';
+import { PodcastService } from '../services/podcastService.js';
 import { PronunciationService } from '../services/pronunciationService.js';
 import { SiteUpdateService } from '../services/siteUpdateService.js';
 import {
@@ -53,6 +54,7 @@ import { createBootstrapRouteHandler } from './routes/bootstrapRoutes.js';
 import { createCalendarRouteHandler } from './routes/calendarRoutes.js';
 import { createInviteRouteHandler } from './routes/inviteRoutes.js';
 import { createMediaAndTalkRouteHandler } from './routes/mediaAndTalkRoutes.js';
+import { createPodcastRouteHandler } from './routes/podcastRoutes.js';
 import {
   createDynamicOgRouteHandler,
   createOgPreviewKeyRouteHandler,
@@ -142,6 +144,7 @@ export const RESERVED_SERVER_ROUTE_PREFIXES: readonly string[] = [
   '/api/batches',
   '/api/export',
   '/api/calendar',
+  '/api/podcast',
   '/api/auth',
   '/api/media',
   '/api/talk',
@@ -335,6 +338,16 @@ export function createKinloomServer(config: KinloomServerConfig): KinloomServer 
     mode,
   });
 
+  const podcastService = new PodcastService({
+    repository: config.ports.repository,
+    mediaService,
+    clock: config.ports.clock,
+    siteConfig: config.siteConfig,
+    sessionSecret: config.sessionSecret,
+    previousSessionSecret: config.previousSessionSecret,
+    mode,
+  });
+
   const talkService = new TalkService({
     repository: config.ports.repository,
     clock: config.ports.clock,
@@ -491,6 +504,7 @@ export function createKinloomServer(config: KinloomServerConfig): KinloomServer 
     }),
     createInviteRouteHandler({ adminService }),
     createCalendarRouteHandler({ calendarService }),
+    createPodcastRouteHandler({ podcastService }),
     createWikiRouteHandler({
       bundleReadService,
       wikiWriteService,

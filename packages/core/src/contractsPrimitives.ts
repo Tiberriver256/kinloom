@@ -168,6 +168,7 @@ export interface UserRecord {
   added_at: string;
   last_login_at: string | null;
   calendar_token_nonce?: number;
+  podcast_token_nonce?: number;
 }
 
 export interface InviteRecord {

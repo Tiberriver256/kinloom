@@ -33,6 +33,10 @@ const LazySubscribeCalendarModal = lazyImport(async () => {
   const module = await import('./SubscribeCalendarModal.js');
   return { default: module.SubscribeCalendarModal };
 });
+const LazySubscribePodcastModal = lazyImport(async () => {
+  const module = await import('./SubscribePodcastModal.js');
+  return { default: module.SubscribePodcastModal };
+});
 const LazySignInModal = lazyImport(async () => {
   const module = await import('./wiki/SignInModal.js');
   return { default: module.SignInModal };
@@ -158,6 +162,7 @@ function hasActiveTopBarOverlay(params: {
       menus.signInOpen ||
       menus.shareModalMode !== null ||
       menus.calendarModalOpen ||
+      menus.podcastModalOpen ||
       ui.searchOpen ||
       ui.sourceReader !== null ||
       ui.sourceInspector !== null ||
@@ -221,6 +226,7 @@ const TopBarOverlaysAndModals: React.FC<{
   readonly shareModalMode: 'archive' | 'page' | null;
   readonly shareTargetPath: string;
   readonly calendarModalOpen: boolean;
+  readonly podcastModalOpen: boolean;
   readonly sharePageTitle?: string | undefined;
   readonly shareIsLiving?: boolean | undefined;
   readonly onRevealNav: () => void;
@@ -228,7 +234,9 @@ const TopBarOverlaysAndModals: React.FC<{
   readonly onCloseSignIn: () => void;
   readonly onCloseShare: () => void;
   readonly onCloseCalendar: () => void;
+  readonly onClosePodcast: () => void;
   readonly onRequestCalendarSignIn?: (() => void) | undefined;
+  readonly onRequestPodcastSignIn?: (() => void) | undefined;
 }> = ({
   canvasChromeCollapsible,
   isMobileViewport,
@@ -241,6 +249,7 @@ const TopBarOverlaysAndModals: React.FC<{
   shareModalMode,
   shareTargetPath,
   calendarModalOpen,
+  podcastModalOpen,
   sharePageTitle,
   shareIsLiving,
   onRevealNav,
@@ -248,7 +257,9 @@ const TopBarOverlaysAndModals: React.FC<{
   onCloseSignIn,
   onCloseShare,
   onCloseCalendar,
+  onClosePodcast,
   onRequestCalendarSignIn,
+  onRequestPodcastSignIn,
 }) => (
   <>
     {canvasChromeCollapsible && isMobileViewport && effectiveHidden && (
@@ -297,6 +308,13 @@ const TopBarOverlaysAndModals: React.FC<{
           onRequestSignIn={isInviteViewer ? onRequestCalendarSignIn : undefined}
         />
       )}
+      {podcastModalOpen && (
+        <LazySubscribePodcastModal
+          open={true}
+          onClose={onClosePodcast}
+          onRequestSignIn={isInviteViewer ? onRequestPodcastSignIn : undefined}
+        />
+      )}
     </Suspense>
   </>
 );
@@ -314,6 +332,7 @@ function deriveTopBarSessionState(params: {
   const memberLabel = params.session?.displayName || params.session?.email || 'Member';
   const canShowTopBarShare = isSignedInMember || params.bundle?.meta.build_mode !== 'private';
   const supportsCalendarFeeds = Boolean(params.dataSource.getCalendarToken);
+  const supportsPodcastFeeds = Boolean(params.dataSource.getPodcastToken);
   const showInviteSignIn = isInviteViewer && !params.inviteBannerVisible;
   return {
     isSignedInMember,
@@ -322,6 +341,7 @@ function deriveTopBarSessionState(params: {
     memberLabel,
     canShowTopBarShare,
     supportsCalendarFeeds,
+    supportsPodcastFeeds,
     showInviteSignIn,
   };
 }
@@ -386,6 +406,7 @@ export const ExplorerTopBar: React.FC<ExplorerTopBarProps> = ({ canvasChromeColl
     memberLabel,
     canShowTopBarShare,
     supportsCalendarFeeds,
+    supportsPodcastFeeds,
     showInviteSignIn,
   } = deriveTopBarSessionState({
     session,
@@ -435,6 +456,7 @@ export const ExplorerTopBar: React.FC<ExplorerTopBarProps> = ({ canvasChromeColl
       onCloseAccount={menus.closeAccount}
       onOpenShareModal={menus.setShareModalMode}
       onOpenCalendarModal={supportsCalendarFeeds ? () => menus.setCalendarModalOpen(true) : undefined}
+      onOpenPodcastModal={supportsPodcastFeeds ? () => menus.setPodcastModalOpen(true) : undefined}
       onTopBarShare={actions.handleTopBarShare}
       onOpenSignIn={() => {
         menus.setAccountOpen(false);
@@ -560,6 +582,7 @@ export const ExplorerTopBar: React.FC<ExplorerTopBarProps> = ({ canvasChromeColl
         sharePageTitle={sharePageContext.pageTitle}
         shareIsLiving={sharePageContext.isLiving}
         calendarModalOpen={menus.calendarModalOpen}
+        podcastModalOpen={menus.podcastModalOpen}
         onRevealNav={() => setTopbarHidden(false)}
         onDismissScrim={() => {
           menus.setAccountOpen(false);
@@ -569,8 +592,13 @@ export const ExplorerTopBar: React.FC<ExplorerTopBarProps> = ({ canvasChromeColl
         onCloseSignIn={() => menus.setSignInOpen(false)}
         onCloseShare={() => menus.setShareModalMode(null)}
         onCloseCalendar={() => menus.setCalendarModalOpen(false)}
+        onClosePodcast={() => menus.setPodcastModalOpen(false)}
         onRequestCalendarSignIn={() => {
           menus.setCalendarModalOpen(false);
+          menus.setSignInOpen(true);
+        }}
+        onRequestPodcastSignIn={() => {
+          menus.setPodcastModalOpen(false);
           menus.setSignInOpen(true);
         }}
       />

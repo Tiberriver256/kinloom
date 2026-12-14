@@ -9,6 +9,7 @@ import { createPortal } from 'react-dom';
 import { useArchiveData } from '../context/ArchiveDataContext.js';
 import { useDialogFocusTrap } from '../hooks/useDialogFocusTrap.js';
 import { cx } from '../lib/cx.js';
+import { FeedActionFooter, FeedCategorySection, FeedLinkSection } from './FeedSubscriptionParts.js';
 import styles from './SubscribeCalendarModal.module.css';
 
 export interface SubscribeCalendarModalProps {
@@ -67,97 +68,6 @@ function toggleCategorySelection(
   }
   return CALENDAR_MILESTONE_CATEGORIES.filter((c) => c === category || prev.includes(c));
 }
-
-const CalendarCategorySection: React.FC<{
-  readonly selectedCategories: readonly CalendarMilestoneCategory[];
-  readonly onToggleCategory: (category: CalendarMilestoneCategory) => void;
-}> = ({ selectedCategories, onToggleCategory }) => (
-  <div className={cx(styles, 'calendar-section')}>
-    <span className={cx(styles, 'calendar-section-label')}>Milestone Categories</span>
-    <div className={cx(styles, 'calendar-categories')}>
-      {CATEGORY_OPTIONS.map((option) => (
-        <label key={option.id} className={cx(styles, 'calendar-checkbox-label')}>
-          <input
-            type="checkbox"
-            className={cx(styles, 'calendar-checkbox')}
-            checked={selectedCategories.includes(option.id)}
-            onChange={() => {
-              onToggleCategory(option.id);
-            }}
-          />
-          <span>{option.label}</span>
-        </label>
-      ))}
-    </div>
-  </div>
-);
-
-const CalendarLinkSection: React.FC<{
-  readonly inputId: string;
-  readonly isPersonal: boolean;
-  readonly loadingToken: boolean;
-  readonly feedReady: boolean;
-  readonly httpsUrl: string;
-  readonly copied: boolean;
-  readonly onCopy: () => void;
-}> = ({ inputId, isPersonal, loadingToken, feedReady, httpsUrl, copied, onCopy }) => (
-  <div className={cx(styles, 'calendar-link-section')}>
-    <label htmlFor={inputId} className={cx(styles, 'calendar-section-label')}>
-      {isPersonal ? 'Personal Subscription Link' : 'Archive Subscription Link'}
-    </label>
-    <div className={cx(styles, 'calendar-link-row')}>
-      <input
-        id={inputId}
-        type="text"
-        readOnly
-        spellCheck={false}
-        translate="no"
-        className={cx(styles, 'calendar-link-input')}
-        value={loadingToken ? 'Preparing subscription link…' : httpsUrl}
-        onFocus={(e) => {
-          e.currentTarget.select();
-        }}
-      />
-      <button
-        type="button"
-        className={cx(styles, 'calendar-copy-btn')}
-        disabled={!feedReady}
-        onClick={onCopy}
-      >
-        {copied ? 'Copied' : 'Copy Link'}
-      </button>
-    </div>
-  </div>
-);
-
-const CalendarFooter: React.FC<{
-  readonly feedReady: boolean;
-  readonly webcalUrl: string;
-  readonly canRotate: boolean;
-  readonly rotating: boolean;
-  readonly loadingToken: boolean;
-  readonly onRotate: () => void;
-}> = ({ feedReady, webcalUrl, canRotate, rotating, loadingToken, onRotate }) => (
-  <div className={cx(styles, 'calendar-footer')}>
-    <a
-      href={feedReady ? webcalUrl : undefined}
-      aria-disabled={!feedReady}
-      className={cx(styles, 'calendar-primary-btn')}
-    >
-      Open in Calendar App
-    </a>
-    {canRotate && (
-      <button
-        type="button"
-        className={cx(styles, 'calendar-rotate-btn')}
-        disabled={rotating || loadingToken}
-        onClick={onRotate}
-      >
-        {rotating ? 'Rotating…' : 'Rotate Feed Link'}
-      </button>
-    )}
-  </div>
-);
 
 interface CalendarFeedTokenState {
   tokenInfo: CalendarTokenResponse | null;
@@ -316,13 +226,22 @@ const SubscribeCalendarBody: React.FC<{
         </div>
       )}
 
-      <CalendarCategorySection selectedCategories={selectedCategories} onToggleCategory={onToggleCategory} />
+      <FeedCategorySection
+        styles={styles}
+        classPrefix="calendar"
+        label="Milestone Categories"
+        options={CATEGORY_OPTIONS}
+        selected={selectedCategories}
+        onToggle={onToggleCategory}
+      />
 
       <div className={cx(styles, 'calendar-privacy-box')}>
         <p className={cx(styles, 'calendar-privacy-text')}>{privacyNoticeText}</p>
       </div>
 
-      <CalendarLinkSection
+      <FeedLinkSection
+        styles={styles}
+        classPrefix="calendar"
         inputId={inputId}
         isPersonal={canFetchPersonalToken}
         loadingToken={loadingToken}
@@ -332,9 +251,12 @@ const SubscribeCalendarBody: React.FC<{
         onCopy={onCopy}
       />
 
-      <CalendarFooter
+      <FeedActionFooter
+        styles={styles}
+        classPrefix="calendar"
         feedReady={feedReady}
-        webcalUrl={webcalUrl}
+        appUrl={webcalUrl}
+        appButtonLabel="Open in Calendar App"
         canRotate={canRotate}
         rotating={rotating}
         loadingToken={loadingToken}
