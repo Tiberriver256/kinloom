@@ -268,8 +268,21 @@ export function createTopBarActions(params: {
       onboarding.reopenChecklist();
       const targetPath = onboarding.role === 'admin' ? '/admin' : '/';
       if (location.pathname !== targetPath) navigate(targetPath);
+      const focusChecklist = (remainingAttempts: number): void => {
+        const el = document.getElementById('onboarding-checklist');
+        if (el) {
+          el.scrollIntoView?.({ behavior: scrollBehaviorForMotion(), block: 'start' });
+          el.focus({ preventScroll: false });
+          return;
+        }
+        if (remainingAttempts > 0) {
+          window.setTimeout(() => {
+            focusChecklist(remainingAttempts - 1);
+          }, 50);
+        }
+      };
       window.setTimeout(() => {
-        document.getElementById('onboarding-checklist')?.focus({ preventScroll: false });
+        focusChecklist(6);
       }, 0);
     },
     handleOpenGuideDialog: (chapterId?: string): void => {

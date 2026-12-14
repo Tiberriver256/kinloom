@@ -2,6 +2,7 @@ import type { EntityPayload, EntityType } from '@kinloom/core';
 import type React from 'react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useArchiveData } from '../../context/ArchiveDataContext.js';
+import { useOptionalOnboarding } from '../../context/OnboardingContext.js';
 import { focusPrimaryDialogInput, useDialogFocusTrap } from '../../hooks/useDialogFocusTrap.js';
 import { useManagedTimeout } from '../../hooks/useTransientFlag.js';
 import { cx } from '../../lib/cx.js';
@@ -78,6 +79,7 @@ const CreateEntityModalContent: React.FC<CreateEntityModalProps> = ({
   onCreated,
 }) => {
   const { dataSource, bundle, reloadArchive } = useArchiveData();
+  const onboarding = useOptionalOnboarding();
   const { entityCreateForms } = useKinloomPlugins();
   const createRegistry = useMemo(() => resolveCreateFormRegistry(entityCreateForms), [entityCreateForms]);
   const anchorRelation = relativeContext?.relation ?? null;
@@ -216,6 +218,7 @@ const CreateEntityModalContent: React.FC<CreateEntityModalProps> = ({
     if (outcome.status === 'created') {
       pendingCreatedPersonRef.current = null;
       setPendingRetryLink(false);
+      onboarding?.recordSignal('entity_saved');
       reloadArchive();
       onCreated?.(outcome.entityType, outcome.entity);
       onClose();

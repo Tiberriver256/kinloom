@@ -14,7 +14,6 @@ import navStyles from './admin/AdminNavShell.module.css';
 import { AdminBanner, AdminNavTabs, AdminUnauthorizedView } from './admin/AdminNavTabs.js';
 import { AdminSettingsShell } from './admin/AdminSettingsShell.js';
 import { AgentTokensSection } from './admin/AgentTokensSection.js';
-import { FirstRunChecklist } from './admin/FirstRunChecklist.js';
 import { InvitesSection } from './admin/InvitesSection.js';
 import { MembersSection } from './admin/MembersSection.js';
 import { useAdminAccessData } from './admin/useAdminAccessData.js';
@@ -26,15 +25,6 @@ export type AdminApiClient = AdminDataSource;
 export interface AdminPageProps {
   adminClient?: AdminDataSource;
   extraSettingsPanels?: React.ReactNode;
-}
-
-function isOnboardingChecklistVisible(onboarding: ReturnType<typeof useOptionalOnboarding>): boolean {
-  return Boolean(
-    onboarding &&
-      onboarding.role === 'admin' &&
-      onboarding.state.checklist_visibility !== 'dismissed' &&
-      onboarding.checklist.totalCount > 0
-  );
 }
 
 export const AdminPage: React.FC<AdminPageProps> = ({ adminClient, extraSettingsPanels }) => {
@@ -73,7 +63,6 @@ export const AdminPage: React.FC<AdminPageProps> = ({ adminClient, extraSettings
   const currentAdminEmail = session?.email?.toLowerCase() ?? null;
   const activeInviteCount = access.invites.filter((i) => !i.revoked_at).length;
   const activeTokenCount = access.tokens.filter((t) => !t.revoked_at).length;
-  const showFirstRunChecklist = !isOnboardingChecklistVisible(onboarding);
 
   return (
     <div className={cx(layoutStyles, 'page-shell')}>
@@ -94,6 +83,8 @@ export const AdminPage: React.FC<AdminPageProps> = ({ adminClient, extraSettings
           <p className={cx(controlStyles, 'empty-ring-note')}>Loading administration records…</p>
         )}
 
+        <OnboardingChecklistCard surface="admin" />
+
         <AdminNavTabs
           activeTab={nav.activeTab}
           isNavStuck={nav.isNavStuck}
@@ -113,16 +104,6 @@ export const AdminPage: React.FC<AdminPageProps> = ({ adminClient, extraSettings
           className={cx(navStyles, 'admin-tab-panel')}
           hidden={nav.activeTab !== 'access'}
         >
-          <OnboardingChecklistCard surface="admin" />
-
-          {showFirstRunChecklist && (
-            <FirstRunChecklist
-              hasInvites={access.invites.length > 0}
-              hasAdditionalMembers={access.users.length > 1}
-              onSelectTab={nav.selectTab}
-            />
-          )}
-
           <MembersSection
             users={access.users}
             adminCount={adminCount}

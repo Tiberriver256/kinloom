@@ -44,6 +44,20 @@
     transform 0.1s ease;
 }
 
+.narrative-audio-play-btn-labeled {
+  width: auto;
+  min-width: 36px;
+  padding: 0 12px;
+  gap: 6px;
+  font-family: var(--font-ui);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.narrative-audio-play-label {
+  line-height: 1;
+}
+
 .narrative-audio-play-btn:global(.is-notes) {
   background: var(--accent-secondary);
 }
@@ -533,6 +547,11 @@
     height: 44px;
     min-width: 44px;
     min-height: 44px;
+  }
+
+  .narrative-audio-play-btn-labeled {
+    width: auto;
+    padding: 0 14px;
   }
 
   .narrative-audio-dock-inner {

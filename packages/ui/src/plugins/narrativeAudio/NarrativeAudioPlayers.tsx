@@ -1,5 +1,6 @@
 import type React from 'react';
 import { useEffect, useRef } from 'react';
+import { useOptionalOnboarding } from '../../context/OnboardingContext.js';
 import { cx, joinClasses } from '../../lib/cx.js';
 import audioPluginStyles from '../narrativeAudioPlugin.module.css';
 import { type ActiveNarrativeAudioTrack, useNarrativeAudio } from './audioContext.js';
@@ -15,10 +16,14 @@ import {
   TransportPlayPauseIcon,
 } from './narrativeAudioPlayerHelpers.js';
 
-export const NarrativeAudioMarginBar: React.FC<{ readonly track: ActiveNarrativeAudioTrack }> = ({
-  track,
-}) => {
+const DEFAULT_LISTEN_STEP_ID = 'kinloom-narrative-audio:listen-biography';
+
+export const NarrativeAudioMarginBar: React.FC<{
+  readonly track: ActiveNarrativeAudioTrack;
+  readonly onboardingStepId?: string | undefined;
+}> = ({ track, onboardingStepId = DEFAULT_LISTEN_STEP_ID }) => {
   const audio = useNarrativeAudio();
+  const onboarding = useOptionalOnboarding();
   if (!audio) {
     return null;
   }
@@ -36,10 +41,13 @@ export const NarrativeAudioMarginBar: React.FC<{ readonly track: ActiveNarrative
       <button
         type="button"
         className={joinClasses(
-          cx(audioPluginStyles, `narrative-audio-play-btn ${modeClass}`),
+          cx(audioPluginStyles, `narrative-audio-play-btn narrative-audio-play-btn-labeled ${modeClass}`),
           cx(localStyles, 'tactile-btn')
         )}
         onClick={() => {
+          if (!metrics.isPlayingThis) {
+            onboarding?.completeStep(onboardingStepId);
+          }
           audio.toggleTrack(track);
         }}
         aria-label={
@@ -48,6 +56,9 @@ export const NarrativeAudioMarginBar: React.FC<{ readonly track: ActiveNarrative
         aria-pressed={metrics.isPlayingThis}
       >
         <TransportPlayPauseIcon playing={metrics.isPlayingThis} />
+        <span className={cx(audioPluginStyles, 'narrative-audio-play-label')}>
+          {metrics.isPlayingThis ? 'Pause' : 'Listen'}
+        </span>
       </button>
 
       <div
@@ -88,6 +99,7 @@ export const NarrativeAudioMarginBar: React.FC<{ readonly track: ActiveNarrative
           audio.cycleSpeed();
         }}
         onJumpNotes={(targetSec) => {
+          onboarding?.completeStep(onboardingStepId);
           audio.seekTrack(track, targetSec, true);
         }}
       />
@@ -105,8 +117,11 @@ export const NarrativeAudioMarginBar: React.FC<{ readonly track: ActiveNarrative
   );
 };
 
-export const NarrativeAudioDock: React.FC = () => {
+export const NarrativeAudioDock: React.FC<{
+  readonly onboardingStepId?: string | undefined;
+}> = ({ onboardingStepId = DEFAULT_LISTEN_STEP_ID }) => {
   const audio = useNarrativeAudio();
+  const onboarding = useOptionalOnboarding();
   const dockRef = useRef<HTMLElement | null>(null);
   const hasActiveTrack = Boolean(audio?.activeTrack);
 
@@ -215,6 +230,9 @@ export const NarrativeAudioDock: React.FC = () => {
               audio.skip(delta);
             }}
             onTogglePlayPause={() => {
+              if (!metrics.isPlaying) {
+                onboarding?.completeStep(onboardingStepId);
+              }
               audio.togglePlayPause();
             }}
             onCycleSpeed={() => {
