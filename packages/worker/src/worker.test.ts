@@ -60,6 +60,10 @@ const STEWARD_REVIEWS_MIGRATION_SQL = readFileSync(
   resolve(THIS_DIR, '../migrations/0007_steward_reviews.sql'),
   'utf8'
 );
+const REVISIONS_TYPE_REV_INDEX_MIGRATION_SQL = readFileSync(
+  resolve(THIS_DIR, '../migrations/0014_revisions_type_rev_index.sql'),
+  'utf8'
+);
 
 interface MiniflareFixture {
   mf: Miniflare;
@@ -140,6 +144,7 @@ async function ensureSharedWorkerMiniflare(): Promise<{
     await applySqlScript(sharedWorkerDb, INITIAL_MIGRATION_SQL);
     await applySqlScript(sharedWorkerDb, PRONUNCIATIONS_MIGRATION_SQL);
     await applySqlScript(sharedWorkerDb, STEWARD_REVIEWS_MIGRATION_SQL);
+    await applySqlScript(sharedWorkerDb, REVISIONS_TYPE_REV_INDEX_MIGRATION_SQL);
   }
   return { mf: sharedWorkerMf, db: sharedWorkerDb, bucket: sharedWorkerBucket };
 }
@@ -362,6 +367,45 @@ describe('D1 migration 0001_initial.sql EXPLAIN QUERY PLAN checks', () => {
           forbiddenScans: ['SCAN magic_links'],
           forbidTempSort: true,
         },
+        {
+          name: 'incremental living-person delta lookup via MATERIALIZED CTE',
+          sql: `WITH delta_revs AS MATERIALIZED (
+            SELECT entity_id
+              FROM revisions
+             WHERE entity_type = 'person' AND revision_id > ?
+          )
+          SELECT r.entity_id AS entity_id,
+                 e.entity_id AS active_entity_id,
+                 e.deleted_at AS deleted_at,
+                 json_extract(e.data_json, '$.is_living') AS is_living,
+                 json_extract(e.data_json, '$.birth_edtf') AS birth_edtf,
+                 json_extract(e.data_json, '$.death_edtf') AS death_edtf
+            FROM (
+              SELECT DISTINCT entity_id
+                FROM delta_revs
+            ) AS r
+            LEFT JOIN entities AS e
+              ON e.entity_type = 'person' AND e.entity_id = r.entity_id`,
+          bindings: [100],
+          expectedIndex: 'idx_revisions_type_rev_entity',
+          forbiddenScans: ['SCAN revisions', 'idx_revisions_entity_history', 'SCAN entities', 'SCAN e'],
+        },
+        {
+          name: 'getEntityBySlug UNION ALL lookup by slug and entity_id',
+          sql: `SELECT entity_type, entity_id, slug, data_json, current_revision_id,
+                       has_primary_source, deleted_at, updated_at
+                  FROM entities
+                 WHERE entity_type = ? AND slug = ? AND deleted_at IS NULL
+                UNION ALL
+                SELECT entity_type, entity_id, slug, data_json, current_revision_id,
+                       has_primary_source, deleted_at, updated_at
+                  FROM entities
+                 WHERE entity_type = ? AND entity_id = ? AND deleted_at IS NULL
+                 LIMIT 1`,
+          bindings: ['person', 'arthur-alder', 'person', 'arthur-alder'],
+          expectedIndex: 'idx_entities_active_slug',
+          forbiddenScans: ['SCAN entities', 'idx_entities_active_type'],
+        },
       ];
 
       for (const check of queries) {
@@ -392,6 +436,106 @@ describe('D1 migration 0001_initial.sql EXPLAIN QUERY PLAN checks', () => {
           );
         }
       }
+
+      // Verify getEntityBySlug UNION ALL uses both idx_entities_active_slug and sqlite_autoindex_entities_1
+      const slugUnionPlan = (
+        await explain(
+          `SELECT entity_type, entity_id, slug, data_json, current_revision_id,
+                  has_primary_source, deleted_at, updated_at
+             FROM entities
+            WHERE entity_type = ? AND slug = ? AND deleted_at IS NULL
+           UNION ALL
+           SELECT entity_type, entity_id, slug, data_json, current_revision_id,
+                  has_primary_source, deleted_at, updated_at
+             FROM entities
+            WHERE entity_type = ? AND entity_id = ? AND deleted_at IS NULL
+            LIMIT 1`,
+          ['person', 'arthur-alder', 'person', 'arthur-alder']
+        )
+      ).join(' | ');
+      expect(slugUnionPlan).toContain('idx_entities_active_slug');
+      expect(slugUnionPlan).toContain('sqlite_autoindex_entities_1');
+      expect(slugUnionPlan).not.toContain('idx_entities_active_type');
+
+      // Verify LIVING_DELTA_SQL joins entities by primary key sqlite_autoindex_entities_1
+      const livingDeltaPlan = (
+        await explain(
+          `WITH delta_revs AS MATERIALIZED (
+             SELECT entity_id
+               FROM revisions
+              WHERE entity_type = 'person' AND revision_id > ?
+           )
+           SELECT r.entity_id AS entity_id,
+                  e.entity_id AS active_entity_id,
+                  e.deleted_at AS deleted_at,
+                  json_extract(e.data_json, '$.is_living') AS is_living,
+                  json_extract(e.data_json, '$.birth_edtf') AS birth_edtf,
+                  json_extract(e.data_json, '$.death_edtf') AS death_edtf
+             FROM (
+               SELECT DISTINCT entity_id
+                 FROM delta_revs
+             ) AS r
+             LEFT JOIN entities AS e
+               ON e.entity_type = 'person' AND e.entity_id = r.entity_id`,
+          [100]
+        )
+      ).join(' | ');
+      expect(livingDeltaPlan).toContain('idx_revisions_type_rev_entity');
+      expect(livingDeltaPlan).toContain('sqlite_autoindex_entities_1');
+      expect(livingDeltaPlan).not.toContain('idx_revisions_entity_history');
+    } finally {
+      await fixture.dispose();
+    }
+  });
+
+  it('prefers active slug over entity_id in getEntityBySlug and skips soft-deleted rows', async () => {
+    const fixture = await createMiniflareFixture();
+    try {
+      const repo = new D1ArchiveRepository(fixture.db);
+      const now = '2026-07-01T10:00:00.000Z';
+      const personJson = (id: string, name: string) =>
+        JSON.stringify({
+          id,
+          given_name: name,
+          surname: 'Example',
+          sex: 'U',
+          is_living: false,
+          birth_edtf: '1880',
+          death_edtf: '1950',
+        });
+
+      await fixture.db.batch([
+        fixture.db
+          .prepare(
+            `INSERT INTO entities (entity_type, entity_id, slug, data_json, current_revision_id, has_primary_source, deleted_at, updated_at)
+             VALUES ('person', 'per_slug_owner', 'per_shared_key', ?, 1, 1, NULL, ?)`
+          )
+          .bind(personJson('per_slug_owner', 'Slug Owner'), now),
+        fixture.db
+          .prepare(
+            `INSERT INTO entities (entity_type, entity_id, slug, data_json, current_revision_id, has_primary_source, deleted_at, updated_at)
+             VALUES ('person', 'per_shared_key', 'other-slug', ?, 2, 1, NULL, ?)`
+          )
+          .bind(personJson('per_shared_key', 'Id Owner'), now),
+        fixture.db
+          .prepare(
+            `INSERT INTO entities (entity_type, entity_id, slug, data_json, current_revision_id, has_primary_source, deleted_at, updated_at)
+             VALUES ('person', 'per_deleted', 'deleted-slug', ?, 3, 1, ?, ?)`
+          )
+          .bind(personJson('per_deleted', 'Deleted Person'), now, now),
+      ]);
+
+      // Active slug match takes precedence over entity_id match
+      const collisionMatch = await repo.getEntityBySlug?.('person', 'per_shared_key');
+      expect(collisionMatch?.entity_id).toBe('per_slug_owner');
+
+      // Direct entity_id fallback works when no slug matches
+      const idFallback = await repo.getEntityBySlug?.('person', 'per_slug_owner');
+      expect(idFallback?.entity_id).toBe('per_slug_owner');
+
+      // Soft-deleted rows are excluded whether looked up by slug or entity_id
+      expect(await repo.getEntityBySlug?.('person', 'deleted-slug')).toBeNull();
+      expect(await repo.getEntityBySlug?.('person', 'per_deleted')).toBeNull();
     } finally {
       await fixture.dispose();
     }
