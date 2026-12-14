@@ -98,9 +98,17 @@ test.describe('Issue #54 Onboarding checklist, Guide menu, and 360px mobile over
     // Opening Interactive Tutorials already auto-completed the guide step (1 of 5).
     await page.getByRole('button', { name: 'Mark "Explore the family tree" as completed' }).click();
     await expect(card).toContainText('2 of 5 steps completed');
+    await expect(card).toContainText('Have family photos or corrections to share?');
+    const signInToEditBtn = card.getByRole('button', { name: 'Sign in to edit' });
+    await expect(signInToEditBtn).toBeVisible();
+    await signInToEditBtn.click();
+    const signInDialog = page.locator('dialog[open]');
+    await expect(signInDialog).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(signInDialog).toHaveCount(0);
+
     await page.getByRole('button', { name: 'Mark "Open a Person Profile" as completed' }).click();
     await expect(card).toContainText('3 of 5 steps completed');
-    await expect(card).toContainText('Have family photos or corrections to share?');
 
     await page.getByRole('button', { name: 'Dismiss checklist' }).click();
     await expect(card).toHaveCount(0);
@@ -198,5 +206,20 @@ test.describe('Issue #54 Onboarding checklist, Guide menu, and 360px mobile over
     await expect(
       page.getByRole('button', { name: 'Review plugin settings and backup tokens completed' })
     ).toBeDisabled();
+
+    // Dismiss admin checklist and verify no legacy FirstRunChecklist or CLI copy appears
+    await card.getByRole('button', { name: 'Dismiss checklist' }).click();
+    await expect(card).toHaveCount(0);
+    await expect(page.locator('main')).not.toContainText('npx kinloom slice-gedcom');
+
+    // Navigate to a non-Access tab (/admin?tab=updates) and reopen checklist via Guide menu
+    await page.goto(`${wiki.baseUrl}/admin?tab=updates`, { waitUntil: 'networkidle' });
+    await expect(card).toHaveCount(0);
+    const adminGuideBtn = page.getByRole('button', { name: 'Guide', exact: true });
+    await adminGuideBtn.click();
+    await page.getByRole('menuitem', { name: 'Getting Started Checklist' }).click();
+    await expect(card).toBeVisible();
+    await expect(card).toContainText('Verify your Kinloom archive');
+    await expect(card).toBeFocused();
   });
 });

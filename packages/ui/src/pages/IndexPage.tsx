@@ -41,6 +41,10 @@ const LazySubscribeCalendarModal = lazyImport(async () => {
   const module = await import('../components/SubscribeCalendarModal.js');
   return { default: module.SubscribeCalendarModal };
 });
+const LazySignInModal = lazyImport(async () => {
+  const module = await import('../components/wiki/SignInModal.js');
+  return { default: module.SignInModal };
+});
 
 const IndexErrorBanner: React.FC<{ readonly error: string; readonly onRetry: () => void }> = ({
   error,
@@ -136,6 +140,44 @@ function isIndexOnboardingChecklistVisible(onboarding: OnboardingContextValue | 
   );
 }
 
+const IndexPageModals: React.FC<{
+  readonly canEdit: boolean;
+  readonly createOpen: boolean;
+  readonly calendarOpen: boolean;
+  readonly signInOpen: boolean;
+  readonly inviteLabel: string | undefined;
+  readonly onCloseCreate: () => void;
+  readonly onCloseCalendar: () => void;
+  readonly onCloseSignIn: () => void;
+}> = ({
+  canEdit,
+  createOpen,
+  calendarOpen,
+  signInOpen,
+  inviteLabel,
+  onCloseCreate,
+  onCloseCalendar,
+  onCloseSignIn,
+}) => (
+  <>
+    {canEdit && createOpen && (
+      <Suspense fallback={null}>
+        <LazyCreateEntityModal open={createOpen} onClose={onCloseCreate} />
+      </Suspense>
+    )}
+    {calendarOpen && (
+      <Suspense fallback={null}>
+        <LazySubscribeCalendarModal open={calendarOpen} onClose={onCloseCalendar} />
+      </Suspense>
+    )}
+    {signInOpen && (
+      <Suspense fallback={null}>
+        <LazySignInModal open={signInOpen} inviteLabel={inviteLabel} onClose={onCloseSignIn} />
+      </Suspense>
+    )}
+  </>
+);
+
 export const IndexPage: React.FC = () => {
   const {
     siteConfig,
@@ -143,6 +185,7 @@ export const IndexPage: React.FC = () => {
     bundle,
     placesById,
     sourcesById,
+    session,
     capabilities,
     dataSource,
     loading,
@@ -174,6 +217,7 @@ export const IndexPage: React.FC = () => {
   }, []);
   const [createOpen, setCreateOpen] = useState<boolean>(false);
   const [calendarOpen, setCalendarOpen] = useState<boolean>(false);
+  const [signInOpen, setSignInOpen] = useState<boolean>(false);
   const [mobileFiltersOpen, setMobileFiltersOpen] = useState<boolean>(false);
   const [expandedSectionIds, setExpandedSectionIds] = useState<ReadonlySet<string>>(() => new Set());
   const [livingExpanded, setLivingExpanded] = useState<boolean>(false);
@@ -299,7 +343,12 @@ export const IndexPage: React.FC = () => {
         <PluginSlot name="indexHero" />
         {isIndexOnboardingChecklistVisible(onboarding) && (
           <Suspense fallback={null}>
-            <LazyOnboardingChecklistCard surface="index" />
+            <LazyOnboardingChecklistCard
+              surface="index"
+              onRequestSignIn={() => {
+                setSignInOpen(true);
+              }}
+            />
           </Suspense>
         )}
 
@@ -383,26 +432,24 @@ export const IndexPage: React.FC = () => {
           !loading && <PluginSlot name="indexWidgets" />
         )}
       </main>
-      {capabilities.canEdit && createOpen && (
-        <Suspense fallback={null}>
-          <LazyCreateEntityModal
-            open={createOpen}
-            onClose={() => {
-              setCreateOpen(false);
-            }}
-          />
-        </Suspense>
-      )}
-      {calendarOpen && (
-        <Suspense fallback={null}>
-          <LazySubscribeCalendarModal
-            open={calendarOpen}
-            onClose={() => {
-              setCalendarOpen(false);
-            }}
-          />
-        </Suspense>
-      )}
+      <IndexPageModals
+        canEdit={capabilities.canEdit}
+        createOpen={createOpen}
+        calendarOpen={calendarOpen}
+        signInOpen={signInOpen}
+        inviteLabel={
+          session?.principal_kind === 'invite_viewer' ? (session.inviteLabel ?? undefined) : undefined
+        }
+        onCloseCreate={() => {
+          setCreateOpen(false);
+        }}
+        onCloseCalendar={() => {
+          setCalendarOpen(false);
+        }}
+        onCloseSignIn={() => {
+          setSignInOpen(false);
+        }}
+      />
       <KinloomFooter />
     </div>
   );
