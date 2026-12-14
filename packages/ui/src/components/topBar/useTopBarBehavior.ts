@@ -1,9 +1,44 @@
 import type React from 'react';
-import { useEffect, useLayoutEffect } from 'react';
+import { useEffect, useLayoutEffect, useState } from 'react';
 
 const useIsomorphicLayoutEffect = typeof window !== 'undefined' ? useLayoutEffect : useEffect;
 
 export const MOBILE_TOPBAR_AUTOHIDE_MAX_WIDTH = 1023;
+export const COMPACT_DESKTOP_TOPBAR_MEDIA_QUERY = '(min-width: 1024px) and (max-width: 1279px)';
+
+function matchesCompactDesktopTopBar(): boolean {
+  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
+    return false;
+  }
+  return Boolean(window.matchMedia(COMPACT_DESKTOP_TOPBAR_MEDIA_QUERY)?.matches);
+}
+
+export function useCompactDesktopViewport(): boolean {
+  const [isCompactDesktop, setIsCompactDesktop] = useState<boolean>(matchesCompactDesktopTopBar);
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
+      return undefined;
+    }
+    const mql = window.matchMedia(COMPACT_DESKTOP_TOPBAR_MEDIA_QUERY);
+    if (!mql) {
+      return undefined;
+    }
+    const sync = (): void => {
+      setIsCompactDesktop(Boolean(mql.matches));
+    };
+    sync();
+    if (typeof mql.addEventListener === 'function') {
+      mql.addEventListener('change', sync);
+      return (): void => {
+        mql.removeEventListener('change', sync);
+      };
+    }
+    return undefined;
+  }, []);
+
+  return isCompactDesktop;
+}
 const TOPBAR_HIDE_MIN_SCROLL_Y = 140;
 const TOPBAR_REVEAL_TOP_Y = 32;
 const TOPBAR_HIDE_DELTA_PX = 18;

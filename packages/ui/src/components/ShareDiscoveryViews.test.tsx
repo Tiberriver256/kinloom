@@ -688,13 +688,21 @@ describe('SharePageButton static-archive visibility across all nine discovery vi
     mapView.unmount();
 
     const timeView = mountApp(['/time?year=1860']);
-    const timeShare = await waitForShareButton(timeView.container);
-    expect(timeShare.getAttribute('aria-label')).toBe('Share Historical Snapshot 1860');
+    await flushUi();
+    expect(timeView.container.querySelector('[data-testid="share-page-btn"]')).toBeNull();
+    const timeTopBarShare = timeView.container.querySelector<HTMLButtonElement>(
+      '[data-testid="topbar-share-desktop-btn"]'
+    );
+    expect(timeTopBarShare?.getAttribute('aria-label')).toBe('Share this page');
     timeView.unmount();
 
     const evidenceView = mountApp(['/evidence?tab=citations']);
-    const evidenceShare = await waitForShareButton(evidenceView.container);
-    expect(evidenceShare.getAttribute('aria-label')).toContain('Sources');
+    await flushUi();
+    expect(evidenceView.container.querySelector('[data-testid="share-page-btn"]')).toBeNull();
+    const evidenceTopBarShare = evidenceView.container.querySelector<HTMLButtonElement>(
+      '[data-testid="topbar-share-desktop-btn"]'
+    );
+    expect(evidenceTopBarShare?.getAttribute('aria-label')).toBe('Share this page');
     evidenceView.unmount();
   });
 

@@ -19,6 +19,7 @@ import { TopBarCenterActions } from './topBar/TopBarCenterActions.js';
 import { TopBarGuideMenu } from './topBar/TopBarGuideMenu.js';
 import { CanvasRevealIcon } from './topBar/TopBarIcons.js';
 import { TopBarPrimaryNav } from './topBar/TopBarPrimaryNav.js';
+import { useCompactDesktopViewport } from './topBar/useTopBarBehavior.js';
 import {
   createTopBarActions,
   useTopBarChromeEffects,
@@ -357,6 +358,7 @@ export const ExplorerTopBar: React.FC<ExplorerTopBarProps> = ({ canvasChromeColl
   );
 
   const menus = useTopBarMenuState(location.pathname, navOverflowKey, setHeaderFocused);
+  const isCompactDesktop = useCompactDesktopViewport();
   const isOverlayOrMenuOpen = hasActiveTopBarOverlay({ menus, ui, onboarding });
 
   const { headerRef, navLinksRef, effectiveHidden, setTopbarHidden } = useTopBarChromeEffects({
@@ -495,6 +497,7 @@ export const ExplorerTopBar: React.FC<ExplorerTopBarProps> = ({ canvasChromeColl
         <TopBarPrimaryNav
           siteTitle={siteConfig.site.title}
           pathname={location.pathname}
+          isCompactDesktop={isCompactDesktop}
           canViewRevisions={isSignedInMember}
           navLinksRef={navLinksRef}
           navPluginRoutes={navPluginRoutes}

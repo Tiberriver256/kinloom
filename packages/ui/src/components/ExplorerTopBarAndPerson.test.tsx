@@ -478,6 +478,61 @@ describe('ExplorerTopBar mobile & account menu behavior', () => {
     expect(searchCss).toContain('grid-template-columns: repeat(2, minmax(0, 1fr));');
     expect(searchCss).toContain('border-color: transparent;');
   });
+
+  it('moves Evidence, Kinship, and plugin routes into More on compact desktop (1024px-1279px) while keeping 5 primary links visible', () => {
+    const bundle = buildTestBundle([]);
+    const originalMatchMedia = window.matchMedia;
+    Object.defineProperty(window, 'matchMedia', {
+      configurable: true,
+      writable: true,
+      value: (query: string) => ({
+        matches: query.includes('min-width: 1024px') && query.includes('max-width: 1279px'),
+        media: query,
+        addEventListener: () => {},
+        removeEventListener: () => {},
+      }),
+    });
+
+    try {
+      const { container, unmount } = renderIntoDom(
+        <MemoryRouter initialEntries={['/evidence']}>
+          <ArchiveProvider siteConfig={siteConfig} initialBundle={bundle}>
+            <ExplorerTopBar />
+          </ArchiveProvider>
+        </MemoryRouter>
+      );
+
+      const directLinks = [...container.querySelectorAll<HTMLAnchorElement>('nav[aria-label="Primary"] > a')];
+      expect(directLinks.map((a) => a.textContent?.trim())).toEqual([
+        'People',
+        'Places',
+        'Time',
+        'Tree',
+        'Map',
+      ]);
+
+      const moreBtn = container.querySelector<HTMLButtonElement>(
+        'button[aria-label="More archive sections"]'
+      );
+      expect(moreBtn).not.toBeNull();
+      expect(moreBtn?.className).toContain('active');
+
+      act(() => {
+        moreBtn?.click();
+      });
+
+      const moreMenu = container.querySelector('.topbar-more-menu');
+      expect(moreMenu?.textContent).toContain('Evidence');
+      expect(moreMenu?.textContent).toContain('Kinship');
+      unmount();
+    } finally {
+      Object.defineProperty(window, 'matchMedia', {
+        configurable: true,
+        writable: true,
+        value: originalMatchMedia,
+      });
+    }
+  });
 });
 
 describe('PersonPage biography narratives and plain-English copy', () => {

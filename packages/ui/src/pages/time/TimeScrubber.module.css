@@ -14,15 +14,15 @@
 }
 
 .time-anchor-sheet {
-  padding: 4px 14px 6px;
-  margin-bottom: 6px;
+  padding: 2px 12px 3px;
+  margin-bottom: 2px;
   background: var(--surface-subtle);
   background-clip: padding-box;
   border: var(--border-width-thin) solid var(--border-decorative);
   border-radius: var(--radius-control);
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 0;
 }
 
 .time-anchor-block {
@@ -83,13 +83,19 @@
   width: 100%;
   appearance: none;
   -webkit-appearance: none;
-  height: 44px;
+  height: var(--control-height-min-pointer);
   margin: 0;
   padding: 0;
   border: 0;
   background: transparent;
   cursor: pointer;
   touch-action: none;
+}
+
+@media (pointer: coarse) {
+  .ink-range-slider {
+    height: var(--control-height-touch);
+  }
 }
 
 .ink-range-slider:focus-visible,
@@ -182,7 +188,7 @@
 
 .time-anchor-year {
   font-family: var(--font-hand);
-  font-size: var(--text-xl);
+  font-size: var(--text-lg);
   font-weight: 700;
   font-variant-numeric: tabular-nums;
   line-height: 1;
@@ -207,7 +213,8 @@
   font-variant-numeric: tabular-nums;
   font-size: var(--text-2xs);
   color: var(--text-secondary);
-  margin-bottom: 4px;
+  margin-bottom: 0;
+  line-height: 1.2;
 }
 
 .time-filter-row {
@@ -215,8 +222,8 @@
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 6px 12px;
-  padding-top: 2px;
+  gap: 4px 12px;
+  padding-top: 0;
 }
 
 .time-filter-pills {
@@ -230,8 +237,8 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-height: var(--control-height-sm);
-  padding: 2px 9px;
+  min-height: 26px;
+  padding: 1px 9px;
   border: var(--border-width-thin) solid var(--border-control);
   border-radius: var(--radius-control);
   background: var(--surface-card);
@@ -262,7 +269,7 @@
   --era-select-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12' fill='none' stroke='%234e4a42' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M2.5 4.5 6 8l3.5-3.5'/%3E%3C/svg%3E");
   -webkit-appearance: none;
   appearance: none;
-  min-height: var(--control-height-sm);
+  min-height: 26px;
   padding: 0 36px 0 12px;
   border: var(--border-width-thin) solid var(--border-control);
   border-radius: var(--radius-control);
@@ -306,8 +313,8 @@
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  min-height: var(--control-height-sm);
-  padding: 4px 10px;
+  min-height: 26px;
+  padding: 2px 10px;
   border: var(--border-width-thin) solid var(--border-control);
   border-radius: var(--radius-control);
   background: var(--surface-card);
@@ -431,6 +438,7 @@
 @media (max-width: 768px) {
   .ink-range-slider {
     --slider-thumb-size: 22px;
+    height: var(--control-height-touch);
   }
 
   .time-dock-scrim {
