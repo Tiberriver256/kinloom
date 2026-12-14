@@ -132,6 +132,36 @@ const ShareInviteLinkDetails: React.FC<{
   </>
 );
 
+function resolveShareCapabilities(args: {
+  readonly isPrivate: boolean;
+  readonly isLiving: boolean;
+  readonly mode: ShareInviteModalProps['mode'];
+  readonly targetPath: string | undefined;
+  readonly session: ReturnType<typeof useArchiveData>['session'];
+  readonly capabilities: ReturnType<typeof useArchiveData>['capabilities'];
+  readonly dataSource: ReturnType<typeof useArchiveData>['dataSource'];
+}) {
+  const effectiveTargetPath =
+    args.mode === 'page'
+      ? (args.targetPath ?? (typeof window !== 'undefined' ? window.location.pathname : undefined))
+      : undefined;
+  const canCreate =
+    args.capabilities.canCreateInvites ??
+    Boolean(args.session?.authenticated && args.session.principal_kind === 'user');
+  const canMintInvite = Boolean(
+    args.isPrivate && canCreate && args.dataSource.getOrCreatePersonalShareInvite
+  );
+  const canMintOgPreviewKey = Boolean(
+    args.isPrivate &&
+      !args.isLiving &&
+      args.mode === 'page' &&
+      args.session?.authenticated &&
+      args.dataSource.mintOgPreviewKey &&
+      isOgPreviewablePath(effectiveTargetPath)
+  );
+  return { effectiveTargetPath, canMintInvite, canMintOgPreviewKey };
+}
+
 const ShareInviteModalContent: React.FC<ShareInviteModalProps> = ({
   open,
   onClose,
@@ -143,21 +173,15 @@ const ShareInviteModalContent: React.FC<ShareInviteModalProps> = ({
   const { siteConfig, baseUrl, bundle, session, capabilities, dataSource } = useArchiveData();
   const titleId = useId();
   const isPrivate = bundle?.meta.build_mode === 'private';
-  const effectiveTargetPath =
-    mode === 'page'
-      ? (targetPath ?? (typeof window !== 'undefined' ? window.location.pathname : undefined))
-      : undefined;
-  const canCreate =
-    capabilities.canCreateInvites ?? Boolean(session?.authenticated && session.principal_kind === 'user');
-  const canMintInvite = Boolean(isPrivate && canCreate && dataSource.getOrCreatePersonalShareInvite);
-  const canMintOgPreviewKey = Boolean(
-    isPrivate &&
-      !isLiving &&
-      mode === 'page' &&
-      session?.authenticated &&
-      dataSource.mintOgPreviewKey &&
-      isOgPreviewablePath(effectiveTargetPath)
-  );
+  const { effectiveTargetPath, canMintInvite, canMintOgPreviewKey } = resolveShareCapabilities({
+    isPrivate,
+    isLiving,
+    mode,
+    targetPath,
+    session,
+    capabilities,
+    dataSource,
+  });
 
   const sheetRef = useDialogFocusTrap<HTMLDivElement>({ open, onClose });
   const state = useShareInviteState({
