@@ -8,17 +8,29 @@ import {
   type KinloomSiteConfig,
   type MediaStore,
   type Place,
-  parseEntityPayload,
   type RawPerson,
   renderOgCardSvg,
   resolveBrandSpec,
   resolveRouteOgMetadata,
-  storedRecordToEntityPayload,
 } from '@kinloom/core';
+import { z } from 'zod';
+import { KinloomHttpError } from '../../errors.js';
+import { sanitizeNextPath } from '../../services/authService.js';
 import { isSafeRelativeMediaKey, matchesMagicBytesForMime } from '../../services/mediaService.js';
+import { enforceCsrfOrigin, requireMinRole } from '../authMiddleware.js';
 import type { ServerPrivacyDisclosure } from '../documentContributions.js';
-import type { HttpRouteHandler } from '../httpPrimitives.js';
+import { type HttpRouteHandler, jsonResponse, readJsonBody } from '../httpPrimitives.js';
 import { hasPrivateArchiveViewerAccess } from '../ogHeadRewrite.js';
+import {
+  isPersonLivingForOg,
+  isWellFormedOgPreviewKey,
+  lookupActivePersonForOg,
+  lookupActivePlaceForOg,
+  OG_PREVIEW_QUERY_PARAM,
+  resolveOgPreviewTargetForPath,
+  signOgPreviewKey,
+  verifyOgPreviewKey,
+} from '../ogPreviewKey.js';
 import type { OgImageCache, OgImageRasterizer } from '../pluginLifecycle.js';
 import { applySecurityHeaders } from '../securityHeaders.js';
 
@@ -402,6 +414,9 @@ export interface DynamicOgRequestOptions {
   readonly isSecure: boolean;
   readonly mode?: 'private' | 'public' | undefined;
   readonly principal?: CallerPrincipal | undefined;
+  readonly ogPreviewKey?: string | null | undefined;
+  readonly sessionSecret?: string | undefined;
+  readonly previousSessionSecret?: string | undefined;
   readonly siteConfig: KinloomSiteConfig;
   readonly repository: Pick<EntityReadStore, 'getEntity'> &
     Partial<Pick<EntityReadStore, 'getEntityBySlug' | 'getHeadRevisionId'>>;
@@ -530,40 +545,6 @@ async function buildFallbackOgPngResponse(params: {
   );
 }
 
-async function lookupPerson(
-  repository: DynamicOgRequestOptions['repository'],
-  id: string
-): Promise<RawPerson | null> {
-  const byId = await repository.getEntity('person', id);
-  if (byId && !byId.deleted_at) {
-    return parseEntityPayload('person', storedRecordToEntityPayload(byId));
-  }
-  if (repository.getEntityBySlug) {
-    const bySlug = await repository.getEntityBySlug('person', id);
-    if (bySlug && !bySlug.deleted_at) {
-      return parseEntityPayload('person', bySlug.data);
-    }
-  }
-  return null;
-}
-
-async function lookupPlace(
-  repository: DynamicOgRequestOptions['repository'],
-  id: string
-): Promise<Place | null> {
-  const byId = await repository.getEntity('place', id);
-  if (byId && !byId.deleted_at) {
-    return parseEntityPayload('place', storedRecordToEntityPayload(byId));
-  }
-  if (repository.getEntityBySlug) {
-    const bySlug = await repository.getEntityBySlug('place', id);
-    if (bySlug && !bySlug.deleted_at) {
-      return parseEntityPayload('place', bySlug.data);
-    }
-  }
-  return null;
-}
-
 function renderSiteCardSvg(siteConfig: KinloomSiteConfig): string {
   const spec = resolveBrandSpec(siteConfig);
   return renderOgCardSvg({
@@ -640,11 +621,58 @@ export async function handleDynamicOgRequest(options: DynamicOgRequestOptions): 
 
   const isPublicSiteCard = parsed.kind === 'site';
   const isPrivateModeNonSite = mode === 'private' && !isPublicSiteCard;
+  let prefetchedPerson: RawPerson | null | undefined;
+  let prefetchedPlace: Place | null | undefined;
 
   if (isPrivateModeNonSite) {
     const principal: CallerPrincipal = options.principal ?? { kind: 'anonymous' };
     if (!hasPrivateArchiveViewerAccess(principal)) {
-      return buildPrivateForbiddenOgResponse(headOnly, isSecure);
+      const secret = options.sessionSecret;
+      if (!secret || !isWellFormedOgPreviewKey(options.ogPreviewKey)) {
+        return buildPrivateForbiddenOgResponse(headOnly, isSecure);
+      }
+
+      if (parsed.kind === 'person') {
+        const person = await lookupActivePersonForOg(repository, parsed.id);
+        if (!person || isPersonLivingForOg(person, siteConfig, clock)) {
+          return buildPrivateForbiddenOgResponse(headOnly, isSecure);
+        }
+        const valid = await verifyOgPreviewKey({
+          key: options.ogPreviewKey,
+          target: { kind: 'person', id: person.id },
+          sessionSecret: secret,
+          previousSessionSecret: options.previousSessionSecret,
+        });
+        if (!valid) {
+          return buildPrivateForbiddenOgResponse(headOnly, isSecure);
+        }
+        prefetchedPerson = person;
+      } else if (parsed.kind === 'place') {
+        const place = await lookupActivePlaceForOg(repository, parsed.id);
+        if (!place) {
+          return buildPrivateForbiddenOgResponse(headOnly, isSecure);
+        }
+        const valid = await verifyOgPreviewKey({
+          key: options.ogPreviewKey,
+          target: { kind: 'place', id: place.id },
+          sessionSecret: secret,
+          previousSessionSecret: options.previousSessionSecret,
+        });
+        if (!valid) {
+          return buildPrivateForbiddenOgResponse(headOnly, isSecure);
+        }
+        prefetchedPlace = place;
+      } else if (parsed.kind === 'tree' || parsed.kind === 'map' || parsed.kind === 'kinship') {
+        const valid = await verifyOgPreviewKey({
+          key: options.ogPreviewKey,
+          target: { kind: parsed.kind },
+          sessionSecret: secret,
+          previousSessionSecret: options.previousSessionSecret,
+        });
+        if (!valid) {
+          return buildPrivateForbiddenOgResponse(headOnly, isSecure);
+        }
+      }
     }
   }
 
@@ -726,7 +754,8 @@ export async function handleDynamicOgRequest(options: DynamicOgRequestOptions): 
       accent: spec.accent,
     });
   } else if (parsed.kind === 'place') {
-    const place = await lookupPlace(repository, parsed.id);
+    const place =
+      prefetchedPlace !== undefined ? prefetchedPlace : await lookupActivePlaceForOg(repository, parsed.id);
     if (!place) {
       svg = renderSiteCardSvg(siteConfig);
     } else {
@@ -751,7 +780,10 @@ export async function handleDynamicOgRequest(options: DynamicOgRequestOptions): 
       }
     }
   } else {
-    const person = await lookupPerson(repository, parsed.id);
+    const person =
+      prefetchedPerson !== undefined
+        ? prefetchedPerson
+        : await lookupActivePersonForOg(repository, parsed.id);
     const refYear = siteConfig.privacy.referenceYear ?? clock?.currentYear();
     const ogMeta = resolveRouteOgMetadata({
       siteConfig,
@@ -905,14 +937,18 @@ export function createPrivacyAndOgRouteHandler(
   };
 }
 
+export interface DynamicOgRouteHandlerDeps extends Omit<PrivacyAndOgRouteHandlerDeps, 'privacyDisclosures'> {
+  readonly sessionSecret?: string | undefined;
+  readonly previousSessionSecret?: string | undefined;
+}
+
 /**
  * Post-authentication handler for dynamic `/og/*` entity and explorer-view routes
  * (`/og/person/:id.png`, `/og/place/:id.png`, `/og/tree.png`, `/og/map.png`, `/og/kinship.png`,
- * and legacy `/og/*.svg`). Enforces the private-mode viewer gate after `resolveCallerPrincipal`.
+ * and legacy `/og/*.svg`). Enforces the private-mode viewer gate or signed `?og=` preview key
+ * after `resolveCallerPrincipal`.
  */
-export function createDynamicOgRouteHandler(
-  deps: Omit<PrivacyAndOgRouteHandlerDeps, 'privacyDisclosures'>
-): HttpRouteHandler {
+export function createDynamicOgRouteHandler(deps: DynamicOgRouteHandlerDeps): HttpRouteHandler {
   const {
     siteConfig,
     entityStore,
@@ -922,6 +958,8 @@ export function createDynamicOgRouteHandler(
     assetHandler,
     ogImageRasterizer,
     ogImageCache,
+    sessionSecret,
+    previousSessionSecret,
   } = deps;
 
   return async (ctx) => {
@@ -939,6 +977,9 @@ export function createDynamicOgRouteHandler(
       isSecure: ctx.isSecure,
       mode,
       principal: ctx.auth.principal,
+      ogPreviewKey: ctx.url.searchParams.get(OG_PREVIEW_QUERY_PARAM),
+      sessionSecret,
+      previousSessionSecret,
       siteConfig,
       repository: entityStore,
       mediaStore,
@@ -947,6 +988,72 @@ export function createDynamicOgRouteHandler(
       ogImageCache,
       waitUntil: ctx.waitUntil,
       clock,
+    });
+  };
+}
+
+const OgPreviewKeyBodySchema = z.object({
+  path: z.string().trim().min(1).max(500),
+});
+
+export interface OgPreviewKeyRouteHandlerDeps {
+  readonly siteConfig: KinloomSiteConfig;
+  readonly entityStore: Pick<EntityReadStore, 'getEntity'> &
+    Partial<Pick<EntityReadStore, 'getEntityBySlug'>>;
+  readonly clock: Clock;
+  readonly mode?: 'private' | 'public' | undefined;
+  readonly sessionSecret: string;
+}
+
+/**
+ * Mints a signed, single-target `?og=` preview key for a non-living entity or explorer route
+ * on private archives so direct share links unfurl cleanly in messaging apps without bypassing auth.
+ */
+export function createOgPreviewKeyRouteHandler(deps: OgPreviewKeyRouteHandlerDeps): HttpRouteHandler {
+  const { siteConfig, entityStore, clock, mode = 'private', sessionSecret } = deps;
+
+  return async ({ request, url, pathname, method, auth, telemetry }) => {
+    if (pathname !== '/api/og/preview-key' || method !== 'POST') {
+      return null;
+    }
+
+    requireMinRole(auth.principal, 'viewer', {
+      allowAgentScopes: [],
+      telemetry,
+      bearerRejected: auth.bearerRejected,
+    });
+    enforceCsrfOrigin(request, url, auth.authMethod, telemetry);
+
+    const parsed = OgPreviewKeyBodySchema.parse(await readJsonBody(request));
+
+    if (mode === 'public') {
+      return jsonResponse({ key: null, query_param: OG_PREVIEW_QUERY_PARAM }, 200, {
+        'cache-control': PRIVATE_OG_CACHE_CONTROL,
+      });
+    }
+
+    const safePath = sanitizeNextPath(parsed.path);
+    const targetPathname = new URL(safePath, 'https://kinloom.local').pathname;
+    const resolved = await resolveOgPreviewTargetForPath({
+      pathname: targetPathname,
+      entityStore,
+      siteConfig,
+      clock,
+    });
+
+    if (resolved.status === 'living') {
+      throw new KinloomHttpError(403, 'FORBIDDEN', 'OG preview keys cannot be created for living people.');
+    }
+
+    if (resolved.status !== 'eligible') {
+      return jsonResponse({ key: null, query_param: OG_PREVIEW_QUERY_PARAM }, 200, {
+        'cache-control': PRIVATE_OG_CACHE_CONTROL,
+      });
+    }
+
+    const key = await signOgPreviewKey(resolved.target, sessionSecret);
+    return jsonResponse({ key, query_param: OG_PREVIEW_QUERY_PARAM }, 200, {
+      'cache-control': PRIVATE_OG_CACHE_CONTROL,
     });
   };
 }

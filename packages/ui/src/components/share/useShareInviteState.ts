@@ -16,15 +16,57 @@ function normalizeBasePrefix(baseUrl?: string): string {
   return withLeadingSlash.slice(0, end);
 }
 
+export function stripOgQueryParamFromPath(targetPath?: string): string | undefined {
+  if (!targetPath?.includes('og=')) {
+    return targetPath;
+  }
+  const parsed = new URL(targetPath, 'https://kinloom.local');
+  parsed.searchParams.delete('og');
+  return `${parsed.pathname}${parsed.search}${parsed.hash}`;
+}
+
+export function isOgPreviewablePath(targetPath?: string): boolean {
+  if (!targetPath?.startsWith('/')) {
+    return false;
+  }
+  const pathname = new URL(targetPath, 'https://kinloom.local').pathname;
+  let clean = pathname;
+  if (clean.length > 1) {
+    let end = clean.length;
+    while (end > 1 && clean.charCodeAt(end - 1) === 47) {
+      end -= 1;
+    }
+    clean = clean.slice(0, end);
+  }
+  if (clean === '/tree' || clean === '/map' || clean === '/kinship') {
+    return true;
+  }
+  const segments = clean.split('/').filter(Boolean);
+  return (
+    segments.length === 2 && (segments[0] === 'person' || segments[0] === 'place') && Boolean(segments[1])
+  );
+}
+
+export function appendOgPreviewKey(url: string, ogKey: string | null): string {
+  if (!ogKey) {
+    return url;
+  }
+  const isAbsolute = /^https?:\/\//i.test(url);
+  const parsed = new URL(url, 'https://kinloom.local');
+  parsed.searchParams.set('og', ogKey);
+  return isAbsolute ? parsed.toString() : `${parsed.pathname}${parsed.search}${parsed.hash}`;
+}
+
 export function buildPlainUrl(targetPath?: string, baseUrl?: string): string {
   const basePrefix = normalizeBasePrefix(baseUrl);
+  const cleanTarget = stripOgQueryParamFromPath(targetPath);
   if (typeof window === 'undefined') {
-    const fallbackPath = targetPath?.startsWith('/') ? targetPath : '/';
+    const fallbackPath = cleanTarget?.startsWith('/') ? cleanTarget : '/';
     return `${basePrefix}${fallbackPath}`;
   }
   const origin = window.location.origin;
-  if (targetPath?.startsWith('/')) {
-    return `${origin}${basePrefix}${targetPath}`;
+  if (cleanTarget?.startsWith('/')) {
+    return `${origin}${basePrefix}${cleanTarget}`;
   }
   return `${origin}${window.location.pathname}`;
 }
@@ -34,6 +76,7 @@ export interface UseShareInviteStateParams {
   readonly mode: 'archive' | 'page';
   readonly targetPath?: string | undefined;
   readonly canMintInvite: boolean;
+  readonly canMintOgPreviewKey: boolean;
   readonly dataSource: ArchiveDataSource;
 }
 
@@ -42,6 +85,8 @@ export interface UseShareInviteStateResult {
   readonly inviteShareUrl: string | null;
   readonly loadingInvite: boolean;
   readonly inviteError: string | null;
+  readonly ogPreviewKey: string | null;
+  readonly ogKeySettled: boolean;
   readonly statusMessage: string | null;
   readonly copiedTarget: 'link' | 'message' | null;
   readonly manualCopyUrl: string | null;
@@ -68,18 +113,22 @@ export function useShareInviteState({
   mode,
   targetPath,
   canMintInvite,
+  canMintOgPreviewKey,
   dataSource,
 }: UseShareInviteStateParams): UseShareInviteStateResult {
   const [plainLinkOnly, setPlainLinkOnly] = useState(false);
   const [inviteShareUrl, setInviteShareUrl] = useState<string | null>(null);
   const [loadingInvite, setLoadingInvite] = useState(false);
   const [inviteError, setInviteError] = useState<string | null>(null);
+  const [ogPreviewKey, setOgPreviewKey] = useState<string | null>(null);
+  const [ogKeySettled, setOgKeySettled] = useState(!canMintOgPreviewKey);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [copiedTarget, setCopiedTarget] = useState<'link' | 'message' | null>(null);
   const [manualCopyUrl, setManualCopyUrl] = useState<string | null>(null);
   const [isSharing, setIsSharing] = useState(false);
   const manualInputRef = useRef<HTMLInputElement | null>(null);
   const copyResetTimerRef = useRef<number | null>(null);
+  const cleanTargetPath = stripOgQueryParamFromPath(targetPath);
 
   useEffect(() => {
     if (!open || typeof document === 'undefined') {
@@ -110,7 +159,7 @@ export function useShareInviteState({
     setInviteError(null);
     try {
       const res = await dataSource.getOrCreatePersonalShareInvite({
-        next: mode === 'page' && targetPath ? targetPath : '/',
+        next: mode === 'page' && cleanTargetPath ? cleanTargetPath : '/',
       });
       setInviteShareUrl(res.share_url);
     } catch (err) {
@@ -122,13 +171,43 @@ export function useShareInviteState({
     } finally {
       setLoadingInvite(false);
     }
-  }, [canMintInvite, dataSource, mode, targetPath]);
+  }, [canMintInvite, cleanTargetPath, dataSource, mode]);
 
   useEffect(() => {
     if (canMintInvite) {
       void loadPersonalInvite();
     }
   }, [canMintInvite, loadPersonalInvite]);
+
+  useEffect(() => {
+    if (!open || !canMintOgPreviewKey || !cleanTargetPath || !dataSource.mintOgPreviewKey) {
+      setOgPreviewKey(null);
+      setOgKeySettled(true);
+      return undefined;
+    }
+    let cancelled = false;
+    const controller = new AbortController();
+    setOgKeySettled(false);
+    setOgPreviewKey(null);
+    void dataSource
+      .mintOgPreviewKey({ path: cleanTargetPath }, { signal: controller.signal })
+      .then((res) => {
+        if (!cancelled) {
+          setOgPreviewKey(res.key ?? null);
+          setOgKeySettled(true);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setOgPreviewKey(null);
+          setOgKeySettled(true);
+        }
+      });
+    return (): void => {
+      cancelled = true;
+      controller.abort();
+    };
+  }, [canMintOgPreviewKey, cleanTargetPath, dataSource, open]);
 
   useEffect(() => {
     return () => {
@@ -226,6 +305,8 @@ export function useShareInviteState({
     inviteShareUrl,
     loadingInvite,
     inviteError,
+    ogPreviewKey,
+    ogKeySettled,
     statusMessage,
     copiedTarget,
     manualCopyUrl,

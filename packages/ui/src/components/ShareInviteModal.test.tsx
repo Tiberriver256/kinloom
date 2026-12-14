@@ -10,7 +10,12 @@ import { ArchiveProvider } from '../context/ArchiveProvider.js';
 import { InvitesSection } from '../pages/admin/InvitesSection.js';
 import { ShareInviteModal } from './ShareInviteModal.js';
 import { SharePageButton } from './SharePageButton.js';
-import { buildPlainUrl } from './share/useShareInviteState.js';
+import {
+  appendOgPreviewKey,
+  buildPlainUrl,
+  isOgPreviewablePath,
+  stripOgQueryParamFromPath,
+} from './share/useShareInviteState.js';
 import {
   buildMailtoUrl,
   buildShareCopy,
@@ -1132,5 +1137,338 @@ describe('shareHelpers & ShareInviteModal (#129)', () => {
       await Promise.resolve();
     });
     expect(clipboardSpy).toHaveBeenLastCalledWith(`${origin}/kinloom/`);
+  });
+
+  it('prefetches signed ?og= key for deceased person in private mode, emits it synchronously on Has an Account Copy Link & Send by Text or Email, and omits it for living or public', async () => {
+    const signedOgKey = 'v1.AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA';
+    const clipboardSpy = vi.fn().mockResolvedValue(undefined);
+    const shareMock = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText: clipboardSpy },
+    });
+    Object.defineProperty(navigator, 'share', { configurable: true, value: shareMock });
+    Object.defineProperty(navigator, 'canShare', { configurable: true, value: undefined });
+
+    const getOrCreatePersonalShareInvite = vi.fn(async () => ({
+      invite: {
+        token: 'inv_og_deceased_1',
+        label: 'Shared by Alex',
+        created_by: 'alex@example.com',
+        created_at: '2026-11-29T00:00:00Z',
+        expires_at: '2026-12-29T00:00:00Z',
+        revoked_at: null,
+        uses: 0,
+        last_used_at: null,
+      },
+      invite_url: 'https://alder.example.com/invite/inv_og_deceased_1',
+      share_url: 'https://alder.example.com/invite/inv_og_deceased_1?next=%2Fperson%2Farthur-alder',
+      reused: false,
+    }));
+
+    let resolveOgKey: ((res: { key: string | null; query_param: 'og' }) => void) | null = null;
+    const mintOgPreviewKey = vi.fn(
+      () =>
+        new Promise<{ key: string | null; query_param: 'og' }>((resolve) => {
+          resolveOgKey = resolve;
+        })
+    );
+
+    const container = document.createElement('div');
+    document.body.append(container);
+    const root = createRoot(container);
+    cleanups.push(() => {
+      act(() => root.unmount());
+      container.remove();
+    });
+
+    const origin = window.location.origin;
+
+    // 1. Deceased person in private mode prefetches ?og= key and strips any stale ?og= from targetPath
+    await act(async () => {
+      root.render(
+        <MemoryRouter initialEntries={['/person/arthur-alder?og=v1.stale&tab=bio']}>
+          <ArchiveProvider
+            key="private-deceased-og"
+            siteConfig={siteConfig}
+            initialBundle={privateBundle}
+            dataSource={{
+              loadArchive: async () => ({ bundle: privateBundle, etag: '"r1"', notModified: false }),
+              loadReadings: async () => null,
+              getOrCreatePersonalShareInvite,
+              mintOgPreviewKey,
+            }}
+            session={{
+              authenticated: true,
+              principal_kind: 'user',
+              email: 'alex@example.com',
+              displayName: 'Alex Garcia',
+              role: 'editor',
+            }}
+          >
+            <ShareInviteModal
+              open={true}
+              onClose={() => {}}
+              mode="page"
+              targetPath="/person/arthur-alder?og=v1.stale&tab=bio"
+              pageTitle="Arthur Alder"
+              isLiving={false}
+            />
+          </ArchiveProvider>
+        </MemoryRouter>
+      );
+      await Promise.resolve();
+    });
+
+    expect(getOrCreatePersonalShareInvite).toHaveBeenCalledWith({ next: '/person/arthur-alder?tab=bio' });
+    expect(mintOgPreviewKey).toHaveBeenCalledWith(
+      { path: '/person/arthur-alder?tab=bio' },
+      expect.objectContaining({ signal: expect.any(AbortSignal) })
+    );
+
+    // Switch to "Has an Account" while OG prefetch is still pending -> preparing guard prevents copying bare URL
+    const memberRadio = [...document.body.querySelectorAll<HTMLButtonElement>('[role="radio"]')].find((r) =>
+      r.textContent?.includes('Has an Account')
+    );
+    act(() => {
+      memberRadio?.click();
+    });
+    const pendingNativeBtn = document.body.querySelector<HTMLButtonElement>(
+      '[data-testid="share-native-cta"]'
+    );
+    const pendingCopyBtn = document.body.querySelector<HTMLButtonElement>(
+      '[data-testid="share-copy-link-btn"]'
+    );
+    expect(pendingNativeBtn?.disabled).toBe(true);
+    expect(pendingCopyBtn?.disabled).toBe(true);
+
+    // Resolve prefetched OG key -> both Send by Text or Email and Copy Link emit ?og=<key> synchronously inside click
+    await act(async () => {
+      resolveOgKey?.({ key: signedOgKey, query_param: 'og' });
+      await Promise.resolve();
+    });
+
+    const expectedSignedUrl = `${origin}/person/arthur-alder?tab=bio&og=${signedOgKey}`;
+    expect(pendingNativeBtn?.disabled).toBe(false);
+    expect(pendingCopyBtn?.disabled).toBe(false);
+
+    // Synchronous invocation check: assert clipboardSpy and shareMock fire before any microtask flush
+    await act(async () => {
+      pendingCopyBtn?.click();
+      expect(clipboardSpy).toHaveBeenCalledWith(expectedSignedUrl);
+      await Promise.resolve();
+    });
+
+    await act(async () => {
+      pendingNativeBtn?.click();
+      expect(shareMock).toHaveBeenCalledWith(
+        expect.objectContaining({
+          url: expectedSignedUrl,
+        })
+      );
+      await Promise.resolve();
+    });
+
+    // 2. Living person in private mode NEVER calls mintOgPreviewKey and emits bare URL with NO ?og=
+    mintOgPreviewKey.mockClear();
+    clipboardSpy.mockClear();
+    shareMock.mockClear();
+    await act(async () => {
+      root.render(
+        <MemoryRouter initialEntries={['/person/jordan-alder']}>
+          <ArchiveProvider
+            key="private-living-no-og"
+            siteConfig={siteConfig}
+            initialBundle={privateBundle}
+            dataSource={{
+              loadArchive: async () => ({ bundle: privateBundle, etag: '"r1"', notModified: false }),
+              loadReadings: async () => null,
+              getOrCreatePersonalShareInvite,
+              mintOgPreviewKey,
+            }}
+            session={{
+              authenticated: true,
+              principal_kind: 'user',
+              email: 'alex@example.com',
+              displayName: 'Alex Garcia',
+              role: 'editor',
+            }}
+          >
+            <ShareInviteModal
+              open={true}
+              onClose={() => {}}
+              mode="page"
+              targetPath="/person/jordan-alder"
+              pageTitle="Jordan Alder"
+              isLiving={true}
+            />
+          </ArchiveProvider>
+        </MemoryRouter>
+      );
+      await Promise.resolve();
+    });
+    expect(mintOgPreviewKey).not.toHaveBeenCalled();
+
+    const livingMemberRadio = [...document.body.querySelectorAll<HTMLButtonElement>('[role="radio"]')].find(
+      (r) => r.textContent?.includes('Has an Account')
+    );
+    act(() => {
+      livingMemberRadio?.click();
+    });
+    await act(async () => {
+      document.body.querySelector<HTMLButtonElement>('[data-testid="share-copy-link-btn"]')?.click();
+      expect(clipboardSpy).toHaveBeenCalledWith(`${origin}/person/jordan-alder`);
+      await Promise.resolve();
+    });
+
+    // 3. Public mode NEVER calls mintOgPreviewKey and emits bare URL without ?og=
+    mintOgPreviewKey.mockClear();
+    clipboardSpy.mockClear();
+    await act(async () => {
+      root.render(
+        <MemoryRouter initialEntries={['/person/arthur-alder']}>
+          <ArchiveProvider
+            key="public-no-og"
+            siteConfig={siteConfig}
+            initialBundle={publicBundle}
+            dataSource={{
+              loadArchive: async () => ({ bundle: publicBundle, etag: '"r1"', notModified: false }),
+              loadReadings: async () => null,
+              mintOgPreviewKey,
+            }}
+          >
+            <ShareInviteModal
+              open={true}
+              onClose={() => {}}
+              mode="page"
+              targetPath="/person/arthur-alder"
+              pageTitle="Arthur Alder"
+              isLiving={false}
+            />
+          </ArchiveProvider>
+        </MemoryRouter>
+      );
+      await Promise.resolve();
+    });
+    expect(mintOgPreviewKey).not.toHaveBeenCalled();
+    await act(async () => {
+      document.body.querySelector<HTMLButtonElement>('[data-testid="share-copy-link-btn"]')?.click();
+      expect(clipboardSpy).toHaveBeenCalledWith(`${origin}/person/arthur-alder`);
+      await Promise.resolve();
+    });
+
+    // 4. Failed OG key prefetch falls back gracefully to bare URL without blocking sharing
+    const failingMint = vi.fn().mockRejectedValue(new Error('forbidden'));
+    clipboardSpy.mockClear();
+    await act(async () => {
+      root.render(
+        <MemoryRouter initialEntries={['/person/arthur-alder']}>
+          <ArchiveProvider
+            key="private-og-error-fallback"
+            siteConfig={siteConfig}
+            initialBundle={privateBundle}
+            dataSource={{
+              loadArchive: async () => ({ bundle: privateBundle, etag: '"r1"', notModified: false }),
+              loadReadings: async () => null,
+              mintOgPreviewKey: failingMint,
+            }}
+            session={{
+              authenticated: true,
+              principal_kind: 'user',
+              email: 'alex@example.com',
+              displayName: 'Alex Garcia',
+              role: 'viewer',
+            }}
+            capabilities={{
+              canEdit: false,
+              canUploadMedia: false,
+              hasRevisionHistory: false,
+              hasTalk: false,
+              canManageSite: false,
+            }}
+          >
+            <ShareInviteModal
+              open={true}
+              onClose={() => {}}
+              mode="page"
+              targetPath="/person/arthur-alder"
+              pageTitle="Arthur Alder"
+              isLiving={false}
+            />
+          </ArchiveProvider>
+        </MemoryRouter>
+      );
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(failingMint).toHaveBeenCalledTimes(1);
+    await act(async () => {
+      document.body.querySelector<HTMLButtonElement>('[data-testid="share-copy-link-btn"]')?.click();
+      expect(clipboardSpy).toHaveBeenCalledWith(`${origin}/person/arthur-alder`);
+      await Promise.resolve();
+    });
+
+    // 5. HttpWikiDataSource.mintOgPreviewKey valid/null/invalid responses & pure helper edge cases
+    const validDs = new HttpWikiDataSource({
+      fetchImpl: async () =>
+        new Response(JSON.stringify({ key: signedOgKey, query_param: 'og' }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        }),
+    });
+    expect(await validDs.mintOgPreviewKey({ path: '/person/arthur-alder' })).toEqual({
+      key: signedOgKey,
+      query_param: 'og',
+    });
+
+    const nullKeyDs = new HttpWikiDataSource({
+      fetchImpl: async () =>
+        new Response(JSON.stringify({ key: null, query_param: 'og' }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        }),
+    });
+    expect(await nullKeyDs.mintOgPreviewKey({ path: '/time' })).toEqual({
+      key: null,
+      query_param: 'og',
+    });
+
+    const badDs = new HttpWikiDataSource({
+      fetchImpl: async () =>
+        new Response(JSON.stringify({ key: 123 }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        }),
+    });
+    await expect(badDs.mintOgPreviewKey({ path: '/person/arthur-alder' })).rejects.toThrow(
+      'Invalid OG preview key value'
+    );
+
+    const missingFieldDs = new HttpWikiDataSource({
+      fetchImpl: async () =>
+        new Response(JSON.stringify({ ok: true }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        }),
+    });
+    await expect(missingFieldDs.mintOgPreviewKey({ path: '/person/arthur-alder' })).rejects.toThrow(
+      'Invalid OG preview key response'
+    );
+
+    expect(isOgPreviewablePath('/person/arthur-alder')).toBe(true);
+    expect(isOgPreviewablePath('/place/harbor-ohio/')).toBe(true);
+    expect(isOgPreviewablePath('/tree')).toBe(true);
+    expect(isOgPreviewablePath('/map?person=arthur-alder')).toBe(true);
+    expect(isOgPreviewablePath('/kinship')).toBe(true);
+    expect(isOgPreviewablePath('/')).toBe(false);
+    expect(isOgPreviewablePath('/time')).toBe(false);
+    expect(isOgPreviewablePath(undefined)).toBe(false);
+    expect(stripOgQueryParamFromPath('/person/arthur-alder?og=v1.x&tab=bio')).toBe(
+      '/person/arthur-alder?tab=bio'
+    );
+    expect(appendOgPreviewKey('/person/arthur-alder', signedOgKey)).toBe(
+      `/person/arthur-alder?og=${signedOgKey}`
+    );
+    expect(appendOgPreviewKey('/person/arthur-alder', null)).toBe('/person/arthur-alder');
   });
 });

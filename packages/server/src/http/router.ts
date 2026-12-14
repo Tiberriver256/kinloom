@@ -47,7 +47,11 @@ import { createBootstrapRouteHandler } from './routes/bootstrapRoutes.js';
 import { createCalendarRouteHandler } from './routes/calendarRoutes.js';
 import { createInviteRouteHandler } from './routes/inviteRoutes.js';
 import { createMediaAndTalkRouteHandler } from './routes/mediaAndTalkRoutes.js';
-import { createDynamicOgRouteHandler, createPrivacyAndOgRouteHandler } from './routes/privacyAndOgRoutes.js';
+import {
+  createDynamicOgRouteHandler,
+  createOgPreviewKeyRouteHandler,
+  createPrivacyAndOgRouteHandler,
+} from './routes/privacyAndOgRoutes.js';
 import { createPronunciationRouteHandler } from './routes/pronunciationRoutes.js';
 import { createPublicPwaRouteHandler } from './routes/pwaRoutes.js';
 import { createWikiRouteHandler } from './routes/wikiRoutes.js';
@@ -146,6 +150,7 @@ export const RESERVED_SERVER_ROUTE_PREFIXES: readonly string[] = [
   '/api/admin/plugin-settings',
   '/api/pronunciations',
   '/api/pronunciation',
+  '/api/og',
   '/privacy',
   '/og',
   '/robots.txt',
@@ -437,6 +442,15 @@ export function createKinloomServer(config: KinloomServerConfig): KinloomServer 
       assetHandler: config.ports.assetHandler,
       ogImageRasterizer: config.ports.ogImageRasterizer,
       ogImageCache: config.ports.ogImageCache,
+      sessionSecret: config.sessionSecret,
+      previousSessionSecret: config.previousSessionSecret,
+    }),
+    createOgPreviewKeyRouteHandler({
+      siteConfig: config.siteConfig,
+      entityStore: config.ports.repository,
+      clock: config.ports.clock,
+      mode,
+      sessionSecret: config.sessionSecret,
     }),
     createBootstrapRouteHandler({
       authService,
@@ -686,6 +700,9 @@ export function createKinloomServer(config: KinloomServerConfig): KinloomServer 
           siteConfig: config.siteConfig,
           entityStore: config.ports.repository,
           clock: config.ports.clock,
+          sessionSecret: config.sessionSecret,
+          previousSessionSecret: config.previousSessionSecret,
+          previewInvite: (token) => authService.previewInvite(token),
         });
         return tagsBlock ? rewriteHtmlHeadWithOgTags(html, tagsBlock) : html;
       };

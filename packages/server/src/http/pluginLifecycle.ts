@@ -199,6 +199,7 @@ const EXACT_STATIC_ROUTES = new Set<string>([
   '/api/pronunciation/generate',
   '/api/pronunciations',
   '/api/invites/personal',
+  '/api/og/preview-key',
   '/api/admin/invites',
   '/api/admin/agent-tokens',
   '/api/admin/users',

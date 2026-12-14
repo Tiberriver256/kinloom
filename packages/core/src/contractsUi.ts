@@ -128,6 +128,11 @@ export interface PersonalShareInviteResponse {
   readonly reused: boolean;
 }
 
+export interface OgPreviewKeyResponse {
+  readonly key: string | null;
+  readonly query_param: 'og';
+}
+
 export interface EntityWriteInput {
   entity_id?: string;
   data: EntityPayload;
@@ -317,4 +322,8 @@ export interface ArchiveDataSource {
     next?: string;
     label?: string;
   }): Promise<PersonalShareInviteResponse>;
+  mintOgPreviewKey?(
+    input: { readonly path: string },
+    options?: { readonly signal?: AbortSignal }
+  ): Promise<OgPreviewKeyResponse>;
 }

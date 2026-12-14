@@ -89,6 +89,18 @@ export {
   toAbsoluteOriginUrl,
 } from './http/ogHeadRewrite.js';
 export {
+  appendOgPreviewKeyToUrl,
+  isPersonLivingForOg,
+  isWellFormedOgPreviewKey,
+  OG_PREVIEW_QUERY_PARAM,
+  type OgPreviewTarget,
+  type ResolvedOgPreviewTarget,
+  resolveOgPreviewTargetForPath,
+  serializeOgPreviewTarget,
+  signOgPreviewKey,
+  verifyOgPreviewKey,
+} from './http/ogPreviewKey.js';
+export {
   type AgentTokenRejectedReason,
   type CompiledDocumentContributions,
   type CompiledRoutePrefixMatcher,
@@ -178,10 +190,13 @@ export {
 export {
   computeOgBrandConfigHash,
   createDynamicOgRouteHandler,
+  createOgPreviewKeyRouteHandler,
   createPrivacyAndOgRouteHandler,
   type DynamicOgRequestOptions,
+  type DynamicOgRouteHandlerDeps,
   handleDynamicOgRequest,
   MAX_OG_VIGNETTE_BYTES,
+  type OgPreviewKeyRouteHandlerDeps,
   PRIVATE_OG_CACHE_CONTROL,
   type PrivacyAndOgRouteHandlerDeps,
   PUBLIC_OG_CACHE_CONTROL,

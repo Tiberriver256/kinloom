@@ -15,6 +15,7 @@ import type {
   InvitePreviewResponse,
   MediaChecklistItem,
   MediaItem,
+  OgPreviewKeyResponse,
   OnboardingSessionResponse,
   OptimisticConflictError,
   PersonalShareInviteResponse,
@@ -675,6 +676,34 @@ export class HttpWikiDataSource implements ArchiveDataSource {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify(input ?? {}),
+      }
+    );
+  }
+
+  async mintOgPreviewKey(
+    input: { readonly path: string },
+    options?: { readonly signal?: AbortSignal }
+  ): Promise<OgPreviewKeyResponse> {
+    return this.requestJson(
+      '/api/og/preview-key',
+      (raw): OgPreviewKeyResponse => {
+        if (typeof raw !== 'object' || raw === null || !('key' in raw)) {
+          throw new Error('Invalid OG preview key response');
+        }
+        const record = raw as { key?: unknown; query_param?: unknown };
+        if (record.key !== null && typeof record.key !== 'string') {
+          throw new Error('Invalid OG preview key value');
+        }
+        return {
+          key: record.key,
+          query_param: 'og',
+        };
+      },
+      {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(input),
+        ...(options?.signal ? { signal: options.signal } : {}),
       }
     );
   }
