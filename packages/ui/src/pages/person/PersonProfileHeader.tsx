@@ -5,7 +5,7 @@ import { Link } from 'react-router-dom';
 import atomStyles from '../../components/Atoms.module.css';
 import { SharePageButton } from '../../components/SharePageButton.js';
 import type { RelativeCreateContext } from '../../components/wiki/CreateEntityModal.js';
-import { cx } from '../../lib/cx.js';
+import { cx, joinClasses } from '../../lib/cx.js';
 import { resolvePersonPortraitUrl } from '../../lib/personPortrait.js';
 import { isRedactedLivingPlaceholder } from '../../lib/tree/types.js';
 import controlStyles from '../../styles/Controls.module.css';
@@ -30,6 +30,7 @@ export interface PersonProfileHeaderProps {
   readonly routePlaceCount: number;
   readonly canEdit: boolean;
   readonly showShareButton?: boolean;
+  readonly shareButtonMobileOnly?: boolean;
   readonly pronunciations: Readonly<Record<string, Pronunciation>>;
   readonly immediateFamily: ImmediateFamilySummary;
   readonly residenceSpans: readonly ResidenceSpan[];
@@ -65,8 +66,16 @@ const PersonHeaderActions: React.FC<{
   readonly isRedactedPerson: boolean;
   readonly routePlaceCount: number;
   readonly showShareButton: boolean;
+  readonly shareButtonMobileOnly: boolean;
   readonly onOpenWallPrint?: (() => void) | undefined;
-}> = ({ person, isRedactedPerson, routePlaceCount, showShareButton, onOpenWallPrint }) => {
+}> = ({
+  person,
+  isRedactedPerson,
+  routePlaceCount,
+  showShareButton,
+  shareButtonMobileOnly,
+  onOpenWallPrint,
+}) => {
   const showWallPrint = !person.is_living && !isRedactedPerson && Boolean(onOpenWallPrint);
 
   return (
@@ -95,7 +104,10 @@ const PersonHeaderActions: React.FC<{
         <SharePageButton
           pageTitle={person.full_name}
           isLiving={person.is_living || isRedactedPerson}
-          className={cx(controlStyles, 'pill-btn')}
+          className={joinClasses(
+            cx(controlStyles, 'pill-btn'),
+            shareButtonMobileOnly ? cx(personStyles, 'person-header-share-mobile-only') : ''
+          )}
         />
       )}
     </div>
@@ -111,6 +123,7 @@ export const PersonProfileHeader: React.FC<PersonProfileHeaderProps> = ({
   routePlaceCount,
   canEdit,
   showShareButton = false,
+  shareButtonMobileOnly = false,
   pronunciations,
   immediateFamily,
   residenceSpans,
@@ -137,6 +150,22 @@ export const PersonProfileHeader: React.FC<PersonProfileHeaderProps> = ({
 
   return (
     <header className={cx(personStyles, 'person-header')}>
+      <div className={cx(personStyles, 'person-header-utility-row print-hide')}>
+        <nav className={cx(personStyles, 'person-breadcrumb')} aria-label="Breadcrumb">
+          <Link to="/">People</Link>
+          <span aria-hidden="true">/</span>
+          <span aria-current="page">{person.full_name}</span>
+        </nav>
+        <PersonHeaderActions
+          person={person}
+          isRedactedPerson={isRedactedPerson}
+          routePlaceCount={routePlaceCount}
+          showShareButton={showShareButton}
+          shareButtonMobileOnly={shareButtonMobileOnly}
+          onOpenWallPrint={onOpenWallPrint}
+        />
+      </div>
+
       <div className={cx(personStyles, 'person-header-top')}>
         <div className={cx(personStyles, 'person-header-identity has-portrait')}>
           <PersonHeaderPortrait
@@ -167,13 +196,6 @@ export const PersonProfileHeader: React.FC<PersonProfileHeaderProps> = ({
             <PersonHeaderSecondaryNotes altNames={person.alt_names} namesakes={namesakes} />
           )}
         </div>
-        <PersonHeaderActions
-          person={person}
-          isRedactedPerson={isRedactedPerson}
-          routePlaceCount={routePlaceCount}
-          showShareButton={showShareButton}
-          onOpenWallPrint={onOpenWallPrint}
-        />
       </div>
 
       {showDisclosure && (

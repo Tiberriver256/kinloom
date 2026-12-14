@@ -954,4 +954,88 @@ describe('Issue #109 PersonProfileHeader badge consolidation, quiet living child
     );
     expect(redactedWallPrintBtn).toBeUndefined();
   });
+
+  it('collapses Family & Residences by default, preserves per-person toggle state, merges header utility row, and marks inline Share mobile-only when topbar share is available', async () => {
+    const { bundle } = compileArchive({
+      siteConfig: SITE_CONFIG,
+      mode: 'public',
+      people: [
+        {
+          id: 'p_alpha',
+          slug: 'clara-alder',
+          full_name: 'Clara Alder',
+          given_name: 'Clara',
+          surname: 'Alder',
+          alt_names: [],
+          sex: 'F',
+          is_living: false,
+          lineage_group: 'ancestor',
+          birth_edtf: '1880',
+          death_edtf: '1960',
+          portrait_url: null,
+        },
+        {
+          id: 'p_beta',
+          slug: 'arthur-alder',
+          full_name: 'Arthur Alder',
+          given_name: 'Arthur',
+          surname: 'Alder',
+          alt_names: [],
+          sex: 'M',
+          is_living: false,
+          lineage_group: 'ancestor',
+          birth_edtf: '1905',
+          death_edtf: '1982',
+          portrait_url: null,
+        },
+      ],
+      places: [],
+      events: [],
+      sources: [],
+      kinship: [{ from: 'p_alpha', to: 'p_beta', relation: 'parent' }],
+      media: [],
+      narratives: [],
+    });
+
+    const view = mountEl(
+      <MemoryRouter initialEntries={['/person/clara-alder']}>
+        <ArchiveProvider siteConfig={SITE_CONFIG} initialBundle={bundle}>
+          <Routes>
+            <Route path="/person/:slug" element={<PersonPage />} />
+          </Routes>
+        </ArchiveProvider>
+      </MemoryRouter>
+    );
+    await flushUi();
+
+    const utilityRow = view.querySelector('.person-header-utility-row');
+    expect(utilityRow).not.toBeNull();
+    expect(utilityRow?.querySelector('nav[aria-label="Breadcrumb"]')).not.toBeNull();
+    expect(utilityRow?.querySelector('.person-header-actions')).not.toBeNull();
+
+    const inlineShare = utilityRow?.querySelector('[data-testid="share-page-btn"]');
+    expect(inlineShare).not.toBeNull();
+    expect(inlineShare?.className).toContain('person-header-share-mobile-only');
+
+    const toggle = view.querySelector<HTMLButtonElement>('.person-family-disclosure-toggle');
+    const panel = view.querySelector<HTMLElement>('.person-family-disclosure-panel');
+    expect(toggle?.getAttribute('aria-expanded')).toBe('false');
+    expect(panel?.className).toContain('is-collapsed-screen');
+
+    act(() => {
+      toggle?.click();
+    });
+    expect(toggle?.getAttribute('aria-expanded')).toBe('true');
+    expect(panel?.className).not.toContain('is-collapsed-screen');
+
+    const childLink = view.querySelector<HTMLAnchorElement>('a[href="/person/arthur-alder"]');
+    expect(childLink).not.toBeNull();
+    act(() => {
+      childLink?.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+    });
+    await flushUi();
+
+    const nextToggle = view.querySelector<HTMLButtonElement>('.person-family-disclosure-toggle');
+    expect(nextToggle?.getAttribute('aria-expanded')).toBe('false');
+  });
 });

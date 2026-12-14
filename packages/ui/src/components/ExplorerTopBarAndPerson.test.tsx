@@ -977,7 +977,7 @@ describe('PersonPage biography narratives and plain-English copy', () => {
     }
   });
 
-  it('renders Family & Residences disclosure with count summary, collapses by default on mobile, expands on desktop, and omits when empty for viewers', () => {
+  it('renders Family & Residences disclosure with count summary, collapses by default on mobile and desktop, and omits when empty for viewers', () => {
     const { bundle } = compileArchive({
       siteConfig,
       mode: 'public',
@@ -1121,7 +1121,7 @@ describe('PersonPage biography narratives and plain-English copy', () => {
       });
       mobileView.unmount();
 
-      // Desktop viewport: defaults expanded and omits zero-count category ("places") for Stephen
+      // Desktop viewport: also defaults collapsed and omits zero-count category ("places") for Stephen
       const desktopView = renderIntoDom(
         <MemoryRouter initialEntries={['/person/stephen-barton']}>
           <ArchiveProvider siteConfig={siteConfig} initialBundle={bundle}>
@@ -1135,9 +1135,13 @@ describe('PersonPage biography narratives and plain-English copy', () => {
       const desktopToggle = desktopView.container.querySelector<HTMLButtonElement>(
         '.person-family-disclosure-toggle'
       );
-      expect(desktopToggle?.getAttribute('aria-expanded')).toBe('true');
+      expect(desktopToggle?.getAttribute('aria-expanded')).toBe('false');
       expect(desktopToggle?.textContent).toContain('1 relative');
       expect(desktopToggle?.textContent).not.toContain('place');
+      act(() => {
+        desktopToggle?.click();
+      });
+      expect(desktopToggle?.getAttribute('aria-expanded')).toBe('true');
       desktopView.unmount();
 
       // Viewer with 0 relatives and 0 residences omits disclosure entirely while keeping alt_names
