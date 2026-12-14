@@ -284,6 +284,7 @@ type ParsedDynamicOgPath =
   | { readonly kind: 'places'; readonly ext: 'png' | 'svg' }
   | { readonly kind: 'stories'; readonly ext: 'png' | 'svg' }
   | { readonly kind: 'recipes'; readonly ext: 'png' | 'svg' }
+  | { readonly kind: 'books'; readonly ext: 'png' | 'svg' }
   | { readonly kind: 'person'; readonly id: string; readonly ext: 'png' | 'svg' }
   | { readonly kind: 'place'; readonly id: string; readonly ext: 'png' | 'svg' }
   | { readonly kind: 'story'; readonly slug: string; readonly ext: 'png' | 'svg' }
@@ -316,6 +317,8 @@ const STATIC_OG_PATH_MAP: Readonly<Record<string, ParsedDynamicOgPath>> = {
   '/og/stories.svg': { kind: 'stories', ext: 'svg' },
   '/og/recipes.png': { kind: 'recipes', ext: 'png' },
   '/og/recipes.svg': { kind: 'recipes', ext: 'svg' },
+  '/og/books.png': { kind: 'books', ext: 'png' },
+  '/og/books.svg': { kind: 'books', ext: 'svg' },
 };
 
 function parseDynamicOgPath(pathname: string): ParsedDynamicOgPath | null {
@@ -367,6 +370,8 @@ function toCanonicalPngPath(parsed: ParsedDynamicOgPath): string {
       return '/og/stories.png';
     case 'recipes':
       return '/og/recipes.png';
+    case 'books':
+      return '/og/books.png';
     case 'person':
       return `/og/person/${encodeURIComponent(parsed.id)}.png`;
     case 'place':
@@ -1150,6 +1155,16 @@ export async function handleDynamicOgRequest(options: DynamicOgRequestOptions): 
     }
   } else if (parsed.kind === 'recipes') {
     svg = renderGenericRecipesCardSvg(siteConfig);
+  } else if (parsed.kind === 'books') {
+    svg = renderOgCardSvg({
+      kicker: spec.title,
+      title: 'Family Book',
+      subtitle: `Read or download archival family book editions for ${spec.title}`,
+      metadataLine: defaultMetaLine,
+      footerCredit: spec.footerCredit,
+      surface: spec.surface,
+      accent: spec.accent,
+    });
   } else if (parsed.kind === 'recipe') {
     const resolvedRecipe = await resolvePluginOgContentForRoute({
       kind: 'recipe',

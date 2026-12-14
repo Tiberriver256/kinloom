@@ -1260,6 +1260,16 @@ describe('PersonPage biography narratives and plain-English copy', () => {
       targetPath: '/tree',
       isLiving: false,
     });
+    expect(resolveSharePageContext('page', '/books', '', peopleBySlug, placesBySlug)).toEqual({
+      targetPath: '/books',
+      pageTitle: 'Family Book',
+      isLiving: false,
+    });
+    expect(resolveSharePageContext('page', '/books/', '?format=epub', peopleBySlug, placesBySlug)).toEqual({
+      targetPath: '/books/?format=epub',
+      pageTitle: 'Family Book',
+      isLiving: false,
+    });
 
     const dataSource: ArchiveDataSource = {
       loadArchive: async () => ({ bundle: privateBundle, etag: '"r1"', notModified: false }),

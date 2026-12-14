@@ -190,6 +190,45 @@ export const BookBackendSyncDeploymentResultSchema = z.object({
 });
 export type BookBackendSyncDeploymentResult = z.infer<typeof BookBackendSyncDeploymentResultSchema>;
 
+// biome-ignore lint/suspicious/noControlCharactersInRegex: reject ASCII control characters in relative preview paths
+const RELATIVE_PATH_CONTROL_CHARS_RE = /[\u0000-\u001f\u007f]/;
+
+/**
+ * Validates that a cover preview URL is a safe same-origin relative path
+ * (starting with `/` or `./`, never protocol-relative `//`, absolute `http(s)://`,
+ * `javascript:`, `data:`, backslash, or `..` traversal).
+ */
+export function isSafeSameOriginRelativePath(raw: string | null | undefined): raw is string {
+  if (!raw) {
+    return false;
+  }
+  const trimmed = raw.trim();
+  if (trimmed.length === 0 || RELATIVE_PATH_CONTROL_CHARS_RE.test(trimmed)) {
+    return false;
+  }
+  if (trimmed.startsWith('//') || trimmed.includes('://') || trimmed.includes('\\')) {
+    return false;
+  }
+  if (!trimmed.startsWith('/') && !trimmed.startsWith('./')) {
+    return false;
+  }
+  const pathWithoutQuery = trimmed.split(/[?#]/, 1)[0] ?? '';
+  if (pathWithoutQuery.split('/').some((seg) => seg === '..')) {
+    return false;
+  }
+  return true;
+}
+
+/**
+ * Pre-filtered chapter outline entry for a published book artifact manifest.
+ * Living-person redaction must be applied before generating chapter outline entries.
+ */
+export const BookPublishedChapterOutlineEntrySchema = z.object({
+  title: z.string().min(1),
+  startPage: z.number().int().min(1).optional(),
+});
+export type BookPublishedChapterOutlineEntry = z.infer<typeof BookPublishedChapterOutlineEntrySchema>;
+
 export const BookPublishedArtifactEntrySchema = z.object({
   artifactId: z.string().min(1),
   format: z.enum(['portrait-pdf', 'landscape-pdf', 'epub']),
@@ -201,6 +240,16 @@ export const BookPublishedArtifactEntrySchema = z.object({
   contentType: z.string().min(1),
   byteLength: z.number().int().min(0),
   pageCount: z.number().int().min(0).optional(),
+  /** Optional privacy-safe same-origin relative cover thumbnail path (living-person portraits excluded). */
+  coverPreviewUrl: z
+    .string()
+    .min(1)
+    .refine((value) => isSafeSameOriginRelativePath(value), {
+      message: 'coverPreviewUrl must be a safe same-origin relative path.',
+    })
+    .optional(),
+  /** Optional privacy-safe chapter outline entries for this edition. */
+  chapterSummaries: z.array(BookPublishedChapterOutlineEntrySchema).optional(),
   sha256: z.string().min(1),
   r2Key: z.string().min(1),
 });

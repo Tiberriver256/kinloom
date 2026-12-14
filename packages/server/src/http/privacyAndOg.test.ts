@@ -13,6 +13,7 @@ import { createSharpOgImageRasterizer } from '../adapters/sharpOgRasterizer.js';
 import { sha256Hex } from '../crypto.js';
 import { InMemoryRecipesRepository } from '../plugins/recipes/inMemoryRecipesRepository.js';
 import { createRecipesServerPlugin } from '../plugins/recipes/serverPlugin.js';
+import { parseOgHtmlRoute } from './ogHeadRewrite.js';
 import {
   appendOgPreviewKeyToUrl,
   isWellFormedOgPreviewKey,
@@ -30,6 +31,7 @@ import {
   renderPrivacyPolicyHtml,
   resolveVignetteDataUri,
 } from './routes/privacyAndOgRoutes.js';
+import { applySecurityHeaders } from './securityHeaders.js';
 import { PROD_SESSION_COOKIE_NAME, signSessionToken } from './session.js';
 
 const PNG_MAGIC = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a] as const;
@@ -2278,5 +2280,96 @@ describe('portable /privacy, /og/*.png, and HTML head rewriting on createKinloom
     expect(privateHtml.match(/<link rel="canonical"/g)).toHaveLength(1);
     expect(privateHtml).not.toContain('application/ld+json');
     expect(privateHtml).not.toContain('Arthur Alder');
+  });
+
+  it('rewrites /books HTML head to /og/books.png on public archives, redacts private /books, and emits SAMEORIGIN framing headers on inline book PDFs', async () => {
+    expect(parseOgHtmlRoute('/books')).toEqual({ kind: 'books' });
+    expect(parseOgHtmlRoute('/books/')).toEqual({ kind: 'books' });
+
+    const siteConfig = makeDynamicOgSiteConfig(true);
+    const ports = createInMemoryServerPorts(siteConfig);
+    const capturedSvgs: string[] = [];
+    const rasterizer: OgImageRasterizer = {
+      async rasterizeSvgToPng(svg) {
+        capturedSvgs.push(svg);
+        return TINY_PNG_BYTES;
+      },
+    };
+
+    const publicServer = createKinloomServer({
+      siteConfig,
+      ports: {
+        ...ports,
+        assetHandler: createStubAssetHandler(),
+        ogImageRasterizer: rasterizer,
+      },
+      sessionSecret,
+      mode: 'public',
+    });
+
+    const publicHtmlRes = await publicServer.fetch(new Request(`${origin}/books`));
+    expect(publicHtmlRes.status).toBe(200);
+    const publicHtml = await publicHtmlRes.text();
+    expect(publicHtml).toContain('<title>Family Book | Alder Family Archive</title>');
+    expect(publicHtml).toContain(`content="${origin}/og/books.png"`);
+
+    const booksPngRes = await publicServer.fetch(new Request(`${origin}/og/books.png`));
+    expect(booksPngRes.status).toBe(200);
+    expect(booksPngRes.headers.get('content-type')).toBe('image/png');
+    expect(capturedSvgs.some((svg) => svg.includes('Family Book'))).toBe(true);
+
+    const booksSvgRes = await publicServer.fetch(new Request(`${origin}/og/books.svg`));
+    expect(booksSvgRes.status).toBe(301);
+    expect(booksSvgRes.headers.get('location')).toBe('/og/books.png');
+
+    const privateServer = createKinloomServer({
+      siteConfig,
+      ports: {
+        ...ports,
+        assetHandler: createStubAssetHandler(),
+        ogImageRasterizer: rasterizer,
+      },
+      sessionSecret,
+      mode: 'private',
+    });
+
+    const privateHtmlRes = await privateServer.fetch(new Request(`${origin}/books`));
+    expect(privateHtmlRes.status).toBe(200);
+    const privateHtml = await privateHtmlRes.text();
+    expect(privateHtml).toContain('<title>Alder Family Archive</title>');
+    expect(privateHtml).toContain(`content="${origin}/og/site.png"`);
+    expect(privateHtml).not.toContain('/og/books.png');
+
+    const privatePngRes = await privateServer.fetch(new Request(`${origin}/og/books.png`));
+    expect(privatePngRes.status).toBe(403);
+
+    const privateSvgRes = await privateServer.fetch(new Request(`${origin}/og/books.svg`));
+    expect(privateSvgRes.status).toBe(404);
+
+    // Inline book PDF responses permit SAMEORIGIN framing for BookPdfReaderModal's <iframe>
+    const inlinePdfRes = applySecurityHeaders(
+      new Response(new Uint8Array([0x25, 0x50, 0x44, 0x46]), {
+        status: 200,
+        headers: {
+          'content-type': 'application/pdf',
+          'content-disposition': 'inline; filename="alder-book.pdf"',
+        },
+      }),
+      { isSecure: true }
+    );
+    expect(inlinePdfRes.headers.get('x-frame-options')).toBe('SAMEORIGIN');
+    expect(inlinePdfRes.headers.get('content-security-policy')).toContain("frame-ancestors 'self'");
+
+    const attachmentPdfRes = applySecurityHeaders(
+      new Response(new Uint8Array([0x25, 0x50, 0x44, 0x46]), {
+        status: 200,
+        headers: {
+          'content-type': 'application/pdf',
+          'content-disposition': 'attachment; filename="alder-book.pdf"',
+        },
+      }),
+      { isSecure: true }
+    );
+    expect(attachmentPdfRes.headers.get('x-frame-options')).toBe('DENY');
   });
 });

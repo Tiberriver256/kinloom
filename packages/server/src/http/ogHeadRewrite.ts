@@ -399,6 +399,9 @@ export function parseOgHtmlRoute(
   if (clean === '/recipes') {
     return { kind: 'recipes' };
   }
+  if (clean === '/books') {
+    return { kind: 'books' };
+  }
 
   const segments = clean.split('/').filter(Boolean);
   if (segments.length === 2 && segments[0] === 'person' && segments[1]) {

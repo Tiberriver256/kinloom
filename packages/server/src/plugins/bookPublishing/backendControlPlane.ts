@@ -11,9 +11,11 @@ import {
   type BookBackendTriggerRequest,
   BookBackendTriggerRequestSchema,
   type BookPublishedArtifactEntry,
+  BookPublishedChapterOutlineEntrySchema,
   type BookPublishedManifest,
   type BookPublishingBackend,
   computeBookContentHash,
+  isSafeSameOriginRelativePath,
   type KinloomServerPluginContext,
   type KinloomServerPluginRoute,
 } from '@kinloom/core';
@@ -97,6 +99,14 @@ const PublishArtifactItemSchema = z
     }),
     contentType: z.enum(['application/pdf', 'application/epub+zip']),
     pageCount: z.number().int().min(0).optional(),
+    coverPreviewUrl: z
+      .string()
+      .min(1)
+      .refine((value) => isSafeSameOriginRelativePath(value), {
+        message: 'coverPreviewUrl must be a safe same-origin relative path.',
+      })
+      .optional(),
+    chapterSummaries: z.array(BookPublishedChapterOutlineEntrySchema).optional(),
     contentBase64: z.string().min(1),
   })
   .superRefine((item, ctx) => {
@@ -339,6 +349,10 @@ export function createBookBackendControlPlaneRoutes(
             contentType: item.contentType,
             byteLength: bytes.byteLength,
             pageCount: item.pageCount,
+            ...(item.coverPreviewUrl ? { coverPreviewUrl: item.coverPreviewUrl } : {}),
+            ...(item.chapterSummaries && item.chapterSummaries.length > 0
+              ? { chapterSummaries: item.chapterSummaries }
+              : {}),
             sha256: `sha256:${digestHex}`,
             r2Key,
           });

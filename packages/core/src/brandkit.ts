@@ -119,7 +119,8 @@ export type OgRouteKind =
   | 'recipes'
   | 'recipe'
   | 'time'
-  | 'evidence';
+  | 'evidence'
+  | 'books';
 
 export type OgRouteDescriptor =
   | { readonly kind: 'site' }
@@ -155,7 +156,8 @@ export type OgRouteDescriptor =
   | {
       readonly kind: 'evidence';
       readonly tab?: string | undefined;
-    };
+    }
+  | { readonly kind: 'books' };
 
 export interface OgStoryMetadataInput {
   readonly slug: string;
@@ -809,6 +811,17 @@ export function resolveRouteOgMetadata(options: {
       description: `Geographic gazetteer and historical places in ${spec.title}.`,
       imagePath: spec.dynamicOg ? '/og/places.png' : spec.ogImagePath,
       imageAlt: `Places — ${spec.title}`,
+      ogType: 'website',
+      redacted: false,
+    };
+  }
+
+  if (routeKind === 'books') {
+    return {
+      title: `Family Book | ${spec.title}`,
+      description: `Read or download archival family book editions for ${spec.title}.`,
+      imagePath: spec.dynamicOg ? '/og/books.png' : spec.ogImagePath,
+      imageAlt: `Family Book — ${spec.title}`,
       ogType: 'website',
       redacted: false,
     };
