@@ -84,6 +84,7 @@ export const BookPdfReaderModal: React.FC<BookPdfReaderModalProps> = ({ selectio
             <iframe
               src={selection.url}
               title={selection.title}
+              sandbox="allow-same-origin"
               className={cx(styles, 'bp-reader-frame')}
               data-testid="book-pdf-reader-frame"
             />

@@ -267,7 +267,6 @@ export function useCitationPopover(): CitationPopoverController {
       pendingFocusInsideRef.current = Boolean(options?.focusPopover);
       setActivePopover((prev) => {
         if (prev && prev.occurrenceKey === payload.occurrenceKey && prev.triggerMode === 'pinned') {
-          pendingFocusInsideRef.current = false;
           return null;
         }
         return {
