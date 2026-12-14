@@ -114,10 +114,10 @@ Replace the following:
 ### "503 EMAIL_SENDER_UNCONFIGURED" or "502 EMAIL_RECIPIENT_NOT_ALLOWED"
 
 - **Symptom:** Requesting a magic link returns HTTP `"503 EMAIL_SENDER_UNCONFIGURED"`, `"502 EMAIL_RECIPIENT_NOT_ALLOWED"`, `"502 EMAIL_DELIVERY_FAILED"`, `"429 RATE_LIMITED"`, or `"400 TOKEN_INVALID_OR_EXPIRED"`.
-- **Cause:** Missing `SEND_EMAIL` binding, Cloudflare Workers Free plan recipient restrictions (`E_RECIPIENT_PLAN_RESTRICTED`), an unverified `EMAIL_FROM` domain, hitting the 10-requests-per-hour limit, or an email scanner pre-fetching a one-time 15-minute link.
+- **Cause:** Neither `RESEND_API_KEY` nor `SEND_EMAIL` is configured, Cloudflare Workers Free plan recipient restrictions (`E_RECIPIENT_PLAN_RESTRICTED`), an unverified `EMAIL_FROM` domain, hitting the 10-requests-per-hour limit, or an email scanner pre-fetching a one-time 15-minute link.
 - **Resolution:**
-  - If you see `"503 EMAIL_SENDER_UNCONFIGURED"`, add the `send_email` binding named `SEND_EMAIL` to `wrangler.jsonc` or pass a custom `emailSender` into `createCloudflareWorker`. See [Configure a Kinloom archive](./configuration.md).
-  - If you see `"502 EMAIL_RECIPIENT_NOT_ALLOWED"`, upgrade to Cloudflare Workers Paid (Free plan delivers only to verified destination addresses) or configure a custom HTTP `EmailSender` adapter.
+  - If you see `"503 EMAIL_SENDER_UNCONFIGURED"`, set `RESEND_API_KEY` (`npx wrangler secret put RESEND_API_KEY`) and `EMAIL_FROM`, or add the `send_email` binding named `SEND_EMAIL` to `wrangler.jsonc`, or pass a custom `emailSender` into `createCloudflareWorker`. See [Configure a Kinloom archive](./configuration.md).
+  - If you see `"502 EMAIL_RECIPIENT_NOT_ALLOWED"`, configure `RESEND_API_KEY` with a verified `EMAIL_FROM` domain (works on Cloudflare Workers Free) or upgrade to Cloudflare Workers Paid for `SEND_EMAIL`.
   - If you see `"502 EMAIL_DELIVERY_FAILED"`, verify `EMAIL_FROM` belongs to a verified sending domain and inspect live logs with `npx wrangler tail`.
   - If you see `"429 RATE_LIMITED"`, wait for the one-hour window (10 magic-link requests per email per hour) to reset.
   - If you see `"400 TOKEN_INVALID_OR_EXPIRED"`, request a fresh link and open it directly in your browser within 15 minutes.

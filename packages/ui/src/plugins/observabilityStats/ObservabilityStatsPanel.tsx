@@ -52,8 +52,8 @@ const ObservabilityStatsPanelContent: React.FC<ObservabilityStatsPanelContentPro
             Archive Traffic &amp; Page Visit Stats
           </h2>
           <p className={cx(styles, 'obs-subtitle')}>
-            Cookie-free, aggregate server-instance visit counts per route and UTC day. Zero cookies, zero IP
-            storage, zero user fingerprinting, and strict exclusion of living relatives.
+            Cookie-free aggregate visit counts by page and UTC day, with no cookies, IP storage, or
+            fingerprinting, and living relatives excluded.
           </p>
         </div>
         <div className={cx(styles, 'obs-controls')}>
@@ -91,8 +91,8 @@ const ObservabilityStatsPanelContent: React.FC<ObservabilityStatsPanelContentPro
 
       {endpointDisabled && !error && (
         <p className={cx(controlStyles, 'empty-ring-note')} data-testid="obs-stats-disabled-note">
-          Page visit stats are currently disabled on this server instance. Register{' '}
-          <code translate="no">createPageVisitStatsPlugin()</code> on the server to enable aggregate tracking.
+          Page visit stats are not turned on for this archive yet. Ask your archive host to enable aggregate
+          visit tracking.
         </p>
       )}
 

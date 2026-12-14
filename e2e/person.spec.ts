@@ -15,6 +15,7 @@ test('person profile displays vital facts, compositional pronunciation, residenc
   await expect(fullPron).toContainText('AY-bruh-ham LING-kun');
   await expect(fullPron.locator('.pronunciation-prefix')).toHaveCount(0);
 
+  await page.locator('.person-family-disclosure-toggle').click();
   await expect(page.getByLabel('Immediate family connections')).toBeVisible();
   await expect(page.getByLabel('Documented residence spans')).toBeVisible();
   await expect(page.getByLabel('Documented residence spans')).toContainText('Springfield');
@@ -146,23 +147,86 @@ test('compact person header places Biography above the fold on mobile and deskto
   expect(printState.panelDisplay).not.toBe('none');
   await page.emulateMedia({ media: 'screen' });
 
-  // 2. Desktop 1280x800: Biography starts at y <= 400px with two-column expanded disclosure
+  // 2. Desktop 1280x800: collapsed by default, Biography starts at y <= 280px, no duplicate Share button in header actions
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.goto('/person/abraham-lincoln-1809');
+  await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+  await expect(page.locator('.person-header-actions [data-testid="share-page-btn"]')).toBeHidden();
+  await expect(page.locator('[data-testid="topbar-share-desktop-btn"]')).toBeVisible();
+
+  const desktopCollapsedBioTop = await page.evaluate(() => {
+    const bio = document.querySelector('section[aria-label="Biography"]');
+    return bio ? Math.round(bio.getBoundingClientRect().top) : 999;
+  });
+  expect(desktopCollapsedBioTop).toBeLessThanOrEqual(280);
+
+  // Expanding disclosure on desktop reveals two-column family & residence strips
+  await toggle.click();
   await expect(toggle).toHaveAttribute('aria-expanded', 'true');
   await expect(page.getByLabel('Immediate family connections')).toBeVisible();
   await expect(page.getByLabel('Documented residence spans')).toBeVisible();
 
-  const desktopMetrics = await page.evaluate(() => {
-    const bio = document.querySelector('section[aria-label="Biography"]');
+  const desktopExpandedMetrics = await page.evaluate(() => {
     const fam = document.querySelector('[aria-label="Immediate family connections"]');
     const res = document.querySelector('[aria-label="Documented residence spans"]');
     return {
-      bioTop: bio ? Math.round(bio.getBoundingClientRect().top) : 999,
       famLeft: fam ? Math.round(fam.getBoundingClientRect().left) : 0,
       resLeft: res ? Math.round(res.getBoundingClientRect().left) : 0,
     };
   });
-  expect(desktopMetrics.bioTop).toBeLessThanOrEqual(400);
-  expect(desktopMetrics.resLeft).toBeGreaterThan(desktopMetrics.famLeft);
+  expect(desktopExpandedMetrics.resLeft).toBeGreaterThan(desktopExpandedMetrics.famLeft);
+
+  // 3. Desktop 1024x768: collapsed by default, Biography starts at or above 45% viewport height (345px)
+  await page.setViewportSize({ width: 1024, height: 768 });
+  await page.goto('/person/abraham-lincoln-1809');
+  await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+  const laptopBioTop = await page.evaluate(() => {
+    const bio = document.querySelector('section[aria-label="Biography"]');
+    return bio ? Math.round(bio.getBoundingClientRect().top) : 999;
+  });
+  expect(laptopBioTop).toBeLessThanOrEqual(345);
+});
+
+test('person profile Wall Print link opens ArchivalWallPrintModal pre-focused on person and downloads SVG with embedded WOFF2 fonts', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto('/person/abraham-lincoln-1809');
+  await expect(page.getByRole('heading', { name: 'Abraham Lincoln', exact: true })).toBeVisible();
+
+  const wallPrintBtn = page.locator('.person-header-actions').getByRole('button', { name: 'Wall Print' });
+  await expect(wallPrintBtn).toBeVisible();
+  await wallPrintBtn.click();
+
+  const dialog = page.locator('dialog[aria-modal="true"]');
+  await expect(dialog).toBeVisible();
+
+  // Focal person select is pre-selected to Abraham Lincoln
+  const focalSelect = dialog.locator('select').nth(1);
+  const selectedText = await focalSelect.evaluate((el) => {
+    const sel = el as HTMLSelectElement;
+    return sel.options[sel.selectedIndex]?.textContent ?? '';
+  });
+  expect(selectedText).toContain('Abraham Lincoln');
+
+  // Live preview SVG stays lightweight without @font-face
+  const previewHtml = await dialog.locator('[data-testid="wall-print-svg-preview"]').innerHTML();
+  expect(previewHtml).toContain('<svg');
+  expect(previewHtml).not.toContain('@font-face');
+
+  // Downloaded SVG embeds Newsreader and IBM Plex Mono WOFF2 @font-face rules
+  const [download] = await Promise.all([
+    page.waitForEvent('download'),
+    dialog.getByRole('button', { name: 'Download SVG' }).click(),
+  ]);
+  expect(download.suggestedFilename()).toMatch(/\.svg$/);
+  const dlPath = await download.path();
+  expect(dlPath).not.toBeNull();
+  if (dlPath) {
+    const svgContent = await fs.readFile(dlPath, 'utf8');
+    expect(svgContent).toContain('<defs><style>@font-face{');
+    expect(svgContent).toContain("font-family:'Newsreader'");
+    expect(svgContent).toContain("font-family:'IBM Plex Mono'");
+    expect(svgContent).toContain('data:font/woff2;base64,');
+  }
 });

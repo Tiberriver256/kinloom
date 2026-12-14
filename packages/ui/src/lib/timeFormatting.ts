@@ -8,7 +8,8 @@ import type {
 } from '@kinloom/core';
 import {
   classifyMigrationStage,
-  isPersonAliveInYear,
+  getCurrentReferenceYear,
+  getPersonAliveYearBounds,
   parseTimeYearParam,
   TIME_MAX_YEAR,
   TIME_MIN_YEAR,
@@ -304,13 +305,22 @@ export function cleanTimeActivityNote(
 
 const densityMemo = new WeakMap<ArchiveBundle, Map<string, readonly ArchiveYearDensityPoint[]>>();
 
+const MAX_ARCHIVE_DENSITY_YEAR_SPAN = 100_000;
+
 export function computeArchiveYearDensity(
   bundle: ArchiveBundle,
   minYear = TIME_MIN_YEAR,
   maxYear = TIME_MAX_YEAR
 ): readonly ArchiveYearDensityPoint[] {
+  if (!Number.isSafeInteger(minYear) || !Number.isSafeInteger(maxYear)) {
+    return [];
+  }
   const start = Math.min(minYear, maxYear);
   const end = Math.max(minYear, maxYear);
+  const spanLen = end - start + 1;
+  if (!Number.isSafeInteger(spanLen) || spanLen <= 0 || spanLen > MAX_ARCHIVE_DENSITY_YEAR_SPAN) {
+    return [];
+  }
   const cacheKey = `${start}:${end}`;
   const byRange = densityMemo.get(bundle);
   const cached = byRange?.get(cacheKey);
@@ -318,41 +328,66 @@ export function computeArchiveYearDensity(
     return cached;
   }
 
-  const eventYearsByPerson = new Map<string, number[]>();
-  const eventsByYear = new Map<number, number>();
+  const referenceYear = getCurrentReferenceYear();
+  const eventCounts = new Int32Array(spanLen);
+  const minEventYearByPerson = new Map<string, number>();
+  const maxEventYearByPerson = new Map<string, number>();
 
   for (const ev of bundle.events) {
-    if (ev.year === null || (ev.scope !== 'personal' && ev.scope !== 'family')) {
+    const evYear = ev.year;
+    if (
+      evYear === null ||
+      !Number.isSafeInteger(evYear) ||
+      (ev.scope !== 'personal' && ev.scope !== 'family')
+    ) {
       continue;
     }
-    if (ev.year >= start && ev.year <= end) {
-      eventsByYear.set(ev.year, (eventsByYear.get(ev.year) ?? 0) + 1);
+    if (evYear >= start && evYear <= end) {
+      eventCounts[evYear - start] = (eventCounts[evYear - start] ?? 0) + 1;
     }
     for (const pt of ev.participants) {
-      const list = eventYearsByPerson.get(pt.person_id);
-      if (list) {
-        list.push(ev.year);
-      } else {
-        eventYearsByPerson.set(pt.person_id, [ev.year]);
+      const pid = pt.person_id;
+      const prevMin = minEventYearByPerson.get(pid);
+      if (prevMin === undefined || evYear < prevMin) {
+        minEventYearByPerson.set(pid, evYear);
+      }
+      const prevMax = maxEventYearByPerson.get(pid);
+      if (prevMax === undefined || evYear > prevMax) {
+        maxEventYearByPerson.set(pid, evYear);
       }
     }
   }
 
-  const eligiblePeople = bundle.people.filter((p) => !(p.is_living && p.full_name === 'Living'));
-  const points: ArchiveYearDensityPoint[] = [];
-
-  for (let year = start; year <= end; year += 1) {
-    let aliveCount = 0;
-    for (const person of eligiblePeople) {
-      if (isPersonAliveInYear(person, year, eventYearsByPerson.get(person.id))) {
-        aliveCount += 1;
-      }
+  const aliveDiff = new Int32Array(spanLen + 1);
+  for (const person of bundle.people) {
+    if (person.is_living && person.full_name === 'Living') {
+      continue;
     }
-    points.push({
-      year,
-      aliveCount,
-      eventCount: eventsByYear.get(year) ?? 0,
-    });
+    const isUndated = person.birth_year === null && person.death_year === null;
+    const minEventYear = isUndated ? (minEventYearByPerson.get(person.id) ?? null) : null;
+    const maxEventYear = isUndated ? (maxEventYearByPerson.get(person.id) ?? null) : null;
+    const bounds = getPersonAliveYearBounds(person, minEventYear, maxEventYear, referenceYear);
+    if (!bounds) {
+      continue;
+    }
+    const lo = Math.max(start, bounds[0]);
+    const hi = Math.min(end, bounds[1]);
+    if (lo > hi) {
+      continue;
+    }
+    aliveDiff[lo - start] = (aliveDiff[lo - start] ?? 0) + 1;
+    aliveDiff[hi - start + 1] = (aliveDiff[hi - start + 1] ?? 0) - 1;
+  }
+
+  const points: ArchiveYearDensityPoint[] = new Array<ArchiveYearDensityPoint>(spanLen);
+  let runningAlive = 0;
+  for (let i = 0; i < spanLen; i += 1) {
+    runningAlive += aliveDiff[i] ?? 0;
+    points[i] = {
+      year: start + i,
+      aliveCount: runningAlive,
+      eventCount: eventCounts[i] ?? 0,
+    };
   }
 
   if (byRange) {

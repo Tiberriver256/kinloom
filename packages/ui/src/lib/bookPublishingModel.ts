@@ -1,3 +1,5 @@
+import { type FieldErrorMap, getFirstFieldError, type MutableFieldErrorMap } from './formValidation.js';
+
 export const BOOK_PUBLISHING_SERVER_PLUGIN_ID = 'kinloom-book-publishing';
 
 export const UI_BOOK_TRIM_PRESETS = [
@@ -326,26 +328,41 @@ export function formatBookJobStatusLabel(status: string): string {
   }
 }
 
-export function validateUiShippingAddress(address: UiBookShippingAddress): string | null {
+export type UiBookShippingFieldKey =
+  | 'recipientName'
+  | 'street1'
+  | 'city'
+  | 'postalCode'
+  | 'countryCode'
+  | 'phoneNumber';
+
+export function validateUiShippingAddressFields(
+  address: UiBookShippingAddress
+): FieldErrorMap<UiBookShippingFieldKey> {
+  const errors: MutableFieldErrorMap<UiBookShippingFieldKey> = {};
   if (!address.name.trim()) {
-    return 'Recipient name is required.';
+    errors.recipientName = 'Recipient name is required.';
   }
   if (!address.street1.trim()) {
-    return 'Street address is required.';
+    errors.street1 = 'Street address is required.';
   }
   if (!address.city.trim()) {
-    return 'City is required.';
+    errors.city = 'City is required.';
   }
   if (!/^[A-Za-z]{2}$/.test(address.countryCode.trim())) {
-    return 'Country must be a 2-letter ISO code (for example, US).';
+    errors.countryCode = 'Country must be a 2-letter ISO code (for example, US).';
   }
   if (!address.postalCode.trim()) {
-    return 'Postal code is required.';
+    errors.postalCode = 'Postal code is required.';
   }
   if (address.phoneNumber.trim().length < 5) {
-    return 'Phone number is required for carrier delivery.';
+    errors.phoneNumber = 'Phone number is required for carrier delivery.';
   }
-  return null;
+  return errors;
+}
+
+export function validateUiShippingAddress(address: UiBookShippingAddress): string | null {
+  return getFirstFieldError(validateUiShippingAddressFields(address));
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

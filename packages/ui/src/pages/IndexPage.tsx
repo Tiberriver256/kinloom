@@ -41,6 +41,10 @@ const LazySubscribeCalendarModal = lazyImport(async () => {
   const module = await import('../components/SubscribeCalendarModal.js');
   return { default: module.SubscribeCalendarModal };
 });
+const LazySignInModal = lazyImport(async () => {
+  const module = await import('../components/wiki/SignInModal.js');
+  return { default: module.SignInModal };
+});
 
 const IndexErrorBanner: React.FC<{ readonly error: string; readonly onRetry: () => void }> = ({
   error,
@@ -79,7 +83,15 @@ const IndexArchiveUtilityBar: React.FC<{
   readonly exportStatus: string;
   readonly onExport: () => void;
   readonly onOpenCalendar?: (() => void) | undefined;
-}> = ({ filteredCount, publicCount, exportStatus, onExport, onOpenCalendar }) => (
+  readonly supportsCalendarFeeds?: boolean | undefined;
+}> = ({
+  filteredCount,
+  publicCount,
+  exportStatus,
+  onExport,
+  onOpenCalendar,
+  supportsCalendarFeeds = false,
+}) => (
   <>
     <div className={cx(indexStyles, 'index-archive-utility-bar')}>
       <span className={cx(indexStyles, 'index-archive-utility-summary')}>
@@ -92,9 +104,13 @@ const IndexArchiveUtilityBar: React.FC<{
             className={cx(atomStyles, 'ink-link-btn')}
             data-testid="index-subscribe-calendar-btn"
             onClick={onOpenCalendar}
-            title="Subscribe to recurring family birthdays, anniversaries, and memorials in your calendar app"
+            title={
+              supportsCalendarFeeds
+                ? 'Subscribe to recurring family birthdays, anniversaries, and memorials in your calendar app'
+                : 'Export recurring family birthdays, anniversaries, and memorials as an .ics calendar file'
+            }
           >
-            Subscribe to Calendar
+            {supportsCalendarFeeds ? 'Subscribe to Calendar' : 'Export Calendar (.ics)'}
           </button>
         )}
         <button
@@ -120,9 +136,47 @@ function isIndexOnboardingChecklistVisible(onboarding: OnboardingContextValue | 
   return Boolean(
     onboarding &&
       (onboarding.role === 'viewer' || onboarding.role === 'editor') &&
-      onboarding.state.checklist_visibility !== 'dismissed'
+      onboarding.state.checklist_visibility === 'open'
   );
 }
+
+const IndexPageModals: React.FC<{
+  readonly canEdit: boolean;
+  readonly createOpen: boolean;
+  readonly calendarOpen: boolean;
+  readonly signInOpen: boolean;
+  readonly inviteLabel: string | undefined;
+  readonly onCloseCreate: () => void;
+  readonly onCloseCalendar: () => void;
+  readonly onCloseSignIn: () => void;
+}> = ({
+  canEdit,
+  createOpen,
+  calendarOpen,
+  signInOpen,
+  inviteLabel,
+  onCloseCreate,
+  onCloseCalendar,
+  onCloseSignIn,
+}) => (
+  <>
+    {canEdit && createOpen && (
+      <Suspense fallback={null}>
+        <LazyCreateEntityModal open={createOpen} onClose={onCloseCreate} />
+      </Suspense>
+    )}
+    {calendarOpen && (
+      <Suspense fallback={null}>
+        <LazySubscribeCalendarModal open={calendarOpen} onClose={onCloseCalendar} />
+      </Suspense>
+    )}
+    {signInOpen && (
+      <Suspense fallback={null}>
+        <LazySignInModal open={signInOpen} inviteLabel={inviteLabel} onClose={onCloseSignIn} />
+      </Suspense>
+    )}
+  </>
+);
 
 export const IndexPage: React.FC = () => {
   const {
@@ -131,6 +185,7 @@ export const IndexPage: React.FC = () => {
     bundle,
     placesById,
     sourcesById,
+    session,
     capabilities,
     dataSource,
     loading,
@@ -162,6 +217,7 @@ export const IndexPage: React.FC = () => {
   }, []);
   const [createOpen, setCreateOpen] = useState<boolean>(false);
   const [calendarOpen, setCalendarOpen] = useState<boolean>(false);
+  const [signInOpen, setSignInOpen] = useState<boolean>(false);
   const [mobileFiltersOpen, setMobileFiltersOpen] = useState<boolean>(false);
   const [expandedSectionIds, setExpandedSectionIds] = useState<ReadonlySet<string>>(() => new Set());
   const [livingExpanded, setLivingExpanded] = useState<boolean>(false);
@@ -287,7 +343,12 @@ export const IndexPage: React.FC = () => {
         <PluginSlot name="indexHero" />
         {isIndexOnboardingChecklistVisible(onboarding) && (
           <Suspense fallback={null}>
-            <LazyOnboardingChecklistCard surface="index" />
+            <LazyOnboardingChecklistCard
+              surface="index"
+              onRequestSignIn={() => {
+                setSignInOpen(true);
+              }}
+            />
           </Suspense>
         )}
 
@@ -361,39 +422,34 @@ export const IndexPage: React.FC = () => {
               publicCount={model.publicPeople.length}
               exportStatus={exportStatus}
               onExport={handleExportFilteredGedcom}
-              onOpenCalendar={
-                dataSource.getCalendarToken
-                  ? () => {
-                      setCalendarOpen(true);
-                    }
-                  : undefined
-              }
+              supportsCalendarFeeds={Boolean(dataSource.getCalendarToken)}
+              onOpenCalendar={() => {
+                setCalendarOpen(true);
+              }}
             />
           </>
         ) : (
           !loading && <PluginSlot name="indexWidgets" />
         )}
       </main>
-      {capabilities.canEdit && createOpen && (
-        <Suspense fallback={null}>
-          <LazyCreateEntityModal
-            open={createOpen}
-            onClose={() => {
-              setCreateOpen(false);
-            }}
-          />
-        </Suspense>
-      )}
-      {calendarOpen && (
-        <Suspense fallback={null}>
-          <LazySubscribeCalendarModal
-            open={calendarOpen}
-            onClose={() => {
-              setCalendarOpen(false);
-            }}
-          />
-        </Suspense>
-      )}
+      <IndexPageModals
+        canEdit={capabilities.canEdit}
+        createOpen={createOpen}
+        calendarOpen={calendarOpen}
+        signInOpen={signInOpen}
+        inviteLabel={
+          session?.principal_kind === 'invite_viewer' ? (session.inviteLabel ?? undefined) : undefined
+        }
+        onCloseCreate={() => {
+          setCreateOpen(false);
+        }}
+        onCloseCalendar={() => {
+          setCalendarOpen(false);
+        }}
+        onCloseSignIn={() => {
+          setSignInOpen(false);
+        }}
+      />
       <KinloomFooter />
     </div>
   );

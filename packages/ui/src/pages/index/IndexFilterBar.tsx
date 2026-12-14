@@ -3,6 +3,7 @@ import { useEffect, useId, useRef } from 'react';
 import { useDialogFocusTrap } from '../../hooks/useDialogFocusTrap.js';
 import { cx, joinClasses } from '../../lib/cx.js';
 import type { PeopleDirectoryModel, PeopleDirectoryView } from '../../lib/peopleDirectoryModel.js';
+import { normalizeFamilyPrefix } from '../../lib/vocabulary.js';
 import controlStyles from '../../styles/Controls.module.css';
 import indexStyles from '../IndexPage.module.css';
 
@@ -384,7 +385,12 @@ export const IndexFilterBar: React.FC<IndexFilterBarProps> = ({
                   onQueryChange(e.target.value);
                 }}
                 onBlur={onQueryTrim}
-                aria-label={`Filter ${familyName} people by name or place`}
+                aria-label={(() => {
+                  const familyPrefix = normalizeFamilyPrefix(familyName);
+                  return familyPrefix
+                    ? `Filter ${familyPrefix} people by name or place`
+                    : 'Filter people by name or place';
+                })()}
               />
               {query.length > 0 && (
                 <button

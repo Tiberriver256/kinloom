@@ -37,6 +37,7 @@ const QUANTIZE_STEP_RATIO = 0.25;
 const MIN_QUANTIZE_STEP_X = 120;
 const MIN_QUANTIZE_STEP_Y = 90;
 const MAX_OVERSIZED_BUFFER_RATIO = 3;
+const OVERSIZED_HYSTERESIS_FACTOR = 1.5;
 const TOUCH_TARGET_PADDING = 14;
 
 export function computeVisibleGraphRect(snapshot: TreeViewportSnapshot): DiagramBounds {
@@ -93,7 +94,19 @@ export function shouldUpdateCullRect(current: DiagramBounds | null, snapshot: Tr
 
   const currentW = current.maxX - current.minX;
   const currentH = current.maxY - current.minY;
-  return currentW > viewW * MAX_OVERSIZED_BUFFER_RATIO || currentH > viewH * MAX_OVERSIZED_BUFFER_RATIO;
+  const padX = Math.max(MIN_OVERSCAN_X, viewW * OVERSCAN_RATIO);
+  const padY = Math.max(MIN_OVERSCAN_Y, viewH * OVERSCAN_RATIO);
+  const stepX = Math.max(MIN_QUANTIZE_STEP_X, Math.round(viewW * QUANTIZE_STEP_RATIO));
+  const stepY = Math.max(MIN_QUANTIZE_STEP_Y, Math.round(viewH * QUANTIZE_STEP_RATIO));
+  const maxAllowedW = Math.max(
+    viewW * MAX_OVERSIZED_BUFFER_RATIO,
+    (viewW + 2 * padX + 2 * stepX) * OVERSIZED_HYSTERESIS_FACTOR
+  );
+  const maxAllowedH = Math.max(
+    viewH * MAX_OVERSIZED_BUFFER_RATIO,
+    (viewH + 2 * padY + 2 * stepY) * OVERSIZED_HYSTERESIS_FACTOR
+  );
+  return currentW > maxAllowedW || currentH > maxAllowedH;
 }
 
 export function rectsIntersect(a: DiagramBounds, b: DiagramBounds): boolean {

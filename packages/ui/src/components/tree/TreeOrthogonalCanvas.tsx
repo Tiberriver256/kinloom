@@ -15,9 +15,11 @@ import { resolvePersonPortraitUrl } from '../../lib/personPortrait.js';
 import { fitTreeCardNameToWidth } from '../../lib/treeNodeDisplay.js';
 import { formatTreeLabelWithSuffix, KINLOOM_VOCABULARY } from '../../lib/vocabulary.js';
 import { initialsOf, resolveAssetUrl } from '../Atoms.js';
+import { SvgFocusRing } from './SvgFocusRing.js';
+import { isKeyboardFocusVisible } from './safeViewportFocus.js';
 import treeCanvasStyles from './TreeCanvas.module.css';
 import { GenBandsLayer, HangingRailItem, OrthogonalBusItem } from './TreeEdgesLayer.js';
-import { DiagramNodeCard, SiblingToggleItem } from './TreeNodesLayer.js';
+import { type DiagramFocusRect, DiagramNodeCard, SiblingToggleItem } from './TreeNodesLayer.js';
 import {
   buildLayoutSpatialIndex,
   computeQuantizedCullRect,
@@ -240,20 +242,42 @@ function useCulledDiagramLayers(params: {
   );
 
   const focusedPersonId = focusedTarget?.kind === 'person' ? focusedTarget.id : null;
-  const visibleNodes = useMemo(
-    () =>
-      cullRect
-        ? preparedNodes.filter((prepared, idx) => {
-            const pid = prepared.node.person.id;
-            if (pid === selectedPersonId || pid === anchorPersonId || pid === focusedPersonId) {
-              return true;
-            }
-            const bounds = spatialIndex.nodeBounds[idx];
-            return bounds ? rectsIntersect(bounds, cullRect) : true;
-          })
-        : preparedNodes,
-    [preparedNodes, spatialIndex.nodeBounds, cullRect, selectedPersonId, anchorPersonId, focusedPersonId]
-  );
+  const visibleNodes = useMemo(() => {
+    if (!cullRect) {
+      return preparedNodes;
+    }
+    const focusedIndex = focusedPersonId
+      ? preparedNodes.findIndex((prepared) => prepared.node.person.id === focusedPersonId)
+      : -1;
+    const pinnedNeighborIds = new Set<string>();
+    if (focusedIndex >= 0) {
+      const prevNode = preparedNodes[focusedIndex - 1];
+      const nextNode = preparedNodes[focusedIndex + 1];
+      if (prevNode) {
+        pinnedNeighborIds.add(prevNode.node.person.id);
+      }
+      if (nextNode) {
+        pinnedNeighborIds.add(nextNode.node.person.id);
+      }
+    }
+    const filtered = preparedNodes.filter((prepared, idx) => {
+      const pid = prepared.node.person.id;
+      if (
+        pid === selectedPersonId ||
+        pid === anchorPersonId ||
+        pid === focusedPersonId ||
+        pinnedNeighborIds.has(pid)
+      ) {
+        return true;
+      }
+      const bounds = spatialIndex.nodeBounds[idx];
+      return bounds ? rectsIntersect(bounds, cullRect) : true;
+    });
+    if (filtered.length === 0 && preparedNodes.length > 0 && preparedNodes[0]) {
+      return [preparedNodes[0]];
+    }
+    return filtered;
+  }, [preparedNodes, spatialIndex.nodeBounds, cullRect, selectedPersonId, anchorPersonId, focusedPersonId]);
 
   return {
     visibleBuses,
@@ -271,15 +295,17 @@ function areCanvasEarlyLossStripsEqual(
     readonly selectedPersonId: string | null;
     readonly highlightedIds: ReadonlySet<string> | null;
     readonly onSelect: (person: Person, fromKeyboard: boolean) => void;
+    readonly onFocusRect?: ((rect: DiagramFocusRect) => void) | undefined;
   },
   next: {
     readonly strip: DiagramEarlyLossStrip;
     readonly selectedPersonId: string | null;
     readonly highlightedIds: ReadonlySet<string> | null;
     readonly onSelect: (person: Person, fromKeyboard: boolean) => void;
+    readonly onFocusRect?: ((rect: DiagramFocusRect) => void) | undefined;
   }
 ): boolean {
-  if (prev.strip !== next.strip || prev.onSelect !== next.onSelect) {
+  if (prev.strip !== next.strip || prev.onSelect !== next.onSelect || prev.onFocusRect !== next.onFocusRect) {
     return false;
   }
   const prevParentLit = Boolean(
@@ -308,7 +334,8 @@ const CanvasEarlyLossStrip: React.FC<{
   readonly selectedPersonId: string | null;
   readonly highlightedIds: ReadonlySet<string> | null;
   readonly onSelect: (person: Person, fromKeyboard: boolean) => void;
-}> = React.memo(({ strip, selectedPersonId, highlightedIds, onSelect }) => {
+  readonly onFocusRect?: ((rect: DiagramFocusRect) => void) | undefined;
+}> = React.memo(({ strip, selectedPersonId, highlightedIds, onSelect, onFocusRect }) => {
   const anyLit = Boolean(
     highlightedIds &&
       (strip.parentIds.some((pid) => highlightedIds.has(pid)) ||
@@ -384,6 +411,11 @@ const CanvasEarlyLossStrip: React.FC<{
             )}
             aria-pressed={isSelected}
             transform={`translate(${chip.x}, ${chip.y})`}
+            onFocus={(e) => {
+              if (isKeyboardFocusVisible(e.currentTarget)) {
+                onFocusRect?.({ x: chip.x, y: chip.y, width: chip.width, height: chip.height });
+              }
+            }}
             onClick={(e) => {
               e.stopPropagation();
               onSelect(chip.person, false);
@@ -421,6 +453,7 @@ const CanvasEarlyLossStrip: React.FC<{
               stroke={isSelected || isLit ? 'var(--accent-primary)' : 'var(--border-control)'}
               strokeWidth={isSelected ? 1.8 : 1}
             />
+            <SvgFocusRing shape="rect" x={0} y={0} width={chip.width} height={chip.height} rx={3} />
             <g clipPath={`url(#${chipClipId})`}>
               <text
                 x={7}
@@ -514,6 +547,7 @@ export interface TreeOrthogonalCanvasProps {
   readonly baseUrl: string;
   readonly onSelectPerson: (person: Person, fromKeyboard: boolean) => void;
   readonly onToggleUnionSiblings: (unionId: string) => void;
+  readonly onFocusRect?: ((rect: DiagramFocusRect) => void) | undefined;
   readonly getViewportSnapshot?: () => TreeViewportSnapshot;
   readonly subscribeTransform?: (listener: (snapshot: TreeViewportSnapshot) => void) => () => void;
 }
@@ -530,6 +564,7 @@ export const TreeOrthogonalCanvas: React.FC<TreeOrthogonalCanvasProps> = React.m
     baseUrl,
     onSelectPerson,
     onToggleUnionSiblings,
+    onFocusRect,
     getViewportSnapshot,
     subscribeTransform,
   }) => {
@@ -678,6 +713,7 @@ export const TreeOrthogonalCanvas: React.FC<TreeOrthogonalCanvasProps> = React.m
               selectedPersonId={selectedPersonId}
               highlightedIds={highlightedIds}
               onSelect={onSelectPerson}
+              onFocusRect={onFocusRect}
             />
           ))}
         </g>
@@ -689,6 +725,7 @@ export const TreeOrthogonalCanvas: React.FC<TreeOrthogonalCanvasProps> = React.m
               toggle={toggle}
               isLit={Boolean(highlightedUnionIds?.has(toggle.unionId))}
               onToggle={onToggleUnionSiblings}
+              onFocusRect={onFocusRect}
             />
           ))}
         </g>
@@ -726,6 +763,7 @@ export const TreeOrthogonalCanvas: React.FC<TreeOrthogonalCanvasProps> = React.m
                 sharedCardClipId={prepared.cardClipId}
                 sharedAvatarClipId={SHARED_AVATAR_CLIP_ID}
                 onSelect={onSelectPerson}
+                onFocusRect={onFocusRect}
               />
             );
           })}

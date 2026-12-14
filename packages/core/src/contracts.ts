@@ -6,6 +6,7 @@ import type {
   Clock,
   CommitMutationsResult,
   EntityLookupKey,
+  EntitySlugLookupKey,
   InviteRecord,
   MagicLinkRecord,
   RevisionAuthor,
@@ -66,7 +67,9 @@ export {
   type Clock,
   type CommitMutationsResult,
   type EntityLookupKey,
+  type EntitySlugLookupKey,
   entityLookupCompositeKey,
+  entitySlugLookupCompositeKey,
   type InviteRecord,
   type MagicLinkRecord,
   type OptimisticConflictError,
@@ -76,6 +79,7 @@ export {
   type RevisionId,
   type RevisionQuery,
   type Sha256Hex,
+  type SlugLookupEntityType,
   type StoredEntityRecord,
   type StoredEntityRow,
   type StoredKinshipRow,
@@ -96,10 +100,14 @@ export {
   type EntityWriteInput,
   type GeneratedPronunciationAudioResult,
   type GeneratePronunciationAudioInput,
+  type InvitePreviewDestination,
+  type InvitePreviewDestinationKind,
   type InvitePreviewResponse,
   type InvitePreviewStatus,
   isArchiveApiError,
+  type OgPreviewKeyResponse,
   type PersonalShareInviteResponse,
+  type PodcastTokenResponse,
   type PronunciationLexicon,
   type PublicAgentTokenRecord,
   type UpsertPronunciationTermResult,
@@ -129,12 +137,31 @@ export interface EntityReadStore {
     entityType: 'person' | 'place' | 'narrative',
     slugOrId: string
   ): Promise<StoredEntityRow | null>;
+  /**
+   * Batch-resolves active (non-deleted) entities by slug or entity ID, returning raw stored rows
+   * keyed by `entitySlugLookupCompositeKey(key.entityType, key.slugOrId)` (unfiltered for living-person
+   * privacy; callers must apply living-person redaction).
+   */
+  getEntitiesBySlugsBatch?(
+    keys: readonly EntitySlugLookupKey[]
+  ): Promise<Map<string, StoredEntityRow | null>>;
   getEntitiesBatch?(keys: readonly EntityLookupKey[]): Promise<Map<string, StoredEntityRecord | null>>;
   prefetchWriteContext?(
     keys: readonly EntityLookupKey[],
     options?: { readonly checkBatchId?: BatchId }
   ): Promise<PrefetchedWriteContext>;
   getLivingPersonIds(): Promise<ReadonlySet<string>>;
+  /**
+   * Returns `true` when `mediaUrl` (normalized across `/media/<key>`, `media/<key>`, bare `<key>`,
+   * and `/sources/<key>` / `sources/<key>`) is referenced by any active or soft-deleted `media`
+   * entity, active or historical `person.portrait_url` / `thumb_url`, or media-linked event
+   * participant belonging to a currently living person.
+   *
+   * Implementations that support single-round-trip privacy checks may combine living-person
+   * resolution and indexed media URL lookup in one storage batch. Always fails closed on
+   * malformed `media` payloads.
+   */
+  isMediaUrlLinkedToLiving?(mediaUrl: string): Promise<boolean>;
   /**
    * Returns `true` when `mediaUrl` (normalized across `/media/<key>`, `media/<key>`, bare `<key>`,
    * and `/sources/<key>` / `sources/<key>`) is referenced by any active or soft-deleted `media`
@@ -208,6 +235,7 @@ export interface AccessControlStore {
   deleteUser(email: string): Promise<boolean>;
   touchUserLogin(email: string, atIso: string): Promise<void>;
   bumpUserCalendarTokenNonce?(email: string): Promise<number | null>;
+  bumpUserPodcastTokenNonce?(email: string): Promise<number | null>;
 
   getInvite(token: string): Promise<InviteRecord | null>;
   listInvites(): Promise<readonly InviteRecord[]>;
@@ -307,6 +335,7 @@ export interface TransactionalEmailMessage {
 
 export interface EmailSender {
   readonly adapterKind?: string;
+  readonly configured?: boolean;
   sendMagicLink(params: {
     toEmail: string;
     siteTitle: string;

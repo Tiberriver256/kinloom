@@ -15,7 +15,6 @@ import atomStyles from '../components/Atoms.module.css';
 import { EvidenceLegendPanel, EvidenceLegendTrigger } from '../components/EvidenceLegend.js';
 import { ExplorerTopBar } from '../components/ExplorerTopBar.js';
 import { KinloomFooter } from '../components/KinloomFooter.js';
-import { SharePageButton } from '../components/SharePageButton.js';
 import { useArchiveData } from '../context/ArchiveDataContext.js';
 import { useOptionalOnboarding } from '../context/OnboardingContext.js';
 import { cx, joinClasses } from '../lib/cx.js';
@@ -92,10 +91,6 @@ const TimePageHeader: React.FC<TimePageHeaderProps> = ({
                 }}
               />
             </div>
-            <SharePageButton
-              pageTitle={`Historical Snapshot ${activeYear}`}
-              className={joinClasses(cx(controlStyles, 'pill-btn'), 'print-hide')}
-            />
           </div>
         </div>
       </header>

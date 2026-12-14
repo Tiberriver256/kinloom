@@ -168,45 +168,57 @@ export const SearchResultsSplitPane: React.FC<{
         aria-label="Search results"
         className={cx(searchModalStyles, 'global-search-groups')}
       >
-        {grouped.map((group) => (
-          <div key={group.kind} className={cx(searchModalStyles, 'global-search-group')}>
-            <div className={cx(searchModalStyles, 'global-search-group-title')}>
-              {SEARCH_KIND_LABELS[group.kind]} ({group.items.length})
-            </div>
-            {group.items.map((item) => {
-              const flatIdx = results.indexOf(item);
-              const isActive = flatIdx === activeIdx;
-              return (
-                <button
-                  key={item.id}
-                  id={`${listboxId}-option-${flatIdx}`}
-                  role="option"
-                  aria-selected={isActive}
-                  type="button"
-                  className={cx(searchModalStyles, `global-search-item ${isActive ? 'active' : ''}`)}
-                  onMouseEnter={() => {
-                    onHoverIndex(flatIdx);
-                  }}
-                  onClick={() => {
-                    onActivateResult(item);
-                  }}
-                >
-                  <div className={cx(searchModalStyles, 'global-search-item-title')}>
-                    {renderHighlightedText(item.title, query, markClass)}
-                  </div>
-                  <div className={cx(searchModalStyles, 'global-search-item-sub')}>
-                    {renderHighlightedText(item.subtitle, query, markClass)}
-                  </div>
-                  {item.snippet && (
-                    <div className={cx(searchModalStyles, 'global-search-item-snippet')}>
-                      {renderHighlightedText(item.snippet, query, markClass)}
+        {grouped.map((group) => {
+          const groupTitleId = `${listboxId}-group-${group.kind}`;
+          return (
+            <div
+              key={group.kind}
+              role="group"
+              aria-labelledby={groupTitleId}
+              className={cx(searchModalStyles, 'global-search-group')}
+            >
+              <div
+                id={groupTitleId}
+                role="presentation"
+                className={cx(searchModalStyles, 'global-search-group-title')}
+              >
+                {SEARCH_KIND_LABELS[group.kind]} ({group.items.length})
+              </div>
+              {group.items.map((item) => {
+                const flatIdx = results.indexOf(item);
+                const isActive = flatIdx === activeIdx;
+                return (
+                  <button
+                    key={item.id}
+                    id={`${listboxId}-option-${flatIdx}`}
+                    role="option"
+                    aria-selected={isActive}
+                    type="button"
+                    className={cx(searchModalStyles, `global-search-item ${isActive ? 'active' : ''}`)}
+                    onMouseEnter={() => {
+                      onHoverIndex(flatIdx);
+                    }}
+                    onClick={() => {
+                      onActivateResult(item);
+                    }}
+                  >
+                    <div className={cx(searchModalStyles, 'global-search-item-title')}>
+                      {renderHighlightedText(item.title, query, markClass)}
                     </div>
-                  )}
-                </button>
-              );
-            })}
-          </div>
-        ))}
+                    <div className={cx(searchModalStyles, 'global-search-item-sub')}>
+                      {renderHighlightedText(item.subtitle, query, markClass)}
+                    </div>
+                    {item.snippet && (
+                      <div className={cx(searchModalStyles, 'global-search-item-snippet')}>
+                        {renderHighlightedText(item.snippet, query, markClass)}
+                      </div>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          );
+        })}
       </div>
 
       {previewSlip && (

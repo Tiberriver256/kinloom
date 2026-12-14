@@ -1,6 +1,7 @@
 site:
   id: kinloom-family-archive
   title: Kinloom Family Archive
+  description: A living family history archive of stories, places, photographs, and original records.
   familyName: Family
   accentColor: "#7A4612"
 privacy:

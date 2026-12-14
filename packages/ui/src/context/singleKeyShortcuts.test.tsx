@@ -293,6 +293,7 @@ const TreeHarness: React.FC<{
     })),
     clampTransform: vi.fn((t) => t),
     animateToTransform,
+    ensureDiagramRectInSafeViewport: vi.fn(() => false),
     startInertia: vi.fn(),
     computeFitTransform: vi.fn(() => ({ zoom: 1, pan: { x: 0, y: 0 } })),
     computeInitialTransform: vi.fn(() => ({ zoom: 1, pan: { x: 0, y: 0 } })),

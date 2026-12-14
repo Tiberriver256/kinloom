@@ -7,6 +7,7 @@ export const demoSiteConfig: KinloomSiteConfig = {
     "familyName": "Lincoln & Todd Family",
     "gedcomSourceName": "LINCOLN_TODD_DEMO",
     "description": "Public-domain ten-generation archive (1622–1985) tracing the Lincoln, Hanks, Todd, and Harlan lines from Hingham, Norfolk, and County Longford to Springfield, Washington, D.C., and Manchester, Vermont. Grounded in original National Archives (NARA) and Library of Congress records.",
+    "canonicalUrl": "https://tiberriver256.github.io/kinloom",
     "footerCredit": "Built with Kinloom"
   },
   "theme": {

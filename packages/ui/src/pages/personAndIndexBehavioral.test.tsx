@@ -869,5 +869,173 @@ describe('Issue #109 PersonProfileHeader badge consolidation, quiet living child
     // PersonPage header renders the resolved archival portrait img (matching /tree) instead of monogram-only fallback
     const portraitImg = header.querySelector<HTMLImageElement>('img[alt="Archival portrait of Clara Alder"]');
     expect(portraitImg).not.toBeNull();
+
+    // Deceased person profile displays Wall Print action and opens ArchivalWallPrintModal pre-focused on Clara
+    const wallPrintBtn = [...header.querySelectorAll<HTMLButtonElement>('button')].find(
+      (b) => b.textContent?.trim() === 'Wall Print'
+    );
+    expect(wallPrintBtn).toBeDefined();
+    act(() => {
+      wallPrintBtn?.click();
+    });
+    await act(async () => {
+      const deadline = Date.now() + 2000;
+      while (Date.now() < deadline && !personEl.querySelector('dialog')) {
+        await new Promise((resolve) => setTimeout(resolve, 15));
+      }
+    });
+    const modal = personEl.querySelector('dialog');
+    expect(modal).not.toBeNull();
+    const focalSelect = modal?.querySelectorAll<HTMLSelectElement>('select')[1];
+    expect(focalSelect?.value).toBe('p_parent_109');
+
+    // Living person profile hides the Wall Print action
+    const livingEl = mountEl(
+      <MemoryRouter initialEntries={['/person/david-alder']}>
+        <ArchiveProvider siteConfig={SITE_CONFIG} initialBundle={bundle}>
+          <Routes>
+            <Route path="/person/:slug" element={<PersonPage />} />
+          </Routes>
+        </ArchiveProvider>
+      </MemoryRouter>
+    );
+    await flushUi();
+    const livingHeader = must(livingEl.querySelector('header.person-header') ?? undefined, 'living header');
+    const livingWallPrintBtn = [...livingHeader.querySelectorAll<HTMLButtonElement>('button')].find(
+      (b) => b.textContent?.trim() === 'Wall Print'
+    );
+    expect(livingWallPrintBtn).toBeUndefined();
+
+    // Redacted living placeholder also hides the Wall Print action
+    const { bundle: publicBundle } = compileArchive({
+      siteConfig: SITE_CONFIG,
+      mode: 'public',
+      places: [],
+      people: [
+        {
+          id: 'p_redacted_109',
+          slug: 'living-person',
+          full_name: 'David Alder',
+          given_name: 'David',
+          surname: 'Alder',
+          alt_names: [],
+          sex: 'M',
+          is_living: true,
+          lineage_group: 'descendant',
+          branch: 'main',
+          birth_edtf: '1950',
+          death_edtf: '',
+          portrait_url: null,
+        },
+      ],
+      events: [],
+      sources: [],
+      kinship: [],
+      media: [],
+      narratives: [],
+    });
+    const redactedSlug = publicBundle.people[0]?.slug ?? 'living-person';
+    const redactedEl = mountEl(
+      <MemoryRouter initialEntries={[`/person/${redactedSlug}`]}>
+        <ArchiveProvider siteConfig={SITE_CONFIG} initialBundle={publicBundle}>
+          <Routes>
+            <Route path="/person/:slug" element={<PersonPage />} />
+          </Routes>
+        </ArchiveProvider>
+      </MemoryRouter>
+    );
+    await flushUi();
+    const redactedHeader = must(
+      redactedEl.querySelector('header.person-header') ?? undefined,
+      'redacted header'
+    );
+    const redactedWallPrintBtn = [...redactedHeader.querySelectorAll<HTMLButtonElement>('button')].find(
+      (b) => b.textContent?.trim() === 'Wall Print'
+    );
+    expect(redactedWallPrintBtn).toBeUndefined();
+  });
+
+  it('collapses Family & Residences by default, preserves per-person toggle state, merges header utility row, and marks inline Share mobile-only when topbar share is available', async () => {
+    const { bundle } = compileArchive({
+      siteConfig: SITE_CONFIG,
+      mode: 'public',
+      people: [
+        {
+          id: 'p_alpha',
+          slug: 'clara-alder',
+          full_name: 'Clara Alder',
+          given_name: 'Clara',
+          surname: 'Alder',
+          alt_names: [],
+          sex: 'F',
+          is_living: false,
+          lineage_group: 'ancestor',
+          birth_edtf: '1880',
+          death_edtf: '1960',
+          portrait_url: null,
+        },
+        {
+          id: 'p_beta',
+          slug: 'arthur-alder',
+          full_name: 'Arthur Alder',
+          given_name: 'Arthur',
+          surname: 'Alder',
+          alt_names: [],
+          sex: 'M',
+          is_living: false,
+          lineage_group: 'ancestor',
+          birth_edtf: '1905',
+          death_edtf: '1982',
+          portrait_url: null,
+        },
+      ],
+      places: [],
+      events: [],
+      sources: [],
+      kinship: [{ from: 'p_alpha', to: 'p_beta', relation: 'parent' }],
+      media: [],
+      narratives: [],
+    });
+
+    const view = mountEl(
+      <MemoryRouter initialEntries={['/person/clara-alder']}>
+        <ArchiveProvider siteConfig={SITE_CONFIG} initialBundle={bundle}>
+          <Routes>
+            <Route path="/person/:slug" element={<PersonPage />} />
+          </Routes>
+        </ArchiveProvider>
+      </MemoryRouter>
+    );
+    await flushUi();
+
+    const utilityRow = view.querySelector('.person-header-utility-row');
+    expect(utilityRow).not.toBeNull();
+    expect(utilityRow?.querySelector('nav[aria-label="Breadcrumb"]')).not.toBeNull();
+    expect(utilityRow?.querySelector('.person-header-actions')).not.toBeNull();
+
+    const inlineShare = utilityRow?.querySelector('[data-testid="share-page-btn"]');
+    expect(inlineShare).not.toBeNull();
+    expect(inlineShare?.className).toContain('person-header-share-mobile-only');
+
+    const toggle = view.querySelector<HTMLButtonElement>('.person-family-disclosure-toggle');
+    const panel = view.querySelector<HTMLElement>('.person-family-disclosure-panel');
+    expect(toggle?.getAttribute('aria-expanded')).toBe('false');
+    expect(panel?.className).toContain('is-collapsed-screen');
+
+    act(() => {
+      toggle?.click();
+    });
+    expect(toggle?.getAttribute('aria-expanded')).toBe('true');
+    expect(panel?.className).not.toContain('is-collapsed-screen');
+
+    const childLink = view.querySelector<HTMLAnchorElement>('a[href="/person/arthur-alder"]');
+    expect(childLink).not.toBeNull();
+    act(() => {
+      childLink?.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+    });
+    await flushUi();
+
+    const nextToggle = view.querySelector<HTMLButtonElement>('.person-family-disclosure-toggle');
+    expect(nextToggle?.getAttribute('aria-expanded')).toBe('false');
   });
 });

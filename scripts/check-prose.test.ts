@@ -271,6 +271,50 @@ describe('scripts/check-prose.mjs', () => {
       'packages/ui/src/lib/copy.ts',
     ]);
   });
+
+  it('flags CLI commands, @kinloom/* packages, create*Plugin() calls, and banned UI jargon in UI source without flagging developer Markdown docs', () => {
+    const uiSource = [
+      "import { createOpenFinancePlugin } from '@kinloom/server';",
+      'export function BadPluginPanel() {',
+      '  return (',
+      '    <section>',
+      '      <h2>Specialty Stories</h2>',
+      '      <p>Run kinloom stories publish to add items.</p>',
+      '      <p>Register <code>createOpenFinancePlugin()</code> in <code>@kinloom/server</code>.</p>',
+      '      <span>Bundle Revision</span>',
+      '      <span>server-instance counter</span>',
+      '      <span>Zero-baseline share</span>',
+      '      <span>Primary CTA</span>',
+      '    </section>',
+      '  );',
+      '}',
+    ].join('\n');
+
+    const uiViolations = lintUiSourceProse(uiSource, 'packages/ui/src/plugins/BadPluginPanel.tsx');
+    const uiMatches = uiViolations.map((v) => ({ rule: v.rule, match: v.match }));
+
+    expect(uiMatches).toEqual(
+      expect.arrayContaining([
+        { rule: 'kinloom/ui-ubiquitous-language', match: 'Specialty Stories' },
+        { rule: 'kinloom/ui-cli-command', match: 'kinloom stories publish' },
+        { rule: 'kinloom/ui-plugin-factory', match: 'createOpenFinancePlugin()' },
+        { rule: 'kinloom/ui-package-name', match: '@kinloom/server' },
+        { rule: 'kinloom/ui-ubiquitous-language', match: 'Bundle Revision' },
+        { rule: 'kinloom/ui-ubiquitous-language', match: 'server-instance' },
+        { rule: 'kinloom/ui-ubiquitous-language', match: 'Zero-baseline' },
+        { rule: 'kinloom/ui-ubiquitous-language', match: 'Primary CTA' },
+      ])
+    );
+    // Import statement on line 1 must not trigger @kinloom/server false positive
+    expect(uiViolations.some((v) => v.line === 1)).toBe(false);
+
+    // Developer docs may legitimately reference CLI commands, package names, and plugin factories
+    const developerDoc = [
+      '# Plugin Registration Guide',
+      'Register createOpenFinancePlugin() from @kinloom/server and run kinloom stories publish.',
+    ].join('\n');
+    expect(lintMarkdownProse(developerDoc, 'docs/developers/plugins.md')).toEqual([]);
+  });
 });
 
 describe('scripts/check-docs.mjs collectCheckedDocFiles', () => {

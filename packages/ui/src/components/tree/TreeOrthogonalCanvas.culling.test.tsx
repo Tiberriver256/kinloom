@@ -754,4 +754,175 @@ describe('treeViewportCulling & TreeOrthogonalCanvas optimization suite', () => 
       expect(culledElements).toBeLessThan(unculledElements);
     }
   });
+
+  it('maintains mobile zoom cull hysteresis without flickering at 390x844 across zoomed thresholds', () => {
+    for (const zoom of [1.5, 2.0, 3.0]) {
+      const mobileSnapshot: TreeViewportSnapshot = {
+        pan: { x: -420, y: -260 },
+        zoom,
+        viewportWidth: 390,
+        viewportHeight: 844,
+      };
+      const cullRect = computeQuantizedCullRect(mobileSnapshot);
+      expect(shouldUpdateCullRect(cullRect, mobileSnapshot)).toBe(false);
+      expect(
+        shouldUpdateCullRect(cullRect, {
+          ...mobileSnapshot,
+          pan: { x: -435, y: -275 },
+        })
+      ).toBe(false);
+    }
+  });
+
+  it('always re-renders OrthogonalBusItem when bus geometry changes', () => {
+    const initialBus: DiagramOrthogonalBus = {
+      unionId: 'u_geom',
+      parentIds: ['p_a'],
+      childIds: ['p_c'],
+      isDirect: true,
+      hubX: 100,
+      hubY: 50,
+      busY: 100,
+      railMinX: 80,
+      railMaxX: 140,
+      stemPoints: [
+        { x: 100, y: 50 },
+        { x: 100, y: 100 },
+      ],
+      childDrops: [
+        {
+          childId: 'p_c',
+          x: 120,
+          toY: 160,
+          isDirect: true,
+          points: [
+            { x: 120, y: 100 },
+            { x: 120, y: 160 },
+          ],
+        },
+      ],
+    };
+    const updatedBus: DiagramOrthogonalBus = {
+      ...initialBus,
+      busY: 130,
+      railMaxX: 260,
+      stemPoints: [
+        { x: 100, y: 50 },
+        { x: 100, y: 130 },
+      ],
+      childDrops: [
+        {
+          childId: 'p_c',
+          x: 240,
+          toY: 190,
+          isDirect: true,
+          points: [
+            { x: 240, y: 130 },
+            { x: 240, y: 190 },
+          ],
+        },
+      ],
+    };
+
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const root = createRoot(container);
+    roots.push({ unmount: () => root.unmount(), container });
+
+    act(() => {
+      root.render(
+        <svg>
+          <title>Bus geometry test</title>
+          <OrthogonalBusItem bus={initialBus} highlightedIds={null} isUnionLit={false} />
+        </svg>
+      );
+    });
+    expect(container.querySelector('.tree-bus-rail')?.getAttribute('d')).toBe('M 80 100 H 140');
+
+    act(() => {
+      root.render(
+        <svg>
+          <title>Bus geometry test</title>
+          <OrthogonalBusItem bus={updatedBus} highlightedIds={null} isUnionLit={false} />
+        </svg>
+      );
+    });
+    expect(container.querySelector('.tree-bus-rail')?.getAttribute('d')).toBe('M 80 130 H 260');
+    expect(container.querySelector('.tree-bus-drop')?.getAttribute('d')).toBe('M 240 130 V 190');
+  });
+
+  it('pins adjacent previous and next tree nodes around keyboard focus so Tab traversal crosses cull boundaries cleanly', () => {
+    const { bundle } = buildMultiBranchTestBundle({ generations: 5, perGeneration: 20 });
+    const model = buildArchivalTreeModel({
+      people: bundle.people,
+      kinship: bundle.kinship,
+      branchFilter: null,
+      mode: 'full',
+      expandedUnionIds: new Set(),
+    });
+    const layout = computeArchivalDiagramLayout(model);
+    expect(layout.nodes.length).toBeGreaterThan(10);
+
+    const midIndex = Math.floor(layout.nodes.length / 2);
+    const prevNode = layout.nodes[midIndex - 1];
+    const focusNode = layout.nodes[midIndex];
+    const nextNode = layout.nodes[midIndex + 1];
+    expect(prevNode && focusNode && nextNode).toBeTruthy();
+    if (!prevNode || !focusNode || !nextNode) return;
+
+    const controller = createViewportController({
+      pan: { x: -focusNode.x + 100, y: -focusNode.y + 100 },
+      zoom: 1,
+      viewportWidth: 600,
+      viewportHeight: 400,
+    });
+
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const root = createRoot(container);
+    roots.push({ unmount: () => root.unmount(), container });
+
+    act(() => {
+      root.render(
+        <TreeOrthogonalCanvas
+          layout={layout}
+          spotlight={null}
+          selectedPersonId={null}
+          semanticZoom="detail"
+          activeBranchLabel="Alder"
+          personThumbMap={EMPTY_THUMB_MAP}
+          baseUrl="/"
+          onSelectPerson={vi.fn()}
+          onToggleUnionSiblings={vi.fn()}
+          getViewportSnapshot={controller.getViewportSnapshot}
+          subscribeTransform={controller.subscribeTransform}
+        />
+      );
+    });
+
+    const focusCard = container.querySelector<SVGGElement>(
+      `.tree-node-card[data-person-id="${focusNode.person.id}"]`
+    );
+    expect(focusCard).not.toBeNull();
+    act(() => {
+      focusCard?.focus();
+    });
+
+    // Pan completely away so focusNode and its neighbors are far outside the cull rect
+    act(() => {
+      controller.emit({
+        pan: { x: -layout.bounds.maxX - 9000, y: -layout.bounds.maxY - 9000 },
+        zoom: 1,
+        viewportWidth: 600,
+        viewportHeight: 400,
+      });
+    });
+
+    // Focused node AND both immediate Tab neighbors remain mounted in DOM
+    expect(container.querySelector(`.tree-node-card[data-person-id="${prevNode.person.id}"]`)).not.toBeNull();
+    expect(
+      container.querySelector(`.tree-node-card[data-person-id="${focusNode.person.id}"]`)
+    ).not.toBeNull();
+    expect(container.querySelector(`.tree-node-card[data-person-id="${nextNode.person.id}"]`)).not.toBeNull();
+  });
 });

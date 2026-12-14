@@ -13,7 +13,15 @@ export interface SerializeMilestonesToIcsOptions {
   readonly siteOrigin: string;
   /** Deterministic UTC timestamp used for `DTSTAMP` (defaults to `2026-01-01T00:00:00Z`). */
   readonly dtstampDate?: Date | undefined;
+  /**
+   * Minimum year used to anchor recurring `DTSTART` dates so Google Calendar and Outlook
+   * expand `RRULE:FREQ=YEARLY` reliably for historical milestones (defaults to `1972`, a leap year).
+   * Milestones with `originYear >= minAnchorYear` keep their original year.
+   */
+  readonly minAnchorYear?: number | undefined;
 }
+
+const DEFAULT_MIN_ANCHOR_YEAR = 1972;
 
 const CATEGORY_LABELS: Readonly<Record<CalendarMilestoneCategory, string>> = {
   birthday: 'Birthday',
@@ -125,9 +133,28 @@ function buildCanonicalUrl(origin: string, canonicalPath: string): string {
   return origin ? `${origin}${path}` : path;
 }
 
+function isGregorianLeapYear(year: number): boolean {
+  return (year % 4 === 0 && year % 100 !== 0) || year % 400 === 0;
+}
+
+function resolveAnchorYear(originYear: number, month: number, day: number, minAnchorYear: number): number {
+  let year = Math.max(originYear, minAnchorYear);
+  if (month === 2 && day === 29) {
+    while (!isGregorianLeapYear(year)) {
+      year += 1;
+    }
+  }
+  return year;
+}
+
 /**
  * Serializes extracted {@link CalendarMilestone} records into an RFC 5545
  * `VCALENDAR` document with stable `UID` values, `RRULE:FREQ=YEARLY`, and canonical archive links.
+ *
+ * @remarks
+ * Anchors pre-`minAnchorYear` (default `1972`) `DTSTART` years to a leap-safe modern year
+ * so Google Calendar, Outlook, and Apple Calendar expand `RRULE:FREQ=YEARLY` reliably,
+ * while preserving the original historical date in `DESCRIPTION` and keeping `UID` stable.
  */
 export function serializeMilestonesToIcs(
   milestones: readonly CalendarMilestone[],
@@ -137,6 +164,10 @@ export function serializeMilestonesToIcs(
   const uidHost = extractUidHost(cleanOrigin);
   const dtstamp = formatUtcTimestamp(options.dtstampDate ?? new Date(Date.UTC(2026, 0, 1, 0, 0, 0)));
   const calName = options.calendarName.trim() || 'Family Archive Milestones';
+  const minAnchorYear =
+    options.minAnchorYear !== undefined && Number.isFinite(options.minAnchorYear)
+      ? Math.trunc(options.minAnchorYear)
+      : DEFAULT_MIN_ANCHOR_YEAR;
 
   const lines: string[] = [
     'BEGIN:VCALENDAR',
@@ -148,8 +179,9 @@ export function serializeMilestonesToIcs(
   ];
 
   for (const milestone of milestones) {
-    const dtstart = `${pad4(milestone.originYear)}${pad2(milestone.month)}${pad2(milestone.day)}`;
-    const dtend = nextCalendarDateYyyymmdd(milestone.originYear, milestone.month, milestone.day);
+    const anchorYear = resolveAnchorYear(milestone.originYear, milestone.month, milestone.day, minAnchorYear);
+    const dtstart = `${pad4(anchorYear)}${pad2(milestone.month)}${pad2(milestone.day)}`;
+    const dtend = nextCalendarDateYyyymmdd(anchorYear, milestone.month, milestone.day);
     const canonicalUrl = buildCanonicalUrl(cleanOrigin, milestone.canonicalPath);
     const uid = `kinloom-${milestone.id}@${uidHost}`;
     const description = `${milestone.summary}\nView in archive: ${canonicalUrl}`;

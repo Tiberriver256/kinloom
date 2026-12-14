@@ -217,4 +217,128 @@ describe('@kinloom/book-backend-github-actions', () => {
     const trigger = await backend.triggerBuild(makeCtx());
     expect(trigger.accepted).toBe(false);
   });
+
+  it('accepts valid prerelease semver versions and rejects malformed pluginVersion or cron values in renderBookPublishWorkflowYaml', () => {
+    const prereleaseYaml = renderBookPublishWorkflowYaml({
+      pluginVersion: '0.153.2-rc.1',
+      cron: '0 6 * * *',
+      scheduleEnabled: true,
+    });
+    expect(prereleaseYaml).toContain('# kinloom-book-backend-version: 0.153.2-rc.1');
+    expect(prereleaseYaml).toContain('npx --yes "@kinloom/cli@0.153.2-rc.1"');
+    expect(parseBookPublishWorkflowYaml(prereleaseYaml).pluginVersion).toBe('0.153.2-rc.1');
+
+    const invalidVersions = [
+      '',
+      ' 0.153.2',
+      '0.153.2 ',
+      '0.153.2\n',
+      'v0.153.2',
+      '0.153',
+      '0.153.2" # INERT_QUOTE_BREAKOUT_MARKER\n# INERT_NEWLINE_YAML_MARKER: true',
+      '0.153.2"; id #',
+      '0.153.2$(whoami)',
+      '0.153.2`whoami`',
+      '0.153.2 | cat /etc/passwd',
+      '0.153.2 && echo hi',
+      '0.153.2-',
+      `0.153.2-${'a'.repeat(60)}`,
+    ];
+    for (const invalidVersion of invalidVersions) {
+      expect(
+        () =>
+          renderBookPublishWorkflowYaml({
+            pluginVersion: invalidVersion,
+            cron: '0 6 * * *',
+            scheduleEnabled: true,
+          }),
+        `Expected invalid version ${JSON.stringify(invalidVersion)} to throw`
+      ).toThrow();
+    }
+
+    const invalidCrons = [
+      '0 6 * * *\n# INERT_NEWLINE_YAML_MARKER: true',
+      '0\n6 * * *',
+      '0 6 * * *"',
+      '0 6 * *',
+      '0 6 * * * $(id)',
+      '0\t6 * * *',
+    ];
+    for (const invalidCron of invalidCrons) {
+      expect(
+        () =>
+          renderBookPublishWorkflowYaml({
+            pluginVersion: '0.153.2',
+            cron: invalidCron,
+            scheduleEnabled: true,
+          }),
+        `Expected invalid cron ${JSON.stringify(invalidCron)} to throw`
+      ).toThrow();
+    }
+  });
+
+  it('returns pluginVersion null for corrupted workflow headers so updateSchedule falls back to ctx.pluginVersion', async () => {
+    const corruptedYaml = `# Managed by @kinloom/book-backend-github-actions
+# kinloom-book-backend-version: 0.153.2" # injected
+# kinloom-book-schedule-enabled: true
+# kinloom-book-schedule-cron: 0 6 * * *
+on:
+  schedule:
+    - cron: "0 6 * * *"
+`;
+    const parsedCorrupted = parseBookPublishWorkflowYaml(corruptedYaml);
+    expect(parsedCorrupted.pluginVersion).toBeNull();
+    expect(parsedCorrupted.cron).toBe('0 6 * * *');
+
+    let writtenYaml = '';
+    const fetchMock = vi.fn(async (_url: string, init?: RequestInit) => {
+      if (init?.method === 'PUT') {
+        const body = JSON.parse(String(init.body)) as { content: string };
+        writtenYaml = Buffer.from(body.content, 'base64').toString('utf8');
+        return new Response(
+          JSON.stringify({
+            commit: { html_url: 'https://github.com/example-org/example-archive/commit/ghi' },
+          }),
+          { status: 200 }
+        );
+      }
+      return new Response(JSON.stringify({ sha: 'sha-bad', content: encodeBase64(corruptedYaml) }), {
+        status: 200,
+      });
+    });
+
+    const backend = createGitHubActionsBookBackend({
+      owner: 'example-org',
+      repo: 'example-archive',
+      githubToken: 'ghp_test',
+      fetchImpl: fetchMock as unknown as typeof fetch,
+    });
+
+    await backend.updateSchedule(makeCtx({ pluginVersion: '0.153.2' }), {
+      enabled: true,
+      cron: '15 4 * * 0',
+      timezone: 'UTC',
+    });
+    expect(parseBookPublishWorkflowYaml(writtenYaml)).toEqual({
+      pluginVersion: '0.153.2',
+      cron: '15 4 * * 0',
+      scheduleEnabled: true,
+    });
+  });
+
+  it('normalizes multi-space cron expressions and parses large whitespace header lines linearly', () => {
+    const rendered = renderBookPublishWorkflowYaml({
+      pluginVersion: '0.156.0',
+      cron: '  0   6   *  *   *  ',
+      scheduleEnabled: true,
+    });
+    expect(rendered).toContain('# kinloom-book-schedule-cron: 0 6 * * *');
+    expect(rendered).toContain('- cron: "0 6 * * *"');
+    expect(rendered).toContain('npx --yes "@kinloom/cli@0.156.0"');
+
+    const whitespaceHeavyHeader = `# kinloom-book-backend-version: 0.156.0${' '.repeat(20_000)}\n# kinloom-book-schedule-cron: 0   6   *  *  *${' '.repeat(20_000)}\n`;
+    const parsed = parseBookPublishWorkflowYaml(whitespaceHeavyHeader);
+    expect(parsed.pluginVersion).toBe('0.156.0');
+    expect(parsed.cron).toBe('0 6 * * *');
+  });
 });

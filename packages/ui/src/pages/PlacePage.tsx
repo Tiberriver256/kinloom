@@ -18,10 +18,12 @@ import { PluginSlot } from '../plugins/PluginContext.js';
 import layoutStyles from '../styles/Layout.module.css';
 import placeStyles from './PlacePage.module.css';
 import {
+  hasAnyPlaceWikiCapability,
   PlaceEditDrawerSlot,
   PlaceLoadingView,
   PlaceNotFoundView,
   PlacePageHeader,
+  PlaceScopeBar,
   PlaceWikiActionBarSlot,
   PlaceWikiTabPanels,
 } from './place/PlacePageHeader.js';
@@ -141,6 +143,7 @@ export const PlacePage: React.FC = () => {
   const placePhotoMedia = buildPlacePhotoMedia(place);
   const effectivePronunciation = resolvePlacePronunciation(place, pronunciations);
   const isReadingProfile = wikiTab !== 'history' && wikiTab !== 'talk';
+  const showHeaderShareButton = !hasAnyPlaceWikiCapability(capabilities);
   const hasPlaceMarginalia = hasPlaceMarginaliaData(place, scopeLocalRecords);
   const dmsCoords = formatGeographicCoordinates(place.lat, place.lng, 'dms');
 
@@ -159,11 +162,10 @@ export const PlacePage: React.FC = () => {
             isReadingProfile={isReadingProfile}
             effectivePronunciation={effectivePronunciation}
             canEdit={capabilities.canEdit}
+            showShareButton={showHeaderShareButton}
             baseUrl={baseUrl}
             hasPlaceMarginalia={hasPlaceMarginalia}
-            scopeMode={scopeMode}
             onEditPronunciation={handleEditPronunciation}
-            onSelectScope={handleSelectScope}
           />
 
           <PlaceWikiActionBarSlot
@@ -179,6 +181,7 @@ export const PlacePage: React.FC = () => {
 
           {isReadingProfile && (
             <div className={cx(placeStyles, 'place-survey-stage')}>
+              <PlaceScopeBar scopeMode={scopeMode} onSelectScope={handleSelectScope} />
               <LocalSurveyMap
                 center={place}
                 allPlaces={bundle.places}
