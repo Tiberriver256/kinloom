@@ -22,7 +22,8 @@ import { registerKinloomServiceWorker } from './browser/registerServiceWorker.js
 import { AppErrorBoundary } from './components/AppErrorBoundary.js';
 import statusShellStyles from './components/ArchiveStatusShell.module.css';
 import { BlankScreenWatchdog } from './components/BlankScreenWatchdog.js';
-import { ExplorerTopBar, ShellSkipLinkContext, SkipToContentLink } from './components/ExplorerTopBar.js';
+import { ShellSkipLinkContext, SkipToContentLink } from './components/ExplorerTopBar.js';
+import topBarStyles from './components/ExplorerTopBar.module.css';
 import { lazyImport } from './components/lazyImport.js';
 import { ScrollMemory } from './components/ScrollMemory.js';
 import { hasUrlAuthErrorParam, parseInviteRoutePath } from './components/wiki/authRouteParams.js';
@@ -146,7 +147,7 @@ export interface KinloomAppProps {
 
 const RouteLoading: React.FC = () => (
   <div>
-    <ExplorerTopBar />
+    <div className={cx(topBarStyles, 'topbar')} aria-hidden="true" />
     <main id="main-content" className={cx(layoutStyles, 'index-page')}>
       <output className={cx(statusShellStyles, 'archive-loading-shell')} aria-live="polite">
         <span className={cx(statusShellStyles, 'archive-loading-spinner')} aria-hidden="true" />
