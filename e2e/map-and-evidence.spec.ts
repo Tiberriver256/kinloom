@@ -124,12 +124,20 @@ test('map toolbar prevents desktop era clipping, keeps mobile selects and route 
     const toolbarRect = toolbar?.getBoundingClientRect();
     const dockRect = document.querySelector('.map-bottom-dock')?.getBoundingClientRect();
     const zoomRect = document.querySelector('.map-zoom-controls')?.getBoundingClientRect();
-    const zoomButtons = [...document.querySelectorAll<HTMLButtonElement>('.map-zoom-controls button')].map(
+    const zoomButtons = [...document.querySelectorAll<HTMLButtonElement>('.map-zoom-controls > button')].map(
       (btn) => {
         const r = btn.getBoundingClientRect();
         return { width: Math.round(r.width), height: Math.round(r.height) };
       }
     );
+    const panPadButtons = [
+      ...document.querySelectorAll<HTMLButtonElement>(
+        '.map-zoom-controls [aria-label="Map pan controls"] button'
+      ),
+    ].map((btn) => {
+      const r = btn.getBoundingClientRect();
+      return { width: Math.round(r.width), height: Math.round(r.height) };
+    });
     const filtersBtn = document.querySelector<HTMLButtonElement>('.map-filters-toggle-btn');
     const filtersRect = filtersBtn?.getBoundingClientRect();
     const modeButtons = [
@@ -153,6 +161,7 @@ test('map toolbar prevents desktop era clipping, keeps mobile selects and route 
       filtersHeight: filtersRect ? Math.round(filtersRect.height) : 0,
       modeButtons,
       zoomButtons,
+      panPadButtons,
       zoomBottomGapToDock: zoomRect && dockRect ? Math.round(dockRect.top - zoomRect.bottom) : -999,
       zoomMidYRatio: zoomRect ? (zoomRect.top + zoomRect.height / 2) / window.innerHeight : 0,
       canvasYieldPct: (unobstructedHeight / window.innerHeight) * 100,
@@ -171,8 +180,10 @@ test('map toolbar prevents desktop era clipping, keeps mobile selects and route 
   expect(mobileMetrics.modeButtons).toHaveLength(2);
   expect(mobileMetrics.modeButtons.map((b) => b.text)).toEqual(['By person', 'Chronological']);
   expect(mobileMetrics.modeButtons.every((b) => b.height >= 44)).toBe(true);
-  expect(mobileMetrics.zoomButtons).toHaveLength(7);
+  expect(mobileMetrics.zoomButtons).toHaveLength(3);
   expect(mobileMetrics.zoomButtons.every((b) => b.width >= 44 && b.height >= 44)).toBe(true);
+  expect(mobileMetrics.panPadButtons).toHaveLength(4);
+  expect(mobileMetrics.panPadButtons.every((b) => b.width === 0 && b.height === 0)).toBe(true);
   expect(mobileMetrics.zoomBottomGapToDock).toBeGreaterThanOrEqual(4);
   expect(mobileMetrics.zoomBottomGapToDock).toBeLessThanOrEqual(24);
   expect(mobileMetrics.zoomMidYRatio).toBeGreaterThanOrEqual(0.55);
