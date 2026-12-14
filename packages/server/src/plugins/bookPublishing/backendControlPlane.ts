@@ -10,10 +10,12 @@ import {
   BookBackendSyncDeploymentRequestSchema,
   type BookBackendTriggerRequest,
   BookBackendTriggerRequestSchema,
+  type BookContentHashSiteConfigSlice,
   type BookPublishedArtifactEntry,
   BookPublishedChapterOutlineEntrySchema,
   type BookPublishedManifest,
   type BookPublishingBackend,
+  computeBookConfigHash,
   computeBookContentHash,
   isSafeSameOriginRelativePath,
   type KinloomServerPluginContext,
@@ -28,7 +30,11 @@ import {
   MEDIA_CONTENT_SECURITY_POLICY,
   PDF_MEDIA_CONTENT_SECURITY_POLICY,
 } from '../../http/securityHeaders.js';
-import type { BookPublishingStateStore } from './stateStore.js';
+import type {
+  BookContentHashCacheEntry,
+  BookPublishingStateRecord,
+  BookPublishingStateStore,
+} from './stateStore.js';
 import { BOOK_PUBLISHING_ROUTE_PREFIX } from './types.js';
 
 export const BOOK_PUBLISHING_BUILD_CHECK_ROUTE = `${BOOK_PUBLISHING_ROUTE_PREFIX}/build-check`;
@@ -172,23 +178,145 @@ export interface BookBackendControlPlaneDeps {
   readonly resolveCiPublishToken: (ctx: KinloomServerPluginContext) => Promise<string | null>;
 }
 
+export interface ResolveCachedBookContentHashInput {
+  readonly repository: Pick<KinloomServerPorts['repository'], 'getHeadRevisionId'>;
+  readonly stateStore: BookPublishingStateStore;
+  readonly loadArchiveBundle: () => Promise<ArchiveBundle>;
+  readonly edition: 'public' | 'private';
+  readonly engineVersion?: string | undefined;
+  readonly irSchemaVersion?: string | undefined;
+  readonly siteConfig?: BookContentHashSiteConfigSlice | undefined;
+  readonly referenceYear?: number | undefined;
+  readonly configHash?: string | undefined;
+  readonly nowIso: string;
+}
+
+export interface ResolveCachedBookContentHashResult {
+  readonly currentContentHash: string;
+  readonly state: BookPublishingStateRecord | null;
+  readonly cacheHit: boolean;
+}
+
+function parseReferenceYearFromIso(iso: string): number {
+  const year = Number.parseInt(iso.slice(0, 4), 10);
+  return Number.isInteger(year) && year >= 1900 ? year : 2026;
+}
+
 /**
- * Builds the backend control plane context by computing the live archive content hash
- * and reading the persisted published hash & synced plugin version from D1/SQL.
+ * Resolves the deterministic book content hash keyed by archive `headRevisionId`,
+ * `edition` (`public` or `private`), `engineVersion`, `irSchemaVersion`, and
+ * `configHash` (covering `siteConfig.book`, `privacy`, `branches`, `pronunciations`,
+ * and `referenceYear`).
+ *
+ * Privacy-filter state: on a cache miss, `loadArchiveBundle` returns the raw
+ * private-mode archive bundle, which is hashed with `edition` as an explicit
+ * discriminator so public and private editions never share cache entries.
+ */
+export async function resolveCachedBookContentHash(
+  input: ResolveCachedBookContentHashInput
+): Promise<ResolveCachedBookContentHashResult> {
+  const engineVersion = input.engineVersion ?? BOOK_TYPST_ENGINE_VERSION;
+  const irSchemaVersion = input.irSchemaVersion ?? BOOK_IR_SCHEMA_VERSION;
+  const effectiveReferenceYear =
+    input.referenceYear ??
+    input.siteConfig?.privacy?.referenceYear ??
+    parseReferenceYearFromIso(input.nowIso);
+
+  const [headRevisionId, state, configHash] = await Promise.all([
+    (async (): Promise<number | null> => {
+      try {
+        const rev = await input.repository.getHeadRevisionId();
+        return typeof rev === 'number' && Number.isFinite(rev) ? rev : null;
+      } catch {
+        return null;
+      }
+    })(),
+    input.stateStore.getState(),
+    input.configHash !== undefined
+      ? Promise.resolve(input.configHash)
+      : computeBookConfigHash({
+          siteConfig: input.siteConfig,
+          referenceYear: effectiveReferenceYear,
+        }),
+  ]);
+
+  const cachedEntry = state?.cachedContentHashes[input.edition];
+  if (
+    headRevisionId !== null &&
+    cachedEntry !== undefined &&
+    cachedEntry.headRevisionId === headRevisionId &&
+    cachedEntry.edition === input.edition &&
+    cachedEntry.engineVersion === engineVersion &&
+    cachedEntry.irSchemaVersion === irSchemaVersion &&
+    cachedEntry.configHash === configHash &&
+    cachedEntry.contentHash.length > 0
+  ) {
+    return {
+      currentContentHash: cachedEntry.contentHash,
+      state,
+      cacheHit: true,
+    };
+  }
+
+  const bundle = await input.loadArchiveBundle();
+  const currentContentHash = await computeBookContentHash(bundle, {
+    edition: input.edition,
+    engineVersion,
+    irSchemaVersion,
+  });
+
+  let nextState = state;
+  if (headRevisionId !== null) {
+    const nextEntry: BookContentHashCacheEntry = {
+      headRevisionId,
+      edition: input.edition,
+      engineVersion,
+      irSchemaVersion,
+      configHash,
+      contentHash: currentContentHash,
+      computedAt: input.nowIso,
+    };
+    try {
+      nextState = await input.stateStore.saveState({
+        cachedContentHashes: {
+          [input.edition]: nextEntry,
+        },
+        updatedAt: input.nowIso,
+      });
+    } catch {
+      // Non-fatal: return the freshly computed hash even if cache persistence fails.
+    }
+  }
+
+  return {
+    currentContentHash,
+    state: nextState,
+    cacheHit: false,
+  };
+}
+
+/**
+ * Builds the backend control plane context by resolving the revision-and-config-cached
+ * archive content hash and reading persisted published hash & synced plugin
+ * version metadata from D1/SQL.
  */
 export async function buildBookBackendContext(
   ctx: KinloomServerPluginContext,
   deps: Pick<BookBackendControlPlaneDeps, 'pluginVersion' | 'loadArchiveBundle' | 'resolveStateStore'>
 ): Promise<BookBackendContext> {
   const serverPorts = ctx.ports as KinloomServerPorts;
-  const bundle = await deps.loadArchiveBundle(ctx);
-  const currentContentHash = await computeBookContentHash(bundle, {
-    edition: ctx.mode === 'private' ? 'private' : 'public',
-    engineVersion: BOOK_TYPST_ENGINE_VERSION,
-    irSchemaVersion: BOOK_IR_SCHEMA_VERSION,
-  });
-  const state = await deps.resolveStateStore(ctx).getState();
   const nowIso = serverPorts.clock.nowIso();
+  const referenceYear = ctx.siteConfig.privacy.referenceYear ?? serverPorts.clock.currentYear();
+  const stateStore = deps.resolveStateStore(ctx);
+  const { currentContentHash, state } = await resolveCachedBookContentHash({
+    repository: serverPorts.repository,
+    stateStore,
+    loadArchiveBundle: () => deps.loadArchiveBundle(ctx),
+    edition: ctx.mode === 'private' ? 'private' : 'public',
+    siteConfig: ctx.siteConfig,
+    referenceYear,
+    nowIso,
+  });
   const siteOrigin = `${ctx.url.protocol}//${ctx.url.host}`;
 
   return {

@@ -1,11 +1,16 @@
 import {
+  asRevisionId,
   asSha256Hex,
+  BOOK_IR_SCHEMA_VERSION,
+  BOOK_TYPST_ENGINE_VERSION,
   type BookPublishingBackend,
+  computeBookConfigHash,
   evaluateBookBackendChangeCheck,
   parseKinloomConfig,
 } from '@kinloom/core';
 import { describe, expect, it, vi } from 'vitest';
 import { createInMemoryServerPorts } from '../../adapters/inMemory.js';
+import { validatePluginMigrations } from '../../http/pluginMigrations.js';
 import { createKinloomServer } from '../../http/router.js';
 import {
   MEDIA_CONTENT_SECURITY_POLICY,
@@ -13,6 +18,7 @@ import {
 } from '../../http/securityHeaders.js';
 import { getSessionCookieName, signSessionToken } from '../../http/session.js';
 import { InMemorySiteUpdateAdapter } from '../../services/siteUpdateService.js';
+import { createSyntheticHistoricalPerson } from '../../testing/contract/harness.js';
 import {
   BOOK_PUBLISHING_ARTIFACTS_PUBLISH_ROUTE,
   BOOK_PUBLISHING_BACKEND_HEALTH_ROUTE,
@@ -22,10 +28,14 @@ import {
   BOOK_PUBLISHING_BACKEND_TRIGGER_ROUTE,
   BOOK_PUBLISHING_BUILD_CHECK_ROUTE,
   BOOK_PUBLISHING_BUNDLE_ROUTE,
+  BOOK_PUBLISHING_DATABASE_NAMESPACE,
+  BOOK_PUBLISHING_PLUGIN_ID,
+  BOOK_PUBLISHING_PLUGIN_MIGRATIONS,
   BOOK_PUBLISHING_PREBUILT_DOWNLOAD_ROUTE,
   BOOK_PUBLISHING_PREBUILT_ROUTE,
   createBookPublishingServerPlugin,
   InMemoryBookPublishingStateStore,
+  resolveCachedBookContentHash,
   SqlBookPublishingStateStore,
 } from '../bookPublishing.js';
 import { createBookBackendControlPlaneRoutes } from './backendControlPlane.js';
@@ -1601,5 +1611,560 @@ describe('Book Publishing Backend Control Plane & Auto-Sync', () => {
     expect(validPrereleaseRes.status).toBe(200);
     expect(syncSpy).toHaveBeenCalledTimes(1);
     expect(backend.syncCalls).toEqual([{ targetVersion: '0.153.2-rc.1' }]);
+  });
+
+  it('validates all book publishing SQL migrations including 0003_book_publishing_hash_cache under strict plugin DDL scoping', () => {
+    const validated = validatePluginMigrations({
+      id: BOOK_PUBLISHING_PLUGIN_ID,
+      databaseNamespace: BOOK_PUBLISHING_DATABASE_NAMESPACE,
+      migrations: BOOK_PUBLISHING_PLUGIN_MIGRATIONS,
+    });
+    expect(validated.map((m) => m.migration.id)).toEqual([
+      '0001_book_publishing_initial',
+      '0002_book_publishing_state',
+      '0003_book_publishing_hash_cache',
+    ]);
+  });
+
+  it('caches content hashes across /build-check, /prebuilt, and /backend/health at the same head_revision_id and invalidates on archive edits', async () => {
+    const siteConfig = makeSiteConfig();
+    const ports = createInMemoryServerPorts(siteConfig);
+    const snapshotSpy = vi.spyOn(ports.repository, 'loadActiveSnapshot');
+    const backend = createFakeLiveBackend();
+    const server = createKinloomServer({
+      siteConfig,
+      mode: 'private',
+      sessionSecret: SESSION_SECRET,
+      ports: {
+        ...ports,
+        plugins: [
+          createBookPublishingServerPlugin({
+            bookBackend: backend,
+            ciPublishToken: CI_TOKEN,
+          }),
+        ],
+      },
+    });
+
+    await ports.repository.upsertUser({
+      email: 'admin@example.com',
+      role: 'admin',
+      display_name: 'Site Admin',
+      added_by: 'system',
+      added_at: ports.clock.nowIso(),
+      last_login_at: null,
+    });
+    const adminCookie = await makeSessionCookie('admin@example.com', 'admin', ports.clock);
+
+    // 1. Cold call to /build-check loads snapshot once and populates the revision cache
+    const check1 = await server.fetch(
+      new Request(`https://archive.example${BOOK_PUBLISHING_BUILD_CHECK_ROUTE}`, {
+        headers: { authorization: `Bearer ${CI_TOKEN}` },
+      })
+    );
+    expect(check1.status).toBe(200);
+    const check1Json = (await check1.json()) as { currentContentHash: string };
+    expect(snapshotSpy).toHaveBeenCalledTimes(1);
+
+    // 2. Repeated calls to /build-check, /prebuilt, and /backend/health at the same head_revision_id hit cache
+    const check2 = await server.fetch(
+      new Request(`https://archive.example${BOOK_PUBLISHING_BUILD_CHECK_ROUTE}`, {
+        headers: { authorization: `Bearer ${CI_TOKEN}` },
+      })
+    );
+    expect(check2.status).toBe(200);
+    expect(((await check2.json()) as { currentContentHash: string }).currentContentHash).toBe(
+      check1Json.currentContentHash
+    );
+
+    const prebuiltRes = await server.fetch(
+      new Request(`https://archive.example${BOOK_PUBLISHING_PREBUILT_ROUTE}`, {
+        headers: { cookie: adminCookie },
+      })
+    );
+    expect(prebuiltRes.status).toBe(200);
+    expect(((await prebuiltRes.json()) as { currentContentHash: string }).currentContentHash).toBe(
+      check1Json.currentContentHash
+    );
+
+    const health1Res = await server.fetch(
+      new Request(`https://archive.example${BOOK_PUBLISHING_BACKEND_HEALTH_ROUTE}`, {
+        headers: { cookie: adminCookie },
+      })
+    );
+    expect(health1Res.status).toBe(200);
+    expect(((await health1Res.json()) as { currentContentHash: string }).currentContentHash).toBe(
+      check1Json.currentContentHash
+    );
+    expect(snapshotSpy).toHaveBeenCalledTimes(1);
+
+    // 3. Publish current hash so health reports no drift, then commit an archive edit (increment head_revision_id)
+    const publishRes = await server.fetch(
+      new Request(`https://archive.example${BOOK_PUBLISHING_ARTIFACTS_PUBLISH_ROUTE}`, {
+        method: 'POST',
+        headers: {
+          authorization: `Bearer ${CI_TOKEN}`,
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify({
+          contentHash: check1Json.currentContentHash,
+          edition: 'private',
+          totalPeople: 1,
+          totalVolumes: 1,
+          artifacts: [
+            {
+              artifactId: 'vol-1',
+              format: 'portrait-pdf',
+              kind: 'interior',
+              volumeNumber: 1,
+              totalVolumes: 1,
+              volumeTitle: 'Volume I',
+              filename: 'book.pdf',
+              contentType: 'application/pdf',
+              contentBase64: Buffer.from('%PDF-1.7\n').toString('base64'),
+            },
+          ],
+        }),
+      })
+    );
+    expect(publishRes.status).toBe(201);
+
+    const headBeforeEdit = await ports.repository.getHeadRevisionId();
+    const sidney = createSyntheticHistoricalPerson({
+      id: 'per_sidney',
+      slug: 'sidney-jones-1870',
+      full_name: 'Sidney Jones',
+      given_name: 'Sidney',
+      surname: 'Jones',
+    });
+    const createRes = await server.fetch(
+      new Request('https://archive.example/api/entities/person', {
+        method: 'POST',
+        headers: {
+          cookie: adminCookie,
+          origin: 'https://archive.example',
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify({
+          entity_id: sidney.id,
+          data: sidney,
+          summary: 'Add synthetic ancestor Sidney Jones',
+          has_primary_source: false,
+        }),
+      })
+    );
+    expect(createRes.status).toBe(201);
+    expect(await ports.repository.getHeadRevisionId()).toBeGreaterThan(headBeforeEdit);
+
+    // 4. Health check invalidates cache, recomputes once, persists new hash, and reports contentHashDrift: true
+    const healthAfterEdit = await server.fetch(
+      new Request(`https://archive.example${BOOK_PUBLISHING_BACKEND_HEALTH_ROUTE}`, {
+        headers: { cookie: adminCookie },
+      })
+    );
+    expect(healthAfterEdit.status).toBe(200);
+    const healthAfterJson = (await healthAfterEdit.json()) as {
+      contentHashDrift: boolean;
+      currentContentHash: string;
+      publishedContentHash: string | null;
+    };
+    expect(healthAfterJson.contentHashDrift).toBe(true);
+    expect(healthAfterJson.publishedContentHash).toBe(check1Json.currentContentHash);
+    expect(healthAfterJson.currentContentHash).not.toBe(check1Json.currentContentHash);
+    expect(snapshotSpy).toHaveBeenCalledTimes(2);
+
+    // 5. Subsequent /build-check at the new revision hits the updated cache without reloading snapshot
+    const checkAfterEdit = await server.fetch(
+      new Request(`https://archive.example${BOOK_PUBLISHING_BUILD_CHECK_ROUTE}`, {
+        headers: { authorization: `Bearer ${CI_TOKEN}` },
+      })
+    );
+    expect(checkAfterEdit.status).toBe(200);
+    expect(((await checkAfterEdit.json()) as { currentContentHash: string }).currentContentHash).toBe(
+      healthAfterJson.currentContentHash
+    );
+    expect(snapshotSpy).toHaveBeenCalledTimes(2);
+  });
+
+  it('caches public and private editions independently and invalidates on engine, IR schema, config, or referenceYear changes', async () => {
+    const stateStore = new InMemoryBookPublishingStateStore();
+    let headRev = asRevisionId(7);
+    const repository = {
+      async getHeadRevisionId() {
+        return headRev;
+      },
+    };
+    const minimalBundle = {
+      schemaVersion: 1,
+      generatedAt: '2026-12-13T00:00:00Z',
+      site: { title: 'Test', familyName: 'Alder', mode: 'public' },
+      people: {},
+      events: {},
+      places: {},
+      sources: {},
+      media: {},
+      narratives: {},
+      kinship: { parentsByPerson: {}, childrenByPerson: {}, spousesByPerson: {} },
+    } as unknown as Parameters<
+      typeof resolveCachedBookContentHash
+    >[0]['loadArchiveBundle'] extends () => Promise<infer B>
+      ? B
+      : never;
+    const loadArchiveBundle = vi.fn(async () => minimalBundle);
+    const baseConfig = makeSiteConfig();
+
+    // Cold public -> miss
+    const pub1 = await resolveCachedBookContentHash({
+      repository,
+      stateStore,
+      loadArchiveBundle,
+      edition: 'public',
+      siteConfig: baseConfig,
+      referenceYear: 2026,
+      nowIso: '2026-12-13T01:00:00.000Z',
+    });
+    expect(pub1.cacheHit).toBe(false);
+    expect(loadArchiveBundle).toHaveBeenCalledTimes(1);
+
+    // Cold private at same revision -> miss, distinct hash, does not clobber public entry
+    const priv1 = await resolveCachedBookContentHash({
+      repository,
+      stateStore,
+      loadArchiveBundle,
+      edition: 'private',
+      siteConfig: baseConfig,
+      referenceYear: 2026,
+      nowIso: '2026-12-13T01:00:01.000Z',
+    });
+    expect(priv1.cacheHit).toBe(false);
+    expect(priv1.currentContentHash).not.toBe(pub1.currentContentHash);
+    expect(loadArchiveBundle).toHaveBeenCalledTimes(2);
+
+    // Both public and private now hit cache independently
+    const pub2 = await resolveCachedBookContentHash({
+      repository,
+      stateStore,
+      loadArchiveBundle,
+      edition: 'public',
+      siteConfig: baseConfig,
+      referenceYear: 2026,
+      nowIso: '2026-12-13T01:00:02.000Z',
+    });
+    const priv2 = await resolveCachedBookContentHash({
+      repository,
+      stateStore,
+      loadArchiveBundle,
+      edition: 'private',
+      siteConfig: baseConfig,
+      referenceYear: 2026,
+      nowIso: '2026-12-13T01:00:03.000Z',
+    });
+    expect(pub2.cacheHit).toBe(true);
+    expect(pub2.currentContentHash).toBe(pub1.currentContentHash);
+    expect(priv2.cacheHit).toBe(true);
+    expect(priv2.currentContentHash).toBe(priv1.currentContentHash);
+    expect(loadArchiveBundle).toHaveBeenCalledTimes(2);
+
+    // Changing any of book, privacy, branches, pronunciations, or referenceYear invalidates cache
+    const bookChange = await resolveCachedBookContentHash({
+      repository,
+      stateStore,
+      loadArchiveBundle,
+      edition: 'public',
+      siteConfig: {
+        ...baseConfig,
+        book: { volumes: { targetPagesPortrait: 240 } },
+      },
+      referenceYear: 2026,
+      nowIso: '2026-12-13T01:00:04.000Z',
+    });
+    expect(bookChange.cacheHit).toBe(false);
+    expect(loadArchiveBundle).toHaveBeenCalledTimes(3);
+
+    const privacyChange = await resolveCachedBookContentHash({
+      repository,
+      stateStore,
+      loadArchiveBundle,
+      edition: 'public',
+      siteConfig: {
+        ...baseConfig,
+        privacy: { ...baseConfig.privacy, livingCutoffYears: 115 },
+      },
+      referenceYear: 2026,
+      nowIso: '2026-12-13T01:00:05.000Z',
+    });
+    expect(privacyChange.cacheHit).toBe(false);
+    expect(loadArchiveBundle).toHaveBeenCalledTimes(4);
+
+    const branchesChange = await resolveCachedBookContentHash({
+      repository,
+      stateStore,
+      loadArchiveBundle,
+      edition: 'public',
+      siteConfig: {
+        ...baseConfig,
+        branches: [
+          {
+            id: 'alder',
+            label: 'Alder Line',
+            surnames: ['Alder'],
+            lineageGroups: [],
+            supportsDirectMode: false,
+          },
+        ],
+      },
+      referenceYear: 2026,
+      nowIso: '2026-12-13T01:00:06.000Z',
+    });
+    expect(branchesChange.cacheHit).toBe(false);
+    expect(loadArchiveBundle).toHaveBeenCalledTimes(5);
+
+    const pronunciationsChange = await resolveCachedBookContentHash({
+      repository,
+      stateStore,
+      loadArchiveBundle,
+      edition: 'public',
+      siteConfig: {
+        ...baseConfig,
+        pronunciations: {
+          Alder: { phonetic: 'AWL-der', ipa: '/ˈɔːldər/' },
+        },
+      },
+      referenceYear: 2026,
+      nowIso: '2026-12-13T01:00:07.000Z',
+    });
+    expect(pronunciationsChange.cacheHit).toBe(false);
+    expect(loadArchiveBundle).toHaveBeenCalledTimes(6);
+
+    const refYearChange = await resolveCachedBookContentHash({
+      repository,
+      stateStore,
+      loadArchiveBundle,
+      edition: 'public',
+      siteConfig: {
+        ...baseConfig,
+        pronunciations: {
+          Alder: { phonetic: 'AWL-der', ipa: '/ˈɔːldər/' },
+        },
+      },
+      referenceYear: 2027,
+      nowIso: '2026-12-13T01:00:08.000Z',
+    });
+    expect(refYearChange.cacheHit).toBe(false);
+    expect(loadArchiveBundle).toHaveBeenCalledTimes(7);
+
+    // Changing engineVersion invalidates cache and persists new entry
+    const engineBump = await resolveCachedBookContentHash({
+      repository,
+      stateStore,
+      loadArchiveBundle,
+      edition: 'public',
+      engineVersion: '9.0.0',
+      siteConfig: baseConfig,
+      referenceYear: 2026,
+      nowIso: '2026-12-13T01:00:09.000Z',
+    });
+    expect(engineBump.cacheHit).toBe(false);
+    expect(engineBump.currentContentHash).not.toBe(pub1.currentContentHash);
+    expect(loadArchiveBundle).toHaveBeenCalledTimes(8);
+
+    // Changing irSchemaVersion invalidates cache and persists new entry
+    const irBump = await resolveCachedBookContentHash({
+      repository,
+      stateStore,
+      loadArchiveBundle,
+      edition: 'public',
+      engineVersion: '9.0.0',
+      irSchemaVersion: '9.1.0',
+      siteConfig: baseConfig,
+      referenceYear: 2026,
+      nowIso: '2026-12-13T01:00:10.000Z',
+    });
+    expect(irBump.cacheHit).toBe(false);
+    expect(irBump.currentContentHash).not.toBe(engineBump.currentContentHash);
+    expect(loadArchiveBundle).toHaveBeenCalledTimes(9);
+
+    // Incrementing headRevisionId invalidates private cache
+    headRev = asRevisionId(8);
+    const privAfterRev = await resolveCachedBookContentHash({
+      repository,
+      stateStore,
+      loadArchiveBundle,
+      edition: 'private',
+      siteConfig: baseConfig,
+      referenceYear: 2026,
+      nowIso: '2026-12-13T01:00:11.000Z',
+    });
+    expect(privAfterRev.cacheHit).toBe(false);
+    expect(loadArchiveBundle).toHaveBeenCalledTimes(10);
+  });
+
+  it('SqlBookPublishingStateStore persists cached hashes with configHash and falls back cleanly when cached_content_hashes_json column is not yet migrated', async () => {
+    const configHash = await computeBookConfigHash({ siteConfig: makeSiteConfig(), referenceYear: 2026 });
+    let row: Record<string, unknown> | null = null;
+    let hasHashCacheColumn = false;
+    const fallback = new InMemoryBookPublishingStateStore();
+    const sqlStore = new SqlBookPublishingStateStore(
+      {
+        adapterKind: 'd1',
+        namespace: 'book_publishing',
+        async query(sql, _params, mapper) {
+          if (!hasHashCacheColumn && sql.includes('cached_content_hashes_json')) {
+            throw new Error('no such column: cached_content_hashes_json');
+          }
+          return row ? [mapper(row)] : [];
+        },
+        async run(sql, params) {
+          if (!hasHashCacheColumn && sql.includes('cached_content_hashes_json')) {
+            throw new Error('no such column: cached_content_hashes_json');
+          }
+          row = {
+            singleton_key: params?.[0],
+            published_content_hash: params?.[1],
+            published_engine_version: params?.[2],
+            synced_plugin_version: params?.[3],
+            last_build_status: params?.[4],
+            last_build_at: params?.[5],
+            manifest_json: params?.[6],
+            updated_at: params?.[7],
+            ...(hasHashCacheColumn ? { cached_content_hashes_json: params?.[8] } : {}),
+          };
+          return { changes: 1 };
+        },
+        async first() {
+          return null;
+        },
+        async batch() {
+          return [];
+        },
+      },
+      fallback
+    );
+
+    // Before migration 0003: preserves published_content_hash via legacy 8-column SQL and returns empty cache
+    await sqlStore.saveState({
+      publishedContentHash: 'sha256:published1',
+      cachedContentHashes: {
+        public: {
+          headRevisionId: 3,
+          edition: 'public',
+          engineVersion: BOOK_TYPST_ENGINE_VERSION,
+          irSchemaVersion: BOOK_IR_SCHEMA_VERSION,
+          configHash,
+          contentHash: 'sha256:cached1',
+          computedAt: '2026-12-13T00:00:00.000Z',
+        },
+      },
+      updatedAt: '2026-12-13T00:00:00.000Z',
+    });
+    const beforeMigration = await sqlStore.getState();
+    expect(beforeMigration?.publishedContentHash).toBe('sha256:published1');
+    expect(beforeMigration?.cachedContentHashes).toEqual({});
+
+    // After migration 0003: persists and reads cachedContentHashes directly from SQL
+    hasHashCacheColumn = true;
+    await sqlStore.saveState({
+      cachedContentHashes: {
+        public: {
+          headRevisionId: 3,
+          edition: 'public',
+          engineVersion: BOOK_TYPST_ENGINE_VERSION,
+          irSchemaVersion: BOOK_IR_SCHEMA_VERSION,
+          configHash,
+          contentHash: 'sha256:cached1',
+          computedAt: '2026-12-13T00:01:00.000Z',
+        },
+      },
+      updatedAt: '2026-12-13T00:01:00.000Z',
+    });
+    const afterMigration = await sqlStore.getState();
+    expect(afterMigration?.publishedContentHash).toBe('sha256:published1');
+    expect(afterMigration?.cachedContentHashes.public?.contentHash).toBe('sha256:cached1');
+    expect(afterMigration?.cachedContentHashes.public?.configHash).toBe(configHash);
+    expect(afterMigration?.cachedContentHashes.public?.headRevisionId).toBe(3);
+
+    // Malformed cached_content_hashes_json degrades safely to empty cache
+    const mutableRow = row as Record<string, unknown> | null;
+    if (mutableRow) {
+      mutableRow['cached_content_hashes_json'] = '{not-valid-json';
+    }
+    const corrupted = await sqlStore.getState();
+    expect(corrupted?.cachedContentHashes).toEqual({});
+  });
+
+  it('reuses the warm revision-keyed hash cache inside onPluginVersionUpdated without reloading the archive snapshot', async () => {
+    const siteConfig = makeSiteConfig();
+    const ports = createInMemoryServerPorts(siteConfig);
+    const snapshotSpy = vi.spyOn(ports.repository, 'loadActiveSnapshot');
+    const updateAdapter = new InMemorySiteUpdateAdapter({
+      currentVersion: '0.142.0',
+      supportsLiveApply: true,
+      availableRelease: {
+        version: '0.143.0',
+        tag: 'v0.143.0',
+        published_at: '2026-05-01T12:00:00.000Z',
+        bump_kind: 'minor',
+        summary: 'Updated book publishing engine.',
+        highlights: ['Revision-keyed content hash cache'],
+        sha256: null,
+        provenance_url: null,
+        release_url: 'https://github.com/Tiberriver256/kinloom/releases/tag/v0.143.0',
+        requires_migrations: [],
+        breaking_notes: null,
+      },
+    });
+    const backend = createFakeLiveBackend();
+    const syncSpy = vi.spyOn(backend, 'syncDeployment');
+
+    const server = createKinloomServer({
+      siteConfig,
+      mode: 'public',
+      sessionSecret: SESSION_SECRET,
+      ports: {
+        ...ports,
+        siteUpdatePort: updateAdapter,
+        plugins: [
+          createBookPublishingServerPlugin({
+            bookBackend: backend,
+            ciPublishToken: CI_TOKEN,
+          }),
+        ],
+      },
+    });
+
+    await ports.repository.upsertUser({
+      email: 'admin@example.com',
+      role: 'admin',
+      display_name: 'Site Admin',
+      added_by: 'system',
+      added_at: ports.clock.nowIso(),
+      last_login_at: null,
+    });
+    const adminCookie = await makeSessionCookie('admin@example.com', 'admin', ports.clock);
+
+    // Warm the cache via /build-check
+    const checkRes = await server.fetch(
+      new Request(`https://archive.example${BOOK_PUBLISHING_BUILD_CHECK_ROUTE}`, {
+        headers: { authorization: `Bearer ${CI_TOKEN}` },
+      })
+    );
+    expect(checkRes.status).toBe(200);
+    expect(snapshotSpy).toHaveBeenCalledTimes(1);
+
+    // Trigger onPluginVersionUpdated -> should hit warm cache without calling loadActiveSnapshot again
+    const applyRes = await server.fetch(
+      new Request('https://archive.example/api/admin/updates/apply', {
+        method: 'POST',
+        headers: {
+          cookie: adminCookie,
+          origin: 'https://archive.example',
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify({ target_version: '0.143.0', create_backup: false }),
+      })
+    );
+    expect(applyRes.status).toBe(200);
+    expect(syncSpy).toHaveBeenCalledTimes(1);
+    expect(snapshotSpy).toHaveBeenCalledTimes(1);
   });
 });

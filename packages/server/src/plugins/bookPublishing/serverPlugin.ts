@@ -1,10 +1,8 @@
 import {
   type ArchiveBundle,
-  BOOK_IR_SCHEMA_VERSION,
   BOOK_TYPST_ENGINE_VERSION,
   type BookPublishingBackend,
   compileArchive,
-  computeBookContentHash as computeUnifiedBookContentHash,
   evaluateBookBackendChangeCheck,
   extractCollectionsFromSnapshot,
   type KinloomServerPluginContext,
@@ -30,7 +28,7 @@ import type { KinloomServerPlugin, KinloomServerPorts } from '../../http/pluginL
 import { MEDIA_CONTENT_SECURITY_POLICY } from '../../http/securityHeaders.js';
 import { isMediaBlobLinkedToLiving, isSafeRelativeMediaKey } from '../../services/mediaService.js';
 import { KINLOOM_SERVER_VERSION } from '../../version.js';
-import { createBookBackendControlPlaneRoutes } from './backendControlPlane.js';
+import { createBookBackendControlPlaneRoutes, resolveCachedBookContentHash } from './backendControlPlane.js';
 import { parseImageBytesDimensions } from './bookDataModel.js';
 import { compileArchivalBook } from './compiler.js';
 import { compileArchivalBookEpub } from './epubEngine.js';
@@ -1770,7 +1768,7 @@ export function createBookPublishingServerPlugin(
       siteConfig,
       mode: 'private',
       generatedAt: nowIso,
-      referenceYear: parseReferenceYear(nowIso),
+      referenceYear: siteConfig.privacy.referenceYear ?? ports.clock.currentYear(),
       maxRevisionId: snapshot.head_revision_id,
     });
     return compiled.bundle;
@@ -2067,13 +2065,16 @@ export function createBookPublishingServerPlugin(
       const stateStore = event.pluginDb
         ? new SqlBookPublishingStateStore(event.pluginDb, fallbackStateStore)
         : fallbackStateStore;
-      const bundle = await loadArchiveBundleForBook(serverPorts, event.siteConfig);
-      const currentContentHash = await computeUnifiedBookContentHash(bundle, {
+      const referenceYear = event.siteConfig.privacy.referenceYear ?? serverPorts.clock.currentYear();
+      const { currentContentHash, state: existing } = await resolveCachedBookContentHash({
+        repository: serverPorts.repository,
+        stateStore,
+        loadArchiveBundle: () => loadArchiveBundleForBook(serverPorts, event.siteConfig),
         edition: event.mode === 'private' ? 'private' : 'public',
-        engineVersion: BOOK_TYPST_ENGINE_VERSION,
-        irSchemaVersion: BOOK_IR_SCHEMA_VERSION,
+        siteConfig: event.siteConfig,
+        referenceYear,
+        nowIso,
       });
-      const existing = await stateStore.getState();
       const result = await backend.syncDeployment(
         {
           siteOrigin: event.siteOrigin ?? '',
