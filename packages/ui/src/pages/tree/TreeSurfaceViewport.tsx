@@ -205,6 +205,8 @@ export const TreeSurfaceViewport: React.FC<TreeSurfaceViewportProps> = ({
           baseUrl={baseUrl}
           onSelectPerson={onSelectPerson}
           onToggleUnionSiblings={onToggleUnionSiblings}
+          getViewportSnapshot={viewport.getViewportSnapshot}
+          subscribeTransform={viewport.subscribeTransform}
         />
       </div>
 

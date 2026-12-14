@@ -446,6 +446,7 @@ export const SiblingToggleItem: React.FC<{
         role="button"
         tabIndex={0}
         className={'tree-diagram-sibling-btn'}
+        data-sibling-toggle-union-id={toggle.unionId}
         aria-expanded={toggle.isExpanded}
         aria-label={toggleLabels.ariaLabel}
         transform={`translate(${toggle.x}, ${toggle.y})`}

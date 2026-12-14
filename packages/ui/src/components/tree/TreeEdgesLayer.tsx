@@ -79,18 +79,17 @@ function areBusesEqual(
   if (prev.bus !== next.bus || prev.isUnionLit !== next.isUnionLit) {
     return false;
   }
-  const prevHas = prev.highlightedIds !== null;
-  const nextHas = next.highlightedIds !== null;
-  if (prevHas !== nextHas) {
-    return false;
-  }
-  if (!nextHas) {
+  if (prev.highlightedIds === next.highlightedIds) {
     return true;
   }
-  const prevParentLit = prev.bus.parentIds.some((pid) => prev.highlightedIds?.has(pid));
-  const nextParentLit = next.bus.parentIds.some((pid) => next.highlightedIds?.has(pid));
-  if (prevParentLit !== nextParentLit) {
-    return false;
+  const prevParentLit = Boolean(
+    prev.highlightedIds && prev.bus.parentIds.some((pid) => prev.highlightedIds?.has(pid))
+  );
+  const nextParentLit = Boolean(
+    next.highlightedIds && next.bus.parentIds.some((pid) => next.highlightedIds?.has(pid))
+  );
+  if (!prevParentLit && !nextParentLit) {
+    return true;
   }
   for (const drop of next.bus.childDrops) {
     const prevDropLit = Boolean(prevParentLit && prev.highlightedIds?.has(drop.childId));
@@ -164,16 +163,16 @@ function areHangingRailsEqual(
   if (prev.rail !== next.rail) {
     return false;
   }
-  const prevHas = prev.highlightedIds !== null;
-  const nextHas = next.highlightedIds !== null;
-  if (prevHas !== nextHas) {
-    return false;
-  }
-  if (!nextHas) {
+  if (prev.highlightedIds === next.highlightedIds) {
     return true;
   }
   for (const cid of next.rail.childIds) {
     if (Boolean(prev.highlightedIds?.has(cid)) !== Boolean(next.highlightedIds?.has(cid))) {
+      return false;
+    }
+  }
+  for (const tick of next.rail.ticks) {
+    if (Boolean(prev.highlightedIds?.has(tick.childId)) !== Boolean(next.highlightedIds?.has(tick.childId))) {
       return false;
     }
   }
