@@ -7,7 +7,7 @@ import type {
   ReadingsBundle,
 } from '@kinloom/core';
 import type React from 'react';
-import { Suspense, useEffect, useMemo, useRef } from 'react';
+import { Suspense, useCallback, useEffect, useMemo, useRef } from 'react';
 import {
   BrowserRouter,
   MemoryRouter,
@@ -383,7 +383,9 @@ const PluginRoutePortalInner: React.FC<{
     [location.pathname, siteTitle, baseUrl, path, PluginComponent]
   );
 
-  usePluginPortalMount(registry, () => containerRef.current, portalElement);
+  const getTarget = useCallback(() => containerRef.current, []);
+
+  usePluginPortalMount(registry, getTarget, portalElement);
   return <div ref={containerRef} style={PLUGIN_ROUTE_CONTAINER_STYLE} />;
 };
 

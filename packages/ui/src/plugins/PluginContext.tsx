@@ -228,20 +228,18 @@ export function usePluginPortalMount(
   element: React.ReactNode
 ): void {
   const portalId = useId();
-  const getTargetRef = useRef(getTarget);
-  getTargetRef.current = getTarget;
 
   useLayoutEffect(() => {
     if (!registry) {
       return;
     }
-    const target = getTargetRef.current();
+    const target = getTarget();
     if (!target || element === null) {
       registry.remove(portalId);
       return;
     }
     registry.upsert(portalId, target, element);
-  }, [registry, portalId, element]);
+  }, [registry, portalId, getTarget, element]);
   useLayoutEffect(() => () => registry?.remove(portalId), [registry, portalId]);
 }
 
@@ -552,11 +550,12 @@ const PluginSlotPortal: React.FC<{
   const fragmentMarkerRef = useRef<HTMLTemplateElement | null>(null);
   const portalContent = useMemo(() => <>{rendered}</>, [rendered]);
 
-  usePluginPortalMount(
-    registry,
+  const getTarget = useCallback(
     () => (as === 'fragment' ? (fragmentMarkerRef.current?.parentElement ?? null) : containerRef.current),
-    portalContent
+    [as]
   );
+
+  usePluginPortalMount(registry, getTarget, portalContent);
 
   return as === 'fragment' ? (
     <template ref={fragmentMarkerRef} />
