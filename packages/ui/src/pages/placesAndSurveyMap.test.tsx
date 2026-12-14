@@ -1110,6 +1110,24 @@ describe('Mobile polish #04: survey map county/ring/pin clearance, occupancy bou
     expect(placePageCss).toContain('min-width: var(--control-height-touch);');
     expect(placePageCss).toContain('.place-decade-bar {');
     expect(placePageCss).toContain('.occupancy-axis-tick:global(.tick-boundary)');
+
+    const boundarySelector = '.occupancy-axis-tick:global(.tick-boundary)';
+    const boundaryStart = placePageCss.indexOf(boundarySelector);
+    expect(boundaryStart).toBeGreaterThan(-1);
+    const openBrace = placePageCss.indexOf('{', boundaryStart);
+    const closeBrace = placePageCss.indexOf('}', openBrace);
+    expect(openBrace).toBeGreaterThan(boundaryStart);
+    expect(closeBrace).toBeGreaterThan(openBrace);
+    const boundaryBlock = placePageCss.slice(openBrace + 1, closeBrace);
+    expect(boundaryBlock).toContain('font-style: italic;');
+    const opacityMatch = /opacity\s*:\s*([^;]+);/i.exec(boundaryBlock);
+    if (opacityMatch?.[1] !== undefined) {
+      const rawOpacity = opacityMatch[1].trim();
+      const parsedOpacity = rawOpacity.endsWith('%')
+        ? Number.parseFloat(rawOpacity.slice(0, -1)) / 100
+        : Number.parseFloat(rawOpacity);
+      expect(parsedOpacity).toBeGreaterThanOrEqual(1);
+    }
   });
 });
 
@@ -1349,17 +1367,14 @@ describe('PlacePage inline utility Share, docked scope bar, compact pronunciatio
       </MemoryRouter>
     );
 
-    // Empty-wiki action bar must not render in static mode
     expect(pageEl.querySelector('[class*="wiki-action-bar"]')).toBeNull();
 
-    // SharePageButton renders inline inside .place-utility-actions
     const utilityActions = pageEl.querySelector('[class*="place-utility-actions"]');
     expect(utilityActions).not.toBeNull();
     const shareBtn = utilityActions?.querySelector('[data-testid="share-page-btn"]');
     expect(shareBtn).not.toBeNull();
     expect(shareBtn?.getAttribute('aria-label')).toBe('Share Springfield, Sangamon County, Illinois, USA');
 
-    // Scope bar is docked inside .place-survey-stage directly above the survey map, not inside .place-header-top
     const headerTop = pageEl.querySelector('[class*="place-header-top"]');
     expect(headerTop?.querySelector('[class*="place-scope-bar"]')).toBeNull();
     const surveyStage = pageEl.querySelector('[class*="place-survey-stage"]');
@@ -1374,7 +1389,6 @@ describe('PlacePage inline utility Share, docked scope bar, compact pronunciatio
         Boolean(dockedScopeBar.compareDocumentPosition(mapSvg) & Node.DOCUMENT_POSITION_FOLLOWING)
     ).toBe(true);
 
-    // Pronunciation renders compact inline inside .place-header-meta beside .place-front-door-summary
     const headerMeta = pageEl.querySelector('[class*="place-header-meta"]');
     expect(headerMeta).not.toBeNull();
     expect(headerMeta?.querySelector('[class*="place-front-door-summary"]')).not.toBeNull();
@@ -1420,12 +1434,10 @@ describe('PlacePage inline utility Share, docked scope bar, compact pronunciatio
       </MemoryRouter>
     );
 
-    // Inline header Share button must be suppressed when wiki capabilities are enabled
     const utilityActions = pageEl.querySelector('[class*="place-utility-actions"]');
     expect(utilityActions).not.toBeNull();
     expect(utilityActions?.querySelector('[data-testid="share-page-btn"]')).toBeNull();
 
-    // Wait for lazy-loaded WikiActionBar to resolve
     for (let i = 0; i < 20 && !pageEl.querySelector('[class*="wiki-action-bar"]'); i++) {
       await act(async () => {
         await new Promise((r) => setTimeout(r, 15));

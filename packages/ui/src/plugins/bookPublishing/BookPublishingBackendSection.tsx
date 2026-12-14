@@ -2,11 +2,53 @@ import type { BookBackendHealthReport, BookBackendSetupReport } from '@kinloom/c
 import type React from 'react';
 import { useCallback, useEffect, useState } from 'react';
 import wikiChromeStyles from '../../components/wiki/WikiChrome.module.css';
-import { formatBackendKindLabel, type UiBookBackendScheduleResponse } from '../../lib/bookBackendModel.js';
+import type { UiBookBackendScheduleResponse } from '../../lib/bookBackendModel.js';
 import { formatBookTimestampLabel } from '../../lib/bookPublishingModel.js';
 import { cx } from '../../lib/cx.js';
 import styles from './BookPublishing.module.css';
 import { useBookPublishingContext } from './BookPublishingContext.js';
+
+type SchedulePresetId = 'daily' | 'weekly' | 'monthly' | 'custom';
+
+interface SchedulePresetOption {
+  readonly id: Exclude<SchedulePresetId, 'custom'>;
+  readonly label: string;
+  readonly cron: string;
+  readonly description: string;
+}
+
+const SCHEDULE_PRESETS: readonly SchedulePresetOption[] = [
+  {
+    id: 'daily',
+    label: 'Daily at 6:00 AM (UTC)',
+    cron: '0 6 * * *',
+    description: 'Checks once per day and publishes new editions only when family records change.',
+  },
+  {
+    id: 'weekly',
+    label: 'Weekly (Sundays at 6:00 AM UTC)',
+    cron: '0 6 * * 0',
+    description: 'Checks once per week and publishes new editions only when family records change.',
+  },
+  {
+    id: 'monthly',
+    label: 'Monthly (1st of month at 6:00 AM UTC)',
+    cron: '0 6 1 * *',
+    description: 'Checks once per month and publishes new editions only when family records change.',
+  },
+];
+
+function resolveSchedulePresetId(cron: string): SchedulePresetId {
+  const normalized = cron.trim();
+  const match = SCHEDULE_PRESETS.find((preset) => preset.cron === normalized);
+  return match ? match.id : 'custom';
+}
+
+function getSchedulePresetSummary(cron: string): string {
+  const normalized = cron.trim();
+  const match = SCHEDULE_PRESETS.find((preset) => preset.cron === normalized);
+  return match ? match.label : normalized;
+}
 
 interface BackendFeedback {
   readonly kind: 'idle' | 'success' | 'error';
@@ -38,7 +80,7 @@ function formatCheckIcon(status: 'pass' | 'warn' | 'fail'): string {
 const BackendHealthKpiGrid: React.FC<{ readonly health: BookBackendHealthReport }> = ({ health }) => (
   <div className={cx(styles, 'bp-kpi-grid')} data-testid="bp-backend-health-grid">
     <div className={cx(styles, 'bp-kpi-card')}>
-      <span className={cx(styles, 'bp-kpi-label')}>Backend Health</span>
+      <span className={cx(styles, 'bp-kpi-label')}>Publishing Service</span>
       <span className={cx(styles, 'bp-kpi-value')} data-testid="bp-backend-health-status">
         {formatHealthStatusBadge(health)}
       </span>
@@ -46,7 +88,7 @@ const BackendHealthKpiGrid: React.FC<{ readonly health: BookBackendHealthReport 
     </div>
 
     <div className={cx(styles, 'bp-kpi-card')}>
-      <span className={cx(styles, 'bp-kpi-label')}>Content Sync</span>
+      <span className={cx(styles, 'bp-kpi-label')}>Edition Status</span>
       <span className={cx(styles, 'bp-kpi-value')}>
         {health.contentHashDrift ? 'Rebuild Needed' : 'Up to Date'}
       </span>
@@ -57,7 +99,7 @@ const BackendHealthKpiGrid: React.FC<{ readonly health: BookBackendHealthReport 
     </div>
 
     <div className={cx(styles, 'bp-kpi-card')}>
-      <span className={cx(styles, 'bp-kpi-label')}>Plugin Version</span>
+      <span className={cx(styles, 'bp-kpi-label')}>Service Version</span>
       <span className={cx(styles, 'bp-kpi-value')}>
         {health.pluginVersionDrift ? 'Update Available' : `v${health.expectedPluginVersion}`}
       </span>
@@ -96,6 +138,7 @@ const BackendSetupChecklist: React.FC<{ readonly setup: BookBackendSetupReport }
 interface BackendLiveControlsProps {
   readonly idPrefix: string;
   readonly scheduleResp: UiBookBackendScheduleResponse | null;
+  readonly schedulePreset: SchedulePresetId;
   readonly cronDraft: string;
   readonly scheduleEnabledDraft: boolean;
   readonly forceRebuild: boolean;
@@ -105,6 +148,7 @@ interface BackendLiveControlsProps {
   readonly canTrigger: boolean;
   readonly canSync: boolean;
   readonly canUpdateSchedule: boolean;
+  readonly onChangePreset: (preset: SchedulePresetId) => void;
   readonly onChangeCron: (value: string) => void;
   readonly onChangeEnabled: (enabled: boolean) => void;
   readonly onChangeForce: (force: boolean) => void;
@@ -113,69 +157,62 @@ interface BackendLiveControlsProps {
   readonly onSync: () => void;
 }
 
-const BackendLiveControls: React.FC<BackendLiveControlsProps> = ({
+const BackendSchedulePanel: React.FC<{
+  readonly idPrefix: string;
+  readonly schedule: UiBookBackendScheduleResponse['schedule'];
+  readonly schedulePreset: SchedulePresetId;
+  readonly cronDraft: string;
+  readonly scheduleEnabledDraft: boolean;
+  readonly savingSchedule: boolean;
+  readonly canUpdateSchedule: boolean;
+  readonly onChangePreset: (preset: SchedulePresetId) => void;
+  readonly onChangeCron: (value: string) => void;
+  readonly onChangeEnabled: (enabled: boolean) => void;
+  readonly onSaveSchedule: () => void;
+}> = ({
   idPrefix,
-  scheduleResp,
+  schedule,
+  schedulePreset,
   cronDraft,
   scheduleEnabledDraft,
-  forceRebuild,
-  triggering,
   savingSchedule,
-  syncing,
-  canTrigger,
-  canSync,
   canUpdateSchedule,
+  onChangePreset,
   onChangeCron,
   onChangeEnabled,
-  onChangeForce,
-  onTrigger,
   onSaveSchedule,
-  onSync,
 }) => {
-  const schedule = scheduleResp?.schedule ?? null;
+  const presetSelectId = `${idPrefix}-backend-schedule-preset`;
   const cronInputId = `${idPrefix}-backend-cron`;
+  const activePresetOption = SCHEDULE_PRESETS.find((preset) => preset.id === schedulePreset);
+  const displayCron = cronDraft.trim() || schedule.cron || 'none';
 
   return (
-    <div className={cx(styles, 'bp-grid')}>
-      <div className={cx(styles, 'bp-field')}>
-        <span className={cx(styles, 'bp-label')}>Manual Build Trigger (Admin Only)</span>
-        <label className={cx(styles, 'bp-checkbox-row')}>
-          <input
-            type="checkbox"
-            className={cx(styles, 'bp-checkbox-input')}
-            checked={forceRebuild}
-            onChange={(e) => onChangeForce(e.target.checked)}
-          />
-          <span>Force rebuild even if content hash is unchanged</span>
-        </label>
-        <div className={cx(styles, 'bp-actions-row')}>
-          <button
-            type="button"
-            className={cx(wikiChromeStyles, 'wiki-btn-primary')}
-            disabled={triggering || !canTrigger}
-            data-testid="bp-backend-trigger-btn"
-            onClick={onTrigger}
-          >
-            {triggering ? 'Triggering Build…' : 'Trigger Book Build Now'}
-          </button>
-          {canSync && (
-            <button
-              type="button"
-              className={cx(wikiChromeStyles, 'wiki-btn-secondary')}
-              disabled={syncing}
-              data-testid="bp-backend-sync-btn"
-              onClick={onSync}
-            >
-              {syncing ? 'Syncing…' : 'Sync Workflow / Container'}
-            </button>
-          )}
-        </div>
-      </div>
+    <div className={cx(styles, 'bp-field')} data-testid="bp-backend-schedule-box">
+      <label htmlFor={presetSelectId} className={cx(styles, 'bp-label')}>
+        Publishing Schedule · {schedule.enabled ? 'Enabled' : 'Paused'}
+      </label>
+      <select
+        id={presetSelectId}
+        className={cx(styles, 'bp-select')}
+        value={schedulePreset}
+        disabled={!schedule.supported || savingSchedule}
+        onChange={(e) => onChangePreset(e.target.value as SchedulePresetId)}
+        aria-describedby={`${idPrefix}-cron-help`}
+        data-testid="bp-backend-schedule-preset"
+      >
+        {SCHEDULE_PRESETS.map((preset) => (
+          <option key={preset.id} value={preset.id}>
+            {preset.label}
+          </option>
+        ))}
+        <option value="custom">Custom schedule</option>
+      </select>
 
-      {schedule && (
-        <div className={cx(styles, 'bp-field')} data-testid="bp-backend-schedule-box">
+      {schedulePreset === 'custom' && (
+        <div className={cx(styles, 'bp-field bp-field-spaced')}>
           <label htmlFor={cronInputId} className={cx(styles, 'bp-label')}>
-            Polling Schedule ({schedule.timezone}) · {schedule.enabled ? 'Enabled' : 'Paused'}
+            Custom cron expression ({schedule.timezone})
           </label>
           <input
             id={cronInputId}
@@ -187,36 +224,131 @@ const BackendLiveControls: React.FC<BackendLiveControlsProps> = ({
             aria-describedby={`${idPrefix}-cron-help`}
             data-testid="bp-backend-cron-input"
           />
-          <span id={`${idPrefix}-cron-help`} className={cx(styles, 'bp-kpi-meta')}>
-            {schedule.description}
-            {schedule.source ? ` · Source: ${schedule.source}` : ''}
-          </span>
-          {schedule.supported && (
-            <>
-              <label className={cx(styles, 'bp-checkbox-row')}>
-                <input
-                  type="checkbox"
-                  className={cx(styles, 'bp-checkbox-input')}
-                  checked={scheduleEnabledDraft}
-                  onChange={(e) => onChangeEnabled(e.target.checked)}
-                  data-testid="bp-backend-schedule-enabled"
-                />
-                <span>Enable scheduled polling for archive changes</span>
-              </label>
-              <div className={cx(styles, 'bp-actions-row')}>
-                <button
-                  type="button"
-                  className={cx(wikiChromeStyles, 'wiki-btn-secondary')}
-                  disabled={savingSchedule || !canUpdateSchedule}
-                  data-testid="bp-backend-schedule-save-btn"
-                  onClick={onSaveSchedule}
-                >
-                  {savingSchedule ? 'Saving Schedule…' : 'Save Schedule'}
-                </button>
-              </div>
-            </>
+        </div>
+      )}
+
+      <span id={`${idPrefix}-cron-help`} className={cx(styles, 'bp-kpi-meta')}>
+        {activePresetOption ? activePresetOption.description : schedule.description}
+      </span>
+
+      {(schedule.source || schedule.cron) && (
+        <details className={cx(styles, 'bp-tech-details')} data-testid="bp-backend-schedule-tech-details">
+          <summary className={cx(styles, 'bp-tech-summary')}>Technical details</summary>
+          <p className={cx(styles, 'bp-tech-body')}>
+            Schedule expression: <code>{displayCron}</code> ({schedule.timezone})
+            {schedule.source ? (
+              <>
+                {' '}
+                · Source: <code>{schedule.source}</code>
+              </>
+            ) : null}
+          </p>
+        </details>
+      )}
+
+      {schedule.supported && (
+        <>
+          <label className={cx(styles, 'bp-checkbox-row')}>
+            <input
+              type="checkbox"
+              className={cx(styles, 'bp-checkbox-input')}
+              checked={scheduleEnabledDraft}
+              onChange={(e) => onChangeEnabled(e.target.checked)}
+              data-testid="bp-backend-schedule-enabled"
+            />
+            <span>Automatically check for archive updates</span>
+          </label>
+          <div className={cx(styles, 'bp-actions-row')}>
+            <button
+              type="button"
+              className={cx(wikiChromeStyles, 'wiki-btn-secondary')}
+              disabled={savingSchedule || !canUpdateSchedule}
+              data-testid="bp-backend-schedule-save-btn"
+              onClick={onSaveSchedule}
+            >
+              {savingSchedule ? 'Saving Schedule…' : 'Save Schedule'}
+            </button>
+          </div>
+        </>
+      )}
+    </div>
+  );
+};
+
+const BackendLiveControls: React.FC<BackendLiveControlsProps> = ({
+  idPrefix,
+  scheduleResp,
+  schedulePreset,
+  cronDraft,
+  scheduleEnabledDraft,
+  forceRebuild,
+  triggering,
+  savingSchedule,
+  syncing,
+  canTrigger,
+  canSync,
+  canUpdateSchedule,
+  onChangePreset,
+  onChangeCron,
+  onChangeEnabled,
+  onChangeForce,
+  onTrigger,
+  onSaveSchedule,
+  onSync,
+}) => {
+  const schedule = scheduleResp?.schedule ?? null;
+
+  return (
+    <div className={cx(styles, 'bp-grid')}>
+      <div className={cx(styles, 'bp-field')}>
+        <span className={cx(styles, 'bp-label')}>Manual Edition Build</span>
+        <label className={cx(styles, 'bp-checkbox-row')}>
+          <input
+            type="checkbox"
+            className={cx(styles, 'bp-checkbox-input')}
+            checked={forceRebuild}
+            onChange={(e) => onChangeForce(e.target.checked)}
+          />
+          <span>Rebuild even if the archive has not changed</span>
+        </label>
+        <div className={cx(styles, 'bp-actions-row')}>
+          <button
+            type="button"
+            className={cx(wikiChromeStyles, 'wiki-btn-primary')}
+            disabled={triggering || !canTrigger}
+            data-testid="bp-backend-trigger-btn"
+            onClick={onTrigger}
+          >
+            {triggering ? 'Publishing Book…' : 'Publish Book Now'}
+          </button>
+          {canSync && (
+            <button
+              type="button"
+              className={cx(wikiChromeStyles, 'wiki-btn-secondary')}
+              disabled={syncing}
+              data-testid="bp-backend-sync-btn"
+              onClick={onSync}
+            >
+              {syncing ? 'Updating…' : 'Update Publishing Service'}
+            </button>
           )}
         </div>
+      </div>
+
+      {schedule && (
+        <BackendSchedulePanel
+          idPrefix={idPrefix}
+          schedule={schedule}
+          schedulePreset={schedulePreset}
+          cronDraft={cronDraft}
+          scheduleEnabledDraft={scheduleEnabledDraft}
+          savingSchedule={savingSchedule}
+          canUpdateSchedule={canUpdateSchedule}
+          onChangePreset={onChangePreset}
+          onChangeCron={onChangeCron}
+          onChangeEnabled={onChangeEnabled}
+          onSaveSchedule={onSaveSchedule}
+        />
       )}
     </div>
   );
@@ -231,6 +363,7 @@ function useBookPublishingBackend() {
   const [loading, setLoading] = useState<boolean>(false);
 
   const [cronDraft, setCronDraft] = useState<string>('0 6 * * *');
+  const [schedulePreset, setSchedulePreset] = useState<SchedulePresetId>('daily');
   const [scheduleEnabledDraft, setScheduleEnabledDraft] = useState<boolean>(true);
   const [forceRebuild, setForceRebuild] = useState<boolean>(false);
 
@@ -269,6 +402,7 @@ function useBookPublishingBackend() {
         if (sch?.schedule) {
           if (sch.schedule.cron) {
             setCronDraft(sch.schedule.cron);
+            setSchedulePreset(resolveSchedulePresetId(sch.schedule.cron));
           }
           setScheduleEnabledDraft(sch.schedule.enabled);
         }
@@ -313,6 +447,16 @@ function useBookPublishingBackend() {
     }
   };
 
+  const handleChangePreset = useCallback((preset: SchedulePresetId): void => {
+    setSchedulePreset(preset);
+    if (preset !== 'custom') {
+      const match = SCHEDULE_PRESETS.find((item) => item.id === preset);
+      if (match) {
+        setCronDraft(match.cron);
+      }
+    }
+  }, []);
+
   const handleSaveSchedule = async (): Promise<void> => {
     if (!client.updateBackendSchedule || savingSchedule) {
       return;
@@ -326,9 +470,12 @@ function useBookPublishingBackend() {
         timezone: scheduleResp?.schedule.timezone ?? 'UTC',
       });
       setScheduleResp(updated);
+      const summaryLabel = updated.schedule.enabled
+        ? getSchedulePresetSummary(updated.schedule.cron ?? cronDraft)
+        : 'paused';
       setFeedback({
         kind: 'success',
-        message: `Updated publishing schedule (${updated.schedule.enabled ? updated.schedule.cron : 'paused'}).`,
+        message: `Updated publishing schedule (${summaryLabel}).`,
       });
     } catch (err) {
       setFeedback({
@@ -370,6 +517,8 @@ function useBookPublishingBackend() {
     setup,
     scheduleResp,
     loading,
+    schedulePreset,
+    handleChangePreset,
     cronDraft,
     setCronDraft,
     scheduleEnabledDraft,
@@ -398,7 +547,7 @@ function resolveBackendViewMeta(b: ReturnType<typeof useBookPublishingBackend>) 
   const isStaticBackend = backendKind === 'static' || b.health?.monitored === false;
   const feedbackRole = b.feedback.kind === 'error' ? 'alert' : 'status';
   const feedbackClass = b.feedback.kind === 'success' ? 'bp-feedback is-success' : 'bp-feedback is-error';
-  const refreshLabel = b.loading ? 'Refreshing…' : 'Refresh Backend';
+  const refreshLabel = b.loading ? 'Refreshing…' : 'Refresh Publishing Status';
   return { shouldHide, backendKind, isStaticBackend, feedbackRole, feedbackClass, refreshLabel };
 }
 
@@ -416,14 +565,12 @@ export const BookPublishingBackendSection: React.FC<BookPublishingBackendSection
       data-testid="admin-book-backend-section"
       aria-busy={b.loading}
     >
-      <legend className={cx(styles, 'bp-legend')}>
-        Automated Publishing Backend · {formatBackendKindLabel(meta.backendKind)}
-      </legend>
+      <legend className={cx(styles, 'bp-legend')}>Automatic Book Publishing</legend>
 
       <div className={cx(styles, 'bp-header')}>
         <p className={cx(styles, 'bp-subtitle')}>
-          Pre-builds Portrait PDF, Landscape PDF, and EPUB 3.0 editions through the unified Typst engine and
-          publishes them to storage whenever archive content changes.
+          Automatically prepares Portrait PDF, Landscape PDF, and EPUB editions and updates them whenever
+          family records change.
         </p>
         <button
           type="button"
@@ -441,13 +588,14 @@ export const BookPublishingBackendSection: React.FC<BookPublishingBackendSection
 
       {meta.isStaticBackend ? (
         <div className={cx(styles, 'bp-info-box')} data-testid="bp-backend-static-notice">
-          Static sites render book editions inline during the static publish pipeline; live backend health
-          monitoring and external cron schedules do not apply.
+          This site builds book editions automatically whenever the site is published, so separate automatic
+          book publishing schedules are not needed.
         </div>
       ) : (
         <BackendLiveControls
           idPrefix={idPrefix}
           scheduleResp={b.scheduleResp}
+          schedulePreset={b.schedulePreset}
           cronDraft={b.cronDraft}
           scheduleEnabledDraft={b.scheduleEnabledDraft}
           forceRebuild={b.forceRebuild}
@@ -457,6 +605,7 @@ export const BookPublishingBackendSection: React.FC<BookPublishingBackendSection
           canTrigger={Boolean(b.client.triggerBackendBuild)}
           canSync={Boolean(b.client.syncBackendDeployment)}
           canUpdateSchedule={Boolean(b.client.updateBackendSchedule)}
+          onChangePreset={b.handleChangePreset}
           onChangeCron={b.setCronDraft}
           onChangeEnabled={b.setScheduleEnabledDraft}
           onChangeForce={b.setForceRebuild}

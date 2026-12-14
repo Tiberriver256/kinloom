@@ -185,6 +185,7 @@ function findFirstNarratedPublicPerson(ctx: Pick<KinloomOnboardingContext, 'bund
 
 export function createNarrativeAudioPlugin(options: NarrativeAudioPluginOptions = {}): KinloomUiPlugin {
   const id = options.id ?? 'kinloom-narrative-audio';
+  const listenStepId = `${id}:listen-biography`;
   const defaultStoryVoice = options.defaultStoryVoice ?? 'Charon';
   const defaultNotesVoice = options.defaultNotesVoice ?? 'Kore';
 
@@ -211,7 +212,7 @@ export function createNarrativeAudioPlugin(options: NarrativeAudioPluginOptions 
       storyVoice: meta.story_voice ?? defaultStoryVoice,
       notesVoice: meta.notes_voice ?? defaultNotesVoice,
     };
-    return <NarrativeAudioMarginBar track={track} />;
+    return <NarrativeAudioMarginBar track={track} onboardingStepId={listenStepId} />;
   };
 
   return {
@@ -233,7 +234,7 @@ export function createNarrativeAudioPlugin(options: NarrativeAudioPluginOptions 
     provider: NarrativeAudioProvider,
     slots: {
       narrativeHeader: renderNarrativeHeader,
-      appShell: () => <NarrativeAudioDock />,
+      appShell: () => <NarrativeAudioDock onboardingStepId={listenStepId} />,
     },
     getOnboardingSteps(ctx: KinloomOnboardingContext): readonly KinloomOnboardingStep[] {
       const targetPerson = findFirstNarratedPublicPerson(ctx);

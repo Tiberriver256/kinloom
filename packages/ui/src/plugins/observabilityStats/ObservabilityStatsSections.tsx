@@ -57,7 +57,7 @@ export const ObservabilityKpiGrid: React.FC<{ readonly stats: UiAdminObservabili
       </span>
     </div>
     <div className={cx(styles, 'obs-kpi-card')}>
-      <span className={cx(styles, 'obs-kpi-label')}>Bundle Revision</span>
+      <span className={cx(styles, 'obs-kpi-label')}>Archive Revision</span>
       <span className={cx(styles, 'obs-kpi-value')} data-testid="obs-bundle-rev" translate="no">
         r{stats.bundle_revision}
       </span>
@@ -69,9 +69,7 @@ export const ObservabilityKpiGrid: React.FC<{ readonly stats: UiAdminObservabili
         {formatCacheHitRatio(stats.cache, stats.workers_observability_paired)}
       </span>
       <span className={cx(styles, 'obs-kpi-meta')}>
-        {stats.workers_observability_paired
-          ? 'Paired with Workers Observability'
-          : 'Standalone server counter'}
+        {stats.workers_observability_paired ? 'Enhanced visit tracking' : 'Built-in visit counter'}
       </span>
     </div>
   </div>
@@ -117,7 +115,7 @@ export const ObservabilityDailyTrendChart: React.FC<ObservabilityDailyTrendChart
         >
           <title id={chartTitleId}>Daily archive visit trend</title>
           <desc id={chartDescId}>
-            Zero-baseline bar chart of aggregate page visits across {chart.bars.length} UTC days, totaling{' '}
+            Bar chart of aggregate page visits across {chart.bars.length} UTC days, totaling{' '}
             {chart.totalViews} visits with a daily peak of {chart.peakViews} visits.
           </desc>
           <line

@@ -32,8 +32,8 @@ export const OpenFinanceAdminPanel: React.FC = () => {
             Open Finance &amp; Donations Ledger
           </h2>
           <p className={cx(styles, 'of-admin-subtitle')}>
-            Publish transparent operating cost line items, optional HTTPS receipt links, and allowlisted
-            community support platforms. Zero payment custody on this site.
+            Share transparent operating costs, optional receipt links, and trusted community support links.
+            Payments happen on those external sites, never here.
           </p>
         </div>
         {admin.client && (
@@ -59,9 +59,8 @@ export const OpenFinanceAdminPanel: React.FC = () => {
       {admin.endpointDisabled && !admin.loadError && (
         <div className={cx(wikiPanelStyles, 'wiki-status-banner')} role="status">
           <p>
-            Server open-finance endpoints are not registered on this instance. Register{' '}
-            <code translate="no">createOpenFinancePlugin()</code> in{' '}
-            <code translate="no">@kinloom/server</code> to enable live editing.
+            Live editing for Open Finance is not turned on for this archive yet. Ask your archive host to
+            enable Open Finance settings.
           </p>
         </div>
       )}

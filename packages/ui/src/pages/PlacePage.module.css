@@ -386,7 +386,7 @@
 }
 
 .occupancy-axis-tick:global(.tick-boundary) {
-  opacity: 0.72;
+  font-style: italic;
 }
 
 .occupancy-row {
@@ -600,15 +600,10 @@
   .place-header-top .place-utility-actions {
     align-self: center;
     justify-self: end;
+    justify-content: flex-end;
     max-width: 100%;
-    flex-wrap: nowrap;
-    overflow-x: auto;
-    scrollbar-width: none;
+    flex-wrap: wrap;
     gap: 2px 10px;
-  }
-
-  .place-header-top .place-utility-actions::-webkit-scrollbar {
-    display: none;
   }
 
   .place-header-top .place-utility-actions a,
@@ -649,47 +644,35 @@
   }
 
   .place-header-meta {
-    flex-wrap: nowrap;
-    overflow-x: auto;
-    scrollbar-width: none;
+    flex-wrap: wrap;
     gap: 4px 6px;
     margin-top: 0;
-  }
-
-  .place-header-meta::-webkit-scrollbar {
-    display: none;
-  }
-
-  .place-header-meta:has(:global(.is-details-open)) {
-    flex-wrap: wrap;
-    overflow-x: visible;
   }
 
   .place-front-door-summary {
     margin: 0;
     font-size: var(--text-2xs);
-    white-space: nowrap;
-    flex-shrink: 0;
   }
 
   :global(.place-pronunciation-row) {
     display: inline-flex;
-    flex-wrap: nowrap;
+    flex-wrap: wrap;
     align-items: center;
     gap: 4px 6px;
     margin: 0;
     min-width: 0;
+    max-width: 100%;
   }
 
   :global(.place-pronunciation-row) :global(.pronunciation-badge) {
     width: auto;
-    flex-wrap: nowrap;
+    max-width: 100%;
+    flex-wrap: wrap;
     gap: 4px 6px;
   }
 
   :global(.place-pronunciation-row) :global(.pronunciation-badge):global(.is-details-open) {
     width: 100%;
-    flex-wrap: wrap;
   }
 
   :global(.place-pronunciation-row) :global(.pronunciation-primary-row) {
@@ -709,7 +692,7 @@
   .place-scope-bar {
     align-self: stretch;
     justify-self: start;
-    flex-wrap: nowrap;
+    flex-wrap: wrap;
     gap: 6px;
     max-width: 100%;
     width: 100%;
@@ -717,15 +700,9 @@
   }
 
   .place-scope-bar :global(.kl-cluster) {
-    flex-wrap: nowrap;
-    overflow-x: auto;
-    scrollbar-width: none;
-    gap: 6px 14px;
+    flex-wrap: wrap;
+    gap: 4px 12px;
     max-width: 100%;
-  }
-
-  .place-scope-bar :global(.kl-cluster)::-webkit-scrollbar {
-    display: none;
   }
 
   .place-scope-bar :global(.pill-btn),

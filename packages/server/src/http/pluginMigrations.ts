@@ -69,6 +69,7 @@ const CLAUSE_STOP_WORDS: ReadonlySet<string> = new Set([
   'JOIN',
   'LEFT',
   'RIGHT',
+  'FULL',
   'INNER',
   'OUTER',
   'CROSS',
@@ -80,7 +81,36 @@ const CLAUSE_STOP_WORDS: ReadonlySet<string> = new Set([
   'RETURNING',
   'INTO',
   'AS',
+  'NOT',
+  'INDEXED',
 ]);
+
+const FROM_CLAUSE_END_WORDS: ReadonlySet<string> = new Set([
+  'WHERE',
+  'GROUP',
+  'HAVING',
+  'WINDOW',
+  'ORDER',
+  'LIMIT',
+  'UNION',
+  'INTERSECT',
+  'EXCEPT',
+  'SET',
+  'RETURNING',
+  'VALUES',
+]);
+
+const JOIN_MODIFIER_WORDS: ReadonlySet<string> = new Set([
+  'NATURAL',
+  'LEFT',
+  'RIGHT',
+  'FULL',
+  'INNER',
+  'OUTER',
+  'CROSS',
+]);
+
+const SUBQUERY_HEAD_WORDS: ReadonlySet<string> = new Set(['SELECT', 'VALUES', 'WITH']);
 
 const CONFLICT_ACTIONS: ReadonlySet<string> = new Set(['ABORT', 'FAIL', 'IGNORE', 'REPLACE', 'ROLLBACK']);
 
@@ -498,49 +528,249 @@ function collectCteNames(tokens: readonly SqlToken[]): Set<string> {
   return ctes;
 }
 
+function findMatchingParen(
+  tokens: readonly SqlToken[],
+  openIndex: number,
+  mode: 'registration' | 'runtime',
+  namespace: string
+): number {
+  let depth = 0;
+  for (let i = openIndex; i < tokens.length; i += 1) {
+    const tok = tokens[i];
+    if (tok?.kind === 'punct' && tok.value === '(') {
+      depth += 1;
+    } else if (tok?.kind === 'punct' && tok.value === ')') {
+      depth -= 1;
+      if (depth === 0) {
+        return i;
+      }
+    }
+  }
+  failGuard(mode, `Plugin namespace '${namespace}' SQL contains an unclosed '(' parenthesis.`);
+}
+
+function skipOptionalAlias(
+  tokens: readonly SqlToken[],
+  startIndex: number,
+  mode: 'registration' | 'runtime',
+  namespace: string
+): number {
+  const token = tokens[startIndex];
+  if (!token) {
+    return startIndex;
+  }
+  if (isWord(token, 'AS')) {
+    const alias = readIdentValue(tokens[startIndex + 1]);
+    if (!alias) {
+      failGuard(mode, `Plugin namespace '${namespace}' SQL is missing a valid alias after AS.`);
+    }
+    return startIndex + 2;
+  }
+  if (token.kind === 'ident' || (token.kind === 'word' && !CLAUSE_STOP_WORDS.has(token.upper))) {
+    return startIndex + 1;
+  }
+  return startIndex;
+}
+
+function skipOptionalIndexModifier(
+  tokens: readonly SqlToken[],
+  startIndex: number,
+  mode: 'registration' | 'runtime',
+  namespace: string
+): number {
+  if (isWord(tokens[startIndex], 'NOT')) {
+    if (!isWord(tokens[startIndex + 1], 'INDEXED')) {
+      failGuard(
+        mode,
+        `Plugin namespace '${namespace}' SQL has unexpected token after NOT in FROM/JOIN clause.`
+      );
+    }
+    return startIndex + 2;
+  }
+  if (isWord(tokens[startIndex], 'INDEXED')) {
+    if (!isWord(tokens[startIndex + 1], 'BY')) {
+      failGuard(mode, `Plugin namespace '${namespace}' SQL is missing BY after INDEXED.`);
+    }
+    const idxTarget = readUnqualifiedTarget(tokens, startIndex + 2, mode, namespace, 'index');
+    assertScopedIndexName(mode, namespace, idxTarget.name);
+    return idxTarget.nextIndex;
+  }
+  return startIndex;
+}
+
+function validateFromTableOrSubquery(
+  tokens: readonly SqlToken[],
+  startIndex: number,
+  mode: 'registration' | 'runtime',
+  namespace: string,
+  cteNames: ReadonlySet<string>
+): number {
+  const next = tokens[startIndex];
+  if (next?.kind === 'punct' && next.value === '(') {
+    const closeIdx = findMatchingParen(tokens, startIndex, mode, namespace);
+    const innerTokens = tokens.slice(startIndex + 1, closeIdx);
+    const [innerHead] = innerTokens;
+    if (!innerHead) {
+      failGuard(mode, `Plugin namespace '${namespace}' SQL contains an empty '()' in FROM/JOIN clause.`);
+    }
+    if (innerHead.kind === 'word' && SUBQUERY_HEAD_WORDS.has(innerHead.upper)) {
+      const innerCtes =
+        innerHead.upper === 'WITH' ? new Set([...cteNames, ...collectCteNames(innerTokens)]) : cteNames;
+      validateTableReferencesInQueryTokens(innerTokens, mode, namespace, innerCtes);
+    } else {
+      const consumed = validateFromClause(innerTokens, 0, mode, namespace, cteNames);
+      if (consumed < innerTokens.length) {
+        failGuard(
+          mode,
+          `Plugin namespace '${namespace}' SQL contains unexpected trailing tokens in parenthesized FROM/JOIN clause.`
+        );
+      }
+    }
+    return skipOptionalAlias(tokens, closeIdx + 1, mode, namespace);
+  }
+
+  const target = readUnqualifiedTarget(tokens, startIndex, mode, namespace, 'table');
+  assertScopedTableName(mode, namespace, target.name, cteNames);
+  let cursor = target.nextIndex;
+
+  // Validate any parenthesized arguments following a table identifier.
+  const maybeOpen = tokens[cursor];
+  if (maybeOpen?.kind === 'punct' && maybeOpen.value === '(') {
+    const closeIdx = findMatchingParen(tokens, cursor, mode, namespace);
+    validateTableReferencesInQueryTokens(tokens.slice(cursor + 1, closeIdx), mode, namespace, cteNames);
+    cursor = closeIdx + 1;
+  }
+
+  cursor = skipOptionalAlias(tokens, cursor, mode, namespace);
+  cursor = skipOptionalIndexModifier(tokens, cursor, mode, namespace);
+  return cursor;
+}
+
+function validateFromClause(
+  tokens: readonly SqlToken[],
+  startIndex: number,
+  mode: 'registration' | 'runtime',
+  namespace: string,
+  cteNames: ReadonlySet<string>
+): number {
+  let cursor = validateFromTableOrSubquery(tokens, startIndex, mode, namespace, cteNames);
+
+  while (cursor < tokens.length) {
+    const tok = tokens[cursor];
+    if (!tok) {
+      break;
+    }
+    if (tok.kind === 'punct' && (tok.value === ')' || tok.value === ';')) {
+      break;
+    }
+    if (tok.kind === 'word' && FROM_CLAUSE_END_WORDS.has(tok.upper)) {
+      break;
+    }
+
+    // Comma-separated table-or-subquery item in FROM clause.
+    if (tok.kind === 'punct' && tok.value === ',') {
+      cursor = validateFromTableOrSubquery(tokens, cursor + 1, mode, namespace, cteNames);
+      continue;
+    }
+
+    // Explicit JOIN operator (with optional NATURAL/LEFT/RIGHT/FULL/INNER/OUTER/CROSS modifiers).
+    if (tok.kind === 'word' && (tok.upper === 'JOIN' || JOIN_MODIFIER_WORDS.has(tok.upper))) {
+      while (cursor < tokens.length) {
+        const modTok = tokens[cursor];
+        if (modTok?.kind === 'word' && JOIN_MODIFIER_WORDS.has(modTok.upper)) {
+          cursor += 1;
+          continue;
+        }
+        break;
+      }
+      if (!isWord(tokens[cursor], 'JOIN')) {
+        failGuard(mode, `Plugin namespace '${namespace}' SQL expected JOIN after join modifier.`);
+      }
+      cursor += 1;
+      cursor = validateFromTableOrSubquery(tokens, cursor, mode, namespace, cteNames);
+
+      // Consume optional JOIN constraint: USING (...) or ON <expr>
+      if (isWord(tokens[cursor], 'USING')) {
+        const openTok = tokens[cursor + 1];
+        if (openTok?.kind !== 'punct' || openTok.value !== '(') {
+          failGuard(mode, `Plugin namespace '${namespace}' SQL expected '(' after USING.`);
+        }
+        const closeIdx = findMatchingParen(tokens, cursor + 1, mode, namespace);
+        cursor = closeIdx + 1;
+        continue;
+      }
+
+      if (isWord(tokens[cursor], 'ON')) {
+        cursor += 1;
+        while (cursor < tokens.length) {
+          const onTok = tokens[cursor];
+          if (!onTok) {
+            break;
+          }
+          if (onTok.kind === 'punct') {
+            if (onTok.value === '(') {
+              const closeIdx = findMatchingParen(tokens, cursor, mode, namespace);
+              validateTableReferencesInQueryTokens(
+                tokens.slice(cursor + 1, closeIdx),
+                mode,
+                namespace,
+                cteNames
+              );
+              cursor = closeIdx + 1;
+              continue;
+            }
+            if (onTok.value === ')' || onTok.value === ';' || onTok.value === ',') {
+              break;
+            }
+          }
+          const prevTok = cursor > 0 ? tokens[cursor - 1] : undefined;
+          const prevIsDot = prevTok?.kind === 'punct' && prevTok.value === '.';
+          if (
+            !prevIsDot &&
+            onTok.kind === 'word' &&
+            (FROM_CLAUSE_END_WORDS.has(onTok.upper) ||
+              onTok.upper === 'JOIN' ||
+              JOIN_MODIFIER_WORDS.has(onTok.upper))
+          ) {
+            break;
+          }
+          cursor += 1;
+        }
+      }
+      continue;
+    }
+
+    failGuard(mode, `Plugin namespace '${namespace}' SQL contains unexpected token in FROM clause.`);
+  }
+
+  return cursor;
+}
+
 function validateTableReferencesInQueryTokens(
   tokens: readonly SqlToken[],
   mode: 'registration' | 'runtime',
   namespace: string,
   cteNames: ReadonlySet<string>
 ): void {
-  for (const [i, tok] of tokens.entries()) {
-    if (tok.kind !== 'word') {
+  for (let i = 0; i < tokens.length; i += 1) {
+    const tok = tokens[i];
+    if (tok?.kind !== 'word') {
+      continue;
+    }
+    const prev = i > 0 ? tokens[i - 1] : undefined;
+    if (prev?.kind === 'punct' && prev.value === '.') {
       continue;
     }
 
-    if (tok.upper === 'FROM' || tok.upper === 'JOIN') {
-      let cursor = i + 1;
-      while (cursor < tokens.length) {
-        const next = tokens[cursor];
-        // Subquery `FROM (SELECT ...)` is validated as the loop scans inside the parentheses.
-        if (next?.kind === 'punct' && next.value === '(') {
-          break;
-        }
-        const target = readUnqualifiedTarget(tokens, cursor, mode, namespace, 'table');
-        assertScopedTableName(mode, namespace, target.name, cteNames);
-        cursor = target.nextIndex;
+    if (tok.upper === 'FROM') {
+      const endIdx = validateFromClause(tokens, i + 1, mode, namespace, cteNames);
+      i = endIdx - 1;
+      continue;
+    }
 
-        // Skip optional `[AS] alias`
-        const aliasToken = tokens[cursor];
-        if (isWord(aliasToken, 'AS')) {
-          cursor += 2;
-        } else if (
-          aliasToken &&
-          (aliasToken.kind === 'ident' ||
-            (aliasToken.kind === 'word' && !CLAUSE_STOP_WORDS.has(aliasToken.upper)))
-        ) {
-          cursor += 1;
-        }
-
-        // Handle comma-separated tables in FROM clause: `FROM plugin_a x, users y`
-        const commaToken = tokens[cursor];
-        if (tok.upper === 'FROM' && commaToken?.kind === 'punct' && commaToken.value === ',') {
-          cursor += 1;
-          continue;
-        }
-        break;
-      }
+    if (tok.upper === 'JOIN') {
+      const endIdx = validateFromTableOrSubquery(tokens, i + 1, mode, namespace, cteNames);
+      i = endIdx - 1;
       continue;
     }
 
@@ -552,16 +782,12 @@ function validateTableReferencesInQueryTokens(
 
     if (tok.upper === 'UPDATE') {
       // Skip `ON CONFLICT ... DO UPDATE SET`
-      const prev = i > 0 ? tokens[i - 1] : undefined;
       if (isWord(prev, 'DO')) {
         continue;
       }
       let cursor = i + 1;
-      if (
-        isWord(tokens[cursor], 'OR') &&
-        tokens[cursor + 1]?.kind === 'word' &&
-        CONFLICT_ACTIONS.has((tokens[cursor + 1] as { upper: string }).upper)
-      ) {
+      const nextTok = tokens[cursor + 1];
+      if (isWord(tokens[cursor], 'OR') && nextTok?.kind === 'word' && CONFLICT_ACTIONS.has(nextTok.upper)) {
         cursor += 2;
       }
       const target = readUnqualifiedTarget(tokens, cursor, mode, namespace, 'table');
@@ -600,6 +826,26 @@ function validateDdlStatement(tokens: readonly SqlToken[], namespace: string): v
       }
       const target = readUnqualifiedTarget(tokens, cursor, 'registration', namespace, 'table');
       assertScopedTableName('registration', namespace, target.name);
+
+      const afterTarget = tokens[target.nextIndex];
+      if (isWord(afterTarget, 'AS')) {
+        const queryTokens = tokens.slice(target.nextIndex + 1);
+        const [queryHead] = queryTokens;
+        if (queryHead?.kind !== 'word' || !SUBQUERY_HEAD_WORDS.has(queryHead.upper)) {
+          throw new RangeError(
+            `Plugin namespace '${namespace}' CREATE TABLE ... AS must be followed by a SELECT, WITH, or VALUES query.`
+          );
+        }
+        const cteNames = collectCteNames(queryTokens);
+        validateTableReferencesInQueryTokens(queryTokens, 'registration', namespace, cteNames);
+        return;
+      }
+
+      if (afterTarget?.kind !== 'punct' || afterTarget.value !== '(') {
+        throw new RangeError(
+          `Plugin namespace '${namespace}' CREATE TABLE '${target.name}' must define columns '(...)' or 'AS <query>'.`
+        );
+      }
 
       // Ensure any foreign key REFERENCES inside CREATE TABLE also point strictly to this namespace.
       for (let i = target.nextIndex; i < tokens.length; i += 1) {

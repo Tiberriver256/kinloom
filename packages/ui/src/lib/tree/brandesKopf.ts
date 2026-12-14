@@ -28,18 +28,59 @@ interface PreparedPassGraph {
   readonly layers: readonly (readonly number[])[];
   readonly items: readonly LayerItem[];
   readonly posInLayer: Int32Array;
+  readonly layerLenOfItem: Int32Array;
   readonly upperNeighbors: readonly (readonly IndexedNeighbor[])[];
   readonly lowerNeighbors: readonly (readonly IndexedNeighbor[])[];
   readonly conflictedEdges: Uint8Array;
 }
 
-function buildPreparedPassGraph(
-  graph: LayeredGraph,
-  mirrorHorizontal: boolean
-): {
-  readonly prepared: PreparedPassGraph;
-  readonly idToIdx: ReadonlyMap<string, number>;
-} {
+interface BKScratch {
+  readonly root: Int32Array;
+  readonly align: Int32Array;
+  readonly delta: Float64Array;
+  readonly rootToBlockIdx: Int32Array;
+  readonly blockMinDelta: Float64Array;
+  readonly inDegree: Int32Array;
+  readonly topo: Int32Array;
+  readonly queue: Int32Array;
+  readonly bx: Float64Array;
+  readonly sink: Int32Array;
+  readonly edgeHead: Int32Array;
+  readonly edgeTail: Int32Array;
+  readonly edgeNext: Int32Array;
+  readonly edgeTo: Int32Array;
+  readonly edgeWeight: Float64Array;
+  readonly classOrder: Int32Array;
+  readonly classHead: Int32Array;
+  readonly classTail: Int32Array;
+  readonly classNext: Int32Array;
+}
+
+function createBKScratch(total: number): BKScratch {
+  return {
+    root: new Int32Array(total),
+    align: new Int32Array(total),
+    delta: new Float64Array(total),
+    rootToBlockIdx: new Int32Array(total),
+    blockMinDelta: new Float64Array(total),
+    inDegree: new Int32Array(total),
+    topo: new Int32Array(total),
+    queue: new Int32Array(total),
+    bx: new Float64Array(total),
+    sink: new Int32Array(total),
+    edgeHead: new Int32Array(total),
+    edgeTail: new Int32Array(total),
+    edgeNext: new Int32Array(total),
+    edgeTo: new Int32Array(total),
+    edgeWeight: new Float64Array(total),
+    classOrder: new Int32Array(total),
+    classHead: new Int32Array(total),
+    classTail: new Int32Array(total),
+    classNext: new Int32Array(total),
+  };
+}
+
+function buildPreparedPassGraph(graph: LayeredGraph): PreparedPassGraph {
   const numLayers = graph.layers.length;
   let total = 0;
   for (const layer of graph.layers) {
@@ -50,18 +91,20 @@ function buildPreparedPassGraph(
   const idToIdx = new Map<string, number>();
   const layers: number[][] = [];
   const posInLayer = new Int32Array(total);
+  const layerLenOfItem = new Int32Array(total);
 
   let cursor = 0;
   for (const srcLayer of graph.layers) {
     const len = srcLayer.length;
     const row: number[] = [];
     for (let r = 0; r < len; r += 1) {
-      const item = mirrorHorizontal ? srcLayer[len - 1 - r] : srcLayer[r];
+      const item = srcLayer[r];
       if (!item) continue;
       items.push(item);
       idToIdx.set(item.id, cursor);
       row.push(cursor);
       posInLayer[cursor] = r;
+      layerLenOfItem[cursor] = len;
       cursor += 1;
     }
     layers.push(row);
@@ -76,13 +119,11 @@ function buildPreparedPassGraph(
     if (srcIdx === undefined || tgtIdx === undefined) {
       continue;
     }
-    const srcItem = items[srcIdx];
-    const tgtItem = items[tgtIdx];
-    if (!srcItem || !tgtItem) {
+    if (!items[srcIdx] || !items[tgtIdx]) {
       continue;
     }
-    const srcPortX = mirrorHorizontal ? srcItem.width - edge.sourcePortOffsetX : edge.sourcePortOffsetX;
-    const tgtPortX = mirrorHorizontal ? tgtItem.width - edge.targetPortOffsetX : edge.targetPortOffsetX;
+    const srcPortX = edge.sourcePortOffsetX;
+    const tgtPortX = edge.targetPortOffsetX;
 
     lowerNeighbors[srcIdx]?.push({
       neighborIdx: tgtIdx,
@@ -161,32 +202,84 @@ function buildPreparedPassGraph(
   }
 
   return {
-    prepared: {
-      layers,
-      items,
-      posInLayer,
-      upperNeighbors,
-      lowerNeighbors,
-      conflictedEdges,
-    },
-    idToIdx,
+    layers,
+    items,
+    posInLayer,
+    layerLenOfItem,
+    upperNeighbors,
+    lowerNeighbors,
+    conflictedEdges,
   };
+}
+
+/**
+ * Returns the m-th neighbor under mirrored horizontal ordering without allocating a second sorted
+ * neighbor array. Reverses distinct (neighborIdx, neighborPortX) groups while preserving ascending
+ * edgeIdx order within identical-key multi-edge ties (matching JS stable sort on mirrored keys).
+ */
+function getMirroredNeighbor(nbrs: readonly IndexedNeighbor[], m: number): IndexedNeighbor | undefined {
+  const revIdx = nbrs.length - 1 - m;
+  const target = nbrs[revIdx];
+  if (!target) {
+    return undefined;
+  }
+  let runStart = revIdx;
+  while (runStart > 0) {
+    const prev = nbrs[runStart - 1];
+    if (!prev || prev.neighborIdx !== target.neighborIdx || prev.neighborPortX !== target.neighborPortX) {
+      break;
+    }
+    runStart -= 1;
+  }
+  let runEnd = revIdx;
+  while (runEnd + 1 < nbrs.length) {
+    const next = nbrs[runEnd + 1];
+    if (!next || next.neighborIdx !== target.neighborIdx || next.neighborPortX !== target.neighborPortX) {
+      break;
+    }
+    runEnd += 1;
+  }
+  return nbrs[runStart + (runEnd - revIdx)];
 }
 
 function runVerticalAlignmentAndCompaction(
   prepared: PreparedPassGraph,
-  verticalDir: 'up' | 'down'
-): Float64Array {
-  const { layers, items, posInLayer, upperNeighbors, lowerNeighbors, conflictedEdges } = prepared;
+  verticalDir: 'up' | 'down',
+  mirrorHorizontal: boolean,
+  scratch: BKScratch,
+  outCoords: Float64Array
+): void {
+  const { layers, items, posInLayer, layerLenOfItem, upperNeighbors, lowerNeighbors, conflictedEdges } =
+    prepared;
   const total = items.length;
   const numLayers = layers.length;
 
-  const root = new Int32Array(total);
-  const align = new Int32Array(total);
-  const delta = new Float64Array(total);
+  const {
+    root,
+    align,
+    delta,
+    rootToBlockIdx,
+    blockMinDelta,
+    inDegree,
+    topo,
+    queue,
+    bx,
+    sink,
+    edgeHead,
+    edgeTail,
+    edgeNext,
+    edgeTo,
+    edgeWeight,
+    classOrder,
+    classHead,
+    classTail,
+    classNext,
+  } = scratch;
+
   for (let i = 0; i < total; i += 1) {
     root[i] = i;
     align[i] = i;
+    delta[i] = 0;
   }
 
   // Brandes-Kopf Algorithm 2: monotonic port-aware vertical alignment.
@@ -198,8 +291,14 @@ function runVerticalAlignmentAndCompaction(
   for (let l = startLayer; l !== endLayer; l += layerStep) {
     const row = layers[l];
     if (!row) continue;
+    const rowLen = row.length;
     let lastAlignedPos = -1;
-    for (const v of row) {
+    const rStart = mirrorHorizontal ? rowLen - 1 : 0;
+    const rEnd = mirrorHorizontal ? -1 : rowLen;
+    const rStep = mirrorHorizontal ? -1 : 1;
+
+    for (let r = rStart; r !== rEnd; r += rStep) {
+      const v = row[r] as number;
       const nbrs = neighborsOf[v] ?? [];
       const deg = nbrs.length;
       if (deg === 0) {
@@ -211,18 +310,23 @@ function runVerticalAlignmentAndCompaction(
         if (align[v] !== v) {
           break;
         }
-        const ref = nbrs[m];
+        const ref = mirrorHorizontal ? getMirroredNeighbor(nbrs, m) : nbrs[m];
         if (!ref || conflictedEdges[ref.edgeIdx] === 1) {
           continue;
         }
         const u = ref.neighborIdx;
-        const uPos = posInLayer[u] ?? 0;
+        const uPos = mirrorHorizontal
+          ? (layerLenOfItem[u] as number) - 1 - (posInLayer[u] as number)
+          : (posInLayer[u] as number);
         if (lastAlignedPos < uPos) {
-          const rootU = root[u] ?? u;
+          const rootU = root[u] as number;
           align[u] = v;
           root[v] = rootU;
           align[v] = rootU;
-          delta[v] = (delta[u] ?? 0) + (ref.neighborPortX - ref.selfPortX);
+          const portDelta = mirrorHorizontal
+            ? (items[u]?.width ?? 0) - ref.neighborPortX - ((items[v]?.width ?? 0) - ref.selfPortX)
+            : ref.neighborPortX - ref.selfPortX;
+          delta[v] = (delta[u] as number) + portDelta;
           lastAlignedPos = uPos;
         }
       }
@@ -230,59 +334,97 @@ function runVerticalAlignmentAndCompaction(
   }
 
   // Brandes-Kopf Algorithm 3 (ELK BKCompactor variant): acyclic block-DAG longest-path + sink-class compaction.
-  const blockMembers = new Map<number, number[]>();
-  for (let i = 0; i < total; i += 1) {
-    const r = root[i] ?? i;
-    const list = blockMembers.get(r);
-    if (list) {
-      list.push(i);
-    } else {
-      blockMembers.set(r, [i]);
+  rootToBlockIdx.fill(-1, 0, total);
+  let blockCount = 0;
+  for (let l = 0; l < numLayers; l += 1) {
+    const row = layers[l];
+    if (!row) continue;
+    const rowLen = row.length;
+    const rStart = mirrorHorizontal ? rowLen - 1 : 0;
+    const rEnd = mirrorHorizontal ? -1 : rowLen;
+    const rStep = mirrorHorizontal ? -1 : 1;
+    for (let r = rStart; r !== rEnd; r += rStep) {
+      const i = row[r] as number;
+      const br = root[i] as number;
+      let bIdx = rootToBlockIdx[br] as number;
+      if (bIdx === -1) {
+        bIdx = blockCount;
+        blockCount += 1;
+        rootToBlockIdx[br] = bIdx;
+        blockMinDelta[bIdx] = 0;
+      }
+      const d = delta[i] as number;
+      if (d < (blockMinDelta[bIdx] as number)) {
+        blockMinDelta[bIdx] = d;
+      }
     }
   }
 
-  const blockRoots: number[] = [];
-  const blockMemberLists: number[][] = [];
-  for (const [blockRoot, members] of blockMembers.entries()) {
-    blockRoots.push(blockRoot);
-    blockMemberLists.push(members);
-  }
-  const blockCount = blockRoots.length;
-  const rootToBlockIdx = new Int32Array(total).fill(-1);
-  for (const [b, br] of blockRoots.entries()) {
-    rootToBlockIdx[br] = b;
-  }
-
   // Build weighted block DAG edges: predBlock -> curBlock with weight reqDiff.
-  const outEdges: { readonly to: number; readonly weight: number }[][] = Array.from(
-    { length: blockCount },
-    () => []
-  );
-  const inDegree = new Int32Array(blockCount);
+  edgeHead.fill(-1, 0, blockCount);
+  inDegree.fill(0, 0, blockCount);
+  let edgeCount = 0;
 
-  for (const row of layers) {
-    for (let r = 1; r < row.length; r += 1) {
-      const pred = row[r - 1];
-      const cur = row[r];
-      if (pred === undefined || cur === undefined) continue;
-      const pb = rootToBlockIdx[root[pred] ?? pred] ?? -1;
-      const cb = rootToBlockIdx[root[cur] ?? cur] ?? -1;
-      if (pb === cb || pb < 0 || cb < 0) {
-        continue;
+  for (let l = 0; l < numLayers; l += 1) {
+    const row = layers[l];
+    if (!row || row.length <= 1) continue;
+    const rowLen = row.length;
+    if (mirrorHorizontal) {
+      for (let r = rowLen - 2; r >= 0; r -= 1) {
+        const pred = row[r + 1] as number;
+        const cur = row[r] as number;
+        const pb = rootToBlockIdx[root[pred] as number] as number;
+        const cb = rootToBlockIdx[root[cur] as number] as number;
+        if (pb === cb || pb < 0 || cb < 0) {
+          continue;
+        }
+        const predItem = items[pred];
+        const curItem = items[cur];
+        if (!predItem || !curItem) continue;
+        const sep = minItemSeparation(predItem, curItem);
+        const weight = (delta[pred] as number) + predItem.width + sep - (delta[cur] as number);
+        edgeTo[edgeCount] = cb;
+        edgeWeight[edgeCount] = weight;
+        edgeNext[edgeCount] = -1;
+        if ((edgeHead[pb] as number) === -1) {
+          edgeHead[pb] = edgeCount;
+        } else {
+          edgeNext[edgeTail[pb] as number] = edgeCount;
+        }
+        edgeTail[pb] = edgeCount;
+        edgeCount += 1;
+        inDegree[cb] = (inDegree[cb] as number) + 1;
       }
-      const predItem = items[pred];
-      const curItem = items[cur];
-      if (!predItem || !curItem) continue;
-      const sep = minItemSeparation(predItem, curItem);
-      const weight = (delta[pred] ?? 0) + predItem.width + sep - (delta[cur] ?? 0);
-      outEdges[pb]?.push({ to: cb, weight });
-      inDegree[cb] = (inDegree[cb] ?? 0) + 1;
+    } else {
+      for (let r = 1; r < rowLen; r += 1) {
+        const pred = row[r - 1] as number;
+        const cur = row[r] as number;
+        const pb = rootToBlockIdx[root[pred] as number] as number;
+        const cb = rootToBlockIdx[root[cur] as number] as number;
+        if (pb === cb || pb < 0 || cb < 0) {
+          continue;
+        }
+        const predItem = items[pred];
+        const curItem = items[cur];
+        if (!predItem || !curItem) continue;
+        const sep = minItemSeparation(predItem, curItem);
+        const weight = (delta[pred] as number) + predItem.width + sep - (delta[cur] as number);
+        edgeTo[edgeCount] = cb;
+        edgeWeight[edgeCount] = weight;
+        edgeNext[edgeCount] = -1;
+        if ((edgeHead[pb] as number) === -1) {
+          edgeHead[pb] = edgeCount;
+        } else {
+          edgeNext[edgeTail[pb] as number] = edgeCount;
+        }
+        edgeTail[pb] = edgeCount;
+        edgeCount += 1;
+        inDegree[cb] = (inDegree[cb] as number) + 1;
+      }
     }
   }
 
   // Kahn's topological sort (guaranteed acyclic by monotonic vertical alignment).
-  const topo = new Int32Array(blockCount);
-  const queue = new Int32Array(blockCount);
   let qHead = 0;
   let qTail = 0;
   for (let b = 0; b < blockCount; b += 1) {
@@ -293,14 +435,13 @@ function runVerticalAlignmentAndCompaction(
   }
   let topoLen = 0;
   while (qHead < qTail) {
-    const b = queue[qHead] ?? 0;
+    const b = queue[qHead] as number;
     qHead += 1;
     topo[topoLen] = b;
     topoLen += 1;
-    const edges = outEdges[b] ?? [];
-    for (const edge of edges) {
-      const nxt = edge.to;
-      const nextDeg = (inDegree[nxt] ?? 0) - 1;
+    for (let e = edgeHead[b] as number; e !== -1; e = edgeNext[e] as number) {
+      const nxt = edgeTo[e] as number;
+      const nextDeg = (inDegree[nxt] as number) - 1;
       inDegree[nxt] = nextDeg;
       if (nextDeg === 0) {
         queue[qTail] = nxt;
@@ -310,76 +451,77 @@ function runVerticalAlignmentAndCompaction(
   }
 
   // Pass 1: leftmost valid coordinates + tight-driver sink class labeling.
-  const bx = new Float64Array(blockCount);
-  const sink = new Int32Array(blockCount);
   for (let b = 0; b < blockCount; b += 1) {
-    const members = blockMemberLists[b] ?? [];
-    let minDelta = 0;
-    for (const memberIdx of members) {
-      const d = delta[memberIdx] ?? 0;
-      if (d < minDelta) {
-        minDelta = d;
-      }
-    }
-    bx[b] = -minDelta;
+    bx[b] = -(blockMinDelta[b] as number);
     sink[b] = b;
   }
 
   for (let t = 0; t < topoLen; t += 1) {
-    const b = topo[t] ?? 0;
-    const edges = outEdges[b] ?? [];
-    const bxB = bx[b] ?? 0;
-    const sinkB = sink[b] ?? b;
-    for (const e of edges) {
-      const candidate = bxB + e.weight;
-      if (candidate > (bx[e.to] ?? 0)) {
-        bx[e.to] = candidate;
-        sink[e.to] = sinkB;
+    const b = topo[t] as number;
+    const bxB = bx[b] as number;
+    const sinkB = sink[b] as number;
+    for (let e = edgeHead[b] as number; e !== -1; e = edgeNext[e] as number) {
+      const to = edgeTo[e] as number;
+      const candidate = bxB + (edgeWeight[e] as number);
+      if (candidate > (bx[to] as number)) {
+        bx[to] = candidate;
+        sink[to] = sinkB;
       }
     }
   }
 
   // Pass 2: compact sink classes rightward in reverse topological order without violating any edge.
-  const classBlocks = new Map<number, number[]>();
+  classHead.fill(-1, 0, blockCount);
+  let classCount = 0;
   for (let t = topoLen - 1; t >= 0; t -= 1) {
-    const b = topo[t] ?? 0;
-    const s = sink[b] ?? b;
-    const list = classBlocks.get(s);
-    if (list) {
-      list.push(b);
+    const b = topo[t] as number;
+    const s = sink[b] as number;
+    classNext[b] = -1;
+    if ((classHead[s] as number) === -1) {
+      classHead[s] = b;
+      classOrder[classCount] = s;
+      classCount += 1;
     } else {
-      classBlocks.set(s, [b]);
+      classNext[classTail[s] as number] = b;
     }
+    classTail[s] = b;
   }
 
-  for (const [cls, blocksInCls] of classBlocks.entries()) {
+  for (let c = 0; c < classCount; c += 1) {
+    const cls = classOrder[c] as number;
     let minSlack = Number.POSITIVE_INFINITY;
-    for (const b of blocksInCls) {
-      const edges = outEdges[b] ?? [];
-      const bxB = bx[b] ?? 0;
-      for (const e of edges) {
-        if (sink[e.to] === cls) {
+    for (let b = classHead[cls] as number; b !== -1; b = classNext[b] as number) {
+      const bxB = bx[b] as number;
+      for (let e = edgeHead[b] as number; e !== -1; e = edgeNext[e] as number) {
+        const to = edgeTo[e] as number;
+        if (sink[to] === cls) {
           continue;
         }
-        const slack = (bx[e.to] ?? 0) - (bxB + e.weight);
+        const slack = (bx[to] as number) - (bxB + (edgeWeight[e] as number));
         if (slack < minSlack) {
           minSlack = slack;
         }
       }
     }
     if (Number.isFinite(minSlack) && minSlack > 0) {
-      for (const b of blocksInCls) {
-        bx[b] = (bx[b] ?? 0) + minSlack;
+      for (let b = classHead[cls] as number; b !== -1; b = classNext[b] as number) {
+        bx[b] = (bx[b] as number) + minSlack;
       }
     }
   }
 
-  const coords = new Float64Array(total);
-  for (let i = 0; i < total; i += 1) {
-    const bIdx = rootToBlockIdx[root[i] ?? i] ?? 0;
-    coords[i] = (bx[bIdx] ?? 0) + (delta[i] ?? 0);
+  if (mirrorHorizontal) {
+    for (let i = 0; i < total; i += 1) {
+      const bIdx = rootToBlockIdx[root[i] as number] as number;
+      const raw = (bx[bIdx] as number) + (delta[i] as number);
+      outCoords[i] = -raw - (items[i]?.width ?? 0);
+    }
+  } else {
+    for (let i = 0; i < total; i += 1) {
+      const bIdx = rootToBlockIdx[root[i] as number] as number;
+      outCoords[i] = (bx[bIdx] as number) + (delta[i] as number);
+    }
   }
-  return coords;
 }
 
 /**
@@ -398,32 +540,19 @@ export function assignBrandesKopfX(graph: LayeredGraph, leftPad: number): Readon
     return result;
   }
 
-  const leftSetup = buildPreparedPassGraph(graph, false);
-  const rightSetup = buildPreparedPassGraph(graph, true);
-
-  const rawUL = runVerticalAlignmentAndCompaction(leftSetup.prepared, 'up');
-  const rawDL = runVerticalAlignmentAndCompaction(leftSetup.prepared, 'down');
-  const mirroredUR = runVerticalAlignmentAndCompaction(rightSetup.prepared, 'up');
-  const mirroredDR = runVerticalAlignmentAndCompaction(rightSetup.prepared, 'down');
-
-  // Unmirror right passes back into left-to-right item index order of leftSetup.
+  const prepared = buildPreparedPassGraph(graph);
+  const scratch = createBKScratch(totalItems);
+  const rawUL = new Float64Array(totalItems);
   const rawUR = new Float64Array(totalItems);
+  const rawDL = new Float64Array(totalItems);
   const rawDR = new Float64Array(totalItems);
-  const leftItems = leftSetup.prepared.items;
-  for (let l = 0; l < numLayers; l += 1) {
-    const leftRow = leftSetup.prepared.layers[l];
-    const rightRow = rightSetup.prepared.layers[l];
-    if (!leftRow || !rightRow) continue;
-    const len = leftRow.length;
-    for (let r = 0; r < len; r += 1) {
-      const leftIdx = leftRow[r];
-      const rightIdx = rightRow[len - 1 - r];
-      if (leftIdx === undefined || rightIdx === undefined) continue;
-      const width = leftItems[leftIdx]?.width ?? 0;
-      rawUR[leftIdx] = -(mirroredUR[rightIdx] ?? 0) - width;
-      rawDR[leftIdx] = -(mirroredDR[rightIdx] ?? 0) - width;
-    }
-  }
+
+  runVerticalAlignmentAndCompaction(prepared, 'up', false, scratch, rawUL);
+  runVerticalAlignmentAndCompaction(prepared, 'down', false, scratch, rawDL);
+  runVerticalAlignmentAndCompaction(prepared, 'up', true, scratch, rawUR);
+  runVerticalAlignmentAndCompaction(prepared, 'down', true, scratch, rawDR);
+
+  const leftItems = prepared.items;
 
   const passes: readonly { readonly coords: Float64Array; readonly alignSide: 'left' | 'right' }[] = [
     { coords: rawUL, alignSide: 'left' },
@@ -506,7 +635,7 @@ export function assignBrandesKopfX(graph: LayeredGraph, leftPad: number): Readon
   // Enforce integer non-overlap after rounding.
   let globalMinX = Number.POSITIVE_INFINITY;
   let globalMaxRight = Number.NEGATIVE_INFINITY;
-  for (const row of leftSetup.prepared.layers) {
+  for (const row of prepared.layers) {
     for (let r = 0; r < row.length; r += 1) {
       const cur = row[r];
       if (cur === undefined) continue;
@@ -533,9 +662,9 @@ export function assignBrandesKopfX(graph: LayeredGraph, leftPad: number): Readon
   }
 
   // Post-BK free-interval parent-over-children centering (O(V + E), strictly non-overlapping).
-  const { upperNeighbors, lowerNeighbors } = leftSetup.prepared;
+  const { upperNeighbors, lowerNeighbors } = prepared;
   for (let l = numLayers - 2; l >= 0; l -= 1) {
-    const row = leftSetup.prepared.layers[l];
+    const row = prepared.layers[l];
     if (!row) continue;
     for (let r = 0; r < row.length; r += 1) {
       const idx = row[r];
@@ -573,7 +702,7 @@ export function assignBrandesKopfX(graph: LayeredGraph, leftPad: number): Readon
 
   // Pull childless leaf units cleanly beneath their parent port within free horizontal space.
   for (let l = 1; l < numLayers; l += 1) {
-    const row = leftSetup.prepared.layers[l];
+    const row = prepared.layers[l];
     if (!row) continue;
     for (let r = 0; r < row.length; r += 1) {
       const idx = row[r];

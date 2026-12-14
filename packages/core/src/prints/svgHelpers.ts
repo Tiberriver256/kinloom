@@ -7,6 +7,62 @@ export const PRINT_SERIF_FONT = `'Newsreader', Georgia, 'Times New Roman', serif
 export const PRINT_MONO_FONT = `'IBM Plex Mono', 'DejaVu Sans Mono', ui-monospace, monospace`;
 export const TNUM_ATTR = `font-variant-numeric="tabular-nums" style="font-variant-numeric: tabular-nums"`;
 
+export interface EmbeddedWallPrintFontFace {
+  readonly family: string;
+  readonly weight: string | number;
+  readonly style?: 'normal' | 'italic';
+  readonly woff2Base64: string;
+}
+
+const SAFE_FAMILY_STRIP_RE = /['"<>&\\\r\n;{}]/g;
+const SAFE_WEIGHT_STRIP_RE = /[^0-9\s-]/g;
+const SAFE_BASE64_STRIP_RE = /[^A-Za-z0-9+/=]/g;
+
+/**
+ * Builds CSS `@font-face` rules referencing base64 `data:font/woff2` URIs.
+ * Pure string helper with no DOM, network, or Node dependencies.
+ */
+export function buildEmbeddedFontFaceCss(fonts: readonly EmbeddedWallPrintFontFace[]): string {
+  const rules: string[] = [];
+  for (const font of fonts) {
+    const family = font.family.replace(SAFE_FAMILY_STRIP_RE, '').trim();
+    const woff2Base64 = font.woff2Base64.replace(SAFE_BASE64_STRIP_RE, '');
+    if (!family || !woff2Base64) {
+      continue;
+    }
+    const style = font.style === 'italic' ? 'italic' : 'normal';
+    const rawWeight = String(font.weight).replace(SAFE_WEIGHT_STRIP_RE, '').trim() || '400';
+    rules.push(
+      `@font-face{font-family:'${family}';font-style:${style};font-weight:${rawWeight};font-display:block;src:url(data:font/woff2;base64,${woff2Base64}) format('woff2');}`
+    );
+  }
+  return rules.join('');
+}
+
+/**
+ * Injects a `<defs><style>@font-face { ... }</style></defs>` block immediately after
+ * the root `<svg ...>` opening tag so standalone SVG downloads, canvas PNG rasterization,
+ * and PDF print windows render `Newsreader` and `IBM Plex Mono` offline without host stylesheets.
+ *
+ * Operates strictly on pre-filtered archival SVG markup without modifying living-person
+ * privacy filtering or the lightweight live preview SVG.
+ */
+export function embedWallPrintFontsInSvg(svg: string, fonts: readonly EmbeddedWallPrintFontFace[]): string {
+  if (fonts.length === 0) {
+    return svg;
+  }
+  const openTagMatch = /^(\s*<svg\b[^>]*>)/i.exec(svg);
+  if (!openTagMatch) {
+    return svg;
+  }
+  const css = buildEmbeddedFontFaceCss(fonts);
+  if (!css) {
+    return svg;
+  }
+  const prefix = openTagMatch[1] as string;
+  return `${prefix}\n  <defs><style>${css}</style></defs>${svg.slice(prefix.length)}`;
+}
+
 export function esc(value: string | number | null | undefined): string {
   return escapeXml(String(value ?? ''));
 }

@@ -54,7 +54,7 @@ export const StoriesPersonSlot: React.FC<StoriesPersonSlotProps> = ({ person }) 
     <ArchivalSection aria-labelledby="person-specialty-stories-heading">
       <div className={cx(styles, 'story-slot-header')}>
         <h2 id="person-specialty-stories-heading" className={cx(styles, 'story-slot-heading')}>
-          Specialty Stories
+          Family Stories
         </h2>
         <Link to={basePath} className={cx(styles, 'story-slot-all-link')}>
           Browse all stories →

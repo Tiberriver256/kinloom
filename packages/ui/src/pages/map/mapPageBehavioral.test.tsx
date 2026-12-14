@@ -1246,4 +1246,77 @@ describe('MapPage affordance honesty and zoom control accessibility', () => {
     expect(errorShell.textContent).toContain('Network offline');
     expect(errorShell.querySelector('[role="alert"] button')?.textContent).toContain('Reload archive');
   });
+
+  it('announces MapPage route mode switches, filter changes, and resets while suppressing during playback', async () => {
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response(JSON.stringify({ version: 8, sources: {}, layers: [] }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      })
+    );
+
+    const container = mountEl(
+      <MemoryRouter initialEntries={['/map']}>
+        <ArchiveProvider siteConfig={SITE_CONFIG} initialBundle={SAMPLE_BUNDLE}>
+          <MapPage />
+        </ArchiveProvider>
+      </MemoryRouter>
+    );
+    await flushUi();
+    await flushUi();
+
+    const mainEl = container.querySelector('main');
+    const getLiveTexts = (): string[] =>
+      Array.from(mainEl?.querySelectorAll<HTMLElement>('[role="status"][aria-live="polite"]') ?? []).map(
+        (el) => el.textContent ?? ''
+      );
+
+    expect(mainEl?.querySelectorAll('[role="status"][aria-live="polite"]').length).toBeGreaterThanOrEqual(1);
+    expect(getLiveTexts().some((text) => text.includes('Chronological'))).toBe(false);
+
+    // Switch route mode to Chronological
+    const chronoBtn = Array.from(container.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('Chronological')
+    );
+    expect(chronoBtn).toBeDefined();
+    act(() => {
+      chronoBtn?.click();
+    });
+    await flushUi();
+    expect(getLiveTexts().some((text) => text.includes('Route mode: Chronological.'))).toBe(true);
+
+    // Change era filter
+    const stageSelect = container.querySelector<HTMLSelectElement>('[data-map-stage-label="true"] select');
+    expect(stageSelect).not.toBeNull();
+    if (stageSelect) {
+      setSelectValue(stageSelect, 'seaboard');
+      await flushUi();
+      expect(getLiveTexts().some((text) => text.includes('Filtered to'))).toBe(true);
+
+      setSelectValue(stageSelect, 'all');
+      await flushUi();
+      expect(getLiveTexts().some((text) => text.includes('Filters cleared. Showing'))).toBe(true);
+    }
+
+    // Start playback and verify filter/mode status stays quiet while playing
+    const playBtn = Array.from(container.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('Play Route')
+    );
+    expect(playBtn).toBeDefined();
+    act(() => {
+      playBtn?.click();
+    });
+    await flushUi();
+
+    const byPersonBtn = Array.from(container.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('By Person')
+    );
+    if (byPersonBtn) {
+      act(() => {
+        byPersonBtn.click();
+      });
+      await flushUi();
+      expect(getLiveTexts().some((text) => text.includes('Route mode: By Person.'))).toBe(false);
+    }
+  });
 });

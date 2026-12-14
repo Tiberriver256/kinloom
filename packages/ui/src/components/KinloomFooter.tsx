@@ -95,10 +95,15 @@ export const KinloomFooter: React.FC<{ hideNav?: boolean }> = ({ hideNav = false
           <PluginSlot name="footer" className={cx(footerStyles, 'kinloom-footer-plugin-slot')} />
         </nav>
       )}
-      <span className={cx(footerStyles, 'kinloom-footer-credit')}>
-        <KinloomMark size={16} />
-        <span>{credit}</span>
-      </span>
+      <div className={cx(footerStyles, 'kinloom-footer-meta')}>
+        <a href="/privacy" className={cx(footerStyles, 'kinloom-footer-link')}>
+          Privacy Policy
+        </a>
+        <span className={cx(footerStyles, 'kinloom-footer-credit')}>
+          <KinloomMark size={16} />
+          <span>{credit}</span>
+        </span>
+      </div>
     </footer>
   );
 };
