@@ -490,6 +490,7 @@ async function buildFallbackOgPngResponse(params: {
   headOnly: boolean;
   isSecure: boolean;
   cacheControl: string;
+  fallbackReason?: string | undefined;
 }): Promise<Response> {
   if (params.assetHandler) {
     try {
@@ -503,6 +504,9 @@ async function buildFallbackOgPngResponse(params: {
         headers.set('content-type', 'image/png');
         headers.set('cache-control', params.cacheControl);
         headers.set('referrer-policy', 'same-origin');
+        if (params.fallbackReason) {
+          headers.set('x-kinloom-og-fallback', params.fallbackReason);
+        }
         return applySecurityHeaders(
           new Response(params.headOnly ? null : assetRes.body, {
             status: 200,
@@ -524,6 +528,7 @@ async function buildFallbackOgPngResponse(params: {
         location: '/og-default.png',
         'cache-control': 'no-store',
         'referrer-policy': 'same-origin',
+        ...(params.fallbackReason ? { 'x-kinloom-og-fallback': params.fallbackReason } : {}),
       },
     }),
     { isSecure: params.isSecure }
@@ -686,6 +691,7 @@ export async function handleDynamicOgRequest(options: DynamicOgRequestOptions): 
       headOnly,
       isSecure,
       cacheControl,
+      fallbackReason: 'missing-rasterizer',
     });
   }
 

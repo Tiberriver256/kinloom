@@ -995,6 +995,39 @@ describe('portable /privacy, /og/*.png, and HTML head rewriting on createKinloom
     });
     expect(timeoutRes?.status).toBe(200);
     expect(timeoutRes?.headers.get('content-type')).toBe('image/png');
+    expect(timeoutRes?.headers.get('x-kinloom-og-fallback')).toBeNull();
     expect(new Uint8Array(await timeoutRes!.arrayBuffer())).toEqual(TINY_PNG_BYTES);
+  });
+
+  it('sets x-kinloom-og-fallback: missing-rasterizer when ogImageRasterizer is omitted', async () => {
+    const siteConfig = makeDynamicOgSiteConfig(true);
+    const ports = createInMemoryServerPorts(siteConfig);
+
+    const assetFallbackRes = await handleDynamicOgRequest({
+      pathname: '/og/site.png',
+      origin,
+      headOnly: false,
+      isSecure: true,
+      mode: 'public',
+      siteConfig,
+      repository: ports.repository,
+      assetHandler: createStubAssetHandler(),
+    });
+    expect(assetFallbackRes?.status).toBe(200);
+    expect(assetFallbackRes?.headers.get('content-type')).toBe('image/png');
+    expect(assetFallbackRes?.headers.get('x-kinloom-og-fallback')).toBe('missing-rasterizer');
+
+    const redirectFallbackRes = await handleDynamicOgRequest({
+      pathname: '/og/site.png',
+      origin,
+      headOnly: false,
+      isSecure: true,
+      mode: 'public',
+      siteConfig,
+      repository: ports.repository,
+    });
+    expect(redirectFallbackRes?.status).toBe(302);
+    expect(redirectFallbackRes?.headers.get('location')).toBe('/og-default.png');
+    expect(redirectFallbackRes?.headers.get('x-kinloom-og-fallback')).toBe('missing-rasterizer');
   });
 });

@@ -10,6 +10,7 @@ import {
 import type { D1Database, KinloomWorkerEnv, R2Bucket } from '../types.js';
 import {
   ensureSiteUpdateCheckpointsWorkerVersionColumn,
+  loadSiteRuntimeConfig,
   type PersistedWorkerRuntimeOptions,
   persistSiteRuntimeConfig,
 } from './d1/runtimeConfigStore.js';
@@ -634,7 +635,7 @@ export class CloudflareWorkersSelfUpdateAdapter implements D1SiteUpdateApplyHook
 
   private async verifyProvenanceAttestation(
     provenanceUrl: string,
-    expectedSha256?: string
+    expectedSha256?: string | readonly string[]
   ): Promise<{
     readonly ok: boolean;
     readonly detail: string;
@@ -664,8 +665,35 @@ export class CloudflareWorkersSelfUpdateAdapter implements D1SiteUpdateApplyHook
       return { ok: false, detail: 'SLSA provenance bundle is empty.' };
     }
 
-    const normalizedExpected = expectedSha256?.trim().toLowerCase() ?? null;
+    const expectedList = (
+      Array.isArray(expectedSha256) ? expectedSha256 : expectedSha256 !== undefined ? [expectedSha256] : []
+    )
+      .map((digest) => digest.trim().toLowerCase())
+      .filter((digest) => digest.length > 0);
+
+    const matchedDigests = new Set<string>();
+    let validLineCount = 0;
+    let hasUnconstrainedLegacyLine = false;
     let lastFailureDetail: string | null = null;
+
+    const extractSubjectDigests = (subjects: unknown): string[] => {
+      if (!Array.isArray(subjects)) {
+        return [];
+      }
+      return subjects
+        .map((subj) => {
+          if (typeof subj !== 'object' || subj === null || Array.isArray(subj)) {
+            return null;
+          }
+          const digest = (subj as Record<string, unknown>)['digest'];
+          if (typeof digest !== 'object' || digest === null || Array.isArray(digest)) {
+            return null;
+          }
+          const sha = (digest as Record<string, unknown>)['sha256'];
+          return typeof sha === 'string' ? sha.trim().toLowerCase() : null;
+        })
+        .filter((sha): sha is string => sha !== null);
+    };
 
     for (const line of lines) {
       let parsed: unknown;
@@ -710,51 +738,60 @@ export class CloudflareWorkersSelfUpdateAdapter implements D1SiteUpdateApplyHook
           lastFailureDetail = 'SLSA provenance DSSE payload is not a valid in-toto statement.';
           continue;
         }
-        if (normalizedExpected) {
-          const subjects = (decodedStatement as Record<string, unknown>)['subject'];
-          const hasMatchingDigest =
-            Array.isArray(subjects) &&
-            subjects.some((subj) => {
-              if (typeof subj !== 'object' || subj === null || Array.isArray(subj)) {
-                return false;
-              }
-              const digest = (subj as Record<string, unknown>)['digest'];
-              if (typeof digest !== 'object' || digest === null || Array.isArray(digest)) {
-                return false;
-              }
-              const sha = (digest as Record<string, unknown>)['sha256'];
-              return typeof sha === 'string' && sha.trim().toLowerCase() === normalizedExpected;
-            });
-          if (!hasMatchingDigest) {
-            lastFailureDetail =
-              'SLSA provenance DSSE attestation subject digest does not match Worker bundle SHA-256.';
-            continue;
+        validLineCount += 1;
+        const subjectDigests = extractSubjectDigests(
+          (decodedStatement as Record<string, unknown>)['subject']
+        );
+        for (const expected of expectedList) {
+          if (subjectDigests.includes(expected)) {
+            matchedDigests.add(expected);
           }
         }
+        if (expectedList.length > 0 && matchedDigests.size < expectedList.length) {
+          lastFailureDetail =
+            'SLSA provenance DSSE attestation subject digest does not match Worker module SHA-256.';
+        }
+        continue;
+      }
+
+      validLineCount += 1;
+      if (Array.isArray(record['subject'])) {
+        const subjectDigests = extractSubjectDigests(record['subject']);
+        for (const expected of expectedList) {
+          if (subjectDigests.includes(expected)) {
+            matchedDigests.add(expected);
+          }
+        }
+        if (
+          expectedList.length > 0 &&
+          subjectDigests.length > 0 &&
+          matchedDigests.size < expectedList.length
+        ) {
+          lastFailureDetail =
+            'SLSA provenance attestation subject digest does not match Worker module SHA-256.';
+        } else if (subjectDigests.length === 0) {
+          hasUnconstrainedLegacyLine = true;
+        }
+      } else {
+        hasUnconstrainedLegacyLine = true;
+      }
+    }
+
+    if (expectedList.length === 0) {
+      if (validLineCount > 0) {
         return { ok: true, detail: 'SLSA provenance bundle verified.' };
       }
+      return {
+        ok: false,
+        detail: lastFailureDetail ?? 'SLSA provenance bundle contains no valid attestation.',
+      };
+    }
 
-      if (normalizedExpected && Array.isArray(record['subject'])) {
-        const subjectDigests = record['subject']
-          .map((subj) => {
-            if (typeof subj !== 'object' || subj === null || Array.isArray(subj)) {
-              return null;
-            }
-            const digest = (subj as Record<string, unknown>)['digest'];
-            if (typeof digest !== 'object' || digest === null || Array.isArray(digest)) {
-              return null;
-            }
-            const sha = (digest as Record<string, unknown>)['sha256'];
-            return typeof sha === 'string' ? sha.trim().toLowerCase() : null;
-          })
-          .filter((sha): sha is string => sha !== null);
-        if (subjectDigests.length > 0 && !subjectDigests.includes(normalizedExpected)) {
-          lastFailureDetail =
-            'SLSA provenance attestation subject digest does not match Worker bundle SHA-256.';
-          continue;
-        }
-      }
+    if (matchedDigests.size === expectedList.length) {
+      return { ok: true, detail: 'SLSA provenance bundle verified.' };
+    }
 
+    if (expectedList.length === 1 && hasUnconstrainedLegacyLine) {
       return { ok: true, detail: 'SLSA provenance bundle verified.' };
     }
 
@@ -985,12 +1022,16 @@ export class CloudflareWorkersSelfUpdateAdapter implements D1SiteUpdateApplyHook
       };
     }
 
-    if (!release.sha256) {
-      return {
-        ok: false,
-        detail: `Release v${release.version} is missing a required SHA-256 checksum.`,
-      };
+    let requiresDynamicOg =
+      Boolean(this.siteConfig?.brand?.dynamicOg) ||
+      Boolean(this.persistedWorkerOptions?.hasOgImageRasterizer);
+    if (!requiresDynamicOg) {
+      const persisted = await loadSiteRuntimeConfig(this.db);
+      if (persisted?.workerOptions.hasOgImageRasterizer || persisted?.siteConfig.brand?.dynamicOg) {
+        requiresDynamicOg = true;
+      }
     }
+
     if (!release.provenance_url) {
       return {
         ok: false,
@@ -998,9 +1039,37 @@ export class CloudflareWorkersSelfUpdateAdapter implements D1SiteUpdateApplyHook
       };
     }
 
-    const bundleUrl =
+    if (requiresDynamicOg) {
+      if (!release.dynamic_og_sha256 || !release.dynamic_og_wasm_sha256) {
+        return {
+          ok: false,
+          detail: `Refusing self-update to v${release.version}: this archive requires the dynamic-og Worker variant (brand.dynamicOg or ogImageRasterizer is enabled), but release ${release.tag} is missing dynamic-og manifest metadata (script and WASM SHA-256 digests). Refusing to fall back to the standard bundle.`,
+        };
+      }
+    } else if (!release.sha256) {
+      return {
+        ok: false,
+        detail: `Release v${release.version} is missing a required SHA-256 checksum.`,
+      };
+    }
+
+    const wasmModuleName = cleanOptionalString(release.dynamic_og_wasm_module_name) ?? 'resvg.wasm';
+    if (requiresDynamicOg && !/^[A-Za-z0-9._-]+\.wasm$/.test(wasmModuleName)) {
+      return {
+        ok: false,
+        detail: `Release v${release.version} specifies an invalid dynamic-og WASM module name "${wasmModuleName}".`,
+      };
+    }
+
+    const standardBundleUrl =
       release.bundle_url ??
       `https://github.com/${this.releaseRepo}/releases/download/${release.tag}/kinloom-worker-${release.tag}.mjs`;
+    const dynamicOgBundleUrl =
+      release.dynamic_og_bundle_url ??
+      `https://github.com/${this.releaseRepo}/releases/download/${release.tag}/kinloom-worker-dynamic-og-${release.tag}.mjs`;
+    const dynamicOgWasmUrl =
+      release.dynamic_og_wasm_url ??
+      `https://github.com/${this.releaseRepo}/releases/download/${release.tag}/kinloom-resvg-${release.tag}.wasm`;
 
     const hasSpaAssets = Boolean(release.spa_assets_url || release.spa_assets_sha256);
     const spaAssetsUrl = hasSpaAssets
@@ -1010,7 +1079,14 @@ export class CloudflareWorkersSelfUpdateAdapter implements D1SiteUpdateApplyHook
 
     const releaseWithUrls: SiteUpdateReleaseInfo = {
       ...release,
-      bundle_url: bundleUrl,
+      ...(requiresDynamicOg
+        ? {
+            dynamic_og_bundle_url: dynamicOgBundleUrl,
+            dynamic_og_wasm_url: dynamicOgWasmUrl,
+          }
+        : {
+            bundle_url: standardBundleUrl,
+          }),
       ...(spaAssetsUrl ? { spa_assets_url: spaAssetsUrl } : {}),
     };
 
@@ -1024,13 +1100,20 @@ export class CloudflareWorkersSelfUpdateAdapter implements D1SiteUpdateApplyHook
       return { ok: false, detail: preSafety.reasons.join(' ') };
     }
 
-    const provenanceCheck = await this.verifyProvenanceAttestation(release.provenance_url, release.sha256);
+    const expectedProvenanceDigests = requiresDynamicOg
+      ? [release.dynamic_og_sha256 as string, release.dynamic_og_wasm_sha256 as string]
+      : [release.sha256 as string];
+    const provenanceCheck = await this.verifyProvenanceAttestation(
+      release.provenance_url,
+      expectedProvenanceDigests
+    );
     if (!provenanceCheck.ok) {
       return provenanceCheck;
     }
 
     const fetchFn = this.fetchImpl;
-    const bundleRes = await fetchFn(bundleUrl, {
+    const scriptUrl = requiresDynamicOg ? dynamicOgBundleUrl : standardBundleUrl;
+    const bundleRes = await fetchFn(scriptUrl, {
       headers: { 'user-agent': 'kinloom-site-updater' },
     });
     if (!bundleRes.ok) {
@@ -1047,13 +1130,43 @@ export class CloudflareWorkersSelfUpdateAdapter implements D1SiteUpdateApplyHook
     }
 
     const bundleBytes = new Uint8Array(await bundleRes.arrayBuffer());
-    const actualSha256 = await computeSha256Hex(bundleBytes);
+    const actualScriptSha256 = await computeSha256Hex(bundleBytes);
+
+    let wasmBytes: Uint8Array<ArrayBuffer> | null = null;
+    let actualWasmSha256: string | null = null;
+    if (requiresDynamicOg) {
+      const wasmRes = await fetchFn(dynamicOgWasmUrl, {
+        headers: { 'user-agent': 'kinloom-site-updater' },
+      });
+      if (!wasmRes.ok) {
+        return {
+          ok: false,
+          detail: `Failed to download dynamic-OG WASM module for v${release.version} (HTTP ${wasmRes.status}).`,
+        };
+      }
+      if (wasmRes.url && !isAllowedReleaseUrl(wasmRes.url, this.allowedReleaseOrigins)) {
+        return {
+          ok: false,
+          detail: `Untrusted redirected dynamic-OG WASM URL: ${wasmRes.url}`,
+        };
+      }
+      wasmBytes = new Uint8Array(await wasmRes.arrayBuffer());
+      actualWasmSha256 = await computeSha256Hex(wasmBytes);
+    }
+
     const digestSafety = verifyReleaseSafety({
       currentVersion: this.currentVersion,
       release: releaseWithUrls,
       nowIso: this.clock.now().toISOString(),
       allowedOrigins: this.allowedReleaseOrigins,
-      expectedSha256: actualSha256,
+      ...(requiresDynamicOg
+        ? {
+            expectedDynamicOgSha256: actualScriptSha256,
+            expectedDynamicOgWasmSha256: actualWasmSha256,
+          }
+        : {
+            expectedSha256: actualScriptSha256,
+          }),
     });
     if (!digestSafety.ok) {
       return { ok: false, detail: digestSafety.reasons.join(' ') };
@@ -1062,11 +1175,14 @@ export class CloudflareWorkersSelfUpdateAdapter implements D1SiteUpdateApplyHook
     // Heal 0.95.x-0.97.x checkpoint column & persist runtime siteConfig before uploading new Worker version
     await ensureSiteUpdateCheckpointsWorkerVersionColumn(this.db);
     if (this.siteConfig) {
+      const effectiveWorkerOptions: PersistedWorkerRuntimeOptions | undefined = requiresDynamicOg
+        ? { ...this.persistedWorkerOptions, hasOgImageRasterizer: true }
+        : this.persistedWorkerOptions;
       await persistSiteRuntimeConfig(
         this.db,
         {
           siteConfig: this.siteConfig,
-          ...(this.persistedWorkerOptions ? { workerOptions: this.persistedWorkerOptions } : {}),
+          ...(effectiveWorkerOptions ? { workerOptions: effectiveWorkerOptions } : {}),
           updatedAt: this.clock.now().toISOString(),
         },
         { createTableIfMissing: true }
@@ -1122,6 +1238,9 @@ export class CloudflareWorkersSelfUpdateAdapter implements D1SiteUpdateApplyHook
       new Blob([bundleBytes], { type: 'application/javascript+module' }),
       'kinloom-worker.mjs'
     );
+    if (wasmBytes) {
+      form.append(wasmModuleName, new Blob([wasmBytes], { type: 'application/wasm' }), wasmModuleName);
+    }
 
     const uploadRes = await fetchFn(this.scriptApiUrl('/versions'), {
       method: 'POST',
@@ -1154,7 +1273,7 @@ export class CloudflareWorkersSelfUpdateAdapter implements D1SiteUpdateApplyHook
 
     return {
       ok: true,
-      detail: `Uploaded Worker version ${newVersionId}${completionJwt ? ' with SPA assets' : ''} and promoted Kinloom v${release.version} (${promoted.deploymentId}).`,
+      detail: `Uploaded Worker version ${newVersionId}${requiresDynamicOg ? ' (dynamic-og)' : ''}${completionJwt ? ' with SPA assets' : ''} and promoted Kinloom v${release.version} (${promoted.deploymentId}).`,
     };
   }
 

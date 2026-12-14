@@ -1,8 +1,9 @@
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { copyFileSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { gzipSync } from 'node:zlib';
 import { type KinloomSiteConfig, parseKinloomConfig, type SiteUpdateReleaseInfo } from '@kinloom/core';
 import {
   createRecipesServerPlugin,
@@ -2492,6 +2493,10 @@ describe('CloudflareWorkersSelfUpdateAdapter & scheduled() auto-updates', () => 
         tag: string;
         worker_bundle: string;
         worker_bundle_sha256: string;
+        dynamic_og_worker_bundle: string;
+        dynamic_og_worker_bundle_sha256: string;
+        dynamic_og_wasm: string;
+        dynamic_og_wasm_sha256: string;
         spa_assets_bundle: string;
         spa_assets_sha256: string;
         spa_asset_count: number;
@@ -2500,13 +2505,32 @@ describe('CloudflareWorkersSelfUpdateAdapter & scheduled() auto-updates', () => 
       };
       expect(packaged.tag).toBe('v0.99.1');
       expect(packaged.worker_bundle_sha256).toMatch(/^[a-f0-9]{64}$/);
+      expect(packaged.dynamic_og_worker_bundle_sha256).toMatch(/^[a-f0-9]{64}$/);
+      expect(packaged.dynamic_og_wasm_sha256).toMatch(/^[a-f0-9]{64}$/);
       expect(packaged.spa_assets_sha256).toMatch(/^[a-f0-9]{64}$/);
       expect(packaged.spa_asset_count).toBeGreaterThanOrEqual(2);
 
-      // Verify zero bare @kinloom/* or relative ./ imports in packaged Worker bundle
+      // Verify zero bare @kinloom/* or relative ./ imports (and zero resvg WASM/fonts) in standard Worker bundle
       const workerBundleCode = readFileSync(packaged.worker_bundle, 'utf8');
       expect(workerBundleCode).not.toMatch(/(?:from\s+|import\s*\(\s*)['"]@kinloom\//);
       expect(workerBundleCode).not.toMatch(/(?:from\s+|import\s*\(\s*)['"]\.\.?\//);
+      expect(workerBundleCode).not.toContain('./resvg.wasm');
+      expect(workerBundleCode).not.toContain('resvg-wasm');
+      expect(workerBundleCode).not.toContain('index_bg.wasm');
+      expect(workerBundleCode).not.toContain('getBundledOgFontBuffers');
+      expect(workerBundleCode).not.toContain('NEWSREADER_500_BASE64');
+
+      // Verify dynamic-OG bundle only imports ./resvg.wasm and stays under the 3 MiB gzipped Free Tier upload limit
+      const dynamicOgBundleCode = readFileSync(packaged.dynamic_og_worker_bundle, 'utf8');
+      expect(dynamicOgBundleCode).toMatch(/['"]\.\/resvg\.wasm['"]/);
+      const dynamicOgWasmBytes = readFileSync(packaged.dynamic_og_wasm);
+      const standardGzipBytes = gzipSync(Buffer.from(workerBundleCode, 'utf8')).byteLength;
+      const dynamicOgGzipBytes =
+        gzipSync(Buffer.from(dynamicOgBundleCode, 'utf8')).byteLength +
+        gzipSync(dynamicOgWasmBytes).byteLength;
+      expect(standardGzipBytes).toBeLessThan(1024 * 1024);
+      expect(dynamicOgGzipBytes).toBeGreaterThan(standardGzipBytes + 500 * 1024);
+      expect(dynamicOgGzipBytes).toBeLessThan(3 * 1024 * 1024);
 
       // Verify SPA assets bundle has /index.html + /assets/*.js with exact 32-hex Cloudflare hashes and zero hardcoded Lincoln demo data
       const spaBundle = JSON.parse(readFileSync(packaged.spa_assets_bundle, 'utf8')) as {
@@ -2572,17 +2596,127 @@ describe('CloudflareWorkersSelfUpdateAdapter & scheduled() auto-updates', () => 
         WEEKLY_DIGEST_PLUGIN_ID,
       ]);
 
+      // Enable brand.dynamicOg: true on the standard bundle (which omits ogImageRasterizer)
+      // and confirm /og/site.png returns explicit x-kinloom-og-fallback: missing-rasterizer
+      await persistSiteRuntimeConfig(
+        bundledDb,
+        {
+          siteConfig: parseKinloomConfig({
+            schemaVersion: 1,
+            site: {
+              title: 'Bundled Workerd Family Archive',
+              familyName: 'Workerd',
+              gedcomSourceName: 'WORKERD_ARCHIVE',
+            },
+            brand: { dynamicOg: true },
+          }),
+          workerOptions: {
+            archiveMode: 'public',
+            enabledBuiltinPluginIds: [RECIPES_PLUGIN_ID],
+          },
+          updatedAt: '2026-11-29T03:31:00Z',
+        },
+        { createTableIfMissing: true }
+      );
+      const mfStandardOg = await bundledMf.dispatchFetch('https://workerd.archive.example/og/site.png', {
+        redirect: 'manual',
+      });
+      expect(mfStandardOg.status).toBe(302);
+      expect(mfStandardOg.headers.get('x-kinloom-og-fallback')).toBe('missing-rasterizer');
+
+      // Boot the packaged dynamic-og variant + resvg.wasm inside real Miniflare workerd (no nodejs_compat)
+      const dynamicOgDir = mkdtempSync(join(tmpdir(), 'kinloom-rel-dynog-'));
+      let dynamicOgMf: Miniflare | null = null;
+      try {
+        const dynamicOgScriptPath = join(dynamicOgDir, 'kinloom-worker.mjs');
+        copyFileSync(packaged.dynamic_og_worker_bundle, dynamicOgScriptPath);
+        copyFileSync(packaged.dynamic_og_wasm, join(dynamicOgDir, 'resvg.wasm'));
+
+        dynamicOgMf = new Miniflare({
+          modules: true,
+          modulesRules: [{ type: 'CompiledWasm', include: ['**/*.wasm'] }],
+          modulesRoot: dynamicOgDir,
+          compatibilityDate: '2026-03-24',
+          scriptPath: dynamicOgScriptPath,
+          d1Databases: { DB: 'bundled-dynamic-og-e2e-db' },
+          r2Buckets: ['MEDIA_BUCKET'],
+          bindings: {
+            SESSION_SECRET: 'bundled-dynamic-og-miniflare-session-secret-32chars',
+            ARCHIVE_MODE: 'public',
+          },
+        });
+        const dynamicOgDb = (await dynamicOgMf.getD1Database('DB')) as unknown as D1Database;
+        await persistSiteRuntimeConfig(
+          dynamicOgDb,
+          {
+            siteConfig: parseKinloomConfig({
+              schemaVersion: 1,
+              site: {
+                title: 'Dynamic OG Workerd Family Archive',
+                familyName: 'Workerd',
+                gedcomSourceName: 'WORKERD_ARCHIVE',
+              },
+              brand: { dynamicOg: true },
+            }),
+            workerOptions: {
+              archiveMode: 'public',
+              hasOgImageRasterizer: true,
+            },
+            updatedAt: '2026-11-29T03:30:00Z',
+          },
+          { createTableIfMissing: true }
+        );
+
+        const dynOgRes = await dynamicOgMf.dispatchFetch('https://workerd.archive.example/og/site.png');
+        expect(dynOgRes.status).toBe(200);
+        expect(dynOgRes.headers.get('content-type')).toBe('image/png');
+        expect(dynOgRes.headers.get('x-kinloom-og-fallback')).toBeNull();
+        const dynOgBytes = new Uint8Array(await dynOgRes.arrayBuffer());
+        expect(Array.from(dynOgBytes.slice(0, 8))).toEqual([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+        const pngView = new DataView(dynOgBytes.buffer, dynOgBytes.byteOffset, dynOgBytes.byteLength);
+        expect(pngView.getUint32(16, false)).toBe(1200);
+        expect(pngView.getUint32(20, false)).toBe(630);
+      } finally {
+        if (dynamicOgMf) {
+          await dynamicOgMf.dispose();
+        }
+        rmSync(dynamicOgDir, { recursive: true, force: true });
+      }
+
       const manifestJson = JSON.parse(readFileSync(packaged.release_manifest, 'utf8')) as {
         worker_bundle: { filename: string; sha256: string };
+        worker_variants: {
+          standard: { filename: string; sha256: string };
+          'dynamic-og': {
+            filename: string;
+            sha256: string;
+            wasm_module: { module_name: string; filename: string; sha256: string };
+          };
+        };
         spa_assets_bundle: { filename: string; sha256: string; file_count: number };
         migrations_manifest: { names: string[] };
       };
       expect(manifestJson.worker_bundle.filename).toBe('kinloom-worker-v0.99.1.mjs');
+      expect(manifestJson.worker_variants.standard.filename).toBe('kinloom-worker-v0.99.1.mjs');
+      expect(manifestJson.worker_variants.standard.sha256).toBe(packaged.worker_bundle_sha256);
+      expect(manifestJson.worker_variants['dynamic-og'].filename).toBe(
+        'kinloom-worker-dynamic-og-v0.99.1.mjs'
+      );
+      expect(manifestJson.worker_variants['dynamic-og'].sha256).toBe(
+        packaged.dynamic_og_worker_bundle_sha256
+      );
+      expect(manifestJson.worker_variants['dynamic-og'].wasm_module).toEqual({
+        module_name: 'resvg.wasm',
+        filename: 'kinloom-resvg-v0.99.1.wasm',
+        sha256: packaged.dynamic_og_wasm_sha256,
+      });
       expect(manifestJson.spa_assets_bundle.filename).toBe('kinloom-spa-assets-v0.99.1.json');
       expect(manifestJson.migrations_manifest.names).toContain('0009_site_updates.sql');
       expect(manifestJson.migrations_manifest.names).toContain('0010_site_update_runtime.sql');
       const sums = readFileSync(packaged.checksums, 'utf8');
       expect(sums).toContain('kinloom-worker-v0.99.1.mjs');
+      expect(sums).toContain('kinloom-worker-dynamic-og-v0.99.1.mjs');
+      expect(sums).toContain('kinloom-resvg-v0.99.1.wasm');
       expect(sums).toContain('kinloom-spa-assets-v0.99.1.json');
       expect(sums).toContain('kinloom-migrations-v0.99.1.json');
     } finally {
@@ -2927,5 +3061,343 @@ describe('CloudflareWorkersSelfUpdateAdapter & scheduled() auto-updates', () => 
       warnSpy.mockRestore();
       errorSpy.mockRestore();
     }
+  });
+
+  it('selects dynamic-og vs standard release variants, uploads multi-module WASM FormData, and fails closed when dynamic-og metadata is missing', async () => {
+    const db = (await mf.getD1Database('DB')) as unknown as D1Database;
+    const bucket = (await mf.getR2Bucket('MEDIA_BUCKET')) as unknown as R2Bucket;
+    const clock = new FixedClock(new Date('2026-11-29T03:30:00Z'));
+
+    const standardScriptBytes = new TextEncoder().encode(
+      'export default { fetch() { return new Response("standard"); } };'
+    );
+    const dynamicOgScriptBytes = new TextEncoder().encode(
+      'import wasm from "./resvg.wasm"; export default { fetch() { return new Response(String(Boolean(wasm))); } };'
+    );
+    const wasmBytes = Uint8Array.from([0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00]);
+    const standardSha = await computeSha256Hex(standardScriptBytes);
+    const dynamicOgSha = await computeSha256Hex(dynamicOgScriptBytes);
+    const wasmSha = await computeSha256Hex(wasmBytes);
+
+    const makeDsseLine = (subjects: ReadonlyArray<{ name: string; sha256: string }>) =>
+      JSON.stringify({
+        dsseEnvelope: {
+          payload: Buffer.from(
+            JSON.stringify({
+              _type: 'https://in-toto.io/Statement/v1',
+              subject: subjects.map((s) => ({ name: s.name, digest: { sha256: s.sha256 } })),
+            }),
+            'utf8'
+          ).toString('base64'),
+        },
+      });
+
+    const fullProvenance = makeDsseLine([
+      { name: 'kinloom-worker-v0.99.3.mjs', sha256: standardSha },
+      { name: 'kinloom-worker-dynamic-og-v0.99.3.mjs', sha256: dynamicOgSha },
+      { name: 'kinloom-resvg-v0.99.3.wasm', sha256: wasmSha },
+    ]);
+
+    // 1) D1SiteUpdateAdapter.fetchLatestRelease discovers both variants even if dynamic-og asset appears first
+    const discoveryAdapter = new D1SiteUpdateAdapter({
+      db,
+      bucket,
+      clock,
+      currentVersion: '0.99.2',
+      fetchImpl: async (input) => {
+        const url = String(input);
+        if (url.endsWith('/releases/latest')) {
+          return new Response(
+            JSON.stringify({
+              tag_name: 'v0.99.3',
+              name: 'Kinloom v0.99.3',
+              body: '- Added dynamic-og variant',
+              published_at: '2026-11-29T00:00:00Z',
+              html_url: 'https://github.com/Tiberriver256/kinloom/releases/tag/v0.99.3',
+              assets: [
+                {
+                  name: 'kinloom-worker-dynamic-og-v0.99.3.mjs',
+                  browser_download_url:
+                    'https://github.com/Tiberriver256/kinloom/releases/download/v0.99.3/kinloom-worker-dynamic-og-v0.99.3.mjs',
+                },
+                {
+                  name: 'kinloom-resvg-v0.99.3.wasm',
+                  browser_download_url:
+                    'https://github.com/Tiberriver256/kinloom/releases/download/v0.99.3/kinloom-resvg-v0.99.3.wasm',
+                },
+                {
+                  name: 'kinloom-worker-v0.99.3.mjs',
+                  browser_download_url:
+                    'https://github.com/Tiberriver256/kinloom/releases/download/v0.99.3/kinloom-worker-v0.99.3.mjs',
+                },
+                {
+                  name: 'kinloom-release-manifest-v0.99.3.json',
+                  browser_download_url:
+                    'https://github.com/Tiberriver256/kinloom/releases/download/v0.99.3/kinloom-release-manifest-v0.99.3.json',
+                },
+                {
+                  name: 'kinloom-v0.99.3.intoto.jsonl',
+                  browser_download_url:
+                    'https://github.com/Tiberriver256/kinloom/releases/download/v0.99.3/kinloom-v0.99.3.intoto.jsonl',
+                },
+              ],
+            }),
+            { status: 200, headers: { 'content-type': 'application/json' } }
+          );
+        }
+        if (url.endsWith('kinloom-release-manifest-v0.99.3.json')) {
+          return new Response(
+            JSON.stringify({
+              schema_version: 1,
+              version: '0.99.3',
+              tag: 'v0.99.3',
+              worker_bundle: { filename: 'kinloom-worker-v0.99.3.mjs', sha256: standardSha },
+              worker_variants: {
+                standard: { filename: 'kinloom-worker-v0.99.3.mjs', sha256: standardSha },
+                'dynamic-og': {
+                  filename: 'kinloom-worker-dynamic-og-v0.99.3.mjs',
+                  sha256: dynamicOgSha,
+                  wasm_module: {
+                    module_name: 'resvg.wasm',
+                    filename: 'kinloom-resvg-v0.99.3.wasm',
+                    sha256: wasmSha,
+                  },
+                },
+              },
+            }),
+            { status: 200, headers: { 'content-type': 'application/json' } }
+          );
+        }
+        throw new Error(`Unexpected discovery fetch: ${url}`);
+      },
+    });
+
+    const discoveredRelease = await discoveryAdapter.fetchLatestRelease('stable');
+    expect(discoveredRelease).not.toBeNull();
+    expect(discoveredRelease?.bundle_url).toContain('kinloom-worker-v0.99.3.mjs');
+    expect(discoveredRelease?.sha256).toBe(standardSha);
+    expect(discoveredRelease?.dynamic_og_bundle_url).toContain('kinloom-worker-dynamic-og-v0.99.3.mjs');
+    expect(discoveredRelease?.dynamic_og_sha256).toBe(dynamicOgSha);
+    expect(discoveredRelease?.dynamic_og_wasm_url).toContain('kinloom-resvg-v0.99.3.wasm');
+    expect(discoveredRelease?.dynamic_og_wasm_sha256).toBe(wasmSha);
+    expect(discoveredRelease?.dynamic_og_wasm_module_name).toBe('resvg.wasm');
+
+    const dynamicOgSiteConfig = parseKinloomConfig({
+      schemaVersion: 1,
+      site: {
+        title: 'Dynamic OG Archive',
+        familyName: 'Alder',
+        gedcomSourceName: 'ALDER_ARCHIVE',
+      },
+      brand: { dynamicOg: true },
+    });
+
+    const createReleaseFetch = (opts?: {
+      provenanceBody?: string;
+      wasmOverrideBytes?: Uint8Array;
+      onVersionForm?: (form: FormData) => void;
+      downloadedUrls?: string[];
+    }): typeof fetch => {
+      return async (input, init) => {
+        const url = String(input);
+        const method = init?.method ?? 'GET';
+        if (url.endsWith('.intoto.jsonl')) {
+          return new Response(opts?.provenanceBody ?? fullProvenance, { status: 200 });
+        }
+        if (url.endsWith('kinloom-worker-v0.99.3.mjs')) {
+          opts?.downloadedUrls?.push(url);
+          return new Response(standardScriptBytes, { status: 200 });
+        }
+        if (url.endsWith('kinloom-worker-dynamic-og-v0.99.3.mjs')) {
+          opts?.downloadedUrls?.push(url);
+          return new Response(dynamicOgScriptBytes, { status: 200 });
+        }
+        if (url.endsWith('kinloom-resvg-v0.99.3.wasm')) {
+          opts?.downloadedUrls?.push(url);
+          return new Response(opts?.wasmOverrideBytes ?? wasmBytes, { status: 200 });
+        }
+        if (method === 'POST' && url.endsWith('/versions')) {
+          opts?.onVersionForm?.(init?.body as FormData);
+          return new Response(JSON.stringify({ success: true, result: { id: 'ver_dyn_og' } }), {
+            status: 200,
+          });
+        }
+        if (method === 'POST' && url.endsWith('/deployments')) {
+          return new Response(JSON.stringify({ success: true, result: { id: 'dep_dyn_og' } }), {
+            status: 200,
+          });
+        }
+        throw new Error(`Unexpected applyRelease fetch: ${method} ${url}`);
+      };
+    };
+
+    // 2) Archive with brand.dynamicOg: true uploads both kinloom-worker.mjs and resvg.wasm to /versions
+    let dynamicOgForm: FormData | null = null;
+    const dynamicOgDownloaded: string[] = [];
+    const dynamicOgAdapter = new CloudflareWorkersSelfUpdateAdapter({
+      db,
+      bucket,
+      clock,
+      currentVersion: '0.99.2',
+      credentials: { accountId: 'acc_og', scriptName: 'kinloom-og', apiToken: 'tok_og' },
+      healthCheckOrigin: 'https://og.archive.example',
+      siteConfig: dynamicOgSiteConfig,
+      persistedWorkerOptions: { archiveMode: 'public', hasOgImageRasterizer: false },
+      fetchImpl: createReleaseFetch({
+        downloadedUrls: dynamicOgDownloaded,
+        onVersionForm: (form) => {
+          dynamicOgForm = form;
+        },
+      }),
+    });
+
+    const dynApply = await dynamicOgAdapter.applyRelease({
+      release: discoveredRelease!,
+      checkpoint: null,
+    });
+    expect(dynApply.ok).toBe(true);
+    expect(dynApply.detail).toContain('(dynamic-og)');
+    expect(dynamicOgDownloaded).toHaveLength(2);
+    expect(dynamicOgDownloaded[0]).toContain('kinloom-worker-dynamic-og-v0.99.3.mjs');
+    expect(dynamicOgDownloaded[1]).toContain('kinloom-resvg-v0.99.3.wasm');
+    expect(dynamicOgForm).not.toBeNull();
+    const scriptPart = dynamicOgForm!.get('kinloom-worker.mjs') as File | null;
+    const wasmPart = dynamicOgForm!.get('resvg.wasm') as File | null;
+    expect(scriptPart).not.toBeNull();
+    expect(scriptPart!.type).toBe('application/javascript+module');
+    expect(wasmPart).not.toBeNull();
+    expect(wasmPart!.type).toBe('application/wasm');
+    expect(new Uint8Array(await wasmPart!.arrayBuffer())).toEqual(wasmBytes);
+    // Persisted runtime config records hasOgImageRasterizer: true
+    expect((await loadSiteRuntimeConfig(db))?.workerOptions.hasOgImageRasterizer).toBe(true);
+
+    // 3) Archive with brand.dynamicOg: false but hasOgImageRasterizer: true also selects dynamic-og
+    let rasterizerOnlyForm: FormData | null = null;
+    const rasterizerOnlyAdapter = new CloudflareWorkersSelfUpdateAdapter({
+      db,
+      bucket,
+      clock,
+      currentVersion: '0.99.2',
+      credentials: { accountId: 'acc_og', scriptName: 'kinloom-og', apiToken: 'tok_og' },
+      healthCheckOrigin: 'https://og.archive.example',
+      siteConfig: SYNTHETIC_SITE_CONFIG,
+      persistedWorkerOptions: { archiveMode: 'public', hasOgImageRasterizer: true },
+      fetchImpl: createReleaseFetch({
+        onVersionForm: (form) => {
+          rasterizerOnlyForm = form;
+        },
+      }),
+    });
+    const rasterizerOnlyRes = await rasterizerOnlyAdapter.applyRelease({
+      release: discoveredRelease!,
+      checkpoint: null,
+    });
+    expect(rasterizerOnlyRes.ok).toBe(true);
+    expect(rasterizerOnlyForm!.get('resvg.wasm')).not.toBeNull();
+
+    // 4) Standard archive (brand.dynamicOg: false & hasOgImageRasterizer: false) downloads & uploads ONLY standard .mjs
+    await persistSiteRuntimeConfig(
+      db,
+      {
+        siteConfig: SYNTHETIC_SITE_CONFIG,
+        workerOptions: { archiveMode: 'public', hasOgImageRasterizer: false },
+        updatedAt: '2026-11-29T03:00:00Z',
+      },
+      { createTableIfMissing: true }
+    );
+    let standardForm: FormData | null = null;
+    const standardDownloaded: string[] = [];
+    const standardAdapter = new CloudflareWorkersSelfUpdateAdapter({
+      db,
+      bucket,
+      clock,
+      currentVersion: '0.99.2',
+      credentials: { accountId: 'acc_std', scriptName: 'kinloom-std', apiToken: 'tok_std' },
+      healthCheckOrigin: 'https://std.archive.example',
+      siteConfig: SYNTHETIC_SITE_CONFIG,
+      persistedWorkerOptions: { archiveMode: 'public', hasOgImageRasterizer: false },
+      fetchImpl: createReleaseFetch({
+        downloadedUrls: standardDownloaded,
+        onVersionForm: (form) => {
+          standardForm = form;
+        },
+      }),
+    });
+    const stdApply = await standardAdapter.applyRelease({
+      release: discoveredRelease!,
+      checkpoint: null,
+    });
+    expect(stdApply.ok).toBe(true);
+    expect(stdApply.detail).not.toContain('(dynamic-og)');
+    expect(standardDownloaded).toHaveLength(1);
+    expect(standardDownloaded[0]).toContain('kinloom-worker-v0.99.3.mjs');
+    expect(standardForm!.get('kinloom-worker.mjs')).not.toBeNull();
+    expect(standardForm!.get('resvg.wasm')).toBeNull();
+
+    // 5) Fails closed when dynamic-og archive targets a release missing dynamic-og metadata
+    const releaseWithoutDynamicOg: SiteUpdateReleaseInfo = {
+      version: '0.99.3',
+      tag: 'v0.99.3',
+      published_at: '2026-11-29T00:00:00Z',
+      bump_kind: 'patch',
+      summary: 'Legacy release without dynamic-og variant',
+      highlights: [],
+      sha256: standardSha,
+      provenance_url:
+        'https://github.com/Tiberriver256/kinloom/releases/download/v0.99.3/kinloom-v0.99.3.intoto.jsonl',
+      release_url: 'https://github.com/Tiberriver256/kinloom/releases/tag/v0.99.3',
+      bundle_url:
+        'https://github.com/Tiberriver256/kinloom/releases/download/v0.99.3/kinloom-worker-v0.99.3.mjs',
+      requires_migrations: [],
+      breaking_notes: null,
+    };
+    const missingVariantRes = await dynamicOgAdapter.applyRelease({
+      release: releaseWithoutDynamicOg,
+      checkpoint: null,
+    });
+    expect(missingVariantRes.ok).toBe(false);
+    expect(missingVariantRes.detail).toContain('dynamic-og');
+    expect(missingVariantRes.detail).toContain('Refusing to fall back to the standard bundle');
+
+    // 6) Fails closed when SLSA provenance omits the WASM module digest
+    const provenanceMissingWasm = makeDsseLine([
+      { name: 'kinloom-worker-dynamic-og-v0.99.3.mjs', sha256: dynamicOgSha },
+    ]);
+    const missingWasmProvAdapter = new CloudflareWorkersSelfUpdateAdapter({
+      db,
+      bucket,
+      clock,
+      currentVersion: '0.99.2',
+      credentials: { accountId: 'acc_og', scriptName: 'kinloom-og', apiToken: 'tok_og' },
+      healthCheckOrigin: 'https://og.archive.example',
+      siteConfig: dynamicOgSiteConfig,
+      fetchImpl: createReleaseFetch({ provenanceBody: provenanceMissingWasm }),
+    });
+    const missingWasmProvRes = await missingWasmProvAdapter.applyRelease({
+      release: discoveredRelease!,
+      checkpoint: null,
+    });
+    expect(missingWasmProvRes.ok).toBe(false);
+    expect(missingWasmProvRes.detail).toContain('SLSA provenance');
+
+    // 7) Fails closed when downloaded WASM bytes do not match manifest SHA-256
+    const badWasmBytesAdapter = new CloudflareWorkersSelfUpdateAdapter({
+      db,
+      bucket,
+      clock,
+      currentVersion: '0.99.2',
+      credentials: { accountId: 'acc_og', scriptName: 'kinloom-og', apiToken: 'tok_og' },
+      healthCheckOrigin: 'https://og.archive.example',
+      siteConfig: dynamicOgSiteConfig,
+      fetchImpl: createReleaseFetch({
+        wasmOverrideBytes: Uint8Array.from([0xde, 0xad, 0xbe, 0xef]),
+      }),
+    });
+    const badWasmRes = await badWasmBytesAdapter.applyRelease({
+      release: discoveredRelease!,
+      checkpoint: null,
+    });
+    expect(badWasmRes.ok).toBe(false);
+    expect(badWasmRes.detail).toContain('dynamic-OG WASM SHA-256 checksum mismatch');
   });
 });

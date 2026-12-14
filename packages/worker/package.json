@@ -24,6 +24,10 @@
       "types": "./dist/selfHostedEntry.d.ts",
       "import": "./dist/selfHostedEntry.js"
     },
+    "./self-hosted-dynamic-og": {
+      "types": "./dist/selfHostedDynamicOgEntry.d.ts",
+      "import": "./dist/selfHostedDynamicOgEntry.js"
+    },
     "./og-resvg": {
       "types": "./dist/ogResvgEntry.d.ts",
       "import": "./dist/ogResvgEntry.js"
