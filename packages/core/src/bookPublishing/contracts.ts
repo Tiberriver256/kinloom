@@ -38,10 +38,13 @@ export type BookBackendBuildStatus = z.infer<typeof BookBackendBuildStatusSchema
  */
 export const CronExpressionSchema = z
   .string()
-  .trim()
+  .refine((value) => !/[\r\n]/.test(value), {
+    message: 'Cron expression must not contain newline characters.',
+  })
+  .transform((value) => value.trim())
   .refine(
     (value) => {
-      const fields = value.split(/\s+/);
+      const fields = value.split(/ +/);
       if (fields.length !== 5) {
         return false;
       }
@@ -51,6 +54,21 @@ export const CronExpressionSchema = z
       message:
         'Cron expression must have 5 space-separated fields (minute hour day-of-month month day-of-week).',
     }
+  );
+
+export const PLUGIN_VERSION_MAX_LENGTH = 64;
+const PLUGIN_VERSION_SEMVER_PATTERN = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/;
+
+/**
+ * Validates a strict semver plugin version string (for example "0.156.0" or "0.156.0-rc.1").
+ */
+export const PluginVersionSchema = z
+  .string()
+  .min(1)
+  .max(PLUGIN_VERSION_MAX_LENGTH)
+  .regex(
+    PLUGIN_VERSION_SEMVER_PATTERN,
+    'Plugin version must be a valid semver string (for example, "0.156.0" or "0.156.0-rc.1").'
   );
 
 export const BookBackendCapabilitiesSchema = z.object({
@@ -147,8 +165,8 @@ export const BookBackendTriggerResultSchema = z.object({
 export type BookBackendTriggerResult = z.infer<typeof BookBackendTriggerResultSchema>;
 
 export const BookBackendSyncDeploymentRequestSchema = z.object({
-  targetVersion: z.string().trim().min(1),
-  previousVersion: z.string().trim().min(1).nullable().optional(),
+  targetVersion: PluginVersionSchema,
+  previousVersion: PluginVersionSchema.nullable().optional(),
   preserveSchedule: z.boolean().default(true),
   dryRun: z.boolean().default(false),
 });

@@ -1,3 +1,5 @@
+import { CronExpressionSchema, PluginVersionSchema } from '@kinloom/core';
+
 export const DEFAULT_BOOK_PUBLISH_WORKFLOW_PATH = '.github/workflows/kinloom-book-publish.yml';
 export const DEFAULT_BOOK_PUBLISH_CRON = '0 6 * * *';
 
@@ -20,13 +22,14 @@ export interface ParsedBookPublishWorkflow {
  * single Book IR when content or engine version changed, and uploads artifacts to R2.
  */
 export function renderBookPublishWorkflowYaml(spec: BookPublishWorkflowSpec): string {
-  const safeCron = spec.cron.trim().replaceAll('"', '');
+  const safePluginVersion = PluginVersionSchema.parse(spec.pluginVersion);
+  const safeCron = CronExpressionSchema.parse(spec.cron);
   const scheduleBlock = spec.scheduleEnabled
     ? `  schedule:\n    - cron: "${safeCron}"`
     : `  # schedule disabled via Kinloom Site Admin (last cron: "${safeCron}")`;
 
   return `# Managed by @kinloom/book-backend-github-actions
-# kinloom-book-backend-version: ${spec.pluginVersion}
+# kinloom-book-backend-version: ${safePluginVersion}
 # kinloom-book-schedule-enabled: ${spec.scheduleEnabled ? 'true' : 'false'}
 # kinloom-book-schedule-cron: ${safeCron}
 name: Kinloom Archival Book Publish
@@ -110,7 +113,7 @@ jobs:
           if [ "\${FORCE_REBUILD}" = "true" ]; then
             args+=(--force)
           fi
-          npx --yes "@kinloom/cli@${spec.pluginVersion}" "\${args[@]}"
+          npx --yes "@kinloom/cli@${safePluginVersion}" "\${args[@]}"
 `;
 }
 
@@ -118,16 +121,23 @@ jobs:
  * Extracts managed version and schedule metadata from an existing GitHub Actions workflow YAML.
  */
 export function parseBookPublishWorkflowYaml(yaml: string): ParsedBookPublishWorkflow {
-  const versionMatch = /^#\s*kinloom-book-backend-version:\s*([^\s#]+)\s*$/m.exec(yaml);
+  const versionMatch = /^#\s*kinloom-book-backend-version:\s*(.+?)\s*$/m.exec(yaml);
   const enabledMatch = /^#\s*kinloom-book-schedule-enabled:\s*(true|false)\s*$/m.exec(yaml);
   const headerCronMatch = /^#\s*kinloom-book-schedule-cron:\s*(.+?)\s*$/m.exec(yaml);
   const activeCronMatch = /^\s*-\s*cron:\s*["']([^"']+)["']\s*$/m.exec(yaml);
 
-  const cron = activeCronMatch?.[1]?.trim() ?? headerCronMatch?.[1]?.trim() ?? null;
+  const rawVersion = versionMatch?.[1]?.trim() ?? null;
+  const parsedVersion = rawVersion !== null ? PluginVersionSchema.safeParse(rawVersion) : null;
+  const pluginVersion = parsedVersion?.success ? parsedVersion.data : null;
+
+  const rawCron = activeCronMatch?.[1]?.trim() ?? headerCronMatch?.[1]?.trim() ?? null;
+  const parsedCron = rawCron !== null ? CronExpressionSchema.safeParse(rawCron) : null;
+  const cron = parsedCron?.success ? parsedCron.data : null;
+
   const scheduleEnabled = enabledMatch !== null ? enabledMatch[1] === 'true' : activeCronMatch !== null;
 
   return {
-    pluginVersion: versionMatch?.[1]?.trim() ?? null,
+    pluginVersion,
     cron,
     scheduleEnabled,
   };
