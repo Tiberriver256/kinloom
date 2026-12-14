@@ -72,7 +72,7 @@
   gap: 2px;
   padding: 2px;
   min-height: var(--control-height-md);
-  border: var(--border-width-thin) solid var(--border-decorative);
+  border: var(--border-width-thin) solid var(--border-control);
   border-radius: var(--radius-control);
   background: var(--surface-subtle);
   background-clip: padding-box;
@@ -114,10 +114,17 @@
   border: 1px solid color-mix(in srgb, var(--border-control) 55%, transparent);
 }
 
+@media (prefers-color-scheme: dark) {
+  :global(:root:not([data-theme="light"])) .places-view-btn:global(.is-active) {
+    background: var(--surface-linen);
+    border: 1px solid color-mix(in srgb, var(--border-control) 55%, transparent);
+  }
+}
+
 .places-stage-select {
-  background: var(--surface-subtle);
+  background: var(--surface-card);
   background-clip: padding-box;
-  border: var(--border-width-thin) solid var(--border-decorative);
+  border: var(--border-width-thin) solid var(--border-control);
   border-radius: var(--radius-control);
   padding: 6px 10px;
   min-height: var(--control-height-md);
@@ -246,11 +253,11 @@
 }
 
 .places-section-expand-row :global(.pill-btn) {
-  border: var(--border-width-thin) solid var(--border-decorative);
+  border: var(--border-width-thin) solid var(--border-control);
   border-radius: var(--radius-control);
   min-height: var(--control-height-md);
   padding: 5px 12px;
-  background: var(--surface-subtle);
+  background: var(--surface-card);
   background-clip: padding-box;
   color: var(--text-primary);
 }
@@ -500,8 +507,9 @@
     min-height: var(--control-height-touch);
     padding: 0 12px 0 10px;
     border-radius: var(--radius-control);
-    border: 1px solid var(--border-decorative);
-    background: var(--surface-linen);
+    border: var(--border-width-thin) solid var(--border-control);
+    background: var(--surface-card);
+    background-clip: padding-box;
     color: var(--text-primary);
     font-family: var(--font-ui);
     font-size: var(--text-xs);

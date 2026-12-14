@@ -185,12 +185,33 @@ p.empty-state-notice-title,
   }
 }
 
-select.pill-btn {
+.control-surface,
+select.pill-btn,
+:global(.person-header-actions) .pill-btn,
+:global(.index-filter-actions) .pill-btn,
+:global(.ink-filter-bar) .pill-btn,
+.empty-state-notice-action .pill-btn,
+.search-input {
+  border: var(--border-width-thin) solid var(--border-control);
+  border-radius: var(--radius-control);
+  background-color: var(--surface-card);
+  background-clip: padding-box;
+  color: var(--text-primary);
+}
+
+.control-segmented {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  min-height: var(--control-height-md);
   border: var(--border-width-thin) solid var(--border-control);
   border-radius: var(--radius-control);
   background-color: var(--surface-subtle);
   background-clip: padding-box;
-  color: var(--text-primary);
+}
+
+select.pill-btn {
   min-height: var(--control-height-md);
   padding: 0 10px;
   min-width: 0;
@@ -208,13 +229,8 @@ select.pill-btn optgroup {
 :global(.index-filter-actions) .pill-btn,
 :global(.ink-filter-bar) .pill-btn,
 .empty-state-notice-action .pill-btn {
-  border: var(--border-width-thin) solid var(--border-decorative);
-  border-radius: var(--radius-control);
   min-height: var(--control-height-md);
   padding: 5px 11px;
-  background-color: var(--surface-subtle);
-  background-clip: padding-box;
-  color: var(--text-primary);
   transition:
     background-color 160ms cubic-bezier(0.16, 1, 0.3, 1),
     border-color 160ms cubic-bezier(0.16, 1, 0.3, 1),
@@ -247,14 +263,9 @@ select.pill-btn optgroup {
 .search-input {
   padding: 0 12px;
   min-height: var(--control-height-md);
-  border: var(--border-width-thin) solid var(--border-control);
-  background-color: var(--surface-card);
-  background-clip: padding-box;
-  border-radius: var(--radius-control);
   min-width: 260px;
   font-family: var(--font-ui);
   font-size: var(--text-sm);
-  color: var(--text-primary);
   touch-action: manipulation;
   transition:
     background-color 160ms cubic-bezier(0.16, 1, 0.3, 1),
