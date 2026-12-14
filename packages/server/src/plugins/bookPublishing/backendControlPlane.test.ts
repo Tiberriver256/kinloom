@@ -1520,4 +1520,86 @@ describe('Book Publishing Backend Control Plane & Auto-Sync', () => {
       'https://book-publisher.example.workers.dev/'
     );
   });
+
+  it('rejects non-semver targetVersion and previousVersion on backend sync with 400 INVALID_SYNC_REQUEST while accepting prerelease semver', async () => {
+    const siteConfig = makeSiteConfig();
+    const ports = createInMemoryServerPorts(siteConfig);
+    const backend = createFakeLiveBackend();
+    const syncSpy = vi.spyOn(backend, 'syncDeployment');
+    const server = createKinloomServer({
+      siteConfig,
+      mode: 'private',
+      sessionSecret: SESSION_SECRET,
+      ports: {
+        ...ports,
+        plugins: [
+          createBookPublishingServerPlugin({
+            bookBackend: backend,
+            ciPublishToken: CI_TOKEN,
+          }),
+        ],
+      },
+    });
+
+    await ports.repository.upsertUser({
+      email: 'admin@example.com',
+      role: 'admin',
+      display_name: 'Site Admin',
+      added_by: 'system',
+      added_at: ports.clock.nowIso(),
+      last_login_at: null,
+    });
+    const adminCookie = await makeSessionCookie('admin@example.com', 'admin', ports.clock);
+
+    const invalidPayloads = [
+      {
+        targetVersion: '0.153.2" # INERT_QUOTE_BREAKOUT_MARKER\n# INERT_NEWLINE_YAML_MARKER: true',
+        dryRun: false,
+      },
+      { targetVersion: '0.153.2$(id)', dryRun: false },
+      { targetVersion: '0.153.2`id`', dryRun: false },
+      { targetVersion: '0.153.2; echo pwn', dryRun: false },
+      { targetVersion: ' 0.153.2', dryRun: false },
+      { targetVersion: 'v0.153.2', dryRun: false },
+      { targetVersion: '0.153.2', previousVersion: '0.152.0"\n# injected', dryRun: false },
+    ];
+
+    for (const payload of invalidPayloads) {
+      const response = await server.fetch(
+        new Request(`https://archive.example${BOOK_PUBLISHING_BACKEND_SYNC_ROUTE}`, {
+          method: 'POST',
+          headers: {
+            cookie: adminCookie,
+            origin: 'https://archive.example',
+            'content-type': 'application/json',
+          },
+          body: JSON.stringify(payload),
+        })
+      );
+      expect(response.status, `Payload ${JSON.stringify(payload)} must return 400`).toBe(400);
+      const body = (await response.json()) as { error?: { code?: string } };
+      expect(body.error?.code).toBe('INVALID_SYNC_REQUEST');
+    }
+
+    expect(syncSpy).not.toHaveBeenCalled();
+
+    const validPrereleaseRes = await server.fetch(
+      new Request(`https://archive.example${BOOK_PUBLISHING_BACKEND_SYNC_ROUTE}`, {
+        method: 'POST',
+        headers: {
+          cookie: adminCookie,
+          origin: 'https://archive.example',
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify({
+          targetVersion: '0.153.2-rc.1',
+          previousVersion: '0.153.1',
+          dryRun: false,
+        }),
+      })
+    );
+    expect(validPrereleaseRes.status).toBe(200);
+    expect(syncSpy).toHaveBeenCalledTimes(1);
+    expect(backend.syncCalls).toEqual([{ targetVersion: '0.153.2-rc.1' }]);
+  });
 });
