@@ -1,5 +1,5 @@
 import type React from 'react';
-import { Suspense, useContext, useEffect, useRef, useState } from 'react';
+import { Suspense, useContext, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { lazyImport } from '../../components/lazyImport.js';
 import { ArchiveDataContext } from '../../context/archiveDataContextCore.js';
 import { cx, joinClasses } from '../../lib/cx.js';
@@ -133,6 +133,33 @@ export const NarrativeAudioMarginBar: React.FC<{ readonly track: ActiveNarrative
   );
 };
 
+const COMPACT_DOCK_MEDIA_QUERY = '(max-width: 480px)';
+
+function subscribeCompactDockViewport(onStoreChange: () => void): () => void {
+  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
+    return () => {};
+  }
+  const mq = window.matchMedia(COMPACT_DOCK_MEDIA_QUERY);
+  if (typeof mq.addEventListener === 'function') {
+    mq.addEventListener('change', onStoreChange);
+    return () => {
+      mq.removeEventListener('change', onStoreChange);
+    };
+  }
+  return () => {};
+}
+
+function getCompactDockViewportSnapshot(): boolean {
+  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
+    return false;
+  }
+  return window.matchMedia(COMPACT_DOCK_MEDIA_QUERY).matches;
+}
+
+function getCompactDockViewportServerSnapshot(): boolean {
+  return false;
+}
+
 export const NarrativeAudioDock: React.FC = () => {
   const audio = useNarrativeAudio();
   const archiveData = useContext(ArchiveDataContext);
@@ -140,6 +167,11 @@ export const NarrativeAudioDock: React.FC = () => {
   const dockRef = useRef<HTMLElement | null>(null);
   const hasActiveTrack = Boolean(audio?.activeTrack);
   const supportsPodcastFeeds = Boolean(archiveData?.dataSource.getPodcastToken);
+  const isCompactViewport = useSyncExternalStore(
+    subscribeCompactDockViewport,
+    getCompactDockViewportSnapshot,
+    getCompactDockViewportServerSnapshot
+  );
 
   useEffect(() => {
     if (!hasActiveTrack || typeof document === 'undefined') {
@@ -258,7 +290,7 @@ export const NarrativeAudioDock: React.FC = () => {
               audio.dismiss();
             }}
             onOpenPodcast={
-              supportsPodcastFeeds
+              supportsPodcastFeeds && !isCompactViewport
                 ? () => {
                     setPodcastModalOpen(true);
                   }
