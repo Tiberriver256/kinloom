@@ -75,6 +75,30 @@ describe('privateArchiveGateHelpers', () => {
     expect(resolvePrivateGateDestinationCopy('/admin/plugins', 'Example Archive')).toBe(
       'Sign in to open Site Administration'
     );
+    expect(resolvePrivateGateDestinationCopy('/people', 'Example Archive')).toBe(
+      'Sign in to explore family members'
+    );
+    expect(resolvePrivateGateDestinationCopy('/books', 'Example Archive')).toBe(
+      'Sign in to open the family book'
+    );
+    expect(resolvePrivateGateDestinationCopy('/recipes', 'Example Archive')).toBe(
+      'Sign in to explore family recipes'
+    );
+    expect(resolvePrivateGateDestinationCopy('/recipes/sunday-sourdough', 'Example Archive')).toBe(
+      'Sign in to view this family recipe'
+    );
+    expect(resolvePrivateGateDestinationCopy('/people', 'Example Archive', 'invite')).toBe(
+      'A relative shared the family directory with you.'
+    );
+    expect(resolvePrivateGateDestinationCopy('/books', 'Example Archive', 'invite')).toBe(
+      'A relative shared the family book with you.'
+    );
+    expect(resolvePrivateGateDestinationCopy('/recipes', 'Example Archive', 'invite')).toBe(
+      'A relative shared family recipes with you.'
+    );
+    expect(resolvePrivateGateDestinationCopy('/recipes/sunday-sourdough', 'Example Archive', 'invite')).toBe(
+      'A relative shared a family recipe with you.'
+    );
     expect(resolvePrivateGateDestinationCopy('/unknown-route', 'Example Archive')).toBeNull();
   });
 
@@ -87,6 +111,7 @@ describe('privateArchiveGateHelpers', () => {
     );
     expect(resolveGateLeadCopy(false, true, false)).toContain('invited Google account');
     expect(resolveGateLeadCopy(false, false, true)).toContain('Enter your invited family email address');
+    expect(resolveGateLeadCopy(false, false, false)).toContain('does not have email or Google sign-in');
   });
 
   it('formats guest pass captions and builds guest preview URLs with fallback paths', () => {
@@ -131,7 +156,7 @@ describe('privateArchiveGateHelpers', () => {
       hasMagicLink: true,
     });
     expect(activeDisplay.isActiveInvite).toBe(true);
-    expect(activeDisplay.isExpiredInvite).toBe(false);
+    expect(activeDisplay.inviteNotice).toBeNull();
     expect(activeDisplay.kickerText).toBe('Family Invitation');
     expect(activeDisplay.headingText).toBe('You’ve been invited to Example Archive');
     expect(activeDisplay.headingAriaLabel).toBe('You’ve been invited to Example Archive');
@@ -149,10 +174,96 @@ describe('privateArchiveGateHelpers', () => {
       hasMagicLink: true,
     });
     expect(expiredDisplay.isActiveInvite).toBe(false);
-    expect(expiredDisplay.isExpiredInvite).toBe(true);
+    expect(expiredDisplay.inviteNotice?.feedback.code).toBe('INVITE_EXPIRED');
+    expect(expiredDisplay.inviteNotice?.canRetry).toBe(false);
     expect(expiredDisplay.kickerText).toBe('Private Family Archive');
     expect(expiredDisplay.headingText).toBe('Example Archive');
     expect(expiredDisplay.headingAriaLabel).toBeUndefined();
     expect(expiredDisplay.leadCopy).toBe('Sign in to explore family places');
+    expect(expiredDisplay.inviterBadgeText).toBeNull();
+    expect(expiredDisplay.destinationPreview).toBeNull();
+
+    const revokedDisplay = deriveGateDisplayState({
+      resolvedInviteToken: 'tok-123',
+      inviteLoading: false,
+      invitePreview: { status: 'revoked', label: null, expires_at: null },
+      resolvedNextPath: undefined,
+      fallbackNextPath: '/',
+      siteTitle: 'Example Archive',
+      canSignInWithGoogle: false,
+      hasMagicLink: true,
+    });
+    expect(revokedDisplay.inviteNotice?.feedback.code).toBe('INVITE_REVOKED');
+    expect(revokedDisplay.inviteNotice?.canRetry).toBe(false);
+
+    const notFoundDisplay = deriveGateDisplayState({
+      resolvedInviteToken: 'tok-123',
+      inviteLoading: false,
+      invitePreview: { status: 'not_found', label: null, expires_at: null },
+      resolvedNextPath: undefined,
+      fallbackNextPath: '/',
+      siteTitle: 'Example Archive',
+      canSignInWithGoogle: false,
+      hasMagicLink: true,
+    });
+    expect(notFoundDisplay.inviteNotice?.feedback.code).toBe('INVITE_INVALID');
+    expect(notFoundDisplay.inviteNotice?.canRetry).toBe(false);
+
+    const errorDisplay = deriveGateDisplayState({
+      resolvedInviteToken: 'tok-123',
+      inviteLoading: false,
+      invitePreview: null,
+      invitePreviewError: new Error('offline'),
+      resolvedNextPath: undefined,
+      fallbackNextPath: '/',
+      siteTitle: 'Example Archive',
+      canSignInWithGoogle: true,
+      hasMagicLink: true,
+    });
+    expect(errorDisplay.isActiveInvite).toBe(false);
+    expect(errorDisplay.inviteNotice?.feedback.code).toBe('NETWORK_ERROR');
+    expect(errorDisplay.inviteNotice?.feedback.tone).toBe('error');
+    expect(errorDisplay.inviteNotice?.canRetry).toBe(true);
+
+    const recipeDisplay = deriveGateDisplayState({
+      resolvedInviteToken: 'tok-123',
+      inviteLoading: false,
+      invitePreview: {
+        status: 'active',
+        label: 'Shared by Clara Alder',
+        expires_at: '2026-12-31T00:00:00.000Z',
+        destination: { kind: 'recipe', title: "Grandma's Sunday Sourdough" },
+      },
+      resolvedNextPath: '/recipes/grandmas-sunday-sourdough',
+      fallbackNextPath: '/',
+      siteTitle: 'Example Archive',
+      canSignInWithGoogle: true,
+      hasMagicLink: true,
+    });
+    expect(recipeDisplay.inviterBadgeText).toBe('Shared by Clara Alder');
+    expect(recipeDisplay.destinationPreview).toEqual({
+      kindLabel: 'Family Recipe',
+      title: "Grandma's Sunday Sourdough",
+    });
+    expect(recipeDisplay.leadCopy).toBe('A relative shared a family recipe with you.');
+
+    const livingDisplay = deriveGateDisplayState({
+      resolvedInviteToken: 'tok-123',
+      inviteLoading: false,
+      invitePreview: {
+        status: 'active',
+        label: 'Shared by Clara Alder',
+        expires_at: '2026-12-31T00:00:00.000Z',
+        destination: null,
+      },
+      resolvedNextPath: '/person/living-relative',
+      fallbackNextPath: '/',
+      siteTitle: 'Example Archive',
+      canSignInWithGoogle: true,
+      hasMagicLink: true,
+    });
+    expect(livingDisplay.inviterBadgeText).toBe('Shared by Clara Alder');
+    expect(livingDisplay.destinationPreview).toBeNull();
+    expect(livingDisplay.leadCopy).toBe("A relative shared a family member's page with you.");
   });
 });

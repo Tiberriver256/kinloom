@@ -325,7 +325,58 @@ const PROSE_RULES = [
   },
 ];
 
-const UI_PROSE_RULES = [
+const UI_ONLY_PROSE_RULES = [
+  {
+    rule: 'kinloom/ui-cli-command',
+    severity: 'error',
+    pattern:
+      /\bkinloom\s+(?:stories|sync|build|init|audit|integrate|pronounce|dev|deploy|migrate|import|export|check|publish|verify|setup|doctor|upgrade|serve|start)(?:\s+[a-z0-9-]+)?\b/gi,
+    formatMessage: (match) =>
+      `Avoid CLI command '${match[0]}' in reader-facing UI copy; explain the action in plain language.`,
+  },
+  {
+    rule: 'kinloom/ui-package-name',
+    severity: 'error',
+    pattern: /@kinloom\/[a-z0-9_*-]+/gi,
+    formatMessage: (match) => `Avoid internal package name '${match[0]}' in reader-facing UI copy.`,
+  },
+  {
+    rule: 'kinloom/ui-plugin-factory',
+    severity: 'error',
+    pattern: /\bcreate[A-Z][A-Za-z0-9]*Plugin\s*\(\s*\)/g,
+    formatMessage: (match) => `Avoid internal plugin factory '${match[0]}' in reader-facing UI copy.`,
+  },
+  {
+    rule: 'kinloom/ui-ubiquitous-language',
+    severity: 'warning',
+    pattern: /\b(specialty\s+stories)\b/gi,
+    formatMessage: (match) => `Use canonical Kinloom term 'Family Stories' instead of '${match[0]}'.`,
+  },
+  {
+    rule: 'kinloom/ui-ubiquitous-language',
+    severity: 'warning',
+    pattern: /\b(bundle\s+revision)\b/gi,
+    formatMessage: (match) => `Use canonical Kinloom term 'Archive Revision' instead of '${match[0]}'.`,
+  },
+  {
+    rule: 'kinloom/ui-ubiquitous-language',
+    severity: 'warning',
+    pattern: /\b(server-instance)\b/gi,
+    formatMessage: (match) =>
+      `Avoid internal term '${match[0]}' in reader-facing UI copy; use plain archive terminology.`,
+  },
+  {
+    rule: 'kinloom/ui-ubiquitous-language',
+    severity: 'warning',
+    pattern: /\b(zero-baseline)\b/gi,
+    formatMessage: (match) => `Avoid technical chart jargon '${match[0]}' in reader-facing UI copy.`,
+  },
+  {
+    rule: 'kinloom/ui-ubiquitous-language',
+    severity: 'warning',
+    pattern: /\b(primary\s+cta)\b/gi,
+    formatMessage: (match) => `Use plain UI label 'Primary button' instead of '${match[0]}'.`,
+  },
   {
     rule: 'kinloom/ui-jargon',
     severity: 'warning',
@@ -405,7 +456,7 @@ const UI_PROSE_RULES = [
   },
 ];
 
-const UI_ALL_RULES = [...PROSE_RULES, ...UI_PROSE_RULES];
+const UI_PROSE_RULES = [...PROSE_RULES, ...UI_ONLY_PROSE_RULES];
 
 const GENERIC_HEADING_RE = /^\s{0,3}(#{2,6})\s+(overview|introduction|known\s+limitations)\s*#*\s*$/i;
 const TABLE_SEPARATOR_RE = /^\s*\|?(?:\s*:?-{3,}:?\s*\|)+\s*:?-{3,}:?\s*\|?\s*$/;
@@ -833,6 +884,9 @@ function isTechnicalNonCopyString(rawText, isExplicitCopySurface) {
   if (trimmed.length === 0) {
     return true;
   }
+  if (/@kinloom\//i.test(trimmed) || /\bcreate[A-Z][A-Za-z0-9]*Plugin\s*\(\s*\)/.test(trimmed)) {
+    return false;
+  }
   if (
     /^(?:\/|\.\/|\.\.\/|#|https?:\/\/|mailto:|tel:|data:|blob:|--|var\(|rgb\(|rgba\(|hsl\(|calc\(|url\(|@)/i.test(
       trimmed
@@ -842,6 +896,7 @@ function isTechnicalNonCopyString(rawText, isExplicitCopySurface) {
   }
   // CSS class lists or CSS selectors like "foo-bar baz-qux" or ".foo > .bar"
   if (
+    !isExplicitCopySurface &&
     /^[.#]?[a-z0-9_-]+(?:\s+[.#>+~]?[a-z0-9_-]+)+$/i.test(trimmed) &&
     /[._>-]/.test(trimmed) &&
     !/[A-Z][a-z]+/.test(trimmed)
@@ -897,7 +952,7 @@ export function lintUiSourceProse(sourceText, relFile = '<input>.tsx') {
       return;
     }
     const lineNo = offsetToLine(lineStarts, typeof startOffset === 'number' ? startOffset : 0);
-    checkTextAgainstRules(text, relFile, lineNo, ignoredLines, violations, UI_ALL_RULES);
+    checkTextAgainstRules(text, relFile, lineNo, ignoredLines, violations, UI_PROSE_RULES);
   }
 
   function walk(node, isExplicitCopySurface) {

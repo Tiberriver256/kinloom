@@ -24,6 +24,11 @@ import {
   type RevisionResultEntry,
 } from './createRunStatements.js';
 import {
+  buildInsertMediaUrlReferenceStatements,
+  extractMediaUrlReferencesFromOperations,
+  MEDIA_URL_REFERENCES_INIT_META_SQL,
+} from './mediaUrlReferences.js';
+import {
   parseDbAuthorNameRow,
   parseDbReturningRevisionIdRow,
   parseDbReturningRevisionPairRow,
@@ -35,6 +40,7 @@ import {
   isDuplicateRevisionBatchError,
   isInvalidChangeKindCheckError,
   isMissingChangesetSchemaError,
+  isMissingMediaUrlReferencesSchemaError,
   isSqliteConstraintError,
   prepareD1Statement,
   resolveSlugForOp,
@@ -82,12 +88,14 @@ export class D1AtomicMutationStore implements AtomicMutationStore {
     }
 
     const includeChangesetColumns = getD1SchemaCapability(this.db, 'changesetSchema') !== false;
-    return this.executeCommitBatch(params, includeChangesetColumns);
+    const includeMediaUrlReferences = getD1SchemaCapability(this.db, 'mediaUrlReferencesTable') !== false;
+    return this.executeCommitBatch(params, includeChangesetColumns, includeMediaUrlReferences);
   }
 
   private async executeCommitBatch(
     params: CommitAtomicMutationsParams,
-    includeChangesetColumns: boolean
+    includeChangesetColumns: boolean,
+    includeMediaUrlReferences: boolean
   ): Promise<CommitMutationsResult> {
     const statements: D1PreparedStatement[] = [];
     const revisionResultEntries: RevisionResultEntry[] = [];
@@ -95,6 +103,20 @@ export class D1AtomicMutationStore implements AtomicMutationStore {
     const ops = params.operations;
     const defaultChangeKind = params.batchMetadata?.change_kind ?? null;
     const defaultIncludeInDigest = params.batchMetadata?.include_in_digest ?? null;
+
+    const hasTrackedMediaEntityOp = ops.some(
+      (op) => op.entity_type === 'person' || op.entity_type === 'media' || op.entity_type === 'event'
+    );
+
+    // Seed backfill watermark before inserting any new person/media/event rows so fresh archives
+    // start with backfill_complete = 1 while pre-populated archives start with 0.
+    if (
+      includeMediaUrlReferences &&
+      hasTrackedMediaEntityOp &&
+      getD1SchemaCapability(this.db, 'mediaUrlReferences') !== true
+    ) {
+      statements.push(prepareD1Statement(this.db, MEDIA_URL_REFERENCES_INIT_META_SQL).bind(params.nowIso));
+    }
 
     if (includeChangesetColumns && params.batch_id !== null && params.batchMetadata !== undefined) {
       statements.push(
@@ -215,6 +237,13 @@ export class D1AtomicMutationStore implements AtomicMutationStore {
       mutatedInBatch.add(key);
     }
 
+    if (includeMediaUrlReferences) {
+      const mediaUrlRefs = extractMediaUrlReferencesFromOperations(ops);
+      if (mediaUrlRefs.length > 0) {
+        statements.push(...buildInsertMediaUrlReferenceStatements(this.db, mediaUrlRefs));
+      }
+    }
+
     try {
       const results = await withTransientD1Retry(() => this.db.batch(statements));
       const committedRevisions: RevisionRecord[] = [];
@@ -309,6 +338,9 @@ export class D1AtomicMutationStore implements AtomicMutationStore {
       if (includeChangesetColumns) {
         setD1SchemaCapability(this.db, 'changesetSchema', true);
       }
+      if (includeMediaUrlReferences && hasTrackedMediaEntityOp) {
+        setD1SchemaCapability(this.db, 'mediaUrlReferencesTable', true);
+      }
       const headRevisionId = asRevisionId(lastRevision.revision_id);
       this.readStore.notifyCommittedMutations?.(ops, headRevisionId);
       return {
@@ -319,7 +351,11 @@ export class D1AtomicMutationStore implements AtomicMutationStore {
     } catch (error) {
       if (includeChangesetColumns && isMissingChangesetSchemaError(error)) {
         setD1SchemaCapability(this.db, 'changesetSchema', false);
-        return this.executeCommitBatch(params, false);
+        return this.executeCommitBatch(params, false, includeMediaUrlReferences);
+      }
+      if (includeMediaUrlReferences && isMissingMediaUrlReferencesSchemaError(error)) {
+        // Do not permanently cache `false` so applying migration 0015 later takes effect on this isolate.
+        return this.executeCommitBatch(params, includeChangesetColumns, false);
       }
       if (isDuplicateRevisionBatchError(error)) {
         throw new KinloomHttpError(

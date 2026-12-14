@@ -64,6 +64,9 @@ export const TutorialStepMediaSchema = z
   .strict();
 export type TutorialStepMedia = z.infer<typeof TutorialStepMediaSchema>;
 
+export const TutorialTargetActionSchema = z.enum(['open-search']);
+export type TutorialTargetAction = z.infer<typeof TutorialTargetActionSchema>;
+
 export const KinloomTutorialStepSchema = z
   .object({
     id: z
@@ -77,6 +80,8 @@ export const KinloomTutorialStepSchema = z
     transcript: z.string().trim().min(1).max(2000),
     /** Optional interactive route deep-link ("Try it now" button closes modal and navigates). */
     targetRoute: SafeTutorialRouteSchema.optional(),
+    /** Optional interactive UI action ("Try it now" button closes modal and triggers action). */
+    targetAction: TutorialTargetActionSchema.optional(),
     targetRouteLabel: z.string().trim().min(1).max(60).optional(),
     /** Optional key highlights rendered as scannable bullet points on the step card. */
     highlights: z.array(z.string().trim().min(1).max(160)).max(5).optional(),

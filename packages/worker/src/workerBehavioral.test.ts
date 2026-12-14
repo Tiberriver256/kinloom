@@ -256,6 +256,7 @@ describe('Cloudflare Worker behavioral lifecycle (talk, admin D1 store, and stat
         status: 'revoked',
         label: null,
         expires_at: null,
+        destination: null,
       });
 
       const createTok = await worker.fetch(

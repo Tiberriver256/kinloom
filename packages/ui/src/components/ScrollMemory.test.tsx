@@ -479,8 +479,8 @@ describe('ScrollMemory, KinloomFooter aria-current, ExplorerTopBar menu actions,
       );
     });
 
+    const codeEl = await waitForLazySelector(container, 'code');
     expect(document.title).toBe('Page Not Found — Alder Shell Archive');
-    const codeEl = container.querySelector('code');
     expect(codeEl?.getAttribute('translate')).toBe('no');
     expect(codeEl?.getAttribute('title')).toBe(longMissingUrl);
     expect(codeEl?.textContent).toContain('…');
@@ -701,8 +701,11 @@ describe('ScrollMemory, KinloomFooter aria-current, ExplorerTopBar menu actions,
           />
         );
       });
+      const placesLink = (await waitForLazySelector(
+        container,
+        'main a[href="/places"]'
+      )) as HTMLAnchorElement | null;
       expect(document.title).toBe('Page Not Found — Alder Shell Archive');
-      const placesLink = container.querySelector<HTMLAnchorElement>('main a[href="/places"]');
       await act(async () => {
         placesLink?.click();
       });

@@ -74,6 +74,132 @@ describe('bookPublishing contracts & deterministic content hashing', () => {
     expect(new Set([hBase, hPrivate, hEngine, hChanged]).size).toBe(4);
   });
 
+  it('matches the reference canonicalizeValue + JSON.stringify SHA-256 digest byte-for-byte across edge cases', async () => {
+    const encoder = new TextEncoder();
+    function referenceCanonicalize(value: unknown): unknown {
+      if (value === null || value === undefined) {
+        return null;
+      }
+      if (Array.isArray(value)) {
+        return value.map((item) => referenceCanonicalize(item));
+      }
+      if (typeof value === 'object') {
+        const entries = Object.entries(value as Record<string, unknown>)
+          .filter(([, v]) => v !== undefined)
+          .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+        const out: Record<string, unknown> = {};
+        for (const [k, v] of entries) {
+          out[k] = referenceCanonicalize(v);
+        }
+        return out;
+      }
+      return value;
+    }
+    async function referenceHash(
+      bundle: ArchiveBundle,
+      options: {
+        edition?: 'public' | 'private';
+        engineVersion?: string;
+        irSchemaVersion?: string;
+        title?: string;
+        subtitle?: string;
+        dedication?: string;
+      } = {}
+    ): Promise<string> {
+      const payload = referenceCanonicalize({
+        irSchemaVersion: options.irSchemaVersion ?? BOOK_IR_SCHEMA_VERSION,
+        engineVersion: options.engineVersion ?? BOOK_TYPST_ENGINE_VERSION,
+        edition: options.edition ?? 'public',
+        title: options.title ?? null,
+        subtitle: options.subtitle ?? null,
+        dedication: options.dedication ?? null,
+        people: bundle.people,
+        events: bundle.events,
+        places: bundle.places,
+        sources: bundle.sources,
+        media: bundle.media,
+        narratives: bundle.narratives,
+        kinship: bundle.kinship,
+      });
+      const digest = await crypto.subtle.digest('SHA-256', encoder.encode(JSON.stringify(payload)));
+      const hex = Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, '0')).join('');
+      return `sha256:${hex}`;
+    }
+
+    const complexBundle = makeMinimalBundle({
+      people: {
+        p_zeta: {
+          zKey: 'last',
+          aKey: 'first',
+          omitted: undefined,
+          nullable: null,
+          numbers: [0, -0, 42, -3.14, Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY],
+          flags: [true, false, null, undefined],
+          escapes: 'Line 1\nLine 2\t"quoted" \\backslash\\ \b\f\r \u0000\u001f café — 日本語',
+          nested: {
+            'key"with\\quote': { inner: [1, undefined, { b: 2, a: 1, skip: undefined }] },
+            '': 'empty-key',
+          },
+        },
+        p_alpha: {
+          id: 'p_alpha',
+          emptyObj: {},
+          emptyArr: [],
+        },
+      } as unknown as ArchiveBundle['people'],
+      narratives: {
+        n1: {
+          title: 'Story "A" \\ Section 1',
+          body: 'Paragraph 1\r\nParagraph 2 — synthetic fixture for Sidney Jones.',
+          tags: ['alpha', undefined, null, 'beta'],
+        },
+      } as unknown as ArchiveBundle['narratives'],
+    });
+
+    const reorderedBundle = makeMinimalBundle({
+      people: {
+        p_alpha: {
+          emptyArr: [],
+          emptyObj: {},
+          id: 'p_alpha',
+        },
+        p_zeta: {
+          nested: {
+            '': 'empty-key',
+            'key"with\\quote': { inner: [1, undefined, { a: 1, b: 2 }] },
+          },
+          escapes: 'Line 1\nLine 2\t"quoted" \\backslash\\ \b\f\r \u0000\u001f café — 日本語',
+          flags: [true, false, null, undefined],
+          numbers: [0, -0, 42, -3.14, Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY],
+          nullable: null,
+          aKey: 'first',
+          zKey: 'last',
+        },
+      } as unknown as ArchiveBundle['people'],
+      narratives: {
+        n1: {
+          tags: ['alpha', undefined, null, 'beta'],
+          body: 'Paragraph 1\r\nParagraph 2 — synthetic fixture for Sidney Jones.',
+          title: 'Story "A" \\ Section 1',
+        },
+      } as unknown as ArchiveBundle['narratives'],
+    });
+
+    const opts = {
+      edition: 'private' as const,
+      title: 'Alder "Heritage" — Vol. 1',
+      subtitle: 'Line A\nLine B',
+      dedication: 'For future generations',
+    };
+
+    const actual = await computeBookContentHash(complexBundle, opts);
+    const expected = await referenceHash(complexBundle, opts);
+    const actualReordered = await computeBookContentHash(reorderedBundle, opts);
+
+    expect(actual).toBe(expected);
+    expect(actualReordered).toBe(expected);
+  });
+
   it('evaluates change checks accurately for never-published, content drift, engine drift, forced, and up-to-date states', () => {
     const baseCtx = {
       currentContentHash: 'sha256:aaa',

@@ -4,6 +4,7 @@ import {
   type UiAdminObservabilityStats,
   type UiObservabilityStatsWindow,
 } from '../../lib/observabilityStatsModel.js';
+import { formatReaderLoadError } from '../../lib/vocabulary.js';
 import { useKinloomPlugins } from '../PluginContext.js';
 import { useObservabilityStatsContext } from './ObservabilityStatsContext.js';
 import type { ToggleFeedback } from './observabilityStatsFormatters.js';
@@ -53,7 +54,12 @@ export function useObservabilityAdminStats(
         if (signal?.aborted) {
           return;
         }
-        setError(err instanceof Error ? err.message : String(err));
+        setError(
+          formatReaderLoadError(
+            err instanceof Error ? err.message : String(err),
+            'Unable to load page visit stats right now. Please try again.'
+          )
+        );
       } finally {
         setLoading((current) => (signal?.aborted ? current : false));
       }

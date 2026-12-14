@@ -826,4 +826,117 @@ describe('selfHostedEntry, runtimeConfigStore, and legacy D1 checkpoint fallback
     expect(checkJson.backendId).toBe('kinloom-book-backend-github-actions');
     expect(checkJson.backendKind).toBe('github-actions');
   });
+
+  it('reports magicLink capability accurately, delivers magic links via Resend when RESEND_API_KEY is set, and invalidates worker cache on email secret changes', async () => {
+    const db = (await mf.getD1Database('DB_FALLBACK')) as unknown as D1Database;
+    await ensureD1SchemaBootstrapped(db);
+
+    const clock = new FixedClock('2026-12-02T12:00:00Z');
+    const selfHosted = createSelfHostedCloudflareWorker({
+      clock,
+      siteUpdateFetch: async () => new Response('not found', { status: 404 }),
+    });
+
+    const baseEnv: KinloomWorkerEnv = {
+      DB: db,
+      MEDIA_BUCKET: bucket,
+      SESSION_SECRET: 'self-hosted-resend-session-secret-32c',
+      ARCHIVE_MODE: 'private',
+      BOOTSTRAP_ADMIN_EMAIL: 'steward@example.org',
+      CLOUDFLARE_WORKER_SCRIPT_NAME: 'alder-archive',
+    };
+
+    // 1. Neither RESEND_API_KEY nor SEND_EMAIL -> authProviders.magicLink: false
+    const unconfiguredMeRes = await selfHosted.fetch(
+      new Request('https://alder.example.com/api/auth/me'),
+      baseEnv
+    );
+    expect(unconfiguredMeRes.status).toBe(200);
+    const unconfiguredMe = (await unconfiguredMeRes.json()) as {
+      authProviders: { google: boolean; magicLink: boolean };
+    };
+    expect(unconfiguredMe.authProviders).toEqual({ google: false, magicLink: false });
+
+    // 2. Adding RESEND_API_KEY + EMAIL_FROM invalidates cache -> magicLink: true and POST /api/auth/magic-link delivers via Resend
+    const resendCalls: Array<{ url: string; init: RequestInit | undefined }> = [];
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+      resendCalls.push({ url, init });
+      return new Response(JSON.stringify({ id: 're_magic_001' }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      });
+    });
+
+    try {
+      const resendEnv: KinloomWorkerEnv = {
+        ...baseEnv,
+        RESEND_API_KEY: 're_worker_free_key_123456',
+        EMAIL_FROM: 'noreply@archive.example',
+      };
+
+      const configuredMeRes = await selfHosted.fetch(
+        new Request('https://alder.example.com/api/auth/me'),
+        resendEnv
+      );
+      expect(configuredMeRes.status).toBe(200);
+      const configuredMe = (await configuredMeRes.json()) as {
+        authProviders: { google: boolean; magicLink: boolean };
+      };
+      expect(configuredMe.authProviders).toEqual({ google: false, magicLink: true });
+
+      const magicLinkRes = await selfHosted.fetch(
+        new Request('https://alder.example.com/api/auth/magic-link/request', {
+          method: 'POST',
+          headers: {
+            'content-type': 'application/json',
+            origin: 'https://alder.example.com',
+          },
+          body: JSON.stringify({ email: 'steward@example.org' }),
+        }),
+        resendEnv
+      );
+      expect(magicLinkRes.status).toBe(202);
+      expect(resendCalls).toHaveLength(1);
+      expect(resendCalls[0]!.url).toBe('https://api.resend.com/emails');
+      const sentBody = JSON.parse(String(resendCalls[0]!.init?.body)) as {
+        from: string;
+        to: string[];
+      };
+      expect(sentBody.from).toContain('noreply@archive.example');
+      expect(sentBody.to).toEqual(['steward@example.org']);
+
+      // 3. Updating EMAIL_FROM takes effect immediately on the next request
+      const updatedFromRes = await selfHosted.fetch(
+        new Request('https://alder.example.com/api/auth/magic-link/request', {
+          method: 'POST',
+          headers: {
+            'content-type': 'application/json',
+            origin: 'https://alder.example.com',
+          },
+          body: JSON.stringify({ email: 'steward@example.org' }),
+        }),
+        { ...resendEnv, EMAIL_FROM: 'family@archive.example' }
+      );
+      expect(updatedFromRes.status).toBe(202);
+      expect(resendCalls).toHaveLength(2);
+      const updatedBody = JSON.parse(String(resendCalls[1]!.init?.body)) as { from: string };
+      expect(updatedBody.from).toContain('family@archive.example');
+    } finally {
+      fetchSpy.mockRestore();
+    }
+
+    // 4. Removing RESEND_API_KEY and adding SEND_EMAIL binding keeps magicLink: true
+    const sendEmailMeRes = await selfHosted.fetch(new Request('https://alder.example.com/api/auth/me'), {
+      ...baseEnv,
+      SEND_EMAIL: {
+        send: async () => ({ messageId: 'cf-1' }),
+      },
+    });
+    expect(sendEmailMeRes.status).toBe(200);
+    const sendEmailMe = (await sendEmailMeRes.json()) as {
+      authProviders: { google: boolean; magicLink: boolean };
+    };
+    expect(sendEmailMe.authProviders).toEqual({ google: false, magicLink: true });
+  });
 });

@@ -1,6 +1,7 @@
-import type { ArchiveBundle } from '@kinloom/core';
+import type { ArchiveBundle, EmbeddedWallPrintFontFace } from '@kinloom/core';
 import {
   ARCHIVAL_WALL_PRINT_SIZES,
+  embedWallPrintFontsInSvg,
   getArchivalWallPrintPaletteTheme,
   type renderArchivalWallPrint,
 } from '@kinloom/core';
@@ -9,6 +10,78 @@ import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 export const REDACTED_NAME_RE = /^(?:living(?:\s+person)?|redacted|private(?:\s+person)?)$/i;
 
 export type WallPrintRenderResult = ReturnType<typeof renderArchivalWallPrint>;
+
+const DEFAULT_PDF_FONT_READY_TIMEOUT_MS = 2500;
+
+let cachedWallPrintFonts: readonly EmbeddedWallPrintFontFace[] | null = null;
+let pendingWallPrintFontLoad: Promise<readonly EmbeddedWallPrintFontFace[]> | null = null;
+
+function hexToBase64(hex: string): string {
+  const byteLength = hex.length >>> 1;
+  const bytes = new Uint8Array(byteLength);
+  for (let i = 0; i < byteLength; i += 1) {
+    bytes[i] = Number.parseInt(hex.slice(i * 2, i * 2 + 2), 16);
+  }
+  let binary = '';
+  const chunkSize = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunkSize));
+  }
+  return btoa(binary);
+}
+
+/**
+ * Lazily loads and caches the subsetted SIL OFL-1.1 WOFF2 font faces for wall print exports.
+ * Loaded on demand via dynamic import so zero font bytes enter the initial JS bundle.
+ */
+export async function loadWallPrintFonts(): Promise<readonly EmbeddedWallPrintFontFace[]> {
+  if (cachedWallPrintFonts) {
+    return cachedWallPrintFonts;
+  }
+  if (!pendingWallPrintFontLoad) {
+    pendingWallPrintFontLoad = import('./wallPrintFontData.js')
+      .then((mod) => {
+        const faces: EmbeddedWallPrintFontFace[] = mod.WALL_PRINT_FONT_HEX_ENTRIES.map((entry) => ({
+          family: entry.family,
+          weight: entry.weight,
+          style: entry.style,
+          woff2Base64: hexToBase64(entry.woff2Hex),
+        }));
+        cachedWallPrintFonts = faces;
+        return faces;
+      })
+      .catch((err: unknown) => {
+        pendingWallPrintFontLoad = null;
+        throw err;
+      });
+  }
+  return pendingWallPrintFontLoad;
+}
+
+export function preloadWallPrintFonts(): void {
+  void loadWallPrintFonts().catch(() => {});
+}
+
+export function withWallPrintEmbeddedSvg(svg: string, onReady: (embeddedSvg: string) => void): void {
+  if (cachedWallPrintFonts) {
+    onReady(embedWallPrintFontsInSvg(svg, cachedWallPrintFonts));
+    return;
+  }
+  void loadWallPrintFonts().then(
+    (fonts) => {
+      onReady(embedWallPrintFontsInSvg(svg, fonts));
+    },
+    () => {
+      onReady(svg);
+    }
+  );
+}
+
+/** @internal Reset lazy font cache between unit tests. */
+export function resetWallPrintFontCacheForTest(): void {
+  cachedWallPrintFonts = null;
+  pendingWallPrintFontLoad = null;
+}
 
 export function triggerBlobDownload(blob: Blob, filename: string): void {
   const url = URL.createObjectURL(blob);
@@ -240,7 +313,32 @@ export function rasterizeSvgToPng(params: {
   img.src = svgDataUrl;
 }
 
-export function openWallPrintPdfWindow(printResult: WallPrintRenderResult): string {
+function triggerPrintAfterFontsReady(printWin: Window, timeoutMs: number): void {
+  const fontsReady = printWin.document.fonts?.ready;
+  if (!fontsReady || typeof fontsReady.then !== 'function') {
+    printWin.print();
+    return;
+  }
+  let settled = false;
+  let timerId: ReturnType<typeof setTimeout> | undefined;
+  const finish = (): void => {
+    if (settled) {
+      return;
+    }
+    settled = true;
+    if (timerId !== undefined) {
+      clearTimeout(timerId);
+    }
+    printWin.print();
+  };
+  timerId = setTimeout(finish, timeoutMs);
+  void fontsReady.then(finish, finish);
+}
+
+export function openWallPrintPdfWindow(
+  printResult: WallPrintRenderResult,
+  options?: { readonly fontReadyTimeoutMs?: number }
+): string {
   const sizeSpec = ARCHIVAL_WALL_PRINT_SIZES[printResult.physicalSize];
   const themeSpec = getArchivalWallPrintPaletteTheme(printResult.palette);
   const printWin = window.open('', '_blank', 'noopener,noreferrer');
@@ -249,7 +347,10 @@ export function openWallPrintPdfWindow(printResult: WallPrintRenderResult): stri
   }
   const pageSizeRule =
     printResult.physicalSize === 'a2' ? '420mm 594mm' : `${sizeSpec.widthIn}in ${sizeSpec.heightIn}in`;
-  const html = `<!DOCTYPE html>
+  const timeoutMs = options?.fontReadyTimeoutMs ?? DEFAULT_PDF_FONT_READY_TIMEOUT_MS;
+
+  withWallPrintEmbeddedSvg(printResult.svg, (embeddedSvg) => {
+    const html = `<!DOCTYPE html>
 <html lang="en">
 <head>
 <meta charset="utf-8" />
@@ -261,12 +362,14 @@ html, body { width: 100%; height: 100%; background: ${themeSpec.matBg}; display:
 svg { width: 100%; height: auto; max-width: 100vw; max-height: 100vh; display: block; }
 </style>
 </head>
-<body>${printResult.svg}</body>
+<body>${embeddedSvg}</body>
 </html>`;
-  printWin.document.open();
-  printWin.document.write(html);
-  printWin.document.close();
-  printWin.focus();
-  printWin.print();
+    printWin.document.open();
+    printWin.document.write(html);
+    printWin.document.close();
+    printWin.focus();
+    triggerPrintAfterFontsReady(printWin, timeoutMs);
+  });
+
   return `Opened print dialog for ${printResult.physicalSizeLabel}.`;
 }

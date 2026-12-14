@@ -819,8 +819,12 @@ describe('usePersonMediaLightbox and PersonMediaLightboxHeader branch coverage',
 });
 
 const InvitePreviewProbe: React.FC<{ token: string | null; ds: ArchiveDataSource }> = ({ token, ds }) => {
-  const { invitePreview, inviteLoading } = useInvitePreview(token, ds);
-  return <span data-testid="inv">{inviteLoading ? 'loading' : (invitePreview?.status ?? 'none')}</span>;
+  const { invitePreview, invitePreviewError, inviteLoading } = useInvitePreview(token, ds);
+  return (
+    <span data-testid="inv">
+      {inviteLoading ? 'loading' : invitePreviewError ? 'error' : (invitePreview?.status ?? 'none')}
+    </span>
+  );
 };
 
 describe('privateArchiveGateHelpers branch coverage', () => {
@@ -899,7 +903,7 @@ describe('privateArchiveGateHelpers branch coverage', () => {
     });
     await rerender(<InvitePreviewProbe token="tok-fail" ds={dsFail} />);
     await flushMicrotasks(4);
-    expect(host.querySelector('[data-testid="inv"]')?.textContent).toBe('not_found');
+    expect(host.querySelector('[data-testid="inv"]')?.textContent).toBe('error');
   });
 });
 

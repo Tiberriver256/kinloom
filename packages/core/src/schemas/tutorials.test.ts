@@ -87,6 +87,23 @@ describe('@kinloom/core tutorial schemas and URL validators', () => {
     });
     expect(step.id).toBe('tree-chart-and-list');
 
+    const actionStep = KinloomTutorialStepSchema.parse({
+      id: 'nav-global-search',
+      title: 'Find any record with Global Search',
+      instructions: 'Press / or Cmd/Ctrl+K to open Global Search.',
+      transcript: 'Press slash or Command K to open Global Search.',
+      targetAction: 'open-search',
+      targetRouteLabel: 'Open Global Search',
+    });
+    expect(actionStep.targetAction).toBe('open-search');
+
+    expect(() =>
+      KinloomTutorialStepSchema.parse({
+        ...actionStep,
+        targetAction: 'invalid-action',
+      })
+    ).toThrow();
+
     const chapter = KinloomTutorialChapterSchema.parse({
       id: 'core-tree-pedigree',
       title: 'Exploring the Family Tree',

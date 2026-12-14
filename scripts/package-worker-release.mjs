@@ -1,14 +1,17 @@
 #!/usr/bin/env node
 /**
  * Packages signed pre-built Cloudflare Worker release artifacts alongside npm tarballs:
- * - kinloom-worker-vX.Y.Z.mjs           (self-contained esbuild ESM Worker bundle exporting { fetch, scheduled })
- * - kinloom-spa-assets-vX.Y.Z.json      (pre-built live-server SPA static assets with Cloudflare 32-hex hashes)
- * - kinloom-migrations-vX.Y.Z.json      (bundled additive D1 SQL migrations with per-file SHA-256)
+ * - kinloom-worker-vX.Y.Z.mjs            (standard self-contained esbuild ESM Worker bundle, zero WASM)
+ * - kinloom-worker-dynamic-og-vX.Y.Z.mjs (dynamic-OG ESM Worker bundle importing ./resvg.wasm)
+ * - kinloom-resvg-vX.Y.Z.wasm            (companion @resvg/resvg-wasm binary for dynamic-OG variant)
+ * - kinloom-spa-assets-vX.Y.Z.json       (pre-built live-server SPA static assets with Cloudflare 32-hex hashes)
+ * - kinloom-migrations-vX.Y.Z.json       (bundled additive D1 SQL migrations with per-file SHA-256)
  * - kinloom-release-manifest-vX.Y.Z.json (machine-readable release manifest with SHA-256 digests)
  * - SHA256SUMS.txt                       (standard sha256sum file covering all release artifacts)
  */
 import { createHash } from 'node:crypto';
 import {
+  copyFileSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -18,12 +21,13 @@ import {
   statSync,
   writeFileSync,
 } from 'node:fs';
+import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, extname, join, posix, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import react from '@vitejs/plugin-react';
 import { build as esbuildBuild } from 'esbuild';
-import { build as viteBuild } from 'vite';
+import { parseSync, build as viteBuild } from 'vite';
 
 const SCRIPT_DIR = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = resolve(SCRIPT_DIR, '..');
@@ -214,25 +218,81 @@ function collectFilesRecursive(rootDir, currentDir = rootDir, out = []) {
   return out.sort((a, b) => a.assetPath.localeCompare(b.assetPath));
 }
 
+function isForbiddenBundledSpecifier(specifier) {
+  return specifier.startsWith('@kinloom/') || specifier.startsWith('./') || specifier.startsWith('../');
+}
+
 /**
  * Verifies that the bundled Worker ESM output contains zero unbundled `@kinloom/*`
- * or relative `./` / `../` module specifiers and exports a default Worker handler.
+ * or relative `./` / `../` module specifiers (other than explicitly allowlisted static
+ * module specifiers such as `./resvg.wasm` for the `dynamic-og` variant) and exports
+ * a default Worker handler.
  */
-export function assertSelfContainedWorkerBundle(bundleSource) {
-  const forbiddenImportRe =
-    /(?:^|[\n;])\s*(?:import|export)\s+(?:[\s\S]*?\s+from\s+)?['"](@kinloom\/[^'"]+|\.\.?\/[^'"]+)['"]/m;
-  const match = forbiddenImportRe.exec(bundleSource);
-  if (match) {
-    throw new Error(`Bundled Worker contains unbundled module specifier "${match[1]}".`);
+export function assertSelfContainedWorkerBundle(bundleSource, options = {}) {
+  const allowedRelativeImports = new Set(options.allowedRelativeImports ?? []);
+  const parsed = parseSync('worker-bundle.mjs', bundleSource, { sourceType: 'module' });
+  if (parsed.errors.length > 0) {
+    throw new Error(`Bundled Worker failed JS syntax check: ${parsed.errors[0].message}`);
   }
-  const dynamicRelativeRe = /\bimport\s*\(\s*['"](@kinloom\/[^'"]+|\.\.?\/[^'"]+)['"]\s*\)/;
-  const dynMatch = dynamicRelativeRe.exec(bundleSource);
-  if (dynMatch) {
-    throw new Error(`Bundled Worker contains unbundled dynamic import "${dynMatch[1]}".`);
+
+  let hasDefaultExport = false;
+  for (const stmt of parsed.program.body) {
+    if (stmt.type === 'ExportDefaultDeclaration') {
+      hasDefaultExport = true;
+    } else if (stmt.type === 'ExportNamedDeclaration') {
+      if (
+        Array.isArray(stmt.specifiers) &&
+        stmt.specifiers.some(
+          (spec) => spec.exported?.name === 'default' || spec.exported?.value === 'default'
+        )
+      ) {
+        hasDefaultExport = true;
+      }
+      const source = stmt.source?.value;
+      if (
+        typeof source === 'string' &&
+        isForbiddenBundledSpecifier(source) &&
+        !allowedRelativeImports.has(source)
+      ) {
+        throw new Error(`Bundled Worker contains unbundled module specifier "${source}".`);
+      }
+    } else if (stmt.type === 'ImportDeclaration' || stmt.type === 'ExportAllDeclaration') {
+      const source = stmt.source?.value;
+      if (
+        typeof source === 'string' &&
+        isForbiddenBundledSpecifier(source) &&
+        !allowedRelativeImports.has(source)
+      ) {
+        throw new Error(`Bundled Worker contains unbundled module specifier "${source}".`);
+      }
+    }
   }
-  const hasDefaultExport =
-    /\bexport\s+default\b/.test(bundleSource) ||
-    /\bexport\s*\{[^}]*\bas\s+default\b[^}]*\}/.test(bundleSource);
+
+  const stack = [parsed.program];
+  while (stack.length > 0) {
+    const node = stack.pop();
+    if (!node || typeof node !== 'object') {
+      continue;
+    }
+    if (node.type === 'ImportExpression') {
+      const source = node.source?.type === 'Literal' ? node.source.value : undefined;
+      if (typeof source === 'string' && isForbiddenBundledSpecifier(source)) {
+        throw new Error(`Bundled Worker contains unbundled dynamic import "${source}".`);
+      }
+    }
+    for (const value of Object.values(node)) {
+      if (Array.isArray(value)) {
+        for (const item of value) {
+          if (item && typeof item === 'object' && typeof item.type === 'string') {
+            stack.push(item);
+          }
+        }
+      } else if (value && typeof value === 'object' && typeof value.type === 'string') {
+        stack.push(value);
+      }
+    }
+  }
+
   if (!hasDefaultExport) {
     throw new Error('Bundled Worker is missing an ES module default export.');
   }
@@ -350,11 +410,17 @@ function parseArgs(argv) {
 export async function packageWorkerRelease({ version, outDir, repoRoot = REPO_ROOT, spaDistDir }) {
   const tag = `v${version}`;
   const workerSelfHostedEntry = join(repoRoot, 'packages', 'worker', 'dist', 'selfHostedEntry.js');
+  const workerDynamicOgEntry = join(repoRoot, 'packages', 'worker', 'dist', 'selfHostedDynamicOgEntry.js');
   const migrationsDir = join(repoRoot, 'packages', 'worker', 'migrations');
 
   if (!existsSync(workerSelfHostedEntry)) {
     throw new Error(
       `Built self-hosted worker entrypoint not found at ${workerSelfHostedEntry}. Run "npm run build" before packaging.`
+    );
+  }
+  if (!existsSync(workerDynamicOgEntry)) {
+    throw new Error(
+      `Built self-hosted dynamic-OG worker entrypoint not found at ${workerDynamicOgEntry}. Run "npm run build" before packaging.`
     );
   }
   if (!existsSync(migrationsDir)) {
@@ -385,6 +451,53 @@ export async function packageWorkerRelease({ version, outDir, repoRoot = REPO_RO
   const workerBundleSource = readFileSync(workerBundlePath, 'utf8');
   assertSelfContainedWorkerBundle(workerBundleSource);
   const workerBundleSha256 = sha256Hex(Buffer.from(workerBundleSource, 'utf8'));
+
+  const dynamicOgWasmModuleName = 'resvg.wasm';
+  const dynamicOgWorkerBundleFilename = `kinloom-worker-dynamic-og-${tag}.mjs`;
+  const dynamicOgWorkerBundlePath = join(outDir, dynamicOgWorkerBundleFilename);
+  const dynamicOgWasmFilename = `kinloom-resvg-${tag}.wasm`;
+  const dynamicOgWasmPath = join(outDir, dynamicOgWasmFilename);
+
+  const workerRequire = createRequire(join(repoRoot, 'packages', 'worker', 'package.json'));
+  const resvgWasmSourcePath = workerRequire.resolve('@resvg/resvg-wasm/index_bg.wasm');
+  copyFileSync(resvgWasmSourcePath, dynamicOgWasmPath);
+  const dynamicOgWasmSha256 = sha256Hex(readFileSync(dynamicOgWasmPath));
+
+  await esbuildBuild({
+    entryPoints: [workerDynamicOgEntry],
+    outfile: dynamicOgWorkerBundlePath,
+    bundle: true,
+    format: 'esm',
+    platform: 'neutral',
+    mainFields: ['module', 'main'],
+    conditions: ['worker', 'browser', 'import'],
+    target: 'es2022',
+    treeShaking: true,
+    minifySyntax: true,
+    minifyWhitespace: true,
+    external: ['cloudflare:*', 'node:*'],
+    plugins: [
+      {
+        name: 'cloudflare-compiled-wasm',
+        setup(build) {
+          build.onResolve({ filter: /\.wasm$/ }, () => ({
+            path: `./${dynamicOgWasmModuleName}`,
+            external: true,
+          }));
+        },
+      },
+    ],
+    logLevel: 'silent',
+  });
+
+  const dynamicOgBundleSource = readFileSync(dynamicOgWorkerBundlePath, 'utf8');
+  assertSelfContainedWorkerBundle(dynamicOgBundleSource, {
+    allowedRelativeImports: [`./${dynamicOgWasmModuleName}`],
+  });
+  if (!/['"]\.\/resvg\.wasm['"]/.test(dynamicOgBundleSource)) {
+    throw new Error('Dynamic-OG Worker bundle is missing the static "./resvg.wasm" module import.');
+  }
+  const dynamicOgWorkerBundleSha256 = sha256Hex(Buffer.from(dynamicOgBundleSource, 'utf8'));
 
   const spaFiles = await buildLiveServerSpaAssets({ repoRoot, version, spaDistDir });
   const spaAssetsFilename = `kinloom-spa-assets-${tag}.json`;
@@ -432,6 +545,21 @@ export async function packageWorkerRelease({ version, outDir, repoRoot = REPO_RO
         filename: workerBundleFilename,
         sha256: workerBundleSha256,
       },
+      worker_variants: {
+        standard: {
+          filename: workerBundleFilename,
+          sha256: workerBundleSha256,
+        },
+        'dynamic-og': {
+          filename: dynamicOgWorkerBundleFilename,
+          sha256: dynamicOgWorkerBundleSha256,
+          wasm_module: {
+            module_name: dynamicOgWasmModuleName,
+            filename: dynamicOgWasmFilename,
+            sha256: dynamicOgWasmSha256,
+          },
+        },
+      },
       spa_assets_bundle: {
         filename: spaAssetsFilename,
         sha256: spaAssetsSha256,
@@ -464,6 +592,10 @@ export async function packageWorkerRelease({ version, outDir, repoRoot = REPO_RO
     version,
     workerBundlePath,
     workerBundleSha256,
+    dynamicOgWorkerBundlePath,
+    dynamicOgWorkerBundleSha256,
+    dynamicOgWasmPath,
+    dynamicOgWasmSha256,
     spaAssetsPath,
     spaAssetsSha256,
     spaAssetCount: spaFiles.length,
@@ -483,6 +615,10 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
         tag: result.tag,
         worker_bundle: result.workerBundlePath,
         worker_bundle_sha256: result.workerBundleSha256,
+        dynamic_og_worker_bundle: result.dynamicOgWorkerBundlePath,
+        dynamic_og_worker_bundle_sha256: result.dynamicOgWorkerBundleSha256,
+        dynamic_og_wasm: result.dynamicOgWasmPath,
+        dynamic_og_wasm_sha256: result.dynamicOgWasmSha256,
         spa_assets_bundle: result.spaAssetsPath,
         spa_assets_sha256: result.spaAssetsSha256,
         spa_asset_count: result.spaAssetCount,

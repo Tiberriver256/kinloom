@@ -56,7 +56,13 @@ describe('standalone PWA primitives and privacy-safe service worker', () => {
     expect(normalizePwaBaseUrl('///')).toBe('/');
     expect(normalizePwaBaseUrl('/kinloom')).toBe('/kinloom/');
     expect(normalizePwaBaseUrl('/kinloom/')).toBe('/kinloom/');
+    expect(normalizePwaBaseUrl('//kinloom//')).toBe('/kinloom/');
     expect(normalizePwaBaseUrl('org/kinloom')).toBe('/org/kinloom/');
+
+    const manySlashes = `a${'/'.repeat(50_000)}b`;
+    const startedAt = performance.now();
+    expect(normalizePwaBaseUrl(manySlashes)).toBe(`/${manySlashes}/`);
+    expect(performance.now() - startedAt).toBeLessThan(100);
 
     expect(joinPwaBasePath('/', '/icon-192.png')).toBe('/icon-192.png');
     expect(joinPwaBasePath('/kinloom', '/icon-192.png')).toBe('/kinloom/icon-192.png');

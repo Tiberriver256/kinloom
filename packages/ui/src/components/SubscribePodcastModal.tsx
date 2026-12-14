@@ -1,0 +1,424 @@
+import { PODCAST_EPISODE_KINDS, type PodcastEpisodeKind, type PodcastTokenResponse } from '@kinloom/core';
+import type React from 'react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
+import { useArchiveData } from '../context/ArchiveDataContext.js';
+import { useDialogFocusTrap } from '../hooks/useDialogFocusTrap.js';
+import { cx } from '../lib/cx.js';
+import { FeedActionFooter, FeedCategorySection, FeedLinkSection } from './FeedSubscriptionParts.js';
+import styles from './SubscribePodcastModal.module.css';
+
+export interface SubscribePodcastModalProps {
+  readonly open: boolean;
+  readonly onClose: () => void;
+  readonly onRequestSignIn?: (() => void) | undefined;
+}
+
+const EPISODE_KIND_OPTIONS: readonly {
+  readonly id: PodcastEpisodeKind;
+  readonly label: string;
+}[] = [
+  { id: 'biography', label: 'Biographies' },
+  { id: 'family_story', label: 'Family Stories' },
+  { id: 'memoir', label: 'Memoirs' },
+];
+
+export function buildPodcastFeedUrls(params: {
+  readonly baseFeedUrl: string;
+  readonly kinds: readonly PodcastEpisodeKind[];
+}): { readonly httpsUrl: string; readonly podcastUrl: string } {
+  let url: URL;
+  try {
+    url = new URL(params.baseFeedUrl);
+  } catch {
+    const origin = typeof window !== 'undefined' ? window.location.origin : 'https://archive.example.org';
+    url = new URL('/api/podcast/feed.xml', origin);
+  }
+
+  const allSelected = params.kinds.length === PODCAST_EPISODE_KINDS.length;
+  if (!allSelected && params.kinds.length > 0) {
+    url.searchParams.set('kinds', params.kinds.join(','));
+  } else {
+    url.searchParams.delete('kinds');
+  }
+
+  const httpsUrl = url.toString();
+  const podcastUrl = httpsUrl.replace(/^https?:\/\//i, 'podcast://');
+  return { httpsUrl, podcastUrl };
+}
+
+function computePrivacyNoticeText(effectivePrivate: boolean): string {
+  if (!effectivePrivate) {
+    return 'Public archive feed: living relatives are automatically excluded to protect privacy.';
+  }
+  return 'Private archive feed: living relatives are automatically excluded to protect privacy. Keep your personal subscription link private and rotate it if shared.';
+}
+
+function toggleKindSelection(
+  prev: readonly PodcastEpisodeKind[],
+  kind: PodcastEpisodeKind
+): readonly PodcastEpisodeKind[] {
+  if (prev.includes(kind)) {
+    return prev.length <= 1 ? prev : prev.filter((k) => k !== kind);
+  }
+  return PODCAST_EPISODE_KINDS.filter((k) => k === kind || prev.includes(k));
+}
+
+interface PodcastFeedTokenState {
+  tokenInfo: PodcastTokenResponse | null;
+  loadingToken: boolean;
+  rotating: boolean;
+  errorMessage: string | null;
+  statusMessage: string;
+  setStatusMessage: React.Dispatch<React.SetStateAction<string>>;
+  handleRotateToken: () => Promise<void>;
+}
+
+function usePodcastFeedToken(
+  open: boolean,
+  canFetchPersonalToken: boolean,
+  dataSource: ReturnType<typeof useArchiveData>['dataSource']
+): PodcastFeedTokenState {
+  const [tokenInfo, setTokenInfo] = useState<PodcastTokenResponse | null>(null);
+  const [loadingToken, setLoadingToken] = useState<boolean>(false);
+  const [rotating, setRotating] = useState<boolean>(false);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [statusMessage, setStatusMessage] = useState<string>('');
+
+  useEffect(() => {
+    const fetchToken = dataSource.getPodcastToken;
+    if (!open || !canFetchPersonalToken || !fetchToken) {
+      return;
+    }
+    let cancelled = false;
+    setLoadingToken(true);
+    setErrorMessage(null);
+    fetchToken
+      .call(dataSource)
+      .then((res) => {
+        if (!cancelled) {
+          setTokenInfo(res);
+        }
+      })
+      .catch((err: unknown) => {
+        if (!cancelled) {
+          setErrorMessage(
+            err instanceof Error ? err.message : 'Unable to load your personal podcast subscription link.'
+          );
+        }
+      })
+      .finally(() => {
+        if (!cancelled) {
+          setLoadingToken(false);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [open, canFetchPersonalToken, dataSource]);
+
+  const handleRotateToken = async (): Promise<void> => {
+    if (!dataSource.rotatePodcastToken || rotating) {
+      return;
+    }
+    setRotating(true);
+    setErrorMessage(null);
+    try {
+      const next = await dataSource.rotatePodcastToken();
+      setTokenInfo(next);
+      setStatusMessage('Feed link rotated. Previous podcast links have been revoked.');
+    } catch (err: unknown) {
+      setErrorMessage(err instanceof Error ? err.message : 'Unable to rotate your podcast link.');
+    } finally {
+      setRotating(false);
+    }
+  };
+
+  return {
+    tokenInfo,
+    loadingToken,
+    rotating,
+    errorMessage,
+    statusMessage,
+    setStatusMessage,
+    handleRotateToken,
+  };
+}
+
+const SubscribePodcastBody: React.FC<{
+  supportsPodcastFeeds: boolean;
+  requiresSignInForPrivate: boolean;
+  onRequestSignIn?: (() => void) | undefined;
+  errorMessage: string | null;
+  selectedKinds: readonly PodcastEpisodeKind[];
+  onToggleKind: (kind: PodcastEpisodeKind) => void;
+  privacyNoticeText: string;
+  inputId: string;
+  canFetchPersonalToken: boolean;
+  canRotate: boolean;
+  loadingToken: boolean;
+  rotating: boolean;
+  feedReady: boolean;
+  httpsUrl: string;
+  podcastUrl: string;
+  copied: boolean;
+  onCopy: () => void;
+  onRotate: () => void;
+}> = ({
+  supportsPodcastFeeds,
+  requiresSignInForPrivate,
+  onRequestSignIn,
+  errorMessage,
+  selectedKinds,
+  onToggleKind,
+  privacyNoticeText,
+  inputId,
+  canFetchPersonalToken,
+  canRotate,
+  loadingToken,
+  rotating,
+  feedReady,
+  httpsUrl,
+  podcastUrl,
+  copied,
+  onCopy,
+  onRotate,
+}) => {
+  if (!supportsPodcastFeeds) {
+    return (
+      <div className={cx(styles, 'podcast-privacy-box')} data-testid="podcast-static-unsupported">
+        <p className={cx(styles, 'podcast-privacy-text')}>
+          Live podcast subscriptions are available on server-hosted Kinloom archives and are not supported on
+          static sites.
+        </p>
+      </div>
+    );
+  }
+  if (requiresSignInForPrivate) {
+    return (
+      <div data-testid="podcast-signin-required">
+        <div className={cx(styles, 'podcast-privacy-box')}>
+          <p className={cx(styles, 'podcast-privacy-text')}>
+            Private archive podcast subscriptions require a signed-in family member account. Invite-only
+            viewing links do not issue personal podcast feed tokens.
+          </p>
+        </div>
+        {onRequestSignIn && (
+          <div className={cx(styles, 'podcast-footer')}>
+            <button type="button" className={cx(styles, 'podcast-primary-btn')} onClick={onRequestSignIn}>
+              Sign In to Subscribe
+            </button>
+          </div>
+        )}
+      </div>
+    );
+  }
+  return (
+    <>
+      {errorMessage && (
+        <div className={cx(styles, 'podcast-error')} role="alert">
+          {errorMessage}
+        </div>
+      )}
+
+      <FeedCategorySection
+        styles={styles}
+        classPrefix="podcast"
+        label="Episode Categories"
+        options={EPISODE_KIND_OPTIONS}
+        selected={selectedKinds}
+        onToggle={onToggleKind}
+      />
+
+      <div className={cx(styles, 'podcast-privacy-box')}>
+        <p className={cx(styles, 'podcast-privacy-text')}>{privacyNoticeText}</p>
+      </div>
+
+      <FeedLinkSection
+        styles={styles}
+        classPrefix="podcast"
+        inputId={inputId}
+        isPersonal={canFetchPersonalToken}
+        loadingToken={loadingToken}
+        feedReady={feedReady}
+        httpsUrl={httpsUrl}
+        copied={copied}
+        onCopy={onCopy}
+      />
+
+      <FeedActionFooter
+        styles={styles}
+        classPrefix="podcast"
+        feedReady={feedReady}
+        appUrl={podcastUrl}
+        appButtonLabel="Open in Podcast App"
+        canRotate={canRotate}
+        rotating={rotating}
+        loadingToken={loadingToken}
+        onRotate={onRotate}
+      />
+    </>
+  );
+};
+
+const SubscribePodcastModalContent: React.FC<SubscribePodcastModalProps> = ({
+  open,
+  onClose,
+  onRequestSignIn,
+}) => {
+  const { bundle, session, dataSource } = useArchiveData();
+  const titleId = useId();
+  const inputId = useId();
+  const dialogRef = useDialogFocusTrap<HTMLDivElement>({ open, onClose });
+
+  const supportsPodcastFeeds = Boolean(dataSource.getPodcastToken);
+  const isSignedInUser = Boolean(session?.authenticated && session.principal_kind === 'user');
+  const isPrivateArchive = bundle?.meta.build_mode === 'private';
+  const requiresSignInForPrivate = isPrivateArchive && !isSignedInUser;
+  const canFetchPersonalToken = Boolean(isSignedInUser && dataSource.getPodcastToken);
+
+  const [selectedKinds, setSelectedKinds] = useState<readonly PodcastEpisodeKind[]>(PODCAST_EPISODE_KINDS);
+  const [copied, setCopied] = useState<boolean>(false);
+  const copyTimerRef = useRef<number | null>(null);
+
+  const {
+    tokenInfo,
+    loadingToken,
+    rotating,
+    errorMessage,
+    statusMessage,
+    setStatusMessage,
+    handleRotateToken,
+  } = usePodcastFeedToken(open, canFetchPersonalToken, dataSource);
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+        copyTimerRef.current = null;
+      }
+    };
+  }, []);
+
+  const fallbackOrigin =
+    typeof window !== 'undefined' && window.location.origin
+      ? window.location.origin
+      : 'https://archive.example.org';
+
+  const baseFeedUrl = tokenInfo?.feed_url ?? `${fallbackOrigin}/api/podcast/feed.xml`;
+  const effectivePrivate = tokenInfo ? tokenInfo.archive_mode === 'private' : isPrivateArchive;
+
+  const { httpsUrl, podcastUrl } = useMemo(
+    () =>
+      buildPodcastFeedUrls({
+        baseFeedUrl,
+        kinds: selectedKinds,
+      }),
+    [baseFeedUrl, selectedKinds]
+  );
+
+  const handleCopyLink = async (): Promise<void> => {
+    try {
+      await navigator.clipboard?.writeText(httpsUrl);
+      setCopied(true);
+      setStatusMessage('Podcast subscription link copied to clipboard.');
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+      copyTimerRef.current = window.setTimeout(() => {
+        copyTimerRef.current = null;
+        setCopied(false);
+      }, 1800);
+    } catch {
+      setStatusMessage('Select the link field to copy your subscription URL.');
+    }
+  };
+
+  const privacyNoticeText = computePrivacyNoticeText(effectivePrivate);
+  const feedReady =
+    supportsPodcastFeeds &&
+    !requiresSignInForPrivate &&
+    !loadingToken &&
+    (!canFetchPersonalToken || Boolean(tokenInfo));
+
+  const modalContent = (
+    <div className={cx(styles, 'podcast-backdrop')} data-testid="subscribe-podcast-backdrop">
+      <button
+        type="button"
+        className={cx(styles, 'podcast-backdrop-dismiss')}
+        aria-label="Close podcast subscription dialog"
+        tabIndex={-1}
+        onClick={onClose}
+      />
+      <div
+        ref={dialogRef}
+        className={cx(styles, 'podcast-dialog')}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={titleId}
+        data-testid="subscribe-podcast-modal"
+      >
+        <div className={cx(styles, 'podcast-header')}>
+          <h2 id={titleId} className={cx(styles, 'podcast-title')}>
+            Subscribe to Family Podcast
+          </h2>
+          <button
+            type="button"
+            className={cx(styles, 'podcast-close-btn')}
+            aria-label="Close modal"
+            onClick={onClose}
+          >
+            ×
+          </button>
+        </div>
+
+        <p className={cx(styles, 'podcast-subtitle')}>
+          Listen to narrated biographies and family stories in Apple Podcasts, Pocket Casts, or any RSS
+          podcast app.
+        </p>
+
+        <SubscribePodcastBody
+          supportsPodcastFeeds={supportsPodcastFeeds}
+          requiresSignInForPrivate={requiresSignInForPrivate}
+          onRequestSignIn={onRequestSignIn}
+          errorMessage={errorMessage}
+          selectedKinds={selectedKinds}
+          onToggleKind={(kind) => {
+            setSelectedKinds((prev) => toggleKindSelection(prev, kind));
+          }}
+          privacyNoticeText={privacyNoticeText}
+          inputId={inputId}
+          canFetchPersonalToken={canFetchPersonalToken}
+          canRotate={Boolean(canFetchPersonalToken && dataSource.rotatePodcastToken)}
+          loadingToken={loadingToken}
+          rotating={rotating}
+          feedReady={feedReady}
+          httpsUrl={httpsUrl}
+          podcastUrl={podcastUrl}
+          copied={copied}
+          onCopy={() => {
+            void handleCopyLink();
+          }}
+          onRotate={() => {
+            void handleRotateToken();
+          }}
+        />
+
+        {statusMessage && (
+          <output aria-live="polite" className={cx(styles, 'podcast-status')}>
+            {statusMessage}
+          </output>
+        )}
+      </div>
+    </div>
+  );
+
+  return typeof document === 'undefined' ? modalContent : createPortal(modalContent, document.body);
+};
+
+export const SubscribePodcastModal: React.FC<SubscribePodcastModalProps> = (props) => {
+  if (!props.open) {
+    return null;
+  }
+  return <SubscribePodcastModalContent {...props} />;
+};

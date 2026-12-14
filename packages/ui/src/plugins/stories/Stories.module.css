@@ -878,6 +878,11 @@
   stroke: var(--border-action-primary);
 }
 
+.map-stop-pin:focus-visible {
+  outline: 2px solid var(--action-focus);
+  outline-offset: 2px;
+}
+
 .map-stop-label {
   fill: var(--text-primary);
   font-family: var(--font-mono);
@@ -977,6 +982,11 @@
   font-family: var(--font-serif);
   line-height: 1.6;
   resize: vertical;
+}
+
+.story-editor-input[aria-invalid="true"],
+.story-editor-textarea[aria-invalid="true"] {
+  border-color: var(--diff-del-fg);
 }
 
 .story-editor-input:focus-visible,

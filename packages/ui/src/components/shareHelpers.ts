@@ -138,23 +138,33 @@ export function buildShareCopy(params: {
   const archive = params.archiveTitle.trim() || 'Family Archive';
   const safePageTitle = !params.isLiving && params.pageTitle?.trim() ? params.pageTitle.trim() : null;
 
+  const requiresAccountSignIn = params.isPrivate && !params.includeInvite;
+
   if (params.mode === 'archive') {
-    const modalTitle = params.isPrivate ? `Invite family to ${archive}` : `Share ${archive}`;
+    const modalTitle =
+      params.isPrivate && params.includeInvite ? `Invite family to ${archive}` : `Share ${archive}`;
     const modalSubtitle =
       params.isPrivate && params.includeInvite
-        ? 'Send a private guest link so relatives can open the archive in one tap — no password or account needed.'
-        : 'Send a link so family can explore our stories, photos, and family tree.';
+        ? 'Send a private guest link so relatives can open the archive right away — no password or account needed.'
+        : requiresAccountSignIn
+          ? 'Send a direct link to this private archive. Recipients must sign in with an existing family account.'
+          : 'Send a link so family can explore our stories, photos, and family tree.';
     const intro =
       params.isPrivate && params.includeInvite
-        ? `Thought you’d enjoy seeing our ${archive} — lots of photos and family stories in here. Open it as a guest in one tap, no account or password needed:`
-        : `Thought you’d enjoy seeing our ${archive} — lots of photos and family stories in here:`;
+        ? `Thought you’d enjoy seeing our ${archive} — lots of photos and family stories in here. Open it as a guest right away, no account or password needed:`
+        : requiresAccountSignIn
+          ? `Thought you’d enjoy seeing our ${archive} — sign in with your family account to open it:`
+          : `Thought you’d enjoy seeing our ${archive} — lots of photos and family stories in here:`;
+    const accountNote = requiresAccountSignIn
+      ? '\n\nNote: This archive is private, so you’ll need to sign in with an existing family account.'
+      : '';
     return {
       modalTitle,
       modalSubtitle,
       nativeTitle: archive,
       messageText: `${intro}\n${params.url}`,
       emailSubject: `Our ${archive}`,
-      emailBody: `Hi,\n\n${intro}\n\n${params.url}`,
+      emailBody: `Hi,\n\n${intro}\n\n${params.url}${accountNote}`,
     };
   }
 
@@ -162,19 +172,29 @@ export function buildShareCopy(params: {
   const modalSubtitle =
     params.isPrivate && params.includeInvite
       ? safePageTitle
-        ? `Sends a private guest link to ${safePageTitle} — they can open it in one tap without an account or password.`
-        : 'Sends a private guest link to this page — they can open it in one tap without an account or password.'
-      : safePageTitle
-        ? `Send a direct link to ${safePageTitle} so family can read it.`
-        : 'Send a direct link to this page so family can read it.';
+        ? `Sends a private guest link to ${safePageTitle} — they can open it right away without an account or password.`
+        : 'Sends a private guest link to this page — they can open it right away without an account or password.'
+      : requiresAccountSignIn
+        ? safePageTitle
+          ? `Send a direct link to ${safePageTitle}. Recipients must sign in with an existing family account.`
+          : 'Send a direct link to this page. Recipients must sign in with an existing family account.'
+        : safePageTitle
+          ? `Send a direct link to ${safePageTitle} so family can read it.`
+          : 'Send a direct link to this page so family can read it.';
 
-  const intro = safePageTitle
-    ? `Thought you’d like seeing ${safePageTitle} in our ${archive}:`
-    : `I wanted to share a page from our ${archive} with you:`;
+  const intro = requiresAccountSignIn
+    ? safePageTitle
+      ? `Thought you’d like seeing ${safePageTitle} in our ${archive} (sign in with your family account to open it):`
+      : `I wanted to share a page from our ${archive} with you (sign in with your family account to open it):`
+    : safePageTitle
+      ? `Thought you’d like seeing ${safePageTitle} in our ${archive}:`
+      : `I wanted to share a page from our ${archive} with you:`;
   const inviteNote =
     params.isPrivate && params.includeInvite
-      ? '\n\nOpen as a guest in one tap — no account or password needed.'
-      : '';
+      ? '\n\nOpen as a guest right away — no account or password needed.'
+      : requiresAccountSignIn
+        ? '\n\nNote: This archive is private, so you’ll need to sign in with an existing family account.'
+        : '';
 
   return {
     modalTitle,

@@ -522,4 +522,257 @@ describe('elk.layered pure TypeScript port helpers (#83)', () => {
       }
     }
   });
+
+  it('preserves deterministic parity for multi-generation dummies, Type-1 conflicts, mirrored multi-edge ties, and sifting span ties', () => {
+    const unitStub: TreeFamilyUnit = {
+      id: 'u',
+      gen: 0,
+      anchorId: 'a',
+      orderedMemberIds: ['a'],
+      unionIds: [],
+      isDirect: false,
+    };
+    const mkUnit = (id: string, layerIndex: number, width = 196): LayerItem => ({
+      kind: 'unit',
+      id,
+      layerIndex,
+      unit: { ...unitStub, id, gen: layerIndex },
+      width,
+      memberOffsetX: 0,
+    });
+    const mkDummy = (id: string, layerIndex: number): LayerItem => ({
+      kind: 'dummy',
+      id,
+      layerIndex,
+      width: DUMMY_CHANNEL_WIDTH,
+      unionId: 'u_span',
+      childId: 'c_span',
+      sourceUnitId: 'u0_a',
+      targetUnitId: 'u3_b',
+    });
+
+    // Sifting tie-breaking + zero-degree nodes: m_tie has equal crossings across multiple slots
+    // and must settle deterministically by normalized span alongside zero-degree placeholders.
+    const siftTieGraph: LayeredGraph = {
+      layers: [
+        [mkUnit('t0', 0), mkUnit('t1', 0), mkUnit('t2', 0), mkUnit('t3', 0)],
+        [mkUnit('m_iso0', 1), mkUnit('m_a', 1), mkUnit('m_tie', 1), mkUnit('m_iso1', 1), mkUnit('m_b', 1)],
+        [mkUnit('b0', 2), mkUnit('b1', 2), mkUnit('b2', 2), mkUnit('b3', 2)],
+      ],
+      edges: [
+        {
+          sourceId: 't0',
+          targetId: 'm_a',
+          sourceLayer: 0,
+          targetLayer: 1,
+          sourcePortOffsetX: 98,
+          targetPortOffsetX: 98,
+          sourcePortNorm: 0,
+          targetPortNorm: 0,
+          isInnerSegment: false,
+          isDirect: false,
+        },
+        {
+          sourceId: 't3',
+          targetId: 'm_b',
+          sourceLayer: 0,
+          targetLayer: 1,
+          sourcePortOffsetX: 98,
+          targetPortOffsetX: 98,
+          sourcePortNorm: 0,
+          targetPortNorm: 0,
+          isInnerSegment: false,
+          isDirect: false,
+        },
+        {
+          sourceId: 't2',
+          targetId: 'm_tie',
+          sourceLayer: 0,
+          targetLayer: 1,
+          sourcePortOffsetX: 98,
+          targetPortOffsetX: 98,
+          sourcePortNorm: 0,
+          targetPortNorm: 0,
+          isInnerSegment: false,
+          isDirect: false,
+        },
+        {
+          sourceId: 'm_a',
+          targetId: 'b0',
+          sourceLayer: 1,
+          targetLayer: 2,
+          sourcePortOffsetX: 98,
+          targetPortOffsetX: 98,
+          sourcePortNorm: 0,
+          targetPortNorm: 0,
+          isInnerSegment: false,
+          isDirect: false,
+        },
+        {
+          sourceId: 'm_tie',
+          targetId: 'b2',
+          sourceLayer: 1,
+          targetLayer: 2,
+          sourcePortOffsetX: 98,
+          targetPortOffsetX: 98,
+          sourcePortNorm: 0,
+          targetPortNorm: 0,
+          isInnerSegment: false,
+          isDirect: false,
+        },
+        {
+          sourceId: 'm_b',
+          targetId: 'b3',
+          sourceLayer: 1,
+          targetLayer: 2,
+          sourcePortOffsetX: 98,
+          targetPortOffsetX: 98,
+          sourcePortNorm: 0,
+          targetPortNorm: 0,
+          isInnerSegment: false,
+          isDirect: false,
+        },
+      ],
+      dummyChainsByEdgeKey: new Map(),
+      portsByUnitId: new Map(),
+    };
+
+    const siftFirst = minimizeLayeredCrossings(siftTieGraph);
+    const siftSecond = minimizeLayeredCrossings(siftTieGraph);
+    expect(siftFirst.layers.map((row) => row.map((item) => item.id))).toEqual(
+      siftSecond.layers.map((row) => row.map((item) => item.id))
+    );
+    // m_tie sits between m_a and m_b with zero crossings and closer to its layer-2/layer-0 neighbors.
+    const midIds = must(siftFirst.layers[1]).map((item) => item.id);
+    expect(midIds.indexOf('m_a')).toBeLessThan(midIds.indexOf('m_tie'));
+    expect(midIds.indexOf('m_tie')).toBeLessThan(midIds.indexOf('m_b'));
+
+    // Multi-generation dummy inner segment + Type-1 conflict + multi-edges with identical
+    // (neighborIdx, neighborPortX) but distinct selfPortX to exercise mirrored BK tie-break order.
+    const bkParityGraph: LayeredGraph = {
+      layers: [
+        [mkUnit('u0_a', 0, 220), mkUnit('u0_b', 0, 196)],
+        [mkDummy('d1', 1), mkUnit('u1_multi', 1, 260), mkUnit('u1_cross', 1, 196)],
+        [mkUnit('u2_left', 2, 196), mkDummy('d2', 2), mkUnit('u2_right', 2, 220)],
+        [mkUnit('u3_a', 3, 196), mkUnit('u3_b', 3, 196)],
+      ],
+      edges: [
+        {
+          sourceId: 'u0_a',
+          targetId: 'd1',
+          sourceLayer: 0,
+          targetLayer: 1,
+          sourcePortOffsetX: 110,
+          targetPortOffsetX: 12,
+          sourcePortNorm: 0,
+          targetPortNorm: 0,
+          isInnerSegment: false,
+          isDirect: true,
+        },
+        // Two multi-edges from u0_b (same neighborPortX=98) to distinct ports on u1_multi.
+        {
+          sourceId: 'u0_b',
+          targetId: 'u1_multi',
+          sourceLayer: 0,
+          targetLayer: 1,
+          sourcePortOffsetX: 98,
+          targetPortOffsetX: 60,
+          sourcePortNorm: 0,
+          targetPortNorm: -0.25,
+          isInnerSegment: false,
+          isDirect: false,
+        },
+        {
+          sourceId: 'u0_b',
+          targetId: 'u1_multi',
+          sourceLayer: 0,
+          targetLayer: 1,
+          sourcePortOffsetX: 98,
+          targetPortOffsetX: 200,
+          sourcePortNorm: 0,
+          targetPortNorm: 0.25,
+          isInnerSegment: false,
+          isDirect: false,
+        },
+        // Inner dummy segment crossed by non-inner edge u1_cross -> u2_left (Type-1 conflict).
+        {
+          sourceId: 'd1',
+          targetId: 'd2',
+          sourceLayer: 1,
+          targetLayer: 2,
+          sourcePortOffsetX: 12,
+          targetPortOffsetX: 12,
+          sourcePortNorm: 0,
+          targetPortNorm: 0,
+          isInnerSegment: true,
+          isDirect: true,
+        },
+        {
+          sourceId: 'u1_cross',
+          targetId: 'u2_left',
+          sourceLayer: 1,
+          targetLayer: 2,
+          sourcePortOffsetX: 98,
+          targetPortOffsetX: 98,
+          sourcePortNorm: 0,
+          targetPortNorm: 0,
+          isInnerSegment: false,
+          isDirect: false,
+        },
+        {
+          sourceId: 'u1_multi',
+          targetId: 'u2_right',
+          sourceLayer: 1,
+          targetLayer: 2,
+          sourcePortOffsetX: 130,
+          targetPortOffsetX: 110,
+          sourcePortNorm: 0,
+          targetPortNorm: 0,
+          isInnerSegment: false,
+          isDirect: false,
+        },
+        {
+          sourceId: 'd2',
+          targetId: 'u3_b',
+          sourceLayer: 2,
+          targetLayer: 3,
+          sourcePortOffsetX: 12,
+          targetPortOffsetX: 98,
+          sourcePortNorm: 0,
+          targetPortNorm: 0,
+          isInnerSegment: false,
+          isDirect: true,
+        },
+        {
+          sourceId: 'u2_left',
+          targetId: 'u3_a',
+          sourceLayer: 2,
+          targetLayer: 3,
+          sourcePortOffsetX: 98,
+          targetPortOffsetX: 98,
+          sourcePortNorm: 0,
+          targetPortNorm: 0,
+          isInnerSegment: false,
+          isDirect: false,
+        },
+      ],
+      dummyChainsByEdgeKey: new Map(),
+      portsByUnitId: new Map(),
+    };
+
+    const coordsA = assignBrandesKopfX(bkParityGraph, 148);
+    const coordsB = assignBrandesKopfX(bkParityGraph, 148);
+    expect(Array.from(coordsA.entries())).toEqual(Array.from(coordsB.entries()));
+    // Inner segment aligns vertically with zero drift despite Type-1 conflict.
+    expect(coordsA.get('d1')).toBe(coordsA.get('d2'));
+    for (const layer of bkParityGraph.layers) {
+      for (let i = 1; i < layer.length; i += 1) {
+        const prev = must(layer[i - 1]);
+        const cur = must(layer[i]);
+        expect(must(coordsA.get(cur.id))).toBeGreaterThanOrEqual(
+          must(coordsA.get(prev.id)) + prev.width + minItemSeparation(prev, cur)
+        );
+      }
+    }
+  });
 });

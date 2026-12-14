@@ -217,7 +217,9 @@ const ReleaseManualUpgradeNote: React.FC<{
     <p className={cx(styles, 'updates-summary')}>
       This live Cloudflare Worker detects verified releases and runs preflight checks, but in-panel direct
       apply requires configuring a deploy hook or self-update adapter. To upgrade to{' '}
+      {/* check-prose-disable-next-line */}
       <span translate="no">v{version}</span> via CLI, bump <code translate="no">@kinloom/*</code>, run{' '}
+      {/* check-prose-disable-next-line */}
       <code translate="no">npx kinloom migrate --remote</code>, and run{' '}
       <code translate="no">npx wrangler deploy</code>.
     </p>

@@ -211,6 +211,7 @@ describe('D1EntityReadStore behavioral branch coverage', () => {
     expect(await store.getEntity('kinship_edge', 'k1')).not.toBeNull();
     expect(await store.getEntity('person', 'missing')).toBeNull();
     expect(await store.getEntitiesBatch([])).toEqual(new Map());
+    expect(await store.getEntitiesBySlugsBatch([])).toEqual(new Map());
   });
 
   it('falls back when steward_reviews table is missing across listRevisions, getRevisionById, and getRevisionsByBatch, and supports steward review CRUD', async () => {

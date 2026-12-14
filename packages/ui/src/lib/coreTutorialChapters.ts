@@ -33,8 +33,8 @@ const RAW_CORE_TUTORIAL_CHAPTERS: readonly KinloomTutorialChapter[] = [
           'Press / or Cmd/Ctrl+K from anywhere in Kinloom to search people, places, dated events, and archival source pages.',
         transcript:
           'Press the slash key or Command K anywhere in the archive to open Global Search. Type a surname, town, year, or source phrase to jump straight to the matching Person Profile or record page.',
-        targetRoute: '/evidence',
-        targetRouteLabel: 'Open Evidence & Sources',
+        targetAction: 'open-search',
+        targetRouteLabel: 'Open Global Search',
         highlights: [
           'Matches alternate spellings and maiden names automatically.',
           'Searches both structured records and full-text source pages.',
@@ -89,8 +89,8 @@ const RAW_CORE_TUTORIAL_CHAPTERS: readonly KinloomTutorialChapter[] = [
           'Play inline Pronunciation Guides next to historic names and listen to narrated biographies where audio is available.',
         transcript:
           'When a historic surname or given name has a recorded Pronunciation Guide, select the speaker button beside the title to hear how the family pronounced it, or play a narrated biography while you browse.',
-        targetRoute: '/evidence?tab=media',
-        targetRouteLabel: 'Open Photos & Documents',
+        targetRoute: '/',
+        targetRouteLabel: 'Open a Person Profile',
         highlights: [
           'Pronunciation Guides include IPA notation and spoken audio clips.',
           'Narrated biographies keep playing in a compact bottom dock as you navigate.',
@@ -307,8 +307,8 @@ export function buildCoreTutorialChapters(
     }
     return {
       ...chapter,
-      steps: chapter.steps.map((step, index) =>
-        index === 0
+      steps: chapter.steps.map((step) =>
+        step.id === 'profile-facts-and-timeline' || step.id === 'profile-pronunciations-and-audio'
           ? {
               ...step,
               targetRoute: personRoute,

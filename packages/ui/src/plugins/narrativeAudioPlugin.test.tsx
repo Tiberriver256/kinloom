@@ -545,6 +545,10 @@ describe('createNarrativeAudioPlugin (Idea 1 + Idea 4)', () => {
           marginScrubWrap.dispatchEvent(new PointerEvent('pointercancel', { bubbles: true, pointerId: 6 }));
         });
         expect(audioEl.currentTime).toBe(80);
+        const marginRange = marginScrubWrap.querySelector<HTMLInputElement>('input[type="range"]');
+        expect(marginRange?.getAttribute('aria-valuetext')).toBe(
+          '1 minute 20 seconds of 3 minutes 5 seconds'
+        );
       }
 
       const dockScrubWrap = dock?.querySelector<HTMLElement>('.narrative-audio-dock-progress-wrap');
@@ -602,12 +606,14 @@ describe('createNarrativeAudioPlugin (Idea 1 + Idea 4)', () => {
 
         const dockRange = dockScrubWrap.querySelector<HTMLInputElement>('input[type="range"]');
         if (dockRange) {
+          expect(dockRange.getAttribute('aria-valuetext')).toBe('1 minute 35 seconds of 3 minutes 5 seconds');
           const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
           await act(async () => {
             setter?.call(dockRange, '35');
             dockRange.dispatchEvent(new Event('change', { bubbles: true }));
           });
           expect(audioEl.currentTime).toBe(35);
+          expect(dockRange.getAttribute('aria-valuetext')).toBe('35 seconds of 3 minutes 5 seconds');
         }
       }
 
@@ -635,6 +641,10 @@ describe('createNarrativeAudioPlugin (Idea 1 + Idea 4)', () => {
     });
     expect(dock?.textContent).toContain("Editor's Notes");
     expect(dock?.textContent).not.toContain('Kore');
+    const bioRange = bioBar?.querySelector<HTMLInputElement>('input[type="range"]');
+    const dockNotesRange = dock?.querySelector<HTMLInputElement>('input[type="range"]');
+    expect(bioRange?.getAttribute('aria-valuetext')).toContain("Editor's notes");
+    expect(dockNotesRange?.getAttribute('aria-valuetext')).toContain("Editor's notes");
 
     vi.restoreAllMocks();
     act(() => {

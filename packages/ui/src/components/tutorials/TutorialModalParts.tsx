@@ -1,3 +1,4 @@
+import type { TutorialTargetAction } from '@kinloom/core';
 import type React from 'react';
 import { useEffect, useState } from 'react';
 import { prefersReducedMotion } from '../../browser/motion.js';
@@ -276,10 +277,16 @@ export function findNextIncompleteChapterId(
   completedSet: ReadonlySet<string>
 ): string | null {
   const currentIdx = chapters.findIndex((c) => c.id === activeChapterId);
-  const nextIncomplete = chapters.find(
+  const nextAfter = chapters.find(
     (c, idx) => idx > currentIdx && c.id !== activeChapterId && !completedSet.has(c.id)
   );
-  return nextIncomplete?.id ?? null;
+  if (nextAfter) {
+    return nextAfter.id;
+  }
+  const earlier = chapters.find(
+    (c, idx) => (currentIdx === -1 || idx < currentIdx) && c.id !== activeChapterId && !completedSet.has(c.id)
+  );
+  return earlier?.id ?? null;
 }
 
 const onboardingChecklistFocusTimer = createManagedTimeout();
@@ -553,7 +560,9 @@ export interface TutorialModalFooterProps {
   readonly clampedStepIndex: number;
   readonly isLastStep: boolean;
   readonly isChapterComplete: boolean;
+  readonly hasNextIncompleteChapter: boolean;
   readonly targetRoute: string | undefined;
+  readonly targetAction: TutorialTargetAction | undefined;
   readonly targetRouteLabel: string | undefined;
   readonly showFirstLoginControls: boolean;
   readonly suppressAutoOpenChecked: boolean;
@@ -569,7 +578,9 @@ export const TutorialModalFooter: React.FC<TutorialModalFooterProps> = ({
   clampedStepIndex,
   isLastStep,
   isChapterComplete,
+  hasNextIncompleteChapter,
   targetRoute,
+  targetAction,
   targetRouteLabel,
   showFirstLoginControls,
   suppressAutoOpenChecked,
@@ -579,62 +590,95 @@ export const TutorialModalFooter: React.FC<TutorialModalFooterProps> = ({
   onCompleteChapter,
   onSuppressAutoOpenChange,
   onSkipToChecklist,
-}) => (
-  <footer className={cx(styles, 'tutorial-footer')}>
-    <div className={cx(styles, 'tutorial-footer-actions')}>
-      <div className={cx(styles, 'tutorial-footer-group')}>
-        <button
-          type="button"
-          className={cx(styles, 'tutorial-btn')}
-          disabled={clampedStepIndex === 0}
-          onClick={onPrevStep}
-        >
-          Previous step
-        </button>
-        {targetRoute && (
-          <button type="button" className={cx(styles, 'tutorial-btn tutorial-btn-try')} onClick={onTryItNow}>
-            Try it now: {targetRouteLabel ?? targetRoute}
-          </button>
-        )}
-      </div>
+}) => {
+  const isSearchAction = targetAction === 'open-search';
+  const showTryItNow = isSearchAction || Boolean(targetRoute);
+  const tryItNowLabel = isSearchAction
+    ? (targetRouteLabel ?? 'Open Global Search')
+    : (targetRouteLabel ?? targetRoute ?? '');
+  const finalStepLabel = isChapterComplete
+    ? hasNextIncompleteChapter
+      ? 'Next incomplete chapter'
+      : 'Close guide'
+    : 'Mark chapter complete';
 
-      <div className={cx(styles, 'tutorial-footer-group')}>
-        {!isLastStep ? (
+  return (
+    <footer className={cx(styles, 'tutorial-footer')}>
+      <div className={cx(styles, 'tutorial-footer-actions')}>
+        <div className={cx(styles, 'tutorial-footer-group')}>
           <button
             type="button"
-            className={cx(styles, 'tutorial-btn tutorial-btn-primary')}
-            onClick={onNextStep}
+            className={cx(styles, 'tutorial-btn')}
+            disabled={clampedStepIndex === 0}
+            onClick={onPrevStep}
           >
-            Next step
+            Previous step
           </button>
-        ) : (
-          <button
-            type="button"
-            className={cx(styles, 'tutorial-btn tutorial-btn-primary')}
-            onClick={onCompleteChapter}
-          >
-            {isChapterComplete ? 'Chapter completed' : 'Mark chapter complete'}
-          </button>
-        )}
-      </div>
-    </div>
+          {showTryItNow && (
+            <button
+              type="button"
+              className={cx(styles, 'tutorial-btn tutorial-btn-try')}
+              onClick={onTryItNow}
+            >
+              {isSearchAction && (
+                <svg
+                  aria-hidden="true"
+                  width="14"
+                  height="14"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                >
+                  <circle cx="11" cy="11" r="7" />
+                  <path d="m21 21-4.35-4.35" />
+                </svg>
+              )}
+              <span>Try it now: {tryItNowLabel}</span>
+            </button>
+          )}
+        </div>
 
-    {showFirstLoginControls && (
-      <div className={cx(styles, 'tutorial-first-login-bar')}>
-        <label className={cx(styles, 'tutorial-suppress-label')}>
-          <input
-            type="checkbox"
-            checked={suppressAutoOpenChecked}
-            onChange={(event) => {
-              onSuppressAutoOpenChange(event.target.checked);
-            }}
-          />
-          <span>Don’t show automatically on sign-in</span>
-        </label>
-        <button type="button" className={cx(styles, 'tutorial-skip-link-btn')} onClick={onSkipToChecklist}>
-          Skip to my setup checklist
-        </button>
+        <div className={cx(styles, 'tutorial-footer-group')}>
+          {!isLastStep ? (
+            <button
+              type="button"
+              className={cx(styles, 'tutorial-btn tutorial-btn-primary')}
+              onClick={onNextStep}
+            >
+              Next step
+            </button>
+          ) : (
+            <button
+              type="button"
+              className={cx(styles, 'tutorial-btn tutorial-btn-primary')}
+              onClick={onCompleteChapter}
+            >
+              {finalStepLabel}
+            </button>
+          )}
+        </div>
       </div>
-    )}
-  </footer>
-);
+
+      {showFirstLoginControls && (
+        <div className={cx(styles, 'tutorial-first-login-bar')}>
+          <label className={cx(styles, 'tutorial-suppress-label')}>
+            <input
+              type="checkbox"
+              checked={suppressAutoOpenChecked}
+              onChange={(event) => {
+                onSuppressAutoOpenChange(event.target.checked);
+              }}
+            />
+            <span>Don’t show automatically on sign-in</span>
+          </label>
+          <button type="button" className={cx(styles, 'tutorial-skip-link-btn')} onClick={onSkipToChecklist}>
+            Skip to my setup checklist
+          </button>
+        </div>
+      )}
+    </footer>
+  );
+};

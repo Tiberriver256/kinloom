@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useManagedTimeout } from '../../hooks/useTransientFlag.js';
 import {
   BOOK_PUBLISHING_SERVER_PLUGIN_ID,
   formatBookCurrencyCents,
@@ -7,24 +8,43 @@ import {
   type UiBookEstimateResponse,
   type UiBookPrintJob,
   type UiBookStatusResponse,
-  validateUiShippingAddress,
 } from '../../lib/bookPublishingModel.js';
+import {
+  clearFieldError,
+  clearFieldErrors,
+  type FieldErrorMap,
+  focusFirstInvalidControl,
+} from '../../lib/formValidation.js';
 import { useKinloomPlugins } from '../PluginContext.js';
 import { useBookPublishingContext } from './BookPublishingContext.js';
 import {
   type ActionFeedback,
   applyCompileResultToStatus,
+  type BookPublishingFieldKey,
   type BookSpecFormState,
   buildCompilePayload,
-  buildShippingAddress,
   computeSpecMatchesCompiled,
   hydrateFromStatusResponse,
   INITIAL_SHIPPING_FORM,
   INITIAL_SPEC_FORM,
   type ShippingFormState,
+  validateCompilePreconditions,
+  validateEstimatePreconditions,
   validateSubmitJobPreconditions,
 } from './bookPublishingAdminState.js';
 import { computeLivePrepressMetrics } from './prepressPreview.js';
+
+const EMPTY_FIELD_ERRORS: FieldErrorMap<BookPublishingFieldKey> = {};
+
+const SHIPPING_PATCH_FIELD_KEYS: ReadonlySet<BookPublishingFieldKey> = new Set([
+  'recipientName',
+  'street1',
+  'city',
+  'postalCode',
+  'countryCode',
+  'phoneNumber',
+  'confirmProductionOrder',
+]);
 
 function formatErrorMessage(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
@@ -50,13 +70,31 @@ export function useBookPublishingAdmin() {
   const [jobs, setJobs] = useState<readonly UiBookPrintJob[]>([]);
   const [refreshingJobId, setRefreshingJobId] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<ActionFeedback>({ kind: 'idle' });
+  const [fieldErrors, setFieldErrors] = useState<FieldErrorMap<BookPublishingFieldKey>>(EMPTY_FIELD_ERRORS);
+  const panelRef = useRef<HTMLElement | null>(null);
+  const invalidFocusTimer = useManagedTimeout();
+
+  const scheduleInvalidFocus = useCallback((): void => {
+    invalidFocusTimer.schedule(() => {
+      focusFirstInvalidControl(panelRef.current);
+    }, 0);
+  }, [invalidFocusTimer]);
 
   const updateSpec = useCallback((patch: Partial<BookSpecFormState>): void => {
     setSpecForm((prev) => ({ ...prev, ...patch }));
+    if ('confirmPrivateLiving' in patch || 'edition' in patch) {
+      setFieldErrors((prev) => clearFieldError(prev, 'confirmPrivateLiving'));
+    }
   }, []);
 
   const updateShipping = useCallback((patch: Partial<ShippingFormState>): void => {
     setShippingForm((prev) => ({ ...prev, ...patch }));
+    const keysToClear = (Object.keys(patch) as BookPublishingFieldKey[]).filter((key) =>
+      SHIPPING_PATCH_FIELD_KEYS.has(key)
+    );
+    if (keysToClear.length > 0) {
+      setFieldErrors((prev) => clearFieldErrors(prev, keysToClear));
+    }
   }, []);
 
   const loadStatus = useCallback(
@@ -133,13 +171,14 @@ export function useBookPublishingAdmin() {
     if (compiling) {
       return;
     }
-    if (specForm.edition === 'private' && !specForm.confirmPrivateLiving) {
-      setFeedback({
-        kind: 'error',
-        message: 'Confirm the Private Family Edition living-relatives notice before compiling.',
-      });
+    const check = validateCompilePreconditions(specForm);
+    if (!check.ok) {
+      setFieldErrors(check.fieldErrors);
+      setFeedback({ kind: 'error', message: check.error });
+      scheduleInvalidFocus();
       return;
     }
+    setFieldErrors(EMPTY_FIELD_ERRORS);
     setFeedback({ kind: 'idle' });
     setCompiling(true);
     try {
@@ -163,12 +202,14 @@ export function useBookPublishingAdmin() {
     if (estimating) {
       return;
     }
-    const address = buildShippingAddress(shippingForm);
-    const validationErr = validateUiShippingAddress(address);
-    if (validationErr) {
-      setFeedback({ kind: 'error', message: validationErr });
+    const check = validateEstimatePreconditions(shippingForm);
+    if (!check.ok) {
+      setFieldErrors(check.fieldErrors);
+      setFeedback({ kind: 'error', message: check.error });
+      scheduleInvalidFocus();
       return;
     }
+    setFieldErrors(EMPTY_FIELD_ERRORS);
     setFeedback({ kind: 'idle' });
     setEstimating(true);
     try {
@@ -179,7 +220,7 @@ export function useBookPublishingAdmin() {
         interiorPageCount: livePrepress.estimatedPages,
         quantity: shippingForm.quantity,
         shippingLevel: shippingForm.shippingLevel,
-        shippingAddress: address,
+        shippingAddress: check.address,
       });
       setEstimate(result);
       setFeedback({
@@ -199,9 +240,12 @@ export function useBookPublishingAdmin() {
     }
     const check = validateSubmitJobPreconditions(specForm, shippingForm, isProductionMode);
     if (!check.ok) {
+      setFieldErrors(check.fieldErrors);
       setFeedback({ kind: 'error', message: check.error });
+      scheduleInvalidFocus();
       return;
     }
+    setFieldErrors(EMPTY_FIELD_ERRORS);
     setFeedback({ kind: 'idle' });
     setSubmitting(true);
     try {
@@ -251,6 +295,8 @@ export function useBookPublishingAdmin() {
     jobs,
     refreshingJobId,
     feedback,
+    fieldErrors,
+    panelRef,
     isProductionMode,
     archiveContentChanged,
     isCachedRenderUpToDate,

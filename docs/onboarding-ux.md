@@ -64,3 +64,12 @@ Validation rules enforced in `validateAndCompileUiPlugins`:
 - `title` (`<= 100` chars) and `description` (`<= 280` chars) are required.
 - `targetRoute` and `action.kind === 'route'` targets must be safe internal paths starting with `/` (rejecting `//` and `javascript:`).
 - At most 5 primary steps render inline; extra plugin steps collapse cleanly under `"More plugin guides (+N)"`.
+
+## Enriched Invite Preview and Living-Person Redaction
+
+When an unauthenticated visitor opens `/invite/:token?next=...`, `PrivateArchiveGate` calls `GET /api/auth/invite/:token/preview?next=...` via `HttpWikiDataSource.previewInvite` before redeeming a guest pass:
+
+- **Active invite responses:** Return `{ status: 'active', label, expires_at, destination }` with `referrer-policy: no-referrer` and `cache-control: private, no-store`. The gate renders `label` (for example, `Shared by Clara Alder`) as an attribution badge and renders `destination` (`kind` and `title`) in a warm linen preview block above the primary guest action.
+- **Supported destination kinds:** Deceased `/person/:slug` (`person`), `/story/:slug` and `/stories/:slug` (`story`), `/place/:slug` (`place`), `/recipes/:slug` (`recipe`), and `/books` (`book`).
+- **Living-person redaction:** The server never returns a living person's name, birth details, or raw URL slug. Targets resolving to a living person (explicit `is_living: true` or born within the living-cutoff window without a death date), a story linked to a living person, a recipe attributed to a living person, or a title mentioning a living person return `destination: null`, and the gate falls back to static route-class copy (including `/people`, `/books`, `/recipes`, and `/recipes/:slug`).
+- **Fail-closed zero-oracle boundary:** The server does not query archive entities unless `authService.previewInvite` confirms `status === 'active'`. Expired, revoked, and unknown tokens always return `{ status, label: null, expires_at: null, destination: null }` with `referrer-policy: no-referrer` and `cache-control: private, no-store`. Link-preview crawler HTML in `buildGenericInvitePreviewHtml` stays generic and never exposes private archive titles.
