@@ -49,6 +49,7 @@ export {
   filterMediaForPrivacy,
   filterNarrativesForPrivacy,
   filterSourcesForPrivacy,
+  isLivingOnlyNarrative,
   type PrivacyFilterResult,
   type RedactNarrativeOptions,
   type RedactSourceOptions,

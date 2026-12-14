@@ -176,6 +176,7 @@ interface ParsedNarrativeRef {
   readonly id: string;
   readonly slug?: string;
   readonly title: string;
+  readonly subject_person_id?: string | undefined;
   readonly person_ids?: readonly string[];
 }
 
@@ -240,7 +241,10 @@ async function buildSafeEntityCatalog(repository: ArchiveRepository): Promise<Sa
   const publicNarrativesByKey = new Map<string, SafeEntityInfo>();
   for (const narrative of parsedNarratives) {
     const linkedPeople = narrative.person_ids ?? [];
-    if (linkedPeople.some((personId) => allLivingIds.has(personId))) {
+    if (
+      (narrative.subject_person_id !== undefined && allLivingIds.has(narrative.subject_person_id)) ||
+      linkedPeople.some((personId) => allLivingIds.has(personId))
+    ) {
       continue;
     }
     const slug = narrative.slug || narrative.id;
@@ -300,7 +304,11 @@ async function resolveSafeSingleEntity(
 
     const narrative = parseEntityPayload('narrative', row.data);
     const linkedPeople = narrative.person_ids ?? [];
-    if (livingIds && linkedPeople.some((personId) => livingIds.has(personId))) {
+    if (
+      livingIds &&
+      ((narrative.subject_person_id !== undefined && livingIds.has(narrative.subject_person_id)) ||
+        linkedPeople.some((personId) => livingIds.has(personId)))
+    ) {
       return null;
     }
     const slug = narrative.slug || narrative.id;

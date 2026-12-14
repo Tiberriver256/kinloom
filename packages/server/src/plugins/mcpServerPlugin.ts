@@ -1019,6 +1019,7 @@ export function createMcpServerPlugin(options: McpServerPluginOptions = {}): Kin
           bundleCache: ctx.ports.bundleCache,
           clock: ctx.ports.clock,
           siteConfig: ctx.siteConfig,
+          mode,
         });
         const bundleRes = await bundleService.getBundle({ ifNoneMatch: null });
         if (bundleRes.status !== 'hit') {
@@ -1027,12 +1028,17 @@ export function createMcpServerPlugin(options: McpServerPluginOptions = {}): Kin
           );
         }
         const bundle = await decodeCompiledBundle(bundleRes.object.body);
+        const clockYear = new Date(ctx.ports.clock.nowIso()).getUTCFullYear();
+        const referenceYear =
+          ctx.siteConfig.privacy.referenceYear ??
+          (Number.isFinite(clockYear) ? clockYear : new Date().getUTCFullYear());
         const execCtx = {
           bundle,
           siteConfig: ctx.siteConfig,
           mode,
           origin: ctx.url.origin,
           scope: 'archive:read' as const,
+          referenceYear,
           siblingPlugins,
           listRevisions: async (params: {
             readonly entityId?: string | undefined;
