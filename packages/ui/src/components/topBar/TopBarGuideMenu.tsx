@@ -69,6 +69,11 @@ export const TopBarGuideMenu: React.FC<TopBarGuideMenuProps> = ({
           {`${completedCount} of ${totalCount} chapters completed`}
         </span>
       )}
+      {totalCount > 0 && (
+        <span id={tutorialsProgressId} className="visually-hidden">
+          {`${completedCount} of ${totalCount} chapters completed`}
+        </span>
+      )}
       {guideOpen && (
         <div
           id={guideMenuId}
@@ -96,11 +101,6 @@ export const TopBarGuideMenu: React.FC<TopBarGuideMenuProps> = ({
               </span>
             )}
           </button>
-          {totalCount > 0 && (
-            <span id={tutorialsProgressId} className="visually-hidden">
-              {`${completedCount} of ${totalCount} chapters completed`}
-            </span>
-          )}
           {chapters.length > 0 && (
             <>
               <button

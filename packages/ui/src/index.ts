@@ -93,9 +93,11 @@ export type {
   ArchivalFilterBarProps,
   ArchivalOverlayProps,
   ArchivalTabItem,
+  ArchivalTabPanelProps,
   ArchivalTabsProps,
   ArchivalTagPillProps,
   ArchivalToastProps,
+  ArchivalToggleButtonProps,
 } from './components/ArchivalPrimitives.js';
 export {
   ArchivalCardGrid,
@@ -103,9 +105,13 @@ export {
   ArchivalEmptyState,
   ArchivalFilterBar,
   ArchivalModal,
+  ArchivalTabPanel,
   ArchivalTabs,
   ArchivalTagPill,
   ArchivalToast,
+  ArchivalToggleButton,
+  getArchivalTabId,
+  getArchivalTabPanelId,
 } from './components/ArchivalPrimitives.js';
 export type {
   ArchivalImageProps,

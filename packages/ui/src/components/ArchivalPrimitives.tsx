@@ -32,6 +32,15 @@ export interface ArchivalTabItem {
   readonly id: string;
   readonly label: string;
   readonly badge?: string | number;
+  readonly panelId?: string | undefined;
+}
+
+export function getArchivalTabId(idPrefix: string, tabId: string): string {
+  return `${idPrefix}-tab-${tabId}`;
+}
+
+export function getArchivalTabPanelId(idPrefix: string, tabId: string): string {
+  return `${idPrefix}-panel-${tabId}`;
 }
 
 export interface ArchivalTabsProps {
@@ -39,6 +48,7 @@ export interface ArchivalTabsProps {
   readonly tabs: readonly ArchivalTabItem[];
   readonly activeTabId: string;
   readonly onSelectTab: (tabId: string) => void;
+  readonly idPrefix?: string | undefined;
   readonly className?: string;
 }
 
@@ -47,8 +57,11 @@ export const ArchivalTabs: React.FC<ArchivalTabsProps> = ({
   tabs,
   activeTabId,
   onSelectTab,
+  idPrefix,
   className,
 }) => {
+  const generatedId = useId();
+  const resolvedPrefix = idPrefix ?? generatedId;
   const tabRefs = useRef<Array<HTMLButtonElement | null>>([]);
 
   const handleKeyDown = (event: React.KeyboardEvent<HTMLButtonElement>, currentIndex: number): void => {
@@ -84,15 +97,19 @@ export const ArchivalTabs: React.FC<ArchivalTabsProps> = ({
     >
       {tabs.map((tab, idx) => {
         const isSelected = tab.id === activeTabId;
+        const tabElementId = getArchivalTabId(resolvedPrefix, tab.id);
+        const panelElementId = tab.panelId ?? getArchivalTabPanelId(resolvedPrefix, tab.id);
         return (
           <button
             key={tab.id}
+            id={tabElementId}
             ref={(el) => {
               tabRefs.current[idx] = el;
             }}
             type="button"
             role="tab"
             aria-selected={isSelected}
+            aria-controls={panelElementId}
             tabIndex={isSelected ? 0 : -1}
             className={cx(primitiveStyles, 'archival-tab')}
             onClick={() => {
@@ -112,6 +129,82 @@ export const ArchivalTabs: React.FC<ArchivalTabsProps> = ({
     </div>
   );
 };
+
+export interface ArchivalTabPanelProps extends React.HTMLAttributes<HTMLDivElement> {
+  readonly idPrefix: string;
+  readonly tabId: string;
+  readonly activeTabId: string;
+  readonly keepMounted?: boolean | undefined;
+}
+
+export const ArchivalTabPanel: React.FC<ArchivalTabPanelProps> = ({
+  idPrefix,
+  tabId,
+  activeTabId,
+  keepMounted = false,
+  className,
+  children,
+  ...rest
+}) => {
+  const isActive = tabId === activeTabId;
+  return (
+    <div
+      id={getArchivalTabPanelId(idPrefix, tabId)}
+      role="tabpanel"
+      aria-labelledby={getArchivalTabId(idPrefix, tabId)}
+      hidden={!isActive}
+      className={className}
+      {...rest}
+    >
+      {isActive || keepMounted ? children : null}
+    </div>
+  );
+};
+
+type ArchivalToggleButtonBaseProps = Omit<
+  React.ComponentPropsWithRef<'button'>,
+  'type' | 'aria-pressed' | 'aria-expanded' | 'aria-controls' | 'aria-current'
+>;
+
+export type ArchivalToggleButtonProps =
+  | (ArchivalToggleButtonBaseProps & {
+      readonly pressed: boolean;
+      readonly expanded?: never;
+      readonly controlsId?: never;
+      readonly current?: never;
+    })
+  | (ArchivalToggleButtonBaseProps & {
+      readonly expanded: boolean;
+      readonly controlsId?: string | undefined;
+      readonly pressed?: never;
+      readonly current?: never;
+    })
+  | (ArchivalToggleButtonBaseProps & {
+      readonly current: NonNullable<React.AriaAttributes['aria-current']> | false;
+      readonly pressed?: never;
+      readonly expanded?: never;
+      readonly controlsId?: never;
+    });
+
+export const ArchivalToggleButton: React.FC<ArchivalToggleButtonProps> = ({
+  pressed,
+  expanded,
+  controlsId,
+  current,
+  children,
+  ...rest
+}) => (
+  <button
+    type="button"
+    aria-pressed={pressed}
+    aria-expanded={expanded}
+    aria-controls={controlsId}
+    aria-current={current === false ? undefined : current}
+    {...rest}
+  >
+    {children}
+  </button>
+);
 
 export interface ArchivalTagPillProps {
   readonly label: string;

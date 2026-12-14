@@ -1,7 +1,7 @@
 import type React from 'react';
 import { useId, useMemo, useState } from 'react';
 import { ArchivalMarkdown } from '../../components/ArchivalMarkdown.js';
-import { ArchivalTabs, ArchivalTagPill } from '../../components/ArchivalPrimitives.js';
+import { ArchivalTabPanel, ArchivalTabs, ArchivalTagPill } from '../../components/ArchivalPrimitives.js';
 import { cx } from '../../lib/cx.js';
 import {
   addDraftTag,
@@ -540,6 +540,7 @@ export const RecipeStoryFieldset: React.FC<RecipeStoryFieldsetProps> = ({
   onClearStoryError,
 }) => {
   const storyTextareaId = useId();
+  const storyTabsId = useId();
   const [storyTab, setStoryTab] = useState<'write' | 'preview'>('write');
 
   return (
@@ -549,6 +550,7 @@ export const RecipeStoryFieldset: React.FC<RecipeStoryFieldsetProps> = ({
       </legend>
 
       <ArchivalTabs
+        idPrefix={storyTabsId}
         ariaLabel="Family story editor mode"
         tabs={[
           { id: 'write', label: 'Write' },
@@ -558,48 +560,55 @@ export const RecipeStoryFieldset: React.FC<RecipeStoryFieldsetProps> = ({
         onSelectTab={(id) => setStoryTab(id === 'preview' ? 'preview' : 'write')}
       />
 
-      {storyTab === 'write' ? (
-        <div className={cx(recipeStyles, 'recipe-editor-field')}>
-          <label htmlFor={storyTextareaId} className={cx(recipeStyles, 'recipe-filter-label')}>
-            Story Markdown
-          </label>
-          <span id={`${storyTextareaId}-hint`} className={cx(recipeStyles, 'recipe-editor-hint')}>
-            Supports headings, bold, italics, lists, blockquotes, and safe links. We never execute raw HTML.
-          </span>
-          <textarea
-            id={storyTextareaId}
-            name="story_md"
-            rows={6}
-            maxLength={16000}
-            value={storyMd}
-            aria-invalid={storyError ? 'true' : 'false'}
-            aria-describedby={
-              storyError ? `${storyTextareaId}-hint ${storyTextareaId}-error` : `${storyTextareaId}-hint`
-            }
-            placeholder="Share who cooked this dish, when your family served it, or how you found the card…"
-            className={cx(recipeStyles, 'recipe-editor-textarea')}
-            onChange={(e) => {
-              onUpdateDraft((prev) => ({ ...prev, story_md: e.target.value }));
-              onClearStoryError();
-            }}
-          />
-          {storyError && (
-            <p id={`${storyTextareaId}-error`} className={cx(recipeStyles, 'recipe-field-error')}>
-              Error: {storyError}
-            </p>
-          )}
-        </div>
-      ) : (
-        <div className={cx(recipeStyles, 'recipe-markdown-preview')}>
-          {storyMd.trim().length > 0 ? (
-            <ArchivalMarkdown markdown={storyMd} />
-          ) : (
-            <p className={cx(recipeStyles, 'recipe-editor-hint')}>
-              Nothing written yet. Switch to Write to add family notes.
-            </p>
-          )}
-        </div>
-      )}
+      <ArchivalTabPanel
+        idPrefix={storyTabsId}
+        tabId="write"
+        activeTabId={storyTab}
+        className={cx(recipeStyles, 'recipe-editor-field')}
+      >
+        <label htmlFor={storyTextareaId} className={cx(recipeStyles, 'recipe-filter-label')}>
+          Story Markdown
+        </label>
+        <span id={`${storyTextareaId}-hint`} className={cx(recipeStyles, 'recipe-editor-hint')}>
+          Supports headings, bold, italics, lists, blockquotes, and safe links. We never execute raw HTML.
+        </span>
+        <textarea
+          id={storyTextareaId}
+          name="story_md"
+          rows={6}
+          maxLength={16000}
+          value={storyMd}
+          aria-invalid={storyError ? 'true' : 'false'}
+          aria-describedby={
+            storyError ? `${storyTextareaId}-hint ${storyTextareaId}-error` : `${storyTextareaId}-hint`
+          }
+          placeholder="Share who cooked this dish, when your family served it, or how you found the card…"
+          className={cx(recipeStyles, 'recipe-editor-textarea')}
+          onChange={(e) => {
+            onUpdateDraft((prev) => ({ ...prev, story_md: e.target.value }));
+            onClearStoryError();
+          }}
+        />
+        {storyError && (
+          <p id={`${storyTextareaId}-error`} className={cx(recipeStyles, 'recipe-field-error')}>
+            Error: {storyError}
+          </p>
+        )}
+      </ArchivalTabPanel>
+      <ArchivalTabPanel
+        idPrefix={storyTabsId}
+        tabId="preview"
+        activeTabId={storyTab}
+        className={cx(recipeStyles, 'recipe-markdown-preview')}
+      >
+        {storyMd.trim().length > 0 ? (
+          <ArchivalMarkdown markdown={storyMd} />
+        ) : (
+          <p className={cx(recipeStyles, 'recipe-editor-hint')}>
+            Nothing written yet. Switch to Write to add family notes.
+          </p>
+        )}
+      </ArchivalTabPanel>
     </fieldset>
   );
 };
