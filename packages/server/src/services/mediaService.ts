@@ -2,6 +2,7 @@ import {
   assertMediaAllowedForPrivacy,
   buildEntityId,
   type ChangeKind,
+  collectLivingEventMediaUrls,
   type EntityReadStore,
   isEditSummaryValid,
   type KinloomSiteConfig,
@@ -504,6 +505,10 @@ export class MediaService {
           !parsedMedia.success ||
           !validateMediaForPrivacy(parsedMedia.data, livingPersonIds, eventsById).ok
         ) {
+          return true;
+        }
+      } else if (row.entity_type === 'event') {
+        if (collectLivingEventMediaUrls(row.data, livingPersonIds).includes(canonicalUrl)) {
           return true;
         }
       }

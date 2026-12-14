@@ -308,4 +308,264 @@ describe('D1EntityReadStore.isMediaUrlLinkedToLivingPerson', () => {
       await mf.dispose();
     }
   });
+
+  it('detects active, soft-deleted, revision-only, and malformed event photo_url and sources[].scan_url while allowing deceased-only events', async () => {
+    const mf = new Miniflare({
+      modules: true,
+      script: 'export default { fetch() { return new Response("ok"); } }',
+      d1Databases: { DB: 'living-event-media-privacy-db' },
+    });
+
+    try {
+      const rawDb = (await mf.getD1Database('DB')) as unknown as D1Database;
+      let batchCalls = 0;
+      const db: D1Database = {
+        prepare: (query) => rawDb.prepare(query),
+        batch: async (statements) => {
+          batchCalls += 1;
+          return rawDb.batch(statements);
+        },
+        exec: (query) => rawDb.exec(query),
+      };
+      await applySqlScript(db, INITIAL_MIGRATION_SQL);
+      await applySqlScript(db, STEWARD_REVIEWS_MIGRATION_SQL);
+      await applySqlScript(db, REVISION_BATCHES_MIGRATION_SQL);
+
+      const clock = new FixedClock('2026-06-01T12:00:00.000Z');
+      const repo = createD1ArchiveRepository(db, { clock });
+      const author = {
+        author_id: 'alex@example.com',
+        author_name: 'Alex Garcia',
+        author_type: 'human' as const,
+      };
+
+      const pTargetInitial = createSyntheticHistoricalPerson({
+        id: 'p_living_target',
+        slug: 'sidney-event-target',
+        full_name: 'Sidney Jones',
+        birth_edtf: '1990-06-15',
+        death_edtf: '2020-01-01',
+        is_living: false,
+      });
+      const pDec = createSyntheticHistoricalPerson({
+        id: 'p_dec_event',
+        slug: 'zhang-event-dec',
+        full_name: 'Zhang Wei',
+        birth_edtf: '1885-05-05',
+        death_edtf: '1960-05-05',
+        is_living: false,
+      });
+
+      const evtActive = createSyntheticEvent({
+        id: 'evt_living_reunion',
+        title: 'Reunion',
+        participants: [{ person_id: pTargetInitial.id, role: 'principal' }],
+        photo_url: '/media/living-event-canary.png',
+        sources: [
+          { source_id: 'src_living_1', confidence: 'high', scan_url: '/sources/living-scan-canary.png' },
+        ],
+      });
+      const evtDeleted = createSyntheticEvent({
+        id: 'evt_living_deleted',
+        title: 'Deleted Reunion',
+        participants: [{ person_id: pTargetInitial.id, role: 'principal' }],
+        photo_url: 'media/deleted-event-photo.png',
+        sources: [
+          { source_id: 'src_living_2', confidence: 'high', scan_url: 'sources/deleted-event-scan.png' },
+        ],
+      });
+      const evtRevOnly = createSyntheticEvent({
+        id: 'evt_living_rev_only',
+        title: 'Edited Reunion',
+        participants: [{ person_id: pTargetInitial.id, role: 'principal' }],
+        photo_url: 'rev-only-event-photo.png',
+        sources: [
+          { source_id: 'src_living_3', confidence: 'high', scan_url: '/sources/rev-only-event-scan.png' },
+        ],
+      });
+      const evtDeceased = createSyntheticEvent({
+        id: 'evt_deceased_only',
+        title: 'Historical Census',
+        participants: [{ person_id: pDec.id, role: 'principal' }],
+        photo_url: '/media/deceased-event-photo.png',
+        sources: [
+          { source_id: 'src_dec_1', confidence: 'high', scan_url: '/sources/deceased-event-scan.png' },
+        ],
+      });
+
+      const commit1 = await repo.commitAtomicMutations({
+        batch_id: null,
+        author,
+        nowIso: clock.nowIso(),
+        operations: [
+          {
+            entity_type: 'person',
+            entity_id: pTargetInitial.id,
+            slug: pTargetInitial.slug,
+            action: 'create',
+            expected_parent_revision_id: null,
+            summary: 'Seed person initially marked deceased',
+            has_primary_source: true,
+            before_json: null,
+            after_json: toEntityPayload(pTargetInitial),
+          },
+          {
+            entity_type: 'person',
+            entity_id: pDec.id,
+            slug: pDec.slug,
+            action: 'create',
+            expected_parent_revision_id: null,
+            summary: 'Seed deceased person',
+            has_primary_source: true,
+            before_json: null,
+            after_json: toEntityPayload(pDec),
+          },
+          {
+            entity_type: 'event',
+            entity_id: evtActive.id,
+            slug: null,
+            action: 'create',
+            expected_parent_revision_id: null,
+            summary: 'Seed active event with photo_url and scan_url',
+            has_primary_source: true,
+            before_json: null,
+            after_json: toEntityPayload(evtActive),
+          },
+          {
+            entity_type: 'event',
+            entity_id: evtDeleted.id,
+            slug: null,
+            action: 'create',
+            expected_parent_revision_id: null,
+            summary: 'Seed event to soft-delete',
+            has_primary_source: true,
+            before_json: null,
+            after_json: toEntityPayload(evtDeleted),
+          },
+          {
+            entity_type: 'event',
+            entity_id: evtRevOnly.id,
+            slug: null,
+            action: 'create',
+            expected_parent_revision_id: null,
+            summary: 'Seed event whose URLs will be cleared',
+            has_primary_source: true,
+            before_json: null,
+            after_json: toEntityPayload(evtRevOnly),
+          },
+          {
+            entity_type: 'event',
+            entity_id: evtDeceased.id,
+            slug: null,
+            action: 'create',
+            expected_parent_revision_id: null,
+            summary: 'Seed deceased-only event',
+            has_primary_source: true,
+            before_json: null,
+            after_json: toEntityPayload(evtDeceased),
+          },
+        ],
+      });
+      expect(commit1.kind).toBe('committed');
+      if (commit1.kind !== 'committed') {
+        throw new Error('Expected committed');
+      }
+      const pTargetRev = commit1.revisions.find((r) => r.entity_id === pTargetInitial.id);
+      const evtDeletedRev = commit1.revisions.find((r) => r.entity_id === evtDeleted.id);
+      const evtRevOnlyRev = commit1.revisions.find((r) => r.entity_id === evtRevOnly.id);
+      if (!pTargetRev || !evtDeletedRev || !evtRevOnlyRev) {
+        throw new Error('Expected seeded revisions');
+      }
+
+      const commit2 = await repo.commitAtomicMutations({
+        batch_id: null,
+        author,
+        nowIso: clock.nowIso(),
+        operations: [
+          {
+            entity_type: 'person',
+            entity_id: pTargetInitial.id,
+            slug: pTargetInitial.slug,
+            action: 'update',
+            expected_parent_revision_id: asRevisionId(pTargetRev.revision_id),
+            summary: 'Correct person status to living',
+            has_primary_source: true,
+            before_json: toEntityPayload(pTargetInitial),
+            after_json: toEntityPayload({ ...pTargetInitial, death_edtf: '', is_living: true }),
+          },
+          {
+            entity_type: 'event',
+            entity_id: evtDeleted.id,
+            slug: null,
+            action: 'delete',
+            expected_parent_revision_id: asRevisionId(evtDeletedRev.revision_id),
+            summary: 'Soft-delete living event',
+            has_primary_source: true,
+            before_json: toEntityPayload(evtDeleted),
+            after_json: null,
+          },
+          {
+            entity_type: 'event',
+            entity_id: evtRevOnly.id,
+            slug: null,
+            action: 'update',
+            expected_parent_revision_id: asRevisionId(evtRevOnlyRev.revision_id),
+            summary: 'Clear event photo_url and scan_url on active row',
+            has_primary_source: true,
+            before_json: toEntityPayload(evtRevOnly),
+            after_json: toEntityPayload({
+              ...evtRevOnly,
+              photo_url: null,
+              sources: [{ source_id: 'src_living_3', confidence: 'high', scan_url: null }],
+            }),
+          },
+        ],
+      });
+      expect(commit2.kind).toBe('committed');
+
+      // Insert a malformed event row directly into D1 to verify fail-closed handling.
+      await db
+        .prepare(
+          `INSERT INTO entities (entity_type, entity_id, slug, data_json, current_revision_id, has_primary_source, deleted_at, updated_at)
+           VALUES ('event', 'evt_malformed', NULL, ?, 1, 0, NULL, ?)`
+        )
+        .bind(
+          JSON.stringify({
+            id: '',
+            photo_url: '/media/malformed-event-photo.png',
+            sources: [{ scan_url: '/sources/malformed-event-scan.png' }],
+          }),
+          clock.nowIso()
+        )
+        .run();
+
+      const livingIds = await repo.getLivingPersonIds();
+      expect(livingIds.has(pTargetInitial.id)).toBe(true);
+      expect(livingIds.has(pDec.id)).toBe(false);
+
+      batchCalls = 0;
+      const isLinked = repo.isMediaUrlLinkedToLivingPerson?.bind(repo);
+      if (!isLinked) {
+        throw new Error('Expected D1EntityReadStore.isMediaUrlLinkedToLivingPerson');
+      }
+
+      // First lookup populates cache; subsequent lookups at the same head_revision_id must hit cache.
+      expect(await isLinked('/media/living-event-canary.png', livingIds)).toBe(true);
+      const batchCallsAfterWarmup = batchCalls;
+      expect(batchCallsAfterWarmup).toBeGreaterThan(0);
+
+      expect(await isLinked('/sources/living-scan-canary.png', livingIds)).toBe(true);
+      expect(await isLinked('/media/deleted-event-photo.png', livingIds)).toBe(true);
+      expect(await isLinked('/sources/deleted-event-scan.png', livingIds)).toBe(true);
+      expect(await isLinked('/media/rev-only-event-photo.png', livingIds)).toBe(true);
+      expect(await isLinked('/sources/rev-only-event-scan.png', livingIds)).toBe(true);
+      expect(await isLinked('/media/malformed-event-photo.png', livingIds)).toBe(true);
+      expect(await isLinked('/sources/malformed-event-scan.png', livingIds)).toBe(true);
+      expect(await isLinked('/media/deceased-event-photo.png', livingIds)).toBe(false);
+      expect(await isLinked('/sources/deceased-event-scan.png', livingIds)).toBe(false);
+      expect(batchCalls).toBe(batchCallsAfterWarmup);
+    } finally {
+      await mf.dispose();
+    }
+  });
 });
