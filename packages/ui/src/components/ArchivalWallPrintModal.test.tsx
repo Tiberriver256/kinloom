@@ -867,4 +867,89 @@ describe('ArchivalWallPrintModal & TreePage integration', () => {
     await new Promise((r) => setTimeout(r, 50));
     expect(hangingPrintWin.print).toHaveBeenCalledTimes(1);
   });
+
+  it('reveals CanvasPanControls when zoomed above 100%, pans by 48px within bounds, isolates pointerdown, and announces reset', () => {
+    const bundle = createTestBundle(true);
+
+    act(() => {
+      root.render(<ArchivalWallPrintModal open bundle={bundle} familyName="Mercer" onClose={vi.fn()} />);
+    });
+
+    expect(container.querySelector('[role="group"][aria-label="Wall print pan controls"]')).toBeNull();
+
+    const zoomInBtn = container.querySelector<HTMLButtonElement>('button[aria-label="Zoom in preview"]');
+    const resetZoomBtn = container.querySelector<HTMLButtonElement>(
+      'button[aria-label="Reset preview zoom"]'
+    );
+    const previewWrap = container.querySelector<HTMLDivElement>('[class*="wall-print-preview-wrap"]');
+    const previewFrame = container.querySelector<HTMLDivElement>('[class*="wall-print-preview-frame"]');
+
+    act(() => {
+      zoomInBtn?.click();
+    });
+
+    const panGroup = container.querySelector<HTMLDivElement>(
+      '[role="group"][aria-label="Wall print pan controls"]'
+    );
+    expect(panGroup).not.toBeNull();
+
+    const panUp = panGroup?.querySelector<HTMLButtonElement>('button[aria-label="Pan up"]');
+    const panDown = panGroup?.querySelector<HTMLButtonElement>('button[aria-label="Pan down"]');
+    const panLeft = panGroup?.querySelector<HTMLButtonElement>('button[aria-label="Pan left"]');
+    const panRight = panGroup?.querySelector<HTMLButtonElement>('button[aria-label="Pan right"]');
+    expect(panUp).not.toBeNull();
+    expect(panDown).not.toBeNull();
+    expect(panLeft).not.toBeNull();
+    expect(panRight).not.toBeNull();
+
+    const captureSpy = vi.fn();
+    if (previewWrap) {
+      previewWrap.setPointerCapture = captureSpy;
+    }
+    act(() => {
+      const btnDown = new MouseEvent('pointerdown', { bubbles: true, clientX: 200, clientY: 200 });
+      Object.defineProperty(btnDown, 'pointerId', { value: 4 });
+      panRight?.dispatchEvent(btnDown);
+    });
+    expect(captureSpy).not.toHaveBeenCalled();
+    expect(previewWrap?.className).not.toContain('is-dragging');
+
+    act(() => {
+      panRight?.click();
+    });
+    expect(previewFrame?.style.transform).toContain('translate(48px)');
+
+    act(() => {
+      panDown?.click();
+    });
+    expect(previewFrame?.style.transform).toContain('translate(48px, 48px)');
+
+    act(() => {
+      panLeft?.click();
+    });
+    expect(previewFrame?.style.transform).toContain('translate(0px, 48px)');
+
+    act(() => {
+      panUp?.click();
+    });
+    expect(previewFrame?.style.transform).toContain('translate(0px)');
+
+    for (let i = 0; i < 6; i += 1) {
+      act(() => {
+        panLeft?.click();
+        panUp?.click();
+      });
+    }
+    expect(previewFrame?.style.transform).toContain('translate(-190px, -190px)');
+
+    act(() => {
+      resetZoomBtn?.click();
+    });
+    expect(resetZoomBtn?.textContent).toBe('Fit');
+    expect(previewFrame?.style.transform).toBe('');
+    expect(container.querySelector('[role="group"][aria-label="Wall print pan controls"]')).toBeNull();
+    expect(container.querySelector('output[aria-live="polite"]')?.textContent).toBe(
+      'Preview zoom and pan reset.'
+    );
+  });
 });
