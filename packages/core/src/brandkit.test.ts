@@ -442,12 +442,27 @@ describe('brandkit core primitives', () => {
     expect(resolveRouteOgMetadata({ siteConfig: config, route: 'kinship' }).imagePath).toBe(
       '/og/kinship.png'
     );
+    const booksOg = resolveRouteOgMetadata({ siteConfig: config, route: 'books' });
+    expect(booksOg).toEqual({
+      title: 'Family Book | Alder Family Archive',
+      description: 'Read or download archival family book editions for Alder Family Archive.',
+      imagePath: '/og/books.png',
+      imageAlt: 'Family Book — Alder Family Archive',
+      ogType: 'website',
+      redacted: false,
+    });
+    expect(resolveRouteOgMetadata({ siteConfig: config, route: { kind: 'books' } }).imagePath).toBe(
+      '/og/books.png'
+    );
     expect(resolveRouteOgMetadata({ siteConfig: config, route: { kind: 'site' } }).imagePath).toBe(
       '/og/site.png'
     );
 
     const staticConfig = makeSampleConfig({ dynamicOg: false });
     expect(resolveRouteOgMetadata({ siteConfig: staticConfig, route: 'tree' }).imagePath).toBe(
+      '/og-default.png'
+    );
+    expect(resolveRouteOgMetadata({ siteConfig: staticConfig, route: 'books' }).imagePath).toBe(
       '/og-default.png'
     );
     expect(resolveRouteOgMetadata({ siteConfig: staticConfig, person: livingPerson }).imagePath).toBe(

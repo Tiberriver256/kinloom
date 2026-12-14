@@ -249,6 +249,9 @@ export function parseOgHtmlRoute(pathname: string): OgRouteDescriptor | null {
   if (clean === '/kinship') {
     return { kind: 'kinship' };
   }
+  if (clean === '/books') {
+    return { kind: 'books' };
+  }
 
   const segments = clean.split('/').filter(Boolean);
   if (segments.length === 2 && segments[0] === 'person' && segments[1]) {

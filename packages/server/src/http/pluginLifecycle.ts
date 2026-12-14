@@ -217,6 +217,8 @@ const EXACT_STATIC_ROUTES = new Set<string>([
   '/og/map.svg',
   '/og/kinship.png',
   '/og/kinship.svg',
+  '/og/books.png',
+  '/og/books.svg',
   '/data/bundle.json',
   '/favicon.ico',
   '/favicon.svg',

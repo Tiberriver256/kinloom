@@ -11,6 +11,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { createInMemoryServerPorts, InMemoryOgImageCache } from '../adapters/inMemory.js';
 import { createSharpOgImageRasterizer } from '../adapters/sharpOgRasterizer.js';
 import { sha256Hex } from '../crypto.js';
+import { parseOgHtmlRoute } from './ogHeadRewrite.js';
 import type { OgImageCache, OgImageRasterizer } from './pluginLifecycle.js';
 import { createKinloomServer } from './router.js';
 import {
@@ -256,6 +257,7 @@ describe('portable /privacy, /og/*.png, and HTML head rewriting on createKinloom
       '/og/tree.png',
       '/og/map.png',
       '/og/kinship.png',
+      '/og/books.png',
     ]) {
       const res = await server.fetch(new Request(`${origin}${path}`));
       expect(res.status).toBe(403);
@@ -996,5 +998,67 @@ describe('portable /privacy, /og/*.png, and HTML head rewriting on createKinloom
     expect(timeoutRes?.status).toBe(200);
     expect(timeoutRes?.headers.get('content-type')).toBe('image/png');
     expect(new Uint8Array(await timeoutRes!.arrayBuffer())).toEqual(TINY_PNG_BYTES);
+  });
+
+  it('rewrites /books HTML head to /og/books.png on public archives and redacts anonymous private /books requests', async () => {
+    expect(parseOgHtmlRoute('/books')).toEqual({ kind: 'books' });
+    expect(parseOgHtmlRoute('/books/')).toEqual({ kind: 'books' });
+
+    const siteConfig = makeDynamicOgSiteConfig(true);
+    const ports = createInMemoryServerPorts(siteConfig);
+    const capturedSvgs: string[] = [];
+    const rasterizer: OgImageRasterizer = {
+      async rasterizeSvgToPng(svg) {
+        capturedSvgs.push(svg);
+        return TINY_PNG_BYTES;
+      },
+    };
+
+    const publicServer = createKinloomServer({
+      siteConfig,
+      ports: {
+        ...ports,
+        assetHandler: createStubAssetHandler(),
+        ogImageRasterizer: rasterizer,
+      },
+      sessionSecret,
+      mode: 'public',
+    });
+
+    const publicHtmlRes = await publicServer.fetch(new Request(`${origin}/books`));
+    expect(publicHtmlRes.status).toBe(200);
+    const publicHtml = await publicHtmlRes.text();
+    expect(publicHtml).toContain('<title>Family Book | Alder Family Archive</title>');
+    expect(publicHtml).toContain(`content="${origin}/og/books.png"`);
+
+    const booksPngRes = await publicServer.fetch(new Request(`${origin}/og/books.png`));
+    expect(booksPngRes.status).toBe(200);
+    expect(booksPngRes.headers.get('content-type')).toBe('image/png');
+    expect(capturedSvgs.some((svg) => svg.includes('Family Book'))).toBe(true);
+
+    const booksSvgRes = await publicServer.fetch(new Request(`${origin}/og/books.svg`));
+    expect(booksSvgRes.status).toBe(301);
+    expect(booksSvgRes.headers.get('location')).toBe('/og/books.png');
+
+    const privateServer = createKinloomServer({
+      siteConfig,
+      ports: {
+        ...ports,
+        assetHandler: createStubAssetHandler(),
+        ogImageRasterizer: rasterizer,
+      },
+      sessionSecret,
+      mode: 'private',
+    });
+
+    const privateHtmlRes = await privateServer.fetch(new Request(`${origin}/books`));
+    expect(privateHtmlRes.status).toBe(200);
+    const privateHtml = await privateHtmlRes.text();
+    expect(privateHtml).toContain('<title>Alder Family Archive</title>');
+    expect(privateHtml).toContain(`content="${origin}/og/site.png"`);
+    expect(privateHtml).not.toContain('/og/books.png');
+
+    const privateSvgRes = await privateServer.fetch(new Request(`${origin}/og/books.svg`));
+    expect(privateSvgRes.status).toBe(404);
   });
 });

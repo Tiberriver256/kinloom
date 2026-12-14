@@ -100,7 +100,7 @@ export interface KinloomWebManifest {
   readonly icons: readonly WebManifestIcon[];
 }
 
-export type OgRouteKind = 'site' | 'person' | 'place' | 'tree' | 'map' | 'kinship';
+export type OgRouteKind = 'site' | 'person' | 'place' | 'tree' | 'map' | 'kinship' | 'books';
 
 export type OgRouteDescriptor =
   | { readonly kind: 'site' }
@@ -108,7 +108,8 @@ export type OgRouteDescriptor =
   | { readonly kind: 'place'; readonly id?: string | undefined }
   | { readonly kind: 'tree' }
   | { readonly kind: 'map' }
-  | { readonly kind: 'kinship' };
+  | { readonly kind: 'kinship' }
+  | { readonly kind: 'books' };
 
 export interface RouteOgMetadata {
   readonly title: string;
@@ -415,6 +416,17 @@ export function resolveRouteOgMetadata(options: {
       description: `Explore family relationships in ${spec.title}.`,
       imagePath: spec.dynamicOg ? '/og/kinship.png' : spec.ogImagePath,
       imageAlt: `Kinship Finder — ${spec.title}`,
+      ogType: 'website',
+      redacted: false,
+    };
+  }
+
+  if (routeKind === 'books') {
+    return {
+      title: `Family Book | ${spec.title}`,
+      description: `Read or download archival family book editions for ${spec.title}.`,
+      imagePath: spec.dynamicOg ? '/og/books.png' : spec.ogImagePath,
+      imageAlt: `Family Book — ${spec.title}`,
       ogType: 'website',
       redacted: false,
     };

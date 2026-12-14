@@ -187,6 +187,16 @@ Every compilation (HTML preview, local PDF, server download, and print-on-demand
 3. **Expiring capability tokens for print-on-demand delivery:** Generated interior and cover PDFs serve only through HMAC-SHA256 signed, single-artifact, time-limited tokens (`/api/plugins/book-publishing/artifacts/:token`, `Cache-Control: no-store`, `X-Robots-Tag: noindex, nofollow`). Tokens revoke automatically once the publisher webhook reports `PRODUCTION_READY`, `IN_PRODUCTION`, `SHIPPED`, `REJECTED`, or `CANCELED`.
 4. **Admin RBAC and CSRF:** All compile, quote, status, and print-job endpoints require an authenticated `admin` session with matching same-origin CSRF headers. Anonymous callers receive `401`, and non-admin roles or CSRF mismatches receive `403`. Inbound Lulu webhooks verify `Lulu-HMAC-SHA256` against raw request bytes before JSON parsing (`401` on invalid signature).
 
+## Family Book showcase, inline reader, and sharing
+
+When prebuilt or member-accessible book editions are enabled, visitors can go to `/books` to browse and read ready editions directly in the browser:
+
+- **Inline PDF preview modal:** Selecting **Read in browser** on any prebuilt or compiled interior PDF (or **Preview Cover** on a wraparound cover PDF) opens a lazy-loaded modal backed by the server's `Content-Disposition: inline` response. The modal includes an **Open in new tab** fallback and an explicit **Download PDF** action.
+- **Cover preview and chapter outline:** Prebuilt artifact entries in `BookPublishedManifestSchema` accept optional privacy-safe `coverPreviewUrl` and `chapterSummaries` fields. Edition cards render the cover thumbnail inside an archival mat (falling back to a typographic monograph cover when thumbnails are unavailable, including on static-archive builds) alongside a collapsible chapter outline.
+- **Kindle EPUB 3.0 downloads:** Reflowable EPUB editions appear as explicit downloads formatted for Kindle, Apple Books, and Kobo e-readers.
+- **Homepage discovery widget:** `IndexBookWidget` renders whenever PDF or EPUB editions are available, listing ready formats (Portrait PDF, Landscape Monograph, and Kindle EPUB 3.0) with an **Explore Family Book** link to `/books`.
+- **Sharing and Open Graph previews:** Selecting **Share** in the `/books` header banner or top navigation bar opens the share dialog with **Family Book** as the page title. On public archives with `brand.dynamicOg: true`, `/books` rewrites HTML `<head>` metadata to reference `/og/books.png`; anonymous requests on private archives fall back to generic site metadata and `/og/books.png` returns `403`.
+
 ## Related topics
 
 - [Declarative plugin settings schema](plugin-settings.md)

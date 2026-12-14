@@ -10,6 +10,7 @@ import {
   BookBackendSyncDeploymentRequestSchema,
   type BookBackendTriggerRequest,
   BookBackendTriggerRequestSchema,
+  BookChapterSummarySchema,
   type BookPublishedArtifactEntry,
   type BookPublishedManifest,
   type BookPublishingBackend,
@@ -56,6 +57,8 @@ const PublishArtifactsPayloadSchema = z.object({
         filename: z.string().min(1),
         contentType: z.string().min(1),
         pageCount: z.number().int().min(0).optional(),
+        coverPreviewUrl: z.string().min(1).optional(),
+        chapterSummaries: z.array(BookChapterSummarySchema).optional(),
         contentBase64: z.string().min(1),
       })
     )
@@ -272,6 +275,10 @@ export function createBookBackendControlPlaneRoutes(
             contentType: item.contentType,
             byteLength: bytes.byteLength,
             pageCount: item.pageCount,
+            ...(item.coverPreviewUrl ? { coverPreviewUrl: item.coverPreviewUrl } : {}),
+            ...(item.chapterSummaries && item.chapterSummaries.length > 0
+              ? { chapterSummaries: item.chapterSummaries }
+              : {}),
             sha256: `sha256:${digestHex}`,
             r2Key,
           });

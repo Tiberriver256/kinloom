@@ -203,6 +203,9 @@ export function resolveSharePageContext(
     }
     return { targetPath, isLiving: false };
   }
+  if (/^\/books\/?$/.test(pathname)) {
+    return { targetPath, pageTitle: 'Family Book', isLiving: false };
+  }
   return { targetPath, isLiving: false };
 }
 

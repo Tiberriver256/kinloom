@@ -9,6 +9,7 @@ import type {
   BookBackendSetupReport,
   BookBackendSyncDeploymentResult,
   BookBackendTriggerResult,
+  BookChapterSummary,
   BookPublishedArtifactEntry,
   BookPublishedManifest,
 } from '@kinloom/core';
@@ -209,6 +210,27 @@ export function parseUiBookBackendSync(raw: unknown): BookBackendSyncDeploymentR
   };
 }
 
+function parseChapterSummaries(raw: unknown): BookChapterSummary[] | undefined {
+  if (!Array.isArray(raw)) {
+    return undefined;
+  }
+  const parsed: BookChapterSummary[] = [];
+  for (const item of raw) {
+    if (!isRecord(item) || typeof item['title'] !== 'string') {
+      continue;
+    }
+    const title = item['title'].trim();
+    if (!title) {
+      continue;
+    }
+    const rawPage = item['startPage'];
+    const startPage =
+      typeof rawPage === 'number' && Number.isInteger(rawPage) && rawPage >= 1 ? rawPage : undefined;
+    parsed.push(startPage !== undefined ? { title, startPage } : { title });
+  }
+  return parsed.length > 0 ? parsed : undefined;
+}
+
 export function parseUiBookPrebuiltResponse(
   raw: unknown,
   resolveDownloadUrl: (artifactId: string) => string
@@ -230,6 +252,8 @@ export function parseUiBookPrebuiltResponse(
         const kind: UiBookPrebuiltArtifact['kind'] =
           kindRaw === 'cover' || kindRaw === 'epub' ? kindRaw : 'interior';
         const pageCount = typeof a['pageCount'] === 'number' ? a['pageCount'] : undefined;
+        const coverPreviewUrl = asNullableString(a['coverPreviewUrl']) ?? undefined;
+        const chapterSummaries = parseChapterSummaries(a['chapterSummaries']);
         return {
           artifactId,
           format,
@@ -241,6 +265,8 @@ export function parseUiBookPrebuiltResponse(
           contentType: asString(a['contentType']),
           byteLength: asNumber(a['byteLength'], 0),
           ...(pageCount !== undefined ? { pageCount } : {}),
+          ...(coverPreviewUrl !== undefined ? { coverPreviewUrl } : {}),
+          ...(chapterSummaries !== undefined ? { chapterSummaries } : {}),
           sha256: asString(a['sha256']),
           r2Key: asString(a['r2Key']),
           downloadUrl: resolveDownloadUrl(artifactId),

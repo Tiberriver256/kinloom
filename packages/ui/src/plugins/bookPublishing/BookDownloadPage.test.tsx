@@ -10,7 +10,9 @@ import {
   createStaticBookPublishingClient,
 } from '../../adapters/bookPublishingClient.js';
 import { ArchiveDataProvider } from '../../context/ArchiveDataContext.js';
+import { ArchiveUiProvider } from '../../context/ArchiveUiContext.js';
 import { KinloomApp } from '../../KinloomApp.js';
+import { parseUiBookPrebuiltResponse, type UiBookPrebuiltResponse } from '../../lib/bookBackendModel.js';
 import {
   parseUiBookMemberStatusResponse,
   type UiBookCachedRender,
@@ -21,6 +23,7 @@ import { createBookPublishingPlugin } from '../bookPublishingPlugin.js';
 import { BookDownloadPage } from './BookDownloadPage.js';
 import { BookPublishingProvider } from './BookPublishingContext.js';
 import { IndexBookWidget } from './IndexBookWidget.js';
+import { PrebuiltBookEditionsSection } from './PrebuiltBookEditionsSection.js';
 
 declare global {
   var IS_REACT_ACT_ENVIRONMENT: boolean | undefined;
@@ -275,7 +278,10 @@ describe('BookDownloadPage and IndexBookWidget (member PDF book download)', () =
 
     const link = container.querySelector('[data-testid="index-book-widget-link"]');
     expect(link?.getAttribute('href')).toBe('/books');
-    expect(link?.textContent).toContain('Download Book (PDF)');
+    expect(link?.textContent).toContain('Explore Family Book');
+    expect(container.textContent).toContain('Portrait PDF');
+    expect(container.textContent).toContain('Landscape Monograph');
+    expect(container.textContent).not.toContain('Family Book (PDF)');
   });
 
   it('parses valid and rejects malformed member book status payloads', () => {
@@ -694,7 +700,7 @@ describe('BookDownloadPage and IndexBookWidget (member PDF book download)', () =
       </MemoryRouter>
     );
     expect(noReadinessEl.querySelector('[data-testid="index-book-widget"]')?.textContent).toContain(
-      'Download a print-ready archival PDF edition.'
+      'Read in your browser or download Portrait PDF and Landscape Monograph (living relatives redacted).'
     );
 
     const { bundle: emptyBundle } = compileArchive({
@@ -1175,5 +1181,349 @@ describe('BookDownloadPage and IndexBookWidget (member PDF book download)', () =
     // Silent background refresh updates the roster to the server's new 3-Volume Print Set
     expect(getMemberStatus).toHaveBeenCalledTimes(2);
     expect(container.textContent).toContain('3-Volume Print Set');
+  });
+
+  it('renders SharePageButton in BookDownloadPage banner with Family Book title and opens inline PDF reader modal', async () => {
+    const siteConfig = parseKinloomConfig({
+      site: { title: 'Mercer Family Archive', familyName: 'Mercer', gedcomSourceName: 'MERCER_ARCHIVE' },
+    });
+    const { bundle: compiledBundle } = compileArchive({
+      people: [
+        {
+          id: 'per_mercer_1',
+          slug: 'arthur-mercer',
+          full_name: 'Arthur Mercer',
+          given_name: 'Arthur',
+          surname: 'Mercer',
+          alt_names: [],
+          sex: 'M',
+          birth_edtf: '1842',
+          death_edtf: '1918',
+          is_living: false,
+          lineage_group: 'ancestor',
+          branch: 'mercer',
+          has_primary_source: true,
+          portrait_url: null,
+          thumb_url: null,
+        },
+      ],
+      places: [],
+      sources: [],
+      events: [],
+      kinship: [],
+      media: [],
+      narratives: [],
+      siteConfig,
+      mode: 'public',
+      version: '0.1.0-test',
+      generatedAt: '2026-12-10T00:00:00.000Z',
+      referenceYear: 2026,
+    });
+    const prebuilt: UiBookPrebuiltResponse = parseUiBookPrebuiltResponse(
+      {
+        currentContentHash: 'sha256:a4f9c21234567890',
+        publishedContentHash: 'sha256:a4f9c21234567890',
+        isUpToDate: true,
+        lastBuildAt: '2026-12-10T00:00:00.000Z',
+        lastBuildStatus: 'succeeded',
+        manifest: {
+          contentHash: 'sha256:a4f9c21234567890',
+          engineVersion: 'typst-0.15.1',
+          irSchemaVersion: '1.0.0',
+          publishedAt: '2026-12-10T00:00:00.000Z',
+          publishedBy: 'github-actions',
+          backendKind: 'github-actions',
+          totalPeople: 42,
+          totalVolumes: 1,
+          artifacts: [
+            {
+              artifactId: 'portrait-v1-interior',
+              format: 'portrait-pdf',
+              kind: 'interior',
+              volumeNumber: 1,
+              totalVolumes: 1,
+              volumeTitle: 'Complete Family Chronicle',
+              filename: 'mercer-portrait-interior.pdf',
+              contentType: 'application/pdf',
+              byteLength: 12_400_000,
+              pageCount: 148,
+              coverPreviewUrl: '/media/books/cover-preview.png',
+              chapterSummaries: [
+                { title: 'Origins in Yorkshire', startPage: 1 },
+                { title: 'The Atlantic Crossing', startPage: 34 },
+              ],
+              sha256: 'sha256:1111',
+              r2Key: 'books/a4f9c2/mercer-portrait-interior.pdf',
+            },
+            {
+              artifactId: 'portrait-v1-cover',
+              format: 'portrait-pdf',
+              kind: 'cover',
+              volumeNumber: 1,
+              totalVolumes: 1,
+              volumeTitle: 'Complete Family Chronicle',
+              filename: 'mercer-portrait-cover.pdf',
+              contentType: 'application/pdf',
+              byteLength: 1_800_000,
+              sha256: 'sha256:2222',
+              r2Key: 'books/a4f9c2/mercer-portrait-cover.pdf',
+            },
+            {
+              artifactId: 'epub-v1',
+              format: 'epub',
+              kind: 'epub',
+              volumeNumber: 1,
+              totalVolumes: 1,
+              volumeTitle: 'Complete Family Chronicle',
+              filename: 'mercer-family-book.epub',
+              contentType: 'application/epub+zip',
+              byteLength: 4_200_000,
+              sha256: 'sha256:3333',
+              r2Key: 'books/a4f9c2/mercer-family-book.epub',
+            },
+          ],
+        },
+      },
+      (id) => `/api/plugins/book-publishing/prebuilt/download/${id}`
+    );
+
+    const client = makeMockClient({
+      getPrebuiltManifest: vi.fn(async () => prebuilt),
+    });
+
+    const container = await mount(
+      <MemoryRouter initialEntries={['/books']}>
+        <ArchiveDataProvider
+          siteConfig={siteConfig}
+          initialBundle={compiledBundle}
+          dataSource={{
+            loadArchive: async () => ({ bundle: compiledBundle, etag: '"r1"', notModified: false }),
+            loadReadings: async () => null,
+          }}
+        >
+          <ArchiveUiProvider>
+            <BookPublishingProvider client={client}>
+              <BookDownloadPage />
+            </BookPublishingProvider>
+          </ArchiveUiProvider>
+        </ArchiveDataProvider>
+      </MemoryRouter>
+    );
+
+    // SharePageButton in banner has Family Book aria-label
+    const shareBtn = container.querySelector('[data-testid="share-page-btn"]') as HTMLButtonElement | null;
+    expect(shareBtn).not.toBeNull();
+    expect(shareBtn?.getAttribute('aria-label')).toBe('Share Family Book');
+
+    // Cover image and collapsible chapter outline render on the prebuilt edition card
+    const coverImg = container.querySelector('img[alt*="cover preview"]') as HTMLImageElement | null;
+    expect(coverImg?.getAttribute('src')).toBe('/media/books/cover-preview.png');
+    expect(container.textContent).toContain('1. Origins in Yorkshire (p. 1)');
+    expect(container.textContent).toContain('2. The Atlantic Crossing (p. 34)');
+    expect(container.textContent).toContain('148 pages');
+
+    // Image error falls back to typographic archival cover card
+    await act(async () => {
+      coverImg?.dispatchEvent(new Event('error'));
+    });
+    expect(container.querySelector('[data-testid="member-prebuilt-cover-fallback"]')).not.toBeNull();
+    expect(container.textContent).toContain('Archival Monograph');
+
+    // Read in browser opens the lazy-loaded inline PDF modal without triggering download
+    const readBtn = container.querySelector(
+      '[data-testid="member-prebuilt-read-portrait-v1-interior"]'
+    ) as HTMLButtonElement | null;
+    expect(readBtn?.textContent).toBe('Read in browser');
+
+    await act(async () => {
+      readBtn?.click();
+    });
+    await vi.waitFor(async () => {
+      await act(async () => {
+        await Promise.resolve();
+      });
+      expect(container.querySelector('[data-testid="book-pdf-reader-modal"]')).not.toBeNull();
+    });
+
+    const modal = container.querySelector('[data-testid="book-pdf-reader-modal"]');
+    expect(modal).not.toBeNull();
+    const pdfObject = container.querySelector('[data-testid="book-pdf-reader-object"]');
+    expect(pdfObject?.getAttribute('data')).toBe(
+      '/api/plugins/book-publishing/prebuilt/download/portrait-v1-interior'
+    );
+    expect(container.querySelector('[data-testid="book-pdf-reader-open-tab"]')?.getAttribute('href')).toBe(
+      '/api/plugins/book-publishing/prebuilt/download/portrait-v1-interior'
+    );
+    expect(
+      container.querySelector('[data-testid="book-pdf-reader-download"]')?.getAttribute('download')
+    ).toBe('mercer-portrait-interior.pdf');
+
+    // Closing the modal removes it from the DOM
+    const closeBtn = container.querySelector(
+      '[data-testid="book-pdf-reader-close"]'
+    ) as HTMLButtonElement | null;
+    await act(async () => {
+      closeBtn?.click();
+    });
+    expect(container.querySelector('[data-testid="book-pdf-reader-modal"]')).toBeNull();
+  });
+
+  it('renders typographic cover fallback when PrebuiltBookEditionsSection has no coverPreviewUrl', async () => {
+    const prebuilt: UiBookPrebuiltResponse = {
+      currentContentHash: 'sha256:abcdef123456',
+      publishedContentHash: 'sha256:abcdef123456',
+      isUpToDate: true,
+      lastBuildAt: '2026-12-10T00:00:00.000Z',
+      lastBuildStatus: 'succeeded',
+      manifest: {
+        contentHash: 'sha256:abcdef123456',
+        engineVersion: 'typst-0.15.1',
+        irSchemaVersion: '1.0.0',
+        publishedAt: '2026-12-10T00:00:00.000Z',
+        publishedBy: 'static-cli',
+        backendKind: 'static',
+        totalPeople: 12,
+        totalVolumes: 1,
+        artifacts: [
+          {
+            artifactId: 'landscape-v1-interior',
+            format: 'landscape-pdf',
+            kind: 'interior',
+            volumeNumber: 1,
+            totalVolumes: 1,
+            volumeTitle: 'Alder Landscape Monograph',
+            filename: 'alder-landscape.pdf',
+            contentType: 'application/pdf',
+            byteLength: 5_200_000,
+            pageCount: 64,
+            sha256: 'sha256:aaaa',
+            r2Key: 'books/abcdef/alder-landscape.pdf',
+            downloadUrl: '/books/alder-landscape.pdf',
+          },
+        ],
+      },
+    };
+
+    const onReadPdf = vi.fn();
+    const container = await mount(
+      <PrebuiltBookEditionsSection prebuilt={prebuilt} archiveTitle="Alder Archive" onReadPdf={onReadPdf} />
+    );
+
+    expect(container.querySelector('[data-testid="member-prebuilt-cover-fallback"]')).not.toBeNull();
+    expect(container.textContent).toContain('Alder Archive');
+    expect(container.querySelector('[data-testid="member-prebuilt-chapters"]')).toBeNull();
+
+    const readBtn = container.querySelector(
+      '[data-testid="member-prebuilt-read-landscape-v1-interior"]'
+    ) as HTMLButtonElement | null;
+    await act(async () => {
+      readBtn?.click();
+    });
+    expect(onReadPdf).toHaveBeenCalledWith(
+      expect.objectContaining({
+        url: '/books/alder-landscape.pdf',
+        filename: 'alder-landscape.pdf',
+        title: 'Alder Landscape Monograph',
+      })
+    );
+  });
+
+  it('displays IndexBookWidget for EPUB-only and multi-format prebuilt archives', async () => {
+    // 1. EPUB-only member status
+    const epubOnlyClient = makeMockClient({
+      getMemberStatus: vi.fn(async () =>
+        makeMockMemberStatus({
+          pdf_available: false,
+          epub_available: true,
+        })
+      ),
+    });
+    const epubContainer = await mount(
+      <MemoryRouter>
+        <BookPublishingProvider client={epubOnlyClient}>
+          <IndexBookWidget />
+        </BookPublishingProvider>
+      </MemoryRouter>
+    );
+    expect(epubContainer.querySelector('[data-testid="index-book-widget"]')).not.toBeNull();
+    expect(epubContainer.textContent).toContain('Family Book');
+    expect(epubContainer.textContent).toContain('Kindle EPUB 3.0');
+    expect(epubContainer.textContent).toContain('Explore Family Book');
+
+    // 2. Prebuilt manifest with all three formats
+    const allFormatsClient = makeMockClient({
+      getPrebuiltManifest: vi.fn(async () => ({
+        currentContentHash: 'sha256:1234',
+        publishedContentHash: 'sha256:1234',
+        isUpToDate: true,
+        lastBuildAt: '2026-12-10T00:00:00.000Z',
+        lastBuildStatus: 'succeeded' as const,
+        manifest: {
+          contentHash: 'sha256:1234',
+          engineVersion: 'typst-0.15.1',
+          irSchemaVersion: '1.0.0',
+          publishedAt: '2026-12-10T00:00:00.000Z',
+          publishedBy: 'github-actions',
+          backendKind: 'github-actions' as const,
+          totalPeople: 42,
+          totalVolumes: 1,
+          artifacts: [
+            {
+              artifactId: 'p1',
+              format: 'portrait-pdf' as const,
+              kind: 'interior' as const,
+              volumeNumber: 1,
+              totalVolumes: 1,
+              volumeTitle: 'Chronicle',
+              filename: 'p.pdf',
+              contentType: 'application/pdf',
+              byteLength: 1000,
+              pageCount: 148,
+              sha256: 'sha256:1',
+              r2Key: 'books/p.pdf',
+              downloadUrl: '/books/p.pdf',
+            },
+            {
+              artifactId: 'l1',
+              format: 'landscape-pdf' as const,
+              kind: 'interior' as const,
+              volumeNumber: 1,
+              totalVolumes: 1,
+              volumeTitle: 'Monograph',
+              filename: 'l.pdf',
+              contentType: 'application/pdf',
+              byteLength: 1000,
+              pageCount: 120,
+              sha256: 'sha256:2',
+              r2Key: 'books/l.pdf',
+              downloadUrl: '/books/l.pdf',
+            },
+            {
+              artifactId: 'e1',
+              format: 'epub' as const,
+              kind: 'epub' as const,
+              volumeNumber: 1,
+              totalVolumes: 1,
+              volumeTitle: 'Chronicle',
+              filename: 'e.epub',
+              contentType: 'application/epub+zip',
+              byteLength: 1000,
+              sha256: 'sha256:3',
+              r2Key: 'books/e.epub',
+              downloadUrl: '/books/e.epub',
+            },
+          ],
+        },
+      })),
+    });
+    const multiContainer = await mount(
+      <MemoryRouter>
+        <BookPublishingProvider client={allFormatsClient}>
+          <IndexBookWidget />
+        </BookPublishingProvider>
+      </MemoryRouter>
+    );
+    expect(multiContainer.textContent).toContain('Portrait PDF, Landscape Monograph, and Kindle EPUB 3.0');
+    expect(multiContainer.textContent).toContain('~148 pages');
   });
 });

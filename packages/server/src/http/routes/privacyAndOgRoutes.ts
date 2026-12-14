@@ -206,6 +206,7 @@ type ParsedDynamicOgPath =
   | { readonly kind: 'tree'; readonly ext: 'png' | 'svg' }
   | { readonly kind: 'map'; readonly ext: 'png' | 'svg' }
   | { readonly kind: 'kinship'; readonly ext: 'png' | 'svg' }
+  | { readonly kind: 'books'; readonly ext: 'png' | 'svg' }
   | { readonly kind: 'person'; readonly id: string; readonly ext: 'png' | 'svg' }
   | { readonly kind: 'place'; readonly id: string; readonly ext: 'png' | 'svg' };
 
@@ -242,6 +243,12 @@ function parseDynamicOgPath(pathname: string): ParsedDynamicOgPath | null {
   if (pathname === '/og/kinship.svg') {
     return { kind: 'kinship', ext: 'svg' };
   }
+  if (pathname === '/og/books.png') {
+    return { kind: 'books', ext: 'png' };
+  }
+  if (pathname === '/og/books.svg') {
+    return { kind: 'books', ext: 'svg' };
+  }
 
   const personMatch = pathname.match(/^\/og\/person\/([^/]+)\.(png|svg)$/);
   if (personMatch?.[1] && (personMatch[2] === 'png' || personMatch[2] === 'svg')) {
@@ -266,6 +273,8 @@ function toCanonicalPngPath(parsed: ParsedDynamicOgPath): string {
       return '/og/map.png';
     case 'kinship':
       return '/og/kinship.png';
+    case 'books':
+      return '/og/books.png';
     case 'person':
       return `/og/person/${encodeURIComponent(parsed.id)}.png`;
     case 'place':
@@ -581,7 +590,7 @@ function renderSiteCardSvg(siteConfig: KinloomSiteConfig): string {
  *   - GET /og/site.png (public even on private archives)
  *   - GET /og/person/:id.png (strictly falls back to site OG card if living or not found; gated on private archives)
  *   - GET /og/place/:id.png (gated on private archives)
- *   - GET /og/tree.png, /og/map.png, /og/kinship.png (gated on private archives)
+ *   - GET /og/tree.png, /og/map.png, /og/kinship.png, /og/books.png (gated on private archives; no living-person PII)
  *
  * Legacy `/og/*.svg` requests redirect (301) to `.png` only when `mode === 'public'` and return `404`
  * when `mode === 'private'` so legacy bookmarks cannot bypass the private gate.
@@ -720,6 +729,16 @@ export async function handleDynamicOgRequest(options: DynamicOgRequestOptions): 
       kicker: spec.title,
       title: 'Kinship Finder',
       subtitle: `Explore family relationships across ${spec.title}`,
+      metadataLine: spec.metadataLine || spec.footerCredit || 'Built with Kinloom',
+      footerCredit: spec.footerCredit,
+      surface: spec.surface,
+      accent: spec.accent,
+    });
+  } else if (parsed.kind === 'books') {
+    svg = renderOgCardSvg({
+      kicker: spec.title,
+      title: 'Family Book',
+      subtitle: `Read or download archival family book editions for ${spec.title}`,
       metadataLine: spec.metadataLine || spec.footerCredit || 'Built with Kinloom',
       footerCredit: spec.footerCredit,
       surface: spec.surface,

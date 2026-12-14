@@ -165,6 +165,16 @@ export const BookBackendSyncDeploymentResultSchema = z.object({
 });
 export type BookBackendSyncDeploymentResult = z.infer<typeof BookBackendSyncDeploymentResultSchema>;
 
+/**
+ * Pre-filtered chapter outline entry for a published book artifact.
+ * Living-person redaction must be applied before generating chapter summaries.
+ */
+export const BookChapterSummarySchema = z.object({
+  title: z.string().min(1),
+  startPage: z.number().int().min(1).optional(),
+});
+export type BookChapterSummary = z.infer<typeof BookChapterSummarySchema>;
+
 export const BookPublishedArtifactEntrySchema = z.object({
   artifactId: z.string().min(1),
   format: z.enum(['portrait-pdf', 'landscape-pdf', 'epub']),
@@ -176,6 +186,10 @@ export const BookPublishedArtifactEntrySchema = z.object({
   contentType: z.string().min(1),
   byteLength: z.number().int().min(0),
   pageCount: z.number().int().min(0).optional(),
+  /** Optional privacy-safe cover thumbnail URL (living-person portraits excluded). */
+  coverPreviewUrl: z.string().min(1).optional(),
+  /** Optional privacy-safe chapter outline entries for this edition. */
+  chapterSummaries: z.array(BookChapterSummarySchema).optional(),
   sha256: z.string().min(1),
   r2Key: z.string().min(1),
 });
