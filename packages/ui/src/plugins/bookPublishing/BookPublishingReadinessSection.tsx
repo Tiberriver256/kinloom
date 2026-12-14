@@ -1,6 +1,7 @@
 import type React from 'react';
-import { useId, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { FieldError, RequiredMark } from '../../components/FormValidationPrimitives.js';
+import { StatusAnnouncer, useStatusAnnouncement } from '../../components/StatusAnnouncer.js';
 import wikiChromeStyles from '../../components/wiki/WikiChrome.module.css';
 import { useRovingTabIndex } from '../../hooks/keyboardNav.js';
 import {
@@ -379,10 +380,31 @@ export const BookPublishingSpecFieldset: React.FC<BookPublishingSpecFieldsetProp
     : compiled
       ? 'Regenerate Book PDFs'
       : 'Generate Book PDFs';
+  const privateWarningId = `${idPrefix}-private-edition-warning`;
+  const isPrivateEdition = specForm.edition === 'private';
+  const {
+    message: editionAnnouncement,
+    announce: announceEdition,
+    clear: clearEdition,
+  } = useStatusAnnouncement();
+  const prevPrivateEditionRef = useRef<boolean>(isPrivateEdition);
+
+  useEffect(() => {
+    const wasPrivate = prevPrivateEditionRef.current;
+    prevPrivateEditionRef.current = isPrivateEdition;
+    if (isPrivateEdition && !wasPrivate) {
+      announceEdition(
+        'Private Family Edition Warning: This edition includes living relatives and is not for public distribution. Confirmation required.'
+      );
+    } else if (!isPrivateEdition && wasPrivate) {
+      clearEdition();
+    }
+  }, [isPrivateEdition, announceEdition, clearEdition]);
 
   return (
     <fieldset className={cx(styles, 'bp-fieldset')}>
       <legend className={cx(styles, 'bp-legend')}>1. Edition, Scope &amp; Prepress Specification</legend>
+      <StatusAnnouncer message={editionAnnouncement} />
       <div className={cx(styles, 'bp-grid')}>
         <div className={cx(styles, 'bp-field')}>
           <label htmlFor={`${idPrefix}-title`} className={cx(styles, 'bp-label')}>
@@ -515,16 +537,19 @@ export const BookPublishingSpecFieldset: React.FC<BookPublishingSpecFieldsetProp
 
       <LivePrepressPreviewCard livePrepress={livePrepress} />
 
-      {specForm.edition === 'private' && (
-        <div className={cx(styles, 'bp-warning-box')} role="alert">
-          <strong>Private Family Edition Warning:</strong> This edition includes living relatives and stamps
-          “Private Family Edition. Not for Public Distribution.” on the colophon.
+      {isPrivateEdition && (
+        <div className={cx(styles, 'bp-warning-box')}>
+          <span id={privateWarningId}>
+            <strong>Private Family Edition Warning:</strong> This edition includes living relatives and stamps
+            “Private Family Edition. Not for Public Distribution.” on the colophon.
+          </span>
           <label className={cx(styles, 'bp-checkbox-row')}>
             <input
               id={`${idPrefix}-confirm-private`}
               type="checkbox"
               required
               className={cx(styles, 'bp-checkbox-input')}
+              aria-describedby={privateWarningId}
               checked={specForm.confirmPrivateLiving}
               {...buildFieldAriaProps({
                 errorId: `${idPrefix}-confirm-private-error`,

@@ -1,7 +1,9 @@
 import type { KinshipPathResult, Person } from '@kinloom/core';
 import type React from 'react';
+import { useEffect, useRef } from 'react';
 import { Link } from 'react-router-dom';
 import { PersonPortrait } from '../../components/Atoms.js';
+import { StatusAnnouncer, useStatusAnnouncement } from '../../components/StatusAnnouncer.js';
 import { focusTargetElement, scrollBehaviorForMotion } from '../../hooks/keyboardNav.js';
 import { buildAccessibleName } from '../../lib/accessibleName.js';
 import { cx, joinClasses } from '../../lib/cx.js';
@@ -261,12 +263,38 @@ export const KinshipResultSection: React.FC<KinshipResultSectionProps> = ({
   baseUrl,
 }) => {
   const isDistinctPair = effectiveFromId !== effectiveToId;
+  const { message: resultAnnouncement, announce: announceResult } = useStatusAnnouncement();
+  const prevPairRef = useRef<{ readonly fromId: string; readonly toId: string }>({
+    fromId: effectiveFromId,
+    toId: effectiveToId,
+  });
+
+  useEffect(() => {
+    const prev = prevPairRef.current;
+    prevPairRef.current = { fromId: effectiveFromId, toId: effectiveToId };
+    if (prev.fromId === effectiveFromId && prev.toId === effectiveToId) {
+      return;
+    }
+    const heading =
+      `${presentation.headingPrefix}${presentation.highlight}${presentation.headingSuffix}`.trim();
+    const summary = presentation.subtitle ? `${heading}. ${presentation.subtitle}` : heading;
+    announceResult(summary);
+  }, [
+    effectiveFromId,
+    effectiveToId,
+    presentation.headingPrefix,
+    presentation.highlight,
+    presentation.headingSuffix,
+    presentation.subtitle,
+    announceResult,
+  ]);
 
   return (
     <section
       ref={resultSectionRef}
       className={joinClasses(cx(layoutStyles, 'place-map-box'), cx(kinshipStyles, 'kinship-result-section'))}
     >
+      <StatusAnnouncer message={resultAnnouncement} />
       <h2 className={cx(kinshipStyles, 'kinship-result-heading')}>
         {presentation.headingPrefix}
         <span className={cx(kinshipStyles, 'kinship-result-highlight')}>{presentation.highlight}</span>

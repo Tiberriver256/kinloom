@@ -1,6 +1,7 @@
 import type { Person } from '@kinloom/core';
 import type React from 'react';
 import { useEffect, useRef } from 'react';
+import { StatusAnnouncer, useStatusAnnouncement } from '../../components/StatusAnnouncer.js';
 import { scrollBehaviorForMotion } from '../../hooks/keyboardNav.js';
 import { useHorizontalScrollFade } from '../../hooks/useHorizontalScrollFade.js';
 import { cx, joinClasses } from '../../lib/cx.js';
@@ -45,9 +46,41 @@ export const KinshipSelectorCard: React.FC<KinshipSelectorCardProps> = ({
     filteredCount === 0
       ? `No relatives match “${trimmedFilter}”.`
       : `${filteredCount} ${filteredCount === 1 ? 'relative' : 'relatives'} matching “${trimmedFilter}”`;
+  const {
+    message: filterAnnouncement,
+    announce: announceFilter,
+    clear: clearFilterAnnouncement,
+  } = useStatusAnnouncement({
+    debounceMs: 250,
+  });
+  const prevStateRef = useRef<{
+    readonly showSearch: boolean;
+    readonly filter: string;
+    readonly count: number;
+  }>({ showSearch, filter: normalizedFilter, count: filteredCount });
+
+  useEffect(() => {
+    const prev = prevStateRef.current;
+    prevStateRef.current = { showSearch, filter: normalizedFilter, count: filteredCount };
+    if (prev.showSearch === showSearch && prev.filter === normalizedFilter && prev.count === filteredCount) {
+      return;
+    }
+    if (!showSearch) {
+      clearFilterAnnouncement();
+      return;
+    }
+    if (normalizedFilter) {
+      announceFilter(statusText);
+    } else if (prev.filter) {
+      announceFilter('Relative filter cleared.', { immediate: true });
+    } else {
+      clearFilterAnnouncement();
+    }
+  }, [showSearch, normalizedFilter, filteredCount, statusText, announceFilter, clearFilterAnnouncement]);
 
   return (
     <section className={cx(kinshipStyles, 'kinship-selector-card print-hide')}>
+      <StatusAnnouncer message={filterAnnouncement} />
       {showSearch && (
         <div id={filterPanelId} className={cx(kinshipStyles, 'kinship-search-row')}>
           <input
@@ -93,8 +126,6 @@ export const KinshipSelectorCard: React.FC<KinshipSelectorCardProps> = ({
       {showSearch && normalizedFilter && (
         <p
           className={cx(controlStyles, 'empty-ring-note')}
-          role="status"
-          aria-live="polite"
           style={{ margin: '6px 0 0', fontSize: 'var(--text-xs)' }}
         >
           {statusText}
