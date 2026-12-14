@@ -125,6 +125,53 @@ export const WikiConfigSchema = z.object({
     .default(15 * 1024 * 1024),
 });
 
+export const BOOK_SEQUENCING_STRATEGIES = ['legacy-sections', 'progenitor', 'hourglass'] as const;
+export const BookSequencingStrategySchema = z.enum(BOOK_SEQUENCING_STRATEGIES);
+
+export const BOOK_NUMBERING_MODES = ['sequential', 'ngsq-modified-register'] as const;
+export const BookNumberingModeSchema = z.enum(BOOK_NUMBERING_MODES);
+
+export const BookAnchorConfigSchema = z.object({
+  primaryPersonId: z.string().min(1).optional(),
+  partnerPersonId: z.string().min(1).optional(),
+});
+
+export const BookAlliedTrackConfigSchema = z.object({
+  id: z.string().min(1),
+  prefix: z
+    .string()
+    .min(1)
+    .regex(/^[A-Z][A-Z0-9]*-?$/, 'Track prefix must be uppercase alphanumeric with optional trailing dash'),
+  label: z.string().min(1),
+  subtitle: z.string().optional(),
+  rootPersonId: z.string().min(1).optional(),
+  branchId: z.string().min(1).optional(),
+  lineageGroups: z.array(z.string().min(1)).default([]),
+});
+
+export const BookAlliedLinesConfigSchema = z.object({
+  mode: z.enum(['auto', 'explicit']).default('auto'),
+  tracks: z.array(BookAlliedTrackConfigSchema).default([]),
+});
+
+export const BookVolumesConfigSchema = z.object({
+  targetPagesPortrait: z.number().int().min(40).max(800).optional(),
+  maxPagesPortrait: z.number().int().min(60).max(1000).optional(),
+  targetPagesLandscape: z.number().int().min(40).max(800).optional(),
+  maxPagesLandscape: z.number().int().min(60).max(1000).optional(),
+  minContinuationPages: z.number().int().min(10).max(400).optional(),
+});
+
+export const BookConfigSchema = z.object({
+  strategy: BookSequencingStrategySchema.optional(),
+  numbering: BookNumberingModeSchema.optional(),
+  ledgerPath: z.string().min(1).optional(),
+  anchor: BookAnchorConfigSchema.optional(),
+  modernQuickFinderPersonId: z.string().min(1).optional(),
+  alliedLines: BookAlliedLinesConfigSchema.optional(),
+  volumes: BookVolumesConfigSchema.optional(),
+});
+
 export const KinloomSiteConfigSchema = z.object({
   schemaVersion: z.literal(1).default(1),
   site: SiteMetadataSchema,
@@ -141,6 +188,7 @@ export const KinloomSiteConfigSchema = z.object({
   anchorYears: z.array(AnchorYearConfigSchema).optional(),
   privacy: PrivacyConfigSchema.prefault({}),
   wiki: WikiConfigSchema.optional(),
+  book: BookConfigSchema.optional(),
   tutorials: SiteTutorialsConfigSchema.optional(),
   pronunciations: z.record(z.string(), PronunciationSchema).optional(),
   plugins: z.array(z.string().min(1)).optional(),
@@ -158,6 +206,13 @@ export type MapDefaultsConfig = z.infer<typeof MapDefaultsConfigSchema>;
 export type AnchorYearConfig = z.infer<typeof AnchorYearConfigSchema>;
 export type PrivacyConfig = z.infer<typeof PrivacyConfigSchema>;
 export type WikiConfig = z.infer<typeof WikiConfigSchema>;
+export type BookSequencingStrategy = z.infer<typeof BookSequencingStrategySchema>;
+export type BookNumberingMode = z.infer<typeof BookNumberingModeSchema>;
+export type BookAnchorConfig = z.infer<typeof BookAnchorConfigSchema>;
+export type BookAlliedTrackConfig = z.infer<typeof BookAlliedTrackConfigSchema>;
+export type BookAlliedLinesConfig = z.infer<typeof BookAlliedLinesConfigSchema>;
+export type BookVolumesConfig = z.infer<typeof BookVolumesConfigSchema>;
+export type BookConfig = z.infer<typeof BookConfigSchema>;
 export type KinloomSiteConfig = z.infer<typeof KinloomSiteConfigSchema>;
 export type KinloomSiteConfigInput = z.input<typeof KinloomSiteConfigSchema>;
 

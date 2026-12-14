@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import type { BookLedgerV2 } from './bookLedger.js';
 
 export const BOOK_IR_SCHEMA_VERSION = '2.1.0' as const;
 export const BOOK_TYPST_ENGINE_VERSION = '2.3.0' as const;
@@ -415,6 +416,9 @@ export interface BookIrKinLink {
   readonly isLiving?: boolean | undefined;
   readonly coParentLabel?: string | undefined;
   readonly inScope: boolean;
+  readonly registerNumber?: string | undefined;
+  readonly volumeNumber?: number | undefined;
+  readonly continuedFromCitation?: string | undefined;
 }
 
 export interface BookIrDescentStep {
@@ -571,9 +575,55 @@ export interface BookIrIndexTarget {
   readonly mentioningPersonIds: readonly string[];
 }
 
+export interface BookIrQuickFinderEntry {
+  readonly personId: string;
+  readonly displayName: string;
+  readonly relationLabel: string;
+  readonly lifespan?: string | undefined;
+  readonly registerNumber: string;
+  readonly volumeNumber: number;
+  readonly isLiving?: boolean | undefined;
+}
+
+export interface BookIrQuickFinderGroup {
+  readonly heading: string;
+  readonly entries: readonly BookIrQuickFinderEntry[];
+}
+
+export interface BookIrQuickFinder {
+  readonly heading: string;
+  readonly subtitle: string;
+  readonly focalCoupleLabel: string;
+  readonly focalPersonId: string;
+  readonly partnerPersonId?: string | undefined;
+  readonly groups: readonly BookIrQuickFinderGroup[];
+}
+
+export interface BookIrErratumEntry {
+  readonly personId: string;
+  readonly displayName: string;
+  readonly registerNumber: string;
+  readonly priorVolumeNumber: number;
+  readonly priorEditionYear: number;
+  readonly changes: readonly string[];
+}
+
 export interface BookIrPersonDossier {
   readonly id: string;
   readonly dossierNumber?: number | undefined;
+  /** Canonical NGSQ Modified Register number (for example "1", "1a", "A-4", "45.1", "R-A1", "U-1"). */
+  readonly registerNumber?: string | undefined;
+  /** Distinguishes full biographical dossiers from compact Tier 2 inline living family units. */
+  readonly entryKind?: 'full_dossier' | 'living_minimal' | undefined;
+  /** True when this dossier renders immediately after its partner's entry (for example #1a or #5a). */
+  readonly isInlinePartner?: boolean | undefined;
+  readonly partnerOfPersonId?: string | undefined;
+  /** Format-independent continuation bridge (for example "Continued from Vol. II, no. 33"). */
+  readonly continuationCitation?: string | undefined;
+  readonly continuationCategory?: 'completion' | 'carry_forward' | 'new_generation' | 'errata' | undefined;
+  readonly errataNotes?: readonly string[] | undefined;
+  /** Optional NEHGS backward pre-progenitor generation superscript (for example "A", "B", "C"). */
+  readonly preProgenitorSuperscript?: string | undefined;
   readonly generationNumber?: number | undefined;
   readonly generationRoman?: string | undefined;
   readonly displayName: string;
@@ -636,6 +686,19 @@ export interface BookIrChapter {
   readonly title: string;
   readonly subtitle?: string | undefined;
   readonly yearSpan?: string | undefined;
+  readonly sectionKind?:
+    | 'ancestral'
+    | 'descendant'
+    | 'unplaced'
+    | 'continuation_completions'
+    | 'continuation_carry_forward'
+    | 'continuation_new_generations'
+    | 'continuation_errata'
+    | 'legacy'
+    | undefined;
+  readonly trackPrefix?: string | undefined;
+  readonly registerRangeLabel?: string | undefined;
+  readonly errataEntries?: readonly BookIrErratumEntry[] | undefined;
   readonly people: readonly BookIrPersonDossier[];
 }
 
@@ -663,6 +726,10 @@ export interface BookIrVolume {
   readonly volumeTitle: string;
   readonly yearSpan: string;
   readonly personRangeLabel: string;
+  readonly registerRangeLabel?: string | undefined;
+  readonly quickFinder?: BookIrQuickFinder | undefined;
+  readonly isContinuationVolume?: boolean | undefined;
+  readonly continuationFromYear?: number | undefined;
   readonly chapters: readonly BookIrChapter[];
   readonly photoPlates: readonly BookIrMediaItem[];
   readonly galleryPlates?: readonly BookIrExhibitionPlateCard[] | undefined;
@@ -684,6 +751,10 @@ export interface BookIntermediateRepresentation {
   readonly familyName: string;
   readonly dedication?: string | undefined;
   readonly edition: 'public' | 'private';
+  readonly sequencingStrategy?: 'legacy-sections' | 'progenitor' | 'hourglass' | undefined;
+  readonly numberingSystem?: 'sequential' | 'ngsq-modified-register' | undefined;
+  readonly quickFinder?: BookIrQuickFinder | undefined;
+  readonly ledger?: BookLedgerV2 | undefined;
   readonly editionLabel?: string | undefined;
   readonly editionYear?: string | undefined;
   readonly compiledDateLabel?: string | undefined;

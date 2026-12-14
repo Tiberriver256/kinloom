@@ -5,6 +5,7 @@ import {
   type BookIrKinLink,
   type BookIrNarrativeBlock,
   type BookIrStubSegment,
+  formatVolumeRoman,
   renderKinloomMarkPaths,
 } from '@kinloom/core';
 import { pluralize } from './bookFormatting.js';
@@ -715,6 +716,37 @@ ${tierItems}
     });
   }
 
+  // 3b. Front-Matter Modern Family Quick Finder (when present)
+  if (ir.quickFinder) {
+    const qf = ir.quickFinder;
+    const groupSections = qf.groups
+      .map((grp) => {
+        const rows = grp.entries
+          .map((e) => {
+            const regText = e.registerNumber.startsWith('under ') ? e.registerNumber : `#${e.registerNumber}`;
+            const volReg = `Vol. ${formatVolumeRoman(e.volumeNumber)} · ${regText}`;
+            const target = personTargetById.get(e.personId);
+            const nameCell = target
+              ? `<a href="${escapeXml(target.href)}"><strong>${escapeXml(e.displayName)}</strong></a>`
+              : `<strong>${escapeXml(e.displayName)}</strong>`;
+            const lifeCell = e.lifespan ? ` <span class="mono">(${escapeXml(e.lifespan)})</span>` : '';
+            return `<tr><td>${nameCell}${lifeCell}</td><td>${escapeXml(e.relationLabel)}</td><td class="mono">${escapeXml(volReg)}</td></tr>`;
+          })
+          .join('\n');
+        return `  <h2>${escapeXml(grp.heading)}</h2>\n  <table><thead><tr><th scope="col">Relative</th><th scope="col">Relation</th><th scope="col">Vol. &amp; Register</th></tr></thead><tbody>\n${rows}\n  </tbody></table>`;
+      })
+      .join('\n');
+    chapters.push({
+      id: 'ch-quick-finder',
+      href: 'quick-finder.xhtml',
+      title: qf.heading,
+      xhtml: wrapXhtml(
+        qf.heading,
+        `<section class="quick-finder">\n  <h1>${escapeXml(qf.heading)}</h1>\n  <p class="section-sub">${escapeXml(qf.subtitle)}</p>\n${groupSections}\n</section>`
+      ),
+    });
+  }
+
   // 4. Family Overview & Synoptic Timeline SVG
   const timelineSvg = ir.overview?.timelineSvgByTrim['quarto-8.5x11'] ?? '';
   const overviewMilestones = ir.overview?.milestonesByTrim['quarto-8.5x11'] ?? [];
@@ -790,7 +822,8 @@ ${tierItems}
         .map(
           (p) =>
             `    <li><a href="#${escapeXml(safeXmlId('person', p.id))}">${escapeXml(
-              (p.dossierNumber ? `${p.dossierNumber}. ` : '') + p.displayName
+              (p.registerNumber ? `#${p.registerNumber} ` : p.dossierNumber ? `${p.dossierNumber}. ` : '') +
+                p.displayName
             )}</a> <span class="mono">(${styleCircaXhtml(escapeXml(p.lifespan))})</span></li>`
         )
         .join('\n');
@@ -807,18 +840,83 @@ ${tierItems}
       ].filter(Boolean);
 
       const currentChHref = `ch-${String(chapterCounter).padStart(3, '0')}.xhtml`;
+      if (chapter.errataEntries && chapter.errataEntries.length > 0) {
+        const errRows = chapter.errataEntries
+          .map(
+            (e) =>
+              `<tr><td class="mono">#${escapeXml(e.registerNumber)}</td><td>Vol. ${escapeXml(formatVolumeRoman(e.priorVolumeNumber))} (${e.priorEditionYear})</td><td><strong>${escapeXml(e.displayName)}</strong></td><td>${escapeXml(e.changes.join('; '))}</td></tr>`
+          )
+          .join('\n');
+        bodyParts.push(
+          `<section class="errata-section"><h2>Additions &amp; Corrections</h2><table><thead><tr><th scope="col">Reg. No.</th><th scope="col">Prior Edition</th><th scope="col">Individual</th><th scope="col">Correction</th></tr></thead><tbody>\n${errRows}\n</tbody></table></section>`
+        );
+      }
       for (const person of chapter.people) {
         const anchorId = safeXmlId('person', person.id);
-        const numPrefix = person.dossierNumber ? `${person.dossierNumber}. ` : '';
-        const genPrefix = person.generationRoman ? `Generation ${person.generationRoman} · ` : '';
+        const numPrefix = person.registerNumber
+          ? `#${person.registerNumber} `
+          : person.dossierNumber
+            ? `${person.dossierNumber}. `
+            : '';
+
+        if (person.entryKind === 'living_minimal') {
+          const spouses = person.kinship?.spouses ?? [];
+          const children = person.kinship?.children ?? [];
+          const spouseHtml =
+            spouses.length > 0
+              ? `<p class="living-line"><strong>${spouses.length === 1 ? 'Spouse' : 'Spouses'}:</strong> ${spouses
+                  .map((s) => {
+                    const span = s.lifespan ? ` (${escapeXml(s.lifespan)})` : '';
+                    const reg = s.registerNumber ? ` (#${escapeXml(s.registerNumber)})` : '';
+                    return `${escapeXml(s.displayName)}${span}${reg}`;
+                  })
+                  .join('; ')}</p>`
+              : '';
+          const childHtml =
+            children.length > 0
+              ? `<p class="living-line"><strong>${children.length === 1 ? 'Child' : 'Children'}:</strong> ${children
+                  .map((c, ci) => {
+                    const num = c.numeral ?? `${ci + 1}.`;
+                    const span = c.lifespan ? ` (${escapeXml(c.lifespan)})` : '';
+                    const reg = c.registerNumber ? ` [#${escapeXml(c.registerNumber)}]` : '';
+                    return `<em>${escapeXml(num)}</em> ${escapeXml(c.displayName)}${span}${reg}`;
+                  })
+                  .join('; ')}</p>`
+              : '';
+          const contHtml = person.continuationCitation
+            ? `<p class="continuation-callout"><em>${escapeXml(person.continuationCitation)}</em></p>`
+            : '';
+          bodyParts.push(
+            `<article class="living-unit" id="${escapeXml(anchorId)}">\n  <h2>${escapeXml(numPrefix + person.displayName)} <span class="mono">(${escapeXml(person.lifespan)})</span></h2>\n  ${contHtml}\n  ${spouseHtml}\n  ${childHtml}\n</article>`
+          );
+          continue;
+        }
+
+        const genPrefix = person.preProgenitorSuperscript
+          ? `Pre-Progenitor Gen. ${person.preProgenitorSuperscript} · `
+          : person.generationRoman
+            ? `Generation ${person.generationRoman} · `
+            : '';
         const dossierFullHref = `${currentChHref}#${anchorId}`;
-        const dossierShortLabel = person.dossierNumber
-          ? `§${person.dossierNumber} ${person.displayName}`
-          : person.displayName;
+        const dossierShortLabel = person.registerNumber
+          ? `#${person.registerNumber} ${person.displayName}`
+          : person.dossierNumber
+            ? `§${person.dossierNumber} ${person.displayName}`
+            : person.displayName;
 
         bodyParts.push(`<article class="dossier" id="${escapeXml(anchorId)}">`);
         bodyParts.push(`  <h2>${escapeXml(numPrefix + person.displayName)}</h2>`);
         bodyParts.push(`  <p class="lifespan">${escapeXml(genPrefix + person.lifespan)}</p>`);
+        if (person.continuationCitation) {
+          bodyParts.push(
+            `  <p class="continuation-callout"><em>${escapeXml(person.continuationCitation)}</em></p>`
+          );
+        }
+        if (person.errataNotes && person.errataNotes.length > 0) {
+          bodyParts.push(
+            `  <p class="errata-note"><em>Archival update: ${escapeXml(person.errataNotes.join('; '))}.</em></p>`
+          );
+        }
 
         const portraitHref = registerRasterImage(person.portraitFile);
         if (portraitHref) {

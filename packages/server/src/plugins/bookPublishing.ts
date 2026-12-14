@@ -89,6 +89,24 @@ export {
   parseTypstLayoutProbes,
 } from './bookPublishing/layoutLinter.js';
 export {
+  buildModernFamilyQuickFinder,
+  finalizeBookLedgerWithVolumes,
+  formatRegisterRangeLabel,
+  type NgsqListedMemberRecord,
+  type NgsqSectionKind,
+  type NgsqSequencedEntry,
+  type NgsqSequencedSection,
+  type NgsqSequencingInput,
+  type NgsqSequencingResult,
+  type NgsqStrategy,
+  type PackableSection,
+  type PackableSectionEntry,
+  type PackedBalancedVolume,
+  type PackedVolumeSectionSlice,
+  packSectionsIntoBalancedVolumes,
+  sequenceNgsqBook,
+} from './bookPublishing/ngsqSequencer.js';
+export {
   CLOUDFLARE_BROWSER_BINDING_PDF_ENDPOINT,
   CLOUDFLARE_BROWSER_QUICK_ACTION_MIN_COMPATIBILITY_DATE,
   type CloudflareBrowserBinding,

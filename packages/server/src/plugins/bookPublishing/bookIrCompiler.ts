@@ -23,9 +23,13 @@ import {
   type BookIrPedigreePlate,
   type BookIrPersonDossier,
   type BookIrPreface,
+  type BookIrQuickFinder,
   type BookIrStubContext,
   type BookIrStubSegment,
   type BookIrVolume,
+  type BookLedgerV2,
+  type BookNumberingMode,
+  type BookSequencingStrategy,
   computeBookContentHash,
   formatDeceasedLifespan,
   type KinloomSiteConfig,
@@ -79,6 +83,16 @@ import {
   renderBookTimelineSvg,
 } from './bookPlates.js';
 import { resolveOverviewMilestoneCount } from './bookTimelineSvg.js';
+import {
+  buildModernFamilyQuickFinder,
+  finalizeBookLedgerWithVolumes,
+  formatRegisterRangeLabel,
+  type NgsqSequencedEntry,
+  type NgsqSequencingResult,
+  type PackableSection,
+  packSectionsIntoBalancedVolumes,
+  sequenceNgsqBook,
+} from './ngsqSequencer.js';
 import { runBookPrivacyGate } from './privacyGate.js';
 import type { BookEdition, BookTrimPresetId } from './types.js';
 import { sortPeopleOldestToYoungest } from './volumePlanner.js';
@@ -102,6 +116,20 @@ export interface CompileBookIrOptions {
   readonly targetPagesPerVolume?: number | undefined;
   /** Hard ceiling before starting a new volume (single giant biographies are never truncated). Default: 400. */
   readonly maxPagesPerVolume?: number | undefined;
+  /** Sequencing strategy override (`legacy-sections`, `progenitor`, or `hourglass`). */
+  readonly strategy?: BookSequencingStrategy | undefined;
+  /** Numbering mode override (`sequential` or `ngsq-modified-register`). */
+  readonly numbering?: BookNumberingMode | undefined;
+  /** Prior frozen v2 book-ledger.json for 60-year continuation builds or zero-renumber reprints. */
+  readonly priorLedger?: BookLedgerV2 | undefined;
+  /** When true (default when priorLedger has frozen volumes), emit a Continuation Volume instead of full reprint. */
+  readonly continuationMode?: boolean | undefined;
+  /** Optional old-ID -> canonical-ID alias table merged into the ledger. */
+  readonly aliases?: Readonly<Record<string, string>> | undefined;
+  /** Optional focal person ID override for the Volume I 2-Page Modern Family Quick Finder. */
+  readonly modernQuickFinderPersonId?: string | undefined;
+  /** Minimum tail pages before greedy volume packer rebalances split boundaries. */
+  readonly minContinuationPages?: number | undefined;
 }
 
 const DEFAULT_TARGET_VOLUME_PAGES = 320;
@@ -1276,6 +1304,30 @@ export async function compileBookIr(params: {
     return formatDeceasedLifespan(rel).replace('Dates unknown', '');
   };
 
+  const sequencingStrategy: BookSequencingStrategy =
+    opts.strategy ?? params.siteConfig.book?.strategy ?? 'legacy-sections';
+  const numberingSystem: BookNumberingMode =
+    opts.numbering ??
+    params.siteConfig.book?.numbering ??
+    (sequencingStrategy === 'legacy-sections' ? 'sequential' : 'ngsq-modified-register');
+  const ngsqResult: NgsqSequencingResult | undefined =
+    sequencingStrategy === 'progenitor' || sequencingStrategy === 'hourglass'
+      ? sequenceNgsqBook({
+          people: scopedAllPeople,
+          kinship: redacted.kinship,
+          events: redacted.events,
+          siteConfig: params.siteConfig,
+          edition,
+          editionYear: referenceYear,
+          strategy: sequencingStrategy,
+          rootPersonId: opts.rootPersonId,
+          priorLedger: opts.priorLedger,
+          continuationMode: opts.continuationMode,
+          aliases: opts.aliases,
+          sortYears: scopedSortYears,
+        })
+      : undefined;
+
   const buildMinimalKinLink = (
     rel: Person,
     extra?: {
@@ -1286,7 +1338,9 @@ export async function compileBookIr(params: {
     }
   ): BookIrKinLink => {
     const rLife = formatMinimalRelativeLifespan(rel);
+    const regNum = ngsqResult?.registerByPersonId.get(rel.id);
     if (rel.is_living) {
+      const hasInlineLivingUnit = ngsqResult?.statusByPersonId.get(rel.id) === 'living_minimal';
       return {
         personId: rel.id,
         displayName: cleanPersonDisplayName(rel.full_name),
@@ -1296,7 +1350,8 @@ export async function compileBookIr(params: {
         isAdoptive: extra?.isAdoptive,
         isLiving: true,
         ...(extra?.coParentLabel ? { coParentLabel: extra.coParentLabel } : {}),
-        inScope: false,
+        ...(regNum ? { registerNumber: regNum } : {}),
+        inScope: hasInlineLivingUnit,
       };
     }
     return {
@@ -1307,6 +1362,7 @@ export async function compileBookIr(params: {
       numeral: extra?.numeral,
       isAdoptive: extra?.isAdoptive,
       ...(extra?.coParentLabel ? { coParentLabel: extra.coParentLabel } : {}),
+      ...(regNum ? { registerNumber: regNum } : {}),
       inScope: scopedPersonIds.has(rel.id),
     };
   };
@@ -1567,15 +1623,110 @@ export async function compileBookIr(params: {
     }
   };
 
-  const chapterGroups = groupScopedPeopleIntoChapters(scopedPeople, params.siteConfig, familyName);
+  const buildCompactLivingUnitDossier = (entry: NgsqSequencedEntry): BookIrPersonDossier => {
+    const person = entry.person;
+    const cleanName = cleanPersonDisplayName(person.full_name);
+    const birthYear =
+      typeof person.birth_year === 'number' && Number.isFinite(person.birth_year)
+        ? person.birth_year
+        : extractEdtfYear(person.birth_edtf);
+    const lifespan = birthYear !== null ? `b. ${birthYear}` : 'Living';
+    const genNum = entry.generation;
+    const genRoman = genNum > 0 ? toRomanUpper(genNum) : undefined;
+    const lpParents = parentsOf.get(person.id) ?? [];
+    const lpSpouses = spousesOf.get(person.id) ?? [];
+    const lpChildren = (childrenOf.get(person.id) ?? []).toSorted((a, b) =>
+      comparePeopleChronologically(a, b, scopedSortYears)
+    );
+    const idxName = buildPersonIndexName(person, lifespan, hasHomonym(person));
+    recordPersonIndexMention(idxName, person.id, true);
+    return {
+      id: person.id,
+      dossierNumber: globalDossierNum,
+      registerNumber: entry.registerNumber,
+      entryKind: 'living_minimal',
+      isInlinePartner: entry.isInlinePartner,
+      ...(entry.partnerOfPersonId ? { partnerOfPersonId: entry.partnerOfPersonId } : {}),
+      ...(entry.continuationCitation ? { continuationCitation: entry.continuationCitation } : {}),
+      ...(entry.continuationCategory ? { continuationCategory: entry.continuationCategory } : {}),
+      generationNumber: genNum,
+      ...(genRoman ? { generationRoman: genRoman } : {}),
+      displayName: cleanName,
+      sortName: cleanName,
+      indexName: idxName,
+      lifespan,
+      birthYear,
+      deathYear: null,
+      parentNames: lpParents.map((p) => cleanPersonDisplayName(p.full_name)),
+      spouseNames: lpSpouses.map((s) => cleanPersonDisplayName(s.full_name)),
+      childNames: lpChildren.map((c) => cleanPersonDisplayName(c.full_name)),
+      kinship: {
+        parents: lpParents.map((p) => buildMinimalKinLink(p)),
+        spouses: lpSpouses.map((s) => buildMinimalKinLink(s, { marriageDateLabel: undefined })),
+        children: lpChildren.map((c, ci) => buildMinimalKinLink(c, { numeral: `${toRomanLower(ci + 1)}.` })),
+      },
+      biographyParagraphs: [],
+      events: [],
+      media: [],
+      citationIndices: [],
+      estimatedLines: 8,
+    };
+  };
+
+  interface EffectiveChapterGroup {
+    readonly id: string;
+    readonly title: string;
+    readonly subtitle: string;
+    readonly sectionKind?: BookIrChapter['sectionKind'] | undefined;
+    readonly trackPrefix?: string | undefined;
+    readonly errataEntries?: BookIrChapter['errataEntries'] | undefined;
+    readonly entries: readonly (
+      | { readonly kind: 'legacy'; readonly person: Person }
+      | { readonly kind: 'ngsq'; readonly entry: NgsqSequencedEntry }
+    )[];
+  }
+
+  const chapterGroups: readonly EffectiveChapterGroup[] = ngsqResult
+    ? ngsqResult.sections.map((sec) => ({
+        id: sec.id,
+        title: sec.title,
+        subtitle: sec.subtitle,
+        sectionKind: sec.sectionKind,
+        trackPrefix: sec.trackPrefix,
+        errataEntries: sec.errataEntries,
+        entries: sec.entries.map((entry) => ({ kind: 'ngsq' as const, entry })),
+      }))
+    : groupScopedPeopleIntoChapters(scopedPeople, params.siteConfig, familyName).map((g) => ({
+        id: g.id,
+        title: g.title,
+        subtitle: g.subtitle,
+        sectionKind: 'legacy' as const,
+        entries: g.people.map((person) => ({ kind: 'legacy' as const, person })),
+      }));
+
+  const clusterIdByPersonId = new Map<string, string>();
+  if (ngsqResult) {
+    for (const sec of ngsqResult.sections) {
+      for (const e of sec.entries) {
+        clusterIdByPersonId.set(e.canonicalId, e.clusterId);
+      }
+    }
+  }
 
   const chapters: BookIrChapter[] = chapterGroups.map((group, chIdx) => {
-    const dossiers: BookIrPersonDossier[] = group.people.map((person) => {
+    const dossiers: BookIrPersonDossier[] = group.entries.map((wrapped) => {
       globalDossierNum += 1;
+      const ngsqEntry = wrapped.kind === 'ngsq' ? wrapped.entry : undefined;
+      if (ngsqEntry?.entryKind === 'living_minimal') {
+        return buildCompactLivingUnitDossier(ngsqEntry);
+      }
+      const person = wrapped.kind === 'ngsq' ? wrapped.entry.person : wrapped.person;
       const cleanName = cleanPersonDisplayName(person.full_name);
       const lifespan = formatDeceasedLifespan(person);
-      const genNum = generationalModel.displayGenerationByPersonId.get(person.id) ?? 1;
-      const genRoman = toRomanUpper(genNum);
+      const genNum = ngsqEntry
+        ? ngsqEntry.generation
+        : (generationalModel.displayGenerationByPersonId.get(person.id) ?? 1);
+      const genRoman = genNum > 0 ? toRomanUpper(genNum) : undefined;
       const personEvents = eventsByPersonId.get(person.id) ?? [];
       const primaryPersonMedia = primaryMediaByPersonId.get(person.id) ?? [];
       const allLinkedPersonMedia = allLinkedMediaByPersonId.get(person.id) ?? [];
@@ -2796,7 +2947,7 @@ export async function compileBookIr(params: {
 
       const lineageContext = buildDossierLineageContext({
         person,
-        genRoman,
+        genRoman: genRoman ?? ngsqEntry?.preProgenitorSuperscript ?? 'I',
         familyName,
         hasPortrait: Boolean(cameoMedia),
         includeLiving,
@@ -2861,8 +3012,26 @@ export async function compileBookIr(params: {
       return {
         id: person.id,
         dossierNumber: globalDossierNum,
+        ...(ngsqEntry
+          ? {
+              registerNumber: ngsqEntry.registerNumber,
+              entryKind: ngsqEntry.entryKind,
+              isInlinePartner: ngsqEntry.isInlinePartner,
+              ...(ngsqEntry.partnerOfPersonId ? { partnerOfPersonId: ngsqEntry.partnerOfPersonId } : {}),
+              ...(ngsqEntry.continuationCitation
+                ? { continuationCitation: ngsqEntry.continuationCitation }
+                : {}),
+              ...(ngsqEntry.continuationCategory
+                ? { continuationCategory: ngsqEntry.continuationCategory }
+                : {}),
+              ...(ngsqEntry.errataNotes ? { errataNotes: ngsqEntry.errataNotes } : {}),
+              ...(ngsqEntry.preProgenitorSuperscript
+                ? { preProgenitorSuperscript: ngsqEntry.preProgenitorSuperscript }
+                : {}),
+            }
+          : {}),
         generationNumber: genNum,
-        generationRoman: genRoman,
+        ...(genRoman ? { generationRoman: genRoman } : {}),
         displayName: cleanName,
         sortName: cleanName,
         indexName: idxName,
@@ -2914,6 +3083,7 @@ export async function compileBookIr(params: {
       };
     });
 
+    const chapterRegRange = formatRegisterRangeLabel(dossiers.map((d) => d.registerNumber));
     return {
       id: group.id,
       number: chIdx + 1,
@@ -2921,6 +3091,12 @@ export async function compileBookIr(params: {
       title: group.title,
       subtitle: group.subtitle,
       yearSpan: formatYearSpan(dossiers),
+      ...(group.sectionKind ? { sectionKind: group.sectionKind } : {}),
+      ...(group.trackPrefix !== undefined ? { trackPrefix: group.trackPrefix } : {}),
+      ...(chapterRegRange ? { registerRangeLabel: chapterRegRange } : {}),
+      ...(group.errataEntries && group.errataEntries.length > 0
+        ? { errataEntries: group.errataEntries }
+        : {}),
       people: dossiers,
     };
   });
@@ -3148,7 +3324,7 @@ export async function compileBookIr(params: {
     (params.siteConfig.branches ?? []).map((b) => [b.id.toLowerCase(), b.label])
   );
   const livingLedger: readonly BookIrLivingRelativeEntry[] | undefined =
-    includeLiving && livingScopedPeople.length > 0
+    !ngsqResult && includeLiving && livingScopedPeople.length > 0
       ? livingScopedPeople
           .map((lp) => {
             const genNum = generationalModel.displayGenerationByPersonId.get(lp.id);
@@ -3484,20 +3660,173 @@ export async function compileBookIr(params: {
     };
   });
 
-  const volumes = partitionChaptersIntoVolumes({
-    chapters,
-    photoPlates: allPhotoPlatesBackwardCompat,
-    galleryPlates,
-    livingLedger,
-    baseTitle: title,
-    targetPagesPerVolume: opts.targetPagesPerVolume ?? DEFAULT_TARGET_VOLUME_PAGES,
-    maxPagesPerVolume: opts.maxPagesPerVolume ?? DEFAULT_MAX_VOLUME_PAGES,
-    spousePairs,
-    buildVolumeVisuals: (volIds, isFinalVol) =>
-      volIds.size === scopedPersonIds.size && isFinalVol
-        ? fullScopeVisuals
-        : buildVisualsForScope(volIds, isFinalVol),
-  });
+  const targetVolPages =
+    opts.targetPagesPerVolume ??
+    params.siteConfig.book?.volumes?.targetPagesPortrait ??
+    DEFAULT_TARGET_VOLUME_PAGES;
+  const maxVolPages =
+    opts.maxPagesPerVolume ?? params.siteConfig.book?.volumes?.maxPagesPortrait ?? DEFAULT_MAX_VOLUME_PAGES;
+  const minTailVolPages = opts.minContinuationPages ?? params.siteConfig.book?.volumes?.minContinuationPages;
+
+  let volumes: readonly BookIrVolume[];
+  let compiledLedger: BookLedgerV2 | undefined;
+  let quickFinder: BookIrQuickFinder | undefined;
+
+  if (ngsqResult) {
+    interface PackableDossierEntry {
+      readonly id: string;
+      readonly clusterId: string;
+      readonly estimatedLines: number;
+      readonly dossier: BookIrPersonDossier;
+    }
+
+    const packableSections: PackableSection<PackableDossierEntry>[] = chapters.map((ch) => ({
+      id: ch.id,
+      title: ch.title,
+      subtitle: ch.subtitle ?? 'Biographical dossiers and archival records',
+      sectionKind: ch.sectionKind && ch.sectionKind !== 'legacy' ? ch.sectionKind : ('descendant' as const),
+      trackPrefix: ch.trackPrefix ?? '',
+      entries: ch.people.map((d) => ({
+        id: d.id,
+        clusterId: clusterIdByPersonId.get(d.id) ?? `single:${d.id}`,
+        estimatedLines: d.estimatedLines,
+        dossier: d,
+      })),
+      ...(ch.errataEntries ? { errataEntries: ch.errataEntries } : {}),
+    }));
+
+    const packed = packSectionsIntoBalancedVolumes({
+      sections: packableSections,
+      targetPagesPerVolume: targetVolPages,
+      maxPagesPerVolume: maxVolPages,
+      minTailPages: minTailVolPages,
+      startingVolumeNumber: ngsqResult.nextVolumeNumberStart,
+    });
+
+    compiledLedger = finalizeBookLedgerWithVolumes({
+      sequencing: ngsqResult,
+      packedVolumes: packed,
+    });
+
+    const volumeByPersonId = new Map<string, number>();
+    for (const [pid, entry] of Object.entries(compiledLedger.people)) {
+      const firstApp = entry.appearances[0];
+      if (firstApp) {
+        volumeByPersonId.set(pid, firstApp.volumeNumber);
+      }
+    }
+
+    const quickFinderFocalId =
+      opts.modernQuickFinderPersonId ??
+      params.siteConfig.book?.modernQuickFinderPersonId ??
+      ngsqResult.focalAnchor?.primaryId;
+    if (!ngsqResult.isContinuation && quickFinderFocalId) {
+      quickFinder =
+        buildModernFamilyQuickFinder({
+          focalPersonId: quickFinderFocalId,
+          partnerPersonId:
+            quickFinderFocalId === ngsqResult.focalAnchor?.primaryId
+              ? ngsqResult.focalAnchor.partnerId
+              : undefined,
+          peopleById: personById,
+          parentsOf,
+          spousesOf,
+          childrenOf,
+          registerByPersonId: ngsqResult.registerByPersonId,
+          listedUnderByPersonId: ngsqResult.listedUnderByPersonId,
+          volumeByPersonId,
+          edition,
+        }) ?? undefined;
+    }
+
+    const totalSetVolumes = ngsqResult.isContinuation ? compiledLedger.frozenVolumes.length : packed.length;
+    const platesPerVol =
+      packed.length > 0 ? Math.ceil(allPhotoPlatesBackwardCompat.length / packed.length) : 0;
+    const galleryPerVol = packed.length > 0 ? Math.ceil(galleryPlates.length / packed.length) : 0;
+
+    volumes = packed.map((vol, idx) => {
+      let volDossierCounter = 0;
+      const volChapters: BookIrChapter[] = vol.sections.map((slice, cIdx) => {
+        const numberedPeople = slice.entries.map((entry) => {
+          volDossierCounter += 1;
+          return {
+            ...entry.dossier,
+            dossierNumber: volDossierCounter,
+          };
+        });
+        const regRange = formatRegisterRangeLabel(numberedPeople.map((p) => p.registerNumber));
+        return {
+          id: slice.id,
+          number: cIdx + 1,
+          romanNumeral: toRomanUpper(cIdx + 1),
+          title: slice.title,
+          subtitle: slice.subtitle,
+          yearSpan: formatYearSpan(numberedPeople),
+          sectionKind: slice.sectionKind,
+          trackPrefix: slice.trackPrefix,
+          ...(regRange ? { registerRangeLabel: regRange } : {}),
+          ...(slice.errataEntries ? { errataEntries: slice.errataEntries } : {}),
+          people: numberedPeople,
+        };
+      });
+
+      const allPeople = volChapters.flatMap((ch) => ch.people);
+      const volPeopleIds = new Set(allPeople.map((p) => p.id));
+      const volPlates = allPhotoPlatesBackwardCompat.slice(idx * platesPerVol, (idx + 1) * platesPerVol);
+      const volGallery = galleryPlates.slice(idx * galleryPerVol, (idx + 1) * galleryPerVol);
+      const isFinalVol = idx === packed.length - 1;
+      const visuals =
+        volPeopleIds.size === scopedPersonIds.size && isFinalVol && !ngsqResult.isContinuation
+          ? fullScopeVisuals
+          : buildVisualsForScope(volPeopleIds, false);
+      const volRegRange = formatRegisterRangeLabel(allPeople.map((p) => p.registerNumber));
+      const volumeTitle = ngsqResult.isContinuation
+        ? `${title} — Volume ${toRomanUpper(vol.volumeNumber)} (${editionYear} Continuation)`
+        : totalSetVolumes === 1
+          ? title
+          : `${title} — Volume ${toRomanUpper(vol.volumeNumber)} of ${toRomanUpper(totalSetVolumes)}`;
+
+      return {
+        volumeNumber: vol.volumeNumber,
+        totalVolumes: totalSetVolumes,
+        volumeTitle,
+        yearSpan: formatYearSpan(allPeople),
+        personRangeLabel: formatPersonRange(allPeople),
+        ...(volRegRange ? { registerRangeLabel: volRegRange } : {}),
+        ...(vol.volumeNumber === 1 && quickFinder ? { quickFinder } : {}),
+        ...(ngsqResult.isContinuation
+          ? {
+              isContinuationVolume: true,
+              continuationFromYear: ngsqResult.continuationFromYear,
+            }
+          : {}),
+        chapters: volChapters,
+        photoPlates: volPlates,
+        galleryPlates: volGallery,
+        timelineSvgByTrim: visuals.timelineSvgByTrim,
+        pedigreePlatesByTrim: visuals.pedigreePlatesByTrim,
+        migrationAtlasByTrim: visuals.migrationAtlasByTrim,
+        indexEntries: visuals.indexEntries,
+        estimatedPages: vol.estimatedPages,
+        personCount: allPeople.length,
+      };
+    });
+  } else {
+    volumes = partitionChaptersIntoVolumes({
+      chapters,
+      photoPlates: allPhotoPlatesBackwardCompat,
+      galleryPlates,
+      livingLedger,
+      baseTitle: title,
+      targetPagesPerVolume: targetVolPages,
+      maxPagesPerVolume: maxVolPages,
+      spousePairs,
+      buildVolumeVisuals: (volIds, isFinalVol) =>
+        volIds.size === scopedPersonIds.size && isFinalVol
+          ? fullScopeVisuals
+          : buildVisualsForScope(volIds, isFinalVol),
+    });
+  }
 
   const editorialSummary = `This hardcover archival monograph preserves ${pluralize(scopedPeople.length, 'documented life', 'documented lives')} across ${pluralize(totalGenerations, 'generation')} of the ${familyName} lineage (${spanEarliest}–${latestYear}), uniting structured biographical dossiers, exhibition photographic plates, an archival migration atlas, and archival documentary provenance endnotes.`;
 
@@ -3510,6 +3839,10 @@ export async function compileBookIr(params: {
     familyName,
     dedication: redacted.dedication || opts.dedication,
     edition,
+    sequencingStrategy,
+    numberingSystem,
+    ...(quickFinder ? { quickFinder } : {}),
+    ...(compiledLedger ? { ledger: compiledLedger } : {}),
     editionLabel:
       edition === 'public' ? 'Public Archival Edition (Living Redacted)' : 'Private Family Edition',
     editionYear,

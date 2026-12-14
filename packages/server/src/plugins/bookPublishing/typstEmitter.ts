@@ -2,6 +2,7 @@ import {
   type BookIntermediateRepresentation,
   type BookIrChapter,
   type BookIrCropInsets,
+  type BookIrErratumEntry,
   type BookIrEventItem,
   type BookIrExhibitionPlateCard,
   type BookIrIndexTarget,
@@ -10,8 +11,10 @@ import {
   type BookIrKinLink,
   type BookIrNarrativeBlock,
   type BookIrPersonDossier,
+  type BookIrQuickFinder,
   type BookIrStubSegment,
   type BookIrVolume,
+  formatVolumeRoman,
   renderKinloomMarkPaths,
 } from '@kinloom/core';
 import {
@@ -507,11 +510,16 @@ function emitTypstPreamble(
 #let mono-font = ("DejaVu Sans Mono", "Liberation Mono", "Noto Sans Mono")
 
 #let sec-state = state("kinloom-section", "")
+#let reg-state = state("kinloom-reg", "")
 #let mode-state = state("kinloom-mode", "normal")
 #let cont-banner-state = state("kinloom-cont-banner", none)
 #let set-sec(title) = {
   sec-state.update(title)
   [#metadata(title) <kinloom-page-sec>]
+}
+#let set-reg(reg) = {
+  reg-state.update(reg)
+  [#metadata(reg) <kinloom-reg-num>]
 }
 
 #let kin-middot = context { let tr = text.tracking; box(inset: (x: 0.14em + tr))[#text(style: "normal", tracking: 0pt)[·]] }
@@ -1171,11 +1179,27 @@ function emitTypstPreamble(
     } else {
       cont-banner-state.at(here())
     }
+    let page-regs = query(<kinloom-reg-num>).filter(m => m.location().page() == p and m.value != "")
+    let cur-reg = reg-state.at(here())
+    let reg-range = if page-regs.len() > 0 {
+      let r-first = page-regs.first().value
+      let r-last = page-regs.last().value
+      if r-first == r-last { "#" + r-first } else { "#" + r-first + " – #" + r-last }
+    } else if cur-reg != "" and here().page-numbering() == "1" {
+      "#" + cur-reg
+    } else {
+      ""
+    }
     if active-cont != none {
       let is-sec-cont = active-cont.at("kind", default: "dossier") == "section"
       let title-size = if is-sec-cont { ${layout.isNarrowPortrait ? '11.5pt' : '13.2pt'} } else { ${layout.isNarrowPortrait ? '12.2pt' : '14.2pt'} }
       let cont-size = if is-sec-cont { ${layout.isNarrowPortrait ? '8.8pt' : '9.8pt'} } else { ${layout.isNarrowPortrait ? '9.2pt' : '10.4pt'} }
-      let meta-txt = active-cont.at("meta", default: "")
+      let base-meta = active-cont.at("meta", default: "")
+      let meta-txt = if not is-sec-cont and reg-range != "" {
+        if base-meta != "" { reg-range + " · " + base-meta } else { reg-range }
+      } else {
+        base-meta
+      }
       let rule-stroke = if is-sec-cont { 0.65pt + rule } else { 0.75pt + navy }
       set par(justify: false, first-line-indent: 0pt, leading: 0.34em)
       set text(font: serif-font, hyphenate: false)
@@ -1204,7 +1228,25 @@ function emitTypstPreamble(
       #stack(
         dir: ttb,
         spacing: 3.5pt,
-        if calc.odd(p) {
+        if reg-range != "" {
+          if calc.odd(p) {
+            grid(
+              columns: (1fr, auto),
+              column-gutter: 8pt,
+              align: (left + bottom, right + bottom),
+              text(fill: muted)[#upper(sec)],
+              text(weight: "bold", tracking: 0.04em, fill: navy)[#reg-range],
+            )
+          } else {
+            grid(
+              columns: (auto, 1fr),
+              column-gutter: 8pt,
+              align: (left + bottom, right + bottom),
+              text(weight: "bold", tracking: 0.04em, fill: navy)[#reg-range],
+              text(fill: muted)[${bookTitleMarkup}],
+            )
+          }
+        } else if calc.odd(p) {
           align(right)[#upper(sec)]
         } else {
           align(left)[${bookTitleMarkup}]
@@ -1650,8 +1692,11 @@ function emitFrontMatter(
   const tocLeftCol: string[] = [];
   const tocRightCol: string[] = [];
 
-  if (ir.preface || hasOverview || pedigreePlates.length > 0) {
+  if (volume.quickFinder || ir.preface || hasOverview || pedigreePlates.length > 0) {
     tocLeftCol.push(buildTocGroupHeader('Front Matter', '4pt'));
+    if (volume.quickFinder) {
+      tocLeftCol.push(`#kin-toc-row("sec-quick-finder", [Modern Family Quick Finder])`);
+    }
     if (ir.preface) {
       tocLeftCol.push(`#kin-toc-row("sec-preface", [Archival Preface & Methodology])`);
     }
@@ -1714,6 +1759,11 @@ function emitFrontMatter(
     );
   } else {
     lines.push(...tocLeftCol);
+  }
+
+  // 2-Page Front-Matter Modern Family Quick Finder (Volume I)
+  if (volume.quickFinder) {
+    lines.push(emitQuickFinderSpread(volume.quickFinder, volume.volumeNumber, layout));
   }
 
   // Archival Preface & Methodology (balanced 2-column prose + Inventory & Confidence Tiers)
@@ -1868,6 +1918,112 @@ function emitFrontMatter(
   // (`emitChapter` for Chapter I or `emitBackMatter` when a volume has 0 chapters) transitions
   // cleanly on `#pagebreak(to: "odd")` + `#set page(numbering: "1")` + `#counter(page).update(1)`.
   return lines.join('\n');
+}
+
+function emitQuickFinderSpread(
+  quickFinder: BookIrQuickFinder,
+  currentVolumeNumber: number,
+  layout: TrimLayoutConfig
+): string {
+  const out: string[] = [];
+  const renderGroupTable = (group: BookIrQuickFinder['groups'][number]): string => {
+    const rows = group.entries.map((entry) => {
+      const regText = entry.registerNumber.startsWith('under ')
+        ? entry.registerNumber
+        : `#${entry.registerNumber}`;
+      const volReg = `Vol. ${formatVolumeRoman(entry.volumeNumber)} · ${regText}`;
+      const pageCell =
+        entry.volumeNumber === currentVolumeNumber && !entry.registerNumber.startsWith('under ')
+          ? `kin-person-ref("${safeLabelId('pstart', entry.personId)}")`
+          : `text(size: 7.4pt, style: "italic", fill: muted)[Vol. ${formatVolumeRoman(entry.volumeNumber)}]`;
+      const lifeText = entry.lifespan ? ` (${entry.lifespan})` : '';
+      return (
+        `  [#text(size: 8.4pt, weight: "semibold", fill: ink)[${escapeTypst(entry.displayName)}]` +
+        `#text(size: 7.4pt, style: "italic", fill: muted)[${escapeTypst(lifeText)}]], ` +
+        `[#text(size: 7.6pt, fill: muted)[${escapeTypst(entry.relationLabel)}]], ` +
+        `[#text(font: serif-font, size: 8.0pt, weight: "bold", fill: navy)[${escapeTypst(volReg)}]], ` +
+        `[#${pageCell}],`
+      );
+    });
+
+    return [
+      `#rail-label("${escapeTypstString(group.heading)}", above: 7pt, below: 3pt)`,
+      `#table(`,
+      `  columns: (1.5fr, 1.05fr, auto, auto),`,
+      `  inset: (x: 3pt, y: ${layout.isCompactHeight ? '3.0pt' : '3.8pt'}),`,
+      `  align: (left + horizon, left + horizon, right + horizon, right + horizon),`,
+      `  stroke: (_, y) => (top: none, bottom: 0.4pt + rule-soft),`,
+      `  table.header(`,
+      `    text(size: 6.4pt, tracking: 0.12em, fill: muted)[RELATIVE],`,
+      `    text(size: 6.4pt, tracking: 0.12em, fill: muted)[RELATION],`,
+      `    text(size: 6.4pt, tracking: 0.12em, fill: muted)[VOL. & REGISTER],`,
+      `    text(size: 6.4pt, tracking: 0.12em, fill: muted)[FOLIO],`,
+      `  ),`,
+      ...rows,
+      `)`,
+    ].join('\n');
+  };
+
+  const page1Groups = quickFinder.groups.slice(0, 2);
+  const page2Groups = quickFinder.groups.slice(2);
+
+  // Page 1 (Recto): Focal Couple & Parents
+  out.push(`#recto-break()`);
+  out.push(`#metadata(none) <kinloom-drop-page>`);
+  out.push(`#metadata(none) <sec-quick-finder>`);
+  out.push(
+    `#metadata((kind: "page-section", section: "quick-finder", id: "sec-quick-finder")) <kinloom-layout-probe>`
+  );
+  out.push(`#set-sec("Modern Family Quick Finder")`);
+  out.push(
+    `#section-header([${escapeTypst(quickFinder.heading)}], subtitle-txt: [${escapeTypst(quickFinder.subtitle)}], outlined: true)`
+  );
+  out.push(
+    `#par(first-line-indent: 0pt, justify: false, leading: 0.46em)[#text(size: 8.6pt, fill: ink)[Use this directory to jump straight to immediate family members across the set. Every entry carries a permanent #strong[Volume + Register Number] that remains frozen across future continuation volumes.]]`
+  );
+  out.push(`#v(4pt)`);
+  for (const grp of page1Groups) {
+    out.push(renderGroupTable(grp));
+  }
+
+  // Page 2 (Verso): Children, Grandchildren & Register Numbering Key
+  out.push(`#pagebreak()`);
+  out.push(
+    `#metadata((kind: "page-section", section: "quick-finder", id: "sec-quick-finder-p2")) <kinloom-layout-probe>`
+  );
+  out.push(`#set-sec("Modern Family Quick Finder")`);
+  out.push(
+    `#section-header([${escapeTypst(quickFinder.heading)}], subtitle-txt: [Descendants and NGSQ Modified Register reading guide], continued: true, outlined: false)`
+  );
+  for (const grp of page2Groups) {
+    out.push(renderGroupTable(grp));
+  }
+  out.push(`#v(10pt)`);
+  out.push(`#block(width: 100%, fill: mat, stroke: (left: 1.8pt + gold), inset: (x: 10pt, y: 8pt))[`);
+  out.push(
+    `  #text(size: 7.2pt, weight: "semibold", tracking: 0.14em, fill: kicker)[HOW TO READ NGSQ REGISTER NUMBERS]`
+  );
+  out.push(`  #v(4pt)`);
+  out.push(`  #grid(columns: (auto, 1fr), column-gutter: 10pt, row-gutter: 4pt, align: left + top,`);
+  out.push(
+    `    text(size: 8.0pt, weight: "bold", fill: navy)[${escapeTypst('#1, #2, #3')}], text(size: 8.0pt, fill: ink)[Sequential descendant register numbers advancing generation by generation.],`
+  );
+  out.push(
+    `    text(size: 8.0pt, weight: "bold", fill: navy)[${escapeTypst('#1a, #5a')}], text(size: 8.0pt, fill: ink)[Spouse or partner placed immediately adjacent to their married partner.],`
+  );
+  out.push(
+    `    text(size: 8.0pt, weight: "bold", fill: navy)[${escapeTypst('#A-1, #B-1')}], text(size: 8.0pt, fill: ink)[Converging ancestral branch tracks running oldest to youngest toward the focal couple.],`
+  );
+  out.push(
+    `    text(size: 8.0pt, weight: "bold", fill: navy)[${escapeTypst('#45.1 / #A1')}], text(size: 8.0pt, fill: ink)[Added sibling addendum (.1) or newly documented pre-progenitor generation (A, B, C).],`
+  );
+  out.push(
+    `    text(size: 8.0pt, weight: "bold", fill: navy)[${escapeTypst('#U-1')}], text(size: 8.0pt, fill: ink)[Unplaced records appendix awaiting documentary linkage to a numbered branch.],`
+  );
+  out.push(`  )`);
+  out.push(`]`);
+
+  return out.join('\n');
 }
 
 function emitBodyTransitionHeader(): string {
@@ -2503,10 +2659,17 @@ function emitPersonDossier(
   const parts: string[] = [];
   const pStartLbl = safeLabelId('pstart', dossier.id);
   const pEndLbl = safeLabelId('pend', dossier.id);
-  const dossierNumPrefix = dossier.dossierNumber ? `${dossier.dossierNumber}. ` : '';
-  const genLabel = dossier.generationRoman
-    ? `Generation ${dossier.generationRoman} · ${dossier.lifespan}`
-    : dossier.lifespan;
+  const dossierNumPrefix = dossier.registerNumber
+    ? `#${dossier.registerNumber} `
+    : dossier.dossierNumber
+      ? `${dossier.dossierNumber}. `
+      : '';
+  const genPrefixText = dossier.preProgenitorSuperscript
+    ? `Pre-Progenitor Gen. ${dossier.preProgenitorSuperscript}`
+    : dossier.generationRoman
+      ? `Generation ${dossier.generationRoman}`
+      : '';
+  const genLabel = genPrefixText ? `${genPrefixText} · ${dossier.lifespan}` : dossier.lifespan;
 
   const resolvedPortrait =
     dossier.portraitFile && resolveMediaPath ? resolveMediaPath(dossier.portraitFile) : null;
@@ -2844,7 +3007,10 @@ function emitPersonDossier(
     }
   }
 
-  let usedMainPt = mainBannerPt;
+  let usedMainPt =
+    mainBannerPt +
+    (dossier.continuationCitation ? 22 : 0) +
+    (dossier.errataNotes && dossier.errataNotes.length > 0 ? 18 + dossier.errataNotes.length * 11 : 0);
   let openerBlockSplit = 0;
 
   // Map rawMainOpenerExhibits by their anchor block index
@@ -3044,9 +3210,15 @@ function emitPersonDossier(
   parts.push(`#pagebreak(weak: true)`);
   parts.push(`#metadata(none) <kinloom-opener-page>`);
   parts.push(`#set-sec("${escapeTypstString(chapterTitle)}")`);
+  if (dossier.registerNumber) {
+    parts.push(`#set-reg("${escapeTypstString(dossier.registerNumber)}")`);
+  }
   parts.push(`#metadata((kind: "person", id: "${escapeTypstString(dossier.id)}")) <kinloom-ref>`);
+  const probeRegField = dossier.registerNumber
+    ? `, register: "${escapeTypstString(dossier.registerNumber)}"`
+    : '';
   parts.push(
-    `#metadata((kind: "dossier-opener-start", id: "${escapeTypstString(dossier.id)}", name: "${escapeTypstString(dossier.displayName)}")) <kinloom-layout-probe>`
+    `#metadata((kind: "dossier-opener-start", id: "${escapeTypstString(dossier.id)}", name: "${escapeTypstString(dossier.displayName)}"${probeRegField})) <kinloom-layout-probe>`
   );
   parts.push(`#metadata(none) <${pStartLbl}>`);
 
@@ -3363,6 +3535,19 @@ function emitPersonDossier(
       `text(size: ${layout.isNarrowPortrait ? '8.6pt' : '9.6pt'}, style: "italic", fill: muted)[${escapeTypst(genLabel)}]` +
       `)`
   );
+
+  if (dossier.continuationCitation) {
+    mainLines.push(
+      `#block(above: 0pt, below: 6pt, width: 100%, fill: mat, stroke: (left: 1.6pt + gold), inset: (x: 7pt, y: 4pt))[` +
+        `#text(size: 7.8pt, style: "italic", fill: navy)[${escapeTypst(dossier.continuationCitation)}]]`
+    );
+  }
+  if (dossier.errataNotes && dossier.errataNotes.length > 0) {
+    mainLines.push(
+      `#block(above: 0pt, below: 6pt, width: 100%, inset: (x: 4pt, y: 2pt))[` +
+        `#text(size: 7.5pt, style: "italic", fill: muted)[Archival update: ${escapeTypst(dossier.errataNotes.join('; '))}.]]`
+    );
+  }
 
   if (dossier.narrativeLeadTitle && openerBlocks.length > 0) {
     const formattedLead = formatSubheadMarkupTypst(dossier.narrativeLeadTitle);
@@ -3765,6 +3950,7 @@ function emitChapter(
       const colRows = colSlice.map((p) => {
         const pLbl = safeLabelId('pstart', p.id);
         const shortLife = p.lifespan.replace('Dates unknown', 'n.d.');
+        const rosterPrefix = p.registerNumber ? `#${p.registerNumber} ` : '';
         return (
           `      #block(above: 0pt, below: ${rowBelowPt}, width: 100%)[#context {` +
           ` set par(justify: false, leading: 0.40em, first-line-indent: 0pt);` +
@@ -3772,7 +3958,7 @@ function emitChapter(
           ` let m = query(label("${pLbl}"));` +
           ` let pg = if m.len() > 0 { str(counter(page).at(m.first().location()).first()) } else { "" };` +
           ` let row = grid(columns: (1fr, auto), column-gutter: 4pt, align: (left + bottom, right + bottom),` +
-          `   box(width: 100%)[#text(size: 8.0pt, fill: ink)[${escapeTypst(p.displayName)}] #box[#text(size: 7.3pt, style: "italic", fill: muted)[(${escapeTypst(shortLife)})]]#h(6pt, weak: true)#box(width: 1fr, align(right, repeat(text(size: 7.4pt, fill: rule)[#h(1.8pt).])))],` +
+          `   box(width: 100%)[#text(size: 8.0pt, fill: ink)[${escapeTypst(rosterPrefix + p.displayName)}] #box[#text(size: 7.3pt, style: "italic", fill: muted)[(${escapeTypst(shortLife)})]]#h(6pt, weak: true)#box(width: 1fr, align(right, repeat(text(size: 7.4pt, fill: rule)[#h(1.8pt).])))],` +
           `   text(font: serif-font, size: 7.9pt, weight: "semibold", number-width: "tabular", fill: navy)[#pg],` +
           ` );` +
           ` if m.len() > 0 { link(m.first().location())[#row] } else { row }` +
@@ -3791,22 +3977,159 @@ function emitChapter(
   }
   parts.push(`]`);
 
-  for (const person of chapter.people) {
+  if (chapter.errataEntries && chapter.errataEntries.length > 0) {
+    parts.push(emitErrataTableSection(chapter.title, chapter.errataEntries));
+  }
+
+  // Group consecutive Tier-2 `living_minimal` units onto shared flowing spreads (NEVER one blank page per living unit),
+  // while deceased inline partners (#5a) and full dossiers open cleanly immediately after.
+  let idx = 0;
+  while (idx < chapter.people.length) {
+    const cur = chapter.people[idx];
+    if (!cur) break;
+    if (cur.entryKind === 'living_minimal') {
+      const livingRun: BookIrPersonDossier[] = [cur];
+      let j = idx + 1;
+      while (j < chapter.people.length && chapter.people[j]?.entryKind === 'living_minimal') {
+        const nextLiving = chapter.people[j];
+        if (!nextLiving) break;
+        livingRun.push(nextLiving);
+        j += 1;
+      }
+      parts.push(emitSharedSpreadLivingUnits(livingRun, chapter.title, layout));
+      idx = j;
+      continue;
+    }
+
     parts.push(
       emitPersonDossier(
-        person,
+        cur,
         chapter.title,
         layout,
         hitRegistry,
         resolveMediaPath,
-        openerBudgetScaleByPersonId?.[person.id] ?? 1.0,
-        contColBreakIndexByPersonId?.[person.id],
+        openerBudgetScaleByPersonId?.[cur.id] ?? 1.0,
+        contColBreakIndexByPersonId?.[cur.id],
         imageDimensionsByFile
       )
     );
+    idx += 1;
   }
 
   return parts.join('\n');
+}
+
+function emitSharedSpreadLivingUnits(
+  units: readonly BookIrPersonDossier[],
+  chapterTitle: string,
+  layout: TrimLayoutConfig
+): string {
+  if (units.length === 0) return '';
+  const out: string[] = [];
+  out.push(`#pagebreak(weak: true)`);
+  out.push(`#set-sec("${escapeTypstString(chapterTitle)}")`);
+  out.push(
+    `#metadata((kind: "page-section", section: "living-spread", id: "living-${escapeTypstString(units[0]?.id ?? 'run')}")) <kinloom-layout-probe>`
+  );
+  out.push(
+    `#block(sticky: true, above: 0pt, below: 8pt, width: 100%)[` +
+      `#text(size: 7.1pt, tracking: 0.14em, fill: kicker)[LIVING FAMILY HOUSEHOLDS · MINIMAL KINSHIP UNITS]` +
+      `#v(2.5pt)#line(length: 100%, stroke: 0.5pt + rule)]`
+  );
+
+  const cards = units.map((unit) => {
+    const pLbl = safeLabelId('pstart', unit.id);
+    const reg = unit.registerNumber ?? (unit.dossierNumber ? String(unit.dossierNumber) : '');
+    const regLabel = reg ? `#${reg} ` : '';
+    const regProbe = reg ? `, register: "${escapeTypstString(reg)}"` : '';
+    const genSuffix = unit.generationRoman ? ` · Gen. ${unit.generationRoman}` : '';
+    const spouses = unit.kinship?.spouses ?? [];
+    const children = unit.kinship?.children ?? [];
+
+    const fmtSpouse = (sp: BookIrKinLink): string => {
+      const regTag = sp.registerNumber ? ` (#${sp.registerNumber})` : '';
+      const spanTag = sp.lifespan ? ` (${sp.lifespan})` : '';
+      return `${sp.displayName}${spanTag}${regTag}`;
+    };
+    const fmtChild = (ch: BookIrKinLink, cIdx: number): string => {
+      const num = ch.numeral ?? `${toRomanLower(cIdx + 1)}.`;
+      const regTag = ch.registerNumber ? ` [#${ch.registerNumber}]` : '';
+      const spanTag = ch.lifespan ? ` (${ch.lifespan})` : '';
+      return `${num} ${ch.displayName}${spanTag}${regTag}`;
+    };
+
+    const cardLines: string[] = [
+      `#block(breakable: false, fill: mat, stroke: (left: 1.5pt + gold, top: 0.35pt + rule-soft, right: 0.35pt + rule-soft, bottom: 0.35pt + rule-soft), inset: (x: 7.5pt, y: 5.5pt), width: 100%, above: 0pt, below: 6.5pt)[`,
+      `  #metadata(none) <${pLbl}>`,
+      ...(reg ? [`  #set-reg("${escapeTypstString(reg)}")`] : []),
+      `  #metadata((kind: "living-unit", id: "${escapeTypstString(unit.id)}", name: "${escapeTypstString(unit.displayName)}"${regProbe})) <kinloom-layout-probe>`,
+      `  #par(first-line-indent: 0pt, justify: false, leading: 0.38em, spacing: 2.2pt)[` +
+        `#text(size: 9.0pt, weight: "bold", fill: navy)[${escapeTypst(regLabel + unit.displayName)}] ` +
+        `#text(size: 7.8pt, style: "italic", fill: muted)[(${escapeTypst(unit.lifespan + genSuffix)})]]`,
+    ];
+
+    if (unit.continuationCitation) {
+      cardLines.push(
+        `  #par(first-line-indent: 0pt, justify: false, leading: 0.36em, spacing: 2pt)[` +
+          `#text(size: 7.3pt, style: "italic", fill: kicker)[${escapeTypst(unit.continuationCitation)}]]`
+      );
+    }
+    if (spouses.length > 0) {
+      const spTxt = spouses.map(fmtSpouse).join('; ');
+      cardLines.push(
+        `  #par(first-line-indent: 0pt, justify: false, leading: 0.38em, spacing: 2pt)[` +
+          `#text(size: 7.6pt, fill: ink)[#strong[${spouses.length === 1 ? 'Spouse' : 'Spouses'}:] ${escapeTypst(spTxt)}]]`
+      );
+    }
+    if (children.length > 0) {
+      const chTxt = children.map(fmtChild).join('; ');
+      cardLines.push(
+        `  #par(first-line-indent: 0pt, justify: false, leading: 0.38em, spacing: 0pt)[` +
+          `#text(size: 7.5pt, fill: ink)[#strong[${children.length === 1 ? 'Child' : 'Children'}:] ${escapeTypst(chTxt)}]]`
+      );
+    }
+    cardLines.push(`]`);
+    return `[${cardLines.join('\n')}]`;
+  });
+
+  const cols = layout.isNarrowPortrait || units.length === 1 ? 1 : 2;
+  if (cols === 1) {
+    out.push(cards.map((c) => c.slice(1, -1)).join('\n'));
+  } else {
+    out.push(`#kin-flow-cols(${cols}, gutter: 0.26in, (${cards.join(', ')},))`);
+  }
+  return out.join('\n');
+}
+
+function emitErrataTableSection(chapterTitle: string, errataEntries: readonly BookIrErratumEntry[]): string {
+  const rows = errataEntries.map((entry) => {
+    const volRef = `Vol. ${formatVolumeRoman(entry.priorVolumeNumber)} (${entry.priorEditionYear})`;
+    return (
+      `  [#text(size: 8.0pt, weight: "bold", fill: navy)[${escapeTypst(`#${entry.registerNumber}`)}]], ` +
+      `[#text(size: 7.6pt, style: "italic", fill: muted)[${escapeTypst(volRef)}]], ` +
+      `[#text(size: 8.1pt, weight: "semibold", fill: ink)[${escapeTypst(entry.displayName)}]], ` +
+      `[#text(size: 7.8pt, fill: ink)[${escapeTypst(entry.changes.join('; '))}]],`
+    );
+  });
+
+  return [
+    `#pagebreak(weak: true)`,
+    `#set-sec("${escapeTypstString(chapterTitle)}")`,
+    `#section-header([Additions & Corrections], subtitle-txt: [Documented updates to previously printed register entries], outlined: false)`,
+    `#table(`,
+    `  columns: (auto, auto, 1.1fr, 1.8fr),`,
+    `  inset: (x: 4pt, y: 4.5pt),`,
+    `  align: (left + top, left + top, left + top, left + top),`,
+    `  stroke: (_, y) => (top: none, bottom: 0.45pt + rule-soft),`,
+    `  table.header(`,
+    `    text(size: 6.5pt, tracking: 0.12em, fill: muted)[REG. NO.],`,
+    `    text(size: 6.5pt, tracking: 0.12em, fill: muted)[PRIOR EDITION],`,
+    `    text(size: 6.5pt, tracking: 0.12em, fill: muted)[INDIVIDUAL],`,
+    `    text(size: 6.5pt, tracking: 0.12em, fill: muted)[CORRECTION],`,
+    `  ),`,
+    ...rows,
+    `)`,
+  ].join('\n');
 }
 
 interface FlowSectionItem {
@@ -3823,6 +4146,7 @@ function emitBackMatter(
   needsBodyTransition: boolean
 ): string {
   const parts: string[] = [];
+  parts.push(`#reg-state.update("")`);
   const isFinalVolume = volume.volumeNumber === volume.totalVolumes;
   let pendingTransition = needsBodyTransition;
 

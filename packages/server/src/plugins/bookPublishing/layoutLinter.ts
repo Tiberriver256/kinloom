@@ -39,6 +39,7 @@ export type LayoutProbeKind =
   | 'dossier-stub-start'
   | 'dossier-stub-end'
   | 'dossier-end'
+  | 'living-unit'
   | 'subheading'
   | 'exhibit'
   | 'page-section';
@@ -51,6 +52,7 @@ export interface LayoutProbeEntry {
   readonly yPt: number;
   readonly id?: string | undefined;
   readonly name?: string | undefined;
+  readonly register?: string | undefined;
   readonly text?: string | undefined;
   readonly section?: string | undefined;
   readonly cols?: number | undefined;
@@ -65,7 +67,9 @@ export interface LayoutProbeEntry {
 
 export type PageLayoutRole =
   | 'front-matter'
+  | 'quick-finder'
   | 'chapter-opener'
+  | 'living-spread'
   | 'dossier-opener'
   | 'dossier-opener-spill'
   | 'dossier-continuation-intermediate'
@@ -121,7 +125,12 @@ export type LayoutViolationCode =
   | 'MARGIN_BLEED'
   | 'BBOX_OVERLAP'
   | 'TEXT_CONSERVATION_MISSING'
-  | 'TEXT_CONSERVATION_DUPLICATE';
+  | 'TEXT_CONSERVATION_DUPLICATE'
+  | 'LIVING_UNIT_BLANK_PAGE'
+  | 'TIER1_LIVING_LEAK'
+  | 'DUPLICATE_REGISTER_NUMBER'
+  | 'QUICK_FINDER_MISSING'
+  | 'RUNNING_HEADER_REGISTER_MISSING';
 
 export interface LayoutLintViolation {
   readonly code: LayoutViolationCode;
@@ -195,6 +204,7 @@ export interface AnalyzeRenderedPdfLayoutInput {
   readonly trimPreset: BookTrimPresetId;
   readonly actualPageCount?: number | undefined;
   readonly expectedVolume?: BookIrVolume | undefined;
+  readonly expectedEdition?: 'public' | 'private' | undefined;
   readonly thresholds?: LayoutLintThresholds | undefined;
 }
 
@@ -293,6 +303,7 @@ const VALID_PROBE_KINDS = new Set<string>([
   'dossier-stub-start',
   'dossier-stub-end',
   'dossier-end',
+  'living-unit',
   'subheading',
   'exhibit',
   'page-section',
@@ -345,6 +356,7 @@ export function parseTypstLayoutProbes(raw: unknown): readonly LayoutProbeEntry[
       yPt,
       id: readOptionalString(val, 'id'),
       name: readOptionalString(val, 'name'),
+      register: readOptionalString(val, 'register'),
       text: readOptionalString(val, 'text'),
       section: readOptionalString(val, 'section'),
       cols: readOptionalNumber(val, 'cols'),
@@ -763,6 +775,10 @@ export function analyzeRenderedPdfLayout(input: AnalyzeRenderedPdfLayoutInput): 
         pageRoleMap.set(p.physPage, { role: 'plates', ownerId: p.id, cols: 1 });
       } else if (sec === 'chapter-opener') {
         pageRoleMap.set(p.physPage, { role: 'chapter-opener', ownerId: p.id, cols: 1 });
+      } else if (sec === 'quick-finder') {
+        pageRoleMap.set(p.physPage, { role: 'quick-finder', ownerId: p.id, cols: 1 });
+      } else if (sec === 'living-spread') {
+        pageRoleMap.set(p.physPage, { role: 'living-spread', ownerId: p.id, cols: 2 });
       } else if (sec === 'atlas') {
         pageRoleMap.set(p.physPage, { role: 'atlas', cols: 1 });
       } else if (sec === 'colophon') {
@@ -1248,11 +1264,32 @@ export function analyzeRenderedPdfLayout(input: AnalyzeRenderedPdfLayoutInput): 
   // 7. 100% Text conservation check (IR narrative paragraphs -> compiled PDF text)
   let missingParagraphCount = 0;
   let duplicateParagraphCount = 0;
+  const livingUnitProbes = probes.filter((p) => p.kind === 'living-unit');
+  const livingProbeById = new Map<string, LayoutProbeEntry>();
+  for (const lp of livingUnitProbes) {
+    if (lp.id) livingProbeById.set(lp.id, lp);
+  }
+
   if (input.expectedVolume) {
     const allIrDossiers: BookIrPersonDossier[] = input.expectedVolume.chapters.flatMap((ch) => ch.people);
     const spanById = new Map(dossiers.map((d) => [d.id, d]));
 
     for (const irDossier of allIrDossiers) {
+      if (irDossier.entryKind === 'living_minimal') {
+        if (!livingProbeById.has(irDossier.id)) {
+          missingParagraphCount += 1;
+          violations.push({
+            code: 'TEXT_CONSERVATION_MISSING',
+            severity: 'error',
+            physicalPage: 0,
+            ownerId: irDossier.id,
+            ownerName: irDossier.displayName,
+            message: `Living unit "${irDossier.displayName}" (${irDossier.id}) missing from layout probes.`,
+            measured: { missingLivingUnit: 1 },
+          });
+        }
+        continue;
+      }
       const span = spanById.get(irDossier.id);
       if (!span) {
         missingParagraphCount += Math.max(1, irDossier.biographyParagraphs.length);
@@ -1331,6 +1368,177 @@ export function analyzeRenderedPdfLayout(input: AnalyzeRenderedPdfLayoutInput): 
             measured: { observed, expectedCount },
           });
         }
+      }
+    }
+  }
+
+  // 8. NGSQ & Tier-1/Tier-2 structural layout assertions
+  // 8a. Zero Tier 1 living leaks
+  if (input.expectedEdition === 'public') {
+    for (const lp of livingUnitProbes) {
+      violations.push({
+        code: 'TIER1_LIVING_LEAK',
+        severity: 'error',
+        physicalPage: lp.physPage,
+        ownerId: lp.id,
+        ownerName: lp.name,
+        message: `Tier 1 public edition rendered a living-unit probe on page ${lp.physPage}.`,
+        measured: { livingUnitLeak: 1 },
+      });
+    }
+    if (input.expectedVolume) {
+      const leakedLiving = input.expectedVolume.chapters
+        .flatMap((ch) => ch.people)
+        .filter((d) => d.entryKind === 'living_minimal');
+      for (const leak of leakedLiving) {
+        violations.push({
+          code: 'TIER1_LIVING_LEAK',
+          severity: 'error',
+          physicalPage: 0,
+          ownerId: leak.id,
+          ownerName: leak.displayName,
+          message: `Tier 1 public edition IR volume contains living_minimal entry "${leak.displayName}".`,
+          measured: { livingIrLeak: 1 },
+        });
+      }
+      if ((input.expectedVolume.livingLedger?.length ?? 0) > 0) {
+        violations.push({
+          code: 'TIER1_LIVING_LEAK',
+          severity: 'error',
+          physicalPage: 0,
+          message: `Tier 1 public edition volume contains ${input.expectedVolume.livingLedger?.length ?? 0} livingLedger entries.`,
+          measured: { livingLedgerLeak: input.expectedVolume.livingLedger?.length ?? 0 },
+        });
+      }
+    }
+  }
+
+  // 8b. Zero duplicate register numbers across probes and expectedVolume
+  const seenProbeRegs = new Map<string, { readonly id: string; readonly page: number }>();
+  for (const probe of probes) {
+    if (
+      (probe.kind === 'dossier-opener-start' || probe.kind === 'living-unit') &&
+      probe.register &&
+      probe.id
+    ) {
+      const prev = seenProbeRegs.get(probe.register);
+      if (prev && prev.id !== probe.id) {
+        violations.push({
+          code: 'DUPLICATE_REGISTER_NUMBER',
+          severity: 'error',
+          physicalPage: probe.physPage,
+          ownerId: probe.id,
+          ownerName: probe.name,
+          message: `Duplicate register number "#${probe.register}" rendered for "${probe.id}" (previously "${prev.id}" on page ${prev.page}).`,
+          measured: { registerNumber: probe.register, previousPage: prev.page },
+        });
+      } else {
+        seenProbeRegs.set(probe.register, { id: probe.id, page: probe.physPage });
+      }
+    }
+  }
+  if (input.expectedVolume) {
+    const seenIrRegs = new Map<string, string>();
+    for (const d of input.expectedVolume.chapters.flatMap((ch) => ch.people)) {
+      if (!d.registerNumber) continue;
+      const prevId = seenIrRegs.get(d.registerNumber);
+      if (prevId && prevId !== d.id) {
+        violations.push({
+          code: 'DUPLICATE_REGISTER_NUMBER',
+          severity: 'error',
+          physicalPage: 0,
+          ownerId: d.id,
+          ownerName: d.displayName,
+          message: `Duplicate register number "#${d.registerNumber}" in Book IR shared by "${prevId}" and "${d.id}".`,
+          measured: { registerNumber: d.registerNumber },
+        });
+      } else {
+        seenIrRegs.set(d.registerNumber, d.id);
+      }
+    }
+  }
+
+  // 8c. Zero orphan blank pages caused by consecutive living units (must share spreads)
+  if (input.expectedVolume) {
+    const metricByPage = new Map(pageMetrics.map((m) => [m.physicalPage, m]));
+    for (const ch of input.expectedVolume.chapters) {
+      let run: BookIrPersonDossier[] = [];
+      const checkLivingRun = (livingRun: readonly BookIrPersonDossier[]): void => {
+        if (livingRun.length < 2) return;
+        const unitPages = livingRun
+          .map((u) => livingProbeById.get(u.id)?.physPage)
+          .filter((pg): pg is number => pg !== undefined);
+        const uniquePages = new Set(unitPages);
+        if (uniquePages.size === livingRun.length) {
+          const allNearEmpty = [...uniquePages].every((pg) => {
+            const m = metricByPage.get(pg);
+            return m !== undefined && m.verticalFillRatio < 0.28;
+          });
+          if (allNearEmpty) {
+            violations.push({
+              code: 'LIVING_UNIT_BLANK_PAGE',
+              severity: 'error',
+              physicalPage: unitPages[0] ?? 0,
+              message: `Consecutive living units (${livingRun.length}) each rendered on an isolated near-blank page instead of sharing a spread.`,
+              measured: { livingUnitCount: livingRun.length, distinctPages: uniquePages.size },
+            });
+          }
+        }
+      };
+      for (const d of ch.people) {
+        if (d.entryKind === 'living_minimal') {
+          run.push(d);
+        } else {
+          checkLivingRun(run);
+          run = [];
+        }
+      }
+      checkLivingRun(run);
+    }
+  }
+
+  // 8d. Modern Family Quick Finder presence check
+  if (input.expectedVolume?.quickFinder) {
+    const hasQuickFinderProbe = probes.some((p) => p.kind === 'page-section' && p.section === 'quick-finder');
+    if (!hasQuickFinderProbe) {
+      violations.push({
+        code: 'QUICK_FINDER_MISSING',
+        severity: 'error',
+        physicalPage: 0,
+        message: 'Expected Volume I Modern Family Quick Finder was not rendered in layout probes.',
+        measured: { quickFinderMissing: 1 },
+      });
+    }
+  }
+
+  // 8e. Register-number running header check for NGSQ volumes
+  const hasNgsqRegisterNumbers = Boolean(
+    input.expectedVolume?.chapters.some((ch) => ch.people.some((p) => Boolean(p.registerNumber)))
+  );
+  if (hasNgsqRegisterNumbers && bboxPages.length > 0) {
+    const bodyDossierOrLivingPages = pageMetrics.filter(
+      (m) =>
+        m.role === 'dossier-opener' ||
+        m.role === 'dossier-continuation-intermediate' ||
+        m.role === 'dossier-continuation-final' ||
+        m.role === 'living-spread'
+    );
+    if (bodyDossierOrLivingPages.length > 0) {
+      const bboxByPage = new Map(bboxPages.map((bp) => [bp.physicalPage, bp]));
+      const hasAnyRegisterHeader = bodyDossierOrLivingPages.some((m) => {
+        const bp = bboxByPage.get(m.physicalPage);
+        if (!bp) return false;
+        const hdrLines = bp.lines.filter((ln) => ln.yMax <= m.contentTopPt - 2);
+        return hdrLines.some((ln) => /#[A-Z0-9.-]+/i.test(ln.text));
+      });
+      if (!hasAnyRegisterHeader) {
+        violations.push({
+          code: 'RUNNING_HEADER_REGISTER_MISSING',
+          severity: 'error',
+          physicalPage: bodyDossierOrLivingPages[0]?.physicalPage ?? 0,
+          message: 'NGSQ volume body pages are missing register-number running headers (#...).',
+          measured: { checkedBodyPages: bodyDossierOrLivingPages.length },
+        });
       }
     }
   }
