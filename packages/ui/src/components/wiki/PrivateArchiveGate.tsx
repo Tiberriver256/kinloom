@@ -4,7 +4,7 @@ import { useArchiveData } from '../../context/ArchiveDataContext.js';
 import { useDocumentTitle } from '../../hooks/useDocumentTitle.js';
 import { cx, joinClasses } from '../../lib/cx.js';
 import { KinloomFooter, KinloomMark } from '../KinloomFooter.js';
-import { AuthSignInFlow, type AuthSignInFlowProps } from './AuthSignInFlow.js';
+import { AuthSignInFlow } from './AuthSignInFlow.js';
 import { type AuthUrlError, consumeAuthErrorFromWindow, getCleanNextPath } from './authErrorCopy.js';
 import {
   buildGuestPreviewUrl,
@@ -23,7 +23,6 @@ export interface PrivateArchiveGateProps {
   inviteToken?: string | undefined;
   inviteNextPath?: string | undefined;
   onStartGuestPreview?: ((guestPreviewUrl: string) => void) | undefined;
-  onVerifyOtpCode?: AuthSignInFlowProps['onVerifyOtpCode'];
 }
 
 interface PrivateArchiveGateBodyProps {
@@ -36,7 +35,6 @@ interface PrivateArchiveGateBodyProps {
   guestButtonLabel: string;
   guestCaption: string;
   onNavigateToInvite?: ((invitePath: string) => void) | undefined;
-  onVerifyOtpCode?: AuthSignInFlowProps['onVerifyOtpCode'];
   onGuestPreview: (token: string) => void;
 }
 
@@ -50,7 +48,6 @@ const PrivateArchiveGateBody: React.FC<PrivateArchiveGateBodyProps> = ({
   guestButtonLabel,
   guestCaption,
   onNavigateToInvite,
-  onVerifyOtpCode,
   onGuestPreview,
 }) => {
   if (inviteLoading) {
@@ -95,7 +92,6 @@ const PrivateArchiveGateBody: React.FC<PrivateArchiveGateBodyProps> = ({
             showInviteHelper={false}
             submitButtonVariant="secondary"
             onNavigateToInvite={onNavigateToInvite}
-            onVerifyOtpCode={onVerifyOtpCode}
           />
         </div>
       </>
@@ -112,7 +108,6 @@ const PrivateArchiveGateBody: React.FC<PrivateArchiveGateBodyProps> = ({
         nextPath={resolvedNextPath}
         showInviteHelper={true}
         onNavigateToInvite={onNavigateToInvite}
-        onVerifyOtpCode={onVerifyOtpCode}
       />
     </>
   );
@@ -128,7 +123,6 @@ export const PrivateArchiveGate: React.FC<PrivateArchiveGateProps> = ({
   inviteToken,
   inviteNextPath,
   onStartGuestPreview = defaultStartGuestPreview,
-  onVerifyOtpCode,
 }) => {
   const { siteConfig, authProviders, dataSource } = useArchiveData();
   const [urlError, setUrlError] = useState<AuthUrlError | null>(null);
@@ -232,7 +226,6 @@ export const PrivateArchiveGate: React.FC<PrivateArchiveGateProps> = ({
             guestButtonLabel={display.guestButtonLabel}
             guestCaption={display.guestCaption}
             onNavigateToInvite={onNavigateToInvite}
-            onVerifyOtpCode={onVerifyOtpCode}
             onGuestPreview={handleGuestPreview}
           />
         </section>

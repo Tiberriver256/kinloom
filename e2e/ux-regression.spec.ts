@@ -465,7 +465,7 @@ test.describe('Wave 50B UX regression suite', () => {
         .click();
       const signInDialog = page.getByRole('dialog', { name: 'Sign in to family archive' });
       await signInDialog.getByLabel('Email address').fill('wave50b.editor@archive.example');
-      await signInDialog.getByRole('button', { name: 'Email Magic Link' }).click();
+      await signInDialog.getByRole('button', { name: 'Send sign-in link' }).click();
       const magicEmail = wiki.ports.emailSender.sentMessages.at(-1);
       expect(magicEmail).toBeDefined();
       await page.goto(magicEmail!.magicLinkUrl);
