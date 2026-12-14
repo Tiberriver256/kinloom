@@ -1,0 +1,591 @@
+import {
+  type AssetHandler,
+  asRevisionId,
+  type Clock,
+  type EntityPayload,
+  type KinloomSiteConfig,
+  parseKinloomConfig,
+  type StoredEntityRecord,
+  type StoredEntityRow,
+} from '@kinloom/core';
+import { describe, expect, it } from 'vitest';
+import { createInMemoryServerPorts } from '../adapters/inMemory.js';
+import {
+  loadStoryForOg,
+  lookupOgPersonEntity,
+  lookupOgPlaceEntity,
+  type OgEntityStore,
+  resolvePluginOgContentForRoute,
+  resolveSafeStoryForOg,
+  sanitizeOgBranchValue,
+  sanitizeOgEraValue,
+  sanitizeOgEvidenceTab,
+  sanitizeOgQueryValue,
+  sanitizeOgYearValue,
+} from './ogContentResolvers.js';
+import type { KinloomServerPlugin, ResolvedPluginOgContent } from './pluginLifecycle.js';
+
+const ORIGIN = 'https://archive.example.com';
+
+const SITE_CONFIG: KinloomSiteConfig = parseKinloomConfig({
+  site: { title: 'Alder Family Archive', familyName: 'Alder', gedcomSourceName: 'ALDER_TEST' },
+  privacy: { livingCutoffYear: 1920, referenceYear: 2026 },
+  branches: [{ id: 'western', label: 'Western Branch', description: 'Western settlers' }],
+  migrationEras: [
+    { id: 'pioneer', label: 'Pioneer Era', startYear: 1850, endYear: 1900, description: 'Early settlements' },
+  ],
+});
+
+const CLOCK: Clock = {
+  now: () => new Date('2026-12-14T12:00:00Z'),
+  nowIso: () => '2026-12-14T12:00:00.000Z',
+  currentYear: () => 2026,
+};
+
+function makeStoredRow(
+  entityType: 'person' | 'place' | 'narrative',
+  entityId: string,
+  data: EntityPayload,
+  deletedAt: string | null = null
+): StoredEntityRow {
+  const slugVal = data['slug'];
+  return {
+    entity_type: entityType,
+    entity_id: entityId,
+    slug: typeof slugVal === 'string' ? slugVal : entityId,
+    data,
+    current_revision_id: asRevisionId(1),
+    has_primary_source: true,
+    updated_at: '2026-12-01T00:00:00Z',
+    deleted_at: deletedAt,
+  };
+}
+
+function makePersonData(id: string, fullName: string, overrides: EntityPayload = {}): EntityPayload {
+  const parts = fullName.split(' ');
+  return {
+    id,
+    slug: id,
+    full_name: fullName,
+    given_name: parts[0] ?? fullName,
+    surname: parts.slice(1).join(' ') || 'Jones',
+    is_living: false,
+    birth_edtf: '1880-04-12',
+    death_edtf: '1955-11-03',
+    lineage_group: 'core',
+    alt_names: [],
+    sex: 'U',
+    portrait_url: null,
+    ...overrides,
+  };
+}
+
+function makePlaceData(id: string, name: string): EntityPayload {
+  return {
+    id,
+    slug: id,
+    name,
+    full_name: name,
+    place_type: 'town',
+    parent_id: null,
+    lat: 39.7817,
+    lng: -89.6501,
+  };
+}
+
+function makeNarrativeData(id: string, title: string, overrides: EntityPayload = {}): EntityPayload {
+  return {
+    id,
+    slug: id,
+    title,
+    summary: 'Historical family story.',
+    body_md: 'Archival notes.',
+    person_ids: [],
+    place_ids: [],
+    source_ids: [],
+    ...overrides,
+  };
+}
+
+function makeStoryPayload(overrides: Record<string, unknown> = {}): Record<string, unknown> {
+  return {
+    schemaVersion: 1,
+    format: 'scroll',
+    id: 'nar-1',
+    slug: 'homestead-letters',
+    title: 'Homestead Letters',
+    summary: 'Letters exchanged in 1898.',
+    personId: 'p-deceased',
+    citations: [],
+    beats: [
+      {
+        id: 'beat-1',
+        key: 'opening',
+        title: 'Opening',
+        body: 'First letter from Springfield.',
+        caption: '1898 correspondence',
+        citationIds: [],
+      },
+    ],
+    ...overrides,
+  };
+}
+
+describe('ogContentResolvers sanitizers and entity lookups', () => {
+  it('sanitizes OG query parameters, years, evidence tabs, branches, and eras', () => {
+    expect(sanitizeOgQueryValue(null)).toBeUndefined();
+    expect(sanitizeOgQueryValue('   \u0000\u001f  ')).toBeUndefined();
+    expect(sanitizeOgQueryValue('a'.repeat(129))).toBeUndefined();
+    expect(sanitizeOgQueryValue('  ok\u0007value  ')).toBe('okvalue');
+
+    expect(sanitizeOgYearValue(undefined)).toBeUndefined();
+    expect(sanitizeOgYearValue('abcd')).toBeUndefined();
+    expect(sanitizeOgYearValue('0')).toBeUndefined();
+    expect(sanitizeOgYearValue('3000')).toBeUndefined();
+    expect(sanitizeOgYearValue('1895')).toBe('1895');
+
+    expect(sanitizeOgEvidenceTab(null)).toBeUndefined();
+    expect(sanitizeOgEvidenceTab('unknown-tab')).toBeUndefined();
+    expect(sanitizeOgEvidenceTab('sources')).toBe('sources');
+
+    expect(sanitizeOgBranchValue(null, SITE_CONFIG)).toBeUndefined();
+    expect(sanitizeOgBranchValue('missing-branch', SITE_CONFIG)).toBeUndefined();
+    expect(sanitizeOgBranchValue('western', SITE_CONFIG)).toBe('western');
+
+    expect(sanitizeOgEraValue(null, SITE_CONFIG)).toBeUndefined();
+    expect(sanitizeOgEraValue('missing-era', SITE_CONFIG)).toBeUndefined();
+    expect(sanitizeOgEraValue('pioneer', SITE_CONFIG)).toBe('pioneer');
+  });
+
+  it('looks up person and place entities by ID or slug while filtering deleted records', async () => {
+    const deceased = makePersonData('p-1', 'Sidney Jones');
+    const place = makePlaceData('pl-1', 'Springfield, Illinois');
+
+    const store: OgEntityStore = {
+      async getEntity(type, id) {
+        if (type === 'person' && id === 'p-1') return makeStoredRow('person', 'p-1', deceased);
+        if (type === 'person' && id === 'p-deleted') {
+          return makeStoredRow('person', 'p-deleted', deceased, '2026-12-02T00:00:00Z');
+        }
+        if (type === 'place' && id === 'pl-1') return makeStoredRow('place', 'pl-1', place);
+        if (type === 'place' && id === 'pl-deleted') {
+          return makeStoredRow('place', 'pl-deleted', place, '2026-12-02T00:00:00Z');
+        }
+        return null;
+      },
+      async getEntityBySlug(type, slug) {
+        if (type === 'person' && slug === 'sidney-jones') {
+          return makeStoredRow('person', 'p-1', { ...deceased, slug: 'sidney-jones' });
+        }
+        if (type === 'place' && slug === 'springfield') {
+          return makeStoredRow('place', 'pl-1', { ...place, slug: 'springfield' });
+        }
+        return null;
+      },
+    };
+
+    expect((await lookupOgPersonEntity(store, 'p-1'))?.full_name).toBe('Sidney Jones');
+    expect((await lookupOgPersonEntity(store, 'sidney-jones'))?.full_name).toBe('Sidney Jones');
+    expect(await lookupOgPersonEntity(store, 'p-deleted')).toBeNull();
+    expect(await lookupOgPersonEntity({ getEntity: async () => null }, 'missing')).toBeNull();
+
+    expect((await lookupOgPlaceEntity(store, 'pl-1'))?.name).toBe('Springfield, Illinois');
+    expect((await lookupOgPlaceEntity(store, 'springfield'))?.name).toBe('Springfield, Illinois');
+    expect(await lookupOgPlaceEntity(store, 'pl-deleted')).toBeNull();
+    expect(await lookupOgPlaceEntity({ getEntity: async () => null }, 'missing')).toBeNull();
+  });
+});
+
+describe('loadStoryForOg and resolveSafeStoryForOg', () => {
+  it('handles missing handlers, invalid slugs, HTTP errors, invalid schemas, and thrown fetches', async () => {
+    expect(await loadStoryForOg({ slug: 'valid-slug', origin: ORIGIN })).toBeNull();
+    const okHandler: AssetHandler = {
+      fetch: async () => new Response(JSON.stringify(makeStoryPayload()), { status: 200 }),
+    };
+    expect(await loadStoryForOg({ slug: '../escape', assetHandler: okHandler, origin: ORIGIN })).toBeNull();
+    expect(
+      await loadStoryForOg({
+        slug: 'homestead-letters',
+        assetHandler: { fetch: async () => new Response('missing', { status: 404 }) },
+        origin: ORIGIN,
+      })
+    ).toBeNull();
+    expect(
+      await loadStoryForOg({
+        slug: 'homestead-letters',
+        assetHandler: { fetch: async () => new Response(JSON.stringify({ invalid: true }), { status: 200 }) },
+        origin: ORIGIN,
+      })
+    ).toBeNull();
+    expect(
+      await loadStoryForOg({
+        slug: 'homestead-letters',
+        assetHandler: {
+          fetch: async () => {
+            throw new Error('network failure');
+          },
+        },
+        origin: ORIGIN,
+      })
+    ).toBeNull();
+
+    const loaded = await loadStoryForOg({
+      slug: 'homestead-letters',
+      assetHandler: okHandler,
+      origin: ORIGIN,
+    });
+    expect(loaded?.slug).toBe('homestead-letters');
+  });
+
+  it('enforces deleted-entity filtering and living-person privacy across narratives, story people, and text', async () => {
+    const assetFor = (payload: Record<string, unknown>): AssetHandler => ({
+      fetch: async () => new Response(JSON.stringify(payload), { status: 200 }),
+    });
+
+    const deceased = makePersonData('p-deceased', 'Sidney Jones');
+    const living = makePersonData('p-living', 'Alex Garcia', {
+      is_living: true,
+      birth_edtf: '1990-06-15',
+      death_edtf: '',
+    });
+
+    expect(
+      await resolveSafeStoryForOg({
+        slug: 'missing',
+        origin: ORIGIN,
+        entityStore: { getEntity: async () => null },
+        siteConfig: SITE_CONFIG,
+      })
+    ).toEqual({ status: 'missing' });
+
+    // Deleted narrative by ID -> missing
+    expect(
+      await resolveSafeStoryForOg({
+        slug: 'homestead-letters',
+        assetHandler: assetFor(makeStoryPayload()),
+        origin: ORIGIN,
+        entityStore: {
+          getEntity: async (type, id) =>
+            type === 'narrative' && id === 'nar-1'
+              ? makeStoredRow('narrative', 'nar-1', makeNarrativeData('nar-1', 'T'), '2026-12-02T00:00:00Z')
+              : null,
+        },
+        siteConfig: SITE_CONFIG,
+      })
+    ).toEqual({ status: 'missing' });
+
+    // Living narrative by ID -> redacted
+    expect(
+      await resolveSafeStoryForOg({
+        slug: 'homestead-letters',
+        assetHandler: assetFor(makeStoryPayload()),
+        origin: ORIGIN,
+        entityStore: {
+          getLivingPersonIds: async () => new Set(['p-living']),
+          getEntity: async (type, id) =>
+            type === 'narrative' && id === 'nar-1'
+              ? makeStoredRow(
+                  'narrative',
+                  'nar-1',
+                  makeNarrativeData('nar-1', 'T', { subject_person_id: 'p-living' })
+                )
+              : null,
+        },
+        siteConfig: SITE_CONFIG,
+      })
+    ).toEqual({ status: 'redacted' });
+
+    // Deleted narrative by slug -> missing
+    expect(
+      await resolveSafeStoryForOg({
+        slug: 'homestead-letters',
+        assetHandler: assetFor(makeStoryPayload()),
+        origin: ORIGIN,
+        entityStore: {
+          getEntity: async () => null,
+          getEntityBySlug: async (type) =>
+            type === 'narrative'
+              ? makeStoredRow('narrative', 'nar-1', makeNarrativeData('nar-1', 'T'), '2026-12-02T00:00:00Z')
+              : null,
+        },
+        siteConfig: SITE_CONFIG,
+      })
+    ).toEqual({ status: 'missing' });
+
+    // Living narrative by slug -> redacted
+    expect(
+      await resolveSafeStoryForOg({
+        slug: 'homestead-letters',
+        assetHandler: assetFor(makeStoryPayload()),
+        origin: ORIGIN,
+        entityStore: {
+          getLivingPersonIds: async () => new Set(['p-living']),
+          getEntity: async () => null,
+          getEntityBySlug: async (type) =>
+            type === 'narrative'
+              ? makeStoredRow(
+                  'narrative',
+                  'nar-1',
+                  makeNarrativeData('nar-1', 'T', { person_ids: ['p-living'] })
+                )
+              : null,
+        },
+        siteConfig: SITE_CONFIG,
+      })
+    ).toEqual({ status: 'redacted' });
+
+    // Story person deleted by ID or slug -> missing
+    expect(
+      await resolveSafeStoryForOg({
+        slug: 'homestead-letters',
+        assetHandler: assetFor(makeStoryPayload()),
+        origin: ORIGIN,
+        entityStore: {
+          getEntity: async (type, id) =>
+            type === 'person' && id === 'p-deceased'
+              ? makeStoredRow('person', 'p-deceased', deceased, '2026-12-02T00:00:00Z')
+              : null,
+        },
+        siteConfig: SITE_CONFIG,
+      })
+    ).toEqual({ status: 'missing' });
+
+    expect(
+      await resolveSafeStoryForOg({
+        slug: 'homestead-letters',
+        assetHandler: assetFor(makeStoryPayload()),
+        origin: ORIGIN,
+        entityStore: {
+          getEntity: async () => null,
+          getEntityBySlug: async (type) =>
+            type === 'person'
+              ? makeStoredRow('person', 'p-deceased', deceased, '2026-12-02T00:00:00Z')
+              : null,
+        },
+        siteConfig: SITE_CONFIG,
+      })
+    ).toEqual({ status: 'missing' });
+
+    // Story person living via slug -> redacted
+    expect(
+      await resolveSafeStoryForOg({
+        slug: 'homestead-letters',
+        assetHandler: assetFor(makeStoryPayload({ personId: 'alex-garcia' })),
+        origin: ORIGIN,
+        entityStore: {
+          getEntity: async () => null,
+          getEntityBySlug: async (type) =>
+            type === 'person' ? makeStoredRow('person', 'p-living', living) : null,
+        },
+        siteConfig: SITE_CONFIG,
+        referenceYear: 2026,
+      })
+    ).toEqual({ status: 'redacted' });
+
+    // Living person name appearing in story title -> redacted; in summary -> scrubbed
+    const livingStore: OgEntityStore = {
+      getLivingPersonIds: async () => new Set(['p-living']),
+      getEntity: async (type, id) => {
+        if (type === 'person' && id === 'p-deceased') return makeStoredRow('person', 'p-deceased', deceased);
+        if (type === 'person' && id === 'p-living') return makeStoredRow('person', 'p-living', living);
+        return null;
+      },
+      getEntitiesBatch: async (keys) => {
+        const out = new Map<string, StoredEntityRecord | null>();
+        for (const k of keys) {
+          out.set(
+            `${k.entityType}:${k.entityId}`,
+            k.entityId === 'p-living' ? makeStoredRow('person', 'p-living', living) : null
+          );
+        }
+        return out;
+      },
+    };
+
+    expect(
+      await resolveSafeStoryForOg({
+        slug: 'homestead-letters',
+        assetHandler: assetFor(makeStoryPayload({ title: 'Notes from Alex Garcia' })),
+        origin: ORIGIN,
+        entityStore: livingStore,
+        siteConfig: SITE_CONFIG,
+        referenceYear: 2026,
+      })
+    ).toEqual({ status: 'redacted' });
+
+    const okResult = await resolveSafeStoryForOg({
+      slug: 'homestead-letters',
+      assetHandler: assetFor(makeStoryPayload({ summary: 'Preserved by Alex Garcia in 2025.' })),
+      origin: ORIGIN,
+      entityStore: livingStore,
+      siteConfig: SITE_CONFIG,
+      referenceYear: 2026,
+    });
+    expect(okResult.status).toBe('ok');
+    if (okResult.status === 'ok') {
+      expect(okResult.story.summary).not.toContain('Alex Garcia');
+      expect(okResult.story.person?.full_name).toBe('Sidney Jones');
+    }
+  });
+});
+
+describe('resolvePluginOgContentForRoute', () => {
+  it('isolates plugin failures and applies defense-in-depth living-person redaction', async () => {
+    const ports = createInMemoryServerPorts(SITE_CONFIG);
+    await ports.repository.commitAtomicMutations({
+      batch_id: null,
+      author: {
+        author_id: 'steward@example.org',
+        author_name: 'Steward',
+        author_type: 'human' as const,
+      },
+      nowIso: CLOCK.nowIso(),
+      operations: [
+        {
+          action: 'create',
+          entity_type: 'person',
+          entity_id: 'p-living',
+          slug: 'alex-garcia',
+          expected_parent_revision_id: null,
+          has_primary_source: true,
+          before_json: null,
+          after_json: makePersonData('p-living', 'Alex Garcia', {
+            slug: 'alex-garcia',
+            is_living: true,
+            birth_edtf: '1990-06-15',
+            death_edtf: '',
+          }),
+          summary: 'Seed living relative',
+        },
+        {
+          action: 'create',
+          entity_type: 'person',
+          entity_id: 'p-deceased',
+          slug: 'sidney-jones',
+          expected_parent_revision_id: null,
+          has_primary_source: true,
+          before_json: null,
+          after_json: makePersonData('p-deceased', 'Sidney Jones', { slug: 'sidney-jones' }),
+          summary: 'Seed deceased ancestor',
+        },
+      ],
+    });
+
+    expect(
+      await resolvePluginOgContentForRoute({
+        kind: 'recipe',
+        slug: '',
+        plugins: [],
+        ports,
+        siteConfig: SITE_CONFIG,
+        mode: 'public',
+        clock: CLOCK,
+      })
+    ).toBeNull();
+
+    const makePlugin = (
+      id: string,
+      resolver?: () => Promise<ResolvedPluginOgContent | null>
+    ): KinloomServerPlugin => ({
+      id,
+      name: id,
+      version: '1.0.0',
+      databaseNamespace: 'recipes',
+      ...(resolver ? { resolveOgContent: resolver } : {}),
+    });
+
+    // Plugin without resolver + throwing plugin + null plugin -> null
+    expect(
+      await resolvePluginOgContentForRoute({
+        kind: 'recipe',
+        slug: 'apple-pie',
+        plugins: [
+          makePlugin('no-og'),
+          makePlugin('throws', async () => {
+            throw new Error('plugin boom');
+          }),
+          makePlugin('null-result', async () => null),
+        ],
+        ports,
+        siteConfig: SITE_CONFIG,
+        mode: 'public',
+        clock: CLOCK,
+      })
+    ).toBeNull();
+
+    // Attributed to living person -> redacts attribution and coverMediaKey
+    const livingAttributed = await resolvePluginOgContentForRoute({
+      kind: 'recipe',
+      slug: 'apple-pie',
+      plugins: [
+        makePlugin('recipes', async () => ({
+          kind: 'recipe',
+          slug: 'apple-pie',
+          title: 'Alex Garcia Apple Pie',
+          summary: 'Baked by Alex Garcia every autumn.',
+          attributedPersonId: 'p-living',
+          attributedPersonName: 'Alex Garcia',
+          coverMediaKey: 'media/pie.jpg',
+        })),
+      ],
+      ports,
+      siteConfig: SITE_CONFIG,
+      mode: 'public',
+      clock: CLOCK,
+    });
+    expect(livingAttributed?.attributedPersonRedacted).toBe(true);
+    expect(livingAttributed?.attributedPersonId).toBeNull();
+    expect(livingAttributed?.attributedPersonName).toBeNull();
+    expect(livingAttributed?.coverMediaKey).toBeNull();
+    expect(livingAttributed?.title).not.toContain('Alex Garcia');
+    expect(livingAttributed?.summary).not.toContain('Alex Garcia');
+
+    // Attributed to missing person ID -> strips attribution ID/name while keeping safe title
+    const missingAttributed = await resolvePluginOgContentForRoute({
+      kind: 'recipe',
+      slug: 'berry-tart',
+      plugins: [
+        makePlugin('recipes', async () => ({
+          kind: 'recipe',
+          slug: 'berry-tart',
+          title: 'Berry Tart',
+          summary: 'Traditional summer tart.',
+          attributedPersonId: 'p-missing',
+          attributedPersonName: 'Sidney Jones',
+          coverMediaKey: 'media/tart.jpg',
+        })),
+      ],
+      ports,
+      siteConfig: SITE_CONFIG,
+      mode: 'public',
+      clock: CLOCK,
+    });
+    expect(missingAttributed?.attributedPersonId).toBeNull();
+    expect(missingAttributed?.attributedPersonName).toBeNull();
+    expect(missingAttributed?.coverMediaKey).toBe('media/tart.jpg');
+
+    // Attributed to deceased person with living name leaked in attributedPersonName
+    const leakedAttributionName = await resolvePluginOgContentForRoute({
+      kind: 'recipe',
+      slug: 'bread',
+      plugins: [
+        makePlugin('recipes', async () => ({
+          kind: 'recipe',
+          slug: 'bread',
+          title: 'Sourdough Bread',
+          summary: null,
+          attributedPersonId: 'p-deceased',
+          attributedPersonName: 'Alex Garcia',
+          coverMediaKey: 'media/bread.jpg',
+        })),
+      ],
+      ports,
+      siteConfig: SITE_CONFIG,
+      mode: 'public',
+      clock: CLOCK,
+    });
+    expect(leakedAttributionName?.attributedPersonRedacted).toBe(true);
+    expect(leakedAttributionName?.attributedPersonName).toBeNull();
+    expect(leakedAttributionName?.coverMediaKey).toBeNull();
+  });
+});
