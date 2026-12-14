@@ -439,6 +439,7 @@
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
+  min-height: var(--control-height-min-pointer);
   gap: 2px 8px;
   padding: 2px 0;
   border: none;
@@ -545,7 +546,6 @@
 }
 
 .person-family-disclosure-panel .person-family-chip {
-  padding: 0;
   line-height: 1.35;
 }
 
@@ -578,6 +578,7 @@
 .person-family-chip {
   display: inline-flex;
   align-items: baseline;
+  min-height: var(--control-height-min-pointer);
   gap: 4px;
   padding: 2px 0;
   line-height: 1.5;
