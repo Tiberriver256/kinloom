@@ -19,6 +19,22 @@ export const BUILTIN_MODULE_CHANGELOGS: readonly BuiltinModuleChangelogRecord[] 
     name: 'Kinloom Core',
     entries: [
       {
+        version: '0.156.0',
+        date: '2026-12-13',
+        summary:
+          'Added NGSQ Modified Register multi-volume schemas, book-ledger.json v2 continuation contracts, and Tier 2 private-book minimal living member options.',
+        changes: [
+          {
+            category: 'added',
+            text: 'Added book-ledger.json v2 schemas (bookLedger.ts) and 60-year continuation engine contracts for multi-volume NGSQ Modified Register editions.',
+          },
+          {
+            category: 'added',
+            text: 'Added Tier 2 private-book minimal living member contracts (allowLivingPortraits: false) and hourglass/progenitor multi-volume sequencing options in schemas/config.ts and bookPublishing/contracts.ts.',
+          },
+        ],
+      },
+      {
         version: '0.155.0',
         date: '2026-12-13',
         summary:
@@ -2410,6 +2426,30 @@ export const BUILTIN_MODULE_CHANGELOGS: readonly BuiltinModuleChangelogRecord[] 
     id: '@kinloom/server',
     name: 'Kinloom Server',
     entries: [
+      {
+        version: '0.156.0',
+        date: '2026-12-13',
+        summary:
+          'Added NGSQ Modified Register multi-volume sequencing, Prototype v2 margin rail, Tier 2 private-book minimal living members, and numeric EDTF chronological sorting.',
+        changes: [
+          {
+            category: 'added',
+            text: 'Added NGSQ Modified Register multi-volume sequencing (hourglass and progenitor modes), book-ledger.json v2 60-year continuation engine, 2-page Modern Family Quick Finder, inline partner dossiers, shared-spread compact living units, and register-number running headers.',
+          },
+          {
+            category: 'added',
+            text: 'Added Prototype v2 first-page margin rail with gold-rule orientation callout, two-line vital ledger, and tabular-numeral kinship ledger with right-aligned folios.',
+          },
+          {
+            category: 'added',
+            text: 'Added Tier 2 private-book minimal living member rendering (name, birth year, and kinship links only, with allowLivingPortraits: false) and aligned server edition hashing with the CLI.',
+          },
+          {
+            category: 'fixed',
+            text: 'Sorted EDTF dates numerically during book compilation and preserved adjacent married-couple boundaries across volume splits.',
+          },
+        ],
+      },
       {
         version: '0.155.0',
         date: '2026-12-13',
@@ -4818,6 +4858,18 @@ export const BUILTIN_MODULE_CHANGELOGS: readonly BuiltinModuleChangelogRecord[] 
     name: 'Kinloom Cloudflare Worker',
     entries: [
       {
+        version: '0.156.0',
+        date: '2026-12-13',
+        summary:
+          'Bundled v0.156.0 NGSQ Modified Register multi-volume sequencing, Prototype v2 margin rail, Tier 2 minimal living member privacy rules, and numeric EDTF book sorting.',
+        changes: [
+          {
+            category: 'changed',
+            text: 'Updated @kinloom/worker dependencies to Kinloom v0.156.0.',
+          },
+        ],
+      },
+      {
         version: '0.155.0',
         date: '2026-12-13',
         summary:
@@ -7205,6 +7257,22 @@ export const BUILTIN_MODULE_CHANGELOGS: readonly BuiltinModuleChangelogRecord[] 
     id: '@kinloom/ui',
     name: 'Kinloom UI',
     entries: [
+      {
+        version: '0.156.0',
+        date: '2026-12-13',
+        summary:
+          'Fixed mobile Tree Chart touch panning and removed mobile D-pad pan arrows on /tree and /map.',
+        changes: [
+          {
+            category: 'fixed',
+            text: 'Fixed mobile Tree Chart touch panning with pointer-events: none hit-box handling, drag-threshold pointer capture, and a ResizeObserver guard.',
+          },
+          {
+            category: 'changed',
+            text: 'Removed mobile D-pad pan arrows on /tree and /map.',
+          },
+        ],
+      },
       {
         version: '0.155.0',
         date: '2026-12-13',
@@ -9606,6 +9674,22 @@ export const BUILTIN_MODULE_CHANGELOGS: readonly BuiltinModuleChangelogRecord[] 
     name: 'Kinloom CLI',
     entries: [
       {
+        version: '0.156.0',
+        date: '2026-12-13',
+        summary:
+          'Aligned CLI book edition hashing with Tier 2 private-book minimal living member rules and added live ops verification.',
+        changes: [
+          {
+            category: 'changed',
+            text: 'Aligned edition hashing in bookPublishingPublish.ts with @kinloom/server Tier 2 private-book minimal living member rules (allowLivingPortraits: false).',
+          },
+          {
+            category: 'added',
+            text: 'Added ops verify-live command support for post-deploy verification checks.',
+          },
+        ],
+      },
+      {
         version: '0.155.0',
         date: '2026-12-13',
         summary:
@@ -11992,6 +12076,17 @@ export const BUILTIN_MODULE_CHANGELOGS: readonly BuiltinModuleChangelogRecord[] 
     id: '@kinloom/tokens',
     name: 'Kinloom Design Tokens',
     entries: [
+      {
+        version: '0.156.0',
+        date: '2026-12-13',
+        summary: 'Kinloom v0.156.0 release.',
+        changes: [
+          {
+            category: 'changed',
+            text: 'Updated module for Kinloom v0.156.0.',
+          },
+        ],
+      },
       {
         version: '0.155.0',
         date: '2026-12-13',
