@@ -100,6 +100,7 @@ export {
   type InvitePreviewStatus,
   isArchiveApiError,
   type PersonalShareInviteResponse,
+  type PodcastTokenResponse,
   type PronunciationLexicon,
   type PublicAgentTokenRecord,
   type UpsertPronunciationTermResult,
@@ -208,6 +209,7 @@ export interface AccessControlStore {
   deleteUser(email: string): Promise<boolean>;
   touchUserLogin(email: string, atIso: string): Promise<void>;
   bumpUserCalendarTokenNonce?(email: string): Promise<number | null>;
+  bumpUserPodcastTokenNonce?(email: string): Promise<number | null>;
 
   getInvite(token: string): Promise<InviteRecord | null>;
   listInvites(): Promise<readonly InviteRecord[]>;

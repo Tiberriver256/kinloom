@@ -113,6 +113,16 @@ export class InMemoryAccessAndTalkStore implements AccessControlStore, TalkComme
     return nextNonce;
   }
 
+  async bumpUserPodcastTokenNonce(email: string): Promise<number | null> {
+    const existing = this.users.get(email.trim().toLowerCase());
+    if (!existing) {
+      return null;
+    }
+    const nextNonce = (existing.podcast_token_nonce ?? 1) + 1;
+    existing.podcast_token_nonce = nextNonce;
+    return nextNonce;
+  }
+
   async getInvite(token: string): Promise<InviteRecord | null> {
     const invite = this.invites.get(token);
     return invite ? structuredClone(invite) : null;

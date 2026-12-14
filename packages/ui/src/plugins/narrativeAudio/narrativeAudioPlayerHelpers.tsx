@@ -64,6 +64,26 @@ export const DownloadIcon: React.FC = () => (
   </svg>
 );
 
+export const PodcastSubscribeIcon: React.FC = () => (
+  <svg
+    className={cx(audioPluginStyles, 'narrative-audio-download-icon')}
+    width="14"
+    height="14"
+    viewBox="0 0 16 16"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth="1.6"
+    strokeLinecap="round"
+    strokeLinejoin="round"
+    aria-hidden="true"
+    focusable="false"
+  >
+    <circle cx="8" cy="8" r="1.4" fill="currentColor" stroke="none" />
+    <path d="M5.1 10.9a4.1 4.1 0 0 1 0-5.8M10.9 5.1a4.1 4.1 0 0 1 0 5.8" />
+    <path d="M2.9 13.1a7.2 7.2 0 0 1 0-10.2M13.1 2.9a7.2 7.2 0 0 1 0 10.2" />
+  </svg>
+);
+
 export function computeScrubSecondsFromPointer(
   element: HTMLElement,
   clientX: number,
@@ -322,6 +342,7 @@ interface MarginBarControlsProps {
   readonly download: NarrativeAudioDownloadDescriptor;
   readonly onCycleSpeed: () => void;
   readonly onJumpNotes: (targetSec: number) => void;
+  readonly onOpenPodcast?: (() => void) | undefined;
 }
 
 export const MarginBarControls: React.FC<MarginBarControlsProps> = ({
@@ -334,6 +355,7 @@ export const MarginBarControls: React.FC<MarginBarControlsProps> = ({
   download,
   onCycleSpeed,
   onJumpNotes,
+  onOpenPodcast,
 }) => (
   <div className={cx(audioPluginStyles, 'narrative-audio-bar-controls')}>
     <button
@@ -391,6 +413,22 @@ export const MarginBarControls: React.FC<MarginBarControlsProps> = ({
           {download.formatLabel}
         </span>
       </a>
+    )}
+
+    {onOpenPodcast && (
+      <button
+        type="button"
+        className={joinClasses(
+          cx(audioPluginStyles, 'narrative-audio-pill narrative-audio-download-btn'),
+          cx(localStyles, 'pill-control tactile-btn')
+        )}
+        data-testid="narrative-audio-podcast-btn"
+        aria-label="Subscribe to family podcast"
+        onClick={onOpenPodcast}
+      >
+        <PodcastSubscribeIcon />
+        <span>Podcast</span>
+      </button>
     )}
   </div>
 );
@@ -517,6 +555,7 @@ interface DockPlaybackControlsProps {
   readonly onCycleSpeed: () => void;
   readonly onSeek: (targetSec: number) => void;
   readonly onDismiss: () => void;
+  readonly onOpenPodcast?: (() => void) | undefined;
 }
 
 export const DockPlaybackControls: React.FC<DockPlaybackControlsProps> = ({
@@ -532,6 +571,7 @@ export const DockPlaybackControls: React.FC<DockPlaybackControlsProps> = ({
   onCycleSpeed,
   onSeek,
   onDismiss,
+  onOpenPodcast,
 }) => (
   <div className={cx(audioPluginStyles, 'narrative-audio-dock-controls')}>
     <button
@@ -611,6 +651,21 @@ export const DockPlaybackControls: React.FC<DockPlaybackControlsProps> = ({
       >
         <DownloadIcon />
       </a>
+    )}
+    {onOpenPodcast && (
+      <button
+        type="button"
+        className={joinClasses(
+          cx(audioPluginStyles, 'narrative-audio-dock-btn narrative-audio-dock-download'),
+          cx(localStyles, 'dock-btn-control tactile-btn')
+        )}
+        data-testid="narrative-audio-dock-podcast-btn"
+        aria-label="Subscribe to family podcast"
+        title="Subscribe to family podcast"
+        onClick={onOpenPodcast}
+      >
+        <PodcastSubscribeIcon />
+      </button>
     )}
     <button
       type="button"

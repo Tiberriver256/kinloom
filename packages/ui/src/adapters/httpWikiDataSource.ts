@@ -18,6 +18,7 @@ import type {
   OnboardingSessionResponse,
   OptimisticConflictError,
   PersonalShareInviteResponse,
+  PodcastTokenResponse,
   Pronunciation,
   PronunciationLexicon,
   ReadingsBundle,
@@ -722,39 +723,48 @@ export class HttpWikiDataSource implements ArchiveDataSource {
     return this.apiUrl(`${base}${qs}`);
   }
 
-  async getCalendarToken(): Promise<CalendarTokenResponse> {
-    return this.requestJson('/api/calendar/token', (raw): CalendarTokenResponse => {
-      if (
-        typeof raw !== 'object' ||
-        raw === null ||
-        !('token' in raw) ||
-        !('feed_url' in raw) ||
-        !('webcal_url' in raw)
-      ) {
-        throw new Error('Invalid calendar token response');
-      }
-      return raw as CalendarTokenResponse;
-    });
-  }
-
-  async rotateCalendarToken(): Promise<CalendarTokenResponse> {
+  private requestFeedToken<T>(path: string, urlKey: string, label: string, method?: 'POST'): Promise<T> {
     return this.requestJson(
-      '/api/calendar/token/rotate',
-      (raw): CalendarTokenResponse => {
+      path,
+      (raw): T => {
         if (
           typeof raw !== 'object' ||
           raw === null ||
           !('token' in raw) ||
           !('feed_url' in raw) ||
-          !('webcal_url' in raw)
+          !(urlKey in raw)
         ) {
-          throw new Error('Invalid calendar token rotation response');
+          throw new Error(`Invalid ${label} response`);
         }
-        return raw as CalendarTokenResponse;
+        return raw as T;
       },
-      {
-        method: 'POST',
-      }
+      method ? { method } : undefined
+    );
+  }
+
+  async getCalendarToken(): Promise<CalendarTokenResponse> {
+    return this.requestFeedToken('/api/calendar/token', 'webcal_url', 'calendar token');
+  }
+
+  async rotateCalendarToken(): Promise<CalendarTokenResponse> {
+    return this.requestFeedToken(
+      '/api/calendar/token/rotate',
+      'webcal_url',
+      'calendar token rotation',
+      'POST'
+    );
+  }
+
+  async getPodcastToken(): Promise<PodcastTokenResponse> {
+    return this.requestFeedToken('/api/podcast/token', 'podcast_url', 'podcast token');
+  }
+
+  async rotatePodcastToken(): Promise<PodcastTokenResponse> {
+    return this.requestFeedToken(
+      '/api/podcast/token/rotate',
+      'podcast_url',
+      'podcast token rotation',
+      'POST'
     );
   }
 }

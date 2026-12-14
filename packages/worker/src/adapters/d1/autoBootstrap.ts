@@ -63,7 +63,8 @@ export const CORE_BOOTSTRAP_STATEMENTS: readonly string[] = [
     added_by TEXT NOT NULL,
     added_at TEXT NOT NULL,
     last_login_at TEXT,
-    calendar_token_nonce INTEGER NOT NULL DEFAULT 1
+    calendar_token_nonce INTEGER NOT NULL DEFAULT 1,
+    podcast_token_nonce INTEGER NOT NULL DEFAULT 1
   )`,
   `CREATE TABLE IF NOT EXISTS invites (
     token TEXT PRIMARY KEY,
@@ -429,6 +430,7 @@ export async function ensureD1SchemaBootstrapped(db: D1Database): Promise<AutoBo
   await ensureRevisionsChangesetColumns(db);
   await ensureMagicLinksNextPathColumn(db);
   await ensureUsersCalendarTokenNonceColumn(db);
+  await ensureUsersPodcastTokenNonceColumn(db);
   return { bootstrapped: true, statementsExecuted: CORE_BOOTSTRAP_STATEMENTS.length };
 }
 
@@ -462,6 +464,40 @@ export async function ensureUsersCalendarTokenNonceColumn(db: D1Database): Promi
       }
     }
     verifiedUsersCalendarTokenNonceColumnDbs.add(db);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+const verifiedUsersPodcastTokenNonceColumnDbs = new WeakSet<D1Database>();
+
+/**
+ * Idempotently ensures additive `podcast_token_nonce` column exists on `users`
+ * for sites upgrading from pre-`0014_user_podcast_token_nonce.sql` schemas.
+ */
+export async function ensureUsersPodcastTokenNonceColumn(db: D1Database): Promise<boolean> {
+  if (verifiedUsersPodcastTokenNonceColumnDbs.has(db)) {
+    return true;
+  }
+  try {
+    const info = await db.prepare('PRAGMA table_info(users)').all<{ name?: unknown }>();
+    const rows = Array.isArray(info.results) ? info.results : [];
+    if (rows.length === 0) {
+      return false;
+    }
+    const hasNonce = rows.some((col) => col.name === 'podcast_token_nonce');
+    if (!hasNonce) {
+      try {
+        await db.prepare('ALTER TABLE users ADD COLUMN podcast_token_nonce INTEGER NOT NULL DEFAULT 1').run();
+      } catch (error) {
+        const msg = error instanceof Error ? error.message : String(error);
+        if (!msg.toLowerCase().includes('duplicate column name')) {
+          return false;
+        }
+      }
+    }
+    verifiedUsersPodcastTokenNonceColumnDbs.add(db);
     return true;
   } catch {
     return false;
