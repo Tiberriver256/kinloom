@@ -14,6 +14,7 @@ import { formatEventCount, KINLOOM_VOCABULARY } from '../lib/vocabulary.js';
 import { PersonPage } from '../pages/PersonPage.js';
 import { TreePage } from '../pages/TreePage.js';
 import { ExplorerTopBar, resolveOverflowNavSection, resolveSharePageContext } from './ExplorerTopBar.js';
+import { GlobalSearchModal } from './GlobalSearchModal.js';
 import { SourceReaderDrawer } from './SourceReaderDrawer.js';
 import { AuthStatusBanner, getInviteStripDismissKey } from './wiki/AuthStatusBanner.js';
 
@@ -1412,6 +1413,204 @@ describe('PersonPage biography narratives and plain-English copy', () => {
       expect(modal?.textContent).not.toContain('Includes private details for living family');
     } finally {
       topBarPlaceView.unmount();
+    }
+  });
+
+  it('traps focus in mobile drawer dialog, avoids focus bounce on outside dismiss, and preserves header trigger focus on Escape', async () => {
+    const bundle = buildTestBundle([]);
+    const originalInnerWidth = window.innerWidth;
+
+    const setWidth = (width: number): void => {
+      Object.defineProperty(window, 'innerWidth', { configurable: true, value: width });
+    };
+
+    // 1. Mobile viewport drawer has <dialog open aria-modal="true">, traps Tab/Shift+Tab, restores focus on Escape, and does NOT bounce on scrim dismiss
+    setWidth(390);
+    const mobileView = renderIntoDom(
+      <MemoryRouter initialEntries={['/']}>
+        <ArchiveProvider siteConfig={siteConfig} initialBundle={bundle}>
+          <ExplorerTopBar />
+          <main id="main-content">
+            <button type="button" data-testid="behind-scrim-btn">
+              Behind scrim
+            </button>
+          </main>
+        </ArchiveProvider>
+      </MemoryRouter>
+    );
+    try {
+      const menuBtn = mobileView.container.querySelector<HTMLButtonElement>(
+        'button[aria-label="Archive menu"]'
+      );
+      const behindBtn = mobileView.container.querySelector<HTMLButtonElement>(
+        '[data-testid="behind-scrim-btn"]'
+      );
+      expect(menuBtn).not.toBeNull();
+      expect(behindBtn).not.toBeNull();
+
+      act(() => {
+        document.dispatchEvent(new Event('pointerdown', { bubbles: true }));
+        menuBtn?.focus();
+        menuBtn?.click();
+      });
+
+      const drawer = mobileView.container.querySelector<HTMLElement>('.topbar-account-menu');
+      expect(drawer).not.toBeNull();
+      expect(drawer?.tagName).toBe('DIALOG');
+      expect(drawer?.hasAttribute('open')).toBe(true);
+      expect(drawer?.getAttribute('aria-modal')).toBe('true');
+      expect(drawer?.getAttribute('aria-label')).toBe('Archive menu');
+
+      const focusables = [
+        ...(drawer?.querySelectorAll<HTMLElement>(
+          'a[href], button:not([disabled]), summary, [tabindex]:not([tabindex="-1"])'
+        ) ?? []),
+      ].filter((el) => {
+        const cs = window.getComputedStyle(el);
+        return cs.display !== 'none' && cs.visibility !== 'hidden';
+      });
+      expect(focusables.length).toBeGreaterThan(1);
+      const first = focusables[0];
+      const last = focusables.at(-1);
+      expect(document.activeElement).toBe(first);
+
+      // Shift+Tab from first wraps to last without leaking to behind-scrim button
+      act(() => {
+        window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', shiftKey: true, bubbles: true }));
+      });
+      expect(document.activeElement).toBe(last);
+      expect(document.activeElement).not.toBe(behindBtn);
+
+      // Tab from last wraps to first
+      act(() => {
+        window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true }));
+      });
+      expect(document.activeElement).toBe(first);
+
+      // Escape closes and restores focus to trigger
+      act(() => {
+        window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      });
+      expect(mobileView.container.querySelector('.topbar-account-menu')).toBeNull();
+      expect(document.activeElement).toBe(menuBtn);
+
+      // Re-open and dismiss via scrim click -> must NOT bounce focus back onto trigger
+      act(() => {
+        document.dispatchEvent(new Event('pointerdown', { bubbles: true }));
+        menuBtn?.focus();
+        menuBtn?.click();
+      });
+      const scrim = mobileView.container.querySelector<HTMLDivElement>('[data-testid="mobile-menu-scrim"]');
+      expect(scrim).not.toBeNull();
+      act(() => {
+        document.dispatchEvent(new Event('pointerdown', { bubbles: true }));
+        scrim?.click();
+      });
+      expect(mobileView.container.querySelector('.topbar-account-menu')).toBeNull();
+      expect(document.activeElement).not.toBe(menuBtn);
+    } finally {
+      mobileView.unmount();
+    }
+
+    // 2. Desktop overlays preserve focus on header trigger after Escape
+    setWidth(1280);
+    const desktopView = renderIntoDom(
+      <MemoryRouter initialEntries={['/']}>
+        <ArchiveProvider
+          siteConfig={siteConfig}
+          initialBundle={bundle}
+          session={{
+            authenticated: true,
+            email: 'steward@example.org',
+            role: 'admin',
+            displayName: 'Archive Steward',
+            capabilities: {
+              canEdit: true,
+              canRevert: true,
+              canUploadMedia: true,
+              canManageInvites: true,
+              canManageRoles: true,
+            },
+          }}
+        >
+          <ExplorerTopBar />
+          <GlobalSearchModal />
+          <SourceReaderDrawer />
+        </ArchiveProvider>
+      </MemoryRouter>
+    );
+    try {
+      // Desktop account/archive disclosure remains <nav> without modal dialog attributes
+      const desktopMenuBtn = desktopView.container.querySelector<HTMLButtonElement>(
+        'button[aria-label^="Account menu"], button[aria-label="Archive menu"]'
+      );
+      act(() => {
+        desktopMenuBtn?.click();
+      });
+      const desktopMenu = desktopView.container.querySelector<HTMLElement>('.topbar-account-menu');
+      expect(desktopMenu?.tagName).toBe('NAV');
+      expect(desktopMenu?.getAttribute('role')).toBeNull();
+      expect(desktopMenu?.getAttribute('aria-modal')).toBeNull();
+      act(() => {
+        document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      });
+
+      const searchBtn = desktopView.container.querySelector<HTMLButtonElement>('button.nav-search-btn');
+      expect(searchBtn).not.toBeNull();
+      act(() => {
+        document.dispatchEvent(new Event('pointerdown', { bubbles: true }));
+        searchBtn?.focus();
+        searchBtn?.click();
+      });
+      expect(document.querySelector('dialog[open]')).not.toBeNull();
+      // Typing k/K///? in inputs must not flip keyboard-nav mode on window
+      act(() => {
+        window.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', bubbles: true }));
+        window.dispatchEvent(new KeyboardEvent('keydown', { key: 'K', bubbles: true }));
+        window.dispatchEvent(new KeyboardEvent('keydown', { key: '/', bubbles: true }));
+        window.dispatchEvent(new KeyboardEvent('keydown', { key: '?', bubbles: true }));
+      });
+      act(() => {
+        window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      });
+      expect(document.querySelector('dialog[open]')).toBeNull();
+      expect(document.activeElement).toBe(searchBtn);
+
+      const shareBtn = desktopView.container.querySelector<HTMLButtonElement>(
+        '[data-testid="topbar-share-btn"]'
+      );
+      expect(shareBtn).not.toBeNull();
+      await act(async () => {
+        document.dispatchEvent(new Event('pointerdown', { bubbles: true }));
+        shareBtn?.focus();
+        shareBtn?.click();
+        await Promise.resolve();
+      });
+      await waitForLazySelector(document.body, '[data-testid="share-invite-modal"]');
+      act(() => {
+        window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      });
+      expect(document.querySelector('[data-testid="share-invite-modal"]')).toBeNull();
+      expect(document.activeElement).toBe(shareBtn);
+
+      const sourcesBtn = [...desktopView.container.querySelectorAll<HTMLButtonElement>('header button')].find(
+        (btn) => btn.textContent?.trim() === KINLOOM_VOCABULARY.nav.sources
+      );
+      expect(sourcesBtn).not.toBeNull();
+      act(() => {
+        document.dispatchEvent(new Event('pointerdown', { bubbles: true }));
+        sourcesBtn?.focus();
+        sourcesBtn?.click();
+      });
+      expect(document.querySelector('dialog[open]')).not.toBeNull();
+      act(() => {
+        window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      });
+      expect(document.querySelector('dialog[open]')).toBeNull();
+      expect(document.activeElement).toBe(sourcesBtn);
+    } finally {
+      desktopView.unmount();
+      Object.defineProperty(window, 'innerWidth', { configurable: true, value: originalInnerWidth });
     }
   });
 });

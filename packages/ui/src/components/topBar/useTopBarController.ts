@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { Location, NavigateFunction } from 'react-router-dom';
 import type { useOptionalOnboarding } from '../../context/OnboardingContext.js';
 import { scrollBehaviorForMotion } from '../../hooks/keyboardNav.js';
+import { useDialogFocusTrap } from '../../hooks/useDialogFocusTrap.js';
 import { useHorizontalScrollFade } from '../../hooks/useHorizontalScrollFade.js';
 import {
   MOBILE_TOPBAR_AUTOHIDE_MAX_WIDTH,
@@ -147,6 +148,8 @@ export function useTopBarMenuState(
     setMoreOpen(false);
   }, []);
 
+  const skipMobileRestoreFocusRef = useRef(false);
+
   const closeMore = useCallback(() => setMoreOpen(false), []);
   const closeGuide = useCallback(() => setGuideOpen(false), []);
   const closeAccount = useCallback(() => setAccountOpen(false), []);
@@ -154,6 +157,18 @@ export function useTopBarMenuState(
     accountTriggerRef.current?.blur();
     setHeaderFocused(false);
   }, [setHeaderFocused]);
+  const dismissAccountOutside = useCallback(() => {
+    skipMobileRestoreFocusRef.current = true;
+    setAccountOpen(false);
+    blurAccountOutside();
+  }, [blurAccountOutside]);
+  const shouldRestoreMobileAccountFocus = useCallback((): boolean => {
+    if (skipMobileRestoreFocusRef.current) {
+      skipMobileRestoreFocusRef.current = false;
+      return false;
+    }
+    return true;
+  }, []);
 
   useDropdownMenuDismiss({
     open: moreOpen,
@@ -171,7 +186,7 @@ export function useTopBarMenuState(
     itemSelector: '[role="menuitem"]:not([disabled])',
   });
   useDropdownMenuDismiss({
-    open: accountOpen,
+    open: accountOpen && !isMobileViewport,
     onClose: closeAccount,
     containerRef: accountMenuRef,
     dropdownRef: accountDropdownRef,
@@ -180,11 +195,41 @@ export function useTopBarMenuState(
     ignoreMobileScrim: true,
     onOutsideDismiss: blurAccountOutside,
   });
+  useDialogFocusTrap({
+    open: accountOpen && isMobileViewport,
+    onClose: closeAccount,
+    containerRef: accountDropdownRef,
+    shouldRestoreFocus: shouldRestoreMobileAccountFocus,
+  });
+
+  useEffect(() => {
+    if (!accountOpen || !isMobileViewport) {
+      return undefined;
+    }
+    const onOutsidePointerDown = (event: PointerEvent): void => {
+      const target = event.target;
+      if (target instanceof Element && target.closest('[data-testid="mobile-menu-scrim"]')) {
+        return;
+      }
+      const inContainer = Boolean(accountMenuRef.current?.contains(target as Node));
+      const inDropdown = Boolean(accountDropdownRef.current?.contains(target as Node));
+      if (!inContainer && !inDropdown) {
+        dismissAccountOutside();
+      }
+    };
+    document.addEventListener('pointerdown', onOutsidePointerDown);
+    return (): void => {
+      document.removeEventListener('pointerdown', onOutsidePointerDown);
+    };
+  }, [accountOpen, isMobileViewport, dismissAccountOutside]);
 
   const handleToggleAccount = (event: React.MouseEvent<HTMLButtonElement>): void => {
     setMoreOpen(false);
     setGuideOpen(false);
     const closing = accountOpen;
+    if (closing && event.detail > 0) {
+      skipMobileRestoreFocusRef.current = true;
+    }
     setAccountOpen(!closing);
     if (closing && event.detail > 0) {
       accountTriggerRef.current?.blur();
@@ -223,6 +268,7 @@ export function useTopBarMenuState(
     closeAllMenus,
     closeMore,
     closeAccount,
+    dismissAccountOutside,
     handleToggleAccount,
   };
 }

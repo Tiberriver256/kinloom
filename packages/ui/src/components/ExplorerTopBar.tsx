@@ -438,6 +438,7 @@ export const ExplorerTopBar: React.FC<ExplorerTopBarProps> = ({ canvasChromeColl
     <TopBarAccountMenu
       disclosureMenuId={disclosureMenuId}
       accountDropdownRef={menus.accountDropdownRef}
+      isMobileViewport={menus.isMobileViewport}
       pathname={location.pathname}
       isSignedInMember={isSignedInMember}
       isInviteViewer={isInviteViewer}
@@ -588,11 +589,7 @@ export const ExplorerTopBar: React.FC<ExplorerTopBarProps> = ({ canvasChromeColl
         calendarModalOpen={menus.calendarModalOpen}
         podcastModalOpen={menus.podcastModalOpen}
         onRevealNav={() => setTopbarHidden(false)}
-        onDismissScrim={() => {
-          menus.setAccountOpen(false);
-          menus.accountTriggerRef.current?.blur();
-          setHeaderFocused(false);
-        }}
+        onDismissScrim={menus.dismissAccountOutside}
         onCloseSignIn={() => menus.setSignInOpen(false)}
         onCloseShare={() => menus.setShareModalMode(null)}
         onCloseCalendar={() => menus.setCalendarModalOpen(false)}

@@ -2,7 +2,7 @@ import type { KinshipPathResult, Person } from '@kinloom/core';
 import type React from 'react';
 import { Link } from 'react-router-dom';
 import { PersonPortrait } from '../../components/Atoms.js';
-import { scrollBehaviorForMotion } from '../../hooks/keyboardNav.js';
+import { focusTargetElement, scrollBehaviorForMotion } from '../../hooks/keyboardNav.js';
 import { buildAccessibleName } from '../../lib/accessibleName.js';
 import { cx, joinClasses } from '../../lib/cx.js';
 import type {
@@ -85,9 +85,12 @@ const KinshipStatsRow: React.FC<KinshipStatsRowProps> = ({
           className={cx(kinshipStyles, 'kinship-shared-places-anchor')}
           onClick={(e) => {
             const target = document.getElementById('kinship-shared-places');
-            if (target && typeof target.scrollIntoView === 'function') {
+            if (target) {
               e.preventDefault();
-              target.scrollIntoView({ behavior: scrollBehaviorForMotion(), block: 'start' });
+              if (typeof target.scrollIntoView === 'function') {
+                target.scrollIntoView({ behavior: scrollBehaviorForMotion(), block: 'start' });
+              }
+              focusTargetElement(target);
             }
           }}
         >
@@ -292,7 +295,7 @@ export const KinshipResultSection: React.FC<KinshipResultSectionProps> = ({
       )}
 
       {isDistinctPair && result.sharedPlaces.length > 0 && (
-        <div id="kinship-shared-places" className={cx(kinshipStyles, 'kinship-shared-places')}>
+        <div id="kinship-shared-places" tabIndex={-1} className={cx(kinshipStyles, 'kinship-shared-places')}>
           <div className={cx(kinshipStyles, 'kinship-shared-places-heading')}>
             {KINLOOM_VOCABULARY.kinship.sharedPlacesHeading}
           </div>
