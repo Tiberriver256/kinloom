@@ -424,6 +424,41 @@ describe('validateAndCompileUiPlugins', () => {
       /steps\.0\.targetRoute/
     );
     checkReject(
+      {
+        ...validChapter('ext'),
+        steps: [{ ...validChapter('ext').steps[0], targetAction: 'unknown-action' }],
+      },
+      /steps\.0\.targetAction/
+    );
+    checkReject(
+      { ...validChapter('ext'), steps: [{ ...validChapter('ext').steps[0], targetAction: 123 }] },
+      /steps\.0\.targetAction/
+    );
+    const compiledWithAction = validateAndCompileUiPlugins([
+      {
+        id: 'ext',
+        name: 'Ext',
+        tutorialChapters: [
+          {
+            id: 'ext:search-action',
+            title: 'Search Action Chapter',
+            summary: 'Verifies targetAction preservation.',
+            steps: [
+              {
+                id: 'step-search',
+                title: 'Search Step',
+                instructions: 'Open Global Search.',
+                transcript: 'Open Global Search from the tutorial.',
+                targetAction: 'open-search',
+                targetRouteLabel: 'Open Global Search',
+              },
+            ],
+          },
+        ],
+      },
+    ]);
+    expect(compiledWithAction.tutorialChapters[0]?.steps[0]?.targetAction).toBe('open-search');
+    checkReject(
       { ...validChapter('ext'), steps: [{ ...validChapter('ext').steps[0], targetRouteLabel: '' }] },
       /steps\.0\.targetRouteLabel/
     );

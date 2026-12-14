@@ -487,5 +487,62 @@ describe('treeKinshipLoomHelpers', () => {
       layoutHeight: 400,
       zoomScale: 1,
     });
+
+    // Desktop width (1280px) scrolls offscreen focused node + label pill into safe viewport
+    const desktopScrollTo = vi.fn();
+    vi.stubGlobal('window', {
+      innerWidth: 1280,
+      innerHeight: 800,
+      matchMedia: () => ({ matches: false }),
+    });
+    const desktopWrap = {
+      scrollTop: 0,
+      scrollLeft: 0,
+      clientWidth: 900,
+      clientHeight: 600,
+      scrollWidth: 1800,
+      scrollHeight: 1200,
+      getBoundingClientRect: () => ({ left: 0, top: 80, width: 900, height: 600, right: 900, bottom: 680 }),
+      scrollTo: desktopScrollTo,
+    } as unknown as HTMLDivElement;
+    const zoomedSvg = {
+      getBoundingClientRect: () => ({
+        left: 0,
+        top: 80,
+        width: 1600,
+        height: 1100,
+        right: 1600,
+        bottom: 1180,
+      }),
+    } as unknown as SVGSVGElement;
+    const offscreenNode = makeNode('p_far', 540, 360);
+    const farPlacement = makePlacement(offscreenNode, { boxX: 550, boxY: 350, width: 120, height: 18 });
+    scrollSelectedLoomNodeIntoView({
+      selectedPersonId: null,
+      focusedPersonId: 'p_far',
+      labelPlacements: new Map([['p_far', farPlacement]]),
+      wrap: desktopWrap,
+      svg: zoomedSvg,
+      nodes: [n1, offscreenNode],
+      layoutWidth: 600,
+      layoutHeight: 400,
+      zoomScale: 2,
+    });
+    expect(desktopScrollTo).toHaveBeenCalledWith(expect.objectContaining({ behavior: 'smooth' }));
+
+    // Node already inside safe viewport triggers zero scroll
+    desktopScrollTo.mockClear();
+    const visibleNode = makeNode('p_vis', 120, 100);
+    scrollSelectedLoomNodeIntoView({
+      selectedPersonId: null,
+      focusedPersonId: 'p_vis',
+      wrap: desktopWrap,
+      svg: zoomedSvg,
+      nodes: [visibleNode],
+      layoutWidth: 600,
+      layoutHeight: 400,
+      zoomScale: 2,
+    });
+    expect(desktopScrollTo).not.toHaveBeenCalled();
   });
 });

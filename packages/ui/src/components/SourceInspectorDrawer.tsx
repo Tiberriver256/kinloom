@@ -1,7 +1,7 @@
 import type { SourceInspectorRequest } from '@kinloom/core';
 import { buildLibrarianCitation, findSourceUsages } from '@kinloom/core';
 import type React from 'react';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { useArchiveData } from '../context/ArchiveDataContext.js';
 import { useArchiveUi } from '../context/ArchiveUiContext.js';
 import { useDialogFocusTrap } from '../hooks/useDialogFocusTrap.js';
@@ -79,6 +79,7 @@ export const SourceInspectorDrawer: React.FC = () => {
   const { sourceInspector, closeSourceInspector, openSourceReader } = useArchiveUi();
   const closeBtnRef = useRef<HTMLButtonElement | null>(null);
   const [expandedForInspector, setExpandedForInspector] = useState<SourceInspectorRequest | null>(null);
+  const scanFigureId = useId();
   const { copied, copyText } = useTransientCopiedFlag(sourceInspector);
   const scanExpanded = Boolean(sourceInspector && expandedForInspector === sourceInspector);
 
@@ -189,6 +190,7 @@ export const SourceInspectorDrawer: React.FC = () => {
           isReadable={isReadable}
           previewScanUrl={previewScanUrl}
           scanExpanded={scanExpanded}
+          scanControlsId={scanFigureId}
           onCopy={() => {
             copyText(citation.bibliographicString);
           }}
@@ -200,7 +202,7 @@ export const SourceInspectorDrawer: React.FC = () => {
         />
 
         {scanExpanded && previewScanUrl && (
-          <figure className={cx(inspectorStyles, 'inspector-scan-figure')}>
+          <figure id={scanFigureId} className={cx(inspectorStyles, 'inspector-scan-figure')}>
             <ArchivalImage
               src={resolveAssetUrl(previewScanUrl, baseUrl)}
               alt=""

@@ -1,6 +1,6 @@
 import type React from 'react';
-import { useRef } from 'react';
 import { Link } from 'react-router-dom';
+import { AudioScrubBar } from '../../components/AudioScrubBar.js';
 import { cx, joinClasses } from '../../lib/cx.js';
 import { formatDurationSeconds } from '../../lib/formatDuration.js';
 import {
@@ -64,78 +64,25 @@ export const DownloadIcon: React.FC = () => (
   </svg>
 );
 
-export function computeScrubSecondsFromPointer(
-  element: HTMLElement,
-  clientX: number,
-  totalSec: number
-): number | null {
-  if (totalSec <= 0) {
-    return null;
-  }
-  const rect = element.getBoundingClientRect();
-  if (rect.width <= 0) {
-    return null;
-  }
-  const ratio = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
-  return Math.round(ratio * totalSec);
-}
-
-function releaseActivePointer(
-  pointerIdRef: React.MutableRefObject<number | null>,
-  event: React.PointerEvent<HTMLElement>
-): void {
-  if (pointerIdRef.current !== event.pointerId) {
-    return;
-  }
-  pointerIdRef.current = null;
-  if (event.currentTarget.hasPointerCapture?.(event.pointerId)) {
-    event.currentTarget.releasePointerCapture(event.pointerId);
-  }
-}
-
-export function useScrubPointerHandlers(
-  totalSec: number,
-  onSeek: (targetSec: number) => void
-): {
-  readonly onPointerDown: (event: React.PointerEvent<HTMLDivElement>) => void;
-  readonly onPointerMove: (event: React.PointerEvent<HTMLDivElement>) => void;
-  readonly onPointerUp: (event: React.PointerEvent<HTMLDivElement>) => void;
-  readonly onPointerCancel: (event: React.PointerEvent<HTMLDivElement>) => void;
-} {
-  const activePointerIdRef = useRef<number | null>(null);
-
-  const onPointerDown = (event: React.PointerEvent<HTMLDivElement>): void => {
-    if (totalSec <= 0 || (event.pointerType === 'mouse' && event.button !== 0)) {
-      return;
-    }
-    activePointerIdRef.current = event.pointerId;
-    event.currentTarget.setPointerCapture?.(event.pointerId);
-    const targetSec = computeScrubSecondsFromPointer(event.currentTarget, event.clientX, totalSec);
-    if (targetSec !== null) {
-      onSeek(targetSec);
-    }
-  };
-
-  const onPointerMove = (event: React.PointerEvent<HTMLDivElement>): void => {
-    if (activePointerIdRef.current !== event.pointerId) {
-      return;
-    }
-    const targetSec = computeScrubSecondsFromPointer(event.currentTarget, event.clientX, totalSec);
-    if (targetSec !== null) {
-      onSeek(targetSec);
-    }
-  };
-
-  const onPointerUp = (event: React.PointerEvent<HTMLDivElement>): void => {
-    releaseActivePointer(activePointerIdRef, event);
-  };
-
-  const onPointerCancel = (event: React.PointerEvent<HTMLDivElement>): void => {
-    releaseActivePointer(activePointerIdRef, event);
-  };
-
-  return { onPointerDown, onPointerMove, onPointerUp, onPointerCancel };
-}
+export const PodcastSubscribeIcon: React.FC = () => (
+  <svg
+    className={cx(audioPluginStyles, 'narrative-audio-download-icon')}
+    width="14"
+    height="14"
+    viewBox="0 0 16 16"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth="1.6"
+    strokeLinecap="round"
+    strokeLinejoin="round"
+    aria-hidden="true"
+    focusable="false"
+  >
+    <circle cx="8" cy="8" r="1.4" fill="currentColor" stroke="none" />
+    <path d="M5.1 10.9a4.1 4.1 0 0 1 0-5.8M10.9 5.1a4.1 4.1 0 0 1 0 5.8" />
+    <path d="M2.9 13.1a7.2 7.2 0 0 1 0-10.2M13.1 2.9a7.2 7.2 0 0 1 0 10.2" />
+  </svg>
+);
 
 export interface MarginTrackMetrics {
   readonly isPlayingThis: boolean;
@@ -252,63 +199,56 @@ export const MarginScrubBar: React.FC<MarginScrubBarProps> = ({
   splitPct,
   onSeek,
 }) => {
-  const pointerHandlers = useScrubPointerHandlers(totalSec, onSeek);
   const hasNotesSegment = notesStart !== null && splitPct < 100;
-  const maxVal = totalSec > 0 ? totalSec : 100;
+  const inNotes = notesStart !== null && currentSec >= notesStart;
 
   return (
-    <div
+    <AudioScrubBar
+      ariaLabel={`Seek position for ${trackTitle}`}
+      value={currentSec}
+      duration={totalSec}
+      unit="seconds"
+      sectionContext={inNotes ? "Editor's notes" : undefined}
       className={cx(
         audioPluginStyles,
         totalSec <= 0 ? 'narrative-audio-scrub-wrap is-disabled' : 'narrative-audio-scrub-wrap'
       )}
-      {...pointerHandlers}
-    >
-      <div className={cx(audioPluginStyles, 'narrative-audio-scrub-track')} aria-hidden="true">
-        <div
-          className={cx(audioPluginStyles, 'narrative-audio-scrub-bg-story')}
-          style={{ width: `${splitPct}%` }}
-        />
-        {hasNotesSegment && (
+      inputClassName={cx(audioPluginStyles, 'narrative-audio-scrub-input')}
+      track={
+        <div className={cx(audioPluginStyles, 'narrative-audio-scrub-track')} aria-hidden="true">
           <div
-            className={joinClasses(
-              cx(audioPluginStyles, 'narrative-audio-scrub-bg-notes'),
-              cx(localStyles, 'scrub-notes-segment')
-            )}
-            style={{ left: `${splitPct}%`, width: `${100 - splitPct}%` }}
+            className={cx(audioPluginStyles, 'narrative-audio-scrub-bg-story')}
+            style={{ width: `${splitPct}%` }}
           />
-        )}
-        <div
-          className={cx(audioPluginStyles, 'narrative-audio-scrub-fill-story')}
-          style={{ width: `${Math.min(pct, splitPct)}%` }}
-        />
-        {notesStart !== null && pct > splitPct && (
+          {hasNotesSegment && (
+            <div
+              className={joinClasses(
+                cx(audioPluginStyles, 'narrative-audio-scrub-bg-notes'),
+                cx(localStyles, 'scrub-notes-segment')
+              )}
+              style={{ left: `${splitPct}%`, width: `${100 - splitPct}%` }}
+            />
+          )}
           <div
-            className={cx(audioPluginStyles, 'narrative-audio-scrub-fill-notes')}
-            style={{ left: `${splitPct}%`, width: `${pct - splitPct}%` }}
+            className={cx(audioPluginStyles, 'narrative-audio-scrub-fill-story')}
+            style={{ width: `${Math.min(pct, splitPct)}%` }}
           />
-        )}
-        {hasNotesSegment && (
-          <div
-            className={cx(audioPluginStyles, 'narrative-audio-scrub-divider')}
-            style={{ left: `${splitPct}%` }}
-          />
-        )}
-      </div>
-      <input
-        type="range"
-        min={0}
-        max={maxVal}
-        step={1}
-        value={Math.min(currentSec, maxVal)}
-        disabled={totalSec <= 0}
-        className={cx(audioPluginStyles, 'narrative-audio-scrub-input')}
-        aria-label={`Seek position for ${trackTitle}`}
-        onChange={(event) => {
-          onSeek(Number(event.target.value));
-        }}
-      />
-    </div>
+          {notesStart !== null && pct > splitPct && (
+            <div
+              className={cx(audioPluginStyles, 'narrative-audio-scrub-fill-notes')}
+              style={{ left: `${splitPct}%`, width: `${pct - splitPct}%` }}
+            />
+          )}
+          {hasNotesSegment && (
+            <div
+              className={cx(audioPluginStyles, 'narrative-audio-scrub-divider')}
+              style={{ left: `${splitPct}%` }}
+            />
+          )}
+        </div>
+      }
+      onSeek={onSeek}
+    />
   );
 };
 
@@ -322,6 +262,7 @@ interface MarginBarControlsProps {
   readonly download: NarrativeAudioDownloadDescriptor;
   readonly onCycleSpeed: () => void;
   readonly onJumpNotes: (targetSec: number) => void;
+  readonly onOpenPodcast?: (() => void) | undefined;
 }
 
 export const MarginBarControls: React.FC<MarginBarControlsProps> = ({
@@ -334,6 +275,7 @@ export const MarginBarControls: React.FC<MarginBarControlsProps> = ({
   download,
   onCycleSpeed,
   onJumpNotes,
+  onOpenPodcast,
 }) => (
   <div className={cx(audioPluginStyles, 'narrative-audio-bar-controls')}>
     <button
@@ -392,6 +334,22 @@ export const MarginBarControls: React.FC<MarginBarControlsProps> = ({
         </span>
       </a>
     )}
+
+    {onOpenPodcast && (
+      <button
+        type="button"
+        className={joinClasses(
+          cx(audioPluginStyles, 'narrative-audio-pill narrative-audio-download-btn'),
+          cx(localStyles, 'pill-control tactile-btn')
+        )}
+        data-testid="narrative-audio-podcast-btn"
+        aria-label="Subscribe to family podcast"
+        onClick={onOpenPodcast}
+      >
+        <PodcastSubscribeIcon />
+        <span>Podcast</span>
+      </button>
+    )}
   </div>
 );
 
@@ -411,18 +369,19 @@ export const DockProgressScrubBar: React.FC<DockProgressScrubBarProps> = ({
   pct,
   inNotes,
   onSeek,
-}) => {
-  const pointerHandlers = useScrubPointerHandlers(duration, onSeek);
-  const maxVal = duration > 0 ? duration : 100;
-
-  return (
-    <div
-      className={joinClasses(
-        cx(audioPluginStyles, 'narrative-audio-dock-progress-wrap'),
-        cx(localStyles, 'dock-progress-compact')
-      )}
-      {...pointerHandlers}
-    >
+}) => (
+  <AudioScrubBar
+    ariaLabel={`Seek active narration for ${trackTitle}`}
+    value={currentTime}
+    duration={duration}
+    unit="seconds"
+    sectionContext={inNotes ? "Editor's notes" : undefined}
+    className={joinClasses(
+      cx(audioPluginStyles, 'narrative-audio-dock-progress-wrap'),
+      cx(localStyles, 'dock-progress-compact')
+    )}
+    inputClassName={cx(audioPluginStyles, 'narrative-audio-scrub-input')}
+    track={
       <div className={cx(audioPluginStyles, 'narrative-audio-dock-progress')} aria-hidden="true">
         <div
           className={cx(
@@ -432,22 +391,10 @@ export const DockProgressScrubBar: React.FC<DockProgressScrubBarProps> = ({
           style={{ width: `${pct}%` }}
         />
       </div>
-      <input
-        type="range"
-        min={0}
-        max={maxVal}
-        step={1}
-        value={Math.min(currentTime, maxVal)}
-        disabled={duration <= 0}
-        className={cx(audioPluginStyles, 'narrative-audio-scrub-input')}
-        aria-label={`Seek active narration for ${trackTitle}`}
-        onChange={(event) => {
-          onSeek(Number(event.target.value));
-        }}
-      />
-    </div>
-  );
-};
+    }
+    onSeek={onSeek}
+  />
+);
 
 interface DockTrackMetaProps {
   readonly activeTrack: ActiveNarrativeAudioTrack;
@@ -517,6 +464,7 @@ interface DockPlaybackControlsProps {
   readonly onCycleSpeed: () => void;
   readonly onSeek: (targetSec: number) => void;
   readonly onDismiss: () => void;
+  readonly onOpenPodcast?: (() => void) | undefined;
 }
 
 export const DockPlaybackControls: React.FC<DockPlaybackControlsProps> = ({
@@ -532,6 +480,7 @@ export const DockPlaybackControls: React.FC<DockPlaybackControlsProps> = ({
   onCycleSpeed,
   onSeek,
   onDismiss,
+  onOpenPodcast,
 }) => (
   <div className={cx(audioPluginStyles, 'narrative-audio-dock-controls')}>
     <button
@@ -611,6 +560,21 @@ export const DockPlaybackControls: React.FC<DockPlaybackControlsProps> = ({
       >
         <DownloadIcon />
       </a>
+    )}
+    {onOpenPodcast && (
+      <button
+        type="button"
+        className={joinClasses(
+          cx(audioPluginStyles, 'narrative-audio-dock-btn narrative-audio-dock-download'),
+          cx(localStyles, 'dock-btn-control tactile-btn')
+        )}
+        data-testid="narrative-audio-dock-podcast-btn"
+        aria-label="Subscribe to family podcast"
+        title="Subscribe to family podcast"
+        onClick={onOpenPodcast}
+      >
+        <PodcastSubscribeIcon />
+      </button>
     )}
     <button
       type="button"

@@ -19,10 +19,16 @@ import {
   renderOgCardSvg,
 } from './brandkitSvg.js';
 import { edtfYear } from './edtf.js';
-import { isPersonLivingPublic } from './privacy.js';
+import { isPersonLivingPublic, resolveEffectiveLiving } from './privacy.js';
 import { joinPwaBasePath, normalizePwaBaseUrl } from './pwa.js';
-import type { KinloomSiteConfig, PrivacyConfig } from './schemas/config.js';
+import { DEFAULT_MIGRATION_ERAS, type KinloomSiteConfig, type PrivacyConfig } from './schemas/config.js';
 import type { Place, RawPerson } from './schemas/entities.js';
+import {
+  buildCanonicalRouteUrl,
+  buildWebSiteJsonLd,
+  renderCanonicalLinkTag,
+  renderJsonLdScriptTag,
+} from './seo.js';
 
 export {
   type BrandIconVariant,
@@ -100,22 +106,88 @@ export interface KinloomWebManifest {
   readonly icons: readonly WebManifestIcon[];
 }
 
-export type OgRouteKind = 'site' | 'person' | 'place' | 'tree' | 'map' | 'kinship';
+export type OgRouteKind =
+  | 'site'
+  | 'person'
+  | 'place'
+  | 'places'
+  | 'tree'
+  | 'map'
+  | 'kinship'
+  | 'stories'
+  | 'story'
+  | 'recipes'
+  | 'recipe'
+  | 'time'
+  | 'evidence'
+  | 'books';
 
 export type OgRouteDescriptor =
   | { readonly kind: 'site' }
   | { readonly kind: 'person'; readonly id?: string | undefined }
   | { readonly kind: 'place'; readonly id?: string | undefined }
-  | { readonly kind: 'tree' }
-  | { readonly kind: 'map' }
-  | { readonly kind: 'kinship' };
+  | { readonly kind: 'places' }
+  | {
+      readonly kind: 'tree';
+      readonly focus?: string | undefined;
+      readonly branch?: string | undefined;
+    }
+  | {
+      readonly kind: 'map';
+      readonly person?: string | undefined;
+      readonly place?: string | undefined;
+      readonly era?: string | undefined;
+      readonly year?: string | undefined;
+    }
+  | {
+      readonly kind: 'kinship';
+      readonly from?: string | undefined;
+      readonly to?: string | undefined;
+    }
+  | { readonly kind: 'stories' }
+  | { readonly kind: 'story'; readonly slug?: string | undefined }
+  | { readonly kind: 'recipes' }
+  | { readonly kind: 'recipe'; readonly slug?: string | undefined }
+  | {
+      readonly kind: 'time';
+      readonly year?: string | undefined;
+      readonly era?: string | undefined;
+    }
+  | {
+      readonly kind: 'evidence';
+      readonly tab?: string | undefined;
+    }
+  | { readonly kind: 'books' };
+
+export interface OgStoryMetadataInput {
+  readonly slug: string;
+  readonly title: string;
+  readonly summary?: string | null | undefined;
+  readonly personId?: string | null | undefined;
+  /** Raw person record for the story subject; evaluated against living-person privacy policy. */
+  readonly person?: RawPerson | null | undefined;
+}
+
+export interface OgRecipeMetadataInput {
+  readonly slug: string;
+  readonly title: string;
+  readonly summary?: string | null | undefined;
+  /** Pre-filtered deceased ancestor display name (must be null/undefined if attributed person is living). */
+  readonly attributedPersonName?: string | null | undefined;
+  /** Optional raw person record for attribution; evaluated against living-person privacy policy. */
+  readonly attributedPerson?: RawPerson | null | undefined;
+  /** True when `redactLivingRecipeAttribution` redacted a living attributed person. */
+  readonly attributedPersonRedacted?: boolean | undefined;
+  readonly sourceEra?: string | null | undefined;
+  readonly course?: string | null | undefined;
+}
 
 export interface RouteOgMetadata {
   readonly title: string;
   readonly description: string;
   readonly imagePath: string;
   readonly imageAlt: string;
-  readonly ogType: 'website' | 'profile';
+  readonly ogType: 'website' | 'profile' | 'article';
   readonly redacted: boolean;
 }
 
@@ -292,10 +364,11 @@ export function renderBrandkitHeadTags(
   const title = escapeXml(spec.title);
   const shortName = escapeXml(spec.shortName);
   const description = escapeXml(spec.description);
-  const ogImage = escapeXml(resolveOgImageUrl(spec.ogImagePath, baseUrl, spec.canonicalUrl));
+  const resolvedOgImageUrl = resolveOgImageUrl(spec.ogImagePath, baseUrl, spec.canonicalUrl);
+  const ogImage = escapeXml(resolvedOgImageUrl);
   const ogAlt = escapeXml(spec.ogImageAlt);
 
-  return [
+  const tags = [
     `<meta name="description" content="${description}" />`,
     `<meta name="color-scheme" content="light dark" />`,
     renderThemeInitScript(baseUrl),
@@ -324,7 +397,25 @@ export function renderBrandkitHeadTags(
     `<link rel="icon" type="image/svg+xml" href="${joinPwaBasePath(baseUrl, 'favicon.svg')}" />`,
     `<link rel="apple-touch-icon" sizes="180x180" href="${joinPwaBasePath(baseUrl, 'apple-touch-icon.png')}" />`,
     `<link rel="manifest" href="${joinPwaBasePath(baseUrl, 'site.webmanifest')}" />`,
-  ].join('\n');
+  ];
+
+  if (spec.canonicalUrl) {
+    const canonicalPageUrl = buildCanonicalRouteUrl(spec.canonicalUrl, '/');
+    tags.push(
+      renderCanonicalLinkTag(canonicalPageUrl),
+      renderJsonLdScriptTag(
+        buildWebSiteJsonLd({
+          siteConfig: config,
+          canonicalUrl: canonicalPageUrl,
+          name: spec.title,
+          description: spec.description,
+          imageUrl: resolvedOgImageUrl,
+        })
+      )
+    );
+  }
+
+  return tags.join('\n');
 }
 
 export function formatDeceasedLifespan(person: Pick<RawPerson, 'birth_edtf' | 'death_edtf'>): string {
@@ -342,16 +433,134 @@ export function formatDeceasedLifespan(person: Pick<RawPerson, 'birth_edtf' | 'd
   return 'Historical Record';
 }
 
+/**
+ * Evaluates whether a raw or pre-filtered person record must be redacted from public Open Graph
+ * metadata and cards. Combines living-placeholder detection, {@link resolveEffectiveLiving},
+ * and fail-closed {@link isPersonLivingPublic} checks (defaulting missing referenceYear to 0).
+ */
+export function isOgPersonRedacted(
+  person: Pick<RawPerson, 'is_living' | 'full_name' | 'birth_edtf' | 'death_edtf'>,
+  privacy?: Partial<PrivacyConfig>,
+  referenceYear?: number
+): boolean {
+  const trimmedName = person.full_name.trim();
+  if ((person.is_living && trimmedName === '') || trimmedName === 'Living') {
+    return true;
+  }
+  const effectiveRefYear = referenceYear ?? privacy?.referenceYear ?? 0;
+  if (resolveEffectiveLiving(person, privacy, effectiveRefYear)) {
+    return true;
+  }
+  return isPersonLivingPublic({
+    explicitLiving: person.is_living,
+    hasDeathOrBurial: Boolean(person.death_edtf?.trim()),
+    birthYear: edtfYear(person.birth_edtf),
+    earliestEventYear: null,
+    referenceYear: effectiveRefYear,
+    livingCutoffYears: privacy?.livingCutoffYears ?? 101,
+  });
+}
+
+const EVIDENCE_TAB_LABELS: Readonly<Record<string, string>> = {
+  sources: 'Sources',
+  conflicts: 'Discrepancies',
+  citations: 'Citations',
+  uncited: 'Needs Citation',
+  media: 'Media & Scans',
+};
+
+export function formatEvidenceTabLabel(tab?: string | null): string | null {
+  const normalized = tab?.trim().toLowerCase();
+  if (!normalized) {
+    return null;
+  }
+  return EVIDENCE_TAB_LABELS[normalized] ?? null;
+}
+
+export interface AllowedOgFilterOption {
+  readonly id: string;
+  readonly label: string;
+}
+
+/**
+ * Resolves a `?branch=` query parameter strictly against configured `siteConfig.branches` IDs
+ * so unrecognized values cannot spoof Open Graph card text or explode OG cache keys.
+ */
+export function resolveAllowedOgBranch(
+  rawBranch: string | null | undefined,
+  siteConfig: Pick<KinloomSiteConfig, 'branches'>
+): AllowedOgFilterOption | null {
+  const normalized = rawBranch?.trim().toLowerCase();
+  if (!normalized) {
+    return null;
+  }
+  for (const branch of siteConfig.branches) {
+    if (branch.id.trim().toLowerCase() === normalized) {
+      return { id: branch.id, label: branch.label.trim() || branch.id };
+    }
+  }
+  return null;
+}
+
+/**
+ * Resolves an `?era=` query parameter strictly against configured `siteConfig.migrationEras`
+ * (or {@link DEFAULT_MIGRATION_ERAS} when unconfigured) so arbitrary text cannot spoof OG cards
+ * or create unbounded cache keys.
+ */
+export function resolveAllowedOgEra(
+  rawEra: string | null | undefined,
+  siteConfig: Pick<KinloomSiteConfig, 'migrationEras'>
+): AllowedOgFilterOption | null {
+  const normalized = rawEra?.trim().toLowerCase();
+  if (!normalized) {
+    return null;
+  }
+  const eras = siteConfig.migrationEras.length > 0 ? siteConfig.migrationEras : DEFAULT_MIGRATION_ERAS;
+  for (const era of eras) {
+    if (era.id.trim().toLowerCase() === normalized) {
+      return { id: era.id, label: era.label.trim() || era.id };
+    }
+  }
+  return null;
+}
+
+function formatBranchHeading(label: string): string {
+  return /\bbranch$/i.test(label) ? label : `${label} Branch`;
+}
+
+function appendOgQueryParams(
+  basePath: string,
+  entries: ReadonlyArray<readonly [string, string | undefined]>
+): string {
+  const params = new URLSearchParams();
+  for (const [key, rawValue] of entries) {
+    const trimmed = rawValue?.trim();
+    if (trimmed) {
+      params.set(key, trimmed);
+    }
+  }
+  const qs = params.toString();
+  return qs ? `${basePath}?${qs}` : basePath;
+}
+
 function normalizeOgRouteKind(
   route: OgRouteKind | OgRouteDescriptor | undefined,
   person: RawPerson | null | undefined,
-  place: Place | null | undefined
+  place: Place | null | undefined,
+  story: OgStoryMetadataInput | null | undefined,
+  recipe: OgRecipeMetadataInput | null | undefined
 ): OgRouteKind {
   if (typeof route === 'string') {
     return route;
   }
   if (route) {
     return route.kind;
+  }
+  if (story) {
+    return 'story';
+  }
+  if (recipe) {
+    return 'recipe';
   }
   if (person) {
     return 'person';
@@ -362,15 +571,29 @@ function normalizeOgRouteKind(
   return 'site';
 }
 
+/**
+ * Resolves privacy-safe Open Graph metadata for any Kinloom route.
+ * Accepts raw person records and enforces {@link isOgPersonRedacted} before emitting any
+ * person names, lifespans, or entity-specific image paths; falls back to generic view or
+ * site metadata with `redacted: true` whenever a referenced person is living or redacted.
+ * Allowlists `branch` and `era` filters against `siteConfig` to prevent card spoofing.
+ */
 export function resolveRouteOgMetadata(options: {
   siteConfig: KinloomSiteConfig;
   route?: OgRouteKind | OgRouteDescriptor;
   person?: RawPerson | null;
   place?: Place | null;
+  focusPerson?: RawPerson | null;
+  fromPerson?: RawPerson | null;
+  toPerson?: RawPerson | null;
+  story?: OgStoryMetadataInput | null;
+  recipe?: OgRecipeMetadataInput | null;
   privacyConfig?: PrivacyConfig;
   referenceYear?: number;
 }): RouteOgMetadata {
   const spec = resolveBrandSpec(options.siteConfig);
+  const privacy = options.privacyConfig ?? options.siteConfig.privacy;
+  const referenceYear = options.referenceYear ?? privacy.referenceYear;
   const siteImagePath = spec.dynamicOg ? '/og/site.png' : spec.ogImagePath;
   const fallback: RouteOgMetadata = {
     title: spec.title,
@@ -381,13 +604,72 @@ export function resolveRouteOgMetadata(options: {
     redacted: false,
   };
 
-  const routeKind = normalizeOgRouteKind(options.route, options.person, options.place);
+  const descriptor = typeof options.route === 'object' ? options.route : undefined;
+  const routeKind = normalizeOgRouteKind(
+    options.route,
+    options.person,
+    options.place,
+    options.story,
+    options.recipe
+  );
 
   if (routeKind === 'site') {
     return fallback;
   }
 
   if (routeKind === 'tree') {
+    const focusParam = descriptor?.kind === 'tree' ? descriptor.focus?.trim() : undefined;
+    const allowedBranch =
+      descriptor?.kind === 'tree' ? resolveAllowedOgBranch(descriptor.branch, options.siteConfig) : null;
+    const focusPerson = options.focusPerson ?? options.person ?? null;
+    const focusRedacted = Boolean(focusPerson && isOgPersonRedacted(focusPerson, privacy, referenceYear));
+
+    if (focusRedacted) {
+      return {
+        title: `Family Tree | ${spec.title}`,
+        description: `Interactive family tree for ${spec.title}.`,
+        imagePath: spec.dynamicOg
+          ? appendOgQueryParams('/og/tree.png', [['branch', allowedBranch?.id]])
+          : spec.ogImagePath,
+        imageAlt: `Family Tree — ${spec.title}`,
+        ogType: 'website',
+        redacted: true,
+      };
+    }
+
+    if (focusPerson) {
+      const displayName = focusPerson.full_name.trim() || 'Historical Person';
+      const lifespan = formatDeceasedLifespan(focusPerson);
+      const imagePath = spec.dynamicOg
+        ? appendOgQueryParams('/og/tree.png', [
+            ['focus', focusParam || focusPerson.slug || focusPerson.id],
+            ['branch', allowedBranch?.id],
+          ])
+        : spec.ogImagePath;
+      return {
+        title: `${displayName} — Family Tree | ${spec.title}`,
+        description: `Family tree centered on ${displayName} (${lifespan}) in ${spec.title}.`,
+        imagePath,
+        imageAlt: `${displayName} — Family Tree — ${spec.title}`,
+        ogType: 'website',
+        redacted: false,
+      };
+    }
+
+    if (allowedBranch) {
+      const branchHeading = formatBranchHeading(allowedBranch.label);
+      return {
+        title: `${branchHeading} — Family Tree | ${spec.title}`,
+        description: `Interactive family tree for the ${allowedBranch.label} branch in ${spec.title}.`,
+        imagePath: spec.dynamicOg
+          ? appendOgQueryParams('/og/tree.png', [['branch', allowedBranch.id]])
+          : spec.ogImagePath,
+        imageAlt: `${branchHeading} — Family Tree — ${spec.title}`,
+        ogType: 'website',
+        redacted: false,
+      };
+    }
+
     return {
       title: `Family Tree | ${spec.title}`,
       description: `Interactive family tree for ${spec.title}.`,
@@ -399,10 +681,76 @@ export function resolveRouteOgMetadata(options: {
   }
 
   if (routeKind === 'map') {
+    const personParam = descriptor?.kind === 'map' ? descriptor.person?.trim() : undefined;
+    const placeParam = descriptor?.kind === 'map' ? descriptor.place?.trim() : undefined;
+    const allowedEra =
+      descriptor?.kind === 'map' ? resolveAllowedOgEra(descriptor.era, options.siteConfig) : null;
+    const yearParam = descriptor?.kind === 'map' ? descriptor.year?.trim() : undefined;
+    const mapPerson = options.person ?? null;
+    const mapPlace = options.place ?? null;
+    const personRedacted = Boolean(mapPerson && isOgPersonRedacted(mapPerson, privacy, referenceYear));
+
+    if (personRedacted) {
+      return {
+        title: `Migration Map | ${spec.title}`,
+        description: `Geographic places and migration map for ${spec.title}.`,
+        imagePath: spec.dynamicOg ? '/og/map.png' : spec.ogImagePath,
+        imageAlt: `Migration Map — ${spec.title}`,
+        ogType: 'website',
+        redacted: true,
+      };
+    }
+
+    const queryEntries: Array<readonly [string, string | undefined]> = [
+      ['person', mapPerson ? personParam || mapPerson.slug || mapPerson.id : undefined],
+      ['place', mapPlace ? placeParam || mapPlace.slug || mapPlace.id : undefined],
+      ['era', allowedEra?.id],
+      ['year', yearParam],
+    ];
+    const imagePath = spec.dynamicOg ? appendOgQueryParams('/og/map.png', queryEntries) : spec.ogImagePath;
+
+    if (mapPerson) {
+      const displayName = mapPerson.full_name.trim() || 'Historical Person';
+      const detailParts = [yearParam, allowedEra?.label].filter(Boolean).join(' · ');
+      const suffix = detailParts ? ` (${detailParts})` : '';
+      return {
+        title: `${displayName}${suffix} — Migration Map | ${spec.title}`,
+        description: `Geographic journey of ${displayName} in ${spec.title}.`,
+        imagePath,
+        imageAlt: `${displayName} — Migration Map — ${spec.title}`,
+        ogType: 'website',
+        redacted: false,
+      };
+    }
+
+    if (mapPlace) {
+      const placeName = mapPlace.full_name.trim() || mapPlace.name.trim() || 'Historical Place';
+      return {
+        title: `${placeName} — Migration Map | ${spec.title}`,
+        description: `Geographic places around ${placeName} in ${spec.title}.`,
+        imagePath,
+        imageAlt: `${placeName} — Migration Map — ${spec.title}`,
+        ogType: 'website',
+        redacted: false,
+      };
+    }
+
+    if (yearParam || allowedEra) {
+      const filterLabel = [yearParam, allowedEra?.label].filter(Boolean).join(' · ');
+      return {
+        title: `Migration Map (${filterLabel}) | ${spec.title}`,
+        description: `Geographic places and migration map for ${filterLabel} in ${spec.title}.`,
+        imagePath,
+        imageAlt: `Migration Map (${filterLabel}) — ${spec.title}`,
+        ogType: 'website',
+        redacted: false,
+      };
+    }
+
     return {
       title: `Migration Map | ${spec.title}`,
       description: `Geographic places and migration map for ${spec.title}.`,
-      imagePath: spec.dynamicOg ? '/og/map.png' : spec.ogImagePath,
+      imagePath,
       imageAlt: `Migration Map — ${spec.title}`,
       ogType: 'website',
       redacted: false,
@@ -410,12 +758,238 @@ export function resolveRouteOgMetadata(options: {
   }
 
   if (routeKind === 'kinship') {
+    const fromParam = descriptor?.kind === 'kinship' ? descriptor.from?.trim() : undefined;
+    const toParam = descriptor?.kind === 'kinship' ? descriptor.to?.trim() : undefined;
+    const fromPerson = options.fromPerson ?? null;
+    const toPerson = options.toPerson ?? null;
+    const fromRedacted = Boolean(fromPerson && isOgPersonRedacted(fromPerson, privacy, referenceYear));
+    const toRedacted = Boolean(toPerson && isOgPersonRedacted(toPerson, privacy, referenceYear));
+
+    if (fromRedacted || toRedacted) {
+      return {
+        title: `Kinship Finder | ${spec.title}`,
+        description: `Explore family relationships in ${spec.title}.`,
+        imagePath: spec.dynamicOg ? '/og/kinship.png' : spec.ogImagePath,
+        imageAlt: `Kinship Finder — ${spec.title}`,
+        ogType: 'website',
+        redacted: true,
+      };
+    }
+
+    if (fromPerson && toPerson) {
+      const fromName = fromPerson.full_name.trim() || 'Historical Person';
+      const toName = toPerson.full_name.trim() || 'Historical Person';
+      const imagePath = spec.dynamicOg
+        ? appendOgQueryParams('/og/kinship.png', [
+            ['from', fromParam || fromPerson.slug || fromPerson.id],
+            ['to', toParam || toPerson.slug || toPerson.id],
+          ])
+        : spec.ogImagePath;
+      return {
+        title: `${fromName} & ${toName} — Kinship | ${spec.title}`,
+        description: `Explore the family relationship between ${fromName} and ${toName} in ${spec.title}.`,
+        imagePath,
+        imageAlt: `${fromName} and ${toName} — Kinship — ${spec.title}`,
+        ogType: 'website',
+        redacted: false,
+      };
+    }
+
     return {
       title: `Kinship Finder | ${spec.title}`,
       description: `Explore family relationships in ${spec.title}.`,
       imagePath: spec.dynamicOg ? '/og/kinship.png' : spec.ogImagePath,
       imageAlt: `Kinship Finder — ${spec.title}`,
       ogType: 'website',
+      redacted: false,
+    };
+  }
+
+  if (routeKind === 'places') {
+    return {
+      title: `Places | ${spec.title}`,
+      description: `Geographic gazetteer and historical places in ${spec.title}.`,
+      imagePath: spec.dynamicOg ? '/og/places.png' : spec.ogImagePath,
+      imageAlt: `Places — ${spec.title}`,
+      ogType: 'website',
+      redacted: false,
+    };
+  }
+
+  if (routeKind === 'books') {
+    return {
+      title: `Family Book | ${spec.title}`,
+      description: `Read or download archival family book editions for ${spec.title}.`,
+      imagePath: spec.dynamicOg ? '/og/books.png' : spec.ogImagePath,
+      imageAlt: `Family Book — ${spec.title}`,
+      ogType: 'website',
+      redacted: false,
+    };
+  }
+
+  if (routeKind === 'time') {
+    const yearParam = descriptor?.kind === 'time' ? descriptor.year?.trim() : undefined;
+    const allowedEra =
+      descriptor?.kind === 'time' ? resolveAllowedOgEra(descriptor.era, options.siteConfig) : null;
+    const imagePath = spec.dynamicOg
+      ? appendOgQueryParams('/og/time.png', [
+          ['year', yearParam],
+          ['era', allowedEra?.id],
+        ])
+      : spec.ogImagePath;
+
+    if (yearParam) {
+      return {
+        title: `Historical Snapshot ${yearParam} | ${spec.title}`,
+        description: `Family archive snapshot for ${yearParam} in ${spec.title}.`,
+        imagePath,
+        imageAlt: `Historical Snapshot ${yearParam} — ${spec.title}`,
+        ogType: 'website',
+        redacted: false,
+      };
+    }
+    if (allowedEra) {
+      return {
+        title: `Historical Snapshot — ${allowedEra.label} | ${spec.title}`,
+        description: `Family archive snapshot for ${allowedEra.label} in ${spec.title}.`,
+        imagePath,
+        imageAlt: `Historical Snapshot — ${allowedEra.label} — ${spec.title}`,
+        ogType: 'website',
+        redacted: false,
+      };
+    }
+    return {
+      title: `Historical Snapshot | ${spec.title}`,
+      description: `Explore family history across time in ${spec.title}.`,
+      imagePath,
+      imageAlt: `Historical Snapshot — ${spec.title}`,
+      ogType: 'website',
+      redacted: false,
+    };
+  }
+
+  if (routeKind === 'evidence') {
+    const tabParam = descriptor?.kind === 'evidence' ? descriptor.tab?.trim().toLowerCase() : undefined;
+    const tabLabel = formatEvidenceTabLabel(tabParam);
+    const imagePath = spec.dynamicOg
+      ? appendOgQueryParams('/og/evidence.png', [['tab', tabLabel ? tabParam : undefined]])
+      : spec.ogImagePath;
+
+    if (tabLabel) {
+      return {
+        title: `Evidence Registry — ${tabLabel} | ${spec.title}`,
+        description: `${tabLabel} in the ${spec.title} evidence registry.`,
+        imagePath,
+        imageAlt: `Evidence Registry — ${tabLabel} — ${spec.title}`,
+        ogType: 'website',
+        redacted: false,
+      };
+    }
+    return {
+      title: `Evidence Registry | ${spec.title}`,
+      description: `Original sources, preserved discrepancies, and archival scans in ${spec.title}.`,
+      imagePath,
+      imageAlt: `Evidence Registry — ${spec.title}`,
+      ogType: 'website',
+      redacted: false,
+    };
+  }
+
+  if (routeKind === 'stories') {
+    return {
+      title: `Family Stories | ${spec.title}`,
+      description: `Illustrated narratives and family stories in ${spec.title}.`,
+      imagePath: spec.dynamicOg ? '/og/stories.png' : spec.ogImagePath,
+      imageAlt: `Family Stories — ${spec.title}`,
+      ogType: 'website',
+      redacted: false,
+    };
+  }
+
+  if (routeKind === 'story') {
+    const story = options.story;
+    if (!story) {
+      return {
+        title: `Family Stories | ${spec.title}`,
+        description: `Illustrated narratives and family stories in ${spec.title}.`,
+        imagePath: spec.dynamicOg ? '/og/stories.png' : spec.ogImagePath,
+        imageAlt: `Family Stories — ${spec.title}`,
+        ogType: 'website',
+        redacted: false,
+      };
+    }
+    const storyPerson = story.person ?? options.person ?? null;
+    if (storyPerson && isOgPersonRedacted(storyPerson, privacy, referenceYear)) {
+      return {
+        ...fallback,
+        redacted: true,
+      };
+    }
+    const storyTitle = story.title.trim() || 'Family Story';
+    const storySummary = story.summary?.trim() || `${storyTitle} in ${spec.title}.`;
+    const imagePath = spec.dynamicOg ? `/og/story/${encodeURIComponent(story.slug)}.png` : spec.ogImagePath;
+    return {
+      title: `${storyTitle} | ${spec.title}`,
+      description: storySummary,
+      imagePath,
+      imageAlt: `${storyTitle} — ${spec.title}`,
+      ogType: 'article',
+      redacted: false,
+    };
+  }
+
+  if (routeKind === 'recipes') {
+    return {
+      title: `Family Recipes | ${spec.title}`,
+      description: `Heirloom family recipes and kitchen stories in ${spec.title}.`,
+      imagePath: spec.dynamicOg ? '/og/recipes.png' : spec.ogImagePath,
+      imageAlt: `Family Recipes — ${spec.title}`,
+      ogType: 'website',
+      redacted: false,
+    };
+  }
+
+  if (routeKind === 'recipe') {
+    const recipe = options.recipe;
+    const genericRecipes: RouteOgMetadata = {
+      title: `Family Recipes | ${spec.title}`,
+      description: `Heirloom family recipes and kitchen stories in ${spec.title}.`,
+      imagePath: spec.dynamicOg ? '/og/recipes.png' : spec.ogImagePath,
+      imageAlt: `Family Recipes — ${spec.title}`,
+      ogType: 'website',
+      redacted: false,
+    };
+    if (!recipe) {
+      return genericRecipes;
+    }
+    const attributedPerson = recipe.attributedPerson ?? null;
+    const isAttributedLiving =
+      recipe.attributedPersonRedacted === true ||
+      Boolean(attributedPerson && isOgPersonRedacted(attributedPerson, privacy, referenceYear));
+    if (isAttributedLiving) {
+      return {
+        ...genericRecipes,
+        redacted: true,
+      };
+    }
+
+    const recipeTitle = recipe.title.trim() || 'Family Recipe';
+    const safeAttribution = attributedPerson?.full_name.trim() || recipe.attributedPersonName?.trim() || null;
+    const baseSummary = recipe.summary?.trim();
+    const description = baseSummary
+      ? safeAttribution
+        ? `${baseSummary} — From ${safeAttribution} in ${spec.title}.`
+        : baseSummary
+      : safeAttribution
+        ? `${recipeTitle}, from ${safeAttribution} in ${spec.title}.`
+        : `${recipeTitle} in ${spec.title}.`;
+    const imagePath = spec.dynamicOg ? `/og/recipe/${encodeURIComponent(recipe.slug)}.png` : spec.ogImagePath;
+    return {
+      title: `${recipeTitle} | ${spec.title}`,
+      description,
+      imagePath,
+      imageAlt: `${recipeTitle} — ${spec.title}`,
+      ogType: 'article',
       redacted: false,
     };
   }
@@ -443,19 +1017,7 @@ export function resolveRouteOgMetadata(options: {
     return fallback;
   }
 
-  const privacy = options.privacyConfig ?? options.siteConfig.privacy;
-  const referenceYear = options.referenceYear ?? privacy.referenceYear;
-  const isLiving = isPersonLivingPublic({
-    explicitLiving: options.person.is_living,
-    hasDeathOrBurial: Boolean(options.person.death_edtf),
-    birthYear: edtfYear(options.person.birth_edtf),
-    earliestEventYear: null,
-    // Fail-closed (0) when no referenceYear is supplied and death date is absent so OG cards never leak living people.
-    referenceYear: referenceYear ?? 0,
-    livingCutoffYears: privacy.livingCutoffYears,
-  });
-
-  if (isLiving) {
+  if (isOgPersonRedacted(options.person, privacy, referenceYear)) {
     return {
       ...fallback,
       redacted: true,

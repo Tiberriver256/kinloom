@@ -46,6 +46,28 @@
   text-wrap: balance;
 }
 
+.story-card-title-btn {
+  display: inline;
+  padding: 0;
+  margin: 0;
+  border: none;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-variant-numeric: inherit;
+  letter-spacing: inherit;
+  line-height: inherit;
+  text-align: inherit;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.story-card-title-btn:focus-visible {
+  outline: var(--border-width-emphasis) solid var(--action-focus);
+  outline-offset: 2px;
+  border-radius: var(--radius-sm);
+}
+
 .story-card p {
   margin: 0;
   color: var(--text-primary);

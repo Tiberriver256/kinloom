@@ -1,3 +1,5 @@
+import { CronExpressionSchema, PluginVersionSchema } from '@kinloom/core';
+
 export const DEFAULT_BOOK_PUBLISH_WORKFLOW_PATH = '.github/workflows/kinloom-book-publish.yml';
 export const DEFAULT_BOOK_PUBLISH_CRON = '0 6 * * *';
 
@@ -20,13 +22,14 @@ export interface ParsedBookPublishWorkflow {
  * single Book IR when content or engine version changed, and uploads artifacts to R2.
  */
 export function renderBookPublishWorkflowYaml(spec: BookPublishWorkflowSpec): string {
-  const safeCron = spec.cron.trim().replaceAll('"', '');
+  const safePluginVersion = PluginVersionSchema.parse(spec.pluginVersion);
+  const safeCron = CronExpressionSchema.parse(spec.cron);
   const scheduleBlock = spec.scheduleEnabled
     ? `  schedule:\n    - cron: "${safeCron}"`
     : `  # schedule disabled via Kinloom Site Admin (last cron: "${safeCron}")`;
 
   return `# Managed by @kinloom/book-backend-github-actions
-# kinloom-book-backend-version: ${spec.pluginVersion}
+# kinloom-book-backend-version: ${safePluginVersion}
 # kinloom-book-schedule-enabled: ${spec.scheduleEnabled ? 'true' : 'false'}
 # kinloom-book-schedule-cron: ${safeCron}
 name: Kinloom Archival Book Publish
@@ -110,7 +113,7 @@ jobs:
           if [ "\${FORCE_REBUILD}" = "true" ]; then
             args+=(--force)
           fi
-          npx --yes "@kinloom/cli@${spec.pluginVersion}" "\${args[@]}"
+          npx --yes "@kinloom/cli@${safePluginVersion}" "\${args[@]}"
 `;
 }
 
@@ -118,16 +121,56 @@ jobs:
  * Extracts managed version and schedule metadata from an existing GitHub Actions workflow YAML.
  */
 export function parseBookPublishWorkflowYaml(yaml: string): ParsedBookPublishWorkflow {
-  const versionMatch = /^#\s*kinloom-book-backend-version:\s*([^\s#]+)\s*$/m.exec(yaml);
-  const enabledMatch = /^#\s*kinloom-book-schedule-enabled:\s*(true|false)\s*$/m.exec(yaml);
-  const headerCronMatch = /^#\s*kinloom-book-schedule-cron:\s*(.+?)\s*$/m.exec(yaml);
-  const activeCronMatch = /^\s*-\s*cron:\s*["']([^"']+)["']\s*$/m.exec(yaml);
+  let rawVersion: string | null = null;
+  let rawEnabled: 'true' | 'false' | null = null;
+  let rawHeaderCron: string | null = null;
+  let rawActiveCron: string | null = null;
 
-  const cron = activeCronMatch?.[1]?.trim() ?? headerCronMatch?.[1]?.trim() ?? null;
-  const scheduleEnabled = enabledMatch !== null ? enabledMatch[1] === 'true' : activeCronMatch !== null;
+  for (const rawLine of yaml.split(/\r?\n/)) {
+    if (rawLine.startsWith('#')) {
+      const commentBody = rawLine.slice(1).trim();
+      if (rawVersion === null && commentBody.startsWith('kinloom-book-backend-version:')) {
+        rawVersion = commentBody.slice('kinloom-book-backend-version:'.length).trim();
+      } else if (rawEnabled === null && commentBody.startsWith('kinloom-book-schedule-enabled:')) {
+        const value = commentBody.slice('kinloom-book-schedule-enabled:'.length).trim();
+        if (value === 'true' || value === 'false') {
+          rawEnabled = value;
+        }
+      } else if (rawHeaderCron === null && commentBody.startsWith('kinloom-book-schedule-cron:')) {
+        rawHeaderCron = commentBody.slice('kinloom-book-schedule-cron:'.length).trim();
+      }
+      continue;
+    }
+
+    if (rawActiveCron === null) {
+      const trimmed = rawLine.trim();
+      if (trimmed.startsWith('-')) {
+        const afterDash = trimmed.slice(1).trimStart();
+        if (afterDash.startsWith('cron:')) {
+          const rest = afterDash.slice('cron:'.length).trim();
+          const quote = rest[0];
+          if ((quote === '"' || quote === "'") && rest.length >= 2 && rest.endsWith(quote)) {
+            const inner = rest.slice(1, -1);
+            if (!inner.includes('"') && !inner.includes("'")) {
+              rawActiveCron = inner.trim();
+            }
+          }
+        }
+      }
+    }
+  }
+
+  const parsedVersion = rawVersion !== null ? PluginVersionSchema.safeParse(rawVersion) : null;
+  const pluginVersion = parsedVersion?.success ? parsedVersion.data : null;
+
+  const rawCron = rawActiveCron ?? rawHeaderCron;
+  const parsedCron = rawCron !== null ? CronExpressionSchema.safeParse(rawCron) : null;
+  const cron = parsedCron?.success ? parsedCron.data : null;
+
+  const scheduleEnabled = rawEnabled !== null ? rawEnabled === 'true' : rawActiveCron !== null;
 
   return {
-    pluginVersion: versionMatch?.[1]?.trim() ?? null,
+    pluginVersion,
     cron,
     scheduleEnabled,
   };

@@ -164,6 +164,7 @@ export class SystemDiagnosticsService {
     ]);
 
     const authProviderConfigured = Boolean(ports.authProvider && ports.authProvider.configured !== false);
+    const magicLinkConfigured = ports.emailSender.configured !== false;
 
     const rawReport: AdminDiagnosticsReport = {
       generated_at: ports.clock.nowIso(),
@@ -197,7 +198,7 @@ export class SystemDiagnosticsService {
         read_only_demo: diagnosticsConfig?.readOnlyDemo === true,
         auth_methods: {
           google_oauth: authProviderConfigured,
-          magic_link: true,
+          magic_link: magicLinkConfigured,
           invite_links: true,
           agent_tokens: true,
         },

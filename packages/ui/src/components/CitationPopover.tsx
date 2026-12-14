@@ -3,6 +3,7 @@ import { buildLibrarianCitation } from '@kinloom/core';
 import type React from 'react';
 import { useCallback, useEffect, useLayoutEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
+import type { ClosePopoverOptions } from '../hooks/usePopoverFocusBridge.js';
 import { cx, joinClasses } from '../lib/cx.js';
 import citationStyles from '../styles/Citations.module.css';
 import markdownStyles from './ArchivalMarkdown.module.css';
@@ -204,7 +205,7 @@ export interface CitationPopoverProps {
   onMouseEnter: () => void;
   onMouseLeave: () => void;
   onBlur: (event: React.FocusEvent<HTMLElement>) => void;
-  onClose: () => void;
+  onClose: (options?: ClosePopoverOptions) => void;
   onInspectSource?: ((sourceId: string) => void) | undefined;
   onOpenMedia?: ((media: MediaItem) => void) | undefined;
 }
@@ -238,7 +239,7 @@ function isAnchorScrolledOut(anchorEl: HTMLElement): boolean {
 function useCitationPopoverPosition(params: {
   anchorEl: HTMLElement;
   popoverRef: React.RefObject<HTMLDivElement | null>;
-  onClose: () => void;
+  onClose: (options?: ClosePopoverOptions) => void;
   layoutKey: string;
 }): { coords: PopoverCoordinates; reposition: () => void } {
   const { anchorEl, popoverRef, onClose, layoutKey } = params;
@@ -255,7 +256,7 @@ function useCitationPopoverPosition(params: {
   useEffect(() => {
     const handleScroll = (): void => {
       if (isAnchorScrolledOut(anchorEl)) {
-        onClose();
+        onClose({ restoreFocus: false });
         return;
       }
       reposition();
@@ -304,7 +305,7 @@ const CitationPopoverMedia: React.FC<{
   media: MediaItem;
   trimmedMediaUrl: string;
   onOpenMedia?: ((media: MediaItem) => void) | undefined;
-  onClose: () => void;
+  onClose: (options?: ClosePopoverOptions) => void;
   onLoad: () => void;
   onError: () => void;
 }> = ({ media, trimmedMediaUrl, onOpenMedia, onClose, onLoad, onError }) => {
@@ -333,7 +334,7 @@ const CitationPopoverMedia: React.FC<{
           )}
           aria-label={`Open full archival scan: ${media.caption}`}
           onClick={() => {
-            onClose();
+            onClose({ restoreFocus: false });
             onOpenMedia(media);
           }}
         >
@@ -422,7 +423,9 @@ export const CitationPopover: React.FC<CitationPopoverProps> = ({
             cx(inspectorStyles, 'citation-popover-close-btn')
           )}
           aria-label="Close citation preview"
-          onClick={onClose}
+          onClick={() => {
+            onClose({ restoreFocus: true });
+          }}
         >
           ×
         </button>
@@ -458,7 +461,7 @@ export const CitationPopover: React.FC<CitationPopoverProps> = ({
               cx(inspectorStyles, 'citation-popover-inspect-action')
             )}
             onClick={() => {
-              onClose();
+              onClose({ restoreFocus: false });
               onInspectSource(source.id);
             }}
           >

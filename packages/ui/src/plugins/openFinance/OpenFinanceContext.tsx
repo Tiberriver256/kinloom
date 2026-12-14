@@ -10,6 +10,7 @@ import {
   type UiOpenFinanceConfig,
   type UiOpenFinancePublicSummary,
 } from '../../lib/openFinanceModel.js';
+import { formatReaderLoadError } from '../../lib/vocabulary.js';
 import { useKinloomPlugins } from '../PluginContext.js';
 
 export interface OpenFinanceContextValue {
@@ -86,7 +87,12 @@ export const OpenFinanceProvider: React.FC<OpenFinanceProviderProps> = ({
         } else if (fallbackSummary) {
           setSummary(fallbackSummary);
         } else {
-          setError(err instanceof Error ? err.message : String(err));
+          setError(
+            formatReaderLoadError(
+              err instanceof Error ? err.message : String(err),
+              'Unable to load archive support details right now. Please try again.'
+            )
+          );
         }
       } finally {
         setLoading((current) => (signal?.aborted ? current : false));

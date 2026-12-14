@@ -14,6 +14,7 @@ export interface PersistedWorkerRuntimeOptions {
   readonly enabledBuiltinPluginIds?: readonly string[];
   readonly hasCustomServerPlugins?: boolean;
   readonly customServerPluginIds?: readonly string[];
+  readonly hasOgImageRasterizer?: boolean;
   readonly compatibilityDate?: string | null;
   readonly siteOrigin?: string | null;
 }
@@ -35,6 +36,7 @@ interface RawWorkerRuntimeOptions {
   readonly enabledBuiltinPluginIds?: unknown;
   readonly hasCustomServerPlugins?: unknown;
   readonly customServerPluginIds?: unknown;
+  readonly hasOgImageRasterizer?: unknown;
   readonly compatibilityDate?: unknown;
   readonly siteOrigin?: unknown;
 }
@@ -65,6 +67,8 @@ function parseWorkerRuntimeOptions(rawJson: string): PersistedWorkerRuntimeOptio
       : undefined;
     const hasCustomServerPlugins =
       typeof parsed.hasCustomServerPlugins === 'boolean' ? parsed.hasCustomServerPlugins : undefined;
+    const hasOgImageRasterizer =
+      typeof parsed.hasOgImageRasterizer === 'boolean' ? parsed.hasOgImageRasterizer : undefined;
     const compatibilityDate =
       typeof parsed.compatibilityDate === 'string' && parsed.compatibilityDate.trim().length > 0
         ? parsed.compatibilityDate.trim()
@@ -90,6 +94,7 @@ function parseWorkerRuntimeOptions(rawJson: string): PersistedWorkerRuntimeOptio
       ...(enabledBuiltinPluginIds !== undefined ? { enabledBuiltinPluginIds } : {}),
       ...(hasCustomServerPlugins !== undefined ? { hasCustomServerPlugins } : {}),
       ...(customServerPluginIds !== undefined ? { customServerPluginIds } : {}),
+      ...(hasOgImageRasterizer !== undefined ? { hasOgImageRasterizer } : {}),
       ...(compatibilityDate !== undefined ? { compatibilityDate } : {}),
       ...(siteOrigin !== undefined ? { siteOrigin } : {}),
     };

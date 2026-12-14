@@ -6,6 +6,7 @@ import {
   UI_DONATION_PLATFORM_IDS,
   type UiDonationPlatformId,
 } from '../../lib/openFinanceModel.js';
+import { formatReaderLoadError } from '../../lib/vocabulary.js';
 import { useKinloomPlugins } from '../PluginContext.js';
 import { useOpenFinanceContext } from './OpenFinanceContext.js';
 import {
@@ -65,7 +66,12 @@ export function useOpenFinanceAdmin() {
         }
       } catch (err) {
         if (!signal?.aborted) {
-          setLoadError(err instanceof Error ? err.message : String(err));
+          setLoadError(
+            formatReaderLoadError(
+              err instanceof Error ? err.message : String(err),
+              'Unable to load Open Finance settings right now. Please try again.'
+            )
+          );
         }
       } finally {
         setLoading((current) => (signal?.aborted ? current : false));

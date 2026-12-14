@@ -6,6 +6,7 @@ import { createStaticArchiveDataSource, installGlobalErrorHandlers, KinloomApp }
 import React, { useEffect, useState } from 'react';
 import ReactDOM from 'react-dom/client';
 import { demoSiteConfig } from './generated/siteConfig.js';
+import type { BackendMode, DemoPluginConfig, PluginLoadBatchResult } from './loadDemoPlugins.js';
 
 declare const __DEMO_HAS_STATIC_BOOK__: boolean | undefined;
 
@@ -30,72 +31,13 @@ if (!rootElement) {
   throw new Error('Root element #root not found');
 }
 
-type BackendMode = 'static' | 'http';
-
-interface DemoPluginConfig {
-  readonly backendMode: BackendMode;
-  readonly baseUrl: string;
-  readonly hasStaticBook: boolean;
-  readonly demoPluginEnabled: boolean;
-  readonly recipesPluginEnabled: boolean;
-  readonly allPluginsEnabled: boolean;
-}
-
-interface PluginLoadBatchResult {
-  readonly plugins: readonly KinloomUiPlugin[];
-  readonly errors: readonly unknown[];
-}
-
 function hasFlag(metaName: string, envName: string, expected = 'true'): boolean {
   const meta = document.querySelector<HTMLMetaElement>(`meta[name="${metaName}"]`);
   return meta?.content === expected || readEnvFlag(envName) === expected;
 }
 
-const loadBookPublishing = () => import('@kinloom/ui/plugins/bookPublishingPlugin');
-const loadRecipes = () => import('@kinloom/ui/plugins/recipesPlugin');
-
-function buildDemoPluginTasks(config: DemoPluginConfig): Array<Promise<KinloomUiPlugin>> {
-  const tasks: Array<Promise<KinloomUiPlugin>> = [
-    import('@kinloom/ui/plugins/narrativeAudioPlugin').then((m) => m.createNarrativeAudioPlugin()),
-  ];
-  if (config.backendMode === 'static' && !config.allPluginsEnabled && config.hasStaticBook) {
-    tasks.push(
-      loadBookPublishing().then((m) =>
-        m.createBookPublishingPlugin({
-          client: m.createStaticBookPublishingClient({ baseUrl: config.baseUrl }),
-        })
-      )
-    );
-  }
-  if (config.demoPluginEnabled) {
-    tasks.push(import('./demoStoryPlugin.js').then((m) => m.demoStoryPlugin));
-  }
-  if (config.allPluginsEnabled) {
-    tasks.push(
-      import('@kinloom/ui/plugins/observabilityStatsPlugin').then((m) => m.createObservabilityStatsPlugin()),
-      import('@kinloom/ui/plugins/openFinancePlugin').then((m) => m.createOpenFinancePlugin()),
-      loadRecipes().then((m) => m.createRecipesUiPlugin()),
-      loadBookPublishing().then((m) => m.createBookPublishingPlugin()),
-      import('@kinloom/ui/plugins/webMcpPlugin').then((m) => m.createWebMcpPlugin({ enabled: true }))
-    );
-  } else if (config.recipesPluginEnabled) {
-    tasks.push(loadRecipes().then((m) => m.createRecipesUiPlugin()));
-  }
-  return tasks;
-}
-
-async function loadDemoPlugins(config: DemoPluginConfig): Promise<PluginLoadBatchResult> {
-  const results = await Promise.allSettled(buildDemoPluginTasks(config));
-  const plugins: KinloomUiPlugin[] = [];
-  const errors: unknown[] = [];
-  for (const result of results) {
-    if (result.status === 'fulfilled') {
-      plugins.push(result.value);
-    } else {
-      errors.push(result.reason);
-    }
-  }
-  return { plugins, errors };
+function loadDemoPlugins(config: DemoPluginConfig): Promise<PluginLoadBatchResult> {
+  return import('./loadDemoPlugins.js').then((m) => m.loadDemoPlugins(config));
 }
 
 function reportDeferredPluginError(error: unknown): void {
