@@ -1,12 +1,15 @@
-import type {
-  CallerPrincipal,
-  EntityReadStore,
-  KinloomServerPluginContext,
-  KinloomServerPluginReadonlySettingsContext,
-  KinloomServerPluginStatusContext,
-  PluginRouteMinRole,
-  PluginSettingScalarValue,
-  PluginSettingsSchema,
+import {
+  type CallerPrincipal,
+  type EntityReadStore,
+  isOgPersonRedacted,
+  type KinloomServerPluginContext,
+  type KinloomServerPluginReadonlySettingsContext,
+  type KinloomServerPluginStatusContext,
+  type PluginRouteMinRole,
+  type PluginSettingScalarValue,
+  type PluginSettingsSchema,
+  parseEntityPayload,
+  storedRecordToEntityPayload,
 } from '@kinloom/core';
 import { z } from 'zod';
 import { randomBytes, toHex } from '../../crypto.js';
@@ -15,6 +18,8 @@ import { decodeSegment, jsonResponse, readJsonBody } from '../../http/httpPrimit
 import {
   hasSecurityEventEmitter,
   type KinloomServerPlugin,
+  type PluginOgResolveContext,
+  type ResolvedPluginOgContent,
   sanitizeMediaContentType,
 } from '../../http/pluginLifecycle.js';
 import type { MediaUploadRejectionInfo } from '../../services/mediaService.js';
@@ -1896,6 +1901,70 @@ export function createRecipesServerPlugin(options: RecipesServerPluginOptions = 
           recipe_count: 0,
         };
       }
+    },
+    async resolveOgContent(ctx: PluginOgResolveContext): Promise<ResolvedPluginOgContent | null> {
+      if (ctx.kind !== 'recipe') {
+        return null;
+      }
+      const slugOrId = ctx.slug.trim();
+      if (!slugOrId) {
+        return null;
+      }
+      const repo = ctx.pluginDb ? new SqlRecipesRepository(ctx.pluginDb) : fallbackRepo;
+      let rawRecipe: RecipeRecord | null;
+      try {
+        rawRecipe = await repo.getRecipeBySlugOrId(slugOrId);
+      } catch (err) {
+        if (isMissingRecipesTableError(err)) {
+          return null;
+        }
+        throw err;
+      }
+      if (!rawRecipe) {
+        return null;
+      }
+
+      const livingIds = await ctx.ports.repository.getLivingPersonIds();
+      const recipe = redactLivingRecipeAttribution(rawRecipe, livingIds);
+      let attributedPersonRedacted =
+        rawRecipe.attributed_person_id !== null && recipe.attributed_person_id === null;
+      let attributedPersonId: string | null = null;
+      let attributedPersonName: string | null = null;
+
+      if (recipe.attributed_person_id !== null) {
+        const entity = await ctx.ports.repository.getEntity('person', recipe.attributed_person_id);
+        if (entity && entity.deleted_at === null) {
+          const person = parseEntityPayload('person', storedRecordToEntityPayload(entity));
+          const refYear = ctx.siteConfig.privacy.referenceYear ?? ctx.clock?.currentYear();
+          if (isOgPersonRedacted(person, ctx.siteConfig.privacy, refYear)) {
+            attributedPersonRedacted = true;
+          } else {
+            attributedPersonId = person.id;
+            attributedPersonName = person.full_name.trim() || null;
+          }
+        }
+      }
+
+      let coverMediaKey: string | null = null;
+      if (!attributedPersonRedacted && recipe.cover_photo_id) {
+        try {
+          const photo = await repo.getPhotoById(recipe.cover_photo_id);
+          coverMediaKey = photo?.r2_key ?? null;
+        } catch {
+          coverMediaKey = null;
+        }
+      }
+
+      return {
+        title: recipe.title,
+        summary: recipe.summary,
+        attributedPersonId,
+        attributedPersonName,
+        attributedPersonRedacted,
+        sourceEra: recipe.source_era,
+        course: recipe.course,
+        coverMediaKey,
+      };
     },
     onSettingsUpdated(event) {
       cachedSettings = mergeRecipesSettings(initialSettings, event.values);

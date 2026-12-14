@@ -4,22 +4,34 @@ import {
   type Clock,
   type EntityReadStore,
   formatDeceasedLifespan,
+  formatEvidenceTabLabel,
+  isOgPersonRedacted,
   KINLOOM_OG_DIMENSIONS,
   type KinloomSiteConfig,
   type MediaStore,
-  type Place,
-  parseEntityPayload,
-  type RawPerson,
   renderOgCardSvg,
   resolveBrandSpec,
   resolveRouteOgMetadata,
-  storedRecordToEntityPayload,
 } from '@kinloom/core';
 import { isSafeRelativeMediaKey, matchesMagicBytesForMime } from '../../services/mediaService.js';
 import type { ServerPrivacyDisclosure } from '../documentContributions.js';
 import type { HttpRouteHandler } from '../httpPrimitives.js';
+import {
+  loadStoryForOg,
+  lookupOgPersonEntity,
+  lookupOgPlaceEntity,
+  resolvePluginOgContentForRoute,
+  sanitizeOgEvidenceTab,
+  sanitizeOgQueryValue,
+  sanitizeOgYearValue,
+} from '../ogContentResolvers.js';
 import { hasPrivateArchiveViewerAccess } from '../ogHeadRewrite.js';
-import type { OgImageCache, OgImageRasterizer } from '../pluginLifecycle.js';
+import type {
+  KinloomServerPlugin,
+  KinloomServerPorts,
+  OgImageCache,
+  OgImageRasterizer,
+} from '../pluginLifecycle.js';
 import { applySecurityHeaders } from '../securityHeaders.js';
 
 const HEX_COLOR_PATTERN = /^#[0-9a-f]{6}$/i;
@@ -206,8 +218,15 @@ type ParsedDynamicOgPath =
   | { readonly kind: 'tree'; readonly ext: 'png' | 'svg' }
   | { readonly kind: 'map'; readonly ext: 'png' | 'svg' }
   | { readonly kind: 'kinship'; readonly ext: 'png' | 'svg' }
+  | { readonly kind: 'time'; readonly ext: 'png' | 'svg' }
+  | { readonly kind: 'evidence'; readonly ext: 'png' | 'svg' }
+  | { readonly kind: 'places'; readonly ext: 'png' | 'svg' }
+  | { readonly kind: 'stories'; readonly ext: 'png' | 'svg' }
+  | { readonly kind: 'recipes'; readonly ext: 'png' | 'svg' }
   | { readonly kind: 'person'; readonly id: string; readonly ext: 'png' | 'svg' }
-  | { readonly kind: 'place'; readonly id: string; readonly ext: 'png' | 'svg' };
+  | { readonly kind: 'place'; readonly id: string; readonly ext: 'png' | 'svg' }
+  | { readonly kind: 'story'; readonly slug: string; readonly ext: 'png' | 'svg' }
+  | { readonly kind: 'recipe'; readonly slug: string; readonly ext: 'png' | 'svg' };
 
 function safeDecode(raw: string): string {
   try {
@@ -217,30 +236,31 @@ function safeDecode(raw: string): string {
   }
 }
 
+const STATIC_OG_PATH_MAP: Readonly<Record<string, ParsedDynamicOgPath>> = {
+  '/og/site.png': { kind: 'site', ext: 'png' },
+  '/og/site.svg': { kind: 'site', ext: 'svg' },
+  '/og/tree.png': { kind: 'tree', ext: 'png' },
+  '/og/tree.svg': { kind: 'tree', ext: 'svg' },
+  '/og/map.png': { kind: 'map', ext: 'png' },
+  '/og/map.svg': { kind: 'map', ext: 'svg' },
+  '/og/kinship.png': { kind: 'kinship', ext: 'png' },
+  '/og/kinship.svg': { kind: 'kinship', ext: 'svg' },
+  '/og/time.png': { kind: 'time', ext: 'png' },
+  '/og/time.svg': { kind: 'time', ext: 'svg' },
+  '/og/evidence.png': { kind: 'evidence', ext: 'png' },
+  '/og/evidence.svg': { kind: 'evidence', ext: 'svg' },
+  '/og/places.png': { kind: 'places', ext: 'png' },
+  '/og/places.svg': { kind: 'places', ext: 'svg' },
+  '/og/stories.png': { kind: 'stories', ext: 'png' },
+  '/og/stories.svg': { kind: 'stories', ext: 'svg' },
+  '/og/recipes.png': { kind: 'recipes', ext: 'png' },
+  '/og/recipes.svg': { kind: 'recipes', ext: 'svg' },
+};
+
 function parseDynamicOgPath(pathname: string): ParsedDynamicOgPath | null {
-  if (pathname === '/og/site.png') {
-    return { kind: 'site', ext: 'png' };
-  }
-  if (pathname === '/og/site.svg') {
-    return { kind: 'site', ext: 'svg' };
-  }
-  if (pathname === '/og/tree.png') {
-    return { kind: 'tree', ext: 'png' };
-  }
-  if (pathname === '/og/tree.svg') {
-    return { kind: 'tree', ext: 'svg' };
-  }
-  if (pathname === '/og/map.png') {
-    return { kind: 'map', ext: 'png' };
-  }
-  if (pathname === '/og/map.svg') {
-    return { kind: 'map', ext: 'svg' };
-  }
-  if (pathname === '/og/kinship.png') {
-    return { kind: 'kinship', ext: 'png' };
-  }
-  if (pathname === '/og/kinship.svg') {
-    return { kind: 'kinship', ext: 'svg' };
+  const staticMatch = STATIC_OG_PATH_MAP[pathname];
+  if (staticMatch) {
+    return staticMatch;
   }
 
   const personMatch = pathname.match(/^\/og\/person\/([^/]+)\.(png|svg)$/);
@@ -251,6 +271,16 @@ function parseDynamicOgPath(pathname: string): ParsedDynamicOgPath | null {
   const placeMatch = pathname.match(/^\/og\/place\/([^/]+)\.(png|svg)$/);
   if (placeMatch?.[1] && (placeMatch[2] === 'png' || placeMatch[2] === 'svg')) {
     return { kind: 'place', id: safeDecode(placeMatch[1]), ext: placeMatch[2] };
+  }
+
+  const storyMatch = pathname.match(/^\/og\/story\/([^/]+)\.(png|svg)$/);
+  if (storyMatch?.[1] && (storyMatch[2] === 'png' || storyMatch[2] === 'svg')) {
+    return { kind: 'story', slug: safeDecode(storyMatch[1]), ext: storyMatch[2] };
+  }
+
+  const recipeMatch = pathname.match(/^\/og\/recipe\/([^/]+)\.(png|svg)$/);
+  if (recipeMatch?.[1] && (recipeMatch[2] === 'png' || recipeMatch[2] === 'svg')) {
+    return { kind: 'recipe', slug: safeDecode(recipeMatch[1]), ext: recipeMatch[2] };
   }
 
   return null;
@@ -266,11 +296,92 @@ function toCanonicalPngPath(parsed: ParsedDynamicOgPath): string {
       return '/og/map.png';
     case 'kinship':
       return '/og/kinship.png';
+    case 'time':
+      return '/og/time.png';
+    case 'evidence':
+      return '/og/evidence.png';
+    case 'places':
+      return '/og/places.png';
+    case 'stories':
+      return '/og/stories.png';
+    case 'recipes':
+      return '/og/recipes.png';
     case 'person':
       return `/og/person/${encodeURIComponent(parsed.id)}.png`;
     case 'place':
       return `/og/place/${encodeURIComponent(parsed.id)}.png`;
+    case 'story':
+      return `/og/story/${encodeURIComponent(parsed.slug)}.png`;
+    case 'recipe':
+      return `/og/recipe/${encodeURIComponent(parsed.slug)}.png`;
   }
+}
+
+function fnv1aHex64(input: string): string {
+  let h1 = 0x811c9dc5;
+  let h2 = 0x050c5d1f;
+  for (let i = 0; i < input.length; i += 1) {
+    const code = input.charCodeAt(i);
+    h1 ^= code;
+    h1 = Math.imul(h1, 0x01000193);
+    h2 ^= code + ((i + 1) & 0xff);
+    h2 = Math.imul(h2, 0x01000193);
+  }
+  return `${(h1 >>> 0).toString(16).padStart(8, '0')}${(h2 >>> 0).toString(16).padStart(8, '0')}`;
+}
+
+const MAX_CACHE_SEGMENT_LENGTH = 64;
+
+function normalizeBoundedCacheSegment(raw: string): string {
+  const encoded = encodeURIComponent(raw);
+  if (encoded.length <= MAX_CACHE_SEGMENT_LENGTH) {
+    return encoded;
+  }
+  return `h-${fnv1aHex64(raw)}`;
+}
+
+function computeNormalizedOgQueryHash(
+  kind: ParsedDynamicOgPath['kind'],
+  searchParams?: URLSearchParams
+): string | null {
+  if (!searchParams) {
+    return null;
+  }
+  const entries: Array<readonly [string, string]> = [];
+  if (kind === 'tree') {
+    const branch = sanitizeOgQueryValue(searchParams.get('branch'));
+    const focus = sanitizeOgQueryValue(searchParams.get('focus'));
+    if (branch) entries.push(['branch', branch]);
+    if (focus) entries.push(['focus', focus]);
+  } else if (kind === 'map') {
+    const era = sanitizeOgQueryValue(searchParams.get('era'));
+    const person = sanitizeOgQueryValue(searchParams.get('person'));
+    const place = sanitizeOgQueryValue(searchParams.get('place'));
+    const year = sanitizeOgYearValue(searchParams.get('year'));
+    if (era) entries.push(['era', era]);
+    if (person) entries.push(['person', person]);
+    if (place) entries.push(['place', place]);
+    if (year) entries.push(['year', year]);
+  } else if (kind === 'kinship') {
+    const from = sanitizeOgQueryValue(searchParams.get('from'));
+    const to = sanitizeOgQueryValue(searchParams.get('to'));
+    if (from) entries.push(['from', from]);
+    if (to) entries.push(['to', to]);
+  } else if (kind === 'time') {
+    const era = sanitizeOgQueryValue(searchParams.get('era'));
+    const year = sanitizeOgYearValue(searchParams.get('year'));
+    if (era) entries.push(['era', era]);
+    if (year) entries.push(['year', year]);
+  } else if (kind === 'evidence') {
+    const tab = sanitizeOgEvidenceTab(searchParams.get('tab'));
+    if (tab) entries.push(['tab', tab]);
+  }
+
+  if (entries.length === 0) {
+    return null;
+  }
+  const canonical = entries.map(([k, v]) => `${k}=${v}`).join('&');
+  return `q-${fnv1aHex64(canonical)}`;
 }
 
 export function computeOgBrandConfigHash(siteConfig: KinloomSiteConfig): string {
@@ -397,6 +508,7 @@ export async function resolveVignetteDataUri(
 
 export interface DynamicOgRequestOptions {
   readonly pathname: string;
+  readonly searchParams?: URLSearchParams | undefined;
   readonly origin?: string | undefined;
   readonly headOnly: boolean;
   readonly isSecure: boolean;
@@ -409,6 +521,8 @@ export interface DynamicOgRequestOptions {
   readonly assetHandler?: AssetHandler | undefined;
   readonly ogImageRasterizer?: OgImageRasterizer | undefined;
   readonly ogImageCache?: OgImageCache | undefined;
+  readonly plugins?: readonly KinloomServerPlugin[] | undefined;
+  readonly ports?: KinloomServerPorts | undefined;
   readonly waitUntil?: ((promise: Promise<unknown>) => void) | undefined;
   readonly clock?: Clock | undefined;
   readonly rasterizeTimeoutMs?: number | undefined;
@@ -530,40 +644,6 @@ async function buildFallbackOgPngResponse(params: {
   );
 }
 
-async function lookupPerson(
-  repository: DynamicOgRequestOptions['repository'],
-  id: string
-): Promise<RawPerson | null> {
-  const byId = await repository.getEntity('person', id);
-  if (byId && !byId.deleted_at) {
-    return parseEntityPayload('person', storedRecordToEntityPayload(byId));
-  }
-  if (repository.getEntityBySlug) {
-    const bySlug = await repository.getEntityBySlug('person', id);
-    if (bySlug && !bySlug.deleted_at) {
-      return parseEntityPayload('person', bySlug.data);
-    }
-  }
-  return null;
-}
-
-async function lookupPlace(
-  repository: DynamicOgRequestOptions['repository'],
-  id: string
-): Promise<Place | null> {
-  const byId = await repository.getEntity('place', id);
-  if (byId && !byId.deleted_at) {
-    return parseEntityPayload('place', storedRecordToEntityPayload(byId));
-  }
-  if (repository.getEntityBySlug) {
-    const bySlug = await repository.getEntityBySlug('place', id);
-    if (bySlug && !bySlug.deleted_at) {
-      return parseEntityPayload('place', bySlug.data);
-    }
-  }
-  return null;
-}
-
 function renderSiteCardSvg(siteConfig: KinloomSiteConfig): string {
   const spec = resolveBrandSpec(siteConfig);
   return renderOgCardSvg({
@@ -576,12 +656,27 @@ function renderSiteCardSvg(siteConfig: KinloomSiteConfig): string {
   });
 }
 
+function renderGenericRecipesCardSvg(siteConfig: KinloomSiteConfig): string {
+  const spec = resolveBrandSpec(siteConfig);
+  return renderOgCardSvg({
+    kicker: spec.title,
+    title: 'Family Recipes',
+    subtitle: `Heirloom family recipes and kitchen stories in ${spec.title}`,
+    metadataLine: spec.metadataLine || spec.footerCredit || 'Built with Kinloom',
+    footerCredit: spec.footerCredit,
+    surface: spec.surface,
+    accent: spec.accent,
+  });
+}
+
 /**
  * Renders privacy-safe dynamic 1200x630 Open Graph PNG cards for:
  *   - GET /og/site.png (public even on private archives)
  *   - GET /og/person/:id.png (strictly falls back to site OG card if living or not found; gated on private archives)
- *   - GET /og/place/:id.png (gated on private archives)
- *   - GET /og/tree.png, /og/map.png, /og/kinship.png (gated on private archives)
+ *   - GET /og/place/:id.png, /og/places.png (gated on private archives)
+ *   - GET /og/story/:slug.png, /og/stories.png (redacts living-person stories to site card; gated on private archives)
+ *   - GET /og/recipe/:slug.png, /og/recipes.png (redacts living attribution, embeds local cover vignette; gated on private archives)
+ *   - GET /og/time.png, /og/evidence.png, /og/tree.png, /og/map.png, /og/kinship.png (with allowlisted query params; gated on private archives)
  *
  * Legacy `/og/*.svg` requests redirect (301) to `.png` only when `mode === 'public'` and return `404`
  * when `mode === 'private'` so legacy bookmarks cannot bypass the private gate.
@@ -591,6 +686,7 @@ function renderSiteCardSvg(siteConfig: KinloomSiteConfig): string {
 export async function handleDynamicOgRequest(options: DynamicOgRequestOptions): Promise<Response | null> {
   const {
     pathname,
+    searchParams,
     headOnly,
     isSecure,
     siteConfig,
@@ -599,6 +695,8 @@ export async function handleDynamicOgRequest(options: DynamicOgRequestOptions): 
     assetHandler,
     ogImageRasterizer,
     ogImageCache,
+    plugins,
+    ports,
     waitUntil,
     clock,
     rasterizeTimeoutMs = DEFAULT_OG_RASTERIZE_TIMEOUT_MS,
@@ -657,9 +755,13 @@ export async function handleDynamicOgRequest(options: DynamicOgRequestOptions): 
     const brandHash = computeOgBrandConfigHash(siteConfig);
     const routeSegment =
       parsed.kind === 'person' || parsed.kind === 'place'
-        ? `${parsed.kind}/${encodeURIComponent(parsed.id)}`
-        : parsed.kind;
-    cacheKey = `og/v1/${routeSegment}/r${headRev}-${brandHash}.png`;
+        ? `${parsed.kind}/${normalizeBoundedCacheSegment(parsed.id)}`
+        : parsed.kind === 'story' || parsed.kind === 'recipe'
+          ? `${parsed.kind}/${normalizeBoundedCacheSegment(parsed.slug)}`
+          : parsed.kind;
+    const queryHash = computeNormalizedOgQueryHash(parsed.kind, searchParams);
+    const querySuffix = queryHash ? `-${queryHash}` : '';
+    cacheKey = `og/v1/${routeSegment}/r${headRev}-${brandHash}${querySuffix}.png`;
 
     let cached: Uint8Array | null = null;
     try {
@@ -690,43 +792,291 @@ export async function handleDynamicOgRequest(options: DynamicOgRequestOptions): 
   }
 
   const spec = resolveBrandSpec(siteConfig);
+  const refYear = siteConfig.privacy.referenceYear ?? clock?.currentYear();
+  const defaultMetaLine = spec.metadataLine || spec.footerCredit || 'Built with Kinloom';
   let svg: string;
   let renderSvgWithoutVignette: (() => string) | null = null;
 
   if (parsed.kind === 'site') {
     svg = renderSiteCardSvg(siteConfig);
   } else if (parsed.kind === 'tree') {
-    svg = renderOgCardSvg({
-      kicker: spec.title,
-      title: 'Family Tree',
-      subtitle: `Interactive pedigree and lineage explorer for ${spec.title}`,
-      metadataLine: spec.metadataLine || spec.footerCredit || 'Built with Kinloom',
-      footerCredit: spec.footerCredit,
-      surface: spec.surface,
-      accent: spec.accent,
-    });
+    const focusParam = sanitizeOgQueryValue(searchParams?.get('focus'));
+    const branchParam = sanitizeOgQueryValue(searchParams?.get('branch'));
+    const focusPerson = focusParam ? await lookupOgPersonEntity(repository, focusParam) : null;
+    const focusRedacted = Boolean(
+      focusPerson && isOgPersonRedacted(focusPerson, siteConfig.privacy, refYear)
+    );
+    if (focusPerson && !focusRedacted) {
+      const displayName = focusPerson.full_name.trim() || 'Historical Person';
+      const lifespan = formatDeceasedLifespan(focusPerson);
+      const subtitle = branchParam
+        ? `${lifespan} · ${branchParam} branch in ${spec.title}`
+        : `Family tree centered on ${displayName} (${lifespan})`;
+      svg = renderOgCardSvg({
+        kicker: `${spec.title} · Family Tree`,
+        title: displayName,
+        subtitle,
+        metadataLine: defaultMetaLine,
+        footerCredit: spec.footerCredit,
+        surface: spec.surface,
+        accent: spec.accent,
+      });
+    } else if (branchParam && !focusRedacted) {
+      svg = renderOgCardSvg({
+        kicker: spec.title,
+        title: `${branchParam} Branch`,
+        subtitle: `Interactive pedigree and lineage explorer for ${spec.title}`,
+        metadataLine: defaultMetaLine,
+        footerCredit: spec.footerCredit,
+        surface: spec.surface,
+        accent: spec.accent,
+      });
+    } else {
+      svg = renderOgCardSvg({
+        kicker: spec.title,
+        title: 'Family Tree',
+        subtitle: `Interactive pedigree and lineage explorer for ${spec.title}`,
+        metadataLine: defaultMetaLine,
+        footerCredit: spec.footerCredit,
+        surface: spec.surface,
+        accent: spec.accent,
+      });
+    }
   } else if (parsed.kind === 'map') {
-    svg = renderOgCardSvg({
-      kicker: spec.title,
-      title: 'Migration Map',
-      subtitle: `Geographic places and family journeys in ${spec.title}`,
-      metadataLine: spec.metadataLine || spec.footerCredit || 'Built with Kinloom',
-      footerCredit: spec.footerCredit,
-      surface: spec.surface,
-      accent: spec.accent,
-    });
+    const personParam = sanitizeOgQueryValue(searchParams?.get('person'));
+    const placeParam = sanitizeOgQueryValue(searchParams?.get('place'));
+    const eraParam = sanitizeOgQueryValue(searchParams?.get('era'));
+    const yearParam = sanitizeOgYearValue(searchParams?.get('year'));
+    const mapPerson = personParam ? await lookupOgPersonEntity(repository, personParam) : null;
+    const mapPlace = placeParam ? await lookupOgPlaceEntity(repository, placeParam) : null;
+    const personRedacted = Boolean(mapPerson && isOgPersonRedacted(mapPerson, siteConfig.privacy, refYear));
+    if (personRedacted) {
+      svg = renderOgCardSvg({
+        kicker: spec.title,
+        title: 'Migration Map',
+        subtitle: `Geographic places and family journeys in ${spec.title}`,
+        metadataLine: defaultMetaLine,
+        footerCredit: spec.footerCredit,
+        surface: spec.surface,
+        accent: spec.accent,
+      });
+    } else if (mapPerson) {
+      const displayName = mapPerson.full_name.trim() || 'Historical Person';
+      const detailParts = [yearParam, eraParam].filter(Boolean).join(' · ');
+      svg = renderOgCardSvg({
+        kicker: `${spec.title} · Migration Map`,
+        title: displayName,
+        subtitle: detailParts
+          ? `Geographic journey (${detailParts}) in ${spec.title}`
+          : `Geographic journey of ${displayName} in ${spec.title}`,
+        metadataLine: defaultMetaLine,
+        footerCredit: spec.footerCredit,
+        surface: spec.surface,
+        accent: spec.accent,
+      });
+    } else if (mapPlace) {
+      const placeName = mapPlace.full_name.trim() || mapPlace.name.trim() || 'Historical Place';
+      svg = renderOgCardSvg({
+        kicker: `${spec.title} · Migration Map`,
+        title: placeName,
+        subtitle: mapPlace.summary?.trim() || `Geographic places around ${placeName} in ${spec.title}`,
+        metadataLine: defaultMetaLine,
+        footerCredit: spec.footerCredit,
+        surface: spec.surface,
+        accent: spec.accent,
+      });
+    } else if (yearParam || eraParam) {
+      const filterLabel = [yearParam, eraParam].filter(Boolean).join(' · ');
+      svg = renderOgCardSvg({
+        kicker: spec.title,
+        title: `Migration Map · ${filterLabel}`,
+        subtitle: `Geographic places and family journeys for ${filterLabel} in ${spec.title}`,
+        metadataLine: defaultMetaLine,
+        footerCredit: spec.footerCredit,
+        surface: spec.surface,
+        accent: spec.accent,
+      });
+    } else {
+      svg = renderOgCardSvg({
+        kicker: spec.title,
+        title: 'Migration Map',
+        subtitle: `Geographic places and family journeys in ${spec.title}`,
+        metadataLine: defaultMetaLine,
+        footerCredit: spec.footerCredit,
+        surface: spec.surface,
+        accent: spec.accent,
+      });
+    }
   } else if (parsed.kind === 'kinship') {
+    const fromParam = sanitizeOgQueryValue(searchParams?.get('from'));
+    const toParam = sanitizeOgQueryValue(searchParams?.get('to'));
+    const fromPerson = fromParam ? await lookupOgPersonEntity(repository, fromParam) : null;
+    const toPerson = toParam ? await lookupOgPersonEntity(repository, toParam) : null;
+    const anyRedacted = Boolean(
+      (fromPerson && isOgPersonRedacted(fromPerson, siteConfig.privacy, refYear)) ||
+        (toPerson && isOgPersonRedacted(toPerson, siteConfig.privacy, refYear))
+    );
+    if (!anyRedacted && fromPerson && toPerson) {
+      const fromName = fromPerson.full_name.trim() || 'Historical Person';
+      const toName = toPerson.full_name.trim() || 'Historical Person';
+      svg = renderOgCardSvg({
+        kicker: `${spec.title} · Kinship Finder`,
+        title: `${fromName} & ${toName}`,
+        subtitle: `Family relationship path in ${spec.title}`,
+        metadataLine: defaultMetaLine,
+        footerCredit: spec.footerCredit,
+        surface: spec.surface,
+        accent: spec.accent,
+      });
+    } else {
+      svg = renderOgCardSvg({
+        kicker: spec.title,
+        title: 'Kinship Finder',
+        subtitle: `Explore family relationships across ${spec.title}`,
+        metadataLine: defaultMetaLine,
+        footerCredit: spec.footerCredit,
+        surface: spec.surface,
+        accent: spec.accent,
+      });
+    }
+  } else if (parsed.kind === 'time') {
+    const yearParam = sanitizeOgYearValue(searchParams?.get('year'));
+    const eraParam = sanitizeOgQueryValue(searchParams?.get('era'));
+    const title = yearParam
+      ? `Historical Snapshot ${yearParam}`
+      : eraParam
+        ? `Historical Snapshot · ${eraParam}`
+        : 'Historical Snapshot';
+    const subtitle = yearParam
+      ? `Family archive snapshot for ${yearParam} in ${spec.title}`
+      : eraParam
+        ? `Family archive snapshot for ${eraParam} in ${spec.title}`
+        : `Explore family history across time in ${spec.title}`;
     svg = renderOgCardSvg({
       kicker: spec.title,
-      title: 'Kinship Finder',
-      subtitle: `Explore family relationships across ${spec.title}`,
-      metadataLine: spec.metadataLine || spec.footerCredit || 'Built with Kinloom',
+      title,
+      subtitle,
+      metadataLine: defaultMetaLine,
       footerCredit: spec.footerCredit,
       surface: spec.surface,
       accent: spec.accent,
     });
+  } else if (parsed.kind === 'evidence') {
+    const tabParam = sanitizeOgEvidenceTab(searchParams?.get('tab'));
+    const tabLabel = formatEvidenceTabLabel(tabParam);
+    svg = renderOgCardSvg({
+      kicker: spec.title,
+      title: tabLabel ? `Evidence Registry · ${tabLabel}` : 'Evidence Registry',
+      subtitle: tabLabel
+        ? `${tabLabel} in the ${spec.title} evidence registry`
+        : `Original sources, preserved discrepancies, and archival scans in ${spec.title}`,
+      metadataLine: defaultMetaLine,
+      footerCredit: spec.footerCredit,
+      surface: spec.surface,
+      accent: spec.accent,
+    });
+  } else if (parsed.kind === 'places') {
+    svg = renderOgCardSvg({
+      kicker: spec.title,
+      title: 'Places',
+      subtitle: `Geographic gazetteer and historical places in ${spec.title}`,
+      metadataLine: defaultMetaLine,
+      footerCredit: spec.footerCredit,
+      surface: spec.surface,
+      accent: spec.accent,
+    });
+  } else if (parsed.kind === 'stories') {
+    svg = renderOgCardSvg({
+      kicker: spec.title,
+      title: 'Family Stories',
+      subtitle: `Illustrated narratives and family stories in ${spec.title}`,
+      metadataLine: defaultMetaLine,
+      footerCredit: spec.footerCredit,
+      surface: spec.surface,
+      accent: spec.accent,
+    });
+  } else if (parsed.kind === 'story') {
+    const story = await loadStoryForOg({
+      slug: parsed.slug,
+      assetHandler,
+      origin,
+    });
+    const storyPerson = story?.personId ? await lookupOgPersonEntity(repository, story.personId) : null;
+    const isStoryRedacted = Boolean(
+      storyPerson && isOgPersonRedacted(storyPerson, siteConfig.privacy, refYear)
+    );
+    if (!story || isStoryRedacted) {
+      svg = renderSiteCardSvg(siteConfig);
+    } else {
+      const storyTitle = story.title.trim() || 'Family Story';
+      const subtitle = story.summary.trim() || `Family story in ${spec.title}`;
+      svg = renderOgCardSvg({
+        kicker: `${spec.title} · Story`,
+        title: storyTitle,
+        subtitle,
+        metadataLine: spec.footerCredit ?? 'Built with Kinloom',
+        footerCredit: spec.footerCredit,
+        surface: spec.surface,
+        accent: spec.accent,
+      });
+    }
+  } else if (parsed.kind === 'recipes') {
+    svg = renderGenericRecipesCardSvg(siteConfig);
+  } else if (parsed.kind === 'recipe') {
+    const resolvedRecipe = await resolvePluginOgContentForRoute({
+      kind: 'recipe',
+      slug: parsed.slug,
+      plugins,
+      ports,
+      siteConfig,
+      mode,
+      clock,
+    });
+    if (!resolvedRecipe) {
+      svg = renderGenericRecipesCardSvg(siteConfig);
+    } else {
+      let attributedPersonRedacted = resolvedRecipe.attributedPersonRedacted === true;
+      let safeAttribution = resolvedRecipe.attributedPersonName?.trim() || null;
+      if (resolvedRecipe.attributedPersonId) {
+        const attributedPerson = await lookupOgPersonEntity(repository, resolvedRecipe.attributedPersonId);
+        if (attributedPerson && isOgPersonRedacted(attributedPerson, siteConfig.privacy, refYear)) {
+          attributedPersonRedacted = true;
+          safeAttribution = null;
+        }
+      }
+      if (attributedPersonRedacted) {
+        svg = renderGenericRecipesCardSvg(siteConfig);
+      } else {
+        const recipeTitle = resolvedRecipe.title.trim() || 'Family Recipe';
+        const summary = resolvedRecipe.summary?.trim();
+        const subtitle = summary
+          ? safeAttribution
+            ? `${summary} · From ${safeAttribution}`
+            : summary
+          : safeAttribution
+            ? `From ${safeAttribution} in ${spec.title}`
+            : `Family recipe in ${spec.title}`;
+        const vignetteDataUri = await resolveVignetteDataUri(resolvedRecipe.coverMediaKey, mediaStore);
+        const baseCardOptions = {
+          kicker: `${spec.title} · Family Recipe`,
+          title: recipeTitle,
+          subtitle,
+          metadataLine: spec.footerCredit ?? 'Built with Kinloom',
+          footerCredit: spec.footerCredit,
+          surface: spec.surface,
+          accent: spec.accent,
+        };
+        svg = renderOgCardSvg({
+          ...baseCardOptions,
+          ...(vignetteDataUri ? { vignetteDataUri } : {}),
+        });
+        if (vignetteDataUri) {
+          renderSvgWithoutVignette = () => renderOgCardSvg(baseCardOptions);
+        }
+      }
+    }
   } else if (parsed.kind === 'place') {
-    const place = await lookupPlace(repository, parsed.id);
+    const place = await lookupOgPlaceEntity(repository, parsed.id);
     if (!place) {
       svg = renderSiteCardSvg(siteConfig);
     } else {
@@ -751,8 +1101,7 @@ export async function handleDynamicOgRequest(options: DynamicOgRequestOptions): 
       }
     }
   } else {
-    const person = await lookupPerson(repository, parsed.id);
-    const refYear = siteConfig.privacy.referenceYear ?? clock?.currentYear();
+    const person = await lookupOgPersonEntity(repository, parsed.id);
     const ogMeta = resolveRouteOgMetadata({
       siteConfig,
       route: { kind: 'person', id: parsed.id },
@@ -833,6 +1182,8 @@ export interface PrivacyAndOgRouteHandlerDeps {
   readonly assetHandler?: AssetHandler | undefined;
   readonly ogImageRasterizer?: OgImageRasterizer | undefined;
   readonly ogImageCache?: OgImageCache | undefined;
+  readonly plugins?: readonly KinloomServerPlugin[] | undefined;
+  readonly ports?: KinloomServerPorts | undefined;
   readonly privacyDisclosures?: readonly ServerPrivacyDisclosure[] | undefined;
 }
 
@@ -922,6 +1273,8 @@ export function createDynamicOgRouteHandler(
     assetHandler,
     ogImageRasterizer,
     ogImageCache,
+    plugins,
+    ports,
   } = deps;
 
   return async (ctx) => {
@@ -934,6 +1287,7 @@ export function createDynamicOgRouteHandler(
 
     return handleDynamicOgRequest({
       pathname: ctx.pathname,
+      searchParams: ctx.url.searchParams,
       origin: ctx.url.origin,
       headOnly: ctx.method === 'HEAD',
       isSecure: ctx.isSecure,
@@ -945,6 +1299,8 @@ export function createDynamicOgRouteHandler(
       assetHandler,
       ogImageRasterizer,
       ogImageCache,
+      plugins,
+      ports,
       waitUntil: ctx.waitUntil,
       clock,
     });

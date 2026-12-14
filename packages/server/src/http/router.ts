@@ -437,6 +437,8 @@ export function createKinloomServer(config: KinloomServerConfig): KinloomServer 
       assetHandler: config.ports.assetHandler,
       ogImageRasterizer: config.ports.ogImageRasterizer,
       ogImageCache: config.ports.ogImageCache,
+      plugins,
+      ports: config.ports,
     }),
     createBootstrapRouteHandler({
       authService,
@@ -686,6 +688,9 @@ export function createKinloomServer(config: KinloomServerConfig): KinloomServer 
           siteConfig: config.siteConfig,
           entityStore: config.ports.repository,
           clock: config.ports.clock,
+          assetHandler: config.ports.assetHandler,
+          plugins,
+          ports: config.ports,
         });
         return tagsBlock ? rewriteHtmlHeadWithOgTags(html, tagsBlock) : html;
       };
