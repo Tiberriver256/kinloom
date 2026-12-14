@@ -16,17 +16,21 @@
   margin-bottom: 18px;
 }
 
+.index-page-main {
+  padding-top: 8px;
+}
+
 .index-banner {
   border-bottom: none;
-  padding: 0 0 8px;
-  margin-bottom: 4px;
-  gap: 8px 24px;
+  padding: 0 0 4px;
+  margin-bottom: 2px;
+  gap: 6px 24px;
 }
 
 .index-frontispiece {
   border-bottom: 1px solid color-mix(in srgb, var(--border-decorative) 70%, transparent);
-  padding: 2px 0 10px;
-  margin-bottom: 10px;
+  padding: 0 0 4px;
+  margin-bottom: 4px;
   align-items: center;
 }
 
@@ -47,8 +51,8 @@
 }
 
 .index-banner h1 {
-  font-size: var(--text-3xl);
-  margin: 0 0 4px;
+  font-size: var(--text-2xl);
+  margin: 0 0 2px;
   line-height: 1.15;
   text-wrap: balance;
 }
@@ -77,8 +81,8 @@
   align-items: center;
   justify-content: flex-start;
   flex-wrap: wrap;
-  gap: 4px 14px;
-  margin-top: 4px;
+  gap: 2px 14px;
+  margin-top: 2px;
 }
 
 .index-banner-meta {
@@ -206,8 +210,8 @@
 /* Calm Borderless / Tonal Browse Toolbar */
 .index-filter-bar {
   position: relative;
-  margin-bottom: 14px;
-  gap: 8px 12px;
+  margin-bottom: 6px;
+  gap: 6px 12px;
 }
 
 .index-filter-actions {
@@ -488,7 +492,7 @@
 }
 
 .index-section-header:global(.is-first) {
-  margin-top: 14px;
+  margin-top: 6px;
 }
 
 .index-section-heading {
@@ -1122,19 +1126,19 @@
 
 @media (max-width: 640px) {
   .index-page-main {
-    padding-top: 10px;
+    padding-top: 2px;
   }
 
   .index-banner {
-    padding: 0 0 2px;
-    margin-bottom: 2px;
-    gap: 2px;
+    padding: 0;
+    margin-bottom: 0;
+    gap: 0;
   }
 
   .index-frontispiece {
     border-bottom: none;
-    padding: 0 0 2px;
-    margin-bottom: 2px;
+    padding: 0;
+    margin-bottom: 0;
   }
 
   .index-banner-head {
@@ -1155,11 +1159,11 @@
 
   .index-banner-meta-row {
     margin-top: 0;
-    gap: 2px 10px;
+    gap: 0 8px;
   }
 
   .index-banner-meta {
-    font-size: var(--text-xs);
+    font-size: var(--text-2xs);
   }
 
   .index-about-toggle {
@@ -1194,7 +1198,11 @@
   /* Single-row compact mobile browse bar */
   .index-filter-bar {
     padding: 0;
-    margin-bottom: 4px;
+    margin-bottom: 0;
+  }
+
+  .index-section-header:global(.is-first) {
+    margin-top: 0;
   }
 
   .index-filter-actions {

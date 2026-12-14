@@ -29,9 +29,80 @@ const NavPillLink: React.FC<{
   </Link>
 );
 
+interface MoreMenuEntry {
+  readonly key: string;
+  readonly to: string;
+  readonly label: string;
+  readonly active: boolean;
+  readonly icon?: React.ReactNode;
+}
+
+function buildMoreMenuEntries(
+  pathname: string,
+  navPluginRoutes: readonly VisiblePluginNavRoute[],
+  includeEvidence: boolean,
+  canViewRevisions: boolean
+): readonly MoreMenuEntry[] {
+  const entries: MoreMenuEntry[] = [];
+  if (includeEvidence) {
+    entries.push({
+      key: 'evidence',
+      to: '/evidence',
+      label: KINLOOM_VOCABULARY.nav.evidence,
+      active: pathname === '/evidence',
+    });
+  }
+  entries.push({
+    key: 'kinship',
+    to: '/kinship',
+    label: KINLOOM_VOCABULARY.nav.kinship,
+    active: pathname === '/kinship',
+  });
+  for (const route of navPluginRoutes) {
+    entries.push({
+      key: `more:${route.pluginId}:${route.path}`,
+      to: route.path,
+      label: route.navLabel ?? route.path,
+      active: isPluginNavRouteActive(route, pathname),
+      icon: route.navIcon,
+    });
+  }
+  if (canViewRevisions) {
+    entries.push({
+      key: 'changes',
+      to: '/changes',
+      label: KINLOOM_VOCABULARY.nav.recentChanges,
+      active: pathname === '/changes',
+    });
+  }
+  return entries;
+}
+
+const MoreMenuLink: React.FC<{
+  readonly entry: MoreMenuEntry;
+  readonly onCloseMore: () => void;
+}> = ({ entry, onCloseMore }) => (
+  <li>
+    <Link
+      to={entry.to}
+      className={joinClasses(cx(wikiChromeStyles, 'topbar-account-item'), entry.active ? 'active' : '')}
+      aria-current={entry.active ? 'page' : undefined}
+      onClick={onCloseMore}
+    >
+      {entry.icon && (
+        <span className={cx(topBarStyles, 'nav-pill-icon')} aria-hidden="true">
+          {entry.icon}
+        </span>
+      )}
+      <span>{entry.label}</span>
+    </Link>
+  </li>
+);
+
 const TopBarMoreMenu: React.FC<{
   readonly pathname: string;
   readonly navPluginRoutes: readonly VisiblePluginNavRoute[];
+  readonly includeEvidence?: boolean;
   readonly canViewRevisions?: boolean;
   readonly moreOpen: boolean;
   readonly moreMenuId: string;
@@ -43,6 +114,7 @@ const TopBarMoreMenu: React.FC<{
 }> = ({
   pathname,
   navPluginRoutes,
+  includeEvidence = false,
   canViewRevisions = false,
   moreOpen,
   moreMenuId,
@@ -52,10 +124,8 @@ const TopBarMoreMenu: React.FC<{
   onToggleMore,
   onCloseMore,
 }) => {
-  const isMoreNavActive =
-    pathname === '/kinship' ||
-    pathname === '/changes' ||
-    navPluginRoutes.some((route) => isPluginNavRouteActive(route, pathname));
+  const entries = buildMoreMenuEntries(pathname, navPluginRoutes, includeEvidence, canViewRevisions);
+  const isMoreNavActive = entries.some((entry) => entry.active);
 
   return (
     <div className={cx(topBarStyles, 'topbar-more-wrap nav-pill-desktop-only')} ref={moreMenuRef}>
@@ -83,57 +153,9 @@ const TopBarMoreMenu: React.FC<{
           aria-label="More archive sections"
         >
           <ul className={cx(topBarStyles, 'topbar-disclosure-list')}>
-            <li>
-              <Link
-                to="/kinship"
-                className={joinClasses(
-                  cx(wikiChromeStyles, 'topbar-account-item'),
-                  pathname === '/kinship' ? 'active' : ''
-                )}
-                aria-current={pathname === '/kinship' ? 'page' : undefined}
-                onClick={onCloseMore}
-              >
-                {KINLOOM_VOCABULARY.nav.kinship}
-              </Link>
-            </li>
-            {navPluginRoutes.map((route) => {
-              const isActive = isPluginNavRouteActive(route, pathname);
-              return (
-                <li key={`more:${route.pluginId}:${route.path}`}>
-                  <Link
-                    to={route.path}
-                    className={joinClasses(
-                      cx(wikiChromeStyles, 'topbar-account-item'),
-                      isActive ? 'active' : ''
-                    )}
-                    aria-current={isActive ? 'page' : undefined}
-                    onClick={onCloseMore}
-                  >
-                    {route.navIcon && (
-                      <span className={cx(topBarStyles, 'nav-pill-icon')} aria-hidden="true">
-                        {route.navIcon}
-                      </span>
-                    )}
-                    <span>{route.navLabel}</span>
-                  </Link>
-                </li>
-              );
-            })}
-            {canViewRevisions && (
-              <li>
-                <Link
-                  to="/changes"
-                  className={joinClasses(
-                    cx(wikiChromeStyles, 'topbar-account-item'),
-                    pathname === '/changes' ? 'active' : ''
-                  )}
-                  aria-current={pathname === '/changes' ? 'page' : undefined}
-                  onClick={onCloseMore}
-                >
-                  {KINLOOM_VOCABULARY.nav.recentChanges}
-                </Link>
-              </li>
-            )}
+            {entries.map((entry) => (
+              <MoreMenuLink key={entry.key} entry={entry} onCloseMore={onCloseMore} />
+            ))}
           </ul>
         </div>
       )}
@@ -144,6 +166,7 @@ const TopBarMoreMenu: React.FC<{
 export interface TopBarPrimaryNavProps {
   readonly siteTitle: string;
   readonly pathname: string;
+  readonly isCompactDesktop?: boolean;
   readonly canViewRevisions?: boolean;
   readonly navLinksRef: React.RefObject<HTMLElement | null>;
   readonly navPluginRoutes: readonly VisiblePluginNavRoute[];
@@ -159,6 +182,7 @@ export interface TopBarPrimaryNavProps {
 export const TopBarPrimaryNav: React.FC<TopBarPrimaryNavProps> = ({
   siteTitle,
   pathname,
+  isCompactDesktop = false,
   canViewRevisions = false,
   navLinksRef,
   navPluginRoutes,
@@ -169,58 +193,65 @@ export const TopBarPrimaryNav: React.FC<TopBarPrimaryNavProps> = ({
   moreDropdownRef,
   onToggleMore,
   onCloseMore,
-}) => (
-  <div className={cx(topBarStyles, 'topbar-left')}>
-    <Link to="/" className={cx(topBarStyles, 'brand-link')} title={siteTitle}>
-      {siteTitle}
-    </Link>
+}) => {
+  const showMoreMenu = isCompactDesktop || navPluginRoutes.length > 0;
+  return (
+    <div className={cx(topBarStyles, 'topbar-left')}>
+      <Link to="/" className={cx(topBarStyles, 'brand-link')} title={siteTitle}>
+        {siteTitle}
+      </Link>
 
-    <nav ref={navLinksRef} className={cx(topBarStyles, 'nav-links')} aria-label="Primary">
-      <NavPillLink
-        to="/"
-        label={KINLOOM_VOCABULARY.nav.people}
-        active={pathname === '/' || pathname.startsWith('/person/')}
-      />
-      <NavPillLink
-        to="/places"
-        label={KINLOOM_VOCABULARY.nav.places}
-        active={pathname === '/places' || pathname.startsWith('/place/')}
-      />
-      <NavPillLink
-        to="/evidence"
-        label={KINLOOM_VOCABULARY.nav.evidence}
-        active={pathname === '/evidence'}
-        desktopOnly
-      />
-
-      <span className={cx(topBarStyles, 'nav-divider nav-pill-desktop-only')} aria-hidden="true" />
-
-      <NavPillLink to="/time" label={KINLOOM_VOCABULARY.nav.time} active={pathname === '/time'} />
-      <NavPillLink to="/tree" label={KINLOOM_VOCABULARY.nav.tree} active={pathname === '/tree'} />
-      <NavPillLink to="/map" label={KINLOOM_VOCABULARY.nav.map} active={pathname === '/map'} />
-
-      {navPluginRoutes.length > 0 ? (
-        <TopBarMoreMenu
-          pathname={pathname}
-          navPluginRoutes={navPluginRoutes}
-          canViewRevisions={canViewRevisions}
-          moreOpen={moreOpen}
-          moreMenuId={moreMenuId}
-          moreMenuRef={moreMenuRef}
-          moreTriggerRef={moreTriggerRef}
-          moreDropdownRef={moreDropdownRef}
-          onToggleMore={onToggleMore}
-          onCloseMore={onCloseMore}
-        />
-      ) : (
+      <nav ref={navLinksRef} className={cx(topBarStyles, 'nav-links')} aria-label="Primary">
         <NavPillLink
-          to="/kinship"
-          label={KINLOOM_VOCABULARY.nav.kinship}
-          active={pathname === '/kinship'}
-          desktopOnly
+          to="/"
+          label={KINLOOM_VOCABULARY.nav.people}
+          active={pathname === '/' || pathname.startsWith('/person/')}
         />
-      )}
-      <PluginSlot name="topBarNav" className={cx(topBarStyles, 'topbar-nav-plugin-slot')} />
-    </nav>
-  </div>
-);
+        <NavPillLink
+          to="/places"
+          label={KINLOOM_VOCABULARY.nav.places}
+          active={pathname === '/places' || pathname.startsWith('/place/')}
+        />
+        {!isCompactDesktop && (
+          <>
+            <NavPillLink
+              to="/evidence"
+              label={KINLOOM_VOCABULARY.nav.evidence}
+              active={pathname === '/evidence'}
+              desktopOnly
+            />
+            <span className={cx(topBarStyles, 'nav-divider nav-pill-desktop-only')} aria-hidden="true" />
+          </>
+        )}
+
+        <NavPillLink to="/time" label={KINLOOM_VOCABULARY.nav.time} active={pathname === '/time'} />
+        <NavPillLink to="/tree" label={KINLOOM_VOCABULARY.nav.tree} active={pathname === '/tree'} />
+        <NavPillLink to="/map" label={KINLOOM_VOCABULARY.nav.map} active={pathname === '/map'} />
+
+        {showMoreMenu ? (
+          <TopBarMoreMenu
+            pathname={pathname}
+            navPluginRoutes={navPluginRoutes}
+            includeEvidence={isCompactDesktop}
+            canViewRevisions={canViewRevisions}
+            moreOpen={moreOpen}
+            moreMenuId={moreMenuId}
+            moreMenuRef={moreMenuRef}
+            moreTriggerRef={moreTriggerRef}
+            moreDropdownRef={moreDropdownRef}
+            onToggleMore={onToggleMore}
+            onCloseMore={onCloseMore}
+          />
+        ) : (
+          <NavPillLink
+            to="/kinship"
+            label={KINLOOM_VOCABULARY.nav.kinship}
+            active={pathname === '/kinship'}
+            desktopOnly
+          />
+        )}
+        <PluginSlot name="topBarNav" className={cx(topBarStyles, 'topbar-nav-plugin-slot')} />
+      </nav>
+    </div>
+  );
+};

@@ -425,14 +425,14 @@ describe('OnboardingChecklistCard, Guide menu, persistence, and contextual empty
       />
     );
 
-    // Fresh landing on / shows the compact collapsed Reader guide strip alongside the persistent Guide menu
-    const initialStrip = firstMount.container.querySelector('[data-testid="onboarding-checklist-card"]');
-    expect(initialStrip).toBeTruthy();
-    expect(initialStrip?.textContent).toContain('Reader guide');
-    expect(initialStrip?.textContent).toContain('0/6');
+    // Fresh landing on / omits the collapsed Reader guide strip; users open the checklist from the Guide menu
+    expect(firstMount.container.querySelector('[data-testid="onboarding-checklist-card"]')).toBeNull();
     expect(findButtonByText(firstMount.container, 'Guide')).toBeTruthy();
     await act(async () => {
-      findButtonByText(firstMount.container, 'Open')?.click();
+      findButtonByText(firstMount.container, 'Guide')?.click();
+    });
+    await act(async () => {
+      findButtonByText(firstMount.container, 'Getting Started Checklist')?.click();
     });
     const card = firstMount.container.querySelector('[data-testid="onboarding-checklist-card"]');
     expect(card?.textContent).toContain('Explore this family archive');
@@ -460,17 +460,17 @@ describe('OnboardingChecklistCard, Guide menu, persistence, and contextual empty
     });
     expect(firstMount.container.textContent).toContain('1 of 6 steps completed');
 
-    // Collapse shrinks the card into CollapsedChecklistStrip, Open expands it again, and Dismiss persists across remount
+    // Collapse removes the inline strip on /, Guide -> Getting Started Checklist expands it again, and Dismiss persists across remount
     await act(async () => {
       findButtonByText(firstMount.container, 'Collapse')?.click();
     });
-    const collapsedStrip = firstMount.container.querySelector('[data-testid="onboarding-checklist-card"]');
-    expect(collapsedStrip).toBeTruthy();
-    expect(collapsedStrip?.textContent).toContain('Reader guide');
-    expect(collapsedStrip?.textContent).toContain('1/6');
+    expect(firstMount.container.querySelector('[data-testid="onboarding-checklist-card"]')).toBeNull();
     expect(findButtonByText(firstMount.container, 'Guide')).toBeTruthy();
     await act(async () => {
-      findButtonByText(firstMount.container, 'Open')?.click();
+      findButtonByText(firstMount.container, 'Guide')?.click();
+    });
+    await act(async () => {
+      findButtonByText(firstMount.container, 'Getting Started Checklist')?.click();
     });
     expect(
       firstMount.container.querySelector('[data-testid="onboarding-checklist-card"]')?.textContent
@@ -524,15 +524,9 @@ describe('OnboardingChecklistCard, Guide menu, persistence, and contextual empty
     // Topbar Guide trigger stays persistent while inline checklist is open
     expect(findButtonByText(secondMount.container, 'Guide')).toBeTruthy();
 
-    // Collapse to strip, dismiss from the collapsed strip, then reopen via Guide menu
+    // Collapse removes the inline strip, then reopen via Guide menu
     await act(async () => {
       findButtonByText(secondMount.container, 'Collapse')?.click();
-    });
-    expect(
-      secondMount.container.querySelector('[data-testid="onboarding-checklist-card"]')?.textContent
-    ).toContain('Reader guide');
-    await act(async () => {
-      findButtonByText(secondMount.container, 'Dismiss')?.click();
     });
     expect(secondMount.container.querySelector('[data-testid="onboarding-checklist-card"]')).toBeNull();
     await act(async () => {
@@ -641,7 +635,7 @@ describe('OnboardingChecklistCard, Guide menu, persistence, and contextual empty
       </ArchiveProvider>
     );
 
-    expect(mounted.container.textContent).toContain('Contributor guide');
+    expect(mounted.container.querySelector('[data-testid="onboarding-checklist-card"]')).toBeNull();
     expect(mounted.container.textContent).not.toContain('Make your first archival contribution');
     await act(async () => {
       findButtonByText(mounted.container, 'Guide')?.click();
@@ -662,18 +656,19 @@ describe('OnboardingChecklistCard, Guide menu, persistence, and contextual empty
     });
     expect(launcherSpy).toHaveBeenCalledTimes(1);
 
-    // Collapse renders the collapsed Contributor guide strip on / and Open expands it again
+    // Collapse removes the inline strip on / and Guide -> Getting Started Checklist expands it again
     await act(async () => {
       findButtonByText(mounted.container, 'Collapse')?.click();
       await Promise.resolve();
     });
-    expect(
-      mounted.container.querySelector('[data-testid="onboarding-checklist-card"]')?.textContent
-    ).toContain('Contributor guide');
+    expect(mounted.container.querySelector('[data-testid="onboarding-checklist-card"]')).toBeNull();
     expect(mounted.container.textContent).not.toContain('Make your first archival contribution');
     expect(findButtonByText(mounted.container, 'Guide')).toBeTruthy();
     await act(async () => {
-      findButtonByText(mounted.container, 'Open')?.click();
+      findButtonByText(mounted.container, 'Guide')?.click();
+    });
+    await act(async () => {
+      findButtonByText(mounted.container, 'Getting Started Checklist')?.click();
       await Promise.resolve();
     });
     expect(mounted.container.textContent).toContain('Make your first archival contribution');
