@@ -136,6 +136,10 @@ const AuthSignInFlowInner: React.FC<AuthSignInFlowInnerProps> = ({
     }, 0);
   };
 
+  const isSelfHostedArchive = Boolean(
+    dataSource.getSession || dataSource.requestMagicLink || dataSource.logout
+  );
+
   return (
     <div className={cx(wikiAuthStyles, 'wiki-auth-flow')}>
       <AuthSignInFeedbackBanners
@@ -144,6 +148,7 @@ const AuthSignInFlowInner: React.FC<AuthSignInFlowInnerProps> = ({
         sentTo={flow.sentTo}
         hasMagicLink={authProviders.magicLink}
         canSignInWithGoogle={flow.canSignInWithGoogle}
+        isSelfHostedArchive={isSelfHostedArchive}
         googleSwitchAccountUrl={flow.googleSwitchAccountUrl}
         feedbackRef={feedbackRef}
         onClearFeedback={clearFeedback}

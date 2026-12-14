@@ -14,7 +14,7 @@ export interface CloudflareEmailSenderOptions {
   clock?: Clock;
 }
 
-function sanitizeHeaderValue(value: string): string {
+export function sanitizeHeaderValue(value: string): string {
   let out = '';
   let pendingSpace = false;
   for (let i = 0; i < value.length; i += 1) {
@@ -362,11 +362,13 @@ function readMessageId(result: unknown): string | undefined {
  */
 export class CloudflareEmailSender implements EmailSender {
   readonly adapterKind = 'cloudflare-email';
+  readonly configured: boolean;
   private readonly binding?: SendEmailBinding | undefined;
   private readonly fromEmail: string;
 
   constructor(options: CloudflareEmailSenderOptions = {}) {
     this.binding = options.binding;
+    this.configured = Boolean(options.binding);
     this.fromEmail = sanitizeHeaderValue(options.fromEmail ?? DEFAULT_EMAIL_FROM);
   }
 

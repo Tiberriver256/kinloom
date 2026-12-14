@@ -61,6 +61,7 @@ import { D1SiteUpdateAdapter, type D1SiteUpdateApplyHook } from './adapters/d1Si
 import { D1UserOnboardingStore } from './adapters/d1UserOnboardingStore.js';
 import { R2IncrementalPatchBundleCache } from './adapters/r2BundleCache.js';
 import { R2MediaStore } from './adapters/r2MediaStore.js';
+import { ResendEmailSender } from './adapters/resendEmailSender.js';
 import type {
   D1Database,
   ExecutionContext,
@@ -384,6 +385,11 @@ export {
   type R2IncrementalPatchBundleCacheOptions,
 } from './adapters/r2BundleCache.js';
 export { R2MediaStore } from './adapters/r2MediaStore.js';
+export {
+  RESEND_EMAILS_ENDPOINT,
+  ResendEmailSender,
+  type ResendEmailSenderOptions,
+} from './adapters/resendEmailSender.js';
 export type {
   BrowserRunBinding,
   D1Database,
@@ -490,6 +496,28 @@ function resolveHealthCheckOrigin(
     return persistedSiteOrigin;
   }
   return 'https://localhost';
+}
+
+export function resolveDefaultEmailSender(
+  options: Pick<CreateCloudflareWorkerOptions, 'emailSender'>,
+  env: Pick<KinloomWorkerEnv, 'RESEND_API_KEY' | 'EMAIL_FROM' | 'SEND_EMAIL'>,
+  clock: Clock
+): EmailSender {
+  if (options.emailSender) {
+    return options.emailSender;
+  }
+  const resendApiKey = env.RESEND_API_KEY?.trim();
+  if (resendApiKey) {
+    return new ResendEmailSender({
+      apiKey: resendApiKey,
+      fromEmail: env.EMAIL_FROM,
+    });
+  }
+  return new CloudflareEmailSender({
+    binding: env.SEND_EMAIL,
+    fromEmail: env.EMAIL_FROM,
+    clock,
+  });
 }
 
 /**
@@ -699,13 +727,7 @@ export function createCloudflareWorker(
         mode,
       });
       const mediaStore = new R2MediaStore(env.MEDIA_BUCKET);
-      const emailSender =
-        options.emailSender ??
-        new CloudflareEmailSender({
-          binding: env.SEND_EMAIL,
-          fromEmail: env.EMAIL_FROM,
-          clock,
-        });
+      const emailSender = resolveDefaultEmailSender(options, env, clock);
       const authProvider =
         options.authProvider ??
         (env.GOOGLE_CLIENT_ID && env.GOOGLE_CLIENT_SECRET
@@ -1001,13 +1023,7 @@ export function createCloudflareWorker(
           mode,
         });
         const mediaStore = new R2MediaStore(env.MEDIA_BUCKET);
-        const emailSender =
-          options.emailSender ??
-          new CloudflareEmailSender({
-            binding: env.SEND_EMAIL,
-            fromEmail: env.EMAIL_FROM,
-            clock,
-          });
+        const emailSender = resolveDefaultEmailSender(options, env, clock);
         const assetHandler = createCloudflareAssetHandler(env.ASSETS, {
           siteConfig: options.siteConfig,
         });

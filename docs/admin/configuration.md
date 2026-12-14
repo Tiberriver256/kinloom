@@ -219,11 +219,37 @@ Only Google accounts with `email_verified: true` can sign in. Accounts that are 
 
 Magic links expire after 15 minutes, are single-use, and are rate-limited to 10 requests per hour per email address. Kinloom returns HTTP `202` for unenrolled email addresses to prevent email enumeration.
 
-### Option 1: Built-in Cloudflare Email Service (`SEND_EMAIL`)
+### Option 1: Built-in Resend (`RESEND_API_KEY`)
 
-`@kinloom/worker` wires `CloudflareEmailSender` automatically when you declare a `send_email` binding named `SEND_EMAIL` in `wrangler.jsonc`.
+`@kinloom/worker` selects `ResendEmailSender` automatically when `RESEND_API_KEY` is configured, with no custom Worker code required. This works on both Cloudflare Workers Free and Workers Paid plans.
 
-> **Warning:** On the Cloudflare Workers Free plan, Cloudflare Email Service delivers mail only to verified destination addresses on your account and rejects other recipients with `E_RECIPIENT_PLAN_RESTRICTED` (surfaced as HTTP `502 EMAIL_RECIPIENT_NOT_ALLOWED`). Upgrade to Workers Paid to email arbitrary relatives, or use Option 2 below.
+1. Verify your sending domain in Resend and create an API key with sending permission.
+2. Store the API key as a Cloudflare Wrangler secret:
+
+```bash
+npx wrangler secret put RESEND_API_KEY
+```
+
+3. Set `EMAIL_FROM` in `wrangler.jsonc`:
+
+```jsonc
+{
+  "vars": {
+    "ARCHIVE_MODE": "private",
+    "EMAIL_FROM": "FROM_EMAIL"
+  }
+}
+```
+
+Replace `FROM_EMAIL` with a verified sender address on your domain (for example, `noreply@example.com`).
+
+4. Redeploy with `npx wrangler deploy`, request `GET https://ARCHIVE_DOMAIN/api/auth/me`, and confirm `authProviders.magicLink` is `true`.
+
+### Option 2: Built-in Cloudflare Email Service (`SEND_EMAIL`)
+
+When `RESEND_API_KEY` is unset, `@kinloom/worker` selects `CloudflareEmailSender` for a `send_email` binding named `SEND_EMAIL` in `wrangler.jsonc`.
+
+> **Warning:** On the Cloudflare Workers Free plan, Cloudflare Email Service delivers mail only to verified destination addresses on your account and rejects other recipients with `E_RECIPIENT_PLAN_RESTRICTED` (surfaced as HTTP `502 EMAIL_RECIPIENT_NOT_ALLOWED`). Upgrade to Workers Paid to email arbitrary relatives, or use Option 1 above.
 
 1. In the Cloudflare dashboard, enable Email Routing or Email Sending on your domain and verify your sending domain.
 2. Add `send_email` and `EMAIL_FROM` to `wrangler.jsonc`:
@@ -246,76 +272,11 @@ Replace `FROM_EMAIL` with a verified sender address on your domain (for example,
 
 3. Redeploy with `npx wrangler deploy`.
 
-### Option 2: Custom Resend (or HTTP) `EmailSender` adapter
+### Option 3: Custom `EmailSender` adapter
 
-Implement the `EmailSender` interface from `@kinloom/core` and pass it into `createCloudflareWorker({ siteConfig, emailSender })`. Store your API key with `npx wrangler secret put RESEND_API_KEY`:
+To integrate another email provider, implement the `EmailSender` interface from `@kinloom/core` and pass it into `createCloudflareWorker({ siteConfig, emailSender })`. An explicit `emailSender` option takes precedence over both `RESEND_API_KEY` and `SEND_EMAIL`.
 
-```ts
-import type { EmailSender } from '@kinloom/core';
-import {
-  createCloudflareWorker,
-  type KinloomWorkerEnv,
-} from '@kinloom/worker';
-import { siteConfig } from './siteConfig.js';
-
-interface ArchiveEnv extends KinloomWorkerEnv {
-  RESEND_API_KEY?: string;
-}
-
-function createResendEmailSender(
-  apiKey: string,
-  fromEmail: string
-): EmailSender {
-  return {
-    adapterKind: 'resend',
-    async sendMagicLink({
-      toEmail,
-      siteTitle,
-      magicLinkUrl,
-      expiresMinutes,
-    }) {
-      const response = await fetch('https://api.resend.com/emails', {
-        method: 'POST',
-        headers: {
-          authorization: `Bearer ${apiKey}`,
-          'content-type': 'application/json',
-        },
-        body: JSON.stringify({
-          from: `${siteTitle} <${fromEmail}>`,
-          to: [toEmail],
-          subject: `Sign in to ${siteTitle}`,
-          text:
-            `Open this one-time link to sign in ` +
-            `(expires in ${expiresMinutes} minutes):\n\n${magicLinkUrl}`,
-        }),
-      });
-      if (!response.ok) {
-        throw new Error(`Resend API error: HTTP ${response.status}`);
-      }
-    },
-  };
-}
-
-export default {
-  fetch(
-    request: Request,
-    env: ArchiveEnv,
-    ctx?: ExecutionContext
-  ): Promise<Response> {
-    const emailSender = env.RESEND_API_KEY
-      ? createResendEmailSender(
-          env.RESEND_API_KEY,
-          env.EMAIL_FROM ?? 'noreply@example.com'
-        )
-      : undefined;
-    return createCloudflareWorker({ siteConfig, emailSender }).fetch(
-      request,
-      env,
-      ctx
-    );
-  },
-};
-```
+When neither `options.emailSender`, `RESEND_API_KEY`, nor `SEND_EMAIL` is configured, `GET /api/auth/me` returns `authProviders.magicLink: false`, `GET /api/admin/system` reports `auth_methods.magic_link: false`, and the sign-in gate hides the email form.
 
 <!-- kinloom-section id=dynamic-og-worker-rasterizer kind=configuration keywords=dynamicOg,og-resvg,wasm,resvg,open-graph,png,bundle-size,workers -->
 ## Enable dynamic Open Graph PNG cards on Cloudflare Workers
