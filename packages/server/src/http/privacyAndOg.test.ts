@@ -293,6 +293,45 @@ describe('portable /privacy, /og/*.png, and HTML head rewriting on createKinloom
       'Alder Family Archive is a non-commercial, public family history archive maintained for the Alder family.'
     );
     expect(publicAlderHtml).not.toMatch(/Alder Family family/i);
+
+    // Non-whitespace-delimited suffix stays intact, duplicate "Family Family" collapses, and long whitespace runs stay linear
+    const nonWordBoundaryConfig = parseKinloomConfig({
+      schemaVersion: 1,
+      site: {
+        title: 'Myfamily Archive',
+        familyName: 'Myfamily',
+        gedcomSourceName: 'MYFAMILY_ARCHIVE',
+      },
+      privacy: { livingCutoffYears: 101, referenceYear: 2026 },
+    });
+    expect(renderPrivacyPolicyHtml(nonWordBoundaryConfig, { mode: 'public' })).toContain(
+      'maintained for the Myfamily family.'
+    );
+
+    const duplicateFamilyConfig = parseKinloomConfig({
+      schemaVersion: 1,
+      site: {
+        title: 'Family Archive',
+        familyName: 'Family   FAMILY',
+        gedcomSourceName: 'FAMILY_ARCHIVE',
+      },
+      privacy: { livingCutoffYears: 101, referenceYear: 2026 },
+    });
+    expect(renderPrivacyPolicyHtml(duplicateFamilyConfig, { mode: 'public' })).toContain(
+      'maintained for the family.'
+    );
+
+    const longWhitespaceConfig = {
+      ...trailingFamilyConfig,
+      site: {
+        ...trailingFamilyConfig.site,
+        familyName: `a${' '.repeat(50_000)}b`,
+      },
+    };
+    const t0 = performance.now();
+    const longHtml = renderPrivacyPolicyHtml(longWhitespaceConfig, { mode: 'public' });
+    expect(performance.now() - t0).toBeLessThan(200);
+    expect(longHtml).toContain('maintained for the a');
   });
 
   it('enforces private-mode gate: blocks unauthenticated /og/* entity/view cards with 403 and emits generic site HTML head', async () => {

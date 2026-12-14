@@ -40,11 +40,18 @@ export interface RenderPrivacyPolicyOptions {
 
 function formatFamilyAudience(rawFamilyName: string): string {
   const trimmed = rawFamilyName.trim();
-  if (!trimmed || /^family$/i.test(trimmed)) {
+  if (!trimmed || trimmed.toLowerCase() === 'family') {
     return 'the family';
   }
-  const base = trimmed.replace(/\s+family$/i, '').trim();
-  if (!base || /^family$/i.test(base)) {
+  let base = trimmed;
+  if (base.toLowerCase().endsWith('family') && base.length > 'family'.length) {
+    const beforeSuffix = base.slice(0, -'family'.length);
+    const trimmedBefore = beforeSuffix.trimEnd();
+    if (trimmedBefore.length < beforeSuffix.length) {
+      base = trimmedBefore;
+    }
+  }
+  if (!base || base.toLowerCase() === 'family') {
     return 'the family';
   }
   return `the ${base} family`;

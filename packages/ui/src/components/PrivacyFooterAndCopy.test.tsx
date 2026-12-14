@@ -8,6 +8,7 @@ import { MemoryRouter } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ArchiveProvider } from '../context/ArchiveProvider.js';
 import { buildPeopleDirectoryModel } from '../lib/peopleDirectoryModel.js';
+import { isGenericFamilyName, normalizeFamilyPrefix } from '../lib/vocabulary.js';
 import { IndexDirectoryContent } from '../pages/index/IndexDirectoryContent.js';
 import { IndexFilterBar } from '../pages/index/IndexFilterBar.js';
 import { MapPage } from '../pages/MapPage.js';
@@ -272,5 +273,23 @@ describe('Privacy Policy footer link, PrivateArchiveGate, and starter copy guard
     expect(renderMapHeading('Family')).toBe('Migration Map');
     expect(renderMapHeading('Alder')).toBe('Alder Migration Map');
     expect(renderMapHeading('Alder Family')).toBe('Alder Migration Map');
+  });
+
+  it('normalizes family prefixes in linear time without backtracking on repeated whitespace', () => {
+    expect(isGenericFamilyName(undefined)).toBe(true);
+    expect(isGenericFamilyName('   ')).toBe(true);
+    expect(isGenericFamilyName('Family')).toBe(true);
+    expect(isGenericFamilyName('Alder')).toBe(false);
+
+    expect(normalizeFamilyPrefix(undefined)).toBe('');
+    expect(normalizeFamilyPrefix('Family')).toBe('');
+    expect(normalizeFamilyPrefix('Family   FAMILY')).toBe('');
+    expect(normalizeFamilyPrefix('Alder   Family')).toBe('Alder');
+    expect(normalizeFamilyPrefix('Myfamily')).toBe('Myfamily');
+
+    const longInput = `a${' '.repeat(50_000)}b`;
+    const t0 = performance.now();
+    expect(normalizeFamilyPrefix(longInput)).toBe(longInput);
+    expect(performance.now() - t0).toBeLessThan(200);
   });
 });
