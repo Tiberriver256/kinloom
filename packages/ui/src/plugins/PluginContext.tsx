@@ -14,6 +14,7 @@ import {
   createContext,
   Fragment,
   memo,
+  Suspense,
   useCallback,
   useContext,
   useEffect,
@@ -548,7 +549,7 @@ const PluginSlotPortal: React.FC<{
 }> = ({ registry, name, className, as, rendered }) => {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const fragmentMarkerRef = useRef<HTMLTemplateElement | null>(null);
-  const portalContent = useMemo(() => <>{rendered}</>, [rendered]);
+  const portalContent = useMemo(() => <Suspense fallback={null}>{rendered}</Suspense>, [rendered]);
 
   const getTarget = useCallback(
     () => (as === 'fragment' ? (fragmentMarkerRef.current?.parentElement ?? null) : containerRef.current),

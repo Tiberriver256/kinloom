@@ -387,10 +387,12 @@ const PluginRoutePortalInner: React.FC<{
   const portalElement = useMemo(
     () => (
       <AppErrorBoundary key={location.pathname} siteTitle={siteTitle} baseUrl={baseUrl}>
-        <Routes>
-          <Route path={path} element={<PluginComponent />} />
-          <Route path="*" element={null} />
-        </Routes>
+        <Suspense fallback={<RouteLoading />}>
+          <Routes>
+            <Route path={path} element={<PluginComponent />} />
+            <Route path="*" element={null} />
+          </Routes>
+        </Suspense>
       </AppErrorBoundary>
     ),
     [location.pathname, siteTitle, baseUrl, path, PluginComponent]
@@ -531,7 +533,11 @@ const RoutedAppShell: React.FC<{
       </AppErrorBoundary>
       <ShellOverlays />
       <PluginSlot name="appShell" className={'kinloom-app-shell-slot'} />
-      <PluginProvidersPortalHost />
+      <AppErrorBoundary siteTitle={siteTitle} baseUrl={baseUrl}>
+        <Suspense fallback={null}>
+          <PluginProvidersPortalHost />
+        </Suspense>
+      </AppErrorBoundary>
     </ShellSkipLinkContext.Provider>
   );
 };
