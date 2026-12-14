@@ -1019,6 +1019,7 @@ export function createMcpServerPlugin(options: McpServerPluginOptions = {}): Kin
           bundleCache: ctx.ports.bundleCache,
           clock: ctx.ports.clock,
           siteConfig: ctx.siteConfig,
+          mode,
         });
         const bundleRes = await bundleService.getBundle({ ifNoneMatch: null });
         if (bundleRes.status !== 'hit') {
@@ -1026,13 +1027,28 @@ export function createMcpServerPlugin(options: McpServerPluginOptions = {}): Kin
             jsonRpcError(rpc.id, -32603, 'Compiled archive bundle unavailable.', 500, protocolVersion)
           );
         }
-        const bundle = await decodeCompiledBundle(bundleRes.object.body);
+        // Bundle is raw in private mode and pre-filtered in public mode; mcpCatalog treats
+        // execCtx.bundle as read-only and enforces living-person redaction with cloneInputs: true.
+        let bundle: ArchiveBundle;
+        if (bundleRes.object.parsedBundle !== undefined) {
+          bundle = bundleRes.object.parsedBundle;
+          if (typeof bundleRes.object.body !== 'string') {
+            await bundleRes.object.body.cancel().catch(() => undefined);
+          }
+        } else {
+          bundle = await decodeCompiledBundle(bundleRes.object.body);
+        }
+        const clockYear = new Date(ctx.ports.clock.nowIso()).getUTCFullYear();
+        const referenceYear =
+          ctx.siteConfig.privacy.referenceYear ??
+          (Number.isFinite(clockYear) ? clockYear : new Date().getUTCFullYear());
         const execCtx = {
           bundle,
           siteConfig: ctx.siteConfig,
           mode,
           origin: ctx.url.origin,
           scope: 'archive:read' as const,
+          referenceYear,
           siblingPlugins,
           listRevisions: async (params: {
             readonly entityId?: string | undefined;

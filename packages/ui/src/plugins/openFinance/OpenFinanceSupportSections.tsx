@@ -260,7 +260,7 @@ export const OpenFinanceCategoryBarsSection: React.FC<OpenFinanceCategoryBarsSec
         Monthly Cost by Category
       </h2>
       <span className={cx(styles, 'of-section-meta')} translate="no">
-        Zero-baseline share of {formatUiCurrencyCents(monthlyOperatingCents, currency)}/mo
+        Share of {formatUiCurrencyCents(monthlyOperatingCents, currency)}/mo
       </span>
     </div>
     <ul className={cx(styles, 'of-cat-list')}>

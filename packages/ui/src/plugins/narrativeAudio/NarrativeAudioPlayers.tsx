@@ -1,5 +1,8 @@
 import type React from 'react';
-import { useEffect, useRef } from 'react';
+import { Suspense, useContext, useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { lazyImport } from '../../components/lazyImport.js';
+import { ArchiveDataContext } from '../../context/archiveDataContextCore.js';
+import { useOptionalOnboarding } from '../../context/OnboardingContext.js';
 import { cx, joinClasses } from '../../lib/cx.js';
 import audioPluginStyles from '../narrativeAudioPlugin.module.css';
 import { type ActiveNarrativeAudioTrack, useNarrativeAudio } from './audioContext.js';
@@ -15,14 +18,26 @@ import {
   TransportPlayPauseIcon,
 } from './narrativeAudioPlayerHelpers.js';
 
-export const NarrativeAudioMarginBar: React.FC<{ readonly track: ActiveNarrativeAudioTrack }> = ({
-  track,
-}) => {
+const LazySubscribePodcastModal = lazyImport(async () => {
+  const module = await import('../../components/SubscribePodcastModal.js');
+  return { default: module.SubscribePodcastModal };
+});
+
+const DEFAULT_LISTEN_STEP_ID = 'kinloom-narrative-audio:listen-biography';
+
+export const NarrativeAudioMarginBar: React.FC<{
+  readonly track: ActiveNarrativeAudioTrack;
+  readonly onboardingStepId?: string | undefined;
+}> = ({ track, onboardingStepId = DEFAULT_LISTEN_STEP_ID }) => {
   const audio = useNarrativeAudio();
+  const onboarding = useOptionalOnboarding();
+  const archiveData = useContext(ArchiveDataContext);
+  const [podcastModalOpen, setPodcastModalOpen] = useState(false);
   if (!audio) {
     return null;
   }
 
+  const supportsPodcastFeeds = Boolean(archiveData?.dataSource.getPodcastToken);
   const metrics = computeMarginTrackMetrics(audio, track);
   const modeClass = metrics.inNotes ? 'is-notes' : 'is-story';
 
@@ -36,10 +51,13 @@ export const NarrativeAudioMarginBar: React.FC<{ readonly track: ActiveNarrative
       <button
         type="button"
         className={joinClasses(
-          cx(audioPluginStyles, `narrative-audio-play-btn ${modeClass}`),
+          cx(audioPluginStyles, `narrative-audio-play-btn narrative-audio-play-btn-labeled ${modeClass}`),
           cx(localStyles, 'tactile-btn')
         )}
         onClick={() => {
+          if (!metrics.isPlayingThis) {
+            onboarding?.completeStep(onboardingStepId);
+          }
           audio.toggleTrack(track);
         }}
         aria-label={
@@ -48,6 +66,9 @@ export const NarrativeAudioMarginBar: React.FC<{ readonly track: ActiveNarrative
         aria-pressed={metrics.isPlayingThis}
       >
         <TransportPlayPauseIcon playing={metrics.isPlayingThis} />
+        <span className={cx(audioPluginStyles, 'narrative-audio-play-label')}>
+          {metrics.isPlayingThis ? 'Pause' : 'Listen'}
+        </span>
       </button>
 
       <div
@@ -88,9 +109,28 @@ export const NarrativeAudioMarginBar: React.FC<{ readonly track: ActiveNarrative
           audio.cycleSpeed();
         }}
         onJumpNotes={(targetSec) => {
+          onboarding?.completeStep(onboardingStepId);
           audio.seekTrack(track, targetSec, true);
         }}
+        onOpenPodcast={
+          supportsPodcastFeeds
+            ? () => {
+                setPodcastModalOpen(true);
+              }
+            : undefined
+        }
       />
+
+      {podcastModalOpen && (
+        <Suspense fallback={null}>
+          <LazySubscribePodcastModal
+            open={true}
+            onClose={() => {
+              setPodcastModalOpen(false);
+            }}
+          />
+        </Suspense>
+      )}
 
       {metrics.trackError && (
         <div
@@ -105,10 +145,48 @@ export const NarrativeAudioMarginBar: React.FC<{ readonly track: ActiveNarrative
   );
 };
 
-export const NarrativeAudioDock: React.FC = () => {
+const COMPACT_DOCK_MEDIA_QUERY = '(max-width: 480px)';
+
+function subscribeCompactDockViewport(onStoreChange: () => void): () => void {
+  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
+    return () => {};
+  }
+  const mq = window.matchMedia(COMPACT_DOCK_MEDIA_QUERY);
+  if (typeof mq.addEventListener === 'function') {
+    mq.addEventListener('change', onStoreChange);
+    return () => {
+      mq.removeEventListener('change', onStoreChange);
+    };
+  }
+  return () => {};
+}
+
+function getCompactDockViewportSnapshot(): boolean {
+  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
+    return false;
+  }
+  return window.matchMedia(COMPACT_DOCK_MEDIA_QUERY).matches;
+}
+
+function getCompactDockViewportServerSnapshot(): boolean {
+  return false;
+}
+
+export const NarrativeAudioDock: React.FC<{
+  readonly onboardingStepId?: string | undefined;
+}> = ({ onboardingStepId = DEFAULT_LISTEN_STEP_ID }) => {
   const audio = useNarrativeAudio();
+  const onboarding = useOptionalOnboarding();
+  const archiveData = useContext(ArchiveDataContext);
+  const [podcastModalOpen, setPodcastModalOpen] = useState(false);
   const dockRef = useRef<HTMLElement | null>(null);
   const hasActiveTrack = Boolean(audio?.activeTrack);
+  const supportsPodcastFeeds = Boolean(archiveData?.dataSource.getPodcastToken);
+  const isCompactViewport = useSyncExternalStore(
+    subscribeCompactDockViewport,
+    getCompactDockViewportSnapshot,
+    getCompactDockViewportServerSnapshot
+  );
 
   useEffect(() => {
     if (!hasActiveTrack || typeof document === 'undefined') {
@@ -215,6 +293,9 @@ export const NarrativeAudioDock: React.FC = () => {
               audio.skip(delta);
             }}
             onTogglePlayPause={() => {
+              if (!metrics.isPlaying) {
+                onboarding?.completeStep(onboardingStepId);
+              }
               audio.togglePlayPause();
             }}
             onCycleSpeed={() => {
@@ -226,9 +307,26 @@ export const NarrativeAudioDock: React.FC = () => {
             onDismiss={() => {
               audio.dismiss();
             }}
+            onOpenPodcast={
+              supportsPodcastFeeds && !isCompactViewport
+                ? () => {
+                    setPodcastModalOpen(true);
+                  }
+                : undefined
+            }
           />
         </div>
       </aside>
+      {podcastModalOpen && (
+        <Suspense fallback={null}>
+          <LazySubscribePodcastModal
+            open={true}
+            onClose={() => {
+              setPodcastModalOpen(false);
+            }}
+          />
+        </Suspense>
+      )}
     </>
   );
 };

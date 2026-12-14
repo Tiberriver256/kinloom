@@ -72,6 +72,21 @@ export function prefersReducedMotion(): boolean {
   );
 }
 
+/**
+ * Returns true only when `target` is an Element matching `:focus-visible` (keyboard focus),
+ * preventing pointer or touch taps on interactive SVG nodes from triggering focus-camera pans.
+ */
+export function isKeyboardFocusVisible(target: EventTarget | null): boolean {
+  if (!(target instanceof Element) || typeof target.matches !== 'function') {
+    return false;
+  }
+  try {
+    return target.matches(':focus-visible');
+  } catch {
+    return false;
+  }
+}
+
 export function measureSafeViewportInsets(params: MeasureSafeViewportInsetsParams): SafeViewportInsets {
   const {
     container,

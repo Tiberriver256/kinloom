@@ -1,10 +1,8 @@
 import {
   type ArchiveBundle,
-  BOOK_IR_SCHEMA_VERSION,
   BOOK_TYPST_ENGINE_VERSION,
   type BookPublishingBackend,
   compileArchive,
-  computeBookContentHash as computeUnifiedBookContentHash,
   evaluateBookBackendChangeCheck,
   extractCollectionsFromSnapshot,
   type KinloomServerPluginContext,
@@ -27,8 +25,10 @@ import {
 import { KinloomHttpError } from '../../errors.js';
 import { jsonResponse } from '../../http/httpPrimitives.js';
 import type { KinloomServerPlugin, KinloomServerPorts } from '../../http/pluginLifecycle.js';
+import { MEDIA_CONTENT_SECURITY_POLICY } from '../../http/securityHeaders.js';
+import { isMediaBlobLinkedToLiving, isSafeRelativeMediaKey } from '../../services/mediaService.js';
 import { KINLOOM_SERVER_VERSION } from '../../version.js';
-import { createBookBackendControlPlaneRoutes } from './backendControlPlane.js';
+import { createBookBackendControlPlaneRoutes, resolveCachedBookContentHash } from './backendControlPlane.js';
 import { parseImageBytesDimensions } from './bookDataModel.js';
 import { compileArchivalBook } from './compiler.js';
 import { compileArchivalBookEpub } from './epubEngine.js';
@@ -542,6 +542,143 @@ async function computeBookContentHash(params: {
   return sha256Hex(new TextEncoder().encode(JSON.stringify(payload)));
 }
 
+const CONTAINER_ENDPOINT_URL_MAX_LENGTH = 256;
+
+function stripTrailingChar(value: string, char: string): string {
+  const targetCode = char.charCodeAt(0);
+  let end = value.length;
+  while (end > 0 && value.charCodeAt(end - 1) === targetCode) {
+    end -= 1;
+  }
+  return end === value.length ? value : value.slice(0, end);
+}
+
+function parseContainerIpv4Octets(host: string): readonly [number, number, number, number] | null {
+  const parts = host.split('.');
+  if (parts.length !== 4 || !parts.every((part) => /^\d{1,3}$/.test(part))) {
+    return null;
+  }
+  const nums = parts.map((part) => Number.parseInt(part, 10));
+  if (nums.some((n) => n < 0 || n > 255)) {
+    return null;
+  }
+  return [nums[0] ?? 0, nums[1] ?? 0, nums[2] ?? 0, nums[3] ?? 0];
+}
+
+function isPrivateOrReservedContainerIpv4(octets: readonly [number, number, number, number]): boolean {
+  const [a, b, c] = octets;
+  return (
+    a === 0 || // 0.0.0.0/8 unspecified
+    a === 10 || // 10.0.0.0/8 RFC1918
+    (a === 100 && b >= 64 && b <= 127) || // 100.64.0.0/10 CGNAT
+    a === 127 || // 127.0.0.0/8 loopback
+    (a === 169 && b === 254) || // 169.254.0.0/16 link-local / cloud metadata
+    (a === 172 && b >= 16 && b <= 31) || // 172.16.0.0/12 RFC1918
+    (a === 192 && b === 0 && (c === 0 || c === 2)) || // 192.0.0.0/24, 192.0.2.0/24
+    (a === 192 && b === 168) || // 192.168.0.0/16 RFC1918
+    (a === 198 && (b === 18 || b === 19)) || // 198.18.0.0/15 benchmarking
+    (a === 198 && b === 51 && c === 100) || // 198.51.100.0/24 TEST-NET-2
+    (a === 203 && b === 0 && c === 113) || // 203.0.113.0/24 TEST-NET-3
+    a >= 224 // multicast + reserved + broadcast
+  );
+}
+
+function expandCanonicalIpv6(ip: string): readonly number[] {
+  const [leftPart = '', rightPart] = ip.split('::');
+  const parsePart = (segment: string): number[] =>
+    segment === '' ? [] : segment.split(':').map((part) => Number.parseInt(part, 16));
+  const left = parsePart(leftPart);
+  if (rightPart === undefined) {
+    return left;
+  }
+  const right = parsePart(rightPart);
+  const missing = Math.max(0, 8 - (left.length + right.length));
+  return [...left, ...Array.from({ length: missing }, () => 0), ...right];
+}
+
+function isPrivateOrReservedContainerIpv6(rawIp: string): boolean {
+  const groups = expandCanonicalIpv6(rawIp);
+  const g0 = groups[0] ?? 0;
+  const g1 = groups[1] ?? 0;
+  const g2 = groups[2] ?? 0;
+  const g3 = groups[3] ?? 0;
+  const g4 = groups[4] ?? 0;
+  const g5 = groups[5] ?? 0;
+
+  // Unspecified (::), loopback (::1), IPv4-compatible (::/96), IPv4-mapped (::ffff:0:0/96)
+  if (g0 === 0 && g1 === 0 && g2 === 0 && g3 === 0 && g4 === 0 && (g5 === 0 || g5 === 0xffff)) {
+    return true;
+  }
+  // NAT64 well-known prefix (64:ff9b::/96)
+  if (g0 === 0x0064 && g1 === 0xff9b && g2 === 0 && g3 === 0 && g4 === 0 && g5 === 0) {
+    return true;
+  }
+  // 6to4 (2002::/16) carrying an embedded IPv4 address
+  if (g0 === 0x2002) {
+    return isPrivateOrReservedContainerIpv4([g1 >> 8, g1 & 0xff, g2 >> 8, g2 & 0xff]);
+  }
+  return (
+    (g0 & 0xfe00) === 0xfc00 || // fc00::/7 unique-local
+    (g0 & 0xffc0) === 0xfe80 || // fe80::/10 link-local
+    (g0 & 0xffc0) === 0xfec0 || // fec0::/10 deprecated site-local
+    (g0 & 0xff00) === 0xff00 || // ff00::/8 multicast
+    (g0 === 0x2001 && g1 === 0x0db8) // 2001:db8::/32 documentation
+  );
+}
+
+export function validateContainerEndpointUrlSetting(value: PluginSettingScalarValue): string | null {
+  if (value === null || typeof value !== 'string' || value.trim().length === 0) {
+    return null;
+  }
+  const trimmed = value.trim();
+  if (trimmed.length > CONTAINER_ENDPOINT_URL_MAX_LENGTH) {
+    return `Cloudflare Container Endpoint URL must be at most ${CONTAINER_ENDPOINT_URL_MAX_LENGTH} characters.`;
+  }
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    return 'Cloudflare Container Endpoint URL must be a valid absolute HTTPS URL.';
+  }
+  if (parsed.protocol !== 'https:') {
+    return 'Cloudflare Container Endpoint URL must use the https:// protocol.';
+  }
+  if (parsed.username !== '' || parsed.password !== '') {
+    return 'Cloudflare Container Endpoint URL must not include embedded credentials.';
+  }
+  if (parsed.search !== '' || parsed.hash !== '' || trimmed.includes('?') || trimmed.includes('#')) {
+    return 'Cloudflare Container Endpoint URL must not include a query string or fragment.';
+  }
+
+  const rawHostname = parsed.hostname.toLowerCase();
+  const isBracketedIpv6 = rawHostname.startsWith('[') && rawHostname.endsWith(']');
+  const bareHost = isBracketedIpv6 ? rawHostname.slice(1, -1) : stripTrailingChar(rawHostname, '.');
+  if (!bareHost) {
+    return 'Cloudflare Container Endpoint URL must include a valid public hostname.';
+  }
+  if (isBracketedIpv6) {
+    return isPrivateOrReservedContainerIpv6(bareHost)
+      ? `Cloudflare Container Endpoint URL must not target a private, loopback, or reserved IPv6 address ('${bareHost}').`
+      : null;
+  }
+  const ipv4Octets = parseContainerIpv4Octets(bareHost);
+  if (ipv4Octets) {
+    return isPrivateOrReservedContainerIpv4(ipv4Octets)
+      ? `Cloudflare Container Endpoint URL must not target a private, loopback, link-local, or reserved IPv4 address ('${bareHost}').`
+      : null;
+  }
+  if (
+    bareHost === 'localhost' ||
+    bareHost.endsWith('.localhost') ||
+    bareHost.endsWith('.internal') ||
+    bareHost.endsWith('.local') ||
+    !bareHost.includes('.')
+  ) {
+    return `Cloudflare Container Endpoint URL must target a public multi-label hostname (rejected '${bareHost}').`;
+  }
+  return null;
+}
+
 function buildBookPublishingSettingsSchema(initial: BookPublishingRuntimeConfig): PluginSettingsSchema {
   return {
     title: 'Archival Book Publishing & POD',
@@ -782,10 +919,11 @@ function buildBookPublishingSettingsSchema(initial: BookPublishingRuntimeConfig)
           {
             key: 'container_endpoint_url',
             label: 'Cloudflare Container Endpoint URL',
-            type: 'string',
+            type: 'url',
+            allowedProtocols: ['https:'],
             defaultValue: '',
             placeholder: 'https://book-publisher.example.workers.dev',
-            maxLength: 256,
+            validate: (value) => validateContainerEndpointUrlSetting(value),
           },
           {
             key: 'container_auth_token',
@@ -1251,42 +1389,94 @@ export function createBookPublishingServerPlugin(
   const BOOK_MEDIA_TOKEN_TTL_SECONDS = 600;
   const HEADER_PROBE_BYTES = 65536;
 
+  interface BookMediaTokenClaims {
+    readonly key: string;
+    readonly includeLiving: boolean;
+    readonly exp: number;
+  }
+
+  function isValidBookMediaStoreKey(storeKey: string): boolean {
+    if (storeKey.startsWith('media/')) {
+      return isSafeRelativeMediaKey(storeKey.slice('media/'.length));
+    }
+    if (storeKey.startsWith('sources/')) {
+      return isSafeRelativeMediaKey(storeKey.slice('sources/'.length));
+    }
+    return false;
+  }
+
+  /**
+   * Signs a short-lived capability token scoped strictly to one canonical `storeKey`
+   * (`media/...` or `sources/...`) and its living-person privacy policy (`includeLiving`).
+   */
   async function signBookMediaToken(
     ctx: Pick<KinloomServerPluginContext, 'derivePluginSigningKey'>,
-    nowMs: number
+    nowMs: number,
+    storeKey: string,
+    includeLiving = false
   ): Promise<string> {
     const exp = nowMs + BOOK_MEDIA_TOKEN_TTL_SECONDS * 1000;
-    const payloadB64 = base64UrlEncodeString(JSON.stringify({ p: 'book-media', exp }));
+    const payload: { p: 'book-media'; exp: number; key: string; includeLiving?: boolean } = {
+      p: 'book-media',
+      exp,
+      key: storeKey,
+      ...(includeLiving ? { includeLiving: true } : {}),
+    };
+    const payloadB64 = base64UrlEncodeString(JSON.stringify(payload));
     const secret = `${await resolveArtifactSigningSecret(ctx)}:book-media`;
     const sig = await hmacSignBase64Url(secret, payloadB64);
     return `${payloadB64}.${sig}`;
   }
 
+  /**
+   * Verifies a book media capability token and returns its signed `key` and `includeLiving`
+   * claims. Fails closed (`null`) if the signature is invalid, expired, or lacks a bound `key`.
+   */
   async function verifyBookMediaToken(
     ctx: Pick<KinloomServerPluginContext, 'derivePluginSigningKey'>,
     token: string,
     nowMs: number
-  ): Promise<boolean> {
+  ): Promise<BookMediaTokenClaims | null> {
     const dot = token.indexOf('.');
     if (dot <= 0 || dot >= token.length - 1) {
-      return false;
+      return null;
     }
     const payloadB64 = token.slice(0, dot);
     const providedSig = token.slice(dot + 1);
     const secret = `${await resolveArtifactSigningSecret(ctx)}:book-media`;
     const valid = await hmacVerifyBase64Url(secret, payloadB64, providedSig);
     if (!valid) {
-      return false;
+      return null;
     }
     const decoded = base64UrlDecodeString(payloadB64);
     if (!decoded) {
-      return false;
+      return null;
     }
     try {
-      const parsed = JSON.parse(decoded) as { p?: unknown; exp?: unknown };
-      return parsed.p === 'book-media' && typeof parsed.exp === 'number' && nowMs <= parsed.exp;
+      const parsed = JSON.parse(decoded) as {
+        p?: unknown;
+        exp?: unknown;
+        key?: unknown;
+        includeLiving?: unknown;
+      };
+      if (
+        parsed.p !== 'book-media' ||
+        typeof parsed.exp !== 'number' ||
+        !Number.isFinite(parsed.exp) ||
+        nowMs > parsed.exp ||
+        typeof parsed.key !== 'string' ||
+        parsed.key.length === 0 ||
+        (parsed.includeLiving !== undefined && typeof parsed.includeLiving !== 'boolean')
+      ) {
+        return null;
+      }
+      return {
+        key: parsed.key,
+        includeLiving: parsed.includeLiving === true,
+        exp: parsed.exp,
+      };
     } catch {
-      return false;
+      return null;
     }
   }
 
@@ -1366,6 +1556,7 @@ export function createBookPublishingServerPlugin(
     readonly ports: KinloomServerPorts;
     readonly nowMs: number;
     readonly includeLiving?: boolean | undefined;
+    readonly allowLivingPortraits?: boolean | undefined;
     readonly branchId?: string | undefined;
     readonly onProgress?: ((completed: number, total: number) => void) | undefined;
   }): Promise<{
@@ -1374,7 +1565,8 @@ export function createBookPublishingServerPlugin(
       Record<string, { readonly widthPx: number; readonly heightPx: number }>
     >;
   }> {
-    const { bundle, ctx, ports, nowMs, includeLiving, branchId, onProgress } = params;
+    const { bundle, ctx, ports, nowMs, includeLiving, allowLivingPortraits, branchId, onProgress } = params;
+    const allowLivingMedia = includeLiving === true && allowLivingPortraits === true;
     const imageDimensionsByFile: Record<string, { readonly widthPx: number; readonly heightPx: number }> = {};
     if (!ports.mediaStore || typeof ports.mediaStore.get !== 'function') {
       return {
@@ -1394,13 +1586,12 @@ export function createBookPublishingServerPlugin(
     }
 
     const origin = ctx.url.origin;
-    const mediaToken = await signBookMediaToken(ctx, nowMs);
     const resolvedUrlCache = new Map<string, string | null>();
     const normalizedBranch = branchId?.trim().toLowerCase() ?? '';
 
     const eligiblePersonIds = new Set<string>();
     for (const person of bundle.people) {
-      if (!includeLiving && person.is_living) {
+      if (!allowLivingMedia && person.is_living) {
         continue;
       }
       if (normalizedBranch) {
@@ -1445,6 +1636,9 @@ export function createBookPublishingServerPlugin(
       const candidates = resolveMediaStoreCandidates(rawPath, origin);
       let resolved: string | null = null;
       for (const key of candidates) {
+        if (!isValidBookMediaStoreKey(key)) {
+          continue;
+        }
         try {
           const obj = await ports.mediaStore.get(key, {
             range: { offset: 0, length: HEADER_PROBE_BYTES },
@@ -1454,11 +1648,12 @@ export function createBookPublishingServerPlugin(
           }
           const mime =
             (obj.contentType || inferImageMimeFromPath(key) || '').split(';')[0]?.trim().toLowerCase() ?? '';
-          if (!mime.startsWith('image/')) {
+          if (!mime.startsWith('image/') || mime === 'image/svg+xml') {
             continue;
           }
           const headerBuf = await new Response(obj.body).arrayBuffer();
           const dims = parseImageBytesDimensions(new Uint8Array(headerBuf));
+          const mediaToken = await signBookMediaToken(ctx, nowMs, key, allowLivingMedia);
           const signedUrl = `${origin}${BOOK_PUBLISHING_MEDIA_ROUTE}/${mediaToken}/${encodeMediaKeyPath(key)}`;
           if (dims) {
             const entry = { widthPx: dims.width, heightPx: dims.height };
@@ -1573,7 +1768,7 @@ export function createBookPublishingServerPlugin(
       siteConfig,
       mode: 'private',
       generatedAt: nowIso,
-      referenceYear: parseReferenceYear(nowIso),
+      referenceYear: siteConfig.privacy.referenceYear ?? ports.clock.currentYear(),
       maxRevisionId: snapshot.head_revision_id,
     });
     return compiled.bundle;
@@ -1870,13 +2065,16 @@ export function createBookPublishingServerPlugin(
       const stateStore = event.pluginDb
         ? new SqlBookPublishingStateStore(event.pluginDb, fallbackStateStore)
         : fallbackStateStore;
-      const bundle = await loadArchiveBundleForBook(serverPorts, event.siteConfig);
-      const currentContentHash = await computeUnifiedBookContentHash(bundle, {
+      const referenceYear = event.siteConfig.privacy.referenceYear ?? serverPorts.clock.currentYear();
+      const { currentContentHash, state: existing } = await resolveCachedBookContentHash({
+        repository: serverPorts.repository,
+        stateStore,
+        loadArchiveBundle: () => loadArchiveBundleForBook(serverPorts, event.siteConfig),
         edition: event.mode === 'private' ? 'private' : 'public',
-        engineVersion: BOOK_TYPST_ENGINE_VERSION,
-        irSchemaVersion: BOOK_IR_SCHEMA_VERSION,
+        siteConfig: event.siteConfig,
+        referenceYear,
+        nowIso,
       });
-      const existing = await stateStore.getState();
       const result = await backend.syncDeployment(
         {
           siteOrigin: event.siteOrigin ?? '',
@@ -2146,6 +2344,7 @@ export function createBookPublishingServerPlugin(
             ports: serverPorts,
             nowMs,
             includeLiving: parsed.data.includeLiving,
+            allowLivingPortraits: parsed.data.allowLivingPortraits,
             branchId: parsed.data.branchId,
           });
 
@@ -3002,6 +3201,7 @@ export function createBookPublishingServerPlugin(
               ports: serverPorts,
               nowMs,
               includeLiving: false,
+              allowLivingPortraits: false,
               branchId: effectiveSpec.branchId || undefined,
               onProgress: (completed, total) => {
                 const pct = total > 0 ? Math.min(34, 10 + Math.round((completed / total) * 24)) : 20;
@@ -3364,6 +3564,7 @@ export function createBookPublishingServerPlugin(
             ports: serverPorts,
             nowMs,
             includeLiving: parsed.data.includeLiving,
+            allowLivingPortraits: parsed.data.allowLivingPortraits,
             branchId: parsed.data.branchId,
           });
 
@@ -3525,6 +3726,10 @@ export function createBookPublishingServerPlugin(
         },
       },
       {
+        // Serves a single key-scoped archival raster image for server-side book rendering.
+        // Enforces living-person privacy pre-filtering against raw repository state unless
+        // the token was minted with `includeLiving: true` on a private archive that allows
+        // living portraits; always fails closed with 404 for living-linked blobs otherwise.
         method: 'GET',
         pathPrefix: BOOK_PUBLISHING_MEDIA_ROUTE,
         minRole: 'public',
@@ -3542,8 +3747,8 @@ export function createBookPublishingServerPlugin(
           const rawKey = rest.slice(firstSlash + 1);
           const serverPorts = ctx.ports as KinloomServerPorts;
           const nowMs = Date.parse(serverPorts.clock.nowIso()) || Date.now();
-          const valid = await verifyBookMediaToken(ctx, token, nowMs);
-          if (!valid) {
+          const verified = await verifyBookMediaToken(ctx, token, nowMs);
+          if (!verified) {
             throw new KinloomHttpError(401, 'INVALID_MEDIA_TOKEN', 'Book media token is invalid or expired.');
           }
           let storeKey: string;
@@ -3555,11 +3760,23 @@ export function createBookPublishingServerPlugin(
           } catch {
             throw new KinloomHttpError(400, 'INVALID_MEDIA_KEY', 'Malformed media key.');
           }
-          if (
-            storeKey.includes('..') ||
-            (!storeKey.startsWith('media/') && !storeKey.startsWith('sources/'))
-          ) {
+          if (!isValidBookMediaStoreKey(storeKey)) {
             throw new KinloomHttpError(404, 'NOT_FOUND', 'Media object was not found.');
+          }
+          if (verified.key !== storeKey) {
+            throw new KinloomHttpError(
+              403,
+              'MEDIA_TOKEN_KEY_MISMATCH',
+              'Book media token is not valid for the requested media key.'
+            );
+          }
+          const mustRedactLiving =
+            !verified.includeLiving || ctx.mode === 'public' || ctx.siteConfig.privacy.stripLivingPortraits;
+          if (mustRedactLiving) {
+            const isLivingLinked = await isMediaBlobLinkedToLiving(serverPorts.repository, `/${storeKey}`);
+            if (isLivingLinked) {
+              throw new KinloomHttpError(404, 'NOT_FOUND', 'Media object was not found.');
+            }
           }
           const stored = await serverPorts.mediaStore.get(storeKey);
           if (!stored) {
@@ -3570,7 +3787,7 @@ export function createBookPublishingServerPlugin(
               .split(';')[0]
               ?.trim()
               .toLowerCase() ?? '';
-          if (!mime.startsWith('image/')) {
+          if (!mime.startsWith('image/') || mime === 'image/svg+xml') {
             throw new KinloomHttpError(404, 'NOT_FOUND', 'Media object was not found.');
           }
           return new Response(stored.body, {
@@ -3578,6 +3795,7 @@ export function createBookPublishingServerPlugin(
             headers: {
               'content-type': mime,
               'cache-control': 'private, no-store',
+              'content-security-policy': MEDIA_CONTENT_SECURITY_POLICY,
               'x-content-type-options': 'nosniff',
             },
           });

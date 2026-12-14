@@ -1,13 +1,24 @@
 import {
+  asRevisionId,
+  asSha256Hex,
+  BOOK_IR_SCHEMA_VERSION,
+  BOOK_TYPST_ENGINE_VERSION,
   type BookPublishingBackend,
+  computeBookConfigHash,
   evaluateBookBackendChangeCheck,
   parseKinloomConfig,
 } from '@kinloom/core';
 import { describe, expect, it, vi } from 'vitest';
 import { createInMemoryServerPorts } from '../../adapters/inMemory.js';
+import { validatePluginMigrations } from '../../http/pluginMigrations.js';
 import { createKinloomServer } from '../../http/router.js';
+import {
+  MEDIA_CONTENT_SECURITY_POLICY,
+  PDF_MEDIA_CONTENT_SECURITY_POLICY,
+} from '../../http/securityHeaders.js';
 import { getSessionCookieName, signSessionToken } from '../../http/session.js';
 import { InMemorySiteUpdateAdapter } from '../../services/siteUpdateService.js';
+import { createSyntheticHistoricalPerson } from '../../testing/contract/harness.js';
 import {
   BOOK_PUBLISHING_ARTIFACTS_PUBLISH_ROUTE,
   BOOK_PUBLISHING_BACKEND_HEALTH_ROUTE,
@@ -17,12 +28,18 @@ import {
   BOOK_PUBLISHING_BACKEND_TRIGGER_ROUTE,
   BOOK_PUBLISHING_BUILD_CHECK_ROUTE,
   BOOK_PUBLISHING_BUNDLE_ROUTE,
+  BOOK_PUBLISHING_DATABASE_NAMESPACE,
+  BOOK_PUBLISHING_PLUGIN_ID,
+  BOOK_PUBLISHING_PLUGIN_MIGRATIONS,
   BOOK_PUBLISHING_PREBUILT_DOWNLOAD_ROUTE,
   BOOK_PUBLISHING_PREBUILT_ROUTE,
   createBookPublishingServerPlugin,
   InMemoryBookPublishingStateStore,
+  resolveCachedBookContentHash,
   SqlBookPublishingStateStore,
 } from '../bookPublishing.js';
+import { createBookBackendControlPlaneRoutes } from './backendControlPlane.js';
+import { validateContainerEndpointUrlSetting } from './serverPlugin.js';
 
 const SESSION_SECRET = 'test-book-control-plane-secret-at-least-32-chars!!';
 const CI_TOKEN = 'ci-secret-token-for-book-builds-12345';
@@ -633,7 +650,7 @@ describe('Book Publishing Backend Control Plane & Auto-Sync', () => {
           'content-type': 'application/json',
         },
         body: JSON.stringify({
-          contentHash: 'sha256:privleak123',
+          contentHash: `sha256:${'a'.repeat(64)}`,
           edition: 'private',
           totalPeople: 4,
           totalVolumes: 1,
@@ -696,7 +713,7 @@ describe('Book Publishing Backend Control Plane & Auto-Sync', () => {
           'content-type': 'application/json',
         },
         body: JSON.stringify({
-          contentHash: 'sha256:privok123',
+          contentHash: `sha256:${'b'.repeat(64)}`,
           edition: 'private',
           totalPeople: 4,
           totalVolumes: 1,
@@ -736,7 +753,7 @@ describe('Book Publishing Backend Control Plane & Auto-Sync', () => {
           'content-type': 'application/json',
         },
         body: JSON.stringify({
-          contentHash: 'sha256:privok124',
+          contentHash: `sha256:${'c'.repeat(64)}`,
           edition: 'private',
           totalPeople: 4,
           totalVolumes: 1,
@@ -847,5 +864,1307 @@ describe('Book Publishing Backend Control Plane & Auto-Sync', () => {
       })
     );
     expect(dryRunSync.status).toBe(200);
+  });
+
+  it('rejects traversal contentHash, unsafe filenames, disallowed contentType, and format mismatches with HTTP 400', async () => {
+    const siteConfig = makeSiteConfig();
+    const ports = createInMemoryServerPorts(siteConfig);
+    const putSpy = vi.spyOn(ports.mediaStore, 'put');
+    const server = createKinloomServer({
+      siteConfig,
+      mode: 'public',
+      sessionSecret: SESSION_SECRET,
+      ports: {
+        ...ports,
+        plugins: [
+          createBookPublishingServerPlugin({
+            bookBackend: createFakeLiveBackend(),
+            ciPublishToken: CI_TOKEN,
+          }),
+        ],
+      },
+    });
+
+    const validHash = `sha256:${'d'.repeat(64)}`;
+    const validPdfBase64 = Buffer.from('%PDF-1.7\n%Valid\n').toString('base64');
+    const validEpubBase64 = Buffer.from('PK\x03\x04valid-epub').toString('base64');
+
+    const invalidCases: Array<{ label: string; body: Record<string, unknown> }> = [
+      {
+        label: 'canary traversal + html payload',
+        body: {
+          contentHash: 'sha256:../canary',
+          totalPeople: 1,
+          totalVolumes: 1,
+          artifacts: [
+            {
+              artifactId: 'art_canary',
+              format: 'portrait-pdf',
+              kind: 'interior',
+              volumeNumber: 1,
+              totalVolumes: 1,
+              volumeTitle: 'Canary',
+              filename: '../../media/CANARY_MARKER.html',
+              contentType: 'text/html; charset=utf-8',
+              contentBase64: Buffer.from('<div data-canary="CANARY_MARKER">CANARY_MARKER</div>').toString(
+                'base64'
+              ),
+            },
+          ],
+        },
+      },
+      {
+        label: 'traversal contentHash',
+        body: {
+          contentHash: 'sha256:../traversal',
+          totalPeople: 1,
+          totalVolumes: 1,
+          artifacts: [
+            {
+              artifactId: 'art-1',
+              format: 'portrait-pdf',
+              kind: 'interior',
+              volumeNumber: 1,
+              totalVolumes: 1,
+              volumeTitle: 'Vol 1',
+              filename: 'book.pdf',
+              contentType: 'application/pdf',
+              contentBase64: validPdfBase64,
+            },
+          ],
+        },
+      },
+      {
+        label: 'non-hex short contentHash',
+        body: {
+          contentHash: 'sha256:not-a-valid-64-char-hex-hash',
+          totalPeople: 1,
+          totalVolumes: 1,
+          artifacts: [
+            {
+              artifactId: 'art-2',
+              format: 'portrait-pdf',
+              kind: 'interior',
+              volumeNumber: 1,
+              totalVolumes: 1,
+              volumeTitle: 'Vol 1',
+              filename: 'book.pdf',
+              contentType: 'application/pdf',
+              contentBase64: validPdfBase64,
+            },
+          ],
+        },
+      },
+      {
+        label: 'traversal filename with slash',
+        body: {
+          contentHash: validHash,
+          totalPeople: 1,
+          totalVolumes: 1,
+          artifacts: [
+            {
+              artifactId: 'art-3',
+              format: 'portrait-pdf',
+              kind: 'interior',
+              volumeNumber: 1,
+              totalVolumes: 1,
+              volumeTitle: 'Vol 1',
+              filename: '../../escape.pdf',
+              contentType: 'application/pdf',
+              contentBase64: validPdfBase64,
+            },
+          ],
+        },
+      },
+      {
+        label: 'filename containing double-dot segment',
+        body: {
+          contentHash: validHash,
+          totalPeople: 1,
+          totalVolumes: 1,
+          artifacts: [
+            {
+              artifactId: 'art-4',
+              format: 'portrait-pdf',
+              kind: 'interior',
+              volumeNumber: 1,
+              totalVolumes: 1,
+              volumeTitle: 'Vol 1',
+              filename: 'book..v1.pdf',
+              contentType: 'application/pdf',
+              contentBase64: validPdfBase64,
+            },
+          ],
+        },
+      },
+      {
+        label: 'filename containing quotes',
+        body: {
+          contentHash: validHash,
+          totalPeople: 1,
+          totalVolumes: 1,
+          artifacts: [
+            {
+              artifactId: 'art-5',
+              format: 'portrait-pdf',
+              kind: 'interior',
+              volumeNumber: 1,
+              totalVolumes: 1,
+              volumeTitle: 'Vol 1',
+              filename: 'book";filename="evil.pdf',
+              contentType: 'application/pdf',
+              contentBase64: validPdfBase64,
+            },
+          ],
+        },
+      },
+      {
+        label: 'disallowed text/html contentType',
+        body: {
+          contentHash: validHash,
+          totalPeople: 1,
+          totalVolumes: 1,
+          artifacts: [
+            {
+              artifactId: 'art-6',
+              format: 'portrait-pdf',
+              kind: 'interior',
+              volumeNumber: 1,
+              totalVolumes: 1,
+              volumeTitle: 'Vol 1',
+              filename: 'book.pdf',
+              contentType: 'text/html',
+              contentBase64: validPdfBase64,
+            },
+          ],
+        },
+      },
+      {
+        label: 'pdf format with epub filename and contentType',
+        body: {
+          contentHash: validHash,
+          totalPeople: 1,
+          totalVolumes: 1,
+          artifacts: [
+            {
+              artifactId: 'art-7',
+              format: 'portrait-pdf',
+              kind: 'interior',
+              volumeNumber: 1,
+              totalVolumes: 1,
+              volumeTitle: 'Vol 1',
+              filename: 'book.epub',
+              contentType: 'application/epub+zip',
+              contentBase64: validEpubBase64,
+            },
+          ],
+        },
+      },
+      {
+        label: 'epub format with pdf filename and contentType',
+        body: {
+          contentHash: validHash,
+          totalPeople: 1,
+          totalVolumes: 1,
+          artifacts: [
+            {
+              artifactId: 'art-8',
+              format: 'epub',
+              kind: 'epub',
+              volumeNumber: 1,
+              totalVolumes: 1,
+              volumeTitle: 'Vol 1',
+              filename: 'book.pdf',
+              contentType: 'application/pdf',
+              contentBase64: validPdfBase64,
+            },
+          ],
+        },
+      },
+    ];
+
+    for (const testCase of invalidCases) {
+      const res = await server.fetch(
+        new Request(`https://archive.example${BOOK_PUBLISHING_ARTIFACTS_PUBLISH_ROUTE}`, {
+          method: 'POST',
+          headers: {
+            authorization: `Bearer ${CI_TOKEN}`,
+            'content-type': 'application/json',
+          },
+          body: JSON.stringify(testCase.body),
+        })
+      );
+      expect(res.status, `Expected 400 for ${testCase.label}`).toBe(400);
+    }
+
+    expect(putSpy).not.toHaveBeenCalled();
+  });
+
+  it('serves valid PDF and EPUB downloads with allowlisted Content-Type, sanitized Content-Disposition, and restrictive CSP even for legacy manifests', async () => {
+    const siteConfig = makeSiteConfig();
+    const ports = createInMemoryServerPorts(siteConfig);
+    const stateStore = new InMemoryBookPublishingStateStore();
+    const backend = createFakeLiveBackend();
+    const server = createKinloomServer({
+      siteConfig,
+      mode: 'public',
+      sessionSecret: SESSION_SECRET,
+      ports: {
+        ...ports,
+        plugins: [
+          {
+            id: 'book-publishing-control-plane-test',
+            name: 'Book Publishing Control Plane Test',
+            version: '0.142.0',
+            routes: createBookBackendControlPlaneRoutes({
+              pluginVersion: '0.142.0',
+              loadArchiveBundle: async () => {
+                throw new Error('loadArchiveBundle should not be called in download test');
+              },
+              resolveBackend: async () => backend,
+              resolveStateStore: () => stateStore,
+              resolveCiPublishToken: async () => CI_TOKEN,
+            }),
+          },
+        ],
+      },
+    });
+
+    const validHash = `sha256:${'e'.repeat(64)}`;
+    const publishRes = await server.fetch(
+      new Request(`https://archive.example${BOOK_PUBLISHING_ARTIFACTS_PUBLISH_ROUTE}`, {
+        method: 'POST',
+        headers: {
+          authorization: `Bearer ${CI_TOKEN}`,
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify({
+          contentHash: validHash,
+          totalPeople: 2,
+          totalVolumes: 1,
+          artifacts: [
+            {
+              artifactId: 'vol-1-pdf',
+              format: 'portrait-pdf',
+              kind: 'interior',
+              volumeNumber: 1,
+              totalVolumes: 1,
+              volumeTitle: 'Volume I',
+              filename: 'alder-vol-1.pdf',
+              contentType: 'application/pdf',
+              contentBase64: Buffer.from('%PDF-1.7\n%TestPdf\n').toString('base64'),
+            },
+            {
+              artifactId: 'vol-1-epub',
+              format: 'epub',
+              kind: 'epub',
+              volumeNumber: 1,
+              totalVolumes: 1,
+              volumeTitle: 'Volume I EPUB',
+              filename: 'alder-vol-1.epub',
+              contentType: 'application/epub+zip',
+              contentBase64: Buffer.from('PK\x03\x04test-epub').toString('base64'),
+            },
+          ],
+        }),
+      })
+    );
+    expect(publishRes.status).toBe(201);
+
+    const pdfDownload = await server.fetch(
+      new Request(`https://archive.example${BOOK_PUBLISHING_PREBUILT_DOWNLOAD_ROUTE}/vol-1-pdf`)
+    );
+    expect(pdfDownload.status).toBe(200);
+    expect(pdfDownload.headers.get('content-type')).toBe('application/pdf');
+    expect(pdfDownload.headers.get('content-disposition')).toBe('inline; filename="alder-vol-1.pdf"');
+    expect(pdfDownload.headers.get('content-security-policy')).toBe(PDF_MEDIA_CONTENT_SECURITY_POLICY);
+
+    const epubDownload = await server.fetch(
+      new Request(`https://archive.example${BOOK_PUBLISHING_PREBUILT_DOWNLOAD_ROUTE}/vol-1-epub`)
+    );
+    expect(epubDownload.status).toBe(200);
+    expect(epubDownload.headers.get('content-type')).toBe('application/epub+zip');
+    expect(epubDownload.headers.get('content-disposition')).toBe('attachment; filename="alder-vol-1.epub"');
+    expect(epubDownload.headers.get('content-security-policy')).toBe(MEDIA_CONTENT_SECURITY_POLICY);
+
+    // Legacy stored manifest with malicious contentType and unsafe filename must still be hardened on read
+    const legacyPdfKey = 'books/eeeeeeeeeeeeeeee/legacy-pdf.pdf';
+    const legacyEpubKey = 'books/eeeeeeeeeeeeeeee/legacy-epub.epub';
+    await ports.mediaStore.put({
+      key: legacyPdfKey,
+      body: new TextEncoder().encode('%PDF-1.7\n%Legacy').buffer,
+      contentType: 'text/html; charset=utf-8',
+      sha256: asSha256Hex('a'.repeat(64)),
+    });
+    await ports.mediaStore.put({
+      key: legacyEpubKey,
+      body: new TextEncoder().encode('PK\x03\x04legacy-epub').buffer,
+      contentType: 'text/html; charset=utf-8',
+      sha256: asSha256Hex('b'.repeat(64)),
+    });
+    await stateStore.saveState({
+      publishedContentHash: validHash,
+      publishedEngineVersion: '2.0.0',
+      lastBuildStatus: 'succeeded',
+      lastBuildAt: ports.clock.nowIso(),
+      updatedAt: ports.clock.nowIso(),
+      manifest: {
+        contentHash: validHash,
+        engineVersion: '2.0.0',
+        irSchemaVersion: '2.0.0',
+        publishedAt: ports.clock.nowIso(),
+        publishedBy: 'legacy-ci',
+        backendKind: 'github-actions',
+        totalPeople: 1,
+        totalVolumes: 1,
+        artifacts: [
+          {
+            artifactId: 'legacy-pdf',
+            format: 'portrait-pdf',
+            kind: 'interior',
+            volumeNumber: 1,
+            totalVolumes: 1,
+            volumeTitle: 'Legacy PDF',
+            filename: '../../media/evil"; filename="pwn.html',
+            contentType: 'text/html; charset=utf-8',
+            byteLength: 16,
+            sha256: `sha256:${'a'.repeat(64)}`,
+            r2Key: legacyPdfKey,
+          },
+          {
+            artifactId: 'legacy-epub',
+            format: 'epub',
+            kind: 'epub',
+            volumeNumber: 1,
+            totalVolumes: 1,
+            volumeTitle: 'Legacy EPUB',
+            filename: '..\\..\\../',
+            contentType: 'text/html; charset=utf-8',
+            byteLength: 16,
+            sha256: `sha256:${'b'.repeat(64)}`,
+            r2Key: legacyEpubKey,
+          },
+        ],
+      },
+    });
+
+    const legacyPdfRes = await server.fetch(
+      new Request(`https://archive.example${BOOK_PUBLISHING_PREBUILT_DOWNLOAD_ROUTE}/legacy-pdf`)
+    );
+    expect(legacyPdfRes.status).toBe(200);
+    expect(legacyPdfRes.headers.get('content-type')).toBe('application/pdf');
+    expect(legacyPdfRes.headers.get('content-disposition')).toBe(
+      'inline; filename="evil-filename-pwn-html.pdf"'
+    );
+    expect(legacyPdfRes.headers.get('content-security-policy')).toBe(PDF_MEDIA_CONTENT_SECURITY_POLICY);
+
+    const legacyEpubRes = await server.fetch(
+      new Request(`https://archive.example${BOOK_PUBLISHING_PREBUILT_DOWNLOAD_ROUTE}/legacy-epub`)
+    );
+    expect(legacyEpubRes.status).toBe(200);
+    expect(legacyEpubRes.headers.get('content-type')).toBe('application/epub+zip');
+    expect(legacyEpubRes.headers.get('content-disposition')).toBe('attachment; filename="book.epub"');
+    expect(legacyEpubRes.headers.get('content-security-policy')).toBe(MEDIA_CONTENT_SECURITY_POLICY);
+  });
+
+  it('enforces CSRF Origin checks on cookie-authenticated /artifacts/publish while allowing CI bearer uploads without Origin', async () => {
+    const siteConfig = makeSiteConfig();
+    const ports = createInMemoryServerPorts(siteConfig);
+    const server = createKinloomServer({
+      siteConfig,
+      mode: 'private',
+      sessionSecret: SESSION_SECRET,
+      ports: {
+        ...ports,
+        plugins: [
+          createBookPublishingServerPlugin({
+            bookBackend: createFakeLiveBackend(),
+            ciPublishToken: CI_TOKEN,
+          }),
+        ],
+      },
+    });
+
+    await ports.repository.upsertUser({
+      email: 'admin@example.com',
+      role: 'admin',
+      display_name: 'Site Admin',
+      added_by: 'system',
+      added_at: ports.clock.nowIso(),
+      last_login_at: null,
+    });
+    const adminCookie = await makeSessionCookie('admin@example.com', 'admin', ports.clock);
+
+    const makePayload = (contentHash: string, filename: string) => ({
+      contentHash,
+      edition: 'private' as const,
+      totalPeople: 4,
+      totalVolumes: 1,
+      publishedBy: 'admin-ui',
+      artifacts: [
+        {
+          artifactId: 'vol-1-portrait',
+          format: 'portrait-pdf',
+          kind: 'interior',
+          volumeNumber: 1,
+          totalVolumes: 1,
+          volumeTitle: 'Volume I',
+          filename,
+          contentType: 'application/pdf',
+          pageCount: 12,
+          contentBase64: btoa('%PDF-1.7\n%CsrfTestBook\n'),
+        },
+      ],
+    });
+
+    const mismatchedPayload = makePayload(
+      `sha256:${'a'.repeat(16)}${'1'.repeat(48)}`,
+      'blocked-mismatch.pdf'
+    );
+    const mismatchedRes = await server.fetch(
+      new Request(`https://archive.example${BOOK_PUBLISHING_ARTIFACTS_PUBLISH_ROUTE}`, {
+        method: 'POST',
+        headers: {
+          cookie: adminCookie,
+          origin: 'https://untrusted.example',
+          'content-type': 'text/plain',
+        },
+        body: JSON.stringify(mismatchedPayload),
+      })
+    );
+    expect(mismatchedRes.status).toBe(403);
+    expect(((await mismatchedRes.json()) as { error: { code: string } }).error.code).toBe(
+      'CSRF_ORIGIN_MISMATCH'
+    );
+    expect(await ports.mediaStore.get('books/aaaaaaaaaaaaaaaa/blocked-mismatch.pdf')).toBeNull();
+
+    const missingOriginPayload = makePayload(
+      `sha256:${'b'.repeat(16)}${'2'.repeat(48)}`,
+      'blocked-missing.pdf'
+    );
+    const missingOriginRes = await server.fetch(
+      new Request(`https://archive.example${BOOK_PUBLISHING_ARTIFACTS_PUBLISH_ROUTE}`, {
+        method: 'POST',
+        headers: {
+          cookie: adminCookie,
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify(missingOriginPayload),
+      })
+    );
+    expect(missingOriginRes.status).toBe(403);
+    expect(((await missingOriginRes.json()) as { error: { code: string } }).error.code).toBe(
+      'CSRF_ORIGIN_MISMATCH'
+    );
+    expect(await ports.mediaStore.get('books/bbbbbbbbbbbbbbbb/blocked-missing.pdf')).toBeNull();
+
+    const prebuiltBefore = await server.fetch(
+      new Request(`https://archive.example${BOOK_PUBLISHING_PREBUILT_ROUTE}`, {
+        headers: { cookie: adminCookie },
+      })
+    );
+    expect(prebuiltBefore.status).toBe(200);
+    expect(((await prebuiltBefore.json()) as { manifest: unknown }).manifest).toBeNull();
+
+    const sameOriginPayload = makePayload(`sha256:${'c'.repeat(16)}${'3'.repeat(48)}`, 'allowed-admin.pdf');
+    const sameOriginRes = await server.fetch(
+      new Request(`https://archive.example${BOOK_PUBLISHING_ARTIFACTS_PUBLISH_ROUTE}`, {
+        method: 'POST',
+        headers: {
+          cookie: adminCookie,
+          origin: 'https://archive.example',
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify(sameOriginPayload),
+      })
+    );
+    expect(sameOriginRes.status).toBe(201);
+    expect(await ports.mediaStore.get('books/cccccccccccccccc/allowed-admin.pdf')).not.toBeNull();
+
+    const ciPayload = makePayload(`sha256:${'d'.repeat(16)}${'4'.repeat(48)}`, 'allowed-ci.pdf');
+    const ciRes = await server.fetch(
+      new Request(`https://archive.example${BOOK_PUBLISHING_ARTIFACTS_PUBLISH_ROUTE}`, {
+        method: 'POST',
+        headers: {
+          authorization: `Bearer ${CI_TOKEN}`,
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify(ciPayload),
+      })
+    );
+    expect(ciRes.status).toBe(201);
+    const ciJson = (await ciRes.json()) as { manifest: { edition?: string } };
+    expect(ciJson.manifest.edition).toBe('private');
+    expect(await ports.mediaStore.get('books/dddddddddddddddd/allowed-ci.pdf')).not.toBeNull();
+  });
+
+  it('returns a validation error instead of throwing on malformed container_endpoint_url strings', () => {
+    expect(validateContainerEndpointUrlSetting('not-a-valid-url')).toBe(
+      'Cloudflare Container Endpoint URL must be a valid absolute HTTPS URL.'
+    );
+    expect(validateContainerEndpointUrlSetting('://malformed')).toBe(
+      'Cloudflare Container Endpoint URL must be a valid absolute HTTPS URL.'
+    );
+    expect(validateContainerEndpointUrlSetting('http://book-publisher.example.workers.dev')).toBe(
+      'Cloudflare Container Endpoint URL must use the https:// protocol.'
+    );
+    expect(validateContainerEndpointUrlSetting('https://book-publisher.example.workers.dev')).toBeNull();
+  });
+
+  it('rejects insecure, malformed, or private container_endpoint_url values with HTTP 422 and accepts empty or valid public HTTPS URLs', async () => {
+    const siteConfig = makeSiteConfig();
+    const ports = createInMemoryServerPorts(siteConfig);
+    const mockFetch = vi.fn<typeof fetch>();
+    const server = createKinloomServer({
+      siteConfig,
+      mode: 'private',
+      sessionSecret: SESSION_SECRET,
+      ports: {
+        ...ports,
+        plugins: [
+          createBookPublishingServerPlugin({
+            bookBackend: createFakeLiveBackend(),
+            ciPublishToken: CI_TOKEN,
+            fetchImpl: mockFetch,
+          }),
+        ],
+      },
+    });
+
+    await ports.repository.upsertUser({
+      email: 'admin@example.com',
+      role: 'admin',
+      display_name: 'Site Admin',
+      added_by: 'system',
+      added_at: ports.clock.nowIso(),
+      last_login_at: null,
+    });
+    const adminCookie = await makeSessionCookie('admin@example.com', 'admin', ports.clock);
+
+    const invalidUrls = [
+      'not-a-valid-url',
+      '://malformed',
+      'http://127.0.0.1:18080/CANARY_SSRF_MARKER',
+      'http://book-publisher.example.workers.dev',
+      'https://127.0.0.1/container',
+      'https://[::1]/container',
+      'https://localhost/container',
+      'https://sub.localhost/container',
+      'https://book.internal',
+      'https://book.local',
+      'https://intranet',
+      'https://169.254.169.254/latest/meta-data',
+      'https://10.0.0.1',
+      'https://172.16.0.1',
+      'https://192.168.1.1',
+      'https://100.64.0.1',
+      'https://[fc00::1]',
+      'https://[fe80::1]',
+      'https://[::ffff:127.0.0.1]',
+      'https://[64:ff9b::1]',
+      'https://[2002:7f00:0001::1]',
+      'https://[2001:0db8:0000:0000:0000:0000:0000:0001]',
+      'https://user:pass@book-publisher.example.workers.dev',
+      'https://book-publisher.example.workers.dev?foo=bar',
+      'https://book-publisher.example.workers.dev#section',
+      `https://book-publisher.example.workers.dev/${'a'.repeat(240)}`,
+    ];
+
+    for (const badUrl of invalidUrls) {
+      const putRes = await server.fetch(
+        new Request('https://archive.example/api/admin/plugin-settings/kinloom-book-publishing', {
+          method: 'PUT',
+          headers: {
+            cookie: adminCookie,
+            origin: 'https://archive.example',
+            'content-type': 'application/json',
+          },
+          body: JSON.stringify({
+            values: { container_endpoint_url: badUrl },
+            secrets: {
+              container_auth_token: { action: 'set', value: 'canary-bearer-token-marker-12345' },
+            },
+          }),
+        })
+      );
+      expect(putRes.status, `PUT must reject ${badUrl} with 422`).toBe(422);
+    }
+    expect(mockFetch).not.toHaveBeenCalled();
+
+    const emptyRes = await server.fetch(
+      new Request('https://archive.example/api/admin/plugin-settings/kinloom-book-publishing', {
+        method: 'PUT',
+        headers: {
+          cookie: adminCookie,
+          origin: 'https://archive.example',
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify({
+          values: { container_endpoint_url: '' },
+        }),
+      })
+    );
+    expect(emptyRes.status).toBe(200);
+
+    const validRes = await server.fetch(
+      new Request('https://archive.example/api/admin/plugin-settings/kinloom-book-publishing', {
+        method: 'PUT',
+        headers: {
+          cookie: adminCookie,
+          origin: 'https://archive.example',
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify({
+          values: { container_endpoint_url: 'https://book-publisher.example.workers.dev/' },
+          secrets: {
+            container_auth_token: { action: 'set', value: 'valid-bearer-token-12345' },
+          },
+        }),
+      })
+    );
+    expect(validRes.status).toBe(200);
+    const validJson = (await validRes.json()) as {
+      plugin: { values: Record<string, unknown> };
+    };
+    expect(validJson.plugin.values['container_endpoint_url']).toBe(
+      'https://book-publisher.example.workers.dev/'
+    );
+  });
+
+  it('rejects non-semver targetVersion and previousVersion on backend sync with 400 INVALID_SYNC_REQUEST while accepting prerelease semver', async () => {
+    const siteConfig = makeSiteConfig();
+    const ports = createInMemoryServerPorts(siteConfig);
+    const backend = createFakeLiveBackend();
+    const syncSpy = vi.spyOn(backend, 'syncDeployment');
+    const server = createKinloomServer({
+      siteConfig,
+      mode: 'private',
+      sessionSecret: SESSION_SECRET,
+      ports: {
+        ...ports,
+        plugins: [
+          createBookPublishingServerPlugin({
+            bookBackend: backend,
+            ciPublishToken: CI_TOKEN,
+          }),
+        ],
+      },
+    });
+
+    await ports.repository.upsertUser({
+      email: 'admin@example.com',
+      role: 'admin',
+      display_name: 'Site Admin',
+      added_by: 'system',
+      added_at: ports.clock.nowIso(),
+      last_login_at: null,
+    });
+    const adminCookie = await makeSessionCookie('admin@example.com', 'admin', ports.clock);
+
+    const invalidPayloads = [
+      {
+        targetVersion: '0.153.2" # INERT_QUOTE_BREAKOUT_MARKER\n# INERT_NEWLINE_YAML_MARKER: true',
+        dryRun: false,
+      },
+      { targetVersion: '0.153.2$(id)', dryRun: false },
+      { targetVersion: '0.153.2`id`', dryRun: false },
+      { targetVersion: '0.153.2; echo pwn', dryRun: false },
+      { targetVersion: ' 0.153.2', dryRun: false },
+      { targetVersion: 'v0.153.2', dryRun: false },
+      { targetVersion: '0.153.2', previousVersion: '0.152.0"\n# injected', dryRun: false },
+    ];
+
+    for (const payload of invalidPayloads) {
+      const response = await server.fetch(
+        new Request(`https://archive.example${BOOK_PUBLISHING_BACKEND_SYNC_ROUTE}`, {
+          method: 'POST',
+          headers: {
+            cookie: adminCookie,
+            origin: 'https://archive.example',
+            'content-type': 'application/json',
+          },
+          body: JSON.stringify(payload),
+        })
+      );
+      expect(response.status, `Payload ${JSON.stringify(payload)} must return 400`).toBe(400);
+      const body = (await response.json()) as { error?: { code?: string } };
+      expect(body.error?.code).toBe('INVALID_SYNC_REQUEST');
+    }
+
+    expect(syncSpy).not.toHaveBeenCalled();
+
+    const validPrereleaseRes = await server.fetch(
+      new Request(`https://archive.example${BOOK_PUBLISHING_BACKEND_SYNC_ROUTE}`, {
+        method: 'POST',
+        headers: {
+          cookie: adminCookie,
+          origin: 'https://archive.example',
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify({
+          targetVersion: '0.153.2-rc.1',
+          previousVersion: '0.153.1',
+          dryRun: false,
+        }),
+      })
+    );
+    expect(validPrereleaseRes.status).toBe(200);
+    expect(syncSpy).toHaveBeenCalledTimes(1);
+    expect(backend.syncCalls).toEqual([{ targetVersion: '0.153.2-rc.1' }]);
+  });
+
+  it('validates all book publishing SQL migrations including 0003_book_publishing_hash_cache under strict plugin DDL scoping', () => {
+    const validated = validatePluginMigrations({
+      id: BOOK_PUBLISHING_PLUGIN_ID,
+      databaseNamespace: BOOK_PUBLISHING_DATABASE_NAMESPACE,
+      migrations: BOOK_PUBLISHING_PLUGIN_MIGRATIONS,
+    });
+    expect(validated.map((m) => m.migration.id)).toEqual([
+      '0001_book_publishing_initial',
+      '0002_book_publishing_state',
+      '0003_book_publishing_hash_cache',
+    ]);
+  });
+
+  it('caches content hashes across /build-check, /prebuilt, and /backend/health at the same head_revision_id and invalidates on archive edits', async () => {
+    const siteConfig = makeSiteConfig();
+    const ports = createInMemoryServerPorts(siteConfig);
+    const snapshotSpy = vi.spyOn(ports.repository, 'loadActiveSnapshot');
+    const backend = createFakeLiveBackend();
+    const server = createKinloomServer({
+      siteConfig,
+      mode: 'private',
+      sessionSecret: SESSION_SECRET,
+      ports: {
+        ...ports,
+        plugins: [
+          createBookPublishingServerPlugin({
+            bookBackend: backend,
+            ciPublishToken: CI_TOKEN,
+          }),
+        ],
+      },
+    });
+
+    await ports.repository.upsertUser({
+      email: 'admin@example.com',
+      role: 'admin',
+      display_name: 'Site Admin',
+      added_by: 'system',
+      added_at: ports.clock.nowIso(),
+      last_login_at: null,
+    });
+    const adminCookie = await makeSessionCookie('admin@example.com', 'admin', ports.clock);
+
+    // 1. Cold call to /build-check loads snapshot once and populates the revision cache
+    const check1 = await server.fetch(
+      new Request(`https://archive.example${BOOK_PUBLISHING_BUILD_CHECK_ROUTE}`, {
+        headers: { authorization: `Bearer ${CI_TOKEN}` },
+      })
+    );
+    expect(check1.status).toBe(200);
+    const check1Json = (await check1.json()) as { currentContentHash: string };
+    expect(snapshotSpy).toHaveBeenCalledTimes(1);
+
+    // 2. Repeated calls to /build-check, /prebuilt, and /backend/health at the same head_revision_id hit cache
+    const check2 = await server.fetch(
+      new Request(`https://archive.example${BOOK_PUBLISHING_BUILD_CHECK_ROUTE}`, {
+        headers: { authorization: `Bearer ${CI_TOKEN}` },
+      })
+    );
+    expect(check2.status).toBe(200);
+    expect(((await check2.json()) as { currentContentHash: string }).currentContentHash).toBe(
+      check1Json.currentContentHash
+    );
+
+    const prebuiltRes = await server.fetch(
+      new Request(`https://archive.example${BOOK_PUBLISHING_PREBUILT_ROUTE}`, {
+        headers: { cookie: adminCookie },
+      })
+    );
+    expect(prebuiltRes.status).toBe(200);
+    expect(((await prebuiltRes.json()) as { currentContentHash: string }).currentContentHash).toBe(
+      check1Json.currentContentHash
+    );
+
+    const health1Res = await server.fetch(
+      new Request(`https://archive.example${BOOK_PUBLISHING_BACKEND_HEALTH_ROUTE}`, {
+        headers: { cookie: adminCookie },
+      })
+    );
+    expect(health1Res.status).toBe(200);
+    expect(((await health1Res.json()) as { currentContentHash: string }).currentContentHash).toBe(
+      check1Json.currentContentHash
+    );
+    expect(snapshotSpy).toHaveBeenCalledTimes(1);
+
+    // 3. Publish current hash so health reports no drift, then commit an archive edit (increment head_revision_id)
+    const publishRes = await server.fetch(
+      new Request(`https://archive.example${BOOK_PUBLISHING_ARTIFACTS_PUBLISH_ROUTE}`, {
+        method: 'POST',
+        headers: {
+          authorization: `Bearer ${CI_TOKEN}`,
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify({
+          contentHash: check1Json.currentContentHash,
+          edition: 'private',
+          totalPeople: 1,
+          totalVolumes: 1,
+          artifacts: [
+            {
+              artifactId: 'vol-1',
+              format: 'portrait-pdf',
+              kind: 'interior',
+              volumeNumber: 1,
+              totalVolumes: 1,
+              volumeTitle: 'Volume I',
+              filename: 'book.pdf',
+              contentType: 'application/pdf',
+              contentBase64: Buffer.from('%PDF-1.7\n').toString('base64'),
+            },
+          ],
+        }),
+      })
+    );
+    expect(publishRes.status).toBe(201);
+
+    const headBeforeEdit = await ports.repository.getHeadRevisionId();
+    const sidney = createSyntheticHistoricalPerson({
+      id: 'per_sidney',
+      slug: 'sidney-jones-1870',
+      full_name: 'Sidney Jones',
+      given_name: 'Sidney',
+      surname: 'Jones',
+    });
+    const createRes = await server.fetch(
+      new Request('https://archive.example/api/entities/person', {
+        method: 'POST',
+        headers: {
+          cookie: adminCookie,
+          origin: 'https://archive.example',
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify({
+          entity_id: sidney.id,
+          data: sidney,
+          summary: 'Add synthetic ancestor Sidney Jones',
+          has_primary_source: false,
+        }),
+      })
+    );
+    expect(createRes.status).toBe(201);
+    expect(await ports.repository.getHeadRevisionId()).toBeGreaterThan(headBeforeEdit);
+
+    // 4. Health check invalidates cache, recomputes once, persists new hash, and reports contentHashDrift: true
+    const healthAfterEdit = await server.fetch(
+      new Request(`https://archive.example${BOOK_PUBLISHING_BACKEND_HEALTH_ROUTE}`, {
+        headers: { cookie: adminCookie },
+      })
+    );
+    expect(healthAfterEdit.status).toBe(200);
+    const healthAfterJson = (await healthAfterEdit.json()) as {
+      contentHashDrift: boolean;
+      currentContentHash: string;
+      publishedContentHash: string | null;
+    };
+    expect(healthAfterJson.contentHashDrift).toBe(true);
+    expect(healthAfterJson.publishedContentHash).toBe(check1Json.currentContentHash);
+    expect(healthAfterJson.currentContentHash).not.toBe(check1Json.currentContentHash);
+    expect(snapshotSpy).toHaveBeenCalledTimes(2);
+
+    // 5. Subsequent /build-check at the new revision hits the updated cache without reloading snapshot
+    const checkAfterEdit = await server.fetch(
+      new Request(`https://archive.example${BOOK_PUBLISHING_BUILD_CHECK_ROUTE}`, {
+        headers: { authorization: `Bearer ${CI_TOKEN}` },
+      })
+    );
+    expect(checkAfterEdit.status).toBe(200);
+    expect(((await checkAfterEdit.json()) as { currentContentHash: string }).currentContentHash).toBe(
+      healthAfterJson.currentContentHash
+    );
+    expect(snapshotSpy).toHaveBeenCalledTimes(2);
+  });
+
+  it('caches public and private editions independently and invalidates on engine, IR schema, config, or referenceYear changes', async () => {
+    const stateStore = new InMemoryBookPublishingStateStore();
+    let headRev = asRevisionId(7);
+    const repository = {
+      async getHeadRevisionId() {
+        return headRev;
+      },
+    };
+    const minimalBundle = {
+      schemaVersion: 1,
+      generatedAt: '2026-12-13T00:00:00Z',
+      site: { title: 'Test', familyName: 'Alder', mode: 'public' },
+      people: {},
+      events: {},
+      places: {},
+      sources: {},
+      media: {},
+      narratives: {},
+      kinship: { parentsByPerson: {}, childrenByPerson: {}, spousesByPerson: {} },
+    } as unknown as Parameters<
+      typeof resolveCachedBookContentHash
+    >[0]['loadArchiveBundle'] extends () => Promise<infer B>
+      ? B
+      : never;
+    const loadArchiveBundle = vi.fn(async () => minimalBundle);
+    const baseConfig = makeSiteConfig();
+
+    // Cold public -> miss
+    const pub1 = await resolveCachedBookContentHash({
+      repository,
+      stateStore,
+      loadArchiveBundle,
+      edition: 'public',
+      siteConfig: baseConfig,
+      referenceYear: 2026,
+      nowIso: '2026-12-13T01:00:00.000Z',
+    });
+    expect(pub1.cacheHit).toBe(false);
+    expect(loadArchiveBundle).toHaveBeenCalledTimes(1);
+
+    // Cold private at same revision -> miss, distinct hash, does not clobber public entry
+    const priv1 = await resolveCachedBookContentHash({
+      repository,
+      stateStore,
+      loadArchiveBundle,
+      edition: 'private',
+      siteConfig: baseConfig,
+      referenceYear: 2026,
+      nowIso: '2026-12-13T01:00:01.000Z',
+    });
+    expect(priv1.cacheHit).toBe(false);
+    expect(priv1.currentContentHash).not.toBe(pub1.currentContentHash);
+    expect(loadArchiveBundle).toHaveBeenCalledTimes(2);
+
+    // Both public and private now hit cache independently
+    const pub2 = await resolveCachedBookContentHash({
+      repository,
+      stateStore,
+      loadArchiveBundle,
+      edition: 'public',
+      siteConfig: baseConfig,
+      referenceYear: 2026,
+      nowIso: '2026-12-13T01:00:02.000Z',
+    });
+    const priv2 = await resolveCachedBookContentHash({
+      repository,
+      stateStore,
+      loadArchiveBundle,
+      edition: 'private',
+      siteConfig: baseConfig,
+      referenceYear: 2026,
+      nowIso: '2026-12-13T01:00:03.000Z',
+    });
+    expect(pub2.cacheHit).toBe(true);
+    expect(pub2.currentContentHash).toBe(pub1.currentContentHash);
+    expect(priv2.cacheHit).toBe(true);
+    expect(priv2.currentContentHash).toBe(priv1.currentContentHash);
+    expect(loadArchiveBundle).toHaveBeenCalledTimes(2);
+
+    // Changing any of book, privacy, branches, pronunciations, or referenceYear invalidates cache
+    const bookChange = await resolveCachedBookContentHash({
+      repository,
+      stateStore,
+      loadArchiveBundle,
+      edition: 'public',
+      siteConfig: {
+        ...baseConfig,
+        book: { volumes: { targetPagesPortrait: 240 } },
+      },
+      referenceYear: 2026,
+      nowIso: '2026-12-13T01:00:04.000Z',
+    });
+    expect(bookChange.cacheHit).toBe(false);
+    expect(loadArchiveBundle).toHaveBeenCalledTimes(3);
+
+    const privacyChange = await resolveCachedBookContentHash({
+      repository,
+      stateStore,
+      loadArchiveBundle,
+      edition: 'public',
+      siteConfig: {
+        ...baseConfig,
+        privacy: { ...baseConfig.privacy, livingCutoffYears: 115 },
+      },
+      referenceYear: 2026,
+      nowIso: '2026-12-13T01:00:05.000Z',
+    });
+    expect(privacyChange.cacheHit).toBe(false);
+    expect(loadArchiveBundle).toHaveBeenCalledTimes(4);
+
+    const branchesChange = await resolveCachedBookContentHash({
+      repository,
+      stateStore,
+      loadArchiveBundle,
+      edition: 'public',
+      siteConfig: {
+        ...baseConfig,
+        branches: [
+          {
+            id: 'alder',
+            label: 'Alder Line',
+            surnames: ['Alder'],
+            lineageGroups: [],
+            supportsDirectMode: false,
+          },
+        ],
+      },
+      referenceYear: 2026,
+      nowIso: '2026-12-13T01:00:06.000Z',
+    });
+    expect(branchesChange.cacheHit).toBe(false);
+    expect(loadArchiveBundle).toHaveBeenCalledTimes(5);
+
+    const pronunciationsChange = await resolveCachedBookContentHash({
+      repository,
+      stateStore,
+      loadArchiveBundle,
+      edition: 'public',
+      siteConfig: {
+        ...baseConfig,
+        pronunciations: {
+          Alder: { phonetic: 'AWL-der', ipa: '/ˈɔːldər/' },
+        },
+      },
+      referenceYear: 2026,
+      nowIso: '2026-12-13T01:00:07.000Z',
+    });
+    expect(pronunciationsChange.cacheHit).toBe(false);
+    expect(loadArchiveBundle).toHaveBeenCalledTimes(6);
+
+    const refYearChange = await resolveCachedBookContentHash({
+      repository,
+      stateStore,
+      loadArchiveBundle,
+      edition: 'public',
+      siteConfig: {
+        ...baseConfig,
+        pronunciations: {
+          Alder: { phonetic: 'AWL-der', ipa: '/ˈɔːldər/' },
+        },
+      },
+      referenceYear: 2027,
+      nowIso: '2026-12-13T01:00:08.000Z',
+    });
+    expect(refYearChange.cacheHit).toBe(false);
+    expect(loadArchiveBundle).toHaveBeenCalledTimes(7);
+
+    // Changing engineVersion invalidates cache and persists new entry
+    const engineBump = await resolveCachedBookContentHash({
+      repository,
+      stateStore,
+      loadArchiveBundle,
+      edition: 'public',
+      engineVersion: '9.0.0',
+      siteConfig: baseConfig,
+      referenceYear: 2026,
+      nowIso: '2026-12-13T01:00:09.000Z',
+    });
+    expect(engineBump.cacheHit).toBe(false);
+    expect(engineBump.currentContentHash).not.toBe(pub1.currentContentHash);
+    expect(loadArchiveBundle).toHaveBeenCalledTimes(8);
+
+    // Changing irSchemaVersion invalidates cache and persists new entry
+    const irBump = await resolveCachedBookContentHash({
+      repository,
+      stateStore,
+      loadArchiveBundle,
+      edition: 'public',
+      engineVersion: '9.0.0',
+      irSchemaVersion: '9.1.0',
+      siteConfig: baseConfig,
+      referenceYear: 2026,
+      nowIso: '2026-12-13T01:00:10.000Z',
+    });
+    expect(irBump.cacheHit).toBe(false);
+    expect(irBump.currentContentHash).not.toBe(engineBump.currentContentHash);
+    expect(loadArchiveBundle).toHaveBeenCalledTimes(9);
+
+    // Incrementing headRevisionId invalidates private cache
+    headRev = asRevisionId(8);
+    const privAfterRev = await resolveCachedBookContentHash({
+      repository,
+      stateStore,
+      loadArchiveBundle,
+      edition: 'private',
+      siteConfig: baseConfig,
+      referenceYear: 2026,
+      nowIso: '2026-12-13T01:00:11.000Z',
+    });
+    expect(privAfterRev.cacheHit).toBe(false);
+    expect(loadArchiveBundle).toHaveBeenCalledTimes(10);
+  });
+
+  it('SqlBookPublishingStateStore persists cached hashes with configHash and falls back cleanly when cached_content_hashes_json column is not yet migrated', async () => {
+    const configHash = await computeBookConfigHash({ siteConfig: makeSiteConfig(), referenceYear: 2026 });
+    let row: Record<string, unknown> | null = null;
+    let hasHashCacheColumn = false;
+    const fallback = new InMemoryBookPublishingStateStore();
+    const sqlStore = new SqlBookPublishingStateStore(
+      {
+        adapterKind: 'd1',
+        namespace: 'book_publishing',
+        async query(sql, _params, mapper) {
+          if (!hasHashCacheColumn && sql.includes('cached_content_hashes_json')) {
+            throw new Error('no such column: cached_content_hashes_json');
+          }
+          return row ? [mapper(row)] : [];
+        },
+        async run(sql, params) {
+          if (!hasHashCacheColumn && sql.includes('cached_content_hashes_json')) {
+            throw new Error('no such column: cached_content_hashes_json');
+          }
+          row = {
+            singleton_key: params?.[0],
+            published_content_hash: params?.[1],
+            published_engine_version: params?.[2],
+            synced_plugin_version: params?.[3],
+            last_build_status: params?.[4],
+            last_build_at: params?.[5],
+            manifest_json: params?.[6],
+            updated_at: params?.[7],
+            ...(hasHashCacheColumn ? { cached_content_hashes_json: params?.[8] } : {}),
+          };
+          return { changes: 1 };
+        },
+        async first() {
+          return null;
+        },
+        async batch() {
+          return [];
+        },
+      },
+      fallback
+    );
+
+    // Before migration 0003: preserves published_content_hash via legacy 8-column SQL and returns empty cache
+    await sqlStore.saveState({
+      publishedContentHash: 'sha256:published1',
+      cachedContentHashes: {
+        public: {
+          headRevisionId: 3,
+          edition: 'public',
+          engineVersion: BOOK_TYPST_ENGINE_VERSION,
+          irSchemaVersion: BOOK_IR_SCHEMA_VERSION,
+          configHash,
+          contentHash: 'sha256:cached1',
+          computedAt: '2026-12-13T00:00:00.000Z',
+        },
+      },
+      updatedAt: '2026-12-13T00:00:00.000Z',
+    });
+    const beforeMigration = await sqlStore.getState();
+    expect(beforeMigration?.publishedContentHash).toBe('sha256:published1');
+    expect(beforeMigration?.cachedContentHashes).toEqual({});
+
+    // After migration 0003: persists and reads cachedContentHashes directly from SQL
+    hasHashCacheColumn = true;
+    await sqlStore.saveState({
+      cachedContentHashes: {
+        public: {
+          headRevisionId: 3,
+          edition: 'public',
+          engineVersion: BOOK_TYPST_ENGINE_VERSION,
+          irSchemaVersion: BOOK_IR_SCHEMA_VERSION,
+          configHash,
+          contentHash: 'sha256:cached1',
+          computedAt: '2026-12-13T00:01:00.000Z',
+        },
+      },
+      updatedAt: '2026-12-13T00:01:00.000Z',
+    });
+    const afterMigration = await sqlStore.getState();
+    expect(afterMigration?.publishedContentHash).toBe('sha256:published1');
+    expect(afterMigration?.cachedContentHashes.public?.contentHash).toBe('sha256:cached1');
+    expect(afterMigration?.cachedContentHashes.public?.configHash).toBe(configHash);
+    expect(afterMigration?.cachedContentHashes.public?.headRevisionId).toBe(3);
+
+    // Malformed cached_content_hashes_json degrades safely to empty cache
+    const mutableRow = row as Record<string, unknown> | null;
+    if (mutableRow) {
+      mutableRow['cached_content_hashes_json'] = '{not-valid-json';
+    }
+    const corrupted = await sqlStore.getState();
+    expect(corrupted?.cachedContentHashes).toEqual({});
+  });
+
+  it('reuses the warm revision-keyed hash cache inside onPluginVersionUpdated without reloading the archive snapshot', async () => {
+    const siteConfig = makeSiteConfig();
+    const ports = createInMemoryServerPorts(siteConfig);
+    const snapshotSpy = vi.spyOn(ports.repository, 'loadActiveSnapshot');
+    const updateAdapter = new InMemorySiteUpdateAdapter({
+      currentVersion: '0.142.0',
+      supportsLiveApply: true,
+      availableRelease: {
+        version: '0.143.0',
+        tag: 'v0.143.0',
+        published_at: '2026-05-01T12:00:00.000Z',
+        bump_kind: 'minor',
+        summary: 'Updated book publishing engine.',
+        highlights: ['Revision-keyed content hash cache'],
+        sha256: null,
+        provenance_url: null,
+        release_url: 'https://github.com/Tiberriver256/kinloom/releases/tag/v0.143.0',
+        requires_migrations: [],
+        breaking_notes: null,
+      },
+    });
+    const backend = createFakeLiveBackend();
+    const syncSpy = vi.spyOn(backend, 'syncDeployment');
+
+    const server = createKinloomServer({
+      siteConfig,
+      mode: 'public',
+      sessionSecret: SESSION_SECRET,
+      ports: {
+        ...ports,
+        siteUpdatePort: updateAdapter,
+        plugins: [
+          createBookPublishingServerPlugin({
+            bookBackend: backend,
+            ciPublishToken: CI_TOKEN,
+          }),
+        ],
+      },
+    });
+
+    await ports.repository.upsertUser({
+      email: 'admin@example.com',
+      role: 'admin',
+      display_name: 'Site Admin',
+      added_by: 'system',
+      added_at: ports.clock.nowIso(),
+      last_login_at: null,
+    });
+    const adminCookie = await makeSessionCookie('admin@example.com', 'admin', ports.clock);
+
+    // Warm the cache via /build-check
+    const checkRes = await server.fetch(
+      new Request(`https://archive.example${BOOK_PUBLISHING_BUILD_CHECK_ROUTE}`, {
+        headers: { authorization: `Bearer ${CI_TOKEN}` },
+      })
+    );
+    expect(checkRes.status).toBe(200);
+    expect(snapshotSpy).toHaveBeenCalledTimes(1);
+
+    // Trigger onPluginVersionUpdated -> should hit warm cache without calling loadActiveSnapshot again
+    const applyRes = await server.fetch(
+      new Request('https://archive.example/api/admin/updates/apply', {
+        method: 'POST',
+        headers: {
+          cookie: adminCookie,
+          origin: 'https://archive.example',
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify({ target_version: '0.143.0', create_backup: false }),
+      })
+    );
+    expect(applyRes.status).toBe(200);
+    expect(syncSpy).toHaveBeenCalledTimes(1);
+    expect(snapshotSpy).toHaveBeenCalledTimes(1);
   });
 });

@@ -11,7 +11,7 @@
   color: var(--text-primary);
   border-bottom: 1px solid var(--border-decorative);
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   align-items: center;
   justify-content: space-between;
   gap: 8px 18px;
@@ -23,14 +23,16 @@
   display: flex;
   align-items: center;
   gap: 14px;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
+  min-width: 0;
 }
 
 .topbar-center {
   display: flex;
   align-items: center;
   gap: 6px;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
+  flex-shrink: 0;
 }
 
 .brand-link {
@@ -423,10 +425,47 @@
 
   .brand-link {
     font-size: var(--text-base);
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .nav-links {
+    flex-shrink: 0;
   }
 
   .topbar :global(.topbar-account-name) {
     max-width: 112px;
+  }
+
+  .topbar-right {
+    display: none;
+  }
+}
+
+@media (min-width: 1024px) and (max-width: 1279px) {
+  .topbar {
+    padding: 6px 14px;
+    gap: 0 10px;
+  }
+
+  .topbar-left,
+  .nav-links {
+    gap: 10px;
+  }
+
+  .topbar-center {
+    gap: 2px;
+  }
+
+  .topbar-utility-btn,
+  .nav-search-btn,
+  .nav-guide-btn {
+    padding: 0 6px;
+  }
+
+  .nav-search-kbd {
+    display: none;
   }
 }
 
@@ -459,6 +498,7 @@
 
 @media (max-width: 1023px) {
   .topbar {
+    flex-wrap: wrap;
     padding: 6px 12px 0;
     gap: 0 8px;
     min-height: 0;

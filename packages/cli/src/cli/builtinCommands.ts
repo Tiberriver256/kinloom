@@ -50,6 +50,7 @@ const BUILTIN_COMMAND_HANDLERS: Readonly<Record<BuiltInExecutableCommandName, Bu
   setup: async (rest, ctx) => (await import('./coreCommands.js')).runSetup(rest, ctx),
   init: async (rest, ctx) => (await import('./coreCommands.js')).runInit(rest, ctx),
   brandkit: async (rest, ctx) => (await import('./coreCommands.js')).runBrandkit(rest, ctx),
+  'prerender-static': async (rest, ctx) => (await import('./coreCommands.js')).runPrerenderStatic(rest, ctx),
   'slice-gedcom': async (rest, ctx) => (await import('./coreCommands.js')).runSliceGedcom(rest, ctx),
   seed: async (rest, ctx) => (await import('./coreCommands.js')).runSeed(rest, ctx),
   'submit-batch': async (rest, ctx) => (await import('./coreCommands.js')).runSubmitBatch(rest, ctx),

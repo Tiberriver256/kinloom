@@ -1,5 +1,5 @@
 import type { Person } from '@kinloom/core';
-import React from 'react';
+import React, { useEffect, useRef } from 'react';
 import { formatCardLifespan } from '../../lib/archivalTreeModel.js';
 import { cx, joinClasses } from '../../lib/cx.js';
 import type {
@@ -10,6 +10,7 @@ import type {
   KinshipLoomThread,
 } from '../../lib/tree/kinshipLoomModel.js';
 import controlStyles from '../../styles/Controls.module.css';
+import { StatusAnnouncer, useStatusAnnouncement } from '../StatusAnnouncer.js';
 import { SvgFocusRing } from './SvgFocusRing.js';
 import loomStyles from './TreeKinshipLoom.module.css';
 import { sortLoomLabelsForRender, sortLoomNodesForRender } from './treeKinshipLoomHelpers.js';
@@ -194,6 +195,20 @@ export interface KinshipLoomHeaderBarProps {
   readonly isCompactViewport: boolean;
 }
 
+function formatKinshipLoomTraceAnnouncement(
+  activeTracePerson: Person | null,
+  spotlight: KinshipLoomSpotlight | null
+): string {
+  if (!activeTracePerson || !spotlight) {
+    return '';
+  }
+  const ancestorWord = spotlight.ancestorCount === 1 ? 'ancestor' : 'ancestors';
+  const descendantWord = spotlight.descendantCount === 1 ? 'descendant' : 'descendants';
+  return `${activeTracePerson.full_name} (${formatCardLifespan(activeTracePerson)}), ${spotlight.ancestorCount} ${ancestorWord}, ${spotlight.descendantCount} ${descendantWord}`;
+}
+
+const KINSHIP_LOOM_TRACE_ANNOUNCEMENT_DEBOUNCE_MS = 250;
+
 export const KinshipLoomHeaderBar: React.FC<KinshipLoomHeaderBarProps> = ({
   minYear,
   maxYear,
@@ -201,45 +216,73 @@ export const KinshipLoomHeaderBar: React.FC<KinshipLoomHeaderBarProps> = ({
   activeTracePerson,
   spotlight,
   isCompactViewport,
-}) => (
-  <>
-    <div
-      className={cx(
-        loomStyles,
-        `kinship-loom-bar${activeTracePerson && spotlight ? ' has-active-trace' : ''}`
-      )}
-    >
-      <div className={cx(loomStyles, 'kinship-loom-meta')}>
-        <span className={cx(loomStyles, 'kinship-loom-title')}>Kinship Loom</span>
-        <span className={cx(loomStyles, 'kinship-loom-span')}>
-          {minYear}–{maxYear} · {nodeCount} {nodeCount === 1 ? 'person' : 'people'}
-        </span>
-        {activeTracePerson && spotlight ? (
-          <span className={cx(loomStyles, 'kinship-loom-trace')}>
-            {!isCompactViewport && (
-              <span className={cx(loomStyles, 'kinship-loom-trace-prefix')}>Trace My Thread: </span>
-            )}
-            <strong>{activeTracePerson.full_name}</strong> ({formatCardLifespan(activeTracePerson)}){' · '}
-            {spotlight.ancestorCount} {spotlight.ancestorCount === 1 ? 'ancestor' : 'ancestors'},{' '}
-            {spotlight.descendantCount} {spotlight.descendantCount === 1 ? 'descendant' : 'descendants'}
-          </span>
-        ) : (
-          <span className={cx(loomStyles, 'kinship-loom-hint')}>Select any person to trace their thread</span>
-        )}
-      </div>
-    </div>
+}) => {
+  const nextTraceAnnouncement = formatKinshipLoomTraceAnnouncement(activeTracePerson, spotlight);
+  const {
+    message: traceAnnouncement,
+    announce: announceTrace,
+    clear: clearTrace,
+  } = useStatusAnnouncement({
+    debounceMs: KINSHIP_LOOM_TRACE_ANNOUNCEMENT_DEBOUNCE_MS,
+  });
+  const prevTraceRef = useRef<string>(nextTraceAnnouncement);
 
-    {isCompactViewport && !activeTracePerson && (
-      <div className={cx(loomStyles, 'kinship-loom-mobile-legend')}>
-        <span>Tap a dot to trace</span>
-        <span className={cx(loomStyles, 'kinship-loom-legend-key')} aria-hidden="true">
-          <span>— Parent</span>
-          <span>┄ Spouse</span>
-        </span>
+  useEffect(() => {
+    const prevTrace = prevTraceRef.current;
+    prevTraceRef.current = nextTraceAnnouncement;
+    if (prevTrace === nextTraceAnnouncement) {
+      return;
+    }
+    if (nextTraceAnnouncement) {
+      announceTrace(nextTraceAnnouncement);
+    } else {
+      clearTrace();
+    }
+  }, [nextTraceAnnouncement, announceTrace, clearTrace]);
+
+  return (
+    <>
+      <StatusAnnouncer message={traceAnnouncement} />
+      <div
+        className={cx(
+          loomStyles,
+          `kinship-loom-bar${activeTracePerson && spotlight ? ' has-active-trace' : ''}`
+        )}
+      >
+        <div className={cx(loomStyles, 'kinship-loom-meta')}>
+          <span className={cx(loomStyles, 'kinship-loom-title')}>Kinship Loom</span>
+          <span className={cx(loomStyles, 'kinship-loom-span')}>
+            {minYear}–{maxYear} · {nodeCount} {nodeCount === 1 ? 'person' : 'people'}
+          </span>
+          {activeTracePerson && spotlight ? (
+            <span className={cx(loomStyles, 'kinship-loom-trace')}>
+              {!isCompactViewport && (
+                <span className={cx(loomStyles, 'kinship-loom-trace-prefix')}>Trace My Thread: </span>
+              )}
+              <strong>{activeTracePerson.full_name}</strong> ({formatCardLifespan(activeTracePerson)}){' · '}
+              {spotlight.ancestorCount} {spotlight.ancestorCount === 1 ? 'ancestor' : 'ancestors'},{' '}
+              {spotlight.descendantCount} {spotlight.descendantCount === 1 ? 'descendant' : 'descendants'}
+            </span>
+          ) : (
+            <span className={cx(loomStyles, 'kinship-loom-hint')}>
+              Select any person to trace their thread
+            </span>
+          )}
+        </div>
       </div>
-    )}
-  </>
-);
+
+      {isCompactViewport && !activeTracePerson && (
+        <div className={cx(loomStyles, 'kinship-loom-mobile-legend')}>
+          <span>Tap a dot to trace</span>
+          <span className={cx(loomStyles, 'kinship-loom-legend-key')} aria-hidden="true">
+            <span>— Parent</span>
+            <span>┄ Spouse</span>
+          </span>
+        </div>
+      )}
+    </>
+  );
+};
 
 export interface KinshipLoomLabelsLayerProps {
   readonly nodes: readonly KinshipLoomNode[];

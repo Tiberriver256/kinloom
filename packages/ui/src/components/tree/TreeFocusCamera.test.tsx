@@ -256,7 +256,43 @@ describe('Tree focus camera, two-color SVG focus rings, and Kinship Loom keyboar
         y: Number(main?.dataset['panY']),
       };
 
-      // Focus an offscreen card -> should pan minimally into safe viewport immediately (reduced motion)
+      const origMatches = Element.prototype.matches;
+      let simulateFocusVisible = false;
+      vi.spyOn(Element.prototype, 'matches').mockImplementation(function (this: Element, selector: string) {
+        if (selector === ':focus-visible') {
+          return simulateFocusVisible;
+        }
+        return origMatches.call(this, selector);
+      });
+
+      // 1. Pointer-initiated focus (not :focus-visible) must NEVER trigger a focus camera pan
+      simulateFocusVisible = false;
+      act(() => {
+        cards[0]?.dispatchEvent(new FocusEvent('focusin', { bubbles: true }));
+      });
+      expect(Number(main?.dataset['panX'])).toBe(panBefore.x);
+      expect(Number(main?.dataset['panY'])).toBe(panBefore.y);
+
+      // 2. Active drag/pan state must NEVER trigger a focus camera pan even if :focus-visible is true
+      simulateFocusVisible = true;
+      main?.classList.add('is-dragging');
+      act(() => {
+        cards[0]?.dispatchEvent(new FocusEvent('focusin', { bubbles: true }));
+      });
+      expect(Number(main?.dataset['panX'])).toBe(panBefore.x);
+      expect(Number(main?.dataset['panY'])).toBe(panBefore.y);
+
+      main?.classList.remove('is-dragging');
+      main?.classList.add('is-panning');
+      act(() => {
+        cards[0]?.dispatchEvent(new FocusEvent('focusin', { bubbles: true }));
+      });
+      expect(Number(main?.dataset['panX'])).toBe(panBefore.x);
+      expect(Number(main?.dataset['panY'])).toBe(panBefore.y);
+      main?.classList.remove('is-panning');
+
+      // 3. Keyboard :focus-visible on an offscreen card pans minimally into safe viewport immediately (reduced motion)
+      simulateFocusVisible = true;
       act(() => {
         cards[0]?.dispatchEvent(new FocusEvent('focusin', { bubbles: true }));
       });

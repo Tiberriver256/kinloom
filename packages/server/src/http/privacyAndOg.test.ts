@@ -11,6 +11,16 @@ import { describe, expect, it, vi } from 'vitest';
 import { createInMemoryServerPorts, InMemoryOgImageCache } from '../adapters/inMemory.js';
 import { createSharpOgImageRasterizer } from '../adapters/sharpOgRasterizer.js';
 import { sha256Hex } from '../crypto.js';
+import { InMemoryRecipesRepository } from '../plugins/recipes/inMemoryRecipesRepository.js';
+import { createRecipesServerPlugin } from '../plugins/recipes/serverPlugin.js';
+import { parseOgHtmlRoute } from './ogHeadRewrite.js';
+import {
+  appendOgPreviewKeyToUrl,
+  isWellFormedOgPreviewKey,
+  serializeOgPreviewTarget,
+  signOgPreviewKey,
+  verifyOgPreviewKey,
+} from './ogPreviewKey.js';
 import type { OgImageCache, OgImageRasterizer } from './pluginLifecycle.js';
 import { createKinloomServer } from './router.js';
 import {
@@ -18,8 +28,10 @@ import {
   MAX_OG_VIGNETTE_BYTES,
   PRIVATE_OG_CACHE_CONTROL,
   PUBLIC_OG_CACHE_CONTROL,
+  renderPrivacyPolicyHtml,
   resolveVignetteDataUri,
 } from './routes/privacyAndOgRoutes.js';
+import { applySecurityHeaders, PDF_MEDIA_CONTENT_SECURITY_POLICY } from './securityHeaders.js';
 import { PROD_SESSION_COOKIE_NAME, signSessionToken } from './session.js';
 
 const PNG_MAGIC = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a] as const;
@@ -215,6 +227,127 @@ describe('portable /privacy, /og/*.png, and HTML head rewriting on createKinloom
     const headRes = await server.fetch(new Request(`${origin}/privacy/`, { method: 'HEAD' }));
     expect(headRes.status).toBe(200);
     expect(await headRes.text()).toBe('');
+  });
+
+  it('adapts /privacy copy to public and private modes, documents the two-tier living-person rule, deduplicates generic or trailing Family, and avoids magic-link jargon', async () => {
+    const starterConfig = parseKinloomConfig({
+      schemaVersion: 1,
+      site: {
+        title: 'Kinloom Family Archive',
+        familyName: 'Family',
+        gedcomSourceName: 'KINLOOM_ARCHIVE',
+        footerCredit: 'Built with Kinloom',
+      },
+      privacy: {
+        livingCutoffYears: 101,
+        referenceYear: 2026,
+      },
+    });
+
+    const publicServer = createKinloomServer({
+      siteConfig: starterConfig,
+      ports: createInMemoryServerPorts(starterConfig),
+      sessionSecret,
+      mode: 'public',
+    });
+    const publicRes = await publicServer.fetch(new Request(`${origin}/privacy`));
+    expect(publicRes.status).toBe(200);
+    expect(publicRes.headers.get('cache-control')).toBe('public, max-age=3600');
+    const publicHtml = await publicRes.text();
+    expect(publicHtml).toContain(
+      'Kinloom Family Archive is a non-commercial, public family history archive maintained for the family.'
+    );
+    expect(publicHtml).toContain('open to read without creating an account or signing in');
+    expect(publicHtml).toContain('one-time email sign-in link');
+    expect(publicHtml).toContain(
+      'Public archives, public link previews, and public books redact all living people.'
+    );
+    expect(publicHtml).toContain(
+      'Authenticated private family archives and private-edition family books may include living relatives’ first and last name, birth year, and kinship links only, with zero biographies, portraits, document scans, or addresses.'
+    );
+    expect(publicHtml).not.toMatch(/magic-link/i);
+    expect(publicHtml).not.toMatch(/Family family/i);
+    expect(publicHtml).not.toContain('Access to this archive is restricted');
+    expect(publicHtml).toContain('Built with Kinloom');
+
+    const privateServer = createKinloomServer({
+      siteConfig: starterConfig,
+      ports: createInMemoryServerPorts(starterConfig),
+      sessionSecret,
+      mode: 'private',
+    });
+    const privateRes = await privateServer.fetch(new Request(`${origin}/privacy`));
+    expect(privateRes.status).toBe(200);
+    const privateHtml = await privateRes.text();
+    expect(privateHtml).toContain(
+      'Kinloom Family Archive is a non-commercial, private family history archive maintained for members of the family.'
+    );
+    expect(privateHtml).toContain(
+      'Access to this archive is restricted to invited family members and administrators.'
+    );
+    expect(privateHtml).toContain('one-time email sign-in link');
+    expect(privateHtml).toContain('two-tier privacy rule');
+    expect(privateHtml).not.toMatch(/magic-link/i);
+    expect(privateHtml).not.toMatch(/Family family/i);
+
+    const trailingFamilyConfig = parseKinloomConfig({
+      schemaVersion: 1,
+      site: {
+        title: 'Alder Family Archive',
+        familyName: 'Alder Family',
+        gedcomSourceName: 'ALDER_ARCHIVE',
+      },
+      privacy: { livingCutoffYears: 101, referenceYear: 2026 },
+    });
+    const defaultDirectHtml = renderPrivacyPolicyHtml(trailingFamilyConfig);
+    expect(defaultDirectHtml).toContain(
+      'Alder Family Archive is a non-commercial, private family history archive maintained for members of the Alder family.'
+    );
+    expect(defaultDirectHtml).not.toMatch(/Alder Family family/i);
+
+    const publicAlderHtml = renderPrivacyPolicyHtml(trailingFamilyConfig, { mode: 'public' });
+    expect(publicAlderHtml).toContain(
+      'Alder Family Archive is a non-commercial, public family history archive maintained for the Alder family.'
+    );
+    expect(publicAlderHtml).not.toMatch(/Alder Family family/i);
+
+    const nonWordBoundaryConfig = parseKinloomConfig({
+      schemaVersion: 1,
+      site: {
+        title: 'Myfamily Archive',
+        familyName: 'Myfamily',
+        gedcomSourceName: 'MYFAMILY_ARCHIVE',
+      },
+      privacy: { livingCutoffYears: 101, referenceYear: 2026 },
+    });
+    expect(renderPrivacyPolicyHtml(nonWordBoundaryConfig, { mode: 'public' })).toContain(
+      'maintained for the Myfamily family.'
+    );
+
+    const duplicateFamilyConfig = parseKinloomConfig({
+      schemaVersion: 1,
+      site: {
+        title: 'Family Archive',
+        familyName: 'Family   FAMILY',
+        gedcomSourceName: 'FAMILY_ARCHIVE',
+      },
+      privacy: { livingCutoffYears: 101, referenceYear: 2026 },
+    });
+    expect(renderPrivacyPolicyHtml(duplicateFamilyConfig, { mode: 'public' })).toContain(
+      'maintained for the family.'
+    );
+
+    const longWhitespaceConfig = {
+      ...trailingFamilyConfig,
+      site: {
+        ...trailingFamilyConfig.site,
+        familyName: `a${' '.repeat(50_000)}b`,
+      },
+    };
+    const t0 = performance.now();
+    const longHtml = renderPrivacyPolicyHtml(longWhitespaceConfig, { mode: 'public' });
+    expect(performance.now() - t0).toBeLessThan(200);
+    expect(longHtml).toContain('maintained for the a');
   });
 
   it('enforces private-mode gate: blocks unauthenticated /og/* entity/view cards with 403 and emits generic site HTML head', async () => {
@@ -995,6 +1128,1250 @@ describe('portable /privacy, /og/*.png, and HTML head rewriting on createKinloom
     });
     expect(timeoutRes?.status).toBe(200);
     expect(timeoutRes?.headers.get('content-type')).toBe('image/png');
+    expect(timeoutRes?.headers.get('x-kinloom-og-fallback')).toBeNull();
     expect(new Uint8Array(await timeoutRes!.arrayBuffer())).toEqual(TINY_PNG_BYTES);
+  });
+
+  it('sets x-kinloom-og-fallback: missing-rasterizer when ogImageRasterizer is omitted', async () => {
+    const siteConfig = makeDynamicOgSiteConfig(true);
+    const ports = createInMemoryServerPorts(siteConfig);
+
+    const assetFallbackRes = await handleDynamicOgRequest({
+      pathname: '/og/site.png',
+      origin,
+      headOnly: false,
+      isSecure: true,
+      mode: 'public',
+      siteConfig,
+      repository: ports.repository,
+      assetHandler: createStubAssetHandler(),
+    });
+    expect(assetFallbackRes?.status).toBe(200);
+    expect(assetFallbackRes?.headers.get('content-type')).toBe('image/png');
+    expect(assetFallbackRes?.headers.get('x-kinloom-og-fallback')).toBe('missing-rasterizer');
+
+    const redirectFallbackRes = await handleDynamicOgRequest({
+      pathname: '/og/site.png',
+      origin,
+      headOnly: false,
+      isSecure: true,
+      mode: 'public',
+      siteConfig,
+      repository: ports.repository,
+    });
+    expect(redirectFallbackRes?.status).toBe(302);
+    expect(redirectFallbackRes?.headers.get('location')).toBe('/og-default.png');
+    expect(redirectFallbackRes?.headers.get('x-kinloom-og-fallback')).toBe('missing-rasterizer');
+  });
+
+  it('mints and verifies signed ?og= preview keys on private archives, enforces living-person and auth boundaries, and unfurls active guest passes', async () => {
+    const siteConfig = makeDynamicOgSiteConfig(true);
+    const ports = createInMemoryServerPorts(siteConfig);
+    await seedArchive(ports);
+
+    const secondDeceased: RawPerson = {
+      id: 'per_clara_alder',
+      slug: 'clara-alder',
+      full_name: 'Clara Alder',
+      given_name: 'Clara',
+      surname: 'Alder',
+      alt_names: [],
+      sex: 'F',
+      birth_edtf: '1846',
+      death_edtf: '1922',
+      is_living: false,
+      lineage_group: 'ancestor',
+      branch: 'alder',
+      has_primary_source: true,
+      portrait_url: null,
+      thumb_url: null,
+    };
+    const cutoffLiving: RawPerson = {
+      id: 'per_taylor_alder',
+      slug: 'taylor-alder',
+      full_name: 'Taylor Alder',
+      given_name: 'Taylor',
+      surname: 'Alder',
+      alt_names: [],
+      sex: 'U',
+      birth_edtf: '1988',
+      death_edtf: '',
+      is_living: false,
+      lineage_group: 'descendant',
+      branch: 'alder',
+      has_primary_source: false,
+      portrait_url: null,
+      thumb_url: null,
+    };
+    await ports.repository.commitAtomicMutations({
+      batch_id: null,
+      author: { author_id: 'seed', author_name: 'Seed', author_type: 'system_seed' },
+      nowIso: ports.clock.nowIso(),
+      operations: [
+        {
+          entity_type: 'person',
+          entity_id: secondDeceased.id,
+          slug: secondDeceased.slug,
+          action: 'create',
+          expected_parent_revision_id: null,
+          summary: 'Seed second deceased person',
+          has_primary_source: true,
+          before_json: null,
+          after_json: toEntityPayload(secondDeceased),
+        },
+        {
+          entity_type: 'person',
+          entity_id: cutoffLiving.id,
+          slug: cutoffLiving.slug,
+          action: 'create',
+          expected_parent_revision_id: null,
+          summary: 'Seed birth-cutoff living person',
+          has_primary_source: false,
+          before_json: null,
+          after_json: toEntityPayload(cutoffLiving),
+        },
+      ],
+    });
+
+    await ports.repository.upsertUser({
+      email: 'steward@archive.example.test',
+      display_name: 'Archive Steward',
+      role: 'editor',
+      added_by: 'bootstrap',
+      added_at: ports.clock.nowIso(),
+      last_login_at: null,
+    });
+    const editorToken = await signSessionToken({
+      secret: sessionSecret,
+      clock: ports.clock,
+      ttlSeconds: 3600,
+      payload: {
+        kind: 'user',
+        email: 'steward@archive.example.test',
+        display_name: 'Archive Steward',
+        role: 'editor',
+      },
+    });
+    const editorCookie = `${PROD_SESSION_COOKIE_NAME}=${editorToken}`;
+
+    const previousSecret = 'fedcba9876543210fedcba9876543210';
+    const capturedSvgs: string[] = [];
+    const server = createKinloomServer({
+      siteConfig,
+      ports: {
+        ...ports,
+        assetHandler: createStubAssetHandler(),
+        ogImageRasterizer: {
+          async rasterizeSvgToPng(svg) {
+            capturedSvgs.push(svg);
+            return TINY_PNG_BYTES;
+          },
+        },
+      },
+      sessionSecret,
+      previousSessionSecret: previousSecret,
+      mode: 'private',
+    });
+
+    // 1. Anonymous caller cannot mint OG preview key (401)
+    const anonMint = await server.fetch(
+      new Request(`${origin}/api/og/preview-key`, {
+        method: 'POST',
+        headers: { origin, 'content-type': 'application/json' },
+        body: JSON.stringify({ path: `/person/${deceased.slug}` }),
+      })
+    );
+    expect(anonMint.status).toBe(401);
+
+    // 2. Signed-in editor mints OG preview keys for deceased person (slug + ID match), place, tree, map, kinship
+    const mintKey = async (path: string) =>
+      server.fetch(
+        new Request(`${origin}/api/og/preview-key`, {
+          method: 'POST',
+          headers: { cookie: editorCookie, origin, 'content-type': 'application/json' },
+          body: JSON.stringify({ path }),
+        })
+      );
+
+    const personSlugMintRes = await mintKey(`/person/${deceased.slug}?tab=bio`);
+    expect(personSlugMintRes.status).toBe(200);
+    expect(personSlugMintRes.headers.get('cache-control')).toBe(PRIVATE_OG_CACHE_CONTROL);
+    const personSlugMint = (await personSlugMintRes.json()) as { key: string | null; query_param: string };
+    expect(personSlugMint.query_param).toBe('og');
+    expect(isWellFormedOgPreviewKey(personSlugMint.key)).toBe(true);
+    const arthurKey = personSlugMint.key as string;
+
+    const personIdMint = (await (await mintKey(`/person/${deceased.id}`)).json()) as { key: string };
+    expect(personIdMint.key).toBe(arthurKey);
+
+    const placeKey = ((await (await mintKey(`/place/${harborPlace.slug}`)).json()) as { key: string }).key;
+    const treeKey = ((await (await mintKey('/tree')).json()) as { key: string }).key;
+    const mapKey = ((await (await mintKey('/map')).json()) as { key: string }).key;
+    const kinshipKey = ((await (await mintKey('/kinship')).json()) as { key: string }).key;
+
+    // 3. Living people (both explicit is_living and birth-cutoff living) are strictly refused with 403
+    expect((await mintKey(`/person/${living.slug}`)).status).toBe(403);
+    expect((await mintKey(`/person/${cutoffLiving.slug}`)).status).toBe(403);
+
+    // Non-OG or unknown paths return { key: null }
+    expect(await (await mintKey('/')).json()).toEqual({ key: null, query_param: 'og' });
+    expect(await (await mintKey('/time')).json()).toEqual({ key: null, query_param: 'og' });
+    expect(await (await mintKey('/person/does-not-exist')).json()).toEqual({ key: null, query_param: 'og' });
+
+    // 4. Bare URL on private archive returns generic site OG only (zero entity leak)
+    const bareHtml = await (await server.fetch(new Request(`${origin}/person/${deceased.slug}`))).text();
+    expect(bareHtml).toContain('<title>Alder Family Archive</title>');
+    expect(bareHtml).toContain(`property="og:image" content="${origin}/og/site.png"`);
+    expect(bareHtml).not.toContain('Arthur Alder');
+    expect(bareHtml).not.toContain('1842');
+
+    // 5. Valid ?og=<key> on deceased person URL returns custom OG meta AND working raster og:image without login
+    const signedHtmlRes = await server.fetch(
+      new Request(`${origin}/person/${deceased.slug}?og=${encodeURIComponent(arthurKey)}`)
+    );
+    expect(signedHtmlRes.status).toBe(200);
+    const signedHtml = await signedHtmlRes.text();
+    expect(signedHtml).toContain('<title>Arthur Alder (1842–1918) | Alder Family Archive</title>');
+    expect(signedHtml).toContain(
+      'property="og:title" content="Arthur Alder (1842–1918) | Alder Family Archive"'
+    );
+    expect(signedHtml).toContain('property="og:type" content="profile"');
+    expect(signedHtml).toContain('name="twitter:card" content="summary_large_image"');
+    const ogImageMatch = signedHtml.match(/<meta property="og:image" content="([^"]+)"/);
+    expect(ogImageMatch?.[1]).toBe(`${origin}/og/person/${deceased.id}.png?og=${arthurKey}`);
+
+    ports.ogImageCache.clear();
+    const ogImgRes = await server.fetch(new Request(ogImageMatch![1]!));
+    expect(ogImgRes.status).toBe(200);
+    expect(ogImgRes.headers.get('content-type')).toBe('image/png');
+    expect(ogImgRes.headers.get('cache-control')).toBe(PRIVATE_OG_CACHE_CONTROL);
+    expect(hasPngMagicBytes(new Uint8Array(await ogImgRes.arrayBuffer()))).toBe(true);
+    expect(capturedSvgs.at(-1)).toContain('Arthur Alder');
+    expect(capturedSvgs.at(-1)).toContain('data:image/png;base64,');
+    expect(ports.ogImageCache.size).toBe(0);
+
+    // Place, tree, map, and kinship signed ?og= URLs also unfurl and return 200 image/png
+    for (const [pagePath, key, expectedTitle] of [
+      [`/place/${harborPlace.slug}`, placeKey, 'Harbor, Ohio | Alder Family Archive'],
+      ['/tree', treeKey, 'Family Tree | Alder Family Archive'],
+      ['/map', mapKey, 'Migration Map | Alder Family Archive'],
+      ['/kinship', kinshipKey, 'Kinship Finder | Alder Family Archive'],
+    ] as const) {
+      const html = await (await server.fetch(new Request(`${origin}${pagePath}?og=${key}`))).text();
+      expect(html).toContain(`<title>${expectedTitle}</title>`);
+      const imgUrl = html.match(/<meta property="og:image" content="([^"]+)"/)?.[1];
+      expect(imgUrl).toContain(`?og=${key}`);
+      const imgRes = await server.fetch(new Request(imgUrl!));
+      expect(imgRes.status).toBe(200);
+      expect(imgRes.headers.get('content-type')).toBe('image/png');
+    }
+
+    // 6. Tampered key, malformed key, missing key, or key for Person A used on Person B / Place -> generic OG + 403 image
+    const tamperedKey = `${arthurKey.slice(0, -1)}${arthurKey.endsWith('A') ? 'B' : 'A'}`;
+    for (const badUrl of [
+      `${origin}/person/${deceased.slug}?og=not-a-valid-key`,
+      `${origin}/person/${deceased.slug}?og=${tamperedKey}`,
+      `${origin}/person/${secondDeceased.slug}?og=${arthurKey}`,
+      `${origin}/place/${harborPlace.slug}?og=${arthurKey}`,
+      `${origin}/tree?og=${arthurKey}`,
+    ]) {
+      const html = await (await server.fetch(new Request(badUrl))).text();
+      expect(html).toContain('<title>Alder Family Archive</title>');
+      expect(html).toContain(`property="og:image" content="${origin}/og/site.png"`);
+      expect(html).not.toContain('Arthur Alder');
+      expect(html).not.toContain('Clara Alder');
+      expect(html).not.toContain('Harbor, Ohio');
+    }
+
+    for (const badImgUrl of [
+      `${origin}/og/person/${deceased.id}.png`,
+      `${origin}/og/person/${deceased.id}.png?og=malformed`,
+      `${origin}/og/person/${deceased.id}.png?og=${tamperedKey}`,
+      `${origin}/og/person/${secondDeceased.id}.png?og=${arthurKey}`,
+      `${origin}/og/person/per_missing.png?og=${arthurKey}`,
+      `${origin}/og/place/${harborPlace.id}.png?og=${arthurKey}`,
+      `${origin}/og/place/plc_missing.png?og=${placeKey}`,
+      `${origin}/og/tree.png?og=${arthurKey}`,
+    ]) {
+      const imgRes = await server.fetch(new Request(badImgUrl));
+      expect(imgRes.status).toBe(403);
+      expect(imgRes.headers.get('cache-control')).toBe(PRIVATE_OG_CACHE_CONTROL);
+    }
+
+    // 7. Living person defense in depth: even a forged/stale key signed with the real secret is rejected on both HTML and image
+    const staleLivingKey = await signOgPreviewKey({ kind: 'person', id: living.id }, sessionSecret);
+    const livingHtml = await (
+      await server.fetch(new Request(`${origin}/person/${living.slug}?og=${staleLivingKey}`))
+    ).text();
+    expect(livingHtml).toContain('<title>Alder Family Archive</title>');
+    expect(livingHtml).toContain(`property="og:image" content="${origin}/og/site.png"`);
+    expect(livingHtml).not.toContain('Jordan Alder');
+    expect(livingHtml).not.toContain('1990');
+
+    const livingImgRes = await server.fetch(
+      new Request(`${origin}/og/person/${living.id}.png?og=${staleLivingKey}`)
+    );
+    expect(livingImgRes.status).toBe(403);
+
+    // 8. Secret rotation: key signed with previousSessionSecret still verifies cleanly
+    const rotatedKey = await signOgPreviewKey({ kind: 'person', id: deceased.id }, previousSecret);
+    const rotatedHtml = await (
+      await server.fetch(new Request(`${origin}/person/${deceased.slug}?og=${rotatedKey}`))
+    ).text();
+    expect(rotatedHtml).toContain('Arthur Alder (1842–1918)');
+    const rotatedImgRes = await server.fetch(
+      new Request(`${origin}/og/person/${deceased.id}.png?og=${rotatedKey}`)
+    );
+    expect(rotatedImgRes.status).toBe(200);
+
+    // 9. Zero auth bypass: valid ?og=<key> NEVER authorizes /api/bundle, /api/entities, /media/*, or /data/*
+    for (const protectedUrl of [
+      `${origin}/api/bundle?og=${arthurKey}`,
+      `${origin}/api/entities/person/${deceased.id}?og=${arthurKey}`,
+      `${origin}/media/arthur-thumb.png?og=${arthurKey}`,
+      `${origin}/data/bundle.json?og=${arthurKey}`,
+    ]) {
+      const res = await server.fetch(new Request(protectedUrl));
+      expect(res.status).toBe(401);
+    }
+
+    // 10. Family Guest Pass (/invite/:token?next=...) unfurls deceased person cleanly for both bots and browser HTML requests without consuming uses
+    const inviteRes = await server.fetch(
+      new Request(`${origin}/api/invites/personal`, {
+        method: 'POST',
+        headers: { cookie: editorCookie, origin, 'content-type': 'application/json' },
+        body: JSON.stringify({ next: `/person/${deceased.slug}` }),
+      })
+    );
+    expect(inviteRes.status).toBe(201);
+    const inviteJson = (await inviteRes.json()) as { invite: { token: string }; share_url: string };
+
+    for (const headers of [{ 'user-agent': 'WhatsApp/2.23.20 A' }, { accept: 'text/html' }] as const) {
+      const unfurlRes = await server.fetch(new Request(inviteJson.share_url, { headers }));
+      expect(unfurlRes.status).toBe(200);
+      expect(unfurlRes.headers.get('set-cookie')).toBeNull();
+      const unfurlHtml = await unfurlRes.text();
+      expect(unfurlHtml).toContain('Arthur Alder (1842–1918) | Alder Family Archive');
+      expect(unfurlHtml).not.toContain(inviteJson.invite.token);
+      const guestOgImg = unfurlHtml.match(/<meta property="og:image" content="([^"]+)"/)?.[1];
+      expect(guestOgImg).toBe(`${origin}/og/person/${deceased.id}.png?og=${arthurKey}`);
+      const guestImgRes = await server.fetch(new Request(guestOgImg!));
+      expect(guestImgRes.status).toBe(200);
+      expect(guestImgRes.headers.get('content-type')).toBe('image/png');
+    }
+    expect((await ports.repository.getInvite(inviteJson.invite.token))?.uses).toBe(0);
+
+    // Active guest pass pointing to a living person falls back strictly to generic invite preview
+    const livingGuestHtml = await (
+      await server.fetch(
+        new Request(
+          `${origin}/invite/${inviteJson.invite.token}?next=${encodeURIComponent(`/person/${living.slug}`)}`,
+          { headers: { 'user-agent': 'WhatsApp/2.23.20 A' } }
+        )
+      )
+    ).text();
+    expect(livingGuestHtml).toContain('You&#39;re invited to Alder Family Archive');
+    expect(livingGuestHtml).not.toContain('Jordan');
+    expect(livingGuestHtml).not.toContain('1990');
+
+    // Revoked guest pass pointing to deceased person falls back strictly to generic invite preview
+    await ports.repository.revokeInvite(inviteJson.invite.token, ports.clock.nowIso());
+    const revokedGuestHtml = await (
+      await server.fetch(
+        new Request(inviteJson.share_url, { headers: { 'user-agent': 'WhatsApp/2.23.20 A' } })
+      )
+    ).text();
+    expect(revokedGuestHtml).toContain('You&#39;re invited to Alder Family Archive');
+    expect(revokedGuestHtml).not.toContain('Arthur Alder');
+
+    // 11. Public mode returns { key: null } from /api/og/preview-key
+    const publicServer = createKinloomServer({
+      siteConfig,
+      ports,
+      sessionSecret,
+      mode: 'public',
+    });
+    const publicMintRes = await publicServer.fetch(
+      new Request(`${origin}/api/og/preview-key`, {
+        method: 'POST',
+        headers: { cookie: editorCookie, origin, 'content-type': 'application/json' },
+        body: JSON.stringify({ path: `/person/${deceased.slug}` }),
+      })
+    );
+    expect(publicMintRes.status).toBe(200);
+    expect(await publicMintRes.json()).toEqual({ key: null, query_param: 'og' });
+
+    // Pure helper edge checks
+    expect(serializeOgPreviewTarget({ kind: 'place', id: 'plc_1' })).toBe('place:plc_1');
+    expect(serializeOgPreviewTarget({ kind: 'kinship' })).toBe('kinship');
+    expect(appendOgPreviewKeyToUrl('/og/tree.png?v=1', arthurKey)).toBe(`/og/tree.png?v=1&og=${arthurKey}`);
+    expect(
+      await verifyOgPreviewKey({
+        key: 'bad',
+        target: { kind: 'tree' },
+        sessionSecret,
+      })
+    ).toBe(false);
+  });
+
+  it('rewrites HTML OG tags and renders 1200x630 PNG cards for stories, recipes, time, evidence, places, filtered explorer views, allowlisted filters, deleted entities, and living-name scrubbing', async () => {
+    const siteConfig = parseKinloomConfig({
+      schemaVersion: 1,
+      site: {
+        title: 'Alder Family Archive',
+        familyName: 'Alder',
+        gedcomSourceName: 'ALDER_ARCHIVE',
+        description: 'Synthetic test archive for full-route OG cards.',
+        footerCredit: 'Built with Kinloom',
+      },
+      brand: { dynamicOg: true },
+      branches: [{ id: 'alder', label: 'Alder' }],
+      privacy: { livingCutoffYears: 101, referenceYear: 2026 },
+    });
+    const ports = createInMemoryServerPorts(siteConfig);
+    await seedArchive(ports);
+
+    const martha: RawPerson = {
+      ...deceased,
+      id: 'per_martha_alder',
+      slug: 'martha-alder',
+      full_name: 'Martha Alder',
+      given_name: 'Martha',
+      sex: 'F',
+      birth_edtf: '1846',
+      death_edtf: '1924',
+    };
+    const deletedAncestor: RawPerson = {
+      ...deceased,
+      id: 'per_deleted_alder',
+      slug: 'deleted-alder',
+      full_name: 'Deleted Alder',
+      given_name: 'Deleted',
+    };
+    await ports.repository.commitAtomicMutations({
+      batch_id: null,
+      author: { author_id: 'seed', author_name: 'Seed', author_type: 'system_seed' },
+      nowIso: ports.clock.nowIso(),
+      operations: [
+        {
+          entity_type: 'person',
+          entity_id: martha.id,
+          slug: martha.slug,
+          action: 'create',
+          expected_parent_revision_id: null,
+          summary: 'Seed Martha Alder',
+          has_primary_source: true,
+          before_json: null,
+          after_json: toEntityPayload(martha),
+        },
+        {
+          entity_type: 'person',
+          entity_id: deletedAncestor.id,
+          slug: deletedAncestor.slug,
+          action: 'create',
+          expected_parent_revision_id: null,
+          summary: 'Seed Deleted Alder',
+          has_primary_source: true,
+          before_json: null,
+          after_json: toEntityPayload(deletedAncestor),
+        },
+      ],
+    });
+    const deletedHead = await ports.repository.getEntity('person', deletedAncestor.id);
+    await ports.repository.commitAtomicMutations({
+      batch_id: null,
+      author: { author_id: 'seed', author_name: 'Seed', author_type: 'system_seed' },
+      nowIso: ports.clock.nowIso(),
+      operations: [
+        {
+          entity_type: 'person',
+          entity_id: deletedAncestor.id,
+          slug: deletedAncestor.slug,
+          action: 'delete',
+          expected_parent_revision_id: deletedHead?.current_revision_id ?? null,
+          summary: 'Soft-delete test ancestor',
+          has_primary_source: false,
+          before_json: toEntityPayload(deletedAncestor),
+          after_json: null,
+        },
+      ],
+    });
+
+    const recipesRepo = new InMemoryRecipesRepository();
+    const deceasedRecipe = await recipesRepo.createRecipe({
+      id: 'rec_cardamom',
+      data: {
+        slug: 'cardamom-rolls',
+        title: 'Cardamom Farmhouse Rolls',
+        summary: 'Sweet yeast rolls baked for winter holidays.',
+        story_md: '',
+        ingredients: [{ id: 'ing_1', quantity: '4', unit: 'cups', item: 'flour', note: '', group: '' }],
+        steps: [{ id: 'stp_1', instruction: 'Bake until golden', note: '' }],
+        prep_minutes: 30,
+        cook_minutes: 20,
+        servings: '12 rolls',
+        course: 'bread',
+        tags: ['holiday'],
+        provenance_note: 'Copied from Martha ledger',
+        source_era: '1910s',
+        attributed_person_id: martha.id,
+      },
+      actor: { id: 'editor@archive.example.test', name: 'Editor' },
+      nowIso: ports.clock.nowIso(),
+    });
+    const pngSha = await sha256Hex(TINY_PNG_BYTES);
+    await ports.mediaStore.put({
+      key: 'plugins/recipes/rec_cardamom/pho_cover.png',
+      body: new Uint8Array(TINY_PNG_BYTES).buffer,
+      contentType: 'image/png',
+      sha256: pngSha,
+    });
+    await recipesRepo.addPhoto({
+      id: 'pho_cover',
+      recipe_id: deceasedRecipe.id,
+      r2_key: 'plugins/recipes/rec_cardamom/pho_cover.png',
+      mime_type: 'image/png',
+      size_bytes: TINY_PNG_BYTES.byteLength,
+      sha256: pngSha,
+      width: 1,
+      height: 1,
+      orientation: 1,
+      caption: 'Recipe card cover',
+      card_side: 'front',
+      sort_order: 0,
+      set_cover: true,
+      uploaded_by: { id: 'editor@archive.example.test', name: 'Editor' },
+      nowIso: ports.clock.nowIso(),
+    });
+
+    await recipesRepo.createRecipe({
+      id: 'rec_living',
+      data: {
+        slug: 'living-attributed-chili',
+        title: 'Family Chili',
+        summary: 'Test recipe attributed to a living person.',
+        story_md: '',
+        ingredients: [{ id: 'ing_2', quantity: '2', unit: 'cups', item: 'beans', note: '', group: '' }],
+        steps: [{ id: 'stp_2', instruction: 'Simmer', note: '' }],
+        prep_minutes: 15,
+        cook_minutes: 45,
+        servings: '6',
+        course: 'main',
+        tags: [],
+        provenance_note: '',
+        source_era: '',
+        attributed_person_id: living.id,
+      },
+      actor: { id: 'editor@archive.example.test', name: 'Editor' },
+      nowIso: ports.clock.nowIso(),
+    });
+
+    await recipesRepo.createRecipe({
+      id: 'rec_living_named',
+      data: {
+        slug: 'named-after-living',
+        title: 'Jordan Alder Sunday Pancakes',
+        summary: 'Made with Jordan Alder every autumn.',
+        story_md: '',
+        ingredients: [{ id: 'ing_3', quantity: '2', unit: 'cups', item: 'flour', note: '', group: '' }],
+        steps: [{ id: 'stp_3', instruction: 'Cook on griddle', note: '' }],
+        prep_minutes: 10,
+        cook_minutes: 15,
+        servings: '4',
+        course: 'breakfast',
+        tags: [],
+        provenance_note: '',
+        source_era: '',
+        attributed_person_id: null,
+      },
+      actor: { id: 'editor@archive.example.test', name: 'Editor' },
+      nowIso: ports.clock.nowIso(),
+    });
+
+    const recipesPlugin = createRecipesServerPlugin({ repository: recipesRepo });
+
+    const deceasedStoryJson = JSON.stringify({
+      schemaVersion: 1,
+      id: 'story_harbor',
+      slug: 'harbor-crossing',
+      personId: deceased.id,
+      title: 'The Harbor Crossing',
+      summary: 'How Arthur Alder settled on Lake Erie.',
+      format: 'scroll',
+      citations: [],
+      beats: [
+        { id: 'b1', key: 'k1', title: 'Arrival', body: 'Arrived in 1868.', caption: '1868', citationIds: [] },
+      ],
+    });
+    const livingStoryJson = JSON.stringify({
+      schemaVersion: 1,
+      id: 'story_living',
+      slug: 'jordan-modern-story',
+      personId: living.id,
+      title: 'Jordan Today',
+      summary: 'Private living person story.',
+      format: 'scroll',
+      citations: [],
+      beats: [{ id: 'b1', key: 'k1', title: 'Today', body: 'Living.', caption: '2026', citationIds: [] }],
+    });
+    const livingMentionStoryJson = JSON.stringify({
+      schemaVersion: 1,
+      id: 'story_living_mention',
+      slug: 'reunion-memories',
+      personId: deceased.id,
+      title: 'Reunion Notes for Arthur Alder',
+      summary: 'Recalled by Jordan Alder in 2024.',
+      format: 'scroll',
+      citations: [],
+      beats: [{ id: 'b1', key: 'k1', title: 'Note', body: 'Memory.', caption: '2024', citationIds: [] }],
+    });
+
+    const storyAssetHandler: AssetHandler = {
+      async fetch(request: Request): Promise<Response> {
+        const u = new URL(request.url);
+        if (u.pathname === '/stories/harbor-crossing.story.json') {
+          return new Response(deceasedStoryJson, {
+            status: 200,
+            headers: { 'content-type': 'application/json' },
+          });
+        }
+        if (u.pathname === '/stories/jordan-modern-story.story.json') {
+          return new Response(livingStoryJson, {
+            status: 200,
+            headers: { 'content-type': 'application/json' },
+          });
+        }
+        if (u.pathname === '/stories/reunion-memories.story.json') {
+          return new Response(livingMentionStoryJson, {
+            status: 200,
+            headers: { 'content-type': 'application/json' },
+          });
+        }
+        return createStubAssetHandler().fetch(request);
+      },
+    };
+
+    const sharpRasterizer = createSharpOgImageRasterizer();
+    const capturedSvgs: string[] = [];
+    const capturingRasterizer: OgImageRasterizer = {
+      async rasterizeSvgToPng(svg, opts) {
+        capturedSvgs.push(svg);
+        return sharpRasterizer.rasterizeSvgToPng(svg, opts);
+      },
+    };
+
+    function readPngDimensions(bytes: Uint8Array): { width: number; height: number } {
+      const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+      return { width: view.getUint32(16, false), height: view.getUint32(20, false) };
+    }
+
+    const publicServer = createKinloomServer({
+      siteConfig,
+      ports: {
+        ...ports,
+        assetHandler: storyAssetHandler,
+        ogImageRasterizer: capturingRasterizer,
+        plugins: [recipesPlugin],
+      },
+      sessionSecret,
+      mode: 'public',
+    });
+
+    // 1. HTML head rewriting for all shareable routes in public mode
+    const storyHtml = await (
+      await publicServer.fetch(new Request(`${origin}/stories/harbor-crossing`))
+    ).text();
+    expect(storyHtml).toContain('<title>The Harbor Crossing | Alder Family Archive</title>');
+    expect(storyHtml).toContain('property="og:type" content="article"');
+    expect(storyHtml).toContain(`property="og:image" content="${origin}/og/story/harbor-crossing.png"`);
+
+    const recipeHtml = await (
+      await publicServer.fetch(new Request(`${origin}/recipes/cardamom-rolls`))
+    ).text();
+    expect(recipeHtml).toContain('<title>Cardamom Farmhouse Rolls | Alder Family Archive</title>');
+    expect(recipeHtml).toContain('Martha Alder');
+    expect(recipeHtml).toContain(`property="og:image" content="${origin}/og/recipe/cardamom-rolls.png"`);
+
+    const timeHtml = await (
+      await publicServer.fetch(new Request(`${origin}/time?year=1920&utm_source=chat`))
+    ).text();
+    expect(timeHtml).toContain('<title>Historical Snapshot 1920 | Alder Family Archive</title>');
+    expect(timeHtml).toContain(`property="og:url" content="${origin}/time?year=1920"`);
+    expect(timeHtml).toContain(`property="og:image" content="${origin}/og/time.png?year=1920"`);
+    expect(timeHtml).not.toContain('utm_source');
+
+    // Spoofed branch & era query params are rejected and never echoed
+    const spoofedTreeHtml = await (
+      await publicServer.fetch(new Request(`${origin}/tree?branch=Spoofed+Notice`))
+    ).text();
+    expect(spoofedTreeHtml).toContain('<title>Family Tree | Alder Family Archive</title>');
+    expect(spoofedTreeHtml).toContain(`property="og:url" content="${origin}/tree"`);
+    expect(spoofedTreeHtml).not.toContain('Spoofed');
+
+    const spoofedTimeHtml = await (
+      await publicServer.fetch(new Request(`${origin}/time?era=Fake+Era+Text`))
+    ).text();
+    expect(spoofedTimeHtml).toContain('<title>Historical Snapshot | Alder Family Archive</title>');
+    expect(spoofedTimeHtml).toContain(`property="og:url" content="${origin}/time"`);
+    expect(spoofedTimeHtml).not.toContain('Fake');
+
+    // Soft-deleted entities never appear in OG metadata
+    const deletedPersonHtml = await (
+      await publicServer.fetch(new Request(`${origin}/person/${deletedAncestor.slug}`))
+    ).text();
+    expect(deletedPersonHtml).toContain('<title>Alder Family Archive</title>');
+    expect(deletedPersonHtml).not.toContain('Deleted Alder');
+
+    const evidenceHtml = await (
+      await publicServer.fetch(new Request(`${origin}/evidence?tab=sources`))
+    ).text();
+    expect(evidenceHtml).toContain('<title>Evidence Registry — Sources | Alder Family Archive</title>');
+    expect(evidenceHtml).toContain(`property="og:url" content="${origin}/evidence?tab=sources"`);
+    expect(evidenceHtml).toContain(`property="og:image" content="${origin}/og/evidence.png?tab=sources"`);
+
+    const placesHtml = await (await publicServer.fetch(new Request(`${origin}/places`))).text();
+    expect(placesHtml).toContain('<title>Places | Alder Family Archive</title>');
+    expect(placesHtml).toContain(`property="og:image" content="${origin}/og/places.png"`);
+
+    const kinshipHtml = await (
+      await publicServer.fetch(
+        new Request(`${origin}/kinship?from=${deceased.slug}&to=${martha.slug}&extra=ignore`)
+      )
+    ).text();
+    expect(kinshipHtml).toContain(
+      '<title>Arthur Alder &amp; Martha Alder — Kinship | Alder Family Archive</title>'
+    );
+    expect(kinshipHtml).toContain(
+      `property="og:url" content="${origin}/kinship?from=${deceased.slug}&amp;to=${martha.slug}"`
+    );
+    expect(kinshipHtml).not.toContain('extra=ignore');
+
+    const treeHtml = await (
+      await publicServer.fetch(new Request(`${origin}/tree?focus=${deceased.slug}&branch=alder`))
+    ).text();
+    expect(treeHtml).toContain('<title>Arthur Alder — Family Tree | Alder Family Archive</title>');
+    expect(treeHtml).toContain(
+      `property="og:url" content="${origin}/tree?focus=${deceased.slug}&amp;branch=alder"`
+    );
+    expect(treeHtml).toContain(
+      `property="og:image" content="${origin}/og/tree.png?focus=${deceased.slug}&amp;branch=alder"`
+    );
+
+    const mapHtml = await (
+      await publicServer.fetch(new Request(`${origin}/map?person=${deceased.slug}`))
+    ).text();
+    expect(mapHtml).toContain('<title>Arthur Alder — Migration Map | Alder Family Archive</title>');
+    expect(mapHtml).toContain(`property="og:url" content="${origin}/map?person=${deceased.slug}"`);
+    expect(mapHtml).toContain(`property="og:image" content="${origin}/og/map.png?person=${deceased.slug}"`);
+
+    // 2. Unmapped HTML route falls back to rewritten site-level OG tags with absolute og:image URL
+    const unmappedHtml = await (
+      await publicServer.fetch(new Request(`${origin}/some/unmapped/route?foo=bar`))
+    ).text();
+    expect(unmappedHtml).toContain('<title>Alder Family Archive</title>');
+    expect(unmappedHtml).toContain(`property="og:url" content="${origin}/some/unmapped/route"`);
+    expect(unmappedHtml).toContain(`property="og:image" content="${origin}/og/site.png"`);
+    expect(unmappedHtml).not.toContain('content="/og-default.png"');
+
+    // 3. Living-person redaction & name scrubbing across stories, recipes, kinship, tree, and map
+    const livingStoryHtml = await (
+      await publicServer.fetch(new Request(`${origin}/stories/jordan-modern-story`))
+    ).text();
+    expect(livingStoryHtml).toContain('<title>Alder Family Archive</title>');
+    expect(livingStoryHtml).not.toContain('Jordan');
+
+    const scrubbedStoryHtml = await (
+      await publicServer.fetch(new Request(`${origin}/stories/reunion-memories`))
+    ).text();
+    expect(scrubbedStoryHtml).toContain('Reunion Notes for Arthur Alder');
+    expect(scrubbedStoryHtml).not.toContain('Jordan Alder');
+
+    const livingRecipeHtml = await (
+      await publicServer.fetch(new Request(`${origin}/recipes/living-attributed-chili`))
+    ).text();
+    expect(livingRecipeHtml).toContain('<title>Family Recipes | Alder Family Archive</title>');
+    expect(livingRecipeHtml).not.toContain('Jordan');
+
+    const livingNamedRecipeHtml = await (
+      await publicServer.fetch(new Request(`${origin}/recipes/named-after-living`))
+    ).text();
+    expect(livingNamedRecipeHtml).toContain('<title>Family Recipes | Alder Family Archive</title>');
+    expect(livingNamedRecipeHtml).not.toContain('Jordan');
+
+    const livingKinshipHtml = await (
+      await publicServer.fetch(new Request(`${origin}/kinship?from=${deceased.slug}&to=${living.slug}`))
+    ).text();
+    expect(livingKinshipHtml).toContain('<title>Kinship Finder | Alder Family Archive</title>');
+    expect(livingKinshipHtml).toContain(`property="og:url" content="${origin}/kinship"`);
+    expect(livingKinshipHtml).not.toContain('Jordan');
+
+    const livingTreeHtml = await (
+      await publicServer.fetch(new Request(`${origin}/tree?focus=${living.slug}`))
+    ).text();
+    expect(livingTreeHtml).toContain('<title>Family Tree | Alder Family Archive</title>');
+    expect(livingTreeHtml).toContain(`property="og:url" content="${origin}/tree"`);
+    expect(livingTreeHtml).not.toContain('Jordan');
+
+    const livingMapHtml = await (
+      await publicServer.fetch(new Request(`${origin}/map?person=${living.slug}`))
+    ).text();
+    expect(livingMapHtml).toContain('<title>Migration Map | Alder Family Archive</title>');
+    expect(livingMapHtml).toContain(`property="og:url" content="${origin}/map"`);
+    expect(livingMapHtml).not.toContain('Jordan');
+
+    // 4. Dynamic 1200x630 PNG cards for all new endpoints and query states
+    for (const ogUrl of [
+      '/og/story/harbor-crossing.png',
+      '/og/recipe/cardamom-rolls.png',
+      '/og/time.png?year=1920',
+      '/og/evidence.png?tab=sources',
+      '/og/places.png',
+      `/og/kinship.png?from=${deceased.slug}&to=${martha.slug}`,
+      `/og/tree.png?focus=${deceased.slug}`,
+      `/og/map.png?person=${deceased.slug}`,
+    ]) {
+      const res = await publicServer.fetch(new Request(`${origin}${ogUrl}`));
+      expect(res.status).toBe(200);
+      expect(res.headers.get('content-type')).toBe('image/png');
+      const bytes = new Uint8Array(await res.arrayBuffer());
+      expect(hasPngMagicBytes(bytes)).toBe(true);
+      expect(readPngDimensions(bytes)).toEqual({ width: 1200, height: 630 });
+    }
+
+    // Recipe card embeds local cover photo vignette
+    const recipeSvg = capturedSvgs.find((s) => s.includes('Cardamom Farmhouse')) ?? '';
+    expect(recipeSvg).toContain('data:image/png;base64,');
+
+    // Living story, living-mention story, and living recipes never leak living names in PNG SVGs
+    const livingStoryPngRes = await publicServer.fetch(
+      new Request(`${origin}/og/story/jordan-modern-story.png`)
+    );
+    expect(livingStoryPngRes.status).toBe(200);
+    expect(capturedSvgs.at(-1)).not.toContain('Jordan');
+
+    const scrubbedStoryPngRes = await publicServer.fetch(
+      new Request(`${origin}/og/story/reunion-memories.png`)
+    );
+    expect(scrubbedStoryPngRes.status).toBe(200);
+    expect(capturedSvgs.at(-1)).not.toContain('Jordan Alder');
+
+    const livingRecipePngRes = await publicServer.fetch(
+      new Request(`${origin}/og/recipe/living-attributed-chili.png`)
+    );
+    expect(livingRecipePngRes.status).toBe(200);
+    expect(capturedSvgs.at(-1)).not.toContain('Jordan');
+    expect(capturedSvgs.at(-1)).not.toContain('data:image/png;base64,');
+
+    const livingNamedRecipePngRes = await publicServer.fetch(
+      new Request(`${origin}/og/recipe/named-after-living.png`)
+    );
+    expect(livingNamedRecipePngRes.status).toBe(200);
+    expect(capturedSvgs.at(-1)).not.toContain('Jordan');
+
+    // 5. Cache key normalization & bounded length: unrecognized query params & spoofed branch/era hit same cache key
+    const cacheKeysSeen: string[] = [];
+    const trackingBacking = new InMemoryOgImageCache();
+    const trackingCache: OgImageCache = {
+      async get(key, opts) {
+        cacheKeysSeen.push(key);
+        return trackingBacking.get(key, opts);
+      },
+      async put(key, bytes, opts) {
+        await trackingBacking.put(key, bytes, opts);
+      },
+    };
+    const cacheTestRes1 = await handleDynamicOgRequest({
+      pathname: '/og/kinship.png',
+      searchParams: new URLSearchParams(`from=${deceased.slug}&to=${martha.slug}&utm_source=abc`),
+      origin,
+      headOnly: false,
+      isSecure: true,
+      mode: 'public',
+      siteConfig,
+      repository: ports.repository,
+      ogImageCache: trackingCache,
+      ogImageRasterizer: {
+        async rasterizeSvgToPng() {
+          return TINY_PNG_BYTES;
+        },
+      },
+    });
+    const cacheTestRes2 = await handleDynamicOgRequest({
+      pathname: '/og/kinship.png',
+      searchParams: new URLSearchParams(`to=${martha.slug}&from=${deceased.slug}&noise=999`),
+      origin,
+      headOnly: false,
+      isSecure: true,
+      mode: 'public',
+      siteConfig,
+      repository: ports.repository,
+      ogImageCache: trackingCache,
+      ogImageRasterizer: {
+        async rasterizeSvgToPng() {
+          return TINY_PNG_BYTES;
+        },
+      },
+    });
+    expect(cacheTestRes1?.headers.get('x-kinloom-og-cache')).toBe('miss');
+    expect(cacheTestRes2?.headers.get('x-kinloom-og-cache')).toBe('hit');
+    expect(cacheKeysSeen[0]).toBe(cacheKeysSeen[1]);
+    expect((cacheKeysSeen[0] ?? '').length).toBeLessThan(100);
+
+    // Spoofed era/branch does not fork the cache key
+    const spoofedEraRes1 = await handleDynamicOgRequest({
+      pathname: '/og/time.png',
+      searchParams: new URLSearchParams('era=SpoofOne'),
+      origin,
+      headOnly: false,
+      isSecure: true,
+      mode: 'public',
+      siteConfig,
+      repository: ports.repository,
+      ogImageCache: trackingCache,
+      ogImageRasterizer: {
+        async rasterizeSvgToPng() {
+          return TINY_PNG_BYTES;
+        },
+      },
+    });
+    const spoofedEraRes2 = await handleDynamicOgRequest({
+      pathname: '/og/time.png',
+      searchParams: new URLSearchParams('era=SpoofTwo'),
+      origin,
+      headOnly: false,
+      isSecure: true,
+      mode: 'public',
+      siteConfig,
+      repository: ports.repository,
+      ogImageCache: trackingCache,
+      ogImageRasterizer: {
+        async rasterizeSvgToPng() {
+          return TINY_PNG_BYTES;
+        },
+      },
+    });
+    expect(spoofedEraRes1?.headers.get('x-kinloom-og-cache')).toBe('miss');
+    expect(spoofedEraRes2?.headers.get('x-kinloom-og-cache')).toBe('hit');
+
+    // 6. Recipe cover vignette falls back to vignette-free card when exceeding recommendedMaxBytes
+    const oversizedRecipePng = new Uint8Array(305 * 1024);
+    oversizedRecipePng.set(PNG_MAGIC, 0);
+    const recipeSvgs: string[] = [];
+    const recipeBudgetRes = await handleDynamicOgRequest({
+      pathname: '/og/recipe/cardamom-rolls.png',
+      origin,
+      headOnly: false,
+      isSecure: true,
+      mode: 'public',
+      siteConfig,
+      repository: ports.repository,
+      mediaStore: ports.mediaStore,
+      plugins: [recipesPlugin],
+      ports: { ...ports, plugins: [recipesPlugin] },
+      ogImageRasterizer: {
+        async rasterizeSvgToPng(svg) {
+          recipeSvgs.push(svg);
+          return svg.includes('<image ') ? oversizedRecipePng : TINY_PNG_BYTES;
+        },
+      },
+    });
+    expect(recipeBudgetRes?.status).toBe(200);
+    expect(recipeSvgs).toHaveLength(2);
+    expect(recipeSvgs[0]).toContain('<image ');
+    expect(recipeSvgs[1]).not.toContain('<image ');
+
+    // 7. Private mode fails closed for all new HTML routes and /og/*.png endpoints (even with valid unrelated ?og= key)
+    const privateSvgs: string[] = [];
+    const privateServer = createKinloomServer({
+      siteConfig,
+      ports: {
+        ...ports,
+        assetHandler: storyAssetHandler,
+        ogImageRasterizer: {
+          async rasterizeSvgToPng(svg) {
+            privateSvgs.push(svg);
+            return TINY_PNG_BYTES;
+          },
+        },
+        plugins: [recipesPlugin],
+      },
+      sessionSecret,
+      mode: 'private',
+    });
+
+    const privateTimeHtml = await (await privateServer.fetch(new Request(`${origin}/time?year=1920`))).text();
+    expect(privateTimeHtml).toContain('<title>Alder Family Archive</title>');
+    expect(privateTimeHtml).toContain(`property="og:url" content="${origin}/time"`);
+    expect(privateTimeHtml).toContain(`property="og:image" content="${origin}/og/site.png"`);
+    expect(privateTimeHtml).not.toContain('1920');
+
+    const treeKey = await signOgPreviewKey({ kind: 'tree' }, sessionSecret);
+    // Valid tree key renders generic tree card only and ignores ?focus= entity param
+    const keyedTreeRes = await privateServer.fetch(
+      new Request(`${origin}/og/tree.png?focus=${deceased.slug}&og=${treeKey}`)
+    );
+    expect(keyedTreeRes.status).toBe(200);
+    expect(privateSvgs.at(-1)).toContain('Family Tree');
+    expect(privateSvgs.at(-1)).not.toContain('Arthur Alder');
+
+    for (const gatedPath of [
+      '/og/story/harbor-crossing.png',
+      `/og/story/harbor-crossing.png?og=${treeKey}`,
+      '/og/recipe/cardamom-rolls.png',
+      `/og/recipe/cardamom-rolls.png?og=${treeKey}`,
+      '/og/time.png?year=1920',
+      `/og/time.png?year=1920&og=${treeKey}`,
+      '/og/evidence.png?tab=sources',
+      '/og/places.png',
+      `/og/kinship.png?from=${deceased.slug}&to=${martha.slug}`,
+      `/og/tree.png?focus=${deceased.slug}`,
+    ]) {
+      const res = await privateServer.fetch(new Request(`${origin}${gatedPath}`));
+      expect(res.status, gatedPath).toBe(403);
+      expect(res.headers.get('cache-control')).toBe(PRIVATE_OG_CACHE_CONTROL);
+    }
+  });
+
+  it('strips duplicate canonical/JSON-LD tags and emits single canonical link and XSS-safe route JSON-LD', async () => {
+    const siteConfig = makeDynamicOgSiteConfig();
+    const ports = createInMemoryServerPorts(siteConfig);
+    await seedArchive(ports);
+
+    const xssDeceased: RawPerson = {
+      id: 'per_xss_test',
+      slug: 'xss-test',
+      full_name: 'Clara </script><script>alert(1)</script> Alder',
+      given_name: 'Clara',
+      surname: 'Alder',
+      alt_names: [],
+      sex: 'F',
+      birth_edtf: '1850',
+      death_edtf: '1920',
+      is_living: false,
+      lineage_group: 'ancestor',
+      portrait_url: null,
+    };
+    const undated: RawPerson = {
+      id: 'per_undated_seo',
+      slug: 'undated-seo',
+      full_name: 'Zhang Wei',
+      given_name: 'Zhang',
+      surname: 'Wei',
+      alt_names: [],
+      sex: 'U',
+      birth_edtf: '',
+      death_edtf: '',
+      is_living: false,
+      lineage_group: 'extended',
+      portrait_url: null,
+    };
+    await ports.repository.commitAtomicMutations({
+      batch_id: null,
+      author: { author_id: 'seed', author_name: 'Seed', author_type: 'system_seed' },
+      nowIso: ports.clock.nowIso(),
+      operations: [
+        {
+          entity_type: 'person',
+          entity_id: xssDeceased.id,
+          slug: xssDeceased.slug,
+          action: 'create',
+          expected_parent_revision_id: null,
+          summary: 'Seed XSS deceased person',
+          has_primary_source: true,
+          before_json: null,
+          after_json: toEntityPayload(xssDeceased),
+        },
+        {
+          entity_type: 'person',
+          entity_id: undated.id,
+          slug: undated.slug,
+          action: 'create',
+          expected_parent_revision_id: null,
+          summary: 'Seed undated person',
+          has_primary_source: false,
+          before_json: null,
+          after_json: toEntityPayload(undated),
+        },
+      ],
+    });
+
+    const htmlWithExistingSeo = `<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <title>Old Title</title>
+    <link rel="icon" href="/favicon.ico" />
+    <link href="/no-rel.css" />
+    <link rel="canonical" href="https://stale.example.test/old" />
+    <script type="application/ld+json; charset=utf-8">{"@type":"WebSite","name":"Stale"}</script>
+    <script src="/theme-init.js"></script>
+  </head>
+  <body><div id="root"></div></body>
+</html>`;
+
+    const assetHandler: AssetHandler = {
+      async fetch(): Promise<Response> {
+        return new Response(htmlWithExistingSeo, {
+          status: 200,
+          headers: { 'content-type': 'text/html; charset=utf-8' },
+        });
+      },
+    };
+
+    const publicServer = createKinloomServer({
+      siteConfig,
+      ports: { ...ports, assetHandler },
+      sessionSecret,
+      mode: 'public',
+    });
+
+    const extractJsonLd = (html: string): Record<string, unknown> => {
+      const matches = [...html.matchAll(/<script type="application\/ld\+json">([^<]+)<\/script>/g)];
+      expect(matches).toHaveLength(1);
+      return JSON.parse(matches[0]?.[1] ?? '{}') as Record<string, unknown>;
+    };
+
+    // Deceased person with XSS payload in name
+    const xssRes = await publicServer.fetch(new Request(`${origin}/person/${xssDeceased.slug}`));
+    expect(xssRes.status).toBe(200);
+    const xssHtml = await xssRes.text();
+    expect(xssHtml.match(/<link rel="canonical"/g)).toHaveLength(1);
+    expect(xssHtml).toContain(`<link rel="canonical" href="${origin}/person/${xssDeceased.slug}" />`);
+    expect(xssHtml).not.toContain('stale.example.test');
+    expect(xssHtml).not.toContain('"Stale"');
+    expect(xssHtml).toContain('<script src="/theme-init.js"></script>');
+    expect(xssHtml).not.toContain('<script>alert(1)</script>');
+    const xssJsonLd = extractJsonLd(xssHtml);
+    expect(xssJsonLd['@type']).toBe('Person');
+    expect(xssJsonLd['name']).toBe('Clara </script><script>alert(1)</script> Alder');
+
+    // Living and undated people never produce Person JSON-LD
+    for (const hiddenSlug of [living.slug, undated.slug]) {
+      const hiddenHtml = await (
+        await publicServer.fetch(new Request(`${origin}/person/${hiddenSlug}`))
+      ).text();
+      expect(hiddenHtml.match(/<link rel="canonical"/g)).toHaveLength(1);
+      const hiddenLd = extractJsonLd(hiddenHtml);
+      expect(hiddenLd['@type']).toBe('WebSite');
+      expect(hiddenHtml).not.toContain('Jordan Alder');
+      expect(hiddenHtml).not.toContain('Zhang Wei');
+    }
+
+    // Place emits Place JSON-LD with coordinates
+    const placeHtml = await (
+      await publicServer.fetch(new Request(`${origin}/place/${harborPlace.slug}`))
+    ).text();
+    expect(placeHtml.match(/<link rel="canonical"/g)).toHaveLength(1);
+    const placeLd = extractJsonLd(placeHtml);
+    expect(placeLd['@type']).toBe('Place');
+    expect(placeLd['name']).toBe('Harbor, Ohio');
+    expect(placeLd['geo']).toEqual({ '@type': 'GeoCoordinates', latitude: 41.5, longitude: -81.7 });
+
+    // Private unauthenticated /person/:slug omits entity JSON-LD
+    const privateServer = createKinloomServer({
+      siteConfig,
+      ports: { ...ports, assetHandler },
+      sessionSecret,
+      mode: 'private',
+    });
+    const privateHtml = await (
+      await privateServer.fetch(new Request(`${origin}/person/${deceased.slug}`))
+    ).text();
+    expect(privateHtml.match(/<link rel="canonical"/g)).toHaveLength(1);
+    expect(privateHtml).not.toContain('application/ld+json');
+    expect(privateHtml).not.toContain('Arthur Alder');
+  });
+
+  it('rewrites /books HTML head to /og/books.png on public archives, redacts private /books, and emits SAMEORIGIN framing headers on inline book PDFs', async () => {
+    expect(parseOgHtmlRoute('/books')).toEqual({ kind: 'books' });
+    expect(parseOgHtmlRoute('/books/')).toEqual({ kind: 'books' });
+
+    const siteConfig = makeDynamicOgSiteConfig(true);
+    const ports = createInMemoryServerPorts(siteConfig);
+    const capturedSvgs: string[] = [];
+    const rasterizer: OgImageRasterizer = {
+      async rasterizeSvgToPng(svg) {
+        capturedSvgs.push(svg);
+        return TINY_PNG_BYTES;
+      },
+    };
+
+    const publicServer = createKinloomServer({
+      siteConfig,
+      ports: {
+        ...ports,
+        assetHandler: createStubAssetHandler(),
+        ogImageRasterizer: rasterizer,
+      },
+      sessionSecret,
+      mode: 'public',
+    });
+
+    const publicHtmlRes = await publicServer.fetch(new Request(`${origin}/books`));
+    expect(publicHtmlRes.status).toBe(200);
+    const publicHtml = await publicHtmlRes.text();
+    expect(publicHtml).toContain('<title>Family Book | Alder Family Archive</title>');
+    expect(publicHtml).toContain(`content="${origin}/og/books.png"`);
+
+    const booksPngRes = await publicServer.fetch(new Request(`${origin}/og/books.png`));
+    expect(booksPngRes.status).toBe(200);
+    expect(booksPngRes.headers.get('content-type')).toBe('image/png');
+    expect(capturedSvgs.some((svg) => svg.includes('Family Book'))).toBe(true);
+
+    const booksSvgRes = await publicServer.fetch(new Request(`${origin}/og/books.svg`));
+    expect(booksSvgRes.status).toBe(301);
+    expect(booksSvgRes.headers.get('location')).toBe('/og/books.png');
+
+    const privateServer = createKinloomServer({
+      siteConfig,
+      ports: {
+        ...ports,
+        assetHandler: createStubAssetHandler(),
+        ogImageRasterizer: rasterizer,
+      },
+      sessionSecret,
+      mode: 'private',
+    });
+
+    const privateHtmlRes = await privateServer.fetch(new Request(`${origin}/books`));
+    expect(privateHtmlRes.status).toBe(200);
+    const privateHtml = await privateHtmlRes.text();
+    expect(privateHtml).toContain('<title>Alder Family Archive</title>');
+    expect(privateHtml).toContain(`content="${origin}/og/site.png"`);
+    expect(privateHtml).not.toContain('/og/books.png');
+
+    const privatePngRes = await privateServer.fetch(new Request(`${origin}/og/books.png`));
+    expect(privatePngRes.status).toBe(403);
+
+    const privateSvgRes = await privateServer.fetch(new Request(`${origin}/og/books.svg`));
+    expect(privateSvgRes.status).toBe(404);
+
+    // Inline book PDF responses opting in via PDF_MEDIA_CONTENT_SECURITY_POLICY permit SAMEORIGIN framing for BookPdfReaderModal's <iframe>
+    const inlinePdfRes = applySecurityHeaders(
+      new Response(new Uint8Array([0x25, 0x50, 0x44, 0x46]), {
+        status: 200,
+        headers: {
+          'content-type': 'application/pdf',
+          'content-disposition': 'inline; filename="alder-book.pdf"',
+          'content-security-policy': PDF_MEDIA_CONTENT_SECURITY_POLICY,
+        },
+      }),
+      { isSecure: true }
+    );
+    expect(inlinePdfRes.headers.get('x-frame-options')).toBe('SAMEORIGIN');
+    expect(inlinePdfRes.headers.get('content-security-policy')).toContain("frame-ancestors 'self'");
+
+    const attachmentPdfRes = applySecurityHeaders(
+      new Response(new Uint8Array([0x25, 0x50, 0x44, 0x46]), {
+        status: 200,
+        headers: {
+          'content-type': 'application/pdf',
+          'content-disposition': 'attachment; filename="alder-book.pdf"',
+          'content-security-policy': PDF_MEDIA_CONTENT_SECURITY_POLICY,
+        },
+      }),
+      { isSecure: true }
+    );
+    expect(attachmentPdfRes.headers.get('x-frame-options')).toBe('DENY');
   });
 });

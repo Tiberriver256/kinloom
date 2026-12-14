@@ -1,10 +1,13 @@
 import {
   type ArchiveRepository,
   type Clock,
+  type EntitySlugLookupKey,
+  entitySlugLookupCompositeKey,
   type KinloomServerPluginReadonlySettingsContext,
   type PluginSettingScalarValue,
   type PluginSettingsSchema,
   parseEntityPayload,
+  type StoredEntityRow,
 } from '@kinloom/core';
 import { KinloomHttpError } from '../errors.js';
 import { jsonResponse } from '../http/httpPrimitives.js';
@@ -176,11 +179,26 @@ interface ParsedNarrativeRef {
   readonly id: string;
   readonly slug?: string;
   readonly title: string;
+  readonly subject_person_id?: string | undefined;
   readonly person_ids?: readonly string[];
 }
 
 function isLivingPersonEntity(person: ParsedPersonRef, livingIds: ReadonlySet<string>): boolean {
   return livingIds.has(person.id) || person.is_living === true || person.full_name.trim() === 'Living';
+}
+
+function isNarrativeLinkedToLiving(
+  narrative: {
+    readonly subject_person_id?: string | undefined;
+    readonly person_ids?: readonly string[] | undefined;
+  },
+  livingIds: ReadonlySet<string>
+): boolean {
+  if (narrative.subject_person_id !== undefined && livingIds.has(narrative.subject_person_id)) {
+    return true;
+  }
+  const linkedPeople = narrative.person_ids ?? [];
+  return linkedPeople.some((personId) => livingIds.has(personId));
 }
 
 async function buildSafeEntityCatalog(repository: ArchiveRepository): Promise<SafeArchiveEntityCatalog> {
@@ -239,8 +257,7 @@ async function buildSafeEntityCatalog(repository: ArchiveRepository): Promise<Sa
 
   const publicNarrativesByKey = new Map<string, SafeEntityInfo>();
   for (const narrative of parsedNarratives) {
-    const linkedPeople = narrative.person_ids ?? [];
-    if (linkedPeople.some((personId) => allLivingIds.has(personId))) {
+    if (isNarrativeLinkedToLiving(narrative, allLivingIds)) {
       continue;
     }
     const slug = narrative.slug || narrative.id;
@@ -299,8 +316,7 @@ async function resolveSafeSingleEntity(
     }
 
     const narrative = parseEntityPayload('narrative', row.data);
-    const linkedPeople = narrative.person_ids ?? [];
-    if (livingIds && linkedPeople.some((personId) => livingIds.has(personId))) {
+    if (livingIds && isNarrativeLinkedToLiving(narrative, livingIds)) {
       return null;
     }
     const slug = narrative.slug || narrative.id;
@@ -401,6 +417,199 @@ function resolveStore(
   return explicitStore ?? ports?.pageVisitStatsStore ?? fallbackStore;
 }
 
+const EMPTY_LIVING_PERSON_IDS: ReadonlySet<string> = new Set<string>();
+const FALLBACK_SLUG_LOOKUP_CONCURRENCY = 8;
+
+function normalizeHeadRevisionId(rawHeadRevisionId: unknown): number {
+  const headRevisionId = Number(rawHeadRevisionId);
+  return Number.isSafeInteger(headRevisionId) && headRevisionId >= 0 ? headRevisionId : 0;
+}
+
+function extractTopRowSlugKey(row: PageVisitTopRow): string {
+  return row.entity_slug ?? row.route_key.split('/').filter(Boolean)[1] ?? '';
+}
+
+function collectTopRowSlugLookupKeys(
+  rowGroups: readonly (readonly PageVisitTopRow[])[]
+): EntitySlugLookupKey[] {
+  const seen = new Set<string>();
+  const keys: EntitySlugLookupKey[] = [];
+  for (const rows of rowGroups) {
+    for (const row of rows) {
+      if (row.entity_kind === 'route') {
+        continue;
+      }
+      const slugKey = extractTopRowSlugKey(row);
+      if (!slugKey) {
+        continue;
+      }
+      const composite = entitySlugLookupCompositeKey(row.entity_kind, slugKey);
+      if (seen.has(composite)) {
+        continue;
+      }
+      seen.add(composite);
+      keys.push({ entityType: row.entity_kind, slugOrId: slugKey });
+    }
+  }
+  return keys;
+}
+
+async function fetchSlugsWithBoundedConcurrency(
+  getEntityBySlug: NonNullable<ArchiveRepository['getEntityBySlug']>,
+  keys: readonly EntitySlugLookupKey[],
+  concurrency: number
+): Promise<Map<string, StoredEntityRow | null>> {
+  const result = new Map<string, StoredEntityRow | null>();
+  if (keys.length === 0) {
+    return result;
+  }
+  let nextIndex = 0;
+  const workerCount = Math.min(concurrency, keys.length);
+  const workers = Array.from({ length: workerCount }, async () => {
+    while (nextIndex < keys.length) {
+      const currentIndex = nextIndex;
+      nextIndex += 1;
+      const key = keys[currentIndex];
+      if (!key) {
+        continue;
+      }
+      const row = await getEntityBySlug(key.entityType, key.slugOrId);
+      result.set(entitySlugLookupCompositeKey(key.entityType, key.slugOrId), row);
+    }
+  });
+  await Promise.all(workers);
+  return result;
+}
+
+function buildSafeCatalogFromBatchRows(
+  keys: readonly EntitySlugLookupKey[],
+  rowsByKey: ReadonlyMap<string, StoredEntityRow | null>,
+  livingIds: ReadonlySet<string>,
+  headRevisionId: number
+): SafeArchiveEntityCatalog {
+  const effectiveLivingIds = new Set<string>(livingIds);
+  const deceasedPeopleByKey = new Map<string, SafeEntityInfo>();
+  const placesByKey = new Map<string, SafeEntityInfo>();
+  const publicNarrativesByKey = new Map<string, SafeEntityInfo>();
+  const narrativeCandidates: Array<{ readonly key: EntitySlugLookupKey; readonly row: StoredEntityRow }> = [];
+
+  for (const key of keys) {
+    const composite = entitySlugLookupCompositeKey(key.entityType, key.slugOrId);
+    const row = rowsByKey.get(composite);
+    if (!row || row.deleted_at !== null) {
+      continue;
+    }
+
+    if (key.entityType === 'person') {
+      const person = parseEntityPayload('person', row.data);
+      if (isLivingPersonEntity(person, effectiveLivingIds)) {
+        effectiveLivingIds.add(person.id);
+        continue;
+      }
+      const info: SafeEntityInfo = {
+        id: person.id,
+        slug: person.slug,
+        title: person.full_name.trim() || person.slug,
+      };
+      deceasedPeopleByKey.set(key.slugOrId, info);
+      deceasedPeopleByKey.set(person.slug, info);
+      deceasedPeopleByKey.set(person.id, info);
+      continue;
+    }
+
+    if (key.entityType === 'place') {
+      const place = parseEntityPayload('place', row.data);
+      const info: SafeEntityInfo = {
+        id: place.id,
+        slug: place.slug,
+        title: (place.full_name || place.name).trim() || place.slug,
+      };
+      placesByKey.set(key.slugOrId, info);
+      placesByKey.set(place.slug, info);
+      placesByKey.set(place.id, info);
+      continue;
+    }
+
+    narrativeCandidates.push({ key, row });
+  }
+
+  for (const { key, row } of narrativeCandidates) {
+    const narrative = parseEntityPayload('narrative', row.data);
+    if (isNarrativeLinkedToLiving(narrative, effectiveLivingIds)) {
+      continue;
+    }
+    const slug = narrative.slug || narrative.id;
+    const info: SafeEntityInfo = {
+      id: narrative.id,
+      slug,
+      title: narrative.title.trim() || slug,
+    };
+    publicNarrativesByKey.set(key.slugOrId, info);
+    publicNarrativesByKey.set(slug, info);
+    publicNarrativesByKey.set(narrative.id, info);
+  }
+
+  return {
+    headRevisionId,
+    deceasedPeopleByKey,
+    placesByKey,
+    publicNarrativesByKey,
+  };
+}
+
+/**
+ * Resolves only the entity slugs needed for `GET /api/admin/observability/stats` and applies
+ * living-person privacy redaction (excluding soft-deleted rows, living people, and narratives
+ * linked to living people). Falls back to bounded parallel `getEntityBySlug` calls when
+ * `getEntitiesBySlugsBatch` is absent, and to `buildSafeEntityCatalog` only when neither
+ * targeted method exists.
+ */
+async function resolveSafeEntityCatalogForTopRows(
+  repository: ArchiveRepository,
+  lookupKeys: readonly EntitySlugLookupKey[],
+  headRevisionId: number
+): Promise<SafeArchiveEntityCatalog> {
+  if (lookupKeys.length === 0) {
+    return {
+      headRevisionId,
+      deceasedPeopleByKey: new Map(),
+      placesByKey: new Map(),
+      publicNarrativesByKey: new Map(),
+    };
+  }
+
+  const needsLivingIds = lookupKeys.some(
+    (key) => key.entityType === 'person' || key.entityType === 'narrative'
+  );
+
+  if (typeof repository.getEntitiesBySlugsBatch === 'function') {
+    const [rowsByKey, livingIds] = needsLivingIds
+      ? await Promise.all([repository.getEntitiesBySlugsBatch(lookupKeys), repository.getLivingPersonIds()])
+      : [await repository.getEntitiesBySlugsBatch(lookupKeys), EMPTY_LIVING_PERSON_IDS];
+    return buildSafeCatalogFromBatchRows(lookupKeys, rowsByKey, livingIds, headRevisionId);
+  }
+
+  if (typeof repository.getEntityBySlug === 'function') {
+    const getEntityBySlug = repository.getEntityBySlug.bind(repository);
+    const [rowsByKey, livingIds] = needsLivingIds
+      ? await Promise.all([
+          fetchSlugsWithBoundedConcurrency(getEntityBySlug, lookupKeys, FALLBACK_SLUG_LOOKUP_CONCURRENCY),
+          repository.getLivingPersonIds(),
+        ])
+      : [
+          await fetchSlugsWithBoundedConcurrency(
+            getEntityBySlug,
+            lookupKeys,
+            FALLBACK_SLUG_LOOKUP_CONCURRENCY
+          ),
+          EMPTY_LIVING_PERSON_IDS,
+        ];
+    return buildSafeCatalogFromBatchRows(lookupKeys, rowsByKey, livingIds, headRevisionId);
+  }
+
+  return buildSafeEntityCatalog(repository);
+}
+
 function resolveTopRowToSafeEntry(
   row: PageVisitTopRow,
   catalog: SafeArchiveEntityCatalog
@@ -414,7 +623,7 @@ function resolveTopRowToSafeEntry(
       views: row.views,
     };
   }
-  const slugKey = row.entity_slug ?? row.route_key.split('/').filter(Boolean)[1] ?? '';
+  const slugKey = extractTopRowSlugKey(row);
   if (!slugKey) {
     return null;
   }
@@ -678,7 +887,7 @@ export function createPageVisitStatsPlugin(options: PageVisitStatsPluginOptions 
           const fetchOverprovision = 20;
 
           const [
-            catalog,
+            rawHeadRevisionId,
             views7d,
             views30d,
             viewsAllTime,
@@ -689,7 +898,7 @@ export function createPageVisitStatsPlugin(options: PageVisitStatsPluginOptions 
             rawTopNarratives,
             cacheTotals,
           ] = await Promise.all([
-            buildSafeEntityCatalog(serverPorts.repository),
+            serverPorts.repository.getHeadRevisionId(),
             store.getTotalViews({ sinceDayUtc: since7d }),
             store.getTotalViews({ sinceDayUtc: since30d }),
             store.getTotalViews(),
@@ -714,6 +923,18 @@ export function createPageVisitStatsPlugin(options: PageVisitStatsPluginOptions 
               ? store.getCacheTotals({ sinceDayUtc: windowSince })
               : Promise.resolve({ hits: 0, misses: 0, not_modified: 0 }),
           ]);
+
+          const lookupKeys = collectTopRowSlugLookupKeys([
+            rawTopAll,
+            rawTopPeople,
+            rawTopPlaces,
+            rawTopNarratives,
+          ]);
+          const catalog = await resolveSafeEntityCatalogForTopRows(
+            serverPorts.repository,
+            lookupKeys,
+            normalizeHeadRevisionId(rawHeadRevisionId)
+          );
 
           const mapSafeList = (rows: readonly PageVisitTopRow[], maxItems: number): TopVisitedPage[] => {
             const out: TopVisitedPage[] = [];

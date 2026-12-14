@@ -100,7 +100,11 @@ describe('createOpenFinancePlugin default-off and public/admin UI', () => {
         <KinloomApp siteConfig={siteConfig} initialBundle={emptyBundle} initialEntries={['/support']} />
       );
     });
-    await flushUi();
+    for (let i = 0; i < 40 && !supportContainer.textContent?.includes('Page Not Found'); i += 1) {
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      });
+    }
     expect(supportContainer.querySelector('[data-testid="open-finance-support-page"]')).toBeNull();
     expect(supportContainer.textContent).toContain('Page Not Found');
 
@@ -548,6 +552,9 @@ describe('createOpenFinancePlugin default-off and public/admin UI', () => {
     expect(container.querySelector('[data-testid="open-finance-error"]')?.textContent).toContain(
       'Network offline'
     );
+    expect(container.querySelector('[data-testid="open-finance-error"] button')?.textContent).toBe(
+      'Try again'
+    );
 
     await act(async () => {
       root.unmount();
@@ -619,7 +626,9 @@ describe('createOpenFinancePlugin default-off and public/admin UI', () => {
       );
     });
     await flushUi();
-    expect(adminContainer.textContent).toContain('Server open-finance endpoints are not registered');
+    expect(adminContainer.textContent).toContain(
+      'Live editing for Open Finance is not turned on for this archive yet.'
+    );
 
     // Toggle funding goal on, edit switches, add & remove cost items and platforms
     const checkboxes = Array.from(

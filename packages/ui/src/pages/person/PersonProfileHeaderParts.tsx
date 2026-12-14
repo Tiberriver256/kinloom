@@ -1,6 +1,6 @@
 import type { Person, PersonCompletenessSummary, Place, Pronunciation, ResidenceSpan } from '@kinloom/core';
 import type React from 'react';
-import { useEffect, useId, useState } from 'react';
+import { useId, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { PersonPortrait } from '../../components/Atoms.js';
 import { PronunciationBadge } from '../../components/PronunciationBadge.js';
@@ -10,18 +10,6 @@ import { cx } from '../../lib/cx.js';
 import { KINLOOM_VOCABULARY } from '../../lib/vocabulary.js';
 import personStyles from '../PersonPage.module.css';
 import type { ImmediateFamilyEntry, ImmediateFamilySummary } from './personViewModel.js';
-
-const COMPACT_HEADER_MEDIA_QUERY = '(max-width: 768px)';
-
-function isCompactHeaderViewport(): boolean {
-  if (typeof window === 'undefined') {
-    return false;
-  }
-  if (typeof window.matchMedia === 'function') {
-    return window.matchMedia(COMPACT_HEADER_MEDIA_QUERY).matches;
-  }
-  return window.innerWidth <= 768;
-}
 
 function formatCompactYearRange(birthEdtf?: string | null, deathEdtf?: string | null): string {
   const b = birthEdtf?.match(/\d{4}/)?.[0] ?? '?';
@@ -475,30 +463,12 @@ export const PersonHeaderFamilyResidenceDisclosure: React.FC<{
   const summaryText = formatFamilyResidenceSummary(relativeCount, placeCount);
   const disclosurePanelId = useId();
 
-  const [isCompactViewport, setIsCompactViewport] = useState<boolean>(() => isCompactHeaderViewport());
   const [toggleState, setToggleState] = useState<{
     readonly personId: string;
-    readonly expanded: boolean | null;
-  }>({ personId: person.id, expanded: null });
+    readonly expanded: boolean;
+  }>({ personId: person.id, expanded: false });
 
-  useEffect(() => {
-    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
-      return;
-    }
-    const mql = window.matchMedia(COMPACT_HEADER_MEDIA_QUERY);
-    const handleChange = (event: MediaQueryListEvent) => {
-      setIsCompactViewport(event.matches);
-    };
-    mql.addEventListener('change', handleChange);
-    return () => {
-      mql.removeEventListener('change', handleChange);
-    };
-  }, []);
-
-  const isExpanded =
-    toggleState.personId === person.id && toggleState.expanded !== null
-      ? toggleState.expanded
-      : !isCompactViewport;
+  const isExpanded = toggleState.personId === person.id ? toggleState.expanded : false;
 
   return (
     <div className={cx(personStyles, 'person-family-disclosure')}>

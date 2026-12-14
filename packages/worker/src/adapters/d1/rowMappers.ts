@@ -131,6 +131,7 @@ export interface RawDbUserRow {
   added_at: string;
   last_login_at: string | null;
   calendar_token_nonce?: number | undefined;
+  podcast_token_nonce?: number | undefined;
 }
 
 export interface RawDbInviteRow {
@@ -431,6 +432,11 @@ export function parseDbUserRow(raw: unknown): RawDbUserRow {
   const rawNonce = raw['calendar_token_nonce'];
   const calendarTokenNonce =
     typeof rawNonce === 'number' && Number.isInteger(rawNonce) && rawNonce >= 1 ? rawNonce : undefined;
+  const rawPodcastNonce = raw['podcast_token_nonce'];
+  const podcastTokenNonce =
+    typeof rawPodcastNonce === 'number' && Number.isInteger(rawPodcastNonce) && rawPodcastNonce >= 1
+      ? rawPodcastNonce
+      : undefined;
   return {
     email: expectString(raw, 'email'),
     display_name: expectString(raw, 'display_name'),
@@ -439,6 +445,7 @@ export function parseDbUserRow(raw: unknown): RawDbUserRow {
     added_at: expectString(raw, 'added_at'),
     last_login_at: expectNullableString(raw, 'last_login_at'),
     ...(calendarTokenNonce !== undefined ? { calendar_token_nonce: calendarTokenNonce } : {}),
+    ...(podcastTokenNonce !== undefined ? { podcast_token_nonce: podcastTokenNonce } : {}),
   };
 }
 
@@ -674,6 +681,7 @@ export function mapUserRow(row: RawDbUserRow): UserRecord {
     added_at: row.added_at,
     last_login_at: row.last_login_at,
     ...(row.calendar_token_nonce !== undefined ? { calendar_token_nonce: row.calendar_token_nonce } : {}),
+    ...(row.podcast_token_nonce !== undefined ? { podcast_token_nonce: row.podcast_token_nonce } : {}),
   };
 }
 

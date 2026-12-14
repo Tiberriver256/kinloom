@@ -4,53 +4,55 @@ import { useArchiveData } from '../../context/ArchiveDataContext.js';
 import { useDocumentTitle } from '../../hooks/useDocumentTitle.js';
 import { cx, joinClasses } from '../../lib/cx.js';
 import { KinloomFooter, KinloomMark } from '../KinloomFooter.js';
-import { AuthSignInFlow, type AuthSignInFlowProps } from './AuthSignInFlow.js';
+import { AuthSignInFlow } from './AuthSignInFlow.js';
 import { type AuthUrlError, consumeAuthErrorFromWindow, getCleanNextPath } from './authErrorCopy.js';
 import {
   buildGuestPreviewUrl,
   defaultStartGuestPreview,
   deriveGateDisplayState,
   dismissInviteBannerForGuestPreview,
-  EXPIRED_INVITE_MESSAGE,
+  type GateDestinationPreviewDisplay,
   resolveInviteRouteContext,
   useInvitePreview,
 } from './privateArchiveGateHelpers.js';
 import wikiAuthStyles from './WikiAuth.module.css';
 import wikiChromeStyles from './WikiChrome.module.css';
+import wikiPanelStyles from './WikiPanels.module.css';
 
 export interface PrivateArchiveGateProps {
   onNavigateToInvite?: (invitePath: string) => void;
   inviteToken?: string | undefined;
   inviteNextPath?: string | undefined;
   onStartGuestPreview?: ((guestPreviewUrl: string) => void) | undefined;
-  onVerifyOtpCode?: AuthSignInFlowProps['onVerifyOtpCode'];
 }
 
 interface PrivateArchiveGateBodyProps {
   inviteLoading: boolean;
   leadCopy: string;
+  destinationPreview: GateDestinationPreviewDisplay | null;
   urlError: AuthUrlError | null;
   isActiveInvite: boolean;
+  hasAnySignInProvider: boolean;
   resolvedInviteToken: string | null;
   resolvedNextPath: string | undefined;
   guestButtonLabel: string;
   guestCaption: string;
   onNavigateToInvite?: ((invitePath: string) => void) | undefined;
-  onVerifyOtpCode?: AuthSignInFlowProps['onVerifyOtpCode'];
   onGuestPreview: (token: string) => void;
 }
 
 const PrivateArchiveGateBody: React.FC<PrivateArchiveGateBodyProps> = ({
   inviteLoading,
   leadCopy,
+  destinationPreview,
   urlError,
   isActiveInvite,
+  hasAnySignInProvider,
   resolvedInviteToken,
   resolvedNextPath,
   guestButtonLabel,
   guestCaption,
   onNavigateToInvite,
-  onVerifyOtpCode,
   onGuestPreview,
 }) => {
   if (inviteLoading) {
@@ -64,7 +66,19 @@ const PrivateArchiveGateBody: React.FC<PrivateArchiveGateBodyProps> = ({
   if (isActiveInvite && resolvedInviteToken) {
     return (
       <>
-        <p className={cx(wikiAuthStyles, 'private-archive-gate-note')}>{leadCopy}</p>
+        {destinationPreview ? (
+          <div className={cx(wikiAuthStyles, 'private-archive-gate-preview')}>
+            <p className={cx(wikiAuthStyles, 'private-archive-gate-preview-kind')}>
+              {destinationPreview.kindLabel}
+            </p>
+            <h2 className={cx(wikiAuthStyles, 'private-archive-gate-preview-title')}>
+              {destinationPreview.title}
+            </h2>
+            <p className={cx(wikiAuthStyles, 'private-archive-gate-preview-note')}>{leadCopy}</p>
+          </div>
+        ) : (
+          <p className={cx(wikiAuthStyles, 'private-archive-gate-note')}>{leadCopy}</p>
+        )}
 
         <div className={cx(wikiAuthStyles, 'private-archive-gate-guest-primary')}>
           <button
@@ -80,24 +94,40 @@ const PrivateArchiveGateBody: React.FC<PrivateArchiveGateBodyProps> = ({
           <p className={cx(wikiAuthStyles, 'private-archive-gate-guest-caption')}>{guestCaption}</p>
         </div>
 
-        <div className={cx(wikiAuthStyles, 'private-archive-gate-signin-divider')} role="separator">
-          <span>Have a family account?</span>
-        </div>
+        {hasAnySignInProvider ? (
+          <>
+            <div className={cx(wikiAuthStyles, 'private-archive-gate-signin-divider')} role="separator">
+              <span>Have a family account?</span>
+            </div>
 
-        <div className={cx(wikiAuthStyles, 'private-archive-gate-signin-secondary')}>
-          <h2 className={cx(wikiAuthStyles, 'private-archive-gate-signin-heading')}>
-            Sign in for permanent access and editing.
-          </h2>
-          <AuthSignInFlow
-            initialUrlError={urlError}
-            inviteToken={resolvedInviteToken}
-            nextPath={resolvedNextPath}
-            showInviteHelper={false}
-            submitButtonVariant="secondary"
-            onNavigateToInvite={onNavigateToInvite}
-            onVerifyOtpCode={onVerifyOtpCode}
-          />
-        </div>
+            <div className={cx(wikiAuthStyles, 'private-archive-gate-signin-secondary')}>
+              <h2 className={cx(wikiAuthStyles, 'private-archive-gate-signin-heading')}>
+                Sign in for permanent access and editing.
+              </h2>
+              <AuthSignInFlow
+                initialUrlError={urlError}
+                inviteToken={resolvedInviteToken}
+                nextPath={resolvedNextPath}
+                showInviteHelper={false}
+                submitButtonVariant="secondary"
+                onNavigateToInvite={onNavigateToInvite}
+              />
+            </div>
+          </>
+        ) : (
+          urlError && (
+            <div className={cx(wikiAuthStyles, 'private-archive-gate-signin-secondary')}>
+              <AuthSignInFlow
+                initialUrlError={urlError}
+                inviteToken={resolvedInviteToken}
+                nextPath={resolvedNextPath}
+                showInviteHelper={false}
+                submitButtonVariant="secondary"
+                onNavigateToInvite={onNavigateToInvite}
+              />
+            </div>
+          )
+        )}
       </>
     );
   }
@@ -112,7 +142,6 @@ const PrivateArchiveGateBody: React.FC<PrivateArchiveGateBodyProps> = ({
         nextPath={resolvedNextPath}
         showInviteHelper={true}
         onNavigateToInvite={onNavigateToInvite}
-        onVerifyOtpCode={onVerifyOtpCode}
       />
     </>
   );
@@ -128,12 +157,15 @@ export const PrivateArchiveGate: React.FC<PrivateArchiveGateProps> = ({
   inviteToken,
   inviteNextPath,
   onStartGuestPreview = defaultStartGuestPreview,
-  onVerifyOtpCode,
 }) => {
   const { siteConfig, authProviders, dataSource } = useArchiveData();
   const [urlError, setUrlError] = useState<AuthUrlError | null>(null);
   const { resolvedInviteToken, resolvedNextPath } = resolveInviteRouteContext(inviteToken, inviteNextPath);
-  const { invitePreview, inviteLoading } = useInvitePreview(resolvedInviteToken, dataSource);
+  const { invitePreview, invitePreviewError, inviteLoading, retryInvitePreview } = useInvitePreview(
+    resolvedInviteToken,
+    dataSource,
+    resolvedNextPath
+  );
 
   useEffect(() => {
     const consumed = consumeAuthErrorFromWindow();
@@ -142,14 +174,18 @@ export const PrivateArchiveGate: React.FC<PrivateArchiveGateProps> = ({
     }
   }, []);
 
+  const canSignInWithGoogle = Boolean(authProviders.google && dataSource.getGoogleSignInUrl?.('/'));
+  const hasAnySignInProvider = Boolean(authProviders.magicLink || canSignInWithGoogle);
+
   const display = deriveGateDisplayState({
     resolvedInviteToken,
     inviteLoading,
     invitePreview,
+    invitePreviewError,
     siteTitle: siteConfig.site.title,
     resolvedNextPath,
     fallbackNextPath: getCleanNextPath(),
-    canSignInWithGoogle: Boolean(authProviders.google && dataSource.getGoogleSignInUrl?.('/')),
+    canSignInWithGoogle,
     hasMagicLink: authProviders.magicLink,
   });
 
@@ -182,31 +218,62 @@ export const PrivateArchiveGate: React.FC<PrivateArchiveGateProps> = ({
             {display.headingText}
           </h1>
 
+          {display.inviterBadgeText && (
+            <div className={cx(wikiAuthStyles, 'private-archive-gate-inviter-row')}>
+              <span className={cx(wikiAuthStyles, 'private-archive-gate-inviter-badge')}>
+                {display.inviterBadgeText}
+              </span>
+            </div>
+          )}
+
           {siteConfig.site.description && (
             <p className={cx(wikiAuthStyles, 'private-archive-gate-desc')}>{siteConfig.site.description}</p>
           )}
 
-          {display.isExpiredInvite && (
+          {display.inviteNotice && (
             <div
-              className={cx(wikiAuthStyles, 'private-archive-gate-expired-notice')}
-              role="status"
-              aria-live="polite"
+              className={joinClasses(
+                cx(wikiPanelStyles, `wiki-status-banner is-${display.inviteNotice.feedback.tone}`),
+                cx(wikiAuthStyles, 'wiki-auth-feedback')
+              )}
+              role={display.inviteNotice.feedback.tone === 'info' ? 'status' : 'alert'}
+              aria-live={display.inviteNotice.feedback.tone === 'info' ? 'polite' : 'assertive'}
             >
-              <p>{EXPIRED_INVITE_MESSAGE}</p>
+              <p className={cx(wikiAuthStyles, 'wiki-auth-feedback-title')}>
+                <strong>{display.inviteNotice.feedback.title}</strong>
+              </p>
+              <p>{display.inviteNotice.feedback.detail}</p>
+              {display.inviteNotice.feedback.hint && (
+                <p className={cx(wikiAuthStyles, 'wiki-auth-feedback-hint')}>
+                  {display.inviteNotice.feedback.hint}
+                </p>
+              )}
+              {display.inviteNotice.canRetry && (
+                <div className={cx(wikiAuthStyles, 'wiki-auth-feedback-actions')}>
+                  <button
+                    type="button"
+                    className={cx(wikiChromeStyles, 'wiki-btn-secondary')}
+                    onClick={retryInvitePreview}
+                  >
+                    Try Again
+                  </button>
+                </div>
+              )}
             </div>
           )}
 
           <PrivateArchiveGateBody
             inviteLoading={inviteLoading}
             leadCopy={display.leadCopy}
+            destinationPreview={display.destinationPreview}
             urlError={urlError}
             isActiveInvite={display.isActiveInvite}
+            hasAnySignInProvider={hasAnySignInProvider}
             resolvedInviteToken={resolvedInviteToken}
             resolvedNextPath={resolvedNextPath}
             guestButtonLabel={display.guestButtonLabel}
             guestCaption={display.guestCaption}
             onNavigateToInvite={onNavigateToInvite}
-            onVerifyOtpCode={onVerifyOtpCode}
             onGuestPreview={handleGuestPreview}
           />
         </section>

@@ -2,9 +2,11 @@ import type { EntityPayload, EntityType } from '@kinloom/core';
 import type React from 'react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useArchiveData } from '../../context/ArchiveDataContext.js';
+import { useOptionalOnboarding } from '../../context/OnboardingContext.js';
 import { focusPrimaryDialogInput, useDialogFocusTrap } from '../../hooks/useDialogFocusTrap.js';
 import { useManagedTimeout } from '../../hooks/useTransientFlag.js';
 import { cx } from '../../lib/cx.js';
+import { focusFirstInvalidControl } from '../../lib/formValidation.js';
 import { useKinloomPlugins } from '../../plugins/PluginContext.js';
 import overlayStyles from '../../styles/Overlays.module.css';
 import {
@@ -60,16 +62,6 @@ export const CreateEntityModal: React.FC<CreateEntityModalProps> = (props) => {
   return <CreateEntityModalContent key={resetKey} {...props} />;
 };
 
-function focusFirstInvalidControl(dialogEl: HTMLDialogElement | null): void {
-  const firstInvalid = dialogEl?.querySelector<HTMLElement>('[aria-invalid="true"]');
-  if (firstInvalid) {
-    if (typeof firstInvalid.scrollIntoView === 'function') {
-      firstInvalid.scrollIntoView({ block: 'center', behavior: 'smooth' });
-    }
-    firstInvalid.focus();
-  }
-}
-
 const CreateEntityModalContent: React.FC<CreateEntityModalProps> = ({
   defaultKind = 'person',
   defaultPersonId,
@@ -78,6 +70,7 @@ const CreateEntityModalContent: React.FC<CreateEntityModalProps> = ({
   onCreated,
 }) => {
   const { dataSource, bundle, reloadArchive } = useArchiveData();
+  const onboarding = useOptionalOnboarding();
   const { entityCreateForms } = useKinloomPlugins();
   const createRegistry = useMemo(() => resolveCreateFormRegistry(entityCreateForms), [entityCreateForms]);
   const anchorRelation = relativeContext?.relation ?? null;
@@ -216,6 +209,7 @@ const CreateEntityModalContent: React.FC<CreateEntityModalProps> = ({
     if (outcome.status === 'created') {
       pendingCreatedPersonRef.current = null;
       setPendingRetryLink(false);
+      onboarding?.recordSignal('entity_saved');
       reloadArchive();
       onCreated?.(outcome.entityType, outcome.entity);
       onClose();

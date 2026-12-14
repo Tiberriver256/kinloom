@@ -5,8 +5,7 @@ import { ExplorerTopBar } from '../components/ExplorerTopBar.js';
 import { KinloomFooter } from '../components/KinloomFooter.js';
 import { useArchiveData } from '../context/ArchiveDataContext.js';
 import { useArchiveUi } from '../context/ArchiveUiContext.js';
-import { cx } from '../lib/cx.js';
-import { KINLOOM_VOCABULARY } from '../lib/vocabulary.js';
+import { cx, joinClasses } from '../lib/cx.js';
 import { PluginSlot } from '../plugins/PluginContext.js';
 import layoutStyles from '../styles/Layout.module.css';
 import evidenceStyles from './EvidencePage.module.css';
@@ -41,26 +40,20 @@ export const EvidencePage: React.FC = () => {
 
   const tabpanelId = `${tabBaseId}-panel`;
   const activeTabId = `${tabBaseId}-tab-${state.tab}`;
-  const activeTabLabel =
-    state.tab === 'conflicts'
-      ? KINLOOM_VOCABULARY.evidence.discrepanciesTab
-      : state.tab === 'citations'
-        ? KINLOOM_VOCABULARY.evidence.sourcesTab
-        : state.tab === 'uncited'
-          ? KINLOOM_VOCABULARY.evidence.needsCitationTab
-          : KINLOOM_VOCABULARY.evidence.mediaTab;
 
   return (
     <div>
       <ExplorerTopBar />
-      <main id="main-content" className={cx(layoutStyles, 'place-page')}>
+      <main
+        id="main-content"
+        className={joinClasses(cx(layoutStyles, 'place-page'), cx(evidenceStyles, 'evidence-page'))}
+      >
         <EvidenceBanner
           sourceCount={bundle.sources.length}
           detailedCitationCount={state.detailedCitationCount}
           linkedRecordScanCount={state.linkedRecordScanCount}
           mediaCount={state.allMedia.length}
           unverifiedCount={state.unverifiedEvents.length}
-          activeTabLabel={activeTabLabel}
           legendTrigger={
             <EvidenceLegendTrigger
               open={legendOpen}

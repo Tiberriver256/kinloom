@@ -206,6 +206,8 @@ export const TreeSurfaceViewport: React.FC<TreeSurfaceViewportProps> = ({
           onSelectPerson={onSelectPerson}
           onToggleUnionSiblings={onToggleUnionSiblings}
           onFocusRect={viewport.ensureDiagramRectInSafeViewport}
+          getViewportSnapshot={viewport.getViewportSnapshot}
+          subscribeTransform={viewport.subscribeTransform}
         />
       </div>
 

@@ -1,4 +1,4 @@
-import type { AssetHandler, Clock } from '@kinloom/core';
+import type { AssetHandler, Clock, InvitePreviewDestination } from '@kinloom/core';
 import { z } from 'zod';
 import { KinloomHttpError } from '../../errors.js';
 import { type AuthService, sanitizeNextPath } from '../../services/authService.js';
@@ -134,36 +134,36 @@ function buildMagicLinkConfirmationHtml(params: {
     ':root{color-scheme:light dark;}',
     '*{box-sizing:border-box;}',
     'html,body{margin:0;padding:0;min-height:100%;}',
-    "body{background-color:#fdf9f0;color:#1c1c16;font-family:'Plus Jakarta Sans',-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;min-height:100vh;display:flex;flex-direction:column;justify-content:space-between;-webkit-font-smoothing:antialiased;}",
+    "body{background-color:#f5efe2;color:#23272e;font-family:'Plus Jakarta Sans',-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;min-height:100vh;display:flex;flex-direction:column;justify-content:space-between;-webkit-font-smoothing:antialiased;}",
     '.kl-main{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:40px 24px;}',
-    '.kl-card{width:100%;max-width:460px;background-color:#ffffff;border:1px solid rgba(197,198,207,0.6);border-radius:8px;padding:40px;box-shadow:0 2px 8px rgba(61,58,53,0.06);}',
+    '.kl-card{width:100%;max-width:460px;background-color:#fcf9f2;border:1px solid #eae1ce;border-radius:8px;padding:40px;box-shadow:0 2px 8px rgba(35,39,46,0.06);}',
     '.kl-kicker-row{display:flex;align-items:center;gap:8px;margin-bottom:24px;}',
-    '.kl-emblem{color:#041534;flex-shrink:0;}',
-    '.kl-kicker{font-size:11px;line-height:16px;letter-spacing:0.1em;font-weight:500;text-transform:uppercase;color:#45464e;}',
-    "h1{margin:0 0 16px 0;font-family:'Newsreader',Georgia,'Times New Roman',serif;font-size:32px;line-height:40px;letter-spacing:-0.01em;font-weight:500;color:#041534;}",
-    '.kl-body{margin:0 0 24px 0;font-size:16px;line-height:26px;color:#45464e;}',
-    '.kl-strip{background-color:#f7f3ea;border:1px solid rgba(197,198,207,0.6);border-radius:4px;padding:10px 16px;margin-bottom:24px;font-size:14px;line-height:22px;color:#1c1c16;}',
-    '.kl-strip strong{font-weight:600;color:#041534;}',
+    '.kl-emblem{color:#1b2a41;flex-shrink:0;}',
+    '.kl-kicker{font-size:11px;line-height:16px;letter-spacing:0.1em;font-weight:500;text-transform:uppercase;color:#4e4a42;}',
+    "h1{margin:0 0 16px 0;font-family:'Newsreader',Georgia,'Times New Roman',serif;font-size:32px;line-height:40px;letter-spacing:-0.01em;font-weight:500;color:#1b2a41;}",
+    '.kl-body{margin:0 0 24px 0;font-size:16px;line-height:26px;color:#4e4a42;}',
+    '.kl-strip{background-color:#efe8d8;border:1px solid #eae1ce;border-radius:4px;padding:10px 16px;margin-bottom:24px;font-size:14px;line-height:22px;color:#23272e;}',
+    '.kl-strip strong{font-weight:600;color:#1b2a41;}',
     '.kl-form{margin:0;}',
-    '.kl-submit{width:100%;display:block;border:0;background-color:#1b2a4a;color:#ffffff;font-family:inherit;font-size:14px;line-height:20px;letter-spacing:0.01em;font-weight:600;padding:12px 24px;border-radius:4px;cursor:pointer;transition:background-color 150ms ease;}',
-    '.kl-submit:hover{background-color:#041534;}',
-    '.kl-submit:focus-visible{outline:2px solid #041534;outline-offset:2px;}',
+    '.kl-submit{width:100%;display:block;border:0;background-color:#1b2a41;color:#fcf9f2;font-family:inherit;font-size:14px;line-height:20px;letter-spacing:0.01em;font-weight:600;padding:12px 24px;border-radius:4px;cursor:pointer;transition:background-color 150ms ease;}',
+    '.kl-submit:hover{background-color:#142033;}',
+    '.kl-submit:focus-visible{outline:2px solid #1d4e89;outline-offset:2px;}',
     '.kl-fallback{margin-top:24px;text-align:center;}',
-    '.kl-fallback a{font-size:14px;line-height:22px;color:#45464e;text-decoration:underline;text-underline-offset:4px;text-decoration-color:#c5c6cf;}',
-    '.kl-fallback a:hover{color:#041534;text-decoration-color:#041534;}',
-    '.kl-caption{margin:16px 0 0 0;text-align:center;font-size:11px;line-height:16px;letter-spacing:0.04em;color:#5c5d66;}',
-    '.kl-below{margin:24px 0 0 0;text-align:center;font-size:14px;line-height:22px;color:#45464e;}',
-    '.kl-footer{width:100%;padding:24px 32px;text-align:center;font-size:13px;line-height:20px;color:#45464e;}',
+    '.kl-fallback a{font-size:14px;line-height:22px;color:#4e4a42;text-decoration:underline;text-underline-offset:4px;text-decoration-color:#827a6a;}',
+    '.kl-fallback a:hover{color:#1b2a41;text-decoration-color:#1b2a41;}',
+    '.kl-fallback a:focus-visible{outline:2px solid #1d4e89;outline-offset:2px;}',
+    '.kl-caption{margin:16px 0 0 0;text-align:center;font-size:11px;line-height:16px;letter-spacing:0.04em;color:#4e4a42;}',
+    '.kl-footer{width:100%;padding:24px 32px;text-align:center;font-size:13px;line-height:20px;color:#4e4a42;}',
     '@media (max-width:520px){.kl-main{padding:24px 16px;}.kl-card{padding:28px 24px;}h1{font-size:28px;line-height:36px;}}',
     '@media (prefers-color-scheme: dark){',
     'body{background-color:#171614;color:#e4ddd0;}',
     '.kl-card{background-color:#1f1d1a;border-color:#3a3630;box-shadow:0 2px 10px rgba(0,0,0,0.35);}',
     '.kl-emblem,h1,.kl-strip strong{color:#f5efe2;}',
-    '.kl-kicker,.kl-body,.kl-below,.kl-footer{color:#d7cec0;}',
+    '.kl-kicker,.kl-body,.kl-footer{color:#d7cec0;}',
     '.kl-strip{background-color:#2a2723;border-color:#3a3630;color:#e4ddd0;}',
     '.kl-submit{background-color:#f6d191;color:#171614;}',
     '.kl-submit:hover{background-color:#e7c08b;}',
-    '.kl-submit:focus-visible{outline-color:#f6d191;}',
+    '.kl-submit:focus-visible,.kl-fallback a:focus-visible{outline-color:#7db6f2;}',
     '.kl-fallback a{color:#d7cec0;text-decoration-color:#686256;}',
     '.kl-fallback a:hover{color:#f6d191;text-decoration-color:#f6d191;}',
     '.kl-caption{color:#b5ab9c;}',
@@ -205,7 +205,6 @@ function buildMagicLinkConfirmationHtml(params: {
     `<div class="kl-fallback"><a href="${safeNext}">Link expired? Request a new sign-in link</a></div>`,
     '<p class="kl-caption">If you did not request this sign-in email, you can safely close this tab.</p>',
     '</section>',
-    '<p class="kl-below">Kinloom &middot; Private Family Archive</p>',
     '</main>',
     '<footer class="kl-footer">Kinloom &middot; Private Family History Archive</footer>',
     '</body>',
@@ -254,6 +253,9 @@ export interface AuthRouteHandlerDeps {
   readonly magicLinkTtlMinutes?: number | undefined;
   readonly siteTitle?: string | undefined;
   readonly assetHandler?: AssetHandler | undefined;
+  readonly resolveInviteDestination?:
+    | ((nextPath: string) => Promise<InvitePreviewDestination | null>)
+    | undefined;
   readonly resolveMcpCapability?: (origin: string) => Promise<{
     hasMcp: boolean;
     mcpEndpointUrl?: string;
@@ -271,6 +273,7 @@ export function createAuthRouteHandler(deps: AuthRouteHandlerDeps): HttpRouteHan
     magicLinkTtlMinutes,
     siteTitle,
     assetHandler,
+    resolveInviteDestination,
     resolveMcpCapability,
   } = deps;
 
@@ -563,18 +566,32 @@ export function createAuthRouteHandler(deps: AuthRouteHandlerDeps): HttpRouteHan
           status: 200,
           reason: preview.status === 'active' ? 'not_found' : preview.status,
         });
-        return jsonResponse({ status: preview.status, label: null, expires_at: null }, 200, {
-          'referrer-policy': 'no-referrer',
-        });
+        return jsonResponse(
+          { status: preview.status, label: null, expires_at: null, destination: null },
+          200,
+          {
+            'referrer-policy': 'no-referrer',
+            'cache-control': 'private, no-store',
+          }
+        );
       }
+      const nextPath = sanitizeNextPath(url.searchParams.get('next'));
+      const destination =
+        nextPath !== '/' && resolveInviteDestination
+          ? await resolveInviteDestination(nextPath).catch(() => null)
+          : null;
       return jsonResponse(
         {
           status: 'active',
           label: preview.invite.label,
           expires_at: preview.invite.expires_at,
+          destination,
         },
         200,
-        { 'referrer-policy': 'no-referrer' }
+        {
+          'referrer-policy': 'no-referrer',
+          'cache-control': 'private, no-store',
+        }
       );
     }
 

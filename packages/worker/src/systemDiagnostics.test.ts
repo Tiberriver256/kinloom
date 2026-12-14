@@ -247,6 +247,8 @@ describe('Cloudflare Worker GET /api/admin/system diagnostics (Miniflare D1/R2)'
       },
     });
     expect(coldReport.archive.bundle_cache_status).toBe('miss');
+    expect(coldReport.config.auth_methods.magic_link).toBe(false);
+    expect(coldReport.config.auth_methods.google_oauth).toBe(true);
     expect(coldReport.health_checks).toEqual([
       expect.objectContaining({ name: 'repository', status: 'pass' }),
       expect.objectContaining({ name: 'bundle_cache', status: 'warn' }),

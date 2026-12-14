@@ -109,4 +109,95 @@ describe('@kinloom/book-backend-cloudflare-container', () => {
     const trigger = await backend.triggerBuild(makeCtx());
     expect(trigger.accepted).toBe(false);
   });
+
+  it('rejects insecure, private, local, credentialed, and query/hash container URLs before calling fetchImpl', async () => {
+    const invalidUrls = [
+      'http://127.0.0.1:18080/CANARY_SSRF_MARKER',
+      'http://book-publisher.example.workers.dev',
+      'https://127.0.0.1:8443',
+      'https://[::1]/container',
+      'https://localhost/container',
+      'https://sub.localhost/container',
+      'https://localhost./container',
+      'https://book.internal',
+      'https://book.local',
+      'https://intranet',
+      'https://169.254.169.254/latest/meta-data',
+      'https://10.0.0.5',
+      'https://172.16.0.10',
+      'https://192.168.1.25',
+      'https://100.64.0.1',
+      'https://0.0.0.0',
+      'https://[fc00::1]',
+      'https://[fd12:3456:789a::1]',
+      'https://[fe80::1]',
+      'https://[::ffff:127.0.0.1]',
+      'https://[::ffff:169.254.169.254]',
+      'https://user:pass@book-publisher.example.workers.dev',
+      'https://book-publisher.example.workers.dev?next=http://127.0.0.1',
+      'https://book-publisher.example.workers.dev#fragment',
+      'not-a-valid-url',
+    ];
+
+    for (const badUrl of invalidUrls) {
+      const fetchImpl = vi.fn<typeof fetch>();
+      const backend = createCloudflareContainerBookBackend({
+        containerUrl: badUrl,
+        authToken: 'canary-bearer-token-marker-12345',
+        fetchImpl,
+      });
+
+      await expect(backend.triggerBuild(makeCtx()), `triggerBuild must reject ${badUrl}`).rejects.toThrow();
+      await expect(backend.getSchedule(makeCtx()), `getSchedule must reject ${badUrl}`).rejects.toThrow();
+      await expect(
+        backend.updateSchedule(makeCtx(), { enabled: true, cron: '0 6 * * *', timezone: 'UTC' }),
+        `updateSchedule must reject ${badUrl}`
+      ).rejects.toThrow();
+      await expect(
+        backend.syncDeployment(makeCtx(), {
+          targetVersion: '0.156.0',
+          preserveSchedule: true,
+          dryRun: false,
+        }),
+        `syncDeployment must reject ${badUrl}`
+      ).rejects.toThrow();
+
+      const health = await backend.getHealth(makeCtx());
+      expect(health.status, `getHealth must report unhealthy for ${badUrl}`).toBe('unhealthy');
+      expect(fetchImpl, `fetchImpl must never be called for ${badUrl}`).not.toHaveBeenCalled();
+    }
+  });
+
+  it('allows valid HTTPS public hostnames, normalizes trailing slashes, passes redirect: error, and rejects 3xx redirects', async () => {
+    const fetchImpl = vi.fn<typeof fetch>(async (input, init) => {
+      const url = String(input);
+      expect(init?.redirect).toBe('error');
+      const headers = new Headers(init?.headers);
+      expect(headers.get('Authorization')).toBe('Bearer valid-container-token-12345');
+      if (url === 'https://book-publisher.example.workers.dev/internal/book/build') {
+        return new Response(JSON.stringify({ runId: 'ctr-https-1', status: 'queued' }), { status: 202 });
+      }
+      if (url === 'https://book-publisher.example.workers.dev/internal/book/schedule') {
+        return new Response(null, {
+          status: 302,
+          headers: { location: 'http://127.0.0.1:18080/internal-redirect' },
+        });
+      }
+      return new Response('not found', { status: 404 });
+    });
+
+    const backend = createCloudflareContainerBookBackend({
+      containerUrl: 'https://book-publisher.example.workers.dev///',
+      authToken: 'valid-container-token-12345',
+      fetchImpl,
+    });
+
+    const trigger = await backend.triggerBuild(makeCtx());
+    expect(trigger.accepted).toBe(true);
+    expect(trigger.runId).toBe('ctr-https-1');
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+
+    await expect(backend.getSchedule(makeCtx())).rejects.toThrow(/redirect/i);
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
+  });
 });

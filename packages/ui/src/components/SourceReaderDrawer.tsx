@@ -6,6 +6,7 @@ import { KINLOOM_VOCABULARY } from '../lib/vocabulary.js';
 import controlStyles from '../styles/Controls.module.css';
 import overlayStyles from '../styles/Overlays.module.css';
 import readerStyles from './SourceReaderDrawer.module.css';
+import { StatusAnnouncer } from './StatusAnnouncer.js';
 import { SourceReaderCollectionTabs } from './sourceReader/SourceReaderCollectionTabs.js';
 import { SourceReaderFooter } from './sourceReader/SourceReaderFooter.js';
 import { SourceReaderScanZoomDialog, SourceReaderStage } from './sourceReader/SourceReaderStage.js';
@@ -16,19 +17,32 @@ const SourceReaderStatusNotice: React.FC<{
   readonly readingsLoading: boolean;
   readonly readingsError: string | null;
   readonly docsCount: number;
-}> = ({ readingsLoading, readingsError, docsCount }) => (
-  <>
-    {readingsLoading && <p className={cx(controlStyles, 'empty-ring-note')}>Loading archival transcripts…</p>}
-    {readingsError && (
-      <p className={cx(controlStyles, 'empty-ring-note')}>Error loading transcriptions: {readingsError}</p>
-    )}
-    {!readingsLoading && !readingsError && docsCount === 0 && (
-      <p className={cx(controlStyles, 'empty-ring-note')}>
-        No archival transcripts are available in this archive yet.
-      </p>
-    )}
-  </>
-);
+}> = ({ readingsLoading, readingsError, docsCount }) => {
+  const politeMessage = readingsLoading
+    ? 'Loading archival transcripts…'
+    : !readingsError && docsCount === 0
+      ? 'No archival transcripts are available in this archive yet.'
+      : '';
+  const errorMessage = readingsError ? `Error loading transcriptions: ${readingsError}` : '';
+
+  return (
+    <>
+      <StatusAnnouncer message={politeMessage} />
+      <StatusAnnouncer message={errorMessage} politeness="assertive" />
+      {readingsLoading && (
+        <p className={cx(controlStyles, 'empty-ring-note')}>Loading archival transcripts…</p>
+      )}
+      {readingsError && (
+        <p className={cx(controlStyles, 'empty-ring-note')}>Error loading transcriptions: {readingsError}</p>
+      )}
+      {!readingsLoading && !readingsError && docsCount === 0 && (
+        <p className={cx(controlStyles, 'empty-ring-note')}>
+          No archival transcripts are available in this archive yet.
+        </p>
+      )}
+    </>
+  );
+};
 
 export const SourceReaderDrawer: React.FC = () => {
   const closeBtnRef = useRef<HTMLButtonElement | null>(null);

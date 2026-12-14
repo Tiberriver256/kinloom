@@ -3,7 +3,9 @@ import {
   asRevisionId,
   deriveKinshipEdgeId,
   type EntityLookupKey,
+  type EntitySlugLookupKey,
   entityLookupCompositeKey,
+  entitySlugLookupCompositeKey,
   type RevisionRecord,
   toEntityPayload,
 } from '@kinloom/core';
@@ -619,6 +621,216 @@ export function registerBatchAndRevisionContractTests(withHarness: WithContractH
       expect(clearBatchRes.status).toBe(204);
       const batchAfterClear = await ports.repository.getRevisionsByBatch(asBatchId('batch_review_target'));
       expect(batchAfterClear.every((r) => r.review === undefined)).toBe(true);
+    });
+  });
+
+  it('batch-resolves active entities by slug or ID via getEntitiesBySlugsBatch while excluding soft-deleted rows and deduplicating keys', async () => {
+    await withHarness(async ({ ports, server }) => {
+      const cookie = await seedAdminCookie(ports);
+      const getEntitiesBySlugsBatch = ports.repository.getEntitiesBySlugsBatch?.bind(ports.repository);
+      expect(typeof getEntitiesBySlugsBatch).toBe('function');
+      if (!getEntitiesBySlugsBatch) {
+        return;
+      }
+
+      expect((await getEntitiesBySlugsBatch([])).size).toBe(0);
+
+      const personBySlug = createSyntheticHistoricalPerson({
+        id: 'per_slug_hit_01',
+        slug: 'slug-hit-person',
+        full_name: 'Slug Hit Person',
+      });
+      const personById = createSyntheticHistoricalPerson({
+        id: 'per_id_hit_02',
+        slug: 'id-hit-person',
+        full_name: 'ID Hit Person',
+      });
+      const deletedPerson = createSyntheticHistoricalPerson({
+        id: 'per_slug_deleted_03',
+        slug: 'slug-deleted-person',
+        full_name: 'Deleted Person',
+      });
+      const place = {
+        id: 'plc_slug_batch_01',
+        slug: 'oakridge-slug-batch',
+        name: 'Oakridge',
+        full_name: 'Oakridge, Ohio',
+        place_type: 'town' as const,
+        lat: 40.1,
+        lng: -82.9,
+        parent_id: null,
+      };
+      const narrative = {
+        id: 'nar_slug_batch_01',
+        slug: 'mill-slug-batch',
+        title: 'Mill Slug Batch Story',
+        kind: 'family_story' as const,
+        body_md: 'Synthetic story body.',
+        person_ids: [personBySlug.id],
+        place_ids: [place.id],
+        event_ids: [],
+        source_ids: [],
+      };
+
+      const seedSlugRes = await server.fetch(
+        new Request(`${CONTRACT_TEST_ORIGIN}/api/batches`, {
+          method: 'POST',
+          headers: {
+            'content-type': 'application/json',
+            origin: CONTRACT_TEST_ORIGIN,
+            cookie,
+          },
+          body: JSON.stringify({
+            batch_id: 'batch_slug_lookup_seed',
+            summary: 'Seed entities for getEntitiesBySlugsBatch contract test',
+            has_primary_source: true,
+            patches: [
+              { action: 'create', entity_type: 'person', entity_id: personBySlug.id, data: personBySlug },
+              { action: 'create', entity_type: 'person', entity_id: personById.id, data: personById },
+              { action: 'create', entity_type: 'person', entity_id: deletedPerson.id, data: deletedPerson },
+              { action: 'create', entity_type: 'place', entity_id: place.id, data: place },
+              { action: 'create', entity_type: 'narrative', entity_id: narrative.id, data: narrative },
+            ],
+          }),
+        })
+      );
+      expect(seedSlugRes.status).toBe(201);
+
+      const deletedCurrent = await ports.repository.getEntity('person', deletedPerson.id);
+      expect(deletedCurrent).not.toBeNull();
+      const softDeleteRes = await server.fetch(
+        new Request(`${CONTRACT_TEST_ORIGIN}/api/entities/person/${deletedPerson.id}`, {
+          method: 'DELETE',
+          headers: {
+            'content-type': 'application/json',
+            origin: CONTRACT_TEST_ORIGIN,
+            cookie,
+          },
+          body: JSON.stringify({
+            expected_parent_revision_id: deletedCurrent?.current_revision_id,
+            summary: 'Soft-delete person for slug batch test',
+          }),
+        })
+      );
+      expect(softDeleteRes.status).toBe(200);
+
+      const slugKeys: EntitySlugLookupKey[] = [
+        { entityType: 'person', slugOrId: personBySlug.slug },
+        { entityType: 'person', slugOrId: personBySlug.slug }, // duplicate key
+        { entityType: 'person', slugOrId: personById.id }, // ID hit
+        { entityType: 'place', slugOrId: place.slug }, // place slug hit
+        { entityType: 'place', slugOrId: place.id }, // place ID hit
+        { entityType: 'narrative', slugOrId: narrative.slug }, // narrative slug hit
+        { entityType: 'narrative', slugOrId: narrative.id }, // narrative ID hit
+        { entityType: 'person', slugOrId: deletedPerson.slug }, // soft-deleted by slug
+        { entityType: 'person', slugOrId: deletedPerson.id }, // soft-deleted by ID
+        { entityType: 'person', slugOrId: 'missing-slug-person' }, // missing slug
+        { entityType: 'place', slugOrId: 'missing-slug-place' }, // missing place
+        { entityType: 'narrative', slugOrId: 'missing-slug-narrative' }, // missing narrative
+      ];
+      const slugResults = await getEntitiesBySlugsBatch(slugKeys);
+      expect(slugResults.size).toBe(11);
+      expect(slugResults.get(entitySlugLookupCompositeKey('person', personBySlug.slug))?.entity_id).toBe(
+        personBySlug.id
+      );
+      expect(slugResults.get(entitySlugLookupCompositeKey('person', personById.id))?.slug).toBe(
+        personById.slug
+      );
+      expect(slugResults.get(entitySlugLookupCompositeKey('place', place.slug))?.entity_id).toBe(place.id);
+      expect(slugResults.get(entitySlugLookupCompositeKey('place', place.id))?.slug).toBe(place.slug);
+      expect(slugResults.get(entitySlugLookupCompositeKey('narrative', narrative.slug))?.entity_id).toBe(
+        narrative.id
+      );
+      expect(slugResults.get(entitySlugLookupCompositeKey('narrative', narrative.id))?.slug).toBe(
+        narrative.slug
+      );
+      expect(slugResults.get(entitySlugLookupCompositeKey('person', deletedPerson.slug))).toBeNull();
+      expect(slugResults.get(entitySlugLookupCompositeKey('person', deletedPerson.id))).toBeNull();
+      expect(slugResults.get(entitySlugLookupCompositeKey('person', 'missing-slug-person'))).toBeNull();
+      expect(slugResults.get(entitySlugLookupCompositeKey('place', 'missing-slug-place'))).toBeNull();
+      expect(slugResults.get(entitySlugLookupCompositeKey('narrative', 'missing-slug-narrative'))).toBeNull();
+
+      // Precedence parity between InMemory and D1 on slug-vs-id conflicts and soft-deleted shadow rows:
+      // Active slug match must beat active entity_id match, and soft-deleting the slug holder must
+      // fall through cleanly to the active entity_id match.
+      const sharedToken = 'per_conflict_token_01';
+      const personIdHolder = createSyntheticHistoricalPerson({
+        id: sharedToken,
+        slug: 'conflict-id-holder-slug',
+        full_name: 'Conflict ID Holder',
+      });
+      const personSlugHolder = createSyntheticHistoricalPerson({
+        id: 'per_conflict_slug_holder_02',
+        slug: sharedToken,
+        full_name: 'Conflict Slug Holder',
+      });
+      const seedConflictRes = await server.fetch(
+        new Request(`${CONTRACT_TEST_ORIGIN}/api/batches`, {
+          method: 'POST',
+          headers: {
+            'content-type': 'application/json',
+            origin: CONTRACT_TEST_ORIGIN,
+            cookie,
+          },
+          body: JSON.stringify({
+            batch_id: 'batch_slug_conflict_precedence',
+            summary: 'Seed slug-vs-id conflict parity rows',
+            has_primary_source: true,
+            patches: [
+              {
+                action: 'create',
+                entity_type: 'person',
+                entity_id: personIdHolder.id,
+                data: personIdHolder,
+              },
+              {
+                action: 'create',
+                entity_type: 'person',
+                entity_id: personSlugHolder.id,
+                data: personSlugHolder,
+              },
+            ],
+          }),
+        })
+      );
+      expect(seedConflictRes.status).toBe(201);
+
+      const singleConflictBeforeDelete = await ports.repository.getEntityBySlug?.('person', sharedToken);
+      const batchConflictBeforeDelete = await getEntitiesBySlugsBatch([
+        { entityType: 'person', slugOrId: sharedToken },
+      ]);
+      expect(singleConflictBeforeDelete?.entity_id).toBe(personSlugHolder.id);
+      expect(
+        batchConflictBeforeDelete.get(entitySlugLookupCompositeKey('person', sharedToken))?.entity_id
+      ).toBe(personSlugHolder.id);
+
+      // Soft-delete the slug holder; both single and batch lookups must now resolve the active ID holder.
+      const slugHolderCurrent = await ports.repository.getEntity('person', personSlugHolder.id);
+      expect(slugHolderCurrent).not.toBeNull();
+      const deleteSlugHolderRes = await server.fetch(
+        new Request(`${CONTRACT_TEST_ORIGIN}/api/entities/person/${personSlugHolder.id}`, {
+          method: 'DELETE',
+          headers: {
+            'content-type': 'application/json',
+            origin: CONTRACT_TEST_ORIGIN,
+            cookie,
+          },
+          body: JSON.stringify({
+            expected_parent_revision_id: slugHolderCurrent?.current_revision_id,
+            summary: 'Soft-delete slug holder to verify fallback to active ID holder',
+          }),
+        })
+      );
+      expect(deleteSlugHolderRes.status).toBe(200);
+
+      const singleConflictAfterDelete = await ports.repository.getEntityBySlug?.('person', sharedToken);
+      const batchConflictAfterDelete = await getEntitiesBySlugsBatch([
+        { entityType: 'person', slugOrId: sharedToken },
+      ]);
+      expect(singleConflictAfterDelete?.entity_id).toBe(personIdHolder.id);
+      expect(
+        batchConflictAfterDelete.get(entitySlugLookupCompositeKey('person', sharedToken))?.entity_id
+      ).toBe(personIdHolder.id);
     });
   });
 }

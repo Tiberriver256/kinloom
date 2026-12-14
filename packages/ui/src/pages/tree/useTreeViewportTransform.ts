@@ -667,6 +667,13 @@ export function useTreeViewportTransform(params: {
 
   const ensureDiagramRectInSafeViewport = useCallback(
     (rect: DiagramFocusRect): boolean => {
+      const container = containerRef.current;
+      if (
+        container &&
+        (container.classList.contains('is-dragging') || container.classList.contains('is-panning'))
+      ) {
+        return false;
+      }
       const insets = measureSafeInsets({ includeDrawer: true });
       const base = animationTargetRef.current ?? transformRef.current;
       const screenRect = {
@@ -691,7 +698,7 @@ export function useTreeViewportTransform(params: {
       );
       return true;
     },
-    [animateToTransform, measureSafeInsets]
+    [animateToTransform, containerRef, measureSafeInsets]
   );
 
   const centerDiagramOnPoint = useCallback(

@@ -4,6 +4,7 @@ import {
   redactSingleEvent,
   redactSingleNarrative,
   redactSingleSource,
+  scrubLivingNames,
 } from '../privacy.js';
 import {
   appendResidenceSpansForPerson,
@@ -74,6 +75,40 @@ export function reconcileNewlyLivingEntities(state: PatchWorkingState): void {
         clone: true,
         unlinkedLivingPattern,
       });
+    }
+  }
+
+  if (unlinkedLivingPattern && state.places.length > 0) {
+    const mutablePlaces = state.ensureMutablePlaces();
+    for (let i = 0; i < mutablePlaces.length; i += 1) {
+      const pl = mutablePlaces[i];
+      if (!pl) continue;
+      if (pl.summary || pl.photo_caption) {
+        mutablePlaces[i] = {
+          ...pl,
+          ...(pl.summary ? { summary: scrubLivingNames(pl.summary, unlinkedLivingPattern) } : {}),
+          ...(pl.photo_caption
+            ? { photo_caption: scrubLivingNames(pl.photo_caption, unlinkedLivingPattern) }
+            : {}),
+        };
+      }
+    }
+  }
+
+  if (unlinkedLivingPattern && state.media.length > 0) {
+    const mutableMedia = state.ensureMutableMedia();
+    for (let i = 0; i < mutableMedia.length; i += 1) {
+      const item = mutableMedia[i];
+      if (!item) continue;
+      if (item.caption || item.provenance) {
+        mutableMedia[i] = {
+          ...item,
+          ...(item.caption ? { caption: scrubLivingNames(item.caption, unlinkedLivingPattern) } : {}),
+          ...(item.provenance
+            ? { provenance: scrubLivingNames(item.provenance, unlinkedLivingPattern) }
+            : {}),
+        };
+      }
     }
   }
 

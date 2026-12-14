@@ -11,6 +11,7 @@ import { formatEarlyLossAgeLabel, formatUnionOtherChildrenLabel } from '../../li
 import { fitTreeCardNameToWidth } from '../../lib/treeNodeDisplay.js';
 import { KINLOOM_VOCABULARY } from '../../lib/vocabulary.js';
 import { SvgFocusRing } from './SvgFocusRing.js';
+import { isKeyboardFocusVisible } from './safeViewportFocus.js';
 import {
   DiagramNodeCardContent,
   handleSvgButtonKeyDown,
@@ -141,8 +142,10 @@ export const DiagramNodeCard: React.FC<{
           tabIndex={0}
           aria-label={nodeAriaLabel}
           aria-pressed={isSelected}
-          onFocus={() => {
-            onFocusRect?.({ x: node.x, y: node.y, width: node.width, height: node.height });
+          onFocus={(e) => {
+            if (isKeyboardFocusVisible(e.currentTarget)) {
+              onFocusRect?.({ x: node.x, y: node.y, width: node.width, height: node.height });
+            }
           }}
           onClick={(e) => {
             e.stopPropagation();
@@ -285,8 +288,10 @@ const EarlyLossChipItem: React.FC<{
       aria-label={chipAriaLabel}
       aria-pressed={isSelected}
       transform={`translate(${chip.x}, ${chip.y})`}
-      onFocus={() => {
-        onFocusRect?.({ x: chip.x, y: chip.y, width: chip.width, height: chip.height });
+      onFocus={(e) => {
+        if (isKeyboardFocusVisible(e.currentTarget)) {
+          onFocusRect?.({ x: chip.x, y: chip.y, width: chip.width, height: chip.height });
+        }
       }}
       onClick={(e) => {
         e.stopPropagation();
@@ -470,11 +475,14 @@ export const SiblingToggleItem: React.FC<{
         role="button"
         tabIndex={0}
         className={'tree-diagram-sibling-btn'}
+        data-sibling-toggle-union-id={toggle.unionId}
         aria-expanded={toggle.isExpanded}
         aria-label={toggleLabels.ariaLabel}
         transform={`translate(${toggle.x}, ${toggle.y})`}
-        onFocus={() => {
-          onFocusRect?.({ x: toggle.x, y: toggle.y, width: toggle.width, height: toggle.height });
+        onFocus={(e) => {
+          if (isKeyboardFocusVisible(e.currentTarget)) {
+            onFocusRect?.({ x: toggle.x, y: toggle.y, width: toggle.width, height: toggle.height });
+          }
         }}
         onClick={(e) => {
           e.stopPropagation();
