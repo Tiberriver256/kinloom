@@ -1,4 +1,7 @@
 import type React from 'react';
+import { useEffect, useRef } from 'react';
+import { FieldError, RequiredMark } from '../../components/FormValidationPrimitives.js';
+import { StatusAnnouncer, useStatusAnnouncement } from '../../components/StatusAnnouncer.js';
 import wikiChromeStyles from '../../components/wiki/WikiChrome.module.css';
 import {
   formatBookCurrencyCents,
@@ -10,8 +13,11 @@ import {
   type UiBookShippingLevel,
 } from '../../lib/bookPublishingModel.js';
 import { cx } from '../../lib/cx.js';
+import { buildFieldAriaProps, type FieldErrorMap } from '../../lib/formValidation.js';
 import styles from './BookPublishing.module.css';
-import type { ShippingFormState } from './bookPublishingAdminState.js';
+import type { BookPublishingFieldKey, ShippingFormState } from './bookPublishingAdminState.js';
+
+const EMPTY_FIELD_ERRORS: FieldErrorMap<BookPublishingFieldKey> = {};
 
 interface BookPublishingOrderFieldsetProps {
   readonly idPrefix: string;
@@ -20,6 +26,7 @@ interface BookPublishingOrderFieldsetProps {
   readonly estimating: boolean;
   readonly submitting: boolean;
   readonly isProductionMode: boolean;
+  readonly fieldErrors?: FieldErrorMap<BookPublishingFieldKey>;
   readonly onUpdateShipping: (patch: Partial<ShippingFormState>) => void;
   readonly onEstimate: () => void;
   readonly onSubmitJob: () => void;
@@ -32,6 +39,7 @@ export const BookPublishingOrderFieldset: React.FC<BookPublishingOrderFieldsetPr
   estimating,
   submitting,
   isProductionMode,
+  fieldErrors = EMPTY_FIELD_ERRORS,
   onUpdateShipping,
   onEstimate,
   onSubmitJob,
@@ -41,49 +49,83 @@ export const BookPublishingOrderFieldset: React.FC<BookPublishingOrderFieldsetPr
     : isProductionMode
       ? 'Submit Paid Print Order'
       : 'Submit Sandbox Test Order';
+  const productionWarningId = `${idPrefix}-production-warning`;
+  const { message: modeAnnouncement, announce: announceMode, clear: clearMode } = useStatusAnnouncement();
+  const prevProductionModeRef = useRef<boolean>(isProductionMode);
+
+  useEffect(() => {
+    const wasProduction = prevProductionModeRef.current;
+    prevProductionModeRef.current = isProductionMode;
+    if (isProductionMode && !wasProduction) {
+      announceMode(
+        'Production Mode Active: Submitting places a real paid hardcover print order with Lulu Print API. Confirmation required.'
+      );
+    } else if (!isProductionMode && wasProduction) {
+      clearMode();
+    }
+  }, [isProductionMode, announceMode, clearMode]);
 
   return (
     <fieldset className={cx(styles, 'bp-fieldset')}>
       <legend className={cx(styles, 'bp-legend')}>2. Print-on-Demand Quote &amp; Order Submission</legend>
+      <StatusAnnouncer message={modeAnnouncement} />
       <div className={cx(styles, 'bp-grid')}>
         <div className={cx(styles, 'bp-field')}>
           <label htmlFor={`${idPrefix}-ship-name`} className={cx(styles, 'bp-label')}>
-            Recipient Name
+            Recipient Name <RequiredMark />
           </label>
           <input
             id={`${idPrefix}-ship-name`}
             type="text"
+            required
             autoComplete="name"
             className={cx(styles, 'bp-input')}
             value={shippingForm.recipientName}
+            {...buildFieldAriaProps({
+              errorId: `${idPrefix}-ship-name-error`,
+              hasError: Boolean(fieldErrors.recipientName),
+            })}
             onChange={(e) => onUpdateShipping({ recipientName: e.target.value })}
           />
+          <FieldError id={`${idPrefix}-ship-name-error`} message={fieldErrors.recipientName} />
         </div>
         <div className={cx(styles, 'bp-field')}>
           <label htmlFor={`${idPrefix}-ship-street`} className={cx(styles, 'bp-label')}>
-            Street Address
+            Street Address <RequiredMark />
           </label>
           <input
             id={`${idPrefix}-ship-street`}
             type="text"
+            required
             autoComplete="street-address"
             className={cx(styles, 'bp-input')}
             value={shippingForm.street1}
+            {...buildFieldAriaProps({
+              errorId: `${idPrefix}-ship-street-error`,
+              hasError: Boolean(fieldErrors.street1),
+            })}
             onChange={(e) => onUpdateShipping({ street1: e.target.value })}
           />
+          <FieldError id={`${idPrefix}-ship-street-error`} message={fieldErrors.street1} />
         </div>
         <div className={cx(styles, 'bp-field')}>
           <label htmlFor={`${idPrefix}-ship-city`} className={cx(styles, 'bp-label')}>
-            City
+            City <RequiredMark />
           </label>
           <input
             id={`${idPrefix}-ship-city`}
             type="text"
+            required
             autoComplete="address-level2"
             className={cx(styles, 'bp-input')}
             value={shippingForm.city}
+            {...buildFieldAriaProps({
+              errorId: `${idPrefix}-ship-city-error`,
+              hasError: Boolean(fieldErrors.city),
+            })}
             onChange={(e) => onUpdateShipping({ city: e.target.value })}
           />
+          <FieldError id={`${idPrefix}-ship-city-error`} message={fieldErrors.city} />
         </div>
         <div className={cx(styles, 'bp-field')}>
           <label htmlFor={`${idPrefix}-ship-state`} className={cx(styles, 'bp-label')}>
@@ -101,47 +143,65 @@ export const BookPublishingOrderFieldset: React.FC<BookPublishingOrderFieldsetPr
         </div>
         <div className={cx(styles, 'bp-field')}>
           <label htmlFor={`${idPrefix}-ship-postal`} className={cx(styles, 'bp-label')}>
-            Postal Code
+            Postal Code <RequiredMark />
           </label>
           <input
             id={`${idPrefix}-ship-postal`}
             type="text"
+            required
             spellCheck={false}
             autoComplete="postal-code"
             className={cx(styles, 'bp-input')}
             value={shippingForm.postalCode}
+            {...buildFieldAriaProps({
+              errorId: `${idPrefix}-ship-postal-error`,
+              hasError: Boolean(fieldErrors.postalCode),
+            })}
             onChange={(e) => onUpdateShipping({ postalCode: e.target.value })}
           />
+          <FieldError id={`${idPrefix}-ship-postal-error`} message={fieldErrors.postalCode} />
         </div>
         <div className={cx(styles, 'bp-field')}>
           <label htmlFor={`${idPrefix}-ship-country`} className={cx(styles, 'bp-label')}>
-            Country (ISO-2)
+            Country (ISO-2) <RequiredMark />
           </label>
           <input
             id={`${idPrefix}-ship-country`}
             type="text"
+            required
             maxLength={2}
             spellCheck={false}
             autoCapitalize="characters"
             autoComplete="country"
             className={cx(styles, 'bp-input')}
             value={shippingForm.countryCode}
+            {...buildFieldAriaProps({
+              errorId: `${idPrefix}-ship-country-error`,
+              hasError: Boolean(fieldErrors.countryCode),
+            })}
             onChange={(e) => onUpdateShipping({ countryCode: e.target.value.toUpperCase() })}
           />
+          <FieldError id={`${idPrefix}-ship-country-error`} message={fieldErrors.countryCode} />
         </div>
         <div className={cx(styles, 'bp-field')}>
           <label htmlFor={`${idPrefix}-ship-phone`} className={cx(styles, 'bp-label')}>
-            Phone Number
+            Phone Number <RequiredMark />
           </label>
           <input
             id={`${idPrefix}-ship-phone`}
             type="tel"
+            required
             spellCheck={false}
             autoComplete="tel"
             className={cx(styles, 'bp-input')}
             value={shippingForm.phoneNumber}
+            {...buildFieldAriaProps({
+              errorId: `${idPrefix}-ship-phone-error`,
+              hasError: Boolean(fieldErrors.phoneNumber),
+            })}
             onChange={(e) => onUpdateShipping({ phoneNumber: e.target.value })}
           />
+          <FieldError id={`${idPrefix}-ship-phone-error`} message={fieldErrors.phoneNumber} />
         </div>
         <div className={cx(styles, 'bp-field')}>
           <label htmlFor={`${idPrefix}-qty`} className={cx(styles, 'bp-label')}>
@@ -212,23 +272,38 @@ export const BookPublishingOrderFieldset: React.FC<BookPublishingOrderFieldsetPr
       )}
 
       {isProductionMode && (
-        <div className={cx(styles, 'bp-warning-box')} role="alert">
-          <strong>Production Mode Active:</strong> Submitting places a real paid hardcover print order with
-          Lulu Print API
-          {estimate
-            ? ` (${formatBookCurrencyCents(estimate.quote.totalCostCents, estimate.quote.currency)} to ${shippingForm.recipientName || 'recipient'})`
-            : ''}
-          .
+        <div className={cx(styles, 'bp-warning-box')}>
+          <span id={productionWarningId}>
+            <strong>Production Mode Active:</strong> Submitting places a real paid hardcover print order with
+            Lulu Print API
+            {estimate
+              ? ` (${formatBookCurrencyCents(estimate.quote.totalCostCents, estimate.quote.currency)} to ${shippingForm.recipientName || 'recipient'})`
+              : ''}
+            .
+          </span>
           <label className={cx(styles, 'bp-checkbox-row')}>
             <input
+              id={`${idPrefix}-confirm-production`}
               type="checkbox"
+              required
               className={cx(styles, 'bp-checkbox-input')}
+              aria-describedby={productionWarningId}
               checked={shippingForm.confirmProductionOrder}
+              {...buildFieldAriaProps({
+                errorId: `${idPrefix}-confirm-production-error`,
+                hasError: Boolean(fieldErrors.confirmProductionOrder),
+              })}
               onChange={(e) => onUpdateShipping({ confirmProductionOrder: e.target.checked })}
               data-testid="bp-confirm-production-checkbox"
             />
-            <span>I confirm this paid production print order and shipping address.</span>
+            <span>
+              I confirm this paid production print order and shipping address. <RequiredMark />
+            </span>
           </label>
+          <FieldError
+            id={`${idPrefix}-confirm-production-error`}
+            message={fieldErrors.confirmProductionOrder}
+          />
         </div>
       )}
 

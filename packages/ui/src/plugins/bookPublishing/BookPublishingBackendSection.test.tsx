@@ -200,9 +200,18 @@ describe('BookPublishingBackendSection (Admin-only 5 controls)', () => {
       'Dispatched'
     );
 
-    // 2. Edit & save schedule
-    const cronInput = container.querySelector<HTMLInputElement>('[data-testid="bp-backend-cron-input"]');
-    expect(cronInput?.value).toBe('0 6 * * *');
+    // 2. Preset schedule defaults to daily and hides raw cron input until Custom is selected
+    const presetSelect = container.querySelector<HTMLSelectElement>(
+      '[data-testid="bp-backend-schedule-preset"]'
+    );
+    expect(presetSelect?.value).toBe('daily');
+    expect(container.querySelector('[data-testid="bp-backend-cron-input"]')).toBeNull();
+    const scheduleTechDetails = container.querySelector<HTMLDetailsElement>(
+      '[data-testid="bp-backend-schedule-tech-details"]'
+    );
+    expect(scheduleTechDetails).not.toBeNull();
+    expect(scheduleTechDetails?.open).toBe(false);
+
     const saveScheduleBtn = container.querySelector<HTMLButtonElement>(
       '[data-testid="bp-backend-schedule-save-btn"]'
     );
@@ -215,8 +224,53 @@ describe('BookPublishingBackendSection (Admin-only 5 controls)', () => {
       timezone: 'UTC',
     });
 
+    // Switch to weekly preset -> updates cron payload without showing raw cron input
+    await act(async () => {
+      if (presetSelect) {
+        presetSelect.value = 'weekly';
+        presetSelect.dispatchEvent(new Event('change', { bubbles: true }));
+      }
+    });
+    expect(container.querySelector('[data-testid="bp-backend-cron-input"]')).toBeNull();
+    await act(async () => {
+      saveScheduleBtn?.click();
+    });
+    expect(updateScheduleMock).toHaveBeenLastCalledWith({
+      enabled: true,
+      cron: '0 6 * * 0',
+      timezone: 'UTC',
+    });
+
+    // Switch to custom schedule -> reveals raw cron input
+    await act(async () => {
+      if (presetSelect) {
+        presetSelect.value = 'custom';
+        presetSelect.dispatchEvent(new Event('change', { bubbles: true }));
+      }
+    });
+    const cronInput = container.querySelector<HTMLInputElement>('[data-testid="bp-backend-cron-input"]');
+    expect(cronInput).not.toBeNull();
+    expect(cronInput?.value).toBe('0 6 * * 0');
+    await act(async () => {
+      if (cronInput) {
+        const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
+        setter?.call(cronInput, '0 4 * * 1');
+        cronInput.dispatchEvent(new Event('input', { bubbles: true }));
+        cronInput.dispatchEvent(new Event('change', { bubbles: true }));
+      }
+    });
+    await act(async () => {
+      saveScheduleBtn?.click();
+    });
+    expect(updateScheduleMock).toHaveBeenLastCalledWith({
+      enabled: true,
+      cron: '0 4 * * 1',
+      timezone: 'UTC',
+    });
+
     // 3. Sync deployment after npm update
     const syncBtn = container.querySelector<HTMLButtonElement>('[data-testid="bp-backend-sync-btn"]');
+    expect(syncBtn?.textContent).toBe('Update Publishing Service');
     await act(async () => {
       syncBtn?.click();
     });
@@ -272,6 +326,46 @@ describe('BookPublishingBackendSection (Admin-only 5 controls)', () => {
     expect(container.querySelector('[data-testid="bp-backend-static-notice"]')).not.toBeNull();
     expect(container.querySelector('[data-testid="bp-backend-trigger-btn"]')).toBeNull();
     expect(container.querySelector('[data-testid="bp-backend-schedule-box"]')).toBeNull();
+  });
+
+  it('selects Custom schedule and reveals cron input when a non-preset cron expression is loaded', async () => {
+    const client = makeBaseClient({
+      getBackendHealth: vi.fn(async () => sampleHealth),
+      getBackendSetup: vi.fn(async () => ({ ...sampleSetup, checks: [] })),
+      getBackendSchedule: vi.fn(async () => ({
+        ...sampleSchedule,
+        schedule: {
+          ...sampleSchedule.schedule,
+          cron: '30 3 * * 2',
+          description: 'Tuesdays at 03:30 UTC',
+        },
+      })),
+    });
+
+    const container = await mount(
+      <BookPublishingProvider client={client}>
+        <BookPublishingBackendSection idPrefix="custom" />
+      </BookPublishingProvider>
+    );
+
+    const presetSelect = container.querySelector<HTMLSelectElement>(
+      '[data-testid="bp-backend-schedule-preset"]'
+    );
+    expect(presetSelect?.value).toBe('custom');
+    const cronInput = container.querySelector<HTMLInputElement>('[data-testid="bp-backend-cron-input"]');
+    expect(cronInput).not.toBeNull();
+    expect(cronInput?.value).toBe('30 3 * * 2');
+
+    const details = container.querySelector<HTMLDetailsElement>(
+      '[data-testid="bp-backend-schedule-tech-details"]'
+    );
+    expect(details?.open).toBe(false);
+    const summary = details?.querySelector('summary');
+    await act(async () => {
+      summary?.click();
+    });
+    expect(details?.open).toBe(true);
+    expect(details?.textContent).toContain('.github/workflows/kinloom-book-publish.yml');
   });
 });
 
@@ -345,6 +439,9 @@ describe('PrebuiltBookEditionsSection (Read-only member downloads)', () => {
     expect(container.querySelector('[data-testid="member-prebuilt-sync-status"]')?.textContent).toBe(
       'Up to Date'
     );
+    // Plain-language invariant: no raw hex content hash or technical disclosures on public /books
+    expect(container.textContent).not.toContain('abcdef123456');
+    expect(container.querySelector('details')).toBeNull();
     expect(
       container
         .querySelector<HTMLAnchorElement>('[data-testid="member-prebuilt-download-portrait-v1-interior"]')

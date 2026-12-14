@@ -58,14 +58,14 @@ const StoriesIcon = (
 
 const STORIES_UI_DOCS = {
   id: 'docs-stories-ui',
-  title: 'Specialty Stories UI',
+  title: 'Family Stories UI',
   summary: 'Interactive Documentary, Scroll Story, and Journey Map players with PersonPage integration.',
   sections: [
     {
       id: 'routes-and-slots',
       heading: 'Routes & Person Profile Integration',
       markdown:
-        'Registers `/stories` and `/stories/:slug` interactive players and mounts a compact Specialty Stories section in the `personDetail` slot on PersonPage.',
+        'Registers `/stories` and `/stories/:slug` interactive players and mounts a compact Family Stories section in the `personDetail` slot on PersonPage.',
     },
   ],
 } as const;
@@ -85,7 +85,7 @@ export function createStoriesUiPlugin(options: StoriesUiPluginOptions = {}): Kin
   if (options.enabled === false) {
     return {
       id,
-      name: 'Specialty Stories (disabled)',
+      name: 'Family Stories (disabled)',
       documentation: STORIES_UI_DOCS,
       version: KINLOOM_UI_VERSION,
       status: 'disabled',
@@ -108,7 +108,7 @@ export function createStoriesUiPlugin(options: StoriesUiPluginOptions = {}): Kin
 
   return {
     id,
-    name: 'Specialty Stories',
+    name: 'Family Stories',
     documentation: STORIES_UI_DOCS,
     version: KINLOOM_UI_VERSION,
     status: 'active',
@@ -116,7 +116,7 @@ export function createStoriesUiPlugin(options: StoriesUiPluginOptions = {}): Kin
     routes: [
       {
         path: basePath,
-        pageTitle: options.pageTitle?.trim() || 'Specialty Stories',
+        pageTitle: options.pageTitle?.trim() || 'Family Stories',
         navLabel: options.navLabel?.trim() || 'Stories',
         navMatchPrefix: basePath,
         navIcon: StoriesIcon,

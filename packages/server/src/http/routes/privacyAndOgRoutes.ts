@@ -9,23 +9,44 @@ import {
   KINLOOM_OG_DIMENSIONS,
   type KinloomSiteConfig,
   type MediaStore,
+  type Place,
+  type RawPerson,
   renderOgCardSvg,
+  resolveAllowedOgBranch,
+  resolveAllowedOgEra,
   resolveBrandSpec,
   resolveRouteOgMetadata,
 } from '@kinloom/core';
+import { z } from 'zod';
+import { KinloomHttpError } from '../../errors.js';
+import { sanitizeNextPath } from '../../services/authService.js';
 import { isSafeRelativeMediaKey, matchesMagicBytesForMime } from '../../services/mediaService.js';
+import { enforceCsrfOrigin, requireMinRole } from '../authMiddleware.js';
 import type { ServerPrivacyDisclosure } from '../documentContributions.js';
-import type { HttpRouteHandler } from '../httpPrimitives.js';
+import { type HttpRouteHandler, jsonResponse, readJsonBody } from '../httpPrimitives.js';
 import {
-  loadStoryForOg,
   lookupOgPersonEntity,
   lookupOgPlaceEntity,
+  type OgEntityStore,
   resolvePluginOgContentForRoute,
+  resolveSafeStoryForOg,
+  sanitizeOgBranchValue,
+  sanitizeOgEraValue,
   sanitizeOgEvidenceTab,
   sanitizeOgQueryValue,
   sanitizeOgYearValue,
 } from '../ogContentResolvers.js';
 import { hasPrivateArchiveViewerAccess } from '../ogHeadRewrite.js';
+import {
+  isPersonLivingForOg,
+  isWellFormedOgPreviewKey,
+  lookupActivePersonForOg,
+  lookupActivePlaceForOg,
+  OG_PREVIEW_QUERY_PARAM,
+  resolveOgPreviewTargetForPath,
+  signOgPreviewKey,
+  verifyOgPreviewKey,
+} from '../ogPreviewKey.js';
 import type {
   KinloomServerPlugin,
   KinloomServerPorts,
@@ -46,7 +67,27 @@ export const PRIVATE_OG_CACHE_CONTROL = 'private, no-store';
 const ALLOWED_VIGNETTE_MIMES = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/gif']);
 
 export interface RenderPrivacyPolicyOptions {
-  readonly disclosures?: readonly ServerPrivacyDisclosure[];
+  readonly mode?: 'private' | 'public' | undefined;
+  readonly disclosures?: readonly ServerPrivacyDisclosure[] | undefined;
+}
+
+function formatFamilyAudience(rawFamilyName: string): string {
+  const trimmed = rawFamilyName.trim();
+  if (!trimmed || trimmed.toLowerCase() === 'family') {
+    return 'the family';
+  }
+  let base = trimmed;
+  if (base.toLowerCase().endsWith('family') && base.length > 'family'.length) {
+    const beforeSuffix = base.slice(0, -'family'.length);
+    const trimmedBefore = beforeSuffix.trimEnd();
+    if (trimmedBefore.length < beforeSuffix.length) {
+      base = trimmedBefore;
+    }
+  }
+  if (!base || base.toLowerCase() === 'family') {
+    return 'the family';
+  }
+  return `the ${base} family`;
 }
 
 function escapeHtml(value: string): string {
@@ -77,13 +118,27 @@ export function renderPrivacyPolicyHtml(
   siteConfig: KinloomSiteConfig,
   options?: RenderPrivacyPolicyOptions
 ): string {
+  const mode = options?.mode ?? 'private';
+  const isPublic = mode === 'public';
   const title = escapeHtml(siteConfig.site.title);
-  const familyName = escapeHtml(siteConfig.site.familyName);
+  const familyAudience = escapeHtml(formatFamilyAudience(siteConfig.site.familyName));
+  const footerCredit = escapeHtml(siteConfig.site.footerCredit || 'Built with Kinloom');
   const accent =
     siteConfig.theme?.accent && HEX_COLOR_PATTERN.test(siteConfig.theme.accent)
       ? siteConfig.theme.accent
       : '#1B2A41';
   const analyticsBullets = renderAnalyticsPrivacyBullets(options?.disclosures);
+  const leadParagraph = isPublic
+    ? `${title} is a non-commercial, public family history archive maintained for ${familyAudience}.`
+    : `${title} is a non-commercial, private family history archive maintained for members of ${familyAudience}.`;
+  const signInSectionHtml = isPublic
+    ? `    <p>Published historical records, photographs, and family narratives in the archive are open to read without creating an account or signing in.</p>
+    <p>Invited family editors and administrators may sign in using Google or a one-time email sign-in link. When you sign in, we store only your email address and display name to verify your identity, keep your session active, and attribute edits made to family records.</p>`
+    : `    <p>Access to this archive is restricted to invited family members and administrators. When you sign in with Google or a one-time email sign-in link, this archive stores only your email address and display name.</p>
+    <p>We use this information solely to verify your identity, maintain your session cookie, and attribute historical record edits or notes inside the archive.</p>`;
+  const accountRemovalParagraph = isPublic
+    ? 'If you would like to request account removal, revoke an active sign-in session, or correct your personal information, please contact the archive administrator directly.'
+    : 'To request account deletion, session revocation, or corrections to personal information, contact the archive administrator who provided your invitation.';
 
   return `<!doctype html>
 <html lang="en">
@@ -170,6 +225,11 @@ export function renderPrivacyPolicyHtml(
       margin-top: 2rem;
       padding-top: 1.25rem;
       border-top: 1px solid var(--rule);
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 0.5rem 1rem;
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
       font-size: 0.88rem;
       color: var(--muted);
@@ -185,14 +245,14 @@ export function renderPrivacyPolicyHtml(
   <main>
     <p class="kicker">${title}</p>
     <h1>Privacy Policy</h1>
-    <p class="lead">${title} is a non-commercial, private family history archive maintained for members of the ${familyName} family.</p>
+    <p class="lead">${leadParagraph}</p>
 
     <h2>Information Used for Sign-In</h2>
-    <p>Access to this archive is restricted to invited family members and administrators. When you sign in with Google or a one-time magic-link email, this archive stores only your email address and display name.</p>
-    <p>We use this information solely to verify your identity, maintain your session cookie, and attribute historical record edits or notes inside the archive.</p>
+${signInSectionHtml}
 
     <h2>Protection of Living Relatives</h2>
-    <p>Living relatives are automatically protected throughout the archive. Public views redact living individuals, and automated privacy rules strip portraits and residence histories for living people.</p>
+    <p>Living relatives are automatically protected under a two-tier privacy rule. Public archives, public link previews, and public books redact all living people.</p>
+    <p>Authenticated private family archives and private-edition family books may include living relatives’ first and last name, birth year, and kinship links only, with zero biographies, portraits, document scans, or addresses.</p>
 
     <h2>No Advertising or Third-Party Sharing</h2>
     <ul>
@@ -202,10 +262,11 @@ ${analyticsBullets}
     </ul>
 
     <h2>Account Removal and Questions</h2>
-    <p>To request account deletion, session revocation, or corrections to personal information, contact the archive administrator who provided your invitation.</p>
+    <p>${accountRemovalParagraph}</p>
 
     <footer>
       <a href="/">Return to ${title}</a>
+      <span>${footerCredit}</span>
     </footer>
   </main>
 </body>
@@ -223,6 +284,7 @@ type ParsedDynamicOgPath =
   | { readonly kind: 'places'; readonly ext: 'png' | 'svg' }
   | { readonly kind: 'stories'; readonly ext: 'png' | 'svg' }
   | { readonly kind: 'recipes'; readonly ext: 'png' | 'svg' }
+  | { readonly kind: 'books'; readonly ext: 'png' | 'svg' }
   | { readonly kind: 'person'; readonly id: string; readonly ext: 'png' | 'svg' }
   | { readonly kind: 'place'; readonly id: string; readonly ext: 'png' | 'svg' }
   | { readonly kind: 'story'; readonly slug: string; readonly ext: 'png' | 'svg' }
@@ -255,6 +317,8 @@ const STATIC_OG_PATH_MAP: Readonly<Record<string, ParsedDynamicOgPath>> = {
   '/og/stories.svg': { kind: 'stories', ext: 'svg' },
   '/og/recipes.png': { kind: 'recipes', ext: 'png' },
   '/og/recipes.svg': { kind: 'recipes', ext: 'svg' },
+  '/og/books.png': { kind: 'books', ext: 'png' },
+  '/og/books.svg': { kind: 'books', ext: 'svg' },
 };
 
 function parseDynamicOgPath(pathname: string): ParsedDynamicOgPath | null {
@@ -306,6 +370,8 @@ function toCanonicalPngPath(parsed: ParsedDynamicOgPath): string {
       return '/og/stories.png';
     case 'recipes':
       return '/og/recipes.png';
+    case 'books':
+      return '/og/books.png';
     case 'person':
       return `/og/person/${encodeURIComponent(parsed.id)}.png`;
     case 'place':
@@ -342,6 +408,7 @@ function normalizeBoundedCacheSegment(raw: string): string {
 
 function computeNormalizedOgQueryHash(
   kind: ParsedDynamicOgPath['kind'],
+  siteConfig: KinloomSiteConfig,
   searchParams?: URLSearchParams
 ): string | null {
   if (!searchParams) {
@@ -349,12 +416,12 @@ function computeNormalizedOgQueryHash(
   }
   const entries: Array<readonly [string, string]> = [];
   if (kind === 'tree') {
-    const branch = sanitizeOgQueryValue(searchParams.get('branch'));
+    const branch = sanitizeOgBranchValue(searchParams.get('branch'), siteConfig);
     const focus = sanitizeOgQueryValue(searchParams.get('focus'));
     if (branch) entries.push(['branch', branch]);
     if (focus) entries.push(['focus', focus]);
   } else if (kind === 'map') {
-    const era = sanitizeOgQueryValue(searchParams.get('era'));
+    const era = sanitizeOgEraValue(searchParams.get('era'), siteConfig);
     const person = sanitizeOgQueryValue(searchParams.get('person'));
     const place = sanitizeOgQueryValue(searchParams.get('place'));
     const year = sanitizeOgYearValue(searchParams.get('year'));
@@ -368,7 +435,7 @@ function computeNormalizedOgQueryHash(
     if (from) entries.push(['from', from]);
     if (to) entries.push(['to', to]);
   } else if (kind === 'time') {
-    const era = sanitizeOgQueryValue(searchParams.get('era'));
+    const era = sanitizeOgEraValue(searchParams.get('era'), siteConfig);
     const year = sanitizeOgYearValue(searchParams.get('year'));
     if (era) entries.push(['era', era]);
     if (year) entries.push(['year', year]);
@@ -514,9 +581,11 @@ export interface DynamicOgRequestOptions {
   readonly isSecure: boolean;
   readonly mode?: 'private' | 'public' | undefined;
   readonly principal?: CallerPrincipal | undefined;
+  readonly ogPreviewKey?: string | null | undefined;
+  readonly sessionSecret?: string | undefined;
+  readonly previousSessionSecret?: string | undefined;
   readonly siteConfig: KinloomSiteConfig;
-  readonly repository: Pick<EntityReadStore, 'getEntity'> &
-    Partial<Pick<EntityReadStore, 'getEntityBySlug' | 'getHeadRevisionId'>>;
+  readonly repository: OgEntityStore & Partial<Pick<EntityReadStore, 'getHeadRevisionId'>>;
   readonly mediaStore?: MediaStore | undefined;
   readonly assetHandler?: AssetHandler | undefined;
   readonly ogImageRasterizer?: OgImageRasterizer | undefined;
@@ -604,6 +673,7 @@ async function buildFallbackOgPngResponse(params: {
   headOnly: boolean;
   isSecure: boolean;
   cacheControl: string;
+  fallbackReason?: string | undefined;
 }): Promise<Response> {
   if (params.assetHandler) {
     try {
@@ -617,6 +687,9 @@ async function buildFallbackOgPngResponse(params: {
         headers.set('content-type', 'image/png');
         headers.set('cache-control', params.cacheControl);
         headers.set('referrer-policy', 'same-origin');
+        if (params.fallbackReason) {
+          headers.set('x-kinloom-og-fallback', params.fallbackReason);
+        }
         return applySecurityHeaders(
           new Response(params.headOnly ? null : assetRes.body, {
             status: 200,
@@ -638,6 +711,7 @@ async function buildFallbackOgPngResponse(params: {
         location: '/og-default.png',
         'cache-control': 'no-store',
         'referrer-policy': 'same-origin',
+        ...(params.fallbackReason ? { 'x-kinloom-og-fallback': params.fallbackReason } : {}),
       },
     }),
     { isSecure: params.isSecure }
@@ -667,6 +741,10 @@ function renderGenericRecipesCardSvg(siteConfig: KinloomSiteConfig): string {
     surface: spec.surface,
     accent: spec.accent,
   });
+}
+
+function formatOgBranchCardTitle(label: string): string {
+  return /\bbranch$/i.test(label) ? label : `${label} Branch`;
 }
 
 /**
@@ -738,14 +816,69 @@ export async function handleDynamicOgRequest(options: DynamicOgRequestOptions): 
 
   const isPublicSiteCard = parsed.kind === 'site';
   const isPrivateModeNonSite = mode === 'private' && !isPublicSiteCard;
+  let prefetchedPerson: RawPerson | null | undefined;
+  let prefetchedPlace: Place | null | undefined;
+  let authorizedOnlyViaSignedKey = false;
 
   if (isPrivateModeNonSite) {
     const principal: CallerPrincipal = options.principal ?? { kind: 'anonymous' };
     if (!hasPrivateArchiveViewerAccess(principal)) {
-      return buildPrivateForbiddenOgResponse(headOnly, isSecure);
+      const secret = options.sessionSecret;
+      if (!secret || !isWellFormedOgPreviewKey(options.ogPreviewKey)) {
+        return buildPrivateForbiddenOgResponse(headOnly, isSecure);
+      }
+
+      if (parsed.kind === 'person') {
+        const person = await lookupActivePersonForOg(repository, parsed.id);
+        if (!person || isPersonLivingForOg(person, siteConfig, clock)) {
+          return buildPrivateForbiddenOgResponse(headOnly, isSecure);
+        }
+        const valid = await verifyOgPreviewKey({
+          key: options.ogPreviewKey,
+          target: { kind: 'person', id: person.id },
+          sessionSecret: secret,
+          previousSessionSecret: options.previousSessionSecret,
+        });
+        if (!valid) {
+          return buildPrivateForbiddenOgResponse(headOnly, isSecure);
+        }
+        prefetchedPerson = person;
+        authorizedOnlyViaSignedKey = true;
+      } else if (parsed.kind === 'place') {
+        const place = await lookupActivePlaceForOg(repository, parsed.id);
+        if (!place) {
+          return buildPrivateForbiddenOgResponse(headOnly, isSecure);
+        }
+        const valid = await verifyOgPreviewKey({
+          key: options.ogPreviewKey,
+          target: { kind: 'place', id: place.id },
+          sessionSecret: secret,
+          previousSessionSecret: options.previousSessionSecret,
+        });
+        if (!valid) {
+          return buildPrivateForbiddenOgResponse(headOnly, isSecure);
+        }
+        prefetchedPlace = place;
+        authorizedOnlyViaSignedKey = true;
+      } else if (parsed.kind === 'tree' || parsed.kind === 'map' || parsed.kind === 'kinship') {
+        const valid = await verifyOgPreviewKey({
+          key: options.ogPreviewKey,
+          target: { kind: parsed.kind },
+          sessionSecret: secret,
+          previousSessionSecret: options.previousSessionSecret,
+        });
+        if (!valid) {
+          return buildPrivateForbiddenOgResponse(headOnly, isSecure);
+        }
+        authorizedOnlyViaSignedKey = true;
+      } else {
+        return buildPrivateForbiddenOgResponse(headOnly, isSecure);
+      }
     }
   }
 
+  // Signed private preview keys scope only to the signed target, never arbitrary query-param entity lookups.
+  const effectiveSearchParams = authorizedOnlyViaSignedKey ? undefined : searchParams;
   const cacheControl = isPrivateModeNonSite ? PRIVATE_OG_CACHE_CONTROL : PUBLIC_OG_CACHE_CONTROL;
   const canUseSharedCache = !isPrivateModeNonSite && Boolean(ogImageCache);
 
@@ -759,7 +892,7 @@ export async function handleDynamicOgRequest(options: DynamicOgRequestOptions): 
         : parsed.kind === 'story' || parsed.kind === 'recipe'
           ? `${parsed.kind}/${normalizeBoundedCacheSegment(parsed.slug)}`
           : parsed.kind;
-    const queryHash = computeNormalizedOgQueryHash(parsed.kind, searchParams);
+    const queryHash = computeNormalizedOgQueryHash(parsed.kind, siteConfig, effectiveSearchParams);
     const querySuffix = queryHash ? `-${queryHash}` : '';
     cacheKey = `og/v1/${routeSegment}/r${headRev}-${brandHash}${querySuffix}.png`;
 
@@ -788,6 +921,7 @@ export async function handleDynamicOgRequest(options: DynamicOgRequestOptions): 
       headOnly,
       isSecure,
       cacheControl,
+      fallbackReason: 'missing-rasterizer',
     });
   }
 
@@ -800,8 +934,8 @@ export async function handleDynamicOgRequest(options: DynamicOgRequestOptions): 
   if (parsed.kind === 'site') {
     svg = renderSiteCardSvg(siteConfig);
   } else if (parsed.kind === 'tree') {
-    const focusParam = sanitizeOgQueryValue(searchParams?.get('focus'));
-    const branchParam = sanitizeOgQueryValue(searchParams?.get('branch'));
+    const focusParam = sanitizeOgQueryValue(effectiveSearchParams?.get('focus'));
+    const allowedBranch = resolveAllowedOgBranch(effectiveSearchParams?.get('branch'), siteConfig);
     const focusPerson = focusParam ? await lookupOgPersonEntity(repository, focusParam) : null;
     const focusRedacted = Boolean(
       focusPerson && isOgPersonRedacted(focusPerson, siteConfig.privacy, refYear)
@@ -809,8 +943,8 @@ export async function handleDynamicOgRequest(options: DynamicOgRequestOptions): 
     if (focusPerson && !focusRedacted) {
       const displayName = focusPerson.full_name.trim() || 'Historical Person';
       const lifespan = formatDeceasedLifespan(focusPerson);
-      const subtitle = branchParam
-        ? `${lifespan} · ${branchParam} branch in ${spec.title}`
+      const subtitle = allowedBranch
+        ? `${lifespan} · ${allowedBranch.label} branch in ${spec.title}`
         : `Family tree centered on ${displayName} (${lifespan})`;
       svg = renderOgCardSvg({
         kicker: `${spec.title} · Family Tree`,
@@ -821,10 +955,10 @@ export async function handleDynamicOgRequest(options: DynamicOgRequestOptions): 
         surface: spec.surface,
         accent: spec.accent,
       });
-    } else if (branchParam && !focusRedacted) {
+    } else if (allowedBranch && !focusRedacted) {
       svg = renderOgCardSvg({
         kicker: spec.title,
-        title: `${branchParam} Branch`,
+        title: formatOgBranchCardTitle(allowedBranch.label),
         subtitle: `Interactive pedigree and lineage explorer for ${spec.title}`,
         metadataLine: defaultMetaLine,
         footerCredit: spec.footerCredit,
@@ -843,10 +977,10 @@ export async function handleDynamicOgRequest(options: DynamicOgRequestOptions): 
       });
     }
   } else if (parsed.kind === 'map') {
-    const personParam = sanitizeOgQueryValue(searchParams?.get('person'));
-    const placeParam = sanitizeOgQueryValue(searchParams?.get('place'));
-    const eraParam = sanitizeOgQueryValue(searchParams?.get('era'));
-    const yearParam = sanitizeOgYearValue(searchParams?.get('year'));
+    const personParam = sanitizeOgQueryValue(effectiveSearchParams?.get('person'));
+    const placeParam = sanitizeOgQueryValue(effectiveSearchParams?.get('place'));
+    const allowedEra = resolveAllowedOgEra(effectiveSearchParams?.get('era'), siteConfig);
+    const yearParam = sanitizeOgYearValue(effectiveSearchParams?.get('year'));
     const mapPerson = personParam ? await lookupOgPersonEntity(repository, personParam) : null;
     const mapPlace = placeParam ? await lookupOgPlaceEntity(repository, placeParam) : null;
     const personRedacted = Boolean(mapPerson && isOgPersonRedacted(mapPerson, siteConfig.privacy, refYear));
@@ -862,7 +996,7 @@ export async function handleDynamicOgRequest(options: DynamicOgRequestOptions): 
       });
     } else if (mapPerson) {
       const displayName = mapPerson.full_name.trim() || 'Historical Person';
-      const detailParts = [yearParam, eraParam].filter(Boolean).join(' · ');
+      const detailParts = [yearParam, allowedEra?.label].filter(Boolean).join(' · ');
       svg = renderOgCardSvg({
         kicker: `${spec.title} · Migration Map`,
         title: displayName,
@@ -885,8 +1019,8 @@ export async function handleDynamicOgRequest(options: DynamicOgRequestOptions): 
         surface: spec.surface,
         accent: spec.accent,
       });
-    } else if (yearParam || eraParam) {
-      const filterLabel = [yearParam, eraParam].filter(Boolean).join(' · ');
+    } else if (yearParam || allowedEra) {
+      const filterLabel = [yearParam, allowedEra?.label].filter(Boolean).join(' · ');
       svg = renderOgCardSvg({
         kicker: spec.title,
         title: `Migration Map · ${filterLabel}`,
@@ -908,8 +1042,8 @@ export async function handleDynamicOgRequest(options: DynamicOgRequestOptions): 
       });
     }
   } else if (parsed.kind === 'kinship') {
-    const fromParam = sanitizeOgQueryValue(searchParams?.get('from'));
-    const toParam = sanitizeOgQueryValue(searchParams?.get('to'));
+    const fromParam = sanitizeOgQueryValue(effectiveSearchParams?.get('from'));
+    const toParam = sanitizeOgQueryValue(effectiveSearchParams?.get('to'));
     const fromPerson = fromParam ? await lookupOgPersonEntity(repository, fromParam) : null;
     const toPerson = toParam ? await lookupOgPersonEntity(repository, toParam) : null;
     const anyRedacted = Boolean(
@@ -940,17 +1074,17 @@ export async function handleDynamicOgRequest(options: DynamicOgRequestOptions): 
       });
     }
   } else if (parsed.kind === 'time') {
-    const yearParam = sanitizeOgYearValue(searchParams?.get('year'));
-    const eraParam = sanitizeOgQueryValue(searchParams?.get('era'));
+    const yearParam = sanitizeOgYearValue(effectiveSearchParams?.get('year'));
+    const allowedEra = resolveAllowedOgEra(effectiveSearchParams?.get('era'), siteConfig);
     const title = yearParam
       ? `Historical Snapshot ${yearParam}`
-      : eraParam
-        ? `Historical Snapshot · ${eraParam}`
+      : allowedEra
+        ? `Historical Snapshot · ${allowedEra.label}`
         : 'Historical Snapshot';
     const subtitle = yearParam
       ? `Family archive snapshot for ${yearParam} in ${spec.title}`
-      : eraParam
-        ? `Family archive snapshot for ${eraParam} in ${spec.title}`
+      : allowedEra
+        ? `Family archive snapshot for ${allowedEra.label} in ${spec.title}`
         : `Explore family history across time in ${spec.title}`;
     svg = renderOgCardSvg({
       kicker: spec.title,
@@ -962,7 +1096,7 @@ export async function handleDynamicOgRequest(options: DynamicOgRequestOptions): 
       accent: spec.accent,
     });
   } else if (parsed.kind === 'evidence') {
-    const tabParam = sanitizeOgEvidenceTab(searchParams?.get('tab'));
+    const tabParam = sanitizeOgEvidenceTab(effectiveSearchParams?.get('tab'));
     const tabLabel = formatEvidenceTabLabel(tabParam);
     svg = renderOgCardSvg({
       kicker: spec.title,
@@ -996,20 +1130,19 @@ export async function handleDynamicOgRequest(options: DynamicOgRequestOptions): 
       accent: spec.accent,
     });
   } else if (parsed.kind === 'story') {
-    const story = await loadStoryForOg({
+    const resolvedStory = await resolveSafeStoryForOg({
       slug: parsed.slug,
       assetHandler,
       origin,
+      entityStore: repository,
+      siteConfig,
+      referenceYear: refYear,
     });
-    const storyPerson = story?.personId ? await lookupOgPersonEntity(repository, story.personId) : null;
-    const isStoryRedacted = Boolean(
-      storyPerson && isOgPersonRedacted(storyPerson, siteConfig.privacy, refYear)
-    );
-    if (!story || isStoryRedacted) {
+    if (resolvedStory.status !== 'ok') {
       svg = renderSiteCardSvg(siteConfig);
     } else {
-      const storyTitle = story.title.trim() || 'Family Story';
-      const subtitle = story.summary.trim() || `Family story in ${spec.title}`;
+      const storyTitle = resolvedStory.story.title.trim() || 'Family Story';
+      const subtitle = resolvedStory.story.summary?.trim() || `Family story in ${spec.title}`;
       svg = renderOgCardSvg({
         kicker: `${spec.title} · Story`,
         title: storyTitle,
@@ -1022,6 +1155,16 @@ export async function handleDynamicOgRequest(options: DynamicOgRequestOptions): 
     }
   } else if (parsed.kind === 'recipes') {
     svg = renderGenericRecipesCardSvg(siteConfig);
+  } else if (parsed.kind === 'books') {
+    svg = renderOgCardSvg({
+      kicker: spec.title,
+      title: 'Family Book',
+      subtitle: `Read or download archival family book editions for ${spec.title}`,
+      metadataLine: defaultMetaLine,
+      footerCredit: spec.footerCredit,
+      surface: spec.surface,
+      accent: spec.accent,
+    });
   } else if (parsed.kind === 'recipe') {
     const resolvedRecipe = await resolvePluginOgContentForRoute({
       kind: 'recipe',
@@ -1032,10 +1175,10 @@ export async function handleDynamicOgRequest(options: DynamicOgRequestOptions): 
       mode,
       clock,
     });
-    if (!resolvedRecipe) {
+    if (!resolvedRecipe || resolvedRecipe.attributedPersonRedacted) {
       svg = renderGenericRecipesCardSvg(siteConfig);
     } else {
-      let attributedPersonRedacted = resolvedRecipe.attributedPersonRedacted === true;
+      let attributedPersonRedacted = false;
       let safeAttribution = resolvedRecipe.attributedPersonName?.trim() || null;
       if (resolvedRecipe.attributedPersonId) {
         const attributedPerson = await lookupOgPersonEntity(repository, resolvedRecipe.attributedPersonId);
@@ -1076,7 +1219,8 @@ export async function handleDynamicOgRequest(options: DynamicOgRequestOptions): 
       }
     }
   } else if (parsed.kind === 'place') {
-    const place = await lookupOgPlaceEntity(repository, parsed.id);
+    const place =
+      prefetchedPlace !== undefined ? prefetchedPlace : await lookupOgPlaceEntity(repository, parsed.id);
     if (!place) {
       svg = renderSiteCardSvg(siteConfig);
     } else {
@@ -1101,7 +1245,8 @@ export async function handleDynamicOgRequest(options: DynamicOgRequestOptions): 
       }
     }
   } else {
-    const person = await lookupOgPersonEntity(repository, parsed.id);
+    const person =
+      prefetchedPerson !== undefined ? prefetchedPerson : await lookupOgPersonEntity(repository, parsed.id);
     const ogMeta = resolveRouteOgMetadata({
       siteConfig,
       route: { kind: 'person', id: parsed.id },
@@ -1174,8 +1319,7 @@ export async function handleDynamicOgRequest(options: DynamicOgRequestOptions): 
 
 export interface PrivacyAndOgRouteHandlerDeps {
   readonly siteConfig: KinloomSiteConfig;
-  readonly entityStore: Pick<EntityReadStore, 'getEntity'> &
-    Partial<Pick<EntityReadStore, 'getEntityBySlug' | 'getHeadRevisionId'>>;
+  readonly entityStore: OgEntityStore & Partial<Pick<EntityReadStore, 'getHeadRevisionId'>>;
   readonly clock: Clock;
   readonly mode?: 'private' | 'public' | undefined;
   readonly mediaStore?: MediaStore | undefined;
@@ -1220,10 +1364,10 @@ export function createPrivacyAndOgRouteHandler(
     }
 
     if (pathname === '/privacy' || pathname === '/privacy/') {
-      const html = renderPrivacyPolicyHtml(
-        siteConfig,
-        privacyDisclosures && privacyDisclosures.length > 0 ? { disclosures: privacyDisclosures } : undefined
-      );
+      const html = renderPrivacyPolicyHtml(siteConfig, {
+        mode,
+        ...(privacyDisclosures && privacyDisclosures.length > 0 ? { disclosures: privacyDisclosures } : {}),
+      });
       return new Response(method === 'HEAD' ? null : html, {
         status: 200,
         headers: {
@@ -1256,14 +1400,18 @@ export function createPrivacyAndOgRouteHandler(
   };
 }
 
+export interface DynamicOgRouteHandlerDeps extends Omit<PrivacyAndOgRouteHandlerDeps, 'privacyDisclosures'> {
+  readonly sessionSecret?: string | undefined;
+  readonly previousSessionSecret?: string | undefined;
+}
+
 /**
  * Post-authentication handler for dynamic `/og/*` entity and explorer-view routes
  * (`/og/person/:id.png`, `/og/place/:id.png`, `/og/tree.png`, `/og/map.png`, `/og/kinship.png`,
- * and legacy `/og/*.svg`). Enforces the private-mode viewer gate after `resolveCallerPrincipal`.
+ * and legacy `/og/*.svg`). Enforces the private-mode viewer gate or signed `?og=` preview key
+ * after `resolveCallerPrincipal`.
  */
-export function createDynamicOgRouteHandler(
-  deps: Omit<PrivacyAndOgRouteHandlerDeps, 'privacyDisclosures'>
-): HttpRouteHandler {
+export function createDynamicOgRouteHandler(deps: DynamicOgRouteHandlerDeps): HttpRouteHandler {
   const {
     siteConfig,
     entityStore,
@@ -1275,6 +1423,8 @@ export function createDynamicOgRouteHandler(
     ogImageCache,
     plugins,
     ports,
+    sessionSecret,
+    previousSessionSecret,
   } = deps;
 
   return async (ctx) => {
@@ -1293,6 +1443,9 @@ export function createDynamicOgRouteHandler(
       isSecure: ctx.isSecure,
       mode,
       principal: ctx.auth.principal,
+      ogPreviewKey: ctx.url.searchParams.get(OG_PREVIEW_QUERY_PARAM),
+      sessionSecret,
+      previousSessionSecret,
       siteConfig,
       repository: entityStore,
       mediaStore,
@@ -1303,6 +1456,72 @@ export function createDynamicOgRouteHandler(
       ports,
       waitUntil: ctx.waitUntil,
       clock,
+    });
+  };
+}
+
+const OgPreviewKeyBodySchema = z.object({
+  path: z.string().trim().min(1).max(500),
+});
+
+export interface OgPreviewKeyRouteHandlerDeps {
+  readonly siteConfig: KinloomSiteConfig;
+  readonly entityStore: Pick<EntityReadStore, 'getEntity'> &
+    Partial<Pick<EntityReadStore, 'getEntityBySlug'>>;
+  readonly clock: Clock;
+  readonly mode?: 'private' | 'public' | undefined;
+  readonly sessionSecret: string;
+}
+
+/**
+ * Mints a signed, single-target `?og=` preview key for a non-living entity or explorer route
+ * on private archives so direct share links unfurl cleanly in messaging apps without bypassing auth.
+ */
+export function createOgPreviewKeyRouteHandler(deps: OgPreviewKeyRouteHandlerDeps): HttpRouteHandler {
+  const { siteConfig, entityStore, clock, mode = 'private', sessionSecret } = deps;
+
+  return async ({ request, url, pathname, method, auth, telemetry }) => {
+    if (pathname !== '/api/og/preview-key' || method !== 'POST') {
+      return null;
+    }
+
+    requireMinRole(auth.principal, 'viewer', {
+      allowAgentScopes: [],
+      telemetry,
+      bearerRejected: auth.bearerRejected,
+    });
+    enforceCsrfOrigin(request, url, auth.authMethod, telemetry);
+
+    const parsed = OgPreviewKeyBodySchema.parse(await readJsonBody(request));
+
+    if (mode === 'public') {
+      return jsonResponse({ key: null, query_param: OG_PREVIEW_QUERY_PARAM }, 200, {
+        'cache-control': PRIVATE_OG_CACHE_CONTROL,
+      });
+    }
+
+    const safePath = sanitizeNextPath(parsed.path);
+    const targetPathname = new URL(safePath, 'https://kinloom.local').pathname;
+    const resolved = await resolveOgPreviewTargetForPath({
+      pathname: targetPathname,
+      entityStore,
+      siteConfig,
+      clock,
+    });
+
+    if (resolved.status === 'living') {
+      throw new KinloomHttpError(403, 'FORBIDDEN', 'OG preview keys cannot be created for living people.');
+    }
+
+    if (resolved.status !== 'eligible') {
+      return jsonResponse({ key: null, query_param: OG_PREVIEW_QUERY_PARAM }, 200, {
+        'cache-control': PRIVATE_OG_CACHE_CONTROL,
+      });
+    }
+
+    const key = await signOgPreviewKey(resolved.target, sessionSecret);
+    return jsonResponse({ key, query_param: OG_PREVIEW_QUERY_PARAM }, 200, {
+      'cache-control': PRIVATE_OG_CACHE_CONTROL,
     });
   };
 }

@@ -492,6 +492,7 @@
 }
 
 .wall-print-preview-wrap {
+  position: relative;
   flex: 1 1 auto;
   min-height: 260px;
   overflow: auto;
@@ -501,6 +502,14 @@
   align-items: center;
   justify-content: center;
   background: var(--surface-canvas);
+}
+
+.wall-print-pan-overlay {
+  position: absolute;
+  right: 14px;
+  bottom: 14px;
+  z-index: 5;
+  pointer-events: none;
 }
 
 .wall-print-preview-wrap:focus-visible {
@@ -828,5 +837,12 @@
     padding: 6px 6px;
     text-align: center;
     justify-content: center;
+  }
+}
+
+@media (max-width: 768px) {
+  .wall-print-pan-overlay {
+    right: 10px;
+    bottom: 10px;
   }
 }

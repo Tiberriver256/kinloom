@@ -9,12 +9,14 @@ import {
   type PluginSettingScalarValue,
   type PluginSettingsSchema,
   parseEntityPayload,
+  scrubLivingNames,
   storedRecordToEntityPayload,
 } from '@kinloom/core';
 import { z } from 'zod';
 import { randomBytes, toHex } from '../../crypto.js';
 import { KinloomHttpError } from '../../errors.js';
 import { decodeSegment, jsonResponse, readJsonBody } from '../../http/httpPrimitives.js';
+import { compileLivingNamePatternFromStore } from '../../http/invitePreviewDestination.js';
 import {
   hasSecurityEventEmitter,
   type KinloomServerPlugin,
@@ -1902,6 +1904,9 @@ export function createRecipesServerPlugin(options: RecipesServerPluginOptions = 
         };
       }
     },
+    onSettingsUpdated(event) {
+      cachedSettings = mergeRecipesSettings(initialSettings, event.values);
+    },
     async resolveOgContent(ctx: PluginOgResolveContext): Promise<ResolvedPluginOgContent | null> {
       if (ctx.kind !== 'recipe') {
         return null;
@@ -1910,7 +1915,13 @@ export function createRecipesServerPlugin(options: RecipesServerPluginOptions = 
       if (!slugOrId) {
         return null;
       }
-      const repo = ctx.pluginDb ? new SqlRecipesRepository(ctx.pluginDb) : fallbackRepo;
+      const repo = ctx.pluginDb
+        ? new SqlRecipesRepository(ctx.pluginDb)
+        : ctx.ports.pluginDatabaseFactory
+          ? new SqlRecipesRepository(
+              ctx.ports.pluginDatabaseFactory.forPlugin(pluginId, RECIPES_DATABASE_NAMESPACE)
+            )
+          : fallbackRepo;
       let rawRecipe: RecipeRecord | null;
       try {
         rawRecipe = await repo.getRecipeBySlugOrId(slugOrId);
@@ -1920,10 +1931,12 @@ export function createRecipesServerPlugin(options: RecipesServerPluginOptions = 
         }
         throw err;
       }
-      if (!rawRecipe) {
+      if (!rawRecipe || rawRecipe.deleted_at) {
         return null;
       }
 
+      const refYear =
+        ctx.siteConfig.privacy.referenceYear ?? ctx.clock?.currentYear() ?? new Date().getUTCFullYear();
       const livingIds = await ctx.ports.repository.getLivingPersonIds();
       const recipe = redactLivingRecipeAttribution(rawRecipe, livingIds);
       let attributedPersonRedacted =
@@ -1935,7 +1948,6 @@ export function createRecipesServerPlugin(options: RecipesServerPluginOptions = 
         const entity = await ctx.ports.repository.getEntity('person', recipe.attributed_person_id);
         if (entity && entity.deleted_at === null) {
           const person = parseEntityPayload('person', storedRecordToEntityPayload(entity));
-          const refYear = ctx.siteConfig.privacy.referenceYear ?? ctx.clock?.currentYear();
           if (isOgPersonRedacted(person, ctx.siteConfig.privacy, refYear)) {
             attributedPersonRedacted = true;
           } else {
@@ -1945,8 +1957,21 @@ export function createRecipesServerPlugin(options: RecipesServerPluginOptions = 
         }
       }
 
+      const livingPattern = await compileLivingNamePatternFromStore(
+        ctx.ports.repository,
+        ctx.siteConfig,
+        refYear,
+        livingIds
+      );
+      const scrubbedTitle = scrubLivingNames(recipe.title, livingPattern).trim();
+      if (!scrubbedTitle) {
+        return null;
+      }
+      const scrubbedSummary = recipe.summary ? scrubLivingNames(recipe.summary, livingPattern).trim() : null;
+      const titleContainedLivingName = scrubbedTitle !== recipe.title.trim();
+
       let coverMediaKey: string | null = null;
-      if (!attributedPersonRedacted && recipe.cover_photo_id) {
+      if (!attributedPersonRedacted && !titleContainedLivingName && recipe.cover_photo_id) {
         try {
           const photo = await repo.getPhotoById(recipe.cover_photo_id);
           coverMediaKey = photo?.r2_key ?? null;
@@ -1956,18 +1981,15 @@ export function createRecipesServerPlugin(options: RecipesServerPluginOptions = 
       }
 
       return {
-        title: recipe.title,
-        summary: recipe.summary,
+        title: scrubbedTitle,
+        summary: scrubbedSummary,
         attributedPersonId,
         attributedPersonName,
-        attributedPersonRedacted,
+        attributedPersonRedacted: attributedPersonRedacted || titleContainedLivingName,
         sourceEra: recipe.source_era,
         course: recipe.course,
         coverMediaKey,
       };
-    },
-    onSettingsUpdated(event) {
-      cachedSettings = mergeRecipesSettings(initialSettings, event.values);
     },
   };
 }

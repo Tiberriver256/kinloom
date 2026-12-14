@@ -143,9 +143,9 @@ export interface KinloomServerPlugin extends CoreKinloomServerPlugin {
     ctx?: KinloomServerPluginStatusContext
   ): ServerPluginObservabilityFlags | Promise<ServerPluginObservabilityFlags>;
   /**
-   * Optional hook for plugins to resolve privacy-filtered Open Graph metadata and local
-   * cover-photo keys for plugin-owned routes (e.g. `/recipes/:slug`). Implementations must
-   * apply living-person privacy redaction before returning any person names or media keys.
+   * Optional hook for plugins to resolve privacy-filtered preview and Open Graph metadata
+   * for plugin-owned routes (e.g. `/recipes/:slug`). Implementations must apply living-person
+   * privacy redaction before returning any person names, titles, summaries, or media keys.
    */
   resolveOgContent?(
     ctx: PluginOgResolveContext
@@ -232,6 +232,7 @@ const EXACT_STATIC_ROUTES = new Set<string>([
   '/api/pronunciation/generate',
   '/api/pronunciations',
   '/api/invites/personal',
+  '/api/og/preview-key',
   '/api/admin/invites',
   '/api/admin/agent-tokens',
   '/api/admin/users',
@@ -260,6 +261,8 @@ const EXACT_STATIC_ROUTES = new Set<string>([
   '/og/stories.svg',
   '/og/recipes.png',
   '/og/recipes.svg',
+  '/og/books.png',
+  '/og/books.svg',
   '/data/bundle.json',
   '/favicon.ico',
   '/favicon.svg',
@@ -282,6 +285,7 @@ const EXACT_STATIC_ROUTES = new Set<string>([
   '/evidence',
   '/stories',
   '/recipes',
+  '/books',
   '/changes',
   '/admin',
   '/login',

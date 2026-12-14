@@ -21,8 +21,14 @@ import {
 import { edtfYear } from './edtf.js';
 import { isPersonLivingPublic, resolveEffectiveLiving } from './privacy.js';
 import { joinPwaBasePath, normalizePwaBaseUrl } from './pwa.js';
-import type { KinloomSiteConfig, PrivacyConfig } from './schemas/config.js';
+import { DEFAULT_MIGRATION_ERAS, type KinloomSiteConfig, type PrivacyConfig } from './schemas/config.js';
 import type { Place, RawPerson } from './schemas/entities.js';
+import {
+  buildCanonicalRouteUrl,
+  buildWebSiteJsonLd,
+  renderCanonicalLinkTag,
+  renderJsonLdScriptTag,
+} from './seo.js';
 
 export {
   type BrandIconVariant,
@@ -113,7 +119,8 @@ export type OgRouteKind =
   | 'recipes'
   | 'recipe'
   | 'time'
-  | 'evidence';
+  | 'evidence'
+  | 'books';
 
 export type OgRouteDescriptor =
   | { readonly kind: 'site' }
@@ -149,7 +156,8 @@ export type OgRouteDescriptor =
   | {
       readonly kind: 'evidence';
       readonly tab?: string | undefined;
-    };
+    }
+  | { readonly kind: 'books' };
 
 export interface OgStoryMetadataInput {
   readonly slug: string;
@@ -356,10 +364,11 @@ export function renderBrandkitHeadTags(
   const title = escapeXml(spec.title);
   const shortName = escapeXml(spec.shortName);
   const description = escapeXml(spec.description);
-  const ogImage = escapeXml(resolveOgImageUrl(spec.ogImagePath, baseUrl, spec.canonicalUrl));
+  const resolvedOgImageUrl = resolveOgImageUrl(spec.ogImagePath, baseUrl, spec.canonicalUrl);
+  const ogImage = escapeXml(resolvedOgImageUrl);
   const ogAlt = escapeXml(spec.ogImageAlt);
 
-  return [
+  const tags = [
     `<meta name="description" content="${description}" />`,
     `<meta name="color-scheme" content="light dark" />`,
     renderThemeInitScript(baseUrl),
@@ -388,7 +397,25 @@ export function renderBrandkitHeadTags(
     `<link rel="icon" type="image/svg+xml" href="${joinPwaBasePath(baseUrl, 'favicon.svg')}" />`,
     `<link rel="apple-touch-icon" sizes="180x180" href="${joinPwaBasePath(baseUrl, 'apple-touch-icon.png')}" />`,
     `<link rel="manifest" href="${joinPwaBasePath(baseUrl, 'site.webmanifest')}" />`,
-  ].join('\n');
+  ];
+
+  if (spec.canonicalUrl) {
+    const canonicalPageUrl = buildCanonicalRouteUrl(spec.canonicalUrl, '/');
+    tags.push(
+      renderCanonicalLinkTag(canonicalPageUrl),
+      renderJsonLdScriptTag(
+        buildWebSiteJsonLd({
+          siteConfig: config,
+          canonicalUrl: canonicalPageUrl,
+          name: spec.title,
+          description: spec.description,
+          imageUrl: resolvedOgImageUrl,
+        })
+      )
+    );
+  }
+
+  return tags.join('\n');
 }
 
 export function formatDeceasedLifespan(person: Pick<RawPerson, 'birth_edtf' | 'death_edtf'>): string {
@@ -450,6 +477,57 @@ export function formatEvidenceTabLabel(tab?: string | null): string | null {
   return EVIDENCE_TAB_LABELS[normalized] ?? null;
 }
 
+export interface AllowedOgFilterOption {
+  readonly id: string;
+  readonly label: string;
+}
+
+/**
+ * Resolves a `?branch=` query parameter strictly against configured `siteConfig.branches` IDs
+ * so unrecognized values cannot spoof Open Graph card text or explode OG cache keys.
+ */
+export function resolveAllowedOgBranch(
+  rawBranch: string | null | undefined,
+  siteConfig: Pick<KinloomSiteConfig, 'branches'>
+): AllowedOgFilterOption | null {
+  const normalized = rawBranch?.trim().toLowerCase();
+  if (!normalized) {
+    return null;
+  }
+  for (const branch of siteConfig.branches) {
+    if (branch.id.trim().toLowerCase() === normalized) {
+      return { id: branch.id, label: branch.label.trim() || branch.id };
+    }
+  }
+  return null;
+}
+
+/**
+ * Resolves an `?era=` query parameter strictly against configured `siteConfig.migrationEras`
+ * (or {@link DEFAULT_MIGRATION_ERAS} when unconfigured) so arbitrary text cannot spoof OG cards
+ * or create unbounded cache keys.
+ */
+export function resolveAllowedOgEra(
+  rawEra: string | null | undefined,
+  siteConfig: Pick<KinloomSiteConfig, 'migrationEras'>
+): AllowedOgFilterOption | null {
+  const normalized = rawEra?.trim().toLowerCase();
+  if (!normalized) {
+    return null;
+  }
+  const eras = siteConfig.migrationEras.length > 0 ? siteConfig.migrationEras : DEFAULT_MIGRATION_ERAS;
+  for (const era of eras) {
+    if (era.id.trim().toLowerCase() === normalized) {
+      return { id: era.id, label: era.label.trim() || era.id };
+    }
+  }
+  return null;
+}
+
+function formatBranchHeading(label: string): string {
+  return /\bbranch$/i.test(label) ? label : `${label} Branch`;
+}
+
 function appendOgQueryParams(
   basePath: string,
   entries: ReadonlyArray<readonly [string, string | undefined]>
@@ -498,6 +576,7 @@ function normalizeOgRouteKind(
  * Accepts raw person records and enforces {@link isOgPersonRedacted} before emitting any
  * person names, lifespans, or entity-specific image paths; falls back to generic view or
  * site metadata with `redacted: true` whenever a referenced person is living or redacted.
+ * Allowlists `branch` and `era` filters against `siteConfig` to prevent card spoofing.
  */
 export function resolveRouteOgMetadata(options: {
   siteConfig: KinloomSiteConfig;
@@ -540,7 +619,8 @@ export function resolveRouteOgMetadata(options: {
 
   if (routeKind === 'tree') {
     const focusParam = descriptor?.kind === 'tree' ? descriptor.focus?.trim() : undefined;
-    const branchParam = descriptor?.kind === 'tree' ? descriptor.branch?.trim() : undefined;
+    const allowedBranch =
+      descriptor?.kind === 'tree' ? resolveAllowedOgBranch(descriptor.branch, options.siteConfig) : null;
     const focusPerson = options.focusPerson ?? options.person ?? null;
     const focusRedacted = Boolean(focusPerson && isOgPersonRedacted(focusPerson, privacy, referenceYear));
 
@@ -549,7 +629,7 @@ export function resolveRouteOgMetadata(options: {
         title: `Family Tree | ${spec.title}`,
         description: `Interactive family tree for ${spec.title}.`,
         imagePath: spec.dynamicOg
-          ? appendOgQueryParams('/og/tree.png', [['branch', branchParam]])
+          ? appendOgQueryParams('/og/tree.png', [['branch', allowedBranch?.id]])
           : spec.ogImagePath,
         imageAlt: `Family Tree — ${spec.title}`,
         ogType: 'website',
@@ -563,7 +643,7 @@ export function resolveRouteOgMetadata(options: {
       const imagePath = spec.dynamicOg
         ? appendOgQueryParams('/og/tree.png', [
             ['focus', focusParam || focusPerson.slug || focusPerson.id],
-            ['branch', branchParam],
+            ['branch', allowedBranch?.id],
           ])
         : spec.ogImagePath;
       return {
@@ -576,14 +656,15 @@ export function resolveRouteOgMetadata(options: {
       };
     }
 
-    if (branchParam) {
+    if (allowedBranch) {
+      const branchHeading = formatBranchHeading(allowedBranch.label);
       return {
-        title: `${branchParam} Branch — Family Tree | ${spec.title}`,
-        description: `Interactive family tree for the ${branchParam} branch in ${spec.title}.`,
+        title: `${branchHeading} — Family Tree | ${spec.title}`,
+        description: `Interactive family tree for the ${allowedBranch.label} branch in ${spec.title}.`,
         imagePath: spec.dynamicOg
-          ? appendOgQueryParams('/og/tree.png', [['branch', branchParam]])
+          ? appendOgQueryParams('/og/tree.png', [['branch', allowedBranch.id]])
           : spec.ogImagePath,
-        imageAlt: `${branchParam} Branch — Family Tree — ${spec.title}`,
+        imageAlt: `${branchHeading} — Family Tree — ${spec.title}`,
         ogType: 'website',
         redacted: false,
       };
@@ -602,7 +683,8 @@ export function resolveRouteOgMetadata(options: {
   if (routeKind === 'map') {
     const personParam = descriptor?.kind === 'map' ? descriptor.person?.trim() : undefined;
     const placeParam = descriptor?.kind === 'map' ? descriptor.place?.trim() : undefined;
-    const eraParam = descriptor?.kind === 'map' ? descriptor.era?.trim() : undefined;
+    const allowedEra =
+      descriptor?.kind === 'map' ? resolveAllowedOgEra(descriptor.era, options.siteConfig) : null;
     const yearParam = descriptor?.kind === 'map' ? descriptor.year?.trim() : undefined;
     const mapPerson = options.person ?? null;
     const mapPlace = options.place ?? null;
@@ -621,15 +703,15 @@ export function resolveRouteOgMetadata(options: {
 
     const queryEntries: Array<readonly [string, string | undefined]> = [
       ['person', mapPerson ? personParam || mapPerson.slug || mapPerson.id : undefined],
-      ['place', mapPlace ? placeParam || mapPlace.slug || mapPlace.id : placeParam],
-      ['era', eraParam],
+      ['place', mapPlace ? placeParam || mapPlace.slug || mapPlace.id : undefined],
+      ['era', allowedEra?.id],
       ['year', yearParam],
     ];
     const imagePath = spec.dynamicOg ? appendOgQueryParams('/og/map.png', queryEntries) : spec.ogImagePath;
 
     if (mapPerson) {
       const displayName = mapPerson.full_name.trim() || 'Historical Person';
-      const detailParts = [yearParam, eraParam].filter(Boolean).join(' · ');
+      const detailParts = [yearParam, allowedEra?.label].filter(Boolean).join(' · ');
       const suffix = detailParts ? ` (${detailParts})` : '';
       return {
         title: `${displayName}${suffix} — Migration Map | ${spec.title}`,
@@ -653,8 +735,8 @@ export function resolveRouteOgMetadata(options: {
       };
     }
 
-    if (yearParam || eraParam) {
-      const filterLabel = [yearParam, eraParam].filter(Boolean).join(' · ');
+    if (yearParam || allowedEra) {
+      const filterLabel = [yearParam, allowedEra?.label].filter(Boolean).join(' · ');
       return {
         title: `Migration Map (${filterLabel}) | ${spec.title}`,
         description: `Geographic places and migration map for ${filterLabel} in ${spec.title}.`,
@@ -734,13 +816,25 @@ export function resolveRouteOgMetadata(options: {
     };
   }
 
+  if (routeKind === 'books') {
+    return {
+      title: `Family Book | ${spec.title}`,
+      description: `Read or download archival family book editions for ${spec.title}.`,
+      imagePath: spec.dynamicOg ? '/og/books.png' : spec.ogImagePath,
+      imageAlt: `Family Book — ${spec.title}`,
+      ogType: 'website',
+      redacted: false,
+    };
+  }
+
   if (routeKind === 'time') {
     const yearParam = descriptor?.kind === 'time' ? descriptor.year?.trim() : undefined;
-    const eraParam = descriptor?.kind === 'time' ? descriptor.era?.trim() : undefined;
+    const allowedEra =
+      descriptor?.kind === 'time' ? resolveAllowedOgEra(descriptor.era, options.siteConfig) : null;
     const imagePath = spec.dynamicOg
       ? appendOgQueryParams('/og/time.png', [
           ['year', yearParam],
-          ['era', eraParam],
+          ['era', allowedEra?.id],
         ])
       : spec.ogImagePath;
 
@@ -754,12 +848,12 @@ export function resolveRouteOgMetadata(options: {
         redacted: false,
       };
     }
-    if (eraParam) {
+    if (allowedEra) {
       return {
-        title: `Historical Snapshot — ${eraParam} | ${spec.title}`,
-        description: `Family archive snapshot for ${eraParam} in ${spec.title}.`,
+        title: `Historical Snapshot — ${allowedEra.label} | ${spec.title}`,
+        description: `Family archive snapshot for ${allowedEra.label} in ${spec.title}.`,
         imagePath,
-        imageAlt: `Historical Snapshot — ${eraParam} — ${spec.title}`,
+        imageAlt: `Historical Snapshot — ${allowedEra.label} — ${spec.title}`,
         ogType: 'website',
         redacted: false,
       };

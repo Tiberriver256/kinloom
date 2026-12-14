@@ -53,6 +53,9 @@ function cloneNarrativeFast(n: Narrative): Narrative {
   if (n.has_primary_source !== undefined) {
     out.has_primary_source = n.has_primary_source;
   }
+  if (n.living_redacted !== undefined) {
+    out.living_redacted = n.living_redacted;
+  }
   if (n.extensions !== undefined) {
     out.extensions = structuredClone(n.extensions);
   }
@@ -117,6 +120,14 @@ export function redactSingleEvent(
   if (!hasLivingParticipant) {
     const copy = options?.clone === false ? event : structuredClone(event);
     if (mode === 'public') {
+      if (livingPattern) {
+        if (copy.title) {
+          copy.title = scrubLivingNames(copy.title, livingPattern);
+        }
+        if (copy.summary) {
+          copy.summary = scrubLivingNames(copy.summary, livingPattern);
+        }
+      }
       scrubEventSourcesLivingNames(copy.sources, livingPattern);
     }
     return copy;
@@ -249,6 +260,14 @@ function applyPrivacyFilterCore<TPerson extends RawPerson>(
   const livingPattern = mode === 'public' ? compileLivingNamePattern(livingNames) : null;
   const sourceLivingPattern =
     mode === 'public' ? compileLivingNameRegex(effectiveLivingPeople, effectiveDeceasedPeople) : null;
+  const unlinkedLivingNames =
+    mode === 'public'
+      ? collectLivingNames(
+          [...effectiveLivingPeople, ...effectiveDeceasedPeople.map((d) => ({ ...d, is_living: false }))],
+          { excludeDeceasedNamesakes: true }
+        )
+      : [];
+  const unlinkedEventTextPattern = mode === 'public' ? compileLivingNamePattern(unlinkedLivingNames) : null;
   const reviewLivingNames = mode === 'public' ? livingNames.filter((name) => name.length >= 5) : [];
   const reviewPattern =
     mode !== 'public'
@@ -283,6 +302,14 @@ function applyPrivacyFilterCore<TPerson extends RawPerson>(
           const summary = copy.summary || '';
           collectReviewFlagsForField(copy.id, title, title, 'event title', reviewPattern, reviewFlags);
           collectReviewFlagsForField(copy.id, title, summary, 'summary prose', reviewPattern, reviewFlags);
+        }
+        if (unlinkedEventTextPattern) {
+          if (copy.title) {
+            copy.title = scrubLivingNames(copy.title, unlinkedEventTextPattern);
+          }
+          if (copy.summary) {
+            copy.summary = scrubLivingNames(copy.summary, unlinkedEventTextPattern);
+          }
         }
       }
       outEvents.push(copy);
@@ -481,6 +508,9 @@ export function redactSingleNarrative(
   if (hasLivingPerson) {
     copy.person_ids = copy.person_ids.filter((pid) => !livingIds.has(pid));
   }
+  if (hasLivingSubject || hasLivingPerson) {
+    copy.living_redacted = true;
+  }
   const effectivePattern =
     hasLivingSubject || hasLivingPerson
       ? livingPattern
@@ -498,7 +528,27 @@ export function redactSingleNarrative(
 }
 
 /**
+ * Returns `true` when a narrative references at least one living person and zero deceased people
+ * (so it must be omitted entirely in `'public'` mode rather than left behind with empty `person_ids`).
+ */
+export function isLivingOnlyNarrative(
+  narrative: Pick<Narrative, 'subject_person_id' | 'person_ids'>,
+  livingIds: ReadonlySet<string>
+): boolean {
+  const hasLivingSubject = Boolean(narrative.subject_person_id && livingIds.has(narrative.subject_person_id));
+  const hasLivingPerson = narrative.person_ids.some((pid) => livingIds.has(pid));
+  if (!hasLivingSubject && !hasLivingPerson) {
+    return false;
+  }
+  return !narrative.person_ids.some((pid) => !livingIds.has(pid));
+}
+
+/**
  * Applies {@link redactSingleNarrative} across an array of narratives for the target build mode.
+ *
+ * @remarks
+ * In `'public'` mode, narratives that link only living people (no deceased `person_ids`) are
+ * omitted completely so private living biographies never leak as orphaned unlinked records.
  *
  * @param narratives - Narrative records to filter.
  * @param livingIds - Set of effective living person IDs.

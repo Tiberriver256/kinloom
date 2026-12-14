@@ -544,7 +544,7 @@ test.describe('Wave 53B signed-in editor UX, per-element overflow/collision, and
 
     // Submit Magic Link -> focus moves inside .wiki-auth-sent (never BODY), and duplicate invite banner hides
     await dialog.getByLabel('Email address').fill('focus.check@archive.example');
-    await dialog.getByRole('button', { name: 'Email Magic Link' }).click();
+    await dialog.getByRole('button', { name: 'Send sign-in link' }).click();
     await expect(dialog.locator('.wiki-auth-sent')).toBeVisible();
 
     const activeState = await page.evaluate(() => ({

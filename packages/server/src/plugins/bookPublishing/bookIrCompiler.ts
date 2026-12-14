@@ -76,6 +76,7 @@ import {
   typographize,
 } from './bookFormatting.js';
 import { buildDossierLineageContext, resolveFocalAnchorCouple } from './bookLineageContext.js';
+import { createMentionMatcher } from './bookMentionMatcher.js';
 import { packPedigreeChartsIntoPlates } from './bookPedigreeLayout.js';
 import {
   renderAhnentafelPedigreePlateSvg,
@@ -1162,8 +1163,12 @@ export async function compileBookIr(params: {
   const allLinkedMediaByPersonId = new Map<string, MediaItem[]>();
   const mediaById = new Map<string, MediaItem>();
   const mediaBySourceId = new Map<string, MediaItem[]>();
+  const mediaIdsByFile = new Map<string, string[]>();
   for (const m of scopedMedia) {
     mediaById.set(m.id, m);
+    const fList = mediaIdsByFile.get(m.file);
+    if (fList) fList.push(m.id);
+    else mediaIdsByFile.set(m.file, [m.id]);
     if (m.source_id) {
       const sList = mediaBySourceId.get(m.source_id) ?? [];
       sList.push(m);
@@ -1381,7 +1386,7 @@ export async function compileBookIr(params: {
     .filter((p) => (p.place_type ?? 'locality') !== 'country')
     .toSorted((a, b) => (a.full_name ?? a.name).localeCompare(b.full_name ?? b.name));
 
-  // Precompile fast single-pass alternation regex for narrative place mentions
+  // Precompile linear-time Aho-Corasick matcher for narrative place mentions
   const givenNameTokenSet = new Set<string>();
   for (const sp of scopedPeople) {
     for (const tok of (sp.given_name ?? '').toLowerCase().split(/\s+/)) {
@@ -1389,7 +1394,7 @@ export async function compileBookIr(params: {
     }
   }
   const searchablePlaceIdsByLowerName = new Map<string, string[]>();
-  const escapedPlacePatterns: string[] = [];
+  const placeSurfaces: string[] = [];
   const registerSearchablePlaceSurface = (surface: string, placeId: string): void => {
     const trimmed = surface.trim();
     if (trimmed.length < 4) return;
@@ -1400,7 +1405,7 @@ export async function compileBookIr(params: {
       if (!existingIds.includes(placeId)) existingIds.push(placeId);
     } else {
       searchablePlaceIdsByLowerName.set(low, [placeId]);
-      escapedPlacePatterns.push(trimmed.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+      placeSurfaces.push(trimmed);
     }
   };
   for (const pl of gazetteerPlaces) {
@@ -1412,18 +1417,11 @@ export async function compileBookIr(params: {
       registerSearchablePlaceSurface(`${parenMatch[1].trim()}, ${parenMatch[2].trim()}`, pl.id);
     }
   }
-  escapedPlacePatterns.sort((a, b) => b.length - a.length);
-  const combinedPlaceMentionRe =
-    escapedPlacePatterns.length > 0
-      ? new RegExp(
-          `(?<![“"'])\\b(?:${escapedPlacePatterns.join('|')})(?![”"']\\s+[A-Z])(?=$|[^A-Za-z0-9])`,
-          'gi'
-        )
-      : null;
+  const placeMentionMatcher = createMentionMatcher(placeSurfaces, { rejectQuotedNicknames: true });
 
-  // Precompile fast person-name matcher for page-exact narrative paragraph mentions
+  // Precompile linear-time Aho-Corasick person-name matcher for page-exact narrative paragraph mentions
   const searchablePersonIdsByLowerName = new Map<string, string[]>();
-  const escapedPersonPatterns: string[] = [];
+  const personSurfaces: string[] = [];
   const registerSearchablePersonSurface = (surface: string, personId: string): void => {
     const norm = typographize(surface.trim());
     if (norm.length < 7 || !norm.includes(' ')) return;
@@ -1433,7 +1431,7 @@ export async function compileBookIr(params: {
       if (!arr.includes(personId)) arr.push(personId);
     } else {
       searchablePersonIdsByLowerName.set(low, [personId]);
-      escapedPersonPatterns.push(norm.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+      personSurfaces.push(norm);
     }
   };
   for (const sp of scopedPeople) {
@@ -1444,11 +1442,7 @@ export async function compileBookIr(params: {
       registerSearchablePersonSurface(strippedNick, sp.id);
     }
   }
-  escapedPersonPatterns.sort((a, b) => b.length - a.length);
-  const combinedPersonMentionRe =
-    escapedPersonPatterns.length > 0
-      ? new RegExp(`\\b(?:${escapedPersonPatterns.join('|')})(?=$|[^A-Za-z0-9])`, 'gi')
-      : null;
+  const personMentionMatcher = createMentionMatcher(personSurfaces);
 
   // Frontispiece selection (matching compiler.ts priority rules)
   const isAnnotatedGroupPhoto = (m: MediaItem): boolean =>
@@ -1756,10 +1750,8 @@ export async function compileBookIr(params: {
 
       if (cameoMedia) {
         allDossierDisplayedMediaIds.add(cameoMedia.id);
-        for (const sm of scopedMedia) {
-          if (sm.file === cameoMedia.file) {
-            allDossierDisplayedMediaIds.add(sm.id);
-          }
+        for (const id of mediaIdsByFile.get(cameoMedia.file) ?? []) {
+          allDossierDisplayedMediaIds.add(id);
         }
       }
 
@@ -1952,12 +1944,11 @@ export async function compileBookIr(params: {
         ...collectPlaceHierarchyIds(person.primary_place_id),
       ]);
       // Scan resolved vital lines (e.g. "Riverside, Illinois", "Saluda, Virginia") so state-level Gazetteer/Index entries capture uncataloged towns!
-      if (combinedPlaceMentionRe) {
+      if (placeMentionMatcher) {
         for (const vLine of [vitalBirthLine, vitalDeathLine]) {
           if (!vLine) continue;
-          for (const vm of vLine.matchAll(combinedPlaceMentionRe)) {
-            const low = (vm[0] ?? '').toLowerCase();
-            for (const plId of searchablePlaceIdsByLowerName.get(low) ?? []) {
+          for (const vm of placeMentionMatcher.findMatches(vLine)) {
+            for (const plId of searchablePlaceIdsByLowerName.get(vm.key) ?? []) {
               for (const ancId of collectPlaceHierarchyIds(plId)) {
                 vitalPlaceIdSet.add(ancId);
               }
@@ -2223,10 +2214,9 @@ export async function compileBookIr(params: {
           assignedDropCap = true;
         }
         const blkPlaceIds = new Set<string>();
-        if (combinedPlaceMentionRe && blk.plainText) {
-          for (const m of blk.plainText.matchAll(combinedPlaceMentionRe)) {
-            const low = (m[0] ?? '').toLowerCase();
-            for (const plId of searchablePlaceIdsByLowerName.get(low) ?? []) {
+        if (placeMentionMatcher && blk.plainText) {
+          for (const m of placeMentionMatcher.findMatches(blk.plainText)) {
+            for (const plId of searchablePlaceIdsByLowerName.get(m.key) ?? []) {
               for (const ancId of collectPlaceHierarchyIds(plId)) {
                 blkPlaceIds.add(ancId);
               }
@@ -2234,10 +2224,9 @@ export async function compileBookIr(params: {
           }
         }
         const blkPersonIds = new Set<string>();
-        if (combinedPersonMentionRe && blk.plainText) {
-          for (const m of blk.plainText.matchAll(combinedPersonMentionRe)) {
-            const low = typographize((m[0] ?? '').trim()).toLowerCase();
-            const cands = searchablePersonIdsByLowerName.get(low) ?? [];
+        if (personMentionMatcher && blk.plainText) {
+          for (const m of personMentionMatcher.findMatches(blk.plainText)) {
+            const cands = searchablePersonIdsByLowerName.get(m.key) ?? [];
             const resolvedCands =
               cands.length <= 1 ? cands : cands.filter((cid) => narrativeParticipantIds.has(cid));
             for (const pid of resolvedCands) {
@@ -2340,10 +2329,9 @@ export async function compileBookIr(params: {
         const evPlaceIdSet = new Set<string>(
           hasExplicitTitleLocality ? [] : collectPlaceHierarchyIds(ev.place_id)
         );
-        if (combinedPlaceMentionRe) {
-          for (const em of evTitle.matchAll(combinedPlaceMentionRe)) {
-            const low = (em[0] ?? '').toLowerCase();
-            for (const plId of searchablePlaceIdsByLowerName.get(low) ?? []) {
+        if (placeMentionMatcher) {
+          for (const em of placeMentionMatcher.findMatches(evTitle)) {
+            for (const plId of searchablePlaceIdsByLowerName.get(em.key) ?? []) {
               for (const ancId of collectPlaceHierarchyIds(plId)) {
                 evPlaceIdSet.add(ancId);
               }
@@ -2442,14 +2430,13 @@ export async function compileBookIr(params: {
       });
 
       // Capture place mentions in narratives as well
-      if (combinedPlaceMentionRe && personNarratives.length > 0) {
+      if (placeMentionMatcher && personNarratives.length > 0) {
         const narJoined = personNarratives.map((n) => n.body_md).join(' ');
         const seenMatched = new Set<string>();
-        for (const m of narJoined.matchAll(combinedPlaceMentionRe)) {
-          const low = (m[0] ?? '').toLowerCase();
-          if (!low || seenMatched.has(low)) continue;
-          seenMatched.add(low);
-          for (const plId of searchablePlaceIdsByLowerName.get(low) ?? []) {
+        for (const m of placeMentionMatcher.findMatches(narJoined)) {
+          if (!m.key || seenMatched.has(m.key)) continue;
+          seenMatched.add(m.key);
+          for (const plId of searchablePlaceIdsByLowerName.get(m.key) ?? []) {
             recordPlacePersonLink(plId, person.id);
           }
         }
@@ -2860,10 +2847,9 @@ export async function compileBookIr(params: {
                 scanPersonIdSet.add(pid);
               }
             }
-            if (combinedPlaceMentionRe && sm.caption) {
-              for (const pm of sm.caption.matchAll(combinedPlaceMentionRe)) {
-                const low = (pm[0] ?? '').toLowerCase();
-                for (const plId of searchablePlaceIdsByLowerName.get(low) ?? []) {
+            if (placeMentionMatcher && sm.caption) {
+              for (const pm of placeMentionMatcher.findMatches(sm.caption)) {
+                for (const plId of searchablePlaceIdsByLowerName.get(pm.key) ?? []) {
                   for (const anc of collectPlaceHierarchyIds(plId)) scanPlaceIdSet.add(anc);
                 }
               }
@@ -3147,11 +3133,10 @@ export async function compileBookIr(params: {
       pSet.add(m.person_id);
     }
     const textForMentions = `${m.caption ?? ''} ${m.provenance ?? ''}`;
-    if (combinedPersonMentionRe) {
+    if (personMentionMatcher) {
       const mediaPersonSet = new Set(resolveMediaPersonIds(m));
-      for (const pm of textForMentions.matchAll(combinedPersonMentionRe)) {
-        const low = typographize((pm[0] ?? '').trim()).toLowerCase();
-        const cands = searchablePersonIdsByLowerName.get(low) ?? [];
+      for (const pm of personMentionMatcher.findMatches(textForMentions)) {
+        const cands = searchablePersonIdsByLowerName.get(pm.key) ?? [];
         const resolved = cands.length <= 1 ? cands : cands.filter((cid) => mediaPersonSet.has(cid));
         for (const cid of resolved) {
           if (scopedPersonIds.has(cid)) pSet.add(cid);
@@ -3161,10 +3146,9 @@ export async function compileBookIr(params: {
     const plSet = new Set<string>();
     const linkedEvPlace = m.event_id ? eventById.get(m.event_id)?.place_id : undefined;
     for (const anc of collectPlaceHierarchyIds(linkedEvPlace)) plSet.add(anc);
-    if (combinedPlaceMentionRe && m.caption) {
-      for (const plm of m.caption.matchAll(combinedPlaceMentionRe)) {
-        const low = (plm[0] ?? '').toLowerCase();
-        for (const plId of searchablePlaceIdsByLowerName.get(low) ?? []) {
+    if (placeMentionMatcher && m.caption) {
+      for (const plm of placeMentionMatcher.findMatches(m.caption)) {
+        for (const plId of searchablePlaceIdsByLowerName.get(plm.key) ?? []) {
           for (const anc of collectPlaceHierarchyIds(plId)) plSet.add(anc);
         }
       }

@@ -3,6 +3,7 @@ import { useMachine } from '@xstate/react';
 import type React from 'react';
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { useArchiveData } from '../../context/ArchiveDataContext.js';
+import { useOptionalOnboarding } from '../../context/OnboardingContext.js';
 import { useDialogFocusTrap } from '../../hooks/useDialogFocusTrap.js';
 import { cx } from '../../lib/cx.js';
 import { KINLOOM_VOCABULARY } from '../../lib/vocabulary.js';
@@ -53,6 +54,8 @@ export const MediaUploaderModal: React.FC<MediaUploaderModalProps> = ({
   onUploaded,
 }) => {
   const { dataSource, bundle, peopleById, siteConfig, reloadArchive } = useArchiveData();
+  const onboarding = useOptionalOnboarding();
+  const recordOnboardingSignal = onboarding?.recordSignal;
   const dateFeedbackId = useId();
   const formRef = useRef<HTMLFormElement | null>(null);
   const closeBtnRef = useRef<HTMLButtonElement | null>(null);
@@ -72,16 +75,17 @@ export const MediaUploaderModal: React.FC<MediaUploaderModalProps> = ({
     },
   });
 
-  const callbacksRef = useRef({ reloadArchive, onUploaded });
+  const callbacksRef = useRef({ reloadArchive, onUploaded, recordOnboardingSignal });
   useEffect(() => {
-    callbacksRef.current = { reloadArchive, onUploaded };
-  }, [reloadArchive, onUploaded]);
+    callbacksRef.current = { reloadArchive, onUploaded, recordOnboardingSignal };
+  }, [reloadArchive, onUploaded, recordOnboardingSignal]);
 
   useEffect(() => {
     let prevComplete = false;
     const subscription = actorRef.subscribe((state) => {
       const nowComplete = state.matches('complete') && Boolean(state.context.mediaId);
       if (nowComplete && !prevComplete && state.context.mediaId) {
+        callbacksRef.current.recordOnboardingSignal?.('media_uploaded');
         callbacksRef.current.reloadArchive();
         callbacksRef.current.onUploaded?.(state.context.mediaId);
       }

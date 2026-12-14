@@ -3,7 +3,7 @@ import type { KinloomSiteConfig } from '@kinloom/core';
 export const siteConfig: KinloomSiteConfig = {
   id: 'kinloom-family-archive',
   title: 'Kinloom Family Archive',
-  subtitle: 'Primary sources, places, and family memory in one living archive.',
+  subtitle: 'Family stories, places, and original records in one living archive.',
   familyName: 'Family',
   accentColor: '#7A4612',
   privacy: {

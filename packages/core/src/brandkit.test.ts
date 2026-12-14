@@ -442,6 +442,18 @@ describe('brandkit core primitives', () => {
     expect(resolveRouteOgMetadata({ siteConfig: config, route: 'kinship' }).imagePath).toBe(
       '/og/kinship.png'
     );
+    const booksOg = resolveRouteOgMetadata({ siteConfig: config, route: 'books' });
+    expect(booksOg).toEqual({
+      title: 'Family Book | Alder Family Archive',
+      description: 'Read or download archival family book editions for Alder Family Archive.',
+      imagePath: '/og/books.png',
+      imageAlt: 'Family Book — Alder Family Archive',
+      ogType: 'website',
+      redacted: false,
+    });
+    expect(resolveRouteOgMetadata({ siteConfig: config, route: { kind: 'books' } }).imagePath).toBe(
+      '/og/books.png'
+    );
     expect(resolveRouteOgMetadata({ siteConfig: config, route: { kind: 'site' } }).imagePath).toBe(
       '/og/site.png'
     );
@@ -450,13 +462,29 @@ describe('brandkit core primitives', () => {
     expect(resolveRouteOgMetadata({ siteConfig: staticConfig, route: 'tree' }).imagePath).toBe(
       '/og-default.png'
     );
+    expect(resolveRouteOgMetadata({ siteConfig: staticConfig, route: 'books' }).imagePath).toBe(
+      '/og-default.png'
+    );
     expect(resolveRouteOgMetadata({ siteConfig: staticConfig, person: livingPerson }).imagePath).toBe(
       '/og-default.png'
     );
   });
 
-  it('resolves OG metadata for stories, recipes, time, evidence, places, and query-parameterized explorer views with living-person redaction', () => {
-    const config = makeSampleConfig({ dynamicOg: true });
+  it('resolves OG metadata for stories, recipes, time, evidence, places, and allowlisted explorer views with living-person redaction', () => {
+    const config = parseKinloomConfig({
+      schemaVersion: 1,
+      site: {
+        title: 'Alder Family Archive',
+        familyName: 'Alder',
+        gedcomSourceName: 'ALDER_ARCHIVE',
+        description: 'Five generations of the Alder family across Ohio and Oregon.',
+        footerCredit: 'Built with Kinloom',
+      },
+      theme: { accent: '#2F5245' },
+      brand: { dynamicOg: true },
+      branches: [{ id: 'alder', label: 'Alder' }],
+      privacy: { livingCutoffYears: 101 },
+    });
     const arthur: RawPerson = {
       id: 'per_arthur_alder',
       slug: 'arthur-alder',
@@ -587,6 +615,22 @@ describe('brandkit core primitives', () => {
     expect(timeYearMeta.title).toBe('Historical Snapshot 1920 | Alder Family Archive');
     expect(timeYearMeta.imagePath).toBe('/og/time.png?year=1920');
 
+    const timeValidEraMeta = resolveRouteOgMetadata({
+      siteConfig: config,
+      route: { kind: 'time', era: 'western' },
+    });
+    expect(timeValidEraMeta.title).toBe('Historical Snapshot — Pacific West | Alder Family Archive');
+    expect(timeValidEraMeta.imagePath).toBe('/og/time.png?era=western');
+
+    // Unrecognized era is stripped to prevent card spoofing
+    const timeSpoofedEraMeta = resolveRouteOgMetadata({
+      siteConfig: config,
+      route: { kind: 'time', era: 'Arbitrary Spoofed Headline' },
+    });
+    expect(timeSpoofedEraMeta.title).toBe('Historical Snapshot | Alder Family Archive');
+    expect(timeSpoofedEraMeta.imagePath).toBe('/og/time.png');
+    expect(timeSpoofedEraMeta.title).not.toContain('Spoofed');
+
     const evidenceTabMeta = resolveRouteOgMetadata({
       siteConfig: config,
       route: { kind: 'evidence', tab: 'sources' },
@@ -619,7 +663,7 @@ describe('brandkit core primitives', () => {
     expect(livingKinshipMeta.title).toBe('Kinship Finder | Alder Family Archive');
     expect(livingKinshipMeta.imagePath).toBe('/og/kinship.png');
 
-    // Tree focus & Map person
+    // Tree focus & allowlisted branch vs spoofed branch
     const treeFocusMeta = resolveRouteOgMetadata({
       siteConfig: config,
       route: { kind: 'tree', focus: 'arthur-alder', branch: 'alder' },
@@ -628,6 +672,14 @@ describe('brandkit core primitives', () => {
     });
     expect(treeFocusMeta.title).toBe('Arthur Alder — Family Tree | Alder Family Archive');
     expect(treeFocusMeta.imagePath).toBe('/og/tree.png?focus=arthur-alder&branch=alder');
+
+    const spoofedBranchTreeMeta = resolveRouteOgMetadata({
+      siteConfig: config,
+      route: { kind: 'tree', branch: 'Spoofed Phishing Banner' },
+    });
+    expect(spoofedBranchTreeMeta.title).toBe('Family Tree | Alder Family Archive');
+    expect(spoofedBranchTreeMeta.imagePath).toBe('/og/tree.png');
+    expect(spoofedBranchTreeMeta.title).not.toContain('Spoofed');
 
     const livingTreeMeta = resolveRouteOgMetadata({
       siteConfig: config,
@@ -655,5 +707,24 @@ describe('brandkit core primitives', () => {
     });
     expect(livingMapMeta.redacted).toBe(true);
     expect(livingMapMeta.imagePath).toBe('/og/map.png');
+  });
+
+  it('emits canonical link and WebSite JSON-LD in renderBrandkitHeadTags when canonicalUrl is set', () => {
+    const withoutCanonical = renderBrandkitHeadTags(makeSampleConfig());
+    expect(withoutCanonical).not.toContain('rel="canonical"');
+    expect(withoutCanonical).not.toContain('application/ld+json');
+
+    const withCanonical = renderBrandkitHeadTags(makeSampleConfig(), {
+      canonicalUrl: 'https://archive.example.com/family/',
+    });
+    expect(withCanonical).toContain('<link rel="canonical" href="https://archive.example.com/family/" />');
+    const jsonLdMatch = /<script type="application\/ld\+json">([^<]+)<\/script>/.exec(withCanonical);
+    expect(jsonLdMatch).not.toBeNull();
+    const parsed = JSON.parse(jsonLdMatch?.[1] ?? '{}') as Record<string, unknown>;
+    expect(parsed['@context']).toBe('https://schema.org');
+    expect(parsed['@type']).toBe('WebSite');
+    expect(parsed['name']).toBe('Alder Family Archive');
+    expect(parsed['url']).toBe('https://archive.example.com/family/');
+    expect(parsed['image']).toBe('https://archive.example.com/family/og-default.png');
   });
 });

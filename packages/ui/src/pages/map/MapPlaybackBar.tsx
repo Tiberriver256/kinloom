@@ -2,6 +2,7 @@ import type { MapJourneyState, MigrationStop } from '@kinloom/core';
 import { journeyNext, journeyPlayToggle, journeyPrev, journeyReset, journeyScrub } from '@kinloom/core';
 import type React from 'react';
 import { useCallback, useRef } from 'react';
+import { ArchivalToggleButton } from '../../components/ArchivalPrimitives.js';
 import canvasSurfaceStyles from '../../components/CanvasSurfacePrimitives.module.css';
 import { cx, joinClasses } from '../../lib/cx.js';
 import { computeRangeValueFromPointer } from '../../lib/timeFormatting.js';
@@ -166,7 +167,7 @@ export const MapPlaybackBar: React.FC<MapPlaybackBarProps> = ({
   return (
     <div data-map-playback-bar="true" className={cx(mapStyles, 'map-overlay map-playback-bar')}>
       {stops.length === 0 && (
-        <div className={cx(mapStyles, 'map-empty-notice')} role="status">
+        <div className={cx(mapStyles, 'map-empty-notice')}>
           No mapped stops match the active filter.
           {hasFilters && (
             <button type="button" className={borderedPillClass} onClick={onClearFilters}>
@@ -217,8 +218,8 @@ export const MapPlaybackBar: React.FC<MapPlaybackBarProps> = ({
         >
           Next →
         </button>
-        <button
-          type="button"
+        <ArchivalToggleButton
+          pressed={stepIndex < 0}
           className={joinClasses(borderedPillClass, stepIndex < 0 ? 'active' : '')}
           onClick={() => {
             onResetAllStops();
@@ -226,7 +227,7 @@ export const MapPlaybackBar: React.FC<MapPlaybackBarProps> = ({
           }}
         >
           All ({stops.length})
-        </button>
+        </ArchivalToggleButton>
       </div>
 
       <MapPlaybackSlider

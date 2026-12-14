@@ -24,7 +24,6 @@ export {
 
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 const RAW_INVITE_TOKEN_PATTERN = /^[A-Za-z0-9_-]{6,256}$/;
-const OTP_SIX_DIGIT_PATTERN = /^[0-9]{6}$/;
 const INVITE_EXPIRY_DATE_FORMATTER = new Intl.DateTimeFormat('en-US', {
   month: 'short',
   day: 'numeric',
@@ -83,25 +82,6 @@ export function validateEmailInput(raw: string): string | null {
   }
   if (!EMAIL_PATTERN.test(trimmed)) {
     return 'Enter an email address in the format relative@example.com.';
-  }
-  return null;
-}
-
-/**
- * Strips leading/trailing whitespace as well as internal spaces or hyphens so pasted 6-digit codes
- * like `" 482-910 "` or `"482 910"` normalize cleanly without losing trailing digits.
- */
-export function normalizeOtpCodeInput(raw: string): string {
-  return raw.trim().replace(/[\s-]+/g, '');
-}
-
-export function validateOtpCodeInput(raw: string): string | null {
-  const normalized = normalizeOtpCodeInput(raw);
-  if (!normalized) {
-    return 'Enter the 6-digit verification code from your email.';
-  }
-  if (!OTP_SIX_DIGIT_PATTERN.test(normalized)) {
-    return 'Enter all 6 digits from your verification email.';
   }
   return null;
 }

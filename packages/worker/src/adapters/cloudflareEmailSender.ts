@@ -14,7 +14,7 @@ export interface CloudflareEmailSenderOptions {
   clock?: Clock;
 }
 
-function sanitizeHeaderValue(value: string): string {
+export function sanitizeHeaderValue(value: string): string {
   let out = '';
   let pendingSpace = false;
   for (let i = 0; i < value.length; i += 1) {
@@ -199,7 +199,7 @@ function renderMagicLinkEmailHtml(params: {
     '<td style="padding:32px 28px 24px 28px;">',
     '<p class="kl-muted" style="margin:0 0 12px 0;font-size:12px;line-height:1.4;letter-spacing:0.1em;text-transform:uppercase;font-weight:600;color:#4E4A42;">Private Family Archive</p>',
     `<h1 class="kl-heading" style="margin:0 0 14px 0;font-family:Georgia,'Times New Roman',serif;font-size:26px;line-height:1.3;mso-line-height-rule:exactly;font-weight:700;color:#1B2A41;">Sign in to ${safeTitle}</h1>`,
-    '<p class="kl-ink" style="margin:0 0 22px 0;font-size:16px;line-height:1.65;mso-line-height-rule:exactly;color:#23272E;">Open your one-time sign-in link below to enter your private family archive. No password is needed.</p>',
+    '<p class="kl-ink" style="margin:0 0 22px 0;font-size:16px;line-height:1.65;mso-line-height-rule:exactly;color:#23272E;">Open your one-time sign-in link below, then select Continue on the confirmation page to enter your private family archive. No password is needed.</p>',
     renderMagicLinkCtaHtml(safeUrl, safeTitle),
     '<table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="width:100%;border-collapse:collapse;margin:0 0 20px 0;">',
     '<tr>',
@@ -240,7 +240,7 @@ export function buildMagicLinkEmailMessage(params: {
   const text = [
     `Sign in to ${siteTitle}`,
     '',
-    'Open this one-time link to sign in:',
+    'Open this one-time link, then select Continue on the confirmation page to sign in:',
     params.magicLinkUrl,
     '',
     `This link expires in ${params.expiresMinutes} minutes and can only be used once.`,
@@ -305,7 +305,7 @@ export function buildMagicLinkMimeMessage(params: {
   const bodyLines = [
     `Sign in to ${siteTitle}`,
     '',
-    'Open this one-time link to sign in:',
+    'Open this one-time link, then select Continue on the confirmation page to sign in:',
     params.magicLinkUrl,
     '',
     `This link expires in ${params.expiresMinutes} minutes and can only be used once.`,
@@ -362,11 +362,13 @@ function readMessageId(result: unknown): string | undefined {
  */
 export class CloudflareEmailSender implements EmailSender {
   readonly adapterKind = 'cloudflare-email';
+  readonly configured: boolean;
   private readonly binding?: SendEmailBinding | undefined;
   private readonly fromEmail: string;
 
   constructor(options: CloudflareEmailSenderOptions = {}) {
     this.binding = options.binding;
+    this.configured = Boolean(options.binding);
     this.fromEmail = sanitizeHeaderValue(options.fromEmail ?? DEFAULT_EMAIL_FROM);
   }
 

@@ -189,6 +189,10 @@ export const AuthCapableArchiveDataProvider: React.FC<ArchiveDataProviderInnerPr
   const [earlyHydrated, setEarlyHydrated] = useState<EarlyHydratedAuth | null>(null);
   const controllerRef = useRef<AuthSessionController | null>(null);
   const pendingSignOutRef = useRef(false);
+  const latestPrefetchRef = useRef<{
+    readonly dataSource: ArchiveDataSource;
+    readonly promise: ReturnType<NonNullable<ArchiveDataSource['getSession']>>;
+  } | null>(null);
   const latestRef = useRef({
     resolvedDataSource,
     initialAuthState,
@@ -211,13 +215,20 @@ export const AuthCapableArchiveDataProvider: React.FC<ArchiveDataProviderInnerPr
     let cancelled = false;
     let activeController: AuthSessionController | null = null;
     const latestOnMount = latestRef.current;
+    const mountDataSource = latestOnMount.resolvedDataSource;
     const prefetchedSessionPromise =
       !cachedAuthRuntime &&
       latestOnMount.sessionProp === undefined &&
       latestOnMount.initialAuthState === undefined &&
-      latestOnMount.resolvedDataSource.getSession
-        ? latestOnMount.resolvedDataSource.getSession()
+      mountDataSource.getSession
+        ? mountDataSource.getSession()
         : null;
+    if (prefetchedSessionPromise) {
+      latestPrefetchRef.current = {
+        dataSource: mountDataSource,
+        promise: prefetchedSessionPromise,
+      };
+    }
 
     const mount = (runtime: AuthActorRuntimeModule): void => {
       if (cancelled) {
@@ -228,6 +239,13 @@ export const AuthCapableArchiveDataProvider: React.FC<ArchiveDataProviderInnerPr
       const initialSession = hasExplicitSession
         ? latest.normalizedSessionProp
         : latest.initialAuthState?.session;
+      const matchingPrefetch =
+        !hasExplicitSession && latestPrefetchRef.current?.dataSource === latest.resolvedDataSource
+          ? latestPrefetchRef.current.promise
+          : undefined;
+      prevDataSourceRef.current = latest.resolvedDataSource;
+      prevSessionPropRef.current = latest.sessionProp;
+      prevCapabilitiesPropRef.current = latest.capabilitiesProp;
       activeController = runtime.createAuthSessionController({
         input: {
           dataSource: latest.resolvedDataSource,
@@ -237,7 +255,7 @@ export const AuthCapableArchiveDataProvider: React.FC<ArchiveDataProviderInnerPr
           hasExplicitSession,
           capabilitiesOverride: latest.capabilitiesProp,
         },
-        ...(prefetchedSessionPromise ? { prefetchedSessionPromise } : {}),
+        ...(matchingPrefetch ? { prefetchedSessionPromise: matchingPrefetch } : {}),
         initialPrincipalKind: initialSession?.principal_kind ?? null,
         getLatestProps: () => latestRef.current,
         onStateChange: (next) => {
@@ -255,7 +273,7 @@ export const AuthCapableArchiveDataProvider: React.FC<ArchiveDataProviderInnerPr
 
     if (prefetchedSessionPromise) {
       void resolvePrefetchedAuth(prefetchedSessionPromise, () => latestRef.current).then((resolved) => {
-        if (!cancelled) {
+        if (!cancelled && latestPrefetchRef.current?.promise === prefetchedSessionPromise) {
           setEarlyHydrated(resolved);
         }
       });
@@ -284,10 +302,32 @@ export const AuthCapableArchiveDataProvider: React.FC<ArchiveDataProviderInnerPr
   }, []);
 
   useEffect(() => {
-    if (controllerRef.current && prevDataSourceRef.current !== resolvedDataSource) {
+    if (prevDataSourceRef.current === resolvedDataSource) {
+      return undefined;
+    }
+    if (controllerRef.current) {
       prevDataSourceRef.current = resolvedDataSource;
       controllerRef.current.syncDataSource(resolvedDataSource, sessionProp !== undefined);
+      return undefined;
     }
+    if (sessionProp !== undefined || !resolvedDataSource.getSession) {
+      return undefined;
+    }
+    prevDataSourceRef.current = resolvedDataSource;
+    let cancelled = false;
+    const nextPromise = resolvedDataSource.getSession();
+    latestPrefetchRef.current = {
+      dataSource: resolvedDataSource,
+      promise: nextPromise,
+    };
+    void resolvePrefetchedAuth(nextPromise, () => latestRef.current).then((resolved) => {
+      if (!cancelled && latestPrefetchRef.current?.promise === nextPromise) {
+        setEarlyHydrated(resolved);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
   }, [resolvedDataSource, sessionProp, authState?.actor]);
 
   useEffect(() => {

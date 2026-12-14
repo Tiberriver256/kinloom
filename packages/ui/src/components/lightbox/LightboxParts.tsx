@@ -411,6 +411,134 @@ function getOpticalFilterCss(filter: LightboxOpticalFilter): string | undefined 
   return undefined;
 }
 
+const RULER_MIN_PCT = 8;
+const RULER_MAX_PCT = 92;
+const RULER_STEP_PCT = 3;
+
+const LightboxRuler: React.FC<{
+  readonly stageRef: React.RefObject<HTMLDivElement | null>;
+  readonly rulerPct: number;
+  readonly onRulerDragPct: (nextPct: number, announce?: boolean) => void;
+}> = ({ stageRef, rulerPct, onRulerDragPct }) => {
+  const stepRuler = (delta: number): void => {
+    const nextPct = Math.max(RULER_MIN_PCT, Math.min(RULER_MAX_PCT, rulerPct + delta));
+    onRulerDragPct(nextPct, true);
+  };
+
+  const handleRulerPointerMove = (event: React.PointerEvent<HTMLDivElement>): void => {
+    if (!event.currentTarget.hasPointerCapture?.(event.pointerId)) {
+      return;
+    }
+    const stageRect = stageRef.current?.getBoundingClientRect();
+    if (!stageRect || stageRect.height <= 0) {
+      return;
+    }
+    const pct = Math.max(
+      RULER_MIN_PCT,
+      Math.min(RULER_MAX_PCT, ((event.clientY - stageRect.top) / stageRect.height) * 100)
+    );
+    onRulerDragPct(Math.round(pct), false);
+  };
+
+  const handleRulerPointerRelease = (event: React.PointerEvent<HTMLDivElement>): void => {
+    event.stopPropagation();
+    if (event.currentTarget.hasPointerCapture?.(event.pointerId)) {
+      event.currentTarget.releasePointerCapture(event.pointerId);
+    }
+  };
+
+  const stopNudgePointerDown = (event: React.PointerEvent<HTMLButtonElement>): void => {
+    event.stopPropagation();
+  };
+
+  return (
+    <div
+      className={cx(styles, 'archival-lightbox-ruler')}
+      style={{ top: `${rulerPct}%` }}
+      role="group"
+      aria-label="Census reading ruler"
+    >
+      <div
+        className={cx(styles, 'archival-lightbox-ruler-slider')}
+        role="slider"
+        tabIndex={0}
+        aria-label="Census reading ruler position"
+        aria-valuemin={RULER_MIN_PCT}
+        aria-valuemax={RULER_MAX_PCT}
+        aria-valuenow={rulerPct}
+        onPointerDown={(event) => {
+          event.stopPropagation();
+          event.currentTarget.setPointerCapture?.(event.pointerId);
+        }}
+        onPointerMove={handleRulerPointerMove}
+        onPointerUp={handleRulerPointerRelease}
+        onPointerCancel={handleRulerPointerRelease}
+        onKeyDown={(event) => {
+          if (event.key === 'ArrowUp') {
+            event.preventDefault();
+            event.stopPropagation();
+            stepRuler(-RULER_STEP_PCT);
+          } else if (event.key === 'ArrowDown') {
+            event.preventDefault();
+            event.stopPropagation();
+            stepRuler(RULER_STEP_PCT);
+          }
+        }}
+      >
+        <span className={cx(styles, 'archival-lightbox-ruler-handle')}>Reading Ruler</span>
+      </div>
+      <div className={cx(styles, 'archival-lightbox-ruler-controls')}>
+        <button
+          type="button"
+          className={cx(styles, 'archival-lightbox-ruler-btn')}
+          aria-label="Move ruler up"
+          title="Move ruler up"
+          disabled={rulerPct <= RULER_MIN_PCT}
+          onPointerDown={stopNudgePointerDown}
+          onClick={(event) => {
+            event.stopPropagation();
+            stepRuler(-RULER_STEP_PCT);
+          }}
+        >
+          <svg
+            width="14"
+            height="14"
+            viewBox="0 0 24 24"
+            fill="currentColor"
+            aria-hidden="true"
+            focusable="false"
+          >
+            <path d="M12 6L6 13H18L12 6Z" />
+          </svg>
+        </button>
+        <button
+          type="button"
+          className={cx(styles, 'archival-lightbox-ruler-btn')}
+          aria-label="Move ruler down"
+          title="Move ruler down"
+          disabled={rulerPct >= RULER_MAX_PCT}
+          onPointerDown={stopNudgePointerDown}
+          onClick={(event) => {
+            event.stopPropagation();
+            stepRuler(RULER_STEP_PCT);
+          }}
+        >
+          <svg
+            width="14"
+            height="14"
+            viewBox="0 0 24 24"
+            fill="currentColor"
+            aria-hidden="true"
+            focusable="false"
+          >
+            <path d="M12 18L6 11H18L12 18Z" />
+          </svg>
+        </button>
+      </div>
+    </div>
+  );
+};
+
 export const LightboxStage: React.FC<{
   readonly stageRef: React.RefObject<HTMLDivElement | null>;
   readonly activeItem: ArchivalLightboxItem;
@@ -429,7 +557,7 @@ export const LightboxStage: React.FC<{
   readonly onPointerDown: (event: React.PointerEvent<HTMLDivElement>) => void;
   readonly onPointerMove: (event: React.PointerEvent<HTMLDivElement>) => void;
   readonly onPointerEnd: (event: React.PointerEvent<HTMLDivElement>) => void;
-  readonly onRulerDragPct: (nextPct: number) => void;
+  readonly onRulerDragPct: (nextPct: number, announce?: boolean) => void;
   readonly onPrev: () => void;
   readonly onNext: () => void;
 }> = ({
@@ -455,25 +583,6 @@ export const LightboxStage: React.FC<{
   onNext,
 }) => {
   const filterCss = getOpticalFilterCss(opticalFilter);
-
-  const handleRulerPointerMove = (event: React.PointerEvent<HTMLDivElement>): void => {
-    if (!event.currentTarget.hasPointerCapture?.(event.pointerId)) {
-      return;
-    }
-    const stageRect = stageRef.current?.getBoundingClientRect();
-    if (!stageRect || stageRect.height <= 0) {
-      return;
-    }
-    const pct = Math.max(8, Math.min(92, ((event.clientY - stageRect.top) / stageRect.height) * 100));
-    onRulerDragPct(Math.round(pct));
-  };
-
-  const handleRulerPointerRelease = (event: React.PointerEvent<HTMLDivElement>): void => {
-    event.stopPropagation();
-    if (event.currentTarget.hasPointerCapture?.(event.pointerId)) {
-      event.currentTarget.releasePointerCapture(event.pointerId);
-    }
-  };
 
   return (
     <div
@@ -524,36 +633,7 @@ export const LightboxStage: React.FC<{
       )}
 
       {isZoomable && rulerOn && (
-        <div
-          className={cx(styles, 'archival-lightbox-ruler')}
-          style={{ top: `${rulerPct}%` }}
-          role="slider"
-          tabIndex={0}
-          aria-label="Census reading ruler position"
-          aria-valuemin={8}
-          aria-valuemax={92}
-          aria-valuenow={rulerPct}
-          onPointerDown={(event) => {
-            event.stopPropagation();
-            event.currentTarget.setPointerCapture?.(event.pointerId);
-          }}
-          onPointerMove={handleRulerPointerMove}
-          onPointerUp={handleRulerPointerRelease}
-          onPointerCancel={handleRulerPointerRelease}
-          onKeyDown={(event) => {
-            if (event.key === 'ArrowUp') {
-              event.preventDefault();
-              event.stopPropagation();
-              onRulerDragPct(Math.max(8, rulerPct - 3));
-            } else if (event.key === 'ArrowDown') {
-              event.preventDefault();
-              event.stopPropagation();
-              onRulerDragPct(Math.min(92, rulerPct + 3));
-            }
-          }}
-        >
-          <span className={cx(styles, 'archival-lightbox-ruler-handle')}>Reading Ruler · Drag</span>
-        </div>
+        <LightboxRuler stageRef={stageRef} rulerPct={rulerPct} onRulerDragPct={onRulerDragPct} />
       )}
 
       {hasMultipleItems && (

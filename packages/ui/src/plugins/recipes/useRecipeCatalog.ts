@@ -10,6 +10,7 @@ import {
   type UiRecipeListResponse,
   type UiRecipeSummary,
 } from '../../lib/recipesModel.js';
+import { formatReaderLoadError } from '../../lib/vocabulary.js';
 import { useKinloomPluginContext } from '../PluginContext.js';
 import { useRecipesPlugin } from './RecipesContext.js';
 import {
@@ -218,7 +219,12 @@ export function useRecipeCatalog(initialTab: 'all' | 'favorites') {
       })
       .catch((err: unknown) => {
         if (!cancelled) {
-          setError(err instanceof Error ? err.message : 'Unable to load recipes right now.');
+          setError(
+            formatReaderLoadError(
+              err instanceof Error ? err.message : undefined,
+              'Unable to load recipes right now. Please try again.'
+            )
+          );
           setLoading(false);
         }
       });

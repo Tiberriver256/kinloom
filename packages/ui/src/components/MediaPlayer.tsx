@@ -11,6 +11,7 @@ import overlayStyles from '../styles/Overlays.module.css';
 import { ArchivalPdfViewer, supportsInlinePdfViewer } from './ArchivalPdfViewer.js';
 import { ArchivalImage, resolveAssetUrl } from './Atoms.js';
 import atomStyles from './Atoms.module.css';
+import { AudioScrubBar } from './AudioScrubBar.js';
 import mediaGalleryStyles from './MediaGallery.module.css';
 
 export { ArchivalPdfViewer, formatDurationSeconds, supportsInlinePdfViewer };
@@ -147,84 +148,6 @@ const MediaDownloadIcon: React.FC = () => (
   </svg>
 );
 
-const AudioScrubBar: React.FC<{
-  readonly caption: string;
-  readonly currentTime: number;
-  readonly totalSec: number;
-  readonly onSeek: (nextSeconds: number) => void;
-}> = ({ caption, currentTime, totalSec, onSeek }) => {
-  const activePointerIdRef = useRef<number | null>(null);
-  const pct = totalSec > 0 ? Math.min(100, (currentTime / totalSec) * 100) : 0;
-  const maxRange = totalSec > 0 ? totalSec : 100;
-
-  const scrubFromPointer = (element: HTMLElement, clientX: number): void => {
-    if (totalSec <= 0) {
-      return;
-    }
-    const rect = element.getBoundingClientRect();
-    if (rect.width <= 0) {
-      return;
-    }
-    const ratio = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
-    onSeek(Math.round(ratio * totalSec));
-  };
-
-  const releasePointer = (e: React.PointerEvent<HTMLDivElement>): void => {
-    if (activePointerIdRef.current !== e.pointerId) {
-      return;
-    }
-    activePointerIdRef.current = null;
-    if (e.currentTarget.hasPointerCapture?.(e.pointerId)) {
-      e.currentTarget.releasePointerCapture(e.pointerId);
-    }
-  };
-
-  return (
-    <div
-      className={cx(
-        audioPluginStyles,
-        totalSec <= 0 ? 'narrative-audio-scrub-wrap is-disabled' : 'narrative-audio-scrub-wrap'
-      )}
-      onPointerDown={(e) => {
-        if (totalSec <= 0 || (e.pointerType === 'mouse' && e.button !== 0)) {
-          return;
-        }
-        activePointerIdRef.current = e.pointerId;
-        e.currentTarget.setPointerCapture?.(e.pointerId);
-        scrubFromPointer(e.currentTarget, e.clientX);
-      }}
-      onPointerMove={(e) => {
-        if (activePointerIdRef.current === e.pointerId) {
-          scrubFromPointer(e.currentTarget, e.clientX);
-        }
-      }}
-      onPointerUp={releasePointer}
-      onPointerCancel={releasePointer}
-    >
-      <div className={cx(audioPluginStyles, 'narrative-audio-scrub-track')} aria-hidden="true">
-        <div className={cx(audioPluginStyles, 'narrative-audio-scrub-bg-story')} style={{ width: '100%' }} />
-        <div
-          className={cx(audioPluginStyles, 'narrative-audio-scrub-fill-story')}
-          style={{ width: `${pct}%` }}
-        />
-      </div>
-      <input
-        type="range"
-        min={0}
-        max={maxRange}
-        step={1}
-        value={Math.min(currentTime, maxRange)}
-        disabled={totalSec <= 0}
-        className={cx(audioPluginStyles, 'narrative-audio-scrub-input')}
-        aria-label={`Seek position for ${caption}`}
-        onChange={(e) => {
-          onSeek(Number(e.target.value));
-        }}
-      />
-    </div>
-  );
-};
-
 const AudioTransportControls: React.FC<{
   readonly caption: string;
   readonly playbackRate: number;
@@ -336,6 +259,7 @@ const ArchivalAudioPlayer: React.FC<ArchivalAudioPlayerProps> = ({
   }, [playbackRate]);
 
   const totalSec = duration > 0 ? duration : (media.duration_seconds ?? 0);
+  const progressPct = totalSec > 0 ? Math.min(100, (currentTime / totalSec) * 100) : 0;
   const currentClock = formatAudioTimecode(currentTime);
   const totalClock = totalSec > 0 ? formatAudioTimecode(totalSec) : null;
   const download = buildNarrativeAudioDownload({
@@ -405,9 +329,27 @@ const ArchivalAudioPlayer: React.FC<ArchivalAudioPlayerProps> = ({
             </div>
 
             <AudioScrubBar
-              caption={media.caption}
-              currentTime={currentTime}
-              totalSec={totalSec}
+              ariaLabel={`Seek position for ${media.caption}`}
+              value={currentTime}
+              duration={totalSec}
+              unit="seconds"
+              className={cx(
+                audioPluginStyles,
+                totalSec <= 0 ? 'narrative-audio-scrub-wrap is-disabled' : 'narrative-audio-scrub-wrap'
+              )}
+              inputClassName={cx(audioPluginStyles, 'narrative-audio-scrub-input')}
+              track={
+                <div className={cx(audioPluginStyles, 'narrative-audio-scrub-track')} aria-hidden="true">
+                  <div
+                    className={cx(audioPluginStyles, 'narrative-audio-scrub-bg-story')}
+                    style={{ width: '100%' }}
+                  />
+                  <div
+                    className={cx(audioPluginStyles, 'narrative-audio-scrub-fill-story')}
+                    style={{ width: `${progressPct}%` }}
+                  />
+                </div>
+              }
               onSeek={seekToSeconds}
             />
           </div>

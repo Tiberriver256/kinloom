@@ -38,9 +38,6 @@ export const MilestoneStoryCard: React.FC<{
   const articleRef = useRef<HTMLElement | null>(null);
   const setArticleRef = useCallback(
     (el: HTMLElement | null): void => {
-      if (el) {
-        el.tabIndex = 0;
-      }
       articleRef.current = el;
       cardRef?.(el);
     },
@@ -55,22 +52,14 @@ export const MilestoneStoryCard: React.FC<{
       return undefined;
     }
     const onArticleClick = (e: MouseEvent): void => {
-      if (e.target instanceof HTMLElement && e.target.closest('details, aside')) {
+      if (e.target instanceof Element && e.target.closest('a, button, summary, details, aside')) {
         return;
       }
       handleSelectEvent();
     };
-    const onArticleKeyDown = (e: KeyboardEvent): void => {
-      if ((e.key === 'Enter' || e.key === ' ') && e.target === e.currentTarget) {
-        e.preventDefault();
-        handleSelectEvent();
-      }
-    };
     el.addEventListener('click', onArticleClick);
-    el.addEventListener('keydown', onArticleKeyDown);
     return (): void => {
       el.removeEventListener('click', onArticleClick);
-      el.removeEventListener('keydown', onArticleKeyDown);
     };
   }, []);
   const archiveData = useOptionalArchiveData();
@@ -116,7 +105,16 @@ export const MilestoneStoryCard: React.FC<{
         )}
       </div>
 
-      <h3>{event.title}</h3>
+      <h3>
+        <button
+          type="button"
+          aria-pressed={isActive}
+          className={cx(milestoneStyles, 'story-card-title-btn')}
+          onClick={onSelect}
+        >
+          {event.title}
+        </button>
+      </h3>
       <p>{event.summary}</p>
 
       {(event.photo_url || event.photo_placeholder_caption) && (
