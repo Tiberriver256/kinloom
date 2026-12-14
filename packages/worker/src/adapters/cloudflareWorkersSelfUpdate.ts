@@ -13,6 +13,22 @@ import {
   type PersistedWorkerRuntimeOptions,
   persistSiteRuntimeConfig,
 } from './d1/runtimeConfigStore.js';
+import {
+  DEFAULT_SIGSTORE_TRUSTED_ROOT,
+  type SigstoreCertificateAuthority,
+  type SigstoreTimeRange,
+  type SigstoreTransparencyLog,
+  type SigstoreTrustedRoot,
+  verifySigstoreProvenanceJsonl,
+} from './sigstoreProvenance.js';
+
+export {
+  DEFAULT_SIGSTORE_TRUSTED_ROOT,
+  type SigstoreCertificateAuthority,
+  type SigstoreTimeRange,
+  type SigstoreTransparencyLog,
+  type SigstoreTrustedRoot,
+};
 
 export interface D1SiteUpdateApplyHook {
   getCurrentWorkerVersionId?(): Promise<string | null>;
@@ -112,6 +128,7 @@ export interface CloudflareWorkersSelfUpdateOptions {
   readonly persistedWorkerOptions?: PersistedWorkerRuntimeOptions;
   readonly customServerPluginIds?: readonly string[];
   readonly allowCustomPluginOverwrite?: boolean;
+  readonly provenanceTrustedRoot?: SigstoreTrustedRoot;
 }
 
 export interface WebhookSiteUpdateDeployHookOptions {
@@ -462,6 +479,7 @@ export class CloudflareWorkersSelfUpdateAdapter implements D1SiteUpdateApplyHook
   private readonly persistedWorkerOptions: PersistedWorkerRuntimeOptions | undefined;
   private readonly customServerPluginIds: readonly string[];
   private readonly allowCustomPluginOverwrite: boolean;
+  private readonly provenanceTrustedRoot: SigstoreTrustedRoot;
 
   constructor(options: CloudflareWorkersSelfUpdateOptions) {
     this.db = options.db;
@@ -479,6 +497,7 @@ export class CloudflareWorkersSelfUpdateAdapter implements D1SiteUpdateApplyHook
     this.persistedWorkerOptions = options.persistedWorkerOptions;
     this.customServerPluginIds = options.customServerPluginIds ? [...options.customServerPluginIds] : [];
     this.allowCustomPluginOverwrite = Boolean(options.allowCustomPluginOverwrite);
+    this.provenanceTrustedRoot = options.provenanceTrustedRoot ?? DEFAULT_SIGSTORE_TRUSTED_ROOT;
   }
 
   private accountApiUrl(suffix: string): string {
@@ -634,7 +653,7 @@ export class CloudflareWorkersSelfUpdateAdapter implements D1SiteUpdateApplyHook
 
   private async verifyProvenanceAttestation(
     provenanceUrl: string,
-    expectedSha256?: string
+    expectedSha256: string
   ): Promise<{
     readonly ok: boolean;
     readonly detail: string;
@@ -655,113 +674,13 @@ export class CloudflareWorkersSelfUpdateAdapter implements D1SiteUpdateApplyHook
         detail: `Untrusted redirected SLSA provenance URL: ${res.url}`,
       };
     }
-    const body = (await res.text()).trim();
-    const lines = body
-      .split('\n')
-      .map((line) => line.trim())
-      .filter((line) => line.length > 0);
-    if (lines.length === 0) {
-      return { ok: false, detail: 'SLSA provenance bundle is empty.' };
-    }
-
-    const normalizedExpected = expectedSha256?.trim().toLowerCase() ?? null;
-    let lastFailureDetail: string | null = null;
-
-    for (const line of lines) {
-      let parsed: unknown;
-      try {
-        parsed = JSON.parse(line);
-      } catch {
-        lastFailureDetail = 'SLSA provenance bundle contains malformed JSON.';
-        continue;
-      }
-      if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
-        lastFailureDetail = 'SLSA provenance bundle is not a valid JSONL attestation.';
-        continue;
-      }
-
-      const record = parsed as Record<string, unknown>;
-      const dsseEnvelope = record['dsseEnvelope'];
-      const rawDssePayload =
-        typeof dsseEnvelope === 'object' &&
-        dsseEnvelope !== null &&
-        !Array.isArray(dsseEnvelope) &&
-        typeof (dsseEnvelope as Record<string, unknown>)['payload'] === 'string'
-          ? ((dsseEnvelope as Record<string, unknown>)['payload'] as string)
-          : typeof record['payload'] === 'string'
-            ? record['payload']
-            : null;
-
-      if (rawDssePayload !== null) {
-        let decodedStatement: unknown;
-        try {
-          const binary = atob(rawDssePayload);
-          const bytes = Uint8Array.from(binary, (ch) => ch.charCodeAt(0));
-          decodedStatement = JSON.parse(new TextDecoder().decode(bytes));
-        } catch {
-          lastFailureDetail = 'SLSA provenance DSSE payload could not be decoded.';
-          continue;
-        }
-        if (
-          typeof decodedStatement !== 'object' ||
-          decodedStatement === null ||
-          Array.isArray(decodedStatement)
-        ) {
-          lastFailureDetail = 'SLSA provenance DSSE payload is not a valid in-toto statement.';
-          continue;
-        }
-        if (normalizedExpected) {
-          const subjects = (decodedStatement as Record<string, unknown>)['subject'];
-          const hasMatchingDigest =
-            Array.isArray(subjects) &&
-            subjects.some((subj) => {
-              if (typeof subj !== 'object' || subj === null || Array.isArray(subj)) {
-                return false;
-              }
-              const digest = (subj as Record<string, unknown>)['digest'];
-              if (typeof digest !== 'object' || digest === null || Array.isArray(digest)) {
-                return false;
-              }
-              const sha = (digest as Record<string, unknown>)['sha256'];
-              return typeof sha === 'string' && sha.trim().toLowerCase() === normalizedExpected;
-            });
-          if (!hasMatchingDigest) {
-            lastFailureDetail =
-              'SLSA provenance DSSE attestation subject digest does not match Worker bundle SHA-256.';
-            continue;
-          }
-        }
-        return { ok: true, detail: 'SLSA provenance bundle verified.' };
-      }
-
-      if (normalizedExpected && Array.isArray(record['subject'])) {
-        const subjectDigests = record['subject']
-          .map((subj) => {
-            if (typeof subj !== 'object' || subj === null || Array.isArray(subj)) {
-              return null;
-            }
-            const digest = (subj as Record<string, unknown>)['digest'];
-            if (typeof digest !== 'object' || digest === null || Array.isArray(digest)) {
-              return null;
-            }
-            const sha = (digest as Record<string, unknown>)['sha256'];
-            return typeof sha === 'string' ? sha.trim().toLowerCase() : null;
-          })
-          .filter((sha): sha is string => sha !== null);
-        if (subjectDigests.length > 0 && !subjectDigests.includes(normalizedExpected)) {
-          lastFailureDetail =
-            'SLSA provenance attestation subject digest does not match Worker bundle SHA-256.';
-          continue;
-        }
-      }
-
-      return { ok: true, detail: 'SLSA provenance bundle verified.' };
-    }
-
-    return {
-      ok: false,
-      detail: lastFailureDetail ?? 'SLSA provenance bundle contains no matching attestation.',
-    };
+    const body = await res.text();
+    return verifySigstoreProvenanceJsonl({
+      jsonlText: body,
+      expectedSha256,
+      releaseRepo: this.releaseRepo,
+      trustedRoot: this.provenanceTrustedRoot,
+    });
   }
 
   private async uploadSpaAssetsBundle(params: {
