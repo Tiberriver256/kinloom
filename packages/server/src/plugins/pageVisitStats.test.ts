@@ -934,6 +934,13 @@ describe('Privacy-first Page Visit Stats plugin (Issue #39)', () => {
       title: 'Living Beacon Story',
       person_ids: [living.id],
     });
+    const livingSubjectOnlyNarrative = createSyntheticNarrative({
+      id: 'nar_living_subject_only',
+      slug: 'living-subject-only-story',
+      title: 'Living Subject Only Story',
+      subject_person_id: living.id,
+      person_ids: [],
+    });
     await ports.repository.commitAtomicMutations({
       batch_id: null,
       author: { author_id: 'admin@archive.example', author_name: 'Archive Admin', author_type: 'human' },
@@ -961,18 +968,29 @@ describe('Privacy-first Page Visit Stats plugin (Issue #39)', () => {
           before_json: null,
           after_json: { ...livingNarrative },
         },
+        {
+          entity_type: 'narrative',
+          entity_id: livingSubjectOnlyNarrative.id,
+          slug: livingSubjectOnlyNarrative.slug ?? livingSubjectOnlyNarrative.id,
+          action: 'create',
+          expected_parent_revision_id: null,
+          summary: 'Seed living subject-only narrative',
+          has_primary_source: false,
+          before_json: null,
+          after_json: { ...livingSubjectOnlyNarrative },
+        },
       ],
     });
 
     expect((await sendBeacon('/narrative/public-beacon-story')).status).toBe(204);
     expect((await sendBeacon('/narrative/living-beacon-story')).status).toBe(204);
+    expect((await sendBeacon('/narrative/living-subject-only-story')).status).toBe(204);
     expect(await store.getPageTotalViews('/narrative/public-beacon-story')).toBe(1);
     expect(await store.getPageTotalViews('/narrative/living-beacon-story')).toBe(0);
+    expect(await store.getPageTotalViews('/narrative/living-subject-only-story')).toBe(0);
 
     // Public mode serves GET /api/observability/config with Cache-Control: no-cache and handles repositories without getEntityBySlug
-    const fallbackRepo = {
-      ...ports.repository,
-    };
+    const { getEntityBySlug: _omitGetEntityBySlug, ...fallbackRepo } = ports.repository;
     const publicStore = new InMemoryPageVisitStatsStore();
     const publicServer = createKinloomServer({
       siteConfig,
@@ -999,6 +1017,7 @@ describe('Privacy-first Page Visit Stats plugin (Issue #39)', () => {
       '/person/ada-alder',
       '/place/harbor-town',
       '/narrative/public-beacon-story',
+      '/narrative/living-subject-only-story',
       '/person/missing-person',
     ]) {
       const r = await publicServer.fetch(
@@ -1013,6 +1032,7 @@ describe('Privacy-first Page Visit Stats plugin (Issue #39)', () => {
     expect(await publicStore.getPageTotalViews('/person/ada-alder')).toBe(1);
     expect(await publicStore.getPageTotalViews('/place/harbor-town')).toBe(1);
     expect(await publicStore.getPageTotalViews('/narrative/public-beacon-story')).toBe(1);
+    expect(await publicStore.getPageTotalViews('/narrative/living-subject-only-story')).toBe(0);
   });
 
   it('never calls loadActiveSnapshot on GET /api/admin/observability/stats, skips getLivingPersonIds for route/place-only stats, and falls back cleanly', async () => {
@@ -1062,6 +1082,13 @@ describe('Privacy-first Page Visit Stats plugin (Issue #39)', () => {
       slug: 'living-batch-story',
       title: 'Living Batch Story',
       person_ids: [living.id],
+    });
+    const livingSubjectNarrative = createSyntheticNarrative({
+      id: 'nar_living_subject_batch',
+      slug: 'living-subject-batch-story',
+      title: 'Living Subject Batch Story',
+      subject_person_id: living.id,
+      person_ids: [],
     });
 
     await ports.repository.commitAtomicMutations({
@@ -1145,6 +1172,17 @@ describe('Privacy-first Page Visit Stats plugin (Issue #39)', () => {
           has_primary_source: true,
           before_json: null,
           after_json: { ...livingNarrative },
+        },
+        {
+          entity_type: 'narrative',
+          entity_id: livingSubjectNarrative.id,
+          slug: livingSubjectNarrative.slug,
+          action: 'create',
+          expected_parent_revision_id: null,
+          summary: 'Seed subject_person_id-only living narrative',
+          has_primary_source: true,
+          before_json: null,
+          after_json: { ...livingSubjectNarrative },
         },
       ],
     });
@@ -1317,6 +1355,13 @@ describe('Privacy-first Page Visit Stats plugin (Issue #39)', () => {
       entitySlug: livingNarrative.slug ?? null,
       dayUtc: '2026-11-27',
       delta: 8,
+    });
+    await mixedStore.incrementVisit({
+      routeKey: `/narrative/${livingSubjectNarrative.slug}`,
+      entityKind: 'narrative',
+      entitySlug: livingSubjectNarrative.slug ?? null,
+      dayUtc: '2026-11-27',
+      delta: 7,
     });
 
     // 3a. Batch path (primary): never calls loadActiveSnapshot

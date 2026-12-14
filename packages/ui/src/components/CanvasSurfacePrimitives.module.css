@@ -48,7 +48,7 @@
   pointer-events: none;
 }
 
-.tree-controls .canvas-pan-pad :global(.pill-btn).canvas-pan-btn {
+.canvas-pan-pad :global(.pill-btn).canvas-pan-btn {
   min-width: var(--control-height-sm);
   min-height: var(--control-height-sm);
   width: var(--control-height-sm);
@@ -58,19 +58,26 @@
   align-items: center;
   justify-content: center;
   background: var(--surface-card);
+  background-clip: padding-box;
+  border: var(--border-width-thin) solid var(--border-control);
+  border-radius: var(--radius-control);
+  box-shadow: var(--shadow-card);
   color: var(--text-primary);
+  pointer-events: auto;
+  cursor: pointer;
+  touch-action: manipulation;
   transition:
     background-color 0.14s ease,
     border-color 0.14s ease,
     transform 0.1s ease;
 }
 
-.tree-controls .canvas-pan-pad :global(.pill-btn).canvas-pan-btn:focus-visible {
+.canvas-pan-pad :global(.pill-btn).canvas-pan-btn:focus-visible {
   outline: 2px solid var(--action-focus);
   outline-offset: 2px;
 }
 
-.tree-controls .canvas-pan-pad :global(.pill-btn).canvas-pan-btn:active {
+.canvas-pan-pad :global(.pill-btn).canvas-pan-btn:active {
   transform: scale(0.96);
 }
 
@@ -139,8 +146,9 @@
     border-color: var(--border-control);
   }
 
-  .tree-controls .canvas-pan-pad :global(.pill-btn).canvas-pan-btn:hover {
+  .canvas-pan-pad :global(.pill-btn).canvas-pan-btn:hover {
     background: var(--surface-linen);
+    border-color: var(--border-control);
   }
 
   .map-bordered-btn:hover {
@@ -149,11 +157,11 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .tree-controls .canvas-pan-pad :global(.pill-btn).canvas-pan-btn {
+  .canvas-pan-pad :global(.pill-btn).canvas-pan-btn {
     transition: none;
   }
 
-  .tree-controls .canvas-pan-pad :global(.pill-btn).canvas-pan-btn:active {
+  .canvas-pan-pad :global(.pill-btn).canvas-pan-btn:active {
     transform: none;
   }
 }

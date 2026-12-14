@@ -13,6 +13,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ArchiveProvider } from '../context/ArchiveProvider.js';
 import { TreePage } from '../pages/TreePage.js';
 import { ArchivalWallPrintModal, resolveArchivalAssetUrl } from './ArchivalWallPrintModal.js';
+import {
+  loadWallPrintFonts,
+  openWallPrintPdfWindow,
+  resetWallPrintFontCacheForTest,
+} from './wallPrint/wallPrintExport.js';
 
 declare global {
   var IS_REACT_ACT_ENVIRONMENT: boolean | undefined;
@@ -690,5 +695,261 @@ describe('ArchivalWallPrintModal & TreePage integration', () => {
     const previewHtml = container.querySelector('[data-testid="wall-print-svg-preview"]')?.innerHTML ?? '';
     expect(previewHtml).toContain('data:image/jpeg;base64,');
     vi.unstubAllGlobals();
+  });
+
+  it('embeds self-hosted WOFF2 fonts into SVG, PNG, and PDF exports while keeping live preview lightweight and awaiting document.fonts.ready', async () => {
+    resetWallPrintFontCacheForTest();
+    const loadedFonts = await loadWallPrintFonts();
+    expect(loadedFonts.length).toBe(5);
+    expect(loadedFonts.some((f) => f.family === 'Newsreader' && f.style === 'normal')).toBe(true);
+    expect(loadedFonts.some((f) => f.family === 'Newsreader' && f.style === 'italic')).toBe(true);
+    expect(loadedFonts.filter((f) => f.family === 'IBM Plex Mono').length).toBe(3);
+    // Second call returns cached reference without re-decoding
+    expect(await loadWallPrintFonts()).toBe(loadedFonts);
+    // Verify decoded WOFF2 magic header ("wOF2")
+    for (const face of loadedFonts) {
+      expect(atob(face.woff2Base64).slice(0, 4)).toBe('wOF2');
+    }
+
+    const bundle = createTestBundle(true);
+    let capturedSvgBlob: Blob | null = null;
+    const createObjectURL = vi.fn((blob: Blob) => {
+      if (blob.type.includes('svg')) {
+        capturedSvgBlob = blob;
+      }
+      return 'blob:mock-font-url';
+    });
+    const revokeObjectURL = vi.fn();
+    Object.defineProperty(URL, 'createObjectURL', { value: createObjectURL, configurable: true });
+    Object.defineProperty(URL, 'revokeObjectURL', { value: revokeObjectURL, configurable: true });
+    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+
+    // Start with cold cache to verify lazy preload on modal open + async export path
+    resetWallPrintFontCacheForTest();
+    await act(async () => {
+      root.render(<ArchivalWallPrintModal open bundle={bundle} familyName="Mercer" onClose={vi.fn()} />);
+      await new Promise((r) => setTimeout(r, 30));
+    });
+
+    // Live preview must NOT embed heavy base64 @font-face rules
+    const previewHtml = container.querySelector('[data-testid="wall-print-svg-preview"]')?.innerHTML ?? '';
+    expect(previewHtml).not.toContain('@font-face');
+    expect(previewHtml).not.toContain('data:font/woff2');
+
+    // 1. SVG export embeds Newsreader and IBM Plex Mono WOFF2 @font-face rules
+    const buttons = [...container.querySelectorAll<HTMLButtonElement>('button')];
+    const svgBtn = buttons.find((b) => b.textContent?.includes('Download SVG'));
+    const pngBtn = buttons.find((b) => b.textContent?.includes('Download Print PNG'));
+
+    await act(async () => {
+      svgBtn?.click();
+      await new Promise((r) => setTimeout(r, 20));
+    });
+    expect(capturedSvgBlob).not.toBeNull();
+    const exportedSvgText = await (capturedSvgBlob as unknown as Blob).text();
+    expect(exportedSvgText).toContain('<defs><style>@font-face{');
+    expect(exportedSvgText).toContain("font-family:'Newsreader'");
+    expect(exportedSvgText).toContain("font-family:'IBM Plex Mono'");
+    expect(exportedSvgText).toContain('data:font/woff2;base64,');
+
+    // 2. PNG rasterization receives the font-embedded SVG data URI
+    const origImage = globalThis.Image;
+    let capturedPngSvgSrc = '';
+    class CaptureSrcImage {
+      onload: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      set src(val: string) {
+        capturedPngSvgSrc = val;
+        this.onload?.();
+      }
+    }
+    globalThis.Image = CaptureSrcImage as unknown as typeof Image;
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({
+      drawImage: vi.fn(),
+    } as unknown as CanvasRenderingContext2D);
+    vi.spyOn(HTMLCanvasElement.prototype, 'toBlob').mockImplementation((cb) => {
+      cb(new Blob(['png'], { type: 'image/png' }));
+    });
+
+    await act(async () => {
+      pngBtn?.click();
+      await new Promise((r) => setTimeout(r, 20));
+    });
+    const decodedPngSvg = decodeURIComponent(
+      capturedPngSvgSrc.replace('data:image/svg+xml;charset=utf-8,', '')
+    );
+    expect(decodedPngSvg).toContain('@font-face{');
+    expect(decodedPngSvg).toContain('data:font/woff2;base64,');
+    globalThis.Image = origImage;
+
+    // 3. PDF print window awaits printWin.document.fonts.ready before calling print()
+    let resolveFontsReady: (() => void) | undefined;
+    const fontsReadyPromise = new Promise<void>((resolve) => {
+      resolveFontsReady = resolve;
+    });
+    let writtenHtml = '';
+    const mockPrintWin = {
+      document: {
+        open: vi.fn(),
+        write: vi.fn((html: string) => {
+          writtenHtml = html;
+        }),
+        close: vi.fn(),
+        fonts: { ready: fontsReadyPromise },
+      },
+      focus: vi.fn(),
+      print: vi.fn(),
+    };
+    vi.spyOn(window, 'open').mockReturnValue(mockPrintWin as unknown as Window);
+
+    const status = openWallPrintPdfWindow({
+      preset: 'spacetime-tapestry',
+      palette: 'parchment',
+      svg: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"></svg>',
+      widthPx: 4800,
+      heightPx: 3000,
+      physicalSize: '48x30',
+      physicalSizeLabel: '48″ × 30″ Gallery',
+      stats: {
+        peopleCount: 3,
+        generationsCount: 2,
+        placesCount: 2,
+        spansCount: 1,
+        eventsCount: 1,
+        portraitsCount: 0,
+        redactedCount: 1,
+      },
+    });
+    expect(status).toContain('Opened print dialog');
+    expect(writtenHtml).toContain('@font-face{');
+    expect(writtenHtml).toContain('data:font/woff2;base64,');
+    expect(mockPrintWin.print).not.toHaveBeenCalled();
+
+    resolveFontsReady?.();
+    await fontsReadyPromise;
+    await new Promise((r) => setTimeout(r, 10));
+    expect(mockPrintWin.print).toHaveBeenCalledTimes(1);
+
+    // 4. PDF print window falls back after bounded timeout if document.fonts.ready never settles
+    const hangingPrintWin = {
+      document: {
+        open: vi.fn(),
+        write: vi.fn(),
+        close: vi.fn(),
+        fonts: { ready: new Promise<void>(() => {}) },
+      },
+      focus: vi.fn(),
+      print: vi.fn(),
+    };
+    vi.spyOn(window, 'open').mockReturnValue(hangingPrintWin as unknown as Window);
+    openWallPrintPdfWindow(
+      {
+        preset: 'spacetime-tapestry',
+        palette: 'parchment',
+        svg: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"></svg>',
+        widthPx: 4800,
+        heightPx: 3000,
+        physicalSize: '48x30',
+        physicalSizeLabel: '48″ × 30″ Gallery',
+        stats: {
+          peopleCount: 3,
+          generationsCount: 2,
+          placesCount: 2,
+          spansCount: 1,
+          eventsCount: 1,
+          portraitsCount: 0,
+          redactedCount: 1,
+        },
+      },
+      { fontReadyTimeoutMs: 25 }
+    );
+    expect(hangingPrintWin.print).not.toHaveBeenCalled();
+    await new Promise((r) => setTimeout(r, 50));
+    expect(hangingPrintWin.print).toHaveBeenCalledTimes(1);
+  });
+
+  it('reveals CanvasPanControls when zoomed above 100%, pans by 48px within bounds, isolates pointerdown, and announces reset', () => {
+    const bundle = createTestBundle(true);
+
+    act(() => {
+      root.render(<ArchivalWallPrintModal open bundle={bundle} familyName="Mercer" onClose={vi.fn()} />);
+    });
+
+    expect(container.querySelector('[role="group"][aria-label="Wall print pan controls"]')).toBeNull();
+
+    const zoomInBtn = container.querySelector<HTMLButtonElement>('button[aria-label="Zoom in preview"]');
+    const resetZoomBtn = container.querySelector<HTMLButtonElement>(
+      'button[aria-label="Reset preview zoom"]'
+    );
+    const previewWrap = container.querySelector<HTMLDivElement>('[class*="wall-print-preview-wrap"]');
+    const previewFrame = container.querySelector<HTMLDivElement>('[class*="wall-print-preview-frame"]');
+
+    act(() => {
+      zoomInBtn?.click();
+    });
+
+    const panGroup = container.querySelector<HTMLDivElement>(
+      '[role="group"][aria-label="Wall print pan controls"]'
+    );
+    expect(panGroup).not.toBeNull();
+
+    const panUp = panGroup?.querySelector<HTMLButtonElement>('button[aria-label="Pan up"]');
+    const panDown = panGroup?.querySelector<HTMLButtonElement>('button[aria-label="Pan down"]');
+    const panLeft = panGroup?.querySelector<HTMLButtonElement>('button[aria-label="Pan left"]');
+    const panRight = panGroup?.querySelector<HTMLButtonElement>('button[aria-label="Pan right"]');
+    expect(panUp).not.toBeNull();
+    expect(panDown).not.toBeNull();
+    expect(panLeft).not.toBeNull();
+    expect(panRight).not.toBeNull();
+
+    const captureSpy = vi.fn();
+    if (previewWrap) {
+      previewWrap.setPointerCapture = captureSpy;
+    }
+    act(() => {
+      const btnDown = new MouseEvent('pointerdown', { bubbles: true, clientX: 200, clientY: 200 });
+      Object.defineProperty(btnDown, 'pointerId', { value: 4 });
+      panRight?.dispatchEvent(btnDown);
+    });
+    expect(captureSpy).not.toHaveBeenCalled();
+    expect(previewWrap?.className).not.toContain('is-dragging');
+
+    act(() => {
+      panRight?.click();
+    });
+    expect(previewFrame?.style.transform).toContain('translate(48px)');
+
+    act(() => {
+      panDown?.click();
+    });
+    expect(previewFrame?.style.transform).toContain('translate(48px, 48px)');
+
+    act(() => {
+      panLeft?.click();
+    });
+    expect(previewFrame?.style.transform).toContain('translate(0px, 48px)');
+
+    act(() => {
+      panUp?.click();
+    });
+    expect(previewFrame?.style.transform).toContain('translate(0px)');
+
+    for (let i = 0; i < 6; i += 1) {
+      act(() => {
+        panLeft?.click();
+        panUp?.click();
+      });
+    }
+    expect(previewFrame?.style.transform).toContain('translate(-190px, -190px)');
+
+    act(() => {
+      resetZoomBtn?.click();
+    });
+    expect(resetZoomBtn?.textContent).toBe('Fit');
+    expect(previewFrame?.style.transform).toBe('');
+    expect(container.querySelector('[role="group"][aria-label="Wall print pan controls"]')).toBeNull();
+    expect(container.querySelector('output[aria-live="polite"]')?.textContent).toBe(
+      'Preview zoom and pan reset.'
+    );
   });
 });

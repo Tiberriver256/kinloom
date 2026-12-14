@@ -11,7 +11,6 @@ import { PronunciationBadge } from '../../components/PronunciationBadge.js';
 import { SharePageButton } from '../../components/SharePageButton.js';
 import type { EntityEditDrawerSection } from '../../components/wiki/EntityEditDrawer.js';
 import type { WikiEntityTab } from '../../components/wiki/WikiActionBar.js';
-import wikiChromeStyles from '../../components/wiki/WikiChrome.module.css';
 import { cx, joinClasses } from '../../lib/cx.js';
 import { formatCountWithUnit, formatYearSpan } from '../../lib/timeFormatting.js';
 import { formatReaderLoadError, KINLOOM_VOCABULARY } from '../../lib/vocabulary.js';
@@ -113,7 +112,12 @@ const PlacePronunciationRow: React.FC<{
     <div className={'place-pronunciation-row'}>
       {effectivePronunciation ? (
         <>
-          <PronunciationBadge pronunciation={effectivePronunciation} label={placeName} baseUrl={baseUrl} />
+          <PronunciationBadge
+            pronunciation={effectivePronunciation}
+            label={placeName}
+            baseUrl={baseUrl}
+            compact={true}
+          />
           {canEdit && (
             <button
               type="button"
@@ -141,11 +145,10 @@ export const PlacePageHeader: React.FC<{
   readonly isReadingProfile: boolean;
   readonly effectivePronunciation: Pronunciation | null;
   readonly canEdit: boolean;
+  readonly showShareButton?: boolean | undefined;
   readonly baseUrl: string;
   readonly hasPlaceMarginalia: boolean;
-  readonly scopeMode: PlaceScopeMode;
   readonly onEditPronunciation: () => void;
-  readonly onSelectScope: (mode: PlaceScopeMode) => void;
 }> = ({
   place,
   occupancyRows,
@@ -153,11 +156,10 @@ export const PlacePageHeader: React.FC<{
   isReadingProfile,
   effectivePronunciation,
   canEdit,
+  showShareButton = false,
   baseUrl,
   hasPlaceMarginalia,
-  scopeMode,
   onEditPronunciation,
-  onSelectScope,
 }) => (
   <div className={cx(placeStyles, 'place-header-top')}>
     <nav className={cx(placeStyles, 'place-breadcrumb print-hide')} aria-label="Breadcrumb">
@@ -167,33 +169,40 @@ export const PlacePageHeader: React.FC<{
     </nav>
     <div className={cx(placeStyles, 'place-header-lead')}>
       <h1 className={cx(placeStyles, 'place-dossier-title')}>{place.full_name}</h1>
-      <p className={cx(placeStyles, 'place-front-door-summary')}>
-        {occupancyRows.rows.length > 0 ? (
-          <>
-            {formatCountWithUnit(occupancyRows.rows.length, 'relative')} ·{' '}
-            {formatYearSpan(occupancyRows.minYear, occupancyRows.maxYear)}
-            {!isReadingProfile && (
-              <>
-                {' · '}
-                <span className={cx(placeStyles, 'place-coords-inline')} translate="no">
-                  {dmsCoords}
-                </span>
-              </>
-            )}
-          </>
-        ) : (
-          <span className={cx(placeStyles, 'place-coords-inline')} translate="no">
-            {dmsCoords}
+      <div className={cx(placeStyles, 'place-header-meta')}>
+        <p className={cx(placeStyles, 'place-front-door-summary')}>
+          {occupancyRows.rows.length > 0 ? (
+            <>
+              {formatCountWithUnit(occupancyRows.rows.length, 'relative')} ·{' '}
+              {formatYearSpan(occupancyRows.minYear, occupancyRows.maxYear)}
+              {!isReadingProfile && (
+                <>
+                  {' · '}
+                  <span className={cx(placeStyles, 'place-coords-inline')} translate="no">
+                    {dmsCoords}
+                  </span>
+                </>
+              )}
+            </>
+          ) : (
+            <span className={cx(placeStyles, 'place-coords-inline')} translate="no">
+              {dmsCoords}
+            </span>
+          )}
+        </p>
+        {(effectivePronunciation || canEdit) && (
+          <span className={cx(placeStyles, 'place-meta-sep')} aria-hidden="true">
+            ·
           </span>
         )}
-      </p>
-      <PlacePronunciationRow
-        placeName={place.name}
-        effectivePronunciation={effectivePronunciation}
-        canEdit={canEdit}
-        baseUrl={baseUrl}
-        onEditPronunciation={onEditPronunciation}
-      />
+        <PlacePronunciationRow
+          placeName={place.name}
+          effectivePronunciation={effectivePronunciation}
+          canEdit={canEdit}
+          baseUrl={baseUrl}
+          onEditPronunciation={onEditPronunciation}
+        />
+      </div>
     </div>
 
     <div className={cx(placeStyles, 'place-utility-actions print-hide')}>
@@ -206,26 +215,34 @@ export const PlacePageHeader: React.FC<{
         Migration Map →
       </Link>
       {hasPlaceMarginalia && <FolioMarginaliaToggle />}
+      {showShareButton && (
+        <SharePageButton pageTitle={place.full_name} className={cx(controlStyles, 'pill-btn')} />
+      )}
     </div>
+  </div>
+);
 
-    <div
-      className={joinClasses(cx(controlStyles, 'filter-bar print-hide'), cx(placeStyles, 'place-scope-bar'))}
-    >
-      <div className="kl-cluster" role="group" aria-label="Map area filter">
-        {SCOPE_MODE_OPTIONS.map(([mode, label]) => (
-          <button
-            key={mode}
-            type="button"
-            aria-pressed={scopeMode === mode}
-            className={cx(controlStyles, `pill-btn ${scopeMode === mode ? 'active' : ''}`)}
-            onClick={() => {
-              onSelectScope(mode);
-            }}
-          >
-            {label}
-          </button>
-        ))}
-      </div>
+export const PlaceScopeBar: React.FC<{
+  readonly scopeMode: PlaceScopeMode;
+  readonly onSelectScope: (mode: PlaceScopeMode) => void;
+}> = ({ scopeMode, onSelectScope }) => (
+  <div
+    className={joinClasses(cx(controlStyles, 'filter-bar print-hide'), cx(placeStyles, 'place-scope-bar'))}
+  >
+    <div className="kl-cluster" role="group" aria-label="Map area filter">
+      {SCOPE_MODE_OPTIONS.map(([mode, label]) => (
+        <button
+          key={mode}
+          type="button"
+          aria-pressed={scopeMode === mode}
+          className={cx(controlStyles, `pill-btn ${scopeMode === mode ? 'active' : ''}`)}
+          onClick={() => {
+            onSelectScope(mode);
+          }}
+        >
+          {label}
+        </button>
+      ))}
     </div>
   </div>
 );
@@ -237,29 +254,23 @@ export interface PlaceWikiCapabilities {
   readonly canUploadMedia: boolean;
 }
 
+export function hasAnyPlaceWikiCapability(capabilities: PlaceWikiCapabilities): boolean {
+  return (
+    capabilities.canEdit ||
+    capabilities.hasRevisionHistory ||
+    capabilities.hasTalk ||
+    capabilities.canUploadMedia
+  );
+}
+
 export const PlaceWikiActionBarSlot: React.FC<{
   readonly capabilities: PlaceWikiCapabilities;
   readonly wikiTab: WikiEntityTab;
   readonly entityLabel: string;
   readonly onSelectTab: (nextTab: WikiEntityTab) => void;
 }> = ({ capabilities, wikiTab, entityLabel, onSelectTab }) => {
-  const hasAny =
-    capabilities.canEdit ||
-    capabilities.hasRevisionHistory ||
-    capabilities.hasTalk ||
-    capabilities.canUploadMedia;
-  if (!hasAny) {
-    return (
-      <div
-        className={cx(wikiChromeStyles, 'wiki-action-bar print-hide')}
-        role="region"
-        aria-label={`Actions for ${entityLabel}`}
-      >
-        <div className={cx(wikiChromeStyles, 'wiki-action-secondary')}>
-          <SharePageButton pageTitle={entityLabel} className={cx(controlStyles, 'pill-btn')} />
-        </div>
-      </div>
-    );
+  if (!hasAnyPlaceWikiCapability(capabilities)) {
+    return null;
   }
   return (
     <Suspense fallback={null}>

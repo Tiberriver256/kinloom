@@ -990,4 +990,347 @@ describe('living-person privacy enforcement on revision and media reads', () => 
     );
     expect(decSourceRes.status).toBe(200);
   });
+
+  for (const mode of ['public', 'private'] as const) {
+    it(`blocks active, soft-deleted, and revision-only event photo_url and sources[].scan_url involving living participants in ${mode} mode`, async () => {
+      const baseConfig = createSyntheticSiteConfig();
+      const siteConfig = {
+        ...baseConfig,
+        privacy: {
+          ...baseConfig.privacy,
+          stripLivingPortraits: true,
+        },
+      };
+      const ports = createInMemoryServerPorts(siteConfig);
+      const server = createKinloomServer({ siteConfig, ports, sessionSecret: SECRET, mode });
+
+      const adminCookie = await createUserCookie(ports, {
+        email: 'steward@example.org',
+        display_name: 'Archive Steward',
+        role: 'admin',
+      });
+      const viewerCookie = await createInviteViewerCookie(server, adminCookie);
+      const readHeaders = mode === 'private' ? { cookie: viewerCookie } : {};
+
+      const wikiWrite = new WikiWriteService({
+        repository: ports.repository,
+        bundleCache: ports.bundleCache,
+        clock: ports.clock,
+        siteConfig,
+      });
+      const author = {
+        author_id: 'steward@example.org',
+        author_name: 'Archive Steward',
+        author_type: 'human' as const,
+      };
+
+      const personInitial = createSyntheticHistoricalPerson({
+        id: 'p_living_target',
+        slug: 'sidney-event-target',
+        full_name: 'Sidney Jones',
+        birth_edtf: '1990-06-15',
+        death_edtf: '2020-01-01',
+        is_living: false,
+      });
+      const createdPerson = await wikiWrite.createEntity({
+        entityType: 'person',
+        entityId: personInitial.id,
+        data: toEntityPayload(personInitial),
+        summary: 'Seed person initially deceased',
+        hasPrimarySource: true,
+        author,
+      });
+
+      const deceasedPerson = createSyntheticHistoricalPerson({
+        id: 'p_dec_event_only',
+        slug: 'zhang-event-only',
+        full_name: 'Zhang Wei',
+        birth_edtf: '1880-01-01',
+        death_edtf: '1950-01-01',
+        is_living: false,
+      });
+      await wikiWrite.createEntity({
+        entityType: 'person',
+        entityId: deceasedPerson.id,
+        data: toEntityPayload(deceasedPerson),
+        summary: 'Seed deceased person',
+        hasPrimarySource: true,
+        author,
+      });
+
+      // Active event with photo_url + sources[].scan_url
+      await wikiWrite.createEntity({
+        entityType: 'event',
+        entityId: 'evt_living_reunion',
+        data: toEntityPayload(
+          createSyntheticEvent({
+            id: 'evt_living_reunion',
+            participants: [{ person_id: 'p_living_target', role: 'principal' }],
+            photo_url: '/media/living-event-canary.png',
+            sources: [
+              { source_id: 'src_living_1', confidence: 'high', scan_url: '/sources/living-scan-canary.png' },
+            ],
+          })
+        ),
+        summary: 'Seed event with photo_url and scan_url',
+        hasPrimarySource: true,
+        author,
+      });
+
+      // Event that will be soft-deleted
+      const deletedEvent = await wikiWrite.createEntity({
+        entityType: 'event',
+        entityId: 'evt_living_deleted',
+        data: toEntityPayload(
+          createSyntheticEvent({
+            id: 'evt_living_deleted',
+            participants: [{ person_id: 'p_living_target', role: 'principal' }],
+            photo_url: 'media/deleted-event-canary.png',
+            sources: [
+              { source_id: 'src_living_2', confidence: 'high', scan_url: 'sources/deleted-scan-canary.png' },
+            ],
+          })
+        ),
+        summary: 'Seed event to soft-delete',
+        hasPrimarySource: true,
+        author,
+      });
+
+      // Event whose URLs are later cleared (revision-only)
+      const revOnlyEventData = createSyntheticEvent({
+        id: 'evt_living_rev_only',
+        participants: [{ person_id: 'p_living_target', role: 'principal' }],
+        photo_url: 'rev-only-event-canary.png',
+        sources: [
+          { source_id: 'src_living_3', confidence: 'high', scan_url: '/sources/rev-only-scan-canary.png' },
+        ],
+      });
+      const revOnlyEvent = await wikiWrite.createEntity({
+        entityType: 'event',
+        entityId: 'evt_living_rev_only',
+        data: toEntityPayload(revOnlyEventData),
+        summary: 'Seed event with revision-only URLs',
+        hasPrimarySource: true,
+        author,
+      });
+
+      // Deceased-only event
+      await wikiWrite.createEntity({
+        entityType: 'event',
+        entityId: 'evt_deceased_only',
+        data: toEntityPayload(
+          createSyntheticEvent({
+            id: 'evt_deceased_only',
+            participants: [{ person_id: deceasedPerson.id, role: 'principal' }],
+            photo_url: '/media/deceased-event-canary.png',
+            sources: [
+              { source_id: 'src_dec_1', confidence: 'high', scan_url: '/sources/deceased-scan-canary.png' },
+            ],
+          })
+        ),
+        summary: 'Seed deceased-only event',
+        hasPrimarySource: true,
+        author,
+      });
+
+      // Soft-delete evt_living_deleted, clear URLs on evt_living_rev_only, then mark p_living_target living
+      await wikiWrite.deleteEntity({
+        entityType: 'event',
+        entityId: 'evt_living_deleted',
+        expectedParentRevisionId: asRevisionId(deletedEvent.revision.revision_id),
+        summary: 'Soft-delete event with living media',
+        author,
+      });
+      await wikiWrite.updateEntity({
+        entityType: 'event',
+        entityId: 'evt_living_rev_only',
+        expectedParentRevisionId: asRevisionId(revOnlyEvent.revision.revision_id),
+        data: toEntityPayload({
+          ...revOnlyEventData,
+          photo_url: null,
+          sources: [{ source_id: 'src_living_3', confidence: 'high', scan_url: null }],
+        }),
+        summary: 'Clear event media URLs from active row',
+        hasPrimarySource: true,
+        author,
+      });
+      await wikiWrite.updateEntity({
+        entityType: 'person',
+        entityId: 'p_living_target',
+        expectedParentRevisionId: asRevisionId(createdPerson.revision.revision_id),
+        data: toEntityPayload({ ...personInitial, death_edtf: '', is_living: true }),
+        summary: 'Correct person status to living',
+        hasPrimarySource: true,
+        author,
+      });
+
+      for (const [key, bytes, shaChar] of [
+        ['media/living-event-canary.png', VALID_PNG_BYTES, '1'],
+        ['sources/living-scan-canary.png', VALID_PNG_BYTES, '2'],
+        ['media/deleted-event-canary.png', VALID_PNG_BYTES, '3'],
+        ['sources/deleted-scan-canary.png', VALID_PNG_BYTES, '4'],
+        ['media/rev-only-event-canary.png', VALID_PNG_BYTES, '5'],
+        ['sources/rev-only-scan-canary.png', VALID_PNG_BYTES, '6'],
+        ['media/deceased-event-canary.png', SECOND_PNG_BYTES, '7'],
+        ['sources/deceased-scan-canary.png', SECOND_PNG_BYTES, '8'],
+      ] as const) {
+        await ports.mediaStore.put({
+          key,
+          body: new Uint8Array(bytes).buffer,
+          contentType: 'image/png',
+          sha256: asSha256Hex(shaChar.repeat(64)),
+        });
+      }
+
+      for (const blockedPath of [
+        '/media/living-event-canary.png',
+        '/sources/living-scan-canary.png',
+        '/media/deleted-event-canary.png',
+        '/sources/deleted-scan-canary.png',
+        '/media/rev-only-event-canary.png',
+        '/sources/rev-only-scan-canary.png',
+      ]) {
+        const res = await server.fetch(new Request(`${ORIGIN}${blockedPath}`, { headers: readHeaders }));
+        expect(res.status, `Expected 404 for ${blockedPath} in ${mode} mode`).toBe(404);
+      }
+
+      for (const allowedPath of ['/media/deceased-event-canary.png', '/sources/deceased-scan-canary.png']) {
+        const res = await server.fetch(new Request(`${ORIGIN}${allowedPath}`, { headers: readHeaders }));
+        expect(res.status, `Expected 200 for ${allowedPath} in ${mode} mode`).toBe(200);
+      }
+    });
+  }
+
+  it('blocks living and malformed event photo_url and sources[].scan_url in MediaService fallback store while allowing deceased-only events', async () => {
+    const siteConfig = createSyntheticSiteConfig();
+    const clock = new FixedClock('2026-06-01T00:00:00.000Z');
+    const ports = createInMemoryServerPorts(siteConfig, { initialIso: clock.nowIso() });
+
+    const fallbackRepo: EntityReadStore = {
+      getHeadRevisionId: async () => asRevisionId(1),
+      getEntity: async () => null,
+      getEntityBySlug: async () => null,
+      getEntitiesBatch: async () => new Map(),
+      getLivingPersonIds: async () => new Set(['p_fallback_liv']),
+      loadActiveSnapshot: async () => ({
+        head_revision_id: asRevisionId(1),
+        entities: [
+          {
+            entity_type: 'event',
+            entity_id: 'evt_fallback_living_urls',
+            slug: null,
+            data: toEntityPayload(
+              createSyntheticEvent({
+                id: 'evt_fallback_living_urls',
+                participants: [{ person_id: 'p_fallback_liv', role: 'principal' }],
+                photo_url: '/media/fallback-evt-photo.png',
+                sources: [
+                  { source_id: 'src_fb_1', confidence: 'high', scan_url: '/sources/fallback-evt-scan.png' },
+                ],
+              })
+            ),
+            current_revision_id: asRevisionId(1),
+            has_primary_source: true,
+            deleted_at: null,
+            updated_at: clock.nowIso(),
+          },
+          {
+            entity_type: 'event',
+            entity_id: 'evt_fallback_malformed',
+            slug: null,
+            data: {
+              id: '',
+              photo_url: 'media/fallback-malformed-photo.png',
+              sources: [{ scan_url: 'sources/fallback-malformed-scan.png' }],
+            },
+            current_revision_id: asRevisionId(1),
+            has_primary_source: false,
+            deleted_at: null,
+            updated_at: clock.nowIso(),
+          },
+          {
+            entity_type: 'event',
+            entity_id: 'evt_fallback_dec_urls',
+            slug: null,
+            data: toEntityPayload(
+              createSyntheticEvent({
+                id: 'evt_fallback_dec_urls',
+                participants: [{ person_id: 'p_dec_only', role: 'principal' }],
+                photo_url: '/media/fallback-dec-evt-photo.png',
+                sources: [
+                  {
+                    source_id: 'src_fb_2',
+                    confidence: 'high',
+                    scan_url: '/sources/fallback-dec-evt-scan.png',
+                  },
+                ],
+              })
+            ),
+            current_revision_id: asRevisionId(1),
+            has_primary_source: true,
+            deleted_at: null,
+            updated_at: clock.nowIso(),
+          },
+        ],
+        kinship: [],
+      }),
+    };
+
+    for (const [key, bytes, shaChar] of [
+      ['media/fallback-evt-photo.png', VALID_PNG_BYTES, '1'],
+      ['sources/fallback-evt-scan.png', VALID_PNG_BYTES, '2'],
+      ['media/fallback-malformed-photo.png', VALID_PNG_BYTES, '3'],
+      ['sources/fallback-malformed-scan.png', VALID_PNG_BYTES, '4'],
+      ['media/fallback-dec-evt-photo.png', SECOND_PNG_BYTES, '5'],
+      ['sources/fallback-dec-evt-scan.png', SECOND_PNG_BYTES, '6'],
+    ] as const) {
+      await ports.mediaStore.put({
+        key,
+        body: new Uint8Array(bytes).buffer,
+        contentType: 'image/png',
+        sha256: asSha256Hex(shaChar.repeat(64)),
+      });
+    }
+
+    const wikiWriteService = new WikiWriteService({
+      repository: ports.repository,
+      bundleCache: ports.bundleCache,
+      clock,
+      siteConfig,
+    });
+    const mediaService = new MediaService({
+      repository: fallbackRepo,
+      mediaStore: ports.mediaStore,
+      wikiWriteService,
+      siteConfig,
+      mode: 'public',
+    });
+
+    await expect(
+      mediaService.getMedia({ prefix: 'media', key: 'fallback-evt-photo.png', rangeHeader: null })
+    ).rejects.toMatchObject({ status: 404, code: 'NOT_FOUND' });
+    await expect(
+      mediaService.getMedia({ prefix: 'sources', key: 'fallback-evt-scan.png', rangeHeader: null })
+    ).rejects.toMatchObject({ status: 404, code: 'NOT_FOUND' });
+    await expect(
+      mediaService.getMedia({ prefix: 'media', key: 'fallback-malformed-photo.png', rangeHeader: null })
+    ).rejects.toMatchObject({ status: 404, code: 'NOT_FOUND' });
+    await expect(
+      mediaService.getMedia({ prefix: 'sources', key: 'fallback-malformed-scan.png', rangeHeader: null })
+    ).rejects.toMatchObject({ status: 404, code: 'NOT_FOUND' });
+
+    const decPhoto = await mediaService.getMedia({
+      prefix: 'media',
+      key: 'fallback-dec-evt-photo.png',
+      rangeHeader: null,
+    });
+    expect(decPhoto.status).toBe(200);
+
+    const decScan = await mediaService.getMedia({
+      prefix: 'sources',
+      key: 'fallback-dec-evt-scan.png',
+      rangeHeader: null,
+    });
+    expect(decScan.status).toBe(200);
+  });
 });

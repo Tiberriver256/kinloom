@@ -749,6 +749,88 @@ export function registerBatchAndRevisionContractTests(withHarness: WithContractH
       expect(slugResults.get(entitySlugLookupCompositeKey('person', 'missing-slug-person'))).toBeNull();
       expect(slugResults.get(entitySlugLookupCompositeKey('place', 'missing-slug-place'))).toBeNull();
       expect(slugResults.get(entitySlugLookupCompositeKey('narrative', 'missing-slug-narrative'))).toBeNull();
+
+      // Precedence parity between InMemory and D1 on slug-vs-id conflicts and soft-deleted shadow rows:
+      // Active slug match must beat active entity_id match, and soft-deleting the slug holder must
+      // fall through cleanly to the active entity_id match.
+      const sharedToken = 'per_conflict_token_01';
+      const personIdHolder = createSyntheticHistoricalPerson({
+        id: sharedToken,
+        slug: 'conflict-id-holder-slug',
+        full_name: 'Conflict ID Holder',
+      });
+      const personSlugHolder = createSyntheticHistoricalPerson({
+        id: 'per_conflict_slug_holder_02',
+        slug: sharedToken,
+        full_name: 'Conflict Slug Holder',
+      });
+      const seedConflictRes = await server.fetch(
+        new Request(`${CONTRACT_TEST_ORIGIN}/api/batches`, {
+          method: 'POST',
+          headers: {
+            'content-type': 'application/json',
+            origin: CONTRACT_TEST_ORIGIN,
+            cookie,
+          },
+          body: JSON.stringify({
+            batch_id: 'batch_slug_conflict_precedence',
+            summary: 'Seed slug-vs-id conflict parity rows',
+            has_primary_source: true,
+            patches: [
+              {
+                action: 'create',
+                entity_type: 'person',
+                entity_id: personIdHolder.id,
+                data: personIdHolder,
+              },
+              {
+                action: 'create',
+                entity_type: 'person',
+                entity_id: personSlugHolder.id,
+                data: personSlugHolder,
+              },
+            ],
+          }),
+        })
+      );
+      expect(seedConflictRes.status).toBe(201);
+
+      const singleConflictBeforeDelete = await ports.repository.getEntityBySlug?.('person', sharedToken);
+      const batchConflictBeforeDelete = await getEntitiesBySlugsBatch([
+        { entityType: 'person', slugOrId: sharedToken },
+      ]);
+      expect(singleConflictBeforeDelete?.entity_id).toBe(personSlugHolder.id);
+      expect(
+        batchConflictBeforeDelete.get(entitySlugLookupCompositeKey('person', sharedToken))?.entity_id
+      ).toBe(personSlugHolder.id);
+
+      // Soft-delete the slug holder; both single and batch lookups must now resolve the active ID holder.
+      const slugHolderCurrent = await ports.repository.getEntity('person', personSlugHolder.id);
+      expect(slugHolderCurrent).not.toBeNull();
+      const deleteSlugHolderRes = await server.fetch(
+        new Request(`${CONTRACT_TEST_ORIGIN}/api/entities/person/${personSlugHolder.id}`, {
+          method: 'DELETE',
+          headers: {
+            'content-type': 'application/json',
+            origin: CONTRACT_TEST_ORIGIN,
+            cookie,
+          },
+          body: JSON.stringify({
+            expected_parent_revision_id: slugHolderCurrent?.current_revision_id,
+            summary: 'Soft-delete slug holder to verify fallback to active ID holder',
+          }),
+        })
+      );
+      expect(deleteSlugHolderRes.status).toBe(200);
+
+      const singleConflictAfterDelete = await ports.repository.getEntityBySlug?.('person', sharedToken);
+      const batchConflictAfterDelete = await getEntitiesBySlugsBatch([
+        { entityType: 'person', slugOrId: sharedToken },
+      ]);
+      expect(singleConflictAfterDelete?.entity_id).toBe(personIdHolder.id);
+      expect(
+        batchConflictAfterDelete.get(entitySlugLookupCompositeKey('person', sharedToken))?.entity_id
+      ).toBe(personIdHolder.id);
     });
   });
 }

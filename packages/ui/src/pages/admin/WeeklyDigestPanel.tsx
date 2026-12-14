@@ -1,4 +1,5 @@
-import { useState } from 'react';
+import { useId, useState } from 'react';
+import { ArchivalTabPanel, ArchivalTabs } from '../../components/ArchivalPrimitives.js';
 
 export interface WeeklyDigestPreviewData {
   readonly subject: string;
@@ -115,6 +116,7 @@ function WeeklyDigestPreviewPane({
   readonly mode: PreviewMode;
   readonly onSelectMode: (mode: PreviewMode) => void;
 }) {
+  const previewTabsId = useId();
   return (
     <div style={{ display: 'grid', gap: '12px' }}>
       <div
@@ -132,23 +134,50 @@ function WeeklyDigestPreviewPane({
             ({Math.ceil(preview.html_bytes / 1024)} KB HTML)
           </span>
         </div>
-        <div role="tablist" aria-label="Email preview theme" style={{ display: 'flex', gap: '6px' }}>
-          {PREVIEW_TABS.map((tab) => (
-            <button
-              key={tab.id}
-              type="button"
-              role="tab"
-              aria-selected={mode === tab.id}
-              onClick={() => onSelectMode(tab.id)}
-              style={{ minHeight: 'var(--control-height-touch, 44px)', padding: '0 12px' }}
-            >
-              {tab.label}
-            </button>
-          ))}
-        </div>
+        <ArchivalTabs
+          idPrefix={previewTabsId}
+          ariaLabel="Email preview theme"
+          tabs={PREVIEW_TABS}
+          activeTabId={mode}
+          onSelectTab={(id) => {
+            if (id === 'light' || id === 'dark' || id === 'text') {
+              onSelectMode(id);
+            }
+          }}
+        />
       </div>
 
-      {mode === 'text' ? (
+      <ArchivalTabPanel idPrefix={previewTabsId} tabId="light" activeTabId={mode}>
+        <iframe
+          title="Weekly email light preview"
+          sandbox=""
+          srcDoc={preview.html}
+          style={{
+            width: '100%',
+            minHeight: '420px',
+            border: '1px solid var(--border-decorative, #eae1ce)',
+            borderRadius: 'var(--radius-md, 4px)',
+            background: '#f5efe2',
+            colorScheme: 'light',
+          }}
+        />
+      </ArchivalTabPanel>
+      <ArchivalTabPanel idPrefix={previewTabsId} tabId="dark" activeTabId={mode}>
+        <iframe
+          title="Weekly email dark preview"
+          sandbox=""
+          srcDoc={preview.html}
+          style={{
+            width: '100%',
+            minHeight: '420px',
+            border: '1px solid var(--border-decorative, #eae1ce)',
+            borderRadius: 'var(--radius-md, 4px)',
+            background: '#171614',
+            colorScheme: 'dark',
+          }}
+        />
+      </ArchivalTabPanel>
+      <ArchivalTabPanel idPrefix={previewTabsId} tabId="text" activeTabId={mode}>
         <pre
           role="region"
           aria-label="Plain text email preview"
@@ -162,21 +191,7 @@ function WeeklyDigestPreviewPane({
         >
           {preview.text}
         </pre>
-      ) : (
-        <iframe
-          title={`Weekly email ${mode} preview`}
-          sandbox=""
-          srcDoc={preview.html}
-          style={{
-            width: '100%',
-            minHeight: '420px',
-            border: '1px solid var(--border-decorative, #eae1ce)',
-            borderRadius: 'var(--radius-md, 4px)',
-            background: mode === 'dark' ? '#171614' : '#f5efe2',
-            colorScheme: mode,
-          }}
-        />
-      )}
+      </ArchivalTabPanel>
     </div>
   );
 }

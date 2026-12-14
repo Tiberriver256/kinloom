@@ -164,7 +164,7 @@ Server-hosted Kinloom archives expose three built-in calendar routes under `/api
 - `GET /api/calendar/token`: Issues a signed-in user's domain-bound, AES-256-GCM encrypted feed token (`v2.<base64url>`). Because the payload is authenticated-encrypted, long-lived `?token=` subscription URLs never expose plaintext email addresses in browser history, proxies, or external calendar server logs.
 - `POST /api/calendar/token/rotate`: Increments `users.calendar_token_nonce` (added in D1 migration `packages/worker/migrations/0013_user_calendar_token_nonce.sql`) and issues a fresh encrypted token, immediately revoking all previously issued links with HTTP `401`. Deleting a member account in `/admin` also revokes their calendar token immediately.
 
-Private-archive invite-only viewers (`invite_viewer`) cannot mint personal calendar tokens and must sign in with an enrolled member account to subscribe. Static site deployments do not expose `/api/calendar/*` and hide the **Subscribe to Calendar** trigger.
+Private-archive invite-only viewers (`invite_viewer`) cannot mint personal calendar tokens and must sign in with an enrolled member account to subscribe. Static site deployments do not expose `/api/calendar/*`; instead, they show **Export Calendar (.ics)** to generate a living-redacted `.ics` file locally in the browser.
 
 ### Default HTTP security headers and Content Security Policy
 

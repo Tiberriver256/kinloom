@@ -235,6 +235,30 @@ export const KINLOOM_VOCABULARY = {
   },
 } as const;
 
+export function isGenericFamilyName(familyName: string | undefined): boolean {
+  const trimmed = familyName?.trim();
+  return !trimmed || trimmed.toLowerCase() === 'family';
+}
+
+export function normalizeFamilyPrefix(familyName: string | undefined): string {
+  const trimmed = familyName?.trim();
+  if (!trimmed || trimmed.toLowerCase() === 'family') {
+    return '';
+  }
+  let stripped = trimmed;
+  if (stripped.toLowerCase().endsWith('family') && stripped.length > 'family'.length) {
+    const beforeSuffix = stripped.slice(0, -'family'.length);
+    const trimmedBefore = beforeSuffix.trimEnd();
+    if (trimmedBefore.length < beforeSuffix.length) {
+      stripped = trimmedBefore;
+    }
+  }
+  if (!stripped || stripped.toLowerCase() === 'family') {
+    return '';
+  }
+  return stripped;
+}
+
 export function formatEventCount(count: number): string {
   return `${count} ${count === 1 ? 'event' : 'events'}`;
 }

@@ -1,9 +1,14 @@
 import {
+  buildSitemapXml,
   type CallerPrincipal,
+  extractCollectionsFromSnapshot,
   type KinloomServerPluginRoute,
   type KinloomSiteConfig,
+  resolveBrandSpec,
+  resolveSeoCanonicalOrigin,
   validatePluginDocumentation,
 } from '@kinloom/core';
+import { matchesIfNoneMatch, sha256Hex } from '../crypto.js';
 import { KinloomHttpError, toErrorResponseData } from '../errors.js';
 import { AdminDocsService } from '../services/adminDocsService.js';
 import { AdminService } from '../services/adminService.js';
@@ -13,6 +18,7 @@ import { CalendarService } from '../services/calendarService.js';
 import { ChangelogService } from '../services/changelogService.js';
 import { MediaService } from '../services/mediaService.js';
 import { PluginSettingsService } from '../services/pluginSettingsService.js';
+import { PodcastService } from '../services/podcastService.js';
 import { PronunciationService } from '../services/pronunciationService.js';
 import { SiteUpdateService } from '../services/siteUpdateService.js';
 import {
@@ -25,6 +31,7 @@ import { KINLOOM_SERVER_VERSION } from '../version.js';
 import { enforceCsrfOrigin, requireMinRole, resolveCallerPrincipal } from './authMiddleware.js';
 import { compilePluginDocumentContributions, finalizeServerResponse } from './documentContributions.js';
 import { type HttpRequestContext, type HttpRouteHandler, jsonResponse } from './httpPrimitives.js';
+import { resolveInvitePreviewDestination } from './invitePreviewDestination.js';
 import { resolveRouteHeadTagsBlock, rewriteHtmlHeadWithOgTags } from './ogHeadRewrite.js';
 import {
   createPluginSigningKeyDeriver,
@@ -47,7 +54,12 @@ import { createBootstrapRouteHandler } from './routes/bootstrapRoutes.js';
 import { createCalendarRouteHandler } from './routes/calendarRoutes.js';
 import { createInviteRouteHandler } from './routes/inviteRoutes.js';
 import { createMediaAndTalkRouteHandler } from './routes/mediaAndTalkRoutes.js';
-import { createDynamicOgRouteHandler, createPrivacyAndOgRouteHandler } from './routes/privacyAndOgRoutes.js';
+import { createPodcastRouteHandler } from './routes/podcastRoutes.js';
+import {
+  createDynamicOgRouteHandler,
+  createOgPreviewKeyRouteHandler,
+  createPrivacyAndOgRouteHandler,
+} from './routes/privacyAndOgRoutes.js';
 import { createPronunciationRouteHandler } from './routes/pronunciationRoutes.js';
 import { createPublicPwaRouteHandler } from './routes/pwaRoutes.js';
 import { createWikiRouteHandler } from './routes/wikiRoutes.js';
@@ -132,6 +144,7 @@ export const RESERVED_SERVER_ROUTE_PREFIXES: readonly string[] = [
   '/api/batches',
   '/api/export',
   '/api/calendar',
+  '/api/podcast',
   '/api/auth',
   '/api/media',
   '/api/talk',
@@ -146,9 +159,11 @@ export const RESERVED_SERVER_ROUTE_PREFIXES: readonly string[] = [
   '/api/admin/plugin-settings',
   '/api/pronunciations',
   '/api/pronunciation',
+  '/api/og',
   '/privacy',
   '/og',
   '/robots.txt',
+  '/sitemap.xml',
   '/invite',
   '/media',
   '/sources',
@@ -323,6 +338,16 @@ export function createKinloomServer(config: KinloomServerConfig): KinloomServer 
     mode,
   });
 
+  const podcastService = new PodcastService({
+    repository: config.ports.repository,
+    mediaService,
+    clock: config.ports.clock,
+    siteConfig: config.siteConfig,
+    sessionSecret: config.sessionSecret,
+    previousSessionSecret: config.previousSessionSecret,
+    mode,
+  });
+
   const talkService = new TalkService({
     repository: config.ports.repository,
     clock: config.ports.clock,
@@ -437,6 +462,17 @@ export function createKinloomServer(config: KinloomServerConfig): KinloomServer 
       assetHandler: config.ports.assetHandler,
       ogImageRasterizer: config.ports.ogImageRasterizer,
       ogImageCache: config.ports.ogImageCache,
+      plugins,
+      ports: config.ports,
+      sessionSecret: config.sessionSecret,
+      previousSessionSecret: config.previousSessionSecret,
+    }),
+    createOgPreviewKeyRouteHandler({
+      siteConfig: config.siteConfig,
+      entityStore: config.ports.repository,
+      clock: config.ports.clock,
+      mode,
+      sessionSecret: config.sessionSecret,
     }),
     createBootstrapRouteHandler({
       authService,
@@ -454,11 +490,21 @@ export function createKinloomServer(config: KinloomServerConfig): KinloomServer 
       oauthCookieTtlSeconds,
       magicLinkTtlMinutes: config.magicLinkTtlMinutes,
       siteTitle: config.siteConfig.site.title,
+      resolveInviteDestination: (nextPath) =>
+        resolveInvitePreviewDestination({
+          nextPath,
+          repository: config.ports.repository,
+          clock: config.ports.clock,
+          siteConfig: config.siteConfig,
+          plugins,
+          ports: config.ports,
+        }),
       resolveMcpCapability,
       assetHandler: config.ports.assetHandler,
     }),
     createInviteRouteHandler({ adminService }),
     createCalendarRouteHandler({ calendarService }),
+    createPodcastRouteHandler({ podcastService }),
     createWikiRouteHandler({
       bundleReadService,
       wikiWriteService,
@@ -498,6 +544,11 @@ export function createKinloomServer(config: KinloomServerConfig): KinloomServer 
         : undefined
     ),
   ];
+
+  const brandSpec = resolveBrandSpec(config.siteConfig);
+  const sitemapIncludesBooks =
+    enabledServerPluginIds.includes('kinloom-book-publishing') || Boolean(config.siteConfig.book);
+  let cachedSitemap: { readonly key: string; readonly xml: string; readonly etag: string } | null = null;
 
   async function handleRequest(
     request: Request,
@@ -545,11 +596,72 @@ export function createKinloomServer(config: KinloomServerConfig): KinloomServer 
           });
         }
       }
-      return new Response(headOnly ? null : 'User-agent: *\nAllow: /\n', {
+      const canonicalOrigin = resolveSeoCanonicalOrigin(brandSpec.canonicalUrl, url.origin) ?? url.origin;
+      return new Response(
+        headOnly ? null : `User-agent: *\nAllow: /\nSitemap: ${canonicalOrigin}/sitemap.xml\n`,
+        {
+          status: 200,
+          headers: {
+            'content-type': 'text/plain; charset=utf-8',
+            'cache-control': 'public, max-age=3600',
+          },
+        }
+      );
+    }
+
+    if (pathname === '/sitemap.xml' && (method === 'GET' || method === 'HEAD')) {
+      const headOnly = method === 'HEAD';
+      if (mode === 'private') {
+        return new Response(headOnly ? null : 'Not Found', {
+          status: 404,
+          headers: {
+            'content-type': 'text/plain; charset=utf-8',
+            'cache-control': 'no-store',
+          },
+        });
+      }
+      const canonicalOrigin = resolveSeoCanonicalOrigin(brandSpec.canonicalUrl, url.origin) ?? url.origin;
+      const headRevisionId = await config.ports.repository.getHeadRevisionId();
+      const refYear = config.siteConfig.privacy.referenceYear ?? config.ports.clock.currentYear();
+      const cacheKey = `${headRevisionId}:${canonicalOrigin}:${refYear}:${sitemapIncludesBooks ? '1' : '0'}`;
+      const etag = `"sitemap-r${headRevisionId}-${(await sha256Hex(cacheKey)).slice(0, 12)}"`;
+      const cacheControl = 'public, max-age=300, must-revalidate';
+
+      if (matchesIfNoneMatch(request.headers.get('if-none-match'), etag)) {
+        return new Response(null, {
+          status: 304,
+          headers: {
+            etag,
+            'cache-control': cacheControl,
+          },
+        });
+      }
+
+      let xml: string;
+      if (cachedSitemap && cachedSitemap.key === cacheKey) {
+        xml = cachedSitemap.xml;
+      } else {
+        const snapshot = await config.ports.repository.loadActiveSnapshot();
+        const collections = extractCollectionsFromSnapshot(snapshot);
+        xml = buildSitemapXml({
+          siteConfig: config.siteConfig,
+          canonicalOrigin,
+          includeBooksRoute: sitemapIncludesBooks,
+          people: collections.people,
+          places: collections.places,
+          events: collections.events,
+          narratives: collections.narratives,
+          referenceYear: refYear,
+        });
+        cachedSitemap = { key: cacheKey, xml, etag };
+      }
+
+      return new Response(headOnly ? null : xml, {
         status: 200,
         headers: {
-          'content-type': 'text/plain; charset=utf-8',
-          'cache-control': 'public, max-age=3600',
+          'content-type': 'application/xml; charset=utf-8',
+          etag,
+          'cache-control': cacheControl,
         },
       });
     }
@@ -676,7 +788,10 @@ export function createKinloomServer(config: KinloomServerConfig): KinloomServer 
     async fetch(request: Request, fetchOptions?: KinloomServerFetchOptions): Promise<Response> {
       const url = new URL(request.url);
       const isSecure = isSecureRequestUrl(url);
-      const isMediaPath = url.pathname.startsWith('/media/') || url.pathname.startsWith('/sources/');
+      const isMediaPath =
+        url.pathname.startsWith('/media/') ||
+        url.pathname.startsWith('/sources/') ||
+        url.pathname.startsWith('/api/plugins/book-publishing/media/');
 
       const buildHeadRewriter = (principal: CallerPrincipal) => async (html: string) => {
         const tagsBlock = await resolveRouteHeadTagsBlock({
@@ -686,6 +801,12 @@ export function createKinloomServer(config: KinloomServerConfig): KinloomServer 
           siteConfig: config.siteConfig,
           entityStore: config.ports.repository,
           clock: config.ports.clock,
+          assetHandler: config.ports.assetHandler,
+          plugins,
+          ports: config.ports,
+          sessionSecret: config.sessionSecret,
+          previousSessionSecret: config.previousSessionSecret,
+          previewInvite: (token) => authService.previewInvite(token),
         });
         return tagsBlock ? rewriteHtmlHeadWithOgTags(html, tagsBlock) : html;
       };

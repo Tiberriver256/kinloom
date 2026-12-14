@@ -100,10 +100,14 @@ export {
   type EntityWriteInput,
   type GeneratedPronunciationAudioResult,
   type GeneratePronunciationAudioInput,
+  type InvitePreviewDestination,
+  type InvitePreviewDestinationKind,
   type InvitePreviewResponse,
   type InvitePreviewStatus,
   isArchiveApiError,
+  type OgPreviewKeyResponse,
   type PersonalShareInviteResponse,
+  type PodcastTokenResponse,
   type PronunciationLexicon,
   type PublicAgentTokenRecord,
   type UpsertPronunciationTermResult,
@@ -147,6 +151,17 @@ export interface EntityReadStore {
     options?: { readonly checkBatchId?: BatchId }
   ): Promise<PrefetchedWriteContext>;
   getLivingPersonIds(): Promise<ReadonlySet<string>>;
+  /**
+   * Returns `true` when `mediaUrl` (normalized across `/media/<key>`, `media/<key>`, bare `<key>`,
+   * and `/sources/<key>` / `sources/<key>`) is referenced by any active or soft-deleted `media`
+   * entity, active or historical `person.portrait_url` / `thumb_url`, or media-linked event
+   * participant belonging to a currently living person.
+   *
+   * Implementations that support single-round-trip privacy checks may combine living-person
+   * resolution and indexed media URL lookup in one storage batch. Always fails closed on
+   * malformed `media` payloads.
+   */
+  isMediaUrlLinkedToLiving?(mediaUrl: string): Promise<boolean>;
   /**
    * Returns `true` when `mediaUrl` (normalized across `/media/<key>`, `media/<key>`, bare `<key>`,
    * and `/sources/<key>` / `sources/<key>`) is referenced by any active or soft-deleted `media`
@@ -220,6 +235,7 @@ export interface AccessControlStore {
   deleteUser(email: string): Promise<boolean>;
   touchUserLogin(email: string, atIso: string): Promise<void>;
   bumpUserCalendarTokenNonce?(email: string): Promise<number | null>;
+  bumpUserPodcastTokenNonce?(email: string): Promise<number | null>;
 
   getInvite(token: string): Promise<InviteRecord | null>;
   listInvites(): Promise<readonly InviteRecord[]>;
@@ -319,6 +335,7 @@ export interface TransactionalEmailMessage {
 
 export interface EmailSender {
   readonly adapterKind?: string;
+  readonly configured?: boolean;
   sendMagicLink(params: {
     toEmail: string;
     siteTitle: string;

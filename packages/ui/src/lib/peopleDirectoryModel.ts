@@ -10,6 +10,7 @@ import type {
 } from '@kinloom/core';
 import { fastLocaleCompare, resolveDefaultBranchId } from '@kinloom/core';
 import { isRedactedLivingPlaceholder } from './redactedLiving.js';
+import { isGenericFamilyName } from './vocabulary.js';
 
 export type PeopleDirectoryView = 'era' | 'az';
 
@@ -969,8 +970,12 @@ export function resolveArchiveFrontispiece(
   const computedSummary = buildArchiveSummaryLine(bundle);
   const metadataLine = readNonEmptyString(siteConfig.brand?.metadataLine) ?? computedSummary;
 
+  const defaultHeadline = isGenericFamilyName(siteConfig.site.familyName)
+    ? siteConfig.site.title
+    : siteConfig.site.familyName;
+
   if (custom) {
-    const headline = custom.headline ?? siteConfig.site.familyName;
+    const headline = custom.headline ?? defaultHeadline;
     return {
       kicker: custom.kicker ?? null,
       headline,
@@ -986,7 +991,7 @@ export function resolveArchiveFrontispiece(
 
   const brandVignette = readNonEmptyString(siteConfig.brand?.vignetteImage) ?? null;
   const brandSubtitle = readNonEmptyString(siteConfig.brand?.subtitle);
-  const headline = siteConfig.site.familyName;
+  const headline = defaultHeadline;
   const intro =
     brandSubtitle ?? readNonEmptyString(siteConfig.site.description) ?? DEFAULT_ARCHIVE_DESCRIPTION;
 

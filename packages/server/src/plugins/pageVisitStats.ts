@@ -179,11 +179,26 @@ interface ParsedNarrativeRef {
   readonly id: string;
   readonly slug?: string;
   readonly title: string;
+  readonly subject_person_id?: string | undefined;
   readonly person_ids?: readonly string[];
 }
 
 function isLivingPersonEntity(person: ParsedPersonRef, livingIds: ReadonlySet<string>): boolean {
   return livingIds.has(person.id) || person.is_living === true || person.full_name.trim() === 'Living';
+}
+
+function isNarrativeLinkedToLiving(
+  narrative: {
+    readonly subject_person_id?: string | undefined;
+    readonly person_ids?: readonly string[] | undefined;
+  },
+  livingIds: ReadonlySet<string>
+): boolean {
+  if (narrative.subject_person_id !== undefined && livingIds.has(narrative.subject_person_id)) {
+    return true;
+  }
+  const linkedPeople = narrative.person_ids ?? [];
+  return linkedPeople.some((personId) => livingIds.has(personId));
 }
 
 async function buildSafeEntityCatalog(repository: ArchiveRepository): Promise<SafeArchiveEntityCatalog> {
@@ -242,8 +257,7 @@ async function buildSafeEntityCatalog(repository: ArchiveRepository): Promise<Sa
 
   const publicNarrativesByKey = new Map<string, SafeEntityInfo>();
   for (const narrative of parsedNarratives) {
-    const linkedPeople = narrative.person_ids ?? [];
-    if (linkedPeople.some((personId) => allLivingIds.has(personId))) {
+    if (isNarrativeLinkedToLiving(narrative, allLivingIds)) {
       continue;
     }
     const slug = narrative.slug || narrative.id;
@@ -302,8 +316,7 @@ async function resolveSafeSingleEntity(
     }
 
     const narrative = parseEntityPayload('narrative', row.data);
-    const linkedPeople = narrative.person_ids ?? [];
-    if (livingIds && linkedPeople.some((personId) => livingIds.has(personId))) {
+    if (livingIds && isNarrativeLinkedToLiving(narrative, livingIds)) {
       return null;
     }
     const slug = narrative.slug || narrative.id;
@@ -522,8 +535,7 @@ function buildSafeCatalogFromBatchRows(
 
   for (const { key, row } of narrativeCandidates) {
     const narrative = parseEntityPayload('narrative', row.data);
-    const linkedPeople = narrative.person_ids ?? [];
-    if (linkedPeople.some((personId) => effectiveLivingIds.has(personId))) {
+    if (isNarrativeLinkedToLiving(narrative, effectiveLivingIds)) {
       continue;
     }
     const slug = narrative.slug || narrative.id;

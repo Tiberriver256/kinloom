@@ -52,14 +52,11 @@ jobs:
       - name: Build archival Typst PDF & EPUB book for Abraham Lincoln demo
         run: npm run build:book --workspace=@kinloom/demo
 
-      - name: Rebuild demo bundle with generated archival PDF book
+      - name: Rebuild demo bundle with generated archival PDF book and pre-rendered HTML/OG PNGs
         env:
           VITE_BASE_PATH: /kinloom/
           VITE_CANONICAL_ORIGIN: https://tiberriver256.github.io
         run: npm run build --workspace=@kinloom/demo
-
-      - name: Add SPA 404 fallback
-        run: cp examples/demo/dist/index.html examples/demo/dist/404.html
 
       - name: Configure GitHub Pages
         uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0

@@ -93,14 +93,23 @@ export interface ApplySecurityHeadersOptions {
 
 /**
  * Applies standard edge HTTP security headers to API, HTML, static asset, and /media responses.
- * Permits same-origin embedding exclusively for application/pdf media responses so built-in
- * browser PDF viewers render inside same-origin <object> elements without weakening non-PDF routes.
+ * Permits same-origin framing exclusively for application/pdf media responses or non-attachment
+ * PDF endpoints that explicitly opt in via `PDF_MEDIA_CONTENT_SECURITY_POLICY`, so built-in
+ * browser PDF viewers render inside same-origin <iframe> elements without weakening non-PDF routes.
  */
 export function applySecurityHeaders(response: Response, options: ApplySecurityHeadersOptions): Response {
   const headers = new Headers(response.headers);
-  const isPdfMedia = Boolean(options.isMedia) && isPdfContentType(headers.get('content-type'));
+  const isPdfResponse = isPdfContentType(headers.get('content-type'));
+  const isAttachment = (headers.get('content-disposition') ?? '')
+    .trim()
+    .toLowerCase()
+    .startsWith('attachment');
+  const hasExplicitPdfFrameCsp =
+    headers.get('content-security-policy')?.trim() === PDF_MEDIA_CONTENT_SECURITY_POLICY;
+  const allowSameOriginPdfFrame =
+    isPdfResponse && (Boolean(options.isMedia) || (hasExplicitPdfFrameCsp && !isAttachment));
   headers.set('x-content-type-options', 'nosniff');
-  headers.set('x-frame-options', isPdfMedia ? 'SAMEORIGIN' : 'DENY');
+  headers.set('x-frame-options', allowSameOriginPdfFrame ? 'SAMEORIGIN' : 'DENY');
   if (!headers.has('referrer-policy')) {
     headers.set('referrer-policy', 'strict-origin-when-cross-origin');
   }
@@ -113,11 +122,13 @@ export function applySecurityHeaders(response: Response, options: ApplySecurityH
   if (options.isMedia) {
     headers.set(
       'content-security-policy',
-      isPdfMedia ? PDF_MEDIA_CONTENT_SECURITY_POLICY : MEDIA_CONTENT_SECURITY_POLICY
+      allowSameOriginPdfFrame ? PDF_MEDIA_CONTENT_SECURITY_POLICY : MEDIA_CONTENT_SECURITY_POLICY
     );
     if (!headers.has('content-disposition')) {
       headers.set('content-disposition', 'inline');
     }
+  } else if (allowSameOriginPdfFrame) {
+    headers.set('content-security-policy', PDF_MEDIA_CONTENT_SECURITY_POLICY);
   } else {
     const targetCsp = options.contentSecurityPolicy ?? DEFAULT_CONTENT_SECURITY_POLICY;
     const existingCsp = headers.get('content-security-policy');

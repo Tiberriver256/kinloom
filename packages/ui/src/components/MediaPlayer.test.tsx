@@ -185,6 +185,7 @@ describe('MediaPlayer and archival audio ergonomics', () => {
       const scrubInput = dom.querySelector<HTMLInputElement>('input[type="range"]');
       const scrubWrap = scrubInput?.parentElement as HTMLElement | null;
       expect(scrubWrap).not.toBeNull();
+      expect(scrubInput?.getAttribute('aria-valuetext')).toBe('0 seconds of 2 minutes');
       if (scrubWrap) {
         vi.spyOn(scrubWrap, 'getBoundingClientRect').mockReturnValue({
           left: 100,
@@ -302,6 +303,7 @@ describe('MediaPlayer and archival audio ergonomics', () => {
           scrubInput.dispatchEvent(new Event('change', { bubbles: true }));
         });
         expect(audioEl.currentTime).toBe(45);
+        expect(scrubInput.getAttribute('aria-valuetext')).toBe('45 seconds of 2 minutes');
       }
 
       // Media events: loadedmetadata, timeupdate, pause, play, ended, error
@@ -312,6 +314,7 @@ describe('MediaPlayer and archival audio ergonomics', () => {
         audioEl.dispatchEvent(new Event('timeupdate'));
       });
       expect(dom.textContent).toContain('01:05\u00A0/\u00A002:30');
+      expect(scrubInput?.getAttribute('aria-valuetext')).toBe('1 minute 5 seconds of 2 minutes 30 seconds');
 
       act(() => {
         playBtn?.click();
@@ -365,6 +368,7 @@ describe('MediaPlayer and archival audio ergonomics', () => {
     const fullZeroAudioDom = renderMedia(zeroDurAudio, { variant: 'full', className: 'custom-audio' });
     const scrubInput = fullZeroAudioDom.querySelector<HTMLInputElement>('input[type="range"]');
     expect(scrubInput?.disabled).toBe(true);
+    expect(scrubInput?.getAttribute('aria-valuetext')).toBe('Duration unavailable');
     act(() => root?.unmount());
 
     // 2. Video preview with poster (with and without duration)

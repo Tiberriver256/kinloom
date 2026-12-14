@@ -1,21 +1,22 @@
 {
   "name": "@kinloom/demo",
   "private": true,
-  "version": "0.156.0",
+  "version": "0.157.0",
   "type": "module",
   "license": "MIT",
   "description": "Public-domain historical demo archive for Kinloom.",
   "scripts": {
     "build:data": "node scripts/build-demo.mjs",
     "build:book": "node scripts/build-demo-book.mjs",
+    "prerender": "node ../../packages/cli/dist/cli.js prerender-static --dist dist --data data --config data/kinloom.config.yaml",
     "dev": "npm run build:data && vite --host 127.0.0.1 --port 4173",
-    "build": "npm run build:data && tsc --noEmit -p tsconfig.json && vite build",
+    "build": "npm run build:data && tsc --noEmit -p tsconfig.json && vite build && npm run prerender",
     "preview": "vite preview --host 127.0.0.1 --port 4173 --strictPort"
   },
   "dependencies": {
-    "@kinloom/core": "0.156.0",
-    "@kinloom/tokens": "0.156.0",
-    "@kinloom/ui": "0.156.0",
+    "@kinloom/core": "0.157.0",
+    "@kinloom/tokens": "0.157.0",
+    "@kinloom/ui": "0.157.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"
   }
