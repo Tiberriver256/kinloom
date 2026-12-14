@@ -579,8 +579,9 @@ describe('KinloomUiPlugin seams, ArchivalPrimitives, and Family Recipes UI (#47)
 
     // Mobile archive menu also lists plugin nav link
     const archiveMenuBtn = container.querySelector<HTMLButtonElement>('button[aria-label="Archive menu"]');
-    act(() => {
+    await act(async () => {
       archiveMenuBtn?.click();
+      await new Promise((resolve) => setTimeout(resolve, 25));
     });
     const mobileMenuItems = [
       ...container.querySelectorAll('.topbar-account-menu a, .topbar-account-menu button'),

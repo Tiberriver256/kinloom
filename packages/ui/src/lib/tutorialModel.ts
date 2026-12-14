@@ -1,14 +1,17 @@
 import type { KinloomTutorialChapter, KinloomTutorialStep, OnboardingRole } from '@kinloom/core';
 import type { CompiledKinloomTutorialChapter } from '../plugins/validatePlugins.js';
+import {
+  readTutorialQueryParam,
+  resolveTutorialChapterIdAlias,
+  stripTutorialQueryParam,
+} from './tutorialQueryParam.js';
+
+export { readTutorialQueryParam, resolveTutorialChapterIdAlias, stripTutorialQueryParam };
 
 const ROLE_RANK: Readonly<Record<OnboardingRole, number>> = {
   viewer: 0,
   editor: 1,
   admin: 2,
-};
-
-const CHAPTER_ID_ALIASES: Readonly<Record<string, string>> = {
-  'core-getting-started': 'core-navigation-search',
 };
 
 export interface CoreTutorialChapterMeta {
@@ -87,17 +90,6 @@ export type TutorialMediaDisplayMode =
   | {
       readonly kind: 'card-only';
     };
-
-export function resolveTutorialChapterIdAlias(chapterId: string | null | undefined): string | null {
-  if (!chapterId) {
-    return null;
-  }
-  const trimmed = chapterId.trim();
-  if (!trimmed) {
-    return null;
-  }
-  return CHAPTER_ID_ALIASES[trimmed] ?? trimmed;
-}
 
 export function isChapterVisibleForRole(
   chapter: {
@@ -244,26 +236,4 @@ export function formatTutorialDuration(seconds: number | undefined): string | nu
   const mins = Math.floor(rounded / 60);
   const secs = rounded % 60;
   return secs === 0 ? `${mins}m` : `${mins}m ${secs}s`;
-}
-
-export function readTutorialQueryParam(search: string): string | null {
-  if (!search) {
-    return null;
-  }
-  const params = new URLSearchParams(search);
-  const raw = params.get('tutorial');
-  return resolveTutorialChapterIdAlias(raw);
-}
-
-export function stripTutorialQueryParam(search: string): string {
-  if (!search) {
-    return '';
-  }
-  const params = new URLSearchParams(search);
-  if (!params.has('tutorial')) {
-    return search;
-  }
-  params.delete('tutorial');
-  const next = params.toString();
-  return next ? `?${next}` : '';
 }

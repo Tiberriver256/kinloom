@@ -8,9 +8,10 @@ const DEMO_DIST_DIR = join(REPO_ROOT, 'examples', 'demo', 'dist');
 const DEMO_ASSETS_DIR = join(DEMO_DIST_DIR, 'assets');
 const DEMO_INDEX_HTML = join(DEMO_DIST_DIR, 'index.html');
 
-// Baseline before deferring non-essential root modules was 605.10 KiB (619,619 B).
-// Require at least ~140 KiB reduction (<= 465 KiB) after merging recent main features.
-const MAX_INITIAL_JS_BYTES = 465 * 1024;
+// Baseline before deferring non-essential root modules was 605.10 KiB (619,619 B),
+// then 463.63 KiB (474,758 B) before deferring IndexPage, AuthCapableArchiveDataProvider,
+// top-bar menus, onboarding runtime, and bundleFastValidate (~377.83 KiB after).
+const MAX_INITIAL_JS_BYTES = 380 * 1024;
 
 function extractInitialJsAssets(html: string): string[] {
   const assets = new Set<string>();
@@ -30,7 +31,7 @@ function extractInitialJsAssets(html: string): string[] {
 }
 
 describe('demo initial bundle budget regression', () => {
-  it('excludes vendor-xstate, MediaPlayer, ArchivalPdfViewer, coreTutorialChapters, and validatePlugins from initial entry chunks', () => {
+  it('excludes deferred modules from initial entry chunks and stays within budget', () => {
     let html: string;
     try {
       html = readFileSync(DEMO_INDEX_HTML, 'utf8');
@@ -45,7 +46,7 @@ describe('demo initial bundle budget regression', () => {
     // Ensure deferred chunks are absent from initial modulepreload/script tags.
     for (const asset of initialAssets) {
       expect(asset).not.toMatch(
-        /vendor-xstate|xstate-react|MediaPlayer|ArchivalPdfViewer|coreTutorialChapters|validatePlugins/i
+        /vendor-xstate|xstate-react|MediaPlayer|ArchivalPdfViewer|coreTutorialChapters|validatePlugins|IndexPage|AuthCapableArchiveDataProvider|TopBarAccountMenu|TopBarGuideMenu|OnboardingRuntimeProvider|bundleFastValidate/i
       );
     }
 
@@ -55,6 +56,18 @@ describe('demo initial bundle budget regression', () => {
       { label: 'ArchivalPdfViewer', pattern: /media-player-pdf-open-link|media-player-pdf-fallback/ },
       { label: 'coreTutorialChapters', pattern: /Read vital facts, evidence badges/ },
       { label: 'validatePlugins', pattern: /Step IDs within a tutorial chapter must be unique\./ },
+      { label: 'IndexPage', pattern: /View branch in Family Tree/ },
+      { label: 'AuthCapableArchiveDataProvider', pattern: /authActorRuntime/ },
+      { label: 'TopBarAccountMenu', pattern: /account-menu-invite-family|Single-key shortcuts/ },
+      { label: 'TopBarGuideMenuPanel', pattern: /Jump to chapter…|Reset Tutorial & Onboarding Progress/ },
+      {
+        label: 'useOnboardingPersistence',
+        pattern: /Onboarding step marked complete\.|Onboarding progress reset\./,
+      },
+      {
+        label: 'bundleFastValidate',
+        pattern: /point_event[`'"],[`'"]residence_anchor[`'"],[`'"]context_span/,
+      },
     ];
 
     const initialSet = new Set(initialAssets);
@@ -96,5 +109,24 @@ describe('demo initial bundle budget regression', () => {
       totalBytes,
       `Initial entry + modulepreload JS (${(totalBytes / 1024).toFixed(2)} KiB) exceeded budget (${(MAX_INITIAL_JS_BYTES / 1024).toFixed(2)} KiB)`
     ).toBeLessThanOrEqual(MAX_INITIAL_JS_BYTES);
+  });
+
+  it('preloads IndexPage on exact / and /people routes without matching deep subroutes', () => {
+    const html = readFileSync(DEMO_INDEX_HTML, 'utf8');
+    const metaMatch = html.match(/<meta\s+name="kinloom-route-preload"\s+content="([^"]+)">/);
+    expect(metaMatch?.[1]).toBeTruthy();
+
+    const routeMap = JSON.parse(Buffer.from(metaMatch?.[1] ?? '', 'base64').toString('utf8')) as Record<
+      string,
+      { j: string[]; c: string[] }
+    >;
+
+    expect(routeMap['/']?.j.some((url) => /IndexPage-[^/]+\.js$/.test(url))).toBe(true);
+    expect(routeMap['/people']?.j.some((url) => /IndexPage-[^/]+\.js$/.test(url))).toBe(true);
+    expect(routeMap['/map']?.j.some((url) => /IndexPage-[^/]+\.js$/.test(url))).toBe(false);
+    expect(routeMap['/person/']?.j.some((url) => /IndexPage-[^/]+\.js$/.test(url))).toBe(false);
+
+    // Inline preloader must guard exact '/' matching so deep routes never preload IndexPage.
+    expect(html).toContain("k==='/'?p==='/'");
   });
 });

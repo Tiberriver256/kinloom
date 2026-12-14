@@ -3,7 +3,7 @@ import React, { createContext, Suspense, useCallback, useContext, useId, useMemo
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { useArchiveData } from '../context/ArchiveDataContext.js';
 import { useArchiveUi } from '../context/ArchiveUiContext.js';
-import { useOptionalOnboarding } from '../context/OnboardingContext.js';
+import { useOptionalOnboarding } from '../context/onboardingContextCore.js';
 import { useThemePreference } from '../hooks/useThemePreference.js';
 import { cx } from '../lib/cx.js';
 import { isPluginNavRouteActive, selectVisiblePluginNavRoutes } from '../lib/pluginNav.js';
@@ -14,9 +14,8 @@ import type { KinloomUiPluginRoute } from '../plugins/types.js';
 import controlStyles from '../styles/Controls.module.css';
 import topBarStyles from './ExplorerTopBar.module.css';
 import { lazyImport } from './lazyImport.js';
-import { TopBarAccountMenu } from './topBar/TopBarAccountMenu.js';
 import { TopBarCenterActions } from './topBar/TopBarCenterActions.js';
-import { TopBarGuideMenu } from './topBar/TopBarGuideMenu.js';
+import { TopBarGuideTrigger } from './topBar/TopBarGuideTrigger.js';
 import { CanvasRevealIcon } from './topBar/TopBarIcons.js';
 import { TopBarPrimaryNav } from './topBar/TopBarPrimaryNav.js';
 import {
@@ -37,6 +36,16 @@ const LazySignInModal = lazyImport(async () => {
   const module = await import('./wiki/SignInModal.js');
   return { default: module.SignInModal };
 });
+const loadTopBarAccountMenu = () => import('./topBar/TopBarAccountMenu.js');
+const LazyTopBarAccountMenu = lazyImport(async () => {
+  const module = await loadTopBarAccountMenu();
+  return { default: module.TopBarAccountMenu };
+});
+const loadTopBarGuideMenu = () => import('./topBar/TopBarGuideMenu.js');
+const LazyTopBarGuideMenuPanel = lazyImport(async () => {
+  const module = await loadTopBarGuideMenu();
+  return { default: module.TopBarGuideMenuPanel };
+});
 
 let globalSearchModalPreloaded = false;
 function preloadGlobalSearchModalOnce(): void {
@@ -45,6 +54,24 @@ function preloadGlobalSearchModalOnce(): void {
   }
   globalSearchModalPreloaded = true;
   void trackedImport(() => import('./GlobalSearchModal.js'));
+}
+
+let topBarAccountMenuPreloaded = false;
+function preloadTopBarAccountMenuOnce(): void {
+  if (topBarAccountMenuPreloaded) {
+    return;
+  }
+  topBarAccountMenuPreloaded = true;
+  void trackedImport(loadTopBarAccountMenu);
+}
+
+let topBarGuideMenuPreloaded = false;
+function preloadTopBarGuideMenuOnce(): void {
+  if (topBarGuideMenuPreloaded) {
+    return;
+  }
+  topBarGuideMenuPreloaded = true;
+  void trackedImport(loadTopBarGuideMenu);
 }
 
 function isSearchTriggerTarget(target: EventTarget | null): boolean {
@@ -408,55 +435,60 @@ export const ExplorerTopBar: React.FC<ExplorerTopBarProps> = ({ canvasChromeColl
   });
 
   const accountMenuNode = menus.accountOpen ? (
-    <TopBarAccountMenu
-      disclosureMenuId={disclosureMenuId}
-      accountDropdownRef={menus.accountDropdownRef}
-      pathname={location.pathname}
-      isSignedInMember={isSignedInMember}
-      isInviteViewer={isInviteViewer}
-      showInviteSignIn={showInviteSignIn}
-      canShowTopBarShare={canShowTopBarShare}
-      isShareableSubpage={isShareableSubpage}
-      memberLabel={memberLabel}
-      session={session}
-      capabilities={capabilities}
-      hasLogout={Boolean(dataSource.logout)}
-      signingOut={signingOut}
-      hasOnboarding={Boolean(onboarding)}
-      navPluginRoutes={navPluginRoutes}
-      preference={preference}
-      systemTheme={systemTheme}
-      setPreference={setPreference}
-      singleKeyShortcutsEnabled={ui.singleKeyShortcutsEnabled}
-      setSingleKeyShortcutsEnabled={ui.setSingleKeyShortcutsEnabled}
-      onCloseAccount={menus.closeAccount}
-      onOpenShareModal={menus.setShareModalMode}
-      onOpenCalendarModal={supportsCalendarFeeds ? () => menus.setCalendarModalOpen(true) : undefined}
-      onTopBarShare={actions.handleTopBarShare}
-      onOpenSignIn={() => {
-        menus.setAccountOpen(false);
-        menus.setSignInOpen(true);
-      }}
-      onOpenSources={actions.handleOpenSources}
-      onOpenGuide={() => actions.handleOpenGuideDialog()}
-      onOpenChecklist={actions.handleOpenChecklist}
-      onOpenShortcuts={actions.handleOpenShortcuts}
-      onResetOnboarding={actions.handleResetOnboarding}
-      onLogout={actions.handleLogout}
-    />
+    <Suspense fallback={null}>
+      <LazyTopBarAccountMenu
+        disclosureMenuId={disclosureMenuId}
+        accountDropdownRef={menus.accountDropdownRef}
+        pathname={location.pathname}
+        isSignedInMember={isSignedInMember}
+        isInviteViewer={isInviteViewer}
+        showInviteSignIn={showInviteSignIn}
+        canShowTopBarShare={canShowTopBarShare}
+        isShareableSubpage={isShareableSubpage}
+        memberLabel={memberLabel}
+        session={session}
+        capabilities={capabilities}
+        hasLogout={Boolean(dataSource.logout)}
+        signingOut={signingOut}
+        hasOnboarding={Boolean(onboarding)}
+        navPluginRoutes={navPluginRoutes}
+        preference={preference}
+        systemTheme={systemTheme}
+        setPreference={setPreference}
+        singleKeyShortcutsEnabled={ui.singleKeyShortcutsEnabled}
+        setSingleKeyShortcutsEnabled={ui.setSingleKeyShortcutsEnabled}
+        onCloseAccount={menus.closeAccount}
+        onOpenShareModal={menus.setShareModalMode}
+        onOpenCalendarModal={supportsCalendarFeeds ? () => menus.setCalendarModalOpen(true) : undefined}
+        onTopBarShare={actions.handleTopBarShare}
+        onOpenSignIn={() => {
+          menus.setAccountOpen(false);
+          menus.setSignInOpen(true);
+        }}
+        onOpenSources={actions.handleOpenSources}
+        onOpenGuide={() => actions.handleOpenGuideDialog()}
+        onOpenChecklist={actions.handleOpenChecklist}
+        onOpenShortcuts={actions.handleOpenShortcuts}
+        onResetOnboarding={actions.handleResetOnboarding}
+        onLogout={actions.handleLogout}
+      />
+    </Suspense>
   ) : null;
 
   const guideMenuNode = onboarding ? (
-    <TopBarGuideMenu
-      onboarding={onboarding}
+    <TopBarGuideTrigger
       guideMenuId={guideMenuId}
       guideOpen={menus.guideOpen}
-      chapterPickerOpen={menus.chapterPickerOpen}
-      completedChapterIds={completedChapterIds}
+      totalCount={onboarding.tutorialCatalog.totalCount}
+      completedCount={onboarding.tutorialCatalog.completedCount}
       guideMenuRef={menus.guideMenuRef}
       guideTriggerRef={menus.guideTriggerRef}
-      guideDropdownRef={menus.guideDropdownRef}
+      onPreloadGuideMenu={() => {
+        preloadTopBarGuideMenuOnce();
+        onboarding.ensureTutorialCatalogLoaded();
+      }}
       onToggleGuide={() => {
+        preloadTopBarGuideMenuOnce();
         menus.setAccountOpen(false);
         menus.setMoreOpen(false);
         menus.setChapterPickerOpen(false);
@@ -466,11 +498,24 @@ export const ExplorerTopBar: React.FC<ExplorerTopBarProps> = ({ canvasChromeColl
         }
         menus.setGuideOpen(nextOpen);
       }}
-      onToggleChapterPicker={() => menus.setChapterPickerOpen((open) => !open)}
-      onOpenGuideDialog={actions.handleOpenGuideDialog}
-      onOpenChecklist={actions.handleOpenChecklist}
-      onOpenShortcuts={actions.handleOpenShortcuts}
-      onResetOnboarding={actions.handleResetOnboarding}
+      guideMenuPanelNode={
+        menus.guideOpen ? (
+          <Suspense fallback={null}>
+            <LazyTopBarGuideMenuPanel
+              onboarding={onboarding}
+              guideMenuId={guideMenuId}
+              chapterPickerOpen={menus.chapterPickerOpen}
+              completedChapterIds={completedChapterIds}
+              guideDropdownRef={menus.guideDropdownRef}
+              onToggleChapterPicker={() => menus.setChapterPickerOpen((open) => !open)}
+              onOpenGuideDialog={actions.handleOpenGuideDialog}
+              onOpenChecklist={actions.handleOpenChecklist}
+              onOpenShortcuts={actions.handleOpenShortcuts}
+              onResetOnboarding={actions.handleResetOnboarding}
+            />
+          </Suspense>
+        ) : null
+      }
     />
   ) : null;
 
@@ -537,7 +582,11 @@ export const ExplorerTopBar: React.FC<ExplorerTopBarProps> = ({ canvasChromeColl
           onTopBarShare={actions.handleTopBarShare}
           onToggleQuickTheme={toggleQuickTheme}
           onOpenSignIn={() => menus.setSignInOpen(true)}
-          onToggleAccount={menus.handleToggleAccount}
+          onToggleAccount={(event) => {
+            preloadTopBarAccountMenuOnce();
+            menus.handleToggleAccount(event);
+          }}
+          onPreloadAccountMenu={preloadTopBarAccountMenuOnce}
         />
 
         <PivotTrailStrip pivotTrail={ui.pivotTrail} pathname={location.pathname} />

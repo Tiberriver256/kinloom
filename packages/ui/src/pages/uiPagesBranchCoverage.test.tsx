@@ -4153,8 +4153,9 @@ describe('Wave 2 branch coverage: telemetry, evidence, audio plugin, popovers, m
       </MemoryRouter>
     );
     const acctBtn = topMount.container.querySelector<HTMLButtonElement>('button[aria-expanded]');
-    act(() => {
+    await act(async () => {
       acctBtn?.click();
+      await new Promise((resolve) => setTimeout(resolve, 25));
     });
     expect(topMount.container.textContent).toContain('Editor');
     act(() => {

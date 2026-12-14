@@ -21,6 +21,10 @@
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
     },
+    "./bundle-fast-validate": {
+      "types": "./dist/bundleFastValidate.d.ts",
+      "import": "./dist/bundleFastValidate.js"
+    },
     "./changesets": {
       "types": "./dist/schemas/changeKind.d.ts",
       "import": "./dist/schemas/changeKind.js"

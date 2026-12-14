@@ -393,6 +393,14 @@ describe('ArchiveDataContext / ArchiveDataProvider netem concurrency properties'
           );
         });
 
+        for (let wait = 0; wait < 20 && !latestCtxBox.current; wait += 1) {
+          await act(async () => {
+            await new Promise<void>((resolve) => {
+              setTimeout(resolve, 0);
+            });
+          });
+        }
+
         // Trigger overlapping reloadArchive calls while the slower initial request is still mid-flight.
         for (let i = 0; i < extraReloads; i += 1) {
           await act(async () => {

@@ -9,6 +9,8 @@ const DEMO_HAS_STATIC_BOOK = fs.existsSync(
 );
 
 const ROUTE_CHUNK_PATTERNS: ReadonlyArray<readonly [string, string]> = [
+  ['/', 'IndexPage'],
+  ['/people', 'IndexPage'],
   ['/person/', 'PersonPage'],
   ['/places', 'PlacesIndexPage'],
   ['/place/', 'PlacePage'],
@@ -158,7 +160,7 @@ function kinloomPerfPlugin(): Plugin {
         const preloadScript =
           `${archivePreloadScript}\n` +
           `    <meta name="kinloom-route-preload" content="${encodedRouteMap}">\n` +
-          `    <script>(function(){var el=document.querySelector('meta[name="kinloom-route-preload"]');if(!el)return;var p=location.pathname,b=${escapeJsonForScript(basePrefix)};if(b&&p.indexOf(b)===0)p=p.slice(b.length)||'/';var m=JSON.parse(atob(el.content));for(var k in m){if(p===k||p.indexOf(k)===0){var d=document,h=d.head,e=m[k];e.j.forEach(function(u){var l=d.createElement('link');l.rel='modulepreload';l.href=u;h.appendChild(l);});e.c.forEach(function(u){var l=d.createElement('link');l.rel='preload';l.as='style';l.crossOrigin='';l.href=u;h.appendChild(l);});break;}}})();</script>`;
+          `    <script>(function(){var el=document.querySelector('meta[name="kinloom-route-preload"]');if(!el)return;var p=location.pathname,b=${escapeJsonForScript(basePrefix)};if(b&&p.indexOf(b)===0)p=p.slice(b.length)||'/';var m=JSON.parse(atob(el.content));for(var k in m){if(k==='/'?p==='/':k==='/people'?p==='/people'||p==='/people/':p===k||p.indexOf(k)===0){var d=document,h=d.head,e=m[k];e.j.forEach(function(u){var l=d.createElement('link');l.rel='modulepreload';l.href=u;h.appendChild(l);});e.c.forEach(function(u){var l=d.createElement('link');l.rel='preload';l.as='style';l.crossOrigin='';l.href=u;h.appendChild(l);});break;}}})();</script>`;
         out = out.replace('<script type="module"', `${preloadScript}\n    <script type="module"`);
       } else {
         out = out.replace('<script type="module"', `${archivePreloadScript}\n    <script type="module"`);

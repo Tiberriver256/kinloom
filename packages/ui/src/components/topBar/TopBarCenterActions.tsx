@@ -4,7 +4,7 @@ import { cx, joinClasses } from '../../lib/cx.js';
 import { KINLOOM_VOCABULARY } from '../../lib/vocabulary.js';
 import topBarStyles from '../ExplorerTopBar.module.css';
 import wikiChromeStyles from '../wiki/WikiChrome.module.css';
-import { type ActiveOverflowNavSectionInfo, TopBarAccountTrigger } from './TopBarAccountMenu.js';
+import { type ActiveOverflowNavSectionInfo, TopBarAccountTrigger } from './TopBarAccountTrigger.js';
 import { SearchIcon, ShareIcon, ThemeToggleIcon } from './TopBarIcons.js';
 
 export interface TopBarCenterActionsProps {
@@ -31,6 +31,7 @@ export interface TopBarCenterActionsProps {
   readonly onToggleQuickTheme: () => void;
   readonly onOpenSignIn: () => void;
   readonly onToggleAccount: (event: React.MouseEvent<HTMLButtonElement>) => void;
+  readonly onPreloadAccountMenu?: (() => void) | undefined;
 }
 
 export const TopBarCenterActions: React.FC<TopBarCenterActionsProps> = ({
@@ -57,6 +58,7 @@ export const TopBarCenterActions: React.FC<TopBarCenterActionsProps> = ({
   onToggleQuickTheme,
   onOpenSignIn,
   onToggleAccount,
+  onPreloadAccountMenu,
 }) => (
   <div className={cx(topBarStyles, 'topbar-center')}>
     {activeYear !== null && pathname.startsWith('/person/') && (
@@ -176,6 +178,7 @@ export const TopBarCenterActions: React.FC<TopBarCenterActionsProps> = ({
         activeOverflowSection={activeOverflowSection}
         accountTriggerRef={accountTriggerRef}
         onToggle={onToggleAccount}
+        onPreload={onPreloadAccountMenu}
       />
       {!isMobileViewport && accountMenuNode}
     </div>

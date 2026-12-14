@@ -644,8 +644,9 @@ describe('Map, Tree, TopBar, Context, Telemetry, NarrativeAudio, and Pages behav
 
     // Account menu open -> Escape closes -> reopen -> outside pointerdown closes -> reopen -> Sign Out
     const accountBtn = container.querySelector<HTMLButtonElement>('button[aria-expanded]');
-    act(() => {
+    await act(async () => {
       accountBtn?.click();
+      await new Promise((resolve) => setTimeout(resolve, 25));
     });
     expect(container.querySelector('.topbar-account-menu')).toBeTruthy();
     act(() => {

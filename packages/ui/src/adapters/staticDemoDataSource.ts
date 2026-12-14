@@ -7,13 +7,18 @@ import type {
   OnboardingSessionResponse,
   ReadingsBundle,
 } from '@kinloom/core';
-import {
-  createDefaultOnboardingSessionResponse,
-  tryValidateArchiveBundle,
-  tryValidateMediaChecklistItems,
-  tryValidateReadingsBundle,
-} from '@kinloom/core';
 import { trackedImport } from '../lib/trackedImport.js';
+
+type BundleFastValidateModule = typeof import('@kinloom/core/bundle-fast-validate');
+
+let bundleFastValidatePromise: Promise<BundleFastValidateModule> | null = null;
+
+function loadBundleFastValidate(): Promise<BundleFastValidateModule> {
+  if (!bundleFastValidatePromise) {
+    bundleFastValidatePromise = trackedImport(() => import('@kinloom/core/bundle-fast-validate'));
+  }
+  return bundleFastValidatePromise;
+}
 
 declare global {
   var __KINLOOM_ARCHIVE_PROMISE__: Promise<Response> | null | undefined;
@@ -75,7 +80,10 @@ export class StaticDemoDataSource implements ArchiveDataSource {
     if (!res.ok) {
       throw new Error(`HTTP ${res.status} loading archive.json`);
     }
-    const raw: unknown = await res.json();
+    const [raw, { tryValidateArchiveBundle }] = await Promise.all([
+      res.json() as Promise<unknown>,
+      loadBundleFastValidate(),
+    ]);
     const fast = tryValidateArchiveBundle(raw);
     if (fast !== null) {
       return {
@@ -101,7 +109,10 @@ export class StaticDemoDataSource implements ArchiveDataSource {
     if (!res.ok) {
       throw new Error(`HTTP ${res.status} loading readings.json`);
     }
-    const raw: unknown = await res.json();
+    const [raw, { tryValidateReadingsBundle }] = await Promise.all([
+      res.json() as Promise<unknown>,
+      loadBundleFastValidate(),
+    ]);
     const fast = tryValidateReadingsBundle(raw);
     if (fast !== null) {
       return fast;
@@ -129,6 +140,7 @@ export class StaticDemoDataSource implements ArchiveDataSource {
     if (typeof raw !== 'object' || raw === null || !('items' in raw) || !Array.isArray(raw.items)) {
       throw new Error('Invalid media-checklist.json payload: expected object with items array');
     }
+    const { tryValidateMediaChecklistItems } = await loadBundleFastValidate();
     const fast = tryValidateMediaChecklistItems(raw.items);
     if (fast !== null) {
       return fast;
@@ -150,7 +162,21 @@ export class StaticDemoDataSource implements ArchiveDataSource {
   }
 
   async getOnboardingState(): Promise<OnboardingSessionResponse> {
-    return createDefaultOnboardingSessionResponse();
+    return {
+      state: {
+        schema_version: 1,
+        checklist_visibility: 'collapsed',
+        completed_step_ids: [],
+        skipped_step_ids: [],
+        completed_chapter_ids: [],
+        tutorial_modal_dismissed_at: null,
+        checklist_dismissed_at: null,
+        last_seen_version: null,
+        updated_at: null,
+      },
+      is_first_login: false,
+      should_auto_open_tutorial_modal: false,
+    };
   }
 }
 

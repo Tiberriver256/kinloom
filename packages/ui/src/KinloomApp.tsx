@@ -35,18 +35,21 @@ import type {
 import { useArchiveData } from './context/ArchiveDataContext.js';
 import { ArchiveProvider } from './context/ArchiveProvider.js';
 import { useArchiveUi } from './context/ArchiveUiContext.js';
-import { useOptionalOnboarding } from './context/OnboardingContext.js';
+import { useOptionalOnboarding } from './context/onboardingContextCore.js';
 import { useDocumentTitle } from './hooks/useDocumentTitle.js';
 import { useThemePreference } from './hooks/useThemePreference.js';
 import { cx } from './lib/cx.js';
-import { readTutorialQueryParam, stripTutorialQueryParam } from './lib/tutorialModel.js';
+import { readTutorialQueryParam, stripTutorialQueryParam } from './lib/tutorialQueryParam.js';
 import { KINLOOM_VOCABULARY } from './lib/vocabulary.js';
-import { IndexPage } from './pages/IndexPage.js';
 import { NotFoundPage } from './pages/NotFoundPage.js';
 import { PluginSlot, useKinloomPlugins } from './plugins/PluginContext.js';
 import type { KinloomUiPlugin, KinloomUiPluginRoute } from './plugins/types.js';
 import layoutStyles from './styles/Layout.module.css';
 
+const IndexPage = lazyImport(async () => {
+  const module = await import('./pages/IndexPage.js');
+  return { default: module.IndexPage };
+});
 const AdminPage = lazyImport(async () => {
   const module = await import('./pages/AdminPage.js');
   return { default: module.AdminPage };

@@ -2360,12 +2360,13 @@ describe('UI >=90% behavioral completion suite across pages, drawers, and machin
     act(() => {
       topBarView.querySelector<HTMLAnchorElement>('a[href="#main-content"]')?.click();
     });
-    const openMenu = () => {
+    const openMenu = async () => {
       act(() => {
         topBarView.querySelector<HTMLButtonElement>('button[aria-label="Archive menu"]')?.click();
       });
+      await waitForLazySelector(topBarView, '.topbar-account-menu');
     };
-    openMenu();
+    await openMenu();
     act(() => {
       [
         ...topBarView.querySelectorAll<HTMLButtonElement>(
@@ -2380,14 +2381,14 @@ describe('UI >=90% behavioral completion suite across pages, drawers, and machin
       window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
     });
     for (const itemText of ['Sources', 'Evidence', 'Kinship']) {
-      openMenu();
+      await openMenu();
       act(() => {
         [...topBarView.querySelectorAll<HTMLElement>('.topbar-account-menu a, .topbar-account-menu button')]
           .find((el) => el.textContent?.includes(itemText))
           ?.click();
       });
     }
-    openMenu();
+    await openMenu();
     act(() => {
       document.body.dispatchEvent(new Event('pointerdown', { bubbles: true }));
     });

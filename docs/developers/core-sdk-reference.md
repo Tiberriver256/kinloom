@@ -12,11 +12,12 @@ Every caller of `@kinloom/core` must preserve three domain invariants across web
 
 ## Package entrypoints and module map
 
-`@kinloom/core` exposes three ESM package entrypoints in `packages/core/package.json` with bundled TypeScript declarations. Each module in `packages/core/src/index.ts` maps directly to a domain boundary:
+`@kinloom/core` exposes ESM package entrypoints in `packages/core/package.json` with bundled TypeScript declarations. Each module in `packages/core/src/index.ts` maps directly to a domain boundary:
 
 | Entrypoint or module | Primary exports | Description |
 | --- | --- | --- |
 | `@kinloom/core` | `compileArchive`, `applyPrivacyFilter`, `parseEdtfInterval`, `buildFilteredGedcom7`, `parsePeopleYaml`, `searchArchive`, `findKinshipPath` | Root barrel re-exporting compiler, privacy, EDTF, GEDCOM, YAML, domain algorithms, contracts, and schemas. |
+| `@kinloom/core/bundle-fast-validate` | `tryValidateArchiveBundle`, `tryValidateReadingsBundle`, `tryValidateMediaChecklistItems` | Lightweight zero-Zod structural validators for dynamically validating compiled archive bundles, readings, and media checklists. |
 | `@kinloom/core/schemas` | `RawPersonSchema`, `PersonSchema`, `RawEventSchema`, `ArchiveEventSchema`, `SourceRecordSchema`, `ArchiveBundleSchema`, `KinloomSiteConfigSchema` | Zod validation schemas, inferred TypeScript domain types, pronunciation helpers, and plugin settings schemas. |
 | `@kinloom/core/machines` | Auth guards, editor guards, upload guards, and entity lifecycle state tables | Zero-dependency state machine guards shared across server and UI surfaces. |
 

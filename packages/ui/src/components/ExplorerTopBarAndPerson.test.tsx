@@ -125,7 +125,7 @@ async function waitForLazySelector(
 }
 
 describe('ExplorerTopBar mobile & account menu behavior', () => {
-  it('renders compact account pill with initials and Primary Sources item inside menu when signed in', () => {
+  it('renders compact account pill with initials and Primary Sources item inside menu when signed in', async () => {
     const bundle = buildTestBundle([]);
     const dataSource: ArchiveDataSource = {
       loadArchive: async () => ({ bundle, etag: null, notModified: false }),
@@ -164,9 +164,10 @@ describe('ExplorerTopBar mobile & account menu behavior', () => {
       </MemoryRouter>
     );
 
-    const accountBtn = container.querySelector<HTMLButtonElement>(
+    const accountBtn = (await waitForLazySelector(
+      container,
       'button[aria-label="Account menu for Morgan Reid"]'
-    );
+    )) as HTMLButtonElement | null;
     expect(accountBtn).not.toBeNull();
     expect(accountBtn?.querySelector('.topbar-account-avatar')?.textContent).toBe('MR');
     // Old cluttered mobile "Find" button is removed in favor of compact icon search button
@@ -178,7 +179,7 @@ describe('ExplorerTopBar mobile & account menu behavior', () => {
       accountBtn?.click();
     });
 
-    const menu = container.querySelector('.topbar-account-menu');
+    const menu = await waitForLazySelector(container, '.topbar-account-menu');
     expect(menu?.textContent).toContain('Morgan Reid');
     expect(menu?.textContent).toContain('Sources');
     expect(menu?.textContent).toContain('Revision History');
@@ -196,7 +197,7 @@ describe('ExplorerTopBar mobile & account menu behavior', () => {
     unmount();
   });
 
-  it('renders mobile Archive menu with Sources when signed out', () => {
+  it('renders mobile Archive menu with Sources when signed out', async () => {
     const bundle = buildTestBundle([]);
     const { container, unmount } = renderIntoDom(
       <MemoryRouter initialEntries={['/']}>
@@ -214,7 +215,7 @@ describe('ExplorerTopBar mobile & account menu behavior', () => {
       menuBtn?.click();
     });
 
-    const menu = container.querySelector('.topbar-account-menu');
+    const menu = await waitForLazySelector(container, '.topbar-account-menu');
     expect(menu?.textContent).toContain('Sources');
     expect(menu?.textContent).toContain('Evidence & Sources');
     expect(menu?.textContent).toContain('Kinship Finder');

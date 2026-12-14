@@ -204,8 +204,9 @@ describe('Issue #66: IA topbar grouping, semantic disclosure, cross-object links
     ) as HTMLButtonElement | null;
     expect(menuTrigger?.getAttribute('aria-haspopup')).toBeNull();
     expect(menuTrigger?.getAttribute('aria-controls')).toBeTruthy();
-    act(() => {
+    await act(async () => {
       menuTrigger?.click();
+      await new Promise((resolve) => setTimeout(resolve, 25));
     });
     await flushUi();
 
