@@ -83,19 +83,13 @@
   width: 100%;
   appearance: none;
   -webkit-appearance: none;
-  height: var(--control-height-min-pointer);
+  height: var(--control-height-touch);
   margin: 0;
   padding: 0;
   border: 0;
   background: transparent;
   cursor: pointer;
   touch-action: none;
-}
-
-@media (pointer: coarse) {
-  .ink-range-slider {
-    height: var(--control-height-touch);
-  }
 }
 
 .ink-range-slider:focus-visible,
@@ -438,7 +432,6 @@
 @media (max-width: 768px) {
   .ink-range-slider {
     --slider-thumb-size: 22px;
-    height: var(--control-height-touch);
   }
 
   .time-dock-scrim {
