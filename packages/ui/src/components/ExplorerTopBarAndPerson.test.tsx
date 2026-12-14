@@ -2,7 +2,14 @@
 import { readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import type { ArchiveBundle, ArchiveDataSource, KinloomSiteConfig, Narrative } from '@kinloom/core';
+import type {
+  ArchiveBundle,
+  ArchiveDataSource,
+  KinloomSiteConfig,
+  Narrative,
+  Person,
+  Place,
+} from '@kinloom/core';
 import { compileArchive, parseKinloomConfig } from '@kinloom/core';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
@@ -1580,16 +1587,17 @@ describe('PersonPage biography narratives and plain-English copy', () => {
           initialBundle={bundle}
           session={{
             authenticated: true,
+            principal_kind: 'user',
             email: 'steward@example.org',
             role: 'admin',
             displayName: 'Archive Steward',
-            capabilities: {
-              canEdit: true,
-              canRevert: true,
-              canUploadMedia: true,
-              canManageInvites: true,
-              canManageRoles: true,
-            },
+          }}
+          capabilities={{
+            canEdit: true,
+            canUploadMedia: true,
+            hasRevisionHistory: true,
+            hasTalk: true,
+            canManageSite: true,
           }}
         >
           <ExplorerTopBar />
@@ -1674,51 +1682,60 @@ describe('PersonPage biography narratives and plain-English copy', () => {
   });
 
   it('resolves /kinship share pair title and enforces living-person privacy in resolveSharePageContext', () => {
-    const deceasedA: Person = {
-      id: 'per_elias',
-      slug: 'elias-alder',
-      full_name: 'Elias Alder',
-      surname: 'Alder',
-      given_names: 'Elias',
-      sex: 'M',
-      is_living: false,
-      birth_year: 1840,
-      death_year: 1902,
-      birth_date_text: '1840',
-      death_date_text: '1902',
-    };
-    const deceasedB: Person = {
-      id: 'per_clara',
-      slug: 'clara-mercer',
-      full_name: 'Clara Mercer',
-      surname: 'Mercer',
-      given_names: 'Clara',
-      sex: 'F',
-      is_living: false,
-      birth_year: 1844,
-      death_year: 1910,
-      birth_date_text: '1844',
-      death_date_text: '1910',
-    };
-    const livingC: Person = {
-      id: 'per_sidney',
-      slug: 'sidney-jones',
-      full_name: 'Sidney Jones',
-      surname: 'Jones',
-      given_names: 'Sidney',
-      sex: 'X',
-      is_living: true,
-    };
-    const peopleBySlug = new Map<string, Person>([
-      [deceasedA.slug, deceasedA],
-      [deceasedB.slug, deceasedB],
-      [livingC.slug, livingC],
-    ]);
-    const peopleById = new Map<string, Person>([
-      [deceasedA.id, deceasedA],
-      [deceasedB.id, deceasedB],
-      [livingC.id, livingC],
-    ]);
+    const { bundle: kinshipBundle } = compileArchive({
+      siteConfig,
+      mode: 'private',
+      people: [
+        {
+          id: 'per_elias',
+          slug: 'elias-alder',
+          full_name: 'Elias Alder',
+          given_name: 'Elias',
+          surname: 'Alder',
+          alt_names: [],
+          sex: 'M',
+          is_living: false,
+          lineage_group: 'ancestor',
+          birth_edtf: '1840',
+          death_edtf: '1902',
+          portrait_url: null,
+        },
+        {
+          id: 'per_clara',
+          slug: 'clara-mercer',
+          full_name: 'Clara Mercer',
+          given_name: 'Clara',
+          surname: 'Mercer',
+          alt_names: [],
+          sex: 'F',
+          is_living: false,
+          lineage_group: 'ancestor',
+          birth_edtf: '1844',
+          death_edtf: '1910',
+          portrait_url: null,
+        },
+        {
+          id: 'per_sidney',
+          slug: 'sidney-jones',
+          full_name: 'Sidney Jones',
+          given_name: 'Sidney',
+          surname: 'Jones',
+          alt_names: [],
+          sex: 'X',
+          is_living: true,
+          lineage_group: 'descendant',
+          birth_edtf: '1988',
+          death_edtf: '',
+          portrait_url: null,
+        },
+      ],
+      places: [],
+      events: [],
+      sources: [],
+      kinship: [],
+    });
+    const peopleBySlug = new Map<string, Person>(kinshipBundle.people.map((p) => [p.slug, p]));
+    const peopleById = new Map<string, Person>(kinshipBundle.people.map((p) => [p.id, p]));
     const placesBySlug = new Map<string, Place>();
 
     const deceasedPair = resolveSharePageContext(
