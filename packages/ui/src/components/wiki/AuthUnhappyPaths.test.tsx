@@ -905,7 +905,7 @@ describe('Issue #133: Invite landing on Sign-In gate with subtle guest preview',
     unmount();
   });
 
-  it('renders warm expired-invite message without guest button for expired/revoked invites and uses Open family archive for root invite links', async () => {
+  it('renders distinct invite notices for expired, revoked, not_found, and offline failures with retry recovery, and uses Open family archive for root invite links', async () => {
     const expiredDs: ArchiveDataSource = {
       ...makeAuthDataSource({ google: true, magicLink: true }),
       previewInvite: async () => ({ status: 'expired', label: null, expires_at: null }),
@@ -919,9 +919,11 @@ describe('Issue #133: Invite landing on Sign-In gate with subtle guest preview',
     await act(async () => {
       await new Promise((r) => setTimeout(r, 30));
     });
+    expect(expiredRender.container.textContent).toContain('That family invite link has expired');
     expect(expiredRender.container.textContent).toContain(
-      'This guest invite link has expired. Sign in below if you already have an account, or ask the family member who invited you for a fresh link.'
+      'Ask the family archivist for a fresh invite link, or sign in below if your email is already enrolled.'
     );
+    expect(expiredRender.container.textContent).not.toContain('Try Again');
     expect(expiredRender.container.textContent).not.toContain('Open shared page');
     expect(expiredRender.container.textContent).not.toContain('Open family archive');
     const expiredSubmitBtn = [
@@ -929,6 +931,42 @@ describe('Issue #133: Invite landing on Sign-In gate with subtle guest preview',
     ].find((b) => b.textContent?.includes('Email Magic Link'));
     expect(expiredSubmitBtn?.className).toContain('wiki-btn-primary');
     expiredRender.unmount();
+
+    const revokedDs: ArchiveDataSource = {
+      ...makeAuthDataSource({ google: true, magicLink: true }),
+      previewInvite: async () => ({ status: 'revoked', label: null, expires_at: null }),
+    };
+    const revokedRender = renderIntoDom(
+      <ArchiveProvider siteConfig={siteConfig} dataSource={revokedDs} initialBundle={testBundle}>
+        <PrivateArchiveGate inviteToken="inv_revoked_133" />
+      </ArchiveProvider>
+    );
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 30));
+    });
+    expect(revokedRender.container.textContent).toContain('That family invite link is no longer active');
+    expect(revokedRender.container.textContent).toContain(
+      'The archive administrator turned off this invite link.'
+    );
+    expect(revokedRender.container.textContent).not.toContain('Try Again');
+    revokedRender.unmount();
+
+    const notFoundDs: ArchiveDataSource = {
+      ...makeAuthDataSource({ google: true, magicLink: true }),
+      previewInvite: async () => ({ status: 'not_found', label: null, expires_at: null }),
+    };
+    const notFoundRender = renderIntoDom(
+      <ArchiveProvider siteConfig={siteConfig} dataSource={notFoundDs} initialBundle={testBundle}>
+        <PrivateArchiveGate inviteToken="inv_missing_133" />
+      </ArchiveProvider>
+    );
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 30));
+    });
+    expect(notFoundRender.container.textContent).toContain('We didn’t recognize that family invite link');
+    expect(notFoundRender.container.textContent).toContain('The link may be incomplete or no longer active.');
+    expect(notFoundRender.container.textContent).not.toContain('Try Again');
+    notFoundRender.unmount();
 
     const noExpiryDs: ArchiveDataSource = {
       ...makeAuthDataSource({ google: false, magicLink: true }),
@@ -948,10 +986,15 @@ describe('Issue #133: Invite landing on Sign-In gate with subtle guest preview',
     expect(noExpiryRender.container.textContent).not.toContain('expires');
     noExpiryRender.unmount();
 
+    let previewAttempts = 0;
     const errorPreviewDs: ArchiveDataSource = {
       ...makeAuthDataSource({ google: true, magicLink: false }),
       previewInvite: async () => {
-        throw new Error('offline');
+        previewAttempts += 1;
+        if (previewAttempts === 1) {
+          throw new Error('offline');
+        }
+        return { status: 'active', label: 'Recovered Invite', expires_at: null };
       },
     };
     const errRender = renderIntoDom(
@@ -962,7 +1005,21 @@ describe('Issue #133: Invite landing on Sign-In gate with subtle guest preview',
     await act(async () => {
       await new Promise((r) => setTimeout(r, 30));
     });
-    expect(errRender.container.textContent).toContain('This guest invite link has expired.');
+    expect(errRender.container.textContent).toContain('We couldn’t reach the family archive');
+    expect(errRender.container.textContent).toContain('Check your internet connection and try again.');
+    expect(errRender.container.textContent).not.toContain('That family invite link has expired');
+    const retryBtn = [...errRender.container.querySelectorAll<HTMLButtonElement>('button')].find((b) =>
+      b.textContent?.includes('Try Again')
+    );
+    expect(retryBtn).toBeDefined();
+    await act(async () => {
+      retryBtn?.click();
+      await new Promise((r) => setTimeout(r, 30));
+    });
+    expect(previewAttempts).toBe(2);
+    expect(errRender.container.textContent).toContain('You’ve been invited to Alder Family Archive');
+    expect(errRender.container.textContent).toContain('Open family archive');
+    expect(errRender.container.textContent).not.toContain('We couldn’t reach the family archive');
     errRender.unmount();
 
     window.history.replaceState(null, '', '/invite/inv_win_133?next=%2Ftree');

@@ -118,8 +118,10 @@ describe('shareHelpers & ShareInviteModal (#129)', () => {
       url: 'https://alder.example.com/invite/inv_123?next=%2Fperson%2Fliving',
     });
     expect(livingCopy.modalTitle).toBe('Share this page');
-    expect(livingCopy.modalSubtitle).toContain('open it in one tap without an account or password');
-    expect(livingCopy.emailBody).toContain('Open as a guest in one tap — no account or password needed.');
+    expect(livingCopy.modalSubtitle).toContain('open it right away without an account or password');
+    expect(livingCopy.modalSubtitle).not.toContain('in one tap');
+    expect(livingCopy.emailBody).toContain('Open as a guest right away — no account or password needed.');
+    expect(livingCopy.emailBody).not.toContain('in one tap');
     expect(livingCopy.messageText).not.toContain('Living Relative Name');
     expect(livingCopy.emailSubject).not.toContain('Living Relative Name');
 
@@ -131,9 +133,11 @@ describe('shareHelpers & ShareInviteModal (#129)', () => {
       url: 'https://alder.example.com/invite/inv_1',
     });
     expect(archivePrivate.modalTitle).toContain('Invite family');
-    expect(archivePrivate.modalSubtitle).toContain('open the archive in one tap');
+    expect(archivePrivate.modalSubtitle).toContain('open the archive right away');
+    expect(archivePrivate.modalSubtitle).not.toContain('in one tap');
     expect(archivePrivate.messageText).toContain('Thought you’d enjoy');
-    expect(archivePrivate.messageText).toContain('Open it as a guest in one tap');
+    expect(archivePrivate.messageText).toContain('Open it as a guest right away');
+    expect(archivePrivate.messageText).not.toContain('in one tap');
 
     const archivePublic = buildShareCopy({
       archiveTitle: 'Alder Family Archive',
@@ -332,6 +336,8 @@ describe('shareHelpers & ShareInviteModal (#129)', () => {
     const memberLinkRadio = radios.find((r) => r.textContent?.includes('Has an Account'));
     expect(guestPassRadio?.getAttribute('aria-checked')).toBe('true');
     expect(memberLinkRadio?.getAttribute('aria-checked')).toBe('false');
+    expect(document.body.textContent).toContain('open this page right away');
+    expect(document.body.textContent).not.toContain('in one tap');
 
     act(() => {
       memberLinkRadio?.click();
@@ -519,6 +525,9 @@ describe('shareHelpers & ShareInviteModal (#129)', () => {
       if (attempt === 2) {
         throw new Error('Network offline');
       }
+      if (attempt === 3) {
+        throw new Error('Invalid personal share invite response');
+      }
       return {
         invite: {
           token: 'inv_desktop_1',
@@ -587,7 +596,21 @@ describe('shareHelpers & ShareInviteModal (#129)', () => {
         ?.click();
       await Promise.resolve();
     });
-    expect(document.body.textContent).toContain('Network offline');
+    expect(document.body.textContent).toContain(
+      'We couldn’t reach the family archive. Check your internet connection and try again.'
+    );
+    expect(document.body.textContent).not.toContain('Network offline');
+
+    await act(async () => {
+      [...document.body.querySelectorAll('button')]
+        .find((b) => b.textContent?.includes('Try Again'))
+        ?.click();
+      await Promise.resolve();
+    });
+    expect(document.body.textContent).toContain(
+      'We couldn’t prepare a private family link right now. Please try again.'
+    );
+    expect(document.body.textContent).not.toContain('Invalid personal share invite response');
 
     await act(async () => {
       [...document.body.querySelectorAll('button')]
@@ -1470,5 +1493,130 @@ describe('shareHelpers & ShareInviteModal (#129)', () => {
       `/person/arthur-alder?og=${signedOgKey}`
     );
     expect(appendOgPreviewKey('/person/arthur-alder', null)).toBe('/person/arthur-alder');
+  });
+
+  it('returns honest account-required copy when private without an invite and preserves living-person redaction', () => {
+    const privateArchivePlain = buildShareCopy({
+      archiveTitle: 'Alder Family Archive',
+      mode: 'archive',
+      isPrivate: true,
+      includeInvite: false,
+      url: 'https://archive.example.com/',
+    });
+    expect(privateArchivePlain.modalTitle).toBe('Share Alder Family Archive');
+    expect(privateArchivePlain.modalTitle).not.toContain('Invite family');
+    expect(privateArchivePlain.modalSubtitle).toContain('sign in with an existing family account');
+    expect(privateArchivePlain.modalSubtitle).not.toContain('one tap');
+    expect(privateArchivePlain.messageText).toContain('sign in with your family account');
+    expect(privateArchivePlain.emailBody).toContain('sign in with an existing family account');
+
+    const privatePagePlain = buildShareCopy({
+      archiveTitle: 'Alder Family Archive',
+      mode: 'page',
+      pageTitle: 'Sidney Jones',
+      isLiving: false,
+      isPrivate: true,
+      includeInvite: false,
+      url: 'https://archive.example.com/person/sidney-jones',
+    });
+    expect(privatePagePlain.modalTitle).toBe('Share Sidney Jones');
+    expect(privatePagePlain.modalSubtitle).toContain('sign in with an existing family account');
+    expect(privatePagePlain.messageText).toContain('sign in with your family account');
+    expect(privatePagePlain.emailBody).toContain('sign in with an existing family account');
+
+    const privateLivingPlain = buildShareCopy({
+      archiveTitle: 'Alder Family Archive',
+      mode: 'page',
+      pageTitle: 'Living Relative Name',
+      isLiving: true,
+      isPrivate: true,
+      includeInvite: false,
+      url: 'https://archive.example.com/person/living-relative',
+    });
+    expect(privateLivingPlain.modalTitle).toBe('Share this page');
+    expect(privateLivingPlain.modalTitle).not.toContain('Living Relative Name');
+    expect(privateLivingPlain.modalSubtitle).not.toContain('Living Relative Name');
+    expect(privateLivingPlain.modalSubtitle).toContain('sign in with an existing family account');
+    expect(privateLivingPlain.emailSubject).not.toContain('Living Relative Name');
+    expect(privateLivingPlain.messageText).not.toContain('Living Relative Name');
+    expect(privateLivingPlain.emailBody).not.toContain('Living Relative Name');
+  });
+
+  it('displays the Existing members only notice when canCreateInvites is false on a private archive without minting invites or leaking living names', async () => {
+    Object.defineProperty(navigator, 'share', { configurable: true, value: undefined });
+    const clipboardSpy = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText: clipboardSpy },
+    });
+
+    const getOrCreatePersonalShareInvite = vi.fn();
+    const container = document.createElement('div');
+    document.body.append(container);
+    const root = createRoot(container);
+    cleanups.push(() => {
+      act(() => root.unmount());
+      container.remove();
+    });
+
+    await act(async () => {
+      root.render(
+        <MemoryRouter initialEntries={['/person/living-relative']}>
+          <ArchiveProvider
+            siteConfig={siteConfig}
+            initialBundle={privateBundle}
+            dataSource={{
+              loadArchive: async () => ({ bundle: privateBundle, etag: '"r1"', notModified: false }),
+              loadReadings: async () => null,
+              getOrCreatePersonalShareInvite,
+            }}
+            session={{
+              authenticated: false,
+              principal_kind: 'invite_viewer',
+              role: 'viewer',
+              inviteLabel: 'Shared by Alex Garcia',
+            }}
+            capabilities={{
+              canEdit: false,
+              canUploadMedia: false,
+              hasRevisionHistory: true,
+              hasTalk: true,
+              canManageSite: false,
+              canCreateInvites: false,
+            }}
+          >
+            <ShareInviteModal
+              open={true}
+              onClose={() => {}}
+              mode="page"
+              targetPath="/person/living-relative"
+              pageTitle="Living Relative Name"
+              isLiving={true}
+            />
+          </ArchiveProvider>
+        </MemoryRouter>
+      );
+      await Promise.resolve();
+    });
+
+    expect(getOrCreatePersonalShareInvite).not.toHaveBeenCalled();
+    const notice = document.body.querySelector('[data-testid="share-account-required-notice"]');
+    expect(notice).not.toBeNull();
+    expect(notice?.textContent).toContain('Existing members only');
+    expect(notice?.textContent).toContain('sign in with an existing family account');
+    expect(document.body.querySelector('[role="radiogroup"]')).toBeNull();
+    expect(document.body.textContent).not.toContain('Invite family');
+    expect(document.body.textContent).not.toContain('one tap');
+    expect(document.body.textContent).not.toContain('Living Relative Name');
+
+    const copyMsgBtn = [...document.body.querySelectorAll('button')].find((b) =>
+      b.textContent?.includes('Copy Message')
+    );
+    await act(async () => {
+      copyMsgBtn?.click();
+      await Promise.resolve();
+    });
+    expect(document.body.textContent).toContain('Message copied — paste into email or text.');
+    expect(document.body.textContent).not.toContain('Invite message copied');
   });
 });

@@ -2,6 +2,17 @@ import type { ArchiveDataSource } from '@kinloom/core';
 import type React from 'react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { copyToClipboard, triggerNativeShare } from '../shareHelpers.js';
+import { resolveClientAuthError } from '../wiki/authErrorCopy.js';
+
+const SHARE_INVITE_FALLBACK_ERROR = 'We couldn’t prepare a private family link right now. Please try again.';
+
+function formatPersonalShareInviteError(err: unknown): string {
+  const feedback = resolveClientAuthError(err, 'invite', false);
+  if (feedback.code === 'NETWORK_ERROR' || feedback.code === 'CSRF_ORIGIN_MISMATCH') {
+    return `${feedback.title}. ${feedback.detail}`;
+  }
+  return SHARE_INVITE_FALLBACK_ERROR;
+}
 
 function normalizeBasePrefix(baseUrl?: string): string {
   const trimmed = baseUrl?.trim();
@@ -163,11 +174,7 @@ export function useShareInviteState({
       });
       setInviteShareUrl(res.share_url);
     } catch (err) {
-      setInviteError(
-        err instanceof Error && err.message
-          ? err.message
-          : 'We couldn’t prepare a private family link right now. Please try again.'
-      );
+      setInviteError(formatPersonalShareInviteError(err));
     } finally {
       setLoadingInvite(false);
     }
