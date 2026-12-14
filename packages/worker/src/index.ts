@@ -582,6 +582,7 @@ export function createCloudflareWorker(
       enabledBuiltinPluginIds,
       hasCustomServerPlugins: customServerPluginIds.length > 0,
       customServerPluginIds,
+      hasOgImageRasterizer: Boolean(options.ogImageRasterizer),
       compatibilityDate: compatDate,
       ...(resolvedOrigin ? { siteOrigin: resolvedOrigin } : {}),
     };

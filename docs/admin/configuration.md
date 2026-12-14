@@ -278,10 +278,10 @@ To integrate another email provider, implement the `EmailSender` interface from 
 
 When neither `options.emailSender`, `RESEND_API_KEY`, nor `SEND_EMAIL` is configured, `GET /api/auth/me` returns `authProviders.magicLink: false`, `GET /api/admin/system` reports `auth_methods.magic_link: false`, and the sign-in gate hides the email form.
 
-<!-- kinloom-section id=dynamic-og-worker-rasterizer kind=configuration keywords=dynamicOg,og-resvg,wasm,resvg,open-graph,png,bundle-size,workers -->
+<!-- kinloom-section id=dynamic-og-worker-rasterizer kind=configuration keywords=dynamicOg,og-resvg,wasm,resvg,open-graph,png,bundle-size,workers,self-update,variants -->
 ## Enable dynamic Open Graph PNG cards on Cloudflare Workers
 
-The default `@kinloom/worker` entrypoint excludes `@resvg/resvg-wasm` (~2.4 MiB raw / ~0.91 MiB gzipped) and embedded TrueType fonts (~220 KiB raw / ~114 KiB gzipped) so archives with `brand.dynamicOg: false` stay lean (~0.26 MiB gzipped total). When `ogImageRasterizer` is omitted, dynamic `/og/*.png` routes fall back to `/og-default.png`.
+The default `@kinloom/worker` entrypoint and standard release artifact (`kinloom-worker-vX.Y.Z.mjs`) exclude `@resvg/resvg-wasm` (~2.4 MiB raw / ~0.91 MiB gzipped) and embedded TrueType fonts (~220 KiB raw / ~114 KiB gzipped) so archives with `brand.dynamicOg: false` stay lean (~0.26 MiB gzipped total). When `ogImageRasterizer` is omitted, `/og/*.png` routes fall back to `/og-default.png` and include the `x-kinloom-og-fallback: missing-rasterizer` response header.
 
 To enable on-demand `1200x630` PNG rasterization on Cloudflare Workers, set `brand.dynamicOg: true` in `kinloom.config.yaml` and wire the opt-in `@kinloom/worker/og-resvg` subpath export in `src/worker.ts`:
 
@@ -306,7 +306,9 @@ export default createCloudflareWorker({
 });
 ```
 
-`@kinloom/worker/og-resvg` statically imports `@resvg/resvg-wasm/index_bg.wasm` as a pre-compiled `WebAssembly.Module` for Wrangler and Miniflare (`workerd`) with zero Node.js filesystem dependencies. The opt-in Worker bundle totals ~1.28 MiB gzipped (within the 3 MiB Cloudflare Workers Free Tier compressed upload limit). Public cards are cached by archive revision and brand hash in Cloudflare `caches.default` and R2 (`compiled/og/`), while uncached WASM rasterization can exceed the Free Tier 10 ms CPU limit, so Cloudflare Workers Paid is recommended when enabling `brand.dynamicOg: true`.
+`@kinloom/worker/og-resvg` statically imports `@resvg/resvg-wasm/index_bg.wasm` as a pre-compiled `WebAssembly.Module` for Wrangler and Miniflare (`workerd`) with zero Node.js filesystem dependencies. Each GitHub Release publishes both the `standard` (`kinloom-worker-vX.Y.Z.mjs`) and `dynamic-og` (`kinloom-worker-dynamic-og-vX.Y.Z.mjs` plus `kinloom-resvg-vX.Y.Z.wasm`) variants. During Admin Panel or scheduled self-updates, `CloudflareWorkersSelfUpdateAdapter` selects the `dynamic-og` variant automatically when `brand.dynamicOg: true` is active, refuses to downgrade to the standard variant if a release omits `dynamic-og` metadata, and switches back to the standard variant if `brand.dynamicOg` is later set to `false`.
+
+The `dynamic-og` Worker bundle totals ~1.28 MiB gzipped (within the 3 MiB Cloudflare Workers Free Tier compressed upload limit). Public cards are cached by archive revision and brand hash in Cloudflare `caches.default` and R2 (`compiled/og/`), while uncached WASM rasterization can exceed the Free Tier 10 ms CPU limit, so Cloudflare Workers Paid is recommended when enabling `brand.dynamicOg: true`.
 
 <!-- kinloom-section id=optional-plugins-and-settings kind=configuration keywords=plugins,observability,plugin-settings,open-finance,book-publishing,recipes,audio,pronunciation,mcp,webmcp,ai-assistants -->
 ## Enable optional built-in plugins and runtime settings

@@ -1,6 +1,6 @@
 import { createGitHubActionsBookBackend } from '@kinloom/book-backend-github-actions';
 import { type Clock, type KinloomSiteConfig, parseKinloomConfig } from '@kinloom/core';
-import { hasScheduledPlugins, SystemClock } from '@kinloom/server';
+import { hasScheduledPlugins, type OgImageRasterizer, SystemClock } from '@kinloom/server';
 import {
   BOOK_PUBLISHING_PLUGIN_ID,
   BUILTIN_SERVER_PLUGIN_IDS,
@@ -33,6 +33,7 @@ export interface SelfHostedWorkerOverrides {
   readonly clock?: Clock;
   readonly siteUpdateFetch?: typeof fetch;
   readonly autoBootstrapD1?: boolean;
+  readonly ogImageRasterizer?: OgImageRasterizer;
 }
 
 /**
@@ -432,6 +433,9 @@ export function createSelfHostedCloudflareWorker(
         plugins: instantiateBuiltinServerPlugins(resolved.enabledPluginIds, resolved.effectiveEnv),
         autoBootstrapD1: overrides?.autoBootstrapD1 ?? true,
         skipRuntimeConfigPersistence: resolved.skipPersistence,
+        ...(resolved.siteConfig.brand?.dynamicOg && overrides?.ogImageRasterizer !== undefined
+          ? { ogImageRasterizer: overrides.ogImageRasterizer }
+          : {}),
         ...(overrides?.clock !== undefined ? { clock: overrides.clock } : {}),
         ...(overrides?.siteUpdateFetch !== undefined ? { siteUpdateFetch: overrides.siteUpdateFetch } : {}),
       });
