@@ -748,7 +748,7 @@ describe('OnboardingChecklistCard, Guide menu, persistence, and contextual empty
     );
     expect(indexMount.container.textContent).toContain('Start your family archive');
     expect(findButtonByText(indexMount.container, '+ Add first person')).toBeTruthy();
-    expect(indexMount.container.textContent).toContain('Open Admin setup');
+    expect(indexMount.container.textContent).toContain('Open archive settings');
     await indexMount.unmount();
 
     // TreePage empty archive

@@ -25,6 +25,7 @@ import {
   MAX_OG_VIGNETTE_BYTES,
   PRIVATE_OG_CACHE_CONTROL,
   PUBLIC_OG_CACHE_CONTROL,
+  renderPrivacyPolicyHtml,
   resolveVignetteDataUri,
 } from './routes/privacyAndOgRoutes.js';
 import { PROD_SESSION_COOKIE_NAME, signSessionToken } from './session.js';
@@ -222,6 +223,127 @@ describe('portable /privacy, /og/*.png, and HTML head rewriting on createKinloom
     const headRes = await server.fetch(new Request(`${origin}/privacy/`, { method: 'HEAD' }));
     expect(headRes.status).toBe(200);
     expect(await headRes.text()).toBe('');
+  });
+
+  it('adapts /privacy copy to public and private modes, documents the two-tier living-person rule, deduplicates generic or trailing Family, and avoids magic-link jargon', async () => {
+    const starterConfig = parseKinloomConfig({
+      schemaVersion: 1,
+      site: {
+        title: 'Kinloom Family Archive',
+        familyName: 'Family',
+        gedcomSourceName: 'KINLOOM_ARCHIVE',
+        footerCredit: 'Built with Kinloom',
+      },
+      privacy: {
+        livingCutoffYears: 101,
+        referenceYear: 2026,
+      },
+    });
+
+    const publicServer = createKinloomServer({
+      siteConfig: starterConfig,
+      ports: createInMemoryServerPorts(starterConfig),
+      sessionSecret,
+      mode: 'public',
+    });
+    const publicRes = await publicServer.fetch(new Request(`${origin}/privacy`));
+    expect(publicRes.status).toBe(200);
+    expect(publicRes.headers.get('cache-control')).toBe('public, max-age=3600');
+    const publicHtml = await publicRes.text();
+    expect(publicHtml).toContain(
+      'Kinloom Family Archive is a non-commercial, public family history archive maintained for the family.'
+    );
+    expect(publicHtml).toContain('open to read without creating an account or signing in');
+    expect(publicHtml).toContain('one-time email sign-in link');
+    expect(publicHtml).toContain(
+      'Public archives, public link previews, and public books redact all living people.'
+    );
+    expect(publicHtml).toContain(
+      'Authenticated private family archives and private-edition family books may include living relatives’ first and last name, birth year, and kinship links only, with zero biographies, portraits, document scans, or addresses.'
+    );
+    expect(publicHtml).not.toMatch(/magic-link/i);
+    expect(publicHtml).not.toMatch(/Family family/i);
+    expect(publicHtml).not.toContain('Access to this archive is restricted');
+    expect(publicHtml).toContain('Built with Kinloom');
+
+    const privateServer = createKinloomServer({
+      siteConfig: starterConfig,
+      ports: createInMemoryServerPorts(starterConfig),
+      sessionSecret,
+      mode: 'private',
+    });
+    const privateRes = await privateServer.fetch(new Request(`${origin}/privacy`));
+    expect(privateRes.status).toBe(200);
+    const privateHtml = await privateRes.text();
+    expect(privateHtml).toContain(
+      'Kinloom Family Archive is a non-commercial, private family history archive maintained for members of the family.'
+    );
+    expect(privateHtml).toContain(
+      'Access to this archive is restricted to invited family members and administrators.'
+    );
+    expect(privateHtml).toContain('one-time email sign-in link');
+    expect(privateHtml).toContain('two-tier privacy rule');
+    expect(privateHtml).not.toMatch(/magic-link/i);
+    expect(privateHtml).not.toMatch(/Family family/i);
+
+    const trailingFamilyConfig = parseKinloomConfig({
+      schemaVersion: 1,
+      site: {
+        title: 'Alder Family Archive',
+        familyName: 'Alder Family',
+        gedcomSourceName: 'ALDER_ARCHIVE',
+      },
+      privacy: { livingCutoffYears: 101, referenceYear: 2026 },
+    });
+    const defaultDirectHtml = renderPrivacyPolicyHtml(trailingFamilyConfig);
+    expect(defaultDirectHtml).toContain(
+      'Alder Family Archive is a non-commercial, private family history archive maintained for members of the Alder family.'
+    );
+    expect(defaultDirectHtml).not.toMatch(/Alder Family family/i);
+
+    const publicAlderHtml = renderPrivacyPolicyHtml(trailingFamilyConfig, { mode: 'public' });
+    expect(publicAlderHtml).toContain(
+      'Alder Family Archive is a non-commercial, public family history archive maintained for the Alder family.'
+    );
+    expect(publicAlderHtml).not.toMatch(/Alder Family family/i);
+
+    const nonWordBoundaryConfig = parseKinloomConfig({
+      schemaVersion: 1,
+      site: {
+        title: 'Myfamily Archive',
+        familyName: 'Myfamily',
+        gedcomSourceName: 'MYFAMILY_ARCHIVE',
+      },
+      privacy: { livingCutoffYears: 101, referenceYear: 2026 },
+    });
+    expect(renderPrivacyPolicyHtml(nonWordBoundaryConfig, { mode: 'public' })).toContain(
+      'maintained for the Myfamily family.'
+    );
+
+    const duplicateFamilyConfig = parseKinloomConfig({
+      schemaVersion: 1,
+      site: {
+        title: 'Family Archive',
+        familyName: 'Family   FAMILY',
+        gedcomSourceName: 'FAMILY_ARCHIVE',
+      },
+      privacy: { livingCutoffYears: 101, referenceYear: 2026 },
+    });
+    expect(renderPrivacyPolicyHtml(duplicateFamilyConfig, { mode: 'public' })).toContain(
+      'maintained for the family.'
+    );
+
+    const longWhitespaceConfig = {
+      ...trailingFamilyConfig,
+      site: {
+        ...trailingFamilyConfig.site,
+        familyName: `a${' '.repeat(50_000)}b`,
+      },
+    };
+    const t0 = performance.now();
+    const longHtml = renderPrivacyPolicyHtml(longWhitespaceConfig, { mode: 'public' });
+    expect(performance.now() - t0).toBeLessThan(200);
+    expect(longHtml).toContain('maintained for the a');
   });
 
   it('enforces private-mode gate: blocks unauthenticated /og/* entity/view cards with 403 and emits generic site HTML head', async () => {

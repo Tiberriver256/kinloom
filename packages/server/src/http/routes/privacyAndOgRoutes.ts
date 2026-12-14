@@ -46,7 +46,27 @@ export const PRIVATE_OG_CACHE_CONTROL = 'private, no-store';
 const ALLOWED_VIGNETTE_MIMES = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/gif']);
 
 export interface RenderPrivacyPolicyOptions {
-  readonly disclosures?: readonly ServerPrivacyDisclosure[];
+  readonly mode?: 'private' | 'public' | undefined;
+  readonly disclosures?: readonly ServerPrivacyDisclosure[] | undefined;
+}
+
+function formatFamilyAudience(rawFamilyName: string): string {
+  const trimmed = rawFamilyName.trim();
+  if (!trimmed || trimmed.toLowerCase() === 'family') {
+    return 'the family';
+  }
+  let base = trimmed;
+  if (base.toLowerCase().endsWith('family') && base.length > 'family'.length) {
+    const beforeSuffix = base.slice(0, -'family'.length);
+    const trimmedBefore = beforeSuffix.trimEnd();
+    if (trimmedBefore.length < beforeSuffix.length) {
+      base = trimmedBefore;
+    }
+  }
+  if (!base || base.toLowerCase() === 'family') {
+    return 'the family';
+  }
+  return `the ${base} family`;
 }
 
 function escapeHtml(value: string): string {
@@ -77,13 +97,27 @@ export function renderPrivacyPolicyHtml(
   siteConfig: KinloomSiteConfig,
   options?: RenderPrivacyPolicyOptions
 ): string {
+  const mode = options?.mode ?? 'private';
+  const isPublic = mode === 'public';
   const title = escapeHtml(siteConfig.site.title);
-  const familyName = escapeHtml(siteConfig.site.familyName);
+  const familyAudience = escapeHtml(formatFamilyAudience(siteConfig.site.familyName));
+  const footerCredit = escapeHtml(siteConfig.site.footerCredit || 'Built with Kinloom');
   const accent =
     siteConfig.theme?.accent && HEX_COLOR_PATTERN.test(siteConfig.theme.accent)
       ? siteConfig.theme.accent
       : '#1B2A41';
   const analyticsBullets = renderAnalyticsPrivacyBullets(options?.disclosures);
+  const leadParagraph = isPublic
+    ? `${title} is a non-commercial, public family history archive maintained for ${familyAudience}.`
+    : `${title} is a non-commercial, private family history archive maintained for members of ${familyAudience}.`;
+  const signInSectionHtml = isPublic
+    ? `    <p>Published historical records, photographs, and family narratives in the archive are open to read without creating an account or signing in.</p>
+    <p>Invited family editors and administrators may sign in using Google or a one-time email sign-in link. When you sign in, we store only your email address and display name to verify your identity, keep your session active, and attribute edits made to family records.</p>`
+    : `    <p>Access to this archive is restricted to invited family members and administrators. When you sign in with Google or a one-time email sign-in link, this archive stores only your email address and display name.</p>
+    <p>We use this information solely to verify your identity, maintain your session cookie, and attribute historical record edits or notes inside the archive.</p>`;
+  const accountRemovalParagraph = isPublic
+    ? 'If you would like to request account removal, revoke an active sign-in session, or correct your personal information, please contact the archive administrator directly.'
+    : 'To request account deletion, session revocation, or corrections to personal information, contact the archive administrator who provided your invitation.';
 
   return `<!doctype html>
 <html lang="en">
@@ -170,6 +204,11 @@ export function renderPrivacyPolicyHtml(
       margin-top: 2rem;
       padding-top: 1.25rem;
       border-top: 1px solid var(--rule);
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 0.5rem 1rem;
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
       font-size: 0.88rem;
       color: var(--muted);
@@ -185,14 +224,14 @@ export function renderPrivacyPolicyHtml(
   <main>
     <p class="kicker">${title}</p>
     <h1>Privacy Policy</h1>
-    <p class="lead">${title} is a non-commercial, private family history archive maintained for members of the ${familyName} family.</p>
+    <p class="lead">${leadParagraph}</p>
 
     <h2>Information Used for Sign-In</h2>
-    <p>Access to this archive is restricted to invited family members and administrators. When you sign in with Google or a one-time magic-link email, this archive stores only your email address and display name.</p>
-    <p>We use this information solely to verify your identity, maintain your session cookie, and attribute historical record edits or notes inside the archive.</p>
+${signInSectionHtml}
 
     <h2>Protection of Living Relatives</h2>
-    <p>Living relatives are automatically protected throughout the archive. Public views redact living individuals, and automated privacy rules strip portraits and residence histories for living people.</p>
+    <p>Living relatives are automatically protected under a two-tier privacy rule. Public archives, public link previews, and public books redact all living people.</p>
+    <p>Authenticated private family archives and private-edition family books may include living relatives’ first and last name, birth year, and kinship links only, with zero biographies, portraits, document scans, or addresses.</p>
 
     <h2>No Advertising or Third-Party Sharing</h2>
     <ul>
@@ -202,10 +241,11 @@ ${analyticsBullets}
     </ul>
 
     <h2>Account Removal and Questions</h2>
-    <p>To request account deletion, session revocation, or corrections to personal information, contact the archive administrator who provided your invitation.</p>
+    <p>${accountRemovalParagraph}</p>
 
     <footer>
       <a href="/">Return to ${title}</a>
+      <span>${footerCredit}</span>
     </footer>
   </main>
 </body>
@@ -901,10 +941,10 @@ export function createPrivacyAndOgRouteHandler(
     }
 
     if (pathname === '/privacy' || pathname === '/privacy/') {
-      const html = renderPrivacyPolicyHtml(
-        siteConfig,
-        privacyDisclosures && privacyDisclosures.length > 0 ? { disclosures: privacyDisclosures } : undefined
-      );
+      const html = renderPrivacyPolicyHtml(siteConfig, {
+        mode,
+        ...(privacyDisclosures && privacyDisclosures.length > 0 ? { disclosures: privacyDisclosures } : {}),
+      });
       return new Response(method === 'HEAD' ? null : html, {
         status: 200,
         headers: {

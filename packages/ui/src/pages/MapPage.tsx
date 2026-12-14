@@ -6,7 +6,7 @@ import canvasSurfaceStyles from '../components/CanvasSurfacePrimitives.module.cs
 import { ExplorerTopBar } from '../components/ExplorerTopBar.js';
 import { cx, joinClasses } from '../lib/cx.js';
 import { formatCountWithUnit, formatYearSpan } from '../lib/timeFormatting.js';
-import { KINLOOM_VOCABULARY } from '../lib/vocabulary.js';
+import { KINLOOM_VOCABULARY, normalizeFamilyPrefix } from '../lib/vocabulary.js';
 import mapStyles from './MapPage.module.css';
 import { MapEmptyCanvasOverlay, MapErrorShell, MapLoadingShell } from './map/MapStatusShells.js';
 import { MapStopDrawerAndDock, MapZoomControls } from './map/MapStopDrawerAndDock.js';
@@ -86,8 +86,9 @@ export const MapPage: React.FC = () => {
   const metricLabel = state.usePerPersonSegments
     ? formatCountWithUnit(state.visibleStops.length, 'stop')
     : `${totalMiles.toLocaleString('en-US')}\u00A0mi`;
-  const pageHeading = siteConfig.site.familyName
-    ? `${siteConfig.site.familyName} ${KINLOOM_VOCABULARY.map.title}`
+  const familyPrefix = normalizeFamilyPrefix(siteConfig.site.familyName);
+  const pageHeading = familyPrefix
+    ? `${familyPrefix} ${KINLOOM_VOCABULARY.map.title}`
     : KINLOOM_VOCABULARY.map.title;
 
   if (error) {

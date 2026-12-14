@@ -2,7 +2,7 @@
   "id": "/",
   "name": "Kinloom Family Archive",
   "short_name": "Kinloom Family",
-  "description": "Archival family history explorer built with Kinloom.",
+  "description": "A living family history archive of stories, places, photographs, and original records.",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
