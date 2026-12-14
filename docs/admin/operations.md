@@ -145,6 +145,21 @@ Reconcile OK: remote bundle matches D1 snapshot at revision r412 (0 diffs).
 
 Exit code `0` confirms the cached bundle and D1 snapshot match at the current head revision. Exit code `1` prints up to 20 field-level diffs so you can investigate or trigger a recompile.
 
+### Static archive pre-rendering (`kinloom prerender-static`)
+
+For static GitHub Pages deployments, run `npm run build` followed by `npx kinloom prerender-static` to generate per-route HTML files, `dist/404.html`, and `dist/og/*.png` preview cards:
+
+```bash
+VITE_BASE_PATH=/kinloom/ VITE_CANONICAL_ORIGIN=https://archive.example.com \
+    npx kinloom prerender-static --dist dist --json
+```
+
+Verify three operational invariants before publishing `dist/`:
+
+1. Confirm `skippedLivingPeople` matches your expected living count and zero living-person IDs appear in `dist/person/` or `dist/og/person/`.
+2. Confirm every generated HTML file contains absolute `og:url` and `og:image` values matching your configured origin and subpath without duplicate slashes.
+3. Confirm every PNG under `dist/og/` is `1200x630` and under `300 KB` (cards with oversized portraits fall back to vignette-free SVG automatically and report the count in `vignetteFallbacks`).
+
 <!-- kinloom-section id=automated-backups kind=guide keywords=backup,export-yaml,github-actions,d1-export,r2,rclone,time-travel -->
 ## Configure a 3-2-1 backup strategy
 

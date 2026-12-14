@@ -292,9 +292,9 @@ describe('kinloom doctor & kinloom setup — under-2-minute onboarding engine', 
       doctorExec: async () => ({ ok: false, stdout: '', stderr: '' }),
     });
     expect(staticRes.mode).toBe('static');
-    expect(await readFile(path.join(dir, STATIC_DEPLOY_PAGES_WORKFLOW_FILENAME), 'utf8')).toContain(
-      'deploy-pages'
-    );
+    const pagesWorkflow = await readFile(path.join(dir, STATIC_DEPLOY_PAGES_WORKFLOW_FILENAME), 'utf8');
+    expect(pagesWorkflow).toContain('deploy-pages');
+    expect(pagesWorkflow).toContain('kinloom prerender-static --dist dist');
     expect(await readFile(path.join(dir, STATIC_AUTO_UPDATE_WORKFLOW_FILENAME), 'utf8')).toContain(
       'kinloom/auto-update'
     );

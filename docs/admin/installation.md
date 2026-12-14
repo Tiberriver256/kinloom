@@ -328,6 +328,27 @@ npx wrangler dev
 
 On `http://localhost`, Kinloom uses `kinloom_session` and `kinloom_oauth` cookies instead of `__Host-` prefixed HTTPS cookies so local sign-in works without TLS.
 
+<!-- kinloom-section id=static-github-pages-deploy kind=setup keywords=static,github-pages,prerender-static,open-graph,subpath,404 -->
+## Deploy a static archive to GitHub Pages with pre-rendered HTML and Open Graph cards
+
+Public-domain or read-only Kinloom archives can deploy as static bundles on GitHub Pages without Cloudflare Workers. Run `npx kinloom setup --mode static --family "Alder"` to scaffold `.github/workflows/deploy-pages.yml`, which builds the Vite bundle and runs `npx kinloom prerender-static --dist dist` before uploading `dist/`.
+
+`kinloom prerender-static` reads `dist/index.html`, compiles public archive data through `applyPrivacyFilter`, and emits HTTP `200` SPA shells plus `1200x630` PNG Open Graph cards for every public route:
+
+- Top-level shells: `dist/index.html`, `dist/404.html`, `dist/tree/index.html`, `dist/map/index.html`, and `dist/kinship/index.html`.
+- Public entity shells: `dist/person/<id>/index.html` (confirmed-deceased people only) and `dist/place/<id>/index.html`.
+- Open Graph PNG cards under `dist/og/` (`site.png`, `tree.png`, `map.png`, `kinship.png`, `person/<id>.png`, and `place/<id>.png`), each kept under 300 KB with automatic fallback to vignette-free SVG when a portrait or place photo exceeds the size budget.
+
+Living people are excluded fail-closed and produce zero HTML or PNG files. For repository subpath deployments (such as `https://archive.example.com/kinloom/`), pass `--base-url` and `--canonical-origin` (or set `VITE_BASE_PATH` and `VITE_CANONICAL_ORIGIN` repository variables in GitHub Actions):
+
+```bash
+npm run build
+npx kinloom prerender-static \
+    --dist dist \
+    --base-url /kinloom/ \
+    --canonical-origin https://archive.example.com
+```
+
 ## Related topics
 
 - [Configuration reference](./configuration.md): Complete `kinloom.config.yaml`, `.dev.vars`, `wrangler.jsonc`, OAuth, and email configuration.

@@ -84,7 +84,16 @@ jobs:
           node-version: "24"
           cache: npm
       - run: npm ci
-      - run: npm run build
+      - name: Build static SPA bundle
+        env:
+          VITE_BASE_PATH: \${{ vars.VITE_BASE_PATH || '/' }}
+          VITE_CANONICAL_ORIGIN: \${{ vars.VITE_CANONICAL_ORIGIN || '' }}
+        run: npm run build
+      - name: Pre-render per-route HTML, 404.html, and Open Graph PNG cards
+        env:
+          VITE_BASE_PATH: \${{ vars.VITE_BASE_PATH || '/' }}
+          VITE_CANONICAL_ORIGIN: \${{ vars.VITE_CANONICAL_ORIGIN || '' }}
+        run: npx kinloom prerender-static --dist dist
       - uses: actions/upload-pages-artifact@7b1f4a764d45c48632c6b24a0339c27f5614fb0b # v4.0.0
         with:
           path: dist
