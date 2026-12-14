@@ -122,6 +122,18 @@ async function flushMicrotasks(rounds = 4): Promise<void> {
   }
 }
 
+async function waitForCondition(predicate: () => boolean, timeoutMs = 3000): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (!predicate()) {
+    if (Date.now() >= deadline) {
+      throw new Error(`Timed out after ${timeoutMs}ms waiting for lazy boundary.`);
+    }
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 15));
+    });
+  }
+}
+
 afterEach(() => {
   while (mountedRoots.length > 0) {
     const entry = mountedRoots.pop();
@@ -329,6 +341,7 @@ describe('authActorRuntime and AuthCapableArchiveDataProvider branch coverage', 
         <ArchiveDataProbe ctxRef={ctxRef} />
       </ArchiveDataProvider>
     );
+    await waitForCondition(() => ctxRef.current !== null);
 
     act(() => {
       ctxRef.current?.signOut();

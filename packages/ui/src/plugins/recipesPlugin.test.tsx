@@ -560,7 +560,11 @@ describe('KinloomUiPlugin seams, ArchivalPrimitives, and Family Recipes UI (#47)
         />
       );
     });
-    await flushUi();
+    await waitForCondition(() =>
+      Boolean(
+        container.querySelector('[data-slot="indexWidgets"]')?.textContent?.includes('Oatmeal Honey Biscuits')
+      )
+    );
 
     expect(container.querySelector('[data-slot="indexWidgets"]')?.textContent).toContain(
       'Oatmeal Honey Biscuits'
@@ -579,10 +583,10 @@ describe('KinloomUiPlugin seams, ArchivalPrimitives, and Family Recipes UI (#47)
 
     // Mobile archive menu also lists plugin nav link
     const archiveMenuBtn = container.querySelector<HTMLButtonElement>('button[aria-label="Archive menu"]');
-    await act(async () => {
+    act(() => {
       archiveMenuBtn?.click();
-      await new Promise((resolve) => setTimeout(resolve, 25));
     });
+    await waitForCondition(() => Boolean(container.querySelector('.topbar-account-menu')));
     const mobileMenuItems = [
       ...container.querySelectorAll('.topbar-account-menu a, .topbar-account-menu button'),
     ].map((el) => el.textContent);
@@ -2937,12 +2941,14 @@ describe('Recipe Starring, Optimistic Rollback, and My Favorites UI (#50)', () =
 
     // 1. Mount while anonymous -> 401 swallowed, widgets stay hidden
     await renderWithSession(false);
+    await waitForCondition(() => listCalls > 0 && personCalls > 0);
     expect(container.textContent).not.toContain('Oatmeal Honey Biscuits');
 
     // 2. Transition session to signed-in user -> widgets re-fetch and render!
     const listBefore = listCalls;
     const personBefore = personCalls;
     await renderWithSession(true);
+    await waitForCondition(() => listCalls > listBefore && personCalls > personBefore);
     expect(listCalls).toBeGreaterThan(listBefore);
     expect(personCalls).toBeGreaterThan(personBefore);
     expect(container.textContent).toContain('Family Recipe Box');
