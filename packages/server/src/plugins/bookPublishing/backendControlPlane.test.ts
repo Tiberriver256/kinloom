@@ -848,4 +848,124 @@ describe('Book Publishing Backend Control Plane & Auto-Sync', () => {
     );
     expect(dryRunSync.status).toBe(200);
   });
+
+  it('rejects insecure or private container_endpoint_url values with HTTP 422 and accepts empty or valid public HTTPS URLs', async () => {
+    const siteConfig = makeSiteConfig();
+    const ports = createInMemoryServerPorts(siteConfig);
+    const mockFetch = vi.fn<typeof fetch>();
+    const server = createKinloomServer({
+      siteConfig,
+      mode: 'private',
+      sessionSecret: SESSION_SECRET,
+      ports: {
+        ...ports,
+        plugins: [
+          createBookPublishingServerPlugin({
+            bookBackend: createFakeLiveBackend(),
+            ciPublishToken: CI_TOKEN,
+            fetchImpl: mockFetch,
+          }),
+        ],
+      },
+    });
+
+    await ports.repository.upsertUser({
+      email: 'admin@example.com',
+      role: 'admin',
+      display_name: 'Site Admin',
+      added_by: 'system',
+      added_at: ports.clock.nowIso(),
+      last_login_at: null,
+    });
+    const adminCookie = await makeSessionCookie('admin@example.com', 'admin', ports.clock);
+
+    const invalidUrls = [
+      'http://127.0.0.1:18080/CANARY_SSRF_MARKER',
+      'http://book-publisher.example.workers.dev',
+      'https://127.0.0.1/container',
+      'https://[::1]/container',
+      'https://localhost/container',
+      'https://sub.localhost/container',
+      'https://book.internal',
+      'https://book.local',
+      'https://intranet',
+      'https://169.254.169.254/latest/meta-data',
+      'https://10.0.0.1',
+      'https://172.16.0.1',
+      'https://192.168.1.1',
+      'https://100.64.0.1',
+      'https://[fc00::1]',
+      'https://[fe80::1]',
+      'https://[::ffff:127.0.0.1]',
+      'https://[64:ff9b::1]',
+      'https://[2002:7f00:0001::1]',
+      'https://[2001:0db8:0000:0000:0000:0000:0000:0001]',
+      'https://user:pass@book-publisher.example.workers.dev',
+      'https://book-publisher.example.workers.dev?foo=bar',
+      'https://book-publisher.example.workers.dev#section',
+      `https://book-publisher.example.workers.dev/${'a'.repeat(240)}`,
+    ];
+
+    for (const badUrl of invalidUrls) {
+      const putRes = await server.fetch(
+        new Request('https://archive.example/api/admin/plugin-settings/kinloom-book-publishing', {
+          method: 'PUT',
+          headers: {
+            cookie: adminCookie,
+            origin: 'https://archive.example',
+            'content-type': 'application/json',
+          },
+          body: JSON.stringify({
+            values: { container_endpoint_url: badUrl },
+            secrets: {
+              container_auth_token: { action: 'set', value: 'canary-bearer-token-marker-12345' },
+            },
+          }),
+        })
+      );
+      expect(putRes.status, `PUT must reject ${badUrl} with 422`).toBe(422);
+    }
+    expect(mockFetch).not.toHaveBeenCalled();
+
+    // Empty container_endpoint_url must remain valid (for unconfigured or containerBinding deployments)
+    const emptyRes = await server.fetch(
+      new Request('https://archive.example/api/admin/plugin-settings/kinloom-book-publishing', {
+        method: 'PUT',
+        headers: {
+          cookie: adminCookie,
+          origin: 'https://archive.example',
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify({
+          values: { container_endpoint_url: '' },
+        }),
+      })
+    );
+    expect(emptyRes.status).toBe(200);
+
+    // Valid public HTTPS endpoint URL (including trailing slash) must succeed
+    const validRes = await server.fetch(
+      new Request('https://archive.example/api/admin/plugin-settings/kinloom-book-publishing', {
+        method: 'PUT',
+        headers: {
+          cookie: adminCookie,
+          origin: 'https://archive.example',
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify({
+          values: { container_endpoint_url: 'https://book-publisher.example.workers.dev/' },
+          secrets: {
+            container_auth_token: { action: 'set', value: 'valid-bearer-token-12345' },
+          },
+        }),
+      })
+    );
+    expect(validRes.status).toBe(200);
+    const validJson = (await validRes.json()) as {
+      plugin: { values: Record<string, unknown> };
+    };
+    expect(validJson.plugin.values['container_endpoint_url']).toBe(
+      'https://book-publisher.example.workers.dev/'
+    );
+  });
 });
