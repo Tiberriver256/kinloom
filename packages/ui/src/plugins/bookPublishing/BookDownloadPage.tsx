@@ -1,8 +1,10 @@
 import type React from 'react';
-import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { Suspense, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { ArchivalBanner, ArchivalPageShell } from '../../components/ArchivalLayout.js';
 import { ExplorerTopBar } from '../../components/ExplorerTopBar.js';
 import { KinloomFooter } from '../../components/KinloomFooter.js';
+import { lazyImport } from '../../components/lazyImport.js';
+import { SharePageButton } from '../../components/SharePageButton.js';
 import { StatusAnnouncer, useStatusAnnouncement } from '../../components/StatusAnnouncer.js';
 import wikiChromeStyles from '../../components/wiki/WikiChrome.module.css';
 import wikiPanelStyles from '../../components/wiki/WikiPanels.module.css';
@@ -22,9 +24,12 @@ import {
 } from '../../lib/bookPublishingModel.js';
 import { cx } from '../../lib/cx.js';
 import layoutStyles from '../../styles/Layout.module.css';
+import type { BookPdfReaderSelection } from './BookPdfReaderModal.js';
 import styles from './BookPublishing.module.css';
 import { useBookPublishingContext } from './BookPublishingContext.js';
 import { PrebuiltBookEditionsSection } from './PrebuiltBookEditionsSection.js';
+
+const LazyBookPdfReaderModal = lazyImport(() => import('./BookPdfReaderModal.js'));
 
 function formatFileSizeKb(bytes: number): string {
   if (!Number.isFinite(bytes) || bytes <= 0) {
@@ -148,7 +153,7 @@ const PDF_PROGRESS_STEPS: readonly {
   readonly stage: UiBookCompileProgressStage;
   readonly label: string;
 }[] = [
-  { stage: 'checking_cache', label: 'Cache' },
+  { stage: 'checking_cache', label: 'Checking archive' },
   { stage: 'preparing_media', label: 'Photos & scans' },
   { stage: 'typesetting', label: 'Typesetting' },
   { stage: 'rendering_interior', label: 'Interior PDF' },
@@ -160,7 +165,7 @@ const EPUB_PROGRESS_STEPS: readonly {
   readonly stage: UiBookCompileProgressStage;
   readonly label: string;
 }[] = [
-  { stage: 'checking_cache', label: 'Cache' },
+  { stage: 'checking_cache', label: 'Checking archive' },
   { stage: 'typesetting', label: 'Building EPUB' },
   { stage: 'saving', label: 'Finalizing' },
 ];
@@ -210,8 +215,7 @@ const BookCompileProgressPanel: React.FC<{
       </ol>
       {elapsedSeconds >= 4 && format !== 'epub' && (
         <p className={cx(styles, 'bp-subtitle')}>
-          Large archival editions can take 15–45 seconds to render and are cached immediately for faster
-          future downloads.
+          Large archival editions can take 15–45 seconds to prepare and are saved for faster future downloads.
         </p>
       )}
     </div>
@@ -222,7 +226,8 @@ const BookDownloadArtifactsSection: React.FC<{
   readonly format: UiBookDownloadFormat;
   readonly artifacts: UiBookCompileResponse['artifacts'];
   readonly pageCount: number | null;
-}> = ({ format, artifacts, pageCount }) => {
+  readonly onReadPdf: (selection: BookPdfReaderSelection) => void;
+}> = ({ format, artifacts, pageCount, onReadPdf }) => {
   const formatMeta = getFormatMeta(format);
 
   if (format === 'epub' && artifacts.epub_url) {
@@ -246,30 +251,59 @@ const BookDownloadArtifactsSection: React.FC<{
   }
 
   const filePrefix = format === 'landscape-pdf' ? 'kinloom-landscape-monograph' : 'kinloom-portrait-book';
+  const interiorFilename = `${filePrefix}-interior.pdf`;
+  const coverFilename = `${filePrefix}-cover.pdf`;
+  const subtitle = pageCount ? `${formatMeta.label} · ${pageCount} pages` : formatMeta.label;
 
   return (
     <div className={cx(styles, 'bp-artifact-box')} data-testid="member-book-download-links">
       <p className={cx(styles, 'bp-artifact-meta')}>
-        Ready to download ({formatMeta.label}
+        Ready to read or download ({formatMeta.label}
         {pageCount ? ` · ${pageCount} pages` : ''})
       </p>
       <div className={cx(styles, 'bp-download-links')}>
+        <button
+          type="button"
+          className={cx(wikiChromeStyles, 'wiki-btn-primary')}
+          data-testid="member-book-read-interior"
+          onClick={() => {
+            onReadPdf({
+              url: artifacts.interior_pdf_url,
+              filename: interiorFilename,
+              title: `Family Book — ${formatMeta.shortLabel}`,
+              subtitle,
+            });
+          }}
+        >
+          Read in browser
+        </button>
         <a
           href={artifacts.interior_pdf_url}
-          target="_blank"
-          rel="noopener noreferrer"
-          download={`${filePrefix}-interior.pdf`}
-          className={cx(wikiChromeStyles, 'wiki-btn-primary')}
+          download={interiorFilename}
+          className={cx(wikiChromeStyles, 'wiki-btn-secondary')}
           data-testid="member-book-download-interior"
         >
           Download Interior PDF ({formatFileSizeKb(artifacts.interior_bytes)})
         </a>
+        <button
+          type="button"
+          className={cx(styles, 'bp-subtle-btn')}
+          data-testid="member-book-read-cover"
+          onClick={() => {
+            onReadPdf({
+              url: artifacts.cover_pdf_url,
+              filename: coverFilename,
+              title: 'Family Book — Wraparound Cover',
+              subtitle: formatMeta.label,
+            });
+          }}
+        >
+          Preview Cover
+        </button>
         <a
           href={artifacts.cover_pdf_url}
-          target="_blank"
-          rel="noopener noreferrer"
-          download={`${filePrefix}-cover.pdf`}
-          className={cx(wikiChromeStyles, 'wiki-btn-secondary')}
+          download={coverFilename}
+          className={cx(styles, 'bp-subtle-link')}
           data-testid="member-book-download-cover"
         >
           Download Cover PDF ({formatFileSizeKb(artifacts.cover_bytes)})
@@ -294,6 +328,7 @@ const BookVolumeCard: React.FC<{
   readonly compileProgress: UiBookCompileProgress | null;
   readonly elapsedSeconds: number;
   readonly onCompileVolume: (volNumber: number) => void;
+  readonly onReadPdf: (selection: BookPdfReaderSelection) => void;
 }> = ({
   vol,
   format,
@@ -305,8 +340,12 @@ const BookVolumeCard: React.FC<{
   compileProgress,
   elapsedSeconds,
   onCompileVolume,
+  onReadPdf,
 }) => {
   const displayPages = ready?.pageCount ?? vol.estimated_pages;
+  const formatMeta = getFormatMeta(format);
+  const interiorFilename = `${filePrefix}-vol-${vol.volume_number}-interior.pdf`;
+  const coverFilename = `${filePrefix}-vol-${vol.volume_number}-cover.pdf`;
   return (
     <li
       className={cx(styles, ready ? 'bp-volume-card bp-volume-card-ready' : 'bp-volume-card')}
@@ -336,22 +375,48 @@ const BookVolumeCard: React.FC<{
       <div className={cx(styles, 'bp-volume-card-actions')}>
         {ready ? (
           <>
+            <button
+              type="button"
+              className={cx(wikiChromeStyles, 'wiki-btn-primary')}
+              data-testid={`member-book-volume-${vol.volume_number}-read-interior`}
+              onClick={() => {
+                onReadPdf({
+                  url: ready.artifacts.interior_pdf_url,
+                  filename: interiorFilename,
+                  title: vol.title,
+                  subtitle: `${formatMeta.label} · ${displayPages} pages`,
+                });
+              }}
+            >
+              Read in browser
+            </button>
             <a
               href={ready.artifacts.interior_pdf_url}
-              target="_blank"
-              rel="noopener noreferrer"
-              download={`${filePrefix}-vol-${vol.volume_number}-interior.pdf`}
-              className={cx(wikiChromeStyles, 'wiki-btn-primary')}
+              download={interiorFilename}
+              className={cx(wikiChromeStyles, 'wiki-btn-secondary')}
               data-testid={`member-book-volume-${vol.volume_number}-download-interior`}
             >
               Download Interior ({formatFileSizeKb(ready.artifacts.interior_bytes)})
             </a>
+            <button
+              type="button"
+              className={cx(styles, 'bp-subtle-btn')}
+              data-testid={`member-book-volume-${vol.volume_number}-read-cover`}
+              onClick={() => {
+                onReadPdf({
+                  url: ready.artifacts.cover_pdf_url,
+                  filename: coverFilename,
+                  title: `${vol.title} — Wraparound Cover`,
+                  subtitle: formatMeta.label,
+                });
+              }}
+            >
+              Preview Cover
+            </button>
             <a
               href={ready.artifacts.cover_pdf_url}
-              target="_blank"
-              rel="noopener noreferrer"
-              download={`${filePrefix}-vol-${vol.volume_number}-cover.pdf`}
-              className={cx(wikiChromeStyles, 'wiki-btn-secondary')}
+              download={coverFilename}
+              className={cx(styles, 'bp-subtle-link')}
               data-testid={`member-book-volume-${vol.volume_number}-download-cover`}
             >
               Download Cover ({formatFileSizeKb(ready.artifacts.cover_bytes)})
@@ -390,6 +455,7 @@ const BookVolumeRosterSection: React.FC<{
   readonly getVolumeArtifacts: VolumeArtifactLookup;
   readonly onCompileVolume: (volNumber: number) => void;
   readonly onCompileAllVolumes: () => void;
+  readonly onReadPdf: (selection: BookPdfReaderSelection) => void;
 }> = ({
   format,
   volumePlan,
@@ -401,6 +467,7 @@ const BookVolumeRosterSection: React.FC<{
   getVolumeArtifacts,
   onCompileVolume,
   onCompileAllVolumes,
+  onReadPdf,
 }) => {
   const formatMeta = getFormatMeta(format);
   const filePrefix = format === 'landscape-pdf' ? 'kinloom-landscape-monograph' : 'kinloom-portrait-book';
@@ -455,6 +522,7 @@ const BookVolumeRosterSection: React.FC<{
             compileProgress={compileProgress}
             elapsedSeconds={elapsedSeconds}
             onCompileVolume={onCompileVolume}
+            onReadPdf={onReadPdf}
           />
         ))}
       </ol>
@@ -572,6 +640,7 @@ const BookSingleCompileSection: React.FC<{
   readonly activeArtifacts: UiBookCompileResponse['artifacts'] | null;
   readonly activePageCount: number | null;
   readonly onCompile: () => void;
+  readonly onReadPdf: (selection: BookPdfReaderSelection) => void;
 }> = ({
   selectedFormat,
   canCompile,
@@ -581,6 +650,7 @@ const BookSingleCompileSection: React.FC<{
   activeArtifacts,
   activePageCount,
   onCompile,
+  onReadPdf,
 }) => {
   const formatMeta = getFormatMeta(selectedFormat);
   const actionVerb = compiling
@@ -618,6 +688,7 @@ const BookSingleCompileSection: React.FC<{
           format={selectedFormat}
           artifacts={activeArtifacts}
           pageCount={activePageCount}
+          onReadPdf={onReadPdf}
         />
       )}
     </>
@@ -717,6 +788,7 @@ const BookDownloadReadyBody: React.FC<{
   readonly onCompile: () => void;
   readonly onCompileVolume: (volNumber: number) => void;
   readonly onCompileAllVolumes: () => void;
+  readonly onReadPdf: (selection: BookPdfReaderSelection) => void;
 }> = ({
   status,
   formatGroupId,
@@ -739,6 +811,7 @@ const BookDownloadReadyBody: React.FC<{
   onCompile,
   onCompileVolume,
   onCompileAllVolumes,
+  onReadPdf,
 }) => {
   const availableFormats = resolveAvailableFormats(status, canCompile);
   const isMultiVolumePdf = Boolean(
@@ -812,6 +885,7 @@ const BookDownloadReadyBody: React.FC<{
           getVolumeArtifacts={getVolumeArtifacts}
           onCompileVolume={onCompileVolume}
           onCompileAllVolumes={onCompileAllVolumes}
+          onReadPdf={onReadPdf}
         />
       ) : (
         <BookSingleCompileSection
@@ -823,6 +897,7 @@ const BookDownloadReadyBody: React.FC<{
           activeArtifacts={activeArtifacts}
           activePageCount={activePageCount}
           onCompile={onCompile}
+          onReadPdf={onReadPdf}
         />
       )}
 
@@ -977,7 +1052,7 @@ function useBookDownloadController() {
     setCompileProgress({
       stage: 'checking_cache',
       percent: 5,
-      message: 'Starting book compilation…',
+      message: 'Preparing your book…',
     });
     try {
       const res = await client.compileMemberBook(
@@ -1024,7 +1099,7 @@ function useBookDownloadController() {
       setCompileProgress({
         stage: 'checking_cache',
         percent: 5,
-        message: `Starting ${plannedTitle} compilation…`,
+        message: `Preparing ${plannedTitle}…`,
       });
       try {
         const res = await client.compileMemberBook(
@@ -1084,7 +1159,7 @@ function useBookDownloadController() {
       setCompileProgress({
         stage: 'checking_cache',
         percent: 5,
-        message: `${vol.title} · Checking archive & cached edition…`,
+        message: `${vol.title} · Checking archive…`,
       });
       const res = await compileFn(
         {
@@ -1207,8 +1282,16 @@ export const BookDownloadPage: React.FC = () => {
   const branchSelectId = `${idPrefix}-branch`;
   const ctrl = useBookDownloadController();
   const archiveTitle = archiveData?.siteConfig.site.title ?? 'Family Archive';
+  const [pdfReaderSelection, setPdfReaderSelection] = useState<BookPdfReaderSelection | null>(null);
+  const handleOpenPdfReader = useCallback((selection: BookPdfReaderSelection) => {
+    setPdfReaderSelection(selection);
+  }, []);
+  const handleClosePdfReader = useCallback(() => {
+    setPdfReaderSelection(null);
+  }, []);
 
   const anyFormatAvailable = Boolean(ctrl.status?.pdf_available || ctrl.status?.epub_available);
+  const isPrivateEdition = ctrl.prebuilt?.manifest?.edition === 'private';
 
   const renderBody = (): React.ReactNode => {
     if (ctrl.loading) {
@@ -1226,7 +1309,13 @@ export const BookDownloadPage: React.FC = () => {
       );
     }
     if (ctrl.prebuilt) {
-      return <PrebuiltBookEditionsSection prebuilt={ctrl.prebuilt} />;
+      return (
+        <PrebuiltBookEditionsSection
+          prebuilt={ctrl.prebuilt}
+          archiveTitle={archiveTitle}
+          onReadPdf={handleOpenPdfReader}
+        />
+      );
     }
     if (!anyFormatAvailable || !ctrl.status) {
       return (
@@ -1267,6 +1356,7 @@ export const BookDownloadPage: React.FC = () => {
         onCompileAllVolumes={() => {
           void ctrl.handleCompileAllVolumes();
         }}
+        onReadPdf={handleOpenPdfReader}
       />
     );
   };
@@ -1276,16 +1366,31 @@ export const BookDownloadPage: React.FC = () => {
       {archiveData && <ExplorerTopBar />}
       <ArchivalPageShell data-testid="member-book-download-page">
         <ArchivalBanner>
-          <h1>Family Book</h1>
-          <p>
-            Download a Portrait Print PDF, Landscape Monograph PDF, or Kindle EPUB edition of {archiveTitle}.
-            Living relatives are automatically redacted for privacy.
-          </p>
+          <div className={cx(styles, 'bp-banner-row')}>
+            <div className={cx(styles, 'bp-banner-copy')}>
+              <h1>Family Book</h1>
+              <p>
+                Read in your browser or download Portrait Print PDF, Landscape Monograph PDF, and Kindle EPUB
+                editions of {archiveTitle}.{' '}
+                {isPrivateEdition
+                  ? "Private Family Edition includes living relatives' names, birth years, and family ties only."
+                  : 'Living relatives are automatically redacted for privacy.'}
+              </p>
+            </div>
+            <div className={cx(styles, 'bp-banner-actions')}>
+              <SharePageButton pageTitle="Family Book" isLiving={false} />
+            </div>
+          </div>
         </ArchivalBanner>
         <section className={cx(layoutStyles, 'place-map-box')} aria-busy={ctrl.loading || ctrl.compiling}>
           {renderBody()}
         </section>
       </ArchivalPageShell>
+      {pdfReaderSelection && (
+        <Suspense fallback={null}>
+          <LazyBookPdfReaderModal selection={pdfReaderSelection} onClose={handleClosePdfReader} />
+        </Suspense>
+      )}
       {archiveData && <KinloomFooter />}
     </div>
   );

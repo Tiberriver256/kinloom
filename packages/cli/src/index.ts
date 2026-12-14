@@ -73,6 +73,15 @@ export {
 } from './commands/init.js';
 export * from './commands/ops/index.js';
 export {
+  assertSafeStaticRouteSegment,
+  buildStaticCanonicalUrl,
+  normalizeStaticBaseUrl,
+  type PrerenderStaticCommandOptions,
+  type PrerenderStaticCommandResult,
+  runPrerenderStaticCommand,
+  type StaticOgSvgRasterizer,
+} from './commands/prerenderStatic.js';
+export {
   type ReconcileCommandOptions,
   type ReconcileCommandResult,
   runReconcileCommand,

@@ -1,12 +1,13 @@
 import type { ArchiveEvent, LibrarianCitation, SourceRecord } from '@kinloom/core';
 import type React from 'react';
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
 import { Link } from 'react-router-dom';
 import { cx } from '../../lib/cx.js';
 import { middleTruncateId } from '../../lib/formatTimestamp.js';
 import { KINLOOM_VOCABULARY } from '../../lib/vocabulary.js';
 import citationStyles from '../../styles/Citations.module.css';
 import controlStyles from '../../styles/Controls.module.css';
+import { ArchivalToggleButton } from '../ArchivalPrimitives.js';
 import { DateStamp } from '../Atoms.js';
 import inspectorStyles from '../SourceInspectorDrawer.module.css';
 import { StatusAnnouncer, useStatusAnnouncement } from '../StatusAnnouncer.js';
@@ -23,6 +24,7 @@ export interface SourceInspectorDetailsProps {
   readonly isReadable: boolean;
   readonly previewScanUrl: string | null;
   readonly scanExpanded: boolean;
+  readonly scanControlsId?: string | undefined;
   readonly onCopy: () => void;
   readonly onOpenReader: (payload: { sourceId: string; eventId?: string | undefined }) => void;
   readonly onToggleScan: () => void;
@@ -42,15 +44,19 @@ export const SourceInspectorDetails: React.FC<SourceInspectorDetailsProps> = ({
   isReadable,
   previewScanUrl,
   scanExpanded,
+  scanControlsId,
   onCopy,
   onOpenReader,
   onToggleScan,
   onClose,
 }) => {
   const { message: copyAnnouncement, announce: announceCopy } = useStatusAnnouncement();
+  const prevCopiedRef = useRef<boolean>(copied);
 
   useEffect(() => {
-    if (copied) {
+    const wasCopied = prevCopiedRef.current;
+    prevCopiedRef.current = copied;
+    if (copied && !wasCopied) {
       announceCopy(CITATION_COPIED_ANNOUNCEMENT);
     }
   }, [copied, announceCopy]);
@@ -161,11 +167,16 @@ export const SourceInspectorDetails: React.FC<SourceInspectorDetailsProps> = ({
           </button>
         )}
         {previewScanUrl && (
-          <button type="button" className={cx(controlStyles, 'pill-btn')} onClick={onToggleScan}>
+          <ArchivalToggleButton
+            expanded={scanExpanded}
+            controlsId={scanControlsId}
+            className={cx(controlStyles, 'pill-btn')}
+            onClick={onToggleScan}
+          >
             {scanExpanded
               ? KINLOOM_VOCABULARY.sources.hideScanCta
               : KINLOOM_VOCABULARY.sources.previewScanCta}
-          </button>
+          </ArchivalToggleButton>
         )}
         {citation.url && (
           <a

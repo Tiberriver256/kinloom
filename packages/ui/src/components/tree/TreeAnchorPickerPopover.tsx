@@ -1,6 +1,6 @@
 import type { Person } from '@kinloom/core';
 import type React from 'react';
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
 import type { TreeSearchCandidate } from '../../lib/archivalTreeModel.js';
 import { cx } from '../../lib/cx.js';
 import { formatTreeCardName } from '../../lib/treeNodeDisplay.js';
@@ -203,8 +203,17 @@ export const TreeAnchorPickerPopover: React.FC<TreeAnchorPickerPopoverProps> = (
   } = useStatusAnnouncement({
     debounceMs: ANCHOR_SEARCH_ANNOUNCEMENT_DEBOUNCE_MS,
   });
+  const prevSearchRef = useRef<{ readonly query: string; readonly count: number }>({
+    query,
+    count: candidates.length,
+  });
 
   useEffect(() => {
+    const prev = prevSearchRef.current;
+    prevSearchRef.current = { query, count: candidates.length };
+    if (prev.query === query && prev.count === candidates.length) {
+      return;
+    }
     const nextMessage = formatTreeSearchStatusMessage(query, candidates.length);
     if (nextMessage) {
       announce(nextMessage);

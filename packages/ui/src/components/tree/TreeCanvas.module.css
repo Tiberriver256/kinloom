@@ -52,19 +52,21 @@
   }
 }
 
+.tree-canvas :global(.tree-focus-ring) {
+  opacity: 0;
+  pointer-events: none;
+}
+
 .tree-canvas :global(.tree-node-card):focus-visible,
-.tree-canvas :global(.tree-diagram-sibling-btn):focus-visible {
-  outline: 2px solid var(--action-focus);
-  outline-offset: 2px;
-}
-
+.tree-canvas :global(.tree-diagram-sibling-btn):focus-visible,
 .tree-canvas :global(.tree-diagram-early-chip):focus-visible {
-  outline: none;
+  outline: 2px solid transparent;
 }
 
-.tree-canvas :global(.tree-diagram-early-chip):focus-visible > rect:not(:global(.tree-hit-target)) {
-  stroke: var(--action-focus);
-  stroke-width: 2px;
+.tree-canvas :global(.tree-node-card):focus-visible :global(.tree-focus-ring),
+.tree-canvas :global(.tree-diagram-sibling-btn):focus-visible :global(.tree-focus-ring),
+.tree-canvas :global(.tree-diagram-early-chip):focus-visible :global(.tree-focus-ring) {
+  opacity: 1;
 }
 
 .tree-canvas:global(.has-selection) :global(.tree-node-card),
@@ -73,7 +75,10 @@
 }
 
 .tree-canvas:global(.has-selection) :global(.tree-node-card):global(.is-lit),
-.tree-canvas:global(.has-selection) :global(.tree-node-card-monogram):global(.is-lit) {
+.tree-canvas:global(.has-selection) :global(.tree-node-card-monogram):global(.is-lit),
+.tree-canvas:global(.has-selection) :global(.tree-node-card):focus-visible,
+.tree-canvas:global(.has-selection) :global(.tree-node-card):focus-within,
+.tree-canvas:global(.has-selection) :global(.tree-node-group):focus-within :global(.tree-node-card-monogram) {
   opacity: 1;
 }
 
@@ -86,7 +91,8 @@
   opacity: 0.2;
 }
 
-.tree-canvas:global(.has-selection) :global(.tree-diagram-early-strip):global(.is-lit) {
+.tree-canvas:global(.has-selection) :global(.tree-diagram-early-strip):global(.is-lit),
+.tree-canvas:global(.has-selection) :global(.tree-diagram-early-strip):focus-within {
   opacity: 1;
 }
 
@@ -94,7 +100,8 @@
   opacity: 0.24;
 }
 
-.tree-canvas:global(.has-selection) :global(.tree-diagram-sibling-toggle):global(.is-lit) {
+.tree-canvas:global(.has-selection) :global(.tree-diagram-sibling-toggle):global(.is-lit),
+.tree-canvas:global(.has-selection) :global(.tree-diagram-sibling-toggle):focus-within {
   opacity: 1;
 }
 
@@ -120,5 +127,21 @@
     stroke: GrayText;
     stroke-width: 2;
     stroke-dasharray: 5 4;
+  }
+
+  .tree-canvas :global(.tree-focus-ring-halo),
+  .tree-canvas :global(.tree-node-card.is-direct) :global(.tree-focus-ring-halo),
+  .tree-canvas :global(.tree-node-card.is-collateral) :global(.tree-focus-ring-halo) {
+    stroke: Canvas;
+    stroke-width: 6px;
+    stroke-dasharray: none;
+  }
+
+  .tree-canvas :global(.tree-focus-ring-stroke),
+  .tree-canvas :global(.tree-node-card.is-direct) :global(.tree-focus-ring-stroke),
+  .tree-canvas :global(.tree-node-card.is-collateral) :global(.tree-focus-ring-stroke) {
+    stroke: Highlight;
+    stroke-width: 2.5px;
+    stroke-dasharray: none;
   }
 }

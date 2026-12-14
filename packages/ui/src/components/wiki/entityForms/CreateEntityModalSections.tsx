@@ -3,7 +3,9 @@ import type React from 'react';
 import { useId } from 'react';
 import { handleTablistKeyDown } from '../../../hooks/keyboardNav.js';
 import { cx } from '../../../lib/cx.js';
+import { buildFieldAriaProps } from '../../../lib/formValidation.js';
 import controlStyles from '../../../styles/Controls.module.css';
+import { FieldError, RequiredMark } from '../../FormValidationPrimitives.js';
 import { CitationBadge } from '../WikiBadges.js';
 import wikiChromeStyles from '../WikiChrome.module.css';
 import wikiFormStyles from '../WikiForms.module.css';
@@ -275,42 +277,54 @@ export const CreateEntitySummaryField: React.FC<CreateEntitySummaryFieldProps> =
   onChangeSummary,
   onBlurSummary,
 }) => {
+  const summaryInputId = useId();
   const summaryHintId = useId();
   const summaryErrorId = useId();
+  const isSummaryRequired = !autoDefaultSummary;
 
   return (
     <div className={cx(wikiFormStyles, 'wiki-field')}>
-      <label className={cx(wikiFormStyles, 'wiki-field')}>
-        <span className={cx(wikiFormStyles, 'wiki-field-label')}>
-          {autoDefaultSummary ? 'Note about this addition (optional)' : 'Note about this addition'}
-        </span>
-        <span id={summaryHintId} className={cx(wikiFormStyles, 'wiki-field-helper')}>
-          {autoDefaultSummary
-            ? `Auto-filled on save as “${autoDefaultSummary}” if left blank.`
-            : 'For example, from a family photo album or 1880 census.'}
-        </span>
-        <input
-          type="text"
-          className={cx(wikiFormStyles, 'wiki-input')}
-          required
-          minLength={3}
-          enterKeyHint="done"
-          aria-invalid={showSummaryError ? 'true' : undefined}
-          aria-describedby={[summaryHintId, showSummaryError ? summaryErrorId : null]
-            .filter(Boolean)
-            .join(' ')}
-          value={summary}
-          onChange={(e) => {
-            onChangeSummary(e.target.value);
-          }}
-          onBlur={onBlurSummary}
-        />
-        {showSummaryError && (
-          <span id={summaryErrorId} className={cx(wikiFormStyles, 'wiki-field-error')} role="alert">
-            Please write a short note (at least 3 characters) or pick a suggestion below.
-          </span>
+      <label htmlFor={summaryInputId} className={cx(wikiFormStyles, 'wiki-field-label')}>
+        {isSummaryRequired ? (
+          <>
+            Note about this addition <RequiredMark />
+          </>
+        ) : (
+          'Note about this addition (optional)'
         )}
       </label>
+      <span id={summaryHintId} className={cx(wikiFormStyles, 'wiki-field-helper')}>
+        {autoDefaultSummary
+          ? `Auto-filled on save as “${autoDefaultSummary}” if left blank.`
+          : 'For example, from a family photo album or 1880 census.'}
+      </span>
+      <input
+        id={summaryInputId}
+        type="text"
+        className={cx(wikiFormStyles, 'wiki-input')}
+        {...(isSummaryRequired ? { required: true, minLength: 3 } : {})}
+        enterKeyHint="done"
+        {...buildFieldAriaProps({
+          errorId: summaryErrorId,
+          hasError: showSummaryError,
+          describedBy: [summaryHintId],
+        })}
+        value={summary}
+        onChange={(e) => {
+          onChangeSummary(e.target.value);
+        }}
+        onBlur={onBlurSummary}
+      />
+      <FieldError
+        as="span"
+        id={summaryErrorId}
+        message={
+          showSummaryError
+            ? 'Please write a short note (at least 3 characters) or pick a suggestion below.'
+            : null
+        }
+        className={cx(wikiFormStyles, 'wiki-field-error')}
+      />
       {summarySuggestions.length > 0 && (
         <div
           className={cx(wikiFormStyles, 'wiki-summary-chips')}

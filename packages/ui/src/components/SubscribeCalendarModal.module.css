@@ -27,7 +27,7 @@
   position: relative;
   z-index: 1;
   width: 100%;
-  max-width: 512px;
+  max-width: 560px;
   max-height: 90vh;
   overflow-y: auto;
   overflow-x: clip;
@@ -209,42 +209,129 @@
   cursor: not-allowed;
 }
 
+.calendar-export-summary {
+  margin: 0 0 20px;
+  font-size: 0.8125rem;
+  line-height: 1.5;
+  color: var(--text-secondary);
+}
+
 .calendar-footer {
   padding-top: 20px;
   border-top: var(--border-width-thin) solid var(--border-decorative);
   display: flex;
-  align-items: center;
-  justify-content: space-between;
+  flex-direction: column;
   gap: 16px;
-  flex-wrap: wrap;
 }
 
-.calendar-primary-btn {
+.calendar-primary-actions {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.calendar-primary-btn,
+.calendar-secondary-btn,
+.calendar-tertiary-btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  gap: 6px;
   min-height: var(--control-height-touch, 44px);
-  padding: 10px 18px;
+  padding: 10px 12px;
   font-family: var(--font-ui);
-  font-size: 0.875rem;
-  font-weight: 600;
+  font-size: 0.8125rem;
+  font-weight: 500;
+  line-height: 1.3;
+  text-align: center;
   text-decoration: none;
+  border-radius: var(--radius-control);
+  cursor: pointer;
+  touch-action: manipulation;
+  box-sizing: border-box;
+  transition:
+    opacity 0.14s ease-out,
+    background-color 0.14s ease-out,
+    color 0.14s ease-out;
+}
+
+.calendar-primary-btn {
   background: var(--surface-header);
   color: var(--text-on-dark, var(--surface-card));
   border: var(--border-width-thin) solid var(--surface-header);
+}
+
+.calendar-primary-btn:hover:not(:disabled) {
+  opacity: 0.92;
+}
+
+.calendar-secondary-btn {
+  background: transparent;
+  color: var(--surface-header);
+  border: var(--border-width-thin) solid var(--surface-header);
+}
+
+.calendar-secondary-btn:hover {
+  background: var(--surface-linen);
+}
+
+.calendar-tertiary-btn {
+  background: transparent;
+  color: var(--text-primary);
+  border: var(--border-width-thin) solid var(--border-control);
+}
+
+.calendar-tertiary-btn:hover {
+  background: var(--surface-linen);
+}
+
+.calendar-primary-btn[aria-disabled="true"],
+.calendar-secondary-btn[aria-disabled="true"],
+.calendar-tertiary-btn[aria-disabled="true"],
+.calendar-primary-btn:disabled {
+  opacity: 0.55;
+  pointer-events: none;
+  cursor: not-allowed;
+}
+
+.calendar-utility-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.calendar-download-link-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: var(--control-height-touch, 44px);
+  padding: 8px 4px;
+  background: transparent;
+  border: none;
   border-radius: var(--radius-control);
+  font-family: var(--font-ui);
+  font-size: 0.8125rem;
+  font-weight: 500;
+  color: var(--surface-header);
   cursor: pointer;
   touch-action: manipulation;
   transition: opacity 0.14s ease-out;
 }
 
-.calendar-primary-btn:hover {
-  opacity: 0.92;
+.calendar-download-link-btn:hover:not(:disabled) {
+  opacity: 0.8;
 }
 
-.calendar-primary-btn[aria-disabled="true"] {
+.calendar-download-link-btn:disabled {
   opacity: 0.55;
-  pointer-events: none;
+  cursor: not-allowed;
+}
+
+.calendar-download-icon {
+  flex: 0 0 auto;
 }
 
 .calendar-rotate-btn {
@@ -255,6 +342,7 @@
   padding: 8px 4px;
   background: transparent;
   border: none;
+  border-radius: var(--radius-control);
   font-family: var(--font-ui);
   font-size: 0.8125rem;
   font-weight: 500;
@@ -298,6 +386,9 @@
 .calendar-link-input:focus-visible,
 .calendar-copy-btn:focus-visible,
 .calendar-primary-btn:focus-visible,
+.calendar-secondary-btn:focus-visible,
+.calendar-tertiary-btn:focus-visible,
+.calendar-download-link-btn:focus-visible,
 .calendar-rotate-btn:focus-visible {
   outline: var(--border-width-emphasis, 2px) solid var(--action-focus);
   outline-offset: 2px;
@@ -312,14 +403,21 @@
     flex-direction: column;
   }
 
+  .calendar-primary-actions {
+    grid-template-columns: 1fr;
+  }
+
   .calendar-copy-btn,
   .calendar-primary-btn,
+  .calendar-secondary-btn,
+  .calendar-tertiary-btn,
+  .calendar-download-link-btn,
   .calendar-rotate-btn {
     min-height: 44px;
     width: 100%;
   }
 
-  .calendar-footer {
+  .calendar-utility-row {
     flex-direction: column;
     align-items: stretch;
   }

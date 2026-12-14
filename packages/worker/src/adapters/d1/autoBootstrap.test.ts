@@ -10,7 +10,9 @@ import {
   CORE_BOOTSTRAP_STATEMENTS,
   ensureD1SchemaBootstrapped,
   ensureMagicLinksNextPathColumn,
+  ensureMediaUrlReferencesSchema,
   ensureRevisionsChangesetColumns,
+  ensureRevisionsTypeRevEntityIndex,
 } from './autoBootstrap.js';
 import { D1EntityReadStore } from './entityReadStore.js';
 import { ensureSiteUpdateCheckpointsWorkerVersionColumn } from './runtimeConfigStore.js';
@@ -25,6 +27,8 @@ describe('ensureD1SchemaBootstrapped (Miniflare D1)', () => {
       LEGACY_0009_DB: 'test-auto-bootstrap-legacy-0009',
       LEGACY_0010_DB: 'test-auto-bootstrap-legacy-0010',
       LEGACY_0011_DB: 'test-auto-bootstrap-legacy-0011',
+      LEGACY_0013_DB: 'test-auto-bootstrap-legacy-0013',
+      LEGACY_0014_DB: 'test-auto-bootstrap-legacy-0014',
       LEGACY_MAGIC_FALLBACK_DB: 'test-auto-bootstrap-legacy-magic-fallback',
       PARITY_DB: 'test-auto-bootstrap-schema-parity',
     },
@@ -66,6 +70,8 @@ describe('ensureD1SchemaBootstrapped (Miniflare D1)', () => {
     expect(tableNames.has('observability_cache_daily')).toBe(true);
     expect(tableNames.has('watchlists')).toBe(true);
     expect(tableNames.has('revision_batches')).toBe(true);
+    expect(tableNames.has('media_url_references')).toBe(true);
+    expect(tableNames.has('media_url_references_meta')).toBe(true);
     expect(indexNames.has('idx_entities_active_slug')).toBe(true);
     expect(indexNames.has('idx_revisions_entity_history')).toBe(true);
     expect(indexNames.has('idx_kinship_active_edge')).toBe(true);
@@ -76,6 +82,21 @@ describe('ensureD1SchemaBootstrapped (Miniflare D1)', () => {
     expect(indexNames.has('idx_revisions_standalone_created')).toBe(true);
     expect(indexNames.has('idx_revisions_created_at')).toBe(true);
     expect(indexNames.has('idx_revisions_reverted_target')).toBe(true);
+    expect(indexNames.has('idx_revisions_type_rev_entity')).toBe(true);
+    expect(indexNames.has('idx_media_url_references_dedupe')).toBe(true);
+    expect(indexNames.has('idx_media_url_references_url')).toBe(true);
+
+    // Fresh bootstrap must seed media_url_references_meta with backfill_complete = 1
+    const seededMeta = await db
+      .prepare(
+        'SELECT id, backfilled_revision_id, backfill_complete FROM media_url_references_meta WHERE id = 1'
+      )
+      .first<{ id: number; backfilled_revision_id: number; backfill_complete: number }>();
+    expect(seededMeta).toEqual({
+      id: 1,
+      backfilled_revision_id: 0,
+      backfill_complete: 1,
+    });
 
     // 1. D1UserOnboardingStore succeeds against canonical user_onboarding_state schema
     const onboarding = new D1UserOnboardingStore(db);
@@ -306,5 +327,68 @@ describe('ensureD1SchemaBootstrapped (Miniflare D1)', () => {
     const consumed = await store.consumeMagicLink(tokenHash, '2026-12-05T12:00:00.000Z');
     expect(consumed?.email).toBe('legacy@example.test');
     expect(consumed?.next_path).toBeNull();
+  });
+
+  it('heals pre-0014 databases missing idx_revisions_type_rev_entity on fast-path boot idempotently', async () => {
+    const legacyDb = (await mf.getD1Database('LEGACY_0013_DB')) as unknown as D1Database;
+    for (const sql of CORE_BOOTSTRAP_STATEMENTS) {
+      if (!sql.includes('idx_revisions_type_rev_entity')) {
+        await legacyDb.prepare(sql).run();
+      }
+    }
+
+    const beforeIdx = await legacyDb
+      .prepare(
+        "SELECT name FROM sqlite_master WHERE type = 'index' AND name = 'idx_revisions_type_rev_entity'"
+      )
+      .first<{ name: string }>();
+    expect(beforeIdx).toBeNull();
+
+    const fastBoot = await ensureD1SchemaBootstrapped(legacyDb);
+    expect(fastBoot.bootstrapped).toBe(false);
+    expect(fastBoot.statementsExecuted).toBe(0);
+
+    const afterIdx = await legacyDb
+      .prepare(
+        "SELECT name FROM sqlite_master WHERE type = 'index' AND name = 'idx_revisions_type_rev_entity'"
+      )
+      .first<{ name: string }>();
+    expect(afterIdx?.name).toBe('idx_revisions_type_rev_entity');
+
+    // Second call hits the WeakSet cache as an idempotent no-op
+    expect(await ensureRevisionsTypeRevEntityIndex(legacyDb)).toBe(true);
+  });
+
+  it('heals pre-0015 databases missing media_url_references tables on fast-path boot and leaves backfill_complete = 0 when revisions already exist', async () => {
+    const legacyDb = (await mf.getD1Database('LEGACY_0014_DB')) as unknown as D1Database;
+    for (const sql of CORE_BOOTSTRAP_STATEMENTS) {
+      if (!sql.includes('media_url_references')) {
+        await legacyDb.prepare(sql).run();
+      }
+    }
+    await legacyDb
+      .prepare(
+        `INSERT INTO revisions (
+          entity_type, entity_id, parent_revision_id, action, author_id, author_name,
+          author_type, summary, has_primary_source, change_kind, include_in_digest,
+          before_json, after_json, created_at
+        ) VALUES ('person', 'per_legacy', NULL, 'create', 'steward@archive.example', 'Steward', 'human', 'Existing person', 1, 'addition', 1, NULL, '{}', '2026-12-04T12:00:00Z')`
+      )
+      .run();
+
+    const fastBoot = await ensureD1SchemaBootstrapped(legacyDb);
+    expect(fastBoot.bootstrapped).toBe(false);
+
+    const meta = await legacyDb
+      .prepare(
+        'SELECT id, backfilled_revision_id, backfill_complete FROM media_url_references_meta WHERE id = 1'
+      )
+      .first<{ id: number; backfilled_revision_id: number; backfill_complete: number }>();
+    expect(meta).toEqual({
+      id: 1,
+      backfilled_revision_id: 0,
+      backfill_complete: 0,
+    });
+    expect(await ensureMediaUrlReferencesSchema(legacyDb)).toBe(true);
   });
 });

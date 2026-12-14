@@ -190,7 +190,7 @@
   min-height: var(--control-height-sm);
   max-width: 168px;
   padding: 4px 26px 4px 8px;
-  border: var(--border-width-thin) solid var(--border-decorative);
+  border: var(--border-width-thin) solid var(--border-control);
   border-radius: var(--radius-control);
   background: var(--surface-subtle);
   background-clip: padding-box;
@@ -350,7 +350,7 @@
   display: inline-flex;
   align-items: center;
   gap: 2px;
-  border: var(--border-width-thin) solid var(--border-decorative);
+  border: var(--border-width-thin) solid var(--border-control);
   border-radius: var(--radius-control);
   background: var(--surface-subtle);
   background-clip: padding-box;
@@ -901,7 +901,7 @@
     min-height: var(--control-height-touch);
     font-size: var(--text-base);
     padding: 0 26px 0 10px;
-    border: var(--border-width-thin) solid var(--border-decorative);
+    border: var(--border-width-thin) solid var(--border-control);
     border-radius: var(--radius-control);
     background: var(--surface-canvas);
   }

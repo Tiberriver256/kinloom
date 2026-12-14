@@ -1,6 +1,6 @@
 import type { PluginDatabasePort, PluginSqlMigration } from '@kinloom/core';
 import { z } from 'zod';
-import { BOOK_PUBLISHING_STATE_MIGRATION } from './stateStore.js';
+import { BOOK_PUBLISHING_HASH_CACHE_MIGRATION, BOOK_PUBLISHING_STATE_MIGRATION } from './stateStore.js';
 import { BookPhysicalSpecSchema, type BookPrintJobRecord, BookPrintJobStatusSchema } from './types.js';
 
 export const BOOK_PUBLISHING_DATABASE_NAMESPACE = 'book_publishing';
@@ -33,6 +33,7 @@ export const BOOK_PUBLISHING_PLUGIN_MIGRATIONS: readonly PluginSqlMigration[] = 
     sql: BOOK_PUBLISHING_INITIAL_MIGRATION_SQL,
   },
   BOOK_PUBLISHING_STATE_MIGRATION,
+  BOOK_PUBLISHING_HASH_CACHE_MIGRATION,
 ];
 
 const JobDbRowSchema = z.object({

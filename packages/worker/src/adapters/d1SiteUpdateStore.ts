@@ -64,6 +64,21 @@ interface ReleaseManifestPayload {
     readonly filename?: string;
     readonly sha256?: string;
   };
+  readonly worker_variants?: {
+    readonly standard?: {
+      readonly filename?: string;
+      readonly sha256?: string;
+    };
+    readonly 'dynamic-og'?: {
+      readonly filename?: string;
+      readonly sha256?: string;
+      readonly wasm_module?: {
+        readonly module_name?: string;
+        readonly filename?: string;
+        readonly sha256?: string;
+      };
+    };
+  };
   readonly spa_assets_bundle?: {
     readonly filename?: string;
     readonly sha256?: string;
@@ -169,6 +184,15 @@ export class D1SiteUpdateAdapter implements SiteUpdatePort {
       provenance_url: `${baseDownloadUrl}/kinloom-${cleanTag}.intoto.jsonl`,
       release_url: `https://github.com/${this.releaseRepo}/releases/tag/${cleanTag}`,
       bundle_url: `${baseDownloadUrl}/kinloom-worker-${cleanTag}.mjs`,
+      ...(manifestMeta.dynamicOgSha256 && manifestMeta.dynamicOgWasmSha256
+        ? {
+            dynamic_og_bundle_url: `${baseDownloadUrl}/${manifestMeta.dynamicOgFilename ?? `kinloom-worker-dynamic-og-${cleanTag}.mjs`}`,
+            dynamic_og_sha256: manifestMeta.dynamicOgSha256,
+            dynamic_og_wasm_url: `${baseDownloadUrl}/${manifestMeta.dynamicOgWasmFilename ?? `kinloom-resvg-${cleanTag}.wasm`}`,
+            dynamic_og_wasm_sha256: manifestMeta.dynamicOgWasmSha256,
+            dynamic_og_wasm_module_name: manifestMeta.dynamicOgWasmModuleName ?? 'resvg.wasm',
+          }
+        : {}),
       ...(manifestMeta.spaAssetsSha256
         ? {
             spa_assets_url: `${baseDownloadUrl}/kinloom-spa-assets-${cleanTag}.json`,
@@ -201,11 +225,26 @@ export class D1SiteUpdateAdapter implements SiteUpdatePort {
 
   private async fetchManifestMetadata(manifestUrl: string): Promise<{
     readonly sha256: string | null;
+    readonly dynamicOgFilename: string | null;
+    readonly dynamicOgSha256: string | null;
+    readonly dynamicOgWasmFilename: string | null;
+    readonly dynamicOgWasmSha256: string | null;
+    readonly dynamicOgWasmModuleName: string | null;
     readonly spaAssetsSha256: string | null;
     readonly requiresMigrations: readonly string[];
   }> {
+    const empty = {
+      sha256: null,
+      dynamicOgFilename: null,
+      dynamicOgSha256: null,
+      dynamicOgWasmFilename: null,
+      dynamicOgWasmSha256: null,
+      dynamicOgWasmModuleName: null,
+      spaAssetsSha256: null,
+      requiresMigrations: [] as readonly string[],
+    };
     if (!isAllowedReleaseUrl(manifestUrl, DEFAULT_ALLOWED_RELEASE_ORIGINS)) {
-      return { sha256: null, spaAssetsSha256: null, requiresMigrations: [] };
+      return empty;
     }
     try {
       const fetchFn = this.fetchImpl;
@@ -213,15 +252,40 @@ export class D1SiteUpdateAdapter implements SiteUpdatePort {
         headers: { 'user-agent': 'kinloom-site-updater' },
       });
       if (!res.ok) {
-        return { sha256: null, spaAssetsSha256: null, requiresMigrations: [] };
+        return empty;
       }
       if (res.url && !isAllowedReleaseUrl(res.url, DEFAULT_ALLOWED_RELEASE_ORIGINS)) {
-        return { sha256: null, spaAssetsSha256: null, requiresMigrations: [] };
+        return empty;
       }
       const manifest = (await res.json()) as ReleaseManifestPayload;
-      const rawSha = manifest.worker_bundle?.sha256;
+      const rawSha = manifest.worker_variants?.standard?.sha256 ?? manifest.worker_bundle?.sha256;
       const sha256 =
         typeof rawSha === 'string' && /^[a-f0-9]{64}$/i.test(rawSha) ? rawSha.toLowerCase() : null;
+      const dynamicOgVariant = manifest.worker_variants?.['dynamic-og'];
+      const rawDynamicOgSha = dynamicOgVariant?.sha256;
+      const dynamicOgSha256 =
+        typeof rawDynamicOgSha === 'string' && /^[a-f0-9]{64}$/i.test(rawDynamicOgSha)
+          ? rawDynamicOgSha.toLowerCase()
+          : null;
+      const rawDynamicOgWasmSha = dynamicOgVariant?.wasm_module?.sha256;
+      const dynamicOgWasmSha256 =
+        typeof rawDynamicOgWasmSha === 'string' && /^[a-f0-9]{64}$/i.test(rawDynamicOgWasmSha)
+          ? rawDynamicOgWasmSha.toLowerCase()
+          : null;
+      const dynamicOgFilename =
+        typeof dynamicOgVariant?.filename === 'string' && dynamicOgVariant.filename.trim().length > 0
+          ? dynamicOgVariant.filename.trim()
+          : null;
+      const dynamicOgWasmFilename =
+        typeof dynamicOgVariant?.wasm_module?.filename === 'string' &&
+        dynamicOgVariant.wasm_module.filename.trim().length > 0
+          ? dynamicOgVariant.wasm_module.filename.trim()
+          : null;
+      const dynamicOgWasmModuleName =
+        typeof dynamicOgVariant?.wasm_module?.module_name === 'string' &&
+        dynamicOgVariant.wasm_module.module_name.trim().length > 0
+          ? dynamicOgVariant.wasm_module.module_name.trim()
+          : null;
       const rawSpaSha = manifest.spa_assets_bundle?.sha256;
       const spaAssetsSha256 =
         typeof rawSpaSha === 'string' && /^[a-f0-9]{64}$/i.test(rawSpaSha) ? rawSpaSha.toLowerCase() : null;
@@ -230,9 +294,18 @@ export class D1SiteUpdateAdapter implements SiteUpdatePort {
         : [];
       const currentLevel = await probeD1SchemaMigrationLevel(this.db);
       const pending = currentLevel ? allNames.filter((name) => name > currentLevel) : allNames;
-      return { sha256, spaAssetsSha256, requiresMigrations: pending };
+      return {
+        sha256,
+        dynamicOgFilename,
+        dynamicOgSha256,
+        dynamicOgWasmFilename,
+        dynamicOgWasmSha256,
+        dynamicOgWasmModuleName,
+        spaAssetsSha256,
+        requiresMigrations: pending,
+      };
     } catch {
-      return { sha256: null, spaAssetsSha256: null, requiresMigrations: [] };
+      return empty;
     }
   }
 
@@ -265,16 +338,32 @@ export class D1SiteUpdateAdapter implements SiteUpdatePort {
     }
     const assets = data.assets ?? [];
     const provenanceAsset = assets.find((a) => a.name?.endsWith('.intoto.jsonl'));
-    const bundleAsset = assets.find(
-      (a) => a.name === `kinloom-worker-${data.tag_name}.mjs` || a.name?.endsWith('.mjs')
-    );
+    const bundleAsset =
+      assets.find((a) => a.name === `kinloom-worker-${data.tag_name}.mjs`) ??
+      assets.find((a) => a.name?.endsWith('.mjs') && !a.name.startsWith('kinloom-worker-dynamic-og-'));
     const spaAssetsAsset = assets.find((a) => a.name === `kinloom-spa-assets-${data.tag_name}.json`);
     const migrationsAsset = assets.find((a) => a.name === `kinloom-migrations-${data.tag_name}.json`);
     const manifestAsset = assets.find((a) => a.name === `kinloom-release-manifest-${data.tag_name}.json`);
 
     const manifestMeta = manifestAsset?.browser_download_url
       ? await this.fetchManifestMetadata(manifestAsset.browser_download_url)
-      : { sha256: null, spaAssetsSha256: null, requiresMigrations: [] as readonly string[] };
+      : {
+          sha256: null,
+          dynamicOgFilename: null,
+          dynamicOgSha256: null,
+          dynamicOgWasmFilename: null,
+          dynamicOgWasmSha256: null,
+          dynamicOgWasmModuleName: null,
+          spaAssetsSha256: null,
+          requiresMigrations: [] as readonly string[],
+        };
+
+    const expectedDynamicOgBundleName =
+      manifestMeta.dynamicOgFilename ?? `kinloom-worker-dynamic-og-${data.tag_name}.mjs`;
+    const expectedDynamicOgWasmName =
+      manifestMeta.dynamicOgWasmFilename ?? `kinloom-resvg-${data.tag_name}.wasm`;
+    const dynamicOgBundleAsset = assets.find((a) => a.name === expectedDynamicOgBundleName);
+    const dynamicOgWasmAsset = assets.find((a) => a.name === expectedDynamicOgWasmName);
 
     const release: SiteUpdateReleaseInfo = {
       version,
@@ -287,6 +376,19 @@ export class D1SiteUpdateAdapter implements SiteUpdatePort {
       provenance_url: provenanceAsset?.browser_download_url ?? null,
       release_url: data.html_url ?? null,
       ...(bundleAsset?.browser_download_url ? { bundle_url: bundleAsset.browser_download_url } : {}),
+      ...(manifestMeta.dynamicOgSha256 && manifestMeta.dynamicOgWasmSha256
+        ? {
+            ...(dynamicOgBundleAsset?.browser_download_url
+              ? { dynamic_og_bundle_url: dynamicOgBundleAsset.browser_download_url }
+              : {}),
+            dynamic_og_sha256: manifestMeta.dynamicOgSha256,
+            ...(dynamicOgWasmAsset?.browser_download_url
+              ? { dynamic_og_wasm_url: dynamicOgWasmAsset.browser_download_url }
+              : {}),
+            dynamic_og_wasm_sha256: manifestMeta.dynamicOgWasmSha256,
+            dynamic_og_wasm_module_name: manifestMeta.dynamicOgWasmModuleName ?? 'resvg.wasm',
+          }
+        : {}),
       ...(spaAssetsAsset?.browser_download_url
         ? { spa_assets_url: spaAssetsAsset.browser_download_url }
         : {}),

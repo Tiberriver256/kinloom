@@ -518,6 +518,135 @@ describe('ArchivalMarkdown inline footnote citations and CitationPopover', () =>
       });
     }
   });
+
+  it('bridges keyboard Tab, Shift+Tab, Enter/Space pinning, and Escape/close focus restoration for CitationPopover', () => {
+    const sourcesById = new Map(TEST_SOURCES.map((s) => [s.id, s]));
+    const onInspectSource = vi.fn();
+    const onOpenMedia = vi.fn();
+
+    const { container, unmount } = renderIntoDom(
+      <div>
+        <ArchivalMarkdown
+          markdown="Enumerated in 1880[^src_demo_census_1880] and married in Cedar County.[^src_demo_marriage_1872]"
+          sourcesById={sourcesById}
+          mediaItems={TEST_MEDIA}
+          subjectPersonId="p_harriet"
+          onInspectSource={onInspectSource}
+          onOpenMedia={onOpenMedia}
+          resolveMediaUrl={(m) => `https://archive.example${m.file}`}
+        />
+        <a href="#next-section" data-testid="after-markdown-link">
+          Next section
+        </a>
+      </div>
+    );
+
+    const [fn1, fn2] = [...container.querySelectorAll<HTMLButtonElement>('.archival-footnote-ref')];
+    const firstBtn = must(fn1, 'first footnote button');
+    const secondBtn = must(fn2, 'second footnote button');
+
+    // 1. Focusing inline citation opens preview without stealing focus; pressing Tab moves focus to close button
+    act(() => {
+      firstBtn.focus();
+    });
+    const focusPopover = document.body.querySelector<HTMLElement>('.citation-popover');
+    expect(focusPopover).not.toBeNull();
+    expect(document.activeElement).toBe(firstBtn);
+
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true }));
+    });
+    const closeBtn = focusPopover?.querySelector<HTMLButtonElement>('.citation-popover-close');
+    expect(closeBtn).not.toBeNull();
+    expect(document.activeElement).toBe(closeBtn);
+    expect(document.body.querySelector('.citation-popover')).not.toBeNull();
+
+    // 2. Shift+Tab from first control returns focus to inline trigger
+    act(() => {
+      window.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'Tab', shiftKey: true, bubbles: true, cancelable: true })
+      );
+    });
+    expect(document.activeElement).toBe(firstBtn);
+    expect(document.body.querySelector('.citation-popover')).not.toBeNull();
+
+    // 3. Tab past last control ("Inspect full source") closes popover and moves focus to next control after trigger (fn2)
+    const inspectBtn = focusPopover?.querySelector<HTMLButtonElement>('.citation-popover-inspect-btn');
+    expect(inspectBtn).not.toBeNull();
+    act(() => {
+      inspectBtn!.focus();
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true }));
+    });
+    expect(document.activeElement).toBe(secondBtn);
+    // Focusing secondBtn opens citation 2 preview in focus mode; dismiss with Escape first
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    });
+    expect(document.body.querySelector('.citation-popover')).toBeNull();
+
+    // 4. Activating citation button with Enter pins CitationPopover and moves focus to first focusable control
+    act(() => {
+      firstBtn.focus();
+    });
+    act(() => {
+      firstBtn.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+    });
+    const pinnedByEnter = document.body.querySelector<HTMLElement>('.citation-popover');
+    expect(pinnedByEnter).not.toBeNull();
+    const pinnedCloseBtn = pinnedByEnter?.querySelector<HTMLButtonElement>('.citation-popover-close');
+    expect(document.activeElement).toBe(pinnedCloseBtn);
+
+    // 5. Activating close button closes dialog and restores focus to anchorEl without re-opening
+    act(() => {
+      pinnedCloseBtn!.click();
+    });
+    expect(document.body.querySelector('.citation-popover')).toBeNull();
+    expect(document.activeElement).toBe(firstBtn);
+
+    // 6. Activating citation button with Space pins CitationPopover and moves focus to first focusable control
+    act(() => {
+      firstBtn.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', bubbles: true, cancelable: true }));
+    });
+    const pinnedBySpace = document.body.querySelector<HTMLElement>('.citation-popover');
+    expect(pinnedBySpace).not.toBeNull();
+    expect(document.activeElement).toBe(
+      pinnedBySpace?.querySelector<HTMLButtonElement>('.citation-popover-close')
+    );
+
+    // 7. Pressing Escape inside popover closes dialog and restores focus to anchorEl without re-opening
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    });
+    expect(document.body.querySelector('.citation-popover')).toBeNull();
+    expect(document.activeElement).toBe(firstBtn);
+
+    // 8. Activating media preview or Inspect full source closes popover without restoring focus to trigger
+    act(() => {
+      firstBtn.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+    });
+    const mediaBtn = document.body.querySelector<HTMLButtonElement>('.citation-popover-media-btn')!;
+    act(() => {
+      mediaBtn.focus();
+      mediaBtn.click();
+    });
+    expect(onOpenMedia).toHaveBeenCalledTimes(1);
+    expect(document.body.querySelector('.citation-popover')).toBeNull();
+    expect(document.activeElement).not.toBe(firstBtn);
+
+    act(() => {
+      firstBtn.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+    });
+    const inspectAction = document.body.querySelector<HTMLButtonElement>('.citation-popover-inspect-btn')!;
+    act(() => {
+      inspectAction.focus();
+      inspectAction.click();
+    });
+    expect(onInspectSource).toHaveBeenCalledWith('src_demo_census_1880');
+    expect(document.body.querySelector('.citation-popover')).toBeNull();
+    expect(document.activeElement).not.toBe(firstBtn);
+
+    unmount();
+  });
 });
 
 describe('PersonPage synced footnote Sources (N), lightbox, and SourceInspectorDrawer integration', () => {

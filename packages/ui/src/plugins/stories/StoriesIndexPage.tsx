@@ -156,7 +156,7 @@ export const StoriesIndexPage: React.FC = () => {
                 id={searchInputId}
                 type="search"
                 value={query}
-                aria-label="Search specialty stories"
+                aria-label="Search family stories"
                 placeholder="Search stories by title or person…"
                 className={cx(styles, 'stories-search-input')}
                 onChange={(e) => {
@@ -168,15 +168,15 @@ export const StoriesIndexPage: React.FC = () => {
         </div>
 
         {loading ? (
-          <p className={cx(styles, 'stories-subtitle')}>Loading specialty stories…</p>
+          <p className={cx(styles, 'stories-subtitle')}>Loading family stories…</p>
         ) : filtered.length === 0 ? (
           <ArchivalEmptyState
-            title="No specialty stories found"
+            title="No family stories found"
             description={
               hasQuery
                 ? `No stories match \u201C${query.trim()}\u201D. Try clearing your search or choosing All Formats.`
                 : activeFormat === 'all'
-                  ? 'Publish a documentary, scroll chapter, or journey map with the kinloom stories publish command to display it here.'
+                  ? 'No family stories have been published yet. Published documentaries, scroll chapters, and journey maps will appear here.'
                   : `No ${formatStoryFormatLabel(activeFormat)} stories have been published yet.`
             }
             action={

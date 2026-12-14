@@ -1,6 +1,6 @@
 import type { Person } from '@kinloom/core';
 import type React from 'react';
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
 import { useManagedTimeout } from '../../hooks/useTransientFlag.js';
 import type { TreeSearchCandidate } from '../../lib/archivalTreeModel.js';
 import { cx, joinClasses } from '../../lib/cx.js';
@@ -27,8 +27,18 @@ function useTreeSearchAnnouncement(isOpen: boolean, query: string, candidateCoun
   const { message, announce, clear } = useStatusAnnouncement({
     debounceMs: TREE_SEARCH_ANNOUNCEMENT_DEBOUNCE_MS,
   });
+  const prevStateRef = useRef<{
+    readonly isOpen: boolean;
+    readonly query: string;
+    readonly count: number;
+  }>({ isOpen, query, count: candidateCount });
 
   useEffect(() => {
+    const prev = prevStateRef.current;
+    prevStateRef.current = { isOpen, query, count: candidateCount };
+    if (prev.isOpen === isOpen && prev.query === query && prev.count === candidateCount) {
+      return;
+    }
     const nextMessage = isOpen ? formatTreeSearchStatusMessage(query, candidateCount) : '';
     if (nextMessage) {
       announce(nextMessage);

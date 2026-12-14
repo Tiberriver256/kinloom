@@ -1753,18 +1753,19 @@ describe('Surface 5: Shared StatusAnnouncer adoption & alert separation', () => 
     expect(politeRegion?.textContent).toBe('');
   });
 
-  it('announces debounced empty/count tree search results outside role=listbox and KinshipLoomHeaderBar trace updates', async () => {
+  it('stays silent on initial mount and announces debounced tree search, anchor search, and KinshipLoomHeaderBar updates after interaction', async () => {
     vi.useFakeTimers();
     try {
       const inputRef = createRef<HTMLInputElement>();
       const person = makeSyntheticPerson('p_sidney', 'Sidney Jones', 1862, 1938);
 
+      // Mounting with a pre-populated query must stay silent even after debounce elapses
       const searchMount = await mount(
         <TreePersonSearchDesktop
           inputId="tree-search-in"
           listboxId="tree-search-lb"
           desktopInputRef={inputRef}
-          query="zzz"
+          query="initial"
           showDesktopDropdown={true}
           activeOptionId={undefined}
           candidates={[]}
@@ -1784,11 +1785,41 @@ describe('Surface 5: Shared StatusAnnouncer adoption & alert separation', () => 
       expect(statusRegion?.textContent).toBe('');
 
       await act(async () => {
+        vi.advanceTimersByTime(500);
+      });
+      expect(statusRegion?.textContent).toBe('');
+
+      // Rapid keystrokes coalesce into a single debounced announcement
+      for (const nextQuery of ['z', 'zz', 'zzz']) {
+        await searchMount.rerender(
+          <TreePersonSearchDesktop
+            inputId="tree-search-in"
+            listboxId="tree-search-lb"
+            desktopInputRef={inputRef}
+            query={nextQuery}
+            showDesktopDropdown={true}
+            activeOptionId={undefined}
+            candidates={[]}
+            clampedActiveIdx={-1}
+            onQueryChange={vi.fn()}
+            onDesktopOpenChange={vi.fn()}
+            onKeyDown={vi.fn()}
+            onSetActiveIdx={vi.fn()}
+            onCommitSelection={vi.fn()}
+          />
+        );
+        await act(async () => {
+          vi.advanceTimersByTime(100);
+        });
+        expect(statusRegion?.textContent).toBe('');
+      }
+
+      await act(async () => {
         vi.advanceTimersByTime(250);
       });
       expect(statusRegion?.textContent).toBe('No matching people for “zzz”.');
 
-      // TreeAnchorPickerPopover mounts StatusAnnouncer inside <dialog> and outside role="listbox"
+      // TreeAnchorPickerPopover stays silent on mount even with pre-filled query, then debounces updates
       const anchorInputRef = createRef<HTMLInputElement>();
       const anchorMount = await mount(
         <TreeAnchorPickerPopover
@@ -1797,7 +1828,7 @@ describe('Surface 5: Shared StatusAnnouncer adoption & alert separation', () => 
           listboxId="anchor-lb"
           inputRef={anchorInputRef}
           activeAnchor={null}
-          query="nobody"
+          query="prefilled"
           onQueryChange={vi.fn()}
           onInputKeyDown={vi.fn()}
           activeOptionId={undefined}
@@ -1817,23 +1848,58 @@ describe('Surface 5: Shared StatusAnnouncer adoption & alert separation', () => 
       expect(anchorListbox?.contains(anchorStatus ?? null)).toBe(false);
 
       await act(async () => {
+        vi.advanceTimersByTime(500);
+      });
+      expect(anchorStatus?.textContent).toBe('');
+
+      await anchorMount.rerender(
+        <TreeAnchorPickerPopover
+          popoverId="anchor-pop"
+          inputId="anchor-in"
+          listboxId="anchor-lb"
+          inputRef={anchorInputRef}
+          activeAnchor={null}
+          query="nobody"
+          onQueryChange={vi.fn()}
+          onInputKeyDown={vi.fn()}
+          activeOptionId={undefined}
+          maxGenerations={null}
+          depthOptions={[2, 3]}
+          candidates={[]}
+          clampedActiveIdx={-1}
+          onSetActiveIdx={vi.fn()}
+          onCommitAnchor={vi.fn()}
+          onCommitReset={vi.fn()}
+        />
+      );
+      expect(anchorStatus?.textContent).toBe('');
+
+      await act(async () => {
         vi.advanceTimersByTime(250);
       });
       expect(anchorStatus?.textContent).toBe('No matching people for “nobody”.');
 
-      // KinshipLoomHeaderBar announces active trace person updates
+      // KinshipLoomHeaderBar stays silent on mount even with an initial active trace, and debounces updates
       const loomMount = await mount(
         <KinshipLoomHeaderBar
           minYear={1850}
           maxYear={1950}
           nodeCount={4}
-          activeTracePerson={null}
-          spotlight={null}
+          activeTracePerson={person}
+          spotlight={{
+            focusPersonId: person.id,
+            highlightedPersonIds: new Set([person.id]),
+            ancestorCount: 1,
+            descendantCount: 1,
+          }}
           isCompactViewport={false}
         />
       );
       const loomStatus = loomMount.container.querySelector('[role="status"]');
       expect(loomStatus).toBeTruthy();
+      await act(async () => {
+        vi.advanceTimersByTime(500);
+      });
       expect(loomStatus?.textContent).toBe('');
 
       await loomMount.rerender(
@@ -1851,6 +1917,10 @@ describe('Surface 5: Shared StatusAnnouncer adoption & alert separation', () => 
           isCompactViewport={false}
         />
       );
+      expect(loomStatus?.textContent).toBe('');
+      await act(async () => {
+        vi.advanceTimersByTime(250);
+      });
       expect(loomStatus?.textContent).toContain('Sidney Jones');
       expect(loomStatus?.textContent).toContain('1862–1938');
       expect(loomStatus?.textContent).toContain('2 ancestors, 3 descendants');
@@ -1894,6 +1964,9 @@ describe('Surface 5: Shared StatusAnnouncer adoption & alert separation', () => 
       const personC = makeSyntheticPerson('p_c', 'Zhang Wei', 1910, 1985);
       const baseSelectorProps = {
         selectableCount: 15,
+        filterExpanded: true,
+        filterPanelId: 'kinship-filter-panel',
+        filterInputRef: createRef<HTMLInputElement>(),
         personFilter: '',
         normalizedFilter: '',
         filteredCount: 15,
@@ -1905,13 +1978,42 @@ describe('Surface 5: Shared StatusAnnouncer adoption & alert separation', () => 
         onSyncPair: vi.fn(),
       };
 
+      // Mounting with a pre-filled filter stays silent even after debounce elapses
+      const prefilledSelector = await mount(
+        <KinshipSelectorCard
+          {...baseSelectorProps}
+          personFilter="Sidney"
+          normalizedFilter="sidney"
+          filteredCount={1}
+        />
+      );
+      const prefilledStatus = prefilledSelector.container.querySelector<HTMLDivElement>('[role="status"]');
+      expect(prefilledStatus?.textContent).toBe('');
+      await act(async () => {
+        vi.advanceTimersByTime(500);
+      });
+      expect(prefilledStatus?.textContent).toBe('');
+
       const selector = await mount(<KinshipSelectorCard {...baseSelectorProps} />);
       const selectorStatus = selector.container.querySelector<HTMLDivElement>('[role="status"]');
       expect(selectorStatus).toBeTruthy();
       expect(selectorStatus?.className).toContain('visually-hidden');
       expect(selectorStatus?.textContent).toBe('');
 
-      // Filtering updates debounced status and visual paragraph has no duplicate role="status"
+      // Rapid filter typing coalesces into a single debounced status announcement
+      await selector.rerender(
+        <KinshipSelectorCard
+          {...baseSelectorProps}
+          personFilter="Zh"
+          normalizedFilter="zh"
+          filteredCount={1}
+        />
+      );
+      await act(async () => {
+        vi.advanceTimersByTime(100);
+      });
+      expect(selectorStatus?.textContent).toBe('');
+
       await selector.rerender(
         <KinshipSelectorCard
           {...baseSelectorProps}
@@ -2089,14 +2191,14 @@ describe('Surface 5: Shared StatusAnnouncer adoption & alert separation', () => 
       expect(progressCard?.getAttribute('role')).toBeNull();
       expect(progressCard?.getAttribute('aria-live')).toBeNull();
       expect(progressCard?.querySelector('[role="progressbar"]')).toBeTruthy();
-      expect(statusRegion?.textContent).toBe('Starting book compilation…');
+      expect(statusRegion?.textContent).toBe('Preparing your book…');
 
       // Advance 1-second timer multiple times; live region must remain unchanged
       await act(async () => {
         vi.advanceTimersByTime(3000);
       });
       expect(progressCard?.textContent).toContain('0:03');
-      expect(statusRegion?.textContent).toBe('Starting book compilation…');
+      expect(statusRegion?.textContent).toBe('Preparing your book…');
 
       // Stage transition announces once
       await act(async () => {
@@ -2183,6 +2285,22 @@ describe('Surface 5: Shared StatusAnnouncer adoption & alert separation', () => 
         providerSku: 'SKU-1',
       },
     };
+
+    // Mounting already in production mode must stay silent until a transition happens
+    const preProductionMount = await mount(
+      <BookPublishingOrderFieldset
+        idPrefix="bp-order-prefilled"
+        shippingForm={baseShipping}
+        estimate={mockEstimate}
+        estimating={false}
+        submitting={false}
+        isProductionMode={true}
+        onUpdateShipping={vi.fn()}
+        onEstimate={vi.fn()}
+        onSubmitJob={vi.fn()}
+      />
+    );
+    expect(preProductionMount.container.querySelector('[role="status"]')?.textContent).toBe('');
 
     const orderMount = await mount(
       <BookPublishingOrderFieldset
@@ -2299,6 +2417,23 @@ describe('Surface 5: Shared StatusAnnouncer adoption & alert separation', () => 
       branchId: baseSpec.branchId,
       status: statusResp,
     });
+
+    // Mounting already in private edition mode must stay silent until a transition happens
+    const prePrivateSpecMount = await mount(
+      <BookPublishingSpecFieldset
+        idPrefix="bp-spec-prefilled"
+        status={statusResp}
+        specForm={{ ...baseSpec, edition: 'private' }}
+        livePrepress={livePrepress}
+        compiling={false}
+        compiled={null}
+        isCachedRenderUpToDate={false}
+        archiveContentChanged={false}
+        onUpdateSpec={vi.fn()}
+        onCompile={vi.fn()}
+      />
+    );
+    expect(prePrivateSpecMount.container.querySelector('[role="status"]')?.textContent).toBe('');
 
     const specMount = await mount(
       <BookPublishingSpecFieldset

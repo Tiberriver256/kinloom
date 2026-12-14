@@ -14,7 +14,9 @@ import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { MemoryRouter, useLocation } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { ArchiveDataProvider } from '../../context/ArchiveDataContext.js';
 import { ArchiveProvider } from '../../context/ArchiveProvider.js';
+import { OnboardingProvider, useOnboarding } from '../../context/OnboardingContext.js';
 import { KinloomApp } from '../../KinloomApp.js';
 import { createNarrativeAudioPlugin } from '../../plugins/narrativeAudioPlugin.js';
 import type { KinloomTutorialContext, KinloomUiPlugin } from '../../plugins/types.js';
@@ -180,6 +182,20 @@ function findButtonByText(root: ParentNode, text: string): HTMLButtonElement | u
 const LocationEcho: React.FC = () => {
   const loc = useLocation();
   return <output data-testid="location-echo">{`${loc.pathname}${loc.search}`}</output>;
+};
+
+const OpenNavChapterButton: React.FC = () => {
+  const { openTutorial } = useOnboarding();
+  return (
+    <button
+      type="button"
+      onClick={() => {
+        openTutorial({ chapterId: 'core-navigation-search' });
+      }}
+    >
+      Launch Tutorial
+    </button>
+  );
 };
 
 describe('UI plugin tutorialChapters validation seam and Narrative Audio reference chapter', () => {
@@ -1282,8 +1298,22 @@ describe('Archive Orientation calm copy, deduplicated chrome, and ArrowLeft / Ar
     });
     expect(onSelectChapter).toHaveBeenCalledWith('ch-2');
 
-    // findNextIncompleteChapterId returns null when all following chapters are completed
+    // findNextIncompleteChapterId wraps around to earlier incomplete chapters and returns null when all others are complete
+    const dummyChapter3 = { ...dummyChapter, id: 'ch-3', title: 'Chapter 3' };
     expect(findNextIncompleteChapterId([dummyChapter, dummyChapter2], 'ch-1', new Set(['ch-2']))).toBeNull();
+    expect(
+      findNextIncompleteChapterId([dummyChapter, dummyChapter2, dummyChapter3], 'ch-3', new Set(['ch-2']))
+    ).toBe('ch-1');
+    expect(
+      findNextIncompleteChapterId([dummyChapter, dummyChapter2, dummyChapter3], 'ch-2', new Set(['ch-3']))
+    ).toBe('ch-1');
+    expect(
+      findNextIncompleteChapterId(
+        [dummyChapter, dummyChapter2, dummyChapter3],
+        'ch-2',
+        new Set(['ch-1', 'ch-3'])
+      )
+    ).toBeNull();
 
     // Admin backdrop click closes modal
     const adminSession = {
@@ -1325,5 +1355,243 @@ describe('Archive Orientation calm copy, deduplicated chrome, and ArrowLeft / Ar
     });
     expect(adminMount.container.querySelector('[data-testid="tutorial-modal"]')).toBeNull();
     await adminMount.unmount();
+  });
+
+  it('honors unchecked sign-in checkbox on Close and Try it now, opens Global Search, and hides search CTA outside ArchiveUiProvider', async () => {
+    const serverOnboarding: OnboardingSessionResponse = {
+      ...createDefaultOnboardingSessionResponse(),
+      is_first_login: true,
+      should_auto_open_tutorial_modal: true,
+    };
+
+    const updateSpy = vi.fn(async (_patch: UpdateOnboardingStateRequest) => serverOnboarding);
+    const dataSource: ArchiveDataSource = {
+      loadArchive: async () => ({ bundle: createDemoBundle(false), etag: '"r1"', notModified: false }),
+      loadReadings: async () => null,
+      getOnboardingState: async () => serverOnboarding,
+      updateOnboardingState: updateSpy,
+    };
+
+    const editorSession = {
+      authenticated: true,
+      principal_kind: 'user' as const,
+      email: 'editor@archive.example.test',
+      displayName: 'Archive Editor',
+      role: 'editor' as const,
+    };
+
+    // 1. Uncheck "Don’t show automatically on sign-in" and close -> does not persist dismiss_tutorial_modal
+    const firstMount = await mountComponent(
+      <KinloomApp
+        siteConfig={SITE_CONFIG}
+        dataSource={dataSource}
+        initialBundle={createDemoBundle(false)}
+        session={editorSession}
+        capabilities={{ canEdit: true, hasRevisionHistory: true }}
+        initialEntries={['/']}
+      />
+    );
+    await waitFor(() => firstMount.container.querySelector('[data-testid="tutorial-modal"]') !== null);
+    const checkbox = firstMount.container.querySelector<HTMLInputElement>('input[type="checkbox"]');
+    expect(checkbox?.checked).toBe(true);
+    await act(async () => {
+      checkbox?.click();
+    });
+    expect(checkbox?.checked).toBe(false);
+
+    await act(async () => {
+      findButtonByText(firstMount.container, 'Close')?.click();
+    });
+    expect(firstMount.container.querySelector('[data-testid="tutorial-modal"]')).toBeNull();
+    expect(updateSpy).not.toHaveBeenCalledWith(expect.objectContaining({ dismiss_tutorial_modal: true }));
+
+    // Does not re-open during the same session
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 30));
+    });
+    expect(firstMount.container.querySelector('[data-testid="tutorial-modal"]')).toBeNull();
+    await firstMount.unmount();
+
+    // 2. Remount -> auto-opens again because dismissal was not suppressed; uncheck and trigger Global Search CTA
+    const secondMount = await mountComponent(
+      <KinloomApp
+        siteConfig={SITE_CONFIG}
+        dataSource={dataSource}
+        initialBundle={createDemoBundle(false)}
+        session={editorSession}
+        capabilities={{ canEdit: true, hasRevisionHistory: true }}
+        initialEntries={['/']}
+      />
+    );
+    await waitFor(() => secondMount.container.querySelector('[data-testid="tutorial-modal"]') !== null);
+    const secondCheckbox = secondMount.container.querySelector<HTMLInputElement>('input[type="checkbox"]');
+    expect(secondCheckbox?.checked).toBe(true);
+    await act(async () => {
+      secondCheckbox?.click();
+    });
+    expect(secondCheckbox?.checked).toBe(false);
+
+    // Advance to Step 2 (Global Search)
+    await act(async () => {
+      findButtonByText(secondMount.container, 'Next step')?.click();
+    });
+    const searchCta = findButtonByText(secondMount.container, 'Try it now: Open Global Search');
+    expect(searchCta).toBeTruthy();
+
+    await act(async () => {
+      searchCta?.click();
+    });
+    // Global Search modal lazily mounts and tutorial modal unmounts once Suspense resolves
+    await waitFor(() => secondMount.container.querySelector('[role="combobox"]') !== null);
+    expect(secondMount.container.querySelector('[data-testid="tutorial-modal"]')).toBeNull();
+    expect(secondMount.container.querySelector('[role="combobox"]')).not.toBeNull();
+    expect(updateSpy).not.toHaveBeenCalledWith(expect.objectContaining({ dismiss_tutorial_modal: true }));
+    await secondMount.unmount();
+
+    // 3. Rendering TutorialModal outside ArchiveUiProvider hides the open-search action button safely
+    const noUiProviderMount = await mountComponent(
+      <ArchiveDataProvider
+        siteConfig={SITE_CONFIG}
+        initialBundle={createDemoBundle(false)}
+        session={{ authenticated: false, principal_kind: 'anonymous' }}
+      >
+        <OnboardingProvider>
+          <MemoryRouter initialEntries={['/']}>
+            <OpenNavChapterButton />
+            <TutorialModal />
+          </MemoryRouter>
+        </OnboardingProvider>
+      </ArchiveDataProvider>
+    );
+    await act(async () => {
+      findButtonByText(noUiProviderMount.container, 'Launch Tutorial')?.click();
+    });
+    await waitFor(() => noUiProviderMount.container.querySelector('[data-testid="tutorial-modal"]') !== null);
+    await act(async () => {
+      findButtonByText(noUiProviderMount.container, 'Next step')?.click();
+    });
+    expect(noUiProviderMount.container.textContent).toContain('Find any record with Global Search');
+    expect(findButtonByText(noUiProviderMount.container, 'Try it now: Open Global Search')).toBeUndefined();
+    await noUiProviderMount.unmount();
+  });
+
+  it('wraps around on out-of-order completion, shows Next incomplete chapter, closes on final chapter, and shows Close guide when all complete', async () => {
+    let serverOnboarding: OnboardingSessionResponse = {
+      ...createDefaultOnboardingSessionResponse(),
+      is_first_login: false,
+      should_auto_open_tutorial_modal: false,
+      state: {
+        ...createDefaultOnboardingSessionResponse().state,
+        tutorial_modal_dismissed_at: '2026-11-28T01:00:00.000Z',
+        completed_chapter_ids: ['core-person-dossier', 'core-tree-pedigree'],
+      },
+    };
+
+    const updateSpy = vi.fn(async (patch: UpdateOnboardingStateRequest) => {
+      if (patch.complete_chapter_ids) {
+        serverOnboarding = {
+          ...serverOnboarding,
+          state: {
+            ...serverOnboarding.state,
+            completed_chapter_ids: [
+              ...new Set([...serverOnboarding.state.completed_chapter_ids, ...patch.complete_chapter_ids]),
+            ],
+          },
+        };
+      }
+      return serverOnboarding;
+    });
+
+    const dataSource: ArchiveDataSource = {
+      loadArchive: async () => ({ bundle: createDemoBundle(false), etag: '"r1"', notModified: false }),
+      loadReadings: async () => null,
+      getOnboardingState: async () => serverOnboarding,
+      updateOnboardingState: updateSpy,
+    };
+
+    const viewerSession = {
+      authenticated: true,
+      principal_kind: 'user' as const,
+      email: 'viewer@archive.example.test',
+      displayName: 'Archive Viewer',
+      role: 'viewer' as const,
+    };
+
+    // Start on the last viewer chapter (core-map-timeline); core-navigation-search is earlier and still incomplete
+    const mounted = await mountComponent(
+      <KinloomApp
+        siteConfig={SITE_CONFIG}
+        dataSource={dataSource}
+        initialBundle={createDemoBundle(false)}
+        session={viewerSession}
+        initialEntries={['/?tutorial=core-map-timeline']}
+      />
+    );
+    await waitFor(() => mounted.container.querySelector('[data-testid="tutorial-modal"]') !== null);
+
+    // Go to last step of core-map-timeline and mark complete -> wraps around to core-navigation-search
+    await act(async () => {
+      findButtonByText(mounted.container, 'Next step')?.click();
+    });
+    expect(findButtonByText(mounted.container, 'Mark chapter complete')).toBeTruthy();
+    await act(async () => {
+      findButtonByText(mounted.container, 'Mark chapter complete')?.click();
+    });
+    expect(mounted.container.querySelector('[data-testid="tutorial-modal"]')?.textContent).toContain(
+      'Navigating the Archive & Global Search'
+    );
+
+    // Select an already-completed chapter (core-tree-pedigree) and go to its last step -> shows "Next incomplete chapter"
+    const treeBtn = [...mounted.container.querySelectorAll<HTMLButtonElement>('nav button')].find((btn) =>
+      btn.textContent?.includes('Exploring the Family Tree')
+    );
+    await act(async () => {
+      treeBtn?.click();
+    });
+    await act(async () => {
+      findButtonByText(mounted.container, 'Next step')?.click();
+    });
+    const nextIncompleteBtn = findButtonByText(mounted.container, 'Next incomplete chapter');
+    expect(nextIncompleteBtn).toBeTruthy();
+    updateSpy.mockClear();
+    await act(async () => {
+      nextIncompleteBtn?.click();
+    });
+    expect(updateSpy).not.toHaveBeenCalled();
+    expect(mounted.container.querySelector('[data-testid="tutorial-modal"]')?.textContent).toContain(
+      'Navigating the Archive & Global Search'
+    );
+
+    // Complete the final remaining chapter -> closes the modal
+    await act(async () => {
+      findButtonByText(mounted.container, 'Next step')?.click();
+    });
+    await act(async () => {
+      findButtonByText(mounted.container, 'Mark chapter complete')?.click();
+    });
+    expect(mounted.container.querySelector('[data-testid="tutorial-modal"]')).toBeNull();
+    await mounted.unmount();
+
+    // Reopen when all chapters are complete -> last step shows "Close guide" and closes on click
+    const completedMount = await mountComponent(
+      <KinloomApp
+        siteConfig={SITE_CONFIG}
+        dataSource={dataSource}
+        initialBundle={createDemoBundle(false)}
+        session={viewerSession}
+        initialEntries={['/?tutorial=core-map-timeline']}
+      />
+    );
+    await waitFor(() => completedMount.container.querySelector('[data-testid="tutorial-modal"]') !== null);
+    await act(async () => {
+      findButtonByText(completedMount.container, 'Next step')?.click();
+    });
+    const closeGuideBtn = findButtonByText(completedMount.container, 'Close guide');
+    expect(closeGuideBtn).toBeTruthy();
+    await act(async () => {
+      closeGuideBtn?.click();
+    });
+    expect(completedMount.container.querySelector('[data-testid="tutorial-modal"]')).toBeNull();
+    await completedMount.unmount();
   });
 });

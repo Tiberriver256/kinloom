@@ -1,7 +1,7 @@
 import type { ReadingDocument } from '@kinloom/core';
 import { formatFileSize, formatPublicCitation } from '@kinloom/core';
 import type React from 'react';
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
 import { Link, useInRouterContext } from 'react-router-dom';
 import { cx, joinClasses } from '../../lib/cx.js';
 import { PluginSlot } from '../../plugins/PluginContext.js';
@@ -36,9 +36,12 @@ export const SourceReaderFooter: React.FC<SourceReaderFooterProps> = ({
   const inRouter = useInRouterContext();
   const pdfSizeLabel = formatFileSize(currentDoc.pdf_size_bytes);
   const { message: copyAnnouncement, announce: announceCopy } = useStatusAnnouncement();
+  const prevCopyFeedbackRef = useRef<string>(copyFeedback);
 
   useEffect(() => {
-    if (copyFeedback) {
+    const prevFeedback = prevCopyFeedbackRef.current;
+    prevCopyFeedbackRef.current = copyFeedback;
+    if (copyFeedback && copyFeedback !== prevFeedback) {
       announceCopy(copyFeedback);
     }
   }, [copyFeedback, announceCopy]);
