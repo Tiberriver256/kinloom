@@ -12,6 +12,7 @@ import { useDialogFocusTrap } from '../hooks/useDialogFocusTrap.js';
 import { cx } from '../lib/cx.js';
 import overlayStyles from '../styles/Overlays.module.css';
 import styles from './ArchivalWallPrintModal.module.css';
+import type { CanvasPanDirection } from './CanvasPanControls.js';
 import { WallPrintFooter } from './wallPrint/WallPrintFooter.js';
 import { WallPrintSidebar } from './wallPrint/WallPrintSidebar.js';
 import { WALL_PRINT_ZOOM_STEPS, WallPrintStage } from './wallPrint/WallPrintStage.js';
@@ -39,18 +40,25 @@ export interface ArchivalWallPrintModalProps {
 const EMPTY_BRANCHES: readonly BranchConfig[] = [];
 const PAN_KEY_STEP = 48;
 
-const PAN_DIRECTION_MAP: Record<string, readonly [number, number]> = {
-  ArrowLeft: [-PAN_KEY_STEP, 0],
-  ArrowRight: [PAN_KEY_STEP, 0],
-  ArrowUp: [0, -PAN_KEY_STEP],
-  ArrowDown: [0, PAN_KEY_STEP],
+const PAN_KEY_DIRECTION: Record<string, CanvasPanDirection> = {
+  ArrowLeft: 'left',
+  ArrowRight: 'right',
+  ArrowUp: 'up',
+  ArrowDown: 'down',
+};
+
+const CANVAS_PAN_DELTA: Record<CanvasPanDirection, readonly [number, number]> = {
+  left: [-PAN_KEY_STEP, 0],
+  right: [PAN_KEY_STEP, 0],
+  up: [0, -PAN_KEY_STEP],
+  down: [0, PAN_KEY_STEP],
 };
 
 function clampOffset(value: number, maxOffset: number): number {
   return Math.max(-maxOffset, Math.min(maxOffset, value));
 }
 
-function useWallPrintViewport() {
+function useWallPrintViewport(onResetAnnounce?: () => void) {
   const dragOriginRef = useRef<{
     readonly pointerId: number;
     readonly startX: number;
@@ -68,6 +76,11 @@ function useWallPrintViewport() {
     setPan({ x: 0, y: 0 });
   }, []);
 
+  const handleResetZoom = useCallback((): void => {
+    resetViewport();
+    onResetAnnounce?.();
+  }, [resetViewport, onResetAnnounce]);
+
   const handleZoomOut = useCallback((): void => {
     const next = Math.max(0, zoomIndex - 1);
     setZoomIndex(next);
@@ -79,6 +92,21 @@ function useWallPrintViewport() {
   const handleZoomIn = useCallback((): void => {
     setZoomIndex((prev) => Math.min(WALL_PRINT_ZOOM_STEPS.length - 1, prev + 1));
   }, []);
+
+  const handlePanStep = useCallback(
+    (direction: CanvasPanDirection): void => {
+      if (zoom <= 1) {
+        return;
+      }
+      const [dx, dy] = CANVAS_PAN_DELTA[direction];
+      const maxOffset = 380 * (zoom - 1);
+      setPan((prev) => ({
+        x: clampOffset(prev.x + dx, maxOffset),
+        y: clampOffset(prev.y + dy, maxOffset),
+      }));
+    },
+    [zoom]
+  );
 
   const handleDialogKeyDown = useCallback(
     (e: React.KeyboardEvent<HTMLDialogElement>): void => {
@@ -97,25 +125,21 @@ function useWallPrintViewport() {
       }
       if (e.key === '0') {
         e.preventDefault();
-        resetViewport();
+        handleResetZoom();
         return;
       }
-      const delta = zoom > 1 ? PAN_DIRECTION_MAP[e.key] : undefined;
-      if (delta) {
+      const direction = zoom > 1 ? PAN_KEY_DIRECTION[e.key] : undefined;
+      if (direction) {
         e.preventDefault();
-        const maxOffset = 380 * (zoom - 1);
-        setPan((prev) => ({
-          x: clampOffset(prev.x + delta[0], maxOffset),
-          y: clampOffset(prev.y + delta[1], maxOffset),
-        }));
+        handlePanStep(direction);
       }
     },
-    [zoom, handleZoomIn, handleZoomOut, resetViewport]
+    [zoom, handleZoomIn, handleZoomOut, handleResetZoom, handlePanStep]
   );
 
   const handlePointerDown = useCallback(
     (e: React.PointerEvent<HTMLDivElement>): void => {
-      if (zoom <= 1) {
+      if (zoom <= 1 || (e.target as HTMLElement | null)?.closest('button, [role="group"]')) {
         return;
       }
       e.currentTarget.setPointerCapture?.(e.pointerId);
@@ -159,8 +183,10 @@ function useWallPrintViewport() {
     pan,
     isDragging,
     resetViewport,
+    handleResetZoom,
     handleZoomOut,
     handleZoomIn,
+    handlePanStep,
     handleDialogKeyDown,
     handlePointerDown,
     handlePointerMove,
@@ -188,7 +214,11 @@ export const ArchivalWallPrintModal: React.FC<ArchivalWallPrintModalProps> = ({
   const [exportStatus, setExportStatus] = useState<string>('');
   const [exportingPng, setExportingPng] = useState<boolean>(false);
 
-  const viewport = useWallPrintViewport();
+  const announceViewportReset = useCallback((): void => {
+    setExportStatus('Preview zoom and pan reset.');
+  }, []);
+
+  const viewport = useWallPrintViewport(announceViewportReset);
   const dialogRef = useDialogFocusTrap({ open, onClose, initialFocusRef: closeBtnRef });
 
   const [prevOpen, setPrevOpen] = useState(open);
@@ -399,7 +429,8 @@ export const ArchivalWallPrintModal: React.FC<ArchivalWallPrintModalProps> = ({
             isDragging={viewport.isDragging}
             onZoomOut={viewport.handleZoomOut}
             onZoomIn={viewport.handleZoomIn}
-            onResetZoom={viewport.resetViewport}
+            onResetZoom={viewport.handleResetZoom}
+            onPan={viewport.handlePanStep}
             onPointerDown={viewport.handlePointerDown}
             onPointerMove={viewport.handlePointerMove}
             onPointerEnd={viewport.handlePointerEnd}

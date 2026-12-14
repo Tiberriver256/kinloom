@@ -247,7 +247,7 @@
 .archival-lightbox-ruler {
   position: absolute;
   inset-inline: 0;
-  block-size: 28px;
+  min-block-size: max(28px, var(--control-height-sm));
   transform: translateY(-50%);
   background: color-mix(in srgb, var(--accent-primary) 16%, transparent);
   border-top: 2px solid var(--accent-primary);
@@ -267,6 +267,12 @@
   outline-offset: 2px;
 }
 
+.archival-lightbox-ruler-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
 .archival-lightbox-ruler-handle {
   font-family: var(--font-mono);
   font-size: var(--text-2xs);
@@ -277,6 +283,43 @@
   color: var(--surface-card);
   box-shadow: var(--shadow-card);
   pointer-events: none;
+  white-space: nowrap;
+}
+
+.archival-lightbox-ruler-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-inline-size: var(--control-height-sm);
+  min-block-size: var(--control-height-sm);
+  inline-size: var(--control-height-sm);
+  block-size: var(--control-height-sm);
+  padding: 0;
+  border: 1px solid var(--border-control);
+  border-radius: var(--radius-sm);
+  background: var(--surface-card);
+  color: var(--surface-header);
+  box-shadow: var(--shadow-card);
+  cursor: pointer;
+  touch-action: manipulation;
+  transition:
+    background-color 120ms ease-out,
+    border-color 120ms ease-out,
+    transform 100ms ease-out;
+}
+
+.archival-lightbox-ruler-btn:focus-visible {
+  outline: var(--border-width-emphasis) solid var(--action-focus);
+  outline-offset: 2px;
+}
+
+.archival-lightbox-ruler-btn:active:not(:disabled) {
+  transform: scale(0.96);
+}
+
+.archival-lightbox-ruler-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
 }
 
 /* Stage Prev / Next Nav */
@@ -593,6 +636,11 @@
     background: var(--surface-linen);
   }
 
+  .archival-lightbox-ruler-btn:hover:not(:disabled) {
+    background: var(--surface-linen);
+    border-color: var(--surface-header);
+  }
+
   .archival-lightbox-thumb-btn:hover {
     border-color: var(--border-strong);
   }
@@ -602,6 +650,7 @@
   .archival-lightbox-image,
   .archival-lightbox-btn,
   .archival-lightbox-nav,
+  .archival-lightbox-ruler-btn,
   .archival-lightbox-thumb-btn,
   .archival-lightbox-header,
   .archival-lightbox-footer {
@@ -609,6 +658,7 @@
   }
 
   .archival-lightbox-btn:active:not([aria-disabled="true"]),
+  .archival-lightbox-ruler-btn:active:not(:disabled),
   .archival-lightbox-thumb-btn:active:not(:disabled) {
     transform: none;
   }
@@ -741,12 +791,25 @@
   .archival-lightbox-thumbs {
     gap: 6px;
   }
+
+  .archival-lightbox-ruler {
+    min-block-size: var(--control-height-touch);
+    padding-inline-end: calc(var(--control-height-touch) + 20px);
+  }
+
+  .archival-lightbox-ruler-btn {
+    min-inline-size: var(--control-height-touch);
+    min-block-size: var(--control-height-touch);
+    inline-size: var(--control-height-touch);
+    block-size: var(--control-height-touch);
+  }
 }
 
 @media (forced-colors: active) {
   .archival-lightbox-dialog,
   .archival-lightbox-btn,
   .archival-lightbox-nav,
+  .archival-lightbox-ruler-btn,
   .archival-lightbox-thumb-btn,
   .archival-lightbox-ruler {
     border: 1px solid CanvasText;

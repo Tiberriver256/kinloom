@@ -492,6 +492,7 @@
 }
 
 .wall-print-preview-wrap {
+  position: relative;
   flex: 1 1 auto;
   min-height: 260px;
   overflow: auto;
@@ -501,6 +502,14 @@
   align-items: center;
   justify-content: center;
   background: var(--surface-canvas);
+}
+
+.wall-print-pan-overlay {
+  position: absolute;
+  right: 14px;
+  bottom: 14px;
+  z-index: 5;
+  pointer-events: none;
 }
 
 .wall-print-preview-wrap:focus-visible {
@@ -828,5 +837,25 @@
     padding: 6px 6px;
     text-align: center;
     justify-content: center;
+  }
+}
+
+@media (max-width: 768px) {
+  .wall-print-pan-overlay {
+    right: 10px;
+    bottom: 10px;
+  }
+
+  .wall-print-pan-overlay [role="group"] {
+    display: grid;
+    grid-template-columns: repeat(3, var(--control-height-touch));
+    grid-template-rows: repeat(3, var(--control-height-touch));
+  }
+
+  .wall-print-pan-overlay [role="group"] button:global(.pill-btn) {
+    min-width: var(--control-height-touch);
+    min-height: var(--control-height-touch);
+    width: var(--control-height-touch);
+    height: var(--control-height-touch);
   }
 }
