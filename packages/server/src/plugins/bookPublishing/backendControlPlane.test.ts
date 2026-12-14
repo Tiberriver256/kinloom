@@ -1,4 +1,5 @@
 import {
+  asSha256Hex,
   type BookPublishingBackend,
   evaluateBookBackendChangeCheck,
   parseKinloomConfig,
@@ -6,6 +7,10 @@ import {
 import { describe, expect, it, vi } from 'vitest';
 import { createInMemoryServerPorts } from '../../adapters/inMemory.js';
 import { createKinloomServer } from '../../http/router.js';
+import {
+  MEDIA_CONTENT_SECURITY_POLICY,
+  PDF_MEDIA_CONTENT_SECURITY_POLICY,
+} from '../../http/securityHeaders.js';
 import { getSessionCookieName, signSessionToken } from '../../http/session.js';
 import { InMemorySiteUpdateAdapter } from '../../services/siteUpdateService.js';
 import {
@@ -23,6 +28,7 @@ import {
   InMemoryBookPublishingStateStore,
   SqlBookPublishingStateStore,
 } from '../bookPublishing.js';
+import { createBookBackendControlPlaneRoutes } from './backendControlPlane.js';
 
 const SESSION_SECRET = 'test-book-control-plane-secret-at-least-32-chars!!';
 const CI_TOKEN = 'ci-secret-token-for-book-builds-12345';
@@ -633,7 +639,7 @@ describe('Book Publishing Backend Control Plane & Auto-Sync', () => {
           'content-type': 'application/json',
         },
         body: JSON.stringify({
-          contentHash: 'sha256:privleak123',
+          contentHash: `sha256:${'a'.repeat(64)}`,
           edition: 'private',
           totalPeople: 4,
           totalVolumes: 1,
@@ -696,7 +702,7 @@ describe('Book Publishing Backend Control Plane & Auto-Sync', () => {
           'content-type': 'application/json',
         },
         body: JSON.stringify({
-          contentHash: 'sha256:privok123',
+          contentHash: `sha256:${'b'.repeat(64)}`,
           edition: 'private',
           totalPeople: 4,
           totalVolumes: 1,
@@ -736,7 +742,7 @@ describe('Book Publishing Backend Control Plane & Auto-Sync', () => {
           'content-type': 'application/json',
         },
         body: JSON.stringify({
-          contentHash: 'sha256:privok124',
+          contentHash: `sha256:${'c'.repeat(64)}`,
           edition: 'private',
           totalPeople: 4,
           totalVolumes: 1,
@@ -847,5 +853,537 @@ describe('Book Publishing Backend Control Plane & Auto-Sync', () => {
       })
     );
     expect(dryRunSync.status).toBe(200);
+  });
+
+  it('rejects traversal contentHash, unsafe filenames, disallowed contentType, and format mismatches with HTTP 400', async () => {
+    const siteConfig = makeSiteConfig();
+    const ports = createInMemoryServerPorts(siteConfig);
+    const putSpy = vi.spyOn(ports.mediaStore, 'put');
+    const server = createKinloomServer({
+      siteConfig,
+      mode: 'public',
+      sessionSecret: SESSION_SECRET,
+      ports: {
+        ...ports,
+        plugins: [
+          createBookPublishingServerPlugin({
+            bookBackend: createFakeLiveBackend(),
+            ciPublishToken: CI_TOKEN,
+          }),
+        ],
+      },
+    });
+
+    const validHash = `sha256:${'d'.repeat(64)}`;
+    const validPdfBase64 = Buffer.from('%PDF-1.7\n%Valid\n').toString('base64');
+    const validEpubBase64 = Buffer.from('PK\x03\x04valid-epub').toString('base64');
+
+    const invalidCases: Array<{ label: string; body: Record<string, unknown> }> = [
+      {
+        label: 'canary traversal + html payload',
+        body: {
+          contentHash: 'sha256:../canary',
+          totalPeople: 1,
+          totalVolumes: 1,
+          artifacts: [
+            {
+              artifactId: 'art_canary',
+              format: 'portrait-pdf',
+              kind: 'interior',
+              volumeNumber: 1,
+              totalVolumes: 1,
+              volumeTitle: 'Canary',
+              filename: '../../media/CANARY_MARKER.html',
+              contentType: 'text/html; charset=utf-8',
+              contentBase64: Buffer.from('<div data-canary="CANARY_MARKER">CANARY_MARKER</div>').toString(
+                'base64'
+              ),
+            },
+          ],
+        },
+      },
+      {
+        label: 'traversal contentHash',
+        body: {
+          contentHash: 'sha256:../traversal',
+          totalPeople: 1,
+          totalVolumes: 1,
+          artifacts: [
+            {
+              artifactId: 'art-1',
+              format: 'portrait-pdf',
+              kind: 'interior',
+              volumeNumber: 1,
+              totalVolumes: 1,
+              volumeTitle: 'Vol 1',
+              filename: 'book.pdf',
+              contentType: 'application/pdf',
+              contentBase64: validPdfBase64,
+            },
+          ],
+        },
+      },
+      {
+        label: 'non-hex short contentHash',
+        body: {
+          contentHash: 'sha256:not-a-valid-64-char-hex-hash',
+          totalPeople: 1,
+          totalVolumes: 1,
+          artifacts: [
+            {
+              artifactId: 'art-2',
+              format: 'portrait-pdf',
+              kind: 'interior',
+              volumeNumber: 1,
+              totalVolumes: 1,
+              volumeTitle: 'Vol 1',
+              filename: 'book.pdf',
+              contentType: 'application/pdf',
+              contentBase64: validPdfBase64,
+            },
+          ],
+        },
+      },
+      {
+        label: 'traversal filename with slash',
+        body: {
+          contentHash: validHash,
+          totalPeople: 1,
+          totalVolumes: 1,
+          artifacts: [
+            {
+              artifactId: 'art-3',
+              format: 'portrait-pdf',
+              kind: 'interior',
+              volumeNumber: 1,
+              totalVolumes: 1,
+              volumeTitle: 'Vol 1',
+              filename: '../../escape.pdf',
+              contentType: 'application/pdf',
+              contentBase64: validPdfBase64,
+            },
+          ],
+        },
+      },
+      {
+        label: 'filename containing double-dot segment',
+        body: {
+          contentHash: validHash,
+          totalPeople: 1,
+          totalVolumes: 1,
+          artifacts: [
+            {
+              artifactId: 'art-4',
+              format: 'portrait-pdf',
+              kind: 'interior',
+              volumeNumber: 1,
+              totalVolumes: 1,
+              volumeTitle: 'Vol 1',
+              filename: 'book..v1.pdf',
+              contentType: 'application/pdf',
+              contentBase64: validPdfBase64,
+            },
+          ],
+        },
+      },
+      {
+        label: 'filename containing quotes',
+        body: {
+          contentHash: validHash,
+          totalPeople: 1,
+          totalVolumes: 1,
+          artifacts: [
+            {
+              artifactId: 'art-5',
+              format: 'portrait-pdf',
+              kind: 'interior',
+              volumeNumber: 1,
+              totalVolumes: 1,
+              volumeTitle: 'Vol 1',
+              filename: 'book";filename="evil.pdf',
+              contentType: 'application/pdf',
+              contentBase64: validPdfBase64,
+            },
+          ],
+        },
+      },
+      {
+        label: 'disallowed text/html contentType',
+        body: {
+          contentHash: validHash,
+          totalPeople: 1,
+          totalVolumes: 1,
+          artifacts: [
+            {
+              artifactId: 'art-6',
+              format: 'portrait-pdf',
+              kind: 'interior',
+              volumeNumber: 1,
+              totalVolumes: 1,
+              volumeTitle: 'Vol 1',
+              filename: 'book.pdf',
+              contentType: 'text/html',
+              contentBase64: validPdfBase64,
+            },
+          ],
+        },
+      },
+      {
+        label: 'pdf format with epub filename and contentType',
+        body: {
+          contentHash: validHash,
+          totalPeople: 1,
+          totalVolumes: 1,
+          artifacts: [
+            {
+              artifactId: 'art-7',
+              format: 'portrait-pdf',
+              kind: 'interior',
+              volumeNumber: 1,
+              totalVolumes: 1,
+              volumeTitle: 'Vol 1',
+              filename: 'book.epub',
+              contentType: 'application/epub+zip',
+              contentBase64: validEpubBase64,
+            },
+          ],
+        },
+      },
+      {
+        label: 'epub format with pdf filename and contentType',
+        body: {
+          contentHash: validHash,
+          totalPeople: 1,
+          totalVolumes: 1,
+          artifacts: [
+            {
+              artifactId: 'art-8',
+              format: 'epub',
+              kind: 'epub',
+              volumeNumber: 1,
+              totalVolumes: 1,
+              volumeTitle: 'Vol 1',
+              filename: 'book.pdf',
+              contentType: 'application/pdf',
+              contentBase64: validPdfBase64,
+            },
+          ],
+        },
+      },
+    ];
+
+    for (const testCase of invalidCases) {
+      const res = await server.fetch(
+        new Request(`https://archive.example${BOOK_PUBLISHING_ARTIFACTS_PUBLISH_ROUTE}`, {
+          method: 'POST',
+          headers: {
+            authorization: `Bearer ${CI_TOKEN}`,
+            'content-type': 'application/json',
+          },
+          body: JSON.stringify(testCase.body),
+        })
+      );
+      expect(res.status, `Expected 400 for ${testCase.label}`).toBe(400);
+    }
+
+    expect(putSpy).not.toHaveBeenCalled();
+  });
+
+  it('serves valid PDF and EPUB downloads with allowlisted Content-Type, sanitized Content-Disposition, and restrictive CSP even for legacy manifests', async () => {
+    const siteConfig = makeSiteConfig();
+    const ports = createInMemoryServerPorts(siteConfig);
+    const stateStore = new InMemoryBookPublishingStateStore();
+    const backend = createFakeLiveBackend();
+    const server = createKinloomServer({
+      siteConfig,
+      mode: 'public',
+      sessionSecret: SESSION_SECRET,
+      ports: {
+        ...ports,
+        plugins: [
+          {
+            id: 'book-publishing-control-plane-test',
+            name: 'Book Publishing Control Plane Test',
+            version: '0.142.0',
+            routes: createBookBackendControlPlaneRoutes({
+              pluginVersion: '0.142.0',
+              loadArchiveBundle: async () => {
+                throw new Error('loadArchiveBundle should not be called in download test');
+              },
+              resolveBackend: async () => backend,
+              resolveStateStore: () => stateStore,
+              resolveCiPublishToken: async () => CI_TOKEN,
+            }),
+          },
+        ],
+      },
+    });
+
+    const validHash = `sha256:${'e'.repeat(64)}`;
+    const publishRes = await server.fetch(
+      new Request(`https://archive.example${BOOK_PUBLISHING_ARTIFACTS_PUBLISH_ROUTE}`, {
+        method: 'POST',
+        headers: {
+          authorization: `Bearer ${CI_TOKEN}`,
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify({
+          contentHash: validHash,
+          totalPeople: 2,
+          totalVolumes: 1,
+          artifacts: [
+            {
+              artifactId: 'vol-1-pdf',
+              format: 'portrait-pdf',
+              kind: 'interior',
+              volumeNumber: 1,
+              totalVolumes: 1,
+              volumeTitle: 'Volume I',
+              filename: 'alder-vol-1.pdf',
+              contentType: 'application/pdf',
+              contentBase64: Buffer.from('%PDF-1.7\n%TestPdf\n').toString('base64'),
+            },
+            {
+              artifactId: 'vol-1-epub',
+              format: 'epub',
+              kind: 'epub',
+              volumeNumber: 1,
+              totalVolumes: 1,
+              volumeTitle: 'Volume I EPUB',
+              filename: 'alder-vol-1.epub',
+              contentType: 'application/epub+zip',
+              contentBase64: Buffer.from('PK\x03\x04test-epub').toString('base64'),
+            },
+          ],
+        }),
+      })
+    );
+    expect(publishRes.status).toBe(201);
+
+    const pdfDownload = await server.fetch(
+      new Request(`https://archive.example${BOOK_PUBLISHING_PREBUILT_DOWNLOAD_ROUTE}/vol-1-pdf`)
+    );
+    expect(pdfDownload.status).toBe(200);
+    expect(pdfDownload.headers.get('content-type')).toBe('application/pdf');
+    expect(pdfDownload.headers.get('content-disposition')).toBe('inline; filename="alder-vol-1.pdf"');
+    expect(pdfDownload.headers.get('content-security-policy')).toBe(PDF_MEDIA_CONTENT_SECURITY_POLICY);
+
+    const epubDownload = await server.fetch(
+      new Request(`https://archive.example${BOOK_PUBLISHING_PREBUILT_DOWNLOAD_ROUTE}/vol-1-epub`)
+    );
+    expect(epubDownload.status).toBe(200);
+    expect(epubDownload.headers.get('content-type')).toBe('application/epub+zip');
+    expect(epubDownload.headers.get('content-disposition')).toBe('attachment; filename="alder-vol-1.epub"');
+    expect(epubDownload.headers.get('content-security-policy')).toBe(MEDIA_CONTENT_SECURITY_POLICY);
+
+    // Legacy stored manifest with malicious contentType and unsafe filename must still be hardened on read
+    const legacyPdfKey = 'books/eeeeeeeeeeeeeeee/legacy-pdf.pdf';
+    const legacyEpubKey = 'books/eeeeeeeeeeeeeeee/legacy-epub.epub';
+    await ports.mediaStore.put({
+      key: legacyPdfKey,
+      body: new TextEncoder().encode('%PDF-1.7\n%Legacy').buffer,
+      contentType: 'text/html; charset=utf-8',
+      sha256: asSha256Hex('a'.repeat(64)),
+    });
+    await ports.mediaStore.put({
+      key: legacyEpubKey,
+      body: new TextEncoder().encode('PK\x03\x04legacy-epub').buffer,
+      contentType: 'text/html; charset=utf-8',
+      sha256: asSha256Hex('b'.repeat(64)),
+    });
+    await stateStore.saveState({
+      publishedContentHash: validHash,
+      publishedEngineVersion: '2.0.0',
+      lastBuildStatus: 'succeeded',
+      lastBuildAt: ports.clock.nowIso(),
+      updatedAt: ports.clock.nowIso(),
+      manifest: {
+        contentHash: validHash,
+        engineVersion: '2.0.0',
+        irSchemaVersion: '2.0.0',
+        publishedAt: ports.clock.nowIso(),
+        publishedBy: 'legacy-ci',
+        backendKind: 'github-actions',
+        totalPeople: 1,
+        totalVolumes: 1,
+        artifacts: [
+          {
+            artifactId: 'legacy-pdf',
+            format: 'portrait-pdf',
+            kind: 'interior',
+            volumeNumber: 1,
+            totalVolumes: 1,
+            volumeTitle: 'Legacy PDF',
+            filename: '../../media/evil"; filename="pwn.html',
+            contentType: 'text/html; charset=utf-8',
+            byteLength: 16,
+            sha256: `sha256:${'a'.repeat(64)}`,
+            r2Key: legacyPdfKey,
+          },
+          {
+            artifactId: 'legacy-epub',
+            format: 'epub',
+            kind: 'epub',
+            volumeNumber: 1,
+            totalVolumes: 1,
+            volumeTitle: 'Legacy EPUB',
+            filename: '..\\..\\../',
+            contentType: 'text/html; charset=utf-8',
+            byteLength: 16,
+            sha256: `sha256:${'b'.repeat(64)}`,
+            r2Key: legacyEpubKey,
+          },
+        ],
+      },
+    });
+
+    const legacyPdfRes = await server.fetch(
+      new Request(`https://archive.example${BOOK_PUBLISHING_PREBUILT_DOWNLOAD_ROUTE}/legacy-pdf`)
+    );
+    expect(legacyPdfRes.status).toBe(200);
+    expect(legacyPdfRes.headers.get('content-type')).toBe('application/pdf');
+    expect(legacyPdfRes.headers.get('content-disposition')).toBe(
+      'inline; filename="evil-filename-pwn-html.pdf"'
+    );
+    expect(legacyPdfRes.headers.get('content-security-policy')).toBe(PDF_MEDIA_CONTENT_SECURITY_POLICY);
+
+    const legacyEpubRes = await server.fetch(
+      new Request(`https://archive.example${BOOK_PUBLISHING_PREBUILT_DOWNLOAD_ROUTE}/legacy-epub`)
+    );
+    expect(legacyEpubRes.status).toBe(200);
+    expect(legacyEpubRes.headers.get('content-type')).toBe('application/epub+zip');
+    expect(legacyEpubRes.headers.get('content-disposition')).toBe('attachment; filename="book.epub"');
+    expect(legacyEpubRes.headers.get('content-security-policy')).toBe(MEDIA_CONTENT_SECURITY_POLICY);
+  });
+
+  it('enforces CSRF Origin checks on cookie-authenticated /artifacts/publish while allowing CI bearer uploads without Origin', async () => {
+    const siteConfig = makeSiteConfig();
+    const ports = createInMemoryServerPorts(siteConfig);
+    const server = createKinloomServer({
+      siteConfig,
+      mode: 'private',
+      sessionSecret: SESSION_SECRET,
+      ports: {
+        ...ports,
+        plugins: [
+          createBookPublishingServerPlugin({
+            bookBackend: createFakeLiveBackend(),
+            ciPublishToken: CI_TOKEN,
+          }),
+        ],
+      },
+    });
+
+    await ports.repository.upsertUser({
+      email: 'admin@example.com',
+      role: 'admin',
+      display_name: 'Site Admin',
+      added_by: 'system',
+      added_at: ports.clock.nowIso(),
+      last_login_at: null,
+    });
+    const adminCookie = await makeSessionCookie('admin@example.com', 'admin', ports.clock);
+
+    const makePayload = (contentHash: string, filename: string) => ({
+      contentHash,
+      edition: 'private' as const,
+      totalPeople: 4,
+      totalVolumes: 1,
+      publishedBy: 'admin-ui',
+      artifacts: [
+        {
+          artifactId: 'vol-1-portrait',
+          format: 'portrait-pdf',
+          kind: 'interior',
+          volumeNumber: 1,
+          totalVolumes: 1,
+          volumeTitle: 'Volume I',
+          filename,
+          contentType: 'application/pdf',
+          pageCount: 12,
+          contentBase64: btoa('%PDF-1.7\n%CsrfTestBook\n'),
+        },
+      ],
+    });
+
+    const mismatchedPayload = makePayload(
+      `sha256:${'a'.repeat(16)}${'1'.repeat(48)}`,
+      'blocked-mismatch.pdf'
+    );
+    const mismatchedRes = await server.fetch(
+      new Request(`https://archive.example${BOOK_PUBLISHING_ARTIFACTS_PUBLISH_ROUTE}`, {
+        method: 'POST',
+        headers: {
+          cookie: adminCookie,
+          origin: 'https://untrusted.example',
+          'content-type': 'text/plain',
+        },
+        body: JSON.stringify(mismatchedPayload),
+      })
+    );
+    expect(mismatchedRes.status).toBe(403);
+    expect(((await mismatchedRes.json()) as { error: { code: string } }).error.code).toBe(
+      'CSRF_ORIGIN_MISMATCH'
+    );
+    expect(await ports.mediaStore.get('books/aaaaaaaaaaaaaaaa/blocked-mismatch.pdf')).toBeNull();
+
+    const missingOriginPayload = makePayload(
+      `sha256:${'b'.repeat(16)}${'2'.repeat(48)}`,
+      'blocked-missing.pdf'
+    );
+    const missingOriginRes = await server.fetch(
+      new Request(`https://archive.example${BOOK_PUBLISHING_ARTIFACTS_PUBLISH_ROUTE}`, {
+        method: 'POST',
+        headers: {
+          cookie: adminCookie,
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify(missingOriginPayload),
+      })
+    );
+    expect(missingOriginRes.status).toBe(403);
+    expect(((await missingOriginRes.json()) as { error: { code: string } }).error.code).toBe(
+      'CSRF_ORIGIN_MISMATCH'
+    );
+    expect(await ports.mediaStore.get('books/bbbbbbbbbbbbbbbb/blocked-missing.pdf')).toBeNull();
+
+    const prebuiltBefore = await server.fetch(
+      new Request(`https://archive.example${BOOK_PUBLISHING_PREBUILT_ROUTE}`, {
+        headers: { cookie: adminCookie },
+      })
+    );
+    expect(prebuiltBefore.status).toBe(200);
+    expect(((await prebuiltBefore.json()) as { manifest: unknown }).manifest).toBeNull();
+
+    const sameOriginPayload = makePayload(`sha256:${'c'.repeat(16)}${'3'.repeat(48)}`, 'allowed-admin.pdf');
+    const sameOriginRes = await server.fetch(
+      new Request(`https://archive.example${BOOK_PUBLISHING_ARTIFACTS_PUBLISH_ROUTE}`, {
+        method: 'POST',
+        headers: {
+          cookie: adminCookie,
+          origin: 'https://archive.example',
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify(sameOriginPayload),
+      })
+    );
+    expect(sameOriginRes.status).toBe(201);
+    expect(await ports.mediaStore.get('books/cccccccccccccccc/allowed-admin.pdf')).not.toBeNull();
+
+    const ciPayload = makePayload(`sha256:${'d'.repeat(16)}${'4'.repeat(48)}`, 'allowed-ci.pdf');
+    const ciRes = await server.fetch(
+      new Request(`https://archive.example${BOOK_PUBLISHING_ARTIFACTS_PUBLISH_ROUTE}`, {
+        method: 'POST',
+        headers: {
+          authorization: `Bearer ${CI_TOKEN}`,
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify(ciPayload),
+      })
+    );
+    expect(ciRes.status).toBe(201);
+    const ciJson = (await ciRes.json()) as { manifest: { edition?: string } };
+    expect(ciJson.manifest.edition).toBe('private');
+    expect(await ports.mediaStore.get('books/dddddddddddddddd/allowed-ci.pdf')).not.toBeNull();
   });
 });
