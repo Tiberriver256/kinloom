@@ -614,8 +614,15 @@ describe('Direct onboarding hooks, narrative audio controls, admin checklist con
 
     // Reopening from Guide menu on /admin?tab=updates shows, scrolls to, and focuses #onboarding-checklist
     const scrollIntoViewSpy = vi.fn();
-    const originalScrollIntoView = HTMLElement.prototype.scrollIntoView;
-    HTMLElement.prototype.scrollIntoView = scrollIntoViewSpy;
+    const originalScrollIntoViewDescriptor = Object.getOwnPropertyDescriptor(
+      Element.prototype,
+      'scrollIntoView'
+    );
+    Object.defineProperty(Element.prototype, 'scrollIntoView', {
+      configurable: true,
+      writable: true,
+      value: scrollIntoViewSpy,
+    });
     try {
       const guideBtn = [...container.querySelectorAll('button')].find(
         (b) => b.textContent?.trim() === 'Guide'
@@ -637,7 +644,11 @@ describe('Direct onboarding hooks, narrative audio controls, admin checklist con
       expect(scrollIntoViewSpy).toHaveBeenCalled();
       expect(document.activeElement).toBe(reopened);
     } finally {
-      HTMLElement.prototype.scrollIntoView = originalScrollIntoView;
+      if (originalScrollIntoViewDescriptor) {
+        Object.defineProperty(Element.prototype, 'scrollIntoView', originalScrollIntoViewDescriptor);
+      } else {
+        Reflect.deleteProperty(Element.prototype, 'scrollIntoView');
+      }
     }
   });
 
