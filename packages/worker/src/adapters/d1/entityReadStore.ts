@@ -91,19 +91,23 @@ function addMediaPayloadUrls(target: Set<string>, payload: Record<string, unknow
 }
 
 const HEAD_REV_SQL = 'SELECT COALESCE(MAX(revision_id), 0) AS head_revision_id FROM revisions';
-const LIVING_DELTA_SQL = `SELECT r.entity_id AS entity_id,
-        e.entity_id AS active_entity_id,
-        e.deleted_at AS deleted_at,
-        json_extract(e.data_json, '$.is_living') AS is_living,
-        json_extract(e.data_json, '$.birth_edtf') AS birth_edtf,
-        json_extract(e.data_json, '$.death_edtf') AS death_edtf
-   FROM (
-     SELECT DISTINCT entity_id
-       FROM revisions
-      WHERE revision_id > ? AND entity_type = 'person'
-   ) AS r
-   LEFT JOIN entities AS e
-     ON e.entity_type = 'person' AND e.entity_id = r.entity_id`;
+const LIVING_DELTA_SQL = `WITH delta_revs AS MATERIALIZED (
+  SELECT entity_id
+    FROM revisions
+   WHERE entity_type = 'person' AND revision_id > ?
+)
+SELECT r.entity_id AS entity_id,
+       e.entity_id AS active_entity_id,
+       e.deleted_at AS deleted_at,
+       json_extract(e.data_json, '$.is_living') AS is_living,
+       json_extract(e.data_json, '$.birth_edtf') AS birth_edtf,
+       json_extract(e.data_json, '$.death_edtf') AS death_edtf
+  FROM (
+    SELECT DISTINCT entity_id
+      FROM delta_revs
+  ) AS r
+  LEFT JOIN entities AS e
+    ON e.entity_type = 'person' AND e.entity_id = r.entity_id`;
 const LIVING_FULL_SQL = `SELECT entity_id,
         json_extract(data_json, '$.is_living') AS is_living,
         json_extract(data_json, '$.birth_edtf') AS birth_edtf,
@@ -413,10 +417,15 @@ export class D1EntityReadStore implements EntityReadStore, RevisionLogStore {
       `SELECT entity_type, entity_id, slug, data_json, current_revision_id,
                 has_primary_source, deleted_at, updated_at
          FROM entities
-         WHERE entity_type = ? AND deleted_at IS NULL AND (slug = ? OR entity_id = ?)
+         WHERE entity_type = ? AND slug = ? AND deleted_at IS NULL
+       UNION ALL
+       SELECT entity_type, entity_id, slug, data_json, current_revision_id,
+                has_primary_source, deleted_at, updated_at
+         FROM entities
+         WHERE entity_type = ? AND entity_id = ? AND deleted_at IS NULL
          LIMIT 1`
     )
-      .bind(entityType, slugOrId, slugOrId)
+      .bind(entityType, slugOrId, entityType, slugOrId)
       .first<unknown>();
     return rawRow !== null ? mapEntityRow(parseDbEntityRow(rawRow)) : null;
   }

@@ -11,6 +11,7 @@ import {
   ensureD1SchemaBootstrapped,
   ensureMagicLinksNextPathColumn,
   ensureRevisionsChangesetColumns,
+  ensureRevisionsTypeRevEntityIndex,
 } from './autoBootstrap.js';
 import { D1EntityReadStore } from './entityReadStore.js';
 import { ensureSiteUpdateCheckpointsWorkerVersionColumn } from './runtimeConfigStore.js';
@@ -25,6 +26,7 @@ describe('ensureD1SchemaBootstrapped (Miniflare D1)', () => {
       LEGACY_0009_DB: 'test-auto-bootstrap-legacy-0009',
       LEGACY_0010_DB: 'test-auto-bootstrap-legacy-0010',
       LEGACY_0011_DB: 'test-auto-bootstrap-legacy-0011',
+      LEGACY_0013_DB: 'test-auto-bootstrap-legacy-0013',
       LEGACY_MAGIC_FALLBACK_DB: 'test-auto-bootstrap-legacy-magic-fallback',
       PARITY_DB: 'test-auto-bootstrap-schema-parity',
     },
@@ -76,6 +78,7 @@ describe('ensureD1SchemaBootstrapped (Miniflare D1)', () => {
     expect(indexNames.has('idx_revisions_standalone_created')).toBe(true);
     expect(indexNames.has('idx_revisions_created_at')).toBe(true);
     expect(indexNames.has('idx_revisions_reverted_target')).toBe(true);
+    expect(indexNames.has('idx_revisions_type_rev_entity')).toBe(true);
 
     // 1. D1UserOnboardingStore succeeds against canonical user_onboarding_state schema
     const onboarding = new D1UserOnboardingStore(db);
@@ -306,5 +309,35 @@ describe('ensureD1SchemaBootstrapped (Miniflare D1)', () => {
     const consumed = await store.consumeMagicLink(tokenHash, '2026-12-05T12:00:00.000Z');
     expect(consumed?.email).toBe('legacy@example.test');
     expect(consumed?.next_path).toBeNull();
+  });
+
+  it('heals pre-0014 databases missing idx_revisions_type_rev_entity on fast-path boot idempotently', async () => {
+    const legacyDb = (await mf.getD1Database('LEGACY_0013_DB')) as unknown as D1Database;
+    for (const sql of CORE_BOOTSTRAP_STATEMENTS) {
+      if (!sql.includes('idx_revisions_type_rev_entity')) {
+        await legacyDb.prepare(sql).run();
+      }
+    }
+
+    const beforeIdx = await legacyDb
+      .prepare(
+        "SELECT name FROM sqlite_master WHERE type = 'index' AND name = 'idx_revisions_type_rev_entity'"
+      )
+      .first<{ name: string }>();
+    expect(beforeIdx).toBeNull();
+
+    const fastBoot = await ensureD1SchemaBootstrapped(legacyDb);
+    expect(fastBoot.bootstrapped).toBe(false);
+    expect(fastBoot.statementsExecuted).toBe(0);
+
+    const afterIdx = await legacyDb
+      .prepare(
+        "SELECT name FROM sqlite_master WHERE type = 'index' AND name = 'idx_revisions_type_rev_entity'"
+      )
+      .first<{ name: string }>();
+    expect(afterIdx?.name).toBe('idx_revisions_type_rev_entity');
+
+    // Second call hits the WeakSet cache as an idempotent no-op
+    expect(await ensureRevisionsTypeRevEntityIndex(legacyDb)).toBe(true);
   });
 });

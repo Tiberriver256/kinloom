@@ -11,7 +11,7 @@ const verifiedMagicLinksNextPathColumnDbs = new WeakSet<D1Database>();
 /**
  * Idempotent core D1 schema statements for zero-config first-boot provisioning
  * (used by 1-click "Deploy to Cloudflare" deployments before manual `kinloom migrate`).
- * Mirrors canonical migrations `0001_initial.sql` through `0012_magic_link_next_path.sql`.
+ * Mirrors canonical migrations `0001_initial.sql` through `0014_revisions_type_rev_index.sql`.
  */
 export const CORE_BOOTSTRAP_STATEMENTS: readonly string[] = [
   // 0001_initial.sql — core tables (+ 0011_revision_batches.sql additive columns on revisions)
@@ -308,6 +308,9 @@ export const CORE_BOOTSTRAP_STATEMENTS: readonly string[] = [
   `CREATE INDEX IF NOT EXISTS idx_revisions_reverted_target
     ON revisions (reverted_revision_id)
     WHERE reverted_revision_id IS NOT NULL`,
+  // 0014_revisions_type_rev_index.sql
+  `CREATE INDEX IF NOT EXISTS idx_revisions_type_rev_entity
+    ON revisions (entity_type, revision_id, entity_id)`,
 ];
 
 export interface AutoBootstrapResult {
@@ -418,6 +421,7 @@ export async function ensureD1SchemaBootstrapped(db: D1Database): Promise<AutoBo
     await ensureRevisionsChangesetColumns(db);
     await ensureMagicLinksNextPathColumn(db);
     await ensureUsersCalendarTokenNonceColumn(db);
+    await ensureRevisionsTypeRevEntityIndex(db);
     return { bootstrapped: false, statementsExecuted: 0 };
   }
 
@@ -429,10 +433,46 @@ export async function ensureD1SchemaBootstrapped(db: D1Database): Promise<AutoBo
   await ensureRevisionsChangesetColumns(db);
   await ensureMagicLinksNextPathColumn(db);
   await ensureUsersCalendarTokenNonceColumn(db);
+  await ensureRevisionsTypeRevEntityIndex(db);
   return { bootstrapped: true, statementsExecuted: CORE_BOOTSTRAP_STATEMENTS.length };
 }
 
 const verifiedUsersCalendarTokenNonceColumnDbs = new WeakSet<D1Database>();
+const verifiedRevisionsTypeRevEntityIndexDbs = new WeakSet<D1Database>();
+
+/**
+ * Idempotently ensures the covering `idx_revisions_type_rev_entity` index exists on `revisions`
+ * for sites upgrading from pre-`0014_revisions_type_rev_index.sql` schemas.
+ */
+export async function ensureRevisionsTypeRevEntityIndex(db: D1Database): Promise<boolean> {
+  if (verifiedRevisionsTypeRevEntityIndexDbs.has(db)) {
+    return true;
+  }
+  try {
+    const info = await db
+      .prepare(
+        "SELECT type, name FROM sqlite_master WHERE (type = 'table' AND name = 'revisions') OR (type = 'index' AND name = 'idx_revisions_type_rev_entity')"
+      )
+      .all<{ type?: unknown; name?: unknown }>();
+    const rows = Array.isArray(info.results) ? info.results : [];
+    const hasRevisionsTable = rows.some((row) => row.type === 'table' && row.name === 'revisions');
+    if (!hasRevisionsTable) {
+      return false;
+    }
+    const hasIndex = rows.some((row) => row.type === 'index' && row.name === 'idx_revisions_type_rev_entity');
+    if (!hasIndex) {
+      await db
+        .prepare(
+          'CREATE INDEX IF NOT EXISTS idx_revisions_type_rev_entity ON revisions (entity_type, revision_id, entity_id)'
+        )
+        .run();
+    }
+    verifiedRevisionsTypeRevEntityIndexDbs.add(db);
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 /**
  * Idempotently ensures additive `calendar_token_nonce` column exists on `users`
