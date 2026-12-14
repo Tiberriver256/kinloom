@@ -658,10 +658,16 @@ describe('SharePageButton static-archive visibility across all nine discovery vi
     placeView.unmount();
   });
 
-  it('renders SharePageButton on KinshipPage, RecipeDetailPage, MapPage, TimePage, and EvidencePage', async () => {
+  it('renders SharePageButton on RecipeDetailPage, MapPage, TimePage, and EvidencePage, and uses top-bar share on KinshipPage', async () => {
     const kinshipView = mountApp(['/kinship?from=elias-alder&to=clara-mercer']);
-    const kinshipShare = await waitForShareButton(kinshipView.container);
-    expect(kinshipShare.getAttribute('aria-label')).toContain('Elias Alder & Clara Mercer');
+    await waitForCondition(
+      () => kinshipView.container.querySelector('[data-testid="topbar-share-desktop-btn"]') !== null
+    );
+    expect(kinshipView.container.querySelector('[data-testid="share-page-btn"]')).toBeNull();
+    const kinshipTopBarShare = kinshipView.container.querySelector<HTMLElement>(
+      '[data-testid="topbar-share-desktop-btn"]'
+    );
+    expect(kinshipTopBarShare?.getAttribute('aria-label')).toBe('Share this page');
     kinshipView.unmount();
 
     const privateLivingBundle: ArchiveBundle = {
@@ -672,9 +678,11 @@ describe('SharePageButton static-archive visibility across all nine discovery vi
       ),
     };
     const livingKinshipView = mountApp(['/kinship?from=elias-alder&to=sidney-jones'], privateLivingBundle);
-    const livingKinshipShare = await waitForShareButton(livingKinshipView.container);
-    expect(livingKinshipShare.getAttribute('aria-label')).toBe('Share this page');
-    expect(livingKinshipShare.getAttribute('aria-label')).not.toContain('Sidney');
+    await waitForCondition(
+      () => livingKinshipView.container.querySelector('section[class*="kinship-banner"]') !== null
+    );
+    expect(livingKinshipView.container.querySelector('[data-testid="share-page-btn"]')).toBeNull();
+    expect(livingKinshipView.container.querySelector('[data-testid="topbar-share-desktop-btn"]')).toBeNull();
     livingKinshipView.unmount();
 
     const recipeView = mountApp(['/recipes/maple-oat-cakes']);

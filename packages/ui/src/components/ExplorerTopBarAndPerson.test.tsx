@@ -1613,4 +1613,87 @@ describe('PersonPage biography narratives and plain-English copy', () => {
       Object.defineProperty(window, 'innerWidth', { configurable: true, value: originalInnerWidth });
     }
   });
+
+  it('resolves /kinship share pair title and enforces living-person privacy in resolveSharePageContext', () => {
+    const deceasedA: Person = {
+      id: 'per_elias',
+      slug: 'elias-alder',
+      full_name: 'Elias Alder',
+      surname: 'Alder',
+      given_names: 'Elias',
+      sex: 'M',
+      is_living: false,
+      birth_year: 1840,
+      death_year: 1902,
+      birth_date_text: '1840',
+      death_date_text: '1902',
+    };
+    const deceasedB: Person = {
+      id: 'per_clara',
+      slug: 'clara-mercer',
+      full_name: 'Clara Mercer',
+      surname: 'Mercer',
+      given_names: 'Clara',
+      sex: 'F',
+      is_living: false,
+      birth_year: 1844,
+      death_year: 1910,
+      birth_date_text: '1844',
+      death_date_text: '1910',
+    };
+    const livingC: Person = {
+      id: 'per_sidney',
+      slug: 'sidney-jones',
+      full_name: 'Sidney Jones',
+      surname: 'Jones',
+      given_names: 'Sidney',
+      sex: 'X',
+      is_living: true,
+    };
+    const peopleBySlug = new Map<string, Person>([
+      [deceasedA.slug, deceasedA],
+      [deceasedB.slug, deceasedB],
+      [livingC.slug, livingC],
+    ]);
+    const peopleById = new Map<string, Person>([
+      [deceasedA.id, deceasedA],
+      [deceasedB.id, deceasedB],
+      [livingC.id, livingC],
+    ]);
+    const placesBySlug = new Map<string, Place>();
+
+    const deceasedPair = resolveSharePageContext(
+      'page',
+      '/kinship',
+      '?from=elias-alder&to=clara-mercer',
+      peopleBySlug,
+      placesBySlug,
+      peopleById
+    );
+    expect(deceasedPair.isLiving).toBe(false);
+    expect(deceasedPair.pageTitle).toBe(`Elias Alder & Clara Mercer — ${KINLOOM_VOCABULARY.kinship.heading}`);
+
+    const livingPair = resolveSharePageContext(
+      'page',
+      '/kinship',
+      '?from=elias-alder&to=sidney-jones',
+      peopleBySlug,
+      placesBySlug,
+      peopleById
+    );
+    expect(livingPair.isLiving).toBe(true);
+    expect(livingPair.pageTitle).toBe(KINLOOM_VOCABULARY.kinship.heading);
+    expect(livingPair.pageTitle).not.toContain('Sidney');
+
+    const byIdLivingPair = resolveSharePageContext(
+      'page',
+      '/kinship',
+      '?from=per_elias&to=per_sidney',
+      peopleBySlug,
+      placesBySlug,
+      peopleById
+    );
+    expect(byIdLivingPair.isLiving).toBe(true);
+    expect(byIdLivingPair.pageTitle).toBe(KINLOOM_VOCABULARY.kinship.heading);
+  });
 });

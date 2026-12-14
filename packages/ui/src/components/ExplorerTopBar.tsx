@@ -5,6 +5,7 @@ import { useArchiveData } from '../context/ArchiveDataContext.js';
 import { useArchiveUi } from '../context/ArchiveUiContext.js';
 import { useOptionalOnboarding } from '../context/OnboardingContext.js';
 import { useThemePreference } from '../hooks/useThemePreference.js';
+import { isRedactedLivingPlaceholder } from '../lib/archivalTreeModel.js';
 import { cx } from '../lib/cx.js';
 import { isPluginNavRouteActive, selectVisiblePluginNavRoutes } from '../lib/pluginNav.js';
 import { trackedImport } from '../lib/trackedImport.js';
@@ -184,7 +185,8 @@ export function resolveSharePageContext(
   pathname: string,
   search: string,
   peopleBySlug: ReadonlyMap<string, Person>,
-  placesBySlug: ReadonlyMap<string, Place>
+  placesBySlug: ReadonlyMap<string, Place>,
+  peopleById?: ReadonlyMap<string, Person>
 ): { readonly targetPath: string; readonly pageTitle?: string; readonly isLiving: boolean } {
   if (shareModalMode !== 'page') {
     return { targetPath: '/', isLiving: false };
@@ -207,6 +209,26 @@ export function resolveSharePageContext(
       return { targetPath, pageTitle: place.full_name, isLiving: false };
     }
     return { targetPath, isLiving: false };
+  }
+  if (/^\/kinship\/?$/.test(pathname)) {
+    const params = new URLSearchParams(search);
+    const fromParam = params.get('from')?.trim() ?? '';
+    const toParam = params.get('to')?.trim() ?? '';
+    const resolvePerson = (key: string): Person | undefined =>
+      key ? (peopleBySlug.get(key) ?? peopleById?.get(key)) : undefined;
+    const personA = resolvePerson(fromParam);
+    const personB = resolvePerson(toParam);
+    const isLiving = Boolean(
+      personA?.is_living ||
+        personB?.is_living ||
+        (personA && isRedactedLivingPlaceholder(personA)) ||
+        (personB && isRedactedLivingPlaceholder(personB))
+    );
+    const pageTitle =
+      !isLiving && personA && personB
+        ? `${personA.full_name} & ${personB.full_name} — ${KINLOOM_VOCABULARY.kinship.heading}`
+        : KINLOOM_VOCABULARY.kinship.heading;
+    return { targetPath, pageTitle, isLiving };
   }
   if (/^\/books\/?$/.test(pathname)) {
     return { targetPath, pageTitle: 'Family Book', isLiving: false };
@@ -352,6 +374,7 @@ export const ExplorerTopBar: React.FC<ExplorerTopBarProps> = ({ canvasChromeColl
   const {
     siteConfig,
     bundle,
+    peopleById,
     peopleBySlug,
     placesBySlug,
     featuredDocumentId,
@@ -509,7 +532,8 @@ export const ExplorerTopBar: React.FC<ExplorerTopBarProps> = ({ canvasChromeColl
     location.pathname,
     location.search,
     peopleBySlug,
-    placesBySlug
+    placesBySlug,
+    peopleById
   );
 
   return (
