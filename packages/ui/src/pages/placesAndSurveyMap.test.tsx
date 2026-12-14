@@ -1110,6 +1110,24 @@ describe('Mobile polish #04: survey map county/ring/pin clearance, occupancy bou
     expect(placePageCss).toContain('min-width: var(--control-height-touch);');
     expect(placePageCss).toContain('.place-decade-bar {');
     expect(placePageCss).toContain('.occupancy-axis-tick:global(.tick-boundary)');
+
+    const boundarySelector = '.occupancy-axis-tick:global(.tick-boundary)';
+    const boundaryStart = placePageCss.indexOf(boundarySelector);
+    expect(boundaryStart).toBeGreaterThan(-1);
+    const openBrace = placePageCss.indexOf('{', boundaryStart);
+    const closeBrace = placePageCss.indexOf('}', openBrace);
+    expect(openBrace).toBeGreaterThan(boundaryStart);
+    expect(closeBrace).toBeGreaterThan(openBrace);
+    const boundaryBlock = placePageCss.slice(openBrace + 1, closeBrace);
+    expect(boundaryBlock).toContain('font-style: italic;');
+    const opacityMatch = /opacity\s*:\s*([^;]+);/i.exec(boundaryBlock);
+    if (opacityMatch?.[1] !== undefined) {
+      const rawOpacity = opacityMatch[1].trim();
+      const parsedOpacity = rawOpacity.endsWith('%')
+        ? Number.parseFloat(rawOpacity.slice(0, -1)) / 100
+        : Number.parseFloat(rawOpacity);
+      expect(parsedOpacity).toBeGreaterThanOrEqual(1);
+    }
   });
 });
 

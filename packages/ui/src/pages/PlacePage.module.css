@@ -353,7 +353,7 @@
 }
 
 .occupancy-axis-tick:global(.tick-boundary) {
-  opacity: 0.72;
+  font-style: italic;
 }
 
 .occupancy-row {
