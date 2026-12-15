@@ -2140,9 +2140,7 @@ export async function compileBookIr(params: {
       const inlineExhibits: BookIrInlineExhibit[] = [];
       const workingBlocksHtml = rawRenderedBlocks.map((b) => b.html);
       if (!cameoMedia && proofSelection.openerRailExhibit) {
-        inlineExhibits.push(
-          buildIrExhibit(proofSelection.openerRailExhibit, proofSelection.openerRailExhibit.figNum, 'rail')
-        );
+        inlineExhibits.push(buildIrExhibit(proofSelection.openerRailExhibit, 1, 'rail'));
       }
       const proseOrderedSelected: Array<{
         readonly raw: SelectedInlineProofExhibit;
@@ -2158,7 +2156,10 @@ export async function compileBookIr(params: {
           raw,
           placement: 'continuation' as const,
         })),
-      ].toSorted((a, b) => (a.raw.afterBlockIndex ?? 0) - (b.raw.afterBlockIndex ?? 0));
+      ].toSorted((a, b) => {
+        const tierDiff = (a.placement === 'opener-main' ? 0 : 1) - (b.placement === 'opener-main' ? 0 : 1);
+        return tierDiff !== 0 ? tierDiff : (a.raw.afterBlockIndex ?? 0) - (b.raw.afterBlockIndex ?? 0);
+      });
 
       let nextFigNum = inlineExhibits.length + 1;
       for (const item of proseOrderedSelected) {

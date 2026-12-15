@@ -426,10 +426,9 @@ async function main() {
         fullMedia: values['full-media'],
         pages: values.pages,
       });
-      // Reuse already-computed layout probes from the exact balanced Pass-1 eval
-      // (Pass 2 only injects resolved SVG page tokens and appends trailing pad pages)
-      // instead of re-evaluating the whole volume a second time!
-      precomputedLayoutProbes = introspected.layoutReport;
+      // Always extract layout probes from the final Pass-2 `.typ` (never reuse Pass-1 probes,
+      // because Pass-2 folio injection and trailing verso padding can shift page boundaries).
+      precomputedLayoutProbes = undefined;
     }
 
     if (values.pages) {

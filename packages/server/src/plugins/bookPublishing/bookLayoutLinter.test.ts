@@ -1063,6 +1063,49 @@ describe('Rendered-PDF Layout Linter Unit Contracts', () => {
       { val: { kind: 'dossier-end', id: 'p_sticky' }, physPage: 3, bodyPage: 3, xPt: 72, yPt: 520 },
     ];
     expect(computeBalancedContinuationBreaks(stickyOnlyProbes, 'quarto-8.5x11', 120)).toEqual({});
+
+    // Never insert a Pass-2 #colbreak() that strands 4-11 lines (~52pt) in Column 1 beside 43 lines (~448pt) in Column 2
+    const lopsidedTailProbes = [
+      {
+        val: { kind: 'dossier-opener-start', id: 'p_lop', name: 'Clara Mercer' },
+        physPage: 1,
+        bodyPage: 1,
+        xPt: 72,
+        yPt: 60,
+      },
+      {
+        val: { kind: 'dossier-cont-prose-start', id: 'p_lop', cols: 2 },
+        physPage: 2,
+        bodyPage: 2,
+        xPt: 72,
+        yPt: 60,
+      },
+      {
+        val: { kind: 'cont-item', id: 'p_lop', idx: 0, sticky: false, isFloat: false },
+        physPage: 2,
+        bodyPage: 2,
+        xPt: 72,
+        yPt: 60,
+      },
+      {
+        val: { kind: 'cont-item', id: 'p_lop', idx: 1, sticky: false, isFloat: false },
+        physPage: 3,
+        bodyPage: 3,
+        xPt: 72,
+        yPt: 60,
+      },
+      {
+        val: { kind: 'cont-item', id: 'p_lop', idx: 2, sticky: false, isFloat: false },
+        physPage: 3,
+        bodyPage: 3,
+        xPt: 72,
+        yPt: 112,
+      },
+      { val: { kind: 'cont-prose-tail-end', id: 'p_lop' }, physPage: 3, bodyPage: 3, xPt: 72, yPt: 560 },
+      { val: { kind: 'dossier-cont-prose-end', id: 'p_lop' }, physPage: 3, bodyPage: 3, xPt: 72, yPt: 565 },
+      { val: { kind: 'dossier-end', id: 'p_lop' }, physPage: 3, bodyPage: 3, xPt: 72, yPt: 580 },
+    ];
+    expect(computeBalancedContinuationBreaks(lopsidedTailProbes, 'quarto-8.5x11', 120)).toEqual({});
   });
 
   it('flags TITLE_LEADING_PUNCTUATION, TITLE_LINE_COLLISION, ORPHANED_COLUMN_HEADING, COLUMN_IMBALANCE, and OPENER_UNDERFILL_WASTE', () => {
@@ -1397,6 +1440,94 @@ describe('Rendered-PDF Layout Linter Unit Contracts', () => {
     expect(md).toContain('| Column widow lines | 2 |');
     expect(md).toContain('| Figure order violations | 4 |');
     expect(md).toContain('| Table orphan rows | 4 |');
+  });
+
+  it('keeps superscript citation clusters in the horizontal word stream so multi-citation lines do not trigger false LOOSE_JUSTIFIED_LINE hits while genuine >= 22pt rivers still fail', () => {
+    const mkCustomLine = (
+      xMin: number,
+      yMin: number,
+      yMax: number,
+      words: ReadonlyArray<{
+        readonly xMin: number;
+        readonly yMin?: number;
+        readonly xMax: number;
+        readonly yMax?: number;
+        readonly text: string;
+      }>
+    ): string => {
+      const xMax = Math.max(...words.map((w) => w.xMax));
+      const wordXml = words
+        .map(
+          (w) =>
+            `<word xMin="${w.xMin}" yMin="${w.yMin ?? yMin}" xMax="${w.xMax}" yMax="${w.yMax ?? yMax}">${w.text}</word>`
+        )
+        .join('');
+      return `<line xMin="${xMin}" yMin="${yMin}" xMax="${xMax}" yMax="${yMax}">${wordXml}</line>`;
+    };
+
+    const page1Lines = [
+      // Same-line multi-citation superscript cluster: deleting "67–68,71,73" creates a fake 34.8pt gap!
+      mkCustomLine(245, 90, 101, [
+        { xMin: 245, xMax: 310, text: 'Recorded' },
+        { xMin: 313, xMax: 350, text: 'with' },
+        { xMin: 353, xMax: 410, text: 'parents.' },
+        { xMin: 410.7, yMin: 88.2, xMax: 443.1, yMax: 94.6, text: '67–68,71,73' },
+        { xMin: 445.5, xMax: 472, text: '(See' },
+        { xMin: 474.5, xMax: 500, text: 'Fig.' },
+        { xMin: 502.5, xMax: 518, text: '2.)' },
+        { xMin: 520.8, xMax: 571, text: 'records' },
+      ]),
+      // Poppler-split superscript line overlapping vertically with the prose line below
+      mkCustomLine(245, 106, 117, [
+        { xMin: 245, xMax: 310, text: 'Attested' },
+        { xMin: 312.5, xMax: 358, text: 'before' },
+        { xMin: 360.5, xMax: 405, text: 'court.' },
+        { xMin: 440.2, xMax: 492, text: 'Verified' },
+        { xMin: 494.6, xMax: 571, text: 'transcript' },
+      ]),
+      mkCustomLine(405.8, 104.2, 110.6, [
+        { xMin: 405.8, yMin: 104.2, xMax: 437.8, yMax: 110.6, text: '12–15,19,21' },
+      ]),
+      // Genuine 22.5pt justified river (warning)
+      mkCustomLine(245, 122, 133, [
+        { xMin: 245, xMax: 320, text: 'Genuine' },
+        { xMin: 342.5, xMax: 445, text: 'justified' },
+        { xMin: 448, xMax: 571, text: 'river' },
+      ]),
+      // Genuine 26pt justified river (error)
+      mkCustomLine(245, 138, 149, [
+        { xMin: 245, xMax: 320, text: 'Severe' },
+        { xMin: 346, xMax: 445, text: 'stretched' },
+        { xMin: 448, xMax: 571, text: 'spacing' },
+      ]),
+    ].join('');
+
+    const xml = `<doc><page width="630" height="810">${page1Lines}</page></doc>`;
+    const probes = [
+      {
+        val: { kind: 'dossier-opener-start', id: 'p_sup', name: 'Sidney Jones' },
+        physPage: 1,
+        bodyPage: 1,
+        xPt: 72,
+        yPt: 70,
+      },
+      { val: { kind: 'dossier-opener-rail-end', id: 'p_sup' }, physPage: 1, bodyPage: 1, xPt: 72, yPt: 400 },
+      { val: { kind: 'dossier-opener-main-end', id: 'p_sup' }, physPage: 1, bodyPage: 1, xPt: 245, yPt: 400 },
+      { val: { kind: 'dossier-end', id: 'p_sup' }, physPage: 1, bodyPage: 1, xPt: 245, yPt: 420 },
+    ];
+
+    const sc = analyzeRenderedPdfLayout({
+      bboxLayoutXml: xml,
+      layoutProbes: probes,
+      trimPreset: 'quarto-8.5x11',
+    });
+
+    const loose = sc.violations.filter((v) => v.code === 'LOOSE_JUSTIFIED_LINE');
+    expect(loose).toHaveLength(2);
+    expect(loose.some((v) => v.message.includes('parents.'))).toBe(false);
+    expect(loose.some((v) => v.message.includes('court.'))).toBe(false);
+    expect(loose.filter((v) => v.severity === 'warning')).toHaveLength(1);
+    expect(loose.filter((v) => v.severity === 'error')).toHaveLength(1);
   });
 
   it('separates multi-volume display titles cleanly without leading em-dash across print and EPUB', () => {
@@ -2621,5 +2752,486 @@ describe.skipIf(!HAS_REAL_LAYOUT_TOOLCHAIN)(
         expect(sc.textConservationOk).toBe(true);
       }
     }, 180_000);
+
+    it('emits monotonic Fig. 1..N captions with zero orphan citations across rail, opener-main, continuation, demoted-rail, and unresolved exhibits', async () => {
+      // Scenario A: rail exhibit + opener-main panoramic cited in paragraph 2 (AFTER a continuation scan cited in paragraph 1) + continuation exhibits
+      const mediaFiles: Record<string, Uint8Array> = {
+        '/media/synth-fig-rail.svg': makeSyntheticPng(700, 900),
+        '/media/synth-fig-p1.svg': makeSyntheticPng(900, 1200),
+        '/media/synth-fig-pan.svg': makeSyntheticPng(1600, 420),
+        '/media/synth-fig-c2.svg': makeSyntheticPng(1200, 800),
+        '/media/synth-fig-c3.svg': makeSyntheticPng(1200, 850),
+      };
+      const imageDimensionsByFile: Record<string, { readonly widthPx: number; readonly heightPx: number }> = {
+        '/media/synth-fig-rail.svg': { widthPx: 700, heightPx: 900 },
+        '/media/synth-fig-p1.svg': { widthPx: 900, heightPx: 1200 },
+        '/media/synth-fig-pan.svg': { widthPx: 1600, heightPx: 420 },
+        '/media/synth-fig-c2.svg': { widthPx: 1200, heightPx: 800 },
+        '/media/synth-fig-c3.svg': { widthPx: 1200, heightPx: 850 },
+        '/media/synth-fig-missing.webp': { widthPx: 1000, heightPx: 700 },
+      };
+
+      const bundleA: ArchiveBundle = {
+        schemaVersion: 1,
+        generatedAt: GENERATED_AT_ISO,
+        people: [
+          {
+            id: 'p_fig_order',
+            slug: 'p-fig-order',
+            full_name: 'Sidney Jones',
+            given_name: 'Sidney',
+            surname: 'Jones',
+            alt_names: [],
+            sex: 'M',
+            birth_edtf: '1842-03-14',
+            death_edtf: '1918-11-02',
+            is_living: false,
+            lineage_group: 'ancestor',
+            primary_place_id: 'pl-cedar',
+          },
+        ],
+        places: [
+          {
+            id: 'pl-cedar',
+            name: 'Cedar Valley, Cedar County, Iowa',
+            lat: 42.12,
+            lng: -92.34,
+            summary: 'Synthetic agricultural township.',
+          },
+        ],
+        sources: [
+          {
+            id: 'src-rail',
+            citation: 'Cedar County Cemetery Register, Lot 14.',
+            source_type: 'vital_record',
+          },
+          { id: 'src-p1', citation: 'Cedar County Deed Book A, p. 42.', source_type: 'land_record' },
+          { id: 'src-pan', citation: '1880 Federal Census, Cedar Township, ED 12.', source_type: 'census' },
+          { id: 'src-c2', citation: 'Cedar County Probate Docket 88.', source_type: 'probate' },
+          { id: 'src-c3', citation: 'Mercer County Plat Atlas, 1895.', source_type: 'map' },
+        ],
+        events: [
+          {
+            id: 'ev-1',
+            kind: 'birth',
+            date_edtf: '1842-03-14',
+            place_id: 'pl-cedar',
+            description: 'Born in Cedar Valley.',
+            participants: [{ person_id: 'p_fig_order', role: 'principal' }],
+            sources: [{ source_id: 'src-p1' }],
+          },
+        ],
+        kinship: [],
+        residence_spans: [],
+        media: [
+          {
+            id: 'm-rail',
+            kind: 'headstone',
+            person_id: 'p_fig_order',
+            source_id: 'src-rail',
+            file: '/media/synth-fig-rail.svg',
+            caption: 'Granite headstone of Sidney Jones in Cedar Valley Cemetery.',
+          },
+          {
+            id: 'm-p1',
+            kind: 'document_scan',
+            person_id: 'p_fig_order',
+            source_id: 'src-p1',
+            file: '/media/synth-fig-p1.svg',
+            caption: 'Recorded warranty deed from Cedar County Book A.',
+          },
+          {
+            id: 'm-pan',
+            kind: 'record_scan',
+            person_id: 'p_fig_order',
+            source_id: 'src-pan',
+            file: '/media/synth-fig-pan.svg',
+            caption: 'Panoramic 1880 federal census schedule entry for Sidney Jones.',
+          },
+          {
+            id: 'm-c2',
+            kind: 'record_scan',
+            person_id: 'p_fig_order',
+            source_id: 'src-c2',
+            file: '/media/synth-fig-c2.svg',
+            caption: 'Estate settlement ledger from Probate Docket 88.',
+          },
+          {
+            id: 'm-c3',
+            kind: 'document_scan',
+            person_id: 'p_fig_order',
+            source_id: 'src-c3',
+            file: '/media/synth-fig-c3.svg',
+            caption: 'Township section plat map showing the Jones homestead.',
+          },
+        ],
+        narratives: [
+          {
+            id: 'nar-fig-order',
+            slug: 'nar-fig-order',
+            subject_person_id: 'p_fig_order',
+            person_ids: ['p_fig_order'],
+            event_ids: [],
+            place_ids: ['pl-cedar'],
+            media_ids: ['m-rail', 'm-p1', 'm-pan', 'm-c2', 'm-c3'],
+            source_ids: ['src-rail', 'src-p1', 'src-pan', 'src-c2', 'src-c3'],
+            tags: [],
+            title: 'Biographical Chronicle',
+            body_md: [
+              `${buildSyntheticParagraph(701, 55)} [^src-rail]`,
+              `${buildSyntheticParagraph(702, 55)} [^src-p1]`,
+              `${buildSyntheticParagraph(703, 55)} [^src-pan]`,
+              `${buildSyntheticParagraph(704, 140)}`,
+              `${buildSyntheticParagraph(705, 110)} [^src-c2]`,
+              `${buildSyntheticParagraph(706, 110)}`,
+              `${buildSyntheticParagraph(707, 110)} [^src-c3]`,
+              `${buildSyntheticParagraph(708, 110)}`,
+            ].join('\n\n'),
+          },
+        ],
+      } as unknown as ArchiveBundle;
+
+      const siteConfig: KinloomSiteConfig = {
+        site: {
+          title: 'Synthetic Figure Order Monograph',
+          subtitle: 'Figure Sequence Verification',
+          description: 'Synthetic test archive',
+          base_url: 'https://archive.example.com',
+          mode: 'public',
+        },
+        branches: [{ id: 'main', label: 'Main Line' }],
+      } as unknown as KinloomSiteConfig;
+
+      const irA = await compileBookIr({
+        bundle: bundleA,
+        siteConfig,
+        options: { generatedAtIso: GENERATED_AT_ISO, imageDimensionsByFile },
+      });
+      const volA = irA.volumes[0]!;
+      const dossierA = volA.chapters[0]?.people[0];
+      expect(dossierA?.inlineExhibits?.length).toBeGreaterThanOrEqual(4);
+
+      const resolveSynth = (f: string) => (f in mediaFiles ? f : null);
+      const typA = emitTypstVolumeFromIr(irA, volA, {
+        trimPreset: 'quarto-8.5x11',
+        resolveMediaPath: resolveSynth,
+        imageDimensionsByFile,
+      });
+      const scA = compileAndLintTypstVolume({
+        typSource: typA,
+        trimPreset: 'quarto-8.5x11',
+        expectedVolume: volA,
+        extraFiles: mediaFiles,
+        stubImages: true,
+      });
+      expect(
+        scA.violations.filter((v) => v.code === 'FIGURE_ORDER_VIOLATION'),
+        `Scenario A figure-order violations:\n${formatLayoutScorecardMarkdown(scA, 'FigOrderA')}`
+      ).toEqual([]);
+      expect(scA.figureOrderViolations).toBe(0);
+
+      // Scenario B: unresolved (.webp / missing) exhibit + rail-demoted exhibit must leave 0 orphan "(See Fig. N)" citations and monotonic Fig. 1..K
+      const bundleB: ArchiveBundle = {
+        ...bundleA,
+        people: [
+          ...bundleA.people,
+          ...Array.from({ length: 10 }, (_, idx) => ({
+            id: `p_child_${idx + 1}`,
+            slug: `p-child-${idx + 1}`,
+            full_name: `Child Member ${idx + 1} Jones`,
+            given_name: `Child ${idx + 1}`,
+            surname: 'Jones',
+            alt_names: [],
+            sex: idx % 2 === 0 ? 'F' : 'M',
+            birth_edtf: `${1866 + idx * 2}`,
+            death_edtf: `${1935 + idx}`,
+            is_living: false,
+            lineage_group: 'ancestor',
+            primary_place_id: 'pl-cedar',
+          })),
+        ],
+        kinship: Array.from({ length: 10 }, (_, idx) => ({
+          id: `kin_c_${idx + 1}`,
+          kind: 'parent_child',
+          parent_id: 'p_fig_order',
+          child_id: `p_child_${idx + 1}`,
+        })),
+        media: [
+          {
+            id: 'm-rail',
+            kind: 'headstone',
+            person_id: 'p_fig_order',
+            source_id: 'src-rail',
+            file: '/media/synth-fig-rail.svg',
+            caption: 'Granite headstone of Sidney Jones in Cedar Valley Cemetery.',
+          },
+          {
+            id: 'm-missing-webp',
+            kind: 'document_scan',
+            person_id: 'p_fig_order',
+            source_id: 'src-p1',
+            file: '/media/synth-fig-missing.webp',
+            caption: 'Unresolved WebP deed scan omitted by raster resolver.',
+          },
+          {
+            id: 'm-pan',
+            kind: 'record_scan',
+            person_id: 'p_fig_order',
+            source_id: 'src-pan',
+            file: '/media/synth-fig-pan.svg',
+            caption: 'Panoramic 1880 federal census schedule entry for Sidney Jones.',
+          },
+          {
+            id: 'm-c2',
+            kind: 'record_scan',
+            person_id: 'p_fig_order',
+            source_id: 'src-c2',
+            file: '/media/synth-fig-c2.svg',
+            caption: 'Estate settlement ledger from Probate Docket 88.',
+          },
+        ],
+      } as unknown as ArchiveBundle;
+
+      const irB = await compileBookIr({
+        bundle: bundleB,
+        siteConfig,
+        options: { generatedAtIso: GENERATED_AT_ISO, imageDimensionsByFile },
+      });
+      const volB = irB.volumes[0]!;
+      const typB = emitTypstVolumeFromIr(irB, volB, {
+        trimPreset: 'trade-6x9',
+        resolveMediaPath: resolveSynth,
+        imageDimensionsByFile,
+      });
+      const scB = compileAndLintTypstVolume({
+        typSource: typB,
+        trimPreset: 'trade-6x9',
+        expectedVolume: volB,
+        extraFiles: mediaFiles,
+        stubImages: true,
+      });
+      expect(
+        scB.violations.filter((v) => v.code === 'FIGURE_ORDER_VIOLATION'),
+        `Scenario B orphan/demoted figure violations:\n${formatLayoutScorecardMarkdown(scB, 'FigOrderB')}`
+      ).toEqual([]);
+      expect(scB.figureOrderViolations).toBe(0);
+    }, 120_000);
+
+    it('never strands a 4-11 line Column 1 beside a 40+ line Column 2 on multi-page 2-column continuation tails', async () => {
+      // Synthetic 2-page continuation whose final page starts with a ~5-line paragraph followed by a ~43-line paragraph.
+      // Pass-1 -> computeBalancedContinuationBreaks -> Pass-2 must NEVER emit a lopsided #colbreak() causing COLUMN_IMBALANCE.
+      const bundleTail: ArchiveBundle = {
+        schemaVersion: 1,
+        generatedAt: GENERATED_AT_ISO,
+        people: [
+          {
+            id: 'p_tail_imbal',
+            slug: 'p-tail-imbal',
+            full_name: 'Clara Vance',
+            given_name: 'Clara',
+            surname: 'Vance',
+            alt_names: [],
+            sex: 'F',
+            birth_edtf: '1851-04-12',
+            death_edtf: '1926-09-18',
+            is_living: false,
+            lineage_group: 'ancestor',
+            primary_place_id: 'pl-oak',
+          },
+        ],
+        places: [
+          {
+            id: 'pl-oak',
+            name: 'Oak Ridge, Mercer County, Illinois',
+            lat: 41.21,
+            lng: -90.75,
+            summary: 'Synthetic prairie township.',
+          },
+        ],
+        sources: [
+          { id: 'src-tail-1', citation: 'Mercer County Probate Register, Vol. 4.', source_type: 'probate' },
+        ],
+        events: [
+          {
+            id: 'ev-tail-1',
+            kind: 'birth',
+            date_edtf: '1851-04-12',
+            place_id: 'pl-oak',
+            description: 'Born in Oak Ridge.',
+            participants: [{ person_id: 'p_tail_imbal', role: 'principal' }],
+            sources: [{ source_id: 'src-tail-1' }],
+          },
+        ],
+        kinship: [],
+        residence_spans: [],
+        media: [],
+        narratives: [
+          {
+            id: 'nar-tail',
+            slug: 'nar-tail',
+            subject_person_id: 'p_tail_imbal',
+            person_ids: ['p_tail_imbal'],
+            event_ids: [],
+            place_ids: ['pl-oak'],
+            media_ids: [],
+            source_ids: ['src-tail-1'],
+            tags: [],
+            title: 'Biographical Chronicle',
+            body_md: [
+              // Opener (~320 words)
+              buildSyntheticParagraph(801, 160, { marker: 'Opening biography paragraph one:' }),
+              buildSyntheticParagraph(802, 160, { marker: 'Opening biography paragraph two:' }),
+              // Continuation page 1 (fills 2 columns on quarto-8.5x11: ~645 words)
+              '## Homestead Years and Civic Records',
+              buildSyntheticParagraph(803, 215, { marker: 'Homestead settlement chronicle:' }),
+              buildSyntheticParagraph(804, 215, { marker: 'County tax ledger survey:' }),
+              buildSyntheticParagraph(805, 215, { marker: 'Township school district minutes:' }),
+              // Continuation page 2 tail: ~5-line short intro paragraph followed by a single ~43-line long paragraph
+              buildSyntheticParagraph(807, 35, { marker: 'Closing transition note:' }),
+              buildSyntheticParagraph(808, 220, { marker: 'Final testament and estate record:' }),
+            ].join('\n\n'),
+          },
+        ],
+      } as unknown as ArchiveBundle;
+
+      const siteConfig: KinloomSiteConfig = {
+        site: {
+          title: 'Synthetic Tail Balance Monograph',
+          subtitle: 'Continuation Column Balance Verification',
+          description: 'Synthetic test archive',
+          base_url: 'https://archive.example.com',
+          mode: 'public',
+        },
+        branches: [{ id: 'main', label: 'Main Line' }],
+      } as unknown as KinloomSiteConfig;
+
+      const ir = await compileBookIr({
+        bundle: bundleTail,
+        siteConfig,
+        options: { generatedAtIso: GENERATED_AT_ISO },
+      });
+      const vol = ir.volumes[0]!;
+      const trimPreset = 'quarto-8.5x11' as const;
+
+      const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'kinloom-tail-bal-'));
+      try {
+        const typPath = path.join(tmpDir, 'book.typ');
+        const pass1Src = emitTypstVolumeFromIr(ir, vol, { trimPreset });
+        fs.writeFileSync(typPath, pass1Src, 'utf8');
+
+        const layoutReport1 = queryTypstReport(
+          TYPST_BIN!,
+          typPath,
+          tmpDir,
+          'query(<kinloom-layout-report>).first().value',
+          '<kinloom-layout-report>',
+          true
+        );
+        const breaks = computeBalancedContinuationBreaks(layoutReport1, trimPreset, 24);
+        expect(breaks).toEqual({});
+        const pass2Src = emitTypstVolumeFromIr(ir, vol, {
+          trimPreset,
+          ...(Object.keys(breaks).length > 0 ? { contColBreakIndexByPersonId: breaks } : {}),
+        });
+        const sc = compileAndLintTypstVolume({
+          typSource: pass2Src,
+          trimPreset,
+          expectedVolume: vol,
+          stubImages: true,
+        });
+        expect(
+          sc.violations.filter((v) => v.code === 'COLUMN_IMBALANCE'),
+          `Tail balance failed with breaks=${JSON.stringify(breaks)}:\n${formatLayoutScorecardMarkdown(sc, 'TailBalance')}`
+        ).toEqual([]);
+        expect(sc.columnImbalances).toBe(0);
+      } finally {
+        fs.rmSync(tmpDir, { recursive: true, force: true });
+      }
+    }, 90_000);
+
+    it('guarantees even physical page counts on both Pass 1 and Pass 2 even when Pass-2 pagination shifts by 1 page and extracts fresh Pass-2 probes', async () => {
+      const { bundle, siteConfig } = buildAdversarialSyntheticBundle({
+        seed: 909,
+        style: 'mixed-adversarial',
+        childCount: 2,
+        spouseCount: 1,
+        eventCount: 4,
+        includePortrait: false,
+        includeExhibits: false,
+        includeBlockquotes: false,
+        includeConsecutiveHeadings: false,
+        nonEnglish: false,
+      });
+      const ir = await compileBookIr({
+        bundle,
+        siteConfig,
+        options: { generatedAtIso: GENERATED_AT_ISO },
+      });
+      const vol = ir.volumes[0]!;
+      const trimPreset = 'quarto-8.5x11' as const;
+
+      const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'kinloom-pass2-even-'));
+      try {
+        // Case 1: Pass 1 (no padEvenVerso flag) must ALREADY end on an even physical page count
+        const p1Typ = path.join(tmpDir, 'p1.typ');
+        const p1Pdf = path.join(tmpDir, 'p1.pdf');
+        fs.writeFileSync(p1Typ, emitTypstVolumeFromIr(ir, vol, { trimPreset }), 'utf8');
+        runTypstBoundedSync(TYPST_BIN!, ['compile', '--root', tmpDir, p1Typ, p1Pdf]);
+        const p1Pages = inspectPdfPrepress(new Uint8Array(fs.readFileSync(p1Pdf))).pageCount;
+        expect(p1Pages % 2).toBe(0);
+
+        // Case 2: Simulate Pass-2 shifting content by +1 page (odd shift) while padEvenVerso is false:
+        // Typst's native even-page guard must STILL produce an even PDF page count AND up-to-date Pass-2 probes!
+        const p2OddShiftTyp = path.join(tmpDir, 'p2-odd-shift.typ');
+        const p2OddShiftPdf = path.join(tmpDir, 'p2-odd-shift.pdf');
+        const p2OddShiftSrc = emitTypstVolumeFromIr(ir, vol, {
+          trimPreset,
+          padLedgerPages: 1,
+          padEvenVerso: false,
+        });
+        fs.writeFileSync(p2OddShiftTyp, p2OddShiftSrc, 'utf8');
+        runTypstBoundedSync(TYPST_BIN!, ['compile', '--root', tmpDir, p2OddShiftTyp, p2OddShiftPdf]);
+        const p2OddPages = inspectPdfPrepress(new Uint8Array(fs.readFileSync(p2OddShiftPdf))).pageCount;
+        expect(p2OddPages % 2).toBe(0);
+
+        // Case 3: Simulate Pass-2 where padEvenVerso: true was passed from stale Pass-1, yet Pass-2 content landed on an even page:
+        // Must STILL produce an even PDF page count (never double-pad to an odd count!).
+        const p2EvenShiftTyp = path.join(tmpDir, 'p2-even-shift.typ');
+        const p2EvenShiftPdf = path.join(tmpDir, 'p2-even-shift.pdf');
+        const p2EvenShiftSrc = emitTypstVolumeFromIr(ir, vol, {
+          trimPreset,
+          padLedgerPages: 2,
+          padEvenVerso: true,
+        });
+        fs.writeFileSync(p2EvenShiftTyp, p2EvenShiftSrc, 'utf8');
+        runTypstBoundedSync(TYPST_BIN!, ['compile', '--root', tmpDir, p2EvenShiftTyp, p2EvenShiftPdf]);
+        const p2EvenPages = inspectPdfPrepress(new Uint8Array(fs.readFileSync(p2EvenShiftPdf))).pageCount;
+        expect(p2EvenPages % 2).toBe(0);
+
+        // Fresh Pass-2 probes must reflect the Pass-2 page count and lint cleanly with 0 errors
+        const p2Probes = queryTypstReport(
+          TYPST_BIN!,
+          p2OddShiftTyp,
+          tmpDir,
+          'query(<kinloom-layout-report>).first().value',
+          '<kinloom-layout-report>',
+          false
+        );
+        const p2Bbox = execFileSync('pdftotext', ['-bbox-layout', p2OddShiftPdf, '-'], {
+          encoding: 'utf8',
+          maxBuffer: 32 * 1024 * 1024,
+        });
+        const scP2 = analyzeRenderedPdfLayout({
+          bboxLayoutXml: p2Bbox,
+          layoutProbes: p2Probes,
+          trimPreset,
+          expectedVolume: vol,
+        });
+        expect(scP2.totalPages).toBe(p2OddPages);
+        expect(scP2.errorCount).toBe(0);
+      } finally {
+        fs.rmSync(tmpDir, { recursive: true, force: true });
+      }
+    }, 90_000);
   }
 );

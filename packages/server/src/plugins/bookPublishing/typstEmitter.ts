@@ -1358,6 +1358,80 @@ function emitTypstPreamble(
 `;
 }
 
+function extractFigNumsFromCalloutRun(
+  run: Extract<BookIrInlineRun, { readonly kind: 'fig-callout' }>
+): readonly number[] {
+  if (run.figNums && run.figNums.length > 0) {
+    return run.figNums;
+  }
+  const nums: number[] = [];
+  for (const part of run.text.replace(/^\(\s*See\s+Figs?\.\s*|\.?[\s)]*$/gi, '').split(',')) {
+    const rangeMatch = /^\s*(\d+)\s*[–—-]\s*(\d+)\s*$/.exec(part);
+    if (rangeMatch?.[1] && rangeMatch[2]) {
+      const start = Number.parseInt(rangeMatch[1], 10);
+      const end = Number.parseInt(rangeMatch[2], 10);
+      if (Number.isFinite(start) && Number.isFinite(end) && end >= start && end - start <= 20) {
+        for (let n = start; n <= end; n += 1) {
+          nums.push(n);
+        }
+      }
+    } else {
+      const single = Number.parseInt(part.trim(), 10);
+      if (Number.isFinite(single) && single > 0) {
+        nums.push(single);
+      }
+    }
+  }
+  return nums;
+}
+
+function remapNarrativeBlockFigCallouts(
+  block: BookIrNarrativeBlock,
+  figNumRemap: ReadonlyMap<number, number>
+): BookIrNarrativeBlock {
+  if (!block.runs.some((r) => r.kind === 'fig-callout')) {
+    return block;
+  }
+  const nextRuns: BookIrInlineRun[] = [];
+  for (const run of block.runs) {
+    if (run.kind !== 'fig-callout') {
+      nextRuns.push(run);
+      continue;
+    }
+    const origNums = extractFigNumsFromCalloutRun(run);
+    const mapped = [
+      ...new Set(
+        origNums.map((n) => figNumRemap.get(n)).filter((n): n is number => n !== undefined && n > 0)
+      ),
+    ].sort((a, b) => a - b);
+    if (mapped.length === 0) {
+      const prev = nextRuns[nextRuns.length - 1];
+      if (prev && prev.kind === 'text' && prev.text.endsWith(' ')) {
+        const trimmed = prev.text.replace(/[ \t]+$/, '');
+        if (trimmed.length > 0) {
+          nextRuns[nextRuns.length - 1] = { ...prev, text: trimmed };
+        } else {
+          nextRuns.pop();
+        }
+      }
+      continue;
+    }
+    const isCapital = /^\(\s*See\b/.test(run.text);
+    const hasPeriod = /\.\s*\)$/.test(run.text);
+    const label =
+      mapped.length === 1 ? (isCapital ? 'See Fig.' : 'see Fig.') : isCapital ? 'See Figs.' : 'see Figs.';
+    nextRuns.push({
+      kind: 'fig-callout',
+      text: `(${label}\u00A0${mapped.join(', ')}${hasPeriod ? '.' : ''})`,
+      figNums: mapped,
+    });
+  }
+  return {
+    ...block,
+    runs: nextRuns,
+  };
+}
+
 function renderSingleInlineRunTypst(run: BookIrInlineRun): string {
   if (run.kind === 'cite') {
     return formatHyperlinkedCitationsTypst(run.citationIndices);
@@ -3225,6 +3299,11 @@ function emitPersonDossier(
   while (openerBlockSplit > 1 && blocks[openerBlockSplit - 1]?.kind === 'heading') {
     const popped = blocks[openerBlockSplit - 1];
     openerBlockSplit -= 1;
+    const poppedExhibits = keptOpenerMainByBlock.get(openerBlockSplit);
+    if (poppedExhibits && poppedExhibits.length > 0) {
+      promotedMainExhibits.push(...poppedExhibits);
+      keptOpenerMainByBlock.delete(openerBlockSplit);
+    }
     usedMainPt = Math.max(
       mainBannerPt,
       usedMainPt -
@@ -3251,11 +3330,62 @@ function emitPersonDossier(
     }
   }
 
-  const openerBlocks = blocks.slice(0, openerBlockSplit);
-  const continuationBlocks = blocks.slice(openerBlockSplit);
+  const rawOpenerBlocks = blocks.slice(0, openerBlockSplit);
+  const rawContinuationBlocks = blocks.slice(openerBlockSplit);
 
   const finalContExhibits = [...promotedFromRail, ...promotedMainExhibits, ...rawContExhibits].sort(
     (a, b) => a.ex.figNum - b.ex.figNum
+  );
+
+  // Map continuation exhibits to their continuation block anchors before emitting any text so every
+  // exhibit gets a monotonic Fig. 1..K number in its exact visual emission order (rail -> opener
+  // main -> continuation) and inline `(See Fig. N.)` callouts remap/prune atomically.
+  const exhibitsByRelIdx = new Map<number, Array<{ ex: BookIrInlineExhibit; rel: string }>>();
+  if (rawContinuationBlocks.length > 0) {
+    for (const item of finalContExhibits) {
+      const rawAbsBase = item.ex.afterBlockIndex ?? openerBlockSplit;
+      const rawAbs = splitBlockIndex !== null && rawAbsBase >= splitBlockIndex ? rawAbsBase + 1 : rawAbsBase;
+      let relIdx = Math.min(rawContinuationBlocks.length - 1, Math.max(0, rawAbs - openerBlockSplit));
+      while (relIdx + 1 < rawContinuationBlocks.length && rawContinuationBlocks[relIdx]?.kind === 'heading') {
+        relIdx += 1;
+      }
+      const arr = exhibitsByRelIdx.get(relIdx) ?? [];
+      arr.push(item);
+      exhibitsByRelIdx.set(relIdx, arr);
+    }
+  }
+
+  const visualExhibitOrder: Array<{ ex: BookIrInlineExhibit; rel: string }> = [...railExhibits];
+  for (let idx = 0; idx < rawOpenerBlocks.length; idx += 1) {
+    const interleaved = keptOpenerMainByBlock.get(idx);
+    if (interleaved) {
+      visualExhibitOrder.push(...interleaved);
+    }
+  }
+  if (rawContinuationBlocks.length === 0) {
+    visualExhibitOrder.push(...finalContExhibits);
+  } else {
+    for (let relIdx = 0; relIdx < rawContinuationBlocks.length; relIdx += 1) {
+      const attached = exhibitsByRelIdx.get(relIdx);
+      if (attached) {
+        visualExhibitOrder.push(...attached);
+      }
+    }
+  }
+
+  const figNumRemap = new Map<number, number>();
+  const remappedExhibitByOrig = new Map<BookIrInlineExhibit, BookIrInlineExhibit>();
+  visualExhibitOrder.forEach((item, idx) => {
+    const finalFigNum = idx + 1;
+    figNumRemap.set(item.ex.figNum, finalFigNum);
+    remappedExhibitByOrig.set(item.ex, { ...item.ex, figNum: finalFigNum });
+  });
+  const resolveEmittedExhibit = (ex: BookIrInlineExhibit): BookIrInlineExhibit =>
+    remappedExhibitByOrig.get(ex) ?? ex;
+
+  const openerBlocks = rawOpenerBlocks.map((blk) => remapNarrativeBlockFigCallouts(blk, figNumRemap));
+  const continuationBlocks = rawContinuationBlocks.map((blk) =>
+    remapNarrativeBlockFigCallouts(blk, figNumRemap)
   );
 
   // Account for stub lead paragraph & estimate stub ledger height so stub openers NEVER overflow onto dangling-vline pages!
@@ -3678,7 +3808,9 @@ function emitPersonDossier(
   }
 
   for (const { ex, rel } of railExhibits) {
-    railLines.push(emitInlineExhibitCardTypst(ex, rel, 'rail', layout, false, imageDimensionsByFile));
+    railLines.push(
+      emitInlineExhibitCardTypst(resolveEmittedExhibit(ex), rel, 'rail', layout, false, imageDimensionsByFile)
+    );
   }
 
   // Build Right Main Column Content
@@ -3726,7 +3858,16 @@ function emitPersonDossier(
       const interleaved = keptOpenerMainByBlock.get(idx);
       if (interleaved) {
         for (const { ex, rel } of interleaved) {
-          mainLines.push(emitInlineExhibitCardTypst(ex, rel, 'main', layout, false, imageDimensionsByFile));
+          mainLines.push(
+            emitInlineExhibitCardTypst(
+              resolveEmittedExhibit(ex),
+              rel,
+              'main',
+              layout,
+              false,
+              imageDimensionsByFile
+            )
+          );
           prevWasParagraph = false;
         }
       }
@@ -3864,22 +4005,6 @@ function emitPersonDossier(
       parts.push(
         `#metadata((kind: "dossier-cont-prose-start", id: "${escapeTypstString(dossier.id)}", cols: ${effectiveContCols})) <kinloom-layout-probe>`
       );
-      const exhibitsByRelIdx = new Map<number, Array<{ ex: BookIrInlineExhibit; rel: string }>>();
-      for (const item of finalContExhibits) {
-        const rawAbsBase = item.ex.afterBlockIndex ?? openerBlockSplit;
-        const rawAbs =
-          splitBlockIndex !== null && rawAbsBase >= splitBlockIndex ? rawAbsBase + 1 : rawAbsBase;
-        let relIdx =
-          continuationBlocks.length > 0
-            ? Math.min(continuationBlocks.length - 1, Math.max(0, rawAbs - openerBlockSplit))
-            : 0;
-        while (relIdx + 1 < continuationBlocks.length && continuationBlocks[relIdx]?.kind === 'heading') {
-          relIdx += 1;
-        }
-        const arr = exhibitsByRelIdx.get(relIdx) ?? [];
-        arr.push(item);
-        exhibitsByRelIdx.set(relIdx, arr);
-      }
 
       const streamItems: Array<{
         readonly markup: string;
@@ -3892,7 +4017,7 @@ function emitPersonDossier(
         for (const item of finalContExhibits) {
           streamItems.push({
             markup: emitInlineExhibitCardTypst(
-              item.ex,
+              resolveEmittedExhibit(item.ex),
               item.rel,
               singleExVariant,
               layout,
@@ -3923,7 +4048,7 @@ function emitPersonDossier(
             for (const item of attached) {
               streamItems.push({
                 markup: emitInlineExhibitCardTypst(
-                  item.ex,
+                  resolveEmittedExhibit(item.ex),
                   item.rel,
                   'continuation',
                   layout,
@@ -4822,12 +4947,20 @@ function emitBackMatter(
     }
   }
 
-  if (options.padEvenVerso) {
-    parts.push(`#pagebreak()`);
-    parts.push(`#metadata((kind: "page-section", section: "verso-pad")) <kinloom-layout-probe>`);
-    parts.push(`#metadata(none) <kinloom-blind-page>`);
-    parts.push(`#v(1pt)`);
-  }
+  // Guarantee an even physical page count natively in Typst on BOTH Pass 1 and Pass 2
+  // so Pass-2 resolved folio expansion can never leave an odd interior page count.
+  // Anchors on a static `<kinloom-end-of-content>` label emitted BEFORE `#context` so
+  // conditionally inserting `#pagebreak()` never shifts the anchor page or causes convergence oscillation.
+  parts.push(`#metadata(none) <kinloom-end-of-content>`);
+  parts.push(`#context {`);
+  parts.push(`  let end-p = query(<kinloom-end-of-content>).first().location().page()`);
+  parts.push(`  if calc.odd(end-p) [`);
+  parts.push(`    #pagebreak()`);
+  parts.push(`    #metadata((kind: "page-section", section: "verso-pad")) <kinloom-layout-probe>`);
+  parts.push(`    #metadata(none) <kinloom-blind-page>`);
+  parts.push(`    #v(1pt)`);
+  parts.push(`  ]`);
+  parts.push(`}`);
 
   // Emit `<kinloom-page-map>` metadata snapshot for Pass-2 Pedigree SVG token resolution
   parts.push(`#context {`);

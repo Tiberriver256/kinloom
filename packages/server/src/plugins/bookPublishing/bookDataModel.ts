@@ -2253,8 +2253,8 @@ export function selectInlineBiographyProofMedia(params: {
     ? toExhibit(openerRailRaw, 'opener-rail', openerRailRaw.firstBlockIndex)
     : null;
 
-  // Order main + continuation inline exhibits monotonically by prose block anchor so Fig. 1..N
-  // and inline `(see Fig. N)` callouts never appear out of numerical sequence!
+  // Order main + continuation inline exhibits by visual placement tier first (opener-main before
+  // continuation-inline) and then by prose block anchor so Fig. 1..N never invert across pages.
   const proseStreamRaw: Array<{
     readonly candidate: CandidateProof;
     readonly placement: 'opener-main' | 'continuation-inline';
@@ -2274,7 +2274,10 @@ export function selectInlineBiographyProofMedia(params: {
       placement: 'continuation-inline' as const,
       anchorBlockIndex: entry.anchorBlockIndex,
     })),
-  ].toSorted((a, b) => a.anchorBlockIndex - b.anchorBlockIndex);
+  ].toSorted((a, b) => {
+    const tierDiff = (a.placement === 'opener-main' ? 0 : 1) - (b.placement === 'opener-main' ? 0 : 1);
+    return tierDiff !== 0 ? tierDiff : a.anchorBlockIndex - b.anchorBlockIndex;
+  });
 
   let openerMainExhibit: SelectedInlineProofExhibit | null = null;
   const continuationExhibits: SelectedInlineProofExhibit[] = [];

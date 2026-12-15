@@ -428,7 +428,7 @@ function normalizeTokensForConservation(raw: string): readonly string[] {
     .replaceAll('\uFB04', 'ffl')
     .replace(/[\u2018\u2019\u201C\u201D'"`]/g, '')
     .replace(/\[[0-9,\s–—-]+\]/g, ' ')
-    .replace(/\(See Fig\.\s*\d+\.?\)/gi, ' ')
+    .replace(/\(\s*See\s+Figs?\.\s*[0-9,\s–—\-]+\.?\s*\)/gi, ' ')
     .replace(/[–—-]/g, ' ')
     .replace(/[^\p{L}\s]/gu, ' ')
     .toLowerCase()
@@ -732,10 +732,14 @@ export function computeBalancedContinuationBreaks(
 
       const col1IfBreak = linearY(it);
       const col2IfBreak = endS - col1IfBreak;
-      if (col1IfBreak < 42 || col2IfBreak < 42) continue;
+      if (col1IfBreak < 64 || col2IfBreak < 48) continue;
       if (col2IfBreak > availHeightPt - 28) continue;
-
       const candidateMaxH = Math.max(col1IfBreak, col2IfBreak);
+      const candidateMinH = Math.min(col1IfBreak, col2IfBreak);
+      // Never emit a #colbreak() that leaves Column 1 dramatically shorter than Column 2
+      // (e.g. stranding 4-11 lines in Col 1 beside 38-52 lines in Col 2).
+      if (col1IfBreak < col2IfBreak * 0.5 || candidateMinH < candidateMaxH * 0.45) continue;
+
       const prefersCol1 = col1IfBreak >= col2IfBreak;
       if (
         candidateMaxH < bestMaxH - 1 ||
@@ -1419,11 +1423,11 @@ export function analyzeRenderedPdfLayout(input: AnalyzeRenderedPdfLayoutInput): 
           proseRegionBottomY: role === 'dossier-opener' ? contentBottomPt + 2 : pageProseBottomY,
         });
         for (const ln of proseLines) {
-          const nonSup = ln.words.filter((w) => !isSuperscriptCitationWord(w));
-          for (let wi = 0; wi < nonSup.length - 1; wi += 1) {
-            const curW = nonSup[wi];
-            const nextW = nonSup[wi + 1];
+          for (let wi = 0; wi < ln.words.length - 1; wi += 1) {
+            const curW = ln.words[wi];
+            const nextW = ln.words[wi + 1];
             if (!curW || !nextW) continue;
+            if (isSuperscriptCitationWord(curW) || isSuperscriptCitationWord(nextW)) continue;
             const g = nextW.xMin - curW.xMax;
             if (g > 0.5 && g < 12) {
               globalBodyWordGaps.push(g);
@@ -1881,23 +1885,40 @@ export function analyzeRenderedPdfLayout(input: AnalyzeRenderedPdfLayoutInput): 
       flushHyphenRun();
 
       // 6c-2. LOOSE_JUSTIFIED_LINE (justified rivers on full-width body prose lines)
+      const supOverlayWords = colRec.allColLines.flatMap((cand) =>
+        cand.words.filter((w) => isSuperscriptCitationWord(w))
+      );
       for (const ln of pLines) {
         // Must span justified right margin (excludes ragged-right headings, final short lines, captions)
         if (ln.xMax < bounds.right - 8) continue;
         // Skip dropcap lines (indented deeply beside a dropcap glyph)
         if (ln.xMin > bounds.left + 22) continue;
-        const nonSup = ln.words.filter((w) => !isSuperscriptCitationWord(w));
-        if (nonSup.length < 3) continue;
+        const bodyWordCount = ln.words.filter((w) => !isSuperscriptCitationWord(w)).length;
+        if (bodyWordCount < 3) continue;
+        // Keep ALL words (including superscript endnote clusters and Poppler-split superscripts overlapping
+        // this baseline) in the horizontal word stream so citation clusters never create synthetic rivers.
+        const streamWords: BboxWord[] = [...ln.words];
+        for (const sw of supOverlayWords) {
+          if (sw.yMax >= ln.yMin - 3 && sw.yMin <= ln.yMax + 2 && !ln.words.includes(sw)) {
+            streamWords.push(sw);
+          }
+        }
+        streamWords.sort((a, b) => a.xMin - b.xMin || a.xMax - b.xMax);
         let maxGapPt = 0;
         let gapPair = '';
-        for (let wi = 0; wi < nonSup.length - 1; wi += 1) {
-          const a = nonSup[wi];
-          const b = nonSup[wi + 1];
-          if (!a || !b) continue;
-          const g = b.xMin - a.xMax;
+        let prevWord = streamWords[0];
+        let rightEdge = prevWord ? prevWord.xMax : 0;
+        for (let wi = 1; wi < streamWords.length; wi += 1) {
+          const b = streamWords[wi];
+          if (!prevWord || !b) continue;
+          const g = b.xMin - rightEdge;
           if (g > maxGapPt) {
             maxGapPt = g;
-            gapPair = `${a.text} | ${b.text}`;
+            gapPair = `${prevWord.text} | ${b.text}`;
+          }
+          if (b.xMax >= rightEdge) {
+            rightEdge = b.xMax;
+            prevWord = b;
           }
         }
         if (maxGapPt >= looseWarnThresholdPt) {
