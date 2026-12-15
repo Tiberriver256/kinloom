@@ -124,6 +124,12 @@ export type LayoutViolationCode =
   | 'STRANDED_HEADING'
   | 'ORPHANED_COLUMN_HEADING'
   | 'COLUMN_IMBALANCE'
+  | 'GUTTER_BLEED'
+  | 'HYPHEN_LADDER'
+  | 'LOOSE_JUSTIFIED_LINE'
+  | 'COLUMN_WIDOW_LINE'
+  | 'FIGURE_ORDER_VIOLATION'
+  | 'TABLE_ORPHAN_ROW'
   | 'TITLE_LEADING_PUNCTUATION'
   | 'TITLE_LINE_COLLISION'
   | 'EMPTY_CONTINUED_PAGE'
@@ -174,6 +180,14 @@ export interface LayoutLintThresholds {
   readonly strandedHeadingBottomBand?: number | undefined;
   /** Margin bleed tolerance in points (default 5.5pt for italic overhangs and dropcaps). */
   readonly marginTolerancePt?: number | undefined;
+  /** Center column gutter intrusion tolerance in points (default 3.5pt). */
+  readonly gutterTolerancePt?: number | undefined;
+  /** Multiplier over median body word space for justified river warnings (default 4.5). */
+  readonly looseJustifiedGapMultiplier?: number | undefined;
+  /** Minimum internal inter-word gap in points to flag a justified river warning (default 18pt). */
+  readonly looseJustifiedGapMinPt?: number | undefined;
+  /** Minimum internal inter-word gap in points to escalate a justified river to an error (default 24pt). */
+  readonly looseJustifiedErrorGapMinPt?: number | undefined;
 }
 
 export interface LayoutScorecard {
@@ -191,6 +205,12 @@ export interface LayoutScorecard {
   readonly p50IntermediateFillRatio: number | null;
   readonly maxIntermediateBottomWhitespacePct: number | null;
   readonly marginBleeds: number;
+  readonly gutterBleeds: number;
+  readonly hyphenLadders: number;
+  readonly looseJustifiedLines: number;
+  readonly columnWidowLines: number;
+  readonly figureOrderViolations: number;
+  readonly tableOrphanRows: number;
   readonly bboxOverlaps: number;
   readonly strandedHeadings: number;
   readonly orphanedColumnHeadings: number;
@@ -737,11 +757,206 @@ export function computeBalancedContinuationBreaks(
 
 function isBannerLikeLine(line: BboxLine, contentTopPt: number, contentWidthPt: number): boolean {
   if (line.yMin > contentTopPt + 38) return false;
+  if (/CHRONOLOGICAL\s+LIFE\s+EVENTS/i.test(line.text)) return false;
   if (/\(continued\)/i.test(line.text)) return true;
   if (/Generation\s+[IVXLCDM]+/i.test(line.text) && line.xMax - line.xMin > contentWidthPt * 0.5) {
     return true;
   }
   return false;
+}
+
+interface ColumnBounds {
+  readonly left: number;
+  readonly right: number;
+}
+
+function isSuperscriptCitationWord(word: BboxWord): boolean {
+  const h = word.yMax - word.yMin;
+  return h < 8.5 && /^[\d,–—.\-\s]+$/.test(word.text.trim());
+}
+
+function splitLinesIntoColumnSegments(
+  lines: readonly BboxLine[],
+  columns: readonly ColumnBounds[]
+): readonly (readonly BboxLine[])[] {
+  const buckets: BboxLine[][] = columns.map(() => []);
+  for (const ln of lines) {
+    const grouped: BboxWord[][] = columns.map(() => []);
+    for (const w of ln.words) {
+      const cx = (w.xMin + w.xMax) / 2;
+      let targetIdx = 0;
+      let bestDist = Number.POSITIVE_INFINITY;
+      for (let ci = 0; ci < columns.length; ci += 1) {
+        const col = columns[ci];
+        if (!col) continue;
+        if (cx >= col.left - 8 && cx <= col.right + 8) {
+          targetIdx = ci;
+          bestDist = -1;
+          break;
+        }
+        const dist = cx < col.left ? col.left - cx : cx - col.right;
+        if (dist < bestDist) {
+          bestDist = dist;
+          targetIdx = ci;
+        }
+      }
+      grouped[targetIdx]?.push(w);
+    }
+    for (let ci = 0; ci < columns.length; ci += 1) {
+      const ws = grouped[ci];
+      if (!ws || ws.length === 0) continue;
+      const sorted = [...ws].sort((a, b) => a.xMin - b.xMin);
+      buckets[ci]?.push({
+        xMin: Math.min(...sorted.map((w) => w.xMin)),
+        yMin: Math.min(...sorted.map((w) => w.yMin)),
+        xMax: Math.max(...sorted.map((w) => w.xMax)),
+        yMax: Math.max(...sorted.map((w) => w.yMax)),
+        words: sorted,
+        text: sorted.map((w) => w.text).join(' '),
+      });
+    }
+  }
+  for (const bucket of buckets) {
+    bucket.sort((a, b) => a.yMin - b.yMin || a.xMin - b.xMin);
+  }
+  return buckets;
+}
+
+function isHyphenatedLineEnd(line: BboxLine): boolean {
+  const h = line.yMax - line.yMin;
+  if (h < 8.0 || h > 16.0) return false;
+  const nonSup = line.words.filter((w) => !isSuperscriptCitationWord(w));
+  if (nonSup.length < 2) return false;
+  const lastWord = nonSup[nonSup.length - 1];
+  if (!lastWord) return false;
+  const trimmed = lastWord.text.trim();
+  if (trimmed.length < 2) return false;
+  return /\u00AD$/.test(trimmed) || /\p{L}[\u2010-]$/u.test(trimmed);
+}
+
+function isLineNearSubheading(
+  line: BboxLine,
+  pageSubheads: readonly LayoutProbeEntry[],
+  colBounds: ColumnBounds
+): boolean {
+  const h = line.yMax - line.yMin;
+  if (h < 8.6 && /^[A-Z0-9\s.,:&()–—'-]+$/.test(line.text.trim()) && line.text.trim().length >= 6) {
+    return true;
+  }
+  for (const sh of pageSubheads) {
+    if (sh.xPt < colBounds.left - 12 || sh.xPt > colBounds.right + 12) continue;
+    if (line.yMin >= sh.yPt - 6 && line.yMin <= sh.yPt + 30) {
+      const normHead = (sh.text ?? '').replace(/[^a-z0-9]/gi, '').toLowerCase();
+      const normLine = line.text.replace(/[^a-z0-9]/gi, '').toLowerCase();
+      if (normHead.length >= 4 && normLine.length > 0 && normHead.includes(normLine)) {
+        return true;
+      }
+      if (Math.abs(line.yMin - sh.yPt) <= 5) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+function isTableOrLedgerStartLine(text: string): boolean {
+  return /^(?:CHRONOLOGICAL\s+LIFE\s+EVENTS|ARCHIVAL\s+RECORD\s*&\s*KINSHIP\s+CONTEXT|CITED\s+ARCHIVAL\s+SOURCES)/i.test(
+    text.trim()
+  );
+}
+
+function isBodyProseCandidateLine(
+  line: BboxLine,
+  pageSubheads: readonly LayoutProbeEntry[],
+  colBounds: ColumnBounds
+): boolean {
+  const h = line.yMax - line.yMin;
+  if (h < 8.6 || h > 16.5) return false;
+  const trimmed = line.text.trim();
+  if (trimmed.length === 0) return false;
+  if (/^[\d,–—.\-\s]+$/.test(trimmed)) return false;
+  if (/^\s*FIG\.\s*\d+/i.test(trimmed)) return false;
+  if (/\b(?:CONFIRMED|INFERRED|POSSIBLE)\s*$/i.test(trimmed)) return false;
+  if (
+    /^(?:Additional life events continue|Chronological life events continue|Archival record & cited)/i.test(
+      trimmed
+    )
+  ) {
+    return false;
+  }
+  if (isLineNearSubheading(line, pageSubheads, colBounds)) return false;
+  return true;
+}
+
+function filterProseLinesBeforeTables(
+  colLines: readonly BboxLine[],
+  pageSubheads: readonly LayoutProbeEntry[],
+  colBounds: ColumnBounds,
+  maxY: number
+): readonly BboxLine[] {
+  const out: BboxLine[] = [];
+  for (const ln of colLines) {
+    if (ln.yMin >= maxY) break;
+    if (isTableOrLedgerStartLine(ln.text)) break;
+    if (isBodyProseCandidateLine(ln, pageSubheads, colBounds)) {
+      out.push(ln);
+    }
+  }
+  return out;
+}
+
+function computeMedianPositive(values: readonly number[], fallback: number): number {
+  const positive = values.filter((v) => Number.isFinite(v) && v > 0).sort((a, b) => a - b);
+  if (positive.length === 0) return fallback;
+  return positive[Math.floor(positive.length / 2)] ?? fallback;
+}
+
+function extractCitedFigureNumbers(text: string): readonly number[] {
+  const cited: number[] = [];
+  const calloutRe = /\(\s*See\s+Figs?\.\s*([0-9,\s–—\-]+)\.?[\s)]*\)/gi;
+  let match: RegExpExecArray | null = calloutRe.exec(text);
+  while (match !== null) {
+    const rawList = match[1] ?? '';
+    for (const part of rawList.split(',')) {
+      const rangeMatch = /^\s*(\d+)\s*[–—-]\s*(\d+)\s*$/.exec(part);
+      if (rangeMatch?.[1] && rangeMatch[2]) {
+        const start = Number.parseInt(rangeMatch[1], 10);
+        const end = Number.parseInt(rangeMatch[2], 10);
+        if (Number.isFinite(start) && Number.isFinite(end) && end >= start && end - start <= 20) {
+          for (let n = start; n <= end; n += 1) {
+            cited.push(n);
+          }
+        }
+      } else {
+        for (const m of part.matchAll(/\d+/g)) {
+          const n = Number.parseInt(m[0], 10);
+          if (Number.isFinite(n) && n > 0) cited.push(n);
+        }
+      }
+    }
+    match = calloutRe.exec(text);
+  }
+  return cited;
+}
+
+function countEventsTableRowsOnPage(
+  lines: readonly BboxLine[],
+  contentLeftPt: number,
+  contentRightPt: number
+): number {
+  const pillMatches = lines.filter((ln) =>
+    ln.words.some(
+      (w) => w.xMax >= contentRightPt - 34 && /^(?:CONFIRMED|INFERRED|POSSIBLE)$/i.test(w.text.trim())
+    )
+  );
+  if (pillMatches.length > 0) {
+    return pillMatches.length;
+  }
+  const dateStarts = lines.filter((ln) => {
+    const first = ln.words[0];
+    return first !== undefined && first.xMin <= contentLeftPt + 14 && !isTableOrLedgerStartLine(ln.text);
+  });
+  return dateStarts.length;
 }
 
 /**
@@ -758,6 +973,10 @@ export function analyzeRenderedPdfLayout(input: AnalyzeRenderedPdfLayoutInput): 
   const minProseContinuationLines = input.thresholds?.minProseContinuationLines ?? 8;
   const strandedHeadingBottomBand = input.thresholds?.strandedHeadingBottomBand ?? 0.08;
   const marginTolerancePt = input.thresholds?.marginTolerancePt ?? 5.5;
+  const gutterTolerancePt = input.thresholds?.gutterTolerancePt ?? 3.5;
+  const looseJustifiedGapMultiplier = input.thresholds?.looseJustifiedGapMultiplier ?? 4.5;
+  const looseJustifiedGapMinPt = input.thresholds?.looseJustifiedGapMinPt ?? 18;
+  const looseJustifiedErrorGapMinPt = input.thresholds?.looseJustifiedErrorGapMinPt ?? 24;
 
   const dossiers = buildDossierSpans(probes);
   const violations: LayoutLintViolation[] = [];
@@ -769,16 +988,23 @@ export function analyzeRenderedPdfLayout(input: AnalyzeRenderedPdfLayoutInput): 
   >();
   const platesPages = new Set<number>();
   const exhibitPages = new Set<number>();
+  const exhibitProbesByPage = new Map<number, LayoutProbeEntry[]>();
   const subheadingsByPage = new Map<number, LayoutProbeEntry[]>();
   const proseRegionStopsByPage = new Map<number, number[]>();
+  const eventsEndYByDossierAndPage = new Map<string, number>();
 
   for (const p of probes) {
     if (p.kind === 'exhibit') {
       exhibitPages.add(p.physPage);
+      const exArr = exhibitProbesByPage.get(p.physPage) ?? [];
+      exArr.push(p);
+      exhibitProbesByPage.set(p.physPage, exArr);
     } else if (p.kind === 'subheading') {
       const arr = subheadingsByPage.get(p.physPage) ?? [];
       arr.push(p);
       subheadingsByPage.set(p.physPage, arr);
+    } else if (p.kind === 'dossier-events-end' && p.id) {
+      eventsEndYByDossierAndPage.set(`${p.id}:${p.physPage}`, p.yPt);
     } else if (
       p.kind === 'dossier-cont-prose-end' ||
       p.kind === 'dossier-events-start' ||
@@ -968,6 +1194,20 @@ export function analyzeRenderedPdfLayout(input: AnalyzeRenderedPdfLayoutInput): 
 
   const pageMetrics: PageLayoutMetrics[] = [];
   const intermediateFillRatios: number[] = [];
+  interface ProseColumnRecord {
+    readonly physicalPage: number;
+    readonly role: PageLayoutRole;
+    readonly ownerId?: string | undefined;
+    readonly ownerName?: string | undefined;
+    readonly columnIndex: number;
+    readonly bounds: ColumnBounds;
+    readonly lines: readonly BboxLine[];
+    readonly allColLines: readonly BboxLine[];
+    readonly pageSubheads: readonly LayoutProbeEntry[];
+    readonly proseRegionBottomY: number;
+  }
+  const proseColumnsByPage = new Map<number, ProseColumnRecord[]>();
+  const globalBodyWordGaps: number[] = [];
 
   for (const page of bboxPages) {
     const pNum = page.physicalPage;
@@ -1077,6 +1317,121 @@ export function analyzeRenderedPdfLayout(input: AnalyzeRenderedPdfLayoutInput): 
           },
         });
       }
+    }
+
+    // 1b. Center column gutter bleed check (Column-1 prose words extending into/past center 0.32in gutter)
+    const pageProseStopsForPage = proseRegionStopsByPage.get(pNum) ?? [];
+    const proseRegionStopsAboveBottom = pageProseStopsForPage.filter((y) => y > contentTopPt + 2);
+    const pageProseBottomY =
+      proseRegionStopsAboveBottom.length > 0
+        ? Math.min(...proseRegionStopsAboveBottom) - 4
+        : contentBottomPt + 2;
+    const isTwoColProseCont =
+      columnCount === 2 &&
+      (role === 'dossier-continuation-intermediate' || role === 'dossier-continuation-final');
+    if (isTwoColProseCont) {
+      const midX = (contentLeftPt + contentRightPt) / 2;
+      const halfGutterPt = 0.16 * 72; // 0.32in / 2 = 11.52pt
+      const col1RightEdge = midX - halfGutterPt;
+      let gutterBleedCount = 0;
+      let worstWord = '';
+      let worstXMax = 0;
+      for (const ln of nonBannerBodyLines) {
+        if (ln.yMin >= pageProseBottomY) continue;
+        if (isTableOrLedgerStartLine(ln.text)) break;
+        for (const w of ln.words) {
+          if (w.xMin < col1RightEdge + 1.5 && w.xMax > col1RightEdge + gutterTolerancePt) {
+            gutterBleedCount += 1;
+            if (w.xMax > worstXMax) {
+              worstXMax = w.xMax;
+              worstWord = w.text;
+            }
+          }
+        }
+      }
+      if (gutterBleedCount > 0) {
+        violations.push({
+          code: 'GUTTER_BLEED',
+          severity: 'error',
+          physicalPage: pNum,
+          ownerId,
+          ownerName,
+          message: `Page ${pNum} (${role}${ownerName ? ` · ${ownerName}` : ''}) has ${gutterBleedCount} Column-1 word(s) extending into the center gutter (worst "${worstWord}" xMax=${round4(worstXMax)}pt > col1Right=${round4(col1RightEdge)}pt).`,
+          measured: {
+            gutterBleedCount,
+            worstWord,
+            worstXMaxPt: round4(worstXMax),
+            col1RightEdgePt: round4(col1RightEdge),
+          },
+        });
+      }
+    }
+
+    // Collect column-local prose segments for paragraph optimization rules (HYPHEN_LADDER, LOOSE_JUSTIFIED_LINE, COLUMN_WIDOW_LINE)
+    if (
+      role === 'dossier-opener' ||
+      role === 'dossier-continuation-intermediate' ||
+      role === 'dossier-continuation-final'
+    ) {
+      const pageSubheadsForProse = subheadingsByPage.get(pNum) ?? [];
+      let proseCols: ColumnBounds[] = [];
+      if (role === 'dossier-opener') {
+        const railSplitX = contentLeftPt + (layout.railWidthIn + layout.railGapIn / 2) * 72;
+        const mainLeft = contentLeftPt + (layout.railWidthIn + layout.railGapIn) * 72;
+        proseCols = [{ left: Math.max(railSplitX, mainLeft - 2), right: contentRightPt }];
+      } else if (columnCount === 2) {
+        const midX = (contentLeftPt + contentRightPt) / 2;
+        const halfGutterPt = 0.16 * 72;
+        proseCols = [
+          { left: contentLeftPt, right: midX - halfGutterPt },
+          { left: midX + halfGutterPt, right: contentRightPt },
+        ];
+      } else {
+        proseCols = [{ left: contentLeftPt, right: contentRightPt }];
+      }
+
+      const candidateLines =
+        role === 'dossier-opener'
+          ? nonBannerBodyLines.filter((ln) => ln.xMin >= (proseCols[0]?.left ?? contentLeftPt) - 6)
+          : nonBannerBodyLines.filter((ln) => ln.yMin < pageProseBottomY);
+      const splitCols = splitLinesIntoColumnSegments(candidateLines, proseCols);
+      const colRecs: ProseColumnRecord[] = [];
+      for (let ci = 0; ci < proseCols.length; ci += 1) {
+        const bounds = proseCols[ci];
+        const allColLines = splitCols[ci] ?? [];
+        if (!bounds) continue;
+        const proseLines = filterProseLinesBeforeTables(
+          allColLines,
+          pageSubheadsForProse,
+          bounds,
+          role === 'dossier-opener' ? contentBottomPt + 2 : pageProseBottomY
+        );
+        colRecs.push({
+          physicalPage: pNum,
+          role,
+          ownerId,
+          ownerName,
+          columnIndex: ci,
+          bounds,
+          lines: proseLines,
+          allColLines,
+          pageSubheads: pageSubheadsForProse,
+          proseRegionBottomY: role === 'dossier-opener' ? contentBottomPt + 2 : pageProseBottomY,
+        });
+        for (const ln of proseLines) {
+          const nonSup = ln.words.filter((w) => !isSuperscriptCitationWord(w));
+          for (let wi = 0; wi < nonSup.length - 1; wi += 1) {
+            const curW = nonSup[wi];
+            const nextW = nonSup[wi + 1];
+            if (!curW || !nextW) continue;
+            const g = nextW.xMin - curW.xMax;
+            if (g > 0.5 && g < 12) {
+              globalBodyWordGaps.push(g);
+            }
+          }
+        }
+      }
+      proseColumnsByPage.set(pNum, colRecs);
     }
 
     // 2. BBox overlap check (header/footer collisions, opener rail/main crossing, 2-col gutter crossing, same-col vertical overlap)
@@ -1449,6 +1804,424 @@ export function analyzeRenderedPdfLayout(input: AnalyzeRenderedPdfLayoutInput): 
     }
   }
 
+  // 6c. Paragraph optimization rules: HYPHEN_LADDER, LOOSE_JUSTIFIED_LINE, COLUMN_WIDOW_LINE
+  const medianBodyWordSpacePt = computeMedianPositive(globalBodyWordGaps, 2.2);
+  const looseWarnThresholdPt = Math.max(
+    looseJustifiedGapMinPt,
+    medianBodyWordSpacePt * looseJustifiedGapMultiplier
+  );
+  const looseErrorThresholdPt = Math.max(looseJustifiedErrorGapMinPt, medianBodyWordSpacePt * 6.0);
+
+  for (const [pNum, colRecs] of proseColumnsByPage.entries()) {
+    for (const colRec of colRecs) {
+      const {
+        lines: pLines,
+        bounds,
+        columnIndex,
+        role: colRole,
+        ownerId: cOwnerId,
+        ownerName: cOwnerName,
+      } = colRec;
+      if (pLines.length === 0) continue;
+
+      const lineSteps: number[] = [];
+      const lineGaps: number[] = [];
+      for (let li = 1; li < pLines.length; li += 1) {
+        const prev = pLines[li - 1];
+        const cur = pLines[li];
+        if (!prev || !cur) continue;
+        const step = cur.yMin - prev.yMin;
+        if (step >= 7 && step <= 22) lineSteps.push(step);
+        const gap = cur.yMin - prev.yMax;
+        if (gap >= 0.5 && gap <= 12) lineGaps.push(gap);
+      }
+      const medianLineStep = computeMedianPositive(lineSteps, 13.5);
+      const medianLineGap = computeMedianPositive(lineGaps, 3.8);
+
+      // 6c-1. HYPHEN_LADDER (error >= 4 consecutive hyphenated line breaks, warning === 3)
+      let runLines: BboxLine[] = [];
+      const flushHyphenRun = (): void => {
+        if (runLines.length >= 3) {
+          const severity: 'error' | 'warning' = runLines.length >= 4 ? 'error' : 'warning';
+          const sampleWords = runLines
+            .map((ln) => {
+              const nonSup = ln.words.filter((w) => !isSuperscriptCitationWord(w));
+              return nonSup[nonSup.length - 1]?.text ?? '';
+            })
+            .join(', ');
+          violations.push({
+            code: 'HYPHEN_LADDER',
+            severity,
+            physicalPage: pNum,
+            ownerId: cOwnerId,
+            ownerName: cOwnerName,
+            message: `Page ${pNum}${cOwnerName ? ` (${cOwnerName})` : ''} Column ${columnIndex + 1} has ${runLines.length} consecutive hyphenated line breaks (${sampleWords}).`,
+            measured: {
+              consecutiveLines: runLines.length,
+              column: columnIndex + 1,
+              sampleWords,
+            },
+          });
+        }
+        runLines = [];
+      };
+      for (let li = 0; li < pLines.length; li += 1) {
+        const ln = pLines[li];
+        if (!ln) continue;
+        if (isHyphenatedLineEnd(ln)) {
+          const prevRun = runLines[runLines.length - 1];
+          if (prevRun && ln.yMin - prevRun.yMin > medianLineStep * 1.45) {
+            flushHyphenRun();
+          }
+          runLines.push(ln);
+        } else {
+          flushHyphenRun();
+        }
+      }
+      flushHyphenRun();
+
+      // 6c-2. LOOSE_JUSTIFIED_LINE (justified rivers on full-width body prose lines)
+      for (const ln of pLines) {
+        // Must span justified right margin (excludes ragged-right headings, final short lines, captions)
+        if (ln.xMax < bounds.right - 8) continue;
+        // Skip dropcap lines (indented deeply beside a dropcap glyph)
+        if (ln.xMin > bounds.left + 22) continue;
+        const nonSup = ln.words.filter((w) => !isSuperscriptCitationWord(w));
+        if (nonSup.length < 3) continue;
+        let maxGapPt = 0;
+        let gapPair = '';
+        for (let wi = 0; wi < nonSup.length - 1; wi += 1) {
+          const a = nonSup[wi];
+          const b = nonSup[wi + 1];
+          if (!a || !b) continue;
+          const g = b.xMin - a.xMax;
+          if (g > maxGapPt) {
+            maxGapPt = g;
+            gapPair = `${a.text} | ${b.text}`;
+          }
+        }
+        if (maxGapPt >= looseWarnThresholdPt) {
+          const ratio = maxGapPt / medianBodyWordSpacePt;
+          const severity: 'error' | 'warning' = maxGapPt >= looseErrorThresholdPt ? 'error' : 'warning';
+          violations.push({
+            code: 'LOOSE_JUSTIFIED_LINE',
+            severity,
+            physicalPage: pNum,
+            ownerId: cOwnerId,
+            ownerName: cOwnerName,
+            message: `Page ${pNum}${cOwnerName ? ` (${cOwnerName})` : ''} Column ${columnIndex + 1} has a loose justified line gap of ${round4(maxGapPt)}pt (${round4(ratio)}x median ${round4(medianBodyWordSpacePt)}pt, "${gapPair}").`,
+            measured: {
+              maxGapPt: round4(maxGapPt),
+              medianWordSpacePt: round4(medianBodyWordSpacePt),
+              gapRatio: round4(ratio),
+              column: columnIndex + 1,
+              gapPair,
+            },
+          });
+        }
+      }
+
+      // 6c-3. COLUMN_WIDOW_LINE (lone 1-line paragraph widow at top of column or continuation page)
+      const isCol2 = colRole !== 'dossier-opener' && columnIndex === 1;
+      const isContPageTopCol1 =
+        (colRole === 'dossier-continuation-intermediate' || colRole === 'dossier-continuation-final') &&
+        columnIndex === 0;
+      if (isCol2 || isContPageTopCol1) {
+        let prevColRec: ProseColumnRecord | undefined;
+        if (isCol2) {
+          prevColRec = colRecs[0];
+        } else if (cOwnerId) {
+          const prevPageCols = proseColumnsByPage.get(pNum - 1);
+          if (prevPageCols && prevPageCols.length > 0 && prevPageCols[0]?.ownerId === cOwnerId) {
+            prevColRec = [...prevPageCols].reverse().find((r) => r.lines.length > 0);
+          }
+        }
+        const firstLine = pLines[0];
+        const prevLastLine = prevColRec?.lines[prevColRec.lines.length - 1];
+        if (firstLine && prevColRec && prevLastLine) {
+          const firstIsTopOfColumn =
+            colRec.allColLines.length > 0 &&
+            Math.abs((colRec.allColLines[0]?.yMin ?? firstLine.yMin) - firstLine.yMin) <= 4;
+          const firstUnindented = firstLine.xMin - bounds.left < 6;
+          const prevWasFullWidth = prevLastLine.xMax >= prevColRec.bounds.right - 12;
+          const secondLine = pLines[1];
+          const hasSubheadAfterFirst = colRec.pageSubheads.some(
+            (sh) =>
+              sh.xPt >= bounds.left - 12 &&
+              sh.xPt <= bounds.right + 12 &&
+              sh.yPt > firstLine.yMin + 2 &&
+              (!secondLine || sh.yPt <= secondLine.yMin + 4)
+          );
+          const firstIsShortClosingLine = firstLine.xMax < bounds.right - 14;
+          const secondIsIndented = secondLine !== undefined && secondLine.xMin - bounds.left >= 8;
+          const secondHasBlockGap =
+            secondLine !== undefined &&
+            secondLine.yMin - firstLine.yMax > Math.max(medianLineGap * 1.45, 7.5);
+          const isLoneTopLine =
+            pLines.length === 1 ||
+            hasSubheadAfterFirst ||
+            secondIsIndented ||
+            secondHasBlockGap ||
+            firstIsShortClosingLine;
+
+          if (firstIsTopOfColumn && firstUnindented && prevWasFullWidth && isLoneTopLine) {
+            violations.push({
+              code: 'COLUMN_WIDOW_LINE',
+              severity: 'error',
+              physicalPage: pNum,
+              ownerId: cOwnerId,
+              ownerName: cOwnerName,
+              message: `Page ${pNum}${cOwnerName ? ` (${cOwnerName})` : ''} Column ${columnIndex + 1} opens with a lone 1-line paragraph widow ("${firstLine.text.trim().slice(0, 60)}").`,
+              measured: {
+                column: columnIndex + 1,
+                firstLineWidthPt: round4(firstLine.xMax - firstLine.xMin),
+                colWidthPt: round4(bounds.right - bounds.left),
+                text: firstLine.text.trim().slice(0, 60),
+              },
+            });
+          }
+        }
+      }
+    }
+  }
+
+  // 6d. Coupled object placement: FIGURE_ORDER_VIOLATION (caption monotonic order + cited figure existence)
+  for (const d of dossiers) {
+    const captionFigs: Array<{ readonly figNum: number; readonly page: number }> = [];
+    const citedFigs: Array<{ readonly figNum: number; readonly page: number }> = [];
+
+    for (let pNum = d.openerStartPage; pNum <= d.dossierEndPage; pNum += 1) {
+      const bp = bboxByPageNum.get(pNum);
+      const pm = metricByPageNum.get(pNum);
+      if (!bp || !pm) continue;
+      if (pm.role === 'plates') continue;
+      const bodyLinesOnPage = bp.lines.filter(
+        (ln) => ln.yMax > contentTopPt - 2 && ln.yMin < contentBottomPt + 2
+      );
+      let orderedLines: BboxLine[];
+      if (pNum === d.openerStartPage) {
+        const railSplitX = pm.contentLeftPt + (layout.railWidthIn + layout.railGapIn / 2) * 72;
+        const railLines = bodyLinesOnPage
+          .filter((ln) => ln.xMin < railSplitX - 2)
+          .sort((a, b) => a.yMin - b.yMin);
+        const mainLines = bodyLinesOnPage
+          .filter((ln) => ln.xMin >= railSplitX - 2)
+          .sort((a, b) => a.yMin - b.yMin);
+        orderedLines = [...railLines, ...mainLines];
+      } else if (pm.columnCount === 2) {
+        const midX = (pm.contentLeftPt + pm.contentRightPt) / 2;
+        const [col1, col2] = splitLinesIntoColumnSegments(bodyLinesOnPage, [
+          { left: pm.contentLeftPt, right: midX - 8 },
+          { left: midX + 8, right: pm.contentRightPt },
+        ]);
+        orderedLines = [...(col1 ?? []), ...(col2 ?? [])];
+      } else {
+        orderedLines = [...bodyLinesOnPage].sort((a, b) => a.yMin - b.yMin);
+      }
+
+      for (const ln of orderedLines) {
+        const trimmed = ln.text.trim();
+        const capMatch = /^FIG\.\s*(\d+)\b/i.exec(trimmed);
+        if (capMatch?.[1]) {
+          const fn = Number.parseInt(capMatch[1], 10);
+          if (Number.isFinite(fn) && fn > 0) {
+            captionFigs.push({ figNum: fn, page: pNum });
+          }
+        }
+        for (const citedNum of extractCitedFigureNumbers(trimmed)) {
+          citedFigs.push({ figNum: citedNum, page: pNum });
+        }
+      }
+    }
+
+    // Fallback to exhibit probes if caption text wasn't matched (e.g. probe-only unit fixtures)
+    if (captionFigs.length === 0) {
+      for (let pNum = d.openerStartPage; pNum <= d.dossierEndPage; pNum += 1) {
+        const exProbes = (exhibitProbesByPage.get(pNum) ?? []).sort((a, b) => a.yPt - b.yPt);
+        for (const ep of exProbes) {
+          if (ep.figNum !== undefined && ep.figNum > 0) {
+            captionFigs.push({ figNum: ep.figNum, page: pNum });
+          }
+        }
+      }
+    }
+
+    const renderedFigSet = new Set<number>();
+    let prevFigNum = 0;
+    for (const cap of captionFigs) {
+      renderedFigSet.add(cap.figNum);
+      if (cap.figNum <= prevFigNum || (prevFigNum === 0 && cap.figNum !== 1)) {
+        violations.push({
+          code: 'FIGURE_ORDER_VIOLATION',
+          severity: 'error',
+          physicalPage: cap.page,
+          ownerId: d.id,
+          ownerName: d.name,
+          message: `Dossier "${d.name}" rendered Fig. ${cap.figNum} on page ${cap.page} out of monotonic ascending order (expected ${prevFigNum + 1}).`,
+          measured: {
+            observedFigNum: cap.figNum,
+            expectedFigNum: prevFigNum + 1,
+          },
+        });
+      }
+      prevFigNum = Math.max(prevFigNum, cap.figNum);
+    }
+
+    const reportedMissingFigs = new Set<number>();
+    for (const cite of citedFigs) {
+      if (!renderedFigSet.has(cite.figNum) && !reportedMissingFigs.has(cite.figNum)) {
+        reportedMissingFigs.add(cite.figNum);
+        violations.push({
+          code: 'FIGURE_ORDER_VIOLATION',
+          severity: 'error',
+          physicalPage: cite.page,
+          ownerId: d.id,
+          ownerName: d.name,
+          message: `Dossier "${d.name}" cites "(See Fig. ${cite.figNum})" on page ${cite.page}, but no matching Fig. ${cite.figNum} caption was rendered in the dossier.`,
+          measured: {
+            citedFigNum: cite.figNum,
+            renderedCaptionCount: renderedFigSet.size,
+          },
+        });
+      }
+    }
+  }
+
+  // 6e. Coupled object placement: TABLE_ORPHAN_ROW (multi-page Chronological Life Events split header & 1-row orphan check)
+  for (const d of dossiers) {
+    if (d.eventsStartPage === null || d.eventsEndPage === null) continue;
+    const isMultiPageSplit = d.eventsEndPage > d.eventsStartPage;
+    if (isMultiPageSplit) {
+      // Check starting page of a multi-page split table for 1 lone orphan row before the page break
+      const startBp = bboxByPageNum.get(d.eventsStartPage);
+      const startPm = metricByPageNum.get(d.eventsStartPage);
+      if (startBp && startPm) {
+        const startContentW = startPm.contentRightPt - startPm.contentLeftPt;
+        const startLines = startBp.lines
+          .filter(
+            (ln) =>
+              ln.yMax > contentTopPt - 2 &&
+              ln.yMin < contentBottomPt + 2 &&
+              !isBannerLikeLine(ln, contentTopPt, startContentW)
+          )
+          .sort((a, b) => a.yMin - b.yMin);
+        const startHeaderIdx = startLines.findIndex((ln) => /CHRONOLOGICAL\s+LIFE\s+EVENTS/i.test(ln.text));
+        if (startHeaderIdx >= 0) {
+          const startDataLines = startLines.slice(startHeaderIdx + 1);
+          const startRowCount = countEventsTableRowsOnPage(
+            startDataLines,
+            startPm.contentLeftPt,
+            startPm.contentRightPt
+          );
+          if (startRowCount === 1) {
+            violations.push({
+              code: 'TABLE_ORPHAN_ROW',
+              severity: 'error',
+              physicalPage: d.eventsStartPage,
+              ownerId: d.id,
+              ownerName: d.name,
+              message: `Dossier "${d.name}" Chronological Life Events table started on page ${d.eventsStartPage} with only 1 lone orphan row before breaking onto page ${d.eventsStartPage + 1}.`,
+              measured: {
+                reason: 'single-orphan-start-row',
+                rowCount: startRowCount,
+                eventsStartPage: d.eventsStartPage,
+                eventsEndPage: d.eventsEndPage,
+              },
+            });
+          }
+        }
+      }
+
+      for (let pNum = d.eventsStartPage + 1; pNum <= d.eventsEndPage; pNum += 1) {
+        const bp = bboxByPageNum.get(pNum);
+        const pm = metricByPageNum.get(pNum);
+        if (!bp || !pm) continue;
+        const evEndY = eventsEndYByDossierAndPage.get(`${d.id}:${pNum}`) ?? contentBottomPt + 2;
+        const pageContentW = pm.contentRightPt - pm.contentLeftPt;
+        const evLines = bp.lines
+          .filter(
+            (ln) =>
+              ln.yMax > contentTopPt - 2 &&
+              ln.yMin < evEndY + 2 &&
+              !isBannerLikeLine(ln, contentTopPt, pageContentW)
+          )
+          .sort((a, b) => a.yMin - b.yMin);
+        const headerIdx = evLines.findIndex((ln) => /CHRONOLOGICAL\s+LIFE\s+EVENTS/i.test(ln.text));
+        if (headerIdx < 0) {
+          violations.push({
+            code: 'TABLE_ORPHAN_ROW',
+            severity: 'error',
+            physicalPage: pNum,
+            ownerId: d.id,
+            ownerName: d.name,
+            message: `Dossier "${d.name}" Chronological Life Events table split onto page ${pNum} without repeating its table header.`,
+            measured: {
+              reason: 'missing-repeated-header',
+              eventsStartPage: d.eventsStartPage,
+              eventsEndPage: d.eventsEndPage,
+            },
+          });
+        }
+        const dataLines = headerIdx >= 0 ? evLines.slice(headerIdx + 1) : evLines;
+        const rowCount = countEventsTableRowsOnPage(dataLines, pm.contentLeftPt, pm.contentRightPt);
+        if (pNum === d.eventsEndPage && rowCount === 1) {
+          violations.push({
+            code: 'TABLE_ORPHAN_ROW',
+            severity: 'error',
+            physicalPage: pNum,
+            ownerId: d.id,
+            ownerName: d.name,
+            message: `Dossier "${d.name}" Chronological Life Events table split onto page ${pNum} leaving only 1 lone orphan row.`,
+            measured: {
+              reason: 'single-orphan-row',
+              rowCount,
+              eventsStartPage: d.eventsStartPage,
+              eventsEndPage: d.eventsEndPage,
+            },
+          });
+        }
+      }
+    } else {
+      // Also catch opener->continuation events splits that leave 1 lone "(continued)" row on the continuation page
+      const pNum = d.eventsStartPage;
+      const bp = bboxByPageNum.get(pNum);
+      const pm = metricByPageNum.get(pNum);
+      if (bp && pm) {
+        const evEndY = eventsEndYByDossierAndPage.get(`${d.id}:${pNum}`) ?? contentBottomPt + 2;
+        const pageContentW = pm.contentRightPt - pm.contentLeftPt;
+        const evLines = bp.lines
+          .filter(
+            (ln) =>
+              ln.yMax > contentTopPt - 2 &&
+              ln.yMin < evEndY + 2 &&
+              !isBannerLikeLine(ln, contentTopPt, pageContentW)
+          )
+          .sort((a, b) => a.yMin - b.yMin);
+        const contHeaderIdx = evLines.findIndex((ln) =>
+          /CHRONOLOGICAL\s+LIFE\s+EVENTS\s*\(CONTINUED\)/i.test(ln.text)
+        );
+        if (contHeaderIdx >= 0) {
+          const dataLines = evLines.slice(contHeaderIdx + 1);
+          const rowCount = countEventsTableRowsOnPage(dataLines, pm.contentLeftPt, pm.contentRightPt);
+          if (rowCount === 1) {
+            violations.push({
+              code: 'TABLE_ORPHAN_ROW',
+              severity: 'error',
+              physicalPage: pNum,
+              ownerId: d.id,
+              ownerName: d.name,
+              message: `Dossier "${d.name}" Chronological Life Events (continued) table on page ${pNum} has only 1 lone orphan row.`,
+              measured: {
+                reason: 'single-orphan-continuation-row',
+                rowCount,
+              },
+            });
+          }
+        }
+      }
+    }
+  }
+
   // 7. 100% Text conservation check (IR narrative paragraphs -> compiled PDF text)
   let missingParagraphCount = 0;
   let duplicateParagraphCount = 0;
@@ -1744,6 +2517,12 @@ export function analyzeRenderedPdfLayout(input: AnalyzeRenderedPdfLayoutInput): 
   const orphanProsePages = violations.filter((v) => v.code === 'ORPHAN_PROSE_PAGE').length;
   const emptyContinuedPages = violations.filter((v) => v.code === 'EMPTY_CONTINUED_PAGE').length;
   const marginBleeds = pageMetrics.reduce((s, p) => s + p.marginBleedCount, 0);
+  const gutterBleeds = violations.filter((v) => v.code === 'GUTTER_BLEED').length;
+  const hyphenLadders = violations.filter((v) => v.code === 'HYPHEN_LADDER').length;
+  const looseJustifiedLines = violations.filter((v) => v.code === 'LOOSE_JUSTIFIED_LINE').length;
+  const columnWidowLines = violations.filter((v) => v.code === 'COLUMN_WIDOW_LINE').length;
+  const figureOrderViolations = violations.filter((v) => v.code === 'FIGURE_ORDER_VIOLATION').length;
+  const tableOrphanRows = violations.filter((v) => v.code === 'TABLE_ORPHAN_ROW').length;
   const bboxOverlaps = pageMetrics.reduce((s, p) => s + p.bboxOverlapCount, 0);
   const strandedHeadings = violations.filter((v) => v.code === 'STRANDED_HEADING').length;
   const orphanedColumnHeadings = violations.filter((v) => v.code === 'ORPHANED_COLUMN_HEADING').length;
@@ -1768,6 +2547,12 @@ export function analyzeRenderedPdfLayout(input: AnalyzeRenderedPdfLayoutInput): 
     p50IntermediateFillRatio: p50Inter,
     maxIntermediateBottomWhitespacePct: maxInterBottomWsPct,
     marginBleeds,
+    gutterBleeds,
+    hyphenLadders,
+    looseJustifiedLines,
+    columnWidowLines,
+    figureOrderViolations,
+    tableOrphanRows,
     bboxOverlaps,
     strandedHeadings,
     orphanedColumnHeadings,
@@ -1820,6 +2605,12 @@ export function formatLayoutScorecardMarkdown(scorecard: LayoutScorecard, title?
   lines.push(`| Title leading punctuation | ${scorecard.titleLeadingPunctuation} |`);
   lines.push(`| Title line collisions | ${scorecard.titleLineCollisions} |`);
   lines.push(`| Margin bleeds | ${scorecard.marginBleeds} |`);
+  lines.push(`| Gutter bleeds | ${scorecard.gutterBleeds} |`);
+  lines.push(`| Hyphen ladders | ${scorecard.hyphenLadders} |`);
+  lines.push(`| Loose justified lines | ${scorecard.looseJustifiedLines} |`);
+  lines.push(`| Column widow lines | ${scorecard.columnWidowLines} |`);
+  lines.push(`| Figure order violations | ${scorecard.figureOrderViolations} |`);
+  lines.push(`| Table orphan rows | ${scorecard.tableOrphanRows} |`);
   lines.push(`| BBox overlaps | ${scorecard.bboxOverlaps} |`);
   lines.push(
     `| Text conservation | ${scorecard.textConservationOk ? 'OK (100%)' : `FAIL (${scorecard.missingParagraphCount} missing, ${scorecard.duplicateParagraphCount} dup)`} |`

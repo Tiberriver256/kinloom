@@ -18,14 +18,17 @@ import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import zlib from 'node:zlib';
 import sharp from 'sharp';
 import { runTypstSync } from '../packages/cli/dist/plugins/typstRunner.js';
 import { compileArchive, parseKinloomConfig, RawPersonSchema } from '../packages/core/dist/index.js';
 import {
   analyzeRenderedPdfLayout,
+  BOOK_TRIM_PRESETS,
   compileBookIr,
   computeBalancedContinuationBreaks,
   computeTightenedOpenerBudgetScales,
+  emitEpubFromBookIr,
   emitTypstCoverFromIr,
   emitTypstVolumeFromIr,
   extractSpilledOpenerPersonIds,
@@ -34,6 +37,7 @@ import {
   parseTypstPageMapEntries,
 } from '../packages/server/dist/index.js';
 import { renderBookWorkbenchHtml } from './book-preview-workbench.mjs';
+import { checkEpubFragmentation } from './check-epub-fragmentation.mjs';
 
 const THIS_FILE = fileURLToPath(import.meta.url);
 const ROOT_DIR = path.resolve(path.dirname(THIS_FILE), '..');
@@ -90,7 +94,7 @@ async function buildSyntheticPortraitJpeg(bgTop, bgBottom, coat) {
   return new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength);
 }
 
-async function buildSyntheticDeedScanJpeg() {
+async function buildSyntheticDeedScanJpeg(headline = 'WAYNE COUNTY LAND PATENT · 1854') {
   const lines = Array.from(
     { length: 14 },
     (_, i) =>
@@ -99,7 +103,7 @@ async function buildSyntheticDeedScanJpeg() {
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="600" height="440" viewBox="0 0 600 440">
     <rect width="600" height="440" fill="#efe5d1"/>
     <rect x="20" y="20" width="560" height="400" fill="none" stroke="#8a6b3e" stroke-width="2"/>
-    <text x="300" y="68" text-anchor="middle" font-family="DejaVu Serif, serif" font-size="20" fill="#2c241d">WAYNE COUNTY LAND PATENT · 1854</text>
+    <text x="300" y="68" text-anchor="middle" font-family="DejaVu Serif, serif" font-size="20" fill="#2c241d">${escapeXmlSimple(headline)}</text>
     ${lines}
     <circle cx="496" cy="368" r="28" fill="#9c4221" fill-opacity="0.25" stroke="#9c4221" stroke-width="2"/>
   </svg>`;
@@ -315,6 +319,7 @@ function buildSyntheticStressBundle() {
       citation: '1860 U.S. Census, Wayne County, Ohio, Pleasant Township, p. 214.',
       source_type: 'derivative',
       author: 'U.S. Census Bureau',
+      url: 'https://archive.example.com/collections/wayne-county-ohio-1860-federal-population-agricultural-schedule/reel-00412/sheet-214a',
     },
     {
       id: 'src_probate_1906',
@@ -481,6 +486,21 @@ function buildSyntheticStressBundle() {
       'src_probate_1906',
       'medium'
     ),
+    ...Array.from({ length: 8 }, (_, idx) => {
+      const yr = 1882 + idx * 3;
+      return mkEvent(
+        `ev_wm_docket_${yr}`,
+        `Township road assessment and parcel ledger audit (${yr} autumn term)`,
+        'residence',
+        yr,
+        String(yr),
+        String(yr),
+        idx % 2 === 0 ? 'pl_wayne' : 'pl_lansing',
+        [{ person_id: 'per_william_mercer', role: 'principal' }],
+        'src_probate_1906',
+        idx % 3 === 0 ? 'medium' : 'high'
+      );
+    }),
     mkEvent(
       'ev_wm_death',
       'Estate probate and burial register',
@@ -548,6 +568,17 @@ function buildSyntheticStressBundle() {
       caption: 'Recorded quitclaim patent for the northwest quarter-section in Pleasant Township, 1854',
       provenance: 'Wayne County Recorder Office, Deed Book 14',
       person_ids: ['per_thomas_alder'],
+      source_id: 'src_census_1860',
+      place_id: 'pl_wayne',
+    },
+    {
+      id: 'med_probate_scan',
+      file: '/media/wayne-probate-1902.jpg',
+      kind: 'document_scan',
+      caption: 'Final probate docket and land partition ledger for the Alder homestead, 1902',
+      provenance: 'Wayne County Probate Court, Docket 412',
+      person_ids: ['per_thomas_alder'],
+      source_id: 'src_probate_1906',
       place_id: 'pl_wayne',
     },
   ];
@@ -583,13 +614,13 @@ function buildSyntheticStressBundle() {
   ].join('\n\n');
 
   const thomasBody = [
-    'Thomas Alder settled in Pleasant Township in 1849, clearing timber along the upper creek bottom before filing his 1854 county land patent.',
+    'Thomas Alder settled in Pleasant Township in 1849, clearing timber along the upper creek bottom before filing his 1854 county land patent.[^src_census_1860]',
     'Together with his wife Hannah Reed Alder, he raised eleven children whose births span twenty-two years in the county parish ledger.',
     '## Homestead Expansion and Probate Record (1854–1902)',
-    makeParagraph(
+    `${makeParagraph(
       'Over four decades of township farming, Thomas Alder expanded his grain acreage and deeded adjoining lots to several married sons.',
       7
-    ),
+    )}[^src_probate_1906]`,
   ].join('\n\n');
 
   const narratives = [
@@ -620,6 +651,7 @@ function buildSyntheticStressBundle() {
         'ev_wm_census_1860',
         'ev_wm_census_1870',
         'ev_wm_tax_1880',
+        ...Array.from({ length: 8 }, (_, idx) => `ev_wm_docket_${1882 + idx * 3}`),
         'ev_wm_death',
       ],
       source_ids: ['src_birth_reg', 'src_marriage_led', 'src_census_1860', 'src_probate_1906'],
@@ -995,9 +1027,20 @@ async function buildEditionPreview({
   };
 }
 
+const ALL_TRIM_EDITION_SPECS = [
+  { trimPreset: 'quarto-8.5x11', editionKey: 'portrait-quarto', label: 'Portrait 8.5x11' },
+  { trimPreset: 'us-letter-landscape', editionKey: 'landscape-letter', label: 'Landscape 11x8.5' },
+  { trimPreset: 'trade-6x9', editionKey: 'trade-6x9', label: 'Trade 6x9' },
+  { trimPreset: 'a4-landscape', editionKey: 'a4-landscape', label: 'A4 Landscape' },
+  { trimPreset: 'photo-10x8-landscape', editionKey: 'photo-10x8', label: 'Photo 10x8' },
+  { trimPreset: 'small-9x7-landscape', editionKey: 'small-9x7', label: 'Small 9x7' },
+];
+
 export async function generateBookPreviewDeck(options = {}) {
   const outDir = path.resolve(options.outDir ?? DEFAULT_OUT_DIR);
   const contactSheet = options.contactSheet !== false;
+  const allTrims = options.allTrims !== false;
+  const checkEpub = options.checkEpub !== false;
   const liveReload = Boolean(options.liveReload);
   const typstBin = findTypstBin(options.typstBin);
 
@@ -1005,14 +1048,17 @@ export async function generateBookPreviewDeck(options = {}) {
   const mediaDir = path.join(outDir, 'media');
   fs.mkdirSync(mediaDir, { recursive: true });
 
-  const [portraitBytes, deedBytes] = await Promise.all([
+  const [portraitBytes, deedBytes, probateBytes] = await Promise.all([
     buildSyntheticPortraitJpeg('#5b4a3d', '#241d17', '#1e2736'),
-    buildSyntheticDeedScanJpeg(),
+    buildSyntheticDeedScanJpeg('WAYNE COUNTY LAND PATENT · 1854'),
+    buildSyntheticDeedScanJpeg('WAYNE COUNTY PROBATE DOCKET · 1902'),
   ]);
   const portraitPath = path.join(mediaDir, 'thomas-portrait.jpg');
   const deedPath = path.join(mediaDir, 'wayne-deed-1854.jpg');
+  const probatePath = path.join(mediaDir, 'wayne-probate-1902.jpg');
   fs.writeFileSync(portraitPath, portraitBytes);
   fs.writeFileSync(deedPath, deedBytes);
+  fs.writeFileSync(probatePath, probateBytes);
 
   const imageDimensionsByFile = {};
   const pDims = parseImageBytesDimensions(portraitBytes);
@@ -1021,11 +1067,27 @@ export async function generateBookPreviewDeck(options = {}) {
   const dDims = parseImageBytesDimensions(deedBytes);
   if (dDims)
     imageDimensionsByFile['/media/wayne-deed-1854.jpg'] = { widthPx: dDims.width, heightPx: dDims.height };
+  const prDims = parseImageBytesDimensions(probateBytes);
+  if (prDims)
+    imageDimensionsByFile['/media/wayne-probate-1902.jpg'] = {
+      widthPx: prDims.width,
+      heightPx: prDims.height,
+    };
 
   const resolveMediaPath = (mediaFile) => {
     if (!mediaFile?.startsWith('/')) return null;
     const rel = mediaFile.replace(/^\/+/, '');
     return fs.existsSync(path.join(outDir, rel)) ? `/${rel}` : null;
+  };
+  const resolveMediaAsset = (mediaFile) => {
+    if (!mediaFile?.startsWith('/')) return null;
+    const full = path.join(outDir, mediaFile.replace(/^\/+/, ''));
+    if (!fs.existsSync(full)) return null;
+    const raw = fs.readFileSync(full);
+    return {
+      bytes: new Uint8Array(raw.buffer, raw.byteOffset, raw.byteLength),
+      mediaType: full.endsWith('.png') ? 'image/png' : 'image/jpeg',
+    };
   };
 
   const { bundle, siteConfig } = buildSyntheticStressBundle();
@@ -1062,34 +1124,39 @@ export async function generateBookPreviewDeck(options = {}) {
     volumes: [multiVol],
   };
 
-  const portrait = await buildEditionPreview({
-    typstBin,
-    ir: multiIr,
-    volume: multiVol,
-    trimPreset: 'quarto-8.5x11',
-    label: 'Portrait 8.5x11',
-    outDir,
-    editionKey: 'portrait-quarto',
-    resolveMediaPath,
-    imageDimensionsByFile,
-  });
+  // Verify every BOOK_TRIM_PRESETS key is represented in ALL_TRIM_EDITION_SPECS
+  const knownPresetKeys = Object.keys(BOOK_TRIM_PRESETS);
+  for (const key of knownPresetKeys) {
+    if (!ALL_TRIM_EDITION_SPECS.some((s) => s.trimPreset === key)) {
+      ALL_TRIM_EDITION_SPECS.push({ trimPreset: key, editionKey: key, label: key });
+    }
+  }
 
-  const landscape = await buildEditionPreview({
-    typstBin,
-    ir: multiIr,
-    volume: multiVol,
-    trimPreset: 'us-letter-landscape',
-    label: 'Landscape 11x8.5',
-    outDir,
-    editionKey: 'landscape-letter',
-    resolveMediaPath,
-    imageDimensionsByFile,
-  });
+  const targetSpecs = allTrims ? ALL_TRIM_EDITION_SPECS : ALL_TRIM_EDITION_SPECS.slice(0, 2);
+  const editions = [];
+  for (const spec of targetSpecs) {
+    // Strictly serialized one Typst compilation at a time
+    const built = await buildEditionPreview({
+      typstBin,
+      ir: multiIr,
+      volume: multiVol,
+      trimPreset: spec.trimPreset,
+      label: spec.label,
+      outDir,
+      editionKey: spec.editionKey,
+      resolveMediaPath,
+      imageDimensionsByFile,
+    });
+    editions.push(built);
+  }
 
-  const editions = [portrait, landscape];
+  const portrait = editions.find((e) => e.trimPreset === 'quarto-8.5x11') ?? editions[0];
+  const landscape =
+    editions.find((e) => e.trimPreset === 'us-letter-landscape') ?? editions[1] ?? editions[0];
+
   const contactSheets = [];
+  const sheetsDir = path.join(outDir, 'sheets');
   if (contactSheet) {
-    const sheetsDir = path.join(outDir, 'sheets');
     fs.mkdirSync(sheetsDir, { recursive: true });
 
     const pickPortraitCore = portrait.renderedPages.filter(
@@ -1114,11 +1181,26 @@ export async function generateBookPreviewDeck(options = {}) {
         p.metric?.ownerId === 'per_william_mercer' ||
         p.metric?.ownerId === 'per_clara_mercer'
     );
+    const extraTrims = editions.filter(
+      (e) => e.trimPreset !== 'quarto-8.5x11' && e.trimPreset !== 'us-letter-landscape'
+    );
+    const pickAllTrimsTiles = extraTrims.flatMap((ed) => {
+      const titlePg = ed.renderedPages.find((p) => p.physicalPage === 3);
+      const mercerPg = ed.renderedPages.find((p) => p.metric?.ownerId === 'per_william_mercer');
+      const picked = [titlePg, mercerPg].filter(Boolean);
+      return picked.slice(0, 2).map((p) => ({
+        ...p,
+        label: `${ed.label} ${p.label}`,
+      }));
+    });
 
     const sheetSpecs = [
       { name: 'sheet-01-portrait-title-and-mercer.jpg', tiles: pickPortraitCore.slice(0, 6), cols: 3 },
       { name: 'sheet-02-portrait-stress-and-living.jpg', tiles: pickPortraitStress.slice(0, 6), cols: 3 },
       { name: 'sheet-03-landscape-title-and-mercer.jpg', tiles: pickLandscapeCore.slice(0, 6), cols: 3 },
+      ...(pickAllTrimsTiles.length > 0
+        ? [{ name: 'sheet-04-all-trims-sweep.jpg', tiles: pickAllTrimsTiles.slice(0, 6), cols: 3 }]
+        : []),
     ];
     for (const spec of sheetSpecs) {
       if (spec.tiles.length === 0) continue;
@@ -1130,14 +1212,44 @@ export async function generateBookPreviewDeck(options = {}) {
     }
   }
 
+  // EPUB 3.0 structural validation + Playwright multi-viewport fragmentation check
+  let epubReport = null;
+  if (checkEpub) {
+    const epubOutDir = path.join(outDir, 'epub-check');
+    fs.mkdirSync(epubOutDir, { recursive: true });
+    const compiledEpub = emitEpubFromBookIr(multiIr, {
+      resolveMediaAsset,
+      deflateRaw: zlib.deflateRawSync,
+    });
+    const epubPath = path.join(epubOutDir, compiledEpub.filename);
+    fs.writeFileSync(epubPath, compiledEpub.bytes);
+    epubReport = await checkEpubFragmentation({
+      epubBytes: compiledEpub.bytes,
+      epubPath,
+      outDir: epubOutDir,
+      sheetsDir: contactSheet ? sheetsDir : undefined,
+      contactSheetName: 'sheet-05-epub-fragmentation.jpg',
+      skipContactSheet: !contactSheet,
+    });
+    if (epubReport.contactSheet) {
+      contactSheets.push({
+        ...epubReport.contactSheet,
+        relativePath: `sheets/${epubReport.contactSheet.name}`,
+      });
+    }
+  }
+
   const generatedAt = new Date().toISOString();
-  const totalErrors = editions.reduce((s, e) => s + e.scorecard.errorCount, 0);
-  const totalWarnings = editions.reduce((s, e) => s + e.scorecard.warningCount, 0);
+  const pdfErrors = editions.reduce((s, e) => s + e.scorecard.errorCount, 0);
+  const epubErrors = epubReport?.errorCount ?? 0;
+  const totalErrors = pdfErrors + epubErrors;
+  const totalWarnings =
+    editions.reduce((s, e) => s + e.scorecard.warningCount, 0) + (epubReport?.warningCount ?? 0);
 
   const indexPath = path.join(outDir, 'index.html');
   fs.writeFileSync(
     indexPath,
-    renderBookWorkbenchHtml({ editions, generatedAt, liveReload, contactSheets }),
+    renderBookWorkbenchHtml({ editions, epubReport, generatedAt, liveReload, contactSheets }),
     'utf8'
   );
 
@@ -1151,6 +1263,17 @@ export async function generateBookPreviewDeck(options = {}) {
       relativePath: s.relativePath,
       bytes: s.bytes,
     })),
+    epub: epubReport
+      ? {
+          passed: epubReport.passed,
+          errorCount: epubReport.errorCount,
+          warningCount: epubReport.warningCount,
+          spineCount: epubReport.spineCount,
+          checkedChapters: epubReport.checkedChapters,
+          chapterChecks: epubReport.chapterChecks,
+          violations: epubReport.violations,
+        }
+      : null,
     editions: editions.map((e) => ({
       editionKey: e.editionKey,
       label: e.label,
@@ -1164,6 +1287,12 @@ export async function generateBookPreviewDeck(options = {}) {
       strandedHeadings: e.scorecard.strandedHeadings,
       orphanedColumnHeadings: e.scorecard.orphanedColumnHeadings,
       columnImbalances: e.scorecard.columnImbalances,
+      gutterBleeds: e.scorecard.gutterBleeds,
+      hyphenLadders: e.scorecard.hyphenLadders,
+      looseJustifiedLines: e.scorecard.looseJustifiedLines,
+      columnWidowLines: e.scorecard.columnWidowLines,
+      figureOrderViolations: e.scorecard.figureOrderViolations,
+      tableOrphanRows: e.scorecard.tableOrphanRows,
       titleLeadingPunctuation: e.scorecard.titleLeadingPunctuation,
       titleLineCollisions: e.scorecard.titleLineCollisions,
       violations: e.scorecard.violations,
@@ -1179,6 +1308,7 @@ export async function generateBookPreviewDeck(options = {}) {
     reportPath,
     report,
     editions,
+    epubReport,
     contactSheets,
   };
 }
@@ -1187,6 +1317,8 @@ function parseCliArgs(argv) {
   const opts = {
     outDir: DEFAULT_OUT_DIR,
     check: false,
+    allTrims: undefined,
+    checkEpub: true,
     contactSheet: true,
     serve: false,
     port: DEFAULT_PORT,
@@ -1209,6 +1341,12 @@ function parseCliArgs(argv) {
       i += 1;
     } else if (arg === '--check') {
       opts.check = true;
+    } else if (arg === '--all-trims') {
+      opts.allTrims = true;
+    } else if (arg === '--fast-trims') {
+      opts.allTrims = false;
+    } else if (arg === '--no-epub') {
+      opts.checkEpub = false;
     } else if (arg === '--contact-sheet') {
       opts.contactSheet = true;
     } else if (arg === '--no-contact-sheet') {
@@ -1218,6 +1356,9 @@ function parseCliArgs(argv) {
     } else if (arg === '--json') {
       opts.json = true;
     }
+  }
+  if (opts.allTrims === undefined) {
+    opts.allTrims = true;
   }
   return opts;
 }
@@ -1280,12 +1421,24 @@ function printSummary(result) {
       console.log(`    ${v.severity.toUpperCase()} [${v.code}] p.${v.physicalPage}: ${v.message}`);
     }
   }
+  if (report.epub) {
+    console.log(
+      `  [${report.epub.passed ? 'PASS' : 'FAIL'}] EPUB 3.0 Fragmentation (${report.epub.checkedChapters.length} chapters x 3 containers): ${report.epub.errorCount} errors, ${report.epub.warningCount} warnings`
+    );
+    for (const v of report.epub.violations) {
+      console.log(
+        `    ${v.severity.toUpperCase()} [${v.code}] ${v.file}${v.viewport ? ` @ ${v.viewport}` : ''}: ${v.message}`
+      );
+    }
+  }
 }
 
 async function main() {
   const opts = parseCliArgs(process.argv.slice(2));
   const result = await generateBookPreviewDeck({
     outDir: opts.outDir,
+    allTrims: opts.allTrims,
+    checkEpub: opts.checkEpub,
     contactSheet: opts.contactSheet,
     liveReload: false,
     typstBin: opts.typstBin,

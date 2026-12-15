@@ -1169,6 +1169,236 @@ describe('Rendered-PDF Layout Linter Unit Contracts', () => {
     expect(sc.passed).toBe(false);
   });
 
+  it('detects GUTTER_BLEED, HYPHEN_LADDER (warning & error), LOOSE_JUSTIFIED_LINE, COLUMN_WIDOW_LINE, FIGURE_ORDER_VIOLATION, and TABLE_ORPHAN_ROW', () => {
+    const mkLine = (
+      xMin: number,
+      yMin: number,
+      yMax: number,
+      words: ReadonlyArray<{ readonly xMin: number; readonly xMax: number; readonly text: string }>
+    ): string => {
+      const xMax = Math.max(...words.map((w) => w.xMax));
+      const wordXml = words
+        .map(
+          (w) =>
+            `<word xMin="${w.xMin}" yMin="${yMin}" xMax="${w.xMax}" yMax="${yMax}">${w.text
+              .replaceAll('&', '&amp;')
+              .replaceAll('<', '&lt;')
+              .replaceAll('>', '&gt;')}</word>`
+        )
+        .join('');
+      return `<line xMin="${xMin}" yMin="${yMin}" xMax="${xMax}" yMax="${yMax}">${wordXml}</line>`;
+    };
+
+    // quarto-8.5x11: pageWidth=630pt, height=810pt; recto (p.1, p.3): left=72, right=572.04, midX=322.02, col1Right=310.5, col2Left=333.54
+    // verso (p.2, p.4): left=57.96, right=558, midX=307.98, col1Right=296.46, col2Left=319.5
+    const page1OpenerLines = [
+      // Main column starts around x=240..572
+      mkLine(245, 90, 101, [
+        { xMin: 245, xMax: 320, text: 'Opening' },
+        { xMin: 323, xMax: 420, text: 'biographical' },
+        { xMin: 423, xMax: 500, text: 'chronicle' },
+        { xMin: 503, xMax: 571, text: '(See Fig. 1–3.)' },
+      ]),
+      // Caption Fig. 2 BEFORE Fig. 1 -> FIGURE_ORDER_VIOLATION (out-of-order + missing Fig. 3!)
+      mkLine(245, 120, 129, [
+        { xMin: 245, xMax: 270, text: 'FIG.' },
+        { xMin: 273, xMax: 282, text: '2' },
+      ]),
+      mkLine(245, 160, 169, [
+        { xMin: 245, xMax: 270, text: 'FIG.' },
+        { xMin: 273, xMax: 282, text: '1' },
+      ]),
+      // Last full-width prose line on opener so p.2 top line is a widow continuation
+      mkLine(245, 680, 691, [
+        { xMin: 245, xMax: 340, text: 'Continued' },
+        { xMin: 343, xMax: 440, text: 'paragraph' },
+        { xMin: 443, xMax: 570, text: 'wrapping.' },
+      ]),
+    ].join('');
+
+    // Page 2 (verso, 2-col continuation): left=57.96, col1Right=296.46, col2Left=319.5, right=558
+    const page2ContLines = [
+      // Col 1 top line: lone widow line from page 1 followed by indented next paragraph -> COLUMN_WIDOW_LINE
+      mkLine(58, 80, 91, [
+        { xMin: 58, xMax: 110, text: 'widow' },
+        { xMin: 113, xMax: 165, text: 'tail.' },
+      ]),
+      // Indented new paragraph with 4 consecutive soft-hyphenated lines -> HYPHEN_LADDER (error)
+      mkLine(70, 96, 107, [
+        { xMin: 70, xMax: 130, text: 'First' },
+        { xMin: 133, xMax: 210, text: 'justified' },
+        { xMin: 213, xMax: 295, text: 'govern\u00AD' },
+      ]),
+      mkLine(58, 110, 121, [
+        { xMin: 58, xMax: 120, text: 'mental' },
+        { xMin: 123, xMax: 210, text: 'records' },
+        { xMin: 213, xMax: 295, text: 'estab\u00AD' },
+      ]),
+      mkLine(58, 124, 135, [
+        { xMin: 58, xMax: 120, text: 'lished' },
+        { xMin: 123, xMax: 210, text: 'township' },
+        { xMin: 213, xMax: 295, text: 'bound\u00AD' },
+      ]),
+      mkLine(58, 138, 149, [
+        { xMin: 58, xMax: 120, text: 'aries' },
+        { xMin: 123, xMax: 210, text: 'across' },
+        { xMin: 213, xMax: 295, text: 'deed-' },
+      ]),
+      // Col 1 word bleeding past col1Right (296.46 + 3.5 = 299.96) -> GUTTER_BLEED
+      mkLine(58, 154, 165, [
+        { xMin: 58, xMax: 150, text: 'Unbroken' },
+        { xMin: 153, xMax: 306, text: 'Supercalifragilistic' },
+      ]),
+      // Col 1 loose justified line (gap = 26pt -> error!)
+      mkLine(58, 170, 181, [
+        { xMin: 58, xMax: 120, text: 'Severe' },
+        { xMin: 146, xMax: 210, text: 'river' },
+        { xMin: 213, xMax: 295, text: 'gap' },
+      ]),
+      // Col 1 loose justified line (gap = 20pt -> warning!)
+      mkLine(58, 186, 197, [
+        { xMin: 58, xMax: 120, text: 'Mild' },
+        { xMin: 140, xMax: 210, text: 'river' },
+        { xMin: 213, xMax: 295, text: 'gap' },
+      ]),
+      // Last full-width line in Col 1 so Col 2 top line triggers COLUMN_WIDOW_LINE too
+      mkLine(58, 660, 671, [
+        { xMin: 58, xMax: 140, text: 'Bottom' },
+        { xMin: 143, xMax: 220, text: 'column' },
+        { xMin: 223, xMax: 295, text: 'line' },
+      ]),
+      // Col 2 top line: lone widow line followed by 3 consecutive hyphenated lines (warning!)
+      mkLine(320, 80, 91, [{ xMin: 320, xMax: 380, text: 'end.' }]),
+      mkLine(332, 96, 107, [
+        { xMin: 332, xMax: 420, text: 'Three' },
+        { xMin: 423, xMax: 490, text: 'stacked' },
+        { xMin: 493, xMax: 556, text: 'hy\u00AD' },
+      ]),
+      mkLine(320, 110, 121, [
+        { xMin: 320, xMax: 410, text: 'phenated' },
+        { xMin: 413, xMax: 490, text: 'column' },
+        { xMin: 493, xMax: 556, text: 'en\u00AD' },
+      ]),
+      mkLine(320, 124, 135, [
+        { xMin: 320, xMax: 410, text: 'tries' },
+        { xMin: 413, xMax: 490, text: 'right' },
+        { xMin: 493, xMax: 556, text: 'un\u00AD' },
+      ]),
+      // Short final line with wide gap -> must NOT trigger LOOSE_JUSTIFIED_LINE
+      mkLine(320, 140, 151, [
+        { xMin: 320, xMax: 360, text: 'Short' },
+        { xMin: 385, xMax: 420, text: 'end.' },
+      ]),
+      // Chronological Life Events table starts at bottom of p.2 with 1 lone orphan row -> TABLE_ORPHAN_ROW
+      mkLine(58, 690, 698, [
+        { xMin: 58, xMax: 120, text: 'CHRONOLOGICAL' },
+        { xMin: 124, xMax: 145, text: 'LIFE' },
+        { xMin: 149, xMax: 185, text: 'EVENTS' },
+      ]),
+      mkLine(58, 704, 714, [
+        { xMin: 58, xMax: 90, text: '1828' },
+        { xMin: 130, xMax: 240, text: 'Birth event' },
+        { xMin: 510, xMax: 556, text: 'CONFIRMED' },
+      ]),
+    ].join('');
+
+    // Page 3 (recto): Events continuation missing repeated header AND leaving 1 lone orphan row -> 2 TABLE_ORPHAN_ROW errors!
+    const page3EventsLines = [
+      mkLine(72, 90, 100, [
+        { xMin: 72, xMax: 105, text: '1906' },
+        { xMin: 140, xMax: 260, text: 'Death event' },
+        { xMin: 520, xMax: 570, text: 'CONFIRMED' },
+      ]),
+    ].join('');
+
+    // Page 4 (verso): Second dossier with "(continued)" events table having 1 lone row (no confidence pills -> date fallback)
+    const page4ContEventsLines = [
+      mkLine(58, 90, 98, [
+        { xMin: 58, xMax: 120, text: 'CHRONOLOGICAL' },
+        { xMin: 124, xMax: 145, text: 'LIFE' },
+        { xMin: 149, xMax: 185, text: 'EVENTS' },
+        { xMin: 189, xMax: 240, text: '(CONTINUED)' },
+      ]),
+      mkLine(58, 106, 116, [
+        { xMin: 58, xMax: 90, text: '1908' },
+        { xMin: 130, xMax: 240, text: 'Solo continued row' },
+      ]),
+    ].join('');
+
+    const xml = `<doc>
+      <page width="630" height="810">${page1OpenerLines}</page>
+      <page width="630" height="810">${page2ContLines}</page>
+      <page width="630" height="810">${page3EventsLines}</page>
+      <page width="630" height="810">${page4ContEventsLines}</page>
+    </doc>`;
+
+    const probes = [
+      {
+        val: { kind: 'dossier-opener-start', id: 'p1', name: 'Dossier One' },
+        physPage: 1,
+        bodyPage: 1,
+        xPt: 72,
+        yPt: 70,
+      },
+      { val: { kind: 'dossier-opener-rail-end', id: 'p1' }, physPage: 1, bodyPage: 1, xPt: 72, yPt: 400 },
+      { val: { kind: 'dossier-opener-main-end', id: 'p1' }, physPage: 1, bodyPage: 1, xPt: 245, yPt: 700 },
+      {
+        val: { kind: 'dossier-cont-prose-start', id: 'p1', cols: 2 },
+        physPage: 2,
+        bodyPage: 2,
+        xPt: 58,
+        yPt: 75,
+      },
+      { val: { kind: 'dossier-cont-prose-end', id: 'p1' }, physPage: 2, bodyPage: 2, xPt: 58, yPt: 685 },
+      { val: { kind: 'dossier-events-start', id: 'p1' }, physPage: 2, bodyPage: 2, xPt: 58, yPt: 688 },
+      { val: { kind: 'dossier-events-end', id: 'p1' }, physPage: 3, bodyPage: 3, xPt: 72, yPt: 110 },
+      { val: { kind: 'dossier-end', id: 'p1' }, physPage: 3, bodyPage: 3, xPt: 72, yPt: 115 },
+      {
+        val: { kind: 'dossier-opener-start', id: 'p2', name: 'Dossier Two' },
+        physPage: 3,
+        bodyPage: 3,
+        xPt: 72,
+        yPt: 200,
+      },
+      { val: { kind: 'dossier-opener-rail-end', id: 'p2' }, physPage: 3, bodyPage: 3, xPt: 72, yPt: 300 },
+      { val: { kind: 'dossier-opener-main-end', id: 'p2' }, physPage: 3, bodyPage: 3, xPt: 245, yPt: 300 },
+      { val: { kind: 'exhibit', figNum: 2 }, physPage: 4, bodyPage: 4, xPt: 58, yPt: 70 },
+      { val: { kind: 'dossier-events-start', id: 'p2' }, physPage: 4, bodyPage: 4, xPt: 58, yPt: 88 },
+      { val: { kind: 'dossier-events-end', id: 'p2' }, physPage: 4, bodyPage: 4, xPt: 58, yPt: 130 },
+      { val: { kind: 'dossier-end', id: 'p2' }, physPage: 4, bodyPage: 4, xPt: 58, yPt: 135 },
+    ];
+
+    const sc = analyzeRenderedPdfLayout({
+      bboxLayoutXml: xml,
+      layoutProbes: probes,
+      trimPreset: 'quarto-8.5x11',
+    });
+
+    expect(sc.gutterBleeds).toBe(1);
+    expect(sc.hyphenLadders).toBe(2);
+    expect(sc.violations.filter((v) => v.code === 'HYPHEN_LADDER' && v.severity === 'error')).toHaveLength(1);
+    expect(sc.violations.filter((v) => v.code === 'HYPHEN_LADDER' && v.severity === 'warning')).toHaveLength(
+      1
+    );
+    expect(sc.looseJustifiedLines).toBe(2);
+    expect(
+      sc.violations.filter((v) => v.code === 'LOOSE_JUSTIFIED_LINE' && v.severity === 'error')
+    ).toHaveLength(1);
+    expect(
+      sc.violations.filter((v) => v.code === 'LOOSE_JUSTIFIED_LINE' && v.severity === 'warning')
+    ).toHaveLength(1);
+    expect(sc.columnWidowLines).toBe(2);
+    expect(sc.figureOrderViolations).toBe(4); // p1: Fig 2 first, Fig 1 out-of-order, Fig 3 missing; p2: probe Fig 2 without Fig 1
+    expect(sc.tableOrphanRows).toBe(4); // p1: 1-row start orphan, missing repeated header, 1-row end orphan; p2: 1-row (continued) orphan
+    const md = formatLayoutScorecardMarkdown(sc, 'All 5 Typesetting Classes');
+    expect(md).toContain('| Gutter bleeds | 1 |');
+    expect(md).toContain('| Hyphen ladders | 2 |');
+    expect(md).toContain('| Loose justified lines | 2 |');
+    expect(md).toContain('| Column widow lines | 2 |');
+    expect(md).toContain('| Figure order violations | 4 |');
+    expect(md).toContain('| Table orphan rows | 4 |');
+  });
+
   it('separates multi-volume display titles cleanly without leading em-dash across print and EPUB', () => {
     const baseIr = {
       schemaVersion: BOOK_IR_SCHEMA_VERSION,
@@ -1465,7 +1695,7 @@ describe.skipIf(!HAS_REAL_LAYOUT_TOOLCHAIN)(
           });
 
           expect(
-            sc.violations,
+            sc.violations.filter((v) => v.severity === 'error'),
             `${trimPreset} / ${cfg.style} failed:\n${formatLayoutScorecardMarkdown(sc, `${trimPreset} ${cfg.style}`)}`
           ).toEqual([]);
           expect(sc.openerSpills).toBe(0);
@@ -1516,7 +1746,7 @@ describe.skipIf(!HAS_REAL_LAYOUT_TOOLCHAIN)(
         });
 
         expect(
-          sc.violations,
+          sc.violations.filter((v) => v.severity === 'error'),
           `Gauntlet (${trimPreset}) failed:\n${formatLayoutScorecardMarkdown(sc, `Gauntlet ${trimPreset}`)}`
         ).toEqual([]);
         expect(sc.openerSpills).toBe(0);
@@ -1573,7 +1803,7 @@ describe.skipIf(!HAS_REAL_LAYOUT_TOOLCHAIN)(
             extraFiles,
           });
           expect(
-            sc.violations,
+            sc.violations.filter((v) => v.severity === 'error'),
             `Seed ${cfg.seed} (${trimPreset} / ${cfg.style}) failed:\n${formatLayoutScorecardMarkdown(sc)}`
           ).toEqual([]);
         }),
@@ -2210,6 +2440,186 @@ describe.skipIf(!HAS_REAL_LAYOUT_TOOLCHAIN)(
       });
       expect(singleSc.passed).toBe(true);
       expect(singleTyp).not.toContain('Volume I of');
+      expect(singleTyp).toContain('costs: (hyphenation: 250%, runt: 200%, widow: 250%, orphan: 200%)');
     }, 120_000);
+
+    it('sweeps every single preset in BOOK_TRIM_PRESET_IDS with zero layout errors', () => {
+      if (!TYPST_BIN) return;
+      const makePara = (lead: string, n: number): string => {
+        const parts = [lead];
+        for (let i = 1; i <= n; i += 1) {
+          parts.push(
+            `County probate dockets and township tax rolls from District ${i} document steady parcel stewardship, annual grain harvests, and recorded quitclaim deeds filed during autumn 18${60 + (i % 35)}.`
+          );
+        }
+        return parts.join(' ');
+      };
+      const blocks = [
+        {
+          kind: 'paragraph' as const,
+          plainText:
+            'William Mercer was born in 1828 in Pleasant Township, Wayne County, Ohio, where his parents established a timberland farmstead.',
+          runs: [
+            {
+              kind: 'text' as const,
+              text: 'William Mercer was born in 1828 in Pleasant Township, Wayne County, Ohio, where his parents established a timberland farmstead.',
+            },
+          ],
+          dropCap: true,
+        },
+        {
+          kind: 'heading' as const,
+          plainText: 'AGRICULTURAL TENURE AND TOWNSHIP SERVICE (1852–1879)',
+          runs: [{ kind: 'text' as const, text: 'AGRICULTURAL TENURE AND TOWNSHIP SERVICE (1852–1879)' }],
+        },
+        {
+          kind: 'paragraph' as const,
+          plainText: makePara(
+            'Across three decades in Pleasant Township, William Mercer maintained title.',
+            7
+          ),
+          runs: [
+            {
+              kind: 'text' as const,
+              text: makePara(
+                'Across three decades in Pleasant Township, William Mercer maintained title.',
+                7
+              ),
+            },
+          ],
+        },
+      ];
+      const events = [
+        {
+          id: 'ev1',
+          dateLabel: '1828',
+          sortYear: 1828,
+          kind: 'Birth',
+          titleLabel: 'Birth in Pleasant Township',
+          placeLabel: 'Pleasant Township, Ohio',
+          confidenceTier: 'confirmed' as const,
+          confidenceLabel: 'Confirmed' as const,
+          citationIndices: [1],
+        },
+        {
+          id: 'ev2',
+          dateLabel: '14 Oct 1851',
+          sortYear: 1851,
+          kind: 'Marriage',
+          titleLabel: 'Marriage to Clara Vance',
+          placeLabel: 'Wayne County, Ohio',
+          confidenceTier: 'confirmed' as const,
+          confidenceLabel: 'Confirmed' as const,
+          citationIndices: [1],
+        },
+        {
+          id: 'ev3',
+          dateLabel: '1906',
+          sortYear: 1906,
+          kind: 'Death',
+          titleLabel: 'Estate Probate in Wayne County',
+          placeLabel: 'Pleasant Township, Ohio',
+          confidenceTier: 'confirmed' as const,
+          confidenceLabel: 'Confirmed' as const,
+          citationIndices: [1],
+        },
+      ];
+      const vol: BookIrVolume = {
+        volumeNumber: 1,
+        totalVolumes: 1,
+        volumeTitle: 'Alder Family Archive',
+        yearSpan: '1828–1906',
+        personRangeLabel: 'William Mercer',
+        registerRangeLabel: '#1',
+        chapters: [
+          {
+            id: 'ch-1',
+            number: 1,
+            romanNumeral: 'I',
+            title: 'Generation I · Frontier Founders',
+            subtitle: 'Pleasant Township records',
+            people: [
+              {
+                id: 'p-mercer-all-trims',
+                displayName: 'William Mercer',
+                sortName: 'Mercer, William',
+                registerNumber: '1',
+                dossierNumber: 1,
+                generationRoman: 'I',
+                lifespan: '1828–1906',
+                birthYear: 1828,
+                deathYear: 1906,
+                birthDateLabel: '1828',
+                birthPlace: 'Pleasant Township, Wayne County, Ohio',
+                deathDateLabel: '1906',
+                deathPlace: 'Pleasant Township, Wayne County, Ohio',
+                parentNames: ['Thomas Mercer', 'Hannah Reed'],
+                spouseNames: ['Clara Vance (m. 1851)'],
+                childNames: ['Arthur Mercer'],
+                biographyParagraphs: blocks.map((b) =>
+                  b.kind === 'heading' ? `**${b.plainText}**` : b.plainText
+                ),
+                narrativeBlocks: blocks,
+                events,
+                media: [],
+                citationIndices: [1],
+                estimatedLines: 60,
+                entryKind: 'full_dossier',
+              },
+            ],
+          },
+        ],
+        photoPlates: [],
+        galleryPlates: [],
+        indexEntries: [],
+        estimatedPages: 24,
+        personCount: 1,
+      };
+      const ir: BookIntermediateRepresentation = {
+        schemaVersion: BOOK_IR_SCHEMA_VERSION,
+        engineVersion: BOOK_TYPST_ENGINE_VERSION,
+        contentHash: 'sha256:0000000000000000000000000000000000000000000000000000000000000000',
+        title: 'Alder Family Archive',
+        subtitle: 'A Documented Genealogy of the Alder Line',
+        familyName: 'Alder',
+        edition: 'public',
+        editionLabel: 'Public Archival Edition',
+        editionYear: '2026',
+        compiledDateLabel: '2026-12-15',
+        generatedAt: GENERATED_AT_ISO,
+        privacyNotice: 'Public Archival Edition. Living individuals are omitted.',
+        stats: {
+          includedPeople: 1,
+          excludedLivingPeople: 0,
+          includedEvents: events.length,
+          includedPlaces: 1,
+          includedSources: 1,
+          includedMedia: 0,
+          excludedLivingMedia: 0,
+        },
+        volumes: [vol],
+        gazetteer: [],
+        endnotes: [{ index: 1, sourceId: 'src-1', title: 'Wayne County Probate Docket 412, 1906.' }],
+      };
+
+      expect(BOOK_TRIM_PRESET_IDS.length).toBe(6);
+      for (const trimPreset of BOOK_TRIM_PRESET_IDS) {
+        const typSource = emitTypstVolumeFromIr(ir, vol, { trimPreset });
+        const sc = compileAndLintTypstVolume({
+          typSource,
+          trimPreset,
+          expectedVolume: vol,
+          stubImages: false,
+        });
+        expect(
+          sc.errorCount,
+          `Trim sweep failed on ${trimPreset}:\n${formatLayoutScorecardMarkdown(sc, trimPreset)}`
+        ).toBe(0);
+        expect(sc.gutterBleeds).toBe(0);
+        expect(sc.tableOrphanRows).toBe(0);
+        expect(sc.figureOrderViolations).toBe(0);
+        expect(sc.textConservationOk).toBe(true);
+      }
+    }, 180_000);
   }
 );

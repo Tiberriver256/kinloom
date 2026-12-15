@@ -738,7 +738,7 @@ ${tierItems}
             return `<tr><td>${nameCell}${lifeCell}</td><td>${escapeXml(e.relationLabel)}</td><td class="mono">${escapeXml(volReg)}</td></tr>`;
           })
           .join('\n');
-        return `  <h2>${escapeXml(grp.heading)}</h2>\n  <table><thead><tr><th scope="col">Relative</th><th scope="col">Relation</th><th scope="col">Vol. &amp; Register</th></tr></thead><tbody>\n${rows}\n  </tbody></table>`;
+        return `  <h2>${escapeXml(grp.heading)}</h2>\n  <table class="quick-finder-table"><thead><tr><th scope="col">Relative</th><th scope="col">Relation</th><th scope="col">Vol. &amp; Register</th></tr></thead><tbody>\n${rows}\n  </tbody></table>`;
       })
       .join('\n');
     chapters.push({
@@ -1202,7 +1202,7 @@ ${tierItems}
         // Chronological Life Events (suppress duplicate place echo when already embedded in titleLabel, and link to Gazetteer!)
         if (person.events.length > 0) {
           bodyParts.push(
-            '  <h3>Chronological Life Events</h3>\n  <table><thead><tr><th scope="col">Date</th><th scope="col">Event &amp; Locality</th><th scope="col">Tier</th></tr></thead><tbody>'
+            '  <h3>Chronological Life Events</h3>\n  <table class="events-table"><thead><tr><th scope="col">Date</th><th scope="col">Event &amp; Locality</th><th scope="col">Tier</th></tr></thead><tbody>'
           );
           for (const ev of person.events) {
             const titleTxt = ev.titleLabel ?? (ev.description ? `${ev.kind}: ${ev.description}` : ev.kind);
@@ -1656,12 +1656,15 @@ ${spineItems}
 </container>`;
 
   const css = `:root{color-scheme:light dark;}
+*,*::before,*::after{box-sizing:border-box;}
 [hidden]{display:none!important;}
-body{font-family:Georgia,"Caladea",serif;line-height:1.58;margin:1em;}
+html,body{max-width:100%;overflow-wrap:anywhere;word-wrap:break-word;}
+body{font-family:Georgia,"Caladea",serif;line-height:1.58;margin:0.9em;hyphens:auto;}
+img,svg{max-width:100%;height:auto;}
 em em.work-title{font-style:normal;}
-a,a:link,a:visited{color:#1b2a4a;text-decoration:underline;}
+a,a:link,a:visited{color:#1b2a4a;text-decoration:underline;overflow-wrap:anywhere;}
 a.note-backlink{text-decoration:none;font-style:normal;margin-left:0.25em;}
-h1,h2,h3{page-break-after:avoid;break-after:avoid;color:#1b2a4a;font-weight:normal;}
+h1,h2,h3,h4{page-break-after:avoid;break-after:avoid;color:#1b2a4a;font-weight:normal;overflow-wrap:anywhere;}
 h1{border-bottom:1px solid #d4c8b4;padding-bottom:0.25em;}
 h2{margin-top:1.5em;}
 h3.bio-subhead{font-size:0.86em;letter-spacing:0.09em;text-transform:uppercase;margin-top:1.2em;}
@@ -1671,33 +1674,40 @@ p.bio-opening::after{content:"";display:block;clear:left;}
 .kicker{color:#7a5c30;font-size:0.78em;letter-spacing:0.18em;text-transform:uppercase;}
 .volume-subtitle{color:#7a5c30;font-style:italic;font-size:1.05em;letter-spacing:0.04em;margin:0.35em 0 0.65em;}
 .subtitle,.section-sub,.lifespan{color:#5c5549;font-style:italic;margin-top:-0.25em;}
-.copyright-leaf,.vital-box,.chapter-roster{background:#f3efe6;color:#1a1d23;padding:0.85em 1.1em;border:1px solid #c8c1b4;font-size:0.9em;list-style:none;margin:1em 0;}
-.lineage-callout{background:#f3efe6;color:#1a1d23;border-left:3px solid #b08d57;padding:0.65em 0.9em;margin:0.85em 0;font-size:0.9em;}
+.copyright-leaf,.vital-box,.chapter-roster{background:#f3efe6;color:#1a1d23;padding:0.85em 1.1em;border:1px solid #c8c1b4;font-size:0.9em;list-style:none;margin:1em 0;page-break-inside:avoid;break-inside:avoid;}
+.lineage-callout{background:#f3efe6;color:#1a1d23;border-left:3px solid #b08d57;padding:0.65em 0.9em;margin:0.85em 0;font-size:0.9em;page-break-inside:avoid;break-inside:avoid;}
 .lineage-kicker{color:#7a5c30;font-size:0.78em;font-weight:bold;letter-spacing:0.12em;text-transform:uppercase;margin:0 0 0.25em;}
 .lineage-anchor-link{float:right;font-weight:normal;letter-spacing:normal;text-transform:none;}
 .lineage-summary{margin:0;}
 .lineage-descent{margin:0.3em 0 0;color:#5c5549;font-size:0.9em;}
+.living-unit{page-break-inside:avoid;break-inside:avoid;}
 .living-ledger{list-style:none;padding-left:0;}
 .living-ledger li{border-bottom:1px solid #e5dec9;padding:0.45em 0;}
 .roster-list{margin:0.4em 0 0;padding-left:1.3em;}
 .bio-quote{border-left:2px solid #b08d57;padding-left:0.9em;margin-left:0.6em;color:#5c5549;font-style:italic;}
 .cite-ref{font-size:0.75em;line-height:0;}
 .fig-callout,.idx-mentions,.ext-url{color:#5c5549;font-style:italic;font-size:0.9em;}
-figure{clear:both;background:#f3efe6;color:#1a1d23;border:1px solid #c8c1b4;padding:0.75em;margin:1em 0;text-align:center;page-break-inside:avoid;break-inside:avoid;}
+figure{clear:both;background:#f3efe6;color:#1a1d23;border:1px solid #c8c1b4;padding:0.75em;margin:1em 0;text-align:center;page-break-inside:avoid;break-inside:avoid;max-width:100%;}
 figure.cover-figure{padding:0;border:none;background:transparent;margin:0;}
 figure img{max-width:100%;max-height:72vh;width:auto;height:auto;}
 figure.svg-plate img{display:block;width:100%;max-width:100%;height:auto;max-height:82vh;object-fit:contain;margin:0 auto;box-sizing:border-box;background:#fcf9f2;padding:4px;border-radius:2px;}
 figcaption{font-size:0.86em;color:#4f483d;margin-top:0.45em;text-align:left;}
 .crest-icon{width:22px;height:22px;vertical-align:middle;}
 .atlas-stop{display:inline-block;background:#1b2a4a;color:#fcf9f2;padding:0.05em 0.42em;border-radius:2px;font-weight:bold;font-size:0.82em;}
-.badge{display:inline-block;font-size:0.74em;letter-spacing:0.08em;text-transform:uppercase;padding:0.1em 0.42em;white-space:nowrap;}
+.badge{display:inline-block;font-size:0.72em;letter-spacing:0.06em;text-transform:uppercase;padding:0.1em 0.36em;max-width:100%;white-space:normal;overflow-wrap:anywhere;}
 .badge-confirmed{background:#eef3ef;color:#204237;border-bottom:1.5px solid #2d5a4c;}
 .badge-inferred{background:#f6f0e4;color:#6e4e1b;border-bottom:1.5px solid #9c712b;}
 .badge-possible{background:#f6ece8;color:#6e3622;border-bottom:1.5px solid #8c4a32;}
-.mono{font-family:monospace;font-size:0.88em;}
+.mono{font-family:monospace;font-size:0.86em;overflow-wrap:anywhere;}
 .num{text-align:right;font-family:monospace;}
-table{width:100%;border-collapse:collapse;margin:0.85em 0;font-size:0.9em;}
-th,td{border-bottom:1px solid #e5dec9;padding:0.32em 0.4em;text-align:left;vertical-align:top;}
+table{width:100%;max-width:100%;table-layout:fixed;border-collapse:collapse;margin:0.85em 0;font-size:0.88em;}
+th,td{border-bottom:1px solid #e5dec9;padding:0.28em 0.32em;text-align:left;vertical-align:top;overflow-wrap:anywhere;word-wrap:break-word;hyphens:auto;}
+table.events-table th:first-child,table.events-table td:first-child{width:24%;}
+table.events-table th:last-child,table.events-table td:last-child{width:25%;}
+table.quick-finder-table th:first-child,table.quick-finder-table td:first-child{width:42%;}
+table.quick-finder-table th:nth-child(2),table.quick-finder-table td:nth-child(2){width:28%;}
+table.quick-finder-table th:last-child,table.quick-finder-table td:last-child{width:30%;}
+@media (max-width:480px){body{margin:0.65em;}table{font-size:0.74em;}th,td{padding:0.22em 0.2em;}.badge{font-size:0.68em;letter-spacing:0.02em;padding:0.08em 0.24em;}.copyright-leaf,.vital-box,.chapter-roster{padding:0.65em 0.75em;}}
 .endnotes-list li,.gazetteer-list li,.stub-sources li{margin-bottom:0.55em;}
 .index-list{list-style:none;padding-left:0;}
 .index-list li{padding-left:1.2em;text-indent:-1.2em;margin-bottom:0.25em;}

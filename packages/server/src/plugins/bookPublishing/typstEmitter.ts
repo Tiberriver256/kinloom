@@ -1330,7 +1330,7 @@ function emitTypstPreamble(
   fill: ink,
   lang: "en",
   hyphenate: auto,
-  costs: (hyphenation: 135%, runt: 150%, widow: 150%, orphan: 150%),
+  costs: (hyphenation: 250%, runt: 200%, widow: 250%, orphan: 200%),
 )
 
 #show " · ": [#"\u{00A0}"#kin-middot#" "]
@@ -2227,23 +2227,9 @@ function emitEventsTableTypst(
     return '';
   }
   const dateColW = layout.isNarrowPortrait ? (isContinuationFullWidth ? '1.04in' : '0.74in') : '1.06in';
-  const rows: string[] = [];
-  rows.push(`#block(above: ${isContinuationFullWidth ? '10pt' : '8pt'}, below: 4pt, width: 100%)[`);
-  if (!isContinuationFullWidth) {
-    rows.push(`  #rail-label("${escapeTypstString(headingLabel)}")`);
-  }
-  rows.push(`  #table(`);
-  rows.push(`    columns: (${dateColW}, 1fr, auto),`);
-  rows.push(`    column-gutter: 6pt,`);
-  rows.push(`    inset: (x: 0pt, y: 3.3pt),`);
-  rows.push(`    align: (left + top, left + top, right + top),`);
-  rows.push(`    stroke: (_, y) => (top: none, bottom: 0.4pt + rule-soft),`);
-  if (isContinuationFullWidth) {
-    rows.push(
-      `    table.header(repeat: true, table.cell(colspan: 3, inset: (x: 0pt, top: 0pt, bottom: 4pt), stroke: (bottom: 0.45pt + rule))[#text(font: serif-font, size: 7.0pt, tracking: 0.14em, fill: kicker)[#upper("${escapeTypstString(headingLabel)}")]],),`
-    );
-  }
-  for (const ev of events) {
+  const pillColW = layout.isNarrowPortrait ? '41pt' : '48pt';
+  const keepTableIntact = events.length <= 4;
+  const formatEventRowCells = (ev: BookIrEventItem): string => {
     const titleTxt = ev.titleLabel ?? (ev.description ? `${ev.kind}: ${ev.description}` : ev.kind);
     const placeSuffix = ev.placeLabel
       ? `\u2060\u2009\u2060—\u2009#emph[${escapeTypst(ev.placeLabel)}]#h(0.05em)`
@@ -2256,14 +2242,58 @@ function emitEventsTableTypst(
     const rowHits =
       hitRegistry.emitPlaceHits(ev.placeIds, selfPersonId) +
       hitRegistry.emitPersonMentionHits(ev.participantPersonIds, selfPersonId);
+    return (
+      `[${rowHits}#par(justify: false, leading: 0.38em)[#text(font: mono-font, size: 7.2pt, weight: "bold", fill: navy, hyphenate: false)[${escapeTypst(ev.dateLabel)}]]],` +
+      ` [#par(first-line-indent: 0pt, justify: false, leading: 0.42em)[#text(size: 8.2pt, fill: ink, hyphenate: false)[${escapeTypst(titleTxt)}${placeSuffix}${citeSup}]]],` +
+      ` [#conf-pill("${tier}", "${escapeTypstString(tierLbl)}")],`
+    );
+  };
+  const formatAtomicRowPair = (pair: readonly BookIrEventItem[]): string =>
+    [
+      `    table.cell(colspan: 3, inset: 0pt, stroke: none)[#box(width: 100%)[`,
+      `      #grid(`,
+      `        columns: (${dateColW}, 1fr, ${pillColW}),`,
+      `        column-gutter: 6pt,`,
+      `        inset: (x: 0pt, y: 3.3pt),`,
+      `        align: (left + top, left + top, right + top),`,
+      `        stroke: (_, y) => (top: none, bottom: 0.4pt + rule-soft),`,
+      ...pair.map((ev) => `        ${formatEventRowCells(ev)}`),
+      `      )`,
+      `    ]],`,
+    ].join('\n');
+
+  const rows: string[] = [];
+  rows.push(
+    `#block(above: ${isContinuationFullWidth ? '10pt' : '8pt'}, below: 4pt, width: 100%)[${keepTableIntact ? '#box(width: 100%)[' : ''}`
+  );
+  if (!isContinuationFullWidth) {
+    rows.push(`  #rail-label("${escapeTypstString(headingLabel)}")`);
+  }
+  rows.push(`  #table(`);
+  rows.push(`    columns: (${dateColW}, 1fr, ${pillColW}),`);
+  rows.push(`    column-gutter: 6pt,`);
+  rows.push(`    inset: (x: 0pt, y: 3.3pt),`);
+  rows.push(`    align: (left + top, left + top, right + top),`);
+  rows.push(`    stroke: (_, y) => (top: none, bottom: 0.4pt + rule-soft),`);
+  if (isContinuationFullWidth) {
     rows.push(
-      `    [${rowHits}#par(justify: false, leading: 0.38em)[#text(font: mono-font, size: 7.2pt, weight: "bold", fill: navy, hyphenate: false)[${escapeTypst(ev.dateLabel)}]]],` +
-        ` [#par(first-line-indent: 0pt, justify: false, leading: 0.42em)[#text(size: 8.2pt, fill: ink, hyphenate: false)[${escapeTypst(titleTxt)}${placeSuffix}${citeSup}]]],` +
-        ` [#conf-pill("${tier}", "${escapeTypstString(tierLbl)}")],`
+      `    table.header(repeat: true, table.cell(colspan: 3, inset: (x: 0pt, top: 0pt, bottom: 4pt), stroke: (bottom: 0.45pt + rule))[#text(font: serif-font, size: 7.0pt, tracking: 0.14em, fill: kicker)[#upper("${escapeTypstString(headingLabel)}")]],),`
     );
   }
+  if (!keepTableIntact && isContinuationFullWidth && events.length >= 5) {
+    // Keep the opening 2 rows and closing 2 rows atomic so a multi-page split never strands 1 orphan or widow row
+    rows.push(formatAtomicRowPair(events.slice(0, 2)));
+    for (const ev of events.slice(2, -2)) {
+      rows.push(`    ${formatEventRowCells(ev)}`);
+    }
+    rows.push(formatAtomicRowPair(events.slice(-2)));
+  } else {
+    for (const ev of events) {
+      rows.push(`    ${formatEventRowCells(ev)}`);
+    }
+  }
   rows.push(`  )`);
-  rows.push(`]`);
+  rows.push(`${keepTableIntact ? ']' : ''}]`);
   return rows.join('\n');
 }
 
@@ -3299,7 +3329,11 @@ function emitPersonDossier(
       }
     }
     const remEvents = dossier.events.length - visibleEventCount;
-    if (remEvents > 0 && remEvents <= 2 && visibleEventCount >= 4) {
+    if (remEvents === 1 && visibleEventCount >= 3) {
+      visibleEventCount = Math.max(2, dossier.events.length - 2);
+    } else if (remEvents === 1 && visibleEventCount === 2) {
+      visibleEventCount = 0;
+    } else if (remEvents > 0 && remEvents <= 2 && visibleEventCount >= 4) {
       visibleEventCount = Math.max(2, dossier.events.length - 3);
     }
     if (visibleEventCount === 1 && dossier.events.length > 1) {
