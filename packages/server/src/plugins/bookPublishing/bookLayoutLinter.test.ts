@@ -1005,6 +1005,159 @@ describe('Rendered-PDF Layout Linter Unit Contracts', () => {
 
     expect(computeBalancedContinuationBreaks(probes, 'quarto-8.5x11', 120)).toEqual({ p_bal: 2 });
     expect(computeBalancedContinuationBreaks(probes, 'trade-6x9', 120)).toEqual({});
+
+    // Never insert a Pass-2 column break immediately after a sticky subheading
+    const stickyOnlyProbes = [
+      {
+        val: { kind: 'dossier-opener-start', id: 'p_sticky', name: 'William Mercer' },
+        physPage: 1,
+        bodyPage: 1,
+        xPt: 72,
+        yPt: 60,
+      },
+      {
+        val: { kind: 'dossier-cont-prose-start', id: 'p_sticky', cols: 2 },
+        physPage: 2,
+        bodyPage: 2,
+        xPt: 72,
+        yPt: 60,
+      },
+      {
+        val: { kind: 'cont-item', id: 'p_sticky', idx: 0, sticky: false, isFloat: false },
+        physPage: 2,
+        bodyPage: 2,
+        xPt: 72,
+        yPt: 60,
+      },
+      {
+        val: { kind: 'cont-item', id: 'p_sticky', idx: 1, sticky: true, isFloat: false },
+        physPage: 3,
+        bodyPage: 3,
+        xPt: 72,
+        yPt: 70,
+      },
+      {
+        val: { kind: 'cont-item', id: 'p_sticky', idx: 2, sticky: false, isFloat: false },
+        physPage: 3,
+        bodyPage: 3,
+        xPt: 72,
+        yPt: 98,
+      },
+      { val: { kind: 'cont-prose-tail-end', id: 'p_sticky' }, physPage: 3, bodyPage: 3, xPt: 72, yPt: 460 },
+      {
+        val: { kind: 'dossier-cont-prose-end', id: 'p_sticky' },
+        physPage: 3,
+        bodyPage: 3,
+        xPt: 72,
+        yPt: 470,
+      },
+      { val: { kind: 'dossier-end', id: 'p_sticky' }, physPage: 3, bodyPage: 3, xPt: 72, yPt: 520 },
+    ];
+    expect(computeBalancedContinuationBreaks(stickyOnlyProbes, 'quarto-8.5x11', 120)).toEqual({});
+  });
+
+  it('flags TITLE_LEADING_PUNCTUATION, TITLE_LINE_COLLISION, ORPHANED_COLUMN_HEADING, COLUMN_IMBALANCE, and OPENER_UNDERFILL_WASTE', () => {
+    const mkLine = (x1: number, y1: number, x2: number, y2: number, words: readonly string[]) =>
+      `<line xMin="${x1}" yMin="${y1}" xMax="${x2}" yMax="${y2}">${words
+        .map(
+          (w, i) =>
+            `<word xMin="${x1 + i * 24}" yMin="${y1}" xMax="${x1 + i * 24 + 20}" yMax="${y2}">${w}</word>`
+        )
+        .join('')}</line>`;
+
+    const col2Prose = Array.from({ length: 14 }, (_, idx) =>
+      mkLine(333, 68 + idx * 12, 565, 79 + idx * 12, ['Continuation', 'body', 'line', String(idx + 1)])
+    ).join('\n');
+
+    const xml = `<doc>
+      <page width="630" height="810">
+        ${mkLine(180, 316, 440, 350, ['Alder', 'Family', 'Archive'])}
+        ${mkLine(200, 339, 420, 373, ['—', 'Volume', 'I', 'of', 'III'])}
+      </page>
+      <page width="630" height="810">
+        ${mkLine(250, 74, 540, 86, ['William', 'Mercer', 'opener', 'line', 'one'])}
+        ${mkLine(250, 90, 540, 102, ['William', 'Mercer', 'opener', 'line', 'two'])}
+        ${mkLine(250, 106, 540, 118, ['William', 'Mercer', 'opener', 'line', 'three'])}
+        ${mkLine(250, 122, 540, 134, ['William', 'Mercer', 'opener', 'line', 'four'])}
+      </page>
+      <page width="630" height="810">
+        ${mkLine(72, 68, 266, 76, ['WIDOWHOOD', 'IN', 'PLEASANT', 'TOWNSHIP', 'AND', 'THE'])}
+        ${mkLine(72, 76, 237, 85, ['MICHIGAN', 'MIGRATION', 'LINK', '(1880-1906)'])}
+        ${col2Prose}
+        ${mkLine(72, 490, 210, 499, ['CHRONOLOGICAL', 'LIFE', 'EVENTS'])}
+        ${mkLine(72, 504, 110, 512, ['1828'])}
+      </page>
+    </doc>`;
+
+    const probes = [
+      {
+        val: { kind: 'dossier-opener-start', id: 'p_defect', name: 'William Mercer' },
+        physPage: 2,
+        bodyPage: 1,
+        xPt: 72,
+        yPt: 69,
+      },
+      {
+        val: { kind: 'dossier-opener-rail-end', id: 'p_defect' },
+        physPage: 2,
+        bodyPage: 1,
+        xPt: 72,
+        yPt: 220,
+      },
+      {
+        val: { kind: 'dossier-opener-main-end', id: 'p_defect' },
+        physPage: 2,
+        bodyPage: 1,
+        xPt: 250,
+        yPt: 134,
+      },
+      {
+        val: { kind: 'dossier-cont-prose-start', id: 'p_defect', cols: 2 },
+        physPage: 3,
+        bodyPage: 2,
+        xPt: 72,
+        yPt: 69.5,
+      },
+      {
+        val: {
+          kind: 'subheading',
+          text: 'WIDOWHOOD IN PLEASANT TOWNSHIP AND THE MICHIGAN MIGRATION LINK (1880-1906)',
+        },
+        physPage: 3,
+        bodyPage: 2,
+        xPt: 72,
+        yPt: 69.5,
+      },
+      {
+        val: { kind: 'dossier-cont-prose-end', id: 'p_defect' },
+        physPage: 3,
+        bodyPage: 2,
+        xPt: 72,
+        yPt: 492,
+      },
+      { val: { kind: 'dossier-events-start', id: 'p_defect' }, physPage: 3, bodyPage: 2, xPt: 72, yPt: 492 },
+      { val: { kind: 'dossier-events-end', id: 'p_defect' }, physPage: 3, bodyPage: 2, xPt: 72, yPt: 560 },
+      { val: { kind: 'dossier-end', id: 'p_defect' }, physPage: 3, bodyPage: 2, xPt: 72, yPt: 560 },
+    ];
+
+    const sc = analyzeRenderedPdfLayout({
+      bboxLayoutXml: xml,
+      layoutProbes: probes,
+      trimPreset: 'quarto-8.5x11',
+    });
+
+    const codes = new Set(sc.violations.map((v) => v.code));
+    expect(codes.has('TITLE_LEADING_PUNCTUATION')).toBe(true);
+    expect(codes.has('TITLE_LINE_COLLISION')).toBe(true);
+    expect(codes.has('ORPHANED_COLUMN_HEADING')).toBe(true);
+    expect(codes.has('COLUMN_IMBALANCE')).toBe(true);
+    expect(codes.has('OPENER_UNDERFILL_WASTE')).toBe(true);
+    expect(sc.titleLeadingPunctuation).toBe(1);
+    expect(sc.titleLineCollisions).toBe(1);
+    expect(sc.orphanedColumnHeadings).toBe(1);
+    expect(sc.columnImbalances).toBe(1);
+    expect(sc.openerUnderfillWastes).toBe(1);
+    expect(sc.passed).toBe(false);
   });
 
   it('converts Markdown inline backtick spans cleanly without leaking raw backticks into prose', () => {

@@ -34,7 +34,8 @@
     "check:tokens": "node scripts/sync-tokens.mjs --check",
     "check:prose": "node scripts/check-prose.mjs",
     "check:react": "react-doctor . -y --no-supply-chain --no-telemetry --blocking warning",
-    "og:preview": "node scripts/preview-og-cards.mjs"
+    "og:preview": "node scripts/preview-og-cards.mjs",
+    "book:preview": "node scripts/preview-book-pages.mjs"
   },
   "devDependencies": {
     "@axe-core/playwright": "^4.14.1",

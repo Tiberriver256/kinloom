@@ -118,9 +118,14 @@ export interface PageLayoutMetrics {
 
 export type LayoutViolationCode =
   | 'OPENER_SPILL'
+  | 'OPENER_UNDERFILL_WASTE'
   | 'SPARSE_INTERMEDIATE_PAGE'
   | 'ORPHAN_PROSE_PAGE'
   | 'STRANDED_HEADING'
+  | 'ORPHANED_COLUMN_HEADING'
+  | 'COLUMN_IMBALANCE'
+  | 'TITLE_LEADING_PUNCTUATION'
+  | 'TITLE_LINE_COLLISION'
   | 'EMPTY_CONTINUED_PAGE'
   | 'MARGIN_BLEED'
   | 'BBOX_OVERLAP'
@@ -176,6 +181,7 @@ export interface LayoutScorecard {
   readonly totalPages: number;
   readonly dossierCount: number;
   readonly openerSpills: number;
+  readonly openerUnderfillWastes: number;
   readonly sparseIntermediatePages: number;
   readonly orphanProsePages: number;
   readonly emptyContinuedPages: number;
@@ -187,6 +193,10 @@ export interface LayoutScorecard {
   readonly marginBleeds: number;
   readonly bboxOverlaps: number;
   readonly strandedHeadings: number;
+  readonly orphanedColumnHeadings: number;
+  readonly columnImbalances: number;
+  readonly titleLeadingPunctuation: number;
+  readonly titleLineCollisions: number;
   readonly textConservationOk: boolean;
   readonly missingParagraphCount: number;
   readonly duplicateParagraphCount: number;
@@ -760,6 +770,7 @@ export function analyzeRenderedPdfLayout(input: AnalyzeRenderedPdfLayoutInput): 
   const platesPages = new Set<number>();
   const exhibitPages = new Set<number>();
   const subheadingsByPage = new Map<number, LayoutProbeEntry[]>();
+  const proseRegionStopsByPage = new Map<number, number[]>();
 
   for (const p of probes) {
     if (p.kind === 'exhibit') {
@@ -768,6 +779,14 @@ export function analyzeRenderedPdfLayout(input: AnalyzeRenderedPdfLayoutInput): 
       const arr = subheadingsByPage.get(p.physPage) ?? [];
       arr.push(p);
       subheadingsByPage.set(p.physPage, arr);
+    } else if (
+      p.kind === 'dossier-cont-prose-end' ||
+      p.kind === 'dossier-events-start' ||
+      p.kind === 'dossier-stub-start'
+    ) {
+      const arr = proseRegionStopsByPage.get(p.physPage) ?? [];
+      arr.push(p.yPt);
+      proseRegionStopsByPage.set(p.physPage, arr);
     } else if (p.kind === 'page-section') {
       const sec = p.section ?? '';
       if (sec === 'plates') {
@@ -1138,31 +1157,154 @@ export function analyzeRenderedPdfLayout(input: AnalyzeRenderedPdfLayoutInput): 
       }
     }
 
-    // 3. Stranded heading check (bottom 8% of page/column with zero following body lines in same column)
+    // 3. Stranded & orphaned Column-1 subheading check
     let strandedHeadingCount = 0;
     const pageSubheads = subheadingsByPage.get(pNum) ?? [];
+    const pageProseStops = proseRegionStopsByPage.get(pNum) ?? [];
     const bottomThresholdY = contentTopPt + contentHeightPt * (1 - strandedHeadingBottomBand);
     for (const sh of pageSubheads) {
       const midX = (contentLeftPt + contentRightPt) / 2;
-      const isTwoCol = columnCount === 2 && role !== 'dossier-opener';
+      const isTwoCol = columnCount === 2 && role !== 'dossier-opener' && role !== 'dossier-opener-spill';
       const inLeftCol = sh.xPt < midX;
+      const stopCandidates = pageProseStops.filter((y) => y > sh.yPt + 2);
+      const proseRegionBottomY =
+        stopCandidates.length > 0 ? Math.min(...stopCandidates) - 4 : contentBottomPt + 2;
+      const normHeading = (sh.text ?? '').replace(/[^a-z0-9]/gi, '').toLowerCase();
       const followingLines = nonBannerBodyLines.filter((ln) => {
-        if (ln.yMin <= sh.yPt + 10) return false;
-        if (!isTwoCol) return true;
-        return inLeftCol ? ln.xMax <= midX + 10 : ln.xMin >= midX - 10;
+        if (ln.yMin < sh.yPt - 4 || ln.yMin >= proseRegionBottomY) return false;
+        if (isTwoCol && (inLeftCol ? ln.xMax > midX + 10 : ln.xMin < midX - 10)) return false;
+        if (ln.yMin <= sh.yPt + 4) return false;
+        if (ln.yMin <= sh.yPt + 36 && normHeading.length >= 4) {
+          const lnNorm = ln.text.replace(/[^a-z0-9]/gi, '').toLowerCase();
+          if (lnNorm.length > 0 && normHeading.includes(lnNorm)) {
+            return false;
+          }
+        }
+        return true;
       });
-      if (sh.yPt >= bottomThresholdY && followingLines.length === 0) {
-        strandedHeadingCount += 1;
+      if (followingLines.length === 0) {
+        const rightColProseLines = isTwoCol
+          ? nonBannerBodyLines.filter((ln) => ln.xMin >= midX - 10 && ln.yMin < proseRegionBottomY)
+          : [];
+        if (isTwoCol && inLeftCol && rightColProseLines.length > 0) {
+          strandedHeadingCount += 1;
+          violations.push({
+            code: 'ORPHANED_COLUMN_HEADING',
+            severity: 'error',
+            physicalPage: pNum,
+            ownerId,
+            ownerName,
+            message: `Page ${pNum} has an orphaned subheading "${sh.text ?? ''}" in Column 1 with zero body lines below it while Column 2 has ${rightColProseLines.length} prose line(s).`,
+            measured: {
+              headingYPt: round4(sh.yPt),
+              column: 1,
+              col2ProseLines: rightColProseLines.length,
+            },
+          });
+        } else if (sh.yPt >= bottomThresholdY) {
+          strandedHeadingCount += 1;
+          violations.push({
+            code: 'STRANDED_HEADING',
+            severity: 'error',
+            physicalPage: pNum,
+            ownerId,
+            ownerName,
+            message: `Page ${pNum} has a stranded heading "${sh.text ?? ''}" in the bottom ${Math.round(strandedHeadingBottomBand * 100)}% of the column with zero following body lines.`,
+            measured: {
+              headingYPt: round4(sh.yPt),
+              bottomThresholdY: round4(bottomThresholdY),
+            },
+          });
+        }
+      }
+    }
+
+    // 3b. Title-page leading punctuation & vertical line collision checks (Half-Title p. 1 & Title Page p. 3)
+    if (role === 'front-matter' && pNum <= 3) {
+      const displayTitleLines = [...bodyLines]
+        .filter((ln) => ln.yMax - ln.yMin >= 14)
+        .sort((a, b) => a.yMin - b.yMin);
+      for (const ln of bodyLines) {
+        const trimmed = ln.text.trim();
+        if (/^[—–\-·]\s*\S/.test(trimmed)) {
+          violations.push({
+            code: 'TITLE_LEADING_PUNCTUATION',
+            severity: 'error',
+            physicalPage: pNum,
+            message: `Front-matter title page ${pNum} has a line starting with leading punctuation: "${trimmed.slice(0, 64)}".`,
+            measured: {
+              yMin: round4(ln.yMin),
+              lineHeightPt: round4(ln.yMax - ln.yMin),
+              text: trimmed.slice(0, 64),
+            },
+          });
+        }
+      }
+      const titleBlockLines = [...bodyLines]
+        .filter((ln) => ln.yMax - ln.yMin >= 10)
+        .sort((a, b) => a.yMin - b.yMin);
+      for (let ti = 0; ti < titleBlockLines.length - 1; ti += 1) {
+        const prev = titleBlockLines[ti];
+        const next = titleBlockLines[ti + 1];
+        if (!prev || !next) continue;
+        // Check pairs anchored by a display title line (>= 14pt tall) whose x-ranges overlap horizontally
+        if (prev.yMax - prev.yMin < 14 && next.yMax - next.yMin < 14) continue;
+        const xOverlap = Math.min(prev.xMax, next.xMax) - Math.max(prev.xMin, next.xMin);
+        if (xOverlap <= 0) continue;
+        if (next.yMin <= prev.yMax) {
+          violations.push({
+            code: 'TITLE_LINE_COLLISION',
+            severity: 'error',
+            physicalPage: pNum,
+            message: `Front-matter title page ${pNum} has vertically colliding title lines ("${prev.text.trim().slice(0, 40)}" and "${next.text.trim().slice(0, 40)}", overlap ${round4(prev.yMax - next.yMin)}pt).`,
+            measured: {
+              overlapPt: round4(prev.yMax - next.yMin),
+              prevYMax: round4(prev.yMax),
+              nextYMin: round4(next.yMin),
+              displayTitleLineCount: displayTitleLines.length,
+            },
+          });
+        }
+      }
+    }
+
+    // 3c. 2-column continuation severe column imbalance check (< 30% shorter/taller height ratio)
+    if (
+      columnCount === 2 &&
+      (role === 'dossier-continuation-final' || role === 'dossier-continuation-intermediate') &&
+      !exhibitPages.has(pNum)
+    ) {
+      const midX = (contentLeftPt + contentRightPt) / 2;
+      const proseStops = pageProseStops.filter((y) => y > contentTopPt + 2);
+      const proseRegionBottomY = proseStops.length > 0 ? Math.min(...proseStops) - 4 : contentBottomPt + 2;
+      const proseLines = nonBannerBodyLines.filter((ln) => ln.yMin < proseRegionBottomY);
+      const leftProse = proseLines.filter((ln) => ln.xMax <= midX + 8);
+      const rightProse = proseLines.filter((ln) => ln.xMin >= midX - 8);
+      const leftSpan =
+        leftProse.length > 0
+          ? Math.max(...leftProse.map((l) => l.yMax)) - Math.min(...leftProse.map((l) => l.yMin))
+          : 0;
+      const rightSpan =
+        rightProse.length > 0
+          ? Math.max(...rightProse.map((l) => l.yMax)) - Math.min(...rightProse.map((l) => l.yMin))
+          : 0;
+      const maxSpan = Math.max(leftSpan, rightSpan);
+      const minSpan = Math.min(leftSpan, rightSpan);
+      const tallerLines = leftSpan >= rightSpan ? leftProse.length : rightProse.length;
+      if (maxSpan >= 100 && tallerLines >= 8 && minSpan < maxSpan * 0.3) {
         violations.push({
-          code: 'STRANDED_HEADING',
+          code: 'COLUMN_IMBALANCE',
           severity: 'error',
           physicalPage: pNum,
           ownerId,
           ownerName,
-          message: `Page ${pNum} has a stranded heading "${sh.text ?? ''}" in the bottom ${Math.round(strandedHeadingBottomBand * 100)}% of the column with zero following body lines.`,
+          message: `Page ${pNum}${ownerName ? ` (${ownerName})` : ''} has severe 2-column imbalance (${round4((minSpan / maxSpan) * 100)}% shorter/taller ratio; left=${leftProse.length} lines, right=${rightProse.length} lines).`,
           measured: {
-            headingYPt: round4(sh.yPt),
-            bottomThresholdY: round4(bottomThresholdY),
+            leftSpanPt: round4(leftSpan),
+            rightSpanPt: round4(rightSpan),
+            balanceRatio: round4(minSpan / maxSpan),
+            leftLines: leftProse.length,
+            rightLines: rightProse.length,
           },
         });
       }
@@ -1259,6 +1401,45 @@ export function analyzeRenderedPdfLayout(input: AnalyzeRenderedPdfLayoutInput): 
       strandedHeadingCount,
       isEmptyContinuedPage,
     });
+  }
+
+  // 6b. Opener underfill waste check (> 35% empty vertical void in main opener column while next page opens with prose)
+  const bboxByPageNum = new Map(bboxPages.map((bp) => [bp.physicalPage, bp]));
+  const metricByPageNum = new Map(pageMetrics.map((pm) => [pm.physicalPage, pm]));
+  for (const d of dossiers) {
+    if (d.openerSpilled || d.proseStartPage === null) continue;
+    const openerPage = bboxByPageNum.get(d.openerStartPage);
+    const openerMetric = metricByPageNum.get(d.openerStartPage);
+    const contMetric = metricByPageNum.get(d.proseStartPage);
+    if (!openerPage || !openerMetric || !contMetric) continue;
+    if (exhibitPages.has(d.proseStartPage)) continue;
+
+    const railSplitX = openerMetric.contentLeftPt + (layout.railWidthIn + layout.railGapIn / 2) * 72;
+    const openerMainLines = openerPage.lines.filter(
+      (ln) => ln.yMax > contentTopPt - 2 && ln.yMin < contentBottomPt + 2 && ln.xMin >= railSplitX - 4
+    );
+    if (openerMainLines.length < 4) continue;
+    const mainMaxY = Math.max(...openerMainLines.map((l) => l.yMax));
+    const mainFillRatio = Math.max(0, Math.min(1, (mainMaxY - contentTopPt) / contentHeightPt));
+    const mainVoidRatio = 1 - mainFillRatio;
+    const remainingMainPt = Math.max(0, contentBottomPt - mainMaxY);
+
+    if (mainVoidRatio > 0.35 && remainingMainPt >= 120 && contMetric.proseLineCount >= 8) {
+      violations.push({
+        code: 'OPENER_UNDERFILL_WASTE',
+        severity: 'error',
+        physicalPage: d.openerStartPage,
+        ownerId: d.id,
+        ownerName: d.name,
+        message: `Dossier "${d.name}" opener on page ${d.openerStartPage} leaves ${round4(mainVoidRatio * 100)}% empty vertical void (${round4(remainingMainPt)}pt unused) while page ${d.proseStartPage} opens with ${contMetric.proseLineCount} continuation prose lines.`,
+        measured: {
+          mainFillRatio: round4(mainFillRatio),
+          mainVoidPct: round4(mainVoidRatio * 100),
+          remainingMainPt: round4(remainingMainPt),
+          nextPageProseLines: contMetric.proseLineCount,
+        },
+      });
+    }
   }
 
   // 7. 100% Text conservation check (IR narrative paragraphs -> compiled PDF text)
@@ -1551,12 +1732,17 @@ export function analyzeRenderedPdfLayout(input: AnalyzeRenderedPdfLayoutInput): 
     minInter !== null ? round4(Math.max(0, (1 - Math.min(1, minInter)) * 100)) : null;
 
   const openerSpills = violations.filter((v) => v.code === 'OPENER_SPILL').length;
+  const openerUnderfillWastes = violations.filter((v) => v.code === 'OPENER_UNDERFILL_WASTE').length;
   const sparseIntermediatePages = violations.filter((v) => v.code === 'SPARSE_INTERMEDIATE_PAGE').length;
   const orphanProsePages = violations.filter((v) => v.code === 'ORPHAN_PROSE_PAGE').length;
   const emptyContinuedPages = violations.filter((v) => v.code === 'EMPTY_CONTINUED_PAGE').length;
   const marginBleeds = pageMetrics.reduce((s, p) => s + p.marginBleedCount, 0);
   const bboxOverlaps = pageMetrics.reduce((s, p) => s + p.bboxOverlapCount, 0);
-  const strandedHeadings = pageMetrics.reduce((s, p) => s + p.strandedHeadingCount, 0);
+  const strandedHeadings = violations.filter((v) => v.code === 'STRANDED_HEADING').length;
+  const orphanedColumnHeadings = violations.filter((v) => v.code === 'ORPHANED_COLUMN_HEADING').length;
+  const columnImbalances = violations.filter((v) => v.code === 'COLUMN_IMBALANCE').length;
+  const titleLeadingPunctuation = violations.filter((v) => v.code === 'TITLE_LEADING_PUNCTUATION').length;
+  const titleLineCollisions = violations.filter((v) => v.code === 'TITLE_LINE_COLLISION').length;
   const errorCount = violations.filter((v) => v.severity === 'error').length;
   const warningCount = violations.filter((v) => v.severity === 'warning').length;
 
@@ -1565,6 +1751,7 @@ export function analyzeRenderedPdfLayout(input: AnalyzeRenderedPdfLayoutInput): 
     totalPages,
     dossierCount: dossiers.length,
     openerSpills,
+    openerUnderfillWastes,
     sparseIntermediatePages,
     orphanProsePages,
     emptyContinuedPages,
@@ -1576,6 +1763,10 @@ export function analyzeRenderedPdfLayout(input: AnalyzeRenderedPdfLayoutInput): 
     marginBleeds,
     bboxOverlaps,
     strandedHeadings,
+    orphanedColumnHeadings,
+    columnImbalances,
+    titleLeadingPunctuation,
+    titleLineCollisions,
     textConservationOk: missingParagraphCount === 0 && duplicateParagraphCount === 0,
     missingParagraphCount,
     duplicateParagraphCount,
@@ -1605,6 +1796,7 @@ export function formatLayoutScorecardMarkdown(scorecard: LayoutScorecard, title?
   lines.push(`| Total pages | ${scorecard.totalPages} |`);
   lines.push(`| Dossiers | ${scorecard.dossierCount} |`);
   lines.push(`| Opener spills | ${scorecard.openerSpills} |`);
+  lines.push(`| Opener underfill wastes (> 35% void) | ${scorecard.openerUnderfillWastes} |`);
   lines.push(`| Intermediate pages | ${scorecard.intermediatePageCount} |`);
   lines.push(`| Sparse intermediate pages (< 78% fill) | ${scorecard.sparseIntermediatePages} |`);
   lines.push(
@@ -1616,6 +1808,10 @@ export function formatLayoutScorecardMarkdown(scorecard: LayoutScorecard, title?
   lines.push(`| Orphan prose pages | ${scorecard.orphanProsePages} |`);
   lines.push(`| Empty continued pages | ${scorecard.emptyContinuedPages} |`);
   lines.push(`| Stranded headings | ${scorecard.strandedHeadings} |`);
+  lines.push(`| Orphaned Column-1 headings | ${scorecard.orphanedColumnHeadings} |`);
+  lines.push(`| Column imbalances (< 30% ratio) | ${scorecard.columnImbalances} |`);
+  lines.push(`| Title leading punctuation | ${scorecard.titleLeadingPunctuation} |`);
+  lines.push(`| Title line collisions | ${scorecard.titleLineCollisions} |`);
   lines.push(`| Margin bleeds | ${scorecard.marginBleeds} |`);
   lines.push(`| BBox overlaps | ${scorecard.bboxOverlaps} |`);
   lines.push(

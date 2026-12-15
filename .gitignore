@@ -20,5 +20,6 @@ tools/tutorials-video/.cache/
 # Generated static demo archival PDF books
 examples/demo/public/books/
 
-# Local OG card visual preview workbench output
+# Local OG card and archival book visual preview workbench output
 .og-preview/
+.book-preview/
