@@ -8,6 +8,7 @@ import {
   BOOK_IR_SCHEMA_VERSION,
   BOOK_TYPST_ENGINE_VERSION,
   type BookIntermediateRepresentation,
+  type BookIrNarrativeBlock,
   type BookIrVolume,
   compileArchive,
   type KinloomSiteConfig,
@@ -53,6 +54,7 @@ import {
   emitTypstVolumeFromIr,
   parseTypstPageMapEntries,
   resolveVolumeDisplayTitle,
+  splitParagraphBlockForBudget,
 } from './typstEmitter.js';
 
 const REPO_ROOT = path.resolve(import.meta.dirname, '../../../../..');
@@ -1733,6 +1735,113 @@ describe('Rendered-PDF Layout Linter Unit Contracts', () => {
     expect(formatArchivalDate('../1863-05-20')).toBe('Before 20 May 1863');
     expect(formatArchivalDate('1880-06/')).toBe('After June 1880');
     expect(formatArchivalDate('1880-06/..')).toBe('After June 1880');
+  });
+
+  it('never splits opener paragraphs on single-letter initials or common genealogical abbreviations and titles', () => {
+    const mkPara = (text: string): BookIrNarrativeBlock => ({
+      kind: 'paragraph',
+      plainText: text,
+      runs: [{ kind: 'text', text }],
+    });
+
+    // Exact Assistant Marshal J. R. initial pattern (100% synthetic surname): must split at prior sentence end, NEVER after J. or R.
+    const leadInitial =
+      'The federal land patent and township survey record were filed in Cedar Valley during the spring of 1879.';
+    const initialText = `${leadInitial} When Assistant Marshal J. R. Mercer enumerated the township in June 1880, he listed every household member in sequence. Subsequent deeds confirm the family remained on the farm for three decades.`;
+    const idxAfterJ = initialText.indexOf('J.') + 3;
+    const idxAfterR = initialText.indexOf('R.') + 3;
+
+    const splitNearJ = splitParagraphBlockForBudget(mkPara(initialText), idxAfterJ);
+    expect(splitNearJ).not.toBeNull();
+    expect(splitNearJ?.[0].plainText).toBe(leadInitial);
+    expect(splitNearJ?.[1].plainText.startsWith('When Assistant Marshal J. R. Mercer')).toBe(true);
+
+    const splitNearR = splitParagraphBlockForBudget(mkPara(initialText), idxAfterR);
+    expect(splitNearR).not.toBeNull();
+    expect(splitNearR?.[0].plainText).toBe(leadInitial);
+    expect(splitNearR?.[1].plainText.startsWith('When Assistant Marshal J. R. Mercer')).toBe(true);
+
+    // Exhaustive sweep of common titles, initials, military ranks, months, and genealogical abbreviations
+    const abbrevs = [
+      'A.',
+      'E. D.',
+      'Mr.',
+      'Mrs.',
+      'Ms.',
+      'Dr.',
+      'Rev.',
+      'Hon.',
+      'Jr.',
+      'Sr.',
+      'St.',
+      'Mt.',
+      'Ft.',
+      'Wm.',
+      'Thos.',
+      'Chas.',
+      'Geo.',
+      'Jas.',
+      'Jno.',
+      'Robt.',
+      'Edw.',
+      'Benj.',
+      'U.S.',
+      'U.S.A.',
+      'U.S.S.',
+      'c.',
+      'ca.',
+      'b.',
+      'd.',
+      'm.',
+      'p.',
+      'pp.',
+      'Vol.',
+      'No.',
+      'Fig.',
+      'Co.',
+      'Twp.',
+      'Dist.',
+      'Capt.',
+      'Col.',
+      'Lt.',
+      'Sgt.',
+      'Cpl.',
+      'Pfc.',
+      'Pvt.',
+      'Maj.',
+      'Gen.',
+      'Jan.',
+      'Feb.',
+      'Mar.',
+      'Apr.',
+      'Aug.',
+      'Sept.',
+      'Oct.',
+      'Nov.',
+      'Dec.',
+      'W.P.A.',
+      'W.D.',
+    ];
+    for (const abbr of abbrevs) {
+      const leadSentence =
+        'Earlier parish registers establish the settlement along the eastern ridge before 1870.';
+      const body = `${leadSentence} Later county transcripts note ${abbr} Mercer among the witnesses on the docket. Closing probate inventories list the same acreage in 1899.`;
+      const budgetJustPastAbbr = leadSentence.length + ` Later county transcripts note ${abbr} `.length + 2;
+      const split = splitParagraphBlockForBudget(mkPara(body), budgetJustPastAbbr);
+      expect(split, `Split failed for abbreviation "${abbr}"`).not.toBeNull();
+      expect(split?.[0].plainText, `Opener splitter erroneously broke on abbreviation "${abbr}"`).toBe(
+        leadSentence
+      );
+    }
+
+    // Even in word-boundary fallback (no prior sentence end), never leave a dangling initial or title at the end of head
+    const noPriorSentence =
+      'Throughout the lengthy township assessment survey compiled by county clerks in the autumn of 1880 when Assistant Marshal J. R. Mercer inspected the northern quarter section and recorded every taxable parcel along the river bend without interruption for the annual register';
+    const budgetRightAfterR = noPriorSentence.indexOf('R.') + 3;
+    const fallbackSplit = splitParagraphBlockForBudget(mkPara(noPriorSentence), budgetRightAfterR);
+    expect(fallbackSplit).not.toBeNull();
+    expect(fallbackSplit?.[0].plainText.endsWith('R.')).toBe(false);
+    expect(fallbackSplit?.[0].plainText.endsWith('J.')).toBe(false);
   });
   it('enforces real Typst + Poppler availability when running under CI', () => {
     if (process.env['CI'] === 'true') {

@@ -2614,11 +2614,23 @@ function estimateNarrativeBlockPt(
   return lines * lineHeightPt + 1.5;
 }
 
+const NON_SENTENCE_UPPER_INITIAL_RE = /(?:^|[\s([{"“‘'—–-])[A-Z]\.["”’)\]]*$/;
+const NON_SENTENCE_ABBREV_RE =
+  /(?:^|[\s([{"“‘'—–-])(?:(?:[A-Za-z]\.){2,}|(?:Mr|Mrs|Ms|Dr|Rev|Hon|Jr|Sr|St|Mt|Ft|Wm|Thos|Chas|Geo|Jas|Jno|Robt|Edw|Benj|c|ca|b|d|m|p|pp|Vol|Vols|No|Nos|Fig|Figs|Co|Twp|Dist|Dept|Sec|Ch|Art|Ed|Lib|Fol|Fols|Capt|Col|Lt|Sgt|Cpl|Pfc|Pvt|Maj|Gen|Brig|Prof|Pres|Gov|Sen|Rep|Jan|Feb|Mar|Apr|Aug|Sept|Sep|Oct|Nov|Dec|vs|etc|approx|fl|cf|ibid|al)\.)["”’)\]]*$/i;
+
+function endsWithNonSentenceAbbreviation(prefix: string): boolean {
+  const trimmed = prefix.trimEnd();
+  if (!trimmed.includes('.')) {
+    return false;
+  }
+  return NON_SENTENCE_UPPER_INITIAL_RE.test(trimmed) || NON_SENTENCE_ABBREV_RE.test(trimmed);
+}
+
 /**
  * Splits an oversized opening paragraph block cleanly at a sentence boundary (or word boundary
  * fallback) while preserving every inline run and citation without loss or duplication.
  */
-function splitParagraphBlockForBudget(
+export function splitParagraphBlockForBudget(
   blk: BookIrNarrativeBlock,
   maxChars: number
 ): readonly [BookIrNarrativeBlock, BookIrNarrativeBlock] | null {
@@ -2650,6 +2662,10 @@ function splitParagraphBlockForBudget(
         if (pos < minChars) continue;
         const ch = txt[ci];
         if (ch === ' ' && ci > 0 && ci < txt.length - 1) {
+          const prefix = txt.slice(0, ci);
+          if (endsWithNonSentenceAbbreviation(prefix)) {
+            continue;
+          }
           bestWord = { runIdx: ri, offset: ci };
           const prevSlice = txt.slice(Math.max(0, ci - 3), ci);
           if (/[.!?]["”’)\]]*$/.test(prevSlice)) {
@@ -2659,7 +2675,13 @@ function splitParagraphBlockForBudget(
       }
       // Also allow splitting right after a sentence-ending run followed by a cite run + space
       const endPos = acc + txt.length;
-      if (endPos >= minChars && endPos <= maxChars && /[.!?]["”’)\]]*$/.test(txt.trimEnd())) {
+      const trimmedEnd = txt.trimEnd();
+      if (
+        endPos >= minChars &&
+        endPos <= maxChars &&
+        /[.!?]["”’)\]]*$/.test(trimmedEnd) &&
+        !endsWithNonSentenceAbbreviation(trimmedEnd)
+      ) {
         const nextRun = blk.runs[ri + 1];
         if (nextRun?.kind === 'cite') {
           bestSentence = { runIdx: ri + 1, offset: -1 };
