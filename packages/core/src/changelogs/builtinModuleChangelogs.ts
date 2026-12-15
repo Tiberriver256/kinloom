@@ -19,6 +19,26 @@ export const BUILTIN_MODULE_CHANGELOGS: readonly BuiltinModuleChangelogRecord[] 
     name: 'Kinloom Core',
     entries: [
       {
+        version: '0.157.1',
+        date: '2026-12-15',
+        summary:
+          'Redesigned 1200x630 Open Graph cards, removed default Kinloom footer credit, and added portrait media lookup contracts.',
+        changes: [
+          {
+            category: 'changed',
+            text: 'Set brand.showFooterCredit default to false and removed the default "Built with Kinloom" footer credit when footerCredit is unset.',
+          },
+          {
+            category: 'fixed',
+            text: 'Fixed TrueType embedded font family mapping (Newsreader Medium, IBM Plex Mono SemiBold), proportional word-boundary wrapping with generous right-panel gutter, and face-safe top-aligned portrait framing (xMidYMin slice).',
+          },
+          {
+            category: 'added',
+            text: 'Added optional listPortraitMediaForPerson to EntityReadStore and raised the Open Graph vignette image byte cap to 2 MiB.',
+          },
+        ],
+      },
+      {
         version: '0.157.0',
         date: '2026-12-14',
         summary:
@@ -2458,6 +2478,26 @@ export const BUILTIN_MODULE_CHANGELOGS: readonly BuiltinModuleChangelogRecord[] 
     id: '@kinloom/server',
     name: 'Kinloom Server',
     entries: [
+      {
+        version: '0.157.1',
+        date: '2026-12-15',
+        summary:
+          'Fixed dynamic Open Graph portrait failover and SQLite missing-column detection for book publishing hash caches.',
+        changes: [
+          {
+            category: 'fixed',
+            text: 'Added thumb_url to portrait_url to linked portrait media failover for dynamic Open Graph cards, excluded resvg-unsupported WebP vignette candidates, and raised the input vignette cap to 2 MiB.',
+          },
+          {
+            category: 'fixed',
+            text: 'Updated isMissingHashCacheColumnError in the book publishing state store to recognize SQLite INSERT missing-column wording.',
+          },
+          {
+            category: 'added',
+            text: 'Implemented listPortraitMediaForPerson in the in-memory entity store.',
+          },
+        ],
+      },
       {
         version: '0.157.0',
         date: '2026-12-14',
@@ -4926,6 +4966,22 @@ export const BUILTIN_MODULE_CHANGELOGS: readonly BuiltinModuleChangelogRecord[] 
     name: 'Kinloom Cloudflare Worker',
     entries: [
       {
+        version: '0.157.1',
+        date: '2026-12-15',
+        summary:
+          'Aligned resvg monospace font mapping and added D1 portrait media lookup for Open Graph cards.',
+        changes: [
+          {
+            category: 'fixed',
+            text: 'Mapped resvgOgRasterizer monospaceFamily to IBM Plex Mono SemiBold to match the embedded TrueType font family.',
+          },
+          {
+            category: 'added',
+            text: 'Added D1EntityReadStore.listPortraitMediaForPerson to query active portrait media linked via person_id or person_ids.',
+          },
+        ],
+      },
+      {
         version: '0.157.0',
         date: '2026-12-14',
         summary:
@@ -7349,6 +7405,17 @@ export const BUILTIN_MODULE_CHANGELOGS: readonly BuiltinModuleChangelogRecord[] 
     id: '@kinloom/ui',
     name: 'Kinloom UI',
     entries: [
+      {
+        version: '0.157.1',
+        date: '2026-12-15',
+        summary: 'Updated Kinloom UI version metadata for Kinloom v0.157.1.',
+        changes: [
+          {
+            category: 'changed',
+            text: 'Updated package version to 0.157.1 to stay synchronized with the Kinloom v0.157.1 release.',
+          },
+        ],
+      },
       {
         version: '0.157.0',
         date: '2026-12-14',
@@ -9790,6 +9857,22 @@ export const BUILTIN_MODULE_CHANGELOGS: readonly BuiltinModuleChangelogRecord[] 
     name: 'Kinloom CLI',
     entries: [
       {
+        version: '0.157.1',
+        date: '2026-12-15',
+        summary:
+          'Fixed static Open Graph portrait loading and added the OG card preview workbench and layout linter.',
+        changes: [
+          {
+            category: 'fixed',
+            text: 'Raised the static Open Graph lossless PNG threshold to 1.5 MiB (0 vignette fallbacks), added thumb_url to portrait_url to linked portrait media failover, and excluded resvg-unsupported WebP vignette candidates in prerenderStatic.',
+          },
+          {
+            category: 'added',
+            text: 'Added the npm run og:preview visual workbench, automated --check layout linter, and contact-sheet exporter for 1200x630 Open Graph cards.',
+          },
+        ],
+      },
+      {
         version: '0.157.0',
         date: '2026-12-14',
         summary: 'Added kinloom prerender-static command with canonical slugs and stale-output cleanup.',
@@ -12207,6 +12290,17 @@ export const BUILTIN_MODULE_CHANGELOGS: readonly BuiltinModuleChangelogRecord[] 
     id: '@kinloom/tokens',
     name: 'Kinloom Design Tokens',
     entries: [
+      {
+        version: '0.157.1',
+        date: '2026-12-15',
+        summary: 'Updated Kinloom Design Tokens version metadata for Kinloom v0.157.1.',
+        changes: [
+          {
+            category: 'changed',
+            text: 'Updated package version to 0.157.1 to stay synchronized with the Kinloom v0.157.1 release.',
+          },
+        ],
+      },
       {
         version: '0.157.0',
         date: '2026-12-14',

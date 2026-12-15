@@ -882,4 +882,82 @@ describe('brandkit core primitives', () => {
       expect(resolveRouteOgMetadata({ siteConfig, place }).title).toContain('Springfield');
     }
   });
+
+  it('wraps, fits, and truncates OG card titles, subtitles, kickers, metadata, diacritics, CJK, and custom marks across edge cases', () => {
+    // 1. Empty title and subtitle fall back safely without throwing or emitting dangling text elements
+    const emptySvg = renderOgCardSvg({
+      title: '',
+      subtitle: '',
+      kicker: '',
+      metadataLine: '   ',
+      customMarkInnerSvg: '<circle cx="12" cy="12" r="8" fill="#7A4612"/>',
+      vignetteDataUri: 'data:image/jpeg;base64,BBBB',
+      vignetteAlign: 'center',
+    });
+    expect(emptySvg).toContain('<circle cx="12" cy="12" r="8" fill="#7A4612"/>');
+    expect(emptySvg).toContain('>FAMILY ARCHIVE</text>');
+    expect(emptySvg).toContain('preserveAspectRatio="xMidYMid slice"');
+
+    // 2. Diacritics (NFD fallback), non-ASCII CJK (>= 0x1100), and unknown ASCII symbols (< 0x1100)
+    const unicodeSvg = renderOgCardSvg({
+      title: 'José Álvarez & 張偉 [Archive]',
+      subtitle: 'François Müller @ 1840–1912',
+      metadataLine: 'MONTERREY · BEIJING',
+    });
+    expect(unicodeSvg).toContain('José Álvarez &amp; 張偉');
+    expect(unicodeSvg).toContain('[Archive]');
+    expect(unicodeSvg).toContain('François Müller @ 1840–1912');
+
+    // 3. Dangling short preposition at the end of line 1 in a 2-line serif-bold heading gets pulled to line 2
+    const danglingSvg = renderOgCardSvg({
+      title: 'Arthur B. Alder of Springfield',
+      subtitle: '1850–1940',
+    });
+    expect(danglingSvg).toContain('>Arthur B. Alder</text>');
+    expect(danglingSvg).toContain('>of Springfield</text>');
+
+    // 4. Hyphenated mega-word exceeding line width splits on hyphens; unhyphenated mega-words truncate with ellipsis
+    const megaWordsSvg = renderOgCardSvg({
+      title: 'Supercalifragilistic-Expialidocious-Historical-Chronicle',
+      subtitle:
+        'Prefix MegaUnbreakableHistoricalArchivalIdentifierTokenExceedingLineWidth ' +
+        'SecondMegaUnbreakableHistoricalArchivalIdentifierTokenExceedingLineWidth ' +
+        'ThirdMegaUnbreakableHistoricalArchivalIdentifierTokenExceedingLineWidth',
+    });
+    expect(megaWordsSvg).toContain('Supercalifragilistic-');
+    expect(megaWordsSvg).toContain('…');
+
+    // 5. Extreme single unhyphenated mega-word title + extreme 3-line overflowing title and subtitle + overflowing kicker and metadataLine
+    const singleMegaTitle = renderOgCardSvg({
+      title: 'ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZ',
+      subtitle: 'Short subtitle',
+    });
+    expect(singleMegaTitle).toContain('…');
+
+    const overflowAll = renderOgCardSvg({
+      kicker:
+        'HISTORICAL ARCHIVE COLLECTION OF THE NORTHERN TERRITORY AND WESTERN HOMESTEAD GENEALOGY SOCIETY',
+      title:
+        'Chronicles of the Western Homestead Families Across Seven Generations in Oregon, Ohio, Illinois, Vermont, Maine, and Kentucky Territories',
+      subtitle:
+        'An extensive biographical compilation documenting homestead deeds, municipal birth registers, county probate ledgers, church baptisms, and migration journals preserved across multiple archives.',
+      metadataLine:
+        'SPRINGFIELD, SANGAMON COUNTY, ILLINOIS · PORTLAND, MULTNOMAH COUNTY, OREGON · COLUMBUS, FRANKLIN COUNTY, OHIO',
+    });
+    expect(overflowAll).toContain('font-size="42"');
+    expect(overflowAll).toContain('font-size="27"');
+    expect(overflowAll).toContain('font-size="14"');
+    expect(overflowAll).toContain('…');
+
+    // 6. Single oversized word after a normal word on a non-final line vs final line
+    const mixedMega = renderOgCardSvg({
+      title:
+        'Lead UnbreakableMegaIdentifierTokenExceedingSingleLineWidthOne ' +
+        'UnbreakableMegaIdentifierTokenExceedingSingleLineWidthTwo',
+      subtitle:
+        'Alpha, Beta, Gamma, Delta, Epsilon, Zeta, Eta, Theta, Iota, Kappa, Lambda, Mu, Nu, Xi, Omicron, Pi, Rho, Sigma, Tau, Upsilon, Phi, Chi, Psi, Omega, Extra Words To Force Trailing Comma Ellipsis',
+    });
+    expect(mixedMega).toContain('Lead');
+    expect(mixedMega).toContain('…');
+  });
 });

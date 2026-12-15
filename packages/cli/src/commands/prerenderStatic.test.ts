@@ -702,4 +702,223 @@ describe('kinloom prerender-static command', () => {
       expect(svg).not.toMatch(/built with kinloom/i);
     }
   });
+
+  it('renders all static place type badges, birth-event place context lines, and skips living-linked portrait media', async () => {
+    const dir = await makeTempDir('kinloom-prerender-place-badges-');
+    const dataDir = path.join(dir, 'data');
+    await mkdir(dataDir, { recursive: true });
+    const configPath = path.join(dir, 'kinloom.config.yaml');
+    await writeFile(configPath, SAMPLE_CONFIG_YAML, 'utf8');
+    await writeFile(
+      path.join(dataDir, 'people.yaml'),
+      serializePeopleYaml([
+        {
+          id: 'p_hannah',
+          slug: 'hannah-alder',
+          full_name: 'Hannah Alder',
+          given_name: 'Hannah',
+          surname: 'Alder',
+          birth_edtf: '1855',
+          death_edtf: '1930',
+          is_living: false,
+          thumb_url: 'https://cdn.example.com/external-ignored.jpg',
+          portrait_url: '../outside-ignored.jpg',
+          sex: 'F',
+          lineage_group: 'ancestor',
+          alt_names: [],
+        },
+        {
+          id: 'p_living_shared',
+          slug: 'living-shared',
+          full_name: 'Alex Garcia',
+          given_name: 'Alex',
+          surname: 'Garcia',
+          birth_edtf: '1992',
+          death_edtf: '',
+          is_living: true,
+          portrait_url: null,
+          sex: 'U',
+          lineage_group: 'descendant',
+          alt_names: [],
+        },
+      ]),
+      'utf8'
+    );
+    await writeFile(
+      path.join(dataDir, 'places.yaml'),
+      serializePlacesYaml([
+        {
+          id: 'pl_country',
+          slug: 'united-states',
+          name: 'United States',
+          full_name: 'United States',
+          place_type: 'country',
+          parent_id: null,
+          lat: 39.8283,
+          lng: -98.5795,
+          summary: 'National records archive',
+        },
+        {
+          id: 'pl_state',
+          slug: 'illinois',
+          name: 'Illinois',
+          full_name: 'Illinois, USA',
+          place_type: 'state',
+          parent_id: 'pl_country',
+          lat: 40.6331,
+          lng: -89.3985,
+          summary: 'Prairie state records',
+        },
+        {
+          id: 'pl_county',
+          slug: 'sangamon-county',
+          name: 'Sangamon County',
+          full_name: 'Sangamon County, Illinois',
+          place_type: 'county',
+          parent_id: 'pl_state',
+          lat: 39.7576,
+          lng: -89.6584,
+          summary: 'County courthouse ledgers',
+        },
+        {
+          id: 'pl_town',
+          slug: 'springfield',
+          name: 'Springfield',
+          full_name: 'Springfield, Illinois',
+          place_type: 'town',
+          parent_id: 'pl_county',
+          lat: 39.7817,
+          lng: -89.6501,
+          summary: 'Town settlement records',
+        },
+        {
+          id: 'pl_homestead',
+          slug: 'alder-homestead',
+          name: 'Alder Homestead',
+          full_name: 'Alder Homestead, Sangamon County',
+          place_type: 'homestead',
+          parent_id: 'pl_county',
+          lat: 39.76,
+          lng: -89.65,
+          summary: 'Original family farmstead',
+        },
+      ]),
+      'utf8'
+    );
+    await writeFile(
+      path.join(dataDir, 'events.yaml'),
+      serializeEventsYaml([
+        {
+          id: 'ev_no_place',
+          title: 'Undated family note',
+          category: 'other',
+          scope: 'personal',
+          event_kind: 'point_event',
+          edtf_date: '1860',
+          place_id: null,
+          summary: '',
+          sources: [],
+          participants: [{ person_id: 'p_hannah', role: 'subject' }],
+        },
+        {
+          id: 'ev_birth_private_place',
+          title: 'Birth of Alex Garcia',
+          category: 'birth',
+          scope: 'personal',
+          event_kind: 'point_event',
+          edtf_date: '1992',
+          place_id: 'pl_living_only',
+          summary: '',
+          sources: [],
+          participants: [{ person_id: 'p_living_shared', role: 'subject' }],
+        },
+        {
+          id: 'ev_birth_hannah',
+          title: 'Birth of Hannah Alder',
+          category: 'birth',
+          scope: 'personal',
+          event_kind: 'point_event',
+          edtf_date: '1855',
+          place_id: 'pl_homestead',
+          summary: '',
+          sources: [],
+          participants: [{ person_id: 'p_hannah', role: 'subject' }],
+        },
+        {
+          id: 'ev_other_places',
+          title: 'Residence census',
+          category: 'census',
+          scope: 'personal',
+          event_kind: 'point_event',
+          edtf_date: '1880',
+          place_id: 'pl_country',
+          summary: '',
+          sources: [],
+          participants: [{ person_id: 'p_hannah', role: 'subject' }],
+        },
+      ]),
+      'utf8'
+    );
+    await writeFile(path.join(dataDir, 'sources.yaml'), serializeSourcesYaml([]), 'utf8');
+    await writeFile(path.join(dataDir, 'kinship.yaml'), serializeKinshipYaml([]), 'utf8');
+    await writeFile(
+      path.join(dataDir, 'media.yaml'),
+      serializeMediaYaml([
+        {
+          id: 'med_doc_skip',
+          kind: 'document_scan',
+          person_id: 'p_hannah',
+          file: '/media/doc.jpg',
+          caption: 'Non-portrait document',
+        },
+        {
+          id: 'med_living_group',
+          kind: 'portrait',
+          person_ids: ['p_hannah', 'p_living_shared'],
+          thumb_file: '/media/living-group-thumb.jpg',
+          file: '/media/living-group.jpg',
+          caption: 'Group portrait containing living person',
+        },
+        {
+          id: 'med_hannah_thumb',
+          kind: 'portrait',
+          person_id: 'p_hannah',
+          thumb_file: '/media/hannah-thumb.jpg',
+          file: '/media/hannah-full.jpg',
+          caption: 'Hannah solo portrait',
+        },
+      ]),
+      'utf8'
+    );
+    await writeFile(path.join(dataDir, 'narratives.yaml'), serializeNarrativesYaml([]), 'utf8');
+
+    const distDir = path.join(dir, 'dist');
+    await mkdir(distDir, { recursive: true });
+    await writeFile(path.join(distDir, 'index.html'), SAMPLE_INDEX_HTML, 'utf8');
+    await createSampleJpeg(path.join(distDir, 'media', 'hannah-thumb.jpg'));
+
+    const capturedSvgs: string[] = [];
+    const smallPng = Buffer.alloc(12_000, 1);
+    const result = await runPrerenderStaticCommand({
+      cwd: dir,
+      distDir: 'dist',
+      dataDir,
+      configPath,
+      rasterizeSvg: async (svg) => {
+        capturedSvgs.push(svg);
+        return smallPng;
+      },
+    });
+
+    expect(result.personRoutesWritten).toBe(1);
+    expect(result.placeRoutesWritten).toBe(5);
+    const hannahSvg = capturedSvgs.find((s) => s.includes('Hannah Alder')) ?? '';
+    expect(hannahSvg).toContain('ALDER HOMESTEAD, SANGAMON COUNTY');
+    expect(hannahSvg).toContain('data:image/jpeg;base64,');
+    expect(capturedSvgs.some((s) => s.includes('>COUNTRY</text>'))).toBe(true);
+    expect(capturedSvgs.some((s) => s.includes('>STATE</text>'))).toBe(true);
+    expect(capturedSvgs.some((s) => s.includes('>COUNTY</text>'))).toBe(true);
+    expect(capturedSvgs.some((s) => s.includes('>TOWN &amp; SETTLEMENT</text>'))).toBe(true);
+    expect(capturedSvgs.some((s) => s.includes('>HOMESTEAD</text>'))).toBe(true);
+  });
 });
