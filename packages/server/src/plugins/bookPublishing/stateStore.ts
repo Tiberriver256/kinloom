@@ -164,7 +164,11 @@ function isMissingHashCacheColumnError(error: unknown): boolean {
   } else if (typeof error === 'string') {
     messages.push(error);
   }
-  return messages.some((msg) => /no such column:\s*cached_content_hashes_json/i.test(msg));
+  return messages.some(
+    (msg) =>
+      /no such column:\s*cached_content_hashes_json/i.test(msg) ||
+      /has no column named\s+cached_content_hashes_json/i.test(msg)
+  );
 }
 
 function parseRow(raw: Record<string, unknown>): BookPublishingStateRecord {

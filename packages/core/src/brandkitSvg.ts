@@ -27,7 +27,7 @@ export const KINLOOM_OG_DIMENSIONS = {
   safeY: 15,
   safeWidth: 1080,
   safeHeight: 600,
-  recommendedMaxBytes: 300 * 1024,
+  recommendedMaxBytes: 1_500_000,
 } as const;
 
 export const KINLOOM_ICON_SIZES = {
@@ -296,38 +296,513 @@ export function renderIconSvg(options: {
 `;
 }
 
-function wrapTextLines(text: string, maxCharsPerLine: number, maxLines: number): string[] {
-  const words = text.trim().split(/\s+/).filter(Boolean);
-  const [firstWord] = words;
-  if (!firstWord) {
-    return [];
-  }
-  const lines: string[] = [];
-  let current = firstWord;
+const OG_LEFT_X = 80;
+const OG_RIGHT_PANEL_X = 808;
+const OG_TEXT_MAX_WIDTH = 676; // 80 + 676 = 756px -> >= 52px gutter before x=808
+const OG_KICKER_X = 172;
+const OG_KICKER_MAX_WIDTH = 584; // 172 + 584 = 756px -> >= 52px gutter before x=808
+const OG_WIDTH_SAFETY_FACTOR = 1.03;
 
-  for (let i = 1; i < words.length; i += 1) {
+// Measured glyph advance ratios (em) from bundled Newsreader Bold (700) in @resvg/resvg-wasm.
+const NEWSREADER_BOLD_WIDTHS: Readonly<Record<string, number>> = {
+  '0': 0.634,
+  '1': 0.634,
+  '2': 0.634,
+  '3': 0.634,
+  '4': 0.634,
+  '5': 0.634,
+  '6': 0.634,
+  '7': 0.634,
+  '8': 0.634,
+  '9': 0.634,
+  A: 0.78,
+  B: 0.709,
+  C: 0.712,
+  D: 0.785,
+  E: 0.687,
+  F: 0.636,
+  G: 0.77,
+  H: 0.854,
+  I: 0.388,
+  J: 0.491,
+  K: 0.795,
+  L: 0.655,
+  M: 1.048,
+  N: 0.786,
+  O: 0.776,
+  P: 0.67,
+  Q: 0.776,
+  R: 0.729,
+  S: 0.603,
+  T: 0.715,
+  U: 0.792,
+  V: 0.748,
+  W: 1.06,
+  X: 0.78,
+  Y: 0.744,
+  Z: 0.664,
+  a: 0.495,
+  b: 0.566,
+  c: 0.445,
+  d: 0.571,
+  e: 0.458,
+  f: 0.506,
+  g: 0.511,
+  h: 0.603,
+  i: 0.316,
+  j: 0.286,
+  k: 0.6,
+  l: 0.305,
+  m: 0.885,
+  n: 0.613,
+  o: 0.51,
+  p: 0.561,
+  q: 0.551,
+  r: 0.424,
+  s: 0.403,
+  t: 0.379,
+  u: 0.575,
+  v: 0.511,
+  w: 0.758,
+  x: 0.547,
+  y: 0.52,
+  z: 0.461,
+  ' ': 0.214,
+  '.': 0.256,
+  ',': 0.261,
+  '-': 0.31,
+  "'": 0.217,
+  '"': 0.411,
+  '&': 0.749,
+  '·': 0.215,
+  '–': 0.448,
+  '—': 0.613,
+  '(': 0.303,
+  ')': 0.303,
+  '…': 0.738,
+  ':': 0.277,
+  ';': 0.283,
+  '/': 0.407,
+  '!': 0.292,
+  '?': 0.505,
+};
+
+// Measured glyph advance ratios (em) from bundled Newsreader Medium (500) in @resvg/resvg-wasm.
+const NEWSREADER_MEDIUM_WIDTHS: Readonly<Record<string, number>> = {
+  '0': 0.587,
+  '1': 0.587,
+  '2': 0.587,
+  '3': 0.587,
+  '4': 0.587,
+  '5': 0.587,
+  '6': 0.587,
+  '7': 0.587,
+  '8': 0.587,
+  '9': 0.587,
+  A: 0.732,
+  B: 0.66,
+  C: 0.699,
+  D: 0.762,
+  E: 0.654,
+  F: 0.606,
+  G: 0.749,
+  H: 0.817,
+  I: 0.353,
+  J: 0.46,
+  K: 0.75,
+  L: 0.619,
+  M: 1.0,
+  N: 0.776,
+  O: 0.761,
+  P: 0.623,
+  Q: 0.761,
+  R: 0.671,
+  S: 0.569,
+  T: 0.684,
+  U: 0.775,
+  V: 0.709,
+  W: 0.996,
+  X: 0.737,
+  Y: 0.702,
+  Z: 0.642,
+  a: 0.461,
+  b: 0.538,
+  c: 0.421,
+  d: 0.547,
+  e: 0.437,
+  f: 0.471,
+  g: 0.482,
+  h: 0.574,
+  i: 0.291,
+  j: 0.259,
+  k: 0.559,
+  l: 0.28,
+  m: 0.848,
+  n: 0.585,
+  o: 0.492,
+  p: 0.539,
+  q: 0.526,
+  r: 0.385,
+  s: 0.374,
+  t: 0.338,
+  u: 0.538,
+  v: 0.482,
+  w: 0.712,
+  x: 0.519,
+  y: 0.483,
+  z: 0.431,
+  ' ': 0.224,
+  '.': 0.238,
+  ',': 0.246,
+  '-': 0.302,
+  "'": 0.204,
+  '"': 0.372,
+  '&': 0.716,
+  '·': 0.198,
+  '–': 0.459,
+  '—': 0.624,
+  '(': 0.291,
+  ')': 0.291,
+  '…': 0.671,
+  ':': 0.261,
+  ';': 0.273,
+  '/': 0.403,
+  '!': 0.277,
+  '?': 0.461,
+};
+
+const MONO_ADVANCE_EM = 0.6;
+
+type OgFontMeasureStyle = 'serif-bold' | 'serif-medium' | 'mono';
+
+function estimateTextWidthPx(
+  text: string,
+  fontSize: number,
+  style: OgFontMeasureStyle,
+  letterSpacing = 0
+): number {
+  if (!text) {
+    return 0;
+  }
+  const chars = Array.from(text);
+  if (style === 'mono') {
+    const raw = chars.length * (fontSize * MONO_ADVANCE_EM) + Math.max(0, chars.length - 1) * letterSpacing;
+    return raw * OG_WIDTH_SAFETY_FACTOR;
+  }
+  const table = style === 'serif-bold' ? NEWSREADER_BOLD_WIDTHS : NEWSREADER_MEDIUM_WIDTHS;
+  let units = 0;
+  for (const ch of chars) {
+    let w = table[ch];
+    if (w === undefined) {
+      const base = ch.normalize('NFD').replace(/\p{M}/gu, '');
+      w = table[base];
+    }
+    if (w === undefined) {
+      const code = ch.codePointAt(0) ?? 0;
+      w = code >= 0x1100 ? 0.98 : 0.62;
+    }
+    units += w;
+  }
+  const raw = units * fontSize + Math.max(0, chars.length - 1) * letterSpacing;
+  return raw * OG_WIDTH_SAFETY_FACTOR;
+}
+
+function stripTrailingJoinPunctuation(value: string): string {
+  return value.replace(/[\s,;:·–—-]+$/u, '').trimEnd();
+}
+
+function truncateSingleOversizedWord(
+  word: string,
+  maxWidthPx: number,
+  fontSize: number,
+  style: OgFontMeasureStyle,
+  letterSpacing: number
+): string {
+  const chars = Array.from(word);
+  let out = '';
+  for (const ch of chars) {
+    const next = `${out}${ch}`;
+    if (estimateTextWidthPx(`${next}…`, fontSize, style, letterSpacing) > maxWidthPx) {
+      break;
+    }
+    out = next;
+  }
+  return out ? `${out}…` : '…';
+}
+
+function appendWordBoundaryEllipsis(
+  line: string,
+  maxWidthPx: number,
+  fontSize: number,
+  style: OgFontMeasureStyle,
+  letterSpacing: number
+): string {
+  const tokens = line.trim().split(/\s+/).filter(Boolean);
+  while (tokens.length > 0) {
+    const candidate = `${stripTrailingJoinPunctuation(tokens.join(' '))}…`;
+    if (estimateTextWidthPx(candidate, fontSize, style, letterSpacing) <= maxWidthPx) {
+      return candidate;
+    }
+    tokens.pop();
+  }
+  return truncateSingleOversizedWord(line.trim(), maxWidthPx, fontSize, style, letterSpacing);
+}
+
+interface WrappedTextResult {
+  readonly lines: readonly string[];
+  readonly truncated: boolean;
+}
+
+function wrapTextByWidth(
+  text: string,
+  maxWidthPx: number,
+  fontSize: number,
+  maxLines: number,
+  style: OgFontMeasureStyle,
+  letterSpacing = 0
+): WrappedTextResult {
+  const rawWords = text.trim().split(/\s+/).filter(Boolean);
+  if (rawWords.length === 0 || maxLines <= 0) {
+    return { lines: [], truncated: false };
+  }
+
+  // Split only an individual hyphenated mega-word when that single token exceeds maxWidthPx.
+  const words: string[] = [];
+  for (const token of rawWords) {
+    if (
+      estimateTextWidthPx(token, fontSize, style, letterSpacing) > maxWidthPx &&
+      token.includes('-') &&
+      token.length > 2
+    ) {
+      const parts = token.split(/(?<=-)/).filter(Boolean);
+      if (parts.length > 1) {
+        words.push(...parts);
+        continue;
+      }
+    }
+    words.push(token);
+  }
+
+  const lines: string[] = [];
+  let current = '';
+  let truncated = false;
+
+  for (let i = 0; i < words.length; i += 1) {
     const word = words[i];
     if (!word) {
       continue;
     }
-    if (`${current} ${word}`.length <= maxCharsPerLine) {
-      current = `${current} ${word}`;
-    } else {
-      lines.push(current);
-      current = word;
+    const candidate = current ? `${current} ${word}` : word;
+    if (estimateTextWidthPx(candidate, fontSize, style, letterSpacing) <= maxWidthPx) {
+      current = candidate;
+      continue;
+    }
+
+    if (!current) {
+      // Single mega-word exceeds line width on its own.
       if (lines.length === maxLines - 1) {
-        const remaining = [current, ...words.slice(i + 1)].join(' ');
-        lines.push(
-          remaining.length > maxCharsPerLine
-            ? `${remaining.slice(0, maxCharsPerLine - 1).trimEnd()}…`
-            : remaining
-        );
-        return lines;
+        lines.push(truncateSingleOversizedWord(word, maxWidthPx, fontSize, style, letterSpacing));
+        truncated = true;
+        return { lines, truncated };
+      }
+      lines.push(truncateSingleOversizedWord(word, maxWidthPx, fontSize, style, letterSpacing));
+      truncated = true;
+      continue;
+    }
+
+    if (lines.length === maxLines - 1) {
+      lines.push(appendWordBoundaryEllipsis(current, maxWidthPx, fontSize, style, letterSpacing));
+      truncated = true;
+      return { lines, truncated };
+    }
+
+    lines.push(current);
+    if (estimateTextWidthPx(word, fontSize, style, letterSpacing) <= maxWidthPx) {
+      current = word;
+    } else if (lines.length === maxLines - 1) {
+      lines.push(truncateSingleOversizedWord(word, maxWidthPx, fontSize, style, letterSpacing));
+      truncated = true;
+      return { lines, truncated };
+    } else {
+      lines.push(truncateSingleOversizedWord(word, maxWidthPx, fontSize, style, letterSpacing));
+      truncated = true;
+      current = '';
+    }
+  }
+
+  if (current) {
+    lines.push(current);
+  }
+
+  // Avoid dangling short conjunctions/prepositions at the end of line 1 in a 2-line heading.
+  if (!truncated && lines.length === 2 && style === 'serif-bold') {
+    const firstTokens = (lines[0] ?? '').split(' ');
+    const lastOfFirst = firstTokens[firstTokens.length - 1];
+    if (
+      firstTokens.length > 2 &&
+      lastOfFirst &&
+      /^(?:of|in|on|at|to|by|for|the|and|&|·)$/i.test(lastOfFirst)
+    ) {
+      const candidateSecond = `${lastOfFirst} ${lines[1] ?? ''}`;
+      if (estimateTextWidthPx(candidateSecond, fontSize, style, letterSpacing) <= maxWidthPx) {
+        lines[0] = firstTokens.slice(0, -1).join(' ');
+        lines[1] = candidateSecond;
       }
     }
   }
-  lines.push(current);
-  return lines.slice(0, maxLines);
+
+  return { lines: lines.slice(0, maxLines), truncated };
+}
+
+interface FittedTextLayout {
+  readonly lines: readonly string[];
+  readonly fontSize: number;
+  readonly lineHeight: number;
+}
+
+function fitTitleLayout(title: string): FittedTextLayout {
+  const tiers: ReadonlyArray<{ readonly fontSize: number; readonly maxLines: number }> = [
+    { fontSize: 74, maxLines: 1 },
+    { fontSize: 66, maxLines: 1 },
+    { fontSize: 58, maxLines: 1 },
+    { fontSize: 62, maxLines: 2 },
+    { fontSize: 54, maxLines: 2 },
+    { fontSize: 48, maxLines: 2 },
+    { fontSize: 46, maxLines: 3 },
+    { fontSize: 42, maxLines: 3 },
+  ];
+
+  for (const tier of tiers) {
+    const wrapped = wrapTextByWidth(title, OG_TEXT_MAX_WIDTH, tier.fontSize, tier.maxLines, 'serif-bold');
+    if (!wrapped.truncated) {
+      return {
+        lines: wrapped.lines,
+        fontSize: tier.fontSize,
+        lineHeight: Math.round(tier.fontSize * 1.18),
+      };
+    }
+  }
+
+  const fallbackFontSize = 42;
+  const fallback = wrapTextByWidth(title, OG_TEXT_MAX_WIDTH, fallbackFontSize, 3, 'serif-bold');
+  return {
+    lines: fallback.lines,
+    fontSize: fallbackFontSize,
+    lineHeight: Math.round(fallbackFontSize * 1.18),
+  };
+}
+
+function fitSubtitleLayout(subtitle: string, titleLineCount: number): FittedTextLayout {
+  const tiers: ReadonlyArray<{ readonly fontSize: number; readonly maxLines: number }> =
+    titleLineCount >= 3
+      ? [
+          { fontSize: 34, maxLines: 1 },
+          { fontSize: 30, maxLines: 2 },
+          { fontSize: 27, maxLines: 2 },
+        ]
+      : [
+          { fontSize: 38, maxLines: 1 },
+          { fontSize: 34, maxLines: 2 },
+          { fontSize: 30, maxLines: 2 },
+          { fontSize: 28, maxLines: 3 },
+        ];
+
+  for (const tier of tiers) {
+    const wrapped = wrapTextByWidth(
+      subtitle,
+      OG_TEXT_MAX_WIDTH,
+      tier.fontSize,
+      tier.maxLines,
+      'serif-medium'
+    );
+    if (!wrapped.truncated) {
+      return {
+        lines: wrapped.lines,
+        fontSize: tier.fontSize,
+        lineHeight: Math.round(tier.fontSize * 1.32),
+      };
+    }
+  }
+
+  const lastTier = tiers[tiers.length - 1] ?? { fontSize: 28, maxLines: 2 };
+  const fallback = wrapTextByWidth(
+    subtitle,
+    OG_TEXT_MAX_WIDTH,
+    lastTier.fontSize,
+    lastTier.maxLines,
+    'serif-medium'
+  );
+  return {
+    lines: fallback.lines,
+    fontSize: lastTier.fontSize,
+    lineHeight: Math.round(lastTier.fontSize * 1.32),
+  };
+}
+
+function fitKickerLayout(kicker: string): {
+  readonly text: string;
+  readonly fontSize: number;
+  readonly letterSpacing: number;
+} {
+  const upper = (kicker.trim() || 'FAMILY ARCHIVE').toUpperCase();
+  const tiers: ReadonlyArray<{ readonly fontSize: number; readonly letterSpacing: number }> = [
+    { fontSize: 20, letterSpacing: 2.0 },
+    { fontSize: 18, letterSpacing: 1.6 },
+    { fontSize: 16, letterSpacing: 1.3 },
+    { fontSize: 14, letterSpacing: 1.0 },
+  ];
+
+  for (const tier of tiers) {
+    if (estimateTextWidthPx(upper, tier.fontSize, 'mono', tier.letterSpacing) <= OG_KICKER_MAX_WIDTH) {
+      return { text: upper, ...tier };
+    }
+  }
+
+  const smallest = tiers[tiers.length - 1] ?? { fontSize: 14, letterSpacing: 1.0 };
+  const wrapped = wrapTextByWidth(
+    upper,
+    OG_KICKER_MAX_WIDTH,
+    smallest.fontSize,
+    1,
+    'mono',
+    smallest.letterSpacing
+  );
+  return {
+    text: wrapped.lines[0] ?? upper,
+    ...smallest,
+  };
+}
+
+function fitMetadataLine(metadataLine: string): {
+  readonly text: string;
+  readonly fontSize: number;
+  readonly letterSpacing: number;
+} | null {
+  const upper = metadataLine.trim().toUpperCase();
+  if (!upper) {
+    return null;
+  }
+  const tiers: ReadonlyArray<{ readonly fontSize: number; readonly letterSpacing: number }> = [
+    { fontSize: 18, letterSpacing: 1.5 },
+    { fontSize: 16, letterSpacing: 1.2 },
+    { fontSize: 14, letterSpacing: 1.0 },
+  ];
+  for (const tier of tiers) {
+    if (estimateTextWidthPx(upper, tier.fontSize, 'mono', tier.letterSpacing) <= OG_TEXT_MAX_WIDTH) {
+      return { text: upper, ...tier };
+    }
+  }
+  const smallest = tiers[tiers.length - 1] ?? { fontSize: 14, letterSpacing: 1.0 };
+  const wrapped = wrapTextByWidth(
+    upper,
+    OG_TEXT_MAX_WIDTH,
+    smallest.fontSize,
+    1,
+    'mono',
+    smallest.letterSpacing
+  );
+  const text = wrapped.lines[0]?.trim();
+  return text ? { text, ...smallest } : null;
 }
 
 export function renderOgCardSvg(options: {
@@ -340,6 +815,7 @@ export function renderOgCardSvg(options: {
   accent?: string;
   customMarkInnerSvg?: string;
   vignetteDataUri?: string;
+  vignetteAlign?: 'top' | 'center';
 }): string {
   const { width, height } = KINLOOM_OG_DIMENSIONS;
   const surface: BrandSurface = options.surface ?? 'parchment';
@@ -360,37 +836,60 @@ export function renderOgCardSvg(options: {
     ? options.customMarkInnerSvg
     : renderKinloomMarkPaths(markPrimary, accent);
 
-  const serifFont = `'Newsreader', Georgia, 'Times New Roman', serif`;
-  const monoFont = `'IBM Plex Mono', 'DejaVu Sans Mono', ui-monospace, monospace`;
+  const serifBoldFont = `'Newsreader', Georgia, 'Times New Roman', serif`;
+  const serifMediumFont = `'Newsreader Medium', 'Newsreader', Georgia, 'Times New Roman', serif`;
+  const monoFont = `'IBM Plex Mono SemiBold', 'IBM Plex Mono', 'DejaVu Sans Mono', ui-monospace, monospace`;
 
-  const kickerText = (options.kicker?.trim() || 'FAMILY ARCHIVE').toUpperCase();
-  const titleLines = wrapTextLines(options.title, 20, 2);
-  const longestTitleLine = Math.max(...titleLines.map((line) => line.length), 0);
-  const titleFontSize =
-    titleLines.length === 1 ? (longestTitleLine > 15 ? 78 : 92) : longestTitleLine > 15 ? 76 : 86;
-  const titleStartY = titleLines.length === 1 ? 298 : 264;
-  const titleLineStep = titleFontSize + 14;
-  const titleSvg = titleLines
+  const kickerLayout = fitKickerLayout(options.kicker ?? '');
+  const titleLayout = fitTitleLayout(options.title);
+  const subtitleLayout = fitSubtitleLayout(options.subtitle, titleLayout.lines.length);
+  const metaLayout = fitMetadataLine(options.metadataLine ?? '');
+
+  // Optically center the title + rule + subtitle + optional metadata block in the left body zone.
+  const titleAscent = Math.round(titleLayout.fontSize * 0.78);
+  const titleSpan =
+    titleLayout.lines.length > 0 ? titleAscent + (titleLayout.lines.length - 1) * titleLayout.lineHeight : 0;
+  const gapTitleToRule = 28;
+  const gapRuleToSubtitle =
+    subtitleLayout.lines.length > 0 ? 22 + Math.round(subtitleLayout.fontSize * 0.78) : 0;
+  const subtitleSpan =
+    subtitleLayout.lines.length > 1 ? (subtitleLayout.lines.length - 1) * subtitleLayout.lineHeight : 0;
+  const gapToMeta = metaLayout ? 40 : 0;
+  const totalBlockHeight = titleSpan + gapTitleToRule + gapRuleToSubtitle + subtitleSpan + gapToMeta;
+
+  const zoneTop = 182;
+  const zoneBottom = 534;
+  const blockTop = Math.max(zoneTop, Math.round(zoneTop + (zoneBottom - zoneTop - totalBlockHeight) * 0.4));
+  const titleStartY = blockTop + titleAscent;
+
+  const titleSvg = titleLayout.lines
     .map(
       (line, idx) =>
-        `<text x="80" y="${titleStartY + idx * titleLineStep}" fill="${titleColor}" font-family="${serifFont}" font-size="${titleFontSize}" font-weight="700">${escapeXml(line)}</text>`
+        `<text x="${OG_LEFT_X}" y="${titleStartY + idx * titleLayout.lineHeight}" fill="${titleColor}" font-family="${serifBoldFont}" font-size="${titleLayout.fontSize}" font-weight="700">${escapeXml(line)}</text>`
     )
     .join('\n  ');
 
-  const ruleY = titleStartY + (titleLines.length - 1) * titleLineStep + 34;
-  const subtitleLines = wrapTextLines(options.subtitle, 30, 2);
-  const subtitleFontSize = subtitleLines.some((line) => line.length > 26) ? 40 : 44;
-  const subtitleY = ruleY + 58;
-  const subtitleSvg = subtitleLines
+  const lastTitleBaseline =
+    titleLayout.lines.length > 0
+      ? titleStartY + (titleLayout.lines.length - 1) * titleLayout.lineHeight
+      : blockTop + 40;
+  const ruleY = lastTitleBaseline + gapTitleToRule;
+
+  const subtitleY = ruleY + 22 + Math.round(subtitleLayout.fontSize * 0.78);
+  const subtitleSvg = subtitleLayout.lines
     .map(
       (line, idx) =>
-        `<text x="80" y="${subtitleY + idx * (subtitleFontSize + 10)}" fill="${subtitleColor}" font-family="${serifFont}" font-size="${subtitleFontSize}" font-weight="500">${escapeXml(line)}</text>`
+        `<text x="${OG_LEFT_X}" y="${subtitleY + idx * subtitleLayout.lineHeight}" fill="${subtitleColor}" font-family="${serifMediumFont}" font-size="${subtitleLayout.fontSize}" font-weight="500">${escapeXml(line)}</text>`
     )
     .join('\n  ');
 
-  const metaY = Math.min(subtitleY + (subtitleLines.length - 1) * (subtitleFontSize + 10) + 46, 548);
-  const metaSvg = options.metadataLine?.trim()
-    ? `<text x="80" y="${metaY}" fill="${titleColor}" font-family="${monoFont}" font-size="22" font-weight="600" letter-spacing="1.6">${escapeXml(options.metadataLine.trim().toUpperCase())}</text>`
+  const lastSubtitleBaseline =
+    subtitleLayout.lines.length > 0
+      ? subtitleY + (subtitleLayout.lines.length - 1) * subtitleLayout.lineHeight
+      : ruleY;
+  const metaY = Math.min(lastSubtitleBaseline + 42, 544);
+  const metaSvg = metaLayout
+    ? `<text x="${OG_LEFT_X}" y="${metaY}" fill="${subtitleColor}" font-family="${monoFont}" font-size="${metaLayout.fontSize}" font-weight="600" letter-spacing="${metaLayout.letterSpacing}">${escapeXml(metaLayout.text)}</text>`
     : '';
 
   const footerCreditSvg = options.footerCredit?.trim()
@@ -405,10 +904,12 @@ export function renderOgCardSvg(options: {
   </defs>`
     : '';
 
+  const vignetteAspectRatio = options.vignetteAlign === 'center' ? 'xMidYMid slice' : 'xMidYMin slice';
+
   const rightPanelSvg = options.vignetteDataUri
-    ? `  <rect x="808" y="92" width="310" height="446" rx="4" fill="${panelBg}" stroke="${ruleColor}" stroke-width="1.5"/>
-  <image href="${escapeXml(options.vignetteDataUri)}" x="816" y="100" width="294" height="430" preserveAspectRatio="xMidYMid slice" clip-path="url(#kl-vignette-clip)"/>`
-    : `  <g transform="translate(808, 92)">
+    ? `  <rect x="${OG_RIGHT_PANEL_X}" y="92" width="310" height="446" rx="4" fill="${panelBg}" stroke="${ruleColor}" stroke-width="1.5"/>
+  <image href="${escapeXml(options.vignetteDataUri)}" x="816" y="100" width="294" height="430" preserveAspectRatio="${vignetteAspectRatio}" clip-path="url(#kl-vignette-clip)"/>`
+    : `  <g transform="translate(${OG_RIGHT_PANEL_X}, 92)">
     <rect x="0" y="0" width="310" height="446" rx="4" fill="${panelBg}" stroke="${ruleColor}" stroke-width="1.5"/>
     <path d="M155 376 V300 M85 300 H225 M85 300 V220 M225 300 V220 M45 220 H125 M185 220 H265 M45 220 V140 M125 220 V140 M185 220 V140 M265 220 V140 M45 140 V82 M125 140 V82 M185 140 V82 M265 140 V82" stroke="${treeInk}" stroke-width="3" stroke-linecap="round" opacity="0.28"/>
     <path d="M155 376 V300 H85 V220 H125 V140" stroke="${accent}" stroke-width="4" stroke-linecap="round" opacity="0.88"/>
@@ -436,12 +937,12 @@ ${rightPanelDefs}
   <rect x="38" y="38" width="${width - 76}" height="${height - 76}" stroke="${innerRuleColor}" stroke-width="1"/>
   <rect x="28" y="28" width="${width - 56}" height="8" fill="${topBarColor}"/>
   <rect x="28" y="28" width="320" height="8" fill="${accent}"/>
-  <g transform="translate(80, 86) scale(3.2)">
+  <g transform="translate(80, 90) scale(2.8)">
     ${markContent}
   </g>
-  <text x="178" y="136" fill="${accent}" font-family="${monoFont}" font-size="24" font-weight="600" letter-spacing="2.4">${escapeXml(kickerText)}</text>
+  <text x="${OG_KICKER_X}" y="131" fill="${accent}" font-family="${monoFont}" font-size="${kickerLayout.fontSize}" font-weight="600" letter-spacing="${kickerLayout.letterSpacing}">${escapeXml(kickerLayout.text)}</text>
   ${titleSvg}
-  <line x1="80" y1="${ruleY}" x2="740" y2="${ruleY}" stroke="${accent}" stroke-width="5"/>
+  <line x1="${OG_LEFT_X}" y1="${ruleY}" x2="752" y2="${ruleY}" stroke="${accent}" stroke-width="3.5"/>
   ${subtitleSvg}
   ${metaSvg}
 ${rightPanelSvg}

@@ -628,4 +628,78 @@ describe('kinloom prerender-static command', () => {
       }
     }
   });
+
+  it('resolves linked portrait media with candidate failover and omits default Kinloom credit on prerendered OG cards', async () => {
+    const dir = await makeTempDir('kinloom-prerender-media-failover-');
+    const dataDir = path.join(dir, 'data');
+    await mkdir(dataDir, { recursive: true });
+    const configPath = path.join(dir, 'kinloom.config.yaml');
+    await writeFile(configPath, SAMPLE_CONFIG_YAML, 'utf8');
+    await writeFile(
+      path.join(dataDir, 'people.yaml'),
+      serializePeopleYaml([
+        {
+          id: 'p_clara_media',
+          slug: 'clara-media',
+          full_name: 'Clara Alder',
+          given_name: 'Clara',
+          surname: 'Alder',
+          birth_edtf: '1852',
+          death_edtf: '1928',
+          is_living: false,
+          thumb_url: '/media/missing-thumb.jpg',
+          portrait_url: null,
+          sex: 'F',
+          lineage_group: 'ancestor',
+          alt_names: [],
+        },
+      ]),
+      'utf8'
+    );
+    await writeFile(path.join(dataDir, 'places.yaml'), serializePlacesYaml([]), 'utf8');
+    await writeFile(path.join(dataDir, 'events.yaml'), serializeEventsYaml([]), 'utf8');
+    await writeFile(path.join(dataDir, 'sources.yaml'), serializeSourcesYaml([]), 'utf8');
+    await writeFile(path.join(dataDir, 'kinship.yaml'), serializeKinshipYaml([]), 'utf8');
+    await writeFile(
+      path.join(dataDir, 'media.yaml'),
+      serializeMediaYaml([
+        {
+          id: 'med_clara_portrait',
+          kind: 'portrait',
+          person_id: 'p_clara_media',
+          file: '/media/clara-linked.jpg',
+          caption: 'Clara Alder portrait',
+        },
+      ]),
+      'utf8'
+    );
+    await writeFile(path.join(dataDir, 'narratives.yaml'), serializeNarrativesYaml([]), 'utf8');
+
+    const distDir = path.join(dir, 'dist');
+    await mkdir(distDir, { recursive: true });
+    await writeFile(path.join(distDir, 'index.html'), SAMPLE_INDEX_HTML, 'utf8');
+    await createSampleJpeg(path.join(distDir, 'media', 'clara-linked.jpg'));
+
+    const capturedSvgs: string[] = [];
+    const smallPng = Buffer.alloc(12_000, 1);
+    const result = await runPrerenderStaticCommand({
+      cwd: dir,
+      distDir: 'dist',
+      dataDir,
+      configPath,
+      rasterizeSvg: async (svg) => {
+        capturedSvgs.push(svg);
+        return smallPng;
+      },
+    });
+
+    expect(result.personRoutesWritten).toBe(1);
+    expect(result.vignetteFallbacks).toBe(0);
+    const claraSvg = capturedSvgs.find((s) => s.includes('Clara Alder')) ?? '';
+    expect(claraSvg).toContain('data:image/jpeg;base64,');
+    expect(claraSvg).toContain('preserveAspectRatio="xMidYMin slice"');
+    for (const svg of capturedSvgs) {
+      expect(svg).not.toMatch(/built with kinloom/i);
+    }
+  });
 });

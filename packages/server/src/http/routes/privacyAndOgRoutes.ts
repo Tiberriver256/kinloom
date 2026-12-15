@@ -5,9 +5,11 @@ import {
   type EntityReadStore,
   formatDeceasedLifespan,
   formatEvidenceTabLabel,
+  getMediaPersonIds,
   isOgPersonRedacted,
   KINLOOM_OG_DIMENSIONS,
   type KinloomSiteConfig,
+  type MediaItem,
   type MediaStore,
   type Place,
   type RawPerson,
@@ -16,6 +18,7 @@ import {
   resolveAllowedOgEra,
   resolveBrandSpec,
   resolveRouteOgMetadata,
+  safeParseEntityPayload,
 } from '@kinloom/core';
 import { z } from 'zod';
 import { KinloomHttpError } from '../../errors.js';
@@ -59,12 +62,13 @@ const HEX_COLOR_PATTERN = /^#[0-9a-f]{6}$/i;
 const DEFAULT_ZERO_TRACKER_BULLET =
   'This archive embeds zero tracking pixels or behavioral analytics trackers.';
 
-export const MAX_OG_VIGNETTE_BYTES = 512 * 1024;
+export const MAX_OG_VIGNETTE_BYTES = 2 * 1024 * 1024;
 export const DEFAULT_OG_RASTERIZE_TIMEOUT_MS = 5_000;
 export const PUBLIC_OG_CACHE_CONTROL = 'public, max-age=3600, stale-while-revalidate=86400';
 export const PRIVATE_OG_CACHE_CONTROL = 'private, no-store';
 
-const ALLOWED_VIGNETTE_MIMES = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/gif']);
+// Restrict to raster formats that @resvg/resvg-wasm can decode cleanly (WebP renders blank in resvg).
+const ALLOWED_VIGNETTE_MIMES = new Set(['image/jpeg', 'image/png']);
 
 export interface RenderPrivacyPolicyOptions {
   readonly mode?: 'private' | 'public' | undefined;
@@ -518,7 +522,8 @@ async function readStreamWithLimit(
 /**
  * Resolves a local `mediaStore` portrait or place photo as a base64 data URI.
  * Strictly blocks external URLs (SSRF prevention), validates relative keys, verifies
- * image magic bytes, and enforces a 512 KiB size cap.
+ * image magic bytes, restricts to resvg-decodable raster formats (JPEG/PNG), and
+ * enforces a 2 MiB size cap by default.
  */
 export async function resolveVignetteDataUri(
   candidateUrl: string | null | undefined,
@@ -571,6 +576,104 @@ export async function resolveVignetteDataUri(
   }
 
   return undefined;
+}
+
+async function listSafePortraitMediaForDeceasedPerson(
+  personId: string,
+  repository: OgEntityStore
+): Promise<readonly MediaItem[]> {
+  let rawMedia: readonly MediaItem[] = [];
+  if (typeof repository.listPortraitMediaForPerson === 'function') {
+    rawMedia = await repository.listPortraitMediaForPerson(personId);
+  } else if (typeof repository.loadActiveSnapshot === 'function') {
+    const snapshot = await repository.loadActiveSnapshot();
+    const matched: MediaItem[] = [];
+    for (const row of snapshot.entities) {
+      if (row.entity_type !== 'media' || row.deleted_at !== null) {
+        continue;
+      }
+      const parsed = safeParseEntityPayload('media', row.data);
+      if (
+        parsed.success &&
+        parsed.data.kind === 'portrait' &&
+        getMediaPersonIds(parsed.data).includes(personId)
+      ) {
+        matched.push(parsed.data);
+      }
+    }
+    rawMedia = matched;
+  }
+
+  if (rawMedia.length === 0) {
+    return [];
+  }
+
+  const livingIds =
+    typeof repository.getLivingPersonIds === 'function' ? await repository.getLivingPersonIds() : null;
+  if (!livingIds || livingIds.size === 0) {
+    return rawMedia;
+  }
+
+  return rawMedia.filter((item) => !getMediaPersonIds(item).some((pid) => livingIds.has(pid)));
+}
+
+/**
+ * Resolves the first resvg-decodable portrait vignette for a confirmed-deceased person across
+ * `[person.thumb_url, person.portrait_url, ...linkedPortraitMediaUrls]` (deduplicated).
+ */
+async function resolvePersonPortraitVignetteDataUri(
+  person: RawPerson,
+  repository: OgEntityStore,
+  mediaStore?: MediaStore,
+  maxBytes: number = MAX_OG_VIGNETTE_BYTES
+): Promise<string | undefined> {
+  if (!mediaStore) {
+    return undefined;
+  }
+
+  const tried = new Set<string>();
+  const tryCandidate = async (rawCandidate: string | null | undefined): Promise<string | undefined> => {
+    const trimmed = rawCandidate?.trim();
+    if (!trimmed || tried.has(trimmed)) {
+      return undefined;
+    }
+    tried.add(trimmed);
+    return resolveVignetteDataUri(trimmed, mediaStore, maxBytes);
+  };
+
+  for (const directCandidate of [person.thumb_url, person.portrait_url]) {
+    const resolved = await tryCandidate(directCandidate);
+    if (resolved) {
+      return resolved;
+    }
+  }
+
+  const linkedMedia = await listSafePortraitMediaForDeceasedPerson(person.id, repository);
+  for (const item of linkedMedia) {
+    for (const mediaCandidate of [item.thumb_file, item.file]) {
+      const resolved = await tryCandidate(mediaCandidate);
+      if (resolved) {
+        return resolved;
+      }
+    }
+  }
+
+  return undefined;
+}
+
+function formatPlaceTypeBadge(placeType: Place['place_type']): string {
+  switch (placeType) {
+    case 'country':
+      return 'Country';
+    case 'state':
+      return 'State';
+    case 'county':
+      return 'County';
+    case 'town':
+      return 'Town & Settlement';
+    case 'homestead':
+      return 'Homestead';
+  }
 }
 
 export interface DynamicOgRequestOptions {
@@ -735,8 +838,8 @@ function renderGenericRecipesCardSvg(siteConfig: KinloomSiteConfig): string {
   return renderOgCardSvg({
     kicker: spec.title,
     title: 'Family Recipes',
-    subtitle: `Heirloom family recipes and kitchen stories in ${spec.title}`,
-    metadataLine: spec.metadataLine || spec.footerCredit || 'Built with Kinloom',
+    subtitle: 'Heirloom family recipes and kitchen stories',
+    metadataLine: spec.metadataLine,
     footerCredit: spec.footerCredit,
     surface: spec.surface,
     accent: spec.accent,
@@ -927,7 +1030,7 @@ export async function handleDynamicOgRequest(options: DynamicOgRequestOptions): 
 
   const spec = resolveBrandSpec(siteConfig);
   const refYear = siteConfig.privacy.referenceYear ?? clock?.currentYear();
-  const defaultMetaLine = spec.metadataLine || spec.footerCredit || 'Built with Kinloom';
+  const defaultMetaLine = spec.metadataLine;
   let svg: string;
   let renderSvgWithoutVignette: (() => string) | null = null;
 
@@ -944,8 +1047,8 @@ export async function handleDynamicOgRequest(options: DynamicOgRequestOptions): 
       const displayName = focusPerson.full_name.trim() || 'Historical Person';
       const lifespan = formatDeceasedLifespan(focusPerson);
       const subtitle = allowedBranch
-        ? `${lifespan} · ${allowedBranch.label} branch in ${spec.title}`
-        : `Family tree centered on ${displayName} (${lifespan})`;
+        ? `${lifespan} · ${allowedBranch.label} branch`
+        : `${lifespan} · Interactive family pedigree`;
       svg = renderOgCardSvg({
         kicker: `${spec.title} · Family Tree`,
         title: displayName,
@@ -959,7 +1062,7 @@ export async function handleDynamicOgRequest(options: DynamicOgRequestOptions): 
       svg = renderOgCardSvg({
         kicker: spec.title,
         title: formatOgBranchCardTitle(allowedBranch.label),
-        subtitle: `Interactive pedigree and lineage explorer for ${spec.title}`,
+        subtitle: 'Interactive pedigree and lineage explorer',
         metadataLine: defaultMetaLine,
         footerCredit: spec.footerCredit,
         surface: spec.surface,
@@ -969,7 +1072,7 @@ export async function handleDynamicOgRequest(options: DynamicOgRequestOptions): 
       svg = renderOgCardSvg({
         kicker: spec.title,
         title: 'Family Tree',
-        subtitle: `Interactive pedigree and lineage explorer for ${spec.title}`,
+        subtitle: 'Interactive pedigree and lineage explorer',
         metadataLine: defaultMetaLine,
         footerCredit: spec.footerCredit,
         surface: spec.surface,
@@ -988,7 +1091,7 @@ export async function handleDynamicOgRequest(options: DynamicOgRequestOptions): 
       svg = renderOgCardSvg({
         kicker: spec.title,
         title: 'Migration Map',
-        subtitle: `Geographic places and family journeys in ${spec.title}`,
+        subtitle: 'Geographic places and family journeys',
         metadataLine: defaultMetaLine,
         footerCredit: spec.footerCredit,
         surface: spec.surface,
@@ -1001,8 +1104,8 @@ export async function handleDynamicOgRequest(options: DynamicOgRequestOptions): 
         kicker: `${spec.title} · Migration Map`,
         title: displayName,
         subtitle: detailParts
-          ? `Geographic journey (${detailParts}) in ${spec.title}`
-          : `Geographic journey of ${displayName} in ${spec.title}`,
+          ? `Geographic journey · ${detailParts}`
+          : 'Geographic places and recorded journeys',
         metadataLine: defaultMetaLine,
         footerCredit: spec.footerCredit,
         surface: spec.surface,
@@ -1013,7 +1116,7 @@ export async function handleDynamicOgRequest(options: DynamicOgRequestOptions): 
       svg = renderOgCardSvg({
         kicker: `${spec.title} · Migration Map`,
         title: placeName,
-        subtitle: mapPlace.summary?.trim() || `Geographic places around ${placeName} in ${spec.title}`,
+        subtitle: mapPlace.summary?.trim() || 'Geographic places and surrounding settlements',
         metadataLine: defaultMetaLine,
         footerCredit: spec.footerCredit,
         surface: spec.surface,
@@ -1024,7 +1127,7 @@ export async function handleDynamicOgRequest(options: DynamicOgRequestOptions): 
       svg = renderOgCardSvg({
         kicker: spec.title,
         title: `Migration Map · ${filterLabel}`,
-        subtitle: `Geographic places and family journeys for ${filterLabel} in ${spec.title}`,
+        subtitle: 'Geographic places and family journeys',
         metadataLine: defaultMetaLine,
         footerCredit: spec.footerCredit,
         surface: spec.surface,
@@ -1034,7 +1137,7 @@ export async function handleDynamicOgRequest(options: DynamicOgRequestOptions): 
       svg = renderOgCardSvg({
         kicker: spec.title,
         title: 'Migration Map',
-        subtitle: `Geographic places and family journeys in ${spec.title}`,
+        subtitle: 'Geographic places and family journeys',
         metadataLine: defaultMetaLine,
         footerCredit: spec.footerCredit,
         surface: spec.surface,
@@ -1056,7 +1159,7 @@ export async function handleDynamicOgRequest(options: DynamicOgRequestOptions): 
       svg = renderOgCardSvg({
         kicker: `${spec.title} · Kinship Finder`,
         title: `${fromName} & ${toName}`,
-        subtitle: `Family relationship path in ${spec.title}`,
+        subtitle: 'Shared ancestry and family relationship path',
         metadataLine: defaultMetaLine,
         footerCredit: spec.footerCredit,
         surface: spec.surface,
@@ -1066,7 +1169,7 @@ export async function handleDynamicOgRequest(options: DynamicOgRequestOptions): 
       svg = renderOgCardSvg({
         kicker: spec.title,
         title: 'Kinship Finder',
-        subtitle: `Explore family relationships across ${spec.title}`,
+        subtitle: 'Explore family relationships and shared ancestry',
         metadataLine: defaultMetaLine,
         footerCredit: spec.footerCredit,
         surface: spec.surface,
@@ -1082,10 +1185,10 @@ export async function handleDynamicOgRequest(options: DynamicOgRequestOptions): 
         ? `Historical Snapshot · ${allowedEra.label}`
         : 'Historical Snapshot';
     const subtitle = yearParam
-      ? `Family archive snapshot for ${yearParam} in ${spec.title}`
+      ? `Family archive snapshot for the year ${yearParam}`
       : allowedEra
-        ? `Family archive snapshot for ${allowedEra.label} in ${spec.title}`
-        : `Explore family history across time in ${spec.title}`;
+        ? `Family archive snapshot for ${allowedEra.label}`
+        : 'Explore family history across time';
     svg = renderOgCardSvg({
       kicker: spec.title,
       title,
@@ -1102,8 +1205,8 @@ export async function handleDynamicOgRequest(options: DynamicOgRequestOptions): 
       kicker: spec.title,
       title: tabLabel ? `Evidence Registry · ${tabLabel}` : 'Evidence Registry',
       subtitle: tabLabel
-        ? `${tabLabel} in the ${spec.title} evidence registry`
-        : `Original sources, preserved discrepancies, and archival scans in ${spec.title}`,
+        ? `${tabLabel} in the archival evidence registry`
+        : 'Original sources, preserved discrepancies, and archival scans',
       metadataLine: defaultMetaLine,
       footerCredit: spec.footerCredit,
       surface: spec.surface,
@@ -1113,7 +1216,7 @@ export async function handleDynamicOgRequest(options: DynamicOgRequestOptions): 
     svg = renderOgCardSvg({
       kicker: spec.title,
       title: 'Places',
-      subtitle: `Geographic gazetteer and historical places in ${spec.title}`,
+      subtitle: 'Geographic gazetteer and historical places',
       metadataLine: defaultMetaLine,
       footerCredit: spec.footerCredit,
       surface: spec.surface,
@@ -1123,7 +1226,7 @@ export async function handleDynamicOgRequest(options: DynamicOgRequestOptions): 
     svg = renderOgCardSvg({
       kicker: spec.title,
       title: 'Family Stories',
-      subtitle: `Illustrated narratives and family stories in ${spec.title}`,
+      subtitle: 'Illustrated narratives and family stories',
       metadataLine: defaultMetaLine,
       footerCredit: spec.footerCredit,
       surface: spec.surface,
@@ -1142,12 +1245,12 @@ export async function handleDynamicOgRequest(options: DynamicOgRequestOptions): 
       svg = renderSiteCardSvg(siteConfig);
     } else {
       const storyTitle = resolvedStory.story.title.trim() || 'Family Story';
-      const subtitle = resolvedStory.story.summary?.trim() || `Family story in ${spec.title}`;
+      const subtitle = resolvedStory.story.summary?.trim() || 'Illustrated family narrative';
       svg = renderOgCardSvg({
         kicker: `${spec.title} · Story`,
         title: storyTitle,
         subtitle,
-        metadataLine: spec.footerCredit ?? 'Built with Kinloom',
+        metadataLine: defaultMetaLine,
         footerCredit: spec.footerCredit,
         surface: spec.surface,
         accent: spec.accent,
@@ -1159,7 +1262,7 @@ export async function handleDynamicOgRequest(options: DynamicOgRequestOptions): 
     svg = renderOgCardSvg({
       kicker: spec.title,
       title: 'Family Book',
-      subtitle: `Read or download archival family book editions for ${spec.title}`,
+      subtitle: 'Read or download archival family book editions',
       metadataLine: defaultMetaLine,
       footerCredit: spec.footerCredit,
       surface: spec.surface,
@@ -1193,21 +1296,28 @@ export async function handleDynamicOgRequest(options: DynamicOgRequestOptions): 
         const recipeTitle = resolvedRecipe.title.trim() || 'Family Recipe';
         const summary = resolvedRecipe.summary?.trim();
         const subtitle = summary
-          ? safeAttribution
-            ? `${summary} · From ${safeAttribution}`
-            : summary
+          ? summary
           : safeAttribution
-            ? `From ${safeAttribution} in ${spec.title}`
-            : `Family recipe in ${spec.title}`;
+            ? `Heirloom recipe from ${safeAttribution}`
+            : 'Heirloom family recipe';
         const vignetteDataUri = await resolveVignetteDataUri(resolvedRecipe.coverMediaKey, mediaStore);
+        const recipeMeta =
+          [
+            summary && safeAttribution ? `From ${safeAttribution}` : null,
+            resolvedRecipe.sourceEra?.trim() || null,
+            resolvedRecipe.course?.trim() || null,
+          ]
+            .filter(Boolean)
+            .join(' · ') || defaultMetaLine;
         const baseCardOptions = {
           kicker: `${spec.title} · Family Recipe`,
           title: recipeTitle,
           subtitle,
-          metadataLine: spec.footerCredit ?? 'Built with Kinloom',
+          metadataLine: recipeMeta,
           footerCredit: spec.footerCredit,
           surface: spec.surface,
           accent: spec.accent,
+          vignetteAlign: 'center' as const,
         };
         svg = renderOgCardSvg({
           ...baseCardOptions,
@@ -1225,16 +1335,18 @@ export async function handleDynamicOgRequest(options: DynamicOgRequestOptions): 
       svg = renderSiteCardSvg(siteConfig);
     } else {
       const placeName = place.full_name.trim() || place.name.trim() || 'Historical Place';
+      const hasSummary = Boolean(place.summary?.trim());
       const subtitle = place.summary?.trim() || `${place.place_type} in ${spec.title}`;
       const vignetteDataUri = await resolveVignetteDataUri(place.photo_url, mediaStore);
       const baseCardOptions = {
         kicker: spec.title,
         title: placeName,
         subtitle,
-        metadataLine: spec.footerCredit ?? 'Built with Kinloom',
+        metadataLine: hasSummary ? formatPlaceTypeBadge(place.place_type) : defaultMetaLine,
         footerCredit: spec.footerCredit,
         surface: spec.surface,
         accent: spec.accent,
+        vignetteAlign: 'center' as const,
       };
       svg = renderOgCardSvg({
         ...baseCardOptions,
@@ -1259,16 +1371,16 @@ export async function handleDynamicOgRequest(options: DynamicOgRequestOptions): 
       svg = renderSiteCardSvg(siteConfig);
     } else {
       const lifespan = formatDeceasedLifespan(person);
-      const portraitCandidate = person.thumb_url?.trim() || person.portrait_url?.trim() || null;
-      const vignetteDataUri = await resolveVignetteDataUri(portraitCandidate, mediaStore);
+      const vignetteDataUri = await resolvePersonPortraitVignetteDataUri(person, repository, mediaStore);
       const baseCardOptions = {
         kicker: spec.title,
         title: person.full_name.trim() || 'Historical Person',
         subtitle: lifespan,
-        metadataLine: spec.footerCredit ?? 'Built with Kinloom',
+        metadataLine: defaultMetaLine,
         footerCredit: spec.footerCredit,
         surface: spec.surface,
         accent: spec.accent,
+        vignetteAlign: 'top' as const,
       };
       svg = renderOgCardSvg({
         ...baseCardOptions,

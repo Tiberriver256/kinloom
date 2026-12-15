@@ -7,10 +7,12 @@ import {
   edtfYear,
   filterPublicIndexablePlaces,
   formatDeceasedLifespan,
+  getMediaPersonIds,
   isPersonLivingPublic,
   joinPwaBasePath,
   KINLOOM_OG_DIMENSIONS,
   type KinloomSiteConfig,
+  type MediaItem,
   type Narrative,
   normalizePwaBaseUrl,
   type Person,
@@ -162,7 +164,8 @@ async function defaultRasterizeSvgToPng(svgMarkup: string, width: number, height
 
 async function loadLocalVignetteDataUri(
   mediaPath: string | null | undefined,
-  searchDirs: readonly string[]
+  searchDirs: readonly string[],
+  position: 'north' | 'attention' = 'attention'
 ): Promise<string | null> {
   const trimmed = mediaPath?.trim();
   if (!trimmed || /^https?:\/\//i.test(trimmed) || trimmed.startsWith('data:')) {
@@ -184,12 +187,32 @@ async function loadLocalVignetteDataUri(
       const raw = await readFile(candidate);
       const compressed = await sharp(raw)
         .rotate()
-        .resize(VIGNETTE_WIDTH, VIGNETTE_HEIGHT, { fit: 'cover', position: 'attention' })
+        .resize(VIGNETTE_WIDTH, VIGNETTE_HEIGHT, { fit: 'cover', position })
         .jpeg({ quality: VIGNETTE_JPEG_QUALITY, mozjpeg: true })
         .toBuffer();
       return `data:image/jpeg;base64,${compressed.toString('base64')}`;
     } catch {
       return null;
+    }
+  }
+  return null;
+}
+
+async function loadFirstLocalVignetteDataUri(
+  candidates: readonly (string | null | undefined)[],
+  searchDirs: readonly string[],
+  position: 'north' | 'attention'
+): Promise<string | null> {
+  const seen = new Set<string>();
+  for (const raw of candidates) {
+    const trimmed = raw?.trim();
+    if (!trimmed || seen.has(trimmed)) {
+      continue;
+    }
+    seen.add(trimmed);
+    const loaded = await loadLocalVignetteDataUri(trimmed, searchDirs, position);
+    if (loaded) {
+      return loaded;
     }
   }
   return null;
@@ -238,6 +261,7 @@ interface LoadedPublicEntities {
   readonly places: readonly Place[];
   readonly events: readonly RawEvent[];
   readonly narratives: readonly Narrative[];
+  readonly media: readonly MediaItem[];
 }
 
 async function loadPublicArchiveEntities(params: {
@@ -271,6 +295,7 @@ async function loadPublicArchiveEntities(params: {
       places: bundle.places,
       events: bundle.events,
       narratives: bundle.narratives ?? [],
+      media: bundle.media ?? [],
     };
   }
 
@@ -310,6 +335,7 @@ async function loadPublicArchiveEntities(params: {
     places: rawArchive.places,
     events: rawArchive.events,
     narratives: rawArchive.narratives,
+    media: compiled.bundle.media ?? [],
   };
 }
 
@@ -318,11 +344,26 @@ function renderSiteCardSvg(spec: ResolvedBrandSpec): string {
     kicker: 'FAMILY ARCHIVE',
     title: spec.title,
     subtitle: spec.subtitle,
-    metadataLine: spec.metadataLine || spec.footerCredit || 'Built with Kinloom',
+    metadataLine: spec.metadataLine,
     footerCredit: spec.footerCredit,
     surface: spec.surface,
     accent: spec.accent,
   });
+}
+
+function formatStaticPlaceTypeBadge(placeType: Place['place_type']): string {
+  switch (placeType) {
+    case 'country':
+      return 'Country';
+    case 'state':
+      return 'State';
+    case 'county':
+      return 'County';
+    case 'town':
+      return 'Town & Settlement';
+    case 'homestead':
+      return 'Homestead';
+  }
 }
 
 async function runWithConcurrency<T>(
@@ -405,7 +446,7 @@ export async function runPrerenderStaticCommand(
   const referenceYear =
     options.referenceYear ?? siteConfig.privacy.referenceYear ?? new Date().getUTCFullYear();
 
-  const { source, people, places, events, narratives } = await loadPublicArchiveEntities({
+  const { source, people, places, events, narratives, media } = await loadPublicArchiveEntities({
     cwd,
     distDir,
     dataDir: options.dataDir,
@@ -476,17 +517,17 @@ export async function runPrerenderStaticCommand(
     {
       kind: 'tree',
       title: 'Family Tree',
-      subtitle: `Interactive pedigree and lineage explorer for ${spec.title}`,
+      subtitle: 'Interactive pedigree and lineage explorer',
     },
     {
       kind: 'map',
       title: 'Migration Map',
-      subtitle: `Geographic places and family journeys in ${spec.title}`,
+      subtitle: 'Geographic places and family journeys',
     },
     {
       kind: 'kinship',
       title: 'Kinship Finder',
-      subtitle: `Explore family relationships across ${spec.title}`,
+      subtitle: 'Explore family relationships and shared ancestry',
     },
   ];
 
@@ -505,7 +546,7 @@ export async function runPrerenderStaticCommand(
           kicker: spec.title,
           title: view.title,
           subtitle: view.subtitle,
-          metadataLine: spec.metadataLine || spec.footerCredit || 'Built with Kinloom',
+          metadataLine: spec.metadataLine,
           footerCredit: spec.footerCredit,
           surface: spec.surface,
           accent: spec.accent,
@@ -515,7 +556,17 @@ export async function runPrerenderStaticCommand(
     });
   }
 
-  // 3. Confirmed-deceased people emitted at canonical slugs (fail-closed privacy)
+  const publicPlaces = filterPublicIndexablePlaces({
+    places,
+    people,
+    events,
+    narratives,
+    privacyConfig: siteConfig.privacy,
+    referenceYear,
+  });
+  const publicPlacesById = new Map(publicPlaces.map((place) => [place.id, place]));
+
+  const livingPersonIds = new Set<string>();
   for (const person of people) {
     const isLiving = isPersonLivingPublic({
       explicitLiving: person.is_living,
@@ -525,6 +576,56 @@ export async function runPrerenderStaticCommand(
       referenceYear,
       livingCutoffYears: siteConfig.privacy.livingCutoffYears,
     });
+    if (person.is_living || isLiving) {
+      livingPersonIds.add(person.id);
+    }
+  }
+
+  const portraitMediaUrlsByPersonId = new Map<string, string[]>();
+  for (const item of media) {
+    if (item.kind !== 'portrait') {
+      continue;
+    }
+    const personIds = getMediaPersonIds(item);
+    if (personIds.some((pid) => livingPersonIds.has(pid))) {
+      continue;
+    }
+    for (const pid of personIds) {
+      const list = portraitMediaUrlsByPersonId.get(pid) ?? [];
+      if (item.thumb_file) {
+        list.push(item.thumb_file);
+      }
+      if (item.file) {
+        list.push(item.file);
+      }
+      portraitMediaUrlsByPersonId.set(pid, list);
+    }
+  }
+
+  const birthPlaceByPersonId = new Map<string, Place>();
+  for (const event of events) {
+    if (!event.place_id) {
+      continue;
+    }
+    const category = event.category?.trim().toLowerCase() ?? '';
+    const isBirthEvent = category === 'birth' || /\bbirth\b/i.test(event.title);
+    if (!isBirthEvent) {
+      continue;
+    }
+    const place = publicPlacesById.get(event.place_id);
+    if (!place) {
+      continue;
+    }
+    for (const participant of event.participants) {
+      if (!livingPersonIds.has(participant.person_id) && !birthPlaceByPersonId.has(participant.person_id)) {
+        birthPlaceByPersonId.set(participant.person_id, place);
+      }
+    }
+  }
+
+  // 3. Confirmed-deceased people emitted at canonical slugs (fail-closed privacy)
+  for (const person of people) {
+    const isLiving = livingPersonIds.has(person.id);
     const rawMeta = resolveRouteOgMetadata({
       siteConfig: effectiveSiteConfig,
       route: { kind: 'person', id: person.id },
@@ -550,21 +651,38 @@ export async function runPrerenderStaticCommand(
     personRoutesWritten += 1;
 
     const lifespan = formatDeceasedLifespan(person);
-    const portraitCandidate = person.thumb_url?.trim() || person.portrait_url?.trim() || null;
+    const portraitCandidates = [
+      person.thumb_url,
+      person.portrait_url,
+      ...(portraitMediaUrlsByPersonId.get(person.id) ?? []),
+    ];
+    const birthPlace =
+      birthPlaceByPersonId.get(person.id) ??
+      ('primary_place_id' in person && person.primary_place_id
+        ? publicPlacesById.get(person.primary_place_id)
+        : undefined);
+    const personContextLine = birthPlace
+      ? birthPlace.full_name.trim() || birthPlace.name.trim()
+      : spec.metadataLine;
     const baseCardOptions = {
       kicker: spec.title,
       title: person.full_name.trim() || 'Historical Person',
       subtitle: lifespan,
-      metadataLine: spec.footerCredit ?? 'Built with Kinloom',
+      metadataLine: personContextLine,
       footerCredit: spec.footerCredit,
       surface: spec.surface,
       accent: spec.accent,
+      vignetteAlign: 'top' as const,
     };
 
     ogJobs.push({
       outputPath: path.join(distDir, 'og', 'person', `${safeSegment}.png`),
       renderSvg: async () => {
-        const vignetteDataUri = await loadLocalVignetteDataUri(portraitCandidate, mediaSearchDirs);
+        const vignetteDataUri = await loadFirstLocalVignetteDataUri(
+          portraitCandidates,
+          mediaSearchDirs,
+          'north'
+        );
         return {
           svg: renderOgCardSvg({
             ...baseCardOptions,
@@ -577,14 +695,6 @@ export async function runPrerenderStaticCommand(
   }
 
   // 4. Non-living-only places emitted at canonical slugs
-  const publicPlaces = filterPublicIndexablePlaces({
-    places,
-    people,
-    events,
-    narratives,
-    privacyConfig: siteConfig.privacy,
-    referenceYear,
-  });
   for (const place of publicPlaces) {
     const safeSegment = assertSafeStaticRouteSegment(place.slug?.trim() || place.id, 'place');
     const rawMeta = resolveRouteOgMetadata({
@@ -606,22 +716,24 @@ export async function runPrerenderStaticCommand(
     placeRoutesWritten += 1;
 
     const placeName = place.full_name.trim() || place.name.trim() || 'Historical Place';
+    const hasSummary = Boolean(place.summary?.trim());
     const subtitle = place.summary?.trim() || `${place.place_type} in ${spec.title}`;
     const photoCandidate = place.photo_url?.trim() || null;
     const baseCardOptions = {
       kicker: spec.title,
       title: placeName,
       subtitle,
-      metadataLine: spec.footerCredit ?? 'Built with Kinloom',
+      metadataLine: hasSummary ? formatStaticPlaceTypeBadge(place.place_type) : spec.metadataLine,
       footerCredit: spec.footerCredit,
       surface: spec.surface,
       accent: spec.accent,
+      vignetteAlign: 'center' as const,
     };
 
     ogJobs.push({
       outputPath: path.join(distDir, 'og', 'place', `${safeSegment}.png`),
       renderSvg: async () => {
-        const vignetteDataUri = await loadLocalVignetteDataUri(photoCandidate, mediaSearchDirs);
+        const vignetteDataUri = await loadLocalVignetteDataUri(photoCandidate, mediaSearchDirs, 'attention');
         return {
           svg: renderOgCardSvg({
             ...baseCardOptions,
@@ -633,7 +745,7 @@ export async function runPrerenderStaticCommand(
     });
   }
 
-  // 5. Rasterize all 1200x630 OG PNG cards with bounded concurrency and 300 KB vignette fallback
+  // 5. Rasterize all 1200x630 OG PNG cards with bounded concurrency and social-crawler byte budget fallback
   const concurrency = options.concurrency ?? DEFAULT_CONCURRENCY;
   await runWithConcurrency(ogJobs, concurrency, async (job) => {
     const safeOutputPath = assertPathWithinDir(path.join(distDir, 'og'), job.outputPath);

@@ -23,7 +23,7 @@ import type { PluginDocumentation } from './schemas/adminDocs.js';
 import type { ChangelogEntry } from './schemas/changelogs.js';
 import type { KinloomSiteConfig } from './schemas/config.js';
 import type { PluginRuntimeStatus, PluginStatusProbeResult } from './schemas/diagnostics.js';
-import type { ArchiveBundle, Pronunciation } from './schemas/entities.js';
+import type { ArchiveBundle, MediaItem, Pronunciation } from './schemas/entities.js';
 import type {
   KinloomMcpPromptContribution,
   KinloomMcpResourceContribution,
@@ -169,6 +169,11 @@ export interface EntityReadStore {
    * participant belonging to a currently living person.
    */
   isMediaUrlLinkedToLivingPerson?(mediaUrl: string, livingPersonIds: ReadonlySet<string>): Promise<boolean>;
+  /**
+   * Lists active (non-deleted) `media` entities with `kind === 'portrait'` linked to `personId`
+   * via `person_id` or `person_ids[]`. Raw store output; callers must enforce living-person privacy.
+   */
+  listPortraitMediaForPerson?(personId: string): Promise<readonly MediaItem[]>;
   loadActiveSnapshot(): Promise<ArchiveRawSnapshot>;
 }
 

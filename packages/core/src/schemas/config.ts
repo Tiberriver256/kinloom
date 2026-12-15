@@ -53,7 +53,7 @@ export const SiteBrandConfigSchema = z.object({
   ogImageAlt: z.string().min(1).optional(),
   markSvg: z.string().min(1).optional(),
   vignetteImage: z.string().min(1).optional(),
-  showFooterCredit: z.boolean().default(true),
+  showFooterCredit: z.boolean().default(false),
   dynamicOg: z.boolean().default(false),
 });
 

@@ -2771,8 +2771,10 @@ describe('brandkit and brandkitSvg branch coverage', () => {
     ).toContain('<path d="M0 0"/>');
 
     const navyOg = renderOgCardSvg({
-      title: 'Alder Chronicles of Harbor County Frontier Settlement',
-      subtitle: 'Historical Records of Northern Cedar Township and Surrounding Valleys',
+      title:
+        'Alder Chronicles of Harbor County Frontier Settlement and Historic Maritime Archives of the Northwest Territory',
+      subtitle:
+        'Historical Records of Northern Cedar Township and Surrounding Valleys Spanning Five Recorded Generations Across Coastal Harbors and Inland River Crossings',
       surface: 'navy',
       kicker: 'ARCHIVE',
       metadataLine: '1820–1940',
@@ -2785,11 +2787,11 @@ describe('brandkit and brandkitSvg branch coverage', () => {
     expect(navyOg).toContain('kl-vignette-clip');
 
     const shortOg = renderOgCardSvg({ title: 'Alder', subtitle: 'Short' });
-    expect(shortOg).toContain('font-size="92"');
-    const medOneLineOg = renderOgCardSvg({ title: 'Alder Chronicles', subtitle: 'Medium' });
-    expect(medOneLineOg).toContain('font-size="78"');
+    expect(shortOg).toContain('font-size="74"');
+    const medOneLineOg = renderOgCardSvg({ title: 'Arthur Henry Mercer', subtitle: 'Medium' });
+    expect(medOneLineOg).toContain('font-size="66"');
     const twoLineShortOg = renderOgCardSvg({ title: 'AlderLineage Settlement', subtitle: 'Two lines' });
-    expect(twoLineShortOg).toContain('font-size="86"');
+    expect(twoLineShortOg).toContain('font-size="58"');
     const emptyTitleOg = renderOgCardSvg({ title: '   ', subtitle: '' });
     expect(emptyTitleOg).toContain('<svg');
 

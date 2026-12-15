@@ -2016,7 +2016,9 @@ describe('Book Publishing Backend Control Plane & Auto-Sync', () => {
         },
         async run(sql, params) {
           if (!hasHashCacheColumn && sql.includes('cached_content_hashes_json')) {
-            throw new Error('no such column: cached_content_hashes_json');
+            throw new Error(
+              'table plugin_book_publishing_state has no column named cached_content_hashes_json'
+            );
           }
           row = {
             singleton_key: params?.[0],

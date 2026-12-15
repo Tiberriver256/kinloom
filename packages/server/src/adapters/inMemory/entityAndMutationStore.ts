@@ -17,9 +17,11 @@ import {
   entityLookupCompositeKey,
   entitySlugLookupCompositeKey,
   fastLocaleCompare,
+  getMediaPersonIds,
   inferLegacyChangeKind,
   isChangeKind,
   type KinshipEdge,
+  type MediaItem,
   normalizeMediaReferencePath,
   type OptimisticConflictError,
   type PrivacyConfig,
@@ -124,6 +126,24 @@ export class InMemoryEntityAndMutationStore
     }
     const row = this.entities.get(entityCompositeKey(entityType, entityId));
     return row ? cloneJsonValue(row) : null;
+  }
+
+  async listPortraitMediaForPerson(personId: string): Promise<readonly MediaItem[]> {
+    const matches: MediaItem[] = [];
+    for (const row of this.entities.values()) {
+      if (row.entity_type !== 'media' || row.deleted_at !== null) {
+        continue;
+      }
+      const parsed = safeParseEntityPayload('media', row.data);
+      if (!parsed.success || parsed.data.kind !== 'portrait') {
+        continue;
+      }
+      if (getMediaPersonIds(parsed.data).includes(personId)) {
+        matches.push(cloneJsonValue(parsed.data));
+      }
+    }
+    matches.sort((a, b) => fastLocaleCompare(a.id, b.id));
+    return matches;
   }
 
   async getEntityBySlug(

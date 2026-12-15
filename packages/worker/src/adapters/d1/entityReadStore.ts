@@ -1125,6 +1125,48 @@ export class D1EntityReadStore implements EntityReadStore, RevisionLogStore {
     return livingMediaUrls.has(canonicalUrl);
   }
 
+  async listPortraitMediaForPerson(personId: string): Promise<readonly MediaItem[]> {
+    const res = await prepareD1Statement(
+      this.db,
+      `SELECT data_json
+         FROM entities
+        WHERE entity_type = 'media'
+          AND deleted_at IS NULL
+          AND json_extract(data_json, '$.kind') = 'portrait'
+          AND (
+            json_extract(data_json, '$.person_id') = ?
+            OR (
+              json_type(data_json, '$.person_ids') = 'array'
+              AND EXISTS (
+                SELECT 1
+                  FROM json_each(data_json, '$.person_ids')
+                 WHERE value = ?
+              )
+            )
+          )
+        ORDER BY entity_id`
+    )
+      .bind(personId, personId)
+      .all<unknown>();
+
+    const items: MediaItem[] = [];
+    for (const rawRow of res.results) {
+      const dataJson =
+        typeof rawRow === 'object' && rawRow !== null
+          ? (rawRow as { data_json?: unknown }).data_json
+          : undefined;
+      const parsedRecord = parseJsonRecord(dataJson);
+      if (!parsedRecord) {
+        continue;
+      }
+      const parsed = safeParseEntityPayload('media', parsedRecord);
+      if (parsed.success && parsed.data.kind === 'portrait') {
+        items.push(parsed.data);
+      }
+    }
+    return items;
+  }
+
   async loadActiveSnapshot(): Promise<ArchiveRawSnapshot> {
     const [entitiesRes, kinshipRes, headRes] = await this.db.batch([
       prepareD1Statement(

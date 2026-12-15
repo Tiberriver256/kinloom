@@ -64,12 +64,13 @@ function makeSampleConfig(brandOverrides?: Record<string, unknown>) {
 }
 
 describe('brandkit core primitives', () => {
-  it('resolves zero-config Kinloom defaults when no site config is provided', () => {
+  it('resolves zero-config Kinloom defaults when no site config is provided and omits default OG footer credit', () => {
     const spec = resolveBrandSpec(null);
     expect(spec.title).toBe('Kinloom');
     expect(spec.subtitle).toBe('Archival Family History Explorer');
     expect(spec.accent).toBe('#7A4612');
     expect(spec.surface).toBe('parchment');
+    expect(spec.footerCredit).toBeNull();
     expect(spec.ogImagePath).toBe('/og-default.png');
     expect(spec.dynamicOg).toBe(false);
   });
@@ -203,8 +204,8 @@ describe('brandkit core primitives', () => {
       surface: 'navy',
       footerCredit: 'Built with Kinloom',
     });
-    expect(threeWordWrap).toContain('Alder Family');
-    expect(threeWordWrap).toContain('Historical Records…');
+    expect(threeWordWrap).toContain('Alder Family Historical');
+    expect(threeWordWrap).toContain('Records Archive');
     expect(threeWordWrap).toContain('BUILT WITH KINLOOM');
 
     const split = renderOgCardSvg({
@@ -214,6 +215,8 @@ describe('brandkit core primitives', () => {
     });
     expect(split).toContain('clipPath id="kl-vignette-clip"');
     expect(split).toContain('href="data:image/jpeg;base64,AAAA"');
+    expect(split).toContain('preserveAspectRatio="xMidYMin slice"');
+    expect(split).not.toContain('BUILT WITH KINLOOM');
   });
 
   it('builds a complete web manifest with standalone metadata, subpath baseUrl, and any + maskable icons', () => {

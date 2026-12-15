@@ -81,7 +81,7 @@ export function createResvgOgImageRasterizer(options?: ResvgOgImageRasterizerOpt
           fontBuffers: [...fonts],
           defaultFontFamily: 'Newsreader',
           serifFamily: 'Newsreader',
-          monospaceFamily: 'IBM Plex Mono',
+          monospaceFamily: 'IBM Plex Mono SemiBold',
         },
       });
       try {

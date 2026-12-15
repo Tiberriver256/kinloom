@@ -232,12 +232,12 @@ export function resolveBrandSpec(
   const surface: BrandSurface = overrides?.surface ?? brand?.surface ?? 'parchment';
   const themeColorLight = normalizeHex(brand?.themeColorLight, KINLOOM_BRAND_PALETTE.parchment);
   const themeColorDark = normalizeHex(brand?.themeColorDark, KINLOOM_BRAND_PALETTE.charcoalFolio);
-  const showFooterCredit = brand?.showFooterCredit ?? true;
+  const showFooterCredit = brand?.showFooterCredit ?? false;
   const rawFooter =
     overrides?.footerCredit !== undefined
       ? overrides.footerCredit
       : showFooterCredit
-        ? (config?.site.footerCredit ?? 'Built with Kinloom')
+        ? config?.site.footerCredit
         : null;
   const footerCredit = rawFooter?.trim() ? rawFooter.trim() : null;
   const ogImagePath = overrides?.ogImagePath?.trim() || brand?.ogImage?.trim() || '/og-default.png';

@@ -7,8 +7,10 @@ import { getBundledOgFontBuffers } from '../packages/worker/dist/adapters/ogFont
 
 const PNG_MAGIC = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
 const DEFAULT_RIGHT_PANEL = { x: 808, y: 92, width: 310, height: 446 };
-const GUTTER_WARNING_MARGIN_PX = 24;
+const MIN_GUTTER_PX = 36;
 const MIN_DUPLICATE_TEXT_LENGTH = 4;
+const MARKETING_CREDIT_RE = /\bbuilt with kinloom\b/i;
+const MID_WORD_ELLIPSIS_RE = /[A-Za-zÀ-ÿ]…/;
 
 let wasmReadyPromise = null;
 
@@ -141,7 +143,7 @@ export async function measureTextNodeBBox(rawTextElement) {
       fontBuffers: [...fonts],
       defaultFontFamily: 'Newsreader',
       serifFamily: 'Newsreader',
-      monospaceFamily: 'IBM Plex Mono',
+      monospaceFamily: 'IBM Plex Mono SemiBold',
     },
   });
   try {
@@ -199,7 +201,14 @@ async function inspectPortraitFrameVariance(pngBytes, panelRect) {
 }
 
 export async function lintOgCard(params) {
-  const { id, svg, pngBytes, expectPortrait = false, portraitFallbackTriggered = false } = params;
+  const {
+    id,
+    svg,
+    pngBytes,
+    expectPortrait = false,
+    portraitFallbackTriggered = false,
+    allowMarketingCredit = false,
+  } = params;
 
   const errors = [];
   const warnings = [];
@@ -241,6 +250,26 @@ export async function lintOgCard(params) {
     }
   }
 
+  if (!allowMarketingCredit) {
+    for (const node of textNodes) {
+      if (MARKETING_CREDIT_RE.test(node.text)) {
+        errors.push({
+          code: 'marketing-credit',
+          message: `Unexpected marketing text "${node.text}" rendered on default OG card.`,
+        });
+      }
+    }
+  }
+
+  for (const node of textNodes) {
+    if (MID_WORD_ELLIPSIS_RE.test(node.text)) {
+      errors.push({
+        code: 'mid-word-truncation',
+        message: `Text "${node.text}" contains a mid-word or word-clipped ellipsis.`,
+      });
+    }
+  }
+
   const textBoxes = [];
   let maxLeftTextRightX = 0;
   for (const node of textNodes) {
@@ -253,8 +282,7 @@ export async function lintOgCard(params) {
     }
     const isLeftColumn = node.x < rightPanel.x && node.textAnchor !== 'end';
     const collidesWithFrame = isLeftColumn && bbox.rightX > rightPanel.x;
-    const tightGutter =
-      isLeftColumn && !collidesWithFrame && bbox.rightX > rightPanel.x - GUTTER_WARNING_MARGIN_PX;
+    const tightGutter = isLeftColumn && !collidesWithFrame && rightPanel.x - bbox.rightX < MIN_GUTTER_PX;
 
     if (isLeftColumn && bbox.rightX > maxLeftTextRightX) {
       maxLeftTextRightX = bbox.rightX;
@@ -276,9 +304,9 @@ export async function lintOgCard(params) {
       });
     } else if (tightGutter) {
       const gapPx = Number((rightPanel.x - bbox.rightX).toFixed(1));
-      warnings.push({
-        code: 'text-gutter-tight',
-        message: `Text "${node.text}" reaches x=${bbox.rightX}px, leaving only ${gapPx}px before right panel x=${rightPanel.x}px.`,
+      errors.push({
+        code: 'text-gutter-too-tight',
+        message: `Text "${node.text}" reaches x=${bbox.rightX}px, leaving only ${gapPx}px before right panel x=${rightPanel.x}px (minimum ${MIN_GUTTER_PX}px).`,
       });
     }
   }
@@ -287,7 +315,7 @@ export async function lintOgCard(params) {
   if (expectPortrait) {
     if (!embeddedImage) {
       const reason = portraitFallbackTriggered
-        ? 'Portrait was dropped by the 300 KiB recommendedMaxBytes fallback and replaced by the pedigree placeholder.'
+        ? `Portrait was dropped by the recommendedMaxBytes (${KINLOOM_OG_DIMENSIONS.recommendedMaxBytes} bytes) fallback and replaced by the pedigree placeholder.`
         : 'Portrait was expected but no embedded <image href="data:image/..."> element was rendered in the SVG.';
       errors.push({
         code: 'missing-portrait',

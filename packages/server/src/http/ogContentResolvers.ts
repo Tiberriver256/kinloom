@@ -27,7 +27,16 @@ const SAFE_YEAR_PATTERN = /^\d{1,4}$/;
 const CONTROL_CHAR_PATTERN = /[\u0000-\u001f\u007f]/g;
 
 export type OgEntityStore = Pick<EntityReadStore, 'getEntity'> &
-  Partial<Pick<EntityReadStore, 'getEntityBySlug' | 'getEntitiesBatch' | 'getLivingPersonIds'>>;
+  Partial<
+    Pick<
+      EntityReadStore,
+      | 'getEntityBySlug'
+      | 'getEntitiesBatch'
+      | 'getLivingPersonIds'
+      | 'listPortraitMediaForPerson'
+      | 'loadActiveSnapshot'
+    >
+  >;
 
 export function sanitizeOgQueryValue(raw: string | null | undefined): string | undefined {
   if (!raw) {

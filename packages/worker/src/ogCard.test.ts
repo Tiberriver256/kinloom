@@ -627,6 +627,51 @@ describe('worker dynamic OG WASM PNG rasterizer and cache', () => {
       expect(PNG_MAGIC.every((b, idx) => personBytes[idx] === b)).toBe(true);
       expect(readPngDimensions(personBytes)).toEqual({ width: 1200, height: 630 });
       expect(personBytes.byteLength).toBeGreaterThan(5_000);
+
+      // 4. Verify D1 listPortraitMediaForPerson resolves linked portrait media via person_id and person_ids[]
+      const { createD1ArchiveRepository } = await import('./adapters/d1Repository.js');
+      const d1Repo = createD1ArchiveRepository(db);
+      await db
+        .prepare(
+          `INSERT INTO entities (entity_type, entity_id, slug, data_json, current_revision_id, has_primary_source, deleted_at, updated_at)
+           VALUES (?, ?, ?, ?, 1, 1, NULL, '2026-01-01T00:00:00Z')`
+        )
+        .bind(
+          'media',
+          'med_arthur_portrait_direct',
+          null,
+          JSON.stringify({
+            id: 'med_arthur_portrait_direct',
+            kind: 'portrait',
+            person_id: deceased.id,
+            file: '/media/arthur-direct.jpg',
+            caption: 'Direct portrait',
+          })
+        )
+        .run();
+      await db
+        .prepare(
+          `INSERT INTO entities (entity_type, entity_id, slug, data_json, current_revision_id, has_primary_source, deleted_at, updated_at)
+           VALUES (?, ?, ?, ?, 1, 1, NULL, '2026-01-01T00:00:00Z')`
+        )
+        .bind(
+          'media',
+          'med_arthur_portrait_array',
+          null,
+          JSON.stringify({
+            id: 'med_arthur_portrait_array',
+            kind: 'portrait',
+            person_ids: [deceased.id],
+            file: '/media/arthur-array.jpg',
+            caption: 'Array-linked portrait',
+          })
+        )
+        .run();
+      const linkedPortraits = await d1Repo.listPortraitMediaForPerson?.(deceased.id);
+      expect(linkedPortraits?.map((m) => m.id)).toEqual([
+        'med_arthur_portrait_array',
+        'med_arthur_portrait_direct',
+      ]);
     } finally {
       if (mf) {
         await mf.dispose();

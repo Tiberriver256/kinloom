@@ -2,6 +2,8 @@ import {
   type AssetHandler,
   asRevisionId,
   asSha256Hex,
+  KINLOOM_OG_DIMENSIONS,
+  type MediaItem,
   type Place,
   parseKinloomConfig,
   type RawPerson,
@@ -1075,13 +1077,13 @@ describe('portable /privacy, /og/*.png, and HTML head rewriting on createKinloom
     expect(putWaitUntilCalls).toEqual([true, true]);
   });
 
-  it('re-renders once without vignette when PNG exceeds 300 KiB and falls back on rasterize timeout', async () => {
+  it('re-renders once without vignette when PNG exceeds recommendedMaxBytes and falls back on rasterize timeout', async () => {
     const siteConfig = makeDynamicOgSiteConfig(true);
     const ports = createInMemoryServerPorts(siteConfig);
     await seedArchive(ports);
 
     const renderedSvgs: string[] = [];
-    const oversizedPng = new Uint8Array(305 * 1024);
+    const oversizedPng = new Uint8Array(KINLOOM_OG_DIMENSIONS.recommendedMaxBytes + 4096);
     oversizedPng.set(PNG_MAGIC, 0);
 
     const budgetRes = await handleDynamicOgRequest({
@@ -2054,7 +2056,7 @@ describe('portable /privacy, /og/*.png, and HTML head rewriting on createKinloom
     expect(spoofedEraRes2?.headers.get('x-kinloom-og-cache')).toBe('hit');
 
     // 6. Recipe cover vignette falls back to vignette-free card when exceeding recommendedMaxBytes
-    const oversizedRecipePng = new Uint8Array(305 * 1024);
+    const oversizedRecipePng = new Uint8Array(KINLOOM_OG_DIMENSIONS.recommendedMaxBytes + 4096);
     oversizedRecipePng.set(PNG_MAGIC, 0);
     const recipeSvgs: string[] = [];
     const recipeBudgetRes = await handleDynamicOgRequest({
@@ -2373,5 +2375,257 @@ describe('portable /privacy, /og/*.png, and HTML head rewriting on createKinloom
       { isSecure: true }
     );
     expect(attachmentPdfRes.headers.get('x-frame-options')).toBe('DENY');
+  });
+
+  it('resolves linked portrait media, fails over across thumb/portrait/media/WebP candidates, keeps >300 KiB portrait PNGs, omits default Kinloom credit, and enforces living-person privacy fail-closed', async () => {
+    const siteConfig = makeDynamicOgSiteConfig(true);
+    const ports = createInMemoryServerPorts(siteConfig);
+    await seedArchive(ports);
+
+    const jpegBytes = Uint8Array.from([
+      0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0x01,
+    ]);
+    const webpBytes = Uint8Array.from([
+      0x52, 0x49, 0x46, 0x46, 0x10, 0x00, 0x00, 0x00, 0x57, 0x45, 0x42, 0x50, 0x56, 0x50, 0x38, 0x20,
+    ]);
+    const jpegSha = await sha256Hex(jpegBytes);
+    const webpSha = await sha256Hex(webpBytes);
+
+    await ports.mediaStore.put({
+      key: 'media/webp-thumb.webp',
+      body: new Uint8Array(webpBytes).buffer,
+      contentType: 'image/webp',
+      sha256: webpSha,
+    });
+    await ports.mediaStore.put({
+      key: 'media/failover-portrait.jpg',
+      body: new Uint8Array(jpegBytes).buffer,
+      contentType: 'image/jpeg',
+      sha256: jpegSha,
+    });
+    await ports.mediaStore.put({
+      key: 'media/linked-media-portrait.jpg',
+      body: new Uint8Array(jpegBytes).buffer,
+      contentType: 'image/jpeg',
+      sha256: jpegSha,
+    });
+    await ports.mediaStore.put({
+      key: 'media/joint-living-portrait.jpg',
+      body: new Uint8Array(jpegBytes).buffer,
+      contentType: 'image/jpeg',
+      sha256: jpegSha,
+    });
+
+    const personWebpThumb: RawPerson = {
+      id: 'per_webp_failover',
+      slug: 'webp-failover',
+      full_name: 'Eleanor Alder',
+      given_name: 'Eleanor',
+      surname: 'Alder',
+      alt_names: [],
+      sex: 'F',
+      birth_edtf: '1855',
+      death_edtf: '1930',
+      is_living: false,
+      lineage_group: 'ancestor',
+      branch: 'alder',
+      has_primary_source: true,
+      thumb_url: '/media/webp-thumb.webp',
+      portrait_url: '/media/failover-portrait.jpg',
+    };
+
+    const personMediaOnly: RawPerson = {
+      id: 'per_media_portrait',
+      slug: 'media-portrait',
+      full_name: 'Samuel Alder',
+      given_name: 'Samuel',
+      surname: 'Alder',
+      alt_names: [],
+      sex: 'M',
+      birth_edtf: '1848',
+      death_edtf: '1924',
+      is_living: false,
+      lineage_group: 'ancestor',
+      branch: 'alder',
+      has_primary_source: true,
+      thumb_url: null,
+      portrait_url: null,
+    };
+
+    const personJointLivingMedia: RawPerson = {
+      id: 'per_joint_living_media',
+      slug: 'joint-living-media',
+      full_name: 'Thomas Alder',
+      given_name: 'Thomas',
+      surname: 'Alder',
+      alt_names: [],
+      sex: 'M',
+      birth_edtf: '1860',
+      death_edtf: '1935',
+      is_living: false,
+      lineage_group: 'ancestor',
+      branch: 'alder',
+      has_primary_source: true,
+      thumb_url: null,
+      portrait_url: null,
+    };
+
+    const linkedPortraitMedia: MediaItem = {
+      id: 'med_samuel_portrait',
+      kind: 'portrait',
+      person_id: personMediaOnly.id,
+      file: '/media/linked-media-portrait.jpg',
+      thumb_file: '/media/webp-thumb.webp',
+      caption: 'Studio portrait of Samuel Alder',
+    };
+
+    const jointLivingPortraitMedia: MediaItem = {
+      id: 'med_joint_living_portrait',
+      kind: 'portrait',
+      person_ids: [personJointLivingMedia.id, living.id],
+      file: '/media/joint-living-portrait.jpg',
+      caption: 'Portrait linked to a living person',
+    };
+
+    await ports.repository.commitAtomicMutations({
+      batch_id: null,
+      author: { author_id: 'seed', author_name: 'Seed', author_type: 'system_seed' },
+      nowIso: ports.clock.nowIso(),
+      operations: [
+        {
+          entity_type: 'person',
+          entity_id: personWebpThumb.id,
+          slug: personWebpThumb.slug,
+          action: 'create',
+          expected_parent_revision_id: null,
+          summary: 'Seed person with WebP thumb + JPEG portrait',
+          has_primary_source: true,
+          before_json: null,
+          after_json: toEntityPayload(personWebpThumb),
+        },
+        {
+          entity_type: 'person',
+          entity_id: personMediaOnly.id,
+          slug: personMediaOnly.slug,
+          action: 'create',
+          expected_parent_revision_id: null,
+          summary: 'Seed person with linked portrait media only',
+          has_primary_source: true,
+          before_json: null,
+          after_json: toEntityPayload(personMediaOnly),
+        },
+        {
+          entity_type: 'person',
+          entity_id: personJointLivingMedia.id,
+          slug: personJointLivingMedia.slug,
+          action: 'create',
+          expected_parent_revision_id: null,
+          summary: 'Seed deceased person with living-linked portrait media',
+          has_primary_source: true,
+          before_json: null,
+          after_json: toEntityPayload(personJointLivingMedia),
+        },
+        {
+          entity_type: 'media',
+          entity_id: linkedPortraitMedia.id,
+          slug: null,
+          action: 'create',
+          expected_parent_revision_id: null,
+          summary: 'Seed linked portrait media entity',
+          has_primary_source: true,
+          before_json: null,
+          after_json: toEntityPayload(linkedPortraitMedia),
+        },
+        {
+          entity_type: 'media',
+          entity_id: jointLivingPortraitMedia.id,
+          slug: null,
+          action: 'create',
+          expected_parent_revision_id: null,
+          summary: 'Seed portrait media referencing living person',
+          has_primary_source: false,
+          before_json: null,
+          after_json: toEntityPayload(jointLivingPortraitMedia),
+        },
+      ],
+    });
+
+    // 1. WebP is rejected directly by resolveVignetteDataUri and MAX_OG_VIGNETTE_BYTES is 2 MiB
+    expect(MAX_OG_VIGNETTE_BYTES).toBe(2 * 1024 * 1024);
+    expect(await resolveVignetteDataUri('/media/webp-thumb.webp', ports.mediaStore)).toBeUndefined();
+
+    // 2. WebP thumb_url automatically fails over to JPEG portrait_url, AND >300 KiB PNG keeps portrait without fallback
+    const largePortraitPng = new Uint8Array(360 * 1024);
+    largePortraitPng.set(PNG_MAGIC, 0);
+    const failoverSvgs: string[] = [];
+    const failoverRes = await handleDynamicOgRequest({
+      pathname: `/og/person/${personWebpThumb.id}.png`,
+      origin,
+      headOnly: false,
+      isSecure: true,
+      mode: 'public',
+      siteConfig,
+      repository: ports.repository,
+      mediaStore: ports.mediaStore,
+      ogImageRasterizer: {
+        async rasterizeSvgToPng(svg) {
+          failoverSvgs.push(svg);
+          return svg.includes('<image ') ? largePortraitPng : TINY_PNG_BYTES;
+        },
+      },
+    });
+    expect(failoverRes?.status).toBe(200);
+    expect(failoverSvgs).toHaveLength(1);
+    expect(failoverSvgs[0]).toContain('data:image/jpeg;base64,');
+    expect(failoverSvgs[0]).toContain('preserveAspectRatio="xMidYMin slice"');
+    expect(failoverSvgs[0]).not.toMatch(/built with kinloom/i);
+    expect((await failoverRes!.arrayBuffer()).byteLength).toBe(largePortraitPng.byteLength);
+
+    // 3. Linked portrait media resolves (skipping WebP thumb_file -> failing over to JPEG file)
+    const mediaSvgs: string[] = [];
+    const mediaRes = await handleDynamicOgRequest({
+      pathname: `/og/person/${personMediaOnly.id}.png`,
+      origin,
+      headOnly: false,
+      isSecure: true,
+      mode: 'public',
+      siteConfig,
+      repository: ports.repository,
+      mediaStore: ports.mediaStore,
+      ogImageRasterizer: {
+        async rasterizeSvgToPng(svg) {
+          mediaSvgs.push(svg);
+          return TINY_PNG_BYTES;
+        },
+      },
+    });
+    expect(mediaRes?.status).toBe(200);
+    expect(mediaSvgs).toHaveLength(1);
+    expect(mediaSvgs[0]).toContain('Samuel Alder');
+    expect(mediaSvgs[0]).toContain('data:image/jpeg;base64,');
+    expect(mediaSvgs[0]).not.toMatch(/built with kinloom/i);
+
+    // 4. Portrait media linked to ANY living person is strictly excluded (fail-closed privacy)
+    const jointSvgs: string[] = [];
+    const jointRes = await handleDynamicOgRequest({
+      pathname: `/og/person/${personJointLivingMedia.id}.png`,
+      origin,
+      headOnly: false,
+      isSecure: true,
+      mode: 'public',
+      siteConfig,
+      repository: ports.repository,
+      mediaStore: ports.mediaStore,
+      ogImageRasterizer: {
+        async rasterizeSvgToPng(svg) {
+          jointSvgs.push(svg);
+          return TINY_PNG_BYTES;
+        },
+      },
+    });
+    expect(jointRes?.status).toBe(200);
+    expect(jointSvgs).toHaveLength(1);
+    expect(jointSvgs[0]).toContain('Thomas Alder');
+    expect(jointSvgs[0]).not.toContain('<image ');
   });
 });

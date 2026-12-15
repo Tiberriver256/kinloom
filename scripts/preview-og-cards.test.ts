@@ -28,7 +28,7 @@ afterEach(() => {
 describe('OG card layout & defect linter', () => {
   const rasterizer = createResvgOgImageRasterizer();
 
-  it('passes a clean 1200x630 card with portrait, short title, and unique footer credit', async () => {
+  it('passes a clean 1200x630 card with portrait, short title, and zero default marketing credit', async () => {
     const jpeg = await buildSyntheticPortraitJpeg();
     const dataUri = `data:image/jpeg;base64,${Buffer.from(jpeg).toString('base64')}`;
     const svg = renderOgCardSvg({
@@ -36,7 +36,6 @@ describe('OG card layout & defect linter', () => {
       title: 'Clara Vance',
       subtitle: '1872–1948',
       metadataLine: 'ARCHIVAL RECORD',
-      footerCredit: 'Built with Kinloom',
       vignetteDataUri: dataUri,
     });
     const pngBytes = await rasterizer.rasterizeSvgToPng(svg, { width: 1200, height: 630 });
@@ -50,13 +49,14 @@ describe('OG card layout & defect linter', () => {
 
     expect(report.ok).toBe(true);
     expect(report.errors).toEqual([]);
+    expect(report.warnings).toEqual([]);
     expect(report.metrics.width).toBe(1200);
     expect(report.metrics.height).toBe(630);
     expect(report.metrics.hasEmbeddedImage).toBe(true);
-    expect(report.metrics.maxLeftTextRightX).toBeLessThan(808);
+    expect(report.metrics.maxLeftTextRightX).toBeLessThanOrEqual(808 - 36);
   });
 
-  it('catches duplicate visible branding strings such as BUILT WITH KINLOOM', async () => {
+  it('catches duplicate visible branding strings and unwanted default marketing text such as BUILT WITH KINLOOM', async () => {
     const svg = renderOgCardSvg({
       kicker: 'ALDER FAMILY ARCHIVE',
       title: 'Clara Vance',
@@ -74,30 +74,38 @@ describe('OG card layout & defect linter', () => {
 
     expect(report.ok).toBe(false);
     expect(report.errors.some((e) => e.code === 'duplicate-text')).toBe(true);
+    expect(report.errors.some((e) => e.code === 'marketing-credit')).toBe(true);
     expect(report.metrics.duplicateStrings).toEqual([{ text: 'BUILT WITH KINLOOM', count: 2 }]);
   });
 
-  it('catches text width colliding with the right-side portrait/motif frame on 20-char names', async () => {
-    const svg = renderOgCardSvg({
+  it('catches text colliding with the right frame, tight gutters (<36px), and mid-word ellipsis cuts', async () => {
+    const baseSvg = renderOgCardSvg({
       kicker: 'ALDER FAMILY ARCHIVE',
-      title: 'Walter Henry Mercers',
-      subtitle: '1881–1957',
-      metadataLine: 'ARCHIVAL RECORD',
-      footerCredit: 'Built with Kinloom',
+      title: 'Clara Vance',
+      subtitle: '1872–1948',
     });
-    const pngBytes = await rasterizer.rasterizeSvgToPng(svg, { width: 1200, height: 630 });
-
-    const report = await lintOgCard({
+    const collidingSvg = baseSvg
+      .replace('font-size="74"', 'font-size="96"')
+      .replace('>Clara Vance<', '>Walter Henry Mercers Long Overflow Title<');
+    const collidingPng = await rasterizer.rasterizeSvgToPng(collidingSvg, { width: 1200, height: 630 });
+    const collisionReport = await lintOgCard({
       id: 'clipped-name',
-      svg,
-      pngBytes,
+      svg: collidingSvg,
+      pngBytes: collidingPng,
     });
+    expect(collisionReport.ok).toBe(false);
+    expect(collisionReport.errors.some((e) => e.code === 'text-frame-collision')).toBe(true);
+    expect(collisionReport.metrics.maxLeftTextRightX).toBeGreaterThan(808);
 
-    expect(report.ok).toBe(false);
-    const collision = report.errors.find((e) => e.code === 'text-frame-collision');
-    expect(collision).toBeDefined();
-    expect(collision?.message).toContain('Walter Henry Mercers');
-    expect(report.metrics.maxLeftTextRightX).toBeGreaterThan(808);
+    const midWordSvg = baseSvg.replace('>1872–1948<', '>Interactive explorer for Alder Fa…<');
+    const midWordPng = await rasterizer.rasterizeSvgToPng(midWordSvg, { width: 1200, height: 630 });
+    const midWordReport = await lintOgCard({
+      id: 'mid-word-cut',
+      svg: midWordSvg,
+      pngBytes: midWordPng,
+    });
+    expect(midWordReport.ok).toBe(false);
+    expect(midWordReport.errors.some((e) => e.code === 'mid-word-truncation')).toBe(true);
   });
 
   it('catches a missing portrait when portrait was expected or dropped by fallback', async () => {
@@ -106,7 +114,6 @@ describe('OG card layout & defect linter', () => {
       title: 'Clara Vance',
       subtitle: '1872–1948',
       metadataLine: 'ARCHIVAL RECORD',
-      footerCredit: 'Built with Kinloom',
     });
     const pngBytes = await rasterizer.rasterizeSvgToPng(svg, { width: 1200, height: 630 });
 
@@ -121,7 +128,7 @@ describe('OG card layout & defect linter', () => {
     expect(report.ok).toBe(false);
     const missing = report.errors.find((e) => e.code === 'missing-portrait');
     expect(missing).toBeDefined();
-    expect(missing?.message).toContain('300 KiB');
+    expect(missing?.message).toContain('recommendedMaxBytes');
   });
 
   it('catches a blank portrait frame when resvg fails to decode an embedded WebP image', async () => {
@@ -132,7 +139,6 @@ describe('OG card layout & defect linter', () => {
       title: 'Clara Vance',
       subtitle: '1872–1948',
       metadataLine: 'ARCHIVAL RECORD',
-      footerCredit: 'Built with Kinloom',
       vignetteDataUri: `data:image/webp;base64,${webp.toString('base64')}`,
     });
     const pngBytes = await rasterizer.rasterizeSvgToPng(svg, { width: 1200, height: 630 });
@@ -154,7 +160,6 @@ describe('OG card layout & defect linter', () => {
       title: 'Clara Vance',
       subtitle: '1872–1948',
       metadataLine: 'ARCHIVAL RECORD',
-      footerCredit: 'Built with Kinloom',
     });
 
     const badMagic = await lintOgCard({
@@ -179,11 +184,14 @@ describe('OG card layout & defect linter', () => {
     expect(wrongSize.errors.some((e) => e.code === 'invalid-png')).toBe(true);
   });
 
-  it('generates full synthetic deck, HTML workbench, and < 60 KB baseline JPEG contact sheets', async () => {
+  it('generates full synthetic deck passing 21/21 lint checks, HTML workbench, and < 60 KB baseline JPEG contact sheets', async () => {
     const outDir = createTempDir();
     const result = await generateOgPreviewDeck({ outDir, contactSheet: true });
 
     expect(result.cards.length).toBe(21);
+    expect(result.lintReport.ok).toBe(true);
+    expect(result.lintReport.errorCount).toBe(0);
+    expect(result.lintReport.warningCount).toBe(0);
     expect(fs.existsSync(result.indexPath)).toBe(true);
     const html = fs.readFileSync(result.indexPath, 'utf8');
     expect(html).toContain('iMessage / SMS');
