@@ -19,6 +19,17 @@ export const BUILTIN_MODULE_CHANGELOGS: readonly BuiltinModuleChangelogRecord[] 
     name: 'Kinloom Core',
     entries: [
       {
+        version: '0.157.3',
+        date: '2026-12-15',
+        summary: 'Upgraded the Typst book publishing engine contract to 2.3.1 for Kinloom v0.157.3.',
+        changes: [
+          {
+            category: 'changed',
+            text: 'Bumped BOOK_TYPST_ENGINE_VERSION to 2.3.1 to match the upgraded Typst book layout engine and updated package version to 0.157.3.',
+          },
+        ],
+      },
+      {
         version: '0.157.2',
         date: '2026-12-15',
         summary:
@@ -2494,6 +2505,17 @@ export const BUILTIN_MODULE_CHANGELOGS: readonly BuiltinModuleChangelogRecord[] 
     id: '@kinloom/server',
     name: 'Kinloom Server',
     entries: [
+      {
+        version: '0.157.3',
+        date: '2026-12-15',
+        summary: 'Updated Kinloom Server version metadata for Kinloom v0.157.3.',
+        changes: [
+          {
+            category: 'changed',
+            text: 'Updated package version to 0.157.3 to stay synchronized with the Kinloom v0.157.3 release.',
+          },
+        ],
+      },
       {
         version: '0.157.2',
         date: '2026-12-15',
@@ -4998,6 +5020,17 @@ export const BUILTIN_MODULE_CHANGELOGS: readonly BuiltinModuleChangelogRecord[] 
     name: 'Kinloom Cloudflare Worker',
     entries: [
       {
+        version: '0.157.3',
+        date: '2026-12-15',
+        summary: 'Updated Kinloom Cloudflare Worker version metadata for Kinloom v0.157.3.',
+        changes: [
+          {
+            category: 'changed',
+            text: 'Updated package version to 0.157.3 to stay synchronized with the Kinloom v0.157.3 release.',
+          },
+        ],
+      },
+      {
         version: '0.157.2',
         date: '2026-12-15',
         summary:
@@ -7449,6 +7482,17 @@ export const BUILTIN_MODULE_CHANGELOGS: readonly BuiltinModuleChangelogRecord[] 
     id: '@kinloom/ui',
     name: 'Kinloom UI',
     entries: [
+      {
+        version: '0.157.3',
+        date: '2026-12-15',
+        summary: 'Updated Kinloom UI version metadata for Kinloom v0.157.3.',
+        changes: [
+          {
+            category: 'changed',
+            text: 'Updated package version to 0.157.3 to stay synchronized with the Kinloom v0.157.3 release.',
+          },
+        ],
+      },
       {
         version: '0.157.2',
         date: '2026-12-15',
@@ -9917,6 +9961,26 @@ export const BUILTIN_MODULE_CHANGELOGS: readonly BuiltinModuleChangelogRecord[] 
     name: 'Kinloom CLI',
     entries: [
       {
+        version: '0.157.3',
+        date: '2026-12-15',
+        summary:
+          'Upgraded the Typst book engine to 2.3.1, hardened EPUB 3.0 accessibility layouts, and expanded book layout linting to 25 automated checks.',
+        changes: [
+          {
+            category: 'changed',
+            text: 'Upgraded the Typst book engine to 2.3.1: separated multi-volume display titles and italic volume subtitles without leading dashes or descender collisions, balanced two-column continuations to prevent orphaned Column-1 subheadings and tail imbalances, added sentence-boundary opener packing that preserves initials and abbreviations, tuned native Typst 0.15 widow, orphan, and hyphenation costs, prevented 1-row Chronological Life Events table splits, enforced visual-order FIG. 1..N numbering synchronized with inline (See Fig. N) citations, and ensured even interior page counts after Pass-2 folio resolution.',
+          },
+          {
+            category: 'fixed',
+            text: 'Hardened EPUB 3.0 layout (epubFromIr.ts) for mobile viewports and 175% accessibility font scale with fixed-layout responsive tables, wrappable badges, bounded images, and CSS fragmentation guards.',
+          },
+          {
+            category: 'added',
+            text: 'Expanded layoutLinter.ts to 25 automated checks covering line composition, micro-pagination, figure ordering, split tables, and title collisions, and added npm run book:preview -- --check for a 6-trim PDF sweep and Playwright EPUB 3.0 multi-viewport fragmentation checks.',
+          },
+        ],
+      },
+      {
         version: '0.157.2',
         date: '2026-12-15',
         summary:
@@ -12362,6 +12426,17 @@ export const BUILTIN_MODULE_CHANGELOGS: readonly BuiltinModuleChangelogRecord[] 
     id: '@kinloom/tokens',
     name: 'Kinloom Design Tokens',
     entries: [
+      {
+        version: '0.157.3',
+        date: '2026-12-15',
+        summary: 'Updated Kinloom Design Tokens version metadata for Kinloom v0.157.3.',
+        changes: [
+          {
+            category: 'changed',
+            text: 'Updated package version to 0.157.3 to stay synchronized with the Kinloom v0.157.3 release.',
+          },
+        ],
+      },
       {
         version: '0.157.2',
         date: '2026-12-15',
