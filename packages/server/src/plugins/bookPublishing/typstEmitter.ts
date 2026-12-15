@@ -798,8 +798,8 @@ function emitTypstPreamble(
       while best-end > start + 1 and keep-with-next-flags != none and best-end - 1 < keep-with-next-flags.len() and keep-with-next-flags.at(best-end - 1) {
         best-end -= 1
       }
-      if best-end == start + 1 and keep-with-next-flags != none and start < keep-with-next-flags.len() and keep-with-next-flags.at(start) and start + 2 <= max-end {
-        best-end = start + 2
+      while best-end < items.len() and keep-with-next-flags != none and best-end - 1 < keep-with-next-flags.len() and keep-with-next-flags.at(best-end - 1) {
+        best-end += 1
       }
       let used = hs.slice(start, best-end).fold(0pt, (a, b) => a + b)
       rem-h = calc.max(0pt, rem-h - used)
@@ -826,27 +826,34 @@ function emitTypstPreamble(
     return
   }
   layout(avail => {
+    let body = items.join()
     let col-w = (avail.width - (n - 1) * gutter) / n
     let single-page-limit = avail.height * (n - 0.14)
+    let single-h = measure(block(width: col-w)[#body]).height
+    if single-h > single-page-limit {
+      columns(n, gutter: gutter)[#body]
+      return
+    }
     let hs = ()
     let total-h = 0pt
-    let fits-single = items.len() >= n
-    if fits-single {
+    let grid-ok = items.len() >= n
+    if grid-ok {
       for it in items {
         let h = measure(block(width: col-w)[#it]).height
         hs.push(h)
         total-h += h
         if total-h > single-page-limit {
-          fits-single = false
+          grid-ok = false
           break
         }
       }
     }
-    if fits-single {
+    if grid-ok {
       let cols = ()
       let col-hs = ()
       let start = 0
       let rem-h = total-h
+      let has-stranded-sticky = false
       for c in range(0, n) {
         let cols-left = n - c
         if cols-left <= 1 or start >= items.len() {
@@ -882,6 +889,9 @@ function emitTypstPreamble(
           if best-end == start + 1 and keep-with-next-flags != none and start < keep-with-next-flags.len() and keep-with-next-flags.at(start) and start + 2 <= max-end {
             best-end = start + 2
           }
+          if keep-with-next-flags != none and best-end - 1 < keep-with-next-flags.len() and keep-with-next-flags.at(best-end - 1) {
+            has-stranded-sticky = true
+          }
           let used = hs.slice(start, best-end).fold(0pt, (a, b) => a + b)
           rem-h = calc.max(0pt, rem-h - used)
           cols.push(items.slice(start, best-end))
@@ -890,18 +900,55 @@ function emitTypstPreamble(
         }
       }
       let max-col-h = col-hs.fold(0pt, (a, b) => calc.max(a, b))
-      if max-col-h <= avail.height * 0.96 {
+      let min-col-h = col-hs.fold(max-col-h, (a, b) => calc.min(a, b))
+      let well-balanced = max-col-h <= 64pt or min-col-h >= max-col-h * 0.68
+      if not has-stranded-sticky and max-col-h <= avail.height * 0.96 and well-balanced {
         grid(
           columns: (1fr,) * n,
           column-gutter: gutter,
           align: left + top,
           ..cols.map(col-items => [#col-items.join()]),
         )
-      } else {
-        columns(n, gutter: gutter)[#items.join()]
+        return
       }
+    }
+    // Native Typst balanced columns: splits long paragraphs cleanly across columns while honoring sticky headings
+    let lo = calc.max(12pt, single-h / n)
+    let hi = calc.min(avail.height * 0.96, single-h + 24pt)
+    let best-h = none
+    if hi > lo {
+      let probe-fit(h) = {
+        let m = measure(columns(n, gutter: gutter)[#body], width: avail.width, height: h)
+        if m.height < h - 0.01pt {
+          return m.height
+        }
+        let m2 = measure(columns(n, gutter: gutter)[#body], width: avail.width, height: h + 1pt)
+        if m2.height < h + 0.9pt {
+          return m2.height
+        }
+        none
+      }
+      let h-hi = probe-fit(hi)
+      if h-hi != none {
+        best-h = h-hi
+        for _ in range(0, 9) {
+          let mid = (lo + hi) / 2
+          let h-mid = probe-fit(mid)
+          if h-mid != none {
+            best-h = h-mid
+            hi = mid
+          } else {
+            lo = mid
+          }
+        }
+      }
+    }
+    if best-h != none and best-h + 2pt <= avail.height * 0.96 {
+      block(width: avail.width, height: best-h + 2pt)[
+        #columns(n, gutter: gutter)[#body]
+      ]
     } else {
-      columns(n, gutter: gutter)[#items.join()]
+      columns(n, gutter: gutter)[#body]
     }
   })
 }
@@ -1500,15 +1547,26 @@ function emitFrontMatter(
   const editionDisplay = ir.edition === 'public' ? 'Public Archival Edition' : 'Private Family Edition';
   const editionYear = ir.editionYear ?? ir.generatedAt.slice(0, 4) ?? '2026';
   const compiledDate = ir.compiledDateLabel ?? ir.generatedAt.slice(0, 10);
+  const { mainTitle, volumeSubtitle } = resolveVolumeDisplayTitle(ir, volume);
 
   // p. i (Recto): Half-Title — blind folio, no running head
   lines.push(`#metadata(none) <kinloom-blind-page>`);
   lines.push(`#pad(top: ${layout.isCompactHeight ? '1.35in' : '1.95in'})[`);
   lines.push(`  #align(center)[`);
   lines.push(
-    `    #par(justify: false)[#text(size: ${layout.isNarrowPortrait ? '19pt' : '23.5pt'}, weight: "regular", fill: navy, tracking: 0.03em, hyphenate: false)[${escapeTypst(volume.volumeTitle)}]]`
+    `    #block[#set text(size: ${layout.isNarrowPortrait ? '19pt' : '23.5pt'}, weight: "regular", fill: navy, tracking: 0.03em, hyphenate: false); #par(justify: false, leading: 0.56em)[${splitBalancedCoverTitleLines(
+      mainTitle
+    )
+      .map((ln) => escapeTypst(ln))
+      .join('\\ ')}]]`
   );
-  lines.push(`    #v(8pt)`);
+  if (volumeSubtitle) {
+    lines.push(`    #v(${layout.isNarrowPortrait ? '6pt' : '7pt'})`);
+    lines.push(
+      `    #text(size: ${layout.isNarrowPortrait ? '10.2pt' : '11.8pt'}, style: "italic", tracking: 0.04em, fill: kicker, hyphenate: false)[${escapeTypst(volumeSubtitle)}]`
+    );
+  }
+  lines.push(`    #v(9pt)`);
   lines.push(`    #orn-diamond-rule()`);
   lines.push(`  ]`);
   lines.push(`]`);
@@ -1576,13 +1634,19 @@ function emitFrontMatter(
   );
   lines.push(`      [`);
   lines.push(
-    `        #par(justify: false, leading: 0.36em)[#text(size: ${layout.isNarrowPortrait ? '22pt' : '29.5pt'}, weight: "regular", fill: navy, hyphenate: false)[${splitBalancedCoverTitleLines(
-      volume.volumeTitle
+    `        #block[#set text(size: ${layout.isNarrowPortrait ? '22pt' : '29.5pt'}, weight: "regular", fill: navy, hyphenate: false); #par(justify: false, leading: 0.56em)[${splitBalancedCoverTitleLines(
+      mainTitle
     )
       .map((ln) => escapeTypst(ln))
       .join('\\ ')}]]`
   );
-  lines.push(`        #v(10pt)`);
+  if (volumeSubtitle) {
+    lines.push(`        #v(${layout.isNarrowPortrait ? '7pt' : '9pt'})`);
+    lines.push(
+      `        #text(size: ${layout.isNarrowPortrait ? '11pt' : '13pt'}, style: "italic", tracking: 0.04em, fill: kicker, hyphenate: false)[${escapeTypst(volumeSubtitle)}]`
+    );
+  }
+  lines.push(`        #v(${volumeSubtitle ? '11pt' : '10pt'})`);
   lines.push(`        #orn-diamond-rule()`);
   lines.push(`        #v(10pt)`);
   lines.push(
@@ -1616,7 +1680,13 @@ function emitFrontMatter(
   lines.push(`#align(left + bottom)[`);
   lines.push(`  #block(width: ${layout.isNarrowPortrait ? '100%' : '82%'}, below: 0.25in)[`);
   lines.push(`    #set par(justify: false, leading: 0.52em, spacing: 0.92em)`);
-  lines.push(`    #text(size: 9.8pt, weight: "semibold", fill: navy)[${escapeTypst(volume.volumeTitle)}]`);
+  lines.push(
+    `    #text(size: 9.8pt, weight: "semibold", fill: navy)[${escapeTypst(mainTitle)}]${
+      volumeSubtitle
+        ? `\\ #text(size: 8.6pt, style: "italic", fill: kicker)[${escapeTypst(volumeSubtitle)}]`
+        : ''
+    }`
+  );
   lines.push(`    #parbreak()`);
   lines.push(
     `    #text(size: 8.4pt, style: "italic", fill: muted, hyphenate: false)[${escapeTypst(preventWidowWords(ir.subtitle))}]`
@@ -2993,6 +3063,7 @@ function emitPersonDossier(
   // so an adversarial 900-word opening paragraph can NEVER spill the opener grid onto Page 2!
   const blocks: BookIrNarrativeBlock[] = [...rawBlocks];
   let contFirstBlockIsSplitTail = false;
+  let splitBlockIndex: number | null = null;
   if (blocks[0]?.kind === 'paragraph') {
     const firstPt = estimateNarrativeBlockPt(blocks[0], mainColWidthPt, charsPerMainLine, lineHeightPt, true);
     const maxFirstPt = Math.max(84, safeOpenerBudgetPt - mainBannerPt - 12);
@@ -3003,6 +3074,7 @@ function emitPersonDossier(
       if (splitPair) {
         blocks.splice(0, 1, splitPair[0], splitPair[1]);
         contFirstBlockIsSplitTail = true;
+        splitBlockIndex = 0;
       }
     }
   }
@@ -3042,6 +3114,54 @@ function emitPersonDossier(
       isFirstParaDropCap
     );
     if (i > 0 && usedMainPt + bPt > safeOpenerBudgetPt) {
+      // Allow a long paragraph (especially right after a subheading) to start flowing on the opener
+      // when significant vertical space remains, avoiding a half-empty opener page.
+      const remPt = safeOpenerBudgetPt - usedMainPt;
+      if (blk.kind === 'paragraph' && remPt >= 60 && usedMainPt / safeOpenerBudgetPt < 0.85) {
+        const maxHeadLines = Math.max(4, Math.floor((remPt - 10) / lineHeightPt));
+        const maxHeadChars = Math.floor((maxHeadLines * charsPerMainLine) / 1.06) - 12;
+        const splitPair = splitParagraphBlockForBudget(blk, maxHeadChars);
+        if (splitPair) {
+          const [headBlk, tailBlk] = splitPair;
+          const headPt = estimateNarrativeBlockPt(
+            headBlk,
+            mainColWidthPt,
+            charsPerMainLine,
+            lineHeightPt,
+            isFirstParaDropCap
+          );
+          const minHeadChars = Math.max(140, Math.floor(charsPerMainLine * 3));
+          const hasLaterCompanion =
+            i < blocks.length - 1 ||
+            dossier.events.length > 0 ||
+            Boolean(dossier.stubContext) ||
+            rawContExhibits.length > 0 ||
+            promotedFromRail.length > 0 ||
+            [...mainExByBlock.keys()].some((k) => k >= i);
+          const minTailChars = hasLaterCompanion
+            ? Math.max(180, Math.floor(charsPerMainLine * 3.5))
+            : Math.max(520, Math.floor(charsPerMainLine * 9.5));
+          if (
+            usedMainPt + headPt <= safeOpenerBudgetPt - 6 &&
+            headBlk.plainText.length >= minHeadChars &&
+            tailBlk.plainText.length >= minTailChars
+          ) {
+            blocks.splice(i, 1, headBlk, tailBlk);
+            const shifted = new Map<number, Array<{ ex: BookIrInlineExhibit; rel: string }>>();
+            for (const [k, list] of mainExByBlock.entries()) {
+              shifted.set(k >= i ? k + 1 : k, list);
+            }
+            mainExByBlock.clear();
+            for (const [k, list] of shifted.entries()) {
+              mainExByBlock.set(k, list);
+            }
+            usedMainPt += headPt;
+            openerBlockSplit = i + 1;
+            contFirstBlockIsSplitTail = true;
+            splitBlockIndex = i;
+          }
+        }
+      }
       break;
     }
     usedMainPt += bPt;
@@ -3712,7 +3832,9 @@ function emitPersonDossier(
       );
       const exhibitsByRelIdx = new Map<number, Array<{ ex: BookIrInlineExhibit; rel: string }>>();
       for (const item of finalContExhibits) {
-        const rawAbs = item.ex.afterBlockIndex ?? openerBlockSplit;
+        const rawAbsBase = item.ex.afterBlockIndex ?? openerBlockSplit;
+        const rawAbs =
+          splitBlockIndex !== null && rawAbsBase >= splitBlockIndex ? rawAbsBase + 1 : rawAbsBase;
         let relIdx =
           continuationBlocks.length > 0
             ? Math.min(continuationBlocks.length - 1, Math.max(0, rawAbs - openerBlockSplit))
@@ -4735,6 +4857,67 @@ export function emitTypstVolumeFromIr(
   return sections.join('\n\n');
 }
 
+export interface VolumeDisplayTitleParts {
+  readonly mainTitle: string;
+  readonly volumeSubtitle: string | null;
+}
+
+export function resolveVolumeDisplayTitle(
+  ir: BookIntermediateRepresentation,
+  volume: BookIrVolume
+): VolumeDisplayTitleParts {
+  const irBase = ir.title.trim();
+  const volRaw = volume.volumeTitle.trim();
+  const isMultiOrContinuation = volume.totalVolumes > 1 || Boolean(volume.isContinuationVolume);
+
+  if (!isMultiOrContinuation) {
+    return {
+      mainTitle: volRaw || irBase,
+      volumeSubtitle: null,
+    };
+  }
+
+  const defaultVolumeSubtitle = (): string => {
+    const editionYear = ir.editionYear ?? ir.generatedAt.slice(0, 4);
+    return volume.isContinuationVolume
+      ? `Volume ${formatVolumeRoman(volume.volumeNumber)} (${editionYear} Continuation)`
+      : `Volume ${formatVolumeRoman(volume.volumeNumber)} of ${formatVolumeRoman(volume.totalVolumes)}`;
+  };
+
+  if (irBase.length > 0 && volRaw.startsWith(irBase)) {
+    const stripped = volRaw
+      .slice(irBase.length)
+      .trim()
+      .replace(/^[—–\-·:|\s]+/, '')
+      .trim();
+    return {
+      mainTitle: irBase,
+      volumeSubtitle: stripped.length > 0 ? stripped : defaultVolumeSubtitle(),
+    };
+  }
+
+  const customSplit = /^(Volume\s+[IVXLCDM\d]+(?:\s+of\s+[IVXLCDM\d]+)?)\s*[—–-]\s*(.+)$/i.exec(volRaw);
+  if (customSplit?.[1] && customSplit[2]) {
+    return {
+      mainTitle: irBase || customSplit[2].trim(),
+      volumeSubtitle: `${customSplit[1].trim()} · ${customSplit[2].trim()}`,
+    };
+  }
+
+  const genericSplit = /^(.+?)\s+[—–-]\s+(Volume\s+.+)$/i.exec(volRaw);
+  if (genericSplit?.[1] && genericSplit[2]) {
+    return {
+      mainTitle: genericSplit[1].trim(),
+      volumeSubtitle: genericSplit[2].trim(),
+    };
+  }
+
+  return {
+    mainTitle: volRaw || irBase,
+    volumeSubtitle: defaultVolumeSubtitle(),
+  };
+}
+
 function splitBalancedCoverTitleLines(title: string): readonly string[] {
   const clean = typographize(title.trim());
   if (clean.length <= 24) {
@@ -4747,6 +4930,9 @@ function splitBalancedCoverTitleLines(title: string): readonly string[] {
   let bestSplit = Math.ceil(words.length / 2);
   let bestDiff = Number.POSITIVE_INFINITY;
   for (let i = 1; i < words.length; i += 1) {
+    if (/^[—–\-·,:;]/.test(words[i] ?? '')) {
+      continue;
+    }
     const a = words.slice(0, i).join(' ');
     const b = words.slice(i).join(' ');
     const diff = Math.abs(a.length - b.length);
@@ -4785,8 +4971,10 @@ export function emitTypstCoverFromIr(
   const panelHeightIn = Number((dims.totalHeightIn - 2 * wrapIn).toFixed(4));
   const isCompactPanel = panelWidthIn <= 6.8;
 
-  const titleLines = splitBalancedCoverTitleLines(volume.volumeTitle);
+  const { mainTitle, volumeSubtitle } = resolveVolumeDisplayTitle(ir, volume);
+  const titleLines = splitBalancedCoverTitleLines(mainTitle);
   const titleLinesMarkup = titleLines.map((ln) => escapeTypst(ln)).join('\\ ');
+  const volumeSubtitleEsc = volumeSubtitle ? escapeTypst(typographize(volumeSubtitle)) : null;
   const spineTitleEsc = escapeTypst(typographize(volume.volumeTitle).toUpperCase());
   const rawCoverSubtitle = typographize(ir.subtitle).replace(/\s+(\S+)$/, '\u00A0$1');
   const subtitleEsc = escapeTypst(rawCoverSubtitle);
@@ -4878,7 +5066,11 @@ export function emitTypstCoverFromIr(
           block(width: ${panelWidthIn > 8.8 ? '6.6in' : '100%'})[
             #text(size: 8.2pt, tracking: 0.24em, fill: gold)[ABOUT THIS ARCHIVE]
             #v(9pt)
-            #par(justify: false, leading: 0.40em)[#text(size: ${isCompactPanel ? '13.5pt' : '15.5pt'}, style: "italic", fill: ivory)[${escapeTypst(typographize(volume.volumeTitle))}]]
+            #block[#set text(size: ${isCompactPanel ? '13.5pt' : '15.5pt'}, style: "italic", fill: ivory); #par(justify: false, leading: 0.56em)[${escapeTypst(typographize(mainTitle))}]]${
+              volumeSubtitleEsc
+                ? `\n            #v(4pt)\n            #text(size: ${isCompactPanel ? '8.8pt' : '9.6pt'}, style: "italic", tracking: 0.04em, fill: gold)[${volumeSubtitleEsc}]`
+                : ''
+            }
             #v(9pt)
             #line(length: 48pt, stroke: 0.75pt + gold)
             #v(11pt)
@@ -5003,7 +5195,11 @@ export function emitTypstCoverFromIr(
               )
             ],
             block(width: ${panelWidthIn > 8.8 ? '6.6in' : '100%'})[
-              #par(justify: false, leading: 0.36em)[#text(size: ${coverTitlePt}pt, weight: "regular", fill: ivory, tracking: 0.015em)[${titleLinesMarkup}]]
+              #block[#set text(size: ${coverTitlePt}pt, weight: "regular", fill: ivory, tracking: 0.015em); #par(justify: false, leading: 0.56em)[${titleLinesMarkup}]]${
+                volumeSubtitleEsc
+                  ? `\n              #v(${isCompactPanel ? '7pt' : '9pt'})\n              #text(size: ${isCompactPanel ? '11.2pt' : '13.2pt'}, style: "italic", tracking: 0.05em, fill: gold)[${volumeSubtitleEsc}]`
+                  : ''
+              }
               #v(12pt)
               #cover-diamond-rule()
               #v(12pt)

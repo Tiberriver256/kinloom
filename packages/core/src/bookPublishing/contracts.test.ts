@@ -233,7 +233,11 @@ describe('bookPublishing contracts & deterministic content hashing', () => {
       needsRebuild: true,
       reason: 'engine_updated',
     });
-    expect(BOOK_TYPST_ENGINE_VERSION).toBe('2.3.0');
+    expect(evaluateBookBackendChangeCheck({ ...baseCtx, publishedEngineVersion: '2.3.0' })).toMatchObject({
+      needsRebuild: true,
+      reason: 'engine_updated',
+    });
+    expect(BOOK_TYPST_ENGINE_VERSION).toBe('2.3.1');
     expect(BOOK_IR_SCHEMA_VERSION).toBe('2.1.0');
   });
 

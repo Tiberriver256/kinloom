@@ -5,6 +5,9 @@ import path from 'node:path';
 import {
   type ArchiveBundle,
   type ArchiveEvent,
+  BOOK_IR_SCHEMA_VERSION,
+  BOOK_TYPST_ENGINE_VERSION,
+  type BookIntermediateRepresentation,
   type BookIrVolume,
   compileArchive,
   type KinloomSiteConfig,
@@ -31,6 +34,7 @@ import { splitArchivalPlateCaption } from './bookBackMatter.js';
 import { parseImageBytesDimensions } from './bookDataModel.js';
 import { formatArchivalDate, renderMarkdownBlocksWithProofs } from './bookFormatting.js';
 import { compileBookIr } from './bookIrCompiler.js';
+import { emitEpubFromBookIr } from './epubFromIr.js';
 import { computeTrimLiveTextArea, normalizeBookPageCount } from './geometry.js';
 import {
   analyzeRenderedPdfLayout,
@@ -44,7 +48,12 @@ import {
 } from './layoutLinter.js';
 import { inspectPdfPrepress } from './pdfEngine.js';
 import { BOOK_TRIM_PRESET_IDS, type BookTrimPresetId } from './types.js';
-import { emitTypstVolumeFromIr, parseTypstPageMapEntries } from './typstEmitter.js';
+import {
+  emitTypstCoverFromIr,
+  emitTypstVolumeFromIr,
+  parseTypstPageMapEntries,
+  resolveVolumeDisplayTitle,
+} from './typstEmitter.js';
 
 const REPO_ROOT = path.resolve(import.meta.dirname, '../../../../..');
 const DEMO_ROOT = path.join(REPO_ROOT, 'examples/demo');
@@ -1160,6 +1169,130 @@ describe('Rendered-PDF Layout Linter Unit Contracts', () => {
     expect(sc.passed).toBe(false);
   });
 
+  it('separates multi-volume display titles cleanly without leading em-dash across print and EPUB', () => {
+    const baseIr = {
+      schemaVersion: BOOK_IR_SCHEMA_VERSION,
+      engineVersion: BOOK_TYPST_ENGINE_VERSION,
+      contentHash: 'sha256:0000000000000000000000000000000000000000000000000000000000000000',
+      title: 'Alder Family Archive',
+      subtitle: 'A Documented Genealogy of the Alder Line',
+      familyName: 'Alder',
+      edition: 'public',
+      editionYear: '2026',
+      generatedAt: GENERATED_AT_ISO,
+      privacyNotice: 'Public Archival Edition. Living individuals are omitted.',
+      stats: {
+        includedPeople: 0,
+        excludedLivingPeople: 0,
+        includedEvents: 0,
+        includedPlaces: 0,
+        includedSources: 0,
+        includedMedia: 0,
+        excludedLivingMedia: 0,
+      },
+      volumes: [],
+      gazetteer: [],
+      endnotes: [],
+    } as unknown as BookIntermediateRepresentation;
+
+    const mkVol = (overrides: Partial<BookIrVolume>): BookIrVolume =>
+      ({
+        volumeNumber: 1,
+        totalVolumes: 3,
+        volumeTitle: 'Alder Family Archive — Volume I of III',
+        yearSpan: '1828–1906',
+        personRangeLabel: 'William Mercer',
+        chapters: [],
+        photoPlates: [],
+        estimatedPages: 24,
+        personCount: 0,
+        ...overrides,
+      }) as BookIrVolume;
+
+    expect(resolveVolumeDisplayTitle(baseIr, mkVol({}))).toEqual({
+      mainTitle: 'Alder Family Archive',
+      volumeSubtitle: 'Volume I of III',
+    });
+    expect(
+      resolveVolumeDisplayTitle(baseIr, mkVol({ totalVolumes: 1, volumeTitle: 'Alder Family Archive' }))
+    ).toEqual({
+      mainTitle: 'Alder Family Archive',
+      volumeSubtitle: null,
+    });
+    expect(
+      resolveVolumeDisplayTitle(
+        baseIr,
+        mkVol({
+          volumeNumber: 4,
+          totalVolumes: 4,
+          isContinuationVolume: true,
+          volumeTitle: 'Alder Family Archive — Volume IV (2026 Continuation)',
+        })
+      )
+    ).toEqual({
+      mainTitle: 'Alder Family Archive',
+      volumeSubtitle: 'Volume IV (2026 Continuation)',
+    });
+    expect(
+      resolveVolumeDisplayTitle(
+        baseIr,
+        mkVol({ volumeNumber: 1, totalVolumes: 2, volumeTitle: 'Volume I — Colonial & Prairie Generations' })
+      )
+    ).toEqual({
+      mainTitle: 'Alder Family Archive',
+      volumeSubtitle: 'Volume I · Colonial & Prairie Generations',
+    });
+    expect(
+      resolveVolumeDisplayTitle(
+        baseIr,
+        mkVol({ volumeNumber: 2, totalVolumes: 3, volumeTitle: 'Alder Family Archive' })
+      )
+    ).toEqual({
+      mainTitle: 'Alder Family Archive',
+      volumeSubtitle: 'Volume II of III',
+    });
+    expect(
+      resolveVolumeDisplayTitle(
+        baseIr,
+        mkVol({ volumeNumber: 2, totalVolumes: 3, volumeTitle: 'Custom Chronicle — Volume II of III' })
+      )
+    ).toEqual({
+      mainTitle: 'Custom Chronicle',
+      volumeSubtitle: 'Volume II of III',
+    });
+    expect(
+      resolveVolumeDisplayTitle(
+        baseIr,
+        mkVol({
+          volumeNumber: 3,
+          totalVolumes: 3,
+          isContinuationVolume: true,
+          volumeTitle: 'Standalone Archive Title',
+        })
+      )
+    ).toEqual({
+      mainTitle: 'Standalone Archive Title',
+      volumeSubtitle: 'Volume III (2026 Continuation)',
+    });
+
+    const dashTitleCover = emitTypstCoverFromIr(
+      { ...baseIr, title: 'Alder Family Chronicle — Collected Papers' },
+      mkVol({ totalVolumes: 1, volumeTitle: 'Alder Family Chronicle — Collected Papers' }),
+      { trimPreset: 'quarto-8.5x11', actualPageCount: 24 }
+    );
+    expect(dashTitleCover).not.toMatch(/\\\s+[—–-]/);
+
+    const multiVolSliceIr: BookIntermediateRepresentation = {
+      ...baseIr,
+      volumes: [mkVol({})],
+    };
+    const epub = emitEpubFromBookIr(multiVolSliceIr);
+    const epubText = new TextDecoder().decode(epub.bytes);
+    expect(epubText).toContain('<h1>Alder Family Archive</h1>');
+    expect(epubText).toContain('<p class="volume-subtitle">Volume I of III</p>');
+    expect(epubText).not.toContain('<h1>Alder Family Archive — Volume I of III</h1>');
+  });
+
   it('converts Markdown inline backtick spans cleanly without leaking raw backticks into prose', () => {
     const blocks = renderMarkdownBlocksWithProofs(
       'Ledger entry marked `Serial No. U 295` at `901 Cedar Street`.'
@@ -1772,5 +1905,311 @@ describe.skipIf(!HAS_REAL_LAYOUT_TOOLCHAIN)(
         }
       }
     }, 180_000);
+
+    it('renders multi-volume title pages without leading em-dash or descender collision and balances subheading continuations across portrait and landscape', () => {
+      if (!TYPST_BIN) return;
+      const makeLongPara = (lead: string, sentences: number): string => {
+        const parts = [lead];
+        for (let i = 1; i <= sentences; i += 1) {
+          parts.push(
+            `County probate dockets and township tax rolls from District ${i} document steady parcel stewardship, annual grain harvests, and recorded quitclaim deeds filed at the courthouse during the autumn term of 18${60 + (i % 35)}.`
+          );
+        }
+        return parts.join(' ');
+      };
+
+      const shortP1 =
+        'William Mercer was born in 1828 in Pleasant Township, Wayne County, Ohio, where his parents cleared timberland along the creek valley and established a modest farmstead near the county road.';
+      const shortP2 =
+        'Following his marriage in 1851 to Clara Vance, the household expanded across two adjoining forty-acre parcels recorded on the township plat map and verified in decennial federal census schedules.';
+      const medHeading = 'AGRICULTURAL TENURE AND TOWNSHIP SERVICE IN WAYNE COUNTY (1852–1879)';
+      const medPara = makeLongPara(
+        'Across three decades in Pleasant Township, William Mercer maintained continuous title to the northwest quarter-section and served several terms as road supervisor and school district clerk.',
+        8
+      );
+      const longOpenerPara = makeLongPara(
+        'Clara Vance Mercer managed the homestead accounts and township correspondence after 1851, maintaining careful ledger entries across thirty harvests.',
+        14
+      );
+      const finalHeading = 'WIDOWHOOD IN PLEASANT TOWNSHIP AND THE MICHIGAN MIGRATION LINK (1880–1906)';
+      const finalPara = makeLongPara(
+        'During the final quarter-century of the household record, estate settlements, rural mail route directories, and county court ledgers traced the gradual westward relocation of adult children toward southern Michigan.',
+        9
+      );
+
+      const mkBlocks = (middlePara: string) => [
+        {
+          kind: 'paragraph' as const,
+          plainText: shortP1,
+          runs: [{ kind: 'text' as const, text: shortP1 }],
+          dropCap: true,
+        },
+        { kind: 'paragraph' as const, plainText: shortP2, runs: [{ kind: 'text' as const, text: shortP2 }] },
+        {
+          kind: 'heading' as const,
+          plainText: medHeading,
+          runs: [{ kind: 'text' as const, text: medHeading }],
+        },
+        {
+          kind: 'paragraph' as const,
+          plainText: middlePara,
+          runs: [{ kind: 'text' as const, text: middlePara }],
+        },
+        {
+          kind: 'heading' as const,
+          plainText: finalHeading,
+          runs: [{ kind: 'text' as const, text: finalHeading }],
+        },
+        {
+          kind: 'paragraph' as const,
+          plainText: finalPara,
+          runs: [{ kind: 'text' as const, text: finalPara }],
+        },
+      ];
+
+      const events = [
+        {
+          id: 'ev1',
+          dateLabel: '1828',
+          sortYear: 1828,
+          kind: 'Birth',
+          titleLabel: 'Birth in Pleasant Township',
+          placeLabel: 'Pleasant Township, Ohio',
+          confidence: 'confirmed' as const,
+          citationIndices: [1],
+        },
+        {
+          id: 'ev2',
+          dateLabel: '14 Oct 1851',
+          sortYear: 1851,
+          kind: 'Marriage',
+          titleLabel: 'Marriage to Clara Vance',
+          placeLabel: 'Wayne County, Ohio',
+          confidence: 'confirmed' as const,
+          citationIndices: [2],
+        },
+        {
+          id: 'ev3',
+          dateLabel: '1860',
+          sortYear: 1860,
+          kind: 'Census',
+          titleLabel: 'Federal Census Household Enumerated',
+          placeLabel: 'Pleasant Township, Ohio',
+          confidence: 'confirmed' as const,
+          citationIndices: [3],
+        },
+        {
+          id: 'ev4',
+          dateLabel: '1906',
+          sortYear: 1906,
+          kind: 'Death',
+          titleLabel: 'Estate Probate & Burial Register',
+          placeLabel: 'Pleasant Township, Ohio',
+          confidence: 'confirmed' as const,
+          citationIndices: [4],
+        },
+      ];
+
+      const blocksF3 = mkBlocks(medPara);
+      const blocksF4 = mkBlocks(longOpenerPara);
+
+      const buildSynthIr = (totalVolumes: number): BookIntermediateRepresentation => {
+        const volume: BookIrVolume = {
+          volumeNumber: 1,
+          totalVolumes,
+          volumeTitle: totalVolumes > 1 ? 'Alder Family Archive — Volume I of III' : 'Alder Family Archive',
+          yearSpan: '1828–1906',
+          personRangeLabel: 'William Mercer — Clara Vance Mercer',
+          registerRangeLabel: '#F-3 – #F-4',
+          chapters: [
+            {
+              id: 'ch-1',
+              number: 1,
+              romanNumeral: 'I',
+              title: 'Generation I · Frontier Founders',
+              subtitle: 'Pleasant Township and northern migration lines',
+              people: [
+                {
+                  id: 'p-mercer',
+                  displayName: 'William Mercer',
+                  sortName: 'Mercer, William',
+                  registerNumber: 'F-3',
+                  dossierNumber: 1,
+                  generationRoman: 'I',
+                  lifespan: '1828–1906',
+                  birthYear: 1828,
+                  deathYear: 1906,
+                  birthDateLabel: '1828',
+                  birthPlace: 'Pleasant Township, Wayne County, Ohio',
+                  deathDateLabel: '1906',
+                  deathPlace: 'Pleasant Township, Wayne County, Ohio',
+                  parentNames: ['Thomas Mercer', 'Hannah Reed'],
+                  spouseNames: ['Clara Vance (m. 1851)'],
+                  childNames: ['Arthur Mercer', 'Eleanor Mercer'],
+                  biographyParagraphs: blocksF3.map((b) =>
+                    b.kind === 'heading' ? `**${b.plainText}**` : b.plainText
+                  ),
+                  narrativeBlocks: blocksF3,
+                  events,
+                  media: [],
+                  citationIndices: [1, 2, 3, 4],
+                  estimatedLines: 90,
+                  entryKind: 'full_dossier',
+                },
+                {
+                  id: 'p-clara',
+                  displayName: 'Clara Vance Mercer',
+                  sortName: 'Mercer, Clara Vance',
+                  registerNumber: 'F-4',
+                  dossierNumber: 2,
+                  generationRoman: 'I',
+                  lifespan: '1831–1906',
+                  birthYear: 1831,
+                  deathYear: 1906,
+                  birthDateLabel: '1831',
+                  birthPlace: 'Pleasant Township, Wayne County, Ohio',
+                  deathDateLabel: '1906',
+                  deathPlace: 'Pleasant Township, Wayne County, Ohio',
+                  parentNames: ['Joseph Vance', 'Martha Cole'],
+                  spouseNames: ['William Mercer (m. 1851)'],
+                  childNames: ['Arthur Mercer', 'Eleanor Mercer'],
+                  biographyParagraphs: blocksF4.map((b) =>
+                    b.kind === 'heading' ? `**${b.plainText}**` : b.plainText
+                  ),
+                  narrativeBlocks: blocksF4,
+                  events,
+                  media: [],
+                  citationIndices: [1, 2, 3, 4],
+                  estimatedLines: 110,
+                  entryKind: 'full_dossier',
+                },
+              ],
+            },
+          ],
+          photoPlates: [],
+          galleryPlates: [],
+          indexEntries: [],
+          estimatedPages: 24,
+          personCount: 2,
+        };
+
+        return {
+          schemaVersion: BOOK_IR_SCHEMA_VERSION,
+          engineVersion: BOOK_TYPST_ENGINE_VERSION,
+          contentHash: 'sha256:0000000000000000000000000000000000000000000000000000000000000000',
+          title: 'Alder Family Archive',
+          subtitle: 'A Documented Genealogy and Archival Chronicle of the Alder and Mercer Families',
+          familyName: 'Alder',
+          edition: 'public',
+          editionLabel: 'Public Archival Edition',
+          editionYear: '2026',
+          compiledDateLabel: '2026-12-15',
+          generatedAt: GENERATED_AT_ISO,
+          privacyNotice: 'Public Archival Edition. Living individuals are omitted.',
+          stats: {
+            includedPeople: 2,
+            excludedLivingPeople: 0,
+            includedEvents: events.length * 2,
+            includedPlaces: 2,
+            includedSources: 4,
+            includedMedia: 0,
+            excludedLivingMedia: 0,
+          },
+          volumes: [volume],
+          gazetteer: [],
+          endnotes: [
+            { index: 1, sourceId: 'src-1', title: 'Wayne County Birth Register, Vol. A, p. 14.' },
+            { index: 2, sourceId: 'src-2', title: 'Wayne County Marriage Ledger, 1851, p. 88.' },
+            { index: 3, sourceId: 'src-3', title: 'U.S. Federal Census, Pleasant Township, Ohio, 1860.' },
+            { index: 4, sourceId: 'src-4', title: 'Wayne County Probate Docket 412, 1906.' },
+          ],
+        };
+      };
+
+      const multiIr = buildSynthIr(3);
+      const multiVol = multiIr.volumes[0]!;
+
+      for (const trimPreset of ['quarto-8.5x11', 'us-letter-landscape'] as const) {
+        const typSource = emitTypstVolumeFromIr(multiIr, multiVol, { trimPreset });
+        const coverTyp = emitTypstCoverFromIr(multiIr, multiVol, { trimPreset, actualPageCount: 24 });
+        expect(coverTyp).toContain('Volume I of III');
+
+        const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'kinloom-bugfix-repro-'));
+        try {
+          const typPath = path.join(tmpDir, 'book.typ');
+          const pdfPath = path.join(tmpDir, 'book.pdf');
+          const coverTypPath = path.join(tmpDir, 'cover.typ');
+          const coverPdfPath = path.join(tmpDir, 'cover.pdf');
+          fs.writeFileSync(typPath, typSource, 'utf8');
+          fs.writeFileSync(coverTypPath, coverTyp, 'utf8');
+          runTypstBoundedSync(TYPST_BIN, ['compile', '--root', tmpDir, typPath, pdfPath]);
+          runTypstBoundedSync(TYPST_BIN, ['compile', '--root', tmpDir, coverTypPath, coverPdfPath]);
+
+          const coverText = execFileSync('pdftotext', [coverPdfPath, '-'], {
+            encoding: 'utf8',
+            maxBuffer: 8 * 1024 * 1024,
+          });
+          expect(coverText).toContain('Alder Family Archive');
+          expect(coverText).toContain('Volume I of III');
+          expect(coverText).not.toMatch(/^\s*[—–-]\s*Volume/m);
+
+          const layoutProbes = queryTypstReport(
+            TYPST_BIN,
+            typPath,
+            tmpDir,
+            'query(<kinloom-layout-report>).first().value',
+            '<kinloom-layout-report>',
+            false
+          );
+          const bboxLayoutXml = execFileSync('pdftotext', ['-bbox-layout', pdfPath, '-'], {
+            encoding: 'utf8',
+            maxBuffer: 32 * 1024 * 1024,
+          });
+          const pages = parsePdftotextBboxLayout(bboxLayoutXml);
+
+          const titlePage = pages[2];
+          expect(titlePage).toBeDefined();
+          const titleLine = titlePage?.lines.find((l) => l.text.includes('Alder Family Archive'));
+          const volLine = titlePage?.lines.find((l) => l.text.includes('Volume I of III'));
+          expect(titleLine).toBeDefined();
+          expect(volLine).toBeDefined();
+          expect(titleLine?.text).not.toContain('Volume');
+          expect(volLine?.text.trim()).toBe('Volume I of III');
+          expect((volLine?.yMin ?? 0) - (titleLine?.yMax ?? 0)).toBeGreaterThanOrEqual(5);
+
+          const sc = analyzeRenderedPdfLayout({
+            bboxLayoutXml,
+            layoutProbes,
+            trimPreset,
+            expectedVolume: multiVol,
+          });
+          expect(
+            sc.errorCount,
+            `Layout errors on ${trimPreset}:\n${formatLayoutScorecardMarkdown(sc, trimPreset)}`
+          ).toBe(0);
+          expect(sc.openerSpills).toBe(0);
+          expect(sc.openerUnderfillWastes).toBe(0);
+          expect(sc.orphanedColumnHeadings).toBe(0);
+          expect(sc.columnImbalances).toBe(0);
+          expect(sc.titleLeadingPunctuation).toBe(0);
+          expect(sc.titleLineCollisions).toBe(0);
+          expect(sc.textConservationOk).toBe(true);
+        } finally {
+          fs.rmSync(tmpDir, { recursive: true, force: true });
+        }
+      }
+
+      const singleIr = buildSynthIr(1);
+      const singleVol = singleIr.volumes[0]!;
+      const singleTyp = emitTypstVolumeFromIr(singleIr, singleVol, { trimPreset: 'quarto-8.5x11' });
+      const singleSc = compileAndLintTypstVolume({
+        typSource: singleTyp,
+        trimPreset: 'quarto-8.5x11',
+        expectedVolume: singleVol,
+        stubImages: false,
+      });
+      expect(singleSc.passed).toBe(true);
+      expect(singleTyp).not.toContain('Volume I of');
+    }, 120_000);
   }
 );

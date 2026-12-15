@@ -1291,7 +1291,14 @@ export function analyzeRenderedPdfLayout(input: AnalyzeRenderedPdfLayoutInput): 
       const maxSpan = Math.max(leftSpan, rightSpan);
       const minSpan = Math.min(leftSpan, rightSpan);
       const tallerLines = leftSpan >= rightSpan ? leftProse.length : rightProse.length;
-      if (maxSpan >= 100 && tallerLines >= 8 && minSpan < maxSpan * 0.3) {
+      const ownerSpan = ownerId ? dossiers.find((d) => d.id === ownerId) : undefined;
+      const isSinglePageCont =
+        !ownerSpan ||
+        ownerSpan.proseStartPage === null ||
+        ownerSpan.proseEndPage === null ||
+        ownerSpan.proseStartPage === ownerSpan.proseEndPage;
+      const isBrokenSplit = leftSpan < rightSpan * 0.3 || (isSinglePageCont && rightSpan < leftSpan * 0.3);
+      if (maxSpan >= 100 && tallerLines >= 8 && isBrokenSplit) {
         violations.push({
           code: 'COLUMN_IMBALANCE',
           severity: 'error',

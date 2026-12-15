@@ -9,7 +9,7 @@ import {
   renderKinloomMarkPaths,
 } from '@kinloom/core';
 import { pluralize } from './bookFormatting.js';
-import { resolvePedigreeSvgTokens } from './typstEmitter.js';
+import { resolvePedigreeSvgTokens, resolveVolumeDisplayTitle } from './typstEmitter.js';
 
 export interface EpubResolvedMediaAsset {
   readonly bytes: Uint8Array;
@@ -656,15 +656,20 @@ export function emitEpubFromBookIr(
   }
 
   // 2. Title Page & Copyright / Edition Notice
+  const singleVolumeTitleParts =
+    ir.volumes.length === 1 && ir.volumes[0] ? resolveVolumeDisplayTitle(ir, ir.volumes[0]) : null;
+  const epubDisplayTitle = singleVolumeTitleParts?.mainTitle ?? ir.title;
+  const epubVolumeSubtitle = singleVolumeTitleParts?.volumeSubtitle ?? null;
   chapters.push({
     id: 'ch-title',
     href: 'title.xhtml',
     title: 'Title & Copyright Notice',
     xhtml: wrapXhtml(
-      ir.title,
+      epubDisplayTitle,
       `<section class="title-page">
   <p class="kicker">${escapeXml(ir.familyName.toUpperCase())} · ARCHIVAL MONOGRAPH</p>
-  <h1>${escapeXml(ir.title)}</h1>
+  <h1>${escapeXml(epubDisplayTitle)}</h1>
+  ${epubVolumeSubtitle ? `<p class="volume-subtitle">${escapeXml(epubVolumeSubtitle)}</p>` : ''}
   <p class="subtitle">${escapeXml(ir.subtitle)}</p>
   ${ir.dedication ? `<blockquote class="dedication"><p>${escapeXml(ir.dedication)}</p></blockquote>` : ''}
   <p class="press-brand"><img src="${escapeXml(crestHref)}" alt="" class="crest-icon"/> <strong>Kinloom Archival Press</strong> · ${escapeXml(editionDisplay)} · ${escapeXml(editionYear)}</p>
@@ -1664,6 +1669,7 @@ h3.idx-letter{font-size:1.02em;font-weight:bold;border-bottom:1px solid #d4c8b4;
 p.bio-opening::first-letter{float:left;font-size:2.65em;line-height:0.84;padding-right:0.12em;padding-top:0.04em;color:#1b2a4a;}
 p.bio-opening::after{content:"";display:block;clear:left;}
 .kicker{color:#7a5c30;font-size:0.78em;letter-spacing:0.18em;text-transform:uppercase;}
+.volume-subtitle{color:#7a5c30;font-style:italic;font-size:1.05em;letter-spacing:0.04em;margin:0.35em 0 0.65em;}
 .subtitle,.section-sub,.lifespan{color:#5c5549;font-style:italic;margin-top:-0.25em;}
 .copyright-leaf,.vital-box,.chapter-roster{background:#f3efe6;color:#1a1d23;padding:0.85em 1.1em;border:1px solid #c8c1b4;font-size:0.9em;list-style:none;margin:1em 0;}
 .lineage-callout{background:#f3efe6;color:#1a1d23;border-left:3px solid #b08d57;padding:0.65em 0.9em;margin:0.85em 0;font-size:0.9em;}
@@ -1695,7 +1701,7 @@ th,td{border-bottom:1px solid #e5dec9;padding:0.32em 0.4em;text-align:left;verti
 .endnotes-list li,.gazetteer-list li,.stub-sources li{margin-bottom:0.55em;}
 .index-list{list-style:none;padding-left:0;}
 .index-list li{padding-left:1.2em;text-indent:-1.2em;margin-bottom:0.25em;}
-@media (prefers-color-scheme:dark){h1,h2,h3,p.bio-opening::first-letter{color:#e6cc96;}h1,h3.idx-letter{border-bottom-color:#3a4356;}a,a:link,a:visited,a.ext-url,a.fig-callout{color:#e2be78;}.kicker{color:#dfc084;}.subtitle,.section-sub,.lifespan,.bio-quote,.fig-callout,.idx-mentions,figcaption{color:#cbc3b4;}.copyright-leaf,.vital-box,.chapter-roster,.lineage-callout,figure{background:#1d2330;color:#ebe6dc;border-color:#3a4356;}.lineage-kicker{color:#dfc084;}.lineage-descent{color:#cbc3b4;}.living-ledger li{border-bottom-color:#2e3646;}.atlas-stop{border:1px solid #6b768e;}.badge-confirmed{background:#1c332b;color:#bfe3d4;border-bottom-color:#4fa385;}.badge-inferred{background:#362b18;color:#f0d7a8;border-bottom-color:#c89845;}.badge-possible{background:#382019;color:#f2c4b6;border-bottom-color:#c46d50;}th,td{border-bottom-color:#2e3646;}}`;
+@media (prefers-color-scheme:dark){h1,h2,h3,p.bio-opening::first-letter{color:#e6cc96;}h1,h3.idx-letter{border-bottom-color:#3a4356;}a,a:link,a:visited,a.ext-url,a.fig-callout{color:#e2be78;}.kicker,.volume-subtitle{color:#dfc084;}.subtitle,.section-sub,.lifespan,.bio-quote,.fig-callout,.idx-mentions,figcaption{color:#cbc3b4;}.copyright-leaf,.vital-box,.chapter-roster,.lineage-callout,figure{background:#1d2330;color:#ebe6dc;border-color:#3a4356;}.lineage-kicker{color:#dfc084;}.lineage-descent{color:#cbc3b4;}.living-ledger li{border-bottom-color:#2e3646;}.atlas-stop{border:1px solid #6b768e;}.badge-confirmed{background:#1c332b;color:#bfe3d4;border-bottom-color:#4fa385;}.badge-inferred{background:#362b18;color:#f0d7a8;border-bottom-color:#c89845;}.badge-possible{background:#382019;color:#f2c4b6;border-bottom-color:#c46d50;}th,td{border-bottom-color:#2e3646;}}`;
 
   const entries: ZipEntry[] = [
     { name: 'mimetype', data: UTF8_ENCODER.encode('application/epub+zip'), storeOnly: true },

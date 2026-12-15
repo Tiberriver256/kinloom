@@ -805,7 +805,7 @@ describe('kinloom book publish (Unified Single-IR -> Typst + EPUB CI publisher)'
             edition: 'private',
             currentContentHash: 'sha256:privhash001',
             publishedContentHash: null,
-            engineVersion: '2.3.0',
+            engineVersion: '2.3.1',
           }),
           { status: 200, headers: { 'content-type': 'application/json' } }
         );
@@ -942,7 +942,7 @@ describe('kinloom book publish (Unified Single-IR -> Typst + EPUB CI publisher)'
               edition: 'public',
               currentContentHash: 'sha256:pubhash001',
               publishedContentHash: null,
-              engineVersion: '2.3.0',
+              engineVersion: '2.3.1',
             }),
             { status: 200, headers: { 'content-type': 'application/json' } }
           )
@@ -979,7 +979,7 @@ describe('kinloom book publish (Unified Single-IR -> Typst + EPUB CI publisher)'
               reason: 'never_published',
               currentContentHash: 'sha256:privhash002',
               publishedContentHash: null,
-              engineVersion: '2.3.0',
+              engineVersion: '2.3.1',
             }),
             { status: 200, headers: { 'content-type': 'application/json' } }
           );
@@ -1019,7 +1019,7 @@ describe('kinloom book publish (Unified Single-IR -> Typst + EPUB CI publisher)'
               reason: 'never_published',
               currentContentHash: 'sha256:pubhash002',
               publishedContentHash: null,
-              engineVersion: '2.3.0',
+              engineVersion: '2.3.1',
             }),
             { status: 200, headers: { 'content-type': 'application/json' } }
           );
