@@ -1448,12 +1448,24 @@ describe('portable /privacy, /og/*.png, and HTML head rewriting on createKinloom
     expect(inviteRes.status).toBe(201);
     const inviteJson = (await inviteRes.json()) as { invite: { token: string }; share_url: string };
 
-    for (const headers of [{ 'user-agent': 'WhatsApp/2.23.20 A' }, { accept: 'text/html' }] as const) {
+    const androidGenericUa = 'Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36';
+    for (const headers of [
+      { 'user-agent': 'WhatsApp/2.23.20 A' },
+      { accept: 'text/html' },
+      { accept: '*/*', 'user-agent': androidGenericUa },
+      { 'user-agent': androidGenericUa },
+      { accept: 'application/json, */*', 'user-agent': androidGenericUa },
+      { accept: 'text/html, application/json' },
+    ] as const) {
       const unfurlRes = await server.fetch(new Request(inviteJson.share_url, { headers }));
       expect(unfurlRes.status).toBe(200);
+      expect(unfurlRes.headers.get('content-type')).toContain('text/html');
       expect(unfurlRes.headers.get('set-cookie')).toBeNull();
       const unfurlHtml = await unfurlRes.text();
       expect(unfurlHtml).toContain('Arthur Alder (1842–1918) | Alder Family Archive');
+      expect(unfurlHtml).toContain(
+        '<meta property="og:title" content="Arthur Alder (1842–1918) | Alder Family Archive" />'
+      );
       expect(unfurlHtml).not.toContain(inviteJson.invite.token);
       const guestOgImg = unfurlHtml.match(/<meta property="og:image" content="([^"]+)"/)?.[1];
       expect(guestOgImg).toBe(`${origin}/og/person/${deceased.id}.png?og=${arthurKey}`);
@@ -1463,18 +1475,61 @@ describe('portable /privacy, /og/*.png, and HTML head rewriting on createKinloom
     }
     expect((await ports.repository.getInvite(inviteJson.invite.token))?.uses).toBe(0);
 
-    // Active guest pass pointing to a living person falls back strictly to generic invite preview
-    const livingGuestHtml = await (
-      await server.fetch(
+    // Explicit Accept: application/json on /invite/:token?next=... still returns JSON without consuming uses
+    const inviteJsonRes = await server.fetch(
+      new Request(inviteJson.share_url, {
+        headers: { accept: 'application/json' },
+      })
+    );
+    expect(inviteJsonRes.status).toBe(200);
+    expect(inviteJsonRes.headers.get('content-type')).toContain('application/json');
+    expect(inviteJsonRes.headers.get('set-cookie')).toBeNull();
+    expect(await inviteJsonRes.json()).toMatchObject({
+      status: 'active',
+      next: `/person/${deceased.slug}`,
+    });
+    expect((await ports.repository.getInvite(inviteJson.invite.token))?.uses).toBe(0);
+
+    // Mobile messaging unfurlers hitting /api/auth/invite/:token redemption route must never redeem or set cookies
+    for (const botUa of [
+      'Mozilla/5.0 (compatible; Google-PageRenderer)',
+      'Google-Read-Aloud',
+      'AndroidMessages/2026.1',
+    ]) {
+      const redeemBotRes = await server.fetch(
+        new Request(
+          `${origin}/api/auth/invite/${inviteJson.invite.token}?next=${encodeURIComponent(`/person/${deceased.slug}`)}`,
+          { headers: { 'user-agent': botUa, accept: '*/*' } }
+        )
+      );
+      expect(redeemBotRes.status).toBe(200);
+      expect(redeemBotRes.headers.get('content-type')).toContain('text/html');
+      expect(redeemBotRes.headers.get('set-cookie')).toBeNull();
+    }
+    expect((await ports.repository.getInvite(inviteJson.invite.token))?.uses).toBe(0);
+
+    // Active guest pass pointing to a living person falls back strictly to generic archive invite preview (both bots and Accept: */*)
+    for (const headers of [
+      { 'user-agent': 'WhatsApp/2.23.20 A' },
+      { accept: '*/*', 'user-agent': androidGenericUa },
+    ] as const) {
+      const livingGuestRes = await server.fetch(
         new Request(
           `${origin}/invite/${inviteJson.invite.token}?next=${encodeURIComponent(`/person/${living.slug}`)}`,
-          { headers: { 'user-agent': 'WhatsApp/2.23.20 A' } }
+          { headers }
         )
-      )
-    ).text();
-    expect(livingGuestHtml).toContain('You&#39;re invited to Alder Family Archive');
-    expect(livingGuestHtml).not.toContain('Jordan');
-    expect(livingGuestHtml).not.toContain('1990');
+      );
+      expect(livingGuestRes.status).toBe(200);
+      expect(livingGuestRes.headers.get('content-type')).toContain('text/html');
+      expect(livingGuestRes.headers.get('set-cookie')).toBeNull();
+      const livingGuestHtml = await livingGuestRes.text();
+      expect(livingGuestHtml).toContain('You&#39;re invited to Alder Family Archive');
+      expect(livingGuestHtml).toContain(`property="og:image" content="${origin}/og/site.png"`);
+      expect(livingGuestHtml).not.toContain('Jordan');
+      expect(livingGuestHtml).not.toContain('1990');
+      expect(livingGuestHtml).not.toContain(inviteJson.invite.token);
+    }
+    expect((await ports.repository.getInvite(inviteJson.invite.token))?.uses).toBe(0);
 
     // Revoked guest pass pointing to deceased person falls back strictly to generic invite preview
     await ports.repository.revokeInvite(inviteJson.invite.token, ports.clock.nowIso());

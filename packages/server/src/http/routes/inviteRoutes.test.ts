@@ -146,8 +146,13 @@ describe('Deep-link invites & personal family sharing (#129)', () => {
     expect(daveLandingRes.headers.get('x-robots-tag')).toBe('noindex, nofollow');
     expect((await ports.repository.getInvite(firstJson.invite.token))?.uses).toBe(0);
 
-    // Non-browser GET /invite/:token returns read-only preview JSON without setting a guest cookie
-    const daveJsonPreview = await server.fetch(new Request(firstJson.share_url, { method: 'GET' }));
+    // Explicit JSON GET /invite/:token returns read-only preview JSON without setting a guest cookie
+    const daveJsonPreview = await server.fetch(
+      new Request(firstJson.share_url, {
+        method: 'GET',
+        headers: { accept: 'application/json' },
+      })
+    );
     expect(daveJsonPreview.status).toBe(200);
     expect(daveJsonPreview.headers.get('set-cookie')).toBeNull();
     expect(await daveJsonPreview.json()).toMatchObject({

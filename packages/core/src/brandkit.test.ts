@@ -946,8 +946,24 @@ describe('brandkit core primitives', () => {
     });
     expect(overflowAll).toContain('font-size="42"');
     expect(overflowAll).toContain('font-size="27"');
-    expect(overflowAll).toContain('font-size="14"');
+    expect(overflowAll).toContain('font-size="18"');
     expect(overflowAll).toContain('…');
+
+    const legibleMobileCard = renderOgCardSvg({
+      kicker: 'ALDER FAMILY ARCHIVE',
+      title: 'Arthur Alder',
+      subtitle: '1842–1918',
+      metadataLine: 'TOWN & SETTLEMENT',
+    });
+    expect(legibleMobileCard).toContain('font-size="28"');
+    expect(legibleMobileCard).toContain('font-size="22"');
+
+    const longKickerCard = renderOgCardSvg({
+      kicker: 'ALDER FAMILY ARCHIVE · KINSHIP FINDER',
+      title: 'Kinship Finder',
+      subtitle: 'Trace relationships',
+    });
+    expect(longKickerCard).toContain('font-size="20"');
 
     // 6. Single oversized word after a normal word on a non-final line vs final line
     const mixedMega = renderOgCardSvg({

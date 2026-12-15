@@ -93,10 +93,15 @@ function resolveHttpErrorStatus(error: unknown, fallbackStatus: number): number 
 }
 
 const LINK_PREVIEW_BOT_UA_RE =
-  /facebookexternalhit|applebot|whatsapp|slackbot|discordbot|twitterbot|linkedinbot|telegrambot/i;
+  /facebookexternalhit|applebot|whatsapp|slackbot|discordbot|twitterbot|linkedinbot|telegrambot|google-pagerenderer|google-read-aloud|messages/i;
 
 function isLinkPreviewBot(userAgent: string | null): boolean {
   return Boolean(userAgent && LINK_PREVIEW_BOT_UA_RE.test(userAgent));
+}
+
+function prefersExplicitJson(request: Request): boolean {
+  const accept = request.headers.get('accept')?.toLowerCase() ?? '';
+  return accept.includes('application/json') && !accept.includes('text/html') && !accept.includes('*/*');
 }
 
 function escapeHtmlAttr(value: string): string {
@@ -632,8 +637,10 @@ export function createAuthRouteHandler(deps: AuthRouteHandlerDeps): HttpRouteHan
       }
 
       // Issue #133: /invite/:token lands unauthenticated visitors on the Sign-In gate without auto-starting a guest session.
+      // Serve HTML by default (including Accept: */* and empty Accept for mobile unfurlers like Google Messages);
+      // return JSON only when the caller explicitly requests application/json.
       if (isLandingPageRoute) {
-        if (isBrowserNavigation(request)) {
+        if (!prefersExplicitJson(request)) {
           const baseRes = assetHandler
             ? await assetHandler.fetch(request)
             : new Response(

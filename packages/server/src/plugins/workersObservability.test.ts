@@ -439,8 +439,12 @@ describe('Workers Observability plugin and lifecycle seam', () => {
       );
       expect(magicVerifyRes.status).toBe(400);
 
-      // 404 on invite redemption with secret token in path.
-      const inviteRes = await server.fetch(new Request(`${ORIGIN}/invite/inv_secret_token_555`));
+      // 404 on invite JSON status lookup with secret token in path.
+      const inviteRes = await server.fetch(
+        new Request(`${ORIGIN}/invite/inv_secret_token_555`, {
+          headers: { accept: 'application/json' },
+        })
+      );
       expect(inviteRes.status).toBe(404);
 
       // 404 on living-person slug path.

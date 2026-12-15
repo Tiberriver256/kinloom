@@ -597,41 +597,53 @@ export async function resolveRouteHeadTagsBlock(params: {
 
   const segments = cleanPath.split('/').filter(Boolean);
   if (segments.length === 2 && segments[0] === 'invite' && segments[1]) {
-    if (!sessionSecret || !previewInvite) {
-      return null;
+    if (sessionSecret && previewInvite) {
+      const inviteToken = safeDecodeSegment(segments[1]);
+      const preview = await previewInvite(inviteToken);
+      if (preview.status === 'active') {
+        const safeNext = sanitizeNextPath(url.searchParams.get('next'));
+        const nextPathname = new URL(safeNext, 'https://kinloom.local').pathname;
+        const resolved = await resolveOgPreviewTargetForPath({
+          pathname: nextPathname,
+          entityStore,
+          siteConfig,
+          clock,
+        });
+        if (resolved.status === 'eligible') {
+          const metadata = resolveRouteOgMetadata({
+            siteConfig,
+            route: resolved.target,
+            person: resolved.person ?? null,
+            place: resolved.place ?? null,
+            ...(refYear !== undefined ? { referenceYear: refYear } : {}),
+          });
+          if (!metadata.redacted) {
+            const ogKey = await signOgPreviewKey(resolved.target, sessionSecret);
+            return renderRouteOgHeadTags({
+              metadata,
+              siteName: spec.siteName,
+              canonicalUrl: appendOgPreviewKeyToUrl(`${canonicalOrigin}${nextPathname}`, ogKey),
+              absoluteImageUrl: buildAuthorizedOgImageUrl(canonicalOrigin, metadata.imagePath, ogKey),
+            });
+          }
+        }
+      }
     }
-    const inviteToken = safeDecodeSegment(segments[1]);
-    const preview = await previewInvite(inviteToken);
-    if (preview.status !== 'active') {
-      return null;
-    }
-    const safeNext = sanitizeNextPath(url.searchParams.get('next'));
-    const nextPathname = new URL(safeNext, 'https://kinloom.local').pathname;
-    const resolved = await resolveOgPreviewTargetForPath({
-      pathname: nextPathname,
-      entityStore,
+    const genericSiteMeta = resolveRouteOgMetadata({
       siteConfig,
-      clock,
+      route: { kind: 'site' },
     });
-    if (resolved.status !== 'eligible') {
-      return null;
-    }
-    const metadata = resolveRouteOgMetadata({
-      siteConfig,
-      route: resolved.target,
-      person: resolved.person ?? null,
-      place: resolved.place ?? null,
-      ...(refYear !== undefined ? { referenceYear: refYear } : {}),
-    });
-    if (metadata.redacted) {
-      return null;
-    }
-    const ogKey = await signOgPreviewKey(resolved.target, sessionSecret);
+    const inviteSiteName = siteConfig.site.title.trim() || 'Family Archive';
     return renderRouteOgHeadTags({
-      metadata,
+      metadata: {
+        ...genericSiteMeta,
+        title: `You're invited to ${inviteSiteName}`,
+        description: 'Open our private family archive as a guest in one tap — no account or password needed.',
+      },
       siteName: spec.siteName,
-      canonicalUrl: appendOgPreviewKeyToUrl(`${canonicalOrigin}${nextPathname}`, ogKey),
-      absoluteImageUrl: buildAuthorizedOgImageUrl(canonicalOrigin, metadata.imagePath, ogKey),
+      canonicalUrl: buildCanonicalRouteUrl(canonicalOrigin, '/'),
+      absoluteImageUrl: toAbsoluteOriginUrl(canonicalOrigin, genericSiteMeta.imagePath),
+      jsonLd: null,
     });
   }
   if (cleanPath.startsWith('/invite/')) {

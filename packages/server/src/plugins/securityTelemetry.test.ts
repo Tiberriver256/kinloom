@@ -405,7 +405,7 @@ describe('Security and abuse telemetry module (Issue #31)', () => {
     // 4. auth.invite.invalid (revoked invite link + revoked invite session cookie)
     const inviteRes = await server.fetch(
       new Request(`${ORIGIN}/invite/${secretInviteToken}`, {
-        headers: { 'cf-ray': 'inv12345678901ab-ORD' },
+        headers: { 'cf-ray': 'inv12345678901ab-ORD', accept: 'application/json' },
       })
     );
     expect(inviteRes.status).toBe(404);

@@ -746,10 +746,10 @@ function fitKickerLayout(kicker: string): {
 } {
   const upper = (kicker.trim() || 'FAMILY ARCHIVE').toUpperCase();
   const tiers: ReadonlyArray<{ readonly fontSize: number; readonly letterSpacing: number }> = [
-    { fontSize: 20, letterSpacing: 2.0 },
-    { fontSize: 18, letterSpacing: 1.6 },
-    { fontSize: 16, letterSpacing: 1.3 },
-    { fontSize: 14, letterSpacing: 1.0 },
+    { fontSize: 28, letterSpacing: 2.2 },
+    { fontSize: 24, letterSpacing: 1.9 },
+    { fontSize: 20, letterSpacing: 1.6 },
+    { fontSize: 18, letterSpacing: 1.4 },
   ];
 
   for (const tier of tiers) {
@@ -758,7 +758,7 @@ function fitKickerLayout(kicker: string): {
     }
   }
 
-  const smallest = tiers[tiers.length - 1] ?? { fontSize: 14, letterSpacing: 1.0 };
+  const smallest = tiers[tiers.length - 1] ?? { fontSize: 18, letterSpacing: 1.4 };
   const wrapped = wrapTextByWidth(
     upper,
     OG_KICKER_MAX_WIDTH,
@@ -783,16 +783,16 @@ function fitMetadataLine(metadataLine: string): {
     return null;
   }
   const tiers: ReadonlyArray<{ readonly fontSize: number; readonly letterSpacing: number }> = [
-    { fontSize: 18, letterSpacing: 1.5 },
-    { fontSize: 16, letterSpacing: 1.2 },
-    { fontSize: 14, letterSpacing: 1.0 },
+    { fontSize: 22, letterSpacing: 1.8 },
+    { fontSize: 20, letterSpacing: 1.6 },
+    { fontSize: 18, letterSpacing: 1.4 },
   ];
   for (const tier of tiers) {
     if (estimateTextWidthPx(upper, tier.fontSize, 'mono', tier.letterSpacing) <= OG_TEXT_MAX_WIDTH) {
       return { text: upper, ...tier };
     }
   }
-  const smallest = tiers[tiers.length - 1] ?? { fontSize: 14, letterSpacing: 1.0 };
+  const smallest = tiers[tiers.length - 1] ?? { fontSize: 18, letterSpacing: 1.4 };
   const wrapped = wrapTextByWidth(
     upper,
     OG_TEXT_MAX_WIDTH,
@@ -854,7 +854,7 @@ export function renderOgCardSvg(options: {
     subtitleLayout.lines.length > 0 ? 22 + Math.round(subtitleLayout.fontSize * 0.78) : 0;
   const subtitleSpan =
     subtitleLayout.lines.length > 1 ? (subtitleLayout.lines.length - 1) * subtitleLayout.lineHeight : 0;
-  const gapToMeta = metaLayout ? 40 : 0;
+  const gapToMeta = metaLayout ? 44 : 0;
   const totalBlockHeight = titleSpan + gapTitleToRule + gapRuleToSubtitle + subtitleSpan + gapToMeta;
 
   const zoneTop = 182;
@@ -887,10 +887,12 @@ export function renderOgCardSvg(options: {
     subtitleLayout.lines.length > 0
       ? subtitleY + (subtitleLayout.lines.length - 1) * subtitleLayout.lineHeight
       : ruleY;
-  const metaY = Math.min(lastSubtitleBaseline + 42, 544);
+  const metaY = Math.min(lastSubtitleBaseline + 44, 544);
   const metaSvg = metaLayout
     ? `<text x="${OG_LEFT_X}" y="${metaY}" fill="${subtitleColor}" font-family="${monoFont}" font-size="${metaLayout.fontSize}" font-weight="600" letter-spacing="${metaLayout.letterSpacing}">${escapeXml(metaLayout.text)}</text>`
     : '';
+
+  const kickerBaselineY = Math.round(124 + kickerLayout.fontSize * 0.35);
 
   const footerCreditSvg = options.footerCredit?.trim()
     ? `<text x="1146" y="576" text-anchor="end" fill="${subtitleColor}" opacity="0.58" font-family="${monoFont}" font-size="13" letter-spacing="1.4">${escapeXml(options.footerCredit.trim().toUpperCase())}</text>`
@@ -940,7 +942,7 @@ ${rightPanelDefs}
   <g transform="translate(80, 90) scale(2.8)">
     ${markContent}
   </g>
-  <text x="${OG_KICKER_X}" y="131" fill="${accent}" font-family="${monoFont}" font-size="${kickerLayout.fontSize}" font-weight="600" letter-spacing="${kickerLayout.letterSpacing}">${escapeXml(kickerLayout.text)}</text>
+  <text x="${OG_KICKER_X}" y="${kickerBaselineY}" fill="${accent}" font-family="${monoFont}" font-size="${kickerLayout.fontSize}" font-weight="600" letter-spacing="${kickerLayout.letterSpacing}">${escapeXml(kickerLayout.text)}</text>
   ${titleSvg}
   <line x1="${OG_LEFT_X}" y1="${ruleY}" x2="752" y2="${ruleY}" stroke="${accent}" stroke-width="3.5"/>
   ${subtitleSvg}
