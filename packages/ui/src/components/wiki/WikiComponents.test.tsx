@@ -943,7 +943,8 @@ describe('Wiki UI components and tree display polish helpers', () => {
     await act(async () => {
       await new Promise((r) => setTimeout(r, 20));
     });
-    expect(withoutGoogle.container.textContent).toContain('Email Magic Link');
+    expect(withoutGoogle.container.textContent).toContain('Send sign-in link');
+    expect(withoutGoogle.container.textContent).not.toContain('Email Magic Link');
     expect(withoutGoogle.container.textContent).not.toContain('Continue with Google');
     withoutGoogle.unmount();
 
@@ -955,7 +956,8 @@ describe('Wiki UI components and tree display polish helpers', () => {
     await act(async () => {
       await new Promise((r) => setTimeout(r, 20));
     });
-    expect(withGoogle.container.textContent).toContain('Email Magic Link');
+    expect(withGoogle.container.textContent).toContain('Send sign-in link');
+    expect(withGoogle.container.textContent).not.toContain('Email Magic Link');
     expect(withGoogle.container.textContent).toContain('Continue with Google');
     withGoogle.unmount();
   });

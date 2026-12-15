@@ -111,4 +111,55 @@ describe('semantic geometry tokens & CSS module hygiene (#100)', () => {
       expect(css, `Expected ${relPath} to consume var(--radius-control)`).toContain('var(--radius-control)');
     }
   });
+
+  it('enforces var(--control-height-min-pointer) across desktop pointer controls without inflating dock height or breaking chip baselines', () => {
+    const controlsCss = readFileSync(join(REPO_ROOT, 'packages/ui/src/styles/Controls.module.css'), 'utf8');
+    const personCss = readFileSync(join(REPO_ROOT, 'packages/ui/src/pages/PersonPage.module.css'), 'utf8');
+    const dockCss = readFileSync(
+      join(REPO_ROOT, 'packages/ui/src/plugins/narrativeAudioPlugin.module.css'),
+      'utf8'
+    );
+    const primitivesCss = readFileSync(
+      join(REPO_ROOT, 'packages/ui/src/components/ArchivalPrimitives.module.css'),
+      'utf8'
+    );
+
+    const controlsBeforeMobile = controlsCss.split('@media (max-width: 768px)')[0] ?? '';
+    expect(controlsBeforeMobile).toMatch(
+      /\.pill-btn,\s*:global\(\.ink-link-btn\),[\s\S]*?:global\(\.pronunciation-variant-btn\)[\s\S]*?\{[^}]*min-height:\s*var\(--control-height-min-pointer\);/
+    );
+    expect(controlsBeforeMobile).toMatch(
+      /:global\(\.person-family-chip\)\s*\{[^}]*min-height:\s*var\(--control-height-min-pointer\);[^}]*align-items:\s*baseline;/
+    );
+
+    expect(personCss).toMatch(
+      /\.person-family-disclosure-toggle\s*\{[^}]*min-height:\s*var\(--control-height-min-pointer\);/
+    );
+    expect(personCss).toMatch(
+      /\.person-family-chip\s*\{[^}]*align-items:\s*baseline;[^}]*min-height:\s*var\(--control-height-min-pointer\);/
+    );
+    expect(personCss).not.toMatch(
+      /\.person-family-disclosure-panel\s+\.person-family-chip\s*\{[^}]*padding:\s*0;/
+    );
+
+    const dockBeforeMobile = dockCss.split('@media (max-width: 768px)')[0] ?? '';
+    expect(dockBeforeMobile).toMatch(/\.narrative-audio-dock-progress-wrap\s*\{[^}]*height:\s*4px;/);
+    expect(dockBeforeMobile).not.toMatch(
+      /\.narrative-audio-dock-progress-wrap\s*\{[^}]*min-height:\s*var\(--control-height-min-pointer\);/
+    );
+    expect(dockBeforeMobile).toMatch(
+      /\.narrative-audio-dock-progress-wrap::before\s*\{[^}]*top:\s*calc\(4px - var\(--control-height-min-pointer\)\);[^}]*bottom:\s*0;/
+    );
+    expect(dockBeforeMobile).toMatch(
+      /\.narrative-audio-dock-progress-wrap \.narrative-audio-scrub-input\s*\{[^}]*height:\s*var\(--control-height-min-pointer\);/
+    );
+    expect(dockBeforeMobile).toMatch(
+      /\.narrative-audio-dock-link\s*\{[^}]*display:\s*inline-flex;[^}]*align-items:\s*center;[^}]*min-height:\s*var\(--control-height-min-pointer\);[^}]*vertical-align:\s*baseline;/
+    );
+
+    expect(primitivesCss).toMatch(
+      /\.archival-tag-remove\s*\{[^}]*min-inline-size:\s*var\(--control-height-min-pointer\);[^}]*min-block-size:\s*var\(--control-height-min-pointer\);/
+    );
+    expect(primitivesCss).not.toMatch(/\.archival-tag-remove\s*\{[^}]*\b20px\b/);
+  });
 });

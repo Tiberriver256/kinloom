@@ -259,7 +259,7 @@ export class CalendarService {
 
     const headRevisionId = await this.repository.getHeadRevisionId();
     const catsKey = [...categories].toSorted().join('.');
-    const etag = `W/"cal-r${headRevisionId}-${this.mode}-${catsKey}-${referenceYear}"`;
+    const etag = `W/"cal-v2-r${headRevisionId}-${this.mode}-${catsKey}-${referenceYear}"`;
     const isPrivateCache = this.mode === 'private' || isAuthenticatedUser;
 
     if (matchesIfNoneMatch(params.ifNoneMatch, etag)) {

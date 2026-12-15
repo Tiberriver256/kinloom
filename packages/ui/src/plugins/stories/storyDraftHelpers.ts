@@ -5,6 +5,11 @@ import type {
   SpecialtyStory,
   StoryWordTimestamp,
 } from '@kinloom/core';
+import {
+  type FieldErrorMap,
+  getFirstFieldError,
+  type MutableFieldErrorMap,
+} from '../../lib/formValidation.js';
 
 export const STORY_PLAYBACK_RATES = [1, 1.25, 1.5] as const;
 export type StoryPlaybackRate = (typeof STORY_PLAYBACK_RATES)[number];
@@ -161,24 +166,39 @@ export function isStoryDraftDirty(current: StoryEditorDraft, baseline: StoryEdit
   return false;
 }
 
-export function validateStoryEditorDraft(draft: StoryEditorDraft): string | null {
+export type StoryDraftFieldKey = 'title' | 'summary' | `beat.${number}.title` | `beat.${number}.prose`;
+
+export function storyBeatTitleFieldKey(index: number): `beat.${number}.title` {
+  return `beat.${index}.title`;
+}
+
+export function storyBeatProseFieldKey(index: number): `beat.${number}.prose` {
+  return `beat.${index}.prose`;
+}
+
+export function validateStoryEditorDraftFields(draft: StoryEditorDraft): FieldErrorMap<StoryDraftFieldKey> {
+  const errors: MutableFieldErrorMap<StoryDraftFieldKey> = {};
   if (draft.title.trim().length < 2) {
-    return 'Enter a story title of at least 2 characters.';
+    errors.title = 'Enter a story title of at least 2 characters.';
   }
   if (draft.summary.trim().length < 2) {
-    return 'Enter a short editorial summary for the story.';
+    errors.summary = 'Enter a short editorial summary for the story.';
   }
   for (let i = 0; i < draft.beats.length; i += 1) {
     const beat = draft.beats[i];
     if (!beat) continue;
     if (beat.title.trim().length === 0) {
-      return `Enter a heading for chapter ${i + 1}.`;
+      errors[storyBeatTitleFieldKey(i)] = `Enter a heading for chapter ${i + 1}.`;
     }
     if (beat.prose.trim().length === 0) {
-      return `Enter narrative prose for chapter ${i + 1}.`;
+      errors[storyBeatProseFieldKey(i)] = `Enter narrative prose for chapter ${i + 1}.`;
     }
   }
-  return null;
+  return errors;
+}
+
+export function validateStoryEditorDraft(draft: StoryEditorDraft): string | null {
+  return getFirstFieldError(validateStoryEditorDraftFields(draft));
 }
 
 export function applyStoryEditorDraft(story: SpecialtyStory, draft: StoryEditorDraft): SpecialtyStory {

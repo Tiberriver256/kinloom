@@ -6,6 +6,8 @@
   "scripts": {
     "dev": "vite",
     "build": "vite build",
+    "prerender": "kinloom prerender-static --dist dist",
+    "build:static": "vite build && npm run prerender",
     "deploy": "npm run build && wrangler deploy",
     "doctor": "kinloom doctor",
     "setup": "kinloom setup",

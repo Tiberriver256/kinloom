@@ -1,0 +1,13 @@
+.form-required-mark {
+  color: var(--diff-del-fg);
+}
+
+.form-field-error {
+  display: block;
+  margin: 0;
+  font-family: var(--font-ui);
+  font-size: var(--text-xs);
+  font-weight: 500;
+  line-height: 1.4;
+  color: var(--diff-del-fg);
+}

@@ -1,5 +1,6 @@
 import {
   type AtomicMutationOp,
+  extractRawEventMediaUrls,
   getMediaPersonIds,
   normalizeMediaReferencePath,
   type RawEvent,
@@ -14,7 +15,9 @@ export type MediaUrlReferenceSourceKind =
   | 'person_portrait'
   | 'media_person'
   | 'media_event'
-  | 'media_malformed';
+  | 'media_malformed'
+  | 'event_person'
+  | 'event_malformed';
 
 export interface MediaUrlReferenceRow {
   readonly media_url: string;
@@ -34,11 +37,18 @@ export interface MediaUrlReferenceLookupRow {
   readonly event_data_json: string | null;
 }
 
+export interface BackfillMediaUrlReferencesEntityCursor {
+  readonly entityType: string;
+  readonly entityId: string;
+}
+
 export interface BackfillMediaUrlReferencesOptions {
   /** Number of revision/entity rows processed per D1 batch (default: 200). */
   readonly batchSize?: number;
-  /** Optional cap on revision batches processed in a single invocation for incremental/resumable backfill. */
+  /** Optional cap on total batches (revisions + entities) processed in a single invocation. */
   readonly maxBatches?: number;
+  /** Optional entity-scan resume cursor returned by a previous bounded invocation. */
+  readonly entityCursor?: BackfillMediaUrlReferencesEntityCursor;
   /** Optional ISO timestamp recorded on `media_url_references_meta.updated_at`. */
   readonly nowIso?: string;
 }
@@ -49,12 +59,13 @@ export interface BackfillMediaUrlReferencesResult {
   readonly revisionsScanned: number;
   readonly entitiesScanned: number;
   readonly referencesInserted: number;
+  readonly nextEntityCursor?: BackfillMediaUrlReferencesEntityCursor;
 }
 
 /**
- * Indexed single-URL lookup joining active `event` rows for `media_event` references.
- * Uses `idx_media_url_references_url` on `media_url_references.media_url` and the
- * `entities` primary key `(entity_type, entity_id)` for O(1) seeks.
+ * Indexed single-URL lookup joining `event` rows (including soft-deleted rows) for `media_event`
+ * references. Omitting `deleted_at IS NULL` ensures soft-deleted living-participant events never
+ * leak their media blobs. Uses `idx_media_url_references_url` and the `entities` primary key.
  */
 export const MEDIA_URL_REFERENCES_LOOKUP_SQL = `SELECT r.source_kind,
         r.entity_id,
@@ -67,16 +78,15 @@ export const MEDIA_URL_REFERENCES_LOOKUP_SQL = `SELECT r.source_kind,
      ON r.linked_event_id IS NOT NULL
     AND e.entity_type = 'event'
     AND e.entity_id = r.linked_event_id
-    AND e.deleted_at IS NULL
   WHERE r.media_url = ?`;
 
 export const MEDIA_URL_REFERENCES_META_SQL =
   'SELECT backfilled_revision_id, backfill_complete FROM media_url_references_meta WHERE id = 1';
 
 /**
- * Seeds `media_url_references_meta` once before the first atomic mutation:
- * - Fresh databases (no pre-existing `person` or `media` rows) start with `backfill_complete = 1`.
- * - Pre-populated databases upgraded via migration 0014 start with `backfill_complete = 0` until
+ * Seeds `media_url_references_meta` once on bootstrap or before the first atomic mutation:
+ * - Fresh databases (no pre-existing `person`, `media`, or `event` rows) start with `backfill_complete = 1`.
+ * - Pre-populated databases upgraded via migration 0015 start with `backfill_complete = 0` until
  *   `backfillMediaUrlReferences` completes.
  */
 export const MEDIA_URL_REFERENCES_INIT_META_SQL = `INSERT OR IGNORE INTO media_url_references_meta (
@@ -85,8 +95,8 @@ export const MEDIA_URL_REFERENCES_INIT_META_SQL = `INSERT OR IGNORE INTO media_u
  SELECT 1,
         0,
         CASE
-          WHEN EXISTS (SELECT 1 FROM entities WHERE entity_type IN ('person', 'media') LIMIT 1)
-            OR EXISTS (SELECT 1 FROM revisions WHERE entity_type IN ('person', 'media') LIMIT 1)
+          WHEN EXISTS (SELECT 1 FROM entities WHERE entity_type IN ('person', 'media', 'event') LIMIT 1)
+            OR EXISTS (SELECT 1 FROM revisions WHERE entity_type IN ('person', 'media', 'event') LIMIT 1)
           THEN 0
           ELSE 1
         END,
@@ -132,17 +142,19 @@ function collectNormalizedUrls(values: readonly unknown[]): string[] {
 }
 
 /**
- * Extracts append-only `media_url_references` rows from a `person` or `media` payload.
+ * Extracts append-only `media_url_references` rows from a raw `person`, `media`, or `event` payload.
  *
  * Privacy invariant (raw payload input):
  * - Person payloads record `portrait_url` and `thumb_url` as `person_portrait`.
  * - Valid media payloads record `file`, `thumb_file`, `poster_url`, and `transcript_url`
  *   against every linked person (`media_person`) and linked event (`media_event`).
- * - Malformed media payloads fail closed by recording `media_malformed` (`is_malformed = 1`)
- *   for every referenced URL so downloads return `404 NOT_FOUND`.
+ * - Valid event payloads record `photo_url`, local `source_url`, and `sources[].scan_url`
+ *   against every participant (`event_person`).
+ * - Malformed media or event payloads fail closed by recording `media_malformed` / `event_malformed`
+ *   (`is_malformed = 1`) for every referenced URL so downloads return `404 NOT_FOUND`.
  */
 export function extractMediaUrlReferenceRows(
-  entityType: 'person' | 'media',
+  entityType: 'person' | 'media' | 'event',
   entityId: string,
   payload: Record<string, unknown>
 ): MediaUrlReferenceRow[] {
@@ -156,6 +168,38 @@ export function extractMediaUrlReferenceRows(
       linked_event_id: null,
       is_malformed: 0,
     }));
+  }
+
+  if (entityType === 'event') {
+    const urls = extractRawEventMediaUrls(payload);
+    if (urls.length === 0) {
+      return [];
+    }
+    const parsedEvent = safeParseEntityPayload('event', payload);
+    if (!parsedEvent.success) {
+      return urls.map((media_url) => ({
+        media_url,
+        source_kind: 'event_malformed',
+        entity_id: entityId,
+        linked_person_id: null,
+        linked_event_id: entityId,
+        is_malformed: 1,
+      }));
+    }
+    const rows: MediaUrlReferenceRow[] = [];
+    for (const participant of parsedEvent.data.participants) {
+      for (const media_url of urls) {
+        rows.push({
+          media_url,
+          source_kind: 'event_person',
+          entity_id: entityId,
+          linked_person_id: participant.person_id,
+          linked_event_id: entityId,
+          is_malformed: 0,
+        });
+      }
+    }
+    return rows;
   }
 
   const urls = collectNormalizedUrls([
@@ -231,7 +275,7 @@ export function extractMediaUrlReferencesFromOperations(
 ): MediaUrlReferenceRow[] {
   const rows: MediaUrlReferenceRow[] = [];
   for (const op of operations) {
-    if (op.entity_type !== 'person' && op.entity_type !== 'media') {
+    if (op.entity_type !== 'person' && op.entity_type !== 'media' && op.entity_type !== 'event') {
       continue;
     }
     if (op.before_json !== null) {
@@ -298,7 +342,7 @@ function parseMediaUrlReferenceLookupRow(raw: unknown): MediaUrlReferenceLookupR
 /**
  * Evaluates rows returned by `MEDIA_URL_REFERENCES_LOOKUP_SQL` against the current set of
  * effective living person IDs using `validateMediaForPrivacy` for event-linked media and
- * failing closed on any `media_malformed` reference.
+ * failing closed on any malformed reference or unparseable linked event payload.
  */
 export function evaluateMediaUrlReferenceRows(
   rawRows: readonly unknown[],
@@ -313,11 +357,17 @@ export function evaluateMediaUrlReferenceRows(
     if (!row) {
       continue;
     }
-    if (row.is_malformed === 1 || row.source_kind === 'media_malformed') {
+    if (
+      row.is_malformed === 1 ||
+      row.source_kind === 'media_malformed' ||
+      row.source_kind === 'event_malformed'
+    ) {
       return true;
     }
     if (
-      (row.source_kind === 'person_portrait' || row.source_kind === 'media_person') &&
+      (row.source_kind === 'person_portrait' ||
+        row.source_kind === 'media_person' ||
+        row.source_kind === 'event_person') &&
       row.linked_person_id !== null &&
       livingPersonIds.has(row.linked_person_id)
     ) {
@@ -326,31 +376,34 @@ export function evaluateMediaUrlReferenceRows(
     if (row.source_kind === 'media_event' && row.linked_event_id !== null && row.event_data_json !== null) {
       try {
         const parsedJson: unknown = JSON.parse(row.event_data_json);
-        if (typeof parsedJson === 'object' && parsedJson !== null) {
-          const parsedEv = safeParseEntityPayload('event', parsedJson);
-          if (parsedEv.success) {
-            const eventsById = new Map<string, Pick<RawEvent, 'id' | 'participants'>>([
-              [
-                parsedEv.data.id,
-                {
-                  id: parsedEv.data.id,
-                  participants: parsedEv.data.participants,
-                },
-              ],
-            ]);
-            if (
-              !validateMediaForPrivacy(
-                { id: row.entity_id, event_id: row.linked_event_id },
-                livingPersonIds,
-                eventsById
-              ).ok
-            ) {
-              return true;
-            }
-          }
+        if (typeof parsedJson !== 'object' || parsedJson === null) {
+          return true;
+        }
+        const parsedEv = safeParseEntityPayload('event', parsedJson);
+        if (!parsedEv.success) {
+          return true;
+        }
+        const eventsById = new Map<string, Pick<RawEvent, 'id' | 'participants'>>([
+          [
+            parsedEv.data.id,
+            {
+              id: parsedEv.data.id,
+              participants: parsedEv.data.participants,
+            },
+          ],
+        ]);
+        if (
+          !validateMediaForPrivacy(
+            { id: row.entity_id, event_id: row.linked_event_id },
+            livingPersonIds,
+            eventsById
+          ).ok
+        ) {
+          return true;
         }
       } catch {
-        // Malformed event JSON cannot be parsed to inspect participants.
+        // Fail closed when linked event JSON cannot be parsed to verify participants.
+        return true;
       }
     }
   }
@@ -375,14 +428,24 @@ function parseJsonObject(raw: unknown): Record<string, unknown> | null {
 
 /**
  * One-time idempotent, watermark-resumable backfill populating `media_url_references` from
- * existing `revisions` and `entities` rows. Safe to re-run at any time (`INSERT OR IGNORE`).
+ * existing `revisions` and `entities` rows (`person`, `media`, and `event`). Both phases are
+ * strictly bounded by `maxBatches`. Safe to re-run at any time (`INSERT OR IGNORE`).
  */
 export async function backfillMediaUrlReferences(
   db: D1Database,
   options?: BackfillMediaUrlReferencesOptions
 ): Promise<BackfillMediaUrlReferencesResult> {
-  const batchSize = Math.max(1, Math.min(1000, Math.floor(options?.batchSize ?? 200)));
-  const maxBatches = options?.maxBatches ?? Number.POSITIVE_INFINITY;
+  const rawBatchSize = options?.batchSize ?? 200;
+  const batchSize = Number.isFinite(rawBatchSize)
+    ? Math.max(1, Math.min(1000, Math.floor(rawBatchSize)))
+    : 200;
+  const rawMaxBatches = options?.maxBatches;
+  const maxBatches =
+    rawMaxBatches === undefined
+      ? Number.POSITIVE_INFINITY
+      : Number.isFinite(rawMaxBatches) && rawMaxBatches >= 1
+        ? Math.floor(rawMaxBatches)
+        : 1;
   const nowIso = options?.nowIso ?? new Date().toISOString();
 
   const metaRaw = await prepareD1Statement(db, MEDIA_URL_REFERENCES_META_SQL).first<unknown>();
@@ -404,15 +467,15 @@ export async function backfillMediaUrlReferences(
   let entitiesScanned = 0;
   let referencesInserted = 0;
   let batchesRun = 0;
-  let finishedRevisions = false;
+  let finishedRevisions = options?.entityCursor !== undefined;
 
-  while (batchesRun < maxBatches) {
+  while (!finishedRevisions && batchesRun < maxBatches) {
     const revRes = await prepareD1Statement(
       db,
       `SELECT revision_id, entity_type, entity_id, before_json, after_json
          FROM revisions
         WHERE revision_id > ?
-          AND entity_type IN ('person', 'media')
+          AND entity_type IN ('person', 'media', 'event')
         ORDER BY revision_id ASC
         LIMIT ?`
     )
@@ -437,7 +500,10 @@ export async function backfillMediaUrlReferences(
       if (Number.isFinite(revId) && revId > watermarkRevId) {
         watermarkRevId = revId;
       }
-      if ((entityType !== 'person' && entityType !== 'media') || typeof entityId !== 'string') {
+      if (
+        (entityType !== 'person' && entityType !== 'media' && entityType !== 'event') ||
+        typeof entityId !== 'string'
+      ) {
         continue;
       }
       const beforeObj = parseJsonObject(rec['before_json']);
@@ -477,15 +543,17 @@ export async function backfillMediaUrlReferences(
     };
   }
 
-  // Scan `entities` to ensure any rows created outside `revisions` (e.g. direct SQL seeds) are indexed.
-  let lastEntityType = '';
-  let lastEntityId = '';
-  for (;;) {
+  // Scan `entities` (including soft-deleted rows) to ensure rows created outside `revisions` are indexed.
+  let lastEntityType = options?.entityCursor?.entityType ?? '';
+  let lastEntityId = options?.entityCursor?.entityId ?? '';
+  let finishedEntities = false;
+
+  while (batchesRun < maxBatches) {
     const entRes = await prepareD1Statement(
       db,
       `SELECT entity_type, entity_id, data_json
          FROM entities
-        WHERE entity_type IN ('person', 'media')
+        WHERE entity_type IN ('person', 'media', 'event')
           AND (entity_type > ? OR (entity_type = ? AND entity_id > ?))
         ORDER BY entity_type ASC, entity_id ASC
         LIMIT ?`
@@ -495,6 +563,7 @@ export async function backfillMediaUrlReferences(
 
     const entRows = entRes.results;
     if (entRows.length === 0) {
+      finishedEntities = true;
       break;
     }
 
@@ -506,7 +575,10 @@ export async function backfillMediaUrlReferences(
       const rec = rawRow as Record<string, unknown>;
       const entityType = rec['entity_type'];
       const entityId = rec['entity_id'];
-      if ((entityType !== 'person' && entityType !== 'media') || typeof entityId !== 'string') {
+      if (
+        (entityType !== 'person' && entityType !== 'media' && entityType !== 'event') ||
+        typeof entityId !== 'string'
+      ) {
         continue;
       }
       lastEntityType = entityType;
@@ -523,10 +595,23 @@ export async function backfillMediaUrlReferences(
       referencesInserted += deduped.length;
     }
     entitiesScanned += entRows.length;
+    batchesRun += 1;
 
     if (entRows.length < batchSize) {
+      finishedEntities = true;
       break;
     }
+  }
+
+  if (!finishedEntities) {
+    return {
+      complete: false,
+      backfilledRevisionId: watermarkRevId,
+      revisionsScanned,
+      entitiesScanned,
+      referencesInserted,
+      nextEntityCursor: { entityType: lastEntityType, entityId: lastEntityId },
+    };
   }
 
   const headRaw = await prepareD1Statement(

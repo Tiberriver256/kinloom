@@ -1,6 +1,6 @@
 import type { MediaItem, SourceRecord } from '@kinloom/core';
 import type React from 'react';
-import { useCallback, useEffect, useEffectEvent, useId, useRef, useState } from 'react';
+import { useCallback, useEffect, useEffectEvent, useId, useLayoutEffect, useRef, useState } from 'react';
 import {
   isNonMousePointerType,
   isWithinPointerWindow,
@@ -8,9 +8,11 @@ import {
   RECENT_TOUCH_WINDOW_MS,
   supportsFinePointerHover,
 } from '../../browser/pointerModality.js';
+import { type ClosePopoverOptions, usePopoverFocusBridge } from '../../hooks/usePopoverFocusBridge.js';
 import type { InlineCitationPayload } from './archivalInlineRenderer.js';
 
 const POPOVER_CLOSE_DELAY_MS = 150;
+const useIsomorphicLayoutEffect = typeof window !== 'undefined' ? useLayoutEffect : useEffect;
 
 export interface ActiveCitationPopover {
   occurrenceKey: string;
@@ -27,7 +29,7 @@ export interface CitationPopoverController {
   popoverRef: React.RefObject<HTMLDivElement | null>;
   activePopover: ActiveCitationPopover | null;
   clearCloseTimer: () => void;
-  closePopover: () => void;
+  closePopover: (options?: ClosePopoverOptions) => void;
   scheduleClose: (expectedKey?: string) => void;
   handleTriggerTouchInteraction: () => void;
   handleTriggerPointerDown: (pointerType?: string) => void;
@@ -37,7 +39,11 @@ export interface CitationPopoverController {
   handleTriggerFocus: (payload: InlineCitationPayload, anchorEl: HTMLButtonElement) => boolean;
   handleTriggerBlur: (event: React.FocusEvent<HTMLButtonElement>) => void;
   handlePopoverBlur: (event: React.FocusEvent<HTMLElement>) => void;
-  handleTriggerClick: (payload: InlineCitationPayload, anchorEl: HTMLButtonElement) => void;
+  handleTriggerClick: (
+    payload: InlineCitationPayload,
+    anchorEl: HTMLButtonElement,
+    options?: { readonly focusPopover?: boolean }
+  ) => void;
 }
 
 export function useCitationPopover(): CitationPopoverController {
@@ -46,6 +52,7 @@ export function useCitationPopover(): CitationPopoverController {
   const closeTimerRef = useRef<number | null>(null);
   const lastTouchAtRef = useRef<number>(0);
   const lastPointerDownAtRef = useRef<number>(0);
+  const pendingFocusInsideRef = useRef<boolean>(false);
   const [activePopover, setActivePopover] = useState<ActiveCitationPopover | null>(null);
   const isOpen = activePopover !== null;
 
@@ -62,10 +69,30 @@ export function useCitationPopover(): CitationPopoverController {
     }
   }, []);
 
-  const closePopover = useCallback(() => {
+  const dismissPopover = useCallback(() => {
+    pendingFocusInsideRef.current = false;
     clearCloseTimer();
     setActivePopover(null);
   }, [clearCloseTimer]);
+
+  const { closePopover, focusFirstInPopover, isRestoringFocus } = usePopoverFocusBridge({
+    isOpen,
+    anchorEl: activePopover?.anchorEl ?? null,
+    popoverRef,
+    onDismiss: dismissPopover,
+  });
+
+  useIsomorphicLayoutEffect(() => {
+    if (!activePopover) {
+      pendingFocusInsideRef.current = false;
+      return;
+    }
+    if (!pendingFocusInsideRef.current) {
+      return;
+    }
+    pendingFocusInsideRef.current = false;
+    focusFirstInPopover();
+  }, [activePopover, focusFirstInPopover]);
 
   const scheduleClose = useCallback(
     (expectedKey?: string) => {
@@ -86,21 +113,13 @@ export function useCitationPopover(): CitationPopoverController {
     [clearCloseTimer]
   );
 
-  useEffect(() => clearCloseTimer, [clearCloseTimer]);
-
-  const handleEscapeKeyDown = useEffectEvent((event: KeyboardEvent): void => {
-    if (event.key !== 'Escape' || !activePopover) {
-      return;
-    }
-    const focusWasInside = Boolean(
-      popoverRef.current && document.activeElement && popoverRef.current.contains(document.activeElement)
-    );
-    const anchor = activePopover.anchorEl;
-    closePopover();
-    if (focusWasInside) {
-      anchor.focus();
-    }
-  });
+  useEffect(
+    () => () => {
+      clearCloseTimer();
+      pendingFocusInsideRef.current = false;
+    },
+    [clearCloseTimer]
+  );
 
   const handleOutsidePointerDown = useEffectEvent((event: Event): void => {
     if (!activePopover) {
@@ -116,25 +135,20 @@ export function useCitationPopover(): CitationPopoverController {
     if (popoverRef.current?.contains(target)) {
       return;
     }
-    closePopover();
+    closePopover({ restoreFocus: false });
   });
 
   useEffect(() => {
     if (!isOpen) {
       return undefined;
     }
-    const onKeyDown = (event: KeyboardEvent): void => {
-      handleEscapeKeyDown(event);
-    };
     const onOutsidePointerDown = (event: Event): void => {
       handleOutsidePointerDown(event);
     };
 
-    window.addEventListener('keydown', onKeyDown);
     document.addEventListener('pointerdown', onOutsidePointerDown);
     document.addEventListener('mousedown', onOutsidePointerDown);
     return (): void => {
-      window.removeEventListener('keydown', onKeyDown);
       document.removeEventListener('pointerdown', onOutsidePointerDown);
       document.removeEventListener('mousedown', onOutsidePointerDown);
     };
@@ -188,6 +202,9 @@ export function useCitationPopover(): CitationPopoverController {
 
   const handleTriggerFocus = useCallback(
     (payload: InlineCitationPayload, anchorEl: HTMLButtonElement): boolean => {
+      if (isRestoringFocus()) {
+        return false;
+      }
       const now = Date.now();
       if (
         isWithinPointerWindow(lastTouchAtRef.current, RECENT_TOUCH_WINDOW_MS, now) ||
@@ -206,7 +223,7 @@ export function useCitationPopover(): CitationPopoverController {
       }));
       return true;
     },
-    [clearCloseTimer]
+    [clearCloseTimer, isRestoringFocus]
   );
 
   const handleFocusLeavingSurface = useCallback(
@@ -240,9 +257,14 @@ export function useCitationPopover(): CitationPopoverController {
   );
 
   const handleTriggerClick = useCallback(
-    (payload: InlineCitationPayload, anchorEl: HTMLButtonElement) => {
+    (
+      payload: InlineCitationPayload,
+      anchorEl: HTMLButtonElement,
+      options?: { readonly focusPopover?: boolean }
+    ) => {
       lastPointerDownAtRef.current = 0;
       clearCloseTimer();
+      pendingFocusInsideRef.current = Boolean(options?.focusPopover);
       setActivePopover((prev) => {
         if (prev && prev.occurrenceKey === payload.occurrenceKey && prev.triggerMode === 'pinned') {
           return null;

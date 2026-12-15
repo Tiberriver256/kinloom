@@ -44,8 +44,10 @@ import {
   createWebhookSiteUpdateDeployHook,
   resolveCloudflareWorkersCredentials,
   resolveSiteUpdateDeployHookUrl,
+  type SigstoreTrustedRoot,
 } from './adapters/cloudflareWorkersSelfUpdate.js';
 import { ensureD1SchemaBootstrapped } from './adapters/d1/autoBootstrap.js';
+import { backfillMediaUrlReferences } from './adapters/d1/mediaUrlReferences.js';
 import {
   loadSiteRuntimeConfig,
   type PersistedWorkerRuntimeOptions,
@@ -61,6 +63,7 @@ import { D1SiteUpdateAdapter, type D1SiteUpdateApplyHook } from './adapters/d1Si
 import { D1UserOnboardingStore } from './adapters/d1UserOnboardingStore.js';
 import { R2IncrementalPatchBundleCache } from './adapters/r2BundleCache.js';
 import { R2MediaStore } from './adapters/r2MediaStore.js';
+import { ResendEmailSender } from './adapters/resendEmailSender.js';
 import type {
   D1Database,
   ExecutionContext,
@@ -69,7 +72,7 @@ import type {
   ScheduledController,
 } from './types.js';
 
-export const KINLOOM_WORKER_VERSION = '0.156.0';
+export const KINLOOM_WORKER_VERSION = '0.157.0';
 
 export const BUILTIN_SERVER_PLUGIN_IDS: readonly string[] = [
   BOOK_PUBLISHING_PLUGIN_ID,
@@ -389,6 +392,11 @@ export {
   type R2IncrementalPatchBundleCacheOptions,
 } from './adapters/r2BundleCache.js';
 export { R2MediaStore } from './adapters/r2MediaStore.js';
+export {
+  RESEND_EMAILS_ENDPOINT,
+  ResendEmailSender,
+  type ResendEmailSenderOptions,
+} from './adapters/resendEmailSender.js';
 export type {
   BrowserRunBinding,
   D1Database,
@@ -436,6 +444,7 @@ export interface CreateCloudflareWorkerOptions {
   siteUpdateFetch?: typeof fetch;
   siteUpdateReleaseRepo?: string;
   siteUpdateHealthOrigin?: string;
+  siteUpdateProvenanceTrustedRoot?: SigstoreTrustedRoot;
   onPluginError?: (pluginId: string, error: unknown) => void;
   buildCommitSha?: string;
   buildTimestamp?: string;
@@ -497,6 +506,28 @@ function resolveHealthCheckOrigin(
   return 'https://localhost';
 }
 
+export function resolveDefaultEmailSender(
+  options: Pick<CreateCloudflareWorkerOptions, 'emailSender'>,
+  env: Pick<KinloomWorkerEnv, 'RESEND_API_KEY' | 'EMAIL_FROM' | 'SEND_EMAIL'>,
+  clock: Clock
+): EmailSender {
+  if (options.emailSender) {
+    return options.emailSender;
+  }
+  const resendApiKey = env.RESEND_API_KEY?.trim();
+  if (resendApiKey) {
+    return new ResendEmailSender({
+      apiKey: resendApiKey,
+      fromEmail: env.EMAIL_FROM,
+    });
+  }
+  return new CloudflareEmailSender({
+    binding: env.SEND_EMAIL,
+    fromEmail: env.EMAIL_FROM,
+    clock,
+  });
+}
+
 /**
  * Thin Cloudflare Worker entrypoint factory.
  * Wires D1, R2, Cloudflare Email Service, and ASSETS adapters into portable createKinloomServer,
@@ -551,6 +582,7 @@ export function createCloudflareWorker(
       enabledBuiltinPluginIds,
       hasCustomServerPlugins: customServerPluginIds.length > 0,
       customServerPluginIds,
+      hasOgImageRasterizer: Boolean(options.ogImageRasterizer),
       compatibilityDate: compatDate,
       ...(resolvedOrigin ? { siteOrigin: resolvedOrigin } : {}),
     };
@@ -654,6 +686,9 @@ export function createCloudflareWorker(
               : {}),
             ...(compatDate !== undefined ? { compatibilityDate: compatDate } : {}),
             ...(options.siteUpdateFetch !== undefined ? { fetchImpl: options.siteUpdateFetch } : {}),
+            ...(options.siteUpdateProvenanceTrustedRoot !== undefined
+              ? { provenanceTrustedRoot: options.siteUpdateProvenanceTrustedRoot }
+              : {}),
           })
         : undefined;
 
@@ -704,13 +739,7 @@ export function createCloudflareWorker(
         mode,
       });
       const mediaStore = new R2MediaStore(env.MEDIA_BUCKET);
-      const emailSender =
-        options.emailSender ??
-        new CloudflareEmailSender({
-          binding: env.SEND_EMAIL,
-          fromEmail: env.EMAIL_FROM,
-          clock,
-        });
+      const emailSender = resolveDefaultEmailSender(options, env, clock);
       const authProvider =
         options.authProvider ??
         (env.GOOGLE_CLIENT_ID && env.GOOGLE_CLIENT_SECRET
@@ -831,6 +860,14 @@ export function createCloudflareWorker(
         d1Bootstrapped = true;
       }
       const clock = options.clock ?? new SystemClock();
+      try {
+        await backfillMediaUrlReferences(env.DB, {
+          maxBatches: 10,
+          nowIso: clock.nowIso(),
+        });
+      } catch {
+        // Non-fatal: pre-0015 schemas without media_url_references fall back safely to legacy lookup.
+      }
       await ensureRuntimeConfigSavedOnce(env, clock);
       const persistedRuntime =
         !options.siteUpdateHealthOrigin && !env.SITE_ORIGIN ? await loadSiteRuntimeConfig(env.DB) : null;
@@ -1006,13 +1043,7 @@ export function createCloudflareWorker(
           mode,
         });
         const mediaStore = new R2MediaStore(env.MEDIA_BUCKET);
-        const emailSender =
-          options.emailSender ??
-          new CloudflareEmailSender({
-            binding: env.SEND_EMAIL,
-            fromEmail: env.EMAIL_FROM,
-            clock,
-          });
+        const emailSender = resolveDefaultEmailSender(options, env, clock);
         const assetHandler = createCloudflareAssetHandler(env.ASSETS, {
           siteConfig: options.siteConfig,
         });

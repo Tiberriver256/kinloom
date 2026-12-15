@@ -104,13 +104,15 @@ export class D1AtomicMutationStore implements AtomicMutationStore {
     const defaultChangeKind = params.batchMetadata?.change_kind ?? null;
     const defaultIncludeInDigest = params.batchMetadata?.include_in_digest ?? null;
 
-    const hasMediaOrPersonOp = ops.some((op) => op.entity_type === 'person' || op.entity_type === 'media');
+    const hasTrackedMediaEntityOp = ops.some(
+      (op) => op.entity_type === 'person' || op.entity_type === 'media' || op.entity_type === 'event'
+    );
 
-    // Seed backfill watermark before inserting any new person/media rows so fresh archives
+    // Seed backfill watermark before inserting any new person/media/event rows so fresh archives
     // start with backfill_complete = 1 while pre-populated archives start with 0.
     if (
       includeMediaUrlReferences &&
-      hasMediaOrPersonOp &&
+      hasTrackedMediaEntityOp &&
       getD1SchemaCapability(this.db, 'mediaUrlReferences') !== true
     ) {
       statements.push(prepareD1Statement(this.db, MEDIA_URL_REFERENCES_INIT_META_SQL).bind(params.nowIso));
@@ -336,7 +338,7 @@ export class D1AtomicMutationStore implements AtomicMutationStore {
       if (includeChangesetColumns) {
         setD1SchemaCapability(this.db, 'changesetSchema', true);
       }
-      if (includeMediaUrlReferences && hasMediaOrPersonOp) {
+      if (includeMediaUrlReferences && hasTrackedMediaEntityOp) {
         setD1SchemaCapability(this.db, 'mediaUrlReferencesTable', true);
       }
       const headRevisionId = asRevisionId(lastRevision.revision_id);
@@ -352,8 +354,7 @@ export class D1AtomicMutationStore implements AtomicMutationStore {
         return this.executeCommitBatch(params, false, includeMediaUrlReferences);
       }
       if (includeMediaUrlReferences && isMissingMediaUrlReferencesSchemaError(error)) {
-        setD1SchemaCapability(this.db, 'mediaUrlReferencesTable', false);
-        setD1SchemaCapability(this.db, 'mediaUrlReferences', false);
+        // Do not permanently cache `false` so applying migration 0015 later takes effect on this isolate.
         return this.executeCommitBatch(params, includeChangesetColumns, false);
       }
       if (isDuplicateRevisionBatchError(error)) {

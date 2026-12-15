@@ -4,11 +4,14 @@ import {
   asRevisionId,
   type BatchId,
   type Clock,
+  collectLivingEventMediaUrls,
   defaultIncludeInDigest,
   type EntityLookupKey,
   type EntityReadStore,
+  type EntitySlugLookupKey,
   type EntityType,
   entityLookupCompositeKey,
+  entitySlugLookupCompositeKey,
   fastLocaleCompare,
   inferLegacyChangeKind,
   isChangeKind,
@@ -24,6 +27,7 @@ import {
   type RevisionQuery,
   type RevisionRecord,
   resolveEffectiveLiving,
+  type SlugLookupEntityType,
   type StewardReviewStamp,
   type StewardReviewTargetKind,
   type StoredEntityRecord,
@@ -76,8 +80,10 @@ interface CachedLivingMediaUrlState {
 }
 
 const MAX_INCREMENTAL_LIVING_REVISIONS = 500;
+const MEDIA_REFS_NEGATIVE_RECHECK_MS = 15_000;
 const livingPeopleCaches = new WeakMap<D1Database, CachedLivingPeopleState>();
 const livingMediaUrlCaches = new WeakMap<D1Database, CachedLivingMediaUrlState>();
+const mediaRefsUnavailableUntilMs = new WeakMap<D1Database, number>();
 
 function buildLivingIdsCacheKey(livingPersonIds: ReadonlySet<string>): string {
   return [...livingPersonIds].toSorted().join('\0');
@@ -97,20 +103,39 @@ function addMediaPayloadUrls(target: Set<string>, payload: Record<string, unknow
   addNormalizedMediaUrl(target, payload['transcript_url']);
 }
 
+function parseJsonRecord(rawJson: unknown): Record<string, unknown> | null {
+  if (typeof rawJson !== 'string') {
+    return null;
+  }
+  try {
+    const parsed: unknown = JSON.parse(rawJson);
+    return typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed)
+      ? (parsed as Record<string, unknown>)
+      : null;
+  } catch {
+    // Malformed JSON string cannot be parsed to extract a URL; ignore.
+    return null;
+  }
+}
+
 const HEAD_REV_SQL = 'SELECT COALESCE(MAX(revision_id), 0) AS head_revision_id FROM revisions';
-const LIVING_DELTA_SQL = `SELECT r.entity_id AS entity_id,
-        e.entity_id AS active_entity_id,
-        e.deleted_at AS deleted_at,
-        json_extract(e.data_json, '$.is_living') AS is_living,
-        json_extract(e.data_json, '$.birth_edtf') AS birth_edtf,
-        json_extract(e.data_json, '$.death_edtf') AS death_edtf
-   FROM (
-     SELECT DISTINCT entity_id
-       FROM revisions
-      WHERE revision_id > ? AND entity_type = 'person'
-   ) AS r
-   LEFT JOIN entities AS e
-     ON e.entity_type = 'person' AND e.entity_id = r.entity_id`;
+const LIVING_DELTA_SQL = `WITH delta_revs AS MATERIALIZED (
+  SELECT entity_id
+    FROM revisions
+   WHERE entity_type = 'person' AND revision_id > ?
+)
+SELECT r.entity_id AS entity_id,
+       e.entity_id AS active_entity_id,
+       e.deleted_at AS deleted_at,
+       json_extract(e.data_json, '$.is_living') AS is_living,
+       json_extract(e.data_json, '$.birth_edtf') AS birth_edtf,
+       json_extract(e.data_json, '$.death_edtf') AS death_edtf
+  FROM (
+    SELECT DISTINCT entity_id
+      FROM delta_revs
+  ) AS r
+  LEFT JOIN entities AS e
+    ON e.entity_type = 'person' AND e.entity_id = r.entity_id`;
 const LIVING_FULL_SQL = `SELECT entity_id,
         json_extract(data_json, '$.is_living') AS is_living,
         json_extract(data_json, '$.birth_edtf') AS birth_edtf,
@@ -166,6 +191,26 @@ const REVISION_BATCH_SELECT = `SELECT batch_id, batch_group_id, change_kind, tit
          FROM revision_batches`;
 
 const BATCH_ID_EXISTS_SQL = 'SELECT 1 AS found FROM revision_batches WHERE batch_id = ? LIMIT 1';
+
+const ENTITIES_BY_ACTIVE_SLUG_BATCH_SQL = `SELECT e.entity_type, e.entity_id, e.slug, e.data_json, e.current_revision_id,
+          e.has_primary_source, e.deleted_at, e.updated_at
+     FROM json_each(?) AS k
+     JOIN entities AS e
+       ON e.entity_type = json_extract(k.value, '$[0]')
+      AND e.slug = json_extract(k.value, '$[1]')
+    WHERE e.slug IS NOT NULL AND e.deleted_at IS NULL`;
+
+const ENTITIES_BY_ACTIVE_ID_BATCH_SQL = `SELECT e.entity_type, e.entity_id, e.slug, e.data_json, e.current_revision_id,
+          e.has_primary_source, e.deleted_at, e.updated_at
+     FROM json_each(?) AS k
+     JOIN entities AS e
+       ON e.entity_type = json_extract(k.value, '$[0]')
+      AND e.entity_id = json_extract(k.value, '$[1]')
+    WHERE e.deleted_at IS NULL`;
+
+function isSlugLookupEntityType(value: EntityType): value is SlugLookupEntityType {
+  return value === 'person' || value === 'place' || value === 'narrative';
+}
 
 function isMissingStewardReviewsTableError(error: unknown): boolean {
   return extractErrorMessages(error).some((text) => {
@@ -418,14 +463,79 @@ export class D1EntityReadStore implements EntityReadStore, RevisionLogStore {
     const rawRow = await prepareD1Statement(
       this.db,
       `SELECT entity_type, entity_id, slug, data_json, current_revision_id,
-                has_primary_source, deleted_at, updated_at
-         FROM entities
-         WHERE entity_type = ? AND deleted_at IS NULL AND (slug = ? OR entity_id = ?)
-         LIMIT 1`
+              has_primary_source, deleted_at, updated_at
+         FROM (
+           SELECT entity_type, entity_id, slug, data_json, current_revision_id,
+                  has_primary_source, deleted_at, updated_at, 0 AS match_rank
+             FROM entities
+            WHERE entity_type = ? AND slug = ? AND deleted_at IS NULL
+           UNION ALL
+           SELECT entity_type, entity_id, slug, data_json, current_revision_id,
+                  has_primary_source, deleted_at, updated_at, 1 AS match_rank
+             FROM entities
+            WHERE entity_type = ? AND entity_id = ? AND deleted_at IS NULL
+         )
+        ORDER BY match_rank ASC
+        LIMIT 1`
     )
-      .bind(entityType, slugOrId, slugOrId)
+      .bind(entityType, slugOrId, entityType, slugOrId)
       .first<unknown>();
     return rawRow !== null ? mapEntityRow(parseDbEntityRow(rawRow)) : null;
+  }
+
+  async getEntitiesBySlugsBatch(
+    keys: readonly EntitySlugLookupKey[]
+  ): Promise<Map<string, StoredEntityRow | null>> {
+    const result = new Map<string, StoredEntityRow | null>();
+    if (keys.length === 0) {
+      return result;
+    }
+
+    const pairs: Array<[SlugLookupEntityType, string]> = [];
+    for (const key of keys) {
+      const composite = entitySlugLookupCompositeKey(key.entityType, key.slugOrId);
+      if (result.has(composite)) {
+        continue;
+      }
+      result.set(composite, null);
+      pairs.push([key.entityType, key.slugOrId]);
+    }
+
+    const statements: D1PreparedStatement[] = [];
+    const statementKinds: Array<'slug' | 'id'> = [];
+    for (const pairsJson of chunkJsonArray(pairs)) {
+      statements.push(prepareD1Statement(this.db, ENTITIES_BY_ACTIVE_SLUG_BATCH_SQL).bind(pairsJson));
+      statementKinds.push('slug');
+      statements.push(prepareD1Statement(this.db, ENTITIES_BY_ACTIVE_ID_BATCH_SQL).bind(pairsJson));
+      statementKinds.push('id');
+    }
+
+    const batchResults = await this.db.batch(statements);
+    // Apply all active slug matches before active entity_id fallbacks for deterministic parity with getEntityBySlug.
+    for (const targetKind of ['slug', 'id'] as const) {
+      for (let i = 0; i < batchResults.length; i += 1) {
+        if (statementKinds[i] !== targetKind) {
+          continue;
+        }
+        const rawRows = batchResults[i]?.results ?? [];
+        for (let j = 0; j < rawRows.length; j += 1) {
+          const mapped = mapEntityRow(parseDbEntityRow(rawRows[j]));
+          if (!isSlugLookupEntityType(mapped.entity_type)) {
+            continue;
+          }
+          const lookupToken = targetKind === 'slug' ? mapped.slug : mapped.entity_id;
+          if (lookupToken === null) {
+            continue;
+          }
+          const composite = entitySlugLookupCompositeKey(mapped.entity_type, lookupToken);
+          if (result.has(composite) && result.get(composite) === null) {
+            result.set(composite, mapped);
+          }
+        }
+      }
+    }
+
+    return result;
   }
 
   async getEntitiesBatch(keys: readonly EntityLookupKey[]): Promise<Map<string, StoredEntityRecord | null>> {
@@ -648,7 +758,7 @@ export class D1EntityReadStore implements EntityReadStore, RevisionLogStore {
     }
 
     const mediaRefsCap = getD1SchemaCapability(this.db, 'mediaUrlReferences');
-    if (mediaRefsCap === false) {
+    if (mediaRefsCap !== true && (mediaRefsUnavailableUntilMs.get(this.db) ?? 0) > Date.now()) {
       const livingPersonIds = await this.getLivingPersonIds();
       if (livingPersonIds.size === 0) {
         return false;
@@ -672,7 +782,7 @@ export class D1EntityReadStore implements EntityReadStore, RevisionLogStore {
       prepareD1Statement(this.db, MEDIA_URL_REFERENCES_LOOKUP_SQL).bind(canonicalUrl),
     ];
 
-    const checkMeta = mediaRefsCap === undefined;
+    const checkMeta = mediaRefsCap !== true;
     if (checkMeta) {
       statements.push(prepareD1Statement(this.db, MEDIA_URL_REFERENCES_META_SQL));
     }
@@ -682,8 +792,8 @@ export class D1EntityReadStore implements EntityReadStore, RevisionLogStore {
       batchResults = await this.db.batch(statements);
     } catch (error) {
       if (isMissingMediaUrlReferencesSchemaError(error)) {
-        setD1SchemaCapability(this.db, 'mediaUrlReferences', false);
-        setD1SchemaCapability(this.db, 'mediaUrlReferencesTable', false);
+        // Use a short cooldown instead of permanent `false` caching so applying migration 0015 activates the index without an isolate restart.
+        mediaRefsUnavailableUntilMs.set(this.db, Date.now() + MEDIA_REFS_NEGATIVE_RECHECK_MS);
         const livingPersonIds = await this.getLivingPersonIds();
         if (livingPersonIds.size === 0) {
           return false;
@@ -744,10 +854,11 @@ export class D1EntityReadStore implements EntityReadStore, RevisionLogStore {
     if (checkMeta) {
       const meta = parseMediaUrlReferenceMetaRow(batchResults[3]?.results[0] ?? null);
       if (meta?.backfillComplete) {
+        mediaRefsUnavailableUntilMs.delete(this.db);
         setD1SchemaCapability(this.db, 'mediaUrlReferences', true);
         setD1SchemaCapability(this.db, 'mediaUrlReferencesTable', true);
       } else {
-        setD1SchemaCapability(this.db, 'mediaUrlReferences', false);
+        mediaRefsUnavailableUntilMs.set(this.db, Date.now() + MEDIA_REFS_NEGATIVE_RECHECK_MS);
         setD1SchemaCapability(this.db, 'mediaUrlReferencesTable', true);
         if (livingPersonIds.size === 0) {
           return false;
@@ -778,34 +889,36 @@ export class D1EntityReadStore implements EntityReadStore, RevisionLogStore {
 
     const mediaRefsCap = getD1SchemaCapability(this.db, 'mediaUrlReferences');
     if (mediaRefsCap === true) {
+      mediaRefsUnavailableUntilMs.delete(this.db);
       const lookupRes = await prepareD1Statement(this.db, MEDIA_URL_REFERENCES_LOOKUP_SQL)
         .bind(canonicalUrl)
         .all<unknown>();
       return evaluateMediaUrlReferenceRows(lookupRes.results, livingPersonIds);
     }
 
-    if (mediaRefsCap === undefined) {
-      try {
-        const [lookupRes, metaRes] = await this.db.batch([
-          prepareD1Statement(this.db, MEDIA_URL_REFERENCES_LOOKUP_SQL).bind(canonicalUrl),
-          prepareD1Statement(this.db, MEDIA_URL_REFERENCES_META_SQL),
-        ]);
-        const meta = parseMediaUrlReferenceMetaRow(metaRes?.results[0] ?? null);
-        if (meta?.backfillComplete) {
-          setD1SchemaCapability(this.db, 'mediaUrlReferences', true);
-          setD1SchemaCapability(this.db, 'mediaUrlReferencesTable', true);
-          return evaluateMediaUrlReferenceRows(lookupRes?.results ?? [], livingPersonIds);
-        }
-        setD1SchemaCapability(this.db, 'mediaUrlReferences', false);
+    if ((mediaRefsUnavailableUntilMs.get(this.db) ?? 0) > Date.now()) {
+      return this.isMediaUrlLinkedToLivingPersonLegacy(canonicalUrl, livingPersonIds);
+    }
+
+    try {
+      const [lookupRes, metaRes] = await this.db.batch([
+        prepareD1Statement(this.db, MEDIA_URL_REFERENCES_LOOKUP_SQL).bind(canonicalUrl),
+        prepareD1Statement(this.db, MEDIA_URL_REFERENCES_META_SQL),
+      ]);
+      const meta = parseMediaUrlReferenceMetaRow(metaRes?.results[0] ?? null);
+      if (meta?.backfillComplete) {
+        mediaRefsUnavailableUntilMs.delete(this.db);
+        setD1SchemaCapability(this.db, 'mediaUrlReferences', true);
         setD1SchemaCapability(this.db, 'mediaUrlReferencesTable', true);
-      } catch (error) {
-        if (isMissingMediaUrlReferencesSchemaError(error)) {
-          setD1SchemaCapability(this.db, 'mediaUrlReferences', false);
-          setD1SchemaCapability(this.db, 'mediaUrlReferencesTable', false);
-        } else {
-          throw error;
-        }
+        return evaluateMediaUrlReferenceRows(lookupRes?.results ?? [], livingPersonIds);
       }
+      mediaRefsUnavailableUntilMs.set(this.db, Date.now() + MEDIA_REFS_NEGATIVE_RECHECK_MS);
+      setD1SchemaCapability(this.db, 'mediaUrlReferencesTable', true);
+    } catch (error) {
+      if (!isMissingMediaUrlReferencesSchemaError(error)) {
+        throw error;
+      }
+      mediaRefsUnavailableUntilMs.set(this.db, Date.now() + MEDIA_REFS_NEGATIVE_RECHECK_MS);
     }
 
     return this.isMediaUrlLinkedToLivingPersonLegacy(canonicalUrl, livingPersonIds);
@@ -835,6 +948,18 @@ export class D1EntityReadStore implements EntityReadStore, RevisionLogStore {
         `SELECT before_json, after_json
            FROM revisions
           WHERE entity_type = 'media'`
+      ),
+      prepareD1Statement(
+        this.db,
+        `SELECT data_json
+           FROM entities
+          WHERE entity_type = 'event'`
+      ),
+      prepareD1Statement(
+        this.db,
+        `SELECT before_json, after_json
+           FROM revisions
+          WHERE entity_type = 'event'`
       ),
     ];
 
@@ -872,15 +997,9 @@ export class D1EntityReadStore implements EntityReadStore, RevisionLogStore {
         typeof rawRow === 'object' && rawRow !== null
           ? (rawRow as { data_json?: unknown }).data_json
           : undefined;
-      if (typeof dataJson === 'string') {
-        try {
-          const parsed: unknown = JSON.parse(dataJson);
-          if (typeof parsed === 'object' && parsed !== null) {
-            mediaPayloads.push(parsed as Record<string, unknown>);
-          }
-        } catch {
-          // Malformed JSON string cannot be parsed to extract a URL; ignore.
-        }
+      const parsed = parseJsonRecord(dataJson);
+      if (parsed !== null) {
+        mediaPayloads.push(parsed);
       }
     }
 
@@ -890,20 +1009,42 @@ export class D1EntityReadStore implements EntityReadStore, RevisionLogStore {
       }
       const rec = rawRow as { before_json?: unknown; after_json?: unknown };
       for (const rawJson of [rec.before_json, rec.after_json]) {
-        if (typeof rawJson === 'string') {
-          try {
-            const parsed: unknown = JSON.parse(rawJson);
-            if (typeof parsed === 'object' && parsed !== null) {
-              mediaPayloads.push(parsed as Record<string, unknown>);
-            }
-          } catch {
-            // Malformed JSON string cannot be parsed to extract a URL; ignore.
+        const parsed = parseJsonRecord(rawJson);
+        if (parsed !== null) {
+          mediaPayloads.push(parsed);
+        }
+      }
+    }
+
+    for (const rawRow of batchResults[2]?.results ?? []) {
+      const dataJson =
+        typeof rawRow === 'object' && rawRow !== null
+          ? (rawRow as { data_json?: unknown }).data_json
+          : undefined;
+      const parsed = parseJsonRecord(dataJson);
+      if (parsed !== null) {
+        for (const url of collectLivingEventMediaUrls(parsed, livingPersonIds)) {
+          livingMediaUrls.add(url);
+        }
+      }
+    }
+
+    for (const rawRow of batchResults[3]?.results ?? []) {
+      if (typeof rawRow !== 'object' || rawRow === null) {
+        continue;
+      }
+      const rec = rawRow as { before_json?: unknown; after_json?: unknown };
+      for (const rawJson of [rec.before_json, rec.after_json]) {
+        const parsed = parseJsonRecord(rawJson);
+        if (parsed !== null) {
+          for (const url of collectLivingEventMediaUrls(parsed, livingPersonIds)) {
+            livingMediaUrls.add(url);
           }
         }
       }
     }
 
-    for (let idx = 2; idx < batchResults.length; idx += 2) {
+    for (let idx = 4; idx < batchResults.length; idx += 2) {
       for (const rawRow of batchResults[idx]?.results ?? []) {
         if (typeof rawRow === 'object' && rawRow !== null) {
           const rec = rawRow as { portrait_url?: unknown; thumb_url?: unknown };

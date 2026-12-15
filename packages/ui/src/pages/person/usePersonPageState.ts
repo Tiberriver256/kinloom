@@ -96,6 +96,7 @@ export function usePersonUiState(slug: string | undefined) {
     undefined
   );
   const [uploadModalOpen, setUploadModalOpen] = useState(false);
+  const [wallPrintOpen, setWallPrintOpen] = useState(false);
   const [relativeModal, setRelativeModal] = useState<RelativeCreateContext | null>(null);
 
   const [prevSlug, setPrevSlug] = useState(slug);
@@ -109,6 +110,7 @@ export function usePersonUiState(slug: string | undefined) {
     setExpandedSourceNarrativeIds(new Set());
     setWikiTab('read');
     setEditInitialSection(undefined);
+    setWallPrintOpen(false);
     setRelativeModal(null);
   }
 
@@ -153,6 +155,8 @@ export function usePersonUiState(slug: string | undefined) {
     editInitialSection,
     uploadModalOpen,
     setUploadModalOpen,
+    wallPrintOpen,
+    setWallPrintOpen,
     relativeModal,
     setRelativeModal,
     toggleNarrativeBody,

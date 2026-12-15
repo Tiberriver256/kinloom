@@ -98,7 +98,7 @@ export const TopBarCenterActions: React.FC<TopBarCenterActionsProps> = ({
       {singleKeyShortcutsEnabled && (
         <>
           {' '}
-          <kbd translate="no" className="kl-kbd">
+          <kbd translate="no" className={joinClasses('kl-kbd', cx(topBarStyles, 'nav-search-kbd'))}>
             /
           </kbd>
         </>

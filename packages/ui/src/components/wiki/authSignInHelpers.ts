@@ -7,13 +7,6 @@ import {
   resolveClientAuthError,
 } from './authErrorCopy.js';
 
-export interface VerifyOtpCodeParams {
-  readonly email: string;
-  readonly code: string;
-  readonly nextPath: string;
-  readonly inviteToken?: string | null | undefined;
-}
-
 export function buildGoogleUrl(
   dataSource: ArchiveDataSource,
   nextPath: string,

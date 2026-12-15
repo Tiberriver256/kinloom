@@ -1051,6 +1051,10 @@ export function tryFastParseNarrative(raw: unknown, ownsInput = false): Narrativ
   if (hasPrimarySource !== undefined && typeof hasPrimarySource !== 'boolean') {
     return null;
   }
+  const livingRedacted = raw['living_redacted'];
+  if (livingRedacted !== undefined && typeof livingRedacted !== 'boolean') {
+    return null;
+  }
   const extensions = raw['extensions'];
   if (extensions !== undefined && !isObj(extensions)) {
     return null;
@@ -1078,6 +1082,7 @@ export function tryFastParseNarrative(raw: unknown, ownsInput = false): Narrativ
     if (dateEdtf !== undefined) expectedKeys += 1;
     if (updatedAt !== undefined) expectedKeys += 1;
     if (hasPrimarySource !== undefined) expectedKeys += 1;
+    if (livingRedacted !== undefined) expectedKeys += 1;
     if (extensions !== undefined) expectedKeys += 1;
     if (hasExactOwnedKeys<Narrative>(raw, expectedKeys)) {
       return raw;
@@ -1108,6 +1113,9 @@ export function tryFastParseNarrative(raw: unknown, ownsInput = false): Narrativ
   }
   if (hasPrimarySource !== undefined) {
     out.has_primary_source = hasPrimarySource;
+  }
+  if (livingRedacted !== undefined) {
+    out.living_redacted = livingRedacted;
   }
   if (extensions !== undefined) {
     out.extensions = ownsInput ? extensions : { ...extensions };

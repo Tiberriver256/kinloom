@@ -1,15 +1,23 @@
--- Migration 0014: Indexed append-only media URL reference table and backfill watermark
+-- Migration 0015: Indexed append-only media URL reference table and backfill watermark
 -- Eliminates full-table D1 scans of `entities` and `revisions` during living-person
 -- privacy verification on `/media/*` and `/sources/*` downloads.
 --
 -- Append-only invariant: rows are never deleted on entity edits or soft-deletes so
--- historical portrait_url, thumb_url, file, thumb_file, poster_url, and transcript_url
--- values remain protected for living people.
+-- historical portrait_url, thumb_url, file, thumb_file, poster_url, transcript_url,
+-- event photo_url, local event source_url, and event sources[].scan_url values
+-- remain protected for living people.
 
 CREATE TABLE IF NOT EXISTS media_url_references (
   media_url TEXT NOT NULL,
   source_kind TEXT NOT NULL CHECK (
-    source_kind IN ('person_portrait', 'media_person', 'media_event', 'media_malformed')
+    source_kind IN (
+      'person_portrait',
+      'media_person',
+      'media_event',
+      'media_malformed',
+      'event_person',
+      'event_malformed'
+    )
   ),
   entity_id TEXT NOT NULL,
   linked_person_id TEXT,

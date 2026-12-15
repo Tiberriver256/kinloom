@@ -12,6 +12,9 @@ export {
   type BookBackendControlPlaneDeps,
   buildBookBackendContext,
   createBookBackendControlPlaneRoutes,
+  type ResolveCachedBookContentHashInput,
+  type ResolveCachedBookContentHashResult,
+  resolveCachedBookContentHash,
 } from './bookPublishing/backendControlPlane.js';
 export { parseImageBytesDimensions } from './bookPublishing/bookDataModel.js';
 export { type CompileBookIrOptions, compileBookIr } from './bookPublishing/bookIrCompiler.js';
@@ -146,8 +149,14 @@ export {
   createBookPublishingServerPlugin,
 } from './bookPublishing/serverPlugin.js';
 export {
+  BOOK_PUBLISHING_HASH_CACHE_MIGRATION,
+  BOOK_PUBLISHING_HASH_CACHE_MIGRATION_SQL,
   BOOK_PUBLISHING_STATE_MIGRATION,
   BOOK_PUBLISHING_STATE_MIGRATION_SQL,
+  type BookContentHashCacheEntry,
+  BookContentHashCacheEntrySchema,
+  type BookContentHashCacheMap,
+  BookContentHashCacheMapSchema,
   type BookPublishingStatePatch,
   type BookPublishingStateRecord,
   type BookPublishingStateStore,

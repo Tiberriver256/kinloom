@@ -147,6 +147,26 @@
   color: var(--badge-memory-fg);
 }
 
+.share-account-notice {
+  margin: 0 0 14px;
+  padding: 10px 12px;
+  border-radius: var(--radius-control);
+  background: var(--badge-memory-bg);
+  background-clip: padding-box;
+  border: var(--border-width-thin) solid var(--badge-memory-fg);
+  font-size: 0.875rem;
+  line-height: 1.45;
+  color: var(--badge-memory-fg);
+}
+
+.share-account-notice-title {
+  display: block;
+  margin: 0 0 2px;
+  font-size: 0.875rem;
+  font-weight: 600;
+  color: var(--badge-memory-fg);
+}
+
 .share-access-group {
   display: flex;
   flex-direction: column;

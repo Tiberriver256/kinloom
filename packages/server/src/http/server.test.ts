@@ -1083,7 +1083,12 @@ describe('createKinloomServer end-to-end HTTP transport', () => {
       new Request(`${ORIGIN}/api/auth/invite/${revocableInvite.invite.token}/preview`)
     );
     expect(revokedPreviewRes.status).toBe(200);
-    expect(await revokedPreviewRes.json()).toEqual({ status: 'revoked', label: null, expires_at: null });
+    expect(await revokedPreviewRes.json()).toEqual({
+      status: 'revoked',
+      label: null,
+      expires_at: null,
+      destination: null,
+    });
 
     // Unknown invite on /api/auth/invite/:token -> browser 302 INVITE_INVALID, API 404 JSON
     const unknownInviteBrowserRes = await server.fetch(
@@ -1114,7 +1119,12 @@ describe('createKinloomServer end-to-end HTTP transport', () => {
       new Request(`${ORIGIN}/api/auth/invite/${expiredInvite.invite.token}/preview`)
     );
     expect(expiredPreviewRes.status).toBe(200);
-    expect(await expiredPreviewRes.json()).toEqual({ status: 'expired', label: null, expires_at: null });
+    expect(await expiredPreviewRes.json()).toEqual({
+      status: 'expired',
+      label: null,
+      expires_at: null,
+      destination: null,
+    });
 
     // 8. Magic-link verify unhappy paths: invalid, already-used, expired (browser 303 vs API 400 JSON)
     const buildVerifyPost = (linkUrl: string, headers: Record<string, string> = {}) => {

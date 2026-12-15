@@ -1,5 +1,10 @@
 import type { D1Database } from '../../types.js';
 import {
+  MEDIA_URL_REFERENCES_INIT_META_SQL,
+  MEDIA_URL_REFERENCES_META_SQL,
+  parseMediaUrlReferenceMetaRow,
+} from './mediaUrlReferences.js';
+import {
   ensureSiteUpdateCheckpointsWorkerVersionColumn,
   SITE_RUNTIME_CONFIG_DDL,
 } from './runtimeConfigStore.js';
@@ -7,11 +12,12 @@ import { setD1SchemaCapability } from './schemaCapabilities.js';
 
 const verifiedRevisionsChangesetColumnsDbs = new WeakSet<D1Database>();
 const verifiedMagicLinksNextPathColumnDbs = new WeakSet<D1Database>();
+const verifiedMediaUrlReferencesSchemaDbs = new WeakSet<D1Database>();
 
 /**
  * Idempotent core D1 schema statements for zero-config first-boot provisioning
  * (used by 1-click "Deploy to Cloudflare" deployments before manual `kinloom migrate`).
- * Mirrors canonical migrations `0001_initial.sql` through `0012_magic_link_next_path.sql`.
+ * Mirrors canonical migrations `0001_initial.sql` through `0015_media_url_references.sql`.
  */
 export const CORE_BOOTSTRAP_STATEMENTS: readonly string[] = [
   // 0001_initial.sql — core tables (+ 0011_revision_batches.sql additive columns on revisions)
@@ -63,7 +69,8 @@ export const CORE_BOOTSTRAP_STATEMENTS: readonly string[] = [
     added_by TEXT NOT NULL,
     added_at TEXT NOT NULL,
     last_login_at TEXT,
-    calendar_token_nonce INTEGER NOT NULL DEFAULT 1
+    calendar_token_nonce INTEGER NOT NULL DEFAULT 1,
+    podcast_token_nonce INTEGER NOT NULL DEFAULT 1
   )`,
   `CREATE TABLE IF NOT EXISTS invites (
     token TEXT PRIMARY KEY,
@@ -308,11 +315,21 @@ export const CORE_BOOTSTRAP_STATEMENTS: readonly string[] = [
   `CREATE INDEX IF NOT EXISTS idx_revisions_reverted_target
     ON revisions (reverted_revision_id)
     WHERE reverted_revision_id IS NOT NULL`,
-  // 0014_media_url_references.sql
+  // 0014_revisions_type_rev_index.sql
+  `CREATE INDEX IF NOT EXISTS idx_revisions_type_rev_entity
+    ON revisions (entity_type, revision_id, entity_id)`,
+  // 0015_media_url_references.sql
   `CREATE TABLE IF NOT EXISTS media_url_references (
     media_url TEXT NOT NULL,
     source_kind TEXT NOT NULL CHECK (
-      source_kind IN ('person_portrait', 'media_person', 'media_event', 'media_malformed')
+      source_kind IN (
+        'person_portrait',
+        'media_person',
+        'media_event',
+        'media_malformed',
+        'event_person',
+        'event_malformed'
+      )
     ),
     entity_id TEXT NOT NULL,
     linked_person_id TEXT,
@@ -446,6 +463,9 @@ export async function ensureD1SchemaBootstrapped(db: D1Database): Promise<AutoBo
     await ensureRevisionsChangesetColumns(db);
     await ensureMagicLinksNextPathColumn(db);
     await ensureUsersCalendarTokenNonceColumn(db);
+    await ensureUsersPodcastTokenNonceColumn(db);
+    await ensureRevisionsTypeRevEntityIndex(db);
+    await ensureMediaUrlReferencesSchema(db);
     return { bootstrapped: false, statementsExecuted: 0 };
   }
 
@@ -457,10 +477,122 @@ export async function ensureD1SchemaBootstrapped(db: D1Database): Promise<AutoBo
   await ensureRevisionsChangesetColumns(db);
   await ensureMagicLinksNextPathColumn(db);
   await ensureUsersCalendarTokenNonceColumn(db);
+  await ensureUsersPodcastTokenNonceColumn(db);
+  await ensureRevisionsTypeRevEntityIndex(db);
+  await ensureMediaUrlReferencesSchema(db);
   return { bootstrapped: true, statementsExecuted: CORE_BOOTSTRAP_STATEMENTS.length };
 }
 
+const MEDIA_URL_REFERENCES_DDL: readonly string[] = [
+  `CREATE TABLE IF NOT EXISTS media_url_references (
+    media_url TEXT NOT NULL,
+    source_kind TEXT NOT NULL CHECK (
+      source_kind IN (
+        'person_portrait',
+        'media_person',
+        'media_event',
+        'media_malformed',
+        'event_person',
+        'event_malformed'
+      )
+    ),
+    entity_id TEXT NOT NULL,
+    linked_person_id TEXT,
+    linked_event_id TEXT,
+    is_malformed INTEGER NOT NULL DEFAULT 0 CHECK (is_malformed IN (0, 1))
+  )`,
+  `CREATE UNIQUE INDEX IF NOT EXISTS idx_media_url_references_dedupe
+    ON media_url_references (
+      media_url,
+      source_kind,
+      entity_id,
+      COALESCE(linked_person_id, ''),
+      COALESCE(linked_event_id, ''),
+      is_malformed
+    )`,
+  `CREATE INDEX IF NOT EXISTS idx_media_url_references_url
+    ON media_url_references (media_url)`,
+  `CREATE TABLE IF NOT EXISTS media_url_references_meta (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    backfilled_revision_id INTEGER NOT NULL DEFAULT 0,
+    backfill_complete INTEGER NOT NULL DEFAULT 0 CHECK (backfill_complete IN (0, 1)),
+    updated_at TEXT NOT NULL
+  )`,
+];
+
+/**
+ * Idempotently ensures the `media_url_references` tables, indexes, and initial meta watermark row
+ * exist for fresh bootstraps and sites upgrading from pre-`0015_media_url_references.sql` schemas.
+ */
+export async function ensureMediaUrlReferencesSchema(db: D1Database): Promise<boolean> {
+  if (verifiedMediaUrlReferencesSchemaDbs.has(db)) {
+    return true;
+  }
+  try {
+    const info = await db
+      .prepare(
+        "SELECT name FROM sqlite_master WHERE type = 'table' AND name IN ('entities', 'revisions', 'media_url_references', 'media_url_references_meta')"
+      )
+      .all<{ name?: unknown }>();
+    const names = new Set((Array.isArray(info.results) ? info.results : []).map((row) => String(row.name)));
+    if (!names.has('entities') || !names.has('revisions')) {
+      return false;
+    }
+    if (!names.has('media_url_references') || !names.has('media_url_references_meta')) {
+      for (const ddl of MEDIA_URL_REFERENCES_DDL) {
+        await db.prepare(ddl).run();
+      }
+    }
+    await db.prepare(MEDIA_URL_REFERENCES_INIT_META_SQL).bind(new Date().toISOString()).run();
+    setD1SchemaCapability(db, 'mediaUrlReferencesTable', true);
+    const metaRow = await db.prepare(MEDIA_URL_REFERENCES_META_SQL).first<unknown>();
+    const meta = parseMediaUrlReferenceMetaRow(metaRow);
+    if (meta?.backfillComplete) {
+      setD1SchemaCapability(db, 'mediaUrlReferences', true);
+    }
+    verifiedMediaUrlReferencesSchemaDbs.add(db);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 const verifiedUsersCalendarTokenNonceColumnDbs = new WeakSet<D1Database>();
+const verifiedRevisionsTypeRevEntityIndexDbs = new WeakSet<D1Database>();
+
+/**
+ * Idempotently ensures the covering `idx_revisions_type_rev_entity` index exists on `revisions`
+ * for sites upgrading from pre-`0014_revisions_type_rev_index.sql` schemas.
+ */
+export async function ensureRevisionsTypeRevEntityIndex(db: D1Database): Promise<boolean> {
+  if (verifiedRevisionsTypeRevEntityIndexDbs.has(db)) {
+    return true;
+  }
+  try {
+    const info = await db
+      .prepare(
+        "SELECT type, name FROM sqlite_master WHERE (type = 'table' AND name = 'revisions') OR (type = 'index' AND name = 'idx_revisions_type_rev_entity')"
+      )
+      .all<{ type?: unknown; name?: unknown }>();
+    const rows = Array.isArray(info.results) ? info.results : [];
+    const hasRevisionsTable = rows.some((row) => row.type === 'table' && row.name === 'revisions');
+    if (!hasRevisionsTable) {
+      return false;
+    }
+    const hasIndex = rows.some((row) => row.type === 'index' && row.name === 'idx_revisions_type_rev_entity');
+    if (!hasIndex) {
+      await db
+        .prepare(
+          'CREATE INDEX IF NOT EXISTS idx_revisions_type_rev_entity ON revisions (entity_type, revision_id, entity_id)'
+        )
+        .run();
+    }
+    verifiedRevisionsTypeRevEntityIndexDbs.add(db);
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 /**
  * Idempotently ensures additive `calendar_token_nonce` column exists on `users`
@@ -490,6 +622,40 @@ export async function ensureUsersCalendarTokenNonceColumn(db: D1Database): Promi
       }
     }
     verifiedUsersCalendarTokenNonceColumnDbs.add(db);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+const verifiedUsersPodcastTokenNonceColumnDbs = new WeakSet<D1Database>();
+
+/**
+ * Idempotently ensures additive `podcast_token_nonce` column exists on `users`
+ * for sites upgrading from pre-`0016_user_podcast_token_nonce.sql` schemas.
+ */
+export async function ensureUsersPodcastTokenNonceColumn(db: D1Database): Promise<boolean> {
+  if (verifiedUsersPodcastTokenNonceColumnDbs.has(db)) {
+    return true;
+  }
+  try {
+    const info = await db.prepare('PRAGMA table_info(users)').all<{ name?: unknown }>();
+    const rows = Array.isArray(info.results) ? info.results : [];
+    if (rows.length === 0) {
+      return false;
+    }
+    const hasNonce = rows.some((col) => col.name === 'podcast_token_nonce');
+    if (!hasNonce) {
+      try {
+        await db.prepare('ALTER TABLE users ADD COLUMN podcast_token_nonce INTEGER NOT NULL DEFAULT 1').run();
+      } catch (error) {
+        const msg = error instanceof Error ? error.message : String(error);
+        if (!msg.toLowerCase().includes('duplicate column name')) {
+          return false;
+        }
+      }
+    }
+    verifiedUsersPodcastTokenNonceColumnDbs.add(db);
     return true;
   } catch {
     return false;
