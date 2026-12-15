@@ -21,7 +21,7 @@ const forbiddenTextPatterns = [
   ...extraTerms.map((term) => new RegExp(`\\b${term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i')),
 ];
 
-const skipDirs = new Set(['.git', 'node_modules', 'dist', '.venv']);
+const skipDirs = new Set(['.git', 'node_modules', 'dist', '.venv', '.og-preview']);
 const findings = [];
 
 function walk(dir) {
