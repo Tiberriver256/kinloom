@@ -73,8 +73,12 @@ export const AudioScrubBar: React.FC<AudioScrubBarProps> = ({
       return;
     }
     activePointerIdRef.current = null;
-    if (event.currentTarget.hasPointerCapture?.(event.pointerId)) {
-      event.currentTarget.releasePointerCapture(event.pointerId);
+    try {
+      if (event.currentTarget.hasPointerCapture?.(event.pointerId)) {
+        event.currentTarget.releasePointerCapture?.(event.pointerId);
+      }
+    } catch {
+      // Ignore release errors when the pointer is no longer captured.
     }
   };
 
@@ -86,7 +90,11 @@ export const AudioScrubBar: React.FC<AudioScrubBarProps> = ({
           return;
         }
         activePointerIdRef.current = event.pointerId;
-        event.currentTarget.setPointerCapture?.(event.pointerId);
+        try {
+          event.currentTarget.setPointerCapture?.(event.pointerId);
+        } catch {
+          // Synthetic or untracked pointers throw NotFoundError under strict Pointer Events.
+        }
         seekFromPointer(event.currentTarget, event.clientX);
       }}
       onPointerMove={(event) => {

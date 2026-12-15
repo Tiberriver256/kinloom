@@ -8,9 +8,9 @@ import type {
 } from '@kinloom/core';
 import { compileArchive, parseKinloomConfig } from '@kinloom/core';
 import { act } from 'react';
-import { createRoot } from 'react-dom/client';
+import { createRoot as createReactRoot, type Root } from 'react-dom/client';
 import { MemoryRouter } from 'react-router-dom';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ApiClientError } from '../adapters/httpWiki/httpClient.js';
 import { createHttpOpenFinanceClient, type OpenFinanceClient } from '../adapters/openFinanceClient.js';
 import { ExplorerTopBar } from '../components/ExplorerTopBar.js';
@@ -62,6 +62,29 @@ function setNativeInputValue(input: HTMLInputElement | HTMLTextAreaElement, valu
   input.dispatchEvent(new Event('input', { bubbles: true }));
   input.dispatchEvent(new Event('change', { bubbles: true }));
 }
+
+const activeOpenFinanceRoots = new Map<Root, HTMLElement>();
+
+function createRoot(container: HTMLElement): Root {
+  const root = createReactRoot(container);
+  activeOpenFinanceRoots.set(root, container);
+  const originalUnmount = root.unmount.bind(root);
+  root.unmount = () => {
+    activeOpenFinanceRoots.delete(root);
+    originalUnmount();
+  };
+  return root;
+}
+
+afterEach(() => {
+  for (const [root, container] of [...activeOpenFinanceRoots.entries()]) {
+    act(() => {
+      root.unmount();
+    });
+    container.remove();
+  }
+  activeOpenFinanceRoots.clear();
+});
 
 async function flushUi(): Promise<void> {
   await act(async () => {

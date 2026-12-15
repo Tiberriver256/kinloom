@@ -144,7 +144,11 @@ function useWallPrintViewport(onResetAnnounce?: () => void) {
       if (zoom <= 1 || (e.target as HTMLElement | null)?.closest('button, [role="group"]')) {
         return;
       }
-      e.currentTarget.setPointerCapture?.(e.pointerId);
+      try {
+        e.currentTarget.setPointerCapture?.(e.pointerId);
+      } catch {
+        // Synthetic or untracked pointers throw NotFoundError under strict Pointer Events.
+      }
       dragOriginRef.current = {
         pointerId: e.pointerId,
         startX: e.clientX,

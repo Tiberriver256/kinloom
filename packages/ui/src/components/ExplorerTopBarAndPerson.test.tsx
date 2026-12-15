@@ -14,7 +14,7 @@ import { compileArchive, parseKinloomConfig } from '@kinloom/core';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ArchiveProvider } from '../context/ArchiveProvider.js';
 import { COMMAND_BAR_QUICK_ACTIONS } from '../lib/searchPreview.js';
 import { formatEventCount, KINLOOM_VOCABULARY } from '../lib/vocabulary.js';
@@ -93,6 +93,15 @@ function buildTestBundle(narratives: Narrative[]): ArchiveBundle {
   return bundle;
 }
 
+const activeTestUnmounts = new Set<() => void>();
+
+afterEach(() => {
+  for (const cleanup of [...activeTestUnmounts]) {
+    cleanup();
+  }
+  activeTestUnmounts.clear();
+});
+
 function renderIntoDom(element: React.ReactElement): {
   container: HTMLDivElement;
   unmount: () => void;
@@ -103,14 +112,22 @@ function renderIntoDom(element: React.ReactElement): {
   act(() => {
     root.render(element);
   });
+  let unmounted = false;
+  const unmount = (): void => {
+    if (unmounted) {
+      return;
+    }
+    unmounted = true;
+    activeTestUnmounts.delete(unmount);
+    act(() => {
+      root.unmount();
+    });
+    container.remove();
+  };
+  activeTestUnmounts.add(unmount);
   return {
     container,
-    unmount: () => {
-      act(() => {
-        root.unmount();
-      });
-      container.remove();
-    },
+    unmount,
   };
 }
 

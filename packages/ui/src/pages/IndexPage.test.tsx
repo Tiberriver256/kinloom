@@ -913,7 +913,7 @@ describe('IndexPage People Directory (#65)', () => {
   });
 
   it('clears the GEDCOM export status timeout on unmount before 4,000 ms', async () => {
-    vi.useFakeTimers();
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     try {
       const config = parseKinloomConfig({
         site: { title: 'Birch Archive', familyName: 'Birch', gedcomSourceName: 'BIRCH' },
@@ -968,7 +968,7 @@ describe('IndexPage People Directory (#65)', () => {
   });
 
   it('cancels the previous GEDCOM export status timeout when a second export runs before 4,000 ms', () => {
-    vi.useFakeTimers();
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     try {
       const config = parseKinloomConfig({
         site: { title: 'Birch Archive', familyName: 'Birch', gedcomSourceName: 'BIRCH' },

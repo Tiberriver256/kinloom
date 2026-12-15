@@ -442,8 +442,12 @@ const LightboxRuler: React.FC<{
 
   const handleRulerPointerRelease = (event: React.PointerEvent<HTMLDivElement>): void => {
     event.stopPropagation();
-    if (event.currentTarget.hasPointerCapture?.(event.pointerId)) {
-      event.currentTarget.releasePointerCapture(event.pointerId);
+    try {
+      if (event.currentTarget.hasPointerCapture?.(event.pointerId)) {
+        event.currentTarget.releasePointerCapture?.(event.pointerId);
+      }
+    } catch {
+      // Ignore release errors when the pointer is no longer captured.
     }
   };
 
@@ -468,7 +472,11 @@ const LightboxRuler: React.FC<{
         aria-valuenow={rulerPct}
         onPointerDown={(event) => {
           event.stopPropagation();
-          event.currentTarget.setPointerCapture?.(event.pointerId);
+          try {
+            event.currentTarget.setPointerCapture?.(event.pointerId);
+          } catch {
+            // Synthetic or untracked pointers throw NotFoundError under strict Pointer Events.
+          }
         }}
         onPointerMove={handleRulerPointerMove}
         onPointerUp={handleRulerPointerRelease}

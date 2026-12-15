@@ -300,7 +300,11 @@ function useLightboxGestures(params: {
       originPan: pan,
     };
     setIsPanning(true);
-    event.currentTarget.setPointerCapture?.(event.pointerId);
+    try {
+      event.currentTarget.setPointerCapture?.(event.pointerId);
+    } catch {
+      // Synthetic or untracked pointers throw NotFoundError under strict Pointer Events.
+    }
   };
 
   const onPointerMove = (event: React.PointerEvent<HTMLDivElement>): void => {

@@ -73,14 +73,44 @@ const OpenInspectorOnMount: React.FC = () => {
   return null;
 };
 
+const activeRoots = new Set<{ root: ReturnType<typeof createRoot>; container: HTMLDivElement }>();
+
+function getLongTimeoutHandles(
+  setTimeoutSpy: {
+    readonly mock: {
+      readonly calls: readonly unknown[][];
+      readonly results: readonly { readonly value?: unknown }[];
+    };
+  },
+  minMs = 1000
+): unknown[] {
+  const handles: unknown[] = [];
+  for (let i = 0; i < setTimeoutSpy.mock.calls.length; i += 1) {
+    const delay = setTimeoutSpy.mock.calls[i]?.[1];
+    if (typeof delay === 'number' && delay >= minMs) {
+      handles.push(setTimeoutSpy.mock.results[i]?.value);
+    }
+  }
+  return handles;
+}
+
 afterEach(() => {
+  for (const entry of [...activeRoots]) {
+    act(() => {
+      entry.root.unmount();
+    });
+    entry.container.remove();
+  }
+  activeRoots.clear();
+  vi.restoreAllMocks();
   vi.useRealTimers();
 });
 
 describe('Copy feedback setTimeout cleanup on unmount', () => {
   it('clears SourceReaderDrawer copy-feedback timer on re-click and unmount so no post-teardown callback fires', async () => {
-    // Only fake setTimeout/clearTimeout so jsdom's internal focus-fixup setInterval and Document setImmediate stay isolated.
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const setTimeoutSpy = vi.spyOn(window, 'setTimeout');
+    const clearTimeoutSpy = vi.spyOn(window, 'clearTimeout');
     const writeText = vi.fn().mockResolvedValue(undefined);
     Object.defineProperty(navigator, 'clipboard', {
       configurable: true,
@@ -90,6 +120,8 @@ describe('Copy feedback setTimeout cleanup on unmount', () => {
     const container = document.createElement('div');
     document.body.append(container);
     const root = createRoot(container);
+    const entry = { root, container };
+    activeRoots.add(entry);
 
     await act(async () => {
       root.render(
@@ -114,26 +146,33 @@ describe('Copy feedback setTimeout cleanup on unmount', () => {
     });
     expect(copyBtn?.textContent?.trim()).toBe('Copied all pages');
     expect(writeText).toHaveBeenCalledTimes(1);
-    expect(vi.getTimerCount()).toBe(1);
+    const afterFirstClick = getLongTimeoutHandles(setTimeoutSpy);
+    expect(afterFirstClick).toHaveLength(1);
+    const firstHandle = afterFirstClick[0];
 
     await act(async () => {
       copyBtn?.click();
       await Promise.resolve();
     });
     expect(writeText).toHaveBeenCalledTimes(2);
-    expect(vi.getTimerCount()).toBe(1);
+    expect(clearTimeoutSpy).toHaveBeenCalledWith(firstHandle);
+    const afterSecondClick = getLongTimeoutHandles(setTimeoutSpy);
+    expect(afterSecondClick).toHaveLength(2);
+    const secondHandle = afterSecondClick[1];
 
     act(() => {
       root.unmount();
     });
-    expect(vi.getTimerCount()).toBe(0);
-    vi.runAllTimers();
+    activeRoots.delete(entry);
+    expect(clearTimeoutSpy).toHaveBeenCalledWith(secondHandle);
+    vi.advanceTimersByTime(5000);
     container.remove();
   });
 
   it('clears SourceInspectorDrawer and SourceCitationTag copy-feedback timers cleanly on unmount', async () => {
-    // Only fake setTimeout/clearTimeout so jsdom's internal focus-fixup setInterval and Document setImmediate stay isolated.
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const setTimeoutSpy = vi.spyOn(window, 'setTimeout');
+    const clearTimeoutSpy = vi.spyOn(window, 'clearTimeout');
     const writeText = vi.fn().mockResolvedValue(undefined);
     Object.defineProperty(navigator, 'clipboard', {
       configurable: true,
@@ -144,6 +183,8 @@ describe('Copy feedback setTimeout cleanup on unmount', () => {
     const container = document.createElement('div');
     document.body.append(container);
     const root = createRoot(container);
+    const entry = { root, container };
+    activeRoots.add(entry);
 
     await act(async () => {
       root.render(
@@ -170,7 +211,8 @@ describe('Copy feedback setTimeout cleanup on unmount', () => {
       await Promise.resolve();
     });
     expect(inspectorCopyBtn?.textContent?.trim()).toBe('Copied');
-    expect(vi.getTimerCount()).toBe(1);
+    const afterInspectorClick = getLongTimeoutHandles(setTimeoutSpy);
+    expect(afterInspectorClick).toHaveLength(1);
 
     const toggleBtn = container.querySelector<HTMLButtonElement>('button[aria-expanded="false"]');
     expect(toggleBtn?.getAttribute('aria-expanded')).toBe('false');
@@ -188,13 +230,16 @@ describe('Copy feedback setTimeout cleanup on unmount', () => {
     });
     expect(tagCopyBtn?.textContent?.trim()).toBe('Copied');
     expect(writeText).toHaveBeenCalledTimes(2);
-    expect(vi.getTimerCount()).toBe(2);
+    const afterTagClick = getLongTimeoutHandles(setTimeoutSpy);
+    expect(afterTagClick).toHaveLength(2);
 
     act(() => {
       root.unmount();
     });
-    expect(vi.getTimerCount()).toBe(0);
-    vi.runAllTimers();
+    activeRoots.delete(entry);
+    expect(clearTimeoutSpy).toHaveBeenCalledWith(afterTagClick[0]);
+    expect(clearTimeoutSpy).toHaveBeenCalledWith(afterTagClick[1]);
+    vi.advanceTimersByTime(5000);
     container.remove();
   });
 });
