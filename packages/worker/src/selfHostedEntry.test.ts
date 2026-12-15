@@ -1,6 +1,5 @@
 import { type KinloomSiteConfig, parseKinloomConfig } from '@kinloom/core';
 import { FixedClock, getSessionCookieName, signSessionToken } from '@kinloom/server';
-import { Miniflare } from 'miniflare';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import {
   BOOK_PUBLISHING_PLUGIN_ID,
@@ -22,12 +21,11 @@ import {
   WEEKLY_DIGEST_PLUGIN_ID,
 } from './index.js';
 import { buildFallbackSiteConfigFromEnv, createSelfHostedCloudflareWorker } from './selfHostedEntry.js';
+import { createMiniflareWorker } from './testing/createMiniflareWorker.js';
 import type { D1Database } from './types.js';
 
 describe('selfHostedEntry, runtimeConfigStore, and legacy D1 checkpoint fallbacks', () => {
-  const mf = new Miniflare({
-    modules: true,
-    script: 'export default { fetch() { return new Response("ok"); } };',
+  const mf = createMiniflareWorker({
     d1Databases: {
       DB_ENV_CFG: 'self-hosted-env-cfg-db',
       DB_PERSISTED: 'self-hosted-persisted-db',

@@ -6,10 +6,11 @@ import { fileURLToPath } from 'node:url';
 import { parseKinloomConfig, type RawPerson, renderOgCardSvg } from '@kinloom/core';
 import { handleDynamicOgRequest, signOgPreviewKey } from '@kinloom/server';
 import { build as esbuildBuild } from 'esbuild';
-import { Miniflare } from 'miniflare';
+import type { Miniflare } from 'miniflare';
 import { describe, expect, it, vi } from 'vitest';
 import { createCloudflareOgImageCache } from './adapters/cloudflareOgCache.js';
 import { createResvgOgImageRasterizer } from './adapters/resvgOgRasterizer.js';
+import { createMiniflareWorker } from './testing/createMiniflareWorker.js';
 import type { D1Database, R2Bucket, R2ObjectBody } from './types.js';
 
 const THIS_DIR = fileURLToPath(new URL('.', import.meta.url));
@@ -578,12 +579,17 @@ describe('worker dynamic OG WASM PNG rasterizer and cache', () => {
       });
 
       // Boot inside real Miniflare workerd with NO nodejs_compat (no node:fs / node:module fallback).
-      mf = new Miniflare({
-        modules: true,
-        modulesRules: [{ type: 'CompiledWasm', include: ['**/*.wasm'] }],
-        modulesRoot: tmpDir,
+      mf = createMiniflareWorker({
+        name: 'og-wasm-e2e',
         compatibilityDate: '2026-03-24',
-        scriptPath: workerBundlePath,
+        mainModule: 'worker-bundle.mjs',
+        script: readFileSync(workerBundlePath, 'utf8'),
+        extraModules: {
+          [wasmFilename]: {
+            type: 'wasm',
+            contents: new Uint8Array(readFileSync(join(tmpDir, wasmFilename))),
+          },
+        },
         d1Databases: { DB: 'og-wasm-e2e-db' },
         r2Buckets: ['MEDIA_BUCKET'],
         bindings: {

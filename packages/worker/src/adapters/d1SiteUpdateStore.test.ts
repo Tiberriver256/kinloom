@@ -2,8 +2,8 @@ import { readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { FixedClock, SiteUpdateService } from '@kinloom/server';
-import { Miniflare } from 'miniflare';
 import { afterAll, describe, expect, it } from 'vitest';
+import { createMiniflareWorker } from '../testing/createMiniflareWorker.js';
 import type { D1Database, R2Bucket } from '../types.js';
 import { D1SiteUpdateAdapter } from './d1SiteUpdateStore.js';
 
@@ -25,9 +25,7 @@ async function applySqlScript(db: D1Database, sqlScript: string): Promise<void> 
 }
 
 describe('D1SiteUpdateAdapter (Miniflare D1 + R2)', () => {
-  const mf = new Miniflare({
-    modules: true,
-    script: 'export default { fetch() { return new Response("ok"); } };',
+  const mf = createMiniflareWorker({
     d1Databases: { DB: 'test-site-updates-db', EMPTY_DB: 'test-site-updates-empty' },
     r2Buckets: ['MEDIA_BUCKET'],
   });

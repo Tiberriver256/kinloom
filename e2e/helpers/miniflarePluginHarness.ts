@@ -494,22 +494,38 @@ export async function startMiniflarePluginHarness(
   const clock = new FixedClock('2026-11-27T12:00:00.000Z');
   const instanceId = ++harnessSeq;
   const persistRoot = fs.mkdtempSync(path.join(os.tmpdir(), `kinloom-mf-e2e-${options.mode}-${instanceId}-`));
-  const d1Persist = path.join(persistRoot, 'd1');
-  const r2Persist = path.join(persistRoot, 'r2');
 
   const createMiniflareInstance = (): Miniflare =>
     new Miniflare({
-      modules: true,
-      compatibilityDate: '2026-08-06',
-      script: 'export default { fetch() { return new Response("ok"); } };',
-      d1Persist,
-      r2Persist,
-      d1Databases: {
-        DB: `e2e-plugins-${options.mode}-${instanceId}-db`,
-      },
-      r2Buckets: {
-        MEDIA_BUCKET: `e2e-plugins-${options.mode}-${instanceId}-r2`,
-      },
+      resourcePersistencePath: persistRoot,
+      workers: [
+        {
+          config: {
+            name: `kinloom-e2e-plugins-${options.mode}-${instanceId}`,
+            compatibilityDate: '2026-08-06',
+            manifest: {
+              mainModule: 'index.mjs',
+              modules: {
+                'index.mjs': {
+                  type: 'esm',
+                  contents: 'export default { fetch() { return new Response("ok"); } };',
+                },
+              },
+            },
+            env: {
+              DB: {
+                type: 'd1',
+                id: `e2e-plugins-${options.mode}-${instanceId}-db`,
+              },
+              MEDIA_BUCKET: {
+                type: 'r2',
+                name: `e2e-plugins-${options.mode}-${instanceId}-r2`,
+              },
+            },
+            exports: {},
+          },
+        },
+      ],
     });
 
   let currentMf = createMiniflareInstance();

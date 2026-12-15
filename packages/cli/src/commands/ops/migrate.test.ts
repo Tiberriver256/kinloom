@@ -1096,9 +1096,27 @@ export const plugins = [createRecipesServerPlugin(), createBookPublishingServerP
     );
 
     const mf = new Miniflare({
-      modules: true,
-      script: 'export default { fetch() { return new Response("ok"); } };',
-      d1Databases: ['DB'],
+      workers: [
+        {
+          config: {
+            name: 'kinloom-cli-migrate-test',
+            compatibilityDate: '2026-08-06',
+            manifest: {
+              mainModule: 'index.mjs',
+              modules: {
+                'index.mjs': {
+                  type: 'esm',
+                  contents: 'export default { fetch() { return new Response("ok"); } };',
+                },
+              },
+            },
+            env: {
+              DB: { type: 'd1', id: 'DB' },
+            },
+            exports: {},
+          },
+        },
+      ],
     });
     try {
       const db = await mf.getD1Database('DB');

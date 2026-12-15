@@ -21,7 +21,6 @@ import {
 } from '@kinloom/server';
 import { createSyntheticSiteConfig } from '@kinloom/server/testing';
 import fc from 'fast-check';
-import { Miniflare } from 'miniflare';
 import { describe, expect, it } from 'vitest';
 import {
   D1ArchiveRepository,
@@ -29,6 +28,7 @@ import {
   type R2Bucket,
   R2IncrementalPatchBundleCache,
 } from './index.js';
+import { createMiniflareWorker } from './testing/createMiniflareWorker.js';
 
 const THIS_DIR = dirname(fileURLToPath(import.meta.url));
 const INITIAL_MIGRATION_SQL = readFileSync(resolve(THIS_DIR, '../migrations/0001_initial.sql'), 'utf8');
@@ -154,9 +154,7 @@ function makeEvent(slot: number, year: number, placeId: string | null, sourceId:
 
 describe('Differential: InMemoryArchiveRepository vs Cloudflare D1 + R2 (Miniflare)', () => {
   it('maintains identical snapshot, revision history, conflict rollbacks, reverts, and compiled bundles across seeded operation sequences', async () => {
-    const mf = new Miniflare({
-      modules: true,
-      script: 'export default { fetch() { return new Response("ok"); } };',
+    const mf = createMiniflareWorker({
       d1Databases: { DB: 'kinloom-diff-db' },
       r2Buckets: { MEDIA_BUCKET: 'kinloom-diff-bucket' },
     });
@@ -545,9 +543,7 @@ describe('Differential: InMemoryArchiveRepository vs Cloudflare D1 + R2 (Minifla
   }, 30_000);
 
   it('maintains 0011 revision_batches parity: duplicate batch_id, invalid change_kind, revert, listRevisionBatchesByIds, digest-metadata cascade, standalone override, and legacy fallback', async () => {
-    const mf = new Miniflare({
-      modules: true,
-      script: 'export default { fetch() { return new Response("ok"); } };',
+    const mf = createMiniflareWorker({
       d1Databases: {
         DB_0011: 'kinloom-diff-0011-db',
         DB_LEGACY: 'kinloom-diff-legacy-db',

@@ -34,7 +34,7 @@ import {
   createSyntheticHistoricalPerson,
   createSyntheticSiteConfig,
 } from '@kinloom/server/testing';
-import { Miniflare } from 'miniflare';
+import type { Miniflare } from 'miniflare';
 import { afterAll, describe, expect, it } from 'vitest';
 import {
   createCloudflareWorker,
@@ -43,6 +43,7 @@ import {
   type R2Bucket,
   runD1PluginMigrations,
 } from './index.js';
+import { createMiniflareWorker } from './testing/createMiniflareWorker.js';
 
 const THIS_DIR = dirname(fileURLToPath(import.meta.url));
 const CORE_MIGRATION_FILES = [
@@ -86,10 +87,8 @@ let sharedMfPromise: Promise<Miniflare> | null = null;
 function getSharedMiniflare(): Promise<Miniflare> {
   if (!sharedMfPromise) {
     sharedMfPromise = Promise.resolve(
-      new Miniflare({
-        modules: true,
+      createMiniflareWorker({
         compatibilityDate: '2026-08-06',
-        script: 'export default { fetch() { return new Response("ok"); } };',
         d1Databases: {
           DB_MAIN: 'multi-isolate-main-db',
           DB_UNMIGRATED: 'multi-isolate-unmigrated-db',

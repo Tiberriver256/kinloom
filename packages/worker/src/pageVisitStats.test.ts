@@ -9,7 +9,7 @@ import {
   createSyntheticLivingPerson,
   createSyntheticSiteConfig,
 } from '@kinloom/server/testing';
-import { Miniflare } from 'miniflare';
+import type { Miniflare } from 'miniflare';
 import { afterAll, describe, expect, it } from 'vitest';
 import { probeD1SchemaMigrationLevel } from './adapters/d1/schemaProbe.js';
 import { D1PageVisitStatsStore } from './adapters/d1PageVisitStatsStore.js';
@@ -33,6 +33,7 @@ import {
   PublicPageVisitCountResponseSchema,
   type R2Bucket,
 } from './index.js';
+import { createMiniflareWorker } from './testing/createMiniflareWorker.js';
 
 const THIS_DIR = dirname(fileURLToPath(import.meta.url));
 const MIGRATION_0001 = readFileSync(resolve(THIS_DIR, '../migrations/0001_initial.sql'), 'utf8');
@@ -69,10 +70,8 @@ afterAll(async () => {
 
 describe('Cloudflare Worker D1PageVisitStatsStore & opt-in page visit stats (Miniflare D1)', () => {
   it('degrades gracefully before 0005, applies idempotent 0005 migration, stays off by default, and tracks D1 aggregates when opted in', async () => {
-    mf = new Miniflare({
-      modules: true,
+    mf = createMiniflareWorker({
       compatibilityDate: '2026-08-06',
-      script: 'export default { fetch() { return new Response("ok"); } };',
       d1Databases: {
         DB_STATS: 'page-visit-stats-db',
       },

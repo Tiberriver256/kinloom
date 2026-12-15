@@ -13,7 +13,7 @@ import {
   CONTRACT_TEST_ORIGIN,
   createSyntheticSiteConfig,
 } from '@kinloom/server/testing';
-import { Miniflare } from 'miniflare';
+import type { Miniflare } from 'miniflare';
 import { afterAll, describe, expect, it } from 'vitest';
 import {
   createCloudflareWorker,
@@ -22,6 +22,7 @@ import {
   type KinloomWorkerEnv,
   type R2Bucket,
 } from './index.js';
+import { createMiniflareWorker } from './testing/createMiniflareWorker.js';
 
 const THIS_DIR = dirname(fileURLToPath(import.meta.url));
 const MIGRATION_0001 = readFileSync(resolve(THIS_DIR, '../migrations/0001_initial.sql'), 'utf8');
@@ -52,10 +53,8 @@ afterAll(async () => {
 
 describe('D1UserOnboardingStore parity with InMemoryUserOnboardingStore and Worker HTTP round-trip', () => {
   it('matches InMemoryUserOnboardingStore identically across all operations and degrades cleanly if migration 0008 is absent', async () => {
-    mf = new Miniflare({
-      modules: true,
+    mf = createMiniflareWorker({
       compatibilityDate: '2026-08-06',
-      script: 'export default { fetch() { return new Response("ok"); } };',
       d1Databases: {
         DB_ONBOARDING: 'onboarding-parity-db',
         DB_UNMIGRATED: 'onboarding-unmigrated-db',

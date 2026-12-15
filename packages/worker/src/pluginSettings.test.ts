@@ -19,11 +19,12 @@ import {
   CONTRACT_TEST_ORIGIN,
   createSyntheticSiteConfig,
 } from '@kinloom/server/testing';
-import { Miniflare } from 'miniflare';
+import type { Miniflare } from 'miniflare';
 import { afterAll, describe, expect, it } from 'vitest';
 import { probeD1SchemaMigrationLevel } from './adapters/d1/schemaProbe.js';
 import { D1PluginSettingsStore } from './adapters/d1PluginSettingsStore.js';
 import { createCloudflareWorker, type D1Database, type KinloomWorkerEnv, type R2Bucket } from './index.js';
+import { createMiniflareWorker } from './testing/createMiniflareWorker.js';
 
 const THIS_DIR = dirname(fileURLToPath(import.meta.url));
 const MIGRATION_0001 = readFileSync(resolve(THIS_DIR, '../migrations/0001_initial.sql'), 'utf8');
@@ -59,10 +60,8 @@ afterAll(async () => {
 
 describe('Cloudflare Worker D1PluginSettingsStore & /api/admin/plugin-settings (Miniflare D1)', () => {
   it('handles missing table gracefully, applies idempotent 0004 migration, isolates secrets in D1, and serves admin API cleanly', async () => {
-    mf = new Miniflare({
-      modules: true,
+    mf = createMiniflareWorker({
       compatibilityDate: '2026-08-06',
-      script: 'export default { fetch() { return new Response("ok"); } };',
       d1Databases: {
         DB_SETTINGS: 'plugin-settings-db',
       },

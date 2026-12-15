@@ -18,7 +18,7 @@ import {
   WEEKLY_DIGEST_PLUGIN_ID,
 } from '@kinloom/server';
 import { createSyntheticSiteConfig } from '@kinloom/server/testing';
-import { Miniflare } from 'miniflare';
+import type { Miniflare } from 'miniflare';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   classifyWorkerServerPlugins,
@@ -29,6 +29,7 @@ import {
   persistSiteRuntimeConfig,
 } from '../index.js';
 import { buildFallbackSiteConfigFromEnv, createSelfHostedCloudflareWorker } from '../selfHostedEntry.js';
+import { createMiniflareWorker } from '../testing/createMiniflareWorker.js';
 import type { D1Database, KinloomWorkerEnv, R2Bucket, ScheduledController } from '../types.js';
 import {
   CLOUDFLARE_WORKERS_SECRET_KEYS,
@@ -584,9 +585,7 @@ async function buildSampleSpaAssetEntry(
 }
 
 describe('CloudflareWorkersSelfUpdateAdapter & scheduled() auto-updates', () => {
-  const mf = new Miniflare({
-    modules: true,
-    script: 'export default { fetch() { return new Response("ok"); } };',
+  const mf = createMiniflareWorker({
     d1Databases: {
       DB: 'test-cf-self-update-db',
       LEGACY_DB: 'test-cf-legacy-db',
@@ -3012,11 +3011,11 @@ describe('CloudflareWorkersSelfUpdateAdapter & scheduled() auto-updates', () => 
       }
 
       // Boot the actual packaged kinloom-worker-v0.99.1.mjs inside a real Miniflare workerd instance!
-      bundledMf = new Miniflare({
-        modules: true,
-        modulesRoot: tmpOut,
+      bundledMf = createMiniflareWorker({
+        name: 'bundled-worker-e2e',
         compatibilityDate: '2026-03-24',
-        scriptPath: packaged.worker_bundle,
+        mainModule: 'kinloom-worker.mjs',
+        script: readFileSync(packaged.worker_bundle, 'utf8'),
         d1Databases: { DB: 'bundled-worker-e2e-db' },
         r2Buckets: ['MEDIA_BUCKET'],
         bindings: {
@@ -3100,12 +3099,17 @@ describe('CloudflareWorkersSelfUpdateAdapter & scheduled() auto-updates', () => 
         copyFileSync(packaged.dynamic_og_wasm, join(dynamicOgDir, 'resvg.wasm'));
         const dynamicOgSecret = 'bundled-dynamic-og-miniflare-session-secret-32chars';
 
-        dynamicOgMf = new Miniflare({
-          modules: true,
-          modulesRules: [{ type: 'CompiledWasm', include: ['**/*.wasm'] }],
-          modulesRoot: dynamicOgDir,
+        dynamicOgMf = createMiniflareWorker({
+          name: 'bundled-dynamic-og-e2e',
           compatibilityDate: '2026-03-24',
-          scriptPath: dynamicOgScriptPath,
+          mainModule: 'kinloom-worker.mjs',
+          script: readFileSync(dynamicOgScriptPath, 'utf8'),
+          extraModules: {
+            'resvg.wasm': {
+              type: 'wasm',
+              contents: new Uint8Array(readFileSync(join(dynamicOgDir, 'resvg.wasm'))),
+            },
+          },
           d1Databases: { DB: 'bundled-dynamic-og-e2e-db' },
           r2Buckets: ['MEDIA_BUCKET'],
           bindings: {

@@ -25,7 +25,7 @@ import {
   createSyntheticSiteConfig,
   runBackendAdapterContractTests,
 } from '@kinloom/server/testing';
-import { Miniflare } from 'miniflare';
+import type { Miniflare } from 'miniflare';
 import { afterAll, describe, expect, it, vi } from 'vitest';
 import {
   buildMagicLinkEmailMessage,
@@ -45,6 +45,7 @@ import {
   type SendEmailBinding,
   type SendEmailMessageBuilder,
 } from './index.js';
+import { createMiniflareWorker } from './testing/createMiniflareWorker.js';
 
 const THIS_DIR = dirname(fileURLToPath(import.meta.url));
 const INITIAL_MIGRATION_SQL = readFileSync(resolve(THIS_DIR, '../migrations/0001_initial.sql'), 'utf8');
@@ -114,8 +115,7 @@ async function ensureSharedWorkerMiniflare(): Promise<{
   bucket: R2Bucket;
 }> {
   if (!sharedWorkerMf || !sharedWorkerDb || !sharedWorkerBucket) {
-    sharedWorkerMf = new Miniflare({
-      modules: true,
+    sharedWorkerMf = createMiniflareWorker({
       compatibilityDate: '2026-08-06',
       script: `
         export default {
@@ -135,9 +135,7 @@ async function ensureSharedWorkerMiniflare(): Promise<{
         PRON_UNMIGRATED_DB: 'kinloom-pron-test-db',
       },
       r2Buckets: { MEDIA_BUCKET: 'kinloom-test-bucket' },
-      email: {
-        send_email: [{ name: 'SEND_EMAIL' }],
-      },
+      sendEmailBindings: ['SEND_EMAIL'],
     });
     sharedWorkerDb = (await sharedWorkerMf.getD1Database('DB')) as unknown as D1Database;
     sharedWorkerBucket = (await sharedWorkerMf.getR2Bucket('MEDIA_BUCKET')) as unknown as R2Bucket;

@@ -5,7 +5,6 @@ import {
   type KinloomServerPluginScheduledContext,
   type SiteUpdatePort,
 } from '@kinloom/server';
-import { Miniflare } from 'miniflare';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import {
   BOOK_PUBLISHING_PLUGIN_ID,
@@ -29,6 +28,7 @@ import {
   resolveEnabledBuiltinPluginIds,
   resolveMountedSelfHostedPluginsForScheduled,
 } from './selfHostedEntry.js';
+import { createMiniflareWorker } from './testing/createMiniflareWorker.js';
 
 function makeSiteConfig(plugins?: string[]): KinloomSiteConfig {
   return parseKinloomConfig({
@@ -92,9 +92,7 @@ async function listPluginTables(db: D1Database, prefix: string): Promise<string[
 }
 
 describe('P2a.3: Worker cron isolation, off-by-default mounting & lazy runtime plugin migrations', () => {
-  const mf = new Miniflare({
-    modules: true,
-    script: 'export default { fetch() { return new Response("ok"); } };',
+  const mf = createMiniflareWorker({
     d1Databases: {
       DB_CRON_MANUAL: 'p2a3-cron-manual',
       DB_CRON_SKIP: 'p2a3-cron-skip',

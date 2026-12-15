@@ -12,7 +12,6 @@ import {
   processDigestRunChunk,
   SqlWeeklyDigestStore,
 } from '@kinloom/server';
-import { Miniflare } from 'miniflare';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
   type D1Database,
@@ -20,11 +19,10 @@ import {
   ensureD1SchemaBootstrapped,
   runD1PluginMigrations,
 } from './index.js';
+import { createMiniflareWorker } from './testing/createMiniflareWorker.js';
 
 describe('SqlWeeklyDigestStore on real Miniflare D1', () => {
-  const mf = new Miniflare({
-    modules: true,
-    script: 'export default { fetch() { return new Response("ok"); } };',
+  const mf = createMiniflareWorker({
     d1Databases: { DB_DIGEST: 'weekly-digest-sql-store' },
   });
 

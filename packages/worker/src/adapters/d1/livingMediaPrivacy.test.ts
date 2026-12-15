@@ -17,8 +17,8 @@ import {
   WikiWriteService,
 } from '@kinloom/server';
 import { createSyntheticEvent, createSyntheticHistoricalPerson } from '@kinloom/server/testing';
-import { Miniflare } from 'miniflare';
 import { describe, expect, it } from 'vitest';
+import { createMiniflareWorker } from '../../testing/createMiniflareWorker.js';
 import type { D1Database } from '../../types.js';
 import { validateAdditiveMigrationSql } from '../cloudflareWorkersSelfUpdate.js';
 import { createD1ArchiveRepository } from '../d1Repository.js';
@@ -72,9 +72,7 @@ async function applySqlScript(db: D1Database, sqlScript: string): Promise<void> 
 
 describe('D1EntityReadStore.isMediaUrlLinkedToLivingPerson', () => {
   it('detects active media, soft-deleted media, historical person.portrait_url, and event-linked living media', async () => {
-    const mf = new Miniflare({
-      modules: true,
-      script: 'export default { fetch() { return new Response("ok"); } }',
+    const mf = createMiniflareWorker({
       d1Databases: { DB: 'living-media-privacy-db' },
     });
 
@@ -346,9 +344,7 @@ describe('D1EntityReadStore.isMediaUrlLinkedToLivingPerson', () => {
   });
 
   it('detects active, soft-deleted, revision-only, and malformed event photo_url, local source_url, and sources[].scan_url while allowing deceased-only events', async () => {
-    const mf = new Miniflare({
-      modules: true,
-      script: 'export default { fetch() { return new Response("ok"); } }',
+    const mf = createMiniflareWorker({
       d1Databases: { DB: 'living-event-media-privacy-db' },
     });
 
@@ -610,9 +606,7 @@ describe('D1EntityReadStore.isMediaUrlLinkedToLivingPerson', () => {
   it('uses indexed media_url_references without scanning revisions, protects soft-deleted living event media, and runs MediaService.getMedia in 1 D1 round-trip', async () => {
     expect(validateAdditiveMigrationSql(MEDIA_URL_REFERENCES_MIGRATION_SQL).ok).toBe(true);
 
-    const mf = new Miniflare({
-      modules: true,
-      script: 'export default { fetch() { return new Response("ok"); } }',
+    const mf = createMiniflareWorker({
       d1Databases: { DB: 'living-media-indexed-db' },
     });
 
@@ -1047,9 +1041,7 @@ describe('D1EntityReadStore.isMediaUrlLinkedToLivingPerson', () => {
   });
 
   it('fails closed on malformed media payloads in live mutations and during watermark backfill', async () => {
-    const mf = new Miniflare({
-      modules: true,
-      script: 'export default { fetch() { return new Response("ok"); } }',
+    const mf = createMiniflareWorker({
       d1Databases: { DB: 'living-media-malformed-db' },
     });
 
@@ -1156,9 +1148,7 @@ describe('D1EntityReadStore.isMediaUrlLinkedToLivingPerson', () => {
   });
 
   it('recovers without permanent false caching on the same isolate, bounds backfill across revisions and entities, and is idempotent', async () => {
-    const mf = new Miniflare({
-      modules: true,
-      script: 'export default { fetch() { return new Response("ok"); } }',
+    const mf = createMiniflareWorker({
       d1Databases: { DB: 'living-media-backfill-db' },
     });
 

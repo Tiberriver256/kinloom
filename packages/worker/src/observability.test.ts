@@ -14,7 +14,7 @@ import {
   createSyntheticHistoricalPerson,
   createSyntheticSiteConfig,
 } from '@kinloom/server/testing';
-import { Miniflare } from 'miniflare';
+import type { Miniflare } from 'miniflare';
 import { afterAll, describe, expect, it, vi } from 'vitest';
 import { createResvgOgImageRasterizer } from './adapters/resvgOgRasterizer.js';
 import {
@@ -32,6 +32,7 @@ import {
   type SecurityTelemetryLogRecord,
   type WorkersObservabilityLogRecord,
 } from './index.js';
+import { createMiniflareWorker } from './testing/createMiniflareWorker.js';
 
 const THIS_DIR = dirname(fileURLToPath(import.meta.url));
 const INITIAL_MIGRATION_SQL = readFileSync(resolve(THIS_DIR, '../migrations/0001_initial.sql'), 'utf8');
@@ -69,9 +70,7 @@ afterAll(async () => {
 
 async function createMiniflareEnv() {
   if (!sharedObsMf || !sharedObsDb || !sharedObsBucket) {
-    sharedObsMf = new Miniflare({
-      modules: true,
-      script: 'export default { fetch() { return new Response("ok"); } };',
+    sharedObsMf = createMiniflareWorker({
       d1Databases: { DB: 'kinloom-obs-test-db' },
       r2Buckets: { MEDIA_BUCKET: 'kinloom-obs-test-bucket' },
     });

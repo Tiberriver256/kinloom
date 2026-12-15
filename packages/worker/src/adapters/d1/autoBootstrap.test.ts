@@ -1,7 +1,7 @@
 import { asSha256Hex } from '@kinloom/core';
 import { FixedClock } from '@kinloom/server';
-import { Miniflare } from 'miniflare';
 import { afterAll, describe, expect, it } from 'vitest';
+import { createMiniflareWorker } from '../../testing/createMiniflareWorker.js';
 import type { D1Database } from '../../types.js';
 import { runD1PluginMigrations } from '../d1PluginDatabase.js';
 import { D1UserOnboardingStore } from '../d1UserOnboardingStore.js';
@@ -19,9 +19,7 @@ import { ensureSiteUpdateCheckpointsWorkerVersionColumn } from './runtimeConfigS
 import { probeD1SchemaMigrationLevel } from './schemaProbe.js';
 
 describe('ensureD1SchemaBootstrapped (Miniflare D1)', () => {
-  const mf = new Miniflare({
-    modules: true,
-    script: 'export default { fetch() { return new Response("ok"); } };',
+  const mf = createMiniflareWorker({
     d1Databases: {
       FRESH_DB: 'test-auto-bootstrap-db',
       LEGACY_0009_DB: 'test-auto-bootstrap-legacy-0009',

@@ -105,6 +105,7 @@ export default defineConfig({
         'packages/*/src/**/index.ts',
         'packages/*/src/**/types.ts',
         'packages/server/src/testing/**',
+        'packages/worker/src/testing/**',
       ],
       thresholds: {
         lines: 90,

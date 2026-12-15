@@ -9,7 +9,6 @@ import {
   createSyntheticHistoricalPerson,
   createSyntheticSiteConfig,
 } from '@kinloom/server/testing';
-import { Miniflare } from 'miniflare';
 import { describe, expect, it } from 'vitest';
 import {
   createCloudflareWorker,
@@ -19,6 +18,7 @@ import {
   type KinloomWorkerEnv,
   type R2Bucket,
 } from './index.js';
+import { createMiniflareWorker } from './testing/createMiniflareWorker.js';
 
 const THIS_DIR = dirname(fileURLToPath(import.meta.url));
 const INITIAL_MIGRATION_SQL = readFileSync(resolve(THIS_DIR, '../migrations/0001_initial.sql'), 'utf8');
@@ -39,9 +39,7 @@ async function applySqlScript(db: D1Database, sqlScript: string): Promise<void> 
 
 describe('Cloudflare Worker behavioral lifecycle (talk, admin D1 store, and static asset routing)', () => {
   it('persists D1 talk comments, admin user/invite/token management, and enforces asset routing rules', async () => {
-    const mf = new Miniflare({
-      modules: true,
-      script: 'export default { fetch() { return new Response("ok"); } };',
+    const mf = createMiniflareWorker({
       d1Databases: { DB: 'kinloom-behav-db' },
       r2Buckets: { MEDIA_BUCKET: 'kinloom-behav-bucket' },
     });
@@ -441,9 +439,7 @@ describe('Cloudflare Worker behavioral lifecycle (talk, admin D1 store, and stat
   });
 
   it('deduplicates concurrent cold-isolate site_runtime_config writes into a single D1 upsert', async () => {
-    const mf = new Miniflare({
-      modules: true,
-      script: 'export default { fetch() { return new Response("ok"); } };',
+    const mf = createMiniflareWorker({
       d1Databases: { DB: 'kinloom-behav-runtime-dedup-db' },
       r2Buckets: { MEDIA_BUCKET: 'kinloom-behav-runtime-dedup-bucket' },
     });

@@ -21,7 +21,7 @@ import {
   createSyntheticSiteConfig,
   runRecipesRepositoryContractSuite,
 } from '@kinloom/server/testing';
-import { Miniflare } from 'miniflare';
+import type { Miniflare } from 'miniflare';
 import { afterAll, describe, expect, it } from 'vitest';
 import { z } from 'zod';
 import { probeD1SchemaMigrationLevel } from './adapters/d1/schemaProbe.js';
@@ -35,6 +35,7 @@ import {
   R2MediaStore,
   runD1PluginMigrations,
 } from './index.js';
+import { createMiniflareWorker } from './testing/createMiniflareWorker.js';
 
 const THIS_DIR = dirname(fileURLToPath(import.meta.url));
 const CORE_MIGRATION_FILES = [
@@ -87,10 +88,8 @@ let slotIndex = 0;
 function getSharedMiniflare(): Promise<Miniflare> {
   if (!sharedMfPromise) {
     sharedMfPromise = Promise.resolve(
-      new Miniflare({
-        modules: true,
+      createMiniflareWorker({
         compatibilityDate: '2026-08-06',
-        script: 'export default { fetch() { return new Response("ok"); } };',
         d1Databases: POOLED_D1_BINDINGS,
         r2Buckets: POOLED_R2_BINDINGS,
       })

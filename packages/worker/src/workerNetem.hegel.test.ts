@@ -10,7 +10,7 @@ import {
   createSyntheticHistoricalPerson,
   createSyntheticSiteConfig,
 } from '@kinloom/server/testing';
-import { Miniflare } from 'miniflare';
+import type { Miniflare } from 'miniflare';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { applyWorkerNetemRequest, WORKER_HEGEL_SETTINGS, workerNetemStepGen } from './hegelNetem.test.js';
 import {
@@ -26,6 +26,7 @@ import {
   type KinloomWorkerEnv,
   type R2Bucket,
 } from './index.js';
+import { createMiniflareWorker } from './testing/createMiniflareWorker.js';
 
 const THIS_DIR = dirname(fileURLToPath(import.meta.url));
 const MIGRATION_FILES = [
@@ -122,10 +123,8 @@ describe('Worker D1/R2 HTTP API & auto-bootstrap under Hegel + netem fault injec
   const siteConfig = createSyntheticSiteConfig();
 
   beforeAll(async () => {
-    mf = new Miniflare({
-      modules: true,
+    mf = createMiniflareWorker({
       compatibilityDate: '2026-08-06',
-      script: 'export default { fetch() { return new Response("ok"); } };',
       d1Databases: {
         DB: 'kinloom-worker-netem-db',
         DB_BOOTSTRAP: 'kinloom-worker-netem-bootstrap-db',

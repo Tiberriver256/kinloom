@@ -14,8 +14,8 @@ import {
   KinloomHttpError,
   WikiWriteService,
 } from '@kinloom/server';
-import { Miniflare } from 'miniflare';
 import { afterAll, describe, expect, it, vi } from 'vitest';
+import { createMiniflareWorker } from '../../testing/createMiniflareWorker.js';
 import type { D1Database, D1PreparedStatement } from '../../types.js';
 import { createD1ArchiveRepository } from '../d1Repository.js';
 import { D1AccessAndTalkStore } from './accessAndTalkStore.js';
@@ -149,9 +149,7 @@ function instrumentD1(db: D1Database): {
 }
 
 describe('D1 schema capability caching and batched duplicate checks', () => {
-  const mf = new Miniflare({
-    modules: true,
-    script: 'export default { fetch() { return new Response("ok"); } };',
+  const mf = createMiniflareWorker({
     d1Databases: {
       PRE_0011_COMMIT: 'cap-pre-0011-commit',
       PRE_0011_BATCH: 'cap-pre-0011-batch',
