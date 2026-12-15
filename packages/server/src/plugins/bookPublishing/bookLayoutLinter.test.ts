@@ -1532,6 +1532,221 @@ describe('Rendered-PDF Layout Linter Unit Contracts', () => {
     expect(loose.filter((v) => v.severity === 'error')).toHaveLength(1);
   });
 
+  it('ignores wrapped mixed-case body lines starting with "Fig. 2.)" while flagging uppercase "FIG. 3" before "FIG. 2"', () => {
+    const mkLine = (
+      xMin: number,
+      yMin: number,
+      yMax: number,
+      words: ReadonlyArray<{ readonly xMin: number; readonly xMax: number; readonly text: string }>
+    ): string => {
+      const xMax = Math.max(...words.map((w) => w.xMax));
+      const wordXml = words
+        .map((w) => `<word xMin="${w.xMin}" yMin="${yMin}" xMax="${w.xMax}" yMax="${yMax}">${w.text}</word>`)
+        .join('');
+      return `<line xMin="${xMin}" yMin="${yMin}" xMax="${xMax}" yMax="${yMax}">${wordXml}</line>`;
+    };
+
+    const page1CleanWrap = [
+      mkLine(245, 90, 101, [
+        { xMin: 245, xMax: 330, text: 'Township' },
+        { xMin: 333, xMax: 420, text: 'survey' },
+        { xMin: 423, xMax: 520, text: 'plat' },
+        { xMin: 523, xMax: 565, text: '(See' },
+      ]),
+      mkLine(245, 104, 115, [
+        { xMin: 245, xMax: 270, text: 'Fig.' },
+        { xMin: 273, xMax: 295, text: '2.)' },
+        { xMin: 298, xMax: 390, text: 'recorded' },
+        { xMin: 393, xMax: 480, text: 'earlier.' },
+      ]),
+      mkLine(245, 140, 149, [
+        { xMin: 245, xMax: 270, text: 'FIG.' },
+        { xMin: 273, xMax: 282, text: '1' },
+      ]),
+      mkLine(245, 220, 229, [
+        { xMin: 245, xMax: 270, text: 'FIG.' },
+        { xMin: 273, xMax: 282, text: '2' },
+      ]),
+    ].join('');
+
+    const page2OutOfOrder = [
+      mkLine(245, 120, 129, [
+        { xMin: 245, xMax: 270, text: 'FIG.' },
+        { xMin: 273, xMax: 282, text: '1' },
+      ]),
+      mkLine(245, 200, 209, [
+        { xMin: 245, xMax: 270, text: 'FIG.' },
+        { xMin: 273, xMax: 282, text: '3' },
+      ]),
+      mkLine(245, 280, 289, [
+        { xMin: 245, xMax: 270, text: 'FIG.' },
+        { xMin: 273, xMax: 282, text: '2' },
+      ]),
+    ].join('');
+
+    const xml = `<doc>
+      <page width="630" height="810">${page1CleanWrap}</page>
+      <page width="630" height="810">${page2OutOfOrder}</page>
+    </doc>`;
+
+    const probes = [
+      {
+        val: { kind: 'dossier-opener-start', id: 'p_wrap', name: 'Alex Garcia' },
+        physPage: 1,
+        bodyPage: 1,
+        xPt: 72,
+        yPt: 70,
+      },
+      { val: { kind: 'dossier-opener-rail-end', id: 'p_wrap' }, physPage: 1, bodyPage: 1, xPt: 72, yPt: 300 },
+      {
+        val: { kind: 'dossier-opener-main-end', id: 'p_wrap' },
+        physPage: 1,
+        bodyPage: 1,
+        xPt: 245,
+        yPt: 300,
+      },
+      { val: { kind: 'dossier-end', id: 'p_wrap' }, physPage: 1, bodyPage: 1, xPt: 245, yPt: 310 },
+      {
+        val: { kind: 'dossier-opener-start', id: 'p_bad_order', name: 'Sidney Jones' },
+        physPage: 2,
+        bodyPage: 2,
+        xPt: 58,
+        yPt: 70,
+      },
+      {
+        val: { kind: 'dossier-opener-rail-end', id: 'p_bad_order' },
+        physPage: 2,
+        bodyPage: 2,
+        xPt: 58,
+        yPt: 320,
+      },
+      {
+        val: { kind: 'dossier-opener-main-end', id: 'p_bad_order' },
+        physPage: 2,
+        bodyPage: 2,
+        xPt: 245,
+        yPt: 320,
+      },
+      { val: { kind: 'dossier-end', id: 'p_bad_order' }, physPage: 2, bodyPage: 2, xPt: 245, yPt: 330 },
+    ];
+
+    const sc = analyzeRenderedPdfLayout({
+      bboxLayoutXml: xml,
+      layoutProbes: probes,
+      trimPreset: 'quarto-8.5x11',
+    });
+
+    const figViolations = sc.violations.filter((v) => v.code === 'FIGURE_ORDER_VIOLATION');
+    expect(figViolations.filter((v) => v.ownerId === 'p_wrap')).toEqual([]);
+    expect(figViolations.filter((v) => v.ownerId === 'p_bad_order')).toHaveLength(1);
+    expect(figViolations[0]?.measured).toEqual({ observedFigNum: 2, expectedFigNum: 4 });
+  });
+
+  it('calibrates SPARSE_INTERMEDIATE_PAGE to 72% for 2-column exhibit-packed continuation pages while keeping 78% for pure-prose pages', () => {
+    const mkLine = (x1: number, y1: number, x2: number, y2: number, words: readonly string[]): string =>
+      `<line xMin="${x1}" yMin="${y1}" xMax="${x2}" yMax="${y2}">${words
+        .map(
+          (w, i) =>
+            `<word xMin="${x1 + i * 32}" yMin="${y1}" xMax="${x1 + i * 32 + 28}" yMax="${y2}">${w}</word>`
+        )
+        .join('')}</line>`;
+
+    // quarto-8.5x11: contentTopPt = 69.48, contentBottomPt = 733.32, contentHeightPt = 663.84.
+    // yMax = 578.0 -> verticalFillRatio = 0.766 (76.6%); yMax = 534.0 -> verticalFillRatio = 0.700 (70.0%).
+    const page1Opener = mkLine(245, 90, 500, 101, ['Opening', 'biography', 'for', 'Zhang', 'Wei.']);
+    const page2PureProse766 = [
+      mkLine(58, 90, 260, 101, ['Pure', 'prose', 'column', 'one', 'top']),
+      mkLine(58, 567, 260, 578, ['Pure', 'prose', 'column', 'one', 'bottom']),
+      mkLine(330, 90, 530, 101, ['Pure', 'prose', 'column', 'two', 'top']),
+      mkLine(330, 567, 530, 578, ['Pure', 'prose', 'column', 'two', 'bottom']),
+    ].join('');
+    const page3ExhibitsBothCols766 = [
+      mkLine(72, 240, 140, 249, ['FIG.', '1']),
+      mkLine(72, 567, 290, 578, ['Left', 'column', 'caption', 'line', 'end']),
+      mkLine(340, 240, 408, 249, ['FIG.', '2']),
+      mkLine(340, 567, 550, 578, ['Right', 'column', 'caption', 'line', 'end']),
+    ].join('');
+    const page4ExhibitsBothCols700 = [
+      mkLine(58, 220, 126, 229, ['FIG.', '3']),
+      mkLine(58, 523, 270, 534, ['Left', 'column', 'exhibit', 'too', 'short']),
+      mkLine(330, 220, 398, 229, ['FIG.', '4']),
+      mkLine(330, 523, 530, 534, ['Right', 'column', 'exhibit', 'too', 'short']),
+    ].join('');
+    const page5ExhibitsSingleCol766 = [
+      mkLine(72, 240, 140, 249, ['FIG.', '5']),
+      mkLine(72, 400, 140, 409, ['FIG.', '6']),
+      mkLine(72, 567, 290, 578, ['Only', 'left', 'column', 'has', 'text']),
+    ].join('');
+    const page6Final = mkLine(58, 90, 270, 101, ['Final', 'continuation', 'tail', 'lines', 'here.']);
+
+    const xml = `<doc>
+      <page width="630" height="810">${page1Opener}</page>
+      <page width="630" height="810">${page2PureProse766}</page>
+      <page width="630" height="810">${page3ExhibitsBothCols766}</page>
+      <page width="630" height="810">${page4ExhibitsBothCols700}</page>
+      <page width="630" height="810">${page5ExhibitsSingleCol766}</page>
+      <page width="630" height="810">${page6Final}</page>
+    </doc>`;
+
+    const probes = [
+      {
+        val: { kind: 'dossier-opener-start', id: 'p_ex_fill', name: 'Zhang Wei' },
+        physPage: 1,
+        bodyPage: 1,
+        xPt: 72,
+        yPt: 70,
+      },
+      {
+        val: { kind: 'dossier-opener-rail-end', id: 'p_ex_fill' },
+        physPage: 1,
+        bodyPage: 1,
+        xPt: 72,
+        yPt: 300,
+      },
+      {
+        val: { kind: 'dossier-opener-main-end', id: 'p_ex_fill' },
+        physPage: 1,
+        bodyPage: 1,
+        xPt: 245,
+        yPt: 300,
+      },
+      {
+        val: { kind: 'dossier-cont-prose-start', id: 'p_ex_fill', cols: 2 },
+        physPage: 2,
+        bodyPage: 2,
+        xPt: 58,
+        yPt: 72,
+      },
+      { val: { kind: 'exhibit', figNum: 1 }, physPage: 3, bodyPage: 3, xPt: 72, yPt: 100 },
+      { val: { kind: 'exhibit', figNum: 2 }, physPage: 3, bodyPage: 3, xPt: 340, yPt: 100 },
+      { val: { kind: 'exhibit', figNum: 3 }, physPage: 4, bodyPage: 4, xPt: 58, yPt: 100 },
+      { val: { kind: 'exhibit', figNum: 4 }, physPage: 4, bodyPage: 4, xPt: 330, yPt: 100 },
+      { val: { kind: 'exhibit', figNum: 5 }, physPage: 5, bodyPage: 5, xPt: 72, yPt: 100 },
+      { val: { kind: 'exhibit', figNum: 6 }, physPage: 5, bodyPage: 5, xPt: 72, yPt: 300 },
+      {
+        val: { kind: 'dossier-cont-prose-end', id: 'p_ex_fill' },
+        physPage: 6,
+        bodyPage: 6,
+        xPt: 58,
+        yPt: 110,
+      },
+      { val: { kind: 'dossier-end', id: 'p_ex_fill' }, physPage: 6, bodyPage: 6, xPt: 58, yPt: 120 },
+    ];
+
+    const sc = analyzeRenderedPdfLayout({
+      bboxLayoutXml: xml,
+      layoutProbes: probes,
+      trimPreset: 'quarto-8.5x11',
+    });
+
+    const sparsePages = sc.violations
+      .filter((v) => v.code === 'SPARSE_INTERMEDIATE_PAGE')
+      .map((v) => v.physicalPage);
+    expect(sparsePages).toEqual([2, 4, 5]);
+    const page3Metric = sc.pages.find((p) => p.physicalPage === 3);
+    expect(page3Metric?.verticalFillRatio).toBeCloseTo(0.766, 3);
+  });
+
   it('separates multi-volume display titles cleanly without leading em-dash across print and EPUB', () => {
     const baseIr = {
       schemaVersion: BOOK_IR_SCHEMA_VERSION,

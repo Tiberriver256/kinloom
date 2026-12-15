@@ -869,6 +869,9 @@ function isTableOrLedgerStartLine(text: string): boolean {
   );
 }
 
+const FIGURE_CAPTION_LINE_RE = /^FIG\.\s*(\d+)\b/;
+const EXHIBIT_PACKED_INTERMEDIATE_FILL_RATIO = 0.72;
+
 function isBodyProseCandidateLine(
   line: BboxLine,
   pageSubheads: readonly LayoutProbeEntry[],
@@ -879,7 +882,7 @@ function isBodyProseCandidateLine(
   const trimmed = line.text.trim();
   if (trimmed.length === 0) return false;
   if (/^[\d,–—.\-\s]+$/.test(trimmed)) return false;
-  if (/^\s*FIG\.\s*\d+/i.test(trimmed)) return false;
+  if (FIGURE_CAPTION_LINE_RE.test(trimmed)) return false;
   if (/\b(?:CONFIRMED|INFERRED|POSSIBLE)\s*$/i.test(trimmed)) return false;
   if (
     /^(?:Additional life events continue|Chronological life events continue|Archival record & cited)/i.test(
@@ -1699,16 +1702,29 @@ export function analyzeRenderedPdfLayout(input: AnalyzeRenderedPdfLayoutInput): 
     // 5. Sparse intermediate continuation page check
     if (isIntermediateRole(role)) {
       intermediateFillRatios.push(verticalFillRatio);
-      if (verticalFillRatio < minIntermediateFillRatio) {
+      const captionExhibitCount = nonBannerBodyLines.filter((ln) =>
+        FIGURE_CAPTION_LINE_RE.test(ln.text.trim())
+      ).length;
+      const probeExhibitCount = exhibitProbesByPage.get(pNum)?.length ?? 0;
+      const isExhibitPackedTwoColContinuation =
+        role === 'dossier-continuation-intermediate' &&
+        columnCount === 2 &&
+        colLineCounts.every((count) => count > 0) &&
+        Math.max(captionExhibitCount, probeExhibitCount) >= 2;
+      const effectiveMinIntermediateFillRatio = isExhibitPackedTwoColContinuation
+        ? Math.min(minIntermediateFillRatio, EXHIBIT_PACKED_INTERMEDIATE_FILL_RATIO)
+        : minIntermediateFillRatio;
+      if (verticalFillRatio < effectiveMinIntermediateFillRatio) {
         violations.push({
           code: 'SPARSE_INTERMEDIATE_PAGE',
           severity: 'error',
           physicalPage: pNum,
           ownerId,
           ownerName,
-          message: `Intermediate page ${pNum} (${role}${ownerName ? ` · ${ownerName}` : ''}) has vertical fill ${(verticalFillRatio * 100).toFixed(1)}% (< ${Math.round(minIntermediateFillRatio * 100)}%, bottom whitespace ${(bottomWhitespaceRatio * 100).toFixed(1)}%).`,
+          message: `Intermediate page ${pNum} (${role}${ownerName ? ` · ${ownerName}` : ''}) has vertical fill ${(verticalFillRatio * 100).toFixed(1)}% (< ${Math.round(effectiveMinIntermediateFillRatio * 100)}%, bottom whitespace ${(bottomWhitespaceRatio * 100).toFixed(1)}%).`,
           measured: {
             verticalFillRatio,
+            minFillRatio: effectiveMinIntermediateFillRatio,
             bottomWhitespacePct: round4(bottomWhitespaceRatio * 100),
             inkMaxY: inkMaxY !== null ? round4(inkMaxY) : 0,
             contentBottomPt: round4(contentBottomPt),
@@ -2042,7 +2058,7 @@ export function analyzeRenderedPdfLayout(input: AnalyzeRenderedPdfLayoutInput): 
 
       for (const ln of orderedLines) {
         const trimmed = ln.text.trim();
-        const capMatch = /^FIG\.\s*(\d+)\b/i.exec(trimmed);
+        const capMatch = FIGURE_CAPTION_LINE_RE.exec(trimmed);
         if (capMatch?.[1]) {
           const fn = Number.parseInt(capMatch[1], 10);
           if (Number.isFinite(fn) && fn > 0) {
