@@ -19,6 +19,22 @@ export const BUILTIN_MODULE_CHANGELOGS: readonly BuiltinModuleChangelogRecord[] 
     name: 'Kinloom Core',
     entries: [
       {
+        version: '0.157.2',
+        date: '2026-12-15',
+        summary:
+          'Increased Open Graph card kicker and metadata typography for phone chat previews and upgraded test tooling.',
+        changes: [
+          {
+            category: 'changed',
+            text: 'Increased Open Graph card top kicker sizing (28px, 24px, 20px, 18px) and metadata line sizing (22px, 20px, 18px) so archive titles stay legible inside phone chat preview bubbles.',
+          },
+          {
+            category: 'changed',
+            text: 'Upgraded development and CI tooling to jsdom 31.3, Playwright 1.66, and CodeQL Actions v4.39.6.',
+          },
+        ],
+      },
+      {
         version: '0.157.1',
         date: '2026-12-15',
         summary:
@@ -2478,6 +2494,22 @@ export const BUILTIN_MODULE_CHANGELOGS: readonly BuiltinModuleChangelogRecord[] 
     id: '@kinloom/server',
     name: 'Kinloom Server',
     entries: [
+      {
+        version: '0.157.2',
+        date: '2026-12-15',
+        summary:
+          'Fixed Family Guest Pass Open Graph link previews for Android, Google Messages, and Accept: */* unfurlers.',
+        changes: [
+          {
+            category: 'fixed',
+            text: 'Served rewritten HTML with custom Open Graph metadata and signed preview image URLs by default for /invite/:token?next=... requests from Accept: */* unfurlers without consuming guest pass uses.',
+          },
+          {
+            category: 'fixed',
+            text: 'Preserved JSON responses for explicit Accept: application/json requests and guarded /api/auth/invite/:token against mobile link-preview user agents redeeming guest passes.',
+          },
+        ],
+      },
       {
         version: '0.157.1',
         date: '2026-12-15',
@@ -4966,6 +4998,18 @@ export const BUILTIN_MODULE_CHANGELOGS: readonly BuiltinModuleChangelogRecord[] 
     name: 'Kinloom Cloudflare Worker',
     entries: [
       {
+        version: '0.157.2',
+        date: '2026-12-15',
+        summary:
+          'Upgraded Worker development and test dependencies to Miniflare v5 native configs and Wrangler 4.173.1.',
+        changes: [
+          {
+            category: 'changed',
+            text: 'Upgraded miniflare to v5 (5.20261208.1) with native Worker test configurations and updated wrangler to 4.173.1.',
+          },
+        ],
+      },
+      {
         version: '0.157.1',
         date: '2026-12-15',
         summary:
@@ -7405,6 +7449,22 @@ export const BUILTIN_MODULE_CHANGELOGS: readonly BuiltinModuleChangelogRecord[] 
     id: '@kinloom/ui',
     name: 'Kinloom UI',
     entries: [
+      {
+        version: '0.157.2',
+        date: '2026-12-15',
+        summary:
+          'Hardened pointer-capture drag controls against strict NotFoundError exceptions and updated UI test tooling.',
+        changes: [
+          {
+            category: 'fixed',
+            text: 'Guarded pointer-capture drag controls in the lightbox, wall-print modal, and audio scrub bar against strict NotFoundError exceptions.',
+          },
+          {
+            category: 'changed',
+            text: 'Upgraded UI test environment compatibility for jsdom 31.3.',
+          },
+        ],
+      },
       {
         version: '0.157.1',
         date: '2026-12-15',
@@ -9857,6 +9917,18 @@ export const BUILTIN_MODULE_CHANGELOGS: readonly BuiltinModuleChangelogRecord[] 
     name: 'Kinloom CLI',
     entries: [
       {
+        version: '0.157.2',
+        date: '2026-12-15',
+        summary:
+          'Updated CLI test suites for Miniflare v5 native configurations and synchronized version metadata for Kinloom v0.157.2.',
+        changes: [
+          {
+            category: 'changed',
+            text: 'Migrated CLI migration tests to Miniflare v5 native Worker configs and updated package version to 0.157.2.',
+          },
+        ],
+      },
+      {
         version: '0.157.1',
         date: '2026-12-15',
         summary:
@@ -12290,6 +12362,17 @@ export const BUILTIN_MODULE_CHANGELOGS: readonly BuiltinModuleChangelogRecord[] 
     id: '@kinloom/tokens',
     name: 'Kinloom Design Tokens',
     entries: [
+      {
+        version: '0.157.2',
+        date: '2026-12-15',
+        summary: 'Updated Kinloom Design Tokens version metadata for Kinloom v0.157.2.',
+        changes: [
+          {
+            category: 'changed',
+            text: 'Updated package version to 0.157.2 to stay synchronized with the Kinloom v0.157.2 release.',
+          },
+        ],
+      },
       {
         version: '0.157.1',
         date: '2026-12-15',
