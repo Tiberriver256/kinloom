@@ -22,6 +22,7 @@ import {
   formatDisplayRegisterNumber,
   formatPaperStockProse,
   pluralize,
+  sanitizeNarrativeProseJargon,
   stripRawArchivalJargon,
   toRomanLower,
   typographize,
@@ -854,6 +855,84 @@ function emitTypstPreamble(
     let single-page-limit = avail.height * (n - 0.14)
     let single-h = measure(block(width: col-w)[#body]).height
     if single-h > single-page-limit {
+      if n == 2 and multi-page-body == none and items.len() >= 2 {
+        let hs = items.map(it => measure(block(width: col-w)[#it]).height)
+        let prefix = ()
+        let run-h = 0pt
+        for h in hs {
+          run-h += h
+          prefix.push(run-h)
+        }
+        let page-cap = avail.height * 2
+        let chosen-s = none
+        for s in range(1, items.len()) {
+          let prev-sticky = if keep-with-next-flags != none and s - 1 < keep-with-next-flags.len() {
+            keep-with-next-flags.at(s - 1)
+          } else { false }
+          if prev-sticky { continue }
+          let head-h = prefix.at(s - 1)
+          let tail-h = run-h - head-h
+          if tail-h < 96pt or tail-h > avail.height * 1.82 { continue }
+          let full-pgs = calc.floor(head-h / page-cap)
+          let rem-on-pg = head-h - full-pgs * page-cap
+          let fits-clean-pages = full-pgs == 0 and head-h >= avail.height * 1.50 and head-h <= page-cap
+          let fits-small-spill = full-pgs >= 1 and rem-on-pg <= avail.height * 0.48 and (rem-on-pg + tail-h / 2 + 28pt <= avail.height * 0.92)
+          if fits-clean-pages {
+            let head-body = items.slice(0, s).join()
+            let m-head = measure(columns(2, gutter: gutter)[#head-body], width: avail.width, height: avail.height)
+            if m-head.height < avail.height - 0.01pt {
+              chosen-s = s
+              break
+            }
+          } else if fits-small-spill {
+            chosen-s = s
+            break
+          }
+        }
+        if chosen-s != none {
+          let head-body = items.slice(0, chosen-s).join()
+          let tail-body = items.slice(chosen-s).join()
+          columns(2, gutter: gutter)[#head-body]
+          layout(tail-avail => {
+            let t-col-w = (tail-avail.width - gutter) / 2
+            let t-single-h = measure(block(width: t-col-w)[#tail-body]).height
+            let t-lo = calc.max(12pt, t-single-h / 2)
+            let t-hi = calc.min(tail-avail.height * 0.96, t-single-h + 24pt)
+            let t-best-h = none
+            if t-hi > t-lo {
+              let t-probe(h) = {
+                let m = measure(columns(2, gutter: gutter)[#tail-body], width: tail-avail.width, height: h)
+                if m.height < h - 0.01pt { return m.height }
+                let m2 = measure(columns(2, gutter: gutter)[#tail-body], width: tail-avail.width, height: h + 1pt)
+                if m2.height < h + 0.9pt { return m2.height }
+                none
+              }
+              let th-hi = t-probe(t-hi)
+              if th-hi != none {
+                t-best-h = th-hi
+                for _ in range(0, 9) {
+                  let t-mid = (t-lo + t-hi) / 2
+                  let th-mid = t-probe(t-mid)
+                  if th-mid != none {
+                    t-best-h = th-mid
+                    t-hi = t-mid
+                  } else {
+                    t-lo = t-mid
+                  }
+                }
+              }
+            }
+            if t-best-h != none and t-best-h + 2pt <= tail-avail.height * 0.96 {
+              block(width: tail-avail.width, height: t-best-h + 2pt)[
+                #columns(2, gutter: gutter)[#tail-body]
+              ]
+            } else {
+              columns(2, gutter: gutter)[#tail-body]
+            }
+          })
+          return
+        }
+      }
       let mp = if multi-page-body != none { multi-page-body } else { body }
       columns(n, gutter: gutter)[#mp]
       return
@@ -978,92 +1057,177 @@ function emitTypstPreamble(
   })
 }
 
-#let kin-balanced-tail-cols(n, gutter: 0.26in, group-id, items, keep-with-next-flags: none) = {
-  if items.len() == 0 { return }
-  if n <= 1 {
-    items.join()
-    return
-  }
-  if items.len() <= 24 {
-    kin-flow-cols(n, gutter: gutter, items, keep-with-next-flags: keep-with-next-flags)
-    return
-  }
-  let tagged = range(0, items.len()).map(i => [#metadata((group: group-id, idx: i)) <kin-idx-tail-item>#items.at(i)])
-  context {
-    let locs = query(<kin-idx-tail-item>).filter(m => m.value.group == group-id)
-    if locs.len() == items.len() {
-      let last-pg = locs.last().location().page()
-      let first-on-last = items.len()
-      for loc in locs {
-        if loc.location().page() == last-pg {
-          first-on-last = loc.value.idx
+#let kin-pack-balanced-grid(n, gutter, col-w, items, hs, keep-with-next-flags) = {
+  let total-h = hs.fold(0pt, (acc, x) => acc + x)
+  let cols = ()
+  let start = 0
+  let rem-h = total-h
+  for c in range(0, n) {
+    let cols-left = n - c
+    if cols-left <= 1 or start >= items.len() {
+      let slice = if start < items.len() { items.slice(start) } else { () }
+      cols.push(slice)
+      start = items.len()
+    } else {
+      let target = rem-h / cols-left
+      let acc = 0pt
+      let best-end = start + 1
+      let max-end = items.len() - (cols-left - 1)
+      for k in range(start, max-end) {
+        let h-k = hs.at(k)
+        let is-sticky = if keep-with-next-flags != none and k < keep-with-next-flags.len() {
+          keep-with-next-flags.at(k)
+        } else { false }
+        if k > start and acc + h-k > target and ((acc + h-k) - target > target - acc) {
+          break
+        }
+        acc += h-k
+        best-end = k + 1
+        if not is-sticky and acc >= target {
           break
         }
       }
-      let tail-len = items.len() - first-on-last
-      if tail-len >= 2 and tail-len <= 96 {
-        let head-items = tagged.slice(0, first-on-last)
-        let tail-items = tagged.slice(first-on-last)
-        let tail-flags = if keep-with-next-flags != none {
-          keep-with-next-flags.slice(first-on-last)
-        } else { none }
-        if head-items.len() > 0 {
-          columns(n, gutter: gutter)[#head-items.join()]
-          pagebreak(weak: true)
-        }
-        layout(avail => {
-          let col-w = (avail.width - (n - 1) * gutter) / n
-          let hs = tail-items.map(it => measure(block(width: col-w)[#it]).height)
-          let total-h = hs.fold(0pt, (acc, x) => acc + x)
-          if total-h <= avail.height * (n - 0.12) {
-            kin-balanced-cols(n, gutter: gutter, tail-items, keep-with-next-flags: tail-flags)
-          } else {
-            columns(n, gutter: gutter)[#tail-items.join()]
-          }
-        })
-      } else {
-        columns(n, gutter: gutter)[#tagged.join()]
+      while best-end > start + 1 and keep-with-next-flags != none and best-end - 1 < keep-with-next-flags.len() and keep-with-next-flags.at(best-end - 1) {
+        best-end -= 1
       }
-    } else {
-      columns(n, gutter: gutter)[#tagged.join()]
+      while best-end < items.len() and keep-with-next-flags != none and best-end - 1 < keep-with-next-flags.len() and keep-with-next-flags.at(best-end - 1) {
+        best-end += 1
+      }
+      let used = hs.slice(start, best-end).fold(0pt, (a, b) => a + b)
+      rem-h = calc.max(0pt, rem-h - used)
+      cols.push(items.slice(start, best-end))
+      start = best-end
     }
+  }
+  let max-col-h = cols.map(ci => if ci.len() == 0 { 0pt } else { measure(block(width: col-w)[#ci.join()]).height }).fold(0pt, (a, b) => calc.max(a, b))
+  (cols: cols, max-h: max-col-h)
+}
+
+#let kin-balanced-tail-cols(n, gutter: 0.26in, full-page-h: 9.0in, group-id, items, keep-with-next-flags: none) = {
+  if items.len() == 0 { return }
+  if n <= 1 or items.len() == 1 {
+    items.join()
+    return
+  }
+  context {
+    layout(avail => {
+      let col-w = (avail.width - (n - 1) * gutter) / n
+      let hs = items.map(it => measure(block(width: col-w)[#it]).height)
+      let out = ()
+      let idx = 0
+      let is-first = true
+      while idx < items.len() {
+        let cur-h = if is-first { avail.height - 2pt } else { full-page-h - 2pt }
+        let rem-items = items.slice(idx)
+        let rem-hs = hs.slice(idx)
+        let rem-flags = if keep-with-next-flags != none { keep-with-next-flags.slice(idx) } else { none }
+        let rem-total = rem-hs.fold(0pt, (acc, x) => acc + x)
+        if rem-items.len() == 1 {
+          if is-first and cur-h < rem-hs.at(0) {
+            is-first = false
+            continue
+          }
+          out.push(block(width: 100%, spacing: 0pt)[#rem-items.at(0)])
+          break
+        }
+        if rem-total <= cur-h * (n + 0.15) {
+          let bal = kin-pack-balanced-grid(n, gutter, col-w, rem-items, rem-hs, rem-flags)
+          if bal.max-h <= cur-h {
+            out.push(block(width: 100%, spacing: 0pt)[#grid(columns: (1fr,) * n, column-gutter: gutter, align: left + top, ..bal.cols.map(ci => [#ci.join()]))])
+            break
+          }
+        }
+        if is-first and cur-h < calc.max(36pt, rem-hs.at(0)) {
+          is-first = false
+          continue
+        }
+        let cols = ()
+        let page-start = idx
+        for c in range(0, n) {
+          if idx >= items.len() {
+            cols.push(())
+          } else {
+            let start = idx
+            let acc = 0pt
+            while idx < items.len() {
+              let h-i = hs.at(idx)
+              if idx > start and acc + h-i > cur-h { break }
+              acc += h-i
+              idx += 1
+            }
+            while idx < items.len() {
+              let next-h = measure(block(width: col-w)[#items.slice(start, idx + 1).join()]).height
+              if next-h <= cur-h { idx += 1 } else { break }
+            }
+            while idx > start + 1 {
+              let cur-col-h = measure(block(width: col-w)[#items.slice(start, idx).join()]).height
+              if cur-col-h > cur-h { idx -= 1 } else { break }
+            }
+            while idx > start + 1 and keep-with-next-flags != none and idx - 1 < keep-with-next-flags.len() and keep-with-next-flags.at(idx - 1) {
+              idx -= 1
+            }
+            cols.push(items.slice(start, idx))
+          }
+        }
+        if idx >= items.len() {
+          let bal = kin-pack-balanced-grid(n, gutter, col-w, rem-items, rem-hs, rem-flags)
+          if bal.max-h <= cur-h {
+            out.push(block(width: 100%, spacing: 0pt)[#grid(columns: (1fr,) * n, column-gutter: gutter, align: left + top, ..bal.cols.map(ci => [#ci.join()]))])
+          } else {
+            out.push(block(width: 100%, spacing: 0pt)[#grid(columns: (1fr,) * n, column-gutter: gutter, align: left + top, ..cols.map(ci => [#ci.join()]))])
+          }
+          break
+        }
+        if idx == page-start {
+          out.push(columns(n, gutter: gutter)[#rem-items.join()])
+          break
+        }
+        out.push(block(width: 100%, height: cur-h, spacing: 0pt)[#grid(columns: (1fr,) * n, column-gutter: gutter, align: left + top, ..cols.map(ci => [#ci.join()]))])
+        is-first = false
+      }
+      out.join()
+    })
   }
 }
 
-#let kin-toc-row(lbl-name, title-content, num-prefix: none, meta-note: none, sub-note: none) = context {
-  let matches = query(label(lbl-name))
-  if matches.len() > 0 {
-    let loc = matches.first().location()
-    let pg = counter(page).at(loc).first()
-    let fmt = loc.page-numbering()
-    let folio = if fmt != none { numbering(fmt, pg) } else { str(pg) }
+#let kin-toc-row(lbl-name, title-content, num-prefix: none, meta-note: none, sub-note: none, folio-override: none) = context {
+  let matches = if lbl-name != none { query(label(lbl-name)) } else { () }
+  if folio-override != none or matches.len() > 0 {
+    let loc = if matches.len() > 0 { matches.first().location() } else { none }
+    let folio = if folio-override != none {
+      folio-override
+    } else {
+      let pg = counter(page).at(loc).first()
+      let fmt = loc.page-numbering()
+      if fmt != none { numbering(fmt, pg) } else { str(pg) }
+    }
+    let folio-col-w = if folio-override != none { auto } else { 24pt }
+    let row-grid = grid(
+      columns: if num-prefix != none { (22pt, 1fr, folio-col-w) } else { (1fr, folio-col-w) },
+      column-gutter: 5pt,
+      align: (x, _) => if num-prefix != none {
+        if x == 0 { left + top } else if x == 2 { right + bottom } else { left + bottom }
+      } else {
+        if x == 1 { right + bottom } else { left + bottom }
+      },
+      ..if num-prefix != none {
+        (text(font: serif-font, size: 8.4pt, fill: kicker, tracking: 0.06em)[#num-prefix],)
+      } else { () },
+      box(width: 100%)[
+        #text(size: 9.6pt, fill: ink)[#title-content]
+        #if meta-note != none {
+          h(4pt)
+          box[#text(size: 8.2pt, style: "italic", fill: muted)[(#meta-note)]]
+        }
+        #h(10pt, weak: true)
+        #box(width: 1fr, align(right, repeat(text(size: 8pt, fill: rule)[#h(2.2pt).])))
+      ],
+      box[#text(font: serif-font, size: if folio-override != none { 8.6pt } else { 9.4pt }, weight: "semibold", number-width: "tabular", fill: navy)[#folio]],
+    )
     block(above: 0pt, below: if sub-note != none { 6.2pt } else { 4.8pt }, width: 100%)[
       #set par(justify: false, leading: 0.42em, first-line-indent: 0pt)
       #set text(hyphenate: false)
-      #link(loc)[
-        #grid(
-          columns: if num-prefix != none { (22pt, 1fr, 24pt) } else { (1fr, 24pt) },
-          column-gutter: 5pt,
-          align: (x, _) => if num-prefix != none {
-            if x == 0 { left + top } else if x == 2 { right + bottom } else { left + bottom }
-          } else {
-            if x == 1 { right + bottom } else { left + bottom }
-          },
-          ..if num-prefix != none {
-            (text(font: serif-font, size: 8.4pt, fill: kicker, tracking: 0.06em)[#num-prefix],)
-          } else { () },
-          box(width: 100%)[
-            #text(size: 9.6pt, fill: ink)[#title-content]
-            #if meta-note != none {
-              h(4pt)
-              box[#text(size: 8.2pt, style: "italic", fill: muted)[(#meta-note)]]
-            }
-            #h(10pt, weak: true)
-            #box(width: 1fr, align(right, repeat(text(size: 8pt, fill: rule)[#h(2.2pt).])))
-          ],
-          text(font: serif-font, size: 9.4pt, weight: "semibold", number-width: "tabular", fill: navy)[#folio],
-        )
-      ]
+      #if loc != none { link(loc)[#row-grid] } else { row-grid }
       #if sub-note != none {
         pad(left: if num-prefix != none { 27pt } else { 0pt }, top: 1.5pt)[
           #text(size: 8.1pt, style: "italic", fill: muted)[#sub-note]
@@ -1658,13 +1822,34 @@ function formatSubheadMarkupTypst(raw: string): string {
   return renderPart(raw);
 }
 
+function sanitizeNarrativeBlockForPrint(block: BookIrNarrativeBlock): BookIrNarrativeBlock {
+  const cleanPlain = sanitizeNarrativeProseJargon(block.plainText).trim();
+  const cleanRuns: BookIrInlineRun[] = [];
+  for (const run of block.runs) {
+    if (run.kind === 'text') {
+      const cleaned = sanitizeNarrativeProseJargon(run.text);
+      if (cleaned.length > 0) {
+        cleanRuns.push({ ...run, text: cleaned });
+      }
+    } else {
+      cleanRuns.push(run);
+    }
+  }
+  return {
+    ...block,
+    plainText: cleanPlain,
+    runs: cleanRuns,
+  };
+}
+
 function emitNarrativeBlockTypst(
-  block: BookIrNarrativeBlock,
+  rawBlock: BookIrNarrativeBlock,
   allowDropCap: boolean,
   indentFirstLine: boolean,
   hitAnchors = '',
   stickyBeforeQuote = false
 ): string {
+  const block = sanitizeNarrativeBlockForPrint(rawBlock);
   if (block.kind === 'heading') {
     const formatted = formatSubheadMarkupTypst(block.plainText);
     const probe = `#metadata((kind: "subheading", text: "${escapeTypstString(block.plainText.slice(0, 80))}")) <kinloom-layout-probe>`;
@@ -2014,7 +2199,7 @@ function emitFrontMatter(
   } else if (!isFinalVolume && volume.totalVolumes > 1 && ir.endnotes.length > 0) {
     const finalVolRoman = formatVolumeRoman(volume.totalVolumes);
     refTarget.push(
-      `#kin-toc-row("sec-endnotes-ref", [Source Citations & Provenance Endnotes], meta-note: "Full endnotes in Vol.\u00A0${escapeTypstString(finalVolRoman)}")`
+      `#kin-toc-row("sec-endnotes-ref", [Source Citations & Provenance Endnotes], meta-note: "Full endnotes in Vol.\u00A0${escapeTypstString(finalVolRoman)}", folio-override: "Vol.\u00A0${escapeTypstString(finalVolRoman)}")`
     );
   }
   const hasLivingLedger =
@@ -2340,7 +2525,7 @@ function emitBodyTransitionHeader(): string {
 function emitInlineExhibitCardTypst(
   ex: BookIrInlineExhibit,
   resolvedPath: string,
-  variant: 'rail' | 'main' | 'continuation',
+  variant: 'rail' | 'main' | 'continuation' | 'full-width',
   layout: TrimLayoutConfig,
   floatInColumn = false,
   imageDimensionsByFile?: Readonly<Record<string, { readonly widthPx: number; readonly heightPx: number }>>
@@ -2351,6 +2536,8 @@ function emitInlineExhibitCardTypst(
   const notesMarkup = formatExhibitNotesTypst(ex.footnoteNums);
   const cropExpr = formatCropExprTypst(ex.cropInsets, ex.needsNegativeCrop ? 0.055 : 0.0);
   const exArArg = formatTightArtArArg(ex.file, imageDimensionsByFile, ex.aspectRatio);
+  const safeCaption = typographize(stripRawArchivalJargon(ex.caption));
+  const safeProvenance = ex.provenanceLine ? typographize(stripRawArchivalJargon(ex.provenanceLine)) : '';
 
   const exProbe = `#metadata((kind: "exhibit", figNum: ${ex.figNum}, variant: "${variant}")) <kinloom-layout-probe>`;
   if (variant === 'rail') {
@@ -2364,13 +2551,56 @@ function emitInlineExhibitCardTypst(
     #v(3pt)
     #par(first-line-indent: 0pt, justify: false, leading: 0.42em)[
       #text(font: serif-font, size: 6.6pt, weight: "bold", tracking: 0.08em, fill: navy)[FIG.\u00A0${ex.figNum}${notesMarkup}]
-      ${ex.provenanceLine ? `\\ #text(font: mono-font, size: 6.1pt, fill: muted, hyphenate: false)[${escapeTypst(ex.provenanceLine)}]` : ''}
+      ${safeProvenance ? `\\ #text(font: mono-font, size: 6.1pt, fill: muted, hyphenate: false)[${escapeTypst(safeProvenance)}]` : ''}
     ]
     #v(2pt)
     #par(first-line-indent: 0pt, justify: false, leading: 0.44em)[
-      #text(size: 7.3pt, style: "italic", fill: ink, hyphenate: false)[${escapeTypst(ex.caption)}]
+      #text(size: 7.3pt, style: "italic", fill: ink, hyphenate: false)[${escapeTypst(safeCaption)}]
     ]
   ]
+]`;
+  }
+
+  // Full-width horizontal side-by-side museum card for single trailing exhibits above Chronological Life Events
+  if (variant === 'full-width' && !layout.isNarrowPortrait) {
+    const isLandscapeArt = ex.aspectRatio > 1.08;
+    const imgW = layout.isCompactHeight
+      ? isLandscapeArt
+        ? '2.55in'
+        : '1.68in'
+      : isLandscapeArt
+        ? '2.95in'
+        : '1.92in';
+    const imgH = layout.isCompactHeight
+      ? isLandscapeArt
+        ? '1.62in'
+        : '1.78in'
+      : isLandscapeArt
+        ? '2.05in'
+        : '2.18in';
+    const vAlign = ex.aspectRatio < 0.75 ? 'top' : 'horizon';
+    return `#block(above: 8pt, below: 8pt, width: 100%)[
+  ${exProbe}
+  #box(fill: mat, stroke: 0.5pt + badge-border, inset: 8pt, width: 100%)[#align(left)[
+    #grid(
+      columns: (auto, 1fr),
+      column-gutter: 12pt,
+      align: (center + ${vAlign}, left + ${vAlign}),
+      kin-tight-art("${safePath}", ${imgW}, ${imgH}, frame-inset: 2pt, crop: ${cropExpr}${exArArg}),
+      [
+        #par(first-line-indent: 0pt, justify: false, leading: 0.44em)[
+          #text(font: serif-font, size: 7.2pt, weight: "bold", tracking: 0.08em, fill: navy)[FIG.\u00A0${ex.figNum}${notesMarkup}]
+          ${safeProvenance ? `\\ #text(font: mono-font, size: 6.6pt, fill: muted, hyphenate: false)[${escapeTypst(safeProvenance)}]` : ''}
+        ]
+        #v(4pt)
+        #line(length: 100%, stroke: 0.4pt + rule)
+        #v(4pt)
+        #par(first-line-indent: 0pt, justify: false, leading: 0.46em)[
+          #text(size: 8.0pt, style: "italic", fill: ink, hyphenate: false)[${escapeTypst(safeCaption)}]
+        ]
+      ],
+    )
+  ]]
 ]`;
   }
 
@@ -2412,13 +2642,13 @@ function emitInlineExhibitCardTypst(
       [
         #par(first-line-indent: 0pt, justify: false, leading: 0.44em)[
           #text(font: serif-font, size: 7.0pt, weight: "bold", tracking: 0.08em, fill: navy)[FIG.\u00A0${ex.figNum}${notesMarkup}]
-          ${ex.provenanceLine ? `\\ #text(font: mono-font, size: 6.5pt, fill: muted, hyphenate: false)[${escapeTypst(ex.provenanceLine)}]` : ''}
+          ${safeProvenance ? `\\ #text(font: mono-font, size: 6.5pt, fill: muted, hyphenate: false)[${escapeTypst(safeProvenance)}]` : ''}
         ]
         #v(3.5pt)
         #line(length: 100%, stroke: 0.4pt + rule)
         #v(3.5pt)
         #par(first-line-indent: 0pt, justify: false, leading: 0.46em)[
-          #text(size: 7.8pt, style: "italic", fill: ink, hyphenate: false)[${escapeTypst(ex.caption)}]
+          #text(size: 7.8pt, style: "italic", fill: ink, hyphenate: false)[${escapeTypst(safeCaption)}]
         ]
       ],
     )
@@ -2436,11 +2666,11 @@ function emitInlineExhibitCardTypst(
     #v(3pt)
     #par(first-line-indent: 0pt, justify: false, leading: 0.44em)[
       #text(font: serif-font, size: 7.0pt, weight: "bold", tracking: 0.08em, fill: navy)[FIG.\u00A0${ex.figNum}${notesMarkup}]
-      ${ex.provenanceLine ? `\\ #text(font: mono-font, size: 6.4pt, fill: muted, hyphenate: false)[${escapeTypst(ex.provenanceLine)}]` : ''}
+      ${safeProvenance ? `\\ #text(font: mono-font, size: 6.4pt, fill: muted, hyphenate: false)[${escapeTypst(safeProvenance)}]` : ''}
     ]
     #v(2.5pt)
     #par(first-line-indent: 0pt, justify: false, leading: 0.46em)[
-      #text(size: 7.8pt, style: "italic", fill: ink, hyphenate: false)[${escapeTypst(ex.caption)}]
+      #text(size: 7.8pt, style: "italic", fill: ink, hyphenate: false)[${escapeTypst(safeCaption)}]
     ]
   ]]
 ]`);
@@ -3415,8 +3645,12 @@ function emitPersonDossier(
       // Allow a long paragraph (including after inline exhibits or subheadings) to start flowing
       // on the opener when significant vertical space remains, avoiding a half-empty opener page.
       const remPt = safeOpenerBudgetPt - usedMainPt;
-      if (blk.kind === 'paragraph' && remPt >= 60 && usedMainPt / safeOpenerBudgetPt < 0.85) {
-        const minHeadChars = Math.max(140, Math.floor(charsPerMainLine * 3));
+      const prevIsHeading = blocks[i - 1]?.kind === 'heading';
+      const minSplitRemPt = prevIsHeading ? 48 : 54;
+      if (blk.kind === 'paragraph' && remPt >= minSplitRemPt && usedMainPt / safeOpenerBudgetPt < 0.92) {
+        const minHeadChars = prevIsHeading
+          ? Math.max(100, Math.floor(charsPerMainLine * 2.2))
+          : Math.max(130, Math.floor(charsPerMainLine * 2.8));
         const hasLaterCompanion =
           i < blocks.length - 1 ||
           dossier.events.length > 0 ||
@@ -4167,11 +4401,12 @@ function emitPersonDossier(
         );
       }
       for (const scanCap of sc.archivalScans) {
+        const cleanScan = typographize(stripRawArchivalJargon(scanCap));
         targetLines.push(
           `  #block(above: 2pt, below: 3pt, inset: (bottom: 2.5pt), stroke: (bottom: 0.4pt + rule-soft), width: 100%)[` +
             `#par(first-line-indent: 0pt, hanging-indent: 3.4em, justify: false, leading: 0.42em)[` +
             `#text(font: mono-font, size: 6.8pt, weight: "semibold", tracking: 0.06em, fill: kicker)[ARCHIVAL SCAN]#h(4.5pt)` +
-            `#text(size: 7.8pt, style: "italic", fill: muted, hyphenate: false)[${escapeTypst(scanCap)}]]]`
+            `#text(size: 7.8pt, style: "italic", fill: muted, hyphenate: false)[${escapeTypst(cleanScan)}]]]`
         );
       }
       targetLines.push(`]`);
@@ -4227,8 +4462,88 @@ function emitPersonDossier(
 
     if (continuationBlocks.length > 0 || finalContExhibits.length > 0) {
       const isSingleFullWidthExhibitOnly = continuationBlocks.length === 0 && finalContExhibits.length === 1;
+      const trailingFullWidthExhibits: Array<{ ex: BookIrInlineExhibit; rel: string }> = [];
+      const contExhibitsByRelIdx = new Map<number, Array<{ ex: BookIrInlineExhibit; rel: string }>>();
+      for (const [k, arr] of exhibitsByRelIdx.entries()) {
+        contExhibitsByRelIdx.set(k, [...arr]);
+      }
+      const pairedOnlyExhibits = [...finalContExhibits];
+
+      // Promote any sole trailing exhibit outside #columns(2) as a full-width horizontal side-by-side
+      // card so it never strands alone in Column 1 with a 100%-blank right column above Chronological Life Events.
+      if (!isSingleFullWidthExhibitOnly && layout.continuationCols === 2) {
+        if (
+          continuationBlocks.length === 0 &&
+          pairedOnlyExhibits.length > 1 &&
+          pairedOnlyExhibits.length % 2 === 1
+        ) {
+          const last = pairedOnlyExhibits.pop();
+          if (last) trailingFullWidthExhibits.push(last);
+        } else if (continuationBlocks.length > 0 && finalContExhibits.length >= 1) {
+          const contColWidthPt =
+            ((layout.pageWidthIn - layout.innerMarginIn - layout.outerMarginIn - 0.32) * 72) / 2;
+          const contCharsPerLine = Math.max(20, Math.floor(contColWidthPt / (layout.bodyFontPt * 0.422)));
+          const blockPts = continuationBlocks.map((b) =>
+            estimateNarrativeBlockPt(b, contColWidthPt, contCharsPerLine, lineHeightPt, false)
+          );
+          const totalProsePt = blockPts.reduce((a, b) => a + b, 0);
+          const lastRelIdx = continuationBlocks.length - 1;
+          const lastAttached = contExhibitsByRelIdx.get(lastRelIdx);
+          if (lastAttached && lastAttached.length % 2 === 1) {
+            const tailCandidate = lastAttached[lastAttached.length - 1];
+            const exPt = tailCandidate
+              ? estimateInlineExhibitPt(
+                  tailCandidate.ex,
+                  'continuation',
+                  layout,
+                  contColWidthPt,
+                  imageDimensionsByFile
+                )
+              : 180;
+            const totalExPt = finalContExhibits.reduce(
+              (sum, it) =>
+                sum +
+                estimateInlineExhibitPt(it.ex, 'continuation', layout, contColWidthPt, imageDimensionsByFile),
+              0
+            );
+            const shouldPromoteTrailing =
+              finalContExhibits.length === 1 ||
+              totalProsePt + totalExPt > availHeightPt * 1.82 ||
+              totalProsePt < exPt * 1.6;
+            if (shouldPromoteTrailing && tailCandidate) {
+              lastAttached.pop();
+              if (lastAttached.length === 0) {
+                contExhibitsByRelIdx.delete(lastRelIdx);
+              }
+              trailingFullWidthExhibits.push(tailCandidate);
+            }
+          } else if (finalContExhibits.length === 1) {
+            for (const [rIdx, arr] of contExhibitsByRelIdx.entries()) {
+              const singleItem = arr[0];
+              if (!singleItem) continue;
+              const proseAfterPt = blockPts.slice(rIdx + 1).reduce((a, b) => a + b, 0);
+              const exPt = estimateInlineExhibitPt(
+                singleItem.ex,
+                'continuation',
+                layout,
+                contColWidthPt,
+                imageDimensionsByFile
+              );
+              if (proseAfterPt < 96 || totalProsePt < exPt * 1.5) {
+                contExhibitsByRelIdx.delete(rIdx);
+                trailingFullWidthExhibits.push(singleItem);
+              }
+            }
+          }
+        }
+      }
+
+      const remainingInStreamExhibitsCount =
+        continuationBlocks.length === 0
+          ? pairedOnlyExhibits.length
+          : [...contExhibitsByRelIdx.values()].reduce((sum, arr) => sum + arr.length, 0);
       const effectiveContCols = isSingleFullWidthExhibitOnly ? 1 : layout.continuationCols;
-      const hasInlineContExhibits = continuationBlocks.length > 0 && finalContExhibits.length > 0;
+      const hasInlineContExhibits = continuationBlocks.length > 0 && remainingInStreamExhibitsCount > 0;
       parts.push(
         `#metadata((kind: "dossier-cont-prose-start", id: "${escapeTypstString(dossier.id)}", cols: ${effectiveContCols})) <kinloom-layout-probe>`
       );
@@ -4242,8 +4557,8 @@ function emitPersonDossier(
       const streamItems: ContStreamItem[] = [];
 
       if (continuationBlocks.length === 0) {
-        const singleExVariant = finalContExhibits.length === 1 ? 'main' : 'continuation';
-        for (const item of finalContExhibits) {
+        const singleExVariant = isSingleFullWidthExhibitOnly ? 'full-width' : 'continuation';
+        for (const item of pairedOnlyExhibits) {
           streamItems.push({
             markup: emitInlineExhibitCardTypst(
               resolveEmittedExhibit(item.ex),
@@ -4265,14 +4580,14 @@ function emitPersonDossier(
             hitRegistry.emitPlaceHits(blk.mentionedPlaceIds, dossier.id) +
             hitRegistry.emitPersonMentionHits(blk.mentionedPersonIds, dossier.id);
           const nextIsQuote =
-            continuationBlocks[relIdx + 1]?.kind === 'blockquote' && !exhibitsByRelIdx.has(relIdx);
+            continuationBlocks[relIdx + 1]?.kind === 'blockquote' && !contExhibitsByRelIdx.has(relIdx);
           streamItems.push({
             markup: emitNarrativeBlockTypst(blk, false, indent, blkHits, nextIsQuote),
             isSticky: blk.kind === 'heading' || (nextIsQuote && blk.plainText.length <= 230),
             isFloat: false,
           });
           prevPara = blk.kind === 'paragraph';
-          const attached = exhibitsByRelIdx.get(relIdx);
+          const attached = contExhibitsByRelIdx.get(relIdx);
           if (attached) {
             for (const item of attached) {
               const resolvedEx = resolveEmittedExhibit(item.ex);
@@ -4344,6 +4659,19 @@ function emitPersonDossier(
       parts.push(
         `#metadata((kind: "dossier-cont-prose-end", id: "${escapeTypstString(dossier.id)}")) <kinloom-layout-probe>`
       );
+
+      for (const trailingItem of trailingFullWidthExhibits) {
+        parts.push(
+          emitInlineExhibitCardTypst(
+            resolveEmittedExhibit(trailingItem.ex),
+            trailingItem.rel,
+            'full-width',
+            layout,
+            false,
+            imageDimensionsByFile
+          )
+        );
+      }
     }
 
     if (overflowEvents.length > 0) {
@@ -5144,16 +5472,19 @@ function emitBackMatter(
       );
     };
 
+    const indexFullPageHIn = roundToThousandth(
+      layout.pageHeightIn - layout.topMarginIn - layout.bottomMarginIn
+    );
     if (personIdxItems.length > 0) {
       emitGroupSubbanner('Index of Personal Names', '0pt');
       parts.push(
-        `#kin-balanced-tail-cols(${layout.indexCols}, gutter: 0.26in, "person", (${personIdxItems.map((x) => `[\n${x.markup}\n]`).join(', ')},), keep-with-next-flags: (${personIdxItems.map((x) => (x.isStickyHeader ? 'true' : 'false')).join(', ')},))`
+        `#kin-balanced-tail-cols(${layout.indexCols}, gutter: 0.26in, full-page-h: ${indexFullPageHIn}in, "person", (${personIdxItems.map((x) => `[\n${x.markup}\n]`).join(', ')},), keep-with-next-flags: (${personIdxItems.map((x) => (x.isStickyHeader ? 'true' : 'false')).join(', ')},))`
       );
     }
     if (placeIdxItems.length > 0) {
       emitGroupSubbanner('Index of Historic Places', personIdxItems.length > 0 ? '12pt' : '0pt');
       parts.push(
-        `#kin-balanced-tail-cols(${layout.indexCols}, gutter: 0.26in, "place", (${placeIdxItems.map((x) => `[\n${x.markup}\n]`).join(', ')},), keep-with-next-flags: (${placeIdxItems.map((x) => (x.isStickyHeader ? 'true' : 'false')).join(', ')},))`
+        `#kin-balanced-tail-cols(${layout.indexCols}, gutter: 0.26in, full-page-h: ${indexFullPageHIn}in, "place", (${placeIdxItems.map((x) => `[\n${x.markup}\n]`).join(', ')},), keep-with-next-flags: (${placeIdxItems.map((x) => (x.isStickyHeader ? 'true' : 'false')).join(', ')},))`
       );
     }
     parts.push(`#cont-banner-state.update(none)`);

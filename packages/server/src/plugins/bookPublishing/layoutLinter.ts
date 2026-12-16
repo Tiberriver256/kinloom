@@ -1,5 +1,5 @@
 import type { BookIrPersonDossier, BookIrVolume } from '@kinloom/core';
-import { formatDisplayRegisterNumber } from './bookFormatting.js';
+import { formatDisplayRegisterNumber, sanitizeNarrativeProseJargon } from './bookFormatting.js';
 import type { BookTrimPresetId } from './types.js';
 import { resolveTrimLayout, type TrimLayoutConfig } from './typstEmitter.js';
 
@@ -787,8 +787,25 @@ export function computeBalancedContinuationBreaks(
       if (it.physPage !== finalPage || it.idx === undefined || it.idx <= 0) continue;
       if (!finalPageHasExhibit && it.idx <= lastFloatIdxOnFinalPage) continue;
       if (it.xPt >= midX) continue;
-      const prev = itemByIdx.get(it.idx - 1);
+      const curIdx = it.idx;
+      const prev = itemByIdx.get(curIdx - 1);
       if (prev?.sticky) continue;
+      // Walk backward across any floated exhibits so #colbreak() never strands a sticky subheading
+      // alone in Column 1 when a floated exhibit sits between the heading and its following paragraph.
+      let backIdx = curIdx - 1;
+      while (backIdx >= 0 && itemByIdx.get(backIdx)?.isFloat) {
+        backIdx -= 1;
+      }
+      if (backIdx >= 0 && itemByIdx.get(backIdx)?.sticky) continue;
+      const hasNonStickyBodyBeforeOnFinalPage = allItems.some(
+        (prior) =>
+          prior.physPage === finalPage &&
+          prior.idx !== undefined &&
+          prior.idx < curIdx &&
+          !prior.sticky &&
+          !prior.isFloat
+      );
+      if (!hasNonStickyBodyBeforeOnFinalPage) continue;
 
       const col1IfBreak = linearY(it);
       const col2IfBreak = endS - col1IfBreak;
@@ -1574,6 +1591,7 @@ export function analyzeRenderedPdfLayout(input: AnalyzeRenderedPdfLayoutInput): 
       ) {
         const midX = (contentLeftPt + contentRightPt) / 2;
         for (const ln of nonBannerBodyLines) {
+          if (ln.yMin >= pageProseBottomY) continue;
           for (const w of ln.words) {
             if (w.xMin < midX - 6 && w.xMax > midX + 6) {
               bboxOverlapCount += 1;
@@ -1738,19 +1756,25 @@ export function analyzeRenderedPdfLayout(input: AnalyzeRenderedPdfLayoutInput): 
       recordRule('COLUMN_IMBALANCE', 'evaluated');
       const midX = (contentLeftPt + contentRightPt) / 2;
       const evStops = (eventsOrStubStopsByPage.get(pNum) ?? []).filter((y) => y > contentTopPt + 2);
-      const exhibitRegionBottomY = evStops.length > 0 ? Math.min(...evStops) - 4 : contentBottomPt + 6;
+      const rawPageExhibits = exhibitProbesByPage.get(pNum) ?? [];
+      const fullWidthExhibitStops = rawPageExhibits
+        .filter((ex) => ex.variant === 'full-width' && ex.yPt > contentTopPt + 2)
+        .map((ex) => ex.yPt);
+      const regionBottomCandidates = [...evStops, ...fullWidthExhibitStops];
+      const exhibitRegionBottomY =
+        regionBottomCandidates.length > 0 ? Math.min(...regionBottomCandidates) - 4 : contentBottomPt + 6;
       const proseStops = pageProseStops.filter((y) => y > contentTopPt + 2);
       const proseRegionBottomY =
-        evStops.length > 0
-          ? Math.min(...evStops) - 4
+        regionBottomCandidates.length > 0
+          ? Math.min(...regionBottomCandidates) - 4
           : proseStops.length > 0
             ? Math.max(...proseStops) + 2
             : contentBottomPt + 2;
       const proseLines = nonBannerBodyLines.filter((ln) => ln.yMin < proseRegionBottomY);
       const leftProse = proseLines.filter((ln) => ln.xMax <= midX + 8);
       const rightProse = proseLines.filter((ln) => ln.xMin >= midX - 8);
-      const pageExhibits = (exhibitProbesByPage.get(pNum) ?? []).filter(
-        (ex) => ex.yPt >= contentTopPt - 12 && ex.yPt < exhibitRegionBottomY
+      const pageExhibits = rawPageExhibits.filter(
+        (ex) => ex.variant !== 'full-width' && ex.yPt >= contentTopPt - 12 && ex.yPt < exhibitRegionBottomY
       );
       const leftExhibits = pageExhibits.filter((ex) => ex.xPt < midX);
       const rightExhibits = pageExhibits.filter((ex) => ex.xPt >= midX);
@@ -1826,17 +1850,21 @@ export function analyzeRenderedPdfLayout(input: AnalyzeRenderedPdfLayoutInput): 
       }
     }
 
-    // 3d. Unbalanced index-final page guard (Column 2 completely empty beside >= 4 entries in Column 1)
-    if (role === 'index-final' && columnCount >= 2) {
+    // 3d. Multi-column back-matter column balance guard (index-final + ALL intermediate multi-col back-matter pages)
+    if (
+      columnCount >= 2 &&
+      (role === 'index-final' ||
+        role === 'index-intermediate' ||
+        role === 'gazetteer-intermediate' ||
+        role === 'endnotes-intermediate')
+    ) {
       recordRule('COLUMN_IMBALANCE', 'evaluated');
-      const colSplitX =
-        columnCount === 3 ? contentLeftPt + contentWidthPt / 3 : (contentLeftPt + contentRightPt) / 2;
-      const indexEntryLines = nonBannerBodyLines.filter((ln) => {
+      const backMatterLines = nonBannerBodyLines.filter((ln) => {
         if (ln.xMax - ln.xMin > contentWidthPt * 0.65) return false;
         const txt = ln.text.trim();
         if (!txt || /^[A-Z]$/.test(txt)) return false;
         if (
-          /^(?:SURNAME\s*&\s*PLACE\s+INDEX|INDEX\s+OF\s+(?:PERSONAL\s+NAMES|HISTORIC\s+PLACES)|ENDNOTES\s+REFERENCE)/i.test(
+          /^(?:SURNAME\s*&\s*PLACE\s+INDEX|INDEX\s+OF\s+(?:PERSONAL\s+NAMES|HISTORIC\s+PLACES)|ENDNOTES\s+REFERENCE|HISTORICAL\s+PLACE\s+GAZETTEER|SOURCE\s+CITATIONS\s*&\s*PROVENANCE\s+ENDNOTES)/i.test(
             txt
           )
         ) {
@@ -1844,20 +1872,58 @@ export function analyzeRenderedPdfLayout(input: AnalyzeRenderedPdfLayoutInput): 
         }
         return true;
       });
-      const col1Entries = indexEntryLines.filter((ln) => ln.xMax <= colSplitX + 8);
-      const col2Entries = indexEntryLines.filter((ln) => ln.xMin >= colSplitX - 8);
-      if (col1Entries.length >= 4 && col2Entries.length === 0) {
-        violations.push({
-          code: 'COLUMN_IMBALANCE',
-          severity: 'error',
-          physicalPage: pNum,
-          message: `Index final page ${pNum} is unbalanced: Column 1 holds ${col1Entries.length} entry line(s) while Column 2 is completely empty.`,
-          measured: {
-            reason: 'index-final-empty-col2',
-            col1Entries: col1Entries.length,
-            col2Entries: col2Entries.length,
-          },
-        });
+      if (role === 'index-final') {
+        const colSplitX =
+          columnCount === 3 ? contentLeftPt + contentWidthPt / 3 : (contentLeftPt + contentRightPt) / 2;
+        const col1Entries = backMatterLines.filter((ln) => ln.xMax <= colSplitX + 8);
+        const col2Entries = backMatterLines.filter((ln) => ln.xMin >= colSplitX - 8);
+        if (col1Entries.length >= 4 && col2Entries.length === 0) {
+          violations.push({
+            code: 'COLUMN_IMBALANCE',
+            severity: 'error',
+            physicalPage: pNum,
+            message: `Index final page ${pNum} is unbalanced: Column 1 holds ${col1Entries.length} entry line(s) while Column 2 is completely empty.`,
+            measured: {
+              reason: 'index-final-empty-col2',
+              col1Entries: col1Entries.length,
+              col2Entries: col2Entries.length,
+            },
+          });
+        }
+      } else {
+        const colW = contentWidthPt / columnCount;
+        const colBuckets: BboxLine[][] = Array.from({ length: columnCount }, () => []);
+        for (const ln of backMatterLines) {
+          const cx = (ln.xMin + ln.xMax) / 2;
+          const cIdx = Math.max(0, Math.min(columnCount - 1, Math.floor((cx - contentLeftPt) / colW)));
+          colBuckets[cIdx]?.push(ln);
+        }
+        const colCounts = colBuckets.map((b) => b.length);
+        const colSpans = colBuckets.map((b) =>
+          b.length === 0
+            ? 0
+            : Math.max(0, Math.max(...b.map((l) => l.yMax)) - Math.min(...b.map((l) => l.yMin)))
+        );
+        const maxLines = Math.max(...colCounts, 0);
+        const minLines = Math.min(...colCounts);
+        const maxSpan = Math.max(...colSpans, 0);
+        const minSpan = Math.min(...colSpans);
+        const hasEmptyCol = minLines === 0 && maxLines >= 4;
+        const hasSevereImbalance = maxSpan >= 100 && maxLines >= 8 && minSpan < maxSpan * 0.5;
+        if (hasEmptyCol || hasSevereImbalance) {
+          violations.push({
+            code: 'COLUMN_IMBALANCE',
+            severity: 'error',
+            physicalPage: pNum,
+            message: `Intermediate ${role} page ${pNum} has severe column imbalance (columns=${colCounts.join('/')}, balance=${maxSpan > 0 ? round4((minSpan / maxSpan) * 100) : 0}%).`,
+            measured: {
+              reason: `${role}-column-imbalance`,
+              col1Entries: colCounts[0] ?? 0,
+              col2Entries: colCounts[1] ?? 0,
+              balanceRatio: maxSpan > 0 ? round4(minSpan / maxSpan) : 0,
+            },
+          });
+        }
       }
     }
 
@@ -2064,11 +2130,13 @@ export function analyzeRenderedPdfLayout(input: AnalyzeRenderedPdfLayoutInput): 
     }
   }
 
-  // 6b2. Broken cross-reference punctuation check (dangling middots, empty `see p. .`, or empty `()`/`(p. )`)
+  // 6b2. Broken cross-reference punctuation check (dangling middots, empty `see p. .`, empty `()`/`(p. )`, dangling `/`, empty `, image )`)
   const brokenCrossRefPatterns: readonly { readonly label: string; readonly re: RegExp }[] = [
     { label: 'dangling-middot', re: /·\s*[.,;:)\]]/ },
     { label: 'empty-see-page', re: /\bsee\s+p\.\s*[.,;:)\]]/i },
     { label: 'empty-paren-ref', re: /\(\s*(?:see\s+)?(?:p\.|pp\.)?\s*\)/i },
+    { label: 'dangling-trailing-slash', re: /\s\/\s*$/ },
+    { label: 'empty-image-token', re: /[,;(]\s*(?:image|file)\s*[)\]]/i },
   ];
   for (const page of bboxPages) {
     recordRule('BROKEN_CROSS_REF_PUNCTUATION', 'evaluated');
@@ -2644,7 +2712,7 @@ export function analyzeRenderedPdfLayout(input: AnalyzeRenderedPdfLayoutInput): 
       const anchors: Array<{ readonly idx: number; readonly head: string; readonly tail: string }> = [];
 
       blocks.forEach((blk, idx) => {
-        const words = extractParagraphWords(blk.plainText);
+        const words = extractParagraphWords(sanitizeNarrativeProseJargon(blk.plainText));
         if (words.length < 4) return;
         // Skip word 0 on dropcap-eligible opening paragraphs because the dropcap initial sits in a separate grid cell
         const headStart = idx === 0 && words.length >= 6 ? 1 : 0;
@@ -2656,6 +2724,35 @@ export function analyzeRenderedPdfLayout(input: AnalyzeRenderedPdfLayoutInput): 
           expectedAnchorCounts.set(dupAnchor, (expectedAnchorCounts.get(dupAnchor) ?? 0) + 1);
         }
       });
+
+      // Collect legitimate non-narrative companion texts rendered inside this dossier's span
+      // (exhibit/portrait/plate captions, provenance lines, events, stub scans) so verbatim reuse
+      // of a historic primary quote in both a blockquote and an exhibit caption is not misreported
+      // as accidental narrative block duplication.
+      const companionTexts: string[] = [];
+      if (irDossier.portraitCaption) companionTexts.push(irDossier.portraitCaption);
+      if (irDossier.portraitProvenance) companionTexts.push(irDossier.portraitProvenance);
+      for (const ex of irDossier.inlineExhibits ?? []) {
+        if (ex.caption) companionTexts.push(ex.caption);
+        if (ex.provenanceLine) companionTexts.push(ex.provenanceLine);
+      }
+      for (const pl of irDossier.personExhibitionPlates ?? []) {
+        if (pl.title) companionTexts.push(pl.title);
+        if (pl.context) companionTexts.push(pl.context);
+      }
+      for (const ev of irDossier.events) {
+        if (ev.titleLabel) companionTexts.push(ev.titleLabel);
+        if (ev.description) companionTexts.push(ev.description);
+      }
+      for (const scan of irDossier.stubContext?.archivalScans ?? []) {
+        companionTexts.push(scan);
+      }
+      for (const cit of irDossier.stubContext?.citedSources ?? []) {
+        if (cit.formattedText) companionTexts.push(cit.formattedText);
+      }
+      const normalizedCompanionTexts = companionTexts
+        .map((t) => normalizeTokensForConservation(t).join(' '))
+        .filter((t) => t.length > 0);
 
       for (const a of anchors) {
         const hasHead = renderedText.includes(a.head);
@@ -2676,8 +2773,13 @@ export function analyzeRenderedPdfLayout(input: AnalyzeRenderedPdfLayoutInput): 
 
       for (const [anchor, expectedCount] of expectedAnchorCounts.entries()) {
         if (anchor.length < 24) continue;
+        const companionOccurrences = normalizedCompanionTexts.reduce(
+          (sum, text) => sum + countOccurrences(text, anchor),
+          0
+        );
+        const maxExpected = expectedCount + companionOccurrences;
         const observed = countOccurrences(renderedText, anchor);
-        if (observed > expectedCount) {
+        if (observed > maxExpected) {
           duplicateParagraphCount += 1;
           violations.push({
             code: 'TEXT_CONSERVATION_DUPLICATE',
@@ -2685,8 +2787,8 @@ export function analyzeRenderedPdfLayout(input: AnalyzeRenderedPdfLayoutInput): 
             physicalPage: span.openerStartPage,
             ownerId: irDossier.id,
             ownerName: irDossier.displayName,
-            message: `Dossier "${irDossier.displayName}" anchor "${anchor.slice(0, 40)}..." appeared ${observed} times (expected ${expectedCount}).`,
-            measured: { observed, expectedCount },
+            message: `Dossier "${irDossier.displayName}" anchor "${anchor.slice(0, 40)}..." appeared ${observed} times (expected ${maxExpected}).`,
+            measured: { observed, expectedCount: maxExpected },
           });
         }
       }

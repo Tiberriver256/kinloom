@@ -362,27 +362,83 @@ export function cleanPersonDisplayName(fullName: string): string {
  */
 export function stripRawArchivalJargon(raw: string): string {
   if (!raw) return '';
-  return raw
+  let cur = raw
     .replace(/\bFamilySearch\s+ark:\/[^\s,;)\]]+/gi, '')
     .replace(/\bark:\/[^\s,;)\]]+/gi, '')
     .replace(/\baineistoId(?:\s*[:=]\s*|\s+)\d+\b/gi, '')
     .replace(/\bfileId(?:\s*[:=]\s*|\s+)\d+\b/gi, '')
     .replace(/\bbyte-identical(?:\s+match)?[^.;)\]]*/gi, '')
-    .replace(/\bPIDs?(?:\s*[:=]\s*|\s+)[A-Z0-9-]+(?:\s*(?:,|and)\s*[A-Z0-9-]+)*/g, '')
+    .replace(/\b(?:FamilySearch\s+)?PIDs?(?:\s*[:=]\s*|\s+)[A-Z0-9-]+(?:\s*(?:,|and)\s*[A-Z0-9-]+)*/g, '')
     .replace(/\bPIDs?\b/g, '')
-    .replace(/\bstaged as an unproven[^.]*\.?/gi, '')
-    .replace(/([([])\s*[,;:·–—-]+\s*/g, '$1')
-    .replace(/\s*[,;:·–—-]+\s*([)\]])/g, '$1')
-    .replace(/\s*\(\s*\)/g, '')
-    .replace(/\s*\[\s*\]/g, '')
-    .replace(/(?:,\s*){2,}/g, ', ')
-    .replace(/(?:;\s*){2,}/g, '; ')
-    .replace(/(?:·\s*){2,}/g, ' · ')
-    .replace(/\s+([,.;:])/g, '$1')
-    .replace(/\s{2,}/g, ' ')
-    .replace(/^[\s,;·:–—-]+/, '')
-    .replace(/[\s,;·:–—-]+$/, '')
-    .trim();
+    .replace(/\bstaged as an unproven[^.]*\.?/gi, '');
+
+  for (let pass = 0; pass < 6; pass += 1) {
+    const next = cur
+      .replace(/[,;·/|:]\s*(?:image|file|pid|pids|ark)\s*(?=[)\],;·/|:]|$)/gi, '')
+      .replace(/([([])\s*(?:image|file|pid|pids|ark)\s*(?=[)\],;·/|:]|$)/gi, '$1')
+      .replace(/([([])\s*[,;:·/|–—-]+\s*/g, '$1')
+      .replace(/\s*[,;:·/|–—-]+\s*([)\]])/g, '$1')
+      .replace(/\s*\(\s*\)/g, '')
+      .replace(/\s*\[\s*\]/g, '')
+      .replace(/(?:,\s*){2,}/g, ', ')
+      .replace(/(?:;\s*){2,}/g, '; ')
+      .replace(/(?:·\s*){2,}/g, ' · ')
+      .replace(/(?:\/\s*){2,}/g, ' / ')
+      .replace(/\s+([,.;:])/g, '$1')
+      .replace(/\s{2,}/g, ' ')
+      .replace(/^[\s,;·:/|–—-]+/, '')
+      .replace(/[\s,;·:/|–—-]+$/, '')
+      .trim();
+    if (next === cur) break;
+    cur = next;
+  }
+  return cur;
+}
+
+const PROSE_JARGON_QUICK_RE =
+  /\bark:\/|\baineistoId\b|\bfileId\b|\bbyte-identical\b|\bPIDs?\b|\bstaged as an unproven\b/i;
+
+/**
+ * Sanitizes raw archival machine tokens (`ark:/...`, `PIDs? ...`, `fileId`, `aineistoId`)
+ * out of printed narrative prose runs while preserving intentional leading/trailing inter-run
+ * whitespace so adjacent inline runs never concatenate.
+ */
+export function sanitizeNarrativeProseJargon(raw: string): string {
+  if (!raw || !PROSE_JARGON_QUICK_RE.test(raw)) return raw;
+  const hadLeadingSpace = /^\s/.test(raw);
+  const hadTrailingSpace = /\s$/.test(raw);
+  let cur = raw
+    .replace(
+      /\s*\(\s*(?:(?:FamilySearch\s+)?(?:ark:\/[^\s,;)\]]+|PIDs?(?:\s*[:=]\s*|\s+)[A-Z0-9-]+(?:\s*(?:,|and|;)\s*[A-Z0-9-]+)*|aineistoId(?:\s*[:=]\s*|\s+)\d+|fileId(?:\s*[:=]\s*|\s+)\d+)(?:\s*[,;/·]\s*)?)+\s*\)/gi,
+      ''
+    )
+    .replace(/\bFamilySearch\s+ark:\/[^\s,;)\]]+/gi, '')
+    .replace(/\bark:\/[^\s,;)\]]+/gi, '')
+    .replace(/\baineistoId(?:\s*[:=]\s*|\s+)\d+\b/gi, '')
+    .replace(/\bfileId(?:\s*[:=]\s*|\s+)\d+\b/gi, '')
+    .replace(/\bbyte-identical(?:\s+match)?[^.;)\]]*/gi, '')
+    .replace(/\b(?:FamilySearch\s+)?PIDs?(?:\s*[:=]\s*|\s+)[A-Z0-9-]+(?:\s*(?:,|and)\s*[A-Z0-9-]+)*/g, '')
+    .replace(/\bPIDs?\b/g, '')
+    .replace(/\bstaged as an unproven[^.]*\.?/gi, '');
+
+  for (let pass = 0; pass < 6; pass += 1) {
+    const next = cur
+      .replace(/[,;·/|:]\s*(?:image|file|pid|pids|ark)\s*(?=[)\],;·/|:]|$)/gi, '')
+      .replace(/([([])\s*[,;:·/|–—-]+\s*/g, '$1')
+      .replace(/\s*[,;:·/|–—-]+\s*([)\]])/g, '$1')
+      .replace(/\s*\(\s*\)/g, '')
+      .replace(/\s*\[\s*\]/g, '')
+      .replace(/(?:,\s*){2,}/g, ', ')
+      .replace(/(?:;\s*){2,}/g, '; ')
+      .replace(/\s*\/\s*(?=[,.;:)\]]|$)/g, '')
+      .replace(/\s+([,.;:!?])/g, '$1')
+      .replace(/\s{2,}/g, ' ')
+      .trim();
+    if (next === cur) break;
+    cur = next;
+  }
+  if (!cur) return '';
+  return `${hadLeadingSpace ? ' ' : ''}${cur}${hadTrailingSpace ? ' ' : ''}`;
 }
 
 /**
@@ -409,12 +465,12 @@ export function cleanArchivalProvenance(raw?: string | null): string {
       )
       .replace(/;?\s*all subjects confirmed deceased/gi, '')
       .replace(/;\s*approved public[- ]obituary portrait[^;|.]*/gi, '')
-      .replace(/\s*\([^)]*\.(?:jpe?g|png|webp|tiff?|pdf)\)/gi, '')
-      .replace(/,?\s*image\s+\S+\.(?:jpe?g|png|webp|tiff?|pdf)/gi, '')
-      .replace(/,?\s*\S+\.(?:jpe?g|png|webp|tiff?|pdf)\b/gi, '')
+      .replace(/\s*\(\s*(?:image\s+)?[^\s,)]*\.(?:jpe?g|png|webp|tiff?|pdf)\s*\)/gi, '')
+      .replace(/,?\s*\bimage\s+[^\s,)]+\.(?:jpe?g|png|webp|tiff?|pdf)\b/gi, '')
+      .replace(/,?\s*[^\s,(/)]+\.(?:jpe?g|png|webp|tiff?|pdf)\b/gi, '')
       .replace(/\*+([^*]+)\*+/g, '$1')
       .replace(/\s*->\s*/g, ' — ')
-      .replace(/\s*[·|,;]+\s*$/g, '')
+      .replace(/\s*[/·|,;]+\s*$/g, '')
       .replace(/\.+$/g, '')
       .trim()
   );
