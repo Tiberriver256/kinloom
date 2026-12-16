@@ -87,6 +87,27 @@ export interface R2ObjectBody extends R2Object {
   text(): Promise<string>;
 }
 
+export interface R2MultipartOptions {
+  httpMetadata?: R2HTTPMetadata | Headers;
+  customMetadata?: Record<string, string>;
+}
+
+export interface R2UploadedPart {
+  partNumber: number;
+  etag: string;
+}
+
+export interface R2MultipartUpload {
+  readonly key: string;
+  readonly uploadId: string;
+  uploadPart(
+    partNumber: number,
+    value: ReadableStream<Uint8Array> | ArrayBuffer | ArrayBufferView | string | Blob
+  ): Promise<R2UploadedPart>;
+  abort(): Promise<void>;
+  complete(uploadedParts: R2UploadedPart[]): Promise<R2Object>;
+}
+
 export interface R2Bucket {
   head(key: string): Promise<R2Object | null>;
   get(key: string, options?: R2GetOptions): Promise<R2ObjectBody | null>;
@@ -96,6 +117,8 @@ export interface R2Bucket {
     options?: R2PutOptions
   ): Promise<R2Object | null>;
   delete(keys: string | string[]): Promise<void>;
+  createMultipartUpload?(key: string, options?: R2MultipartOptions): Promise<R2MultipartUpload>;
+  resumeMultipartUpload?(key: string, uploadId: string): R2MultipartUpload;
 }
 
 export interface Fetcher {

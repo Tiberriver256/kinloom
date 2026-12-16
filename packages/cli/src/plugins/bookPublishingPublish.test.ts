@@ -3,17 +3,35 @@ import fs from 'node:fs';
 import { mkdir, mkdtemp, writeFile } from 'node:fs/promises';
 import os, { tmpdir } from 'node:os';
 import path from 'node:path';
+import { asSha256Hex, parseKinloomConfig } from '@kinloom/core';
 import {
+  BOOK_PUBLISHING_ARTIFACTS_MULTIPART_ABORT_ROUTE,
+  BOOK_PUBLISHING_ARTIFACTS_MULTIPART_COMPLETE_ROUTE,
+  BOOK_PUBLISHING_ARTIFACTS_MULTIPART_PART_ROUTE,
+  BOOK_PUBLISHING_ARTIFACTS_MULTIPART_START_ROUTE,
   BOOK_PUBLISHING_ARTIFACTS_PUBLISH_ROUTE,
+  BOOK_PUBLISHING_ARTIFACTS_UPLOAD_ROUTE,
   BOOK_PUBLISHING_BUILD_CHECK_ROUTE,
   BOOK_PUBLISHING_BUNDLE_ROUTE,
+  BOOK_PUBLISHING_CI_MEDIA_ROUTE,
+  BOOK_PUBLISHING_PREBUILT_DOWNLOAD_ROUTE,
+  createBookPublishingServerPlugin,
+  createInMemoryServerPorts,
+  createKinloomServer,
+  getSessionCookieName,
+  inspectPdfPrepress,
+  signSessionToken,
 } from '@kinloom/server';
 import sharp from 'sharp';
 import { describe, expect, it, vi } from 'vitest';
 import { runCli } from '../cli.js';
 import { EXIT_OK, EXIT_USAGE } from '../errors.js';
 import { createBookPublishingCliPlugin } from './bookPublishing.js';
-import { PRINT_DPI_MAX_EDGE_PX, stageOptimizedPrintMediaBytes } from './bookPublishingPublish.js';
+import {
+  PRINT_DPI_MAX_EDGE_PX,
+  runBookPublishSubcommand,
+  stageOptimizedPrintMediaBytes,
+} from './bookPublishingPublish.js';
 import {
   buildBoundedTypstCommand,
   runTypstAsync,
@@ -196,6 +214,12 @@ describe('kinloom book publish (Unified Single-IR -> Typst + EPUB CI publisher)'
       if (url.endsWith('/media/missing.jpg')) {
         return new Response('Not Found', { status: 404 });
       }
+      if (url.includes(BOOK_PUBLISHING_ARTIFACTS_UPLOAD_ROUTE)) {
+        return new Response(JSON.stringify({ ok: true, r2Key: 'books/test/file', byteLength: 10 }), {
+          status: 201,
+          headers: { 'content-type': 'application/json' },
+        });
+      }
       if (url.endsWith('/artifacts/publish')) {
         publishedBody = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>;
         return new Response(JSON.stringify({ ok: true }), {
@@ -323,6 +347,9 @@ describe('kinloom book publish (Unified Single-IR -> Typst + EPUB CI publisher)'
           { status: 200, headers: { 'content-type': 'application/json' } }
         );
       }
+      if (url.includes(BOOK_PUBLISHING_ARTIFACTS_UPLOAD_ROUTE)) {
+        return new Response('Not Found', { status: 404 });
+      }
       if (url.endsWith(BOOK_PUBLISHING_ARTIFACTS_PUBLISH_ROUTE)) {
         return new Response(JSON.stringify({ ok: true }), {
           status: 201,
@@ -367,6 +394,7 @@ describe('kinloom book publish (Unified Single-IR -> Typst + EPUB CI publisher)'
       `https://archive.example${BOOK_PUBLISHING_BUILD_CHECK_ROUTE}`,
       `https://archive.example${BOOK_PUBLISHING_BUNDLE_ROUTE}`,
       'https://archive.example/api/bundle',
+      `https://archive.example${BOOK_PUBLISHING_ARTIFACTS_UPLOAD_ROUTE}?contentHash=sha256%3Afallback123&filename=book.epub`,
       `https://archive.example${BOOK_PUBLISHING_ARTIFACTS_PUBLISH_ROUTE}`,
     ]);
 
@@ -883,6 +911,12 @@ describe('kinloom book publish (Unified Single-IR -> Typst + EPUB CI publisher)'
       if (url.endsWith('/media/alex-living.png')) {
         return new Response(TINY_PNG_BYTES, { status: 200, headers: { 'content-type': 'image/png' } });
       }
+      if (url.includes(BOOK_PUBLISHING_ARTIFACTS_UPLOAD_ROUTE)) {
+        return new Response(JSON.stringify({ ok: true, r2Key: 'books/priv/file', byteLength: 10 }), {
+          status: 201,
+          headers: { 'content-type': 'application/json' },
+        });
+      }
       if (url.endsWith(BOOK_PUBLISHING_ARTIFACTS_PUBLISH_ROUTE)) {
         publishedBody = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>;
         return new Response(JSON.stringify({ ok: true }), {
@@ -1214,6 +1248,841 @@ describe('kinloom book publish (Unified Single-IR -> Typst + EPUB CI publisher)'
       expect(stagedMeta.width).toBe(PRINT_DPI_MAX_EDGE_PX);
       expect(stagedMeta.height).toBeLessThanOrEqual(PRINT_DPI_MAX_EDGE_PX);
       expect(fs.existsSync(path.join(outDir, 'media', 'seal.svg'))).toBe(true);
+    } finally {
+      fs.rmSync(workDir, { recursive: true, force: true });
+    }
+  });
+
+  it('publishes real embedded images end-to-end against a real private KinloomServer using ci-media, streaming PUT, and chunked multipart upload while excluding living-person photos', async () => {
+    const workDir = await mkdtemp(path.join(tmpdir(), 'kinloom-real-priv-e2e-'));
+    try {
+      const ciToken = 'real-private-ci-publish-token-xyz-987654';
+      const sessionSecret = 'private-e2e-session-secret-at-least-32-chars!!';
+      const siteConfig = parseKinloomConfig({
+        site: {
+          title: 'Jones Private Family Archive',
+          familyName: 'Jones',
+          description: 'Synthetic private archive for E2E book publishing test',
+          gedcomSourceName: 'JONES_PRIVATE_ARCHIVE',
+        },
+        branches: [{ id: 'main', label: 'Main Line' }],
+      });
+      const ports = createInMemoryServerPorts(siteConfig);
+      await ports.repository.upsertUser({
+        email: 'member@example.com',
+        role: 'editor',
+        display_name: 'Family Member',
+        added_by: 'system',
+        added_at: ports.clock.nowIso(),
+        last_login_at: null,
+      });
+
+      const deceasedPortraitJpeg = new Uint8Array(
+        await sharp({
+          create: { width: 240, height: 320, channels: 3, background: { r: 105, g: 82, b: 64 } },
+        })
+          .jpeg({ quality: 90 })
+          .toBuffer()
+      );
+      const deceasedExhibitPng = new Uint8Array(
+        await sharp({
+          create: { width: 300, height: 200, channels: 4, background: { r: 60, g: 90, b: 120, alpha: 1 } },
+        })
+          .png()
+          .toBuffer()
+      );
+      const livingPortraitPng = new Uint8Array(
+        await sharp({
+          create: { width: 200, height: 200, channels: 4, background: { r: 180, g: 40, b: 40, alpha: 1 } },
+        })
+          .png()
+          .toBuffer()
+      );
+
+      const sidneyPerson = {
+        id: 'per_sidney_jones',
+        slug: 'sidney-jones',
+        full_name: 'Sidney Jones',
+        given_name: 'Sidney',
+        surname: 'Jones',
+        alt_names: [],
+        sex: 'M' as const,
+        birth_edtf: '1850-03-14',
+        death_edtf: '1920-11-02',
+        is_living: false,
+        lineage_group: 'main',
+        primary_place_id: null,
+        portrait_url: '/media/sidney-portrait.jpg',
+      };
+      const alexPerson = {
+        id: 'per_alex_jones',
+        slug: 'alex-jones',
+        full_name: 'Alex Jones',
+        given_name: 'Alex',
+        surname: 'Jones',
+        alt_names: [],
+        sex: 'F' as const,
+        birth_edtf: '1985-07-19',
+        death_edtf: '',
+        is_living: true,
+        lineage_group: 'main',
+        primary_place_id: null,
+        portrait_url: '/media/alex-living.png',
+      };
+      await ports.repository.commitAtomicMutations({
+        batch_id: null,
+        author: { author_id: 'seed', author_name: 'Seed', author_type: 'system_seed' },
+        nowIso: ports.clock.nowIso(),
+        operations: [
+          {
+            entity_type: 'person',
+            entity_id: sidneyPerson.id,
+            slug: sidneyPerson.slug,
+            action: 'create',
+            expected_parent_revision_id: null,
+            summary: 'Seed deceased ancestor',
+            has_primary_source: false,
+            before_json: null,
+            after_json: sidneyPerson,
+          },
+          {
+            entity_type: 'person',
+            entity_id: alexPerson.id,
+            slug: alexPerson.slug,
+            action: 'create',
+            expected_parent_revision_id: null,
+            summary: 'Seed living relative',
+            has_primary_source: false,
+            before_json: null,
+            after_json: alexPerson,
+          },
+          {
+            entity_type: 'media',
+            entity_id: 'med_sidney_portrait',
+            action: 'create',
+            expected_parent_revision_id: null,
+            summary: 'Seed deceased portrait',
+            has_primary_source: false,
+            before_json: null,
+            after_json: {
+              id: 'med_sidney_portrait',
+              kind: 'portrait',
+              person_id: sidneyPerson.id,
+              person_ids: [sidneyPerson.id],
+              file: '/media/sidney-portrait.jpg',
+              caption: 'Sidney Jones studio portrait',
+            },
+          },
+          {
+            entity_type: 'media',
+            entity_id: 'med_sidney_exhibit',
+            action: 'create',
+            expected_parent_revision_id: null,
+            summary: 'Seed deceased exhibit',
+            has_primary_source: false,
+            before_json: null,
+            after_json: {
+              id: 'med_sidney_exhibit',
+              kind: 'family_photo',
+              person_id: sidneyPerson.id,
+              person_ids: [sidneyPerson.id],
+              file: '/media/sidney-homestead.png',
+              caption: 'Sidney Jones homestead photograph',
+            },
+          },
+          {
+            entity_type: 'media',
+            entity_id: 'med_alex_living',
+            action: 'create',
+            expected_parent_revision_id: null,
+            summary: 'Seed living portrait',
+            has_primary_source: false,
+            before_json: null,
+            after_json: {
+              id: 'med_alex_living',
+              kind: 'portrait',
+              person_id: alexPerson.id,
+              person_ids: [alexPerson.id],
+              file: '/media/alex-living.png',
+              caption: 'Living person private portrait',
+            },
+          },
+          {
+            entity_type: 'kinship_edge',
+            entity_id: `${sidneyPerson.id}|${alexPerson.id}|parent`,
+            action: 'create',
+            expected_parent_revision_id: null,
+            summary: 'Seed parent-child kinship',
+            has_primary_source: false,
+            before_json: null,
+            after_json: {
+              from: sidneyPerson.id,
+              to: alexPerson.id,
+              relation: 'parent',
+            },
+          },
+        ],
+      });
+
+      await ports.mediaStore.put({
+        key: 'media/sidney-portrait.jpg',
+        body: deceasedPortraitJpeg,
+        contentType: 'image/jpeg',
+        sha256: asSha256Hex('a'.repeat(64)),
+      });
+      await ports.mediaStore.put({
+        key: 'media/sidney-homestead.png',
+        body: deceasedExhibitPng,
+        contentType: 'image/png',
+        sha256: asSha256Hex('b'.repeat(64)),
+      });
+      await ports.mediaStore.put({
+        key: 'media/alex-living.png',
+        body: livingPortraitPng,
+        contentType: 'image/png',
+        sha256: asSha256Hex('c'.repeat(64)),
+      });
+
+      const server = createKinloomServer({
+        siteConfig,
+        mode: 'private',
+        sessionSecret,
+        ports: {
+          ...ports,
+          plugins: [createBookPublishingServerPlugin({ ciPublishToken: ciToken })],
+        },
+      });
+
+      // Verify core /media/* still rejects CI token with 401 on private archive
+      const rawCoreRes = await server.fetch(
+        new Request('https://private.example/media/sidney-portrait.jpg', {
+          headers: { authorization: `Bearer ${ciToken}` },
+        })
+      );
+      expect(rawCoreRes.status).toBe(401);
+
+      // Verify /ci-media fails closed with 404 on living-person portraits (defense in depth)
+      const ciLivingRes = await server.fetch(
+        new Request(`https://private.example${BOOK_PUBLISHING_CI_MEDIA_ROUTE}/media/alex-living.png`, {
+          headers: { authorization: `Bearer ${ciToken}` },
+        })
+      );
+      expect(ciLivingRes.status).toBe(404);
+      expect(ciLivingRes.headers.get('x-kinloom-ci-media')).toBe('1');
+
+      const seenRoutes: string[] = [];
+      const realServerFetch: typeof fetch = async (input, init) => {
+        const req = input instanceof Request ? input : new Request(String(input), init);
+        const parsed = new URL(req.url);
+        seenRoutes.push(`${req.method.toUpperCase()} ${parsed.pathname}`);
+        return server.fetch(req);
+      };
+
+      const typstBin = findTypstBin();
+      const formats = typstBin ? 'portrait-pdf,epub' : 'epub';
+      const outDirSingle = path.join(workDir, 'out-single');
+      const stdoutSingle: string[] = [];
+
+      // Pass A: streaming single-artifact PUT (threshold high)
+      const codeSingle = await runBookPublishSubcommand(
+        [
+          '--site-url',
+          'https://private.example',
+          '--token',
+          ciToken,
+          '--formats',
+          formats,
+          '--out',
+          outDirSingle,
+          ...(typstBin ? ['--typst-bin', typstBin] : []),
+        ],
+        {
+          cwd: workDir,
+          io: { stdout: (line) => stdoutSingle.push(line), stderr: () => {} },
+          fetchImpl: realServerFetch,
+        },
+        {
+          multipartThresholdBytes: 50 * 1024 * 1024,
+        }
+      );
+      expect(codeSingle).toBe(EXIT_OK);
+      expect(stdoutSingle.join('\n')).toContain('[book-publish] Staged 2/2 remote image(s)');
+      expect(seenRoutes.some((r) => r.startsWith(`GET ${BOOK_PUBLISHING_CI_MEDIA_ROUTE}/`))).toBe(true);
+      expect(seenRoutes.some((r) => r === `PUT ${BOOK_PUBLISHING_ARTIFACTS_UPLOAD_ROUTE}`)).toBe(true);
+      // Living person portrait must NEVER be staged on disk
+      expect(fs.existsSync(path.join(outDirSingle, 'media', 'alex-living.png'))).toBe(false);
+      expect(fs.existsSync(path.join(outDirSingle, 'media', 'sidney-portrait.jpg'))).toBe(true);
+
+      // Pass B: force multi-chunk multipart upload (threshold 1024 bytes, chunk 512 bytes -> 3+ chunks!)
+      seenRoutes.length = 0;
+      const outDirMultipart = path.join(workDir, 'out-multipart');
+      const codeMultipart = await runBookPublishSubcommand(
+        [
+          '--site-url',
+          'https://private.example',
+          '--token',
+          ciToken,
+          '--formats',
+          formats,
+          '--out',
+          outDirMultipart,
+          '--force',
+          ...(typstBin ? ['--typst-bin', typstBin] : []),
+        ],
+        {
+          cwd: workDir,
+          io: { stdout: () => {}, stderr: () => {} },
+          fetchImpl: realServerFetch,
+        },
+        {
+          multipartThresholdBytes: 1024,
+          multipartChunkBytes: 512,
+        }
+      );
+      expect(codeMultipart).toBe(EXIT_OK);
+      expect(seenRoutes.some((r) => r === `POST ${BOOK_PUBLISHING_ARTIFACTS_MULTIPART_START_ROUTE}`)).toBe(
+        true
+      );
+      expect(
+        seenRoutes.filter((r) => r === `PUT ${BOOK_PUBLISHING_ARTIFACTS_MULTIPART_PART_ROUTE}`).length
+      ).toBeGreaterThanOrEqual(3);
+      expect(seenRoutes.some((r) => r === `POST ${BOOK_PUBLISHING_ARTIFACTS_MULTIPART_COMPLETE_ROUTE}`)).toBe(
+        true
+      );
+
+      // Authenticated member download of stored PDF and EPUB from real private server
+      const memberToken = await signSessionToken({
+        secret: sessionSecret,
+        clock: ports.clock,
+        ttlSeconds: 3600,
+        payload: {
+          kind: 'user',
+          email: 'member@example.com',
+          role: 'editor',
+          display_name: 'Family Member',
+        },
+      });
+      const memberCookie = `${getSessionCookieName(true)}=${memberToken}`;
+
+      const epubRes = await server.fetch(
+        new Request(`https://private.example${BOOK_PUBLISHING_PREBUILT_DOWNLOAD_ROUTE}/epub-complete`, {
+          headers: { cookie: memberCookie },
+        })
+      );
+      expect(epubRes.status).toBe(200);
+      const downloadedEpub = new Uint8Array(await epubRes.arrayBuffer());
+      const diskEpub = new Uint8Array(fs.readFileSync(path.join(outDirMultipart, 'book.epub')));
+      expect(downloadedEpub).toEqual(diskEpub);
+      // Verify EPUB ZIP contains deceased ancestor's real image entries and ZERO living image!
+      const epubAscii = Buffer.from(downloadedEpub).toString('latin1');
+      expect(epubAscii).toMatch(/OEBPS\/media\/[^/\s]*sidney-portrait\.jpg/);
+      expect(epubAscii).toMatch(/OEBPS\/media\/[^/\s]*sidney-homestead\.png/);
+      expect(epubAscii).not.toContain('alex-living');
+
+      if (typstBin) {
+        const pdfRes = await server.fetch(
+          new Request(
+            `https://private.example${BOOK_PUBLISHING_PREBUILT_DOWNLOAD_ROUTE}/portrait-v1-interior`,
+            { headers: { cookie: memberCookie } }
+          )
+        );
+        expect(pdfRes.status).toBe(200);
+        const downloadedPdf = new Uint8Array(await pdfRes.arrayBuffer());
+        const diskPdf = new Uint8Array(fs.readFileSync(path.join(outDirMultipart, 'book-portrait-v1.pdf')));
+        expect(downloadedPdf).toEqual(diskPdf);
+        const prepress = inspectPdfPrepress(downloadedPdf);
+        expect(prepress.validHeader).toBe(true);
+        expect(prepress.validEof).toBe(true);
+        expect(prepress.embeddedImageCount).toBeGreaterThanOrEqual(1);
+      }
+    } finally {
+      fs.rmSync(workDir, { recursive: true, force: true });
+    }
+  }, 60_000);
+
+  it('fails closed on HTTP 401/403 media auth errors, 0 staged images, >25% missing images, pictureless PDFs, and aborts failed multipart uploads', async () => {
+    const workDir = await mkdtemp(path.join(tmpdir(), 'kinloom-fail-closed-'));
+    try {
+      const makeBundlePayload = (mediaCount: number) => ({
+        edition: 'private',
+        bundle: {
+          schemaVersion: 1,
+          generatedAt: '2026-12-16T12:00:00Z',
+          people: [
+            {
+              id: 'p1',
+              slug: 'sidney-jones',
+              full_name: 'Sidney Jones',
+              given_name: 'Sidney',
+              surname: 'Jones',
+              alt_names: [],
+              sex: 'M',
+              birth_edtf: '1850',
+              death_edtf: '1920',
+              is_living: false,
+              lineage_group: 'main',
+              primary_place_id: null,
+            },
+          ],
+          events: [],
+          places: [],
+          sources: [],
+          media: Array.from({ length: mediaCount }, (_, idx) => ({
+            id: `m_${idx + 1}`,
+            kind: idx === 0 ? 'portrait' : 'photo',
+            person_id: 'p1',
+            person_ids: ['p1'],
+            file: `/media/img-${idx + 1}.png`,
+            caption: `Archive photo ${idx + 1}`,
+          })),
+          narratives: [],
+          kinship: [],
+          residence_spans: [],
+        },
+        siteConfig: {
+          site: {
+            title: 'Jones Archive',
+            familyName: 'Jones',
+            description: 'Synthetic fail-closed test archive',
+            gedcomSourceName: 'JONES_ARCHIVE',
+          },
+          branches: [{ id: 'main', label: 'Main Line' }],
+        },
+      });
+
+      const buildCheckJson = JSON.stringify({
+        needsRebuild: true,
+        reason: 'never_published',
+        edition: 'private',
+        currentContentHash: `sha256:${'a'.repeat(64)}`,
+        publishedContentHash: null,
+        engineVersion: '2.3.2',
+      });
+
+      // 1. HTTP 401 on /ci-media -> aborts immediately with 0 uploads
+      let uploads = 0;
+      const auth401Fetch: typeof fetch = vi.fn(async (input) => {
+        const url = String(input);
+        if (url.endsWith(BOOK_PUBLISHING_BUILD_CHECK_ROUTE)) {
+          return new Response(buildCheckJson, { status: 200 });
+        }
+        if (url.endsWith(BOOK_PUBLISHING_BUNDLE_ROUTE)) {
+          return new Response(JSON.stringify(makeBundlePayload(1)), { status: 200 });
+        }
+        if (url.includes(BOOK_PUBLISHING_CI_MEDIA_ROUTE)) {
+          return new Response('Unauthorized', { status: 401 });
+        }
+        uploads += 1;
+        return new Response('should not upload', { status: 500 });
+      }) as unknown as typeof fetch;
+
+      await expect(
+        runBookPublishSubcommand(
+          ['--site-url', 'https://private.example', '--token', 'tok', '--out', path.join(workDir, 'auth401')],
+          { cwd: workDir, io: { stdout: () => {}, stderr: () => {} }, fetchImpl: auth401Fetch }
+        )
+      ).rejects.toThrow(/Book media download rejected with HTTP 401/);
+      expect(uploads).toBe(0);
+
+      // 2. 0 of N expected archival images staged -> refuses to publish pictureless book
+      const all404Fetch: typeof fetch = vi.fn(async (input) => {
+        const url = String(input);
+        if (url.endsWith(BOOK_PUBLISHING_BUILD_CHECK_ROUTE)) {
+          return new Response(buildCheckJson, { status: 200 });
+        }
+        if (url.endsWith(BOOK_PUBLISHING_BUNDLE_ROUTE)) {
+          return new Response(JSON.stringify(makeBundlePayload(2)), { status: 200 });
+        }
+        if (url.includes(BOOK_PUBLISHING_CI_MEDIA_ROUTE)) {
+          return new Response(JSON.stringify({ error: { code: 'NOT_FOUND', message: 'Not found' } }), {
+            status: 404,
+            headers: { 'x-kinloom-ci-media': '1' },
+          });
+        }
+        uploads += 1;
+        return new Response('should not upload', { status: 500 });
+      }) as unknown as typeof fetch;
+
+      await expect(
+        runBookPublishSubcommand(
+          ['--site-url', 'https://private.example', '--token', 'tok', '--out', path.join(workDir, 'zero')],
+          { cwd: workDir, io: { stdout: () => {}, stderr: () => {} }, fetchImpl: all404Fetch }
+        )
+      ).rejects.toThrow(/Refusing to publish pictureless book: 0 of 2 expected archival images/);
+      expect(uploads).toBe(0);
+
+      // 3. >= 5 expected images with > 25% missing (3 of 6 fail) -> refuses to publish
+      const partialFailFetch: typeof fetch = vi.fn(async (input) => {
+        const url = String(input);
+        if (url.endsWith(BOOK_PUBLISHING_BUILD_CHECK_ROUTE)) {
+          return new Response(buildCheckJson, { status: 200 });
+        }
+        if (url.endsWith(BOOK_PUBLISHING_BUNDLE_ROUTE)) {
+          return new Response(JSON.stringify(makeBundlePayload(6)), { status: 200 });
+        }
+        if (url.includes(BOOK_PUBLISHING_CI_MEDIA_ROUTE)) {
+          if (url.endsWith('img-1.png') || url.endsWith('img-2.png') || url.endsWith('img-3.png')) {
+            return new Response(TINY_PNG_BYTES, { status: 200, headers: { 'content-type': 'image/png' } });
+          }
+          return new Response('Server Error', { status: 503 });
+        }
+        uploads += 1;
+        return new Response('should not upload', { status: 500 });
+      }) as unknown as typeof fetch;
+
+      await expect(
+        runBookPublishSubcommand(
+          ['--site-url', 'https://private.example', '--token', 'tok', '--out', path.join(workDir, 'partial')],
+          { cwd: workDir, io: { stdout: () => {}, stderr: () => {} }, fetchImpl: partialFailFetch }
+        )
+      ).rejects.toThrow(/excessive missing archival images/);
+      expect(uploads).toBe(0);
+
+      // 4. Real-Typst mode compiled PDF image gate: if compiled interior PDF has 0 /Subtype/Image, refuse upload!
+      const fakeTypstScript = path.join(workDir, 'fake-typst.mjs');
+      await writeFile(
+        fakeTypstScript,
+        [
+          '#!/usr/bin/env node',
+          'import fs from "node:fs";',
+          'const args = process.argv.slice(2);',
+          'if (args[0] === "eval") {',
+          '  process.stdout.write(JSON.stringify({ pageMap: [], layoutReport: [], totalPages: 24 }));',
+          '  process.exit(0);',
+          '}',
+          'if (args[0] === "compile") {',
+          '  const outPath = args[args.length - 1];',
+          '  fs.writeFileSync(outPath, "%PDF-1.7\\n1 0 obj << /Type /Page /MediaBox [0 0 612 792] >> endobj\\n%%EOF\\n");',
+          '  process.exit(0);',
+          '}',
+        ].join('\n'),
+        { mode: 0o755 }
+      );
+      const allOkMediaFetch: typeof fetch = vi.fn(async (input) => {
+        const url = String(input);
+        if (url.endsWith(BOOK_PUBLISHING_BUILD_CHECK_ROUTE)) {
+          return new Response(buildCheckJson, { status: 200 });
+        }
+        if (url.endsWith(BOOK_PUBLISHING_BUNDLE_ROUTE)) {
+          return new Response(JSON.stringify(makeBundlePayload(1)), { status: 200 });
+        }
+        if (url.includes(BOOK_PUBLISHING_CI_MEDIA_ROUTE)) {
+          return new Response(TINY_PNG_BYTES, { status: 200, headers: { 'content-type': 'image/png' } });
+        }
+        uploads += 1;
+        return new Response('should not upload', { status: 500 });
+      }) as unknown as typeof fetch;
+
+      await expect(
+        runBookPublishSubcommand(
+          [
+            '--site-url',
+            'https://private.example',
+            '--token',
+            'tok',
+            '--formats',
+            'portrait-pdf',
+            '--typst-bin',
+            fakeTypstScript,
+            '--out',
+            path.join(workDir, 'pdf-gate'),
+          ],
+          { cwd: workDir, io: { stdout: () => {}, stderr: () => {} }, fetchImpl: allOkMediaFetch },
+          { env: { ...process.env, KINLOOM_TYPST_DISABLE_CGROUP: '1' } }
+        )
+      ).rejects.toThrow(/Refusing to publish pictureless interior PDF/);
+      expect(uploads).toBe(0);
+
+      // 5. Failed multipart part upload invokes /artifacts/multipart/abort cleanly
+      let aborted = false;
+      const multipartFailFetch: typeof fetch = vi.fn(async (input) => {
+        const url = String(input);
+        if (url.endsWith(BOOK_PUBLISHING_BUILD_CHECK_ROUTE)) {
+          return new Response(buildCheckJson, { status: 200 });
+        }
+        if (url.endsWith(BOOK_PUBLISHING_BUNDLE_ROUTE)) {
+          return new Response(JSON.stringify(makeBundlePayload(1)), { status: 200 });
+        }
+        if (url.includes(BOOK_PUBLISHING_CI_MEDIA_ROUTE)) {
+          return new Response(TINY_PNG_BYTES, { status: 200, headers: { 'content-type': 'image/png' } });
+        }
+        if (url.endsWith(BOOK_PUBLISHING_ARTIFACTS_MULTIPART_START_ROUTE)) {
+          return new Response(
+            JSON.stringify({ ok: true, uploadId: 'mpu_fail_1', r2Key: 'books/a/book.epub' }),
+            {
+              status: 201,
+            }
+          );
+        }
+        if (url.includes(BOOK_PUBLISHING_ARTIFACTS_MULTIPART_PART_ROUTE)) {
+          if (url.includes('partNumber=1')) {
+            return new Response(JSON.stringify({ ok: true, partNumber: 1, etag: 'etag-1' }), { status: 200 });
+          }
+          return new Response('R2 Part Failure', { status: 502 });
+        }
+        if (url.endsWith(BOOK_PUBLISHING_ARTIFACTS_MULTIPART_ABORT_ROUTE)) {
+          aborted = true;
+          return new Response(JSON.stringify({ ok: true, aborted: true }), { status: 200 });
+        }
+        throw new Error(`Unexpected fetch: ${url}`);
+      }) as unknown as typeof fetch;
+
+      await expect(
+        runBookPublishSubcommand(
+          [
+            '--site-url',
+            'https://private.example',
+            '--token',
+            'tok',
+            '--formats',
+            'epub',
+            '--out',
+            path.join(workDir, 'mp-abort'),
+          ],
+          { cwd: workDir, io: { stdout: () => {}, stderr: () => {} }, fetchImpl: multipartFailFetch },
+          { multipartThresholdBytes: 256, multipartChunkBytes: 256 }
+        )
+      ).rejects.toThrow(/Artifact upload failed with HTTP 502 on multipart part 2/);
+      expect(aborted).toBe(true);
+
+      // 6. Legacy /ci-media 404 without marker falls back to /media/*; fallback 401 still aborts immediately!
+      const fallback401Fetch: typeof fetch = vi.fn(async (input) => {
+        const url = String(input);
+        if (url.endsWith(BOOK_PUBLISHING_BUILD_CHECK_ROUTE)) {
+          return new Response(buildCheckJson, { status: 200 });
+        }
+        if (url.endsWith(BOOK_PUBLISHING_BUNDLE_ROUTE)) {
+          return new Response(JSON.stringify(makeBundlePayload(1)), { status: 200 });
+        }
+        if (url.includes(BOOK_PUBLISHING_CI_MEDIA_ROUTE)) {
+          return new Response('Route not found', { status: 404 });
+        }
+        if (url.endsWith('/media/img-1.png')) {
+          return new Response('Unauthorized', { status: 401 });
+        }
+        throw new Error(`Unexpected fetch: ${url}`);
+      }) as unknown as typeof fetch;
+
+      await expect(
+        runBookPublishSubcommand(
+          ['--site-url', 'https://private.example', '--token', 'tok', '--out', path.join(workDir, 'fb401')],
+          { cwd: workDir, io: { stdout: () => {}, stderr: () => {} }, fetchImpl: fallback401Fetch }
+        )
+      ).rejects.toThrow(/Book media download rejected with HTTP 401/);
+
+      // 7. Single retry recovers from transient 503 and network error on /ci-media, and multipart start/complete errors surface cleanly
+      let mediaAttempts = 0;
+      const retryFetch: typeof fetch = vi.fn(async (input) => {
+        const url = String(input);
+        if (url.endsWith(BOOK_PUBLISHING_BUILD_CHECK_ROUTE)) {
+          return new Response(buildCheckJson, { status: 200 });
+        }
+        if (url.endsWith(BOOK_PUBLISHING_BUNDLE_ROUTE)) {
+          return new Response(JSON.stringify(makeBundlePayload(1)), { status: 200 });
+        }
+        if (url.includes(BOOK_PUBLISHING_CI_MEDIA_ROUTE)) {
+          mediaAttempts += 1;
+          if (mediaAttempts === 1) {
+            return new Response('Transient 503', { status: 503 });
+          }
+          return new Response(TINY_PNG_BYTES, { status: 200, headers: { 'content-type': 'image/png' } });
+        }
+        if (url.endsWith(BOOK_PUBLISHING_ARTIFACTS_MULTIPART_START_ROUTE)) {
+          return new Response('Multipart Start Down', { status: 500 });
+        }
+        throw new Error(`Unexpected fetch: ${url}`);
+      }) as unknown as typeof fetch;
+
+      await expect(
+        runBookPublishSubcommand(
+          [
+            '--site-url',
+            'https://private.example',
+            '--token',
+            'tok',
+            '--formats',
+            'epub',
+            '--out',
+            path.join(workDir, 'retry-start-fail'),
+          ],
+          { cwd: workDir, io: { stdout: () => {}, stderr: () => {} }, fetchImpl: retryFetch },
+          { multipartThresholdBytes: 128, multipartChunkBytes: 128 }
+        )
+      ).rejects.toThrow(/starting multipart upload/);
+      expect(mediaAttempts).toBe(2);
+
+      // 8. Multipart missing uploadId, missing etag, and complete error branches
+      const badCompleteFetch: typeof fetch = vi.fn(async (input) => {
+        const url = String(input);
+        if (url.endsWith(BOOK_PUBLISHING_BUILD_CHECK_ROUTE)) {
+          return new Response(buildCheckJson, { status: 200 });
+        }
+        if (url.endsWith(BOOK_PUBLISHING_BUNDLE_ROUTE)) {
+          return new Response(JSON.stringify(makeBundlePayload(1)), { status: 200 });
+        }
+        if (url.includes(BOOK_PUBLISHING_CI_MEDIA_ROUTE)) {
+          return new Response(TINY_PNG_BYTES, { status: 200, headers: { 'content-type': 'image/png' } });
+        }
+        if (url.endsWith(BOOK_PUBLISHING_ARTIFACTS_MULTIPART_START_ROUTE)) {
+          return new Response(JSON.stringify({ ok: true, uploadId: 'mpu_c1' }), { status: 201 });
+        }
+        if (url.includes(BOOK_PUBLISHING_ARTIFACTS_MULTIPART_PART_ROUTE)) {
+          return new Response(JSON.stringify({ ok: true, partNumber: 1, etag: 'etag-1' }), { status: 200 });
+        }
+        if (url.endsWith(BOOK_PUBLISHING_ARTIFACTS_MULTIPART_COMPLETE_ROUTE)) {
+          return new Response('Complete failed', { status: 500 });
+        }
+        if (url.endsWith(BOOK_PUBLISHING_ARTIFACTS_MULTIPART_ABORT_ROUTE)) {
+          return new Response(JSON.stringify({ ok: true }), { status: 200 });
+        }
+        throw new Error(`Unexpected fetch: ${url}`);
+      }) as unknown as typeof fetch;
+
+      await expect(
+        runBookPublishSubcommand(
+          [
+            '--site-url',
+            'https://private.example',
+            '--token',
+            'tok',
+            '--formats',
+            'epub',
+            '--out',
+            path.join(workDir, 'mp-complete-fail'),
+          ],
+          { cwd: workDir, io: { stdout: () => {}, stderr: () => {} }, fetchImpl: badCompleteFetch },
+          { multipartThresholdBytes: 128, multipartChunkBytes: 1_000_000 }
+        )
+      ).rejects.toThrow(/completing multipart upload/);
+
+      // 9. Network error on media fetch + legacy 404 fallback on /media/* returning 200
+      let netErrAttempt = 0;
+      const netErrAndFallbackFetch: typeof fetch = vi.fn(async (input) => {
+        const url = String(input);
+        if (url.endsWith(BOOK_PUBLISHING_BUILD_CHECK_ROUTE)) {
+          return new Response(buildCheckJson, { status: 200 });
+        }
+        if (url.endsWith(BOOK_PUBLISHING_BUNDLE_ROUTE)) {
+          return new Response(JSON.stringify(makeBundlePayload(2)), { status: 200 });
+        }
+        if (url.includes(BOOK_PUBLISHING_CI_MEDIA_ROUTE) && url.endsWith('img-1.png')) {
+          return new Response('Not found', { status: 404 });
+        }
+        if (url.endsWith('/media/img-1.png')) {
+          return new Response(TINY_PNG_BYTES, { status: 200, headers: { 'content-type': 'image/png' } });
+        }
+        if (url.includes(BOOK_PUBLISHING_CI_MEDIA_ROUTE) && url.endsWith('img-2.png')) {
+          netErrAttempt += 1;
+          throw new Error('ECONNRESET');
+        }
+        if (url.includes(BOOK_PUBLISHING_ARTIFACTS_UPLOAD_ROUTE)) {
+          return new Response(JSON.stringify({ ok: true }), { status: 201 });
+        }
+        if (url.endsWith(BOOK_PUBLISHING_ARTIFACTS_PUBLISH_ROUTE)) {
+          return new Response(JSON.stringify({ ok: true }), { status: 201 });
+        }
+        throw new Error(`Unexpected fetch: ${url}`);
+      }) as unknown as typeof fetch;
+
+      const recoveredCode = await runBookPublishSubcommand(
+        [
+          '--site-url',
+          'https://private.example',
+          '--token',
+          'tok',
+          '--formats',
+          'epub',
+          '--out',
+          path.join(workDir, 'fallback-ok'),
+          '--json',
+        ],
+        { cwd: workDir, io: { stdout: () => {}, stderr: () => {} }, fetchImpl: netErrAndFallbackFetch }
+      );
+      expect(recoveredCode).toBe(EXIT_OK);
+      expect(netErrAttempt).toBe(2);
+
+      // 10. Multipart missing uploadId / missing etag errors, empty 0-byte image skip, and downscaled remote image counter
+      const bigJpg = new Uint8Array(
+        await sharp({
+          create: { width: 1800, height: 1200, channels: 3, background: { r: 90, g: 80, b: 70 } },
+        })
+          .jpeg({ quality: 88 })
+          .toBuffer()
+      );
+      const missingUploadIdFetch: typeof fetch = vi.fn(async (input) => {
+        const url = String(input);
+        if (url.endsWith(BOOK_PUBLISHING_BUILD_CHECK_ROUTE))
+          return new Response(buildCheckJson, { status: 200 });
+        if (url.endsWith(BOOK_PUBLISHING_BUNDLE_ROUTE)) {
+          return new Response(JSON.stringify(makeBundlePayload(2)), { status: 200 });
+        }
+        if (url.includes(BOOK_PUBLISHING_CI_MEDIA_ROUTE) && url.endsWith('img-1.png')) {
+          return new Response(bigJpg, { status: 200, headers: { 'content-type': 'image/jpeg' } });
+        }
+        if (url.includes(BOOK_PUBLISHING_CI_MEDIA_ROUTE) && url.endsWith('img-2.png')) {
+          return new Response(new Uint8Array(0), { status: 200, headers: { 'content-type': 'image/png' } });
+        }
+        if (url.endsWith(BOOK_PUBLISHING_ARTIFACTS_MULTIPART_START_ROUTE)) {
+          return new Response(JSON.stringify({ ok: true }), { status: 201 });
+        }
+        throw new Error(`Unexpected fetch: ${url}`);
+      }) as unknown as typeof fetch;
+
+      await expect(
+        runBookPublishSubcommand(
+          [
+            '--site-url',
+            'https://private.example',
+            '--token',
+            'tok',
+            '--formats',
+            'epub',
+            '--out',
+            path.join(workDir, 'mp-nouid'),
+          ],
+          { cwd: workDir, io: { stdout: () => {}, stderr: () => {} }, fetchImpl: missingUploadIdFetch },
+          { multipartThresholdBytes: 128, multipartChunkBytes: 128 }
+        )
+      ).rejects.toThrow(/did not return a valid uploadId/);
+
+      const missingEtagFetch: typeof fetch = vi.fn(async (input) => {
+        const url = String(input);
+        if (url.endsWith(BOOK_PUBLISHING_BUILD_CHECK_ROUTE))
+          return new Response(buildCheckJson, { status: 200 });
+        if (url.endsWith(BOOK_PUBLISHING_BUNDLE_ROUTE)) {
+          return new Response(JSON.stringify(makeBundlePayload(1)), { status: 200 });
+        }
+        if (url.includes(BOOK_PUBLISHING_CI_MEDIA_ROUTE)) {
+          return new Response(TINY_PNG_BYTES, { status: 200, headers: { 'content-type': 'image/png' } });
+        }
+        if (url.endsWith(BOOK_PUBLISHING_ARTIFACTS_MULTIPART_START_ROUTE)) {
+          return new Response(JSON.stringify({ ok: true, uploadId: 'mpu_no_etag' }), { status: 201 });
+        }
+        if (url.includes(BOOK_PUBLISHING_ARTIFACTS_MULTIPART_PART_ROUTE)) {
+          return new Response(JSON.stringify({ ok: true, partNumber: 1 }), { status: 200 });
+        }
+        if (url.endsWith(BOOK_PUBLISHING_ARTIFACTS_MULTIPART_ABORT_ROUTE)) {
+          return new Response(JSON.stringify({ ok: true }), { status: 200 });
+        }
+        throw new Error(`Unexpected fetch: ${url}`);
+      }) as unknown as typeof fetch;
+
+      await expect(
+        runBookPublishSubcommand(
+          [
+            '--site-url',
+            'https://private.example',
+            '--token',
+            'tok',
+            '--formats',
+            'epub',
+            '--out',
+            path.join(workDir, 'mp-noetag'),
+          ],
+          { cwd: workDir, io: { stdout: () => {}, stderr: () => {} }, fetchImpl: missingEtagFetch },
+          { multipartThresholdBytes: 128, multipartChunkBytes: 1_000_000 }
+        )
+      ).rejects.toThrow(/did not return an etag/);
     } finally {
       fs.rmSync(workDir, { recursive: true, force: true });
     }

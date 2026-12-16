@@ -1349,6 +1349,7 @@ export interface InspectedPdfPrepress {
   readonly validEof: boolean;
   readonly byteLength: number;
   readonly pageCount: number;
+  readonly embeddedImageCount: number;
   readonly mediaBoxPt: PdfBoxPt | null;
   readonly bleedBoxPt: PdfBoxPt | null;
   readonly trimBoxPt: PdfBoxPt | null;
@@ -1397,12 +1398,15 @@ export function inspectPdfPrepress(bytes: Uint8Array): InspectedPdfPrepress {
   }
   const pageMatches = raw.match(/\/Type\s*\/Page\b(?!s)/g);
   const pageCount = seenPageObjIds.size > 0 ? seenPageObjIds.size : pageMatches ? pageMatches.length : 0;
+  const embeddedImageMatches = raw.match(/\/Subtype\s*\/Image\b/g);
+  const embeddedImageCount = embeddedImageMatches ? embeddedImageMatches.length : 0;
 
   return {
     validHeader,
     validEof,
     byteLength: bytes.byteLength,
     pageCount,
+    embeddedImageCount,
     mediaBoxPt: parseLastPdfBox(raw, 'MediaBox'),
     bleedBoxPt: parseLastPdfBox(raw, 'BleedBox'),
     trimBoxPt: parseLastPdfBox(raw, 'TrimBox'),

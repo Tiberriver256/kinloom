@@ -309,17 +309,46 @@ export interface StoredMediaObject {
   range?: { start: number; end: number; total: number };
 }
 
+export interface MediaMultipartUploadHandle {
+  readonly uploadId: string;
+  readonly key: string;
+}
+
+export interface MediaMultipartUploadedPart {
+  readonly partNumber: number;
+  readonly etag: string;
+}
+
 export interface MediaStore {
   readonly adapterKind?: string;
   head(key: string): Promise<{ exists: boolean; sizeBytes?: number; contentType?: string }>;
   put(params: {
     key: string;
-    body: ArrayBuffer | ReadableStream<Uint8Array>;
+    body: ArrayBuffer | Uint8Array | ReadableStream<Uint8Array>;
     contentType: string;
-    sha256: Sha256Hex;
+    sha256?: Sha256Hex | undefined;
   }): Promise<void>;
   get(key: string, options?: { range?: MediaByteRange }): Promise<StoredMediaObject | null>;
   delete?(key: string): Promise<void>;
+  createMultipartUpload?(
+    key: string,
+    options?: {
+      readonly contentType?: string | undefined;
+      readonly sha256?: Sha256Hex | undefined;
+    }
+  ): Promise<MediaMultipartUploadHandle>;
+  uploadMultipartPart?(
+    key: string,
+    uploadId: string,
+    partNumber: number,
+    body: Uint8Array | ReadableStream<Uint8Array>
+  ): Promise<MediaMultipartUploadedPart>;
+  completeMultipartUpload?(
+    key: string,
+    uploadId: string,
+    parts: readonly MediaMultipartUploadedPart[]
+  ): Promise<void>;
+  abortMultipartUpload?(key: string, uploadId: string): Promise<void>;
 }
 
 export interface AssetHandler {

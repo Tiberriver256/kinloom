@@ -1,11 +1,13 @@
 import {
   asSha256Hex,
   type MediaByteRange,
+  type MediaMultipartUploadedPart,
+  type MediaMultipartUploadHandle,
   type MediaStore,
   type Sha256Hex,
   type StoredMediaObject,
 } from '@kinloom/core';
-import type { R2Bucket, R2ObjectBody } from '../types.js';
+import type { R2Bucket, R2MultipartOptions, R2ObjectBody } from '../types.js';
 
 const KEY_SHA256_PATTERN = /(?:^|\/)([0-9a-f]{64})\.[a-z0-9]+$/i;
 
@@ -22,7 +24,8 @@ function resolveSha256(key: string, obj: R2ObjectBody): Sha256Hex | undefined {
 }
 
 /**
- * Cloudflare R2 implementation of content-addressed MediaStore with native HTTP 206 byte ranges.
+ * Cloudflare R2 implementation of content-addressed MediaStore with native HTTP 206 byte ranges
+ * and streaming multipart uploads.
  */
 export class R2MediaStore implements MediaStore {
   readonly adapterKind = 'r2';
@@ -46,17 +49,15 @@ export class R2MediaStore implements MediaStore {
 
   async put(params: {
     key: string;
-    body: ArrayBuffer | ReadableStream<Uint8Array>;
+    body: ArrayBuffer | Uint8Array | ReadableStream<Uint8Array>;
     contentType: string;
-    sha256: Sha256Hex;
+    sha256?: Sha256Hex | undefined;
   }): Promise<void> {
     await this.bucket.put(params.key, params.body, {
       httpMetadata: {
         contentType: params.contentType,
       },
-      customMetadata: {
-        sha256: params.sha256,
-      },
+      ...(params.sha256 !== undefined ? { customMetadata: { sha256: params.sha256 } } : {}),
     });
   }
 
@@ -112,5 +113,60 @@ export class R2MediaStore implements MediaStore {
 
   async delete(key: string): Promise<void> {
     await this.bucket.delete(key);
+  }
+
+  async createMultipartUpload(
+    key: string,
+    options?: {
+      readonly contentType?: string | undefined;
+      readonly sha256?: Sha256Hex | undefined;
+    }
+  ): Promise<MediaMultipartUploadHandle> {
+    if (typeof this.bucket.createMultipartUpload !== 'function') {
+      throw new Error('R2 bucket binding does not support multipart uploads.');
+    }
+    const r2Opts: R2MultipartOptions = {};
+    if (options?.contentType !== undefined) {
+      r2Opts.httpMetadata = { contentType: options.contentType };
+    }
+    if (options?.sha256 !== undefined) {
+      r2Opts.customMetadata = { sha256: options.sha256 };
+    }
+    const upload = await this.bucket.createMultipartUpload(key, r2Opts);
+    return { uploadId: upload.uploadId, key: upload.key };
+  }
+
+  async uploadMultipartPart(
+    key: string,
+    uploadId: string,
+    partNumber: number,
+    body: Uint8Array | ReadableStream<Uint8Array>
+  ): Promise<MediaMultipartUploadedPart> {
+    if (typeof this.bucket.resumeMultipartUpload !== 'function') {
+      throw new Error('R2 bucket binding does not support multipart uploads.');
+    }
+    const upload = this.bucket.resumeMultipartUpload(key, uploadId);
+    const uploaded = await upload.uploadPart(partNumber, body);
+    return { partNumber: uploaded.partNumber, etag: uploaded.etag };
+  }
+
+  async completeMultipartUpload(
+    key: string,
+    uploadId: string,
+    parts: readonly MediaMultipartUploadedPart[]
+  ): Promise<void> {
+    if (typeof this.bucket.resumeMultipartUpload !== 'function') {
+      throw new Error('R2 bucket binding does not support multipart uploads.');
+    }
+    const upload = this.bucket.resumeMultipartUpload(key, uploadId);
+    await upload.complete(parts.map((part) => ({ partNumber: part.partNumber, etag: part.etag })));
+  }
+
+  async abortMultipartUpload(key: string, uploadId: string): Promise<void> {
+    if (typeof this.bucket.resumeMultipartUpload !== 'function') {
+      throw new Error('R2 bucket binding does not support multipart uploads.');
+    }
+    const upload = this.bucket.resumeMultipartUpload(key, uploadId);
+    await upload.abort();
   }
 }

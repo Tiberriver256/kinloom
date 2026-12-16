@@ -1,17 +1,28 @@
+import { createHash } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, open as openFile, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import zlib from 'node:zlib';
 import {
   type ArchiveBundle,
+  type BookIntermediateRepresentation,
+  type BookIrFrontispiece,
+  type BookIrGazetteerEntry,
+  type BookIrVolume,
   compileArchive,
   type KinloomSiteConfig,
   parseKinloomConfig,
 } from '@kinloom/core';
 import {
+  BOOK_PUBLISHING_ARTIFACTS_MULTIPART_ABORT_ROUTE,
+  BOOK_PUBLISHING_ARTIFACTS_MULTIPART_COMPLETE_ROUTE,
+  BOOK_PUBLISHING_ARTIFACTS_MULTIPART_PART_ROUTE,
+  BOOK_PUBLISHING_ARTIFACTS_MULTIPART_START_ROUTE,
   BOOK_PUBLISHING_ARTIFACTS_PUBLISH_ROUTE,
+  BOOK_PUBLISHING_ARTIFACTS_UPLOAD_ROUTE,
   BOOK_PUBLISHING_BUILD_CHECK_ROUTE,
   BOOK_PUBLISHING_BUNDLE_ROUTE,
+  BOOK_PUBLISHING_CI_MEDIA_ROUTE,
   BOOK_TRIM_PRESETS,
   compileBookIr,
   computeContinuationTailAdjustments,
@@ -200,11 +211,22 @@ export async function stageOptimizedPrintMediaBytes(
   }
 }
 
+export const BOOK_ARTIFACT_MULTIPART_THRESHOLD_BYTES = 25 * 1024 * 1024;
+export const BOOK_ARTIFACT_MULTIPART_CHUNK_BYTES = 20 * 1024 * 1024;
+export const BOOK_ARTIFACT_LEGACY_INLINE_MAX_BYTES = 10 * 1024 * 1024;
+export const DEFAULT_MEDIA_FETCH_CONCURRENCY = 8;
+
+const DOWNLOADABLE_IMAGE_EXTS = new Set(['.jpg', '.jpeg', '.png', '.gif', '.webp', '.svg']);
+const RASTER_IMAGE_EXTS = new Set(['.jpg', '.jpeg', '.png', '.gif', '.webp']);
+
 export interface RunBookPublishOptions {
   readonly env?: Readonly<Record<string, string | undefined>> | undefined;
   readonly nowIso?: (() => string) | undefined;
   readonly typstCompile?: TypstCompileFn | undefined;
   readonly typstIntrospect?: TypstIntrospectFn | undefined;
+  readonly multipartThresholdBytes?: number | undefined;
+  readonly multipartChunkBytes?: number | undefined;
+  readonly mediaFetchConcurrency?: number | undefined;
 }
 
 interface BuildCheckResponse {
@@ -216,7 +238,7 @@ interface BuildCheckResponse {
   readonly edition?: 'public' | 'private' | undefined;
 }
 
-interface PublishArtifactUploadItem {
+interface CompiledArtifactDescriptor {
   readonly artifactId: string;
   readonly format: 'portrait-pdf' | 'landscape-pdf' | 'epub';
   readonly kind: 'interior' | 'cover' | 'epub';
@@ -224,9 +246,381 @@ interface PublishArtifactUploadItem {
   readonly totalVolumes: number;
   readonly volumeTitle: string;
   readonly filename: string;
-  readonly contentType: string;
-  readonly pageCount?: number;
-  readonly contentBase64: string;
+  readonly contentType: 'application/pdf' | 'application/epub+zip';
+  readonly pageCount?: number | undefined;
+  readonly filePath: string;
+  readonly byteLength: number;
+  readonly sha256Hex: string;
+}
+
+interface RemoteMediaStageSummary {
+  readonly total: number;
+  readonly staged: number;
+  readonly downscaled: number;
+  readonly skippedOrFailed: number;
+  readonly ciMedia404Refs: ReadonlySet<string>;
+}
+
+function sha256HexOfBytes(bytes: Uint8Array): string {
+  return createHash('sha256').update(bytes).digest('hex');
+}
+
+function stripQueryAndHash(fileRef: string): string {
+  const qIdx = fileRef.indexOf('?');
+  const hIdx = fileRef.indexOf('#');
+  let end = fileRef.length;
+  if (qIdx >= 0 && qIdx < end) end = qIdx;
+  if (hIdx >= 0 && hIdx < end) end = hIdx;
+  return fileRef.slice(0, end);
+}
+
+function isSafeDownloadableImageRef(fileRef: string | undefined | null): fileRef is string {
+  const trimmed = fileRef?.trim();
+  if (!trimmed?.startsWith('/')) return false;
+  const clean = stripQueryAndHash(trimmed);
+  if (clean.includes('..') || clean.includes('\\')) return false;
+  return DOWNLOADABLE_IMAGE_EXTS.has(path.extname(clean).toLowerCase());
+}
+
+function isRasterImageRef(fileRef: string): boolean {
+  return RASTER_IMAGE_EXTS.has(path.extname(stripQueryAndHash(fileRef)).toLowerCase());
+}
+
+function collectDownloadableImageRefs(bundle: ArchiveBundle): readonly string[] {
+  const seen = new Set<string>();
+  for (const item of bundle.media ?? []) {
+    if (isSafeDownloadableImageRef(item.file)) {
+      seen.add(item.file.trim());
+    }
+  }
+  for (const person of bundle.people) {
+    const portraitRef = (person as { readonly portrait_url?: string | null | undefined }).portrait_url;
+    if (isSafeDownloadableImageRef(portraitRef)) {
+      seen.add(portraitRef.trim());
+    }
+  }
+  return [...seen];
+}
+
+function collectBundleLivingMediaRefs(bundle: ArchiveBundle): ReadonlySet<string> {
+  const livingIds = new Set<string>();
+  const refs = new Set<string>();
+  for (const person of bundle.people) {
+    if (!person.is_living) continue;
+    livingIds.add(person.id);
+    const portraitRef = (person as { readonly portrait_url?: string | null | undefined }).portrait_url;
+    if (isSafeDownloadableImageRef(portraitRef)) {
+      refs.add(portraitRef.trim());
+    }
+  }
+  if (livingIds.size === 0) {
+    return refs;
+  }
+  for (const item of bundle.media ?? []) {
+    if (!isSafeDownloadableImageRef(item.file)) continue;
+    const itemPersonIds = [
+      ...(item.person_id ? [item.person_id] : []),
+      ...((item as { readonly person_ids?: readonly string[] | undefined }).person_ids ?? []),
+    ];
+    if (itemPersonIds.some((id) => livingIds.has(id))) {
+      refs.add(item.file.trim());
+    }
+  }
+  return refs;
+}
+
+function collectVolumeReferencedImages(
+  vol: BookIrVolume,
+  gazetteer: readonly BookIrGazetteerEntry[],
+  isFirstVolume: boolean,
+  rootFrontispiece?: BookIrFrontispiece
+): ReadonlySet<string> {
+  const refs = new Set<string>();
+  const add = (fileRef: string | undefined | null): void => {
+    if (isSafeDownloadableImageRef(fileRef)) {
+      refs.add(fileRef.trim());
+    }
+  };
+  if (isFirstVolume) {
+    add(rootFrontispiece?.file);
+  }
+  add(vol.frontispiece?.file);
+  for (const plate of vol.photoPlates) add(plate.file);
+  for (const card of vol.galleryPlates ?? []) add(card.file);
+  for (const ch of vol.chapters) {
+    for (const person of ch.people) {
+      add(person.portraitFile);
+      for (const ex of person.inlineExhibits ?? []) add(ex.file);
+      for (const card of person.personExhibitionPlates ?? []) add(card.file);
+    }
+  }
+  for (const place of gazetteer) {
+    add(place.thumbnailFile);
+  }
+  return refs;
+}
+
+function collectBookIrReferencedImages(ir: BookIntermediateRepresentation): ReadonlySet<string> {
+  const refs = new Set<string>();
+  ir.volumes.forEach((vol, idx) => {
+    for (const ref of collectVolumeReferencedImages(vol, ir.gazetteer, idx === 0, ir.frontispiece)) {
+      refs.add(ref);
+    }
+  });
+  return refs;
+}
+
+async function runWithConcurrency<T>(
+  items: readonly T[],
+  limit: number,
+  worker: (item: T) => Promise<void>
+): Promise<void> {
+  if (items.length === 0) return;
+  let nextIndex = 0;
+  const workerCount = Math.max(1, Math.min(limit, items.length));
+  await Promise.all(
+    Array.from({ length: workerCount }, async () => {
+      while (nextIndex < items.length) {
+        const idx = nextIndex;
+        nextIndex += 1;
+        const item = items[idx];
+        if (item !== undefined) {
+          await worker(item);
+        }
+      }
+    })
+  );
+}
+
+async function fetchWithSingleRetry(
+  url: string,
+  init: RequestInit,
+  fetchImpl: typeof fetch
+): Promise<{ readonly response?: Response; readonly error?: unknown }> {
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    try {
+      const response = await fetchImpl(url, init);
+      if (response.status >= 500 && attempt === 0) {
+        await response.body?.cancel().catch(() => undefined);
+        continue;
+      }
+      return { response };
+    } catch (error) {
+      if (attempt === 0) {
+        continue;
+      }
+      return { error };
+    }
+  }
+  return { error: new Error(`Failed to fetch ${url}`) };
+}
+
+async function stageRemoteArchiveMedia(params: {
+  readonly siteUrl: string;
+  readonly token: string;
+  readonly bundle: ArchiveBundle;
+  readonly mediaRootDir: string;
+  readonly fetchImpl: typeof fetch;
+  readonly concurrency: number;
+}): Promise<RemoteMediaStageSummary> {
+  const uniqueRefs = collectDownloadableImageRefs(params.bundle);
+  let staged = 0;
+  let downscaled = 0;
+  let skippedOrFailed = 0;
+  const ciMedia404Refs = new Set<string>();
+  let authAbortError: CliValidationError | null = null;
+
+  await runWithConcurrency(uniqueRefs, params.concurrency, async (fileRef) => {
+    if (authAbortError !== null) return;
+    const cleanRef = stripQueryAndHash(fileRef);
+    const safeRel = cleanRef.replace(/^\/+/, '');
+    const ext = path.extname(safeRel).toLowerCase();
+    const encodedKey = safeRel
+      .split('/')
+      .map((seg) => encodeURIComponent(seg))
+      .join('/');
+    const ciMediaUrl = `${params.siteUrl}${BOOK_PUBLISHING_CI_MEDIA_ROUTE}/${encodedKey}`;
+    const headers = { authorization: `Bearer ${params.token}` };
+
+    const primary = await fetchWithSingleRetry(ciMediaUrl, { method: 'GET', headers }, params.fetchImpl);
+    let activeRes = primary.response;
+
+    if (activeRes && (activeRes.status === 401 || activeRes.status === 403)) {
+      await activeRes.body?.cancel().catch(() => undefined);
+      authAbortError ??= new CliValidationError(
+        `Book media download rejected with HTTP ${activeRes.status} for '${fileRef}' via ${BOOK_PUBLISHING_CI_MEDIA_ROUTE}. Verify KINLOOM_BOOK_CI_TOKEN and server configuration.`
+      );
+      return;
+    }
+
+    if (activeRes && activeRes.status === 404) {
+      const handledByCiRoute = activeRes.headers.get('x-kinloom-ci-media') === '1';
+      await activeRes.body?.cancel().catch(() => undefined);
+      if (handledByCiRoute) {
+        ciMedia404Refs.add(fileRef);
+        skippedOrFailed += 1;
+        return;
+      }
+      // Fallback for older public servers that do not expose BOOK_PUBLISHING_CI_MEDIA_ROUTE.
+      const fallback = await fetchWithSingleRetry(
+        `${params.siteUrl}${fileRef}`,
+        { method: 'GET', headers },
+        params.fetchImpl
+      );
+      activeRes = fallback.response;
+      if (activeRes && (activeRes.status === 401 || activeRes.status === 403)) {
+        await activeRes.body?.cancel().catch(() => undefined);
+        authAbortError ??= new CliValidationError(
+          `Book media download rejected with HTTP ${activeRes.status} for '${fileRef}'. Private archives require server support for ${BOOK_PUBLISHING_CI_MEDIA_ROUTE}.`
+        );
+        return;
+      }
+    }
+
+    if (!activeRes || !activeRes.ok) {
+      await activeRes?.body?.cancel().catch(() => undefined);
+      skippedOrFailed += 1;
+      return;
+    }
+
+    const rawBytes = new Uint8Array(await activeRes.arrayBuffer());
+    if (rawBytes.byteLength === 0) {
+      skippedOrFailed += 1;
+      return;
+    }
+    const optimized = await stageOptimizedPrintMediaBytes(rawBytes, ext);
+    const dest = path.join(params.mediaRootDir, safeRel);
+    await mkdir(path.dirname(dest), { recursive: true });
+    await writeFile(dest, optimized.bytes);
+    staged += 1;
+    if (optimized.downscaled) {
+      downscaled += 1;
+    }
+  });
+
+  if (authAbortError !== null) {
+    throw authAbortError;
+  }
+
+  return {
+    total: uniqueRefs.length,
+    staged,
+    downscaled,
+    skippedOrFailed,
+    ciMedia404Refs,
+  };
+}
+
+async function uploadArtifactMultipart(params: {
+  readonly siteUrl: string;
+  readonly token: string;
+  readonly contentHash: string;
+  readonly artifact: CompiledArtifactDescriptor;
+  readonly chunkBytes: number;
+  readonly fetchImpl: typeof fetch;
+}): Promise<void> {
+  const { siteUrl, token, contentHash, artifact, chunkBytes, fetchImpl } = params;
+  const startRes = await fetchImpl(`${siteUrl}${BOOK_PUBLISHING_ARTIFACTS_MULTIPART_START_ROUTE}`, {
+    method: 'POST',
+    headers: {
+      authorization: `Bearer ${token}`,
+      'content-type': 'application/json',
+    },
+    body: JSON.stringify({
+      contentHash,
+      filename: artifact.filename,
+      contentType: artifact.contentType,
+      sha256: `sha256:${artifact.sha256Hex}`,
+    }),
+  });
+  if (!startRes.ok) {
+    throw new CliValidationError(
+      `Artifact upload failed with HTTP ${startRes.status} starting multipart upload for '${artifact.filename}': ${await startRes.text()}`
+    );
+  }
+  const startJson = (await startRes.json()) as { readonly uploadId?: unknown };
+  const uploadId = typeof startJson.uploadId === 'string' ? startJson.uploadId.trim() : '';
+  if (!uploadId) {
+    throw new CliValidationError(
+      `Multipart start for '${artifact.filename}' did not return a valid uploadId.`
+    );
+  }
+
+  const uploadedParts: Array<{ readonly partNumber: number; readonly etag: string }> = [];
+  const handle = await openFile(artifact.filePath, 'r');
+  try {
+    let offset = 0;
+    let partNumber = 1;
+    while (offset < artifact.byteLength) {
+      const length = Math.min(chunkBytes, artifact.byteLength - offset);
+      const buf = Buffer.allocUnsafe(length);
+      const { bytesRead } = await handle.read(buf, 0, length, offset);
+      if (bytesRead <= 0) {
+        break;
+      }
+      const chunk = buf.subarray(0, bytesRead);
+      const partUrl = `${siteUrl}${BOOK_PUBLISHING_ARTIFACTS_MULTIPART_PART_ROUTE}?contentHash=${encodeURIComponent(contentHash)}&filename=${encodeURIComponent(artifact.filename)}&uploadId=${encodeURIComponent(uploadId)}&partNumber=${partNumber}`;
+      const partRes = await fetchImpl(partUrl, {
+        method: 'PUT',
+        headers: {
+          authorization: `Bearer ${token}`,
+          'content-type': 'application/octet-stream',
+          'content-length': String(chunk.byteLength),
+        },
+        body: chunk,
+      });
+      if (!partRes.ok) {
+        throw new CliValidationError(
+          `Artifact upload failed with HTTP ${partRes.status} on multipart part ${partNumber} of '${artifact.filename}': ${await partRes.text()}`
+        );
+      }
+      const partJson = (await partRes.json()) as { readonly etag?: unknown };
+      const etag = typeof partJson.etag === 'string' ? partJson.etag : '';
+      if (!etag) {
+        throw new CliValidationError(
+          `Multipart part ${partNumber} of '${artifact.filename}' did not return an etag.`
+        );
+      }
+      uploadedParts.push({ partNumber, etag });
+      offset += bytesRead;
+      partNumber += 1;
+    }
+
+    const completeRes = await fetchImpl(`${siteUrl}${BOOK_PUBLISHING_ARTIFACTS_MULTIPART_COMPLETE_ROUTE}`, {
+      method: 'POST',
+      headers: {
+        authorization: `Bearer ${token}`,
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({
+        contentHash,
+        filename: artifact.filename,
+        uploadId,
+        parts: uploadedParts,
+      }),
+    });
+    if (!completeRes.ok) {
+      throw new CliValidationError(
+        `Artifact upload failed with HTTP ${completeRes.status} completing multipart upload for '${artifact.filename}': ${await completeRes.text()}`
+      );
+    }
+  } catch (err) {
+    await fetchImpl(`${siteUrl}${BOOK_PUBLISHING_ARTIFACTS_MULTIPART_ABORT_ROUTE}`, {
+      method: 'POST',
+      headers: {
+        authorization: `Bearer ${token}`,
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({
+        contentHash,
+        filename: artifact.filename,
+        uploadId,
+      }),
+    }).catch(() => undefined);
+    throw err;
+  } finally {
+    await handle.close();
+  }
 }
 
 function readDictString(dict: Readonly<Record<string, unknown>>, key: string): string | undefined {
@@ -400,6 +794,7 @@ export async function runBookPublishSubcommand(
   let bundle: ArchiveBundle;
   let siteConfig: KinloomSiteConfig;
   let localRepoDir: string | null = null;
+  let remoteMediaSummary: RemoteMediaStageSummary | null = null;
 
   if (values.repo?.trim() || !siteUrl) {
     const repoDir = path.resolve(ctx.cwd, values.repo?.trim() || '.');
@@ -458,29 +853,18 @@ export async function runBookPublishSubcommand(
       }
     }
 
-    // Stage any downloadable archive media files into mediaRootDir for Typst & EPUB embedding
-    for (const item of bundle.media ?? []) {
-      const fileRef = item.file?.trim();
-      if (!fileRef?.startsWith('/')) continue;
-      const ext = path.extname(fileRef).toLowerCase();
-      if (!['.jpg', '.jpeg', '.png', '.gif', '.svg'].includes(ext)) continue;
-      const safeRel = fileRef.replace(/^\/+/, '');
-      if (safeRel.includes('..')) continue;
-      try {
-        const mediaRes = await fetchImpl(`${siteUrl}${fileRef}`, {
-          method: 'GET',
-          headers: { authorization: `Bearer ${token}` },
-        });
-        if (mediaRes.ok) {
-          const dest = path.join(mediaRootDir, safeRel);
-          await mkdir(path.dirname(dest), { recursive: true });
-          const rawBytes = new Uint8Array(await mediaRes.arrayBuffer());
-          const staged = await stageOptimizedPrintMediaBytes(rawBytes, ext);
-          await writeFile(dest, staged.bytes);
-        }
-      } catch {
-        // Degrade gracefully when individual remote media files cannot be fetched.
-      }
+    remoteMediaSummary = await stageRemoteArchiveMedia({
+      siteUrl,
+      token,
+      bundle,
+      mediaRootDir,
+      fetchImpl,
+      concurrency: options.mediaFetchConcurrency ?? DEFAULT_MEDIA_FETCH_CONCURRENCY,
+    });
+    if (!values.json) {
+      ctx.io.stdout(
+        `[book-publish] Staged ${remoteMediaSummary.staged}/${remoteMediaSummary.total} remote image(s) (${remoteMediaSummary.downscaled} downscaled, ${remoteMediaSummary.skippedOrFailed} skipped/failed)`
+      );
     }
   }
 
@@ -524,7 +908,7 @@ export async function runBookPublishSubcommand(
     const abs = resolveLocalFileAbs(mediaFile);
     if (!abs) return null;
     const ext = path.extname(abs).toLowerCase();
-    if (!['.jpg', '.jpeg', '.png', '.gif', '.svg'].includes(ext)) return null;
+    if (!DOWNLOADABLE_IMAGE_EXTS.has(ext)) return null;
     return `/${path.relative(typstRootDir, abs).replaceAll(path.sep, '/')}`;
   };
 
@@ -532,7 +916,7 @@ export async function runBookPublishSubcommand(
     const abs = resolveLocalFileAbs(mediaFile);
     if (!abs) return null;
     const ext = path.extname(abs).toLowerCase();
-    if (!['.jpg', '.jpeg', '.png', '.gif', '.webp', '.svg'].includes(ext)) return null;
+    if (!DOWNLOADABLE_IMAGE_EXTS.has(ext)) return null;
     return {
       bytes: new Uint8Array(readFileSync(abs)),
       mediaType: mimeForExtension(ext),
@@ -540,16 +924,15 @@ export async function runBookPublishSubcommand(
   };
 
   const nowIso = options.nowIso ? options.nowIso() : new Date().toISOString();
-  const artifactsToUpload: PublishArtifactUploadItem[] = [];
+  const compiledArtifacts: CompiledArtifactDescriptor[] = [];
 
   const imageDimensionsByFile: Record<string, { readonly widthPx: number; readonly heightPx: number }> = {};
-  for (const m of bundle.media ?? []) {
-    if (!m.file) continue;
-    const abs = resolveLocalFileAbs(m.file);
+  for (const fileRef of collectDownloadableImageRefs(bundle)) {
+    const abs = resolveLocalFileAbs(fileRef);
     if (!abs) continue;
     const dims = parseImageBytesDimensions(new Uint8Array(readFileSync(abs)));
     if (dims) {
-      imageDimensionsByFile[m.file] = { widthPx: dims.width, heightPx: dims.height };
+      imageDimensionsByFile[fileRef] = { widthPx: dims.width, heightPx: dims.height };
     }
   }
 
@@ -564,6 +947,32 @@ export async function runBookPublishSubcommand(
       imageDimensionsByFile,
     },
   });
+
+  // Fail-closed pre-compile image staging gate (stop the line before compiling or uploading a pictureless book).
+  const irReferencedImages = collectBookIrReferencedImages(ir);
+  if (irReferencedImages.size > 0) {
+    const bundleLivingRefs = collectBundleLivingMediaRefs(bundle);
+    const ciMedia404Refs = remoteMediaSummary?.ciMedia404Refs ?? new Set<string>();
+    let stagedIrImages = 0;
+    let missingNonLivingIrImages = 0;
+    for (const ref of irReferencedImages) {
+      if (resolveMediaPath(ref) !== null) {
+        stagedIrImages += 1;
+      } else if (!(ciMedia404Refs.has(ref) && bundleLivingRefs.has(ref))) {
+        missingNonLivingIrImages += 1;
+      }
+    }
+    if (stagedIrImages === 0) {
+      throw new CliValidationError(
+        `Refusing to publish pictureless book: 0 of ${irReferencedImages.size} expected archival images were staged.`
+      );
+    }
+    if (irReferencedImages.size >= 5 && missingNonLivingIrImages / irReferencedImages.size > 0.25) {
+      throw new CliValidationError(
+        `Refusing to publish book with excessive missing archival images: ${missingNonLivingIrImages} of ${irReferencedImages.size} expected images failed to stage.`
+      );
+    }
+  }
 
   const pdfTargets: Array<{
     readonly format: 'portrait-pdf' | 'landscape-pdf';
@@ -771,8 +1180,29 @@ export async function runBookPublishSubcommand(
       }
 
       const finalPageCount = inspectedPages > 0 ? inspectedPages : vol.estimatedPages;
+      const finalPdfBytes = new Uint8Array(pdfBytes.buffer, pdfBytes.byteOffset, pdfBytes.byteLength);
 
-      artifactsToUpload.push({
+      if (useTwoPassRealTypst) {
+        const volRefs = collectVolumeReferencedImages(
+          vol,
+          ir.gazetteer,
+          vol.volumeNumber === 1,
+          ir.frontispiece
+        );
+        const expectedRasterImages = [...volRefs].filter(
+          (ref) => isRasterImageRef(ref) && resolveMediaPath(ref) !== null
+        ).length;
+        if (expectedRasterImages > 0) {
+          const pdfPrepress = inspectPdfPrepress(finalPdfBytes);
+          if (pdfPrepress.embeddedImageCount === 0) {
+            throw new CliValidationError(
+              `Refusing to publish pictureless interior PDF '${base}.pdf': volume ${vol.volumeNumber} staged ${expectedRasterImages} raster image(s), but the compiled PDF contains 0 embedded images.`
+            );
+          }
+        }
+      }
+
+      compiledArtifacts.push({
         artifactId: `${target.slug}-v${vol.volumeNumber}-interior`,
         format: target.format,
         kind: 'interior',
@@ -782,7 +1212,9 @@ export async function runBookPublishSubcommand(
         filename: `${base}.pdf`,
         contentType: 'application/pdf',
         pageCount: finalPageCount,
-        contentBase64: pdfBytes.toString('base64'),
+        filePath: pdfPath,
+        byteLength: finalPdfBytes.byteLength,
+        sha256Hex: sha256HexOfBytes(finalPdfBytes),
       });
 
       const coverBase = `${base}-cover`;
@@ -823,7 +1255,8 @@ export async function runBookPublishSubcommand(
         await writeFile(coverPdfPath, stampedCover);
         coverBytes = Buffer.from(stampedCover);
       }
-      artifactsToUpload.push({
+      const finalCoverBytes = new Uint8Array(coverBytes.buffer, coverBytes.byteOffset, coverBytes.byteLength);
+      compiledArtifacts.push({
         artifactId: `${target.slug}-v${vol.volumeNumber}-cover`,
         format: target.format,
         kind: 'cover',
@@ -833,7 +1266,9 @@ export async function runBookPublishSubcommand(
         filename: `${coverBase}.pdf`,
         contentType: 'application/pdf',
         pageCount: 1,
-        contentBase64: coverBytes.toString('base64'),
+        filePath: coverPdfPath,
+        byteLength: finalCoverBytes.byteLength,
+        sha256Hex: sha256HexOfBytes(finalCoverBytes),
       });
     }
   }
@@ -845,7 +1280,7 @@ export async function runBookPublishSubcommand(
     });
     const epubPath = path.join(outDir, 'book.epub');
     await writeFile(epubPath, epub.bytes);
-    artifactsToUpload.push({
+    compiledArtifacts.push({
       artifactId: 'epub-complete',
       format: 'epub',
       kind: 'epub',
@@ -854,12 +1289,92 @@ export async function runBookPublishSubcommand(
       volumeTitle: ir.title,
       filename: 'book.epub',
       contentType: 'application/epub+zip',
-      contentBase64: Buffer.from(epub.bytes).toString('base64'),
+      filePath: epubPath,
+      byteLength: epub.bytes.byteLength,
+      sha256Hex: sha256HexOfBytes(epub.bytes),
     });
   }
 
   const contentHash = expectedContentHash ?? ir.contentHash;
   if (siteUrl) {
+    const multipartThreshold = options.multipartThresholdBytes ?? BOOK_ARTIFACT_MULTIPART_THRESHOLD_BYTES;
+    const multipartChunk = options.multipartChunkBytes ?? BOOK_ARTIFACT_MULTIPART_CHUNK_BYTES;
+    const totalArtifactBytes = compiledArtifacts.reduce((sum, a) => sum + a.byteLength, 0);
+    let useLegacyInlineFallback = false;
+
+    for (const artifact of compiledArtifacts) {
+      if (artifact.byteLength > multipartThreshold) {
+        await uploadArtifactMultipart({
+          siteUrl,
+          token,
+          contentHash,
+          artifact,
+          chunkBytes: multipartChunk,
+          fetchImpl,
+        });
+        continue;
+      }
+
+      const fileBytes = await readFile(artifact.filePath);
+      const uploadUrl = `${siteUrl}${BOOK_PUBLISHING_ARTIFACTS_UPLOAD_ROUTE}?contentHash=${encodeURIComponent(contentHash)}&filename=${encodeURIComponent(artifact.filename)}`;
+      const uploadRes = await fetchImpl(uploadUrl, {
+        method: 'PUT',
+        headers: {
+          authorization: `Bearer ${token}`,
+          'content-type': artifact.contentType,
+          'content-length': String(fileBytes.byteLength),
+          'x-kinloom-sha256': artifact.sha256Hex,
+        },
+        body: fileBytes,
+      });
+
+      if (uploadRes.status === 404 || uploadRes.status === 405) {
+        await uploadRes.body?.cancel().catch(() => undefined);
+        if (totalArtifactBytes < BOOK_ARTIFACT_LEGACY_INLINE_MAX_BYTES) {
+          useLegacyInlineFallback = true;
+          break;
+        }
+        throw new CliValidationError(
+          `Server does not support streaming book uploads (${BOOK_PUBLISHING_ARTIFACTS_UPLOAD_ROUTE} returned HTTP ${uploadRes.status}) and total artifact size (${totalArtifactBytes} bytes) exceeds safe legacy inline limit (${BOOK_ARTIFACT_LEGACY_INLINE_MAX_BYTES} bytes).`
+        );
+      }
+      if (!uploadRes.ok) {
+        throw new CliValidationError(
+          `Artifact upload failed with HTTP ${uploadRes.status}: ${await uploadRes.text()}`
+        );
+      }
+    }
+
+    const manifestArtifacts = useLegacyInlineFallback
+      ? await Promise.all(
+          compiledArtifacts.map(async (artifact) => ({
+            artifactId: artifact.artifactId,
+            format: artifact.format,
+            kind: artifact.kind,
+            volumeNumber: artifact.volumeNumber,
+            totalVolumes: artifact.totalVolumes,
+            volumeTitle: artifact.volumeTitle,
+            filename: artifact.filename,
+            contentType: artifact.contentType,
+            ...(artifact.pageCount !== undefined ? { pageCount: artifact.pageCount } : {}),
+            contentBase64: (await readFile(artifact.filePath)).toString('base64'),
+          }))
+        )
+      : compiledArtifacts.map((artifact) => ({
+          artifactId: artifact.artifactId,
+          format: artifact.format,
+          kind: artifact.kind,
+          volumeNumber: artifact.volumeNumber,
+          totalVolumes: artifact.totalVolumes,
+          volumeTitle: artifact.volumeTitle,
+          filename: artifact.filename,
+          contentType: artifact.contentType,
+          ...(artifact.pageCount !== undefined ? { pageCount: artifact.pageCount } : {}),
+          preuploaded: true as const,
+          byteLength: artifact.byteLength,
+          sha256: `sha256:${artifact.sha256Hex}`,
+        }));
+
     const publishRes = await fetchImpl(`${siteUrl}${BOOK_PUBLISHING_ARTIFACTS_PUBLISH_ROUTE}`, {
       method: 'POST',
       headers: {
@@ -874,7 +1389,7 @@ export async function runBookPublishSubcommand(
         totalPeople: ir.stats.includedPeople,
         totalVolumes: ir.volumes.length,
         publishedBy: readDictString(env, 'GITHUB_ACTIONS') === 'true' ? 'github-actions' : 'kinloom-cli',
-        artifacts: artifactsToUpload,
+        artifacts: manifestArtifacts,
       }),
     });
     if (!publishRes.ok) {
@@ -891,7 +1406,17 @@ export async function runBookPublishSubcommand(
     contentHash,
     totalPeople: ir.stats.includedPeople,
     totalVolumes: ir.volumes.length,
-    artifactCount: artifactsToUpload.length,
+    artifactCount: compiledArtifacts.length,
+    ...(remoteMediaSummary
+      ? {
+          mediaStaging: {
+            total: remoteMediaSummary.total,
+            staged: remoteMediaSummary.staged,
+            downscaled: remoteMediaSummary.downscaled,
+            skippedOrFailed: remoteMediaSummary.skippedOrFailed,
+          },
+        }
+      : {}),
     outDir,
   };
   if (values.json) {

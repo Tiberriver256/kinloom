@@ -1035,5 +1035,127 @@ theme:
       expect(res.ok).toBe(false);
       expect(res.bookManifest?.status).toBe('fail');
     }
+
+    // Interior PDF manifest sanity + range-GET %PDF- probe (pass + failure modes)
+    const validPdfBytes = new TextEncoder().encode(`%PDF-1.7\n${'x'.repeat(2048)}\n%%EOF\n`);
+    const fetchWithValidInteriorPdf: typeof fetch = async (input, init) => {
+      const rawUrl = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+      const pathname = new URL(rawUrl).pathname;
+      if (pathname === '/api/plugins/book-publishing/prebuilt') {
+        return new Response(
+          JSON.stringify({
+            edition: 'public',
+            manifest: {
+              edition: 'public',
+              totalPeople: 1,
+              artifacts: [
+                {
+                  artifactId: 'portrait-v1-interior',
+                  kind: 'interior',
+                  contentType: 'application/pdf',
+                  byteLength: validPdfBytes.byteLength,
+                },
+              ],
+            },
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } }
+        );
+      }
+      if (pathname === '/api/plugins/book-publishing/prebuilt/download/portrait-v1-interior') {
+        return new Response(validPdfBytes, {
+          status: 206,
+          headers: { 'content-type': 'application/pdf' },
+        });
+      }
+      return baseFetch(input, init);
+    };
+    const validBookRes = await runVerifyLiveCommand({
+      repoDir,
+      url: 'https://public.example.org',
+      token: 'tok_pub_test',
+      fetchImpl: fetchWithValidInteriorPdf,
+      clock: deterministicClock,
+    });
+    expect(validBookRes.ok).toBe(true);
+    expect(validBookRes.bookManifest?.status).toBe('pass');
+
+    // Suspiciously tiny interior PDF byteLength fails evaluation before download
+    const tinyManifest = evaluateLiveBookManifestPrivacy(
+      {
+        edition: 'public',
+        manifest: {
+          edition: 'public',
+          totalPeople: 10,
+          artifacts: [
+            {
+              artifactId: 'portrait-v1-interior',
+              kind: 'interior',
+              contentType: 'application/pdf',
+              byteLength: 128,
+            },
+          ],
+        },
+      },
+      'public',
+      url,
+      200
+    );
+    expect(tinyManifest.status).toBe('fail');
+    expect(tinyManifest.violations[0]).toContain('suspiciously small byteLength');
+
+    // Broken / non-PDF interior download probe fails cleanly
+    for (const probeMode of ['404', 'bad-mime', 'bad-header'] as const) {
+      const badPdfFetch: typeof fetch = async (input, init) => {
+        const rawUrl = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+        const pathname = new URL(rawUrl).pathname;
+        if (pathname === '/api/plugins/book-publishing/prebuilt') {
+          return new Response(
+            JSON.stringify({
+              edition: 'public',
+              manifest: {
+                edition: 'public',
+                totalPeople: 1,
+                artifacts: [
+                  null,
+                  {
+                    artifactId: 'portrait-v1-cover',
+                    kind: 'cover',
+                    contentType: 'application/pdf',
+                    byteLength: 2048,
+                  },
+                  {
+                    artifactId: 'portrait-v1-interior',
+                    kind: 'interior',
+                    contentType: 'application/pdf',
+                    byteLength: 4096,
+                  },
+                ],
+              },
+            }),
+            { status: 200, headers: { 'content-type': 'application/json' } }
+          );
+        }
+        if (pathname === '/api/plugins/book-publishing/prebuilt/download/portrait-v1-interior') {
+          if (probeMode === '404') return new Response('missing', { status: 404 });
+          if (probeMode === 'bad-mime') {
+            return new Response(validPdfBytes, { status: 200, headers: { 'content-type': 'text/html' } });
+          }
+          return new Response('<html>not a pdf</html>', {
+            status: 200,
+            headers: { 'content-type': 'application/pdf' },
+          });
+        }
+        return baseFetch(input, init);
+      };
+      const res = await runVerifyLiveCommand({
+        repoDir,
+        url: 'https://public.example.org',
+        token: 'tok_pub_test',
+        fetchImpl: badPdfFetch,
+        clock: deterministicClock,
+      });
+      expect(res.ok).toBe(false);
+      expect(res.bookManifest?.status).toBe('fail');
+    }
   });
 });

@@ -444,6 +444,23 @@ export function evaluateLiveBookManifestPrivacy(
     violations.push(`Book manifest edition invalid: unexpected manifest.edition='${rawManifestEdition}'.`);
   }
 
+  const totalPeople = manifest && typeof manifest['totalPeople'] === 'number' ? manifest['totalPeople'] : 0;
+  const rawArtifacts = manifest && Array.isArray(manifest['artifacts']) ? manifest['artifacts'] : [];
+  if (totalPeople > 0) {
+    for (const item of rawArtifacts) {
+      if (!isRecord(item)) continue;
+      if (item['kind'] === 'interior' && item['contentType'] === 'application/pdf') {
+        const byteLength = typeof item['byteLength'] === 'number' ? item['byteLength'] : 0;
+        const artifactId = readTrimmedString(item, 'artifactId') || 'unknown';
+        if (!Number.isFinite(byteLength) || byteLength < 1024) {
+          violations.push(
+            `Book manifest interior PDF '${artifactId}' has suspiciously small byteLength (${byteLength} bytes for ${totalPeople} people).`
+          );
+        }
+      }
+    }
+  }
+
   return {
     status: violations.length === 0 ? 'pass' : 'fail',
     url,
@@ -452,6 +469,50 @@ export function evaluateLiveBookManifestPrivacy(
     manifestEdition,
     violations,
   };
+}
+
+function findFirstInteriorPdfArtifactId(payload: unknown): string | null {
+  if (!isRecord(payload)) return null;
+  const manifest = isRecord(payload['manifest']) ? payload['manifest'] : null;
+  if (!manifest) return null;
+  const totalPeople = typeof manifest['totalPeople'] === 'number' ? manifest['totalPeople'] : 0;
+  if (totalPeople <= 0) return null;
+  const rawArtifacts = Array.isArray(manifest['artifacts']) ? manifest['artifacts'] : [];
+  for (const item of rawArtifacts) {
+    if (!isRecord(item)) continue;
+    if (item['kind'] === 'interior' && item['contentType'] === 'application/pdf') {
+      const artifactId = readTrimmedString(item, 'artifactId');
+      if (artifactId) return artifactId;
+    }
+  }
+  return null;
+}
+
+async function readLeadingResponseBytes(response: Response, maxBytes: number): Promise<Uint8Array> {
+  if (!response.body) {
+    return new Uint8Array(0);
+  }
+  const reader = response.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    while (total < maxBytes) {
+      const { value, done } = await reader.read();
+      if (done || !value) break;
+      const needed = Math.min(value.byteLength, maxBytes - total);
+      chunks.push(value.subarray(0, needed));
+      total += needed;
+    }
+  } finally {
+    await reader.cancel().catch(() => undefined);
+  }
+  const out = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    out.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return out;
 }
 
 async function checkLiveBookManifestPrivacy(input: {
@@ -514,7 +575,62 @@ async function checkLiveBookManifestPrivacy(input: {
         violations: ['GET /api/plugins/book-publishing/prebuilt returned non-JSON response body.'],
       };
     }
-    return evaluateLiveBookManifestPrivacy(parsed, input.bundleBuildMode, url, response.status);
+    const evaluated = evaluateLiveBookManifestPrivacy(parsed, input.bundleBuildMode, url, response.status);
+    if (evaluated.status !== 'pass') {
+      return evaluated;
+    }
+
+    const firstInteriorId = findFirstInteriorPdfArtifactId(parsed);
+    if (!firstInteriorId) {
+      return evaluated;
+    }
+
+    const downloadUrl = `${input.baseUrl}/api/plugins/book-publishing/prebuilt/download/${encodeURIComponent(firstInteriorId)}`;
+    const probeHeaders: Record<string, string> = {
+      Accept: 'application/pdf',
+      Range: 'bytes=0-1023',
+    };
+    if (input.bearerToken) {
+      probeHeaders['Authorization'] = `Bearer ${input.bearerToken}`;
+    } else if (input.sessionCookie) {
+      probeHeaders['Cookie'] = input.sessionCookie;
+    }
+    const pdfRes = await fetchWithTimeout(
+      input.fetchImpl,
+      downloadUrl,
+      { method: 'GET', headers: probeHeaders },
+      input.timeoutMs
+    );
+    const pdfViolations: string[] = [];
+    if (pdfRes.status !== 200 && pdfRes.status !== 206) {
+      await pdfRes.body?.cancel().catch(() => undefined);
+      pdfViolations.push(
+        `Prebuilt interior PDF '${firstInteriorId}' download returned HTTP ${pdfRes.status} (expected 200 or 206).`
+      );
+    } else {
+      const contentType = (pdfRes.headers.get('content-type') ?? '').toLowerCase();
+      if (!contentType.includes('application/pdf')) {
+        pdfViolations.push(
+          `Prebuilt interior PDF '${firstInteriorId}' returned unexpected Content-Type '${contentType || 'missing'}' (expected application/pdf).`
+        );
+      }
+      const leading = await readLeadingResponseBytes(pdfRes, 16);
+      const headerStr = new TextDecoder().decode(leading);
+      if (!headerStr.startsWith('%PDF-')) {
+        pdfViolations.push(
+          `Prebuilt interior PDF '${firstInteriorId}' response did not begin with a valid %PDF- header.`
+        );
+      }
+    }
+
+    if (pdfViolations.length > 0) {
+      return {
+        ...evaluated,
+        status: 'fail',
+        violations: [...evaluated.violations, ...pdfViolations],
+      };
+    }
+    return evaluated;
   } catch (err: unknown) {
     const message = err instanceof Error ? err.message : String(err);
     return {

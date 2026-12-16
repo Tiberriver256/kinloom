@@ -11,6 +11,8 @@ import {
   extractCollectionsFromSnapshot,
   type KinloomSiteConfig,
   type MediaByteRange,
+  type MediaMultipartUploadedPart,
+  type MediaMultipartUploadHandle,
   type MediaStore,
   type PluginSettingScalarValue,
   type PluginSettingsSecretWriteOp,
@@ -28,7 +30,7 @@ import {
   type UpdateOnboardingStateRequest,
   type UserOnboardingStore,
 } from '@kinloom/core';
-import { bytesToStream, matchesIfNoneMatch, readStreamToBytes } from '../../crypto.js';
+import { bytesToStream, matchesIfNoneMatch, readStreamToBytes, sha256Bytes, toHex } from '../../crypto.js';
 
 /**
  * In-memory incremental BundleCache using @kinloom/core patchCompiledBundle + compileArchive.
@@ -160,15 +162,24 @@ export class InMemoryIncrementalBundleCache implements BundleCache {
 interface StoredBlobEntry {
   bytes: Uint8Array;
   contentType: string;
-  sha256: Sha256Hex;
+  sha256?: Sha256Hex | undefined;
+}
+
+interface ActiveMultipartUpload {
+  readonly key: string;
+  readonly contentType: string;
+  readonly sha256?: Sha256Hex | undefined;
+  readonly parts: Map<number, { readonly bytes: Uint8Array; readonly etag: string }>;
 }
 
 /**
- * In-memory content-addressed MediaStore with HTTP 206 byte-range slice support.
+ * In-memory content-addressed MediaStore with HTTP 206 byte-range slice and multipart upload support.
  */
 export class InMemoryMediaStore implements MediaStore {
   readonly adapterKind = 'in-memory';
   private readonly blobs = new Map<string, StoredBlobEntry>();
+  private readonly multipartUploads = new Map<string, ActiveMultipartUpload>();
+  private nextUploadSeq = 0;
   public putCount = 0;
 
   async head(key: string): Promise<{ exists: boolean; sizeBytes?: number; contentType?: string }> {
@@ -185,18 +196,20 @@ export class InMemoryMediaStore implements MediaStore {
 
   async put(params: {
     key: string;
-    body: ArrayBuffer | ReadableStream<Uint8Array>;
+    body: ArrayBuffer | Uint8Array | ReadableStream<Uint8Array>;
     contentType: string;
-    sha256: Sha256Hex;
+    sha256?: Sha256Hex | undefined;
   }): Promise<void> {
     const bytes =
       params.body instanceof ArrayBuffer
         ? new Uint8Array(params.body.slice(0))
-        : await readStreamToBytes(params.body);
+        : params.body instanceof Uint8Array
+          ? new Uint8Array(params.body)
+          : await readStreamToBytes(params.body);
     this.blobs.set(params.key, {
       bytes,
       contentType: params.contentType,
-      sha256: params.sha256,
+      ...(params.sha256 !== undefined ? { sha256: params.sha256 } : {}),
     });
     this.putCount += 1;
   }
@@ -216,7 +229,7 @@ export class InMemoryMediaStore implements MediaStore {
         key,
         contentType: entry.contentType,
         sizeBytes: slice.byteLength,
-        sha256: entry.sha256,
+        ...(entry.sha256 !== undefined ? { sha256: entry.sha256 } : {}),
         body: bytesToStream(slice),
         range: {
           start,
@@ -230,13 +243,98 @@ export class InMemoryMediaStore implements MediaStore {
       key,
       contentType: entry.contentType,
       sizeBytes: total,
-      sha256: entry.sha256,
+      ...(entry.sha256 !== undefined ? { sha256: entry.sha256 } : {}),
       body: bytesToStream(entry.bytes),
     };
   }
 
   async delete(key: string): Promise<void> {
     this.blobs.delete(key);
+  }
+
+  async createMultipartUpload(
+    key: string,
+    options?: {
+      readonly contentType?: string | undefined;
+      readonly sha256?: Sha256Hex | undefined;
+    }
+  ): Promise<MediaMultipartUploadHandle> {
+    this.nextUploadSeq += 1;
+    const uploadId = `mpu_${this.nextUploadSeq}`;
+    this.multipartUploads.set(`${key}\0${uploadId}`, {
+      key,
+      contentType: options?.contentType ?? 'application/octet-stream',
+      ...(options?.sha256 !== undefined ? { sha256: options.sha256 } : {}),
+      parts: new Map(),
+    });
+    return { uploadId, key };
+  }
+
+  async uploadMultipartPart(
+    key: string,
+    uploadId: string,
+    partNumber: number,
+    body: Uint8Array | ReadableStream<Uint8Array>
+  ): Promise<MediaMultipartUploadedPart> {
+    const upload = this.multipartUploads.get(`${key}\0${uploadId}`);
+    if (!upload) {
+      throw new Error(`Multipart upload '${uploadId}' for key '${key}' was not found.`);
+    }
+    if (!Number.isInteger(partNumber) || partNumber < 1 || partNumber > 10000) {
+      throw new Error(`Invalid multipart partNumber: ${partNumber}.`);
+    }
+    const bytes = body instanceof Uint8Array ? new Uint8Array(body) : await readStreamToBytes(body);
+    const etag = toHex(await sha256Bytes(bytes));
+    upload.parts.set(partNumber, { bytes, etag });
+    return { partNumber, etag };
+  }
+
+  async completeMultipartUpload(
+    key: string,
+    uploadId: string,
+    parts: readonly MediaMultipartUploadedPart[]
+  ): Promise<void> {
+    const mapKey = `${key}\0${uploadId}`;
+    const upload = this.multipartUploads.get(mapKey);
+    if (!upload) {
+      throw new Error(`Multipart upload '${uploadId}' for key '${key}' was not found.`);
+    }
+    if (parts.length === 0) {
+      throw new Error('Cannot complete multipart upload with zero parts.');
+    }
+    const ordered = [...parts].toSorted((a, b) => a.partNumber - b.partNumber);
+    const seen = new Set<number>();
+    const chunks: Uint8Array[] = [];
+    let totalBytes = 0;
+    for (const part of ordered) {
+      if (seen.has(part.partNumber)) {
+        throw new Error(`Duplicate multipart partNumber ${part.partNumber}.`);
+      }
+      seen.add(part.partNumber);
+      const storedPart = upload.parts.get(part.partNumber);
+      if (!storedPart || storedPart.etag !== part.etag) {
+        throw new Error(`Multipart part ${part.partNumber} is missing or has a mismatched etag.`);
+      }
+      chunks.push(storedPart.bytes);
+      totalBytes += storedPart.bytes.byteLength;
+    }
+    const merged = new Uint8Array(totalBytes);
+    let offset = 0;
+    for (const chunk of chunks) {
+      merged.set(chunk, offset);
+      offset += chunk.byteLength;
+    }
+    this.blobs.set(key, {
+      bytes: merged,
+      contentType: upload.contentType,
+      ...(upload.sha256 !== undefined ? { sha256: upload.sha256 } : {}),
+    });
+    this.multipartUploads.delete(mapKey);
+    this.putCount += 1;
+  }
+
+  async abortMultipartUpload(key: string, uploadId: string): Promise<void> {
+    this.multipartUploads.delete(`${key}\0${uploadId}`);
   }
 }
 

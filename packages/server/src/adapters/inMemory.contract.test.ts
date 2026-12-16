@@ -276,4 +276,59 @@ describe('Portable built-in adapters', () => {
       expect(afterOutOfOrder.object.revision_id).toBe(2);
     }
   });
+
+  it('validates InMemoryMediaStore multipart upload lifecycle and error branches', async () => {
+    const ports = createInMemoryServerPorts(createSyntheticSiteConfig());
+    const store = ports.mediaStore;
+
+    // Uint8Array put without sha256
+    await store.put({
+      key: 'books/raw/direct.bin',
+      body: new Uint8Array([1, 2, 3]),
+      contentType: 'application/octet-stream',
+    });
+    const ranged = await store.get('books/raw/direct.bin', { range: { offset: 1, length: 2 } });
+    expect(ranged?.sha256).toBeUndefined();
+    expect(ranged?.sizeBytes).toBe(2);
+
+    // Multipart upload with default contentType + Uint8Array part
+    const handle = await store.createMultipartUpload('books/mp/test.bin');
+    const p1 = await store.uploadMultipartPart(
+      'books/mp/test.bin',
+      handle.uploadId,
+      1,
+      new Uint8Array([9, 8])
+    );
+    expect(p1.partNumber).toBe(1);
+
+    // Invalid uploadId / partNumber errors
+    await expect(
+      store.uploadMultipartPart('books/mp/test.bin', 'missing-upload', 1, new Uint8Array([1]))
+    ).rejects.toThrow(/was not found/);
+    await expect(
+      store.uploadMultipartPart('books/mp/test.bin', handle.uploadId, 0, new Uint8Array([1]))
+    ).rejects.toThrow(/Invalid multipart partNumber/);
+    await expect(
+      store.uploadMultipartPart('books/mp/test.bin', handle.uploadId, 10001, new Uint8Array([1]))
+    ).rejects.toThrow(/Invalid multipart partNumber/);
+
+    // Complete validation errors: missing upload, empty parts, duplicate part, mismatched etag
+    await expect(store.completeMultipartUpload('books/mp/test.bin', 'missing', [p1])).rejects.toThrow(
+      /was not found/
+    );
+    await expect(store.completeMultipartUpload('books/mp/test.bin', handle.uploadId, [])).rejects.toThrow(
+      /zero parts/
+    );
+    await expect(
+      store.completeMultipartUpload('books/mp/test.bin', handle.uploadId, [p1, p1])
+    ).rejects.toThrow(/Duplicate multipart partNumber/);
+    await expect(
+      store.completeMultipartUpload('books/mp/test.bin', handle.uploadId, [{ partNumber: 1, etag: 'wrong' }])
+    ).rejects.toThrow(/mismatched etag/);
+
+    await store.completeMultipartUpload('books/mp/test.bin', handle.uploadId, [p1]);
+    const fetched = await store.get('books/mp/test.bin');
+    expect(fetched?.contentType).toBe('application/octet-stream');
+    expect(fetched?.sha256).toBeUndefined();
+  });
 });

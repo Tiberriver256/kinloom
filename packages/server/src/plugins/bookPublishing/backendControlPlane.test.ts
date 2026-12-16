@@ -20,7 +20,12 @@ import { getSessionCookieName, signSessionToken } from '../../http/session.js';
 import { InMemorySiteUpdateAdapter } from '../../services/siteUpdateService.js';
 import { createSyntheticHistoricalPerson } from '../../testing/contract/harness.js';
 import {
+  BOOK_PUBLISHING_ARTIFACTS_MULTIPART_ABORT_ROUTE,
+  BOOK_PUBLISHING_ARTIFACTS_MULTIPART_COMPLETE_ROUTE,
+  BOOK_PUBLISHING_ARTIFACTS_MULTIPART_PART_ROUTE,
+  BOOK_PUBLISHING_ARTIFACTS_MULTIPART_START_ROUTE,
   BOOK_PUBLISHING_ARTIFACTS_PUBLISH_ROUTE,
+  BOOK_PUBLISHING_ARTIFACTS_UPLOAD_ROUTE,
   BOOK_PUBLISHING_BACKEND_HEALTH_ROUTE,
   BOOK_PUBLISHING_BACKEND_SCHEDULE_ROUTE,
   BOOK_PUBLISHING_BACKEND_SETUP_ROUTE,
@@ -28,6 +33,7 @@ import {
   BOOK_PUBLISHING_BACKEND_TRIGGER_ROUTE,
   BOOK_PUBLISHING_BUILD_CHECK_ROUTE,
   BOOK_PUBLISHING_BUNDLE_ROUTE,
+  BOOK_PUBLISHING_CI_MEDIA_ROUTE,
   BOOK_PUBLISHING_DATABASE_NAMESPACE,
   BOOK_PUBLISHING_PLUGIN_ID,
   BOOK_PUBLISHING_PLUGIN_MIGRATIONS,
@@ -2168,5 +2174,762 @@ describe('Book Publishing Backend Control Plane & Auto-Sync', () => {
     expect(applyRes.status).toBe(200);
     expect(syncSpy).toHaveBeenCalledTimes(1);
     expect(snapshotSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it('serves non-living images via BOOK_PUBLISHING_CI_MEDIA_ROUTE while failing closed (404) on living media and rejecting path traversal', async () => {
+    const siteConfig = makeSiteConfig();
+    const ports = createInMemoryServerPorts(siteConfig);
+    const deceased = createSyntheticHistoricalPerson({
+      id: 'per_deceased_ci',
+      slug: 'deceased-ci',
+      full_name: 'Sidney Jones',
+      given_name: 'Sidney',
+      surname: 'Jones',
+      portrait_url: '/media/sidney-deceased.png',
+    });
+    const living = {
+      ...createSyntheticHistoricalPerson({
+        id: 'per_living_ci',
+        slug: 'living-ci',
+        full_name: 'Alex Jones',
+        given_name: 'Alex',
+        surname: 'Jones',
+        birth_edtf: '1985-05-01',
+        portrait_url: '/media/alex-living.png',
+      }),
+      death_edtf: undefined,
+      is_living: true,
+    };
+
+    const deceasedMedia = {
+      id: 'med_deceased',
+      kind: 'portrait' as const,
+      person_id: deceased.id,
+      person_ids: [deceased.id],
+      file: '/media/sidney-deceased.png',
+      caption: 'Sidney Jones portrait',
+    };
+    const livingMedia = {
+      id: 'med_living',
+      kind: 'portrait' as const,
+      person_id: living.id,
+      person_ids: [living.id],
+      file: '/media/alex-living.png',
+      caption: 'Alex Jones portrait',
+    };
+    await ports.repository.commitAtomicMutations({
+      batch_id: null,
+      author: { author_id: 'seed', author_name: 'Seed', author_type: 'system_seed' },
+      nowIso: ports.clock.nowIso(),
+      operations: [
+        {
+          entity_type: 'person',
+          entity_id: deceased.id,
+          slug: deceased.slug,
+          action: 'create',
+          expected_parent_revision_id: null,
+          summary: 'Seed deceased ancestor',
+          has_primary_source: false,
+          before_json: null,
+          after_json: deceased,
+        },
+        {
+          entity_type: 'person',
+          entity_id: living.id,
+          slug: living.slug,
+          action: 'create',
+          expected_parent_revision_id: null,
+          summary: 'Seed living relative',
+          has_primary_source: false,
+          before_json: null,
+          after_json: living,
+        },
+        {
+          entity_type: 'media',
+          entity_id: deceasedMedia.id,
+          action: 'create',
+          expected_parent_revision_id: null,
+          summary: 'Seed deceased media',
+          has_primary_source: false,
+          before_json: null,
+          after_json: deceasedMedia,
+        },
+        {
+          entity_type: 'media',
+          entity_id: livingMedia.id,
+          action: 'create',
+          expected_parent_revision_id: null,
+          summary: 'Seed living media',
+          has_primary_source: false,
+          before_json: null,
+          after_json: livingMedia,
+        },
+      ],
+    });
+
+    const pngBytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+    await ports.mediaStore.put({
+      key: 'media/sidney-deceased.png',
+      body: pngBytes.slice().buffer,
+      contentType: 'image/png',
+      sha256: asSha256Hex('a'.repeat(64)),
+    });
+    await ports.mediaStore.put({
+      key: 'sources/scan-1890.svg',
+      body: new TextEncoder().encode('<svg xmlns="http://www.w3.org/2000/svg"/>').buffer,
+      contentType: '',
+      sha256: asSha256Hex('b'.repeat(64)),
+    });
+    await ports.mediaStore.put({
+      key: 'media/alex-living.png',
+      body: pngBytes.slice().buffer,
+      contentType: 'image/png',
+      sha256: asSha256Hex('c'.repeat(64)),
+    });
+    await ports.mediaStore.put({
+      key: 'media/notes.txt',
+      body: new TextEncoder().encode('plain text').buffer,
+      contentType: 'text/plain',
+      sha256: asSha256Hex('d'.repeat(64)),
+    });
+
+    const server = createKinloomServer({
+      siteConfig,
+      mode: 'private',
+      sessionSecret: SESSION_SECRET,
+      ports: {
+        ...ports,
+        plugins: [
+          createBookPublishingServerPlugin({
+            bookBackend: createFakeLiveBackend(),
+            ciPublishToken: CI_TOKEN,
+          }),
+        ],
+      },
+    });
+
+    const ciHeaders = { authorization: `Bearer ${CI_TOKEN}` };
+
+    // Core /media/* boundary stays untouched: CI token is rejected with 401 on private archives.
+    const coreMediaRes = await server.fetch(
+      new Request('https://private.example/media/sidney-deceased.png', { headers: ciHeaders })
+    );
+    expect(coreMediaRes.status).toBe(401);
+
+    // Anonymous request to /ci-media is rejected with 401.
+    const unauthRes = await server.fetch(
+      new Request(`https://private.example${BOOK_PUBLISHING_CI_MEDIA_ROUTE}/media/sidney-deceased.png`)
+    );
+    expect(unauthRes.status).toBe(401);
+
+    // Deceased portrait succeeds with x-kinloom-ci-media marker and no-store headers.
+    const okRes = await server.fetch(
+      new Request(`https://private.example${BOOK_PUBLISHING_CI_MEDIA_ROUTE}/media/sidney-deceased.png`, {
+        headers: ciHeaders,
+      })
+    );
+    expect(okRes.status).toBe(200);
+    expect(okRes.headers.get('content-type')).toBe('image/png');
+    expect(okRes.headers.get('x-kinloom-ci-media')).toBe('1');
+    expect(okRes.headers.get('cache-control')).toBe('private, no-store');
+    expect(new Uint8Array(await okRes.arrayBuffer())).toEqual(pngBytes);
+
+    // SVG under sources/ with empty stored contentType infers image/svg+xml.
+    const svgRes = await server.fetch(
+      new Request(`https://private.example${BOOK_PUBLISHING_CI_MEDIA_ROUTE}/sources/scan-1890.svg`, {
+        headers: ciHeaders,
+      })
+    );
+    expect(svgRes.status).toBe(200);
+    expect(svgRes.headers.get('content-type')).toBe('image/svg+xml');
+
+    // Living-person portrait ALWAYS fails closed with 404 + x-kinloom-ci-media marker.
+    const livingRes = await server.fetch(
+      new Request(`https://private.example${BOOK_PUBLISHING_CI_MEDIA_ROUTE}/media/alex-living.png`, {
+        headers: ciHeaders,
+      })
+    );
+    expect(livingRes.status).toBe(404);
+    expect(livingRes.headers.get('x-kinloom-ci-media')).toBe('1');
+
+    // Missing object, bare route, and non-image blob all fail closed with 404 + marker.
+    for (const badPath of [
+      BOOK_PUBLISHING_CI_MEDIA_ROUTE,
+      `${BOOK_PUBLISHING_CI_MEDIA_ROUTE}/media/missing.png`,
+      `${BOOK_PUBLISHING_CI_MEDIA_ROUTE}/media/notes.txt`,
+    ]) {
+      const res = await server.fetch(
+        new Request(`https://private.example${badPath}`, { headers: ciHeaders })
+      );
+      expect(res.status).toBe(404);
+      expect(res.headers.get('x-kinloom-ci-media')).toBe('1');
+    }
+
+    // Path traversal, invalid prefix, and malformed percent encoding are rejected with 400.
+    for (const invalidPath of [
+      `${BOOK_PUBLISHING_CI_MEDIA_ROUTE}/media/%2e%2e/secret.png`,
+      `${BOOK_PUBLISHING_CI_MEDIA_ROUTE}/books/abc/book.pdf`,
+      `${BOOK_PUBLISHING_CI_MEDIA_ROUTE}/media/%E0%A4%A.png`,
+    ]) {
+      const res = await server.fetch(
+        new Request(`https://private.example${invalidPath}`, { headers: ciHeaders })
+      );
+      expect(res.status).toBe(400);
+    }
+  });
+
+  it('streams single-artifact PUT and chunked multipart uploads into MediaStore and finalizes preuploaded manifests', async () => {
+    const siteConfig = makeSiteConfig();
+    const ports = createInMemoryServerPorts(siteConfig);
+    await ports.repository.upsertUser({
+      email: 'member@example.com',
+      role: 'editor',
+      display_name: 'Archive Member',
+      added_by: 'system',
+      added_at: ports.clock.nowIso(),
+      last_login_at: null,
+    });
+    const memberCookie = await makeSessionCookie('member@example.com', 'editor', ports.clock);
+    const server = createKinloomServer({
+      siteConfig,
+      mode: 'private',
+      sessionSecret: SESSION_SECRET,
+      ports: {
+        ...ports,
+        plugins: [
+          createBookPublishingServerPlugin({
+            bookBackend: createFakeLiveBackend(),
+            ciPublishToken: CI_TOKEN,
+          }),
+        ],
+      },
+    });
+
+    const contentHash = `sha256:${'1'.repeat(64)}`;
+    const ciHeaders = { authorization: `Bearer ${CI_TOKEN}` };
+    const coverBytes = new TextEncoder().encode('%PDF-1.7\n%streaming-cover\n%%EOF\n');
+    const coverSha = '2'.repeat(64);
+
+    // 1. Direct streaming PUT upload + validation checks
+    const badMimePut = await server.fetch(
+      new Request(
+        `https://private.example${BOOK_PUBLISHING_ARTIFACTS_UPLOAD_ROUTE}?contentHash=${encodeURIComponent(contentHash)}&filename=cover.pdf`,
+        {
+          method: 'PUT',
+          headers: { ...ciHeaders, 'content-type': 'text/plain' },
+          body: coverBytes,
+        }
+      )
+    );
+    expect(badMimePut.status).toBe(400);
+
+    const badShaPut = await server.fetch(
+      new Request(
+        `https://private.example${BOOK_PUBLISHING_ARTIFACTS_UPLOAD_ROUTE}?contentHash=${encodeURIComponent(contentHash)}&filename=cover.pdf`,
+        {
+          method: 'PUT',
+          headers: { ...ciHeaders, 'content-type': 'application/pdf', 'x-kinloom-sha256': 'not-hex' },
+          body: coverBytes,
+        }
+      )
+    );
+    expect(badShaPut.status).toBe(400);
+
+    const badLenPut = await server.fetch(
+      new Request(
+        `https://private.example${BOOK_PUBLISHING_ARTIFACTS_UPLOAD_ROUTE}?contentHash=${encodeURIComponent(contentHash)}&filename=cover.pdf`,
+        {
+          method: 'PUT',
+          headers: { ...ciHeaders, 'content-type': 'application/pdf', 'content-length': 'abc' },
+          body: coverBytes,
+        }
+      )
+    );
+    expect(badLenPut.status).toBe(400);
+
+    const hugeLenPut = await server.fetch(
+      new Request(
+        `https://private.example${BOOK_PUBLISHING_ARTIFACTS_UPLOAD_ROUTE}?contentHash=${encodeURIComponent(contentHash)}&filename=cover.pdf`,
+        {
+          method: 'PUT',
+          headers: {
+            ...ciHeaders,
+            'content-type': 'application/pdf',
+            'content-length': String(100 * 1024 * 1024),
+          },
+          body: coverBytes,
+        }
+      )
+    );
+    expect(hugeLenPut.status).toBe(413);
+
+    const mismatchLenPut = await server.fetch(
+      new Request(
+        `https://private.example${BOOK_PUBLISHING_ARTIFACTS_UPLOAD_ROUTE}?contentHash=${encodeURIComponent(contentHash)}&filename=cover.pdf`,
+        {
+          method: 'PUT',
+          headers: {
+            ...ciHeaders,
+            'content-type': 'application/pdf',
+            'content-length': String(coverBytes.byteLength + 10),
+          },
+          body: coverBytes,
+        }
+      )
+    );
+    expect(mismatchLenPut.status).toBe(400);
+
+    const emptyPut = await server.fetch(
+      new Request(
+        `https://private.example${BOOK_PUBLISHING_ARTIFACTS_UPLOAD_ROUTE}?contentHash=${encodeURIComponent(contentHash)}&filename=cover.pdf`,
+        {
+          method: 'PUT',
+          headers: { ...ciHeaders, 'content-type': 'application/pdf' },
+          body: new Uint8Array(0),
+        }
+      )
+    );
+    expect(emptyPut.status).toBe(400);
+
+    const okPut = await server.fetch(
+      new Request(
+        `https://private.example${BOOK_PUBLISHING_ARTIFACTS_UPLOAD_ROUTE}?contentHash=${encodeURIComponent(contentHash)}&filename=book-portrait-v1-cover.pdf`,
+        {
+          method: 'PUT',
+          headers: {
+            ...ciHeaders,
+            'content-type': 'application/pdf',
+            'content-length': String(coverBytes.byteLength),
+            'x-kinloom-sha256': coverSha,
+          },
+          body: coverBytes,
+        }
+      )
+    );
+    expect(okPut.status).toBe(201);
+    expect(await okPut.json()).toMatchObject({
+      ok: true,
+      r2Key: `books/${'1'.repeat(16)}/book-portrait-v1-cover.pdf`,
+      byteLength: coverBytes.byteLength,
+      sha256: `sha256:${coverSha}`,
+    });
+
+    // 2. Chunked multipart upload (start -> 3 parts -> complete) + abort
+    const partA = new TextEncoder().encode('%PDF-1.7\n%part-1-header\n');
+    const partB = new TextEncoder().encode('%part-2-images-body\n');
+    const partC = new TextEncoder().encode('%part-3-trailer\n%%EOF\n');
+    const expectedInterior = new Uint8Array(partA.byteLength + partB.byteLength + partC.byteLength);
+    expectedInterior.set(partA, 0);
+    expectedInterior.set(partB, partA.byteLength);
+    expectedInterior.set(partC, partA.byteLength + partB.byteLength);
+    const interiorSha = '3'.repeat(64);
+
+    const startRes = await server.fetch(
+      new Request(`https://private.example${BOOK_PUBLISHING_ARTIFACTS_MULTIPART_START_ROUTE}`, {
+        method: 'POST',
+        headers: { ...ciHeaders, 'content-type': 'application/json' },
+        body: JSON.stringify({
+          contentHash,
+          filename: 'book-portrait-v1.pdf',
+          contentType: 'application/pdf',
+          sha256: `sha256:${interiorSha}`,
+        }),
+      })
+    );
+    expect(startRes.status).toBe(201);
+    const started = (await startRes.json()) as { uploadId: string; r2Key: string };
+    expect(started.uploadId).toBeTruthy();
+
+    const uploadedParts: Array<{ partNumber: number; etag: string }> = [];
+    for (const [idx, chunk] of [partA, partB, partC].entries()) {
+      const partNum = idx + 1;
+      const partRes = await server.fetch(
+        new Request(
+          `https://private.example${BOOK_PUBLISHING_ARTIFACTS_MULTIPART_PART_ROUTE}?contentHash=${encodeURIComponent(contentHash)}&filename=book-portrait-v1.pdf&uploadId=${encodeURIComponent(started.uploadId)}&partNumber=${partNum}`,
+          {
+            method: 'PUT',
+            headers: {
+              ...ciHeaders,
+              'content-type': 'application/octet-stream',
+              'content-length': String(chunk.byteLength),
+            },
+            body: chunk,
+          }
+        )
+      );
+      expect(partRes.status).toBe(200);
+      const partJson = (await partRes.json()) as { partNumber: number; etag: string };
+      uploadedParts.push({ partNumber: partJson.partNumber, etag: partJson.etag });
+    }
+
+    const completeRes = await server.fetch(
+      new Request(`https://private.example${BOOK_PUBLISHING_ARTIFACTS_MULTIPART_COMPLETE_ROUTE}`, {
+        method: 'POST',
+        headers: { ...ciHeaders, 'content-type': 'application/json' },
+        body: JSON.stringify({
+          contentHash,
+          filename: 'book-portrait-v1.pdf',
+          uploadId: started.uploadId,
+          parts: uploadedParts,
+        }),
+      })
+    );
+    expect(completeRes.status).toBe(200);
+    expect(await completeRes.json()).toMatchObject({
+      ok: true,
+      byteLength: expectedInterior.byteLength,
+    });
+
+    // Abort endpoint succeeds cleanly for a separate upload
+    const abortStart = await server.fetch(
+      new Request(`https://private.example${BOOK_PUBLISHING_ARTIFACTS_MULTIPART_START_ROUTE}`, {
+        method: 'POST',
+        headers: { ...ciHeaders, 'content-type': 'application/json' },
+        body: JSON.stringify({
+          contentHash,
+          filename: 'book-aborted.epub',
+          contentType: 'application/epub+zip',
+        }),
+      })
+    );
+    const abortStarted = (await abortStart.json()) as { uploadId: string };
+    const abortRes = await server.fetch(
+      new Request(`https://private.example${BOOK_PUBLISHING_ARTIFACTS_MULTIPART_ABORT_ROUTE}`, {
+        method: 'POST',
+        headers: { ...ciHeaders, 'content-type': 'application/json' },
+        body: JSON.stringify({
+          contentHash,
+          filename: 'book-aborted.epub',
+          uploadId: abortStarted.uploadId,
+        }),
+      })
+    );
+    expect(abortRes.status).toBe(200);
+
+    // 3. Finalize manifest with preuploaded: true (missing or mismatched sizes fail closed with 400)
+    const missingPreuploadRes = await server.fetch(
+      new Request(`https://private.example${BOOK_PUBLISHING_ARTIFACTS_PUBLISH_ROUTE}`, {
+        method: 'POST',
+        headers: { ...ciHeaders, 'content-type': 'application/json' },
+        body: JSON.stringify({
+          contentHash,
+          edition: 'private',
+          totalPeople: 1,
+          totalVolumes: 1,
+          artifacts: [
+            {
+              artifactId: 'missing-v1',
+              format: 'portrait-pdf',
+              kind: 'interior',
+              volumeNumber: 1,
+              totalVolumes: 1,
+              volumeTitle: 'Volume I',
+              filename: 'not-uploaded.pdf',
+              contentType: 'application/pdf',
+              preuploaded: true,
+              byteLength: 100,
+              sha256: `sha256:${interiorSha}`,
+            },
+          ],
+        }),
+      })
+    );
+    expect(missingPreuploadRes.status).toBe(400);
+
+    const wrongSizePreuploadRes = await server.fetch(
+      new Request(`https://private.example${BOOK_PUBLISHING_ARTIFACTS_PUBLISH_ROUTE}`, {
+        method: 'POST',
+        headers: { ...ciHeaders, 'content-type': 'application/json' },
+        body: JSON.stringify({
+          contentHash,
+          edition: 'private',
+          totalPeople: 1,
+          totalVolumes: 1,
+          artifacts: [
+            {
+              artifactId: 'portrait-v1-interior',
+              format: 'portrait-pdf',
+              kind: 'interior',
+              volumeNumber: 1,
+              totalVolumes: 1,
+              volumeTitle: 'Volume I',
+              filename: 'book-portrait-v1.pdf',
+              contentType: 'application/pdf',
+              preuploaded: true,
+              byteLength: expectedInterior.byteLength + 1,
+              sha256: `sha256:${interiorSha}`,
+            },
+          ],
+        }),
+      })
+    );
+    expect(wrongSizePreuploadRes.status).toBe(400);
+
+    const publishRes = await server.fetch(
+      new Request(`https://private.example${BOOK_PUBLISHING_ARTIFACTS_PUBLISH_ROUTE}`, {
+        method: 'POST',
+        headers: { ...ciHeaders, 'content-type': 'application/json' },
+        body: JSON.stringify({
+          contentHash,
+          edition: 'private',
+          totalPeople: 1,
+          totalVolumes: 1,
+          artifacts: [
+            {
+              artifactId: 'portrait-v1-interior',
+              format: 'portrait-pdf',
+              kind: 'interior',
+              volumeNumber: 1,
+              totalVolumes: 1,
+              volumeTitle: 'Volume I',
+              filename: 'book-portrait-v1.pdf',
+              contentType: 'application/pdf',
+              pageCount: 24,
+              preuploaded: true,
+              byteLength: expectedInterior.byteLength,
+              sha256: `sha256:${interiorSha}`,
+            },
+            {
+              artifactId: 'portrait-v1-cover',
+              format: 'portrait-pdf',
+              kind: 'cover',
+              volumeNumber: 1,
+              totalVolumes: 1,
+              volumeTitle: 'Volume I',
+              filename: 'book-portrait-v1-cover.pdf',
+              contentType: 'application/pdf',
+              pageCount: 1,
+              preuploaded: true,
+              byteLength: coverBytes.byteLength,
+              sha256: `sha256:${coverSha}`,
+            },
+          ],
+        }),
+      })
+    );
+    expect(publishRes.status).toBe(201);
+
+    // 4. Download via /prebuilt/download returns byte-identical reassembled multipart PDF
+    const downloadRes = await server.fetch(
+      new Request(`https://private.example${BOOK_PUBLISHING_PREBUILT_DOWNLOAD_ROUTE}/portrait-v1-interior`, {
+        headers: { cookie: memberCookie },
+      })
+    );
+    expect(downloadRes.status).toBe(200);
+    expect(downloadRes.headers.get('content-length')).toBe(String(expectedInterior.byteLength));
+    expect(new Uint8Array(await downloadRes.arrayBuffer())).toEqual(expectedInterior);
+
+    // 5. Additional validation branches on /ci-media, /artifacts/upload, and /artifacts/multipart/*
+    await ports.mediaStore.put({
+      key: 'media/noext',
+      body: new Uint8Array([1, 2, 3]),
+      contentType: '',
+    });
+    const noExtRes = await server.fetch(
+      new Request(`https://private.example${BOOK_PUBLISHING_CI_MEDIA_ROUTE}/media/noext`, {
+        headers: ciHeaders,
+      })
+    );
+    expect(noExtRes.status).toBe(404);
+
+    // Invalid contentHash, zero content-length, whitespace sha256/content-length, and sha256:-prefixed header
+    expect(
+      (
+        await server.fetch(
+          new Request(
+            `https://private.example${BOOK_PUBLISHING_ARTIFACTS_UPLOAD_ROUTE}?contentHash=bad&filename=cover.pdf`,
+            { method: 'PUT', headers: { ...ciHeaders, 'content-type': 'application/pdf' }, body: coverBytes }
+          )
+        )
+      ).status
+    ).toBe(400);
+    expect(
+      (
+        await server.fetch(
+          new Request(
+            `https://private.example${BOOK_PUBLISHING_ARTIFACTS_UPLOAD_ROUTE}?contentHash=${encodeURIComponent(contentHash)}&filename=cover.pdf`,
+            {
+              method: 'PUT',
+              headers: { ...ciHeaders, 'content-type': 'application/pdf', 'content-length': '0' },
+              body: coverBytes,
+            }
+          )
+        )
+      ).status
+    ).toBe(400);
+    expect(
+      (
+        await server.fetch(
+          new Request(
+            `https://private.example${BOOK_PUBLISHING_ARTIFACTS_UPLOAD_ROUTE}?contentHash=${encodeURIComponent(contentHash)}&filename=book-prefixed.epub`,
+            {
+              method: 'PUT',
+              headers: {
+                ...ciHeaders,
+                'content-type': 'application/epub+zip',
+                'x-kinloom-sha256': `sha256:${coverSha}`,
+              },
+              body: coverBytes,
+            }
+          )
+        )
+      ).status
+    ).toBe(201);
+    expect(
+      (
+        await server.fetch(
+          new Request(
+            `https://private.example${BOOK_PUBLISHING_ARTIFACTS_UPLOAD_ROUTE}?contentHash=${encodeURIComponent(contentHash)}&filename=cover.pdf`,
+            {
+              method: 'PUT',
+              headers: { ...ciHeaders, 'content-type': 'application/pdf' },
+            }
+          )
+        )
+      ).status
+    ).toBe(400);
+
+    // Invalid multipart start, part, complete, and abort payloads
+    expect(
+      (
+        await server.fetch(
+          new Request(`https://private.example${BOOK_PUBLISHING_ARTIFACTS_MULTIPART_START_ROUTE}`, {
+            method: 'POST',
+            headers: { ...ciHeaders, 'content-type': 'application/json' },
+            body: JSON.stringify({
+              contentHash,
+              filename: 'mismatch.epub',
+              contentType: 'application/pdf',
+            }),
+          })
+        )
+      ).status
+    ).toBe(400);
+    expect(
+      (
+        await server.fetch(
+          new Request(
+            `https://private.example${BOOK_PUBLISHING_ARTIFACTS_MULTIPART_PART_ROUTE}?contentHash=${encodeURIComponent(contentHash)}&filename=book-portrait-v1.pdf&uploadId=&partNumber=0`,
+            { method: 'PUT', headers: ciHeaders, body: partA }
+          )
+        )
+      ).status
+    ).toBe(400);
+    expect(
+      (
+        await server.fetch(
+          new Request(
+            `https://private.example${BOOK_PUBLISHING_ARTIFACTS_MULTIPART_PART_ROUTE}?contentHash=${encodeURIComponent(contentHash)}&filename=book-portrait-v1.pdf&uploadId=u1&partNumber=1`,
+            { method: 'PUT', headers: ciHeaders }
+          )
+        )
+      ).status
+    ).toBe(400);
+    expect(
+      (
+        await server.fetch(
+          new Request(`https://private.example${BOOK_PUBLISHING_ARTIFACTS_MULTIPART_COMPLETE_ROUTE}`, {
+            method: 'POST',
+            headers: { ...ciHeaders, 'content-type': 'application/json' },
+            body: JSON.stringify({ contentHash, filename: 'book.pdf', uploadId: 'u1', parts: [] }),
+          })
+        )
+      ).status
+    ).toBe(400);
+    expect(
+      (
+        await server.fetch(
+          new Request(`https://private.example${BOOK_PUBLISHING_ARTIFACTS_MULTIPART_ABORT_ROUTE}`, {
+            method: 'POST',
+            headers: { ...ciHeaders, 'content-type': 'application/json' },
+            body: JSON.stringify({ contentHash: 'bad', filename: 'book.pdf', uploadId: 'u1' }),
+          })
+        )
+      ).status
+    ).toBe(400);
+
+    // 6. MediaStore without multipart support returns HTTP 501 across multipart routes
+    const noMultipartPorts = {
+      ...ports,
+      mediaStore: {
+        head: ports.mediaStore.head.bind(ports.mediaStore),
+        put: ports.mediaStore.put.bind(ports.mediaStore),
+        get: ports.mediaStore.get.bind(ports.mediaStore),
+      },
+    };
+    const noMpServer = createKinloomServer({
+      siteConfig,
+      mode: 'private',
+      sessionSecret: SESSION_SECRET,
+      ports: {
+        ...noMultipartPorts,
+        plugins: [
+          createBookPublishingServerPlugin({
+            bookBackend: createFakeLiveBackend(),
+            ciPublishToken: CI_TOKEN,
+          }),
+        ],
+      },
+    });
+    expect(
+      (
+        await noMpServer.fetch(
+          new Request(`https://private.example${BOOK_PUBLISHING_ARTIFACTS_MULTIPART_START_ROUTE}`, {
+            method: 'POST',
+            headers: { ...ciHeaders, 'content-type': 'application/json' },
+            body: JSON.stringify({
+              contentHash,
+              filename: 'book-portrait-v1.pdf',
+              contentType: 'application/pdf',
+            }),
+          })
+        )
+      ).status
+    ).toBe(501);
+    expect(
+      (
+        await noMpServer.fetch(
+          new Request(
+            `https://private.example${BOOK_PUBLISHING_ARTIFACTS_MULTIPART_PART_ROUTE}?contentHash=${encodeURIComponent(contentHash)}&filename=book-portrait-v1.pdf&uploadId=u1&partNumber=1`,
+            {
+              method: 'PUT',
+              headers: { ...ciHeaders, 'content-type': 'application/octet-stream' },
+              body: partA,
+            }
+          )
+        )
+      ).status
+    ).toBe(501);
+    expect(
+      (
+        await noMpServer.fetch(
+          new Request(`https://private.example${BOOK_PUBLISHING_ARTIFACTS_MULTIPART_COMPLETE_ROUTE}`, {
+            method: 'POST',
+            headers: { ...ciHeaders, 'content-type': 'application/json' },
+            body: JSON.stringify({
+              contentHash,
+              filename: 'book-portrait-v1.pdf',
+              uploadId: 'u1',
+              parts: [{ partNumber: 1, etag: 'e1' }],
+            }),
+          })
+        )
+      ).status
+    ).toBe(501);
+    expect(
+      (
+        await noMpServer.fetch(
+          new Request(`https://private.example${BOOK_PUBLISHING_ARTIFACTS_MULTIPART_ABORT_ROUTE}`, {
+            method: 'POST',
+            headers: { ...ciHeaders, 'content-type': 'application/json' },
+            body: JSON.stringify({
+              contentHash,
+              filename: 'book-portrait-v1.pdf',
+              uploadId: 'u1',
+            }),
+          })
+        )
+      ).status
+    ).toBe(501);
   });
 });

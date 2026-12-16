@@ -30,6 +30,7 @@ import {
   MEDIA_CONTENT_SECURITY_POLICY,
   PDF_MEDIA_CONTENT_SECURITY_POLICY,
 } from '../../http/securityHeaders.js';
+import { isMediaBlobLinkedToLiving, isSafeRelativeMediaKey } from '../../services/mediaService.js';
 import type {
   BookContentHashCacheEntry,
   BookPublishingStateRecord,
@@ -39,6 +40,12 @@ import { BOOK_PUBLISHING_ROUTE_PREFIX } from './types.js';
 
 export const BOOK_PUBLISHING_BUILD_CHECK_ROUTE = `${BOOK_PUBLISHING_ROUTE_PREFIX}/build-check`;
 export const BOOK_PUBLISHING_BUNDLE_ROUTE = `${BOOK_PUBLISHING_ROUTE_PREFIX}/bundle`;
+export const BOOK_PUBLISHING_CI_MEDIA_ROUTE = `${BOOK_PUBLISHING_ROUTE_PREFIX}/ci-media`;
+export const BOOK_PUBLISHING_ARTIFACTS_UPLOAD_ROUTE = `${BOOK_PUBLISHING_ROUTE_PREFIX}/artifacts/upload`;
+export const BOOK_PUBLISHING_ARTIFACTS_MULTIPART_START_ROUTE = `${BOOK_PUBLISHING_ROUTE_PREFIX}/artifacts/multipart/start`;
+export const BOOK_PUBLISHING_ARTIFACTS_MULTIPART_PART_ROUTE = `${BOOK_PUBLISHING_ROUTE_PREFIX}/artifacts/multipart/part`;
+export const BOOK_PUBLISHING_ARTIFACTS_MULTIPART_COMPLETE_ROUTE = `${BOOK_PUBLISHING_ROUTE_PREFIX}/artifacts/multipart/complete`;
+export const BOOK_PUBLISHING_ARTIFACTS_MULTIPART_ABORT_ROUTE = `${BOOK_PUBLISHING_ROUTE_PREFIX}/artifacts/multipart/abort`;
 export const BOOK_PUBLISHING_ARTIFACTS_PUBLISH_ROUTE = `${BOOK_PUBLISHING_ROUTE_PREFIX}/artifacts/publish`;
 export const BOOK_PUBLISHING_PREBUILT_ROUTE = `${BOOK_PUBLISHING_ROUTE_PREFIX}/prebuilt`;
 export const BOOK_PUBLISHING_PREBUILT_DOWNLOAD_ROUTE = `${BOOK_PUBLISHING_ROUTE_PREFIX}/prebuilt/download`;
@@ -51,6 +58,101 @@ export const BOOK_PUBLISHING_BACKEND_SYNC_ROUTE = `${BOOK_PUBLISHING_ROUTE_PREFI
 const PUBLISH_CONTENT_HASH_PATTERN = /^sha256:[0-9a-f]{64}$/i;
 const PUBLISH_ARTIFACT_FILENAME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}\.(pdf|epub)$/;
 const SHORT_HEX_HASH_PATTERN = /^[0-9a-f]{16}$/;
+const SHA256_HEX_64_PATTERN = /^[0-9a-f]{64}$/i;
+const MAX_SINGLE_ARTIFACT_UPLOAD_BYTES = 45 * 1024 * 1024;
+const MAX_MULTIPART_PART_BYTES = 30 * 1024 * 1024;
+
+const CI_MEDIA_EXT_TO_MIME: Readonly<Record<string, string>> = {
+  jpg: 'image/jpeg',
+  jpeg: 'image/jpeg',
+  png: 'image/png',
+  webp: 'image/webp',
+  gif: 'image/gif',
+  svg: 'image/svg+xml',
+};
+
+function isValidBookCiMediaStoreKey(storeKey: string): boolean {
+  if (storeKey.startsWith('media/')) {
+    return isSafeRelativeMediaKey(storeKey.slice('media/'.length));
+  }
+  if (storeKey.startsWith('sources/')) {
+    return isSafeRelativeMediaKey(storeKey.slice('sources/'.length));
+  }
+  return false;
+}
+
+function inferCiImageMimeFromPath(rawPath: string): string {
+  const clean = rawPath.split(/[?#]/, 1)[0]?.toLowerCase() ?? '';
+  const dotIdx = clean.lastIndexOf('.');
+  if (dotIdx < 0) return '';
+  return CI_MEDIA_EXT_TO_MIME[clean.slice(dotIdx + 1)] ?? '';
+}
+
+function expectedArtifactContentType(filename: string): 'application/pdf' | 'application/epub+zip' {
+  return filename.endsWith('.epub') ? 'application/epub+zip' : 'application/pdf';
+}
+
+function parseOptionalSha256Header(rawHeader: string | null): ReturnType<typeof asSha256Hex> | undefined {
+  if (!rawHeader) return undefined;
+  const trimmed = rawHeader.trim();
+  if (!trimmed) return undefined;
+  const hex = trimmed.toLowerCase().startsWith('sha256:') ? trimmed.slice('sha256:'.length) : trimmed;
+  if (!SHA256_HEX_64_PATTERN.test(hex)) {
+    throw new KinloomHttpError(
+      400,
+      'INVALID_UPLOAD_SHA256',
+      'x-kinloom-sha256 header must be a 64-character hex SHA-256 digest.'
+    );
+  }
+  return asSha256Hex(hex.toLowerCase());
+}
+
+function parseOptionalContentLength(rawHeader: string | null, maxBytes: number): number | undefined {
+  if (!rawHeader) return undefined;
+  const trimmed = rawHeader.trim();
+  if (!trimmed) return undefined;
+  if (!/^\d+$/.test(trimmed)) {
+    throw new KinloomHttpError(
+      400,
+      'INVALID_CONTENT_LENGTH',
+      'Content-Length header must be a positive integer.'
+    );
+  }
+  const parsed = Number.parseInt(trimmed, 10);
+  if (!Number.isSafeInteger(parsed) || parsed <= 0) {
+    throw new KinloomHttpError(
+      400,
+      'INVALID_CONTENT_LENGTH',
+      'Content-Length header must be a positive integer.'
+    );
+  }
+  if (parsed > maxBytes) {
+    throw new KinloomHttpError(
+      413,
+      'UPLOAD_TOO_LARGE',
+      `Upload body size ${parsed} exceeds maximum allowed ${maxBytes} bytes.`
+    );
+  }
+  return parsed;
+}
+
+function parseRequiredArtifactQueryKey(url: URL): {
+  readonly contentHash: string;
+  readonly filename: string;
+  readonly r2Key: string;
+} {
+  const contentHash = url.searchParams.get('contentHash')?.trim() ?? '';
+  const filename = url.searchParams.get('filename')?.trim() ?? '';
+  if (!PUBLISH_CONTENT_HASH_PATTERN.test(contentHash)) {
+    throw new KinloomHttpError(
+      400,
+      'INVALID_PUBLISH_PAYLOAD',
+      'contentHash must match sha256:<64 hex characters>.'
+    );
+  }
+  const r2Key = buildSafeBookArtifactKey(contentHash, filename);
+  return { contentHash, filename, r2Key };
+}
 
 function isValidArtifactFilename(filename: string): boolean {
   return PUBLISH_ARTIFACT_FILENAME_PATTERN.test(filename) && !filename.includes('..');
@@ -92,29 +194,42 @@ function sanitizeDownloadFilename(rawFilename: string, isEpub: boolean): string 
   return `${safeStem}${expectedExtension}`;
 }
 
+const PublishArtifactBaseSchema = z.object({
+  artifactId: z.string().min(1),
+  format: z.enum(['portrait-pdf', 'landscape-pdf', 'epub']),
+  kind: z.enum(['interior', 'cover', 'epub']),
+  volumeNumber: z.number().int().min(1),
+  totalVolumes: z.number().int().min(1),
+  volumeTitle: z.string().min(1),
+  filename: z.string().refine(isValidArtifactFilename, {
+    message: 'Artifact filename must be a safe basename ending in .pdf or .epub.',
+  }),
+  contentType: z.enum(['application/pdf', 'application/epub+zip']),
+  pageCount: z.number().int().min(0).optional(),
+  coverPreviewUrl: z
+    .string()
+    .min(1)
+    .refine((value) => isSafeSameOriginRelativePath(value), {
+      message: 'coverPreviewUrl must be a safe same-origin relative path.',
+    })
+    .optional(),
+  chapterSummaries: z.array(BookPublishedChapterOutlineEntrySchema).optional(),
+});
+
 const PublishArtifactItemSchema = z
-  .object({
-    artifactId: z.string().min(1),
-    format: z.enum(['portrait-pdf', 'landscape-pdf', 'epub']),
-    kind: z.enum(['interior', 'cover', 'epub']),
-    volumeNumber: z.number().int().min(1),
-    totalVolumes: z.number().int().min(1),
-    volumeTitle: z.string().min(1),
-    filename: z.string().refine(isValidArtifactFilename, {
-      message: 'Artifact filename must be a safe basename ending in .pdf or .epub.',
+  .union([
+    PublishArtifactBaseSchema.extend({
+      preuploaded: z.literal(true),
+      byteLength: z.number().int().min(1),
+      sha256: z.string().regex(PUBLISH_CONTENT_HASH_PATTERN, {
+        message: 'Pre-uploaded artifact sha256 must match sha256:<64 hex characters>.',
+      }),
     }),
-    contentType: z.enum(['application/pdf', 'application/epub+zip']),
-    pageCount: z.number().int().min(0).optional(),
-    coverPreviewUrl: z
-      .string()
-      .min(1)
-      .refine((value) => isSafeSameOriginRelativePath(value), {
-        message: 'coverPreviewUrl must be a safe same-origin relative path.',
-      })
-      .optional(),
-    chapterSummaries: z.array(BookPublishedChapterOutlineEntrySchema).optional(),
-    contentBase64: z.string().min(1),
-  })
+    PublishArtifactBaseSchema.extend({
+      preuploaded: z.literal(false).optional(),
+      contentBase64: z.string().min(1),
+    }),
+  ])
   .superRefine((item, ctx) => {
     const isEpubFormat = item.format === 'epub';
     const expectedExtension = isEpubFormat ? '.epub' : '.pdf';
@@ -135,6 +250,61 @@ const PublishArtifactItemSchema = z
       });
     }
   });
+
+const MultipartStartPayloadSchema = z
+  .object({
+    contentHash: z.string().regex(PUBLISH_CONTENT_HASH_PATTERN, {
+      message: 'contentHash must match sha256:<64 hex characters>.',
+    }),
+    filename: z.string().refine(isValidArtifactFilename, {
+      message: 'Artifact filename must be a safe basename ending in .pdf or .epub.',
+    }),
+    contentType: z.enum(['application/pdf', 'application/epub+zip']),
+    sha256: z
+      .string()
+      .regex(PUBLISH_CONTENT_HASH_PATTERN, {
+        message: 'sha256 must match sha256:<64 hex characters>.',
+      })
+      .optional(),
+  })
+  .superRefine((item, ctx) => {
+    const expectedType = expectedArtifactContentType(item.filename);
+    if (item.contentType !== expectedType) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['contentType'],
+        message: `Artifact '${item.filename}' requires contentType '${expectedType}'.`,
+      });
+    }
+  });
+
+const MultipartCompletePayloadSchema = z.object({
+  contentHash: z.string().regex(PUBLISH_CONTENT_HASH_PATTERN, {
+    message: 'contentHash must match sha256:<64 hex characters>.',
+  }),
+  filename: z.string().refine(isValidArtifactFilename, {
+    message: 'Artifact filename must be a safe basename ending in .pdf or .epub.',
+  }),
+  uploadId: z.string().min(1),
+  parts: z
+    .array(
+      z.object({
+        partNumber: z.number().int().min(1).max(10000),
+        etag: z.string().min(1),
+      })
+    )
+    .min(1),
+});
+
+const MultipartAbortPayloadSchema = z.object({
+  contentHash: z.string().regex(PUBLISH_CONTENT_HASH_PATTERN, {
+    message: 'contentHash must match sha256:<64 hex characters>.',
+  }),
+  filename: z.string().refine(isValidArtifactFilename, {
+    message: 'Artifact filename must be a safe basename ending in .pdf or .epub.',
+  }),
+  uploadId: z.string().min(1),
+});
 
 const PublishArtifactsPayloadSchema = z.object({
   contentHash: z.string().regex(PUBLISH_CONTENT_HASH_PATTERN, {
@@ -422,7 +592,290 @@ export function createBookBackendControlPlaneRoutes(
       },
     },
 
-    // 2. Authenticated CI artifact publish endpoint -> stores compiled PDFs/EPUBs in R2 & updates published hash
+    // 1c. Authenticated CI media endpoint -> serves non-living archival images to `kinloom book publish`
+    // Privacy-filter state: pre-filtered unconditionally against raw repository state via
+    // `isMediaBlobLinkedToLiving`; living-linked media ALWAYS fails closed with HTTP 404.
+    {
+      method: 'GET',
+      pathPrefix: BOOK_PUBLISHING_CI_MEDIA_ROUTE,
+      minRole: 'public',
+      async handle(ctx) {
+        await assertAdminOrCiToken(ctx, deps.resolveCiPublishToken);
+        const cleanPath = ctx.url.pathname.replace(/\/+$/, '');
+        if (!cleanPath.startsWith(`${BOOK_PUBLISHING_CI_MEDIA_ROUTE}/`)) {
+          return jsonResponse({ error: { code: 'NOT_FOUND', message: 'Media object was not found.' } }, 404, {
+            'x-kinloom-ci-media': '1',
+            'cache-control': 'private, no-store',
+          });
+        }
+        const rawKey = cleanPath.slice(BOOK_PUBLISHING_CI_MEDIA_ROUTE.length + 1);
+        let storeKey: string;
+        try {
+          storeKey = rawKey
+            .split('/')
+            .map((seg) => decodeURIComponent(seg))
+            .join('/');
+        } catch {
+          throw new KinloomHttpError(400, 'INVALID_MEDIA_KEY', 'Malformed media key.');
+        }
+        if (!isValidBookCiMediaStoreKey(storeKey)) {
+          throw new KinloomHttpError(400, 'INVALID_MEDIA_KEY', 'Invalid book CI media key.');
+        }
+
+        const serverPorts = ctx.ports as KinloomServerPorts;
+        const isLivingLinked = await isMediaBlobLinkedToLiving(serverPorts.repository, `/${storeKey}`);
+        if (isLivingLinked) {
+          return jsonResponse({ error: { code: 'NOT_FOUND', message: 'Media object was not found.' } }, 404, {
+            'x-kinloom-ci-media': '1',
+            'cache-control': 'private, no-store',
+          });
+        }
+
+        const stored = await serverPorts.mediaStore.get(storeKey);
+        if (!stored) {
+          return jsonResponse({ error: { code: 'NOT_FOUND', message: 'Media object was not found.' } }, 404, {
+            'x-kinloom-ci-media': '1',
+            'cache-control': 'private, no-store',
+          });
+        }
+
+        const mime =
+          (stored.contentType || inferCiImageMimeFromPath(storeKey) || '')
+            .split(';')[0]
+            ?.trim()
+            .toLowerCase() ?? '';
+        if (!mime.startsWith('image/')) {
+          return jsonResponse({ error: { code: 'NOT_FOUND', message: 'Media object was not found.' } }, 404, {
+            'x-kinloom-ci-media': '1',
+            'cache-control': 'private, no-store',
+          });
+        }
+
+        return new Response(stored.body, {
+          status: 200,
+          headers: {
+            'content-type': mime,
+            'cache-control': 'private, no-store',
+            'content-security-policy': MEDIA_CONTENT_SECURITY_POLICY,
+            'x-content-type-options': 'nosniff',
+            'x-robots-tag': 'noindex, nofollow',
+            'x-kinloom-ci-media': '1',
+          },
+        });
+      },
+    },
+
+    // 2a. Direct single-artifact streaming binary PUT (O(1) Worker RAM, <= 45 MB)
+    {
+      method: 'PUT',
+      pathPrefix: BOOK_PUBLISHING_ARTIFACTS_UPLOAD_ROUTE,
+      minRole: 'public',
+      async handle(ctx) {
+        await assertAdminOrCiToken(ctx, deps.resolveCiPublishToken);
+        const { filename, r2Key } = parseRequiredArtifactQueryKey(ctx.url);
+        const expectedType = expectedArtifactContentType(filename);
+        const rawContentType = (ctx.request.headers.get('content-type') ?? '')
+          .split(';')[0]
+          ?.trim()
+          .toLowerCase();
+        if (rawContentType !== expectedType) {
+          throw new KinloomHttpError(
+            400,
+            'INVALID_CONTENT_TYPE',
+            `Artifact '${filename}' requires Content-Type '${expectedType}'.`
+          );
+        }
+        const declaredLength = parseOptionalContentLength(
+          ctx.request.headers.get('content-length'),
+          MAX_SINGLE_ARTIFACT_UPLOAD_BYTES
+        );
+        const verifiedSha256 = parseOptionalSha256Header(ctx.request.headers.get('x-kinloom-sha256'));
+        if (!ctx.request.body) {
+          throw new KinloomHttpError(400, 'EMPTY_UPLOAD_BODY', 'Upload request body must not be empty.');
+        }
+
+        const serverPorts = ctx.ports as KinloomServerPorts;
+        await serverPorts.mediaStore.put({
+          key: r2Key,
+          body: ctx.request.body,
+          contentType: expectedType,
+          ...(verifiedSha256 !== undefined ? { sha256: verifiedSha256 } : {}),
+        });
+        const head = await serverPorts.mediaStore.head(r2Key);
+        if (!head.exists || !head.sizeBytes || head.sizeBytes <= 0) {
+          if (serverPorts.mediaStore.delete) {
+            await serverPorts.mediaStore.delete(r2Key).catch(() => undefined);
+          }
+          throw new KinloomHttpError(400, 'EMPTY_UPLOAD_BODY', 'Uploaded book artifact was empty.');
+        }
+        if (declaredLength !== undefined && head.sizeBytes !== declaredLength) {
+          throw new KinloomHttpError(
+            400,
+            'UPLOAD_SIZE_MISMATCH',
+            `Uploaded artifact size (${head.sizeBytes}) did not match Content-Length (${declaredLength}).`
+          );
+        }
+
+        return jsonResponse(
+          {
+            ok: true,
+            r2Key,
+            byteLength: head.sizeBytes,
+            ...(verifiedSha256 !== undefined ? { sha256: `sha256:${verifiedSha256}` } : {}),
+          },
+          201
+        );
+      },
+    },
+
+    // 2b. Chunked multipart upload start (for large PDFs / EPUBs > 25 MB)
+    {
+      method: 'POST',
+      pathPrefix: BOOK_PUBLISHING_ARTIFACTS_MULTIPART_START_ROUTE,
+      minRole: 'public',
+      async handle(ctx) {
+        await assertAdminOrCiToken(ctx, deps.resolveCiPublishToken);
+        let payload: z.infer<typeof MultipartStartPayloadSchema>;
+        try {
+          payload = MultipartStartPayloadSchema.parse(await ctx.request.json());
+        } catch (err) {
+          throw new KinloomHttpError(
+            400,
+            'INVALID_PUBLISH_PAYLOAD',
+            err instanceof Error ? err.message : 'Invalid multipart start payload.'
+          );
+        }
+        const r2Key = buildSafeBookArtifactKey(payload.contentHash, payload.filename);
+        const serverPorts = ctx.ports as KinloomServerPorts;
+        if (typeof serverPorts.mediaStore.createMultipartUpload !== 'function') {
+          throw new KinloomHttpError(
+            501,
+            'MULTIPART_UNSUPPORTED',
+            'Active media store does not support multipart uploads.'
+          );
+        }
+        const shaHex = payload.sha256
+          ? asSha256Hex(payload.sha256.slice('sha256:'.length).toLowerCase())
+          : undefined;
+        const handle = await serverPorts.mediaStore.createMultipartUpload(r2Key, {
+          contentType: payload.contentType,
+          ...(shaHex !== undefined ? { sha256: shaHex } : {}),
+        });
+        return jsonResponse({ ok: true, uploadId: handle.uploadId, r2Key: handle.key }, 201);
+      },
+    },
+
+    // 2c. Chunked multipart part upload (streams <= 30 MB part directly into R2 in O(1) Worker RAM)
+    {
+      method: 'PUT',
+      pathPrefix: BOOK_PUBLISHING_ARTIFACTS_MULTIPART_PART_ROUTE,
+      minRole: 'public',
+      async handle(ctx) {
+        await assertAdminOrCiToken(ctx, deps.resolveCiPublishToken);
+        const { r2Key } = parseRequiredArtifactQueryKey(ctx.url);
+        const uploadId = ctx.url.searchParams.get('uploadId')?.trim() ?? '';
+        const rawPartNum = ctx.url.searchParams.get('partNumber')?.trim() ?? '';
+        const partNumber = /^\d+$/.test(rawPartNum) ? Number.parseInt(rawPartNum, 10) : 0;
+        if (!uploadId || !Number.isInteger(partNumber) || partNumber < 1 || partNumber > 10000) {
+          throw new KinloomHttpError(
+            400,
+            'INVALID_MULTIPART_PART',
+            'Valid uploadId and partNumber (1..10000) query parameters are required.'
+          );
+        }
+        parseOptionalContentLength(ctx.request.headers.get('content-length'), MAX_MULTIPART_PART_BYTES);
+        if (!ctx.request.body) {
+          throw new KinloomHttpError(400, 'EMPTY_UPLOAD_BODY', 'Multipart part body must not be empty.');
+        }
+        const serverPorts = ctx.ports as KinloomServerPorts;
+        if (typeof serverPorts.mediaStore.uploadMultipartPart !== 'function') {
+          throw new KinloomHttpError(
+            501,
+            'MULTIPART_UNSUPPORTED',
+            'Active media store does not support multipart uploads.'
+          );
+        }
+        const uploaded = await serverPorts.mediaStore.uploadMultipartPart(
+          r2Key,
+          uploadId,
+          partNumber,
+          ctx.request.body
+        );
+        return jsonResponse({ ok: true, partNumber: uploaded.partNumber, etag: uploaded.etag }, 200);
+      },
+    },
+
+    // 2d. Chunked multipart upload complete
+    {
+      method: 'POST',
+      pathPrefix: BOOK_PUBLISHING_ARTIFACTS_MULTIPART_COMPLETE_ROUTE,
+      minRole: 'public',
+      async handle(ctx) {
+        await assertAdminOrCiToken(ctx, deps.resolveCiPublishToken);
+        let payload: z.infer<typeof MultipartCompletePayloadSchema>;
+        try {
+          payload = MultipartCompletePayloadSchema.parse(await ctx.request.json());
+        } catch (err) {
+          throw new KinloomHttpError(
+            400,
+            'INVALID_PUBLISH_PAYLOAD',
+            err instanceof Error ? err.message : 'Invalid multipart complete payload.'
+          );
+        }
+        const r2Key = buildSafeBookArtifactKey(payload.contentHash, payload.filename);
+        const serverPorts = ctx.ports as KinloomServerPorts;
+        if (typeof serverPorts.mediaStore.completeMultipartUpload !== 'function') {
+          throw new KinloomHttpError(
+            501,
+            'MULTIPART_UNSUPPORTED',
+            'Active media store does not support multipart uploads.'
+          );
+        }
+        await serverPorts.mediaStore.completeMultipartUpload(r2Key, payload.uploadId, payload.parts);
+        const head = await serverPorts.mediaStore.head(r2Key);
+        if (!head.exists || !head.sizeBytes || head.sizeBytes <= 0) {
+          throw new KinloomHttpError(
+            500,
+            'MULTIPART_COMPLETE_MISSING',
+            'Completed multipart artifact was not found in storage.'
+          );
+        }
+        return jsonResponse({ ok: true, r2Key, byteLength: head.sizeBytes }, 200);
+      },
+    },
+
+    // 2e. Chunked multipart upload abort
+    {
+      method: 'POST',
+      pathPrefix: BOOK_PUBLISHING_ARTIFACTS_MULTIPART_ABORT_ROUTE,
+      minRole: 'public',
+      async handle(ctx) {
+        await assertAdminOrCiToken(ctx, deps.resolveCiPublishToken);
+        let payload: z.infer<typeof MultipartAbortPayloadSchema>;
+        try {
+          payload = MultipartAbortPayloadSchema.parse(await ctx.request.json());
+        } catch (err) {
+          throw new KinloomHttpError(
+            400,
+            'INVALID_PUBLISH_PAYLOAD',
+            err instanceof Error ? err.message : 'Invalid multipart abort payload.'
+          );
+        }
+        const r2Key = buildSafeBookArtifactKey(payload.contentHash, payload.filename);
+        const serverPorts = ctx.ports as KinloomServerPorts;
+        if (typeof serverPorts.mediaStore.abortMultipartUpload !== 'function') {
+          throw new KinloomHttpError(
+            501,
+            'MULTIPART_UNSUPPORTED',
+            'Active media store does not support multipart uploads.'
+          );
+        }
+        await serverPorts.mediaStore.abortMultipartUpload(r2Key, payload.uploadId);
+        return jsonResponse({ ok: true, aborted: true, r2Key }, 200);
+      },
+    },
+
+    // 2. Authenticated CI artifact publish endpoint -> finalizes pre-uploaded or inline artifacts & updates published hash
     {
       method: 'POST',
       pathPrefix: BOOK_PUBLISHING_ARTIFACTS_PUBLISH_ROUTE,
@@ -456,16 +909,42 @@ export function createBookBackendControlPlaneRoutes(
 
         const storedEntries: BookPublishedArtifactEntry[] = [];
         for (const item of payload.artifacts) {
-          const bytes = decodeBase64ToBytes(item.contentBase64);
-          const digestHex = toHex(await sha256Bytes(bytes));
           const r2Key = buildSafeBookArtifactKey(payload.contentHash, item.filename);
-          const arrayBuffer = bytes.slice().buffer;
-          await serverPorts.mediaStore.put({
-            key: r2Key,
-            body: arrayBuffer,
-            contentType: item.contentType,
-            sha256: asSha256Hex(digestHex),
-          });
+          let byteLength: number;
+          let sha256Label: string;
+
+          if (item.preuploaded === true) {
+            const head = await serverPorts.mediaStore.head(r2Key);
+            if (!head.exists || !head.sizeBytes || head.sizeBytes <= 0) {
+              throw new KinloomHttpError(
+                400,
+                'PREUPLOADED_ARTIFACT_MISSING',
+                `Pre-uploaded book artifact '${r2Key}' was not found or is empty in storage.`
+              );
+            }
+            if (head.sizeBytes !== item.byteLength) {
+              throw new KinloomHttpError(
+                400,
+                'PREUPLOADED_ARTIFACT_SIZE_MISMATCH',
+                `Pre-uploaded book artifact '${r2Key}' size (${head.sizeBytes}) did not match manifest byteLength (${item.byteLength}).`
+              );
+            }
+            byteLength = head.sizeBytes;
+            sha256Label = item.sha256.toLowerCase();
+          } else {
+            const bytes = decodeBase64ToBytes(item.contentBase64);
+            const digestHex = toHex(await sha256Bytes(bytes));
+            const arrayBuffer = bytes.slice().buffer;
+            await serverPorts.mediaStore.put({
+              key: r2Key,
+              body: arrayBuffer,
+              contentType: item.contentType,
+              sha256: asSha256Hex(digestHex),
+            });
+            byteLength = bytes.byteLength;
+            sha256Label = `sha256:${digestHex}`;
+          }
+
           storedEntries.push({
             artifactId: item.artifactId,
             format: item.format,
@@ -475,13 +954,13 @@ export function createBookBackendControlPlaneRoutes(
             volumeTitle: item.volumeTitle,
             filename: item.filename,
             contentType: item.contentType,
-            byteLength: bytes.byteLength,
+            byteLength,
             pageCount: item.pageCount,
             ...(item.coverPreviewUrl ? { coverPreviewUrl: item.coverPreviewUrl } : {}),
             ...(item.chapterSummaries && item.chapterSummaries.length > 0
               ? { chapterSummaries: item.chapterSummaries }
               : {}),
-            sha256: `sha256:${digestHex}`,
+            sha256: sha256Label,
             r2Key,
           });
         }
@@ -550,6 +1029,7 @@ export function createBookBackendControlPlaneRoutes(
             status: 200,
             headers: {
               'content-type': isEpub ? 'application/epub+zip' : 'application/pdf',
+              'content-length': String(stored.sizeBytes),
               'content-disposition': `${isEpub ? 'attachment' : 'inline'}; filename="${safeFilename}"`,
               'content-security-policy': isEpub
                 ? MEDIA_CONTENT_SECURITY_POLICY
