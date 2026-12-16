@@ -63,6 +63,14 @@ export interface TypstEmitOptions {
   readonly openerRailBudgetScaleByPersonId?: Readonly<Record<string, number>> | undefined;
   /** Optional Pass-2 continuation column-break item index overrides keyed by person ID for balanced partial final prose pages. */
   readonly contColBreakIndexByPersonId?: Readonly<Record<string, number>> | undefined;
+  /** Optional Pass-2 exhibit figure numbers promoted to full-width horizontal cards keyed by person ID. */
+  readonly promotedFullWidthExhibitFigNumsByPersonId?:
+    | Readonly<Record<string, readonly number[]>>
+    | undefined;
+  /** Optional Pass-2 item start index where a final-page single-block tail is wrapped in a bounded 2-column balance block. */
+  readonly contBalancedTailStartIndexByPersonId?: Readonly<Record<string, number>> | undefined;
+  /** Optional Pass-2 sentence-boundary split fraction (0..1) for a final continuation paragraph spilling onto an empty-Col-2 page. */
+  readonly contSplitLastParagraphByPersonId?: Readonly<Record<string, number>> | undefined;
   /** Optional pre-measured pixel dimensions keyed by media file URL (e.g. `/media/foo.jpg`) for zero-decode Pass-1 image stubs. */
   readonly imageDimensionsByFile?:
     | Readonly<Record<string, { readonly widthPx: number; readonly heightPx: number }>>
@@ -838,15 +846,316 @@ function emitTypstPreamble(
   )
 })
 
-#let kin-flow-cols(n, gutter: 0.30in, items, keep-with-next-flags: none, multi-page-body: none) = {
+#let kin-balance-tail(n, gutter: 0.32in, max-h: none, probe-body, render-body: none) = layout(avail => {
+  let out-body = if render-body != none { render-body } else { probe-body }
+  let limit-h = if max-h != none { calc.min(avail.height * 0.96, max-h) } else { avail.height * 0.96 }
+  let col-w = (avail.width - (n - 1) * gutter) / n
+  let single-h = measure(block(width: col-w)[#probe-body]).height
+  if single-h < 48pt or single-h > limit-h * (n - 0.16) {
+    columns(n, gutter: gutter)[#out-body]
+    return
+  }
+  let lo = calc.max(12pt, single-h / n)
+  let hi = calc.min(limit-h, single-h + 24pt)
+  let best-h = none
+  if hi > lo {
+    let probe(h) = {
+      let m = measure(columns(n, gutter: gutter)[#probe-body], width: avail.width, height: h)
+      if m.height < h - 0.01pt { return m.height }
+      let m2 = measure(columns(n, gutter: gutter)[#probe-body], width: avail.width, height: h + 1pt)
+      if m2.height < h + 0.9pt { return m2.height }
+      none
+    }
+    let h-hi = probe(hi)
+    if h-hi != none {
+      best-h = h-hi
+      for _ in range(0, 9) {
+        let mid = (lo + hi) / 2
+        let h-mid = probe(mid)
+        if h-mid != none {
+          best-h = h-mid
+          hi = mid
+        } else {
+          lo = mid
+        }
+      }
+    }
+  }
+  if best-h != none and best-h >= single-h * 0.44 and best-h + 4pt <= limit-h {
+    block(width: avail.width, height: best-h + 4pt)[#columns(n, gutter: gutter)[#out-body]]
+  } else {
+    columns(n, gutter: gutter)[#out-body]
+  }
+})
+
+#let kin-flow-multipage-2col(
+  gutter: 0.32in,
+  items,
+  float-items: none,
+  is-float-flags: none,
+  keep-with-next-flags: none,
+  flow-id: none,
+  top-margin: 0.96in,
+  bottom-margin: 0.90in,
+  last-para-sentences: none,
+  last-para-indent: false,
+  last-para-hits: none,
+  last-para-probes: none,
+  has-events-below: false,
+) = {
+  if items.len() == 0 { return }
+  let render-plain = () => {
+    let body-arr = if float-items != none { float-items } else { items }
+    columns(2, gutter: gutter)[#body-arr.join()]
+  }
+  if flow-id == none or items.len() < 1 {
+    render-plain()
+    return
+  }
+  let s-lbl = label("kin-fc-s-" + flow-id)
+  let e-lbl = label("kin-fc-e-" + flow-id)
+  let m-lbl = label("kin-fc-m-" + flow-id)
+  let t-lbl = label("kin-fc-t-" + flow-id)
+  context {
+    let s-locs = query(s-lbl)
+    let e-locs = query(e-lbl)
+    let m-locs = query(m-lbl)
+    let t-locs = query(t-lbl)
+    let chosen-break = none
+    let balance-tail-start = none
+    let balance-tail-max-h = none
+    let split-last-sent = none
+    if t-locs.len() == 1 {
+      let tv = t-locs.first().value
+      balance-tail-start = tv.start
+      balance-tail-max-h = tv.max-h
+    } else if s-locs.len() == items.len() and e-locs.len() == items.len() {
+      let last-pg = e-locs.last().location().page()
+      let first-pg = s-locs.first().location().page()
+      let col-h = calc.max(120pt, page.height - top-margin - bottom-margin)
+      let mid-x = page.width * 0.45
+      let is-sticky(idx) = if keep-with-next-flags != none and idx >= 0 and idx < keep-with-next-flags.len() {
+        keep-with-next-flags.at(idx)
+      } else { false }
+      let is-flt(idx) = if is-float-flags != none and idx >= 0 and idx < is-float-flags.len() {
+        is-float-flags.at(idx)
+      } else { false }
+      let first-on-last = none
+      let has-float-on-last = false
+      for i in range(0, items.len()) {
+        let sp-pg = s-locs.at(i).location().page()
+        let ep-pg = e-locs.at(i).location().page()
+        if sp-pg == last-pg and first-on-last == none {
+          first-on-last = i
+        }
+        if (sp-pg == last-pg or ep-pg == last-pg) and is-flt(i) {
+          has-float-on-last = true
+        }
+      }
+      if not has-float-on-last and last-pg > first-pg {
+        let h-spill = 0pt
+        if first-on-last == none {
+          let ep = e-locs.last().location().position()
+          if m-locs.len() == 1 and m-locs.first().location().page() == last-pg {
+            let mp = m-locs.first().location().position()
+            h-spill = calc.max(0pt, mp.y - top-margin) + calc.max(0pt, ep.y - top-margin)
+          } else {
+            h-spill = if ep.x < mid-x {
+              calc.max(0pt, ep.y - top-margin)
+            } else {
+              col-h + calc.max(0pt, ep.y - top-margin)
+            }
+          }
+        } else if first-on-last > 0 and e-locs.at(first-on-last - 1).location().page() == last-pg {
+          let ep = e-locs.at(first-on-last - 1).location().position()
+          h-spill = if ep.x < mid-x {
+            calc.max(0pt, ep.y - top-margin)
+          } else {
+            col-h + calc.max(0pt, ep.y - top-margin)
+          }
+        }
+        let item-hs = ()
+        let total-h = h-spill
+        if first-on-last != none {
+          for i in range(first-on-last, items.len()) {
+            let sp = s-locs.at(i).location().position()
+            let ep = e-locs.at(i).location().position()
+            let hi = if sp.x < mid-x and ep.x >= mid-x {
+              calc.max(0pt, col-h - (sp.y - top-margin)) + calc.max(0pt, ep.y - top-margin)
+            } else {
+              calc.max(0pt, ep.y - sp.y)
+            }
+            item-hs.push(hi)
+            total-h += hi
+          }
+        }
+        if first-on-last != none and total-h >= 72pt and total-h <= col-h * 1.72 {
+          let acc = h-spill
+          let best-k = none
+          let best-max = total-h
+          let best-prefers-c1 = false
+          for offset in range(0, item-hs.len()) {
+            let k = first-on-last + offset
+            let c1 = acc
+            let c2 = total-h - acc
+            let prior-is-sticky = k > 0 and is-sticky(k - 1)
+            let has-body-before = h-spill >= 36pt or (offset > 0 and range(first-on-last, k).any(j => not is-sticky(j) and not is-flt(j)))
+            if k > 0 and not prior-is-sticky and has-body-before and c1 >= 40pt and c2 >= 36pt and c1 <= col-h * 0.94 and c2 <= col-h * 0.94 {
+              let c-max = calc.max(c1, c2)
+              let c-min = calc.min(c1, c2)
+              if c-min >= c-max * 0.34 {
+                let prefers-c1 = c1 >= c2
+                if c-max < best-max - 1pt or (calc.abs(c-max - best-max) <= 1pt and prefers-c1 and not best-prefers-c1) {
+                  best-max = c-max
+                  best-k = k
+                  best-prefers-c1 = prefers-c1
+                }
+              }
+            }
+            acc += item-hs.at(offset)
+          }
+          if best-k != none and best-max <= total-h - 24pt {
+            chosen-break = best-k
+          } else if has-events-below and first-on-last > 0 and h-spill <= col-h * 0.45 {
+            let rem-h = col-h - h-spill - 12pt
+            if rem-h >= 120pt {
+              balance-tail-start = first-on-last
+              balance-tail-max-h = rem-h
+            }
+          }
+        } else if first-on-last == none and has-events-below and last-para-sentences != none and last-para-sentences.len() >= 2 and h-spill >= 66pt and h-spill <= col-h * 0.96 {
+          let sp-last = s-locs.last().location()
+          if sp-last.page() <= last-pg - 1 {
+            let sp-pos = sp-last.position()
+            let full-pages-between = calc.max(0, last-pg - 1 - sp-last.page())
+            let h-prev = full-pages-between * 2 * col-h + if sp-pos.x < mid-x {
+              calc.max(0pt, col-h - (sp-pos.y - top-margin)) + col-h
+            } else {
+              calc.max(0pt, col-h - (sp-pos.y - top-margin))
+            }
+            let h-tot = h-prev + h-spill
+            let target-frac = if h-tot > 1pt { (h-prev + h-spill * 0.5) / h-tot } else { 0.5 }
+            let total-chars = last-para-sentences.fold(0, (a, s) => a + s.at(1))
+            let target-chars = total-chars * target-frac
+            let min-chars = total-chars * (h-prev / calc.max(1pt, h-tot) + 0.015)
+            let acc-c = 0
+            let best-s = none
+            let best-dist = total-chars
+            for si in range(0, last-para-sentences.len() - 1) {
+              acc-c += last-para-sentences.at(si).at(1)
+              let rem-c = total-chars - acc-c
+              if acc-c >= min-chars and rem-c >= 25 {
+                let d = calc.abs(acc-c - target-chars)
+                if best-s == none or d < best-dist {
+                  best-dist = d
+                  best-s = si + 1
+                }
+              }
+            }
+            if best-s != none {
+              split-last-sent = best-s
+            }
+          }
+        }
+      }
+    }
+    let pick-item(i, use-flt) = if use-flt and float-items != none { float-items.at(i) } else { items.at(i) }
+    if balance-tail-start != none {
+      let tail-probe = for i in range(balance-tail-start, items.len()) { pick-item(i, false) }
+      let tail-render = for i in range(balance-tail-start, items.len()) {
+        [#metadata(i)#s-lbl]
+        pick-item(i, false)
+        [#metadata(i)#e-lbl]
+      }
+      [#metadata((start: balance-tail-start, max-h: balance-tail-max-h))#t-lbl]
+      columns(2, gutter: gutter)[
+        #for i in range(0, balance-tail-start) {
+          [#metadata(i)#s-lbl]
+          pick-item(i, true)
+          [#metadata(i)#e-lbl]
+        }
+      ]
+      kin-balance-tail(2, gutter: gutter, max-h: balance-tail-max-h, tail-probe, render-body: tail-render)
+    } else if split-last-sent != none and last-para-sentences != none {
+      let last-i = items.len() - 1
+      let head-body = last-para-sentences.slice(0, split-last-sent).map(s => s.at(0)).join([ ])
+      let tail-body = last-para-sentences.slice(split-last-sent).map(s => s.at(0)).join([ ])
+      columns(2, gutter: gutter)[
+        #for i in range(0, last-i) {
+          [#metadata(i)#s-lbl]
+          pick-item(i, true)
+          [#metadata(i)#e-lbl]
+        }
+        [#metadata(last-i)#s-lbl]
+        #if last-para-probes != none { last-para-probes.at(0) }
+        #if last-para-hits != none { last-para-hits }
+        #if last-para-indent {
+          par(first-line-indent: (amount: 1.3em, all: true), spacing: 0.54em)[#head-body]
+        } else {
+          par(first-line-indent: 0pt, spacing: 0.54em)[#head-body]
+        }
+        [#metadata(0)#m-lbl]
+        #colbreak()
+        #par(first-line-indent: 0pt, spacing: 0.54em)[#tail-body]
+        #if last-para-probes != none { last-para-probes.at(1) }
+        [#metadata(last-i)#e-lbl]
+      ]
+    } else {
+      columns(2, gutter: gutter)[
+        #for i in range(0, items.len()) {
+          if chosen-break != none and i == chosen-break { colbreak() }
+          [#metadata(i)#s-lbl]
+          pick-item(i, chosen-break == none or i < chosen-break)
+          [#metadata(i)#e-lbl]
+        }
+      ]
+    }
+  }
+}
+
+#let kin-flow-cols(
+  n,
+  gutter: 0.30in,
+  items,
+  keep-with-next-flags: none,
+  multi-page-body: none,
+  flow-id: none,
+  float-items: none,
+  is-float-flags: none,
+  top-margin: 0.96in,
+  bottom-margin: 0.90in,
+  last-para-sentences: none,
+  last-para-indent: false,
+  last-para-hits: none,
+  last-para-probes: none,
+  has-events-below: false,
+) = {
   if items.len() == 0 { return }
   if n <= 1 {
     items.join()
     return
   }
   if items.len() > 24 {
-    let mp = if multi-page-body != none { multi-page-body } else { items.join() }
-    columns(n, gutter: gutter)[#mp]
+    if n == 2 and flow-id != none {
+      kin-flow-multipage-2col(
+        gutter: gutter,
+        items,
+        float-items: float-items,
+        is-float-flags: is-float-flags,
+        keep-with-next-flags: keep-with-next-flags,
+        flow-id: flow-id,
+        top-margin: top-margin,
+        bottom-margin: bottom-margin,
+        last-para-sentences: last-para-sentences,
+        last-para-indent: last-para-indent,
+        last-para-hits: last-para-hits,
+        last-para-probes: last-para-probes,
+        has-events-below: has-events-below,
+      )
+    } else {
+      let mp = if multi-page-body != none { multi-page-body } else { items.join() }
+      columns(n, gutter: gutter)[#mp]
+    }
     return
   }
   layout(avail => {
@@ -855,86 +1164,26 @@ function emitTypstPreamble(
     let single-page-limit = avail.height * (n - 0.14)
     let single-h = measure(block(width: col-w)[#body]).height
     if single-h > single-page-limit {
-      if n == 2 and multi-page-body == none and items.len() >= 2 {
-        let hs = items.map(it => measure(block(width: col-w)[#it]).height)
-        let prefix = ()
-        let run-h = 0pt
-        for h in hs {
-          run-h += h
-          prefix.push(run-h)
-        }
-        let page-cap = avail.height * 2
-        let chosen-s = none
-        for s in range(1, items.len()) {
-          let prev-sticky = if keep-with-next-flags != none and s - 1 < keep-with-next-flags.len() {
-            keep-with-next-flags.at(s - 1)
-          } else { false }
-          if prev-sticky { continue }
-          let head-h = prefix.at(s - 1)
-          let tail-h = run-h - head-h
-          if tail-h < 96pt or tail-h > avail.height * 1.82 { continue }
-          let full-pgs = calc.floor(head-h / page-cap)
-          let rem-on-pg = head-h - full-pgs * page-cap
-          let fits-clean-pages = full-pgs == 0 and head-h >= avail.height * 1.50 and head-h <= page-cap
-          let fits-small-spill = full-pgs >= 1 and rem-on-pg <= avail.height * 0.48 and (rem-on-pg + tail-h / 2 + 28pt <= avail.height * 0.92)
-          if fits-clean-pages {
-            let head-body = items.slice(0, s).join()
-            let m-head = measure(columns(2, gutter: gutter)[#head-body], width: avail.width, height: avail.height)
-            if m-head.height < avail.height - 0.01pt {
-              chosen-s = s
-              break
-            }
-          } else if fits-small-spill {
-            chosen-s = s
-            break
-          }
-        }
-        if chosen-s != none {
-          let head-body = items.slice(0, chosen-s).join()
-          let tail-body = items.slice(chosen-s).join()
-          columns(2, gutter: gutter)[#head-body]
-          layout(tail-avail => {
-            let t-col-w = (tail-avail.width - gutter) / 2
-            let t-single-h = measure(block(width: t-col-w)[#tail-body]).height
-            let t-lo = calc.max(12pt, t-single-h / 2)
-            let t-hi = calc.min(tail-avail.height * 0.96, t-single-h + 24pt)
-            let t-best-h = none
-            if t-hi > t-lo {
-              let t-probe(h) = {
-                let m = measure(columns(2, gutter: gutter)[#tail-body], width: tail-avail.width, height: h)
-                if m.height < h - 0.01pt { return m.height }
-                let m2 = measure(columns(2, gutter: gutter)[#tail-body], width: tail-avail.width, height: h + 1pt)
-                if m2.height < h + 0.9pt { return m2.height }
-                none
-              }
-              let th-hi = t-probe(t-hi)
-              if th-hi != none {
-                t-best-h = th-hi
-                for _ in range(0, 9) {
-                  let t-mid = (t-lo + t-hi) / 2
-                  let th-mid = t-probe(t-mid)
-                  if th-mid != none {
-                    t-best-h = th-mid
-                    t-hi = t-mid
-                  } else {
-                    t-lo = t-mid
-                  }
-                }
-              }
-            }
-            if t-best-h != none and t-best-h + 2pt <= tail-avail.height * 0.96 {
-              block(width: tail-avail.width, height: t-best-h + 2pt)[
-                #columns(2, gutter: gutter)[#tail-body]
-              ]
-            } else {
-              columns(2, gutter: gutter)[#tail-body]
-            }
-          })
-          return
-        }
+      if n == 2 and flow-id != none {
+        kin-flow-multipage-2col(
+          gutter: gutter,
+          items,
+          float-items: float-items,
+          is-float-flags: is-float-flags,
+          keep-with-next-flags: keep-with-next-flags,
+          flow-id: flow-id,
+          top-margin: top-margin,
+          bottom-margin: bottom-margin,
+          last-para-sentences: last-para-sentences,
+          last-para-indent: last-para-indent,
+          last-para-hits: last-para-hits,
+          last-para-probes: last-para-probes,
+          has-events-below: has-events-below,
+        )
+      } else {
+        let mp = if multi-page-body != none { multi-page-body } else { body }
+        columns(n, gutter: gutter)[#mp]
       }
-      let mp = if multi-page-body != none { multi-page-body } else { body }
-      columns(n, gutter: gutter)[#mp]
       return
     }
     let hs = ()
@@ -1057,136 +1306,83 @@ function emitTypstPreamble(
   })
 }
 
-#let kin-pack-balanced-grid(n, gutter, col-w, items, hs, keep-with-next-flags) = {
-  let total-h = hs.fold(0pt, (acc, x) => acc + x)
-  let cols = ()
-  let start = 0
-  let rem-h = total-h
-  for c in range(0, n) {
-    let cols-left = n - c
-    if cols-left <= 1 or start >= items.len() {
-      let slice = if start < items.len() { items.slice(start) } else { () }
-      cols.push(slice)
-      start = items.len()
-    } else {
-      let target = rem-h / cols-left
-      let acc = 0pt
-      let best-end = start + 1
-      let max-end = items.len() - (cols-left - 1)
-      for k in range(start, max-end) {
-        let h-k = hs.at(k)
-        let is-sticky = if keep-with-next-flags != none and k < keep-with-next-flags.len() {
-          keep-with-next-flags.at(k)
-        } else { false }
-        if k > start and acc + h-k > target and ((acc + h-k) - target > target - acc) {
-          break
-        }
-        acc += h-k
-        best-end = k + 1
-        if not is-sticky and acc >= target {
-          break
-        }
-      }
-      while best-end > start + 1 and keep-with-next-flags != none and best-end - 1 < keep-with-next-flags.len() and keep-with-next-flags.at(best-end - 1) {
-        best-end -= 1
-      }
-      while best-end < items.len() and keep-with-next-flags != none and best-end - 1 < keep-with-next-flags.len() and keep-with-next-flags.at(best-end - 1) {
-        best-end += 1
-      }
-      let used = hs.slice(start, best-end).fold(0pt, (a, b) => a + b)
-      rem-h = calc.max(0pt, rem-h - used)
-      cols.push(items.slice(start, best-end))
-      start = best-end
-    }
-  }
-  let max-col-h = cols.map(ci => if ci.len() == 0 { 0pt } else { measure(block(width: col-w)[#ci.join()]).height }).fold(0pt, (a, b) => calc.max(a, b))
-  (cols: cols, max-h: max-col-h)
-}
-
-#let kin-balanced-tail-cols(n, gutter: 0.26in, full-page-h: 9.0in, group-id, items, keep-with-next-flags: none) = {
+#let kin-index-cols(n, gutter: 0.26in, bottom-margin: 0.9in, group-id, items, keep-with-next-flags: none) = {
   if items.len() == 0 { return }
   if n <= 1 or items.len() == 1 {
     items.join()
     return
   }
+  let pos-lbl = label("kin-idx-pos-" + group-id)
   context {
-    layout(avail => {
-      let col-w = (avail.width - (n - 1) * gutter) / n
-      let hs = items.map(it => measure(block(width: col-w)[#it]).height)
-      let out = ()
-      let idx = 0
-      let is-first = true
-      while idx < items.len() {
-        let cur-h = if is-first { avail.height - 2pt } else { full-page-h - 2pt }
-        let rem-items = items.slice(idx)
-        let rem-hs = hs.slice(idx)
-        let rem-flags = if keep-with-next-flags != none { keep-with-next-flags.slice(idx) } else { none }
-        let rem-total = rem-hs.fold(0pt, (acc, x) => acc + x)
-        if rem-items.len() == 1 {
-          if is-first and cur-h < rem-hs.at(0) {
-            is-first = false
-            continue
-          }
-          out.push(block(width: 100%, spacing: 0pt)[#rem-items.at(0)])
-          break
-        }
-        if rem-total <= cur-h * (n + 0.15) {
-          let bal = kin-pack-balanced-grid(n, gutter, col-w, rem-items, rem-hs, rem-flags)
-          if bal.max-h <= cur-h {
-            out.push(block(width: 100%, spacing: 0pt)[#grid(columns: (1fr,) * n, column-gutter: gutter, align: left + top, ..bal.cols.map(ci => [#ci.join()]))])
-            break
-          }
-        }
-        if is-first and cur-h < calc.max(36pt, rem-hs.at(0)) {
-          is-first = false
-          continue
-        }
-        let cols = ()
-        let page-start = idx
-        for c in range(0, n) {
-          if idx >= items.len() {
-            cols.push(())
-          } else {
-            let start = idx
-            let acc = 0pt
-            while idx < items.len() {
-              let h-i = hs.at(idx)
-              if idx > start and acc + h-i > cur-h { break }
-              acc += h-i
-              idx += 1
-            }
-            while idx < items.len() {
-              let next-h = measure(block(width: col-w)[#items.slice(start, idx + 1).join()]).height
-              if next-h <= cur-h { idx += 1 } else { break }
-            }
-            while idx > start + 1 {
-              let cur-col-h = measure(block(width: col-w)[#items.slice(start, idx).join()]).height
-              if cur-col-h > cur-h { idx -= 1 } else { break }
-            }
-            while idx > start + 1 and keep-with-next-flags != none and idx - 1 < keep-with-next-flags.len() and keep-with-next-flags.at(idx - 1) {
-              idx -= 1
-            }
-            cols.push(items.slice(start, idx))
-          }
-        }
-        if idx >= items.len() {
-          let bal = kin-pack-balanced-grid(n, gutter, col-w, rem-items, rem-hs, rem-flags)
-          if bal.max-h <= cur-h {
-            out.push(block(width: 100%, spacing: 0pt)[#grid(columns: (1fr,) * n, column-gutter: gutter, align: left + top, ..bal.cols.map(ci => [#ci.join()]))])
-          } else {
-            out.push(block(width: 100%, spacing: 0pt)[#grid(columns: (1fr,) * n, column-gutter: gutter, align: left + top, ..cols.map(ci => [#ci.join()]))])
-          }
-          break
-        }
-        if idx == page-start {
-          out.push(columns(n, gutter: gutter)[#rem-items.join()])
-          break
-        }
-        out.push(block(width: 100%, height: cur-h, spacing: 0pt)[#grid(columns: (1fr,) * n, column-gutter: gutter, align: left + top, ..cols.map(ci => [#ci.join()]))])
-        is-first = false
+    let locs = query(pos-lbl)
+    let break-indices = ()
+    if locs.len() == items.len() and items.len() >= 2 {
+      let last-pg = locs.last().location().page()
+      let first-on-last = none
+      let col-mins = ()
+      let col-maxs = ()
+      for c in range(0, n) {
+        col-mins.push(none)
+        col-maxs.push(none)
       }
-      out.join()
-    })
+      let col-w-est = page.width / n
+      for i in range(0, locs.len()) {
+        let loc = locs.at(i).location()
+        if loc.page() == last-pg {
+          if first-on-last == none { first-on-last = i }
+          let pos = loc.position()
+          let c = calc.min(n - 1, calc.max(0, calc.floor(pos.x / col-w-est)))
+          let prev-min = col-mins.at(c)
+          let prev-max = col-maxs.at(c)
+          if prev-min == none or pos.y < prev-min { col-mins.at(c) = pos.y }
+          if prev-max == none or pos.y > prev-max { col-maxs.at(c) = pos.y }
+        }
+      }
+      if first-on-last != none {
+        let tail-len = items.len() - first-on-last
+        let total-span = 0pt
+        let min-y = none
+        for c in range(0, n) {
+          let mn = col-mins.at(c)
+          let mx = col-maxs.at(c)
+          if mn != none and mx != none {
+            if min-y == none or mn < min-y { min-y = mn }
+            total-span += (mx - mn) + 12pt
+          }
+        }
+        let avail-last-h = if min-y != none {
+          calc.max(120pt, page.height - bottom-margin - min-y)
+        } else {
+          page.height - bottom-margin * 2
+        }
+        let col2-empty = n >= 2 and col-mins.at(1) == none
+        let max-balance-span = avail-last-h * (1.55 + (n - 2) * 0.5)
+        if tail-len >= n and (col2-empty or total-span <= max-balance-span) {
+          for b in range(1, n) {
+            let target = first-on-last + calc.ceil(tail-len * b / n)
+            while target > first-on-last and keep-with-next-flags != none and target - 1 < keep-with-next-flags.len() and keep-with-next-flags.at(target - 1) {
+              target -= 1
+            }
+            if target <= first-on-last {
+              target = first-on-last + calc.ceil(tail-len * b / n)
+              while target < items.len() and keep-with-next-flags != none and target - 1 < keep-with-next-flags.len() and keep-with-next-flags.at(target - 1) {
+                target += 1
+              }
+            }
+            if target > first-on-last and target < items.len() and (break-indices.len() == 0 or target > break-indices.last()) {
+              break-indices.push(target)
+            }
+          }
+        }
+      }
+    }
+    columns(n, gutter: gutter)[
+      #for i in range(0, items.len()) {
+        if i in break-indices { colbreak() }
+        [#metadata(i)#pos-lbl]
+        items.at(i)
+      }
+    ]
   }
 }
 
@@ -2424,11 +2620,14 @@ function emitQuickFinderSpread(
     });
 
     const rowInsetY = layout.isCompactHeight ? '2.6pt' : '3.2pt';
+    const qfCols = layout.isNarrowPortrait
+      ? '(1.45fr, 1.0fr, 1.06in, 0.40in)'
+      : '(1.5fr, 1.05fr, 1.22in, 0.48in)';
     const formatAtomicQfPair = (pairRows: readonly string[]): string =>
       [
         `  table.cell(colspan: 4, inset: 0pt, stroke: none)[#box(width: 100%)[`,
         `    #grid(`,
-        `      columns: (1.5fr, 1.05fr, auto, auto),`,
+        `      columns: ${qfCols},`,
         `      inset: (x: 3pt, y: ${rowInsetY}),`,
         `      align: (left + horizon, left + horizon, right + horizon, right + horizon),`,
         `      stroke: (_, y) => (top: none, bottom: 0.4pt + rule-soft),`,
@@ -2445,7 +2644,7 @@ function emitQuickFinderSpread(
     return [
       `#block(sticky: true, above: 6pt, below: 2pt, width: 100%)[#rail-label("${escapeTypstString(group.heading)}", above: 0pt, below: 0pt)]`,
       `#table(`,
-      `  columns: (1.5fr, 1.05fr, auto, auto),`,
+      `  columns: ${qfCols},`,
       `  inset: (x: 3pt, y: ${rowInsetY}),`,
       `  align: (left + horizon, left + horizon, right + horizon, right + horizon),`,
       `  stroke: (_, y) => (top: none, bottom: 0.4pt + rule-soft),`,
@@ -3153,6 +3352,211 @@ export function splitParagraphBlockForBudget(
   ];
 }
 
+/**
+ * Splits a continuation paragraph at the sentence boundary closest to `targetFraction`
+ * (strictly preferring sentence breaks; never splits mid-sentence) so a spilled final-page
+ * paragraph tail can flow cleanly across Column 1 and Column 2 without losing or duplicating text.
+ */
+function splitParagraphBlockAtSentenceFraction(
+  blk: BookIrNarrativeBlock,
+  targetFraction: number
+): readonly [BookIrNarrativeBlock, BookIrNarrativeBlock] | null {
+  if (blk.kind !== 'paragraph' || blk.runs.length === 0) return null;
+  const totalEff = countNarrativeBlockEffectiveChars(blk);
+  if (totalEff < 160) return null;
+  const clampedFrac = Math.min(0.92, Math.max(0.15, targetFraction));
+  const targetChars = totalEff * clampedFrac;
+  const minChars = Math.max(60, totalEff * Math.max(0.12, clampedFrac - 0.32));
+  const maxChars = Math.min(totalEff - 55, totalEff * Math.min(0.95, clampedFrac + 0.22));
+  if (maxChars <= minChars) return null;
+
+  let bestSentence: { runIdx: number; offset: number; dist: number } | null = null;
+  let acc = 0;
+
+  for (let ri = 0; ri < blk.runs.length; ri += 1) {
+    const run = blk.runs[ri];
+    if (!run) continue;
+    if (run.kind === 'cite') {
+      acc += 3.5 + run.citationIndices.length * 2.2;
+      continue;
+    }
+    const txt = run.text;
+    if (run.kind === 'text') {
+      for (let ci = 0; ci < txt.length; ci += 1) {
+        const pos = acc + ci + 1;
+        if (pos > maxChars) break;
+        if (pos < minChars) continue;
+        if (txt[ci] === ' ' && ci > 0 && ci < txt.length - 1) {
+          const prefix = txt.slice(0, ci);
+          if (endsWithNonSentenceAbbreviation(prefix)) continue;
+          if (/[.!?](?:\[\d[\d,\s–-]*\]|["”’)\]])*$/.test(prefix)) {
+            const dist = Math.abs(pos - targetChars);
+            if (!bestSentence || dist < bestSentence.dist) {
+              bestSentence = { runIdx: ri, offset: ci, dist };
+            }
+          }
+        }
+      }
+      const endPos = acc + txt.length;
+      const trimmedEnd = txt.trimEnd();
+      if (
+        endPos >= minChars &&
+        endPos <= maxChars &&
+        /[.!?]["”’)\]]*$/.test(trimmedEnd) &&
+        !endsWithNonSentenceAbbreviation(trimmedEnd)
+      ) {
+        const nextRun = blk.runs[ri + 1];
+        if (nextRun?.kind === 'cite') {
+          const dist = Math.abs(endPos - targetChars);
+          if (!bestSentence || dist < bestSentence.dist) {
+            bestSentence = { runIdx: ri + 1, offset: -1, dist };
+          }
+        }
+      }
+    }
+    acc += txt.length;
+    if (acc > maxChars) break;
+  }
+
+  if (!bestSentence) return null;
+
+  const headRuns: BookIrInlineRun[] = [];
+  const tailRuns: BookIrInlineRun[] = [];
+  for (let ri = 0; ri < blk.runs.length; ri += 1) {
+    const run = blk.runs[ri];
+    if (!run) continue;
+    if (ri < bestSentence.runIdx) {
+      headRuns.push(run);
+    } else if (ri > bestSentence.runIdx) {
+      tailRuns.push(run);
+    } else if (bestSentence.offset < 0) {
+      headRuns.push(run);
+    } else if (run.kind === 'text') {
+      const leftTxt = run.text.slice(0, bestSentence.offset).trimEnd();
+      const rightTxt = run.text.slice(bestSentence.offset).trimStart();
+      if (leftTxt.length > 0) headRuns.push({ ...run, text: leftTxt });
+      if (rightTxt.length > 0) tailRuns.push({ ...run, text: rightTxt });
+    } else {
+      headRuns.push(run);
+    }
+  }
+  while (tailRuns[0]?.kind === 'cite') {
+    const moved = tailRuns.shift();
+    if (moved) headRuns.push(moved);
+  }
+  if (tailRuns[0]?.kind === 'text') {
+    const trimmed = tailRuns[0].text.trimStart();
+    if (trimmed.length === 0) tailRuns.shift();
+    else tailRuns[0] = { ...tailRuns[0], text: trimmed };
+  }
+  const runsToPlain = (runs: readonly BookIrInlineRun[]): string =>
+    runs
+      .map((r) => (r.kind === 'cite' ? '' : r.text))
+      .join('')
+      .trim();
+  const headPlain = runsToPlain(headRuns);
+  const tailPlain = runsToPlain(tailRuns);
+  if (headPlain.length < 40 || tailPlain.length < 40) return null;
+  return [
+    { ...blk, plainText: headPlain, runs: headRuns },
+    {
+      ...blk,
+      plainText: tailPlain,
+      runs: tailRuns,
+      dropCap: false,
+      mentionedPlaceIds: undefined,
+      mentionedPersonIds: undefined,
+    },
+  ];
+}
+
+/**
+ * Splits a sanitized paragraph block into sentence-level Typst markup segments with character
+ * weights so multi-page 2-column continuation tails that spill a single paragraph onto a final
+ * page above Chronological Life Events can split cleanly at a sentence boundary in single-pass Typst.
+ */
+function splitParagraphBlockIntoTypstSentences(
+  rawBlock: BookIrNarrativeBlock
+): readonly { readonly markup: string; readonly chars: number }[] | null {
+  const block = sanitizeNarrativeBlockForPrint(rawBlock);
+  if (block.kind !== 'paragraph' || block.runs.length === 0) return null;
+  const sentences: Array<{ runs: BookIrInlineRun[] }> = [{ runs: [] }];
+
+  for (let ri = 0; ri < block.runs.length; ri += 1) {
+    const run = block.runs[ri];
+    if (!run) continue;
+    if (run.kind === 'cite') {
+      const cur = sentences[sentences.length - 1];
+      if (cur) cur.runs.push(run);
+      const nextRun = block.runs[ri + 1];
+      if (nextRun?.kind !== 'cite') {
+        let prevTextIdx = ri - 1;
+        while (prevTextIdx >= 0 && block.runs[prevTextIdx]?.kind === 'cite') {
+          prevTextIdx -= 1;
+        }
+        const prevRun = prevTextIdx >= 0 ? block.runs[prevTextIdx] : undefined;
+        if (
+          prevRun?.kind === 'text' &&
+          /[.!?]["”’)\]]*$/.test(prevRun.text.trimEnd()) &&
+          !endsWithNonSentenceAbbreviation(prevRun.text.trimEnd()) &&
+          ri < block.runs.length - 1
+        ) {
+          sentences.push({ runs: [] });
+        }
+      }
+      continue;
+    }
+    if (run.kind === 'text') {
+      const txt = run.text;
+      let start = 0;
+      for (let ci = 0; ci < txt.length; ci += 1) {
+        if (txt[ci] === ' ' && ci > start && ci < txt.length - 1) {
+          const prefix = txt.slice(start, ci);
+          if (
+            /[.!?](?:\[\d[\d,\s–-]*\]|["”’)\]])*$/.test(prefix) &&
+            !endsWithNonSentenceAbbreviation(prefix)
+          ) {
+            const seg = txt.slice(start, ci).trimEnd();
+            if (seg.length > 0) {
+              sentences[sentences.length - 1]?.runs.push({ ...run, text: seg });
+            }
+            sentences.push({ runs: [] });
+            start = ci + 1;
+          }
+        }
+      }
+      const rem = txt.slice(start);
+      if (rem.length > 0) {
+        const cleanedRem = sentences[sentences.length - 1]?.runs.length === 0 ? rem.trimStart() : rem;
+        if (cleanedRem.length > 0) {
+          sentences[sentences.length - 1]?.runs.push({ ...run, text: cleanedRem });
+        }
+      }
+      continue;
+    }
+    sentences[sentences.length - 1]?.runs.push(run);
+  }
+
+  const nonEmpty = sentences.filter((s) => s.runs.length > 0);
+  if (nonEmpty.length < 2) return null;
+
+  return nonEmpty.map((s) => {
+    const rendered: string[] = [];
+    let chars = 0;
+    s.runs.forEach((r, idx) => {
+      if (r.kind === 'cite') {
+        const prev = s.runs[idx - 1];
+        if (!prev || prev.kind !== 'cite') rendered.push('#h(0.05em)');
+        chars += 4;
+      } else {
+        chars += r.text.length;
+      }
+      rendered.push(renderSingleInlineRunTypst(r));
+    });
+    return { markup: rendered.join(''), chars: Math.max(1, chars) };
+  });
+}
+
 function estimateInlineExhibitPt(
   ex: BookIrInlineExhibit,
   variant: 'rail' | 'main' | 'continuation',
@@ -3252,7 +3656,10 @@ function emitPersonDossier(
   openerBudgetScale = 1.0,
   openerRailBudgetScale?: number | undefined,
   contColBreakIndex?: number | undefined,
-  imageDimensionsByFile?: Readonly<Record<string, { readonly widthPx: number; readonly heightPx: number }>>
+  imageDimensionsByFile?: Readonly<Record<string, { readonly widthPx: number; readonly heightPx: number }>>,
+  promotedFullWidthExhibitFigNums?: readonly number[] | undefined,
+  contBalancedTailStartIndex?: number | undefined,
+  contSplitLastParagraph?: number | undefined
 ): string {
   const parts: string[] = [];
   const pStartLbl = safeLabelId('pstart', dossier.id);
@@ -4469,9 +4876,37 @@ function emitPersonDossier(
       }
       const pairedOnlyExhibits = [...finalContExhibits];
 
+      // Pass-2 deterministic promotion: any exhibit that Pass-1 probes observed stranded alone in
+      // Column 1 on the final continuation page with empty Column 2 is promoted outside #columns(2).
+      const promotedFigSet = new Set(promotedFullWidthExhibitFigNums ?? []);
+      if (promotedFigSet.size > 0 && !layout.isNarrowPortrait) {
+        if (continuationBlocks.length === 0) {
+          for (let pi = pairedOnlyExhibits.length - 1; pi >= 0; pi -= 1) {
+            const cand = pairedOnlyExhibits[pi];
+            if (cand && promotedFigSet.has(cand.ex.figNum)) {
+              pairedOnlyExhibits.splice(pi, 1);
+              trailingFullWidthExhibits.unshift(cand);
+            }
+          }
+        } else {
+          for (const [rIdx, arr] of [...contExhibitsByRelIdx.entries()].sort((a, b) => b[0] - a[0])) {
+            for (let ai = arr.length - 1; ai >= 0; ai -= 1) {
+              const cand = arr[ai];
+              if (cand && promotedFigSet.has(cand.ex.figNum)) {
+                arr.splice(ai, 1);
+                trailingFullWidthExhibits.unshift(cand);
+              }
+            }
+            if (arr.length === 0) {
+              contExhibitsByRelIdx.delete(rIdx);
+            }
+          }
+        }
+      }
+
       // Promote any sole trailing exhibit outside #columns(2) as a full-width horizontal side-by-side
       // card so it never strands alone in Column 1 with a 100%-blank right column above Chronological Life Events.
-      if (!isSingleFullWidthExhibitOnly && layout.continuationCols === 2) {
+      if (!isSingleFullWidthExhibitOnly && layout.continuationCols === 2 && promotedFigSet.size === 0) {
         if (
           continuationBlocks.length === 0 &&
           pairedOnlyExhibits.length > 1 &&
@@ -4487,9 +4922,12 @@ function emitPersonDossier(
             estimateNarrativeBlockPt(b, contColWidthPt, contCharsPerLine, lineHeightPt, false)
           );
           const totalProsePt = blockPts.reduce((a, b) => a + b, 0);
-          const lastRelIdx = continuationBlocks.length - 1;
-          const lastAttached = contExhibitsByRelIdx.get(lastRelIdx);
-          if (lastAttached && lastAttached.length % 2 === 1) {
+          const attachedRelIndices = [...contExhibitsByRelIdx.keys()].sort((a, b) => a - b);
+          const maxExRelIdx = attachedRelIndices[attachedRelIndices.length - 1];
+          const lastAttached = maxExRelIdx !== undefined ? contExhibitsByRelIdx.get(maxExRelIdx) : undefined;
+          const proseAfterMaxExPt =
+            maxExRelIdx !== undefined ? blockPts.slice(maxExRelIdx + 1).reduce((a, b) => a + b, 0) : 999;
+          if (lastAttached && lastAttached.length % 2 === 1 && proseAfterMaxExPt < 96) {
             const tailCandidate = lastAttached[lastAttached.length - 1];
             const exPt = tailCandidate
               ? estimateInlineExhibitPt(
@@ -4510,10 +4948,10 @@ function emitPersonDossier(
               finalContExhibits.length === 1 ||
               totalProsePt + totalExPt > availHeightPt * 1.82 ||
               totalProsePt < exPt * 1.6;
-            if (shouldPromoteTrailing && tailCandidate) {
+            if (shouldPromoteTrailing && tailCandidate && maxExRelIdx !== undefined) {
               lastAttached.pop();
               if (lastAttached.length === 0) {
-                contExhibitsByRelIdx.delete(lastRelIdx);
+                contExhibitsByRelIdx.delete(maxExRelIdx);
               }
               trailingFullWidthExhibits.push(tailCandidate);
             }
@@ -4556,7 +4994,29 @@ function emitPersonDossier(
       }
       const streamItems: ContStreamItem[] = [];
 
-      if (continuationBlocks.length === 0) {
+      // Pass-2 sentence-boundary split for a single prior-page paragraph spilling onto an empty-Col-2 final page
+      let effectiveContBlocks = continuationBlocks;
+      let effectiveSplitColBreakIdx: number | undefined;
+      if (
+        layout.continuationCols === 2 &&
+        contColBreakIndex === undefined &&
+        contBalancedTailStartIndex === undefined &&
+        contSplitLastParagraph !== undefined &&
+        continuationBlocks.length > 0 &&
+        !contExhibitsByRelIdx.has(continuationBlocks.length - 1)
+      ) {
+        const lastIdx = continuationBlocks.length - 1;
+        const lastBlk = continuationBlocks[lastIdx];
+        if (lastBlk?.kind === 'paragraph') {
+          const splitPair = splitParagraphBlockAtSentenceFraction(lastBlk, contSplitLastParagraph);
+          if (splitPair) {
+            effectiveContBlocks = [...continuationBlocks.slice(0, lastIdx), splitPair[0], splitPair[1]];
+            effectiveSplitColBreakIdx = -1; // Resolved after building streamItems below
+          }
+        }
+      }
+
+      if (effectiveContBlocks.length === 0) {
         const singleExVariant = isSingleFullWidthExhibitOnly ? 'full-width' : 'continuation';
         for (const item of pairedOnlyExhibits) {
           streamItems.push({
@@ -4574,13 +5034,22 @@ function emitPersonDossier(
         }
       } else {
         let prevPara = false;
-        continuationBlocks.forEach((blk, relIdx) => {
-          const indent = prevPara && blk.kind === 'paragraph' && !(relIdx === 0 && contFirstBlockIsSplitTail);
+        effectiveContBlocks.forEach((blk, relIdx) => {
+          const isSplitTailBlk =
+            effectiveSplitColBreakIdx !== undefined && relIdx === effectiveContBlocks.length - 1;
+          const indent =
+            prevPara &&
+            blk.kind === 'paragraph' &&
+            !(relIdx === 0 && contFirstBlockIsSplitTail) &&
+            !isSplitTailBlk;
           const blkHits =
             hitRegistry.emitPlaceHits(blk.mentionedPlaceIds, dossier.id) +
             hitRegistry.emitPersonMentionHits(blk.mentionedPersonIds, dossier.id);
           const nextIsQuote =
-            continuationBlocks[relIdx + 1]?.kind === 'blockquote' && !contExhibitsByRelIdx.has(relIdx);
+            effectiveContBlocks[relIdx + 1]?.kind === 'blockquote' && !contExhibitsByRelIdx.has(relIdx);
+          if (isSplitTailBlk) {
+            effectiveSplitColBreakIdx = streamItems.length;
+          }
           streamItems.push({
             markup: emitNarrativeBlockTypst(blk, false, indent, blkHits, nextIsQuote),
             isSticky: blk.kind === 'heading' || (nextIsQuote && blk.plainText.length <= 230),
@@ -4629,27 +5098,76 @@ function emitPersonDossier(
           const isLast = idx === streamItems.length - 1;
           return isLast ? `${itemProbe}\n${body}\n${tailEndProbe}` : `${itemProbe}\n${body}`;
         };
+        const activeColBreakIndex =
+          contColBreakIndex !== undefined ? contColBreakIndex : effectiveSplitColBreakIdx;
         const hasValidColBreak =
-          contColBreakIndex !== undefined &&
-          Number.isInteger(contColBreakIndex) &&
-          contColBreakIndex > 0 &&
-          contColBreakIndex < streamItems.length;
+          activeColBreakIndex !== undefined &&
+          Number.isInteger(activeColBreakIndex) &&
+          activeColBreakIndex > 0 &&
+          activeColBreakIndex < streamItems.length;
+        const hasValidBalancedTailStart =
+          !hasValidColBreak &&
+          contBalancedTailStartIndex !== undefined &&
+          Number.isInteger(contBalancedTailStartIndex) &&
+          contBalancedTailStartIndex > 0 &&
+          contBalancedTailStartIndex < streamItems.length;
         if (hasValidColBreak) {
           const bodyLines = streamItems.map((it, idx) => {
-            const wrapped = wrapWithProbes(it, idx, idx < contColBreakIndex);
-            return idx === contColBreakIndex ? `#colbreak()\n${wrapped}` : wrapped;
+            const wrapped = wrapWithProbes(it, idx, idx < activeColBreakIndex);
+            return idx === activeColBreakIndex ? `#colbreak()\n${wrapped}` : wrapped;
           });
           parts.push(`#columns(2, gutter: 0.32in)[\n${bodyLines.join('\n')}\n]`);
+        } else if (hasValidBalancedTailStart) {
+          const headLines = streamItems
+            .slice(0, contBalancedTailStartIndex)
+            .map((it, idx) => wrapWithProbes(it, idx, true));
+          const tailLines = streamItems
+            .slice(contBalancedTailStartIndex)
+            .map((it, offset) => wrapWithProbes(it, contBalancedTailStartIndex + offset, false));
+          parts.push(`#columns(2, gutter: 0.32in)[\n${headLines.join('\n')}\n]`);
+          parts.push(`#kin-balance-tail(2, gutter: 0.32in)[\n${tailLines.join('\n')}\n]`);
         } else {
           const itemsTuple = streamItems
             .map((it, idx) => `[\n${wrapWithProbes(it, idx, false)}\n]`)
             .join(', ');
           const stickyTuple = streamItems.map((it) => (it.isSticky ? 'true' : 'false')).join(', ');
-          const multiPageArg = hasInlineContExhibits
-            ? `, multi-page-body: [\n${streamItems.map((it, idx) => wrapWithProbes(it, idx, true)).join('\n')}\n]`
+          const floatItemsArg = hasInlineContExhibits
+            ? `, float-items: (${streamItems.map((it, idx) => `[\n${wrapWithProbes(it, idx, true)}\n]`).join(', ')},), is-float-flags: (${streamItems.map((it) => (it.isFloat ? 'true' : 'false')).join(', ')},)`
             : '';
+          const hasEventsOrFullWidthBelow =
+            overflowEvents.length > 0 ||
+            spillStubLedgerToContinuation ||
+            trailingFullWidthExhibits.length > 0;
+          let lastParaSplitArgs = '';
+          if (
+            hasEventsOrFullWidthBelow &&
+            effectiveContBlocks.length > 0 &&
+            streamItems.length > 0 &&
+            !streamItems[streamItems.length - 1]?.isFloat &&
+            !contExhibitsByRelIdx.has(effectiveContBlocks.length - 1)
+          ) {
+            const lastBlk = effectiveContBlocks[effectiveContBlocks.length - 1];
+            const prevBlk = effectiveContBlocks[effectiveContBlocks.length - 2];
+            if (lastBlk?.kind === 'paragraph') {
+              const sents = splitParagraphBlockIntoTypstSentences(lastBlk);
+              if (sents && sents.length >= 2) {
+                const lastIdx = streamItems.length - 1;
+                const lastItemProbe = `#metadata((kind: "cont-item", id: "${dossierIdEsc}", idx: ${lastIdx}, sticky: false, isFloat: false)) <kinloom-layout-probe>`;
+                const lastIndent =
+                  prevBlk?.kind === 'paragraph' &&
+                  !(effectiveContBlocks.length === 1 && contFirstBlockIsSplitTail);
+                const lastHits =
+                  hitRegistry.emitPlaceHits(lastBlk.mentionedPlaceIds, dossier.id) +
+                  hitRegistry.emitPersonMentionHits(lastBlk.mentionedPersonIds, dossier.id);
+                const sentTuple = sents.map((s) => `([${s.markup}], ${s.chars})`).join(', ');
+                lastParaSplitArgs = `, last-para-sentences: (${sentTuple},), last-para-indent: ${lastIndent ? 'true' : 'false'}${lastHits ? `, last-para-hits: [${lastHits}]` : ''}, last-para-probes: ([${lastItemProbe}], [${tailEndProbe}])`;
+              }
+            }
+          }
+          const topMarginIn = roundToThousandth(layout.topMarginIn);
+          const bottomMarginIn = roundToThousandth(layout.bottomMarginIn);
           parts.push(
-            `#kin-flow-cols(2, gutter: 0.32in, (${itemsTuple},), keep-with-next-flags: (${stickyTuple},)${multiPageArg})`
+            `#kin-flow-cols(2, gutter: 0.32in, (${itemsTuple},), keep-with-next-flags: (${stickyTuple},), flow-id: "${escapeTypstString(dossier.id)}", top-margin: ${topMarginIn}in, bottom-margin: ${bottomMarginIn}in, has-events-below: ${hasEventsOrFullWidthBelow ? 'true' : 'false'}${floatItemsArg}${lastParaSplitArgs})`
           );
         }
       } else {
@@ -4740,7 +5258,10 @@ function emitChapter(
   openerBudgetScaleByPersonId?: Readonly<Record<string, number>> | undefined,
   openerRailBudgetScaleByPersonId?: Readonly<Record<string, number>> | undefined,
   contColBreakIndexByPersonId?: Readonly<Record<string, number>> | undefined,
-  imageDimensionsByFile?: Readonly<Record<string, { readonly widthPx: number; readonly heightPx: number }>>
+  imageDimensionsByFile?: Readonly<Record<string, { readonly widthPx: number; readonly heightPx: number }>>,
+  promotedFullWidthExhibitFigNumsByPersonId?: Readonly<Record<string, readonly number[]>> | undefined,
+  contBalancedTailStartIndexByPersonId?: Readonly<Record<string, number>> | undefined,
+  contSplitLastParagraphByPersonId?: Readonly<Record<string, number>> | undefined
 ): string {
   const parts: string[] = [];
   const roman = chapter.romanNumeral ?? String(chapter.number);
@@ -4887,7 +5408,10 @@ function emitChapter(
         openerBudgetScaleByPersonId?.[cur.id] ?? 1.0,
         openerRailBudgetScaleByPersonId?.[cur.id],
         contColBreakIndexByPersonId?.[cur.id],
-        imageDimensionsByFile
+        imageDimensionsByFile,
+        promotedFullWidthExhibitFigNumsByPersonId?.[cur.id],
+        contBalancedTailStartIndexByPersonId?.[cur.id],
+        contSplitLastParagraphByPersonId?.[cur.id]
       )
     );
     idx += 1;
@@ -5348,16 +5872,22 @@ function emitBackMatter(
   const indexTargets: readonly BookIrIndexTarget[] =
     volume.indexEntries && volume.indexEntries.length > 0
       ? volume.indexEntries
-      : volume.chapters.flatMap((ch) =>
-          ch.people.map((p) => ({
-            term: p.indexName ?? p.displayName,
-            category: 'person' as const,
-            letter: (p.indexName ?? p.displayName).slice(0, 1).toUpperCase() || 'A',
-            sortKey: (p.indexName ?? p.displayName).toLowerCase(),
-            principalPersonId: p.id,
-            mentioningPersonIds: [],
-          }))
-        );
+      : volume.chapters
+          .flatMap((ch) =>
+            ch.people.map((p) => ({
+              term: p.indexName ?? p.displayName,
+              category: 'person' as const,
+              letter: (p.indexName ?? p.displayName).slice(0, 1).toUpperCase() || 'A',
+              sortKey: (p.indexName ?? p.displayName).toLowerCase(),
+              principalPersonId: p.id,
+              mentioningPersonIds: [],
+            }))
+          )
+          .toSorted(
+            (a, b) =>
+              a.letter.localeCompare(b.letter, 'en') ||
+              a.sortKey.localeCompare(b.sortKey, 'en', { sensitivity: 'base' })
+          );
 
   if (indexTargets.length > 0) {
     const personEntries = indexTargets.filter((e) => e.category === 'person');
@@ -5472,19 +6002,17 @@ function emitBackMatter(
       );
     };
 
-    const indexFullPageHIn = roundToThousandth(
-      layout.pageHeightIn - layout.topMarginIn - layout.bottomMarginIn
-    );
+    const indexBottomMarginIn = roundToThousandth(layout.bottomMarginIn);
     if (personIdxItems.length > 0) {
       emitGroupSubbanner('Index of Personal Names', '0pt');
       parts.push(
-        `#kin-balanced-tail-cols(${layout.indexCols}, gutter: 0.26in, full-page-h: ${indexFullPageHIn}in, "person", (${personIdxItems.map((x) => `[\n${x.markup}\n]`).join(', ')},), keep-with-next-flags: (${personIdxItems.map((x) => (x.isStickyHeader ? 'true' : 'false')).join(', ')},))`
+        `#kin-index-cols(${layout.indexCols}, gutter: 0.26in, bottom-margin: ${indexBottomMarginIn}in, "person", (${personIdxItems.map((x) => `[\n${x.markup}\n]`).join(', ')},), keep-with-next-flags: (${personIdxItems.map((x) => (x.isStickyHeader ? 'true' : 'false')).join(', ')},))`
       );
     }
     if (placeIdxItems.length > 0) {
       emitGroupSubbanner('Index of Historic Places', personIdxItems.length > 0 ? '12pt' : '0pt');
       parts.push(
-        `#kin-balanced-tail-cols(${layout.indexCols}, gutter: 0.26in, full-page-h: ${indexFullPageHIn}in, "place", (${placeIdxItems.map((x) => `[\n${x.markup}\n]`).join(', ')},), keep-with-next-flags: (${placeIdxItems.map((x) => (x.isStickyHeader ? 'true' : 'false')).join(', ')},))`
+        `#kin-index-cols(${layout.indexCols}, gutter: 0.26in, bottom-margin: ${indexBottomMarginIn}in, "place", (${placeIdxItems.map((x) => `[\n${x.markup}\n]`).join(', ')},), keep-with-next-flags: (${placeIdxItems.map((x) => (x.isStickyHeader ? 'true' : 'false')).join(', ')},))`
       );
     }
     parts.push(`#cont-banner-state.update(none)`);
@@ -5632,7 +6160,10 @@ export function emitTypstVolumeFromIr(
         options.openerBudgetScaleByPersonId,
         options.openerRailBudgetScaleByPersonId,
         options.contColBreakIndexByPersonId,
-        options.imageDimensionsByFile
+        options.imageDimensionsByFile,
+        options.promotedFullWidthExhibitFigNumsByPersonId,
+        options.contBalancedTailStartIndexByPersonId,
+        options.contSplitLastParagraphByPersonId
       )
     );
   });

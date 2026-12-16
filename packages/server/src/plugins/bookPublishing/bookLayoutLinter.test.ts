@@ -41,6 +41,7 @@ import {
   formatDisplayRegisterNumber,
   formatInlineProofCaption,
   renderMarkdownBlocksWithProofs,
+  sanitizeNarrativeProseJargon,
   stripRawArchivalJargon,
 } from './bookFormatting.js';
 import { compileBookIr } from './bookIrCompiler.js';
@@ -49,6 +50,7 @@ import { computeTrimLiveTextArea, normalizeBookPageCount } from './geometry.js';
 import {
   analyzeRenderedPdfLayout,
   computeBalancedContinuationBreaks,
+  computeContinuationTailAdjustments,
   computeTightenedOpenerBudgetScales,
   extractSpilledOpenerColumns,
   extractSpilledOpenerPersonIds,
@@ -5782,6 +5784,668 @@ describe('Round-2 Blind Reader & Fleet Audit Regressions (5 exact findings)', ()
           expect(indexFolioMatch?.[1]).toBeTruthy();
           expect(endnotesTocLine!.text.trim()).toMatch(/Vol\.\s*III$/);
           expect(endnotesTocLine!.text.trim()).not.toMatch(new RegExp(`\\b${indexFolioMatch![1]}$`));
+        } finally {
+          fs.rmSync(tmpDir, { recursive: true, force: true });
+        }
+      }, 120_000);
+    }
+  );
+});
+
+describe('Round-3 Full-Fleet Audit Blockers (5 exact root causes)', () => {
+  const mkWordLine = (x1: number, y1: number, x2: number, y2: number, words: readonly string[]): string => {
+    const step = Math.max(8, (x2 - x1) / Math.max(1, words.length));
+    return `<line xMin="${x1}" yMin="${y1}" xMax="${x2}" yMax="${y2}">${words
+      .map((w, i) => {
+        const wx1 = x1 + i * step;
+        const wx2 = Math.min(x2, wx1 + Math.max(5, step - 2));
+        return `<word xMin="${wx1}" yMin="${y1}" xMax="${wx2}" yMax="${y2}">${w}</word>`;
+      })
+      .join('')}</line>`;
+  };
+  const mkBboxPage = (w: number, h: number, lines: readonly string[]): string =>
+    `<page width="${w}" height="${h}"><flow><block xMin="0" yMin="0" xMax="${w}" yMax="${h}">${lines.join('')}</block></flow></page>`;
+  const wrapXml = (pages: readonly string[]): string => `<doc>${pages.join('')}</doc>`;
+
+  it('Blocker 1: detects INDEX_ORDER_VIOLATION when multi-page Index columns regress alphabetically and passes valid multi-group indexes', () => {
+    const badIndexXml = wrapXml([
+      // p.1: Col 1 ends at H, Col 2 jumps to M, N, P, R
+      mkBboxPage(612, 792, [
+        mkWordLine(72, 110, 220, 120, ['INDEX', 'OF', 'PERSONAL', 'NAMES']),
+        mkWordLine(72, 130, 82, 141, ['B']),
+        mkWordLine(72, 145, 240, 155, ['Bramwell,', 'Arthur,', '12,', '14']),
+        mkWordLine(72, 165, 82, 176, ['H']),
+        mkWordLine(72, 180, 240, 190, ['Halstead,', 'Clara,', '18']),
+        mkWordLine(325, 130, 336, 141, ['M']),
+        mkWordLine(325, 145, 510, 155, ['Mercer,', 'Hannah,', '22']),
+        mkWordLine(325, 165, 336, 176, ['R']),
+        mkWordLine(325, 180, 510, 190, ['Radcliffe,', 'Thomas,', '25']),
+      ]),
+      // p.2: Col 1 regresses back to H, K, L while Col 2 prints S
+      mkBboxPage(612, 792, [
+        mkWordLine(72, 100, 240, 110, ['Harrow,', 'Evelyn,', '19']),
+        mkWordLine(72, 120, 82, 131, ['K']),
+        mkWordLine(72, 135, 240, 145, ['Kensington,', 'Martha,', '21']),
+        mkWordLine(72, 155, 82, 166, ['L']),
+        mkWordLine(72, 170, 240, 180, ['Langford,', 'Peter,', '23']),
+        mkWordLine(325, 100, 336, 111, ['S']),
+        mkWordLine(325, 115, 510, 125, ['Sterling,', 'Owen,', '28']),
+      ]),
+    ]);
+    const indexProbes = [
+      {
+        val: { kind: 'page-section', section: 'index', cols: 2 },
+        physPage: 1,
+        bodyPage: 1,
+        xPt: 72,
+        yPt: 80,
+      },
+      { val: { kind: 'page-section', section: 'colophon' }, physPage: 3, bodyPage: 3, xPt: 72, yPt: 80 },
+    ];
+    const badSc = analyzeRenderedPdfLayout({
+      bboxLayoutXml: badIndexXml,
+      layoutProbes: indexProbes,
+      trimPreset: 'quarto-8.5x11',
+    });
+    expect(badSc.indexOrderViolations).toBeGreaterThanOrEqual(1);
+    expect(badSc.violations.some((v) => v.code === 'INDEX_ORDER_VIOLATION')).toBe(true);
+
+    // Valid multi-group index (Personal Names A..Z then Historic Places A..Z on same page) must pass
+    const validIndexXml = wrapXml([
+      mkBboxPage(612, 792, [
+        mkWordLine(72, 110, 220, 120, ['INDEX', 'OF', 'PERSONAL', 'NAMES']),
+        mkWordLine(72, 130, 82, 141, ['A']),
+        mkWordLine(72, 145, 240, 155, ['Alder,', 'Clara,', '12']),
+        mkWordLine(325, 130, 336, 141, ['V']),
+        mkWordLine(325, 145, 510, 155, ['Vance,', 'Owen,', '22']),
+        mkWordLine(72, 220, 230, 230, ['INDEX', 'OF', 'HISTORIC', 'PLACES']),
+        mkWordLine(72, 240, 82, 251, ['C']),
+        mkWordLine(72, 255, 240, 265, ['Cedar', 'County,', '12']),
+        mkWordLine(325, 240, 336, 251, ['R']),
+        mkWordLine(325, 255, 510, 265, ['Riverbend,', '22']),
+      ]),
+    ]);
+    const validSc = analyzeRenderedPdfLayout({
+      bboxLayoutXml: validIndexXml,
+      layoutProbes: [
+        {
+          val: { kind: 'page-section', section: 'index', cols: 2 },
+          physPage: 1,
+          bodyPage: 1,
+          xPt: 72,
+          yPt: 80,
+        },
+      ],
+      trimPreset: 'quarto-8.5x11',
+    });
+    expect(validSc.indexOrderViolations).toBe(0);
+  });
+
+  it('Blocker 2: unblinds COLUMN_IMBALANCE for empty Col 2 above full-width Chronological Life Events and computes Pass-2 tail adjustments', () => {
+    // 2-page continuation whose final page (p.3) has 8 lines in Col 1, 0 in Col 2, and full-width Chronological Life Events below
+    const col1ProseLines = Array.from({ length: 8 }, (_, idx) =>
+      mkWordLine(72, 100 + idx * 13, 290, 110 + idx * 13, [
+        'Riverbend',
+        'township',
+        'probate',
+        'deed',
+        'ledger',
+        `line${idx + 1}.`,
+      ])
+    );
+    const eventsTableLines = [
+      mkWordLine(72, 240, 260, 250, ['CHRONOLOGICAL', 'LIFE', 'EVENTS']),
+      mkWordLine(72, 260, 150, 270, ['18', 'March', '1852']),
+      mkWordLine(170, 260, 470, 270, ['Deed', 'conveyance', 'in', 'Riverbend', 'Township']),
+      mkWordLine(490, 260, 545, 270, ['CONFIRMED']),
+    ];
+    const xml = wrapXml([
+      mkBboxPage(612, 792, [mkWordLine(72, 100, 280, 112, ['Opener', 'page'])]),
+      mkBboxPage(612, 792, [
+        ...Array.from({ length: 24 }, (_, idx) =>
+          mkWordLine(72, 100 + idx * 14, 290, 110 + idx * 14, ['Col1', 'intermediate', `l${idx}`])
+        ),
+        ...Array.from({ length: 24 }, (_, idx) =>
+          mkWordLine(325, 100 + idx * 14, 540, 110 + idx * 14, ['Col2', 'intermediate', `r${idx}`])
+        ),
+      ]),
+      mkBboxPage(612, 792, [...col1ProseLines, ...eventsTableLines]),
+    ]);
+    const probes = [
+      {
+        val: { kind: 'dossier-opener-start', id: 'p_empty_col2', name: 'Hannah Alder' },
+        physPage: 1,
+        bodyPage: 1,
+        xPt: 72,
+        yPt: 70,
+      },
+      {
+        val: { kind: 'dossier-cont-prose-start', id: 'p_empty_col2', cols: 2 },
+        physPage: 2,
+        bodyPage: 2,
+        xPt: 72,
+        yPt: 70,
+      },
+      {
+        val: { kind: 'dossier-cont-prose-end', id: 'p_empty_col2' },
+        physPage: 3,
+        bodyPage: 3,
+        xPt: 72,
+        yPt: 215,
+      },
+      {
+        val: { kind: 'dossier-events-start', id: 'p_empty_col2' },
+        physPage: 3,
+        bodyPage: 3,
+        xPt: 72,
+        yPt: 235,
+      },
+      {
+        val: { kind: 'dossier-events-end', id: 'p_empty_col2' },
+        physPage: 3,
+        bodyPage: 3,
+        xPt: 72,
+        yPt: 300,
+      },
+      { val: { kind: 'dossier-end', id: 'p_empty_col2' }, physPage: 3, bodyPage: 3, xPt: 72, yPt: 310 },
+    ];
+    const sc = analyzeRenderedPdfLayout({
+      bboxLayoutXml: xml,
+      layoutProbes: probes,
+      trimPreset: 'quarto-8.5x11',
+    });
+    const p3Imb = sc.violations.filter((v) => v.code === 'COLUMN_IMBALANCE' && v.physicalPage === 3);
+    expect(p3Imb.length).toBe(1);
+
+    // Verify computeContinuationTailAdjustments handles all 4 cases cleanly:
+    // (1) lone exhibit stranded in Col 1 -> promotedFullWidthExhibitFigNumsByPersonId
+    // (2) spilled prior-page prose above item 1 on finalPage -> contColBreakIndexByPersonId
+    // (3) single unbreakable block at top of finalPage -> contBalancedTailStartIndexByPersonId
+    // (4) single spilled paragraph with 0 probes on finalPage -> contSplitLastParagraphByPersonId
+    const adjProbes = [
+      // Dossier A: lone exhibit Fig. 5 in Col 1 on p.3 with empty Col 2
+      {
+        val: { kind: 'dossier-opener-start', id: 'p_ex_lone', name: 'Clara Mercer' },
+        physPage: 1,
+        bodyPage: 1,
+        xPt: 72,
+        yPt: 70,
+      },
+      {
+        val: { kind: 'dossier-cont-prose-start', id: 'p_ex_lone', cols: 2 },
+        physPage: 2,
+        bodyPage: 2,
+        xPt: 72,
+        yPt: 70,
+      },
+      {
+        val: { kind: 'cont-item', id: 'p_ex_lone', idx: 0, sticky: false, isFloat: false },
+        physPage: 2,
+        bodyPage: 2,
+        xPt: 72,
+        yPt: 70,
+      },
+      {
+        val: { kind: 'cont-item', id: 'p_ex_lone', idx: 1, sticky: false, isFloat: true },
+        physPage: 3,
+        bodyPage: 3,
+        xPt: 72,
+        yPt: 72,
+      },
+      {
+        val: { kind: 'exhibit', figNum: 5, variant: 'continuation' },
+        physPage: 3,
+        bodyPage: 3,
+        xPt: 72,
+        yPt: 74,
+      },
+      { val: { kind: 'cont-prose-tail-end', id: 'p_ex_lone' }, physPage: 3, bodyPage: 3, xPt: 72, yPt: 310 },
+      {
+        val: { kind: 'dossier-cont-prose-end', id: 'p_ex_lone' },
+        physPage: 3,
+        bodyPage: 3,
+        xPt: 72,
+        yPt: 315,
+      },
+      { val: { kind: 'dossier-end', id: 'p_ex_lone' }, physPage: 3, bodyPage: 3, xPt: 72, yPt: 480 },
+
+      // Dossier B: spilled prior-page prose (190pt) above item 1 on p.6 (0 prior items on p.6!)
+      {
+        val: { kind: 'dossier-opener-start', id: 'p_spill_brk', name: 'Owen Vance' },
+        physPage: 4,
+        bodyPage: 4,
+        xPt: 72,
+        yPt: 70,
+      },
+      {
+        val: { kind: 'dossier-cont-prose-start', id: 'p_spill_brk', cols: 2 },
+        physPage: 5,
+        bodyPage: 5,
+        xPt: 72,
+        yPt: 70,
+      },
+      {
+        val: { kind: 'cont-item', id: 'p_spill_brk', idx: 0, sticky: false, isFloat: false },
+        physPage: 5,
+        bodyPage: 5,
+        xPt: 330,
+        yPt: 520,
+      },
+      {
+        val: { kind: 'cont-item', id: 'p_spill_brk', idx: 1, sticky: false, isFloat: false },
+        physPage: 6,
+        bodyPage: 6,
+        xPt: 72,
+        yPt: 260,
+      },
+      {
+        val: { kind: 'cont-prose-tail-end', id: 'p_spill_brk' },
+        physPage: 6,
+        bodyPage: 6,
+        xPt: 72,
+        yPt: 470,
+      },
+      {
+        val: { kind: 'dossier-cont-prose-end', id: 'p_spill_brk' },
+        physPage: 6,
+        bodyPage: 6,
+        xPt: 72,
+        yPt: 475,
+      },
+      { val: { kind: 'dossier-end', id: 'p_spill_brk' }, physPage: 6, bodyPage: 6, xPt: 72, yPt: 600 },
+
+      // Dossier C: single unbreakable block starting at top of p.9
+      {
+        val: { kind: 'dossier-opener-start', id: 'p_bal_tail', name: 'Evelyn Thorne' },
+        physPage: 7,
+        bodyPage: 7,
+        xPt: 72,
+        yPt: 70,
+      },
+      {
+        val: { kind: 'dossier-cont-prose-start', id: 'p_bal_tail', cols: 2 },
+        physPage: 8,
+        bodyPage: 8,
+        xPt: 72,
+        yPt: 70,
+      },
+      {
+        val: { kind: 'cont-item', id: 'p_bal_tail', idx: 0, sticky: false, isFloat: false },
+        physPage: 8,
+        bodyPage: 8,
+        xPt: 72,
+        yPt: 70,
+      },
+      {
+        val: { kind: 'cont-item', id: 'p_bal_tail', idx: 1, sticky: false, isFloat: false },
+        physPage: 9,
+        bodyPage: 9,
+        xPt: 72,
+        yPt: 72,
+      },
+      { val: { kind: 'cont-prose-tail-end', id: 'p_bal_tail' }, physPage: 9, bodyPage: 9, xPt: 72, yPt: 320 },
+      {
+        val: { kind: 'dossier-cont-prose-end', id: 'p_bal_tail' },
+        physPage: 9,
+        bodyPage: 9,
+        xPt: 72,
+        yPt: 325,
+      },
+      { val: { kind: 'dossier-end', id: 'p_bal_tail' }, physPage: 9, bodyPage: 9, xPt: 72, yPt: 460 },
+
+      // Dossier D: single prior-page paragraph spilling 95pt onto p.12 with 0 probes on p.12
+      {
+        val: { kind: 'dossier-opener-start', id: 'p_split_last', name: 'Arthur Caldwell' },
+        physPage: 10,
+        bodyPage: 10,
+        xPt: 72,
+        yPt: 70,
+      },
+      {
+        val: { kind: 'dossier-cont-prose-start', id: 'p_split_last', cols: 2 },
+        physPage: 11,
+        bodyPage: 11,
+        xPt: 72,
+        yPt: 70,
+      },
+      {
+        val: { kind: 'cont-item', id: 'p_split_last', idx: 0, sticky: false, isFloat: false },
+        physPage: 11,
+        bodyPage: 11,
+        xPt: 72,
+        yPt: 70,
+      },
+      {
+        val: { kind: 'cont-item', id: 'p_split_last', idx: 1, sticky: false, isFloat: false },
+        physPage: 11,
+        bodyPage: 11,
+        xPt: 330,
+        yPt: 580,
+      },
+      {
+        val: { kind: 'cont-prose-tail-end', id: 'p_split_last' },
+        physPage: 12,
+        bodyPage: 12,
+        xPt: 72,
+        yPt: 165,
+      },
+      {
+        val: { kind: 'dossier-cont-prose-end', id: 'p_split_last' },
+        physPage: 12,
+        bodyPage: 12,
+        xPt: 72,
+        yPt: 170,
+      },
+      { val: { kind: 'dossier-end', id: 'p_split_last' }, physPage: 12, bodyPage: 12, xPt: 72, yPt: 320 },
+    ];
+    const adj = computeContinuationTailAdjustments(adjProbes, 'quarto-8.5x11', 120);
+    expect(adj.promotedFullWidthExhibitFigNumsByPersonId['p_ex_lone']).toEqual([5]);
+    expect(adj.contColBreakIndexByPersonId['p_spill_brk']).toBe(1);
+    expect(adj.contBalancedTailStartIndexByPersonId['p_bal_tail']).toBe(1);
+    expect(adj.contSplitLastParagraphByPersonId['p_split_last']).toBeGreaterThan(0.5);
+    expect(adj.contSplitLastParagraphByPersonId['p_split_last']).toBeLessThan(0.92);
+  });
+
+  it('Blocker 3: cleans orphaned mid-line slash before parentheses and distinguishes wrapped slashes from genuine BROKEN_CROSS_REF_PUNCTUATION', () => {
+    expect(
+      stripRawArchivalJargon(
+        'NARA M704 Roll 394 / FamilySearch ark:/61903/1:1:SYNTH-1 (DGS 001234567, Image 12)'
+      )
+    ).toBe('NARA M704 Roll 394 (DGS 001234567, Image 12)');
+    expect(stripRawArchivalJargon('NARA M432 / ark:/61903/1:1:SYNTH-2 (DGS 007654321, Image 45)')).toBe(
+      'NARA M432 (DGS 007654321, Image 45)'
+    );
+    expect(stripRawArchivalJargon('NARA M432 / FamilySearch ark:/61903/1:1:SYNTH-3 / County Clerk')).toBe(
+      'NARA M432 / County Clerk'
+    );
+    expect(stripRawArchivalJargon('NARA M432 / , Riverbend')).toBe('NARA M432, Riverbend');
+    expect(stripRawArchivalJargon('Section 1/2 (northwest parcel)')).toBe('Section 1/2 (northwest parcel)');
+    expect(
+      sanitizeNarrativeProseJargon(
+        'Recorded on NARA M704 Roll 394 / FamilySearch ark:/61903/1:1:SYNTH-4 (DGS 123).'
+      )
+    ).toBe('Recorded on NARA M704 Roll 394 (DGS 123).');
+
+    // Valid wrapped slashes MUST PASS (0 false positives)
+    const validWrappedXml = wrapXml([
+      mkBboxPage(612, 792, [
+        // Wrapped provenance line: NARA / \n FamilySearch
+        mkWordLine(72, 120, 260, 129, ['NARA', 'M704', 'Roll', '394', '/']),
+        mkWordLine(72, 132, 260, 141, ['FamilySearch', 'FHL', 'Film', '12345']),
+        // Wrapped gravestone inscription: "JANE / \n DOE"
+        mkWordLine(72, 170, 260, 180, ['monument', 'inscribed', '“JANE', '/']),
+        mkWordLine(72, 183, 260, 193, ['DOE', '1812–1888”']),
+        // Wrapped Old-Style double date: 1715/ \n 16
+        mkWordLine(72, 220, 260, 230, ['baptized', 'in', 'February', '1715/']),
+        mkWordLine(72, 233, 260, 243, ['16', 'at', 'Cedar', 'Parish']),
+      ]),
+    ]);
+    const validSc = analyzeRenderedPdfLayout({
+      bboxLayoutXml: validWrappedXml,
+      layoutProbes: [],
+      trimPreset: 'quarto-8.5x11',
+    });
+    expect(validSc.brokenCrossRefPunctuation).toBe(0);
+
+    // Genuine orphaned mid-line ` / (` and block-ending `NARA M432 /` MUST FAIL
+    const brokenSlashXml = wrapXml([
+      mkBboxPage(612, 792, [
+        mkWordLine(72, 120, 340, 130, ['NARA', 'M704', 'Roll', '394', '/', '(DGS', '001234567)']),
+        mkWordLine(72, 180, 220, 190, ['NARA', 'M432', '/']),
+      ]),
+    ]);
+    const brokenSc = analyzeRenderedPdfLayout({
+      bboxLayoutXml: brokenSlashXml,
+      layoutProbes: [],
+      trimPreset: 'quarto-8.5x11',
+    });
+    const bcr = brokenSc.violations.filter((v) => v.code === 'BROKEN_CROSS_REF_PUNCTUATION');
+    expect(bcr.length).toBe(2);
+    expect(bcr.map((v) => v.measured?.['pattern'])).toEqual(
+      expect.arrayContaining(['orphaned-slash-before-punct', 'dangling-trailing-slash'])
+    );
+  });
+
+  it('Blocker 4: never triggers false FIGURE_ORDER_VIOLATION when a promoted full-width Fig. 5 caption straddles midX on a 2-column continuation page', () => {
+    // Reproduces exact geometry: 2-column continuation holding Fig. 3 (Col 1) and Fig. 4 (Col 2) + citation "(See Fig. 5.)",
+    // followed by a promoted full-width horizontal Fig. 5 card whose "FIG." and "5 · NOTE 12" straddle midX (~306pt).
+    const xml = wrapXml([
+      // p.1 Opener with Fig. 1 & Fig. 2
+      mkBboxPage(612, 792, [
+        mkWordLine(72, 200, 180, 210, ['FIG.', '1', '·', 'NOTE', '1']),
+        mkWordLine(250, 200, 420, 210, ['FIG.', '2', '·', 'NOTE', '2']),
+      ]),
+      // p.2 Continuation with Fig. 3 (Col 1), Fig. 4 + "(See Fig. 5.)" (Col 2), and full-width Fig. 5 straddling midX
+      mkBboxPage(612, 792, [
+        mkWordLine(72, 260, 260, 270, ['FIG.', '3', '·', 'NOTE', '3']),
+        mkWordLine(330, 220, 520, 230, ['FIG.', '4', '·', 'NOTE', '4']),
+        mkWordLine(330, 320, 520, 330, ['Buried', 'at', 'Cedar', 'Hill.', '(See', 'Fig.', '5.)']),
+        // Full-width horizontal Fig. 5 card at y=470: "FIG." sits at x=302..314 (left of midX=315), "5" sits at x=318..324 (right of midX)
+        `<line xMin="302" yMin="470" xMax="420" yMax="480"><word xMin="302" yMin="470" xMax="314" yMax="480">FIG.</word><word xMin="318" yMin="470" xMax="324" yMax="480">5</word><word xMin="328" yMin="470" xMax="334" yMax="480">·</word><word xMin="338" yMin="470" xMax="370" yMax="480">NOTE</word><word xMin="374" yMin="470" xMax="390" yMax="480">12</word></line>`,
+      ]),
+    ]);
+    const probes = [
+      {
+        val: { kind: 'dossier-opener-start', id: 'p_fw_fig5', name: 'Owen Mercer' },
+        physPage: 1,
+        bodyPage: 1,
+        xPt: 72,
+        yPt: 70,
+      },
+      { val: { kind: 'exhibit', figNum: 1, variant: 'rail' }, physPage: 1, bodyPage: 1, xPt: 72, yPt: 140 },
+      { val: { kind: 'exhibit', figNum: 2, variant: 'main' }, physPage: 1, bodyPage: 1, xPt: 250, yPt: 140 },
+      {
+        val: { kind: 'dossier-cont-prose-start', id: 'p_fw_fig5', cols: 2 },
+        physPage: 2,
+        bodyPage: 2,
+        xPt: 72,
+        yPt: 70,
+      },
+      {
+        val: { kind: 'exhibit', figNum: 3, variant: 'continuation' },
+        physPage: 2,
+        bodyPage: 2,
+        xPt: 72,
+        yPt: 120,
+      },
+      {
+        val: { kind: 'exhibit', figNum: 4, variant: 'continuation' },
+        physPage: 2,
+        bodyPage: 2,
+        xPt: 330,
+        yPt: 120,
+      },
+      {
+        val: { kind: 'dossier-cont-prose-end', id: 'p_fw_fig5' },
+        physPage: 2,
+        bodyPage: 2,
+        xPt: 330,
+        yPt: 380,
+      },
+      {
+        val: { kind: 'exhibit', figNum: 5, variant: 'full-width' },
+        physPage: 2,
+        bodyPage: 2,
+        xPt: 72,
+        yPt: 430,
+      },
+      { val: { kind: 'dossier-end', id: 'p_fw_fig5' }, physPage: 2, bodyPage: 2, xPt: 72, yPt: 600 },
+    ];
+    const sc = analyzeRenderedPdfLayout({
+      bboxLayoutXml: xml,
+      layoutProbes: probes,
+      trimPreset: 'quarto-8.5x11',
+    });
+    expect(sc.figureOrderViolations).toBe(0);
+    expect(sc.violations.filter((v) => v.code === 'FIGURE_ORDER_VIOLATION')).toEqual([]);
+  });
+
+  describe.skipIf(!TYPST_BIN)(
+    'End-to-end Typst stress & regression tests (1,500 endnotes + 300-entry A..Z index, Quick Finder alignment)',
+    () => {
+      it('compiles 1,500 endnotes + 300 alphabetical index entries in O(1) memory with strict A..Z reading order, 0 BBOX_OVERLAP, 0 INDEX_ORDER_VIOLATION, and consistent Quick Finder column widths', () => {
+        const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'kinloom-r3-stress-'));
+        try {
+          const letters = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
+          const people: BookIrPersonDossier[] = Array.from({ length: 300 }, (_, idx) => {
+            const letter = letters[Math.floor((idx * 26) / 300)]!;
+            const surname = `${letter}alder${String(idx).padStart(3, '0')}`;
+            const given = `Synthetic${idx + 1}`;
+            return {
+              id: `per_stress_${idx + 1}`,
+              registerNumber: `${idx + 1}`,
+              displayName: `${given} ${surname}`,
+              sortName: `${surname}, ${given}`,
+              indexName: `${surname}, ${given} (${1810 + (idx % 60)}–${1880 + (idx % 60)})`,
+              birthYear: 1810 + (idx % 60),
+              deathYear: 1880 + (idx % 60),
+              lifespan: `${1810 + (idx % 60)}–${1880 + (idx % 60)}`,
+              generationRoman: 'II',
+              parentNames: [],
+              spouseNames: [],
+              childNames: [],
+              media: [],
+              biographyParagraphs: [
+                `${given} ${surname} farmed in Cedar County and recorded parcel deeds in Riverbend Township.`,
+              ],
+              events: [],
+              citationIndices: [(idx % 1500) + 1],
+              estimatedLines: 8,
+            };
+          });
+          const sortedIndexEntries = people.map((p, idx) => {
+            const term = p.indexName ?? p.displayName;
+            return {
+              term,
+              category: 'person' as const,
+              letter: term.slice(0, 1).toUpperCase(),
+              sortKey: term.toLowerCase(),
+              principalPersonId: idx < 12 ? p.id : undefined,
+              mentioningPersonIds: [
+                `per_stress_${(idx % 12) + 1}`,
+                `per_stress_${((idx + 3) % 12) + 1}`,
+                `per_stress_${((idx + 7) % 12) + 1}`,
+              ],
+            };
+          });
+          const endnotes = Array.from({ length: 1500 }, (_, i) => ({
+            index: i + 1,
+            sourceId: `src_stress_${i + 1}`,
+            title: `Cedar County Probate Register Vol. ${(i % 12) + 1}`,
+            formattedText: `Cedar County Court Records, Vol. ${(i % 12) + 1}, Folio ${100 + i}, Riverbend Township Archive.`,
+          }));
+
+          const ir: BookIntermediateRepresentation = {
+            schemaVersion: BOOK_IR_SCHEMA_VERSION,
+            engineVersion: BOOK_TYPST_ENGINE_VERSION,
+            contentHash: 'sha256:r3-stress-1500-300',
+            title: 'The Alder Synthetic Stress Archive',
+            subtitle: 'Large Back-Matter Memory & Ordering Verification',
+            familyName: 'Alder',
+            edition: 'public',
+            editionLabel: 'Public Archival Edition',
+            editionYear: '2026',
+            compiledDateLabel: '16 December 2026',
+            archiveYearSpan: { earliestYear: '1810', latestYear: '1940' },
+            totalGenerations: 2,
+            generatedAt: GENERATED_AT_ISO,
+            privacyNotice: 'Living relatives withheld.',
+            stats: {
+              includedPeople: people.length,
+              excludedLivingPeople: 0,
+              includedEvents: 0,
+              includedPlaces: 0,
+              includedSources: endnotes.length,
+              includedMedia: 0,
+              excludedLivingMedia: 0,
+            },
+            volumes: [
+              {
+                volumeNumber: 1,
+                totalVolumes: 1,
+                volumeTitle: 'The Alder Synthetic Stress Archive',
+                yearSpan: '1810–1940',
+                personRangeLabel: 'Aalder000 – Zalder299',
+                quickFinder: {
+                  heading: 'Modern Family Quick Finder',
+                  subtitle: 'Synthetic alignment check',
+                  focalCoupleLabel: 'Synthetic1 Alder',
+                  focalPersonId: 'per_stress_1',
+                  groups: [
+                    {
+                      heading: 'Children',
+                      entries: Array.from({ length: 6 }, (_, i) => ({
+                        personId: `per_stress_${i + 1}`,
+                        displayName: `Synthetic${i + 1} Alder`,
+                        lifespan: `18${20 + i}–18${90 + i}`,
+                        relationLabel: i % 2 === 0 ? 'Child' : 'Child of Focal Anchor',
+                        volumeNumber: 1,
+                        registerNumber: `${i + 1}`,
+                      })),
+                    },
+                  ],
+                },
+                chapters: [
+                  {
+                    id: 'ch_1',
+                    number: 1,
+                    romanNumeral: 'I',
+                    title: 'Synthetic Stress Line',
+                    subtitle: '300 dossiers and 1,500 endnotes',
+                    yearSpan: '1810–1940',
+                    people: people.slice(0, 12),
+                  },
+                ],
+                photoPlates: [],
+                galleryPlates: [],
+                indexEntries: sortedIndexEntries,
+                estimatedPages: 80,
+                personCount: people.length,
+              },
+            ],
+            gazetteer: [],
+            endnotes,
+          };
+
+          const typPath = path.join(tmpDir, 'r3-stress.typ');
+          const pdfPath = path.join(tmpDir, 'r3-stress.pdf');
+          const typSrc = emitTypstVolumeFromIr(ir, ir.volumes[0]!, { trimPreset: 'quarto-8.5x11' });
+          // Blocker 1: must NEVER emit O(N^2) #kin-balanced-tail-cols or #kin-pack-balanced-grid
+          expect(typSrc).not.toContain('kin-balanced-tail-cols');
+          expect(typSrc).not.toContain('kin-pack-balanced-grid');
+          // Blocker 5: Quick Finder table and nested atomic pair grids share identical fixed column widths
+          expect(typSrc).toContain('columns: (1.5fr, 1.05fr, 1.22in, 0.48in)');
+          expect(typSrc).not.toContain('columns: (1.5fr, 1.05fr, auto, auto)');
+
+          fs.writeFileSync(typPath, typSrc, 'utf8');
+          runTypstBoundedSync(TYPST_BIN!, ['compile', '--root', tmpDir, typPath, pdfPath]);
+
+          const probes = queryTypstReport(
+            TYPST_BIN!,
+            typPath,
+            tmpDir,
+            'query(<kinloom-layout-report>).first().value',
+            '<kinloom-layout-report>',
+            false
+          );
+          const bboxXml = execFileSync('pdftotext', ['-bbox-layout', pdfPath, '-'], {
+            encoding: 'utf8',
+            maxBuffer: 64 * 1024 * 1024,
+          });
+          const sc = analyzeRenderedPdfLayout({
+            bboxLayoutXml: bboxXml,
+            layoutProbes: probes,
+            trimPreset: 'quarto-8.5x11',
+          });
+
+          const idxPages = sc.pages.filter(
+            (p) => p.role === 'index-intermediate' || p.role === 'index-final'
+          );
+          expect(idxPages.length).toBeGreaterThanOrEqual(2);
+          expect(sc.indexOrderViolations).toBe(0);
+          expect(sc.bboxOverlaps).toBe(0);
+          expect(sc.columnImbalances).toBe(0);
+          expect(sc.errorCount).toBe(0);
         } finally {
           fs.rmSync(tmpDir, { recursive: true, force: true });
         }

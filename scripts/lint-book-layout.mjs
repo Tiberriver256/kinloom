@@ -22,7 +22,7 @@ import {
   analyzeRenderedPdfLayout,
   BOOK_TRIM_PRESETS,
   compileBookIr,
-  computeBalancedContinuationBreaks,
+  computeContinuationTailAdjustments,
   computeTightenedOpenerBudgetScales,
   emitTypstVolumeFromIr,
   extractSpilledOpenerColumns,
@@ -392,15 +392,35 @@ async function main() {
         spilledCols = extractSpilledOpenerColumns(introspected.layoutReport);
       }
 
-      const balancedBreaks = computeBalancedContinuationBreaks(
+      const tailAdj = computeContinuationTailAdjustments(
         introspected.layoutReport,
         trimPreset,
         inspectedPages
       );
-      const contColBreakIndexByPersonId = Object.keys(balancedBreaks).length > 0 ? balancedBreaks : undefined;
-      if (contColBreakIndexByPersonId) {
+      const contColBreakIndexByPersonId =
+        Object.keys(tailAdj.contColBreakIndexByPersonId).length > 0
+          ? tailAdj.contColBreakIndexByPersonId
+          : undefined;
+      const promotedFullWidthExhibitFigNumsByPersonId =
+        Object.keys(tailAdj.promotedFullWidthExhibitFigNumsByPersonId).length > 0
+          ? tailAdj.promotedFullWidthExhibitFigNumsByPersonId
+          : undefined;
+      const contBalancedTailStartIndexByPersonId =
+        Object.keys(tailAdj.contBalancedTailStartIndexByPersonId).length > 0
+          ? tailAdj.contBalancedTailStartIndexByPersonId
+          : undefined;
+      const contSplitLastParagraphByPersonId =
+        Object.keys(tailAdj.contSplitLastParagraphByPersonId).length > 0
+          ? tailAdj.contSplitLastParagraphByPersonId
+          : undefined;
+      const totalTailAdjustments =
+        Object.keys(tailAdj.contColBreakIndexByPersonId).length +
+        Object.keys(tailAdj.promotedFullWidthExhibitFigNumsByPersonId).length +
+        Object.keys(tailAdj.contBalancedTailStartIndexByPersonId).length +
+        Object.keys(tailAdj.contSplitLastParagraphByPersonId).length;
+      if (totalTailAdjustments > 0) {
         console.error(
-          `[lint-book-layout] Balancing ${Object.keys(contColBreakIndexByPersonId).length} partial final 2-column continuation tail(s).`
+          `[lint-book-layout] Balancing ${totalTailAdjustments} partial final 2-column continuation tail(s).`
         );
         const balancedSrc = emitTypstVolumeFromIr(effectiveIr, vol, {
           trimPreset,
@@ -411,6 +431,9 @@ async function main() {
           openerBudgetScaleByPersonId,
           openerRailBudgetScaleByPersonId,
           contColBreakIndexByPersonId,
+          promotedFullWidthExhibitFigNumsByPersonId,
+          contBalancedTailStartIndexByPersonId,
+          contSplitLastParagraphByPersonId,
         });
         fs.writeFileSync(typPath, balancedSrc, 'utf8');
         introspected = queryTypstIntrospection(typstBin, typPath, outDir);
@@ -432,6 +455,9 @@ async function main() {
         openerBudgetScaleByPersonId,
         openerRailBudgetScaleByPersonId,
         contColBreakIndexByPersonId,
+        promotedFullWidthExhibitFigNumsByPersonId,
+        contBalancedTailStartIndexByPersonId,
+        contSplitLastParagraphByPersonId,
       });
       fs.writeFileSync(typPath, pass2Src, 'utf8');
       compileTypstPdf({

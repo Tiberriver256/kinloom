@@ -14,7 +14,7 @@ import {
   BOOK_PUBLISHING_BUNDLE_ROUTE,
   BOOK_TRIM_PRESETS,
   compileBookIr,
-  computeBalancedContinuationBreaks,
+  computeContinuationTailAdjustments,
   computeCoverDimensionsOffline,
   computeTightenedOpenerBudgetScales,
   type EpubResolvedMediaAsset,
@@ -664,14 +664,33 @@ export async function runBookPublishSubcommand(
           spilledCols = extractSpilledOpenerColumns(introspected.layoutReport);
         }
 
-        const balancedBreaks = computeBalancedContinuationBreaks(
+        const tailAdj = computeContinuationTailAdjustments(
           introspected.layoutReport,
           target.trimPreset,
           inspectedPages > 0 ? inspectedPages : vol.estimatedPages
         );
         const contColBreakIndexByPersonId =
-          Object.keys(balancedBreaks).length > 0 ? balancedBreaks : undefined;
-        if (contColBreakIndexByPersonId) {
+          Object.keys(tailAdj.contColBreakIndexByPersonId).length > 0
+            ? tailAdj.contColBreakIndexByPersonId
+            : undefined;
+        const promotedFullWidthExhibitFigNumsByPersonId =
+          Object.keys(tailAdj.promotedFullWidthExhibitFigNumsByPersonId).length > 0
+            ? tailAdj.promotedFullWidthExhibitFigNumsByPersonId
+            : undefined;
+        const contBalancedTailStartIndexByPersonId =
+          Object.keys(tailAdj.contBalancedTailStartIndexByPersonId).length > 0
+            ? tailAdj.contBalancedTailStartIndexByPersonId
+            : undefined;
+        const contSplitLastParagraphByPersonId =
+          Object.keys(tailAdj.contSplitLastParagraphByPersonId).length > 0
+            ? tailAdj.contSplitLastParagraphByPersonId
+            : undefined;
+        if (
+          contColBreakIndexByPersonId ||
+          promotedFullWidthExhibitFigNumsByPersonId ||
+          contBalancedTailStartIndexByPersonId ||
+          contSplitLastParagraphByPersonId
+        ) {
           const balancedPass1Source = emitTypstVolumeFromIr(ir, vol, {
             trimPreset: target.trimPreset,
             binding: cliBinding,
@@ -681,6 +700,9 @@ export async function runBookPublishSubcommand(
             openerBudgetScaleByPersonId,
             openerRailBudgetScaleByPersonId,
             contColBreakIndexByPersonId,
+            promotedFullWidthExhibitFigNumsByPersonId,
+            contBalancedTailStartIndexByPersonId,
+            contSplitLastParagraphByPersonId,
           });
           await writeFile(typPath, balancedPass1Source, 'utf8');
           if (!useTwoPassRealTypst) {
@@ -714,6 +736,9 @@ export async function runBookPublishSubcommand(
           openerBudgetScaleByPersonId,
           openerRailBudgetScaleByPersonId,
           contColBreakIndexByPersonId,
+          promotedFullWidthExhibitFigNumsByPersonId,
+          contBalancedTailStartIndexByPersonId,
+          contSplitLastParagraphByPersonId,
         });
         await writeFile(typPath, pass2Source, 'utf8');
         await typstCompile({

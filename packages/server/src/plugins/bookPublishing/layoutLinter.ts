@@ -144,7 +144,8 @@ export type LayoutViolationCode =
   | 'DUPLICATE_REGISTER_NUMBER'
   | 'QUICK_FINDER_MISSING'
   | 'RUNNING_HEADER_REGISTER_MISSING'
-  | 'CAPTION_RAW_JARGON';
+  | 'CAPTION_RAW_JARGON'
+  | 'INDEX_ORDER_VIOLATION';
 
 export interface LayoutLintViolation {
   readonly code: LayoutViolationCode;
@@ -227,6 +228,7 @@ export interface LayoutScorecard {
   readonly titleLineCollisions: number;
   readonly brokenCrossRefPunctuation: number;
   readonly captionRawJargon: number;
+  readonly indexOrderViolations: number;
   readonly textConservationOk: boolean;
   readonly missingParagraphCount: number;
   readonly duplicateParagraphCount: number;
@@ -687,21 +689,40 @@ export function computeTightenedOpenerBudgetScales(
   return next;
 }
 
+export interface ContinuationTailAdjustments {
+  readonly contColBreakIndexByPersonId: Record<string, number>;
+  readonly promotedFullWidthExhibitFigNumsByPersonId: Record<string, readonly number[]>;
+  readonly contBalancedTailStartIndexByPersonId: Record<string, number>;
+  readonly contSplitLastParagraphByPersonId: Record<string, number>;
+}
+
 /**
- * Computes Pass-2 static `#colbreak()` item indices from Pass-1 `<kinloom-layout-report>` probes
- * so partial final 2-column continuation pages (both multi-page and float-bearing) balance cleanly
- * across both columns above Chronological Life Events with zero Typst convergence overhead.
+ * Computes Pass-2 continuation tail adjustments from Pass-1 `<kinloom-layout-report>` probes:
+ * 1. Promotes lone trailing exhibits stranded in Column 1 above Chronological Life Events to `'full-width'`.
+ * 2. Inserts a static `#colbreak()` between stream items on imbalanced partial final 2-column pages.
+ * 3. Wraps single-block final-page tails in a bounded O(1) 2-column balance box when no item break exists.
+ * 4. Computes a sentence-boundary split fraction when a single prior-page paragraph spills onto an empty-Col-2 final page.
  */
-export function computeBalancedContinuationBreaks(
+export function computeContinuationTailAdjustments(
   layoutProbes: unknown,
   trimPreset: BookTrimPresetId,
   estimatedPages = 120,
   excludePersonIds?: ReadonlySet<string>
-): Record<string, number> {
+): ContinuationTailAdjustments {
+  const contColBreakIndexByPersonId: Record<string, number> = {};
+  const promotedFullWidthExhibitFigNumsByPersonId: Record<string, readonly number[]> = {};
+  const contBalancedTailStartIndexByPersonId: Record<string, number> = {};
+  const contSplitLastParagraphByPersonId: Record<string, number> = {};
+
   const probes = parseTypstLayoutProbes(layoutProbes);
   const layout = resolveTrimLayout(trimPreset, estimatedPages);
   if (layout.continuationCols !== 2) {
-    return {};
+    return {
+      contColBreakIndexByPersonId,
+      promotedFullWidthExhibitFigNumsByPersonId,
+      contBalancedTailStartIndexByPersonId,
+      contSplitLastParagraphByPersonId,
+    };
   }
 
   const pageWidthPt = layout.pageWidthIn * 72;
@@ -718,7 +739,9 @@ export function computeBalancedContinuationBreaks(
 
   for (const p of probes) {
     if (p.kind === 'exhibit') {
-      exhibitPages.add(p.physPage);
+      if (p.variant !== 'full-width') {
+        exhibitPages.add(p.physPage);
+      }
       const exList = exhibitProbesByPage.get(p.physPage) ?? [];
       exList.push(p);
       exhibitProbesByPage.set(p.physPage, exList);
@@ -731,21 +754,68 @@ export function computeBalancedContinuationBreaks(
     }
   }
 
-  const result: Record<string, number> = {};
-
   for (const span of spans) {
     if (excludePersonIds?.has(span.id)) continue;
     if (span.continuationCols !== 2 || span.proseStartPage === null || span.proseEndPage === null) continue;
     const tailEnd = tailEndByDossier.get(span.id);
     if (!tailEnd) continue;
     const finalPage = tailEnd.physPage;
-    const finalPageExhibits = exhibitProbesByPage.get(finalPage) ?? [];
-    const finalPageHasExhibit = exhibitPages.has(finalPage);
-    // If Column 2 on the final page already holds an exhibit, do not emit a Pass-2 #colbreak()
+    const finalPageExhibits = (exhibitProbesByPage.get(finalPage) ?? []).filter(
+      (ex) => ex.variant !== 'full-width'
+    );
+    const finalPageHasExhibit = finalPageExhibits.length > 0;
+    // If Column 2 on the final page already holds an exhibit, do not alter Pass-2 layout
     if (finalPageExhibits.some((ex) => ex.xPt >= midX)) continue;
 
     const allItems = (itemsByDossier.get(span.id) ?? []).sort((a, b) => (a.idx ?? 0) - (b.idx ?? 0));
-    if (allItems.length < 2) continue;
+    if (allItems.length === 0) continue;
+
+    const linearY = (probe: LayoutProbeEntry): number =>
+      probe.xPt < midX
+        ? Math.max(0, probe.yPt - contentTopPt)
+        : availHeightPt + Math.max(0, probe.yPt - contentTopPt);
+
+    const endS = linearY(tailEnd);
+    const col1H = Math.min(availHeightPt, endS);
+    const col2H = Math.max(0, endS - availHeightPt);
+
+    // Case 1: Sole trailing exhibit stranded alone in Column 1 with empty Column 2 -> promote to 'full-width'
+    if (col2H === 0 && finalPageExhibits.length === 1 && !layout.isNarrowPortrait) {
+      const loneEx = finalPageExhibits[0];
+      const nonFloatItemsOnFinal = allItems.filter((it) => it.physPage === finalPage && !it.isFloat);
+      const exTopOffset = loneEx ? Math.max(0, loneEx.yPt - contentTopPt) : 999;
+      if (
+        loneEx?.figNum !== undefined &&
+        loneEx.xPt < midX &&
+        exTopOffset <= 72 &&
+        col1H <= 360 &&
+        nonFloatItemsOnFinal.length === 0
+      ) {
+        promotedFullWidthExhibitFigNumsByPersonId[span.id] = [loneEx.figNum];
+        continue;
+      }
+    }
+
+    if (allItems.length < 2) {
+      // Single-item continuation spilling onto a second page or starting on finalPage with empty Col 2
+      if (col2H === 0 && col1H >= 66 && finalPage > span.proseStartPage && !finalPageHasExhibit) {
+        const onlyItem = allItems[0];
+        if (onlyItem && onlyItem.physPage === finalPage && linearY(onlyItem) <= 28 && !onlyItem.isFloat) {
+          contBalancedTailStartIndexByPersonId[span.id] = onlyItem.idx ?? 0;
+        } else if (onlyItem && onlyItem.physPage === finalPage - 1 && !onlyItem.sticky && !onlyItem.isFloat) {
+          const hPrev =
+            onlyItem.xPt < midX
+              ? Math.max(0, availHeightPt - Math.max(0, onlyItem.yPt - contentTopPt)) + availHeightPt
+              : Math.max(0, availHeightPt - Math.max(0, onlyItem.yPt - contentTopPt));
+          const hTotal = Math.max(1, hPrev + col1H);
+          contSplitLastParagraphByPersonId[span.id] = Math.min(
+            0.92,
+            Math.max(0.15, (hPrev + col1H * 0.5) / hTotal)
+          );
+        }
+      }
+      continue;
+    }
 
     let lastFloatIdx = -1;
     let lastFloatIdxOnFinalPage = -1;
@@ -765,14 +835,6 @@ export function computeBalancedContinuationBreaks(
     // 1-page exhibit-free continuations are already balanced by #kin-flow-cols's #grid
     if (finalPage === span.proseStartPage && lastFloatIdx < 0 && !finalPageHasExhibit) continue;
 
-    const linearY = (probe: LayoutProbeEntry): number =>
-      probe.xPt < midX
-        ? Math.max(0, probe.yPt - contentTopPt)
-        : availHeightPt + Math.max(0, probe.yPt - contentTopPt);
-
-    const endS = linearY(tailEnd);
-    const col1H = Math.min(availHeightPt, endS);
-    const col2H = Math.max(0, endS - availHeightPt);
     const isShortTail = col1H < 90;
     if (col1H < 48 || col2H >= col1H * 0.6) continue;
 
@@ -782,6 +844,8 @@ export function computeBalancedContinuationBreaks(
     const minCol1Pt = isShortTail ? 22 : 64;
     const minCol2Pt = isShortTail ? 22 : 48;
     const minImprovementPt = isShortTail ? 18 : 36;
+    const minCol1ToCol2 = col2H === 0 ? 0.34 : 0.5;
+    const minBalanceRatio = col2H === 0 ? 0.32 : 0.45;
 
     for (const it of allItems) {
       if (it.physPage !== finalPage || it.idx === undefined || it.idx <= 0) continue;
@@ -797,15 +861,15 @@ export function computeBalancedContinuationBreaks(
         backIdx -= 1;
       }
       if (backIdx >= 0 && itemByIdx.get(backIdx)?.sticky) continue;
-      const hasNonStickyBodyBeforeOnFinalPage = allItems.some(
-        (prior) =>
-          prior.physPage === finalPage &&
-          prior.idx !== undefined &&
-          prior.idx < curIdx &&
-          !prior.sticky &&
-          !prior.isFloat
+      // If earlier items started on finalPage before curIdx, require at least one non-sticky, non-float body
+      // item among them so we never strand a lone sticky heading or lone float in Col 1. When ZERO prior items
+      // started on finalPage, col1IfBreak >= minCol1Pt proves spilled prose from finalPage - 1 fills Col 1 above curIdx.
+      const priorOnFinalPage = allItems.filter(
+        (prior) => prior.physPage === finalPage && prior.idx !== undefined && prior.idx < curIdx
       );
-      if (!hasNonStickyBodyBeforeOnFinalPage) continue;
+      if (priorOnFinalPage.length > 0 && !priorOnFinalPage.some((prior) => !prior.sticky && !prior.isFloat)) {
+        continue;
+      }
 
       const col1IfBreak = linearY(it);
       const col2IfBreak = endS - col1IfBreak;
@@ -813,9 +877,9 @@ export function computeBalancedContinuationBreaks(
       if (col2IfBreak > availHeightPt - 28) continue;
       const candidateMaxH = Math.max(col1IfBreak, col2IfBreak);
       const candidateMinH = Math.min(col1IfBreak, col2IfBreak);
-      // Never emit a #colbreak() that leaves Column 1 dramatically shorter than Column 2
-      // (e.g. stranding 4-11 lines in Col 1 beside 38-52 lines in Col 2).
-      if (col1IfBreak < col2IfBreak * 0.5 || candidateMinH < candidateMaxH * 0.45) continue;
+      if (col1IfBreak < col2IfBreak * minCol1ToCol2 || candidateMinH < candidateMaxH * minBalanceRatio) {
+        continue;
+      }
 
       const prefersCol1 = col1IfBreak >= col2IfBreak;
       if (
@@ -829,11 +893,53 @@ export function computeBalancedContinuationBreaks(
     }
 
     if (bestIdx !== null && bestMaxH <= col1H - minImprovementPt) {
-      result[span.id] = bestIdx;
+      contColBreakIndexByPersonId[span.id] = bestIdx;
+      continue;
+    }
+
+    // Fallback when no clean item-boundary #colbreak() balanced an empty-Col-2 final page
+    if (col2H === 0 && col1H >= 66 && finalPage > span.proseStartPage && !finalPageHasExhibit) {
+      const firstOnFinal = allItems.find((it) => it.physPage === finalPage && it.idx !== undefined);
+      if (firstOnFinal?.idx !== undefined && linearY(firstOnFinal) <= 28 && !firstOnFinal.isFloat) {
+        contBalancedTailStartIndexByPersonId[span.id] = firstOnFinal.idx;
+      } else if (!firstOnFinal) {
+        const lastItem = allItems[allItems.length - 1];
+        if (lastItem && lastItem.physPage === finalPage - 1 && !lastItem.sticky && !lastItem.isFloat) {
+          const hPrev =
+            lastItem.xPt < midX
+              ? Math.max(0, availHeightPt - Math.max(0, lastItem.yPt - contentTopPt)) + availHeightPt
+              : Math.max(0, availHeightPt - Math.max(0, lastItem.yPt - contentTopPt));
+          const hTotal = Math.max(1, hPrev + col1H);
+          contSplitLastParagraphByPersonId[span.id] = Math.min(
+            0.92,
+            Math.max(0.15, (hPrev + col1H * 0.5) / hTotal)
+          );
+        }
+      }
     }
   }
 
-  return result;
+  return {
+    contColBreakIndexByPersonId,
+    promotedFullWidthExhibitFigNumsByPersonId,
+    contBalancedTailStartIndexByPersonId,
+    contSplitLastParagraphByPersonId,
+  };
+}
+
+/**
+ * Computes Pass-2 static `#colbreak()` item indices from Pass-1 `<kinloom-layout-report>` probes
+ * so partial final 2-column continuation pages (both multi-page and float-bearing) balance cleanly
+ * across both columns above Chronological Life Events with zero Typst convergence overhead.
+ */
+export function computeBalancedContinuationBreaks(
+  layoutProbes: unknown,
+  trimPreset: BookTrimPresetId,
+  estimatedPages = 120,
+  excludePersonIds?: ReadonlySet<string>
+): Record<string, number> {
+  return computeContinuationTailAdjustments(layoutProbes, trimPreset, estimatedPages, excludePersonIds)
+    .contColBreakIndexByPersonId;
 }
 
 function isBannerLikeLine(line: BboxLine, contentTopPt: number, contentWidthPt: number): boolean {
@@ -1756,11 +1862,16 @@ export function analyzeRenderedPdfLayout(input: AnalyzeRenderedPdfLayoutInput): 
       recordRule('COLUMN_IMBALANCE', 'evaluated');
       const midX = (contentLeftPt + contentRightPt) / 2;
       const evStops = (eventsOrStubStopsByPage.get(pNum) ?? []).filter((y) => y > contentTopPt + 2);
+      const eventsHeadingStops = nonBannerBodyLines
+        .filter(
+          (ln) => ln.yMin > contentTopPt + 2 && /^CHRONOLOGICAL\s+LIFE\s+EVENTS\b/i.test(ln.text.trim())
+        )
+        .map((ln) => ln.yMin);
       const rawPageExhibits = exhibitProbesByPage.get(pNum) ?? [];
       const fullWidthExhibitStops = rawPageExhibits
         .filter((ex) => ex.variant === 'full-width' && ex.yPt > contentTopPt + 2)
         .map((ex) => ex.yPt);
-      const regionBottomCandidates = [...evStops, ...fullWidthExhibitStops];
+      const regionBottomCandidates = [...evStops, ...eventsHeadingStops, ...fullWidthExhibitStops];
       const exhibitRegionBottomY =
         regionBottomCandidates.length > 0 ? Math.min(...regionBottomCandidates) - 4 : contentBottomPt + 6;
       const proseStops = pageProseStops.filter((y) => y > contentTopPt + 2);
@@ -1821,15 +1932,26 @@ export function analyzeRenderedPdfLayout(input: AnalyzeRenderedPdfLayoutInput): 
           : 0;
       const spillsSparseEventsNext =
         role === 'dossier-continuation-intermediate' && eventsPages.has(pNum + 1) && nextPageFillRatio < 0.35;
+      const hasFullWidthStopBelow = regionBottomCandidates.length > 0;
+      const isEmptyRightColAboveFullWidth =
+        hasFullWidthStopBelow &&
+        rightSpan === 0 &&
+        leftSpan >= 70 &&
+        (leftProse.length >= 6 || leftExhibits.length > 0);
       const isBrokenSplit =
+        isEmptyRightColAboveFullWidth ||
         leftSpan < rightSpan * 0.3 ||
         (!isFinalProsePage && minSpan < maxSpan * 0.5) ||
-        ((isSinglePageCont || exhibitPages.has(pNum)) && rightSpan < leftSpan * 0.3) ||
+        ((isSinglePageCont || exhibitPages.has(pNum) || hasFullWidthStopBelow) &&
+          rightSpan < leftSpan * 0.3) ||
         (exhibitPages.has(pNum) &&
           (isSinglePageCont || !isFinalProsePage || spillsSparseEventsNext) &&
           leftSpan >= contentHeightPt * 0.8 &&
           rightSpan < leftSpan * 0.48);
-      if (maxSpan >= 100 && (tallerLines >= 8 || tallerHasExhibit) && isBrokenSplit) {
+      if (
+        (isEmptyRightColAboveFullWidth || (maxSpan >= 100 && (tallerLines >= 8 || tallerHasExhibit))) &&
+        isBrokenSplit
+      ) {
         violations.push({
           code: 'COLUMN_IMBALANCE',
           severity: 'error',
@@ -2130,14 +2252,36 @@ export function analyzeRenderedPdfLayout(input: AnalyzeRenderedPdfLayoutInput): 
     }
   }
 
-  // 6b2. Broken cross-reference punctuation check (dangling middots, empty `see p. .`, empty `()`/`(p. )`, dangling `/`, empty `, image )`)
+  // 6b2. Broken cross-reference punctuation check (dangling middots, empty `see p. .`, empty `()`/`(p. )`, orphaned mid-line or block-ending `/`, empty `, image )`)
   const brokenCrossRefPatterns: readonly { readonly label: string; readonly re: RegExp }[] = [
     { label: 'dangling-middot', re: /·\s*[.,;:)\]]/ },
     { label: 'empty-see-page', re: /\bsee\s+p\.\s*[.,;:)\]]/i },
     { label: 'empty-paren-ref', re: /\(\s*(?:see\s+)?(?:p\.|pp\.)?\s*\)/i },
-    { label: 'dangling-trailing-slash', re: /\s\/\s*$/ },
+    { label: 'orphaned-slash-before-punct', re: /\s\/\s*[([),.;:·]/ },
+    { label: 'orphaned-slash-after-punct', re: /[([·]\s*\/\s/ },
+    { label: 'double-slash-separator', re: /(?:^|\s)\/\s*\/(?:\s|$)/ },
     { label: 'empty-image-token', re: /[,;(]\s*(?:image|file)\s*[)\]]/i },
   ];
+  const hasWrappedContinuationLine = (ln: BboxLine, allPageLines: readonly BboxLine[]): boolean => {
+    const lnH = Math.max(1, ln.yMax - ln.yMin);
+    const maxWrapGap = Math.max(5.5, lnH * 0.55);
+    return allPageLines.some((cand) => {
+      if (cand === ln) return false;
+      const candText = cand.text.trim();
+      if (!candText) return false;
+      if (/^[([),.;:·]/.test(candText)) return false;
+      const vGap = cand.yMin - ln.yMax;
+      if (vGap < -1.5 || vGap > maxWrapGap) return false;
+      const horizOverlap = Math.min(ln.xMax, cand.xMax) - Math.max(ln.xMin, cand.xMin);
+      if (horizOverlap < 12 || Math.abs(cand.xMin - ln.xMin) > 24) return false;
+      const candH = Math.max(1, cand.yMax - cand.yMin);
+      if (Math.abs(candH - lnH) > 2.5) return false;
+      if (FIGURE_CAPTION_LINE_RE.test(candText) || /^CHRONOLOGICAL\s+LIFE\s+EVENTS\b/i.test(candText)) {
+        return false;
+      }
+      return true;
+    });
+  };
   for (const page of bboxPages) {
     recordRule('BROKEN_CROSS_REF_PUNCTUATION', 'evaluated');
     const pNum = page.physicalPage;
@@ -2145,6 +2289,7 @@ export function analyzeRenderedPdfLayout(input: AnalyzeRenderedPdfLayoutInput): 
     for (const ln of page.lines) {
       const text = ln.text.trim();
       if (text.length === 0) continue;
+      let matched = false;
       for (const pat of brokenCrossRefPatterns) {
         const match = pat.re.exec(text);
         if (match) {
@@ -2161,8 +2306,24 @@ export function analyzeRenderedPdfLayout(input: AnalyzeRenderedPdfLayoutInput): 
               lineText: text.slice(0, 120),
             },
           });
+          matched = true;
           break;
         }
+      }
+      if (!matched && /\s\/\s*$/.test(text) && !hasWrappedContinuationLine(ln, page.lines)) {
+        violations.push({
+          code: 'BROKEN_CROSS_REF_PUNCTUATION',
+          severity: 'error',
+          physicalPage: pNum,
+          ownerId: roleInfo?.ownerId,
+          ownerName: roleInfo?.ownerName,
+          message: `Page ${pNum} contains broken cross-reference punctuation (" /") in "${text.slice(0, 90)}".`,
+          measured: {
+            pattern: 'dangling-trailing-slash',
+            matchedText: ' /',
+            lineText: text.slice(0, 120),
+          },
+        });
       }
     }
   }
@@ -2390,12 +2551,23 @@ export function analyzeRenderedPdfLayout(input: AnalyzeRenderedPdfLayoutInput): 
           .sort((a, b) => a.yMin - b.yMin);
         orderedLines = [...railLines, ...mainLines];
       } else if (pm.columnCount === 2) {
+        const fwStops = [
+          ...(exhibitProbesByPage.get(pNum) ?? [])
+            .filter((ex) => ex.variant === 'full-width' && ex.yPt > contentTopPt + 2)
+            .map((ex) => ex.yPt),
+          ...(eventsOrStubStopsByPage.get(pNum) ?? []).filter((y) => y > contentTopPt + 2),
+        ];
+        const fullWidthStartY = fwStops.length > 0 ? Math.min(...fwStops) - 4 : Number.POSITIVE_INFINITY;
+        const twoColLines = bodyLinesOnPage.filter((ln) => ln.yMax < fullWidthStartY);
+        const fullWidthLines = bodyLinesOnPage
+          .filter((ln) => ln.yMax >= fullWidthStartY)
+          .sort((a, b) => a.yMin - b.yMin || a.xMin - b.xMin);
         const midX = (pm.contentLeftPt + pm.contentRightPt) / 2;
-        const [col1, col2] = splitLinesIntoColumnSegments(bodyLinesOnPage, [
+        const [col1, col2] = splitLinesIntoColumnSegments(twoColLines, [
           { left: pm.contentLeftPt, right: midX - 8 },
           { left: midX + 8, right: pm.contentRightPt },
         ]);
-        orderedLines = [...(col1 ?? []), ...(col2 ?? [])];
+        orderedLines = [...(col1 ?? []), ...(col2 ?? []), ...fullWidthLines];
       } else {
         orderedLines = [...bodyLinesOnPage].sort((a, b) => a.yMin - b.yMin);
       }
@@ -2645,6 +2817,153 @@ export function analyzeRenderedPdfLayout(input: AnalyzeRenderedPdfLayoutInput): 
             quickFinderPages: sortedQuickFinderPages.length,
           },
         });
+      }
+    }
+  }
+
+  // 6g. Surname & Place Index monotonic reading-order check (Page P Col 1 -> Col 2 -> Page P+1 Col 1 ...)
+  const indexPages = pageMetrics
+    .filter((pm) => pm.role === 'index-intermediate' || pm.role === 'index-final')
+    .sort((a, b) => a.physicalPage - b.physicalPage);
+  if (indexPages.length === 0) {
+    recordRule('INDEX_ORDER_VIOLATION', 'skipped');
+  } else {
+    recordRule('INDEX_ORDER_VIOLATION', 'evaluated');
+    const INDEX_GROUP_RESET_RE = /^INDEX\s+OF\s+(?:PERSONAL\s+NAMES|HISTORIC\s+PLACES)\b/i;
+    const INDEX_IGNORE_HEADER_RE =
+      /^(?:SURNAME\s*&\s*PLACE\s+INDEX|ENDNOTES\s+REFERENCE|NUMBERED\s+SUPERSCRIPT\s+CITATIONS|BOLD\s+FOLIOS\s+INDICATE|\d[\d,]*\s+PERSONAL\s+NAMES?|\d[\d,]*\s+HISTORIC\s+PLACES?)/i;
+    const INDEX_ENTRY_HEAD_RE = /^([A-Za-zÀ-ÖØ-öø-ÿ][A-Za-zÀ-ÖØ-öø-ÿ'\- ]{1,30}),/;
+    const INDEX_COLLATION_PARTICLE_RE =
+      /^(?:van|von|de|del|der|ter|ten|la|le|du|di|da|st\.|saint|fort|mount|new|old|west|east|north|south)\s+/i;
+
+    let lastLetter = '';
+    let lastLetterPage = 0;
+    let lastLetterCol = 0;
+
+    for (const pm of indexPages) {
+      const pNum = pm.physicalPage;
+      const bp = bboxByPageNum.get(pNum);
+      if (!bp) continue;
+      const pageContentW = pm.contentRightPt - pm.contentLeftPt;
+      const colCount = Math.max(1, pm.columnCount);
+      const colW = pageContentW / colCount;
+      const colBounds: ColumnBounds[] = Array.from({ length: colCount }, (_, ci) => ({
+        left: pm.contentLeftPt + ci * colW + (ci > 0 ? 8 : 0),
+        right: pm.contentLeftPt + (ci + 1) * colW - (ci < colCount - 1 ? 8 : 0),
+      }));
+
+      const rawLines = bp.lines
+        .filter(
+          (ln) =>
+            ln.yMax > contentTopPt - 2 &&
+            ln.yMin < contentBottomPt + 2 &&
+            !isBannerLikeLine(ln, contentTopPt, pageContentW)
+        )
+        .sort((a, b) => a.yMin - b.yMin);
+
+      const resetBanners = rawLines.filter((ln) => INDEX_GROUP_RESET_RE.test(ln.text.trim()));
+      interface IndexBand {
+        readonly minY: number;
+        readonly maxY: number;
+        readonly resetsCursor: boolean;
+      }
+      const bands: IndexBand[] = [];
+      let prevY = contentTopPt - 4;
+      for (const banner of resetBanners) {
+        if (banner.yMin > prevY + 4) {
+          bands.push({ minY: prevY, maxY: banner.yMin - 1, resetsCursor: false });
+        }
+        prevY = banner.yMax + 1;
+        bands.push({ minY: prevY, maxY: contentBottomPt + 4, resetsCursor: true });
+      }
+      if (bands.length === 0) {
+        bands.push({ minY: contentTopPt - 4, maxY: contentBottomPt + 4, resetsCursor: false });
+      } else {
+        for (let bi = 0; bi < bands.length - 1; bi += 1) {
+          const curBand = bands[bi];
+          const nextBand = bands[bi + 1];
+          if (curBand && nextBand && curBand.maxY > nextBand.minY) {
+            bands[bi] = { ...curBand, maxY: nextBand.minY - 1 };
+          }
+        }
+      }
+
+      for (const band of bands) {
+        if (band.resetsCursor) {
+          lastLetter = '';
+          lastLetterPage = 0;
+          lastLetterCol = 0;
+        }
+        const bandLines = rawLines.filter((ln) => {
+          if (ln.yMin < band.minY || ln.yMin > band.maxY) return false;
+          if (ln.xMax - ln.xMin > pageContentW * 0.65) return false;
+          const txt = ln.text.trim();
+          if (!txt || INDEX_GROUP_RESET_RE.test(txt) || INDEX_IGNORE_HEADER_RE.test(txt)) return false;
+          return true;
+        });
+        if (bandLines.length === 0) continue;
+
+        const splitCols = colCount > 1 ? splitLinesIntoColumnSegments(bandLines, colBounds) : [bandLines];
+        for (let ci = 0; ci < splitCols.length; ci += 1) {
+          const colLines = splitCols[ci] ?? [];
+          const colLeft = colBounds[ci]?.left ?? pm.contentLeftPt;
+          let colRegressed = false;
+          for (const ln of colLines) {
+            const txt = ln.text.trim();
+            if (/^[A-Z]$/.test(txt)) {
+              if (lastLetter && txt < lastLetter && !colRegressed) {
+                colRegressed = true;
+                violations.push({
+                  code: 'INDEX_ORDER_VIOLATION',
+                  severity: 'error',
+                  physicalPage: pNum,
+                  message: `Index letter group "${txt}" on page ${pNum} Column ${ci + 1} appeared out of alphabetical order after "${lastLetter}" (page ${lastLetterPage} Column ${lastLetterCol}).`,
+                  measured: {
+                    observedLetter: txt,
+                    previousLetter: lastLetter,
+                    previousPage: lastLetterPage,
+                    previousColumn: lastLetterCol,
+                    column: ci + 1,
+                  },
+                });
+              }
+              if (!lastLetter || txt >= lastLetter) {
+                lastLetter = txt;
+                lastLetterPage = pNum;
+                lastLetterCol = ci + 1;
+              }
+              continue;
+            }
+            if (
+              lastLetter &&
+              !colRegressed &&
+              ln.xMin <= colLeft + 5.5 &&
+              !INDEX_COLLATION_PARTICLE_RE.test(txt) &&
+              INDEX_ENTRY_HEAD_RE.test(txt)
+            ) {
+              const folded = (txt[0] ?? '')
+                .normalize('NFD')
+                .replace(/[\u0300-\u036f]/g, '')
+                .toUpperCase();
+              if (/^[A-Z]$/.test(folded) && folded < lastLetter) {
+                colRegressed = true;
+                violations.push({
+                  code: 'INDEX_ORDER_VIOLATION',
+                  severity: 'error',
+                  physicalPage: pNum,
+                  message: `Index entry "${txt.slice(0, 48)}" (${folded}) on page ${pNum} Column ${ci + 1} appeared out of alphabetical order after letter group "${lastLetter}" (page ${lastLetterPage} Column ${lastLetterCol}).`,
+                  measured: {
+                    observedLetter: folded,
+                    previousLetter: lastLetter,
+                    previousPage: lastLetterPage,
+                    previousColumn: lastLetterCol,
+                    column: ci + 1,
+                  },
+                });
+              }
+            }
+          }
+        }
       }
     }
   }
@@ -2999,6 +3318,7 @@ export function analyzeRenderedPdfLayout(input: AnalyzeRenderedPdfLayoutInput): 
     (v) => v.code === 'BROKEN_CROSS_REF_PUNCTUATION'
   ).length;
   const captionRawJargon = violations.filter((v) => v.code === 'CAPTION_RAW_JARGON').length;
+  const indexOrderViolations = violations.filter((v) => v.code === 'INDEX_ORDER_VIOLATION').length;
   if (!input.expectedVolume) {
     recordRule('TEXT_CONSERVATION', 'skipped');
   }
@@ -3038,6 +3358,7 @@ export function analyzeRenderedPdfLayout(input: AnalyzeRenderedPdfLayoutInput): 
     titleLineCollisions,
     brokenCrossRefPunctuation,
     captionRawJargon,
+    indexOrderViolations,
     textConservationOk: missingParagraphCount === 0 && duplicateParagraphCount === 0,
     missingParagraphCount,
     duplicateParagraphCount,
@@ -3086,6 +3407,7 @@ export function formatLayoutScorecardMarkdown(scorecard: LayoutScorecard, title?
   lines.push(`| Title line collisions | ${scorecard.titleLineCollisions} |`);
   lines.push(`| Broken cross-reference punctuation | ${scorecard.brokenCrossRefPunctuation} |`);
   lines.push(`| Raw caption/text jargon | ${scorecard.captionRawJargon} |`);
+  lines.push(`| Index order violations | ${scorecard.indexOrderViolations} |`);
   lines.push(`| Margin bleeds | ${scorecard.marginBleeds} |`);
   lines.push(`| Gutter bleeds | ${scorecard.gutterBleeds} |`);
   lines.push(`| Hyphen ladders | ${scorecard.hyphenLadders} |`);

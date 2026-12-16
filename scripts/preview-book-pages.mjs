@@ -26,7 +26,7 @@ import {
   analyzeRenderedPdfLayout,
   BOOK_TRIM_PRESETS,
   compileBookIr,
-  computeBalancedContinuationBreaks,
+  computeContinuationTailAdjustments,
   computeTightenedOpenerBudgetScales,
   emitEpubFromBookIr,
   emitTypstCoverFromIr,
@@ -900,13 +900,29 @@ async function buildEditionPreview({
     spilledCols = extractSpilledOpenerColumns(introspected.layoutReport);
   }
 
-  const balancedBreaks = computeBalancedContinuationBreaks(
-    introspected.layoutReport,
-    trimPreset,
-    inspectedPages
-  );
-  const contColBreakIndexByPersonId = Object.keys(balancedBreaks).length > 0 ? balancedBreaks : undefined;
-  if (contColBreakIndexByPersonId) {
+  const tailAdj = computeContinuationTailAdjustments(introspected.layoutReport, trimPreset, inspectedPages);
+  const contColBreakIndexByPersonId =
+    Object.keys(tailAdj.contColBreakIndexByPersonId).length > 0
+      ? tailAdj.contColBreakIndexByPersonId
+      : undefined;
+  const promotedFullWidthExhibitFigNumsByPersonId =
+    Object.keys(tailAdj.promotedFullWidthExhibitFigNumsByPersonId).length > 0
+      ? tailAdj.promotedFullWidthExhibitFigNumsByPersonId
+      : undefined;
+  const contBalancedTailStartIndexByPersonId =
+    Object.keys(tailAdj.contBalancedTailStartIndexByPersonId).length > 0
+      ? tailAdj.contBalancedTailStartIndexByPersonId
+      : undefined;
+  const contSplitLastParagraphByPersonId =
+    Object.keys(tailAdj.contSplitLastParagraphByPersonId).length > 0
+      ? tailAdj.contSplitLastParagraphByPersonId
+      : undefined;
+  if (
+    contColBreakIndexByPersonId ||
+    promotedFullWidthExhibitFigNumsByPersonId ||
+    contBalancedTailStartIndexByPersonId ||
+    contSplitLastParagraphByPersonId
+  ) {
     const balancedSrc = emitTypstVolumeFromIr(ir, volume, {
       trimPreset,
       binding: 'hardcover-casewrap-glossy',
@@ -916,6 +932,9 @@ async function buildEditionPreview({
       openerBudgetScaleByPersonId,
       openerRailBudgetScaleByPersonId,
       contColBreakIndexByPersonId,
+      promotedFullWidthExhibitFigNumsByPersonId,
+      contBalancedTailStartIndexByPersonId,
+      contSplitLastParagraphByPersonId,
     });
     fs.writeFileSync(typPath, balancedSrc, 'utf8');
     introspected = queryTypstIntrospection(typstBin, typPath, outDir);
@@ -937,6 +956,9 @@ async function buildEditionPreview({
     openerBudgetScaleByPersonId,
     openerRailBudgetScaleByPersonId,
     contColBreakIndexByPersonId,
+    promotedFullWidthExhibitFigNumsByPersonId,
+    contBalancedTailStartIndexByPersonId,
+    contSplitLastParagraphByPersonId,
   });
   fs.writeFileSync(typPath, pass2Src, 'utf8');
   runTypstSync(typstBin, ['compile', '--root', outDir, typPath, pdfPath]);
