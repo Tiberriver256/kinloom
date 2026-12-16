@@ -19,6 +19,22 @@ export const BUILTIN_MODULE_CHANGELOGS: readonly BuiltinModuleChangelogRecord[] 
     name: 'Kinloom Core',
     entries: [
       {
+        version: '0.157.5',
+        date: '2026-12-16',
+        summary:
+          'Bumped BOOK_TYPST_ENGINE_VERSION to 2.3.2 and added streaming and multipart upload contracts to MediaStore.',
+        changes: [
+          {
+            category: 'changed',
+            text: 'Bumped BOOK_TYPST_ENGINE_VERSION to 2.3.2 in bookPublishing/contracts.ts and updated package version to 0.157.5.',
+          },
+          {
+            category: 'added',
+            text: 'Added MediaMultipartUploadHandle, MediaMultipartUploadedPart, Uint8Array body support, and optional multipart upload methods to MediaStore in contracts.ts.',
+          },
+        ],
+      },
+      {
         version: '0.157.4',
         date: '2026-12-16',
         summary: 'Added optional frontispiece metadata to the BookIrVolume contract for Kinloom v0.157.4.',
@@ -2516,6 +2532,26 @@ export const BUILTIN_MODULE_CHANGELOGS: readonly BuiltinModuleChangelogRecord[] 
     id: '@kinloom/server',
     name: 'Kinloom Server',
     entries: [
+      {
+        version: '0.157.5',
+        date: '2026-12-16',
+        summary:
+          'Added private-archive CI media authentication with living-person privacy redaction, O(1) streaming and multipart book artifact uploads, and embedded PDF image counts.',
+        changes: [
+          {
+            category: 'security',
+            text: 'Added authenticated CI media reads with living-person privacy redaction on the book backend control plane so private archives keep living portraits and restricted media protected during remote builds.',
+          },
+          {
+            category: 'added',
+            text: 'Added O(1) streaming and multipart artifact upload endpoints in backendControlPlane.ts alongside in-memory multipart MediaStore support for large book builds.',
+          },
+          {
+            category: 'added',
+            text: 'Added embeddedImageCount inspection to inspectPdfPrepress in pdfEngine.ts to support fail-closed picture-embedding publish gates.',
+          },
+        ],
+      },
       {
         version: '0.157.4',
         date: '2026-12-16',
@@ -5051,6 +5087,17 @@ export const BUILTIN_MODULE_CHANGELOGS: readonly BuiltinModuleChangelogRecord[] 
     name: 'Kinloom Cloudflare Worker',
     entries: [
       {
+        version: '0.157.5',
+        date: '2026-12-16',
+        summary: 'Added native Cloudflare R2 multipart upload support for streaming large book artifacts.',
+        changes: [
+          {
+            category: 'added',
+            text: 'Implemented createMultipartUpload, uploadMultipartPart, completeMultipartUpload, and abortMultipartUpload on R2MediaStore and R2Bucket types for native R2 multipart artifact uploads.',
+          },
+        ],
+      },
+      {
         version: '0.157.4',
         date: '2026-12-16',
         summary: 'Updated Kinloom Cloudflare Worker version metadata for Kinloom v0.157.4.',
@@ -7524,6 +7571,17 @@ export const BUILTIN_MODULE_CHANGELOGS: readonly BuiltinModuleChangelogRecord[] 
     id: '@kinloom/ui',
     name: 'Kinloom UI',
     entries: [
+      {
+        version: '0.157.5',
+        date: '2026-12-16',
+        summary: 'Updated Kinloom UI version metadata for Kinloom v0.157.5.',
+        changes: [
+          {
+            category: 'changed',
+            text: 'Updated package version to 0.157.5 to stay synchronized with the Kinloom v0.157.5 release.',
+          },
+        ],
+      },
       {
         version: '0.157.4',
         date: '2026-12-16',
@@ -10014,6 +10072,22 @@ export const BUILTIN_MODULE_CHANGELOGS: readonly BuiltinModuleChangelogRecord[] 
     name: 'Kinloom CLI',
     entries: [
       {
+        version: '0.157.5',
+        date: '2026-12-16',
+        summary:
+          'Added private-archive CI media auth, O(1) streaming and multipart R2 artifact uploads, fail-closed picture-embedding publish gates, and live book verification checks.',
+        changes: [
+          {
+            category: 'security',
+            text: 'Passed authenticated CI media credentials with living-person privacy redaction when staging private-archive book assets in bookPublishingPublish.ts.',
+          },
+          {
+            category: 'added',
+            text: 'Added O(1) streaming and native R2 multipart book artifact uploads plus fail-closed picture-embedding publish gates in bookPublishingPublish.ts and live verification checks in verify-live.ts.',
+          },
+        ],
+      },
+      {
         version: '0.157.4',
         date: '2026-12-16',
         summary:
@@ -12499,6 +12573,17 @@ export const BUILTIN_MODULE_CHANGELOGS: readonly BuiltinModuleChangelogRecord[] 
     id: '@kinloom/tokens',
     name: 'Kinloom Design Tokens',
     entries: [
+      {
+        version: '0.157.5',
+        date: '2026-12-16',
+        summary: 'Updated Kinloom Design Tokens version metadata for Kinloom v0.157.5.',
+        changes: [
+          {
+            category: 'changed',
+            text: 'Updated package version to 0.157.5 to stay synchronized with the Kinloom v0.157.5 release.',
+          },
+        ],
+      },
       {
         version: '0.157.4',
         date: '2026-12-16',
