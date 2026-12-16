@@ -809,7 +809,7 @@ export function computeContinuationTailAdjustments(
               : Math.max(0, availHeightPt - Math.max(0, onlyItem.yPt - contentTopPt));
           const hTotal = Math.max(1, hPrev + col1H);
           contSplitLastParagraphByPersonId[span.id] = Math.min(
-            0.92,
+            0.96,
             Math.max(0.15, (hPrev + col1H * 0.5) / hTotal)
           );
         }
@@ -819,14 +819,20 @@ export function computeContinuationTailAdjustments(
 
     let lastFloatIdx = -1;
     let lastFloatIdxOnFinalPage = -1;
+    let lastCol1FloatIdxOnFinalPage = -1;
     const itemByIdx = new Map<number, LayoutProbeEntry>();
     for (const it of allItems) {
       if (it.idx !== undefined) {
         itemByIdx.set(it.idx, it);
         if (it.isFloat) {
           if (it.idx > lastFloatIdx) lastFloatIdx = it.idx;
-          if (it.physPage === finalPage && it.idx > lastFloatIdxOnFinalPage) {
-            lastFloatIdxOnFinalPage = it.idx;
+          if (it.physPage === finalPage) {
+            if (it.idx > lastFloatIdxOnFinalPage) {
+              lastFloatIdxOnFinalPage = it.idx;
+            }
+            if (it.xPt < midX && it.idx > lastCol1FloatIdxOnFinalPage) {
+              lastCol1FloatIdxOnFinalPage = it.idx;
+            }
           }
         }
       }
@@ -849,6 +855,9 @@ export function computeContinuationTailAdjustments(
 
     for (const it of allItems) {
       if (it.physPage !== finalPage || it.idx === undefined || it.idx <= 0) continue;
+      // Never break at or before a floated exhibit anchored in Col 1 of finalPage; moving that float into
+      // Col 2 removes its height from Col 1 and adds it to Col 2, invalidating linearY(it) and starving Col 1.
+      if (it.idx <= lastCol1FloatIdxOnFinalPage) continue;
       if (!finalPageHasExhibit && it.idx <= lastFloatIdxOnFinalPage) continue;
       if (it.xPt >= midX) continue;
       const curIdx = it.idx;
@@ -861,13 +870,12 @@ export function computeContinuationTailAdjustments(
         backIdx -= 1;
       }
       if (backIdx >= 0 && itemByIdx.get(backIdx)?.sticky) continue;
-      // If earlier items started on finalPage before curIdx, require at least one non-sticky, non-float body
-      // item among them so we never strand a lone sticky heading or lone float in Col 1. When ZERO prior items
-      // started on finalPage, col1IfBreak >= minCol1Pt proves spilled prose from finalPage - 1 fills Col 1 above curIdx.
+      // Reject breaking when earlier items starting on finalPage are solely sticky headings (which would
+      // strand a lone heading in Col 1). Floated exhibits or spilled prior-page prose fill Col 1 cleanly.
       const priorOnFinalPage = allItems.filter(
         (prior) => prior.physPage === finalPage && prior.idx !== undefined && prior.idx < curIdx
       );
-      if (priorOnFinalPage.length > 0 && !priorOnFinalPage.some((prior) => !prior.sticky && !prior.isFloat)) {
+      if (priorOnFinalPage.length > 0 && priorOnFinalPage.every((prior) => prior.sticky)) {
         continue;
       }
 
@@ -911,7 +919,7 @@ export function computeContinuationTailAdjustments(
               : Math.max(0, availHeightPt - Math.max(0, lastItem.yPt - contentTopPt));
           const hTotal = Math.max(1, hPrev + col1H);
           contSplitLastParagraphByPersonId[span.id] = Math.min(
-            0.92,
+            0.96,
             Math.max(0.15, (hPrev + col1H * 0.5) / hTotal)
           );
         }
@@ -2252,16 +2260,35 @@ export function analyzeRenderedPdfLayout(input: AnalyzeRenderedPdfLayoutInput): 
     }
   }
 
-  // 6b2. Broken cross-reference punctuation check (dangling middots, empty `see p. .`, empty `()`/`(p. )`, orphaned mid-line or block-ending `/`, empty `, image )`)
+  // 6b2. Broken cross-reference punctuation check (dangling middots, empty `see p. .`, empty `()`/`(p. )`, orphaned mid-line or block-ending `/`, empty `, image )`, literal Typst `[]`)
   const brokenCrossRefPatterns: readonly { readonly label: string; readonly re: RegExp }[] = [
     { label: 'dangling-middot', re: /·\s*[.,;:)\]]/ },
     { label: 'empty-see-page', re: /\bsee\s+p\.\s*[.,;:)\]]/i },
     { label: 'empty-paren-ref', re: /\(\s*(?:see\s+)?(?:p\.|pp\.)?\s*\)/i },
-    { label: 'orphaned-slash-before-punct', re: /\s\/\s*[([),.;:·]/ },
+    { label: 'orphaned-slash-before-punct', re: /\s\/\s*[(),.;:·]/ },
     { label: 'orphaned-slash-after-punct', re: /[([·]\s*\/\s/ },
     { label: 'double-slash-separator', re: /(?:^|\s)\/\s*\/(?:\s|$)/ },
     { label: 'empty-image-token', re: /[,;(]\s*(?:image|file)\s*[)\]]/i },
+    { label: 'literal-typst-brackets', re: /\[\s*\]/ },
   ];
+  const hasUnclosedOpeningQuote = (raw: string): boolean => {
+    const openDouble = (raw.match(/“/g) ?? []).length;
+    const closeDouble = (raw.match(/”/g) ?? []).length;
+    if (openDouble > closeDouble) return true;
+    const openSingle = (raw.match(/‘/g) ?? []).length;
+    const closeSingle = (raw.replace(/[A-Za-z0-9]’[A-Za-z]/g, '').match(/’/g) ?? []).length;
+    if (openSingle > closeSingle) return true;
+    const straightDouble = (raw.match(/"/g) ?? []).length;
+    return straightDouble % 2 === 1;
+  };
+  const isEpitaphLineBreakSlash = (raw: string): boolean => {
+    if (hasUnclosedOpeningQuote(raw)) return true;
+    return (
+      /\b(?:inscribed|inscription|epitaph|marker|headstone|gravestone|monument|stone|tablet|plaque)\b/i.test(
+        raw
+      ) && /[A-Z]{2,}(?:[.,]|\s+[A-Z0-9.'’]+)*\s+\/\s*$/.test(raw)
+    );
+  };
   const hasWrappedContinuationLine = (ln: BboxLine, allPageLines: readonly BboxLine[]): boolean => {
     const lnH = Math.max(1, ln.yMax - ln.yMin);
     const maxWrapGap = Math.max(5.5, lnH * 0.55);
@@ -2269,7 +2296,7 @@ export function analyzeRenderedPdfLayout(input: AnalyzeRenderedPdfLayoutInput): 
       if (cand === ln) return false;
       const candText = cand.text.trim();
       if (!candText) return false;
-      if (/^[([),.;:·]/.test(candText)) return false;
+      if (/^[(),.;:·]/.test(candText)) return false;
       const vGap = cand.yMin - ln.yMax;
       if (vGap < -1.5 || vGap > maxWrapGap) return false;
       const horizOverlap = Math.min(ln.xMax, cand.xMax) - Math.max(ln.xMin, cand.xMin);
@@ -2310,7 +2337,12 @@ export function analyzeRenderedPdfLayout(input: AnalyzeRenderedPdfLayoutInput): 
           break;
         }
       }
-      if (!matched && /\s\/\s*$/.test(text) && !hasWrappedContinuationLine(ln, page.lines)) {
+      if (
+        !matched &&
+        /\s\/\s*$/.test(text) &&
+        !hasWrappedContinuationLine(ln, page.lines) &&
+        !isEpitaphLineBreakSlash(text)
+      ) {
         violations.push({
           code: 'BROKEN_CROSS_REF_PUNCTUATION',
           severity: 'error',

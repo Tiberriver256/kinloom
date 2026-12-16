@@ -479,6 +479,7 @@ export function cleanArchivalProvenance(raw?: string | null): string {
       .replace(/,?\s*[^\s,(/)]+\.(?:jpe?g|png|webp|tiff?|pdf)\b/gi, '')
       .replace(/\*+([^*]+)\*+/g, '$1')
       .replace(/\s*->\s*/g, ' — ')
+      .replace(/\s*\(\s*©\s*\/\s*\.?\s*$/g, '')
       .replace(/\s*[/·|,;]+\s*$/g, '')
       .replace(/\.+$/g, '')
       .trim()
@@ -1079,6 +1080,14 @@ export function renderMarkdownParagraphsHtml(
   return renderMarkdownBlocksWithProofs(md, options).map((b) => b.html);
 }
 
+function cleanOrphanedCitationSlashes(value: string): string {
+  return value
+    .replace(/\s*\(\s*©\s*\/\s*\.?\s*$/g, '')
+    .replace(/\s+\/\s*(?=[,.;:)\]]|$)/g, '')
+    .replace(/\s+([,.;:])/g, '$1')
+    .trim();
+}
+
 /**
  * Formats an archival SourceRecord into CMOS / Evidence Explained bibliographic prose
  * (removing raw middot dumps, nested double parentheses, and duplicate repository names).
@@ -1087,7 +1096,9 @@ export function formatEvidenceExplainedSource(
   src: SourceRecord,
   asHtml = false
 ): { readonly text: string; readonly html: string } {
-  let rawCitation = typographize(src.citation.trim()).replace(/\.+$/, '').replace(/”,/g, ',”');
+  let rawCitation = cleanOrphanedCitationSlashes(
+    typographize(src.citation.trim()).replace(/\.+$/, '').replace(/”,/g, ',”')
+  );
   // Convert remaining ASCII numeric page/line/year ranges to proper en-dashes while preserving URLs/DOIs/ARKs
   rawCitation = rawCitation.replace(/(?<![/:A-Za-z0-9._-])(\d+)-(\d+)(?![/:A-Za-z0-9._-])/g, '$1–$2');
   // Expand postal abbreviation in imprint (e.g., Shepherdsville, KY: -> Shepherdsville, Kentucky:)
@@ -1134,7 +1145,7 @@ export function formatEvidenceExplainedSource(
   if (rawExtras.length > 0) {
     const cleanedExtras: string[] = [];
     for (const rawEx of rawExtras) {
-      let ex = rawEx.trim();
+      let ex = cleanOrphanedCitationSlashes(rawEx.trim());
       if (!ex) continue;
 
       // Normalize "Library of Congress, Abraham Lincoln papers..." -> "Abraham Lincoln Papers..." when LoC follows in repository
@@ -1251,7 +1262,7 @@ export function formatEvidenceExplainedSource(
       dedupedParts.push(cleanedExtras.join(', '));
     }
   }
-  const text = `${dedupedParts.join('; ').replace(/\.+$/, '')}.`;
+  const text = `${cleanOrphanedCitationSlashes(dedupedParts.join('; ').replace(/\.+$/, ''))}.`;
 
   if (!asHtml) {
     return { text, html: text };

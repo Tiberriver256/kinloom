@@ -307,7 +307,24 @@ function renderCitationHtmlToTypst(formattedHtml: string | undefined, fallbackTe
   return parts.join('');
 }
 
-function formatHyperlinkedCitationsTypst(nums: readonly number[]): string {
+function formatEndnoteLinkTypst(
+  num: number,
+  displayText: string,
+  emittedEndnoteNums?: ReadonlySet<number>
+): string {
+  if (!emittedEndnoteNums) {
+    return `#kin-endnote-link("${safeLabelId('endnote', String(num))}", "${escapeTypstString(displayText)}")`;
+  }
+  if (emittedEndnoteNums.has(num)) {
+    return `#link(label("${safeLabelId('endnote', String(num))}"))[${escapeTypst(displayText)}]`;
+  }
+  return escapeTypst(displayText);
+}
+
+function formatHyperlinkedCitationsTypst(
+  nums: readonly number[],
+  emittedEndnoteNums?: ReadonlySet<number>
+): string {
   if (nums.length === 0) {
     return '';
   }
@@ -328,26 +345,21 @@ function formatHyperlinkedCitationsTypst(nums: readonly number[]): string {
   ranges.push({ start, end: prev });
 
   const items = ranges.map(({ start: s, end: e }) => {
-    const startLbl = safeLabelId('endnote', String(s));
     if (s === e) {
-      return `#kin-endnote-link("${startLbl}", "${s}")`;
+      return formatEndnoteLinkTypst(s, String(s), emittedEndnoteNums);
     }
-    const endLbl = safeLabelId('endnote', String(e));
-    return `#kin-endnote-link("${startLbl}", "${s}")–#kin-endnote-link("${endLbl}", "${e}")`;
+    return `${formatEndnoteLinkTypst(s, String(s), emittedEndnoteNums)}–${formatEndnoteLinkTypst(e, String(e), emittedEndnoteNums)}`;
   });
   return `#kin-cite[${items.join(',#h(0.08em)')}]`;
 }
 
-function formatExhibitNotesTypst(nums: readonly number[]): string {
+function formatExhibitNotesTypst(nums: readonly number[], emittedEndnoteNums?: ReadonlySet<number>): string {
   if (nums.length === 0) {
     return '';
   }
   const sorted = [...new Set(nums)].sort((a, b) => a - b);
   const word = sorted.length === 1 ? 'NOTE' : 'NOTES';
-  const links = sorted.map((n) => {
-    const targetLbl = safeLabelId('endnote', String(n));
-    return `#kin-endnote-link("${targetLbl}", "${n}")`;
-  });
+  const links = sorted.map((n) => formatEndnoteLinkTypst(n, String(n), emittedEndnoteNums));
   return `#"\u00A0"#kin-middot#" "#text(fill: kicker)[${word}\u00A0${links.join(', ')}]`;
 }
 
@@ -400,66 +412,104 @@ export interface TrimLayoutConfig {
 }
 
 interface HitAnchorRegistry {
-  nextCounter: number;
-  readonly placeHitLabelsByPlaceId: Map<string, string[]>;
+  readonly emittedEndnoteNums: ReadonlySet<number>;
+  readonly placeKeyByPlaceId: Map<string, string>;
   readonly placeHitSourcePersonsByPlaceId: Map<string, Set<string>>;
-  readonly personMentionLabelsByPersonId: Map<string, string[]>;
+  readonly personKeyByPersonId: Map<string, string>;
   readonly personMentionSourcePersonsByTargetId: Map<string, Set<string>>;
-  emitPlaceHits: (placeIds: readonly string[] | undefined, sourcePersonId?: string) => string;
-  emitPersonMentionHits: (personIds: readonly string[] | undefined, selfPersonId: string) => string;
+  emitPlaceHits: (
+    placeIds: readonly string[] | undefined,
+    sourcePersonId?: string,
+    scopeKey?: string
+  ) => string;
+  emitPersonMentionHits: (
+    personIds: readonly string[] | undefined,
+    selfPersonId: string,
+    scopeKey?: string
+  ) => string;
 }
 
-function createHitAnchorRegistry(): HitAnchorRegistry {
-  const placeHitLabelsByPlaceId = new Map<string, string[]>();
+function createHitAnchorRegistry(emittedEndnoteNums: ReadonlySet<number>): HitAnchorRegistry {
+  let nextPlaceKey = 0;
+  let nextPersonKey = 0;
+  const placeKeyByPlaceId = new Map<string, string>();
   const placeHitSourcePersonsByPlaceId = new Map<string, Set<string>>();
-  const personMentionLabelsByPersonId = new Map<string, string[]>();
+  const personKeyByPersonId = new Map<string, string>();
   const personMentionSourcePersonsByTargetId = new Map<string, Set<string>>();
-  const registry: HitAnchorRegistry = {
-    nextCounter: 1,
-    placeHitLabelsByPlaceId,
+  const emittedPlacesByScope = new Map<string, Set<string>>();
+  const emittedPersonsByScope = new Map<string, Set<string>>();
+
+  const getPlaceKey = (plId: string): string => {
+    const existing = placeKeyByPlaceId.get(plId);
+    if (existing !== undefined) return existing;
+    const key = String(nextPlaceKey);
+    nextPlaceKey += 1;
+    placeKeyByPlaceId.set(plId, key);
+    return key;
+  };
+
+  const getPersonKey = (pid: string): string => {
+    const existing = personKeyByPersonId.get(pid);
+    if (existing !== undefined) return existing;
+    const key = String(nextPersonKey);
+    nextPersonKey += 1;
+    personKeyByPersonId.set(pid, key);
+    return key;
+  };
+
+  return {
+    emittedEndnoteNums,
+    placeKeyByPlaceId,
     placeHitSourcePersonsByPlaceId,
-    personMentionLabelsByPersonId,
+    personKeyByPersonId,
     personMentionSourcePersonsByTargetId,
-    emitPlaceHits(placeIds, sourcePersonId) {
+    emitPlaceHits(placeIds, sourcePersonId, scopeKey) {
       if (!placeIds || placeIds.length === 0) return '';
       const unique = [...new Set(placeIds)];
-      const tags: string[] = [];
+      const scopeSet = scopeKey ? (emittedPlacesByScope.get(scopeKey) ?? new Set<string>()) : null;
+      if (scopeKey && scopeSet && !emittedPlacesByScope.has(scopeKey)) {
+        emittedPlacesByScope.set(scopeKey, scopeSet);
+      }
+      const keys: string[] = [];
       for (const plId of unique) {
-        const lbl = `plhit-${registry.nextCounter}`;
-        registry.nextCounter += 1;
-        const arr = placeHitLabelsByPlaceId.get(plId) ?? [];
-        arr.push(lbl);
-        placeHitLabelsByPlaceId.set(plId, arr);
         if (sourcePersonId) {
           const srcSet = placeHitSourcePersonsByPlaceId.get(plId) ?? new Set<string>();
           srcSet.add(sourcePersonId);
           placeHitSourcePersonsByPlaceId.set(plId, srcSet);
         }
-        tags.push(`#metadata(none) <${lbl}>`);
+        if (scopeSet) {
+          if (scopeSet.has(plId)) continue;
+          scopeSet.add(plId);
+        }
+        keys.push(`"${getPlaceKey(plId)}"`);
       }
-      return tags.join('');
+      if (keys.length === 0) return '';
+      return `#metadata((${keys.join(',')},))<kin-plhit>`;
     },
-    emitPersonMentionHits(personIds, selfPersonId) {
+    emitPersonMentionHits(personIds, selfPersonId, scopeKey) {
       if (!personIds || personIds.length === 0) return '';
       const unique = [...new Set(personIds)].filter((pid) => pid !== selfPersonId);
-      const tags: string[] = [];
+      const scopeSet = scopeKey ? (emittedPersonsByScope.get(scopeKey) ?? new Set<string>()) : null;
+      if (scopeKey && scopeSet && !emittedPersonsByScope.has(scopeKey)) {
+        emittedPersonsByScope.set(scopeKey, scopeSet);
+      }
+      const keys: string[] = [];
       for (const pid of unique) {
-        const lbl = `perhit-${registry.nextCounter}`;
-        registry.nextCounter += 1;
-        const arr = personMentionLabelsByPersonId.get(pid) ?? [];
-        arr.push(lbl);
-        personMentionLabelsByPersonId.set(pid, arr);
         if (selfPersonId) {
           const srcSet = personMentionSourcePersonsByTargetId.get(pid) ?? new Set<string>();
           srcSet.add(selfPersonId);
           personMentionSourcePersonsByTargetId.set(pid, srcSet);
         }
-        tags.push(`#metadata(none) <${lbl}>`);
+        if (scopeSet) {
+          if (scopeSet.has(pid)) continue;
+          scopeSet.add(pid);
+        }
+        keys.push(`"${getPersonKey(pid)}"`);
       }
-      return tags.join('');
+      if (keys.length === 0) return '';
+      return `#metadata((${keys.join(',')},))<kin-perhit>`;
     },
   };
-  return registry;
 }
 
 export function resolveTrimLayout(preset: BookTrimPresetId, estimatedPages = 120): TrimLayoutConfig {
@@ -593,6 +643,119 @@ function emitTypstPreamble(
 ]
 
 #let kin-cite(body) = [#sym.wj#box(height: 0pt)[#h(0.06em)#super(typographic: false, size: 0.66em, baseline: -0.38em)[#text(style: "normal", weight: "regular", fill: kicker)[#body]]]]
+
+#let kin-build-single-map(elems) = {
+  let m = (:)
+  let phys-to-body = (:)
+  for el in elems {
+    let k = el.value
+    if k not in m {
+      let loc = el.location()
+      let ps = str(loc.page())
+      let pg = if ps in phys-to-body {
+        phys-to-body.at(ps)
+      } else {
+        let b = counter(page).at(loc).first()
+        phys-to-body.insert(ps, b)
+        b
+      }
+      m.insert(k, (pg: pg, loc: loc))
+    }
+  }
+  m
+}
+
+#let kin-build-hit-map(elems) = {
+  let m = (:)
+  let phys-to-body = (:)
+  for el in elems {
+    let loc = el.location()
+    let ps = str(loc.page())
+    let pg = if ps in phys-to-body {
+      phys-to-body.at(ps)
+    } else {
+      let b = counter(page).at(loc).first()
+      phys-to-body.insert(ps, b)
+      b
+    }
+    let pg-str = str(pg)
+    for k in el.value {
+      if k in m {
+        if pg-str not in m.at(k) {
+          m.at(k).insert(pg-str, loc)
+        }
+      } else {
+        let d = (:)
+        d.insert(pg-str, loc)
+        m.insert(k, d)
+      }
+    }
+  }
+  m
+}
+
+#let kin-person-ref-map(ps-map, lbl-name, before: [], after: [], paren: false) = {
+  let entry = ps-map.at(lbl-name, default: none)
+  if entry != none {
+    let loc = entry.loc
+    let pg = entry.pg
+    let inner = link(loc)[#text(font: serif-font, size: ${layout.isNarrowPortrait ? '6.9pt' : '7.3pt'}, fill: kicker)[#emph[p.]#h(0.14em)#strong[#pg]]]
+    if paren {
+      [#before#box[(#inner)]#after]
+    } else {
+      [#before#box[#inner]#after]
+    }
+  }
+}
+
+#let kin-split-justified-para(words, target-idx, col-w, first-indent: false, hits: none, probes: none) = context {
+  let n = words.len()
+  let idx = calc.min(n - 2, calc.max(1, target-idx))
+  let mk-head(k) = {
+    let body = words.slice(0, k).join([ ])
+    if first-indent {
+      par(justify: true, leading: 0.54em, first-line-indent: (amount: 1.3em, all: true), spacing: 0.54em)[#body]
+    } else {
+      par(justify: true, leading: 0.54em, first-line-indent: 0pt, spacing: 0.54em)[#body]
+    }
+  }
+  let base-h = measure(block(width: col-w)[#mk-head(idx)]).height
+  let best = idx
+  let wrapped = false
+  for step in range(1, 20) {
+    if idx + step >= n { break }
+    let h = measure(block(width: col-w)[#mk-head(idx + step)]).height
+    if h > base-h + 0.6pt {
+      best = idx + step - 1
+      wrapped = true
+      break
+    }
+    best = idx + step
+  }
+  if not wrapped or best >= n - 1 {
+    let back = idx
+    while back > 1 {
+      let h = measure(block(width: col-w)[#mk-head(back - 1)]).height
+      if h < base-h - 0.6pt {
+        best = back - 1
+        break
+      }
+      back -= 1
+    }
+  }
+  let head-body = words.slice(0, best).join([ ])
+  let tail-body = words.slice(best).join([ ])
+  if probes != none { probes.at(0) }
+  if hits != none { hits }
+  if first-indent {
+    par(justify: true, leading: 0.54em, first-line-indent: (amount: 1.3em, all: true), spacing: 0.54em)[#head-body#linebreak(justify: true)]
+  } else {
+    par(justify: true, leading: 0.54em, first-line-indent: 0pt, spacing: 0.54em)[#head-body#linebreak(justify: true)]
+  }
+  colbreak()
+  par(justify: true, leading: 0.54em, first-line-indent: 0pt, spacing: 0.54em)[#tail-body]
+  if probes != none { probes.at(1) }
+}
 
 #let kin-endnote-link(lbl-name, txt) = context {
   let matches = query(label(lbl-name))
@@ -927,8 +1090,15 @@ function emitTypstPreamble(
     let split-last-sent = none
     if t-locs.len() == 1 {
       let tv = t-locs.first().value
-      balance-tail-start = tv.start
-      balance-tail-max-h = tv.max-h
+      let tk = tv.at("kind", default: "tail")
+      if tk == "tail" {
+        balance-tail-start = tv.start
+        balance-tail-max-h = tv.max-h
+      } else if tk == "split" {
+        split-last-sent = tv.sent
+      } else if tk == "break" {
+        chosen-break = tv.k
+      }
     } else if s-locs.len() == items.len() and e-locs.len() == items.len() {
       let last-pg = e-locs.last().location().page()
       let first-pg = s-locs.first().location().page()
@@ -1067,7 +1237,7 @@ function emitTypstPreamble(
         pick-item(i, false)
         [#metadata(i)#e-lbl]
       }
-      [#metadata((start: balance-tail-start, max-h: balance-tail-max-h))#t-lbl]
+      [#metadata((kind: "tail", start: balance-tail-start, max-h: balance-tail-max-h))#t-lbl]
       columns(2, gutter: gutter)[
         #for i in range(0, balance-tail-start) {
           [#metadata(i)#s-lbl]
@@ -1080,13 +1250,14 @@ function emitTypstPreamble(
       let last-i = items.len() - 1
       let head-body = last-para-sentences.slice(0, split-last-sent).map(s => s.at(0)).join([ ])
       let tail-body = last-para-sentences.slice(split-last-sent).map(s => s.at(0)).join([ ])
+      [#metadata((kind: "split", sent: split-last-sent))#t-lbl]
       columns(2, gutter: gutter)[
         #for i in range(0, last-i) {
           [#metadata(i)#s-lbl]
           pick-item(i, true)
           [#metadata(i)#e-lbl]
         }
-        [#metadata(last-i)#s-lbl]
+        #metadata(last-i)#s-lbl
         #if last-para-probes != none { last-para-probes.at(0) }
         #if last-para-hits != none { last-para-hits }
         #if last-para-indent {
@@ -1094,13 +1265,16 @@ function emitTypstPreamble(
         } else {
           par(first-line-indent: 0pt, spacing: 0.54em)[#head-body]
         }
-        [#metadata(0)#m-lbl]
+        #metadata(0)#m-lbl
         #colbreak()
         #par(first-line-indent: 0pt, spacing: 0.54em)[#tail-body]
         #if last-para-probes != none { last-para-probes.at(1) }
-        [#metadata(last-i)#e-lbl]
+        #metadata(last-i)#e-lbl
       ]
     } else {
+      if chosen-break != none {
+        [#metadata((kind: "break", k: chosen-break))#t-lbl]
+      }
       columns(2, gutter: gutter)[
         #for i in range(0, items.len()) {
           if chosen-break != none and i == chosen-break { colbreak() }
@@ -1306,84 +1480,99 @@ function emitTypstPreamble(
   })
 }
 
-#let kin-index-cols(n, gutter: 0.26in, bottom-margin: 0.9in, group-id, items, keep-with-next-flags: none) = {
+#let kin-index-cols(n, gutter: 0.26in, bottom-margin: 0.9in, group-id, items, keep-with-next-flags: none, entries-ready: true) = {
   if items.len() == 0 { return }
   if n <= 1 or items.len() == 1 {
     items.join()
     return
   }
   let pos-lbl = label("kin-idx-pos-" + group-id)
-  context {
-    let locs = query(pos-lbl)
-    let break-indices = ()
-    if locs.len() == items.len() and items.len() >= 2 {
-      let last-pg = locs.last().location().page()
-      let first-on-last = none
-      let col-mins = ()
-      let col-maxs = ()
+  let rdy-lbl = label("kin-idx-rdy-" + group-id)
+  let brk-lbl = label("kin-idx-brk-" + group-id)
+  let brk-locs = query(brk-lbl)
+  let rdy-locs = query(rdy-lbl)
+  let locs = query(pos-lbl)
+  let break-indices = ()
+  let latch-breaks = false
+  if brk-locs.len() == 1 {
+    break-indices = brk-locs.first().value
+    latch-breaks = true
+  } else if rdy-locs.len() == 1 and locs.len() == items.len() and items.len() >= 2 {
+    let last-pg = locs.last().location().page()
+    let first-on-last = none
+    let col-mins = ()
+    let col-maxs = ()
+    for c in range(0, n) {
+      col-mins.push(none)
+      col-maxs.push(none)
+    }
+    let col-w-est = page.width / n
+    for i in range(0, locs.len()) {
+      let loc = locs.at(i).location()
+      if loc.page() == last-pg {
+        if first-on-last == none { first-on-last = i }
+        let pos = loc.position()
+        let c = calc.min(n - 1, calc.max(0, calc.floor(pos.x / col-w-est)))
+        let prev-min = col-mins.at(c)
+        let prev-max = col-maxs.at(c)
+        if prev-min == none or pos.y < prev-min { col-mins.at(c) = pos.y }
+        if prev-max == none or pos.y > prev-max { col-maxs.at(c) = pos.y }
+      }
+    }
+    if first-on-last != none {
+      let tail-len = items.len() - first-on-last
+      let total-span = 0pt
+      let min-y = none
       for c in range(0, n) {
-        col-mins.push(none)
-        col-maxs.push(none)
-      }
-      let col-w-est = page.width / n
-      for i in range(0, locs.len()) {
-        let loc = locs.at(i).location()
-        if loc.page() == last-pg {
-          if first-on-last == none { first-on-last = i }
-          let pos = loc.position()
-          let c = calc.min(n - 1, calc.max(0, calc.floor(pos.x / col-w-est)))
-          let prev-min = col-mins.at(c)
-          let prev-max = col-maxs.at(c)
-          if prev-min == none or pos.y < prev-min { col-mins.at(c) = pos.y }
-          if prev-max == none or pos.y > prev-max { col-maxs.at(c) = pos.y }
+        let mn = col-mins.at(c)
+        let mx = col-maxs.at(c)
+        if mn != none and mx != none {
+          if min-y == none or mn < min-y { min-y = mn }
+          total-span += (mx - mn) + 12pt
         }
       }
-      if first-on-last != none {
-        let tail-len = items.len() - first-on-last
-        let total-span = 0pt
-        let min-y = none
-        for c in range(0, n) {
-          let mn = col-mins.at(c)
-          let mx = col-maxs.at(c)
-          if mn != none and mx != none {
-            if min-y == none or mn < min-y { min-y = mn }
-            total-span += (mx - mn) + 12pt
+      let avail-last-h = if min-y != none {
+        calc.max(120pt, page.height - bottom-margin - min-y)
+      } else {
+        page.height - bottom-margin * 2
+      }
+      let col2-empty = n >= 2 and col-mins.at(1) == none
+      let max-balance-span = avail-last-h * (1.55 + (n - 2) * 0.5)
+      if tail-len >= n and (col2-empty or total-span <= max-balance-span) {
+        for b in range(1, n) {
+          let target = first-on-last + calc.ceil(tail-len * b / n)
+          while target > first-on-last and keep-with-next-flags != none and target - 1 < keep-with-next-flags.len() and keep-with-next-flags.at(target - 1) {
+            target -= 1
           }
-        }
-        let avail-last-h = if min-y != none {
-          calc.max(120pt, page.height - bottom-margin - min-y)
-        } else {
-          page.height - bottom-margin * 2
-        }
-        let col2-empty = n >= 2 and col-mins.at(1) == none
-        let max-balance-span = avail-last-h * (1.55 + (n - 2) * 0.5)
-        if tail-len >= n and (col2-empty or total-span <= max-balance-span) {
-          for b in range(1, n) {
-            let target = first-on-last + calc.ceil(tail-len * b / n)
-            while target > first-on-last and keep-with-next-flags != none and target - 1 < keep-with-next-flags.len() and keep-with-next-flags.at(target - 1) {
-              target -= 1
+          if target <= first-on-last {
+            target = first-on-last + calc.ceil(tail-len * b / n)
+            while target < items.len() and keep-with-next-flags != none and target - 1 < keep-with-next-flags.len() and keep-with-next-flags.at(target - 1) {
+              target += 1
             }
-            if target <= first-on-last {
-              target = first-on-last + calc.ceil(tail-len * b / n)
-              while target < items.len() and keep-with-next-flags != none and target - 1 < keep-with-next-flags.len() and keep-with-next-flags.at(target - 1) {
-                target += 1
-              }
-            }
-            if target > first-on-last and target < items.len() and (break-indices.len() == 0 or target > break-indices.last()) {
-              break-indices.push(target)
-            }
+          }
+          if target > first-on-last and target < items.len() and (break-indices.len() == 0 or target > break-indices.last()) {
+            break-indices.push(target)
           }
         }
       }
     }
-    columns(n, gutter: gutter)[
-      #for i in range(0, items.len()) {
-        if i in break-indices { colbreak() }
-        [#metadata(i)#pos-lbl]
-        items.at(i)
-      }
-    ]
+    if break-indices.len() > 0 {
+      latch-breaks = true
+    }
   }
+  if entries-ready {
+    [#metadata(true)#rdy-lbl]
+  }
+  if latch-breaks {
+    [#metadata(break-indices)#brk-lbl]
+  }
+  columns(n, gutter: gutter)[
+    #for i in range(0, items.len()) {
+      if i in break-indices { colbreak() }
+      [#metadata(i)#pos-lbl]
+      items.at(i)
+    }
+  ]
 }
 
 #let kin-toc-row(lbl-name, title-content, num-prefix: none, meta-note: none, sub-note: none, folio-override: none) = context {
@@ -1433,21 +1622,18 @@ function emitTypstPreamble(
   }
 }
 
-#let kin-gazetteer-refs(hit-labels) = context {
-  let pgs = ()
-  let loc-map = (:)
-  for lbl in hit-labels {
-    let m = query(label(lbl))
-    if m.len() > 0 {
-      let loc = m.first().location()
-      let pg = counter(page).at(loc).first()
-      pgs.push(pg)
-      if str(pg) not in loc-map {
-        loc-map.insert(str(pg), loc)
+#let kin-gazetteer-refs(pl-hits, ps-map, pl-key, fallback-pstarts) = {
+  let loc-map = if pl-key != "" { pl-hits.at(pl-key, default: (:)) } else { (:) }
+  for lbl in fallback-pstarts {
+    let e = ps-map.at(lbl, default: none)
+    if e != none {
+      let pg-str = str(e.pg)
+      if pg-str not in loc-map {
+        loc-map.insert(pg-str, e.loc)
       }
     }
   }
-  let sorted = pgs.sorted().dedup()
+  let sorted = loc-map.keys().map(s => int(s)).sorted()
   if sorted.len() == 0 { return }
   let ranges = ()
   let s = sorted.first()
@@ -1469,31 +1655,40 @@ function emitTypstPreamble(
     let re = r.at(1)
     let txt = if rs == re { str(rs) } else { str(rs) + "–" + str(re) }
     let target = loc-map.at(str(rs), default: none)
-    if target != none { box[#link(target)[#txt]] } else { box[#txt] }
+    let linked = if target != none { link(target)[#txt] } else { [#txt] }
+    if rs != re { box[#linked] } else { linked }
   }).join([, ])
   block(above: 3pt, below: 0pt)[#par(first-line-indent: 0pt, justify: false, leading: 0.42em)[#text(size: 7.4pt, style: "italic", fill: kicker, hyphenate: false)[#prefix#formatted]]]
 }
 
-#let kin-index-entry(term-content, principal-spans, principal-gaz, mention-labels, row-below: 3.4pt) = context {
-  let all-pgs = ()
-  let prin-pgs = ()
+#let kin-index-entry(
+  maps,
+  term-content,
+  principal-spans,
+  principal-gaz,
+  hit-kind,
+  hit-keys,
+  fallback-pstarts,
+  living-lbl,
+  row-below: 3.4pt,
+) = {
   let loc-map = (:)
+  let prin-set = (:)
 
   for sp in principal-spans {
     let pstart = sp.at(0)
     let pend = sp.at(1)
-    if pstart != "" and pend != "" {
-      let ms = query(label(pstart))
-      let me = query(label(pend))
-      if ms.len() > 0 {
-        let loc-s = ms.first().location()
-        let pg-s = counter(page).at(loc-s).first()
-        let pg-e = if me.len() > 0 { calc.max(pg-s, counter(page).at(me.first().location()).first()) } else { pg-s }
+    if pstart != "" {
+      let es = maps.ps.at(pstart, default: none)
+      if es != none {
+        let ee = if pend != "" { maps.pe.at(pend, default: none) } else { none }
+        let pg-s = es.pg
+        let pg-e = if ee != none { calc.max(pg-s, ee.pg) } else { pg-s }
         for p in range(pg-s, pg-e + 1) {
-          all-pgs.push(p)
-          prin-pgs.push(p)
-          if str(p) not in loc-map {
-            loc-map.insert(str(p), loc-s)
+          let ps = str(p)
+          prin-set.insert(ps, true)
+          if ps not in loc-map {
+            loc-map.insert(ps, es.loc)
           }
         }
       }
@@ -1501,39 +1696,56 @@ function emitTypstPreamble(
   }
 
   if principal-gaz != "" {
-    let mg = query(label(principal-gaz))
-    if mg.len() > 0 {
-      let loc-g = mg.first().location()
-      let pg-g = counter(page).at(loc-g).first()
-      all-pgs.push(pg-g)
-      prin-pgs.push(pg-g)
-      loc-map.insert(str(pg-g), loc-g)
+    let eg = maps.gaz.at(principal-gaz, default: none)
+    if eg != none {
+      let ps = str(eg.pg)
+      prin-set.insert(ps, true)
+      loc-map.insert(ps, eg.loc)
     }
   }
 
-  for mlbl in mention-labels {
-    let mm = query(label(mlbl))
-    if mm.len() > 0 {
-      let loc-m = mm.first().location()
-      let pg-m = counter(page).at(loc-m).first()
-      all-pgs.push(pg-m)
-      if str(pg-m) not in loc-map {
-        loc-map.insert(str(pg-m), loc-m)
+  let hit-src = if hit-kind == "pl" { maps.pl } else { maps.per }
+  for hk in hit-keys {
+    let hd = hit-src.at(hk, default: none)
+    if hd != none {
+      for (ps, loc) in hd.pairs() {
+        if ps not in loc-map {
+          loc-map.insert(ps, loc)
+        }
       }
     }
   }
 
-  let sorted = all-pgs.sorted().dedup()
+  for flbl in fallback-pstarts {
+    let ef = maps.ps.at(flbl, default: none)
+    if ef != none {
+      let ps = str(ef.pg)
+      if ps not in loc-map {
+        loc-map.insert(ps, ef.loc)
+      }
+    }
+  }
+
+  if living-lbl != "" {
+    let elv = maps.liv.at(living-lbl, default: none)
+    if elv != none {
+      let ps = str(elv.pg)
+      if ps not in loc-map {
+        loc-map.insert(ps, elv.loc)
+      }
+    }
+  }
+
+  let sorted = loc-map.keys().map(s => int(s)).sorted()
   if sorted.len() == 0 { return }
-  let prin-dedup = prin-pgs.sorted().dedup()
 
   let ranges = ()
   let s = sorted.first()
   let prev = s
-  let cur-prin = s in prin-dedup
+  let cur-prin = str(s) in prin-set
   for i in range(1, sorted.len()) {
     let cur = sorted.at(i)
-    let is-p = cur in prin-dedup
+    let is-p = str(cur) in prin-set
     if cur == prev + 1 and is-p == cur-prin {
       prev = cur
     } else {
@@ -1552,7 +1764,8 @@ function emitTypstPreamble(
     let txt = if rs == re { str(rs) } else { str(rs) + "–" + str(re) }
     let styled = if is-p { strong(text(fill: navy)[#txt]) } else { text(fill: ink)[#txt] }
     let target = loc-map.at(str(rs), default: none)
-    if target != none { box[#link(target)[#styled]] } else { box[#styled] }
+    let linked = if target != none { link(target)[#styled] } else { styled }
+    if rs != re { box[#linked] } else { linked }
   }).join([, ])
 
   block(above: 0pt, below: row-below, width: 100%)[
@@ -1870,9 +2083,9 @@ function remapNarrativeBlockFigCallouts(
   };
 }
 
-function renderSingleInlineRunTypst(run: BookIrInlineRun): string {
+function renderSingleInlineRunTypst(run: BookIrInlineRun, emittedEndnoteNums?: ReadonlySet<number>): string {
   if (run.kind === 'cite') {
-    return formatHyperlinkedCitationsTypst(run.citationIndices);
+    return formatHyperlinkedCitationsTypst(run.citationIndices, emittedEndnoteNums);
   }
   if (run.kind === 'fig-callout') {
     return `#text(style: "italic", size: 8.8pt, fill: muted)[${escapeTypst(run.text)}]`;
@@ -1900,7 +2113,8 @@ function emitParagraphBlockTypst(
   block: BookIrNarrativeBlock,
   allowDropCap: boolean,
   indentFirstLine: boolean,
-  hitAnchors = ''
+  hitAnchors = '',
+  emittedEndnoteNums?: ReadonlySet<number>
 ): string {
   const firstRun = block.runs[0];
   if (
@@ -1921,7 +2135,7 @@ function emitParagraphBlockTypst(
       for (const r of restRuns) {
         if (r.kind === 'cite') {
           const italicKern = prevRunWasItalic ? '#h(0.05em)' : '';
-          const sup = `${italicKern}${formatHyperlinkedCitationsTypst(r.citationIndices)}`;
+          const sup = `${italicKern}${formatHyperlinkedCitationsTypst(r.citationIndices, emittedEndnoteNums)}`;
           if (pieces.length > 0) {
             const last = pieces[pieces.length - 1] ?? '';
             if (last.endsWith(']')) {
@@ -1935,7 +2149,7 @@ function emitParagraphBlockTypst(
           glueToPrevious = false;
           prevRunWasItalic = false;
         } else if (r.kind === 'fig-callout' || r.bold || r.italic) {
-          const rendered = renderSingleInlineRunTypst(r);
+          const rendered = renderSingleInlineRunTypst(r, emittedEndnoteNums);
           if (glueToPrevious && pieces.length > 0 && (pieces[pieces.length - 1] ?? '').endsWith(']')) {
             const prev = pieces[pieces.length - 1] ?? '';
             pieces[pieces.length - 1] = `${prev.slice(0, -1)}${rendered}]`;
@@ -1996,7 +2210,7 @@ function emitParagraphBlockTypst(
     if (r.kind === 'cite' && prevRun?.kind === 'text' && prevRun.italic) {
       renderedRuns.push('#h(0.05em)');
     }
-    renderedRuns.push(renderSingleInlineRunTypst(r));
+    renderedRuns.push(renderSingleInlineRunTypst(r, emittedEndnoteNums));
   });
   const body = `${hitAnchors}${renderedRuns.join('')}`;
   if (indentFirstLine) {
@@ -2043,7 +2257,8 @@ function emitNarrativeBlockTypst(
   allowDropCap: boolean,
   indentFirstLine: boolean,
   hitAnchors = '',
-  stickyBeforeQuote = false
+  stickyBeforeQuote = false,
+  emittedEndnoteNums?: ReadonlySet<number>
 ): string {
   const block = sanitizeNarrativeBlockForPrint(rawBlock);
   if (block.kind === 'heading') {
@@ -2057,12 +2272,18 @@ function emitNarrativeBlockTypst(
       if (r.kind === 'cite') {
         quoteRuns.push('#h(0.05em)');
       }
-      quoteRuns.push(renderSingleInlineRunTypst(r));
+      quoteRuns.push(renderSingleInlineRunTypst(r, emittedEndnoteNums));
     }
     const body = `${hitAnchors}${quoteRuns.join('')}`;
     return `#block(above: 7.5pt, below: 7.5pt, inset: (left: 10pt, right: 4pt, y: 2.5pt), stroke: (left: 1.4pt + gold))[#par(first-line-indent: 0pt, leading: 0.48em)[#text(size: 8.9pt, style: "italic", fill: muted)[${body}]]]`;
   }
-  const paraMarkup = emitParagraphBlockTypst(block, allowDropCap, indentFirstLine, hitAnchors);
+  const paraMarkup = emitParagraphBlockTypst(
+    block,
+    allowDropCap,
+    indentFirstLine,
+    hitAnchors,
+    emittedEndnoteNums
+  );
   if (stickyBeforeQuote && block.plainText.length <= 230) {
     return `#block(sticky: true, above: 0pt, below: 0.54em, width: 100%)[${paraMarkup}]`;
   }
@@ -2727,12 +2948,13 @@ function emitInlineExhibitCardTypst(
   variant: 'rail' | 'main' | 'continuation' | 'full-width',
   layout: TrimLayoutConfig,
   floatInColumn = false,
-  imageDimensionsByFile?: Readonly<Record<string, { readonly widthPx: number; readonly heightPx: number }>>
+  imageDimensionsByFile?: Readonly<Record<string, { readonly widthPx: number; readonly heightPx: number }>>,
+  emittedEndnoteNums?: ReadonlySet<number>
 ): string {
   const wrapFloat = (cardMarkup: string): string =>
     floatInColumn ? `#place(auto, float: true, clearance: 9pt)[${cardMarkup}]` : cardMarkup;
   const safePath = escapeTypstPathLiteral(resolvedPath);
-  const notesMarkup = formatExhibitNotesTypst(ex.footnoteNums);
+  const notesMarkup = formatExhibitNotesTypst(ex.footnoteNums, emittedEndnoteNums);
   const cropExpr = formatCropExprTypst(ex.cropInsets, ex.needsNegativeCrop ? 0.055 : 0.0);
   const exArArg = formatTightArtArArg(ex.file, imageDimensionsByFile, ex.aspectRatio);
   const safeCaption = typographize(stripRawArchivalJargon(ex.caption));
@@ -2881,7 +3103,8 @@ function emitEventsTableTypst(
   layout: TrimLayoutConfig,
   selfPersonId: string,
   hitRegistry: HitAnchorRegistry,
-  isContinuationFullWidth = false
+  isContinuationFullWidth = false,
+  hitScopeKey?: string
 ): string {
   if (events.length === 0) {
     return '';
@@ -2889,19 +3112,22 @@ function emitEventsTableTypst(
   const dateColW = layout.isNarrowPortrait ? (isContinuationFullWidth ? '1.04in' : '0.74in') : '1.06in';
   const pillColW = layout.isNarrowPortrait ? '41pt' : '48pt';
   const keepTableIntact = events.length <= 4;
+  let rowCounter = 0;
   const formatEventRowCells = (ev: BookIrEventItem): string => {
+    const rowScope = hitScopeKey ?? `ev:${selfPersonId}:${rowCounter}`;
+    rowCounter += 1;
     const titleTxt = ev.titleLabel ?? (ev.description ? `${ev.kind}: ${ev.description}` : ev.kind);
     const placeSuffix = ev.placeLabel
       ? `\u2060\u2009\u2060—\u2009#emph[${escapeTypst(ev.placeLabel)}]#h(0.05em)`
       : !ev.titleLabel && ev.placeName
         ? `\u2060\u2009\u2060—\u2009#emph[${escapeTypst(ev.placeName)}]#h(0.05em)`
         : '';
-    const citeSup = formatHyperlinkedCitationsTypst(ev.citationIndices);
+    const citeSup = formatHyperlinkedCitationsTypst(ev.citationIndices, hitRegistry.emittedEndnoteNums);
     const tier = ev.confidenceTier ?? 'confirmed';
     const tierLbl = ev.confidenceLabel ?? 'Confirmed';
     const rowHits =
-      hitRegistry.emitPlaceHits(ev.placeIds, selfPersonId) +
-      hitRegistry.emitPersonMentionHits(ev.participantPersonIds, selfPersonId);
+      hitRegistry.emitPlaceHits(ev.placeIds, selfPersonId, rowScope) +
+      hitRegistry.emitPersonMentionHits(ev.participantPersonIds, selfPersonId, rowScope);
     return (
       `[${rowHits}#par(justify: false, leading: 0.38em)[#text(font: mono-font, size: 7.2pt, weight: "bold", fill: navy, hyphenate: false)[${escapeTypst(ev.dateLabel)}]]],` +
       ` [#par(first-line-indent: 0pt, justify: false, leading: 0.42em)[#text(size: 8.2pt, fill: ink, hyphenate: false)[${escapeTypst(titleTxt)}${placeSuffix}${citeSup}]]],` +
@@ -2962,7 +3188,8 @@ function emitEventsTableTypst(
 function emitStubSegmentsTypst(
   segments: readonly BookIrStubSegment[],
   selfPersonId: string,
-  hitRegistry: HitAnchorRegistry
+  hitRegistry: HitAnchorRegistry,
+  hitScopeKey?: string
 ): string {
   return segments
     .map((seg) => {
@@ -2978,7 +3205,7 @@ function emitStubSegmentsTypst(
         txt = `#emph[${txt}]`;
       }
       if (seg.personRefId && seg.personInScope) {
-        const hit = hitRegistry.emitPersonMentionHits([seg.personRefId], selfPersonId);
+        const hit = hitRegistry.emitPersonMentionHits([seg.personRefId], selfPersonId, hitScopeKey);
         const pLbl = safeLabelId('pstart', seg.personRefId);
         return `${hit}${txt} #kin-person-ref("${pLbl}")`;
       }
@@ -3055,9 +3282,10 @@ function emitExhibitionPlatesPagesTypst(
       lines.push(
         `  box(fill: mat, stroke: 0.5pt + badge-border, inset: 11pt)[#kin-tight-art("${safePath}", 100%, ${maxH}, frame-inset: 2pt, crop: ${cropExpr}${plateArArg})],`
       );
+      const plateScope = `plate:${card.plateNumber}`;
       const cardHits =
-        hitRegistry.emitPlaceHits(card.mentionedPlaceIds) +
-        hitRegistry.emitPersonMentionHits(card.mentionedPersonIds, '');
+        hitRegistry.emitPlaceHits(card.mentionedPlaceIds, undefined, plateScope) +
+        hitRegistry.emitPersonMentionHits(card.mentionedPersonIds, '', plateScope);
       lines.push(`  [`);
       lines.push(
         `    ${cardHits}#text(size: 7.4pt, tracking: 0.16em, fill: kicker)[PLATE ${card.plateNumber}]`
@@ -3097,9 +3325,10 @@ function emitExhibitionPlatesPagesTypst(
         lines.push(
           `  box(fill: mat, stroke: 0.5pt + badge-border, inset: 10pt)[#kin-tight-art("${safePath}", 100%, ${maxH}, frame-inset: 2pt, crop: ${cropExpr}${plateArArg})],`
         );
+        const plateScope = `plate:${card.plateNumber}`;
         const cardHits =
-          hitRegistry.emitPlaceHits(card.mentionedPlaceIds) +
-          hitRegistry.emitPersonMentionHits(card.mentionedPersonIds, '');
+          hitRegistry.emitPlaceHits(card.mentionedPlaceIds, undefined, plateScope) +
+          hitRegistry.emitPersonMentionHits(card.mentionedPersonIds, '', plateScope);
         lines.push(`  [`);
         lines.push(
           `    ${cardHits}#text(size: 7.2pt, tracking: 0.16em, fill: kicker)[PLATE ${card.plateNumber}]`
@@ -3137,9 +3366,10 @@ function emitExhibitionPlatesPagesTypst(
         lines.push(
           `    #align(center)[#box(fill: mat, stroke: 0.5pt + badge-border, inset: 9pt)[#kin-tight-art("${safePath}", 100%, ${imgH}, frame-inset: 2pt, crop: ${cropExpr}${plateArArg})]]`
         );
+        const plateScope = `plate:${card.plateNumber}`;
         const cardHits =
-          hitRegistry.emitPlaceHits(card.mentionedPlaceIds) +
-          hitRegistry.emitPersonMentionHits(card.mentionedPersonIds, '');
+          hitRegistry.emitPlaceHits(card.mentionedPlaceIds, undefined, plateScope) +
+          hitRegistry.emitPersonMentionHits(card.mentionedPersonIds, '', plateScope);
         lines.push(`    #v(5pt)`);
         lines.push(
           `    ${cardHits}#text(size: 7.0pt, tracking: 0.15em, fill: kicker)[PLATE ${card.plateNumber}]`
@@ -3364,10 +3594,13 @@ function splitParagraphBlockAtSentenceFraction(
   if (blk.kind !== 'paragraph' || blk.runs.length === 0) return null;
   const totalEff = countNarrativeBlockEffectiveChars(blk);
   if (totalEff < 160) return null;
-  const clampedFrac = Math.min(0.92, Math.max(0.15, targetFraction));
+  const clampedFrac = Math.min(0.96, Math.max(0.15, targetFraction));
+  // targetFraction = (hPrev + 0.5 * col1H) / (hPrev + col1H) => spill starts at 2 * targetFraction - 1.
+  // Never split before spillStartFrac so #colbreak() never fires on the prior page.
+  const spillStartFrac = Math.max(0.12, 2 * clampedFrac - 1);
   const targetChars = totalEff * clampedFrac;
-  const minChars = Math.max(60, totalEff * Math.max(0.12, clampedFrac - 0.32));
-  const maxChars = Math.min(totalEff - 55, totalEff * Math.min(0.95, clampedFrac + 0.22));
+  const minChars = Math.max(60, totalEff * Math.min(0.95, spillStartFrac + 0.02));
+  const maxChars = Math.min(totalEff - 45, totalEff * Math.min(0.98, clampedFrac + (1 - clampedFrac) * 0.6));
   if (maxChars <= minChars) return null;
 
   let bestSentence: { runIdx: number; offset: number; dist: number } | null = null;
@@ -3476,7 +3709,8 @@ function splitParagraphBlockAtSentenceFraction(
  * page above Chronological Life Events can split cleanly at a sentence boundary in single-pass Typst.
  */
 function splitParagraphBlockIntoTypstSentences(
-  rawBlock: BookIrNarrativeBlock
+  rawBlock: BookIrNarrativeBlock,
+  emittedEndnoteNums?: ReadonlySet<number>
 ): readonly { readonly markup: string; readonly chars: number }[] | null {
   const block = sanitizeNarrativeBlockForPrint(rawBlock);
   if (block.kind !== 'paragraph' || block.runs.length === 0) return null;
@@ -3551,10 +3785,76 @@ function splitParagraphBlockIntoTypstSentences(
       } else {
         chars += r.text.length;
       }
-      rendered.push(renderSingleInlineRunTypst(r));
+      rendered.push(renderSingleInlineRunTypst(r, emittedEndnoteNums));
     });
     return { markup: rendered.join(''), chars: Math.max(1, chars) };
   });
+}
+
+/**
+ * Tokenizes a sanitized paragraph block into word-level Typst markup items (keeping inline
+ * citations and adjacent punctuation attached to their word) so `#kin-split-justified-para`
+ * can break a single long spilled sentence cleanly at a natural line-end across two columns.
+ */
+function splitParagraphBlockIntoTypstWordTokens(
+  rawBlock: BookIrNarrativeBlock,
+  emittedEndnoteNums?: ReadonlySet<number>
+): readonly { readonly markup: string; readonly chars: number }[] | null {
+  const block = sanitizeNarrativeBlockForPrint(rawBlock);
+  if (block.kind !== 'paragraph' || block.runs.length === 0) return null;
+  const tokens: Array<{ markup: string; chars: number }> = [];
+  let glueToPrevious = false;
+  let prevWasItalic = false;
+
+  const appendToken = (markup: string, chars: number, glue: boolean): void => {
+    if (glue && tokens.length > 0) {
+      const last = tokens[tokens.length - 1];
+      if (last) {
+        last.markup += markup;
+        last.chars += chars;
+        return;
+      }
+    }
+    tokens.push({ markup, chars: Math.max(1, chars) });
+  };
+
+  for (const r of block.runs) {
+    if (r.kind === 'cite') {
+      const sup = `${prevWasItalic ? '#h(0.05em)' : ''}${formatHyperlinkedCitationsTypst(r.citationIndices, emittedEndnoteNums)}`;
+      appendToken(sup, 4, true);
+      glueToPrevious = false;
+      prevWasItalic = false;
+      continue;
+    }
+    if (r.kind === 'fig-callout') {
+      appendToken(renderSingleInlineRunTypst(r, emittedEndnoteNums), r.text.length, glueToPrevious);
+      glueToPrevious = false;
+      prevWasItalic = false;
+      continue;
+    }
+    const hasLeadingSpace = /^[ \t\r\n]/.test(r.text);
+    const hasTrailingSpace = /[ \t\r\n]$/.test(r.text);
+    const words = r.text
+      .replace(/^[ \t\r\n]+|[ \t\r\n]+$/g, '')
+      .split(/[ \t\r\n]+/)
+      .filter(Boolean);
+    words.forEach((w, wi) => {
+      const escaped = escapeTypst(w);
+      const rendered =
+        r.bold && r.italic
+          ? `#strong[#emph[${escaped}]]`
+          : r.bold
+            ? `#strong[${escaped}]`
+            : r.italic
+              ? `#emph[${escaped}]`
+              : escaped;
+      appendToken(rendered, w.length, wi === 0 && !hasLeadingSpace && glueToPrevious);
+    });
+    glueToPrevious = words.length > 0 ? !hasTrailingSpace : glueToPrevious && !hasTrailingSpace;
+    prevWasItalic = Boolean(r.italic);
+  }
+
+  return tokens.length >= 6 ? tokens : null;
 }
 
 function estimateInlineExhibitPt(
@@ -4356,6 +4656,9 @@ function emitPersonDossier(
     `#metadata((kind: "dossier-opener-start", id: "${escapeTypstString(dossier.id)}", name: "${escapeTypstString(dossier.displayName)}"${probeRegField})) <kinloom-layout-probe>`
   );
   parts.push(`#metadata(none) <${pStartLbl}>`);
+  parts.push(`#metadata("${escapeTypstString(pStartLbl)}")<kin-pstart>`);
+
+  const openerScope = `opener:${dossier.id}`;
 
   // Build Left Rail Content
   const railLines: string[] = [];
@@ -4391,7 +4694,7 @@ function emitPersonDossier(
       for (const seg of lineageCtx.summarySegments) {
         const hit =
           seg.personRefId && seg.personInScope
-            ? hitRegistry.emitPersonMentionHits([seg.personRefId], dossier.id)
+            ? hitRegistry.emitPersonMentionHits([seg.personRefId], dossier.id, openerScope)
             : '';
         const esc = escapeTypst(seg.text).replace(/^;/, '\\;');
         const styled = seg.bold ? `#strong[${esc}]` : seg.italic ? `#emph[${esc}]` : esc;
@@ -4417,7 +4720,7 @@ function emitPersonDossier(
 
     if (lineageCtx.descentTrail && lineageCtx.descentTrail.length > 0) {
       const trailItems = lineageCtx.descentTrail.map((step) => {
-        const stepHit = hitRegistry.emitPersonMentionHits([step.personId], dossier.id);
+        const stepHit = hitRegistry.emitPersonMentionHits([step.personId], dossier.id, openerScope);
         const stepLoc = personLocations.get(step.personId);
         if (stepLoc && stepLoc.volumeNumber !== volumeNumber) {
           const volLabel = escapeTypst(`Vol.\u00A0${formatVolumeRoman(stepLoc.volumeNumber)}`);
@@ -4442,7 +4745,7 @@ function emitPersonDossier(
 
   // Prototype v2 Two-Line Vital Record Ledger (date line 1 + muted place line 2, killing single-word state widows)
   const vitalLabelColW = `${vitalLabelW}pt`;
-  const vitalHits = hitRegistry.emitPlaceHits(dossier.vitalPlaceIds, dossier.id);
+  const vitalHits = hitRegistry.emitPlaceHits(dossier.vitalPlaceIds, dossier.id, openerScope);
   const vitalAbove = lineageCtx ? (resolvedPortrait ? '0.5pt' : '1pt') : resolvedPortrait ? '7pt' : '0pt';
 
   railLines.push(`#rail-label("Vital Record Ledger", above: ${vitalAbove}, below: 3.5pt)`);
@@ -4506,7 +4809,7 @@ function emitPersonDossier(
 
   const renderKinRowCall = (item: BookIrKinLink, overrideNumeral?: string): string => {
     const canLink = item.inScope && !item.isLiving;
-    const hit = canLink ? hitRegistry.emitPersonMentionHits([item.personId], dossier.id) : '';
+    const hit = canLink ? hitRegistry.emitPersonMentionHits([item.personId], dossier.id, openerScope) : '';
     const args: string[] = [`[${escapeTypst(item.displayName)}]`];
     const num = overrideNumeral ?? item.numeral;
     if (num) {
@@ -4582,7 +4885,8 @@ function emitPersonDossier(
       if (hiddenChildren.length > 0) {
         const hiddenHits = hitRegistry.emitPersonMentionHits(
           hiddenChildren.filter((c) => c.inScope && !c.isLiving).map((c) => c.personId),
-          dossier.id
+          dossier.id,
+          openerScope
         );
         if (hiddenHits) railLines.push(hiddenHits);
       }
@@ -4615,7 +4919,9 @@ function emitPersonDossier(
         const subjectSurname = dossier.displayName.trim().split(/\s+/).at(-1)?.toLowerCase() ?? '';
         const sibItems = railSiblings.map((sib) => {
           const canLink = sib.inScope && !sib.isLiving;
-          const hit = canLink ? hitRegistry.emitPersonMentionHits([sib.personId], dossier.id) : '';
+          const hit = canLink
+            ? hitRegistry.emitPersonMentionHits([sib.personId], dossier.id, openerScope)
+            : '';
           const sibParts = sib.displayName.trim().split(/\s+/);
           const sibLabel =
             sibParts.length >= 2 &&
@@ -4673,7 +4979,15 @@ function emitPersonDossier(
 
   for (const { ex, rel } of railExhibits) {
     railLines.push(
-      emitInlineExhibitCardTypst(resolveEmittedExhibit(ex), rel, 'rail', layout, false, imageDimensionsByFile)
+      emitInlineExhibitCardTypst(
+        resolveEmittedExhibit(ex),
+        rel,
+        'rail',
+        layout,
+        false,
+        imageDimensionsByFile,
+        hitRegistry.emittedEndnoteNums
+      )
     );
   }
 
@@ -4715,11 +5029,18 @@ function emitPersonDossier(
     openerBlocks.forEach((blk, idx) => {
       const indent = prevWasParagraph && blk.kind === 'paragraph';
       const blkHits =
-        hitRegistry.emitPlaceHits(blk.mentionedPlaceIds, dossier.id) +
-        hitRegistry.emitPersonMentionHits(blk.mentionedPersonIds, dossier.id);
+        hitRegistry.emitPlaceHits(blk.mentionedPlaceIds, dossier.id, openerScope) +
+        hitRegistry.emitPersonMentionHits(blk.mentionedPersonIds, dossier.id, openerScope);
       const nextIsQuote = openerBlocks[idx + 1]?.kind === 'blockquote' && !keptOpenerMainByBlock.has(idx);
       mainLines.push(
-        emitNarrativeBlockTypst(blk, idx === 0 || !prevWasParagraph, indent, blkHits, nextIsQuote)
+        emitNarrativeBlockTypst(
+          blk,
+          idx === 0 || !prevWasParagraph,
+          indent,
+          blkHits,
+          nextIsQuote,
+          hitRegistry.emittedEndnoteNums
+        )
       );
       prevWasParagraph = blk.kind === 'paragraph';
 
@@ -4733,7 +5054,8 @@ function emitPersonDossier(
               'main',
               layout,
               false,
-              imageDimensionsByFile
+              imageDimensionsByFile,
+              hitRegistry.emittedEndnoteNums
             )
           );
           prevWasParagraph = false;
@@ -4742,7 +5064,7 @@ function emitPersonDossier(
     });
   } else if (dossier.stubContext?.leadSegments && dossier.stubContext.leadSegments.length > 0) {
     mainLines.push(
-      `#par(first-line-indent: 0pt, spacing: 0.5em)[${emitStubSegmentsTypst(dossier.stubContext.leadSegments, dossier.id, hitRegistry)}]`
+      `#par(first-line-indent: 0pt, spacing: 0.5em)[${emitStubSegmentsTypst(dossier.stubContext.leadSegments, dossier.id, hitRegistry, openerScope)}]`
     );
   } else if (continuationBlocks.length === 0) {
     mainLines.push(
@@ -4752,7 +5074,15 @@ function emitPersonDossier(
 
   if (openerEvents.length > 0) {
     mainLines.push(
-      emitEventsTableTypst(openerEvents, 'Chronological Life Events', layout, dossier.id, hitRegistry)
+      emitEventsTableTypst(
+        openerEvents,
+        'Chronological Life Events',
+        layout,
+        dossier.id,
+        hitRegistry,
+        false,
+        openerScope
+      )
     );
     if (overflowEvents.length > 0) {
       mainLines.push(
@@ -4766,7 +5096,7 @@ function emitPersonDossier(
   }
 
   // Grounded Stub-Person Archival Context Ledger
-  const emitStubLedgerBlock = (targetLines: string[]): void => {
+  const emitStubLedgerBlock = (targetLines: string[], stubScope?: string): void => {
     if (!dossier.stubContext) return;
     const sc = dossier.stubContext;
     if (sc.rows.length > 0) {
@@ -4778,10 +5108,10 @@ function emitPersonDossier(
       targetLines.push(`    inset: (x: 0pt, y: 3.2pt),`);
       targetLines.push(`    stroke: (_, y) => (top: none, bottom: 0.4pt + rule-soft),`);
       for (const row of sc.rows) {
-        const rowPlaceHits = hitRegistry.emitPlaceHits(row.placeIds, dossier.id);
+        const rowPlaceHits = hitRegistry.emitPlaceHits(row.placeIds, dossier.id, stubScope);
         targetLines.push(
           `    [${rowPlaceHits}#text(size: 6.8pt, weight: "semibold", tracking: 0.08em, fill: muted, hyphenate: false)[${escapeTypst(row.label.toUpperCase())}]],` +
-            ` [#par(first-line-indent: 0pt, justify: false, leading: 0.42em)[#text(size: 8.1pt, fill: ink, hyphenate: false)[${emitStubSegmentsTypst(row.segments, dossier.id, hitRegistry)}]]],`
+            ` [#par(first-line-indent: 0pt, justify: false, leading: 0.42em)[#text(size: 8.1pt, fill: ink, hyphenate: false)[${emitStubSegmentsTypst(row.segments, dossier.id, hitRegistry, stubScope)}]]],`
         );
       }
       targetLines.push(`  )`);
@@ -4789,15 +5119,19 @@ function emitPersonDossier(
     }
     if (sc.citedSources.length > 0 || sc.archivalScans.length > 0) {
       const scanHits =
-        hitRegistry.emitPlaceHits(sc.scanPlaceIds, dossier.id) +
-        hitRegistry.emitPersonMentionHits(sc.scanPersonIds, dossier.id);
+        hitRegistry.emitPlaceHits(sc.scanPlaceIds, dossier.id, stubScope) +
+        hitRegistry.emitPersonMentionHits(sc.scanPersonIds, dossier.id, stubScope);
       targetLines.push(`#block(above: 7pt, below: 2pt, width: 100%)[`);
       targetLines.push(`  #rail-label("Cited Archival Sources & Documentary Evidence")`);
       if (scanHits) targetLines.push(`  ${scanHits}`);
       for (const cit of sc.citedSources) {
         const badge =
           cit.citationNum !== null
-            ? `#kin-endnote-link("${safeLabelId('endnote', String(cit.citationNum))}", "Note ${cit.citationNum}")`
+            ? formatEndnoteLinkTypst(
+                cit.citationNum,
+                `Note ${cit.citationNum}`,
+                hitRegistry.emittedEndnoteNums
+              )
             : '';
         const formattedCit = renderCitationHtmlToTypst(cit.formattedHtml, cit.formattedText);
         targetLines.push(
@@ -4821,7 +5155,7 @@ function emitPersonDossier(
   };
 
   if (placeStubLedgerOnOpener) {
-    emitStubLedgerBlock(mainLines);
+    emitStubLedgerBlock(mainLines, openerScope);
   } else if (
     spillStubLedgerToContinuation &&
     continuationBlocks.length === 0 &&
@@ -4994,9 +5328,21 @@ function emitPersonDossier(
       }
       const streamItems: ContStreamItem[] = [];
 
-      // Pass-2 sentence-boundary split for a single prior-page paragraph spilling onto an empty-Col-2 final page
+      // Pass-2 split for a single prior-page paragraph spilling onto an empty-Col-2 final page:
+      // 1) Prefer a clean sentence boundary strictly on the final page.
+      // 2) If the spilled tail sits inside a single long sentence with no sentence break on the final page,
+      //    split at a natural justified line-end via `#kin-split-justified-para(...)` so Col 1 stays full-width
+      //    and zero `LOOSE_JUSTIFIED_LINE` gaps occur.
       let effectiveContBlocks = continuationBlocks;
       let effectiveSplitColBreakIdx: number | undefined;
+      let justifiedLastParaSplit:
+        | {
+            readonly words: readonly { readonly markup: string; readonly chars: number }[];
+            readonly targetWordIdx: number;
+            readonly firstIndent: boolean;
+            readonly hits: string;
+          }
+        | undefined;
       if (
         layout.continuationCols === 2 &&
         contColBreakIndex === undefined &&
@@ -5012,11 +5358,49 @@ function emitPersonDossier(
           if (splitPair) {
             effectiveContBlocks = [...continuationBlocks.slice(0, lastIdx), splitPair[0], splitPair[1]];
             effectiveSplitColBreakIdx = -1; // Resolved after building streamItems below
+          } else {
+            const wordTokens = splitParagraphBlockIntoTypstWordTokens(
+              lastBlk,
+              hitRegistry.emittedEndnoteNums
+            );
+            if (wordTokens && wordTokens.length >= 6) {
+              const clampedFrac = Math.min(0.96, Math.max(0.15, contSplitLastParagraph));
+              const spillStartFrac = Math.max(0.12, 2 * clampedFrac - 1);
+              const totalWordChars = wordTokens.reduce((sum, tok) => sum + tok.chars, 0);
+              const targetChars = Math.max(
+                totalWordChars * Math.min(0.95, spillStartFrac + 0.015),
+                totalWordChars * clampedFrac
+              );
+              let accChars = 0;
+              let targetWordIdx = Math.max(1, wordTokens.length - 3);
+              for (let wi = 0; wi < wordTokens.length - 2; wi += 1) {
+                accChars += wordTokens[wi]?.chars ?? 1;
+                if (accChars >= targetChars) {
+                  targetWordIdx = Math.max(1, wi + 1);
+                  break;
+                }
+              }
+              const prevBlk = continuationBlocks[lastIdx - 1];
+              const lastIndent =
+                prevBlk?.kind === 'paragraph' &&
+                !(continuationBlocks.length === 1 && contFirstBlockIsSplitTail);
+              const lastScope = `cont-blk:${dossier.id}:${lastIdx}`;
+              const lastHits =
+                hitRegistry.emitPlaceHits(lastBlk.mentionedPlaceIds, dossier.id, lastScope) +
+                hitRegistry.emitPersonMentionHits(lastBlk.mentionedPersonIds, dossier.id, lastScope);
+              effectiveContBlocks = continuationBlocks.slice(0, lastIdx);
+              justifiedLastParaSplit = {
+                words: wordTokens,
+                targetWordIdx,
+                firstIndent: lastIndent,
+                hits: lastHits,
+              };
+            }
           }
         }
       }
 
-      if (effectiveContBlocks.length === 0) {
+      if (effectiveContBlocks.length === 0 && !justifiedLastParaSplit) {
         const singleExVariant = isSingleFullWidthExhibitOnly ? 'full-width' : 'continuation';
         for (const item of pairedOnlyExhibits) {
           streamItems.push({
@@ -5026,7 +5410,8 @@ function emitPersonDossier(
               singleExVariant,
               layout,
               false,
-              imageDimensionsByFile
+              imageDimensionsByFile,
+              hitRegistry.emittedEndnoteNums
             ),
             isSticky: false,
             isFloat: false,
@@ -5042,16 +5427,24 @@ function emitPersonDossier(
             blk.kind === 'paragraph' &&
             !(relIdx === 0 && contFirstBlockIsSplitTail) &&
             !isSplitTailBlk;
+          const blkScope = `cont-blk:${dossier.id}:${relIdx}`;
           const blkHits =
-            hitRegistry.emitPlaceHits(blk.mentionedPlaceIds, dossier.id) +
-            hitRegistry.emitPersonMentionHits(blk.mentionedPersonIds, dossier.id);
+            hitRegistry.emitPlaceHits(blk.mentionedPlaceIds, dossier.id, blkScope) +
+            hitRegistry.emitPersonMentionHits(blk.mentionedPersonIds, dossier.id, blkScope);
           const nextIsQuote =
             effectiveContBlocks[relIdx + 1]?.kind === 'blockquote' && !contExhibitsByRelIdx.has(relIdx);
           if (isSplitTailBlk) {
             effectiveSplitColBreakIdx = streamItems.length;
           }
           streamItems.push({
-            markup: emitNarrativeBlockTypst(blk, false, indent, blkHits, nextIsQuote),
+            markup: emitNarrativeBlockTypst(
+              blk,
+              false,
+              indent,
+              blkHits,
+              nextIsQuote,
+              hitRegistry.emittedEndnoteNums
+            ),
             isSticky: blk.kind === 'heading' || (nextIsQuote && blk.plainText.length <= 230),
             isFloat: false,
           });
@@ -5067,7 +5460,8 @@ function emitPersonDossier(
                   'continuation',
                   layout,
                   false,
-                  imageDimensionsByFile
+                  imageDimensionsByFile,
+                  hitRegistry.emittedEndnoteNums
                 ),
                 floatMarkup: emitInlineExhibitCardTypst(
                   resolvedEx,
@@ -5075,7 +5469,8 @@ function emitPersonDossier(
                   'continuation',
                   layout,
                   true,
-                  imageDimensionsByFile
+                  imageDimensionsByFile,
+                  hitRegistry.emittedEndnoteNums
                 ),
                 isSticky: false,
                 isFloat: true,
@@ -5095,25 +5490,43 @@ function emitPersonDossier(
           const isFloatFlag = useFloat && it.isFloat;
           const itemProbe = `#metadata((kind: "cont-item", id: "${dossierIdEsc}", idx: ${idx}, sticky: ${it.isSticky ? 'true' : 'false'}, isFloat: ${isFloatFlag ? 'true' : 'false'})) <kinloom-layout-probe>`;
           const body = useFloat && it.floatMarkup ? it.floatMarkup : it.markup;
-          const isLast = idx === streamItems.length - 1;
+          const isLast = !justifiedLastParaSplit && idx === streamItems.length - 1;
           return isLast ? `${itemProbe}\n${body}\n${tailEndProbe}` : `${itemProbe}\n${body}`;
         };
         const activeColBreakIndex =
           contColBreakIndex !== undefined ? contColBreakIndex : effectiveSplitColBreakIdx;
         const hasValidColBreak =
+          !justifiedLastParaSplit &&
           activeColBreakIndex !== undefined &&
           Number.isInteger(activeColBreakIndex) &&
           activeColBreakIndex > 0 &&
           activeColBreakIndex < streamItems.length;
         const hasValidBalancedTailStart =
+          !justifiedLastParaSplit &&
           !hasValidColBreak &&
           contBalancedTailStartIndex !== undefined &&
           Number.isInteger(contBalancedTailStartIndex) &&
           contBalancedTailStartIndex > 0 &&
           contBalancedTailStartIndex < streamItems.length;
-        if (hasValidColBreak) {
+        if (justifiedLastParaSplit) {
+          const headLines = streamItems.map((it, idx) => wrapWithProbes(it, idx, true));
+          const lastIdx = streamItems.length;
+          const lastItemProbe = `#metadata((kind: "cont-item", id: "${dossierIdEsc}", idx: ${lastIdx}, sticky: false, isFloat: false)) <kinloom-layout-probe>`;
+          const contColWIn = roundToThousandth(
+            (layout.pageWidthIn - layout.innerMarginIn - layout.outerMarginIn - 0.32) / 2
+          );
+          const wordsTuple = justifiedLastParaSplit.words.map((w) => `[${w.markup}]`).join(', ');
+          const hitsArg = justifiedLastParaSplit.hits ? `, hits: [${justifiedLastParaSplit.hits}]` : '';
+          const splitCall = `#kin-split-justified-para((${wordsTuple},), ${justifiedLastParaSplit.targetWordIdx}, ${contColWIn}in, first-indent: ${justifiedLastParaSplit.firstIndent ? 'true' : 'false'}${hitsArg}, probes: ([${lastItemProbe}], [${tailEndProbe}]))`;
+          parts.push(`#columns(2, gutter: 0.32in)[\n${[...headLines, splitCall].join('\n')}\n]`);
+        } else if (hasValidColBreak) {
           const bodyLines = streamItems.map((it, idx) => {
-            const wrapped = wrapWithProbes(it, idx, idx < activeColBreakIndex);
+            // In Typst, a `#colbreak()` immediately following a `#place(top, float: true)` with no
+            // intervening in-flow content can collapse into the same column. Keep an exhibit
+            // immediately preceding `activeColBreakIndex` in-flow so it stays anchored in Col 1
+            // and `#colbreak()` cleanly starts Col 2 with the next item.
+            const useFloat = idx < activeColBreakIndex && !(idx === activeColBreakIndex - 1 && it.isFloat);
+            const wrapped = wrapWithProbes(it, idx, useFloat);
             return idx === activeColBreakIndex ? `#colbreak()\n${wrapped}` : wrapped;
           });
           parts.push(`#columns(2, gutter: 0.32in)[\n${bodyLines.join('\n')}\n]`);
@@ -5149,7 +5562,7 @@ function emitPersonDossier(
             const lastBlk = effectiveContBlocks[effectiveContBlocks.length - 1];
             const prevBlk = effectiveContBlocks[effectiveContBlocks.length - 2];
             if (lastBlk?.kind === 'paragraph') {
-              const sents = splitParagraphBlockIntoTypstSentences(lastBlk);
+              const sents = splitParagraphBlockIntoTypstSentences(lastBlk, hitRegistry.emittedEndnoteNums);
               if (sents && sents.length >= 2) {
                 const lastIdx = streamItems.length - 1;
                 const lastItemProbe = `#metadata((kind: "cont-item", id: "${dossierIdEsc}", idx: ${lastIdx}, sticky: false, isFloat: false)) <kinloom-layout-probe>`;
@@ -5166,9 +5579,39 @@ function emitPersonDossier(
           }
           const topMarginIn = roundToThousandth(layout.topMarginIn);
           const bottomMarginIn = roundToThousandth(layout.bottomMarginIn);
-          parts.push(
-            `#kin-flow-cols(2, gutter: 0.32in, (${itemsTuple},), keep-with-next-flags: (${stickyTuple},), flow-id: "${escapeTypstString(dossier.id)}", top-margin: ${topMarginIn}in, bottom-margin: ${bottomMarginIn}in, has-events-below: ${hasEventsOrFullWidthBelow ? 'true' : 'false'}${floatItemsArg}${lastParaSplitArgs})`
-          );
+          const contColWidthPt =
+            ((layout.pageWidthIn - layout.innerMarginIn - layout.outerMarginIn - 0.32) * 72) / 2;
+          const contCharsPerLine = Math.max(20, Math.floor(contColWidthPt / (layout.bodyFontPt * 0.422)));
+          let estContStreamPt = 0;
+          for (const blk of effectiveContBlocks) {
+            estContStreamPt += estimateNarrativeBlockPt(
+              blk,
+              contColWidthPt,
+              contCharsPerLine,
+              lineHeightPt,
+              false
+            );
+          }
+          for (const arr of contExhibitsByRelIdx.values()) {
+            for (const item of arr) {
+              estContStreamPt += estimateInlineExhibitPt(
+                item.ex,
+                'continuation',
+                layout,
+                contColWidthPt,
+                imageDimensionsByFile
+              );
+            }
+          }
+          if (estContStreamPt > availHeightPt * 1.95) {
+            parts.push(
+              `#kin-flow-multipage-2col(gutter: 0.32in, (${itemsTuple},), keep-with-next-flags: (${stickyTuple},), flow-id: "${escapeTypstString(dossier.id)}", top-margin: ${topMarginIn}in, bottom-margin: ${bottomMarginIn}in, has-events-below: ${hasEventsOrFullWidthBelow ? 'true' : 'false'}${floatItemsArg}${lastParaSplitArgs})`
+            );
+          } else {
+            parts.push(
+              `#kin-flow-cols(2, gutter: 0.32in, (${itemsTuple},), keep-with-next-flags: (${stickyTuple},), flow-id: "${escapeTypstString(dossier.id)}", top-margin: ${topMarginIn}in, bottom-margin: ${bottomMarginIn}in, has-events-below: ${hasEventsOrFullWidthBelow ? 'true' : 'false'}${floatItemsArg}${lastParaSplitArgs})`
+            );
+          }
         }
       } else {
         parts.push(streamItems.map((it) => it.markup).join('\n'));
@@ -5186,7 +5629,8 @@ function emitPersonDossier(
             'full-width',
             layout,
             false,
-            imageDimensionsByFile
+            imageDimensionsByFile,
+            hitRegistry.emittedEndnoteNums
           )
         );
       }
@@ -5244,6 +5688,7 @@ function emitPersonDossier(
     `#metadata((kind: "dossier-end", id: "${escapeTypstString(dossier.id)}")) <kinloom-layout-probe>`
   );
   parts.push(`#metadata(none) <${pEndLbl}>`);
+  parts.push(`#metadata("${escapeTypstString(pEndLbl)}")<kin-pend>`);
   return parts.join('\n');
 }
 
@@ -5340,35 +5785,38 @@ function emitChapter(
       const shortLife = p.lifespan.replace('Dates unknown', 'n.d.');
       const rosterPrefix = p.registerNumber ? `${formatDisplayRegisterNumber(p.registerNumber)} ` : '';
       return (
-        `      #block(above: 0pt, below: ${rowBelowPt}, width: 100%)[#context {` +
+        `      #block(above: 0pt, below: ${rowBelowPt}, width: 100%)[#{` +
         ` set par(justify: false, leading: 0.38em, first-line-indent: 0pt, hanging-indent: 10pt);` +
         ` set text(hyphenate: false);` +
-        ` let m = query(label("${pLbl}"));` +
-        ` let pg = if m.len() > 0 { str(counter(page).at(m.first().location()).first()) } else { "" };` +
+        ` let entry = kin-ps-map.at("${pLbl}", default: none);` +
+        ` let pg = if entry != none { str(entry.pg) } else { "" };` +
         ` let row = grid(columns: (1fr, auto), column-gutter: 4pt, align: (left + bottom, right + bottom),` +
         `   box(width: 100%)[#text(size: ${namePt}, fill: ink)[${escapeTypst(rosterPrefix + p.displayName)}] #box[#text(size: ${lifePt}, style: "italic", fill: muted)[(${escapeTypst(shortLife)})]]#h(5pt, weak: true)#box(width: 1fr, align(right, repeat(text(size: ${lifePt}, fill: rule)[#h(1.6pt).])))],` +
         `   text(font: serif-font, size: ${folioPt}, weight: "semibold", number-width: "tabular", fill: navy)[#pg],` +
         ` );` +
-        ` if m.len() > 0 { link(m.first().location())[#row] } else { row }` +
+        ` if entry != none { link(entry.loc)[#row] } else { row }` +
         ` }]`
       );
     };
 
     const perCol = Math.ceil(shownPeople.length / numCols);
+    parts.push(`  #context {`);
+    parts.push(`    let kin-ps-map = kin-build-single-map(query(<kin-pstart>))`);
     if (perCol <= maxSinglePagePerCol) {
       // Column-major chronological ordering so readers scan top-to-bottom down col 1, then col 2, then col 3
-      parts.push(`  #grid(columns: (${rCols}), column-gutter: ${colGutterPt}, align: left + top,`);
+      parts.push(`    grid(columns: (${rCols}), column-gutter: ${colGutterPt}, align: left + top,`);
       for (let c = 0; c < numCols; c += 1) {
         const colSlice = shownPeople.slice(c * perCol, (c + 1) * perCol);
-        parts.push(`    [\n${colSlice.map(formatRosterRow).join('\n')}\n    ],`);
+        parts.push(`      [\n${colSlice.map(formatRosterRow).join('\n')}\n      ],`);
       }
-      parts.push(`  )`);
+      parts.push(`    )`);
     } else {
       // Very large chapter: flow across columns naturally without truncation
       parts.push(
-        `  #columns(${numCols}, gutter: ${colGutterPt})[\n${shownPeople.map(formatRosterRow).join('\n')}\n  ]`
+        `    columns(${numCols}, gutter: ${colGutterPt})[\n${shownPeople.map(formatRosterRow).join('\n')}\n    ]`
       );
     }
+    parts.push(`  }`);
   }
   parts.push(`]`);
 
@@ -5463,6 +5911,7 @@ function emitSharedSpreadLivingUnits(
     const cardLines: string[] = [
       `#block(breakable: false, fill: mat, stroke: (left: 1.5pt + gold, top: 0.35pt + rule-soft, right: 0.35pt + rule-soft, bottom: 0.35pt + rule-soft), inset: (x: 7.5pt, y: 5.5pt), width: 100%, above: 0pt, below: 6.5pt)[`,
       `  #metadata(none) <${pLbl}>`,
+      `  #metadata("${escapeTypstString(pLbl)}")<kin-pstart>`,
       ...(displayReg ? [`  #set-reg("${escapeTypstString(displayReg)}")`] : []),
       `  #metadata((kind: "living-unit", id: "${escapeTypstString(unit.id)}", name: "${escapeTypstString(unit.displayName)}"${regProbe})) <kinloom-layout-probe>`,
       `  #par(first-line-indent: 0pt, justify: false, leading: 0.38em, spacing: 2.2pt)[` +
@@ -5626,19 +6075,25 @@ function emitBackMatter(
           ? options.resolveMediaPath(place.thumbnailFile)
           : null;
 
-      // Combine page-exact <plhit-*> anchors with pstart fallback ONLY for linked dossiers without a fine-grained anchor
-      const fineHits = hitRegistry.placeHitLabelsByPlaceId.get(place.id) ?? [];
+      // Combine batched <kin-plhit> place hits with pstart fallback ONLY for linked dossiers without a fine-grained anchor
+      const placeKey = hitRegistry.placeKeyByPlaceId.get(place.id) ?? '';
       const coveredSourcePids = hitRegistry.placeHitSourcePersonsByPlaceId.get(place.id) ?? new Set<string>();
-      const fallbackPersonStarts = (place.linkedPersonIds ?? [])
-        .filter((pid) => !coveredSourcePids.has(pid))
-        .map((pid) => safeLabelId('pstart', pid));
-      const allRefLabels = [...new Set([...fineHits, ...fallbackPersonStarts])].map((l) => `"${l}"`);
+      const fallbackPersonStarts = [
+        ...new Set(
+          (place.linkedPersonIds ?? [])
+            .filter((pid) => !coveredSourcePids.has(pid))
+            .map((pid) => safeLabelId('pstart', pid))
+        ),
+      ].map((l) => `"${l}"`);
+      const hasAnyRefs = placeKey !== '' || fallbackPersonStarts.length > 0;
+      const fallbackTuple = fallbackPersonStarts.length > 0 ? `(${fallbackPersonStarts.join(', ')},)` : `()`;
 
       const cardLines: string[] = [];
       cardLines.push(
         `#block(above: 0pt, below: 8pt, width: 100%)[#box(width: 100%, inset: (top: 5pt), stroke: (top: 0.45pt + rule))[`
       );
       cardLines.push(`  #metadata(none) <${gazLbl}>`);
+      cardLines.push(`  #metadata("${escapeTypstString(gazLbl)}")<kin-gaz>`);
       if (stopNum !== undefined) {
         cardLines.push(
           `  #par(first-line-indent: 0pt, justify: false, leading: 0.38em)[` +
@@ -5671,8 +6126,8 @@ function emitBackMatter(
             `${place.summary ? '#v(2pt)' : ''}#par(first-line-indent: 0pt, justify: false, leading: 0.40em)[#text(size: 6.8pt, style: "italic", fill: muted, hyphenate: false)[${escapeTypst(place.thumbnailCaption)}]]`
           );
         }
-        if (allRefLabels.length > 0) {
-          rightPieces.push(`#kin-gazetteer-refs((${allRefLabels.join(', ')},))`);
+        if (hasAnyRefs) {
+          rightPieces.push(`#kin-gazetteer-refs(kin-pl-hits, kin-ps-map, "${placeKey}", ${fallbackTuple})`);
         }
         cardLines.push(
           `  #v(3.5pt)#grid(columns: (auto, 1fr), column-gutter: 8pt, align: (left + top, left + top),` +
@@ -5699,8 +6154,8 @@ function emitBackMatter(
             `  #v(2.5pt)#par(first-line-indent: 0pt, justify: false, leading: 0.43em)[#text(size: 7.9pt, fill: ink, hyphenate: false)[${escapeTypst(place.summary)}]]`
           );
         }
-        if (allRefLabels.length > 0) {
-          cardLines.push(`  #kin-gazetteer-refs((${allRefLabels.join(', ')},))`);
+        if (hasAnyRefs) {
+          cardLines.push(`  #kin-gazetteer-refs(kin-pl-hits, kin-ps-map, "${placeKey}", ${fallbackTuple})`);
         }
       }
       cardLines.push(`]]`);
@@ -5723,11 +6178,13 @@ function emitBackMatter(
     parts.push(`#section-header([Historical Place Gazetteer], subtitle-txt: ${gazSub})`);
     if (gazItems.length > 24 && layout.gazetteerCols > 1) {
       parts.push(
-        `#columns(${layout.gazetteerCols}, gutter: 0.26in)[\n${gazItems.map((it) => it.markup).join('\n')}\n]`
+        `#context {\n  let kin-pl-hits = kin-build-hit-map(query(<kin-plhit>))\n  let kin-ps-map = kin-build-single-map(query(<kin-pstart>))\n  columns(${layout.gazetteerCols}, gutter: 0.26in)[\n${gazItems.map((it) => it.markup).join('\n')}\n  ]\n}`
       );
     } else {
       const gazTuple = gazItems.map((it) => `[\n${it.markup}\n]`).join(', ');
-      parts.push(`#kin-flow-cols(${layout.gazetteerCols}, gutter: 0.26in, (${gazTuple},))`);
+      parts.push(
+        `#context {\n  let kin-pl-hits = kin-build-hit-map(query(<kin-plhit>))\n  let kin-ps-map = kin-build-single-map(query(<kin-pstart>))\n  kin-flow-cols(${layout.gazetteerCols}, gutter: 0.26in, (${gazTuple},))\n}`
+      );
     }
     parts.push(`#cont-banner-state.update(none)`);
   }
@@ -5806,7 +6263,9 @@ function emitBackMatter(
         .map((k) => {
           const span = k.lifespan ? ` #text(size: 7.1pt, fill: muted)[(${escapeTypst(k.lifespan)})]` : '';
           const ref =
-            k.inScope && !k.isLiving ? ` #kin-person-ref("${safeLabelId('pstart', k.personId)}")` : '';
+            k.inScope && !k.isLiving
+              ? ` #kin-person-ref-map(kin-ps-map, "${safeLabelId('pstart', k.personId)}")`
+              : '';
           return `#box[${escapeTypst(k.displayName)}${span}${ref}]`;
         })
         .join(', ');
@@ -5840,6 +6299,7 @@ function emitBackMatter(
         markup: [
           `#block(breakable: false, above: 0pt, below: 5.5pt, inset: (bottom: 4pt), stroke: (bottom: 0.35pt + rule-soft), width: 100%)[`,
           `  #metadata(none) <${lbl}>`,
+          `  #metadata("${escapeTypstString(lbl)}")<kin-living>`,
           `  #par(first-line-indent: 0pt, justify: false, leading: 0.44em)[#text(size: 8.2pt, weight: "semibold", fill: navy, hyphenate: false)[${escapeTypst(entry.displayName)}]${yrPart}${genPart}${relBlock}]`,
           `]`,
         ].join('\n'),
@@ -5859,11 +6319,13 @@ function emitBackMatter(
     );
     if (livingItems.length > 24 && livingCols > 1) {
       parts.push(
-        `#columns(${livingCols}, gutter: 0.28in)[\n${livingItems.map((it) => it.markup).join('\n')}\n]`
+        `#context {\n  let kin-ps-map = kin-build-single-map(query(<kin-pstart>))\n  columns(${livingCols}, gutter: 0.28in)[\n${livingItems.map((it) => it.markup).join('\n')}\n  ]\n}`
       );
     } else {
       const tuple = livingItems.map((it) => `[\n${it.markup}\n]`).join(', ');
-      parts.push(`#kin-flow-cols(${livingCols}, gutter: 0.28in, (${tuple},))`);
+      parts.push(
+        `#context {\n  let kin-ps-map = kin-build-single-map(query(<kin-pstart>))\n  kin-flow-cols(${livingCols}, gutter: 0.28in, (${tuple},))\n}`
+      );
     }
     parts.push(`#cont-banner-state.update(none)`);
   }
@@ -5919,41 +6381,53 @@ function emitBackMatter(
         const spansTuple = principalSpans.length > 0 ? `(${principalSpans.join(', ')},)` : `()`;
         const gaz = entry.principalPlaceId ? safeLabelId('gaz', entry.principalPlaceId) : '';
 
-        let mentionLabels: string[];
+        let hitKind: 'pl' | 'per' = 'per';
+        let hitKeys: string[] = [];
+        let fallbackPstarts: string[] = [];
+        let livingLbl = '';
         if (entry.category === 'place' && entry.principalPlaceId) {
-          const finePlaceHits = hitRegistry.placeHitLabelsByPlaceId.get(entry.principalPlaceId) ?? [];
+          hitKind = 'pl';
+          const plKey = hitRegistry.placeKeyByPlaceId.get(entry.principalPlaceId);
+          if (plKey !== undefined) hitKeys = [plKey];
           const coveredSources =
             hitRegistry.placeHitSourcePersonsByPlaceId.get(entry.principalPlaceId) ?? new Set<string>();
-          const fallbackPlaceStarts = entry.mentioningPersonIds
-            .filter((pid) => !coveredSources.has(pid))
-            .map((pid) => safeLabelId('pstart', pid));
-          mentionLabels = [...new Set([...finePlaceHits, ...fallbackPlaceStarts])];
+          fallbackPstarts = [
+            ...new Set(
+              entry.mentioningPersonIds
+                .filter((pid) => !coveredSources.has(pid))
+                .map((pid) => safeLabelId('pstart', pid))
+            ),
+          ];
         } else {
-          const fineMentions: string[] = [];
+          hitKind = 'per';
+          const keySet = new Set<string>();
           const coveredSources = new Set<string>();
           for (const pid of principalIds) {
-            for (const lbl of hitRegistry.personMentionLabelsByPersonId.get(pid) ?? []) {
-              fineMentions.push(lbl);
-            }
+            const perKey = hitRegistry.personKeyByPersonId.get(pid);
+            if (perKey !== undefined) keySet.add(perKey);
             for (const srcPid of hitRegistry.personMentionSourcePersonsByTargetId.get(pid) ?? []) {
               coveredSources.add(srcPid);
             }
           }
-          const fallbackDossierStarts = entry.mentioningPersonIds
-            .filter((pid) => !principalIds.has(pid) && !coveredSources.has(pid))
-            .map((pid) => safeLabelId('pstart', pid));
-          const livingLedgerLbl =
-            isFinalVolume && ir.edition === 'private' && entry.livingLedgerPersonId
-              ? [safeLabelId('living', entry.livingLedgerPersonId)]
-              : [];
-          mentionLabels = [...new Set([...fineMentions, ...fallbackDossierStarts, ...livingLedgerLbl])];
+          hitKeys = [...keySet];
+          fallbackPstarts = [
+            ...new Set(
+              entry.mentioningPersonIds
+                .filter((pid) => !principalIds.has(pid) && !coveredSources.has(pid))
+                .map((pid) => safeLabelId('pstart', pid))
+            ),
+          ];
+          if (isFinalVolume && ir.edition === 'private' && entry.livingLedgerPersonId) {
+            livingLbl = safeLabelId('living', entry.livingLedgerPersonId);
+          }
         }
 
-        const mentionTuple =
-          mentionLabels.length > 0 ? `(${mentionLabels.map((l) => `"${l}"`).join(', ')},)` : `()`;
+        const hitKeysTuple = hitKeys.length > 0 ? `(${hitKeys.map((k) => `"${k}"`).join(', ')},)` : `()`;
+        const fallbackTuple =
+          fallbackPstarts.length > 0 ? `(${fallbackPstarts.map((l) => `"${l}"`).join(', ')},)` : `()`;
 
         out.push({
-          markup: `#kin-index-entry([${escapeTypst(entry.term)}], ${spansTuple}, "${gaz}", ${mentionTuple})`,
+          markup: `#kin-index-entry(kin-idx-maps, [${escapeTypst(entry.term)}], ${spansTuple}, "${gaz}", "${hitKind}", ${hitKeysTuple}, ${fallbackTuple}, "${livingLbl}")`,
           isStickyHeader: false,
         });
       }
@@ -5993,27 +6467,42 @@ function emitBackMatter(
       );
     }
 
-    const emitGroupSubbanner = (lbl: string, topGap: string): void => {
-      if (topGap !== '0pt') parts.push(`#v(${topGap})`);
-      parts.push(
-        `#block(sticky: true, below: 5pt, width: 100%)[` +
-          `#text(size: 7.3pt, tracking: 0.16em, fill: kicker)[${escapeTypst(lbl.toUpperCase())}]` +
-          `#v(2.5pt)#line(length: 100%, stroke: 0.45pt + rule)]`
-      );
-    };
-
     const indexBottomMarginIn = roundToThousandth(layout.bottomMarginIn);
-    if (personIdxItems.length > 0) {
-      emitGroupSubbanner('Index of Personal Names', '0pt');
-      parts.push(
-        `#kin-index-cols(${layout.indexCols}, gutter: 0.26in, bottom-margin: ${indexBottomMarginIn}in, "person", (${personIdxItems.map((x) => `[\n${x.markup}\n]`).join(', ')},), keep-with-next-flags: (${personIdxItems.map((x) => (x.isStickyHeader ? 'true' : 'false')).join(', ')},))`
-      );
-    }
-    if (placeIdxItems.length > 0) {
-      emitGroupSubbanner('Index of Historic Places', personIdxItems.length > 0 ? '12pt' : '0pt');
-      parts.push(
-        `#kin-index-cols(${layout.indexCols}, gutter: 0.26in, bottom-margin: ${indexBottomMarginIn}in, "place", (${placeIdxItems.map((x) => `[\n${x.markup}\n]`).join(', ')},), keep-with-next-flags: (${placeIdxItems.map((x) => (x.isStickyHeader ? 'true' : 'false')).join(', ')},))`
-      );
+    if (personIdxItems.length > 0 || placeIdxItems.length > 0) {
+      const idxBody: string[] = [
+        `#context {`,
+        `  let kin-idx-maps = (`,
+        `    ps: kin-build-single-map(query(<kin-pstart>)),`,
+        `    pe: kin-build-single-map(query(<kin-pend>)),`,
+        `    gaz: kin-build-single-map(query(<kin-gaz>)),`,
+        `    liv: kin-build-single-map(query(<kin-living>)),`,
+        `    pl: kin-build-hit-map(query(<kin-plhit>)),`,
+        `    per: kin-build-hit-map(query(<kin-perhit>)),`,
+        `  )`,
+        `  let kin-idx-ready = kin-idx-maps.ps.len() > 0 or kin-idx-maps.gaz.len() > 0 or kin-idx-maps.liv.len() > 0`,
+      ];
+      const pushCodeSubbanner = (lbl: string, topGap: string): void => {
+        if (topGap !== '0pt') idxBody.push(`  v(${topGap})`);
+        idxBody.push(
+          `  block(sticky: true, below: 5pt, width: 100%)[` +
+            `#text(size: 7.3pt, tracking: 0.16em, fill: kicker)[${escapeTypst(lbl.toUpperCase())}]` +
+            `#v(2.5pt)#line(length: 100%, stroke: 0.45pt + rule)]`
+        );
+      };
+      if (personIdxItems.length > 0) {
+        pushCodeSubbanner('Index of Personal Names', '0pt');
+        idxBody.push(
+          `  kin-index-cols(${layout.indexCols}, gutter: 0.26in, bottom-margin: ${indexBottomMarginIn}in, "person", (${personIdxItems.map((x) => `[\n${x.markup}\n]`).join(', ')},), keep-with-next-flags: (${personIdxItems.map((x) => (x.isStickyHeader ? 'true' : 'false')).join(', ')},), entries-ready: kin-idx-ready)`
+        );
+      }
+      if (placeIdxItems.length > 0) {
+        pushCodeSubbanner('Index of Historic Places', personIdxItems.length > 0 ? '12pt' : '0pt');
+        idxBody.push(
+          `  kin-index-cols(${layout.indexCols}, gutter: 0.26in, bottom-margin: ${indexBottomMarginIn}in, "place", (${placeIdxItems.map((x) => `[\n${x.markup}\n]`).join(', ')},), keep-with-next-flags: (${placeIdxItems.map((x) => (x.isStickyHeader ? 'true' : 'false')).join(', ')},), entries-ready: kin-idx-ready)`
+        );
+      }
+      idxBody.push(`}`);
+      parts.push(idxBody.join('\n'));
     }
     parts.push(`#cont-banner-state.update(none)`);
   } else if (!isFinalVolume && volume.totalVolumes > 1 && ir.endnotes.length > 0) {
@@ -6140,7 +6629,9 @@ export function emitTypstVolumeFromIr(
   options: TypstEmitOptions
 ): string {
   const layout = resolveTrimLayout(options.trimPreset, options.actualPageCount ?? volume.estimatedPages);
-  const hitRegistry = createHitAnchorRegistry();
+  const isFinalVolume = volume.volumeNumber === volume.totalVolumes;
+  const emittedEndnoteNums = new Set<number>(isFinalVolume ? ir.endnotes.map((n) => n.index) : []);
+  const hitRegistry = createHitAnchorRegistry(emittedEndnoteNums);
   const personLocations = buildPersonVolumeLocationMap(ir);
   const sections: string[] = [
     emitTypstPreamble(ir, volume, layout),

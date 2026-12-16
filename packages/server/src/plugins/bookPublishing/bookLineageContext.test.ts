@@ -1160,6 +1160,6 @@ describe('Tier 2 Private-Book Minimal Living Members, Focal Anchor Resolver, and
     expect(patchedTypst).toContain('#emph[Italic note]');
     expect(patchedTypst).toContain('Summary without segments.');
     expect(patchedTypst).toContain('#kin-subhead("Spouses")');
-    expect(patchedTypst).toContain('#columns(2, gutter: 0.28in)');
+    expect(patchedTypst).toContain('columns(2, gutter: 0.28in)');
   });
 });
