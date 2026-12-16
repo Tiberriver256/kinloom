@@ -805,6 +805,7 @@ export interface BookIrVolume {
   readonly isContinuationVolume?: boolean | undefined;
   readonly continuationFromYear?: number | undefined;
   readonly chapters: readonly BookIrChapter[];
+  readonly frontispiece?: BookIrFrontispiece | undefined;
   readonly photoPlates: readonly BookIrMediaItem[];
   readonly galleryPlates?: readonly BookIrExhibitionPlateCard[] | undefined;
   readonly timelineSvgByTrim?: Readonly<Record<string, string>> | undefined;

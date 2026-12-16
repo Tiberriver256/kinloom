@@ -317,4 +317,68 @@ describe('renderBookTimelineSvg', () => {
     expect(svg).toContain('Nordic Emigration Peak');
     expect(svg).not.toContain('Skattegård Parish');
   });
+
+  it('places right-edge labels cleanly to the left of their bar (never centered over the bar) and filters legend to rendered branches with volume-scoped footer', () => {
+    const volumePeople = [
+      makePerson({
+        id: 'v-1',
+        full_name: 'Arthur Gilman',
+        birth_edtf: '1810',
+        death_edtf: '1882',
+        branch: 'gilman',
+      }),
+      makePerson({
+        id: 'v-2',
+        full_name: 'Clara Elizabeth Clark',
+        birth_edtf: '1908',
+        death_edtf: '1994',
+        branch: 'clark',
+      }),
+      makePerson({
+        id: 'v-3',
+        full_name: 'Edward Thomas Gilman',
+        birth_edtf: '1918',
+        death_edtf: '1998',
+        branch: 'gilman',
+      }),
+    ];
+
+    const svg = renderBookTimelineSvg(volumePeople, SAMPLE_SITE_CONFIG, {
+      trimPreset: 'quarto-8.5x11',
+      scopeLabel: 'in this volume',
+    });
+
+    // Every rendered lifespan bar label uses left/right (never middle) and lies strictly outside its own bar [x1, x2]
+    expect(svg).not.toMatch(/text-anchor="middle"[^>]*fill="#162133"/);
+    const barGroups = [
+      ...svg.matchAll(
+        /<g>\s*<rect x="([\d.]+)" y="[\d.]+" width="([\d.]+)" height="3\.8"[\s\S]*?<text x="([\d.]+)" y="[\d.]+" text-anchor="(start|end)"[^>]*>([^<]+)<\/text>\s*<\/g>/g
+      ),
+    ];
+    expect(barGroups.length).toBe(3);
+    for (const m of barGroups) {
+      const x1 = Number(m[1]);
+      const barW = Number(m[2]);
+      const x2 = x1 + barW;
+      const labelX = Number(m[3]);
+      const anchor = m[4];
+      if (anchor === 'end') {
+        expect(labelX).toBeLessThanOrEqual(x1 - 4.5);
+      } else {
+        expect(labelX).toBeGreaterThanOrEqual(x2 + 4.5);
+      }
+    }
+
+    // Late-era right-edge bars must place their label to the left (text-anchor="end")
+    expect(svg).toMatch(/text-anchor="end"[^>]*>(?:Edward Thomas Gilman|Edward T\. Gilman|E\. T\. Gilman)/);
+
+    // Volume-scoped footer count matches volumePeople (3)
+    expect(svg).toContain('3 DATED LIVES IN THIS VOLUME · PEAK:');
+
+    // Legend renders ONLY branches actually present in the chart (Gilman & Clark, NOT Maverick or Folsom)
+    expect(svg).toContain('>Gilman Colonial Line</text>');
+    expect(svg).toContain('>Clark Hingham Line</text>');
+    expect(svg).not.toContain('Maverick Maritime Line');
+    expect(svg).not.toContain('Folsom Exeter Line');
+  });
 });

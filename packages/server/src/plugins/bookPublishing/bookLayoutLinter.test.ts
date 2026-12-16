@@ -33,7 +33,14 @@ import { buildSyntheticArchetypeFixture } from '../../testing/syntheticArchetype
 import { runTypstBoundedSync } from '../../testing/typstTestRunner.js';
 import { splitArchivalPlateCaption } from './bookBackMatter.js';
 import { parseImageBytesDimensions } from './bookDataModel.js';
-import { formatArchivalDate, renderMarkdownBlocksWithProofs } from './bookFormatting.js';
+import {
+  cleanArchivalCaptionText,
+  cleanArchivalProvenance,
+  formatArchivalDate,
+  formatInlineProofCaption,
+  renderMarkdownBlocksWithProofs,
+  stripRawArchivalJargon,
+} from './bookFormatting.js';
 import { compileBookIr } from './bookIrCompiler.js';
 import { emitEpubFromBookIr } from './epubFromIr.js';
 import { computeTrimLiveTextArea, normalizeBookPageCount } from './geometry.js';
@@ -1307,7 +1314,7 @@ describe('Rendered-PDF Layout Linter Unit Contracts', () => {
     ).toBe(true);
     expect(sc.ruleCoverage['OPENER_UNDERFILL_WASTE']).toEqual({ evaluated: 1, skipped: 0 });
     expect(sc.ruleCoverage['BROKEN_CROSS_REF_PUNCTUATION']).toEqual({ evaluated: 3, skipped: 0 });
-    expect(sc.ruleCoverage['COLUMN_IMBALANCE']).toEqual({ evaluated: 0, skipped: 1 });
+    expect(sc.ruleCoverage['COLUMN_IMBALANCE']).toEqual({ evaluated: 1, skipped: 0 });
     expect(sc.ruleCoverage['TEXT_CONSERVATION']).toEqual({ evaluated: 0, skipped: 1 });
     const md = formatLayoutScorecardMarkdown(sc);
     expect(md).toContain('Broken cross-reference punctuation | 3');
@@ -2208,6 +2215,395 @@ describe('Rendered-PDF Layout Linter Unit Contracts', () => {
     expect(fallbackSplit?.[0].plainText.endsWith('R.')).toBe(false);
     expect(fallbackSplit?.[0].plainText.endsWith('J.')).toBe(false);
   });
+  it('unblinds COLUMN_IMBALANCE on exhibit continuation pages, catches Quick Finder orphan rows, unbalanced index-final pages, and CAPTION_RAW_JARGON', () => {
+    const mkLine = (x1: number, y1: number, x2: number, y2: number, words: readonly string[]) =>
+      `<line xMin="${x1}" yMin="${y1}" xMax="${x2}" yMax="${y2}">${words
+        .map(
+          (w, i) =>
+            `<word xMin="${x1 + i * 26}" yMin="${y1}" xMax="${x1 + i * 26 + 22}" yMax="${y2}">${w}</word>`
+        )
+        .join('')}</line>`;
+
+    // Page 2 (verso): Exhibit continuation with 98.5% left column vs 0.0% right column -> MUST FAIL COLUMN_IMBALANCE
+    const blankRightColLines = Array.from({ length: 18 }, (_, i) =>
+      mkLine(60, 72 + i * 32, 280, 84 + i * 32, ['Column', 'one', 'exhibit', `line${i}`])
+    ).join('\n');
+
+    // Page 3 (recto): Exhibit continuation with 98.6% left vs 43.7% right -> MUST FAIL COLUMN_IMBALANCE
+    const lopsidedLeft = Array.from({ length: 18 }, (_, i) =>
+      mkLine(72, 72 + i * 33, 290, 84 + i * 33, ['Tall', 'left', 'prose', `r${i}`])
+    ).join('\n');
+    const lopsidedRight = Array.from({ length: 9 }, (_, i) =>
+      mkLine(330, 72 + i * 29, 550, 84 + i * 29, ['Short', 'right', 'prose', `c${i}`])
+    ).join('\n');
+
+    // Page 4 (verso): Exhibit-balanced 2-column continuation (left prose + right exhibit probe & caption) -> MUST PASS
+    const balancedLeft = Array.from({ length: 12 }, (_, i) =>
+      mkLine(60, 72 + i * 24, 280, 84 + i * 24, ['Balanced', 'left', 'prose', `b${i}`])
+    ).join('\n');
+    const balancedRightCaption = [
+      mkLine(325, 290, 540, 302, ['FIG.', '2', 'Riverbend', 'deed']),
+      mkLine(325, 308, 540, 320, ['County', 'recorder', 'book', 'folio', 'twelve.']),
+    ].join('\n');
+
+    // Page 5-6: Modern Family Quick Finder with 1-row orphan spill on Page 6 -> MUST FAIL TABLE_ORPHAN_ROW
+    const qfPage1 = [
+      mkLine(72, 80, 300, 92, ['MODERN', 'FAMILY', 'QUICK', 'FINDER']),
+      mkLine(72, 120, 540, 132, ['Sidney', 'Jones', 'Vol.', 'I', '·', '#1']),
+      mkLine(72, 140, 540, 152, ['Clara', 'Vance', 'Vol.', 'I', '·', '#1a']),
+    ].join('\n');
+    const qfPage2Orphan = [
+      mkLine(60, 110, 540, 122, ['Alex', 'Garcia', 'Grandchild', 'Vol.', 'III', '·', '#42']),
+    ].join('\n');
+
+    // Page 7: Unbalanced index-final (5 entries in Col 1, 0 in Col 2) -> MUST FAIL COLUMN_IMBALANCE
+    const unbalancedIndex = Array.from({ length: 5 }, (_, i) =>
+      mkLine(72, 110 + i * 16, 260, 122 + i * 16, [`Mercer,`, `Hollis${i}`, '12'])
+    ).join('\n');
+
+    // Page 8: Raw internal archive/API jargon on a body page -> MUST FAIL CAPTION_RAW_JARGON
+    const jargonPage = [
+      mkLine(60, 110, 520, 122, ['Census', 'FamilySearch', 'ark:/61903/1:1:ABCD-123']),
+      mkLine(60, 130, 520, 142, ['Scanned', 'aineistoId', '90210', 'fileId', '7741']),
+      mkLine(60, 150, 520, 162, ['Record', 'byte-identical', 'PIDs', 'K1AB-23C']),
+      mkLine(60, 170, 520, 182, ['Hypothesis', 'staged', 'as', 'an', 'unproven', 'link']),
+    ].join('\n');
+
+    // Page 9: Endnotes page containing ark:/ -> MUST BE SKIPPED (exempted) by CAPTION_RAW_JARGON
+    const endnotesPage = mkLine(72, 110, 520, 122, ['1.', 'Archival', 'citation', 'ark:/61903/1:1:XYZ-999']);
+
+    const xml = `<doc>
+      <page width="630" height="810">${mkLine(72, 80, 480, 92, ['Sidney', 'Jones', 'Opener'])}</page>
+      <page width="630" height="810">${blankRightColLines}</page>
+      <page width="630" height="810">${lopsidedLeft}\n${lopsidedRight}</page>
+      <page width="630" height="810">${balancedLeft}\n${balancedRightCaption}</page>
+      <page width="630" height="810">${qfPage1}</page>
+      <page width="630" height="810">${qfPage2Orphan}</page>
+      <page width="630" height="810">${unbalancedIndex}</page>
+      <page width="630" height="810">${jargonPage}</page>
+      <page width="630" height="810">${endnotesPage}</page>
+    </doc>`;
+
+    const probes = [
+      // Dossier 1: p.1 opener, p.2 exhibit blank-right, p.3 exhibit lopsided, p.4 exhibit balanced
+      {
+        val: { kind: 'dossier-opener-start', id: 'p_ex', name: 'Sidney Jones' },
+        physPage: 1,
+        bodyPage: 1,
+        xPt: 72,
+        yPt: 72,
+      },
+      { val: { kind: 'dossier-opener-rail-end', id: 'p_ex' }, physPage: 1, bodyPage: 1, xPt: 72, yPt: 500 },
+      { val: { kind: 'dossier-opener-main-end', id: 'p_ex' }, physPage: 1, bodyPage: 1, xPt: 260, yPt: 500 },
+      {
+        val: { kind: 'dossier-cont-prose-start', id: 'p_ex', cols: 2 },
+        physPage: 2,
+        bodyPage: 2,
+        xPt: 60,
+        yPt: 72,
+      },
+      {
+        val: { kind: 'exhibit', figNum: 1, variant: 'continuation' },
+        physPage: 2,
+        bodyPage: 2,
+        xPt: 60,
+        yPt: 90,
+      },
+      {
+        val: { kind: 'exhibit', figNum: 2, variant: 'continuation' },
+        physPage: 3,
+        bodyPage: 3,
+        xPt: 72,
+        yPt: 90,
+      },
+      {
+        val: { kind: 'exhibit', figNum: 3, variant: 'continuation' },
+        physPage: 4,
+        bodyPage: 4,
+        xPt: 325,
+        yPt: 72,
+      },
+      { val: { kind: 'dossier-cont-prose-end', id: 'p_ex' }, physPage: 4, bodyPage: 4, xPt: 325, yPt: 340 },
+      { val: { kind: 'dossier-end', id: 'p_ex' }, physPage: 4, bodyPage: 4, xPt: 325, yPt: 350 },
+      // Quick Finder spanning p.5..p.6
+      {
+        val: { kind: 'page-section', section: 'quick-finder', id: 'sec-quick-finder' },
+        physPage: 5,
+        bodyPage: 5,
+        xPt: 72,
+        yPt: 72,
+      },
+      {
+        val: { kind: 'page-section', section: 'quick-finder-end', id: 'sec-quick-finder-end' },
+        physPage: 6,
+        bodyPage: 6,
+        xPt: 60,
+        yPt: 130,
+      },
+      // Unbalanced index-final on p.7 (followed by plates on p.8 so p.7 stays index-final)
+      {
+        val: { kind: 'page-section', section: 'index', cols: 2, pageIdx: 0, totalPages: 1 },
+        physPage: 7,
+        bodyPage: 7,
+        xPt: 72,
+        yPt: 72,
+      },
+      {
+        val: { kind: 'page-section', section: 'plates', id: 'sec-plates' },
+        physPage: 8,
+        bodyPage: 8,
+        xPt: 60,
+        yPt: 72,
+      },
+      // Endnotes on p.9
+      {
+        val: { kind: 'page-section', section: 'endnotes', cols: 2, pageIdx: 0, totalPages: 1 },
+        physPage: 9,
+        bodyPage: 9,
+        xPt: 72,
+        yPt: 72,
+      },
+    ];
+
+    const sc = analyzeRenderedPdfLayout({
+      bboxLayoutXml: xml,
+      layoutProbes: probes,
+      trimPreset: 'quarto-8.5x11',
+      actualPageCount: 24,
+    });
+
+    const colImbalPages = sc.violations
+      .filter((v) => v.code === 'COLUMN_IMBALANCE')
+      .map((v) => v.physicalPage);
+    // p.2 (98.5%/0%), p.3 (98.6%/43.7%), and p.7 (index-final empty col 2) MUST fail; p.4 (exhibit-balanced) MUST pass!
+    expect(colImbalPages).toContain(2);
+    expect(colImbalPages).toContain(3);
+    expect(colImbalPages).toContain(7);
+    expect(colImbalPages).not.toContain(4);
+    expect(sc.ruleCoverage['COLUMN_IMBALANCE']).toEqual({ evaluated: 4, skipped: 0 });
+
+    // Quick Finder 1-row orphan on p.6 MUST fail TABLE_ORPHAN_ROW
+    expect(
+      sc.violations.some(
+        (v) =>
+          v.code === 'TABLE_ORPHAN_ROW' &&
+          v.physicalPage === 6 &&
+          v.measured['reason'] === 'quick-finder-single-orphan-row'
+      )
+    ).toBe(true);
+
+    // Raw jargon on p.8 MUST fail CAPTION_RAW_JARGON, while endnotes p.9 is cleanly skipped
+    const jargonViolations = sc.violations.filter((v) => v.code === 'CAPTION_RAW_JARGON');
+    expect(jargonViolations.length).toBe(4);
+    expect(jargonViolations.every((v) => v.physicalPage === 8)).toBe(true);
+    expect(sc.captionRawJargon).toBe(4);
+    expect(sc.ruleCoverage['CAPTION_RAW_JARGON']).toEqual({ evaluated: 8, skipped: 1 });
+  });
+
+  it('sanitizes raw archival jargon, normalizes typographic quotes, prevents mid-name Wm. truncation, adapts print subtitle, and picks volume-scoped frontispiece', async () => {
+    // 1. Caption & provenance sanitizer
+    const dirtyCap =
+      '1880 U.S. Census (FamilySearch ark:/61903/1:1:ABCD-123; aineistoId 4412, fileId 9901, byte-identical match to film, PIDs K1AB-23C and K9XY-88Z) listing "Bramwell" farm laborer Wm. Penn. Staged as an unproven working lead.';
+    const cleanCap = formatInlineProofCaption(dirtyCap, 320);
+    expect(cleanCap).not.toMatch(/ark:\/|aineistoId|fileId|byte-identical|\bPIDs?\b|staged as an unproven/i);
+    expect(cleanCap).toContain('“Bramwell”');
+    expect(cleanCap).not.toContain('()');
+    expect(cleanCap).toContain('Wm. Penn');
+
+    // Never slices mid-name at "Wm." without ellipsis when near character limit
+    const wmTruncationInput =
+      '1870 Federal Census of Riverbend Township, Kent County, Michigan enumerating the household of farm laborer Wm. Penn and spouse Clara Penn alongside five children living near the mill pond road';
+    const wmFormatted = formatInlineProofCaption(wmTruncationInput, 118);
+    expect(wmFormatted).not.toMatch(/laborer Wm\.$/);
+    expect(wmFormatted.endsWith('…')).toBe(true);
+
+    // Strip raw jargon from provenance too
+    const cleanProv = cleanArchivalProvenance(
+      "National Archives ('Series M9'), FamilySearch ark:/61903/1:1:ZXCV-999, PID L123-456, fileId 882"
+    );
+    expect(cleanProv).not.toMatch(/ark:\/|PID|fileId/i);
+    expect(cleanProv).toContain('‘Series M9’');
+    expect(stripRawArchivalJargon('(ark:/12345/abc)')).toBe('');
+    expect(cleanArchivalCaptionText("Portrait of 'Clara' (aineistoId 1234)")).toBe('Portrait of ‘Clara’');
+
+    // 2. Print subtitle adaptation + volume-scoped frontispiece + preserved endnote URLs
+    const tinyPngUri =
+      'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP48/MTAAXcAugik9sRAAAAAElFTkSuQmCC';
+    const siteConfig = parseKinloomConfigYaml(
+      [
+        'site:',
+        '  title: Bramwell Family Archive',
+        '  familyName: Bramwell',
+        '  description: An interactive family history explorer for the Bramwell lineage',
+        '  gedcomSourceName: BRAMWELL_ARCHIVE',
+        'branches:',
+        '  - id: early',
+        '    label: Early Branch',
+        '    surnames: [Bramwell]',
+        '  - id: later',
+        '    label: Later Branch',
+        '    surnames: [Mercer]',
+      ].join('\n')
+    );
+    const earlyFillers = Array.from({ length: 24 }, (_, idx) => ({
+      id: `p_early_${idx + 1}`,
+      slug: `p-early-${idx + 1}`,
+      full_name: `Early${idx + 1} Bramwell`,
+      given_name: `Early${idx + 1}`,
+      surname: 'Bramwell',
+      alt_names: [],
+      sex: 'M' as const,
+      birth_edtf: String(1782 + idx),
+      death_edtf: String(1856 + idx),
+      is_living: false,
+      branch: 'early',
+      lineage_group: 'early',
+      portrait_url: null,
+    }));
+    const laterFillers = Array.from({ length: 24 }, (_, idx) => ({
+      id: `p_later_${idx + 1}`,
+      slug: `p-later-${idx + 1}`,
+      full_name: `Later${idx + 1} Mercer`,
+      given_name: `Later${idx + 1}`,
+      surname: 'Mercer',
+      alt_names: [],
+      sex: 'M' as const,
+      birth_edtf: String(1882 + idx),
+      death_edtf: String(1954 + idx),
+      is_living: false,
+      branch: 'later',
+      lineage_group: 'later',
+      portrait_url: null,
+    }));
+    const compiled = compileArchive({
+      people: [
+        {
+          id: 'p_early',
+          slug: 'p-early',
+          full_name: 'Arthur Bramwell',
+          given_name: 'Arthur',
+          surname: 'Bramwell',
+          alt_names: [],
+          sex: 'M',
+          birth_edtf: '1780',
+          death_edtf: '1855',
+          is_living: false,
+          branch: 'early',
+          lineage_group: 'early',
+          portrait_url: null,
+        },
+        ...earlyFillers,
+        {
+          id: 'p_later',
+          slug: 'p-later',
+          full_name: 'Hollis Mercer',
+          given_name: 'Hollis',
+          surname: 'Mercer',
+          alt_names: [],
+          sex: 'M',
+          birth_edtf: '1880',
+          death_edtf: '1952',
+          is_living: false,
+          branch: 'later',
+          lineage_group: 'later',
+          portrait_url: null,
+        },
+        ...laterFillers,
+      ],
+      events: [],
+      places: [],
+      sources: [
+        {
+          id: 'src_ark',
+          citation: '1850 U.S. Census, Riverbend Township, Kent County, Michigan, ark:/61903/1:1:SYNTH-001.',
+          source_type: 'census',
+          url: 'https://familysearch.org/ark:/61903/1:1:SYNTH-001',
+        },
+      ],
+      media: [
+        {
+          id: 'm_early_fp',
+          kind: 'portrait',
+          person_id: 'p_early',
+          file: tinyPngUri,
+          caption: 'Arthur Bramwell studio portrait (PID K1AB-23C)',
+        },
+        {
+          id: 'm_later_fp',
+          kind: 'portrait',
+          person_id: 'p_later',
+          file: tinyPngUri,
+          caption: 'Hollis Mercer studio portrait (aineistoId 404)',
+        },
+      ],
+      narratives: [
+        {
+          id: 'nar_early',
+          slug: 'nar-early',
+          title: 'Biography',
+          kind: 'biography',
+          person_ids: ['p_early'],
+          place_ids: [],
+          event_ids: [],
+          source_ids: [],
+          body_md: 'Arthur Bramwell settled Riverbend Township in 1836.[^src_ark]',
+        },
+        ...[...earlyFillers, ...laterFillers].map((fp, idx) => ({
+          id: `nar_fill_${idx}`,
+          slug: `nar-fill-${idx}`,
+          title: 'Biography',
+          kind: 'biography' as const,
+          person_ids: [fp.id],
+          place_ids: [],
+          event_ids: [],
+          source_ids: [],
+          body_md:
+            `${fp.full_name} farmed along Riverbend Township and appeared in county tax assessments, school board minutes, and census rolls across the late nineteenth century. `.repeat(
+              18
+            ),
+        })),
+      ],
+      kinship: [],
+      siteConfig,
+      mode: 'public',
+      generatedAt: '2026-12-15T00:00:00Z',
+      referenceYear: 2026,
+      maxRevisionId: 1,
+    });
+
+    const ir = await compileBookIr({
+      bundle: compiled.bundle,
+      siteConfig,
+      options: {
+        edition: 'public',
+        targetPagesPerVolume: 1,
+        maxPagesPerVolume: 1,
+      },
+    });
+    // Print subtitle replaces web "family history explorer" with "family history chronicle"
+    expect(ir.subtitle).toContain('family history chronicle');
+    expect(ir.subtitle.toLowerCase()).not.toContain('explorer');
+
+    // Formal endnotes preserve the full archival ark:/ URL intact
+    expect(ir.endnotes.length).toBeGreaterThan(0);
+    expect(ir.endnotes[0]?.formattedText ?? '').toContain('ark:/61903/1:1:SYNTH-001');
+
+    // Multi-volume frontispiece prefers each volume's own eligible photo & sanitizes captions
+    expect(ir.volumes.length).toBeGreaterThanOrEqual(2);
+    for (const vol of ir.volumes) {
+      const volPersonIds = new Set(vol.chapters.flatMap((ch) => ch.people.map((p) => p.id)));
+      expect(vol.frontispiece).toBeDefined();
+      if (volPersonIds.has('p_later') && !volPersonIds.has('p_early')) {
+        expect(vol.frontispiece?.mediaId).toBe('m_later_fp');
+      }
+      expect(vol.frontispiece?.caption ?? '').not.toMatch(/PID|aineistoId/i);
+    }
+    // Multi-volume preface signposts final volume endnotes
+    expect(ir.preface?.conventionsBody).toContain(
+      'Numbered endnotes for all volumes appear in the Endnotes section at the back of Volume'
+    );
+  });
+
   it('enforces real Typst + Poppler availability when running under CI', () => {
     if (process.env['CI'] === 'true') {
       expect(HAS_REAL_LAYOUT_TOOLCHAIN).toBe(true);
@@ -3932,10 +4328,409 @@ describe.skipIf(!HAS_REAL_LAYOUT_TOOLCHAIN)(
         expect(sc.brokenCrossRefPunctuation).toBe(0);
         expect(sc.openerUnderfillWastes).toBe(0);
         expect(sc.orphanProsePages).toBe(0);
+        expect(sc.violations).toEqual([]);
         expect(sc.errorCount).toBe(0);
       } finally {
         fs.rmSync(tmpDir, { recursive: true, force: true });
       }
     }, 90_000);
+
+    it('balances multi-exhibit continuations + short events, eliminates Quick Finder 3-page spill & duplicate vol labels, lists 60+ chapter dossiers, signposts Vol III endnotes, and balances index-final', async () => {
+      const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'kinloom-audit9-'));
+      try {
+        const cardSvg = `<svg xmlns="http://www.w3.org/2000/svg" width="420" height="300" viewBox="0 0 420 300"><rect width="420" height="300" fill="#ECE6D8" stroke="#1B2A4A" stroke-width="2"/><text x="210" y="155" text-anchor="middle" font-size="18" fill="#1B2A4A">Synthetic Exhibit</text></svg>`;
+        fs.writeFileSync(path.join(tmpDir, 'ex-card.svg'), cardSvg, 'utf8');
+
+        // Build 60 synthetic people in Chapter 1 so Chapter Divider tests >=60 entries without truncation
+        // plus an exhibit-heavy dossier (2 continuation exhibits + short paragraph + 3-row events table)
+        // and a 6-line prose continuation above a 3-row events table, plus trailing index entries.
+        const sixtyPeople = Array.from({ length: 60 }, (_, idx) => {
+          const n = idx + 1;
+          const surnames = ['Alder', 'Bramwell', 'Finch', 'Garcia', 'Mercer', 'Penn', 'Vance', 'Zhang'];
+          const sn = surnames[idx % surnames.length] ?? 'Alder';
+          const isExhibitDossier = idx === 0;
+          const isShortTailDossier = idx === 1;
+          return {
+            id: `per_ch_${n}`,
+            dossierNumber: n,
+            registerNumber: String(n),
+            entryKind: 'full_dossier' as const,
+            displayName: isExhibitDossier
+              ? 'Sidney Alexander Bramwell'
+              : isShortTailDossier
+                ? 'Clara Elizabeth Vance'
+                : `Relative${n} ${sn}`,
+            indexName: isExhibitDossier
+              ? 'Bramwell, Sidney Alexander'
+              : isShortTailDossier
+                ? 'Vance, Clara Elizabeth'
+                : `${sn}, Relative${n}`,
+            sortName: isExhibitDossier
+              ? 'Bramwell, Sidney Alexander'
+              : isShortTailDossier
+                ? 'Vance, Clara Elizabeth'
+                : `${sn}, Relative${n}`,
+            lifespan: `${1810 + (idx % 60)}–${1886 + (idx % 60)}`,
+            birthYear: 1810 + (idx % 60),
+            deathYear: 1886 + (idx % 60),
+            birthDateLabel: `12 May ${1810 + (idx % 60)}`,
+            deathDateLabel: `4 November ${1886 + (idx % 60)}`,
+            media: [],
+            generationNumber: 1 + (idx % 3),
+            generationRoman: ['I', 'II', 'III'][idx % 3] ?? 'I',
+            parentNames: [],
+            spouseNames: [],
+            childNames: [],
+            biographyParagraphs: isExhibitDossier
+              ? [
+                  'Sidney Alexander Bramwell farmed along the upper Riverbend valley for forty years and served as township assessor, road commissioner, and school district moderator across three decades of county development.',
+                  'County court dockets, federal census schedules, and township assessment rolls document his steady acquisition of timberland and river-bottom parcels between 1848 and 1879.',
+                  'A concise continuation paragraph accompanies the two archival exhibits on the following spread, summarizing his final land partition and probate settlement among his surviving children.',
+                ]
+              : isShortTailDossier
+                ? [
+                    'Clara Elizabeth Vance taught in the Riverbend district schoolhouse and maintained the family ledger throughout the late nineteenth century.',
+                    'Her correspondence and county land records trace the family migration from coastal New England to western Michigan, noting seasonal harvests, township fairs, and the founding of the local library association in 1884.',
+                  ]
+                : [`Relative${n} ${sn} resided in Riverbend Township according to county vital records.`],
+            narrativeBlocks: isExhibitDossier
+              ? [
+                  {
+                    kind: 'paragraph' as const,
+                    plainText:
+                      'Sidney Alexander Bramwell farmed along the upper Riverbend valley for forty years and served as township assessor, road commissioner, and school district moderator across three decades of county development. '.repeat(
+                        5
+                      ),
+                    runs: [
+                      {
+                        kind: 'text' as const,
+                        text: 'Sidney Alexander Bramwell farmed along the upper Riverbend valley for forty years and served as township assessor, road commissioner, and school district moderator across three decades of county development. '.repeat(
+                          5
+                        ),
+                      },
+                    ],
+                    dropCap: true,
+                  },
+                  {
+                    kind: 'paragraph' as const,
+                    plainText:
+                      'County court dockets, federal census schedules, and township assessment rolls document his steady acquisition of timberland and river-bottom parcels between 1848 and 1879. '.repeat(
+                        4
+                      ),
+                    runs: [
+                      {
+                        kind: 'text' as const,
+                        text: 'County court dockets, federal census schedules, and township assessment rolls document his steady acquisition of timberland and river-bottom parcels between 1848 and 1879. '.repeat(
+                          4
+                        ),
+                      },
+                    ],
+                  },
+                  {
+                    kind: 'paragraph' as const,
+                    plainText:
+                      'A concise continuation paragraph accompanies the two archival exhibits on the following spread, summarizing his final land partition and probate settlement among his surviving children in Riverbend Township.',
+                    runs: [
+                      {
+                        kind: 'text' as const,
+                        text: 'A concise continuation paragraph accompanies the two archival exhibits on the following spread, summarizing his final land partition and probate settlement among his surviving children in Riverbend Township.',
+                      },
+                    ],
+                  },
+                ]
+              : undefined,
+            inlineExhibits: isExhibitDossier
+              ? [
+                  {
+                    figNum: 1,
+                    mediaId: 'med_ex_1',
+                    file: '/media/ex-card.svg',
+                    placement: 'continuation' as const,
+                    afterBlockIndex: 2,
+                    layout: 'landscape-card' as const,
+                    aspectRatio: 1.4,
+                    footnoteNums: [1],
+                    provenanceLine: '1860 · Riverbend Township Roll',
+                    caption: 'First continuation exhibit documenting the Bramwell homestead parcel.',
+                  },
+                  {
+                    figNum: 2,
+                    mediaId: 'med_ex_2',
+                    file: '/media/ex-card.svg',
+                    placement: 'continuation' as const,
+                    afterBlockIndex: 2,
+                    layout: 'landscape-card' as const,
+                    aspectRatio: 1.4,
+                    footnoteNums: [1],
+                    provenanceLine: '1875 · Kent County Probate Ledger',
+                    caption: 'Second continuation exhibit recording the final partition deed.',
+                  },
+                ]
+              : [],
+            events: isExhibitDossier
+              ? [
+                  {
+                    id: 'ev_1',
+                    kind: 'birth',
+                    dateLabel: '12 May 1810',
+                    sortYear: 1810,
+                    titleLabel: 'Birth recorded in Riverbend parish register',
+                    citationIndices: [1],
+                    confidenceTier: 'confirmed' as const,
+                    confidenceLabel: 'Confirmed' as const,
+                  },
+                  {
+                    id: 'ev_2',
+                    kind: 'census',
+                    dateLabel: '1860',
+                    sortYear: 1860,
+                    titleLabel: 'Enumerated as head of household in Riverbend Township',
+                    citationIndices: [1],
+                    confidenceTier: 'confirmed' as const,
+                    confidenceLabel: 'Confirmed' as const,
+                  },
+                  {
+                    id: 'ev_3',
+                    kind: 'probate',
+                    dateLabel: '4 November 1886',
+                    sortYear: 1886,
+                    titleLabel: 'Estate inventory filed with county probate court',
+                    citationIndices: [1],
+                    confidenceTier: 'confirmed' as const,
+                    confidenceLabel: 'Confirmed' as const,
+                  },
+                ]
+              : [],
+            citationIndices: [1],
+            estimatedLines: 30,
+          };
+        });
+
+        const ir: BookIntermediateRepresentation = {
+          schemaVersion: BOOK_IR_SCHEMA_VERSION,
+          engineVersion: BOOK_TYPST_ENGINE_VERSION,
+          contentHash: 'sha256:audit9-synthetic',
+          title: 'The Bramwell Family Archive',
+          subtitle: 'Documented Lives and Records',
+          familyName: 'Bramwell',
+          edition: 'public',
+          editionLabel: 'Public Archival Edition',
+          editionYear: '2026',
+          compiledDateLabel: '15 December 2026',
+          archiveYearSpan: { earliestYear: '1810', latestYear: '1985' },
+          totalGenerations: 4,
+          generatedAt: GENERATED_AT_ISO,
+          privacyNotice: 'Living relatives withheld.',
+          stats: {
+            includedPeople: 1149,
+            excludedLivingPeople: 42,
+            includedEvents: 1980,
+            includedPlaces: 120,
+            includedSources: 1467,
+            includedMedia: 310,
+            excludedLivingMedia: 0,
+          },
+          preface: {
+            heading: 'Archival Preface & Methodology',
+            subtitle: 'Genealogical Proof Standard, privacy safeguards, and editorial conventions',
+            openingParagraph:
+              'This archival monograph preserves 1,149 documented individuals across 4 generations of the Bramwell lineage.',
+            privacyParagraph: 'In keeping with archival privacy standards, living relatives are withheld.',
+            conventionsBody:
+              'Dates are standardized in genealogical day–month–year order. Biographical dossiers present vital records, structured kinship blocks, continuous narrative prose, and chronological life timelines linked to numbered back-of-book endnotes.',
+            gpsBody:
+              'Citations follow the Board for Certification of Genealogists Genealogical Proof Standard.',
+            inventoryRows: [
+              { category: 'Included Ancestors', count: 1149 },
+              { category: 'Chronological Life Events', count: 1980 },
+              { category: 'Archival & Documentary Sources', count: 1467 },
+            ],
+            confidenceTiers: [
+              { tier: 'confirmed', label: 'Confirmed', description: 'Directly corroborated by records.' },
+            ],
+          },
+          volumes: [
+            {
+              volumeNumber: 1,
+              totalVolumes: 3,
+              volumeTitle: 'The Bramwell Family Archive — Volume I of III',
+              yearSpan: '1810–1946',
+              personRangeLabel: 'Alder – Zhang',
+              quickFinder: {
+                heading: 'Modern Family Quick Finder',
+                subtitle: 'Immediate family directory across Volumes I–III',
+                focalCoupleLabel: 'Sidney Alexander Bramwell & Clara Elizabeth Vance',
+                focalPersonId: 'per_ch_1',
+                groups: [
+                  {
+                    heading: 'Focal Couple',
+                    entries: [
+                      {
+                        personId: 'per_ch_1',
+                        displayName: 'Sidney Alexander Bramwell',
+                        lifespan: '1810–1886',
+                        relationLabel: 'Focal Anchor',
+                        volumeNumber: 1,
+                        registerNumber: '1',
+                      },
+                      {
+                        personId: 'per_ch_2',
+                        displayName: 'Clara Elizabeth Vance',
+                        lifespan: '1811–1887',
+                        relationLabel: 'Spouse',
+                        volumeNumber: 1,
+                        registerNumber: '2',
+                      },
+                    ],
+                  },
+                  {
+                    heading: 'Parents',
+                    entries: Array.from({ length: 4 }, (_, i) => ({
+                      personId: `per_ch_${i + 3}`,
+                      displayName: `Parent ${i + 1} Bramwell`,
+                      lifespan: '1785–1860',
+                      relationLabel: 'Parent',
+                      volumeNumber: 3,
+                      registerNumber: `${i + 2}`,
+                    })),
+                  },
+                  {
+                    heading: 'Children',
+                    entries: Array.from({ length: 10 }, (_, i) => ({
+                      personId: `per_ch_${i + 10}`,
+                      displayName: `Child ${i + 1} Bramwell`,
+                      lifespan: '1840–1915',
+                      relationLabel: 'Child',
+                      volumeNumber: 1,
+                      registerNumber: `${i + 10}`,
+                    })),
+                  },
+                  {
+                    heading: 'Grandchildren',
+                    entries: Array.from({ length: 6 }, (_, i) => ({
+                      personId: `per_ch_${i + 25}`,
+                      displayName: `Grandchild ${i + 1} Mercer`,
+                      lifespan: '1870–1945',
+                      relationLabel: 'Grandchild',
+                      volumeNumber: 2,
+                      registerNumber: `${i + 25}`,
+                    })),
+                  },
+                ],
+              },
+              chapters: [
+                {
+                  id: 'ch_1',
+                  number: 1,
+                  romanNumeral: 'I',
+                  title: 'Riverbend Line',
+                  subtitle: 'Sixty synthetic dossiers testing full chapter directory & balanced layouts',
+                  yearSpan: '1810–1946',
+                  people: sixtyPeople,
+                },
+              ],
+              photoPlates: [],
+              galleryPlates: [],
+              indexEntries: sixtyPeople.map((p) => ({
+                term: p.indexName ?? p.displayName,
+                category: 'person' as const,
+                letter: (p.indexName ?? p.displayName).slice(0, 1).toUpperCase(),
+                sortKey: (p.indexName ?? p.displayName).toLowerCase(),
+                principalPersonId: p.id,
+                mentioningPersonIds: [],
+              })),
+              estimatedPages: 72,
+              personCount: 60,
+            },
+          ],
+          gazetteer: [],
+          endnotes: [
+            {
+              index: 1,
+              sourceId: 'src_1',
+              title: 'Riverbend Township Roll',
+              formattedText: '1860 Riverbend Township Roll, Kent County Archives, ark:/61903/1:1:SYNTH-999.',
+            },
+          ],
+        };
+
+        const typPath = path.join(tmpDir, 'audit9.typ');
+        const pdfPath = path.join(tmpDir, 'audit9.pdf');
+        const typSrc = emitTypstVolumeFromIr(ir, ir.volumes[0]!, {
+          trimPreset: 'quarto-8.5x11',
+          resolveMediaPath: () => 'ex-card.svg',
+        });
+        fs.writeFileSync(typPath, typSrc, 'utf8');
+        runTypstBoundedSync(TYPST_BIN!, ['compile', '--root', tmpDir, typPath, pdfPath]);
+
+        const probes = queryTypstReport(
+          TYPST_BIN!,
+          typPath,
+          tmpDir,
+          'query(<kinloom-layout-report>).first().value',
+          '<kinloom-layout-report>',
+          false
+        );
+        const bboxXml = execFileSync('pdftotext', ['-bbox-layout', pdfPath, '-'], {
+          encoding: 'utf8',
+          maxBuffer: 32 * 1024 * 1024,
+        });
+        const sc = analyzeRenderedPdfLayout({
+          bboxLayoutXml: bboxXml,
+          layoutProbes: probes,
+          trimPreset: 'quarto-8.5x11',
+        });
+        const pages = parsePdftotextBboxLayout(bboxXml);
+        const fullText = pages.map((p) => p.lines.map((l) => l.text).join('\n')).join('\n');
+        const normalizedText = fullText.replace(/\s+/g, ' ');
+
+        // Item 2: Multi-exhibit continuation balanced across both columns (zero COLUMN_IMBALANCE)
+        expect(sc.columnImbalances).toBe(0);
+
+        // Item 3: Quick Finder fits in <= 2 pages (zero 3-page spill, zero TABLE_ORPHAN_ROW) & no duplicate Vol. III in FOLIO
+        const qfPages = sc.pages.filter((p) => p.role === 'quick-finder');
+        expect(qfPages.length).toBeGreaterThanOrEqual(1);
+        expect(qfPages.length).toBeLessThanOrEqual(2);
+        expect(sc.tableOrphanRows).toBe(0);
+        const qfText = qfPages
+          .map((pm) =>
+            (pages.find((p) => p.physicalPage === pm.physicalPage)?.lines ?? []).map((l) => l.text).join('\n')
+          )
+          .join('\n');
+        expect(qfText).not.toMatch(/Vol\.\s*III\s*·\s*#\d+\s+Vol\.\s*III/);
+
+        // Item 4: All 60 dossiers appear on Chapter Divider with ZERO truncation notice
+        expect(normalizedText).not.toContain('additional biographical dossier');
+        const chOpenerPage = sc.pages.find((p) => p.role === 'chapter-opener');
+        expect(chOpenerPage).toBeDefined();
+        const chOpenerText = (pages.find((p) => p.physicalPage === chOpenerPage!.physicalPage)?.lines ?? [])
+          .map((l) => l.text)
+          .join(' ');
+        expect(chOpenerText).toContain('Relative60');
+        expect(chOpenerText).toContain('Sidney Alexander Bramwell');
+
+        // Item 5: Multi-volume Endnotes signposting on TOC, Preface, Reference Note before Index, & thousands commas
+        expect(normalizedText).toContain('Full endnotes in Vol.');
+        expect(normalizedText).toContain(
+          'Numbered endnotes for all volumes appear in the Endnotes section at the back of Volume III'
+        );
+        expect(normalizedText).toContain(
+          'unified 1-entry Source Citations & Provenance Endnotes section at the back of Volume III'
+        );
+        expect(normalizedText).toContain('1,149');
+        expect(normalizedText).toContain('1,980');
+        expect(normalizedText).toContain('1,467');
+
+        // Item 8: Balanced Index final page (both columns occupied, zero COLUMN_IMBALANCE)
+        const idxFinal = sc.pages.find((p) => p.role === 'index-final');
+        expect(idxFinal).toBeDefined();
+        expect(idxFinal?.columnLineCounts[0] ?? 0).toBeGreaterThan(0);
+        expect(idxFinal?.columnLineCounts[1] ?? 0).toBeGreaterThan(0);
+
+        expect(sc.captionRawJargon).toBe(0);
+      } finally {
+        fs.rmSync(tmpDir, { recursive: true, force: true });
+      }
+    }, 120_000);
   }
 );

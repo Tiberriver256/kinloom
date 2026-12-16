@@ -8,10 +8,12 @@ import {
   BOOK_PUBLISHING_BUILD_CHECK_ROUTE,
   BOOK_PUBLISHING_BUNDLE_ROUTE,
 } from '@kinloom/server';
+import sharp from 'sharp';
 import { describe, expect, it, vi } from 'vitest';
 import { runCli } from '../cli.js';
 import { EXIT_OK, EXIT_USAGE } from '../errors.js';
 import { createBookPublishingCliPlugin } from './bookPublishing.js';
+import { PRINT_DPI_MAX_EDGE_PX, stageOptimizedPrintMediaBytes } from './bookPublishingPublish.js';
 import {
   buildBoundedTypstCommand,
   runTypstAsync,
@@ -1076,6 +1078,142 @@ describe('kinloom book publish (Unified Single-IR -> Typst + EPUB CI publisher)'
           }
         )
       ).rejects.toThrow(/Refusing to compile a private-edition book for a public Kinloom archive site/);
+    } finally {
+      fs.rmSync(workDir, { recursive: true, force: true });
+    }
+  });
+
+  it('downscales large raster scans to <= 1400px print DPI during staging while preserving SVGs, tiny images, and sharp-unavailable fallback', async () => {
+    const largeJpeg = new Uint8Array(
+      await sharp({
+        create: { width: 2400, height: 1600, channels: 3, background: { r: 120, g: 95, b: 70 } },
+      })
+        .jpeg({ quality: 95 })
+        .toBuffer()
+    );
+    const largePng = new Uint8Array(
+      await sharp({
+        create: { width: 2000, height: 2600, channels: 4, background: { r: 40, g: 60, b: 90, alpha: 1 } },
+      })
+        .png({ compressionLevel: 1 })
+        .toBuffer()
+    );
+    const smallPng = new Uint8Array(
+      await sharp({
+        create: { width: 320, height: 240, channels: 4, background: { r: 200, g: 190, b: 170, alpha: 1 } },
+      })
+        .png()
+        .toBuffer()
+    );
+    const svgBytes = new TextEncoder().encode(
+      '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"></svg>'
+    );
+
+    // 1. Direct staging helper assertions
+    const stagedJpg = await stageOptimizedPrintMediaBytes(largeJpeg, '.jpg');
+    expect(stagedJpg.downscaled).toBe(true);
+    const jpgMeta = await sharp(Buffer.from(stagedJpg.bytes)).metadata();
+    expect(jpgMeta.width).toBe(PRINT_DPI_MAX_EDGE_PX);
+    expect(jpgMeta.height).toBeLessThanOrEqual(PRINT_DPI_MAX_EDGE_PX);
+
+    const stagedPng = await stageOptimizedPrintMediaBytes(largePng, '.png');
+    expect(stagedPng.downscaled).toBe(true);
+    const pngMeta = await sharp(Buffer.from(stagedPng.bytes)).metadata();
+    expect(pngMeta.height).toBe(PRINT_DPI_MAX_EDGE_PX);
+    expect(pngMeta.width).toBeLessThanOrEqual(PRINT_DPI_MAX_EDGE_PX);
+
+    const stagedSmall = await stageOptimizedPrintMediaBytes(smallPng, '.png');
+    expect(stagedSmall.downscaled).toBe(false);
+    expect(stagedSmall.bytes).toBe(smallPng);
+
+    const stagedSvg = await stageOptimizedPrintMediaBytes(svgBytes, '.svg');
+    expect(stagedSvg.downscaled).toBe(false);
+    expect(stagedSvg.bytes).toBe(svgBytes);
+
+    // Graceful fallback when sharp is unavailable
+    const fallbackRes = await stageOptimizedPrintMediaBytes(largeJpeg, '.jpg', async () => null);
+    expect(fallbackRes.downscaled).toBe(false);
+    expect(fallbackRes.bytes).toBe(largeJpeg);
+
+    // 2. End-to-end local --repo publish stages downscaled raster copy into outDir/media
+    const workDir = await mkdtemp(path.join(tmpdir(), 'kinloom-sharp-stage-'));
+    try {
+      const repoDir = path.join(workDir, 'repo');
+      const dataDir = path.join(repoDir, 'data');
+      const pubMediaDir = path.join(repoDir, 'public', 'media');
+      const outDir = path.join(workDir, 'out');
+      await mkdir(dataDir, { recursive: true });
+      await mkdir(pubMediaDir, { recursive: true });
+
+      await writeFile(
+        path.join(repoDir, 'kinloom.config.yaml'),
+        [
+          'site:',
+          '  title: Mercer Family Archive',
+          '  familyName: Mercer',
+          '  description: Synthetic Mercer family history explorer',
+          '  gedcomSourceName: MERCER_ARCHIVE',
+          'branches:',
+          '  - id: main',
+          '    label: Main Line',
+        ].join('\n'),
+        'utf8'
+      );
+      await writeFile(
+        path.join(dataDir, 'people.yaml'),
+        [
+          '- id: p_mercer',
+          '  slug: p-mercer',
+          '  full_name: Hollis Mercer',
+          '  given_name: Hollis',
+          '  surname: Mercer',
+          '  sex: M',
+          '  birth_edtf: "1845"',
+          '  death_edtf: "1919"',
+          '  is_living: false',
+          '  lineage_group: main',
+        ].join('\n'),
+        'utf8'
+      );
+      await writeFile(
+        path.join(dataDir, 'media.yaml'),
+        [
+          '- id: m_big',
+          '  kind: portrait',
+          '  person_id: p_mercer',
+          '  file: /media/hollis-raw-scan.jpg',
+          '  caption: Hollis Mercer portrait',
+          '- id: m_svg',
+          '  kind: document_scan',
+          '  person_id: p_mercer',
+          '  file: /media/seal.svg',
+          '  caption: County seal',
+        ].join('\n'),
+        'utf8'
+      );
+      await writeFile(path.join(pubMediaDir, 'hollis-raw-scan.jpg'), largeJpeg);
+      await writeFile(path.join(pubMediaDir, 'seal.svg'), svgBytes);
+
+      const typstCompile = vi.fn(async ({ outputPath }: { outputPath: string }) => {
+        await writeFile(outputPath, '%PDF-1.7\n%MockCompiled\n');
+      });
+      const plugin = createBookPublishingCliPlugin({ typstCompile });
+      const cmd = (plugin.commands ?? [])[0]!;
+      const exitCode = await cmd.run(
+        ['publish', '--repo', repoDir, '--out', outDir, '--formats', 'portrait-pdf'],
+        {
+          cwd: workDir,
+          io: { stdout: () => {}, stderr: () => {} },
+        }
+      );
+      expect(exitCode).toBe(EXIT_OK);
+
+      const stagedFile = path.join(outDir, 'media', 'hollis-raw-scan.jpg');
+      expect(fs.existsSync(stagedFile)).toBe(true);
+      const stagedMeta = await sharp(stagedFile).metadata();
+      expect(stagedMeta.width).toBe(PRINT_DPI_MAX_EDGE_PX);
+      expect(stagedMeta.height).toBeLessThanOrEqual(PRINT_DPI_MAX_EDGE_PX);
+      expect(fs.existsSync(path.join(outDir, 'media', 'seal.svg'))).toBe(true);
     } finally {
       fs.rmSync(workDir, { recursive: true, force: true });
     }

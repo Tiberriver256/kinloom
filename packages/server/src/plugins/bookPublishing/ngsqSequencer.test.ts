@@ -1069,9 +1069,10 @@ describe('NGSQ Multi-Volume Sequencer, Greedy Packer & 60-Year Continuation Engi
       expect(scorecard.passed).toBe(true);
       expect(scorecard.errorCount).toBe(0);
 
-      // Verify Quick Finder rendered on 2 front-matter pages
+      // Verify Quick Finder rendered cleanly across 1–2 front-matter pages without artificial spill
       const qfPages = scorecard.pages.filter((p) => p.role === 'quick-finder');
-      expect(qfPages.length).toBe(2);
+      expect(qfPages.length).toBeGreaterThanOrEqual(1);
+      expect(qfPages.length).toBeLessThanOrEqual(2);
 
       // Verify consecutive living units (#3, #4, #5) shared a single spread page rather than 3 blank pages!
       const livingPages = scorecard.pages.filter((p) => p.role === 'living-spread');

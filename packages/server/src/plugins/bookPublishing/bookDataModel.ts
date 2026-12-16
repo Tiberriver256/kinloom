@@ -996,9 +996,22 @@ export function buildAhnentafelPedigreeCharts(params: {
     return computed;
   };
 
-  // Step 1: Select primary focal roots (prefer deceased ancestors over living descendants)
+  // Step 1: Select primary focal roots (prefer deceased adult ancestors over living descendants or stillborns/infants)
   const deceasedScoped = params.scopedPeople.filter((p) => !p.is_living);
-  const rootCandidatePool = deceasedScoped.length > 0 ? deceasedScoped : params.scopedPeople;
+  const rawCandidatePool = deceasedScoped.length > 0 ? deceasedScoped : params.scopedPeople;
+  const isInfantWithoutLineage = (p: Person): boolean => {
+    const birthY = extractEdtfYear(p.birth_edtf);
+    const deathY = extractEdtfYear(p.death_edtf);
+    const isShortInfantLifespan =
+      (birthY !== null && deathY !== null && deathY - birthY <= 1) ||
+      /\b(?:stillborn|stillbirth|infant)\b/i.test(p.full_name);
+    if (!isShortInfantLifespan) return false;
+    const hasChildren = (fullAdj.childrenOf.get(p.id)?.length ?? 0) > 0;
+    const hasSpouses = (fullAdj.spousesOf.get(p.id)?.length ?? 0) > 0;
+    return !hasChildren && !hasSpouses;
+  };
+  const adultCandidates = rawCandidatePool.filter((p) => !isInfantWithoutLineage(p));
+  const rootCandidatePool = adultCandidates.length > 0 ? adultCandidates : rawCandidatePool;
   const focalRoots: string[] = [];
   if (params.rootPersonId && scopedById.has(params.rootPersonId)) {
     focalRoots.push(params.rootPersonId);
@@ -1022,12 +1035,17 @@ export function buildAhnentafelPedigreeCharts(params: {
         .map((p) => {
           const stats = getAncestorStats(p.id);
           const birthY = extractEdtfYear(p.birth_edtf) ?? 0;
-          return { person: p, stats, birthY };
+          const hasFamilyTie =
+            (fullAdj.childrenOf.get(p.id)?.length ?? 0) > 0 || (fullAdj.spousesOf.get(p.id)?.length ?? 0) > 0
+              ? 1
+              : 0;
+          return { person: p, stats, birthY, hasFamilyTie };
         })
         .toSorted(
           (a, b) =>
             b.stats.count - a.stats.count ||
             b.stats.maxDepth - a.stats.maxDepth ||
+            b.hasFamilyTie - a.hasFamilyTie ||
             b.birthY - a.birthY ||
             a.person.full_name.localeCompare(b.person.full_name)
         );

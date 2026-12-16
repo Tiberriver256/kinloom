@@ -17,6 +17,7 @@ const NOBILIARY_PARTICLES_RE = /^(?:van|der|den|de|het|ten|ter|te|von|af|av|du|l
 
 export interface BookTimelineSvgOptions {
   readonly trimPreset?: BookTrimPresetId | undefined;
+  readonly scopeLabel?: string | undefined;
 }
 
 export interface BookTimelineProfile {
@@ -319,7 +320,7 @@ export function renderBookTimelineSvg(
 
   const xOf = (year: number): number => plotLeft + ((year - minYear) / span) * plotW;
 
-  type LabelPlacement = 'left' | 'right' | 'center';
+  type LabelPlacement = 'left' | 'right';
   interface MeasuredCandidate {
     readonly item: (typeof dated)[number];
     readonly x1: number;
@@ -360,9 +361,8 @@ export function renderBookTimelineSvg(
     const compactW = estimateSerifWidthPt(compactDisplayLabel, 6.5);
     const initialedW = estimateSerifWidthPt(initialedDisplayLabel, 6.5);
 
-    const rightAvail = safeLabelRight - (x2 + 4);
-    const leftAvail = x1 - 4 - safeLabelLeft;
-    const barSpanW = x2 - x1;
+    const rightAvail = safeLabelRight - (x2 + 5);
+    const leftAvail = x1 - 5 - safeLabelLeft;
     const isLateEraBar = item.start >= minYear + span * 0.66;
 
     let displayLabel = fullDisplayLabel;
@@ -377,13 +377,11 @@ export function renderBookTimelineSvg(
     } else if (rightAvail >= initialedW) {
       displayLabel = initialedDisplayLabel;
       placement = 'right';
-    } else if (isLateEraBar && !item.openEnd && barSpanW >= initialedW + 7) {
-      displayLabel = barSpanW >= compactW + 16 ? compactDisplayLabel : initialedDisplayLabel;
-      placement = 'center';
     } else if (isLateEraBar && leftAvail >= initialedW) {
-      // Late-era bars (e.g. 1904-1985 Beckwith) prefer compact/initialed left labels so they don't project 100+ years into crowded mid-19th-century lanes
+      // Late-era bars near the right edge ALWAYS place labels cleanly to the left of their bar
+      // (never painting across the middle of their own lifespan bar)
       displayLabel =
-        !isNarrowCanvas && compactW <= 76 && leftAvail >= compactW
+        !isNarrowCanvas && compactW <= 84 && leftAvail >= compactW
           ? compactDisplayLabel
           : initialedDisplayLabel;
       placement = 'left';
@@ -396,14 +394,8 @@ export function renderBookTimelineSvg(
     } else if (leftAvail >= initialedW) {
       displayLabel = initialedDisplayLabel;
       placement = 'left';
-    } else if (!item.openEnd && Math.max(leftAvail, rightAvail) < 56 && barSpanW >= fullW + 24) {
-      displayLabel = fullDisplayLabel;
-      placement = 'center';
-    } else if (!item.openEnd && Math.max(leftAvail, rightAvail) < 56 && barSpanW >= compactW + 22) {
-      displayLabel = compactDisplayLabel;
-      placement = 'center';
     } else {
-      placement = leftAvail > rightAvail ? 'left' : 'right';
+      placement = leftAvail >= rightAvail ? 'left' : 'right';
       const availPt = placement === 'left' ? leftAvail : rightAvail;
       displayLabel = truncateLabelToPtWidth(compactDisplayLabel, availPt, 6.5);
     }
@@ -654,28 +646,20 @@ export function renderBookTimelineSvg(
     const y = lanesStart + item.track * rowH + rowH * 0.5;
     const barH = 3.8;
     const haloW = item.labelWidthPt + 4.4;
-    const labelX =
+    const labelX = item.placement === 'left' ? item.x1 - 5 : item.x2 + 5;
+    const anchor = item.placement === 'left' ? 'end' : 'start';
+    const rawHaloX = item.placement === 'left' ? labelX - haloW + 1.8 : labelX - 1.8;
+    const haloX =
       item.placement === 'left'
-        ? item.x1 - 4
-        : item.placement === 'center'
-          ? (item.x1 + item.x2) * 0.5
-          : item.x2 + 4;
-    const anchor = item.placement === 'left' ? 'end' : item.placement === 'center' ? 'middle' : 'start';
-    const rawHaloX =
-      item.placement === 'left'
-        ? labelX - haloW + 1.8
-        : item.placement === 'center'
-          ? labelX - haloW * 0.5
-          : labelX - 1.8;
-    const haloX = Math.max(1, Math.min(width - haloW - 1, rawHaloX));
+        ? Math.max(1, Math.min(item.x1 - haloW - 1.5, rawHaloX))
+        : Math.max(item.x2 + 1.5, Math.min(width - haloW - 1, rawHaloX));
     return `<g>
       ${
         item.openEnd
           ? `<rect x="${item.x1.toFixed(1)}" y="${(y - barH / 2).toFixed(1)}" width="${Math.max(8, (item.x2 - item.x1) * 0.62).toFixed(1)}" height="${barH.toFixed(1)}" rx="1.4" fill="${item.color}" opacity="0.82" /><line x1="${(item.x1 + Math.max(8, (item.x2 - item.x1) * 0.62) + 1).toFixed(1)}" y1="${y.toFixed(1)}" x2="${item.x2.toFixed(1)}" y2="${y.toFixed(1)}" stroke="${item.color}" stroke-width="1.6" stroke-dasharray="2.5 2" opacity="0.6" />`
           : `<rect x="${item.x1.toFixed(1)}" y="${(y - barH / 2).toFixed(1)}" width="${(item.x2 - item.x1).toFixed(1)}" height="${barH.toFixed(1)}" rx="1.4" fill="${item.color}" opacity="${item.approxStart || item.approxEnd ? '0.74' : '0.94'}" />`
       }
-      <rect x="${haloX.toFixed(1)}" y="${(y - 4.6).toFixed(1)}" width="${haloW.toFixed(1)}" height="8.6" rx="1.2" fill="${PAPER}" opacity="${item.placement === 'center' ? '0.96' : '0.94'}" />
-      ${item.placement === 'center' ? `<line x1="${item.x1.toFixed(1)}" y1="${(y + 3.3).toFixed(1)}" x2="${item.x2.toFixed(1)}" y2="${(y + 3.3).toFixed(1)}" stroke="${item.color}" stroke-width="0.75" opacity="0.52" />` : ''}
+      <rect x="${haloX.toFixed(1)}" y="${(y - 4.6).toFixed(1)}" width="${haloW.toFixed(1)}" height="8.6" rx="1.2" fill="${PAPER}" opacity="0.94" />
       <text x="${labelX.toFixed(1)}" y="${(y + 2.2).toFixed(1)}" text-anchor="${anchor}" font-family="${SERIF_FONT}" font-size="6.5" fill="${INK_DARK}">${escapeXml(item.labelText)}</text>
     </g>`;
   });
@@ -698,12 +682,18 @@ export function renderBookTimelineSvg(
   });
   const areaPath = `M ${xOf(minYear).toFixed(1)},${sparkBottom} L ${sparkCoords.join(' L ')} L ${xOf(maxYear).toFixed(1)},${sparkBottom} Z`;
   const linePath = `M ${sparkCoords.join(' L ')}`;
+  const scopeTag = options?.scopeLabel?.trim();
   const concLabel = isNarrowCanvas
-    ? `CONCURRENT LIVES (${dated.length} DATED · PEAK: ${peakCount} · ${placed.length} SHOWN)`
-    : `CONCURRENT DOCUMENTED RELATIVES (ALL ${dated.length} DATED LIVES · PEAK: ${peakCount} · ${placed.length} REPRESENTATIVE BARS SHOWN)`;
+    ? scopeTag
+      ? `CONCURRENT LIVES (${dated.length.toLocaleString('en-US')} IN VOL. · PEAK: ${peakCount} · ${placed.length} SHOWN)`
+      : `CONCURRENT LIVES (${dated.length} DATED · PEAK: ${peakCount} · ${placed.length} SHOWN)`
+    : scopeTag
+      ? `CONCURRENT DOCUMENTED RELATIVES (${dated.length.toLocaleString('en-US')} DATED LIVES ${scopeTag.toUpperCase()} · PEAK: ${peakCount} · ${placed.length} REPRESENTATIVE BARS SHOWN)`
+      : `CONCURRENT DOCUMENTED RELATIVES (ALL ${dated.length} DATED LIVES · PEAK: ${peakCount} · ${placed.length} REPRESENTATIVE BARS SHOWN)`;
   const concHaloW = Math.min(plotW - 4, concLabel.length * 3.74 + 5);
 
-  const legendItems = branchLegend.slice(0, 4);
+  const renderedBranchColors = new Set(placed.map((item) => item.color));
+  const legendItems = branchLegend.filter((item) => renderedBranchColors.has(item.color)).slice(0, 4);
   const legendFontPt = isNarrowCanvas ? 6.1 : 6.4;
   const legendGap = isNarrowCanvas ? 8.5 : 15;
   let formattedLegend = legendItems.map((item) => {
@@ -745,8 +735,10 @@ export function renderBookTimelineSvg(
     <path d="${linePath}" fill="none" stroke="${INK_NAVY}" stroke-width="1.05" />
     <rect x="${(plotLeft + 2.5).toFixed(1)}" y="${(sparkTop - 0.8).toFixed(1)}" width="${Math.min(plotW - 8, concHaloW).toFixed(1)}" height="8.8" rx="1.2" fill="${PAPER}" opacity="0.94" />
     <text x="${(plotLeft + 4.5).toFixed(1)}" y="${sparkTop + 6.2}" font-family="${MONO_FONT}" font-size="6.2" fill="${INK_MUTED}">${concLabel}</text>
-    <g transform="translate(${legendStartX.toFixed(1)}, ${legendY})">
-      ${legendNodes.join('')}
-    </g>
+    ${
+      legendNodes.length > 0
+        ? `<g transform="translate(${legendStartX.toFixed(1)}, ${legendY})">\n      ${legendNodes.join('')}\n    </g>`
+        : ''
+    }
   </svg>`;
 }

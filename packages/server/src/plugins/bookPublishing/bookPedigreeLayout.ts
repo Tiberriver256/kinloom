@@ -1098,7 +1098,8 @@ function renderChartIntoRegion(
   chart: AhnentafelPedigreeChart,
   contour: CompactPedigreeContour,
   region: ChartRegion,
-  profile: PedigreeTrimProfile
+  profile: PedigreeTrimProfile,
+  samePageChartCodes?: ReadonlySet<string>
 ): string {
   const depth = chart.maxDepth;
   const fs = (pt: number): string => Math.max(profile.minFontPt, pt).toFixed(2).replace(/0$/, '');
@@ -1158,8 +1159,21 @@ function renderChartIntoRegion(
   }
   const colXOf = (col: number): number => region.x + (colOffsets[col] ?? 0);
 
+  const stripSamePageBackPointerFolio = (raw: string): string => {
+    if (!raw || !samePageChartCodes || samePageChartCodes.size === 0) return raw;
+    let cleaned = raw.replace(/\s*\(\{\{CHART_PG:([^}]+)\}\}\)/g, (full, code: string) =>
+      samePageChartCodes.has(code.trim()) ? '' : full
+    );
+    if (chart.parentChartCode && samePageChartCodes.has(chart.parentChartCode)) {
+      cleaned = cleaned.replace(/\s*\(p\.\s*[0-9ivxlcdm]+\)/gi, '');
+    }
+    return cleaned.replace(/\s{2,}/g, ' ').trim();
+  };
+
   const rootSlot = chart.slots.find((s) => s.col === 0);
-  const rawRootCallout = rootSlot ? (chart.backRef ?? rootSlot.companionChartRef ?? '') : '';
+  const rawRootCallout = stripSamePageBackPointerFolio(
+    rootSlot ? (chart.backRef ?? rootSlot.companionChartRef ?? '') : ''
+  );
   const calloutBoxW = depth >= 2 ? cardW : Math.min(region.w, Math.max(cardW, 180));
   const calloutFontPt = Math.max(profile.minFontPt, 6.2);
   const useSerifCallout = cardW < 100;
@@ -1713,6 +1727,7 @@ export function renderAhnentafelPedigreePlateSvg(
 
   const c0 = plate.charts[0];
   const k0 = contours[0];
+  const samePageChartCodes = new Set(plate.charts.map((c) => c.chartCode));
 
   if (plate.layout === 'single' && c0 && k0) {
     const idealSingleH = computeChartRegionDemand(c0, k0, profile, false, 'ideal', 'single');
@@ -1722,7 +1737,8 @@ export function renderAhnentafelPedigreePlateSvg(
       c0,
       k0,
       { x: 0, y: 0, w: width, h: bodyH - 2.5, showMiniHeader: false },
-      profile
+      profile,
+      samePageChartCodes
     );
   } else if (plate.layout === 'stacked-2up' && c0 && k0 && plate.charts[1] && contours[1]) {
     const c1 = plate.charts[1];
@@ -1753,13 +1769,20 @@ export function renderAhnentafelPedigreePlateSvg(
     const band2Top = divY + 6;
 
     bodyMarkup = [
-      renderChartIntoRegion(c0, k0, { x: 0, y: 0, w: width, h: band0H, showMiniHeader: true }, profile),
+      renderChartIntoRegion(
+        c0,
+        k0,
+        { x: 0, y: 0, w: width, h: band0H, showMiniHeader: true },
+        profile,
+        samePageChartCodes
+      ),
       `<line x1="0" y1="${divY}" x2="${width}" y2="${divY}" stroke="${GOLD}" stroke-width="0.65" stroke-opacity="0.7" />`,
       renderChartIntoRegion(
         c1,
         k1,
         { x: 0, y: band2Top, w: width, h: Math.max(44, bodyH - band2Top - 2), showMiniHeader: true },
-        profile
+        profile,
+        samePageChartCodes
       ),
     ].join('\n');
   } else if (
@@ -1805,20 +1828,28 @@ export function renderAhnentafelPedigreePlateSvg(
     const band3Top = div2Y + 6;
 
     bodyMarkup = [
-      renderChartIntoRegion(c0, k0, { x: 0, y: 0, w: width, h: band0H, showMiniHeader: true }, profile),
+      renderChartIntoRegion(
+        c0,
+        k0,
+        { x: 0, y: 0, w: width, h: band0H, showMiniHeader: true },
+        profile,
+        samePageChartCodes
+      ),
       `<line x1="0" y1="${div1Y}" x2="${width}" y2="${div1Y}" stroke="${GOLD}" stroke-width="0.65" stroke-opacity="0.7" />`,
       renderChartIntoRegion(
         c1,
         k1,
         { x: 0, y: band2Top, w: width, h: Math.max(44, band1H), showMiniHeader: true },
-        profile
+        profile,
+        samePageChartCodes
       ),
       `<line x1="0" y1="${div2Y}" x2="${width}" y2="${div2Y}" stroke="${GOLD}" stroke-width="0.65" stroke-opacity="0.7" />`,
       renderChartIntoRegion(
         c2,
         k2,
         { x: 0, y: band3Top, w: width, h: Math.max(44, bodyH - band3Top - 2), showMiniHeader: true },
-        profile
+        profile,
+        samePageChartCodes
       ),
     ].join('\n');
   } else if (
@@ -1865,15 +1896,28 @@ export function renderAhnentafelPedigreePlateSvg(
     const splitRuleX = halfW + colGap / 2;
 
     bodyMarkup = [
-      renderChartIntoRegion(c0, k0, { x: 0, y: 0, w: width, h: topBandH, showMiniHeader: true }, profile),
+      renderChartIntoRegion(
+        c0,
+        k0,
+        { x: 0, y: 0, w: width, h: topBandH, showMiniHeader: true },
+        profile,
+        samePageChartCodes
+      ),
       `<line x1="0" y1="${midY}" x2="${width}" y2="${midY}" stroke="${GOLD}" stroke-width="0.65" stroke-opacity="0.7" />`,
-      renderChartIntoRegion(c1, k1, { x: 0, y: botTop, w: halfW, h: botH, showMiniHeader: true }, profile),
+      renderChartIntoRegion(
+        c1,
+        k1,
+        { x: 0, y: botTop, w: halfW, h: botH, showMiniHeader: true },
+        profile,
+        samePageChartCodes
+      ),
       `<line x1="${splitRuleX.toFixed(1)}" y1="${midY + 9}" x2="${splitRuleX.toFixed(1)}" y2="${bodyH - 7}" stroke="${RULE}" stroke-width="0.60" />`,
       renderChartIntoRegion(
         c2,
         k2,
         { x: halfW + colGap, y: botTop, w: halfW, h: botH, showMiniHeader: true },
-        profile
+        profile,
+        samePageChartCodes
       ),
     ].join('\n');
   }

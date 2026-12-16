@@ -21,6 +21,7 @@ import {
   formatBindingProse,
   formatPaperStockProse,
   pluralize,
+  stripRawArchivalJargon,
   toRomanLower,
   typographize,
 } from './bookFormatting.js';
@@ -133,7 +134,8 @@ export function parseTypstPageMapEntries(entries: unknown): {
 export function resolvePedigreeSvgTokens(
   rawSvg: string,
   chartFolios?: Readonly<Record<string, string>>,
-  personPages?: Readonly<Record<string, number>>
+  personPages?: Readonly<Record<string, number>>,
+  currentPlateFolio?: string
 ): string {
   let resolved = rawSvg.replace(
     /\{\{CHART_PG:([^}]+)\}\}–\{\{CHART_PG:([^}]+)\}\}/g,
@@ -141,6 +143,9 @@ export function resolvePedigreeSvgTokens(
       const f1 = chartFolios?.[c1];
       const f2 = chartFolios?.[c2];
       if (f1 && f2) {
+        if (currentPlateFolio && f1 === currentPlateFolio && f2 === currentPlateFolio) {
+          return '';
+        }
         return f1 === f2 ? `p.\u00A0${f1}` : `pp.\u00A0${f1}–${f2}`;
       }
       return '';
@@ -148,7 +153,9 @@ export function resolvePedigreeSvgTokens(
   );
   resolved = resolved.replace(/\{\{CHART_PG:([^}]+)\}\}/g, (_m, code: string) => {
     const f = chartFolios?.[code];
-    return f ? `p.\u00A0${f}` : '';
+    if (!f) return '';
+    if (currentPlateFolio && f === currentPlateFolio) return '';
+    return `p.\u00A0${f}`;
   });
   resolved = resolved.replace(/\{\{PG:([^}]+)\}\}/g, (_m, personId: string) => {
     const pg = personPages?.[personId];
@@ -829,14 +836,15 @@ function emitTypstPreamble(
   )
 })
 
-#let kin-flow-cols(n, gutter: 0.30in, items, keep-with-next-flags: none) = {
+#let kin-flow-cols(n, gutter: 0.30in, items, keep-with-next-flags: none, multi-page-body: none) = {
   if items.len() == 0 { return }
   if n <= 1 {
     items.join()
     return
   }
   if items.len() > 24 {
-    columns(n, gutter: gutter)[#items.join()]
+    let mp = if multi-page-body != none { multi-page-body } else { items.join() }
+    columns(n, gutter: gutter)[#mp]
     return
   }
   layout(avail => {
@@ -845,7 +853,8 @@ function emitTypstPreamble(
     let single-page-limit = avail.height * (n - 0.14)
     let single-h = measure(block(width: col-w)[#body]).height
     if single-h > single-page-limit {
-      columns(n, gutter: gutter)[#body]
+      let mp = if multi-page-body != none { multi-page-body } else { body }
+      columns(n, gutter: gutter)[#mp]
       return
     }
     let hs = ()
@@ -962,9 +971,62 @@ function emitTypstPreamble(
         #columns(n, gutter: gutter)[#body]
       ]
     } else {
-      columns(n, gutter: gutter)[#body]
+      let mp = if multi-page-body != none { multi-page-body } else { body }
+      columns(n, gutter: gutter)[#mp]
     }
   })
+}
+
+#let kin-balanced-tail-cols(n, gutter: 0.26in, group-id, items, keep-with-next-flags: none) = {
+  if items.len() == 0 { return }
+  if n <= 1 {
+    items.join()
+    return
+  }
+  if items.len() <= 24 {
+    kin-flow-cols(n, gutter: gutter, items, keep-with-next-flags: keep-with-next-flags)
+    return
+  }
+  let tagged = range(0, items.len()).map(i => [#metadata((group: group-id, idx: i)) <kin-idx-tail-item>#items.at(i)])
+  context {
+    let locs = query(<kin-idx-tail-item>).filter(m => m.value.group == group-id)
+    if locs.len() == items.len() {
+      let last-pg = locs.last().location().page()
+      let first-on-last = items.len()
+      for loc in locs {
+        if loc.location().page() == last-pg {
+          first-on-last = loc.value.idx
+          break
+        }
+      }
+      let tail-len = items.len() - first-on-last
+      if tail-len >= 2 and tail-len <= 96 {
+        let head-items = tagged.slice(0, first-on-last)
+        let tail-items = tagged.slice(first-on-last)
+        let tail-flags = if keep-with-next-flags != none {
+          keep-with-next-flags.slice(first-on-last)
+        } else { none }
+        if head-items.len() > 0 {
+          columns(n, gutter: gutter)[#head-items.join()]
+          pagebreak(weak: true)
+        }
+        layout(avail => {
+          let col-w = (avail.width - (n - 1) * gutter) / n
+          let hs = tail-items.map(it => measure(block(width: col-w)[#it]).height)
+          let total-h = hs.fold(0pt, (acc, x) => acc + x)
+          if total-h <= avail.height * (n - 0.12) {
+            kin-balanced-cols(n, gutter: gutter, tail-items, keep-with-next-flags: tail-flags)
+          } else {
+            columns(n, gutter: gutter)[#tail-items.join()]
+          }
+        })
+      } else {
+        columns(n, gutter: gutter)[#tagged.join()]
+      }
+    } else {
+      columns(n, gutter: gutter)[#tagged.join()]
+    }
+  }
 }
 
 #let kin-toc-row(lbl-name, title-content, num-prefix: none, meta-note: none, sub-note: none) = context {
@@ -1692,7 +1754,7 @@ function emitFrontMatter(
 
   // p. ii (Verso): Frontispiece (tight museum mat) or clean blind verso so Title Page lands on Recto p. iii
   lines.push(`#metadata(none) <kinloom-blind-page>`);
-  const fp = ir.frontispiece;
+  const fp = volume.frontispiece ?? ir.frontispiece;
   const resolvedFpPath = fp && options.resolveMediaPath ? options.resolveMediaPath(fp.file) : null;
   if (fp && resolvedFpPath) {
     const safePath = escapeTypstPathLiteral(resolvedFpPath);
@@ -1703,7 +1765,7 @@ function emitFrontMatter(
     const fpCropExpr = formatCropExprTypst(fp.cropInsets);
     const fpArArg = formatTightArtArArg(fp.file, options.imageDimensionsByFile, 0.8);
     const metaJoin = fp.metaParts
-      .map((m) => m.replace(/\.+$/, '').trim())
+      .map((m) => typographize(stripRawArchivalJargon(m)).replace(/\.+$/, '').trim())
       .filter((m) => m.length > 0)
       .map((m) => escapeTypst(m))
       .join(' · ');
@@ -1711,7 +1773,7 @@ function emitFrontMatter(
     const isLinkedInThisVolume = Boolean(fpLocation && fpLocation.volumeNumber === volume.volumeNumber);
     const personLbl =
       isLinkedInThisVolume && fp.linkedPersonId ? safeLabelId('pstart', fp.linkedPersonId) : null;
-    const capTrimmed = fp.caption.replace(/\.+$/, '').trim();
+    const capTrimmed = typographize(stripRawArchivalJargon(fp.caption)).replace(/\.+$/, '').trim();
     let secondLine = '';
     if (personLbl) {
       if (metaJoin) {
@@ -1945,6 +2007,11 @@ function emitFrontMatter(
   }
   if (isFinalVolume && ir.endnotes.length > 0) {
     refTarget.push(`#kin-toc-row("sec-endnotes", [Source Citations & Provenance Endnotes])`);
+  } else if (!isFinalVolume && volume.totalVolumes > 1 && ir.endnotes.length > 0) {
+    const finalVolRoman = formatVolumeRoman(volume.totalVolumes);
+    refTarget.push(
+      `#kin-toc-row("sec-endnotes-ref", [Source Citations & Provenance Endnotes], meta-note: "Full endnotes in Vol.\u00A0${escapeTypstString(finalVolRoman)}")`
+    );
   }
   const hasLivingLedger =
     isFinalVolume && ir.edition === 'private' && (volume.livingLedger ?? ir.livingLedger ?? []).length > 0;
@@ -1986,7 +2053,16 @@ function emitFrontMatter(
       runs: [{ kind: 'text', text: openWidowSafe }],
       dropCap: true,
     };
-    const convStyled = escapeTypst(preventWidowWords(pf.conventionsBody)).replace(/\bc\.\s/g, '#emph[c.] ');
+    const rawConventions =
+      volume.totalVolumes > 1 && ir.endnotes.length > 0
+        ? pf.conventionsBody.includes('Numbered endnotes for all volumes')
+          ? pf.conventionsBody
+          : pf.conventionsBody.replace(
+              /linked to numbered back-of-book endnotes\.?/i,
+              `with numbered citations. Numbered endnotes for all volumes appear in the Endnotes section at the back of Volume ${formatVolumeRoman(volume.totalVolumes)}.`
+            )
+        : pf.conventionsBody;
+    const convStyled = escapeTypst(preventWidowWords(rawConventions)).replace(/\bc\.\s/g, '#emph[c.] ');
     const proseCols = layout.isNarrowPortrait ? 1 : 2;
     const prefaceItems = [
       `[#block(above: 0pt, below: 0.54em)[${emitParagraphBlockTypst(openParaBlock, true, false)}]]`,
@@ -1994,7 +2070,7 @@ function emitFrontMatter(
       `[#block(above: 0pt, below: 0.54em)[#par(first-line-indent: (amount: 1.3em, all: true))[*Editorial & Dating Conventions.* ${convStyled}]]]`,
       `[#block(above: 0pt, below: 2pt)[#par(first-line-indent: (amount: 1.3em, all: true))[*Genealogical Proof Standard.* ${escapeTypst(preventWidowWords(pf.gpsBody))}]]]`,
     ];
-    lines.push(`#kin-balanced-cols(${proseCols}, gutter: 0.34in, (${prefaceItems.join(', ')},))`);
+    lines.push(`#kin-flow-cols(${proseCols}, gutter: 0.34in, (${prefaceItems.join(', ')},))`);
 
     lines.push(`#v(${layout.isCompactHeight ? '8pt' : '12pt'})`);
     lines.push(`#line(length: 100%, stroke: 0.45pt + rule)`);
@@ -2013,7 +2089,7 @@ function emitFrontMatter(
       `  ),`,
       ...pf.inventoryRows.map(
         (r) =>
-          `  [#text(size: 8.3pt, fill: ink)[${escapeTypst(r.category)}]], [#text(font: serif-font, size: 8.5pt, weight: "bold", number-width: "tabular", fill: navy)[${r.count}]],`
+          `  [#text(size: 8.3pt, fill: ink)[${escapeTypst(r.category)}]], [#text(font: serif-font, size: 8.5pt, weight: "bold", number-width: "tabular", fill: navy)[${escapeTypst(r.count.toLocaleString('en-US'))}]],`
       ),
       `)`,
     ].join('\n');
@@ -2046,7 +2122,11 @@ function emitFrontMatter(
     lines.push(`#metadata(none) <kinloom-drop-page>`);
     lines.push(`#metadata(none) <sec-overview>`);
     lines.push(`#set-sec("Family Overview")`);
-    lines.push(`#section-header([${escapeTypst(ov.heading)}], subtitle-txt: [${escapeTypst(ov.subtitle)}])`);
+    const ovSubtitle =
+      volume.totalVolumes > 1 && volume.timelineSvgByTrim?.[layout.preset]
+        ? `${volume.yearSpan} · ${volume.personCount.toLocaleString('en-US')} ${volume.personCount === 1 ? 'documented life' : 'documented lives'} in this volume (${ir.stats.includedPeople.toLocaleString('en-US')} across ${pluralize(volume.totalVolumes, 'volume')})`
+        : ov.subtitle;
+    lines.push(`#section-header([${escapeTypst(ov.heading)}], subtitle-txt: [${escapeTypst(ovSubtitle)}])`);
     if (timelineSvg.length > 0) {
       lines.push(
         `#block(width: 100%, above: 2pt, below: 6pt)[#image(${encodeSvgBytesExpr(timelineSvg)}, format: "svg", width: 100%)]`
@@ -2111,7 +2191,13 @@ function emitFrontMatter(
         180,
         Math.floor((layout.pageHeightIn - layout.topMarginIn - layout.bottomMarginIn) * 72 - 60)
       );
-      const resolvedSvg = resolvePedigreeSvgTokens(plate.svg, activeChartFolios, options.resolvedPersonPages);
+      const currentPlateFolio = plate.chartCodes.map((c) => activeChartFolios[c]).find(Boolean);
+      const resolvedSvg = resolvePedigreeSvgTokens(
+        plate.svg,
+        activeChartFolios,
+        options.resolvedPersonPages,
+        currentPlateFolio
+      );
       lines.push(
         `#block(width: 100%, above: 2pt)[#kin-fit-svg(${encodeSvgBytesExpr(resolvedSvg)}, ${maxPedSvgHeightPt}pt)]`
       );
@@ -2139,7 +2225,7 @@ function emitQuickFinderSpread(
       const pageCell =
         entry.volumeNumber === currentVolumeNumber && !entry.registerNumber.startsWith('under ')
           ? `kin-person-ref("${safeLabelId('pstart', entry.personId)}")`
-          : `text(size: 7.4pt, style: "italic", fill: muted)[Vol. ${formatVolumeRoman(entry.volumeNumber)}]`;
+          : `text(size: 7.8pt, fill: muted)[—]`;
       const lifeText = entry.lifespan ? ` (${entry.lifespan})` : '';
       return (
         `  [#text(size: 8.4pt, weight: "semibold", fill: ink)[${escapeTypst(entry.displayName)}]` +
@@ -2150,28 +2236,45 @@ function emitQuickFinderSpread(
       );
     });
 
+    const rowInsetY = layout.isCompactHeight ? '2.6pt' : '3.2pt';
+    const formatAtomicQfPair = (pairRows: readonly string[]): string =>
+      [
+        `  table.cell(colspan: 4, inset: 0pt, stroke: none)[#box(width: 100%)[`,
+        `    #grid(`,
+        `      columns: (1.5fr, 1.05fr, auto, auto),`,
+        `      inset: (x: 3pt, y: ${rowInsetY}),`,
+        `      align: (left + horizon, left + horizon, right + horizon, right + horizon),`,
+        `      stroke: (_, y) => (top: none, bottom: 0.4pt + rule-soft),`,
+        ...pairRows.map((r) => `    ${r}`),
+        `    )`,
+        `  ]],`,
+      ].join('\n');
+
+    const bodyRows =
+      rows.length >= 4
+        ? [formatAtomicQfPair(rows.slice(0, 2)), ...rows.slice(2, -2), formatAtomicQfPair(rows.slice(-2))]
+        : rows;
+
     return [
-      `#rail-label("${escapeTypstString(group.heading)}", above: 7pt, below: 3pt)`,
+      `#block(sticky: true, above: 6pt, below: 2pt, width: 100%)[#rail-label("${escapeTypstString(group.heading)}", above: 0pt, below: 0pt)]`,
       `#table(`,
       `  columns: (1.5fr, 1.05fr, auto, auto),`,
-      `  inset: (x: 3pt, y: ${layout.isCompactHeight ? '3.0pt' : '3.8pt'}),`,
+      `  inset: (x: 3pt, y: ${rowInsetY}),`,
       `  align: (left + horizon, left + horizon, right + horizon, right + horizon),`,
       `  stroke: (_, y) => (top: none, bottom: 0.4pt + rule-soft),`,
       `  table.header(`,
+      `    repeat: true,`,
       `    text(size: 6.4pt, tracking: 0.12em, fill: muted)[RELATIVE],`,
       `    text(size: 6.4pt, tracking: 0.12em, fill: muted)[RELATION],`,
       `    text(size: 6.4pt, tracking: 0.12em, fill: muted)[VOL. & REGISTER],`,
       `    text(size: 6.4pt, tracking: 0.12em, fill: muted)[FOLIO],`,
       `  ),`,
-      ...rows,
+      ...bodyRows,
       `)`,
     ].join('\n');
   };
 
-  const page1Groups = quickFinder.groups.slice(0, 2);
-  const page2Groups = quickFinder.groups.slice(2);
-
-  // Page 1 (Recto): Focal Couple & Parents
+  // Continuous 2-page flow (Recto -> Verso) with no artificial hard break after Parents/Focal Couple
   out.push(`#recto-break()`);
   out.push(`#metadata(none) <kinloom-drop-page>`);
   out.push(`#metadata(none) <sec-quick-finder>`);
@@ -2179,53 +2282,45 @@ function emitQuickFinderSpread(
     `#metadata((kind: "page-section", section: "quick-finder", id: "sec-quick-finder")) <kinloom-layout-probe>`
   );
   out.push(`#set-sec("Modern Family Quick Finder")`);
+  out.push(`#cont-banner-state.update((kind: "section", title: "Modern Family Quick Finder", meta: ""))`);
   out.push(
     `#section-header([${escapeTypst(quickFinder.heading)}], subtitle-txt: [${escapeTypst(quickFinder.subtitle)}], outlined: true)`
   );
   out.push(
-    `#par(first-line-indent: 0pt, justify: false, leading: 0.46em)[#text(size: 8.6pt, fill: ink)[Use this directory to jump straight to immediate family members across the set. Every entry carries a permanent #strong[Volume + Register Number] that remains frozen across future continuation volumes.]]`
+    `#par(first-line-indent: 0pt, justify: false, leading: 0.44em)[#text(size: 8.5pt, fill: ink)[Use this directory to jump straight to immediate family members across the set. Every entry carries a permanent #strong[Volume + Register Number] that remains frozen across future continuation volumes.]]`
   );
-  out.push(`#v(4pt)`);
-  for (const grp of page1Groups) {
+  out.push(`#v(3pt)`);
+  for (const grp of quickFinder.groups) {
     out.push(renderGroupTable(grp));
   }
-
-  // Page 2 (Verso): Children, Grandchildren & Register Numbering Key
-  out.push(`#pagebreak()`);
-  out.push(
-    `#metadata((kind: "page-section", section: "quick-finder", id: "sec-quick-finder-p2")) <kinloom-layout-probe>`
-  );
-  out.push(`#set-sec("Modern Family Quick Finder")`);
-  out.push(
-    `#section-header([${escapeTypst(quickFinder.heading)}], subtitle-txt: [Descendants and NGSQ Modified Register reading guide], continued: true, outlined: false)`
-  );
-  for (const grp of page2Groups) {
-    out.push(renderGroupTable(grp));
-  }
-  out.push(`#v(10pt)`);
-  out.push(`#block(width: 100%, fill: mat, stroke: (left: 1.8pt + gold), inset: (x: 10pt, y: 8pt))[`);
+  out.push(`#v(8pt)`);
+  out.push(`#box(width: 100%, fill: mat, stroke: (left: 1.8pt + gold), inset: (x: 10pt, y: 7pt))[`);
   out.push(
     `  #text(size: 7.2pt, weight: "semibold", tracking: 0.14em, fill: kicker)[HOW TO READ NGSQ REGISTER NUMBERS]`
   );
   out.push(`  #v(4pt)`);
-  out.push(`  #grid(columns: (auto, 1fr), column-gutter: 10pt, row-gutter: 4pt, align: left + top,`);
+  out.push(`  #grid(columns: (auto, 1fr), column-gutter: 10pt, row-gutter: 3.5pt, align: left + top,`);
   out.push(
-    `    text(size: 8.0pt, weight: "bold", fill: navy)[${escapeTypst('#1, #2, #3')}], text(size: 8.0pt, fill: ink)[Sequential descendant register numbers advancing generation by generation.],`
+    `    text(size: 7.9pt, weight: "bold", fill: navy)[${escapeTypst('#1, #2, #3')}], text(size: 7.9pt, fill: ink)[Sequential descendant register numbers advancing generation by generation.],`
   );
   out.push(
-    `    text(size: 8.0pt, weight: "bold", fill: navy)[${escapeTypst('#1a, #5a')}], text(size: 8.0pt, fill: ink)[Spouse or partner placed immediately adjacent to their married partner.],`
+    `    text(size: 7.9pt, weight: "bold", fill: navy)[${escapeTypst('#1a, #5a')}], text(size: 7.9pt, fill: ink)[Spouse or partner placed immediately adjacent to their married partner.],`
   );
   out.push(
-    `    text(size: 8.0pt, weight: "bold", fill: navy)[${escapeTypst('#A-1, #B-1')}], text(size: 8.0pt, fill: ink)[Converging ancestral branch tracks running oldest to youngest toward the focal couple.],`
+    `    text(size: 7.9pt, weight: "bold", fill: navy)[${escapeTypst('#A-1, #B-1')}], text(size: 7.9pt, fill: ink)[Converging ancestral branch tracks running oldest to youngest toward the focal couple.],`
   );
   out.push(
-    `    text(size: 8.0pt, weight: "bold", fill: navy)[${escapeTypst('#45.1 / #A1')}], text(size: 8.0pt, fill: ink)[Added sibling addendum (.1) or newly documented pre-progenitor generation (A, B, C).],`
+    `    text(size: 7.9pt, weight: "bold", fill: navy)[${escapeTypst('#45.1 / #A1')}], text(size: 7.9pt, fill: ink)[Added sibling addendum (.1) or newly documented pre-progenitor generation (A, B, C).],`
   );
   out.push(
-    `    text(size: 8.0pt, weight: "bold", fill: navy)[${escapeTypst('#U-1')}], text(size: 8.0pt, fill: ink)[Unplaced records appendix awaiting documentary linkage to a numbered branch.],`
+    `    text(size: 7.9pt, weight: "bold", fill: navy)[${escapeTypst('#U-1')}], text(size: 7.9pt, fill: ink)[Unplaced records appendix awaiting documentary linkage to a numbered branch.],`
   );
   out.push(`  )`);
   out.push(`]`);
+  out.push(`#cont-banner-state.update(none)`);
+  out.push(
+    `#metadata((kind: "page-section", section: "quick-finder-end", id: "sec-quick-finder-end")) <kinloom-layout-probe>`
+  );
 
   return out.join('\n');
 }
@@ -2396,9 +2491,11 @@ function emitEventsTableTypst(
       `    ]],`,
     ].join('\n');
 
+  const isCompactContEvents = isContinuationFullWidth && events.length <= 4;
+  const rowInsetY = isCompactContEvents ? '2.6pt' : '3.3pt';
   const rows: string[] = [];
   rows.push(
-    `#block(above: ${isContinuationFullWidth ? '10pt' : '8pt'}, below: 4pt, width: 100%)[${keepTableIntact ? '#box(width: 100%)[' : ''}`
+    `#block(above: ${isCompactContEvents ? '7pt' : isContinuationFullWidth ? '10pt' : '8pt'}, below: 4pt, width: 100%)[${keepTableIntact ? '#box(width: 100%)[' : ''}`
   );
   if (!isContinuationFullWidth) {
     rows.push(`  #rail-label("${escapeTypstString(headingLabel)}")`);
@@ -2406,7 +2503,7 @@ function emitEventsTableTypst(
   rows.push(`  #table(`);
   rows.push(`    columns: (${dateColW}, 1fr, ${pillColW}),`);
   rows.push(`    column-gutter: 6pt,`);
-  rows.push(`    inset: (x: 0pt, y: 3.3pt),`);
+  rows.push(`    inset: (x: 0pt, y: ${rowInsetY}),`);
   rows.push(`    align: (left + top, left + top, right + top),`);
   rows.push(`    stroke: (_, y) => (top: none, bottom: 0.4pt + rule-soft),`);
   if (isContinuationFullWidth) {
@@ -4128,16 +4225,18 @@ function emitPersonDossier(
     if (continuationBlocks.length > 0 || finalContExhibits.length > 0) {
       const isSingleFullWidthExhibitOnly = continuationBlocks.length === 0 && finalContExhibits.length === 1;
       const effectiveContCols = isSingleFullWidthExhibitOnly ? 1 : layout.continuationCols;
-      const floatContExhibits = continuationBlocks.length > 0 && finalContExhibits.length > 0;
+      const hasInlineContExhibits = continuationBlocks.length > 0 && finalContExhibits.length > 0;
       parts.push(
         `#metadata((kind: "dossier-cont-prose-start", id: "${escapeTypstString(dossier.id)}", cols: ${effectiveContCols})) <kinloom-layout-probe>`
       );
 
-      const streamItems: Array<{
+      interface ContStreamItem {
         readonly markup: string;
+        readonly floatMarkup?: string | undefined;
         readonly isSticky: boolean;
         readonly isFloat: boolean;
-      }> = [];
+      }
+      const streamItems: ContStreamItem[] = [];
 
       if (continuationBlocks.length === 0) {
         const singleExVariant = finalContExhibits.length === 1 ? 'main' : 'continuation';
@@ -4173,17 +4272,26 @@ function emitPersonDossier(
           const attached = exhibitsByRelIdx.get(relIdx);
           if (attached) {
             for (const item of attached) {
+              const resolvedEx = resolveEmittedExhibit(item.ex);
               streamItems.push({
                 markup: emitInlineExhibitCardTypst(
-                  resolveEmittedExhibit(item.ex),
+                  resolvedEx,
                   item.rel,
                   'continuation',
                   layout,
-                  floatContExhibits,
+                  false,
+                  imageDimensionsByFile
+                ),
+                floatMarkup: emitInlineExhibitCardTypst(
+                  resolvedEx,
+                  item.rel,
+                  'continuation',
+                  layout,
+                  true,
                   imageDimensionsByFile
                 ),
                 isSticky: false,
-                isFloat: floatContExhibits,
+                isFloat: true,
               });
               prevPara = false;
             }
@@ -4196,29 +4304,34 @@ function emitPersonDossier(
       } else if (layout.continuationCols === 2) {
         const dossierIdEsc = escapeTypstString(dossier.id);
         const tailEndProbe = `#metadata((kind: "cont-prose-tail-end", id: "${dossierIdEsc}")) <kinloom-layout-probe>`;
-        const probedItems = streamItems.map((it, idx) => {
-          const itemProbe = `#metadata((kind: "cont-item", id: "${dossierIdEsc}", idx: ${idx}, sticky: ${it.isSticky ? 'true' : 'false'}, isFloat: ${it.isFloat ? 'true' : 'false'})) <kinloom-layout-probe>`;
+        const wrapWithProbes = (it: ContStreamItem, idx: number, useFloat: boolean): string => {
+          const isFloatFlag = useFloat && it.isFloat;
+          const itemProbe = `#metadata((kind: "cont-item", id: "${dossierIdEsc}", idx: ${idx}, sticky: ${it.isSticky ? 'true' : 'false'}, isFloat: ${isFloatFlag ? 'true' : 'false'})) <kinloom-layout-probe>`;
+          const body = useFloat && it.floatMarkup ? it.floatMarkup : it.markup;
           const isLast = idx === streamItems.length - 1;
-          return {
-            ...it,
-            markup: isLast ? `${itemProbe}\n${it.markup}\n${tailEndProbe}` : `${itemProbe}\n${it.markup}`,
-          };
-        });
+          return isLast ? `${itemProbe}\n${body}\n${tailEndProbe}` : `${itemProbe}\n${body}`;
+        };
         const hasValidColBreak =
           contColBreakIndex !== undefined &&
           Number.isInteger(contColBreakIndex) &&
           contColBreakIndex > 0 &&
-          contColBreakIndex < probedItems.length;
-        if (floatContExhibits || hasValidColBreak) {
-          const bodyLines = probedItems.map((it, idx) =>
-            hasValidColBreak && idx === contColBreakIndex ? `#colbreak()\n${it.markup}` : it.markup
-          );
+          contColBreakIndex < streamItems.length;
+        if (hasValidColBreak) {
+          const bodyLines = streamItems.map((it, idx) => {
+            const wrapped = wrapWithProbes(it, idx, idx < contColBreakIndex);
+            return idx === contColBreakIndex ? `#colbreak()\n${wrapped}` : wrapped;
+          });
           parts.push(`#columns(2, gutter: 0.32in)[\n${bodyLines.join('\n')}\n]`);
         } else {
-          const itemsTuple = probedItems.map((it) => `[\n${it.markup}\n]`).join(', ');
-          const stickyTuple = probedItems.map((it) => (it.isSticky ? 'true' : 'false')).join(', ');
+          const itemsTuple = streamItems
+            .map((it, idx) => `[\n${wrapWithProbes(it, idx, false)}\n]`)
+            .join(', ');
+          const stickyTuple = streamItems.map((it) => (it.isSticky ? 'true' : 'false')).join(', ');
+          const multiPageArg = hasInlineContExhibits
+            ? `, multi-page-body: [\n${streamItems.map((it, idx) => wrapWithProbes(it, idx, true)).join('\n')}\n]`
+            : '';
           parts.push(
-            `#kin-flow-cols(2, gutter: 0.32in, (${itemsTuple},), keep-with-next-flags: (${stickyTuple},))`
+            `#kin-flow-cols(2, gutter: 0.32in, (${itemsTuple},), keep-with-next-flags: (${stickyTuple},)${multiPageArg})`
           );
         }
       } else {
@@ -4316,75 +4429,94 @@ function emitChapter(
   );
   parts.push(`#set-sec("${escapeTypstString(chapter.title)}")`);
 
+  const totalChapterPeople = chapter.people.length;
   const openerTopSink = layout.isCompactHeight
-    ? '0.42in'
-    : layout.isTallPortrait && chapter.people.length <= 12
-      ? '1.62in'
-      : '1.08in';
+    ? totalChapterPeople > 27
+      ? '0.26in'
+      : '0.42in'
+    : totalChapterPeople > 36
+      ? '0.42in'
+      : layout.isTallPortrait && totalChapterPeople <= 12
+        ? '1.62in'
+        : '1.08in';
   const chapterTitlePt = layout.isNarrowPortrait ? '20pt' : layout.isCompactHeight ? '22.5pt' : '26.5pt';
   parts.push(`#pad(top: ${openerTopSink})[`);
   parts.push(`  #align(center)[`);
   parts.push(`    #text(size: 8.2pt, tracking: 0.22em, fill: kicker)[CHAPTER ${escapeTypst(roman)}]`);
-  parts.push(`    #v(7pt)`);
+  parts.push(`    #v(${totalChapterPeople > 36 ? '5pt' : '7pt'})`);
   // Wrap `#heading` inside `#block(width: 84%)` (never `#par[...]`) for balanced multi-line chapter titles.
   parts.push(
     `    #block(width: 84%)[#heading(level: 1, outlined: true)[#text(size: ${chapterTitlePt}, fill: navy)[${bindTrailingParentheticalMarkup(escapeTypst(chapter.title))}]]]`
   );
-  parts.push(`    #v(9pt)`);
+  parts.push(`    #v(${totalChapterPeople > 36 ? '6pt' : '9pt'})`);
   parts.push(`    #orn-diamond-rule()`);
-  parts.push(`    #v(7pt)`);
+  parts.push(`    #v(${totalChapterPeople > 36 ? '5pt' : '7pt'})`);
   parts.push(
     `    #par(justify: false, leading: 0.48em)[#text(size: ${layout.isNarrowPortrait ? '9.8pt' : '10.8pt'}, style: "italic", fill: muted, hyphenate: false)[${escapeTypst(subtitle)}]]`
   );
   parts.push(`  ]`);
-  parts.push(`  #v(${layout.isCompactHeight ? '14pt' : '24pt'})`);
+  parts.push(`  #v(${layout.isCompactHeight ? '10pt' : totalChapterPeople > 36 ? '14pt' : '24pt'})`);
   parts.push(`  #line(length: 100%, stroke: 0.6pt + rule)`);
   parts.push(`  #v(5pt)`);
   parts.push(
-    `  #text(size: 7.1pt, tracking: 0.14em, fill: kicker)[BIOGRAPHICAL DOSSIERS IN THIS CHAPTER (${escapeTypst(pluralize(chapter.people.length, 'INDIVIDUAL').toUpperCase())})]`
+    `  #text(size: 7.1pt, tracking: 0.14em, fill: kicker)[BIOGRAPHICAL DOSSIERS IN THIS CHAPTER (${escapeTypst(pluralize(totalChapterPeople, 'INDIVIDUAL').toUpperCase())})]`
   );
   parts.push(`  #v(6pt)`);
 
-  const maxRosterShown = layout.isTallPortrait ? 45 : 27;
-  const shownPeople = chapter.people.slice(0, maxRosterShown);
-  const remCount = chapter.people.length - shownPeople.length;
+  // Show ALL chapter dossiers dynamically across the directory grid (no arbitrary 45-dossier cap)
+  const shownPeople = chapter.people;
   const numCols = Math.min(layout.rosterCols, Math.max(1, shownPeople.length));
   const rCols = Array.from({ length: numCols }, () => '1fr').join(', ');
+  const isDenseRoster = shownPeople.length > 60;
+  const isMediumRoster = shownPeople.length > 36;
+  const namePt = isDenseRoster ? '7.0pt' : isMediumRoster ? '7.4pt' : '8.0pt';
+  const lifePt = isDenseRoster ? '6.4pt' : isMediumRoster ? '6.8pt' : '7.3pt';
+  const folioPt = isDenseRoster ? '7.0pt' : isMediumRoster ? '7.4pt' : '7.9pt';
+  const rowBelowPt = isDenseRoster
+    ? '2.3pt'
+    : isMediumRoster
+      ? '3.1pt'
+      : layout.isCompactHeight && shownPeople.length > 18
+        ? '4.0pt'
+        : '5.3pt';
+  const colGutterPt = numCols >= 3 && isMediumRoster ? '11pt' : '16pt';
+  const maxSinglePagePerCol = layout.isCompactHeight ? 24 : 40;
 
   if (shownPeople.length > 0) {
-    // Column-major chronological ordering so readers scan top-to-bottom down col 1, then col 2, then col 3
+    const formatRosterRow = (p: BookIrPersonDossier): string => {
+      const pLbl = safeLabelId('pstart', p.id);
+      const shortLife = p.lifespan.replace('Dates unknown', 'n.d.');
+      const rosterPrefix = p.registerNumber ? `#${p.registerNumber} ` : '';
+      return (
+        `      #block(above: 0pt, below: ${rowBelowPt}, width: 100%)[#context {` +
+        ` set par(justify: false, leading: 0.38em, first-line-indent: 0pt, hanging-indent: 10pt);` +
+        ` set text(hyphenate: false);` +
+        ` let m = query(label("${pLbl}"));` +
+        ` let pg = if m.len() > 0 { str(counter(page).at(m.first().location()).first()) } else { "" };` +
+        ` let row = grid(columns: (1fr, auto), column-gutter: 4pt, align: (left + bottom, right + bottom),` +
+        `   box(width: 100%)[#text(size: ${namePt}, fill: ink)[${escapeTypst(rosterPrefix + p.displayName)}] #box[#text(size: ${lifePt}, style: "italic", fill: muted)[(${escapeTypst(shortLife)})]]#h(5pt, weak: true)#box(width: 1fr, align(right, repeat(text(size: ${lifePt}, fill: rule)[#h(1.6pt).])))],` +
+        `   text(font: serif-font, size: ${folioPt}, weight: "semibold", number-width: "tabular", fill: navy)[#pg],` +
+        ` );` +
+        ` if m.len() > 0 { link(m.first().location())[#row] } else { row }` +
+        ` }]`
+      );
+    };
+
     const perCol = Math.ceil(shownPeople.length / numCols);
-    parts.push(`  #grid(columns: (${rCols}), column-gutter: 16pt, align: left + top,`);
-    for (let c = 0; c < numCols; c += 1) {
-      const colSlice = shownPeople.slice(c * perCol, (c + 1) * perCol);
-      const rowBelowPt = layout.isCompactHeight && shownPeople.length > 18 ? '4.2pt' : '5.3pt';
-      const colRows = colSlice.map((p) => {
-        const pLbl = safeLabelId('pstart', p.id);
-        const shortLife = p.lifespan.replace('Dates unknown', 'n.d.');
-        const rosterPrefix = p.registerNumber ? `#${p.registerNumber} ` : '';
-        return (
-          `      #block(above: 0pt, below: ${rowBelowPt}, width: 100%)[#context {` +
-          ` set par(justify: false, leading: 0.40em, first-line-indent: 0pt);` +
-          ` set text(hyphenate: false);` +
-          ` let m = query(label("${pLbl}"));` +
-          ` let pg = if m.len() > 0 { str(counter(page).at(m.first().location()).first()) } else { "" };` +
-          ` let row = grid(columns: (1fr, auto), column-gutter: 4pt, align: (left + bottom, right + bottom),` +
-          `   box(width: 100%)[#text(size: 8.0pt, fill: ink)[${escapeTypst(rosterPrefix + p.displayName)}] #box[#text(size: 7.3pt, style: "italic", fill: muted)[(${escapeTypst(shortLife)})]]#h(6pt, weak: true)#box(width: 1fr, align(right, repeat(text(size: 7.4pt, fill: rule)[#h(1.8pt).])))],` +
-          `   text(font: serif-font, size: 7.9pt, weight: "semibold", number-width: "tabular", fill: navy)[#pg],` +
-          ` );` +
-          ` if m.len() > 0 { link(m.first().location())[#row] } else { row }` +
-          ` }]`
-        );
-      });
-      parts.push(`    [\n${colRows.join('\n')}\n    ],`);
+    if (perCol <= maxSinglePagePerCol) {
+      // Column-major chronological ordering so readers scan top-to-bottom down col 1, then col 2, then col 3
+      parts.push(`  #grid(columns: (${rCols}), column-gutter: ${colGutterPt}, align: left + top,`);
+      for (let c = 0; c < numCols; c += 1) {
+        const colSlice = shownPeople.slice(c * perCol, (c + 1) * perCol);
+        parts.push(`    [\n${colSlice.map(formatRosterRow).join('\n')}\n    ],`);
+      }
+      parts.push(`  )`);
+    } else {
+      // Very large chapter: flow across columns naturally without truncation
+      parts.push(
+        `  #columns(${numCols}, gutter: ${colGutterPt})[\n${shownPeople.map(formatRosterRow).join('\n')}\n  ]`
+      );
     }
-    parts.push(`  )`);
-  }
-  if (remCount > 0) {
-    parts.push(`  #v(5pt)`);
-    parts.push(
-      `  #text(size: 7.6pt, style: "italic", fill: muted)[…and ${escapeTypst(pluralize(remCount, 'additional biographical dossier'))} in this chapter.]`
-    );
   }
   parts.push(`]`);
 
@@ -4987,6 +5119,18 @@ function emitBackMatter(
       `#section-header([Surname & Place Index], subtitle-txt: [${escapeTypst(idxSubParts.join(' · '))}])`
     );
 
+    if (!isFinalVolume && volume.totalVolumes > 1 && ir.endnotes.length > 0) {
+      const finalVolRoman = formatVolumeRoman(volume.totalVolumes);
+      parts.push(`#metadata(none) <sec-endnotes-ref>`);
+      parts.push(
+        `#block(above: 0pt, below: 10pt, width: 100%)[#box(width: 100%, fill: mat, stroke: (left: 1.8pt + gold), inset: (x: 9pt, y: 6.5pt))[` +
+          `#text(size: 6.9pt, weight: "semibold", tracking: 0.14em, fill: kicker)[ENDNOTES REFERENCE · VOLUME ${escapeTypst(finalVolRoman)}]` +
+          `#v(2.5pt)` +
+          `#par(first-line-indent: 0pt, justify: false, leading: 0.42em)[#text(size: 8.0pt, fill: ink)[Numbered superscript citations throughout this volume refer to the unified #strong[${escapeTypst(ir.endnotes.length.toLocaleString('en-US'))}-entry Source Citations & Provenance Endnotes] section at the back of Volume\u00A0${escapeTypst(finalVolRoman)}.]]` +
+          `]]`
+      );
+    }
+
     const emitGroupSubbanner = (lbl: string, topGap: string): void => {
       if (topGap !== '0pt') parts.push(`#v(${topGap})`);
       parts.push(
@@ -4998,29 +5142,31 @@ function emitBackMatter(
 
     if (personIdxItems.length > 0) {
       emitGroupSubbanner('Index of Personal Names', '0pt');
-      if (personIdxItems.length > 24 && layout.indexCols > 1) {
-        parts.push(
-          `#columns(${layout.indexCols}, gutter: 0.26in)[\n${personIdxItems.map((x) => x.markup).join('\n')}\n]`
-        );
-      } else {
-        parts.push(
-          `#kin-flow-cols(${layout.indexCols}, gutter: 0.26in, (${personIdxItems.map((x) => `[\n${x.markup}\n]`).join(', ')},), keep-with-next-flags: (${personIdxItems.map((x) => (x.isStickyHeader ? 'true' : 'false')).join(', ')},))`
-        );
-      }
+      parts.push(
+        `#kin-balanced-tail-cols(${layout.indexCols}, gutter: 0.26in, "person", (${personIdxItems.map((x) => `[\n${x.markup}\n]`).join(', ')},), keep-with-next-flags: (${personIdxItems.map((x) => (x.isStickyHeader ? 'true' : 'false')).join(', ')},))`
+      );
     }
     if (placeIdxItems.length > 0) {
       emitGroupSubbanner('Index of Historic Places', personIdxItems.length > 0 ? '12pt' : '0pt');
-      if (placeIdxItems.length > 24 && layout.indexCols > 1) {
-        parts.push(
-          `#columns(${layout.indexCols}, gutter: 0.26in)[\n${placeIdxItems.map((x) => x.markup).join('\n')}\n]`
-        );
-      } else {
-        parts.push(
-          `#kin-flow-cols(${layout.indexCols}, gutter: 0.26in, (${placeIdxItems.map((x) => `[\n${x.markup}\n]`).join(', ')},), keep-with-next-flags: (${placeIdxItems.map((x) => (x.isStickyHeader ? 'true' : 'false')).join(', ')},))`
-        );
-      }
+      parts.push(
+        `#kin-balanced-tail-cols(${layout.indexCols}, gutter: 0.26in, "place", (${placeIdxItems.map((x) => `[\n${x.markup}\n]`).join(', ')},), keep-with-next-flags: (${placeIdxItems.map((x) => (x.isStickyHeader ? 'true' : 'false')).join(', ')},))`
+      );
     }
     parts.push(`#cont-banner-state.update(none)`);
+  } else if (!isFinalVolume && volume.totalVolumes > 1 && ir.endnotes.length > 0) {
+    const finalVolRoman = formatVolumeRoman(volume.totalVolumes);
+    parts.push(emitSectionPageStart());
+    parts.push(`#metadata(none) <kinloom-drop-page>`);
+    parts.push(`#metadata(none) <sec-endnotes-ref>`);
+    parts.push(`#set-sec("Source Endnotes")`);
+    parts.push(
+      `#section-header([Source Citations & Provenance Endnotes], subtitle-txt: [Published in Volume ${escapeTypst(finalVolRoman)}])`
+    );
+    parts.push(
+      `#box(width: 100%, fill: mat, stroke: (left: 1.8pt + gold), inset: (x: 10pt, y: 8pt))[` +
+        `#par(first-line-indent: 0pt, justify: false, leading: 0.44em)[#text(size: 8.6pt, fill: ink)[Numbered superscript citations throughout this volume refer to the unified #strong[${escapeTypst(ir.endnotes.length.toLocaleString('en-US'))}-entry Source Citations & Provenance Endnotes] section at the back of Volume\u00A0${escapeTypst(finalVolRoman)}.]]` +
+        `]`
+    );
   }
 
   // 6. Archival Colophon (blind folio, suppressed running head)

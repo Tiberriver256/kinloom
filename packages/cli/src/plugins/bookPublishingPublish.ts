@@ -133,6 +133,73 @@ function mimeForExtension(ext: string): string {
   }
 }
 
+export const PRINT_DPI_MAX_EDGE_PX = 1400;
+export const PRINT_DPI_JPEG_QUALITY = 84;
+export const PRINT_DPI_PNG_COMPRESSION = 8;
+
+type SharpModuleFn = typeof import('sharp')['default'];
+
+let cachedSharpFn: SharpModuleFn | null | undefined;
+
+async function loadDefaultSharp(): Promise<SharpModuleFn | null> {
+  if (cachedSharpFn !== undefined) return cachedSharpFn;
+  try {
+    const mod = await import('sharp');
+    cachedSharpFn = mod.default;
+    return cachedSharpFn;
+  } catch {
+    cachedSharpFn = null;
+    return null;
+  }
+}
+
+/**
+ * Downscales large raster images to print-DPI dimensions (<= 1400px longest side, auto-EXIF
+ * oriented, JPEG quality 84 / PNG compression 8) before staging into the Typst workdir.
+ * Falls back cleanly to original bytes when sharp is unavailable or the image is SVG/tiny.
+ */
+export async function stageOptimizedPrintMediaBytes(
+  rawBytes: Uint8Array,
+  ext: string,
+  sharpLoader: () => Promise<SharpModuleFn | null> = loadDefaultSharp
+): Promise<{ readonly bytes: Uint8Array; readonly downscaled: boolean }> {
+  const normExt = ext.toLowerCase();
+  if (!['.jpg', '.jpeg', '.png', '.webp'].includes(normExt)) {
+    return { bytes: rawBytes, downscaled: false };
+  }
+  try {
+    const sharpFn = await sharpLoader();
+    if (!sharpFn) {
+      return { bytes: rawBytes, downscaled: false };
+    }
+    const inputBuf = Buffer.from(rawBytes.buffer, rawBytes.byteOffset, rawBytes.byteLength);
+    const meta = await sharpFn(inputBuf, { limitInputPixels: false }).metadata();
+    const w = meta.width ?? 0;
+    const h = meta.height ?? 0;
+    const needsRotate = (meta.orientation ?? 1) > 1;
+    if (w > 0 && h > 0 && w <= PRINT_DPI_MAX_EDGE_PX && h <= PRINT_DPI_MAX_EDGE_PX && !needsRotate) {
+      return { bytes: rawBytes, downscaled: false };
+    }
+    let pipeline = sharpFn(inputBuf, { limitInputPixels: false }).rotate().resize({
+      width: PRINT_DPI_MAX_EDGE_PX,
+      height: PRINT_DPI_MAX_EDGE_PX,
+      fit: 'inside',
+      withoutEnlargement: true,
+    });
+    if (normExt === '.png') {
+      pipeline = pipeline.png({ compressionLevel: PRINT_DPI_PNG_COMPRESSION });
+    } else if (normExt === '.webp') {
+      pipeline = pipeline.webp({ quality: PRINT_DPI_JPEG_QUALITY });
+    } else {
+      pipeline = pipeline.jpeg({ quality: PRINT_DPI_JPEG_QUALITY });
+    }
+    const outBuf = await pipeline.toBuffer();
+    return { bytes: new Uint8Array(outBuf), downscaled: true };
+  } catch {
+    return { bytes: rawBytes, downscaled: false };
+  }
+}
+
 export interface RunBookPublishOptions {
   readonly env?: Readonly<Record<string, string | undefined>> | undefined;
   readonly nowIso?: (() => string) | undefined;
@@ -407,7 +474,9 @@ export async function runBookPublishSubcommand(
         if (mediaRes.ok) {
           const dest = path.join(mediaRootDir, safeRel);
           await mkdir(path.dirname(dest), { recursive: true });
-          await writeFile(dest, new Uint8Array(await mediaRes.arrayBuffer()));
+          const rawBytes = new Uint8Array(await mediaRes.arrayBuffer());
+          const staged = await stageOptimizedPrintMediaBytes(rawBytes, ext);
+          await writeFile(dest, staged.bytes);
         }
       } catch {
         // Degrade gracefully when individual remote media files cannot be fetched.
@@ -422,8 +491,22 @@ export async function runBookPublishSubcommand(
         ? path.join(localRepoDir, 'media')
         : null;
     if (candidateMedia && path.resolve(candidateMedia) !== path.resolve(path.join(outDir, 'media'))) {
-      const { cp } = await import('node:fs/promises');
-      await cp(candidateMedia, path.join(outDir, 'media'), { recursive: true });
+      const stagedRels = new Set<string>();
+      for (const item of bundle.media ?? []) {
+        const fileRef = item.file?.trim();
+        if (!fileRef?.startsWith('/')) continue;
+        const safeRel = fileRef.replace(/^\/+/, '');
+        if (safeRel.includes('..') || stagedRels.has(safeRel)) continue;
+        const subRel = safeRel.startsWith('media/') ? safeRel.slice('media/'.length) : safeRel;
+        const srcAbs = path.join(candidateMedia, subRel);
+        if (!existsSync(srcAbs)) continue;
+        const destAbs = path.join(outDir, safeRel);
+        await mkdir(path.dirname(destAbs), { recursive: true });
+        const rawBytes = new Uint8Array(await readFile(srcAbs));
+        const staged = await stageOptimizedPrintMediaBytes(rawBytes, path.extname(srcAbs));
+        await writeFile(destAbs, staged.bytes);
+        stagedRels.add(safeRel);
+      }
     }
   }
   const typstRootDir = outDir;

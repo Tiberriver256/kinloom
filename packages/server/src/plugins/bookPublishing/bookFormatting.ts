@@ -229,10 +229,10 @@ export function typographize(raw: string): string {
     .replace(/(\d{4})-(\d{2})\b/g, '$1–$2')
     .replace(/\b(pp?\.|fols?\.|ll\.)[ \t]*(\d+)-(\d+)\b/g, '$1\u00A0$2–$3')
     // Leading decade/year elision ('98 -> ’98) uses true apostrophe U+2019 rather than opening single quote
-    .replace(/(^|[\s([{\u2014\u2013])'(?=\d{2}s?\b)/g, '$1’')
-    .replace(/(^|[\s([{\u2014\u2013])"([^\s"])/g, '$1“$2')
+    .replace(/(^|[\s\u00A0([{\u2014\u2013\u201C\u2018])'(?=\d{2}s?\b)/g, '$1’')
+    .replace(/(^|[\s\u00A0([{\u2014\u2013\u2018])"([^\s"])/g, '$1“$2')
     .replaceAll('"', '”')
-    .replace(/(^|[\s([{\u2014\u2013])'([^\s'])/g, '$1‘$2')
+    .replace(/(^|[\s\u00A0([{\u2014\u2013\u201C])'([^\s'])/g, '$1‘$2')
     .replaceAll("'", '’')
     // Allow narrow columns to wrap after '/' in long unspaced slash-joined compounds (e.g. "Grand Rapids/Hudsonville")
     .replace(/[^\s]+\/[^\s]+/g, (token) => {
@@ -356,48 +356,82 @@ export function cleanPersonDisplayName(fullName: string): string {
 }
 
 /**
+ * Strips raw internal archive/API identifiers and staging notes from human-facing
+ * figure captions and provenance lines while cleaning up orphaned punctuation.
+ * Formal back-of-book Endnotes do not call this helper and preserve full archival URLs/ARKs.
+ */
+export function stripRawArchivalJargon(raw: string): string {
+  if (!raw) return '';
+  return raw
+    .replace(/\bFamilySearch\s+ark:\/[^\s,;)\]]+/gi, '')
+    .replace(/\bark:\/[^\s,;)\]]+/gi, '')
+    .replace(/\baineistoId(?:\s*[:=]\s*|\s+)\d+\b/gi, '')
+    .replace(/\bfileId(?:\s*[:=]\s*|\s+)\d+\b/gi, '')
+    .replace(/\bbyte-identical(?:\s+match)?[^.;)\]]*/gi, '')
+    .replace(/\bPIDs?(?:\s*[:=]\s*|\s+)[A-Z0-9-]+(?:\s*(?:,|and)\s*[A-Z0-9-]+)*/g, '')
+    .replace(/\bPIDs?\b/g, '')
+    .replace(/\bstaged as an unproven[^.]*\.?/gi, '')
+    .replace(/([([])\s*[,;:·–—-]+\s*/g, '$1')
+    .replace(/\s*[,;:·–—-]+\s*([)\]])/g, '$1')
+    .replace(/\s*\(\s*\)/g, '')
+    .replace(/\s*\[\s*\]/g, '')
+    .replace(/(?:,\s*){2,}/g, ', ')
+    .replace(/(?:;\s*){2,}/g, '; ')
+    .replace(/(?:·\s*){2,}/g, ' · ')
+    .replace(/\s+([,.;:])/g, '$1')
+    .replace(/\s{2,}/g, ' ')
+    .replace(/^[\s,;·:–—-]+/, '')
+    .replace(/[\s,;·:–—-]+$/, '')
+    .trim();
+}
+
+/**
  * Cleans web-scraper metadata tags (`via Wikimedia Commons`, `(Public Domain — PD-US)`)
  * and prevents duplicating a date that already appears in the caption.
  */
 export function cleanArchivalProvenance(raw?: string | null): string {
   if (!raw?.trim()) return '';
-  const stripped = raw
-    .replace(/[.;,|]?\s*\bSource:\s*https?:\/\/\S+/gi, '')
-    .replace(/\s*\|\s*https?:\/\/\S+/gi, '')
-    .replace(/\s*\(\s*https?:\/\/[^)\s]+\s*\)/gi, '')
-    .replace(/[,;]?\s*https?:\/\/[^\s;)]+;?/gi, '')
-    .replace(/\s*\|\?\S+/g, '')
-    .replace(/\s*\((?:src|med|per|evt|pla)_[a-z0-9_]+\)/gi, '')
-    .replace(/\.?\s*Companion to\s+(?:med|src)_[a-z0-9_]+\.?/gi, '')
-    .replace(/\s*\([0-9a-f]{32,64}\)/gi, '')
-    .replace(/\s*\(Public Domain[^)]*\)/gi, '')
-    .replace(/\s*(?:via|\/)\s*Wikimedia Commons/gi, '')
-    .replace(
-      /^(?:(?:early\s+|late\s+)?(?:(?:ca?\.|circa)\s*)?(?:\d{4}s?|nineteenth-century)\s+)?(?:u\.s\.\s+|illinois\s+|studio\s+)?(?:daguerreotype|ambrotype\/photograph|ambrotype|photograph|studio portrait|portrait)(?:,\s*|\s+via\s+)/i,
-      ''
-    )
-    .replace(/;?\s*all subjects confirmed deceased/gi, '')
-    .replace(/;\s*approved public[- ]obituary portrait[^;|.]*/gi, '')
-    .replace(/\s*\([^)]*\.(?:jpe?g|png|webp|tiff?|pdf)\)/gi, '')
-    .replace(/,?\s*image\s+\S+\.(?:jpe?g|png|webp|tiff?|pdf)/gi, '')
-    .replace(/,?\s*\S+\.(?:jpe?g|png|webp|tiff?|pdf)\b/gi, '')
-    .replace(/\*+([^*]+)\*+/g, '$1')
-    .replace(/\s*->\s*/g, ' — ')
-    .replace(/\s*[·|,;]+\s*$/g, '')
-    .replace(/\.+$/g, '')
-    .trim();
+  const stripped = stripRawArchivalJargon(
+    raw
+      .replace(/[.;,|]?\s*\bSource:\s*https?:\/\/\S+/gi, '')
+      .replace(/\s*\|\s*https?:\/\/\S+/gi, '')
+      .replace(/\s*\(\s*https?:\/\/[^)\s]+\s*\)/gi, '')
+      .replace(/[,;]?\s*https?:\/\/[^\s;)]+;?/gi, '')
+      .replace(/\s*\|\?\S+/g, '')
+      .replace(/\s*\((?:src|med|per|evt|pla)_[a-z0-9_]+\)/gi, '')
+      .replace(/\.?\s*Companion to\s+(?:med|src)_[a-z0-9_]+\.?/gi, '')
+      .replace(/\s*\([0-9a-f]{32,64}\)/gi, '')
+      .replace(/\s*\(Public Domain[^)]*\)/gi, '')
+      .replace(/\s*(?:via|\/)\s*Wikimedia Commons/gi, '')
+      .replace(
+        /^(?:(?:early\s+|late\s+)?(?:(?:ca?\.|circa)\s*)?(?:\d{4}s?|nineteenth-century)\s+)?(?:u\.s\.\s+|illinois\s+|studio\s+)?(?:daguerreotype|ambrotype\/photograph|ambrotype|photograph|studio portrait|portrait)(?:,\s*|\s+via\s+)/i,
+        ''
+      )
+      .replace(/;?\s*all subjects confirmed deceased/gi, '')
+      .replace(/;\s*approved public[- ]obituary portrait[^;|.]*/gi, '')
+      .replace(/\s*\([^)]*\.(?:jpe?g|png|webp|tiff?|pdf)\)/gi, '')
+      .replace(/,?\s*image\s+\S+\.(?:jpe?g|png|webp|tiff?|pdf)/gi, '')
+      .replace(/,?\s*\S+\.(?:jpe?g|png|webp|tiff?|pdf)\b/gi, '')
+      .replace(/\*+([^*]+)\*+/g, '$1')
+      .replace(/\s*->\s*/g, ' — ')
+      .replace(/\s*[·|,;]+\s*$/g, '')
+      .replace(/\.+$/g, '')
+      .trim()
+  );
   return softWrapLongArchivalTokens(typographize(stripped));
 }
 
 export function cleanArchivalCaptionText(caption: string): string {
   const cleaned = typographize(
-    caption
-      .replace(/;?\s*all subjects confirmed deceased/gi, '')
-      .replace(/,?\s*captioned\s+[‘'""][^’'""]+[’'""]/gi, '')
-      .replace(/\s*\(LCCN\s+[^)]+\)/gi, '')
-      .replace(/\([‘']([^’']+)[’']\)/g, '(“$1”)')
-      .replace(/\.+$/g, '')
-      .trim()
+    stripRawArchivalJargon(
+      caption
+        .replace(/;?\s*all subjects confirmed deceased/gi, '')
+        .replace(/,?\s*captioned\s+[‘'""][^’'""]+[’'""]/gi, '')
+        .replace(/\s*\(LCCN\s+[^)]+\)/gi, '')
+        .replace(/\([‘']([^’']+)[’']\)/g, '(“$1”)')
+        .replace(/\.+$/g, '')
+        .trim()
+    )
   );
   return softWrapLongArchivalTokens(cleaned);
 }
@@ -420,13 +454,15 @@ export function restoreNordicPlaceDiacritics(text: string): string {
 
 export function cleanPlateTitle(caption: string): string {
   return typographize(
-    caption
-      .replace(/\s*\(LCCN\s+[^)]+\)/gi, '')
-      .replace(/\s*\(HABS\s+[^)]+\)/gi, '')
-      .replace(/,\s*Historic American Buildings Survey\s*$/gi, '')
-      .replace(/,\s*direct NARA catalog scan\b/gi, '')
-      .replace(/\(Chronicling America,\s*LCCN\s+[^)]+\)/gi, '(Chronicling America)')
-      .trim()
+    stripRawArchivalJargon(
+      caption
+        .replace(/\s*\(LCCN\s+[^)]+\)/gi, '')
+        .replace(/\s*\(HABS\s+[^)]+\)/gi, '')
+        .replace(/,\s*Historic American Buildings Survey\s*$/gi, '')
+        .replace(/,\s*direct NARA catalog scan\b/gi, '')
+        .replace(/\(Chronicling America,\s*LCCN\s+[^)]+\)/gi, '(Chronicling America)')
+        .trim()
+    )
   ).replace(/”,/g, ',”');
 }
 
@@ -711,33 +747,35 @@ export interface RenderedNarrativeBlock {
 export function formatInlineProofCaption(caption: string, maxChars = 340): string {
   const cleaned = softWrapLongArchivalTokens(
     typographize(
-      caption
-        .replace(/\s*Stitched header[^.]*\.?/gi, '')
-        .replace(/\s*Unrelated neighbor rows[^.]*\.?/gi, '')
-        .replace(/\s*Names of potentially living[^.]*\.?/gi, '')
-        .replace(/\s*Living children[^.]*\.?/gi, '')
-        .replace(/;\s*line\s+\d+\s+redacted[^.]*\.?/gi, '.')
-        .replace(/;\s*younger children[^.]*\.?/gi, '.')
-        .replace(/;\s*all subjects confirmed deceased/gi, '')
-        .replace(/,\s*direct NARA catalog scan\b/gi, '')
-        .replace(/\s*\(Find a Grave Memorial[^)]+\)/gi, '')
-        // Convert numeric page/line/year ranges to en-dashes while preserving NARA ED codes (ED 59-33, ED 21-7)
-        .replace(/(?<!\bED\s)(\d+)-(\d+)/g, '$1–$2')
-        .replace(/\b(ED\s+\d+)–(\d+)/g, '$1-$2')
-        // Close spaced date ranges per CMOS 6.78 (FEB 25 1924 - AUG 24 2005 -> FEB 25 1924–AUG 24 2005)
-        .replace(/(\d{4})\s+[-–]\s+([A-Z]{3,9}\s+\d{1,2}\s+\d{4}|\d{4})/g, '$1–$2')
-        .replace(/\s{2,}/g, ' ')
-        .replace(/\.+$/g, '')
-        .trim()
+      stripRawArchivalJargon(
+        caption
+          .replace(/\s*Stitched header[^.]*\.?/gi, '')
+          .replace(/\s*Unrelated neighbor rows[^.]*\.?/gi, '')
+          .replace(/\s*Names of potentially living[^.]*\.?/gi, '')
+          .replace(/\s*Living children[^.]*\.?/gi, '')
+          .replace(/;\s*line\s+\d+\s+redacted[^.]*\.?/gi, '.')
+          .replace(/;\s*younger children[^.]*\.?/gi, '.')
+          .replace(/;\s*all subjects confirmed deceased/gi, '')
+          .replace(/,\s*direct NARA catalog scan\b/gi, '')
+          .replace(/\s*\(Find a Grave Memorial[^)]+\)/gi, '')
+          // Convert numeric page/line/year ranges to en-dashes while preserving NARA ED codes (ED 59-33, ED 21-7)
+          .replace(/(?<!\bED\s)(\d+)-(\d+)/g, '$1–$2')
+          .replace(/\b(ED\s+\d+)–(\d+)/g, '$1-$2')
+          // Close spaced date ranges per CMOS 6.78 (FEB 25 1924 - AUG 24 2005 -> FEB 25 1924–AUG 24 2005)
+          .replace(/(\d{4})\s+[-–]\s+([A-Z]{3,9}\s+\d{1,2}\s+\d{4}|\d{4})/g, '$1–$2')
+          .replace(/\s{2,}/g, ' ')
+          .replace(/\.+$/g, '')
+          .trim()
+      )
     )
   );
   if (!cleaned) return '';
   if (cleaned.length <= maxChars) {
     return `${cleaned}.`;
   }
-  // Break ONLY at a complete sentence boundary (never mid-clause, never mid-parenthesis, never after abbreviations like pp.)
+  // Break ONLY at a complete sentence boundary (never mid-clause, never mid-parenthesis, never after abbreviations like pp. or Wm.)
   const sentenceEndRe =
-    /(?<!\b[A-Z])(?<!\b(?:St|Dr|Sr|Jr|Mr|Mrs|Ms|No|Nos|Ed|Vol|Rev|ca|pp|p|fol|fols|Co|Twp|Dist|Dept|Sec|Fig|approx|vs|etc))\.\s+/g;
+    /(?<!\b[A-Z])(?<!\b(?:St|Mt|Ft|Dr|Sr|Jr|Mr|Mrs|Ms|Wm|Geo|Chas|Thos|Jas|Jno|Robt|Saml|Benj|Danl|Edw|Fred|Hen|Richd|Capt|Col|Gen|Maj|Lt|Sgt|Corp|Pvt|Hon|Prof|Rev|Dea|No|Nos|Ed|Vol|Jan|Feb|Mar|Apr|Aug|Sept|Oct|Nov|Dec|ca|c|pp|p|pg|fol|fols|Co|Twp|Dist|Dept|Sec|Fig|Figs|Ch|Bk|Pt|Ser|Ln|Sh|Ave|Rd|Blvd|approx|vs|etc))\.\s+/gi;
   let bestEnd = 0;
   for (const m of cleaned.matchAll(sentenceEndRe)) {
     const endIdx = (m.index ?? 0) + 1;
@@ -754,7 +792,10 @@ export function formatInlineProofCaption(caption: string, maxChars = 340): strin
   // Fallback: close cleanly before a trailing open parenthesis or semicolon clause without raw ellipsis
   const semiIdx = cleaned.lastIndexOf(';', maxChars);
   if (semiIdx >= 65) {
-    return `${cleaned.slice(0, semiIdx).trim()}.`;
+    const semiPrefix = cleaned.slice(0, semiIdx).trim();
+    if (hasBalancedParens(semiPrefix)) {
+      return `${semiPrefix}.`;
+    }
   }
   if (cleaned.length <= Math.max(maxChars, 130)) {
     return `${cleaned}.`;
@@ -763,8 +804,25 @@ export function formatInlineProofCaption(caption: string, maxChars = 340): strin
   const commaIdx = cleaned.lastIndexOf(', ', limit);
   const spaceIdx = cleaned.lastIndexOf(' ', limit);
   const cutIdx = commaIdx >= Math.floor(limit * 0.55) ? commaIdx : spaceIdx > 0 ? spaceIdx : limit;
-  const truncated = cleaned
+  let truncated = cleaned
     .slice(0, cutIdx)
+    .replace(/[,:;\s–—-]+$/g, '')
+    .trim();
+  if (!hasBalancedParens(truncated)) {
+    const openIdx = truncated.lastIndexOf('(');
+    if (openIdx >= Math.floor(limit * 0.4)) {
+      truncated = truncated
+        .slice(0, openIdx)
+        .replace(/[,:;\s–—-]+$/g, '')
+        .trim();
+    }
+  }
+  // Never end a truncated caption on a dangling personal-name abbreviation (e.g. "laborer Wm.")
+  truncated = truncated
+    .replace(
+      /\s+(?:Wm|Geo|Chas|Thos|Jas|Jno|Robt|Saml|Benj|Danl|Edw|Fred|Hen|Richd|Mr|Mrs|Ms|Dr|Rev|Capt|Col|Gen|Maj|Lt|Sgt|Hon|Prof)\.?$/i,
+      ''
+    )
     .replace(/[,:;\s–—-]+$/g, '')
     .trim();
   return `${truncated || cleaned.slice(0, limit)}…`;

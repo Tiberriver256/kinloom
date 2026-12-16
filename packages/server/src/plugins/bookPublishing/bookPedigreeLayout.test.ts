@@ -15,6 +15,7 @@ import {
 } from './bookPedigreeLayout.js';
 import { BOOK_TRIM_PRESETS, computeInsideGutterIn, POINTS_PER_INCH } from './geometry.js';
 import { BOOK_TRIM_PRESET_IDS, type BookTrimPresetId } from './types.js';
+import { resolvePedigreeSvgTokens } from './typstEmitter.js';
 
 const SAMPLE_LEGEND: readonly BranchLegendEntry[] = [
   { id: 'navy', label: 'Gilman Colonial Line (1525–1881)', color: '#1B2A4A' },
@@ -1029,5 +1030,197 @@ describe('bookPedigreeLayout — compact contour solver, DP plate packer, and tr
     expect(
       renderAhnentafelPedigreeChartSvg(soloWithCallout, longLegend, { trimPreset: 'trade-6x9' })
     ).toContain('<svg');
+  });
+
+  it('never picks a stillborn or infant (lifespan <= 1, zero children/spouses) as Chart 1 root when adult ancestors exist', () => {
+    const siteConfig = parseKinloomConfig({
+      site: {
+        title: 'Penn Family Archive',
+        familyName: 'Penn',
+        gedcomSourceName: 'PENN_ARCHIVE',
+      },
+      branches: [{ id: 'penn', label: 'Penn Line', surnames: ['Penn'] }],
+    });
+    const rawPeople: RawPerson[] = [
+      {
+        id: 'p_gp_m',
+        slug: 'p-gp-m',
+        full_name: 'Arthur Penn',
+        given_name: 'Arthur',
+        surname: 'Penn',
+        alt_names: [],
+        sex: 'M',
+        birth_edtf: '1830',
+        death_edtf: '1902',
+        is_living: false,
+        lineage_group: 'penn',
+        portrait_url: null,
+      },
+      {
+        id: 'p_gp_f',
+        slug: 'p-gp-f',
+        full_name: 'Martha Brooks',
+        given_name: 'Martha',
+        surname: 'Brooks',
+        alt_names: [],
+        sex: 'F',
+        birth_edtf: '1834',
+        death_edtf: '1908',
+        is_living: false,
+        lineage_group: 'penn',
+        portrait_url: null,
+      },
+      {
+        id: 'p_par_m',
+        slug: 'p-par-m',
+        full_name: 'Thomas Penn',
+        given_name: 'Thomas',
+        surname: 'Penn',
+        alt_names: [],
+        sex: 'M',
+        birth_edtf: '1860',
+        death_edtf: '1935',
+        is_living: false,
+        lineage_group: 'penn',
+        portrait_url: null,
+      },
+      {
+        id: 'p_par_f',
+        slug: 'p-par-f',
+        full_name: 'Nora Finch',
+        given_name: 'Nora',
+        surname: 'Finch',
+        alt_names: [],
+        sex: 'F',
+        birth_edtf: '1864',
+        death_edtf: '1941',
+        is_living: false,
+        lineage_group: 'penn',
+        portrait_url: null,
+      },
+      {
+        id: 'p_adult_sib',
+        slug: 'p-adult-sib',
+        full_name: 'Clara Penn',
+        given_name: 'Clara',
+        surname: 'Penn',
+        alt_names: [],
+        sex: 'F',
+        birth_edtf: '1888',
+        death_edtf: '1970',
+        is_living: false,
+        lineage_group: 'penn',
+        portrait_url: null,
+      },
+      {
+        id: 'p_infant',
+        slug: 'p-infant',
+        full_name: 'Baby Penn',
+        given_name: 'Baby',
+        surname: 'Penn',
+        alt_names: [],
+        sex: 'M',
+        birth_edtf: '1896',
+        death_edtf: '1896',
+        is_living: false,
+        lineage_group: 'penn',
+        portrait_url: null,
+      },
+    ];
+    const compiled = compileArchive({
+      people: rawPeople,
+      events: [],
+      places: [],
+      sources: [],
+      media: [],
+      narratives: [],
+      kinship: [
+        { from: 'p_gp_m', to: 'p_par_m', relation: 'parent' },
+        { from: 'p_gp_f', to: 'p_par_m', relation: 'parent' },
+        { from: 'p_par_m', to: 'p_adult_sib', relation: 'parent' },
+        { from: 'p_par_f', to: 'p_adult_sib', relation: 'parent' },
+        { from: 'p_par_m', to: 'p_infant', relation: 'parent' },
+        { from: 'p_par_f', to: 'p_infant', relation: 'parent' },
+      ],
+      siteConfig,
+      mode: 'public',
+      generatedAt: '2026-12-15T00:00:00Z',
+      referenceYear: 2026,
+      maxRevisionId: 1,
+    });
+
+    const pedSet = buildAhnentafelPedigreeCharts({
+      fullPeople: compiled.bundle.people,
+      fullKinship: compiled.bundle.kinship,
+      scopedPeople: compiled.bundle.people,
+      scopedKinship: compiled.bundle.kinship,
+      siteConfig,
+    });
+    expect(pedSet.charts.length).toBeGreaterThan(0);
+    // Must pick adult sibling Clara Penn, NEVER infant Baby Penn (1896-1896)
+    expect(pedSet.charts[0]?.rootPersonId).toBe('p_adult_sib');
+  });
+
+  it('suppresses redundant same-page back-pointer folios on multi-chart plates while keeping cross-page folios', () => {
+    const chart1 = makeSyntheticChart({
+      chartCode: 'Chart 1',
+      rootName: 'Sidney Jones',
+      ahnentafelNums: [1, 2, 3],
+    });
+    const chart2 = makeSyntheticChart({
+      chartCode: 'Chart 2',
+      rootName: 'Arthur Jones',
+      ahnentafelNums: [1, 2, 3],
+      parentChartCode: 'Chart 1',
+      backRef: '← From Chart 1, #2 ({{CHART_PG:Chart 1}})',
+    });
+    const chart3CrossPage = makeSyntheticChart({
+      chartCode: 'Chart 3',
+      rootName: 'Nora Finch',
+      ahnentafelNums: [1, 2, 3],
+      parentChartCode: 'Chart 0',
+      backRef: '← From Chart 0, #4 ({{CHART_PG:Chart 0}})',
+    });
+
+    const samePagePlate = {
+      plateId: 'plate-same',
+      layout: 'stacked-2up' as const,
+      heading: 'Ancestor Pedigree — Charts 1–2',
+      subtitle: 'Same-page continuation test',
+      charts: [chart1, chart2],
+    };
+    const samePageSvg = renderAhnentafelPedigreePlateSvg(samePagePlate, SAMPLE_LEGEND, {
+      trimPreset: 'quarto-8.5x11',
+    });
+    expect(samePageSvg).toContain('← From Chart 1, #2');
+    expect(samePageSvg).not.toContain('{{CHART_PG:Chart 1}}');
+
+    const crossPagePlate = {
+      plateId: 'plate-cross',
+      layout: 'single' as const,
+      heading: 'Ancestor Pedigree — Chart 3',
+      subtitle: 'Cross-page continuation test',
+      charts: [chart3CrossPage],
+    };
+    const crossPageSvg = renderAhnentafelPedigreePlateSvg(crossPagePlate, SAMPLE_LEGEND, {
+      trimPreset: 'quarto-8.5x11',
+    });
+    expect(crossPageSvg).toContain('{{CHART_PG:Chart 0}}');
+
+    // Token resolver also strips same-page folios while preserving cross-page folios
+    const resolvedSame = resolvePedigreeSvgTokens(
+      '<text>← From Chart 1, #12 ({{CHART_PG:Chart 1}})</text>',
+      { 'Chart 1': 'xii' },
+      undefined,
+      'xii'
+    );
+    expect(resolvedSame).toBe('<text>← From Chart 1, #12</text>');
+    const resolvedCross = resolvePedigreeSvgTokens(
+      '<text>← From Chart 1, #12 ({{CHART_PG:Chart 1}})</text>',
+      { 'Chart 1': 'xi' },
+      undefined,
+      'xii'
+    );
+    expect(resolvedCross).toBe('<text>← From Chart 1, #12 (p.\u00A0xi)</text>');
   });
 });

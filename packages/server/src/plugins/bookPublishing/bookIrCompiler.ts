@@ -57,6 +57,7 @@ import {
 import {
   buildPersonIndexName,
   cleanArchivalCaptionText,
+  cleanArchivalProvenance,
   cleanPersonDisplayName,
   cleanPlateTitle,
   formatArchivalDate,
@@ -178,7 +179,7 @@ function isIrRenderableImageFile(file?: string | null): boolean {
 }
 
 const CLAUSE_ABBREV_END_RE =
-  /(?:^|[\s.(])(?:(?:[A-Z]\.){1,3}[A-Z]|[A-Z]|U\.S|U\.K|D\.C|St|Mt|Dr|Sr|Jr|Mr|Mrs|Ms|No|Nos|Ed|Vol|Lib|Rev|Dea|Capt|Col|Gen|Maj|Lt|Hon|ca|c|pp|p|fol|fols|Co|Twp|Dist|Dept|Sec|Fig|Figs|approx|vs|etc)$/i;
+  /(?:^|[\s.(])(?:(?:[A-Z]\.){1,3}[A-Z]|[A-Z]|U\.S|U\.K|D\.C|St|Mt|Ft|Ave|Rd|Blvd|Dr|Sr|Jr|Mr|Mrs|Ms|Wm|Geo|Chas|Thos|Jas|Jno|Robt|Saml|Benj|Danl|Edw|Fred|Hen|Richd|No|Nos|Ed|Vol|Lib|Rev|Dea|Capt|Col|Gen|Maj|Lt|Sgt|Corp|Pvt|Hon|Prof|Jan|Feb|Mar|Apr|Aug|Sept|Oct|Nov|Dec|ca|c|pp|p|pg|fol|fols|Co|Twp|Dist|Dept|Sec|Fig|Figs|Ch|Bk|Pt|Ser|Ln|Sh|approx|vs|etc)$/i;
 
 const CLAUSE_TRAILING_STOPWORD_RE =
   /\s+(?:a|an|the|of|in|on|at|by|for|to|from|with|and|or|his|her|their|its|as|during|before|after|who|whom|whose|which|that|where|when|while|into|onto|upon|over|under|through|across|along|beside|between|among|within|without|against|toward|towards|around|about|near|since|until|was|were|is|are|had|has|have|being|been)$/i;
@@ -288,6 +289,9 @@ function trimTextToClauseBoundary(raw: string, maxChars: number, ensureTrailingP
         continue;
       }
       cutIdx = idx;
+      if (sep === ', ' && ensureTrailingPeriod) {
+        usedWordFallback = true;
+      }
       break;
     }
     if (cutIdx >= minCut) break;
@@ -304,9 +308,36 @@ function trimTextToClauseBoundary(raw: string, maxChars: number, ensureTrailingP
   let slice = (cutIdx > 0 ? trimmed.slice(0, cutIdx) : trimmed.slice(0, limit))
     .replace(/[,;·:\s–—-]+$/g, '')
     .trim();
+  const openParens = (slice.match(/\(/g) ?? []).length;
+  const closeParens = (slice.match(/\)/g) ?? []).length;
+  if (openParens > closeParens) {
+    const lastOpen = slice.lastIndexOf('(');
+    if (lastOpen >= minCut * 0.7) {
+      slice = slice
+        .slice(0, lastOpen)
+        .replace(/[,;·:\s–—-]+$/g, '')
+        .trim();
+      usedWordFallback = true;
+    }
+  }
   while (CLAUSE_TRAILING_STOPWORD_RE.test(slice) && slice.indexOf(' ') >= 16) {
     slice = slice
       .replace(CLAUSE_TRAILING_STOPWORD_RE, '')
+      .replace(/[,;·:\s–—-]+$/g, '')
+      .trim();
+    usedWordFallback = true;
+  }
+  if (
+    /\s+(?:Wm|Geo|Chas|Thos|Jas|Jno|Robt|Saml|Benj|Danl|Edw|Fred|Hen|Richd|Mr|Mrs|Ms|Dr|Rev|Capt|Col|Gen|Maj|Lt|Sgt|Hon|Prof)\.?$/i.test(
+      slice
+    ) &&
+    slice.indexOf(' ') >= 16
+  ) {
+    slice = slice
+      .replace(
+        /\s+(?:Wm|Geo|Chas|Thos|Jas|Jno|Robt|Saml|Benj|Danl|Edw|Fred|Hen|Richd|Mr|Mrs|Ms|Dr|Rev|Capt|Col|Gen|Maj|Lt|Sgt|Hon|Prof)\.?$/i,
+        ''
+      )
       .replace(/[,;·:\s–—-]+$/g, '')
       .trim();
     usedWordFallback = true;
@@ -749,6 +780,9 @@ function partitionChaptersIntoVolumes(params: {
   readonly targetPagesPerVolume: number;
   readonly maxPagesPerVolume: number;
   readonly spousePairs?: ReadonlySet<string> | undefined;
+  readonly selectVolumeFrontispiece?: (
+    volumePeopleIds: ReadonlySet<string>
+  ) => BookIrFrontispiece | undefined;
   readonly buildVolumeVisuals: (
     volumePeopleIds: ReadonlySet<string>,
     isFinalVolume: boolean
@@ -768,6 +802,7 @@ function partitionChaptersIntoVolumes(params: {
     targetPagesPerVolume,
     maxPagesPerVolume,
     spousePairs,
+    selectVolumeFrontispiece,
     buildVolumeVisuals,
   } = params;
 
@@ -919,6 +954,7 @@ function partitionChaptersIntoVolumes(params: {
 
     const isFinalVol = volumeNumber === totalVolumes;
     const visuals = buildVolumeVisuals(volumePeopleIds, isFinalVol);
+    const volumeFrontispiece = selectVolumeFrontispiece?.(volumePeopleIds);
 
     return {
       volumeNumber,
@@ -927,6 +963,7 @@ function partitionChaptersIntoVolumes(params: {
       yearSpan: formatYearSpan(allPeople),
       personRangeLabel: formatPersonRange(allPeople),
       chapters: renumberedChapters,
+      ...(volumeFrontispiece ? { frontispiece: volumeFrontispiece } : {}),
       photoPlates: volumePlates,
       galleryPlates: volumeGallery,
       timelineSvgByTrim: visuals.timelineSvgByTrim,
@@ -983,13 +1020,19 @@ export async function compileBookIr(params: {
     [],
     rawBundlePeople.filter((p) => !p.is_living)
   );
-  const subtitle = typographize(
+  const rawSubtitle =
     opts.subtitle?.trim() ||
-      params.siteConfig.site.description ||
-      (lifeSpanForSubtitle.earliestYear !== '—'
-        ? `Documented Lives, Lineage & Original Records, ${lifeSpanForSubtitle.earliestYear}–${lifeSpanForSubtitle.latestYear}`
-        : 'A Documented Genealogy & Biographical Chronicle')
-  );
+    params.siteConfig.site.description ||
+    (lifeSpanForSubtitle.earliestYear !== '—'
+      ? `Documented Lives, Lineage & Original Records, ${lifeSpanForSubtitle.earliestYear}–${lifeSpanForSubtitle.latestYear}`
+      : 'A Documented Genealogy & Biographical Chronicle');
+  const printAdaptedSubtitle = rawSubtitle.replace(/\bfamily history explorer\b/gi, (match) => {
+    if (match === match.toUpperCase()) return 'FAMILY HISTORY CHRONICLE';
+    if (match[0] === 'F' && match.includes('History Explorer')) return 'Family History Chronicle';
+    if (match[0] === 'F') return 'Family history chronicle';
+    return 'family history chronicle';
+  });
+  const subtitle = typographize(printAdaptedSubtitle);
 
   const contentHash = await computeBookContentHash(params.bundle, {
     edition,
@@ -1458,40 +1501,37 @@ export async function compileBookIr(params: {
       kindStr === 'record_scan'
     );
   };
-  const frontispieceMedia =
-    scopedMedia.find(
-      (m) =>
-        isIrRenderableImageFile(m.file) &&
-        !isAnnotatedGroupPhoto(m) &&
-        (m.kind === 'portrait' || m.kind === 'milestone' || m.kind === 'family_photo')
-    ) ??
-    scopedMedia.find(
-      (m) =>
-        isIrRenderableImageFile(m.file) &&
-        (m.kind === 'family_photo' || m.kind === 'milestone' || m.kind === 'portrait')
-    ) ??
-    scopedMedia.find(
-      (m) =>
-        isIrRenderableImageFile(m.file) && !isAnnotatedGroupPhoto(m) && isArchivalFallbackFrontispieceKind(m)
-    ) ??
-    scopedMedia.find((m) => isIrRenderableImageFile(m.file) && !isAnnotatedGroupPhoto(m));
+  const selectFrontispieceFromMediaPool = (pool: readonly MediaItem[]): BookIrFrontispiece | undefined => {
+    const chosen =
+      pool.find(
+        (m) =>
+          isIrRenderableImageFile(m.file) &&
+          !isAnnotatedGroupPhoto(m) &&
+          (m.kind === 'portrait' || m.kind === 'milestone' || m.kind === 'family_photo')
+      ) ??
+      pool.find(
+        (m) =>
+          isIrRenderableImageFile(m.file) &&
+          (m.kind === 'family_photo' || m.kind === 'milestone' || m.kind === 'portrait')
+      ) ??
+      pool.find(
+        (m) =>
+          isIrRenderableImageFile(m.file) &&
+          !isAnnotatedGroupPhoto(m) &&
+          isArchivalFallbackFrontispieceKind(m)
+      ) ??
+      pool.find((m) => isIrRenderableImageFile(m.file) && !isAnnotatedGroupPhoto(m));
+    if (!chosen) return undefined;
 
-  let frontispiece: BookIrFrontispiece | undefined;
-  if (frontispieceMedia) {
-    const rawCap = frontispieceMedia.caption ?? title;
-    const fpMeta = formatUniquePlateMeta(rawCap, frontispieceMedia.date_edtf, frontispieceMedia.provenance);
+    const rawCap = chosen.caption ?? title;
+    const fpMeta = formatUniquePlateMeta(rawCap, chosen.date_edtf, chosen.provenance);
     const fpExtDims =
-      opts.imageDimensionsByFile?.[frontispieceMedia.file] ??
-      opts.imageDimensionsByFile?.[frontispieceMedia.file.split('?')[0]?.split('/').pop() ?? ''];
-    const fpCropInsets = resolveMediaCropInsets(
-      frontispieceMedia.file,
-      frontispieceMedia.kind,
-      frontispieceMedia.caption,
-      frontispieceMedia.provenance
-    );
+      opts.imageDimensionsByFile?.[chosen.file] ??
+      opts.imageDimensionsByFile?.[chosen.file.split('?')[0]?.split('/').pop() ?? ''];
+    const fpCropInsets = resolveMediaCropInsets(chosen.file, chosen.kind, chosen.caption, chosen.provenance);
     const fpDims = fpExtDims
       ? { width: fpExtDims.widthPx, height: fpExtDims.heightPx }
-      : parseImageDataUriDimensions(frontispieceMedia.file);
+      : parseImageDataUriDimensions(chosen.file);
     const fpVisWidthPx = fpDims
       ? fpDims.width * (1 - (fpCropInsets?.left ?? 0) - (fpCropInsets?.right ?? 0))
       : null;
@@ -1505,10 +1545,10 @@ export async function compileBookIr(params: {
           .map((s) => s.trim())
           .filter(Boolean)
       : [];
-    const fpPrimaryPersonId = frontispieceMedia.person_ids?.[0] ?? (frontispieceMedia.person_id || undefined);
-    frontispiece = {
-      mediaId: frontispieceMedia.id,
-      file: frontispieceMedia.file,
+    const fpPrimaryPersonId = chosen.person_ids?.[0] ?? (chosen.person_id || undefined);
+    return {
+      mediaId: chosen.id,
+      file: chosen.file,
       caption: fpDesc,
       metaParts: fpMetaParts,
       linkedPersonId:
@@ -1517,7 +1557,25 @@ export async function compileBookIr(params: {
       cropBottomLabel: /captioned\s+[‘'""]/i.test(rawCap),
       ...(fpCropInsets ? { cropInsets: fpCropInsets } : {}),
     };
-  }
+  };
+
+  const frontispiece = selectFrontispieceFromMediaPool(scopedMedia);
+  const frontispieceMedia = frontispiece ? scopedMedia.find((m) => m.id === frontispiece.mediaId) : undefined;
+
+  const selectVolumeFrontispiece = (volumePeopleIds: ReadonlySet<string>): BookIrFrontispiece | undefined => {
+    const volMedia = scopedMedia.filter((m) => {
+      const pIds = resolveMediaPersonIds(m);
+      if (pIds.some((pid) => volumePeopleIds.has(pid))) return true;
+      if (m.event_id) {
+        const ev = eventById.get(m.event_id);
+        if (ev?.participants?.some((part) => volumePeopleIds.has(part.person_id))) {
+          return true;
+        }
+      }
+      return false;
+    });
+    return selectFrontispieceFromMediaPool(volMedia) ?? frontispiece;
+  };
 
   // Track displayed media, place->person links, and index mentions
   const allDossierDisplayedMediaIds = new Set<string>();
@@ -1543,14 +1601,16 @@ export async function compileBookIr(params: {
       return;
     }
     seenBackwardCompatPlateIds.add(med.id);
+    const cleanedPlateCap = med.caption ? cleanArchivalCaptionText(med.caption) : undefined;
+    const cleanedPlateProv = med.provenance ? cleanArchivalProvenance(med.provenance) : undefined;
     allPhotoPlatesBackwardCompat.push({
       id: med.id,
       file: med.file,
-      title: med.caption || fallbackTitle,
-      caption: med.caption ?? undefined,
+      title: cleanedPlateCap || fallbackTitle,
+      caption: cleanedPlateCap,
       dateLabel: med.date_edtf ? formatArchivalDate(med.date_edtf) : undefined,
       placeName: undefined,
-      provenance: med.provenance ?? undefined,
+      provenance: cleanedPlateProv || undefined,
       kind: med.kind,
       personIds: resolveMediaPersonIds(med),
     });
@@ -2114,8 +2174,8 @@ export async function compileBookIr(params: {
               : /$^/,
             ''
           );
-        const baseCap = formatInlineProofCaption(dedupedRawCap, maxCapChars);
-        const cleanCap = trimTextToClauseBoundary(baseCap, maxCapChars + 12, true);
+        const baseCap = formatInlineProofCaption(dedupedRawCap, maxCapChars + 32);
+        const cleanCap = trimTextToClauseBoundary(baseCap, maxCapChars + 40, true);
         const exCrop = resolveMediaCropInsets(
           ex.media.file,
           ex.media.kind,
@@ -3387,10 +3447,14 @@ export async function compileBookIr(params: {
           })
         : null;
 
+    const isVolumeScopedTimeline = scopeIds.size < scopedPeople.length;
     for (const preset of ALL_BOOK_TRIM_PRESETS) {
       timelineSvgByTrim[preset] =
         subPeople.length > 0
-          ? renderBookTimelineSvg(subPeople, params.siteConfig, { trimPreset: preset })
+          ? renderBookTimelineSvg(subPeople, params.siteConfig, {
+              trimPreset: preset,
+              ...(isVolumeScopedTimeline ? { scopeLabel: 'in this volume' } : {}),
+            })
           : '';
 
       if (pedSet && pedSet.charts.length > 0) {
@@ -3771,6 +3835,7 @@ export async function compileBookIr(params: {
           ? title
           : `${title} — Volume ${toRomanUpper(vol.volumeNumber)} of ${toRomanUpper(totalSetVolumes)}`;
 
+      const volFrontispiece = selectVolumeFrontispiece(volPeopleIds);
       return {
         volumeNumber: vol.volumeNumber,
         totalVolumes: totalSetVolumes,
@@ -3779,6 +3844,7 @@ export async function compileBookIr(params: {
         personRangeLabel: formatPersonRange(allPeople),
         ...(volRegRange ? { registerRangeLabel: volRegRange } : {}),
         ...(vol.volumeNumber === 1 && quickFinder ? { quickFinder } : {}),
+        ...(volFrontispiece ? { frontispiece: volFrontispiece } : {}),
         ...(ngsqResult.isContinuation
           ? {
               isContinuationVolume: true,
@@ -3806,12 +3872,21 @@ export async function compileBookIr(params: {
       targetPagesPerVolume: targetVolPages,
       maxPagesPerVolume: maxVolPages,
       spousePairs,
+      selectVolumeFrontispiece,
       buildVolumeVisuals: (volIds, isFinalVol) =>
         volIds.size === scopedPersonIds.size && isFinalVol
           ? fullScopeVisuals
           : buildVisualsForScope(volIds, isFinalVol),
     });
   }
+
+  const finalPreface: BookIrPreface =
+    volumes.length > 1 && endnotes.length > 0
+      ? {
+          ...preface,
+          conventionsBody: `Dates are standardized in genealogical day–month–year order (for example, 25 February 1924), with approximate dates denoted by c. and pre-1752 colonial entries reflecting historical parish and town records. Biographical dossiers present vital records, structured parent–spouse–child kinship blocks, continuous narrative prose, and chronological life timelines with numbered citations. Numbered endnotes for all volumes appear in the Endnotes section at the back of Volume ${toRomanUpper(volumes.length)}.`,
+        }
+      : preface;
 
   const editorialSummary = `This hardcover archival monograph preserves ${pluralize(scopedPeople.length, 'documented life', 'documented lives')} across ${pluralize(totalGenerations, 'generation')} of the ${familyName} lineage (${spanEarliest}–${latestYear}), uniting structured biographical dossiers, exhibition photographic plates, an archival migration atlas, and archival documentary provenance endnotes.`;
 
@@ -3851,7 +3926,7 @@ export async function compileBookIr(params: {
       excludedLivingMedia: redacted.excludedLivingMediaCount,
     },
     frontispiece,
-    preface,
+    preface: finalPreface,
     overview,
     pedigreePlatesByTrim: fullScopeVisuals.pedigreePlatesByTrim,
     migrationAtlasByTrim: fullScopeVisuals.migrationAtlasByTrim,
