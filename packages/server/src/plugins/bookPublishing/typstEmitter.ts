@@ -19,6 +19,7 @@ import {
 } from '@kinloom/core';
 import {
   formatBindingProse,
+  formatDisplayRegisterNumber,
   formatPaperStockProse,
   pluralize,
   stripRawArchivalJargon,
@@ -1302,14 +1303,15 @@ function emitTypstPreamble(
     } else {
       cont-banner-state.at(here())
     }
+    let clean-reg(v) = v.trim("#", at: start)
     let page-regs = query(<kinloom-reg-num>).filter(m => m.location().page() == p and m.value != "")
     let cur-reg = reg-state.at(here())
     let reg-range = if page-regs.len() > 0 {
-      let r-first = page-regs.first().value
-      let r-last = page-regs.last().value
-      if r-first == r-last { "#" + r-first } else { "#" + r-first + " – #" + r-last }
+      let r-first = clean-reg(page-regs.first().value)
+      let r-last = clean-reg(page-regs.last().value)
+      if r-first == r-last { r-first } else { r-first + " – " + r-last }
     } else if cur-reg != "" and here().page-numbering() == "1" {
-      "#" + cur-reg
+      clean-reg(cur-reg)
     } else {
       ""
     }
@@ -1712,7 +1714,9 @@ function buildPersonVolumeLocationMap(
 
 function formatCrossVolumeRefText(loc: PersonVolumeLocation): string {
   const volRoman = formatVolumeRoman(loc.volumeNumber);
-  return loc.registerNumber ? `Vol.\u00A0${volRoman},\u00A0#${loc.registerNumber}` : `Vol.\u00A0${volRoman}`;
+  return loc.registerNumber
+    ? `Vol.\u00A0${volRoman},\u00A0${formatDisplayRegisterNumber(loc.registerNumber)}`
+    : `Vol.\u00A0${volRoman}`;
 }
 
 function emitFrontMatter(
@@ -2218,9 +2222,7 @@ function emitQuickFinderSpread(
   const out: string[] = [];
   const renderGroupTable = (group: BookIrQuickFinder['groups'][number]): string => {
     const rows = group.entries.map((entry) => {
-      const regText = entry.registerNumber.startsWith('under ')
-        ? entry.registerNumber
-        : `#${entry.registerNumber}`;
+      const regText = formatDisplayRegisterNumber(entry.registerNumber);
       const volReg = `Vol. ${formatVolumeRoman(entry.volumeNumber)} · ${regText}`;
       const pageCell =
         entry.volumeNumber === currentVolumeNumber && !entry.registerNumber.startsWith('under ')
@@ -2301,19 +2303,19 @@ function emitQuickFinderSpread(
   out.push(`  #v(4pt)`);
   out.push(`  #grid(columns: (auto, 1fr), column-gutter: 10pt, row-gutter: 3.5pt, align: left + top,`);
   out.push(
-    `    text(size: 7.9pt, weight: "bold", fill: navy)[${escapeTypst('#1, #2, #3')}], text(size: 7.9pt, fill: ink)[Sequential descendant register numbers advancing generation by generation.],`
+    `    text(size: 7.9pt, weight: "bold", fill: navy)[${escapeTypst('1, 2, 3')}], text(size: 7.9pt, fill: ink)[Sequential descendant register numbers advancing generation by generation.],`
   );
   out.push(
-    `    text(size: 7.9pt, weight: "bold", fill: navy)[${escapeTypst('#1a, #5a')}], text(size: 7.9pt, fill: ink)[Spouse or partner placed immediately adjacent to their married partner.],`
+    `    text(size: 7.9pt, weight: "bold", fill: navy)[${escapeTypst('1a, 5a')}], text(size: 7.9pt, fill: ink)[Spouse or partner placed immediately adjacent to their married partner.],`
   );
   out.push(
-    `    text(size: 7.9pt, weight: "bold", fill: navy)[${escapeTypst('#A-1, #B-1')}], text(size: 7.9pt, fill: ink)[Converging ancestral branch tracks running oldest to youngest toward the focal couple.],`
+    `    text(size: 7.9pt, weight: "bold", fill: navy)[${escapeTypst('A-1, B-1')}], text(size: 7.9pt, fill: ink)[Converging ancestral branch tracks running oldest to youngest toward the focal couple.],`
   );
   out.push(
-    `    text(size: 7.9pt, weight: "bold", fill: navy)[${escapeTypst('#45.1 / #A1')}], text(size: 7.9pt, fill: ink)[Added sibling addendum (.1) or newly documented pre-progenitor generation (A, B, C).],`
+    `    text(size: 7.9pt, weight: "bold", fill: navy)[${escapeTypst('45.1 / A1')}], text(size: 7.9pt, fill: ink)[Added sibling addendum (.1) or newly documented pre-progenitor generation (A, B, C).],`
   );
   out.push(
-    `    text(size: 7.9pt, weight: "bold", fill: navy)[${escapeTypst('#U-1')}], text(size: 7.9pt, fill: ink)[Unplaced records appendix awaiting documentary linkage to a numbered branch.],`
+    `    text(size: 7.9pt, weight: "bold", fill: navy)[${escapeTypst('U-1')}], text(size: 7.9pt, fill: ink)[Unplaced records appendix awaiting documentary linkage to a numbered branch.],`
   );
   out.push(`  )`);
   out.push(`]`);
@@ -3025,17 +3027,14 @@ function emitPersonDossier(
   const parts: string[] = [];
   const pStartLbl = safeLabelId('pstart', dossier.id);
   const pEndLbl = safeLabelId('pend', dossier.id);
-  const dossierNumPrefix = dossier.registerNumber
-    ? `#${dossier.registerNumber} `
-    : dossier.dossierNumber
-      ? `${dossier.dossierNumber}. `
-      : '';
+  const displayReg = formatDisplayRegisterNumber(dossier.registerNumber ?? '');
   const genPrefixText = dossier.preProgenitorSuperscript
     ? `Pre-Progenitor Gen. ${dossier.preProgenitorSuperscript}`
     : dossier.generationRoman
       ? `Generation ${dossier.generationRoman}`
       : '';
   const genLabel = genPrefixText ? `${genPrefixText} · ${dossier.lifespan}` : dossier.lifespan;
+  const bannerMetaPlain = displayReg ? `${displayReg} · ${genLabel}` : genLabel;
 
   const resolvedPortrait =
     dossier.portraitFile && resolveMediaPath ? resolveMediaPath(dossier.portraitFile) : null;
@@ -3343,10 +3342,10 @@ function emitPersonDossier(
   }
 
   // 2. Greedily pack Main Opener Column narrative blocks + interleaved inline exhibits
-  const titleStrFull = dossierNumPrefix + dossier.displayName;
+  const titleStrFull = dossier.displayName;
   const titleFontPt = layout.isNarrowPortrait ? 15.0 : 17.8;
   const bannerWraps =
-    titleStrFull.length * titleFontPt * 0.44 + genLabel.length * 9.6 * 0.43 + 14 > mainColWidthPt;
+    titleStrFull.length * titleFontPt * 0.44 + bannerMetaPlain.length * 9.6 * 0.43 + 14 > mainColWidthPt;
   const titleLineCount = Math.max(1, Math.ceil((titleStrFull.length * titleFontPt * 0.44) / mainColWidthPt));
   const leadLineCount = dossier.narrativeLeadTitle
     ? Math.max(
@@ -3705,8 +3704,8 @@ function emitPersonDossier(
   parts.push(`#pagebreak(weak: true)`);
   parts.push(`#metadata(none) <kinloom-opener-page>`);
   parts.push(`#set-sec("${escapeTypstString(chapterTitle)}")`);
-  if (dossier.registerNumber) {
-    parts.push(`#set-reg("${escapeTypstString(dossier.registerNumber)}")`);
+  if (displayReg) {
+    parts.push(`#set-reg("${escapeTypstString(displayReg)}")`);
   }
   parts.push(`#metadata((kind: "person", id: "${escapeTypstString(dossier.id)}")) <kinloom-ref>`);
   const probeRegField = dossier.registerNumber
@@ -4039,10 +4038,14 @@ function emitPersonDossier(
 
   // Build Right Main Column Content
   const mainLines: string[] = [];
+  const bannerMetaSize = layout.isNarrowPortrait ? '8.6pt' : '9.6pt';
+  const bannerMetaTypst = displayReg
+    ? `text(size: ${bannerMetaSize}, fill: muted)[#text(weight: "semibold", fill: navy)[${escapeTypst(displayReg)}] · #emph[${escapeTypst(genLabel)}]]`
+    : `text(size: ${bannerMetaSize}, style: "italic", fill: muted)[${escapeTypst(genLabel)}]`;
   mainLines.push(
     `#dossier-banner(` +
-      `heading(level: 2, outlined: true)[${escapeTypst(dossierNumPrefix + dossier.displayName)}], ` +
-      `text(size: ${layout.isNarrowPortrait ? '8.6pt' : '9.6pt'}, style: "italic", fill: muted)[${escapeTypst(genLabel)}]` +
+      `heading(level: 2, outlined: true)[${escapeTypst(dossier.displayName)}], ` +
+      `${bannerMetaTypst}` +
       `)`
   );
 
@@ -4486,7 +4489,7 @@ function emitChapter(
     const formatRosterRow = (p: BookIrPersonDossier): string => {
       const pLbl = safeLabelId('pstart', p.id);
       const shortLife = p.lifespan.replace('Dates unknown', 'n.d.');
-      const rosterPrefix = p.registerNumber ? `#${p.registerNumber} ` : '';
+      const rosterPrefix = p.registerNumber ? `${formatDisplayRegisterNumber(p.registerNumber)} ` : '';
       return (
         `      #block(above: 0pt, below: ${rowBelowPt}, width: 100%)[#context {` +
         ` set par(justify: false, leading: 0.38em, first-line-indent: 0pt, hanging-indent: 10pt);` +
@@ -4586,20 +4589,21 @@ function emitSharedSpreadLivingUnits(
   const cards = units.map((unit) => {
     const pLbl = safeLabelId('pstart', unit.id);
     const reg = unit.registerNumber ?? (unit.dossierNumber ? String(unit.dossierNumber) : '');
-    const regLabel = reg ? `#${reg} ` : '';
+    const displayReg = formatDisplayRegisterNumber(reg);
     const regProbe = reg ? `, register: "${escapeTypstString(reg)}"` : '';
     const genSuffix = unit.generationRoman ? ` · Gen. ${unit.generationRoman}` : '';
+    const unitMeta = (displayReg ? `${displayReg} · ` : '') + unit.lifespan + genSuffix;
     const spouses = unit.kinship?.spouses ?? [];
     const children = unit.kinship?.children ?? [];
 
     const fmtSpouse = (sp: BookIrKinLink): string => {
-      const regTag = sp.registerNumber ? ` (#${sp.registerNumber})` : '';
+      const regTag = sp.registerNumber ? ` (${formatDisplayRegisterNumber(sp.registerNumber)})` : '';
       const spanTag = sp.lifespan ? ` (${sp.lifespan})` : '';
       return `${sp.displayName}${spanTag}${regTag}`;
     };
     const fmtChild = (ch: BookIrKinLink, cIdx: number): string => {
       const num = ch.numeral ?? `${toRomanLower(cIdx + 1)}.`;
-      const regTag = ch.registerNumber ? ` [#${ch.registerNumber}]` : '';
+      const regTag = ch.registerNumber ? ` [${formatDisplayRegisterNumber(ch.registerNumber)}]` : '';
       const spanTag = ch.lifespan ? ` (${ch.lifespan})` : '';
       return `${num} ${ch.displayName}${spanTag}${regTag}`;
     };
@@ -4607,11 +4611,11 @@ function emitSharedSpreadLivingUnits(
     const cardLines: string[] = [
       `#block(breakable: false, fill: mat, stroke: (left: 1.5pt + gold, top: 0.35pt + rule-soft, right: 0.35pt + rule-soft, bottom: 0.35pt + rule-soft), inset: (x: 7.5pt, y: 5.5pt), width: 100%, above: 0pt, below: 6.5pt)[`,
       `  #metadata(none) <${pLbl}>`,
-      ...(reg ? [`  #set-reg("${escapeTypstString(reg)}")`] : []),
+      ...(displayReg ? [`  #set-reg("${escapeTypstString(displayReg)}")`] : []),
       `  #metadata((kind: "living-unit", id: "${escapeTypstString(unit.id)}", name: "${escapeTypstString(unit.displayName)}"${regProbe})) <kinloom-layout-probe>`,
       `  #par(first-line-indent: 0pt, justify: false, leading: 0.38em, spacing: 2.2pt)[` +
-        `#text(size: 9.0pt, weight: "bold", fill: navy)[${escapeTypst(regLabel + unit.displayName)}] ` +
-        `#text(size: 7.8pt, style: "italic", fill: muted)[(${escapeTypst(unit.lifespan + genSuffix)})]]`,
+        `#text(size: 9.0pt, weight: "bold", fill: navy)[${escapeTypst(unit.displayName)}] ` +
+        `#text(size: 7.8pt, style: "italic", fill: muted)[(${escapeTypst(unitMeta)})]]`,
     ];
 
     if (unit.continuationCitation) {
@@ -4651,7 +4655,7 @@ function emitErrataTableSection(chapterTitle: string, errataEntries: readonly Bo
   const rows = errataEntries.map((entry) => {
     const volRef = `Vol. ${formatVolumeRoman(entry.priorVolumeNumber)} (${entry.priorEditionYear})`;
     return (
-      `  [#text(size: 8.0pt, weight: "bold", fill: navy)[${escapeTypst(`#${entry.registerNumber}`)}]], ` +
+      `  [#text(size: 8.0pt, weight: "bold", fill: navy)[${escapeTypst(formatDisplayRegisterNumber(entry.registerNumber))}]], ` +
       `[#text(size: 7.6pt, style: "italic", fill: muted)[${escapeTypst(volRef)}]], ` +
       `[#text(size: 8.1pt, weight: "semibold", fill: ink)[${escapeTypst(entry.displayName)}]], ` +
       `[#text(size: 7.8pt, fill: ink)[${escapeTypst(entry.changes.join('; '))}]],`

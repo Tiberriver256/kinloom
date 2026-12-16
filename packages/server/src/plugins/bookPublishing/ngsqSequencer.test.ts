@@ -16,7 +16,7 @@ import { describe, expect, it } from 'vitest';
 import { runTypstBoundedSync } from '../../testing/typstTestRunner.js';
 import { compileBookIr } from './bookIrCompiler.js';
 import { emitEpubFromBookIr } from './epubFromIr.js';
-import { analyzeRenderedPdfLayout } from './layoutLinter.js';
+import { analyzeRenderedPdfLayout, parsePdftotextBboxLayout } from './layoutLinter.js';
 import {
   buildModernFamilyQuickFinder,
   finalizeBookLedgerWithVolumes,
@@ -1078,17 +1078,32 @@ describe('NGSQ Multi-Volume Sequencer, Greedy Packer & 60-Year Continuation Engi
       const livingPages = scorecard.pages.filter((p) => p.role === 'living-spread');
       expect(livingPages.length).toBeGreaterThanOrEqual(1);
 
-      // Verify register-number running headers appear in extracted PDF text
-      expect(bboxXml).toMatch(/#A-1/);
-      expect(bboxXml).toMatch(/#1/);
-      expect(bboxXml).toMatch(/#3/);
+      // Verify clean register-number running headers (without `#` prefix) appear in extracted PDF text
+      expect(bboxXml).toMatch(/>A-1</);
+      expect(bboxXml).toMatch(/>1</);
+      expect(bboxXml).toMatch(/>3</);
+      // Verify zero `#` hashtag before NGSQ register numbers on all non-pedigree pages
+      // (Pedigree charts intentionally use Ahnentafel slot numbers #1, #2, #3.)
+      const nonPedigreeWords = parsePdftotextBboxLayout(bboxXml)
+        .filter((p) => !p.lines.some((ln) => /PEDIGREE\s+CHART|AHNENTAFEL/i.test(ln.text)))
+        .flatMap((p) => p.lines.flatMap((ln) => ln.words.map((w) => w.text)));
+      expect(nonPedigreeWords.filter((w) => /^#(?:A-1|B-1|1|1a|2|2a|3|4|5|U-1)\b/.test(w))).toEqual([]);
 
-      // Verify EPUB compiles cleanly for private Volume I with Quick Finder & living units
+      // Verify underlying machine registerNumber in BookIr stays unchanged
+      const vol1People = vol1.chapters.flatMap((c) => c.people);
+      expect(vol1People.some((p) => p.registerNumber === 'A-1')).toBe(true);
+      expect(vol1People.some((p) => p.registerNumber === '1')).toBe(true);
+
+      // Verify EPUB compiles cleanly for private Volume I with Quick Finder, pure human-name headings & clean registers
       const epub = emitEpubFromBookIr(privateIr);
       expect(epub.bytes.byteLength).toBeGreaterThan(2000);
       const epubText = Buffer.from(epub.bytes).toString('latin1');
       expect(epubText).toContain('Modern Family Quick Finder');
       expect(epubText).toContain('living-unit');
+      expect(epubText).toContain('<h2>Thomas Alder</h2>');
+      expect(epubText).toContain('<h2>Arthur Alder</h2>');
+      const epubNonSvgText = epubText.replace(/<svg[\s\S]*?<\/svg>/g, '');
+      expect(epubNonSvgText).not.toMatch(/#(?:A-1|B-1|1|1a|2|2a|3|4|5|U-1)\b/);
 
       // Negative linter assertions: prove linter catches Tier 1 leaks, duplicate register numbers, missing Quick Finder
       const leakCard = analyzeRenderedPdfLayout({

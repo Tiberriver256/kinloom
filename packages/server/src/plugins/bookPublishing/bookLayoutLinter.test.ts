@@ -37,6 +37,7 @@ import {
   cleanArchivalCaptionText,
   cleanArchivalProvenance,
   formatArchivalDate,
+  formatDisplayRegisterNumber,
   formatInlineProofCaption,
   renderMarkdownBlocksWithProofs,
   stripRawArchivalJargon,
@@ -2249,11 +2250,11 @@ describe('Rendered-PDF Layout Linter Unit Contracts', () => {
     // Page 5-6: Modern Family Quick Finder with 1-row orphan spill on Page 6 -> MUST FAIL TABLE_ORPHAN_ROW
     const qfPage1 = [
       mkLine(72, 80, 300, 92, ['MODERN', 'FAMILY', 'QUICK', 'FINDER']),
-      mkLine(72, 120, 540, 132, ['Sidney', 'Jones', 'Vol.', 'I', '·', '#1']),
-      mkLine(72, 140, 540, 152, ['Clara', 'Vance', 'Vol.', 'I', '·', '#1a']),
+      mkLine(72, 120, 540, 132, ['Sidney', 'Jones', 'Vol.', 'I', '·', '1']),
+      mkLine(72, 140, 540, 152, ['Clara', 'Vance', 'Vol.', 'I', '·', '1a']),
     ].join('\n');
     const qfPage2Orphan = [
-      mkLine(60, 110, 540, 122, ['Alex', 'Garcia', 'Grandchild', 'Vol.', 'III', '·', '#42']),
+      mkLine(60, 110, 540, 122, ['Alex', 'Garcia', 'Grandchild', 'Vol.', 'III', '·', '42']),
     ].join('\n');
 
     // Page 7: Unbalanced index-final (5 entries in Col 1, 0 in Col 2) -> MUST FAIL COLUMN_IMBALANCE
@@ -2398,6 +2399,246 @@ describe('Rendered-PDF Layout Linter Unit Contracts', () => {
     expect(jargonViolations.every((v) => v.physicalPage === 8)).toBe(true);
     expect(sc.captionRawJargon).toBe(4);
     expect(sc.ruleCoverage['CAPTION_RAW_JARGON']).toEqual({ evaluated: 8, skipped: 1 });
+  });
+
+  it('strips # from printed and EPUB register numbers, keeps person headings pure human names, and validates clean running-header registers', () => {
+    expect(formatDisplayRegisterNumber('#F-5')).toBe('F-5');
+    expect(formatDisplayRegisterNumber('S-15')).toBe('S-15');
+    expect(formatDisplayRegisterNumber('under #3')).toBe('under 3');
+    expect(formatDisplayRegisterNumber('')).toBe('');
+
+    const vol: BookIrVolume = {
+      volumeNumber: 1,
+      totalVolumes: 1,
+      volumeTitle: 'The Vance Chronicle',
+      yearSpan: '1806–2026',
+      personRangeLabel: 'Clara Vance – Alex Garcia',
+      photoPlates: [],
+      galleryPlates: [],
+      indexEntries: [],
+      estimatedPages: 12,
+      personCount: 2,
+      chapters: [
+        {
+          id: 'ch-1',
+          number: 1,
+          romanNumeral: 'I',
+          title: 'Vance Branch',
+          subtitle: 'Ancestral line',
+          errataEntries: [
+            {
+              personId: 'per_clara',
+              registerNumber: 'F-5',
+              priorVolumeNumber: 1,
+              priorEditionYear: 2024,
+              displayName: 'Clara Vance',
+              changes: ['Verified 1806 baptismal entry'],
+            },
+          ],
+          people: [
+            {
+              id: 'per_clara',
+              dossierNumber: 1,
+              registerNumber: 'F-5',
+              entryKind: 'full_dossier',
+              displayName: 'Clara Vance',
+              sortName: 'Vance, Clara',
+              lifespan: '1806–1882',
+              birthYear: 1806,
+              deathYear: 1882,
+              generationRoman: 'II',
+              birthDateLabel: '1806',
+              biographyParagraphs: ['Clara Vance settled in Riverbend Township in 1834.'],
+              narrativeBlocks: [
+                {
+                  kind: 'paragraph',
+                  plainText: 'Clara Vance settled in Riverbend Township in 1834.',
+                  runs: [{ kind: 'text', text: 'Clara Vance settled in Riverbend Township in 1834.' }],
+                  dropCap: true,
+                },
+              ],
+              events: [],
+              media: [],
+              citationIndices: [],
+              estimatedLines: 12,
+              parentNames: [],
+              spouseNames: [],
+              childNames: [],
+            },
+            {
+              id: 'per_alex',
+              dossierNumber: 2,
+              registerNumber: '2a',
+              entryKind: 'living_minimal',
+              displayName: 'Alex Garcia',
+              sortName: 'Garcia, Alex',
+              lifespan: 'Living',
+              birthYear: null,
+              deathYear: null,
+              biographyParagraphs: [],
+              events: [],
+              media: [],
+              citationIndices: [],
+              estimatedLines: 6,
+              parentNames: [],
+              spouseNames: [],
+              childNames: [],
+              kinship: {
+                parents: [],
+                spouses: [
+                  {
+                    personId: 'per_sp',
+                    displayName: 'Sidney Jones',
+                    lifespan: 'Living',
+                    inScope: true,
+                    registerNumber: '2',
+                  },
+                ],
+                children: [
+                  {
+                    personId: 'per_ch',
+                    displayName: 'Zhang Wei',
+                    lifespan: 'Living',
+                    inScope: false,
+                    registerNumber: '5',
+                  },
+                ],
+                siblings: [],
+              },
+            },
+          ],
+        },
+      ],
+      quickFinder: {
+        heading: 'Modern Family Quick Finder',
+        subtitle: 'Immediate family directory',
+        focalCoupleLabel: 'Clara Vance',
+        focalPersonId: 'per_clara',
+        groups: [
+          {
+            heading: 'Immediate Family',
+            entries: [
+              {
+                personId: 'per_clara',
+                displayName: 'Clara Vance',
+                relationLabel: 'Ancestor',
+                lifespan: '1806–1882',
+                registerNumber: 'F-5',
+                volumeNumber: 1,
+              },
+              {
+                personId: 'per_ch',
+                displayName: 'Zhang Wei',
+                relationLabel: 'Descendant',
+                lifespan: 'Living',
+                registerNumber: 'under #2',
+                volumeNumber: 1,
+                isLiving: true,
+              },
+            ],
+          },
+        ],
+      },
+    };
+
+    const ir: BookIntermediateRepresentation = {
+      schemaVersion: BOOK_IR_SCHEMA_VERSION,
+      engineVersion: BOOK_TYPST_ENGINE_VERSION,
+      contentHash: 'sha256:0123456789abcdef',
+      title: 'The Vance Chronicle',
+      subtitle: 'A family history chronicle',
+      familyName: 'Vance',
+      edition: 'private',
+      generatedAt: '2026-10-01T00:00:00Z',
+      privacyNotice: 'Private family edition.',
+      stats: {
+        includedPeople: 2,
+        includedLivingPeople: 1,
+        excludedLivingPeople: 0,
+        includedEvents: 0,
+        includedPlaces: 0,
+        includedSources: 0,
+        includedMedia: 0,
+        excludedLivingMedia: 0,
+      },
+      volumes: [vol],
+      quickFinder: vol.quickFinder,
+      gazetteer: [],
+      endnotes: [],
+    };
+
+    const typSrc = emitTypstVolumeFromIr(ir, vol, { trimPreset: 'quarto-8.5x11' });
+    // Dossier heading is pure human name; register lives in right-hand metadata and running header without `#`
+    expect(typSrc).toContain('heading(level: 2, outlined: true)[Clara Vance]');
+    expect(typSrc).not.toContain('heading(level: 2, outlined: true)[\\#F-5');
+    expect(typSrc).not.toContain('heading(level: 2, outlined: true)[F-5');
+    expect(typSrc).toContain('#set-reg("F-5")');
+    expect(typSrc).toContain('[F-5] · #emph[Generation II · 1806\u2060–\u20601882]');
+    expect(typSrc).toContain('Vol.\u00A0I · F-5');
+    expect(typSrc).toContain('Vol.\u00A0I · under 2');
+    expect(typSrc).not.toContain('\\#F-5');
+    expect(typSrc).not.toContain('\\#2a');
+    expect(typSrc).not.toContain('under \\#2');
+
+    const epub = emitEpubFromBookIr(ir);
+    const epubText = Buffer.from(epub.bytes).toString('utf8');
+    expect(epubText).toContain('<h2>Clara Vance</h2>');
+    expect(epubText).toContain('<p class="lifespan">F-5 · Generation II · 1806–1882</p>');
+    expect(epubText).toContain('Vol. I · F-5');
+    expect(epubText).toContain('Vol. I · under 2');
+    expect(epubText).toContain('<h2>Alex Garcia <span class="mono">(2a · Living)</span></h2>');
+    expect(epubText).toContain('Sidney Jones (Living) (2)');
+    expect(epubText).toContain('Zhang Wei (Living) [5]');
+    expect(epubText).not.toMatch(/#(?:F-5|2a|2|5)\b/);
+
+    // Linter running-header check: clean `F-5` passes; missing or `#F-5` fails RUNNING_HEADER_REGISTER_MISSING
+    const mkLine = (y1: number, y2: number, words: readonly string[]) =>
+      `<line xMin="72" yMin="${y1}" xMax="540" yMax="${y2}">${words
+        .map(
+          (w, i) => `<word xMin="${72 + i * 45}" yMin="${y1}" xMax="${110 + i * 45}" yMax="${y2}">${w}</word>`
+        )
+        .join('')}</line>`;
+    const openerProbes = [
+      {
+        val: { kind: 'dossier-opener-start', id: 'per_clara', name: 'Clara Vance', register: 'F-5' },
+        physPage: 1,
+        bodyPage: 1,
+        xPt: 72,
+        yPt: 80,
+      },
+      {
+        val: { kind: 'dossier-opener-rail-end', id: 'per_clara' },
+        physPage: 1,
+        bodyPage: 1,
+        xPt: 72,
+        yPt: 400,
+      },
+      {
+        val: { kind: 'dossier-opener-main-end', id: 'per_clara' },
+        physPage: 1,
+        bodyPage: 1,
+        xPt: 250,
+        yPt: 400,
+      },
+      { val: { kind: 'dossier-end', id: 'per_clara' }, physPage: 1, bodyPage: 1, xPt: 250, yPt: 410 },
+    ];
+    const cleanHdrXml = `<doc><page width="630" height="810">${mkLine(30, 42, ['VANCE', 'BRANCH', 'F-5'])}${mkLine(90, 108, ['Clara', 'Vance', 'settled', 'in', 'Riverbend', 'Township', 'in', '1834.'])}</page></doc>`;
+    const cleanCard = analyzeRenderedPdfLayout({
+      bboxLayoutXml: cleanHdrXml,
+      layoutProbes: openerProbes,
+      trimPreset: 'quarto-8.5x11',
+      expectedVolume: vol,
+    });
+    expect(cleanCard.violations.some((v) => v.code === 'RUNNING_HEADER_REGISTER_MISSING')).toBe(false);
+
+    const hashHdrXml = `<doc><page width="630" height="810">${mkLine(30, 42, ['VANCE', 'BRANCH', '#F-5'])}${mkLine(90, 108, ['Clara', 'Vance', 'settled', 'in', 'Riverbend', 'Township', 'in', '1834.'])}</page></doc>`;
+    const hashCard = analyzeRenderedPdfLayout({
+      bboxLayoutXml: hashHdrXml,
+      layoutProbes: openerProbes,
+      trimPreset: 'quarto-8.5x11',
+      expectedVolume: vol,
+    });
+    expect(hashCard.violations.some((v) => v.code === 'RUNNING_HEADER_REGISTER_MISSING')).toBe(true);
   });
 
   it('sanitizes raw archival jargon, normalizes typographic quotes, prevents mid-name Wm. truncation, adapts print subtitle, and picks volume-scoped frontispiece', async () => {
@@ -4322,7 +4563,8 @@ describe.skipIf(!HAS_REAL_LAYOUT_TOOLCHAIN)(
 
         const pages = parsePdftotextBboxLayout(bboxXml);
         const page2Text = (pages.find((p) => p.physicalPage === 2)?.lines ?? []).map((l) => l.text).join(' ');
-        expect(page2Text).toContain('see Vol. II, #S-12.');
+        expect(page2Text).toContain('see Vol. II, S-12.');
+        expect(page2Text).not.toContain('#S-12');
         expect(page2Text).not.toMatch(/·\s*\./);
 
         expect(sc.brokenCrossRefPunctuation).toBe(0);

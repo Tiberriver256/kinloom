@@ -1374,3 +1374,15 @@ export function formatCompactNoteRefs(nums: readonly number[]): string {
   parts.push(start === prev ? String(start) : `${start}–${prev}`);
   return parts.join(',');
 }
+
+/**
+ * Formats an NGSQ register number for human print and EPUB display by stripping
+ * any leading `#` hashtag prefix (including `under #5` -> `under 5`), leaving
+ * underlying ledger and Book IR register strings untouched.
+ */
+export function formatDisplayRegisterNumber(raw: string): string {
+  return raw
+    .trim()
+    .replace(/^#/, '')
+    .replace(/^(under\s+)#/i, '$1');
+}

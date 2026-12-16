@@ -1,4 +1,5 @@
 import type { BookIrPersonDossier, BookIrVolume } from '@kinloom/core';
+import { formatDisplayRegisterNumber } from './bookFormatting.js';
 import type { BookTrimPresetId } from './types.js';
 import { resolveTrimLayout, type TrimLayoutConfig } from './typstEmitter.js';
 
@@ -2749,7 +2750,7 @@ export function analyzeRenderedPdfLayout(input: AnalyzeRenderedPdfLayoutInput): 
           physicalPage: probe.physPage,
           ownerId: probe.id,
           ownerName: probe.name,
-          message: `Duplicate register number "#${probe.register}" rendered for "${probe.id}" (previously "${prev.id}" on page ${prev.page}).`,
+          message: `Duplicate register number "${formatDisplayRegisterNumber(probe.register)}" rendered for "${probe.id}" (previously "${prev.id}" on page ${prev.page}).`,
           measured: { registerNumber: probe.register, previousPage: prev.page },
         });
       } else {
@@ -2769,7 +2770,7 @@ export function analyzeRenderedPdfLayout(input: AnalyzeRenderedPdfLayoutInput): 
           physicalPage: 0,
           ownerId: d.id,
           ownerName: d.displayName,
-          message: `Duplicate register number "#${d.registerNumber}" in Book IR shared by "${prevId}" and "${d.id}".`,
+          message: `Duplicate register number "${formatDisplayRegisterNumber(d.registerNumber)}" in Book IR shared by "${prevId}" and "${d.id}".`,
           measured: { registerNumber: d.registerNumber },
         });
       } else {
@@ -2831,11 +2832,15 @@ export function analyzeRenderedPdfLayout(input: AnalyzeRenderedPdfLayoutInput): 
     }
   }
 
-  // 8e. Register-number running header check for NGSQ volumes
-  const hasNgsqRegisterNumbers = Boolean(
-    input.expectedVolume?.chapters.some((ch) => ch.people.some((p) => Boolean(p.registerNumber)))
+  // 8e. Register-number running header check for NGSQ volumes (clean register numbers without `#`)
+  const expectedDisplayRegs = new Set(
+    (input.expectedVolume?.chapters ?? [])
+      .flatMap((ch) => ch.people)
+      .map((p) => p.registerNumber)
+      .filter((r): r is string => Boolean(r))
+      .map(formatDisplayRegisterNumber)
   );
-  if (hasNgsqRegisterNumbers && bboxPages.length > 0) {
+  if (expectedDisplayRegs.size > 0 && bboxPages.length > 0) {
     const bodyDossierOrLivingPages = pageMetrics.filter(
       (m) =>
         m.role === 'dossier-opener' ||
@@ -2849,14 +2854,14 @@ export function analyzeRenderedPdfLayout(input: AnalyzeRenderedPdfLayoutInput): 
         const bp = bboxByPage.get(m.physicalPage);
         if (!bp) return false;
         const hdrLines = bp.lines.filter((ln) => ln.yMax <= m.contentTopPt - 2);
-        return hdrLines.some((ln) => /#[A-Z0-9.-]+/i.test(ln.text));
+        return hdrLines.some((ln) => ln.text.split(/\s+/).some((tok) => expectedDisplayRegs.has(tok)));
       });
       if (!hasAnyRegisterHeader) {
         violations.push({
           code: 'RUNNING_HEADER_REGISTER_MISSING',
           severity: 'error',
           physicalPage: bodyDossierOrLivingPages[0]?.physicalPage ?? 0,
-          message: 'NGSQ volume body pages are missing register-number running headers (#...).',
+          message: 'NGSQ volume body pages are missing register-number running headers.',
           measured: { checkedBodyPages: bodyDossierOrLivingPages.length },
         });
       }

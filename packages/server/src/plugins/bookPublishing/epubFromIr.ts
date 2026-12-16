@@ -8,7 +8,7 @@ import {
   formatVolumeRoman,
   renderKinloomMarkPaths,
 } from '@kinloom/core';
-import { pluralize } from './bookFormatting.js';
+import { formatDisplayRegisterNumber, pluralize } from './bookFormatting.js';
 import { resolvePedigreeSvgTokens, resolveVolumeDisplayTitle } from './typstEmitter.js';
 
 export interface EpubResolvedMediaAsset {
@@ -728,7 +728,7 @@ ${tierItems}
       .map((grp) => {
         const rows = grp.entries
           .map((e) => {
-            const regText = e.registerNumber.startsWith('under ') ? e.registerNumber : `#${e.registerNumber}`;
+            const regText = formatDisplayRegisterNumber(e.registerNumber);
             const volReg = `Vol. ${formatVolumeRoman(e.volumeNumber)} · ${regText}`;
             const target = personTargetById.get(e.personId);
             const nameCell = target
@@ -827,8 +827,11 @@ ${tierItems}
         .map(
           (p) =>
             `    <li><a href="#${escapeXml(safeXmlId('person', p.id))}">${escapeXml(
-              (p.registerNumber ? `#${p.registerNumber} ` : p.dossierNumber ? `${p.dossierNumber}. ` : '') +
-                p.displayName
+              (p.registerNumber
+                ? `${formatDisplayRegisterNumber(p.registerNumber)} `
+                : p.dossierNumber
+                  ? `${p.dossierNumber}. `
+                  : '') + p.displayName
             )}</a> <span class="mono">(${styleCircaXhtml(escapeXml(p.lifespan))})</span></li>`
         )
         .join('\n');
@@ -849,7 +852,7 @@ ${tierItems}
         const errRows = chapter.errataEntries
           .map(
             (e) =>
-              `<tr><td class="mono">#${escapeXml(e.registerNumber)}</td><td>Vol. ${escapeXml(formatVolumeRoman(e.priorVolumeNumber))} (${e.priorEditionYear})</td><td><strong>${escapeXml(e.displayName)}</strong></td><td>${escapeXml(e.changes.join('; '))}</td></tr>`
+              `<tr><td class="mono">${escapeXml(formatDisplayRegisterNumber(e.registerNumber))}</td><td>Vol. ${escapeXml(formatVolumeRoman(e.priorVolumeNumber))} (${e.priorEditionYear})</td><td><strong>${escapeXml(e.displayName)}</strong></td><td>${escapeXml(e.changes.join('; '))}</td></tr>`
           )
           .join('\n');
         bodyParts.push(
@@ -858,11 +861,7 @@ ${tierItems}
       }
       for (const person of chapter.people) {
         const anchorId = safeXmlId('person', person.id);
-        const numPrefix = person.registerNumber
-          ? `#${person.registerNumber} `
-          : person.dossierNumber
-            ? `${person.dossierNumber}. `
-            : '';
+        const displayReg = formatDisplayRegisterNumber(person.registerNumber ?? '');
 
         if (person.entryKind === 'living_minimal') {
           const spouses = person.kinship?.spouses ?? [];
@@ -872,7 +871,9 @@ ${tierItems}
               ? `<p class="living-line"><strong>${spouses.length === 1 ? 'Spouse' : 'Spouses'}:</strong> ${spouses
                   .map((s) => {
                     const span = s.lifespan ? ` (${escapeXml(s.lifespan)})` : '';
-                    const reg = s.registerNumber ? ` (#${escapeXml(s.registerNumber)})` : '';
+                    const reg = s.registerNumber
+                      ? ` (${escapeXml(formatDisplayRegisterNumber(s.registerNumber))})`
+                      : '';
                     return `${escapeXml(s.displayName)}${span}${reg}`;
                   })
                   .join('; ')}</p>`
@@ -883,7 +884,9 @@ ${tierItems}
                   .map((c, ci) => {
                     const num = c.numeral ?? `${ci + 1}.`;
                     const span = c.lifespan ? ` (${escapeXml(c.lifespan)})` : '';
-                    const reg = c.registerNumber ? ` [#${escapeXml(c.registerNumber)}]` : '';
+                    const reg = c.registerNumber
+                      ? ` [${escapeXml(formatDisplayRegisterNumber(c.registerNumber))}]`
+                      : '';
                     return `<em>${escapeXml(num)}</em> ${escapeXml(c.displayName)}${span}${reg}`;
                   })
                   .join('; ')}</p>`
@@ -891,8 +894,9 @@ ${tierItems}
           const contHtml = person.continuationCitation
             ? `<p class="continuation-callout"><em>${escapeXml(person.continuationCitation)}</em></p>`
             : '';
+          const livingMeta = (displayReg ? `${displayReg} · ` : '') + person.lifespan;
           bodyParts.push(
-            `<article class="living-unit" id="${escapeXml(anchorId)}">\n  <h2>${escapeXml(numPrefix + person.displayName)} <span class="mono">(${escapeXml(person.lifespan)})</span></h2>\n  ${contHtml}\n  ${spouseHtml}\n  ${childHtml}\n</article>`
+            `<article class="living-unit" id="${escapeXml(anchorId)}">\n  <h2>${escapeXml(person.displayName)} <span class="mono">(${escapeXml(livingMeta)})</span></h2>\n  ${contHtml}\n  ${spouseHtml}\n  ${childHtml}\n</article>`
           );
           continue;
         }
@@ -903,15 +907,16 @@ ${tierItems}
             ? `Generation ${person.generationRoman} · `
             : '';
         const dossierFullHref = `${currentChHref}#${anchorId}`;
-        const dossierShortLabel = person.registerNumber
-          ? `#${person.registerNumber} ${person.displayName}`
+        const dossierShortLabel = displayReg
+          ? `${displayReg} ${person.displayName}`
           : person.dossierNumber
             ? `§${person.dossierNumber} ${person.displayName}`
             : person.displayName;
+        const metaPrefix = displayReg ? `${displayReg} · ${genPrefix}` : genPrefix;
 
         bodyParts.push(`<article class="dossier" id="${escapeXml(anchorId)}">`);
-        bodyParts.push(`  <h2>${escapeXml(numPrefix + person.displayName)}</h2>`);
-        bodyParts.push(`  <p class="lifespan">${escapeXml(genPrefix + person.lifespan)}</p>`);
+        bodyParts.push(`  <h2>${escapeXml(person.displayName)}</h2>`);
+        bodyParts.push(`  <p class="lifespan">${escapeXml(metaPrefix + person.lifespan)}</p>`);
         if (person.continuationCitation) {
           bodyParts.push(
             `  <p class="continuation-callout"><em>${escapeXml(person.continuationCitation)}</em></p>`
