@@ -19,6 +19,17 @@ export const BUILTIN_MODULE_CHANGELOGS: readonly BuiltinModuleChangelogRecord[] 
     name: 'Kinloom Core',
     entries: [
       {
+        version: '0.157.4',
+        date: '2026-12-16',
+        summary: 'Added optional frontispiece metadata to the BookIrVolume contract for Kinloom v0.157.4.',
+        changes: [
+          {
+            category: 'added',
+            text: 'Added optional frontispiece metadata to BookIrVolume in bookPublishing/contracts.ts and updated package version to 0.157.4.',
+          },
+        ],
+      },
+      {
         version: '0.157.3',
         date: '2026-12-15',
         summary: 'Upgraded the Typst book publishing engine contract to 2.3.1 for Kinloom v0.157.3.',
@@ -2505,6 +2516,26 @@ export const BUILTIN_MODULE_CHANGELOGS: readonly BuiltinModuleChangelogRecord[] 
     id: '@kinloom/server',
     name: 'Kinloom Server',
     entries: [
+      {
+        version: '0.157.4',
+        date: '2026-12-16',
+        summary:
+          'Hardened Typst book publishing for large archives with pure human-name headings, O(1) batched layout queries, balanced two-column continuations and A-Z indexes, full-width trailing exhibit cards, cleaner provenance punctuation, and a 27-rule layout linter.',
+        changes: [
+          {
+            category: 'changed',
+            text: 'Removed "#" register prefixes from printed headings and cross-references so dossier headings display pure human names, and promoted trailing single exhibit cards to full width.',
+          },
+          {
+            category: 'fixed',
+            text: 'Replaced per-block Typst layout queries with O(1) batched queries to eliminate 3 GiB out-of-memory failures on large archives, balanced two-column continuations and strict A-Z name/place indexes, hardened widow and cross-volume guards, and cleaned archival provenance punctuation.',
+          },
+          {
+            category: 'added',
+            text: 'Expanded layoutLinter.ts to 27 automated PDF layout rules with per-rule ruleCoverage reporting (evaluated versus skipped counts) alongside the book:preview verification workbench.',
+          },
+        ],
+      },
       {
         version: '0.157.3',
         date: '2026-12-15',
@@ -5020,6 +5051,17 @@ export const BUILTIN_MODULE_CHANGELOGS: readonly BuiltinModuleChangelogRecord[] 
     name: 'Kinloom Cloudflare Worker',
     entries: [
       {
+        version: '0.157.4',
+        date: '2026-12-16',
+        summary: 'Updated Kinloom Cloudflare Worker version metadata for Kinloom v0.157.4.',
+        changes: [
+          {
+            category: 'changed',
+            text: 'Updated package version to 0.157.4 to stay synchronized with the Kinloom v0.157.4 release.',
+          },
+        ],
+      },
+      {
         version: '0.157.3',
         date: '2026-12-15',
         summary: 'Updated Kinloom Cloudflare Worker version metadata for Kinloom v0.157.3.',
@@ -7482,6 +7524,17 @@ export const BUILTIN_MODULE_CHANGELOGS: readonly BuiltinModuleChangelogRecord[] 
     id: '@kinloom/ui',
     name: 'Kinloom UI',
     entries: [
+      {
+        version: '0.157.4',
+        date: '2026-12-16',
+        summary: 'Updated Kinloom UI version metadata for Kinloom v0.157.4.',
+        changes: [
+          {
+            category: 'changed',
+            text: 'Updated package version to 0.157.4 to stay synchronized with the Kinloom v0.157.4 release.',
+          },
+        ],
+      },
       {
         version: '0.157.3',
         date: '2026-12-15',
@@ -9961,6 +10014,26 @@ export const BUILTIN_MODULE_CHANGELOGS: readonly BuiltinModuleChangelogRecord[] 
     name: 'Kinloom CLI',
     entries: [
       {
+        version: '0.157.4',
+        date: '2026-12-16',
+        summary:
+          'Added print-DPI image downscaling during book media staging and delivered v0.157.4 Typst layout, memory, index, and 27-rule linter improvements.',
+        changes: [
+          {
+            category: 'added',
+            text: 'Added print-DPI sharp downscaling when staging book media in bookPublishingPublish.ts so high-resolution portraits and exhibit images compile within print memory budgets.',
+          },
+          {
+            category: 'changed',
+            text: 'Updated book publishing output to use pure human-name headings without "#" register prefixes, full-width trailing exhibit cards, balanced two-column continuations and strict A-Z indexes, cleaned archival provenance punctuation, and O(1) batched Typst queries that eliminate 3 GiB out-of-memory failures on large archives.',
+          },
+          {
+            category: 'added',
+            text: 'Integrated the 27-rule book layout linter with per-rule ruleCoverage diagnostics and the book:preview verification workbench.',
+          },
+        ],
+      },
+      {
         version: '0.157.3',
         date: '2026-12-15',
         summary:
@@ -12426,6 +12499,17 @@ export const BUILTIN_MODULE_CHANGELOGS: readonly BuiltinModuleChangelogRecord[] 
     id: '@kinloom/tokens',
     name: 'Kinloom Design Tokens',
     entries: [
+      {
+        version: '0.157.4',
+        date: '2026-12-16',
+        summary: 'Updated Kinloom Design Tokens version metadata for Kinloom v0.157.4.',
+        changes: [
+          {
+            category: 'changed',
+            text: 'Updated package version to 0.157.4 to stay synchronized with the Kinloom v0.157.4 release.',
+          },
+        ],
+      },
       {
         version: '0.157.3',
         date: '2026-12-15',
