@@ -469,7 +469,8 @@ function extractBodyTextForConservation(
   pages: readonly BboxPage[],
   startPage: number,
   endPage: number,
-  layout: TrimLayoutConfig
+  layout: TrimLayoutConfig,
+  fullWidthStopsByPage?: ReadonlyMap<number, readonly number[]>
 ): string {
   const contentTopPt = layout.topMarginIn * 72;
   const contentBottomPt = (layout.pageHeightIn - layout.bottomMarginIn) * 72;
@@ -482,15 +483,33 @@ function extractBodyTextForConservation(
     const contentLeftPt = (isRecto ? layout.innerMarginIn : layout.outerMarginIn) * 72;
     const contentRightPt =
       (layout.pageWidthIn - (isRecto ? layout.outerMarginIn : layout.innerMarginIn)) * 72;
+    const contentWidthPt = contentRightPt - contentLeftPt;
     const midX = (contentLeftPt + contentRightPt) / 2;
 
-    const bodyLines = page.lines.filter((ln) => ln.yMax > contentTopPt - 2 && ln.yMin < contentBottomPt + 2);
+    const bodyLines = page.lines.filter(
+      (ln) =>
+        ln.yMax > contentTopPt - 2 &&
+        ln.yMin < contentBottomPt + 2 &&
+        !isBannerLikeLine(ln, contentTopPt, contentWidthPt)
+    );
     if (isMultiColPage) {
+      const stopCandidates: number[] = (fullWidthStopsByPage?.get(page.physicalPage) ?? []).filter(
+        (y) => y > contentTopPt + 2
+      );
+      for (const ln of bodyLines) {
+        if (ln.yMin > contentTopPt + 2 && /^CHRONOLOGICAL\s+LIFE\s+EVENTS\b/i.test(ln.text.trim())) {
+          stopCandidates.push(ln.yMin);
+        }
+      }
+      const stopY = stopCandidates.length > 0 ? Math.min(...stopCandidates) - 2 : Number.POSITIVE_INFINITY;
       const leftLines: BboxLine[] = [];
       const rightLines: BboxLine[] = [];
       const fullLines: BboxLine[] = [];
+      const belowStopLines: BboxLine[] = [];
       for (const ln of bodyLines) {
-        if (ln.xMax <= midX + 8) {
+        if (ln.yMin >= stopY) {
+          belowStopLines.push(ln);
+        } else if (ln.xMax <= midX + 8) {
           leftLines.push(ln);
         } else if (ln.xMin >= midX - 8) {
           rightLines.push(ln);
@@ -498,7 +517,9 @@ function extractBodyTextForConservation(
           fullLines.push(ln);
         }
       }
-      const ordered = [...fullLines, ...leftLines, ...rightLines];
+      leftLines.sort((a, b) => a.yMin - b.yMin || a.xMin - b.xMin);
+      rightLines.sort((a, b) => a.yMin - b.yMin || a.xMin - b.xMin);
+      const ordered = [...fullLines, ...leftLines, ...rightLines, ...belowStopLines];
       for (const ln of ordered) {
         chunks.push(joinLineWithoutHyphenBreak(ln));
       }
@@ -796,17 +817,30 @@ export function computeContinuationTailAdjustments(
       }
     }
 
+    const estimateSpilledParagraphPrevHeight = (item: LayoutProbeEntry): number => {
+      const rawHPrev =
+        item.xPt < midX
+          ? Math.max(0, availHeightPt - Math.max(0, item.yPt - contentTopPt)) + availHeightPt
+          : Math.max(0, availHeightPt - Math.max(0, item.yPt - contentTopPt));
+      const prevPageExhibits = (exhibitProbesByPage.get(finalPage - 1) ?? []).filter(
+        (ex) => ex.variant !== 'full-width'
+      );
+      const blockingCount = prevPageExhibits.filter((ex) =>
+        item.xPt < midX
+          ? (ex.xPt < midX && ex.yPt >= item.yPt - 12) || ex.xPt >= midX
+          : ex.xPt >= midX && ex.yPt >= item.yPt - 12
+      ).length;
+      return Math.max(36, rawHPrev - blockingCount * 220);
+    };
+
     if (allItems.length < 2) {
       // Single-item continuation spilling onto a second page or starting on finalPage with empty Col 2
-      if (col2H === 0 && col1H >= 66 && finalPage > span.proseStartPage && !finalPageHasExhibit) {
+      if (col2H === 0 && col1H >= 60 && finalPage > span.proseStartPage && !finalPageHasExhibit) {
         const onlyItem = allItems[0];
         if (onlyItem && onlyItem.physPage === finalPage && linearY(onlyItem) <= 28 && !onlyItem.isFloat) {
           contBalancedTailStartIndexByPersonId[span.id] = onlyItem.idx ?? 0;
         } else if (onlyItem && onlyItem.physPage === finalPage - 1 && !onlyItem.sticky && !onlyItem.isFloat) {
-          const hPrev =
-            onlyItem.xPt < midX
-              ? Math.max(0, availHeightPt - Math.max(0, onlyItem.yPt - contentTopPt)) + availHeightPt
-              : Math.max(0, availHeightPt - Math.max(0, onlyItem.yPt - contentTopPt));
+          const hPrev = estimateSpilledParagraphPrevHeight(onlyItem);
           const hTotal = Math.max(1, hPrev + col1H);
           contSplitLastParagraphByPersonId[span.id] = Math.min(
             0.96,
@@ -906,22 +940,36 @@ export function computeContinuationTailAdjustments(
     }
 
     // Fallback when no clean item-boundary #colbreak() balanced an empty-Col-2 final page
-    if (col2H === 0 && col1H >= 66 && finalPage > span.proseStartPage && !finalPageHasExhibit) {
+    const hasSingleCol1FloatWithDeepProse =
+      finalPageHasExhibit &&
+      finalPageExhibits.length === 1 &&
+      (finalPageExhibits[0]?.xPt ?? midX) < midX &&
+      col1H > 360;
+    if (
+      col2H === 0 &&
+      col1H >= 60 &&
+      finalPage > span.proseStartPage &&
+      (!finalPageHasExhibit || hasSingleCol1FloatWithDeepProse)
+    ) {
       const firstOnFinal = allItems.find((it) => it.physPage === finalPage && it.idx !== undefined);
-      if (firstOnFinal?.idx !== undefined && linearY(firstOnFinal) <= 28 && !firstOnFinal.isFloat) {
+      if (
+        !finalPageHasExhibit &&
+        firstOnFinal?.idx !== undefined &&
+        linearY(firstOnFinal) <= 28 &&
+        !firstOnFinal.isFloat
+      ) {
         contBalancedTailStartIndexByPersonId[span.id] = firstOnFinal.idx;
       } else if (!firstOnFinal) {
         const lastItem = allItems[allItems.length - 1];
         if (lastItem && lastItem.physPage === finalPage - 1 && !lastItem.sticky && !lastItem.isFloat) {
-          const hPrev =
-            lastItem.xPt < midX
-              ? Math.max(0, availHeightPt - Math.max(0, lastItem.yPt - contentTopPt)) + availHeightPt
-              : Math.max(0, availHeightPt - Math.max(0, lastItem.yPt - contentTopPt));
-          const hTotal = Math.max(1, hPrev + col1H);
-          contSplitLastParagraphByPersonId[span.id] = Math.min(
-            0.96,
-            Math.max(0.15, (hPrev + col1H * 0.5) / hTotal)
-          );
+          const hPrev = estimateSpilledParagraphPrevHeight(lastItem);
+          const proseOnFinal = hasSingleCol1FloatWithDeepProse ? Math.max(72, col1H - 220) : col1H;
+          const targetCol2H = hasSingleCol1FloatWithDeepProse
+            ? Math.max(48, Math.min(col1H * 0.5, proseOnFinal - 48))
+            : col1H * 0.5;
+          const hTotal = Math.max(1, hPrev + proseOnFinal);
+          const headH = hPrev + Math.max(24, proseOnFinal - targetCol2H);
+          contSplitLastParagraphByPersonId[span.id] = Math.min(0.96, Math.max(0.15, headH / hTotal));
         }
       }
     }
@@ -2269,8 +2317,21 @@ export function analyzeRenderedPdfLayout(input: AnalyzeRenderedPdfLayoutInput): 
     { label: 'orphaned-slash-after-punct', re: /[([·]\s*\/\s/ },
     { label: 'double-slash-separator', re: /(?:^|\s)\/\s*\/(?:\s|$)/ },
     { label: 'empty-image-token', re: /[,;(]\s*(?:image|file)\s*[)\]]/i },
-    { label: 'literal-typst-brackets', re: /\[\s*\]/ },
   ];
+  const findLiteralTypstBrackets = (raw: string): string | null => {
+    if (/^\s*\[\s*\]\s*$/.test(raw)) {
+      return raw.trim();
+    }
+    const stripped = raw
+      .replace(/‘[^’]*’/g, 'Q')
+      .replace(/“[^”]*”/g, 'Q')
+      .replace(/(?<!\w)'[^']*'(?!\w)/g, 'Q')
+      .replace(/"[^"]*"/g, 'Q')
+      .replace(/`[^`]*`/g, 'Q')
+      .replace(/:\s*\[\s*\]/g, ': Q');
+    const match = /\[\s*\]/.exec(stripped);
+    return match ? match[0] : null;
+  };
   const hasUnclosedOpeningQuote = (raw: string): boolean => {
     const openDouble = (raw.match(/“/g) ?? []).length;
     const closeDouble = (raw.match(/”/g) ?? []).length;
@@ -2289,25 +2350,88 @@ export function analyzeRenderedPdfLayout(input: AnalyzeRenderedPdfLayoutInput): 
       ) && /[A-Z]{2,}(?:[.,]|\s+[A-Z0-9.'’]+)*\s+\/\s*$/.test(raw)
     );
   };
-  const hasWrappedContinuationLine = (ln: BboxLine, allPageLines: readonly BboxLine[]): boolean => {
+  const isNewBlockStartLine = (candText: string): boolean =>
+    /^[(),.;:·]/.test(candText) ||
+    /^\d+\.\s/.test(candText) ||
+    /^[A-Z]$/.test(candText) ||
+    FIGURE_CAPTION_LINE_RE.test(candText) ||
+    /^CHRONOLOGICAL\s+LIFE\s+EVENTS\b/i.test(candText) ||
+    /^(?:SURNAME\s*&\s*PLACE\s+INDEX|INDEX\s+OF\s+(?:PERSONAL\s+NAMES|HISTORIC\s+PLACES)|ENDNOTES\s+REFERENCE|HISTORICAL\s+PLACE\s+GAZETTEER|SOURCE\s+CITATIONS\s*&\s*PROVENANCE\s+ENDNOTES|CHAPTER\s+[IVXLCDM0-9]+|PART\s+[IVXLCDM0-9]+)/i.test(
+      candText
+    );
+  const bboxPageByNum = new Map<number, BboxPage>(bboxPages.map((bp) => [bp.physicalPage, bp]));
+  const hasWrappedContinuationLine = (ln: BboxLine, page: BboxPage): boolean => {
     const lnH = Math.max(1, ln.yMax - ln.yMin);
     const maxWrapGap = Math.max(5.5, lnH * 0.55);
-    return allPageLines.some((cand) => {
+    const sameColBelow = page.lines.some((cand) => {
       if (cand === ln) return false;
       const candText = cand.text.trim();
-      if (!candText) return false;
-      if (/^[(),.;:·]/.test(candText)) return false;
+      if (!candText || isNewBlockStartLine(candText)) return false;
       const vGap = cand.yMin - ln.yMax;
       if (vGap < -1.5 || vGap > maxWrapGap) return false;
       const horizOverlap = Math.min(ln.xMax, cand.xMax) - Math.max(ln.xMin, cand.xMin);
       if (horizOverlap < 12 || Math.abs(cand.xMin - ln.xMin) > 24) return false;
       const candH = Math.max(1, cand.yMax - cand.yMin);
       if (Math.abs(candH - lnH) > 2.5) return false;
-      if (FIGURE_CAPTION_LINE_RE.test(candText) || /^CHRONOLOGICAL\s+LIFE\s+EVENTS\b/i.test(candText)) {
-        return false;
-      }
       return true;
     });
+    if (sameColBelow) return true;
+
+    const isRecto = page.physicalPage % 2 === 1;
+    const pContentLeft = (isRecto ? layout.innerMarginIn : layout.outerMarginIn) * 72;
+    const pContentRight = (layout.pageWidthIn - (isRecto ? layout.outerMarginIn : layout.innerMarginIn)) * 72;
+    const pMidX = (pContentLeft + pContentRight) / 2;
+    if (ln.yMax <= contentTopPt - 2 || ln.yMin >= contentBottomPt + 2) return false;
+
+    const hasAnyBodyLineBelowInSameCol = page.lines.some((cand) => {
+      if (cand === ln) return false;
+      if (cand.yMax <= contentTopPt - 2 || cand.yMin >= contentBottomPt + 2) return false;
+      if (cand.yMin < ln.yMax - 1.5) return false;
+      const horizOverlap = Math.min(ln.xMax, cand.xMax) - Math.max(ln.xMin, cand.xMin);
+      return horizOverlap >= 12;
+    });
+    if (hasAnyBodyLineBelowInSameCol) return false;
+
+    let nextColTopLine: BboxLine | undefined;
+    if (ln.xMax <= pMidX + 8) {
+      const col2Lines = page.lines
+        .filter(
+          (cand) =>
+            cand !== ln &&
+            cand.xMin >= pMidX - 8 &&
+            cand.yMax > contentTopPt - 2 &&
+            cand.yMin < contentBottomPt + 2 &&
+            !isBannerLikeLine(cand, contentTopPt, pContentRight - pContentLeft)
+        )
+        .sort((a, b) => a.yMin - b.yMin || a.xMin - b.xMin);
+      nextColTopLine = col2Lines[0];
+    }
+    if (!nextColTopLine) {
+      const nextPage = bboxPageByNum.get(page.physicalPage + 1);
+      if (nextPage) {
+        const nextRecto = nextPage.physicalPage % 2 === 1;
+        const nLeft = (nextRecto ? layout.innerMarginIn : layout.outerMarginIn) * 72;
+        const nRight = (layout.pageWidthIn - (nextRecto ? layout.outerMarginIn : layout.innerMarginIn)) * 72;
+        const nMidX = (nLeft + nRight) / 2;
+        const nextCol1Lines = nextPage.lines
+          .filter(
+            (cand) =>
+              cand.xMax <= nMidX + 8 &&
+              cand.yMax > contentTopPt - 2 &&
+              cand.yMin < contentBottomPt + 2 &&
+              !isBannerLikeLine(cand, contentTopPt, nRight - nLeft)
+          )
+          .sort((a, b) => a.yMin - b.yMin || a.xMin - b.xMin);
+        nextColTopLine = nextCol1Lines[0];
+      }
+    }
+    if (!nextColTopLine) return false;
+    const nextText = nextColTopLine.text.trim();
+    if (!nextText || isNewBlockStartLine(nextText)) return false;
+    if (nextColTopLine.yMin > contentTopPt + 20) return false;
+    const nextH = Math.max(1, nextColTopLine.yMax - nextColTopLine.yMin);
+    if (Math.abs(nextH - lnH) > 2.5) return false;
+    return true;
   };
   for (const page of bboxPages) {
     recordRule('BROKEN_CROSS_REF_PUNCTUATION', 'evaluated');
@@ -2337,10 +2461,29 @@ export function analyzeRenderedPdfLayout(input: AnalyzeRenderedPdfLayoutInput): 
           break;
         }
       }
+      if (!matched) {
+        const literalBrackets = findLiteralTypstBrackets(text);
+        if (literalBrackets) {
+          violations.push({
+            code: 'BROKEN_CROSS_REF_PUNCTUATION',
+            severity: 'error',
+            physicalPage: pNum,
+            ownerId: roleInfo?.ownerId,
+            ownerName: roleInfo?.ownerName,
+            message: `Page ${pNum} contains broken cross-reference punctuation ("${literalBrackets}") in "${text.slice(0, 90)}".`,
+            measured: {
+              pattern: 'literal-typst-brackets',
+              matchedText: literalBrackets,
+              lineText: text.slice(0, 120),
+            },
+          });
+          matched = true;
+        }
+      }
       if (
         !matched &&
         /\s\/\s*$/.test(text) &&
-        !hasWrappedContinuationLine(ln, page.lines) &&
+        !hasWrappedContinuationLine(ln, page) &&
         !isEpitaphLineBreakSlash(text)
       ) {
         violations.push({
@@ -3045,11 +3188,25 @@ export function analyzeRenderedPdfLayout(input: AnalyzeRenderedPdfLayoutInput): 
         continue;
       }
 
+      const conservationFullWidthStops = new Map<number, number[]>();
+      for (const [pg, ys] of eventsOrStubStopsByPage.entries()) {
+        conservationFullWidthStops.set(pg, [...ys]);
+      }
+      for (const [pg, exs] of exhibitProbesByPage.entries()) {
+        for (const ex of exs) {
+          if (ex.variant === 'full-width') {
+            const arr = conservationFullWidthStops.get(pg) ?? [];
+            arr.push(ex.yPt);
+            conservationFullWidthStops.set(pg, arr);
+          }
+        }
+      }
       const renderedText = extractBodyTextForConservation(
         bboxPages,
         span.openerStartPage,
         span.dossierEndPage,
-        layout
+        layout,
+        conservationFullWidthStops
       );
 
       const blocks =

@@ -708,9 +708,19 @@ function emitTypstPreamble(
   }
 }
 
-#let kin-split-justified-para(words, target-idx, col-w, first-indent: false, hits: none, probes: none) = context {
+#let kin-split-justified-para(words, target-idx, col-w, first-indent: false, hits: none, probes: none, target-tail-h: none) = context {
   let n = words.len()
-  let idx = calc.min(n - 2, calc.max(1, target-idx))
+  if n < 4 {
+    if probes != none { probes.at(0) }
+    if hits != none { hits }
+    if first-indent {
+      par(justify: true, leading: 0.54em, first-line-indent: (amount: 1.3em, all: true), spacing: 0.54em)[#words.join([ ])]
+    } else {
+      par(justify: true, leading: 0.54em, first-line-indent: 0pt, spacing: 0.54em)[#words.join([ ])]
+    }
+    if probes != none { probes.at(1) }
+    return
+  }
   let mk-head(k) = {
     let body = words.slice(0, k).join([ ])
     if first-indent {
@@ -719,28 +729,91 @@ function emitTypstPreamble(
       par(justify: true, leading: 0.54em, first-line-indent: 0pt, spacing: 0.54em)[#body]
     }
   }
+  let mk-tail(k) = {
+    let body = words.slice(k).join([ ])
+    par(justify: true, leading: 0.54em, first-line-indent: 0pt, spacing: 0.54em)[#body]
+  }
+  let line-h = measure(par(justify: true, leading: 0.54em, first-line-indent: 0pt, spacing: 0.54em)[Xg]).height
+  let min-tail-h = calc.max(18pt, line-h * 1.55)
+  let full-h = measure(block(width: col-w)[#mk-head(n)]).height
+  if full-h < min-tail-h * 2 {
+    if probes != none { probes.at(0) }
+    if hits != none { hits }
+    mk-head(n)
+    if probes != none { probes.at(1) }
+    return
+  }
+  let idx = calc.min(n - 2, calc.max(1, target-idx))
+  let want-tail = if target-tail-h != none {
+    calc.max(min-tail-h, calc.min(target-tail-h, full-h - min-tail-h))
+  } else { none }
+  if want-tail != none {
+    let lo = 1
+    let hi = n - 2
+    for _ in range(0, 10) {
+      if lo >= hi { break }
+      let mid = calc.ceil((lo + hi) / 2)
+      let th = measure(block(width: col-w)[#mk-tail(mid)]).height
+      if th >= want-tail {
+        lo = mid
+      } else {
+        hi = mid - 1
+      }
+    }
+    idx = lo
+  }
   let base-h = measure(block(width: col-w)[#mk-head(idx)]).height
-  let best = idx
-  let wrapped = false
-  for step in range(1, 20) {
+  let fwd = none
+  for step in range(1, 24) {
     if idx + step >= n { break }
     let h = measure(block(width: col-w)[#mk-head(idx + step)]).height
     if h > base-h + 0.6pt {
-      best = idx + step - 1
-      wrapped = true
+      fwd = idx + step - 1
       break
     }
-    best = idx + step
   }
-  if not wrapped or best >= n - 1 {
-    let back = idx
-    while back > 1 {
-      let h = measure(block(width: col-w)[#mk-head(back - 1)]).height
-      if h < base-h - 0.6pt {
-        best = back - 1
-        break
+  let bwd = none
+  let back = idx
+  for _ in range(0, 24) {
+    if back <= 1 { break }
+    let h = measure(block(width: col-w)[#mk-head(back - 1)]).height
+    if h < base-h - 0.6pt {
+      bwd = back - 1
+      break
+    }
+    back -= 1
+  }
+  let cands = ()
+  if fwd != none and fwd >= 1 and fwd <= n - 2 { cands.push(fwd) }
+  if bwd != none and bwd >= 1 and bwd <= n - 2 and bwd != fwd { cands.push(bwd) }
+  if cands.len() == 0 { cands.push(idx) }
+  let best = none
+  let best-dist = 99999pt
+  for c in cands {
+    let th = measure(block(width: col-w)[#mk-tail(c)]).height
+    if th >= min-tail-h {
+      let d = if want-tail != none { calc.abs(th - want-tail) } else { calc.abs(c - idx) * 1pt }
+      if best == none or d < best-dist - 0.5pt or (calc.abs(d - best-dist) <= 0.5pt and c > best) {
+        best = c
+        best-dist = d
       }
-      back -= 1
+    }
+  }
+  if best == none {
+    let cur = if bwd != none { bwd } else { idx }
+    let cur-h = measure(block(width: col-w)[#mk-head(cur)]).height
+    best = cur
+    for _ in range(0, 60) {
+      if cur <= 1 { break }
+      let prev-h = measure(block(width: col-w)[#mk-head(cur - 1)]).height
+      cur -= 1
+      if prev-h < cur-h - 0.6pt {
+        cur-h = prev-h
+        best = cur
+        if measure(block(width: col-w)[#mk-tail(cur)]).height >= min-tail-h {
+          break
+        }
+      }
     }
   }
   let head-body = words.slice(0, best).join([ ])
@@ -1061,6 +1134,8 @@ function emitTypstPreamble(
   top-margin: 0.96in,
   bottom-margin: 0.90in,
   last-para-sentences: none,
+  last-para-words: none,
+  col-w: none,
   last-para-indent: false,
   last-para-hits: none,
   last-para-probes: none,
@@ -1084,10 +1159,12 @@ function emitTypstPreamble(
     let e-locs = query(e-lbl)
     let m-locs = query(m-lbl)
     let t-locs = query(t-lbl)
+    let eff-col-w = if col-w != none { col-w } else { (page.width - 1.8in - gutter) / 2 }
     let chosen-break = none
     let balance-tail-start = none
     let balance-tail-max-h = none
     let split-last-sent = none
+    let split-last-word-tail-h = none
     if t-locs.len() == 1 {
       let tv = t-locs.first().value
       let tk = tv.at("kind", default: "tail")
@@ -1096,6 +1173,8 @@ function emitTypstPreamble(
         balance-tail-max-h = tv.max-h
       } else if tk == "split" {
         split-last-sent = tv.sent
+      } else if tk == "word-split" {
+        split-last-word-tail-h = tv.tail-h
       } else if tk == "break" {
         chosen-break = tv.k
       }
@@ -1119,6 +1198,11 @@ function emitTypstPreamble(
           first-on-last = i
         }
         if (sp-pg == last-pg or ep-pg == last-pg) and is-flt(i) {
+          has-float-on-last = true
+        }
+      }
+      if not has-float-on-last and last-pg > first-pg {
+        if query(<kin-cflt>).any(f => f.location().page() == last-pg) {
           has-float-on-last = true
         }
       }
@@ -1193,37 +1277,34 @@ function emitTypstPreamble(
               balance-tail-max-h = rem-h
             }
           }
-        } else if first-on-last == none and has-events-below and last-para-sentences != none and last-para-sentences.len() >= 2 and h-spill >= 66pt and h-spill <= col-h * 0.96 {
+        } else if first-on-last == none and has-events-below and (last-para-sentences != none or last-para-words != none) and h-spill >= 60pt and h-spill <= col-h * 0.96 {
           let sp-last = s-locs.last().location()
           if sp-last.page() <= last-pg - 1 {
-            let sp-pos = sp-last.position()
-            let full-pages-between = calc.max(0, last-pg - 1 - sp-last.page())
-            let h-prev = full-pages-between * 2 * col-h + if sp-pos.x < mid-x {
-              calc.max(0pt, col-h - (sp-pos.y - top-margin)) + col-h
-            } else {
-              calc.max(0pt, col-h - (sp-pos.y - top-margin))
-            }
-            let h-tot = h-prev + h-spill
-            let target-frac = if h-tot > 1pt { (h-prev + h-spill * 0.5) / h-tot } else { 0.5 }
-            let total-chars = last-para-sentences.fold(0, (a, s) => a + s.at(1))
-            let target-chars = total-chars * target-frac
-            let min-chars = total-chars * (h-prev / calc.max(1pt, h-tot) + 0.015)
-            let acc-c = 0
+            let line-h = measure(par(justify: true, leading: 0.54em, first-line-indent: 0pt, spacing: 0.54em)[Xg]).height
+            let min-tail-h = calc.max(18pt, line-h * 1.55)
+            let target-tail-h = h-spill * 0.5
             let best-s = none
-            let best-dist = total-chars
-            for si in range(0, last-para-sentences.len() - 1) {
-              acc-c += last-para-sentences.at(si).at(1)
-              let rem-c = total-chars - acc-c
-              if acc-c >= min-chars and rem-c >= 25 {
-                let d = calc.abs(acc-c - target-chars)
-                if best-s == none or d < best-dist {
-                  best-dist = d
-                  best-s = si + 1
+            if last-para-sentences != none and last-para-sentences.len() >= 2 {
+              let best-dist = 99999pt
+              let s-count = last-para-sentences.len()
+              for step in range(1, s-count) {
+                let k = s-count - step
+                let tb = last-para-sentences.slice(k).map(s => s.at(0)).join([ ])
+                let th = measure(block(width: eff-col-w)[#par(justify: true, leading: 0.54em, first-line-indent: 0pt, spacing: 0.54em)[#tb]]).height
+                if th > h-spill * 0.72 { break }
+                if th >= calc.max(min-tail-h, h-spill * 0.36) and th <= calc.min(h-spill - min-tail-h, h-spill * 0.64) {
+                  let d = calc.abs(th - target-tail-h)
+                  if best-s == none or d < best-dist {
+                    best-dist = d
+                    best-s = k
+                  }
                 }
               }
             }
             if best-s != none {
               split-last-sent = best-s
+            } else if last-para-words != none and last-para-words.len() >= 6 {
+              split-last-word-tail-h = target-tail-h
             }
           }
         }
@@ -1271,6 +1352,19 @@ function emitTypstPreamble(
         #if last-para-probes != none { last-para-probes.at(1) }
         #metadata(last-i)#e-lbl
       ]
+    } else if split-last-word-tail-h != none and last-para-words != none {
+      let last-i = items.len() - 1
+      [#metadata((kind: "word-split", tail-h: split-last-word-tail-h))#t-lbl]
+      columns(2, gutter: gutter)[
+        #for i in range(0, last-i) {
+          [#metadata(i)#s-lbl]
+          pick-item(i, true)
+          [#metadata(i)#e-lbl]
+        }
+        #metadata(last-i)#s-lbl
+        #kin-split-justified-para(last-para-words, 1, eff-col-w, first-indent: last-para-indent, hits: last-para-hits, probes: last-para-probes, target-tail-h: split-last-word-tail-h)
+        #metadata(last-i)#e-lbl
+      ]
     } else {
       if chosen-break != none {
         [#metadata((kind: "break", k: chosen-break))#t-lbl]
@@ -1299,6 +1393,8 @@ function emitTypstPreamble(
   top-margin: 0.96in,
   bottom-margin: 0.90in,
   last-para-sentences: none,
+  last-para-words: none,
+  col-w: none,
   last-para-indent: false,
   last-para-hits: none,
   last-para-probes: none,
@@ -1321,6 +1417,8 @@ function emitTypstPreamble(
         top-margin: top-margin,
         bottom-margin: bottom-margin,
         last-para-sentences: last-para-sentences,
+        last-para-words: last-para-words,
+        col-w: col-w,
         last-para-indent: last-para-indent,
         last-para-hits: last-para-hits,
         last-para-probes: last-para-probes,
@@ -1349,6 +1447,8 @@ function emitTypstPreamble(
           top-margin: top-margin,
           bottom-margin: bottom-margin,
           last-para-sentences: last-para-sentences,
+          last-para-words: last-para-words,
+          col-w: col-w,
           last-para-indent: last-para-indent,
           last-para-hits: last-para-hits,
           last-para-probes: last-para-probes,
@@ -1480,9 +1580,13 @@ function emitTypstPreamble(
   })
 }
 
-#let kin-index-cols(n, gutter: 0.26in, bottom-margin: 0.9in, group-id, items, keep-with-next-flags: none, entries-ready: true) = {
+#let kin-index-cols(n, gutter: 0.26in, bottom-margin: 0.9in, group-id, items, keep-with-next-flags: none, entries-ready: true, wait-for: none) = {
   if items.len() == 0 { return }
+  let done-lbl = label("kin-idx-done-" + group-id)
   if n <= 1 or items.len() == 1 {
+    if entries-ready {
+      [#metadata(true)#done-lbl]
+    }
     items.join()
     return
   }
@@ -1492,12 +1596,17 @@ function emitTypstPreamble(
   let brk-locs = query(brk-lbl)
   let rdy-locs = query(rdy-lbl)
   let locs = query(pos-lbl)
+  let upstream-ready = if wait-for != none { query(wait-for).len() == 1 } else { rdy-locs.len() == 1 }
   let break-indices = ()
   let latch-breaks = false
+  let mark-done = false
   if brk-locs.len() == 1 {
     break-indices = brk-locs.first().value
     latch-breaks = true
-  } else if rdy-locs.len() == 1 and locs.len() == items.len() and items.len() >= 2 {
+    mark-done = true
+  } else if upstream-ready and locs.len() == items.len() and items.len() >= 2 {
+    mark-done = true
+    latch-breaks = true
     let last-pg = locs.last().location().page()
     let first-on-last = none
     let col-mins = ()
@@ -1521,15 +1630,31 @@ function emitTypstPreamble(
     }
     if first-on-last != none {
       let tail-len = items.len() - first-on-last
-      let total-span = 0pt
       let min-y = none
       for c in range(0, n) {
         let mn = col-mins.at(c)
-        let mx = col-maxs.at(c)
-        if mn != none and mx != none {
-          if min-y == none or mn < min-y { min-y = mn }
-          total-span += (mx - mn) + 12pt
+        if mn != none and (min-y == none or mn < min-y) { min-y = mn }
+      }
+      let item-cols = ()
+      let item-ys = ()
+      for k in range(first-on-last, items.len()) {
+        let pos = locs.at(k).location().position()
+        let c = calc.min(n - 1, calc.max(0, calc.floor(pos.x / col-w-est)))
+        item-cols.push(c)
+        item-ys.push(pos.y)
+      }
+      let item-hs = ()
+      let total-h = 0pt
+      for idx in range(0, tail-len) {
+        let c = item-cols.at(idx)
+        let y0 = item-ys.at(idx)
+        let h = if idx + 1 < tail-len and item-cols.at(idx + 1) == c {
+          calc.max(6pt, item-ys.at(idx + 1) - y0)
+        } else {
+          12pt
         }
+        item-hs.push(h)
+        total-h += h
       }
       let avail-last-h = if min-y != none {
         calc.max(120pt, page.height - bottom-margin - min-y)
@@ -1537,31 +1662,45 @@ function emitTypstPreamble(
         page.height - bottom-margin * 2
       }
       let col2-empty = n >= 2 and col-mins.at(1) == none
-      let max-balance-span = avail-last-h * (1.55 + (n - 2) * 0.5)
-      if tail-len >= n and (col2-empty or total-span <= max-balance-span) {
+      let max-balance-h = avail-last-h * (1.42 + (n - 2) * 0.45)
+      if tail-len >= n and (col2-empty or total-h <= max-balance-h) {
         for b in range(1, n) {
+          let want-h = total-h * b / n
+          let acc-h = 0pt
           let target = first-on-last + calc.ceil(tail-len * b / n)
+          for idx in range(0, tail-len) {
+            if idx > 0 and acc-h >= want-h {
+              target = first-on-last + idx
+              break
+            }
+            acc-h += item-hs.at(idx)
+          }
+          let base-target = target
           while target > first-on-last and keep-with-next-flags != none and target - 1 < keep-with-next-flags.len() and keep-with-next-flags.at(target - 1) {
             target -= 1
           }
           if target <= first-on-last {
-            target = first-on-last + calc.ceil(tail-len * b / n)
+            target = base-target
             while target < items.len() and keep-with-next-flags != none and target - 1 < keep-with-next-flags.len() and keep-with-next-flags.at(target - 1) {
               target += 1
             }
           }
           if target > first-on-last and target < items.len() and (break-indices.len() == 0 or target > break-indices.last()) {
-            break-indices.push(target)
+            let h-before = item-hs.slice(0, target - first-on-last).fold(0pt, (a, x) => a + x)
+            let h-after = total-h - h-before
+            if col2-empty or (h-before <= avail-last-h * 0.92 and h-after <= avail-last-h * 0.92) {
+              break-indices.push(target)
+            }
           }
         }
       }
     }
-    if break-indices.len() > 0 {
-      latch-breaks = true
-    }
   }
   if entries-ready {
     [#metadata(true)#rdy-lbl]
+  }
+  if mark-done {
+    [#metadata(true)#done-lbl]
   }
   if latch-breaks {
     [#metadata(break-indices)#brk-lbl]
@@ -2952,7 +3091,9 @@ function emitInlineExhibitCardTypst(
   emittedEndnoteNums?: ReadonlySet<number>
 ): string {
   const wrapFloat = (cardMarkup: string): string =>
-    floatInColumn ? `#place(auto, float: true, clearance: 9pt)[${cardMarkup}]` : cardMarkup;
+    floatInColumn
+      ? `#place(auto, float: true, clearance: 9pt)[#metadata(true)<kin-cflt>${cardMarkup}]`
+      : cardMarkup;
   const safePath = escapeTypstPathLiteral(resolvedPath);
   const notesMarkup = formatExhibitNotesTypst(ex.footnoteNums, emittedEndnoteNums);
   const cropExpr = formatCropExprTypst(ex.cropInsets, ex.needsNegativeCrop ? 0.055 : 0.0);
@@ -3598,9 +3739,12 @@ function splitParagraphBlockAtSentenceFraction(
   // targetFraction = (hPrev + 0.5 * col1H) / (hPrev + col1H) => spill starts at 2 * targetFraction - 1.
   // Never split before spillStartFrac so #colbreak() never fires on the prior page.
   const spillStartFrac = Math.max(0.12, 2 * clampedFrac - 1);
+  const spillSpan = Math.max(0.04, 1 - spillStartFrac);
   const targetChars = totalEff * clampedFrac;
-  const minChars = Math.max(60, totalEff * Math.min(0.95, spillStartFrac + 0.02));
-  const maxChars = Math.min(totalEff - 45, totalEff * Math.min(0.98, clampedFrac + (1 - clampedFrac) * 0.6));
+  const minFrac = Math.min(clampedFrac - 0.04, spillStartFrac + spillSpan * 0.34);
+  const maxFrac = Math.max(clampedFrac + 0.04, spillStartFrac + spillSpan * 0.66);
+  const minChars = Math.max(60, totalEff * Math.min(0.95, Math.max(0.12, minFrac)));
+  const maxChars = Math.min(totalEff - 45, totalEff * Math.min(0.98, maxFrac));
   if (maxChars <= minChars) return null;
 
   let bestSentence: { runIdx: number; offset: number; dist: number } | null = null;
@@ -5551,6 +5695,9 @@ function emitPersonDossier(
             overflowEvents.length > 0 ||
             spillStubLedgerToContinuation ||
             trailingFullWidthExhibits.length > 0;
+          const contColWIn = roundToThousandth(
+            (layout.pageWidthIn - layout.innerMarginIn - layout.outerMarginIn - 0.32) / 2
+          );
           let lastParaSplitArgs = '';
           if (
             hasEventsOrFullWidthBelow &&
@@ -5563,7 +5710,8 @@ function emitPersonDossier(
             const prevBlk = effectiveContBlocks[effectiveContBlocks.length - 2];
             if (lastBlk?.kind === 'paragraph') {
               const sents = splitParagraphBlockIntoTypstSentences(lastBlk, hitRegistry.emittedEndnoteNums);
-              if (sents && sents.length >= 2) {
+              const words = splitParagraphBlockIntoTypstWordTokens(lastBlk, hitRegistry.emittedEndnoteNums);
+              if ((sents && sents.length >= 2) || (words && words.length >= 6)) {
                 const lastIdx = streamItems.length - 1;
                 const lastItemProbe = `#metadata((kind: "cont-item", id: "${dossierIdEsc}", idx: ${lastIdx}, sticky: false, isFloat: false)) <kinloom-layout-probe>`;
                 const lastIndent =
@@ -5572,8 +5720,15 @@ function emitPersonDossier(
                 const lastHits =
                   hitRegistry.emitPlaceHits(lastBlk.mentionedPlaceIds, dossier.id) +
                   hitRegistry.emitPersonMentionHits(lastBlk.mentionedPersonIds, dossier.id);
-                const sentTuple = sents.map((s) => `([${s.markup}], ${s.chars})`).join(', ');
-                lastParaSplitArgs = `, last-para-sentences: (${sentTuple},), last-para-indent: ${lastIndent ? 'true' : 'false'}${lastHits ? `, last-para-hits: [${lastHits}]` : ''}, last-para-probes: ([${lastItemProbe}], [${tailEndProbe}])`;
+                const sentArg =
+                  sents && sents.length >= 2
+                    ? `, last-para-sentences: (${sents.map((s) => `([${s.markup}], ${s.chars})`).join(', ')},)`
+                    : '';
+                const wordsArg =
+                  words && words.length >= 6
+                    ? `, last-para-words: (${words.map((w) => `[${w.markup}]`).join(', ')},)`
+                    : '';
+                lastParaSplitArgs = `${sentArg}${wordsArg}, col-w: ${contColWIn}in, last-para-indent: ${lastIndent ? 'true' : 'false'}${lastHits ? `, last-para-hits: [${lastHits}]` : ''}, last-para-probes: ([${lastItemProbe}], [${tailEndProbe}])`;
               }
             }
           }
@@ -6497,8 +6652,9 @@ function emitBackMatter(
       }
       if (placeIdxItems.length > 0) {
         pushCodeSubbanner('Index of Historic Places', personIdxItems.length > 0 ? '12pt' : '0pt');
+        const waitArg = personIdxItems.length > 0 ? `, wait-for: label("kin-idx-done-person")` : '';
         idxBody.push(
-          `  kin-index-cols(${layout.indexCols}, gutter: 0.26in, bottom-margin: ${indexBottomMarginIn}in, "place", (${placeIdxItems.map((x) => `[\n${x.markup}\n]`).join(', ')},), keep-with-next-flags: (${placeIdxItems.map((x) => (x.isStickyHeader ? 'true' : 'false')).join(', ')},), entries-ready: kin-idx-ready)`
+          `  kin-index-cols(${layout.indexCols}, gutter: 0.26in, bottom-margin: ${indexBottomMarginIn}in, "place", (${placeIdxItems.map((x) => `[\n${x.markup}\n]`).join(', ')},), keep-with-next-flags: (${placeIdxItems.map((x) => (x.isStickyHeader ? 'true' : 'false')).join(', ')},), entries-ready: kin-idx-ready${waitArg})`
         );
       }
       idxBody.push(`}`);

@@ -6816,7 +6816,11 @@ describe('Round-4 Full-Fleet Blockers (5 exact root causes)', () => {
           };
 
           const typ1 = path.join(tmpDir, 'tail-p1.typ');
-          fs.writeFileSync(typ1, emitTypstVolumeFromIr(ir, vol, { trimPreset: 'quarto-8.5x11' }), 'utf8');
+          const pdf1 = path.join(tmpDir, 'tail-p1.pdf');
+          const pass1Src = emitTypstVolumeFromIr(ir, vol, { trimPreset: 'quarto-8.5x11' });
+          expect(pass1Src).toContain('last-para-words:');
+          fs.writeFileSync(typ1, pass1Src, 'utf8');
+          runTypstBoundedSync(TYPST_BIN!, ['compile', '--root', tmpDir, typ1, pdf1]);
           const probes1 = queryTypstReport(
             TYPST_BIN!,
             typ1,
@@ -6825,17 +6829,34 @@ describe('Round-4 Full-Fleet Blockers (5 exact root causes)', () => {
             '<kinloom-layout-report>',
             false
           );
-          const adj = computeContinuationTailAdjustments(probes1, 'quarto-8.5x11', 20);
-          expect(adj.contSplitLastParagraphByPersonId['per_alder_single_sent']).toBeGreaterThan(0.2);
+          const bboxXml1 = execFileSync('pdftotext', ['-bbox-layout', pdf1, '-'], {
+            encoding: 'utf8',
+            maxBuffer: 32 * 1024 * 1024,
+          });
+          const plainPdfText1 = execFileSync('pdftotext', [pdf1, '-'], {
+            encoding: 'utf8',
+            maxBuffer: 32 * 1024 * 1024,
+          });
+          expect(plainPdfText1).not.toMatch(/^\s*\[\]\s*$/m);
+          const sc1 = analyzeRenderedPdfLayout({
+            bboxLayoutXml: bboxXml1,
+            layoutProbes: probes1,
+            trimPreset: 'quarto-8.5x11',
+            expectedVolume: vol,
+          });
+          expect(sc1.columnImbalances).toBe(0);
+          expect(sc1.columnWidowLines).toBe(0);
+          expect(sc1.looseJustifiedLines).toBe(0);
+          expect(sc1.brokenCrossRefPunctuation).toBe(0);
+          expect(sc1.textConservationOk).toBe(true);
+          expect(sc1.errorCount).toBe(0);
 
+          // Explicit Pass-2 contSplitLastParagraphByPersonId path also renders cleanly with zero widows
           const typ2 = path.join(tmpDir, 'tail-p2.typ');
           const pdf2 = path.join(tmpDir, 'tail-p2.pdf');
           const pass2Src = emitTypstVolumeFromIr(ir, vol, {
             trimPreset: 'quarto-8.5x11',
-            contColBreakIndexByPersonId: adj.contColBreakIndexByPersonId,
-            promotedFullWidthExhibitFigNumsByPersonId: adj.promotedFullWidthExhibitFigNumsByPersonId,
-            contBalancedTailStartIndexByPersonId: adj.contBalancedTailStartIndexByPersonId,
-            contSplitLastParagraphByPersonId: adj.contSplitLastParagraphByPersonId,
+            contSplitLastParagraphByPersonId: { per_alder_single_sent: 0.78 },
           });
           expect(pass2Src).toContain('#kin-split-justified-para(');
           fs.writeFileSync(typ2, pass2Src, 'utf8');
@@ -6848,26 +6869,22 @@ describe('Round-4 Full-Fleet Blockers (5 exact root causes)', () => {
             '<kinloom-layout-report>',
             false
           );
-          const bboxXml = execFileSync('pdftotext', ['-bbox-layout', pdf2, '-'], {
+          const bboxXml2 = execFileSync('pdftotext', ['-bbox-layout', pdf2, '-'], {
             encoding: 'utf8',
             maxBuffer: 32 * 1024 * 1024,
           });
-          const plainPdfText = execFileSync('pdftotext', [pdf2, '-'], {
-            encoding: 'utf8',
-            maxBuffer: 32 * 1024 * 1024,
-          });
-          expect(plainPdfText).not.toMatch(/^\s*\[\]\s*$/m);
-          const sc = analyzeRenderedPdfLayout({
-            bboxLayoutXml: bboxXml,
+          const sc2 = analyzeRenderedPdfLayout({
+            bboxLayoutXml: bboxXml2,
             layoutProbes: probes2,
             trimPreset: 'quarto-8.5x11',
             expectedVolume: vol,
           });
-          expect(sc.columnImbalances).toBe(0);
-          expect(sc.looseJustifiedLines).toBe(0);
-          expect(sc.brokenCrossRefPunctuation).toBe(0);
-          expect(sc.textConservationOk).toBe(true);
-          expect(sc.errorCount).toBe(0);
+          expect(sc2.columnImbalances).toBe(0);
+          expect(sc2.columnWidowLines).toBe(0);
+          expect(sc2.looseJustifiedLines).toBe(0);
+          expect(sc2.brokenCrossRefPunctuation).toBe(0);
+          expect(sc2.textConservationOk).toBe(true);
+          expect(sc2.errorCount).toBe(0);
         } finally {
           fs.rmSync(tmpDir, { recursive: true, force: true });
         }
@@ -7316,6 +7333,828 @@ describe('Round-4 Full-Fleet Blockers (5 exact root causes)', () => {
           fs.rmSync(tmpDir, { recursive: true, force: true });
         }
       }, 120_000);
+    }
+  );
+});
+
+describe('Round-5 Full-Fleet Final 4 Root Causes', () => {
+  it('allows wrapped endnote trailing slashes across column and page breaks while flagging genuine dangling slashes', () => {
+    const mkLine = (xMin: number, yMin: number, xMax: number, yMax: number, text: string): string =>
+      `<line xMin="${xMin}" yMin="${yMin}" xMax="${xMax}" yMax="${yMax}"><word xMin="${xMin}" yMin="${yMin}" xMax="${xMax}" yMax="${yMax}">${text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')}</word></line>`;
+
+    // Page 1 (recto): Col 1 bottom wraps across to Col 2 top; Col 2 bottom wraps across to Page 2 Col 1 top
+    const validPagesXml = `<!DOCTYPE html><html><body><doc>
+      <page width="630" height="810"><flow><block xMin="72" yMin="67" xMax="572" yMax="725">
+        ${mkLine(86, 709, 285, 718, 'Cedar County Probate Clerk, Riverbend Historical Archive /')}
+        ${mkLine(342, 68, 540, 77, 'Public Registry (Collection 1042, Reel 9, Frame 214).')}
+        ${mkLine(342, 708, 555, 717, 'TABLET / OF / THOMAS MERCER / BORN / MAY 12. 1824 /')}
+      </block></flow></page>
+      <page width="630" height="810"><flow><block xMin="58" yMin="35" xMax="558" yMax="725">
+        ${mkLine(58, 36, 320, 51, 'Source Citations & Provenance Endnotes (continued)')}
+        ${mkLine(86, 68, 280, 77, 'DIED / NOV. 4. 1899 / Oak Hollow Cemetery); Cedar Registry.')}
+      </block></flow></page>
+    </doc></body></html>`;
+
+    const validSc = analyzeRenderedPdfLayout({
+      bboxLayoutXml: validPagesXml,
+      layoutProbes: [],
+      trimPreset: 'quarto-8.5x11',
+    });
+    expect(validSc.brokenCrossRefPunctuation).toBe(0);
+
+    // Genuine dangling slashes before a new numbered endnote, before a figure caption, or at section end MUST still fail
+    const brokenPagesXml = `<!DOCTYPE html><html><body><doc>
+      <page width="630" height="810"><flow><block xMin="72" yMin="67" xMax="572" yMax="725">
+        ${mkLine(86, 709, 285, 718, 'Cedar County Deed Book A; credit Clara Alder /')}
+        ${mkLine(342, 68, 540, 77, '42. Riverbend Township Tax Roll, 1870, folio 19.')}
+        ${mkLine(342, 708, 555, 717, 'Oak Hollow Parish Register; credit Owen Vance /')}
+      </block></flow></page>
+      <page width="630" height="810"><flow><block xMin="58" yMin="35" xMax="558" yMax="725">
+        ${mkLine(58, 36, 320, 51, 'Source Citations & Provenance Endnotes (continued)')}
+        ${mkLine(86, 68, 280, 77, '43. Pine Ridge Probate Ledger, Book C, p. 112.')}
+      </block></flow></page>
+    </doc></body></html>`;
+
+    const brokenSc = analyzeRenderedPdfLayout({
+      bboxLayoutXml: brokenPagesXml,
+      layoutProbes: [],
+      trimPreset: 'quarto-8.5x11',
+    });
+    const slashViols = brokenSc.violations.filter(
+      (v) =>
+        v.code === 'BROKEN_CROSS_REF_PUNCTUATION' && v.measured?.['pattern'] === 'dangling-trailing-slash'
+    );
+    expect(slashViols.length).toBe(2);
+  });
+
+  it('scopes literal-typst-brackets away from quoted prose/code and bracketed quotes while catching bare [] artifacts', () => {
+    const mkPage = (lines: readonly string[]): string => {
+      const rendered = lines
+        .map((txt, idx) => {
+          const y0 = 80 + idx * 18;
+          return `<line xMin="72" yMin="${y0}" xMax="290" yMax="${y0 + 10}"><word xMin="72" yMin="${y0}" xMax="290" yMax="${y0 + 10}">${txt.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')}</word></line>`;
+        })
+        .join('');
+      return `<!DOCTYPE html><html><body><doc><page width="630" height="810"><flow><block xMin="72" yMin="70" xMax="290" yMax="400">${rendered}</block></flow></page></doc></body></html>`;
+    };
+
+    const validSc = analyzeRenderedPdfLayout({
+      bboxLayoutXml: mkPage([
+        'record carries zero parents (‘parents: []’), whereas duplicate entries diverge',
+        "schema field ('children: []') and key: [] stay empty in the ledger",
+        'Naturalized [‘Na’], daughter Alice [“Mice”] 8, and Clara [‘Clarie’] 5',
+      ]),
+      layoutProbes: [],
+      trimPreset: 'quarto-8.5x11',
+    });
+    expect(validSc.brokenCrossRefPunctuation).toBe(0);
+
+    const brokenSc = analyzeRenderedPdfLayout({
+      bboxLayoutXml: mkPage([
+        '[]',
+        '  [ ]  ',
+        'Unquoted Typst bracket leak [] inside narrative text',
+        "Thomas's ledger and Mary's [] stray bracket",
+      ]),
+      layoutProbes: [],
+      trimPreset: 'quarto-8.5x11',
+    });
+    const bracketViols = brokenSc.violations.filter(
+      (v) => v.code === 'BROKEN_CROSS_REF_PUNCTUATION' && v.measured?.['pattern'] === 'literal-typst-brackets'
+    );
+    expect(bracketViols.length).toBe(4);
+  });
+
+  it('preserves Col-1-to-Col-2 reading order above CHRONOLOGICAL LIFE EVENTS in TEXT_CONSERVATION while still catching dropped paragraphs', () => {
+    const mkLine = (xMin: number, yMin: number, xMax: number, yMax: number, text: string): string =>
+      `<line xMin="${xMin}" yMin="${yMin}" xMax="${xMax}" yMax="${yMax}"><word xMin="${xMin}" yMin="${yMin}" xMax="${xMax}" yMax="${yMax}">${text}</word></line>`;
+
+    const p1 =
+      'Hannah Mercer was born in Riverbend Township in May 1856 and spent her brief infancy along Cedar Creek.';
+    const p2 =
+      'The municipal death register recorded her loss in August 1856 before her younger brother Thomas arrived later in August 1859.';
+    const pMissing =
+      'This third paragraph was intentionally omitted from the rendered PDF to prove strict conservation checking.';
+
+    const buildDossierVol = (includeMissing: boolean): BookIrVolume => ({
+      volumeNumber: 1,
+      totalVolumes: 1,
+      volumeTitle: 'The Mercer Conservation Fixture',
+      yearSpan: '1856–1859',
+      personRangeLabel: 'Mercer',
+      chapters: [
+        {
+          id: 'ch_1',
+          number: 1,
+          romanNumeral: 'I',
+          title: 'Conservation Line',
+          subtitle: 'Synthetic fixture',
+          yearSpan: '1856–1859',
+          people: [
+            {
+              id: 'per_hannah_mercer_cons',
+              dossierNumber: 1,
+              registerNumber: '1',
+              displayName: 'Hannah Mercer',
+              sortName: 'Mercer, Hannah',
+              birthYear: 1856,
+              deathYear: 1856,
+              lifespan: '1856–1856',
+              generationRoman: 'I',
+              parentNames: [],
+              spouseNames: [],
+              childNames: [],
+              media: [],
+              biographyParagraphs: includeMissing ? [p1, p2, pMissing] : [p1, p2],
+              narrativeBlocks: (includeMissing ? [p1, p2, pMissing] : [p1, p2]).map((text, idx) => ({
+                kind: 'paragraph' as const,
+                plainText: text,
+                runs: [{ kind: 'text' as const, text }],
+                dropCap: idx === 0,
+              })),
+              events: [],
+              citationIndices: [],
+              estimatedLines: 20,
+            },
+          ],
+        },
+      ],
+      photoPlates: [],
+      galleryPlates: [],
+      indexEntries: [],
+      estimatedPages: 4,
+      personCount: 1,
+    });
+
+    const probes = [
+      {
+        val: { kind: 'dossier-opener-start', id: 'per_hannah_mercer_cons', name: 'Hannah Mercer' },
+        physPage: 1,
+        bodyPage: 1,
+        xPt: 72,
+        yPt: 70,
+      },
+      {
+        val: { kind: 'dossier-opener-rail-end', id: 'per_hannah_mercer_cons' },
+        physPage: 1,
+        bodyPage: 1,
+        xPt: 72,
+        yPt: 400,
+      },
+      {
+        val: { kind: 'dossier-opener-main-end', id: 'per_hannah_mercer_cons' },
+        physPage: 1,
+        bodyPage: 1,
+        xPt: 250,
+        yPt: 400,
+      },
+      {
+        val: { kind: 'dossier-cont-prose-start', id: 'per_hannah_mercer_cons', cols: 2 },
+        physPage: 2,
+        bodyPage: 2,
+        xPt: 58,
+        yPt: 70,
+      },
+      {
+        val: { kind: 'dossier-cont-prose-end', id: 'per_hannah_mercer_cons' },
+        physPage: 2,
+        bodyPage: 2,
+        xPt: 58,
+        yPt: 145,
+      },
+      {
+        val: { kind: 'dossier-events-start', id: 'per_hannah_mercer_cons' },
+        physPage: 2,
+        bodyPage: 2,
+        xPt: 58,
+        yPt: 150,
+      },
+      {
+        val: { kind: 'dossier-events-end', id: 'per_hannah_mercer_cons' },
+        physPage: 2,
+        bodyPage: 2,
+        xPt: 58,
+        yPt: 210,
+      },
+      {
+        val: { kind: 'dossier-end', id: 'per_hannah_mercer_cons' },
+        physPage: 2,
+        bodyPage: 2,
+        xPt: 58,
+        yPt: 210,
+      },
+    ];
+
+    // Page 2 splits p2 across Col 1 and Col 2 right above left-aligned CHRONOLOGICAL LIFE EVENTS + date cells
+    const bboxXml = `<!DOCTYPE html><html><body><doc>
+      <page width="630" height="810"><flow><block xMin="72" yMin="70" xMax="558" yMax="400">
+        ${mkLine(250, 100, 550, 112, p1)}
+      </block></flow></page>
+      <page width="630" height="810"><flow><block xMin="58" yMin="67" xMax="558" yMax="220">
+        ${mkLine(58, 70, 295, 81, 'The municipal death register recorded her loss in August')}
+        ${mkLine(58, 82, 295, 93, '1856 before her younger brother Thomas arrived')}
+        ${mkLine(320, 70, 540, 81, 'later in August 1859.')}
+        ${mkLine(58, 152, 172, 160, 'CHRONOLOGICAL LIFE EVENTS')}
+        ${mkLine(58, 166, 110, 174, '1 May 1856')}
+        ${mkLine(140, 166, 360, 174, 'Birth of Hannah Mercer in Riverbend')}
+      </block></flow></page>
+    </doc></body></html>`;
+
+    const okSc = analyzeRenderedPdfLayout({
+      bboxLayoutXml: bboxXml,
+      layoutProbes: probes,
+      trimPreset: 'quarto-8.5x11',
+      expectedVolume: buildDossierVol(false),
+    });
+    expect(okSc.textConservationOk).toBe(true);
+    expect(okSc.missingParagraphCount).toBe(0);
+
+    const missingSc = analyzeRenderedPdfLayout({
+      bboxLayoutXml: bboxXml,
+      layoutProbes: probes,
+      trimPreset: 'quarto-8.5x11',
+      expectedVolume: buildDossierVol(true),
+    });
+    expect(missingSc.textConservationOk).toBe(false);
+    expect(missingSc.missingParagraphCount).toBe(1);
+    expect(missingSc.violations.some((v) => v.code === 'TEXT_CONSERVATION_MISSING')).toBe(true);
+  });
+
+  it('triggers Pass-2 split on 6-line spilled tails and discounts prior-page blocking floated exhibits in hPrev', () => {
+    const probes = [
+      // Dossier 1: 6-line spilled tail (y=135.83 -> col1H=66.35pt >= 60pt)
+      {
+        val: { kind: 'dossier-opener-start', id: 'p_six_line', name: 'Owen Alder' },
+        physPage: 10,
+        bodyPage: 1,
+        xPt: 58,
+        yPt: 69.5,
+      },
+      {
+        val: { kind: 'dossier-cont-prose-start', id: 'p_six_line', cols: 2 },
+        physPage: 11,
+        bodyPage: 2,
+        xPt: 72,
+        yPt: 69.5,
+      },
+      {
+        val: { kind: 'cont-item', id: 'p_six_line', idx: 0, sticky: false, isFloat: false },
+        physPage: 11,
+        bodyPage: 2,
+        xPt: 72,
+        yPt: 100,
+      },
+      {
+        val: { kind: 'cont-item', id: 'p_six_line', idx: 1, sticky: false, isFloat: false },
+        physPage: 11,
+        bodyPage: 2,
+        xPt: 333,
+        yPt: 540,
+      },
+      {
+        val: { kind: 'cont-prose-tail-end', id: 'p_six_line' },
+        physPage: 12,
+        bodyPage: 3,
+        xPt: 58,
+        yPt: 135.8,
+      },
+      {
+        val: { kind: 'dossier-cont-prose-end', id: 'p_six_line' },
+        physPage: 12,
+        bodyPage: 3,
+        xPt: 58,
+        yPt: 142,
+      },
+      { val: { kind: 'dossier-end', id: 'p_six_line' }, physPage: 12, bodyPage: 3, xPt: 58, yPt: 300 },
+      // Dossier 2: prior page has 2 floated exhibits in Col 2 blocking lastItem started in Col 1
+      {
+        val: { kind: 'dossier-opener-start', id: 'p_float_prev', name: 'Clara Vance' },
+        physPage: 14,
+        bodyPage: 5,
+        xPt: 58,
+        yPt: 69.5,
+      },
+      {
+        val: { kind: 'dossier-cont-prose-start', id: 'p_float_prev', cols: 2 },
+        physPage: 15,
+        bodyPage: 6,
+        xPt: 72,
+        yPt: 69.5,
+      },
+      {
+        val: { kind: 'cont-item', id: 'p_float_prev', idx: 0, sticky: false, isFloat: false },
+        physPage: 15,
+        bodyPage: 6,
+        xPt: 72,
+        yPt: 80,
+      },
+      {
+        val: { kind: 'cont-item', id: 'p_float_prev', idx: 1, sticky: false, isFloat: false },
+        physPage: 15,
+        bodyPage: 6,
+        xPt: 72,
+        yPt: 640,
+      },
+      {
+        val: { kind: 'exhibit', figNum: 2, variant: 'continuation' },
+        physPage: 15,
+        bodyPage: 6,
+        xPt: 333,
+        yPt: 70,
+      },
+      {
+        val: { kind: 'exhibit', figNum: 3, variant: 'continuation' },
+        physPage: 15,
+        bodyPage: 6,
+        xPt: 333,
+        yPt: 460,
+      },
+      {
+        val: { kind: 'cont-prose-tail-end', id: 'p_float_prev' },
+        physPage: 16,
+        bodyPage: 7,
+        xPt: 58,
+        yPt: 220,
+      },
+      {
+        val: { kind: 'dossier-cont-prose-end', id: 'p_float_prev' },
+        physPage: 16,
+        bodyPage: 7,
+        xPt: 58,
+        yPt: 230,
+      },
+      { val: { kind: 'dossier-end', id: 'p_float_prev' }, physPage: 16, bodyPage: 7, xPt: 58, yPt: 400 },
+      // Dossier 3: single Col-1 float on final page with deep spilled prose below (col1H > 360pt, empty Col 2)
+      {
+        val: { kind: 'dossier-opener-start', id: 'p_deep_float_final', name: 'Martha Thorne' },
+        physPage: 18,
+        bodyPage: 9,
+        xPt: 58,
+        yPt: 69.5,
+      },
+      {
+        val: { kind: 'dossier-cont-prose-start', id: 'p_deep_float_final', cols: 2 },
+        physPage: 19,
+        bodyPage: 10,
+        xPt: 72,
+        yPt: 69.5,
+      },
+      {
+        val: { kind: 'cont-item', id: 'p_deep_float_final', idx: 0, sticky: false, isFloat: false },
+        physPage: 19,
+        bodyPage: 10,
+        xPt: 72,
+        yPt: 80,
+      },
+      {
+        val: { kind: 'cont-item', id: 'p_deep_float_final', idx: 1, sticky: false, isFloat: false },
+        physPage: 19,
+        bodyPage: 10,
+        xPt: 333,
+        yPt: 688,
+      },
+      {
+        val: { kind: 'exhibit', figNum: 4, variant: 'continuation' },
+        physPage: 20,
+        bodyPage: 11,
+        xPt: 58,
+        yPt: 69.5,
+      },
+      {
+        val: { kind: 'cont-prose-tail-end', id: 'p_deep_float_final' },
+        physPage: 20,
+        bodyPage: 11,
+        xPt: 58,
+        yPt: 592,
+      },
+      {
+        val: { kind: 'dossier-cont-prose-end', id: 'p_deep_float_final' },
+        physPage: 20,
+        bodyPage: 11,
+        xPt: 58,
+        yPt: 602,
+      },
+      {
+        val: { kind: 'dossier-end', id: 'p_deep_float_final' },
+        physPage: 20,
+        bodyPage: 11,
+        xPt: 58,
+        yPt: 700,
+      },
+    ];
+    const adj = computeContinuationTailAdjustments(probes, 'quarto-8.5x11', 20);
+    expect(adj.contSplitLastParagraphByPersonId['p_six_line']).toBeGreaterThan(0.5);
+    // Without float discounting rawHPrev (~750pt) would push fraction > 0.90; discounting 2 Col-2 floats keeps it balanced
+    expect(adj.contSplitLastParagraphByPersonId['p_float_prev']).toBeGreaterThan(0.5);
+    expect(adj.contSplitLastParagraphByPersonId['p_float_prev']).toBeLessThan(0.86);
+    expect(adj.contSplitLastParagraphByPersonId['p_deep_float_final']).toBeGreaterThan(0.2);
+    expect(adj.contSplitLastParagraphByPersonId['p_deep_float_final']).toBeLessThan(0.5);
+  });
+
+  describe.skipIf(!TYPST_BIN)(
+    'End-to-end Typst regressions for 6-line spilled tails, lopsided 2-vs-9 sentence splits, and final index balance',
+    () => {
+      it('balances a 6-line single-sentence tail AND a lopsided 2-vs-9 sentence-boundary tail above CHRONOLOGICAL LIFE EVENTS with 0 COLUMN_IMBALANCE and 0 COLUMN_WIDOW_LINE', () => {
+        const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'kinloom-r5-tails-'));
+        try {
+          const ordinals = [
+            'First',
+            'Second',
+            'Third',
+            'Fourth',
+            'Fifth',
+            'Sixth',
+            'Seventh',
+            'Eighth',
+            'Ninth',
+            'Tenth',
+            'Eleventh',
+            'Twelfth',
+            'Thirteenth',
+            'Fourteenth',
+          ];
+          const mkFillerBlock = (idx: number, family: string): BookIrNarrativeBlock => {
+            const ord = ordinals[idx] ?? `Term ${idx + 1}`;
+            const year = 1852 + idx;
+            const text = `During the ${ord.toLowerCase()} season of ${year}, the ${family} household filed agricultural surveys, township boundary inspections, timber deeds, and probate inventories in Cedar County clerks’ ledgers, confirming steady residence along Riverbend Creek and Oak Hollow Road across successive tax assessments and county court terms.`;
+            return {
+              kind: 'paragraph',
+              plainText: text,
+              runs: [{ kind: 'text', text }],
+              dropCap: idx === 0,
+            };
+          };
+
+          // Dossier 1: 6-line single-sentence tail spilling onto final continuation page above Chronological Life Events
+          const sixLineTailPara =
+            'Throughout the closing decade of his stewardship along Riverbend Creek, Thomas Alder maintained the stone gristmill, witnessed neighboring timber deeds, settled estate accounts before the Cedar County surrogate, preserved the family ledger of surveys and boundary markers, and was buried beside his wife Martha in the Oak Hollow Burying Ground on the south side of Millbrook Road, where his carved limestone tablet—already transcribed in a 1924 county historical survey fifty years before the regional cemetery inventory—still stands beside the old creek crossing.';
+          const sixLineBlocks: BookIrNarrativeBlock[] = [
+            ...Array.from({ length: 14 }, (_, i) => mkFillerBlock(i, 'Alder')),
+            {
+              kind: 'paragraph',
+              plainText: sixLineTailPara,
+              runs: [
+                { kind: 'text', text: sixLineTailPara },
+                { kind: 'cite', citationIndices: [1] },
+              ],
+            },
+          ];
+
+          // Dossier 2: Lopsided sentence-boundary tail (short 1-line sentence followed by long 9-line sentence) above Chronological Life Events
+          const lopsidedTailPara = [
+            'On Thursday, 8 May 1941, Riverbend funeral directors conducted services at Oak Hollow Chapel before burial along the cedar ridge beside her parents and siblings.',
+            'The Cedar County Gazette published her memorial notice the next morning, Friday, 9 May 1941.',
+            'Her widower Samuel Vance registered for the national draft in April 1942 from 433 South Millbrook Street in Riverbend naming brother Arthur Vance as emergency contact, continued operating the family orchard and grain depot for ten years across Pine Ridge Township until his death on Saturday, 24 November 1951 at age sixty-two as documented in the Riverbend Chronicle of 29 November 1951, and was laid to rest nearby in Section 8, Row 11 of Oak Hollow Cemetery beneath a carved granite Vance family monument shared with their eldest son Chester Vance, who served as township clerk until December 1972.',
+          ].join(' ');
+          const lopsidedBlocks: BookIrNarrativeBlock[] = [
+            ...Array.from({ length: 13 }, (_, i) => mkFillerBlock(i, 'Vance')),
+            {
+              kind: 'paragraph',
+              plainText: lopsidedTailPara,
+              runs: [
+                { kind: 'text', text: lopsidedTailPara },
+                { kind: 'cite', citationIndices: [1] },
+              ],
+            },
+          ];
+
+          const mkEvents = (slug: string, name: string) => [
+            {
+              id: `evt_${slug}_birth`,
+              kind: 'birth' as const,
+              sortYear: 1850,
+              dateLabel: '14 May 1850',
+              titleLabel: `Birth of ${name} in Riverbend Township`,
+              proofLabel: 'CONFIRMED',
+              citationIndices: [1],
+            },
+            {
+              id: `evt_${slug}_death`,
+              kind: 'death' as const,
+              sortYear: 1920,
+              dateLabel: '19 October 1920',
+              titleLabel: `Death and burial of ${name} at Oak Hollow Cemetery`,
+              proofLabel: 'CONFIRMED',
+              citationIndices: [1],
+            },
+          ];
+
+          const people: BookIrPersonDossier[] = [
+            {
+              id: 'per_r5_six_line_alder',
+              dossierNumber: 1,
+              registerNumber: '1',
+              displayName: 'Thomas Alder',
+              sortName: 'Alder, Thomas',
+              indexName: 'Alder, Thomas',
+              birthYear: 1850,
+              deathYear: 1920,
+              lifespan: '1850–1920',
+              generationRoman: 'I',
+              parentNames: [],
+              spouseNames: [],
+              childNames: [],
+              media: [],
+              biographyParagraphs: sixLineBlocks.map((b) => b.plainText),
+              narrativeBlocks: sixLineBlocks,
+              events: mkEvents('alder', 'Thomas Alder'),
+              citationIndices: [1],
+              estimatedLines: 95,
+            },
+            {
+              id: 'per_r5_lopsided_vance',
+              dossierNumber: 2,
+              registerNumber: '2',
+              displayName: 'Clara Vance',
+              sortName: 'Vance, Clara',
+              indexName: 'Vance, Clara',
+              birthYear: 1880,
+              deathYear: 1941,
+              lifespan: '1880–1941',
+              generationRoman: 'II',
+              parentNames: [],
+              spouseNames: [],
+              childNames: [],
+              media: [],
+              biographyParagraphs: lopsidedBlocks.map((b) => b.plainText),
+              narrativeBlocks: lopsidedBlocks,
+              events: mkEvents('vance', 'Clara Vance'),
+              citationIndices: [1],
+              estimatedLines: 95,
+            },
+          ];
+
+          const vol: BookIrVolume = {
+            volumeNumber: 1,
+            totalVolumes: 1,
+            volumeTitle: 'The Alder & Vance Continuation Tail Archive',
+            yearSpan: '1850–1941',
+            personRangeLabel: 'Alder – Vance',
+            chapters: [
+              {
+                id: 'ch_1',
+                number: 1,
+                romanNumeral: 'I',
+                title: 'Riverbend Line',
+                subtitle: 'Synthetic tail balance tests',
+                yearSpan: '1850–1941',
+                people,
+              },
+            ],
+            photoPlates: [],
+            galleryPlates: [],
+            indexEntries: [],
+            estimatedPages: 16,
+            personCount: people.length,
+          };
+
+          const ir: BookIntermediateRepresentation = {
+            schemaVersion: BOOK_IR_SCHEMA_VERSION,
+            engineVersion: BOOK_TYPST_ENGINE_VERSION,
+            contentHash: 'sha256:r5-tail-balance',
+            title: 'The Alder & Vance Continuation Tail Archive',
+            subtitle: 'Synthetic Continuation Tail Regression',
+            familyName: 'Alder',
+            edition: 'public',
+            editionLabel: 'Public Archival Edition',
+            editionYear: '2026',
+            compiledDateLabel: '16 December 2026',
+            archiveYearSpan: { earliestYear: '1850', latestYear: '1941' },
+            totalGenerations: 2,
+            generatedAt: GENERATED_AT_ISO,
+            privacyNotice: 'Living relatives withheld.',
+            stats: {
+              includedPeople: people.length,
+              excludedLivingPeople: 0,
+              includedEvents: 4,
+              includedPlaces: 0,
+              includedSources: 1,
+              includedMedia: 0,
+              excludedLivingMedia: 0,
+            },
+            volumes: [vol],
+            gazetteer: [],
+            endnotes: [
+              {
+                index: 1,
+                sourceId: 'src_r5_1',
+                title: 'Cedar County Register of Deeds, Vol. IV',
+                formattedText: 'Cedar County Register of Deeds, Vol. IV, p. 118, Riverbend Archive.',
+              },
+            ],
+          };
+
+          const typPath = path.join(tmpDir, 'r5-tails.typ');
+          const pdfPath = path.join(tmpDir, 'r5-tails.pdf');
+          fs.writeFileSync(typPath, emitTypstVolumeFromIr(ir, vol, { trimPreset: 'quarto-8.5x11' }), 'utf8');
+          runTypstBoundedSync(TYPST_BIN!, ['compile', '--root', tmpDir, typPath, pdfPath]);
+          const probes = queryTypstReport(
+            TYPST_BIN!,
+            typPath,
+            tmpDir,
+            'query(<kinloom-layout-report>).first().value',
+            '<kinloom-layout-report>',
+            false
+          );
+          const bboxXml = execFileSync('pdftotext', ['-bbox-layout', pdfPath, '-'], {
+            encoding: 'utf8',
+            maxBuffer: 32 * 1024 * 1024,
+          });
+          const sc = analyzeRenderedPdfLayout({
+            bboxLayoutXml: bboxXml,
+            layoutProbes: probes,
+            trimPreset: 'quarto-8.5x11',
+            expectedVolume: vol,
+          });
+          expect(sc.violations).toEqual([]);
+          expect(sc.columnImbalances).toBe(0);
+          expect(sc.columnWidowLines).toBe(0);
+          expect(sc.looseJustifiedLines).toBe(0);
+          expect(sc.textConservationOk).toBe(true);
+          expect(sc.errorCount).toBe(0);
+        } finally {
+          fs.rmSync(tmpDir, { recursive: true, force: true });
+        }
+      }, 60_000);
+
+      it('balances the final Surname & Place Index page after Personal Names index shrinks on Pass 3 with ~40 trailing place entries', () => {
+        const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'kinloom-r5-index-'));
+        try {
+          const letters = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
+          // 55 person entries (fills ~half of first index page after balancing)
+          // + 185 place entries (fills rest of page 1, full page 2, and ~35-45 entries on fresh final page 3)
+          const people: BookIrPersonDossier[] = Array.from({ length: 55 }, (_, i) => {
+            const letter = letters[i % letters.length] ?? 'A';
+            const num = String(i).padStart(2, '0');
+            const surname = `${letter}mercer${num}`;
+            const given = `Arthur${num}`;
+            const blocks: BookIrNarrativeBlock[] =
+              i < 12
+                ? [
+                    {
+                      kind: 'paragraph',
+                      plainText: `${given} ${surname} resided in Cedar County across several townships and witnessed probate records in Riverbend.`,
+                      runs: [
+                        {
+                          kind: 'text',
+                          text: `${given} ${surname} resided in Cedar County across several townships and witnessed probate records in Riverbend.`,
+                        },
+                      ],
+                      dropCap: true,
+                      mentionedPlaceIds: Array.from(
+                        { length: 18 },
+                        (__, k) => `pla_r5_${String((i * 15 + k) % 185).padStart(3, '0')}`
+                      ),
+                      mentionedPersonIds: [`per_r5_${String((i + 1) % 55).padStart(2, '0')}`],
+                    },
+                  ]
+                : [];
+            return {
+              id: `per_r5_${num}`,
+              dossierNumber: i + 1,
+              registerNumber: `${i + 1}`,
+              displayName: `${given} ${surname}`,
+              sortName: `${surname}, ${given}`,
+              indexName: `${surname}, ${given}`,
+              birthYear: 1810 + (i % 50),
+              deathYear: 1880 + (i % 50),
+              lifespan: `${1810 + (i % 50)}–${1880 + (i % 50)}`,
+              generationRoman: 'I',
+              parentNames: [],
+              spouseNames: [],
+              childNames: [],
+              media: [],
+              biographyParagraphs: blocks.map((b) => b.plainText),
+              narrativeBlocks: blocks,
+              events: [],
+              citationIndices: [],
+              estimatedLines: blocks.length > 0 ? 12 : 6,
+            };
+          });
+
+          const places = Array.from({ length: 185 }, (_, i) => {
+            const letter = letters[Math.floor((i * letters.length) / 185)] ?? 'A';
+            const num = String(i).padStart(3, '0');
+            return {
+              id: `pla_r5_${num}`,
+              name: `${letter}riverbend Precinct ${num}`,
+              fullName: `${letter}riverbend Precinct ${num}, Cedar County, Northland`,
+              placeTypeLabel: 'Township',
+              summary: `Historic agricultural township documented in Cedar County ledgers.`,
+              linkedPeopleCount: 1,
+              linkedPersonIds: [`per_r5_${String(i % 12).padStart(2, '0')}`],
+            };
+          });
+
+          const indexEntries = [
+            ...people.map((p, idx) => ({
+              term: p.indexName ?? p.displayName,
+              category: 'person' as const,
+              letter: (p.indexName ?? p.displayName).slice(0, 1).toUpperCase(),
+              sortKey: (p.indexName ?? p.displayName).toLowerCase(),
+              principalPersonId: idx < 12 ? p.id : undefined,
+              mentioningPersonIds: [`per_r5_${String(idx % 12).padStart(2, '0')}`],
+            })),
+            ...places.map((pl) => ({
+              term: pl.fullName,
+              category: 'place' as const,
+              letter: pl.fullName.slice(0, 1).toUpperCase(),
+              sortKey: pl.fullName.toLowerCase(),
+              principalPlaceId: pl.id,
+              mentioningPersonIds: pl.linkedPersonIds,
+            })),
+          ].sort(
+            (a, b) =>
+              a.category.localeCompare(b.category) ||
+              a.letter.localeCompare(b.letter, 'en') ||
+              a.sortKey.localeCompare(b.sortKey, 'en', { sensitivity: 'base' })
+          );
+
+          const vol: BookIrVolume = {
+            volumeNumber: 1,
+            totalVolumes: 1,
+            volumeTitle: 'The Mercer Multi-Page Index Archive',
+            yearSpan: '1810–1930',
+            personRangeLabel: 'Amercer00 – Zmercer54',
+            chapters: [
+              {
+                id: 'ch_1',
+                number: 1,
+                romanNumeral: 'I',
+                title: 'Index Line',
+                subtitle: 'Multi-page person + place index balance',
+                yearSpan: '1810–1930',
+                people: people.slice(0, 12),
+              },
+            ],
+            photoPlates: [],
+            galleryPlates: [],
+            indexEntries,
+            estimatedPages: 32,
+            personCount: people.length,
+          };
+
+          const ir: BookIntermediateRepresentation = {
+            schemaVersion: BOOK_IR_SCHEMA_VERSION,
+            engineVersion: BOOK_TYPST_ENGINE_VERSION,
+            contentHash: 'sha256:r5-index-balance',
+            title: 'The Mercer Multi-Page Index Archive',
+            subtitle: 'Synthetic Multi-Page Index Balance',
+            familyName: 'Mercer',
+            edition: 'public',
+            editionLabel: 'Public Archival Edition',
+            editionYear: '2026',
+            compiledDateLabel: '16 December 2026',
+            archiveYearSpan: { earliestYear: '1810', latestYear: '1930' },
+            totalGenerations: 1,
+            generatedAt: GENERATED_AT_ISO,
+            privacyNotice: 'Living relatives withheld.',
+            stats: {
+              includedPeople: people.length,
+              excludedLivingPeople: 0,
+              includedEvents: 0,
+              includedPlaces: places.length,
+              includedSources: 0,
+              includedMedia: 0,
+              excludedLivingMedia: 0,
+            },
+            volumes: [vol],
+            gazetteer: places,
+            endnotes: [],
+          };
+
+          const typPath = path.join(tmpDir, 'r5-index.typ');
+          const pdfPath = path.join(tmpDir, 'r5-index.pdf');
+          fs.writeFileSync(typPath, emitTypstVolumeFromIr(ir, vol, { trimPreset: 'quarto-8.5x11' }), 'utf8');
+          runTypstBoundedSync(TYPST_BIN!, ['compile', '--root', tmpDir, typPath, pdfPath]);
+          const probes = queryTypstReport(
+            TYPST_BIN!,
+            typPath,
+            tmpDir,
+            'query(<kinloom-layout-report>).first().value',
+            '<kinloom-layout-report>',
+            false
+          );
+          const bboxXml = execFileSync('pdftotext', ['-bbox-layout', pdfPath, '-'], {
+            encoding: 'utf8',
+            maxBuffer: 64 * 1024 * 1024,
+          });
+          const sc = analyzeRenderedPdfLayout({
+            bboxLayoutXml: bboxXml,
+            layoutProbes: probes,
+            trimPreset: 'quarto-8.5x11',
+          });
+          const idxPages = sc.pages.filter(
+            (p) => p.role === 'index-intermediate' || p.role === 'index-final'
+          );
+          expect(idxPages.length).toBeGreaterThanOrEqual(3);
+          expect(sc.columnImbalances).toBe(0);
+          expect(sc.indexOrderViolations).toBe(0);
+          expect(sc.errorCount).toBe(0);
+        } finally {
+          fs.rmSync(tmpDir, { recursive: true, force: true });
+        }
+      }, 90_000);
     }
   );
 });
