@@ -91,6 +91,7 @@ export {
   type PageLayoutRole,
   parsePdftotextBboxLayout,
   parseTypstLayoutProbes,
+  type RuleEvaluationStat,
   type SpilledOpenerColumns,
 } from './bookPublishing/layoutLinter.js';
 export {

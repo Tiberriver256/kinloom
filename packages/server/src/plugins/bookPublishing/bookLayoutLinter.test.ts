@@ -1305,7 +1305,14 @@ describe('Rendered-PDF Layout Linter Unit Contracts', () => {
     expect(
       sc.violations.some((v) => v.code === 'OPENER_UNDERFILL_WASTE' && v.ownerId === 'p_ex_underfill')
     ).toBe(true);
-    expect(formatLayoutScorecardMarkdown(sc)).toContain('Broken cross-reference punctuation | 3');
+    expect(sc.ruleCoverage['OPENER_UNDERFILL_WASTE']).toEqual({ evaluated: 1, skipped: 0 });
+    expect(sc.ruleCoverage['BROKEN_CROSS_REF_PUNCTUATION']).toEqual({ evaluated: 3, skipped: 0 });
+    expect(sc.ruleCoverage['COLUMN_IMBALANCE']).toEqual({ evaluated: 0, skipped: 1 });
+    expect(sc.ruleCoverage['TEXT_CONSERVATION']).toEqual({ evaluated: 0, skipped: 1 });
+    const md = formatLayoutScorecardMarkdown(sc);
+    expect(md).toContain('Broken cross-reference punctuation | 3');
+    expect(md).toContain('#### Rule Evaluation Coverage');
+    expect(md).toContain('| `OPENER_UNDERFILL_WASTE` | 1 | 0 |');
 
     const spillProbes = [
       {

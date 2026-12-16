@@ -456,6 +456,7 @@ export {
   type RedactedBookArchive,
   type ResolveCachedBookContentHashInput,
   type ResolveCachedBookContentHashResult,
+  type RuleEvaluationStat,
   renderBookCoverHtml,
   resolveCachedBookContentHash,
   resolveLuluPodPackageId,

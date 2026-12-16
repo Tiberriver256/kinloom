@@ -191,6 +191,11 @@ export interface LayoutLintThresholds {
   readonly looseJustifiedErrorGapMinPt?: number | undefined;
 }
 
+export interface RuleEvaluationStat {
+  readonly evaluated: number;
+  readonly skipped: number;
+}
+
 export interface LayoutScorecard {
   readonly trimPreset: BookTrimPresetId;
   readonly totalPages: number;
@@ -228,6 +233,8 @@ export interface LayoutScorecard {
   readonly violations: readonly LayoutLintViolation[];
   readonly dossiers: readonly DossierLayoutSpan[];
   readonly pages: readonly PageLayoutMetrics[];
+  /** Per-rule evaluation vs skip counts so silent guard skips are surfaced in scorecards. */
+  readonly ruleCoverage: Readonly<Record<string, RuleEvaluationStat>>;
 }
 
 export interface AnalyzeRenderedPdfLayoutInput {
@@ -430,7 +437,7 @@ function normalizeTokensForConservation(raw: string): readonly string[] {
     .replaceAll('\uFB04', 'ffl')
     .replace(/[\u2018\u2019\u201C\u201D'"`]/g, '')
     .replace(/\[[0-9,\s–—-]+\]/g, ' ')
-    .replace(/\(\s*See\s+Figs?\.\s*[0-9,\s–—\-]+\.?\s*\)/gi, ' ')
+    .replace(/\(\s*See\s+Figs?\.\s*[0-9,\s–—-]+\.?\s*\)/gi, ' ')
     .replace(/[–—-]/g, ' ')
     .replace(/[^\p{L}\s]/gu, ' ')
     .toLowerCase()
@@ -948,7 +955,7 @@ function computeMedianPositive(values: readonly number[], fallback: number): num
 
 function extractCitedFigureNumbers(text: string): readonly number[] {
   const cited: number[] = [];
-  const calloutRe = /\(\s*See\s+Figs?\.\s*([0-9,\s–—\-]+)\.?[\s)]*\)/gi;
+  const calloutRe = /\(\s*See\s+Figs?\.\s*([0-9,\s–—-]+)\.?[\s)]*\)/gi;
   let match: RegExpExecArray | null = calloutRe.exec(text);
   while (match !== null) {
     const rawList = match[1] ?? '';
@@ -1015,6 +1022,12 @@ export function analyzeRenderedPdfLayout(input: AnalyzeRenderedPdfLayoutInput): 
 
   const dossiers = buildDossierSpans(probes);
   const violations: LayoutLintViolation[] = [];
+  const ruleStats = new Map<string, { evaluated: number; skipped: number }>();
+  const recordRule = (rule: string, outcome: 'evaluated' | 'skipped'): void => {
+    const entry = ruleStats.get(rule) ?? { evaluated: 0, skipped: 0 };
+    entry[outcome] += 1;
+    ruleStats.set(rule, entry);
+  };
 
   // Map page-level roles, columns, exhibits, and subheadings from probes
   const pageRoleMap = new Map<
@@ -1091,6 +1104,7 @@ export function analyzeRenderedPdfLayout(input: AnalyzeRenderedPdfLayoutInput): 
   const eventsPages = new Set<number>();
   const stubPages = new Set<number>();
   for (const d of dossiers) {
+    recordRule('OPENER_SPILL', 'evaluated');
     pageRoleMap.set(d.openerStartPage, {
       role: 'dossier-opener',
       ownerId: d.id,
@@ -1323,6 +1337,7 @@ export function analyzeRenderedPdfLayout(input: AnalyzeRenderedPdfLayoutInput): 
       role !== 'blank-verso' &&
       role !== 'chapter-opener';
     if (checkMargins) {
+      recordRule('MARGIN_BLEED', 'evaluated');
       for (const ln of bodyLines) {
         for (const w of ln.words) {
           if (
@@ -1352,6 +1367,8 @@ export function analyzeRenderedPdfLayout(input: AnalyzeRenderedPdfLayoutInput): 
           },
         });
       }
+    } else {
+      recordRule('MARGIN_BLEED', 'skipped');
     }
 
     // 1b. Center column gutter bleed check (Column-1 prose words extending into/past center 0.32in gutter)
@@ -1365,6 +1382,7 @@ export function analyzeRenderedPdfLayout(input: AnalyzeRenderedPdfLayoutInput): 
       columnCount === 2 &&
       (role === 'dossier-continuation-intermediate' || role === 'dossier-continuation-final');
     if (isTwoColProseCont) {
+      recordRule('GUTTER_BLEED', 'evaluated');
       const midX = (contentLeftPt + contentRightPt) / 2;
       const halfGutterPt = 0.16 * 72; // 0.32in / 2 = 11.52pt
       const col1RightEdge = midX - halfGutterPt;
@@ -1400,6 +1418,8 @@ export function analyzeRenderedPdfLayout(input: AnalyzeRenderedPdfLayoutInput): 
           },
         });
       }
+    } else {
+      recordRule('GUTTER_BLEED', 'skipped');
     }
 
     // Collect column-local prose segments for paragraph optimization rules (HYPHEN_LADDER, LOOSE_JUSTIFIED_LINE, COLUMN_WIDOW_LINE)
@@ -1664,6 +1684,7 @@ export function analyzeRenderedPdfLayout(input: AnalyzeRenderedPdfLayoutInput): 
       (role === 'dossier-continuation-final' || role === 'dossier-continuation-intermediate') &&
       !exhibitPages.has(pNum)
     ) {
+      recordRule('COLUMN_IMBALANCE', 'evaluated');
       const midX = (contentLeftPt + contentRightPt) / 2;
       const proseStops = pageProseStops.filter((y) => y > contentTopPt + 2);
       const proseRegionBottomY = proseStops.length > 0 ? Math.min(...proseStops) - 4 : contentBottomPt + 2;
@@ -1705,6 +1726,11 @@ export function analyzeRenderedPdfLayout(input: AnalyzeRenderedPdfLayoutInput): 
           },
         });
       }
+    } else if (
+      columnCount === 2 &&
+      (role === 'dossier-continuation-final' || role === 'dossier-continuation-intermediate')
+    ) {
+      recordRule('COLUMN_IMBALANCE', 'skipped');
     }
 
     // 4. Empty "(continued)" page check
@@ -1729,6 +1755,7 @@ export function analyzeRenderedPdfLayout(input: AnalyzeRenderedPdfLayoutInput): 
 
     // 5. Sparse intermediate continuation page check
     if (isIntermediateRole(role)) {
+      recordRule('SPARSE_INTERMEDIATE_PAGE', 'evaluated');
       intermediateFillRatios.push(verticalFillRatio);
       const captionExhibitCount = nonBannerBodyLines.filter((ln) =>
         FIGURE_CAPTION_LINE_RE.test(ln.text.trim())
@@ -1765,6 +1792,9 @@ export function analyzeRenderedPdfLayout(input: AnalyzeRenderedPdfLayoutInput): 
     const isProseCont = role === 'dossier-continuation-intermediate' || role === 'dossier-continuation-final';
     const proseLineCount = isProseCont ? nonBannerBodyLines.length : 0;
     const hasNonProseCompanion = eventsPages.has(pNum) || stubPages.has(pNum) || exhibitPages.has(pNum);
+    if (isProseCont) {
+      recordRule('ORPHAN_PROSE_PAGE', hasNonProseCompanion ? 'skipped' : 'evaluated');
+    }
     if (
       isProseCont &&
       proseLineCount > 0 &&
@@ -1817,11 +1847,17 @@ export function analyzeRenderedPdfLayout(input: AnalyzeRenderedPdfLayoutInput): 
   const bboxByPageNum = new Map(bboxPages.map((bp) => [bp.physicalPage, bp]));
   const metricByPageNum = new Map(pageMetrics.map((pm) => [pm.physicalPage, pm]));
   for (const d of dossiers) {
-    if (d.openerSpilled || d.proseStartPage === null) continue;
+    if (d.openerSpilled || d.proseStartPage === null) {
+      recordRule('OPENER_UNDERFILL_WASTE', 'skipped');
+      continue;
+    }
     const openerPage = bboxByPageNum.get(d.openerStartPage);
     const openerMetric = metricByPageNum.get(d.openerStartPage);
     const contMetric = metricByPageNum.get(d.proseStartPage);
-    if (!openerPage || !openerMetric || !contMetric) continue;
+    if (!openerPage || !openerMetric || !contMetric) {
+      recordRule('OPENER_UNDERFILL_WASTE', 'skipped');
+      continue;
+    }
 
     // Measure actual narrative prose lines on the continuation page (excluding banners, tables, and
     // exhibit captions) so an opener underfill is NEVER masked merely because the next page also
@@ -1836,7 +1872,11 @@ export function analyzeRenderedPdfLayout(input: AnalyzeRenderedPdfLayoutInput): 
     const openerMainLines = openerPage.lines.filter(
       (ln) => ln.yMax > contentTopPt - 2 && ln.yMin < contentBottomPt + 2 && ln.xMin >= railSplitX - 4
     );
-    if (openerMainLines.length < 4) continue;
+    if (openerMainLines.length < 4) {
+      recordRule('OPENER_UNDERFILL_WASTE', 'skipped');
+      continue;
+    }
+    recordRule('OPENER_UNDERFILL_WASTE', 'evaluated');
     const mainMaxY = Math.max(...openerMainLines.map((l) => l.yMax));
     const mainFillRatio = Math.max(0, Math.min(1, (mainMaxY - contentTopPt) / contentHeightPt));
     const mainVoidRatio = 1 - mainFillRatio;
@@ -1867,6 +1907,7 @@ export function analyzeRenderedPdfLayout(input: AnalyzeRenderedPdfLayoutInput): 
     { label: 'empty-paren-ref', re: /\(\s*(?:see\s+)?(?:p\.|pp\.)?\s*\)/i },
   ];
   for (const page of bboxPages) {
+    recordRule('BROKEN_CROSS_REF_PUNCTUATION', 'evaluated');
     const pNum = page.physicalPage;
     const roleInfo = pageRoleMap.get(pNum);
     for (const ln of page.lines) {
@@ -2094,6 +2135,7 @@ export function analyzeRenderedPdfLayout(input: AnalyzeRenderedPdfLayoutInput): 
 
   // 6d. Coupled object placement: FIGURE_ORDER_VIOLATION (caption monotonic order + cited figure existence)
   for (const d of dossiers) {
+    recordRule('FIGURE_ORDER_VIOLATION', 'evaluated');
     const captionFigs: Array<{ readonly figNum: number; readonly page: number }> = [];
     const citedFigs: Array<{ readonly figNum: number; readonly page: number }> = [];
 
@@ -2196,7 +2238,11 @@ export function analyzeRenderedPdfLayout(input: AnalyzeRenderedPdfLayoutInput): 
 
   // 6e. Coupled object placement: TABLE_ORPHAN_ROW (multi-page Chronological Life Events split header & 1-row orphan check)
   for (const d of dossiers) {
-    if (d.eventsStartPage === null || d.eventsEndPage === null) continue;
+    if (d.eventsStartPage === null || d.eventsEndPage === null) {
+      recordRule('TABLE_ORPHAN_ROW', 'skipped');
+      continue;
+    }
+    recordRule('TABLE_ORPHAN_ROW', 'evaluated');
     const isMultiPageSplit = d.eventsEndPage > d.eventsStartPage;
     if (isMultiPageSplit) {
       // Check starting page of a multi-page split table for 1 lone orphan row before the page break
@@ -2339,6 +2385,7 @@ export function analyzeRenderedPdfLayout(input: AnalyzeRenderedPdfLayoutInput): 
   }
 
   if (input.expectedVolume) {
+    recordRule('TEXT_CONSERVATION', 'evaluated');
     const allIrDossiers: BookIrPersonDossier[] = input.expectedVolume.chapters.flatMap((ch) => ch.people);
     const spanById = new Map(dossiers.map((d) => [d.id, d]));
 
@@ -2639,6 +2686,13 @@ export function analyzeRenderedPdfLayout(input: AnalyzeRenderedPdfLayoutInput): 
   const brokenCrossRefPunctuation = violations.filter(
     (v) => v.code === 'BROKEN_CROSS_REF_PUNCTUATION'
   ).length;
+  if (!input.expectedVolume) {
+    recordRule('TEXT_CONSERVATION', 'skipped');
+  }
+  const ruleCoverage: Record<string, RuleEvaluationStat> = {};
+  for (const [ruleName, counts] of [...ruleStats.entries()].sort((a, b) => a[0].localeCompare(b[0]))) {
+    ruleCoverage[ruleName] = { evaluated: counts.evaluated, skipped: counts.skipped };
+  }
   const errorCount = violations.filter((v) => v.severity === 'error').length;
   const warningCount = violations.filter((v) => v.severity === 'warning').length;
 
@@ -2679,6 +2733,7 @@ export function analyzeRenderedPdfLayout(input: AnalyzeRenderedPdfLayoutInput): 
     violations,
     dossiers,
     pages: pageMetrics,
+    ruleCoverage,
   };
 }
 
@@ -2727,6 +2782,17 @@ export function formatLayoutScorecardMarkdown(scorecard: LayoutScorecard, title?
   lines.push(
     `| Text conservation | ${scorecard.textConservationOk ? 'OK (100%)' : `FAIL (${scorecard.missingParagraphCount} missing, ${scorecard.duplicateParagraphCount} dup)`} |`
   );
+
+  const coverageEntries = Object.entries(scorecard.ruleCoverage);
+  if (coverageEntries.length > 0) {
+    lines.push('');
+    lines.push('#### Rule Evaluation Coverage');
+    lines.push('| Rule | Evaluated | Skipped |');
+    lines.push('| --- | --- | --- |');
+    for (const [ruleName, stat] of coverageEntries) {
+      lines.push(`| \`${ruleName}\` | ${stat.evaluated} | ${stat.skipped} |`);
+    }
+  }
 
   if (scorecard.violations.length > 0) {
     lines.push('');
