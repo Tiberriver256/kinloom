@@ -21,7 +21,7 @@ import {
   emitEpubFromBookIr,
   emitTypstCoverFromIr,
   emitTypstVolumeFromIr,
-  extractSpilledOpenerPersonIds,
+  extractSpilledOpenerColumns,
   INTERIOR_BLEED_IN,
   inchesToPoints,
   inspectPdfPrepress,
@@ -533,14 +533,27 @@ export async function runBookPublishSubcommand(
         if (typeof introspected.totalPages === 'number' && introspected.totalPages > 0) {
           inspectedPages = introspected.totalPages;
         }
-        let spilledIds = extractSpilledOpenerPersonIds(introspected.layoutReport);
+        let spilledCols = extractSpilledOpenerColumns(introspected.layoutReport);
         let openerBudgetScaleByPersonId: Record<string, number> | undefined;
+        let openerRailBudgetScaleByPersonId: Record<string, number> | undefined;
 
-        for (let healAttempt = 0; healAttempt < 2 && spilledIds.length > 0; healAttempt += 1) {
-          openerBudgetScaleByPersonId = computeTightenedOpenerBudgetScales(
-            spilledIds,
-            openerBudgetScaleByPersonId
-          );
+        for (
+          let healAttempt = 0;
+          healAttempt < 2 && (spilledCols.mainSpilledIds.length > 0 || spilledCols.railSpilledIds.length > 0);
+          healAttempt += 1
+        ) {
+          if (spilledCols.mainSpilledIds.length > 0) {
+            openerBudgetScaleByPersonId = computeTightenedOpenerBudgetScales(
+              spilledCols.mainSpilledIds,
+              openerBudgetScaleByPersonId
+            );
+          }
+          if (spilledCols.railSpilledIds.length > 0) {
+            openerRailBudgetScaleByPersonId = computeTightenedOpenerBudgetScales(
+              spilledCols.railSpilledIds,
+              openerRailBudgetScaleByPersonId
+            );
+          }
           const healedPass1Source = emitTypstVolumeFromIr(ir, vol, {
             trimPreset: target.trimPreset,
             binding: cliBinding,
@@ -548,6 +561,7 @@ export async function runBookPublishSubcommand(
             resolveMediaPath,
             imageDimensionsByFile,
             openerBudgetScaleByPersonId,
+            openerRailBudgetScaleByPersonId,
           });
           await writeFile(typPath, healedPass1Source, 'utf8');
           if (!useTwoPassRealTypst) {
@@ -564,7 +578,7 @@ export async function runBookPublishSubcommand(
           if (typeof introspected.totalPages === 'number' && introspected.totalPages > 0) {
             inspectedPages = introspected.totalPages;
           }
-          spilledIds = extractSpilledOpenerPersonIds(introspected.layoutReport);
+          spilledCols = extractSpilledOpenerColumns(introspected.layoutReport);
         }
 
         const balancedBreaks = computeBalancedContinuationBreaks(
@@ -582,6 +596,7 @@ export async function runBookPublishSubcommand(
             resolveMediaPath,
             imageDimensionsByFile,
             openerBudgetScaleByPersonId,
+            openerRailBudgetScaleByPersonId,
             contColBreakIndexByPersonId,
           });
           await writeFile(typPath, balancedPass1Source, 'utf8');
@@ -614,6 +629,7 @@ export async function runBookPublishSubcommand(
           padLedgerPages: normalized.ledgerPages,
           padEvenVerso: normalized.versoPad,
           openerBudgetScaleByPersonId,
+          openerRailBudgetScaleByPersonId,
           contColBreakIndexByPersonId,
         });
         await writeFile(typPath, pass2Source, 'utf8');

@@ -78,6 +78,7 @@ export {
   computeTightenedOpenerBudgetScales,
   DEFAULT_OPENER_HEAL_SCALES,
   type DossierLayoutSpan,
+  extractSpilledOpenerColumns,
   extractSpilledOpenerPersonIds,
   formatLayoutScorecardMarkdown,
   type LayoutLintThresholds,
@@ -90,6 +91,7 @@ export {
   type PageLayoutRole,
   parsePdftotextBboxLayout,
   parseTypstLayoutProbes,
+  type SpilledOpenerColumns,
 } from './bookPublishing/layoutLinter.js';
 export {
   buildModernFamilyQuickFinder,

@@ -56,6 +56,8 @@ export interface TypstEmitOptions {
   readonly padEvenVerso?: boolean | undefined;
   /** Optional Pass-2 opener budget scale overrides keyed by person ID (e.g. `0.86` after a Pass-1 spill). */
   readonly openerBudgetScaleByPersonId?: Readonly<Record<string, number>> | undefined;
+  /** Optional Pass-2 left-rail opener budget scale overrides keyed by person ID so rail-only spills never shrink the main narrative column. */
+  readonly openerRailBudgetScaleByPersonId?: Readonly<Record<string, number>> | undefined;
   /** Optional Pass-2 continuation column-break item index overrides keyed by person ID for balanced partial final prose pages. */
   readonly contColBreakIndexByPersonId?: Readonly<Record<string, number>> | undefined;
   /** Optional pre-measured pixel dimensions keyed by media file URL (e.g. `/media/foo.jpg`) for zero-decode Pass-1 image stubs. */
@@ -584,12 +586,17 @@ function emitTypstPreamble(
   }
 }
 
-#let kin-person-ref(lbl-name) = context {
+#let kin-person-ref(lbl-name, before: [], after: [], paren: false) = context {
   let matches = query(label(lbl-name))
   if matches.len() > 0 {
     let loc = matches.first().location()
     let pg = counter(page).at(loc).first()
-    box[#link(loc)[#text(font: serif-font, size: ${layout.isNarrowPortrait ? '6.9pt' : '7.3pt'}, fill: kicker)[#emph[p.]#h(0.14em)#strong[#pg]]]]
+    let inner = link(loc)[#text(font: serif-font, size: ${layout.isNarrowPortrait ? '6.9pt' : '7.3pt'}, fill: kicker)[#emph[p.]#h(0.14em)#strong[#pg]]]
+    if paren {
+      [#before#box[(#inner)]#after]
+    } else {
+      [#before#box[#inner]#after]
+    }
   }
 }
 
@@ -669,14 +676,21 @@ function emitTypstPreamble(
   #hits#text(size: ${layout.isNarrowPortrait ? '6.8pt' : '7.2pt'}, fill: ink)[#name]#if span != none { text(size: ${layout.isNarrowPortrait ? '6.2pt' : '6.6pt'}, fill: muted)[ (#span)] }#if ref-lbl != none { [#h(2pt)#kin-person-ref(ref-lbl)] }
 ]
 
-#let kin-page-ref(lbl-name, prefix: "p.\u{00A0}") = context {
+#let kin-page-ref(lbl-name, prefix: "p.\u{00A0}", before: [], after: [], fallback: [], fill: none) = context {
   let matches = query(label(lbl-name))
   if matches.len() > 0 {
     let loc = matches.first().location()
     let pg = counter(page).at(loc).first()
     let fmt = loc.page-numbering()
     let disp = if fmt != none { numbering(fmt, pg) } else { str(pg) }
-    box[#link(loc)[#prefix#disp]]
+    let ref-body = if fill != none {
+      text(fill: fill)[#link(loc)[#prefix#disp]]
+    } else {
+      link(loc)[#prefix#disp]
+    }
+    [#before#box[#ref-body]#after]
+  } else {
+    [#fallback]
   }
 }
 
@@ -1610,11 +1624,41 @@ function emitNarrativeBlockTypst(
   return paraMarkup;
 }
 
+interface PersonVolumeLocation {
+  readonly volumeNumber: number;
+  readonly registerNumber?: string | undefined;
+}
+
+function buildPersonVolumeLocationMap(
+  ir: BookIntermediateRepresentation
+): ReadonlyMap<string, PersonVolumeLocation> {
+  const byId = new Map<string, PersonVolumeLocation>();
+  for (const vol of ir.volumes) {
+    for (const ch of vol.chapters) {
+      for (const person of ch.people) {
+        if (!byId.has(person.id)) {
+          byId.set(person.id, {
+            volumeNumber: vol.volumeNumber,
+            ...(person.registerNumber ? { registerNumber: person.registerNumber } : {}),
+          });
+        }
+      }
+    }
+  }
+  return byId;
+}
+
+function formatCrossVolumeRefText(loc: PersonVolumeLocation): string {
+  const volRoman = formatVolumeRoman(loc.volumeNumber);
+  return loc.registerNumber ? `Vol.\u00A0${volRoman},\u00A0#${loc.registerNumber}` : `Vol.\u00A0${volRoman}`;
+}
+
 function emitFrontMatter(
   ir: BookIntermediateRepresentation,
   volume: BookIrVolume,
   layout: TrimLayoutConfig,
-  options: TypstEmitOptions
+  options: TypstEmitOptions,
+  personLocations: ReadonlyMap<string, PersonVolumeLocation>
 ): string {
   const lines: string[] = [];
   const markSvg = buildKinloomMarkSvg('#1B2A4A', '#B08D57', 24);
@@ -1658,16 +1702,32 @@ function emitFrontMatter(
     const maxH = layout.isCompactHeight ? '3.4in' : '4.55in';
     const fpCropExpr = formatCropExprTypst(fp.cropInsets);
     const fpArArg = formatTightArtArArg(fp.file, options.imageDimensionsByFile, 0.8);
-    const metaJoin = fp.metaParts.map((m) => escapeTypst(m)).join(' · ');
-    const personLbl = fp.linkedPersonId ? safeLabelId('pstart', fp.linkedPersonId) : null;
+    const metaJoin = fp.metaParts
+      .map((m) => m.replace(/\.+$/, '').trim())
+      .filter((m) => m.length > 0)
+      .map((m) => escapeTypst(m))
+      .join(' · ');
+    const fpLocation = fp.linkedPersonId ? personLocations.get(fp.linkedPersonId) : undefined;
+    const isLinkedInThisVolume = Boolean(fpLocation && fpLocation.volumeNumber === volume.volumeNumber);
+    const personLbl =
+      isLinkedInThisVolume && fp.linkedPersonId ? safeLabelId('pstart', fp.linkedPersonId) : null;
     const capTrimmed = fp.caption.replace(/\.+$/, '').trim();
     let secondLine = '';
-    if (metaJoin && personLbl) {
-      secondLine = `\\ ${metaJoin}#"\u00A0"#kin-middot#" "#text(fill: kicker)[#kin-page-ref("${personLbl}", prefix: "see p.\u00A0")].`;
+    if (personLbl) {
+      if (metaJoin) {
+        secondLine = `\\ ${metaJoin}#kin-page-ref("${personLbl}", prefix: "see p.\u00A0", before: [#"\u00A0"#kin-middot#" "], after: [.], fallback: [.], fill: kicker)`;
+      } else {
+        secondLine = `#kin-page-ref("${personLbl}", prefix: "See p.\u00A0", before: [\\ ], after: [.], fill: kicker)`;
+      }
+    } else if (fpLocation && fpLocation.volumeNumber !== volume.volumeNumber) {
+      const crossRef = escapeTypst(formatCrossVolumeRefText(fpLocation));
+      if (metaJoin) {
+        secondLine = `\\ ${metaJoin}#"\u00A0"#kin-middot#" "#box[#text(fill: kicker)[see ${crossRef}]].`;
+      } else {
+        secondLine = `\\ #box[#text(fill: kicker)[See ${crossRef}]].`;
+      }
     } else if (metaJoin) {
       secondLine = `\\ ${metaJoin}.`;
-    } else if (personLbl) {
-      secondLine = `\\ #text(fill: kicker)[#kin-page-ref("${personLbl}", prefix: "See p.\u00A0")].`;
     }
     lines.push(
       `#block(width: 100%, height: 100%, inset: (bottom: ${layout.isCompactHeight ? '0.14in' : '0.26in'}))[#align(center + horizon)[`
@@ -2768,9 +2828,19 @@ function estimateInlineExhibitPt(
   ex: BookIrInlineExhibit,
   variant: 'rail' | 'main' | 'continuation',
   layout: TrimLayoutConfig,
-  containerWidthPt: number
+  containerWidthPt: number,
+  imageDimensionsByFile?: Readonly<Record<string, { readonly widthPx: number; readonly heightPx: number }>>
 ): number {
-  const safeAr = Math.max(0.25, ex.aspectRatio || (variant === 'rail' ? 1.25 : 1.5));
+  const dims = imageDimensionsByFile?.[ex.file];
+  const rawAr =
+    dims && dims.widthPx > 0 && dims.heightPx > 0
+      ? dims.widthPx / dims.heightPx
+      : ex.aspectRatio || (variant === 'rail' ? 1.25 : 1.5);
+  const crop = ex.cropInsets;
+  const fallbackCrop = ex.needsNegativeCrop ? 0.055 : 0.0;
+  const visW = Math.max(0.2, 1.0 - (crop?.left ?? fallbackCrop) - (crop?.right ?? fallbackCrop));
+  const visH = Math.max(0.2, 1.0 - (crop?.top ?? fallbackCrop) - (crop?.bottom ?? fallbackCrop));
+  const safeAr = Math.max(0.25, rawAr * (visW / visH));
   if (variant === 'rail') {
     const maxImgW = Math.max(48, containerWidthPt - 16);
     const maxImgH = (layout.isCompactHeight ? 1.3 : 1.68) * 72 - 4;
@@ -2847,8 +2917,11 @@ function emitPersonDossier(
   chapterTitle: string,
   layout: TrimLayoutConfig,
   hitRegistry: HitAnchorRegistry,
+  volumeNumber: number,
+  personLocations: ReadonlyMap<string, PersonVolumeLocation>,
   resolveMediaPath?: ((mediaFile: string) => string | null) | undefined,
   openerBudgetScale = 1.0,
+  openerRailBudgetScale?: number | undefined,
   contColBreakIndex?: number | undefined,
   imageDimensionsByFile?: Readonly<Record<string, { readonly widthPx: number; readonly heightPx: number }>>
 ): string {
@@ -2906,6 +2979,7 @@ function emitPersonDossier(
   // Calibrated point-budget solver for Asymmetric 2-Column Opener vs Continuation
   const availHeightPt = (layout.pageHeightIn - layout.topMarginIn - layout.bottomMarginIn) * 72 - 8;
   const clampedScale = Math.max(0.65, Math.min(1.0, openerBudgetScale));
+  const clampedRailScale = Math.max(0.65, Math.min(1.0, openerRailBudgetScale ?? openerBudgetScale));
   const safeOpenerBudgetPt = (availHeightPt - 20) * clampedScale;
   const mainColWidthIn = Math.max(
     2.4,
@@ -2973,8 +3047,8 @@ function emitPersonDossier(
   let portraitPt = 0;
   const basePortraitMaxHIn = layout.isNarrowPortrait ? 1.28 : layout.isCompactHeight ? 1.54 : 2.02;
   const effectivePortraitMaxHIn =
-    clampedScale < 1.0
-      ? roundToThousandth(basePortraitMaxHIn * Math.max(0.75, clampedScale))
+    clampedRailScale < 1.0
+      ? roundToThousandth(basePortraitMaxHIn * Math.max(0.75, clampedRailScale))
       : basePortraitMaxHIn;
   if (resolvedPortrait) {
     const capText = (dossier.portraitCaption || dossier.displayName).replace(/\.+$/, '').trim();
@@ -3025,7 +3099,7 @@ function emitPersonDossier(
 
   const kin = dossier.kinship;
   const compactKinSpacing =
-    Boolean(resolvedPortrait) || (kin?.children.length ?? 0) >= 6 || clampedScale < 0.92;
+    Boolean(resolvedPortrait) || (kin?.children.length ?? 0) >= 6 || clampedRailScale < 0.92;
   const kinRowBelowPt = compactKinSpacing ? 1.6 : 2.0;
 
   const estimateKinRowPt = (item: BookIrKinLink): number => {
@@ -3081,24 +3155,26 @@ function emitPersonDossier(
   const promotedFromRail: Array<{ ex: BookIrInlineExhibit; rel: string }> = [];
   if (railExhibits.length > 0) {
     const exPt = railExhibits.reduce(
-      (sum, item) => sum + estimateInlineExhibitPt(item.ex, 'rail', layout, railBoxWidthPt),
+      (sum, item) =>
+        sum + estimateInlineExhibitPt(item.ex, 'rail', layout, railBoxWidthPt, imageDimensionsByFile),
       0
     );
     const minChildRowsPt = kin
       ? kin.children.slice(0, 3).reduce((s, c) => s + estimateKinRowPt(c), 0) + 14
       : 0;
-    if (railBasePt + minChildRowsPt + exPt > availHeightPt * 0.91 * clampedScale) {
+    if (railBasePt + minChildRowsPt + exPt > availHeightPt * 0.91 * clampedRailScale) {
       promotedFromRail.push(...railExhibits);
       railExhibits = [];
     }
   }
   const railExPt = railExhibits.reduce(
-    (sum, item) => sum + estimateInlineExhibitPt(item.ex, 'rail', layout, railBoxWidthPt),
+    (sum, item) =>
+      sum + estimateInlineExhibitPt(item.ex, 'rail', layout, railBoxWidthPt, imageDimensionsByFile),
     0
   );
 
   // Progressive Disclosure Tier 1 + Tier 2 budget allocation
-  const railLimitPt = availHeightPt * 0.95 * clampedScale;
+  const railLimitPt = availHeightPt * 0.95 * clampedRailScale;
   let remRailPt = Math.max(0, railLimitPt - railBasePt - railExPt - 8);
 
   // Prioritize 2-hop relatives (Parents-in-law / Grandparents) when a living bridge exists
@@ -3240,14 +3316,32 @@ function emitPersonDossier(
       isFirstParaDropCap
     );
     if (i > 0 && usedMainPt + bPt > safeOpenerBudgetPt) {
-      // Allow a long paragraph (especially right after a subheading) to start flowing on the opener
-      // when significant vertical space remains, avoiding a half-empty opener page.
+      // Allow a long paragraph (including after inline exhibits or subheadings) to start flowing
+      // on the opener when significant vertical space remains, avoiding a half-empty opener page.
       const remPt = safeOpenerBudgetPt - usedMainPt;
       if (blk.kind === 'paragraph' && remPt >= 60 && usedMainPt / safeOpenerBudgetPt < 0.85) {
+        const minHeadChars = Math.max(140, Math.floor(charsPerMainLine * 3));
+        const hasLaterCompanion =
+          i < blocks.length - 1 ||
+          dossier.events.length > 0 ||
+          Boolean(dossier.stubContext) ||
+          rawContExhibits.length > 0 ||
+          promotedFromRail.length > 0 ||
+          [...mainExByBlock.keys()].some((k) => k >= i);
+        const minTailChars = hasLaterCompanion
+          ? Math.max(180, Math.floor(charsPerMainLine * 3.5))
+          : Math.max(520, Math.floor(charsPerMainLine * 9.5));
+        const totalEff = countNarrativeBlockEffectiveChars(blk);
         const maxHeadLines = Math.max(4, Math.floor((remPt - 10) / lineHeightPt));
-        const maxHeadChars = Math.floor((maxHeadLines * charsPerMainLine) / 1.06) - 12;
-        const splitPair = splitParagraphBlockForBudget(blk, maxHeadChars);
-        if (splitPair) {
+        const budgetMaxHeadChars = Math.floor((maxHeadLines * charsPerMainLine) / 1.06) - 12;
+        // Cap the head target so a paragraph barely exceeding remPt leaves at least minTailChars
+        // on the continuation page instead of rejecting the split and dumping the whole paragraph.
+        let attemptMaxChars = Math.min(budgetMaxHeadChars, Math.floor(totalEff - minTailChars * 1.05));
+        for (let attempt = 0; attempt < 4 && attemptMaxChars >= minHeadChars; attempt += 1) {
+          const splitPair = splitParagraphBlockForBudget(blk, attemptMaxChars);
+          if (!splitPair) {
+            break;
+          }
           const [headBlk, tailBlk] = splitPair;
           const headPt = estimateNarrativeBlockPt(
             headBlk,
@@ -3256,17 +3350,6 @@ function emitPersonDossier(
             lineHeightPt,
             isFirstParaDropCap
           );
-          const minHeadChars = Math.max(140, Math.floor(charsPerMainLine * 3));
-          const hasLaterCompanion =
-            i < blocks.length - 1 ||
-            dossier.events.length > 0 ||
-            Boolean(dossier.stubContext) ||
-            rawContExhibits.length > 0 ||
-            promotedFromRail.length > 0 ||
-            [...mainExByBlock.keys()].some((k) => k >= i);
-          const minTailChars = hasLaterCompanion
-            ? Math.max(180, Math.floor(charsPerMainLine * 3.5))
-            : Math.max(520, Math.floor(charsPerMainLine * 9.5));
           if (
             usedMainPt + headPt <= safeOpenerBudgetPt - 6 &&
             headBlk.plainText.length >= minHeadChars &&
@@ -3285,6 +3368,15 @@ function emitPersonDossier(
             openerBlockSplit = i + 1;
             contFirstBlockIsSplitTail = true;
             splitBlockIndex = i;
+            break;
+          }
+          if (tailBlk.plainText.length < minTailChars) {
+            const deficit = minTailChars - tailBlk.plainText.length;
+            attemptMaxChars = Math.min(attemptMaxChars - 40, headBlk.plainText.length - deficit - 24);
+          } else if (usedMainPt + headPt > safeOpenerBudgetPt - 6) {
+            attemptMaxChars = Math.floor(attemptMaxChars * 0.88) - 24;
+          } else {
+            break;
           }
         }
       }
@@ -3295,7 +3387,7 @@ function emitPersonDossier(
 
     const candidateExhibits = mainExByBlock.get(i) ?? [];
     for (const item of candidateExhibits) {
-      const exPt = estimateInlineExhibitPt(item.ex, 'main', layout, mainColWidthPt);
+      const exPt = estimateInlineExhibitPt(item.ex, 'main', layout, mainColWidthPt, imageDimensionsByFile);
       if (usedMainPt + exPt <= safeOpenerBudgetPt) {
         usedMainPt += exPt;
         const arr = keptOpenerMainByBlock.get(i) ?? [];
@@ -3567,9 +3659,17 @@ function emitPersonDossier(
         const esc = escapeTypst(seg.text).replace(/^;/, '\\;');
         const styled = seg.bold ? `#strong[${esc}]` : seg.italic ? `#emph[${esc}]` : esc;
         if (seg.personRefId && seg.personInScope) {
-          calloutBodyParts.push(
-            `${hit}${styled} #box[(#kin-person-ref("${safeLabelId('pstart', seg.personRefId)}"))]`
-          );
+          const targetLoc = personLocations.get(seg.personRefId);
+          if (targetLoc && targetLoc.volumeNumber !== volumeNumber) {
+            const volLabel = escapeTypst(`Vol.\u00A0${formatVolumeRoman(targetLoc.volumeNumber)}`);
+            calloutBodyParts.push(
+              `${hit}${styled} #box[(#text(font: serif-font, size: ${layout.isNarrowPortrait ? '6.9pt' : '7.3pt'}, fill: kicker)[${volLabel}])]`
+            );
+          } else {
+            calloutBodyParts.push(
+              `${hit}${styled}#kin-person-ref("${safeLabelId('pstart', seg.personRefId)}", before: [ ], paren: true)`
+            );
+          }
         } else {
           calloutBodyParts.push(`${hit}${styled}`);
         }
@@ -3581,7 +3681,12 @@ function emitPersonDossier(
     if (lineageCtx.descentTrail && lineageCtx.descentTrail.length > 0) {
       const trailItems = lineageCtx.descentTrail.map((step) => {
         const stepHit = hitRegistry.emitPersonMentionHits([step.personId], dossier.id);
-        return `#box[${stepHit}${escapeTypst(step.shortName)} (#kin-person-ref("${safeLabelId('pstart', step.personId)}"))]`;
+        const stepLoc = personLocations.get(step.personId);
+        if (stepLoc && stepLoc.volumeNumber !== volumeNumber) {
+          const volLabel = escapeTypst(`Vol.\u00A0${formatVolumeRoman(stepLoc.volumeNumber)}`);
+          return `#box[${stepHit}${escapeTypst(step.shortName)} (#text(font: serif-font, size: ${layout.isNarrowPortrait ? '6.9pt' : '7.3pt'}, fill: kicker)[${volLabel}])]`;
+        }
+        return `#box[${stepHit}${escapeTypst(step.shortName)}#kin-person-ref("${safeLabelId('pstart', step.personId)}", before: [ ], paren: true)]`;
       });
       calloutBodyParts.push(
         `\\\n#text(size: ${layout.isNarrowPortrait ? '6.6pt' : '7.0pt'}, fill: muted)[#emph[Descent:] ${trailItems.join(' · ')}.]`
@@ -4185,8 +4290,11 @@ function emitChapter(
   layout: TrimLayoutConfig,
   hitRegistry: HitAnchorRegistry,
   isFirstBodySection: boolean,
+  volumeNumber: number,
+  personLocations: ReadonlyMap<string, PersonVolumeLocation>,
   resolveMediaPath?: ((mediaFile: string) => string | null) | undefined,
   openerBudgetScaleByPersonId?: Readonly<Record<string, number>> | undefined,
+  openerRailBudgetScaleByPersonId?: Readonly<Record<string, number>> | undefined,
   contColBreakIndexByPersonId?: Readonly<Record<string, number>> | undefined,
   imageDimensionsByFile?: Readonly<Record<string, { readonly widthPx: number; readonly heightPx: number }>>
 ): string {
@@ -4310,8 +4418,11 @@ function emitChapter(
         chapter.title,
         layout,
         hitRegistry,
+        volumeNumber,
+        personLocations,
         resolveMediaPath,
         openerBudgetScaleByPersonId?.[cur.id] ?? 1.0,
+        openerRailBudgetScaleByPersonId?.[cur.id],
         contColBreakIndexByPersonId?.[cur.id],
         imageDimensionsByFile
       )
@@ -4608,9 +4719,9 @@ function emitBackMatter(
       return { markup: cardLines.join('\n') };
     });
 
-    const hasAtlas = Boolean(atlas && atlas.stopCount > 0);
+    const hasAtlas = Boolean(isFinalVolume && atlas && atlas.stopCount > 0 && atlas.svg.length > 0);
     const gazSub = hasAtlas
-      ? `[${escapeTypst(pluralize(ir.gazetteer.length, 'documented locality', 'documented localities'))} · Numbered markers (1–${atlas?.stopCount}) correspond to the Migration Atlas\u00A0(#kin-page-ref("sec-atlas"))]`
+      ? `[${escapeTypst(pluralize(ir.gazetteer.length, 'documented locality', 'documented localities'))} · Numbered markers (1–${atlas?.stopCount}) correspond to the Migration Atlas#kin-page-ref("sec-atlas", before: [\u00A0(], after: [)])]`
       : `[${escapeTypst(pluralize(ir.gazetteer.length, 'documented locality', 'documented localities'))}]`;
 
     parts.push(emitSectionPageStart());
@@ -5021,9 +5132,10 @@ export function emitTypstVolumeFromIr(
 ): string {
   const layout = resolveTrimLayout(options.trimPreset, options.actualPageCount ?? volume.estimatedPages);
   const hitRegistry = createHitAnchorRegistry();
+  const personLocations = buildPersonVolumeLocationMap(ir);
   const sections: string[] = [
     emitTypstPreamble(ir, volume, layout),
-    emitFrontMatter(ir, volume, layout, options),
+    emitFrontMatter(ir, volume, layout, options, personLocations),
   ];
 
   volume.chapters.forEach((chapter, idx) => {
@@ -5033,8 +5145,11 @@ export function emitTypstVolumeFromIr(
         layout,
         hitRegistry,
         idx === 0,
+        volume.volumeNumber,
+        personLocations,
         options.resolveMediaPath,
         options.openerBudgetScaleByPersonId,
+        options.openerRailBudgetScaleByPersonId,
         options.contColBreakIndexByPersonId,
         options.imageDimensionsByFile
       )

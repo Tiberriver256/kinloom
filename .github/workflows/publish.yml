@@ -137,6 +137,7 @@ jobs:
           else
             node scripts/release-version.mjs bump "$VERSION"
             npm ci
+            npx playwright install --with-deps chromium
             npm run check
             git config user.name 'github-actions[bot]'
             git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
@@ -276,6 +277,9 @@ jobs:
 
       - name: Install dependencies
         run: npm ci
+
+      - name: Install Playwright Chromium browser
+        run: npx playwright install --with-deps chromium
 
       - name: Run full verification suite (lint, build, typecheck, tests, contrast, leaks)
         run: npm run check

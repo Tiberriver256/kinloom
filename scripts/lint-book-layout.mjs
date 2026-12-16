@@ -25,7 +25,7 @@ import {
   computeBalancedContinuationBreaks,
   computeTightenedOpenerBudgetScales,
   emitTypstVolumeFromIr,
-  extractSpilledOpenerPersonIds,
+  extractSpilledOpenerColumns,
   formatLayoutScorecardMarkdown,
   normalizeBookPageCount,
   parseImageBytesDimensions,
@@ -353,16 +353,29 @@ async function main() {
     } else {
       let introspected = queryTypstIntrospection(typstBin, typPath, outDir);
       let inspectedPages = introspected.totalPages;
-      let spilledIds = extractSpilledOpenerPersonIds(introspected.layoutReport);
+      let spilledCols = extractSpilledOpenerColumns(introspected.layoutReport);
       let openerBudgetScaleByPersonId;
+      let openerRailBudgetScaleByPersonId;
 
-      for (let healAttempt = 0; healAttempt < 2 && spilledIds.length > 0; healAttempt += 1) {
-        openerBudgetScaleByPersonId = computeTightenedOpenerBudgetScales(
-          spilledIds,
-          openerBudgetScaleByPersonId
-        );
+      for (
+        let healAttempt = 0;
+        healAttempt < 2 && (spilledCols.mainSpilledIds.length > 0 || spilledCols.railSpilledIds.length > 0);
+        healAttempt += 1
+      ) {
+        if (spilledCols.mainSpilledIds.length > 0) {
+          openerBudgetScaleByPersonId = computeTightenedOpenerBudgetScales(
+            spilledCols.mainSpilledIds,
+            openerBudgetScaleByPersonId
+          );
+        }
+        if (spilledCols.railSpilledIds.length > 0) {
+          openerRailBudgetScaleByPersonId = computeTightenedOpenerBudgetScales(
+            spilledCols.railSpilledIds,
+            openerRailBudgetScaleByPersonId
+          );
+        }
         console.error(
-          `[lint-book-layout] Self-healing ${spilledIds.length} spilled opener(s) on attempt ${healAttempt + 1}: ${JSON.stringify(openerBudgetScaleByPersonId)}`
+          `[lint-book-layout] Self-healing spilled opener(s) on attempt ${healAttempt + 1}: main=${JSON.stringify(openerBudgetScaleByPersonId ?? {})} rail=${JSON.stringify(openerRailBudgetScaleByPersonId ?? {})}`
         );
         const healedSrc = emitTypstVolumeFromIr(effectiveIr, vol, {
           trimPreset,
@@ -371,11 +384,12 @@ async function main() {
           resolveMediaPath,
           imageDimensionsByFile,
           openerBudgetScaleByPersonId,
+          openerRailBudgetScaleByPersonId,
         });
         fs.writeFileSync(typPath, healedSrc, 'utf8');
         introspected = queryTypstIntrospection(typstBin, typPath, outDir);
         inspectedPages = introspected.totalPages;
-        spilledIds = extractSpilledOpenerPersonIds(introspected.layoutReport);
+        spilledCols = extractSpilledOpenerColumns(introspected.layoutReport);
       }
 
       const balancedBreaks = computeBalancedContinuationBreaks(
@@ -395,6 +409,7 @@ async function main() {
           resolveMediaPath,
           imageDimensionsByFile,
           openerBudgetScaleByPersonId,
+          openerRailBudgetScaleByPersonId,
           contColBreakIndexByPersonId,
         });
         fs.writeFileSync(typPath, balancedSrc, 'utf8');
@@ -415,6 +430,7 @@ async function main() {
         padLedgerPages: norm.ledgerPages,
         padEvenVerso: norm.versoPad,
         openerBudgetScaleByPersonId,
+        openerRailBudgetScaleByPersonId,
         contColBreakIndexByPersonId,
       });
       fs.writeFileSync(typPath, pass2Src, 'utf8');

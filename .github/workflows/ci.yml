@@ -46,6 +46,9 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      - name: Install Playwright Chromium browser
+        run: npx playwright install --with-deps chromium
+
       - name: Architecture, lint, build, typecheck, unit tests, contrast, and leak checks
         run: npm run check
 
@@ -54,9 +57,6 @@ jobs:
 
       - name: Enforce >= 90% V8 code coverage thresholds
         run: npm run test:coverage
-
-      - name: Install Playwright Chromium browser
-        run: npx playwright install --with-deps chromium
 
       - name: Run Playwright E2E suite (static demo and live wiki)
         run: npm run test:e2e

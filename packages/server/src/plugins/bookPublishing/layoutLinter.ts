@@ -132,6 +132,7 @@ export type LayoutViolationCode =
   | 'TABLE_ORPHAN_ROW'
   | 'TITLE_LEADING_PUNCTUATION'
   | 'TITLE_LINE_COLLISION'
+  | 'BROKEN_CROSS_REF_PUNCTUATION'
   | 'EMPTY_CONTINUED_PAGE'
   | 'MARGIN_BLEED'
   | 'BBOX_OVERLAP'
@@ -217,6 +218,7 @@ export interface LayoutScorecard {
   readonly columnImbalances: number;
   readonly titleLeadingPunctuation: number;
   readonly titleLineCollisions: number;
+  readonly brokenCrossRefPunctuation: number;
   readonly textConservationOk: boolean;
   readonly missingParagraphCount: number;
   readonly duplicateParagraphCount: number;
@@ -608,6 +610,32 @@ function buildDossierSpans(probes: readonly LayoutProbeEntry[]): readonly Dossie
 }
 
 export const DEFAULT_OPENER_HEAL_SCALES = [0.84, 0.72] as const;
+
+export interface SpilledOpenerColumns {
+  readonly railSpilledIds: readonly string[];
+  readonly mainSpilledIds: readonly string[];
+}
+
+/**
+ * Splits spilled dossier openers by which column spilled (`rail` vs `main`) so Pass-2 self-healing
+ * can tighten only the spilling column without artificially underfilling the sibling column.
+ */
+export function extractSpilledOpenerColumns(layoutProbes: unknown): SpilledOpenerColumns {
+  const probes = parseTypstLayoutProbes(layoutProbes);
+  const spans = buildDossierSpans(probes);
+  const railSpilledIds: string[] = [];
+  const mainSpilledIds: string[] = [];
+  for (const span of spans) {
+    if (!span.openerSpilled) continue;
+    if (span.openerRailEndPage > span.openerStartPage) {
+      railSpilledIds.push(span.id);
+    }
+    if (span.openerMainEndPage > span.openerStartPage) {
+      mainSpilledIds.push(span.id);
+    }
+  }
+  return { railSpilledIds, mainSpilledIds };
+}
 
 /**
  * Extracts unique person IDs whose dossier opener spilled across more than one physical page
@@ -1794,7 +1822,15 @@ export function analyzeRenderedPdfLayout(input: AnalyzeRenderedPdfLayoutInput): 
     const openerMetric = metricByPageNum.get(d.openerStartPage);
     const contMetric = metricByPageNum.get(d.proseStartPage);
     if (!openerPage || !openerMetric || !contMetric) continue;
-    if (exhibitPages.has(d.proseStartPage)) continue;
+
+    // Measure actual narrative prose lines on the continuation page (excluding banners, tables, and
+    // exhibit captions) so an opener underfill is NEVER masked merely because the next page also
+    // carries an inline exhibit.
+    const contProseCols = proseColumnsByPage.get(d.proseStartPage);
+    const contNarrativeProseLines =
+      contProseCols && contProseCols.length > 0
+        ? contProseCols.reduce((sum, colRec) => sum + colRec.lines.length, 0)
+        : contMetric.proseLineCount;
 
     const railSplitX = openerMetric.contentLeftPt + (layout.railWidthIn + layout.railGapIn / 2) * 72;
     const openerMainLines = openerPage.lines.filter(
@@ -1806,21 +1842,55 @@ export function analyzeRenderedPdfLayout(input: AnalyzeRenderedPdfLayoutInput): 
     const mainVoidRatio = 1 - mainFillRatio;
     const remainingMainPt = Math.max(0, contentBottomPt - mainMaxY);
 
-    if (mainVoidRatio > 0.35 && remainingMainPt >= 120 && contMetric.proseLineCount >= 8) {
+    if (mainVoidRatio > 0.35 && remainingMainPt >= 120 && contNarrativeProseLines >= 8) {
       violations.push({
         code: 'OPENER_UNDERFILL_WASTE',
         severity: 'error',
         physicalPage: d.openerStartPage,
         ownerId: d.id,
         ownerName: d.name,
-        message: `Dossier "${d.name}" opener on page ${d.openerStartPage} leaves ${round4(mainVoidRatio * 100)}% empty vertical void (${round4(remainingMainPt)}pt unused) while page ${d.proseStartPage} opens with ${contMetric.proseLineCount} continuation prose lines.`,
+        message: `Dossier "${d.name}" opener on page ${d.openerStartPage} leaves ${round4(mainVoidRatio * 100)}% empty vertical void (${round4(remainingMainPt)}pt unused) while page ${d.proseStartPage} opens with ${contNarrativeProseLines} continuation prose lines.`,
         measured: {
           mainFillRatio: round4(mainFillRatio),
           mainVoidPct: round4(mainVoidRatio * 100),
           remainingMainPt: round4(remainingMainPt),
-          nextPageProseLines: contMetric.proseLineCount,
+          nextPageProseLines: contNarrativeProseLines,
         },
       });
+    }
+  }
+
+  // 6b2. Broken cross-reference punctuation check (dangling middots, empty `see p. .`, or empty `()`/`(p. )`)
+  const brokenCrossRefPatterns: readonly { readonly label: string; readonly re: RegExp }[] = [
+    { label: 'dangling-middot', re: /·\s*[.,;:)\]]/ },
+    { label: 'empty-see-page', re: /\bsee\s+p\.\s*[.,;:)\]]/i },
+    { label: 'empty-paren-ref', re: /\(\s*(?:see\s+)?(?:p\.|pp\.)?\s*\)/i },
+  ];
+  for (const page of bboxPages) {
+    const pNum = page.physicalPage;
+    const roleInfo = pageRoleMap.get(pNum);
+    for (const ln of page.lines) {
+      const text = ln.text.trim();
+      if (text.length === 0) continue;
+      for (const pat of brokenCrossRefPatterns) {
+        const match = pat.re.exec(text);
+        if (match) {
+          violations.push({
+            code: 'BROKEN_CROSS_REF_PUNCTUATION',
+            severity: 'error',
+            physicalPage: pNum,
+            ownerId: roleInfo?.ownerId,
+            ownerName: roleInfo?.ownerName,
+            message: `Page ${pNum} contains broken cross-reference punctuation ("${match[0]}") in "${text.slice(0, 90)}".`,
+            measured: {
+              pattern: pat.label,
+              matchedText: match[0],
+              lineText: text.slice(0, 120),
+            },
+          });
+          break;
+        }
+      }
     }
   }
 
@@ -2566,6 +2636,9 @@ export function analyzeRenderedPdfLayout(input: AnalyzeRenderedPdfLayoutInput): 
   const columnImbalances = violations.filter((v) => v.code === 'COLUMN_IMBALANCE').length;
   const titleLeadingPunctuation = violations.filter((v) => v.code === 'TITLE_LEADING_PUNCTUATION').length;
   const titleLineCollisions = violations.filter((v) => v.code === 'TITLE_LINE_COLLISION').length;
+  const brokenCrossRefPunctuation = violations.filter(
+    (v) => v.code === 'BROKEN_CROSS_REF_PUNCTUATION'
+  ).length;
   const errorCount = violations.filter((v) => v.severity === 'error').length;
   const warningCount = violations.filter((v) => v.severity === 'warning').length;
 
@@ -2596,6 +2669,7 @@ export function analyzeRenderedPdfLayout(input: AnalyzeRenderedPdfLayoutInput): 
     columnImbalances,
     titleLeadingPunctuation,
     titleLineCollisions,
+    brokenCrossRefPunctuation,
     textConservationOk: missingParagraphCount === 0 && duplicateParagraphCount === 0,
     missingParagraphCount,
     duplicateParagraphCount,
@@ -2641,6 +2715,7 @@ export function formatLayoutScorecardMarkdown(scorecard: LayoutScorecard, title?
   lines.push(`| Column imbalances (< 30% ratio) | ${scorecard.columnImbalances} |`);
   lines.push(`| Title leading punctuation | ${scorecard.titleLeadingPunctuation} |`);
   lines.push(`| Title line collisions | ${scorecard.titleLineCollisions} |`);
+  lines.push(`| Broken cross-reference punctuation | ${scorecard.brokenCrossRefPunctuation} |`);
   lines.push(`| Margin bleeds | ${scorecard.marginBleeds} |`);
   lines.push(`| Gutter bleeds | ${scorecard.gutterBleeds} |`);
   lines.push(`| Hyphen ladders | ${scorecard.hyphenLadders} |`);

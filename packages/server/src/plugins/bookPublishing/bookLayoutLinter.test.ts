@@ -41,6 +41,7 @@ import {
   analyzeRenderedPdfLayout,
   computeBalancedContinuationBreaks,
   computeTightenedOpenerBudgetScales,
+  extractSpilledOpenerColumns,
   extractSpilledOpenerPersonIds,
   formatLayoutScorecardMarkdown,
   type LayoutScorecard,
@@ -1212,6 +1213,148 @@ describe('Rendered-PDF Layout Linter Unit Contracts', () => {
     expect(sc.columnImbalances).toBe(1);
     expect(sc.openerUnderfillWastes).toBe(1);
     expect(sc.passed).toBe(false);
+  });
+
+  it('flags BROKEN_CROSS_REF_PUNCTUATION, catches OPENER_UNDERFILL_WASTE even when the continuation page carries an exhibit, and separates rail vs main opener spills', () => {
+    const mkLine = (x1: number, y1: number, x2: number, y2: number, words: readonly string[]) =>
+      `<line xMin="${x1}" yMin="${y1}" xMax="${x2}" yMax="${y2}">${words
+        .map(
+          (w, i) =>
+            `<word xMin="${x1 + i * 24}" yMin="${y1}" xMax="${x1 + i * 24 + 20}" yMax="${y2}">${w}</word>`
+        )
+        .join('')}</line>`;
+
+    // Page 1: frontispiece with broken cross-ref punctuation (`· .`, `see p. .`, and empty `()`)
+    const p1Lines = [
+      mkLine(120, 480, 420, 492, ['PIDs', 'AA11-BBB)', '·', '.']),
+      mkLine(120, 500, 420, 512, ['Cross', 'reference', 'see', 'p.', '.']),
+      mkLine(120, 520, 420, 532, ['Descendant', 'link', '()']),
+    ];
+    // Page 2: opener ending at y=266 (~30% filled, >65% void) while Page 3 has BOTH an exhibit AND 12 prose lines
+    const p2Lines = Array.from({ length: 12 }, (_, idx) =>
+      mkLine(260, 100 + idx * 14, 540, 112 + idx * 14, ['Opener', 'narrative', `line${idx}`])
+    );
+    const p3Lines = [
+      mkLine(72, 100, 290, 112, ['FIG.', '3', 'Archival', 'scan']),
+      ...Array.from({ length: 12 }, (_, idx) =>
+        mkLine(72, 260 + idx * 14, 300, 272 + idx * 14, ['Continuation', 'narrative', 'prose', `line${idx}`])
+      ),
+    ];
+
+    const xml = `<doc>
+      <page width="630" height="810">${p1Lines.join('')}</page>
+      <page width="630" height="810">${p2Lines.join('')}</page>
+      <page width="630" height="810">${p3Lines.join('')}</page>
+    </doc>`;
+
+    const probes = [
+      {
+        val: { kind: 'dossier-opener-start', id: 'p_ex_underfill', name: 'Rachel Mercer' },
+        physPage: 2,
+        bodyPage: 1,
+        xPt: 72,
+        yPt: 80,
+      },
+      {
+        val: { kind: 'dossier-opener-rail-end', id: 'p_ex_underfill' },
+        physPage: 2,
+        bodyPage: 1,
+        xPt: 72,
+        yPt: 400,
+      },
+      {
+        val: { kind: 'dossier-opener-main-end', id: 'p_ex_underfill' },
+        physPage: 2,
+        bodyPage: 1,
+        xPt: 260,
+        yPt: 270,
+      },
+      {
+        val: { kind: 'dossier-cont-prose-start', id: 'p_ex_underfill', cols: 2 },
+        physPage: 3,
+        bodyPage: 2,
+        xPt: 72,
+        yPt: 90,
+      },
+      {
+        val: { kind: 'exhibit', figNum: 3, variant: 'continuation' },
+        physPage: 3,
+        bodyPage: 2,
+        xPt: 72,
+        yPt: 100,
+      },
+      {
+        val: { kind: 'dossier-cont-prose-end', id: 'p_ex_underfill' },
+        physPage: 3,
+        bodyPage: 2,
+        xPt: 300,
+        yPt: 440,
+      },
+      { val: { kind: 'dossier-end', id: 'p_ex_underfill' }, physPage: 3, bodyPage: 2, xPt: 300, yPt: 450 },
+    ];
+
+    const sc = analyzeRenderedPdfLayout({
+      bboxLayoutXml: xml,
+      layoutProbes: probes,
+      trimPreset: 'quarto-8.5x11',
+      actualPageCount: 24,
+    });
+
+    expect(sc.brokenCrossRefPunctuation).toBe(3);
+    expect(sc.openerUnderfillWastes).toBe(1);
+    expect(
+      sc.violations.some((v) => v.code === 'OPENER_UNDERFILL_WASTE' && v.ownerId === 'p_ex_underfill')
+    ).toBe(true);
+    expect(formatLayoutScorecardMarkdown(sc)).toContain('Broken cross-reference punctuation | 3');
+
+    const spillProbes = [
+      {
+        val: { kind: 'dossier-opener-start', id: 'p_rail_only', name: 'Rail Only' },
+        physPage: 4,
+        bodyPage: 1,
+        xPt: 72,
+        yPt: 80,
+      },
+      {
+        val: { kind: 'dossier-opener-rail-end', id: 'p_rail_only' },
+        physPage: 5,
+        bodyPage: 2,
+        xPt: 72,
+        yPt: 140,
+      },
+      {
+        val: { kind: 'dossier-opener-main-end', id: 'p_rail_only' },
+        physPage: 4,
+        bodyPage: 1,
+        xPt: 260,
+        yPt: 620,
+      },
+      {
+        val: { kind: 'dossier-opener-start', id: 'p_main_only', name: 'Main Only' },
+        physPage: 6,
+        bodyPage: 3,
+        xPt: 72,
+        yPt: 80,
+      },
+      {
+        val: { kind: 'dossier-opener-rail-end', id: 'p_main_only' },
+        physPage: 6,
+        bodyPage: 3,
+        xPt: 72,
+        yPt: 580,
+      },
+      {
+        val: { kind: 'dossier-opener-main-end', id: 'p_main_only' },
+        physPage: 7,
+        bodyPage: 4,
+        xPt: 260,
+        yPt: 140,
+      },
+    ];
+    expect(extractSpilledOpenerColumns(spillProbes)).toEqual({
+      railSpilledIds: ['p_rail_only'],
+      mainSpilledIds: ['p_main_only'],
+    });
   });
 
   it('detects GUTTER_BLEED, HYPHEN_LADDER (warning & error), LOOSE_JUSTIFIED_LINE, COLUMN_WIDOW_LINE, FIGURE_ORDER_VIOLATION, and TABLE_ORPHAN_ROW', () => {
@@ -3553,6 +3696,236 @@ describe.skipIf(!HAS_REAL_LAYOUT_TOOLCHAIN)(
         });
         expect(scP2.totalPages).toBe(p2OddPages);
         expect(scP2.errorCount).toBe(0);
+      } finally {
+        fs.rmSync(tmpDir, { recursive: true, force: true });
+      }
+    }, 90_000);
+
+    it('renders clean cross-volume frontispiece and orientation refs (zero BROKEN_CROSS_REF_PUNCTUATION) and packs opener-with-side-by-side-exhibit without underfill void', () => {
+      const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'kinloom-frontispiece-opener-'));
+      try {
+        const assetPath = path.join(tmpDir, 'synthetic-card.svg');
+        fs.writeFileSync(
+          assetPath,
+          '<svg xmlns="http://www.w3.org/2000/svg" width="300" height="400"><rect width="300" height="400" fill="#d8cbb5"/></svg>',
+          'utf8'
+        );
+
+        const buildProse = (targetChars: number, opener: string): string => {
+          const sentences = [
+            `${opener} settled in Pleasant Township after traveling west along the river road with her family in early spring.`,
+            'County land records and church ledgers document her household across four consecutive federal enumerations.',
+            'Neighbors recalled her careful management of the orchard, dairy records, and seasonal correspondence with kin in Ohio.',
+            'Probate vouchers filed at the courthouse confirm the division of acreage and household furnishings among her children.',
+          ];
+          let out = '';
+          let idx = 0;
+          while (out.length < targetChars) {
+            out += (out ? ' ' : '') + sentences[idx % sentences.length];
+            idx += 1;
+          }
+          return out;
+        };
+
+        const p1 = buildProse(480, 'Rachel Mercer');
+        const p2 = buildProse(460, 'By 1864 she');
+        const p3 = buildProse(1580, 'During the postwar decades she');
+        const blocks: readonly BookIrNarrativeBlock[] = [
+          { kind: 'paragraph', plainText: p1, runs: [{ kind: 'text', text: p1 }], dropCap: true },
+          { kind: 'paragraph', plainText: p2, runs: [{ kind: 'text', text: p2 }] },
+          { kind: 'paragraph', plainText: p3, runs: [{ kind: 'text', text: p3 }] },
+        ];
+
+        const ir: BookIntermediateRepresentation = {
+          schemaVersion: BOOK_IR_SCHEMA_VERSION,
+          engineVersion: BOOK_TYPST_ENGINE_VERSION,
+          contentHash: 'sha256:2222222222222222222222222222222222222222222222222222222222222222',
+          title: 'Alder Family Archive',
+          subtitle: 'A Documented Genealogy of the Alder Line',
+          familyName: 'Alder',
+          edition: 'private',
+          editionLabel: 'Private Family Edition',
+          editionYear: '2026',
+          compiledDateLabel: '2026-12-15',
+          generatedAt: GENERATED_AT_ISO,
+          privacyNotice: 'Private Family Edition.',
+          frontispiece: {
+            mediaId: 'med_frontispiece',
+            file: 'synthetic-card.svg',
+            caption: 'Studio cabinet portrait of Samuel Alder (PIDs AA11-BBB and CC22-DDD).',
+            metaParts: ['Archival Collection Plate I.', 'Wayne County Historical Society.'],
+            linkedPersonId: 'per_vol2_samuel',
+            maxWidthIn: 2.8,
+          },
+          stats: {
+            includedPeople: 2,
+            excludedLivingPeople: 0,
+            includedEvents: 0,
+            includedPlaces: 0,
+            includedSources: 0,
+            includedMedia: 2,
+            excludedLivingMedia: 0,
+          },
+          volumes: [
+            {
+              volumeNumber: 1,
+              totalVolumes: 2,
+              volumeTitle: 'Alder Family Archive — Volume I',
+              yearSpan: '1832–1904',
+              personRangeLabel: 'Rachel Mercer',
+              chapters: [
+                {
+                  id: 'ch-1',
+                  number: 1,
+                  romanNumeral: 'I',
+                  title: 'Generation I · Frontier Founders',
+                  subtitle: 'Wayne County records',
+                  people: [
+                    {
+                      id: 'per_rachel',
+                      displayName: 'Rachel Mercer',
+                      sortName: 'Mercer, Rachel',
+                      registerNumber: 'F-2a',
+                      dossierNumber: 1,
+                      generationRoman: 'I',
+                      lifespan: '1832–1904',
+                      birthYear: 1832,
+                      deathYear: 1904,
+                      parentNames: ['William Mercer'],
+                      spouseNames: ['Thomas Mercer'],
+                      childNames: ['Clara Mercer', 'Samuel Alder'],
+                      lineageContext: {
+                        kickerLabel: 'Direct Line',
+                        summaryText: 'Mother of Samuel Alder in Volume II.',
+                        summarySegments: [
+                          { text: 'Mother of ' },
+                          {
+                            text: 'Samuel Alder',
+                            bold: true,
+                            personRefId: 'per_vol2_samuel',
+                            personInScope: true,
+                          },
+                          { text: ' in Volume II.' },
+                        ],
+                        descentTrail: [{ shortName: 'Samuel Alder', personId: 'per_vol2_samuel' }],
+                      },
+                      biographyParagraphs: [p1, p2, p3],
+                      narrativeBlocks: blocks,
+                      inlineExhibits: [
+                        {
+                          figNum: 1,
+                          mediaId: 'med_deed',
+                          file: 'synthetic-card.svg',
+                          placement: 'opener-main',
+                          afterBlockIndex: 0,
+                          layout: 'portrait-card',
+                          aspectRatio: 0.72,
+                          footnoteNums: [],
+                          provenanceLine: 'Wayne County Record Book B, p. 44',
+                          caption: 'Portrait and recorded 1858 county land deed.',
+                        },
+                      ],
+                      events: [],
+                      media: [],
+                      citationIndices: [],
+                      estimatedLines: 80,
+                      entryKind: 'full_dossier',
+                    },
+                  ],
+                },
+              ],
+              photoPlates: [],
+              galleryPlates: [],
+              indexEntries: [],
+              estimatedPages: 24,
+              personCount: 1,
+            },
+            {
+              volumeNumber: 2,
+              totalVolumes: 2,
+              volumeTitle: 'Alder Family Archive — Volume II',
+              yearSpan: '1870–1942',
+              personRangeLabel: 'Samuel Alder',
+              chapters: [
+                {
+                  id: 'ch-2',
+                  number: 2,
+                  romanNumeral: 'II',
+                  title: 'Generation II · Descendants',
+                  subtitle: 'Later generations',
+                  people: [
+                    {
+                      id: 'per_vol2_samuel',
+                      displayName: 'Samuel Alder',
+                      sortName: 'Alder, Samuel',
+                      registerNumber: 'S-12',
+                      dossierNumber: 2,
+                      generationRoman: 'II',
+                      lifespan: '1870–1942',
+                      birthYear: 1870,
+                      deathYear: 1942,
+                      parentNames: ['Rachel Mercer'],
+                      spouseNames: [],
+                      childNames: [],
+                      biographyParagraphs: ['Samuel Alder farmed in Pleasant Township, Wayne County.'],
+                      events: [],
+                      media: [],
+                      citationIndices: [],
+                      estimatedLines: 20,
+                      entryKind: 'full_dossier',
+                    },
+                  ],
+                },
+              ],
+              photoPlates: [],
+              galleryPlates: [],
+              indexEntries: [],
+              estimatedPages: 24,
+              personCount: 1,
+            },
+          ],
+          gazetteer: [],
+          endnotes: [],
+        };
+
+        const typPath = path.join(tmpDir, 'vol1.typ');
+        const pdfPath = path.join(tmpDir, 'vol1.pdf');
+        const typSrc = emitTypstVolumeFromIr(ir, ir.volumes[0]!, {
+          trimPreset: 'quarto-8.5x11',
+          resolveMediaPath: () => 'synthetic-card.svg',
+          openerRailBudgetScaleByPersonId: { per_rachel: 0.72 },
+        });
+        fs.writeFileSync(typPath, typSrc, 'utf8');
+        runTypstBoundedSync(TYPST_BIN!, ['compile', '--root', tmpDir, typPath, pdfPath]);
+
+        const probes = queryTypstReport(
+          TYPST_BIN!,
+          typPath,
+          tmpDir,
+          'query(<kinloom-layout-report>).first().value',
+          '<kinloom-layout-report>',
+          false
+        );
+        const bboxXml = execFileSync('pdftotext', ['-bbox-layout', pdfPath, '-'], {
+          encoding: 'utf8',
+          maxBuffer: 32 * 1024 * 1024,
+        });
+        const sc = analyzeRenderedPdfLayout({
+          bboxLayoutXml: bboxXml,
+          layoutProbes: probes,
+          trimPreset: 'quarto-8.5x11',
+          actualPageCount: 24,
+        });
+
+        const pages = parsePdftotextBboxLayout(bboxXml);
+        const page2Text = (pages.find((p) => p.physicalPage === 2)?.lines ?? []).map((l) => l.text).join(' ');
+        expect(page2Text).toContain('see Vol. II, #S-12.');
+        expect(page2Text).not.toMatch(/·\s*\./);
+
+        expect(sc.brokenCrossRefPunctuation).toBe(0);
+        expect(sc.openerUnderfillWastes).toBe(0);
+        expect(sc.orphanProsePages).toBe(0);
+        expect(sc.errorCount).toBe(0);
       } finally {
         fs.rmSync(tmpDir, { recursive: true, force: true });
       }
