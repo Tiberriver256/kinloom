@@ -2501,6 +2501,97 @@ export function analyzeRenderedPdfLayout(input: AnalyzeRenderedPdfLayoutInput): 
         });
       }
     }
+
+    if (roleInfo?.role === 'plates') {
+      const isRecto = pNum % 2 === 1;
+      const pContentLeft = (isRecto ? layout.innerMarginIn : layout.outerMarginIn) * 72;
+      const pContentRight =
+        (layout.pageWidthIn - (isRecto ? layout.outerMarginIn : layout.innerMarginIn)) * 72;
+      const pMidX = (pContentLeft + pContentRight) / 2;
+      const plateBodyLines = page.lines.filter(
+        (ln) =>
+          ln.yMax > contentTopPt - 2 &&
+          ln.yMin < contentBottomPt + 2 &&
+          !isBannerLikeLine(ln, contentTopPt, pContentRight - pContentLeft)
+      );
+
+      const leftColLines = plateBodyLines
+        .filter((ln) => ln.xMax <= pMidX + 10)
+        .sort((a, b) => a.yMin - b.yMin || a.xMin - b.xMin);
+      const rightColLines = plateBodyLines
+        .filter((ln) => ln.xMin >= pMidX - 10)
+        .sort((a, b) => a.yMin - b.yMin || a.xMin - b.xMin);
+      const wideLines = plateBodyLines
+        .filter((ln) => ln.xMax > pMidX + 10 && ln.xMin < pMidX - 10)
+        .sort((a, b) => a.yMin - b.yMin || a.xMin - b.xMin);
+
+      const findUnbalancedParenToken = (blockText: string): string | null => {
+        let depth = 0;
+        for (let i = 0; i < blockText.length; i += 1) {
+          const ch = blockText[i];
+          if (ch === '(') {
+            depth += 1;
+          } else if (ch === ')') {
+            if (depth === 0) return ')';
+            depth -= 1;
+          }
+        }
+        return depth > 0 ? '(' : null;
+      };
+
+      const checkPlateColumnBlocks = (colLines: readonly BboxLine[]): void => {
+        const blocks: BboxLine[][] = [];
+        for (const ln of colLines) {
+          const lnText = ln.text.trim();
+          if (!lnText) continue;
+          const prevBlock = blocks[blocks.length - 1];
+          const prevLine = prevBlock?.[prevBlock.length - 1];
+          if (!prevBlock || !prevLine || /^PLATE\s+\d+\b/i.test(lnText)) {
+            blocks.push([ln]);
+            continue;
+          }
+          const prevH = Math.max(1, prevLine.yMax - prevLine.yMin);
+          const curH = Math.max(1, ln.yMax - ln.yMin);
+          const vGap = ln.yMin - prevLine.yMax;
+          const startsNewParagraph =
+            /^PLATE\s+\d+\b/i.test(prevLine.text.trim()) ||
+            Math.abs(curH - prevH) > 1.2 ||
+            vGap > Math.max(6, prevH * 0.65);
+          if (startsNewParagraph) {
+            blocks.push([ln]);
+          } else {
+            prevBlock.push(ln);
+          }
+        }
+
+        for (const block of blocks) {
+          const combined = block
+            .map((b) => b.text.trim())
+            .join(' ')
+            .trim();
+          const badParen = findUnbalancedParenToken(combined);
+          if (badParen) {
+            violations.push({
+              code: 'BROKEN_CROSS_REF_PUNCTUATION',
+              severity: 'error',
+              physicalPage: pNum,
+              ownerId: roleInfo.ownerId,
+              ownerName: roleInfo.ownerName,
+              message: `Page ${pNum} contains unbalanced parentheses ("${badParen}") in plate caption block "${combined.slice(0, 90)}".`,
+              measured: {
+                pattern: 'unbalanced-plate-parens',
+                matchedText: badParen,
+                lineText: combined.slice(0, 120),
+              },
+            });
+          }
+        }
+      };
+
+      checkPlateColumnBlocks(leftColLines);
+      checkPlateColumnBlocks(rightColLines);
+      checkPlateColumnBlocks(wideLines);
+    }
   }
 
   // 6c. Paragraph optimization rules: HYPHEN_LADDER, LOOSE_JUSTIFIED_LINE, COLUMN_WIDOW_LINE

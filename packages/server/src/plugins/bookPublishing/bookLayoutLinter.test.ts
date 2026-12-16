@@ -8157,4 +8157,55 @@ describe('Round-5 Full-Fleet Final 4 Root Causes', () => {
       }, 90_000);
     }
   );
+
+  it('flags unbalanced parentheses in rendered plate caption blocks while allowing balanced multi-line wrapped parentheticals', () => {
+    const mkLine = (x1: number, y1: number, x2: number, y2: number, text: string): string =>
+      `<line xMin="${x1}" yMin="${y1}" xMax="${x2}" yMax="${y2}"><word xMin="${x1}" yMin="${y1}" xMax="${x2}" yMax="${y2}">${text}</word></line>`;
+
+    const brokenPlateXml = `<doc><page width="612" height="792">
+      ${mkLine(350, 120, 410, 127.2, 'PLATE 1')}
+      ${mkLine(350, 134, 540, 144.6, 'Eyewitness 1865 lithograph of the historic')}
+      ${mkLine(350, 148, 540, 158.6, 'warehouses (Buildings No. 1')}
+      ${mkLine(350, 166, 540, 174.4, 'Through No. 4) in Riverbend, Virginia.')}
+      ${mkLine(350, 182, 510, 189.9, 'Alder Family Collection')}
+    </page></doc>`;
+
+    const plateProbes = [
+      {
+        physPage: 1,
+        bodyPage: 1,
+        xPt: 72,
+        yPt: 72,
+        val: { kind: 'page-section', section: 'plates', id: 'sec-plates' },
+      },
+    ];
+
+    const brokenSc = analyzeRenderedPdfLayout({
+      bboxLayoutXml: brokenPlateXml,
+      layoutProbes: plateProbes,
+      trimPreset: 'quarto-8.5x11',
+    });
+    const unbalanced = brokenSc.violations.filter(
+      (v) => v.code === 'BROKEN_CROSS_REF_PUNCTUATION' && v.measured['pattern'] === 'unbalanced-plate-parens'
+    );
+    expect(unbalanced).toHaveLength(2);
+    expect(unbalanced.map((v) => v.measured['matchedText'])).toEqual(['(', ')']);
+
+    const balancedPlateXml = `<doc><page width="612" height="792">
+      ${mkLine(350, 120, 410, 127.2, 'PLATE 1')}
+      ${mkLine(350, 134, 540, 144.6, 'Eyewitness 1865 lithograph (Buildings No. 1')}
+      ${mkLine(350, 148, 540, 158.6, 'through No. 4) in Riverbend, Virginia')}
+      ${mkLine(350, 166, 540, 174.4, 'Drawn by Thomas Mercer in May 1865.')}
+    </page></doc>`;
+
+    const cleanSc = analyzeRenderedPdfLayout({
+      bboxLayoutXml: balancedPlateXml,
+      layoutProbes: plateProbes,
+      trimPreset: 'quarto-8.5x11',
+    });
+    const cleanUnbalanced = cleanSc.violations.filter(
+      (v) => v.code === 'BROKEN_CROSS_REF_PUNCTUATION' && v.measured['pattern'] === 'unbalanced-plate-parens'
+    );
+    expect(cleanUnbalanced).toHaveLength(0);
+  });
 });

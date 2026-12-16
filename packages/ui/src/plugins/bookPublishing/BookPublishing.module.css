@@ -11,6 +11,7 @@
 
 .bp-header :global(button),
 .bp-actions-row :global(button),
+.bp-actions-row :global(a),
 .bp-job-row :global(button) {
   min-height: var(--control-height-md);
   touch-action: manipulation;
@@ -418,7 +419,8 @@
   color: var(--text-primary);
 }
 
-.bp-actions-row {
+.bp-actions-row,
+.bp-download-links {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -660,6 +662,9 @@
   .bp-preview-tab,
   .bp-header :global(button),
   .bp-actions-row :global(button),
+  .bp-actions-row :global(a),
+  .bp-download-links :global(button),
+  .bp-download-links :global(a),
   .bp-job-row :global(button) {
     min-height: var(--control-height-touch);
   }
@@ -968,6 +973,8 @@
   }
 
   .bp-actions-row :global(button),
+  .bp-actions-row :global(a),
+  .bp-download-links :global(button),
   .bp-download-links :global(a),
   .bp-volume-card-actions :global(button),
   .bp-volume-card-actions :global(a),
@@ -976,6 +983,7 @@
     width: 100%;
     box-sizing: border-box;
     justify-content: center;
+    text-align: center;
   }
 }
 
@@ -1570,6 +1578,7 @@
     width: 100%;
     box-sizing: border-box;
     justify-content: center;
+    text-align: center;
   }
 
   .bp-reader-backdrop {

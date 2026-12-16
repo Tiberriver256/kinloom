@@ -162,7 +162,10 @@ function hasBalancedParens(prefix: string): boolean {
     if (ch === '(' || ch === '[') {
       depth += 1;
     } else if (ch === ')' || ch === ']') {
-      depth = Math.max(0, depth - 1);
+      if (depth === 0) {
+        return false;
+      }
+      depth -= 1;
     }
   }
   return depth === 0;
@@ -191,75 +194,95 @@ export function splitArchivalPlateCaption(rawCaption: string, fallbackTitle = ''
     readonly priority: number;
   }
 
-  const candidates: CandidateSplit[] = [];
-  const scanLimit = Math.min(cleaned.length - 8, 116);
   const clauseConnectorRe =
-    /^(?:(?:,\s+|[,”"]+\s+|\s+)(?:photographed|taken|reporting|resting|attended|recorded|showing|depicting|signed|granted|issued|filed)\b|\s+(?:and\s+redeemed|during\s+the)\b)/i;
+    /^(?:(?:,\s+|[,”"]+\s+|\s+)(?:photographed|taken|reporting|resting|attended|recorded|showing|depicting|signed|granted|issued|filed|drawn|engraved|etched|lithographed|printed|published|painted|sketched|compiled|looking|viewed|facing|built|erected|made|created)\b|\s+(?:and\s+redeemed|during\s+the)\b)/i;
 
-  for (let i = minTitleChars; i <= scanLimit; i += 1) {
-    const prefix = cleaned.slice(0, i);
-    if (!hasBalancedParens(prefix)) {
-      continue;
-    }
-    const rest = cleaned.slice(i);
-    const rest2 = cleaned.slice(i, i + 2);
-    const rest3 = cleaned.slice(i, i + 3);
+  const collectCandidates = (
+    maxScan: number,
+    maxConnectorPos: number,
+    maxCommaPos: number
+  ): CandidateSplit[] => {
+    const found: CandidateSplit[] = [];
+    const scanLimit = Math.min(cleaned.length - 4, maxScan);
 
-    if (rest2 === ': ' && i <= maxTitleChars + 8) {
-      candidates.push({ titleEnd: i, contextStart: i + 2, priority: 1 });
-    } else if ((rest3 === ' — ' || rest3 === ' – ') && i <= maxTitleChars + 8) {
-      candidates.push({ titleEnd: i, contextStart: i + 3, priority: 2 });
-    } else if (rest2 === '; ' && i <= maxTitleChars + 4) {
-      candidates.push({ titleEnd: i, contextStart: i + 2, priority: 3 });
-    } else if (rest2 === '. ' && i <= maxTitleChars + 4 && !ABBREV_SUFFIX_RE.test(prefix)) {
-      candidates.push({ titleEnd: i, contextStart: i + 2, priority: 4 });
-    } else if (i >= 32 && i <= maxTitleChars && clauseConnectorRe.test(rest)) {
-      const leadQuoteComma = /^([,”"]+)\s+/.exec(rest);
-      const leadQuoteGroup = leadQuoteComma?.[1] ?? '';
-      const quoteKeep = leadQuoteGroup.replace(/,/g, '');
-      const skipLen = leadQuoteComma
-        ? leadQuoteComma[0].length
-        : rest.startsWith(', ')
-          ? 2
-          : rest.startsWith(' and ')
-            ? 5
-            : 1;
-      const titleEndAdj = quoteKeep ? i + leadQuoteGroup.indexOf(quoteKeep) + quoteKeep.length : i;
-      candidates.push({
-        titleEnd: leadQuoteComma && /^[”"]/.test(rest) ? i + 1 : titleEndAdj,
-        contextStart: i + skipLen,
-        priority: 4.5,
-      });
-    } else if (
-      rest2 === ', ' &&
-      i >= 28 &&
-      i <= 96 &&
-      !TRAILING_STOPWORD_RE.test(prefix) &&
-      !/^(?:and|or|nor)\b/i.test(cleaned.slice(i + 2))
-    ) {
-      candidates.push({ titleEnd: i, contextStart: i + 2, priority: 5 });
-    }
-  }
+    for (let i = minTitleChars; i <= scanLimit; i += 1) {
+      const prefix = cleaned.slice(0, i);
+      if (!hasBalancedParens(prefix)) {
+        continue;
+      }
+      const rest = cleaned.slice(i);
+      const rest2 = cleaned.slice(i, i + 2);
+      const rest3 = cleaned.slice(i, i + 3);
 
-  if (candidates.length > 0) {
-    const bestPriority = Math.min(...candidates.map((c) => c.priority));
-    const inTier = candidates.filter((c) => c.priority === bestPriority);
-    const chosen = bestPriority <= 4.5 ? inTier[0] : inTier[inTier.length - 1];
-    if (chosen) {
-      const title = cleaned.slice(0, chosen.titleEnd).trim();
-      const rawCtx = cleaned.slice(chosen.contextStart).trim();
-      const context =
-        rawCtx.length > 1 && /^[a-z]/.test(rawCtx)
-          ? `${rawCtx[0]?.toUpperCase() ?? ''}${rawCtx.slice(1)}`
-          : rawCtx;
-      if (title && context) {
-        return { title, context };
+      if (rest2 === ': ' && i <= maxConnectorPos + 8) {
+        found.push({ titleEnd: i, contextStart: i + 2, priority: 1 });
+      } else if ((rest3 === ' — ' || rest3 === ' – ') && i <= maxConnectorPos + 8) {
+        found.push({ titleEnd: i, contextStart: i + 3, priority: 2 });
+      } else if (rest2 === '; ' && i <= maxConnectorPos + 4) {
+        found.push({ titleEnd: i, contextStart: i + 2, priority: 3 });
+      } else if (rest2 === '. ' && i <= maxConnectorPos + 4 && !ABBREV_SUFFIX_RE.test(prefix)) {
+        found.push({ titleEnd: i, contextStart: i + 2, priority: 4 });
+      } else if (i >= 32 && i <= maxConnectorPos && clauseConnectorRe.test(rest)) {
+        const leadQuoteComma = /^([,”"]+)\s+/.exec(rest);
+        const leadQuoteGroup = leadQuoteComma?.[1] ?? '';
+        const quoteKeep = leadQuoteGroup.replace(/,/g, '');
+        const skipLen = leadQuoteComma
+          ? leadQuoteComma[0].length
+          : rest.startsWith(', ')
+            ? 2
+            : rest.startsWith(' and ')
+              ? 5
+              : 1;
+        const titleEndAdj = quoteKeep ? i + leadQuoteGroup.indexOf(quoteKeep) + quoteKeep.length : i;
+        found.push({
+          titleEnd: leadQuoteComma && /^[”"]/.test(rest) ? i + 1 : titleEndAdj,
+          contextStart: i + skipLen,
+          priority: 4.5,
+        });
+      } else if (
+        rest2 === ', ' &&
+        i >= 28 &&
+        i <= maxCommaPos &&
+        !TRAILING_STOPWORD_RE.test(prefix) &&
+        !/^(?:and|or|nor)\b/i.test(cleaned.slice(i + 2))
+      ) {
+        found.push({ titleEnd: i, contextStart: i + 2, priority: 5 });
       }
     }
+    return found;
+  };
+
+  const selectCandidate = (list: readonly CandidateSplit[]): SplitPlateCaption | null => {
+    if (list.length === 0) return null;
+    const bestPriority = Math.min(...list.map((c) => c.priority));
+    const inTier = list.filter((c) => c.priority === bestPriority);
+    const chosen = bestPriority <= 4.5 ? inTier[0] : inTier[inTier.length - 1];
+    if (!chosen) return null;
+    const title = cleaned.slice(0, chosen.titleEnd).trim();
+    const rawCtx = cleaned.slice(chosen.contextStart).trim();
+    const context =
+      rawCtx.length > 1 && /^[a-z]/.test(rawCtx)
+        ? `${rawCtx[0]?.toUpperCase() ?? ''}${rawCtx.slice(1)}`
+        : rawCtx;
+    return title && context ? { title, context } : null;
+  };
+
+  const primaryChoice = selectCandidate(collectCandidates(116, maxTitleChars, 96));
+  if (primaryChoice) {
+    return primaryChoice;
   }
 
   if (cleaned.length <= 108) {
     return { title: cleaned, context: '' };
+  }
+
+  // Extended balanced clause window: when a parenthetical inside the title pushes the first balanced
+  // clause boundary slightly past 96–108 chars, keep the parenthetical and its trailing location intact.
+  if (cleaned.slice(0, maxTitleChars).includes('(') || cleaned.slice(0, maxTitleChars).includes('[')) {
+    const extendedChoice = selectCandidate(collectCandidates(140, 132, 132));
+    if (extendedChoice) {
+      return extendedChoice;
+    }
   }
 
   // Fallback for punctuation-free verbose strings: prefer a clean locative/prepositional phrase boundary
@@ -293,7 +316,11 @@ export function splitArchivalPlateCaption(rawCaption: string, fallbackTitle = ''
   if (lastSpace >= 24) {
     cut = cut.slice(0, lastSpace);
   }
-  while (cut.lastIndexOf(' ') >= 24) {
+  while (cut.lastIndexOf(' ') >= 16) {
+    if (!hasBalancedParens(cut)) {
+      cut = cut.slice(0, cut.lastIndexOf(' '));
+      continue;
+    }
     if (TRAILING_STOPWORD_RE.test(cut)) {
       cut = cut.replace(TRAILING_STOPWORD_RE, '');
       continue;
@@ -304,15 +331,28 @@ export function splitArchivalPlateCaption(rawCaption: string, fallbackTitle = ''
     }
     break;
   }
-  const splitIdx = cut.length >= 20 ? cut.length : lastSpace >= 20 ? lastSpace : 88;
+  if (!hasBalancedParens(cut)) {
+    const openSpace = cut.lastIndexOf(' ');
+    if (openSpace > 0 && hasBalancedParens(cut.slice(0, openSpace))) {
+      cut = cut.slice(0, openSpace);
+    } else if (hasBalancedParens(cleaned)) {
+      const closeIdx = cleaned.indexOf(')', 88);
+      if (closeIdx > 0 && closeIdx <= 140) {
+        return {
+          title: cleaned.slice(0, closeIdx + 1).trim(),
+          context: cleaned
+            .slice(closeIdx + 1)
+            .replace(/^[,:;–—-]+\s*/g, '')
+            .trim(),
+        };
+      }
+    }
+  }
+  const splitIdx = cut.length >= 16 && hasBalancedParens(cut) ? cut.length : lastSpace >= 20 ? lastSpace : 88;
   const rawFallbackCtx = cleaned.slice(splitIdx).trim();
-  const capFallbackCtx =
-    rawFallbackCtx.length > 1 && /^[a-z]/.test(rawFallbackCtx)
-      ? `${rawFallbackCtx[0]?.toUpperCase() ?? ''}${rawFallbackCtx.slice(1)}`
-      : rawFallbackCtx;
   return {
     title: cleaned.slice(0, splitIdx).replace(/,$/, '').trim(),
-    context: capFallbackCtx,
+    context: rawFallbackCtx,
   };
 }
 

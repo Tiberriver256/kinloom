@@ -220,6 +220,33 @@ describe('Archival caption, provenance, and inline proof formatting invariants',
     const unspaced = splitPlateTitleAndContext('A'.repeat(64), 24);
     expect(unspaced.title).toHaveLength(24);
     expect(unspaced.context).toHaveLength(40);
+
+    // Extended balanced clause window keeps complete parenthetical phrase intact when comma falls past maxTitleChars
+    const parenPastLimit = splitPlateTitleAndContext(
+      'Eyewitness 1865 lithograph of the historic warehouses (Buildings No. 1 through No. 4) in Riverbend, Virginia, drawn by Thomas Mercer in May 1865.'
+    );
+    expect(parenPastLimit.title).toBe(
+      'Eyewitness 1865 lithograph of the historic warehouses (Buildings No.\u00A01 through No.\u00A04) in Riverbend, Virginia'
+    );
+    expect(parenPastLimit.context).toBe('drawn by Thomas Mercer in May 1865.');
+
+    // Space-split fallback walks backward before an unclosed opening parenthesis instead of splitting inside it
+    const parenNoPunct = splitPlateTitleAndContext(
+      'Eyewitness 1865 lithograph of the historic timber warehouses (Buildings No. 1 through No. 4 along the upper Riverbend wharf and canal basin) sketched by Thomas Mercer',
+      92
+    );
+    expect(parenNoPunct.title).toBe('Eyewitness 1865 lithograph of the historic timber warehouses');
+    expect(parenNoPunct.context).toMatch(/^\(Buildings No\./);
+
+    // Leading parenthetical spanning past maxTitleChars splits after its closing parenthesis when balanced
+    const leadingParen = splitPlateTitleAndContext(
+      '(Eyewitness 1865 lithograph of the historic timber warehouses along the upper Riverbend wharf and canal) drawn by Thomas Mercer',
+      92
+    );
+    expect(leadingParen.title).toBe(
+      '(Eyewitness 1865 lithograph of the historic timber warehouses along the upper Riverbend wharf and canal)'
+    );
+    expect(leadingParen.context).toBe('drawn by Thomas Mercer');
   });
 
   it('trims inline proof captions at complete sentence or clause boundaries while preserving NARA ED codes and stripping production boilerplate', () => {

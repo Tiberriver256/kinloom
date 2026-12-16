@@ -536,8 +536,12 @@ function hasBalancedParens(text: string): boolean {
   let depth = 0;
   for (let i = 0; i < text.length; i += 1) {
     const ch = text[i];
-    if (ch === '(') depth += 1;
-    else if (ch === ')' && depth > 0) depth -= 1;
+    if (ch === '(') {
+      depth += 1;
+    } else if (ch === ')') {
+      if (depth === 0) return false;
+      depth -= 1;
+    }
   }
   return depth === 0;
 }
@@ -545,20 +549,15 @@ function hasBalancedParens(text: string): boolean {
 const PLATE_SENTENCE_SPLIT_RE =
   /(?<!\b[A-Z])(?<!\b(?:St|Dr|Sr|Jr|Mr|Mrs|Ms|No|Nos|Ed|Vol|Rev|ca|c|pp|p|fol|fols|Co|Twp|Dist|Dept|Sec|Fig|approx|vs|etc))\.\s+/g;
 
-/**
- * Splits a cleaned archival plate caption into a concise display title (`<= maxTitleChars`)
- * and remaining descriptive context so verbose multi-clause captions never overflow plate headers.
- */
-export function splitPlateTitleAndContext(
-  rawCaption: string | undefined,
-  maxTitleChars = 92
-): { readonly title: string; readonly context: string } {
-  const cleaned = cleanPlateTitle(rawCaption ?? '');
-  if (cleaned.length <= maxTitleChars) {
-    return { title: cleaned, context: '' };
-  }
+const PLATE_COMMA_CLAUSE_START_RE =
+  /^(?:drawn|engraved|etched|lithographed|printed|published|painted|sketched|photographed|taken|showing|depicting|recording|recorded|signed|filed|issued|granted|looking|viewed|facing|built|erected|made|created|compiled|capturing|featuring|including|honoring|commemorating|where|when|while|during|after|before)\b/i;
 
-  const minTitleChars = Math.min(18, Math.max(1, Math.floor(maxTitleChars * 0.5)));
+function findBalancedClauseSplit(
+  cleaned: string,
+  minTitleChars: number,
+  maxChars: number,
+  preferExtendedClauseComma: boolean
+): { readonly title: string; readonly context: string } | null {
   const clauseSeparators = [': ', ' — ', ' – ', '; ', '. ', ', '] as const;
 
   for (const sep of clauseSeparators) {
@@ -566,12 +565,12 @@ export function splitPlateTitleAndContext(
       for (const match of cleaned.matchAll(PLATE_SENTENCE_SPLIT_RE)) {
         const idx = match.index ?? -1;
         if (idx < minTitleChars) continue;
-        if (idx > maxTitleChars) break;
+        if (idx > maxChars) break;
         const candidateTitle = cleaned.slice(0, idx).trim();
         const candidateContext = cleaned.slice(idx + match[0].length).trim();
         if (
           candidateTitle.length >= minTitleChars &&
-          candidateTitle.length <= maxTitleChars &&
+          candidateTitle.length <= maxChars &&
           candidateContext.length > 0 &&
           hasBalancedParens(candidateTitle)
         ) {
@@ -582,7 +581,36 @@ export function splitPlateTitleAndContext(
     }
 
     if (sep === ', ') {
-      let searchFrom = Math.min(maxTitleChars, cleaned.length - 1);
+      if (preferExtendedClauseComma) {
+        const commaSplits: { readonly title: string; readonly context: string }[] = [];
+        let scanFrom = minTitleChars;
+        while (scanFrom <= maxChars) {
+          const idx = cleaned.indexOf(sep, scanFrom);
+          if (idx === -1 || idx > maxChars) break;
+          const candidateTitle = cleaned.slice(0, idx).trim();
+          const candidateContext = cleaned.slice(idx + sep.length).trim();
+          if (
+            candidateTitle.length >= minTitleChars &&
+            candidateTitle.length <= maxChars &&
+            candidateContext.length > 0 &&
+            hasBalancedParens(candidateTitle)
+          ) {
+            commaSplits.push({ title: candidateTitle, context: candidateContext });
+          }
+          scanFrom = idx + sep.length;
+        }
+        const clauseLead = commaSplits.find((c) => PLATE_COMMA_CLAUSE_START_RE.test(c.context));
+        if (clauseLead) {
+          return clauseLead;
+        }
+        const lastCommaSplit = commaSplits[commaSplits.length - 1];
+        if (lastCommaSplit) {
+          return lastCommaSplit;
+        }
+        continue;
+      }
+
+      let searchFrom = Math.min(maxChars, cleaned.length - 1);
       while (searchFrom >= minTitleChars) {
         const idx = cleaned.lastIndexOf(sep, searchFrom);
         if (idx < minTitleChars) break;
@@ -590,7 +618,7 @@ export function splitPlateTitleAndContext(
         const candidateContext = cleaned.slice(idx + sep.length).trim();
         if (
           candidateTitle.length >= minTitleChars &&
-          candidateTitle.length <= maxTitleChars &&
+          candidateTitle.length <= maxChars &&
           candidateContext.length > 0 &&
           hasBalancedParens(candidateTitle)
         ) {
@@ -602,14 +630,14 @@ export function splitPlateTitleAndContext(
     }
 
     let searchFrom = minTitleChars;
-    while (searchFrom <= maxTitleChars) {
+    while (searchFrom <= maxChars) {
       const idx = cleaned.indexOf(sep, searchFrom);
-      if (idx === -1 || idx > maxTitleChars) break;
+      if (idx === -1 || idx > maxChars) break;
       const candidateTitle = cleaned.slice(0, idx).trim();
       const candidateContext = cleaned.slice(idx + sep.length).trim();
       if (
         candidateTitle.length >= minTitleChars &&
-        candidateTitle.length <= maxTitleChars &&
+        candidateTitle.length <= maxChars &&
         candidateContext.length > 0 &&
         hasBalancedParens(candidateTitle)
       ) {
@@ -619,15 +647,61 @@ export function splitPlateTitleAndContext(
     }
   }
 
-  const spaceIdx = cleaned.lastIndexOf(' ', maxTitleChars);
-  if (spaceIdx > 0) {
+  return null;
+}
+
+/**
+ * Splits a cleaned archival plate caption into a concise display title (`<= maxTitleChars`,
+ * or up to `maxTitleChars + 40` to preserve a complete parenthetical clause)
+ * and remaining descriptive context so verbose multi-clause captions never overflow plate headers
+ * or sever parenthetical phrases mid-clause.
+ */
+export function splitPlateTitleAndContext(
+  rawCaption: string | undefined,
+  maxTitleChars = 92
+): { readonly title: string; readonly context: string } {
+  const cleaned = cleanPlateTitle(rawCaption ?? '');
+  if (cleaned.length <= maxTitleChars) {
+    return { title: cleaned, context: '' };
+  }
+
+  const minTitleChars = Math.min(18, Math.max(1, Math.floor(maxTitleChars * 0.5)));
+  const primarySplit = findBalancedClauseSplit(cleaned, minTitleChars, maxTitleChars, false);
+  if (primarySplit) {
+    return primarySplit;
+  }
+
+  const extendedMaxChars = maxTitleChars + 40;
+  const extendedSplit = findBalancedClauseSplit(cleaned, minTitleChars, extendedMaxChars, true);
+  if (extendedSplit) {
+    return extendedSplit;
+  }
+
+  // Space-split fallback: walk backward so we never split inside open parentheses.
+  let spaceIdx = cleaned.lastIndexOf(' ', maxTitleChars);
+  while (spaceIdx > 0) {
     const title = cleaned
       .slice(0, spaceIdx)
       .replace(/[,:;–—-]+$/g, '')
       .trim();
     const context = cleaned.slice(spaceIdx + 1).trim();
-    if (title) {
+    if (title && hasBalancedParens(title)) {
       return { title, context };
+    }
+    spaceIdx = cleaned.lastIndexOf(' ', spaceIdx - 1);
+  }
+
+  if (hasBalancedParens(cleaned)) {
+    const closeIdx = cleaned.indexOf(')', maxTitleChars);
+    if (closeIdx > 0 && closeIdx <= extendedMaxChars) {
+      const title = cleaned.slice(0, closeIdx + 1).trim();
+      const context = cleaned
+        .slice(closeIdx + 1)
+        .replace(/^[,:;–—-]+\s*/g, '')
+        .trim();
+      if (title && hasBalancedParens(title)) {
+        return { title, context };
+      }
     }
   }
 

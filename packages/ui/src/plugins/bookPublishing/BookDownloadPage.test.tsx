@@ -1,4 +1,7 @@
 /** @vitest-environment jsdom */
+import { readFileSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { compileArchive, parseKinloomConfig } from '@kinloom/core';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
@@ -1612,5 +1615,93 @@ describe('BookDownloadPage and IndexBookWidget (member PDF book download)', () =
     );
     expect(multiContainer.textContent).toContain('Portrait PDF, Landscape Monograph, and Kindle EPUB 3.0');
     expect(multiContainer.textContent).toContain('~148 pages');
+  });
+
+  it('gives mobile /book action links and buttons identical full-width centered rules and touch targets', async () => {
+    const cssPath = resolve(dirname(fileURLToPath(import.meta.url)), 'BookPublishing.module.css');
+    const css = readFileSync(cssPath, 'utf8');
+
+    const coarseBlock = /@media\s*\(max-width:\s*768px\),\s*\(pointer:\s*coarse\)\s*\{[\s\S]*?\n\}/.exec(css);
+    expect(coarseBlock?.[0]).toContain('.bp-actions-row :global(button)');
+    expect(coarseBlock?.[0]).toContain('.bp-actions-row :global(a)');
+    expect(coarseBlock?.[0]).toContain('.bp-download-links :global(button)');
+    expect(coarseBlock?.[0]).toContain('.bp-download-links :global(a)');
+
+    const mobile640Match = /@media\s*\(max-width:\s*640px\)\s*\{\s*\.bp-format-option[\s\S]*?\n\}/.exec(css);
+    expect(mobile640Match?.[0]).toContain('.bp-actions-row :global(button)');
+    expect(mobile640Match?.[0]).toContain('.bp-actions-row :global(a)');
+    expect(mobile640Match?.[0]).toContain('.bp-download-links :global(button)');
+    expect(mobile640Match?.[0]).toContain('.bp-download-links :global(a)');
+    expect(mobile640Match?.[0]).toContain('width: 100%;');
+    expect(mobile640Match?.[0]).toContain('box-sizing: border-box;');
+    expect(mobile640Match?.[0]).toContain('justify-content: center;');
+    expect(mobile640Match?.[0]).toContain('text-align: center;');
+
+    const prebuilt: UiBookPrebuiltResponse = {
+      currentContentHash: 'sha256:alder123',
+      publishedContentHash: 'sha256:alder123',
+      isUpToDate: true,
+      lastBuildAt: '2026-12-06T00:00:00.000Z',
+      lastBuildStatus: 'succeeded',
+      manifest: {
+        irSchemaVersion: '2.1.0',
+        publishedAt: '2026-12-06T00:00:00.000Z',
+        publishedBy: 'github-actions',
+        backendKind: 'github-actions',
+        contentHash: 'sha256:alder123',
+        edition: 'public',
+        engineVersion: '2.3.3',
+        totalPeople: 12,
+        totalVolumes: 1,
+        artifacts: [
+          {
+            artifactId: 'portrait-v1-interior',
+            format: 'portrait-pdf',
+            kind: 'interior',
+            volumeNumber: 1,
+            totalVolumes: 1,
+            volumeTitle: 'Alder Family Chronicle',
+            filename: 'alder-chronicle.pdf',
+            contentType: 'application/pdf',
+            byteLength: 2_400_000,
+            pageCount: 128,
+            sha256: 'sha256:p1',
+            r2Key: 'books/alder-chronicle.pdf',
+            downloadUrl: '/books/alder-chronicle.pdf',
+          },
+          {
+            artifactId: 'portrait-v1-cover',
+            format: 'portrait-pdf',
+            kind: 'cover',
+            volumeNumber: 1,
+            totalVolumes: 1,
+            volumeTitle: 'Alder Family Chronicle',
+            filename: 'alder-chronicle-cover.pdf',
+            contentType: 'application/pdf',
+            byteLength: 420_000,
+            sha256: 'sha256:c1',
+            r2Key: 'books/alder-chronicle-cover.pdf',
+            downloadUrl: '/books/alder-chronicle-cover.pdf',
+          },
+        ],
+      },
+    };
+
+    const container = await mount(
+      <PrebuiltBookEditionsSection prebuilt={prebuilt} archiveTitle="Alder Archive" onReadPdf={vi.fn()} />
+    );
+    const readBtn = container.querySelector('[data-testid="member-prebuilt-read-portrait-v1-interior"]');
+    const dlInterior = container.querySelector(
+      '[data-testid="member-prebuilt-download-portrait-v1-interior"]'
+    );
+    const previewCoverBtn = container.querySelector('[data-testid="member-prebuilt-read-portrait-v1-cover"]');
+    const dlCover = container.querySelector('[data-testid="member-prebuilt-download-portrait-v1-cover"]');
+
+    expect(readBtn?.tagName).toBe('BUTTON');
+    expect(dlInterior?.tagName).toBe('A');
+    expect(previewCoverBtn?.tagName).toBe('BUTTON');
+    expect(dlCover?.tagName).toBe('A');
+    expect(readBtn?.parentElement).toBe(dlInterior?.parentElement);
+    expect(previewCoverBtn?.parentElement).toBe(dlCover?.parentElement);
   });
 });

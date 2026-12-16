@@ -553,6 +553,37 @@ describe('Index Collation & Uniform K-Page Balanced Partitioner', () => {
     ).toBeGreaterThan(10);
     expect(splitArchivalPlateCaption('A'.repeat(110)).title.length).toBe(88);
 
+    // Balanced parentheses across extended clause window and word-boundary fallback
+    const lithoParen = splitArchivalPlateCaption(
+      'Eyewitness 1865 lithograph of the historic warehouses (Buildings No. 1 through No. 4) in Riverbend, Virginia, drawn by Thomas Mercer in May 1865.'
+    );
+    expect(lithoParen.title).toBe(
+      'Eyewitness 1865 lithograph of the historic warehouses (Buildings No.\u00A01 through No.\u00A04) in Riverbend, Virginia'
+    );
+    expect(lithoParen.context).toBe('Drawn by Thomas Mercer in May 1865.');
+
+    const parenNoPunct = splitArchivalPlateCaption(
+      'Eyewitness 1865 lithograph of the historic timber warehouses (Buildings No. 1 through No. 4 along the upper Riverbend wharf and canal basin) sketched by Thomas Mercer'
+    );
+    expect(parenNoPunct.title).toBe('Eyewitness 1865 lithograph of the historic timber warehouses');
+    expect(parenNoPunct.context).toMatch(/^\(Buildings No\./);
+
+    const leadingParenClause = splitArchivalPlateCaption(
+      '(Eyewitness 1865 lithograph of the historic timber warehouses along the upper Riverbend wharf and canal) drawn by Thomas Mercer'
+    );
+    expect(leadingParenClause.title).toBe(
+      '(Eyewitness 1865 lithograph of the historic timber warehouses along the upper Riverbend wharf and canal)'
+    );
+    expect(leadingParenClause.context).toBe('Drawn by Thomas Mercer');
+
+    const leadingParenFallback = splitArchivalPlateCaption(
+      '(Eyewitness 1865 lithograph of the historic timber warehouses along the upper Riverbend wharf and canal) Thomas Mercer archival plate'
+    );
+    expect(leadingParenFallback.title).toBe(
+      '(Eyewitness 1865 lithograph of the historic timber warehouses along the upper Riverbend wharf and canal)'
+    );
+    expect(leadingParenFallback.context).toBe('Thomas Mercer archival plate');
+
     // 5. defaultFormatter fallback for plain { citation } object & raw string items + resolveIndexCollationKey ordinals & numeric fallback
     const mixedEndnotes = paginateScholarlyEndnotes(
       [
