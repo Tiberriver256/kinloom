@@ -19,6 +19,17 @@ export const BUILTIN_MODULE_CHANGELOGS: readonly BuiltinModuleChangelogRecord[] 
     name: 'Kinloom Core',
     entries: [
       {
+        version: '0.158.0',
+        date: '2026-12-17',
+        summary: 'Updated Kinloom Core version metadata and built-in module changelogs for Kinloom v0.158.0.',
+        changes: [
+          {
+            category: 'changed',
+            text: 'Updated package version to 0.158.0 and added v0.158.0 built-in module changelog entries.',
+          },
+        ],
+      },
+      {
         version: '0.157.6',
         date: '2026-12-17',
         summary:
@@ -2544,6 +2555,17 @@ export const BUILTIN_MODULE_CHANGELOGS: readonly BuiltinModuleChangelogRecord[] 
     id: '@kinloom/server',
     name: 'Kinloom Server',
     entries: [
+      {
+        version: '0.158.0',
+        date: '2026-12-17',
+        summary: 'Updated Kinloom Server version metadata for Kinloom v0.158.0.',
+        changes: [
+          {
+            category: 'changed',
+            text: 'Updated package version to 0.158.0 to stay synchronized with the Kinloom v0.158.0 release.',
+          },
+        ],
+      },
       {
         version: '0.157.6',
         date: '2026-12-17',
@@ -5110,6 +5132,17 @@ export const BUILTIN_MODULE_CHANGELOGS: readonly BuiltinModuleChangelogRecord[] 
     name: 'Kinloom Cloudflare Worker',
     entries: [
       {
+        version: '0.158.0',
+        date: '2026-12-17',
+        summary: 'Updated Kinloom Cloudflare Worker version metadata for Kinloom v0.158.0.',
+        changes: [
+          {
+            category: 'changed',
+            text: 'Updated package version to 0.158.0 to stay synchronized with the Kinloom v0.158.0 release.',
+          },
+        ],
+      },
+      {
         version: '0.157.6',
         date: '2026-12-17',
         summary: 'Updated Kinloom Cloudflare Worker version metadata for Kinloom v0.157.6.',
@@ -7605,6 +7638,17 @@ export const BUILTIN_MODULE_CHANGELOGS: readonly BuiltinModuleChangelogRecord[] 
     id: '@kinloom/ui',
     name: 'Kinloom UI',
     entries: [
+      {
+        version: '0.158.0',
+        date: '2026-12-17',
+        summary: 'Updated Kinloom UI version metadata for Kinloom v0.158.0.',
+        changes: [
+          {
+            category: 'changed',
+            text: 'Updated package version to 0.158.0 to stay synchronized with the Kinloom v0.158.0 release.',
+          },
+        ],
+      },
       {
         version: '0.157.6',
         date: '2026-12-17',
@@ -10126,6 +10170,26 @@ export const BUILTIN_MODULE_CHANGELOGS: readonly BuiltinModuleChangelogRecord[] 
     name: 'Kinloom CLI',
     entries: [
       {
+        version: '0.158.0',
+        date: '2026-12-17',
+        summary:
+          'Added the offline-shareable, self-verifying kinloom welcome-guide generator with annotated retina screenshots, single-file HTML and Letter PDF output, deceased-only privacy enforcement, and automated drift verification.',
+        changes: [
+          {
+            category: 'added',
+            text: 'Added the kinloom welcome-guide command (welcomeGuideCommand.ts, renderWelcomeGuide.ts, annotateScreenshot.ts, welcomeGuideSpec.ts) generating single-file offline HTML and printable Letter PDF guides with annotated retina screenshots and SVG arrows.',
+          },
+          {
+            category: 'security',
+            text: 'Enforced a deceased-only privacy fence across loopback media serving (loopbackServer.ts), local deceased thumbnail fallbacks, archive-media asset lookup, and optional --person <slug> selection that rejects living people.',
+          },
+          {
+            category: 'added',
+            text: 'Added automated fail-on-drift verification via kinloom welcome-guide --check and npm run check:welcome-guide across local checks and CI workflows.',
+          },
+        ],
+      },
+      {
         version: '0.157.6',
         date: '2026-12-17',
         summary:
@@ -12643,6 +12707,17 @@ export const BUILTIN_MODULE_CHANGELOGS: readonly BuiltinModuleChangelogRecord[] 
     id: '@kinloom/tokens',
     name: 'Kinloom Design Tokens',
     entries: [
+      {
+        version: '0.158.0',
+        date: '2026-12-17',
+        summary: 'Updated Kinloom Design Tokens version metadata for Kinloom v0.158.0.',
+        changes: [
+          {
+            category: 'changed',
+            text: 'Updated package version to 0.158.0 to stay synchronized with the Kinloom v0.158.0 release.',
+          },
+        ],
+      },
       {
         version: '0.157.6',
         date: '2026-12-17',
