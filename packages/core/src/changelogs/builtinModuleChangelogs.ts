@@ -19,6 +19,17 @@ export const BUILTIN_MODULE_CHANGELOGS: readonly BuiltinModuleChangelogRecord[] 
     name: 'Kinloom Core',
     entries: [
       {
+        version: '0.158.1',
+        date: '2026-12-17',
+        summary: 'Updated Kinloom Core version metadata and built-in module changelogs for Kinloom v0.158.1.',
+        changes: [
+          {
+            category: 'changed',
+            text: 'Updated package version to 0.158.1 and added v0.158.1 built-in module changelog entries.',
+          },
+        ],
+      },
+      {
         version: '0.158.0',
         date: '2026-12-17',
         summary: 'Updated Kinloom Core version metadata and built-in module changelogs for Kinloom v0.158.0.',
@@ -2555,6 +2566,22 @@ export const BUILTIN_MODULE_CHANGELOGS: readonly BuiltinModuleChangelogRecord[] 
     id: '@kinloom/server',
     name: 'Kinloom Server',
     entries: [
+      {
+        version: '0.158.1',
+        date: '2026-12-17',
+        summary:
+          'Clarified the magic-link Continue confirmation page copy and exported buildMagicLinkConfirmationHtml for Kinloom v0.158.1.',
+        changes: [
+          {
+            category: 'changed',
+            text: 'Clarified the magic-link confirmation page instructions in authRoutes.ts to guide visitors to select Continue and finish signing in.',
+          },
+          {
+            category: 'added',
+            text: 'Exported buildMagicLinkConfirmationHtml from @kinloom/server so welcome-guide capture renders the exact server confirmation page.',
+          },
+        ],
+      },
       {
         version: '0.158.0',
         date: '2026-12-17',
@@ -5132,6 +5159,17 @@ export const BUILTIN_MODULE_CHANGELOGS: readonly BuiltinModuleChangelogRecord[] 
     name: 'Kinloom Cloudflare Worker',
     entries: [
       {
+        version: '0.158.1',
+        date: '2026-12-17',
+        summary: 'Updated Kinloom Cloudflare Worker version metadata for Kinloom v0.158.1.',
+        changes: [
+          {
+            category: 'changed',
+            text: 'Updated package version to 0.158.1 to stay synchronized with the Kinloom v0.158.1 release.',
+          },
+        ],
+      },
+      {
         version: '0.158.0',
         date: '2026-12-17',
         summary: 'Updated Kinloom Cloudflare Worker version metadata for Kinloom v0.158.0.',
@@ -7638,6 +7676,26 @@ export const BUILTIN_MODULE_CHANGELOGS: readonly BuiltinModuleChangelogRecord[] 
     id: '@kinloom/ui',
     name: 'Kinloom UI',
     entries: [
+      {
+        version: '0.158.1',
+        date: '2026-12-17',
+        summary:
+          'Clarified first-time family account sign-up copy across PrivateArchiveGate, AuthMagicLinkSentPanel, and InviteViewerBanner.',
+        changes: [
+          {
+            category: 'changed',
+            text: 'Updated PrivateArchiveGate sign-up copy to "Want lasting access?" and "Create or sign in to your family account" with a subtitle noting Google or any email address without a password.',
+          },
+          {
+            category: 'changed',
+            text: 'Added invite-aware confirmation messaging to AuthMagicLinkSentPanel (via hasActiveInvite from AuthSignInFlow) so invited visitors see direct next steps after requesting a sign-in link.',
+          },
+          {
+            category: 'changed',
+            text: 'Updated the InviteViewerBanner call to action from "Sign in to edit" to "Sign in for lasting access".',
+          },
+        ],
+      },
       {
         version: '0.158.0',
         date: '2026-12-17',
@@ -10169,6 +10227,22 @@ export const BUILTIN_MODULE_CHANGELOGS: readonly BuiltinModuleChangelogRecord[] 
     id: '@kinloom/cli',
     name: 'Kinloom CLI',
     entries: [
+      {
+        version: '0.158.1',
+        date: '2026-12-17',
+        summary:
+          'Refocused kinloom welcome-guide into a 2-page Account Sign-Up Guide comparing Option A (Google) and Option B (Email) with live sign-up screen captures.',
+        changes: [
+          {
+            category: 'changed',
+            text: 'Refocused welcomeGuideSpec.ts, renderWelcomeGuide.ts, and loopbackServer.ts into a focused 2-page Account Sign-Up Guide covering opening an invitation link, Option A (Google), and Option B (Email) including the server Continue confirmation page.',
+          },
+          {
+            category: 'changed',
+            text: 'Simplified welcome-guide loopback capture to render sign-up flows without person-page mocks and verified 2-page Letter PDF output in kinloom welcome-guide --check.',
+          },
+        ],
+      },
       {
         version: '0.158.0',
         date: '2026-12-17',
@@ -12707,6 +12781,17 @@ export const BUILTIN_MODULE_CHANGELOGS: readonly BuiltinModuleChangelogRecord[] 
     id: '@kinloom/tokens',
     name: 'Kinloom Design Tokens',
     entries: [
+      {
+        version: '0.158.1',
+        date: '2026-12-17',
+        summary: 'Updated Kinloom Design Tokens version metadata for Kinloom v0.158.1.',
+        changes: [
+          {
+            category: 'changed',
+            text: 'Updated package version to 0.158.1 to stay synchronized with the Kinloom v0.158.1 release.',
+          },
+        ],
+      },
       {
         version: '0.158.0',
         date: '2026-12-17',
