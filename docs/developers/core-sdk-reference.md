@@ -409,6 +409,62 @@ The SSRF IP policy module (`packages/core/src/ssrfIpPolicy.ts`) provides runtime
 | `expandIpv6` | `(rawIp: string) => Ipv6Groups \| null` | Expands a bare or bracketed IPv6 literal (stripping `%zone`, expanding `::`, and decoding canonical trailing embedded IPv4 quads) into eight 16-bit groups, or returns `null`. |
 | `isPrivateOrReservedIpv6` | `(rawIp: string, options?: Ipv6ReservedPolicyOptions) => boolean` | Classifies a bare or bracketed IPv6 literal against reserved and transition ranges (including NAT64, 6to4, Teredo, SIIT, discard-only, and site-local), failing closed (`true`) on invalid input. |
 
+## Discussion Mode schemas and W3C Web Annotation re-anchoring
+
+The discussions module (`packages/core/src/discussions/`) defines Zod v4 schemas for anchored family discussions and researcher queue items alongside a pure TypeScript W3C `TextQuoteSelector` and normalized media-region re-anchoring engine.
+
+> **Warning:** Public discussion schemas (`DiscussionThreadSchema`, `DiscussionCommentSchema`, and `ResearchQueueItemSchema`) strip undeclared fields and omit raw member emails and `author_id` values. Always validate outbound discussion payloads through these schemas and check `is_living_linked` before emailing completion summaries so living-person details stay redacted.
+
+| Export | Kind | Description |
+| --- | --- | --- |
+| `DiscussionAnchorSchema` | Zod schema | Discriminated union over `TextQuoteAnchorSchema`, `MediaRegionAnchorSchema`, and `WholeEntityAnchorSchema`. |
+| `DiscussionThreadSchema` | Zod schema | Validated public discussion thread DTO enforcing `anchor_kind === anchor.kind` and omitting raw member emails. |
+| `DiscussionCommentSchema` | Zod schema | Validated reply DTO with `author_key`, `author_name`, `author_role`, `body_md`, and `is_resolution`. |
+| `ResearchQueueItemSchema` | Zod schema | Researcher queue item extending thread fields with `entity_title`, `entity_slug`, `is_living_linked`, `opening_comment_preview`, and `reply_count`. |
+| `buildTextQuoteAnchor` | Function | Extracts a trimmed `TextQuoteAnchor` with up to 64 characters of surrounding `prefix` and `suffix` context. |
+| `reanchorTextQuote` | Function | Resolves a `TextQuoteAnchor` via exact match, context disambiguation, or normalized whitespace/case fallback, returning `anchored` or `outdated`. |
+| `resolveHighlightSegments` | Function | Sweeps overlapping highlight spans into ordered non-overlapping segments while preserving `segments.map((s) => s.text).join('') === fullText`. |
+| `clampMediaRegion` | Function | Normalizes reversed drag rectangles inside `[0, 1]` and enforces a minimum box size. |
+| `resolveMediaRegionAnchor` | Function | Resolves a `MediaRegionAnchor` as `anchored` (`current` or `reanchored`) or `outdated` when the underlying media file changed. |
+
+### Re-anchoring a text quote across revisions
+
+Build an anchor from an earlier revision and re-anchor it after prose edits with `buildTextQuoteAnchor()` and `reanchorTextQuote()`:
+
+```ts kinloom-check
+import {
+  buildTextQuoteAnchor,
+  reanchorTextQuote,
+  resolveHighlightSegments,
+} from '@kinloom/core';
+
+const rev1 = 'Clara Mercer built the oak bookcases in 1906.';
+const anchor = buildTextQuoteAnchor({
+  field: 'biography',
+  fullText: rev1,
+  startOffset: 13,
+  endOffset: 36,
+  revisionId: 12,
+});
+
+if (anchor) {
+  const rev2 = 'After relocating to Alder Creek, Clara Mercer Built  the\noak bookcases in 1906.';
+  const resolved = reanchorTextQuote(rev2, anchor, 14);
+  if (resolved.status === 'anchored') {
+    const segments = resolveHighlightSegments(rev2, [
+      {
+        threadId: 'thr_mercer_1',
+        start: resolved.start,
+        end: resolved.end,
+        threadKind: 'research_request',
+        status: 'open',
+      },
+    ]);
+    console.log(resolved.strategy, segments.length);
+  }
+}
+```
+
 ## Related topics
 
 - [Kinloom architecture](architecture.md) for workspace boundaries across `@kinloom/core`, `@kinloom/server`, `@kinloom/worker`, `@kinloom/ui`, and `@kinloom/cli`.

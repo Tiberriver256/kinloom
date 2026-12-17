@@ -19,6 +19,8 @@ export * from './compileArchive.js';
 export * from './contracts.js';
 // Pure Fail-Closed Weekly Digest Compiler & Living-Person Text Guard
 export * from './digest/compileWeeklyDigest.js';
+// Discussion Mode & W3C Web Annotation Re-Anchoring Engine
+export * from './discussions/index.js';
 export * from './docs/builtinAdminDocs.js';
 export * from './domain/archiveSearch.js';
 export * from './domain/archiveStatus.js';
