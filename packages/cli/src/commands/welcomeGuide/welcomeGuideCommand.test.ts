@@ -477,9 +477,292 @@ privacy:
       expect((await fetch(`${server.origin}/media/living.jpg`)).status).toBe(404);
       expect((await fetch(`${server.origin}/media/..%2Findex.html`)).status).toBe(404);
       expect((await fetch(`${server.origin}/api/nonexistent`)).status).toBe(404);
+      const narrativeAudioRes = await fetch(`${server.origin}/api/plugins/narrative-audio/status`);
+      expect(narrativeAudioRes.status).toBe(200);
+      expect(await narrativeAudioRes.json()).toEqual({ enabled: false, tracks: [] });
     } finally {
       await server.close();
     }
+  });
+
+  it('resolves archive-media directories, falls back missing deceased thumbnails to local originals, handles R2-only public assets, and blocks living media', async () => {
+    const repoDir = await makeTempDir('kinloom-wg-thumbs-');
+    const distDir = path.join(repoDir, 'dist');
+    const archivePhotosDir = path.join(repoDir, 'archive-media', 'media', 'photos');
+    const audioDir = path.join(repoDir, 'audio');
+    fs.mkdirSync(path.join(repoDir, 'data'), { recursive: true });
+    fs.mkdirSync(distDir, { recursive: true });
+    fs.mkdirSync(archivePhotosDir, { recursive: true });
+    fs.mkdirSync(audioDir, { recursive: true });
+
+    await writeFile(
+      path.join(distDir, 'index.html'),
+      '<html><head></head><body><div id="root"></div></body></html>'
+    );
+    await writeFile(path.join(archivePhotosDir, 'clara-alder-portrait.jpg'), Buffer.from('clara-full-jpg'));
+    await writeFile(path.join(archivePhotosDir, 'arthur-alder-portrait.png'), Buffer.from('arthur-full-png'));
+    await writeFile(path.join(archivePhotosDir, 'living-secret.jpg'), Buffer.from('living-private-jpg'));
+    await writeFile(path.join(audioDir, 'clara-name.mp3'), Buffer.from('clara-mp3-bytes'));
+
+    await writeFile(
+      path.join(repoDir, 'data', 'people.yaml'),
+      `- id: p_clara
+  slug: clara-alder
+  full_name: Clara Alder
+  given_name: Clara
+  surname: Alder
+  alt_names: []
+  sex: F
+  is_living: false
+  lineage_group: pivot_ancestor
+  birth_edtf: "1890-05-01"
+  death_edtf: "1968-10-12"
+  portrait_url: /media/photos/clara-alder-portrait.jpg
+  thumb_url: /media/thumbs/clara-thumb-hash.webp
+  pronunciation:
+    phonetic: KLAHR-uh AWL-der
+    audio_url: /audio/clara-name.mp3
+- id: p_arthur
+  slug: arthur-alder
+  full_name: Arthur Alder
+  given_name: Arthur
+  surname: Alder
+  alt_names: []
+  sex: M
+  is_living: false
+  lineage_group: ancestor
+  birth_edtf: "1865-02-10"
+  death_edtf: "1940-09-04"
+  portrait_url: null
+  thumb_url: /media/thumbs/arthur-alder-portrait.webp
+  pronunciation:
+    phonetic: AR-thur AWL-der
+    audio_url: /media/audio/arthur-r2-only.mp3
+- id: p_sidney
+  slug: sidney-jones
+  full_name: Sidney Jones
+  given_name: Sidney
+  surname: Jones
+  alt_names: []
+  sex: X
+  is_living: true
+  lineage_group: descendant
+  birth_edtf: "1995-03-14"
+  portrait_url: /media/photos/living-secret.jpg
+  thumb_url: /media/thumbs/living-secret.webp
+`,
+      'utf8'
+    );
+
+    await writeFile(
+      path.join(repoDir, 'data', 'media.yaml'),
+      `- id: m_clara_suffix_thumb
+  kind: portrait
+  file: /media/photos/clara-alder-portrait.jpg
+  thumb_file: /media/photos/clara-alder-portrait.jpg.thumb.webp
+  caption: Suffix thumbnail fixture
+  person_ids:
+    - p_clara
+- id: m_r2_only_scan
+  kind: document_scan
+  file: /media/scans/r2-only-deed.jpg
+  caption: R2-only scan fixture
+  person_ids:
+    - p_clara
+- id: m_r2_only_pdf
+  kind: document_scan
+  file: /media/scans/r2-only-packet.pdf
+  caption: R2-only PDF fixture
+  person_ids:
+    - p_clara
+`,
+      'utf8'
+    );
+
+    const archive = preparePublicWelcomeArchive(repoDir);
+    const server = await startWelcomeGuideLoopbackServer({
+      distDir,
+      archive,
+      initialAuthState: 'authenticated',
+    });
+    try {
+      // 1. Direct file inside archive-media/media/photos/
+      const directRes = await fetch(`${server.origin}/media/photos/clara-alder-portrait.jpg`);
+      expect(directRes.status).toBe(200);
+      expect(await directRes.text()).toBe('clara-full-jpg');
+
+      // 2. Missing local /media/thumbs/<hash>.webp falls back via thumbFallbackPaths to portrait_url
+      const mappedThumbRes = await fetch(`${server.origin}/media/thumbs/clara-thumb-hash.webp`);
+      expect(mappedThumbRes.status).toBe(200);
+      expect(await mappedThumbRes.text()).toBe('clara-full-jpg');
+
+      // 3. Missing local /media/thumbs/<stem>.webp falls back by stem across archive-media/media/photos/
+      const stemThumbRes = await fetch(`${server.origin}/media/thumbs/arthur-alder-portrait.webp`);
+      expect(stemThumbRes.status).toBe(200);
+      expect(await stemThumbRes.text()).toBe('arthur-full-png');
+
+      // 4. Missing .thumb.webp suffix resolves to matching local original
+      const archiveWithoutMap = { ...archive, thumbFallbackPaths: new Map<string, string>() };
+      const suffixServer = await startWelcomeGuideLoopbackServer({
+        distDir,
+        archive: archiveWithoutMap,
+        initialAuthState: 'authenticated',
+      });
+      try {
+        const suffixRes = await fetch(
+          `${suffixServer.origin}/media/photos/clara-alder-portrait.jpg.thumb.webp`
+        );
+        expect(suffixRes.status).toBe(200);
+        expect(await suffixRes.text()).toBe('clara-full-jpg');
+      } finally {
+        await suffixServer.close();
+      }
+
+      // 5. Local /audio/ file for deceased pronunciation serves cleanly
+      const audioRes = await fetch(`${server.origin}/audio/clara-name.mp3`);
+      expect(audioRes.status).toBe(200);
+      expect(await audioRes.text()).toBe('clara-mp3-bytes');
+
+      // 6. R2-only allowed deceased image and audio serve clean placeholders without 404 console errors
+      const r2ImgRes = await fetch(`${server.origin}/media/scans/r2-only-deed.jpg`);
+      expect(r2ImgRes.status).toBe(200);
+      expect(r2ImgRes.headers.get('content-type')).toBe('image/png');
+
+      const r2AudioRes = await fetch(`${server.origin}/media/audio/arthur-r2-only.mp3`);
+      expect(r2AudioRes.status).toBe(200);
+      expect(r2AudioRes.headers.get('content-type')).toBe('audio/wav');
+
+      // 7. Non-image/non-audio missing file still returns 404
+      expect((await fetch(`${server.origin}/media/scans/r2-only-packet.pdf`)).status).toBe(404);
+
+      // 8. Living-person media and living-person thumbnails ALWAYS return 404
+      expect((await fetch(`${server.origin}/media/photos/living-secret.jpg`)).status).toBe(404);
+      expect((await fetch(`${server.origin}/media/thumbs/living-secret.webp`)).status).toBe(404);
+    } finally {
+      await server.close();
+    }
+  });
+
+  it('supports optional --person selection for deceased ancestors and fails closed for living or unknown slugs', async () => {
+    const repoDir = await makeTempDir('kinloom-wg-person-');
+    const distDir = path.join(repoDir, 'dist');
+    const outDir = path.join(repoDir, 'out');
+    fs.mkdirSync(path.join(repoDir, 'data'), { recursive: true });
+    fs.mkdirSync(distDir, { recursive: true });
+    await writeFile(path.join(distDir, 'index.html'), '<html><head></head><body></body></html>');
+
+    await writeFile(
+      path.join(repoDir, 'data', 'people.yaml'),
+      `- id: p_clara
+  slug: clara-alder
+  full_name: Clara Alder
+  given_name: Clara
+  surname: Alder
+  alt_names: []
+  sex: F
+  is_living: false
+  lineage_group: pivot_ancestor
+  birth_edtf: "1890-05-01"
+  death_edtf: "1968-10-12"
+- id: p_arthur
+  slug: arthur-alder
+  full_name: Arthur Alder
+  given_name: Arthur
+  surname: Alder
+  alt_names: []
+  sex: M
+  is_living: false
+  lineage_group: ancestor
+  birth_edtf: "1865-02-10"
+  death_edtf: "1940-09-04"
+- id: p_sidney
+  slug: sidney-jones
+  full_name: Sidney Jones
+  given_name: Sidney
+  surname: Jones
+  alt_names: []
+  sex: X
+  is_living: true
+  lineage_group: descendant
+  birth_edtf: "1995-03-14"
+`,
+      'utf8'
+    );
+
+    // Direct preparation selects requested deceased ancestor
+    const selected = preparePublicWelcomeArchive(repoDir, { personSlug: 'arthur-alder' });
+    expect(selected.featuredPerson.slug).toBe('arthur-alder');
+    expect(selected.featuredPerson.full_name).toBe('Arthur Alder');
+
+    // Fails closed when given a living person's slug
+    expect(() => preparePublicWelcomeArchive(repoDir, { personSlug: 'sidney-jones' })).toThrow(
+      /Cannot showcase living person "sidney-jones"/
+    );
+
+    // Fails closed when given an unknown slug
+    expect(() => preparePublicWelcomeArchive(repoDir, { personSlug: 'nonexistent-person' })).toThrow(
+      /Deceased ancestor "nonexistent-person" was not found/
+    );
+
+    // Synthetic fallback archive also respects personSlug
+    const emptyDir = await makeTempDir('kinloom-wg-person-empty-');
+    expect(preparePublicWelcomeArchive(emptyDir, { personSlug: 'arthur-alder' }).featuredPerson.slug).toBe(
+      'arthur-alder'
+    );
+    expect(() => preparePublicWelcomeArchive(emptyDir, { personSlug: 'missing-slug' })).toThrow(
+      /was not found/
+    );
+
+    // CLI --person selects deceased ancestor end-to-end
+    const rawPng = await makeBlankPng();
+    const jsonLines: string[] = [];
+    const okExit = await runCli(
+      [
+        'welcome-guide',
+        '--repo',
+        repoDir,
+        '--dist',
+        distDir,
+        '--out',
+        outDir,
+        '--person',
+        'arthur-alder',
+        '--no-books',
+        '--json',
+      ],
+      {
+        cwd: repoDir,
+        io: { stdout: (l) => jsonLines.push(l), stderr: () => {} },
+        welcomeGuideBrowserFactory: async () => createFakeBrowser(rawPng),
+      }
+    );
+    expect(okExit).toBe(0);
+    const parsed = JSON.parse(jsonLines.join('\n')) as { ok: boolean; featuredPersonSlug: string };
+    expect(parsed.ok).toBe(true);
+    expect(parsed.featuredPersonSlug).toBe('arthur-alder');
+
+    // CLI --person rejects living person with non-zero exit code
+    const errLines: string[] = [];
+    const livingExit = await runCli(
+      [
+        'welcome-guide',
+        '--repo',
+        repoDir,
+        '--dist',
+        distDir,
+        '--out',
+        path.join(repoDir, 'out-living'),
+        '--person',
+        'sidney-jones',
+      ],
+      {
+        cwd: repoDir,
+        io: { stdout: () => {}, stderr: (l) => errLines.push(l) },
+        welcomeGuideBrowserFactory: async () => createFakeBrowser(rawPng),
+      }
+    );
+    expect(livingExit).toBe(1);
+    expect(errLines.join('\n')).toContain('Cannot showcase living person');
   });
 });
 

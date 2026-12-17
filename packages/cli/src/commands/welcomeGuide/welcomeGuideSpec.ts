@@ -235,9 +235,9 @@ export const WELCOME_GUIDE_STEPS: readonly WelcomeGuideStepSpec[] = [
             detail: 'Read their biography, family links, timeline, and historical records.',
             locator: {
               kind: 'css',
-              selector: 'main h1',
+              selector: 'main h2',
             },
-            preferredQuadrant: 'bottom',
+            preferredQuadrant: 'right',
           },
         ],
       },

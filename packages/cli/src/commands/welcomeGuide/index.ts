@@ -9,6 +9,7 @@ export {
 } from './annotateScreenshot.js';
 export {
   type PreparedWelcomeArchive,
+  type PreparePublicWelcomeArchiveOptions,
   patchSpaIndexHtmlForLoopback,
   pickFeaturedDeceasedPerson,
   preparePublicWelcomeArchive,

@@ -24,16 +24,41 @@ const STATIC_CONTENT_TYPES: Readonly<Record<string, string>> = {
   '.jpg': 'image/jpeg',
   '.js': 'text/javascript; charset=utf-8',
   '.json': 'application/json; charset=utf-8',
+  '.m4a': 'audio/mp4',
   '.mjs': 'text/javascript; charset=utf-8',
+  '.mp3': 'audio/mpeg',
+  '.ogg': 'audio/ogg',
   '.pdf': 'application/pdf',
   '.png': 'image/png',
   '.svg': 'image/svg+xml',
   '.txt': 'text/plain; charset=utf-8',
+  '.wav': 'audio/wav',
   '.webmanifest': 'application/manifest+json; charset=utf-8',
   '.webp': 'image/webp',
   '.woff': 'font/woff',
   '.woff2': 'font/woff2',
 };
+
+const FALLBACK_IMAGE_EXTENSIONS = ['.jpg', '.jpeg', '.png', '.webp', '.gif'] as const;
+const FALLBACK_IMAGE_SUBDIRS = ['', 'photos', 'scans', 'records'] as const;
+const IMAGE_ASSET_EXTENSIONS = new Set(['.gif', '.jpeg', '.jpg', '.png', '.svg', '.webp']);
+const AUDIO_ASSET_EXTENSIONS = new Set(['.m4a', '.mp3', '.ogg', '.wav']);
+
+// 1x1 transparent PNG used only when an allowed deceased-public image is R2-only and absent locally.
+const TRANSPARENT_PNG_1X1 = Buffer.from(
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=',
+  'base64'
+);
+
+// 44-byte minimal silent PCM WAV used only when an allowed deceased-public audio file is R2-only and absent locally.
+const SILENT_WAV_BYTES = Buffer.from(
+  'UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAIA+AAACABAAZGF0YQAAAAA=',
+  'base64'
+);
+
+export interface PreparePublicWelcomeArchiveOptions {
+  readonly personSlug?: string | undefined;
+}
 
 export interface PreparedWelcomeArchive {
   readonly siteConfig: KinloomSiteConfig;
@@ -41,6 +66,7 @@ export interface PreparedWelcomeArchive {
   readonly featuredPerson: Person;
   readonly livingNames: readonly string[];
   readonly allowedMediaPaths: ReadonlySet<string>;
+  readonly thumbFallbackPaths: ReadonlyMap<string, string>;
   readonly mediaSearchDirs: readonly string[];
 }
 
@@ -180,6 +206,7 @@ function buildSyntheticFallbackArchive(): PreparedWelcomeArchive {
     featuredPerson,
     livingNames: [],
     allowedMediaPaths: new Set<string>(),
+    thumbFallbackPaths: new Map<string, string>(),
     mediaSearchDirs: [],
   };
 }
@@ -246,29 +273,91 @@ export function pickFeaturedDeceasedPerson(bundle: ArchiveBundle): Person {
   return best;
 }
 
-function collectAllowedPublicMediaPaths(bundle: ArchiveBundle): Set<string> {
+function normalizeMediaRelativeKey(raw: string | null | undefined): string {
+  if (!raw) {
+    return '';
+  }
+  const normalized = raw.trim().replace(/^\/+/, '');
+  if (normalized.startsWith('media/')) {
+    return normalized.slice('media/'.length);
+  }
+  return normalized;
+}
+
+function resolveRequestedDeceasedPerson(
+  bundle: ArchiveBundle,
+  personSlug: string | undefined,
+  effectivePeople: readonly Pick<Person, 'slug' | 'is_living'>[]
+): Person {
+  const trimmedSlug = personSlug?.trim();
+  if (!trimmedSlug) {
+    return pickFeaturedDeceasedPerson(bundle);
+  }
+  const lowered = trimmedSlug.toLowerCase();
+
+  const matchingRaw = effectivePeople.find((person) => person.slug.toLowerCase() === lowered);
+  if (matchingRaw?.is_living) {
+    throw new Error(
+      `Cannot showcase living person "${trimmedSlug}" in the Family Welcome Guide. Choose a deceased ancestor instead.`
+    );
+  }
+
+  const matchingInBundle = bundle.people.find((person) => person.slug.toLowerCase() === lowered);
+  if (!matchingInBundle) {
+    throw new Error(`Deceased ancestor "${trimmedSlug}" was not found in the archive.`);
+  }
+  if (matchingInBundle.is_living || matchingInBundle.full_name === 'Living') {
+    throw new Error(
+      `Cannot showcase living person "${trimmedSlug}" in the Family Welcome Guide. Choose a deceased ancestor instead.`
+    );
+  }
+  return matchingInBundle;
+}
+
+function collectAllowedPublicMedia(bundle: ArchiveBundle): {
+  readonly allowedMediaPaths: Set<string>;
+  readonly thumbFallbackPaths: Map<string, string>;
+} {
   const allowed = new Set<string>();
-  const addPath = (raw: string | null | undefined): void => {
+  const thumbFallbacks = new Map<string, string>();
+  const addPath = (raw: string | null | undefined): string => {
     if (!raw) {
-      return;
+      return '';
     }
     const normalized = raw.trim().replace(/^\/+/, '');
     if (normalized.length > 0) {
       allowed.add(normalized);
       if (normalized.startsWith('media/')) {
-        allowed.add(normalized.slice('media/'.length));
-      } else {
-        allowed.add(`media/${normalized}`);
+        const withoutPrefix = normalized.slice('media/'.length);
+        allowed.add(withoutPrefix);
+        return withoutPrefix;
       }
+      allowed.add(`media/${normalized}`);
+      return normalized;
+    }
+    return '';
+  };
+  const registerThumbFallback = (
+    thumbRaw: string | null | undefined,
+    fullRaw: string | null | undefined
+  ): void => {
+    const thumbKey = normalizeMediaRelativeKey(thumbRaw);
+    const fullKey = normalizeMediaRelativeKey(fullRaw);
+    if (thumbKey && fullKey && thumbKey !== fullKey) {
+      thumbFallbacks.set(thumbKey, fullKey);
     }
   };
   for (const media of bundle.media ?? []) {
     addPath(media.file);
     addPath(media.thumb_file);
+    registerThumbFallback(media.thumb_file, media.file);
   }
   for (const person of bundle.people) {
-    if (!person.is_living) {
+    if (!person.is_living && person.full_name !== 'Living') {
       addPath(person.portrait_url);
+      addPath(person.thumb_url);
+      addPath(person.pronunciation?.audio_url);
+      registerThumbFallback(person.thumb_url, person.portrait_url);
     }
   }
   for (const place of bundle.places) {
@@ -277,7 +366,7 @@ function collectAllowedPublicMediaPaths(bundle: ArchiveBundle): Set<string> {
   for (const event of bundle.events) {
     addPath(event.photo_url);
   }
-  return allowed;
+  return { allowedMediaPaths: allowed, thumbFallbackPaths: thumbFallbacks };
 }
 
 function readOptionalConfig(repoDir: string): KinloomSiteConfig | null {
@@ -297,13 +386,25 @@ function readOptionalConfig(repoDir: string): KinloomSiteConfig | null {
  * Loads a local archive repository and compiles it strictly in PUBLIC (deceased-only) mode.
  * Also extracts raw living-person names so the final HTML and PDF can be verified to contain 0 leaks.
  */
-export function preparePublicWelcomeArchive(repoDir: string): PreparedWelcomeArchive {
+export function preparePublicWelcomeArchive(
+  repoDir: string,
+  options: PreparePublicWelcomeArchiveOptions = {}
+): PreparedWelcomeArchive {
   const dataDir = path.join(repoDir, 'data');
   const hasPeopleYaml = fs.existsSync(path.join(dataDir, 'people.yaml'));
   if (!hasPeopleYaml) {
     const fallback = buildSyntheticFallbackArchive();
     const maybeConfig = readOptionalConfig(repoDir);
-    return maybeConfig ? { ...fallback, siteConfig: maybeConfig } : fallback;
+    const featuredPerson = resolveRequestedDeceasedPerson(
+      fallback.publicBundle,
+      options.personSlug,
+      fallback.publicBundle.people
+    );
+    return {
+      ...fallback,
+      ...(maybeConfig ? { siteConfig: maybeConfig } : {}),
+      featuredPerson,
+    };
   }
 
   const loaded = loadLocalArchiveRepoSync(repoDir, {
@@ -335,12 +436,15 @@ export function preparePublicWelcomeArchive(repoDir: string): PreparedWelcomeArc
     narratives: loaded.narratives,
   });
 
-  const featuredPerson = pickFeaturedDeceasedPerson(bundle);
-  const allowedMediaPaths = collectAllowedPublicMediaPaths(bundle);
+  const featuredPerson = resolveRequestedDeceasedPerson(bundle, options.personSlug, livingPeople);
+  const { allowedMediaPaths, thumbFallbackPaths } = collectAllowedPublicMedia(bundle);
   const mediaSearchDirs = [
     path.join(repoDir, 'media'),
+    path.join(repoDir, 'archive-media', 'media'),
+    path.join(repoDir, 'archive-media'),
     path.join(repoDir, 'public', 'media'),
     path.join(repoDir, 'dist', 'media'),
+    path.join(repoDir, 'audio'),
   ].filter((dir) => fs.existsSync(dir));
 
   return {
@@ -349,6 +453,7 @@ export function preparePublicWelcomeArchive(repoDir: string): PreparedWelcomeArc
     featuredPerson,
     livingNames,
     allowedMediaPaths,
+    thumbFallbackPaths,
     mediaSearchDirs,
   };
 }
@@ -546,6 +651,101 @@ function serveStaticFile(res: http.ServerResponse, filePath: string): void {
   res.end(buf);
 }
 
+function findLocalMediaFile(mediaSearchDirs: readonly string[], relativePath: string): string | null {
+  for (const mediaDir of mediaSearchDirs) {
+    const candidate = resolveSafeFileInsideRoot(mediaDir, relativePath);
+    if (candidate && fs.existsSync(candidate) && fs.statSync(candidate).isFile()) {
+      return candidate;
+    }
+  }
+  return null;
+}
+
+function resolveAllowedLocalMediaFile(
+  relPathWithPrefix: string,
+  archive: PreparedWelcomeArchive
+): { readonly allowed: boolean; readonly filePath: string | null } {
+  const relWithoutMedia = relPathWithPrefix.startsWith('media/')
+    ? relPathWithPrefix.slice('media/'.length)
+    : relPathWithPrefix;
+  const isAllowed =
+    archive.allowedMediaPaths.has(relPathWithPrefix) ||
+    archive.allowedMediaPaths.has(relWithoutMedia) ||
+    archive.allowedMediaPaths.has(`media/${relWithoutMedia}`);
+
+  if (!isAllowed) {
+    return { allowed: false, filePath: null };
+  }
+
+  const direct = findLocalMediaFile(archive.mediaSearchDirs, relWithoutMedia);
+  if (direct) {
+    return { allowed: true, filePath: direct };
+  }
+
+  if (relPathWithPrefix.startsWith('audio/')) {
+    const audioBasename = relPathWithPrefix.slice('audio/'.length);
+    const directAudio = findLocalMediaFile(archive.mediaSearchDirs, audioBasename);
+    if (directAudio) {
+      return { allowed: true, filePath: directAudio };
+    }
+  }
+
+  const mappedOriginal = archive.thumbFallbackPaths.get(relWithoutMedia);
+  if (mappedOriginal) {
+    const fallbackFile = findLocalMediaFile(archive.mediaSearchDirs, mappedOriginal);
+    if (fallbackFile) {
+      return { allowed: true, filePath: fallbackFile };
+    }
+  }
+
+  if (relWithoutMedia.endsWith('.thumb.webp')) {
+    const withoutThumbSuffix = relWithoutMedia.slice(0, -'.thumb.webp'.length);
+    const originalFile = findLocalMediaFile(archive.mediaSearchDirs, withoutThumbSuffix);
+    if (originalFile) {
+      return { allowed: true, filePath: originalFile };
+    }
+  }
+
+  if (relWithoutMedia.startsWith('thumbs/')) {
+    const ext = path.posix.extname(relWithoutMedia);
+    const stem = path.posix.basename(relWithoutMedia, ext);
+    if (stem.length > 0) {
+      for (const subdir of FALLBACK_IMAGE_SUBDIRS) {
+        for (const imgExt of FALLBACK_IMAGE_EXTENSIONS) {
+          const candidateRel = subdir ? `${subdir}/${stem}${imgExt}` : `${stem}${imgExt}`;
+          const matched = findLocalMediaFile(archive.mediaSearchDirs, candidateRel);
+          if (matched) {
+            return { allowed: true, filePath: matched };
+          }
+        }
+      }
+    }
+  }
+
+  return { allowed: true, filePath: null };
+}
+
+function serveR2OnlyPublicAssetPlaceholder(res: http.ServerResponse, relPath: string): boolean {
+  const ext = path.posix.extname(relPath).toLowerCase();
+  if (IMAGE_ASSET_EXTENSIONS.has(ext)) {
+    res.writeHead(200, {
+      'content-type': 'image/png',
+      'cache-control': 'no-store',
+    });
+    res.end(TRANSPARENT_PNG_1X1);
+    return true;
+  }
+  if (AUDIO_ASSET_EXTENSIONS.has(ext)) {
+    res.writeHead(200, {
+      'content-type': 'audio/wav',
+      'cache-control': 'no-store',
+    });
+    res.end(SILENT_WAV_BYTES);
+    return true;
+  }
+  return false;
+}
+
 export interface StartLoopbackServerOptions {
   readonly distDir: string;
   readonly archive: PreparedWelcomeArchive;
@@ -734,26 +934,26 @@ export async function startWelcomeGuideLoopbackServer(
       return;
     }
 
+    if (pathname.startsWith('/api/plugins/narrative-audio/')) {
+      sendJson(res, 200, { enabled: false, tracks: [] });
+      return;
+    }
+
     if (pathname.startsWith('/api/')) {
       sendJson(res, 404, { error: { code: 'NOT_FOUND', message: `Unhandled API route ${pathname}` } });
       return;
     }
 
-    // Serve only deceased-public media paths so living-person media can never be exposed.
-    if (pathname.startsWith('/media/')) {
+    // Serve only deceased-public media and audio paths so living-person media can never be exposed.
+    if (pathname.startsWith('/media/') || pathname.startsWith('/audio/')) {
       const relMedia = pathname.replace(/^\/+/, '');
-      const relWithoutPrefix = relMedia.slice('media/'.length);
-      if (
-        options.archive.allowedMediaPaths.has(relMedia) ||
-        options.archive.allowedMediaPaths.has(relWithoutPrefix)
-      ) {
-        for (const mediaDir of options.archive.mediaSearchDirs) {
-          const candidate = resolveSafeFileInsideRoot(mediaDir, relWithoutPrefix);
-          if (candidate && fs.existsSync(candidate) && fs.statSync(candidate).isFile()) {
-            serveStaticFile(res, candidate);
-            return;
-          }
-        }
+      const resolved = resolveAllowedLocalMediaFile(relMedia, options.archive);
+      if (resolved.filePath) {
+        serveStaticFile(res, resolved.filePath);
+        return;
+      }
+      if (resolved.allowed && serveR2OnlyPublicAssetPlaceholder(res, relMedia)) {
+        return;
       }
       res.writeHead(404, { 'content-type': 'text/plain; charset=utf-8' });
       res.end('Not Found');

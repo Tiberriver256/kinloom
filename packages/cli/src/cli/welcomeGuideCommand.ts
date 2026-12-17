@@ -16,6 +16,7 @@ Options:
   --repo <dir>         Archive repository directory (default: .)
   --dist <dir>         Built SPA dist directory (default: <repo>/dist)
   --out <dir>          Output directory (default: dist-welcome-guide)
+  --person <slug>      Deceased ancestor slug to showcase in Step 4 (rejects living people)
   --site-url <url>     Display archive URL printed in the guide header
   --steward <name>     Steward contact name printed in the help footer
   --keep-screenshots   Also save individual annotated step PNGs under <out>/screenshots/
@@ -36,6 +37,7 @@ export async function runWelcomeGuideCli(
       repo: { type: 'string' },
       dist: { type: 'string' },
       out: { type: 'string' },
+      person: { type: 'string' },
       'site-url': { type: 'string' },
       steward: { type: 'string' },
       'keep-screenshots': { type: 'boolean', default: false },
@@ -56,6 +58,7 @@ export async function runWelcomeGuideCli(
     repoDir,
     distDir,
     outDir,
+    personSlug: values.person,
     siteUrl: values['site-url'],
     steward: values.steward,
     keepScreenshots: values['keep-screenshots'],

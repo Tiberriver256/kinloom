@@ -5,6 +5,7 @@ import { buildHeadlessEnv, resolveScreenshotChromiumPath } from '../ops/screensh
 import { annotateScreenshotBuffer, DEFAULT_ANNOTATION_ACCENT } from './annotateScreenshot.js';
 import {
   type PreparedWelcomeArchive,
+  type PreparePublicWelcomeArchiveOptions,
   preparePublicWelcomeArchive,
   startWelcomeGuideLoopbackServer,
   type WelcomeGuideLoopbackServer,
@@ -329,6 +330,7 @@ export interface WelcomeGuideCommandOptions {
   readonly repoDir: string;
   readonly distDir?: string | undefined;
   readonly outDir: string;
+  readonly personSlug?: string | undefined;
   readonly siteUrl?: string | undefined;
   readonly steward?: string | undefined;
   readonly keepScreenshots?: boolean | undefined;
@@ -337,7 +339,9 @@ export interface WelcomeGuideCommandOptions {
   readonly timeoutMs?: number | undefined;
   readonly steps?: readonly WelcomeGuideStepSpec[] | undefined;
   readonly browserFactory?: WelcomeGuideBrowserFactory | undefined;
-  readonly prepareArchive?: ((repoDir: string) => PreparedWelcomeArchive) | undefined;
+  readonly prepareArchive?:
+    | ((repoDir: string, options?: PreparePublicWelcomeArchiveOptions) => PreparedWelcomeArchive)
+    | undefined;
 }
 
 export interface WelcomeGuideCommandResult {
@@ -409,7 +413,9 @@ export async function runWelcomeGuideCommand(
   const keepScreenshots = Boolean(options.keepScreenshots);
   const steps = options.steps ?? selectWelcomeGuideSteps({ includeBooks: options.includeBooks });
 
-  const archive = (options.prepareArchive ?? preparePublicWelcomeArchive)(repoDir);
+  const archive = (options.prepareArchive ?? preparePublicWelcomeArchive)(repoDir, {
+    personSlug: options.personSlug,
+  });
   const siteUrl = options.siteUrl?.trim() || archive.siteConfig.site.canonicalUrl || null;
   const steward = options.steward?.trim() || null;
 
