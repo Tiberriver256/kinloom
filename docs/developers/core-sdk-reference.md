@@ -395,6 +395,20 @@ The calendar module (`packages/core/src/calendar/`) extracts recurring annual hi
 | `escapeIcsText` | `(value: string) => string` | Escapes RFC 5545 text characters (`\`, `;`, `,`, and newlines). |
 | `foldIcsLine` | `(line: string) => string` | Folds a single ICS content line at 75 UTF-8 octets on code-point boundaries. |
 
+## SSRF IPv4 and IPv6 reserved-range classification
+
+The SSRF IP policy module (`packages/core/src/ssrfIpPolicy.ts`) provides runtime-agnostic IPv4 and IPv6 literal parsing and reserved CIDR classification with zero Node-only dependencies, shared across `@kinloom/book-backend-cloudflare-container`, `@kinloom/server`, and `@kinloom/cli`.
+
+| Function or type | Signature summary | Description |
+| --- | --- | --- |
+| `Ipv4Octets` | `readonly [number, number, number, number]` | Parsed four-octet IPv4 tuple. |
+| `Ipv6Groups` | `readonly [number, number, number, number, number, number, number, number]` | Expanded eight-group 16-bit IPv6 tuple. |
+| `Ipv6ReservedPolicyOptions` | `{ readonly blockAllIpv4Mapped?: boolean }` | Controls whether IPv4-compatible (`::/96`) and IPv4-mapped (`::ffff:0:0/96`) addresses are unconditionally blocked (default `true`) or unwrapped through `isPrivateOrReservedIpv4Octets`. |
+| `parseIpv4Octets` | `(host: string) => Ipv4Octets \| null` | Parses canonical dotted-quad and non-canonical WHATWG IPv4 literals (hex, octal, 32-bit decimal, and shorthand) into four `0..255` octets, or returns `null`. |
+| `isPrivateOrReservedIpv4Octets` | `(octets: Ipv4Octets) => boolean` | Returns `true` when octets match any non-public, loopback, CGNAT, link-local, documentation, benchmarking, multicast, or reserved IPv4 CIDR range. |
+| `expandIpv6` | `(rawIp: string) => Ipv6Groups \| null` | Expands a bare or bracketed IPv6 literal (stripping `%zone`, expanding `::`, and decoding canonical trailing embedded IPv4 quads) into eight 16-bit groups, or returns `null`. |
+| `isPrivateOrReservedIpv6` | `(rawIp: string, options?: Ipv6ReservedPolicyOptions) => boolean` | Classifies a bare or bracketed IPv6 literal against reserved and transition ranges (including NAT64, 6to4, Teredo, SIIT, discard-only, and site-local), failing closed (`true`) on invalid input. |
+
 ## Related topics
 
 - [Kinloom architecture](architecture.md) for workspace boundaries across `@kinloom/core`, `@kinloom/server`, `@kinloom/worker`, `@kinloom/ui`, and `@kinloom/cli`.

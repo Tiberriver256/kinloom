@@ -208,11 +208,26 @@ describe('records runtime http client', () => {
     expect(isPrivateOrReservedIp('[fe80::1]')).toBe(true);
     expect(isPrivateOrReservedIp('fe80::1%eth0')).toBe(true);
     expect(isPrivateOrReservedIp('2001:0db8:0000:0000:0000:0000:0000:0001')).toBe(true);
+    expect(isPrivateOrReservedIp('64:ff9b::127.0.0.1')).toBe(true);
+    expect(isPrivateOrReservedIp('2002:7f00:0001::1')).toBe(true);
+    expect(isPrivateOrReservedIp('fec0::1')).toBe(true);
+    expect(isPrivateOrReservedIp('0x7f000001')).toBe(true);
+    expect(isPrivateOrReservedIp('2130706433')).toBe(true);
+    expect(isPrivateOrReservedIp('0177.0.0.1')).toBe(true);
+    expect(isPrivateOrReservedIp('012.0.0.1')).toBe(true);
+    expect(isPrivateOrReservedIp('127.1')).toBe(true);
+    expect(isPrivateOrReservedIp('[::ffff:7f00:1]')).toBe(true);
     expect(isPrivateOrReservedIp('2606:4700:4700::1111')).toBe(false);
     expect(isPrivateOrReservedIp('::ffff:93.184.216.34')).toBe(false);
     expect(isPrivateOrReservedIp('example.org')).toBe(false);
+    expect(isPrivateOrReservedIp('')).toBe(false);
 
     // assertSafeUrl host allowlist rules (function & RegExp) and blockPrivateIps: false
+    expect(() => assertSafeUrl('https://localhost./secret')).toThrow(SsrfBlockedError);
+    expect(() => assertSafeUrl('https://0x7f000001/secret')).toThrow(SsrfBlockedError);
+    expect(() => assertSafeUrl('https://0177.0.0.1/secret')).toThrow(SsrfBlockedError);
+    expect(() => assertSafeUrl('https://127.1/secret')).toThrow(SsrfBlockedError);
+    expect(() => assertSafeUrl('https://[64:ff9b::127.0.0.1]/secret')).toThrow(SsrfBlockedError);
     expect(
       assertSafeUrl('https://records.example.org/item', {
         allowedHosts: [(host) => host.endsWith('.example.org')],

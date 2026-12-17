@@ -69,6 +69,8 @@ export * from './schemas/index.js';
 export * from './schemas/siteUpdates.js';
 // Shared SEO Sitemap, Canonical Link & XSS-Safe Schema.org JSON-LD Builders
 export * from './seo.js';
+// Shared Pure IPv4/IPv6 SSRF IP Classifier
+export * from './ssrfIpPolicy.js';
 // Specialty Stories Validator & Portable Compiler
 export * from './stories/compileStory.js';
 export * from './stories/validateStory.js';
