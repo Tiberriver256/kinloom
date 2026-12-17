@@ -19,6 +19,7 @@ import type {
   StoredEntityRow,
   UserRecord,
 } from './contractsPrimitives.js';
+import type { DiscussionStore } from './discussions/store.js';
 import type { PluginDocumentation } from './schemas/adminDocs.js';
 import type { ChangelogEntry } from './schemas/changelogs.js';
 import type { KinloomSiteConfig } from './schemas/config.js';
@@ -241,6 +242,7 @@ export interface AccessControlStore {
   touchUserLogin(email: string, atIso: string): Promise<void>;
   bumpUserCalendarTokenNonce?(email: string): Promise<number | null>;
   bumpUserPodcastTokenNonce?(email: string): Promise<number | null>;
+  setUserResearchEmailOptOut?(email: string, optOut: boolean): Promise<boolean>;
 
   getInvite(token: string): Promise<InviteRecord | null>;
   listInvites(): Promise<readonly InviteRecord[]>;
@@ -637,6 +639,7 @@ export interface KinloomServerPorts {
   pluginSettingsStore?: PluginSettingsStore;
   pluginDatabaseFactory?: PluginDatabaseFactory;
   userOnboardingStore?: UserOnboardingStore;
+  discussionStore?: DiscussionStore;
   plugins?: readonly KinloomServerPlugin[];
 }
 

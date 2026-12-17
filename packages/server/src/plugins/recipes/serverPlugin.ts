@@ -458,11 +458,17 @@ export function canCreateOrEditRecipe(principal: CallerPrincipal, settings: Reci
   if (principal.kind !== 'user') {
     return false;
   }
-  return settings.create_edit_min_role === 'admin' ? principal.role === 'admin' : true;
+  if (settings.create_edit_min_role === 'admin') {
+    return principal.role === 'admin';
+  }
+  return principal.role === 'editor' || principal.role === 'admin';
 }
 
 export function canStarRecipe(principal: CallerPrincipal, settings: RecipesRuntimeSettings): boolean {
   if (principal.kind === 'user') {
+    if (principal.role === 'viewer') {
+      return settings.star_min_role === 'viewer';
+    }
     return true;
   }
   if (principal.kind === 'invite_viewer') {
@@ -478,7 +484,10 @@ export function canCommentOnRecipe(principal: CallerPrincipal, settings: Recipes
   if (settings.comment_min_role === 'disabled') {
     return false;
   }
-  return settings.comment_min_role === 'admin' ? principal.role === 'admin' : true;
+  if (settings.comment_min_role === 'admin') {
+    return principal.role === 'admin';
+  }
+  return principal.role === 'editor' || principal.role === 'admin';
 }
 
 export function computeRecipePermissions(
@@ -506,12 +515,13 @@ export function computeRecipePermissions(
   }
 
   const isAdmin = principal.role === 'admin';
+  const isEditorOrAdmin = principal.role === 'editor' || isAdmin;
   const isOwner = principal.email.trim().toLowerCase() === recipe.created_by_id.trim().toLowerCase();
 
   return {
-    can_edit: settings.create_edit_min_role === 'admin' ? isAdmin : true,
-    can_delete: isAdmin || isOwner,
-    can_upload: settings.upload_min_role === 'admin' ? isAdmin : true,
+    can_edit: settings.create_edit_min_role === 'admin' ? isAdmin : isEditorOrAdmin,
+    can_delete: isAdmin || (isEditorOrAdmin && isOwner),
+    can_upload: settings.upload_min_role === 'admin' ? isAdmin : isEditorOrAdmin,
     can_star: canStarRecipe(principal, settings),
     can_comment: canCommentOnRecipe(principal, settings),
   };
@@ -643,6 +653,18 @@ function requireRecipeWriteActor(
     }
     throw new KinloomHttpError(403, 'FORBIDDEN', 'Administrator role is required to create or edit recipes.');
   }
+  if (principal.role === 'viewer') {
+    if (hasSecurityEventEmitter(ctx)) {
+      ctx.emitSecurityEvent({
+        type: 'auth.write.forbidden',
+        status: 403,
+        reason: 'insufficient_role',
+        requiredRole: 'editor',
+        actorKind: 'user',
+      });
+    }
+    throw new KinloomHttpError(403, 'FORBIDDEN', 'Editor role is required to create or edit recipes.');
+  }
   return {
     id: principal.email,
     name: principal.display_name,
@@ -654,12 +676,17 @@ function requireSignedInRecipeMember(
   message: string
 ): { readonly id: string; readonly name: string; readonly role: 'admin' | 'editor' } {
   const { principal } = ctx;
-  if (principal.kind !== 'user') {
+  if (principal.kind !== 'user' || principal.role === 'viewer') {
     if (hasSecurityEventEmitter(ctx)) {
       ctx.emitSecurityEvent({
         type: 'auth.write.forbidden',
         status: 403,
-        reason: principal.kind === 'invite_viewer' ? 'invite_read_only' : 'member_required',
+        reason:
+          principal.kind === 'invite_viewer'
+            ? 'invite_read_only'
+            : principal.kind === 'user'
+              ? 'insufficient_role'
+              : 'member_required',
         requiredRole: 'editor',
         actorKind: principal.kind,
       });
@@ -717,6 +744,18 @@ async function requireRecipeCommentActor(
       });
     }
     throw new KinloomHttpError(403, 'FORBIDDEN', 'Administrator role is required to post recipe comments.');
+  }
+  if (principal.role === 'viewer') {
+    if (hasSecurityEventEmitter(ctx)) {
+      ctx.emitSecurityEvent({
+        type: 'auth.write.forbidden',
+        status: 403,
+        reason: 'insufficient_role',
+        requiredRole: 'editor',
+        actorKind: 'user',
+      });
+    }
+    throw new KinloomHttpError(403, 'FORBIDDEN', 'Editor role is required to post recipe comments.');
   }
   const actorKey = await deriveRecipeActorKey(principal);
   if (!actorKey) {
@@ -842,6 +881,22 @@ function requirePhotoUploadActor(
       403,
       'FORBIDDEN',
       'Administrator role is required to upload or modify recipe card photos.'
+    );
+  }
+  if (principal.role === 'viewer') {
+    if (hasSecurityEventEmitter(ctx)) {
+      ctx.emitSecurityEvent({
+        type: 'auth.write.forbidden',
+        status: 403,
+        reason: 'insufficient_role',
+        requiredRole: 'editor',
+        actorKind: 'user',
+      });
+    }
+    throw new KinloomHttpError(
+      403,
+      'FORBIDDEN',
+      'Editor role is required to upload or modify recipe card photos.'
     );
   }
   return {

@@ -1,0 +1,440 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { splitPluginSqlStatements } from '@kinloom/server';
+import { afterAll, describe, expect, it } from 'vitest';
+import { createMiniflareWorker } from '../../testing/createMiniflareWorker.js';
+import type { D1Database } from '../../types.js';
+import { D1AccessAndTalkStore } from './accessAndTalkStore.js';
+import { ensureD1SchemaBootstrapped } from './autoBootstrap.js';
+import { D1DiscussionStore } from './discussionStore.js';
+
+const THIS_DIR = path.dirname(fileURLToPath(import.meta.url));
+const MIGRATIONS_DIR = path.resolve(THIS_DIR, '../../../migrations');
+
+async function applyMigrationFile(db: D1Database, filename: string): Promise<void> {
+  const sql = fs.readFileSync(path.join(MIGRATIONS_DIR, filename), 'utf8');
+  for (const stmt of splitPluginSqlStatements(sql)) {
+    await db.prepare(stmt).run();
+  }
+}
+
+async function applyMigrationsThrough(db: D1Database, maxPrefix: number): Promise<void> {
+  const files = fs
+    .readdirSync(MIGRATIONS_DIR)
+    .filter((name) => /^\d{4}_.+\.sql$/.test(name))
+    .sort();
+  for (const file of files) {
+    const num = Number.parseInt(file.slice(0, 4), 10);
+    if (num <= maxPrefix) {
+      await applyMigrationFile(db, file);
+    }
+  }
+}
+
+describe('D1 Migration 0017, D1DiscussionStore, and autoBootstrap (Miniflare SQLite)', () => {
+  const mf = createMiniflareWorker({
+    d1Databases: {
+      UPGRADE_0017_DB: 'test-discussions-upgrade-0017',
+      BOOTSTRAP_FRESH_DB: 'test-discussions-bootstrap-fresh',
+      BOOTSTRAP_UPGRADE_DB: 'test-discussions-bootstrap-upgrade',
+    },
+  });
+
+  afterAll(async () => {
+    await mf.dispose();
+  });
+
+  it('migrates populated 0001..0016 database through 0017 preserving all rows and supports full D1DiscussionStore CRUD', async () => {
+    const db = (await mf.getD1Database('UPGRADE_0017_DB')) as unknown as D1Database;
+    await applyMigrationsThrough(db, 16);
+
+    // Seed real rows across users, revisions, invites, magic_links, agent_tokens, onboarding, watchlists
+    await db
+      .prepare(
+        `INSERT INTO users (email, display_name, role, added_by, added_at, last_login_at, calendar_token_nonce, podcast_token_nonce)
+         VALUES ('steward@example.org', 'Alex Steward', 'admin', 'bootstrap', '2026-01-01T00:00:00Z', '2026-06-01T00:00:00Z', 3, 7)`
+      )
+      .run();
+    await db
+      .prepare(
+        `INSERT INTO users (email, display_name, role, added_by, added_at, last_login_at, calendar_token_nonce, podcast_token_nonce)
+         VALUES ('thomas@example.com', 'Thomas Alder', 'editor', 'steward@example.org', '2026-01-02T00:00:00Z', NULL, 2, 4)`
+      )
+      .run();
+    await db
+      .prepare(
+        `INSERT INTO revisions (entity_type, entity_id, parent_revision_id, action, author_id, author_name, author_type, summary, has_primary_source, before_json, after_json, created_at)
+         VALUES ('person', 'per_arthur', NULL, 'create', 'steward@example.org', 'Alex Steward', 'human', 'Initial seed', 1, NULL, '{"id":"per_arthur"}', '2026-06-01T00:00:00Z')`
+      )
+      .run();
+    await db
+      .prepare(
+        `INSERT INTO invites (token, label, created_by, created_at, uses)
+         VALUES ('inv_seed_1', 'Alder Family', 'steward@example.org', '2026-01-01T00:00:00Z', 2)`
+      )
+      .run();
+    await db
+      .prepare(
+        `INSERT INTO magic_links (token_hash, email, invite_token, next_path, expires_at, used_at)
+         VALUES ('hash_seed_1', 'thomas@example.com', 'inv_seed_1', '/person/arthur-alder', '2026-06-01T01:00:00Z', NULL)`
+      )
+      .run();
+    await db
+      .prepare(
+        `INSERT INTO agent_tokens (token_id, token_hash, label, scope, created_by, created_at)
+         VALUES ('tok_1', 'tok_hash_1', 'Research Agent', 'write_batch', 'steward@example.org', '2026-01-01T00:00:00Z')`
+      )
+      .run();
+    await db
+      .prepare(
+        `INSERT INTO user_onboarding_state (email, updated_at)
+         VALUES ('steward@example.org', '2026-06-01T00:00:00Z')`
+      )
+      .run();
+    await db
+      .prepare(
+        `INSERT INTO watchlists (email, entity_type, entity_id, created_at)
+         VALUES ('thomas@example.com', 'person', 'per_arthur', '2026-06-01T00:00:00Z')`
+      )
+      .run();
+
+    // Before 0017: role = 'viewer' is rejected by CHECK constraint
+    await expect(
+      db
+        .prepare(
+          `INSERT INTO users (email, display_name, role, added_by, added_at)
+           VALUES ('clara@example.com', 'Clara Alder', 'viewer', 'steward@example.org', '2026-06-02T00:00:00Z')`
+        )
+        .run()
+    ).rejects.toThrow(/CHECK constraint failed/i);
+
+    // Apply 0017_discussion_threads_and_viewer_role.sql
+    await applyMigrationFile(db, '0017_discussion_threads_and_viewer_role.sql');
+
+    // Verify all pre-existing rows survived intact with exact column values and default research_email_opt_out = 0
+    const accessStore = new D1AccessAndTalkStore(db);
+    const steward = await accessStore.getUser('steward@example.org');
+    expect(steward).toMatchObject({
+      email: 'steward@example.org',
+      display_name: 'Alex Steward',
+      role: 'admin',
+      calendar_token_nonce: 3,
+      podcast_token_nonce: 7,
+      research_email_opt_out: false,
+    });
+    const editor = await accessStore.getUser('thomas@example.com');
+    expect(editor).toMatchObject({
+      email: 'thomas@example.com',
+      role: 'editor',
+      calendar_token_nonce: 2,
+      podcast_token_nonce: 4,
+      research_email_opt_out: false,
+    });
+
+    // Verify related tables survived intact
+    expect((await db.prepare('SELECT COUNT(*) AS cnt FROM revisions').first<{ cnt: number }>())?.cnt).toBe(1);
+    expect((await db.prepare('SELECT COUNT(*) AS cnt FROM invites').first<{ cnt: number }>())?.cnt).toBe(1);
+    expect((await db.prepare('SELECT COUNT(*) AS cnt FROM magic_links').first<{ cnt: number }>())?.cnt).toBe(
+      1
+    );
+    expect((await db.prepare('SELECT COUNT(*) AS cnt FROM agent_tokens').first<{ cnt: number }>())?.cnt).toBe(
+      1
+    );
+    expect(
+      (await db.prepare('SELECT COUNT(*) AS cnt FROM user_onboarding_state').first<{ cnt: number }>())?.cnt
+    ).toBe(1);
+    expect((await db.prepare('SELECT COUNT(*) AS cnt FROM watchlists').first<{ cnt: number }>())?.cnt).toBe(
+      1
+    );
+
+    // Viewer role insert and research_email_opt_out toggle now succeed
+    const viewer = await accessStore.upsertUser({
+      email: 'clara@example.com',
+      display_name: 'Clara Alder',
+      role: 'viewer',
+      added_by: 'steward@example.org',
+      added_at: '2026-06-02T00:00:00Z',
+      last_login_at: null,
+    });
+    expect(viewer.role).toBe('viewer');
+
+    expect(await accessStore.setUserResearchEmailOptOut('clara@example.com', true)).toBe(true);
+    expect((await accessStore.getUser('clara@example.com'))?.research_email_opt_out).toBe(true);
+    expect(await accessStore.setUserResearchEmailOptOut('clara@example.com', false)).toBe(true);
+    expect((await accessStore.getUser('clara@example.com'))?.research_email_opt_out).toBe(false);
+    expect(await accessStore.setUserResearchEmailOptOut('absent@example.com', true)).toBe(false);
+
+    // Verify all 3 partial hot-path indexes exist
+    const indexes = await db
+      .prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND name LIKE 'idx_discussion_%'")
+      .all<{ name: string }>();
+    expect(indexes.results.map((r) => r.name).sort()).toEqual([
+      'idx_discussion_comments_thread',
+      'idx_discussion_threads_entity',
+      'idx_discussion_threads_research_queue',
+    ]);
+
+    // Full D1DiscussionStore CRUD end-to-end
+    const discussionStore = new D1DiscussionStore(db);
+    const created = await discussionStore.createThreadWithOpeningComment({
+      thread_id: 'thr_d1_1',
+      entity_type: 'person',
+      entity_id: 'per_arthur',
+      revision_id: 1,
+      anchor: {
+        kind: 'text_quote',
+        field: 'biography',
+        exact: 'born in 1884',
+        prefix: 'Arthur was ',
+        suffix: ' in Oregon',
+        revision_id: 1,
+      },
+      thread_kind: 'research_request',
+      author_id: 'clara@example.com',
+      author_key: 'usr_0123456789abcdef01234567',
+      author_name: 'Clara Alder',
+      notify_on_complete: true,
+      created_at: '2026-06-15T12:00:00.000Z',
+      opening_comment: {
+        comment_id: 'cmt_d1_1',
+        thread_id: 'thr_d1_1',
+        author_id: 'clara@example.com',
+        author_key: 'usr_0123456789abcdef01234567',
+        author_name: 'Clara Alder',
+        author_role: 'viewer',
+        body_md: 'Can we check the 1900 census?',
+        is_resolution: false,
+        created_at: '2026-06-15T12:00:00.000Z',
+      },
+    });
+    expect(created.comments).toHaveLength(1);
+
+    const reply = await discussionStore.insertComment({
+      comment_id: 'cmt_d1_2',
+      thread_id: 'thr_d1_1',
+      author_id: 'thomas@example.com',
+      author_key: 'usr_fedcba9876543210fedcba98',
+      author_name: 'Thomas Alder',
+      author_role: 'editor',
+      body_md: 'Pulling census roll now.',
+      is_resolution: false,
+      created_at: '2026-06-15T12:05:00.000Z',
+    });
+    expect(reply.comment_id).toBe('cmt_d1_2');
+
+    const listed = await discussionStore.listThreadsForEntity('person', 'per_arthur');
+    expect(listed).toHaveLength(1);
+    expect(listed[0]!.comments).toHaveLength(2);
+
+    // Researcher queue list + claim + complete + idempotent completion email marker
+    const openQueue = await discussionStore.listResearchRequests('open');
+    expect(openQueue).toHaveLength(1);
+    expect(openQueue[0]!.thread_id).toBe('thr_d1_1');
+
+    const claimed = await discussionStore.claimResearchRequest({
+      thread_id: 'thr_d1_1',
+      claimed_by_email: 'thomas@example.com',
+      claimed_by_name: 'Thomas Alder',
+      updated_at: '2026-06-15T12:06:00.000Z',
+    });
+    expect(claimed?.status).toBe('in_progress');
+    expect(claimed?.claimed_by_name).toBe('Thomas Alder');
+
+    // Second claim while in_progress returns null
+    expect(
+      await discussionStore.claimResearchRequest({
+        thread_id: 'thr_d1_1',
+        claimed_by_email: 'steward@example.org',
+        claimed_by_name: 'Alex Steward',
+        updated_at: '2026-06-15T12:07:00.000Z',
+      })
+    ).toBeNull();
+
+    const completed = await discussionStore.completeResearchRequest({
+      thread_id: 'thr_d1_1',
+      resolution_summary: 'Verified in 1900 Census Sheet 4B.',
+      linked_sources: [{ id: 'src_1900', title: '1900 Federal Census', kind: 'source' }],
+      resolution_comment: {
+        comment_id: 'cmt_d1_res',
+        thread_id: 'thr_d1_1',
+        author_id: 'thomas@example.com',
+        author_key: 'usr_fedcba9876543210fedcba98',
+        author_name: 'Thomas Alder',
+        author_role: 'editor',
+        body_md: 'Verified in 1900 Census Sheet 4B.',
+        is_resolution: true,
+        created_at: '2026-06-15T12:10:00.000Z',
+      },
+      completed_at: '2026-06-15T12:10:00.000Z',
+    });
+    expect(completed?.status).toBe('answered');
+    expect(completed?.linked_sources).toEqual([
+      { id: 'src_1900', title: '1900 Federal Census', kind: 'source' },
+    ]);
+    expect(completed?.comments.some((c) => c.is_resolution)).toBe(true);
+
+    // Record completion email sent once, second call returns false (idempotent)
+    expect(
+      await discussionStore.recordCompletionEmailSent({
+        thread_id: 'thr_d1_1',
+        sent_at: '2026-06-15T12:10:01.000Z',
+        email_id: 're_email_123',
+      })
+    ).toBe(true);
+    expect(
+      await discussionStore.recordCompletionEmailSent({
+        thread_id: 'thr_d1_1',
+        sent_at: '2026-06-15T12:10:02.000Z',
+        email_id: 're_email_456',
+      })
+    ).toBe(false);
+
+    // Soft-delete comment: deleting one keeps thread alive; deleting sole comment on a new thread soft-deletes parent thread
+    const delOne = await discussionStore.softDeleteComment('cmt_d1_2', '2026-06-15T12:15:00.000Z');
+    expect(delOne).toEqual({ deleted: true, threadDeleted: false });
+    expect((await discussionStore.getThreadById('thr_d1_1'))?.comments).toHaveLength(2);
+
+    await discussionStore.createThreadWithOpeningComment({
+      thread_id: 'thr_d1_solo',
+      entity_type: 'place',
+      entity_id: 'plc_mill',
+      revision_id: 1,
+      anchor: { kind: 'whole_entity', revision_id: 1 },
+      thread_kind: 'comment',
+      author_id: 'clara@example.com',
+      author_key: 'usr_0123456789abcdef01234567',
+      author_name: 'Clara Alder',
+      notify_on_complete: false,
+      created_at: '2026-06-15T12:20:00.000Z',
+      opening_comment: {
+        comment_id: 'cmt_d1_solo',
+        thread_id: 'thr_d1_solo',
+        author_id: 'clara@example.com',
+        author_key: 'usr_0123456789abcdef01234567',
+        author_name: 'Clara Alder',
+        author_role: 'viewer',
+        body_md: 'Temporary note',
+        is_resolution: false,
+        created_at: '2026-06-15T12:20:00.000Z',
+      },
+    });
+    const delSolo = await discussionStore.softDeleteComment('cmt_d1_solo', '2026-06-15T12:21:00.000Z');
+    expect(delSolo).toEqual({ deleted: true, threadDeleted: true });
+    expect(await discussionStore.getThreadById('thr_d1_solo')).toBeNull();
+  });
+
+  it('provisions viewer role and discussion tables via autoBootstrap on both fresh and pre-0017 databases', async () => {
+    // 1. Fresh empty DB
+    const freshDb = (await mf.getD1Database('BOOTSTRAP_FRESH_DB')) as unknown as D1Database;
+    const freshBoot = await ensureD1SchemaBootstrapped(freshDb);
+    expect(freshBoot.bootstrapped).toBe(true);
+
+    const freshAccess = new D1AccessAndTalkStore(freshDb);
+    const freshViewer = await freshAccess.upsertUser({
+      email: 'clara@example.com',
+      display_name: 'Clara Alder',
+      role: 'viewer',
+      added_by: 'bootstrap',
+      added_at: '2026-06-01T00:00:00Z',
+      last_login_at: null,
+    });
+    expect(freshViewer.role).toBe('viewer');
+    expect(await freshAccess.setUserResearchEmailOptOut('clara@example.com', true)).toBe(true);
+    expect((await freshAccess.getUser('clara@example.com'))?.research_email_opt_out).toBe(true);
+
+    const freshDiscussions = new D1DiscussionStore(freshDb);
+    await freshDiscussions.createThreadWithOpeningComment({
+      thread_id: 'thr_fresh_1',
+      entity_type: 'person',
+      entity_id: 'per_1',
+      revision_id: 1,
+      anchor: { kind: 'whole_entity', revision_id: 1 },
+      thread_kind: 'comment',
+      author_id: 'clara@example.com',
+      author_key: 'usr_0123456789abcdef01234567',
+      author_name: 'Clara Alder',
+      notify_on_complete: false,
+      created_at: '2026-06-15T12:00:00Z',
+      opening_comment: {
+        comment_id: 'cmt_fresh_1',
+        thread_id: 'thr_fresh_1',
+        author_id: 'clara@example.com',
+        author_key: 'usr_0123456789abcdef01234567',
+        author_name: 'Clara Alder',
+        author_role: 'viewer',
+        body_md: 'Fresh bootstrap discussion works',
+        is_resolution: false,
+        created_at: '2026-06-15T12:00:00Z',
+      },
+    });
+    expect(await freshDiscussions.listThreadsForEntity('person', 'per_1')).toHaveLength(1);
+
+    // 2. Upgraded pre-0017 DB with existing user rows
+    const upgradeDb = (await mf.getD1Database('BOOTSTRAP_UPGRADE_DB')) as unknown as D1Database;
+    await applyMigrationsThrough(upgradeDb, 16);
+    await upgradeDb
+      .prepare(
+        `INSERT INTO users (email, display_name, role, added_by, added_at, calendar_token_nonce, podcast_token_nonce)
+         VALUES ('steward@example.org', 'Alex Steward', 'admin', 'bootstrap', '2026-01-01T00:00:00Z', 5, 9)`
+      )
+      .run();
+
+    const upgradeBoot = await ensureD1SchemaBootstrapped(upgradeDb);
+    expect(upgradeBoot.bootstrapped).toBe(false);
+
+    const upgradeAccess = new D1AccessAndTalkStore(upgradeDb);
+    expect(await upgradeAccess.getUser('steward@example.org')).toMatchObject({
+      email: 'steward@example.org',
+      role: 'admin',
+      calendar_token_nonce: 5,
+      podcast_token_nonce: 9,
+      research_email_opt_out: false,
+    });
+    const addedViewer = await upgradeAccess.upsertUser({
+      email: 'viewer@example.com',
+      display_name: 'Pat Viewer',
+      role: 'viewer',
+      added_by: 'steward@example.org',
+      added_at: '2026-06-15T00:00:00Z',
+      last_login_at: null,
+    });
+    expect(addedViewer.role).toBe('viewer');
+
+    const upgradeDiscussions = new D1DiscussionStore(upgradeDb);
+    expect(await upgradeDiscussions.listResearchRequests()).toEqual([]);
+    expect(await upgradeDiscussions.listThreadsForEntity('person', 'per_missing')).toEqual([]);
+    expect(await upgradeDiscussions.getThreadById('thr_missing')).toBeNull();
+    expect(await upgradeDiscussions.getCommentById('cmt_missing')).toBeNull();
+    expect(await upgradeDiscussions.softDeleteComment('cmt_missing', '2026-06-15T12:00:00Z')).toEqual({
+      deleted: false,
+      threadDeleted: false,
+    });
+    expect(
+      await upgradeDiscussions.completeResearchRequest({
+        thread_id: 'thr_missing',
+        resolution_summary: 'missing',
+        linked_sources: [],
+        resolution_comment: {
+          comment_id: 'cmt_x',
+          thread_id: 'thr_missing',
+          author_id: 'steward@example.org',
+          author_key: 'usr_123456789012345678901234',
+          author_name: 'Alex',
+          author_role: 'admin',
+          body_md: 'missing',
+          is_resolution: true,
+          created_at: '2026-06-15T12:00:00Z',
+        },
+        completed_at: '2026-06-15T12:00:00Z',
+      })
+    ).toBeNull();
+    expect(
+      await upgradeDiscussions.recordCompletionEmailSent({
+        thread_id: 'thr_missing',
+        sent_at: '2026-06-15T12:00:00Z',
+        email_id: null,
+      })
+    ).toBe(false);
+  });
+});

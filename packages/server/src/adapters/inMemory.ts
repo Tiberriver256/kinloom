@@ -14,6 +14,7 @@ import {
   InMemoryPronunciationLexiconStore,
   InMemoryUserOnboardingStore,
 } from './inMemory/bundleAndMediaStores.js';
+import { InMemoryDiscussionStore } from './inMemory/discussionStore.js';
 import { InMemoryEntityAndMutationStore } from './inMemory/entityAndMutationStore.js';
 import { FixedClock } from './systemClock.js';
 
@@ -31,6 +32,7 @@ export {
   InMemoryPronunciationLexiconStore,
   InMemoryUserOnboardingStore,
 } from './inMemory/bundleAndMediaStores.js';
+export { InMemoryDiscussionStore } from './inMemory/discussionStore.js';
 
 export interface InMemoryArchiveRepositoryOptions {
   privacyConfig?: Partial<PrivacyConfig>;
@@ -112,6 +114,7 @@ export interface InMemoryServerPortsBundle extends KinloomServerPorts {
   pronunciationLexiconStore: InMemoryPronunciationLexiconStore;
   pluginSettingsStore: InMemoryPluginSettingsStore;
   userOnboardingStore: InMemoryUserOnboardingStore;
+  discussionStore: InMemoryDiscussionStore;
   ogImageCache: InMemoryOgImageCache;
 }
 
@@ -128,6 +131,7 @@ export function createInMemoryServerPorts(
   const pronunciationLexiconStore = new InMemoryPronunciationLexiconStore();
   const pluginSettingsStore = new InMemoryPluginSettingsStore();
   const userOnboardingStore = new InMemoryUserOnboardingStore();
+  const discussionStore = new InMemoryDiscussionStore();
   const ogImageCache = new InMemoryOgImageCache();
 
   return {
@@ -140,6 +144,7 @@ export function createInMemoryServerPorts(
     pronunciationLexiconStore,
     pluginSettingsStore,
     userOnboardingStore,
+    discussionStore,
     ogImageCache,
   };
 }

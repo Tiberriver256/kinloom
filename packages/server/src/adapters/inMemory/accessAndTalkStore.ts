@@ -123,6 +123,15 @@ export class InMemoryAccessAndTalkStore implements AccessControlStore, TalkComme
     return nextNonce;
   }
 
+  async setUserResearchEmailOptOut(email: string, optOut: boolean): Promise<boolean> {
+    const existing = this.users.get(email.trim().toLowerCase());
+    if (!existing) {
+      return false;
+    }
+    existing.research_email_opt_out = optOut;
+    return true;
+  }
+
   async getInvite(token: string): Promise<InviteRecord | null> {
     const invite = this.invites.get(token);
     return invite ? structuredClone(invite) : null;

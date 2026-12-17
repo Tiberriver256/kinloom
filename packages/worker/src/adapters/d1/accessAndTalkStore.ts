@@ -37,12 +37,14 @@ function isMissingMagicLinkNextPathColumnError(error: unknown): boolean {
   });
 }
 
-function isMissingUserTokenNonceColumnError(error: unknown): boolean {
+function isMissingUserOptionalColumnError(error: unknown): boolean {
   return extractErrorMessages(error).some((text) => {
     const lower = text.toLowerCase();
     return (
       (lower.includes('no such column') || lower.includes('has no column named')) &&
-      (lower.includes('calendar_token_nonce') || lower.includes('podcast_token_nonce'))
+      (lower.includes('calendar_token_nonce') ||
+        lower.includes('podcast_token_nonce') ||
+        lower.includes('research_email_opt_out'))
     );
   });
 }
@@ -123,7 +125,8 @@ export class D1AccessAndTalkStore implements AccessControlStore, TalkCommentStor
       rawRow = await withTransientD1Retry(() =>
         prepareD1Statement(
           this.db,
-          `SELECT email, display_name, role, added_by, added_at, last_login_at, calendar_token_nonce, podcast_token_nonce
+          `SELECT email, display_name, role, added_by, added_at, last_login_at,
+                  calendar_token_nonce, podcast_token_nonce, research_email_opt_out
              FROM users
              WHERE email = ?`
         )
@@ -131,19 +134,36 @@ export class D1AccessAndTalkStore implements AccessControlStore, TalkCommentStor
           .first<unknown>()
       );
     } catch (error) {
-      if (!isMissingUserTokenNonceColumnError(error)) {
+      if (!isMissingUserOptionalColumnError(error)) {
         throw error;
       }
-      rawRow = await withTransientD1Retry(() =>
-        prepareD1Statement(
-          this.db,
-          `SELECT email, display_name, role, added_by, added_at, last_login_at
-             FROM users
-             WHERE email = ?`
-        )
-          .bind(normalized)
-          .first<unknown>()
-      );
+      try {
+        rawRow = await withTransientD1Retry(() =>
+          prepareD1Statement(
+            this.db,
+            `SELECT email, display_name, role, added_by, added_at, last_login_at,
+                    calendar_token_nonce, podcast_token_nonce
+               FROM users
+               WHERE email = ?`
+          )
+            .bind(normalized)
+            .first<unknown>()
+        );
+      } catch (innerError) {
+        if (!isMissingUserOptionalColumnError(innerError)) {
+          throw innerError;
+        }
+        rawRow = await withTransientD1Retry(() =>
+          prepareD1Statement(
+            this.db,
+            `SELECT email, display_name, role, added_by, added_at, last_login_at
+               FROM users
+               WHERE email = ?`
+          )
+            .bind(normalized)
+            .first<unknown>()
+        );
+      }
     }
     return rawRow !== null ? mapUserRow(parseDbUserRow(rawRow)) : null;
   }
@@ -254,6 +274,21 @@ export class D1AccessAndTalkStore implements AccessControlStore, TalkCommentStor
       return null;
     }
     return row.podcast_token_nonce;
+  }
+
+  async setUserResearchEmailOptOut(email: string, optOut: boolean): Promise<boolean> {
+    const normalized = email.trim().toLowerCase();
+    const res = await withTransientD1Retry(() =>
+      prepareD1Statement(
+        this.db,
+        `UPDATE users
+           SET research_email_opt_out = ?
+           WHERE email = ?`
+      )
+        .bind(optOut ? 1 : 0, normalized)
+        .run()
+    );
+    return (res.meta.changes ?? 0) > 0;
   }
 
   async getInvite(token: string): Promise<InviteRecord | null> {

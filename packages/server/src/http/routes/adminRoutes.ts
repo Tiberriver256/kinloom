@@ -1,3 +1,4 @@
+import { UserRoleSchema } from '@kinloom/core';
 import { z } from 'zod';
 import type { AdminDocsService } from '../../services/adminDocsService.js';
 import type { AdminService } from '../../services/adminService.js';
@@ -22,11 +23,11 @@ const CreateAgentTokenBodySchema = z.object({
 const CreateUserBodySchema = z.object({
   email: z.string(),
   display_name: z.string(),
-  role: z.enum(['admin', 'editor']),
+  role: UserRoleSchema,
 });
 
 const UpdateUserBodySchema = z.object({
-  role: z.enum(['admin', 'editor']),
+  role: UserRoleSchema,
   display_name: z.string().optional(),
 });
 

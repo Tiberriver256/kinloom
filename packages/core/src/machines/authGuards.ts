@@ -23,6 +23,16 @@ export function canCompleteMemberEditorAuth(
 }
 
 /**
+ * Guard: existing enrolled viewer member completes authentication into authenticated.viewer.
+ */
+export function canCompleteMemberViewerAuth(
+  isMember: boolean,
+  role: AuthMemberRole | null | undefined
+): boolean {
+  return isMember === true && role === 'viewer';
+}
+
+/**
  * Guard: non-member with a currently valid, non-revoked invite auto-enrolls strictly as an editor.
  */
 export function canAutoEnrollViaInvite(isMember: boolean, hasValidInvite: boolean): boolean {

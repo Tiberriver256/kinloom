@@ -44,7 +44,7 @@ export const AuthorTypeSchema = z.enum(['human', 'agent', 'system_seed']);
 
 export const AgentTokenScopeSchema = z.enum(['write_batch', 'read_backup']);
 
-export const UserRoleSchema = z.enum(['admin', 'editor']);
+export const UserRoleSchema = z.enum(['admin', 'editor', 'viewer']);
 
 export const EntityPayloadSchema = z.record(z.string(), z.unknown());
 

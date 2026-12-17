@@ -202,6 +202,38 @@ export function parseMigrationSchemaRequirements(
       continue;
     }
 
+    const alterRenameTableMatch =
+      /^ALTER\s+TABLE\s+(?:"([^"]+)"|`([^`]+)`|\[([^\]]+)\]|([A-Za-z_][A-Za-z0-9_]*))\s+RENAME\s+TO\s+(?:"([^"]+)"|`([^`]+)`|\[([^\]]+)\]|([A-Za-z_][A-Za-z0-9_]*))/i.exec(
+        stmt
+      );
+    if (alterRenameTableMatch) {
+      const fromTable = unquoteSqlIdent(
+        alterRenameTableMatch[1] ??
+          alterRenameTableMatch[2] ??
+          alterRenameTableMatch[3] ??
+          alterRenameTableMatch[4] ??
+          ''
+      );
+      const toTable = unquoteSqlIdent(
+        alterRenameTableMatch[5] ??
+          alterRenameTableMatch[6] ??
+          alterRenameTableMatch[7] ??
+          alterRenameTableMatch[8] ??
+          ''
+      );
+      if (fromTable && toTable) {
+        const idx = createdTables.indexOf(fromTable);
+        if (idx !== -1) {
+          createdTables.splice(idx, 1);
+        }
+        if (!createdTables.includes(toTable)) {
+          createdTables.push(toTable);
+        }
+      }
+      nonAlterStatements += 1;
+      continue;
+    }
+
     nonAlterStatements += 1;
   }
 

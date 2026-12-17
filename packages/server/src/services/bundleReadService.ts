@@ -1,5 +1,6 @@
 import {
   type ArchiveRawSnapshot,
+  asRevisionId,
   type BundleCache,
   type CachedBundleObject,
   type Clock,
@@ -267,6 +268,65 @@ export class BundleReadService {
       items,
       next_cursor: listed.next_cursor,
       batches,
+    };
+  }
+
+  /**
+   * Reads a single historical revision snapshot (`after_json`) with living-person privacy
+   * redaction applied against current effective living status using `this.mode`.
+   * Fails closed with `404 NOT_FOUND` when the revision is missing, has no `after_json`,
+   * or is a living-linked `media` snapshot under portrait stripping.
+   */
+  async getRevisionSnapshot(revisionId: RevisionId): Promise<{
+    readonly revision_id: RevisionId;
+    readonly entity_type: EntityType;
+    readonly entity_id: string;
+    readonly created_at: string;
+    readonly summary: string;
+    readonly data: EntityPayload;
+  }> {
+    const rev = await this.repository.getRevisionById(revisionId);
+    if (!rev || rev.after_json === null) {
+      throw new KinloomHttpError(404, 'NOT_FOUND', `Revision ${revisionId} was not found.`);
+    }
+
+    let data: EntityPayload = rev.after_json;
+    if (rev.entity_type === 'person' || rev.entity_type === 'event' || rev.entity_type === 'media') {
+      const eventIds: string[] = [];
+      if (rev.entity_type === 'media') {
+        const eventId = rev.after_json['event_id'];
+        if (typeof eventId === 'string' && eventId.length > 0) {
+          eventIds.push(eventId);
+        }
+      }
+      const [livingIds, mediaEventsById] = await Promise.all([
+        this.repository.getLivingPersonIds(),
+        eventIds.length > 0 && this.stripLivingPortraits
+          ? this.loadEventsForMediaIds(eventIds)
+          : Promise.resolve(new Map<string, Pick<RawEvent, 'id' | 'participants'>>()),
+      ]);
+
+      const redacted = this.redactRevisionPayload(
+        rev.entity_type,
+        rev.entity_id,
+        rev.after_json,
+        livingIds,
+        mediaEventsById,
+        this.clock.currentYear()
+      );
+      if (redacted === null || (rev.entity_type === 'media' && redacted['redacted'] === true)) {
+        throw new KinloomHttpError(404, 'NOT_FOUND', `Revision ${revisionId} was not found.`);
+      }
+      data = redacted;
+    }
+
+    return {
+      revision_id: asRevisionId(rev.revision_id),
+      entity_type: rev.entity_type,
+      entity_id: rev.entity_id,
+      created_at: rev.created_at,
+      summary: rev.summary,
+      data,
     };
   }
 

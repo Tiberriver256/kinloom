@@ -284,6 +284,16 @@ export function requireMinRole(
   }
 
   if (effectiveMinRole === 'editor') {
+    if (principal.role !== 'editor' && principal.role !== 'admin') {
+      options?.telemetry?.queueSecurityEvent?.({
+        type: 'auth.write.forbidden',
+        status: 403,
+        reason: 'insufficient_role',
+        requiredRole: 'editor',
+        actorKind: 'user',
+      });
+      throw new KinloomHttpError(403, 'FORBIDDEN', 'Editor privileges are required.');
+    }
     return;
   }
 
@@ -309,6 +319,9 @@ export function principalToRevisionAuthor(
   requestedAuthorType?: 'human' | 'agent' | 'system_seed'
 ): RevisionAuthor {
   if (principal.kind === 'user') {
+    if (principal.role === 'viewer') {
+      throw new KinloomHttpError(403, 'FORBIDDEN', 'Editor privileges are required.');
+    }
     return {
       author_id: principal.email,
       author_name: principal.display_name,

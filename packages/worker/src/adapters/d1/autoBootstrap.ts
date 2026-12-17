@@ -13,11 +13,12 @@ import { setD1SchemaCapability } from './schemaCapabilities.js';
 const verifiedRevisionsChangesetColumnsDbs = new WeakSet<D1Database>();
 const verifiedMagicLinksNextPathColumnDbs = new WeakSet<D1Database>();
 const verifiedMediaUrlReferencesSchemaDbs = new WeakSet<D1Database>();
+const verifiedDiscussionsAndViewerRoleSchemaDbs = new WeakSet<D1Database>();
 
 /**
  * Idempotent core D1 schema statements for zero-config first-boot provisioning
  * (used by 1-click "Deploy to Cloudflare" deployments before manual `kinloom migrate`).
- * Mirrors canonical migrations `0001_initial.sql` through `0015_media_url_references.sql`.
+ * Mirrors canonical migrations `0001_initial.sql` through `0017_discussion_threads_and_viewer_role.sql`.
  */
 export const CORE_BOOTSTRAP_STATEMENTS: readonly string[] = [
   // 0001_initial.sql — core tables (+ 0011_revision_batches.sql additive columns on revisions)
@@ -65,12 +66,13 @@ export const CORE_BOOTSTRAP_STATEMENTS: readonly string[] = [
   `CREATE TABLE IF NOT EXISTS users (
     email TEXT PRIMARY KEY,
     display_name TEXT NOT NULL,
-    role TEXT NOT NULL CHECK (role IN ('admin', 'editor')),
+    role TEXT NOT NULL CHECK (role IN ('admin', 'editor', 'viewer')),
     added_by TEXT NOT NULL,
     added_at TEXT NOT NULL,
     last_login_at TEXT,
     calendar_token_nonce INTEGER NOT NULL DEFAULT 1,
-    podcast_token_nonce INTEGER NOT NULL DEFAULT 1
+    podcast_token_nonce INTEGER NOT NULL DEFAULT 1,
+    research_email_opt_out INTEGER NOT NULL DEFAULT 0 CHECK (research_email_opt_out IN (0, 1))
   )`,
   `CREATE TABLE IF NOT EXISTS invites (
     token TEXT PRIMARY KEY,
@@ -353,6 +355,61 @@ export const CORE_BOOTSTRAP_STATEMENTS: readonly string[] = [
     backfill_complete INTEGER NOT NULL DEFAULT 0 CHECK (backfill_complete IN (0, 1)),
     updated_at TEXT NOT NULL
   )`,
+  // 0017_discussion_threads_and_viewer_role.sql
+  `CREATE TABLE IF NOT EXISTS discussion_threads (
+    thread_id TEXT PRIMARY KEY,
+    entity_type TEXT NOT NULL CHECK (
+      entity_type IN ('person', 'event', 'place', 'source', 'media', 'narrative')
+    ),
+    entity_id TEXT NOT NULL,
+    revision_id INTEGER NOT NULL,
+    anchor_kind TEXT NOT NULL CHECK (
+      anchor_kind IN ('text_quote', 'media_region', 'whole_entity')
+    ),
+    anchor_json TEXT NOT NULL,
+    thread_kind TEXT NOT NULL DEFAULT 'comment' CHECK (
+      thread_kind IN ('comment', 'research_request')
+    ),
+    status TEXT NOT NULL DEFAULT 'open' CHECK (
+      status IN ('open', 'in_progress', 'answered', 'resolved', 'declined')
+    ),
+    author_id TEXT NOT NULL,
+    author_key TEXT NOT NULL,
+    author_name TEXT NOT NULL,
+    notify_on_complete INTEGER NOT NULL DEFAULT 1 CHECK (notify_on_complete IN (0, 1)),
+    claimed_by_email TEXT,
+    claimed_by_name TEXT,
+    resolution_summary TEXT,
+    linked_sources_json TEXT NOT NULL DEFAULT '[]',
+    completion_email_sent_at TEXT,
+    completion_email_id TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    completed_at TEXT,
+    deleted_at TEXT
+  )`,
+  `CREATE TABLE IF NOT EXISTS discussion_comments (
+    comment_id TEXT PRIMARY KEY,
+    thread_id TEXT NOT NULL REFERENCES discussion_threads(thread_id),
+    author_id TEXT NOT NULL,
+    author_key TEXT NOT NULL,
+    author_name TEXT NOT NULL,
+    author_role TEXT NOT NULL CHECK (author_role IN ('viewer', 'editor', 'admin')),
+    body_md TEXT NOT NULL,
+    is_resolution INTEGER NOT NULL DEFAULT 0 CHECK (is_resolution IN (0, 1)),
+    created_at TEXT NOT NULL,
+    edited_at TEXT,
+    deleted_at TEXT
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_discussion_threads_entity
+    ON discussion_threads (entity_type, entity_id, created_at ASC)
+    WHERE deleted_at IS NULL`,
+  `CREATE INDEX IF NOT EXISTS idx_discussion_threads_research_queue
+    ON discussion_threads (thread_kind, status, created_at DESC)
+    WHERE deleted_at IS NULL AND thread_kind = 'research_request'`,
+  `CREATE INDEX IF NOT EXISTS idx_discussion_comments_thread
+    ON discussion_comments (thread_id, created_at ASC)
+    WHERE deleted_at IS NULL`,
 ];
 
 export interface AutoBootstrapResult {
@@ -466,6 +523,7 @@ export async function ensureD1SchemaBootstrapped(db: D1Database): Promise<AutoBo
     await ensureUsersPodcastTokenNonceColumn(db);
     await ensureRevisionsTypeRevEntityIndex(db);
     await ensureMediaUrlReferencesSchema(db);
+    await ensureDiscussionsAndViewerRoleSchema(db);
     return { bootstrapped: false, statementsExecuted: 0 };
   }
 
@@ -480,6 +538,7 @@ export async function ensureD1SchemaBootstrapped(db: D1Database): Promise<AutoBo
   await ensureUsersPodcastTokenNonceColumn(db);
   await ensureRevisionsTypeRevEntityIndex(db);
   await ensureMediaUrlReferencesSchema(db);
+  await ensureDiscussionsAndViewerRoleSchema(db);
   return { bootstrapped: true, statementsExecuted: CORE_BOOTSTRAP_STATEMENTS.length };
 }
 
@@ -518,6 +577,61 @@ const MEDIA_URL_REFERENCES_DDL: readonly string[] = [
     backfill_complete INTEGER NOT NULL DEFAULT 0 CHECK (backfill_complete IN (0, 1)),
     updated_at TEXT NOT NULL
   )`,
+  // 0017_discussion_threads_and_viewer_role.sql
+  `CREATE TABLE IF NOT EXISTS discussion_threads (
+    thread_id TEXT PRIMARY KEY,
+    entity_type TEXT NOT NULL CHECK (
+      entity_type IN ('person', 'event', 'place', 'source', 'media', 'narrative')
+    ),
+    entity_id TEXT NOT NULL,
+    revision_id INTEGER NOT NULL,
+    anchor_kind TEXT NOT NULL CHECK (
+      anchor_kind IN ('text_quote', 'media_region', 'whole_entity')
+    ),
+    anchor_json TEXT NOT NULL,
+    thread_kind TEXT NOT NULL DEFAULT 'comment' CHECK (
+      thread_kind IN ('comment', 'research_request')
+    ),
+    status TEXT NOT NULL DEFAULT 'open' CHECK (
+      status IN ('open', 'in_progress', 'answered', 'resolved', 'declined')
+    ),
+    author_id TEXT NOT NULL,
+    author_key TEXT NOT NULL,
+    author_name TEXT NOT NULL,
+    notify_on_complete INTEGER NOT NULL DEFAULT 1 CHECK (notify_on_complete IN (0, 1)),
+    claimed_by_email TEXT,
+    claimed_by_name TEXT,
+    resolution_summary TEXT,
+    linked_sources_json TEXT NOT NULL DEFAULT '[]',
+    completion_email_sent_at TEXT,
+    completion_email_id TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    completed_at TEXT,
+    deleted_at TEXT
+  )`,
+  `CREATE TABLE IF NOT EXISTS discussion_comments (
+    comment_id TEXT PRIMARY KEY,
+    thread_id TEXT NOT NULL REFERENCES discussion_threads(thread_id),
+    author_id TEXT NOT NULL,
+    author_key TEXT NOT NULL,
+    author_name TEXT NOT NULL,
+    author_role TEXT NOT NULL CHECK (author_role IN ('viewer', 'editor', 'admin')),
+    body_md TEXT NOT NULL,
+    is_resolution INTEGER NOT NULL DEFAULT 0 CHECK (is_resolution IN (0, 1)),
+    created_at TEXT NOT NULL,
+    edited_at TEXT,
+    deleted_at TEXT
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_discussion_threads_entity
+    ON discussion_threads (entity_type, entity_id, created_at ASC)
+    WHERE deleted_at IS NULL`,
+  `CREATE INDEX IF NOT EXISTS idx_discussion_threads_research_queue
+    ON discussion_threads (thread_kind, status, created_at DESC)
+    WHERE deleted_at IS NULL AND thread_kind = 'research_request'`,
+  `CREATE INDEX IF NOT EXISTS idx_discussion_comments_thread
+    ON discussion_comments (thread_id, created_at ASC)
+    WHERE deleted_at IS NULL`,
 ];
 
 /**
@@ -656,6 +770,129 @@ export async function ensureUsersPodcastTokenNonceColumn(db: D1Database): Promis
       }
     }
     verifiedUsersPodcastTokenNonceColumnDbs.add(db);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+const DISCUSSIONS_DDL: readonly string[] = [
+  `CREATE TABLE IF NOT EXISTS discussion_threads (
+    thread_id TEXT PRIMARY KEY,
+    entity_type TEXT NOT NULL CHECK (
+      entity_type IN ('person', 'event', 'place', 'source', 'media', 'narrative')
+    ),
+    entity_id TEXT NOT NULL,
+    revision_id INTEGER NOT NULL,
+    anchor_kind TEXT NOT NULL CHECK (
+      anchor_kind IN ('text_quote', 'media_region', 'whole_entity')
+    ),
+    anchor_json TEXT NOT NULL,
+    thread_kind TEXT NOT NULL DEFAULT 'comment' CHECK (
+      thread_kind IN ('comment', 'research_request')
+    ),
+    status TEXT NOT NULL DEFAULT 'open' CHECK (
+      status IN ('open', 'in_progress', 'answered', 'resolved', 'declined')
+    ),
+    author_id TEXT NOT NULL,
+    author_key TEXT NOT NULL,
+    author_name TEXT NOT NULL,
+    notify_on_complete INTEGER NOT NULL DEFAULT 1 CHECK (notify_on_complete IN (0, 1)),
+    claimed_by_email TEXT,
+    claimed_by_name TEXT,
+    resolution_summary TEXT,
+    linked_sources_json TEXT NOT NULL DEFAULT '[]',
+    completion_email_sent_at TEXT,
+    completion_email_id TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    completed_at TEXT,
+    deleted_at TEXT
+  )`,
+  `CREATE TABLE IF NOT EXISTS discussion_comments (
+    comment_id TEXT PRIMARY KEY,
+    thread_id TEXT NOT NULL REFERENCES discussion_threads(thread_id),
+    author_id TEXT NOT NULL,
+    author_key TEXT NOT NULL,
+    author_name TEXT NOT NULL,
+    author_role TEXT NOT NULL CHECK (author_role IN ('viewer', 'editor', 'admin')),
+    body_md TEXT NOT NULL,
+    is_resolution INTEGER NOT NULL DEFAULT 0 CHECK (is_resolution IN (0, 1)),
+    created_at TEXT NOT NULL,
+    edited_at TEXT,
+    deleted_at TEXT
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_discussion_threads_entity
+    ON discussion_threads (entity_type, entity_id, created_at ASC)
+    WHERE deleted_at IS NULL`,
+  `CREATE INDEX IF NOT EXISTS idx_discussion_threads_research_queue
+    ON discussion_threads (thread_kind, status, created_at DESC)
+    WHERE deleted_at IS NULL AND thread_kind = 'research_request'`,
+  `CREATE INDEX IF NOT EXISTS idx_discussion_comments_thread
+    ON discussion_comments (thread_id, created_at ASC)
+    WHERE deleted_at IS NULL`,
+];
+
+/**
+ * Idempotently ensures the `users` table permits the `viewer` role and has `research_email_opt_out`,
+ * and creates `discussion_threads`, `discussion_comments`, and their hot-path partial indexes
+ * for sites upgrading from pre-`0017_discussion_threads_and_viewer_role.sql` schemas.
+ */
+export async function ensureDiscussionsAndViewerRoleSchema(db: D1Database): Promise<boolean> {
+  if (verifiedDiscussionsAndViewerRoleSchemaDbs.has(db)) {
+    return true;
+  }
+  try {
+    const usersMeta = await db
+      .prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'users'")
+      .first<{ sql?: unknown }>();
+    if (typeof usersMeta?.sql !== 'string') {
+      return false;
+    }
+
+    const usersCols = await db.prepare('PRAGMA table_info(users)').all<{ name?: unknown }>();
+    const colNames = new Set(
+      (Array.isArray(usersCols.results) ? usersCols.results : []).map((col) => String(col.name))
+    );
+    const hasViewerConstraint = /'viewer'/i.test(usersMeta.sql);
+    const hasOptOutCol = colNames.has('research_email_opt_out');
+
+    if (!hasViewerConstraint || !hasOptOutCol) {
+      const calendarExpr = colNames.has('calendar_token_nonce') ? 'calendar_token_nonce' : '1';
+      const podcastExpr = colNames.has('podcast_token_nonce') ? 'podcast_token_nonce' : '1';
+      const optOutExpr = hasOptOutCol ? 'research_email_opt_out' : '0';
+
+      await db.batch([
+        db.prepare('DROP TABLE IF EXISTS users_v0017'),
+        db.prepare(`CREATE TABLE users_v0017 (
+          email TEXT PRIMARY KEY,
+          display_name TEXT NOT NULL,
+          role TEXT NOT NULL CHECK (role IN ('admin', 'editor', 'viewer')),
+          added_by TEXT NOT NULL,
+          added_at TEXT NOT NULL,
+          last_login_at TEXT,
+          calendar_token_nonce INTEGER NOT NULL DEFAULT 1,
+          podcast_token_nonce INTEGER NOT NULL DEFAULT 1,
+          research_email_opt_out INTEGER NOT NULL DEFAULT 0 CHECK (research_email_opt_out IN (0, 1))
+        )`),
+        db.prepare(`INSERT INTO users_v0017 (
+          email, display_name, role, added_by, added_at, last_login_at,
+          calendar_token_nonce, podcast_token_nonce, research_email_opt_out
+        )
+        SELECT
+          email, display_name, role, added_by, added_at, last_login_at,
+          ${calendarExpr}, ${podcastExpr}, ${optOutExpr}
+        FROM users`),
+        db.prepare('DROP TABLE users'),
+        db.prepare('ALTER TABLE users_v0017 RENAME TO users'),
+      ]);
+    }
+
+    for (const ddl of DISCUSSIONS_DDL) {
+      await db.prepare(ddl).run();
+    }
+
+    verifiedDiscussionsAndViewerRoleSchemaDbs.add(db);
     return true;
   } catch {
     return false;

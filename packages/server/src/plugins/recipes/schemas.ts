@@ -1,6 +1,6 @@
 import { type CallerPrincipal, type EntityReadStore, PrivacyViolationError } from '@kinloom/core';
 import { z } from 'zod';
-import { sha256Hex } from '../../crypto.js';
+import { deriveActorKey } from '../../actorKey.js';
 import { KinloomHttpError } from '../../errors.js';
 
 export const RECIPES_PLUGIN_ID = 'kinloom-recipes';
@@ -370,15 +370,7 @@ export function slugifyRecipeTitle(title: string): string {
  * and invite tokens never appear in public star or comment API payloads.
  */
 export async function deriveRecipeActorKey(principal: CallerPrincipal): Promise<string | null> {
-  if (principal.kind === 'user') {
-    const digest = await sha256Hex(principal.email.trim().toLowerCase());
-    return `usr_${digest.slice(0, 24)}`;
-  }
-  if (principal.kind === 'invite_viewer') {
-    const digest = await sha256Hex(principal.invite_token);
-    return `inv_${digest.slice(0, 24)}`;
-  }
-  return null;
+  return deriveActorKey(principal);
 }
 
 /**

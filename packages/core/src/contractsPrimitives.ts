@@ -169,6 +169,7 @@ export interface UserRecord {
   last_login_at: string | null;
   calendar_token_nonce?: number;
   podcast_token_nonce?: number;
+  research_email_opt_out?: boolean;
 }
 
 export interface InviteRecord {

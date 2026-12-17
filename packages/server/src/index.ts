@@ -27,6 +27,7 @@ export type {
   UserOnboardingStore,
 } from '@kinloom/core';
 export { extractCollectionsFromSnapshot } from '@kinloom/core';
+export { deriveActorKey, deriveUserActorKey } from './actorKey.js';
 export {
   GoogleOAuthProvider,
   type GoogleOAuthProviderConfig,
@@ -38,6 +39,7 @@ export {
   type FakeOAuthProfile,
   InMemoryArchiveRepository,
   type InMemoryArchiveRepositoryOptions,
+  InMemoryDiscussionStore,
   InMemoryEmailSender,
   InMemoryIncrementalBundleCache,
   InMemoryMediaStore,
@@ -190,6 +192,10 @@ export {
   validateAndCompilePluginRoutes,
 } from './http/router.js';
 export { buildMagicLinkConfirmationHtml } from './http/routes/authRoutes.js';
+export {
+  createDiscussionRouteHandler,
+  type DiscussionRouteHandlerDeps,
+} from './http/routes/discussionRoutes.js';
 export {
   computeOgBrandConfigHash,
   createDynamicOgRouteHandler,
@@ -760,6 +766,15 @@ export {
   type GetBundleResult,
 } from './services/bundleReadService.js';
 export {
+  type CompleteResearchRequestResult,
+  DiscussionService,
+  type DiscussionServiceDeps,
+  type DiscussionUserPreferences,
+  type ListEntityDiscussionsResult,
+  type ListResearchQueueResult,
+  type ResearchQueueCounts,
+} from './services/discussionService.js';
+export {
   computeCrc32,
   STRIPPABLE_IMAGE_MIMES,
   type StripImageMetadataOptions,
@@ -820,6 +835,20 @@ export {
   type PronunciationServiceDeps,
   type UpsertLexiconTermInput,
 } from './services/pronunciationService.js';
+export {
+  buildDiscussionOptOutUrl,
+  buildDiscussionThreadDeepLink,
+  buildResearchCompletionIdempotencyKey,
+  DISCUSSION_OPT_OUT_FUTURE_SKEW_SECONDS,
+  DISCUSSION_OPT_OUT_TOKEN_TTL_SECONDS,
+  type DiscussionOptOutTokenClaims,
+  type RenderedResearchCompletionEmail,
+  type RenderResearchCompletionEmailInput,
+  renderResearchCompletionEmail,
+  signDiscussionOptOutToken,
+  type VerifyDiscussionOptOutTokenResult,
+  verifyDiscussionOptOutToken,
+} from './services/researchCompletionEmail.js';
 export {
   InMemorySiteUpdateAdapter,
   type InMemorySiteUpdateAdapterOptions,

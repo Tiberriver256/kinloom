@@ -1,6 +1,7 @@
 import {
   type AuthProvider,
   type Clock,
+  type DiscussionStore,
   type EmailSender,
   isWithinMaintenanceWindowUtc,
   type KinloomSiteConfig,
@@ -47,6 +48,7 @@ import {
   type SigstoreTrustedRoot,
 } from './adapters/cloudflareWorkersSelfUpdate.js';
 import { ensureD1SchemaBootstrapped } from './adapters/d1/autoBootstrap.js';
+import { D1DiscussionStore } from './adapters/d1/discussionStore.js';
 import { backfillMediaUrlReferences } from './adapters/d1/mediaUrlReferences.js';
 import {
   loadSiteRuntimeConfig,
@@ -332,7 +334,9 @@ export {
   type AutoBootstrapResult,
   CORE_BOOTSTRAP_STATEMENTS,
   ensureD1SchemaBootstrapped,
+  ensureDiscussionsAndViewerRoleSchema,
 } from './adapters/d1/autoBootstrap.js';
+export { D1DiscussionStore } from './adapters/d1/discussionStore.js';
 export {
   type BackfillMediaUrlReferencesOptions,
   type BackfillMediaUrlReferencesResult,
@@ -437,6 +441,7 @@ export interface CreateCloudflareWorkerOptions {
   pluginDatabaseFactory?: PluginDatabaseFactory;
   pageVisitStatsStore?: PageVisitStatsStore;
   userOnboardingStore?: UserOnboardingStore;
+  discussionStore?: DiscussionStore;
   ogImageRasterizer?: OgImageRasterizer;
   ogImageCache?: OgImageCache;
   siteUpdatePort?: SiteUpdatePort;
@@ -776,6 +781,7 @@ export function createCloudflareWorker(
       const pluginDatabaseFactory = options.pluginDatabaseFactory ?? new D1PluginDatabaseFactory(env.DB);
       const pageVisitStatsStore = options.pageVisitStatsStore ?? new D1PageVisitStatsStore(env.DB);
       const userOnboardingStore = options.userOnboardingStore ?? new D1UserOnboardingStore(env.DB);
+      const discussionStore = options.discussionStore ?? new D1DiscussionStore(env.DB);
       const ogImageRasterizer = options.ogImageRasterizer;
       const ogImageCache = options.ogImageCache ?? createCloudflareOgImageCache({ bucket: env.MEDIA_BUCKET });
 
@@ -839,6 +845,7 @@ export function createCloudflareWorker(
           pluginDatabaseFactory,
           pageVisitStatsStore,
           userOnboardingStore,
+          discussionStore,
           ...(ogImageRasterizer !== undefined ? { ogImageRasterizer } : {}),
           ogImageCache,
           siteUpdatePort,
@@ -1052,6 +1059,7 @@ export function createCloudflareWorker(
           options.pronunciationLexiconStore ?? new D1PronunciationLexiconStore(env.DB);
         const pageVisitStatsStore = options.pageVisitStatsStore ?? new D1PageVisitStatsStore(env.DB);
         const userOnboardingStore = options.userOnboardingStore ?? new D1UserOnboardingStore(env.DB);
+        const discussionStore = options.discussionStore ?? new D1DiscussionStore(env.DB);
         const resolvedSiteOrigin =
           extractCanonicalHttpsOrigin(env.SITE_ORIGIN) ??
           extractCanonicalHttpsOrigin(options.siteUpdateHealthOrigin) ??
@@ -1070,6 +1078,7 @@ export function createCloudflareWorker(
           pluginDatabaseFactory,
           pageVisitStatsStore,
           userOnboardingStore,
+          discussionStore,
           ...(env.BROWSER !== undefined ? { browserBinding: env.BROWSER } : {}),
           plugins,
         };

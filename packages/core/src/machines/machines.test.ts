@@ -7,6 +7,7 @@ import {
   canCompleteAdminAuth,
   canCompleteMediaAttach,
   canCompleteMemberEditorAuth,
+  canCompleteMemberViewerAuth,
   deriveCitationBadge,
   type EntityLifecycleState,
   evaluateInviteStatus,
@@ -138,6 +139,10 @@ describe('authGuards (Machine 2)', () => {
     expect(canCompleteMemberEditorAuth(true, 'editor')).toBe(true);
     expect(canCompleteMemberEditorAuth(false, 'editor')).toBe(false);
     expect(canCompleteMemberEditorAuth(true, 'admin')).toBe(false);
+    expect(canCompleteMemberEditorAuth(true, 'viewer')).toBe(false);
+    expect(canCompleteMemberViewerAuth(true, 'viewer')).toBe(true);
+    expect(canCompleteMemberViewerAuth(false, 'viewer')).toBe(false);
+    expect(canCompleteMemberViewerAuth(true, 'editor')).toBe(false);
 
     expect(canAutoEnrollViaInvite(false, true)).toBe(true);
     expect(canAutoEnrollViaInvite(false, false)).toBe(false);

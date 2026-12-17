@@ -10,6 +10,7 @@ import {
   canAutoEnrollViaInvite,
   canCompleteAdminAuth,
   canCompleteMemberEditorAuth,
+  canCompleteMemberViewerAuth,
   createDefaultOnboardingSessionResponse,
   createDefaultUserOnboardingState,
   type EmailSender,
@@ -521,7 +522,11 @@ export class AuthService {
     const existing = await this.repository.getUser(normalizedEmail);
 
     if (existing) {
-      if (canCompleteAdminAuth(true, existing.role) || canCompleteMemberEditorAuth(true, existing.role)) {
+      if (
+        canCompleteAdminAuth(true, existing.role) ||
+        canCompleteMemberEditorAuth(true, existing.role) ||
+        canCompleteMemberViewerAuth(true, existing.role)
+      ) {
         const isFirstAuthenticatedLogin = existing.last_login_at === null;
         await this.repository.touchUserLogin(existing.email, nowIso);
         if (isFirstAuthenticatedLogin && this.userOnboardingStore) {

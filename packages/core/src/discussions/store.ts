@@ -1,0 +1,142 @@
+import type {
+  DiscussionAnchor,
+  DiscussionAnchorKind,
+  DiscussionAuthorRole,
+  DiscussionEntityType,
+  DiscussionLinkedSource,
+  DiscussionThreadKind,
+  DiscussionThreadStatus,
+} from './schemas.js';
+
+/**
+ * Internal stored discussion comment record including raw `author_id` email.
+ * Never serialize directly to HTTP responses; project through `DiscussionService`.
+ */
+export interface StoredDiscussionComment {
+  readonly comment_id: string;
+  readonly thread_id: string;
+  readonly author_id: string;
+  readonly author_key: string;
+  readonly author_name: string;
+  readonly author_role: DiscussionAuthorRole;
+  readonly body_md: string;
+  readonly is_resolution: boolean;
+  readonly created_at: string;
+  readonly edited_at: string | null;
+  readonly deleted_at: string | null;
+}
+
+/**
+ * Internal stored discussion thread record including raw `author_id` and `claimed_by_email`.
+ * Never serialize directly to HTTP responses; project through `DiscussionService`.
+ */
+export interface StoredDiscussionThread {
+  readonly thread_id: string;
+  readonly entity_type: DiscussionEntityType;
+  readonly entity_id: string;
+  readonly revision_id: number;
+  readonly anchor_kind: DiscussionAnchorKind;
+  readonly anchor: DiscussionAnchor;
+  readonly thread_kind: DiscussionThreadKind;
+  readonly status: DiscussionThreadStatus;
+  readonly author_id: string;
+  readonly author_key: string;
+  readonly author_name: string;
+  readonly notify_on_complete: boolean;
+  readonly claimed_by_email: string | null;
+  readonly claimed_by_name: string | null;
+  readonly resolution_summary: string | null;
+  readonly linked_sources: readonly DiscussionLinkedSource[];
+  readonly completion_email_sent_at: string | null;
+  readonly completion_email_id: string | null;
+  readonly created_at: string;
+  readonly updated_at: string;
+  readonly completed_at: string | null;
+  readonly deleted_at: string | null;
+}
+
+export interface StoredDiscussionThreadWithComments extends StoredDiscussionThread {
+  readonly comments: readonly StoredDiscussionComment[];
+}
+
+export interface InsertStoredDiscussionCommentInput {
+  readonly comment_id: string;
+  readonly thread_id: string;
+  readonly author_id: string;
+  readonly author_key: string;
+  readonly author_name: string;
+  readonly author_role: DiscussionAuthorRole;
+  readonly body_md: string;
+  readonly is_resolution: boolean;
+  readonly created_at: string;
+}
+
+export interface CreateStoredDiscussionThreadInput {
+  readonly thread_id: string;
+  readonly entity_type: DiscussionEntityType;
+  readonly entity_id: string;
+  readonly revision_id: number;
+  readonly anchor: DiscussionAnchor;
+  readonly thread_kind: DiscussionThreadKind;
+  readonly author_id: string;
+  readonly author_key: string;
+  readonly author_name: string;
+  readonly notify_on_complete: boolean;
+  readonly created_at: string;
+  readonly opening_comment: InsertStoredDiscussionCommentInput;
+}
+
+export interface ClaimStoredResearchRequestInput {
+  readonly thread_id: string;
+  readonly claimed_by_email: string;
+  readonly claimed_by_name: string;
+  readonly updated_at: string;
+}
+
+export interface CompleteStoredResearchRequestInput {
+  readonly thread_id: string;
+  readonly resolution_summary: string;
+  readonly linked_sources: readonly DiscussionLinkedSource[];
+  readonly resolution_comment: InsertStoredDiscussionCommentInput;
+  readonly completed_at: string;
+}
+
+export interface RecordCompletionEmailSentInput {
+  readonly thread_id: string;
+  readonly sent_at: string;
+  readonly email_id: string | null;
+}
+
+export interface SoftDeleteDiscussionCommentResult {
+  readonly deleted: boolean;
+  readonly threadDeleted: boolean;
+}
+
+/**
+ * Focused storage port for anchored discussion threads, replies, and researcher queue workflows.
+ * Implemented by both `InMemoryDiscussionStore` and `D1DiscussionStore`.
+ */
+export interface DiscussionStore {
+  readonly adapterKind?: string;
+  listThreadsForEntity(
+    entityType: DiscussionEntityType,
+    entityId: string
+  ): Promise<readonly StoredDiscussionThreadWithComments[]>;
+  getThreadById(threadId: string): Promise<StoredDiscussionThreadWithComments | null>;
+  getCommentById(commentId: string): Promise<StoredDiscussionComment | null>;
+  createThreadWithOpeningComment(
+    input: CreateStoredDiscussionThreadInput
+  ): Promise<StoredDiscussionThreadWithComments>;
+  insertComment(input: InsertStoredDiscussionCommentInput): Promise<StoredDiscussionComment>;
+  softDeleteComment(commentId: string, deletedAt: string): Promise<SoftDeleteDiscussionCommentResult>;
+  listResearchRequests(
+    status?: DiscussionThreadStatus
+  ): Promise<readonly StoredDiscussionThreadWithComments[]>;
+  claimResearchRequest(
+    input: ClaimStoredResearchRequestInput
+  ): Promise<StoredDiscussionThreadWithComments | null>;
+  completeResearchRequest(
+    input: CompleteStoredResearchRequestInput
+  ): Promise<StoredDiscussionThreadWithComments | null>;
+  recordCompletionEmailSent(input: RecordCompletionEmailSentInput): Promise<boolean>;
+}

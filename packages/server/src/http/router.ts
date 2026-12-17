@@ -8,6 +8,7 @@ import {
   resolveSeoCanonicalOrigin,
   validatePluginDocumentation,
 } from '@kinloom/core';
+import { InMemoryDiscussionStore } from '../adapters/inMemory/discussionStore.js';
 import { matchesIfNoneMatch, sha256Hex } from '../crypto.js';
 import { KinloomHttpError, toErrorResponseData } from '../errors.js';
 import { AdminDocsService } from '../services/adminDocsService.js';
@@ -16,6 +17,7 @@ import { AuthService } from '../services/authService.js';
 import { BundleReadService } from '../services/bundleReadService.js';
 import { CalendarService } from '../services/calendarService.js';
 import { ChangelogService } from '../services/changelogService.js';
+import { DiscussionService } from '../services/discussionService.js';
 import { MediaService } from '../services/mediaService.js';
 import { PluginSettingsService } from '../services/pluginSettingsService.js';
 import { PodcastService } from '../services/podcastService.js';
@@ -52,6 +54,7 @@ import { createAdminRouteHandler } from './routes/adminRoutes.js';
 import { createAuthRouteHandler } from './routes/authRoutes.js';
 import { createBootstrapRouteHandler } from './routes/bootstrapRoutes.js';
 import { createCalendarRouteHandler } from './routes/calendarRoutes.js';
+import { createDiscussionRouteHandler } from './routes/discussionRoutes.js';
 import { createInviteRouteHandler } from './routes/inviteRoutes.js';
 import { createMediaAndTalkRouteHandler } from './routes/mediaAndTalkRoutes.js';
 import { createPodcastRouteHandler } from './routes/podcastRoutes.js';
@@ -148,6 +151,8 @@ export const RESERVED_SERVER_ROUTE_PREFIXES: readonly string[] = [
   '/api/auth',
   '/api/media',
   '/api/talk',
+  '/api/discussions',
+  '/api/research-requests',
   '/api/invites',
   '/api/admin/invites',
   '/api/admin/agent-tokens',
@@ -354,6 +359,17 @@ export function createKinloomServer(config: KinloomServerConfig): KinloomServer 
     siteConfig: config.siteConfig,
   });
 
+  const discussionService = new DiscussionService({
+    repository: config.ports.repository,
+    discussionStore: config.ports.discussionStore ?? new InMemoryDiscussionStore(),
+    emailSender: config.ports.emailSender,
+    clock: config.ports.clock,
+    siteConfig: config.siteConfig,
+    sessionSecret: config.sessionSecret,
+    previousSessionSecret: config.previousSessionSecret,
+    mode,
+  });
+
   const adminService = new AdminService({
     repository: config.ports.repository,
     clock: config.ports.clock,
@@ -514,6 +530,7 @@ export function createKinloomServer(config: KinloomServerConfig): KinloomServer 
       mode,
     }),
     createPronunciationRouteHandler({ pronunciationService, mode }),
+    createDiscussionRouteHandler({ discussionService, mode }),
     createMediaAndTalkRouteHandler({ mediaService, talkService, mode }),
     createAdminRouteHandler(
       adminService,

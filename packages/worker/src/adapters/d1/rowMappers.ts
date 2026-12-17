@@ -43,7 +43,7 @@ const NON_KINSHIP_ENTITY_TYPES = new Set<NonKinshipEntityType>([
 const ENTITY_TYPES = new Set<EntityType>([...NON_KINSHIP_ENTITY_TYPES, 'kinship_edge']);
 const REVISION_ACTIONS = new Set<RevisionAction>(['create', 'update', 'delete', 'restore', 'revert']);
 const AUTHOR_TYPES = new Set<AuthorType>(['human', 'agent', 'system_seed']);
-const USER_ROLES = new Set<UserRole>(['admin', 'editor']);
+const USER_ROLES = new Set<UserRole>(['admin', 'editor', 'viewer']);
 const AGENT_SCOPES = new Set<AgentTokenScope>(['write_batch', 'read_backup']);
 
 export interface RawDbEntityRow {
@@ -132,6 +132,7 @@ export interface RawDbUserRow {
   last_login_at: string | null;
   calendar_token_nonce?: number | undefined;
   podcast_token_nonce?: number | undefined;
+  research_email_opt_out?: number | undefined;
 }
 
 export interface RawDbInviteRow {
@@ -437,6 +438,9 @@ export function parseDbUserRow(raw: unknown): RawDbUserRow {
     typeof rawPodcastNonce === 'number' && Number.isInteger(rawPodcastNonce) && rawPodcastNonce >= 1
       ? rawPodcastNonce
       : undefined;
+  const rawOptOut = raw['research_email_opt_out'];
+  const researchEmailOptOut =
+    typeof rawOptOut === 'number' && (rawOptOut === 0 || rawOptOut === 1) ? rawOptOut : undefined;
   return {
     email: expectString(raw, 'email'),
     display_name: expectString(raw, 'display_name'),
@@ -446,6 +450,7 @@ export function parseDbUserRow(raw: unknown): RawDbUserRow {
     last_login_at: expectNullableString(raw, 'last_login_at'),
     ...(calendarTokenNonce !== undefined ? { calendar_token_nonce: calendarTokenNonce } : {}),
     ...(podcastTokenNonce !== undefined ? { podcast_token_nonce: podcastTokenNonce } : {}),
+    ...(researchEmailOptOut !== undefined ? { research_email_opt_out: researchEmailOptOut } : {}),
   };
 }
 
@@ -682,6 +687,9 @@ export function mapUserRow(row: RawDbUserRow): UserRecord {
     last_login_at: row.last_login_at,
     ...(row.calendar_token_nonce !== undefined ? { calendar_token_nonce: row.calendar_token_nonce } : {}),
     ...(row.podcast_token_nonce !== undefined ? { podcast_token_nonce: row.podcast_token_nonce } : {}),
+    ...(row.research_email_opt_out !== undefined
+      ? { research_email_opt_out: row.research_email_opt_out !== 0 }
+      : {}),
   };
 }
 

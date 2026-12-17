@@ -319,6 +319,21 @@ export function createWikiRouteHandler(deps: WikiRouteHandlerDeps): HttpRouteHan
       return jsonResponse(listed, 200, { 'cache-control': 'private, no-store' });
     }
 
+    if (method === 'GET' && segments.length === 3 && segments[0] === 'api' && segments[1] === 'revisions') {
+      if (mode !== 'public') {
+        requireMinRole(auth.principal, 'viewer', {
+          allowAgentScopes: ['write_batch', 'read_backup'],
+          telemetry,
+          bearerRejected: auth.bearerRejected,
+        });
+      }
+      const revisionId = asRevisionId(parsePositiveInt(decodeSegment(segments[2]), 'revision_id'));
+      const snapshot = await timeSpan(telemetry, 'd1', () =>
+        bundleReadService.getRevisionSnapshot(revisionId)
+      );
+      return jsonResponse(snapshot, 200, { 'cache-control': 'private, no-store' });
+    }
+
     if (
       method === 'POST' &&
       segments.length === 4 &&
