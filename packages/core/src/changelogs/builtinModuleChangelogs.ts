@@ -19,6 +19,18 @@ export const BUILTIN_MODULE_CHANGELOGS: readonly BuiltinModuleChangelogRecord[] 
     name: 'Kinloom Core',
     entries: [
       {
+        version: '0.157.6',
+        date: '2026-12-17',
+        summary:
+          'Bumped BOOK_TYPST_ENGINE_VERSION to 2.3.3 for balanced-parenthesis plate title formatting and linting.',
+        changes: [
+          {
+            category: 'changed',
+            text: 'Bumped BOOK_TYPST_ENGINE_VERSION to 2.3.3 in bookPublishing/contracts.ts and updated package version to 0.157.6.',
+          },
+        ],
+      },
+      {
         version: '0.157.5',
         date: '2026-12-16',
         summary:
@@ -2532,6 +2544,17 @@ export const BUILTIN_MODULE_CHANGELOGS: readonly BuiltinModuleChangelogRecord[] 
     id: '@kinloom/server',
     name: 'Kinloom Server',
     entries: [
+      {
+        version: '0.157.6',
+        date: '2026-12-17',
+        summary: 'Updated Kinloom Server version metadata for Kinloom v0.157.6.',
+        changes: [
+          {
+            category: 'changed',
+            text: 'Updated package version to 0.157.6 to stay synchronized with the Kinloom v0.157.6 release.',
+          },
+        ],
+      },
       {
         version: '0.157.5',
         date: '2026-12-16',
@@ -5087,6 +5110,17 @@ export const BUILTIN_MODULE_CHANGELOGS: readonly BuiltinModuleChangelogRecord[] 
     name: 'Kinloom Cloudflare Worker',
     entries: [
       {
+        version: '0.157.6',
+        date: '2026-12-17',
+        summary: 'Updated Kinloom Cloudflare Worker version metadata for Kinloom v0.157.6.',
+        changes: [
+          {
+            category: 'changed',
+            text: 'Updated package version to 0.157.6 to stay synchronized with the Kinloom v0.157.6 release.',
+          },
+        ],
+      },
+      {
         version: '0.157.5',
         date: '2026-12-16',
         summary: 'Added native Cloudflare R2 multipart upload support for streaming large book artifacts.',
@@ -7571,6 +7605,26 @@ export const BUILTIN_MODULE_CHANGELOGS: readonly BuiltinModuleChangelogRecord[] 
     id: '@kinloom/ui',
     name: 'Kinloom UI',
     entries: [
+      {
+        version: '0.157.6',
+        date: '2026-12-17',
+        summary:
+          'Aligned mobile /book action-link widths and improved full family tree layout across dummy corridors, ancestor towers, multi-marriage ports, and mobile Fit-to-View zoom.',
+        changes: [
+          {
+            category: 'fixed',
+            text: 'Aligned mobile /book action-link and download-link width, touch target height, and centered alignment in BookPublishing.module.css.',
+          },
+          {
+            category: 'fixed',
+            text: 'Straightened multi-generation dummy corridors, compacted layered ancestor towers, and minimized multi-marriage port crossings in brandesKopf.ts, layeredChannels.ts, and diagramLayout.ts.',
+          },
+          {
+            category: 'fixed',
+            text: 'Lowered the full family tree Fit-to-View zoom floor (MIN_FIT_ZOOM) and minimap zoom clamp from 0.05 to 0.02 in useTreeViewportTransform.ts and TreeMinimap.tsx so wide family trees fit mobile viewports.',
+          },
+        ],
+      },
       {
         version: '0.157.5',
         date: '2026-12-16',
@@ -10071,6 +10125,22 @@ export const BUILTIN_MODULE_CHANGELOGS: readonly BuiltinModuleChangelogRecord[] 
     id: '@kinloom/cli',
     name: 'Kinloom CLI',
     entries: [
+      {
+        version: '0.157.6',
+        date: '2026-12-17',
+        summary:
+          'Scaled CI Typst cgroup memory limits dynamically with OOM diagnostics and preserved balanced parentheses in book plate titles with automated layout linting.',
+        changes: [
+          {
+            category: 'fixed',
+            text: 'Scaled Typst systemd cgroup MemoryMax to 75% of host RAM clamped to 3G-12G on CI runners while preserving the local 3G default, KINLOOM_TYPST_MEMORY_MAX override, and OOM diagnostic hints in typstRunner.ts.',
+          },
+          {
+            category: 'fixed',
+            text: 'Preserved balanced parentheses in book plate titles across bookFormatting.ts and bookBackMatter.ts and added automated unbalanced-parenthesis checks in layoutLinter.ts for BOOK_TYPST_ENGINE_VERSION 2.3.3.',
+          },
+        ],
+      },
       {
         version: '0.157.5',
         date: '2026-12-16',
@@ -12573,6 +12643,17 @@ export const BUILTIN_MODULE_CHANGELOGS: readonly BuiltinModuleChangelogRecord[] 
     id: '@kinloom/tokens',
     name: 'Kinloom Design Tokens',
     entries: [
+      {
+        version: '0.157.6',
+        date: '2026-12-17',
+        summary: 'Updated Kinloom Design Tokens version metadata for Kinloom v0.157.6.',
+        changes: [
+          {
+            category: 'changed',
+            text: 'Updated package version to 0.157.6 to stay synchronized with the Kinloom v0.157.6 release.',
+          },
+        ],
+      },
       {
         version: '0.157.5',
         date: '2026-12-16',
