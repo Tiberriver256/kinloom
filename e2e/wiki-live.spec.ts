@@ -747,7 +747,7 @@ test('Issue #133: /invite/:token lands on guest-first gate with Open shared page
   await expect(memberPage.getByRole('heading', { name: /You[’']ve been invited to/ })).toBeVisible();
   await memberPage.getByLabel('Email address').fill('invited.member.133@archive.example');
   await memberPage.getByRole('button', { name: 'Send sign-in link' }).click();
-  await expect(memberPage.getByText(/Check your email for a sign-in link/i)).toBeVisible();
+  await expect(memberPage.getByText(/Check your email for your sign-in link/i)).toBeVisible();
 
   const sent = wiki.ports.emailSender.sentMessages.at(-1);
   expect(sent?.toEmail).toBe('invited.member.133@archive.example');
