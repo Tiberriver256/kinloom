@@ -798,8 +798,9 @@ describe('Issue #133: Invite landing on Sign-In gate with subtle guest preview',
     expect(guestBtn).toBeDefined();
     expect(guestBtn?.className).toContain('wiki-btn-primary');
     expect(container.textContent).toContain('Temporary guest pass — expires Dec 29, 2026');
-    expect(container.textContent).toContain('Have a family account?');
-    expect(container.textContent).toContain('Sign in for permanent access and editing.');
+    expect(container.textContent).toContain('Want lasting access?');
+    expect(container.textContent).toContain('Create or sign in to your family account');
+    expect(container.textContent).toContain('Use Google or any email address — no password to remember.');
 
     const emailInput = container.querySelector<HTMLInputElement>('input[name="email"]')!;
     const magicSubmitBtn = [...container.querySelectorAll<HTMLButtonElement>('button[type="submit"]')].find(
@@ -841,6 +842,9 @@ describe('Issue #133: Invite landing on Sign-In gate with subtle guest preview',
         options: { next: '/person/arthur-alder', inviteToken: 'inv_family_133' },
       },
     ]);
+    expect(container.textContent).toContain('Check your email for your sign-in link');
+    expect(container.textContent).toContain('We sent a one-time sign-in link to cousin.ann@example.test');
+    expect(container.textContent).not.toContain('is enrolled in this archive');
 
     unmount();
   });
@@ -974,7 +978,7 @@ describe('Issue #133: Invite landing on Sign-In gate with subtle guest preview',
     });
     expect(winRender.container.textContent).toContain('You’ve been invited to Alder Family Archive');
     expect(winRender.container.textContent).toContain('A relative shared the family tree with you.');
-    expect(winRender.container.textContent).toContain('Sign in for permanent access and editing.');
+    expect(winRender.container.textContent).toContain('Create or sign in to your family account');
     const winGuestBtn = [...winRender.container.querySelectorAll<HTMLButtonElement>('button')].find((b) =>
       b.textContent?.includes('Open shared page')
     );

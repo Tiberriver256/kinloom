@@ -608,7 +608,15 @@
   margin: 0;
   font-family: var(--font-ui);
   font-size: var(--text-sm);
-  font-weight: 400;
+  font-weight: 600;
+  line-height: 1.4;
+  color: var(--surface-header);
+}
+
+.private-archive-gate-signin-subcopy {
+  margin: -0.5rem 0 0;
+  font-family: var(--font-ui);
+  font-size: var(--text-xs);
   line-height: 1.45;
   color: var(--text-secondary);
 }

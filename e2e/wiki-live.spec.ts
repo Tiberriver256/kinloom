@@ -42,7 +42,7 @@ async function enrollEditorViaInviteAndMagicLink(page: Page, email: string): Pro
   await page.goto(`${wiki.baseUrl}/api/auth/invite/${wiki.inviteToken}`);
   const inviteNotice = page.getByRole('region', { name: 'Invite access notice' });
   await expect(inviteNotice).toBeVisible();
-  await inviteNotice.getByRole('button', { name: 'Sign in to edit' }).click();
+  await inviteNotice.getByRole('button', { name: 'Sign in for lasting access' }).click();
   const dialog = page.getByRole('dialog', { name: 'Sign in to family archive' });
   await expect(dialog).toBeVisible();
   await dialog.getByLabel('Email address').fill(email);
@@ -114,7 +114,7 @@ test('1. read-only invite shows viewer banner and magic-link sign-in auto-enroll
   await expect(page.getByRole('button', { name: 'Add Photo' })).toHaveCount(0);
 
   // One-click sign-in upgrade via magic link
-  await inviteBanner.getByRole('button', { name: 'Sign in to edit' }).click();
+  await inviteBanner.getByRole('button', { name: 'Sign in for lasting access' }).click();
   const dialog = page.getByRole('dialog', { name: 'Sign in to family archive' });
   await dialog.getByLabel('Email address').fill('cousin.clara@archive.example');
   await dialog.getByRole('button', { name: 'Send sign-in link' }).click();

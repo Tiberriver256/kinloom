@@ -189,6 +189,7 @@ export {
   RESERVED_SERVER_ROUTE_PREFIXES,
   validateAndCompilePluginRoutes,
 } from './http/router.js';
+export { buildMagicLinkConfirmationHtml } from './http/routes/authRoutes.js';
 export {
   computeOgBrandConfigHash,
   createDynamicOgRouteHandler,

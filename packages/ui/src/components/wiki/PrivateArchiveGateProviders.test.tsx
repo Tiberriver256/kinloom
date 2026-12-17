@@ -165,7 +165,7 @@ describe('PrivateArchiveGate and SignInModal provider capability gating', () => 
 
     try {
       expect(container.textContent).toContain('Open family archive');
-      expect(container.textContent).not.toContain('Have a family account?');
+      expect(container.textContent).not.toContain('Want lasting access?');
       expect(container.querySelector('input[type="email"]')).toBeNull();
     } finally {
       await unmount();

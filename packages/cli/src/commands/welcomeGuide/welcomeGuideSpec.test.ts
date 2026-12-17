@@ -2,20 +2,27 @@ import { describe, expect, it } from 'vitest';
 import {
   DEFAULT_WELCOME_GUIDE_VIEWPORT,
   DEMO_INVITE_ROUTE,
-  resolveWelcomeGuideRoute,
+  DEMO_MAGIC_LINK_VERIFY_ROUTE,
+  EXPECTED_WELCOME_GUIDE_PDF_PAGES,
+  FOCUSED_SIGN_IN_VIEWPORT,
+  resolveWelcomeGuideCopy,
+  SIDE_BY_SIDE_VIEWPORT,
   selectWelcomeGuideSteps,
   WELCOME_GUIDE_STEPS,
 } from './welcomeGuideSpec.js';
 
 describe('welcomeGuideSpec', () => {
-  it('defines 5 sequential steps with plain, minimizing-word-free copy and unique IDs', () => {
-    expect(WELCOME_GUIDE_STEPS).toHaveLength(5);
+  it('defines 4 sequential sign-up steps (5 screens) with plain, minimizing-word-free copy and unique IDs', () => {
+    expect(WELCOME_GUIDE_STEPS).toHaveLength(4);
+    expect(EXPECTED_WELCOME_GUIDE_PDF_PAGES).toBe(2);
+
     const stepIds = new Set<string>();
     const screenIds = new Set<string>();
     const minimizingWordRe = /\b(?:simply|easily|just|quick|quickly|obviously|trivial|trivially)\b/i;
 
     WELCOME_GUIDE_STEPS.forEach((step, idx) => {
       expect(step.stepNumber).toBe(idx + 1);
+      expect(step.badgeLabel.length).toBeGreaterThan(0);
       expect(stepIds.has(step.id)).toBe(false);
       stepIds.add(step.id);
       expect(minimizingWordRe.test(step.title)).toBe(false);
@@ -36,28 +43,24 @@ describe('welcomeGuideSpec', () => {
       }
     });
 
-    expect(WELCOME_GUIDE_STEPS[0]?.screens[0]?.route).toBe(DEMO_INVITE_ROUTE);
-    expect(DEFAULT_WELCOME_GUIDE_VIEWPORT).toEqual({ width: 1080, height: 720, deviceScaleFactor: 2 });
+    const allSteps = selectWelcomeGuideSteps();
+    expect(allSteps).toHaveLength(4);
+    expect(allSteps.reduce((acc, s) => acc + s.screens.length, 0)).toBe(5);
+    expect(allSteps[0]?.screens[0]?.route).toBe(DEMO_INVITE_ROUTE);
+    expect(allSteps[2]?.pageBreakBefore).toBe(true);
+    expect(allSteps[3]?.screens[1]?.route).toBe(DEMO_MAGIC_LINK_VERIFY_ROUTE);
+
+    expect(DEFAULT_WELCOME_GUIDE_VIEWPORT).toEqual({ width: 840, height: 620, deviceScaleFactor: 2 });
+    expect(FOCUSED_SIGN_IN_VIEWPORT).toEqual({ width: 840, height: 410, deviceScaleFactor: 2 });
+    expect(SIDE_BY_SIDE_VIEWPORT).toEqual({ width: 720, height: 560, deviceScaleFactor: 2 });
   });
 
-  it('encodes featured person slugs cleanly in route templates', () => {
-    expect(resolveWelcomeGuideRoute('/person/{featuredPersonSlug}', 'clara-alder')).toBe(
-      '/person/clara-alder'
+  it('interpolates archive titles cleanly in step copy templates', () => {
+    expect(resolveWelcomeGuideCopy('Open the email from {archiveTitle}.', 'Alder Archive')).toBe(
+      'Open the email from Alder Archive.'
     );
-    expect(resolveWelcomeGuideRoute('/person/{featuredPersonSlug}', 'clara alder/2')).toBe(
-      '/person/clara%20alder%2F2'
+    expect(resolveWelcomeGuideCopy('Open the email from {archiveTitle}.', '   ')).toBe(
+      'Open the email from your family archive.'
     );
-    expect(resolveWelcomeGuideRoute('/tree?surface=diagram', 'clara-alder')).toBe('/tree?surface=diagram');
-  });
-
-  it('filters out book screens when includeBooks is false and includes all 6 screens by default', () => {
-    const withBooks = selectWelcomeGuideSteps();
-    const totalWithBooks = withBooks.reduce((acc, s) => acc + s.screens.length, 0);
-    expect(totalWithBooks).toBe(6);
-
-    const withoutBooks = selectWelcomeGuideSteps({ includeBooks: false });
-    const totalWithoutBooks = withoutBooks.reduce((acc, s) => acc + s.screens.length, 0);
-    expect(totalWithoutBooks).toBe(5);
-    expect(withoutBooks[4]?.screens.map((s) => s.id)).toEqual(['step-5a-family-tree']);
   });
 });

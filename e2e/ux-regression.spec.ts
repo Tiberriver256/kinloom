@@ -466,7 +466,7 @@ test.describe('Wave 50B UX regression suite', () => {
       await page.goto(`${wiki.baseUrl}/api/auth/invite/${wiki.inviteToken}`);
       await page
         .getByRole('region', { name: 'Invite access notice' })
-        .getByRole('button', { name: 'Sign in to edit' })
+        .getByRole('button', { name: 'Sign in for lasting access' })
         .click();
       const signInDialog = page.getByRole('dialog', { name: 'Sign in to family archive' });
       await signInDialog.getByLabel('Email address').fill('wave50b.editor@archive.example');

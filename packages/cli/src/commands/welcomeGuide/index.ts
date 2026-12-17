@@ -9,9 +9,7 @@ export {
 } from './annotateScreenshot.js';
 export {
   type PreparedWelcomeArchive,
-  type PreparePublicWelcomeArchiveOptions,
   patchSpaIndexHtmlForLoopback,
-  pickFeaturedDeceasedPerson,
   preparePublicWelcomeArchive,
   type StartLoopbackServerOptions,
   startWelcomeGuideLoopbackServer,
@@ -31,7 +29,6 @@ export type {
   CapturedStepArtifact,
   PlannedCalloutGeometry,
   WelcomeGuideAction,
-  WelcomeGuideAuthState,
   WelcomeGuideCalloutSpec,
   WelcomeGuideLocatorRole,
   WelcomeGuideReport,
@@ -58,7 +55,11 @@ export {
 export {
   DEFAULT_WELCOME_GUIDE_VIEWPORT,
   DEMO_INVITE_ROUTE,
-  resolveWelcomeGuideRoute,
+  DEMO_MAGIC_LINK_VERIFY_ROUTE,
+  EXPECTED_WELCOME_GUIDE_PDF_PAGES,
+  FOCUSED_SIGN_IN_VIEWPORT,
+  resolveWelcomeGuideCopy,
+  SIDE_BY_SIDE_VIEWPORT,
   selectWelcomeGuideSteps,
   WELCOME_GUIDE_STEPS,
 } from './welcomeGuideSpec.js';

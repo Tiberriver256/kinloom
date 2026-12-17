@@ -155,6 +155,7 @@ const AuthSignInFlowInner: React.FC<AuthSignInFlowInnerProps> = ({
             sentTo={flow.sentTo}
             resendCount={flow.resendCount}
             sending={flow.sending}
+            hasActiveInvite={Boolean(inviteToken)}
             onResendMagicLink={() => {
               authActorRef.send({
                 type: 'RESEND_MAGIC_LINK',

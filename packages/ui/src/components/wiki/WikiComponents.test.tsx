@@ -499,9 +499,9 @@ describe('Wiki UI components and tree display polish helpers', () => {
       </MemoryRouter>
     );
     expect(inviteRender.container.textContent).toContain('Family invite (Holiday Reunion)');
-    expect(inviteRender.container.textContent).toContain('Sign in to edit');
+    expect(inviteRender.container.textContent).toContain('Sign in for lasting access');
     const signInBtn = [...inviteRender.container.querySelectorAll('button')].find((b) =>
-      b.textContent?.includes('Sign in to edit')
+      b.textContent?.includes('Sign in for lasting access')
     );
     await act(async () => {
       signInBtn?.click();

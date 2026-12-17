@@ -47,7 +47,6 @@ async function main() {
     siteUrl: 'https://archive.example.com',
     steward: 'Archive Steward',
     keepScreenshots: true,
-    includeBooks: true,
     check: true,
   });
 

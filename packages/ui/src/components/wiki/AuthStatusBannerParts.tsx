@@ -107,7 +107,7 @@ export const InviteViewerBanner: React.FC<InviteViewerBannerProps> = ({
               className={cx(wikiAuthStyles, 'wiki-auth-banner-link')}
               onClick={onOpenSignIn}
             >
-              Sign in to edit
+              Sign in for lasting access
             </button>
           </div>
           <button

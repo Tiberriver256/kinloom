@@ -123,7 +123,7 @@ function buildGenericMagicLinkPreviewHtml(siteTitle: string): string {
   return `<!doctype html><html lang="en"><head><meta charset="utf-8" /><title>Sign in to ${safeTitle} — Kinloom</title><meta name="robots" content="noindex, nofollow" /></head><body><p>Confirm your sign-in link to open ${safeTitle}.</p></body></html>`;
 }
 
-function buildMagicLinkConfirmationHtml(params: {
+export function buildMagicLinkConfirmationHtml(params: {
   readonly siteTitle: string;
   readonly rawToken: string;
   readonly nextPath: string;
@@ -200,7 +200,7 @@ function buildMagicLinkConfirmationHtml(params: {
     '<span class="kl-kicker">Private Family Archive</span>',
     '</div>',
     `<h1 id="signin-heading">Sign in to ${safeTitle}</h1>`,
-    '<p class="kl-body">Confirm your one-time sign-in link to open your family archive. This extra step protects your link from automated email scanners.</p>',
+    '<p class="kl-body">Select Continue below to finish signing in to your family archive. This confirmation step keeps automated email scanners from opening your one-time link.</p>',
     `<div class="kl-strip"><strong>One-time sign-in link</strong> &middot; Valid for ${ttlLabel}</div>`,
     '<form class="kl-form" method="POST" action="/api/auth/magic-link/verify">',
     `<input type="hidden" name="token" value="${safeToken}" />`,

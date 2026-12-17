@@ -77,27 +77,30 @@ function renderScreenFigure(screen: CapturedScreenArtifact, showCaption: boolean
 }
 
 function renderStepCard(step: CapturedStepArtifact): string {
-  const showCaptions = step.screens.length > 1;
-  const screensHtml = step.screens.map((screen) => renderScreenFigure(screen, showCaptions)).join('\n');
-  const multiClass = step.screens.length > 1 ? ' wg-step-multi' : '';
+  const isPair = step.screens.length > 1;
+  const screensHtml = step.screens.map((screen) => renderScreenFigure(screen, isPair)).join('\n');
+  const stepClasses = ['wg-step', isPair ? 'wg-step-pair' : '', step.pageBreakBefore ? 'wg-page-break' : '']
+    .filter(Boolean)
+    .join(' ');
+  const screensClass = isPair ? 'wg-screens wg-screens-pair' : 'wg-screens';
 
   return `
-    <section class="wg-step${multiClass}" id="step-${step.stepNumber}" aria-labelledby="step-title-${step.stepNumber}">
+    <section class="${stepClasses}" id="${escapeHtml(step.id)}" aria-labelledby="step-title-${step.stepNumber}">
       <header class="wg-step-header">
-        <span class="wg-step-pill">Step ${step.stepNumber}</span>
+        <span class="wg-step-pill">${escapeHtml(step.badgeLabel)}</span>
         <div class="wg-step-heading-block">
           <h2 class="wg-step-title" id="step-title-${step.stepNumber}">${escapeHtml(step.title)}</h2>
           <p class="wg-step-summary">${escapeHtml(step.summary)}</p>
         </div>
       </header>
-      <div class="wg-screens">${screensHtml}
+      <div class="${screensClass}">${screensHtml}
       </div>
     </section>`;
 }
 
 /**
- * Renders a 100% self-contained, offline-ready single-file HTML Family Welcome Guide
- * designed for crisp screen reading and clean multi-page US Letter PDF printing.
+ * Renders a 100% self-contained, offline-ready single-file HTML Account Sign-Up Guide
+ * formatted for crisp screen reading and a balanced 2-page US Letter PDF printout.
  */
 export function renderWelcomeGuideHtml(input: RenderWelcomeGuideInput): string {
   const safeTitle = input.archiveTitle.trim() || 'Family Archive';
@@ -110,22 +113,22 @@ export function renderWelcomeGuideHtml(input: RenderWelcomeGuideInput): string {
 
   const stepsHtml = input.steps.map(renderStepCard).join('\n');
   const urlRowHtml = safeDisplayUrl
-    ? `<p class="wg-site-pill">Archive address: <code>${escapeHtml(safeDisplayUrl)}</code></p>`
+    ? `<p class="wg-site-pill"><code>${escapeHtml(safeDisplayUrl)}</code></p>`
     : '';
   const stewardNoteHtml = safeSteward
-    ? `Ask <strong>${escapeHtml(safeSteward)}</strong> if you need a fresh invitation link or help opening your email.`
-    : 'Ask the family member who sent your invitation if you need a fresh link or help opening your email.';
+    ? `Ask <strong>${escapeHtml(safeSteward)}</strong> if you need a fresh invitation link, or check your spam or junk folder if the sign-in email does not arrive within a minute. You can save or print this 2-page guide to view offline.`
+    : 'Ask the family member who sent your invitation if you need a fresh invitation link, or check your spam or junk folder if the sign-in email does not arrive within a minute. You can save or print this 2-page guide to view offline.';
 
   return `<!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>${escapeHtml(safeTitle)} — Family Welcome Guide</title>
+  <title>${escapeHtml(safeTitle)} — Account Sign-Up Guide</title>
   <style>
     @page {
       size: letter;
-      margin: 0.36in 0.44in;
+      margin: 0.34in 0.42in;
     }
 
     :root {
@@ -150,25 +153,34 @@ export function renderWelcomeGuideHtml(input: RenderWelcomeGuideInput): string {
       color: var(--wg-ink);
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "DejaVu Sans", Helvetica, Arial, sans-serif;
       font-size: 14px;
-      line-height: 1.5;
+      line-height: 1.48;
       -webkit-font-smoothing: antialiased;
     }
 
     .wg-page {
       max-width: 820px;
       margin: 0 auto;
-      padding: 28px 22px 40px;
+      padding: 26px 22px 36px;
     }
 
     .wg-hero {
-      padding: 0 0 18px;
-      margin-bottom: 18px;
+      padding: 0 0 14px;
+      margin-bottom: 16px;
       border-bottom: 1px solid var(--wg-border);
+    }
+
+    .wg-hero-top {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px 12px;
+      margin-bottom: 6px;
     }
 
     .wg-kicker {
       display: inline-block;
-      margin: 0 0 8px;
+      margin: 0;
       padding: 3px 10px;
       border-radius: 999px;
       background: var(--wg-accent-soft);
@@ -179,10 +191,27 @@ export function renderWelcomeGuideHtml(input: RenderWelcomeGuideInput): string {
       text-transform: uppercase;
     }
 
+    .wg-site-pill {
+      margin: 0;
+      font-size: 12px;
+      color: var(--wg-muted);
+    }
+
+    .wg-site-pill code {
+      display: inline-block;
+      padding: 2px 9px;
+      border-radius: 999px;
+      background: #F1ECE2;
+      border: 1px solid var(--wg-border);
+      color: var(--wg-ink);
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "DejaVu Sans Mono", monospace;
+      font-size: 11.5px;
+    }
+
     .wg-title {
-      margin: 0 0 6px;
+      margin: 0 0 4px;
       font-family: Georgia, "Times New Roman", "DejaVu Serif", serif;
-      font-size: 26px;
+      font-size: 25px;
       line-height: 1.2;
       font-weight: 700;
       color: var(--wg-ink);
@@ -191,47 +220,26 @@ export function renderWelcomeGuideHtml(input: RenderWelcomeGuideInput): string {
     .wg-lead {
       margin: 0;
       color: var(--wg-muted);
-      font-size: 14.5px;
-      max-width: 64ch;
-    }
-
-    .wg-site-pill {
-      margin: 10px 0 0;
-      font-size: 12.5px;
-      color: var(--wg-muted);
-    }
-
-    .wg-site-pill code {
-      display: inline-block;
-      padding: 2px 8px;
-      border-radius: 6px;
-      background: #F1ECE2;
-      color: var(--wg-ink);
-      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "DejaVu Sans Mono", monospace;
-      font-size: 12px;
+      font-size: 14px;
+      max-width: none;
     }
 
     .wg-step {
       background: var(--wg-card);
       border: 1px solid var(--wg-border);
       border-radius: 14px;
-      padding: 16px 18px 18px;
-      margin-bottom: 16px;
+      padding: 15px 17px 16px;
+      margin-bottom: 14px;
       box-shadow: 0 2px 8px rgba(28, 27, 24, 0.04);
       break-inside: avoid;
       page-break-inside: avoid;
     }
 
-    .wg-step-multi {
-      break-inside: auto;
-      page-break-inside: auto;
-    }
-
     .wg-step-header {
       display: flex;
       align-items: flex-start;
-      gap: 12px;
-      margin-bottom: 12px;
+      gap: 11px;
+      margin-bottom: 11px;
       break-after: avoid;
       page-break-after: avoid;
     }
@@ -241,14 +249,15 @@ export function renderWelcomeGuideHtml(input: RenderWelcomeGuideInput): string {
       display: inline-flex;
       align-items: center;
       justify-content: center;
-      padding: 4px 11px;
+      padding: 4px 10px;
       border-radius: 999px;
       background: var(--wg-ink);
       color: #FFFFFF;
-      font-size: 11.5px;
+      font-size: 11px;
       font-weight: 700;
       letter-spacing: 0.03em;
       margin-top: 2px;
+      white-space: nowrap;
     }
 
     .wg-step-heading-block {
@@ -257,8 +266,8 @@ export function renderWelcomeGuideHtml(input: RenderWelcomeGuideInput): string {
     }
 
     .wg-step-title {
-      margin: 0 0 3px;
-      font-size: 17px;
+      margin: 0 0 2px;
+      font-size: 16.5px;
       line-height: 1.25;
       font-weight: 700;
       color: var(--wg-ink);
@@ -267,28 +276,42 @@ export function renderWelcomeGuideHtml(input: RenderWelcomeGuideInput): string {
     .wg-step-summary {
       margin: 0;
       color: var(--wg-muted);
-      font-size: 13.5px;
-      line-height: 1.45;
+      font-size: 13px;
+      line-height: 1.44;
     }
 
     .wg-screens {
       display: flex;
       flex-direction: column;
-      gap: 14px;
+      gap: 12px;
+    }
+
+    .wg-screens-pair {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 12px;
+      align-items: start;
+    }
+
+    @media (max-width: 640px) {
+      .wg-screens-pair {
+        grid-template-columns: 1fr;
+      }
     }
 
     .wg-figure {
       margin: 0;
+      min-width: 0;
       break-inside: avoid;
       page-break-inside: avoid;
     }
 
     .wg-screen-caption {
-      font-size: 12px;
+      font-size: 11.5px;
       font-weight: 700;
       color: var(--wg-muted);
       letter-spacing: 0.02em;
-      margin: 0 0 6px;
+      margin: 0 0 5px;
     }
 
     .wg-frame {
@@ -310,18 +333,22 @@ export function renderWelcomeGuideHtml(input: RenderWelcomeGuideInput): string {
 
     .wg-legend {
       list-style: none;
-      margin: 10px 0 0;
+      margin: 9px 0 0;
       padding: 0;
       display: grid;
       grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
-      gap: 8px 14px;
+      gap: 7px 12px;
+    }
+
+    .wg-screens-pair .wg-legend {
+      grid-template-columns: 1fr;
     }
 
     .wg-legend-item {
       display: flex;
       align-items: flex-start;
       gap: 8px;
-      padding: 7px 10px;
+      padding: 6px 9px;
       border-radius: 9px;
       background: #FAF8F4;
       border: 1px solid #ECE6DA;
@@ -332,12 +359,12 @@ export function renderWelcomeGuideHtml(input: RenderWelcomeGuideInput): string {
       display: inline-flex;
       align-items: center;
       justify-content: center;
-      width: 22px;
-      height: 22px;
+      width: 21px;
+      height: 21px;
       border-radius: 999px;
       background: var(--wg-accent);
       color: #FFFFFF;
-      font-size: 12px;
+      font-size: 11.5px;
       font-weight: 700;
       margin-top: 1px;
     }
@@ -350,20 +377,20 @@ export function renderWelcomeGuideHtml(input: RenderWelcomeGuideInput): string {
     }
 
     .wg-legend-label {
-      font-size: 12.5px;
+      font-size: 12px;
       line-height: 1.3;
       color: var(--wg-ink);
     }
 
     .wg-legend-detail {
-      font-size: 12px;
+      font-size: 11.5px;
       line-height: 1.35;
       color: var(--wg-muted);
     }
 
     .wg-footer {
-      margin-top: 16px;
-      padding: 14px 18px;
+      margin-top: 12px;
+      padding: 12px 16px;
       border-radius: 12px;
       background: #F4EFE6;
       border: 1px solid var(--wg-border);
@@ -372,20 +399,17 @@ export function renderWelcomeGuideHtml(input: RenderWelcomeGuideInput): string {
     }
 
     .wg-footer-title {
-      margin: 0 0 4px;
-      font-size: 14px;
+      margin: 0 0 3px;
+      font-size: 13px;
       font-weight: 700;
       color: var(--wg-ink);
     }
 
     .wg-footer p {
       margin: 0;
-      font-size: 12.5px;
+      font-size: 12px;
+      line-height: 1.44;
       color: var(--wg-muted);
-    }
-
-    .wg-footer p + p {
-      margin-top: 4px;
     }
 
     @media print {
@@ -400,17 +424,26 @@ export function renderWelcomeGuideHtml(input: RenderWelcomeGuideInput): string {
       }
 
       .wg-hero {
-        padding-bottom: 8px;
-        margin-bottom: 10px;
+        padding-bottom: 9px;
+        margin-bottom: 11px;
+      }
+
+      .wg-hero-top {
+        margin-bottom: 4px;
       }
 
       .wg-kicker {
-        margin-bottom: 4px;
-        font-size: 10px;
+        font-size: 9.5px;
+        padding: 2px 9px;
+      }
+
+      .wg-site-pill code {
+        font-size: 10.5px;
+        padding: 2px 8px;
       }
 
       .wg-title {
-        font-size: 19px;
+        font-size: 20px;
         margin-bottom: 3px;
       }
 
@@ -418,20 +451,26 @@ export function renderWelcomeGuideHtml(input: RenderWelcomeGuideInput): string {
         font-size: 12px;
       }
 
-      .wg-site-pill {
-        margin-top: 5px;
-        font-size: 11px;
-      }
-
       .wg-step {
         box-shadow: none;
-        padding: 10px 12px;
-        margin-bottom: 10px;
-        border-radius: 10px;
+        padding: 11px 13px 12px;
+        margin-bottom: 11px;
+        border-radius: 11px;
+      }
+
+      .wg-page-break {
+        break-before: page;
+        page-break-before: always;
       }
 
       .wg-step-header {
         margin-bottom: 8px;
+        gap: 9px;
+      }
+
+      .wg-step-pill {
+        font-size: 10px;
+        padding: 3px 9px;
       }
 
       .wg-step-title {
@@ -443,8 +482,14 @@ export function renderWelcomeGuideHtml(input: RenderWelcomeGuideInput): string {
         line-height: 1.38;
       }
 
-      .wg-screens {
+      .wg-screens-pair {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
         gap: 10px;
+      }
+
+      .wg-screen-caption {
+        font-size: 10.5px;
+        margin-bottom: 4px;
       }
 
       .wg-frame {
@@ -454,35 +499,51 @@ export function renderWelcomeGuideHtml(input: RenderWelcomeGuideInput): string {
       .wg-frame img {
         width: auto;
         max-width: 100%;
-        max-height: 2.65in;
+        max-height: 2.72in;
         height: auto;
       }
 
-      .wg-step-multi {
-        break-before: page;
-        page-break-before: always;
+      .wg-screens-pair .wg-frame img {
+        width: 100%;
+        max-height: 2.75in;
+        object-fit: contain;
       }
 
       .wg-legend {
-        margin-top: 6px;
-        gap: 5px 8px;
+        margin-top: 7px;
+        gap: 6px 9px;
       }
 
       .wg-legend-item {
-        padding: 4px 7px;
+        padding: 5px 8px;
+      }
+
+      .wg-badge {
+        width: 19px;
+        height: 19px;
+        font-size: 10.5px;
       }
 
       .wg-legend-label {
-        font-size: 11.5px;
-      }
-
-      .wg-legend-detail {
         font-size: 11px;
       }
 
+      .wg-legend-detail {
+        font-size: 10.5px;
+      }
+
       .wg-footer {
-        margin-top: 8px;
-        padding: 8px 12px;
+        margin-top: 10px;
+        padding: 9px 13px;
+      }
+
+      .wg-footer-title {
+        font-size: 11.5px;
+      }
+
+      .wg-footer p {
+        font-size: 11px;
+        line-height: 1.4;
       }
     }
   </style>
@@ -490,16 +551,17 @@ export function renderWelcomeGuideHtml(input: RenderWelcomeGuideInput): string {
 <body>
   <main class="wg-page">
     <header class="wg-hero">
-      <p class="wg-kicker">Family Welcome Guide</p>
+      <div class="wg-hero-top">
+        <p class="wg-kicker">Account Sign-Up Guide</p>
+        ${urlRowHtml}
+      </div>
       <h1 class="wg-title">${escapeHtml(safeTitle)}</h1>
-      <p class="wg-lead">Five short steps to open your family archive, sign in without a password, and explore family stories, trees, and books.</p>
-      ${urlRowHtml}
+      <p class="wg-lead">Create your lasting family account in under a minute — no password to invent or remember.</p>
     </header>
 ${stepsHtml}
     <footer class="wg-footer" aria-labelledby="wg-help-heading">
       <h2 class="wg-footer-title" id="wg-help-heading">Need help?</h2>
       <p>${stewardNoteHtml}</p>
-      <p>You can save, forward, or print this guide. Every screenshot is built in, so it opens offline with no internet connection needed.</p>
     </footer>
   </main>
 </body>

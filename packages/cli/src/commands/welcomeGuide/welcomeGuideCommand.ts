@@ -5,7 +5,6 @@ import { buildHeadlessEnv, resolveScreenshotChromiumPath } from '../ops/screensh
 import { annotateScreenshotBuffer, DEFAULT_ANNOTATION_ACCENT } from './annotateScreenshot.js';
 import {
   type PreparedWelcomeArchive,
-  type PreparePublicWelcomeArchiveOptions,
   preparePublicWelcomeArchive,
   startWelcomeGuideLoopbackServer,
   type WelcomeGuideLoopbackServer,
@@ -23,7 +22,11 @@ import type {
   WelcomeGuideStepSpec,
   WelcomeGuideTargetLocator,
 } from './types.js';
-import { resolveWelcomeGuideRoute, selectWelcomeGuideSteps } from './welcomeGuideSpec.js';
+import {
+  EXPECTED_WELCOME_GUIDE_PDF_PAGES,
+  resolveWelcomeGuideCopy,
+  selectWelcomeGuideSteps,
+} from './welcomeGuideSpec.js';
 
 export interface WelcomeGuideLocatorHandle {
   waitFor(options?: { readonly state?: 'visible' | 'attached'; readonly timeout?: number }): Promise<void>;
@@ -148,7 +151,7 @@ export async function defaultWelcomeGuideBrowserFactory(
     }
   }
   throw new Error(
-    'Generating the Family Welcome Guide requires optional `playwright-core`, `playwright`, or `@playwright/test` with Chromium installed.'
+    'Generating the Account Sign-Up Guide requires optional `playwright-core`, `playwright`, or `@playwright/test` with Chromium installed.'
   );
 }
 
@@ -219,8 +222,6 @@ async function captureAndAnnotateScreen(params: {
   readonly consoleErrors: string[];
 }): Promise<CapturedScreenArtifact> {
   const { browser, server, screen, outDir, keepScreenshots, timeoutMs, consoleErrors } = params;
-  const resolvedRoute = resolveWelcomeGuideRoute(screen.route, server.archive.featuredPerson.slug);
-  server.setAuthState(screen.authState);
 
   const context = await browser.newContext({
     viewport: { width: screen.viewport.width, height: screen.viewport.height },
@@ -252,7 +253,7 @@ async function captureAndAnnotateScreen(params: {
       consoleErrors.push(`[${screen.id}] pageerror: ${err.message}`);
     });
 
-    await page.goto(`${server.origin}${resolvedRoute}`, {
+    await page.goto(`${server.origin}${screen.route}`, {
       waitUntil: 'domcontentloaded',
       timeout: timeoutMs,
     });
@@ -280,7 +281,7 @@ async function captureAndAnnotateScreen(params: {
         throw new Error(`Could not measure bounding box for callout ${callout.number} ("${callout.label}").`);
       }
       measuredTargets.push({
-        number: measuredTargets.length + 1,
+        number: callout.number,
         label: callout.label,
         detail: callout.detail,
         box,
@@ -306,8 +307,7 @@ async function captureAndAnnotateScreen(params: {
     return {
       id: screen.id,
       caption: screen.caption,
-      route: resolvedRoute,
-      authState: screen.authState,
+      route: screen.route,
       imageDataUri: `data:image/png;base64,${annotated.pngBuffer.toString('base64')}`,
       imageMimeType: 'image/png',
       imageWidth: annotated.width,
@@ -330,18 +330,15 @@ export interface WelcomeGuideCommandOptions {
   readonly repoDir: string;
   readonly distDir?: string | undefined;
   readonly outDir: string;
-  readonly personSlug?: string | undefined;
   readonly siteUrl?: string | undefined;
   readonly steward?: string | undefined;
   readonly keepScreenshots?: boolean | undefined;
-  readonly includeBooks?: boolean | undefined;
   readonly check?: boolean | undefined;
+  readonly expectedPdfPages?: number | undefined;
   readonly timeoutMs?: number | undefined;
   readonly steps?: readonly WelcomeGuideStepSpec[] | undefined;
   readonly browserFactory?: WelcomeGuideBrowserFactory | undefined;
-  readonly prepareArchive?:
-    | ((repoDir: string, options?: PreparePublicWelcomeArchiveOptions) => PreparedWelcomeArchive)
-    | undefined;
+  readonly prepareArchive?: ((repoDir: string) => PreparedWelcomeArchive) | undefined;
 }
 
 export interface WelcomeGuideCommandResult {
@@ -352,9 +349,8 @@ export interface WelcomeGuideCommandResult {
 
 export function formatWelcomeGuideSummary(report: WelcomeGuideReport): string {
   const lines = [
-    `Family Welcome Guide: ${report.ok ? 'PASS' : 'FAIL'}`,
+    `Family Account Sign-Up Guide: ${report.ok ? 'PASS' : 'FAIL'}`,
     `  Archive: ${report.archiveTitle}`,
-    `  Featured deceased example: ${report.featuredPersonName} (/person/${report.featuredPersonSlug})`,
     `  Steps verified: ${report.stepsVerified}/${report.stepsTotal} (${report.screensVerified} annotated screenshots)`,
     `  Console errors: ${report.consoleErrors.length}`,
     `  Living-person leaks: ${report.livingLeaks.length}`,
@@ -398,10 +394,11 @@ function resolveDefaultDistDir(repoDir: string): string {
 }
 
 /**
- * Runs the self-verifying Family Welcome Guide generator end-to-end:
- * compiles local data strictly in public (deceased-only) mode, captures and annotates
- * live screenshots via headless Chromium, builds a 100% offline HTML file and printable PDF,
- * and fails closed on any UI drift, console error, or living-person leak.
+ * Runs the self-verifying 2-page Account Sign-Up Guide generator end-to-end:
+ * loads local config and living-person leak blocklist, captures and annotates
+ * live sign-up screenshots via headless Chromium, builds a 100% offline HTML file
+ * and 2-page printable Letter PDF, and fails closed on any UI drift, console error,
+ * living-person leak, or page-count mismatch.
  */
 export async function runWelcomeGuideCommand(
   options: WelcomeGuideCommandOptions
@@ -411,11 +408,12 @@ export async function runWelcomeGuideCommand(
   const outDir = path.resolve(options.outDir);
   const timeoutMs = options.timeoutMs ?? 15_000;
   const keepScreenshots = Boolean(options.keepScreenshots);
-  const steps = options.steps ?? selectWelcomeGuideSteps({ includeBooks: options.includeBooks });
+  const steps = options.steps ?? selectWelcomeGuideSteps();
+  const expectedPdfPages =
+    options.expectedPdfPages ?? (options.steps ? undefined : EXPECTED_WELCOME_GUIDE_PDF_PAGES);
 
-  const archive = (options.prepareArchive ?? preparePublicWelcomeArchive)(repoDir, {
-    personSlug: options.personSlug,
-  });
+  const archive = (options.prepareArchive ?? preparePublicWelcomeArchive)(repoDir);
+  const archiveTitle = archive.siteConfig.site.title;
   const siteUrl = options.siteUrl?.trim() || archive.siteConfig.site.canonicalUrl || null;
   const steward = options.steward?.trim() || null;
 
@@ -424,7 +422,6 @@ export async function runWelcomeGuideCommand(
   const server = await startWelcomeGuideLoopbackServer({
     distDir,
     archive,
-    initialAuthState: 'invite-gate',
   });
   const launchBrowser = options.browserFactory ?? (() => defaultWelcomeGuideBrowserFactory());
   let browser: WelcomeGuideBrowserHandle | undefined;
@@ -471,9 +468,11 @@ export async function runWelcomeGuideCommand(
       if (stepOk && capturedScreens.length > 0) {
         capturedSteps.push({
           stepNumber: step.stepNumber,
+          badgeLabel: step.badgeLabel,
           id: step.id,
           title: step.title,
-          summary: step.summary,
+          summary: resolveWelcomeGuideCopy(step.summary, archiveTitle),
+          ...(step.pageBreakBefore ? { pageBreakBefore: true } : {}),
           screens: capturedScreens,
         });
       }
@@ -481,7 +480,7 @@ export async function runWelcomeGuideCommand(
 
     if (capturedSteps.length > 0) {
       const html = renderWelcomeGuideHtml({
-        archiveTitle: archive.siteConfig.site.title,
+        archiveTitle,
         familyName: archive.siteConfig.site.familyName,
         siteUrl,
         steward,
@@ -532,6 +531,14 @@ export async function runWelcomeGuideCommand(
           } else {
             pdfPath = path.join(outDir, 'family-welcome-guide.pdf');
             await writeFile(pdfPath, pdfBuffer);
+            if (expectedPdfPages !== undefined && pdfPages !== expectedPdfPages) {
+              failedSteps.push({
+                stepNumber: 0,
+                stepId: 'pdf-output',
+                screenId: 'family-welcome-guide.pdf',
+                reason: `Expected ${expectedPdfPages} PDF pages, generated ${pdfPages}.`,
+              });
+            }
           }
         } finally {
           await pdfPage.close().catch(ignoreCloseError);
@@ -556,9 +563,7 @@ export async function runWelcomeGuideCommand(
   const reportPath = path.join(outDir, 'welcome-guide-report.json');
   const report: WelcomeGuideReport = {
     ok,
-    archiveTitle: archive.siteConfig.site.title,
-    featuredPersonSlug: archive.featuredPerson.slug,
-    featuredPersonName: archive.featuredPerson.full_name,
+    archiveTitle,
     siteUrl,
     steward,
     stepsTotal: steps.length,

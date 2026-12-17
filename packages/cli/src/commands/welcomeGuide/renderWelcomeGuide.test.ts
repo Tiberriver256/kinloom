@@ -9,24 +9,24 @@ function makeSampleSteps(): readonly CapturedStepArtifact[] {
   return [
     {
       stepNumber: 1,
-      id: 'open-link',
-      title: 'Open Your Family Link',
-      summary: 'Open the link sent to you and select the top button.',
+      badgeLabel: 'Start',
+      id: 'step-1-open-invite',
+      title: 'Open Your Family Invitation Link',
+      summary: 'Open the family invitation link sent to you.',
       screens: [
         {
-          id: 'step-1-invite',
-          caption: 'Invitation page',
+          id: 'step-1-open-invite',
+          caption: 'Your family invitation page',
           route: '/invite/demo-family-pass',
-          authState: 'invite-gate',
           imageDataUri: TINY_PNG_DATA_URI,
           imageMimeType: 'image/png',
-          imageWidth: 1080,
-          imageHeight: 720,
+          imageWidth: 1680,
+          imageHeight: 1240,
           callouts: [
             {
               number: 1,
-              label: 'Open family archive',
-              detail: 'Read immediately as a guest.',
+              label: 'Create or sign in to your family account',
+              detail: 'Use Google or any email address.',
               box: { x: 100, y: 100, width: 200, height: 40 },
             },
           ],
@@ -34,44 +34,44 @@ function makeSampleSteps(): readonly CapturedStepArtifact[] {
       ],
     },
     {
-      stepNumber: 5,
-      id: 'tree-and-book',
-      title: 'Explore the Tree & Book',
-      summary: 'Use Tree and Books to explore together.',
+      stepNumber: 4,
+      badgeLabel: 'Option B · Step 2',
+      id: 'step-4-email-confirm',
+      title: 'Check Your Inbox & Select Continue',
+      summary: 'Open the email and select Continue.',
+      pageBreakBefore: true,
       screens: [
         {
-          id: 'step-5a-tree',
-          caption: 'Family Tree',
-          route: '/tree?surface=diagram',
-          authState: 'authenticated',
+          id: 'step-4a-email-sent',
+          caption: '1. Sign-in link sent',
+          route: '/invite/demo-family-pass',
           imageDataUri: TINY_PNG_DATA_URI,
           imageMimeType: 'image/png',
-          imageWidth: 1080,
-          imageHeight: 720,
+          imageWidth: 1360,
+          imageHeight: 940,
           callouts: [
             {
               number: 1,
-              label: 'Tree',
-              detail: 'Explore generations.',
-              box: { x: 200, y: 20, width: 50, height: 28 },
+              label: 'Check your email',
+              detail: 'Open your inbox and select the link inside.',
+              box: { x: 160, y: 200, width: 280, height: 90 },
             },
           ],
         },
         {
-          id: 'step-5b-books',
-          caption: 'Family Book',
-          route: '/books',
-          authState: 'authenticated',
+          id: 'step-4b-email-confirm',
+          caption: '2. Confirmation page',
+          route: '/api/auth/magic-link/verify?token=demo-token',
           imageDataUri: TINY_PNG_DATA_URI,
           imageMimeType: 'image/png',
-          imageWidth: 1080,
-          imageHeight: 820,
+          imageWidth: 1360,
+          imageHeight: 940,
           callouts: [
             {
-              number: 1,
-              label: 'Read in browser',
-              detail: 'Open the book reader.',
-              box: { x: 220, y: 500, width: 140, height: 38 },
+              number: 2,
+              label: 'Continue to archive',
+              detail: 'Select Continue to finish signing in.',
+              box: { x: 180, y: 310, width: 260, height: 44 },
             },
           ],
         },
@@ -81,7 +81,7 @@ function makeSampleSteps(): readonly CapturedStepArtifact[] {
 }
 
 describe('renderWelcomeGuide', () => {
-  it('renders a 100% offline HTML document with escaped entities, site URL, steward, and legend items', () => {
+  it('renders a 100% offline 2-page Account Sign-Up Guide with escaped entities, site URL, steward, and side-by-side screens', () => {
     const html = renderWelcomeGuideHtml({
       archiveTitle: 'Alder & Stone <Archive>',
       siteUrl: 'https://archive.example.com/',
@@ -90,13 +90,15 @@ describe('renderWelcomeGuide', () => {
       steps: makeSampleSteps(),
     });
 
+    expect(html).toContain('Account Sign-Up Guide');
     expect(html).toContain('Alder &amp; Stone &lt;Archive&gt;');
     expect(html).toContain('https://archive.example.com');
     expect(html).toContain('Ask <strong>Alex Garcia</strong>');
     expect(html).toContain('--wg-accent: #7A4612;');
-    expect(html).toContain('wg-step-multi');
-    expect(html).toContain('Family Tree');
-    expect(html).toContain('Family Book');
+    expect(html).toContain('wg-page-break');
+    expect(html).toContain('wg-screens-pair');
+    expect(html).toContain('1. Sign-in link sent');
+    expect(html).toContain('2. Confirmation page');
 
     const check = validateOfflineAndPrivacySafety(html, ['Sidney Jones', 'Zhang Wei']);
     expect(check).toEqual({ ok: true, violations: [], livingLeaks: [] });
@@ -111,8 +113,8 @@ describe('renderWelcomeGuide', () => {
       steps: makeSampleSteps(),
     });
 
-    expect(html).toContain('<title>Family Archive — Family Welcome Guide</title>');
-    expect(html).not.toContain('Archive address:');
+    expect(html).toContain('<title>Family Archive — Account Sign-Up Guide</title>');
+    expect(html).not.toContain('<p class="wg-site-pill">');
     expect(html).not.toContain('javascript:');
     expect(html).toContain('Ask the family member who sent your invitation');
     expect(html).toContain('--wg-accent: #C93B2B;');
@@ -122,7 +124,7 @@ describe('renderWelcomeGuide', () => {
       siteUrl: 'not a valid url',
       steps: makeSampleSteps(),
     });
-    expect(malformedUrlHtml).not.toContain('Archive address:');
+    expect(malformedUrlHtml).not.toContain('<p class="wg-site-pill">');
   });
 
   it('rejects scripts, external assets, missing/non-data-URI images, and living-person name leaks', () => {

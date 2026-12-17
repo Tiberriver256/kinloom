@@ -97,13 +97,16 @@ const PrivateArchiveGateBody: React.FC<PrivateArchiveGateBodyProps> = ({
         {hasAnySignInProvider ? (
           <>
             <div className={cx(wikiAuthStyles, 'private-archive-gate-signin-divider')} role="separator">
-              <span>Have a family account?</span>
+              <span>Want lasting access?</span>
             </div>
 
             <div className={cx(wikiAuthStyles, 'private-archive-gate-signin-secondary')}>
               <h2 className={cx(wikiAuthStyles, 'private-archive-gate-signin-heading')}>
-                Sign in for permanent access and editing.
+                Create or sign in to your family account
               </h2>
+              <p className={cx(wikiAuthStyles, 'private-archive-gate-signin-subcopy')}>
+                Use Google or any email address — no password to remember.
+              </p>
               <AuthSignInFlow
                 initialUrlError={urlError}
                 inviteToken={resolvedInviteToken}

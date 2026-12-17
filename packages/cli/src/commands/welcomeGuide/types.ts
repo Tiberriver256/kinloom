@@ -1,5 +1,3 @@
-export type WelcomeGuideAuthState = 'invite-gate' | 'authenticated';
-
 export type CalloutQuadrant =
   | 'top'
   | 'bottom'
@@ -64,19 +62,19 @@ export interface WelcomeGuideScreenSpec {
   readonly id: string;
   readonly caption: string;
   readonly route: string;
-  readonly authState: WelcomeGuideAuthState;
   readonly viewport: WelcomeGuideViewport;
   readonly waitFor: WelcomeGuideTargetLocator;
   readonly actions?: readonly WelcomeGuideAction[] | undefined;
   readonly callouts: readonly WelcomeGuideCalloutSpec[];
-  readonly requiresBookPlugin?: boolean | undefined;
 }
 
 export interface WelcomeGuideStepSpec {
   readonly stepNumber: number;
+  readonly badgeLabel: string;
   readonly id: string;
   readonly title: string;
   readonly summary: string;
+  readonly pageBreakBefore?: boolean | undefined;
   readonly screens: readonly WelcomeGuideScreenSpec[];
 }
 
@@ -111,7 +109,6 @@ export interface CapturedScreenArtifact {
   readonly id: string;
   readonly caption: string;
   readonly route: string;
-  readonly authState: WelcomeGuideAuthState;
   readonly imageDataUri: string;
   readonly imageMimeType: 'image/png';
   readonly imageWidth: number;
@@ -127,9 +124,11 @@ export interface CapturedScreenArtifact {
 
 export interface CapturedStepArtifact {
   readonly stepNumber: number;
+  readonly badgeLabel: string;
   readonly id: string;
   readonly title: string;
   readonly summary: string;
+  readonly pageBreakBefore?: boolean | undefined;
   readonly screens: readonly CapturedScreenArtifact[];
 }
 
@@ -143,8 +142,6 @@ export interface WelcomeGuideStepFailure {
 export interface WelcomeGuideReport {
   readonly ok: boolean;
   readonly archiveTitle: string;
-  readonly featuredPersonSlug: string;
-  readonly featuredPersonName: string;
   readonly siteUrl: string | null;
   readonly steward: string | null;
   readonly stepsTotal: number;
