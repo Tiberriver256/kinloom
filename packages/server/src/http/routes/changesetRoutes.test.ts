@@ -55,7 +55,7 @@ async function setupServerWithAdmin(startIso = '2026-12-01T12:00:00.000Z') {
 }
 
 describe('Structured changeset HTTP routes (P1.3)', () => {
-  it('enforces strict v1 changeset validation, legacy deprecation grace window, and 409 DUPLICATE_BATCH_ID on POST /api/batches', async () => {
+  it('enforces strict changeset validation and 409 DUPLICATE_BATCH_ID on POST /api/batches', async () => {
     const { server, adminCookie } = await setupServerWithAdmin();
     const baseHeaders = {
       cookie: adminCookie,
@@ -183,7 +183,7 @@ describe('Structured changeset HTTP routes (P1.3)', () => {
     expect(dupRes.status).toBe(409);
     expect(((await dupRes.json()) as { error: { code: string } }).error.code).toBe('DUPLICATE_BATCH_ID');
 
-    // 6. Legacy <=0.115.x client (no v1 header, no change_kind, untyped summary) -> 201 + deprecation header + inferred change_kind
+    // 6. Legacy <=0.115.x client (no v1 header, no change_kind, untyped summary) -> 400 VALIDATION_ERROR with remediation hint
     const legacyRes = await server.fetch(
       new Request(`${ORIGIN}/api/batches`, {
         method: 'POST',
@@ -197,17 +197,11 @@ describe('Structured changeset HTTP routes (P1.3)', () => {
         }),
       })
     );
-    expect(legacyRes.status).toBe(201);
-    expect(legacyRes.headers.get('x-kinloom-deprecation')).toBe('change_kind required in v0.117.0');
-    const legacyJson = (await legacyRes.json()) as {
-      batch_id: string;
-      change_kind: string;
-      title: string;
-      include_in_digest: boolean;
-    };
-    expect(legacyJson.change_kind).toBe('addition');
-    expect(legacyJson.title).toBe('Imported Clara Alder from family bible');
-    expect(legacyJson.include_in_digest).toBe(true);
+    expect(legacyRes.status).toBe(400);
+    expect(legacyRes.headers.get('x-kinloom-deprecation')).toBeNull();
+    const legacyJson = (await legacyRes.json()) as { error: { code: string; message: string } };
+    expect(legacyJson.error.code).toBe('VALIDATION_ERROR');
+    expect(legacyJson.error.message).toMatch(/addition|story|research|fix|chore/i);
 
     // 7. V1 client sending change_kind + title without summary -> 201, no deprecation header
     const noSummaryV1 = await server.fetch(
@@ -367,7 +361,7 @@ describe('Structured changeset HTTP routes (P1.3)', () => {
     expect(restored.revision.include_in_digest).toBe(false);
   });
 
-  it('enforces changeset grace window and returns change_kind/title/include_in_digest on POST /api/media/upload', async () => {
+  it('enforces strict changeset validation and returns change_kind/title/include_in_digest on POST /api/media/upload', async () => {
     const { server, adminCookie } = await setupServerWithAdmin();
     const makeForm = (fields: Record<string, string>) => {
       const fd = new FormData();
@@ -426,7 +420,7 @@ describe('Structured changeset HTTP routes (P1.3)', () => {
     expect(v1OkJson.revision.change_kind).toBe('addition');
     expect(v1OkJson.revision.include_in_digest).toBe(false);
 
-    // 3. Legacy <=0.115.x client succeeds with inferred addition + deprecation header
+    // 3. Legacy <=0.115.x client (no v1 header, untyped summary) -> 400 VALIDATION_ERROR without deprecation header
     const legacyUpload = await server.fetch(
       new Request(`${ORIGIN}/api/media/upload`, {
         method: 'POST',
@@ -437,19 +431,11 @@ describe('Structured changeset HTTP routes (P1.3)', () => {
         body: makeForm({ summary: 'Legacy photo upload from desktop' }),
       })
     );
-    expect(legacyUpload.status).toBe(201);
-    expect(legacyUpload.headers.get('x-kinloom-deprecation')).toBe('change_kind required in v0.117.0');
-    const legacyJson = (await legacyUpload.json()) as {
-      change_kind: string;
-      title: string;
-      include_in_digest: boolean;
-      revision: RevisionRecord;
-    };
-    expect(legacyJson.change_kind).toBe('addition');
-    expect(legacyJson.title).toBe('Legacy photo upload from desktop');
-    expect(legacyJson.include_in_digest).toBe(true);
-    expect(legacyJson.revision.change_kind).toBe('addition');
-    expect(legacyJson.revision.include_in_digest).toBe(true);
+    expect(legacyUpload.status).toBe(400);
+    expect(legacyUpload.headers.get('x-kinloom-deprecation')).toBeNull();
+    const legacyJson = (await legacyUpload.json()) as { error: { code: string; message: string } };
+    expect(legacyJson.error.code).toBe('VALIDATION_ERROR');
+    expect(legacyJson.error.message).toMatch(/addition|story|research|fix|chore/i);
   });
 
   it('batch-fetches revision_batches without N+1 and filters by change_kind/kind/from/to on GET /api/revisions', async () => {

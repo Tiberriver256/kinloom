@@ -112,7 +112,9 @@ async function uploadMediaViaApi(params: {
   const form = new FormData();
   form.set('file', new Blob([new Uint8Array(params.bytes)], { type: 'image/png' }), 'portrait.png');
   form.set('metadata', JSON.stringify(params.metadata));
-  form.set('summary', params.summary);
+  form.set('change_kind', 'addition');
+  form.set('title', params.summary);
+  form.set('summary', `addition: ${params.summary}`);
   const res = await params.server.fetch(
     new Request(`${ORIGIN}/api/media/upload`, {
       method: 'POST',

@@ -87,7 +87,7 @@ async function seedResearchBatch(page: Page, wiki: LiveWikiTestHarness, batchId:
     data: {
       batch_id: batchId,
       author_name: 'Demo Research Agent',
-      summary: 'Seeded census enrichment for Wave 53B diff and confirmation tests',
+      summary: 'research: Seeded census enrichment for Wave 53B diff and confirmation tests',
       has_primary_source: true,
       patches: [
         {

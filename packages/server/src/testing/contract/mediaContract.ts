@@ -43,11 +43,17 @@ export function registerMediaContractTests(withHarness: WithContractHarness): vo
             duration_seconds: 42,
           })
         );
-        form.append('summary', 'Upload video story clip');
+        form.append('change_kind', 'addition');
+        form.append('title', 'Upload video story clip');
+        form.append('summary', 'addition: Upload video story clip');
         const res = await server.fetch(
           new Request(`${CONTRACT_TEST_ORIGIN}/api/media/upload`, {
             method: 'POST',
-            headers: { origin: CONTRACT_TEST_ORIGIN, cookie },
+            headers: {
+              origin: CONTRACT_TEST_ORIGIN,
+              cookie,
+              'X-Kinloom-Changeset-Version': '1',
+            },
             body: form,
           })
         );

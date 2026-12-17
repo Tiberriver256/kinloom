@@ -563,6 +563,9 @@ export class HttpWikiDataSource implements ArchiveDataSource {
     const res = await this.fetchImpl(this.apiUrl('/api/media/upload'), {
       method: 'POST',
       credentials: 'same-origin',
+      headers: {
+        'X-Kinloom-Changeset-Version': '1',
+      },
       body: formData,
       ...(options?.signal ? { signal: options.signal } : {}),
     });

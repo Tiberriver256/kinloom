@@ -1455,7 +1455,7 @@ describe('wikiWriteService, batchCompiler, batchRevertCompiler, and commitPipeli
       submission: {
         batch_id: 'bat_media_1',
         author_type: 'human',
-        summary: 'Seed event and media batch',
+        summary: 'addition: Seed event and media batch',
         has_primary_source: true,
         patches: [
           {
@@ -1496,7 +1496,7 @@ describe('wikiWriteService, batchCompiler, batchRevertCompiler, and commitPipeli
       submission: {
         batch_id: 'bat_media_2',
         author_type: 'human',
-        summary: 'Update media without event_id and delete/restore',
+        summary: 'fix: Update media without event_id and delete/restore',
         has_primary_source: true,
         patches: [
           {
@@ -1570,7 +1570,7 @@ describe('wikiWriteService, batchCompiler, batchRevertCompiler, and commitPipeli
       submission: {
         batch_id: 'bat_del_pe',
         author_type: 'human',
-        summary: 'Delete person and event',
+        summary: 'chore: Delete person and event',
         has_primary_source: true,
         patches: [
           {
@@ -1594,7 +1594,7 @@ describe('wikiWriteService, batchCompiler, batchRevertCompiler, and commitPipeli
         submission: {
           batch_id: 'bat_err_upd_del',
           author_type: 'human',
-          summary: 'Update soft deleted fails',
+          summary: 'fix: Update soft deleted fails',
           has_primary_source: true,
           patches: [
             {
@@ -1615,7 +1615,7 @@ describe('wikiWriteService, batchCompiler, batchRevertCompiler, and commitPipeli
         submission: {
           batch_id: 'bat_err_del_del',
           author_type: 'human',
-          summary: 'Delete soft deleted fails',
+          summary: 'chore: Delete soft deleted fails',
           has_primary_source: true,
           patches: [{ action: 'delete', entity_type: 'person', entity_id: p2.id }],
         },
@@ -1636,7 +1636,7 @@ describe('wikiWriteService, batchCompiler, batchRevertCompiler, and commitPipeli
         {
           batch_id: 'bat_stale_parent',
           author_type: 'human',
-          summary: 'Stale parent in batch',
+          summary: 'fix: Stale parent in batch',
           has_primary_source: true,
           patches: [
             {

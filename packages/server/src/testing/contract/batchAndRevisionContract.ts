@@ -138,7 +138,9 @@ export function registerBatchAndRevisionContractTests(withHarness: WithContractH
           },
           body: JSON.stringify({
             batch_id: 'batch_census_1900',
-            summary: 'Import 1900 census findings',
+            change_kind: 'research',
+            title: 'Import 1900 census findings',
+            summary: 'research: Import 1900 census findings',
             has_primary_source: true,
             patches: [
               {
@@ -277,7 +279,7 @@ export function registerBatchAndRevisionContractTests(withHarness: WithContractH
           },
           body: JSON.stringify({
             batch_id: 'batch_bulk_125',
-            summary: 'Seed 125 synthetic entities',
+            summary: 'addition: Seed 125 synthetic entities',
             has_primary_source: true,
             patches,
           }),
@@ -335,7 +337,7 @@ export function registerBatchAndRevisionContractTests(withHarness: WithContractH
           },
           body: JSON.stringify({
             batch_id: 'batch_living_seed',
-            summary: 'Seed living person and event',
+            summary: 'addition: Seed living person and event',
             has_primary_source: false,
             patches: [
               { action: 'create', entity_type: 'person', entity_id: living.id, data: living },
@@ -357,7 +359,7 @@ export function registerBatchAndRevisionContractTests(withHarness: WithContractH
           },
           body: JSON.stringify({
             batch_id: 'batch_living_media_reject',
-            summary: 'Attempt media linked to living event',
+            summary: 'addition: Attempt media linked to living event',
             has_primary_source: false,
             patches: [
               {
@@ -391,7 +393,7 @@ export function registerBatchAndRevisionContractTests(withHarness: WithContractH
           },
           body: JSON.stringify({
             batch_id: 'batch_stale_conflict',
-            summary: 'Attempt stale batch update',
+            summary: 'fix: Attempt stale batch update',
             has_primary_source: true,
             patches: [
               {
@@ -444,7 +446,7 @@ export function registerBatchAndRevisionContractTests(withHarness: WithContractH
           },
           body: JSON.stringify({
             batch_id: 'batch_review_target',
-            summary: 'Submit batch awaiting steward review',
+            summary: 'addition: Submit batch awaiting steward review',
             has_primary_source: true,
             patches: [
               {
@@ -682,7 +684,7 @@ export function registerBatchAndRevisionContractTests(withHarness: WithContractH
           },
           body: JSON.stringify({
             batch_id: 'batch_slug_lookup_seed',
-            summary: 'Seed entities for getEntitiesBySlugsBatch contract test',
+            summary: 'addition: Seed entities for getEntitiesBySlugsBatch contract test',
             has_primary_source: true,
             patches: [
               { action: 'create', entity_type: 'person', entity_id: personBySlug.id, data: personBySlug },
@@ -774,7 +776,7 @@ export function registerBatchAndRevisionContractTests(withHarness: WithContractH
           },
           body: JSON.stringify({
             batch_id: 'batch_slug_conflict_precedence',
-            summary: 'Seed slug-vs-id conflict parity rows',
+            summary: 'addition: Seed slug-vs-id conflict parity rows',
             has_primary_source: true,
             patches: [
               {

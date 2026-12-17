@@ -302,7 +302,7 @@ export function registerAuthAndTokenContractTests(withHarness: WithContractHarne
           },
           body: JSON.stringify({
             batch_id: 'batch_agent_01',
-            summary: 'Agent cited insertion',
+            summary: 'addition: Agent cited insertion',
             has_primary_source: true,
             patches: [{ action: 'create', entity_type: 'person', entity_id: person.id, data: person }],
           }),
@@ -352,7 +352,7 @@ export function registerAuthAndTokenContractTests(withHarness: WithContractHarne
           },
           body: JSON.stringify({
             batch_id: 'batch_forbidden',
-            summary: 'Backup token must not write',
+            summary: 'addition: Backup token must not write',
             has_primary_source: true,
             patches: [{ action: 'create', entity_type: 'person', entity_id: 'per_nope', data: person }],
           }),

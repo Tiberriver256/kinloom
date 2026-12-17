@@ -13,7 +13,6 @@ import {
   type EntityReadStore,
   type EntityType,
   entityLookupCompositeKey,
-  inferLegacyBatchChangeKind,
   isChangeKind,
   type KinloomSiteConfig,
   type RevisionBatchInput,
@@ -272,7 +271,6 @@ export async function compileBatchSubmissionOps(
   batchId: BatchId;
   operations: AtomicMutationOp[];
   batchMetadata: RevisionBatchInput;
-  deprecatedLegacy: boolean;
 }> {
   const parsed = tryFastValidateBatchSubmission(submission) ?? BatchSubmissionSchema.parse(submission);
   const batchId = asBatchId(parsed.batch_id);
@@ -283,7 +281,6 @@ export async function compileBatchSubmissionOps(
     notes: parsed.notes,
     include_in_digest: parsed.include_in_digest,
     changesetVersionHeader: options?.changesetVersionHeader ?? null,
-    inferLegacyKind: () => inferLegacyBatchChangeKind(parsed.patches),
   });
   const batchMetadata: RevisionBatchInput = {
     batch_group_id: parsed.batch_group_id ?? null,
@@ -683,6 +680,5 @@ export async function compileBatchSubmissionOps(
     batchId,
     operations,
     batchMetadata,
-    deprecatedLegacy: resolvedChangeset.deprecatedLegacy,
   };
 }

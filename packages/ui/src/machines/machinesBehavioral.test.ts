@@ -476,8 +476,10 @@ describe('mediaUploadMachine behavioral transitions', () => {
     const pngFile = new File([new Uint8Array([137, 80, 78, 71])], 'cabin.png', { type: 'image/png' });
 
     let attempt = 0;
+    const uploadedForms: FormData[] = [];
     const ds = {
-      uploadMedia: async () => {
+      uploadMedia: async (formData: FormData) => {
+        uploadedForms.push(formData);
         attempt += 1;
         if (attempt === 1) {
           throw new Error('502 Bad Gateway');
@@ -537,6 +539,10 @@ describe('mediaUploadMachine behavioral transitions', () => {
     });
     snap = await waitFor(actor, (s) => s.matches('complete'));
     expect(snap.context.mediaId).toBe('med_1');
+    const lastForm = uploadedForms.at(-1);
+    expect(lastForm?.get('change_kind')).toBe('addition');
+    expect(lastForm?.get('title')).toBe('Upload photo or document');
+    expect(lastForm?.get('summary')).toBe('addition: Upload photo or document');
 
     actor.send({ type: 'RESET' });
     expect(actor.getSnapshot().matches('idle')).toBe(true);

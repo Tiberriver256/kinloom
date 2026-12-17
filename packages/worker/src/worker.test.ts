@@ -795,7 +795,7 @@ describe('createCloudflareWorker full HTTP lifecycle (Miniflare)', () => {
           },
           body: JSON.stringify({
             batch_id: 'batch_worker_01',
-            summary: 'Add Martha and refine name',
+            summary: 'addition: Add Martha and refine name',
             has_primary_source: true,
             patches: [
               { action: 'create', entity_type: 'person', entity_id: martha.id, data: martha },
@@ -847,7 +847,7 @@ describe('createCloudflareWorker full HTTP lifecycle (Miniflare)', () => {
           duration_seconds: 95,
         })
       );
-      uploadForm.append('summary', 'Upload oral history clip to R2');
+      uploadForm.append('summary', 'addition: Upload oral history clip to R2');
 
       const uploadRes = await worker.fetch(
         new Request(`${CONTRACT_TEST_ORIGIN}/api/media/upload`, {
@@ -911,7 +911,7 @@ describe('createCloudflareWorker full HTTP lifecycle (Miniflare)', () => {
         'metadata',
         JSON.stringify({ kind: 'portrait', person_ids: [living.id], caption: 'Living portrait' })
       );
-      livingPortraitForm.append('summary', 'Attempt living portrait');
+      livingPortraitForm.append('summary', 'addition: Attempt living portrait');
 
       const livingUploadRes = await worker.fetch(
         new Request(`${CONTRACT_TEST_ORIGIN}/api/media/upload`, {

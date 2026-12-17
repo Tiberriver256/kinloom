@@ -617,7 +617,7 @@ describe('Security and abuse telemetry module (Issue #31)', () => {
           kind: 'photo',
         })
       );
-      form.append('summary', 'Upload test document');
+      form.append('summary', 'addition: Upload test document');
       return new Request(`${ORIGIN}/api/media/upload`, {
         method: 'POST',
         headers: {

@@ -55,7 +55,10 @@ export const defaultUploadMediaActor = fromPromise<UploadActorOutcome, UploadMed
         mime_type: input.file.type || undefined,
       })
     );
-    form.append('summary', input.metadata.summary.trim() || `Upload ${input.file.name}`);
+    const title = input.metadata.summary.trim() || `Upload ${input.file.name}`;
+    form.append('change_kind', 'addition');
+    form.append('title', title);
+    form.append('summary', `addition: ${title}`);
 
     try {
       const uploaded = await input.dataSource.uploadMedia(form, { signal });

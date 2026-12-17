@@ -451,7 +451,7 @@ describe('MediaService core upload EXIF/metadata stripping', () => {
       const form = new FormData();
       form.append('file', new File([testCase.bytes], testCase.name, { type: testCase.mime }));
       form.append('metadata', JSON.stringify({ caption: 'Corrupt image', kind: 'family_photo' }));
-      form.append('summary', `Upload ${testCase.name}`);
+      form.append('summary', `addition: Upload ${testCase.name}`);
 
       const res = await server.fetch(
         new Request(`${ORIGIN}/api/media/upload`, {

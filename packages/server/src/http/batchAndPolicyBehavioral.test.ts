@@ -84,7 +84,7 @@ describe('Server batch compilation, payload policy, read/export, and media edge-
         body: JSON.stringify({
           batch_id: 'batch_lifecycle_1',
           author_type: 'human',
-          summary: 'Create place, person, living person, event, then update/delete/restore',
+          summary: 'addition: Create place, person, living person, event, then update/delete/restore',
           has_primary_source: true,
           patches: [
             {
@@ -167,7 +167,7 @@ describe('Server batch compilation, payload policy, read/export, and media edge-
         body: JSON.stringify({
           batch_id: 'batch_living_media',
           author_type: 'human',
-          summary: 'Attempt media on living event',
+          summary: 'addition: Attempt media on living event',
           has_primary_source: true,
           patches: [
             {
@@ -197,7 +197,7 @@ describe('Server batch compilation, payload policy, read/export, and media edge-
         body: JSON.stringify({
           batch_id: 'batch_err_dup',
           author_type: 'human',
-          summary: 'Duplicate create',
+          summary: 'addition: Duplicate create',
           has_primary_source: true,
           patches: [{ action: 'create', entity_type: 'person', entity_id: henry.id, data: henry }],
         }),
@@ -212,7 +212,7 @@ describe('Server batch compilation, payload policy, read/export, and media edge-
         body: JSON.stringify({
           batch_id: 'batch_err_404',
           author_type: 'human',
-          summary: 'Update missing',
+          summary: 'fix: Update missing',
           has_primary_source: true,
           patches: [
             {
@@ -234,7 +234,7 @@ describe('Server batch compilation, payload policy, read/export, and media edge-
         body: JSON.stringify({
           batch_id: 'batch_err_del404',
           author_type: 'human',
-          summary: 'Delete missing',
+          summary: 'chore: Delete missing',
           has_primary_source: true,
           patches: [{ action: 'delete', entity_type: 'person', entity_id: 'per_does_not_exist' }],
         }),
@@ -249,7 +249,7 @@ describe('Server batch compilation, payload policy, read/export, and media edge-
         body: JSON.stringify({
           batch_id: 'batch_err_restore_active',
           author_type: 'human',
-          summary: 'Restore already active',
+          summary: 'fix: Restore already active',
           has_primary_source: true,
           patches: [{ action: 'restore', entity_type: 'person', entity_id: henry.id }],
         }),
@@ -264,7 +264,7 @@ describe('Server batch compilation, payload policy, read/export, and media edge-
         body: JSON.stringify({
           batch_id: 'batch_err_restore_404',
           author_type: 'human',
-          summary: 'Restore missing',
+          summary: 'fix: Restore missing',
           has_primary_source: true,
           patches: [{ action: 'restore', entity_type: 'person', entity_id: 'per_does_not_exist' }],
         }),
@@ -279,7 +279,7 @@ describe('Server batch compilation, payload policy, read/export, and media edge-
         body: JSON.stringify({
           batch_id: 'batch_err_stale',
           author_type: 'human',
-          summary: 'Stale parent revision',
+          summary: 'fix: Stale parent revision',
           has_primary_source: true,
           patches: [
             {
@@ -364,7 +364,7 @@ describe('Server batch compilation, payload policy, read/export, and media edge-
       'metadata',
       JSON.stringify({ id: 'med_bad_mime', kind: 'document_scan', caption: 'Bad' })
     );
-    badMimeForm.append('summary', 'Bad mime upload');
+    badMimeForm.append('summary', 'addition: Bad mime upload');
     const badMimeRes = await server.fetch(
       new Request(`${ORIGIN}/api/media/upload`, {
         method: 'POST',
@@ -380,7 +380,7 @@ describe('Server batch compilation, payload policy, read/export, and media edge-
       'metadata',
       JSON.stringify({ id: 'med_empty', kind: 'document_scan', caption: 'Empty' })
     );
-    emptyForm.append('summary', 'Empty upload');
+    emptyForm.append('summary', 'addition: Empty upload');
     const emptyRes = await server.fetch(
       new Request(`${ORIGIN}/api/media/upload`, {
         method: 'POST',
@@ -400,7 +400,7 @@ describe('Server batch compilation, payload policy, read/export, and media edge-
     const form1 = new FormData();
     form1.append('file', new Blob([pngBytes], { type: 'image/png' }), 'doc1.png');
     form1.append('metadata', JSON.stringify({ id: 'med_dup_1', kind: 'document_scan', caption: 'Doc 1' }));
-    form1.append('summary', 'Upload doc 1');
+    form1.append('summary', 'addition: Upload doc 1');
     const up1 = await server.fetch(
       new Request(`${ORIGIN}/api/media/upload`, {
         method: 'POST',
@@ -415,7 +415,7 @@ describe('Server batch compilation, payload policy, read/export, and media edge-
     const form2 = new FormData();
     form2.append('file', new Blob([pngBytes], { type: 'image/png' }), 'doc2.png');
     form2.append('metadata', JSON.stringify({ id: 'med_dup_2', kind: 'document_scan', caption: 'Doc 2' }));
-    form2.append('summary', 'Upload doc 2 duplicate');
+    form2.append('summary', 'addition: Upload doc 2 duplicate');
     const up2 = await server.fetch(
       new Request(`${ORIGIN}/api/media/upload`, {
         method: 'POST',
