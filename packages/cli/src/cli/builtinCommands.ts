@@ -72,6 +72,8 @@ const BUILTIN_COMMAND_HANDLERS: Readonly<Record<BuiltInExecutableCommandName, Bu
   pronounce: async (rest, ctx) => (await import('./liveAndUtilityCommands.js')).runPronounce(rest, ctx),
   telemetry: async (rest, ctx) => (await import('./liveAndUtilityCommands.js')).runTelemetry(rest, ctx),
   screenshots: async (rest, ctx) => (await import('./screenshotsCommand.js')).runScreenshots(rest, ctx),
+  'welcome-guide': async (rest, ctx) =>
+    (await import('./welcomeGuideCommand.js')).runWelcomeGuideCli(rest, ctx),
   'style-audit': async (rest, ctx) => (await import('./styleAuditCommand.js')).runStyleAudit(rest, ctx),
   'design-audit': async (rest, ctx) => (await import('./designAuditCommand.js')).runDesignAudit(rest, ctx),
   stories: async (rest, ctx) => (await import('../commands/stories.js')).runStoriesCommand(rest, ctx),

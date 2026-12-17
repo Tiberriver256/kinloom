@@ -30,6 +30,7 @@ export async function runCli(argv: readonly string[], options?: RunCliOptions): 
     fetchImpl: options?.fetchImpl,
     plugins: options?.plugins,
     screenshotBrowserFactory: options?.screenshotBrowserFactory,
+    welcomeGuideBrowserFactory: options?.welcomeGuideBrowserFactory,
     execWrangler: options?.execWrangler,
   };
 

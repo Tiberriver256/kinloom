@@ -20,6 +20,7 @@ import { formatRecordsDiscoveryHelp } from '../commands/records/dispatch.js';
 import { formatRecordCommandsHelp } from '../commands/records/help.js';
 import { STORIES_HELP } from '../commands/stories.js';
 import { STYLE_AUDIT_HELP } from './styleAuditCommand.js';
+import { WELCOME_GUIDE_HELP } from './welcomeGuideCommand.js';
 
 export type BuiltInCommandCategory = 'lifecycle' | 'ops' | 'meta';
 
@@ -314,6 +315,12 @@ Options:
     category: 'ops',
     summary: 'Export UI review screenshots, component states, and HTML contact sheet',
     help: SCREENSHOTS_HELP,
+  },
+  {
+    name: 'welcome-guide',
+    category: 'ops',
+    summary: 'Generate and verify offline Family Welcome Guide HTML and printable PDF',
+    help: WELCOME_GUIDE_HELP,
   },
   {
     name: 'style-audit',

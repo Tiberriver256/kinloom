@@ -139,6 +139,7 @@ jobs:
             npm ci
             npx playwright install --with-deps chromium
             npm run check
+            npm run check:welcome-guide
             git config user.name 'github-actions[bot]'
             git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
             git add -u -- packages examples/demo/package.json package-lock.json
@@ -283,6 +284,9 @@ jobs:
 
       - name: Run full verification suite (lint, build, typecheck, tests, contrast, leaks)
         run: npm run check
+
+      - name: Verify Family Welcome Guide screenshots and PDF against live demo UI
+        run: npm run check:welcome-guide
 
       - name: Verify release tag matches package versions
         if: github.ref_type == 'tag' || (needs.release.outputs.should_release == 'true' && inputs.dry_run != true)

@@ -52,6 +52,9 @@ jobs:
       - name: Architecture, lint, build, typecheck, unit tests, contrast, and leak checks
         run: npm run check
 
+      - name: Verify Family Welcome Guide screenshots and PDF against live demo UI
+        run: npm run check:welcome-guide
+
       - name: React Doctor
         run: npm run check:react
 

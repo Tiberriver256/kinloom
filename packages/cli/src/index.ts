@@ -134,6 +134,7 @@ export {
   type UploadMediaCommandOptions,
   type UploadMediaCommandResult,
 } from './commands/uploadMedia.js';
+export * from './commands/welcomeGuide/index.js';
 export {
   type ApiErrorKind,
   type CliExitCode,
