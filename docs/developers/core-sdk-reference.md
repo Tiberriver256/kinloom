@@ -395,6 +395,19 @@ The calendar module (`packages/core/src/calendar/`) extracts recurring annual hi
 | `escapeIcsText` | `(value: string) => string` | Escapes RFC 5545 text characters (`\`, `;`, `,`, and newlines). |
 | `foldIcsLine` | `(line: string) => string` | Folds a single ICS content line at 75 UTF-8 octets on code-point boundaries. |
 
+## SSRF IPv4 and IPv6 reserved-range classification
+
+The SSRF IP policy module (`packages/core/src/ssrfIpPolicy.ts`) provides runtime-agnostic IPv4 and IPv6 literal parsing and reserved CIDR classification with zero Node-only dependencies, shared across `@kinloom/book-backend-cloudflare-container`, `@kinloom/server`, and `@kinloom/cli`.
+
+| Function or type | Signature summary | Description |
+| --- | --- | --- |
+| `Ipv4Octets` | `readonly [number, number, number, number]` | Parsed four-octet IPv4 tuple. |
+| `Ipv6ReservedPolicyOptions` | `{ blockAllIpv4Mapped: boolean; blockTransitionAndSiteLocalRanges: boolean }` | Explicit IPv6 policy flags controlling whether IPv4-mapped/compatible addresses (`::/96`, `::ffff:0:0/96`) and transition/site-local ranges (`64:ff9b::/96`, `2002::/16`, `fec0::/10`) are blocked or unwrapped. |
+| `parseIpv4Octets` | `(host: string) => Ipv4Octets \| null` | Parses a dotted-quad IPv4 literal into four `0..255` octets or returns `null` when malformed. |
+| `isPrivateOrReservedIpv4Octets` | `(octets: Ipv4Octets) => boolean` | Returns `true` when octets match any of the 13 non-public, loopback, link-local, documentation, benchmarking, multicast, or reserved IPv4 CIDR ranges. |
+| `expandIpv6` | `(rawIp: string) => number[] \| null` | Expands an unbracketed IPv6 literal (stripping `%zone`, expanding `::`, and decoding trailing embedded IPv4 quads) into eight 16-bit groups or returns `null`. |
+| `isPrivateOrReservedIpv6` | `(rawIp: string, options: Ipv6ReservedPolicyOptions) => boolean` | Classifies an unbracketed IPv6 literal under explicit strict or unwrap policy flags, failing closed (`true`) on invalid input. |
+
 ## Related topics
 
 - [Kinloom architecture](architecture.md) for workspace boundaries across `@kinloom/core`, `@kinloom/server`, `@kinloom/worker`, `@kinloom/ui`, and `@kinloom/cli`.
