@@ -39,23 +39,23 @@ export const SiteUpdateReleaseInfoSchema = z.object({
     .string()
     .regex(/^[a-f0-9]{64}$/)
     .nullable(),
-  provenance_url: z.string().url().nullable(),
-  release_url: z.string().url().nullable(),
-  bundle_url: z.string().url().nullable().optional(),
-  spa_assets_url: z.string().url().nullable().optional(),
+  provenance_url: z.url().nullable(),
+  release_url: z.url().nullable(),
+  bundle_url: z.url().nullable().optional(),
+  spa_assets_url: z.url().nullable().optional(),
   spa_assets_sha256: z
     .string()
     .regex(/^[a-f0-9]{64}$/)
     .nullable()
     .optional(),
-  migrations_url: z.string().url().nullable().optional(),
-  dynamic_og_bundle_url: z.string().url().nullable().optional(),
+  migrations_url: z.url().nullable().optional(),
+  dynamic_og_bundle_url: z.url().nullable().optional(),
   dynamic_og_sha256: z
     .string()
     .regex(/^[a-f0-9]{64}$/)
     .nullable()
     .optional(),
-  dynamic_og_wasm_url: z.string().url().nullable().optional(),
+  dynamic_og_wasm_url: z.url().nullable().optional(),
   dynamic_og_wasm_sha256: z
     .string()
     .regex(/^[a-f0-9]{64}$/)

@@ -237,14 +237,14 @@ const PublishArtifactItemSchema = z
 
     if (!item.filename.endsWith(expectedExtension)) {
       ctx.addIssue({
-        code: z.ZodIssueCode.custom,
+        code: 'custom',
         path: ['filename'],
         message: `Artifact format '${item.format}' requires a filename ending in '${expectedExtension}'.`,
       });
     }
     if (item.contentType !== expectedContentType) {
       ctx.addIssue({
-        code: z.ZodIssueCode.custom,
+        code: 'custom',
         path: ['contentType'],
         message: `Artifact format '${item.format}' requires contentType '${expectedContentType}'.`,
       });
@@ -271,7 +271,7 @@ const MultipartStartPayloadSchema = z
     const expectedType = expectedArtifactContentType(item.filename);
     if (item.contentType !== expectedType) {
       ctx.addIssue({
-        code: z.ZodIssueCode.custom,
+        code: 'custom',
         path: ['contentType'],
         message: `Artifact '${item.filename}' requires contentType '${expectedType}'.`,
       });

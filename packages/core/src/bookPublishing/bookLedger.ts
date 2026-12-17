@@ -41,38 +41,32 @@ export const BookSpouseSuffixSchema = z
   .string()
   .regex(/^[a-z]+$/, 'Spouse suffix must be lowercase ASCII letters (a, b, c, ...).');
 
-export const BookLedgerFrozenVolumeSchema = z
-  .object({
-    volumeNumber: z.number().int().min(1),
-    editionYear: z.number().int().min(1800).max(3000),
-    sections: z.array(z.string().min(1)).min(1),
-    entryCount: z.number().int().min(0),
-  })
-  .strict();
+export const BookLedgerFrozenVolumeSchema = z.strictObject({
+  volumeNumber: z.number().int().min(1),
+  editionYear: z.number().int().min(1800).max(3000),
+  sections: z.array(z.string().min(1)).min(1),
+  entryCount: z.number().int().min(0),
+});
 export type BookLedgerFrozenVolume = z.infer<typeof BookLedgerFrozenVolumeSchema>;
 
-export const BookLedgerAppearanceSchema = z
-  .object({
-    volumeNumber: z.number().int().min(1),
-    editionYear: z.number().int().min(1800).max(3000),
-    sectionId: z.string().min(1),
-    generation: z.number().int(),
-    statusAtPrint: BookLedgerStatusAtPrintSchema,
-  })
-  .strict();
+export const BookLedgerAppearanceSchema = z.strictObject({
+  volumeNumber: z.number().int().min(1),
+  editionYear: z.number().int().min(1800).max(3000),
+  sectionId: z.string().min(1),
+  generation: z.number().int(),
+  statusAtPrint: BookLedgerStatusAtPrintSchema,
+});
 export type BookLedgerAppearance = z.infer<typeof BookLedgerAppearanceSchema>;
 
-export const BookLedgerPrintedFactsSchema = z
-  .object({
-    displayName: z.string().min(1),
-    birthYear: z.number().int().min(1).max(3000).nullable(),
-    deathYear: z.number().int().min(1).max(3000).nullable(),
-  })
-  .strict();
+export const BookLedgerPrintedFactsSchema = z.strictObject({
+  displayName: z.string().min(1),
+  birthYear: z.number().int().min(1).max(3000).nullable(),
+  deathYear: z.number().int().min(1).max(3000).nullable(),
+});
 export type BookLedgerPrintedFacts = z.infer<typeof BookLedgerPrintedFactsSchema>;
 
 export const BookLedgerPersonEntrySchema = z
-  .object({
+  .strictObject({
     registerNumber: BookRegisterNumberSchema.nullable(),
     listedUnderRegisterNumber: BookRegisterNumberSchema.optional(),
     highestSpouseSuffix: BookSpouseSuffixSchema.nullable(),
@@ -80,11 +74,10 @@ export const BookLedgerPersonEntrySchema = z
     statusAtPrint: BookLedgerStatusAtPrintSchema,
     printedFacts: BookLedgerPrintedFactsSchema,
   })
-  .strict()
   .superRefine((entry, ctx) => {
     if (entry.statusAtPrint !== 'living_child_listed' && entry.registerNumber === null) {
       ctx.addIssue({
-        code: z.ZodIssueCode.custom,
+        code: 'custom',
         path: ['registerNumber'],
         message: `Entry with statusAtPrint="${entry.statusAtPrint}" must carry a non-null registerNumber.`,
       });
@@ -95,7 +88,7 @@ export const BookLedgerPersonEntrySchema = z
       !entry.listedUnderRegisterNumber
     ) {
       ctx.addIssue({
-        code: z.ZodIssueCode.custom,
+        code: 'custom',
         path: ['listedUnderRegisterNumber'],
         message: 'Unnumbered living_child_listed entries must record listedUnderRegisterNumber.',
       });
@@ -104,7 +97,7 @@ export const BookLedgerPersonEntrySchema = z
 export type BookLedgerPersonEntry = z.infer<typeof BookLedgerPersonEntrySchema>;
 
 export const BookLedgerV2Schema = z
-  .object({
+  .strictObject({
     schemaVersion: z.literal(BOOK_LEDGER_SCHEMA_VERSION),
     editionTier: BookLedgerEditionTierSchema,
     numberingSystem: BookLedgerNumberingSystemSchema,
@@ -113,13 +106,12 @@ export const BookLedgerV2Schema = z
     people: z.record(z.string(), BookLedgerPersonEntrySchema),
     aliases: z.record(z.string(), z.string().min(1)),
   })
-  .strict()
   .superRefine((ledger, ctx) => {
     const seenVolumes = new Set<number>();
     ledger.frozenVolumes.forEach((vol, idx) => {
       if (seenVolumes.has(vol.volumeNumber)) {
         ctx.addIssue({
-          code: z.ZodIssueCode.custom,
+          code: 'custom',
           path: ['frozenVolumes', idx, 'volumeNumber'],
           message: `Duplicate frozen volume number ${vol.volumeNumber}.`,
         });
@@ -132,7 +124,7 @@ export const BookLedgerV2Schema = z
       if (ledger.editionTier === 'public') {
         if (entry.statusAtPrint !== 'full_dossier') {
           ctx.addIssue({
-            code: z.ZodIssueCode.custom,
+            code: 'custom',
             path: ['people', personId, 'statusAtPrint'],
             message: `Tier 1 public ledger cannot store living status "${entry.statusAtPrint}" for "${personId}".`,
           });
@@ -140,7 +132,7 @@ export const BookLedgerV2Schema = z
         entry.appearances.forEach((app, appIdx) => {
           if (app.statusAtPrint !== 'full_dossier') {
             ctx.addIssue({
-              code: z.ZodIssueCode.custom,
+              code: 'custom',
               path: ['people', personId, 'appearances', appIdx, 'statusAtPrint'],
               message: `Tier 1 public ledger cannot store living appearance "${app.statusAtPrint}" for "${personId}".`,
             });
@@ -152,7 +144,7 @@ export const BookLedgerV2Schema = z
         const owner = seenRegisterNumbers.get(entry.registerNumber);
         if (owner !== undefined) {
           ctx.addIssue({
-            code: z.ZodIssueCode.custom,
+            code: 'custom',
             path: ['people', personId, 'registerNumber'],
             message: `Duplicate registerNumber "${entry.registerNumber}" shared by "${owner}" and "${personId}".`,
           });
@@ -165,7 +157,7 @@ export const BookLedgerV2Schema = z
     for (const [oldId, canonicalId] of Object.entries(ledger.aliases)) {
       if (oldId === canonicalId) {
         ctx.addIssue({
-          code: z.ZodIssueCode.custom,
+          code: 'custom',
           path: ['aliases', oldId],
           message: `Alias "${oldId}" cannot point to itself.`,
         });

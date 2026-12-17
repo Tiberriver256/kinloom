@@ -26,23 +26,21 @@ export const ChecklistVisibilitySchema = z.enum(['open', 'collapsed', 'dismissed
 
 export const OnboardingStepIdSchema = z.string().trim().min(1).max(120);
 
-export const KinloomOnboardingStepSchema = z
-  .object({
-    id: OnboardingStepIdSchema,
-    title: z.string().trim().min(1).max(100),
-    description: z.string().trim().min(1).max(280),
-    minRole: OnboardingRoleSchema.optional(),
-    roles: z.array(OnboardingRoleSchema).min(1).optional(),
-    order: z.number().finite().optional(),
-    targetRoute: z
-      .string()
-      .trim()
-      .min(1)
-      .refine(isSafeInternalRoute, 'targetRoute must be a safe internal path starting with "/".')
-      .optional(),
-    tutorialChapterId: z.string().trim().min(1).max(120).optional(),
-  })
-  .strict();
+export const KinloomOnboardingStepSchema = z.strictObject({
+  id: OnboardingStepIdSchema,
+  title: z.string().trim().min(1).max(100),
+  description: z.string().trim().min(1).max(280),
+  minRole: OnboardingRoleSchema.optional(),
+  roles: z.array(OnboardingRoleSchema).min(1).optional(),
+  order: z.number().finite().optional(),
+  targetRoute: z
+    .string()
+    .trim()
+    .min(1)
+    .refine(isSafeInternalRoute, 'targetRoute must be a safe internal path starting with "/".')
+    .optional(),
+  tutorialChapterId: z.string().trim().min(1).max(120).optional(),
+});
 export type KinloomOnboardingStepMetadata = z.infer<typeof KinloomOnboardingStepSchema>;
 
 /**
@@ -66,15 +64,13 @@ export const OnboardingSessionResponseSchema = z.object({
   should_auto_open_tutorial_modal: z.boolean(),
 });
 
-export const UpdateOnboardingStateRequestSchema = z
-  .object({
-    checklist_visibility: ChecklistVisibilitySchema.optional(),
-    complete_step_ids: z.array(OnboardingStepIdSchema).max(50).optional(),
-    skip_step_ids: z.array(OnboardingStepIdSchema).max(50).optional(),
-    complete_chapter_ids: z.array(OnboardingStepIdSchema).max(50).optional(),
-    dismiss_tutorial_modal: z.boolean().optional(),
-    dismiss_checklist: z.boolean().optional(),
-    reset_progress: z.boolean().optional(),
-    last_seen_version: z.string().trim().min(1).max(64).optional(),
-  })
-  .strict();
+export const UpdateOnboardingStateRequestSchema = z.strictObject({
+  checklist_visibility: ChecklistVisibilitySchema.optional(),
+  complete_step_ids: z.array(OnboardingStepIdSchema).max(50).optional(),
+  skip_step_ids: z.array(OnboardingStepIdSchema).max(50).optional(),
+  complete_chapter_ids: z.array(OnboardingStepIdSchema).max(50).optional(),
+  dismiss_tutorial_modal: z.boolean().optional(),
+  dismiss_checklist: z.boolean().optional(),
+  reset_progress: z.boolean().optional(),
+  last_seen_version: z.string().trim().min(1).max(64).optional(),
+});

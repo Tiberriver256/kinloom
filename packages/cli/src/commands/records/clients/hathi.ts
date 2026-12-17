@@ -34,29 +34,25 @@ export type HathiIdType = (typeof VALID_ID_TYPES)[number];
 
 export const VALID_SEARCH_TYPES = ['all', 'title', 'author', 'subject'] as const;
 
-export const HathiRecordSchema = z
-  .object({
-    recordURL: z.string().optional(),
-    titles: z.array(z.string()).optional(),
-    publishDates: z.array(z.string()).optional(),
-    oclcs: z.array(z.string()).optional(),
-    lccns: z.array(z.string()).optional(),
-    isbns: z.array(z.string()).optional(),
-    issns: z.array(z.string()).optional(),
-    'marc-xml': z.string().optional(),
-  })
-  .passthrough();
+export const HathiRecordSchema = z.looseObject({
+  recordURL: z.string().optional(),
+  titles: z.array(z.string()).optional(),
+  publishDates: z.array(z.string()).optional(),
+  oclcs: z.array(z.string()).optional(),
+  lccns: z.array(z.string()).optional(),
+  isbns: z.array(z.string()).optional(),
+  issns: z.array(z.string()).optional(),
+  'marc-xml': z.string().optional(),
+});
 
-export const HathiItemSchema = z
-  .object({
-    htid: z.string().optional(),
-    orig: z.string().optional(),
-    itemURL: z.string().optional(),
-    enumcron: z.union([z.string(), z.literal(false), z.null()]).optional(),
-    rightsCode: z.string().optional(),
-    usRightsString: z.string().optional(),
-  })
-  .passthrough();
+export const HathiItemSchema = z.looseObject({
+  htid: z.string().optional(),
+  orig: z.string().optional(),
+  itemURL: z.string().optional(),
+  enumcron: z.union([z.string(), z.literal(false), z.null()]).optional(),
+  rightsCode: z.string().optional(),
+  usRightsString: z.string().optional(),
+});
 
 export const HathiBibPayloadSchema = z.object({
   records: z.record(z.string(), HathiRecordSchema),

@@ -8,7 +8,7 @@ const GoogleTokenResponseSchema = z.object({
 });
 
 const GoogleUserInfoSchema = z.object({
-  email: z.string().email(),
+  email: z.email(),
   email_verified: z.boolean().default(false),
   name: z.string().optional(),
   given_name: z.string().optional(),

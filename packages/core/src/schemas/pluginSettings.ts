@@ -200,12 +200,10 @@ export const PluginSecretMutationSchema = z.discriminatedUnion('action', [
 ]);
 export type PluginSecretMutation = z.infer<typeof PluginSecretMutationSchema>;
 
-export const PluginSettingsUpdateRequestSchema = z
-  .object({
-    values: z.record(z.string(), PluginSettingScalarValueSchema).optional(),
-    secrets: z.record(z.string(), PluginSecretMutationSchema).optional(),
-  })
-  .strict();
+export const PluginSettingsUpdateRequestSchema = z.strictObject({
+  values: z.record(z.string(), PluginSettingScalarValueSchema).optional(),
+  secrets: z.record(z.string(), PluginSecretMutationSchema).optional(),
+});
 export type PluginSettingsUpdateRequest = z.infer<typeof PluginSettingsUpdateRequestSchema>;
 
 export const PluginSettingsSnapshotSchema = z.object({

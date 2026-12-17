@@ -10,7 +10,7 @@ export const StoryCitationSchema = z.object({
   id: z.string().trim().min(1),
   label: z.string().trim().min(1),
   sourceId: z.string().trim().min(1).optional(),
-  url: z.string().url().optional(),
+  url: z.url().optional(),
   detail: z.string().trim().min(1).optional(),
 });
 export type StoryCitation = z.infer<typeof StoryCitationSchema>;

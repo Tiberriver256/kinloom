@@ -28,7 +28,7 @@ import { z } from 'zod';
 import { pkceChallengeFromVerifier, randomBase64Url, sha256Hex } from '../crypto.js';
 import { KinloomHttpError } from '../errors.js';
 
-const EmailSchema = z.string().trim().email('Please provide a valid email address.');
+const EmailSchema = z.string().trim().pipe(z.email('Please provide a valid email address.'));
 
 export interface AuthServiceDeps {
   repository: AccessControlStore;

@@ -27,7 +27,7 @@ import {
 } from '../session.js';
 
 const MagicLinkRequestSchema = z.object({
-  email: z.string().trim().email(),
+  email: z.string().trim().pipe(z.email()),
   next: z.string().optional(),
   invite_token: z.string().trim().min(1).max(256).optional(),
 });
