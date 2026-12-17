@@ -775,4 +775,148 @@ describe('elk.layered pure TypeScript port helpers (#83)', () => {
       }
     }
   });
+
+  it('straightens multi-rank dummy corridors over child targets, compacts twin ancestor towers, untangles multi-marriage children, and orients couples toward parents', () => {
+    const mkP = (id: string, given: string, surname: string, sex: 'M' | 'F', birth: number): Person =>
+      ({
+        id,
+        slug: id,
+        full_name: `${given} ${surname}`,
+        given_name: given,
+        surname,
+        alt_names: [],
+        sex,
+        is_living: false,
+        birth_year: birth,
+        birth_edtf: String(birth),
+        death_year: birth + 70,
+        death_edtf: String(birth + 70),
+        lineage_group: 'ancestor',
+        portrait_url: null,
+      }) as unknown as Person;
+
+    // 1. Multi-marriage anchor (Clara Mercer + Henry Alder + Nora Vance) with interleaved input children
+    const peopleMulti: Person[] = [
+      mkP('alder_anchor', 'Henry', 'Alder', 'M', 1820),
+      mkP('mercer_sp1', 'Clara', 'Mercer', 'F', 1822),
+      mkP('vance_sp2', 'Nora', 'Vance', 'F', 1830),
+      // Deliberately interleave children from Marriage 1 and Marriage 2 by birth year / order
+      mkP('c_m2_a', 'Bram', 'Alder', 'M', 1850),
+      mkP('c_m1_a', 'Alice', 'Alder', 'F', 1844),
+      mkP('c_m2_b', 'Cora', 'Alder', 'F', 1854),
+      mkP('c_m1_b', 'Arthur', 'Alder', 'M', 1846),
+      mkP('c_m2_c', 'Dean', 'Alder', 'M', 1858),
+      mkP('c_m1_c', 'Edith', 'Alder', 'F', 1848),
+      // Give each child a leaf descendant so single-layer sifting alone would deadlock
+      mkP('gc_m1_a', 'Owen', 'Alder', 'M', 1872),
+      mkP('gc_m2_a', 'Ruth', 'Alder', 'F', 1878),
+    ];
+    const kinshipMulti: KinshipEdge[] = [
+      { from: 'alder_anchor', to: 'mercer_sp1', relation: 'spouse' },
+      { from: 'alder_anchor', to: 'vance_sp2', relation: 'spouse' },
+      ...['c_m1_a', 'c_m1_b', 'c_m1_c'].flatMap((cid) => [
+        { from: 'alder_anchor', to: cid, relation: 'parent' as const },
+        { from: 'mercer_sp1', to: cid, relation: 'parent' as const },
+      ]),
+      ...['c_m2_a', 'c_m2_b', 'c_m2_c'].flatMap((cid) => [
+        { from: 'alder_anchor', to: cid, relation: 'parent' as const },
+        { from: 'vance_sp2', to: cid, relation: 'parent' as const },
+      ]),
+      { from: 'c_m1_a', to: 'gc_m1_a', relation: 'parent' },
+      { from: 'c_m2_a', to: 'gc_m2_a', relation: 'parent' },
+    ];
+    const multiModel = buildArchivalTreeModel({
+      people: peopleMulti,
+      kinship: kinshipMulti,
+      branchFilter: null,
+      mode: 'full',
+    });
+    const multiLayout = computeArchivalDiagramLayout(multiModel);
+    const m1MaxX = Math.max(...['c_m1_a', 'c_m1_b', 'c_m1_c'].map((id) => must(multiLayout.byId.get(id)).x));
+    const m2MinX = Math.min(...['c_m2_a', 'c_m2_b', 'c_m2_c'].map((id) => must(multiLayout.byId.get(id)).x));
+    // Marriage 1 children sit strictly left of Marriage 2 children with zero interleaved crossings.
+    expect(m1MaxX).toBeLessThan(m2MinX);
+
+    // 2. Twin upper ancestor towers (Alder + Thorne) merging above a wide 12-child descendant row + multi-gen dummy drop
+    const peopleTowers: Person[] = [
+      // Tower A (Alder): 4 gens tall
+      mkP('tA_g0', 'Thomas', 'Alder', 'M', 1740),
+      mkP('tA_g1', 'Samuel', 'Alder', 'M', 1770),
+      mkP('tA_g2', 'Edward', 'Alder', 'M', 1800),
+      mkP('tA_g3', 'George', 'Alder', 'M', 1830),
+      // Tower B (Thorne): 4 gens tall
+      mkP('tB_g0', 'Martin', 'Thorne', 'M', 1742),
+      mkP('tB_g1', 'Walter', 'Thorne', 'M', 1772),
+      mkP('tB_g2', 'Albert', 'Thorne', 'M', 1802),
+      mkP('tB_g3', 'Martha', 'Thorne', 'F', 1832),
+      // Multi-generation skip child from tA_g1 directly to gen 3 (creates dummy corridor on gen 2)
+      mkP('skip_child', 'Elias', 'Alder', 'M', 1828),
+      // Wide descendant fan-out under George Alder + Martha Thorne (12 children)
+      ...Array.from({ length: 12 }, (_, idx) =>
+        mkP(`desc_${idx}`, `Child${idx}`, 'Alder', idx % 2 === 0 ? 'M' : 'F', 1855 + idx)
+      ),
+    ];
+    const kinshipTowers: KinshipEdge[] = [
+      { from: 'tA_g0', to: 'tA_g1', relation: 'parent' },
+      { from: 'tA_g1', to: 'tA_g2', relation: 'parent' },
+      { from: 'tA_g2', to: 'tA_g3', relation: 'parent' },
+      { from: 'tB_g0', to: 'tB_g1', relation: 'parent' },
+      { from: 'tB_g1', to: 'tB_g2', relation: 'parent' },
+      { from: 'tB_g2', to: 'tB_g3', relation: 'parent' },
+      { from: 'tA_g3', to: 'tB_g3', relation: 'spouse' },
+      { from: 'tA_g1', to: 'skip_child', relation: 'parent' },
+      ...Array.from({ length: 12 }, (_, idx) => [
+        { from: 'tA_g3', to: `desc_${idx}`, relation: 'parent' as const },
+        { from: 'tB_g3', to: `desc_${idx}`, relation: 'parent' as const },
+      ]).flat(),
+    ];
+    const towerModel = buildArchivalTreeModel({
+      people: peopleTowers,
+      kinship: kinshipTowers,
+      branchFilter: null,
+      mode: 'full',
+    });
+    const towerLayout = computeArchivalDiagramLayout(towerModel);
+
+    // Zero overlaps across all placed nodes
+    for (let i = 0; i < towerLayout.nodes.length; i += 1) {
+      const a = must(towerLayout.nodes[i]);
+      for (let j = i + 1; j < towerLayout.nodes.length; j += 1) {
+        const b = must(towerLayout.nodes[j]);
+        const overlaps =
+          a.x < b.x + b.width - 1 &&
+          a.x + a.width > b.x + 1 &&
+          a.y < b.y + b.height - 1 &&
+          a.y + a.height > b.y + 1;
+        expect(overlaps).toBe(false);
+      }
+    }
+
+    // Twin upper towers stay compactly paired above their merged couple instead of tearing a wide chasm
+    const g0Alder = must(towerLayout.byId.get('tA_g0'));
+    const g0Thorne = must(towerLayout.byId.get('tB_g0'));
+    const towerGap = Math.abs(g0Thorne.x - g0Alder.x) - g0Alder.width;
+    expect(towerGap).toBeLessThan(600);
+
+    // Multi-gen dummy drop to skip_child descends straight with zero large dog-leg jump
+    let maxSkipDogLeg = 0;
+    for (const bus of towerLayout.buses) {
+      for (const drop of bus.childDrops) {
+        if (drop.childId !== 'skip_child') continue;
+        for (let i = 0; i < drop.points.length - 1; i += 1) {
+          const p1 = must(drop.points[i]);
+          const p2 = must(drop.points[i + 1]);
+          maxSkipDogLeg = Math.max(maxSkipDogLeg, Math.abs(p2.x - p1.x));
+        }
+      }
+    }
+    expect(maxSkipDogLeg).toBeLessThanOrEqual(4);
+
+    // Couple spouse orientation aligns partners with their respective upper parent towers
+    const pGeorge = must(towerLayout.byId.get('tA_g3'));
+    const pMartha = must(towerLayout.byId.get('tB_g3'));
+    const g2Alder = must(towerLayout.byId.get('tA_g2'));
+    const g2Thorne = must(towerLayout.byId.get('tB_g2'));
+    expect(Math.sign(pMartha.x - pGeorge.x)).toBe(Math.sign(g2Thorne.x - g2Alder.x));
+  });
 });

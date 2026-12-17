@@ -1473,4 +1473,142 @@ describe('TreePage canvas gestures, SourceReaderDrawer actions, and ArchivalMark
       window.matchMedia = origMatchMedia;
     }
   });
+
+  it('fits wide full family trees (>8,500px) inside a 390px mobile viewport without hitting the legacy 0.05 zoom clamp', async () => {
+    const origMatchMedia = window.matchMedia;
+    window.matchMedia = ((query: string) => ({
+      matches: query.includes('max-width') || query.includes('reduced-motion'),
+      media: query,
+      onchange: null,
+      addListener: () => undefined,
+      removeListener: () => undefined,
+      addEventListener: () => undefined,
+      removeEventListener: () => undefined,
+      dispatchEvent: () => false,
+    })) as typeof window.matchMedia;
+
+    try {
+      // Build a wide synthetic Alder/Mercer family with 40 siblings in one generation (> 9,000px diagram width)
+      const widePeople = [
+        {
+          id: 'alder_root_f',
+          slug: 'thomas-alder',
+          full_name: 'Thomas Alder',
+          given_name: 'Thomas',
+          surname: 'Alder',
+          alt_names: [],
+          sex: 'M' as const,
+          is_living: false,
+          lineage_group: 'ancestor' as const,
+          birth_edtf: '1830',
+          death_edtf: '1902',
+          portrait_url: null,
+        },
+        {
+          id: 'mercer_root_m',
+          slug: 'clara-mercer',
+          full_name: 'Clara Mercer',
+          given_name: 'Clara',
+          surname: 'Mercer',
+          alt_names: [],
+          sex: 'F' as const,
+          is_living: false,
+          lineage_group: 'ancestor' as const,
+          birth_edtf: '1833',
+          death_edtf: '1908',
+          portrait_url: null,
+        },
+        ...Array.from({ length: 40 }, (_, i) => ({
+          id: `alder_sib_${i}`,
+          slug: `alder-sibling-${i}`,
+          full_name: `Sibling${i} Alder`,
+          given_name: `Sibling${i}`,
+          surname: 'Alder',
+          alt_names: [],
+          sex: (i % 2 === 0 ? 'M' : 'F') as 'M' | 'F',
+          is_living: false,
+          lineage_group: 'descendant' as const,
+          birth_edtf: String(1855 + Math.floor(i / 2)),
+          death_edtf: String(1925 + Math.floor(i / 2)),
+          portrait_url: null,
+        })),
+      ];
+      const wideKinship = [
+        { from: 'alder_root_f', to: 'mercer_root_m', relation: 'spouse' as const },
+        ...Array.from({ length: 40 }, (_, i) => [
+          {
+            from: 'alder_root_f',
+            to: `alder_sib_${i}`,
+            relation: 'parent' as const,
+          },
+          {
+            from: 'mercer_root_m',
+            to: `alder_sib_${i}`,
+            relation: 'parent' as const,
+          },
+        ]).flat(),
+      ];
+      const { bundle: wideBundle } = compileArchive({
+        siteConfig: SITE_CONFIG,
+        mode: 'public',
+        places: [],
+        sources: [],
+        people: widePeople,
+        events: [],
+        kinship: wideKinship,
+        media: [],
+        narratives: [],
+      });
+
+      const container = mountEl(
+        <MemoryRouter initialEntries={['/tree?surface=diagram&mode=full']}>
+          <ArchiveProvider siteConfig={SITE_CONFIG} initialBundle={wideBundle}>
+            <TreePage />
+          </ArchiveProvider>
+        </MemoryRouter>
+      );
+      await flushUi();
+      await flushUi();
+
+      const mainEl = container.querySelector<HTMLElement>('main#main-content');
+      const controlsEl = container.querySelector<HTMLElement>('.tree-controls');
+      const stageEl = container.querySelector<HTMLElement>('.tree-stage');
+      expect(mainEl).not.toBeNull();
+      expect(controlsEl).not.toBeNull();
+      expect(stageEl).not.toBeNull();
+
+      Object.defineProperty(mainEl!, 'clientWidth', { configurable: true, value: 390 });
+      Object.defineProperty(mainEl!, 'clientHeight', { configurable: true, value: 844 });
+      controlsEl!.getBoundingClientRect = () =>
+        ({
+          width: 44,
+          height: 224,
+          top: 606,
+          left: 336,
+          right: 380,
+          bottom: 830,
+          x: 336,
+          y: 606,
+          toJSON: () => ({}),
+        }) as DOMRect;
+
+      const fitBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(
+        (b) => b.textContent?.trim() === 'Fit'
+      );
+      expect(fitBtn).toBeDefined();
+      act(() => {
+        fitBtn?.click();
+      });
+
+      const zoom = Number(mainEl!.getAttribute('data-zoom') ?? '0');
+      const stageW = Number.parseFloat(stageEl!.style.width);
+      expect(stageW).toBeGreaterThan(8500);
+      expect(zoom).toBeLessThan(0.05);
+      expect(zoom).toBeGreaterThanOrEqual(0.02);
+      // Rendered diagram width must fit cleanly inside the 390px phone safe viewport (314px) with zero clipping.
+      expect(stageW * zoom).toBeLessThanOrEqual(314);
+    } finally {
+      window.matchMedia = origMatchMedia;
+    }
+  });
 });

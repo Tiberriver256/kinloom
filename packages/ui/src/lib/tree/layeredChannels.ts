@@ -328,27 +328,31 @@ function countBandCrossings(
   posInLayer: Int32Array,
   scratch: FenwickScratch
 ): number {
-  if (!row || row.length <= 1) {
+  if (!row || row.length === 0) {
     return 0;
   }
   const { edgeCoords, sortedCoords, uniqueCoords, bit } = scratch;
   let edgeCount = 0;
-  let activeNodes = 0;
+  let sourcePortGroups = 0;
   for (let i = 0; i < row.length; i += 1) {
     const ri = row[i] as number;
     const aDown = downRefs[ri];
     if (!aDown || aDown.length === 0) {
       continue;
     }
-    activeNodes += 1;
+    let lastPort = Number.NaN;
     for (const ref of aDown) {
+      if (Number.isNaN(lastPort) || Math.abs(ref.selfPortNorm - lastPort) > CROSSING_EPS) {
+        sourcePortGroups += 1;
+        lastPort = ref.selfPortNorm;
+      }
       const coord = (posInLayer[ref.neighborIdx] as number) + ref.neighborPortNorm;
       edgeCoords[edgeCount] = coord;
       sortedCoords[edgeCount] = coord;
       edgeCount += 1;
     }
   }
-  if (activeNodes <= 1 || edgeCount <= 1) {
+  if (sourcePortGroups <= 1 || edgeCount <= 1) {
     return 0;
   }
 
@@ -377,28 +381,40 @@ function countBandCrossings(
     if (!aDown || aDown.length === 0) {
       continue;
     }
-    const len = aDown.length;
-    const end = cursor + len;
-    if (insertedCount > 0) {
-      for (let e = cursor; e < end; e += 1) {
-        const bPos = edgeCoords[e] as number;
-        const ub = upperBoundFloat64(uniqueCoords, uniqueLen, bPos + CROSSING_EPS);
-        let leqCount = 0;
-        for (let k = ub; k > 0; k -= k & -k) {
-          leqCount += bit[k] as number;
+    let groupStart = 0;
+    while (groupStart < aDown.length) {
+      const groupPort = aDown[groupStart]?.selfPortNorm ?? 0;
+      let groupEnd = groupStart + 1;
+      while (
+        groupEnd < aDown.length &&
+        Math.abs((aDown[groupEnd]?.selfPortNorm ?? 0) - groupPort) <= CROSSING_EPS
+      ) {
+        groupEnd += 1;
+      }
+      const groupLen = groupEnd - groupStart;
+      const end = cursor + groupLen;
+      if (insertedCount > 0) {
+        for (let e = cursor; e < end; e += 1) {
+          const bPos = edgeCoords[e] as number;
+          const ub = upperBoundFloat64(uniqueCoords, uniqueLen, bPos + CROSSING_EPS);
+          let leqCount = 0;
+          for (let k = ub; k > 0; k -= k & -k) {
+            leqCount += bit[k] as number;
+          }
+          total += insertedCount - leqCount;
         }
-        total += insertedCount - leqCount;
       }
-    }
-    for (let e = cursor; e < end; e += 1) {
-      const aPos = edgeCoords[e] as number;
-      const bitIdx = upperBoundFloat64(uniqueCoords, uniqueLen, aPos);
-      for (let k = bitIdx; k <= uniqueLen; k += k & -k) {
-        bit[k] = (bit[k] as number) + 1;
+      for (let e = cursor; e < end; e += 1) {
+        const aPos = edgeCoords[e] as number;
+        const bitIdx = upperBoundFloat64(uniqueCoords, uniqueLen, aPos);
+        for (let k = bitIdx; k <= uniqueLen; k += k & -k) {
+          bit[k] = (bit[k] as number) + 1;
+        }
       }
+      insertedCount += groupLen;
+      cursor = end;
+      groupStart = groupEnd;
     }
-    insertedCount += len;
-    cursor = end;
   }
   return total;
 }
@@ -482,6 +498,17 @@ export function minimizeLayeredCrossings(graph: LayeredGraph): LayeredGraph {
       neighborPortNorm: edge.sourcePortNorm,
       selfPortNorm: edge.targetPortNorm,
     });
+  }
+
+  for (let i = 0; i < totalItems; i += 1) {
+    const dList = downRefs[i];
+    if (dList && dList.length > 1) {
+      dList.sort((a, b) => a.selfPortNorm - b.selfPortNorm);
+    }
+    const uList = upRefs[i];
+    if (uList && uList.length > 1) {
+      uList.sort((a, b) => a.selfPortNorm - b.selfPortNorm);
+    }
   }
 
   const edgeBufCap = Math.max(1, validEdgeCount);
@@ -837,125 +864,456 @@ export function minimizeLayeredCrossings(graph: LayeredGraph): LayeredGraph {
   const bandCount = Math.max(0, numLayers - 1);
   const bandCrossings = new Int32Array(bandCount);
   const bandDirty = new Uint8Array(bandCount);
-  let currentTotalCrossings = 0;
-  for (let l = 0; l < bandCount; l += 1) {
-    const c = countBandCrossings(rowIndicesByLayer[l], downRefs, posInLayer, fenwickScratch);
-    bandCrossings[l] = c;
-    currentTotalCrossings += c;
-  }
 
-  let bestCrossings = currentTotalCrossings;
-  const bestSnapshot: Int32Array[] = rowIndicesByLayer.map((row) => Int32Array.from(row));
+  const computeTotalCrossings = (): number => {
+    let sum = 0;
+    for (let l = 0; l < bandCount; l += 1) {
+      sum += countBandCrossings(rowIndicesByLayer[l], downRefs, posInLayer, fenwickScratch);
+    }
+    return sum;
+  };
 
-  const copyCurrentToBestSnapshot = (): void => {
+  const computeTotalNormalizedEdgeSpan = (): number => {
+    let span = 0;
+    for (let l = 0; l < bandCount; l += 1) {
+      const row = rowIndicesByLayer[l];
+      const nextRow = rowIndicesByLayer[l + 1];
+      if (!row || !nextRow || row.length === 0 || nextRow.length === 0) continue;
+      const srcDenom = Math.max(1, row.length - 1);
+      const tgtDenom = Math.max(1, nextRow.length - 1);
+      for (const srcIdx of row) {
+        const dList = downRefs[srcIdx];
+        if (!dList || dList.length === 0) continue;
+        const srcPos = posInLayer[srcIdx] as number;
+        for (const ref of dList) {
+          const tgtPos = posInLayer[ref.neighborIdx] as number;
+          const sNorm = row.length === 1 ? 0.5 : (srcPos + ref.selfPortNorm) / srcDenom;
+          const tNorm = nextRow.length === 1 ? 0.5 : (tgtPos + ref.neighborPortNorm) / tgtDenom;
+          span += Math.abs(sNorm - tNorm);
+        }
+      }
+    }
+    return span;
+  };
+
+  const applySnapshot = (snapRows: readonly Int32Array[]): void => {
     for (let l = 0; l < numLayers; l += 1) {
       const row = rowIndicesByLayer[l];
-      const snap = bestSnapshot[l];
+      const snap = snapRows[l];
       if (!row || !snap) continue;
-      for (let r = 0; r < row.length; r += 1) {
-        snap[r] = row[r] as number;
+      for (let r = 0; r < snap.length; r += 1) {
+        const idx = snap[r] as number;
+        row[r] = idx;
+        posInLayer[idx] = r;
       }
     }
   };
 
-  const markLayerDirty = (l: number): void => {
-    if (l > 0) {
-      bandDirty[l - 1] = 1;
+  const cloneCurrentRows = (): Int32Array[] => rowIndicesByLayer.map((row) => Int32Array.from(row));
+
+  const siftParentWithLeaves = (layerIdx: number): boolean => {
+    const row = rowIndicesByLayer[layerIdx];
+    const nextRow = rowIndicesByLayer[layerIdx + 1];
+    if (
+      !row ||
+      !nextRow ||
+      row.length <= 1 ||
+      nextRow.length <= 1 ||
+      row.length > 32 ||
+      nextRow.length > 48
+    ) {
+      return false;
     }
-    if (l < bandCount) {
-      bandDirty[l] = 1;
+    const localBandCrossings = (): number => {
+      let c = countBandCrossings(row, downRefs, posInLayer, fenwickScratch);
+      if (layerIdx > 0) {
+        c += countBandCrossings(rowIndicesByLayer[layerIdx - 1], downRefs, posInLayer, fenwickScratch);
+      }
+      if (layerIdx + 1 < bandCount) {
+        c += countBandCrossings(nextRow, downRefs, posInLayer, fenwickScratch);
+      }
+      return c;
+    };
+    if (localBandCrossings() === 0) {
+      return false;
     }
+    const curLen = row.length;
+    const nextLen = nextRow.length;
+    let improvedAny = false;
+    const snapshotOrder = Int32Array.from(row);
+
+    const localSpan = (): number => {
+      let s = 0;
+      const curDenom = Math.max(1, curLen - 1);
+      const nextDenom = Math.max(1, nextLen - 1);
+      for (const idx of row) {
+        const p = posInLayer[idx] as number;
+        const dList = downRefs[idx];
+        if (dList) {
+          for (const ref of dList) {
+            const tp = posInLayer[ref.neighborIdx] as number;
+            s += Math.abs((p + ref.selfPortNorm) / curDenom - (tp + ref.neighborPortNorm) / nextDenom);
+          }
+        }
+      }
+      if (layerIdx > 0) {
+        const prevRow = rowIndicesByLayer[layerIdx - 1];
+        const prevDenom = Math.max(1, (prevRow?.length ?? 1) - 1);
+        for (const idx of row) {
+          const p = posInLayer[idx] as number;
+          const uList = upRefs[idx];
+          if (uList) {
+            for (const ref of uList) {
+              const upPos = posInLayer[ref.neighborIdx] as number;
+              s += Math.abs(
+                (p + ref.selfPortNorm) / curDenom -
+                  ((prevRow?.length ?? 1) === 1 ? 0.5 : (upPos + ref.neighborPortNorm) / prevDenom)
+              );
+            }
+          }
+        }
+      }
+      return s;
+    };
+
+    for (let sIdx = 0; sIdx < curLen; sIdx += 1) {
+      const nodeIdx = snapshotOrder[sIdx] as number;
+      const dList = downRefs[nodeIdx];
+      if (!dList || dList.length === 0) {
+        continue;
+      }
+      let hasChildOnNext = false;
+      for (const ref of dList) {
+        const childUps = upRefs[ref.neighborIdx];
+        if (childUps && childUps.every((u) => u.neighborIdx === nodeIdx)) {
+          hasChildOnNext = true;
+          break;
+        }
+      }
+      if (!hasChildOnNext) {
+        continue;
+      }
+
+      const savedRow = Int32Array.from(row);
+      const savedNext = Int32Array.from(nextRow);
+      const origPos = posInLayer[nodeIdx] as number;
+      let bestCross = localBandCrossings();
+      let bestLocalSpan = localSpan();
+      let bestRow: Int32Array | null = null;
+      let bestNext: Int32Array | null = null;
+
+      for (let candPos = 0; candPos < curLen; candPos += 1) {
+        if (candPos === origPos) {
+          continue;
+        }
+        for (let r = 0; r < curLen; r += 1) {
+          const v = savedRow[r] as number;
+          row[r] = v;
+          posInLayer[v] = r;
+        }
+        for (let r = 0; r < nextLen; r += 1) {
+          const v = savedNext[r] as number;
+          nextRow[r] = v;
+          posInLayer[v] = r;
+        }
+        if (candPos < origPos) {
+          for (let r = origPos; r > candPos; r -= 1) {
+            const moved = row[r - 1] as number;
+            row[r] = moved;
+            posInLayer[moved] = r;
+          }
+        } else {
+          for (let r = origPos; r < candPos; r += 1) {
+            const moved = row[r + 1] as number;
+            row[r] = moved;
+            posInLayer[moved] = r;
+          }
+        }
+        row[candPos] = nodeIdx;
+        posInLayer[nodeIdx] = candPos;
+
+        refineLayerBarycenter(layerIdx + 1, upRefs, curLen);
+        greedySwitchLayer(layerIdx + 1);
+        const candCross = localBandCrossings();
+        if (candCross < bestCross) {
+          bestCross = candCross;
+          bestLocalSpan = localSpan();
+          bestRow = Int32Array.from(row);
+          bestNext = Int32Array.from(nextRow);
+        } else if (candCross === bestCross) {
+          const candSpan = localSpan();
+          if (candSpan < bestLocalSpan - 1e-4) {
+            bestLocalSpan = candSpan;
+            bestRow = Int32Array.from(row);
+            bestNext = Int32Array.from(nextRow);
+          }
+        }
+      }
+
+      if (bestRow && bestNext) {
+        for (let r = 0; r < curLen; r += 1) {
+          const v = bestRow[r] as number;
+          row[r] = v;
+          posInLayer[v] = r;
+        }
+        for (let r = 0; r < nextLen; r += 1) {
+          const v = bestNext[r] as number;
+          nextRow[r] = v;
+          posInLayer[v] = r;
+        }
+        improvedAny = true;
+      } else {
+        for (let r = 0; r < curLen; r += 1) {
+          const v = savedRow[r] as number;
+          row[r] = v;
+          posInLayer[v] = r;
+        }
+        for (let r = 0; r < nextLen; r += 1) {
+          const v = savedNext[r] as number;
+          nextRow[r] = v;
+          posInLayer[v] = r;
+        }
+      }
+    }
+    return improvedAny;
   };
 
-  const maybeRecordBest = (): void => {
+  const runOptimizationFromCurrent = (): {
+    readonly snapshot: Int32Array[];
+    readonly crossings: number;
+    readonly span: number;
+  } => {
+    let currentTotalCrossings = 0;
+    bandDirty.fill(0);
     for (let l = 0; l < bandCount; l += 1) {
-      if (bandDirty[l] === 1) {
-        bandDirty[l] = 0;
-        const next = countBandCrossings(rowIndicesByLayer[l], downRefs, posInLayer, fenwickScratch);
-        currentTotalCrossings += next - (bandCrossings[l] as number);
-        bandCrossings[l] = next;
-      }
-    }
-    if (currentTotalCrossings <= bestCrossings) {
-      bestCrossings = currentTotalCrossings;
-      copyCurrentToBestSnapshot();
-    }
-  };
-
-  for (let sweep = 0; sweep < 4; sweep += 1) {
-    let downChanged = false;
-    for (let l = 1; l < numLayers; l += 1) {
-      let layerChanged = false;
-      if (refineLayerBarycenter(l, upRefs, rowIndicesByLayer[l - 1]?.length ?? 0)) {
-        layerChanged = true;
-      }
-      if (greedySwitchLayer(l)) {
-        layerChanged = true;
-      }
-      if (layerChanged) {
-        markLayerDirty(l);
-        downChanged = true;
-      }
-    }
-    if (downChanged) {
-      maybeRecordBest();
+      const c = countBandCrossings(rowIndicesByLayer[l], downRefs, posInLayer, fenwickScratch);
+      bandCrossings[l] = c;
+      currentTotalCrossings += c;
     }
 
-    let upChanged = false;
-    for (let l = numLayers - 2; l >= 0; l -= 1) {
-      let layerChanged = false;
-      if (refineLayerBarycenter(l, downRefs, rowIndicesByLayer[l + 1]?.length ?? 0)) {
-        layerChanged = true;
-      }
-      if (greedySwitchLayer(l)) {
-        layerChanged = true;
-      }
-      if (layerChanged) {
-        markLayerDirty(l);
-        upChanged = true;
-      }
-    }
-    if (upChanged) {
-      maybeRecordBest();
-    }
+    let bestCrossings = currentTotalCrossings;
+    let bestSnapshot = cloneCurrentRows();
 
-    if (!downChanged && !upChanged) {
-      break;
-    }
-  }
+    const copyCurrentToBestSnapshot = (): void => {
+      for (let l = 0; l < numLayers; l += 1) {
+        const row = rowIndicesByLayer[l];
+        const snap = bestSnapshot[l];
+        if (!row || !snap) continue;
+        for (let r = 0; r < row.length; r += 1) {
+          snap[r] = row[r] as number;
+        }
+      }
+    };
 
-  // Restore best barycenter ordering, then run one fast O(k^2) top-down + bottom-up sifting pass.
-  for (let l = 0; l < numLayers; l += 1) {
-    const row = rowIndicesByLayer[l];
-    const snap = bestSnapshot[l];
-    if (!row || !snap) continue;
-    for (let r = 0; r < snap.length; r += 1) {
-      const idx = snap[r] as number;
-      row[r] = idx;
-      posInLayer[idx] = r;
-    }
-  }
-
-  const siftDirty = new Uint8Array(numLayers);
-  for (let l = 0; l < numLayers; l += 1) {
-    if (siftLayerIncremental(l)) {
-      siftDirty[l] = 1;
+    const markLayerDirty = (l: number): void => {
       if (l > 0) {
+        bandDirty[l - 1] = 1;
+      }
+      if (l < bandCount) {
+        bandDirty[l] = 1;
+      }
+    };
+
+    const maybeRecordBest = (): void => {
+      for (let l = 0; l < bandCount; l += 1) {
+        if (bandDirty[l] === 1) {
+          bandDirty[l] = 0;
+          const next = countBandCrossings(rowIndicesByLayer[l], downRefs, posInLayer, fenwickScratch);
+          currentTotalCrossings += next - (bandCrossings[l] as number);
+          bandCrossings[l] = next;
+        }
+      }
+      if (currentTotalCrossings <= bestCrossings) {
+        bestCrossings = currentTotalCrossings;
+        copyCurrentToBestSnapshot();
+      }
+    };
+
+    for (let sweep = 0; sweep < 4; sweep += 1) {
+      let downChanged = false;
+      for (let l = 1; l < numLayers; l += 1) {
+        let layerChanged = false;
+        if (refineLayerBarycenter(l, upRefs, rowIndicesByLayer[l - 1]?.length ?? 0)) {
+          layerChanged = true;
+        }
+        if (greedySwitchLayer(l)) {
+          layerChanged = true;
+        }
+        if (layerChanged) {
+          markLayerDirty(l);
+          downChanged = true;
+        }
+      }
+      if (downChanged) {
+        maybeRecordBest();
+      }
+
+      let upChanged = false;
+      for (let l = numLayers - 2; l >= 0; l -= 1) {
+        let layerChanged = false;
+        if (refineLayerBarycenter(l, downRefs, rowIndicesByLayer[l + 1]?.length ?? 0)) {
+          layerChanged = true;
+        }
+        if (greedySwitchLayer(l)) {
+          layerChanged = true;
+        }
+        if (layerChanged) {
+          markLayerDirty(l);
+          upChanged = true;
+        }
+      }
+      if (upChanged) {
+        maybeRecordBest();
+      }
+
+      if (!downChanged && !upChanged) {
+        break;
+      }
+    }
+
+    applySnapshot(bestSnapshot);
+
+    const siftDirty = new Uint8Array(numLayers);
+    for (let l = 0; l < numLayers; l += 1) {
+      if (siftLayerIncremental(l)) {
+        siftDirty[l] = 1;
+        if (l > 0) siftDirty[l - 1] = 1;
+        if (l + 1 < numLayers) siftDirty[l + 1] = 1;
+      }
+    }
+    for (let l = numLayers - 1; l >= 0; l -= 1) {
+      if (siftDirty[l] === 0) continue;
+      if (siftLayerIncremental(l) && l > 0) {
         siftDirty[l - 1] = 1;
       }
-      if (l + 1 < numLayers) {
-        siftDirty[l + 1] = 1;
+    }
+
+    // Joint parent + exclusive-leaf-cluster sifting breaks single-layer local deadlocks when crossings remain.
+    if (computeTotalCrossings() > 0) {
+      for (let pass = 0; pass < 2; pass += 1) {
+        let jointChanged = false;
+        for (let l = 0; l < numLayers - 1; l += 1) {
+          if (siftParentWithLeaves(l)) {
+            jointChanged = true;
+            if (l > 0) siftLayerIncremental(l - 1);
+            siftLayerIncremental(l);
+            siftLayerIncremental(l + 1);
+          }
+        }
+        if (!jointChanged || computeTotalCrossings() === 0) {
+          break;
+        }
+      }
+    }
+
+    const finalCrossings = computeTotalCrossings();
+    const finalSpan = computeTotalNormalizedEdgeSpan();
+    if (finalCrossings > bestCrossings) {
+      applySnapshot(bestSnapshot);
+      return {
+        snapshot: bestSnapshot,
+        crossings: bestCrossings,
+        span: computeTotalNormalizedEdgeSpan(),
+      };
+    }
+    bestSnapshot = cloneCurrentRows();
+    return { snapshot: bestSnapshot, crossings: finalCrossings, span: finalSpan };
+  };
+
+  const buildSubtreeSeed = (direction: 'top-down' | 'bottom-up', reverseOrder: boolean): Int32Array[] => {
+    const visited = new Uint8Array(totalItems);
+    const seededRows: number[][] = Array.from({ length: numLayers }, () => []);
+    const itemLayer = new Int32Array(totalItems);
+    for (let l = 0; l < numLayers; l += 1) {
+      const row = rowIndicesByLayer[l];
+      if (!row) continue;
+      for (const idx of row) {
+        itemLayer[idx] = l;
+      }
+    }
+
+    const visit = (idx: number): void => {
+      if (visited[idx] === 1) return;
+      visited[idx] = 1;
+      seededRows[itemLayer[idx] as number]?.push(idx);
+      const primary = direction === 'top-down' ? downRefs[idx] : upRefs[idx];
+      if (primary) {
+        if (reverseOrder && direction === 'bottom-up') {
+          for (let k = primary.length - 1; k >= 0; k -= 1) {
+            const ref = primary[k];
+            if (ref) visit(ref.neighborIdx);
+          }
+        } else {
+          for (const ref of primary) {
+            visit(ref.neighborIdx);
+          }
+        }
+      }
+      const secondary = direction === 'top-down' ? upRefs[idx] : downRefs[idx];
+      if (secondary) {
+        if (reverseOrder && direction === 'top-down') {
+          for (let k = secondary.length - 1; k >= 0; k -= 1) {
+            const ref = secondary[k];
+            if (ref) visit(ref.neighborIdx);
+          }
+        } else {
+          for (const ref of secondary) {
+            visit(ref.neighborIdx);
+          }
+        }
+      }
+    };
+
+    const visitRow = (row: readonly number[] | undefined): void => {
+      if (!row) return;
+      if (reverseOrder) {
+        for (let r = row.length - 1; r >= 0; r -= 1) {
+          visit(row[r] as number);
+        }
+      } else {
+        for (const idx of row) {
+          visit(idx);
+        }
+      }
+    };
+
+    if (direction === 'top-down') {
+      for (let l = 0; l < numLayers; l += 1) {
+        visitRow(rowIndicesByLayer[l]);
+      }
+    } else {
+      for (let l = numLayers - 1; l >= 0; l -= 1) {
+        visitRow(rowIndicesByLayer[l]);
+      }
+    }
+
+    return seededRows.map((row) => Int32Array.from(row));
+  };
+
+  // Evaluate chronological seed first; only explore connected-subtree DFS restarts when crossings remain.
+  let winner = runOptimizationFromCurrent();
+  if (winner.crossings > 0) {
+    const seeds = [
+      buildSubtreeSeed('top-down', false),
+      buildSubtreeSeed('bottom-up', false),
+      buildSubtreeSeed('top-down', true),
+      buildSubtreeSeed('bottom-up', true),
+    ];
+    for (const seed of seeds) {
+      applySnapshot(seed);
+      const candidate = runOptimizationFromCurrent();
+      if (
+        candidate.crossings < winner.crossings ||
+        (candidate.crossings === winner.crossings && candidate.span < winner.span - 1e-4)
+      ) {
+        winner = candidate;
+      }
+      if (winner.crossings === 0) {
+        break;
       }
     }
   }
-  for (let l = numLayers - 1; l >= 0; l -= 1) {
-    if (siftDirty[l] === 0) {
-      continue;
-    }
-    if (siftLayerIncremental(l) && l > 0) {
-      siftDirty[l - 1] = 1;
-    }
-  }
+  applySnapshot(winner.snapshot);
 
   const orderedLayers: LayerItem[][] = rowIndicesByLayer.map((row) => {
     const out: LayerItem[] = [];
@@ -973,5 +1331,108 @@ export function minimizeLayeredCrossings(graph: LayeredGraph): LayeredGraph {
     edges: graph.edges,
     dummyChainsByEdgeKey: graph.dummyChainsByEdgeKey,
     portsByUnitId: graph.portsByUnitId,
+  };
+}
+
+/**
+ * Orients 2-person couples `[A, B]` toward their respective upper parent positions in an ordered
+ * layered graph so incoming parent edges do not cross above a couple card pair.
+ * Returns a new model view (without mutating the input) and whether any couple flipped.
+ */
+export function orientCouplesTowardParents(
+  model: ArchivalTreeModel,
+  orderedGraph: LayeredGraph
+): { readonly model: ArchivalTreeModel; readonly flippedCount: number } {
+  const posById = new Map<string, number>();
+  const layerLenById = new Map<string, number>();
+  for (const layer of orderedGraph.layers) {
+    for (let r = 0; r < layer.length; r += 1) {
+      const item = layer[r] as LayerItem;
+      posById.set(item.id, r);
+      layerLenById.set(item.id, layer.length);
+    }
+  }
+
+  const incomingByUnitId = new Map<
+    string,
+    { leftSum: number; leftCount: number; rightSum: number; rightCount: number }
+  >();
+  for (const edge of orderedGraph.edges) {
+    const srcPos = posById.get(edge.sourceId);
+    if (srcPos === undefined || Math.abs(edge.targetPortNorm) < CROSSING_EPS) {
+      continue;
+    }
+    const srcLen = layerLenById.get(edge.sourceId) as number;
+    const srcCoord = srcPos + edge.sourcePortNorm;
+    const srcNorm = srcLen <= 1 ? 0.5 : srcCoord / (srcLen - 1);
+    let rec = incomingByUnitId.get(edge.targetId);
+    if (!rec) {
+      rec = { leftSum: 0, leftCount: 0, rightSum: 0, rightCount: 0 };
+      incomingByUnitId.set(edge.targetId, rec);
+    }
+    if (edge.targetPortNorm < 0) {
+      rec.leftSum += srcNorm;
+      rec.leftCount += 1;
+    } else {
+      rec.rightSum += srcNorm;
+      rec.rightCount += 1;
+    }
+  }
+
+  let flippedCount = 0;
+  const flippedUnitsById = new Map<string, TreeFamilyUnit>();
+
+  for (const layer of orderedGraph.layers) {
+    const layerLen = layer.length;
+    for (let r = 0; r < layerLen; r += 1) {
+      const item = layer[r] as LayerItem;
+      if (item.kind !== 'unit') continue;
+      const unit = item.unit;
+      if (unit.orderedMemberIds.length !== 2 || unit.unionIds.length > 1) {
+        continue;
+      }
+      const inc = incomingByUnitId.get(unit.id);
+      if (!inc) continue;
+      let shouldFlip = false;
+      if (inc.leftCount > 0 && inc.rightCount > 0) {
+        shouldFlip = inc.leftSum / inc.leftCount > inc.rightSum / inc.rightCount + CROSSING_EPS;
+      } else if (layerLen > 1) {
+        const unitNorm = r / (layerLen - 1);
+        shouldFlip =
+          inc.leftCount > 0
+            ? inc.leftSum / inc.leftCount > unitNorm + 0.08
+            : inc.rightSum / inc.rightCount < unitNorm - 0.08;
+      }
+      if (shouldFlip) {
+        const [a, b] = unit.orderedMemberIds as [string, string];
+        flippedUnitsById.set(unit.id, {
+          ...unit,
+          orderedMemberIds: [b, a],
+        });
+        flippedCount += 1;
+      }
+    }
+  }
+
+  if (flippedCount === 0) {
+    return { model, flippedCount: 0 };
+  }
+
+  const nextUnitsById = new Map(model.unitsById);
+  for (const [id, unit] of flippedUnitsById.entries()) {
+    nextUnitsById.set(id, unit);
+  }
+  const nextGenerations = model.generations.map((gen) => ({
+    ...gen,
+    units: gen.units.map((u) => flippedUnitsById.get(u.id) ?? u),
+  }));
+
+  return {
+    model: {
+      ...model,
+      generations: nextGenerations,
+      unitsById: nextUnitsById,
+    },
+    flippedCount,
   };
 }

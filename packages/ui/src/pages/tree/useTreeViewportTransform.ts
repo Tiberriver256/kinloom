@@ -27,7 +27,7 @@ export const LARGE_TREE_GENERATION_THRESHOLD = 8;
 export const MIN_READABLE_INITIAL_ZOOM = 0.75;
 export const MIN_MOBILE_INITIAL_ZOOM = 0.86;
 export const MOBILE_ZOOM_CONTROLS_COLUMN_PX = 58;
-const MIN_FIT_ZOOM = 0.05;
+export const MIN_FIT_ZOOM = 0.02;
 const INITIAL_SEMANTIC_ZOOM: SemanticZoomLevel = resolveSemanticZoomLevel(INITIAL_TREE_TRANSFORM.zoom);
 const INITIAL_ZOOM_PERCENT: number = Math.round(INITIAL_TREE_TRANSFORM.zoom * 100);
 

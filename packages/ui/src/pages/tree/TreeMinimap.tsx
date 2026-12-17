@@ -70,7 +70,7 @@ export const TreeMinimap: React.FC<TreeMinimapProps> = ({
     [bounds.minX, bounds.minY, graphH, graphW, onNavigateToPoint]
   );
 
-  const safeZoom = Math.max(0.05, snapshot.zoom);
+  const safeZoom = Math.max(0.02, snapshot.zoom);
   const rawViewX = -snapshot.pan.x / safeZoom;
   const rawViewY = -snapshot.pan.y / safeZoom;
   const rawViewW = snapshot.viewportWidth / safeZoom;

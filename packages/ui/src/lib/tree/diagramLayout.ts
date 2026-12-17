@@ -10,6 +10,7 @@ import {
   type DummyChainEntry,
   makeLayeredEdgeKey,
   minimizeLayeredCrossings,
+  orientCouplesTowardParents,
   type UnitFootprintSize,
 } from './layeredChannels.js';
 import type { UnionPortSlot } from './layeredPorts.js';
@@ -994,9 +995,15 @@ export function computeArchivalDiagramLayout(model: ArchivalTreeModel): Archival
   const leftPad = 148;
   const topPad = 48;
 
-  // 1-3: Fixed marriage ports + multi-gen dummy channels + crossing minimization + Brandes-Kopf X placement.
+  // 1-3: Fixed marriage ports + multi-gen dummy channels + crossing minimization + couple orientation + Brandes-Kopf + PAVA X placement.
   const rawGraph = buildLayeredGraphWithDummyChannels(model, computeUnitFootprint);
-  const layeredGraph = minimizeLayeredCrossings(rawGraph);
+  let layeredGraph = minimizeLayeredCrossings(rawGraph);
+  const oriented = orientCouplesTowardParents(model, layeredGraph);
+  if (oriented.flippedCount > 0) {
+    layeredGraph = minimizeLayeredCrossings(
+      buildLayeredGraphWithDummyChannels(oriented.model, computeUnitFootprint)
+    );
+  }
   const itemXById = assignBrandesKopfX(layeredGraph, leftPad);
 
   const activeBusCountByGen = new Map<number, number>();
