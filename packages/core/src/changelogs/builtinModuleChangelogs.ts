@@ -19,6 +19,26 @@ export const BUILTIN_MODULE_CHANGELOGS: readonly BuiltinModuleChangelogRecord[] 
     name: 'Kinloom Core',
     entries: [
       {
+        version: '0.159.0',
+        date: '2026-12-18',
+        summary:
+          'Added Discussion Mode schemas, W3C TextQuoteSelector re-anchoring engine, first-class viewer role guards, and shared SSRF IP policy.',
+        changes: [
+          {
+            category: 'added',
+            text: 'Added discussion schemas, store contracts, and the W3C TextQuoteSelector re-anchoring engine under discussions/.',
+          },
+          {
+            category: 'added',
+            text: 'Added the first-class viewer role to authGuards.ts and access contracts.',
+          },
+          {
+            category: 'changed',
+            text: 'Extracted the pure SSRF IP classifier (ssrfIpPolicy.ts) for shared use across server, CLI, and book backend containers.',
+          },
+        ],
+      },
+      {
         version: '0.158.2',
         date: '2026-12-17',
         summary: 'Kinloom v0.158.2 release.',
@@ -2577,6 +2597,26 @@ export const BUILTIN_MODULE_CHANGELOGS: readonly BuiltinModuleChangelogRecord[] 
     id: '@kinloom/server',
     name: 'Kinloom Server',
     entries: [
+      {
+        version: '0.159.0',
+        date: '2026-12-18',
+        summary:
+          'Added Discussion Mode service and routes, Researcher Queue APIs, first-class viewer role enforcement, and Resend completion emails.',
+        changes: [
+          {
+            category: 'added',
+            text: 'Added DiscussionService, discussion HTTP routes, and the in-memory discussion store adapter for narrative and photo region annotations.',
+          },
+          {
+            category: 'added',
+            text: 'Added Resend research completion email notifications (researchCompletionEmail.ts) and Researcher Queue workflows.',
+          },
+          {
+            category: 'changed',
+            text: 'Enforced the first-class viewer role across auth middleware, access stores, admin routes, and wiki routes.',
+          },
+        ],
+      },
       {
         version: '0.158.2',
         date: '2026-12-17',
@@ -5181,6 +5221,22 @@ export const BUILTIN_MODULE_CHANGELOGS: readonly BuiltinModuleChangelogRecord[] 
     name: 'Kinloom Cloudflare Worker',
     entries: [
       {
+        version: '0.159.0',
+        date: '2026-12-18',
+        summary:
+          'Added D1 migration 0017 for discussion threads and the viewer role, plus the D1 discussion store adapter.',
+        changes: [
+          {
+            category: 'added',
+            text: 'Added D1 migration 0017_discussion_threads_and_viewer_role.sql and the D1 discussionStore adapter.',
+          },
+          {
+            category: 'changed',
+            text: 'Updated D1 access stores, row mappers, and auto-bootstrap to support discussion tables and the viewer role.',
+          },
+        ],
+      },
+      {
         version: '0.158.2',
         date: '2026-12-17',
         summary: 'Kinloom v0.158.2 release.',
@@ -7709,6 +7765,26 @@ export const BUILTIN_MODULE_CHANGELOGS: readonly BuiltinModuleChangelogRecord[] 
     id: '@kinloom/ui',
     name: 'Kinloom UI',
     entries: [
+      {
+        version: '0.159.0',
+        date: '2026-12-18',
+        summary:
+          'Added Discussion Mode, Photo Region Annotator, Researcher Queue page, viewer role controls, and research completion email preferences.',
+        changes: [
+          {
+            category: 'added',
+            text: 'Added Discussion Mode margin rail, text selection popover, annotated text regions, and revision snapshot comparison dialog.',
+          },
+          {
+            category: 'added',
+            text: 'Added LightboxRegionAnnotator for photo region discussions and the Researcher Queue triage page.',
+          },
+          {
+            category: 'added',
+            text: 'Added viewer role management in Admin Members and research completion email toggle controls in the account menu.',
+          },
+        ],
+      },
       {
         version: '0.158.2',
         date: '2026-12-17',
@@ -10271,6 +10347,18 @@ export const BUILTIN_MODULE_CHANGELOGS: readonly BuiltinModuleChangelogRecord[] 
     id: '@kinloom/cli',
     name: 'Kinloom CLI',
     entries: [
+      {
+        version: '0.159.0',
+        date: '2026-12-18',
+        summary:
+          'Updated D1 SQL migration parsing for migration 0017 and adopted the shared SSRF IP policy in HTTP URL validation.',
+        changes: [
+          {
+            category: 'changed',
+            text: 'Updated sqlParser.ts to support D1 migration 0017 statements and wired urlPolicy.ts to the shared @kinloom/core SSRF IP classifier.',
+          },
+        ],
+      },
       {
         version: '0.158.2',
         date: '2026-12-17',
@@ -12836,6 +12924,17 @@ export const BUILTIN_MODULE_CHANGELOGS: readonly BuiltinModuleChangelogRecord[] 
     id: '@kinloom/tokens',
     name: 'Kinloom Design Tokens',
     entries: [
+      {
+        version: '0.159.0',
+        date: '2026-12-18',
+        summary: 'Aligned package version metadata for Kinloom v0.159.0.',
+        changes: [
+          {
+            category: 'changed',
+            text: 'Updated package version to 0.159.0.',
+          },
+        ],
+      },
       {
         version: '0.158.2',
         date: '2026-12-17',
