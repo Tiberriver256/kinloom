@@ -887,10 +887,28 @@ async function main() {
 
   // 5. Server + Worker D1/R2 batch submit & incremental R2 bundle sync (Miniflare)
   const mf = new Miniflare({
-    modules: true,
-    script: 'export default { fetch() { return new Response("ok"); } };',
-    d1Databases: { DB: 'kinloom-bench-db' },
-    r2Buckets: { MEDIA_BUCKET: 'kinloom-bench-bucket' },
+    workers: [
+      {
+        config: {
+          name: 'kinloom-bench',
+          compatibilityDate: '2026-08-06',
+          manifest: {
+            mainModule: 'index.mjs',
+            modules: {
+              'index.mjs': {
+                type: 'esm',
+                contents: 'export default { fetch() { return new Response("ok"); } };',
+              },
+            },
+          },
+          env: {
+            DB: { type: 'd1', id: 'kinloom-bench-db' },
+            MEDIA_BUCKET: { type: 'r2', name: 'kinloom-bench-bucket' },
+          },
+          exports: {},
+        },
+      },
+    ],
   });
   try {
     const db = await mf.getD1Database('DB');
@@ -1071,7 +1089,7 @@ async function main() {
             },
             submission: {
               batch_id: asBatchId(`batch_bench_${pad(batchCounter, 4)}`),
-              summary: `Benchmark 40-entity batch ${batchCounter}`,
+              summary: `chore: Benchmark 40-entity batch ${batchCounter}`,
               has_primary_source: true,
               patches,
             },

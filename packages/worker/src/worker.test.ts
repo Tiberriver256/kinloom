@@ -181,10 +181,25 @@ async function createMiniflareFixture(): Promise<MiniflareFixture> {
   await db.batch(RESET_D1_TABLES.map((sql) => db.prepare(sql)));
   await clearR2Bucket(bucket);
 
+  // Give each test its own R2Bucket handle identity so per-isolate WeakMap bundle memos
+  // do not leak across tests after wiping D1 and R2.
+  const isolatedBucket: R2Bucket = {
+    head: (key) => bucket.head(key),
+    get: (key, options) => bucket.get(key, options),
+    put: (key, value, options) => bucket.put(key, value, options),
+    delete: (keys) => bucket.delete(keys),
+    ...(bucket.createMultipartUpload
+      ? { createMultipartUpload: (key, options) => bucket.createMultipartUpload!(key, options) }
+      : {}),
+    ...(bucket.resumeMultipartUpload
+      ? { resumeMultipartUpload: (key, uploadId) => bucket.resumeMultipartUpload!(key, uploadId) }
+      : {}),
+  };
+
   return {
     mf,
     db,
-    bucket,
+    bucket: isolatedBucket,
     dispose: async () => {},
   };
 }

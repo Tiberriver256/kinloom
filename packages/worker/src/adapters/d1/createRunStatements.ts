@@ -307,6 +307,46 @@ export function pushCreateRunStatements(
  * triggering the `revisions` `parent_revision_id IS NOT NULL` CHECK constraint so `db.batch()`
  * rolls back atomically with identical conflict semantics to single-statement updates.
  */
+function pushChunkEntityUpdateStatement(
+  db: D1Database,
+  chunkOps: readonly AtomicMutationOp[],
+  nowIso: string,
+  statements: D1PreparedStatement[]
+): void {
+  if (chunkOps.length === 0) {
+    return;
+  }
+  const slugRows = chunkOps.map((op) => {
+    const slugInfo = resolveSlugForOp(op);
+    return [op.entity_type, op.entity_id, slugInfo.updateSlug ? 1 : 0, slugInfo.value];
+  });
+  statements.push(
+    prepareD1Statement(
+      db,
+      `UPDATE entities
+          SET slug = CASE WHEN j.update_slug = 1 THEN j.slug ELSE entities.slug END,
+              data_json = r.after_json,
+              current_revision_id = r.revision_id,
+              has_primary_source = r.has_primary_source,
+              deleted_at = NULL,
+              updated_at = ?
+         FROM revisions AS r
+         JOIN (
+           SELECT json_extract(value, '$[0]') AS entity_type,
+                  json_extract(value, '$[1]') AS entity_id,
+                  json_extract(value, '$[2]') AS update_slug,
+                  json_extract(value, '$[3]') AS slug
+           FROM json_each(?)
+         ) AS j
+           ON j.entity_type = r.entity_type
+          AND j.entity_id = r.entity_id
+        WHERE r.revision_id BETWEEN last_insert_rowid() - ? AND last_insert_rowid()
+          AND entities.entity_type = r.entity_type
+          AND entities.entity_id = r.entity_id`
+    ).bind(nowIso, JSON.stringify(slugRows), chunkOps.length - 1)
+  );
+}
+
 export function pushUpdateRunStatements(
   db: D1Database,
   params: {
@@ -366,10 +406,11 @@ export function pushUpdateRunStatements(
     ]);
     const uniformPrimaryInt = firstPrimary ? 1 : 0;
     for (const chunk of chunkJsonArrayWithRanges(compactRows)) {
+      const chunkOps = ops.slice(chunk.start, chunk.start + chunk.count);
       revisionResultEntries.push({
         stmtIndex: statements.length,
         kind: 'update',
-        ops: ops.slice(chunk.start, chunk.start + chunk.count),
+        ops: chunkOps,
       });
       if (includeChangesetColumns) {
         statements.push(
@@ -449,6 +490,7 @@ export function pushUpdateRunStatements(
           )
         );
       }
+      pushChunkEntityUpdateStatement(db, chunkOps, nowIso, statements);
     }
   } else {
     const revisionRows = includeChangesetColumns
@@ -476,10 +518,11 @@ export function pushUpdateRunStatements(
         ]);
 
     for (const chunk of chunkJsonArrayWithRanges(revisionRows)) {
+      const chunkOps = ops.slice(chunk.start, chunk.start + chunk.count);
       revisionResultEntries.push({
         stmtIndex: statements.length,
         kind: 'update',
-        ops: ops.slice(chunk.start, chunk.start + chunk.count),
+        ops: chunkOps,
       });
       if (includeChangesetColumns) {
         statements.push(
@@ -548,48 +591,7 @@ export function pushUpdateRunStatements(
           ).bind(batchId, author.author_id, author.author_name, author.author_type, nowIso, chunk.json)
         );
       }
+      pushChunkEntityUpdateStatement(db, chunkOps, nowIso, statements);
     }
-  }
-
-  const entityUpdateRows = ops.map((op, i) => {
-    const slugInfo = resolveSlugForOp(op);
-    return [
-      op.entity_type,
-      op.entity_id,
-      slugInfo.updateSlug ? 1 : 0,
-      slugInfo.value,
-      op.has_primary_source ? 1 : 0,
-      afterJsons[i],
-    ];
-  });
-
-  for (const rowsJson of chunkJsonArray(entityUpdateRows)) {
-    statements.push(
-      prepareD1Statement(
-        db,
-        `UPDATE entities
-            SET slug = CASE WHEN j.update_slug = 1 THEN j.slug ELSE entities.slug END,
-                data_json = j.after_json,
-                current_revision_id = (
-                  SELECT r2.revision_id FROM revisions AS r2
-                  WHERE r2.entity_type = j.entity_type AND r2.entity_id = j.entity_id
-                  ORDER BY r2.revision_id DESC LIMIT 1
-                ),
-                has_primary_source = j.has_primary_source,
-                deleted_at = NULL,
-                updated_at = ?
-           FROM (
-             SELECT json_extract(value, '$[0]') AS entity_type,
-                    json_extract(value, '$[1]') AS entity_id,
-                    json_extract(value, '$[2]') AS update_slug,
-                    json_extract(value, '$[3]') AS slug,
-                    json_extract(value, '$[4]') AS has_primary_source,
-                    json_extract(value, '$[5]') AS after_json
-             FROM json_each(?)
-           ) AS j
-          WHERE entities.entity_type = j.entity_type
-            AND entities.entity_id = j.entity_id`
-      ).bind(nowIso, rowsJson)
-    );
   }
 }

@@ -788,6 +788,38 @@ export class R2IncrementalPatchBundleCache implements BundleCache {
     memos.set(this.memoKey, memo);
   }
 
+  hasWarmMemo(): boolean {
+    return storedBundleMemos.get(this.bucket)?.has(this.memoKey) === true;
+  }
+
+  getCachedFromMemo(
+    ifNoneMatch: string | null,
+    expectedRevisionId: RevisionId
+  ):
+    | { status: 'not_modified'; etag: string }
+    | { status: 'hit'; object: CachedBundleObject }
+    | { status: 'miss' } {
+    const memo = storedBundleMemos.get(this.bucket)?.get(this.memoKey);
+    if (!memo || memo.revision < expectedRevisionId) {
+      return { status: 'miss' };
+    }
+    if (ifNoneMatch && matchesIfNoneMatch(ifNoneMatch, memo.etag)) {
+      return { status: 'not_modified', etag: memo.etag };
+    }
+    const encoded = ensureMemoEncoded(memo);
+    return {
+      status: 'hit',
+      object: {
+        etag: memo.etag,
+        revision_id: memo.revision,
+        body: createBytesStream(encoded.chunks),
+        byteLength: encoded.byteLength,
+        generated_at: memo.generatedAt,
+        parsedBundle: memo.bundle,
+      },
+    };
+  }
+
   async getCached(
     ifNoneMatch: string | null
   ): Promise<

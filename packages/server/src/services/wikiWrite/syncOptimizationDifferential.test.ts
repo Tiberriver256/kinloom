@@ -3,6 +3,8 @@ import {
   asBatchId,
   asRevisionId,
   BatchSubmissionSchema,
+  type BundleCache,
+  type CachedBundleObject,
   type EntityType,
   extractCollectionsFromSnapshot,
   filterMediaForPrivacy,
@@ -15,9 +17,9 @@ import {
   toEntityPayload,
 } from '@kinloom/core';
 import fc from 'fast-check';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { createInMemoryServerPorts } from '../../adapters/inMemory.js';
-import { BundleReadService } from '../bundleReadService.js';
+import { BundleReadService, type BundleReadTelemetry } from '../bundleReadService.js';
 import { tryFastValidateBatchSubmission } from './batchCompiler.js';
 
 const TEST_CONFIG = parseKinloomConfig({
@@ -478,5 +480,117 @@ describe('server sync optimization property & differential tests', () => {
       ),
       { numRuns: 80 }
     );
+  });
+
+  it('BundleReadService.getBundle uses getCachedFromMemo on warm hits/304s, falls back on stale memo, and runs cold reads in parallel', async () => {
+    const ports = createInMemoryServerPorts(TEST_CONFIG);
+    const spans: string[] = [];
+    let cacheStatus: string | null = null;
+    let bundleRev: number | null = null;
+    const telemetry: BundleReadTelemetry = {
+      now: () => 100,
+      recordSpan: (span) => {
+        spans.push(span);
+      },
+      setCacheStatus: (status) => {
+        cacheStatus = status;
+      },
+      setBundleRevision: (rev) => {
+        bundleRev = rev;
+      },
+    };
+
+    let headRev = asRevisionId(5);
+    const mockRepo = {
+      ...ports.repository,
+      getHeadRevisionId: vi.fn(async () => headRev),
+    };
+
+    const warmObj: CachedBundleObject = {
+      etag: '"r5-abcd1234"',
+      revision_id: asRevisionId(5),
+      body: '{"meta":{"revision_id":5}}',
+      byteLength: 25,
+      generated_at: '2026-12-08T15:00:00.000Z',
+    };
+    const freshObj: CachedBundleObject = {
+      etag: '"r6-abcd1234"',
+      revision_id: asRevisionId(6),
+      body: '{"meta":{"revision_id":6}}',
+      byteLength: 25,
+      generated_at: '2026-12-08T15:05:00.000Z',
+    };
+
+    let warm = true;
+    let memoRev = asRevisionId(5);
+    const getCachedSpy = vi.fn(async () => ({ status: 'hit' as const, object: freshObj }));
+    const mockCache: BundleCache = {
+      hasWarmMemo: () => warm,
+      getCachedFromMemo: (ifNoneMatch, expectedRevisionId) => {
+        if (!warm || memoRev < expectedRevisionId) {
+          return { status: 'miss' };
+        }
+        if (ifNoneMatch === warmObj.etag) {
+          return { status: 'not_modified', etag: warmObj.etag };
+        }
+        return { status: 'hit', object: warmObj };
+      },
+      getCached: getCachedSpy,
+      rebuildAndStore: vi.fn(async () => freshObj),
+    };
+
+    const service = new BundleReadService({
+      repository: mockRepo,
+      bundleCache: mockCache,
+      clock: ports.clock,
+      siteConfig: TEST_CONFIG,
+    });
+
+    // Warm hit: skips getCached()
+    spans.length = 0;
+    const hitRes = await service.getBundle({ ifNoneMatch: null, telemetry });
+    expect(hitRes).toEqual({ status: 'hit', object: warmObj });
+    expect(getCachedSpy).not.toHaveBeenCalled();
+    expect(spans).toEqual(['d1']);
+    expect(cacheStatus).toBe('hit');
+    expect(bundleRev).toBe(5);
+
+    // Warm 304: skips getCached()
+    spans.length = 0;
+    const notModRes = await service.getBundle({ ifNoneMatch: warmObj.etag, telemetry });
+    expect(notModRes).toEqual({ status: 'not_modified', etag: warmObj.etag });
+    expect(getCachedSpy).not.toHaveBeenCalled();
+    expect(spans).toEqual(['d1']);
+    expect(cacheStatus).toBe('not_modified');
+    expect(bundleRev).toBe(5);
+
+    // Stale memo (memoRev < headRev): falls back to getCached()
+    headRev = asRevisionId(6);
+    spans.length = 0;
+    const staleRes = await service.getBundle({ ifNoneMatch: null, telemetry });
+    expect(staleRes).toEqual({ status: 'hit', object: freshObj });
+    expect(getCachedSpy).toHaveBeenCalledTimes(1);
+    expect(spans).toEqual(['d1', 'r2']);
+    expect(cacheStatus).toBe('hit');
+    expect(bundleRev).toBe(6);
+
+    // Cold isolate (hasWarmMemo === false): D1 and R2 run in parallel
+    warm = false;
+    let resolveD1!: (rev: ReturnType<typeof asRevisionId>) => void;
+    let r2InvokedWhileD1Pending = false;
+    mockRepo.getHeadRevisionId.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveD1 = resolve;
+        })
+    );
+    getCachedSpy.mockImplementationOnce(async () => {
+      r2InvokedWhileD1Pending = true;
+      resolveD1(asRevisionId(6));
+      return { status: 'hit', object: freshObj };
+    });
+    const coldRes = await service.getBundle({ ifNoneMatch: null, telemetry });
+    expect(r2InvokedWhileD1Pending).toBe(true);
+    expect(coldRes).toEqual({ status: 'hit', object: freshObj });
   });
 });

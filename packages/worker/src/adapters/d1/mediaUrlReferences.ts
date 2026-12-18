@@ -453,6 +453,7 @@ export async function backfillMediaUrlReferences(
   if (meta?.backfillComplete) {
     setD1SchemaCapability(db, 'mediaUrlReferences', true);
     setD1SchemaCapability(db, 'mediaUrlReferencesTable', true);
+    setD1SchemaCapability(db, 'mediaUrlReferencesMetaSeeded', true);
     return {
       complete: true,
       backfilledRevisionId: meta.backfilledRevisionId,
@@ -628,6 +629,7 @@ export async function backfillMediaUrlReferences(
 
   setD1SchemaCapability(db, 'mediaUrlReferences', true);
   setD1SchemaCapability(db, 'mediaUrlReferencesTable', true);
+  setD1SchemaCapability(db, 'mediaUrlReferencesMetaSeeded', true);
 
   return {
     complete: true,

@@ -281,6 +281,14 @@ export interface CachedBundleObject {
 
 export interface BundleCache {
   readonly adapterKind?: string;
+  hasWarmMemo?(): boolean;
+  getCachedFromMemo?(
+    ifNoneMatch: string | null,
+    expectedRevisionId: RevisionId
+  ):
+    | { status: 'not_modified'; etag: string }
+    | { status: 'hit'; object: CachedBundleObject }
+    | { status: 'miss' };
   getCached(
     ifNoneMatch: string | null
   ): Promise<

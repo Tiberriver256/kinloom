@@ -43,6 +43,10 @@ const MAGIC_LINK_NEXT_PATH_SQL = fs.readFileSync(
   path.join(MIGRATIONS_DIR, '0012_magic_link_next_path.sql'),
   'utf8'
 );
+const MEDIA_URL_REFERENCES_SQL = fs.readFileSync(
+  path.join(MIGRATIONS_DIR, '0015_media_url_references.sql'),
+  'utf8'
+);
 
 async function execMigrationSql(db: D1Database, sql: string): Promise<void> {
   const withoutComments = sql
@@ -159,6 +163,8 @@ describe('D1 schema capability caching and batched duplicate checks', () => {
       HEAL_CHANGESET: 'cap-heal-changeset',
       HEAL_MAGIC: 'cap-heal-magic',
       TTL_RECOVERY: 'cap-ttl-recovery',
+      PRE_0015_COMMIT: 'cap-pre-0015-commit',
+      BULK_UPDATE_CHUNKS: 'cap-bulk-update-chunks',
     },
   });
 
@@ -815,5 +821,220 @@ describe('D1 schema capability caching and batched duplicate checks', () => {
     } finally {
       nowSpy.mockRestore();
     }
+  });
+
+  it('caches pre-0015 mediaUrlReferencesTable as false for 30s to skip retries and picks up migration 0015 after TTL expiry without an isolate restart', async () => {
+    const baseTimeMs = 1_796_790_000_000;
+    const rawDb = (await mf.getD1Database('PRE_0015_COMMIT')) as unknown as D1Database;
+    await execMigrationSql(rawDb, INITIAL_SQL);
+    await execMigrationSql(rawDb, STEWARD_REVIEWS_SQL);
+    await execMigrationSql(rawDb, REVISION_BATCHES_SQL);
+
+    let currentNowMs = baseTimeMs;
+    const nowSpy = vi.spyOn(Date, 'now').mockImplementation(() => currentNowMs);
+    try {
+      const { db, counts, resetCounts } = instrumentD1(rawDb);
+      const readStore = new D1EntityReadStore(db);
+      const mutationStore = new D1AtomicMutationStore(db, readStore);
+
+      const makePersonOp = (id: string, slug: string) => ({
+        entity_type: 'person' as const,
+        entity_id: id,
+        slug,
+        action: 'create' as const,
+        expected_parent_revision_id: null,
+        summary: `addition: Create ${id}`,
+        has_primary_source: true,
+        before_json: null,
+        after_json: {
+          id,
+          slug,
+          full_name: `Person ${id}`,
+          given_name: 'Sidney',
+          surname: 'Jones',
+          alt_names: [],
+          sex: 'U',
+          is_living: false,
+          lineage_group: 'ancestor',
+          branch: 'alder',
+          birth_edtf: '1850',
+          death_edtf: '1920',
+          portrait_url: `/media/${id}.jpg`,
+          has_primary_source: true,
+        },
+      });
+
+      // First pre-0015 tracked commit discovers missing 0015 table via 1 retry (2 db.batch calls)
+      resetCounts();
+      const first = await mutationStore.commitAtomicMutations({
+        batch_id: asBatchId('pre-0015-1'),
+        author: TEST_AUTHOR,
+        nowIso: '2026-12-08T13:00:00.000Z',
+        operations: [makePersonOp('per_pre15_1', 'pre15-one')],
+      });
+      expect(first.kind).toBe('committed');
+      expect(counts.batch).toBe(2);
+      expect(getD1SchemaCapability(db, 'mediaUrlReferencesTable')).toBe(false);
+      expect(getD1SchemaCapability(db, 'mediaUrlReferencesMetaSeeded')).toBeUndefined();
+
+      // Second commit within 30s TTL executes 1 db.batch() directly with zero retries
+      currentNowMs = baseTimeMs + D1_SCHEMA_CAPABILITY_NEGATIVE_TTL_MS - 1;
+      resetCounts();
+      const second = await mutationStore.commitAtomicMutations({
+        batch_id: asBatchId('pre-0015-2'),
+        author: TEST_AUTHOR,
+        nowIso: '2026-12-08T13:00:29.000Z',
+        operations: [makePersonOp('per_pre15_2', 'pre15-two')],
+      });
+      expect(second.kind).toBe('committed');
+      expect(counts.batch).toBe(1);
+
+      // Apply migration 0015 in-place and advance past TTL
+      await execMigrationSql(rawDb, MEDIA_URL_REFERENCES_SQL);
+      currentNowMs = baseTimeMs + D1_SCHEMA_CAPABILITY_NEGATIVE_TTL_MS;
+      expect(getD1SchemaCapability(db, 'mediaUrlReferencesTable')).toBeUndefined();
+
+      // Next commit automatically detects migration 0015 without an isolate restart
+      resetCounts();
+      const third = await mutationStore.commitAtomicMutations({
+        batch_id: asBatchId('post-0015-3'),
+        author: TEST_AUTHOR,
+        nowIso: '2026-12-08T13:01:00.000Z',
+        operations: [makePersonOp('per_post15_3', 'post15-three')],
+      });
+      expect(third.kind).toBe('committed');
+      expect(counts.batch).toBe(1);
+      expect(getD1SchemaCapability(db, 'mediaUrlReferencesTable')).toBe(true);
+      expect(getD1SchemaCapability(db, 'mediaUrlReferencesMetaSeeded')).toBe(true);
+      expect(getD1SchemaCapability(db, 'mediaUrlReferences')).toBeUndefined();
+
+      const indexedRow = await rawDb
+        .prepare('SELECT media_url, entity_id FROM media_url_references WHERE media_url = ?')
+        .bind('/media/per_post15_3.jpg')
+        .first<{ media_url: string; entity_id: string }>();
+      expect(indexedRow).toEqual({ media_url: '/media/per_post15_3.jpg', entity_id: 'per_post15_3' });
+    } finally {
+      nowSpy.mockRestore();
+    }
+  });
+
+  it('commits multi-chunk bulk update runs via last_insert_rowid() join and preserves atomic optimistic conflict rollbacks', async () => {
+    const rawDb = (await mf.getD1Database('BULK_UPDATE_CHUNKS')) as unknown as D1Database;
+    await execMigrationSql(rawDb, INITIAL_SQL);
+    await execMigrationSql(rawDb, STEWARD_REVIEWS_SQL);
+    await execMigrationSql(rawDb, REVISION_BATCHES_SQL);
+    await execMigrationSql(rawDb, MEDIA_URL_REFERENCES_SQL);
+
+    const readStore = new D1EntityReadStore(rawDb);
+    const mutationStore = new D1AtomicMutationStore(rawDb, readStore);
+
+    // Seed 4 places so we can trigger a multi-chunk (> 900 KB) bulk update across 2+ chunks
+    const ids = ['plc_chunk_0', 'plc_chunk_1', 'plc_chunk_2', 'plc_chunk_3'];
+    const createRes = await mutationStore.commitAtomicMutations({
+      batch_id: asBatchId('chunk-seed-1'),
+      author: TEST_AUTHOR,
+      nowIso: '2026-12-08T14:00:00.000Z',
+      operations: ids.map((id, idx) => ({
+        entity_type: 'place' as const,
+        entity_id: id,
+        slug: `slug-v1-${idx}`,
+        action: 'create' as const,
+        expected_parent_revision_id: null,
+        summary: 'addition: Seed places',
+        has_primary_source: false,
+        before_json: null,
+        after_json: { ...VALID_PLACE, id, slug: `slug-v1-${idx}`, has_primary_source: false },
+      })),
+    });
+    expect(createRes.kind).toBe('committed');
+    if (createRes.kind !== 'committed') {
+      return;
+    }
+
+    // Large note (~180 KB each, 4 * 180 KB * 3 max UTF-8 factor > 900 KB) forces multiple json_each chunks
+    const largeNote = 'A'.repeat(180_000);
+    const updateRes = await mutationStore.commitAtomicMutations({
+      batch_id: asBatchId('chunk-update-2'),
+      author: TEST_AUTHOR,
+      nowIso: '2026-12-08T14:05:00.000Z',
+      operations: ids.map((id, idx) => {
+        const parentRev = asRevisionId(createRes.revisions[idx]!.revision_id);
+        const { slug: _omittedSlug, ...placeWithoutSlug } = VALID_PLACE;
+        return {
+          entity_type: 'place' as const,
+          entity_id: id,
+          // Exercise both slug-update (even) and slug-preserve (odd) paths
+          ...(idx % 2 === 0 ? { slug: `slug-v2-${idx}` } : {}),
+          action: 'update' as const,
+          expected_parent_revision_id: parentRev,
+          summary: idx === 0 ? 'research: Updated place 0' : 'fix: Updated place',
+          has_primary_source: idx % 2 === 0,
+          before_json: { ...VALID_PLACE, id, slug: `slug-v1-${idx}` },
+          after_json: {
+            ...placeWithoutSlug,
+            id,
+            ...(idx % 2 === 0 ? { slug: `slug-v2-${idx}` } : {}),
+            name: `Updated Place ${idx}`,
+            notes: largeNote,
+            has_primary_source: idx % 2 === 0,
+          },
+        };
+      }),
+    });
+    expect(updateRes.kind).toBe('committed');
+    if (updateRes.kind !== 'committed') {
+      return;
+    }
+
+    for (const [idx, id] of ids.entries()) {
+      const stored = await readStore.getEntity('place', id);
+      expect(stored).not.toBeNull();
+      if (!stored || 'edge' in stored) {
+        continue;
+      }
+      expect(stored.current_revision_id).toBe(updateRes.revisions[idx]!.revision_id);
+      expect(stored.has_primary_source).toBe(idx % 2 === 0);
+      expect(stored.slug).toBe(idx % 2 === 0 ? `slug-v2-${idx}` : `slug-v1-${idx}`);
+      expect(stored.data['name']).toBe(`Updated Place ${idx}`);
+      expect(stored.updated_at).toBe('2026-12-08T14:05:00.000Z');
+    }
+
+    // Optimistic conflict on the 2nd op in a bulk update run must roll back the entire batch atomically
+    const conflictRes = await mutationStore.commitAtomicMutations({
+      batch_id: asBatchId('chunk-conflict-3'),
+      author: TEST_AUTHOR,
+      nowIso: '2026-12-08T14:10:00.000Z',
+      operations: [
+        {
+          entity_type: 'place' as const,
+          entity_id: ids[0]!,
+          slug: 'should-rollback-0',
+          action: 'update' as const,
+          expected_parent_revision_id: asRevisionId(updateRes.revisions[0]!.revision_id),
+          summary: 'fix: Conflict batch',
+          has_primary_source: true,
+          before_json: { ...VALID_PLACE, id: ids[0]! },
+          after_json: { ...VALID_PLACE, id: ids[0]!, slug: 'should-rollback-0', name: 'Rolled Back' },
+        },
+        {
+          entity_type: 'place' as const,
+          entity_id: ids[1]!,
+          action: 'update' as const,
+          expected_parent_revision_id: asRevisionId(99999), // stale parent
+          summary: 'fix: Conflict batch',
+          has_primary_source: true,
+          before_json: { ...VALID_PLACE, id: ids[1]! },
+          after_json: { ...VALID_PLACE, id: ids[1]!, name: 'Stale Conflict' },
+        },
+      ],
+    });
+    expect(conflictRes.kind).toBe('conflict');
+
+    // Verify first entity was NOT modified by the rolled-back batch
+    const afterConflict = await readStore.getEntity('place', ids[0]!);
+    expect(afterConflict && !('edge' in afterConflict) ? afterConflict.slug : null).toBe('slug-v2-0');
+    expect(afterConflict && !('edge' in afterConflict) ? afterConflict.current_revision_id : null).toBe(
+      updateRes.revisions[0]!.revision_id
+    );
   });
 });
