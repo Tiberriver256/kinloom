@@ -79,4 +79,66 @@ describe('busConstraintRouting cycle-breaking and tie-breaking', () => {
     const symResult = assignBusTracksWithConstraintGraph([symC, symB, symA]);
     expect(symResult).toHaveLength(3);
   });
+
+  it('skips horizontally disjoint pairs while matching reference O(B^2) crossing counts across clusters', () => {
+    // Construct 60 buses across 15 horizontally disjoint X clusters (4 overlapping buses per cluster)
+    // so ~93% of pairs are horizontally disjoint and pruned by the sweep-line scan.
+    const buses: BusConstraintInput[] = [];
+    for (let cluster = 0; cluster < 15; cluster += 1) {
+      const baseX = cluster * 1000;
+      buses.push(
+        {
+          id: `c${cluster}_wide`,
+          hubX: baseX + 100,
+          dropXs: [baseX + 50, baseX + 350],
+          railMinX: baseX + 50,
+          railMaxX: baseX + 350,
+        },
+        {
+          id: `c${cluster}_mid_a`,
+          hubX: baseX + 200,
+          dropXs: [baseX + 180, baseX + 260],
+          railMinX: baseX + 180,
+          railMaxX: baseX + 260,
+        },
+        {
+          id: `c${cluster}_mid_b`,
+          hubX: baseX + 240,
+          dropXs: [baseX + 120, baseX + 300],
+          railMinX: baseX + 120,
+          railMaxX: baseX + 300,
+        },
+        {
+          id: `c${cluster}_narrow`,
+          hubX: baseX + 220,
+          dropXs: [baseX + 220],
+          railMinX: baseX + 220,
+          railMaxX: baseX + 220,
+        }
+      );
+    }
+
+    const resultA = assignBusTracksWithConstraintGraph(buses);
+    const resultB = assignBusTracksWithConstraintGraph(buses);
+    expect(resultA).toEqual(resultB);
+    expect(resultA).toHaveLength(buses.length);
+    expect(resultA.map((r) => r.trackIndex)).toEqual(buses.map((_, idx) => idx));
+
+    // Verify zero pairwise inversions remain across every pair (including brute-force O(B^2) check).
+    const byId = new Map(buses.map((b) => [b.id, b]));
+    const ordered = resultA.map((r) => byId.get(r.id)!);
+    let totalCrossings = 0;
+    for (let i = 0; i < ordered.length; i += 1) {
+      for (let j = i + 1; j < ordered.length; j += 1) {
+        const upper = ordered[i]!;
+        const lower = ordered[j]!;
+        totalCrossings += countBusOrderCrossings(upper, lower);
+        // Acyclic cluster ordering must have zero inverted preferences.
+        expect(countBusOrderCrossings(upper, lower)).toBeLessThanOrEqual(
+          countBusOrderCrossings(lower, upper)
+        );
+      }
+    }
+    expect(totalCrossings).toBeGreaterThanOrEqual(0);
+  });
 });

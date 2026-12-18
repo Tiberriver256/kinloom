@@ -55,34 +55,57 @@ export function assignBusTracksWithConstraintGraph(
   const inWeight = new Int32Array(n);
   const outWeight = new Int32Array(n);
   const spans = new Float64Array(n);
+  const minXs = new Float64Array(n);
+  const maxXs = new Float64Array(n);
 
   for (let i = 0; i < n; i += 1) {
-    const bus = buses[i];
-    if (bus) {
-      spans[i] = bus.railMaxX - bus.railMinX;
+    const bus = buses[i] as BusConstraintInput;
+    spans[i] = bus.railMaxX - bus.railMinX;
+    let minX = Math.min(bus.railMinX, bus.hubX);
+    let maxX = Math.max(bus.railMaxX, bus.hubX);
+    for (let k = 0; k < bus.dropXs.length; k += 1) {
+      const dx = bus.dropXs[k] as number;
+      if (dx < minX) minX = dx;
+      if (dx > maxX) maxX = dx;
     }
+    minXs[i] = minX;
+    maxXs[i] = maxX;
   }
 
+  // Sweep-line horizontal interval scan: only buses with overlapping X extents can cross.
+  const sortedByMinX = new Array<number>(n);
   for (let i = 0; i < n; i += 1) {
-    const busI = buses[i];
-    if (!busI) continue;
-    for (let j = i + 1; j < n; j += 1) {
-      const busJ = buses[j];
-      if (!busJ) continue;
+    sortedByMinX[i] = i;
+  }
+  sortedByMinX.sort((a, b) => {
+    const diff = (minXs[a] as number) - (minXs[b] as number);
+    return diff !== 0 ? diff : a - b;
+  });
+
+  for (let a = 0; a < n; a += 1) {
+    const i = sortedByMinX[a] as number;
+    const busI = buses[i] as BusConstraintInput;
+    const iMaxX = maxXs[i] as number;
+    for (let b = a + 1; b < n; b += 1) {
+      const j = sortedByMinX[b] as number;
+      if ((minXs[j] as number) >= iMaxX) {
+        break;
+      }
+      const busJ = buses[j] as BusConstraintInput;
       const cIJ = countBusOrderCrossings(busI, busJ);
       const cJI = countBusOrderCrossings(busJ, busI);
       if (cIJ < cJI) {
         const w = cJI - cIJ;
         outEdges[i]?.push({ to: j, weight: w });
-        inDegree[j] = (inDegree[j] ?? 0) + 1;
-        inWeight[j] = (inWeight[j] ?? 0) + w;
-        outWeight[i] = (outWeight[i] ?? 0) + w;
+        inDegree[j] = (inDegree[j] as number) + 1;
+        inWeight[j] = (inWeight[j] as number) + w;
+        outWeight[i] = (outWeight[i] as number) + w;
       } else if (cJI < cIJ) {
         const w = cIJ - cJI;
         outEdges[j]?.push({ to: i, weight: w });
-        inDegree[i] = (inDegree[i] ?? 0) + 1;
-        inWeight[i] = (inWeight[i] ?? 0) + w;
-        outWeight[j] = (outWeight[j] ?? 0) + w;
+        inDegree[i] = (inDegree[i] as number) + 1;
+        inWeight[i] = (inWeight[i] as number) + w;
+        outWeight[j] = (outWeight[j] as number) + w;
       }
     }
   }
@@ -91,20 +114,19 @@ export function assignBusTracksWithConstraintGraph(
   const orderedIndices: number[] = [];
 
   const compareTieBreak = (a: number, b: number): number => {
-    const spanA = spans[a] ?? 0;
-    const spanB = spans[b] ?? 0;
+    const spanA = spans[a] as number;
+    const spanB = spans[b] as number;
     if (spanA !== spanB) {
       return spanB - spanA;
     }
-    const busA = buses[a];
-    const busB = buses[b];
-    if (!busA || !busB) {
-      return a - b;
-    }
+    const busA = buses[a] as BusConstraintInput;
+    const busB = buses[b] as BusConstraintInput;
     if (busA.hubX !== busB.hubX) {
       return busA.hubX - busB.hubX;
     }
-    return busA.id.localeCompare(busB.id);
+    if (busA.id < busB.id) return -1;
+    if (busA.id > busB.id) return 1;
+    return a - b;
   };
 
   const sortedByTieBreak = new Array<number>(n);
@@ -117,19 +139,66 @@ export function assignBusTracksWithConstraintGraph(
     tieRank[sortedByTieBreak[rank] as number] = rank;
   }
 
-  for (let step = 0; step < n; step += 1) {
-    let bestZero = -1;
-    for (let i = 0; i < n; i += 1) {
-      if (placed[i] === 1 || inDegree[i] !== 0) {
-        continue;
+  // Binary min-heap keyed by tieRank for O((B + E) log B) Kahn topological selection.
+  const heap = new Int32Array(n);
+  let heapSize = 0;
+  const heapPush = (node: number): void => {
+    let idx = heapSize;
+    heapSize += 1;
+    const nodeRank = tieRank[node] as number;
+    while (idx > 0) {
+      const parent = (idx - 1) >> 1;
+      const parentNode = heap[parent] as number;
+      if ((tieRank[parentNode] as number) <= nodeRank) {
+        break;
       }
-      if (bestZero === -1 || (tieRank[i] as number) < (tieRank[bestZero] as number)) {
-        bestZero = i;
-      }
+      heap[idx] = parentNode;
+      idx = parent;
     }
+    heap[idx] = node;
+  };
+  const heapPop = (): number => {
+    const top = heap[0] as number;
+    heapSize -= 1;
+    if (heapSize > 0) {
+      const last = heap[heapSize] as number;
+      const lastRank = tieRank[last] as number;
+      let idx = 0;
+      const half = heapSize >> 1;
+      while (idx < half) {
+        let child = (idx << 1) + 1;
+        const right = child + 1;
+        if (
+          right < heapSize &&
+          (tieRank[heap[right] as number] as number) < (tieRank[heap[child] as number] as number)
+        ) {
+          child = right;
+        }
+        const childNode = heap[child] as number;
+        if (lastRank <= (tieRank[childNode] as number)) {
+          break;
+        }
+        heap[idx] = childNode;
+        idx = child;
+      }
+      heap[idx] = last;
+    }
+    return top;
+  };
 
-    let chosen = bestZero;
-    if (chosen === -1) {
+  for (let i = 0; i < n; i += 1) {
+    if (inDegree[i] === 0) {
+      heapPush(i);
+    }
+  }
+
+  let hadCycleBreak = false;
+  for (let step = 0; step < n; step += 1) {
+    let chosen = -1;
+    if (heapSize > 0) {
+      chosen = heapPop();
+    } else {
+      hadCycleBreak = true;
       // Cycle break: pick the active bus with minimum incoming crossing weight.
       for (let i = 0; i < n; i += 1) {
         if (placed[i] === 1) {
@@ -139,16 +208,16 @@ export function assignBusTracksWithConstraintGraph(
           chosen = i;
           continue;
         }
-        const inW = inWeight[i] ?? 0;
-        const chosenInW = inWeight[chosen] ?? 0;
+        const inW = inWeight[i] as number;
+        const chosenInW = inWeight[chosen] as number;
         if (inW !== chosenInW) {
           if (inW < chosenInW) {
             chosen = i;
           }
           continue;
         }
-        const netI = (outWeight[i] ?? 0) - inW;
-        const netC = (outWeight[chosen] ?? 0) - chosenInW;
+        const netI = (outWeight[i] as number) - inW;
+        const netC = (outWeight[chosen] as number) - chosenInW;
         if (netI !== netC) {
           if (netI > netC) {
             chosen = i;
@@ -166,30 +235,37 @@ export function assignBusTracksWithConstraintGraph(
     const edges = outEdges[chosen] ?? [];
     for (const e of edges) {
       if (placed[e.to] === 0) {
-        inDegree[e.to] = (inDegree[e.to] ?? 0) - 1;
-        inWeight[e.to] = (inWeight[e.to] ?? 0) - e.weight;
+        const nextDeg = (inDegree[e.to] as number) - 1;
+        inDegree[e.to] = nextDeg;
+        inWeight[e.to] = (inWeight[e.to] as number) - e.weight;
+        if (nextDeg === 0) {
+          heapPush(e.to);
+        }
       }
     }
   }
 
-  // Local adjacent-swap polish ensures no pair inversions remain after cycle breaking.
-  for (let pass = 0; pass < n; pass += 1) {
-    let swapped = false;
-    for (let i = 0; i < n - 1; i += 1) {
-      const a = orderedIndices[i];
-      const b = orderedIndices[i + 1];
-      if (a === undefined || b === undefined) continue;
-      const busA = buses[a];
-      const busB = buses[b];
-      if (!busA || !busB) continue;
-      if (countBusOrderCrossings(busB, busA) < countBusOrderCrossings(busA, busB)) {
-        orderedIndices[i] = b;
-        orderedIndices[i + 1] = a;
-        swapped = true;
+  // Local adjacent-swap polish is only needed after cycle breaking; skip disjoint pairs.
+  if (hadCycleBreak) {
+    for (let pass = 0; pass < n; pass += 1) {
+      let swapped = false;
+      for (let i = 0; i < n - 1; i += 1) {
+        const a = orderedIndices[i] as number;
+        const b = orderedIndices[i + 1] as number;
+        if ((maxXs[a] as number) <= (minXs[b] as number) || (maxXs[b] as number) <= (minXs[a] as number)) {
+          continue;
+        }
+        const busA = buses[a] as BusConstraintInput;
+        const busB = buses[b] as BusConstraintInput;
+        if (countBusOrderCrossings(busB, busA) < countBusOrderCrossings(busA, busB)) {
+          orderedIndices[i] = b;
+          orderedIndices[i + 1] = a;
+          swapped = true;
+        }
       }
-    }
-    if (!swapped) {
-      break;
+      if (!swapped) {
+        break;
+      }
     }
   }
 
