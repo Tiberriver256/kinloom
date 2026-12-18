@@ -112,6 +112,13 @@
   border-bottom: 1px solid var(--border-decorative);
 }
 
+.person-wiki-action-bar-placeholder {
+  min-height: 58px;
+  margin: 0 0 20px;
+  border-bottom: var(--border-width-thin) solid var(--border-decorative);
+  box-sizing: border-box;
+}
+
 .person-section-jump-link {
   font-family: var(--font-ui);
   font-variant-numeric: tabular-nums;
@@ -938,6 +945,11 @@
   .person-family-add-btn {
     min-height: var(--control-height-touch);
     align-items: center;
+  }
+
+  .person-wiki-action-bar-placeholder {
+    min-height: 111px;
+    margin: 0 0 14px;
   }
 
   .timeline-layout {

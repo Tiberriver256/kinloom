@@ -598,6 +598,28 @@ export const LightboxStage: React.FC<{
 }) => {
   const filterCss = getOpticalFilterCss(opticalFilter);
 
+  useEffect(() => {
+    const stage = stageRef.current;
+    if (!stage || !isZoomable) {
+      return undefined;
+    }
+    // Consume touchmove on zoomable stages so Chromium does not start an invisible
+    // compositor fling whose TapSuppressionController swallows immediate header taps.
+    const handleTouchMove = (event: TouchEvent): void => {
+      const target = event.target;
+      if (target instanceof Element && target.closest('button, a, input, video, audio, iframe')) {
+        return;
+      }
+      if (event.cancelable) {
+        event.preventDefault();
+      }
+    };
+    stage.addEventListener('touchmove', handleTouchMove, { passive: false });
+    return (): void => {
+      stage.removeEventListener('touchmove', handleTouchMove);
+    };
+  }, [stageRef, isZoomable]);
+
   return (
     <div
       ref={stageRef}

@@ -201,7 +201,14 @@ export const PersonWikiActionBarSlot: React.FC<{
     return null;
   }
   return (
-    <Suspense fallback={null}>
+    <Suspense
+      fallback={
+        <div
+          className={cx(personStyles, 'person-wiki-action-bar-placeholder print-hide')}
+          aria-hidden="true"
+        />
+      }
+    >
       <LazyWikiActionBar
         activeTab={wikiTab}
         onSelectTab={onSelectTab}

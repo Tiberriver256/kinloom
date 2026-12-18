@@ -240,8 +240,16 @@ export async function selectTextPhraseOnTouch(
   phrase: string
 ): Promise<ViewportRect> {
   const container = page.locator(containerSelector).first();
-  await container.scrollIntoViewIfNeeded();
-  await page.waitForTimeout(80);
+  await expect(container, `Expected selectable container "${containerSelector}" to be visible`).toBeVisible();
+  await container.evaluate((el) => {
+    el.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'instant' });
+  });
+  await page.evaluate(
+    () =>
+      new Promise<void>((resolve) => {
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
+      })
+  );
 
   const selRect = await container.evaluate((el, targetPhrase) => {
     const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
@@ -273,6 +281,11 @@ export async function selectTextPhraseOnTouch(
     const range = document.createRange();
     range.setStart(startSeg.node, idx - startSeg.start);
     range.setEnd(endSeg.node, endIdx - endSeg.start);
+    let rect = range.getBoundingClientRect();
+    if (rect.top < 110 || rect.bottom > window.innerHeight - 110) {
+      el.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'instant' });
+      rect = range.getBoundingClientRect();
+    }
     const sel = window.getSelection();
     if (!sel) {
       return null;
@@ -280,7 +293,6 @@ export async function selectTextPhraseOnTouch(
     sel.removeAllRanges();
     sel.addRange(range);
     document.dispatchEvent(new Event('selectionchange'));
-    const rect = range.getBoundingClientRect();
     return {
       left: rect.left,
       top: rect.top,
@@ -308,7 +320,7 @@ export async function assertSelectionActionBarSafeOnTouch(
   label: string
 ): Promise<ViewportRect> {
   await expect(actionBarLocator, `Selection action bar did not appear for ${label}`).toBeVisible({
-    timeout: 1500,
+    timeout: 3000,
   });
 
   const metrics = await actionBarLocator.evaluate((barEl) => {

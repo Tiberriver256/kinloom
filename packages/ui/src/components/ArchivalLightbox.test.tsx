@@ -988,4 +988,55 @@ describe('ArchivalLightbox behavioral interactions', () => {
     expect(nav.scrollLeft).toBeGreaterThan(200);
     expect(thumbs[7]!.getAttribute('aria-current')).toBe('true');
   });
+
+  it('consumes cancelable stage touchmove on zoomable items without blocking interactive controls or non-zoomable media', () => {
+    container = document.createElement('div');
+    document.body.appendChild(container);
+    root = createRoot(container);
+
+    act(() => {
+      root?.render(
+        <ArchivalLightbox items={ITEMS} activeIndex={0} onClose={vi.fn()} onChangeIndex={vi.fn()} />
+      );
+    });
+
+    const stage = container.querySelector<HTMLElement>('[class*="archival-lightbox-stage"]')!;
+    const navBtn = stage.querySelector<HTMLButtonElement>('button[aria-label="Next photo"]')!;
+
+    const stageMove = new Event('touchmove', { bubbles: true, cancelable: true });
+    stage.dispatchEvent(stageMove);
+    expect(stageMove.defaultPrevented).toBe(true);
+
+    const nonCancelableMove = new Event('touchmove', { bubbles: true, cancelable: false });
+    stage.dispatchEvent(nonCancelableMove);
+    expect(nonCancelableMove.defaultPrevented).toBe(false);
+
+    const buttonMove = new Event('touchmove', { bubbles: true, cancelable: true });
+    navBtn.dispatchEvent(buttonMove);
+    expect(buttonMove.defaultPrevented).toBe(false);
+
+    act(() => {
+      root?.render(
+        <ArchivalLightbox
+          items={[
+            {
+              id: 'vid-1',
+              url: '/media/clip.mp4',
+              alt: 'Oral history clip',
+              caption: 'Oral history clip',
+              zoomable: false,
+            },
+          ]}
+          activeIndex={0}
+          onClose={vi.fn()}
+          onChangeIndex={vi.fn()}
+        />
+      );
+    });
+
+    const mediaStage = container.querySelector<HTMLElement>('[class*="archival-lightbox-stage"]')!;
+    const mediaStageMove = new Event('touchmove', { bubbles: true, cancelable: true });
+    mediaStage.dispatchEvent(mediaStageMove);
+    expect(mediaStageMove.defaultPrevented).toBe(false);
+  });
 });
