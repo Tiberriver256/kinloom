@@ -2,6 +2,7 @@ import { access, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:f
 import os from 'node:os';
 import path from 'node:path';
 import {
+  ArchiveBundleSchema,
   compileArchive,
   KINLOOM_OG_DIMENSIONS,
   parseKinloomConfigYaml,
@@ -14,11 +15,12 @@ import {
   serializeSourcesYaml,
 } from '@kinloom/core';
 import sharp from 'sharp';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { runCli } from '../cli/runCli.js';
 import {
   assertSafeStaticRouteSegment,
   buildStaticCanonicalUrl,
+  defaultRasterizeSvgToPng,
   normalizeStaticBaseUrl,
   runPrerenderStaticCommand,
 } from './prerenderStatic.js';
@@ -920,5 +922,227 @@ describe('kinloom prerender-static command', () => {
     expect(capturedSvgs.some((s) => s.includes('>COUNTY</text>'))).toBe(true);
     expect(capturedSvgs.some((s) => s.includes('>TOWN &amp; SETTLEMENT</text>'))).toBe(true);
     expect(capturedSvgs.some((s) => s.includes('>HOMESTEAD</text>'))).toBe(true);
+  });
+
+  it('memoizes repeated vignette loads per canonical file path and crop position across concurrent jobs', async () => {
+    const dir = await makeTempDir('kinloom-prerender-vignette-cache-');
+    const dataDir = path.join(dir, 'data');
+    await mkdir(dataDir, { recursive: true });
+    const configPath = path.join(dir, 'kinloom.config.yaml');
+    await writeFile(configPath, SAMPLE_CONFIG_YAML, 'utf8');
+
+    await writeFile(
+      path.join(dataDir, 'people.yaml'),
+      serializePeopleYaml([
+        {
+          id: 'p_shared_1',
+          slug: 'shared-1',
+          full_name: 'Arthur Alder',
+          given_name: 'Arthur',
+          surname: 'Alder',
+          birth_edtf: '1850',
+          death_edtf: '1920',
+          is_living: false,
+          portrait_url: '/media/shared.jpg',
+          sex: 'M',
+          lineage_group: 'ancestor',
+          alt_names: [],
+        },
+        {
+          id: 'p_shared_2',
+          slug: 'shared-2',
+          full_name: 'Clara Alder',
+          given_name: 'Clara',
+          surname: 'Alder',
+          birth_edtf: '1852',
+          death_edtf: '1924',
+          is_living: false,
+          portrait_url: 'media/shared.jpg',
+          sex: 'F',
+          lineage_group: 'ancestor',
+          alt_names: [],
+        },
+        {
+          id: 'p_shared_3',
+          slug: 'shared-3',
+          full_name: 'Henry Alder',
+          given_name: 'Henry',
+          surname: 'Alder',
+          birth_edtf: '1854',
+          death_edtf: '1928',
+          is_living: false,
+          portrait_url: '/media/shared.jpg',
+          sex: 'M',
+          lineage_group: 'ancestor',
+          alt_names: [],
+        },
+      ]),
+      'utf8'
+    );
+    await writeFile(
+      path.join(dataDir, 'places.yaml'),
+      serializePlacesYaml([
+        {
+          id: 'pl_shared_1',
+          slug: 'place-shared-1',
+          name: 'Springfield',
+          full_name: 'Springfield, Illinois',
+          place_type: 'town',
+          parent_id: null,
+          lat: 39.78,
+          lng: -89.65,
+          photo_url: '/media/shared.jpg',
+        },
+        {
+          id: 'pl_shared_2',
+          slug: 'place-shared-2',
+          name: 'New Salem',
+          full_name: 'New Salem, Illinois',
+          place_type: 'town',
+          parent_id: null,
+          lat: 39.98,
+          lng: -89.84,
+          photo_url: 'media/shared.jpg',
+        },
+      ]),
+      'utf8'
+    );
+    await writeFile(path.join(dataDir, 'events.yaml'), serializeEventsYaml([]), 'utf8');
+    await writeFile(path.join(dataDir, 'sources.yaml'), serializeSourcesYaml([]), 'utf8');
+    await writeFile(path.join(dataDir, 'kinship.yaml'), serializeKinshipYaml([]), 'utf8');
+    await writeFile(path.join(dataDir, 'media.yaml'), serializeMediaYaml([]), 'utf8');
+    await writeFile(path.join(dataDir, 'narratives.yaml'), serializeNarrativesYaml([]), 'utf8');
+
+    const distDir = path.join(dir, 'dist');
+    await mkdir(distDir, { recursive: true });
+    await writeFile(path.join(distDir, 'index.html'), SAMPLE_INDEX_HTML, 'utf8');
+    await createSampleJpeg(path.join(distDir, 'media', 'shared.jpg'));
+
+    const jpegSpy = vi.spyOn(sharp.prototype, 'jpeg');
+    try {
+      const capturedSvgs: string[] = [];
+      const smallPng = Buffer.alloc(12_000, 1);
+      const result = await runPrerenderStaticCommand({
+        cwd: dir,
+        distDir: 'dist',
+        dataDir,
+        configPath,
+        concurrency: 6,
+        rasterizeSvg: async (svg) => {
+          capturedSvgs.push(svg);
+          return smallPng;
+        },
+      });
+
+      expect(result.personRoutesWritten).toBe(3);
+      expect(result.placeRoutesWritten).toBe(2);
+      // 3 people share ('.../media/shared.jpg', 'north') -> 1 encode
+      // 2 places share ('.../media/shared.jpg', 'attention') -> 1 encode
+      expect(jpegSpy).toHaveBeenCalledTimes(2);
+      const svgsWithVignette = capturedSvgs.filter((s) => s.includes('data:image/jpeg;base64,'));
+      expect(svgsWithVignette).toHaveLength(5);
+    } finally {
+      jpegSpy.mockRestore();
+    }
+  });
+
+  it('uses tryValidateArchiveBundle fast path for canonical bundles and falls back to ArchiveBundleSchema.parse for non-canonical bundles', async () => {
+    const dir = await makeTempDir('kinloom-prerender-fast-validate-');
+    const configPath = path.join(dir, 'kinloom.config.yaml');
+    await writeFile(configPath, SAMPLE_CONFIG_YAML, 'utf8');
+    const siteConfig = parseKinloomConfigYaml(SAMPLE_CONFIG_YAML);
+
+    const compiled = compileArchive({
+      people: [
+        {
+          id: 'p_arthur_fast',
+          slug: 'arthur-fast',
+          full_name: 'Arthur Alder',
+          given_name: 'Arthur',
+          surname: 'Alder',
+          birth_edtf: '1850-03-14',
+          death_edtf: '1922-11-02',
+          is_living: false,
+          portrait_url: null,
+          sex: 'M',
+          lineage_group: 'ancestor',
+          alt_names: [],
+        },
+      ],
+      events: [],
+      places: [],
+      sources: [],
+      kinship: [],
+      media: [],
+      narratives: [],
+      siteConfig,
+      mode: 'public',
+      referenceYear: 2026,
+    });
+
+    const distDir = path.join(dir, 'dist');
+    await mkdir(path.join(distDir, 'data'), { recursive: true });
+    await writeFile(path.join(distDir, 'index.html'), SAMPLE_INDEX_HTML, 'utf8');
+    await writeFile(path.join(distDir, 'data', 'archive.json'), JSON.stringify(compiled.bundle), 'utf8');
+
+    const smallPng = Buffer.alloc(12_000, 1);
+    const parseSpy = vi.spyOn(ArchiveBundleSchema, 'parse');
+    try {
+      const canonicalResult = await runPrerenderStaticCommand({
+        cwd: dir,
+        rasterizeSvg: async () => smallPng,
+      });
+      expect(canonicalResult.source).toBe('bundle');
+      expect(canonicalResult.personRoutesWritten).toBe(1);
+      expect(parseSpy).not.toHaveBeenCalled();
+
+      // Non-canonical bundle (omitted defaulted `alt_names` triggers fast-validator null -> Zod fallback)
+      const [firstPerson, ...restPeople] = compiled.bundle.people;
+      if (!firstPerson) {
+        throw new Error('Expected compiled bundle to include at least one person');
+      }
+      const { alt_names: _omittedAltNames, ...personWithoutDefaultedAltNames } = firstPerson;
+      const nonCanonical = {
+        ...compiled.bundle,
+        people: [personWithoutDefaultedAltNames, ...restPeople],
+      };
+      await writeFile(path.join(distDir, 'data', 'archive.json'), JSON.stringify(nonCanonical), 'utf8');
+      const fallbackResult = await runPrerenderStaticCommand({
+        cwd: dir,
+        rasterizeSvg: async () => smallPng,
+      });
+      expect(fallbackResult.source).toBe('bundle');
+      expect(fallbackResult.personRoutesWritten).toBe(1);
+      expect(parseSpy).toHaveBeenCalledTimes(1);
+    } finally {
+      parseSpy.mockRestore();
+    }
+  });
+
+  it('rasterizes native 1200x630 SVGs without resizing and resizes SVGs when non-native dimensions are requested', async () => {
+    const nativeSvg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 630" width="1200" height="630"><rect width="1200" height="630" fill="#F5EFE2"/></svg>`;
+    const resizeSpy = vi.spyOn(sharp.prototype, 'resize');
+    try {
+      const nativeBuf = await defaultRasterizeSvgToPng(
+        nativeSvg,
+        KINLOOM_OG_DIMENSIONS.width,
+        KINLOOM_OG_DIMENSIONS.height
+      );
+      expect(resizeSpy).not.toHaveBeenCalled();
+      expect(nativeBuf.byteLength).toBeLessThanOrEqual(KINLOOM_OG_DIMENSIONS.recommendedMaxBytes);
+      const nativeMeta = await sharp(nativeBuf).metadata();
+      expect(nativeMeta.width).toBe(1200);
+      expect(nativeMeta.height).toBe(630);
+      expect(nativeMeta.format).toBe('png');
+
+      // Non-native requested dimensions trigger resize
+      const resizedBuf = await defaultRasterizeSvgToPng(nativeSvg, 600, 315);
+      expect(resizeSpy).toHaveBeenCalledTimes(1);
+      const resizedMeta = await sharp(resizedBuf).metadata();
+      expect(resizedMeta.width).toBe(600);
+      expect(resizedMeta.height).toBe(315);
+    } finally {
+      resizeSpy.mockRestore();
+    }
   });
 });

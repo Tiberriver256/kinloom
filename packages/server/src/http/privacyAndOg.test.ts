@@ -955,6 +955,51 @@ describe('portable /privacy, /og/*.png, and HTML head rewriting on createKinloom
     expect(rewriteHtmlHeadWithOgTags('<head', injected)).toBe('<head');
   });
 
+  it('compileHtmlHeadOgRewriter matches rewriteHtmlHeadWithOgTags byte-for-byte and scans the template once', async () => {
+    const { compileHtmlHeadOgRewriter, rewriteHtmlHeadWithOgTags } = await import('./ogHeadRewrite.js');
+    const injectedA = '    <title>Route A</title>\n    <meta property="og:title" content="Route A" />';
+    const injectedB = '    <title>Route B</title>\n    <meta property="og:title" content="Route B" />';
+
+    const cases = [
+      '<!doctype html><html><head><meta charset="utf-8"><title>Old</title><meta property="og:title" content="Old" /></head><body></body></html>',
+      `<head>${'\t'.repeat(20_000)}x</head>`,
+      '<head>'.repeat(1_000),
+      `<head>${'<title>'.repeat(1_000)}</head>`,
+      `<head>${'<meta '.repeat(1_000)}</head>`,
+      [
+        '<header>ignored</header>',
+        '<HEAD data-x="1">',
+        '\t<TITLE>Old</TITLE>\t\r\n',
+        "  <meta data-flag property = 'og:title' content='Old' />\r\n",
+        '  <meta name=description content=Old>',
+        '  <meta name="twitter:card" content="summary">',
+        '  <meta name="viewport" content="width=device-width">',
+        '  <meta property="og:unterminated',
+        '  <title unclosed',
+        '</headx>',
+        '</head   >',
+      ].join('\n'),
+      '<head',
+      '<html><body>No head tag</body></html>',
+    ];
+
+    for (const html of cases) {
+      const compiled = compileHtmlHeadOgRewriter(html);
+      expect(compiled(injectedA)).toBe(rewriteHtmlHeadWithOgTags(html, injectedA));
+      expect(compiled(injectedB)).toBe(rewriteHtmlHeadWithOgTags(html, injectedB));
+    }
+
+    // Verify single-scan performance across 100 routes on a ~140 KiB template
+    const largeTemplate = `<!doctype html><html><head><meta charset="utf-8"><title>Old</title><style>${'a{color:#000}'.repeat(10_000)}</style></head><body><div id="root"></div></body></html>`;
+    const compiledLarge = compileHtmlHeadOgRewriter(largeTemplate);
+    const t0 = performance.now();
+    for (let i = 0; i < 100; i += 1) {
+      const result = compiledLarge(`    <title>Route ${i}</title>`);
+      expect(result).toContain(`<title>Route ${i}</title>`);
+    }
+    expect(performance.now() - t0).toBeLessThan(100);
+  });
+
   it('derives og:url and og:image from spec.canonicalUrl behind preview or proxy domains', async () => {
     const { resolveRouteHeadTagsBlock } = await import('./ogHeadRewrite.js');
     const configWithCanonical = parseKinloomConfig({
