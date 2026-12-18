@@ -5,6 +5,11 @@ import {
   parseMediaUrlReferenceMetaRow,
 } from './mediaUrlReferences.js';
 import {
+  PORTRAIT_MEDIA_LINKS_INIT_META_SQL,
+  PORTRAIT_MEDIA_LINKS_META_SQL,
+  parsePortraitMediaLinksMetaRow,
+} from './portraitMediaLinks.js';
+import {
   ensureSiteUpdateCheckpointsWorkerVersionColumn,
   SITE_RUNTIME_CONFIG_DDL,
 } from './runtimeConfigStore.js';
@@ -13,12 +18,13 @@ import { setD1SchemaCapability } from './schemaCapabilities.js';
 const verifiedRevisionsChangesetColumnsDbs = new WeakSet<D1Database>();
 const verifiedMagicLinksNextPathColumnDbs = new WeakSet<D1Database>();
 const verifiedMediaUrlReferencesSchemaDbs = new WeakSet<D1Database>();
+const verifiedPortraitMediaLinksSchemaDbs = new WeakSet<D1Database>();
 const verifiedDiscussionsAndViewerRoleSchemaDbs = new WeakSet<D1Database>();
 
 /**
  * Idempotent core D1 schema statements for zero-config first-boot provisioning
  * (used by 1-click "Deploy to Cloudflare" deployments before manual `kinloom migrate`).
- * Mirrors canonical migrations `0001_initial.sql` through `0017_discussion_threads_and_viewer_role.sql`.
+ * Mirrors canonical migrations `0001_initial.sql` through `0018_portrait_media_links.sql`.
  */
 export const CORE_BOOTSTRAP_STATEMENTS: readonly string[] = [
   // 0001_initial.sql — core tables (+ 0011_revision_batches.sql additive columns on revisions)
@@ -410,6 +416,20 @@ export const CORE_BOOTSTRAP_STATEMENTS: readonly string[] = [
   `CREATE INDEX IF NOT EXISTS idx_discussion_comments_thread
     ON discussion_comments (thread_id, created_at ASC)
     WHERE deleted_at IS NULL`,
+  // 0018_portrait_media_links.sql
+  `CREATE TABLE IF NOT EXISTS portrait_media_links (
+    person_id TEXT NOT NULL,
+    media_entity_id TEXT NOT NULL,
+    PRIMARY KEY (person_id, media_entity_id)
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_portrait_media_links_media
+    ON portrait_media_links (media_entity_id)`,
+  `CREATE TABLE IF NOT EXISTS portrait_media_links_meta (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    backfilled_revision_id INTEGER NOT NULL DEFAULT 0,
+    backfill_complete INTEGER NOT NULL DEFAULT 0 CHECK (backfill_complete IN (0, 1)),
+    updated_at TEXT NOT NULL
+  )`,
 ];
 
 export interface AutoBootstrapResult {
@@ -524,6 +544,7 @@ export async function ensureD1SchemaBootstrapped(db: D1Database): Promise<AutoBo
     await ensureRevisionsTypeRevEntityIndex(db);
     await ensureMediaUrlReferencesSchema(db);
     await ensureDiscussionsAndViewerRoleSchema(db);
+    await ensurePortraitMediaLinksSchema(db);
     return { bootstrapped: false, statementsExecuted: 0 };
   }
 
@@ -539,6 +560,7 @@ export async function ensureD1SchemaBootstrapped(db: D1Database): Promise<AutoBo
   await ensureRevisionsTypeRevEntityIndex(db);
   await ensureMediaUrlReferencesSchema(db);
   await ensureDiscussionsAndViewerRoleSchema(db);
+  await ensurePortraitMediaLinksSchema(db);
   return { bootstrapped: true, statementsExecuted: CORE_BOOTSTRAP_STATEMENTS.length };
 }
 
@@ -893,6 +915,59 @@ export async function ensureDiscussionsAndViewerRoleSchema(db: D1Database): Prom
     }
 
     verifiedDiscussionsAndViewerRoleSchemaDbs.add(db);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+const PORTRAIT_MEDIA_LINKS_DDL: readonly string[] = [
+  `CREATE TABLE IF NOT EXISTS portrait_media_links (
+    person_id TEXT NOT NULL,
+    media_entity_id TEXT NOT NULL,
+    PRIMARY KEY (person_id, media_entity_id)
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_portrait_media_links_media
+    ON portrait_media_links (media_entity_id)`,
+  `CREATE TABLE IF NOT EXISTS portrait_media_links_meta (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    backfilled_revision_id INTEGER NOT NULL DEFAULT 0,
+    backfill_complete INTEGER NOT NULL DEFAULT 0 CHECK (backfill_complete IN (0, 1)),
+    updated_at TEXT NOT NULL
+  )`,
+];
+
+/**
+ * Idempotently ensures the `portrait_media_links` tables, index, and initial meta watermark row
+ * exist for fresh bootstraps and sites upgrading from pre-`0018_portrait_media_links.sql` schemas.
+ */
+export async function ensurePortraitMediaLinksSchema(db: D1Database): Promise<boolean> {
+  if (verifiedPortraitMediaLinksSchemaDbs.has(db)) {
+    return true;
+  }
+  try {
+    const info = await db
+      .prepare(
+        "SELECT name FROM sqlite_master WHERE type = 'table' AND name IN ('entities', 'portrait_media_links', 'portrait_media_links_meta')"
+      )
+      .all<{ name?: unknown }>();
+    const names = new Set((Array.isArray(info.results) ? info.results : []).map((row) => String(row.name)));
+    if (!names.has('entities')) {
+      return false;
+    }
+    if (!names.has('portrait_media_links') || !names.has('portrait_media_links_meta')) {
+      for (const ddl of PORTRAIT_MEDIA_LINKS_DDL) {
+        await db.prepare(ddl).run();
+      }
+    }
+    await db.prepare(PORTRAIT_MEDIA_LINKS_INIT_META_SQL).bind(new Date().toISOString()).run();
+    setD1SchemaCapability(db, 'portraitMediaLinksTable', true);
+    const metaRow = await db.prepare(PORTRAIT_MEDIA_LINKS_META_SQL).first<unknown>();
+    const meta = parsePortraitMediaLinksMetaRow(metaRow);
+    if (meta?.backfillComplete) {
+      setD1SchemaCapability(db, 'portraitMediaLinks', true);
+    }
+    verifiedPortraitMediaLinksSchemaDbs.add(db);
     return true;
   } catch {
     return false;

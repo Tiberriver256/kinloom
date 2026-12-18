@@ -44,6 +44,11 @@ import {
   parseMediaUrlReferenceMetaRow,
 } from './mediaUrlReferences.js';
 import {
+  PORTRAIT_MEDIA_LINKS_LOOKUP_SQL,
+  PORTRAIT_MEDIA_LINKS_META_SQL,
+  parsePortraitMediaLinksMetaRow,
+} from './portraitMediaLinks.js';
+import {
   mapEntityRow,
   mapKinshipRow,
   mapRevisionBatchRow,
@@ -63,6 +68,7 @@ import {
   extractErrorMessages,
   isMissingChangesetSchemaError,
   isMissingMediaUrlReferencesSchemaError,
+  isMissingPortraitMediaLinksSchemaError,
   prepareD1Statement,
 } from './sqlHelpers.js';
 
@@ -84,6 +90,7 @@ const MEDIA_REFS_NEGATIVE_RECHECK_MS = 15_000;
 const livingPeopleCaches = new WeakMap<D1Database, CachedLivingPeopleState>();
 const livingMediaUrlCaches = new WeakMap<D1Database, CachedLivingMediaUrlState>();
 const mediaRefsUnavailableUntilMs = new WeakMap<D1Database, number>();
+const portraitLinksUnavailableUntilMs = new WeakMap<D1Database, number>();
 
 function buildLivingIdsCacheKey(livingPersonIds: ReadonlySet<string>): string {
   return [...livingPersonIds].toSorted().join('\0');
@@ -1125,7 +1132,64 @@ export class D1EntityReadStore implements EntityReadStore, RevisionLogStore {
     return livingMediaUrls.has(canonicalUrl);
   }
 
+  private parsePortraitMediaRows(rawRows: readonly unknown[]): readonly MediaItem[] {
+    const items: MediaItem[] = [];
+    for (const rawRow of rawRows) {
+      const dataJson =
+        typeof rawRow === 'object' && rawRow !== null
+          ? (rawRow as { data_json?: unknown }).data_json
+          : undefined;
+      const parsedRecord = parseJsonRecord(dataJson);
+      if (!parsedRecord) {
+        continue;
+      }
+      const parsed = safeParseEntityPayload('media', parsedRecord);
+      if (parsed.success && parsed.data.kind === 'portrait') {
+        items.push(parsed.data);
+      }
+    }
+    return items;
+  }
+
   async listPortraitMediaForPerson(personId: string): Promise<readonly MediaItem[]> {
+    const portraitLinksCap = getD1SchemaCapability(this.db, 'portraitMediaLinks');
+    if (portraitLinksCap === true) {
+      portraitLinksUnavailableUntilMs.delete(this.db);
+      const res = await prepareD1Statement(this.db, PORTRAIT_MEDIA_LINKS_LOOKUP_SQL)
+        .bind(personId)
+        .all<unknown>();
+      return this.parsePortraitMediaRows(res.results);
+    }
+
+    if ((portraitLinksUnavailableUntilMs.get(this.db) ?? 0) > Date.now()) {
+      return this.listPortraitMediaForPersonLegacy(personId);
+    }
+
+    try {
+      const [lookupRes, metaRes] = await this.db.batch([
+        prepareD1Statement(this.db, PORTRAIT_MEDIA_LINKS_LOOKUP_SQL).bind(personId),
+        prepareD1Statement(this.db, PORTRAIT_MEDIA_LINKS_META_SQL),
+      ]);
+      const meta = parsePortraitMediaLinksMetaRow(metaRes?.results[0] ?? null);
+      if (meta?.backfillComplete) {
+        portraitLinksUnavailableUntilMs.delete(this.db);
+        setD1SchemaCapability(this.db, 'portraitMediaLinks', true);
+        setD1SchemaCapability(this.db, 'portraitMediaLinksTable', true);
+        return this.parsePortraitMediaRows(lookupRes?.results ?? []);
+      }
+      portraitLinksUnavailableUntilMs.set(this.db, Date.now() + MEDIA_REFS_NEGATIVE_RECHECK_MS);
+      setD1SchemaCapability(this.db, 'portraitMediaLinksTable', true);
+    } catch (error) {
+      if (!isMissingPortraitMediaLinksSchemaError(error)) {
+        throw error;
+      }
+      portraitLinksUnavailableUntilMs.set(this.db, Date.now() + MEDIA_REFS_NEGATIVE_RECHECK_MS);
+    }
+
+    return this.listPortraitMediaForPersonLegacy(personId);
+  }
+
+  private async listPortraitMediaForPersonLegacy(personId: string): Promise<readonly MediaItem[]> {
     const res = await prepareD1Statement(
       this.db,
       `SELECT data_json
@@ -1149,22 +1213,7 @@ export class D1EntityReadStore implements EntityReadStore, RevisionLogStore {
       .bind(personId, personId)
       .all<unknown>();
 
-    const items: MediaItem[] = [];
-    for (const rawRow of res.results) {
-      const dataJson =
-        typeof rawRow === 'object' && rawRow !== null
-          ? (rawRow as { data_json?: unknown }).data_json
-          : undefined;
-      const parsedRecord = parseJsonRecord(dataJson);
-      if (!parsedRecord) {
-        continue;
-      }
-      const parsed = safeParseEntityPayload('media', parsedRecord);
-      if (parsed.success && parsed.data.kind === 'portrait') {
-        items.push(parsed.data);
-      }
-    }
-    return items;
+    return this.parsePortraitMediaRows(res.results);
   }
 
   async loadActiveSnapshot(): Promise<ArchiveRawSnapshot> {

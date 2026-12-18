@@ -11,6 +11,7 @@ import {
   ensureD1SchemaBootstrapped,
   ensureMagicLinksNextPathColumn,
   ensureMediaUrlReferencesSchema,
+  ensurePortraitMediaLinksSchema,
   ensureRevisionsChangesetColumns,
   ensureRevisionsTypeRevEntityIndex,
 } from './autoBootstrap.js';
@@ -27,6 +28,7 @@ describe('ensureD1SchemaBootstrapped (Miniflare D1)', () => {
       LEGACY_0011_DB: 'test-auto-bootstrap-legacy-0011',
       LEGACY_0013_DB: 'test-auto-bootstrap-legacy-0013',
       LEGACY_0014_DB: 'test-auto-bootstrap-legacy-0014',
+      LEGACY_0017_DB: 'test-auto-bootstrap-legacy-0017',
       LEGACY_MAGIC_FALLBACK_DB: 'test-auto-bootstrap-legacy-magic-fallback',
       PARITY_DB: 'test-auto-bootstrap-schema-parity',
     },
@@ -70,6 +72,8 @@ describe('ensureD1SchemaBootstrapped (Miniflare D1)', () => {
     expect(tableNames.has('revision_batches')).toBe(true);
     expect(tableNames.has('media_url_references')).toBe(true);
     expect(tableNames.has('media_url_references_meta')).toBe(true);
+    expect(tableNames.has('portrait_media_links')).toBe(true);
+    expect(tableNames.has('portrait_media_links_meta')).toBe(true);
     expect(indexNames.has('idx_entities_active_slug')).toBe(true);
     expect(indexNames.has('idx_revisions_entity_history')).toBe(true);
     expect(indexNames.has('idx_kinship_active_edge')).toBe(true);
@@ -83,14 +87,25 @@ describe('ensureD1SchemaBootstrapped (Miniflare D1)', () => {
     expect(indexNames.has('idx_revisions_type_rev_entity')).toBe(true);
     expect(indexNames.has('idx_media_url_references_dedupe')).toBe(true);
     expect(indexNames.has('idx_media_url_references_url')).toBe(true);
+    expect(indexNames.has('idx_portrait_media_links_media')).toBe(true);
 
-    // Fresh bootstrap must seed media_url_references_meta with backfill_complete = 1
+    // Fresh bootstrap must seed media_url_references_meta and portrait_media_links_meta with backfill_complete = 1
     const seededMeta = await db
       .prepare(
         'SELECT id, backfilled_revision_id, backfill_complete FROM media_url_references_meta WHERE id = 1'
       )
       .first<{ id: number; backfilled_revision_id: number; backfill_complete: number }>();
     expect(seededMeta).toEqual({
+      id: 1,
+      backfilled_revision_id: 0,
+      backfill_complete: 1,
+    });
+    const seededPortraitMeta = await db
+      .prepare(
+        'SELECT id, backfilled_revision_id, backfill_complete FROM portrait_media_links_meta WHERE id = 1'
+      )
+      .first<{ id: number; backfilled_revision_id: number; backfill_complete: number }>();
+    expect(seededPortraitMeta).toEqual({
       id: 1,
       backfilled_revision_id: 0,
       backfill_complete: 1,
@@ -388,5 +403,35 @@ describe('ensureD1SchemaBootstrapped (Miniflare D1)', () => {
       backfill_complete: 0,
     });
     expect(await ensureMediaUrlReferencesSchema(legacyDb)).toBe(true);
+  });
+
+  it('heals pre-0018 databases missing portrait_media_links tables on fast-path boot and leaves backfill_complete = 0 when active media already exist', async () => {
+    const legacyDb = (await mf.getD1Database('LEGACY_0017_DB')) as unknown as D1Database;
+    for (const sql of CORE_BOOTSTRAP_STATEMENTS) {
+      if (!sql.includes('portrait_media_links')) {
+        await legacyDb.prepare(sql).run();
+      }
+    }
+    await legacyDb
+      .prepare(
+        `INSERT INTO entities (entity_type, entity_id, slug, data_json, current_revision_id, has_primary_source, deleted_at, updated_at)
+         VALUES ('media', 'med_existing', NULL, '{"id":"med_existing","kind":"portrait","person_id":"per_1","file":"/media/p.jpg","caption":"Portrait"}', 1, 1, NULL, '2026-12-04T12:00:00Z')`
+      )
+      .run();
+
+    const fastBoot = await ensureD1SchemaBootstrapped(legacyDb);
+    expect(fastBoot.bootstrapped).toBe(false);
+
+    const meta = await legacyDb
+      .prepare(
+        'SELECT id, backfilled_revision_id, backfill_complete FROM portrait_media_links_meta WHERE id = 1'
+      )
+      .first<{ id: number; backfilled_revision_id: number; backfill_complete: number }>();
+    expect(meta).toEqual({
+      id: 1,
+      backfilled_revision_id: 0,
+      backfill_complete: 0,
+    });
+    expect(await ensurePortraitMediaLinksSchema(legacyDb)).toBe(true);
   });
 });

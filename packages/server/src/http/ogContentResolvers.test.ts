@@ -173,11 +173,11 @@ describe('ogContentResolvers sanitizers and entity lookups', () => {
         }
         return null;
       },
-      async getEntityBySlug(type, slug) {
-        if (type === 'person' && slug === 'sidney-jones') {
+      async getEntityBySlug(type, slugOrId) {
+        if (type === 'person' && (slugOrId === 'sidney-jones' || slugOrId === 'p-1')) {
           return makeStoredRow('person', 'p-1', { ...deceased, slug: 'sidney-jones' });
         }
-        if (type === 'place' && slug === 'springfield') {
+        if (type === 'place' && (slugOrId === 'springfield' || slugOrId === 'pl-1')) {
           return makeStoredRow('place', 'pl-1', { ...place, slug: 'springfield' });
         }
         return null;
@@ -193,6 +193,89 @@ describe('ogContentResolvers sanitizers and entity lookups', () => {
     expect((await lookupOgPlaceEntity(store, 'springfield'))?.name).toBe('Springfield, Illinois');
     expect(await lookupOgPlaceEntity(store, 'pl-deleted')).toBeNull();
     expect(await lookupOgPlaceEntity({ getEntity: async () => null }, 'missing')).toBeNull();
+  });
+
+  it('uses a single getEntityBySlug call with slug-before-ID precedence and falls back to getEntity only when omitted', async () => {
+    const ports = createInMemoryServerPorts(SITE_CONFIG);
+    const repo = ports.repository;
+
+    await repo.commitAtomicMutations({
+      batch_id: null,
+      author: { author_id: 'steward@example.org', author_name: 'Steward', author_type: 'human' },
+      nowIso: CLOCK.nowIso(),
+      operations: [
+        {
+          action: 'create',
+          entity_type: 'person',
+          entity_id: 'per-shared',
+          slug: 'other-slug',
+          expected_parent_revision_id: null,
+          has_primary_source: true,
+          before_json: null,
+          after_json: makePersonData('per-shared', 'Id Owner', { slug: 'other-slug' }),
+          summary: 'Seed ID owner',
+        },
+        {
+          action: 'create',
+          entity_type: 'person',
+          entity_id: 'per-slug-owner',
+          slug: 'per-shared',
+          expected_parent_revision_id: null,
+          has_primary_source: true,
+          before_json: null,
+          after_json: makePersonData('per-slug-owner', 'Slug Owner', { slug: 'per-shared' }),
+          summary: 'Seed slug owner',
+        },
+        {
+          action: 'create',
+          entity_type: 'place',
+          entity_id: 'pl-1',
+          slug: 'springfield-il',
+          expected_parent_revision_id: null,
+          has_primary_source: true,
+          before_json: null,
+          after_json: { ...makePlaceData('pl-1', 'Springfield, Illinois'), slug: 'springfield-il' },
+          summary: 'Seed place',
+        },
+      ],
+    });
+
+    let getEntityCalls = 0;
+    let getEntityBySlugCalls = 0;
+    const countedStore: OgEntityStore = {
+      getEntity: async (type, id) => {
+        getEntityCalls += 1;
+        return repo.getEntity(type, id);
+      },
+      getEntityBySlug: async (type, slugOrId) => {
+        getEntityBySlugCalls += 1;
+        return repo.getEntityBySlug!(type, slugOrId);
+      },
+    };
+
+    // Active slug must take precedence over entity_id in exactly 1 query
+    const person = await lookupOgPersonEntity(countedStore, 'per-shared');
+    expect(person?.id).toBe('per-slug-owner');
+    expect(person?.full_name).toBe('Slug Owner');
+    expect(getEntityBySlugCalls).toBe(1);
+    expect(getEntityCalls).toBe(0);
+
+    // Place canonical slug lookup executes exactly 1 query
+    const place = await lookupOgPlaceEntity(countedStore, 'springfield-il');
+    expect(place?.id).toBe('pl-1');
+    expect(getEntityBySlugCalls).toBe(2);
+    expect(getEntityCalls).toBe(0);
+
+    // Store omitting getEntityBySlug falls back to getEntity
+    let fallbackGetEntityCalls = 0;
+    const fallbackStore: OgEntityStore = {
+      getEntity: async (type, id) => {
+        fallbackGetEntityCalls += 1;
+        return repo.getEntity(type, id);
+      },
+    };
+    expect((await lookupOgPersonEntity(fallbackStore, 'per-shared'))?.id).toBe('per-shared');
+    expect(fallbackGetEntityCalls).toBe(1);
   });
 });
 

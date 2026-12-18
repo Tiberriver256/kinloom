@@ -50,6 +50,7 @@ import {
 import { ensureD1SchemaBootstrapped } from './adapters/d1/autoBootstrap.js';
 import { D1DiscussionStore } from './adapters/d1/discussionStore.js';
 import { backfillMediaUrlReferences } from './adapters/d1/mediaUrlReferences.js';
+import { backfillPortraitMediaLinks } from './adapters/d1/portraitMediaLinks.js';
 import {
   loadSiteRuntimeConfig,
   type PersistedWorkerRuntimeOptions,
@@ -342,6 +343,11 @@ export {
   type BackfillMediaUrlReferencesResult,
   backfillMediaUrlReferences,
 } from './adapters/d1/mediaUrlReferences.js';
+export {
+  type BackfillPortraitMediaLinksOptions,
+  type BackfillPortraitMediaLinksResult,
+  backfillPortraitMediaLinks,
+} from './adapters/d1/portraitMediaLinks.js';
 export {
   ensureSiteUpdateCheckpointsWorkerVersionColumn,
   loadSiteRuntimeConfig,
@@ -874,6 +880,14 @@ export function createCloudflareWorker(
         });
       } catch {
         // Non-fatal: pre-0015 schemas without media_url_references fall back safely to legacy lookup.
+      }
+      try {
+        await backfillPortraitMediaLinks(env.DB, {
+          maxBatches: 10,
+          nowIso: clock.nowIso(),
+        });
+      } catch {
+        // Non-fatal: pre-0018 schemas without portrait_media_links fall back safely to legacy lookup.
       }
       await ensureRuntimeConfigSavedOnce(env, clock);
       const persistedRuntime =

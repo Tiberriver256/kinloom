@@ -10,6 +10,7 @@ import type {
   KinloomSiteConfig,
   PluginDatabaseFactory,
   PluginDatabasePort,
+  RawPerson,
 } from '@kinloom/core';
 import { hmacSignBase64Url } from '../crypto.js';
 import type { CloudflareBrowserBinding } from '../plugins/bookPublishing/pdfEngine.js';
@@ -119,6 +120,16 @@ export interface PluginOgResolveContext {
   readonly mode: 'private' | 'public';
   readonly clock?: Clock | undefined;
   readonly pluginDb?: PluginDatabasePort | undefined;
+  /**
+   * Optional request-scoped set of effective living person IDs (raw privacy index)
+   * pre-fetched by the caller to avoid redundant store round-trips.
+   */
+  readonly livingPersonIds?: ReadonlySet<string> | undefined;
+  /**
+   * Optional request-scoped compiled living-person name pattern (pre-computed for the
+   * current head revision) to avoid redundant living-person batch queries and regex builds.
+   */
+  readonly livingNamePattern?: RegExp | null | undefined;
 }
 
 export interface ResolvedPluginOgContent {
@@ -128,6 +139,12 @@ export interface ResolvedPluginOgContent {
   readonly attributedPersonId?: string | null | undefined;
   /** Pre-filtered deceased person display name (null when unattributed or redacted). */
   readonly attributedPersonName?: string | null | undefined;
+  /**
+   * Optional pre-filtered deceased person record resolved during plugin OG lookup
+   * (null when unattributed or redacted). Callers still apply defense-in-depth
+   * living-person checks before emitting public metadata.
+   */
+  readonly attributedPerson?: RawPerson | null | undefined;
   /** True when a referenced person was living and redacted by the plugin privacy filter. */
   readonly attributedPersonRedacted?: boolean | undefined;
   readonly sourceEra?: string | null | undefined;

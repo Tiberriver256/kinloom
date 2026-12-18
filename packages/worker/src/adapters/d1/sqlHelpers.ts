@@ -212,6 +212,16 @@ export function isMissingMediaUrlReferencesSchemaError(error: unknown): boolean 
   });
 }
 
+export function isMissingPortraitMediaLinksSchemaError(error: unknown): boolean {
+  return extractErrorMessages(error).some((text) => {
+    const lower = text.toLowerCase();
+    return (
+      lower.includes('no such table') &&
+      (lower.includes('portrait_media_links') || lower.includes('portrait_media_links_meta'))
+    );
+  });
+}
+
 const TRANSIENT_SQLITE_LOCK_TOKENS: readonly string[] = [
   'SQLITE_BUSY',
   'SQLITE_LOCKED',
