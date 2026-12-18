@@ -55,6 +55,7 @@ export interface ListEntityDiscussionsResult {
   readonly entity_type: DiscussionEntityType;
   readonly entity_id: string;
   readonly current_revision_id: number;
+  readonly entity_revisions?: Readonly<Record<string, number>> | undefined;
   readonly threads: readonly DiscussionThread[];
 }
 
@@ -416,6 +417,34 @@ export class DiscussionService {
     return false;
   }
 
+  private resolveReferencedAnchorEntity(
+    parentEntityType: DiscussionEntityType,
+    parentEntityId: string,
+    anchor: DiscussionAnchor
+  ): { readonly entityType: DiscussionEntityType; readonly entityId: string; readonly key: string } | null {
+    if (anchor.kind === 'text_quote') {
+      if (anchor.field.startsWith('narrative.')) {
+        const narrativeId = anchor.field.slice('narrative.'.length).trim();
+        if (narrativeId.length > 0 && (parentEntityType !== 'narrative' || parentEntityId !== narrativeId)) {
+          return { entityType: 'narrative', entityId: narrativeId, key: `narrative.${narrativeId}` };
+        }
+      } else if (anchor.field.startsWith('timeline.')) {
+        const eventId = anchor.field.slice('timeline.'.length).trim();
+        if (eventId.length > 0 && (parentEntityType !== 'event' || parentEntityId !== eventId)) {
+          return { entityType: 'event', entityId: eventId, key: `timeline.${eventId}` };
+        }
+      }
+      return null;
+    }
+    if (anchor.kind === 'media_region') {
+      const mediaId = anchor.media_id.trim();
+      if (mediaId.length > 0 && (parentEntityType !== 'media' || parentEntityId !== mediaId)) {
+        return { entityType: 'media', entityId: mediaId, key: `media.${mediaId}` };
+      }
+    }
+    return null;
+  }
+
   /**
    * Lists active discussion threads for one entity after verifying entity existence
    * and enforcing living-person privacy access rules consistent with `GET /api/entities/:type/:id`.
@@ -461,10 +490,32 @@ export class DiscussionService {
     }
 
     const storedThreads = await this.discussionStore.listThreadsForEntity(params.entityType, params.entityId);
+    let currentRevisionId = row.current_revision_id;
+    const entityRevisions: Record<string, number> = {};
+    const seenSubEntities = new Set<string>();
+    for (const thread of storedThreads) {
+      const subRef = this.resolveReferencedAnchorEntity(params.entityType, params.entityId, thread.anchor);
+      if (!subRef) {
+        continue;
+      }
+      if (seenSubEntities.has(subRef.key)) {
+        continue;
+      }
+      seenSubEntities.add(subRef.key);
+      const subRow = await this.loadActiveEntityRow(subRef.entityType, subRef.entityId);
+      if (subRow) {
+        entityRevisions[subRef.key] = subRow.current_revision_id;
+        if (subRow.current_revision_id > currentRevisionId) {
+          currentRevisionId = subRow.current_revision_id;
+        }
+      }
+    }
+
     return {
       entity_type: params.entityType,
       entity_id: params.entityId,
-      current_revision_id: row.current_revision_id,
+      current_revision_id: currentRevisionId,
+      ...(Object.keys(entityRevisions).length > 0 ? { entity_revisions: entityRevisions } : {}),
       threads: storedThreads.map(toPublicThread),
     };
   }
@@ -506,8 +557,11 @@ export class DiscussionService {
       }
     }
 
-    const boundRevisionId =
-      parsed.anchor.revision_id <= row.current_revision_id
+    const subRef = this.resolveReferencedAnchorEntity(params.entityType, params.entityId, parsed.anchor);
+    const subRow = subRef ? await this.loadActiveEntityRow(subRef.entityType, subRef.entityId) : null;
+    const boundRevisionId = subRow
+      ? subRow.current_revision_id
+      : parsed.anchor.revision_id <= row.current_revision_id
         ? parsed.anchor.revision_id
         : row.current_revision_id;
     const boundAnchor: DiscussionAnchor = {

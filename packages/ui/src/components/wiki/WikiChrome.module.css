@@ -132,6 +132,10 @@
   flex-shrink: 0;
 }
 
+.topbar-account-avatar::before {
+  content: attr(data-initials);
+}
+
 .topbar-account-name {
   max-width: 150px;
   overflow: hidden;

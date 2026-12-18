@@ -73,9 +73,11 @@ export const TopBarAccountTrigger: React.FC<TopBarAccountTriggerProps> = ({
         }
         onClick={onToggle}
       >
-        <span className={cx(wikiChromeStyles, 'topbar-account-avatar')} aria-hidden="true">
-          {initialsOf(memberLabel)}
-        </span>
+        <span
+          className={cx(wikiChromeStyles, 'topbar-account-avatar')}
+          data-initials={initialsOf(memberLabel)}
+          aria-hidden="true"
+        />
         <span className={cx(wikiChromeStyles, 'topbar-account-name')}>{memberLabel}</span>
         <CaretDownIcon className={cx(wikiChromeStyles, 'topbar-account-caret')} />
       </button>

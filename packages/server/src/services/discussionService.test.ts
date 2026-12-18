@@ -1224,4 +1224,424 @@ describe('DiscussionService and researchCompletionEmail', () => {
       })
     ).toBe(false);
   });
+
+  it('binds sub-entity revisions for narrative, timeline, and media_region anchors, returns entity_revisions, and preserves opt-out on upsertUser', async () => {
+    const h = await seedFixtureArchive();
+
+    // Update nar_living so its current_revision_id is distinct from per_deceased's revision
+    const narRow = await h.ports.repository.getEntity('narrative', 'nar_living');
+    expect(narRow).not.toBeNull();
+    if (!narRow || !('data' in narRow)) {
+      throw new Error('Expected narrative entity row');
+    }
+    const updatedNar = await h.ports.repository.commitAtomicMutations({
+      batch_id: null,
+      author: { author_id: 'steward@example.org', author_name: 'Alex Steward', author_type: 'human' },
+      nowIso: h.ports.clock.nowIso(),
+      operations: [
+        {
+          entity_type: 'narrative',
+          entity_id: 'nar_living',
+          slug: 'family-reunion-2020',
+          action: 'update',
+          expected_parent_revision_id: narRow.current_revision_id,
+          summary: 'Expand narrative text',
+          has_primary_source: true,
+          before_json: narRow.data,
+          after_json: {
+            ...narRow.data,
+            body_md: 'Updated biography text for archive test.',
+          },
+        },
+      ],
+    });
+    expect(updatedNar.kind).toBe('committed');
+    const updatedNarRow = await h.ports.repository.getEntity('narrative', 'nar_living');
+    const narRevId = updatedNarRow!.current_revision_id;
+    const evRow = await h.ports.repository.getEntity('event', 'evt_deceased');
+    const mediaRow = await h.ports.repository.getEntity('media', 'med_deceased');
+
+    const narThread = await h.service.createThread({
+      entityType: 'person',
+      entityId: 'per_deceased',
+      principal: VIEWER_PRINCIPAL,
+      input: {
+        anchor: {
+          kind: 'text_quote',
+          field: 'narrative.nar_living',
+          exact: 'Updated biography',
+          prefix: '',
+          suffix: ' text',
+          revision_id: 1,
+        },
+        thread_kind: 'comment',
+        body_md: 'Narrative quote note',
+        notify_on_complete: false,
+      },
+    });
+    expect(narThread.revision_id).toBe(narRevId);
+    expect(narThread.anchor.revision_id).toBe(narRevId);
+
+    const narThread2 = await h.service.createThread({
+      entityType: 'person',
+      entityId: 'per_deceased',
+      principal: VIEWER_PRINCIPAL,
+      input: {
+        anchor: {
+          kind: 'text_quote',
+          field: 'narrative.nar_living',
+          exact: 'archive test',
+          prefix: 'for ',
+          suffix: '.',
+          revision_id: 1,
+        },
+        thread_kind: 'comment',
+        body_md: 'Second thread on same narrative (tests deduped sub-entity lookup)',
+        notify_on_complete: false,
+      },
+    });
+    expect(narThread2.revision_id).toBe(narRevId);
+
+    const evThread = await h.service.createThread({
+      entityType: 'person',
+      entityId: 'per_deceased',
+      principal: VIEWER_PRINCIPAL,
+      input: {
+        anchor: {
+          kind: 'text_quote',
+          field: 'timeline.evt_deceased',
+          exact: 'Deceased event',
+          prefix: '',
+          suffix: '',
+          revision_id: 1,
+        },
+        thread_kind: 'comment',
+        body_md: 'Timeline quote note',
+        notify_on_complete: false,
+      },
+    });
+    expect(evThread.revision_id).toBe(evRow!.current_revision_id);
+
+    const photoThread = await h.service.createThread({
+      entityType: 'person',
+      entityId: 'per_deceased',
+      principal: VIEWER_PRINCIPAL,
+      input: {
+        anchor: {
+          kind: 'media_region',
+          media_id: 'med_deceased',
+          x: 0.1,
+          y: 0.1,
+          w: 0.4,
+          h: 0.4,
+          revision_id: 1,
+        },
+        thread_kind: 'comment',
+        body_md: 'Photo region note',
+        notify_on_complete: false,
+      },
+    });
+    expect(photoThread.revision_id).toBe(mediaRow!.current_revision_id);
+
+    const listed = await h.service.listEntityDiscussions({
+      entityType: 'person',
+      entityId: 'per_deceased',
+      principal: VIEWER_PRINCIPAL,
+    });
+    expect(listed.current_revision_id).toBe(narRevId);
+    expect(listed.entity_revisions).toEqual({
+      'narrative.nar_living': narRevId,
+      'timeline.evt_deceased': evRow!.current_revision_id,
+      'media.med_deceased': mediaRow!.current_revision_id,
+    });
+
+    // Verify upsertUser preserves research_email_opt_out when omitted (matching D1)
+    await h.service.updateUserPreferences({ principal: VIEWER_PRINCIPAL, researchEmailOptOut: true });
+    await h.ports.repository.upsertUser({
+      email: VIEWER_PRINCIPAL.email,
+      display_name: 'Viewer Re-logged In',
+      role: 'viewer',
+      added_by: ADMIN_PRINCIPAL.email,
+      added_at: h.ports.clock.nowIso(),
+      last_login_at: h.ports.clock.nowIso(),
+    });
+    const prefsAfterRelogin = await h.service.getUserPreferences(VIEWER_PRINCIPAL);
+    expect(prefsAfterRelogin.research_email_opt_out).toBe(true);
+
+    // Fallback path when repository does not implement setUserResearchEmailOptOut
+    const { setUserResearchEmailOptOut: _omit, ...repoWithoutOptOut } = h.ports.repository;
+    const fallbackService = new DiscussionService({
+      repository: repoWithoutOptOut,
+      discussionStore: h.ports.discussionStore,
+      emailSender: {
+        adapterKind: 'unconfigured',
+        configured: false,
+        sendMagicLink: async () => {},
+      },
+      clock: h.ports.clock,
+      siteConfig: SITE_CONFIG,
+      sessionSecret: TEST_SECRET,
+      mode: 'public',
+    });
+    await fallbackService.updateUserPreferences({
+      principal: VIEWER_PRINCIPAL,
+      researchEmailOptOut: false,
+    });
+    expect((await fallbackService.getUserPreferences(VIEWER_PRINCIPAL)).research_email_opt_out).toBe(false);
+
+    const signedToken = await signDiscussionOptOutToken({
+      email: VIEWER_PRINCIPAL.email,
+      canonicalOrigin: ORIGIN,
+      issuedAtUnix: Math.floor(h.ports.clock.now().getTime() / 1000),
+      sessionSecret: TEST_SECRET,
+    });
+    await fallbackService.applyEmailOptOutToken({ token: signedToken, requestOrigin: ORIGIN });
+    expect((await fallbackService.getUserPreferences(VIEWER_PRINCIPAL)).research_email_opt_out).toBe(true);
+
+    // Public anonymous living-linked entity returns 404 fail-closed
+    await expect(
+      fallbackService.listEntityDiscussions({
+        entityType: 'person',
+        entityId: 'per_living',
+        principal: { kind: 'anonymous' },
+      })
+    ).rejects.toThrow(KinloomHttpError);
+
+    // Direct thread on narrative entity itself and missing sub-entity fallback
+    const directNar = await h.service.createThread({
+      entityType: 'narrative',
+      entityId: 'nar_living',
+      principal: VIEWER_PRINCIPAL,
+      input: {
+        anchor: {
+          kind: 'text_quote',
+          field: 'narrative.nar_living',
+          exact: 'Updated biography',
+          prefix: '',
+          suffix: '',
+          revision_id: 9999,
+        },
+        thread_kind: 'comment',
+        body_md: 'Direct narrative comment',
+        notify_on_complete: false,
+      },
+    });
+    expect(directNar.revision_id).toBe(narRevId);
+
+    const unconfiguredReq = await fallbackService.createThread({
+      entityType: 'person',
+      entityId: 'per_deceased',
+      principal: ADMIN_PRINCIPAL,
+      input: {
+        anchor: {
+          kind: 'text_quote',
+          field: 'narrative.missing_nar_id',
+          exact: 'Missing narrative quote',
+          prefix: '',
+          suffix: '',
+          revision_id: 9999,
+        },
+        thread_kind: 'research_request',
+        body_md: 'Check unconfigured email sender skip reason',
+        notify_on_complete: true,
+      },
+    });
+    const completedUnconfigured = await fallbackService.completeResearchRequest({
+      threadId: unconfiguredReq.thread_id,
+      principal: ADMIN_PRINCIPAL,
+      requestOrigin: ORIGIN,
+      input: {
+        resolution_summary: 'Resolved without email sender configured.',
+        linked_sources: [],
+        send_email: true,
+      },
+    });
+    expect(completedUnconfigured.email_sent).toBe(false);
+    expect(completedUnconfigured.email_skipped_reason).toBe('email_sender_unconfigured');
+
+    // Completing a non-research comment thread throws 400; claiming an already-answered request throws 409; send_email=false skips email
+    await expect(
+      h.service.completeResearchRequest({
+        threadId: narThread.thread_id,
+        principal: ADMIN_PRINCIPAL,
+        requestOrigin: ORIGIN,
+        input: { resolution_summary: 'Invalid target', linked_sources: [], send_email: false },
+      })
+    ).rejects.toThrow(KinloomHttpError);
+
+    await expect(
+      h.service.claimResearchRequest({
+        threadId: unconfiguredReq.thread_id,
+        principal: ADMIN_PRINCIPAL,
+      })
+    ).rejects.toThrow(KinloomHttpError);
+
+    const silentReq = await h.service.createThread({
+      entityType: 'person',
+      entityId: 'per_deceased',
+      principal: VIEWER_PRINCIPAL,
+      input: {
+        anchor: { kind: 'whole_entity', revision_id: 1 },
+        thread_kind: 'research_request',
+        body_md: 'No email requested',
+        notify_on_complete: false,
+      },
+    });
+    const completedSilent = await h.service.completeResearchRequest({
+      threadId: silentReq.thread_id,
+      principal: ADMIN_PRINCIPAL,
+      requestOrigin: ORIGIN,
+      input: { resolution_summary: 'Answered silently.', linked_sources: [], send_email: false },
+    });
+    expect(completedSilent.email_sent).toBe(false);
+
+    // Additional guard/error paths: missing thread/comment 404, non-research claim 400, idempotent & competing claim 409, status filter counts
+    await expect(
+      h.service.addReply({
+        threadId: 'thr_nonexistent',
+        principal: VIEWER_PRINCIPAL,
+        input: { body_md: 'Reply to missing' },
+      })
+    ).rejects.toThrow(KinloomHttpError);
+    await expect(
+      h.service.deleteComment({ commentId: 'cmt_nonexistent', principal: ADMIN_PRINCIPAL })
+    ).rejects.toThrow(KinloomHttpError);
+    await expect(
+      h.service.claimResearchRequest({ threadId: 'thr_nonexistent', principal: EDITOR_PRINCIPAL })
+    ).rejects.toThrow(KinloomHttpError);
+    await expect(
+      h.service.claimResearchRequest({ threadId: narThread.thread_id, principal: EDITOR_PRINCIPAL })
+    ).rejects.toThrow(KinloomHttpError);
+    await expect(
+      h.service.completeResearchRequest({
+        threadId: 'thr_nonexistent',
+        principal: EDITOR_PRINCIPAL,
+        requestOrigin: ORIGIN,
+        input: { resolution_summary: 'Missing', linked_sources: [], send_email: false },
+      })
+    ).rejects.toThrow(KinloomHttpError);
+
+    const openReq = await h.service.createThread({
+      entityType: 'person',
+      entityId: 'per_deceased',
+      principal: VIEWER_PRINCIPAL,
+      input: {
+        anchor: { kind: 'whole_entity', revision_id: 1 },
+        thread_kind: 'research_request',
+        body_md: 'Verify claim idempotency and conflict',
+        notify_on_complete: false,
+      },
+    });
+    const claimedOnce = await h.service.claimResearchRequest({
+      threadId: openReq.thread_id,
+      principal: EDITOR_PRINCIPAL,
+    });
+    expect(claimedOnce.status).toBe('in_progress');
+    // Same researcher claiming again is idempotent
+    const claimedAgain = await h.service.claimResearchRequest({
+      threadId: openReq.thread_id,
+      principal: EDITOR_PRINCIPAL,
+    });
+    expect(claimedAgain.status).toBe('in_progress');
+    // Different researcher claiming throws 409 ALREADY_CLAIMED
+    await expect(
+      h.service.claimResearchRequest({ threadId: openReq.thread_id, principal: ADMIN_PRINCIPAL })
+    ).rejects.toThrow(KinloomHttpError);
+
+    const queueInProgress = await h.service.listResearchRequests({
+      status: 'in_progress',
+      principal: EDITOR_PRINCIPAL,
+    });
+    expect(queueInProgress.counts.in_progress).toBeGreaterThanOrEqual(1);
+    expect(queueInProgress.counts.answered).toBeGreaterThanOrEqual(1);
+    expect(queueInProgress.items.every((item) => item.status === 'in_progress')).toBe(true);
+
+    // Living-link checks across media_region anchor, linked person/media/source, place, source, and events
+    expect(
+      await h.service.isEntityLivingLinked({
+        entityType: 'person',
+        entityId: 'per_deceased',
+        anchor: {
+          kind: 'media_region',
+          media_id: 'med_living',
+          x: 0.1,
+          y: 0.1,
+          w: 0.3,
+          h: 0.3,
+          revision_id: 1,
+        },
+      })
+    ).toBe(true);
+    expect(
+      await h.service.isEntityLivingLinked({
+        entityType: 'person',
+        entityId: 'per_deceased',
+        linkedSources: [{ id: 'per_living', title: 'Living person', kind: 'person' }],
+      })
+    ).toBe(true);
+    expect(
+      await h.service.isEntityLivingLinked({
+        entityType: 'person',
+        entityId: 'per_deceased',
+        linkedSources: [{ id: 'med_living', title: 'Living media', kind: 'media' }],
+      })
+    ).toBe(true);
+    expect(
+      await h.service.isEntityLivingLinked({
+        entityType: 'person',
+        entityId: 'per_deceased',
+        linkedSources: [{ id: 'src_1910_census', title: '1910 Census', kind: 'source' }],
+      })
+    ).toBe(false);
+    expect(await h.service.isEntityLivingLinked({ entityType: 'place', entityId: 'plc_mill' })).toBe(false);
+    expect(await h.service.isEntityLivingLinked({ entityType: 'source', entityId: 'src_1910_census' })).toBe(
+      false
+    );
+    expect(await h.service.isEntityLivingLinked({ entityType: 'event', entityId: 'evt_living' })).toBe(true);
+    expect(await h.service.isEntityLivingLinked({ entityType: 'event', entityId: 'evt_deceased' })).toBe(
+      false
+    );
+    expect(await h.service.isEntityLivingLinked({ entityType: 'media', entityId: 'med_living' })).toBe(true);
+    expect(await h.service.isEntityLivingLinked({ entityType: 'media', entityId: 'med_deceased' })).toBe(
+      false
+    );
+    // Non-living person in linkedSources exercises source.kind === 'person' branch; media self-anchor exercises media_id === entityId branch
+    expect(
+      await h.service.isEntityLivingLinked({
+        entityType: 'person',
+        entityId: 'per_deceased',
+        linkedSources: [
+          { id: 'per_deceased', title: 'Deceased person', kind: 'person' },
+          { id: 'med_deceased', title: 'Deceased media', kind: 'media' },
+        ],
+      })
+    ).toBe(false);
+    expect(
+      await h.service.isEntityLivingLinked({
+        entityType: 'media',
+        entityId: 'med_deceased',
+        anchor: {
+          kind: 'media_region',
+          media_id: 'med_deceased',
+          x: 0.1,
+          y: 0.1,
+          w: 0.2,
+          h: 0.2,
+          revision_id: 1,
+        },
+      })
+    ).toBe(false);
+    // Invite viewer cannot create/reply/preferences; viewer cannot list/claim/complete research queue
+    await expect(h.service.getUserPreferences(INVITE_PRINCIPAL)).rejects.toThrow(KinloomHttpError);
+    await expect(h.service.listResearchRequests({ principal: VIEWER_PRINCIPAL })).rejects.toThrow(
+      KinloomHttpError
+    );
+    await expect(
+      h.service.addReply({
+        threadId: narThread.thread_id,
+        principal: INVITE_PRINCIPAL,
+        input: { body_md: 'Blocked guest reply' },
+      })
+    ).rejects.toThrow(KinloomHttpError);
+  });
 });

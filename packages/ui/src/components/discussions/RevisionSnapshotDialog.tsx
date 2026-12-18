@@ -1,6 +1,7 @@
 import { reanchorTextQuote, resolveHighlightSegments, type TextQuoteAnchor } from '@kinloom/core';
 import type React from 'react';
 import { useEffect, useEffectEvent, useId, useRef, useState } from 'react';
+import { useOptionalArchiveData } from '../../context/ArchiveDataContext.js';
 import { useDiscussionsClient } from '../../context/DiscussionsClientContext.js';
 import { cx } from '../../lib/cx.js';
 import {
@@ -8,6 +9,7 @@ import {
   formatDiscussionTimestamp,
   type RevisionSnapshotResponse,
 } from '../../lib/discussionModel.js';
+import { extractArchivalMarkdownPlainText } from '../ArchivalMarkdown.js';
 import styles from './Discussions.module.css';
 
 export interface RevisionSnapshotTarget {
@@ -21,8 +23,27 @@ export interface RevisionSnapshotDialogProps {
   readonly onClose: () => void;
 }
 
+function resolveSnapshotDisplayText(
+  snapshot: RevisionSnapshotResponse | null,
+  anchor: TextQuoteAnchor | null,
+  archiveData: ReturnType<typeof useOptionalArchiveData>
+): string {
+  if (!snapshot) {
+    return '';
+  }
+  const rawFieldText = extractSnapshotFieldText(snapshot.data, anchor?.field ?? 'biography', anchor?.exact);
+  if (snapshot.entity_type !== 'narrative' || rawFieldText.length === 0) {
+    return rawFieldText;
+  }
+  return extractArchivalMarkdownPlainText(rawFieldText, {
+    ...(archiveData?.peopleById ? { peopleById: archiveData.peopleById } : {}),
+    ...(archiveData?.placesById ? { placesById: archiveData.placesById } : {}),
+  });
+}
+
 export const RevisionSnapshotDialog: React.FC<RevisionSnapshotDialogProps> = ({ target, onClose }) => {
   const { client } = useDiscussionsClient();
+  const archiveData = useOptionalArchiveData();
   const titleId = useId();
   const dialogRef = useRef<HTMLDialogElement | null>(null);
   const closeBtnRef = useRef<HTMLButtonElement | null>(null);
@@ -188,9 +209,7 @@ export const RevisionSnapshotDialog: React.FC<RevisionSnapshotDialogProps> = ({ 
     }
   };
 
-  const fieldText = snapshot
-    ? extractSnapshotFieldText(snapshot.data, target.anchor?.field ?? 'biography', target.anchor?.exact)
-    : '';
+  const fieldText = resolveSnapshotDisplayText(snapshot, target.anchor, archiveData);
   const reanchored =
     snapshot && target.anchor ? reanchorTextQuote(fieldText, target.anchor, target.revisionId) : null;
   const segments =

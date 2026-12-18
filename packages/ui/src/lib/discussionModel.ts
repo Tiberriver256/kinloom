@@ -16,6 +16,7 @@ export interface DiscussionEntityListResponse {
   readonly entity_type: DiscussionEntityType;
   readonly entity_id: string;
   readonly current_revision_id: number;
+  readonly entity_revisions?: Readonly<Record<string, number>> | undefined;
   readonly threads: readonly DiscussionThread[];
 }
 
@@ -373,22 +374,24 @@ export function clampSelectionPopoverPosition(
   selectionRect: PopoverRectLike,
   viewport: DiscussionViewportSize,
   popoverSize: { readonly width: number; readonly height: number },
-  margin = 10
+  margin = 10,
+  topInset = margin
 ): ClampedPopoverCoords {
+  const effectiveTopInset = Math.max(margin, topInset);
   const centerX = selectionRect.left + selectionRect.width / 2;
   const maxLeft = Math.max(margin, viewport.width - popoverSize.width - margin);
   const left = Math.round(Math.max(margin, Math.min(maxLeft, centerX - popoverSize.width / 2)));
 
   const aboveTop = selectionRect.top - popoverSize.height - 8;
-  if (aboveTop >= margin) {
+  if (aboveTop >= effectiveTopInset) {
     return { left, top: Math.round(aboveTop), placement: 'above' };
   }
 
   const belowTop = selectionRect.top + selectionRect.height + 8;
-  const maxTop = Math.max(margin, viewport.height - popoverSize.height - margin);
+  const maxTop = Math.max(effectiveTopInset, viewport.height - popoverSize.height - margin);
   return {
     left,
-    top: Math.round(Math.max(margin, Math.min(maxTop, belowTop))),
+    top: Math.round(Math.max(effectiveTopInset, Math.min(maxTop, belowTop))),
     placement: 'below',
   };
 }

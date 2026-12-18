@@ -54,7 +54,7 @@ const VALID_REVISION_ACTIONS = new Set<string>(['create', 'update', 'delete', 'r
 const VALID_AUTHOR_TYPES = new Set<string>(['human', 'agent', 'system_seed']);
 const VALID_CHANGE_KINDS = new Set<string>(CHANGE_KINDS);
 const VALID_AGENT_TOKEN_SCOPES = new Set<string>(['write_batch', 'read_backup']);
-const VALID_USER_ROLES = new Set<string>(['admin', 'editor']);
+const VALID_USER_ROLES = new Set<string>(['admin', 'editor', 'viewer']);
 
 function expectRecord(raw: unknown, label: string): JsonRecord {
   if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {

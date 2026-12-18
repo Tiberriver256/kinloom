@@ -625,13 +625,9 @@ export const LightboxStage: React.FC<{
         <div className={cx(styles, 'archival-lightbox-custom-stage')}>{activeItem.renderStage()}</div>
       ) : stageOverlay ? (
         <div
+          className={cx(styles, 'archival-lightbox-image-wrap')}
+          data-lightbox-media-frame="true"
           style={{
-            position: 'relative',
-            display: 'inline-flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            maxInlineSize: '100%',
-            maxBlockSize: '100%',
             transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom}) rotate(${rotation}deg)`,
           }}
         >
@@ -642,6 +638,7 @@ export const LightboxStage: React.FC<{
             allowOverflow
             draggable={false}
             fallbackCaption={headerTitle}
+            frameClassName={cx(styles, 'archival-lightbox-image-frame')}
             className={cx(
               styles,
               isPanning

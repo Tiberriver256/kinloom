@@ -193,7 +193,7 @@ describe('ExplorerTopBar mobile & account menu behavior', () => {
       'button[aria-label="Account menu for Morgan Reid"]'
     );
     expect(accountBtn).not.toBeNull();
-    expect(accountBtn?.querySelector('.topbar-account-avatar')?.textContent).toBe('MR');
+    expect(accountBtn?.querySelector('.topbar-account-avatar')?.getAttribute('data-initials')).toBe('MR');
     // Old cluttered mobile "Find" button is removed in favor of compact icon search button
     const buttonTexts = [...container.querySelectorAll('button')].map((b) => b.textContent?.trim());
     expect(buttonTexts).not.toContain('Find');

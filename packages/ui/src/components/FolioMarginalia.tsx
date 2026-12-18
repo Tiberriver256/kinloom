@@ -135,7 +135,11 @@ export const FolioMarginaliaRail: React.FC<FolioMarginaliaRailProps> = ({
   }
 
   return (
-    <aside className={cx(marginaliaStyles, 'folio-marginalia-rail')} aria-label={ariaLabel}>
+    <aside
+      className={cx(marginaliaStyles, 'folio-marginalia-rail')}
+      aria-label={ariaLabel}
+      data-discussion-ignore="true"
+    >
       {items.map((item) => {
         switch (item.kind) {
           case 'citation': {

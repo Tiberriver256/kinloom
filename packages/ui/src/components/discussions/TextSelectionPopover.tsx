@@ -12,16 +12,32 @@ interface ActiveSelectionState {
   readonly top: number;
 }
 
-const POPOVER_ESTIMATED_SIZE = { width: 272, height: 48 } as const;
+const POPOVER_ESTIMATED_SIZE = { width: 296, height: 48 } as const;
+
+function measureStickyTopInset(): number {
+  if (typeof document === 'undefined') {
+    return 10;
+  }
+  const topBar = document.querySelector<HTMLElement>('header');
+  if (!topBar) {
+    return 10;
+  }
+  const rect = topBar.getBoundingClientRect();
+  if (rect.height <= 0 || rect.bottom <= 0) {
+    return 10;
+  }
+  return Math.max(10, Math.ceil(rect.bottom) + 8);
+}
 
 function isInsideIgnoredNode(node: Node, regionEl: HTMLElement): boolean {
   let current: Node | null = node.nodeType === Node.ELEMENT_NODE ? node : node.parentNode;
   while (current && current !== regionEl) {
-    if (
-      current.nodeType === Node.ELEMENT_NODE &&
-      (current as Element).getAttribute('data-discussion-ignore') === 'true'
-    ) {
-      return true;
+    if (current.nodeType === Node.ELEMENT_NODE) {
+      const el = current as Element;
+      const tag = el.tagName.toUpperCase();
+      if (el.getAttribute('data-discussion-ignore') === 'true' || tag === 'ASIDE' || tag === 'SUP') {
+        return true;
+      }
     }
     current = current.parentNode;
   }
@@ -172,6 +188,12 @@ export const TextSelectionPopover: React.FC = () => {
 
     const rect = range.getBoundingClientRect();
     const fallbackRect = rect.width > 0 || rect.height > 0 ? rect : regionEl.getBoundingClientRect();
+    const viewportHeight = window.innerHeight || 768;
+    const topInset = measureStickyTopInset();
+    if (fallbackRect.bottom < topInset || fallbackRect.top > viewportHeight) {
+      setSelectionState(null);
+      return;
+    }
     const coords = clampSelectionPopoverPosition(
       {
         left: fallbackRect.left,
@@ -181,9 +203,11 @@ export const TextSelectionPopover: React.FC = () => {
       },
       {
         width: window.innerWidth || 1024,
-        height: window.innerHeight || 768,
+        height: viewportHeight,
       },
-      POPOVER_ESTIMATED_SIZE
+      POPOVER_ESTIMATED_SIZE,
+      10,
+      topInset
     );
     setSelectionState({ anchor, left: coords.left, top: coords.top });
   });
@@ -207,11 +231,13 @@ export const TextSelectionPopover: React.FC = () => {
     document.addEventListener('keyup', handleSelectionEvent);
     document.addEventListener('selectionchange', handleSelectionEvent);
     document.addEventListener('keydown', handleKeyDown);
+    window.addEventListener('scroll', handleSelectionEvent, { passive: true });
     return () => {
       document.removeEventListener('mouseup', handleSelectionEvent);
       document.removeEventListener('keyup', handleSelectionEvent);
       document.removeEventListener('selectionchange', handleSelectionEvent);
       document.removeEventListener('keydown', handleKeyDown);
+      window.removeEventListener('scroll', handleSelectionEvent);
     };
   }, [isEnabled]);
 

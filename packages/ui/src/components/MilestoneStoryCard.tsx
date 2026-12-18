@@ -10,6 +10,7 @@ import marginaliaStyles from '../styles/FolioMarginalia.module.css';
 import { ArchivalPhotoFrame, DateStamp, SourceCitationTag } from './Atoms.js';
 import atomStyles from './Atoms.module.css';
 import { AnnotatedTextRegion } from './discussions/AnnotatedTextRegion.js';
+import { useOptionalDiscussionMode } from './discussions/DiscussionModeContext.js';
 import { FolioMarginaliaRail, useMarginaliaPreference } from './FolioMarginalia.js';
 import milestoneStyles from './MilestoneStoryCard.module.css';
 
@@ -87,7 +88,9 @@ export const MilestoneStoryCard: React.FC<{
     ]
   );
 
-  const showMarginalia = marginaliaEnabled && marginaliaItems.length > 0;
+  const discussion = useOptionalDiscussionMode();
+  const isDiscussionMode = Boolean(discussion?.isAvailable && discussion.isDiscussionMode);
+  const showMarginalia = marginaliaEnabled && !isDiscussionMode && marginaliaItems.length > 0;
 
   const mainContent = (
     <>

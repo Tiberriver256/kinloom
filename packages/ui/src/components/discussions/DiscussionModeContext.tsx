@@ -39,6 +39,7 @@ export interface ResolvedDiscussionThread {
   readonly textResolution: TextQuoteAnchorResolution | null;
   readonly mediaResolution: MediaRegionAnchorResolution | null;
   readonly isOutdated: boolean;
+  readonly targetRevisionId: number;
 }
 
 export interface AnnotatedFieldContextValue {
@@ -104,12 +105,28 @@ export interface DiscussionModeProviderProps {
   readonly children: React.ReactNode;
 }
 
+function getAnchorRevisionKey(anchor: DiscussionAnchor): string | null {
+  if (anchor.kind === 'text_quote') {
+    if (anchor.field.startsWith('narrative.') || anchor.field.startsWith('timeline.')) {
+      return anchor.field;
+    }
+    return null;
+  }
+  if (anchor.kind === 'media_region') {
+    return `media.${anchor.media_id}`;
+  }
+  return null;
+}
+
 function resolveThreadsForEntity(
   threads: readonly DiscussionThread[],
   fieldTextMap: ReadonlyMap<string, string>,
-  currentRevisionId: number
+  currentRevisionId: number,
+  entityRevisions: Readonly<Record<string, number>>
 ): readonly ResolvedDiscussionThread[] {
   return threads.map((thread) => {
+    const revKey = getAnchorRevisionKey(thread.anchor);
+    const targetRevisionId = (revKey ? entityRevisions[revKey] : undefined) ?? currentRevisionId;
     if (thread.anchor.kind === 'text_quote') {
       const canonical = fieldTextMap.get(thread.anchor.field);
       if (canonical === undefined) {
@@ -125,23 +142,26 @@ function resolveThreadsForEntity(
           textResolution: fallbackRes,
           mediaResolution: null,
           isOutdated: true,
+          targetRevisionId,
         };
       }
-      const res = reanchorTextQuote(canonical, thread.anchor, currentRevisionId);
+      const res = reanchorTextQuote(canonical, thread.anchor, targetRevisionId);
       return {
         thread,
         textResolution: res,
         mediaResolution: null,
         isOutdated: res.status === 'outdated',
+        targetRevisionId,
       };
     }
     if (thread.anchor.kind === 'media_region') {
-      const res = resolveMediaRegionAnchor(thread.anchor, { currentRevisionId });
+      const res = resolveMediaRegionAnchor(thread.anchor, { currentRevisionId: targetRevisionId });
       return {
         thread,
         textResolution: null,
         mediaResolution: res,
         isOutdated: res.status === 'outdated',
+        targetRevisionId,
       };
     }
     return {
@@ -149,6 +169,7 @@ function resolveThreadsForEntity(
       textResolution: null,
       mediaResolution: null,
       isOutdated: false,
+      targetRevisionId,
     };
   });
 }
@@ -200,6 +221,7 @@ function useDiscussionModeController(
   const [draftAnchor, setDraftAnchor] = useState<DiscussionDraftAnchor | null>(null);
   const [threads, setThreads] = useState<readonly DiscussionThread[]>([]);
   const [currentRevisionId, setCurrentRevisionId] = useState<number>(() => Math.max(1, fallbackRevisionId));
+  const [entityRevisions, setEntityRevisions] = useState<Readonly<Record<string, number>>>({});
   const [loading, setLoading] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
   const [statusMessage, setStatusMessage] = useState<string>('');
@@ -262,8 +284,10 @@ function useDiscussionModeController(
       }
       if (!result) {
         setThreads([]);
+        setEntityRevisions({});
       } else {
         setThreads(result.threads);
+        setEntityRevisions(result.entity_revisions ?? {});
         if (result.current_revision_id > 0) {
           setCurrentRevisionId(result.current_revision_id);
         }
@@ -343,8 +367,8 @@ function useDiscussionModeController(
   }, []);
 
   const resolvedThreads = useMemo<readonly ResolvedDiscussionThread[]>(
-    () => resolveThreadsForEntity(threads, fieldTextMap, currentRevisionId),
-    [threads, fieldTextMap, currentRevisionId]
+    () => resolveThreadsForEntity(threads, fieldTextMap, currentRevisionId, entityRevisions),
+    [threads, fieldTextMap, currentRevisionId, entityRevisions]
   );
 
   const spansByField = useMemo<ReadonlyMap<string, readonly HighlightSpanInput[]>>(
@@ -432,6 +456,14 @@ function useDiscussionModeController(
       setError(null);
       const { thread } = await client.createThread(entityType, entityId, input);
       setThreads((prev) => [...prev, thread]);
+      setCurrentRevisionId((prev) => Math.max(prev, thread.revision_id));
+      const revKey = getAnchorRevisionKey(thread.anchor);
+      if (revKey) {
+        setEntityRevisions((prev) => ({
+          ...prev,
+          [revKey]: Math.max(prev[revKey] ?? 0, thread.revision_id),
+        }));
+      }
       setDraftAnchor(null);
       setActiveThreadIdState(thread.thread_id);
       syncUrl(true, thread.thread_id);

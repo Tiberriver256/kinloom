@@ -8,6 +8,8 @@ import type {
   KinloomSiteConfig,
   RevisionAuthor,
   Sha256Hex,
+  TransactionalEmailMessage,
+  UserRole,
 } from '@kinloom/core';
 import {
   deriveKinshipEdgeId,
@@ -29,11 +31,13 @@ import {
   createPronunciationPlugin,
   createRecipesServerPlugin,
   createWorkersObservabilityPlugin,
+  getSessionCookieName,
   InMemoryRecipesRepository,
   type InMemoryServerPortsBundle,
   InMemorySiteUpdateAdapter,
   type KinloomServer,
   sha256Hex,
+  signSessionToken,
 } from '@kinloom/server';
 
 const REPO_ROOT = path.resolve(import.meta.dirname, '../..');
@@ -398,8 +402,14 @@ export interface LiveWikiTestHarness {
   readonly adminEmail: string;
   readonly siteConfig: KinloomSiteConfig;
   readonly ports: InMemoryServerPortsBundle;
+  readonly sentEmails: readonly TransactionalEmailMessage[];
   readonly recipesRepo: InMemoryRecipesRepository | null;
   readonly server: KinloomServer;
+  createUserSession(params: {
+    readonly email: string;
+    readonly displayName: string;
+    readonly role: UserRole;
+  }): Promise<{ readonly cookieName: string; readonly cookieValue: string }>;
   close(): Promise<void>;
 }
 
@@ -574,8 +584,33 @@ export async function startLiveWikiTestServer(
     adminEmail,
     siteConfig,
     ports,
+    sentEmails: ports.emailSender.sentEmails,
     recipesRepo,
     server,
+    createUserSession: async ({ email, displayName, role }) => {
+      const normalizedEmail = email.trim().toLowerCase();
+      await ports.repository.upsertUser({
+        email: normalizedEmail,
+        display_name: displayName,
+        role,
+        added_by: adminEmail,
+        added_at: ports.clock.nowIso(),
+        last_login_at: ports.clock.nowIso(),
+      });
+      const cookieName = getSessionCookieName(false);
+      const cookieValue = await signSessionToken({
+        secret: SESSION_SECRET,
+        clock: ports.clock,
+        ttlSeconds: 3600,
+        payload: {
+          kind: 'user',
+          email: normalizedEmail,
+          display_name: displayName,
+          role,
+        },
+      });
+      return { cookieName, cookieValue };
+    },
     close: async () => {
       if (closePromise) {
         return closePromise;

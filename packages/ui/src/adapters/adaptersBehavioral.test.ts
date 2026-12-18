@@ -270,7 +270,18 @@ describe('HttpWikiDataSource behavioral HTTP contract', () => {
             },
           });
         }
-        return jsonRes({ users: [] });
+        return jsonRes({
+          users: [
+            {
+              email: 'viewer@example.test',
+              display_name: 'Viewer',
+              role: 'viewer',
+              added_by: 'a@example.test',
+              added_at: '2026-06-01T00:00:00Z',
+              last_login_at: null,
+            },
+          ],
+        });
       }
       if (url.includes('/api/admin/invites/inv_1') && method === 'DELETE') {
         return new Response(null, { status: failDelete ? 404 : 204 });
@@ -395,7 +406,9 @@ describe('HttpWikiDataSource behavioral HTTP contract', () => {
     expect((await ds.postTalkComment('person', 'per_1', 'Note')).comment_id).toBe(9);
     await ds.deleteTalkComment('person', 'per_1', 9);
 
-    expect(await ds.admin.listUsers()).toEqual([]);
+    const listedUsers = await ds.admin.listUsers();
+    expect(listedUsers).toHaveLength(1);
+    expect(listedUsers[0]?.role).toBe('viewer');
     expect(
       (await ds.admin.createUser?.({ email: 'u@example.test', display_name: 'U', role: 'editor' }))?.role
     ).toBe('editor');

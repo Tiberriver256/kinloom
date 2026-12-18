@@ -65,9 +65,9 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-width: auto;
-  min-height: auto;
-  padding: 1px 4px;
+  min-width: 24px;
+  min-height: 24px;
+  padding: 2px 4px;
   margin: 0 1px;
   background: transparent;
   border: var(--border-width-thin) solid transparent;
@@ -315,8 +315,8 @@
 @media (pointer: coarse), (max-width: 768px) {
   .archival-footnote-ref {
     position: static;
-    min-width: auto;
-    min-height: auto;
+    min-width: 24px;
+    min-height: 24px;
     padding: 2px 5px;
     margin: 0;
   }

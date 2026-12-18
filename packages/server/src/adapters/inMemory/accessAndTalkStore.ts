@@ -74,9 +74,16 @@ export class InMemoryAccessAndTalkStore implements AccessControlStore, TalkComme
   }
 
   async upsertUser(user: UserRecord): Promise<UserRecord> {
+    const emailKey = user.email.trim().toLowerCase();
+    const existing = this.users.get(emailKey);
+    const preservedOptOut =
+      user.research_email_opt_out !== undefined
+        ? user.research_email_opt_out
+        : existing?.research_email_opt_out;
     const normalized: UserRecord = {
       ...structuredClone(user),
-      email: user.email.trim().toLowerCase(),
+      email: emailKey,
+      ...(preservedOptOut !== undefined ? { research_email_opt_out: preservedOptOut } : {}),
     };
     this.users.set(normalized.email, normalized);
     return structuredClone(normalized);

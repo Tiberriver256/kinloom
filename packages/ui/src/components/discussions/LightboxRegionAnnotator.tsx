@@ -5,7 +5,7 @@ import {
   type NormalizedRect,
 } from '@kinloom/core';
 import type React from 'react';
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { cx } from '../../lib/cx.js';
 import { formatDiscussionAuthorRoleLabel, formatDiscussionStatusLabel } from '../../lib/discussionModel.js';
 import { type DiscussionModeContextValue, useOptionalDiscussionMode } from './DiscussionModeContext.js';
@@ -31,6 +31,60 @@ interface PointerDragOrigin {
   readonly startY: number;
 }
 
+interface OverlayBoundsPx {
+  readonly left: number;
+  readonly top: number;
+  readonly width: number;
+  readonly height: number;
+}
+
+/**
+ * Computes the painted bitmap rect of an `object-fit: contain` `<img>` inside its
+ * positioned wrapper using untransformed layout metrics (`offsetLeft`/`offsetTop`/`clientWidth`/`clientHeight`)
+ * so overlays never drift under letterboxing, mobile resizes, or CSS zoom/pan transforms.
+ */
+function measureContainedImageBounds(wrapper: HTMLElement, img: HTMLImageElement): OverlayBoundsPx | null {
+  const boxW = img.clientWidth;
+  const boxH = img.clientHeight;
+  if (boxW <= 0 || boxH <= 0) {
+    return null;
+  }
+
+  let relLeft = 0;
+  let relTop = 0;
+  let node: HTMLElement | null = img;
+  while (node && node !== wrapper) {
+    relLeft += node.offsetLeft;
+    relTop += node.offsetTop;
+    node = node.offsetParent as HTMLElement | null;
+  }
+
+  const natW = img.naturalWidth;
+  const natH = img.naturalHeight;
+  if (natW > 0 && natH > 0) {
+    const natRatio = natW / natH;
+    const boxRatio = boxW / boxH;
+    if (natRatio > boxRatio) {
+      const paintedH = boxW / natRatio;
+      return {
+        left: relLeft,
+        top: relTop + (boxH - paintedH) / 2,
+        width: boxW,
+        height: paintedH,
+      };
+    }
+    const paintedW = boxH * natRatio;
+    return {
+      left: relLeft + (boxW - paintedW) / 2,
+      top: relTop,
+      width: paintedW,
+      height: boxH,
+    };
+  }
+
+  return { left: relLeft, top: relTop, width: boxW, height: boxH };
+}
+
 function getMediaRegionThreads(
   threads: readonly DiscussionThread[],
   mediaId: string
@@ -54,6 +108,63 @@ export const LightboxRegionAnnotator: React.FC<LightboxRegionAnnotatorProps> = (
   const overlayRef = useRef<HTMLDivElement | null>(null);
   const dragOriginRef = useRef<PointerDragOrigin | null>(null);
   const [liveDragRect, setLiveDragRect] = useState<NormalizedRect | null>(null);
+  const [imageBounds, setImageBounds] = useState<OverlayBoundsPx | null>(null);
+
+  const isOverlayVisible = Boolean(discussion && discussion.isAvailable && discussion.isDiscussionMode);
+
+  useEffect(() => {
+    if (!isOverlayVisible) {
+      setImageBounds(null);
+      return undefined;
+    }
+    const overlay = overlayRef.current;
+    const wrapper = overlay?.parentElement ?? null;
+    if (!wrapper) {
+      return undefined;
+    }
+
+    const syncBounds = (): void => {
+      const img = wrapper.querySelector<HTMLImageElement>('img');
+      if (!img) {
+        setImageBounds(null);
+        return;
+      }
+      const next = measureContainedImageBounds(wrapper, img);
+      setImageBounds((prev) => {
+        if (
+          prev &&
+          next &&
+          Math.abs(prev.left - next.left) < 0.5 &&
+          Math.abs(prev.top - next.top) < 0.5 &&
+          Math.abs(prev.width - next.width) < 0.5 &&
+          Math.abs(prev.height - next.height) < 0.5
+        ) {
+          return prev;
+        }
+        return next;
+      });
+    };
+
+    syncBounds();
+    const img = wrapper.querySelector<HTMLImageElement>('img');
+    img?.addEventListener('load', syncBounds);
+    window.addEventListener('resize', syncBounds);
+
+    let observer: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== 'undefined') {
+      observer = new ResizeObserver(syncBounds);
+      observer.observe(wrapper);
+      if (img) {
+        observer.observe(img);
+      }
+    }
+
+    return () => {
+      img?.removeEventListener('load', syncBounds);
+      window.removeEventListener('resize', syncBounds);
+      observer?.disconnect();
+    };
+  }, [isOverlayVisible, mediaId]);
 
   if (!discussion || !discussion.isAvailable || !discussion.isDiscussionMode) {
     return null;
@@ -147,6 +258,18 @@ export const LightboxRegionAnnotator: React.FC<LightboxRegionAnnotatorProps> = (
         styles,
         isDrawing ? 'lightbox-region-overlay lightbox-region-overlay-drawing' : 'lightbox-region-overlay'
       )}
+      style={
+        imageBounds
+          ? {
+              left: `${imageBounds.left}px`,
+              top: `${imageBounds.top}px`,
+              width: `${imageBounds.width}px`,
+              height: `${imageBounds.height}px`,
+              right: 'auto',
+              bottom: 'auto',
+            }
+          : undefined
+      }
       onPointerDown={handlePointerDown}
       onPointerMove={handlePointerMove}
       onPointerUp={handlePointerUp}

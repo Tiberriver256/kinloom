@@ -257,7 +257,7 @@ const ThreadCommentRow: React.FC<{
           ) : (
             <button
               type="button"
-              className={cx(styles, 'discussion-danger-btn')}
+              className={cx(styles, 'discussion-subtle-delete-btn')}
               onClick={(event) => {
                 event.stopPropagation();
                 onRequestDelete(comment.comment_id);
@@ -274,19 +274,20 @@ const ThreadCommentRow: React.FC<{
 
 function resolveThreadBadgePresentation(
   item: ResolvedDiscussionThread,
-  currentRevisionId: number
+  fallbackCurrentRevisionId: number
 ): { readonly label: string; readonly className: string } {
   const { thread, textResolution, mediaResolution } = item;
+  const effectiveCurrentRevisionId = item.targetRevisionId || fallbackCurrentRevisionId;
   const badge =
     textResolution !== null
-      ? computeTextQuoteRevisionBadge(textResolution, currentRevisionId)
+      ? computeTextQuoteRevisionBadge(textResolution, effectiveCurrentRevisionId)
       : mediaResolution !== null
         ? computeThreadRevisionBadge(
             mediaResolution.status === 'anchored',
             mediaResolution.originRevisionId,
-            currentRevisionId
+            effectiveCurrentRevisionId
           )
-        : computeThreadRevisionBadge(true, thread.revision_id, currentRevisionId);
+        : computeThreadRevisionBadge(true, thread.revision_id, effectiveCurrentRevisionId);
 
   const className =
     badge.kind === 'outdated'

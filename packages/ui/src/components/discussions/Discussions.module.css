@@ -678,6 +678,34 @@ button.discussion-kind-chip:focus-visible {
   color: var(--text-on-action-primary);
 }
 
+.discussion-subtle-delete-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 28px;
+  padding: 2px 8px;
+  border-radius: var(--radius-control);
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-secondary);
+  font-family: var(--font-ui);
+  font-size: var(--text-2xs);
+  font-weight: 600;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.discussion-subtle-delete-btn:hover {
+  color: var(--diff-del-fg);
+  background: var(--diff-del-bg);
+  border-color: var(--status-conflict);
+}
+
+.discussion-subtle-delete-btn:focus-visible {
+  outline: var(--border-width-emphasis) solid var(--action-focus);
+  outline-offset: 2px;
+}
+
 .discussion-danger-btn {
   display: inline-flex;
   align-items: center;
@@ -873,6 +901,7 @@ button.discussion-kind-chip:focus-visible {
   .discussion-primary-btn,
   .discussion-secondary-btn,
   .discussion-danger-btn,
+  .discussion-subtle-delete-btn,
   .discussion-popover-btn,
   .discussion-section-comment-btn {
     min-height: var(--control-height-touch);

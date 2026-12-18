@@ -13,17 +13,19 @@ import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ArchiveProvider } from '../../context/ArchiveProvider.js';
 import { useDiscussionsClient } from '../../context/DiscussionsClientContext.js';
-import type { DiscussionsClient } from '../../lib/discussionModel.js';
+import { clampSelectionPopoverPosition, type DiscussionsClient } from '../../lib/discussionModel.js';
 import { PersonPage } from '../../pages/PersonPage.js';
 import { ArchivalLightbox } from '../ArchivalLightbox.js';
 import {
   AnnotatedTextRegion,
   DEFAULT_KEYBOARD_PHOTO_REGION,
+  DiscussionMarginRail,
   DiscussionModeProvider,
   extractSelectionOffsetsInRegion,
   LightboxDiscussionDrawerSection,
   LightboxRegionAnnotator,
   RevisionSnapshotDialog,
+  TextSelectionPopover,
   useDiscussionMode,
 } from './index.js';
 
@@ -1930,5 +1932,396 @@ describe('Discussion Mode UI on PersonPage', () => {
       proto.showModal = origSM2;
       proto.close = origCl2;
     }
+  });
+
+  it('hardens LightboxRegionAnnotator contain bounds, TextSelectionPopover top-bar inset and aside/sup ignoring, RevisionSnapshotDialog narrative markdown extraction, and entity_revisions badges', async () => {
+    // 1. LightboxRegionAnnotator object-fit: contain measurement (landscape, portrait, fallback, ResizeObserver)
+    const roCallbacks: Array<() => void> = [];
+    const origRO = globalThis.ResizeObserver;
+    class MockResizeObserver {
+      private readonly cb: () => void;
+      constructor(cb: ResizeObserverCallback) {
+        this.cb = () => cb([], this as unknown as ResizeObserver);
+        roCallbacks.push(this.cb);
+      }
+      observe(): void {}
+      unobserve(): void {}
+      disconnect(): void {}
+    }
+    globalThis.ResizeObserver = MockResizeObserver as unknown as typeof ResizeObserver;
+
+    const lbContainer = document.createElement('div');
+    document.body.append(lbContainer);
+    const lbRoot = createRoot(lbContainer);
+    cleanups.push(() => {
+      globalThis.ResizeObserver = origRO;
+      act(() => lbRoot.unmount());
+      lbContainer.remove();
+    });
+
+    const photoThread: DiscussionThread = {
+      thread_id: 'thr_photo_rev',
+      entity_type: 'person',
+      entity_id: 'per_clara',
+      revision_id: 2,
+      anchor_kind: 'media_region',
+      anchor: {
+        kind: 'media_region',
+        media_id: 'med_1',
+        x: 0.2,
+        y: 0.2,
+        w: 0.4,
+        h: 0.4,
+        revision_id: 2,
+      },
+      thread_kind: 'comment',
+      status: 'open',
+      author_key: 'usr_123456789012345678901234',
+      author_name: 'Alex Garcia',
+      notify_on_complete: false,
+      completion_email_sent_at: null,
+      claimed_by_name: null,
+      resolution_summary: null,
+      linked_sources: [],
+      created_at: '2026-06-01T00:00:00Z',
+      updated_at: '2026-06-01T00:00:00Z',
+      completed_at: null,
+      comments: [
+        {
+          comment_id: 'cmt_photo_rev',
+          thread_id: 'thr_photo_rev',
+          author_key: 'usr_123456789012345678901234',
+          author_name: 'Alex Garcia',
+          author_role: 'viewer',
+          body_md: 'Unedited photo annotation',
+          is_resolution: false,
+          created_at: '2026-06-01T00:00:00Z',
+          edited_at: null,
+          deleted_at: null,
+        },
+      ],
+    };
+    const fakeLb = createFakeDiscussionsClient([photoThread]);
+    fakeLb.client.listDiscussions = vi.fn(async () => ({
+      entity_type: 'person' as const,
+      entity_id: 'per_clara',
+      current_revision_id: 9,
+      entity_revisions: { 'media.med_1': 2 },
+      threads: [photoThread],
+    }));
+
+    await act(async () => {
+      lbRoot.render(
+        <MemoryRouter initialEntries={['/person/clara-alder?discussion=1']}>
+          <ArchiveProvider
+            siteConfig={SITE_CONFIG}
+            initialBundle={TEST_BUNDLE}
+            discussionsClient={fakeLb.client}
+          >
+            <DiscussionModeProvider entityType="person" entityId="per_clara" fallbackRevisionId={9}>
+              <div style={{ position: 'relative' }}>
+                <img src="/photo.jpg" alt="Historic portrait" />
+                <LightboxRegionAnnotator
+                  mediaId="med_1"
+                  isDrawing={false}
+                  draftRegion={null}
+                  onFinishDrawing={() => {}}
+                />
+              </div>
+              <DiscussionMarginRail />
+            </DiscussionModeProvider>
+          </ArchiveProvider>
+        </MemoryRouter>
+      );
+      await new Promise((r) => setTimeout(r, 20));
+    });
+
+    // Unedited photo should show Rev #2 (not falsely Anchored · added on Rev #2 even though page head is Rev #9)
+    expect(lbContainer.textContent).toContain('Rev #2');
+    expect(lbContainer.textContent).not.toContain('Anchored · added on Rev #2');
+
+    const img = lbContainer.querySelector<HTMLImageElement>('img')!;
+    const overlay = lbContainer.querySelector<HTMLDivElement>('[data-testid="lightbox-region-overlay"]')!;
+
+    // Landscape image inside tall box (natRatio > boxRatio -> top/bottom letterboxing)
+    Object.defineProperty(img, 'clientWidth', { configurable: true, value: 400 });
+    Object.defineProperty(img, 'clientHeight', { configurable: true, value: 400 });
+    Object.defineProperty(img, 'naturalWidth', { configurable: true, value: 800 });
+    Object.defineProperty(img, 'naturalHeight', { configurable: true, value: 400 });
+    act(() => {
+      img.dispatchEvent(new Event('load'));
+    });
+    expect(overlay.style.width).toBe('400px');
+    expect(overlay.style.height).toBe('200px');
+    expect(overlay.style.top).toBe('100px');
+
+    // Portrait image inside wide box (natRatio < boxRatio -> left/right pillarboxing)
+    Object.defineProperty(img, 'naturalWidth', { configurable: true, value: 400 });
+    Object.defineProperty(img, 'naturalHeight', { configurable: true, value: 800 });
+    act(() => {
+      for (const cb of roCallbacks) {
+        cb();
+      }
+    });
+    expect(overlay.style.width).toBe('200px');
+    expect(overlay.style.height).toBe('400px');
+    expect(overlay.style.left).toBe('100px');
+
+    // Zero naturalWidth fallback uses box dimensions directly
+    Object.defineProperty(img, 'naturalWidth', { configurable: true, value: 0 });
+    Object.defineProperty(img, 'naturalHeight', { configurable: true, value: 0 });
+    act(() => {
+      window.dispatchEvent(new Event('resize'));
+    });
+    expect(overlay.style.width).toBe('400px');
+    expect(overlay.style.height).toBe('400px');
+
+    // 2. TextSelectionPopover ignores <aside> and <sup>, respects sticky <header> topInset, and clears on scroll-out
+    const stickyHeader = document.createElement('header');
+    stickyHeader.getBoundingClientRect = () =>
+      ({
+        left: 0,
+        top: 0,
+        width: 1200,
+        height: 60,
+        right: 1200,
+        bottom: 60,
+        x: 0,
+        y: 0,
+        toJSON: () => ({}),
+      }) as DOMRect;
+    document.body.prepend(stickyHeader);
+    cleanups.push(() => stickyHeader.remove());
+
+    const region = document.createElement('div');
+    region.setAttribute('data-discussion-field', 'narrative.nar_1');
+    region.innerHTML =
+      '<p data-discussion-block="true">Clara lived in Springfield<sup>[1]</sup> for decades.</p><aside>Marginalia citation note</aside>';
+    document.body.append(region);
+    cleanups.push(() => region.remove());
+
+    const pText = region.querySelector('p')!.firstChild as Text;
+    const selRange = document.createRange();
+    selRange.setStart(pText, 0);
+    selRange.setEnd(pText, 14);
+    const extracted = extractSelectionOffsetsInRegion(region, selRange);
+    expect(extracted?.fullText).toBe('Clara lived in Springfield for decades.');
+    expect(extracted?.fullText).not.toContain('Marginalia');
+    expect(extracted?.fullText).not.toContain('[1]');
+
+    // Verify sticky topInset flips popover below selection when selection is near sticky topbar
+    const coordsBelow = clampSelectionPopoverPosition(
+      { left: 100, top: 72, width: 120, height: 20 },
+      { width: 1200, height: 800 },
+      { width: 296, height: 48 },
+      10,
+      68
+    );
+    expect(coordsBelow.placement).toBe('below');
+    expect(coordsBelow.top).toBeGreaterThanOrEqual(68);
+
+    // Mounted TextSelectionPopover respects sticky header, fires mousedown preventDefault, and clears when scrolled out of view
+    const popHost = document.createElement('div');
+    document.body.append(popHost);
+    const popRoot = createRoot(popHost);
+    cleanups.push(() => {
+      act(() => popRoot.unmount());
+      popHost.remove();
+    });
+    await act(async () => {
+      popRoot.render(
+        <MemoryRouter initialEntries={['/person/clara-alder?discussion=1']}>
+          <ArchiveProvider
+            siteConfig={SITE_CONFIG}
+            initialBundle={TEST_BUNDLE}
+            discussionsClient={fakeLb.client}
+            dataSource={{
+              loadArchive: async () => ({ bundle: TEST_BUNDLE, etag: null, notModified: false }),
+              loadReadings: async () => null,
+              getSession: async () => ({
+                session: {
+                  authenticated: true,
+                  principal_kind: 'user',
+                  email: 'viewer@example.com',
+                  displayName: 'Alex Garcia',
+                  role: 'viewer',
+                },
+                capabilities: {
+                  canEdit: false,
+                  canManageSite: false,
+                  canUploadMedia: false,
+                  hasRevisionHistory: true,
+                  hasTalk: true,
+                  isLiveWiki: true,
+                },
+              }),
+            }}
+          >
+            <DiscussionModeProvider entityType="person" entityId="per_clara" fallbackRevisionId={9}>
+              <div data-discussion-field="narrative.nar_1">
+                <p data-discussion-block="true">Springfield Illinois archival record</p>
+              </div>
+              <TextSelectionPopover />
+            </DiscussionModeProvider>
+          </ArchiveProvider>
+        </MemoryRouter>
+      );
+      await new Promise((r) => setTimeout(r, 20));
+    });
+    const popText = popHost.querySelector('p')!.firstChild as Text;
+    const popRange = document.createRange();
+    popRange.setStart(popText, 0);
+    popRange.setEnd(popText, 11);
+    popRange.getBoundingClientRect = () =>
+      ({
+        left: 100,
+        top: 120,
+        width: 90,
+        height: 20,
+        right: 190,
+        bottom: 140,
+        x: 100,
+        y: 120,
+        toJSON: () => ({}),
+      }) as DOMRect;
+    const sel = window.getSelection()!;
+    sel.removeAllRanges();
+    sel.addRange(popRange);
+    act(() => {
+      document.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
+    });
+    const toolbar = popHost.querySelector<HTMLElement>(
+      '[role="toolbar"][aria-label="Annotate selected text"]'
+    );
+    expect(toolbar).not.toBeNull();
+    const mdEvt = new MouseEvent('mousedown', { bubbles: true, cancelable: true });
+    act(() => {
+      toolbar!.dispatchEvent(mdEvt);
+    });
+    expect(mdEvt.defaultPrevented).toBe(true);
+
+    // Scrolled above sticky header -> popover hides cleanly
+    popRange.getBoundingClientRect = () =>
+      ({
+        left: 100,
+        top: 5,
+        width: 90,
+        height: 20,
+        right: 190,
+        bottom: 25,
+        x: 100,
+        y: 5,
+        toJSON: () => ({}),
+      }) as DOMRect;
+    act(() => {
+      window.dispatchEvent(new Event('scroll'));
+    });
+    expect(popHost.querySelector('[role="toolbar"][aria-label="Annotate selected text"]')).toBeNull();
+
+    // Zero-size range falls back to regionEl bounding rect; zero-height header falls back to margin 10; Escape dismisses
+    stickyHeader.getBoundingClientRect = () =>
+      ({
+        left: 0,
+        top: 0,
+        width: 1200,
+        height: 0,
+        right: 1200,
+        bottom: 0,
+        x: 0,
+        y: 0,
+        toJSON: () => ({}),
+      }) as DOMRect;
+    const popRegion = popHost.querySelector<HTMLElement>('[data-discussion-field="narrative.nar_1"]')!;
+    popRegion.getBoundingClientRect = () =>
+      ({
+        left: 80,
+        top: 200,
+        width: 300,
+        height: 40,
+        right: 380,
+        bottom: 240,
+        x: 80,
+        y: 200,
+        toJSON: () => ({}),
+      }) as DOMRect;
+    popRange.getBoundingClientRect = () =>
+      ({
+        left: 0,
+        top: 0,
+        width: 0,
+        height: 0,
+        right: 0,
+        bottom: 0,
+        x: 0,
+        y: 0,
+        toJSON: () => ({}),
+      }) as DOMRect;
+    act(() => {
+      document.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
+    });
+    expect(popHost.querySelector('[role="toolbar"][aria-label="Annotate selected text"]')).not.toBeNull();
+    act(() => {
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    });
+    expect(popHost.querySelector('[role="toolbar"][aria-label="Annotate selected text"]')).toBeNull();
+
+    // Empty data-discussion-field attribute and missing header both fail closed without throwing
+    stickyHeader.remove();
+    popRegion.setAttribute('data-discussion-field', '');
+    act(() => {
+      document.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
+    });
+    expect(popHost.querySelector('[role="toolbar"][aria-label="Annotate selected text"]')).toBeNull();
+    sel.removeAllRanges();
+
+    // 3. RevisionSnapshotDialog strips raw narrative markdown footnote tokens when highlighting historical quotes
+    const snapHost = document.createElement('div');
+    document.body.append(snapHost);
+    const snapRoot = createRoot(snapHost);
+    cleanups.push(() => {
+      act(() => snapRoot.unmount());
+      snapHost.remove();
+    });
+    const narSnapClient: DiscussionsClient = {
+      ...fakeLb.client,
+      getRevisionSnapshot: vi.fn(async () => ({
+        revision_id: 11,
+        entity_type: 'narrative' as const,
+        entity_id: 'nar_1',
+        created_at: '2026-05-01T00:00:00Z',
+        summary: 'Original narrative',
+        data: {
+          body_md: 'In May 1849, he received U.S. Patent No. 6,469.[^src_patent_1]',
+        },
+      })),
+    };
+    await act(async () => {
+      snapRoot.render(
+        <ArchiveProvider
+          siteConfig={SITE_CONFIG}
+          initialBundle={TEST_BUNDLE}
+          discussionsClient={narSnapClient}
+        >
+          <RevisionSnapshotDialog
+            target={{
+              revisionId: 11,
+              anchor: {
+                kind: 'text_quote',
+                field: 'narrative.nar_1',
+                exact: 'U.S. Patent No. 6,469',
+                prefix: 'received ',
+                suffix: '.',
+                revision_id: 11,
+              },
+              triggerEl: null,
+            }}
+            onClose={() => {}}
+          />
+        </ArchiveProvider>
+      );
+      await new Promise((r) => setTimeout(r, 20));
+    });
+    expect(snapHost.textContent).not.toContain('[^src_patent_1]');
+    expect(snapHost.querySelector('mark')?.textContent).toBe('U.S. Patent No. 6,469');
   });
 });

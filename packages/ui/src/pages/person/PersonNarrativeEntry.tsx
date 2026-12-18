@@ -9,6 +9,7 @@ import {
 } from '../../components/ArchivalMarkdown.js';
 import atomStyles from '../../components/Atoms.module.css';
 import { AnnotatedTextRegion } from '../../components/discussions/AnnotatedTextRegion.js';
+import { useOptionalDiscussionMode } from '../../components/discussions/DiscussionModeContext.js';
 import { cx, joinClasses } from '../../lib/cx.js';
 import { PluginSlot } from '../../plugins/PluginContext.js';
 import narrativeStyles from './PersonNarratives.module.css';
@@ -216,11 +217,13 @@ export const PersonNarrativeEntry: React.FC<PersonNarrativeEntryProps> = ({
   onOpenMedia,
   resolveMediaUrl,
 }) => {
+  const discussion = useOptionalDiscussionMode();
+  const isDiscussionMode = Boolean(discussion?.isAvailable && discussion.isDiscussionMode);
   const isLong = isBiography ? narrative.body_md.trim().length > 560 : true;
   const dateLabel = formatNarrativeDateSpan(narrative.date_edtf);
   const orderedSources = orderNarrativeSources(narrative.body_md, narrative.source_ids ?? [], sourcesById);
   const showBody = isBiography || isExpanded;
-  const hasMarginalia = marginaliaEnabled && orderedSources.length > 0 && showBody;
+  const hasMarginalia = marginaliaEnabled && !isDiscussionMode && orderedSources.length > 0 && showBody;
   const showDateLabel = Boolean(dateLabel && !narrative.title.includes(dateLabel));
   const plainBodyText = useMemo(
     () => extractArchivalMarkdownPlainText(narrative.body_md, { peopleById, placesById }),

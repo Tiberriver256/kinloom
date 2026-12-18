@@ -229,6 +229,27 @@
   cursor: grabbing;
 }
 
+.archival-lightbox-image-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  max-inline-size: 100%;
+  max-block-size: 100%;
+  min-inline-size: 0;
+  min-block-size: 0;
+  transform-origin: center center;
+}
+
+.archival-lightbox-image-frame {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  max-inline-size: 100%;
+  max-block-size: 100%;
+  block-size: 100%;
+}
+
 .archival-lightbox-image {
   display: block;
   max-inline-size: 100%;

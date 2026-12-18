@@ -49,6 +49,7 @@ const DiscussionEntityListResponseSchema = z.object({
   entity_type: DiscussionEntityTypeSchema,
   entity_id: z.string().min(1),
   current_revision_id: z.number().int().nonnegative(),
+  entity_revisions: z.record(z.string(), z.number().int().positive()).optional(),
   threads: z.array(DiscussionThreadSchema),
 });
 
