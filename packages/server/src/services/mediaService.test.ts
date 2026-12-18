@@ -451,7 +451,7 @@ describe('MediaService core upload EXIF/metadata stripping', () => {
       const form = new FormData();
       form.append('file', new File([testCase.bytes], testCase.name, { type: testCase.mime }));
       form.append('metadata', JSON.stringify({ caption: 'Corrupt image', kind: 'family_photo' }));
-      form.append('summary', `Upload ${testCase.name}`);
+      form.append('summary', `addition: Upload ${testCase.name}`);
 
       const res = await server.fetch(
         new Request(`${ORIGIN}/api/media/upload`, {
@@ -555,5 +555,93 @@ describe('MediaService core upload EXIF/metadata stripping', () => {
     );
     expect(audioDownload.status).toBe(200);
     expect(new Uint8Array(await audioDownload.arrayBuffer())).toEqual(audioBytes);
+  });
+
+  it('cleans up newly uploaded blobs on commit failure while preserving deduplicated blobs and surfacing original errors', async () => {
+    const { ports, siteConfig } = await setupServerWithEditor();
+    const wikiWriteService = new WikiWriteService({
+      repository: ports.repository,
+      bundleCache: ports.bundleCache,
+      clock: ports.clock,
+      siteConfig,
+    });
+    const mediaService = new MediaService({
+      repository: ports.repository,
+      mediaStore: ports.mediaStore,
+      wikiWriteService,
+      siteConfig,
+    });
+    const author = {
+      author_id: 'editor@example.test',
+      author_name: 'Editor Alder',
+      author_type: 'human' as const,
+    };
+
+    // 1. Seed a first media item with explicit id and PDF A bytes
+    const pdfA = ascii('%PDF-1.4\n1 0 obj\n<< /Info (A) >>\nendobj\n%%EOF\n');
+    const first = await mediaService.uploadMedia({
+      bytes: pdfA,
+      contentType: 'application/pdf',
+      metadata: { id: 'med_existing_1', kind: 'document_scan', caption: 'Existing deed A' },
+      summary: 'addition: Seed existing deed A',
+      changeKind: 'addition',
+      author,
+    });
+    const keyA = first.url.slice(1);
+    expect((await ports.mediaStore.head(keyA)).exists).toBe(true);
+
+    // 2. Upload distinct PDF B with conflicting id -> 409 ENTITY_EXISTS and newly put blob B is deleted
+    const pdfB = ascii('%PDF-1.4\n1 0 obj\n<< /Info (B) >>\nendobj\n%%EOF\n');
+    const keyB = `media/${await sha256Hex(pdfB)}.pdf`;
+    await expect(
+      mediaService.uploadMedia({
+        bytes: pdfB,
+        contentType: 'application/pdf',
+        metadata: { id: 'med_existing_1', kind: 'document_scan', caption: 'Conflicting deed B' },
+        summary: 'addition: Attempt conflicting deed B',
+        changeKind: 'addition',
+        author,
+      })
+    ).rejects.toMatchObject({ status: 409, code: 'ENTITY_EXISTS' });
+    expect((await ports.mediaStore.head(keyB)).exists).toBe(false);
+
+    // 3. Re-upload identical PDF A (deduplicated) with conflicting id -> 409 ENTITY_EXISTS and existing blob A is preserved
+    await expect(
+      mediaService.uploadMedia({
+        bytes: pdfA,
+        contentType: 'application/pdf',
+        metadata: { id: 'med_existing_1', kind: 'document_scan', caption: 'Duplicate blob conflict' },
+        summary: 'addition: Attempt duplicate blob conflict',
+        changeKind: 'addition',
+        author,
+      })
+    ).rejects.toMatchObject({ status: 409, code: 'ENTITY_EXISTS' });
+    expect((await ports.mediaStore.head(keyA)).exists).toBe(true);
+
+    // 4. If mediaStore.delete throws during cleanup, the original 409 error is still surfaced
+    const failingDeleteMediaService = new MediaService({
+      repository: ports.repository,
+      mediaStore: {
+        head: (key) => ports.mediaStore.head(key),
+        get: (key, opts) => ports.mediaStore.get(key, opts),
+        put: (params) => ports.mediaStore.put(params),
+        async delete() {
+          throw new Error('R2 delete transient outage');
+        },
+      },
+      wikiWriteService,
+      siteConfig,
+    });
+    const pdfC = ascii('%PDF-1.4\n1 0 obj\n<< /Info (C) >>\nendobj\n%%EOF\n');
+    await expect(
+      failingDeleteMediaService.uploadMedia({
+        bytes: pdfC,
+        contentType: 'application/pdf',
+        metadata: { id: 'med_existing_1', kind: 'document_scan', caption: 'Cleanup error check' },
+        summary: 'addition: Attempt cleanup error check',
+        changeKind: 'addition',
+        author,
+      })
+    ).rejects.toMatchObject({ status: 409, code: 'ENTITY_EXISTS' });
   });
 });

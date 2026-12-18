@@ -443,27 +443,38 @@ export class MediaService {
       });
     }
 
-    // Machine 3 attach-time re-check: verify no target person became living while blob upload was in flight.
-    await this.checkLivingPrivacy(parsedMedia);
+    try {
+      // Machine 3 attach-time re-check: verify no target person became living while blob upload was in flight.
+      await this.checkLivingPrivacy(parsedMedia);
 
-    const created = await this.wikiWriteService.createEntity({
-      entityType: 'media',
-      entityId: parsedMedia.id,
-      data: toEntityPayload(parsedMedia),
-      summary: params.summary.trim(),
-      hasPrimarySource: params.hasPrimarySource ?? true,
-      changeKind: params.changeKind,
-      includeInDigest: params.includeInDigest,
-      author: params.author,
-    });
+      const created = await this.wikiWriteService.createEntity({
+        entityType: 'media',
+        entityId: parsedMedia.id,
+        data: toEntityPayload(parsedMedia),
+        summary: params.summary.trim(),
+        hasPrimarySource: params.hasPrimarySource ?? true,
+        changeKind: params.changeKind,
+        includeInDigest: params.includeInDigest,
+        author: params.author,
+      });
 
-    return {
-      media: parseEntityPayload('media', created.entity),
-      url: publicUrl,
-      revision: created.revision,
-      etag: created.etag,
-      deduplicated,
-    };
+      return {
+        media: parseEntityPayload('media', created.entity),
+        url: publicUrl,
+        revision: created.revision,
+        etag: created.etag,
+        deduplicated,
+      };
+    } catch (error) {
+      if (!deduplicated && this.mediaStore.delete) {
+        try {
+          await this.mediaStore.delete(storeKey);
+        } catch {
+          // Best-effort cleanup so a storage delete error never masks the original privacy or commit failure.
+        }
+      }
+      throw error;
+    }
   }
 
   /**

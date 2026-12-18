@@ -11,6 +11,7 @@ import { createActor, waitFor } from 'xstate';
 import { ApiClientError } from '../adapters/httpWikiDataSource.js';
 import { authSessionMachine, deriveSessionFromAuthSnapshot } from './authSessionMachine.js';
 import { entityEditorMachine } from './entityEditorMachine.js';
+import { buildMediaUploadChangeset } from './mediaUpload/actors.js';
 import { mediaUploadMachine } from './mediaUploadMachine.js';
 
 afterEach(() => {
@@ -476,8 +477,10 @@ describe('mediaUploadMachine behavioral transitions', () => {
     const pngFile = new File([new Uint8Array([137, 80, 78, 71])], 'cabin.png', { type: 'image/png' });
 
     let attempt = 0;
+    const uploadedForms: FormData[] = [];
     const ds = {
-      uploadMedia: async () => {
+      uploadMedia: async (formData: FormData) => {
+        uploadedForms.push(formData);
         attempt += 1;
         if (attempt === 1) {
           throw new Error('502 Bad Gateway');
@@ -537,6 +540,10 @@ describe('mediaUploadMachine behavioral transitions', () => {
     });
     snap = await waitFor(actor, (s) => s.matches('complete'));
     expect(snap.context.mediaId).toBe('med_1');
+    const lastForm = uploadedForms.at(-1);
+    expect(lastForm?.get('change_kind')).toBe('addition');
+    expect(lastForm?.get('title')).toBe('Upload photo or document');
+    expect(lastForm?.get('summary')).toBe('addition: Upload photo or document');
 
     actor.send({ type: 'RESET' });
     expect(actor.getSnapshot().matches('idle')).toBe(true);
@@ -589,5 +596,38 @@ describe('mediaUploadMachine behavioral transitions', () => {
     const blocked = await waitFor(actor, (s) => s.matches('rejectedInvalid'));
     expect(blocked.context.rejectionReason).toBe('living_person_blocked');
     actor.stop();
+  });
+
+  it('normalizes short, long, control-char, and pre-prefixed media upload notes into valid v1 changesets', () => {
+    expect(buildMediaUploadChangeset('Scan', 'scan.png')).toEqual({
+      change_kind: 'addition',
+      title: 'Upload Scan',
+      summary: 'addition: Upload Scan',
+    });
+
+    expect(buildMediaUploadChangeset('story: Grandma wedding album', 'wedding.jpg')).toEqual({
+      change_kind: 'story',
+      title: 'Grandma wedding album',
+      summary: 'story: Grandma wedding album',
+    });
+
+    expect(buildMediaUploadChangeset('Photo\tfrom\n1920\x07', 'p.jpg')).toEqual({
+      change_kind: 'addition',
+      title: 'Photo from 1920',
+      summary: 'addition: Photo from 1920',
+    });
+
+    const longFile = `${'a'.repeat(130)}.png`;
+    const clamped = buildMediaUploadChangeset('', longFile);
+    expect(clamped.change_kind).toBe('addition');
+    expect(clamped.title.length).toBeLessThanOrEqual(120);
+    expect(clamped.title.endsWith('…')).toBe(true);
+    expect(clamped.summary).toBe(`addition: ${clamped.title}`);
+
+    expect(buildMediaUploadChangeset('   ', '\t\n')).toEqual({
+      change_kind: 'addition',
+      title: 'Upload media file',
+      summary: 'addition: Upload media file',
+    });
   });
 });

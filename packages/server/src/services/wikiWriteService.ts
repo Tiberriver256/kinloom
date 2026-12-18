@@ -500,9 +500,8 @@ export class WikiWriteService {
     change_kind: ChangeKind;
     title: string;
     include_in_digest: boolean;
-    deprecatedLegacy: boolean;
   }> {
-    const { batchId, operations, batchMetadata, deprecatedLegacy } = await compileBatchSubmissionOps(
+    const { batchId, operations, batchMetadata } = await compileBatchSubmissionOps(
       {
         repository: this.repository,
         clock: this.clock,
@@ -528,7 +527,6 @@ export class WikiWriteService {
       change_kind: batchMetadata.change_kind,
       title: batchMetadata.title,
       include_in_digest: batchMetadata.include_in_digest,
-      deprecatedLegacy,
     };
   }
 

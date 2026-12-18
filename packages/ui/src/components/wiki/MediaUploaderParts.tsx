@@ -1,4 +1,5 @@
 import type { ArchivalMediaKind, Person } from '@kinloom/core';
+import { CHANGE_TITLE_MAX_LENGTH } from '@kinloom/core/changesets';
 import type React from 'react';
 import { cx } from '../../lib/cx.js';
 import { KINLOOM_VOCABULARY, MEDIA_KIND_LABELS } from '../../lib/vocabulary.js';
@@ -284,6 +285,7 @@ export const MediaUploadFormFields: React.FC<MediaUploadFormFieldsProps> = ({
         <input
           type="text"
           className={cx(wikiFormStyles, 'wiki-input')}
+          maxLength={CHANGE_TITLE_MAX_LENGTH}
           enterKeyHint="done"
           value={summary}
           disabled={isBusy}

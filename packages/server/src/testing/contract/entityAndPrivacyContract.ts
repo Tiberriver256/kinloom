@@ -233,7 +233,7 @@ export function registerEntityAndPrivacyContractTests(withHarness: WithContractH
           caption: 'Portrait of Clara',
         })
       );
-      form.append('summary', 'Attempt portrait upload for living person');
+      form.append('summary', 'addition: Attempt portrait upload for living person');
 
       const uploadRes = await server.fetch(
         new Request(`${CONTRACT_TEST_ORIGIN}/api/media/upload`, {

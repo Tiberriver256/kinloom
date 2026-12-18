@@ -93,7 +93,7 @@ describe('batchCompiler behavioral branch coverage', () => {
     const submission: BatchSubmission = {
       batch_id: 'batch-1',
       author_type: 'agent',
-      summary: 'Full lifecycle test',
+      summary: 'addition: Full lifecycle test',
       has_primary_source: true,
       patches: [
         {
@@ -146,7 +146,7 @@ describe('batchCompiler behavioral branch coverage', () => {
       compileBatchSubmissionOps(deps, {
         batch_id: 'b2',
         author_type: 'agent',
-        summary: 'Dup create',
+        summary: 'addition: Duplicate create check',
         has_primary_source: true,
         patches: [{ action: 'create', entity_type: 'place', entity_id: 'pl1', data: VALID_PLACE }],
       })
@@ -156,7 +156,7 @@ describe('batchCompiler behavioral branch coverage', () => {
       compileBatchSubmissionOps(deps, {
         batch_id: 'b3',
         author_type: 'agent',
-        summary: 'Update missing',
+        summary: 'fix: Update missing place',
         has_primary_source: true,
         patches: [
           { action: 'update', entity_type: 'place', entity_id: 'missing', data: VALID_PLACE, merge: false },
@@ -168,7 +168,7 @@ describe('batchCompiler behavioral branch coverage', () => {
       compileBatchSubmissionOps(deps, {
         batch_id: 'b4',
         author_type: 'agent',
-        summary: 'Update deleted',
+        summary: 'fix: Update deleted place',
         has_primary_source: true,
         patches: [
           { action: 'update', entity_type: 'place', entity_id: 'pl-del', data: VALID_PLACE, merge: true },
@@ -180,7 +180,7 @@ describe('batchCompiler behavioral branch coverage', () => {
       compileBatchSubmissionOps(deps, {
         batch_id: 'b5',
         author_type: 'agent',
-        summary: 'Stale parent',
+        summary: 'fix: Stale parent revision',
         has_primary_source: true,
         patches: [
           {
@@ -199,7 +199,7 @@ describe('batchCompiler behavioral branch coverage', () => {
       compileBatchSubmissionOps(deps, {
         batch_id: 'b6',
         author_type: 'agent',
-        summary: 'Del missing',
+        summary: 'chore: Delete missing place',
         has_primary_source: true,
         patches: [{ action: 'delete', entity_type: 'place', entity_id: 'missing' }],
       })
@@ -209,7 +209,7 @@ describe('batchCompiler behavioral branch coverage', () => {
       compileBatchSubmissionOps(deps, {
         batch_id: 'b7',
         author_type: 'agent',
-        summary: 'Del deleted',
+        summary: 'chore: Delete already deleted place',
         has_primary_source: true,
         patches: [{ action: 'delete', entity_type: 'place', entity_id: 'pl-del' }],
       })
@@ -219,7 +219,7 @@ describe('batchCompiler behavioral branch coverage', () => {
       compileBatchSubmissionOps(deps, {
         batch_id: 'b8',
         author_type: 'agent',
-        summary: 'Restore missing',
+        summary: 'fix: Restore missing place',
         has_primary_source: true,
         patches: [{ action: 'restore', entity_type: 'place', entity_id: 'missing' }],
       })
@@ -229,7 +229,7 @@ describe('batchCompiler behavioral branch coverage', () => {
       compileBatchSubmissionOps(deps, {
         batch_id: 'b9',
         author_type: 'agent',
-        summary: 'Restore active',
+        summary: 'fix: Restore active place',
         has_primary_source: true,
         patches: [{ action: 'restore', entity_type: 'place', entity_id: 'pl1' }],
       })

@@ -55,7 +55,7 @@ async function setupServerWithAdmin(startIso = '2026-12-01T12:00:00.000Z') {
 }
 
 describe('Structured changeset HTTP routes (P1.3)', () => {
-  it('enforces strict v1 changeset validation, legacy deprecation grace window, and 409 DUPLICATE_BATCH_ID on POST /api/batches', async () => {
+  it('enforces strict changeset validation and 409 DUPLICATE_BATCH_ID on POST /api/batches', async () => {
     const { server, adminCookie } = await setupServerWithAdmin();
     const baseHeaders = {
       cookie: adminCookie,
@@ -183,7 +183,7 @@ describe('Structured changeset HTTP routes (P1.3)', () => {
     expect(dupRes.status).toBe(409);
     expect(((await dupRes.json()) as { error: { code: string } }).error.code).toBe('DUPLICATE_BATCH_ID');
 
-    // 6. Legacy <=0.115.x client (no v1 header, no change_kind, untyped summary) -> 201 + deprecation header + inferred change_kind
+    // 6. Legacy <=0.115.x client (no v1 header, no change_kind, untyped summary) -> 400 VALIDATION_ERROR with remediation hint
     const legacyRes = await server.fetch(
       new Request(`${ORIGIN}/api/batches`, {
         method: 'POST',
@@ -197,17 +197,11 @@ describe('Structured changeset HTTP routes (P1.3)', () => {
         }),
       })
     );
-    expect(legacyRes.status).toBe(201);
-    expect(legacyRes.headers.get('x-kinloom-deprecation')).toBe('change_kind required in v0.117.0');
-    const legacyJson = (await legacyRes.json()) as {
-      batch_id: string;
-      change_kind: string;
-      title: string;
-      include_in_digest: boolean;
-    };
-    expect(legacyJson.change_kind).toBe('addition');
-    expect(legacyJson.title).toBe('Imported Clara Alder from family bible');
-    expect(legacyJson.include_in_digest).toBe(true);
+    expect(legacyRes.status).toBe(400);
+    expect(legacyRes.headers.get('x-kinloom-deprecation')).toBeNull();
+    const legacyJson = (await legacyRes.json()) as { error: { code: string; message: string } };
+    expect(legacyJson.error.code).toBe('VALIDATION_ERROR');
+    expect(legacyJson.error.message).toMatch(/addition|story|research|fix|chore/i);
 
     // 7. V1 client sending change_kind + title without summary -> 201, no deprecation header
     const noSummaryV1 = await server.fetch(
@@ -367,7 +361,7 @@ describe('Structured changeset HTTP routes (P1.3)', () => {
     expect(restored.revision.include_in_digest).toBe(false);
   });
 
-  it('enforces changeset grace window and returns change_kind/title/include_in_digest on POST /api/media/upload', async () => {
+  it('enforces strict changeset validation and returns change_kind/title/include_in_digest on POST /api/media/upload', async () => {
     const { server, adminCookie } = await setupServerWithAdmin();
     const makeForm = (fields: Record<string, string>) => {
       const fd = new FormData();
@@ -426,7 +420,7 @@ describe('Structured changeset HTTP routes (P1.3)', () => {
     expect(v1OkJson.revision.change_kind).toBe('addition');
     expect(v1OkJson.revision.include_in_digest).toBe(false);
 
-    // 3. Legacy <=0.115.x client succeeds with inferred addition + deprecation header
+    // 3. Legacy <=0.115.x client (no v1 header, untyped summary) -> 400 VALIDATION_ERROR without deprecation header
     const legacyUpload = await server.fetch(
       new Request(`${ORIGIN}/api/media/upload`, {
         method: 'POST',
@@ -437,19 +431,11 @@ describe('Structured changeset HTTP routes (P1.3)', () => {
         body: makeForm({ summary: 'Legacy photo upload from desktop' }),
       })
     );
-    expect(legacyUpload.status).toBe(201);
-    expect(legacyUpload.headers.get('x-kinloom-deprecation')).toBe('change_kind required in v0.117.0');
-    const legacyJson = (await legacyUpload.json()) as {
-      change_kind: string;
-      title: string;
-      include_in_digest: boolean;
-      revision: RevisionRecord;
-    };
-    expect(legacyJson.change_kind).toBe('addition');
-    expect(legacyJson.title).toBe('Legacy photo upload from desktop');
-    expect(legacyJson.include_in_digest).toBe(true);
-    expect(legacyJson.revision.change_kind).toBe('addition');
-    expect(legacyJson.revision.include_in_digest).toBe(true);
+    expect(legacyUpload.status).toBe(400);
+    expect(legacyUpload.headers.get('x-kinloom-deprecation')).toBeNull();
+    const legacyJson = (await legacyUpload.json()) as { error: { code: string; message: string } };
+    expect(legacyJson.error.code).toBe('VALIDATION_ERROR');
+    expect(legacyJson.error.message).toMatch(/addition|story|research|fix|chore/i);
   });
 
   it('batch-fetches revision_batches without N+1 and filters by change_kind/kind/from/to on GET /api/revisions', async () => {
@@ -587,5 +573,182 @@ describe('Structured changeset HTTP routes (P1.3)', () => {
     expect(((await invalidKindRes.json()) as { error: { code: string } }).error.code).toBe(
       'VALIDATION_ERROR'
     );
+  });
+
+  it('enforces RBAC and CSRF on v1 changeset POST /api/media/upload and POST /api/batches for viewer, invite_viewer, read_backup agent, and editor', async () => {
+    const { server, ports, adminCookie } = await setupServerWithAdmin();
+    const nowIso = ports.clock.nowIso();
+
+    await ports.repository.upsertUser({
+      email: 'viewer@example.test',
+      display_name: 'Viewer Alder',
+      role: 'viewer',
+      added_by: 'admin@example.test',
+      added_at: nowIso,
+      last_login_at: nowIso,
+    });
+    await ports.repository.upsertUser({
+      email: 'editor@example.test',
+      display_name: 'Editor Alder',
+      role: 'editor',
+      added_by: 'admin@example.test',
+      added_at: nowIso,
+      last_login_at: nowIso,
+    });
+    const inviteCreateRes = await server.fetch(
+      new Request(`${ORIGIN}/api/admin/invites`, {
+        method: 'POST',
+        headers: {
+          cookie: adminCookie,
+          origin: ORIGIN,
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify({ label: 'Family Viewer Link', expires_in_days: 30 }),
+      })
+    );
+    expect(inviteCreateRes.status).toBe(201);
+    const { invite: createdInvite } = (await inviteCreateRes.json()) as {
+      invite: { token: string; label: string };
+    };
+
+    const viewerToken = await signSessionToken({
+      secret: CONTRACT_SESSION_SECRET,
+      clock: ports.clock,
+      ttlSeconds: 86_400,
+      payload: {
+        kind: 'user',
+        email: 'viewer@example.test',
+        display_name: 'Viewer Alder',
+        role: 'viewer',
+      },
+    });
+    const editorToken = await signSessionToken({
+      secret: CONTRACT_SESSION_SECRET,
+      clock: ports.clock,
+      ttlSeconds: 86_400,
+      payload: {
+        kind: 'user',
+        email: 'editor@example.test',
+        display_name: 'Editor Alder',
+        role: 'editor',
+      },
+    });
+    const inviteToken = await signSessionToken({
+      secret: CONTRACT_SESSION_SECRET,
+      clock: ports.clock,
+      ttlSeconds: 86_400,
+      payload: {
+        kind: 'invite_viewer',
+        invite_token: createdInvite.token,
+        label: createdInvite.label,
+      },
+    });
+
+    const viewerCookie = `__Host-kinloom_session=${viewerToken}`;
+    const editorCookie = `__Host-kinloom_session=${editorToken}`;
+    const inviteCookie = `__Host-kinloom_session=${inviteToken}`;
+
+    const tokenCreateRes = await server.fetch(
+      new Request(`${ORIGIN}/api/admin/agent-tokens`, {
+        method: 'POST',
+        headers: {
+          cookie: adminCookie,
+          origin: ORIGIN,
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify({ label: 'Backup Reader', scope: 'read_backup' }),
+      })
+    );
+    expect(tokenCreateRes.status).toBe(201);
+    const { plaintext_secret: readBackupToken } = (await tokenCreateRes.json()) as {
+      plaintext_secret: string;
+    };
+
+    const makeV1UploadForm = () => {
+      const fd = new FormData();
+      fd.set('file', new Blob([MINIMAL_PNG_BYTES], { type: 'image/png' }), 'rbac-check.png');
+      fd.set('metadata', JSON.stringify({ kind: 'portrait', caption: 'RBAC check photo' }));
+      fd.set('change_kind', 'addition');
+      fd.set('title', 'RBAC verification photo upload');
+      fd.set('summary', 'addition: RBAC verification photo upload');
+      return fd;
+    };
+
+    const batchPayload = JSON.stringify({
+      batch_id: 'batch_rbac_check',
+      author_type: 'human',
+      change_kind: 'addition',
+      title: 'RBAC verification batch',
+      summary: 'addition: RBAC verification batch',
+      has_primary_source: true,
+      patches: [
+        {
+          action: 'create',
+          entity_type: 'person',
+          entity_id: 'per_rbac_1',
+          data: createSyntheticHistoricalPerson({ id: 'per_rbac_1' }),
+        },
+      ],
+    });
+
+    // viewer, invite_viewer, and read_backup agent all receive 403 FORBIDDEN on POST /api/media/upload without writing blobs
+    for (const headers of [
+      { cookie: viewerCookie, origin: ORIGIN, 'X-Kinloom-Changeset-Version': '1' },
+      { cookie: inviteCookie, origin: ORIGIN, 'X-Kinloom-Changeset-Version': '1' },
+      { authorization: `Bearer ${readBackupToken}`, 'X-Kinloom-Changeset-Version': '1' },
+    ]) {
+      const res = await server.fetch(
+        new Request(`${ORIGIN}/api/media/upload`, {
+          method: 'POST',
+          headers,
+          body: makeV1UploadForm(),
+        })
+      );
+      expect(res.status).toBe(403);
+      expect(((await res.json()) as { error: { code: string } }).error.code).toBe('FORBIDDEN');
+    }
+    expect(ports.mediaStore.putCount).toBe(0);
+
+    // Missing Origin header on cookie-authenticated editor upload is rejected with 403 CSRF_ORIGIN_MISMATCH
+    const csrfRes = await server.fetch(
+      new Request(`${ORIGIN}/api/media/upload`, {
+        method: 'POST',
+        headers: { cookie: editorCookie, 'X-Kinloom-Changeset-Version': '1' },
+        body: makeV1UploadForm(),
+      })
+    );
+    expect(csrfRes.status).toBe(403);
+    expect(((await csrfRes.json()) as { error: { code: string } }).error.code).toBe('CSRF_ORIGIN_MISMATCH');
+    expect(ports.mediaStore.putCount).toBe(0);
+
+    // viewer, invite_viewer, and editor all receive 403 FORBIDDEN on POST /api/batches
+    for (const cookie of [viewerCookie, inviteCookie, editorCookie]) {
+      const batchRes = await server.fetch(
+        new Request(`${ORIGIN}/api/batches`, {
+          method: 'POST',
+          headers: {
+            cookie,
+            origin: ORIGIN,
+            'content-type': 'application/json',
+            'X-Kinloom-Changeset-Version': '1',
+          },
+          body: batchPayload,
+        })
+      );
+      expect(batchRes.status).toBe(403);
+      expect(((await batchRes.json()) as { error: { code: string } }).error.code).toBe('FORBIDDEN');
+    }
+
+    // editor succeeds with 201 on v1 changeset POST /api/media/upload
+    const editorUploadRes = await server.fetch(
+      new Request(`${ORIGIN}/api/media/upload`, {
+        method: 'POST',
+        headers: { cookie: editorCookie, origin: ORIGIN, 'X-Kinloom-Changeset-Version': '1' },
+        body: makeV1UploadForm(),
+      })
+    );
+    expect(editorUploadRes.status).toBe(201);
+    expect(editorUploadRes.headers.get('x-kinloom-deprecation')).toBeNull();
+    expect(ports.mediaStore.putCount).toBe(1);
   });
 });

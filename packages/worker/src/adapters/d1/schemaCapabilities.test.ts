@@ -255,7 +255,7 @@ describe('D1 schema capability caching and batched duplicate checks', () => {
       submission: {
         batch_id: 'pre-batch-1',
         author_type: 'agent',
-        summary: 'Warm pre-0011 batch',
+        summary: 'addition: Warm pre-0011 batch',
         has_primary_source: true,
         patches: [
           {
@@ -276,7 +276,7 @@ describe('D1 schema capability caching and batched duplicate checks', () => {
       submission: {
         batch_id: 'pre-batch-2',
         author_type: 'agent',
-        summary: 'Steady pre-0011 batch',
+        summary: 'addition: Steady pre-0011 batch',
         has_primary_source: true,
         patches: [
           {
@@ -316,7 +316,7 @@ describe('D1 schema capability caching and batched duplicate checks', () => {
       submission: {
         batch_id: 'mig-batch-1',
         author_type: 'agent',
-        summary: 'Initial migrated batch',
+        summary: 'addition: Initial migrated batch',
         has_primary_source: true,
         patches: [
           {
@@ -340,7 +340,7 @@ describe('D1 schema capability caching and batched duplicate checks', () => {
         submission: {
           batch_id: 'mig-batch-1',
           author_type: 'agent',
-          summary: 'Retry identical create',
+          summary: 'addition: Retry identical create',
           has_primary_source: true,
           patches: [
             {
@@ -363,7 +363,7 @@ describe('D1 schema capability caching and batched duplicate checks', () => {
       submission: {
         batch_id: 'mig-batch-2',
         author_type: 'agent',
-        summary: 'Advance revision',
+        summary: 'fix: Advance revision',
         has_primary_source: true,
         patches: [
           {
@@ -385,7 +385,7 @@ describe('D1 schema capability caching and batched duplicate checks', () => {
         submission: {
           batch_id: 'mig-batch-1',
           author_type: 'agent',
-          summary: 'Retry with stale update',
+          summary: 'fix: Retry with stale update',
           has_primary_source: true,
           patches: [
             {

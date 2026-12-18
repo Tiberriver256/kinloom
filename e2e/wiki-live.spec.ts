@@ -422,7 +422,7 @@ test('6. media upload supports PNG and HTTP 206 WebM video streaming while block
         caption: 'Should be blocked for living person',
         person_ids: ['p_jordan_mercer_living'],
       }),
-      summary: 'Attempt living portrait attach',
+      summary: 'addition: Attempt living portrait attach',
     },
   });
   expect(blockedRes.status()).toBe(422);
@@ -453,7 +453,7 @@ test('7. AI agent batch submit shows Research agent badge in /changes and one-cl
     },
     data: {
       batch_id: batchId,
-      summary: 'Import verified 1860 census source and alias',
+      summary: 'research: Import verified 1860 census source and alias',
       has_primary_source: true,
       patches: [
         {

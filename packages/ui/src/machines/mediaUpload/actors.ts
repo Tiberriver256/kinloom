@@ -1,4 +1,10 @@
 import { isArchiveApiError } from '@kinloom/core';
+import {
+  CHANGE_TITLE_MAX_LENGTH,
+  CHANGE_TITLE_MIN_LENGTH,
+  type ChangeKind,
+  parseChangeKindFromSummary,
+} from '@kinloom/core/changesets';
 import { fromPromise } from 'xstate';
 import type {
   AttachActorOutcome,
@@ -6,6 +12,50 @@ import type {
   UploadActorOutcome,
   UploadMediaActorInput,
 } from './types.js';
+
+// biome-ignore lint/suspicious/noControlCharactersInRegex: Strip ASCII control characters before building single-line changeset titles.
+const CONTROL_CHARS_RE = /[\x00-\x1F\x7F]+/g;
+
+function sanitizeSingleLine(raw: string): string {
+  return raw.replace(CONTROL_CHARS_RE, ' ').replace(/\s+/g, ' ').trim();
+}
+
+function clampChangesetTitle(raw: string): string {
+  if (raw.length <= CHANGE_TITLE_MAX_LENGTH) {
+    return raw;
+  }
+  return `${raw.slice(0, CHANGE_TITLE_MAX_LENGTH - 1).trimEnd()}…`;
+}
+
+export function buildMediaUploadChangeset(
+  rawSummary: string,
+  fileName: string
+): { readonly change_kind: ChangeKind; readonly title: string; readonly summary: string } {
+  const cleaned = sanitizeSingleLine(rawSummary);
+  if (cleaned.length > 0) {
+    const parsed = parseChangeKindFromSummary(cleaned);
+    if (parsed.ok) {
+      return {
+        change_kind: parsed.change_kind,
+        title: parsed.title,
+        summary: parsed.summary,
+      };
+    }
+  }
+  const cleanFileName = sanitizeSingleLine(fileName);
+  const candidate =
+    cleaned.length >= CHANGE_TITLE_MIN_LENGTH
+      ? cleaned
+      : cleaned.length > 0
+        ? `Upload ${cleaned}`
+        : `Upload ${cleanFileName || 'media file'}`;
+  const title = clampChangesetTitle(candidate);
+  return {
+    change_kind: 'addition',
+    title,
+    summary: `addition: ${title}`,
+  };
+}
 
 function isLivingMediaBlockedError(error: unknown): { blocked: true; message: string } | { blocked: false } {
   if (
@@ -55,7 +105,10 @@ export const defaultUploadMediaActor = fromPromise<UploadActorOutcome, UploadMed
         mime_type: input.file.type || undefined,
       })
     );
-    form.append('summary', input.metadata.summary.trim() || `Upload ${input.file.name}`);
+    const changeset = buildMediaUploadChangeset(input.metadata.summary, input.file.name);
+    form.append('change_kind', changeset.change_kind);
+    form.append('title', changeset.title);
+    form.append('summary', changeset.summary);
 
     try {
       const uploaded = await input.dataSource.uploadMedia(form, { signal });

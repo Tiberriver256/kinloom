@@ -14,11 +14,7 @@ import {
 } from '@kinloom/core';
 import { z } from 'zod';
 import type { BundleReadService } from '../../services/bundleReadService.js';
-import {
-  KINLOOM_CHANGESET_VERSION_HEADER,
-  KINLOOM_DEPRECATION_HEADER,
-  KINLOOM_LEGACY_DEPRECATION_VALUE,
-} from '../../services/wikiWrite/changesetPolicy.js';
+import { KINLOOM_CHANGESET_VERSION_HEADER } from '../../services/wikiWrite/changesetPolicy.js';
 import type { WikiWriteService } from '../../services/wikiWriteService.js';
 import { KINLOOM_SERVER_VERSION } from '../../version.js';
 import { enforceCsrfOrigin, principalToRevisionAuthor, requireMinRole } from '../authMiddleware.js';
@@ -402,12 +398,7 @@ export function createWikiRouteHandler(deps: WikiRouteHandlerDeps): HttpRouteHan
         })
       );
       telemetry?.setBundleRevision(committed.head_revision_id);
-      const { deprecatedLegacy, ...responseBody } = committed;
-      return jsonResponse(
-        responseBody,
-        201,
-        deprecatedLegacy ? { [KINLOOM_DEPRECATION_HEADER]: KINLOOM_LEGACY_DEPRECATION_VALUE } : undefined
-      );
+      return jsonResponse(committed, 201);
     }
 
     if (

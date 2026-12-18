@@ -511,10 +511,13 @@ describe('createKinloomServer end-to-end HTTP transport', () => {
     });
 
     let flippedMidUpload = false;
+    let uploadedKey = '';
     const racingMediaStore: MediaStore = {
       head: (key) => basePorts.mediaStore.head(key),
       get: (key, opts) => basePorts.mediaStore.get(key, opts),
+      delete: (key) => basePorts.mediaStore.delete(key),
       async put(params) {
+        uploadedKey = params.key;
         await basePorts.mediaStore.put(params);
         if (!flippedMidUpload) {
           flippedMidUpload = true;
@@ -595,7 +598,7 @@ describe('createKinloomServer end-to-end HTTP transport', () => {
         caption: 'Portrait caught by mid-upload race check',
       })
     );
-    form.append('summary', 'Upload portrait during living flip race');
+    form.append('summary', 'addition: Upload portrait during living flip race');
 
     const uploadRes = await server.fetch(
       new Request(`${ORIGIN}/api/media/upload`, {
@@ -606,11 +609,13 @@ describe('createKinloomServer end-to-end HTTP transport', () => {
     );
 
     expect(flippedMidUpload).toBe(true);
+    expect(uploadedKey).toMatch(/^media\/[0-9a-f]{64}\.png$/);
     expect(uploadRes.status).toBe(422);
     expect(((await uploadRes.json()) as { error: { code: string } }).error.code).toBe(
       'LIVING_MEDIA_FORBIDDEN'
     );
     expect(await basePorts.repository.getEntity('media', 'med_race_portrait')).toBeNull();
+    expect((await basePorts.mediaStore.head(uploadedKey)).exists).toBe(false);
   });
 
   it('mounts KinloomServerPlugin routes behind auth/CSRF, isolates failing onRevisionCommitted hooks, and delegates unmatched GET to assetHandler', async () => {
@@ -754,7 +759,7 @@ describe('createKinloomServer end-to-end HTTP transport', () => {
     const badMimeForm = new FormData();
     badMimeForm.append('file', new File(['<svg></svg>'], 'bad.svg', { type: 'image/svg+xml' }));
     badMimeForm.append('metadata', JSON.stringify({ kind: 'portrait', caption: 'Bad SVG' }));
-    badMimeForm.append('summary', 'Upload disallowed SVG');
+    badMimeForm.append('summary', 'addition: Upload disallowed SVG');
     const badMimeRes = await server.fetch(
       new Request(`${ORIGIN}/api/media/upload`, {
         method: 'POST',
@@ -769,7 +774,7 @@ describe('createKinloomServer end-to-end HTTP transport', () => {
     const bigForm = new FormData();
     bigForm.append('file', new File([oversizedBytes], 'huge.jpg', { type: 'image/jpeg' }));
     bigForm.append('metadata', JSON.stringify({ kind: 'family_photo', caption: 'Huge scan' }));
-    bigForm.append('summary', 'Upload oversized scan');
+    bigForm.append('summary', 'addition: Upload oversized scan');
     const bigRes = await server.fetch(
       new Request(`${ORIGIN}/api/media/upload`, {
         method: 'POST',
@@ -1331,7 +1336,7 @@ describe('createKinloomServer end-to-end HTTP transport', () => {
       new File(['<html><script>alert(1)</script></html>'], 'evil.jpg', { type: 'image/jpeg' })
     );
     spoofedForm.append('metadata', JSON.stringify({ kind: 'document_scan', caption: 'Spoofed' }));
-    spoofedForm.append('summary', 'Attempt spoofed JPEG upload');
+    spoofedForm.append('summary', 'addition: Attempt spoofed JPEG upload');
 
     const spoofedRes = await server.fetch(
       new Request(`${ORIGIN}/api/media/upload`, {
@@ -1361,7 +1366,7 @@ describe('createKinloomServer end-to-end HTTP transport', () => {
       )
     );
     validJpegForm.append('metadata', JSON.stringify({ kind: 'document_scan', caption: 'Real scan' }));
-    validJpegForm.append('summary', 'Upload valid JPEG scan');
+    validJpegForm.append('summary', 'addition: Upload valid JPEG scan');
 
     const validUploadRes = await server.fetch(
       new Request(`${ORIGIN}/api/media/upload`, {
@@ -1409,7 +1414,7 @@ describe('createKinloomServer end-to-end HTTP transport', () => {
       'metadata',
       JSON.stringify({ kind: 'audio_oral_history', caption: 'Synthetic biography narration' })
     );
-    audioForm.append('summary', 'Upload synthetic biography MP3');
+    audioForm.append('summary', 'addition: Upload synthetic biography MP3');
 
     const uploadRes = await server.fetch(
       new Request(`${ORIGIN}/api/media/upload`, {
@@ -1549,7 +1554,7 @@ describe('createKinloomServer end-to-end HTTP transport', () => {
     const pdfForm = new FormData();
     pdfForm.append('file', new File([pdfBytes], 'deed-1892.pdf', { type: 'application/pdf' }));
     pdfForm.append('metadata', JSON.stringify({ kind: 'document_scan', caption: 'County Deed 1892' }));
-    pdfForm.append('summary', 'Upload archival deed PDF');
+    pdfForm.append('summary', 'addition: Upload archival deed PDF');
 
     const uploadRes = await server.fetch(
       new Request(`${ORIGIN}/api/media/upload`, {
@@ -1632,7 +1637,7 @@ describe('createKinloomServer end-to-end HTTP transport', () => {
       )
     );
     jpegForm.append('metadata', JSON.stringify({ kind: 'family_photo', caption: 'Portrait' }));
-    jpegForm.append('summary', 'Upload portrait JPEG');
+    jpegForm.append('summary', 'addition: Upload portrait JPEG');
     const jpegUpload = await server.fetch(
       new Request(`${ORIGIN}/api/media/upload`, {
         method: 'POST',

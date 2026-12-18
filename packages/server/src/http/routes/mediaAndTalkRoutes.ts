@@ -1,12 +1,9 @@
-import { inferLegacyChangeKind } from '@kinloom/core';
 import { z } from 'zod';
 import { KinloomHttpError } from '../../errors.js';
 import type { MediaService } from '../../services/mediaService.js';
 import type { TalkService } from '../../services/talkService.js';
 import {
   KINLOOM_CHANGESET_VERSION_HEADER,
-  KINLOOM_DEPRECATION_HEADER,
-  KINLOOM_LEGACY_DEPRECATION_VALUE,
   resolveHttpChangesetMetadata,
 } from '../../services/wikiWrite/changesetPolicy.js';
 import { enforceCsrfOrigin, principalToRevisionAuthor, requireMinRole } from '../authMiddleware.js';
@@ -130,7 +127,6 @@ export function createMediaAndTalkRouteHandler(deps: MediaAndTalkRouteHandlerDep
         notes: rawNotes,
         include_in_digest: includeInDigest,
         changesetVersionHeader: request.headers.get(KINLOOM_CHANGESET_VERSION_HEADER),
-        inferLegacyKind: () => inferLegacyChangeKind('media', 'create') ?? 'addition',
       });
 
       const hasPrimaryRaw = formData.get('has_primary_source');
@@ -181,10 +177,7 @@ export function createMediaAndTalkRouteHandler(deps: MediaAndTalkRouteHandlerDep
           title: resolvedChangeset.title,
           include_in_digest: resolvedChangeset.include_in_digest,
         },
-        201,
-        resolvedChangeset.deprecatedLegacy
-          ? { [KINLOOM_DEPRECATION_HEADER]: KINLOOM_LEGACY_DEPRECATION_VALUE }
-          : undefined
+        201
       );
     }
 

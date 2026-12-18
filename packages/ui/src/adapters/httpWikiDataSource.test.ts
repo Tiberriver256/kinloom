@@ -111,12 +111,12 @@ describe('HttpWikiDataSource', () => {
   });
 
   it('supports revisions, batch revert, talk, uploadMedia AbortSignal, and admin endpoints', async () => {
-    const calls: { url: string; method: string; hasSignal: boolean }[] = [];
+    const calls: { url: string; method: string; hasSignal: boolean; headers: Headers }[] = [];
     const ds = new HttpWikiDataSource({
       fetchImpl: async (input, init) => {
         const url = String(input);
         const method = init?.method ?? 'GET';
-        calls.push({ url, method, hasSignal: Boolean(init?.signal) });
+        calls.push({ url, method, hasSignal: Boolean(init?.signal), headers: new Headers(init?.headers) });
         if (url === '/api/auth/me') {
           return jsonResponse({
             session: { authenticated: true, principal_kind: 'user', role: 'admin', email: 'a@example.com' },
@@ -181,7 +181,9 @@ describe('HttpWikiDataSource', () => {
     const form = new FormData();
     const uploadRes = await ds.uploadMedia(form, { signal: controller.signal });
     expect(uploadRes.url).toBe('/media/abc.jpg');
-    expect(calls.find((c) => c.url === '/api/media/upload')?.hasSignal).toBe(true);
+    const uploadCall = calls.find((c) => c.url === '/api/media/upload');
+    expect(uploadCall?.hasSignal).toBe(true);
+    expect(uploadCall?.headers.get('X-Kinloom-Changeset-Version')).toBe('1');
 
     const tokenRes = await ds.admin.createAgentToken({ label: 'Research CLI', scope: 'write_batch' });
     expect(tokenRes.plaintext_secret).toBe('klm_secret_once');

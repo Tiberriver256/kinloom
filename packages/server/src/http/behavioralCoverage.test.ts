@@ -260,7 +260,7 @@ describe('HTTP & Crypto behavioral coverage (structure-insensitive)', () => {
         caption: 'Test scan',
       })
     );
-    form.append('summary', 'Upload archival scan');
+    form.append('summary', 'addition: Upload archival scan');
 
     const uploadRes = await server.fetch(
       new Request(`${ORIGIN}/api/media/upload`, {
@@ -310,7 +310,7 @@ describe('HTTP & Crypto behavioral coverage (structure-insensitive)', () => {
         body: JSON.stringify({
           batch_id: 'batch_behav_1',
           author_type: 'human',
-          summary: 'Add spouse and kinship edge',
+          summary: 'addition: Add spouse and kinship edge',
           has_primary_source: true,
           patches: [
             {

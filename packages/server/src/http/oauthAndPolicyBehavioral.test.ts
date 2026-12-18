@@ -295,7 +295,7 @@ describe('Server GoogleOAuthProvider error handling, entity payload policy, and 
         caption: 'Blocked',
       })
     );
-    livingForm.append('summary', 'Attempt living portrait upload');
+    livingForm.append('summary', 'addition: Attempt living portrait upload');
     const livingUpload = await server.fetch(
       new Request(`${ORIGIN}/api/media/upload`, {
         method: 'POST',
@@ -545,7 +545,7 @@ describe('HTTP payload policy, media privacy, and byte-range edge behavior', () 
       'metadata',
       JSON.stringify({ caption: 'Reunion Upload', kind: 'portrait', event_id: evJson.revision.entity_id })
     );
-    formBlocked.append('summary', 'Blocked living event upload');
+    formBlocked.append('summary', 'addition: Blocked living event upload');
     const uploadBlocked = await server.fetch(
       new Request(`${ORIGIN}/api/media/upload`, {
         method: 'POST',
@@ -571,7 +571,7 @@ describe('HTTP payload policy, media privacy, and byte-range edge behavior', () 
       'homestead.jpg'
     );
     formOk.append('metadata', JSON.stringify({ caption: 'Homestead Photo', kind: 'portrait' }));
-    formOk.append('summary', 'Upload homestead photo');
+    formOk.append('summary', 'addition: Upload homestead photo');
     const uploadOk = await server.fetch(
       new Request(`${ORIGIN}/api/media/upload`, {
         method: 'POST',

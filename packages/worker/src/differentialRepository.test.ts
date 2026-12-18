@@ -231,7 +231,7 @@ describe('Differential: InMemoryArchiveRepository vs Cloudflare D1 + R2 (Minifla
         const seedSubmission: BatchSubmission = {
           batch_id: `seed_${runCounter}`,
           author_type: 'human',
-          summary: 'Seed baseline person',
+          summary: 'addition: Seed baseline person',
           has_primary_source: true,
           patches: [
             {
@@ -266,7 +266,7 @@ describe('Differential: InMemoryArchiveRepository vs Cloudflare D1 + R2 (Minifla
             const submission: BatchSubmission = {
               batch_id: batchId,
               author_type: 'human',
-              summary: `Upsert ${personId}`,
+              summary: `addition: Upsert ${personId}`,
               has_primary_source: true,
               patches: [
                 curMem && !curMem.deleted_at
@@ -299,7 +299,7 @@ describe('Differential: InMemoryArchiveRepository vs Cloudflare D1 + R2 (Minifla
             const submission: BatchSubmission = {
               batch_id: batchId,
               author_type: 'human',
-              summary: `Upsert ${placeId}`,
+              summary: `addition: Upsert ${placeId}`,
               has_primary_source: true,
               patches: [
                 curMem && !curMem.deleted_at
@@ -331,7 +331,7 @@ describe('Differential: InMemoryArchiveRepository vs Cloudflare D1 + R2 (Minifla
             const submission: BatchSubmission = {
               batch_id: batchId,
               author_type: 'human',
-              summary: `Upsert ${sourceId}`,
+              summary: `research: Upsert ${sourceId}`,
               has_primary_source: true,
               patches: [
                 curMem && !curMem.deleted_at
@@ -370,7 +370,7 @@ describe('Differential: InMemoryArchiveRepository vs Cloudflare D1 + R2 (Minifla
             const submission: BatchSubmission = {
               batch_id: batchId,
               author_type: 'human',
-              summary: `Upsert ${eventId}`,
+              summary: `addition: Upsert ${eventId}`,
               has_primary_source: true,
               patches: [
                 curMem && !curMem.deleted_at
@@ -402,7 +402,7 @@ describe('Differential: InMemoryArchiveRepository vs Cloudflare D1 + R2 (Minifla
               const delSub: BatchSubmission = {
                 batch_id: `${batchId}_del`,
                 author_type: 'human',
-                summary: `Delete ${personId}`,
+                summary: `chore: Delete ${personId}`,
                 has_primary_source: true,
                 patches: [
                   {
@@ -421,7 +421,7 @@ describe('Differential: InMemoryArchiveRepository vs Cloudflare D1 + R2 (Minifla
               const restoreSub: BatchSubmission = {
                 batch_id: `${batchId}_res`,
                 author_type: 'human',
-                summary: `Restore ${personId}`,
+                summary: `fix: Restore ${personId}`,
                 has_primary_source: true,
                 patches: [
                   {
@@ -445,7 +445,7 @@ describe('Differential: InMemoryArchiveRepository vs Cloudflare D1 + R2 (Minifla
               const badSub: BatchSubmission = {
                 batch_id: `${batchId}_conflict`,
                 author_type: 'human',
-                summary: 'Stale parent conflict check',
+                summary: 'fix: Stale parent conflict check',
                 has_primary_source: true,
                 patches: [
                   {
