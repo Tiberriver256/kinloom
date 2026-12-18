@@ -33,6 +33,10 @@
       "types": "./dist/machines/index.d.ts",
       "import": "./dist/machines/index.js"
     },
+    "./open-finance": {
+      "types": "./dist/domain/openFinance.d.ts",
+      "import": "./dist/domain/openFinance.js"
+    },
     "./schemas": {
       "types": "./dist/schemas/index.d.ts",
       "import": "./dist/schemas/index.js"
