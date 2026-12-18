@@ -29,6 +29,10 @@ import {
   MEDIA_URL_REFERENCES_INIT_META_SQL,
 } from './mediaUrlReferences.js';
 import {
+  buildSyncPortraitMediaLinksStatements,
+  PORTRAIT_MEDIA_LINKS_INIT_META_SQL,
+} from './portraitMediaLinks.js';
+import {
   parseDbAuthorNameRow,
   parseDbReturningRevisionIdRow,
   parseDbReturningRevisionPairRow,
@@ -41,6 +45,7 @@ import {
   isInvalidChangeKindCheckError,
   isMissingChangesetSchemaError,
   isMissingMediaUrlReferencesSchemaError,
+  isMissingPortraitMediaLinksSchemaError,
   isSqliteConstraintError,
   prepareD1Statement,
   resolveSlugForOp,
@@ -89,13 +94,20 @@ export class D1AtomicMutationStore implements AtomicMutationStore {
 
     const includeChangesetColumns = getD1SchemaCapability(this.db, 'changesetSchema') !== false;
     const includeMediaUrlReferences = getD1SchemaCapability(this.db, 'mediaUrlReferencesTable') !== false;
-    return this.executeCommitBatch(params, includeChangesetColumns, includeMediaUrlReferences);
+    const includePortraitMediaLinks = getD1SchemaCapability(this.db, 'portraitMediaLinksTable') !== false;
+    return this.executeCommitBatch(
+      params,
+      includeChangesetColumns,
+      includeMediaUrlReferences,
+      includePortraitMediaLinks
+    );
   }
 
   private async executeCommitBatch(
     params: CommitAtomicMutationsParams,
     includeChangesetColumns: boolean,
-    includeMediaUrlReferences: boolean
+    includeMediaUrlReferences: boolean,
+    includePortraitMediaLinks: boolean
   ): Promise<CommitMutationsResult> {
     const statements: D1PreparedStatement[] = [];
     const revisionResultEntries: RevisionResultEntry[] = [];
@@ -107,6 +119,7 @@ export class D1AtomicMutationStore implements AtomicMutationStore {
     const hasTrackedMediaEntityOp = ops.some(
       (op) => op.entity_type === 'person' || op.entity_type === 'media' || op.entity_type === 'event'
     );
+    const hasMediaEntityOp = ops.some((op) => op.entity_type === 'media');
 
     // Seed backfill watermark before inserting any new person/media/event rows so fresh archives
     // start with backfill_complete = 1 while pre-populated archives start with 0.
@@ -117,6 +130,14 @@ export class D1AtomicMutationStore implements AtomicMutationStore {
       getD1SchemaCapability(this.db, 'mediaUrlReferences') !== true
     ) {
       statements.push(prepareD1Statement(this.db, MEDIA_URL_REFERENCES_INIT_META_SQL).bind(params.nowIso));
+    }
+    if (
+      includePortraitMediaLinks &&
+      hasMediaEntityOp &&
+      getD1SchemaCapability(this.db, 'portraitMediaLinksMetaSeeded') !== true &&
+      getD1SchemaCapability(this.db, 'portraitMediaLinks') !== true
+    ) {
+      statements.push(prepareD1Statement(this.db, PORTRAIT_MEDIA_LINKS_INIT_META_SQL).bind(params.nowIso));
     }
 
     if (includeChangesetColumns && params.batch_id !== null && params.batchMetadata !== undefined) {
@@ -244,6 +265,9 @@ export class D1AtomicMutationStore implements AtomicMutationStore {
         statements.push(...buildInsertMediaUrlReferenceStatements(this.db, mediaUrlRefs));
       }
     }
+    if (includePortraitMediaLinks && hasMediaEntityOp) {
+      statements.push(...buildSyncPortraitMediaLinksStatements(this.db, ops));
+    }
 
     try {
       const results = await withTransientD1Retry(() => this.db.batch(statements));
@@ -343,6 +367,10 @@ export class D1AtomicMutationStore implements AtomicMutationStore {
         setD1SchemaCapability(this.db, 'mediaUrlReferencesTable', true);
         setD1SchemaCapability(this.db, 'mediaUrlReferencesMetaSeeded', true);
       }
+      if (includePortraitMediaLinks && hasMediaEntityOp) {
+        setD1SchemaCapability(this.db, 'portraitMediaLinksTable', true);
+        setD1SchemaCapability(this.db, 'portraitMediaLinksMetaSeeded', true);
+      }
       const headRevisionId = asRevisionId(lastRevision.revision_id);
       this.readStore.notifyCommittedMutations?.(ops, headRevisionId);
       return {
@@ -353,13 +381,19 @@ export class D1AtomicMutationStore implements AtomicMutationStore {
     } catch (error) {
       if (includeChangesetColumns && isMissingChangesetSchemaError(error)) {
         setD1SchemaCapability(this.db, 'changesetSchema', false);
-        return this.executeCommitBatch(params, false, includeMediaUrlReferences);
+        return this.executeCommitBatch(params, false, includeMediaUrlReferences, includePortraitMediaLinks);
       }
       if (includeMediaUrlReferences && isMissingMediaUrlReferencesSchemaError(error)) {
         // Cache negative observation with the bounded 30s TTL so pre-0015 databases avoid repeated
         // batch retries while still detecting in-place migration 0015 without an isolate restart.
         setD1SchemaCapability(this.db, 'mediaUrlReferencesTable', false);
-        return this.executeCommitBatch(params, includeChangesetColumns, false);
+        return this.executeCommitBatch(params, includeChangesetColumns, false, includePortraitMediaLinks);
+      }
+      if (includePortraitMediaLinks && isMissingPortraitMediaLinksSchemaError(error)) {
+        // Cache negative observation with the bounded 30s TTL so pre-0018 databases avoid repeated
+        // batch retries while still detecting in-place migration 0018 without an isolate restart.
+        setD1SchemaCapability(this.db, 'portraitMediaLinksTable', false);
+        return this.executeCommitBatch(params, includeChangesetColumns, includeMediaUrlReferences, false);
       }
       if (isDuplicateRevisionBatchError(error)) {
         throw new KinloomHttpError(

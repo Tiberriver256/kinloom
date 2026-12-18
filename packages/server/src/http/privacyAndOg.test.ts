@@ -4,6 +4,7 @@ import {
   asSha256Hex,
   KINLOOM_OG_DIMENSIONS,
   type MediaItem,
+  type MediaStore,
   type Place,
   parseKinloomConfig,
   type RawPerson,
@@ -13,6 +14,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { createInMemoryServerPorts, InMemoryOgImageCache } from '../adapters/inMemory.js';
 import { createSharpOgImageRasterizer } from '../adapters/sharpOgRasterizer.js';
 import { sha256Hex } from '../crypto.js';
+import { FixedClock } from '../index.js';
 import { InMemoryRecipesRepository } from '../plugins/recipes/inMemoryRecipesRepository.js';
 import { createRecipesServerPlugin } from '../plugins/recipes/serverPlugin.js';
 import { parseOgHtmlRoute } from './ogHeadRewrite.js';
@@ -2762,5 +2764,269 @@ describe('portable /privacy, /og/*.png, and HTML head rewriting on createKinloom
     expect(jointSvgs).toHaveLength(1);
     expect(jointSvgs[0]).toContain('Thomas Alder');
     expect(jointSvgs[0]).not.toContain('<image ');
+  });
+
+  it('avoids duplicate getLivingPersonIds and getEntity calls on /recipes/:slug head rewrites and /og/recipe/:slug.png', async () => {
+    const siteConfig = parseKinloomConfig({
+      site: { title: 'Alder Family Archive', familyName: 'Alder', gedcomSourceName: 'ALDER_TEST' },
+      privacy: { livingCutoffYear: 1920, referenceYear: 2026 },
+      brand: { dynamicOg: true },
+    });
+    const ports = createInMemoryServerPorts(siteConfig);
+    const clock = new FixedClock('2026-12-10T12:00:00Z');
+    const recipesRepo = new InMemoryRecipesRepository();
+    await recipesRepo.createRecipe({
+      id: 'rec_1',
+      data: {
+        slug: 'grandma-apple-pie',
+        title: 'Grandma Apple Pie',
+        summary: 'Heirloom pie crust.',
+        story_md: '',
+        ingredients: [{ id: 'ing_1', quantity: '4', unit: 'cups', item: 'apples', note: '', group: '' }],
+        steps: [{ id: 'stp_1', instruction: 'Bake until golden', note: '' }],
+        prep_minutes: 20,
+        cook_minutes: 45,
+        servings: '8',
+        course: 'dessert',
+        tags: [],
+        provenance_note: '',
+        source_era: '1930s',
+        attributed_person_id: 'per_deceased',
+      },
+      actor: { id: 'steward@example.org', name: 'Steward' },
+      nowIso: clock.nowIso(),
+    });
+    const recipesPlugin = createRecipesServerPlugin({ repository: recipesRepo });
+
+    await ports.repository.commitAtomicMutations({
+      batch_id: null,
+      author: { author_id: 'steward@example.org', author_name: 'Steward', author_type: 'human' },
+      nowIso: clock.nowIso(),
+      operations: [
+        {
+          action: 'create',
+          entity_type: 'person',
+          entity_id: 'per_deceased',
+          slug: 'sidney-jones',
+          expected_parent_revision_id: null,
+          has_primary_source: true,
+          before_json: null,
+          after_json: {
+            id: 'per_deceased',
+            slug: 'sidney-jones',
+            full_name: 'Sidney Jones',
+            given_name: 'Sidney',
+            surname: 'Jones',
+            is_living: false,
+            birth_edtf: '1880-04-12',
+            death_edtf: '1955-11-03',
+            lineage_group: 'core',
+            alt_names: [],
+            sex: 'U',
+            portrait_url: null,
+          },
+          summary: 'Seed deceased person',
+        },
+        {
+          action: 'create',
+          entity_type: 'person',
+          entity_id: 'per_living',
+          slug: 'alex-garcia',
+          expected_parent_revision_id: null,
+          has_primary_source: true,
+          before_json: null,
+          after_json: {
+            id: 'per_living',
+            slug: 'alex-garcia',
+            full_name: 'Alex Garcia',
+            given_name: 'Alex',
+            surname: 'Garcia',
+            is_living: true,
+            birth_edtf: '1992-06-15',
+            death_edtf: '',
+            lineage_group: 'core',
+            alt_names: [],
+            sex: 'U',
+            portrait_url: null,
+          },
+          summary: 'Seed living person',
+        },
+      ],
+    });
+
+    const getLivingSpy = vi.spyOn(ports.repository, 'getLivingPersonIds');
+    const getEntitySpy = vi.spyOn(ports.repository, 'getEntity');
+    const getEntitiesBatchSpy = vi.spyOn(ports.repository, 'getEntitiesBatch');
+
+    const server = createKinloomServer({
+      mode: 'public',
+      sessionSecret: 'test-session-secret-0123456789',
+      siteConfig,
+      ports: {
+        ...ports,
+        clock,
+        plugins: [recipesPlugin],
+        ogImageRasterizer: {
+          async rasterizeSvgToPng() {
+            return TINY_PNG_BYTES;
+          },
+        },
+        assetHandler: {
+          async fetch() {
+            return new Response(
+              '<!doctype html><html><head><title>Alder Family Archive</title></head><body></body></html>',
+              { status: 200, headers: { 'content-type': 'text/html; charset=utf-8' } }
+            );
+          },
+        },
+      },
+    });
+
+    // 1. Cold /recipes/:slug HTML head rewrite: 1 getLivingPersonIds, 1 getEntity, 1 getEntitiesBatch
+    const htmlRes = await server.fetch(new Request('https://archive.example.com/recipes/grandma-apple-pie'));
+    expect(htmlRes.status).toBe(200);
+    const html = await htmlRes.text();
+    expect(html).toContain('Grandma Apple Pie');
+    expect(getLivingSpy).toHaveBeenCalledTimes(1);
+    expect(getEntitySpy).toHaveBeenCalledTimes(1);
+    expect(getEntitiesBatchSpy).toHaveBeenCalledTimes(1);
+
+    // 2. Warm /og/recipe/:slug.png: 1 getLivingPersonIds, 1 getEntity, 0 additional getEntitiesBatch (cached!)
+    getLivingSpy.mockClear();
+    getEntitySpy.mockClear();
+    getEntitiesBatchSpy.mockClear();
+    const ogRes = await server.fetch(
+      new Request('https://archive.example.com/og/recipe/grandma-apple-pie.png')
+    );
+    expect(ogRes.status).toBe(200);
+    expect(getLivingSpy).toHaveBeenCalledTimes(1);
+    expect(getEntitySpy).toHaveBeenCalledTimes(1);
+    expect(getEntitiesBatchSpy).toHaveBeenCalledTimes(0);
+  });
+
+  it('probes R2 portrait vignette candidates in parallel, preserves precedence, and cancels non-winning streams', async () => {
+    const siteConfig = parseKinloomConfig({
+      site: { title: 'Alder Family Archive', familyName: 'Alder', gedcomSourceName: 'ALDER_TEST' },
+      privacy: { livingCutoffYear: 1920, referenceYear: 2026 },
+    });
+    const ports = createInMemoryServerPorts(siteConfig);
+    const clock = new FixedClock('2026-12-10T12:00:00Z');
+
+    await ports.repository.commitAtomicMutations({
+      batch_id: null,
+      author: { author_id: 'steward@example.org', author_name: 'Steward', author_type: 'human' },
+      nowIso: clock.nowIso(),
+      operations: [
+        {
+          action: 'create',
+          entity_type: 'person',
+          entity_id: 'per_parallel',
+          slug: 'sidney-parallel',
+          expected_parent_revision_id: null,
+          has_primary_source: true,
+          before_json: null,
+          after_json: {
+            id: 'per_parallel',
+            slug: 'sidney-parallel',
+            full_name: 'Sidney Parallel',
+            given_name: 'Sidney',
+            surname: 'Parallel',
+            is_living: false,
+            birth_edtf: '1880-04-12',
+            death_edtf: '1955-11-03',
+            lineage_group: 'core',
+            alt_names: [],
+            sex: 'U',
+            thumb_url: 'thumbs/sidney.webp',
+            portrait_url: 'portraits/sidney.jpg',
+          },
+          summary: 'Seed person with WebP thumb and JPEG portrait',
+        },
+      ],
+    });
+
+    const jpegBytes = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10]);
+    const cancelledKeys: string[] = [];
+    const activeProbeCount = { current: 0, max: 0 };
+    const makeStream = (bytes: Uint8Array, key: string): ReadableStream<Uint8Array> =>
+      new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(bytes);
+          controller.close();
+        },
+        cancel() {
+          cancelledKeys.push(key);
+        },
+      });
+
+    const delayedMediaStore: MediaStore = {
+      async head() {
+        return { exists: false };
+      },
+      async put() {},
+      async get(key: string) {
+        activeProbeCount.current += 1;
+        activeProbeCount.max = Math.max(activeProbeCount.max, activeProbeCount.current);
+        await new Promise((r) => setTimeout(r, 15));
+        activeProbeCount.current -= 1;
+
+        if (key === 'media/thumbs/sidney.webp') {
+          return {
+            key,
+            contentType: 'image/webp',
+            sizeBytes: 12,
+            body: makeStream(
+              new Uint8Array([0x52, 0x49, 0x46, 0x46, 0, 0, 0, 0, 0x57, 0x45, 0x42, 0x50]),
+              key
+            ),
+          };
+        }
+        if (key === 'media/portraits/sidney.jpg') {
+          return {
+            key,
+            contentType: 'image/jpeg',
+            sizeBytes: jpegBytes.byteLength,
+            body: makeStream(jpegBytes, key),
+          };
+        }
+        if (key === 'portraits/sidney.jpg') {
+          return {
+            key,
+            contentType: 'image/png',
+            sizeBytes: TINY_PNG_BYTES.byteLength,
+            body: makeStream(TINY_PNG_BYTES, key),
+          };
+        }
+        return null;
+      },
+    };
+
+    const svgs: string[] = [];
+    const res = await handleDynamicOgRequest({
+      pathname: '/og/person/sidney-parallel.png',
+      origin: 'https://archive.example.com',
+      headOnly: false,
+      isSecure: true,
+      mode: 'public',
+      siteConfig,
+      repository: ports.repository,
+      mediaStore: delayedMediaStore,
+      ogImageRasterizer: {
+        async rasterizeSvgToPng(svg) {
+          svgs.push(svg);
+          return TINY_PNG_BYTES;
+        },
+      },
+    });
+
+    expect(res?.status).toBe(200);
+    expect(svgs).toHaveLength(1);
+    // WebP thumb rejected, media/portraits/sidney.jpg (JPEG) wins over portraits/sidney.jpg (PNG)
+    expect(svgs[0]).toContain('data:image/jpeg;base64,');
+    // Probes ran in parallel (max concurrency >= 2)
+    expect(activeProbeCount.max).toBeGreaterThanOrEqual(2);
+    // Both the rejected WebP stream and the non-winning PNG stream were canceled
+    expect(cancelledKeys).toContain('media/thumbs/sidney.webp');
+    expect(cancelledKeys).toContain('portraits/sidney.jpg');
   });
 });

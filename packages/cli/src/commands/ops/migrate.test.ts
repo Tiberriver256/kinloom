@@ -210,6 +210,8 @@ function createFullyMigratedCoreState(): MockD1State {
       'media_url_references_meta',
       'discussion_threads',
       'discussion_comments',
+      'portrait_media_links',
+      'portrait_media_links_meta',
     ]),
     indexes: new Set([
       'idx_plugin_setting_secrets_plugin_id',
@@ -231,6 +233,7 @@ function createFullyMigratedCoreState(): MockD1State {
       'idx_discussion_threads_entity',
       'idx_discussion_threads_research_queue',
       'idx_discussion_comments_thread',
+      'idx_portrait_media_links_media',
     ]),
     columnsByTable: new Map([
       ['pronunciation_lexicon', new Set(['source_url', 'source_label', 'region', 'variants_json'])],
@@ -267,6 +270,7 @@ describe('kinloom migrate', () => {
       '0015_media_url_references.sql',
       '0016_user_podcast_token_nonce.sql',
       '0017_discussion_threads_and_viewer_role.sql',
+      '0018_portrait_media_links.sql',
     ]);
     expect(migrations[0]!.requirements.isInitialSchema).toBe(true);
     expect(migrations[0]!.requirements.createdTables).toContain('revisions');
@@ -367,6 +371,7 @@ database_name = "example-toml-db" # archive database
       '0015_media_url_references.sql',
       '0016_user_podcast_token_nonce.sql',
       '0017_discussion_threads_and_viewer_role.sql',
+      '0018_portrait_media_links.sql',
     ]);
     expect(calls.every((c) => !c.args.includes('--file'))).toBe(true);
     expect(calls.every((c) => c.args.includes('--remote'))).toBe(true);
@@ -425,6 +430,7 @@ database_name = "example-toml-db" # archive database
       '0015_media_url_references.sql',
       '0016_user_podcast_token_nonce.sql',
       '0017_discussion_threads_and_viewer_role.sql',
+      '0018_portrait_media_links.sql',
     ]);
     expect(first.applied.map((m) => [m.id, m.satisfiedBy])).toEqual([
       ['0001_initial.sql', 'schema'],
@@ -444,10 +450,11 @@ database_name = "example-toml-db" # archive database
       ['0015_media_url_references.sql', 'applied_now'],
       ['0016_user_podcast_token_nonce.sql', 'applied_now'],
       ['0017_discussion_threads_and_viewer_role.sql', 'applied_now'],
+      ['0018_portrait_media_links.sql', 'applied_now'],
     ]);
 
     const fileExecs = calls.filter((c) => c.args.includes('--file'));
-    expect(fileExecs).toHaveLength(16);
+    expect(fileExecs).toHaveLength(17);
     expect(path.basename(fileExecs[0]!.args[fileExecs[0]!.args.indexOf('--file') + 1]!)).toBe(
       '0002_pronunciations.sql'
     );
@@ -482,7 +489,7 @@ database_name = "example-toml-db" # archive database
     expect(second.verified).toBe(true);
     expect(second.executed).toEqual([]);
     expect(second.pending).toEqual([]);
-    expect(second.applied).toHaveLength(17);
+    expect(second.applied).toHaveLength(18);
     const secondCalls = calls.slice(callCountBeforeSecond);
     expect(secondCalls.every((c) => !c.args.includes('--file'))).toBe(true);
   });
@@ -517,6 +524,8 @@ database_name = "example-toml-db" # archive database
         'media_url_references_meta',
         'discussion_threads',
         'discussion_comments',
+        'portrait_media_links',
+        'portrait_media_links_meta',
       ]),
       indexes: new Set([
         'idx_plugin_setting_secrets_plugin_id',
@@ -538,6 +547,7 @@ database_name = "example-toml-db" # archive database
         'idx_discussion_threads_entity',
         'idx_discussion_threads_research_queue',
         'idx_discussion_comments_thread',
+        'idx_portrait_media_links_media',
       ]),
       columnsByTable: new Map([
         ['pronunciation_lexicon', new Set(['term', 'phonetic', 'source_url', 'source_label'])],
@@ -690,6 +700,8 @@ database_name = "example-toml-db" # archive database
         'media_url_references_meta',
         'discussion_threads',
         'discussion_comments',
+        'portrait_media_links',
+        'portrait_media_links_meta',
       ]),
       indexes: new Set([
         'idx_plugin_setting_secrets_plugin_id',
@@ -710,6 +722,7 @@ database_name = "example-toml-db" # archive database
         'idx_discussion_threads_entity',
         'idx_discussion_threads_research_queue',
         'idx_discussion_comments_thread',
+        'idx_portrait_media_links_media',
       ]),
       columnsByTable: new Map([
         ['pronunciation_lexicon', new Set(['source_url', 'source_label', 'region', 'variants_json'])],
@@ -1170,7 +1183,7 @@ export const plugins = [createRecipesServerPlugin(), createBookPublishingServerP
       });
       expect(first.ok).toBe(true);
       expect(first.verified).toBe(true);
-      expect(first.executed).toHaveLength(17);
+      expect(first.executed).toHaveLength(18);
       expect(first.pluginExecuted).toEqual([
         'book_publishing/0001_book_publishing_initial',
         'book_publishing/0002_book_publishing_state',

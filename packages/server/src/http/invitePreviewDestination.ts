@@ -26,21 +26,22 @@ function safeDecodeSegment(raw: string): string | null {
 }
 
 async function lookupActiveEntity<T>(
-  repository: Pick<EntityReadStore, 'getEntity' | 'getEntityBySlug'>,
+  repository: Pick<EntityReadStore, 'getEntity'> & Partial<Pick<EntityReadStore, 'getEntityBySlug'>>,
   entityType: 'person' | 'place' | 'narrative',
   idOrSlug: string,
   parse: (payload: unknown) => T
 ): Promise<T | null> {
   try {
-    const byId = await repository.getEntity(entityType, idOrSlug);
-    if (byId && !byId.deleted_at) {
-      return parse(storedRecordToEntityPayload(byId));
-    }
     if (repository.getEntityBySlug) {
       const bySlug = await repository.getEntityBySlug(entityType, idOrSlug);
       if (bySlug && !bySlug.deleted_at) {
         return parse(bySlug.data);
       }
+      return null;
+    }
+    const byId = await repository.getEntity(entityType, idOrSlug);
+    if (byId && !byId.deleted_at) {
+      return parse(storedRecordToEntityPayload(byId));
     }
   } catch {
     return null;
@@ -48,20 +49,61 @@ async function lookupActiveEntity<T>(
   return null;
 }
 
+interface LivingNamePatternStoreCache {
+  headRevisionId: number;
+  entries: Map<string, RegExp | null>;
+}
+
+const MAX_LIVING_PATTERN_ENTRIES_PER_STORE = 16;
+const livingNamePatternCaches = new WeakMap<object, LivingNamePatternStoreCache>();
+
+export type LivingNamePatternStore = Pick<EntityReadStore, 'getEntity'> &
+  Partial<Pick<EntityReadStore, 'getEntitiesBatch' | 'getLivingPersonIds' | 'getHeadRevisionId'>>;
+
 /**
  * Compiles a living-person name pattern from the repository's effective living person IDs
  * so unauthenticated preview titles and OG text never leak living relatives' names.
+ *
+ * Caches the compiled `RegExp` per store instance keyed by
+ * `(headRevisionId, referenceYear, privacyKey, livingIdsKey)` whenever `getHeadRevisionId`
+ * returns a positive revision ID (`> 0`). Bypasses the cache when `headRevisionId <= 0` or
+ * `getHeadRevisionId` is unavailable so every mutation invalidates the pattern immediately.
  */
 export async function compileLivingNamePatternFromStore(
-  repository: Pick<EntityReadStore, 'getEntity' | 'getEntitiesBatch' | 'getLivingPersonIds'>,
+  repository: LivingNamePatternStore,
   siteConfig: KinloomSiteConfig,
   referenceYear: number,
   precomputedLivingIds?: ReadonlySet<string>
 ): Promise<RegExp | null> {
-  const livingIds = precomputedLivingIds ?? (await repository.getLivingPersonIds());
+  const [livingIds, rawHeadRev] = await Promise.all([
+    precomputedLivingIds !== undefined
+      ? Promise.resolve(precomputedLivingIds)
+      : repository.getLivingPersonIds
+        ? repository.getLivingPersonIds()
+        : Promise.resolve(new Set<string>()),
+    typeof repository.getHeadRevisionId === 'function' ? repository.getHeadRevisionId() : Promise.resolve(0),
+  ]);
   if (livingIds.size === 0) {
     return null;
   }
+
+  const headRevisionId = Number(rawHeadRev);
+  const canUseCache = Number.isFinite(headRevisionId) && headRevisionId > 0;
+  let cacheKey: string | null = null;
+  if (canUseCache) {
+    const privacyKey = JSON.stringify(siteConfig.privacy ?? null);
+    const livingIdsKey = [...livingIds].sort().join('\0');
+    cacheKey = `${headRevisionId}\0${referenceYear}\0${privacyKey}\0${livingIdsKey}`;
+    const storeCache = livingNamePatternCaches.get(repository);
+    if (storeCache && storeCache.headRevisionId === headRevisionId && storeCache.entries.has(cacheKey)) {
+      const cached = storeCache.entries.get(cacheKey) ?? null;
+      if (cached) {
+        cached.lastIndex = 0;
+      }
+      return cached;
+    }
+  }
+
   const ids = [...livingIds];
   const livingPeople: RawPerson[] = [];
   if (repository.getEntitiesBatch) {
@@ -89,15 +131,37 @@ export async function compileLivingNamePatternFromStore(
       }
     }
   }
-  if (livingPeople.length === 0) {
-    return null;
+
+  let compiled: RegExp | null = null;
+  if (livingPeople.length > 0) {
+    const effectiveLivingPeople = livingPeople.map((person) => ({
+      ...person,
+      is_living:
+        resolveEffectiveLiving(person, siteConfig.privacy, referenceYear) || livingIds.has(person.id),
+    }));
+    const livingNames = collectLivingNames(effectiveLivingPeople);
+    compiled = compileLivingNamePattern(livingNames);
   }
-  const effectiveLivingPeople = livingPeople.map((person) => ({
-    ...person,
-    is_living: resolveEffectiveLiving(person, siteConfig.privacy, referenceYear) || livingIds.has(person.id),
-  }));
-  const livingNames = collectLivingNames(effectiveLivingPeople);
-  return compileLivingNamePattern(livingNames);
+
+  if (canUseCache && cacheKey !== null) {
+    let storeCache = livingNamePatternCaches.get(repository);
+    if (!storeCache || storeCache.headRevisionId !== headRevisionId) {
+      storeCache = { headRevisionId, entries: new Map() };
+      livingNamePatternCaches.set(repository, storeCache);
+    }
+    if (
+      !storeCache.entries.has(cacheKey) &&
+      storeCache.entries.size >= MAX_LIVING_PATTERN_ENTRIES_PER_STORE
+    ) {
+      const oldestKey = storeCache.entries.keys().next().value;
+      if (oldestKey !== undefined) {
+        storeCache.entries.delete(oldestKey);
+      }
+    }
+    storeCache.entries.set(cacheKey, compiled);
+  }
+
+  return compiled;
 }
 
 function containsLivingPersonName(text: string, livingPattern: RegExp | null): boolean {
@@ -129,7 +193,8 @@ export async function resolveInvitePreviewDestination(params: {
   readonly repository: Pick<
     EntityReadStore,
     'getEntity' | 'getEntityBySlug' | 'getEntitiesBatch' | 'getLivingPersonIds'
-  >;
+  > &
+    Partial<Pick<EntityReadStore, 'getHeadRevisionId'>>;
   readonly clock: Clock;
   readonly siteConfig: KinloomSiteConfig;
   readonly plugins: readonly KinloomServerPlugin[];
@@ -160,17 +225,16 @@ export async function resolveInvitePreviewDestination(params: {
     if (!slug) {
       return null;
     }
-    const person = await lookupActiveEntity<RawPerson>(repository, 'person', slug, (payload) =>
-      parseEntityPayload('person', payload)
-    );
+    const [person, livingIds] = await Promise.all([
+      lookupActiveEntity<RawPerson>(repository, 'person', slug, (payload) =>
+        parseEntityPayload('person', payload)
+      ),
+      repository.getLivingPersonIds(),
+    ]);
     if (!person) {
       return null;
     }
-    if (resolveEffectiveLiving(person, siteConfig.privacy, referenceYear)) {
-      return null;
-    }
-    const livingIds = await repository.getLivingPersonIds();
-    if (livingIds.has(person.id)) {
+    if (livingIds.has(person.id) || resolveEffectiveLiving(person, siteConfig.privacy, referenceYear)) {
       return null;
     }
     const title = person.full_name.trim();
@@ -182,13 +246,15 @@ export async function resolveInvitePreviewDestination(params: {
     if (!slug) {
       return null;
     }
-    const narrative = await lookupActiveEntity<Narrative>(repository, 'narrative', slug, (payload) =>
-      parseEntityPayload('narrative', payload)
-    );
+    const [narrative, livingIds] = await Promise.all([
+      lookupActiveEntity<Narrative>(repository, 'narrative', slug, (payload) =>
+        parseEntityPayload('narrative', payload)
+      ),
+      repository.getLivingPersonIds(),
+    ]);
     if (!narrative) {
       return null;
     }
-    const livingIds = await repository.getLivingPersonIds();
     if (
       (narrative.subject_person_id && livingIds.has(narrative.subject_person_id)) ||
       isLivingOnlyNarrative(narrative, livingIds) ||
@@ -217,9 +283,10 @@ export async function resolveInvitePreviewDestination(params: {
     if (!slug) {
       return null;
     }
-    const place = await lookupActiveEntity<Place>(repository, 'place', slug, (payload) =>
-      parseEntityPayload('place', payload)
-    );
+    const [place, livingPattern] = await Promise.all([
+      lookupActiveEntity<Place>(repository, 'place', slug, (payload) => parseEntityPayload('place', payload)),
+      compileLivingNamePatternFromStore(repository, siteConfig, referenceYear),
+    ]);
     if (!place) {
       return null;
     }
@@ -227,7 +294,6 @@ export async function resolveInvitePreviewDestination(params: {
     if (!title) {
       return null;
     }
-    const livingPattern = await compileLivingNamePatternFromStore(repository, siteConfig, referenceYear);
     if (containsLivingPersonName(title, livingPattern)) {
       return null;
     }
@@ -243,34 +309,42 @@ export async function resolveInvitePreviewDestination(params: {
     if (!slug) {
       return null;
     }
-    const livingPattern = await compileLivingNamePatternFromStore(repository, siteConfig, referenceYear);
-    for (const plugin of plugins) {
-      if (typeof plugin.resolveOgContent === 'function') {
-        try {
-          const pluginDb =
-            ports.pluginDatabaseFactory && plugin.databaseNamespace
-              ? ports.pluginDatabaseFactory.forPlugin(plugin.id, plugin.databaseNamespace)
-              : undefined;
-          const result = await plugin.resolveOgContent({
-            kind: 'recipe',
-            slug,
-            ports,
-            siteConfig,
-            mode: 'private',
-            clock,
-            pluginDb,
-          });
-          if (!result || result.attributedPersonRedacted) {
-            continue;
-          }
-          const title = result.title.trim();
-          if (!title || containsLivingPersonName(title, livingPattern)) {
-            return null;
-          }
-          return { kind: 'recipe', title };
-        } catch {
-          // Fail closed on plugin lookup errors.
+    const ogPlugins = plugins.filter((plugin) => typeof plugin.resolveOgContent === 'function');
+    if (ogPlugins.length === 0) {
+      return null;
+    }
+    const livingIds = await repository.getLivingPersonIds();
+    const livingPattern =
+      livingIds.size > 0
+        ? await compileLivingNamePatternFromStore(repository, siteConfig, referenceYear, livingIds)
+        : null;
+    for (const plugin of ogPlugins) {
+      try {
+        const pluginDb =
+          ports.pluginDatabaseFactory && plugin.databaseNamespace
+            ? ports.pluginDatabaseFactory.forPlugin(plugin.id, plugin.databaseNamespace)
+            : undefined;
+        const result = await plugin.resolveOgContent?.({
+          kind: 'recipe',
+          slug,
+          ports,
+          siteConfig,
+          mode: 'private',
+          clock,
+          pluginDb,
+          livingPersonIds: livingIds,
+          livingNamePattern: livingPattern,
+        });
+        if (!result || result.attributedPersonRedacted) {
+          continue;
         }
+        const title = result.title.trim();
+        if (!title || containsLivingPersonName(title, livingPattern)) {
+          return null;
+        }
+        return { kind: 'recipe', title };
+      } catch {
+        // Fail closed on plugin lookup errors.
       }
     }
   }

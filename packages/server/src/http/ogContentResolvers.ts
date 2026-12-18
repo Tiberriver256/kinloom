@@ -32,6 +32,7 @@ export type OgEntityStore = Pick<EntityReadStore, 'getEntity'> &
       EntityReadStore,
       | 'getEntityBySlug'
       | 'getEntitiesBatch'
+      | 'getHeadRevisionId'
       | 'getLivingPersonIds'
       | 'listPortraitMediaForPerson'
       | 'loadActiveSnapshot'
@@ -95,15 +96,16 @@ export async function lookupOgPersonEntity(
   entityStore: Pick<EntityReadStore, 'getEntity'> & Partial<Pick<EntityReadStore, 'getEntityBySlug'>>,
   idOrSlug: string
 ): Promise<RawPerson | null> {
-  const byId = await entityStore.getEntity('person', idOrSlug);
-  if (byId && !byId.deleted_at) {
-    return parseEntityPayload('person', storedRecordToEntityPayload(byId));
-  }
   if (entityStore.getEntityBySlug) {
     const bySlug = await entityStore.getEntityBySlug('person', idOrSlug);
     if (bySlug && !bySlug.deleted_at) {
       return parseEntityPayload('person', bySlug.data);
     }
+    return null;
+  }
+  const byId = await entityStore.getEntity('person', idOrSlug);
+  if (byId && !byId.deleted_at) {
+    return parseEntityPayload('person', storedRecordToEntityPayload(byId));
   }
   return null;
 }
@@ -112,15 +114,16 @@ export async function lookupOgPlaceEntity(
   entityStore: Pick<EntityReadStore, 'getEntity'> & Partial<Pick<EntityReadStore, 'getEntityBySlug'>>,
   idOrSlug: string
 ): Promise<Place | null> {
-  const byId = await entityStore.getEntity('place', idOrSlug);
-  if (byId && !byId.deleted_at) {
-    return parseEntityPayload('place', storedRecordToEntityPayload(byId));
-  }
   if (entityStore.getEntityBySlug) {
     const bySlug = await entityStore.getEntityBySlug('place', idOrSlug);
     if (bySlug && !bySlug.deleted_at) {
       return parseEntityPayload('place', bySlug.data);
     }
+    return null;
+  }
+  const byId = await entityStore.getEntity('place', idOrSlug);
+  if (byId && !byId.deleted_at) {
+    return parseEntityPayload('place', storedRecordToEntityPayload(byId));
   }
   return null;
 }
@@ -181,17 +184,54 @@ export async function resolveSafeStoryForOg(params: {
   }
 
   const effectiveRefYear = referenceYear ?? siteConfig.privacy.referenceYear ?? 0;
-  const livingIds = entityStore.getLivingPersonIds
-    ? await entityStore.getLivingPersonIds()
-    : new Set<string>();
+
+  // Parallelize living-ID, narrative, and subject-person lookups while preserving soft-delete detection.
+  const [livingIds, narrativeResult, personResult] = await Promise.all([
+    entityStore.getLivingPersonIds ? entityStore.getLivingPersonIds() : Promise.resolve(new Set<string>()),
+    (async () => {
+      const narrativeById = await entityStore.getEntity('narrative', loadedStory.id);
+      if (narrativeById) {
+        return { kind: 'byId' as const, record: narrativeById };
+      }
+      if (entityStore.getEntityBySlug) {
+        const narrativeBySlug = await entityStore.getEntityBySlug('narrative', loadedStory.slug);
+        if (narrativeBySlug) {
+          return { kind: 'bySlug' as const, row: narrativeBySlug };
+        }
+      }
+      return null;
+    })(),
+    loadedStory.personId
+      ? (async () => {
+          const personId = loadedStory.personId as string;
+          const rawById = await entityStore.getEntity('person', personId);
+          if (rawById) {
+            return { kind: 'byId' as const, record: rawById };
+          }
+          if (entityStore.getEntityBySlug) {
+            const rawBySlug = await entityStore.getEntityBySlug('person', personId);
+            if (rawBySlug) {
+              return { kind: 'bySlug' as const, row: rawBySlug };
+            }
+          }
+          return null;
+        })()
+      : Promise.resolve(null),
+  ]);
 
   // Check matching narrative record in repository for soft deletion or living-person linkage.
-  const narrativeById = await entityStore.getEntity('narrative', loadedStory.id);
-  if (narrativeById) {
-    if (narrativeById.deleted_at) {
+  if (narrativeResult) {
+    const deletedAt =
+      narrativeResult.kind === 'byId' ? narrativeResult.record.deleted_at : narrativeResult.row.deleted_at;
+    if (deletedAt) {
       return { status: 'missing' };
     }
-    const narrative = parseEntityPayload('narrative', storedRecordToEntityPayload(narrativeById));
+    const narrative = parseEntityPayload(
+      'narrative',
+      narrativeResult.kind === 'byId'
+        ? storedRecordToEntityPayload(narrativeResult.record)
+        : narrativeResult.row.data
+    );
     if (
       (narrative.subject_person_id && livingIds.has(narrative.subject_person_id)) ||
       isLivingOnlyNarrative(narrative, livingIds) ||
@@ -199,39 +239,22 @@ export async function resolveSafeStoryForOg(params: {
     ) {
       return { status: 'redacted' };
     }
-  } else if (entityStore.getEntityBySlug) {
-    const narrativeBySlug = await entityStore.getEntityBySlug('narrative', loadedStory.slug);
-    if (narrativeBySlug) {
-      if (narrativeBySlug.deleted_at) {
-        return { status: 'missing' };
-      }
-      const narrative = parseEntityPayload('narrative', narrativeBySlug.data);
-      if (
-        (narrative.subject_person_id && livingIds.has(narrative.subject_person_id)) ||
-        isLivingOnlyNarrative(narrative, livingIds) ||
-        narrative.person_ids.some((pid) => livingIds.has(pid))
-      ) {
-        return { status: 'redacted' };
-      }
-    }
   }
 
   let storyPerson: RawPerson | null = null;
   if (loadedStory.personId) {
-    const rawById = await entityStore.getEntity('person', loadedStory.personId);
-    if (rawById) {
-      if (rawById.deleted_at) {
+    if (personResult) {
+      const deletedAt =
+        personResult.kind === 'byId' ? personResult.record.deleted_at : personResult.row.deleted_at;
+      if (deletedAt) {
         return { status: 'missing' };
       }
-      storyPerson = parseEntityPayload('person', storedRecordToEntityPayload(rawById));
-    } else if (entityStore.getEntityBySlug) {
-      const rawBySlug = await entityStore.getEntityBySlug('person', loadedStory.personId);
-      if (rawBySlug) {
-        if (rawBySlug.deleted_at) {
-          return { status: 'missing' };
-        }
-        storyPerson = parseEntityPayload('person', rawBySlug.data);
-      }
+      storyPerson = parseEntityPayload(
+        'person',
+        personResult.kind === 'byId'
+          ? storedRecordToEntityPayload(personResult.record)
+          : personResult.row.data
+      );
     }
     if (
       livingIds.has(loadedStory.personId) ||
@@ -245,13 +268,8 @@ export async function resolveSafeStoryForOg(params: {
   let safeTitle = loadedStory.title.trim();
   let safeSummary = loadedStory.summary.trim();
   if (entityStore.getLivingPersonIds && livingIds.size > 0) {
-    const getEntitiesBatch = entityStore.getEntitiesBatch?.bind(entityStore);
     const livingPattern = await compileLivingNamePatternFromStore(
-      {
-        getEntity: (t, id) => entityStore.getEntity(t, id),
-        ...(getEntitiesBatch ? { getEntitiesBatch } : {}),
-        getLivingPersonIds: () => Promise.resolve(livingIds),
-      },
+      entityStore,
       siteConfig,
       effectiveRefYear,
       livingIds
@@ -296,19 +314,38 @@ export async function resolvePluginOgContentForRoute(params: {
     return null;
   }
 
+  const ogPlugins = plugins.filter((plugin) => typeof plugin.resolveOgContent === 'function');
+  if (ogPlugins.length === 0) {
+    return null;
+  }
+
   const refYear = siteConfig.privacy.referenceYear ?? clock?.currentYear();
   const effectiveRefYear = refYear ?? 0;
 
-  for (const plugin of plugins) {
-    if (typeof plugin.resolveOgContent !== 'function') {
-      continue;
-    }
+  let sharedLivingIds: ReadonlySet<string> | undefined;
+  let sharedLivingPattern: RegExp | null | undefined;
+  try {
+    sharedLivingIds = await ports.repository.getLivingPersonIds();
+    sharedLivingPattern =
+      sharedLivingIds.size > 0
+        ? await compileLivingNamePatternFromStore(
+            ports.repository,
+            siteConfig,
+            effectiveRefYear,
+            sharedLivingIds
+          )
+        : null;
+  } catch {
+    return null;
+  }
+
+  for (const plugin of ogPlugins) {
     try {
       const pluginDb =
         plugin.databaseNamespace && ports.pluginDatabaseFactory
           ? ports.pluginDatabaseFactory.forPlugin(plugin.id, plugin.databaseNamespace)
           : undefined;
-      const resolved = await plugin.resolveOgContent({
+      const resolved = await plugin.resolveOgContent?.({
         kind,
         slug,
         ports,
@@ -316,60 +353,63 @@ export async function resolvePluginOgContentForRoute(params: {
         mode,
         clock,
         ...(pluginDb ? { pluginDb } : {}),
+        livingPersonIds: sharedLivingIds,
+        livingNamePattern: sharedLivingPattern,
       });
       if (!resolved) {
         continue;
       }
 
       // Defense-in-depth living-person name check and scrubbing across any plugin output.
-      const livingIds = await ports.repository.getLivingPersonIds();
+      const livingIds = sharedLivingIds;
       let attributedPersonRedacted = resolved.attributedPersonRedacted === true;
       let attributedPersonId = resolved.attributedPersonId ?? null;
       let attributedPersonName = resolved.attributedPersonName?.trim() || null;
+      let attributedPerson: RawPerson | null = null;
 
       if (attributedPersonId) {
-        const rawPerson = await ports.repository.getEntity('person', attributedPersonId);
-        if (!rawPerson || rawPerson.deleted_at) {
+        let parsedPerson: RawPerson | null = null;
+        if (resolved.attributedPerson && resolved.attributedPerson.id === attributedPersonId) {
+          parsedPerson = resolved.attributedPerson;
+        } else {
+          const rawPerson = await ports.repository.getEntity('person', attributedPersonId);
+          if (rawPerson && !rawPerson.deleted_at) {
+            parsedPerson = parseEntityPayload('person', storedRecordToEntityPayload(rawPerson));
+          }
+        }
+        if (!parsedPerson) {
+          attributedPersonId = null;
+          attributedPersonName = null;
+        } else if (
+          livingIds.has(parsedPerson.id) ||
+          isOgPersonRedacted(parsedPerson, siteConfig.privacy, refYear)
+        ) {
+          attributedPersonRedacted = true;
           attributedPersonId = null;
           attributedPersonName = null;
         } else {
-          const parsedPerson = parseEntityPayload('person', storedRecordToEntityPayload(rawPerson));
-          if (
-            livingIds.has(parsedPerson.id) ||
-            isOgPersonRedacted(parsedPerson, siteConfig.privacy, refYear)
-          ) {
-            attributedPersonRedacted = true;
-            attributedPersonId = null;
-            attributedPersonName = null;
-          }
+          attributedPerson = parsedPerson;
         }
       }
 
       let safeTitle = resolved.title.trim();
       let safeSummary = resolved.summary?.trim() ?? null;
-      if (livingIds.size > 0) {
-        const livingPattern = await compileLivingNamePatternFromStore(
-          ports.repository,
-          siteConfig,
-          effectiveRefYear,
-          livingIds
-        );
-        if (livingPattern) {
-          const scrubbedTitle = scrubLivingNames(safeTitle, livingPattern).trim();
-          if (scrubbedTitle !== safeTitle) {
-            attributedPersonRedacted = true;
-          }
-          safeTitle = scrubbedTitle;
-          if (safeSummary) {
-            safeSummary = scrubLivingNames(safeSummary, livingPattern).trim();
-          }
-          if (
-            attributedPersonName &&
-            scrubLivingNames(attributedPersonName, livingPattern) !== attributedPersonName
-          ) {
-            attributedPersonRedacted = true;
-            attributedPersonName = null;
-          }
+      const livingPattern = sharedLivingPattern;
+      if (livingPattern) {
+        const scrubbedTitle = scrubLivingNames(safeTitle, livingPattern).trim();
+        if (scrubbedTitle !== safeTitle) {
+          attributedPersonRedacted = true;
+        }
+        safeTitle = scrubbedTitle;
+        if (safeSummary) {
+          safeSummary = scrubLivingNames(safeSummary, livingPattern).trim();
+        }
+        if (
+          attributedPersonName &&
+          scrubLivingNames(attributedPersonName, livingPattern) !== attributedPersonName
+        ) {
+          attributedPersonRedacted = true;
+          attributedPersonName = null;
         }
       }
 
@@ -377,8 +417,9 @@ export async function resolvePluginOgContentForRoute(params: {
         ...resolved,
         title: safeTitle,
         summary: safeSummary,
-        attributedPersonId,
-        attributedPersonName,
+        attributedPersonId: attributedPersonRedacted ? null : attributedPersonId,
+        attributedPersonName: attributedPersonRedacted ? null : attributedPersonName,
+        attributedPerson: attributedPersonRedacted ? null : attributedPerson,
         attributedPersonRedacted,
         coverMediaKey: attributedPersonRedacted ? null : (resolved.coverMediaKey ?? null),
       };

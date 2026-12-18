@@ -637,42 +637,46 @@ describe('worker dynamic OG WASM PNG rasterizer and cache', () => {
       // 4. Verify D1 listPortraitMediaForPerson resolves linked portrait media via person_id and person_ids[]
       const { createD1ArchiveRepository } = await import('./adapters/d1Repository.js');
       const d1Repo = createD1ArchiveRepository(db);
-      await db
-        .prepare(
-          `INSERT INTO entities (entity_type, entity_id, slug, data_json, current_revision_id, has_primary_source, deleted_at, updated_at)
-           VALUES (?, ?, ?, ?, 1, 1, NULL, '2026-01-01T00:00:00Z')`
-        )
-        .bind(
-          'media',
-          'med_arthur_portrait_direct',
-          null,
-          JSON.stringify({
-            id: 'med_arthur_portrait_direct',
-            kind: 'portrait',
-            person_id: deceased.id,
-            file: '/media/arthur-direct.jpg',
-            caption: 'Direct portrait',
-          })
-        )
-        .run();
-      await db
-        .prepare(
-          `INSERT INTO entities (entity_type, entity_id, slug, data_json, current_revision_id, has_primary_source, deleted_at, updated_at)
-           VALUES (?, ?, ?, ?, 1, 1, NULL, '2026-01-01T00:00:00Z')`
-        )
-        .bind(
-          'media',
-          'med_arthur_portrait_array',
-          null,
-          JSON.stringify({
-            id: 'med_arthur_portrait_array',
-            kind: 'portrait',
-            person_ids: [deceased.id],
-            file: '/media/arthur-array.jpg',
-            caption: 'Array-linked portrait',
-          })
-        )
-        .run();
+      const commitRes = await d1Repo.commitAtomicMutations({
+        batch_id: null,
+        author: { author_id: 'steward@example.org', author_name: 'Steward', author_type: 'human' },
+        nowIso: '2026-01-01T00:00:00Z',
+        operations: [
+          {
+            action: 'create',
+            entity_type: 'media',
+            entity_id: 'med_arthur_portrait_direct',
+            expected_parent_revision_id: null,
+            has_primary_source: true,
+            before_json: null,
+            after_json: {
+              id: 'med_arthur_portrait_direct',
+              kind: 'portrait',
+              person_id: deceased.id,
+              file: '/media/arthur-direct.jpg',
+              caption: 'Direct portrait',
+            },
+            summary: 'Add direct portrait media',
+          },
+          {
+            action: 'create',
+            entity_type: 'media',
+            entity_id: 'med_arthur_portrait_array',
+            expected_parent_revision_id: null,
+            has_primary_source: true,
+            before_json: null,
+            after_json: {
+              id: 'med_arthur_portrait_array',
+              kind: 'portrait',
+              person_ids: [deceased.id],
+              file: '/media/arthur-array.jpg',
+              caption: 'Array-linked portrait',
+            },
+            summary: 'Add array-linked portrait media',
+          },
+        ],
+      });
+      expect(commitRes.kind).toBe('committed');
       const linkedPortraits = await d1Repo.listPortraitMediaForPerson?.(deceased.id);
       expect(linkedPortraits?.map((m) => m.id)).toEqual([
         'med_arthur_portrait_array',

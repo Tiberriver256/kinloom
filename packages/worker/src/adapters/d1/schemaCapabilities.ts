@@ -30,6 +30,12 @@ export interface D1SchemaCapabilities {
   mediaUrlReferencesTable?: boolean | undefined;
   /** Migration 0015_media_url_references.sql (`media_url_references_meta` watermark row has been seeded). */
   mediaUrlReferencesMetaSeeded?: boolean | undefined;
+  /** Migration 0018_portrait_media_links.sql (`portrait_media_links` table exists and backfill is complete). */
+  portraitMediaLinks?: boolean | undefined;
+  /** Migration 0018_portrait_media_links.sql (`portrait_media_links` table exists for atomic write-side sync). */
+  portraitMediaLinksTable?: boolean | undefined;
+  /** Migration 0018_portrait_media_links.sql (`portrait_media_links_meta` watermark row has been seeded). */
+  portraitMediaLinksMetaSeeded?: boolean | undefined;
 }
 
 export type D1SchemaCapabilityKey = keyof D1SchemaCapabilities;

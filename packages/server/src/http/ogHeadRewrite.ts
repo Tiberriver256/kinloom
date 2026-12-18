@@ -753,19 +753,15 @@ export async function resolveRouteHeadTagsBlock(params: {
   } else if (route.kind === 'tree' && route.focus) {
     focusPerson = await lookupOgPersonEntity(entityStore, route.focus);
   } else if (route.kind === 'kinship') {
-    if (route.from) {
-      fromPerson = await lookupOgPersonEntity(entityStore, route.from);
-    }
-    if (route.to) {
-      toPerson = await lookupOgPersonEntity(entityStore, route.to);
-    }
+    [fromPerson, toPerson] = await Promise.all([
+      route.from ? lookupOgPersonEntity(entityStore, route.from) : Promise.resolve(null),
+      route.to ? lookupOgPersonEntity(entityStore, route.to) : Promise.resolve(null),
+    ]);
   } else if (route.kind === 'map') {
-    if (route.person) {
-      person = await lookupOgPersonEntity(entityStore, route.person);
-    }
-    if (route.place) {
-      place = await lookupOgPlaceEntity(entityStore, route.place);
-    }
+    [person, place] = await Promise.all([
+      route.person ? lookupOgPersonEntity(entityStore, route.person) : Promise.resolve(null),
+      route.place ? lookupOgPlaceEntity(entityStore, route.place) : Promise.resolve(null),
+    ]);
   } else if (route.kind === 'story' && route.slug) {
     const resolvedStory = await resolveSafeStoryForOg({
       slug: route.slug,
@@ -801,8 +797,8 @@ export async function resolveRouteHeadTagsBlock(params: {
       clock,
     });
     if (resolvedRecipe) {
-      let attributedPerson: RawPerson | null = null;
-      if (resolvedRecipe.attributedPersonId) {
+      let attributedPerson: RawPerson | null = resolvedRecipe.attributedPerson ?? null;
+      if (!attributedPerson && resolvedRecipe.attributedPersonId) {
         attributedPerson = await lookupOgPersonEntity(entityStore, resolvedRecipe.attributedPersonId);
       }
       const extraRedacted = Boolean(
@@ -813,7 +809,7 @@ export async function resolveRouteHeadTagsBlock(params: {
         title: resolvedRecipe.title,
         summary: resolvedRecipe.summary,
         attributedPersonName: extraRedacted ? null : resolvedRecipe.attributedPersonName,
-        attributedPerson,
+        attributedPerson: extraRedacted ? null : attributedPerson,
         attributedPersonRedacted: resolvedRecipe.attributedPersonRedacted || extraRedacted,
         sourceEra: resolvedRecipe.sourceEra,
         course: resolvedRecipe.course,

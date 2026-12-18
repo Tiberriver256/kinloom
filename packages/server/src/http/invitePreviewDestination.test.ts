@@ -106,6 +106,71 @@ describe('compileLivingNamePatternFromStore', () => {
     } as unknown as Pick<EntityReadStore, 'getEntity' | 'getEntitiesBatch' | 'getLivingPersonIds'>;
     expect(await compileLivingNamePatternFromStore(allBadRepo, SITE_CONFIG, 2026)).toBeNull();
   });
+
+  it('caches compiled RegExp per store and headRevisionId, invalidates on revision advance, and bypasses when headRevisionId <= 0 or unavailable', async () => {
+    const livingData: EntityPayload = {
+      id: 'p-living',
+      slug: 'alex-garcia',
+      full_name: 'Alex Garcia',
+      given_name: 'Alex',
+      surname: 'Garcia',
+      is_living: true,
+      birth_edtf: '1992-06-15',
+      death_edtf: '',
+      lineage_group: 'core',
+      alt_names: [],
+      sex: 'U',
+      portrait_url: null,
+    };
+
+    let currentHeadRev = 5;
+    let batchCalls = 0;
+    const cachedRepo = {
+      getHeadRevisionId: async () => asRevisionId(currentHeadRev),
+      getEntity: async () => null,
+      getLivingPersonIds: async () => new Set(['p-living']),
+      getEntitiesBatch: async () => {
+        batchCalls += 1;
+        return new Map<string, StoredEntityRecord | null>([
+          ['person:p-living', makeStored('person', 'p-living', livingData)],
+        ]);
+      },
+    };
+
+    const p1 = await compileLivingNamePatternFromStore(cachedRepo, SITE_CONFIG, 2026);
+    const p2 = await compileLivingNamePatternFromStore(cachedRepo, SITE_CONFIG, 2026);
+    expect(p1).not.toBeNull();
+    expect(p2).toBe(p1);
+    expect(batchCalls).toBe(1);
+
+    // Advancing headRevisionId immediately invalidates the cache
+    currentHeadRev = 6;
+    const p3 = await compileLivingNamePatternFromStore(cachedRepo, SITE_CONFIG, 2026);
+    expect(p3).not.toBeNull();
+    expect(batchCalls).toBe(2);
+
+    // headRevisionId <= 0 bypasses cache
+    currentHeadRev = 0;
+    await compileLivingNamePatternFromStore(cachedRepo, SITE_CONFIG, 2026);
+    await compileLivingNamePatternFromStore(cachedRepo, SITE_CONFIG, 2026);
+    expect(batchCalls).toBe(4);
+
+    // Store without getHeadRevisionId bypasses cache
+    let noRevBatchCalls = 0;
+    const noRevRepo = {
+      getEntity: async () => null,
+      getLivingPersonIds: async () => new Set(['p-living']),
+      getEntitiesBatch: async () => {
+        noRevBatchCalls += 1;
+        return new Map<string, StoredEntityRecord | null>([
+          ['person:p-living', makeStored('person', 'p-living', livingData)],
+        ]);
+      },
+    };
+    await compileLivingNamePatternFromStore(noRevRepo, SITE_CONFIG, 2026);
+    await compileLivingNamePatternFromStore(noRevRepo, SITE_CONFIG, 2026);
+    expect(noRevBatchCalls).toBe(2);
+  });
 });
 
 describe('resolveInvitePreviewDestination', () => {
@@ -414,5 +479,173 @@ describe('resolveInvitePreviewDestination', () => {
         nextPath: '/recipes/oat-bread',
       })
     ).toEqual({ kind: 'recipe', title: 'Oatmeal Bread' });
+  });
+
+  it('uses single slug-first queries for /person, /place, /story and avoids duplicate privacy queries on /recipes', async () => {
+    const ports = createInMemoryServerPorts(SITE_CONFIG);
+    const repo = ports.repository;
+
+    await repo.commitAtomicMutations({
+      batch_id: null,
+      author: {
+        author_id: 'steward@example.org',
+        author_name: 'Steward',
+        author_type: 'human' as const,
+      },
+      nowIso: CLOCK.nowIso(),
+      operations: [
+        {
+          action: 'create',
+          entity_type: 'person',
+          entity_id: 'p-deceased',
+          slug: 'sidney-jones',
+          expected_parent_revision_id: null,
+          has_primary_source: true,
+          before_json: null,
+          after_json: {
+            id: 'p-deceased',
+            slug: 'sidney-jones',
+            full_name: 'Sidney Jones',
+            given_name: 'Sidney',
+            surname: 'Jones',
+            is_living: false,
+            birth_edtf: '1875-03-10',
+            death_edtf: '1945-08-22',
+            lineage_group: 'core',
+            alt_names: [],
+            sex: 'U',
+            portrait_url: null,
+          },
+          summary: 'Seed deceased ancestor',
+        },
+        {
+          action: 'create',
+          entity_type: 'person',
+          entity_id: 'p-living',
+          slug: 'alex-garcia',
+          expected_parent_revision_id: null,
+          has_primary_source: true,
+          before_json: null,
+          after_json: {
+            id: 'p-living',
+            slug: 'alex-garcia',
+            full_name: 'Alex Garcia',
+            given_name: 'Alex',
+            surname: 'Garcia',
+            is_living: true,
+            birth_edtf: '1992-06-15',
+            death_edtf: '',
+            lineage_group: 'core',
+            alt_names: [],
+            sex: 'U',
+            portrait_url: null,
+          },
+          summary: 'Seed living relative',
+        },
+        {
+          action: 'create',
+          entity_type: 'place',
+          entity_id: 'pl-1',
+          slug: 'springfield',
+          expected_parent_revision_id: null,
+          has_primary_source: true,
+          before_json: null,
+          after_json: {
+            id: 'pl-1',
+            slug: 'springfield',
+            name: 'Springfield',
+            full_name: 'Springfield, Illinois',
+            place_type: 'town',
+            parent_id: null,
+            lat: 39.7817,
+            lng: -89.6501,
+          },
+          summary: 'Seed place',
+        },
+      ],
+    });
+
+    let getEntityCalls = 0;
+    let getEntityBySlugCalls = 0;
+    let getLivingCalls = 0;
+    let getEntitiesBatchCalls = 0;
+    const countedRepo = {
+      getHeadRevisionId: () => repo.getHeadRevisionId(),
+      getEntity: async (...args: Parameters<typeof repo.getEntity>) => {
+        getEntityCalls += 1;
+        return repo.getEntity(...args);
+      },
+      getEntityBySlug: async (...args: Parameters<NonNullable<typeof repo.getEntityBySlug>>) => {
+        getEntityBySlugCalls += 1;
+        return repo.getEntityBySlug ? repo.getEntityBySlug(...args) : null;
+      },
+      getLivingPersonIds: async (...args: Parameters<typeof repo.getLivingPersonIds>) => {
+        getLivingCalls += 1;
+        return repo.getLivingPersonIds(...args);
+      },
+      getEntitiesBatch: async (...args: Parameters<NonNullable<typeof repo.getEntitiesBatch>>) => {
+        getEntitiesBatchCalls += 1;
+        return repo.getEntitiesBatch ? repo.getEntitiesBatch(...args) : new Map();
+      },
+    };
+
+    const baseArgs = {
+      repository: countedRepo,
+      siteConfig: SITE_CONFIG,
+      clock: CLOCK,
+      plugins: [] as readonly KinloomServerPlugin[],
+      ports,
+    };
+
+    // /person/:slug -> 1 getEntityBySlug, 0 getEntity
+    expect(await resolveInvitePreviewDestination({ ...baseArgs, nextPath: '/person/sidney-jones' })).toEqual({
+      kind: 'person',
+      title: 'Sidney Jones',
+    });
+    expect(getEntityBySlugCalls).toBe(1);
+    expect(getEntityCalls).toBe(0);
+
+    // /place/:slug -> 1 getEntityBySlug, 0 getEntity, 1 getEntitiesBatch (cold living pattern compile)
+    getEntityCalls = 0;
+    getEntityBySlugCalls = 0;
+    getEntitiesBatchCalls = 0;
+    expect(await resolveInvitePreviewDestination({ ...baseArgs, nextPath: '/place/springfield' })).toEqual({
+      kind: 'place',
+      title: 'Springfield, Illinois',
+    });
+    expect(getEntityBySlugCalls).toBe(1);
+    expect(getEntityCalls).toBe(0);
+    expect(getEntitiesBatchCalls).toBe(1);
+
+    // /recipes/:slug -> plugin receives precomputed livingPersonIds + cached livingNamePattern (1 getLivingPersonIds, 0 getEntitiesBatch)
+    getLivingCalls = 0;
+    getEntitiesBatchCalls = 0;
+    let receivedLivingIds: ReadonlySet<string> | undefined;
+    let receivedLivingPattern: RegExp | null | undefined;
+    const inspectingPlugin: KinloomServerPlugin = {
+      id: 'inspecting-recipes',
+      name: 'Inspecting Recipes',
+      version: '1.0.0',
+      resolveOgContent: async (ctx) => {
+        receivedLivingIds = ctx.livingPersonIds;
+        receivedLivingPattern = ctx.livingNamePattern;
+        return {
+          kind: 'recipe',
+          slug: 'oat-bread',
+          title: 'Oatmeal Bread',
+        };
+      },
+    };
+    expect(
+      await resolveInvitePreviewDestination({
+        ...baseArgs,
+        plugins: [inspectingPlugin],
+        nextPath: '/recipes/oat-bread',
+      })
+    ).toEqual({ kind: 'recipe', title: 'Oatmeal Bread' });
+    expect(receivedLivingIds?.has('p-living')).toBe(true);
+    expect(receivedLivingPattern).toBeInstanceOf(RegExp);
+    expect(getLivingCalls).toBe(1);
+    expect(getEntitiesBatchCalls).toBe(0);
   });
 });

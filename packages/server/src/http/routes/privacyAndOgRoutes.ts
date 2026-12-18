@@ -18,6 +18,7 @@ import {
   resolveAllowedOgEra,
   resolveBrandSpec,
   resolveRouteOgMetadata,
+  type StoredMediaObject,
   safeParseEntityPayload,
 } from '@kinloom/core';
 import { z } from 'zod';
@@ -519,6 +520,109 @@ async function readStreamWithLimit(
   return merged;
 }
 
+const PORTRAIT_VIGNETTE_PROBE_BATCH_SIZE = 4;
+
+function normalizeVignetteCandidateKeys(candidateUrl: string | null | undefined): readonly string[] | null {
+  if (!candidateUrl) {
+    return null;
+  }
+  const trimmed = candidateUrl.trim();
+  if (
+    !trimmed ||
+    trimmed.includes('://') ||
+    trimmed.startsWith('//') ||
+    trimmed.includes(':') ||
+    trimmed.includes('?') ||
+    trimmed.includes('#')
+  ) {
+    return null;
+  }
+  const normalized = trimmed.startsWith('/') ? trimmed.slice(1) : trimmed;
+  if (!isSafeRelativeMediaKey(normalized)) {
+    return null;
+  }
+  return normalized.startsWith('media/') || normalized.startsWith('sources/')
+    ? [normalized]
+    : [`media/${normalized}`, normalized];
+}
+
+async function cancelStoredMediaObject(obj: StoredMediaObject | null | undefined): Promise<void> {
+  if (!obj) {
+    return;
+  }
+  await obj.body.cancel().catch(() => undefined);
+}
+
+async function tryDecodeVignetteObject(
+  obj: StoredMediaObject,
+  maxBytes: number
+): Promise<string | undefined> {
+  const normalizedMime = obj.contentType.split(';')[0]?.trim().toLowerCase() ?? '';
+  if (!ALLOWED_VIGNETTE_MIMES.has(normalizedMime) || obj.sizeBytes <= 0 || obj.sizeBytes > maxBytes) {
+    await cancelStoredMediaObject(obj);
+    return undefined;
+  }
+  const bytes = await readStreamWithLimit(obj.body, maxBytes);
+  if (!bytes || bytes.byteLength === 0) {
+    return undefined;
+  }
+  if (!matchesMagicBytesForMime(normalizedMime, bytes)) {
+    return undefined;
+  }
+  return `data:${normalizedMime};base64,${bytesToBase64(bytes)}`;
+}
+
+async function resolveFirstValidVignetteFromCandidates(
+  candidates: readonly (readonly string[])[],
+  mediaStore: MediaStore,
+  maxBytes: number
+): Promise<string | undefined> {
+  for (let start = 0; start < candidates.length; start += PORTRAIT_VIGNETTE_PROBE_BATCH_SIZE) {
+    const batch = candidates.slice(start, start + PORTRAIT_VIGNETTE_PROBE_BATCH_SIZE);
+    const batchResults = await Promise.all(
+      batch.map((keys) => Promise.all(keys.map((key) => mediaStore.get(key))))
+    );
+
+    let winner: string | undefined;
+    let processedCount = 0;
+    try {
+      for (let i = 0; i < batchResults.length; i += 1) {
+        processedCount = i + 1;
+        const candidateObjects = batchResults[i] ?? [];
+        if (winner !== undefined) {
+          await Promise.all(candidateObjects.map((obj) => cancelStoredMediaObject(obj)));
+          continue;
+        }
+        let firstObj: StoredMediaObject | null = null;
+        const nonWinning: StoredMediaObject[] = [];
+        for (const obj of candidateObjects) {
+          if (firstObj === null && obj !== null) {
+            firstObj = obj;
+          } else if (obj !== null) {
+            nonWinning.push(obj);
+          }
+        }
+        if (nonWinning.length > 0) {
+          await Promise.all(nonWinning.map((obj) => cancelStoredMediaObject(obj)));
+        }
+        if (firstObj !== null) {
+          winner = await tryDecodeVignetteObject(firstObj, maxBytes);
+        }
+      }
+    } finally {
+      if (processedCount < batchResults.length) {
+        const remaining = batchResults.slice(processedCount).flat();
+        await Promise.all(remaining.map((obj) => cancelStoredMediaObject(obj)));
+      }
+    }
+
+    if (winner !== undefined) {
+      return winner;
+    }
+  }
+  return undefined;
+}
+
 /**
  * Resolves a local `mediaStore` portrait or place photo as a base64 data URI.
  * Strictly blocks external URLs (SSRF prevention), validates relative keys, verifies
@@ -530,52 +634,14 @@ export async function resolveVignetteDataUri(
   mediaStore?: MediaStore,
   maxBytes: number = MAX_OG_VIGNETTE_BYTES
 ): Promise<string | undefined> {
-  if (!candidateUrl || !mediaStore) {
+  if (!mediaStore) {
     return undefined;
   }
-  const trimmed = candidateUrl.trim();
-  if (
-    !trimmed ||
-    trimmed.includes('://') ||
-    trimmed.startsWith('//') ||
-    trimmed.includes(':') ||
-    trimmed.includes('?') ||
-    trimmed.includes('#')
-  ) {
+  const candidateKeys = normalizeVignetteCandidateKeys(candidateUrl);
+  if (!candidateKeys) {
     return undefined;
   }
-
-  const normalized = trimmed.startsWith('/') ? trimmed.slice(1) : trimmed;
-  if (!isSafeRelativeMediaKey(normalized)) {
-    return undefined;
-  }
-
-  const candidateKeys =
-    normalized.startsWith('media/') || normalized.startsWith('sources/')
-      ? [normalized]
-      : [`media/${normalized}`, normalized];
-
-  for (const key of candidateKeys) {
-    const obj = await mediaStore.get(key);
-    if (!obj) {
-      continue;
-    }
-    const normalizedMime = obj.contentType.split(';')[0]?.trim().toLowerCase() ?? '';
-    if (!ALLOWED_VIGNETTE_MIMES.has(normalizedMime) || obj.sizeBytes <= 0 || obj.sizeBytes > maxBytes) {
-      await obj.body.cancel().catch(() => undefined);
-      return undefined;
-    }
-    const bytes = await readStreamWithLimit(obj.body, maxBytes);
-    if (!bytes || bytes.byteLength === 0) {
-      return undefined;
-    }
-    if (!matchesMagicBytesForMime(normalizedMime, bytes)) {
-      return undefined;
-    }
-    return `data:${normalizedMime};base64,${bytesToBase64(bytes)}`;
-  }
-
-  return undefined;
+  return resolveFirstValidVignetteFromCandidates([candidateKeys], mediaStore, maxBytes);
 }
 
 async function listSafePortraitMediaForDeceasedPerson(
@@ -632,30 +698,40 @@ async function resolvePersonPortraitVignetteDataUri(
   }
 
   const tried = new Set<string>();
-  const tryCandidate = async (rawCandidate: string | null | undefined): Promise<string | undefined> => {
-    const trimmed = rawCandidate?.trim();
-    if (!trimmed || tried.has(trimmed)) {
-      return undefined;
+  const collectCandidateKeySets = (
+    rawCandidates: readonly (string | null | undefined)[]
+  ): Array<readonly string[]> => {
+    const keySets: Array<readonly string[]> = [];
+    for (const rawCandidate of rawCandidates) {
+      const trimmed = rawCandidate?.trim();
+      if (!trimmed || tried.has(trimmed)) {
+        continue;
+      }
+      tried.add(trimmed);
+      const keys = normalizeVignetteCandidateKeys(trimmed);
+      if (keys) {
+        keySets.push(keys);
+      }
     }
-    tried.add(trimmed);
-    return resolveVignetteDataUri(trimmed, mediaStore, maxBytes);
+    return keySets;
   };
 
-  for (const directCandidate of [person.thumb_url, person.portrait_url]) {
-    const resolved = await tryCandidate(directCandidate);
-    if (resolved) {
-      return resolved;
+  const directKeySets = collectCandidateKeySets([person.thumb_url, person.portrait_url]);
+  if (directKeySets.length > 0) {
+    const resolvedDirect = await resolveFirstValidVignetteFromCandidates(directKeySets, mediaStore, maxBytes);
+    if (resolvedDirect) {
+      return resolvedDirect;
     }
   }
 
   const linkedMedia = await listSafePortraitMediaForDeceasedPerson(person.id, repository);
+  const linkedRawCandidates: Array<string | null | undefined> = [];
   for (const item of linkedMedia) {
-    for (const mediaCandidate of [item.thumb_file, item.file]) {
-      const resolved = await tryCandidate(mediaCandidate);
-      if (resolved) {
-        return resolved;
-      }
-    }
+    linkedRawCandidates.push(item.thumb_file, item.file);
+  }
+  const linkedKeySets = collectCandidateKeySets(linkedRawCandidates);
+  if (linkedKeySets.length > 0) {
+    return resolveFirstValidVignetteFromCandidates(linkedKeySets, mediaStore, maxBytes);
   }
 
   return undefined;
@@ -1084,8 +1160,10 @@ export async function handleDynamicOgRequest(options: DynamicOgRequestOptions): 
     const placeParam = sanitizeOgQueryValue(effectiveSearchParams?.get('place'));
     const allowedEra = resolveAllowedOgEra(effectiveSearchParams?.get('era'), siteConfig);
     const yearParam = sanitizeOgYearValue(effectiveSearchParams?.get('year'));
-    const mapPerson = personParam ? await lookupOgPersonEntity(repository, personParam) : null;
-    const mapPlace = placeParam ? await lookupOgPlaceEntity(repository, placeParam) : null;
+    const [mapPerson, mapPlace] = await Promise.all([
+      personParam ? lookupOgPersonEntity(repository, personParam) : Promise.resolve(null),
+      placeParam ? lookupOgPlaceEntity(repository, placeParam) : Promise.resolve(null),
+    ]);
     const personRedacted = Boolean(mapPerson && isOgPersonRedacted(mapPerson, siteConfig.privacy, refYear));
     if (personRedacted) {
       svg = renderOgCardSvg({
@@ -1147,8 +1225,10 @@ export async function handleDynamicOgRequest(options: DynamicOgRequestOptions): 
   } else if (parsed.kind === 'kinship') {
     const fromParam = sanitizeOgQueryValue(effectiveSearchParams?.get('from'));
     const toParam = sanitizeOgQueryValue(effectiveSearchParams?.get('to'));
-    const fromPerson = fromParam ? await lookupOgPersonEntity(repository, fromParam) : null;
-    const toPerson = toParam ? await lookupOgPersonEntity(repository, toParam) : null;
+    const [fromPerson, toPerson] = await Promise.all([
+      fromParam ? lookupOgPersonEntity(repository, fromParam) : Promise.resolve(null),
+      toParam ? lookupOgPersonEntity(repository, toParam) : Promise.resolve(null),
+    ]);
     const anyRedacted = Boolean(
       (fromPerson && isOgPersonRedacted(fromPerson, siteConfig.privacy, refYear)) ||
         (toPerson && isOgPersonRedacted(toPerson, siteConfig.privacy, refYear))
@@ -1283,12 +1363,14 @@ export async function handleDynamicOgRequest(options: DynamicOgRequestOptions): 
     } else {
       let attributedPersonRedacted = false;
       let safeAttribution = resolvedRecipe.attributedPersonName?.trim() || null;
-      if (resolvedRecipe.attributedPersonId) {
-        const attributedPerson = await lookupOgPersonEntity(repository, resolvedRecipe.attributedPersonId);
-        if (attributedPerson && isOgPersonRedacted(attributedPerson, siteConfig.privacy, refYear)) {
-          attributedPersonRedacted = true;
-          safeAttribution = null;
-        }
+      const attributedPerson =
+        resolvedRecipe.attributedPerson ??
+        (resolvedRecipe.attributedPersonId
+          ? await lookupOgPersonEntity(repository, resolvedRecipe.attributedPersonId)
+          : null);
+      if (attributedPerson && isOgPersonRedacted(attributedPerson, siteConfig.privacy, refYear)) {
+        attributedPersonRedacted = true;
+        safeAttribution = null;
       }
       if (attributedPersonRedacted) {
         svg = renderGenericRecipesCardSvg(siteConfig);

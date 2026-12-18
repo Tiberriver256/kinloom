@@ -127,15 +127,16 @@ export async function lookupActivePersonForOg(
   entityStore: Pick<EntityReadStore, 'getEntity'> & Partial<Pick<EntityReadStore, 'getEntityBySlug'>>,
   idOrSlug: string
 ): Promise<RawPerson | null> {
-  const byId = await entityStore.getEntity('person', idOrSlug);
-  if (byId && !byId.deleted_at) {
-    return parseEntityPayload('person', storedRecordToEntityPayload(byId));
-  }
   if (entityStore.getEntityBySlug) {
     const bySlug = await entityStore.getEntityBySlug('person', idOrSlug);
     if (bySlug && !bySlug.deleted_at) {
       return parseEntityPayload('person', bySlug.data);
     }
+    return null;
+  }
+  const byId = await entityStore.getEntity('person', idOrSlug);
+  if (byId && !byId.deleted_at) {
+    return parseEntityPayload('person', storedRecordToEntityPayload(byId));
   }
   return null;
 }
@@ -144,15 +145,16 @@ export async function lookupActivePlaceForOg(
   entityStore: Pick<EntityReadStore, 'getEntity'> & Partial<Pick<EntityReadStore, 'getEntityBySlug'>>,
   idOrSlug: string
 ): Promise<Place | null> {
-  const byId = await entityStore.getEntity('place', idOrSlug);
-  if (byId && !byId.deleted_at) {
-    return parseEntityPayload('place', storedRecordToEntityPayload(byId));
-  }
   if (entityStore.getEntityBySlug) {
     const bySlug = await entityStore.getEntityBySlug('place', idOrSlug);
     if (bySlug && !bySlug.deleted_at) {
       return parseEntityPayload('place', bySlug.data);
     }
+    return null;
+  }
+  const byId = await entityStore.getEntity('place', idOrSlug);
+  if (byId && !byId.deleted_at) {
+    return parseEntityPayload('place', storedRecordToEntityPayload(byId));
   }
   return null;
 }
