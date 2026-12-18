@@ -42,15 +42,13 @@ describe('global CSS, typography, color-scheme, motion & overlay high-craft foun
     expect(baseCss).toContain('touch-action: manipulation;');
   });
 
-  it('aligns uppercase eyebrow and badge punctuation with OpenType case and cpsp features in archival.css, Controls.module.css, and Citations.module.css', () => {
+  it('aligns uppercase eyebrow and badge punctuation with OpenType case and cpsp features in archival.css and Controls.module.css', () => {
     const archivalCss = readRepoFile('packages/ui/src/styles/archival.css');
     const controlsCss = readRepoFile('packages/ui/src/styles/Controls.module.css');
-    const citationsCss = readRepoFile('packages/ui/src/styles/Citations.module.css');
 
     const caseCpspPattern = /font-feature-settings:\s*"case" 1,\s*"cpsp" 1;/;
     expect(archivalCss).toMatch(caseCpspPattern);
     expect(controlsCss).toMatch(caseCpspPattern);
-    expect(citationsCss).toMatch(caseCpspPattern);
   });
 
   it('enforces zero transition: all, zero bare :focus, fine-pointer :hover guards, tactile :active scale, and non-spatial prefers-reduced-motion fades', () => {

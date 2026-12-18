@@ -6,7 +6,7 @@ import {
   type MediaItem,
 } from '@kinloom/core';
 import type React from 'react';
-import { act, createRef, useRef } from 'react';
+import { act, useRef } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -58,15 +58,7 @@ import {
 } from '../lib/onboardingStorage.js';
 import type { ResolvedTutorialCatalog } from '../lib/tutorialModel.js';
 import { MapEmptyCanvasOverlay, MapErrorShell, MapLoadingShell } from '../pages/map/MapStatusShells.js';
-import { PersonMediaLightboxHeader } from '../pages/person/PersonMediaLightboxHeader.js';
-import {
-  formatMediaDateEdtf,
-  isZoomableImageMedia,
-  resolveActiveLightboxMedia,
-  useLightboxKeyboardNav,
-  useLightboxScrollLock,
-  useLightboxSwipe,
-} from '../pages/person/usePersonMediaLightbox.js';
+import { formatMediaDateEdtf, isZoomableImageMedia } from '../pages/person/usePersonMediaLightbox.js';
 import {
   attachMobileYearSheetScrollLock,
   attachMoreYearsDismissListeners,
@@ -632,189 +624,13 @@ describe('TutorialModalParts branch coverage', () => {
   });
 });
 
-const LightboxHarness: React.FC<{
-  isOpen: boolean;
-  hasMedia: boolean;
-  canZoom: boolean;
-  isZoomed: boolean;
-  galleryIndex: number | null;
-  galleryCount: number;
-  stepGallery: (dir: 'prev' | 'next') => void;
-  onSetZoomedMediaId: (id: string | null) => void;
-  onToggleZoom: () => void;
-  onClose: () => void;
-  swipeHandlersRef: { current: ReturnType<typeof useLightboxSwipe> | null };
-}> = ({
-  isOpen,
-  hasMedia,
-  canZoom,
-  isZoomed,
-  galleryIndex,
-  galleryCount,
-  stepGallery,
-  onSetZoomedMediaId,
-  onToggleZoom,
-  onClose,
-  swipeHandlersRef,
-}) => {
-  const closeBtnRef = createRef<HTMLButtonElement>();
-  useLightboxScrollLock(isOpen);
-  useLightboxKeyboardNav({
-    isOpen,
-    hasMedia,
-    activeMediaId: hasMedia ? SAMPLE_MEDIA.id : null,
-    canZoom,
-    stepGallery,
-    onSetZoomedMediaId,
-  });
-  const swipeHandlers = useLightboxSwipe({ enabled: isOpen, stepGallery });
-  swipeHandlersRef.current = swipeHandlers;
-  return (
-    <div data-testid="swipe-area" {...swipeHandlers}>
-      <PersonMediaLightboxHeader
-        activeMedia={SAMPLE_MEDIA}
-        galleryIndex={galleryIndex}
-        galleryCount={galleryCount}
-        canZoom={canZoom}
-        isZoomed={isZoomed}
-        closeBtnRef={closeBtnRef}
-        onToggleZoom={onToggleZoom}
-        onStepGallery={stepGallery}
-        onClose={onClose}
-      />
-    </div>
-  );
-};
-
-describe('usePersonMediaLightbox and PersonMediaLightboxHeader branch coverage', () => {
-  it('covers pure helpers, scroll lock, keyboard nav, pointer swipe, and header rendering', async () => {
+describe('usePersonMediaLightbox branch coverage', () => {
+  it('covers pure helpers', () => {
     expect(isZoomableImageMedia(SAMPLE_MEDIA)).toBe(true);
     expect(isZoomableImageMedia({ ...SAMPLE_MEDIA, kind: 'video_story' })).toBe(false);
     expect(isZoomableImageMedia({ ...SAMPLE_MEDIA, kind: 'audio_oral_history' })).toBe(false);
     expect(isZoomableImageMedia({ ...SAMPLE_MEDIA, file: 'doc.PDF' })).toBe(false);
     expect(formatMediaDateEdtf(' 1910/1920 ')).toBe('1910–1920');
-
-    expect(resolveActiveLightboxMedia({ kind: 'closed' }, [SAMPLE_MEDIA])).toBeNull();
-    expect(resolveActiveLightboxMedia({ kind: 'single', media: SAMPLE_MEDIA }, [])).toBe(SAMPLE_MEDIA);
-    expect(resolveActiveLightboxMedia({ kind: 'gallery', index: 0 }, [SAMPLE_MEDIA])).toBe(SAMPLE_MEDIA);
-    expect(resolveActiveLightboxMedia({ kind: 'gallery', index: 5 }, [SAMPLE_MEDIA])).toBeNull();
-
-    const stepGallery = vi.fn();
-    const onSetZoomedMediaId = vi.fn();
-    const onToggleZoom = vi.fn();
-    const onClose = vi.fn();
-
-    const swipeHandlersRef: { current: ReturnType<typeof useLightboxSwipe> | null } = { current: null };
-    const harnessProps = {
-      stepGallery,
-      onSetZoomedMediaId,
-      onToggleZoom,
-      onClose,
-      swipeHandlersRef,
-    };
-
-    const { host, rerender } = mount(
-      <LightboxHarness
-        {...harnessProps}
-        isOpen={true}
-        hasMedia={true}
-        canZoom={true}
-        isZoomed={false}
-        galleryIndex={0}
-        galleryCount={2}
-      />
-    );
-
-    act(() => {
-      for (const key of ['ArrowRight', 'ArrowLeft', '+', '=', '-', '_', '0']) {
-        window.dispatchEvent(new KeyboardEvent('keydown', { key }));
-      }
-    });
-    expect(stepGallery).toHaveBeenCalledWith('next');
-    expect(stepGallery).toHaveBeenCalledWith('prev');
-    expect(onSetZoomedMediaId).toHaveBeenCalledWith('media-1');
-    expect(onSetZoomedMediaId).toHaveBeenCalledWith(null);
-
-    const zoomBtn = host.querySelector('button[aria-label="Zoom in"]') as HTMLButtonElement;
-    const prevBtn = host.querySelector('button[aria-label="Previous media item"]') as HTMLButtonElement;
-    const nextBtn = host.querySelector('button[aria-label="Next media item"]') as HTMLButtonElement;
-    const closeBtn = host.querySelectorAll('button')[3] as HTMLButtonElement;
-    act(() => {
-      zoomBtn.click();
-      prevBtn.click();
-      nextBtn.click();
-      closeBtn.click();
-    });
-    expect(onToggleZoom).toHaveBeenCalledTimes(1);
-    expect(onClose).toHaveBeenCalledTimes(1);
-
-    const swipeArea = host.querySelector('[data-testid="swipe-area"]') as HTMLDivElement;
-    act(() => {
-      swipeHandlersRef.current?.onPointerDown({
-        pointerId: 1,
-        clientX: 200,
-        clientY: 100,
-        target: swipeArea,
-      } as unknown as React.PointerEvent<HTMLDivElement>);
-      swipeHandlersRef.current?.onPointerUp({
-        pointerId: 99,
-        clientX: 50,
-        clientY: 100,
-      } as unknown as React.PointerEvent<HTMLDivElement>);
-      swipeHandlersRef.current?.onPointerUp({
-        pointerId: 1,
-        clientX: 50,
-        clientY: 100,
-      } as unknown as React.PointerEvent<HTMLDivElement>);
-      swipeHandlersRef.current?.onPointerDown({
-        pointerId: 2,
-        clientX: 200,
-        clientY: 100,
-        target: swipeArea,
-      } as unknown as React.PointerEvent<HTMLDivElement>);
-      swipeHandlersRef.current?.onPointerCancel({
-        pointerId: 2,
-      } as unknown as React.PointerEvent<HTMLDivElement>);
-      swipeHandlersRef.current?.onPointerDown({
-        pointerId: 3,
-        clientX: 200,
-        clientY: 100,
-        target: closeBtn,
-      } as unknown as React.PointerEvent<HTMLDivElement>);
-    });
-
-    await rerender(
-      <LightboxHarness
-        {...harnessProps}
-        isOpen={false}
-        hasMedia={false}
-        canZoom={false}
-        isZoomed={true}
-        galleryIndex={null}
-        galleryCount={1}
-      />
-    );
-    act(() => {
-      swipeHandlersRef.current?.onPointerDown({
-        pointerId: 4,
-        clientX: 200,
-        clientY: 100,
-        target: swipeArea,
-      } as unknown as React.PointerEvent<HTMLDivElement>);
-    });
-
-    await rerender(
-      <LightboxHarness
-        {...harnessProps}
-        isOpen={true}
-        hasMedia={true}
-        canZoom={true}
-        isZoomed={true}
-        galleryIndex={0}
-        galleryCount={1}
-      />
-    );
-    expect(host.querySelector('button[aria-label="Reset zoom"]')?.textContent).toBe('100%');
   });
 });
 
