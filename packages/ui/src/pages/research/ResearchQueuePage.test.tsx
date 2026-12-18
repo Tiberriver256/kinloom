@@ -76,6 +76,48 @@ const TEST_BUNDLE: ArchiveBundle = compileArchive({
 
 const cleanups: Array<() => void> = [];
 
+interface Deferred<T> {
+  readonly promise: Promise<T>;
+  readonly resolve: (value: T) => void;
+  readonly reject: (reason?: unknown) => void;
+}
+
+function createDeferred<T>(): Deferred<T> {
+  let resolve!: (value: T) => void;
+  let reject!: (reason?: unknown) => void;
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
+
+async function flushMicrotasks(): Promise<void> {
+  await act(async () => {
+    for (let i = 0; i < 6; i += 1) {
+      await Promise.resolve();
+    }
+  });
+}
+
+async function waitForElement<T>(query: () => T | null | undefined, label: string): Promise<T> {
+  let matched!: T;
+  await act(async () => {
+    matched = await vi.waitFor(
+      async () => {
+        await Promise.resolve();
+        const found = query();
+        if (!found) {
+          throw new Error(`Timed out waiting for ${label}`);
+        }
+        return found;
+      },
+      { timeout: 5000, interval: 5 }
+    );
+  });
+  return matched;
+}
+
 function setControlValue(el: HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement, val: string): void {
   const proto =
     el instanceof HTMLTextAreaElement
@@ -323,8 +365,8 @@ describe('ResearchQueuePage, navigation quiet gating, preferences switch, and Ad
           </ArchiveProvider>
         </MemoryRouter>
       );
-      await new Promise((r) => setTimeout(r, 30));
     });
+    await flushMicrotasks();
 
     const tabs = [...container.querySelectorAll<HTMLButtonElement>('[role="tab"]')];
     expect(tabs).toHaveLength(4);
@@ -343,8 +385,8 @@ describe('ResearchQueuePage, navigation quiet gating, preferences switch, and Ad
     )!;
     await act(async () => {
       claimBtn.click();
-      await new Promise((r) => setTimeout(r, 25));
     });
+    await flushMicrotasks();
     expect(claimMock).toHaveBeenCalledWith('thr_q1');
     expect(container.querySelector('output[aria-live="polite"]')?.textContent).toContain(
       'Claimed'.toLowerCase().replace('c', 'c') ? 'claimed' : ''
@@ -353,8 +395,8 @@ describe('ResearchQueuePage, navigation quiet gating, preferences switch, and Ad
     // ArrowRight moves from Open (idx 1) to In Progress (idx 2)
     await act(async () => {
       tabs[1]?.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
-      await new Promise((r) => setTimeout(r, 25));
     });
+    await flushMicrotasks();
     expect(tabs[2]?.getAttribute('aria-selected')).toBe('true');
     expect(container.textContent).toContain('Photo region');
 
@@ -402,8 +444,8 @@ describe('ResearchQueuePage, navigation quiet gating, preferences switch, and Ad
     expect(submitCompleteBtn.textContent).toContain('Complete & Send Email');
     await act(async () => {
       submitCompleteBtn.click();
-      await new Promise((r) => setTimeout(r, 25));
     });
+    await flushMicrotasks();
 
     expect(completeMock).toHaveBeenCalledWith(
       'thr_q1',
@@ -431,8 +473,8 @@ describe('ResearchQueuePage, navigation quiet gating, preferences switch, and Ad
     expect(markAnsweredBtn.textContent).toContain('Mark Answered');
     await act(async () => {
       markAnsweredBtn.click();
-      await new Promise((r) => setTimeout(r, 25));
     });
+    await flushMicrotasks();
     expect(container.querySelector('output[aria-live="polite"]')?.textContent).toContain(
       'Answered (email skipped: requester_opted_out).'
     );
@@ -440,21 +482,21 @@ describe('ResearchQueuePage, navigation quiet gating, preferences switch, and Ad
     // End / Home / ArrowLeft keyboard navigation on tabs
     await act(async () => {
       tabs[2]?.dispatchEvent(new KeyboardEvent('keydown', { key: 'End', bubbles: true }));
-      await new Promise((r) => setTimeout(r, 20));
     });
+    await flushMicrotasks();
     expect(tabs[3]?.getAttribute('aria-selected')).toBe('true');
     expect(container.textContent).toContain('Confirmed as Clara Mae Alder');
 
     await act(async () => {
       tabs[3]?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Home', bubbles: true }));
-      await new Promise((r) => setTimeout(r, 20));
     });
+    await flushMicrotasks();
     expect(tabs[0]?.getAttribute('aria-selected')).toBe('true');
 
     await act(async () => {
       tabs[0]?.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true }));
-      await new Promise((r) => setTimeout(r, 20));
     });
+    await flushMicrotasks();
     expect(tabs[3]?.getAttribute('aria-selected')).toBe('true');
   });
 
@@ -510,7 +552,22 @@ describe('ResearchQueuePage, navigation quiet gating, preferences switch, and Ad
 
   it('shows Research Queue link and Research email notifications switch in ExplorerTopBar for signed-in members', async () => {
     const items = makeQueueItems();
-    const { client, setPrefsMock } = createMockDiscussionsClient(items);
+    const { client: baseClient } = createMockDiscussionsClient(items);
+    const prefsDeferred = createDeferred<{ research_email_opt_out: boolean }>();
+    const openCountDeferred = createDeferred<{
+      items: ResearchQueueItem[];
+      counts: { all: number; open: number; in_progress: number; answered: number };
+    }>();
+    const setPrefsDeferred = createDeferred<{ research_email_opt_out: boolean }>();
+    const setPrefsMock = vi.fn(
+      async (_input: { research_email_opt_out: boolean }) => setPrefsDeferred.promise
+    );
+    const client: DiscussionsClient = {
+      ...baseClient,
+      listResearchRequests: vi.fn(async () => openCountDeferred.promise),
+      getPreferences: vi.fn(async () => prefsDeferred.promise),
+      setPreferences: setPrefsMock,
+    };
 
     const container = document.createElement('div');
     document.body.append(container);
@@ -542,27 +599,47 @@ describe('ResearchQueuePage, navigation quiet gating, preferences switch, and Ad
       );
     });
 
-    // Open Account menu -> lazily fetches preferences & open count
     const accountBtn = container.querySelector<HTMLButtonElement>('button[aria-label^="Account menu"]')!;
     await act(async () => {
       accountBtn.click();
-      await new Promise((r) => setTimeout(r, 25));
     });
 
-    const researchLink = container.querySelector<HTMLAnchorElement>('a[href="/research"]');
-    expect(researchLink).not.toBeNull();
-    expect(researchLink?.textContent).toContain('Research Queue');
+    await act(async () => {
+      openCountDeferred.resolve({
+        items: items.filter((i) => i.status === 'open'),
+        counts: { all: 3, open: 1, in_progress: 1, answered: 1 },
+      });
+      prefsDeferred.resolve({ research_email_opt_out: false });
+      await Promise.resolve();
+    });
 
-    const notifSwitch = [...container.querySelectorAll<HTMLButtonElement>('button[role="switch"]')].find(
-      (b) => b.textContent?.includes('Research email notifications')
-    )!;
+    const researchLink = await waitForElement(
+      () => container.querySelector<HTMLAnchorElement>('a[href="/research"]'),
+      'Research Queue link'
+    );
+    expect(researchLink.textContent).toContain('Research Queue');
+
+    const notifSwitch = await waitForElement(
+      () =>
+        [...container.querySelectorAll<HTMLButtonElement>('button[role="switch"]')].find(
+          (b) => b.textContent?.includes('Research email notifications') && !b.disabled
+        ),
+      'enabled Research email notifications switch'
+    );
     expect(notifSwitch.getAttribute('aria-checked')).toBe('true');
 
     await act(async () => {
       notifSwitch.click();
-      await new Promise((r) => setTimeout(r, 20));
     });
     expect(setPrefsMock).toHaveBeenCalledWith({ research_email_opt_out: true });
+    expect(notifSwitch.disabled).toBe(true);
+
+    await act(async () => {
+      setPrefsDeferred.resolve({ research_email_opt_out: true });
+      await Promise.resolve();
+    });
+    await flushMicrotasks();
+    expect(notifSwitch.disabled).toBe(false);
     expect(notifSwitch.getAttribute('aria-checked')).toBe('false');
   });
 
@@ -658,8 +735,8 @@ describe('ResearchQueuePage, navigation quiet gating, preferences switch, and Ad
           </ArchiveProvider>
         </MemoryRouter>
       );
-      await new Promise((r) => setTimeout(r, 25));
     });
+    await flushMicrotasks();
 
     // Verify viewer description is present in role options
     expect(container.textContent).toContain('Viewer — Read, comment & request research');
@@ -678,8 +755,8 @@ describe('ResearchQueuePage, navigation quiet gating, preferences switch, and Ad
     )!;
     await act(async () => {
       addMemberBtn.click();
-      await new Promise((r) => setTimeout(r, 25));
     });
+    await flushMicrotasks();
     expect(createUserMock).toHaveBeenCalledWith({
       email: 'clara@example.com',
       display_name: 'Clara Alder',
@@ -692,8 +769,8 @@ describe('ResearchQueuePage, navigation quiet gating, preferences switch, and Ad
     )!;
     await act(async () => {
       setControlValue(thomasSelect, 'editor');
-      await new Promise((r) => setTimeout(r, 25));
     });
+    await flushMicrotasks();
     expect(updateUserRoleMock).toHaveBeenCalledWith('thomas@example.com', { role: 'editor' });
   });
 
@@ -748,43 +825,43 @@ describe('ResearchQueuePage, navigation quiet gating, preferences switch, and Ad
           </ArchiveProvider>
         </MemoryRouter>
       );
-      await new Promise((r) => setTimeout(r, 30));
     });
+    await flushMicrotasks();
 
     // ArrowLeft, Home, End keyboard tab navigation
     const openTab = container.querySelector<HTMLButtonElement>('#research-tab-open')!;
     await act(async () => {
       openTab.dispatchEvent(new KeyboardEvent('keydown', { key: 'End', bubbles: true }));
-      await new Promise((r) => setTimeout(r, 20));
     });
+    await flushMicrotasks();
     expect(container.querySelector('#research-tab-answered')?.getAttribute('aria-selected')).toBe('true');
 
     const answeredTab = container.querySelector<HTMLButtonElement>('#research-tab-answered')!;
     await act(async () => {
       answeredTab.dispatchEvent(new KeyboardEvent('keydown', { key: 'Home', bubbles: true }));
-      await new Promise((r) => setTimeout(r, 20));
     });
+    await flushMicrotasks();
     expect(container.querySelector('#research-tab-all')?.getAttribute('aria-selected')).toBe('true');
 
     const allTab = container.querySelector<HTMLButtonElement>('#research-tab-all')!;
     await act(async () => {
       allTab.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true }));
-      await new Promise((r) => setTimeout(r, 20));
     });
+    await flushMicrotasks();
     expect(container.querySelector('#research-tab-answered')?.getAttribute('aria-selected')).toBe('true');
 
     // Return to Open tab and trigger Claim error banner
     await act(async () => {
       openTab.click();
-      await new Promise((r) => setTimeout(r, 20));
     });
+    await flushMicrotasks();
     const claimBtn = [...container.querySelectorAll<HTMLButtonElement>('button')].find(
       (b) => b.textContent?.trim() === 'Claim Request'
     )!;
     await act(async () => {
       claimBtn.click();
-      await new Promise((r) => setTimeout(r, 20));
     });
+    await flushMicrotasks();
     expect(container.querySelector('[role="alert"]')?.textContent).toContain(
       'Already claimed by another researcher'
     );
@@ -803,8 +880,8 @@ describe('ResearchQueuePage, navigation quiet gating, preferences switch, and Ad
     const submitBtn = container.querySelector<HTMLButtonElement>('button[type="submit"]')!;
     await act(async () => {
       submitBtn.click();
-      await new Promise((r) => setTimeout(r, 25));
     });
+    await flushMicrotasks();
     expect(container.querySelector('output[aria-live="polite"]')?.textContent).toContain(
       'Answered (email skipped: requester_opted_out).'
     );
@@ -862,8 +939,8 @@ describe('ResearchQueuePage, navigation quiet gating, preferences switch, and Ad
           </ArchiveProvider>
         </MemoryRouter>
       );
-      await new Promise((r) => setTimeout(r, 30));
     });
+    await flushMicrotasks();
 
     expect(container.textContent).toContain('Photo region');
     const openCompBtn = [...container.querySelectorAll<HTMLButtonElement>('button')].find(
@@ -895,14 +972,14 @@ describe('ResearchQueuePage, navigation quiet gating, preferences switch, and Ad
     // First submit throws error alert
     await act(async () => {
       markAnsweredBtn.click();
-      await new Promise((r) => setTimeout(r, 20));
     });
+    await flushMicrotasks();
     expect(container.textContent).toContain('Resolution failed to persist');
     // Second submit succeeds with email_sent: false and no skipped reason -> "Answered and recorded findings."
     await act(async () => {
       markAnsweredBtn.click();
-      await new Promise((r) => setTimeout(r, 25));
     });
+    await flushMicrotasks();
     expect(container.querySelector('output[aria-live="polite"]')?.textContent).toContain(
       'Answered and recorded findings.'
     );
@@ -910,8 +987,8 @@ describe('ResearchQueuePage, navigation quiet gating, preferences switch, and Ad
     const inProgTab = container.querySelector<HTMLButtonElement>('#research-tab-in_progress')!;
     await act(async () => {
       inProgTab.click();
-      await new Promise((r) => setTimeout(r, 25));
     });
+    await flushMicrotasks();
     expect(container.querySelector('[role="alert"]')?.textContent).toContain('Queue offline');
   });
 });
