@@ -131,12 +131,12 @@ export interface ReconcileTreeViewportParams {
   readonly surface: TreeViewSurface;
   readonly expandedUnionIds: ReadonlySet<string>;
   readonly diagramLayout: ArchivalDiagramLayout;
-  readonly appliedFocusSlugRef: React.MutableRefObject<string | null>;
-  readonly pendingUrlFocusClearRef: React.MutableRefObject<boolean>;
-  readonly pendingFocusPersonIdRef: React.MutableRefObject<string | null>;
-  readonly pendingAnimateRef: React.MutableRefObject<boolean>;
-  readonly prevAnchorIdRef: React.MutableRefObject<string | null>;
-  readonly lastFitKeyRef: React.MutableRefObject<string | null>;
+  readonly appliedFocusSlugRef: React.RefObject<string | null>;
+  readonly pendingUrlFocusClearRef: React.RefObject<boolean>;
+  readonly pendingFocusPersonIdRef: React.RefObject<string | null>;
+  readonly pendingAnimateRef: React.RefObject<boolean>;
+  readonly prevAnchorIdRef: React.RefObject<string | null>;
+  readonly lastFitKeyRef: React.RefObject<string | null>;
   readonly setBranchFilter: (next: string) => void;
   readonly setMode: (next: TreeLineageMode) => void;
   readonly setSelectedPersonId: (next: string | null) => void;

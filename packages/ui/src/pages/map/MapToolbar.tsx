@@ -387,7 +387,7 @@ export const MapToolbar: React.FC<MapToolbarProps> = memo(
       (node: HTMLDivElement | null) => {
         internalToolbarRef.current = node;
         if (toolbarRef && 'current' in toolbarRef) {
-          (toolbarRef as React.MutableRefObject<HTMLDivElement | null>).current = node;
+          toolbarRef.current = node;
         }
       },
       [toolbarRef]
