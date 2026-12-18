@@ -444,13 +444,13 @@ function buildSyntheticFixtures() {
       }
       return null;
     },
-    async getEntityBySlug(entityType, slug) {
+    async getEntityBySlug(entityType, slugOrId) {
       if (entityType === 'person') {
-        const person = peopleBySlug.get(slug);
+        const person = peopleBySlug.get(slugOrId) ?? peopleById.get(slugOrId);
         return person ? { data: person, deleted_at: null } : null;
       }
       if (entityType === 'place') {
-        const place = placesBySlug.get(slug);
+        const place = placesBySlug.get(slugOrId) ?? placesById.get(slugOrId);
         return place ? { data: place, deleted_at: null } : null;
       }
       return null;
