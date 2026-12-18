@@ -1758,6 +1758,245 @@ export function assembleFilmResult(options: {
   };
 }
 
+export interface ResolveFamilySearchFilmJsonRequest {
+  readonly url: string;
+  readonly accept: string;
+  readonly resourceLabel: string;
+}
+
+export async function resolveFamilySearchFilm(options: {
+  readonly parsedTarget: ParsedFilmTarget;
+  readonly filmOptions: { readonly start?: number | undefined; readonly limit: number };
+  readonly env: FamilySearchEnv;
+  readonly transport: FamilySearchAuthMode;
+  readonly imageMetaOrigin: string;
+  readonly dasOrigin: string;
+  readonly imageMetaAccept: string;
+  readonly dasAccept: string;
+  readonly fetchJson: (request: ResolveFamilySearchFilmJsonRequest) => Promise<unknown>;
+}): Promise<FsFilmResult> {
+  const {
+    parsedTarget,
+    filmOptions,
+    env,
+    transport,
+    imageMetaOrigin,
+    dasOrigin,
+    imageMetaAccept,
+    dasAccept,
+    fetchJson,
+  } = options;
+
+  let dgsNumber: string;
+  let preloadedFilmNode: DasFilmNodeInfo | null = null;
+  let filmApid: string | null = null;
+  let currentImageNumber: number | null = null;
+  let currentImageArk: string | null = null;
+  let prevImageArk: string | null = null;
+  let nextImageArk: string | null = null;
+  let waypointImageIndex: number | null = null;
+  let waypointImageCount: number | null = null;
+
+  switch (parsedTarget.kind) {
+    case 'dgs': {
+      dgsNumber = parsedTarget.dgsNumber;
+      break;
+    }
+    case 'image_ark': {
+      currentImageArk = parsedTarget.ark;
+      const imgMeta = await fetchJson({
+        url: `${imageMetaOrigin}/${parsedTarget.ark}`,
+        accept: imageMetaAccept,
+        resourceLabel: parsedTarget.ark,
+      });
+      const resolution = resolveRecordImageDownload(imgMeta, parsedTarget.ark);
+      if (resolution.status === 'restricted') {
+        throw new FamilySearchError('IMAGE_RESTRICTED', resolution.reason, {
+          exitCode: 1,
+          requiresInteractiveHuman: false,
+        });
+      }
+      const nav = extractRecordImageNavigation(imgMeta);
+      prevImageArk = nav.prev_image_ark;
+      nextImageArk = nav.next_image_ark;
+      waypointImageIndex = nav.waypoint_image_index;
+      waypointImageCount = nav.waypoint_image_count;
+      if (!nav.apid) {
+        throw new FamilySearchError(
+          'IMAGE_UNAVAILABLE',
+          `Image '${parsedTarget.ark}' did not expose a DAS APID to resolve its parent DGS film.`,
+          { exitCode: 1, requiresInteractiveHuman: false }
+        );
+      }
+      const parentsData = await fetchJson({
+        url: `${dasOrigin}/das/v2/${encodeURIComponent(nav.apid)}/parents`,
+        accept: dasAccept,
+        resourceLabel: parsedTarget.ark,
+      });
+      const parentInfo = parseDasParentsResponse(parentsData);
+      if (!parentInfo) {
+        throw new FamilySearchError(
+          'IMAGE_UNAVAILABLE',
+          `Image '${parsedTarget.ark}' did not expose a parent DGS film in DAS metadata.`,
+          { exitCode: 1, requiresInteractiveHuman: false }
+        );
+      }
+      dgsNumber = parentInfo.dgs_number;
+      filmApid = parentInfo.film_apid;
+      currentImageNumber = parentInfo.image_number;
+      break;
+    }
+    case 'das_apid': {
+      const apidNodeData = await fetchJson({
+        url: `${dasOrigin}/das/v2/${encodeURIComponent(parsedTarget.apid)}`,
+        accept: dasAccept,
+        resourceLabel: parsedTarget.apid,
+      });
+      const apidError = classifyDasErrorPayload(apidNodeData, parsedTarget.apid);
+      if (apidError) {
+        throw new FamilySearchError(apidError.errorCode, apidError.message, {
+          exitCode: 1,
+          requiresInteractiveHuman: false,
+          hint: apidError.hint,
+          ...(apidError.status !== undefined ? { status: apidError.status } : {}),
+        });
+      }
+      const classification = classifyDasApidNode(apidNodeData, parsedTarget.apid);
+      switch (classification.kind) {
+        case 'film_container': {
+          dgsNumber = classification.dgsNumber;
+          preloadedFilmNode = classification.filmNode;
+          filmApid = classification.filmNode.film_apid;
+          break;
+        }
+        case 'apid_container': {
+          const start = filmOptions.start ?? 1;
+          const childrenData = await fetchJson({
+            url: `${dasOrigin}/das/v2/${encodeURIComponent(parsedTarget.apid)}/children?pos=${start - 1}&count=${filmOptions.limit}`,
+            accept: dasAccept,
+            resourceLabel: parsedTarget.apid,
+          });
+          const discoveredDgs = extractDgsNumberFromDasChildren(childrenData);
+          const fetchedFrames = parseDasFilmChildrenResponse(childrenData, discoveredDgs, env, {
+            parentRestricted: classification.restricted,
+            filmApid: classification.filmApid,
+          });
+          assertDasFilmFramesAvailable({
+            dgsNumber: discoveredDgs,
+            filmApid: classification.filmApid,
+            totalImages: classification.totalImages,
+            start,
+            fetchedFrames,
+            childrenData,
+          });
+          return assembleFilmResult({
+            dgsNumber: discoveredDgs,
+            filmApid: classification.filmApid,
+            totalImages: classification.totalImages,
+            start,
+            limit: filmOptions.limit,
+            fetchedFrames,
+            filmRestricted: classification.restricted,
+            currentImageNumber: null,
+            currentImageArk: null,
+            prevImageArk: null,
+            nextImageArk: null,
+            waypointImageIndex: null,
+            waypointImageCount: null,
+            env,
+            transport,
+          });
+        }
+        case 'frame_with_dgs': {
+          dgsNumber = classification.dgsNumber;
+          currentImageNumber = classification.imageNumber;
+          currentImageArk = classification.currentImageArk;
+          break;
+        }
+        case 'needs_parent_lookup': {
+          currentImageArk = classification.currentImageArk;
+          const parentsData = await fetchJson({
+            url: `${dasOrigin}/das/v2/${encodeURIComponent(parsedTarget.apid)}/parents`,
+            accept: dasAccept,
+            resourceLabel: parsedTarget.apid,
+          });
+          const parentInfo = parseDasParentsResponse(parentsData);
+          if (!parentInfo) {
+            throw buildDasApidUnresolvableError(parsedTarget.apid);
+          }
+          dgsNumber = parentInfo.dgs_number;
+          filmApid = parentInfo.film_apid;
+          currentImageNumber = parentInfo.image_number;
+          break;
+        }
+        default: {
+          const _exhaustiveClassification: never = classification;
+          throw new Error(`Unhandled DAS APID classification: ${String(_exhaustiveClassification)}`);
+        }
+      }
+      break;
+    }
+    default: {
+      const _exhaustiveTarget: never = parsedTarget;
+      throw new Error(`Unhandled film target: ${String(_exhaustiveTarget)}`);
+    }
+  }
+
+  const encodedDgs = encodeURIComponent(`dgs:${dgsNumber}`);
+  const dgsLabel = `dgs:${dgsNumber}`;
+  let filmNode: DasFilmNodeInfo;
+  if (preloadedFilmNode) {
+    filmNode = preloadedFilmNode;
+  } else {
+    const nodeData = await fetchJson({
+      url: `${dasOrigin}/das/v2/${encodedDgs}`,
+      accept: dasAccept,
+      resourceLabel: dgsLabel,
+    });
+    assertDasFilmNodeAccessible(nodeData, dgsNumber);
+    filmNode = parseDasFilmNodeResponse(nodeData, dgsNumber);
+  }
+  const start = filmOptions.start ?? (currentImageNumber !== null ? Math.max(1, currentImageNumber - 1) : 1);
+  const fetchCount =
+    currentImageNumber !== null && filmOptions.start === undefined
+      ? Math.max(filmOptions.limit, 3)
+      : filmOptions.limit;
+  const childrenData = await fetchJson({
+    url: `${dasOrigin}/das/v2/${encodedDgs}/children?pos=${start - 1}&count=${fetchCount}`,
+    accept: dasAccept,
+    resourceLabel: dgsLabel,
+  });
+  const fetchedFrames = parseDasFilmChildrenResponse(childrenData, filmNode.dgs_number, env, {
+    parentRestricted: filmNode.restricted,
+  });
+  assertDasFilmFramesAvailable({
+    dgsNumber: filmNode.dgs_number,
+    filmApid: filmNode.film_apid ?? filmApid,
+    totalImages: filmNode.total_images,
+    start,
+    fetchedFrames,
+    childrenData,
+  });
+
+  return assembleFilmResult({
+    dgsNumber: filmNode.dgs_number,
+    filmApid: filmNode.film_apid ?? filmApid,
+    totalImages: filmNode.total_images,
+    start,
+    limit: filmOptions.limit,
+    fetchedFrames,
+    filmRestricted: filmNode.restricted,
+    currentImageNumber,
+    currentImageArk,
+    prevImageArk,
+    nextImageArk,
+    waypointImageIndex,
+    waypointImageCount,
+    env,
+    transport,
+  });
+}
+
 export function buildRecordImageDirectDownloadUrl(
   webOrigin: string,
   apid: string | null,

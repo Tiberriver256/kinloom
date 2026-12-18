@@ -115,6 +115,7 @@ import {
   resolveDownloadFrameIdentity,
   resolveDownloadTargetWithImage,
   resolveFamilySearchEnv,
+  resolveFamilySearchFilm,
   resolveFilmNoteOnlineAvailability,
   resolveRecordImageDownload,
   resolveSearchFilmFilters,
@@ -27516,6 +27517,137 @@ describe('Between-Wave Pass #47: film/DAS 3:1 frame ARK extraction, multi-hop do
       }),
     });
     await verifyTransport('browser', browserCmd, browserEnv);
+  });
+
+  it('resolveFamilySearchFilm propagates distinct origins, accept headers, resource labels, and transport tags', async () => {
+    const oauthRequests: Array<{ url: string; accept: string; resourceLabel: string }> = [];
+    const oauthResult = await resolveFamilySearchFilm({
+      parsedTarget: parseFilmTarget('ark:/61903/3:1:3Q9M-CS7G-59C1-2'),
+      filmOptions: { limit: 2 },
+      env: 'production',
+      transport: 'oauth',
+      imageMetaOrigin: 'https://api.familysearch.org',
+      dasOrigin: 'https://www.familysearch.org',
+      imageMetaAccept: 'application/x-gedcomx-v1+json',
+      dasAccept: 'application/json',
+      fetchJson: async (req) => {
+        oauthRequests.push(req);
+        if (req.url === 'https://api.familysearch.org/ark:/61903/3:1:3Q9M-CS7G-59C1-2') {
+          return {
+            links: {
+              'image-dist': {
+                href: 'https://www.familysearch.org/das/v2/TH-1000-00001-00001-02/dist.jpg',
+              },
+              next: {
+                href: 'https://www.familysearch.org/ark:/61903/3:1:3Q9M-CS7G-59C1-3',
+              },
+            },
+          };
+        }
+        if (req.url === 'https://www.familysearch.org/das/v2/TH-1000-00001-00001-02/parents') {
+          return {
+            parents: [
+              {
+                nameSpace: 'dgs',
+                parentApid: 'TH-1000-00001-00001-00',
+                childName: '007600777_00002',
+              },
+            ],
+          };
+        }
+        if (req.url === 'https://www.familysearch.org/das/v2/dgs%3A007600777') {
+          return {
+            apid: 'TH-1000-00001-00001-00',
+            name: '007600777',
+            childCount: 5,
+            permission: 'ThemisPrmAnyone',
+          };
+        }
+        if (req.url === 'https://www.familysearch.org/das/v2/dgs%3A007600777/children?pos=0&count=3') {
+          return {
+            children: [
+              { apid: 'TH-1000-00001-00001-01', name: '007600777_00001.jpg' },
+              { apid: 'TH-1000-00001-00001-02', name: '007600777_00002.jpg' },
+              { apid: 'TH-1000-00001-00001-03', name: '007600777_00003.jpg' },
+            ],
+          };
+        }
+        throw new Error(`Unexpected OAuth film request: ${req.url}`);
+      },
+    });
+
+    expect(oauthResult.transport).toBe('oauth');
+    expect(oauthResult.dgs_number).toBe('007600777');
+    expect(oauthResult.current_image_number).toBe(2);
+    expect(oauthResult.current_image_ark).toBe('ark:/61903/3:1:3Q9M-CS7G-59C1-2');
+    expect(oauthResult.next_image_ark).toBe('ark:/61903/3:1:3Q9M-CS7G-59C1-3');
+    expect(oauthRequests).toEqual([
+      {
+        url: 'https://api.familysearch.org/ark:/61903/3:1:3Q9M-CS7G-59C1-2',
+        accept: 'application/x-gedcomx-v1+json',
+        resourceLabel: 'ark:/61903/3:1:3Q9M-CS7G-59C1-2',
+      },
+      {
+        url: 'https://www.familysearch.org/das/v2/TH-1000-00001-00001-02/parents',
+        accept: 'application/json',
+        resourceLabel: 'ark:/61903/3:1:3Q9M-CS7G-59C1-2',
+      },
+      {
+        url: 'https://www.familysearch.org/das/v2/dgs%3A007600777',
+        accept: 'application/json',
+        resourceLabel: 'dgs:007600777',
+      },
+      {
+        url: 'https://www.familysearch.org/das/v2/dgs%3A007600777/children?pos=0&count=3',
+        accept: 'application/json',
+        resourceLabel: 'dgs:007600777',
+      },
+    ]);
+
+    const browserRequests: Array<{ url: string; accept: string; resourceLabel: string }> = [];
+    const browserResult = await resolveFamilySearchFilm({
+      parsedTarget: parseFilmTarget('TH-1000-00001-00002-01'),
+      filmOptions: { start: 2, limit: 1 },
+      env: 'production',
+      transport: 'browser',
+      imageMetaOrigin: 'https://www.familysearch.org',
+      dasOrigin: 'https://www.familysearch.org',
+      imageMetaAccept: 'application/x-gedcomx-v1+json',
+      dasAccept: 'application/json, text/plain, */*',
+      fetchJson: async (req) => {
+        browserRequests.push(req);
+        if (req.url === 'https://www.familysearch.org/das/v2/TH-1000-00001-00002-01') {
+          return {
+            apid: 'TH-1000-00001-00002-01',
+            name: 'RMS-GROUP-01',
+            childCount: 2,
+            permission: 'ThemisPrmAnyone',
+          };
+        }
+        if (req.url === 'https://www.familysearch.org/das/v2/TH-1000-00001-00002-01/children?pos=1&count=1') {
+          return {
+            children: [{ apid: 'TH-1000-00001-00002-02', name: '007600888_00002', order: 2 }],
+          };
+        }
+        throw new Error(`Unexpected browser film request: ${req.url}`);
+      },
+    });
+
+    expect(browserResult.transport).toBe('browser');
+    expect(browserResult.film_apid).toBe('TH-1000-00001-00002-01');
+    expect(browserResult.dgs_number).toBe('007600888');
+    expect(browserRequests).toEqual([
+      {
+        url: 'https://www.familysearch.org/das/v2/TH-1000-00001-00002-01',
+        accept: 'application/json, text/plain, */*',
+        resourceLabel: 'TH-1000-00001-00002-01',
+      },
+      {
+        url: 'https://www.familysearch.org/das/v2/TH-1000-00001-00002-01/children?pos=1&count=1',
+        accept: 'application/json, text/plain, */*',
+        resourceLabel: 'TH-1000-00001-00002-01',
+      },
+    ]);
   });
 
   it('emits an actionable hint on empty catalog --place searches and omits it when items exist, --place is absent, or --wiki is used', async () => {
