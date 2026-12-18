@@ -26,6 +26,7 @@ import type {
 import { computeSiteConfigHash, R2IncrementalPatchBundleCache } from '../r2BundleCache.js';
 import { D1AccessAndTalkStore } from './accessAndTalkStore.js';
 import { D1AtomicMutationStore } from './atomicMutationStore.js';
+import { pushUpdateRunStatements, type RevisionResultEntry } from './createRunStatements.js';
 import { D1EntityReadStore } from './entityReadStore.js';
 import {
   parseDbAgentTokenRow,
@@ -1140,5 +1141,80 @@ describe('D1AccessAndTalkStore and D1EntityReadStore edge and query behaviors', 
     await expect(brokenStore.getRevisionsByBatch(asBatchId('batch_legacy'))).rejects.toThrow(
       /disk I\/O error/
     );
+  });
+
+  it('pushUpdateRunStatements emits per-chunk UPDATE entities joined on last_insert_rowid() with no correlated subquery and no duplicated after_json binds', async () => {
+    const { db, recorded } = createStubD1Database({});
+    const sentinelMarker = 'UNIQUE_AFTER_JSON_SENTINEL_PAYLOAD_987654321';
+    const largePad = 'Z'.repeat(320_000);
+    const makeOp = (idx: number, summary: string): AtomicMutationOp => ({
+      entity_type: 'place',
+      entity_id: `plc_upd_${idx}`,
+      slug: `upd-slug-${idx}`,
+      action: 'update',
+      expected_parent_revision_id: asRevisionId(idx + 1),
+      summary,
+      has_primary_source: idx % 2 === 0,
+      before_json: { id: `plc_upd_${idx}`, name: `Before ${idx}` },
+      after_json: {
+        id: `plc_upd_${idx}`,
+        slug: `upd-slug-${idx}`,
+        name: `After ${idx} ${sentinelMarker}`,
+        notes: largePad,
+      },
+    });
+
+    for (const uniform of [true, false]) {
+      recorded.length = 0;
+      const ops: AtomicMutationOp[] = [
+        makeOp(0, 'fix: Uniform summary'),
+        makeOp(1, uniform ? 'fix: Uniform summary' : 'research: Different summary'),
+        makeOp(2, 'fix: Uniform summary'),
+      ];
+      const statements: D1PreparedStatement[] = [];
+      const revisionResultEntries: RevisionResultEntry[] = [];
+      pushUpdateRunStatements(db, {
+        ops,
+        batchId: asBatchId('batch_upd_check'),
+        author: { author_id: 'steward@example.org', author_name: 'Sidney Jones', author_type: 'agent' },
+        nowIso: NOW_ISO,
+        statements,
+        revisionResultEntries,
+        includeChangesetColumns: true,
+      });
+
+      // Execute batch to populate `recorded` with exact SQL and bindings
+      await db.batch(statements);
+
+      // Multi-chunk (> 900 KB): must produce >= 2 chunks, and every INSERT is immediately followed by its UPDATE
+      expect(revisionResultEntries.length).toBeGreaterThanOrEqual(2);
+      expect(recorded.length).toBe(revisionResultEntries.length * 2);
+
+      for (let i = 0; i < recorded.length; i += 2) {
+        const insertStmt = recorded[i]!;
+        const updateStmt = recorded[i + 1]!;
+        const entry = revisionResultEntries[i / 2]!;
+        expect(entry.stmtIndex).toBe(i);
+        expect(insertStmt.sql).toContain('INSERT INTO revisions');
+        expect(updateStmt.sql).toContain('UPDATE entities');
+
+        // Zero correlated subqueries on revisions
+        expect(updateStmt.sql).not.toMatch(/SELECT\s+r2\.revision_id/i);
+        expect(updateStmt.sql).not.toMatch(/ORDER\s+BY\s+.*revision_id\s+DESC\s+LIMIT\s+1/i);
+        expect(updateStmt.sql).toContain(
+          'r.revision_id BETWEEN last_insert_rowid() - ? AND last_insert_rowid()'
+        );
+        expect(updateStmt.sql).toContain('data_json = r.after_json');
+        expect(updateStmt.sql).toContain('current_revision_id = r.revision_id');
+        expect(updateStmt.sql).toContain('has_primary_source = r.has_primary_source');
+
+        // UPDATE entities binds must NOT duplicate after_json
+        expect(updateStmt.bindings).toHaveLength(3);
+        expect(updateStmt.bindings[0]).toBe(NOW_ISO);
+        expect(String(updateStmt.bindings[1])).not.toContain(sentinelMarker);
+        expect(String(updateStmt.bindings[1])).not.toContain(largePad);
+        expect(updateStmt.bindings[2]).toBe(entry.ops.length - 1);
+      }
+    }
   });
 });

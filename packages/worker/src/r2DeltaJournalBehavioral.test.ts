@@ -5,13 +5,13 @@ import {
   type RevisionRecord,
   toEntityPayload,
 } from '@kinloom/core';
-import { FixedClock, readStreamToBytes } from '@kinloom/server';
+import { BundleReadService, FixedClock, readStreamToBytes } from '@kinloom/server';
 import {
   createSyntheticHistoricalPerson,
   createSyntheticLivingPerson,
   createSyntheticSiteConfig,
 } from '@kinloom/server/testing';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   coalesceDeltaMutations,
   computeSiteConfigHash,
@@ -1591,5 +1591,172 @@ describe('R2IncrementalPatchBundleCache delta journal & coalescing behavioral su
     ]);
     const coldRev9 = await readChunksAndAssertParity(coldCache);
     expect(coldRev9.largeChunks.filter((c) => coldRev8LargeSet.has(c)).length).toBeGreaterThanOrEqual(4);
+  });
+
+  it('BundleReadService.getBundle skips R2 head() on warm memo hits and 304s, falls back on stale memo, preserves standalone getCached head(), and keeps cold reads parallel', async () => {
+    const { bucket, cloneColdView } = createMemoryR2Bucket();
+    const headSpy = vi.spyOn(bucket, 'head');
+    const getSpy = vi.spyOn(bucket, 'get');
+    const clock = new FixedClock(new Date('2026-12-08T15:00:00.000Z'));
+    const siteConfig = createSyntheticSiteConfig();
+
+    const p1 = createSyntheticHistoricalPerson({
+      id: 'per_warm_1',
+      slug: 'warm-person-1',
+      full_name: 'Warm Person One',
+    });
+    const makeSnap = (revId: ReturnType<typeof asRevisionId>, person: typeof p1): ArchiveRawSnapshot => ({
+      head_revision_id: revId,
+      entities: [
+        {
+          entity_type: 'person',
+          entity_id: person.id,
+          slug: person.slug,
+          data: toEntityPayload(person),
+          current_revision_id: revId,
+          has_primary_source: true,
+          deleted_at: null,
+          updated_at: clock.nowIso(),
+        },
+      ],
+      kinship: [],
+    });
+    const snapshot = makeSnap(asRevisionId(10), p1);
+
+    const cache = new R2IncrementalPatchBundleCache({
+      bucket,
+      siteConfig,
+      clock,
+      mode: 'private',
+    });
+    expect(cache.hasWarmMemo()).toBe(false);
+    const stored = await cache.rebuildAndStore(snapshot);
+    expect(cache.hasWarmMemo()).toBe(true);
+
+    let currentHeadRev = asRevisionId(10);
+    const mockRepo = {
+      getHeadRevisionId: vi.fn(async () => currentHeadRev),
+      loadActiveSnapshot: vi.fn(async () => ({ ...snapshot, head_revision_id: currentHeadRev })),
+    };
+    const readService = new BundleReadService({
+      repository: mockRepo as unknown as ConstructorParameters<typeof BundleReadService>[0]['repository'],
+      bundleCache: cache,
+      clock,
+      siteConfig,
+      mode: 'private',
+    });
+
+    // 1. Warm hit when memo.revision >= headRev: ZERO R2 head() and ZERO R2 get() calls
+    headSpy.mockClear();
+    getSpy.mockClear();
+    const warmHit = await readService.getBundle({ ifNoneMatch: null });
+    expect(warmHit.status).toBe('hit');
+    if (warmHit.status === 'hit') {
+      expect(warmHit.object.revision_id).toBe(10);
+      expect(warmHit.object.etag).toBe(stored.etag);
+      const text = new TextDecoder().decode(
+        typeof warmHit.object.body === 'string'
+          ? new TextEncoder().encode(warmHit.object.body)
+          : await readStreamToBytes(warmHit.object.body)
+      );
+      const parsed = JSON.parse(text) as ArchiveBundle;
+      expect(parsed.meta.build_mode).toBe('private');
+      expect(parsed.people[0]?.id).toBe(p1.id);
+    }
+    expect(headSpy).not.toHaveBeenCalled();
+    expect(getSpy).not.toHaveBeenCalled();
+
+    // 2. Warm 304 not_modified when ifNoneMatch matches memo.etag: ZERO R2 head() calls
+    headSpy.mockClear();
+    getSpy.mockClear();
+    const warm304 = await readService.getBundle({ ifNoneMatch: stored.etag });
+    expect(warm304).toEqual({ status: 'not_modified', etag: stored.etag });
+    expect(headSpy).not.toHaveBeenCalled();
+    expect(getSpy).not.toHaveBeenCalled();
+
+    // 3. Standalone getCached(ifNoneMatch) still verifies metadata via bucket.head(key)
+    headSpy.mockClear();
+    const standalone = await cache.getCached(stored.etag);
+    expect(standalone).toEqual({ status: 'not_modified', etag: stored.etag });
+    expect(headSpy).toHaveBeenCalledTimes(1);
+
+    // 4. Stale warm memo (another isolate wrote rev 11 to R2 & D1): falls back to R2 getCached
+    const peerCache = new R2IncrementalPatchBundleCache({
+      bucket: cloneColdView(),
+      siteConfig,
+      clock,
+      mode: 'private',
+    });
+    const p1Updated = { ...p1, given_name: 'Updated Peer' };
+    const peerStored = await peerCache.rebuildAndStore(makeSnap(asRevisionId(11), p1Updated));
+    currentHeadRev = asRevisionId(11);
+    headSpy.mockClear();
+    getSpy.mockClear();
+    const afterStale = await readService.getBundle({ ifNoneMatch: null });
+    expect(afterStale.status).toBe('hit');
+    if (afterStale.status === 'hit') {
+      expect(afterStale.object.revision_id).toBe(11);
+      expect(afterStale.object.etag).toBe(peerStored.etag);
+      if (typeof afterStale.object.body !== 'string') {
+        await afterStale.object.body.cancel();
+      }
+    }
+    expect(headSpy).toHaveBeenCalledTimes(1);
+    expect(getSpy).toHaveBeenCalledTimes(1);
+
+    // 5. Cold isolate (hasWarmMemo() === false) executes D1 headRev and R2 getCached in parallel
+    const coldBucket = cloneColdView();
+    const coldCache = new R2IncrementalPatchBundleCache({
+      bucket: coldBucket,
+      siteConfig,
+      clock,
+      mode: 'private',
+    });
+    expect(coldCache.hasWarmMemo()).toBe(false);
+
+    let resolveD1!: (rev: ReturnType<typeof asRevisionId>) => void;
+    let r2StartedBeforeD1Resolved = false;
+    const origColdGet = coldBucket.get.bind(coldBucket);
+    vi.spyOn(coldBucket, 'get').mockImplementation(async (key) => {
+      r2StartedBeforeD1Resolved = true;
+      resolveD1(asRevisionId(11));
+      return origColdGet(key);
+    });
+    const coldRepo = {
+      getHeadRevisionId: vi.fn(
+        () =>
+          new Promise<ReturnType<typeof asRevisionId>>((resolve) => {
+            resolveD1 = resolve;
+          })
+      ),
+      loadActiveSnapshot: vi.fn(async () => snapshot),
+    };
+    const coldReadService = new BundleReadService({
+      repository: coldRepo as unknown as ConstructorParameters<typeof BundleReadService>[0]['repository'],
+      bundleCache: coldCache,
+      clock,
+      siteConfig,
+      mode: 'private',
+    });
+
+    const coldRes = await coldReadService.getBundle({ ifNoneMatch: null });
+    expect(r2StartedBeforeD1Resolved).toBe(true);
+    expect(coldRes.status).toBe('hit');
+    if (coldRes.status === 'hit' && typeof coldRes.object.body !== 'string') {
+      await coldRes.object.body.cancel();
+    }
+
+    // 6. Rollback/ahead protection: memo.revision > expectedRevisionId must miss (no stale ahead hit)
+    expect(cache.getCachedFromMemo(null, asRevisionId(9))).toEqual({ status: 'miss' });
+
+    // 7. Cross-mode isolation: warm 'private' memo must never satisfy a 'public' cache on the same bucket
+    const publicCacheSameBucket = new R2IncrementalPatchBundleCache({
+      bucket,
+      siteConfig,
+      clock,
+      mode: 'public',
+    });
+    expect(publicCacheSameBucket.hasWarmMemo()).toBe(false);
+    expect(publicCacheSameBucket.getCachedFromMemo(null, asRevisionId(11))).toEqual({ status: 'miss' });
   });
 });

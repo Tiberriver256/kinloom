@@ -28,7 +28,7 @@ import {
   evaluateMediaUrlReferenceRows,
   extractMediaUrlReferenceRows,
 } from './mediaUrlReferences.js';
-import { getD1SchemaCapability } from './schemaCapabilities.js';
+import { D1_SCHEMA_CAPABILITY_NEGATIVE_TTL_MS, getD1SchemaCapability } from './schemaCapabilities.js';
 
 const THIS_DIR = dirname(fileURLToPath(import.meta.url));
 const INITIAL_MIGRATION_SQL = readFileSync(resolve(THIS_DIR, '../../../migrations/0001_initial.sql'), 'utf8');
@@ -1292,10 +1292,19 @@ describe('D1EntityReadStore.isMediaUrlLinkedToLivingPerson', () => {
       });
       expect(seedCommit.kind).toBe('committed');
 
-      // Pre-0015 read on the SAME db handle must NOT permanently cache `false`
+      // Pre-0015 commit caches `mediaUrlReferencesTable` as `false` for the 30s TTL while
+      // leaving `mediaUrlReferences` unset so in-place migration 0015 + backfill recover cleanly.
+      const preMigrationCheckMs = Date.now();
       expect(await repo.isMediaUrlLinkedToLiving!('/media/bf-living.png')).toBe(true);
-      expect(getD1SchemaCapability(db, 'mediaUrlReferences')).toBeUndefined();
-      expect(getD1SchemaCapability(db, 'mediaUrlReferencesTable')).toBeUndefined();
+      expect(getD1SchemaCapability(db, 'mediaUrlReferences', preMigrationCheckMs)).toBeUndefined();
+      expect(getD1SchemaCapability(db, 'mediaUrlReferencesTable', preMigrationCheckMs)).toBe(false);
+      expect(
+        getD1SchemaCapability(
+          db,
+          'mediaUrlReferencesTable',
+          preMigrationCheckMs + D1_SCHEMA_CAPABILITY_NEGATIVE_TTL_MS
+        )
+      ).toBeUndefined();
 
       // Step 2: Apply 0015 migration on the SAME db handle (backfill not yet run)
       await applySqlScript(db, MEDIA_URL_REFERENCES_MIGRATION_SQL);
@@ -1336,6 +1345,8 @@ describe('D1EntityReadStore.isMediaUrlLinkedToLivingPerson', () => {
       expect(latest.complete).toBe(true);
       expect(iterations).toBeGreaterThan(2);
       expect(getD1SchemaCapability(db, 'mediaUrlReferences')).toBe(true);
+      expect(getD1SchemaCapability(db, 'mediaUrlReferencesTable')).toBe(true);
+      expect(getD1SchemaCapability(db, 'mediaUrlReferencesMetaSeeded')).toBe(true);
 
       // Step 4: Re-running backfill is strictly idempotent
       const rerun = await backfillMediaUrlReferences(db, { nowIso: clock.nowIso() });
@@ -1356,6 +1367,148 @@ describe('D1EntityReadStore.isMediaUrlLinkedToLivingPerson', () => {
       expect(await repo.isMediaUrlLinkedToLivingPerson!('/media/bf-malformed.png', livingIds)).toBe(true);
       expect(await repo.isMediaUrlLinkedToLivingPerson!('/media/bf-deceased.png', livingIds)).toBe(false);
       expect(preparedQueries.filter((sql) => /\bFROM\s+revisions\b/i.test(sql))).toEqual([]);
+    } finally {
+      await mf.dispose();
+    }
+  });
+
+  it('sets mediaUrlReferencesMetaSeeded after the first tracked commit to stop repeated init-meta statements while keeping mediaUrlReferences unset until backfill completes', async () => {
+    const mf = createMiniflareWorker({
+      d1Databases: { DB: 'kinloom-meta-seeded-gate' },
+    });
+    try {
+      const rawDb = (await mf.getD1Database('DB')) as unknown as D1Database;
+      await applySqlScript(rawDb, INITIAL_MIGRATION_SQL);
+      await applySqlScript(rawDb, STEWARD_REVIEWS_MIGRATION_SQL);
+      await applySqlScript(rawDb, REVISION_BATCHES_MIGRATION_SQL);
+
+      // Pre-populate an existing person BEFORE applying migration 0015 so backfill_complete = 0.
+      const preExisting = createSyntheticHistoricalPerson({
+        id: 'per_meta_pre',
+        slug: 'pre-existing',
+        full_name: 'Pre Existing',
+      });
+      await rawDb
+        .prepare(
+          `INSERT INTO entities (entity_type, entity_id, slug, data_json, current_revision_id, has_primary_source, updated_at)
+           VALUES ('person', ?, ?, ?, 1, 1, '2026-11-27T11:00:00.000Z')`
+        )
+        .bind(preExisting.id, preExisting.slug, JSON.stringify(preExisting))
+        .run();
+
+      await applySqlScript(rawDb, MEDIA_URL_REFERENCES_MIGRATION_SQL);
+
+      const batchSqls: string[] = [];
+      const stmtSqlMap = new WeakMap<object, string>();
+      const rawStmtMap = new WeakMap<object, ReturnType<D1Database['prepare']>>();
+      const trackedWrapStmt = (
+        stmt: ReturnType<D1Database['prepare']>,
+        sql: string
+      ): ReturnType<D1Database['prepare']> => {
+        const wrapped: ReturnType<D1Database['prepare']> = {
+          bind(...values: unknown[]) {
+            return trackedWrapStmt(stmt.bind(...values), sql);
+          },
+          first: (col?: string) => (col !== undefined ? stmt.first(col) : stmt.first()),
+          all: () => stmt.all(),
+          run: () => stmt.run(),
+        };
+        stmtSqlMap.set(wrapped, sql);
+        rawStmtMap.set(wrapped, stmt);
+        return wrapped;
+      };
+      const db: D1Database = {
+        prepare(sql: string) {
+          return trackedWrapStmt(rawDb.prepare(sql), sql);
+        },
+        batch<T = unknown>(stmts: Parameters<D1Database['batch']>[0]) {
+          for (const stmt of stmts) {
+            const sql = stmtSqlMap.get(stmt as object);
+            if (sql) {
+              batchSqls.push(sql);
+            }
+          }
+          return rawDb.batch<T>(stmts.map((s) => rawStmtMap.get(s as object) ?? s));
+        },
+        exec: (sql: string) => rawDb.exec(sql),
+      };
+
+      const clock = new FixedClock(new Date('2026-11-27T12:00:00.000Z'));
+      const repo = createD1ArchiveRepository(db, {
+        privacyConfig: TEST_SITE_CONFIG.privacy,
+        clock,
+      });
+
+      const p1 = createSyntheticHistoricalPerson({
+        id: 'per_meta_1',
+        slug: 'meta-one',
+        full_name: 'Meta One',
+      });
+      const p2 = createSyntheticHistoricalPerson({
+        id: 'per_meta_2',
+        slug: 'meta-two',
+        full_name: 'Meta Two',
+      });
+
+      // First tracked commit emits MEDIA_URL_REFERENCES_INIT_META_SQL once
+      const commit1 = await repo.commitAtomicMutations({
+        batch_id: null,
+        author: { author_id: 'steward@example.org', author_name: 'Sidney Jones', author_type: 'human' },
+        nowIso: clock.nowIso(),
+        operations: [
+          {
+            entity_type: 'person',
+            entity_id: p1.id,
+            slug: p1.slug,
+            action: 'create',
+            expected_parent_revision_id: null,
+            summary: 'Create first tracked person',
+            has_primary_source: true,
+            before_json: null,
+            after_json: toEntityPayload(p1),
+          },
+        ],
+      });
+      expect(commit1.kind).toBe('committed');
+      expect(
+        batchSqls.filter((sql) => sql.includes('INSERT OR IGNORE INTO media_url_references_meta'))
+      ).toHaveLength(1);
+      expect(getD1SchemaCapability(db, 'mediaUrlReferencesMetaSeeded')).toBe(true);
+      expect(getD1SchemaCapability(db, 'mediaUrlReferencesTable')).toBe(true);
+      // Fail-closed invariant: mediaUrlReferences must remain unset until backfill completes
+      expect(getD1SchemaCapability(db, 'mediaUrlReferences')).toBeUndefined();
+
+      // Second tracked commit skips MEDIA_URL_REFERENCES_INIT_META_SQL
+      batchSqls.length = 0;
+      const commit2 = await repo.commitAtomicMutations({
+        batch_id: null,
+        author: { author_id: 'steward@example.org', author_name: 'Sidney Jones', author_type: 'human' },
+        nowIso: clock.nowIso(),
+        operations: [
+          {
+            entity_type: 'person',
+            entity_id: p2.id,
+            slug: p2.slug,
+            action: 'create',
+            expected_parent_revision_id: null,
+            summary: 'Create second tracked person',
+            has_primary_source: true,
+            before_json: null,
+            after_json: toEntityPayload(p2),
+          },
+        ],
+      });
+      expect(commit2.kind).toBe('committed');
+      expect(
+        batchSqls.filter((sql) => sql.includes('INSERT OR IGNORE INTO media_url_references_meta'))
+      ).toHaveLength(0);
+      expect(getD1SchemaCapability(db, 'mediaUrlReferences')).toBeUndefined();
+
+      // Completing backfill promotes mediaUrlReferences to true
+      const bf = await backfillMediaUrlReferences(db, { nowIso: clock.nowIso() });
+      expect(bf.complete).toBe(true);
+      expect(getD1SchemaCapability(db, 'mediaUrlReferences')).toBe(true);
+      expect(getD1SchemaCapability(db, 'mediaUrlReferencesMetaSeeded')).toBe(true);
     } finally {
       await mf.dispose();
     }

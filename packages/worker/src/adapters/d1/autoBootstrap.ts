@@ -659,6 +659,7 @@ export async function ensureMediaUrlReferencesSchema(db: D1Database): Promise<bo
     }
     await db.prepare(MEDIA_URL_REFERENCES_INIT_META_SQL).bind(new Date().toISOString()).run();
     setD1SchemaCapability(db, 'mediaUrlReferencesTable', true);
+    setD1SchemaCapability(db, 'mediaUrlReferencesMetaSeeded', true);
     const metaRow = await db.prepare(MEDIA_URL_REFERENCES_META_SQL).first<unknown>();
     const meta = parseMediaUrlReferenceMetaRow(metaRow);
     if (meta?.backfillComplete) {

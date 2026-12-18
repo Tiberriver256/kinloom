@@ -113,6 +113,7 @@ export class D1AtomicMutationStore implements AtomicMutationStore {
     if (
       includeMediaUrlReferences &&
       hasTrackedMediaEntityOp &&
+      getD1SchemaCapability(this.db, 'mediaUrlReferencesMetaSeeded') !== true &&
       getD1SchemaCapability(this.db, 'mediaUrlReferences') !== true
     ) {
       statements.push(prepareD1Statement(this.db, MEDIA_URL_REFERENCES_INIT_META_SQL).bind(params.nowIso));
@@ -340,6 +341,7 @@ export class D1AtomicMutationStore implements AtomicMutationStore {
       }
       if (includeMediaUrlReferences && hasTrackedMediaEntityOp) {
         setD1SchemaCapability(this.db, 'mediaUrlReferencesTable', true);
+        setD1SchemaCapability(this.db, 'mediaUrlReferencesMetaSeeded', true);
       }
       const headRevisionId = asRevisionId(lastRevision.revision_id);
       this.readStore.notifyCommittedMutations?.(ops, headRevisionId);
@@ -354,7 +356,9 @@ export class D1AtomicMutationStore implements AtomicMutationStore {
         return this.executeCommitBatch(params, false, includeMediaUrlReferences);
       }
       if (includeMediaUrlReferences && isMissingMediaUrlReferencesSchemaError(error)) {
-        // Do not permanently cache `false` so applying migration 0015 later takes effect on this isolate.
+        // Cache negative observation with the bounded 30s TTL so pre-0015 databases avoid repeated
+        // batch retries while still detecting in-place migration 0015 without an isolate restart.
+        setD1SchemaCapability(this.db, 'mediaUrlReferencesTable', false);
         return this.executeCommitBatch(params, includeChangesetColumns, false);
       }
       if (isDuplicateRevisionBatchError(error)) {

@@ -129,10 +129,26 @@ export class BundleReadService {
     telemetry?: BundleReadTelemetry | undefined;
   }): Promise<GetBundleResult> {
     const { telemetry } = params;
-    const [headRev, cached] = await Promise.all([
-      timeServiceSpan(telemetry, 'd1', () => this.repository.getHeadRevisionId()),
-      timeServiceSpan(telemetry, 'r2', () => this.bundleCache.getCached(params.ifNoneMatch)),
-    ]);
+    let headRev: RevisionId;
+    let cached:
+      | { status: 'not_modified'; etag: string }
+      | { status: 'hit'; object: CachedBundleObject }
+      | { status: 'miss' };
+
+    if (this.bundleCache.hasWarmMemo?.() && this.bundleCache.getCachedFromMemo) {
+      headRev = await timeServiceSpan(telemetry, 'd1', () => this.repository.getHeadRevisionId());
+      const memoResult = this.bundleCache.getCachedFromMemo(params.ifNoneMatch, headRev);
+      if (memoResult.status !== 'miss') {
+        cached = memoResult;
+      } else {
+        cached = await timeServiceSpan(telemetry, 'r2', () => this.bundleCache.getCached(params.ifNoneMatch));
+      }
+    } else {
+      [headRev, cached] = await Promise.all([
+        timeServiceSpan(telemetry, 'd1', () => this.repository.getHeadRevisionId()),
+        timeServiceSpan(telemetry, 'r2', () => this.bundleCache.getCached(params.ifNoneMatch)),
+      ]);
+    }
 
     if (cached.status === 'not_modified') {
       const cachedRev = parseRevisionFromEtag(cached.etag);

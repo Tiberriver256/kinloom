@@ -28,6 +28,8 @@ export interface D1SchemaCapabilities {
   mediaUrlReferences?: boolean | undefined;
   /** Migration 0015_media_url_references.sql (`media_url_references` table exists for atomic write-side inserts). */
   mediaUrlReferencesTable?: boolean | undefined;
+  /** Migration 0015_media_url_references.sql (`media_url_references_meta` watermark row has been seeded). */
+  mediaUrlReferencesMetaSeeded?: boolean | undefined;
 }
 
 export type D1SchemaCapabilityKey = keyof D1SchemaCapabilities;

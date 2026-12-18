@@ -77,6 +77,7 @@ const RevisionRecordArraySchema = RevisionRecordSchema.array();
 // Last bundle this isolate wrote or replayed, per bucket and key.
 // - On reads (`getCached`), trusted only when R2 `head()` confirms the same revision, etag, and generated_at.
 // - On writes (`tryApplyMutationsFromMemo`), verified atomically by R2 conditional `put({ onlyIf: { etagMatches } })`.
+const MAX_MEMOS_PER_BUCKET = 8;
 const storedBundleMemos = new WeakMap<R2Bucket, Map<string, StoredBundleMemo>>();
 
 interface SerializedElementEntry {
@@ -785,7 +786,45 @@ export class R2IncrementalPatchBundleCache implements BundleCache {
       memos = new Map();
       storedBundleMemos.set(this.bucket, memos);
     }
+    if (!memos.has(this.memoKey) && memos.size >= MAX_MEMOS_PER_BUCKET) {
+      const oldestKey = memos.keys().next().value;
+      if (oldestKey !== undefined) {
+        memos.delete(oldestKey);
+      }
+    }
     memos.set(this.memoKey, memo);
+  }
+
+  hasWarmMemo(): boolean {
+    return storedBundleMemos.get(this.bucket)?.has(this.memoKey) === true;
+  }
+
+  getCachedFromMemo(
+    ifNoneMatch: string | null,
+    expectedRevisionId: RevisionId
+  ):
+    | { status: 'not_modified'; etag: string }
+    | { status: 'hit'; object: CachedBundleObject }
+    | { status: 'miss' } {
+    const memo = storedBundleMemos.get(this.bucket)?.get(this.memoKey);
+    if (!memo || memo.revision !== expectedRevisionId) {
+      return { status: 'miss' };
+    }
+    if (ifNoneMatch && matchesIfNoneMatch(ifNoneMatch, memo.etag)) {
+      return { status: 'not_modified', etag: memo.etag };
+    }
+    const encoded = ensureMemoEncoded(memo);
+    return {
+      status: 'hit',
+      object: {
+        etag: memo.etag,
+        revision_id: memo.revision,
+        body: createBytesStream(encoded.chunks),
+        byteLength: encoded.byteLength,
+        generated_at: memo.generatedAt,
+        parsedBundle: memo.bundle,
+      },
+    };
   }
 
   async getCached(
@@ -799,6 +838,7 @@ export class R2IncrementalPatchBundleCache implements BundleCache {
     if (ifNoneMatch || memo) {
       const headObj = await this.bucket.head(this.key);
       if (!headObj) {
+        storedBundleMemos.get(this.bucket)?.delete(this.memoKey);
         return { status: 'miss' };
       }
       const headRev = parseRevisionMetadata(headObj.customMetadata?.['revision']);
