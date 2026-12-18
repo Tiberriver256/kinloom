@@ -377,4 +377,43 @@ describe('openFinanceModel URL allowlist and money parsing', () => {
       expect(() => parseUiOpenFinanceAdminConfig(bad)).toThrow();
     }
   });
+
+  it('preserves optional receipt_url and incurred_date fields across UI normalization, summary building, and parsing', () => {
+    const cfg = normalizeUiOpenFinanceConfig({
+      cost_items: [
+        {
+          id: 'domain',
+          label: 'Domain Renewal',
+          category: 'domain',
+          cadence: 'annual',
+          amount_cents: 1200,
+          vendor: 'Cloudflare',
+          receipt_url: 'https://receipts.archive.example/2026-domain.pdf',
+          incurred_date: '2026-01-15',
+        },
+      ],
+    });
+    expect(cfg.cost_items[0]?.receipt_url).toBe('https://receipts.archive.example/2026-domain.pdf');
+    expect(cfg.cost_items[0]?.incurred_date).toBe('2026-01-15');
+
+    const summary = buildUiOpenFinanceSummaryFromConfig(cfg, '2026-12-01T00:00:00.000Z');
+    expect(summary.cost_items[0]?.receipt_url).toBe('https://receipts.archive.example/2026-domain.pdf');
+    expect(summary.cost_items[0]?.incurred_date).toBe('2026-01-15');
+
+    const parsedSummary = parseUiOpenFinanceSummary(summary);
+    expect(parsedSummary.cost_items[0]?.receipt_url).toBe('https://receipts.archive.example/2026-domain.pdf');
+    expect(parsedSummary.cost_items[0]?.incurred_date).toBe('2026-01-15');
+
+    const parsedAdmin = parseUiOpenFinanceAdminConfig({
+      config: cfg,
+      summary,
+      updated_at: '2026-12-01T00:00:00.000Z',
+      updated_by: 'steward@archive.example',
+      persistence_available: true,
+    });
+    expect(parsedAdmin.config.cost_items[0]?.receipt_url).toBe(
+      'https://receipts.archive.example/2026-domain.pdf'
+    );
+    expect(parsedAdmin.config.cost_items[0]?.incurred_date).toBe('2026-01-15');
+  });
 });
