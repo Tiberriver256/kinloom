@@ -17,8 +17,8 @@ export interface EditorFieldRefs {
   readonly slugInputRef: React.RefObject<HTMLInputElement | null>;
   readonly prepInputRef: React.RefObject<HTMLInputElement | null>;
   readonly cookInputRef: React.RefObject<HTMLInputElement | null>;
-  readonly ingredientItemRefs: React.MutableRefObject<Map<string, HTMLInputElement | null>>;
-  readonly stepTextareaRefs: React.MutableRefObject<Map<string, HTMLTextAreaElement | null>>;
+  readonly ingredientItemRefs: React.RefObject<Map<string, HTMLInputElement | null>>;
+  readonly stepTextareaRefs: React.RefObject<Map<string, HTMLTextAreaElement | null>>;
 }
 
 export function buildEditorLightboxItems(
