@@ -562,9 +562,10 @@ export const LightboxStage: React.FC<{
   readonly rulerPct: number;
   readonly isPanning: boolean;
   readonly onWheelZoom: (direction: 'in' | 'out') => void;
-  readonly onPointerDown: (event: React.PointerEvent<HTMLDivElement>) => void;
-  readonly onPointerMove: (event: React.PointerEvent<HTMLDivElement>) => void;
-  readonly onPointerEnd: (event: React.PointerEvent<HTMLDivElement>) => void;
+  readonly onPointerDown?: ((event: React.PointerEvent<HTMLDivElement>) => void) | undefined;
+  readonly onPointerMove?: ((event: React.PointerEvent<HTMLDivElement>) => void) | undefined;
+  readonly onPointerEnd?: ((event: React.PointerEvent<HTMLDivElement>) => void) | undefined;
+  readonly stageOverlay?: React.ReactNode | undefined;
   readonly onRulerDragPct: (nextPct: number, announce?: boolean) => void;
   readonly onPrev: () => void;
   readonly onNext: () => void;
@@ -586,6 +587,7 @@ export const LightboxStage: React.FC<{
   onPointerDown,
   onPointerMove,
   onPointerEnd,
+  stageOverlay,
   onRulerDragPct,
   onPrev,
   onNext,
@@ -621,6 +623,37 @@ export const LightboxStage: React.FC<{
 
       {activeItem.renderStage ? (
         <div className={cx(styles, 'archival-lightbox-custom-stage')}>{activeItem.renderStage()}</div>
+      ) : stageOverlay ? (
+        <div
+          style={{
+            position: 'relative',
+            display: 'inline-flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            maxInlineSize: '100%',
+            maxBlockSize: '100%',
+            transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom}) rotate(${rotation}deg)`,
+          }}
+        >
+          <ArchivalImage
+            src={activeItem.url}
+            alt={imageAlt}
+            loading="eager"
+            allowOverflow
+            draggable={false}
+            fallbackCaption={headerTitle}
+            className={cx(
+              styles,
+              isPanning
+                ? 'archival-lightbox-image archival-lightbox-image-panning'
+                : 'archival-lightbox-image'
+            )}
+            style={{
+              filter: filterCss,
+            }}
+          />
+          {stageOverlay}
+        </div>
       ) : (
         <ArchivalImage
           src={activeItem.url}

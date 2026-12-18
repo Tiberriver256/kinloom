@@ -54,6 +54,7 @@ export const RESERVED_UI_ROUTE_PATHS: readonly string[] = [
   '/kinship',
   '/evidence',
   '/changes',
+  '/research',
   '/admin',
   '/ai-assistants',
 ];

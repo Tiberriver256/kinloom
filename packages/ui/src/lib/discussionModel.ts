@@ -1,0 +1,464 @@
+import type {
+  CompleteResearchRequestInput,
+  CreateDiscussionReplyInput,
+  CreateDiscussionThreadInput,
+  DiscussionAuthorRole,
+  DiscussionComment,
+  DiscussionEntityType,
+  DiscussionThread,
+  DiscussionThreadStatus,
+  EntityType,
+  ResearchQueueItem,
+  TextQuoteAnchorResolution,
+} from '@kinloom/core';
+
+export interface DiscussionEntityListResponse {
+  readonly entity_type: DiscussionEntityType;
+  readonly entity_id: string;
+  readonly current_revision_id: number;
+  readonly threads: readonly DiscussionThread[];
+}
+
+export interface CreateDiscussionThreadResponse {
+  readonly thread: DiscussionThread;
+}
+
+export interface AddDiscussionReplyResponse {
+  readonly comment: DiscussionComment;
+}
+
+export interface DeleteDiscussionCommentResponse {
+  readonly deleted: true;
+  readonly thread_deleted: boolean;
+}
+
+export interface RevisionSnapshotResponse {
+  readonly revision_id: number;
+  readonly entity_type: EntityType;
+  readonly entity_id: string;
+  readonly created_at: string;
+  readonly summary: string;
+  readonly data: Readonly<Record<string, unknown>>;
+}
+
+export interface ResearchQueueCounts {
+  readonly all: number;
+  readonly open: number;
+  readonly in_progress: number;
+  readonly answered: number;
+}
+
+export interface ResearchQueueListResponse {
+  readonly items: readonly ResearchQueueItem[];
+  readonly counts: ResearchQueueCounts;
+}
+
+export interface ClaimResearchRequestResponse {
+  readonly thread: DiscussionThread;
+}
+
+export interface CompleteResearchRequestResponse {
+  readonly thread: DiscussionThread;
+  readonly email_sent: boolean;
+  readonly email_skipped_reason?: string | undefined;
+}
+
+export interface DiscussionPreferencesResponse {
+  readonly research_email_opt_out: boolean;
+}
+
+export interface DiscussionRequestOptions {
+  readonly signal?: AbortSignal | undefined;
+}
+
+/**
+ * Transport-agnostic port for Kinloom Discussion Mode, Revision Snapshots,
+ * and Researcher Queue operations. Implemented by HTTP and static-unavailable adapters.
+ */
+export interface DiscussionsClient {
+  readonly isAvailable: boolean;
+  listDiscussions(
+    entityType: DiscussionEntityType,
+    entityId: string,
+    options?: DiscussionRequestOptions
+  ): Promise<DiscussionEntityListResponse | null>;
+  createThread(
+    entityType: DiscussionEntityType,
+    entityId: string,
+    input: CreateDiscussionThreadInput,
+    options?: DiscussionRequestOptions
+  ): Promise<CreateDiscussionThreadResponse>;
+  addReply(
+    threadId: string,
+    input: CreateDiscussionReplyInput,
+    options?: DiscussionRequestOptions
+  ): Promise<AddDiscussionReplyResponse>;
+  deleteComment(
+    commentId: string,
+    options?: DiscussionRequestOptions
+  ): Promise<DeleteDiscussionCommentResponse>;
+  getRevisionSnapshot(
+    revisionId: number,
+    options?: DiscussionRequestOptions
+  ): Promise<RevisionSnapshotResponse>;
+  listResearchRequests(
+    status?: DiscussionThreadStatus,
+    options?: DiscussionRequestOptions
+  ): Promise<ResearchQueueListResponse | null>;
+  claimResearchRequest(
+    threadId: string,
+    options?: DiscussionRequestOptions
+  ): Promise<ClaimResearchRequestResponse>;
+  completeResearchRequest(
+    threadId: string,
+    input: CompleteResearchRequestInput,
+    options?: DiscussionRequestOptions
+  ): Promise<CompleteResearchRequestResponse>;
+  getPreferences(options?: DiscussionRequestOptions): Promise<DiscussionPreferencesResponse | null>;
+  setPreferences(
+    input: { readonly research_email_opt_out: boolean },
+    options?: DiscussionRequestOptions
+  ): Promise<DiscussionPreferencesResponse>;
+}
+
+export interface DiscussionUrlState {
+  readonly isDiscussionMode: boolean;
+  readonly threadId: string | null;
+}
+
+export function parseDiscussionUrlParams(search: string): DiscussionUrlState {
+  const params = new URLSearchParams(search);
+  const rawThread = params.get('thread')?.trim() ?? '';
+  const threadId = rawThread.length > 0 ? rawThread : null;
+  const rawMode = params.get('discussion')?.trim().toLowerCase() ?? '';
+  const modeOn = rawMode === '1' || rawMode === 'true' || rawMode === 'on' || threadId !== null;
+  return {
+    isDiscussionMode: modeOn,
+    threadId,
+  };
+}
+
+export function buildDiscussionUrlSearch(
+  currentSearch: string,
+  next: { readonly isDiscussionMode: boolean; readonly threadId?: string | null | undefined }
+): string {
+  const params = new URLSearchParams(currentSearch);
+  if (next.isDiscussionMode) {
+    params.set('discussion', '1');
+    if (next.threadId) {
+      params.set('thread', next.threadId);
+    } else if (next.threadId === null) {
+      params.delete('thread');
+    }
+  } else {
+    params.delete('discussion');
+    params.delete('thread');
+  }
+  const serialized = params.toString();
+  return serialized ? `?${serialized}` : '';
+}
+
+export interface DiscussionPermissions {
+  readonly isAvailable: boolean;
+  readonly canView: boolean;
+  readonly canContribute: boolean;
+  readonly canManageResearch: boolean;
+  readonly isGuestPass: boolean;
+  readonly isAdmin: boolean;
+  readonly currentUserName: string | null;
+}
+
+export interface DiscussionSessionLike {
+  readonly authenticated: boolean;
+  readonly principal_kind: 'anonymous' | 'invite_viewer' | 'user';
+  readonly role?: 'admin' | 'editor' | 'viewer' | undefined;
+  readonly displayName?: string | undefined;
+  readonly email?: string | undefined;
+}
+
+export function resolveDiscussionPermissions(
+  session: DiscussionSessionLike | null | undefined,
+  isAvailable: boolean
+): DiscussionPermissions {
+  if (!isAvailable) {
+    return {
+      isAvailable: false,
+      canView: false,
+      canContribute: false,
+      canManageResearch: false,
+      isGuestPass: false,
+      isAdmin: false,
+      currentUserName: null,
+    };
+  }
+  const isSignedInUser = Boolean(session?.authenticated && session.principal_kind === 'user');
+  const isGuestPass = Boolean(session && session.principal_kind === 'invite_viewer');
+  const role = session?.role;
+  const isAdmin = isSignedInUser && role === 'admin';
+  const canManageResearch = isSignedInUser && (role === 'editor' || role === 'admin');
+  return {
+    isAvailable: true,
+    canView: true,
+    canContribute: isSignedInUser,
+    canManageResearch,
+    isGuestPass,
+    isAdmin,
+    currentUserName: session?.displayName ?? session?.email ?? null,
+  };
+}
+
+export type ThreadRevisionBadge =
+  | { readonly kind: 'current'; readonly label: string }
+  | { readonly kind: 'reanchored'; readonly label: string }
+  | { readonly kind: 'outdated'; readonly label: string };
+
+export function computeThreadRevisionBadge(
+  matched: boolean,
+  originRevisionId: number,
+  currentRevisionId: number
+): ThreadRevisionBadge {
+  if (!matched) {
+    return {
+      kind: 'outdated',
+      label: `Outdated · from Rev #${originRevisionId}`,
+    };
+  }
+  if (originRevisionId < currentRevisionId) {
+    return {
+      kind: 'reanchored',
+      label: `Anchored · added on Rev #${originRevisionId}`,
+    };
+  }
+  return {
+    kind: 'current',
+    label: `Rev #${originRevisionId}`,
+  };
+}
+
+export function computeTextQuoteRevisionBadge(
+  resolution: TextQuoteAnchorResolution,
+  currentRevisionId: number
+): ThreadRevisionBadge {
+  return computeThreadRevisionBadge(
+    resolution.status === 'anchored',
+    resolution.originRevisionId,
+    currentRevisionId
+  );
+}
+
+export function formatDiscussionAuthorRoleLabel(role: DiscussionAuthorRole): string {
+  if (role === 'admin') {
+    return 'Steward';
+  }
+  if (role === 'editor') {
+    return 'Researcher';
+  }
+  return 'Family';
+}
+
+export function formatDiscussionStatusLabel(status: DiscussionThreadStatus): string {
+  switch (status) {
+    case 'open':
+      return 'Open';
+    case 'in_progress':
+      return 'In Progress';
+    case 'answered':
+      return 'Answered';
+    case 'resolved':
+      return 'Resolved';
+    case 'declined':
+      return 'Declined';
+    default: {
+      const _exhaustive: never = status;
+      return _exhaustive;
+    }
+  }
+}
+
+export interface DiscussionSummaryCounts {
+  readonly totalThreads: number;
+  readonly commentCount: number;
+  readonly openResearchCount: number;
+  readonly answeredResearchCount: number;
+}
+
+export function summarizeDiscussionCounts(threads: readonly DiscussionThread[]): DiscussionSummaryCounts {
+  let commentCount = 0;
+  let openResearchCount = 0;
+  let answeredResearchCount = 0;
+  for (const thread of threads) {
+    if (thread.thread_kind === 'research_request') {
+      if (thread.status === 'open' || thread.status === 'in_progress') {
+        openResearchCount += 1;
+      } else if (thread.status === 'answered') {
+        answeredResearchCount += 1;
+      }
+    } else {
+      commentCount += Math.max(1, thread.comments.filter((c) => c.deleted_at === null).length);
+    }
+  }
+  return {
+    totalThreads: threads.length,
+    commentCount,
+    openResearchCount,
+    answeredResearchCount,
+  };
+}
+
+export function formatCalloutSummaryText(counts: DiscussionSummaryCounts): string {
+  const parts: string[] = [];
+  if (counts.commentCount > 0) {
+    parts.push(`${counts.commentCount} family ${counts.commentCount === 1 ? 'comment' : 'comments'}`);
+  }
+  if (counts.openResearchCount > 0) {
+    parts.push(
+      `${counts.openResearchCount} open research ${counts.openResearchCount === 1 ? 'request' : 'requests'}`
+    );
+  }
+  if (parts.length === 0 && counts.answeredResearchCount > 0) {
+    parts.push(
+      `${counts.answeredResearchCount} answered research ${counts.answeredResearchCount === 1 ? 'request' : 'requests'}`
+    );
+  }
+  if (parts.length === 0) {
+    return 'Have a memory or question about this record?';
+  }
+  return parts.join(' · ');
+}
+
+export function buildDiscussionEntityHref(
+  item: Pick<ResearchQueueItem, 'entity_type' | 'entity_slug' | 'entity_id' | 'thread_id'>
+): string {
+  const qs = `?discussion=1&thread=${encodeURIComponent(item.thread_id)}`;
+  const slugOrId = encodeURIComponent(item.entity_slug || item.entity_id);
+  switch (item.entity_type) {
+    case 'person':
+      return `/person/${slugOrId}${qs}`;
+    case 'place':
+      return `/place/${slugOrId}${qs}`;
+    case 'event':
+      return `/time${qs}`;
+    case 'source':
+      return `/evidence${qs}`;
+    case 'media':
+      return `/evidence${qs}`;
+    case 'narrative':
+      return `/person/${slugOrId}${qs}`;
+    default: {
+      const _exhaustive: never = item.entity_type;
+      return _exhaustive;
+    }
+  }
+}
+
+export interface PopoverRectLike {
+  readonly left: number;
+  readonly top: number;
+  readonly width: number;
+  readonly height: number;
+}
+
+export interface DiscussionViewportSize {
+  readonly width: number;
+  readonly height: number;
+}
+
+export interface ClampedPopoverCoords {
+  readonly left: number;
+  readonly top: number;
+  readonly placement: 'above' | 'below';
+}
+
+export function clampSelectionPopoverPosition(
+  selectionRect: PopoverRectLike,
+  viewport: DiscussionViewportSize,
+  popoverSize: { readonly width: number; readonly height: number },
+  margin = 10
+): ClampedPopoverCoords {
+  const centerX = selectionRect.left + selectionRect.width / 2;
+  const maxLeft = Math.max(margin, viewport.width - popoverSize.width - margin);
+  const left = Math.round(Math.max(margin, Math.min(maxLeft, centerX - popoverSize.width / 2)));
+
+  const aboveTop = selectionRect.top - popoverSize.height - 8;
+  if (aboveTop >= margin) {
+    return { left, top: Math.round(aboveTop), placement: 'above' };
+  }
+
+  const belowTop = selectionRect.top + selectionRect.height + 8;
+  const maxTop = Math.max(margin, viewport.height - popoverSize.height - margin);
+  return {
+    left,
+    top: Math.round(Math.max(margin, Math.min(maxTop, belowTop))),
+    placement: 'below',
+  };
+}
+
+export function extractSnapshotFieldText(
+  data: Readonly<Record<string, unknown>>,
+  field: string,
+  fallbackQuote?: string
+): string {
+  const direct = data[field];
+  if (typeof direct === 'string' && direct.trim().length > 0) {
+    return direct;
+  }
+
+  if (field.startsWith('narrative.')) {
+    const bodyMd = data['body_md'];
+    if (typeof bodyMd === 'string' && bodyMd.trim().length > 0) {
+      return bodyMd;
+    }
+  }
+
+  const candidateKeys = ['body_md', 'biography', 'summary', 'notes', 'description', 'caption', 'full_name'];
+  const collected: string[] = [];
+  for (const key of candidateKeys) {
+    const val = data[key];
+    if (typeof val === 'string' && val.trim().length > 0) {
+      collected.push(val.trim());
+    }
+  }
+  if (collected.length > 0) {
+    return collected.join('\n\n');
+  }
+
+  const stringEntries: string[] = [];
+  for (const [key, val] of Object.entries(data)) {
+    if (typeof val === 'string' && val.trim().length > 0) {
+      stringEntries.push(`${key}: ${val.trim()}`);
+    }
+  }
+  if (stringEntries.length > 0) {
+    return stringEntries.join('\n');
+  }
+  return fallbackQuote ?? '';
+}
+
+export function formatDiscussionTimestamp(iso: string): string {
+  const parsed = new Date(iso);
+  if (Number.isNaN(parsed.getTime())) {
+    return iso;
+  }
+  return parsed.toLocaleDateString('en-US', {
+    month: 'short',
+    day: 'numeric',
+    year: 'numeric',
+    timeZone: 'UTC',
+  });
+}
+
+export const ROLE_DESCRIPTIONS: Readonly<Record<DiscussionAuthorRole, string>> = {
+  viewer: 'Viewer — Read, comment & request research',
+  editor: 'Editor — Edit records & answer research requests',
+  admin: 'Admin — Full archive stewardship',
+};
+
+export function formatUserRoleShortLabel(role: DiscussionAuthorRole): string {
+  if (role === 'admin') {
+    return 'Admin';
+  }
+  if (role === 'editor') {
+    return 'Editor';
+  }
+  return 'Viewer';
+}

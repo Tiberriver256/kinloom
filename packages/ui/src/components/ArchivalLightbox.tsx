@@ -42,6 +42,9 @@ export interface ArchivalLightboxProps {
   readonly onChangeIndex: (nextIndex: number) => void;
   readonly dialogAriaLabel?: string;
   readonly thumbnailsAriaLabel?: string;
+  readonly renderStageOverlay?: ((activeItem: ArchivalLightboxItem) => React.ReactNode) | undefined;
+  readonly renderDrawerExtra?: ((activeItem: ArchivalLightboxItem) => React.ReactNode) | undefined;
+  readonly stageOverlayActive?: boolean | undefined;
 }
 
 interface DragState {
@@ -387,6 +390,22 @@ function isDefaultTransform(t: {
   );
 }
 
+function resolveLightboxOverlayProps(
+  activeItem: ArchivalLightboxItem,
+  stageOverlayActive: boolean,
+  gestures: ReturnType<typeof useLightboxGestures>,
+  renderStageOverlay: ((item: ArchivalLightboxItem) => React.ReactNode) | undefined,
+  renderDrawerExtra: ((item: ArchivalLightboxItem) => React.ReactNode) | undefined
+) {
+  return {
+    onPointerDown: stageOverlayActive ? undefined : gestures.onPointerDown,
+    onPointerMove: stageOverlayActive ? undefined : gestures.onPointerMove,
+    onPointerEnd: stageOverlayActive ? undefined : gestures.onPointerEnd,
+    stageOverlay: renderStageOverlay ? renderStageOverlay(activeItem) : undefined,
+    drawerExtra: renderDrawerExtra ? renderDrawerExtra(activeItem) : undefined,
+  };
+}
+
 function resolveDefaultDrawerOpen(activeItem: ArchivalLightboxItem | null): boolean {
   const isWideViewport = typeof window === 'undefined' || window.innerWidth >= 900;
   return Boolean(activeItem && activeItem.kind === 'record_scan' && isWideViewport);
@@ -405,6 +424,9 @@ export const ArchivalLightbox: React.FC<ArchivalLightboxProps> = ({
   onChangeIndex,
   dialogAriaLabel,
   thumbnailsAriaLabel = 'Archival photo thumbnails',
+  renderStageOverlay,
+  renderDrawerExtra,
+  stageOverlayActive = false,
 }) => {
   const headingId = useId();
   const archiveUi = useOptionalArchiveUi();
@@ -532,6 +554,14 @@ export const ArchivalLightbox: React.FC<ArchivalLightboxProps> = ({
     setLiveStatus(`Loupe centered on ${q.ariaLabel}`);
   };
 
+  const overlayProps = resolveLightboxOverlayProps(
+    activeItem,
+    stageOverlayActive,
+    gestures,
+    renderStageOverlay,
+    renderDrawerExtra
+  );
+
   return (
     <dialog
       ref={dialogRef}
@@ -620,9 +650,10 @@ export const ArchivalLightbox: React.FC<ArchivalLightboxProps> = ({
           onWheelZoom={(direction) => {
             applyZoomWithStatus(stepLightboxZoom(transform.zoom, direction));
           }}
-          onPointerDown={gestures.onPointerDown}
-          onPointerMove={gestures.onPointerMove}
-          onPointerEnd={gestures.onPointerEnd}
+          onPointerDown={overlayProps.onPointerDown}
+          onPointerMove={overlayProps.onPointerMove}
+          onPointerEnd={overlayProps.onPointerEnd}
+          stageOverlay={overlayProps.stageOverlay}
           onRulerDragPct={updateRulerPctWithStatus}
           onPrev={handlePrev}
           onNext={handleNext}
@@ -647,6 +678,7 @@ export const ArchivalLightbox: React.FC<ArchivalLightboxProps> = ({
           onToggleRuler={toggleRulerWithStatus}
           onSelectQuadrant={selectQuadrantWithStatus}
           onResetView={resetWithStatus}
+          extraContent={overlayProps.drawerExtra}
         />
       </div>
 

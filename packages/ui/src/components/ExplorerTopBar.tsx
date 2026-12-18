@@ -3,6 +3,7 @@ import React, { createContext, Suspense, useCallback, useContext, useId, useMemo
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { useArchiveData } from '../context/ArchiveDataContext.js';
 import { useArchiveUi } from '../context/ArchiveUiContext.js';
+import { useDiscussionsClient } from '../context/DiscussionsClientContext.js';
 import { useOptionalOnboarding } from '../context/OnboardingContext.js';
 import { useThemePreference } from '../hooks/useThemePreference.js';
 import { isRedactedLivingPlaceholder } from '../lib/archivalTreeModel.js';
@@ -79,6 +80,7 @@ const STATIC_OVERFLOW_SECTIONS: Record<string, ActiveOverflowNavSection> = {
   '/evidence': { id: 'evidence', label: KINLOOM_VOCABULARY.nav.evidence, inDesktopAccountMenu: false },
   '/kinship': { id: 'kinship', label: KINLOOM_VOCABULARY.nav.kinship, inDesktopAccountMenu: false },
   '/changes': { id: 'changes', label: KINLOOM_VOCABULARY.nav.recentChanges, inDesktopAccountMenu: true },
+  '/research': { id: 'research', label: KINLOOM_VOCABULARY.nav.researchQueue, inDesktopAccountMenu: true },
   '/admin': { id: 'admin', label: KINLOOM_VOCABULARY.nav.siteSettings, inDesktopAccountMenu: true },
 };
 
@@ -387,6 +389,7 @@ export const ExplorerTopBar: React.FC<ExplorerTopBarProps> = ({ canvasChromeColl
   } = useArchiveData();
   const hasShellSkipLink = useContext(ShellSkipLinkContext);
   const ui = useArchiveUi();
+  const discussions = useDiscussionsClient();
   const onboarding = useOptionalOnboarding();
   const { preference, systemTheme, isDark, setPreference, toggleQuickTheme } = useThemePreference();
   const { routes: pluginRoutes } = useKinloomPlugins();
@@ -459,6 +462,23 @@ export const ExplorerTopBar: React.FC<ExplorerTopBarProps> = ({ canvasChromeColl
     sendSignOut: signOut,
   });
 
+  const canViewResearchQueue = Boolean(
+    discussions.isAvailable && isSignedInMember && (session?.role === 'editor' || session?.role === 'admin')
+  );
+  const handleToggleAccountWithPrefs = useCallback(
+    (event: React.MouseEvent<HTMLButtonElement>) => {
+      const opening = !menus.accountOpen;
+      menus.handleToggleAccount(event);
+      if (opening && discussions.isAvailable && isSignedInMember) {
+        void discussions.refreshResearchPreferences();
+        if (canViewResearchQueue) {
+          void discussions.refreshOpenResearchCount();
+        }
+      }
+    },
+    [canViewResearchQueue, discussions, isSignedInMember, menus]
+  );
+
   const accountMenuNode = menus.accountOpen ? (
     <TopBarAccountMenu
       disclosureMenuId={disclosureMenuId}
@@ -473,6 +493,15 @@ export const ExplorerTopBar: React.FC<ExplorerTopBarProps> = ({ canvasChromeColl
       memberLabel={memberLabel}
       session={session}
       capabilities={capabilities}
+      canViewResearchQueue={canViewResearchQueue}
+      openResearchCount={discussions.openResearchCount}
+      discussionsAvailable={discussions.isAvailable}
+      researchEmailOptOut={discussions.researchEmailOptOut}
+      researchPreferencesLoading={discussions.preferencesLoading}
+      onToggleResearchEmailNotifications={() => {
+        const nextOptOut = !(discussions.researchEmailOptOut ?? false);
+        void discussions.updateResearchEmailOptOut(nextOptOut);
+      }}
       hasLogout={Boolean(dataSource.logout)}
       signingOut={signingOut}
       hasOnboarding={Boolean(onboarding)}
@@ -553,6 +582,8 @@ export const ExplorerTopBar: React.FC<ExplorerTopBarProps> = ({ canvasChromeColl
           pathname={location.pathname}
           isCompactDesktop={isCompactDesktop}
           canViewRevisions={isSignedInMember}
+          canViewResearchQueue={canViewResearchQueue}
+          openResearchCount={discussions.openResearchCount}
           navLinksRef={navLinksRef}
           navPluginRoutes={navPluginRoutes}
           moreOpen={menus.moreOpen}
@@ -563,7 +594,11 @@ export const ExplorerTopBar: React.FC<ExplorerTopBarProps> = ({ canvasChromeColl
           onToggleMore={() => {
             menus.setAccountOpen(false);
             menus.setGuideOpen(false);
-            menus.setMoreOpen((open) => !open);
+            const nextOpen = !menus.moreOpen;
+            menus.setMoreOpen(nextOpen);
+            if (nextOpen && canViewResearchQueue) {
+              void discussions.refreshOpenResearchCount();
+            }
           }}
           onCloseMore={menus.closeMore}
         />
@@ -594,7 +629,7 @@ export const ExplorerTopBar: React.FC<ExplorerTopBarProps> = ({ canvasChromeColl
           onTopBarShare={actions.handleTopBarShare}
           onToggleQuickTheme={toggleQuickTheme}
           onOpenSignIn={() => menus.setSignInOpen(true)}
-          onToggleAccount={menus.handleToggleAccount}
+          onToggleAccount={handleToggleAccountWithPrefs}
         />
 
         <PivotTrailStrip pivotTrail={ui.pivotTrail} pathname={location.pathname} />

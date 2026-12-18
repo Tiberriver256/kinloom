@@ -20,7 +20,7 @@ import {
   useRef,
   useState,
 } from 'react';
-import { createHttpPluginApiClient, type PluginApiClient } from '../adapters/pluginApiClient.js';
+import type { PluginApiClient } from '../adapters/pluginApiClient.js';
 import statusShellStyles from '../components/ArchiveStatusShell.module.css';
 import type {
   EntityCreateFormEntry,
@@ -90,7 +90,33 @@ const EMPTY_COMPILED_PLUGINS: CompiledKinloomUiPlugins = {
   onboardingSteps: [],
   tutorialChapters: [],
 };
-const DEFAULT_PLUGIN_API_CLIENT: PluginApiClient = createHttpPluginApiClient();
+let cachedDefaultPluginApiClient: Promise<PluginApiClient> | null = null;
+function loadDefaultPluginApiClient(): Promise<PluginApiClient> {
+  if (!cachedDefaultPluginApiClient) {
+    cachedDefaultPluginApiClient = import('../adapters/pluginApiClient.js').then((mod) =>
+      mod.createHttpPluginApiClient()
+    );
+  }
+  return cachedDefaultPluginApiClient;
+}
+
+const DEFAULT_PLUGIN_API_CLIENT: PluginApiClient = {
+  resolveUrl(path: string): string {
+    return path.startsWith('/') ? path : `/${path}`;
+  },
+  async requestJson(path, parse, init) {
+    const client = await loadDefaultPluginApiClient();
+    return client.requestJson(path, parse, init);
+  },
+  async uploadMultipart(path, formData, parse, options) {
+    const client = await loadDefaultPluginApiClient();
+    return client.uploadMultipart(path, formData, parse, options);
+  },
+  async deleteNoContent(path, options) {
+    const client = await loadDefaultPluginApiClient();
+    return client.deleteNoContent(path, options);
+  },
+};
 
 type ValidatePluginsModule = typeof import('./validatePlugins.js');
 let cachedValidatePluginsModule: ValidatePluginsModule | null = null;

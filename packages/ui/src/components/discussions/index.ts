@@ -1,0 +1,36 @@
+export {
+  AnnotatedTextRegion,
+  type AnnotatedTextRegionProps,
+  type RenderHighlightedTextOptions,
+  renderHighlightedTextNodes,
+} from './AnnotatedTextRegion.js';
+export { DiscussionCalloutBar } from './DiscussionCalloutBar.js';
+export { DiscussionMarginRail } from './DiscussionMarginRail.js';
+export {
+  AnnotatedFieldContext,
+  type AnnotatedFieldContextValue,
+  type DiscussionDraftAnchor,
+  type DiscussionModeContextValue,
+  DiscussionModeProvider,
+  type DiscussionModeProviderProps,
+  type ResolvedDiscussionThread,
+  useDiscussionMode,
+  useOptionalAnnotatedField,
+  useOptionalDiscussionMode,
+} from './DiscussionModeContext.js';
+export {
+  DEFAULT_KEYBOARD_PHOTO_REGION,
+  LightboxDiscussionDrawerSection,
+  type LightboxDiscussionDrawerSectionProps,
+  LightboxRegionAnnotator,
+  type LightboxRegionAnnotatorProps,
+} from './LightboxRegionAnnotator.js';
+export {
+  RevisionSnapshotDialog,
+  type RevisionSnapshotDialogProps,
+  type RevisionSnapshotTarget,
+} from './RevisionSnapshotDialog.js';
+export {
+  extractSelectionOffsetsInRegion,
+  TextSelectionPopover,
+} from './TextSelectionPopover.js';

@@ -1,0 +1,585 @@
+import {
+  buildTextQuoteAnchor,
+  type CreateDiscussionThreadInput,
+  type DiscussionAnchor,
+  type DiscussionEntityType,
+  type DiscussionThread,
+  type DiscussionThreadKind,
+  type HighlightSpanInput,
+  type MediaRegionAnchorResolution,
+  type NormalizedRect,
+  reanchorTextQuote,
+  resolveMediaRegionAnchor,
+  type TextQuoteAnchorResolution,
+} from '@kinloom/core';
+import type React from 'react';
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { useLocation, useNavigate } from 'react-router-dom';
+import { useOptionalArchiveData } from '../../context/ArchiveDataContext.js';
+import { useDiscussionsClient } from '../../context/DiscussionsClientContext.js';
+import { cx } from '../../lib/cx.js';
+import {
+  buildDiscussionUrlSearch,
+  type DiscussionPermissions,
+  type DiscussionSummaryCounts,
+  parseDiscussionUrlParams,
+  resolveDiscussionPermissions,
+  summarizeDiscussionCounts,
+} from '../../lib/discussionModel.js';
+import styles from './Discussions.module.css';
+
+export interface DiscussionDraftAnchor {
+  readonly anchor: DiscussionAnchor;
+  readonly threadKind: DiscussionThreadKind;
+  readonly label?: string | undefined;
+}
+
+export interface ResolvedDiscussionThread {
+  readonly thread: DiscussionThread;
+  readonly textResolution: TextQuoteAnchorResolution | null;
+  readonly mediaResolution: MediaRegionAnchorResolution | null;
+  readonly isOutdated: boolean;
+}
+
+export interface AnnotatedFieldContextValue {
+  readonly field: string;
+  readonly spans: readonly HighlightSpanInput[];
+  readonly activeThreadId: string | null;
+  readonly hoveredThreadId: string | null;
+  readonly onSelectThread: (threadId: string) => void;
+  readonly onHoverThread: (threadId: string | null) => void;
+}
+
+export const AnnotatedFieldContext = createContext<AnnotatedFieldContextValue | null>(null);
+
+export function useOptionalAnnotatedField(): AnnotatedFieldContextValue | null {
+  return useContext(AnnotatedFieldContext);
+}
+
+export interface DiscussionModeContextValue {
+  readonly entityType: DiscussionEntityType;
+  readonly entityId: string;
+  readonly currentRevisionId: number;
+  readonly permissions: DiscussionPermissions;
+  readonly isAvailable: boolean;
+  readonly isDiscussionMode: boolean;
+  readonly loading: boolean;
+  readonly error: string | null;
+  readonly threads: readonly DiscussionThread[];
+  readonly resolvedThreads: readonly ResolvedDiscussionThread[];
+  readonly counts: DiscussionSummaryCounts;
+  readonly activeThreadId: string | null;
+  readonly hoveredThreadId: string | null;
+  readonly draftAnchor: DiscussionDraftAnchor | null;
+  readonly statusMessage: string;
+  readonly toggleDiscussionMode: () => void;
+  readonly setDiscussionMode: (enabled: boolean) => void;
+  readonly selectThread: (threadId: string | null) => void;
+  readonly setHoveredThreadId: (threadId: string | null) => void;
+  readonly registerFieldText: (field: string, text: string) => void;
+  readonly unregisterFieldText: (field: string) => void;
+  readonly getFieldText: (field: string) => string | undefined;
+  readonly getSpansForField: (field: string) => readonly HighlightSpanInput[];
+  readonly openDraftForAnchor: (draft: DiscussionDraftAnchor) => void;
+  readonly openSectionDraft: (field: string, sectionLabel: string, kind: DiscussionThreadKind) => void;
+  readonly openMediaRegionDraft: (
+    mediaId: string,
+    region: NormalizedRect,
+    kind?: DiscussionThreadKind
+  ) => void;
+  readonly clearDraft: () => void;
+  readonly submitNewThread: (input: CreateDiscussionThreadInput) => Promise<DiscussionThread>;
+  readonly submitReply: (threadId: string, bodyMd: string) => Promise<void>;
+  readonly removeComment: (commentId: string) => Promise<void>;
+  readonly refreshThreads: () => Promise<void>;
+  readonly announce: (message: string) => void;
+}
+
+const DiscussionModeContext = createContext<DiscussionModeContextValue | null>(null);
+
+export interface DiscussionModeProviderProps {
+  readonly entityType: DiscussionEntityType;
+  readonly entityId: string;
+  readonly fallbackRevisionId?: number | undefined;
+  readonly children: React.ReactNode;
+}
+
+function resolveThreadsForEntity(
+  threads: readonly DiscussionThread[],
+  fieldTextMap: ReadonlyMap<string, string>,
+  currentRevisionId: number
+): readonly ResolvedDiscussionThread[] {
+  return threads.map((thread) => {
+    if (thread.anchor.kind === 'text_quote') {
+      const canonical = fieldTextMap.get(thread.anchor.field);
+      if (canonical === undefined) {
+        const fallbackRes: TextQuoteAnchorResolution = {
+          status: 'outdated',
+          originRevisionId: thread.anchor.revision_id,
+          exact: thread.anchor.exact,
+          prefix: thread.anchor.prefix,
+          suffix: thread.anchor.suffix,
+        };
+        return {
+          thread,
+          textResolution: fallbackRes,
+          mediaResolution: null,
+          isOutdated: true,
+        };
+      }
+      const res = reanchorTextQuote(canonical, thread.anchor, currentRevisionId);
+      return {
+        thread,
+        textResolution: res,
+        mediaResolution: null,
+        isOutdated: res.status === 'outdated',
+      };
+    }
+    if (thread.anchor.kind === 'media_region') {
+      const res = resolveMediaRegionAnchor(thread.anchor, { currentRevisionId });
+      return {
+        thread,
+        textResolution: null,
+        mediaResolution: res,
+        isOutdated: res.status === 'outdated',
+      };
+    }
+    return {
+      thread,
+      textResolution: null,
+      mediaResolution: null,
+      isOutdated: false,
+    };
+  });
+}
+
+function groupHighlightSpansByField(
+  resolvedThreads: readonly ResolvedDiscussionThread[]
+): ReadonlyMap<string, readonly HighlightSpanInput[]> {
+  const grouped = new Map<string, HighlightSpanInput[]>();
+  for (const item of resolvedThreads) {
+    if (item.thread.anchor.kind !== 'text_quote' || item.textResolution?.status !== 'anchored') {
+      continue;
+    }
+    const field = item.thread.anchor.field;
+    const list = grouped.get(field) ?? [];
+    list.push({
+      threadId: item.thread.thread_id,
+      start: item.textResolution.start,
+      end: item.textResolution.end,
+      threadKind: item.thread.thread_kind,
+      status: item.thread.status,
+    });
+    grouped.set(field, list);
+  }
+  return grouped;
+}
+
+function useDiscussionModeController(
+  entityType: DiscussionEntityType,
+  entityId: string,
+  fallbackRevisionId: number
+): DiscussionModeContextValue {
+  const archiveData = useOptionalArchiveData();
+  const { client, isAvailable, refreshOpenResearchCount } = useDiscussionsClient();
+  const location = useLocation();
+  const navigate = useNavigate();
+
+  const permissions = useMemo(
+    () => resolveDiscussionPermissions(archiveData?.session, isAvailable),
+    [archiveData?.session, isAvailable]
+  );
+
+  const urlState = useMemo(() => parseDiscussionUrlParams(location.search), [location.search]);
+
+  const [isDiscussionMode, setIsDiscussionModeState] = useState<boolean>(
+    () => isAvailable && urlState.isDiscussionMode
+  );
+  const [activeThreadId, setActiveThreadIdState] = useState<string | null>(() => urlState.threadId);
+  const [hoveredThreadId, setHoveredThreadId] = useState<string | null>(null);
+  const [draftAnchor, setDraftAnchor] = useState<DiscussionDraftAnchor | null>(null);
+  const [threads, setThreads] = useState<readonly DiscussionThread[]>([]);
+  const [currentRevisionId, setCurrentRevisionId] = useState<number>(() => Math.max(1, fallbackRevisionId));
+  const [loading, setLoading] = useState<boolean>(false);
+  const [error, setError] = useState<string | null>(null);
+  const [statusMessage, setStatusMessage] = useState<string>('');
+
+  const [fieldTextMap, setFieldTextMap] = useState<ReadonlyMap<string, string>>(() => new Map());
+  const fieldTextRef = useRef<Map<string, string>>(new Map());
+  const loadSeqRef = useRef(0);
+
+  // Sync URL query params into state when navigating to deep links (?discussion=1&thread=...)
+  useEffect(() => {
+    if (!isAvailable) {
+      setIsDiscussionModeState(false);
+      return;
+    }
+    if (urlState.isDiscussionMode) {
+      setIsDiscussionModeState(true);
+    }
+    if (urlState.threadId !== null) {
+      setActiveThreadIdState(urlState.threadId);
+    }
+  }, [isAvailable, urlState.isDiscussionMode, urlState.threadId]);
+
+  const syncUrl = useCallback(
+    (nextMode: boolean, nextThreadId: string | null) => {
+      const nextSearch = buildDiscussionUrlSearch(location.search, {
+        isDiscussionMode: nextMode,
+        threadId: nextThreadId,
+      });
+      if (nextSearch !== location.search) {
+        void navigate(
+          {
+            pathname: location.pathname,
+            search: nextSearch,
+            hash: location.hash,
+          },
+          { replace: true, preventScrollReset: true }
+        );
+      }
+    },
+    [location.hash, location.pathname, location.search, navigate]
+  );
+
+  const announce = useCallback((message: string) => {
+    setStatusMessage(message);
+  }, []);
+
+  const refreshThreads = useCallback(async (): Promise<void> => {
+    if (!isAvailable) {
+      setThreads([]);
+      setLoading(false);
+      return;
+    }
+    const reqId = ++loadSeqRef.current;
+    setLoading(true);
+    setError(null);
+    try {
+      const result = await client.listDiscussions(entityType, entityId);
+      if (reqId !== loadSeqRef.current) {
+        return;
+      }
+      if (!result) {
+        setThreads([]);
+      } else {
+        setThreads(result.threads);
+        if (result.current_revision_id > 0) {
+          setCurrentRevisionId(result.current_revision_id);
+        }
+      }
+    } catch (err) {
+      if (reqId === loadSeqRef.current) {
+        setError(err instanceof Error ? err.message : 'Unable to load discussions.');
+      }
+    } finally {
+      if (reqId === loadSeqRef.current) {
+        setLoading(false);
+      }
+    }
+  }, [client, entityId, entityType, isAvailable]);
+
+  useEffect(() => {
+    setDraftAnchor(null);
+    setHoveredThreadId(null);
+    void refreshThreads();
+  }, [refreshThreads]);
+
+  const setDiscussionMode = useCallback(
+    (enabled: boolean) => {
+      if (!isAvailable) {
+        return;
+      }
+      setIsDiscussionModeState(enabled);
+      if (!enabled) {
+        setDraftAnchor(null);
+        setHoveredThreadId(null);
+        setActiveThreadIdState(null);
+        syncUrl(false, null);
+        announce('Discussion Mode turned off. Returned to Reading Mode.');
+      } else {
+        syncUrl(true, activeThreadId);
+        announce('Discussion Mode turned on.');
+      }
+    },
+    [activeThreadId, announce, isAvailable, syncUrl]
+  );
+
+  const toggleDiscussionMode = useCallback(() => {
+    setDiscussionMode(!isDiscussionMode);
+  }, [isDiscussionMode, setDiscussionMode]);
+
+  const selectThread = useCallback(
+    (threadId: string | null) => {
+      setActiveThreadIdState(threadId);
+      if (threadId !== null && !isDiscussionMode && isAvailable) {
+        setIsDiscussionModeState(true);
+        syncUrl(true, threadId);
+      } else if (isDiscussionMode) {
+        syncUrl(true, threadId);
+      }
+    },
+    [isAvailable, isDiscussionMode, syncUrl]
+  );
+
+  const registerFieldText = useCallback((field: string, text: string) => {
+    if (fieldTextRef.current.get(field) === text) {
+      return;
+    }
+    fieldTextRef.current.set(field, text);
+    setFieldTextMap(new Map(fieldTextRef.current));
+  }, []);
+
+  const unregisterFieldText = useCallback((field: string) => {
+    if (!fieldTextRef.current.has(field)) {
+      return;
+    }
+    fieldTextRef.current.delete(field);
+    setFieldTextMap(new Map(fieldTextRef.current));
+  }, []);
+
+  const getFieldText = useCallback((field: string): string | undefined => {
+    return fieldTextRef.current.get(field);
+  }, []);
+
+  const resolvedThreads = useMemo<readonly ResolvedDiscussionThread[]>(
+    () => resolveThreadsForEntity(threads, fieldTextMap, currentRevisionId),
+    [threads, fieldTextMap, currentRevisionId]
+  );
+
+  const spansByField = useMemo<ReadonlyMap<string, readonly HighlightSpanInput[]>>(
+    () => groupHighlightSpansByField(resolvedThreads),
+    [resolvedThreads]
+  );
+
+  const getSpansForField = useCallback(
+    (field: string): readonly HighlightSpanInput[] => spansByField.get(field) ?? [],
+    [spansByField]
+  );
+
+  const openDraftForAnchor = useCallback(
+    (draft: DiscussionDraftAnchor) => {
+      if (!permissions.canContribute) {
+        return;
+      }
+      if (!isDiscussionMode) {
+        setIsDiscussionModeState(true);
+        syncUrl(true, activeThreadId);
+      }
+      setDraftAnchor(draft);
+      announce(
+        draft.threadKind === 'research_request'
+          ? 'Drafting a new research request.'
+          : 'Drafting a new family comment.'
+      );
+    },
+    [activeThreadId, announce, isDiscussionMode, permissions.canContribute, syncUrl]
+  );
+
+  const openSectionDraft = useCallback(
+    (field: string, sectionLabel: string, kind: DiscussionThreadKind) => {
+      if (!permissions.canContribute) {
+        return;
+      }
+      const fullText = fieldTextRef.current.get(field) ?? '';
+      const trimmedEnd = Math.min(fullText.length, 160);
+      const anchor =
+        trimmedEnd > 0
+          ? buildTextQuoteAnchor({
+              field,
+              fullText,
+              startOffset: 0,
+              endOffset: trimmedEnd,
+              revisionId: currentRevisionId,
+            })
+          : null;
+      openDraftForAnchor({
+        anchor: anchor ?? { kind: 'whole_entity', revision_id: currentRevisionId },
+        threadKind: kind,
+        label: sectionLabel,
+      });
+    },
+    [currentRevisionId, openDraftForAnchor, permissions.canContribute]
+  );
+
+  const openMediaRegionDraft = useCallback(
+    (mediaId: string, region: NormalizedRect, kind: DiscussionThreadKind = 'comment') => {
+      if (!permissions.canContribute) {
+        return;
+      }
+      openDraftForAnchor({
+        anchor: {
+          kind: 'media_region',
+          media_id: mediaId,
+          x: region.x,
+          y: region.y,
+          w: region.w,
+          h: region.h,
+          revision_id: currentRevisionId,
+        },
+        threadKind: kind,
+      });
+    },
+    [currentRevisionId, openDraftForAnchor, permissions.canContribute]
+  );
+
+  const clearDraft = useCallback(() => {
+    setDraftAnchor(null);
+  }, []);
+
+  const submitNewThread = useCallback(
+    async (input: CreateDiscussionThreadInput): Promise<DiscussionThread> => {
+      setError(null);
+      const { thread } = await client.createThread(entityType, entityId, input);
+      setThreads((prev) => [...prev, thread]);
+      setDraftAnchor(null);
+      setActiveThreadIdState(thread.thread_id);
+      syncUrl(true, thread.thread_id);
+      announce(
+        thread.thread_kind === 'research_request' ? 'Research request submitted.' : 'Family comment added.'
+      );
+      if (thread.thread_kind === 'research_request') {
+        void refreshOpenResearchCount();
+      }
+      return thread;
+    },
+    [announce, client, entityId, entityType, refreshOpenResearchCount, syncUrl]
+  );
+
+  const submitReply = useCallback(
+    async (threadId: string, bodyMd: string): Promise<void> => {
+      setError(null);
+      const { comment } = await client.addReply(threadId, { body_md: bodyMd });
+      setThreads((prev) =>
+        prev.map((t) => (t.thread_id === threadId ? { ...t, comments: [...t.comments, comment] } : t))
+      );
+      announce('Reply posted.');
+    },
+    [announce, client]
+  );
+
+  const removeComment = useCallback(
+    async (commentId: string): Promise<void> => {
+      setError(null);
+      const result = await client.deleteComment(commentId);
+      setThreads((prev) => {
+        if (result.thread_deleted) {
+          return prev.filter((t) => !t.comments.some((c) => c.comment_id === commentId));
+        }
+        return prev.map((t) => ({
+          ...t,
+          comments: t.comments.filter((c) => c.comment_id !== commentId),
+        }));
+      });
+      announce(result.thread_deleted ? 'Discussion thread deleted.' : 'Comment deleted.');
+      void refreshOpenResearchCount();
+    },
+    [announce, client, refreshOpenResearchCount]
+  );
+
+  const counts = useMemo(() => summarizeDiscussionCounts(threads), [threads]);
+
+  const value = useMemo<DiscussionModeContextValue>(
+    () => ({
+      entityType,
+      entityId,
+      currentRevisionId,
+      permissions,
+      isAvailable,
+      isDiscussionMode,
+      loading,
+      error,
+      threads,
+      resolvedThreads,
+      counts,
+      activeThreadId,
+      hoveredThreadId,
+      draftAnchor,
+      statusMessage,
+      toggleDiscussionMode,
+      setDiscussionMode,
+      selectThread,
+      setHoveredThreadId,
+      registerFieldText,
+      unregisterFieldText,
+      getFieldText,
+      getSpansForField,
+      openDraftForAnchor,
+      openSectionDraft,
+      openMediaRegionDraft,
+      clearDraft,
+      submitNewThread,
+      submitReply,
+      removeComment,
+      refreshThreads,
+      announce,
+    }),
+    [
+      entityType,
+      entityId,
+      currentRevisionId,
+      permissions,
+      isAvailable,
+      isDiscussionMode,
+      loading,
+      error,
+      threads,
+      resolvedThreads,
+      counts,
+      activeThreadId,
+      hoveredThreadId,
+      draftAnchor,
+      statusMessage,
+      toggleDiscussionMode,
+      setDiscussionMode,
+      selectThread,
+      registerFieldText,
+      unregisterFieldText,
+      getFieldText,
+      getSpansForField,
+      openDraftForAnchor,
+      openSectionDraft,
+      openMediaRegionDraft,
+      clearDraft,
+      submitNewThread,
+      submitReply,
+      removeComment,
+      refreshThreads,
+      announce,
+    ]
+  );
+
+  return value;
+}
+
+export const DiscussionModeProvider: React.FC<DiscussionModeProviderProps> = ({
+  entityType,
+  entityId,
+  fallbackRevisionId = 1,
+  children,
+}) => {
+  const value = useDiscussionModeController(entityType, entityId, fallbackRevisionId);
+
+  return (
+    <DiscussionModeContext.Provider value={value}>
+      {children}
+      {value.isAvailable && (
+        <span className={cx(styles, 'visually-hidden')} aria-live="polite" aria-atomic="true">
+          {value.statusMessage}
+        </span>
+      )}
+    </DiscussionModeContext.Provider>
+  );
+};
+
+export function useOptionalDiscussionMode(): DiscussionModeContextValue | null {
+  return useContext(DiscussionModeContext);
+}
+
+export function useDiscussionMode(): DiscussionModeContextValue {
+  const ctx = useContext(DiscussionModeContext);
+  if (!ctx) {
+    throw new Error('useDiscussionMode must be used inside DiscussionModeProvider');
+  }
+  return ctx;
+}

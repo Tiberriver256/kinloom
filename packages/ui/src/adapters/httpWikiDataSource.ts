@@ -39,7 +39,9 @@ import {
   tryValidateMediaChecklistItems,
   tryValidateReadingsBundle,
 } from '@kinloom/core';
+import type { DiscussionsClient } from '../lib/discussionModel.js';
 import { trackedImport } from '../lib/trackedImport.js';
+import { createHttpDiscussionsClient } from './discussionsClient.js';
 import { createHttpAdminDataSource } from './httpWiki/adminClient.js';
 import {
   ApiClientError,
@@ -115,6 +117,7 @@ function parseInvitePreviewDestination(raw: unknown): InvitePreviewDestination |
 
 export class HttpWikiDataSource implements ArchiveDataSource {
   readonly admin: AdminDataSource;
+  readonly discussions: DiscussionsClient;
   private readonly apiBase: string;
   private readonly assetBase: string;
   private readonly fetchImpl: typeof fetch;
@@ -135,6 +138,10 @@ export class HttpWikiDataSource implements ArchiveDataSource {
       apiUrl: (path) => this.apiUrl(path),
       fetchImpl: this.fetchImpl,
       requestJson: (path, parse, init) => this.requestJson(path, parse, init),
+    });
+    this.discussions = createHttpDiscussionsClient({
+      apiBaseUrl: this.apiBase,
+      fetchImpl: this.fetchImpl,
     });
   }
 

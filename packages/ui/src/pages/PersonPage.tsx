@@ -5,6 +5,14 @@ import { Suspense, useCallback } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { triggerPersonGedcomDownload } from '../browser/download.js';
 import { resolveAssetUrl } from '../components/Atoms.js';
+import discussionStyles from '../components/discussions/Discussions.module.css';
+import {
+  DiscussionCalloutBar,
+  DiscussionMarginRail,
+  DiscussionModeProvider,
+  TextSelectionPopover,
+  useOptionalDiscussionMode,
+} from '../components/discussions/index.js';
 import { ExplorerTopBar } from '../components/ExplorerTopBar.js';
 import { KinloomFooter } from '../components/KinloomFooter.js';
 import { lazyImport } from '../components/lazyImport.js';
@@ -110,6 +118,24 @@ function resolvePersonPageTitle(
   return person.full_name;
 }
 
+const PersonDiscussionWorkspace: React.FC<{
+  readonly isReadingView: boolean;
+  readonly children: React.ReactNode;
+}> = ({ isReadingView, children }) => {
+  const discussion = useOptionalDiscussionMode();
+  const showRail = Boolean(isReadingView && discussion?.isAvailable && discussion.isDiscussionMode);
+  if (!showRail) {
+    return <>{children}</>;
+  }
+  return (
+    <div className={cx(discussionStyles, 'discussion-split-layout-active')}>
+      <div className={cx(discussionStyles, 'discussion-main-column')}>{children}</div>
+      <DiscussionMarginRail />
+      <TextSelectionPopover />
+    </div>
+  );
+};
+
 export const PersonPage: React.FC = () => {
   const { slug } = useParams<{ slug: string }>();
   const navigate = useNavigate();
@@ -212,163 +238,173 @@ export const PersonPage: React.FC = () => {
   });
 
   return (
-    <div>
-      <ExplorerTopBar />
+    <DiscussionModeProvider
+      entityType="person"
+      entityId={person.id}
+      fallbackRevisionId={bundle.meta.max_revision_id ?? 1}
+    >
+      <div>
+        <ExplorerTopBar />
 
-      <div className={cx(personStyles, 'explorer-split')}>
-        <main id="main-content" className={cx(personStyles, 'narrative-pane')}>
-          <PersonProfileHeader
-            person={person}
-            portraitUrl={resolvedPortraitUrl}
-            baseUrl={baseUrl}
-            branchLabel={branchLabel}
-            completeness={data.personCompleteness}
-            routePlaceCount={countUniqueEventPlaces(data.personEvents)}
-            canEdit={capabilities.canEdit}
-            showShareButton={!hasAnyWikiCapability}
-            shareButtonMobileOnly={hasTopBarDesktopShare}
-            pronunciations={pronunciations}
-            immediateFamily={data.immediateFamily}
-            residenceSpans={data.personResidenceSpans}
-            placesById={placesById}
-            namesakes={findPersonNamesakes(bundle, person)}
-            onOpenPortraitLightbox={() => {
-              const next = resolvePortraitLightboxState(person, data.personMedia, resolvedPortraitUrl);
-              if (next) {
-                ui.setLightbox(next);
-              }
-            }}
-            onEditPronunciation={() => {
-              ui.openEditDrawer('pronunciation');
-            }}
-            onExportGedcom={handleExportPersonGedcom}
-            onOpenWallPrint={() => {
-              ui.setWallPrintOpen(true);
-            }}
-            onOpenRelativeModal={ui.setRelativeModal}
-          />
+        <div className={cx(personStyles, 'explorer-split')}>
+          <main id="main-content" className={cx(personStyles, 'narrative-pane')}>
+            <PersonProfileHeader
+              person={person}
+              portraitUrl={resolvedPortraitUrl}
+              baseUrl={baseUrl}
+              branchLabel={branchLabel}
+              completeness={data.personCompleteness}
+              routePlaceCount={countUniqueEventPlaces(data.personEvents)}
+              canEdit={capabilities.canEdit}
+              showShareButton={!hasAnyWikiCapability}
+              shareButtonMobileOnly={hasTopBarDesktopShare}
+              pronunciations={pronunciations}
+              immediateFamily={data.immediateFamily}
+              residenceSpans={data.personResidenceSpans}
+              placesById={placesById}
+              namesakes={findPersonNamesakes(bundle, person)}
+              onOpenPortraitLightbox={() => {
+                const next = resolvePortraitLightboxState(person, data.personMedia, resolvedPortraitUrl);
+                if (next) {
+                  ui.setLightbox(next);
+                }
+              }}
+              onEditPronunciation={() => {
+                ui.openEditDrawer('pronunciation');
+              }}
+              onExportGedcom={handleExportPersonGedcom}
+              onOpenWallPrint={() => {
+                ui.setWallPrintOpen(true);
+              }}
+              onOpenRelativeModal={ui.setRelativeModal}
+            />
 
-          <PersonWikiActionBarSlot
-            capabilities={capabilities}
-            wikiTab={ui.wikiTab}
-            entityLabel={person.full_name}
-            isLiving={person.is_living}
-            onSelectTab={ui.selectWikiTab}
-            onUploadMedia={() => {
-              ui.setUploadModalOpen(true);
-            }}
-          />
+            <PersonWikiActionBarSlot
+              capabilities={capabilities}
+              wikiTab={ui.wikiTab}
+              entityLabel={person.full_name}
+              isLiving={person.is_living}
+              onSelectTab={ui.selectWikiTab}
+              onUploadMedia={() => {
+                ui.setUploadModalOpen(true);
+              }}
+            />
 
-          <PersonCompletenessInvite
-            isReadingView={isReadingView}
-            completeness={data.personCompleteness}
-            biographyCount={data.personBiographies.length}
-            canEdit={capabilities.canEdit}
-            hasTalk={capabilities.hasTalk}
-            onOpenEdit={() => {
-              ui.openEditDrawer(undefined);
-            }}
-            onOpenUpload={() => {
-              ui.setUploadModalOpen(true);
-            }}
-            onOpenTalk={() => {
-              ui.setWikiTab('talk');
-            }}
-          />
+            {isReadingView && <DiscussionCalloutBar />}
 
-          <PluginSlot name="personDetail" person={person} />
+            <PersonCompletenessInvite
+              isReadingView={isReadingView}
+              completeness={data.personCompleteness}
+              biographyCount={data.personBiographies.length}
+              canEdit={capabilities.canEdit}
+              hasTalk={capabilities.hasTalk}
+              onOpenEdit={() => {
+                ui.openEditDrawer(undefined);
+              }}
+              onOpenUpload={() => {
+                ui.setUploadModalOpen(true);
+              }}
+              onOpenTalk={() => {
+                ui.setWikiTab('talk');
+              }}
+            />
 
-          <PersonWikiTabPanels wikiTab={ui.wikiTab} person={person} />
+            <PluginSlot name="personDetail" person={person} />
 
-          <PersonSectionJumpBar isReadingView={isReadingView} items={sectionJumpItems} />
+            <PersonWikiTabPanels wikiTab={ui.wikiTab} person={person} />
 
-          <PersonReadingSections
-            isReadingView={isReadingView}
-            person={person}
-            bundle={bundle}
-            baseUrl={baseUrl}
-            peopleById={peopleById}
-            placesById={placesById}
-            sourcesById={sourcesById}
-            personBiographies={data.personBiographies}
-            familyStories={data.familyStories}
-            personMedia={data.personMedia}
-            personEvents={data.personEvents}
-            activeEvent={activeEvent}
-            scrubberItems={data.scrubberItems}
-            alsoHereByEventId={alsoHereByEventId}
-            alsoHere={alsoHere}
-            canEdit={capabilities.canEdit}
-            cardRefs={cardRefs}
-            showAllNarratives={ui.showAllNarratives}
-            showAllFamilyStories={ui.showAllFamilyStories}
-            showAllMedia={ui.showAllMedia}
-            expandedNarrativeIds={ui.expandedNarrativeIds}
-            expandedSourceNarrativeIds={ui.expandedSourceNarrativeIds}
-            onToggleShowAllNarratives={() => {
-              ui.setShowAllNarratives((v) => !v);
-            }}
-            onToggleShowAllFamilyStories={() => {
-              ui.setShowAllFamilyStories((v) => !v);
-            }}
-            onToggleShowAllMedia={() => {
-              ui.setShowAllMedia((v) => !v);
-            }}
-            onToggleNarrativeBody={ui.toggleNarrativeBody}
-            onToggleNarrativeSources={ui.toggleNarrativeSources}
-            onInspectSource={handleInspectSource}
-            onOpenMedia={handleOpenCitationMedia}
-            onOpenGalleryIndex={(index) => {
-              ui.setLightbox({ kind: 'gallery', index });
-            }}
-            resolveMediaUrl={resolveCitationMediaUrl}
-            onSelectEventId={setActiveEventId}
-            onPivotPerson={handlePivotPerson}
-            onOpenEdit={() => {
-              ui.openEditDrawer(undefined);
-            }}
-          />
-        </main>
+            <PersonSectionJumpBar isReadingView={isReadingView} items={sectionJumpItems} />
+
+            <PersonDiscussionWorkspace isReadingView={isReadingView}>
+              <PersonReadingSections
+                isReadingView={isReadingView}
+                person={person}
+                bundle={bundle}
+                baseUrl={baseUrl}
+                peopleById={peopleById}
+                placesById={placesById}
+                sourcesById={sourcesById}
+                personBiographies={data.personBiographies}
+                familyStories={data.familyStories}
+                personMedia={data.personMedia}
+                personEvents={data.personEvents}
+                activeEvent={activeEvent}
+                scrubberItems={data.scrubberItems}
+                alsoHereByEventId={alsoHereByEventId}
+                alsoHere={alsoHere}
+                canEdit={capabilities.canEdit}
+                cardRefs={cardRefs}
+                showAllNarratives={ui.showAllNarratives}
+                showAllFamilyStories={ui.showAllFamilyStories}
+                showAllMedia={ui.showAllMedia}
+                expandedNarrativeIds={ui.expandedNarrativeIds}
+                expandedSourceNarrativeIds={ui.expandedSourceNarrativeIds}
+                onToggleShowAllNarratives={() => {
+                  ui.setShowAllNarratives((v) => !v);
+                }}
+                onToggleShowAllFamilyStories={() => {
+                  ui.setShowAllFamilyStories((v) => !v);
+                }}
+                onToggleShowAllMedia={() => {
+                  ui.setShowAllMedia((v) => !v);
+                }}
+                onToggleNarrativeBody={ui.toggleNarrativeBody}
+                onToggleNarrativeSources={ui.toggleNarrativeSources}
+                onInspectSource={handleInspectSource}
+                onOpenMedia={handleOpenCitationMedia}
+                onOpenGalleryIndex={(index) => {
+                  ui.setLightbox({ kind: 'gallery', index });
+                }}
+                resolveMediaUrl={resolveCitationMediaUrl}
+                onSelectEventId={setActiveEventId}
+                onPivotPerson={handlePivotPerson}
+                onOpenEdit={() => {
+                  ui.openEditDrawer(undefined);
+                }}
+              />
+            </PersonDiscussionWorkspace>
+          </main>
+        </div>
+
+        <PersonWikiOverlays
+          person={person}
+          bundle={bundle}
+          wikiTab={ui.wikiTab}
+          editInitialSection={ui.editInitialSection}
+          uploadModalOpen={ui.uploadModalOpen}
+          relativeModal={ui.relativeModal}
+          onCloseEdit={ui.closeEditDrawer}
+          onCloseUpload={() => {
+            ui.setUploadModalOpen(false);
+          }}
+          onCloseRelativeModal={() => {
+            ui.setRelativeModal(null);
+          }}
+        />
+
+        <PersonMediaLightbox
+          lightbox={ui.lightbox}
+          personMedia={data.personMedia}
+          baseUrl={baseUrl}
+          onSetLightbox={ui.setLightbox}
+        />
+        {ui.wallPrintOpen && (
+          <Suspense fallback={null}>
+            <ArchivalWallPrintModal
+              open={ui.wallPrintOpen}
+              bundle={bundle}
+              familyName={siteConfig.site.familyName}
+              baseUrl={baseUrl}
+              branches={siteConfig.branches}
+              initialFocalPersonId={person.id}
+              onClose={() => {
+                ui.setWallPrintOpen(false);
+              }}
+            />
+          </Suspense>
+        )}
+        <KinloomFooter />
       </div>
-
-      <PersonWikiOverlays
-        person={person}
-        bundle={bundle}
-        wikiTab={ui.wikiTab}
-        editInitialSection={ui.editInitialSection}
-        uploadModalOpen={ui.uploadModalOpen}
-        relativeModal={ui.relativeModal}
-        onCloseEdit={ui.closeEditDrawer}
-        onCloseUpload={() => {
-          ui.setUploadModalOpen(false);
-        }}
-        onCloseRelativeModal={() => {
-          ui.setRelativeModal(null);
-        }}
-      />
-
-      <PersonMediaLightbox
-        lightbox={ui.lightbox}
-        personMedia={data.personMedia}
-        baseUrl={baseUrl}
-        onSetLightbox={ui.setLightbox}
-      />
-      {ui.wallPrintOpen && (
-        <Suspense fallback={null}>
-          <ArchivalWallPrintModal
-            open={ui.wallPrintOpen}
-            bundle={bundle}
-            familyName={siteConfig.site.familyName}
-            baseUrl={baseUrl}
-            branches={siteConfig.branches}
-            initialFocalPersonId={person.id}
-            onClose={() => {
-              ui.setWallPrintOpen(false);
-            }}
-          />
-        </Suspense>
-      )}
-      <KinloomFooter />
-    </div>
+    </DiscussionModeProvider>
   );
 };

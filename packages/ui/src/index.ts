@@ -6,6 +6,24 @@ export type {
 } from './adapters/bookPublishingClient.js';
 export { createHttpBookPublishingClient } from './adapters/bookPublishingClient.js';
 export type {
+  AddDiscussionReplyResponse,
+  ClaimResearchRequestResponse,
+  CompleteResearchRequestResponse,
+  CreateDiscussionThreadResponse,
+  DeleteDiscussionCommentResponse,
+  DiscussionEntityListResponse,
+  DiscussionPreferencesResponse,
+  DiscussionRequestOptions,
+  DiscussionsClient,
+  HttpDiscussionsClientOptions,
+  ResearchQueueListResponse,
+  RevisionSnapshotResponse,
+} from './adapters/discussionsClient.js';
+export {
+  createHttpDiscussionsClient,
+  createUnavailableDiscussionsClient,
+} from './adapters/discussionsClient.js';
+export type {
   CreatedAgentTokenResponse,
   CreatedInviteResponse,
   HttpWikiDataSourceOptions,
@@ -144,6 +162,7 @@ export {
   CitationPopover,
   computeCitationPopoverPosition,
 } from './components/CitationPopover.js';
+export * from './components/discussions/index.js';
 // Core Explorer Components
 export { ExplorerTopBar } from './components/ExplorerTopBar.js';
 export { GlobalSearchModal } from './components/GlobalSearchModal.js';
@@ -271,6 +290,14 @@ export { ArchiveProvider } from './context/ArchiveProvider.js';
 export type { ArchiveUiContextValue, PivotCrumb } from './context/ArchiveUiContext.js';
 export { ArchiveUiProvider, useArchiveUi } from './context/ArchiveUiContext.js';
 export type {
+  DiscussionsClientContextValue,
+  DiscussionsClientProviderProps,
+} from './context/DiscussionsClientContext.js';
+export {
+  DiscussionsClientProvider,
+  useDiscussionsClient,
+} from './context/DiscussionsClientContext.js';
+export type {
   CloseTutorialOptions,
   OnboardingContextValue,
   OpenTutorialOptions,
@@ -301,6 +328,7 @@ export * from './lib/archivalTreeModel.js';
 export * from './lib/bookBackendModel.js';
 export * from './lib/bookPublishingModel.js';
 export * from './lib/coreTutorialChapters.js';
+export * from './lib/discussionModel.js';
 export type { AudioScrubUnit, FormatAudioScrubValueTextOptions } from './lib/formatDuration.js';
 export { formatAudioScrubValueText, formatSpokenDurationSeconds } from './lib/formatDuration.js';
 export * from './lib/lightboxModel.js';
@@ -343,6 +371,7 @@ export { PlacePage } from './pages/PlacePage.js';
 export { PlacesIndexPage } from './pages/PlacesIndexPage.js';
 export type { RecentChangesPageProps } from './pages/RecentChangesPage.js';
 export { RecentChangesPage } from './pages/RecentChangesPage.js';
+export { ResearchQueuePage } from './pages/research/ResearchQueuePage.js';
 export { TimePage } from './pages/TimePage.js';
 export { TreePage } from './pages/TreePage.js';
 export type { BookPublishingUiPluginOptions } from './plugins/bookPublishingPlugin.js';

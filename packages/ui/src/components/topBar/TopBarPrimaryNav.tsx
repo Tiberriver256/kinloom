@@ -34,6 +34,7 @@ interface MoreMenuEntry {
   readonly to: string;
   readonly label: string;
   readonly active: boolean;
+  readonly badgeCount?: number | undefined;
   readonly icon?: React.ReactNode;
 }
 
@@ -41,7 +42,9 @@ function buildMoreMenuEntries(
   pathname: string,
   navPluginRoutes: readonly VisiblePluginNavRoute[],
   includeEvidence: boolean,
-  canViewRevisions: boolean
+  canViewRevisions: boolean,
+  canViewResearchQueue: boolean,
+  openResearchCount: number | null
 ): readonly MoreMenuEntry[] {
   const entries: MoreMenuEntry[] = [];
   if (includeEvidence) {
@@ -65,6 +68,15 @@ function buildMoreMenuEntries(
       label: route.navLabel ?? route.path,
       active: isPluginNavRouteActive(route, pathname),
       icon: route.navIcon,
+    });
+  }
+  if (canViewResearchQueue) {
+    entries.push({
+      key: 'research',
+      to: '/research',
+      label: KINLOOM_VOCABULARY.nav.researchQueue,
+      active: pathname === '/research',
+      ...(openResearchCount !== null && openResearchCount > 0 ? { badgeCount: openResearchCount } : {}),
     });
   }
   if (canViewRevisions) {
@@ -95,6 +107,9 @@ const MoreMenuLink: React.FC<{
         </span>
       )}
       <span>{entry.label}</span>
+      {entry.badgeCount !== undefined && entry.badgeCount > 0 && (
+        <span className={cx(wikiChromeStyles, 'wiki-role-chip')}>{entry.badgeCount}</span>
+      )}
     </Link>
   </li>
 );
@@ -104,6 +119,8 @@ const TopBarMoreMenu: React.FC<{
   readonly navPluginRoutes: readonly VisiblePluginNavRoute[];
   readonly includeEvidence?: boolean;
   readonly canViewRevisions?: boolean;
+  readonly canViewResearchQueue?: boolean;
+  readonly openResearchCount?: number | null;
   readonly moreOpen: boolean;
   readonly moreMenuId: string;
   readonly moreMenuRef: React.RefObject<HTMLDivElement | null>;
@@ -116,6 +133,8 @@ const TopBarMoreMenu: React.FC<{
   navPluginRoutes,
   includeEvidence = false,
   canViewRevisions = false,
+  canViewResearchQueue = false,
+  openResearchCount = null,
   moreOpen,
   moreMenuId,
   moreMenuRef,
@@ -124,7 +143,14 @@ const TopBarMoreMenu: React.FC<{
   onToggleMore,
   onCloseMore,
 }) => {
-  const entries = buildMoreMenuEntries(pathname, navPluginRoutes, includeEvidence, canViewRevisions);
+  const entries = buildMoreMenuEntries(
+    pathname,
+    navPluginRoutes,
+    includeEvidence,
+    canViewRevisions,
+    canViewResearchQueue,
+    openResearchCount
+  );
   const isMoreNavActive = entries.some((entry) => entry.active);
 
   return (
@@ -168,6 +194,8 @@ export interface TopBarPrimaryNavProps {
   readonly pathname: string;
   readonly isCompactDesktop?: boolean;
   readonly canViewRevisions?: boolean;
+  readonly canViewResearchQueue?: boolean;
+  readonly openResearchCount?: number | null;
   readonly navLinksRef: React.RefObject<HTMLElement | null>;
   readonly navPluginRoutes: readonly VisiblePluginNavRoute[];
   readonly moreOpen: boolean;
@@ -184,6 +212,8 @@ export const TopBarPrimaryNav: React.FC<TopBarPrimaryNavProps> = ({
   pathname,
   isCompactDesktop = false,
   canViewRevisions = false,
+  canViewResearchQueue = false,
+  openResearchCount = null,
   navLinksRef,
   navPluginRoutes,
   moreOpen,
@@ -234,6 +264,8 @@ export const TopBarPrimaryNav: React.FC<TopBarPrimaryNavProps> = ({
             navPluginRoutes={navPluginRoutes}
             includeEvidence={isCompactDesktop}
             canViewRevisions={canViewRevisions}
+            canViewResearchQueue={canViewResearchQueue}
+            openResearchCount={openResearchCount}
             moreOpen={moreOpen}
             moreMenuId={moreMenuId}
             moreMenuRef={moreMenuRef}
@@ -249,6 +281,24 @@ export const TopBarPrimaryNav: React.FC<TopBarPrimaryNavProps> = ({
             active={pathname === '/kinship'}
             desktopOnly
           />
+        )}
+        {canViewResearchQueue && !showMoreMenu && (
+          <Link
+            to="/research"
+            data-label={KINLOOM_VOCABULARY.nav.researchQueue}
+            className={cx(
+              topBarStyles,
+              `nav-pill nav-pill-desktop-only ${pathname === '/research' ? 'active' : ''}`
+            )}
+            aria-current={pathname === '/research' ? 'page' : undefined}
+          >
+            <span>{KINLOOM_VOCABULARY.nav.researchQueue}</span>
+            {openResearchCount !== null && openResearchCount > 0 && (
+              <span className={cx(wikiChromeStyles, 'wiki-role-chip')} style={{ marginLeft: 6 }}>
+                {openResearchCount}
+              </span>
+            )}
+          </Link>
         )}
         <PluginSlot name="topBarNav" className={cx(topBarStyles, 'topbar-nav-plugin-slot')} />
       </nav>

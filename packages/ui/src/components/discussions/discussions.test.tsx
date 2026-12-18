@@ -1,0 +1,1934 @@
+/** @vitest-environment jsdom */
+import type {
+  ArchiveBundle,
+  DiscussionComment,
+  DiscussionThread,
+  KinloomSiteConfig,
+  NormalizedRect,
+} from '@kinloom/core';
+import { compileArchive, parseKinloomConfig } from '@kinloom/core';
+import { act, useEffect } from 'react';
+import { createRoot } from 'react-dom/client';
+import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { ArchiveProvider } from '../../context/ArchiveProvider.js';
+import { useDiscussionsClient } from '../../context/DiscussionsClientContext.js';
+import type { DiscussionsClient } from '../../lib/discussionModel.js';
+import { PersonPage } from '../../pages/PersonPage.js';
+import { ArchivalLightbox } from '../ArchivalLightbox.js';
+import {
+  AnnotatedTextRegion,
+  DEFAULT_KEYBOARD_PHOTO_REGION,
+  DiscussionModeProvider,
+  extractSelectionOffsetsInRegion,
+  LightboxDiscussionDrawerSection,
+  LightboxRegionAnnotator,
+  RevisionSnapshotDialog,
+  useDiscussionMode,
+} from './index.js';
+
+declare global {
+  var IS_REACT_ACT_ENVIRONMENT: boolean | undefined;
+}
+
+globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+
+const SITE_CONFIG: KinloomSiteConfig = parseKinloomConfig({
+  site: {
+    title: 'Alder Family Archive',
+    familyName: 'Alder',
+    gedcomSourceName: 'ALDER_DISCUSSION_TEST',
+  },
+});
+
+const TEST_BUNDLE: ArchiveBundle = compileArchive({
+  siteConfig: SITE_CONFIG,
+  mode: 'private',
+  people: [
+    {
+      id: 'per_clara',
+      slug: 'clara-alder',
+      full_name: 'Clara Alder',
+      given_name: 'Clara',
+      surname: 'Alder',
+      alt_names: [],
+      sex: 'F',
+      birth_edtf: '1882',
+      death_edtf: '1964',
+      is_living: false,
+      lineage_group: 'ancestor',
+      branch: 'alder',
+      has_primary_source: true,
+      portrait_url: null,
+      thumb_url: null,
+    },
+    {
+      id: 'per_thomas',
+      slug: 'thomas-alder',
+      full_name: 'Thomas Alder',
+      given_name: 'Thomas',
+      surname: 'Alder',
+      alt_names: [],
+      sex: 'M',
+      birth_edtf: '1880',
+      death_edtf: '1952',
+      is_living: false,
+      lineage_group: 'ancestor',
+      branch: 'alder',
+      has_primary_source: true,
+      portrait_url: null,
+      thumb_url: null,
+    },
+  ],
+  places: [
+    {
+      id: 'plc_cedar',
+      slug: 'cedar-falls',
+      name: 'Cedar Falls',
+      full_name: 'Cedar Falls, Iowa',
+      place_type: 'town',
+      lat: 42.5,
+      lng: -92.4,
+      parent_id: null,
+    },
+  ],
+  events: [
+    {
+      id: 'ev_1906',
+      title: 'Taught at Cedar Falls Conservatory',
+      scope: 'personal',
+      event_kind: 'point_event',
+      edtf_date: '1906',
+      place_id: 'plc_cedar',
+      participants: [{ person_id: 'per_clara', role: 'principal' }],
+      summary: 'Clara led the evening piano studio on Main Street in Cedar Falls.',
+      sources: [{ source_id: 'src_1910_dir', confidence: 'high' }],
+    },
+  ],
+  sources: [
+    {
+      id: 'src_1910_dir',
+      citation: '1910 Cedar Falls City Directory, p. 42.',
+      source_type: 'directory',
+    },
+  ],
+  narratives: [
+    {
+      id: 'nar_bio',
+      slug: 'musical-years-in-cedar-falls',
+      title: 'Musical Years in Cedar Falls',
+      kind: 'biography',
+      subject_person_id: 'per_clara',
+      person_ids: ['per_clara', 'per_thomas'],
+      place_ids: ['plc_cedar'],
+      event_ids: [],
+      source_ids: ['src_1910_dir'],
+      body_md:
+        'Clara Alder taught **piano** in [[place:plc_cedar]] alongside [[person:per_thomas]][^src_1910_dir]. She organized recitals for local families.',
+    },
+  ],
+  media: [
+    {
+      id: 'med_porch',
+      kind: 'family_photo',
+      file: '/media/alder-porch.jpg',
+      caption: 'Alder family porch portrait, 1908',
+      date_edtf: '1908',
+      person_ids: ['per_clara'],
+    },
+  ],
+  kinship: [],
+}).bundle;
+
+const cleanups: Array<() => void> = [];
+
+function setTextareaValue(el: HTMLTextAreaElement, val: string): void {
+  Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set?.call(el, val);
+  el.dispatchEvent(new Event('input', { bubbles: true }));
+  el.dispatchEvent(new Event('change', { bubbles: true }));
+}
+
+function makeInitialThreads(): DiscussionThread[] {
+  return [
+    {
+      thread_id: 'thr_current',
+      entity_type: 'person',
+      entity_id: 'per_clara',
+      revision_id: 7,
+      anchor_kind: 'text_quote',
+      anchor: {
+        kind: 'text_quote',
+        field: 'narrative.nar_bio',
+        exact: 'taught piano in Cedar Falls',
+        prefix: 'Clara Alder ',
+        suffix: ' alongside Thomas Alder.',
+        revision_id: 7,
+      },
+      thread_kind: 'comment',
+      status: 'open',
+      author_key: 'usr_clara_rel',
+      author_name: 'Clara Alder',
+      notify_on_complete: false,
+      claimed_by_name: null,
+      resolution_summary: null,
+      linked_sources: [],
+      completion_email_sent_at: null,
+      created_at: '2026-06-15T12:00:00Z',
+      updated_at: '2026-06-15T12:00:00Z',
+      completed_at: null,
+      comments: [
+        {
+          comment_id: 'cmt_cur_1',
+          thread_id: 'thr_current',
+          author_key: 'usr_clara_rel',
+          author_name: 'Clara Alder',
+          author_role: 'viewer',
+          body_md: 'My grandmother remembered her upright piano in the front parlor.',
+          is_resolution: false,
+          created_at: '2026-06-15T12:00:00Z',
+          edited_at: null,
+          deleted_at: null,
+        },
+      ],
+    },
+    {
+      thread_id: 'thr_reanchored',
+      entity_type: 'person',
+      entity_id: 'per_clara',
+      revision_id: 5,
+      anchor_kind: 'text_quote',
+      anchor: {
+        kind: 'text_quote',
+        field: 'timeline.ev_1906',
+        exact: 'evening piano studio on Main Street',
+        prefix: 'Clara led the ',
+        suffix: ' in Cedar Falls.',
+        revision_id: 5,
+      },
+      thread_kind: 'research_request',
+      status: 'answered',
+      author_key: 'usr_thomas',
+      author_name: 'Thomas Alder',
+      notify_on_complete: true,
+      claimed_by_name: 'Archive Steward',
+      resolution_summary: 'Verified at 214 Main Street in the 1910 directory.',
+      linked_sources: [{ id: 'src_1910_dir', title: '1910 Cedar Falls City Directory', kind: 'source' }],
+      completion_email_sent_at: '2026-06-14T10:00:00Z',
+      created_at: '2026-06-10T12:00:00Z',
+      updated_at: '2026-06-14T10:00:00Z',
+      completed_at: '2026-06-14T10:00:00Z',
+      comments: [
+        {
+          comment_id: 'cmt_re_1',
+          thread_id: 'thr_reanchored',
+          author_key: 'usr_thomas',
+          author_name: 'Thomas Alder',
+          author_role: 'viewer',
+          body_md: 'Do we know the exact street address of her studio?',
+          is_resolution: false,
+          created_at: '2026-06-10T12:00:00Z',
+          edited_at: null,
+          deleted_at: null,
+        },
+        {
+          comment_id: 'cmt_re_2',
+          thread_id: 'thr_reanchored',
+          author_key: 'usr_steward',
+          author_name: 'Archive Steward',
+          author_role: 'admin',
+          body_md: 'Verified at 214 Main Street in the 1910 directory.',
+          is_resolution: true,
+          created_at: '2026-06-14T10:00:00Z',
+          edited_at: null,
+          deleted_at: null,
+        },
+      ],
+    },
+    {
+      thread_id: 'thr_outdated',
+      entity_type: 'person',
+      entity_id: 'per_clara',
+      revision_id: 3,
+      anchor_kind: 'text_quote',
+      anchor: {
+        kind: 'text_quote',
+        field: 'narrative.nar_bio',
+        exact: 'studied violin in Dubuque in 1899',
+        prefix: 'Before Cedar Falls, she ',
+        suffix: ' for two winters.',
+        revision_id: 3,
+      },
+      thread_kind: 'research_request',
+      status: 'open',
+      author_key: 'usr_thomas',
+      author_name: 'Thomas Alder',
+      notify_on_complete: true,
+      claimed_by_name: null,
+      resolution_summary: null,
+      linked_sources: [],
+      completion_email_sent_at: null,
+      created_at: '2026-06-08T12:00:00Z',
+      updated_at: '2026-06-08T12:00:00Z',
+      completed_at: null,
+      comments: [
+        {
+          comment_id: 'cmt_out_1',
+          thread_id: 'thr_outdated',
+          author_key: 'usr_thomas',
+          author_name: 'Thomas Alder',
+          author_role: 'viewer',
+          body_md: 'Was Dubuque confirmed in any letter?',
+          is_resolution: false,
+          created_at: '2026-06-08T12:00:00Z',
+          edited_at: null,
+          deleted_at: null,
+        },
+      ],
+    },
+    {
+      thread_id: 'thr_photo_1',
+      entity_type: 'person',
+      entity_id: 'per_clara',
+      revision_id: 7,
+      anchor_kind: 'media_region',
+      anchor: {
+        kind: 'media_region',
+        media_id: 'med_porch',
+        x: 0.15,
+        y: 0.2,
+        w: 0.25,
+        h: 0.35,
+        revision_id: 7,
+      },
+      thread_kind: 'comment',
+      status: 'open',
+      author_key: 'usr_thomas',
+      author_name: 'Thomas Alder',
+      notify_on_complete: false,
+      claimed_by_name: null,
+      resolution_summary: null,
+      linked_sources: [],
+      completion_email_sent_at: null,
+      created_at: '2026-06-16T12:00:00Z',
+      updated_at: '2026-06-16T12:00:00Z',
+      completed_at: null,
+      comments: [
+        {
+          comment_id: 'cmt_ph_1',
+          thread_id: 'thr_photo_1',
+          author_key: 'usr_thomas',
+          author_name: 'Thomas Alder',
+          author_role: 'viewer',
+          body_md: 'Clara is seated second from the left.',
+          is_resolution: false,
+          created_at: '2026-06-16T12:00:00Z',
+          edited_at: null,
+          deleted_at: null,
+        },
+      ],
+    },
+  ];
+}
+
+function createFakeDiscussionsClient(initialThreads: DiscussionThread[]): {
+  readonly client: DiscussionsClient;
+  readonly createThreadSpy: ReturnType<typeof vi.fn>;
+  readonly addReplySpy: ReturnType<typeof vi.fn>;
+  readonly deleteCommentSpy: ReturnType<typeof vi.fn>;
+  readonly getRevisionSpy: ReturnType<typeof vi.fn>;
+} {
+  let threads = [...initialThreads];
+  let seq = 100;
+
+  const createThreadSpy = vi.fn(async (_et, _eid, input) => {
+    seq += 1;
+    const thread: DiscussionThread = {
+      thread_id: `thr_new_${seq}`,
+      entity_type: 'person',
+      entity_id: 'per_clara',
+      revision_id: 7,
+      anchor_kind: input.anchor.kind,
+      anchor: input.anchor,
+      thread_kind: input.thread_kind,
+      status: 'open',
+      author_key: 'usr_clara_rel',
+      author_name: 'Clara Alder',
+      notify_on_complete: input.notify_on_complete,
+      claimed_by_name: null,
+      resolution_summary: null,
+      linked_sources: [],
+      completion_email_sent_at: null,
+      created_at: '2026-06-17T12:00:00Z',
+      updated_at: '2026-06-17T12:00:00Z',
+      completed_at: null,
+      comments: [
+        {
+          comment_id: `cmt_new_${seq}`,
+          thread_id: `thr_new_${seq}`,
+          author_key: 'usr_clara_rel',
+          author_name: 'Clara Alder',
+          author_role: 'viewer',
+          body_md: input.body_md,
+          is_resolution: false,
+          created_at: '2026-06-17T12:00:00Z',
+          edited_at: null,
+          deleted_at: null,
+        },
+      ],
+    };
+    threads = [...threads, thread];
+    return { thread };
+  });
+
+  const addReplySpy = vi.fn(async (threadId: string, input: { body_md: string }) => {
+    seq += 1;
+    const comment: DiscussionComment = {
+      comment_id: `cmt_rep_${seq}`,
+      thread_id: threadId,
+      author_key: 'usr_clara_rel',
+      author_name: 'Clara Alder',
+      author_role: 'viewer',
+      body_md: input.body_md,
+      is_resolution: false,
+      created_at: '2026-06-17T13:00:00Z',
+      edited_at: null,
+      deleted_at: null,
+    };
+    threads = threads.map((t) =>
+      t.thread_id === threadId ? { ...t, comments: [...t.comments, comment] } : t
+    );
+    return { comment };
+  });
+
+  const deleteCommentSpy = vi.fn(async (commentId: string) => {
+    const owner = threads.find((t) => t.comments.some((c) => c.comment_id === commentId));
+    const threadDeleted = Boolean(owner && owner.comments.length <= 1);
+    threads = threadDeleted
+      ? threads.filter((t) => t.thread_id !== owner?.thread_id)
+      : threads.map((t) => ({ ...t, comments: t.comments.filter((c) => c.comment_id !== commentId) }));
+    return { deleted: true as const, thread_deleted: threadDeleted };
+  });
+
+  const getRevisionSpy = vi.fn(async (revisionId: number) => ({
+    revision_id: revisionId,
+    entity_type: 'person' as const,
+    entity_id: 'per_clara',
+    created_at: '2026-05-01T00:00:00Z',
+    summary: 'Initial draft biography before verification',
+    data: {
+      body_md: 'Before Cedar Falls, she studied violin in Dubuque in 1899 for two winters.',
+    },
+  }));
+
+  const client: DiscussionsClient = {
+    isAvailable: true,
+    listDiscussions: async () => ({
+      entity_type: 'person',
+      entity_id: 'per_clara',
+      current_revision_id: 7,
+      threads: [...threads],
+    }),
+    createThread: createThreadSpy,
+    addReply: addReplySpy,
+    deleteComment: deleteCommentSpy,
+    getRevisionSnapshot: getRevisionSpy,
+    listResearchRequests: async () => ({
+      items: [],
+      counts: { all: 0, open: 0, in_progress: 0, answered: 0 },
+    }),
+    claimResearchRequest: async () => {
+      throw new Error('unused');
+    },
+    completeResearchRequest: async () => {
+      throw new Error('unused');
+    },
+    getPreferences: async () => ({ research_email_opt_out: false }),
+    setPreferences: async (input) => input,
+  };
+
+  return { client, createThreadSpy, addReplySpy, deleteCommentSpy, getRevisionSpy };
+}
+
+function BadDiscussionModeConsumer(): null {
+  useDiscussionMode();
+  return null;
+}
+
+function DiscussionsClientCapture({
+  outRef,
+}: {
+  readonly outRef: { current: ReturnType<typeof useDiscussionsClient> | null };
+}): null {
+  outRef.current = useDiscussionsClient();
+  return null;
+}
+
+function DiscussionModeCapture({
+  clientRef,
+  modeRef,
+}: {
+  readonly clientRef: { current: ReturnType<typeof useDiscussionsClient> | null };
+  readonly modeRef: { current: ReturnType<typeof useDiscussionMode> | null };
+}): null {
+  clientRef.current = useDiscussionsClient();
+  modeRef.current = useDiscussionMode();
+  return null;
+}
+
+function LocationProbe({ onChange }: { readonly onChange: (search: string) => void }): null {
+  const loc = useLocation();
+  useEffect(() => {
+    onChange(loc.search);
+  }, [loc.search, onChange]);
+  return null;
+}
+
+afterEach(() => {
+  vi.restoreAllMocks();
+  while (cleanups.length > 0) {
+    cleanups.pop()?.();
+  }
+});
+
+describe('Discussion Mode UI on PersonPage', () => {
+  it('renders ZERO discussion chrome in static demo mode (unavailable client)', async () => {
+    const container = document.createElement('div');
+    document.body.append(container);
+    const root = createRoot(container);
+    cleanups.push(() => {
+      act(() => root.unmount());
+      container.remove();
+    });
+
+    await act(async () => {
+      root.render(
+        <MemoryRouter initialEntries={['/person/clara-alder']}>
+          <ArchiveProvider siteConfig={SITE_CONFIG} initialBundle={TEST_BUNDLE}>
+            <Routes>
+              <Route path="/person/:slug" element={<PersonPage />} />
+            </Routes>
+          </ArchiveProvider>
+        </MemoryRouter>
+      );
+    });
+
+    expect(container.querySelector('[aria-label="Family discussion controls"]')).toBeNull();
+    expect(container.querySelectorAll('mark')).toHaveLength(0);
+    expect(container.querySelector('[aria-label="Family discussions margin"]')).toBeNull();
+  });
+
+  it('defaults to Reading Mode (0 marks, quiet callout bar, rail hidden), syncs URL on toggle, preserves inline citations, and supports keyboard commenting, reply, delete, and View Rev dialog with focus restoration', async () => {
+    const { client, createThreadSpy, addReplySpy, deleteCommentSpy, getRevisionSpy } =
+      createFakeDiscussionsClient(makeInitialThreads());
+    let latestSearch = '';
+
+    const container = document.createElement('div');
+    document.body.append(container);
+    const root = createRoot(container);
+    cleanups.push(() => {
+      act(() => root.unmount());
+      container.remove();
+    });
+
+    await act(async () => {
+      root.render(
+        <MemoryRouter initialEntries={['/person/clara-alder?from=thomas-alder']}>
+          <ArchiveProvider
+            siteConfig={SITE_CONFIG}
+            initialBundle={TEST_BUNDLE}
+            discussionsClient={client}
+            session={{
+              authenticated: true,
+              principal_kind: 'user',
+              role: 'viewer',
+              displayName: 'Clara Alder',
+              email: 'clara@example.com',
+            }}
+            capabilities={{ canEdit: false, hasTalk: true, hasRevisionHistory: true }}
+          >
+            <LocationProbe
+              onChange={(search) => {
+                latestSearch = search;
+              }}
+            />
+            <Routes>
+              <Route path="/person/:slug" element={<PersonPage />} />
+            </Routes>
+          </ArchiveProvider>
+        </MemoryRouter>
+      );
+      await new Promise((r) => setTimeout(r, 35));
+    });
+
+    // Reading Mode default: 0 <mark> highlights, rail hidden, quiet callout bar visible
+    expect(container.querySelectorAll('mark')).toHaveLength(0);
+    expect(container.querySelector('[aria-label="Family discussions margin"]')).toBeNull();
+    const callout = container.querySelector('[aria-label="Family discussion controls"]');
+    expect(callout?.textContent).toContain('2 family comments · 1 open research request');
+
+    const toggleBtn = [...container.querySelectorAll<HTMLButtonElement>('button')].find(
+      (b) => b.textContent?.trim() === 'Turn on Discussion Mode'
+    )!;
+    expect(toggleBtn.getAttribute('aria-pressed')).toBe('false');
+
+    // Turn ON Discussion Mode -> preserves ?from=thomas-alder and adds ?discussion=1
+    await act(async () => {
+      toggleBtn.click();
+      await new Promise((r) => setTimeout(r, 25));
+    });
+    expect(latestSearch).toContain('from=thomas-alder');
+    expect(latestSearch).toContain('discussion=1');
+    expect(toggleBtn.getAttribute('aria-pressed')).toBe('true');
+    expect(toggleBtn.textContent?.trim()).toBe('Exit Discussion Mode');
+
+    // Highlights rendered in BOTH markdown biography and timeline event summary!
+    const marks = [...container.querySelectorAll<HTMLElement>('mark[data-discussion-thread-id]')];
+    expect(marks.some((m) => m.getAttribute('data-discussion-thread-id') === 'thr_current')).toBe(true);
+    expect(marks.some((m) => m.getAttribute('data-discussion-thread-id') === 'thr_reanchored')).toBe(true);
+
+    // Inline citation [1] inside ArchivalMarkdown MUST remain intact and clickable!
+    const citationBtn = container.querySelector<HTMLButtonElement>(
+      'button[data-citation-source-id="src_1910_dir"]'
+    );
+    expect(citationBtn).not.toBeNull();
+    act(() => {
+      citationBtn?.click();
+    });
+    expect(document.body.textContent).toContain('1910 Cedar Falls City Directory');
+    // Close citation popover before moving on to discussion rail interactions
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    });
+
+    // Click a highlight mark button -> selects thread and updates URL & active state
+    const highlightBtn = container.querySelector<HTMLButtonElement>(
+      'mark[data-discussion-thread-id="thr_current"] button'
+    )!;
+    await act(async () => {
+      highlightBtn.click();
+      await new Promise((r) => setTimeout(r, 15));
+    });
+    expect(latestSearch).toContain('thread=thr_current');
+
+    // Verify PR-style revision badges & resolution callout with linked source chip
+    const rail = container.querySelector('[aria-label="Family discussions margin"]')!;
+    expect(rail.textContent).toContain('Rev #7');
+    expect(rail.textContent).toContain('Anchored · added on Rev #5');
+    expect(rail.textContent).toContain('Outdated · from Rev #3');
+    expect(rail.textContent).toContain('Outdated on Rev #7 (1)');
+    expect(rail.textContent).toContain('Resolution');
+    expect(rail.textContent).toContain('1910 Cedar Falls City Directory');
+
+    // Outdated thread: <details> reveals prefix/exact/suffix and View Rev #3 opens native <dialog>
+    const detailsEl = rail.querySelector<HTMLDetailsElement>('details')!;
+    expect(detailsEl.textContent).toContain('Before Cedar Falls, she');
+    expect(detailsEl.textContent).toContain('studied violin in Dubuque in 1899');
+    expect(detailsEl.textContent).toContain('for two winters.');
+
+    const viewRevBtn = [...rail.querySelectorAll<HTMLButtonElement>('button')].find(
+      (b) => b.textContent?.trim() === 'View Rev #3'
+    )!;
+    viewRevBtn.focus();
+    await act(async () => {
+      viewRevBtn.click();
+      await new Promise((r) => setTimeout(r, 25));
+    });
+    expect(getRevisionSpy).toHaveBeenCalledWith(
+      3,
+      expect.objectContaining({ signal: expect.any(AbortSignal) })
+    );
+
+    const dialog = document.querySelector<HTMLDialogElement>('dialog[open]');
+    expect(dialog).not.toBeNull();
+    expect(dialog?.textContent).toContain('Revision #3 Snapshot');
+    expect(dialog?.textContent).toContain('Initial draft biography before verification');
+    expect(dialog?.querySelector('mark')?.textContent).toBe('studied violin in Dubuque in 1899');
+
+    // Escape closes dialog AND strictly restores focus to the triggering View Rev #3 button
+    await act(async () => {
+      dialog?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+      await new Promise((r) => setTimeout(r, 15));
+    });
+    expect(document.querySelector('dialog[open]')).toBeNull();
+    expect(document.activeElement).toBe(viewRevBtn);
+
+    // Keyboard-only commenting: Comment on section -> switch to Research Request -> submit
+    const commentSectionBtn = container.querySelector<HTMLButtonElement>(
+      'button[aria-label^="Comment on section:"]'
+    )!;
+    expect(commentSectionBtn.textContent?.trim()).toBe('Comment on section');
+    act(() => {
+      commentSectionBtn.click();
+    });
+    const draftArticle = container.querySelector('[aria-label="New discussion draft"]')!;
+    const reqToggleBtn = [...draftArticle.querySelectorAll<HTMLButtonElement>('button')].find(
+      (b) => b.textContent?.trim() === 'Research Request'
+    )!;
+    act(() => {
+      reqToggleBtn.click();
+    });
+    expect(draftArticle.textContent).toContain('Notify me by email when answered');
+
+    const draftTextarea = draftArticle.querySelector<HTMLTextAreaElement>('textarea')!;
+    act(() => {
+      setTextareaValue(draftTextarea, 'Could we verify her recital program from 1907?');
+    });
+    const submitDraftBtn = draftArticle.querySelector<HTMLButtonElement>('button[type="submit"]')!;
+    await act(async () => {
+      submitDraftBtn.click();
+      await new Promise((r) => setTimeout(r, 25));
+    });
+    expect(createThreadSpy).toHaveBeenCalledTimes(1);
+    expect(container.textContent).toContain('Could we verify her recital program from 1907?');
+
+    // Inline reply on thr_current
+    const currentCard = container.querySelector<HTMLElement>('[data-thread-id="thr_current"]')!;
+    const replyBtn = [...currentCard.querySelectorAll<HTMLButtonElement>('button')].find(
+      (b) => b.textContent?.trim() === 'Reply'
+    )!;
+    act(() => {
+      replyBtn.click();
+    });
+    act(() => {
+      setTextareaValue(
+        currentCard.querySelector<HTMLTextAreaElement>('textarea')!,
+        'We still have her sheet music!'
+      );
+    });
+    await act(async () => {
+      currentCard.querySelector<HTMLButtonElement>('button[type="submit"]')?.click();
+      await new Promise((r) => setTimeout(r, 20));
+    });
+    expect(addReplySpy).toHaveBeenCalledWith('thr_current', { body_md: 'We still have her sheet music!' });
+
+    // Inline delete confirmation (Cancel -> Delete -> Confirm Delete)
+    const deleteBtn = [...currentCard.querySelectorAll<HTMLButtonElement>('button')].find(
+      (b) => b.textContent?.trim() === 'Delete'
+    )!;
+    act(() => {
+      deleteBtn.click();
+    });
+    expect(currentCard.textContent).toContain('Delete this comment?');
+    act(() => {
+      [...currentCard.querySelectorAll<HTMLButtonElement>('button')]
+        .find((b) => b.textContent?.trim() === 'Cancel')
+        ?.click();
+    });
+    act(() => {
+      [...currentCard.querySelectorAll<HTMLButtonElement>('button')]
+        .find((b) => b.textContent?.trim() === 'Delete')
+        ?.click();
+    });
+    await act(async () => {
+      [...currentCard.querySelectorAll<HTMLButtonElement>('button')]
+        .find((b) => b.textContent?.trim() === 'Confirm Delete')
+        ?.click();
+      await new Promise((r) => setTimeout(r, 20));
+    });
+    expect(deleteCommentSpy).toHaveBeenCalledWith('cmt_cur_1');
+
+    // TextSelectionPopover: simulate selection inside annotated region
+    const region = container.querySelector<HTMLElement>('[data-discussion-field="timeline.ev_1906"]')!;
+    const textNode = [...region.querySelectorAll('*')]
+      .flatMap((el) => [...el.childNodes])
+      .find((n) => n.nodeType === Node.TEXT_NODE && (n.nodeValue ?? '').includes('Cedar Falls'));
+    if (textNode) {
+      const range = document.createRange();
+      const idx = (textNode.nodeValue ?? '').indexOf('Cedar Falls');
+      range.setStart(textNode, idx);
+      range.setEnd(textNode, idx + 'Cedar Falls'.length);
+      range.getBoundingClientRect = () => ({
+        left: 140,
+        top: 120,
+        width: 80,
+        height: 18,
+        right: 220,
+        bottom: 138,
+        x: 140,
+        y: 120,
+        toJSON: () => ({}),
+      });
+      const sel = window.getSelection();
+      sel?.removeAllRanges();
+      sel?.addRange(range);
+      act(() => {
+        document.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
+      });
+      const popover = container.querySelector('[role="toolbar"][aria-label="Annotate selected text"]');
+      expect(popover).not.toBeNull();
+      const addCommentBtn = [...(popover?.querySelectorAll<HTMLButtonElement>('button') ?? [])].find(
+        (b) => b.textContent?.trim() === 'Add Comment'
+      );
+      act(() => {
+        addCommentBtn?.click();
+      });
+      expect(container.querySelector('[aria-label="New discussion draft"]')).not.toBeNull();
+    }
+
+    // Turn OFF Discussion Mode -> clears discussion params while preserving ?from=thomas-alder
+    await act(async () => {
+      toggleBtn.click();
+      await new Promise((r) => setTimeout(r, 15));
+    });
+    expect(latestSearch).toBe('?from=thomas-alder');
+    expect(container.querySelectorAll('mark')).toHaveLength(0);
+    expect(container.querySelector('[aria-label="Family discussions margin"]')).toBeNull();
+  });
+
+  it('shows read-only invite_viewer guest pass UX without write controls', async () => {
+    const { client } = createFakeDiscussionsClient(makeInitialThreads());
+
+    const container = document.createElement('div');
+    document.body.append(container);
+    const root = createRoot(container);
+    cleanups.push(() => {
+      act(() => root.unmount());
+      container.remove();
+    });
+
+    await act(async () => {
+      root.render(
+        <MemoryRouter initialEntries={['/person/clara-alder?discussion=1']}>
+          <ArchiveProvider
+            siteConfig={SITE_CONFIG}
+            initialBundle={TEST_BUNDLE}
+            discussionsClient={client}
+            session={{
+              authenticated: false,
+              principal_kind: 'invite_viewer',
+              role: 'viewer',
+              inviteLabel: 'Reunion Guests',
+            }}
+            capabilities={{ canEdit: false, hasTalk: true, hasRevisionHistory: true }}
+          >
+            <Routes>
+              <Route path="/person/:slug" element={<PersonPage />} />
+            </Routes>
+          </ArchiveProvider>
+        </MemoryRouter>
+      );
+      await new Promise((r) => setTimeout(r, 30));
+    });
+
+    const rail = container.querySelector('[aria-label="Family discussions margin"]')!;
+    expect(rail.textContent).toContain("You're viewing with a guest pass.");
+    expect(rail.textContent).toContain('View Rev #3');
+    // Zero dead write buttons for guest pass
+    expect(
+      [...container.querySelectorAll('button')].some((b) => b.textContent?.trim() === 'Comment on section')
+    ).toBe(false);
+    expect(
+      [...rail.querySelectorAll('button')].some(
+        (b) => b.textContent?.trim() === 'Reply' || b.textContent?.trim() === 'Delete'
+      )
+    ).toBe(false);
+  });
+
+  it('supports LightboxRegionAnnotator normalized 0..1 boxes, keyboard pin fallback, and pointer drag box creation', async () => {
+    const { client, createThreadSpy } = createFakeDiscussionsClient(makeInitialThreads());
+    let isDrawing = false;
+    let draftRegion: NormalizedRect | null = null;
+
+    const container = document.createElement('div');
+    document.body.append(container);
+    const root = createRoot(container);
+    cleanups.push(() => {
+      act(() => root.unmount());
+      container.remove();
+    });
+
+    const renderHarness = () => (
+      <MemoryRouter initialEntries={['/person/clara-alder?discussion=1']}>
+        <ArchiveProvider
+          siteConfig={SITE_CONFIG}
+          initialBundle={TEST_BUNDLE}
+          discussionsClient={client}
+          session={{
+            authenticated: true,
+            principal_kind: 'user',
+            role: 'viewer',
+            displayName: 'Clara Alder',
+            email: 'clara@example.com',
+          }}
+          capabilities={{ canEdit: false, hasTalk: true }}
+        >
+          <DiscussionModeProvider entityType="person" entityId="per_clara" fallbackRevisionId={7}>
+            <ArchivalLightbox
+              items={[
+                {
+                  id: 'med_porch',
+                  url: '/media/alder-porch.jpg',
+                  alt: 'Alder family porch portrait',
+                  caption: 'Alder family porch portrait, 1908',
+                  kind: 'record_scan',
+                  zoomable: true,
+                },
+              ]}
+              activeIndex={0}
+              onClose={() => {}}
+              onChangeIndex={() => {}}
+              stageOverlayActive={isDrawing}
+              renderStageOverlay={(activeItem) => (
+                <LightboxRegionAnnotator
+                  mediaId={activeItem.id}
+                  isDrawing={isDrawing}
+                  draftRegion={draftRegion}
+                  onFinishDrawing={(region) => {
+                    isDrawing = false;
+                    draftRegion = region;
+                    root.render(renderHarness());
+                  }}
+                />
+              )}
+              renderDrawerExtra={(activeItem) => (
+                <LightboxDiscussionDrawerSection
+                  mediaId={activeItem.id}
+                  isDrawing={isDrawing}
+                  draftRegion={draftRegion}
+                  onStartDrawing={() => {
+                    isDrawing = true;
+                    draftRegion = null;
+                    root.render(renderHarness());
+                  }}
+                  onCancelDrawing={() => {
+                    isDrawing = false;
+                    root.render(renderHarness());
+                  }}
+                  onPinKeyboardRegion={() => {
+                    isDrawing = false;
+                    draftRegion = DEFAULT_KEYBOARD_PHOTO_REGION;
+                    root.render(renderHarness());
+                  }}
+                  onClearDraftRegion={() => {
+                    draftRegion = null;
+                    isDrawing = false;
+                    root.render(renderHarness());
+                  }}
+                />
+              )}
+            />
+          </DiscussionModeProvider>
+        </ArchiveProvider>
+      </MemoryRouter>
+    );
+
+    await act(async () => {
+      root.render(renderHarness());
+      await new Promise((r) => setTimeout(r, 35));
+    });
+
+    // Normalized 0..1 box rendered in % coordinates
+    const existingBox = container.querySelector<HTMLElement>('[data-region-thread-id="thr_photo_1"]')!;
+    expect(existingBox.style.left).toBe('15%');
+    expect(existingBox.style.top).toBe('20%');
+    expect(existingBox.style.width).toBe('25%');
+    expect(existingBox.style.height).toBe('35%');
+
+    // Clicking pin #1 activates the box & drawer item
+    const pinBtn = container.querySelector<HTMLButtonElement>('button[aria-label="Photo annotation 1"]')!;
+    act(() => {
+      pinBtn.click();
+    });
+    expect(existingBox.getAttribute('data-region-active')).toBe('true');
+
+    // Keyboard fallback: Pin note to photo -> centered { 0.25, 0.25, 0.5, 0.5 }
+    const pinKeyboardBtn = [...container.querySelectorAll<HTMLButtonElement>('button')].find(
+      (b) => b.textContent?.trim() === 'Pin note to photo'
+    )!;
+    act(() => {
+      pinKeyboardBtn.click();
+    });
+    const draftBox = container.querySelector<HTMLElement>('[data-testid="lightbox-region-draft-box"]')!;
+    expect(draftBox.style.left).toBe('25%');
+    expect(draftBox.style.width).toBe('50%');
+
+    // Pointer drag box creation
+    const markAreaBtn = [...container.querySelectorAll<HTMLButtonElement>('button')].find(
+      (b) => b.textContent?.trim() === 'Mark area on photo'
+    )!;
+    act(() => {
+      markAreaBtn.click();
+    });
+    const overlay = container.querySelector<HTMLElement>('[data-testid="lightbox-region-overlay"]')!;
+    overlay.getBoundingClientRect = () => ({
+      left: 0,
+      top: 0,
+      width: 200,
+      height: 100,
+      right: 200,
+      bottom: 100,
+      x: 0,
+      y: 0,
+      toJSON: () => ({}),
+    });
+
+    act(() => {
+      overlay.dispatchEvent(
+        new PointerEvent('pointerdown', { clientX: 20, clientY: 10, pointerId: 1, bubbles: true })
+      );
+      overlay.dispatchEvent(
+        new PointerEvent('pointermove', { clientX: 120, clientY: 60, pointerId: 1, bubbles: true })
+      );
+      overlay.dispatchEvent(
+        new PointerEvent('pointerup', { clientX: 120, clientY: 60, pointerId: 1, bubbles: true })
+      );
+    });
+    const draggedDraftBox = container.querySelector<HTMLElement>(
+      '[data-testid="lightbox-region-draft-box"]'
+    )!;
+    expect(draggedDraftBox.style.left).toBe('10%');
+    expect(draggedDraftBox.style.top).toBe('10%');
+    expect(draggedDraftBox.style.width).toBe('50%');
+    expect(draggedDraftBox.style.height).toBe('50%');
+
+    // Save the dragged photo note
+    const photoTextarea = container.querySelector<HTMLTextAreaElement>('textarea')!;
+    act(() => {
+      setTextareaValue(photoTextarea, 'Porch railing at the Cedar Falls house.');
+    });
+    const savePhotoBtn = [...container.querySelectorAll<HTMLButtonElement>('button[type="submit"]')].find(
+      (b) => b.textContent?.trim() === 'Save Photo Note'
+    )!;
+    await act(async () => {
+      savePhotoBtn.click();
+      await new Promise((r) => setTimeout(r, 25));
+    });
+
+    expect(createThreadSpy).toHaveBeenCalledWith(
+      'person',
+      'per_clara',
+      expect.objectContaining({
+        anchor: expect.objectContaining({
+          kind: 'media_region',
+          media_id: 'med_porch',
+          x: 0.1,
+          y: 0.1,
+          w: 0.5,
+          h: 0.5,
+        }),
+        body_md: 'Porch railing at the Cedar Falls house.',
+      })
+    );
+
+    // Hover/focus pin, click drawer photo thread item, and toggle cancel drawing
+    act(() => {
+      pinBtn.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
+      pinBtn.dispatchEvent(new MouseEvent('mouseout', { bubbles: true }));
+      pinBtn.focus();
+      pinBtn.blur();
+      markAreaBtn.click();
+    });
+    const cancelDragBtn = [...container.querySelectorAll<HTMLButtonElement>('button')].find(
+      (b) => b.textContent?.trim() === 'Cancel area drag'
+    )!;
+    act(() => {
+      cancelDragBtn.click();
+    });
+    const drawerThreadBtn = [...container.querySelectorAll<HTMLButtonElement>('button')].find((b) =>
+      b.textContent?.includes('#1 · Thomas Alder')
+    )!;
+    act(() => {
+      drawerThreadBtn.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
+      drawerThreadBtn.dispatchEvent(new MouseEvent('mouseout', { bubbles: true }));
+      drawerThreadBtn.click();
+    });
+  });
+
+  it('supports deep-link ?discussion=1&thread=, TextSelectionPopover, RevisionSnapshotDialog native modal + backdrop + error states, and error recovery', async () => {
+    const { client } = createFakeDiscussionsClient(makeInitialThreads());
+    const nativeShowModal = vi.fn(function mockShowModal(this: HTMLDialogElement) {
+      this.setAttribute('open', '');
+    });
+    const nativeClose = vi.fn(function mockClose(this: HTMLDialogElement) {
+      this.removeAttribute('open');
+      this.dispatchEvent(new Event('close'));
+    });
+
+    const container = document.createElement('div');
+    document.body.append(container);
+    const root = createRoot(container);
+    cleanups.push(() => {
+      act(() => root.unmount());
+      container.remove();
+    });
+
+    // Mount directly with ?discussion=1&thread=thr_current
+    await act(async () => {
+      root.render(
+        <MemoryRouter initialEntries={['/person/clara-alder?discussion=1&thread=thr_current']}>
+          <ArchiveProvider
+            siteConfig={SITE_CONFIG}
+            initialBundle={TEST_BUNDLE}
+            discussionsClient={client}
+            session={{
+              authenticated: true,
+              principal_kind: 'user',
+              role: 'admin',
+              displayName: 'Archive Steward',
+              email: 'steward@example.org',
+            }}
+            capabilities={{ canEdit: true, hasTalk: true, hasRevisionHistory: true }}
+          >
+            <Routes>
+              <Route path="/person/:slug" element={<PersonPage />} />
+            </Routes>
+          </ArchiveProvider>
+        </MemoryRouter>
+      );
+      await new Promise((r) => setTimeout(r, 35));
+    });
+
+    // Deep link opens Discussion Mode automatically
+    expect(container.querySelector('[aria-label="Family discussions margin"]')).not.toBeNull();
+
+    // Hover/focus and select thread chip button inside rail
+    const threadKindBtn = container.querySelector<HTMLButtonElement>(
+      '#discussion-thread-thr_current button[aria-pressed]'
+    )!;
+    act(() => {
+      threadKindBtn.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
+      threadKindBtn.dispatchEvent(new MouseEvent('mouseout', { bubbles: true }));
+      threadKindBtn.focus();
+      threadKindBtn.blur();
+      threadKindBtn.click();
+    });
+
+    // Exercise TextSelectionPopover with a DOM Range inside an annotated text region
+    const bioRegion = container.querySelector<HTMLElement>('[data-discussion-field="narrative.nar_bio"]')!;
+    const walker = document.createTreeWalker(bioRegion, NodeFilter.SHOW_TEXT);
+    const textNode = walker.nextNode()!;
+    const range = document.createRange();
+    range.setStart(textNode, 0);
+    range.setEnd(textNode, Math.min(11, textNode.textContent?.length ?? 0));
+    range.getBoundingClientRect = () => ({
+      left: 40,
+      top: 120,
+      width: 90,
+      height: 18,
+      right: 130,
+      bottom: 138,
+      x: 40,
+      y: 120,
+      toJSON: () => ({}),
+    });
+    const sel = window.getSelection()!;
+    sel.removeAllRanges();
+    sel.addRange(range);
+
+    act(() => {
+      document.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
+    });
+    const popover = container.querySelector('[aria-label="Annotate selected text"]');
+    expect(popover).not.toBeNull();
+
+    // Escape dismisses selection popover cleanly
+    act(() => {
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    });
+    expect(container.querySelector('[aria-label="Annotate selected text"]')).toBeNull();
+
+    // Re-open popover and click Add Comment -> opens draft composer
+    act(() => {
+      document.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
+    });
+    const addCommentBtn = [
+      ...container.querySelectorAll<HTMLButtonElement>('[aria-label="Annotate selected text"] button'),
+    ].find((b) => b.textContent?.trim() === 'Add Comment')!;
+    act(() => {
+      addCommentBtn.click();
+    });
+    expect(container.querySelector('[aria-label="New discussion draft"]')).not.toBeNull();
+    const cancelDraftBtn = [
+      ...container.querySelectorAll<HTMLButtonElement>('[aria-label="New discussion draft"] button'),
+    ].find((b) => b.textContent?.trim() === 'Cancel')!;
+    act(() => {
+      cancelDraftBtn.click();
+    });
+    expect(container.querySelector('[aria-label="New discussion draft"]')).toBeNull();
+
+    // Test RevisionSnapshotDialog with native showModal/close + Close button + error state
+    const proto = HTMLDialogElement.prototype as HTMLDialogElement & {
+      showModal?: () => void;
+      close?: () => void;
+    };
+    const origShowModal = proto.showModal;
+    const origClose = proto.close;
+    proto.showModal = nativeShowModal;
+    proto.close = nativeClose;
+    try {
+      const failingClient: DiscussionsClient = {
+        ...client,
+        getRevisionSnapshot: vi.fn(async () => {
+          throw new Error('Revision archive temporarily unavailable');
+        }),
+      };
+      await act(async () => {
+        root.render(
+          <MemoryRouter initialEntries={['/person/clara-alder?discussion=1']}>
+            <ArchiveProvider
+              siteConfig={SITE_CONFIG}
+              initialBundle={TEST_BUNDLE}
+              discussionsClient={failingClient}
+              session={{
+                authenticated: true,
+                principal_kind: 'user',
+                role: 'admin',
+                displayName: 'Archive Steward',
+                email: 'steward@example.org',
+              }}
+              capabilities={{ canEdit: true, hasTalk: true, hasRevisionHistory: true }}
+            >
+              <Routes>
+                <Route path="/person/:slug" element={<PersonPage />} />
+              </Routes>
+            </ArchiveProvider>
+          </MemoryRouter>
+        );
+        await new Promise((r) => setTimeout(r, 35));
+      });
+      const viewRevBtn = [...container.querySelectorAll<HTMLButtonElement>('button')].find(
+        (b) => b.textContent?.trim() === 'View Rev #3'
+      )!;
+      await act(async () => {
+        viewRevBtn.click();
+        await new Promise((r) => setTimeout(r, 25));
+      });
+      expect(nativeShowModal).toHaveBeenCalled();
+      const dialog = document.querySelector<HTMLDialogElement>('dialog[open]')!;
+      expect(dialog.textContent).toContain('Revision archive temporarily unavailable');
+
+      // Click Close button
+      const closeBtn = [...dialog.querySelectorAll<HTMLButtonElement>('button')].find(
+        (b) => b.textContent?.trim() === 'Close'
+      )!;
+      await act(async () => {
+        closeBtn.click();
+        await new Promise((r) => setTimeout(r, 15));
+      });
+      expect(nativeClose).toHaveBeenCalled();
+      expect(document.querySelector('dialog[open]')).toBeNull();
+    } finally {
+      proto.showModal = origShowModal;
+      proto.close = origClose;
+    }
+
+    // Toggle Discussion Mode OFF -> returns to Reading Mode with 0 marks
+    const exitBtn = [...container.querySelectorAll<HTMLButtonElement>('button')].find(
+      (b) => b.textContent?.trim() === 'Exit Discussion Mode'
+    )!;
+    act(() => {
+      exitBtn.click();
+    });
+    expect(container.querySelectorAll('mark[data-discussion-thread-id]').length).toBe(0);
+    expect(container.querySelector('[aria-label="Family discussions margin"]')).toBeNull();
+  });
+
+  it('exercises RevisionSnapshotDialog backdrop light-dismiss, fallback text, and error branches; DiscussionModeContext whole_entity, partial reply delete, and submit errors; TextSelectionPopover Ask a Researcher & edge selections; and Lightbox guest/research error states', async () => {
+    // 1. useDiscussionMode() throws outside provider
+    const errSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const errBox = document.createElement('div');
+    document.body.append(errBox);
+    const errRoot = createRoot(errBox);
+    expect(() => {
+      act(() => {
+        errRoot.render(<BadDiscussionModeConsumer />);
+      });
+    }).toThrow('useDiscussionMode must be used inside DiscussionModeProvider');
+    act(() => errRoot.unmount());
+    errBox.remove();
+    errSpy.mockRestore();
+
+    // 2. RevisionSnapshotDialog standalone: backdrop pointer light-dismiss, throwing showModal, non-matching quote, empty snapshot
+    const onCloseSpy = vi.fn();
+    const snapClient: DiscussionsClient = {
+      ...createFakeDiscussionsClient([]).client,
+      getRevisionSnapshot: vi
+        .fn()
+        .mockResolvedValueOnce({
+          revision_id: 2,
+          entity_type: 'person',
+          entity_id: 'per_clara',
+          created_at: '2026-04-01T00:00:00Z',
+          summary: null,
+          data: { body_md: 'Completely different archival paragraph.' },
+        })
+        .mockResolvedValueOnce({
+          revision_id: 1,
+          entity_type: 'person',
+          entity_id: 'per_clara',
+          created_at: '2026-03-01T00:00:00Z',
+          summary: null,
+          data: {},
+        })
+        .mockRejectedValueOnce('raw string failure'),
+    };
+    const dlgContainer = document.createElement('div');
+    document.body.append(dlgContainer);
+    const dlgRoot = createRoot(dlgContainer);
+    cleanups.push(() => {
+      act(() => dlgRoot.unmount());
+      dlgContainer.remove();
+    });
+
+    const proto = HTMLDialogElement.prototype as HTMLDialogElement & {
+      showModal?: () => void;
+      close?: () => void;
+    };
+    const origShowModal = proto.showModal;
+    proto.showModal = () => {
+      throw new Error('showModal blocked');
+    };
+    try {
+      const triggerBtn = document.createElement('button');
+      document.body.append(triggerBtn);
+      await act(async () => {
+        dlgRoot.render(
+          <ArchiveProvider
+            siteConfig={SITE_CONFIG}
+            initialBundle={TEST_BUNDLE}
+            discussionsClient={snapClient}
+          >
+            <RevisionSnapshotDialog
+              target={{
+                revisionId: 2,
+                anchor: {
+                  kind: 'text_quote',
+                  field: 'narrative.nar_bio',
+                  exact: 'missing quote',
+                  prefix: '',
+                  suffix: '',
+                  revision_id: 2,
+                },
+                triggerEl: triggerBtn,
+              }}
+              onClose={onCloseSpy}
+            />
+          </ArchiveProvider>
+        );
+        await new Promise((r) => setTimeout(r, 25));
+      });
+      const dlg = dlgContainer.querySelector<HTMLDialogElement>('dialog[open]')!;
+      expect(dlg.textContent).toContain('Completely different archival paragraph.');
+      expect(dlg.querySelector('mark')).toBeNull();
+      dlg.getBoundingClientRect = () => ({
+        left: 100,
+        top: 100,
+        width: 300,
+        height: 200,
+        right: 400,
+        bottom: 300,
+        x: 100,
+        y: 100,
+        toJSON: () => ({}),
+      });
+      // Pointer down inside -> pointer up outside MUST NOT close
+      act(() => {
+        dlg.dispatchEvent(new PointerEvent('pointerdown', { clientX: 150, clientY: 150, bubbles: true }));
+        dlg.dispatchEvent(new PointerEvent('pointerup', { clientX: 20, clientY: 20, bubbles: true }));
+      });
+      expect(onCloseSpy).not.toHaveBeenCalled();
+      // Pointer down outside -> pointer up outside light-dismisses
+      act(() => {
+        dlg.dispatchEvent(new PointerEvent('pointerdown', { clientX: 20, clientY: 20, bubbles: true }));
+        dlg.dispatchEvent(new PointerEvent('pointerup', { clientX: 20, clientY: 20, bubbles: true }));
+      });
+      expect(onCloseSpy).toHaveBeenCalledTimes(1);
+      triggerBtn.remove();
+
+      // Empty snapshot fallback + non-Error rejection message
+      await act(async () => {
+        dlgRoot.render(
+          <ArchiveProvider
+            siteConfig={SITE_CONFIG}
+            initialBundle={TEST_BUNDLE}
+            discussionsClient={snapClient}
+          >
+            <RevisionSnapshotDialog
+              target={{ revisionId: 1, anchor: null, triggerEl: null }}
+              onClose={onCloseSpy}
+            />
+          </ArchiveProvider>
+        );
+        await new Promise((r) => setTimeout(r, 25));
+      });
+      expect(dlgContainer.textContent).toContain('No text snapshot available for this revision.');
+
+      await act(async () => {
+        dlgRoot.render(
+          <ArchiveProvider
+            siteConfig={SITE_CONFIG}
+            initialBundle={TEST_BUNDLE}
+            discussionsClient={snapClient}
+          >
+            <RevisionSnapshotDialog
+              target={{ revisionId: 9, anchor: null, triggerEl: null }}
+              onClose={onCloseSpy}
+            />
+          </ArchiveProvider>
+        );
+        await new Promise((r) => setTimeout(r, 25));
+      });
+      expect(dlgContainer.textContent).toContain('Unable to load historical revision.');
+    } finally {
+      proto.showModal = origShowModal;
+    }
+
+    // 3. DiscussionModeContext + DiscussionMarginRail: whole_entity thread, outdated media_region View Rev,
+    //    partial reply delete (thread_deleted: false), reply/draft error alerts, and Ask a Researcher selection popover
+    const wholeAndMediaThreads: DiscussionThread[] = [
+      ...makeInitialThreads(),
+      {
+        thread_id: 'thr_whole',
+        entity_type: 'person',
+        entity_id: 'per_clara',
+        revision_id: 7,
+        anchor_kind: 'whole_entity',
+        anchor: { kind: 'whole_entity', revision_id: 7 },
+        thread_kind: 'comment',
+        status: 'open',
+        author_key: 'usr_clara_rel',
+        author_name: 'Clara Alder',
+        notify_on_complete: false,
+        claimed_by_name: null,
+        resolution_summary: null,
+        linked_sources: [],
+        completion_email_sent_at: null,
+        created_at: '2026-06-15T12:00:00Z',
+        updated_at: '2026-06-15T12:00:00Z',
+        completed_at: null,
+        comments: [
+          {
+            comment_id: 'cmt_whole_1',
+            thread_id: 'thr_whole',
+            author_key: 'usr_clara_rel',
+            author_name: 'Clara Alder',
+            author_role: 'viewer',
+            body_md: 'Opening note on whole record.',
+            is_resolution: false,
+            created_at: '2026-06-15T12:00:00Z',
+            edited_at: null,
+            deleted_at: null,
+          },
+          {
+            comment_id: 'cmt_whole_2',
+            thread_id: 'thr_whole',
+            author_key: 'usr_clara_rel',
+            author_name: 'Clara Alder',
+            author_role: 'viewer',
+            body_md: 'Second reply to delete individually.',
+            is_resolution: false,
+            created_at: '2026-06-15T13:00:00Z',
+            edited_at: null,
+            deleted_at: null,
+          },
+        ],
+      },
+    ];
+    const baseFake = createFakeDiscussionsClient(wholeAndMediaThreads);
+    let failNextCreate = true;
+    let failNextReply = true;
+    const edgeClient: DiscussionsClient = {
+      ...baseFake.client,
+      createThread: vi.fn(async (entityType, entityId, input) => {
+        if (failNextCreate) {
+          failNextCreate = false;
+          throw new Error('Could not save draft right now');
+        }
+        return baseFake.client.createThread(entityType, entityId, input);
+      }),
+      addReply: vi.fn(async (threadId, input) => {
+        if (failNextReply) {
+          failNextReply = false;
+          throw new Error('Reply network timeout');
+        }
+        return baseFake.client.addReply(threadId, input);
+      }),
+    };
+
+    const pageContainer = document.createElement('div');
+    document.body.append(pageContainer);
+    const pageRoot = createRoot(pageContainer);
+    cleanups.push(() => {
+      act(() => pageRoot.unmount());
+      pageContainer.remove();
+    });
+
+    await act(async () => {
+      pageRoot.render(
+        <MemoryRouter initialEntries={['/person/clara-alder?discussion=1']}>
+          <ArchiveProvider
+            siteConfig={SITE_CONFIG}
+            initialBundle={TEST_BUNDLE}
+            discussionsClient={edgeClient}
+            session={{
+              authenticated: true,
+              principal_kind: 'user',
+              role: 'viewer',
+              displayName: 'Clara Alder',
+              email: 'clara@example.com',
+            }}
+            capabilities={{ canEdit: false, hasTalk: true }}
+          >
+            <Routes>
+              <Route path="/person/:slug" element={<PersonPage />} />
+            </Routes>
+          </ArchiveProvider>
+        </MemoryRouter>
+      );
+      await new Promise((r) => setTimeout(r, 35));
+    });
+
+    // Hover highlight mark button to cover mouse enter/leave on AnnotatedTextRegion
+    const markBtn = pageContainer.querySelector<HTMLButtonElement>('mark button')!;
+    act(() => {
+      markBtn.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
+      markBtn.dispatchEvent(new MouseEvent('mouseout', { bubbles: true }));
+    });
+
+    // Partial reply delete (thread_deleted: false) + Cancel delete confirmation
+    const wholeCard = pageContainer.querySelector<HTMLElement>('#discussion-thread-thr_whole')!;
+    const deleteBtns = [...wholeCard.querySelectorAll<HTMLButtonElement>('button')].filter(
+      (b) => b.textContent?.trim() === 'Delete'
+    );
+    act(() => {
+      deleteBtns[0]?.click();
+    });
+    const cancelDelBtn = [...wholeCard.querySelectorAll<HTMLButtonElement>('button')].find(
+      (b) => b.textContent?.trim() === 'Cancel'
+    )!;
+    act(() => {
+      cancelDelBtn.click();
+    });
+    // Now delete the second reply cleanly (leaves thread intact!)
+    const deleteBtnsAfter = [...wholeCard.querySelectorAll<HTMLButtonElement>('button')].filter(
+      (b) => b.textContent?.trim() === 'Delete'
+    );
+    act(() => {
+      deleteBtnsAfter[1]?.click();
+    });
+    const confirmDelBtn = [...wholeCard.querySelectorAll<HTMLButtonElement>('button')].find(
+      (b) => b.textContent?.trim() === 'Confirm Delete'
+    )!;
+    await act(async () => {
+      confirmDelBtn.click();
+      await new Promise((r) => setTimeout(r, 20));
+    });
+    expect(wholeCard.textContent).not.toContain('Second reply to delete individually.');
+    expect(wholeCard.textContent).toContain('Opening note on whole record.');
+
+    // Reply error banner + Cancel reply form
+    const replyOpenBtn = [...wholeCard.querySelectorAll<HTMLButtonElement>('button')].find(
+      (b) => b.textContent?.trim() === 'Reply'
+    )!;
+    act(() => {
+      replyOpenBtn.click();
+    });
+    const replyTa = wholeCard.querySelector<HTMLTextAreaElement>('textarea')!;
+    act(() => {
+      setTextareaValue(replyTa, 'Will fail once');
+    });
+    const postReplyBtn = [...wholeCard.querySelectorAll<HTMLButtonElement>('button[type="submit"]')][0]!;
+    await act(async () => {
+      postReplyBtn.click();
+      await new Promise((r) => setTimeout(r, 20));
+    });
+    expect(wholeCard.textContent).toContain('Reply network timeout');
+    const cancelReplyBtn = [...wholeCard.querySelectorAll<HTMLButtonElement>('button')].find(
+      (b) => b.textContent?.trim() === 'Cancel'
+    )!;
+    act(() => {
+      cancelReplyBtn.click();
+    });
+
+    // TextSelectionPopover -> Ask a Researcher + Draft submit error alert
+    const bioRegion = pageContainer.querySelector<HTMLElement>(
+      '[data-discussion-field="narrative.nar_bio"]'
+    )!;
+    const tw = document.createTreeWalker(bioRegion, NodeFilter.SHOW_TEXT);
+    const tn = tw.nextNode()!;
+    const r2 = document.createRange();
+    r2.setStart(tn, 0);
+    r2.setEnd(tn, Math.min(11, tn.textContent?.length ?? 0));
+    r2.getBoundingClientRect = () => ({
+      left: 10,
+      top: 10,
+      width: 60,
+      height: 16,
+      right: 70,
+      bottom: 26,
+      x: 10,
+      y: 10,
+      toJSON: () => ({}),
+    });
+    const s2 = window.getSelection()!;
+    s2.removeAllRanges();
+    s2.addRange(r2);
+    act(() => {
+      document.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
+    });
+    const askResBtn = [
+      ...pageContainer.querySelectorAll<HTMLButtonElement>('[aria-label="Annotate selected text"] button'),
+    ].find((b) => b.textContent?.trim() === 'Ask a Researcher')!;
+    act(() => {
+      askResBtn.click();
+    });
+    const draftCard = pageContainer.querySelector('[aria-label="New discussion draft"]')!;
+    const draftTa = draftCard.querySelector<HTMLTextAreaElement>('textarea')!;
+    const notifyCb = draftCard.querySelector<HTMLInputElement>('input[type="checkbox"]')!;
+    act(() => {
+      notifyCb.click();
+      setTextareaValue(draftTa, 'Check census year');
+    });
+    const draftSubmit = draftCard.querySelector<HTMLButtonElement>('button[type="submit"]')!;
+    await act(async () => {
+      draftSubmit.click();
+      await new Promise((r) => setTimeout(r, 20));
+    });
+    expect(draftCard.textContent).toContain('Could not save draft right now');
+
+    // Empty AnnotatedTextRegion plain text mode (as="div" & empty text)
+    const emptyBox = document.createElement('div');
+    document.body.append(emptyBox);
+    const emptyRoot = createRoot(emptyBox);
+    cleanups.push(() => {
+      act(() => emptyRoot.unmount());
+      emptyBox.remove();
+    });
+    await act(async () => {
+      emptyRoot.render(
+        <MemoryRouter initialEntries={['/person/clara-alder?discussion=1']}>
+          <ArchiveProvider
+            siteConfig={SITE_CONFIG}
+            initialBundle={TEST_BUNDLE}
+            discussionsClient={edgeClient}
+          >
+            <DiscussionModeProvider entityType="person" entityId="per_clara">
+              <AnnotatedTextRegion field="notes.empty" text="" sectionLabel="Notes" />
+            </DiscussionModeProvider>
+          </ArchiveProvider>
+        </MemoryRouter>
+      );
+      await new Promise((r) => setTimeout(r, 20));
+    });
+
+    // 4. LightboxDiscussionDrawerSection: invite_viewer guest note + Research Request toggle + error alert + pointercancel
+    const lbContainer = document.createElement('div');
+    document.body.append(lbContainer);
+    const lbRoot = createRoot(lbContainer);
+    cleanups.push(() => {
+      act(() => lbRoot.unmount());
+      lbContainer.remove();
+    });
+    const failingPhotoClient: DiscussionsClient = {
+      ...baseFake.client,
+      createThread: vi.fn(async () => {
+        throw new Error('Photo note failed');
+      }),
+    };
+    await act(async () => {
+      lbRoot.render(
+        <MemoryRouter initialEntries={['/person/clara-alder?discussion=1']}>
+          <ArchiveProvider
+            siteConfig={SITE_CONFIG}
+            initialBundle={TEST_BUNDLE}
+            discussionsClient={failingPhotoClient}
+            session={{ authenticated: false, principal_kind: 'invite_viewer', inviteLabel: 'Guest' }}
+          >
+            <DiscussionModeProvider entityType="person" entityId="per_clara">
+              <LightboxDiscussionDrawerSection
+                mediaId="med_porch"
+                isDrawing={false}
+                draftRegion={null}
+                onStartDrawing={() => {}}
+                onCancelDrawing={() => {}}
+                onPinKeyboardRegion={() => {}}
+                onClearDraftRegion={() => {}}
+              />
+            </DiscussionModeProvider>
+          </ArchiveProvider>
+        </MemoryRouter>
+      );
+      await new Promise((r) => setTimeout(r, 25));
+    });
+    expect(lbContainer.textContent).toContain('guest pass');
+
+    await act(async () => {
+      lbRoot.render(
+        <MemoryRouter initialEntries={['/person/clara-alder?discussion=1']}>
+          <ArchiveProvider
+            siteConfig={SITE_CONFIG}
+            initialBundle={TEST_BUNDLE}
+            discussionsClient={failingPhotoClient}
+            session={{
+              authenticated: true,
+              principal_kind: 'user',
+              role: 'viewer',
+              displayName: 'Clara Alder',
+              email: 'clara@example.com',
+            }}
+          >
+            <DiscussionModeProvider entityType="person" entityId="per_clara">
+              <LightboxRegionAnnotator
+                mediaId="med_porch"
+                isDrawing
+                draftRegion={DEFAULT_KEYBOARD_PHOTO_REGION}
+                onFinishDrawing={() => {}}
+              />
+              <LightboxDiscussionDrawerSection
+                mediaId="med_porch"
+                isDrawing={false}
+                draftRegion={DEFAULT_KEYBOARD_PHOTO_REGION}
+                onStartDrawing={() => {}}
+                onCancelDrawing={() => {}}
+                onPinKeyboardRegion={() => {}}
+                onClearDraftRegion={() => {}}
+              />
+            </DiscussionModeProvider>
+          </ArchiveProvider>
+        </MemoryRouter>
+      );
+      await new Promise((r) => setTimeout(r, 25));
+    });
+    const ov = lbContainer.querySelector<HTMLElement>('[data-testid="lightbox-region-overlay"]')!;
+    ov.getBoundingClientRect = () => ({
+      left: 0,
+      top: 0,
+      width: 100,
+      height: 100,
+      right: 100,
+      bottom: 100,
+      x: 0,
+      y: 0,
+      toJSON: () => ({}),
+    });
+    act(() => {
+      ov.dispatchEvent(
+        new PointerEvent('pointerdown', { clientX: 10, clientY: 10, pointerId: 3, bubbles: true })
+      );
+      ov.dispatchEvent(new PointerEvent('pointercancel', { pointerId: 3, bubbles: true }));
+    });
+    const photoReqBtn = [...lbContainer.querySelectorAll<HTMLButtonElement>('button')].find(
+      (b) => b.textContent?.trim() === 'Research Request'
+    )!;
+    act(() => {
+      photoReqBtn.click();
+    });
+    const photoNotifyCb = lbContainer.querySelector<HTMLInputElement>('input[type="checkbox"]')!;
+    const photoTa = lbContainer.querySelector<HTMLTextAreaElement>('textarea')!;
+    act(() => {
+      photoNotifyCb.click();
+      setTextareaValue(photoTa, 'Who is on the left?');
+    });
+    const savePhotoNoteBtn = lbContainer.querySelector<HTMLButtonElement>('button[type="submit"]')!;
+    await act(async () => {
+      savePhotoNoteBtn.click();
+      await new Promise((r) => setTimeout(r, 20));
+    });
+    expect(lbContainer.textContent).toContain('Photo note failed');
+
+    // 5. Direct unit coverage for extractSelectionOffsetsInRegion, DiscussionsClientContext defaults/errors,
+    //    DiscussionModeContext list errors + selectThread auto-open + openMediaRegionDraft,
+    //    and RevisionSnapshotDialog native Escape + non-native Close button fallback
+    const regionDiv = document.createElement('div');
+    regionDiv.innerHTML =
+      '<p data-discussion-block="true">First block<sup data-discussion-ignore="true">[1]</sup> text</p><p data-discussion-block="true">Second block</p>';
+    document.body.append(regionDiv);
+    const firstP = regionDiv.querySelectorAll('p')[0]!;
+    const secondP = regionDiv.querySelectorAll('p')[1]!;
+    const blockRange = document.createRange();
+    blockRange.setStart(firstP.firstChild!, 6);
+    blockRange.setEnd(secondP.firstChild!, 6);
+    const extractedCross = extractSelectionOffsetsInRegion(regionDiv, blockRange);
+    expect(extractedCross?.fullText).toBe('First block text\nSecond block');
+    expect(extractedCross?.startOffset).toBe(6);
+    expect(extractedCross?.endOffset).toBe(23);
+
+    // Element-node range boundaries + collapsed range returns null
+    const elemRange = document.createRange();
+    elemRange.setStart(firstP, 0);
+    elemRange.setEnd(secondP, 1);
+    expect(extractSelectionOffsetsInRegion(regionDiv, elemRange)).toBeNull();
+    const collapsedRange = document.createRange();
+    collapsedRange.setStart(firstP.firstChild!, 2);
+    collapsedRange.setEnd(firstP.firstChild!, 2);
+    expect(extractSelectionOffsetsInRegion(regionDiv, collapsedRange)).toBeNull();
+    regionDiv.remove();
+
+    // Default DiscussionsClientContext outside provider
+    const capturedCtxRef: { current: ReturnType<typeof useDiscussionsClient> | null } = { current: null };
+    const ctxBox = document.createElement('div');
+    document.body.append(ctxBox);
+    const ctxRoot = createRoot(ctxBox);
+    cleanups.push(() => {
+      act(() => ctxRoot.unmount());
+      ctxBox.remove();
+    });
+    act(() => {
+      ctxRoot.render(<DiscussionsClientCapture outRef={capturedCtxRef} />);
+    });
+    expect(capturedCtxRef.current).not.toBeNull();
+    expect(await capturedCtxRef.current!.client.listDiscussions('person', 'per_1')).toBeNull();
+    expect(await capturedCtxRef.current!.client.listResearchRequests()).toBeNull();
+    expect(await capturedCtxRef.current!.client.getPreferences()).toBeNull();
+    await expect(
+      capturedCtxRef.current!.client.createThread('person', 'per_1', {
+        anchor: { kind: 'whole_entity', revision_id: 1 },
+        thread_kind: 'comment',
+        body_md: 'x',
+        notify_on_complete: false,
+      })
+    ).rejects.toThrow();
+    await expect(capturedCtxRef.current!.client.addReply('t', { body_md: 'x' })).rejects.toThrow();
+    await expect(capturedCtxRef.current!.client.deleteComment('c')).rejects.toThrow();
+    await expect(capturedCtxRef.current!.client.getRevisionSnapshot(1)).rejects.toThrow();
+    await expect(capturedCtxRef.current!.client.claimResearchRequest('t')).rejects.toThrow();
+    await expect(
+      capturedCtxRef.current!.client.completeResearchRequest('t', {
+        resolution_summary: 'x',
+        linked_sources: [],
+        send_email: false,
+      })
+    ).rejects.toThrow();
+    await expect(
+      capturedCtxRef.current!.client.setPreferences({ research_email_opt_out: true })
+    ).rejects.toThrow();
+    await capturedCtxRef.current!.refreshOpenResearchCount();
+    await capturedCtxRef.current!.refreshResearchPreferences();
+    await capturedCtxRef.current!.updateResearchEmailOptOut(true);
+
+    // DiscussionsClientProvider catching errors on refreshOpenResearchCount & refreshResearchPreferences
+    const brokenClient: DiscussionsClient = {
+      ...baseFake.client,
+      listDiscussions: vi.fn(async () => {
+        throw new Error('Failed to fetch discussions');
+      }),
+      listResearchRequests: vi.fn(async () => {
+        throw new Error('Queue error');
+      }),
+      getPreferences: vi.fn(async () => {
+        throw new Error('Prefs error');
+      }),
+    };
+    const liveModeRef: { current: ReturnType<typeof useDiscussionMode> | null } = { current: null };
+    await act(async () => {
+      ctxRoot.render(
+        <MemoryRouter initialEntries={['/person/clara-alder']}>
+          <ArchiveProvider
+            siteConfig={SITE_CONFIG}
+            initialBundle={TEST_BUNDLE}
+            discussionsClient={brokenClient}
+            session={{
+              authenticated: true,
+              principal_kind: 'user',
+              role: 'editor',
+              displayName: 'Clara Alder',
+              email: 'clara@example.com',
+            }}
+          >
+            <DiscussionModeProvider entityType="person" entityId="per_clara">
+              <DiscussionModeCapture clientRef={capturedCtxRef} modeRef={liveModeRef} />
+            </DiscussionModeProvider>
+          </ArchiveProvider>
+        </MemoryRouter>
+      );
+      await new Promise((r) => setTimeout(r, 25));
+    });
+    await act(async () => {
+      await capturedCtxRef.current!.refreshOpenResearchCount();
+      await capturedCtxRef.current!.refreshResearchPreferences();
+    });
+    expect(liveModeRef.current!.error).toBe('Failed to fetch discussions');
+    act(() => {
+      liveModeRef.current!.selectThread('thr_current');
+      liveModeRef.current!.openMediaRegionDraft(
+        'med_porch',
+        DEFAULT_KEYBOARD_PHOTO_REGION,
+        'research_request'
+      );
+      liveModeRef.current!.openSectionDraft('notes.missing', 'Missing Section', 'comment');
+      liveModeRef.current!.clearDraft();
+      liveModeRef.current!.selectThread(null);
+    });
+    expect(liveModeRef.current!.isDiscussionMode).toBe(true);
+
+    // RevisionSnapshotDialog: native showModal+close on Escape, plus fallback Close button when dialog.close missing
+    const dlgBox2 = document.createElement('div');
+    document.body.append(dlgBox2);
+    const dlgRoot2 = createRoot(dlgBox2);
+    cleanups.push(() => {
+      act(() => dlgRoot2.unmount());
+      dlgBox2.remove();
+    });
+    const onClose2 = vi.fn();
+    const okSnapClient: DiscussionsClient = {
+      ...baseFake.client,
+      getRevisionSnapshot: vi.fn(async () => ({
+        revision_id: 4,
+        entity_type: 'person' as const,
+        entity_id: 'per_clara',
+        created_at: '2026-05-01T00:00:00Z',
+        summary: 'Summary',
+        data: { body_md: 'Historical text here.' },
+      })),
+    };
+    // Case A: no native close() -> Close button runs fallback path
+    await act(async () => {
+      dlgRoot2.render(
+        <ArchiveProvider
+          siteConfig={SITE_CONFIG}
+          initialBundle={TEST_BUNDLE}
+          discussionsClient={okSnapClient}
+        >
+          <RevisionSnapshotDialog
+            target={{ revisionId: 4, anchor: null, triggerEl: null }}
+            onClose={onClose2}
+          />
+        </ArchiveProvider>
+      );
+      await new Promise((r) => setTimeout(r, 20));
+    });
+    const closeBtnFallback = [...dlgBox2.querySelectorAll<HTMLButtonElement>('button')].find(
+      (b) => b.textContent?.trim() === 'Close'
+    )!;
+    act(() => {
+      closeBtnFallback.click();
+    });
+    expect(onClose2).toHaveBeenCalledTimes(1);
+
+    // Case B: native showModal + close -> Escape calls dialog.close() and finishClose()
+    const origSM2 = proto.showModal;
+    const origCl2 = proto.close;
+    proto.showModal = function mockSM(this: HTMLDialogElement) {
+      this.setAttribute('open', '');
+    };
+    proto.close = function mockCl(this: HTMLDialogElement) {
+      this.removeAttribute('open');
+      this.dispatchEvent(new Event('close'));
+    };
+    try {
+      await act(async () => {
+        dlgRoot2.render(
+          <ArchiveProvider
+            siteConfig={SITE_CONFIG}
+            initialBundle={TEST_BUNDLE}
+            discussionsClient={okSnapClient}
+          >
+            <RevisionSnapshotDialog
+              target={{ revisionId: 5, anchor: null, triggerEl: null }}
+              onClose={onClose2}
+            />
+          </ArchiveProvider>
+        );
+        await new Promise((r) => setTimeout(r, 20));
+      });
+      const nativeDlg = dlgBox2.querySelector<HTMLDialogElement>('dialog[open]')!;
+      act(() => {
+        nativeDlg.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      });
+      expect(onClose2).toHaveBeenCalledTimes(2);
+    } finally {
+      proto.showModal = origSM2;
+      proto.close = origCl2;
+    }
+  });
+});

@@ -1,7 +1,7 @@
+export { mergePronunciationLexicons } from './pronunciationLexiconMerge.js';
 export {
   findIpaGlyphsInPhonetic,
   hasIpaGlyphsInPhonetic,
-  mergePronunciationLexicons,
   stripIpaDelimiters,
   tokenizePersonName,
 } from './pronunciationPhonetics.js';

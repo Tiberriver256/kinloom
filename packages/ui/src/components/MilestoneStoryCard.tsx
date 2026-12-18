@@ -9,6 +9,7 @@ import { buildEventMarginaliaItems } from '../lib/marginaliaModel.js';
 import marginaliaStyles from '../styles/FolioMarginalia.module.css';
 import { ArchivalPhotoFrame, DateStamp, SourceCitationTag } from './Atoms.js';
 import atomStyles from './Atoms.module.css';
+import { AnnotatedTextRegion } from './discussions/AnnotatedTextRegion.js';
 import { FolioMarginaliaRail, useMarginaliaPreference } from './FolioMarginalia.js';
 import milestoneStyles from './MilestoneStoryCard.module.css';
 
@@ -115,7 +116,12 @@ export const MilestoneStoryCard: React.FC<{
           {event.title}
         </button>
       </h3>
-      <p>{event.summary}</p>
+      <AnnotatedTextRegion
+        field={`timeline.${event.id}`}
+        text={event.summary}
+        sectionLabel={event.title}
+        as="p"
+      />
 
       {(event.photo_url || event.photo_placeholder_caption) && (
         <ArchivalPhotoFrame

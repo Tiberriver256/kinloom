@@ -1,10 +1,12 @@
-import type { ArchiveEvent, MediaItem, SourceRecord } from '@kinloom/core';
+import type { ArchiveEvent, HighlightSpanInput, MediaItem, SourceRecord } from '@kinloom/core';
 import { formatPublicCitation, resolveCitationMedia } from '@kinloom/core';
 import type React from 'react';
 import { isNonMousePointerType } from '../../browser/pointerModality.js';
 import { cx } from '../../lib/cx.js';
 import markdownStyles from '../ArchivalMarkdown.module.css';
 import { resolveAssetUrl } from '../atoms/formatters.js';
+import { renderHighlightedTextNodes } from '../discussions/AnnotatedTextRegion.js';
+import discussionStyles from '../discussions/Discussions.module.css';
 import { InlineEntityMention } from '../InlineEntityMention.js';
 import {
   createInlineMarkdownTokenRegex,
@@ -45,6 +47,102 @@ export interface InlineCitationRenderContext {
   ) => void;
 }
 
+export interface InlineHighlightRenderContext {
+  readonly spans: readonly HighlightSpanInput[];
+  readonly cursor: { offset: number };
+  readonly activeThreadId: string | null;
+  readonly hoveredThreadId: string | null;
+  readonly insideInteractive?: boolean | undefined;
+  readonly onSelectThread: (threadId: string) => void;
+  readonly onHoverThread: (threadId: string | null) => void;
+}
+
+function sliceSpansForChunk(
+  spans: readonly HighlightSpanInput[],
+  chunkStart: number,
+  chunkLength: number
+): HighlightSpanInput[] {
+  const chunkEnd = chunkStart + chunkLength;
+  const local: HighlightSpanInput[] = [];
+  for (const span of spans) {
+    if (span.end <= chunkStart || span.start >= chunkEnd) {
+      continue;
+    }
+    local.push({
+      threadId: span.threadId,
+      start: Math.max(0, span.start - chunkStart),
+      end: Math.min(chunkLength, span.end - chunkStart),
+      threadKind: span.threadKind,
+      status: span.status,
+    });
+  }
+  return local;
+}
+
+function renderTextChunkWithHighlights(
+  chunk: string,
+  keyPrefix: string,
+  highlightCtx: InlineHighlightRenderContext | undefined
+): React.ReactNode[] {
+  if (!chunk) {
+    return [];
+  }
+  if (!highlightCtx) {
+    return [chunk];
+  }
+  const start = highlightCtx.cursor.offset;
+  highlightCtx.cursor.offset += chunk.length;
+  const localSpans = sliceSpansForChunk(highlightCtx.spans, start, chunk.length);
+  if (localSpans.length === 0) {
+    return [chunk];
+  }
+  return renderHighlightedTextNodes({
+    text: chunk,
+    spans: localSpans,
+    keyPrefix,
+    activeThreadId: highlightCtx.activeThreadId,
+    hoveredThreadId: highlightCtx.hoveredThreadId,
+    insideInteractive: highlightCtx.insideInteractive,
+    onSelectThread: highlightCtx.onSelectThread,
+    onHoverThread: highlightCtx.onHoverThread,
+  });
+}
+
+function wrapEntityMentionIfHighlighted(
+  node: React.ReactNode,
+  displayText: string,
+  key: string,
+  highlightCtx: InlineHighlightRenderContext | undefined
+): React.ReactNode {
+  if (!highlightCtx) {
+    return node;
+  }
+  const start = highlightCtx.cursor.offset;
+  highlightCtx.cursor.offset += displayText.length;
+  const localSpans = sliceSpansForChunk(highlightCtx.spans, start, displayText.length);
+  const primary = localSpans[0];
+  if (!primary) {
+    return node;
+  }
+  const hasResearch = localSpans.some((s) => s.threadKind === 'research_request');
+  const isActive = localSpans.some(
+    (s) => s.threadId === highlightCtx.activeThreadId || s.threadId === highlightCtx.hoveredThreadId
+  );
+  return (
+    <mark
+      key={`${key}-hl`}
+      className={cx(
+        discussionStyles,
+        `discussion-mark${hasResearch ? ' discussion-mark-research' : ''}${isActive ? ' discussion-mark-active' : ''}`
+      )}
+      data-discussion-thread-id={primary.threadId}
+      data-discussion-active={isActive ? 'true' : 'false'}
+    >
+      {node}
+    </mark>
+  );
+}
+
 export function defaultResolveMediaUrl(media: MediaItem): string | null {
   const resolved = resolveAssetUrl(media.thumb_file || media.file);
   return resolved || null;
@@ -54,10 +152,11 @@ function renderPlainProseWithEntities(
   slice: string,
   keyPrefix: string,
   entityCtx?: InlineEntityRenderContext,
-  seenAutoEntities?: Set<string>
+  seenAutoEntities?: Set<string>,
+  highlightCtx?: InlineHighlightRenderContext
 ): React.ReactNode[] {
   if (!slice || !entityCtx?.autoRegex) {
-    return slice ? [slice] : [];
+    return renderTextChunkWithHighlights(slice, keyPrefix, highlightCtx);
   }
 
   const out: React.ReactNode[] = [];
@@ -68,7 +167,13 @@ function renderPlainProseWithEntities(
 
   while (match !== null) {
     if (match.index > lastIndex) {
-      out.push(slice.slice(lastIndex, match.index));
+      out.push(
+        ...renderTextChunkWithHighlights(
+          slice.slice(lastIndex, match.index),
+          `${keyPrefix}-seg-${matchIdx}`,
+          highlightCtx
+        )
+      );
     }
     const matchedText = match[1];
     if (!matchedText) continue;
@@ -79,29 +184,40 @@ function renderPlainProseWithEntities(
       matchIdx += 1;
       if (target.kind === 'person') {
         out.push(
-          <InlineEntityMention
-            key={key}
-            kind="person"
-            person={target.person}
-            displayText={matchedText}
-            baseUrl={entityCtx.baseUrl}
-            pronunciations={entityCtx.pronunciations}
-          />
+          wrapEntityMentionIfHighlighted(
+            <InlineEntityMention
+              key={key}
+              kind="person"
+              person={target.person}
+              displayText={matchedText}
+              baseUrl={entityCtx.baseUrl}
+              pronunciations={entityCtx.pronunciations}
+            />,
+            matchedText,
+            key,
+            highlightCtx
+          )
         );
       } else {
         out.push(
-          <InlineEntityMention
-            key={key}
-            kind="place"
-            place={target.place}
-            displayText={matchedText}
-            baseUrl={entityCtx.baseUrl}
-            pronunciations={entityCtx.pronunciations}
-          />
+          wrapEntityMentionIfHighlighted(
+            <InlineEntityMention
+              key={key}
+              kind="place"
+              place={target.place}
+              displayText={matchedText}
+              baseUrl={entityCtx.baseUrl}
+              pronunciations={entityCtx.pronunciations}
+            />,
+            matchedText,
+            key,
+            highlightCtx
+          )
         );
       }
     } else {
-      out.push(match[0]);
+      out.push(...renderTextChunkWithHighlights(match[0], `${keyPrefix}-raw-${matchIdx}`, highlightCtx));
+      matchIdx += 1;
     }
 
     lastIndex = match.index + match[0].length;
@@ -109,7 +225,7 @@ function renderPlainProseWithEntities(
   }
 
   if (lastIndex < slice.length) {
-    out.push(slice.slice(lastIndex));
+    out.push(...renderTextChunkWithHighlights(slice.slice(lastIndex), `${keyPrefix}-tail`, highlightCtx));
   }
 
   return out;
@@ -120,7 +236,8 @@ export function renderInlineMarkdownNodes(
   keyPrefix: string,
   citationCtx?: InlineCitationRenderContext,
   entityCtx?: InlineEntityRenderContext,
-  seenAutoEntities?: Set<string>
+  seenAutoEntities?: Set<string>,
+  highlightCtx?: InlineHighlightRenderContext
 ): React.ReactNode[] {
   const nodes: React.ReactNode[] = [];
   const tokenRe = createInlineMarkdownTokenRegex();
@@ -136,7 +253,8 @@ export function renderInlineMarkdownNodes(
           text.slice(lastIndex, match.index),
           `${keyPrefix}-p-${tokenIdx}`,
           entityCtx,
-          seenAutoEntities
+          seenAutoEntities,
+          highlightCtx
         )
       );
     }
@@ -148,11 +266,11 @@ export function renderInlineMarkdownNodes(
       const content = match[2] ?? match[3] ?? '';
       nodes.push(
         <strong key={key}>
-          {renderInlineMarkdownNodes(content, key, citationCtx, entityCtx, seenAutoEntities)}
+          {renderInlineMarkdownNodes(content, key, citationCtx, entityCtx, seenAutoEntities, highlightCtx)}
         </strong>
       );
     } else if (match[4] !== undefined) {
-      nodes.push(<code key={key}>{match[4]}</code>);
+      nodes.push(<code key={key}>{renderTextChunkWithHighlights(match[4], key, highlightCtx)}</code>);
     } else if (match[5] !== undefined) {
       const sourceId = match[5];
       const explicitMediaId = match[6] ?? null;
@@ -182,7 +300,11 @@ export function renderInlineMarkdownNodes(
           citationCtx.highlightedSourceId === sourceId;
 
         nodes.push(
-          <sup key={key} className={cx(markdownStyles, 'archival-footnote-sup')}>
+          <sup
+            key={key}
+            className={cx(markdownStyles, 'archival-footnote-sup')}
+            data-discussion-ignore="true"
+          >
             <button
               type="button"
               data-citation-source-id={sourceId}
@@ -262,39 +384,51 @@ export function renderInlineMarkdownNodes(
         const person = entityCtx?.peopleById?.get(entityId);
         if (person) {
           if (person.is_living || person.full_name === 'Living') {
-            nodes.push('Living');
+            nodes.push(...renderTextChunkWithHighlights('Living', key, highlightCtx));
           } else {
             seenAutoEntities?.add(`person:${person.id}`);
+            const displayText = explicitLabel ?? person.full_name;
             nodes.push(
-              <InlineEntityMention
-                key={key}
-                kind="person"
-                person={person}
-                displayText={explicitLabel ?? person.full_name}
-                baseUrl={entityCtx?.baseUrl}
-                pronunciations={entityCtx?.pronunciations}
-              />
+              wrapEntityMentionIfHighlighted(
+                <InlineEntityMention
+                  key={key}
+                  kind="person"
+                  person={person}
+                  displayText={displayText}
+                  baseUrl={entityCtx?.baseUrl}
+                  pronunciations={entityCtx?.pronunciations}
+                />,
+                displayText,
+                key,
+                highlightCtx
+              )
             );
           }
         } else {
-          nodes.push(explicitLabel ?? entityId);
+          nodes.push(...renderTextChunkWithHighlights(explicitLabel ?? entityId, key, highlightCtx));
         }
       } else {
         const place = entityCtx?.placesById?.get(entityId);
         if (place) {
           seenAutoEntities?.add(`place:${place.id}`);
+          const displayText = explicitLabel ?? place.name;
           nodes.push(
-            <InlineEntityMention
-              key={key}
-              kind="place"
-              place={place}
-              displayText={explicitLabel ?? place.name}
-              baseUrl={entityCtx?.baseUrl}
-              pronunciations={entityCtx?.pronunciations}
-            />
+            wrapEntityMentionIfHighlighted(
+              <InlineEntityMention
+                key={key}
+                kind="place"
+                place={place}
+                displayText={displayText}
+                baseUrl={entityCtx?.baseUrl}
+                pronunciations={entityCtx?.pronunciations}
+              />,
+              displayText,
+              key,
+              highlightCtx
+            )
           );
         } else {
-          nodes.push(explicitLabel ?? entityId);
+          nodes.push(...renderTextChunkWithHighlights(explicitLabel ?? entityId, key, highlightCtx));
         }
       }
     } else if (match[10] !== undefined && match[11] !== undefined) {
@@ -302,6 +436,7 @@ export function renderInlineMarkdownNodes(
       const href = match[11].trim();
       if (isSafeLinkHref(href)) {
         const isExternal = /^https?:\/\//i.test(href);
+        const linkHighlightCtx = highlightCtx ? { ...highlightCtx, insideInteractive: true } : undefined;
         nodes.push(
           <a
             key={key}
@@ -310,19 +445,21 @@ export function renderInlineMarkdownNodes(
             target={isExternal ? '_blank' : undefined}
             rel={isExternal ? 'noopener noreferrer' : undefined}
           >
-            {label}
+            {renderTextChunkWithHighlights(label, key, linkHighlightCtx)}
           </a>
         );
       } else {
-        nodes.push(label);
+        nodes.push(...renderTextChunkWithHighlights(label, key, highlightCtx));
       }
     } else if (match[12] !== undefined || match[13] !== undefined) {
       const content = match[12] ?? match[13] ?? '';
       nodes.push(
-        <em key={key}>{renderInlineMarkdownNodes(content, key, citationCtx, entityCtx, seenAutoEntities)}</em>
+        <em key={key}>
+          {renderInlineMarkdownNodes(content, key, citationCtx, entityCtx, seenAutoEntities, highlightCtx)}
+        </em>
       );
     } else {
-      nodes.push(match[0]);
+      nodes.push(...renderTextChunkWithHighlights(match[0], key, highlightCtx));
     }
 
     lastIndex = match.index + match[0].length;
@@ -331,7 +468,13 @@ export function renderInlineMarkdownNodes(
 
   if (lastIndex < text.length) {
     nodes.push(
-      ...renderPlainProseWithEntities(text.slice(lastIndex), `${keyPrefix}-tail`, entityCtx, seenAutoEntities)
+      ...renderPlainProseWithEntities(
+        text.slice(lastIndex),
+        `${keyPrefix}-tail`,
+        entityCtx,
+        seenAutoEntities,
+        highlightCtx
+      )
     );
   }
 

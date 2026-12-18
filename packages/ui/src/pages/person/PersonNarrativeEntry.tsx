@@ -1,8 +1,14 @@
 import type { ArchiveBundle, MediaItem, Narrative, Person, Place, SourceRecord } from '@kinloom/core';
 import { formatPublicCitation, orderNarrativeSources } from '@kinloom/core';
 import type React from 'react';
-import { ArchivalMarkdown, formatNarrativeDateSpan } from '../../components/ArchivalMarkdown.js';
+import { useMemo } from 'react';
+import {
+  ArchivalMarkdown,
+  extractArchivalMarkdownPlainText,
+  formatNarrativeDateSpan,
+} from '../../components/ArchivalMarkdown.js';
 import atomStyles from '../../components/Atoms.module.css';
+import { AnnotatedTextRegion } from '../../components/discussions/AnnotatedTextRegion.js';
 import { cx, joinClasses } from '../../lib/cx.js';
 import { PluginSlot } from '../../plugins/PluginContext.js';
 import narrativeStyles from './PersonNarratives.module.css';
@@ -216,6 +222,10 @@ export const PersonNarrativeEntry: React.FC<PersonNarrativeEntryProps> = ({
   const showBody = isBiography || isExpanded;
   const hasMarginalia = marginaliaEnabled && orderedSources.length > 0 && showBody;
   const showDateLabel = Boolean(dateLabel && !narrative.title.includes(dateLabel));
+  const plainBodyText = useMemo(
+    () => extractArchivalMarkdownPlainText(narrative.body_md, { peopleById, placesById }),
+    [narrative.body_md, peopleById, placesById]
+  );
 
   return (
     <article className={cx(narrativeStyles, getNarrativeEntryClassName(isBiography, hasMarginalia))}>
@@ -239,25 +249,31 @@ export const PersonNarrativeEntry: React.FC<PersonNarrativeEntryProps> = ({
             }
           }}
         >
-          <ArchivalMarkdown
-            markdown={narrative.body_md}
-            sourcesById={sourcesById}
-            mediaItems={bundle.media}
-            events={bundle.events}
-            subjectPersonId={person.id}
-            peopleById={peopleById}
-            placesById={placesById}
-            linkedPersonIds={narrative.person_ids}
-            linkedPlaceIds={narrative.place_ids}
-            narrativeSourceIds={narrative.source_ids}
-            readableSourceIds={readableSourceIds}
-            marginaliaMode={hasMarginalia ? 'folio' : 'off'}
-            baseUrl={baseUrl}
-            onInspectSource={onInspectSource}
-            onReadSource={onReadSource}
-            onOpenMedia={onOpenMedia}
-            resolveMediaUrl={resolveMediaUrl}
-          />
+          <AnnotatedTextRegion
+            field={`narrative.${narrative.id}`}
+            text={plainBodyText}
+            sectionLabel={narrative.title}
+          >
+            <ArchivalMarkdown
+              markdown={narrative.body_md}
+              sourcesById={sourcesById}
+              mediaItems={bundle.media}
+              events={bundle.events}
+              subjectPersonId={person.id}
+              peopleById={peopleById}
+              placesById={placesById}
+              linkedPersonIds={narrative.person_ids}
+              linkedPlaceIds={narrative.place_ids}
+              narrativeSourceIds={narrative.source_ids}
+              readableSourceIds={readableSourceIds}
+              marginaliaMode={hasMarginalia ? 'folio' : 'off'}
+              baseUrl={baseUrl}
+              onInspectSource={onInspectSource}
+              onReadSource={onReadSource}
+              onOpenMedia={onOpenMedia}
+              resolveMediaUrl={resolveMediaUrl}
+            />
+          </AnnotatedTextRegion>
         </div>
       )}
 

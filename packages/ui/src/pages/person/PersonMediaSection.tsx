@@ -1,9 +1,15 @@
-import type { MediaItem } from '@kinloom/core';
+import type { MediaItem, NormalizedRect } from '@kinloom/core';
 import { formatPublicProvenance } from '@kinloom/core';
 import type React from 'react';
 import { useCallback, useMemo, useState } from 'react';
 import { ArchivalLightbox, type ArchivalLightboxItem } from '../../components/ArchivalLightbox.js';
 import { ArchivalImage, resolveAssetUrl } from '../../components/Atoms.js';
+import { useOptionalDiscussionMode } from '../../components/discussions/DiscussionModeContext.js';
+import {
+  DEFAULT_KEYBOARD_PHOTO_REGION,
+  LightboxDiscussionDrawerSection,
+  LightboxRegionAnnotator,
+} from '../../components/discussions/LightboxRegionAnnotator.js';
 import mediaGalleryStyles from '../../components/MediaGallery.module.css';
 import { MediaPlayer } from '../../components/MediaPlayer.js';
 import { useArchiveData } from '../../context/ArchiveDataContext.js';
@@ -271,14 +277,21 @@ export const PersonMediaLightbox: React.FC<PersonMediaLightboxProps> = ({
   onSetLightbox,
 }) => {
   const { baseUrl: contextBaseUrl } = useArchiveData();
+  const discussion = useOptionalDiscussionMode();
   const effectiveBase = baseUrl ?? contextBaseUrl;
+  const [isDrawingRegion, setIsDrawingRegion] = useState(false);
+  const [draftRegion, setDraftRegion] = useState<NormalizedRect | null>(null);
 
   const closeLightbox = useCallback(() => {
+    setIsDrawingRegion(false);
+    setDraftRegion(null);
     onSetLightbox({ kind: 'closed' });
   }, [onSetLightbox]);
 
   const handleChangeIndex = useCallback(
     (nextIndex: number) => {
+      setIsDrawingRegion(false);
+      setDraftRegion(null);
       onSetLightbox((prev) => (prev.kind === 'gallery' ? { kind: 'gallery', index: nextIndex } : prev));
     },
     [onSetLightbox]
@@ -295,6 +308,7 @@ export const PersonMediaLightbox: React.FC<PersonMediaLightboxProps> = ({
   }, [lightbox, personMedia, effectiveBase, baseUrl]);
 
   const activeIndex = lightbox.kind === 'gallery' ? lightbox.index : lightbox.kind === 'single' ? 0 : null;
+  const discussionsAvailable = Boolean(discussion?.isAvailable);
 
   return (
     <ArchivalLightbox
@@ -304,6 +318,48 @@ export const PersonMediaLightbox: React.FC<PersonMediaLightboxProps> = ({
       onChangeIndex={handleChangeIndex}
       dialogAriaLabel={KINLOOM_VOCABULARY.person.mediaLightboxAria}
       thumbnailsAriaLabel="Lightbox thumbnails"
+      stageOverlayActive={isDrawingRegion}
+      renderStageOverlay={
+        discussionsAvailable
+          ? (activeItem) => (
+              <LightboxRegionAnnotator
+                mediaId={activeItem.id}
+                isDrawing={isDrawingRegion}
+                draftRegion={draftRegion}
+                onFinishDrawing={(region) => {
+                  setIsDrawingRegion(false);
+                  setDraftRegion(region);
+                }}
+              />
+            )
+          : undefined
+      }
+      renderDrawerExtra={
+        discussionsAvailable
+          ? (activeItem) => (
+              <LightboxDiscussionDrawerSection
+                mediaId={activeItem.id}
+                isDrawing={isDrawingRegion}
+                draftRegion={draftRegion}
+                onStartDrawing={() => {
+                  setDraftRegion(null);
+                  setIsDrawingRegion(true);
+                }}
+                onCancelDrawing={() => {
+                  setIsDrawingRegion(false);
+                }}
+                onPinKeyboardRegion={() => {
+                  setIsDrawingRegion(false);
+                  setDraftRegion(DEFAULT_KEYBOARD_PHOTO_REGION);
+                }}
+                onClearDraftRegion={() => {
+                  setDraftRegion(null);
+                  setIsDrawingRegion(false);
+                }}
+              />
+            )
+          : undefined
+      }
     />
   );
 };

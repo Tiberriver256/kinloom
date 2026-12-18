@@ -1,7 +1,7 @@
-import type { AgentTokenScope } from '@kinloom/core';
+import type { AgentTokenScope, UserRole } from '@kinloom/core';
 
 export type AdminConfirmState =
-  | { readonly kind: 'demote'; readonly email: string }
+  | { readonly kind: 'demote'; readonly email: string; readonly targetRole?: UserRole | undefined }
   | { readonly kind: 'revoke_invite'; readonly token: string }
   | { readonly kind: 'revoke_token'; readonly tokenId: string };
 

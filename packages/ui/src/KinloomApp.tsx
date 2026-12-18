@@ -39,6 +39,7 @@ import { useOptionalOnboarding } from './context/OnboardingContext.js';
 import { useDocumentTitle } from './hooks/useDocumentTitle.js';
 import { useThemePreference } from './hooks/useThemePreference.js';
 import { cx } from './lib/cx.js';
+import type { DiscussionsClient } from './lib/discussionModel.js';
 import { readTutorialQueryParam, stripTutorialQueryParam } from './lib/tutorialModel.js';
 import { KINLOOM_VOCABULARY } from './lib/vocabulary.js';
 import { IndexPage } from './pages/IndexPage.js';
@@ -85,6 +86,10 @@ const PlacesIndexPage = lazyImport(async () => {
 const RecentChangesPage = lazyImport(async () => {
   const module = await import('./pages/RecentChangesPage.js');
   return { default: module.RecentChangesPage };
+});
+const ResearchQueuePage = lazyImport(async () => {
+  const module = await import('./pages/research/ResearchQueuePage.js');
+  return { default: module.ResearchQueuePage };
 });
 const TimePage = lazyImport(async () => {
   const module = await import('./pages/TimePage.js');
@@ -137,6 +142,7 @@ export interface KinloomAppProps {
   initialOnboarding?: OnboardingSessionResponse | undefined;
   session?: ArchiveSession | null;
   capabilities?: Partial<ArchiveCapabilities>;
+  discussionsClient?: DiscussionsClient;
   /**
    * Optional MemoryRouter initial entries for unit/component tests.
    * When omitted, uses BrowserRouter with `baseUrl`.
@@ -187,6 +193,7 @@ const BUILT_IN_ROUTE_TITLES: readonly BuiltInRouteTitleEntry[] = [
   { path: '/kinship', pageTitle: KINLOOM_VOCABULARY.kinship.heading },
   { path: '/evidence', pageTitle: KINLOOM_VOCABULARY.evidence.heading },
   { path: '/changes', pageTitle: KINLOOM_VOCABULARY.nav.recentChanges },
+  { path: '/research', pageTitle: KINLOOM_VOCABULARY.nav.researchQueue },
   { path: '/admin', pageTitle: KINLOOM_VOCABULARY.nav.siteSettings },
   { path: '/ai-assistants', pageTitle: 'Use with an AI Assistant' },
 ];
@@ -375,6 +382,7 @@ const ArchiveRoutes: React.FC = () => {
       <Route path="/kinship" element={<KinshipPage />} />
       <Route path="/evidence" element={<EvidencePage />} />
       <Route path="/changes" element={<RecentChangesPage />} />
+      <Route path="/research" element={<ResearchQueuePage />} />
       <Route path="/admin" element={<AdminPage />} />
       <Route path="/ai-assistants" element={<AiAssistantsPage />} />
       {pluginRoutes.map((route) => {
@@ -469,6 +477,7 @@ export const KinloomApp: React.FC<KinloomAppProps> = ({
   initialOnboarding,
   session,
   capabilities,
+  discussionsClient,
   initialEntries,
 }) => {
   useThemePreference();
@@ -508,6 +517,7 @@ export const KinloomApp: React.FC<KinloomAppProps> = ({
           initialOnboarding={initialOnboarding}
           session={session}
           capabilities={capabilities}
+          discussionsClient={discussionsClient}
         >
           {initialEntries ? (
             <MemoryRouter initialEntries={initialEntries}>{shell}</MemoryRouter>

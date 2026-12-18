@@ -112,6 +112,15 @@ export const AdminPage: React.FC<AdminPageProps> = ({ adminClient, extraSettings
             pendingConfirm={access.pendingConfirm}
             onSetPendingConfirm={access.setPendingConfirm}
             onToggleRole={access.handleToggleRole}
+            onUpdateRole={access.handleUpdateRole}
+            canCreateUser={access.canCreateUser}
+            newMemberEmail={access.newMemberEmail}
+            newMemberName={access.newMemberName}
+            newMemberRole={access.newMemberRole}
+            onNewMemberEmailChange={access.setNewMemberEmail}
+            onNewMemberNameChange={access.setNewMemberName}
+            onNewMemberRoleChange={access.setNewMemberRole}
+            onCreateUser={access.handleCreateUser}
           />
 
           <InvitesSection

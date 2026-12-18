@@ -1,4 +1,5 @@
 import type React from 'react';
+import { Suspense } from 'react';
 import { Link } from 'react-router-dom';
 import type { ArchiveCapabilities, ArchiveSession } from '../../context/ArchiveDataContext.js';
 import type { useThemePreference } from '../../hooks/useThemePreference.js';
@@ -9,9 +10,15 @@ import { KINLOOM_VOCABULARY } from '../../lib/vocabulary.js';
 import { PluginSlot } from '../../plugins/PluginContext.js';
 import { initialsOf } from '../Atoms.js';
 import topBarStyles from '../ExplorerTopBar.module.css';
+import { lazyImport } from '../lazyImport.js';
 import wikiChromeStyles from '../wiki/WikiChrome.module.css';
 import { CalendarIcon, CaretDownIcon, MenuToggleIcon, PodcastIcon, ShareIcon } from './TopBarIcons.js';
 import type { VisiblePluginNavRoute } from './TopBarPrimaryNav.js';
+
+const LazyTopBarResearchEmailSwitch = lazyImport(async () => {
+  const mod = await import('./TopBarResearchEmailSwitch.js');
+  return { default: mod.TopBarResearchEmailSwitch };
+});
 
 export type TopBarThemePreference = ReturnType<typeof useThemePreference>['preference'];
 
@@ -107,7 +114,7 @@ const AccountMenuHeader: React.FC<{
       <div className={cx(wikiChromeStyles, 'topbar-account-menu-header')}>
         <strong>{memberLabel}</strong>
         <span className={cx(wikiChromeStyles, 'wiki-role-chip')}>
-          {session?.role === 'admin' ? 'Admin' : 'Editor'}
+          {session?.role === 'admin' ? 'Admin' : session?.role === 'viewer' ? 'Viewer' : 'Editor'}
         </span>
       </div>
     );
@@ -416,13 +423,62 @@ const MobileGuideMenuSection: React.FC<{
   </li>
 );
 
+const ResearchEmailPreferencesGroup: React.FC<{
+  readonly isSignedInMember: boolean;
+  readonly discussionsAvailable: boolean;
+  readonly researchEmailOptOut: boolean | null;
+  readonly loading: boolean;
+  readonly onToggle: (() => void) | undefined;
+}> = ({ isSignedInMember, discussionsAvailable, researchEmailOptOut, loading, onToggle }) => {
+  if (!isSignedInMember || !discussionsAvailable || !onToggle) {
+    return null;
+  }
+  return (
+    <Suspense fallback={null}>
+      <LazyTopBarResearchEmailSwitch
+        researchEmailOptOut={researchEmailOptOut}
+        loading={loading}
+        onToggle={onToggle}
+      />
+    </Suspense>
+  );
+};
+
 const AccountAdminLinks: React.FC<{
   readonly pathname: string;
   readonly isSignedInMember: boolean;
   readonly capabilities: ArchiveCapabilities;
+  readonly canViewResearchQueue: boolean;
+  readonly openResearchCount: number | null;
   readonly onCloseAccount: () => void;
-}> = ({ pathname, isSignedInMember, capabilities, onCloseAccount }) => (
+}> = ({
+  pathname,
+  isSignedInMember,
+  capabilities,
+  canViewResearchQueue,
+  openResearchCount,
+  onCloseAccount,
+}) => (
   <>
+    {canViewResearchQueue && (
+      <li>
+        <Link
+          to="/research"
+          className={cx(
+            wikiChromeStyles,
+            `topbar-account-item topbar-shortcut-switch ${pathname === '/research' ? 'active' : ''}`
+          )}
+          aria-current={pathname === '/research' ? 'page' : undefined}
+          onClick={onCloseAccount}
+        >
+          <span>{KINLOOM_VOCABULARY.nav.researchQueue}</span>
+          {openResearchCount !== null && openResearchCount > 0 && (
+            <span className={cx(wikiChromeStyles, 'wiki-role-chip')}>{openResearchCount}</span>
+          )}
+        </Link>
+      </li>
+    )}
+
     {isSignedInMember && capabilities.hasRevisionHistory && (
       <li>
         <Link
@@ -464,6 +520,12 @@ export interface TopBarAccountMenuProps {
   readonly memberLabel: string;
   readonly session: ArchiveSession | null;
   readonly capabilities: ArchiveCapabilities;
+  readonly canViewResearchQueue?: boolean | undefined;
+  readonly openResearchCount?: number | null | undefined;
+  readonly discussionsAvailable?: boolean | undefined;
+  readonly researchEmailOptOut?: boolean | null | undefined;
+  readonly researchPreferencesLoading?: boolean | undefined;
+  readonly onToggleResearchEmailNotifications?: (() => void) | undefined;
   readonly hasLogout: boolean;
   readonly signingOut: boolean;
   readonly hasOnboarding: boolean;
@@ -501,6 +563,12 @@ export const TopBarAccountMenu: React.FC<TopBarAccountMenuProps> = ({
   memberLabel,
   session,
   capabilities,
+  canViewResearchQueue = false,
+  openResearchCount = null,
+  discussionsAvailable = false,
+  researchEmailOptOut = null,
+  researchPreferencesLoading = false,
+  onToggleResearchEmailNotifications,
   hasLogout,
   signingOut,
   hasOnboarding,
@@ -604,7 +672,17 @@ export const TopBarAccountMenu: React.FC<TopBarAccountMenuProps> = ({
           pathname={pathname}
           isSignedInMember={isSignedInMember}
           capabilities={capabilities}
+          canViewResearchQueue={canViewResearchQueue}
+          openResearchCount={openResearchCount}
           onCloseAccount={onCloseAccount}
+        />
+
+        <ResearchEmailPreferencesGroup
+          isSignedInMember={isSignedInMember}
+          discussionsAvailable={discussionsAvailable}
+          researchEmailOptOut={researchEmailOptOut}
+          loading={researchPreferencesLoading}
+          onToggle={onToggleResearchEmailNotifications}
         />
 
         <AppearanceRadioGroup

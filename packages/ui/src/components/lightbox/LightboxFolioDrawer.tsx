@@ -27,6 +27,7 @@ export interface LightboxFolioDrawerProps {
   readonly onToggleRuler: () => void;
   readonly onSelectQuadrant: (q: LightboxQuadrantSpec) => void;
   readonly onResetView: () => void;
+  readonly extraContent?: React.ReactNode | undefined;
 }
 
 const DrawerMetadataList: React.FC<{ readonly item: ArchivalLightboxItem }> = ({ item }) => (
@@ -69,6 +70,7 @@ const DrawerLensTools: React.FC<{
   readonly onToggleRuler: () => void;
   readonly onSelectQuadrant: (q: LightboxQuadrantSpec) => void;
   readonly onResetView: () => void;
+  readonly extraContent?: React.ReactNode | undefined;
 }> = ({
   zoom,
   rotation,
@@ -178,6 +180,7 @@ export const LightboxFolioDrawer: React.FC<LightboxFolioDrawerProps> = ({
   onToggleRuler,
   onSelectQuadrant,
   onResetView,
+  extraContent,
 }) => {
   const [copiedCite, setCopiedCite] = useState(false);
   const citationText = item.citation || item.provenance || item.meta || headerTitle;
@@ -258,6 +261,8 @@ export const LightboxFolioDrawer: React.FC<LightboxFolioDrawerProps> = ({
             )}
             {item.footerAction}
           </div>
+
+          {extraContent}
         </div>
       )}
     </aside>

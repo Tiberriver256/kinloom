@@ -33,6 +33,10 @@ export function useAdminAccessData({
   const [pendingConfirm, setPendingConfirm] = useState<AdminConfirmState | null>(null);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
 
+  const [newMemberEmail, setNewMemberEmail] = useState('');
+  const [newMemberName, setNewMemberName] = useState('');
+  const [newMemberRole, setNewMemberRole] = useState<UserRole>('viewer');
+
   const [inviteLabel, setInviteLabel] = useState('');
   const [inviteDays, setInviteDays] = useState('30');
   const [createdInviteUrl, setCreatedInviteUrl] = useState<string | null>(null);
@@ -148,17 +152,45 @@ export function useAdminAccessData({
       });
   };
 
-  const handleToggleRole = async (user: UserRecord): Promise<void> => {
-    if (!client) {
+  const handleUpdateRole = async (user: UserRecord, nextRole: UserRole): Promise<void> => {
+    if (!client || nextRole === user.role) {
       return;
     }
-    const nextRole: UserRole = user.role === 'admin' ? 'editor' : 'admin';
     setBusyKey(`role:${user.email}`);
     setPendingConfirm(null);
     setError(null);
     try {
       const updated = await client.updateUserRole(user.email, { role: nextRole });
       setUsers((prev) => prev.map((u) => (u.email === updated.email ? updated : u)));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
+  const handleToggleRole = async (user: UserRecord): Promise<void> => {
+    const nextRole: UserRole = user.role === 'admin' ? 'editor' : user.role === 'viewer' ? 'editor' : 'admin';
+    await handleUpdateRole(user, nextRole);
+  };
+
+  const handleCreateUser = async (e: React.FormEvent): Promise<void> => {
+    e.preventDefault();
+    if (!client?.createUser || !newMemberEmail.trim() || !newMemberName.trim()) {
+      return;
+    }
+    setBusyKey('create_user');
+    setError(null);
+    try {
+      const created = await client.createUser({
+        email: newMemberEmail.trim(),
+        display_name: newMemberName.trim(),
+        role: newMemberRole,
+      });
+      setUsers((prev) => [...prev.filter((u) => u.email !== created.email), created]);
+      setNewMemberEmail('');
+      setNewMemberName('');
+      setNewMemberRole('viewer');
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -275,9 +307,18 @@ export function useAdminAccessData({
     revealedSecret,
     setRevealedSecret,
     copiedSecret,
+    newMemberEmail,
+    setNewMemberEmail,
+    newMemberName,
+    setNewMemberName,
+    newMemberRole,
+    setNewMemberRole,
+    canCreateUser: Boolean(client?.createUser),
     copyText,
     handleCopySecret,
     handleToggleRole,
+    handleUpdateRole,
+    handleCreateUser,
     handleCreateInvite,
     handleRevokeInvite,
     handleCreateToken,

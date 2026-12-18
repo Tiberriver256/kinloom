@@ -50,6 +50,7 @@ export const KINLOOM_VOCABULARY = {
     searchTooltip: 'Search people, places, events, and source pages (/ or ⌘K)',
     signInToEdit: 'Sign in to edit',
     recentChanges: 'Revision History',
+    researchQueue: 'Research Queue',
     siteSettings: 'Site Administration',
     signOut: 'Sign Out',
     signingOut: 'Signing out…',

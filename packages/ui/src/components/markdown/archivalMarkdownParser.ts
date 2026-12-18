@@ -285,3 +285,85 @@ export function formatNarrativeDateSpan(dateSpan?: string | null): string | null
   }
   return formatSingleEdtfDate(trimmed);
 }
+
+function extractInlinePlainText(
+  text: string,
+  peopleById?: ReadonlyMap<string, Person>,
+  placesById?: ReadonlyMap<string, Place>
+): string {
+  const tokenRe = createInlineMarkdownTokenRegex();
+  let out = '';
+  let lastIndex = 0;
+  let match: RegExpExecArray | null = tokenRe.exec(text);
+
+  while (match !== null) {
+    if (match.index > lastIndex) {
+      out += text.slice(lastIndex, match.index);
+    }
+
+    if (match[2] !== undefined || match[3] !== undefined) {
+      out += extractInlinePlainText(match[2] ?? match[3] ?? '', peopleById, placesById);
+    } else if (match[4] !== undefined) {
+      out += match[4];
+    } else if (match[5] !== undefined) {
+      // Footnote citation marker is excluded from canonical prose text.
+    } else if (match[7] !== undefined && match[8] !== undefined) {
+      const entityKind = match[7] as 'person' | 'place';
+      const entityId = match[8];
+      const explicitLabel = match[9]?.trim() || undefined;
+      if (entityKind === 'person') {
+        const person = peopleById?.get(entityId);
+        if (person) {
+          out +=
+            person.is_living || person.full_name === 'Living'
+              ? 'Living'
+              : (explicitLabel ?? person.full_name);
+        } else {
+          out += explicitLabel ?? entityId;
+        }
+      } else {
+        const place = placesById?.get(entityId);
+        out += place ? (explicitLabel ?? place.name) : (explicitLabel ?? entityId);
+      }
+    } else if (match[10] !== undefined && match[11] !== undefined) {
+      out += match[10];
+    } else if (match[12] !== undefined || match[13] !== undefined) {
+      out += extractInlinePlainText(match[12] ?? match[13] ?? '', peopleById, placesById);
+    } else {
+      out += match[0];
+    }
+
+    lastIndex = match.index + match[0].length;
+    match = tokenRe.exec(text);
+  }
+
+  if (lastIndex < text.length) {
+    out += text.slice(lastIndex);
+  }
+  return out;
+}
+
+/**
+ * Projects Kinloom archival Markdown into canonical plain prose matching the exact
+ * character sequence rendered by `ArchivalMarkdown` (excluding footnote superscript triggers).
+ */
+export function extractArchivalMarkdownPlainText(
+  markdown: string,
+  options?: {
+    readonly peopleById?: ReadonlyMap<string, Person> | undefined;
+    readonly placesById?: ReadonlyMap<string, Place> | undefined;
+  }
+): string {
+  const blocks = parseMarkdownBlocks(markdown);
+  const blockTexts: string[] = [];
+  for (const block of blocks) {
+    if (block.kind === 'list') {
+      for (const item of block.items) {
+        blockTexts.push(extractInlinePlainText(item, options?.peopleById, options?.placesById));
+      }
+    } else {
+      blockTexts.push(extractInlinePlainText(block.text, options?.peopleById, options?.placesById));
+    }
+  }
+  return blockTexts.join('\n');
+}
