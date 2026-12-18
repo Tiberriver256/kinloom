@@ -13,22 +13,41 @@ interface ControlContrastResult {
   minBoundaryContrast: number;
 }
 
+async function waitForThemeSettled(page: Page): Promise<void> {
+  await page.evaluate(
+    () =>
+      new Promise<void>((resolve) => {
+        for (const anim of document.getAnimations()) {
+          anim.finish();
+        }
+        requestAnimationFrame(() => {
+          for (const anim of document.getAnimations()) {
+            anim.finish();
+          }
+          requestAnimationFrame(() => resolve());
+        });
+      })
+  );
+}
+
 async function applyThemeMode(page: Page, mode: ThemeMode): Promise<void> {
   if (mode === 'dark-os') {
-    await page.emulateMedia({ colorScheme: 'dark' });
+    await page.emulateMedia({ colorScheme: 'dark', reducedMotion: 'reduce' });
     await page.evaluate(() => {
       window.localStorage.removeItem('kinloom-theme');
       document.documentElement.removeAttribute('data-theme');
     });
+    await waitForThemeSettled(page);
     return;
   }
 
-  await page.emulateMedia({ colorScheme: 'light' });
+  await page.emulateMedia({ colorScheme: 'light', reducedMotion: 'reduce' });
   const explicitTheme = mode === 'dark-explicit' ? 'dark' : 'light';
   await page.evaluate((theme) => {
     window.localStorage.setItem('kinloom-theme', theme);
     document.documentElement.setAttribute('data-theme', theme);
   }, explicitTheme);
+  await waitForThemeSettled(page);
 }
 
 async function measureControlsContrast(page: Page, selectors: string[]): Promise<ControlContrastResult[]> {

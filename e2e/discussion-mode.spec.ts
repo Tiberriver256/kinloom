@@ -593,14 +593,23 @@ test('4. Photo / Document Lightbox Region Annotator (pointer drag + keyboard fal
   await expect(stageImg).toBeVisible();
   await expect(overlay).toBeVisible();
 
-  const imgBox = await stageImg.boundingBox();
+  await expect
+    .poll(async () => {
+      const [imgBoxNow, overlayBoxNow] = await Promise.all([stageImg.boundingBox(), overlay.boundingBox()]);
+      if (!imgBoxNow || !overlayBoxNow) {
+        return Number.POSITIVE_INFINITY;
+      }
+      return Math.max(
+        Math.abs(overlayBoxNow.x - imgBoxNow.x),
+        Math.abs(overlayBoxNow.y - imgBoxNow.y),
+        Math.abs(overlayBoxNow.width - imgBoxNow.width),
+        Math.abs(overlayBoxNow.height - imgBoxNow.height)
+      );
+    })
+    .toBeLessThanOrEqual(3);
+
   const overlayBox = await overlay.boundingBox();
-  expect(imgBox).not.toBeNull();
   expect(overlayBox).not.toBeNull();
-  expect(Math.abs(overlayBox!.x - imgBox!.x)).toBeLessThanOrEqual(3);
-  expect(Math.abs(overlayBox!.y - imgBox!.y)).toBeLessThanOrEqual(3);
-  expect(Math.abs(overlayBox!.width - imgBox!.width)).toBeLessThanOrEqual(3);
-  expect(Math.abs(overlayBox!.height - imgBox!.height)).toBeLessThanOrEqual(3);
 
   // Real pointer drag across the image
   await lightbox.getByRole('button', { name: 'Mark area on photo' }).click();
