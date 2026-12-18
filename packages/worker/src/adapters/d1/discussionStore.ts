@@ -1,4 +1,5 @@
 import {
+  type ClaimCompletionEmailDispatchInput,
   type ClaimStoredResearchRequestInput,
   type CompleteStoredResearchRequestInput,
   type CreateStoredDiscussionThreadInput,
@@ -11,10 +12,12 @@ import {
   DiscussionLinkedSourceSchema,
   type DiscussionStore,
   DiscussionThreadKindSchema,
+  DiscussionThreadNotFoundError,
   type DiscussionThreadStatus,
   DiscussionThreadStatusSchema,
   type InsertStoredDiscussionCommentInput,
   type RecordCompletionEmailSentInput,
+  type ReleaseCompletionEmailClaimInput,
   type SoftDeleteDiscussionCommentResult,
   type StoredDiscussionComment,
   type StoredDiscussionThread,
@@ -249,6 +252,20 @@ export class D1DiscussionStore implements DiscussionStore {
     return raw !== null ? mapCommentRow(raw) : null;
   }
 
+  async countRecentCommentsByAuthor(authorId: string, sinceIso: string): Promise<number> {
+    const row = await withTransientD1Retry(() =>
+      prepareD1Statement(
+        this.db,
+        `SELECT COUNT(*) AS cnt
+           FROM discussion_comments
+           WHERE author_id = ? AND created_at > ?`
+      )
+        .bind(authorId, sinceIso)
+        .first<{ cnt?: unknown }>()
+    );
+    return Number(row?.cnt ?? 0);
+  }
+
   async createThreadWithOpeningComment(
     input: CreateStoredDiscussionThreadInput
   ): Promise<StoredDiscussionThreadWithComments> {
@@ -344,7 +361,12 @@ export class D1DiscussionStore implements DiscussionStore {
       `INSERT INTO discussion_comments (
          comment_id, thread_id, author_id, author_key, author_name, author_role,
          body_md, is_resolution, created_at
-       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+       )
+       SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?
+       WHERE EXISTS (
+         SELECT 1 FROM discussion_threads
+         WHERE thread_id = ? AND deleted_at IS NULL
+       )`
     ).bind(
       input.comment_id,
       input.thread_id,
@@ -354,7 +376,8 @@ export class D1DiscussionStore implements DiscussionStore {
       input.author_role,
       input.body_md,
       input.is_resolution ? 1 : 0,
-      input.created_at
+      input.created_at,
+      input.thread_id
     );
 
     const touchThreadStmt = prepareD1Statement(
@@ -364,9 +387,13 @@ export class D1DiscussionStore implements DiscussionStore {
          WHERE thread_id = ? AND deleted_at IS NULL`
     ).bind(input.created_at, input.thread_id);
 
-    await withTransientD1Retry(() => this.db.batch([insertStmt, touchThreadStmt]), {
+    const results = await withTransientD1Retry(() => this.db.batch([insertStmt, touchThreadStmt]), {
       retryTransportErrors: false,
     });
+
+    if ((results[0]?.meta.changes ?? 0) === 0) {
+      throw new DiscussionThreadNotFoundError(input.thread_id);
+    }
 
     return {
       comment_id: input.comment_id,
@@ -487,10 +514,32 @@ export class D1DiscussionStore implements DiscussionStore {
   async completeResearchRequest(
     input: CompleteStoredResearchRequestInput
   ): Promise<StoredDiscussionThreadWithComments | null> {
-    const existing = await this.getThreadById(input.thread_id);
-    if (!existing || existing.thread_kind !== 'research_request') {
-      return null;
-    }
+    // Insert resolution comment before updating thread status so both share the exact open/in_progress guard atomically.
+    const insertResolutionStmt = prepareD1Statement(
+      this.db,
+      `INSERT INTO discussion_comments (
+         comment_id, thread_id, author_id, author_key, author_name, author_role,
+         body_md, is_resolution, created_at
+       )
+       SELECT ?, ?, ?, ?, ?, ?, ?, 1, ?
+       WHERE EXISTS (
+         SELECT 1 FROM discussion_threads
+         WHERE thread_id = ?
+           AND deleted_at IS NULL
+           AND thread_kind = 'research_request'
+           AND status IN ('open', 'in_progress')
+       )`
+    ).bind(
+      input.resolution_comment.comment_id,
+      input.resolution_comment.thread_id,
+      input.resolution_comment.author_id,
+      input.resolution_comment.author_key,
+      input.resolution_comment.author_name,
+      input.resolution_comment.author_role,
+      input.resolution_comment.body_md,
+      input.resolution_comment.created_at,
+      input.thread_id
+    );
 
     const updateThreadStmt = prepareD1Statement(
       this.db,
@@ -502,7 +551,8 @@ export class D1DiscussionStore implements DiscussionStore {
              updated_at = ?
          WHERE thread_id = ?
            AND deleted_at IS NULL
-           AND thread_kind = 'research_request'`
+           AND thread_kind = 'research_request'
+           AND status IN ('open', 'in_progress')`
     ).bind(
       input.resolution_summary,
       JSON.stringify(input.linked_sources),
@@ -511,32 +561,53 @@ export class D1DiscussionStore implements DiscussionStore {
       input.thread_id
     );
 
-    const insertResolutionStmt = prepareD1Statement(
-      this.db,
-      `INSERT INTO discussion_comments (
-         comment_id, thread_id, author_id, author_key, author_name, author_role,
-         body_md, is_resolution, created_at
-       ) VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?)`
-    ).bind(
-      input.resolution_comment.comment_id,
-      input.resolution_comment.thread_id,
-      input.resolution_comment.author_id,
-      input.resolution_comment.author_key,
-      input.resolution_comment.author_name,
-      input.resolution_comment.author_role,
-      input.resolution_comment.body_md,
-      input.resolution_comment.created_at
-    );
-
     const results = await withTransientD1Retry(
-      () => this.db.batch([updateThreadStmt, insertResolutionStmt]),
+      () => this.db.batch([insertResolutionStmt, updateThreadStmt]),
       { retryTransportErrors: false }
     );
 
-    if ((results[0]?.meta.changes ?? 0) === 0) {
+    if ((results[1]?.meta.changes ?? 0) === 0) {
       return null;
     }
     return this.getThreadById(input.thread_id);
+  }
+
+  async claimCompletionEmailDispatch(input: ClaimCompletionEmailDispatchInput): Promise<boolean> {
+    const res = await withTransientD1Retry(
+      () =>
+        prepareD1Statement(
+          this.db,
+          `UPDATE discussion_threads
+             SET completion_email_id = ?
+             WHERE thread_id = ?
+               AND deleted_at IS NULL
+               AND completion_email_sent_at IS NULL
+               AND completion_email_id IS NULL`
+        )
+          .bind(input.claim_token, input.thread_id)
+          .run(),
+      { retryTransportErrors: false }
+    );
+    return (res.meta.changes ?? 0) > 0;
+  }
+
+  async releaseCompletionEmailClaim(input: ReleaseCompletionEmailClaimInput): Promise<boolean> {
+    const res = await withTransientD1Retry(
+      () =>
+        prepareD1Statement(
+          this.db,
+          `UPDATE discussion_threads
+             SET completion_email_id = NULL
+             WHERE thread_id = ?
+               AND deleted_at IS NULL
+               AND completion_email_sent_at IS NULL
+               AND completion_email_id = ?`
+        )
+          .bind(input.thread_id, input.claim_token)
+          .run(),
+      { retryTransportErrors: false }
+    );
+    return (res.meta.changes ?? 0) > 0;
   }
 
   async recordCompletionEmailSent(input: RecordCompletionEmailSentInput): Promise<boolean> {

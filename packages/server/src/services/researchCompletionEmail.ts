@@ -204,16 +204,31 @@ export function buildDiscussionThreadDeepLink(params: {
   readonly isLivingLinked: boolean;
 }): string {
   const origin = normalizeOrigin(params.siteOrigin);
+  const qs = `?discussion=1&thread=${encodeURIComponent(params.threadId)}`;
   const slugSegment =
-    !params.isLivingLinked &&
-    (params.entityType === 'person' || params.entityType === 'place' || params.entityType === 'narrative') &&
-    params.entitySlug.trim().length > 0
+    !params.isLivingLinked && params.entitySlug.trim().length > 0
       ? params.entitySlug.trim()
       : params.entityId.trim();
-
   const pathSegment = encodeURIComponent(slugSegment);
-  const threadParam = encodeURIComponent(params.threadId);
-  return `${origin}/${params.entityType}/${pathSegment}?discussion=1&thread=${threadParam}`;
+
+  switch (params.entityType) {
+    case 'person':
+      return `${origin}/person/${pathSegment}${qs}`;
+    case 'place':
+      return `${origin}/place/${pathSegment}${qs}`;
+    case 'event':
+      return `${origin}/time${qs}`;
+    case 'source':
+      return `${origin}/evidence${qs}`;
+    case 'media':
+      return `${origin}/evidence${qs}`;
+    case 'narrative':
+      return `${origin}/person/${pathSegment}${qs}`;
+    default: {
+      const _exhaustive: never = params.entityType;
+      return _exhaustive;
+    }
+  }
 }
 
 export function buildDiscussionOptOutUrl(siteOrigin: string, token: string): string {

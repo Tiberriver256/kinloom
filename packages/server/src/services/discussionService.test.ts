@@ -420,7 +420,8 @@ describe('DiscussionService and researchCompletionEmail', () => {
     });
     expect(listedAfterDelete.threads).toHaveLength(0);
 
-    // Rate limit test with tight limit
+    // Rate limit test with tight limit (advance clock past prior 60s window first)
+    ports.clock.advanceMs(61_000);
     const tightService = new DiscussionService({
       repository: ports.repository,
       discussionStore: ports.discussionStore,
@@ -445,6 +446,33 @@ describe('DiscussionService and researchCompletionEmail', () => {
         input: { body_md: 'Too fast' },
       })
     ).rejects.toMatchObject({ status: 429, code: 'RATE_LIMITED' });
+
+    // Store-backed rate limit persists across fresh DiscussionService instances (simulating Worker fetches)
+    const freshWorkerService = new DiscussionService({
+      repository: ports.repository,
+      discussionStore: ports.discussionStore,
+      emailSender: ports.emailSender,
+      clock: ports.clock,
+      siteConfig: SITE_CONFIG,
+      sessionSecret: TEST_SECRET,
+      writeRateLimitMaxPerWindow: 2,
+      writeRateLimitWindowMs: 60_000,
+    });
+    await expect(
+      freshWorkerService.addReply({
+        threadId: wholeThread.thread_id,
+        principal: VIEWER_PRINCIPAL,
+        input: { body_md: 'Blocked across isolates' },
+      })
+    ).rejects.toMatchObject({ status: 429, code: 'RATE_LIMITED' });
+
+    ports.clock.advanceMs(61_000);
+    const afterWindow = await freshWorkerService.addReply({
+      threadId: wholeThread.thread_id,
+      principal: VIEWER_PRINCIPAL,
+      input: { body_md: 'Allowed after window' },
+    });
+    expect(afterWindow.body_md).toBe('Allowed after window');
   });
 
   it('completes research requests, dispatches Resend email idempotently, and supports retry after transient failure', async () => {
@@ -895,7 +923,7 @@ describe('DiscussionService and researchCompletionEmail', () => {
       service.applyEmailOptOutToken({ token: 'tampered.token', requestOrigin: ORIGIN })
     ).rejects.toBeInstanceOf(KinloomHttpError);
 
-    // Deep-link URL formatting check across entity kinds
+    // Deep-link URL formatting check across all entity kinds (valid SPA routes, never /media/:id)
     expect(
       buildDiscussionThreadDeepLink({
         siteOrigin: ORIGIN,
@@ -905,7 +933,57 @@ describe('DiscussionService and researchCompletionEmail', () => {
         threadId: 'thr_123',
         isLivingLinked: false,
       })
-    ).toBe(`${ORIGIN}/media/med_deceased?discussion=1&thread=thr_123`);
+    ).toBe(`${ORIGIN}/evidence?discussion=1&thread=thr_123`);
+    expect(
+      buildDiscussionThreadDeepLink({
+        siteOrigin: ORIGIN,
+        entityType: 'source',
+        entityId: 'src_1910_census',
+        entitySlug: 'src_1910_census',
+        threadId: 'thr_123',
+        isLivingLinked: false,
+      })
+    ).toBe(`${ORIGIN}/evidence?discussion=1&thread=thr_123`);
+    expect(
+      buildDiscussionThreadDeepLink({
+        siteOrigin: ORIGIN,
+        entityType: 'event',
+        entityId: 'evt_deceased',
+        entitySlug: 'evt_deceased',
+        threadId: 'thr_123',
+        isLivingLinked: false,
+      })
+    ).toBe(`${ORIGIN}/time?discussion=1&thread=thr_123`);
+    expect(
+      buildDiscussionThreadDeepLink({
+        siteOrigin: ORIGIN,
+        entityType: 'place',
+        entityId: 'plc_mill',
+        entitySlug: 'cedar-creek-mill',
+        threadId: 'thr_123',
+        isLivingLinked: false,
+      })
+    ).toBe(`${ORIGIN}/place/cedar-creek-mill?discussion=1&thread=thr_123`);
+    expect(
+      buildDiscussionThreadDeepLink({
+        siteOrigin: ORIGIN,
+        entityType: 'place',
+        entityId: 'plc_mill',
+        entitySlug: 'cedar-creek-mill',
+        threadId: 'thr_123',
+        isLivingLinked: true,
+      })
+    ).toBe(`${ORIGIN}/place/plc_mill?discussion=1&thread=thr_123`);
+    expect(
+      buildDiscussionThreadDeepLink({
+        siteOrigin: ORIGIN,
+        entityType: 'narrative',
+        entityId: 'nar_1',
+        entitySlug: 'arthur-alder',
+        threadId: 'thr_123',
+        isLivingLinked: false,
+      })
+    ).toBe(`${ORIGIN}/person/arthur-alder?discussion=1&thread=thr_123`);
     expect(asRevisionId(1)).toBe(1);
   });
 
@@ -1643,5 +1721,819 @@ describe('DiscussionService and researchCompletionEmail', () => {
         input: { body_md: 'Blocked guest reply' },
       })
     ).rejects.toThrow(KinloomHttpError);
+  });
+
+  it('enforces Eval 1 living-link completeness, dotted narrative anchors, public/stripLivingPortraits filtering, revoked-user skip, atomic claim/reply races, and pre-send lock determinism', async () => {
+    const { service, ports } = await seedFixtureArchive();
+
+    // Seed additional living-referenced place, source, deceased narrative, and soft-deleted living person/media
+    await ports.repository.commitAtomicMutations({
+      batch_id: null,
+      author: {
+        author_id: ADMIN_PRINCIPAL.email,
+        author_name: ADMIN_PRINCIPAL.display_name,
+        author_type: 'human',
+      },
+      nowIso: '2026-06-02T12:00:00.000Z',
+      operations: [
+        {
+          action: 'create',
+          entity_type: 'narrative',
+          entity_id: 'nar_deceased',
+          expected_parent_revision_id: null,
+          summary: 'Seed deceased narrative',
+          has_primary_source: true,
+          before_json: null,
+          after_json: {
+            id: 'nar_deceased',
+            slug: 'mill-history',
+            title: 'Mill History',
+            body_md: 'Historical mill construction notes.',
+            subject_person_id: 'per_deceased',
+            person_ids: ['per_deceased'],
+            place_ids: ['plc_mill'],
+            event_ids: ['evt_deceased'],
+            source_ids: ['src_1910_census'],
+          },
+        },
+        {
+          action: 'create',
+          entity_type: 'place',
+          entity_id: 'plc_living_home',
+          expected_parent_revision_id: null,
+          summary: 'Seed place referencing living person',
+          has_primary_source: true,
+          before_json: null,
+          after_json: {
+            id: 'plc_living_home',
+            slug: 'modern-residence',
+            name: 'Modern Residence',
+            full_name: 'Modern Residence, Oregon',
+            place_type: 'address',
+            parent_id: null,
+            person_id: 'per_living',
+          },
+        },
+        {
+          action: 'create',
+          entity_type: 'source',
+          entity_id: 'src_living_doc',
+          expected_parent_revision_id: null,
+          summary: 'Seed source referencing living person',
+          has_primary_source: true,
+          before_json: null,
+          after_json: {
+            id: 'src_living_doc',
+            citation: 'Private correspondence 2024',
+            source_type: 'letter',
+            person_ids: ['per_living'],
+          },
+        },
+        {
+          action: 'create',
+          entity_type: 'person',
+          entity_id: 'per_soft_deleted_living',
+          expected_parent_revision_id: null,
+          summary: 'Seed person living by cutoff',
+          has_primary_source: true,
+          before_json: null,
+          after_json: {
+            id: 'per_soft_deleted_living',
+            slug: 'deleted-living-person',
+            full_name: 'Jordan Alder',
+            given_name: 'Jordan',
+            surname: 'Alder',
+            is_living: false,
+            birth_edtf: '1995-04-10',
+            death_edtf: '',
+          },
+        },
+        {
+          action: 'create',
+          entity_type: 'media',
+          entity_id: 'med_soft_deleted_living',
+          expected_parent_revision_id: null,
+          summary: 'Seed media for soft-deleted living person',
+          has_primary_source: true,
+          before_json: null,
+          after_json: {
+            id: 'med_soft_deleted_living',
+            kind: 'family_photo',
+            person_ids: ['per_soft_deleted_living'],
+            file: '/media/jordan-1999.jpg',
+            caption: 'Jordan childhood photo',
+          },
+        },
+      ],
+    });
+
+    // Soft-delete per_soft_deleted_living and med_soft_deleted_living
+    const deletedPersonRow = await ports.repository.getEntity('person', 'per_soft_deleted_living');
+    const deletedMediaRow = await ports.repository.getEntity('media', 'med_soft_deleted_living');
+    await ports.repository.commitAtomicMutations({
+      batch_id: null,
+      author: {
+        author_id: ADMIN_PRINCIPAL.email,
+        author_name: ADMIN_PRINCIPAL.display_name,
+        author_type: 'human',
+      },
+      nowIso: '2026-06-03T12:00:00.000Z',
+      operations: [
+        {
+          action: 'delete',
+          entity_type: 'person',
+          entity_id: 'per_soft_deleted_living',
+          expected_parent_revision_id: deletedPersonRow!.current_revision_id,
+          summary: 'Soft-delete living person',
+          has_primary_source: true,
+          before_json: 'data' in deletedPersonRow! ? deletedPersonRow.data : null,
+          after_json: null,
+          soft_delete: true,
+        },
+        {
+          action: 'delete',
+          entity_type: 'media',
+          entity_id: 'med_soft_deleted_living',
+          expected_parent_revision_id: deletedMediaRow!.current_revision_id,
+          summary: 'Soft-delete living media',
+          has_primary_source: true,
+          before_json: 'data' in deletedMediaRow! ? deletedMediaRow.data : null,
+          after_json: null,
+          soft_delete: true,
+        },
+      ],
+    });
+
+    // Defect 1: cross-entity text_quote anchors (narrative.<id>.sub, timeline.<id>), untyped/place/source linked_sources, soft-deleted & missing fail-closed
+    expect(
+      await service.isEntityLivingLinked({
+        entityType: 'person',
+        entityId: 'per_deceased',
+        anchor: {
+          kind: 'text_quote',
+          field: 'narrative.nar_living.title',
+          exact: 'Family Reunion',
+          prefix: '',
+          suffix: '',
+          revision_id: 1,
+        },
+      })
+    ).toBe(true);
+    expect(
+      await service.isEntityLivingLinked({
+        entityType: 'person',
+        entityId: 'per_deceased',
+        anchor: {
+          kind: 'text_quote',
+          field: 'narrative.nar_deceased.summary',
+          exact: 'Historical mill',
+          prefix: '',
+          suffix: '',
+          revision_id: 1,
+        },
+      })
+    ).toBe(false);
+    expect(
+      await service.isEntityLivingLinked({
+        entityType: 'person',
+        entityId: 'per_deceased',
+        anchor: {
+          kind: 'text_quote',
+          field: 'timeline.evt_living',
+          exact: 'Graduation',
+          prefix: '',
+          suffix: '',
+          revision_id: 1,
+        },
+      })
+    ).toBe(true);
+    expect(
+      await service.isEntityLivingLinked({
+        entityType: 'person',
+        entityId: 'per_deceased',
+        anchor: {
+          kind: 'text_quote',
+          field: 'narrative.nar_missing.title',
+          exact: 'Missing target',
+          prefix: '',
+          suffix: '',
+          revision_id: 1,
+        },
+      })
+    ).toBe(true);
+    expect(
+      await service.isEntityLivingLinked({
+        entityType: 'person',
+        entityId: 'per_deceased',
+        linkedSources: [{ id: 'plc_living_home', title: 'Home', kind: 'place' }],
+      })
+    ).toBe(true);
+    expect(
+      await service.isEntityLivingLinked({
+        entityType: 'person',
+        entityId: 'per_deceased',
+        linkedSources: [{ id: 'src_living_doc', title: 'Letter', kind: 'source' }],
+      })
+    ).toBe(true);
+    expect(
+      await service.isEntityLivingLinked({
+        entityType: 'person',
+        entityId: 'per_deceased',
+        linkedSources: [{ id: 'med_living', title: 'Untyped living media' }],
+      })
+    ).toBe(true);
+    expect(
+      await service.isEntityLivingLinked({
+        entityType: 'person',
+        entityId: 'per_deceased',
+        linkedSources: [{ id: 'src_1910_census', title: 'Untyped deceased census' }],
+      })
+    ).toBe(false);
+    expect(
+      await service.isEntityLivingLinked({
+        entityType: 'person',
+        entityId: 'per_deceased',
+        linkedSources: [{ id: 'untyped_missing_id', title: 'Missing untyped source' }],
+      })
+    ).toBe(true);
+    expect(
+      await service.isEntityLivingLinked({
+        entityType: 'person',
+        entityId: 'per_soft_deleted_living',
+      })
+    ).toBe(true);
+    expect(
+      await service.isEntityLivingLinked({
+        entityType: 'media',
+        entityId: 'med_soft_deleted_living',
+      })
+    ).toBe(true);
+    expect(
+      await service.isEntityLivingLinked({
+        entityType: 'person',
+        entityId: 'per_completely_absent',
+      })
+    ).toBe(true);
+
+    // Defect 2: dotted narrative sub-field binds to narrative revision & populates entity_revisions['narrative.nar_deceased']
+    const narDeceasedRow = await ports.repository.getEntity('narrative', 'nar_deceased');
+    const dottedNarThread = await service.createThread({
+      entityType: 'person',
+      entityId: 'per_deceased',
+      principal: VIEWER_PRINCIPAL,
+      input: {
+        anchor: {
+          kind: 'text_quote',
+          field: 'narrative.nar_deceased.title',
+          exact: 'Mill History',
+          prefix: '',
+          suffix: '',
+          revision_id: 1,
+        },
+        thread_kind: 'comment',
+        body_md: 'Dotted narrative sub-field anchor test',
+        notify_on_complete: false,
+      },
+    });
+    expect(dottedNarThread.revision_id).toBe(narDeceasedRow!.current_revision_id);
+
+    const livingNarThreadOnDeceased = await service.createThread({
+      entityType: 'person',
+      entityId: 'per_deceased',
+      principal: VIEWER_PRINCIPAL,
+      input: {
+        anchor: {
+          kind: 'text_quote',
+          field: 'narrative.nar_living.summary',
+          exact: 'reunion',
+          prefix: '',
+          suffix: '',
+          revision_id: 1,
+        },
+        thread_kind: 'comment',
+        body_md: 'Living narrative anchor on deceased page',
+        notify_on_complete: false,
+      },
+    });
+
+    // Defect 3a: createThread rejects media_region targeting living-linked media even on a non-media entity when stripLivingPortraits is true
+    await expect(
+      service.createThread({
+        entityType: 'person',
+        entityId: 'per_deceased',
+        principal: VIEWER_PRINCIPAL,
+        input: {
+          anchor: {
+            kind: 'media_region',
+            media_id: 'med_living',
+            x: 0.1,
+            y: 0.1,
+            w: 0.2,
+            h: 0.2,
+            revision_id: 1,
+          },
+          thread_kind: 'comment',
+          body_md: 'Attempt to pin region on living media from deceased person',
+          notify_on_complete: false,
+        },
+      })
+    ).rejects.toMatchObject({ status: 404, code: 'NOT_FOUND' });
+
+    // Seed a living-media-anchored thread directly via store (as if stripLivingPortraits was toggled on later)
+    const hiddenMediaThread = await ports.discussionStore.createThreadWithOpeningComment({
+      thread_id: 'thr_hidden_living_media',
+      entity_type: 'person',
+      entity_id: 'per_deceased',
+      revision_id: 1,
+      anchor: {
+        kind: 'media_region',
+        media_id: 'med_living',
+        x: 0.1,
+        y: 0.1,
+        w: 0.2,
+        h: 0.2,
+        revision_id: 1,
+      },
+      thread_kind: 'comment',
+      author_id: VIEWER_PRINCIPAL.email,
+      author_key: await deriveUserActorKey(VIEWER_PRINCIPAL.email),
+      author_name: VIEWER_PRINCIPAL.display_name,
+      notify_on_complete: false,
+      created_at: ports.clock.nowIso(),
+      opening_comment: {
+        comment_id: 'cmt_hidden_living_media',
+        thread_id: 'thr_hidden_living_media',
+        author_id: VIEWER_PRINCIPAL.email,
+        author_key: await deriveUserActorKey(VIEWER_PRINCIPAL.email),
+        author_name: VIEWER_PRINCIPAL.display_name,
+        author_role: 'viewer',
+        body_md: 'Legacy living media region comment',
+        is_resolution: false,
+        created_at: ports.clock.nowIso(),
+      },
+    });
+
+    // Defect 3b: private mode with stripLivingPortraits strips living-media thread and omits media.med_living from entity_revisions
+    const privateList = await service.listEntityDiscussions({
+      entityType: 'person',
+      entityId: 'per_deceased',
+      principal: VIEWER_PRINCIPAL,
+    });
+    expect(privateList.threads.map((t) => t.thread_id)).toContain(dottedNarThread.thread_id);
+    expect(privateList.threads.map((t) => t.thread_id)).toContain(livingNarThreadOnDeceased.thread_id);
+    expect(privateList.threads.map((t) => t.thread_id)).not.toContain(hiddenMediaThread.thread_id);
+    expect(privateList.entity_revisions?.['narrative.nar_deceased']).toBe(
+      narDeceasedRow!.current_revision_id
+    );
+    expect(privateList.entity_revisions?.['media.med_living']).toBeUndefined();
+
+    // Defect 3c: public anonymous caller filters out living-linked narrative/media threads AND omits them from entity_revisions
+    const publicService = new DiscussionService({
+      repository: ports.repository,
+      discussionStore: ports.discussionStore,
+      emailSender: ports.emailSender,
+      clock: ports.clock,
+      siteConfig: SITE_CONFIG,
+      sessionSecret: TEST_SECRET,
+      mode: 'public',
+    });
+    const publicAnonList = await publicService.listEntityDiscussions({
+      entityType: 'person',
+      entityId: 'per_deceased',
+      principal: { kind: 'anonymous' },
+    });
+    expect(publicAnonList.threads.map((t) => t.thread_id)).toEqual([dottedNarThread.thread_id]);
+    expect(publicAnonList.entity_revisions).toEqual({
+      'narrative.nar_deceased': narDeceasedRow!.current_revision_id,
+    });
+
+    // Defect 4: revoked/deleted requester user never receives completion email
+    const revokedReq = await service.createThread({
+      entityType: 'person',
+      entityId: 'per_deceased',
+      principal: VIEWER_PRINCIPAL,
+      input: {
+        anchor: { kind: 'whole_entity', revision_id: 1 },
+        thread_kind: 'research_request',
+        body_md: 'Will be revoked before completion',
+        notify_on_complete: true,
+      },
+    });
+    await ports.repository.deleteUser(VIEWER_PRINCIPAL.email);
+    const revokedComplete = await service.completeResearchRequest({
+      threadId: revokedReq.thread_id,
+      principal: EDITOR_PRINCIPAL,
+      requestOrigin: ORIGIN,
+      input: { resolution_summary: 'Answered after user revocation.', linked_sources: [], send_email: true },
+    });
+    expect(revokedComplete.email_sent).toBe(false);
+    expect(revokedComplete.email_skipped_reason).toBe('requester_not_found');
+    expect(ports.emailSender.sentEmails).toHaveLength(0);
+
+    // Restore viewer user for remaining tests
+    await ports.repository.upsertUser({
+      email: VIEWER_PRINCIPAL.email,
+      display_name: VIEWER_PRINCIPAL.display_name,
+      role: 'viewer',
+      added_by: ADMIN_PRINCIPAL.email,
+      added_at: '2026-01-03T00:00:00.000Z',
+      last_login_at: '2026-06-03T00:00:00.000Z',
+      research_email_opt_out: false,
+    });
+
+    // Defect 5: concurrent claim race (same researcher -> idempotent 200; other researcher -> 409 ALREADY_CLAIMED) and addReply on deleted thread -> 404
+    const raceClaimReq = await service.createThread({
+      entityType: 'place',
+      entityId: 'plc_mill',
+      principal: VIEWER_PRINCIPAL,
+      input: {
+        anchor: { kind: 'whole_entity', revision_id: 1 },
+        thread_kind: 'research_request',
+        body_md: 'Concurrent claim race check',
+        notify_on_complete: false,
+      },
+    });
+    const originalClaim = ports.discussionStore.claimResearchRequest.bind(ports.discussionStore);
+    const racingStore: typeof ports.discussionStore = Object.assign(
+      Object.create(Object.getPrototypeOf(ports.discussionStore)),
+      ports.discussionStore,
+      {
+        claimResearchRequest: async (input: Parameters<typeof originalClaim>[0]) => {
+          // Simulate another request claiming first so atomic UPDATE returns null
+          await originalClaim({
+            thread_id: input.thread_id,
+            claimed_by_email: EDITOR_PRINCIPAL.email,
+            claimed_by_name: EDITOR_PRINCIPAL.display_name,
+            updated_at: input.updated_at,
+          });
+          return null;
+        },
+      }
+    );
+    const racingService = new DiscussionService({
+      repository: ports.repository,
+      discussionStore: racingStore,
+      emailSender: ports.emailSender,
+      clock: ports.clock,
+      siteConfig: SITE_CONFIG,
+      sessionSecret: TEST_SECRET,
+    });
+    // Same researcher wins the race -> idempotent success
+    const idempotentRaceClaim = await racingService.claimResearchRequest({
+      threadId: raceClaimReq.thread_id,
+      principal: EDITOR_PRINCIPAL,
+    });
+    expect(idempotentRaceClaim.status).toBe('in_progress');
+    expect(idempotentRaceClaim.claimed_by_name).toBe(EDITOR_PRINCIPAL.display_name);
+
+    // Different researcher loses the race -> 409 ALREADY_CLAIMED
+    const raceClaimReq2 = await service.createThread({
+      entityType: 'place',
+      entityId: 'plc_mill',
+      principal: VIEWER_PRINCIPAL,
+      input: {
+        anchor: { kind: 'whole_entity', revision_id: 1 },
+        thread_kind: 'research_request',
+        body_md: 'Competing researcher claim race',
+        notify_on_complete: false,
+      },
+    });
+    await expect(
+      racingService.claimResearchRequest({
+        threadId: raceClaimReq2.thread_id,
+        principal: ADMIN_PRINCIPAL,
+      })
+    ).rejects.toMatchObject({ status: 409, code: 'ALREADY_CLAIMED' });
+
+    // addReply when thread is soft-deleted concurrently between getThreadById and insertComment -> 404
+    const replyRaceThread = await service.createThread({
+      entityType: 'place',
+      entityId: 'plc_mill',
+      principal: VIEWER_PRINCIPAL,
+      input: {
+        anchor: { kind: 'whole_entity', revision_id: 1 },
+        thread_kind: 'comment',
+        body_md: 'Will be deleted mid-reply',
+        notify_on_complete: false,
+      },
+    });
+    const originalInsertComment = ports.discussionStore.insertComment.bind(ports.discussionStore);
+    const deleteMidReplyStore: typeof ports.discussionStore = Object.assign(
+      Object.create(Object.getPrototypeOf(ports.discussionStore)),
+      ports.discussionStore,
+      {
+        insertComment: async (input: Parameters<typeof originalInsertComment>[0]) => {
+          await ports.discussionStore.softDeleteComment(
+            replyRaceThread.comments[0]!.comment_id,
+            ports.clock.nowIso()
+          );
+          return originalInsertComment(input);
+        },
+      }
+    );
+    const deleteMidReplyService = new DiscussionService({
+      repository: ports.repository,
+      discussionStore: deleteMidReplyStore,
+      emailSender: ports.emailSender,
+      clock: ports.clock,
+      siteConfig: SITE_CONFIG,
+      sessionSecret: TEST_SECRET,
+    });
+    await expect(
+      deleteMidReplyService.addReply({
+        threadId: replyRaceThread.thread_id,
+        principal: EDITOR_PRINCIPAL,
+        input: { body_md: 'Late reply' },
+      })
+    ).rejects.toMatchObject({ status: 404, code: 'NOT_FOUND' });
+
+    // Defect 6: deterministic retry payload across >=1s delay + different retrying researcher + pre-send concurrency lock
+    const capturedPayloads: TransactionalEmailMessage[] = [];
+    let failFirstSend = true;
+    let markEnteredSecondSend: (() => void) | null = null;
+    const enteredSecondSend = new Promise<void>((resolve) => {
+      markEnteredSecondSend = resolve;
+    });
+    let releaseInFlightSend: (() => void) | null = null;
+    const lockEmailSender = {
+      configured: true,
+      async sendMagicLink() {},
+      async sendEmail(msg: TransactionalEmailMessage) {
+        capturedPayloads.push(msg);
+        if (failFirstSend) {
+          failFirstSend = false;
+          throw new Error('Transient upstream 503');
+        }
+        await new Promise<void>((resolve) => {
+          releaseInFlightSend = resolve;
+          markEnteredSecondSend?.();
+        });
+        return { messageId: 'resend_det_1' };
+      },
+    };
+    const detService = new DiscussionService({
+      repository: ports.repository,
+      discussionStore: ports.discussionStore,
+      emailSender: lockEmailSender,
+      clock: ports.clock,
+      siteConfig: SITE_CONFIG,
+      sessionSecret: TEST_SECRET,
+    });
+    const detReq = await detService.createThread({
+      entityType: 'person',
+      entityId: 'per_deceased',
+      principal: VIEWER_PRINCIPAL,
+      input: {
+        anchor: { kind: 'whole_entity', revision_id: 1 },
+        thread_kind: 'research_request',
+        body_md: 'Check deterministic email retry payload',
+        notify_on_complete: true,
+      },
+    });
+    const firstAttempt = await detService.completeResearchRequest({
+      threadId: detReq.thread_id,
+      principal: EDITOR_PRINCIPAL,
+      requestOrigin: ORIGIN,
+      input: { resolution_summary: 'Verified birth register.', linked_sources: [], send_email: true },
+    });
+    expect(firstAttempt.email_sent).toBe(false);
+    expect(firstAttempt.email_skipped_reason).toBe('delivery_failed');
+
+    // Advance clock by 5 seconds and retry with a DIFFERENT principal (ADMIN_PRINCIPAL)
+    ports.clock.advanceMs(5_000);
+    const secondAttemptPromise = detService.completeResearchRequest({
+      threadId: detReq.thread_id,
+      principal: ADMIN_PRINCIPAL,
+      requestOrigin: ORIGIN,
+      input: { resolution_summary: 'Ignored overwrite attempt', linked_sources: [], send_email: true },
+    });
+    await enteredSecondSend;
+
+    // Concurrent third call while sendEmail is in flight must NOT call sendEmail again
+    const concurrentThird = await detService.completeResearchRequest({
+      threadId: detReq.thread_id,
+      principal: EDITOR_PRINCIPAL,
+      requestOrigin: ORIGIN,
+      input: { resolution_summary: 'Concurrent duplicate', linked_sources: [], send_email: true },
+    });
+    expect(concurrentThird.email_sent).toBe(false);
+    expect(concurrentThird.email_skipped_reason).toBe('already_sending');
+
+    releaseInFlightSend!();
+    const secondAttempt = await secondAttemptPromise;
+    expect(secondAttempt.email_sent).toBe(true);
+    expect(capturedPayloads).toHaveLength(2);
+    // Byte-identical payloads under the same Idempotency-Key despite 5s delay and different retrying user
+    expect(capturedPayloads[1]).toEqual(capturedPayloads[0]);
+    expect(capturedPayloads[1]!.text).toContain(EDITOR_PRINCIPAL.display_name);
+    expect(capturedPayloads[1]!.text).not.toContain(ADMIN_PRINCIPAL.display_name);
+
+    // Additional fail-closed & concurrency edge branches for DiscussionService
+    // a) Malformed person/event/media payloads, living_redacted narrative, narrative missing event_id, media with missing event_id
+    await ports.repository.commitAtomicMutations({
+      batch_id: null,
+      author: {
+        author_id: ADMIN_PRINCIPAL.email,
+        author_name: ADMIN_PRINCIPAL.display_name,
+        author_type: 'human',
+      },
+      nowIso: '2026-06-04T12:00:00.000Z',
+      operations: [
+        {
+          action: 'create',
+          entity_type: 'narrative',
+          entity_id: 'nar_redacted',
+          expected_parent_revision_id: null,
+          summary: 'Seed living_redacted narrative',
+          has_primary_source: true,
+          before_json: null,
+          after_json: {
+            id: 'nar_redacted',
+            slug: 'redacted-story',
+            title: 'Redacted Story',
+            body_md: 'Hidden',
+            living_redacted: true,
+          },
+        },
+        {
+          action: 'create',
+          entity_type: 'narrative',
+          entity_id: 'nar_missing_evt',
+          expected_parent_revision_id: null,
+          summary: 'Seed narrative referencing missing event',
+          has_primary_source: true,
+          before_json: null,
+          after_json: {
+            id: 'nar_missing_evt',
+            slug: 'missing-evt-story',
+            title: 'Missing Event Story',
+            body_md: 'Refers to missing event',
+            event_ids: ['evt_absent'],
+          },
+        },
+        {
+          action: 'create',
+          entity_type: 'media',
+          entity_id: 'med_missing_evt',
+          expected_parent_revision_id: null,
+          summary: 'Seed media referencing missing event',
+          has_primary_source: true,
+          before_json: null,
+          after_json: {
+            id: 'med_missing_evt',
+            kind: 'family_photo',
+            person_id: 'per_deceased',
+            event_id: 'evt_absent',
+            file: '/media/missing-evt.jpg',
+            caption: 'Photo with missing event',
+          },
+        },
+        {
+          action: 'create',
+          entity_type: 'media',
+          entity_id: 'med_malformed_row',
+          expected_parent_revision_id: null,
+          summary: 'Seed malformed media payload',
+          has_primary_source: true,
+          before_json: null,
+          after_json: { bad: true },
+        },
+        {
+          action: 'create',
+          entity_type: 'event',
+          entity_id: 'evt_malformed_row',
+          expected_parent_revision_id: null,
+          summary: 'Seed malformed event payload',
+          has_primary_source: true,
+          before_json: null,
+          after_json: { bad: true },
+        },
+      ],
+    });
+    expect(await service.isEntityLivingLinked({ entityType: 'narrative', entityId: 'nar_redacted' })).toBe(
+      true
+    );
+    expect(await service.isEntityLivingLinked({ entityType: 'narrative', entityId: 'nar_missing_evt' })).toBe(
+      true
+    );
+    expect(await service.isEntityLivingLinked({ entityType: 'media', entityId: 'med_missing_evt' })).toBe(
+      true
+    );
+    expect(await service.isEntityLivingLinked({ entityType: 'media', entityId: 'med_malformed_row' })).toBe(
+      true
+    );
+    expect(await service.isEntityLivingLinked({ entityType: 'event', entityId: 'evt_malformed_row' })).toBe(
+      true
+    );
+
+    // b) Thread with linked_sources referencing living media (both typed and untyped) is stripped under stripLivingPortraits
+    const linkedLivingMediaThread = await ports.discussionStore.createThreadWithOpeningComment({
+      thread_id: 'thr_linked_living_media',
+      entity_type: 'place',
+      entity_id: 'plc_mill',
+      revision_id: 1,
+      anchor: { kind: 'whole_entity', revision_id: 1 },
+      thread_kind: 'research_request',
+      author_id: VIEWER_PRINCIPAL.email,
+      author_key: await deriveUserActorKey(VIEWER_PRINCIPAL.email),
+      author_name: VIEWER_PRINCIPAL.display_name,
+      notify_on_complete: false,
+      created_at: ports.clock.nowIso(),
+      opening_comment: {
+        comment_id: 'cmt_linked_living_media',
+        thread_id: 'thr_linked_living_media',
+        author_id: VIEWER_PRINCIPAL.email,
+        author_key: await deriveUserActorKey(VIEWER_PRINCIPAL.email),
+        author_name: VIEWER_PRINCIPAL.display_name,
+        author_role: 'viewer',
+        body_md: 'Has living linked media source',
+        is_resolution: false,
+        created_at: ports.clock.nowIso(),
+      },
+    });
+    await ports.discussionStore.completeResearchRequest({
+      thread_id: linkedLivingMediaThread.thread_id,
+      resolution_summary: 'Linked a living photo.',
+      linked_sources: [{ id: 'med_living', title: 'Living photo' }],
+      resolution_comment: {
+        comment_id: 'cmt_linked_living_media_res',
+        thread_id: linkedLivingMediaThread.thread_id,
+        author_id: EDITOR_PRINCIPAL.email,
+        author_key: await deriveUserActorKey(EDITOR_PRINCIPAL.email),
+        author_name: EDITOR_PRINCIPAL.display_name,
+        author_role: 'editor',
+        body_md: 'Linked a living photo.',
+        is_resolution: true,
+        created_at: ports.clock.nowIso(),
+      },
+      completed_at: ports.clock.nowIso(),
+    });
+    const millList = await service.listEntityDiscussions({
+      entityType: 'place',
+      entityId: 'plc_mill',
+      principal: VIEWER_PRINCIPAL,
+    });
+    expect(millList.threads.map((t) => t.thread_id)).not.toContain(linkedLivingMediaThread.thread_id);
+
+    // c) Concurrent completeResearchRequest race (another researcher answered first) and recordCompletionEmailSent failure keeps lock
+    const raceCompReq = await service.createThread({
+      entityType: 'place',
+      entityId: 'plc_mill',
+      principal: VIEWER_PRINCIPAL,
+      input: {
+        anchor: { kind: 'whole_entity', revision_id: 1 },
+        thread_kind: 'research_request',
+        body_md: 'Concurrent completion race',
+        notify_on_complete: true,
+      },
+    });
+    const origComplete = ports.discussionStore.completeResearchRequest.bind(ports.discussionStore);
+    const racingCompleteStore: typeof ports.discussionStore = Object.assign(
+      Object.create(Object.getPrototypeOf(ports.discussionStore)),
+      ports.discussionStore,
+      {
+        completeResearchRequest: async (input: Parameters<typeof origComplete>[0]) => {
+          await origComplete(input);
+          return null;
+        },
+        recordCompletionEmailSent: async () => {
+          throw new Error('Simulated D1 blip after sendEmail succeeded');
+        },
+      }
+    );
+    let postSendCount = 0;
+    const racingCompleteService = new DiscussionService({
+      repository: ports.repository,
+      discussionStore: racingCompleteStore,
+      emailSender: {
+        configured: true,
+        async sendMagicLink() {},
+        async sendEmail() {
+          postSendCount += 1;
+          return { messageId: 'resend_after_race' };
+        },
+      },
+      clock: ports.clock,
+      siteConfig: SITE_CONFIG,
+      sessionSecret: TEST_SECRET,
+    });
+    const raceCompleted = await racingCompleteService.completeResearchRequest({
+      threadId: raceCompReq.thread_id,
+      principal: EDITOR_PRINCIPAL,
+      requestOrigin: ORIGIN,
+      input: { resolution_summary: 'Race answered.', linked_sources: [], send_email: true },
+    });
+    expect(raceCompleted.email_sent).toBe(true);
+    expect(postSendCount).toBe(1);
+    // Retrying after recordCompletionEmailSent threw MUST NOT resend because sending:... lock stayed intact
+    const afterBlipRetry = await racingCompleteService.completeResearchRequest({
+      threadId: raceCompReq.thread_id,
+      principal: EDITOR_PRINCIPAL,
+      requestOrigin: ORIGIN,
+      input: { resolution_summary: 'Retry after blip', linked_sources: [], send_email: true },
+    });
+    expect(afterBlipRetry.email_sent).toBe(false);
+    expect(afterBlipRetry.email_skipped_reason).toBe('already_sending');
+    expect(postSendCount).toBe(1);
   });
 });

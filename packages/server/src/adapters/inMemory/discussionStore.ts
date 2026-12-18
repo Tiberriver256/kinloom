@@ -1,16 +1,19 @@
-import type {
-  ClaimStoredResearchRequestInput,
-  CompleteStoredResearchRequestInput,
-  CreateStoredDiscussionThreadInput,
-  DiscussionEntityType,
-  DiscussionStore,
-  DiscussionThreadStatus,
-  InsertStoredDiscussionCommentInput,
-  RecordCompletionEmailSentInput,
-  SoftDeleteDiscussionCommentResult,
-  StoredDiscussionComment,
-  StoredDiscussionThread,
-  StoredDiscussionThreadWithComments,
+import {
+  type ClaimCompletionEmailDispatchInput,
+  type ClaimStoredResearchRequestInput,
+  type CompleteStoredResearchRequestInput,
+  type CreateStoredDiscussionThreadInput,
+  type DiscussionEntityType,
+  type DiscussionStore,
+  DiscussionThreadNotFoundError,
+  type DiscussionThreadStatus,
+  type InsertStoredDiscussionCommentInput,
+  type RecordCompletionEmailSentInput,
+  type ReleaseCompletionEmailClaimInput,
+  type SoftDeleteDiscussionCommentResult,
+  type StoredDiscussionComment,
+  type StoredDiscussionThread,
+  type StoredDiscussionThreadWithComments,
 } from '@kinloom/core';
 
 interface MutableStoredDiscussionThread {
@@ -97,6 +100,16 @@ export class InMemoryDiscussionStore implements DiscussionStore {
     return comment ? structuredClone(comment) : null;
   }
 
+  async countRecentCommentsByAuthor(authorId: string, sinceIso: string): Promise<number> {
+    let count = 0;
+    for (const comment of this.comments.values()) {
+      if (comment.author_id === authorId && comment.created_at > sinceIso) {
+        count += 1;
+      }
+    }
+    return count;
+  }
+
   async createThreadWithOpeningComment(
     input: CreateStoredDiscussionThreadInput
   ): Promise<StoredDiscussionThreadWithComments> {
@@ -145,7 +158,7 @@ export class InMemoryDiscussionStore implements DiscussionStore {
   async insertComment(input: InsertStoredDiscussionCommentInput): Promise<StoredDiscussionComment> {
     const thread = this.threads.get(input.thread_id);
     if (!thread || thread.deleted_at !== null) {
-      throw new Error(`Discussion thread '${input.thread_id}' does not exist.`);
+      throw new DiscussionThreadNotFoundError(input.thread_id);
     }
     const comment: MutableStoredDiscussionComment = {
       comment_id: input.comment_id,
@@ -224,7 +237,12 @@ export class InMemoryDiscussionStore implements DiscussionStore {
     input: CompleteStoredResearchRequestInput
   ): Promise<StoredDiscussionThreadWithComments | null> {
     const thread = this.threads.get(input.thread_id);
-    if (!thread || thread.deleted_at !== null || thread.thread_kind !== 'research_request') {
+    if (
+      !thread ||
+      thread.deleted_at !== null ||
+      thread.thread_kind !== 'research_request' ||
+      (thread.status !== 'open' && thread.status !== 'in_progress')
+    ) {
       return null;
     }
     thread.status = 'answered';
@@ -248,6 +266,34 @@ export class InMemoryDiscussionStore implements DiscussionStore {
     };
     this.comments.set(resolutionComment.comment_id, resolutionComment);
     return this.hydrateThread(thread);
+  }
+
+  async claimCompletionEmailDispatch(input: ClaimCompletionEmailDispatchInput): Promise<boolean> {
+    const thread = this.threads.get(input.thread_id);
+    if (
+      !thread ||
+      thread.deleted_at !== null ||
+      thread.completion_email_sent_at !== null ||
+      thread.completion_email_id !== null
+    ) {
+      return false;
+    }
+    thread.completion_email_id = input.claim_token;
+    return true;
+  }
+
+  async releaseCompletionEmailClaim(input: ReleaseCompletionEmailClaimInput): Promise<boolean> {
+    const thread = this.threads.get(input.thread_id);
+    if (
+      !thread ||
+      thread.deleted_at !== null ||
+      thread.completion_email_sent_at !== null ||
+      thread.completion_email_id !== input.claim_token
+    ) {
+      return false;
+    }
+    thread.completion_email_id = null;
+    return true;
   }
 
   async recordCompletionEmailSent(input: RecordCompletionEmailSentInput): Promise<boolean> {

@@ -14,6 +14,7 @@ import {
   type DiscussionLinkedSource,
   type DiscussionStore,
   type DiscussionThread,
+  DiscussionThreadNotFoundError,
   type DiscussionThreadStatus,
   type EmailSender,
   type EntityReadStore,
@@ -21,6 +22,7 @@ import {
   type RawEvent,
   type ResearchQueueItem,
   resolveBrandSpec,
+  resolveEffectiveLiving,
   resolveSeoCanonicalOrigin,
   type StoredDiscussionComment,
   type StoredDiscussionThreadWithComments,
@@ -226,7 +228,6 @@ export class DiscussionService {
   private readonly mode: 'private' | 'public';
   private readonly writeRateLimitMax: number;
   private readonly writeRateLimitWindowMs: number;
-  private readonly writeTimestampsByUser = new Map<string, number[]>();
 
   constructor(deps: DiscussionServiceDeps) {
     this.repository = deps.repository;
@@ -245,37 +246,67 @@ export class DiscussionService {
     return this.mode === 'public' || this.siteConfig.privacy.stripLivingPortraits;
   }
 
-  private enforceWriteRateLimit(email: string): void {
+  private async enforceWriteRateLimit(email: string): Promise<void> {
     const key = email.trim().toLowerCase();
-    const nowMs = this.clock.now().getTime();
-    const cutoff = nowMs - this.writeRateLimitWindowMs;
-    const recent = (this.writeTimestampsByUser.get(key) ?? []).filter((ts) => ts > cutoff);
-    if (recent.length >= this.writeRateLimitMax) {
-      this.writeTimestampsByUser.set(key, recent);
+    const sinceIso = new Date(this.clock.now().getTime() - this.writeRateLimitWindowMs).toISOString();
+    const recentCount = await this.discussionStore.countRecentCommentsByAuthor(key, sinceIso);
+    if (recentCount >= this.writeRateLimitMax) {
       throw new KinloomHttpError(
         429,
         'RATE_LIMITED',
         'Too many discussion posts in a short period. Please wait a moment before trying again.'
       );
     }
-    recent.push(nowMs);
-    this.writeTimestampsByUser.set(key, recent);
+  }
+
+  private async loadEntityRowIncludingDeleted(
+    entityType: DiscussionEntityType,
+    entityId: string
+  ): Promise<StoredEntityRow | null> {
+    const record = await this.repository.getEntity(entityType, entityId);
+    if (!record || 'edge' in record) {
+      return null;
+    }
+    return record;
   }
 
   private async loadActiveEntityRow(
     entityType: DiscussionEntityType,
     entityId: string
   ): Promise<StoredEntityRow | null> {
-    const record = await this.repository.getEntity(entityType, entityId);
-    if (!record || 'edge' in record || record.deleted_at !== null) {
+    const row = await this.loadEntityRowIncludingDeleted(entityType, entityId);
+    if (!row || row.deleted_at !== null) {
       return null;
     }
-    return record;
+    return row;
+  }
+
+  private isPersonRowLiving(row: StoredEntityRow, livingIds: ReadonlySet<string>): boolean {
+    if (livingIds.has(row.entity_id) || row.data['is_living'] === true) {
+      return true;
+    }
+    const parsed = safeParseEntityPayload('person', row.data);
+    if (!parsed.success) {
+      return true;
+    }
+    return resolveEffectiveLiving(parsed.data, this.siteConfig.privacy, this.clock.currentYear());
+  }
+
+  private async isPersonIdLiving(personId: string, livingIds: ReadonlySet<string>): Promise<boolean> {
+    if (livingIds.has(personId)) {
+      return true;
+    }
+    const personRow = await this.loadEntityRowIncludingDeleted('person', personId);
+    if (!personRow) {
+      return true;
+    }
+    return this.isPersonRowLiving(personRow, livingIds);
   }
 
   /**
    * Evaluates whether an entity, its anchor, or any linked sources reference a living person.
-   * Fails closed (returns `true`) on malformed `media` or `event` payloads.
+   * Fails closed (returns `true`) on soft-deleted living records, missing referenced records,
+   * or malformed payloads.
    */
   async isEntityLivingLinked(params: {
     readonly entityType: DiscussionEntityType;
@@ -286,46 +317,54 @@ export class DiscussionService {
     readonly livingIds?: ReadonlySet<string> | undefined;
   }): Promise<boolean> {
     const livingIds = params.livingIds ?? (await this.repository.getLivingPersonIds());
-    const row =
-      params.entityRow !== undefined
-        ? params.entityRow
-        : await this.loadActiveEntityRow(params.entityType, params.entityId);
 
-    if (params.entityType === 'person') {
-      if (livingIds.has(params.entityId)) {
-        return true;
-      }
-      if (row && row.data['is_living'] === true) {
-        return true;
-      }
-    }
-
-    if (row && (await this.isRowLinkedToLiving(params.entityType, row, livingIds))) {
+    if (params.entityType === 'person' && livingIds.has(params.entityId)) {
       return true;
     }
 
-    if (params.anchor?.kind === 'media_region') {
-      const mediaRow =
-        params.entityType === 'media' && params.anchor.media_id === params.entityId
-          ? row
-          : await this.loadActiveEntityRow('media', params.anchor.media_id);
-      if (mediaRow && (await this.isRowLinkedToLiving('media', mediaRow, livingIds))) {
-        return true;
+    const row =
+      params.entityRow ?? (await this.loadEntityRowIncludingDeleted(params.entityType, params.entityId));
+    if (!row) {
+      return true;
+    }
+
+    if (await this.isRowLinkedToLiving(params.entityType, row, livingIds)) {
+      return true;
+    }
+
+    if (params.anchor) {
+      const subRef = this.resolveReferencedAnchorEntity(params.entityType, params.entityId, params.anchor);
+      if (subRef) {
+        const subRow = await this.loadEntityRowIncludingDeleted(subRef.entityType, subRef.entityId);
+        if (!subRow || (await this.isRowLinkedToLiving(subRef.entityType, subRow, livingIds))) {
+          return true;
+        }
       }
     }
 
+    const untypedSourceCandidateKinds = ['person', 'media', 'place', 'source'] as const;
     for (const source of params.linkedSources ?? []) {
       if (livingIds.has(source.id)) {
         return true;
       }
-      if (source.kind === 'person') {
-        const linkedPerson = await this.loadActiveEntityRow('person', source.id);
-        if (linkedPerson && linkedPerson.data['is_living'] === true) {
+      if (source.kind !== undefined) {
+        const linkedRow = await this.loadEntityRowIncludingDeleted(source.kind, source.id);
+        if (!linkedRow || (await this.isRowLinkedToLiving(source.kind, linkedRow, livingIds))) {
           return true;
         }
-      } else if (source.kind === 'media') {
-        const linkedMedia = await this.loadActiveEntityRow('media', source.id);
-        if (linkedMedia && (await this.isRowLinkedToLiving('media', linkedMedia, livingIds))) {
+      } else {
+        let foundAny = false;
+        for (const candidateKind of untypedSourceCandidateKinds) {
+          const linkedRow = await this.loadEntityRowIncludingDeleted(candidateKind, source.id);
+          if (!linkedRow) {
+            continue;
+          }
+          foundAny = true;
+          if (await this.isRowLinkedToLiving(candidateKind, linkedRow, livingIds)) {
+            return true;
+          }
+        }
+        if (!foundAny) {
           return true;
         }
       }
@@ -342,7 +381,7 @@ export class DiscussionService {
     const data = row.data;
 
     if (entityType === 'person') {
-      return livingIds.has(row.entity_id) || data['is_living'] === true;
+      return this.isPersonRowLiving(row, livingIds);
     }
 
     if (entityType === 'event') {
@@ -350,7 +389,12 @@ export class DiscussionService {
       if (!parsed.success) {
         return true;
       }
-      return parsed.data.participants.some((pt) => livingIds.has(pt.person_id));
+      for (const participant of parsed.data.participants) {
+        if (await this.isPersonIdLiving(participant.person_id, livingIds)) {
+          return true;
+        }
+      }
+      return false;
     }
 
     if (entityType === 'media') {
@@ -359,20 +403,41 @@ export class DiscussionService {
         return true;
       }
       let eventsById: Map<string, Pick<RawEvent, 'id' | 'participants'>> | undefined;
+      let eventParticipants: readonly { readonly person_id: string }[] = [];
       if (parsed.data.event_id) {
-        const eventRow = await this.loadActiveEntityRow('event', parsed.data.event_id);
-        if (eventRow) {
-          const parsedEvent = safeParseEntityPayload('event', eventRow.data);
-          if (!parsedEvent.success) {
-            return true;
-          }
-          eventsById = new Map([
-            [parsedEvent.data.id, { id: parsedEvent.data.id, participants: parsedEvent.data.participants }],
-          ]);
+        const eventRow = await this.loadEntityRowIncludingDeleted('event', parsed.data.event_id);
+        if (!eventRow) {
+          return true;
         }
+        const parsedEvent = safeParseEntityPayload('event', eventRow.data);
+        if (!parsedEvent.success) {
+          return true;
+        }
+        eventParticipants = parsedEvent.data.participants;
+        eventsById = new Map([
+          [parsedEvent.data.id, { id: parsedEvent.data.id, participants: parsedEvent.data.participants }],
+        ]);
       }
       const check = validateMediaForPrivacy(parsed.data, livingIds, eventsById);
-      return !check.ok;
+      if (!check.ok) {
+        return true;
+      }
+      const referencedPersonIds = new Set<string>();
+      if (parsed.data.person_id) {
+        referencedPersonIds.add(parsed.data.person_id);
+      }
+      for (const pid of parsed.data.person_ids ?? []) {
+        referencedPersonIds.add(pid);
+      }
+      for (const participant of eventParticipants) {
+        referencedPersonIds.add(participant.person_id);
+      }
+      for (const pid of referencedPersonIds) {
+        if (await this.isPersonIdLiving(pid, livingIds)) {
+          return true;
+        }
+      }
+      return false;
     }
 
     if (entityType === 'narrative') {
@@ -380,12 +445,18 @@ export class DiscussionService {
         return true;
       }
       const subjectId = data['subject_person_id'];
-      if (typeof subjectId === 'string' && livingIds.has(subjectId)) {
-        return true;
+      if (typeof subjectId === 'string' && subjectId.trim().length > 0) {
+        if (await this.isPersonIdLiving(subjectId, livingIds)) {
+          return true;
+        }
       }
       const personIds = data['person_ids'];
-      if (Array.isArray(personIds) && personIds.some((id) => typeof id === 'string' && livingIds.has(id))) {
-        return true;
+      if (Array.isArray(personIds)) {
+        for (const id of personIds) {
+          if (typeof id === 'string' && (await this.isPersonIdLiving(id, livingIds))) {
+            return true;
+          }
+        }
       }
       const eventIds = data['event_ids'];
       if (Array.isArray(eventIds)) {
@@ -393,8 +464,8 @@ export class DiscussionService {
           if (typeof evId !== 'string') {
             continue;
           }
-          const evRow = await this.loadActiveEntityRow('event', evId);
-          if (evRow && (await this.isRowLinkedToLiving('event', evRow, livingIds))) {
+          const evRow = await this.loadEntityRowIncludingDeleted('event', evId);
+          if (!evRow || (await this.isRowLinkedToLiving('event', evRow, livingIds))) {
             return true;
           }
         }
@@ -404,15 +475,44 @@ export class DiscussionService {
 
     // place / source: check any optional person references in payload or extensions
     const singlePersonId = data['person_id'];
-    if (typeof singlePersonId === 'string' && livingIds.has(singlePersonId)) {
-      return true;
+    if (typeof singlePersonId === 'string' && singlePersonId.trim().length > 0) {
+      if (await this.isPersonIdLiving(singlePersonId, livingIds)) {
+        return true;
+      }
     }
     const arrayPersonIds = data['person_ids'];
-    if (
-      Array.isArray(arrayPersonIds) &&
-      arrayPersonIds.some((id) => typeof id === 'string' && livingIds.has(id))
-    ) {
-      return true;
+    if (Array.isArray(arrayPersonIds)) {
+      for (const id of arrayPersonIds) {
+        if (typeof id === 'string' && (await this.isPersonIdLiving(id, livingIds))) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  private async isThreadTargetingLivingMedia(
+    thread: StoredDiscussionThreadWithComments,
+    livingIds: ReadonlySet<string>
+  ): Promise<boolean> {
+    if (thread.anchor.kind === 'media_region') {
+      const mediaRow = await this.loadEntityRowIncludingDeleted('media', thread.anchor.media_id);
+      if (!mediaRow || (await this.isRowLinkedToLiving('media', mediaRow, livingIds))) {
+        return true;
+      }
+    }
+    for (const source of thread.linked_sources) {
+      if (source.kind === 'media') {
+        const mediaRow = await this.loadEntityRowIncludingDeleted('media', source.id);
+        if (!mediaRow || (await this.isRowLinkedToLiving('media', mediaRow, livingIds))) {
+          return true;
+        }
+      } else if (source.kind === undefined) {
+        const mediaRow = await this.loadEntityRowIncludingDeleted('media', source.id);
+        if (mediaRow && (await this.isRowLinkedToLiving('media', mediaRow, livingIds))) {
+          return true;
+        }
+      }
     }
     return false;
   }
@@ -424,12 +524,12 @@ export class DiscussionService {
   ): { readonly entityType: DiscussionEntityType; readonly entityId: string; readonly key: string } | null {
     if (anchor.kind === 'text_quote') {
       if (anchor.field.startsWith('narrative.')) {
-        const narrativeId = anchor.field.slice('narrative.'.length).trim();
+        const narrativeId = anchor.field.slice('narrative.'.length).split('.', 1)[0]?.trim() ?? '';
         if (narrativeId.length > 0 && (parentEntityType !== 'narrative' || parentEntityId !== narrativeId)) {
           return { entityType: 'narrative', entityId: narrativeId, key: `narrative.${narrativeId}` };
         }
       } else if (anchor.field.startsWith('timeline.')) {
-        const eventId = anchor.field.slice('timeline.'.length).trim();
+        const eventId = anchor.field.slice('timeline.'.length).split('.', 1)[0]?.trim() ?? '';
         if (eventId.length > 0 && (parentEntityType !== 'event' || parentEntityId !== eventId)) {
           return { entityType: 'event', entityId: eventId, key: `timeline.${eventId}` };
         }
@@ -463,22 +563,28 @@ export class DiscussionService {
       );
     }
 
+    const isPublicAnonymous = this.mode === 'public' && params.principal.kind === 'anonymous';
+    const livingIds =
+      isPublicAnonymous || this.stripLivingPortraits ? await this.repository.getLivingPersonIds() : undefined;
+
     if (params.entityType === 'media' && this.stripLivingPortraits) {
       const isLivingMedia = await this.isEntityLivingLinked({
         entityType: 'media',
         entityId: params.entityId,
         entityRow: row,
+        livingIds,
       });
       if (isLivingMedia) {
         throw new KinloomHttpError(404, 'NOT_FOUND', `Entity media/${params.entityId} was not found.`);
       }
     }
 
-    if (this.mode === 'public' && params.principal.kind === 'anonymous') {
+    if (isPublicAnonymous) {
       const isLiving = await this.isEntityLivingLinked({
         entityType: params.entityType,
         entityId: params.entityId,
         entityRow: row,
+        livingIds,
       });
       if (isLiving) {
         throw new KinloomHttpError(
@@ -490,10 +596,32 @@ export class DiscussionService {
     }
 
     const storedThreads = await this.discussionStore.listThreadsForEntity(params.entityType, params.entityId);
+    const visibleThreads: StoredDiscussionThreadWithComments[] = [];
+    for (const thread of storedThreads) {
+      if (isPublicAnonymous) {
+        const isLivingThread = await this.isEntityLivingLinked({
+          entityType: params.entityType,
+          entityId: params.entityId,
+          entityRow: row,
+          anchor: thread.anchor,
+          linkedSources: thread.linked_sources,
+          livingIds,
+        });
+        if (isLivingThread) {
+          continue;
+        }
+      } else if (this.stripLivingPortraits && livingIds) {
+        if (await this.isThreadTargetingLivingMedia(thread, livingIds)) {
+          continue;
+        }
+      }
+      visibleThreads.push(thread);
+    }
+
     let currentRevisionId = row.current_revision_id;
     const entityRevisions: Record<string, number> = {};
     const seenSubEntities = new Set<string>();
-    for (const thread of storedThreads) {
+    for (const thread of visibleThreads) {
       const subRef = this.resolveReferencedAnchorEntity(params.entityType, params.entityId, thread.anchor);
       if (!subRef) {
         continue;
@@ -504,6 +632,15 @@ export class DiscussionService {
       seenSubEntities.add(subRef.key);
       const subRow = await this.loadActiveEntityRow(subRef.entityType, subRef.entityId);
       if (subRow) {
+        if (isPublicAnonymous && livingIds) {
+          if (await this.isRowLinkedToLiving(subRef.entityType, subRow, livingIds)) {
+            continue;
+          }
+        } else if (this.stripLivingPortraits && livingIds && subRef.entityType === 'media') {
+          if (await this.isRowLinkedToLiving('media', subRow, livingIds)) {
+            continue;
+          }
+        }
         entityRevisions[subRef.key] = subRow.current_revision_id;
         if (subRow.current_revision_id > currentRevisionId) {
           currentRevisionId = subRow.current_revision_id;
@@ -516,7 +653,7 @@ export class DiscussionService {
       entity_id: params.entityId,
       current_revision_id: currentRevisionId,
       ...(Object.keys(entityRevisions).length > 0 ? { entity_revisions: entityRevisions } : {}),
-      threads: storedThreads.map(toPublicThread),
+      threads: visibleThreads.map(toPublicThread),
     };
   }
 
@@ -534,7 +671,7 @@ export class DiscussionService {
       params.principal,
       'Read-only invite sessions cannot create discussions. Sign in to participate.'
     );
-    this.enforceWriteRateLimit(user.email);
+    await this.enforceWriteRateLimit(user.email);
 
     const parsed = CreateDiscussionThreadInputSchema.parse(params.input);
     const row = await this.loadActiveEntityRow(params.entityType, params.entityId);
@@ -546,14 +683,32 @@ export class DiscussionService {
       );
     }
 
-    if (params.entityType === 'media' && this.stripLivingPortraits) {
-      const isLivingMedia = await this.isEntityLivingLinked({
-        entityType: 'media',
-        entityId: params.entityId,
-        entityRow: row,
-      });
-      if (isLivingMedia) {
-        throw new KinloomHttpError(404, 'NOT_FOUND', `Entity media/${params.entityId} was not found.`);
+    if (this.stripLivingPortraits) {
+      if (params.entityType === 'media') {
+        const isLivingMedia = await this.isEntityLivingLinked({
+          entityType: 'media',
+          entityId: params.entityId,
+          entityRow: row,
+        });
+        if (isLivingMedia) {
+          throw new KinloomHttpError(404, 'NOT_FOUND', `Entity media/${params.entityId} was not found.`);
+        }
+      }
+      if (
+        parsed.anchor.kind === 'media_region' &&
+        (params.entityType !== 'media' || parsed.anchor.media_id !== params.entityId)
+      ) {
+        const isLivingAnchoredMedia = await this.isEntityLivingLinked({
+          entityType: 'media',
+          entityId: parsed.anchor.media_id,
+        });
+        if (isLivingAnchoredMedia) {
+          throw new KinloomHttpError(
+            404,
+            'NOT_FOUND',
+            `Entity media/${parsed.anchor.media_id} was not found.`
+          );
+        }
       }
     }
 
@@ -616,7 +771,7 @@ export class DiscussionService {
       params.principal,
       'Read-only invite sessions cannot reply to discussions. Sign in to participate.'
     );
-    this.enforceWriteRateLimit(user.email);
+    await this.enforceWriteRateLimit(user.email);
 
     const parsed = CreateDiscussionReplyInputSchema.parse(params.input);
     const thread = await this.discussionStore.getThreadById(params.threadId);
@@ -629,19 +784,26 @@ export class DiscussionService {
     const authorKey = await deriveUserActorKey(authorEmail);
     const commentId = `cmt_${randomBase64Url(12)}`;
 
-    const inserted = await this.discussionStore.insertComment({
-      comment_id: commentId,
-      thread_id: thread.thread_id,
-      author_id: authorEmail,
-      author_key: authorKey,
-      author_name: user.display_name,
-      author_role: user.role,
-      body_md: parsed.body_md,
-      is_resolution: false,
-      created_at: nowIso,
-    });
+    try {
+      const inserted = await this.discussionStore.insertComment({
+        comment_id: commentId,
+        thread_id: thread.thread_id,
+        author_id: authorEmail,
+        author_key: authorKey,
+        author_name: user.display_name,
+        author_role: user.role,
+        body_md: parsed.body_md,
+        is_resolution: false,
+        created_at: nowIso,
+      });
 
-    return toPublicComment(inserted);
+      return toPublicComment(inserted);
+    } catch (error) {
+      if (error instanceof DiscussionThreadNotFoundError) {
+        throw new KinloomHttpError(404, 'NOT_FOUND', `Discussion thread '${params.threadId}' was not found.`);
+      }
+      throw error;
+    }
   }
 
   /**
@@ -798,10 +960,24 @@ export class DiscussionService {
       updated_at: this.clock.nowIso(),
     });
     if (!updated) {
+      const latest = await this.discussionStore.getThreadById(params.threadId);
+      if (!latest || latest.deleted_at !== null) {
+        throw new KinloomHttpError(404, 'NOT_FOUND', `Research request '${params.threadId}' was not found.`);
+      }
+      if (latest.status === 'in_progress') {
+        if (latest.claimed_by_email?.trim().toLowerCase() === callerEmail) {
+          return toPublicThread(latest);
+        }
+        throw new KinloomHttpError(
+          409,
+          'ALREADY_CLAIMED',
+          `Research request '${params.threadId}' is already claimed by another researcher.`
+        );
+      }
       throw new KinloomHttpError(
         409,
         'INVALID_STATUS_TRANSITION',
-        `Research request '${params.threadId}' is no longer open.`
+        `Research request '${params.threadId}' cannot be claimed in status '${latest.status}'.`
       );
     }
 
@@ -869,9 +1045,25 @@ export class DiscussionService {
         completed_at: nowIso,
       });
       if (!saved) {
-        throw new KinloomHttpError(404, 'NOT_FOUND', `Research request '${params.threadId}' was not found.`);
+        const latest = await this.discussionStore.getThreadById(params.threadId);
+        if (!latest || latest.deleted_at !== null) {
+          throw new KinloomHttpError(
+            404,
+            'NOT_FOUND',
+            `Research request '${params.threadId}' was not found.`
+          );
+        }
+        if (latest.status !== 'answered') {
+          throw new KinloomHttpError(
+            409,
+            'INVALID_STATUS_TRANSITION',
+            `Research request '${params.threadId}' cannot be completed in status '${latest.status}'.`
+          );
+        }
+        completedThread = latest;
+      } else {
+        completedThread = saved;
       }
-      completedThread = saved;
     }
 
     if (completedThread.completion_email_sent_at !== null) {
@@ -897,7 +1089,14 @@ export class DiscussionService {
     }
 
     const requesterUser = await this.repository.getUser(completedThread.author_id);
-    if (requesterUser?.research_email_opt_out === true) {
+    if (!requesterUser) {
+      return {
+        thread: toPublicThread(completedThread),
+        email_sent: false,
+        email_skipped_reason: 'requester_not_found',
+      };
+    }
+    if (requesterUser.research_email_opt_out === true) {
       return {
         thread: toPublicThread(completedThread),
         email_sent: false,
@@ -910,6 +1109,20 @@ export class DiscussionService {
         thread: toPublicThread(completedThread),
         email_sent: false,
         email_skipped_reason: 'email_sender_unconfigured',
+      };
+    }
+
+    const claimToken = `sending:${randomBase64Url(12)}`;
+    const claimedDispatch = await this.discussionStore.claimCompletionEmailDispatch({
+      thread_id: completedThread.thread_id,
+      claim_token: claimToken,
+    });
+    if (!claimedDispatch) {
+      const latest = (await this.discussionStore.getThreadById(completedThread.thread_id)) ?? completedThread;
+      return {
+        thread: toPublicThread(latest),
+        email_sent: false,
+        email_skipped_reason: latest.completion_email_sent_at !== null ? 'already_sent' : 'already_sending',
       };
     }
 
@@ -929,10 +1142,22 @@ export class DiscussionService {
       isLivingLinked
     );
 
+    const completedAtMs = completedThread.completed_at
+      ? Date.parse(completedThread.completed_at)
+      : Number.NaN;
+    const issuedAtUnix = Number.isFinite(completedAtMs)
+      ? Math.floor(completedAtMs / 1000)
+      : Math.floor(this.clock.now().getTime() / 1000);
+
+    const resolutionComment = [...completedThread.comments]
+      .reverse()
+      .find((comment) => comment.is_resolution && comment.deleted_at === null);
+    const researcherName = resolutionComment?.author_name ?? user.display_name;
+
     const optOutToken = await signDiscussionOptOutToken({
       email: completedThread.author_id,
       canonicalOrigin,
-      issuedAtUnix: Math.floor(this.clock.now().getTime() / 1000),
+      issuedAtUnix,
       sessionSecret: this.sessionSecret,
     });
     const unsubscribeUrl = buildDiscussionOptOutUrl(canonicalOrigin, optOutToken);
@@ -942,7 +1167,7 @@ export class DiscussionService {
       siteTitle: this.siteConfig.site.title,
       archiveMode: this.mode,
       recipientName: completedThread.author_name,
-      researcherName: user.display_name,
+      researcherName,
       entityType: completedThread.entity_type,
       entityId: completedThread.entity_id,
       entitySlug: displayMeta.slug,
@@ -955,8 +1180,9 @@ export class DiscussionService {
       unsubscribeUrl,
     });
 
+    let sendResult: { messageId?: string };
     try {
-      const sendResult = await this.emailSender.sendEmail({
+      sendResult = await this.emailSender.sendEmail({
         to: completedThread.author_id,
         from: '',
         fromName: this.siteConfig.site.title,
@@ -966,30 +1192,38 @@ export class DiscussionService {
         headers: rendered.headers,
         idempotencyKey: rendered.idempotencyKey,
       });
-
-      const sentAt = this.clock.nowIso();
-      await this.discussionStore.recordCompletionEmailSent({
-        thread_id: completedThread.thread_id,
-        sent_at: sentAt,
-        email_id: sendResult.messageId ?? null,
-      });
-
-      const refreshed = (await this.discussionStore.getThreadById(completedThread.thread_id)) ?? {
-        ...completedThread,
-        completion_email_sent_at: sentAt,
-        completion_email_id: sendResult.messageId ?? null,
-      };
-      return {
-        thread: toPublicThread(refreshed),
-        email_sent: true,
-      };
     } catch {
+      await this.discussionStore.releaseCompletionEmailClaim({
+        thread_id: completedThread.thread_id,
+        claim_token: claimToken,
+      });
       return {
         thread: toPublicThread(completedThread),
         email_sent: false,
         email_skipped_reason: 'delivery_failed',
       };
     }
+
+    const sentAt = this.clock.nowIso();
+    try {
+      await this.discussionStore.recordCompletionEmailSent({
+        thread_id: completedThread.thread_id,
+        sent_at: sentAt,
+        email_id: sendResult.messageId ?? null,
+      });
+    } catch {
+      // Preserve the `sending:...` sentinel if recording fails after sendEmail succeeded so retries cannot duplicate email.
+    }
+
+    const refreshed = (await this.discussionStore.getThreadById(completedThread.thread_id)) ?? {
+      ...completedThread,
+      completion_email_sent_at: sentAt,
+      completion_email_id: sendResult.messageId ?? null,
+    };
+    return {
+      thread: toPublicThread(refreshed),
+      email_sent: true,
+    };
   }
 
   /**

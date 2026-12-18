@@ -107,9 +107,32 @@ export interface RecordCompletionEmailSentInput {
   readonly email_id: string | null;
 }
 
+export interface ClaimCompletionEmailDispatchInput {
+  readonly thread_id: string;
+  readonly claim_token: string;
+}
+
+export interface ReleaseCompletionEmailClaimInput {
+  readonly thread_id: string;
+  readonly claim_token: string;
+}
+
 export interface SoftDeleteDiscussionCommentResult {
   readonly deleted: boolean;
   readonly threadDeleted: boolean;
+}
+
+/**
+ * Thrown by {@link DiscussionStore.insertComment} when the target thread does not exist or was soft-deleted.
+ */
+export class DiscussionThreadNotFoundError extends Error {
+  readonly threadId: string;
+
+  constructor(threadId: string) {
+    super(`Discussion thread '${threadId}' does not exist.`);
+    this.name = 'DiscussionThreadNotFoundError';
+    this.threadId = threadId;
+  }
 }
 
 /**
@@ -124,6 +147,7 @@ export interface DiscussionStore {
   ): Promise<readonly StoredDiscussionThreadWithComments[]>;
   getThreadById(threadId: string): Promise<StoredDiscussionThreadWithComments | null>;
   getCommentById(commentId: string): Promise<StoredDiscussionComment | null>;
+  countRecentCommentsByAuthor(authorId: string, sinceIso: string): Promise<number>;
   createThreadWithOpeningComment(
     input: CreateStoredDiscussionThreadInput
   ): Promise<StoredDiscussionThreadWithComments>;
@@ -138,5 +162,7 @@ export interface DiscussionStore {
   completeResearchRequest(
     input: CompleteStoredResearchRequestInput
   ): Promise<StoredDiscussionThreadWithComments | null>;
+  claimCompletionEmailDispatch(input: ClaimCompletionEmailDispatchInput): Promise<boolean>;
+  releaseCompletionEmailClaim(input: ReleaseCompletionEmailClaimInput): Promise<boolean>;
   recordCompletionEmailSent(input: RecordCompletionEmailSentInput): Promise<boolean>;
 }

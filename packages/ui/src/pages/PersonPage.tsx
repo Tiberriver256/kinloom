@@ -102,6 +102,17 @@ function findPersonNamesakes(bundle: ArchiveBundle, person: Person): readonly Pe
   );
 }
 
+function resolvePersonBySlugOrId(
+  slug: string | undefined,
+  peopleBySlug: ReadonlyMap<string, Person>,
+  peopleById: ReadonlyMap<string, Person>
+): Person | undefined {
+  if (!slug) {
+    return undefined;
+  }
+  return peopleBySlug.get(slug) ?? peopleById.get(slug);
+}
+
 function resolvePersonPageTitle(
   loading: boolean,
   error: string | null,
@@ -158,7 +169,7 @@ export const PersonPage: React.FC = () => {
   } = useArchiveData();
   const { openSourceInspector } = useArchiveUi();
 
-  const person = slug ? peopleBySlug.get(slug) : undefined;
+  const person = resolvePersonBySlugOrId(slug, peopleBySlug, peopleById);
   useRecordPersonRecentlyViewed(person);
 
   useDocumentTitle(resolvePersonPageTitle(loading, error, bundle, person), {

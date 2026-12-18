@@ -109,7 +109,7 @@ export const PlacePage: React.FC = () => {
     setWikiTab('read');
   }, []);
 
-  const place = slug ? placesBySlug.get(slug) : undefined;
+  const place = slug ? (placesBySlug.get(slug) ?? placesById.get(slug)) : undefined;
   useRecordPlaceRecentlyViewed(place);
 
   const placePageTitle = loading

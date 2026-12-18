@@ -19,6 +19,7 @@ import {
   resolveMobileDockedSelectionPlacement,
 } from '../../lib/discussionModel.js';
 import { PersonPage } from '../../pages/PersonPage.js';
+import { PlacePage } from '../../pages/PlacePage.js';
 import { ArchivalLightbox } from '../ArchivalLightbox.js';
 import {
   AnnotatedTextRegion,
@@ -2589,5 +2590,55 @@ describe('Discussion Mode UI on PersonPage', () => {
       window.matchMedia = origMatchMedia;
       Object.defineProperty(window, 'innerWidth', { configurable: true, value: origInnerWidth });
     }
+  });
+
+  it('resolves opaque entity ID deep links on PersonPage and PlacePage via byId fallback', async () => {
+    const { client } = createFakeDiscussionsClient(makeInitialThreads());
+    const container = document.createElement('div');
+    document.body.append(container);
+    const root = createRoot(container);
+    cleanups.push(() => {
+      act(() => root.unmount());
+      container.remove();
+    });
+
+    await act(async () => {
+      root.render(
+        <MemoryRouter initialEntries={['/person/per_clara?discussion=1&thread=thr_current']}>
+          <ArchiveProvider siteConfig={SITE_CONFIG} initialBundle={TEST_BUNDLE} discussionsClient={client}>
+            <Routes>
+              <Route path="/person/:slug" element={<PersonPage />} />
+              <Route path="/place/:slug" element={<PlacePage />} />
+            </Routes>
+          </ArchiveProvider>
+        </MemoryRouter>
+      );
+      await new Promise((r) => setTimeout(r, 30));
+    });
+    expect(container.textContent).toContain('Clara Alder');
+    expect(container.textContent).not.toContain('Person Not Found');
+
+    const placeContainer = document.createElement('div');
+    document.body.append(placeContainer);
+    const placeRoot = createRoot(placeContainer);
+    cleanups.push(() => {
+      act(() => placeRoot.unmount());
+      placeContainer.remove();
+    });
+
+    const firstPlace = TEST_BUNDLE.places[0]!;
+    await act(async () => {
+      placeRoot.render(
+        <MemoryRouter initialEntries={[`/place/${firstPlace.id}?discussion=1&thread=thr_current`]}>
+          <ArchiveProvider siteConfig={SITE_CONFIG} initialBundle={TEST_BUNDLE} discussionsClient={client}>
+            <Routes>
+              <Route path="/place/:slug" element={<PlacePage />} />
+            </Routes>
+          </ArchiveProvider>
+        </MemoryRouter>
+      );
+      await new Promise((r) => setTimeout(r, 30));
+    });
+    expect(placeContainer.textContent).toContain(firstPlace.name);
   });
 });

@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { DiscussionThreadNotFoundError } from '@kinloom/core';
 import { splitPluginSqlStatements } from '@kinloom/server';
 import { afterAll, describe, expect, it } from 'vitest';
 import { createMiniflareWorker } from '../../testing/createMiniflareWorker.js';
@@ -276,6 +277,36 @@ describe('D1 Migration 0017, D1DiscussionStore, and autoBootstrap (Miniflare SQL
 
     // Record completion email sent once, second call returns false (idempotent)
     expect(
+      await discussionStore.claimCompletionEmailDispatch({
+        thread_id: 'thr_d1_1',
+        claim_token: 'sending:tok_1',
+      })
+    ).toBe(true);
+    expect(
+      await discussionStore.claimCompletionEmailDispatch({
+        thread_id: 'thr_d1_1',
+        claim_token: 'sending:tok_2',
+      })
+    ).toBe(false);
+    expect(
+      await discussionStore.releaseCompletionEmailClaim({
+        thread_id: 'thr_d1_1',
+        claim_token: 'sending:wrong',
+      })
+    ).toBe(false);
+    expect(
+      await discussionStore.releaseCompletionEmailClaim({
+        thread_id: 'thr_d1_1',
+        claim_token: 'sending:tok_1',
+      })
+    ).toBe(true);
+    expect(
+      await discussionStore.claimCompletionEmailDispatch({
+        thread_id: 'thr_d1_1',
+        claim_token: 'sending:tok_3',
+      })
+    ).toBe(true);
+    expect(
       await discussionStore.recordCompletionEmailSent({
         thread_id: 'thr_d1_1',
         sent_at: '2026-06-15T12:10:01.000Z',
@@ -283,12 +314,62 @@ describe('D1 Migration 0017, D1DiscussionStore, and autoBootstrap (Miniflare SQL
       })
     ).toBe(true);
     expect(
+      await discussionStore.claimCompletionEmailDispatch({
+        thread_id: 'thr_d1_1',
+        claim_token: 'sending:tok_4',
+      })
+    ).toBe(false);
+    expect(
       await discussionStore.recordCompletionEmailSent({
         thread_id: 'thr_d1_1',
         sent_at: '2026-06-15T12:10:02.000Z',
         email_id: 're_email_456',
       })
     ).toBe(false);
+
+    // Atomic completeResearchRequest on already-answered thread returns null AND inserts 0 duplicate resolution comments
+    const beforeDupCount =
+      (
+        await db
+          .prepare('SELECT COUNT(*) AS cnt FROM discussion_comments WHERE thread_id = ?')
+          .bind('thr_d1_1')
+          .first<{ cnt: number }>()
+      )?.cnt ?? 0;
+    expect(
+      await discussionStore.completeResearchRequest({
+        thread_id: 'thr_d1_1',
+        resolution_summary: 'Duplicate completion attempt',
+        linked_sources: [],
+        resolution_comment: {
+          comment_id: 'cmt_d1_res_dup',
+          thread_id: 'thr_d1_1',
+          author_id: 'thomas@example.com',
+          author_key: 'usr_fedcba9876543210fedcba98',
+          author_name: 'Thomas Alder',
+          author_role: 'editor',
+          body_md: 'Duplicate completion attempt',
+          is_resolution: true,
+          created_at: '2026-06-15T12:11:00.000Z',
+        },
+        completed_at: '2026-06-15T12:11:00.000Z',
+      })
+    ).toBeNull();
+    const afterDupCount =
+      (
+        await db
+          .prepare('SELECT COUNT(*) AS cnt FROM discussion_comments WHERE thread_id = ?')
+          .bind('thr_d1_1')
+          .first<{ cnt: number }>()
+      )?.cnt ?? 0;
+    expect(afterDupCount).toBe(beforeDupCount);
+
+    // countRecentCommentsByAuthor counts comments after cutoff and ignores older ones
+    expect(
+      await discussionStore.countRecentCommentsByAuthor('thomas@example.com', '2026-06-15T12:00:00.000Z')
+    ).toBe(2);
+    expect(
+      await discussionStore.countRecentCommentsByAuthor('thomas@example.com', '2026-06-15T12:06:00.000Z')
+    ).toBe(1);
 
     // Soft-delete comment: deleting one keeps thread alive; deleting sole comment on a new thread soft-deletes parent thread
     const delOne = await discussionStore.softDeleteComment('cmt_d1_2', '2026-06-15T12:15:00.000Z');
@@ -322,6 +403,22 @@ describe('D1 Migration 0017, D1DiscussionStore, and autoBootstrap (Miniflare SQL
     const delSolo = await discussionStore.softDeleteComment('cmt_d1_solo', '2026-06-15T12:21:00.000Z');
     expect(delSolo).toEqual({ deleted: true, threadDeleted: true });
     expect(await discussionStore.getThreadById('thr_d1_solo')).toBeNull();
+
+    // Atomic insertComment on soft-deleted thread throws DiscussionThreadNotFoundError and inserts 0 rows
+    await expect(
+      discussionStore.insertComment({
+        comment_id: 'cmt_orphan_attempt',
+        thread_id: 'thr_d1_solo',
+        author_id: 'clara@example.com',
+        author_key: 'usr_0123456789abcdef01234567',
+        author_name: 'Clara Alder',
+        author_role: 'viewer',
+        body_md: 'Should never persist on deleted thread',
+        is_resolution: false,
+        created_at: '2026-06-15T12:22:00.000Z',
+      })
+    ).rejects.toBeInstanceOf(DiscussionThreadNotFoundError);
+    expect(await discussionStore.getCommentById('cmt_orphan_attempt')).toBeNull();
   });
 
   it('provisions viewer role and discussion tables via autoBootstrap on both fresh and pre-0017 databases', async () => {
