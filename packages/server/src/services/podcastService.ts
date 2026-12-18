@@ -4,11 +4,15 @@
  *
  * @remarks
  * Privacy state (raw vs. pre-filtered contract):
- * - Reads raw snapshots from `ArchiveRepository.loadActiveSnapshot()` so
- *   {@link extractPodcastEpisodes} has complete living-person name lists for
- *   {@link resolveEffectiveLiving} and living-name title/description scrubbing before redaction.
+ * - Reads raw `person` and `narrative` rows via `EntityReadStore.loadActiveEntitiesByTypes`
+ *   (falling back to `loadActiveSnapshot` when omitted) so {@link extractPodcastEpisodes} has
+ *   complete living-person name lists for {@link resolveEffectiveLiving} and living-name
+ *   title/description scrubbing before redaction.
  * - Strictly excludes all living people and all narratives linked to a living relative in BOTH
  *   `public` and `private` modes.
+ * - Caches only token-independent extracted episodes and eligible audio allowlists per
+ *   `(headRevisionId, referenceYear)`; RSS XML is serialized per request so user tokens and
+ *   origins are never shared across callers.
  * - Audio enclosure streaming is isolated to `/api/podcast/audio/*`, restricted strictly to
  *   audio keys referenced by eligible (non-living) narratives, and delegates byte-range reading
  *   to {@link MediaService.getMedia} for defense-in-depth living-person `404` enforcement.
@@ -18,11 +22,13 @@ import {
   type AccessControlStore,
   type Clock,
   type EntityReadStore,
-  extractCollectionsFromSnapshot,
+  extractCollectionsFromEntityRows,
   extractPodcastEpisodes,
   type KinloomSiteConfig,
+  type NonKinshipEntityType,
   normalizePodcastMediaKey,
   PODCAST_EPISODE_KINDS,
+  type PodcastEpisode,
   type PodcastEpisodeKind,
   type PodcastTokenResponse,
   type RevisionId,
@@ -67,6 +73,15 @@ export interface PodcastAudioResult {
 }
 
 const VALID_KIND_SET = new Set<string>(PODCAST_EPISODE_KINDS);
+const PODCAST_ENTITY_TYPES: readonly NonKinshipEntityType[] = ['person', 'narrative'];
+const MAX_IN_FLIGHT_PODCAST_LOADS = 8;
+
+interface CachedPodcastArchiveData {
+  readonly headRevisionId: RevisionId;
+  readonly referenceYear: number;
+  readonly episodes: readonly PodcastEpisode[];
+  readonly eligibleAudioKeys: ReadonlySet<string>;
+}
 
 export function parseRequestedPodcastKinds(raw: string | null): readonly PodcastEpisodeKind[] {
   if (!raw || raw.trim().length === 0) {
@@ -125,11 +140,8 @@ export class PodcastService {
   private readonly sessionSecret: string;
   private readonly previousSessionSecret: string | undefined;
   private readonly mode: 'public' | 'private';
-  private eligibleAudioAllowlistCache: {
-    readonly headRevisionId: RevisionId;
-    readonly referenceYear: number;
-    readonly keys: ReadonlySet<string>;
-  } | null = null;
+  private episodeCache: CachedPodcastArchiveData | null = null;
+  private readonly inFlightEpisodeLoads = new Map<string, Promise<CachedPodcastArchiveData>>();
 
   constructor(deps: PodcastServiceDeps) {
     this.repository = deps.repository;
@@ -266,31 +278,65 @@ export class PodcastService {
     return this.siteConfig.privacy.referenceYear ?? this.clock.currentYear();
   }
 
-  private async getEligibleAudioAllowlist(referenceYear: number): Promise<ReadonlySet<string>> {
-    const headRevisionId = await this.repository.getHeadRevisionId();
+  private async loadCachedPodcastData(
+    headRevisionId: RevisionId,
+    referenceYear: number
+  ): Promise<CachedPodcastArchiveData> {
     if (
-      this.eligibleAudioAllowlistCache !== null &&
-      this.eligibleAudioAllowlistCache.headRevisionId === headRevisionId &&
-      this.eligibleAudioAllowlistCache.referenceYear === referenceYear
+      this.episodeCache !== null &&
+      this.episodeCache.headRevisionId === headRevisionId &&
+      this.episodeCache.referenceYear === referenceYear
     ) {
-      return this.eligibleAudioAllowlistCache.keys;
+      return this.episodeCache;
     }
 
-    const snapshot = await this.repository.loadActiveSnapshot();
-    const collections = extractCollectionsFromSnapshot(snapshot);
-    const episodes = extractPodcastEpisodes({
-      people: collections.people,
-      narratives: collections.narratives,
-      privacy: this.siteConfig.privacy,
-      referenceYear,
-    });
-    const keys = new Set(episodes.map((ep) => ep.mediaKey));
-    this.eligibleAudioAllowlistCache = {
-      headRevisionId: snapshot.head_revision_id,
-      referenceYear,
-      keys,
-    };
-    return keys;
+    const cacheKey = `${headRevisionId}:${referenceYear}`;
+    const existing = this.inFlightEpisodeLoads.get(cacheKey);
+    if (existing) {
+      return existing;
+    }
+
+    const loadPromise = (async (): Promise<CachedPodcastArchiveData> => {
+      const loaded =
+        typeof this.repository.loadActiveEntitiesByTypes === 'function'
+          ? await this.repository.loadActiveEntitiesByTypes(PODCAST_ENTITY_TYPES)
+          : await this.repository.loadActiveSnapshot();
+      const collections = extractCollectionsFromEntityRows(loaded.entities, PODCAST_ENTITY_TYPES);
+      // Strictly deceased/historical narrated episodes only (zero living people or living-linked narratives).
+      const episodes = extractPodcastEpisodes({
+        people: collections.people,
+        narratives: collections.narratives,
+        privacy: this.siteConfig.privacy,
+        referenceYear,
+      });
+      const data: CachedPodcastArchiveData = {
+        headRevisionId: loaded.head_revision_id,
+        referenceYear,
+        episodes,
+        eligibleAudioKeys: new Set(episodes.map((ep) => ep.mediaKey)),
+      };
+      if (this.episodeCache === null || data.headRevisionId >= this.episodeCache.headRevisionId) {
+        this.episodeCache = data;
+      }
+      return data;
+    })();
+
+    if (this.inFlightEpisodeLoads.size < MAX_IN_FLIGHT_PODCAST_LOADS) {
+      this.inFlightEpisodeLoads.set(cacheKey, loadPromise);
+      const cleanup = (): void => {
+        if (this.inFlightEpisodeLoads.get(cacheKey) === loadPromise) {
+          this.inFlightEpisodeLoads.delete(cacheKey);
+        }
+      };
+      loadPromise.then(cleanup, cleanup);
+    }
+    return loadPromise;
+  }
+
+  private async getEligibleAudioAllowlist(referenceYear: number): Promise<ReadonlySet<string>> {
+    const headRevisionId = await this.repository.getHeadRevisionId();
+    const cached = await this.loadCachedPodcastData(headRevisionId, referenceYear);
+    return cached.eligibleAudioKeys;
   }
 
   async getFeedXml(params: {
@@ -336,24 +382,11 @@ export class PodcastService {
       };
     }
 
-    const snapshot = await this.repository.loadActiveSnapshot();
-    const collections = extractCollectionsFromSnapshot(snapshot);
-
-    // Strictly deceased/historical narrated episodes only (zero living people or living-linked narratives).
-    const episodes = extractPodcastEpisodes({
-      people: collections.people,
-      narratives: collections.narratives,
-      privacy: this.siteConfig.privacy,
-      referenceYear,
-      kinds,
-    });
-    if (kinds.length === PODCAST_EPISODE_KINDS.length) {
-      this.eligibleAudioAllowlistCache = {
-        headRevisionId: snapshot.head_revision_id,
-        referenceYear,
-        keys: new Set(episodes.map((ep) => ep.mediaKey)),
-      };
-    }
+    const cached = await this.loadCachedPodcastData(headRevisionId, referenceYear);
+    const episodes =
+      kinds.length === PODCAST_EPISODE_KINDS.length
+        ? cached.episodes
+        : cached.episodes.filter((ep) => kinds.includes(ep.kind));
 
     const podcastTitle = `${this.siteConfig.site.title} Podcast`;
     const podcastDescription =
@@ -375,10 +408,15 @@ export class PodcastService {
       token: verifiedToken,
     });
 
+    const effectiveEtag =
+      cached.headRevisionId === headRevisionId
+        ? etag
+        : `W/"pod-r${cached.headRevisionId}-${this.mode}-${kindsKey}-${referenceYear}-${tokenTag}"`;
+
     return {
       status: 'ok',
-      etag,
-      headRevisionId: snapshot.head_revision_id,
+      etag: effectiveEtag,
+      headRevisionId: cached.headRevisionId,
       body,
       isPrivateCache,
     };

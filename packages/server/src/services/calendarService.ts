@@ -4,9 +4,10 @@
  *
  * @remarks
  * Privacy state (raw vs. pre-filtered contract):
- * - Reads raw snapshots from `ArchiveRepository.loadActiveSnapshot()` so
- *   {@link extractCalendarMilestones} has complete living-person name lists for
- *   {@link resolveEffectiveLiving} and living-name title/summary scanning before redaction.
+ * - Reads raw `person` and `event` rows via `EntityReadStore.loadActiveEntitiesByTypes`
+ *   (falling back to `loadActiveSnapshot` when omitted) so {@link extractCalendarMilestones}
+ *   has complete living-person name lists for {@link resolveEffectiveLiving} and living-name
+ *   title/summary scanning before redaction.
  * - Strictly excludes all living people and all events involving or naming a living relative
  *   in BOTH `public` and `private` modes (consistent with `AGENTS.md` and `applyPrivacyFilter`,
  *   which strips living exact birth dates even in private mode).
@@ -15,13 +16,15 @@
 import {
   type AccessControlStore,
   CALENDAR_MILESTONE_CATEGORIES,
+  type CalendarMilestone,
   type CalendarMilestoneCategory,
   type CalendarTokenResponse,
   type Clock,
   type EntityReadStore,
   extractCalendarMilestones,
-  extractCollectionsFromSnapshot,
+  extractCollectionsFromEntityRows,
   type KinloomSiteConfig,
+  type NonKinshipEntityType,
   type RevisionId,
   type RevisionLogStore,
   serializeMilestonesToIcs,
@@ -55,6 +58,14 @@ export type CalendarFeedResult =
     };
 
 const VALID_CATEGORY_SET = new Set<string>(CALENDAR_MILESTONE_CATEGORIES);
+const CALENDAR_ENTITY_TYPES: readonly NonKinshipEntityType[] = ['person', 'event'];
+const MAX_IN_FLIGHT_CALENDAR_LOADS = 8;
+
+interface CachedCalendarArchiveData {
+  readonly headRevisionId: RevisionId;
+  readonly referenceYear: number;
+  readonly milestones: readonly CalendarMilestone[];
+}
 
 export function parseRequestedCalendarCategories(raw: string | null): readonly CalendarMilestoneCategory[] {
   if (!raw || raw.trim().length === 0) {
@@ -96,6 +107,8 @@ export class CalendarService {
   private readonly sessionSecret: string;
   private readonly previousSessionSecret: string | undefined;
   private readonly mode: 'public' | 'private';
+  private milestoneCache: CachedCalendarArchiveData | null = null;
+  private readonly inFlightMilestoneLoads = new Map<string, Promise<CachedCalendarArchiveData>>();
 
   constructor(deps: CalendarServiceDeps) {
     this.repository = deps.repository;
@@ -231,6 +244,60 @@ export class CalendarService {
     return { email: user.email, nonce: expectedNonce };
   }
 
+  private async loadCachedCalendarData(
+    headRevisionId: RevisionId,
+    referenceYear: number
+  ): Promise<CachedCalendarArchiveData> {
+    if (
+      this.milestoneCache !== null &&
+      this.milestoneCache.headRevisionId === headRevisionId &&
+      this.milestoneCache.referenceYear === referenceYear
+    ) {
+      return this.milestoneCache;
+    }
+
+    const cacheKey = `${headRevisionId}:${referenceYear}`;
+    const existing = this.inFlightMilestoneLoads.get(cacheKey);
+    if (existing) {
+      return existing;
+    }
+
+    const loadPromise = (async (): Promise<CachedCalendarArchiveData> => {
+      const loaded =
+        typeof this.repository.loadActiveEntitiesByTypes === 'function'
+          ? await this.repository.loadActiveEntitiesByTypes(CALENDAR_ENTITY_TYPES)
+          : await this.repository.loadActiveSnapshot();
+      const collections = extractCollectionsFromEntityRows(loaded.entities, CALENDAR_ENTITY_TYPES);
+      // Strictly deceased/historical milestones only (zero living people or living-named events).
+      const milestones = extractCalendarMilestones({
+        people: collections.people,
+        events: collections.events,
+        privacy: this.siteConfig.privacy,
+        referenceYear,
+      });
+      const data: CachedCalendarArchiveData = {
+        headRevisionId: loaded.head_revision_id,
+        referenceYear,
+        milestones,
+      };
+      if (this.milestoneCache === null || data.headRevisionId >= this.milestoneCache.headRevisionId) {
+        this.milestoneCache = data;
+      }
+      return data;
+    })();
+
+    if (this.inFlightMilestoneLoads.size < MAX_IN_FLIGHT_CALENDAR_LOADS) {
+      this.inFlightMilestoneLoads.set(cacheKey, loadPromise);
+      const cleanup = (): void => {
+        if (this.inFlightMilestoneLoads.get(cacheKey) === loadPromise) {
+          this.inFlightMilestoneLoads.delete(cacheKey);
+        }
+      };
+      loadPromise.then(cleanup, cleanup);
+    }
+    return loadPromise;
+  }
+
   async getMilestonesIcs(params: {
     readonly origin: string;
     readonly token: string | null;
@@ -271,17 +338,11 @@ export class CalendarService {
       };
     }
 
-    const snapshot = await this.repository.loadActiveSnapshot();
-    const collections = extractCollectionsFromSnapshot(snapshot);
-
-    // Strictly deceased/historical milestones only (zero living people or living-named events).
-    const milestones = extractCalendarMilestones({
-      people: collections.people,
-      events: collections.events,
-      privacy: this.siteConfig.privacy,
-      referenceYear,
-      categories,
-    });
+    const cached = await this.loadCachedCalendarData(headRevisionId, referenceYear);
+    const milestones =
+      categories.length === CALENDAR_MILESTONE_CATEGORIES.length
+        ? cached.milestones
+        : cached.milestones.filter((m) => categories.includes(m.category));
 
     const calendarName = `${this.siteConfig.site.title} Milestones`;
     const body = serializeMilestonesToIcs(milestones, {
@@ -290,10 +351,15 @@ export class CalendarService {
       dtstampDate: this.clock.now(),
     });
 
+    const effectiveEtag =
+      cached.headRevisionId === headRevisionId
+        ? etag
+        : `W/"cal-v2-r${cached.headRevisionId}-${this.mode}-${catsKey}-${referenceYear}"`;
+
     return {
       status: 'ok',
-      etag,
-      headRevisionId: snapshot.head_revision_id,
+      etag: effectiveEtag,
+      headRevisionId: cached.headRevisionId,
       body,
       isPrivateCache,
     };

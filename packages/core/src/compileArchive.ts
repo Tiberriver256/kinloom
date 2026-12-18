@@ -48,7 +48,11 @@ export {
   mergeEventSources,
   resolvePersonBranch,
 } from './compile/enrichment.js';
-export { extractCollectionsFromSnapshot } from './compile/snapshot.js';
+export {
+  type ExtractedEntityCollections,
+  extractCollectionsFromEntityRows,
+  extractCollectionsFromSnapshot,
+} from './compile/snapshot.js';
 export {
   ALLOWED_MANUAL_MEDIA_KINDS,
   type AncestryHouseholdEvent,

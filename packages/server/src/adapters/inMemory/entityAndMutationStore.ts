@@ -1,4 +1,5 @@
 import {
+  type ActiveEntitiesByTypesResult,
   type ArchiveRawSnapshot,
   type AtomicMutationOp,
   type AtomicMutationStore,
@@ -22,6 +23,7 @@ import {
   isChangeKind,
   type KinshipEdge,
   type MediaItem,
+  type NonKinshipEntityType,
   normalizeMediaReferencePath,
   type OptimisticConflictError,
   type PrivacyConfig,
@@ -370,6 +372,30 @@ export class InMemoryEntityAndMutationStore
     }
 
     return false;
+  }
+
+  async loadActiveEntitiesByTypes(
+    entityTypes: readonly NonKinshipEntityType[]
+  ): Promise<ActiveEntitiesByTypesResult> {
+    const allowedTypes = new Set<NonKinshipEntityType>(entityTypes);
+    const activeEntities: StoredEntityRow[] = [];
+    if (allowedTypes.size > 0) {
+      for (const row of this.entities.values()) {
+        if (row.deleted_at === null && allowedTypes.has(row.entity_type)) {
+          activeEntities.push(cloneJsonValue(row));
+        }
+      }
+      activeEntities.sort((a, b) =>
+        a.entity_type === b.entity_type
+          ? fastLocaleCompare(a.entity_id, b.entity_id)
+          : fastLocaleCompare(a.entity_type, b.entity_type)
+      );
+    }
+
+    return {
+      head_revision_id: await this.getHeadRevisionId(),
+      entities: activeEntities,
+    };
   }
 
   async loadActiveSnapshot(): Promise<ArchiveRawSnapshot> {

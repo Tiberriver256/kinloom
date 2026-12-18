@@ -7,6 +7,7 @@ import {
   clonePerson,
   clonePlace,
   cloneSource,
+  extractCollectionsFromEntityRows,
   extractCollectionsFromSnapshot,
 } from './compile/snapshot.js';
 import type { ArchiveRawSnapshot } from './contracts.js';
@@ -193,6 +194,38 @@ describe('Snapshot extraction, entity cloning, and GEDCOM slice normalization be
     expect(extracted.media[0]?.has_primary_source).toBe(false);
     expect(extracted.narratives[0]?.has_primary_source).toBe(false);
     expect(extracted.kinship.map((k) => k.from)).toEqual(['per_1']);
+
+    // Targeted extraction validates only requested entity types, skips deleted rows, and preserves has_primary_source defaults
+    const withInvalidUnrequested = [
+      ...snapshot.entities,
+      {
+        entity_type: 'source' as const,
+        entity_id: 'src_malformed',
+        slug: null,
+        data: { id: 'src_malformed' } as unknown as ArchiveRawSnapshot['entities'][number]['data'],
+        current_revision_id: rev,
+        has_primary_source: false,
+        deleted_at: null,
+        updated_at: '2026-01-01T00:00:00Z',
+      },
+    ];
+    const targetedPodcast = extractCollectionsFromEntityRows(withInvalidUnrequested, ['person', 'narrative']);
+    expect(targetedPodcast.people).toEqual(extracted.people);
+    expect(targetedPodcast.narratives).toEqual(extracted.narratives);
+    expect(targetedPodcast.events).toEqual([]);
+    expect(targetedPodcast.places).toEqual([]);
+    expect(targetedPodcast.sources).toEqual([]);
+    expect(targetedPodcast.media).toEqual([]);
+
+    const allRows = extractCollectionsFromEntityRows(snapshot.entities);
+    expect(allRows).toEqual({
+      people: extracted.people,
+      events: extracted.events,
+      places: extracted.places,
+      sources: extracted.sources,
+      media: extracted.media,
+      narratives: extracted.narratives,
+    });
 
     // Deep clone isolation across all entity clone helpers
     const pClone = clonePerson({

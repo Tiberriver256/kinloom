@@ -1,4 +1,5 @@
 import {
+  type ActiveEntitiesByTypesResult,
   type ArchiveRawSnapshot,
   type AtomicMutationOp,
   asRevisionId,
@@ -1165,6 +1166,40 @@ export class D1EntityReadStore implements EntityReadStore, RevisionLogStore {
       }
     }
     return items;
+  }
+
+  async loadActiveEntitiesByTypes(
+    entityTypes: readonly NonKinshipEntityType[]
+  ): Promise<ActiveEntitiesByTypesResult> {
+    const uniqueTypes = [...new Set(entityTypes)];
+    if (uniqueTypes.length === 0) {
+      return {
+        head_revision_id: await this.getHeadRevisionId(),
+        entities: [],
+      };
+    }
+
+    const placeholders = uniqueTypes.map(() => '?').join(', ');
+    const [entitiesRes, headRes] = await this.db.batch([
+      prepareD1Statement(
+        this.db,
+        `SELECT entity_type, entity_id, slug, data_json, current_revision_id,
+                has_primary_source, deleted_at, updated_at
+         FROM entities
+         WHERE deleted_at IS NULL AND entity_type IN (${placeholders})
+         ORDER BY entity_type, entity_id`
+      ).bind(...uniqueTypes),
+      prepareD1Statement(this.db, HEAD_REV_SQL),
+    ]);
+
+    const entities = (entitiesRes?.results ?? []).map((rawRow) => mapEntityRow(parseDbEntityRow(rawRow)));
+    const headRaw = headRes?.results[0];
+    const headRow = headRaw !== undefined ? parseDbHeadRevisionRow(headRaw) : undefined;
+
+    return {
+      head_revision_id: asRevisionId(headRow?.head_revision_id ?? 0),
+      entities,
+    };
   }
 
   async loadActiveSnapshot(): Promise<ArchiveRawSnapshot> {

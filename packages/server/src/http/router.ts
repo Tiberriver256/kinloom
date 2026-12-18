@@ -1,9 +1,10 @@
 import {
   buildSitemapXml,
   type CallerPrincipal,
-  extractCollectionsFromSnapshot,
+  extractCollectionsFromEntityRows,
   type KinloomServerPluginRoute,
   type KinloomSiteConfig,
+  type NonKinshipEntityType,
   resolveBrandSpec,
   resolveSeoCanonicalOrigin,
   validatePluginDocumentation,
@@ -565,7 +566,16 @@ export function createKinloomServer(config: KinloomServerConfig): KinloomServer 
   const brandSpec = resolveBrandSpec(config.siteConfig);
   const sitemapIncludesBooks =
     enabledServerPluginIds.includes('kinloom-book-publishing') || Boolean(config.siteConfig.book);
-  let cachedSitemap: { readonly key: string; readonly xml: string; readonly etag: string } | null = null;
+  const SITEMAP_ENTITY_TYPES: readonly NonKinshipEntityType[] = ['person', 'place', 'event', 'narrative'];
+  const MAX_IN_FLIGHT_SITEMAPS = 16;
+  interface CachedSitemapEntry {
+    readonly key: string;
+    readonly headRevisionId: number;
+    readonly xml: string;
+    readonly etag: string;
+  }
+  let cachedSitemap: CachedSitemapEntry | null = null;
+  const inFlightSitemaps = new Map<string, Promise<CachedSitemapEntry>>();
 
   async function handleRequest(
     request: Request,
@@ -655,29 +665,70 @@ export function createKinloomServer(config: KinloomServerConfig): KinloomServer 
       }
 
       let xml: string;
+      let responseEtag = etag;
       if (cachedSitemap && cachedSitemap.key === cacheKey) {
         xml = cachedSitemap.xml;
+        responseEtag = cachedSitemap.etag;
       } else {
-        const snapshot = await config.ports.repository.loadActiveSnapshot();
-        const collections = extractCollectionsFromSnapshot(snapshot);
-        xml = buildSitemapXml({
-          siteConfig: config.siteConfig,
-          canonicalOrigin,
-          includeBooksRoute: sitemapIncludesBooks,
-          people: collections.people,
-          places: collections.places,
-          events: collections.events,
-          narratives: collections.narratives,
-          referenceYear: refYear,
-        });
-        cachedSitemap = { key: cacheKey, xml, etag };
+        let buildPromise = inFlightSitemaps.get(cacheKey);
+        if (!buildPromise) {
+          buildPromise = (async (): Promise<CachedSitemapEntry> => {
+            const loaded =
+              typeof config.ports.repository.loadActiveEntitiesByTypes === 'function'
+                ? await config.ports.repository.loadActiveEntitiesByTypes(SITEMAP_ENTITY_TYPES)
+                : await config.ports.repository.loadActiveSnapshot();
+            const effectiveHeadRevisionId = loaded.head_revision_id;
+            const effectiveKey =
+              effectiveHeadRevisionId === headRevisionId
+                ? cacheKey
+                : `${effectiveHeadRevisionId}:${canonicalOrigin}:${refYear}:${sitemapIncludesBooks ? '1' : '0'}`;
+            const effectiveEtag =
+              effectiveKey === cacheKey
+                ? etag
+                : `"sitemap-r${effectiveHeadRevisionId}-${(await sha256Hex(effectiveKey)).slice(0, 12)}"`;
+            const collections = extractCollectionsFromEntityRows(loaded.entities, SITEMAP_ENTITY_TYPES);
+            const builtXml = buildSitemapXml({
+              siteConfig: config.siteConfig,
+              canonicalOrigin,
+              includeBooksRoute: sitemapIncludesBooks,
+              people: collections.people,
+              places: collections.places,
+              events: collections.events,
+              narratives: collections.narratives,
+              referenceYear: refYear,
+            });
+            const entry: CachedSitemapEntry = {
+              key: effectiveKey,
+              headRevisionId: effectiveHeadRevisionId,
+              xml: builtXml,
+              etag: effectiveEtag,
+            };
+            if (cachedSitemap === null || effectiveHeadRevisionId >= cachedSitemap.headRevisionId) {
+              cachedSitemap = entry;
+            }
+            return entry;
+          })();
+          if (inFlightSitemaps.size < MAX_IN_FLIGHT_SITEMAPS) {
+            const trackedPromise = buildPromise;
+            inFlightSitemaps.set(cacheKey, trackedPromise);
+            const cleanup = (): void => {
+              if (inFlightSitemaps.get(cacheKey) === trackedPromise) {
+                inFlightSitemaps.delete(cacheKey);
+              }
+            };
+            trackedPromise.then(cleanup, cleanup);
+          }
+        }
+        const built = await buildPromise;
+        xml = built.xml;
+        responseEtag = built.etag;
       }
 
       return new Response(headOnly ? null : xml, {
         status: 200,
         headers: {
           'content-type': 'application/xml; charset=utf-8',
-          etag,
+          etag: responseEtag,
           'cache-control': cacheControl,
         },
       });

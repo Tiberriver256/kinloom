@@ -532,4 +532,61 @@ describe('XSS-safe JSON-LD serialization and Schema.org builders', () => {
       'https://archive.example.com/places'
     );
   });
+
+  it('evaluates living-person indexability once per person during buildSitemapXml with places', () => {
+    let deceasedLivingFlagReads = 0;
+    const baseDeceased = makePerson({ id: 'per_arthur', slug: 'arthur-alder' });
+    const trackedDeceased: RawPerson = {
+      ...baseDeceased,
+      get is_living(): boolean {
+        deceasedLivingFlagReads += 1;
+        return false;
+      },
+    };
+    const living = makePerson({
+      id: 'per_sidney',
+      slug: 'sidney-jones',
+      full_name: 'Sidney Jones',
+      given_name: 'Sidney',
+      surname: 'Jones',
+      is_living: true,
+      birth_edtf: '1992',
+      death_edtf: '',
+    });
+    const publicPlace = makePlace({ id: 'plc_harbor', slug: 'harbor-ohio' });
+    const livingOnlyPlace = makePlace({
+      id: 'plc_living_home',
+      slug: 'oak-lane',
+      name: 'Oak Lane',
+      full_name: 'Oak Lane',
+    });
+
+    const xml = buildSitemapXml({
+      canonicalOrigin: 'https://archive.example.com',
+      people: [trackedDeceased, living],
+      places: [publicPlace, livingOnlyPlace],
+      events: [
+        {
+          id: 'ev_living_res',
+          title: 'Residence',
+          scope: 'personal',
+          event_kind: 'residence_anchor',
+          category: 'residence',
+          edtf_date: '2020',
+          place_id: livingOnlyPlace.id,
+          summary: 'Modern residence',
+          participants: [{ person_id: living.id, role: 'subject' }],
+          sources: [],
+        },
+      ],
+      narratives: [],
+      referenceYear: 2026,
+    });
+
+    expect(deceasedLivingFlagReads).toBe(1);
+    expect(xml).toContain('/person/arthur-alder');
+    expect(xml).toContain('/place/harbor-ohio');
+    expect(xml).not.toContain('sidney-jones');
+    expect(xml).not.toContain('oak-lane');
+  });
 });

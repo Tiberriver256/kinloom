@@ -1,4 +1,4 @@
-import type { ArchiveRawSnapshot, StoredEntityRow } from '../contracts.js';
+import type { ArchiveRawSnapshot, NonKinshipEntityType, StoredEntityRow } from '../contracts.js';
 import type {
   EventParticipant,
   EventSourceRef,
@@ -11,10 +11,10 @@ import type {
   RawPerson,
   SourceRecord,
 } from '../schemas/entities.js';
-import { type EntityType, parseEntityPayload } from '../schemas/revisions.js';
+import { parseEntityPayload } from '../schemas/revisions.js';
 import type { ExtractedSnapshotCollections } from './types.js';
 
-type NonKinshipEntityType = Exclude<EntityType, 'kinship_edge'>;
+export type ExtractedEntityCollections = Omit<ExtractedSnapshotCollections, 'kinship'>;
 
 function applyPrimarySourceDefault<T extends { has_primary_source?: boolean | undefined }>(
   entity: T,
@@ -27,7 +27,7 @@ function applyPrimarySourceDefault<T extends { has_primary_source?: boolean | un
 }
 
 const SNAPSHOT_ENTITY_COLLECTORS: {
-  [K in NonKinshipEntityType]: (collections: ExtractedSnapshotCollections, row: StoredEntityRow) => void;
+  [K in NonKinshipEntityType]: (collections: ExtractedEntityCollections, row: StoredEntityRow) => void;
 } = {
   person(collections, row) {
     collections.people.push(
@@ -62,25 +62,49 @@ const SNAPSHOT_ENTITY_COLLECTORS: {
 };
 
 /**
- * Extracts active typed entity collections from a raw storage snapshot for archive compilation or YAML export.
+ * Extracts active typed entity collections from raw stored entity rows, Zod-validating only
+ * the requested entity types (or all non-kinship rows when `entityTypes` is omitted) and
+ * applying `has_primary_source` defaults identically to {@link extractCollectionsFromSnapshot}.
+ *
+ * @remarks
+ * Privacy state (raw vs. pre-filtered): returns raw, unfiltered archive entities so downstream
+ * services can apply fail-closed living-person privacy checks with complete name lists.
  */
-export function extractCollectionsFromSnapshot(snapshot: ArchiveRawSnapshot): ExtractedSnapshotCollections {
-  const collections: ExtractedSnapshotCollections = {
+export function extractCollectionsFromEntityRows(
+  entities: readonly StoredEntityRow[],
+  entityTypes?: readonly NonKinshipEntityType[]
+): ExtractedEntityCollections {
+  const collections: ExtractedEntityCollections = {
     people: [],
     events: [],
     places: [],
     sources: [],
     media: [],
     narratives: [],
-    kinship: [],
   };
+  const allowedTypes = entityTypes ? new Set<NonKinshipEntityType>(entityTypes) : null;
 
-  for (const row of snapshot.entities) {
+  for (const row of entities) {
     if (row.deleted_at !== null) {
+      continue;
+    }
+    if (allowedTypes !== null && !allowedTypes.has(row.entity_type)) {
       continue;
     }
     SNAPSHOT_ENTITY_COLLECTORS[row.entity_type](collections, row);
   }
+
+  return collections;
+}
+
+/**
+ * Extracts active typed entity collections from a raw storage snapshot for archive compilation or YAML export.
+ */
+export function extractCollectionsFromSnapshot(snapshot: ArchiveRawSnapshot): ExtractedSnapshotCollections {
+  const collections: ExtractedSnapshotCollections = {
+    ...extractCollectionsFromEntityRows(snapshot.entities),
+    kinship: [],
+  };
 
   for (const row of snapshot.kinship) {
     if (row.deleted_at === null) {

@@ -563,8 +563,9 @@ describe('Podcast HTTP routes (/api/podcast/*)', () => {
   it('caches eligible deceased-only audio allowlist by headRevisionId across repeated 206 chunks and invalidates on archive edits', async () => {
     const { server, ports } = await setupArchive('public');
     const snapshotSpy = vi.spyOn(ports.repository, 'loadActiveSnapshot');
+    const loadByTypesSpy = vi.spyOn(ports.repository, 'loadActiveEntitiesByTypes');
 
-    // First 206 chunk loads snapshot once and caches the eligible allowlist for headRevisionId
+    // First 206 chunk loads only person + narrative once and caches the eligible allowlist for headRevisionId
     const chunk1 = await server.fetch(
       new Request(`${ORIGIN}/api/podcast/audio/audio/sidney-bio.mp3`, {
         headers: { range: 'bytes=0-3' },
@@ -572,7 +573,9 @@ describe('Podcast HTTP routes (/api/podcast/*)', () => {
     );
     expect(chunk1.status).toBe(206);
     expect(await chunk1.text()).toBe('ABCD');
-    expect(snapshotSpy).toHaveBeenCalledTimes(1);
+    expect(snapshotSpy).not.toHaveBeenCalled();
+    expect(loadByTypesSpy).toHaveBeenCalledTimes(1);
+    expect(loadByTypesSpy).toHaveBeenCalledWith(['person', 'narrative']);
 
     // Subsequent 206 chunks and HEAD probes at the same headRevisionId reuse the cached allowlist
     const chunk2 = await server.fetch(
@@ -590,7 +593,8 @@ describe('Podcast HTTP routes (/api/podcast/*)', () => {
       })
     );
     expect(chunk3.status).toBe(206);
-    expect(snapshotSpy).toHaveBeenCalledTimes(1);
+    expect(snapshotSpy).not.toHaveBeenCalled();
+    expect(loadByTypesSpy).toHaveBeenCalledTimes(1);
 
     // Committing a new revision advances headRevisionId and invalidates the allowlist cache
     const newAudioBytes = new TextEncoder().encode('0123456789');
@@ -642,7 +646,8 @@ describe('Podcast HTTP routes (/api/podcast/*)', () => {
     expect(newAudioRes.status).toBe(206);
     expect(newAudioRes.headers.get('content-length')).toBe('5');
     expect(await newAudioRes.text()).toBe('01234');
-    expect(snapshotSpy).toHaveBeenCalledTimes(2);
+    expect(snapshotSpy).not.toHaveBeenCalled();
+    expect(loadByTypesSpy).toHaveBeenCalledTimes(2);
   });
 
   it('uses siteConfig.privacy.referenceYear over clock.currentYear() when filtering living people from podcast feed and audio', async () => {
@@ -741,5 +746,150 @@ describe('Podcast HTTP routes (/api/podcast/*)', () => {
       new Request(`${ORIGIN}/api/podcast/audio/audio/cutoff-person.mp3`)
     );
     expect(cutoffAudioRes.status).toBe(404);
+  });
+
+  it('coalesces concurrent cold podcast feed loads, isolates per-user tokens, reuses cache for audio, recovers on error, and falls back to loadActiveSnapshot', async () => {
+    const { server, ports, makeUserCookie } = await setupArchive('private');
+    const user1Cookie = await makeUserCookie('relative@example.org', 'editor');
+    const user2Cookie = await makeUserCookie('steward@example.org', 'admin');
+
+    const tok1 = (await (
+      await server.fetch(new Request(`${ORIGIN}/api/podcast/token`, { headers: { cookie: user1Cookie } }))
+    ).json()) as { token: string; feed_url: string };
+    const tok2 = (await (
+      await server.fetch(new Request(`${ORIGIN}/api/podcast/token`, { headers: { cookie: user2Cookie } }))
+    ).json()) as { token: string; feed_url: string };
+    expect(tok1.token).not.toBe(tok2.token);
+
+    const origLoadByTypes = ports.repository.loadActiveEntitiesByTypes!.bind(ports.repository);
+    let releaseGate!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      releaseGate = resolve;
+    });
+    const loadByTypesSpy = vi
+      .spyOn(ports.repository, 'loadActiveEntitiesByTypes')
+      .mockImplementation(async (types) => {
+        await gate;
+        return origLoadByTypes(types);
+      });
+    const loadSnapshotSpy = vi.spyOn(ports.repository, 'loadActiveSnapshot');
+
+    // Concurrent cold requests with different tokens and kinds coalesce into one targeted load
+    const p1 = server.fetch(new Request(tok1.feed_url));
+    const p2 = server.fetch(new Request(`${tok2.feed_url}&kinds=biography`));
+    releaseGate();
+    const [res1, res2] = await Promise.all([p1, p2]);
+    expect(res1.status).toBe(200);
+    expect(res2.status).toBe(200);
+
+    const [xml1, xml2] = await Promise.all([res1.text(), res2.text()]);
+    expect(xml1).toContain(encodeURIComponent(tok1.token));
+    expect(xml1).not.toContain(encodeURIComponent(tok2.token));
+    expect(xml1).toContain('Sidney Jones Biography');
+    expect(xml1).toContain('Homestead Crossing');
+
+    expect(xml2).toContain(encodeURIComponent(tok2.token));
+    expect(xml2).not.toContain(encodeURIComponent(tok1.token));
+    expect(xml2).toContain('Sidney Jones Biography');
+    expect(xml2).not.toContain('Homestead Crossing');
+
+    expect(loadByTypesSpy).toHaveBeenCalledTimes(1);
+    expect(loadByTypesSpy).toHaveBeenCalledWith(['person', 'narrative']);
+    expect(loadSnapshotSpy).not.toHaveBeenCalled();
+
+    // Subsequent non-304 feed request and audio range request reuse the same cache with zero entity loads
+    const warmFeedRes = await server.fetch(new Request(`${tok1.feed_url}&kinds=family_story`));
+    expect(warmFeedRes.status).toBe(200);
+    const warmXml = await warmFeedRes.text();
+    expect(warmXml).toContain('Homestead Crossing');
+    expect(warmXml).not.toContain('Sidney Jones Biography');
+
+    const audioRes = await server.fetch(
+      new Request(
+        `${ORIGIN}/api/podcast/audio/audio/sidney-bio.mp3?token=${encodeURIComponent(tok1.token)}`,
+        { headers: { range: 'bytes=0-3' } }
+      )
+    );
+    expect(audioRes.status).toBe(206);
+    expect(loadByTypesSpy).toHaveBeenCalledTimes(1);
+    expect(loadSnapshotSpy).not.toHaveBeenCalled();
+
+    // Transient error clears in-flight promise so subsequent request succeeds
+    const failEnv = await setupArchive('public');
+    const origFailLoad = failEnv.ports.repository.loadActiveEntitiesByTypes!.bind(failEnv.ports.repository);
+    let failOnce = true;
+    vi.spyOn(failEnv.ports.repository, 'loadActiveEntitiesByTypes').mockImplementation(async (types) => {
+      if (failOnce) {
+        failOnce = false;
+        throw new Error('transient podcast DB error');
+      }
+      return origFailLoad(types);
+    });
+    expect((await failEnv.server.fetch(new Request(`${ORIGIN}/api/podcast/feed.xml`))).status).toBe(500);
+    expect((await failEnv.server.fetch(new Request(`${ORIGIN}/api/podcast/feed.xml`))).status).toBe(200);
+
+    // Fallback to loadActiveSnapshot when repository omits loadActiveEntitiesByTypes
+    const fallbackEnv = await setupArchive('public');
+    const fallbackSnapshotSpy = vi.spyOn(fallbackEnv.ports.repository, 'loadActiveSnapshot');
+    const legacyRepo = Object.assign(
+      Object.create(Object.getPrototypeOf(fallbackEnv.ports.repository) as object),
+      fallbackEnv.ports.repository,
+      { loadActiveEntitiesByTypes: undefined }
+    );
+    const fallbackServer = createKinloomServer({
+      siteConfig: TEST_SITE_CONFIG,
+      ports: { ...fallbackEnv.ports, repository: legacyRepo },
+      sessionSecret: SESSION_SECRET,
+      mode: 'public',
+    });
+    const fallbackRes = await fallbackServer.fetch(new Request(`${ORIGIN}/api/podcast/feed.xml`));
+    expect(fallbackRes.status).toBe(200);
+    expect(await fallbackRes.text()).toContain('Sidney Jones Biography');
+    expect(fallbackSnapshotSpy).toHaveBeenCalledTimes(1);
+
+    // Mid-load revision advance updates ETag to loaded revision and prevents older slow load from clobbering newer cache
+    const raceEnv = await setupArchive('public');
+    const origRaceLoad = raceEnv.ports.repository.loadActiveEntitiesByTypes!.bind(raceEnv.ports.repository);
+    let releaseRaceRev1!: () => void;
+    const raceRev1Gate = new Promise<void>((resolve) => {
+      releaseRaceRev1 = resolve;
+    });
+    let markRaceRev1Started!: () => void;
+    const raceRev1Started = new Promise<void>((resolve) => {
+      markRaceRev1Started = resolve;
+    });
+    let raceHeadCalls = 0;
+    let raceLoadCalls = 0;
+    vi.spyOn(raceEnv.ports.repository, 'getHeadRevisionId').mockImplementation(async () => {
+      raceHeadCalls += 1;
+      const rev = raceHeadCalls === 1 ? 1 : raceHeadCalls === 2 ? 2 : 3;
+      return rev as unknown as Awaited<ReturnType<typeof raceEnv.ports.repository.getHeadRevisionId>>;
+    });
+    const raceLoadSpy = vi
+      .spyOn(raceEnv.ports.repository, 'loadActiveEntitiesByTypes')
+      .mockImplementation(async (types) => {
+        const callNum = ++raceLoadCalls;
+        const base = await origRaceLoad(types);
+        if (callNum === 1) {
+          markRaceRev1Started();
+          await raceRev1Gate;
+          return { ...base, head_revision_id: 1 as typeof base.head_revision_id };
+        }
+        return { ...base, head_revision_id: 3 as typeof base.head_revision_id };
+      });
+    const slowPodPromise = raceEnv.server.fetch(new Request(`${ORIGIN}/api/podcast/feed.xml`));
+    await raceRev1Started;
+    const fastPodRes = await raceEnv.server.fetch(new Request(`${ORIGIN}/api/podcast/feed.xml`));
+    expect(fastPodRes.status).toBe(200);
+    expect(fastPodRes.headers.get('etag')).toContain('pod-r3-');
+    releaseRaceRev1();
+    const slowPodRes = await slowPodPromise;
+    expect(slowPodRes.status).toBe(200);
+    expect(slowPodRes.headers.get('etag')).toContain('pod-r1-');
+    // Subsequent rev-3 request still hits rev-3 cache (slow rev-1 did not overwrite it)
+    const cachedPodRes = await raceEnv.server.fetch(new Request(`${ORIGIN}/api/podcast/feed.xml`));
+    expect(cachedPodRes.status).toBe(200);
+    expect(cachedPodRes.headers.get('etag')).toContain('pod-r3-');
+    expect(raceLoadSpy).toHaveBeenCalledTimes(2);
   });
 });

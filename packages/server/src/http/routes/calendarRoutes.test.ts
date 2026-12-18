@@ -1,5 +1,5 @@
 import { type KinloomSiteConfig, KinloomSiteConfigSchema } from '@kinloom/core';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { createInMemoryServerPorts } from '../../adapters/inMemory.js';
 import { sha256Hex } from '../../crypto.js';
 import { signCalendarToken, verifyCalendarToken } from '../../services/calendarToken.js';
@@ -600,5 +600,134 @@ describe('built-in /api/calendar routes', () => {
       })
     );
     expect(legacyRotateRes.status).toBe(200);
+  });
+
+  it('loads only person and event rows, coalesces concurrent cold calendar loads, caches across categories, recovers on error, and falls back to loadActiveSnapshot', async () => {
+    const { ports, server } = await setupArchive('public');
+    const origLoadByTypes = ports.repository.loadActiveEntitiesByTypes!.bind(ports.repository);
+    let releaseGate!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      releaseGate = resolve;
+    });
+    const loadByTypesSpy = vi
+      .spyOn(ports.repository, 'loadActiveEntitiesByTypes')
+      .mockImplementation(async (types) => {
+        await gate;
+        return origLoadByTypes(types);
+      });
+    const loadSnapshotSpy = vi.spyOn(ports.repository, 'loadActiveSnapshot');
+
+    const p1 = server.fetch(new Request(`${ORIGIN}/api/calendar/milestones.ics`));
+    const p2 = server.fetch(new Request(`${ORIGIN}/api/calendar/milestones.ics?categories=birthday`));
+    releaseGate();
+    const [res1, res2] = await Promise.all([p1, p2]);
+    expect(res1.status).toBe(200);
+    expect(res2.status).toBe(200);
+
+    const [ics1, ics2] = await Promise.all([res1.text(), res2.text()]);
+    expect(ics1).toContain('Sidney Jones');
+    expect(ics1).toContain('Marriage of Sidney Jones and Clara Jones');
+    expect(ics1).not.toContain('Alex Garcia');
+
+    expect(ics2).toContain('Sidney Jones');
+    expect(ics2).not.toContain('Marriage of Sidney Jones and Clara Jones');
+    expect(ics2).not.toContain('Alex Garcia');
+
+    expect(loadByTypesSpy).toHaveBeenCalledTimes(1);
+    expect(loadByTypesSpy).toHaveBeenCalledWith(['person', 'event']);
+    expect(loadSnapshotSpy).not.toHaveBeenCalled();
+
+    // Warm-cache non-304 request for another category performs zero entity loads
+    const warmRes = await server.fetch(
+      new Request(`${ORIGIN}/api/calendar/milestones.ics?categories=anniversary`)
+    );
+    expect(warmRes.status).toBe(200);
+    const warmIcs = await warmRes.text();
+    expect(warmIcs).toContain('Marriage of Sidney Jones and Clara Jones');
+    expect(warmIcs).not.toContain("Sidney Jones' Birthday");
+    expect(loadByTypesSpy).toHaveBeenCalledTimes(1);
+    expect(loadSnapshotSpy).not.toHaveBeenCalled();
+
+    // Transient error clears in-flight promise so subsequent request succeeds
+    const failEnv = await setupArchive('public');
+    const origFailLoad = failEnv.ports.repository.loadActiveEntitiesByTypes!.bind(failEnv.ports.repository);
+    let failOnce = true;
+    vi.spyOn(failEnv.ports.repository, 'loadActiveEntitiesByTypes').mockImplementation(async (types) => {
+      if (failOnce) {
+        failOnce = false;
+        throw new Error('transient calendar DB error');
+      }
+      return origFailLoad(types);
+    });
+    expect((await failEnv.server.fetch(new Request(`${ORIGIN}/api/calendar/milestones.ics`))).status).toBe(
+      500
+    );
+    expect((await failEnv.server.fetch(new Request(`${ORIGIN}/api/calendar/milestones.ics`))).status).toBe(
+      200
+    );
+
+    // Fallback to loadActiveSnapshot when repository omits loadActiveEntitiesByTypes
+    const fallbackEnv = await setupArchive('public');
+    const fallbackSnapshotSpy = vi.spyOn(fallbackEnv.ports.repository, 'loadActiveSnapshot');
+    const legacyRepo = Object.assign(
+      Object.create(Object.getPrototypeOf(fallbackEnv.ports.repository) as object),
+      fallbackEnv.ports.repository,
+      { loadActiveEntitiesByTypes: undefined }
+    );
+    const fallbackServer = createKinloomServer({
+      siteConfig: TEST_SITE_CONFIG,
+      ports: { ...fallbackEnv.ports, repository: legacyRepo },
+      sessionSecret: SESSION_SECRET,
+      mode: 'public',
+    });
+    const fallbackRes = await fallbackServer.fetch(new Request(`${ORIGIN}/api/calendar/milestones.ics`));
+    expect(fallbackRes.status).toBe(200);
+    expect(await fallbackRes.text()).toContain('Sidney Jones');
+    expect(fallbackSnapshotSpy).toHaveBeenCalledTimes(1);
+
+    // Mid-load revision advance updates ETag to loaded revision and prevents older slow load from clobbering newer cache
+    const raceEnv = await setupArchive('public');
+    const origRaceLoad = raceEnv.ports.repository.loadActiveEntitiesByTypes!.bind(raceEnv.ports.repository);
+    let releaseRaceRev1!: () => void;
+    const raceRev1Gate = new Promise<void>((resolve) => {
+      releaseRaceRev1 = resolve;
+    });
+    let markRaceRev1Started!: () => void;
+    const raceRev1Started = new Promise<void>((resolve) => {
+      markRaceRev1Started = resolve;
+    });
+    let raceHeadCalls = 0;
+    let raceLoadCalls = 0;
+    vi.spyOn(raceEnv.ports.repository, 'getHeadRevisionId').mockImplementation(async () => {
+      raceHeadCalls += 1;
+      const rev = raceHeadCalls === 1 ? 1 : raceHeadCalls === 2 ? 2 : 3;
+      return rev as unknown as Awaited<ReturnType<typeof raceEnv.ports.repository.getHeadRevisionId>>;
+    });
+    const raceLoadSpy = vi
+      .spyOn(raceEnv.ports.repository, 'loadActiveEntitiesByTypes')
+      .mockImplementation(async (types) => {
+        const callNum = ++raceLoadCalls;
+        const base = await origRaceLoad(types);
+        if (callNum === 1) {
+          markRaceRev1Started();
+          await raceRev1Gate;
+          return { ...base, head_revision_id: 1 as typeof base.head_revision_id };
+        }
+        return { ...base, head_revision_id: 3 as typeof base.head_revision_id };
+      });
+    const slowCalPromise = raceEnv.server.fetch(new Request(`${ORIGIN}/api/calendar/milestones.ics`));
+    await raceRev1Started;
+    const fastCalRes = await raceEnv.server.fetch(new Request(`${ORIGIN}/api/calendar/milestones.ics`));
+    expect(fastCalRes.status).toBe(200);
+    expect(fastCalRes.headers.get('etag')).toContain('cal-v2-r3-');
+    releaseRaceRev1();
+    const slowCalRes = await slowCalPromise;
+    expect(slowCalRes.status).toBe(200);
+    expect(slowCalRes.headers.get('etag')).toContain('cal-v2-r1-');
+    // Subsequent rev-3 request still hits rev-3 cache (slow rev-1 did not overwrite it)
+    const cachedCalRes = await raceEnv.server.fetch(new Request(`${ORIGIN}/api/calendar/milestones.ics`));
+    expect(cachedCalRes.status).toBe(200);
+    expect(cachedCalRes.headers.get('etag')).toContain('cal-v2-r3-');
+    expect(raceLoadSpy).toHaveBeenCalledTimes(2);
   });
 });
