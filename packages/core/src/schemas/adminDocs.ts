@@ -3,7 +3,7 @@ import { z } from 'zod';
 const SafeExternalUrlSchema = z
   .string()
   .trim()
-  .url()
+  .pipe(z.url())
   .refine((value) => /^https?:\/\//i.test(value), {
     message: 'External documentation URL must use http:// or https://.',
   });
@@ -37,7 +37,7 @@ export const PluginDocumentationSchema = z
       }
       if (seenSectionIds.has(section.id)) {
         ctx.addIssue({
-          code: z.ZodIssueCode.custom,
+          code: 'custom',
           path: ['sections', i, 'id'],
           message: `Duplicate documentation section id '${section.id}'.`,
         });

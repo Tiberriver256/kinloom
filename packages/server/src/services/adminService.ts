@@ -17,7 +17,7 @@ import { type KinloomServerPlugin, runPluginUserDeletedHooks } from '../http/plu
 import { sanitizeNextPath } from './authService.js';
 
 const CreateUserSchema = z.object({
-  email: z.string().trim().email(),
+  email: z.string().trim().pipe(z.email()),
   display_name: z.string().trim().min(1).max(200),
   role: UserRoleSchema,
 });

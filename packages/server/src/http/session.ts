@@ -96,7 +96,7 @@ async function signPayload(secret: string, payload: unknown): Promise<string> {
   return `${encoded}.${sig}`;
 }
 
-async function verifySignedPayload<TSchema extends z.ZodTypeAny>(
+async function verifySignedPayload<TSchema extends z.ZodType>(
   secret: string,
   token: string,
   schema: TSchema,

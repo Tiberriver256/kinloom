@@ -124,7 +124,7 @@ export const ENTITY_SCHEMA_BY_TYPE = {
   media: MediaItemSchema,
   narrative: NarrativeSchema,
   kinship_edge: KinshipEdgeSchema,
-} as const satisfies Record<z.infer<typeof EntityTypeSchema>, z.ZodTypeAny>;
+} as const satisfies Record<z.infer<typeof EntityTypeSchema>, z.ZodType>;
 
 export type TypedEntityByType = {
   [K in keyof typeof ENTITY_SCHEMA_BY_TYPE]: z.infer<(typeof ENTITY_SCHEMA_BY_TYPE)[K]>;

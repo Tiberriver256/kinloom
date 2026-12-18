@@ -28,6 +28,8 @@ export const SiteUpdatePreflightCheckSchema = z.object({
 });
 export type SiteUpdatePreflightCheck = z.infer<typeof SiteUpdatePreflightCheckSchema>;
 
+const HttpOrHttpsUrlSchema = z.url({ protocol: /^https?$/ });
+
 export const SiteUpdateReleaseInfoSchema = z.object({
   version: z.string().min(1),
   tag: z.string().min(1),
@@ -39,23 +41,23 @@ export const SiteUpdateReleaseInfoSchema = z.object({
     .string()
     .regex(/^[a-f0-9]{64}$/)
     .nullable(),
-  provenance_url: z.string().url().nullable(),
-  release_url: z.string().url().nullable(),
-  bundle_url: z.string().url().nullable().optional(),
-  spa_assets_url: z.string().url().nullable().optional(),
+  provenance_url: HttpOrHttpsUrlSchema.nullable(),
+  release_url: HttpOrHttpsUrlSchema.nullable(),
+  bundle_url: HttpOrHttpsUrlSchema.nullable().optional(),
+  spa_assets_url: HttpOrHttpsUrlSchema.nullable().optional(),
   spa_assets_sha256: z
     .string()
     .regex(/^[a-f0-9]{64}$/)
     .nullable()
     .optional(),
-  migrations_url: z.string().url().nullable().optional(),
-  dynamic_og_bundle_url: z.string().url().nullable().optional(),
+  migrations_url: HttpOrHttpsUrlSchema.nullable().optional(),
+  dynamic_og_bundle_url: HttpOrHttpsUrlSchema.nullable().optional(),
   dynamic_og_sha256: z
     .string()
     .regex(/^[a-f0-9]{64}$/)
     .nullable()
     .optional(),
-  dynamic_og_wasm_url: z.string().url().nullable().optional(),
+  dynamic_og_wasm_url: HttpOrHttpsUrlSchema.nullable().optional(),
   dynamic_og_wasm_sha256: z
     .string()
     .regex(/^[a-f0-9]{64}$/)

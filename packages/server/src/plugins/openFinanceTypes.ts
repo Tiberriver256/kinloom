@@ -343,16 +343,14 @@ export function buildDonationPlatformUrl(
   return validateDonationPlatformUrl(platform, `${spec.canonicalPrefix}${trimmed}`);
 }
 
-export const OpenFinancePlatformInputSchema = z
-  .object({
-    platform: DonationPlatformIdSchema,
-    url: z.string().trim().min(1).max(256).optional(),
-    handle: z.string().trim().min(1).max(128).optional(),
-    label: z.string().trim().min(1).max(80).optional(),
-    description: z.string().trim().max(240).optional(),
-    enabled: z.boolean().default(true),
-  })
-  .strict();
+export const OpenFinancePlatformInputSchema = z.strictObject({
+  platform: DonationPlatformIdSchema,
+  url: z.string().trim().min(1).max(256).optional(),
+  handle: z.string().trim().min(1).max(128).optional(),
+  label: z.string().trim().min(1).max(80).optional(),
+  description: z.string().trim().max(240).optional(),
+  enabled: z.boolean().default(true),
+});
 
 export type OpenFinancePlatformInput = z.input<typeof OpenFinancePlatformInputSchema>;
 
@@ -365,90 +363,82 @@ export interface OpenFinancePlatformConfig {
   readonly enabled: boolean;
 }
 
-export const OpenFinanceCostItemSchema = z
-  .object({
-    id: z
-      .string()
-      .trim()
-      .min(1)
-      .max(64)
-      .regex(/^[a-zA-Z0-9][a-zA-Z0-9_.-]*$/, 'Cost item id must use [a-zA-Z0-9_.-].'),
-    label: z.string().trim().min(1).max(120),
-    category: OpenFinanceCostCategorySchema,
-    cadence: OpenFinanceCostCadenceSchema,
-    amount_cents: z.number().int().min(0).max(MAX_AMOUNT_CENTS),
-    vendor: z.string().trim().max(80).optional(),
-    notes: z.string().trim().max(300).optional(),
-    receipt_url: z
-      .string()
-      .trim()
-      .max(256)
-      .refine(
-        (v) => v === '' || validateReceiptHttpsUrl(v).ok,
-        'Cost item receipt_url must be a valid https:// URL without credentials or custom port.'
-      )
-      .optional(),
-    incurred_date: z
-      .string()
-      .trim()
-      .refine((v) => v === '' || ISO_DATE_RE.test(v), 'Cost item incurred_date must be YYYY-MM-DD.')
-      .optional(),
-    active: z.boolean().default(true),
-  })
-  .strict();
+export const OpenFinanceCostItemSchema = z.strictObject({
+  id: z
+    .string()
+    .trim()
+    .min(1)
+    .max(64)
+    .regex(/^[a-zA-Z0-9][a-zA-Z0-9_.-]*$/, 'Cost item id must use [a-zA-Z0-9_.-].'),
+  label: z.string().trim().min(1).max(120),
+  category: OpenFinanceCostCategorySchema,
+  cadence: OpenFinanceCostCadenceSchema,
+  amount_cents: z.number().int().min(0).max(MAX_AMOUNT_CENTS),
+  vendor: z.string().trim().max(80).optional(),
+  notes: z.string().trim().max(300).optional(),
+  receipt_url: z
+    .string()
+    .trim()
+    .max(256)
+    .refine(
+      (v) => v === '' || validateReceiptHttpsUrl(v).ok,
+      'Cost item receipt_url must be a valid https:// URL without credentials or custom port.'
+    )
+    .optional(),
+  incurred_date: z
+    .string()
+    .trim()
+    .refine((v) => v === '' || ISO_DATE_RE.test(v), 'Cost item incurred_date must be YYYY-MM-DD.')
+    .optional(),
+  active: z.boolean().default(true),
+});
 
 export type OpenFinanceCostItem = z.infer<typeof OpenFinanceCostItemSchema>;
 
-export const OpenFinanceFundingGoalSchema = z
-  .object({
-    enabled: z.boolean().default(false),
-    period: z.enum(['monthly', 'annual']).default('annual'),
-    target_cents: z.number().int().min(0).max(MAX_AMOUNT_CENTS).default(0),
-    received_cents: z.number().int().min(0).max(MAX_AMOUNT_CENTS).default(0),
-    label: z.string().trim().max(120).optional(),
-    as_of_date: z
-      .string()
-      .trim()
-      .refine((v) => v === '' || ISO_DATE_RE.test(v), 'Funding goal as_of_date must be YYYY-MM-DD.')
-      .optional(),
-  })
-  .strict();
+export const OpenFinanceFundingGoalSchema = z.strictObject({
+  enabled: z.boolean().default(false),
+  period: z.enum(['monthly', 'annual']).default('annual'),
+  target_cents: z.number().int().min(0).max(MAX_AMOUNT_CENTS).default(0),
+  received_cents: z.number().int().min(0).max(MAX_AMOUNT_CENTS).default(0),
+  label: z.string().trim().max(120).optional(),
+  as_of_date: z
+    .string()
+    .trim()
+    .refine((v) => v === '' || ISO_DATE_RE.test(v), 'Funding goal as_of_date must be YYYY-MM-DD.')
+    .optional(),
+});
 
 export type OpenFinanceFundingGoal = z.infer<typeof OpenFinanceFundingGoalSchema>;
 
-export const OpenFinanceVisibilitySchema = z
-  .object({
-    show_support_page: z.boolean().default(true),
-    show_in_nav: z.boolean().default(true),
-    show_in_footer: z.boolean().default(true),
-  })
-  .strict();
+export const OpenFinanceVisibilitySchema = z.strictObject({
+  show_support_page: z.boolean().default(true),
+  show_in_nav: z.boolean().default(true),
+  show_in_footer: z.boolean().default(true),
+});
 
 export type OpenFinanceVisibility = z.infer<typeof OpenFinanceVisibilitySchema>;
 
-export const OpenFinanceConfigInputSchema = z
-  .object({
-    page_title: z.string().trim().min(1).max(120).default('Open Finance & Support'),
-    nav_label: z.string().trim().min(1).max(40).default('Support'),
-    supporter_message: z
-      .string()
-      .trim()
-      .max(1200)
-      .default(
-        'This family archive publishes its real operating costs so relatives and supporters can see what it takes to preserve records online.'
-      ),
-    currency: OpenFinanceCurrencySchema.default('USD'),
-    visibility: OpenFinanceVisibilitySchema.default({
-      show_support_page: true,
-      show_in_nav: true,
-      show_in_footer: true,
-    }),
-    primary_platform: DonationPlatformIdSchema.nullable().default(null),
-    platforms: z.array(OpenFinancePlatformInputSchema).max(DONATION_PLATFORM_IDS.length).default([]),
-    cost_items: z.array(OpenFinanceCostItemSchema).max(100).default([]),
-    funding_goal: OpenFinanceFundingGoalSchema.nullable().default(null),
-  })
-  .strict();
+export const OpenFinanceConfigInputSchema = z.strictObject({
+  page_title: z.string().trim().min(1).max(120).default('Open Finance & Support'),
+  nav_label: z.string().trim().min(1).max(40).default('Support'),
+  supporter_message: z
+    .string()
+    .trim()
+    .max(1200)
+    .default(
+      'This family archive publishes its real operating costs so relatives and supporters can see what it takes to preserve records online.'
+    ),
+  currency: OpenFinanceCurrencySchema.default('USD'),
+  visibility: OpenFinanceVisibilitySchema.default({
+    show_support_page: true,
+    show_in_nav: true,
+    show_in_footer: true,
+  }),
+  primary_platform: DonationPlatformIdSchema.nullable().default(null),
+  platforms: z.array(OpenFinancePlatformInputSchema).max(DONATION_PLATFORM_IDS.length).default([]),
+  cost_items: z.array(OpenFinanceCostItemSchema).max(100).default([]),
+  funding_goal: OpenFinanceFundingGoalSchema.nullable().default(null),
+});
 
 export type OpenFinanceConfigInput = z.input<typeof OpenFinanceConfigInputSchema>;
 

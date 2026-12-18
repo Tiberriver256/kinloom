@@ -14,11 +14,12 @@ describe('adminDocs schema, clock, and EDTF calendar behavioral coverage', () =>
           { id: 'overview', heading: 'Overview', markdown: 'Details here.' },
           { id: 'usage', heading: 'Usage', markdown: 'Run commands.' },
         ],
-        externalUrl: 'https://example.org/docs',
+        externalUrl: '  https://example.org/docs  ',
       },
       'sample-plugin'
     );
     expect(valid.sections).toHaveLength(2);
+    expect(valid.externalUrl).toBe('https://example.org/docs');
 
     expect(() =>
       validatePluginDocumentation(
@@ -34,7 +35,7 @@ describe('adminDocs schema, clock, and EDTF calendar behavioral coverage', () =>
         },
         'dup-plugin'
       )
-    ).toThrow(RangeError);
+    ).toThrow(/External documentation URL must use http:\/\/ or https:\/\/\./);
 
     expect(() => validatePluginDocumentation('not-an-object', 'bad-plugin')).toThrow(RangeError);
 

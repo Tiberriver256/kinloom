@@ -103,7 +103,7 @@ export interface KinloomMcpPromptContribution {
 /**
  * Shared Zod input schemas for Kinloom's canonical archival agent tools (used by both WebMCP and Server MCP).
  */
-export const McpEmptyInputSchema = z.object({}).strict();
+export const McpEmptyInputSchema = z.strictObject({});
 
 export const McpSearchPeopleInputSchema = z.object({
   query: z.string().trim().min(1).max(120),

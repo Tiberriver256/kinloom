@@ -43,7 +43,7 @@ export function parseYaml(text: string): unknown {
  * @param schema - Zod schema used to validate and coerce the parsed value.
  * @returns Validated value matching `z.infer<TSchema>`.
  */
-export function parseYamlWithSchema<TSchema extends z.ZodTypeAny>(
+export function parseYamlWithSchema<TSchema extends z.ZodType>(
   text: string,
   schema: TSchema
 ): z.infer<TSchema> {

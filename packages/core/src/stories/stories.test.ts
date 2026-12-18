@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import type { DocumentaryStory, MapStory, ScrollStory } from '../schemas/stories.js';
+import {
+  type DocumentaryStory,
+  type MapStory,
+  type ScrollStory,
+  SpecialtyStorySchema,
+  StoryCitationSchema,
+} from '../schemas/stories.js';
 import { buildStorySummary, compileStoryHtml, computeStoryDurationMs } from './compileStory.js';
 import { validateStoryBundle } from './validateStory.js';
 
@@ -322,5 +328,52 @@ describe('compileStoryHtml and buildStorySummary', () => {
     const mapHtml = compileStoryHtml(map);
     expect(mapHtml).toContain('1815 · London');
     expect(mapHtml).not.toContain('Sources &amp; Citations');
+  });
+
+  it('rejects non-http(s) citation URLs and non-finite numeric fields in Zod v4 schemas', () => {
+    expect(
+      StoryCitationSchema.safeParse({
+        id: 'c-https',
+        label: 'HTTPS citation',
+        url: 'https://archive.example/record',
+      }).success
+    ).toBe(true);
+    expect(
+      StoryCitationSchema.safeParse({
+        id: 'c-http',
+        label: 'HTTP citation',
+        url: 'http://archive.example/record',
+      }).success
+    ).toBe(true);
+
+    for (const unsafeUrl of [
+      'javascript:alert(1)',
+      'data:text/html,<script>alert(1)</script>',
+      'file:///etc/passwd',
+      'ftp://archive.example/record',
+    ]) {
+      expect(
+        StoryCitationSchema.safeParse({
+          id: 'c-unsafe',
+          label: 'Unsafe citation',
+          url: unsafeUrl,
+        }).success
+      ).toBe(false);
+    }
+
+    const nonFiniteStory = makeDocumentaryStory({
+      beats: [
+        {
+          id: 'b1',
+          title: 'Infinite duration',
+          startMs: 0,
+          durationMs: Number.POSITIVE_INFINITY,
+          narration: 'Text.',
+          caption: 'Caption.',
+          citationIds: ['c1'],
+        },
+      ],
+    });
+    expect(SpecialtyStorySchema.safeParse(nonFiniteStory).success).toBe(false);
   });
 });

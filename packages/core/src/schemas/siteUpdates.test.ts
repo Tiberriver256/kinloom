@@ -10,6 +10,7 @@ import {
   parseSemver,
   parseSiteUpdateMutationResponse,
   type SiteUpdateReleaseInfo,
+  SiteUpdateReleaseInfoSchema,
   verifyReleaseSafety,
 } from './siteUpdates.js';
 
@@ -325,5 +326,35 @@ describe('siteUpdates pure domain contracts & TUF-inspired security gates', () =
       schemaCompatible: true,
     });
     expect(patchBody).toContain('Patch update');
+  });
+
+  it('enforces http(s) URL protocols in SiteUpdateReleaseInfoSchema while rejecting unsafe schemes', () => {
+    expect(SiteUpdateReleaseInfoSchema.safeParse(validRelease).success).toBe(true);
+    expect(
+      SiteUpdateReleaseInfoSchema.safeParse({
+        ...validRelease,
+        release_url: 'http://github.com/Tiberriver256/kinloom/releases/tag/v0.92.0',
+      }).success
+    ).toBe(true);
+
+    for (const unsafeUrl of [
+      'javascript:alert(1)',
+      'data:text/plain,payload',
+      'file:///etc/passwd',
+      'ftp://github.com/release.tgz',
+    ]) {
+      expect(
+        SiteUpdateReleaseInfoSchema.safeParse({
+          ...validRelease,
+          release_url: unsafeUrl,
+        }).success
+      ).toBe(false);
+      expect(
+        SiteUpdateReleaseInfoSchema.safeParse({
+          ...validRelease,
+          bundle_url: unsafeUrl,
+        }).success
+      ).toBe(false);
+    }
   });
 });

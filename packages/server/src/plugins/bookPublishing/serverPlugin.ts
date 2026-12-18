@@ -242,7 +242,7 @@ const CreatePrintJobRequestSchema = z.object({
   quantity: z.number().int().min(1).max(250).default(1),
   shippingLevel: BookShippingLevelSchema.optional(),
   shippingAddress: BookShippingAddressSchema,
-  contactEmail: z.string().trim().email().optional(),
+  contactEmail: z.string().trim().pipe(z.email()).optional(),
   confirmProduction: z.boolean().optional(),
 });
 

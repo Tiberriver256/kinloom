@@ -10,15 +10,15 @@ export const StoryCitationSchema = z.object({
   id: z.string().trim().min(1),
   label: z.string().trim().min(1),
   sourceId: z.string().trim().min(1).optional(),
-  url: z.string().url().optional(),
+  url: z.url({ protocol: /^https?$/ }).optional(),
   detail: z.string().trim().min(1).optional(),
 });
 export type StoryCitation = z.infer<typeof StoryCitationSchema>;
 
 export const StoryWordTimestampSchema = z.object({
   word: z.string().trim().min(1),
-  startMs: z.number().finite().min(0),
-  endMs: z.number().finite().min(0),
+  startMs: z.number().min(0),
+  endMs: z.number().min(0),
 });
 export type StoryWordTimestamp = z.infer<typeof StoryWordTimestampSchema>;
 
@@ -35,7 +35,7 @@ export type StoryMediaRef = z.infer<typeof StoryMediaRefSchema>;
 
 export const StoryAudioTrackSchema = z.object({
   asset: z.string().trim().min(1),
-  durationMs: z.number().finite().positive().optional(),
+  durationMs: z.number().positive().optional(),
   wordTimestamps: z.array(StoryWordTimestampSchema).optional(),
 });
 export type StoryAudioTrack = z.infer<typeof StoryAudioTrackSchema>;
@@ -72,8 +72,8 @@ const BaseStorySchema = z.object({
 export const DocumentaryBeatSchema = z.object({
   id: z.string().trim().min(1),
   title: z.string().trim().min(1),
-  startMs: z.number().finite().min(0),
-  durationMs: z.number().finite().positive(),
+  startMs: z.number().min(0),
+  durationMs: z.number().positive(),
   narration: z.string(),
   caption: z.string(),
   dateLabel: z.string().trim().min(1).optional(),
@@ -113,8 +113,8 @@ export const ScrollStorySchema = BaseStorySchema.extend({
 export type ScrollStory = z.infer<typeof ScrollStorySchema>;
 
 export const MapCoordinatesSchema = z.object({
-  lat: z.number().finite().min(-90).max(90),
-  lng: z.number().finite().min(-180).max(180),
+  lat: z.number().min(-90).max(90),
+  lng: z.number().min(-180).max(180),
 });
 export type MapCoordinates = z.infer<typeof MapCoordinatesSchema>;
 
@@ -155,7 +155,7 @@ export const StoryManifestEntrySchema = z.object({
   summary: z.string().trim().min(1),
   format: StoryFormatSchema,
   beatCount: z.number().int().positive(),
-  durationMs: z.number().finite().nonnegative().optional(),
+  durationMs: z.number().nonnegative().optional(),
   citationCount: z.number().int().nonnegative(),
   publishedAt: z.string().trim().min(1),
   bundlePath: z.string().trim().min(1).optional(),

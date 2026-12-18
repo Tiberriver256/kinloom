@@ -128,14 +128,12 @@ export function census1950CachePaths(
   return [resolveSafeChild(dir, `${digest}.json`), resolveSafeChild(dir, `${digest}.lock`)];
 }
 
-const Census1950ApiPayloadSchema = z
-  .object({
-    total: z.number().optional(),
-    page: z.number().optional(),
-    size: z.number().optional(),
-    results: z.array(z.record(z.string(), z.unknown())),
-  })
-  .passthrough();
+const Census1950ApiPayloadSchema = z.looseObject({
+  total: z.number().optional(),
+  page: z.number().optional(),
+  size: z.number().optional(),
+  results: z.array(z.record(z.string(), z.unknown())),
+});
 
 export function readCachedCensus1950(
   filePath: string,

@@ -1,12 +1,7 @@
 import { z } from 'zod';
 import { PluginRuntimeStatusSchema } from './diagnostics.js';
 
-export const PluginSettingScalarValueSchema = z.union([
-  z.string(),
-  z.number().finite(),
-  z.boolean(),
-  z.null(),
-]);
+export const PluginSettingScalarValueSchema = z.union([z.string(), z.number(), z.boolean(), z.null()]);
 export type PluginSettingScalarValue = z.infer<typeof PluginSettingScalarValueSchema>;
 
 export const PluginSettingSelectOptionSchema = z.object({
@@ -70,9 +65,9 @@ export const SerializableUrlPluginSettingFieldSchema = z.object({
 export const SerializableNumberPluginSettingFieldSchema = z.object({
   ...PluginSettingFieldBaseShape,
   type: z.literal('number'),
-  defaultValue: z.number().finite().optional(),
-  min: z.number().finite().optional(),
-  max: z.number().finite().optional(),
+  defaultValue: z.number().optional(),
+  min: z.number().optional(),
+  max: z.number().optional(),
   integer: z.boolean().optional(),
   step: z.number().positive().optional(),
 });
@@ -200,12 +195,10 @@ export const PluginSecretMutationSchema = z.discriminatedUnion('action', [
 ]);
 export type PluginSecretMutation = z.infer<typeof PluginSecretMutationSchema>;
 
-export const PluginSettingsUpdateRequestSchema = z
-  .object({
-    values: z.record(z.string(), PluginSettingScalarValueSchema).optional(),
-    secrets: z.record(z.string(), PluginSecretMutationSchema).optional(),
-  })
-  .strict();
+export const PluginSettingsUpdateRequestSchema = z.strictObject({
+  values: z.record(z.string(), PluginSettingScalarValueSchema).optional(),
+  secrets: z.record(z.string(), PluginSecretMutationSchema).optional(),
+});
 export type PluginSettingsUpdateRequest = z.infer<typeof PluginSettingsUpdateRequestSchema>;
 
 export const PluginSettingsSnapshotSchema = z.object({

@@ -216,7 +216,7 @@ async function parseErrorResponse(response: Response): Promise<KinloomApiError> 
   });
 }
 
-async function parseJsonBody<TSchema extends z.ZodTypeAny>(
+async function parseJsonBody<TSchema extends z.ZodType>(
   response: Response,
   schema: TSchema,
   endpoint: string

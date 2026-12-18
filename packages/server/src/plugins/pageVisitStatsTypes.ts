@@ -80,11 +80,9 @@ export const PublicObservabilityConfigResponseSchema = z.object({
 });
 export type PublicObservabilityConfigResponse = z.infer<typeof PublicObservabilityConfigResponseSchema>;
 
-export const PageVisitBeaconRequestSchema = z
-  .object({
-    path: z.string().trim().min(1).max(256),
-  })
-  .strict();
+export const PageVisitBeaconRequestSchema = z.strictObject({
+  path: z.string().trim().min(1).max(256),
+});
 export type PageVisitBeaconRequest = z.infer<typeof PageVisitBeaconRequestSchema>;
 
 export interface PageVisitIncrementInput {
