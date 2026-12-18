@@ -61,6 +61,7 @@ import {
   toRomanUpper,
   typographize,
 } from './bookFormatting.js';
+import { createMentionMatcher } from './bookMentionMatcher.js';
 import { packPedigreeChartsIntoPlates } from './bookPedigreeLayout.js';
 import {
   renderAhnentafelPedigreePlateSvg,
@@ -1577,7 +1578,7 @@ export function compileArchivalBook(params: CompileArchivalBookParams): Compiled
     return parseImageDataUriDimensions(fileUri);
   };
 
-  // Precompile O(1) given-name token lookup + single alternation regex for narrative place cross-references
+  // Precompile O(1) given-name token lookup + linear-time Aho-Corasick matcher for narrative place cross-references
   const givenNameTokenSet = new Set<string>();
   for (const sp of scopedPeople) {
     for (const tok of sp.given_name.toLowerCase().split(/\s+/)) {
@@ -1585,7 +1586,7 @@ export function compileArchivalBook(params: CompileArchivalBookParams): Compiled
     }
   }
   const searchablePlaceIdsByLowerName = new Map<string, string[]>();
-  const escapedPlacePatterns: string[] = [];
+  const placeSurfaces: string[] = [];
   for (const pl of gazetteerPlaces) {
     if (pl.name.length < 5) continue;
     const low = pl.name.toLowerCase();
@@ -1595,12 +1596,10 @@ export function compileArchivalBook(params: CompileArchivalBookParams): Compiled
       existingIds.push(pl.id);
     } else {
       searchablePlaceIdsByLowerName.set(low, [pl.id]);
-      escapedPlacePatterns.push(pl.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+      placeSurfaces.push(pl.name);
     }
   }
-  escapedPlacePatterns.sort((a, b) => b.length - a.length);
-  const combinedPlaceMentionRe =
-    escapedPlacePatterns.length > 0 ? new RegExp(`\\b(?:${escapedPlacePatterns.join('|')})\\b`, 'gi') : null;
+  const placeMentionMatcher = createMentionMatcher(placeSurfaces, { rejectQuotedNicknames: false });
 
   // Map place photos for Gazetteer thumbnails via linked event places
   const eventById = new Map(scopedEvents.map((ev) => [ev.id, ev]));
@@ -1620,8 +1619,12 @@ export function compileArchivalBook(params: CompileArchivalBookParams): Compiled
 
   const mediaById = new Map<string, MediaItem>();
   const mediaBySourceId = new Map<string, MediaItem[]>();
+  const mediaIdsByFile = new Map<string, string[]>();
   for (const m of scopedMedia) {
     mediaById.set(m.id, m);
+    const fList = mediaIdsByFile.get(m.file);
+    if (fList) fList.push(m.id);
+    else mediaIdsByFile.set(m.file, [m.id]);
     if (m.source_id) {
       const list = mediaBySourceId.get(m.source_id) ?? [];
       list.push(m);
@@ -2040,10 +2043,8 @@ export function compileArchivalBook(params: CompileArchivalBookParams): Compiled
           : undefined);
       if (cameoMedia) {
         allDossierDisplayedMediaIds.add(cameoMedia.id);
-        for (const sm of scopedMedia) {
-          if (sm.file === cameoMedia.file) {
-            allDossierDisplayedMediaIds.add(sm.id);
-          }
+        for (const id of mediaIdsByFile.get(cameoMedia.file) ?? []) {
+          allDossierDisplayedMediaIds.add(id);
         }
       }
 
@@ -3361,13 +3362,13 @@ export function compileArchivalBook(params: CompileArchivalBookParams): Compiled
       for (const ev of personEvents) {
         recordPlaceRef(ev.place_id);
       }
-      // Also capture localities mentioned in this person's biographical narrative in O(textLen) via precompiled alternation regex
-      if (combinedPlaceMentionRe && personNarratives.length > 0) {
+      // Also capture localities mentioned in this person's biographical narrative in O(T + K) via Aho-Corasick matcher
+      if (placeMentionMatcher && personNarratives.length > 0) {
         const personNarPlain = personNarratives.map((n) => n.body_md).join(' ');
         if (personNarPlain.length > 0) {
           const seenMatchedLow = new Set<string>();
-          for (const m of personNarPlain.matchAll(combinedPlaceMentionRe)) {
-            const matchedLow = (m[0] ?? '').toLowerCase();
+          for (const m of placeMentionMatcher.findMatches(personNarPlain)) {
+            const matchedLow = m.key;
             if (!matchedLow || seenMatchedLow.has(matchedLow)) continue;
             seenMatchedLow.add(matchedLow);
             for (const pid of searchablePlaceIdsByLowerName.get(matchedLow) ?? []) {
