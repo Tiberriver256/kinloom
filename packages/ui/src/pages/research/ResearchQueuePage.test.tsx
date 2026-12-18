@@ -101,21 +101,24 @@ async function flushMicrotasks(): Promise<void> {
 }
 
 async function waitForElement<T>(query: () => T | null | undefined, label: string): Promise<T> {
-  let matched!: T;
-  await act(async () => {
-    matched = await vi.waitFor(
-      async () => {
-        await Promise.resolve();
-        const found = query();
-        if (!found) {
-          throw new Error(`Timed out waiting for ${label}`);
-        }
-        return found;
-      },
-      { timeout: 5000, interval: 5 }
-    );
-  });
-  return matched;
+  const deadline = Date.now() + 5000;
+  while (Date.now() < deadline) {
+    const found = query();
+    if (found) {
+      return found;
+    }
+    // Yield inside act so lazy Suspense chunks resolve inside act and commit when act exits.
+    await act(async () => {
+      await new Promise<void>((resolve) => {
+        setTimeout(resolve, 5);
+      });
+    });
+  }
+  const finalMatch = query();
+  if (finalMatch) {
+    return finalMatch;
+  }
+  throw new Error(`Timed out waiting for ${label}`);
 }
 
 function setControlValue(el: HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement, val: string): void {
