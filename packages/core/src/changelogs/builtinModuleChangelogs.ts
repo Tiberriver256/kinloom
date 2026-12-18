@@ -19,6 +19,17 @@ export const BUILTIN_MODULE_CHANGELOGS: readonly BuiltinModuleChangelogRecord[] 
     name: 'Kinloom Core',
     entries: [
       {
+        version: '0.159.6',
+        date: '2026-12-18',
+        summary: 'Kinloom v0.159.6 release.',
+        changes: [
+          {
+            category: 'changed',
+            text: 'Updated module for Kinloom v0.159.6.',
+          },
+        ],
+      },
+      {
         version: '0.159.5',
         date: '2026-12-18',
         summary: 'Kinloom v0.159.5 release.',
@@ -2652,6 +2663,17 @@ export const BUILTIN_MODULE_CHANGELOGS: readonly BuiltinModuleChangelogRecord[] 
     id: '@kinloom/server',
     name: 'Kinloom Server',
     entries: [
+      {
+        version: '0.159.6',
+        date: '2026-12-18',
+        summary: 'Kinloom v0.159.6 release.',
+        changes: [
+          {
+            category: 'changed',
+            text: 'Updated module for Kinloom v0.159.6.',
+          },
+        ],
+      },
       {
         version: '0.159.5',
         date: '2026-12-18',
@@ -5331,6 +5353,17 @@ export const BUILTIN_MODULE_CHANGELOGS: readonly BuiltinModuleChangelogRecord[] 
     name: 'Kinloom Cloudflare Worker',
     entries: [
       {
+        version: '0.159.6',
+        date: '2026-12-18',
+        summary: 'Kinloom v0.159.6 release.',
+        changes: [
+          {
+            category: 'changed',
+            text: 'Updated module for Kinloom v0.159.6.',
+          },
+        ],
+      },
+      {
         version: '0.159.5',
         date: '2026-12-18',
         summary: 'Kinloom v0.159.5 release.',
@@ -7930,6 +7963,26 @@ export const BUILTIN_MODULE_CHANGELOGS: readonly BuiltinModuleChangelogRecord[] 
     id: '@kinloom/ui',
     name: 'Kinloom UI',
     entries: [
+      {
+        version: '0.159.6',
+        date: '2026-12-18',
+        summary:
+          'Fixed mobile and touch interactions across Discussion Mode, ArchivalLightbox, and PersonPage controls.',
+        changes: [
+          {
+            category: 'fixed',
+            text: 'Added DiscussionMobileSheet and touch-friendly TextSelectionPopover positioning for Discussion Mode on narrow touch viewports.',
+          },
+          {
+            category: 'fixed',
+            text: 'Fixed ArchivalLightbox drawer open signaling, header actions, and touch region annotation ergonomics on mobile viewports.',
+          },
+          {
+            category: 'fixed',
+            text: 'Fixed mobile hit-target minimum dimensions, ExplorerTopBar canvas backing, and seamless image loading transitions in ArchivalImage.',
+          },
+        ],
+      },
       {
         version: '0.159.5',
         date: '2026-12-18',
@@ -10568,6 +10621,17 @@ export const BUILTIN_MODULE_CHANGELOGS: readonly BuiltinModuleChangelogRecord[] 
     name: 'Kinloom CLI',
     entries: [
       {
+        version: '0.159.6',
+        date: '2026-12-18',
+        summary: 'Kinloom v0.159.6 release.',
+        changes: [
+          {
+            category: 'changed',
+            text: 'Updated module for Kinloom v0.159.6.',
+          },
+        ],
+      },
+      {
         version: '0.159.5',
         date: '2026-12-18',
         summary: 'Kinloom v0.159.5 release.',
@@ -13199,6 +13263,17 @@ export const BUILTIN_MODULE_CHANGELOGS: readonly BuiltinModuleChangelogRecord[] 
     id: '@kinloom/tokens',
     name: 'Kinloom Design Tokens',
     entries: [
+      {
+        version: '0.159.6',
+        date: '2026-12-18',
+        summary: 'Kinloom v0.159.6 release.',
+        changes: [
+          {
+            category: 'changed',
+            text: 'Updated module for Kinloom v0.159.6.',
+          },
+        ],
+      },
       {
         version: '0.159.5',
         date: '2026-12-18',
