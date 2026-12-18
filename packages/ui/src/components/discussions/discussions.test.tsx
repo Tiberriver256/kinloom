@@ -13,13 +13,18 @@ import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ArchiveProvider } from '../../context/ArchiveProvider.js';
 import { useDiscussionsClient } from '../../context/DiscussionsClientContext.js';
-import { clampSelectionPopoverPosition, type DiscussionsClient } from '../../lib/discussionModel.js';
+import {
+  clampSelectionPopoverPosition,
+  type DiscussionsClient,
+  resolveMobileDockedSelectionPlacement,
+} from '../../lib/discussionModel.js';
 import { PersonPage } from '../../pages/PersonPage.js';
 import { ArchivalLightbox } from '../ArchivalLightbox.js';
 import {
   AnnotatedTextRegion,
   DEFAULT_KEYBOARD_PHOTO_REGION,
   DiscussionMarginRail,
+  DiscussionMobileSheet,
   DiscussionModeProvider,
   extractSelectionOffsetsInRegion,
   LightboxDiscussionDrawerSection,
@@ -2323,5 +2328,266 @@ describe('Discussion Mode UI on PersonPage', () => {
     });
     expect(snapHost.textContent).not.toContain('[^src_patent_1]');
     expect(snapHost.querySelector('mark')?.textContent).toBe('U.S. Patent No. 6,469');
+  });
+
+  it('places mobile docked selection bar clear of OS zones, opens DiscussionMobileSheet on compact viewports, and supports AnnotatedTextRegion heading/hideSectionButton', async () => {
+    // 1. resolveMobileDockedSelectionPlacement across all 4 branches
+    expect(
+      resolveMobileDockedSelectionPlacement(
+        { left: 40, top: 380, width: 120, height: 22 },
+        { width: 390, height: 844 },
+        104,
+        118
+      )
+    ).toEqual({ dock: 'top', topPx: 108, bottomPx: null });
+    expect(
+      resolveMobileDockedSelectionPlacement(
+        { left: 40, top: 140, width: 120, height: 22 },
+        { width: 390, height: 844 },
+        104,
+        118
+      )
+    ).toEqual({ dock: 'bottom', topPx: null, bottomPx: 84 });
+    // Tall selection spanning viewport: more space at bottom vs more space at top
+    expect(
+      resolveMobileDockedSelectionPlacement(
+        { left: 40, top: 120, width: 120, height: 550 },
+        { width: 390, height: 844 },
+        104,
+        118
+      )
+    ).toEqual({ dock: 'bottom', topPx: null, bottomPx: 84 });
+    expect(
+      resolveMobileDockedSelectionPlacement(
+        { left: 40, top: 260, width: 120, height: 480 },
+        { width: 390, height: 844 },
+        104,
+        118
+      )
+    ).toEqual({ dock: 'top', topPx: 108, bottomPx: null });
+
+    // 2. Compact viewport (< 1024px) & coarse pointer: docked TextSelectionPopover + DiscussionMobileSheet
+    const origMatchMedia = window.matchMedia;
+    const origInnerWidth = window.innerWidth;
+    const mqlListeners = new Set<EventListenerOrEventListenerObject>();
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: 390 });
+    window.matchMedia = ((query: string) =>
+      ({
+        matches: query.includes('max-width: 1023px') || query.includes('pointer: coarse'),
+        media: query,
+        onchange: null,
+        addListener: () => {},
+        removeListener: () => {},
+        addEventListener: (_type: string, cb: EventListenerOrEventListenerObject) => {
+          mqlListeners.add(cb);
+        },
+        removeEventListener: (_type: string, cb: EventListenerOrEventListenerObject) => {
+          mqlListeners.delete(cb);
+        },
+        dispatchEvent: () => true,
+      }) as unknown as MediaQueryList) as typeof window.matchMedia;
+
+    const { client } = createFakeDiscussionsClient(makeInitialThreads());
+    const container = document.createElement('div');
+    document.body.append(container);
+    const root = createRoot(container);
+    cleanups.push(() => {
+      act(() => root.unmount());
+      container.remove();
+      window.matchMedia = origMatchMedia;
+      Object.defineProperty(window, 'innerWidth', { configurable: true, value: origInnerWidth });
+    });
+
+    try {
+      await act(async () => {
+        root.render(
+          <MemoryRouter initialEntries={['/person/clara-alder?discussion=1']}>
+            <ArchiveProvider
+              siteConfig={SITE_CONFIG}
+              initialBundle={TEST_BUNDLE}
+              discussionsClient={client}
+              session={{
+                authenticated: true,
+                principal_kind: 'user',
+                role: 'editor',
+                displayName: 'Alex Garcia',
+                email: 'alex@example.com',
+              }}
+              capabilities={{ canEdit: true, hasTalk: true, hasRevisionHistory: true }}
+            >
+              <DiscussionModeProvider entityType="person" entityId="per_clara" fallbackRevisionId={7}>
+                <AnnotatedTextRegion
+                  field="narrative.nar_1.title"
+                  text="Clara Alder Biography Heading"
+                  sectionLabel="Biography heading"
+                  as="h3"
+                  hideSectionButton
+                />
+                <AnnotatedTextRegion
+                  field="timeline.ev_1906"
+                  text="Clara taught piano in Cedar Falls for forty years."
+                  sectionLabel="Piano career"
+                />
+                <TextSelectionPopover />
+                <DiscussionMarginRail />
+              </DiscussionModeProvider>
+            </ArchiveProvider>
+          </MemoryRouter>
+        );
+        await new Promise((r) => setTimeout(r, 30));
+      });
+
+      // Heading renders semantic <h3> without a duplicate Comment on section button
+      const heading = container.querySelector('[data-discussion-field="narrative.nar_1.title"] h3');
+      expect(heading?.textContent).toBe('Clara Alder Biography Heading');
+      const sectionBtns = container.querySelectorAll<HTMLButtonElement>(
+        'button[aria-label^="Comment on section:"]'
+      );
+      expect(sectionBtns).toHaveLength(1);
+
+      // Tapping "Comment on section" on compact viewport opens DiscussionMobileSheet
+      const triggerBtn = sectionBtns[0]!;
+      triggerBtn.focus();
+      act(() => {
+        triggerBtn.click();
+      });
+      const sheet = container.querySelector<HTMLDialogElement>('[data-testid="discussion-mobile-sheet"]');
+      expect(sheet).not.toBeNull();
+      expect(sheet?.textContent).toContain('Add Family Comment');
+
+      // Dismiss sheet via Escape restores focus to trigger
+      act(() => {
+        sheet?.dispatchEvent(
+          new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })
+        );
+      });
+      expect(container.querySelector('[data-testid="discussion-mobile-sheet"]')).toBeNull();
+      expect(document.activeElement).toBe(triggerBtn);
+
+      // Docked TextSelectionPopover renders on coarse/compact viewport and handles Dismiss & Ask a Researcher
+      const region = container.querySelector<HTMLElement>('[data-discussion-field="timeline.ev_1906"]')!;
+      const textNode = [...region.querySelectorAll('*'), region]
+        .flatMap((el) => [...el.childNodes])
+        .find((n) => n.nodeType === Node.TEXT_NODE && (n.nodeValue ?? '').includes('Cedar Falls'));
+      expect(textNode).toBeDefined();
+      const range = document.createRange();
+      const idx = (textNode!.nodeValue ?? '').indexOf('Cedar Falls');
+      range.setStart(textNode!, idx);
+      range.setEnd(textNode!, idx + 'Cedar Falls'.length);
+      range.getBoundingClientRect = () => ({
+        left: 60,
+        top: 380,
+        width: 110,
+        height: 22,
+        right: 170,
+        bottom: 402,
+        x: 60,
+        y: 380,
+        toJSON: () => ({}),
+      });
+      const sel = window.getSelection();
+      sel?.removeAllRanges();
+      sel?.addRange(range);
+      act(() => {
+        document.dispatchEvent(new Event('selectionchange'));
+      });
+
+      const dockedBar = container.querySelector<HTMLElement>('[data-selection-dock]');
+      expect(dockedBar).not.toBeNull();
+      expect(dockedBar?.getAttribute('data-selection-dock')).toBe('top');
+      expect(dockedBar?.textContent).toContain('Cedar Falls');
+
+      const dismissBtn = dockedBar?.querySelector<HTMLButtonElement>(
+        'button[aria-label="Dismiss selection actions"]'
+      );
+      act(() => {
+        dismissBtn?.click();
+      });
+      expect(container.querySelector('[data-selection-dock]')).toBeNull();
+
+      // Re-select and invoke Ask a Researcher even if selection clears between pointerdown and click
+      sel?.removeAllRanges();
+      sel?.addRange(range);
+      act(() => {
+        document.dispatchEvent(new Event('selectionchange'));
+      });
+      const askBtn = [
+        ...(container.querySelectorAll<HTMLButtonElement>('[data-selection-dock] button') ?? []),
+      ].find((b) => b.textContent?.trim() === 'Ask a Researcher')!;
+      act(() => {
+        askBtn.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
+        sel?.removeAllRanges();
+        askBtn.click();
+      });
+      const researchSheet = container.querySelector<HTMLDialogElement>(
+        '[data-testid="discussion-mobile-sheet"]'
+      );
+      expect(researchSheet?.textContent).toContain('Ask a Researcher');
+
+      // Close button dismisses cleanly
+      const closeBtn = [...(researchSheet?.querySelectorAll<HTMLButtonElement>('button') ?? [])].find(
+        (b) => b.textContent?.trim() === 'Close'
+      )!;
+      act(() => {
+        closeBtn.click();
+      });
+      expect(container.querySelector('[data-testid="discussion-mobile-sheet"]')).toBeNull();
+
+      // 3. Direct DiscussionMobileSheet backdrop pointer dismiss & thread title branch
+      const onSheetClose = vi.fn();
+      const backdropHost = document.createElement('div');
+      document.body.append(backdropHost);
+      const backdropRoot = createRoot(backdropHost);
+      cleanups.push(() => {
+        act(() => backdropRoot.unmount());
+        backdropHost.remove();
+      });
+      const threadItem = {
+        thread: makeInitialThreads()[0]!,
+        textResolution: null,
+        mediaResolution: null,
+        isOutdated: false,
+        targetRevisionId: 7,
+      };
+      act(() => {
+        backdropRoot.render(
+          <DiscussionMobileSheet
+            draftAnchor={null}
+            activeThread={threadItem}
+            canContribute
+            onClose={onSheetClose}
+            renderDraftCard={() => <div>Draft</div>}
+            renderThreadCard={() => <div>Thread Body</div>}
+          />
+        );
+      });
+      const directDialog = backdropHost.querySelector<HTMLDialogElement>(
+        '[data-testid="discussion-mobile-sheet"]'
+      )!;
+      expect(directDialog.textContent).toContain('Family Discussion');
+      directDialog.getBoundingClientRect = () => ({
+        left: 0,
+        top: 300,
+        right: 390,
+        bottom: 844,
+        width: 390,
+        height: 544,
+        x: 0,
+        y: 300,
+        toJSON: () => ({}),
+      });
+      act(() => {
+        directDialog.dispatchEvent(
+          new PointerEvent('pointerdown', { clientX: 100, clientY: 50, bubbles: true })
+        );
+        directDialog.dispatchEvent(
+          new PointerEvent('pointerup', { clientX: 100, clientY: 50, bubbles: true })
+        );
+      });
+      expect(onSheetClose).toHaveBeenCalledTimes(1);
+    } finally {
+      window.matchMedia = origMatchMedia;
+      Object.defineProperty(window, 'innerWidth', { configurable: true, value: origInnerWidth });
+    }
   });
 });

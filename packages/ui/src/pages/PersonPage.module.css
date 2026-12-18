@@ -751,7 +751,7 @@
   }
 
   .narrative-pane {
-    padding: 4px 16px 40px;
+    padding: 10px 16px 40px;
   }
 
   .person-not-found-actions :global(.pill-btn),
@@ -819,8 +819,10 @@
   .person-header-actions :global(.ink-link-btn) {
     display: inline-flex;
     align-items: center;
+    justify-content: center;
+    min-width: var(--control-height-touch);
     min-height: var(--control-height-touch);
-    padding: 4px 0;
+    padding: 4px 6px;
     font-size: var(--text-xs);
     white-space: nowrap;
   }

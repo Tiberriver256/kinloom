@@ -10,6 +10,7 @@ import {
 import atomStyles from '../../components/Atoms.module.css';
 import { AnnotatedTextRegion } from '../../components/discussions/AnnotatedTextRegion.js';
 import { useOptionalDiscussionMode } from '../../components/discussions/DiscussionModeContext.js';
+import discussionStyles from '../../components/discussions/Discussions.module.css';
 import { cx, joinClasses } from '../../lib/cx.js';
 import { PluginSlot } from '../../plugins/PluginContext.js';
 import narrativeStyles from './PersonNarratives.module.css';
@@ -233,29 +234,42 @@ export const PersonNarrativeEntry: React.FC<PersonNarrativeEntryProps> = ({
   return (
     <article className={cx(narrativeStyles, getNarrativeEntryClassName(isBiography, hasMarginalia))}>
       <div className={cx(narrativeStyles, 'person-biography-entry-head')}>
-        <h3>{narrative.title}</h3>
+        <AnnotatedTextRegion
+          field={`narrative.${narrative.id}.title`}
+          text={narrative.title}
+          sectionLabel={narrative.title}
+          as="h3"
+          hideSectionButton
+        />
         {showDateLabel && <span className={cx(narrativeStyles, 'person-biography-date')}>{dateLabel}</span>}
       </div>
 
       {narrative.summary && (
-        <p className={cx(narrativeStyles, 'person-biography-summary')}>{narrative.summary}</p>
+        <AnnotatedTextRegion
+          field={`narrative.${narrative.id}.summary`}
+          text={narrative.summary}
+          sectionLabel={`${narrative.title} summary`}
+          as="p"
+          className={cx(narrativeStyles, 'person-biography-summary')}
+          hideSectionButton
+        />
       )}
 
       <PluginSlot name="narrativeHeader" person={person} narrative={narrative} />
 
-      {showBody && (
-        <div
-          className={cx(narrativeStyles, getNarrativeBodyClassName(isBiography, isLong, isExpanded))}
-          onFocusCapture={(e) => {
-            if (shouldExpandOnFocusCapture(e, isBiography, isLong, isExpanded)) {
-              onToggleNarrativeBody(narrative.id);
-            }
-          }}
+      {showBody ? (
+        <AnnotatedTextRegion
+          field={`narrative.${narrative.id}`}
+          text={plainBodyText}
+          sectionLabel={narrative.title}
         >
-          <AnnotatedTextRegion
-            field={`narrative.${narrative.id}`}
-            text={plainBodyText}
-            sectionLabel={narrative.title}
+          <div
+            className={cx(narrativeStyles, getNarrativeBodyClassName(isBiography, isLong, isExpanded))}
+            onFocusCapture={(e) => {
+              if (shouldExpandOnFocusCapture(e, isBiography, isLong, isExpanded)) {
+                onToggleNarrativeBody(narrative.id);
+              }
+            }}
           >
             <ArchivalMarkdown
               markdown={narrative.body_md}
@@ -276,8 +290,25 @@ export const PersonNarrativeEntry: React.FC<PersonNarrativeEntryProps> = ({
               onOpenMedia={onOpenMedia}
               resolveMediaUrl={resolveMediaUrl}
             />
-          </AnnotatedTextRegion>
-        </div>
+          </div>
+        </AnnotatedTextRegion>
+      ) : (
+        isDiscussionMode &&
+        discussion?.permissions.canContribute && (
+          <div className={cx(discussionStyles, 'annotated-region-toolbar')} data-discussion-ignore="true">
+            <button
+              type="button"
+              className={cx(discussionStyles, 'discussion-section-comment-btn')}
+              aria-label={`Comment on section: ${narrative.title}`}
+              onClick={(event) => {
+                event.stopPropagation();
+                discussion.openSectionDraft(`narrative.${narrative.id}`, narrative.title, 'comment');
+              }}
+            >
+              Comment on section
+            </button>
+          </div>
+        )
       )}
 
       <PersonNarrativeActions

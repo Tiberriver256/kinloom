@@ -24,6 +24,7 @@ import {
   resolveEffectiveLiving,
   sanitizeEventForWrite,
   sanitizePersonForWrite,
+  validateMediaForPrivacy,
 } from '@kinloom/core';
 import {
   createInMemoryServerPorts,
@@ -249,8 +250,10 @@ async function getCachedDemoSeed(): Promise<CachedDemoSeed> {
         });
       }
 
+      const eventsById = new Map<string, (typeof events)[number]>();
       for (const ev of events) {
         const sanitized = sanitizeEventForWrite(ev, livingIds, siteConfig.privacy);
+        eventsById.set(sanitized.id, sanitized);
         ops.push({
           entity_type: 'event',
           entity_id: sanitized.id,
@@ -265,6 +268,9 @@ async function getCachedDemoSeed(): Promise<CachedDemoSeed> {
       }
 
       for (const item of media) {
+        if (!validateMediaForPrivacy(item, livingIds, eventsById).ok) {
+          continue;
+        }
         ops.push({
           entity_type: 'media',
           entity_id: item.id,

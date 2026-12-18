@@ -91,8 +91,10 @@ export const demoStoryPlugin: KinloomUiPlugin = {
           aria-label="Archival story highlight"
           style={{ marginBottom: 16 }}
         >
-          <strong>Archival Story Spotlight:</strong> {person.full_name} is featured in the{' '}
-          <Link to="/stories/demo-reel">Archival Story Reel</Link>.
+          <p style={{ margin: 0 }}>
+            <strong>Archival Story Spotlight:</strong> {person.full_name} is featured in the{' '}
+            <Link to="/stories/demo-reel">Archival Story Reel</Link>.
+          </p>
         </ArchivalSection>
       );
     },

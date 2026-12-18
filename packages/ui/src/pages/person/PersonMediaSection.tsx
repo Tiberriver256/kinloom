@@ -3,6 +3,7 @@ import { formatPublicProvenance } from '@kinloom/core';
 import type React from 'react';
 import { useCallback, useMemo, useState } from 'react';
 import { ArchivalLightbox, type ArchivalLightboxItem } from '../../components/ArchivalLightbox.js';
+import lightboxStyles from '../../components/ArchivalLightbox.module.css';
 import { ArchivalImage, resolveAssetUrl } from '../../components/Atoms.js';
 import { useOptionalDiscussionMode } from '../../components/discussions/DiscussionModeContext.js';
 import {
@@ -281,6 +282,14 @@ export const PersonMediaLightbox: React.FC<PersonMediaLightboxProps> = ({
   const effectiveBase = baseUrl ?? contextBaseUrl;
   const [isDrawingRegion, setIsDrawingRegion] = useState(false);
   const [draftRegion, setDraftRegion] = useState<NormalizedRect | null>(null);
+  const [drawerOpenSignal, setDrawerOpenSignal] = useState<{ readonly id: number; readonly open: boolean }>({
+    id: 0,
+    open: false,
+  });
+
+  const signalDrawerOpen = useCallback((open: boolean) => {
+    setDrawerOpenSignal((prev) => ({ id: prev.id + 1, open }));
+  }, []);
 
   const closeLightbox = useCallback(() => {
     setIsDrawingRegion(false);
@@ -309,6 +318,9 @@ export const PersonMediaLightbox: React.FC<PersonMediaLightboxProps> = ({
 
   const activeIndex = lightbox.kind === 'gallery' ? lightbox.index : lightbox.kind === 'single' ? 0 : null;
   const discussionsAvailable = Boolean(discussion?.isAvailable);
+  const canAnnotateInDiscussion = Boolean(
+    discussion?.isAvailable && discussion.isDiscussionMode && discussion.permissions.canContribute
+  );
 
   return (
     <ArchivalLightbox
@@ -319,6 +331,38 @@ export const PersonMediaLightbox: React.FC<PersonMediaLightboxProps> = ({
       dialogAriaLabel={KINLOOM_VOCABULARY.person.mediaLightboxAria}
       thumbnailsAriaLabel="Lightbox thumbnails"
       stageOverlayActive={isDrawingRegion}
+      drawerOpenSignal={drawerOpenSignal.id > 0 ? drawerOpenSignal : undefined}
+      renderHeaderExtra={
+        canAnnotateInDiscussion
+          ? (activeItem) =>
+              activeItem.zoomable !== false ? (
+                <button
+                  type="button"
+                  data-testid="lightbox-mobile-annotate-btn"
+                  className={cx(
+                    lightboxStyles,
+                    isDrawingRegion
+                      ? 'archival-lightbox-btn archival-lightbox-btn-active'
+                      : 'archival-lightbox-btn'
+                  )}
+                  aria-pressed={isDrawingRegion}
+                  onClick={() => {
+                    if (isDrawingRegion) {
+                      setIsDrawingRegion(false);
+                      return;
+                    }
+                    setDraftRegion(null);
+                    setIsDrawingRegion(true);
+                    if (typeof window !== 'undefined' && window.innerWidth <= 768) {
+                      signalDrawerOpen(false);
+                    }
+                  }}
+                >
+                  {isDrawingRegion ? 'Cancel mark' : 'Annotate'}
+                </button>
+              ) : null
+          : undefined
+      }
       renderStageOverlay={
         discussionsAvailable
           ? (activeItem) => (
@@ -329,6 +373,7 @@ export const PersonMediaLightbox: React.FC<PersonMediaLightboxProps> = ({
                 onFinishDrawing={(region) => {
                   setIsDrawingRegion(false);
                   setDraftRegion(region);
+                  signalDrawerOpen(true);
                 }}
               />
             )
@@ -344,6 +389,9 @@ export const PersonMediaLightbox: React.FC<PersonMediaLightboxProps> = ({
                 onStartDrawing={() => {
                   setDraftRegion(null);
                   setIsDrawingRegion(true);
+                  if (typeof window !== 'undefined' && window.innerWidth <= 768) {
+                    signalDrawerOpen(false);
+                  }
                 }}
                 onCancelDrawing={() => {
                   setIsDrawingRegion(false);
@@ -351,6 +399,7 @@ export const PersonMediaLightbox: React.FC<PersonMediaLightboxProps> = ({
                 onPinKeyboardRegion={() => {
                   setIsDrawingRegion(false);
                   setDraftRegion(DEFAULT_KEYBOARD_PHOTO_REGION);
+                  signalDrawerOpen(true);
                 }}
                 onClearDraftRegion={() => {
                   setDraftRegion(null);

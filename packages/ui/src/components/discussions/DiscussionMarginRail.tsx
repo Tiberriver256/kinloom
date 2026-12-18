@@ -1,6 +1,7 @@
 import type { DiscussionComment, DiscussionThreadKind } from '@kinloom/core';
 import type React from 'react';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { scrollBehaviorForMotion } from '../../hooks/keyboardNav.js';
 import { cx } from '../../lib/cx.js';
 import {
   computeTextQuoteRevisionBadge,
@@ -9,6 +10,7 @@ import {
   formatDiscussionStatusLabel,
   formatDiscussionTimestamp,
 } from '../../lib/discussionModel.js';
+import { DiscussionMobileSheet } from './DiscussionMobileSheet.js';
 import {
   type DiscussionDraftAnchor,
   type ResolvedDiscussionThread,
@@ -16,6 +18,50 @@ import {
 } from './DiscussionModeContext.js';
 import styles from './Discussions.module.css';
 import { RevisionSnapshotDialog, type RevisionSnapshotTarget } from './RevisionSnapshotDialog.js';
+
+const COMPACT_DISCUSSION_QUERY = '(max-width: 1023px)';
+
+function useCompactDiscussionViewport(): boolean {
+  const [isCompact, setIsCompact] = useState<boolean>(() => {
+    if (typeof window === 'undefined') {
+      return false;
+    }
+    if (typeof window.matchMedia === 'function') {
+      return Boolean(window.matchMedia(COMPACT_DISCUSSION_QUERY)?.matches);
+    }
+    return window.innerWidth < 1024;
+  });
+
+  useEffect(() => {
+    if (typeof window === 'undefined') {
+      return undefined;
+    }
+    if (typeof window.matchMedia === 'function') {
+      const mql = window.matchMedia(COMPACT_DISCUSSION_QUERY);
+      if (mql) {
+        const sync = (): void => {
+          setIsCompact(Boolean(mql.matches));
+        };
+        sync();
+        if (typeof mql.addEventListener === 'function') {
+          mql.addEventListener('change', sync);
+          return () => {
+            mql.removeEventListener('change', sync);
+          };
+        }
+      }
+    }
+    const onResize = (): void => {
+      setIsCompact(window.innerWidth < 1024);
+    };
+    window.addEventListener('resize', onResize);
+    return () => {
+      window.removeEventListener('resize', onResize);
+    };
+  }, []);
+
+  return isCompact;
+}
 
 const DraftComposerCard: React.FC<{
   readonly draft: DiscussionDraftAnchor;
@@ -645,9 +691,67 @@ const DiscussionRailThreadGroup: React.FC<{
   );
 };
 
+function useDesktopDraftAutoFocus(
+  desktopDraftWrapRef: React.RefObject<HTMLDivElement | null>,
+  activeDraftAnchor: DiscussionDraftAnchor | null,
+  isCompactViewport: boolean
+): void {
+  useEffect(() => {
+    if (isCompactViewport || !activeDraftAnchor) {
+      return;
+    }
+    const wrap = desktopDraftWrapRef.current;
+    if (!wrap) {
+      return;
+    }
+    wrap.scrollIntoView?.({ behavior: scrollBehaviorForMotion(), block: 'nearest' });
+    wrap.querySelector<HTMLTextAreaElement>('textarea')?.focus({ preventScroll: true });
+  }, [activeDraftAnchor, desktopDraftWrapRef, isCompactViewport]);
+}
+
+function findThreadById(
+  resolvedThreads: readonly ResolvedDiscussionThread[],
+  threadId: string | null
+): ResolvedDiscussionThread | null {
+  if (threadId === null) {
+    return null;
+  }
+  return resolvedThreads.find((item) => item.thread.thread_id === threadId) ?? null;
+}
+
+const DiscussionRailStatusBanners: React.FC<{
+  readonly isGuestPass: boolean;
+  readonly error: string | null;
+  readonly loading: boolean;
+  readonly hasThreads: boolean;
+  readonly hasDraft: boolean;
+}> = ({ isGuestPass, error, loading, hasThreads, hasDraft }) => (
+  <>
+    {isGuestPass && (
+      <p className={cx(styles, 'discussion-guest-note')}>
+        You&apos;re viewing with a guest pass. Sign in for lasting access to add comments or ask a researcher.
+      </p>
+    )}
+    {error && (
+      <p className={cx(styles, 'discussion-error-banner')} role="alert">
+        {error}
+      </p>
+    )}
+    {loading && !hasThreads && <p className={cx(styles, 'discussion-empty')}>Loading discussions…</p>}
+    {!loading && !hasThreads && !hasDraft && (
+      <p className={cx(styles, 'discussion-empty')}>No comments or research requests on this record yet.</p>
+    )}
+  </>
+);
+
 export const DiscussionMarginRail: React.FC = () => {
   const discussion = useOptionalDiscussionMode();
   const [snapshotTarget, setSnapshotTarget] = useState<RevisionSnapshotTarget | null>(null);
+  const isCompactViewport = useCompactDiscussionViewport();
+  const desktopDraftWrapRef = useRef<HTMLDivElement | null>(null);
+
+  const activeDraftAnchor = discussion?.isDiscussionMode ? discussion.draftAnchor : null;
+  useDesktopDraftAutoFocus(desktopDraftWrapRef, activeDraftAnchor, isCompactViewport);
 
   if (!discussion || !discussion.isAvailable || !discussion.isDiscussionMode) {
     return null;
@@ -660,8 +764,10 @@ export const DiscussionMarginRail: React.FC = () => {
     error,
     resolvedThreads,
     activeThreadId,
+    mobileSheetThreadId,
     draftAnchor,
     selectThread,
+    closeMobileSheet,
     setHoveredThreadId,
     clearDraft,
     submitNewThread,
@@ -671,7 +777,41 @@ export const DiscussionMarginRail: React.FC = () => {
 
   const activeThreads = resolvedThreads.filter((item) => !item.isOutdated);
   const outdatedThreads = resolvedThreads.filter((item) => item.isOutdated);
-  const isEmpty = !loading && resolvedThreads.length === 0 && !draftAnchor;
+  const mobileSheetThread = findThreadById(resolvedThreads, mobileSheetThreadId);
+  const showDesktopDraft = !isCompactViewport && draftAnchor !== null && permissions.canContribute;
+
+  const renderDraftCard = (draft: DiscussionDraftAnchor): React.ReactNode => (
+    <DraftComposerCard
+      key={`${draft.anchor.kind}-${draft.threadKind}-${draft.label ?? ''}`}
+      draft={draft}
+      onCancel={clearDraft}
+      onSubmit={async ({ threadKind, bodyMd, notifyOnComplete }) => {
+        await submitNewThread({
+          anchor: draft.anchor,
+          thread_kind: threadKind,
+          body_md: bodyMd,
+          notify_on_complete: notifyOnComplete,
+        });
+      }}
+    />
+  );
+
+  const renderThreadCard = (item: ResolvedDiscussionThread): React.ReactNode => (
+    <DiscussionThreadCard
+      key={item.thread.thread_id}
+      item={item}
+      currentRevisionId={currentRevisionId}
+      isActive={activeThreadId === item.thread.thread_id}
+      canContribute={permissions.canContribute}
+      isAdmin={permissions.isAdmin}
+      currentUserName={permissions.currentUserName}
+      onSelect={selectThread}
+      onHover={setHoveredThreadId}
+      onReply={submitReply}
+      onDeleteComment={removeComment}
+      onViewRevision={setSnapshotTarget}
+    />
+  );
 
   return (
     <aside className={cx(styles, 'discussion-rail print-hide')} aria-label="Family discussions margin">
@@ -682,42 +822,15 @@ export const DiscussionMarginRail: React.FC = () => {
         </span>
       </div>
 
-      {permissions.isGuestPass && (
-        <p className={cx(styles, 'discussion-guest-note')}>
-          You&apos;re viewing with a guest pass. Sign in for lasting access to add comments or ask a
-          researcher.
-        </p>
-      )}
+      <DiscussionRailStatusBanners
+        isGuestPass={permissions.isGuestPass}
+        error={error}
+        loading={loading}
+        hasThreads={resolvedThreads.length > 0}
+        hasDraft={draftAnchor !== null}
+      />
 
-      {error && (
-        <p className={cx(styles, 'discussion-error-banner')} role="alert">
-          {error}
-        </p>
-      )}
-
-      {draftAnchor && permissions.canContribute && (
-        <DraftComposerCard
-          key={`${draftAnchor.anchor.kind}-${draftAnchor.threadKind}-${draftAnchor.label ?? ''}`}
-          draft={draftAnchor}
-          onCancel={clearDraft}
-          onSubmit={async ({ threadKind, bodyMd, notifyOnComplete }) => {
-            await submitNewThread({
-              anchor: draftAnchor.anchor,
-              thread_kind: threadKind,
-              body_md: bodyMd,
-              notify_on_complete: notifyOnComplete,
-            });
-          }}
-        />
-      )}
-
-      {loading && resolvedThreads.length === 0 && (
-        <p className={cx(styles, 'discussion-empty')}>Loading discussions…</p>
-      )}
-
-      {isEmpty && (
-        <p className={cx(styles, 'discussion-empty')}>No comments or research requests on this record yet.</p>
-      )}
+      {showDesktopDraft && <div ref={desktopDraftWrapRef}>{renderDraftCard(draftAnchor)}</div>}
 
       <DiscussionRailThreadGroup
         title={`Active (${activeThreads.length})`}
@@ -748,6 +861,17 @@ export const DiscussionMarginRail: React.FC = () => {
         onDeleteComment={removeComment}
         onViewRevision={setSnapshotTarget}
       />
+
+      {isCompactViewport && (
+        <DiscussionMobileSheet
+          draftAnchor={draftAnchor}
+          activeThread={mobileSheetThread}
+          canContribute={permissions.canContribute}
+          onClose={closeMobileSheet}
+          renderDraftCard={renderDraftCard}
+          renderThreadCard={renderThreadCard}
+        />
+      )}
 
       <RevisionSnapshotDialog
         target={snapshotTarget}

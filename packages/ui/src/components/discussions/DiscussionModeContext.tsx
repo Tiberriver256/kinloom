@@ -70,12 +70,14 @@ export interface DiscussionModeContextValue {
   readonly resolvedThreads: readonly ResolvedDiscussionThread[];
   readonly counts: DiscussionSummaryCounts;
   readonly activeThreadId: string | null;
+  readonly mobileSheetThreadId: string | null;
   readonly hoveredThreadId: string | null;
   readonly draftAnchor: DiscussionDraftAnchor | null;
   readonly statusMessage: string;
   readonly toggleDiscussionMode: () => void;
   readonly setDiscussionMode: (enabled: boolean) => void;
-  readonly selectThread: (threadId: string | null) => void;
+  readonly selectThread: (threadId: string | null, options?: { readonly openMobileSheet?: boolean }) => void;
+  readonly closeMobileSheet: () => void;
   readonly setHoveredThreadId: (threadId: string | null) => void;
   readonly registerFieldText: (field: string, text: string) => void;
   readonly unregisterFieldText: (field: string) => void;
@@ -107,7 +109,11 @@ export interface DiscussionModeProviderProps {
 
 function getAnchorRevisionKey(anchor: DiscussionAnchor): string | null {
   if (anchor.kind === 'text_quote') {
-    if (anchor.field.startsWith('narrative.') || anchor.field.startsWith('timeline.')) {
+    if (anchor.field.startsWith('narrative.')) {
+      const parts = anchor.field.split('.');
+      return parts.length >= 2 ? `narrative.${parts[1]}` : anchor.field;
+    }
+    if (anchor.field.startsWith('timeline.')) {
       return anchor.field;
     }
     return null;
@@ -217,6 +223,7 @@ function useDiscussionModeController(
     () => isAvailable && urlState.isDiscussionMode
   );
   const [activeThreadId, setActiveThreadIdState] = useState<string | null>(() => urlState.threadId);
+  const [mobileSheetThreadId, setMobileSheetThreadId] = useState<string | null>(null);
   const [hoveredThreadId, setHoveredThreadId] = useState<string | null>(null);
   const [draftAnchor, setDraftAnchor] = useState<DiscussionDraftAnchor | null>(null);
   const [threads, setThreads] = useState<readonly DiscussionThread[]>([]);
@@ -305,6 +312,7 @@ function useDiscussionModeController(
 
   useEffect(() => {
     setDraftAnchor(null);
+    setMobileSheetThreadId(null);
     setHoveredThreadId(null);
     void refreshThreads();
   }, [refreshThreads]);
@@ -317,6 +325,7 @@ function useDiscussionModeController(
       setIsDiscussionModeState(enabled);
       if (!enabled) {
         setDraftAnchor(null);
+        setMobileSheetThreadId(null);
         setHoveredThreadId(null);
         setActiveThreadIdState(null);
         syncUrl(false, null);
@@ -334,8 +343,14 @@ function useDiscussionModeController(
   }, [isDiscussionMode, setDiscussionMode]);
 
   const selectThread = useCallback(
-    (threadId: string | null) => {
+    (threadId: string | null, options?: { readonly openMobileSheet?: boolean }) => {
       setActiveThreadIdState(threadId);
+      if (options?.openMobileSheet && threadId !== null) {
+        setDraftAnchor(null);
+        setMobileSheetThreadId(threadId);
+      } else if (threadId === null) {
+        setMobileSheetThreadId(null);
+      }
       if (threadId !== null && !isDiscussionMode && isAvailable) {
         setIsDiscussionModeState(true);
         syncUrl(true, threadId);
@@ -345,6 +360,11 @@ function useDiscussionModeController(
     },
     [isAvailable, isDiscussionMode, syncUrl]
   );
+
+  const closeMobileSheet = useCallback(() => {
+    setDraftAnchor(null);
+    setMobileSheetThreadId(null);
+  }, []);
 
   const registerFieldText = useCallback((field: string, text: string) => {
     if (fieldTextRef.current.get(field) === text) {
@@ -466,6 +486,7 @@ function useDiscussionModeController(
       }
       setDraftAnchor(null);
       setActiveThreadIdState(thread.thread_id);
+      setMobileSheetThreadId(thread.thread_id);
       syncUrl(true, thread.thread_id);
       announce(
         thread.thread_kind === 'research_request' ? 'Research request submitted.' : 'Family comment added.'
@@ -525,12 +546,14 @@ function useDiscussionModeController(
       resolvedThreads,
       counts,
       activeThreadId,
+      mobileSheetThreadId,
       hoveredThreadId,
       draftAnchor,
       statusMessage,
       toggleDiscussionMode,
       setDiscussionMode,
       selectThread,
+      closeMobileSheet,
       setHoveredThreadId,
       registerFieldText,
       unregisterFieldText,
@@ -559,12 +582,14 @@ function useDiscussionModeController(
       resolvedThreads,
       counts,
       activeThreadId,
+      mobileSheetThreadId,
       hoveredThreadId,
       draftAnchor,
       statusMessage,
       toggleDiscussionMode,
       setDiscussionMode,
       selectThread,
+      closeMobileSheet,
       registerFieldText,
       unregisterFieldText,
       getFieldText,

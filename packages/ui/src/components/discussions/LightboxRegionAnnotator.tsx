@@ -334,6 +334,12 @@ export const LightboxRegionAnnotator: React.FC<LightboxRegionAnnotatorProps> = (
         );
       })}
 
+      {isDrawing && !previewRect && (
+        <div className={cx(styles, 'lightbox-region-draw-banner')} aria-live="polite">
+          Drag across photo to mark an area
+        </div>
+      )}
+
       {previewRect && (
         <div
           data-testid="lightbox-region-draft-box"
@@ -372,6 +378,21 @@ const LightboxDraftNoteForm: React.FC<{
   const [notifyOnComplete, setNotifyOnComplete] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
+  const formRef = useRef<HTMLFormElement | null>(null);
+
+  useEffect(() => {
+    const form = formRef.current;
+    if (!form) {
+      return;
+    }
+    const drawer = form.closest<HTMLElement>('aside[class*="archival-lightbox-drawer"]');
+    if (drawer) {
+      drawer.scrollTop = drawer.scrollHeight;
+    } else {
+      form.scrollIntoView?.({ block: 'nearest' });
+    }
+    form.querySelector<HTMLTextAreaElement>('textarea')?.focus({ preventScroll: true });
+  }, [draftRegion]);
 
   const handleSubmitDraft = async (event: React.FormEvent): Promise<void> => {
     event.preventDefault();
@@ -406,6 +427,7 @@ const LightboxDraftNoteForm: React.FC<{
 
   return (
     <form
+      ref={formRef}
       className={cx(styles, 'discussion-form')}
       onSubmit={(event) => {
         void handleSubmitDraft(event);

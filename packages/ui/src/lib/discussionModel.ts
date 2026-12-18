@@ -396,6 +396,54 @@ export function clampSelectionPopoverPosition(
   };
 }
 
+export interface MobileDockedPlacement {
+  readonly dock: 'top' | 'bottom';
+  readonly topPx: number | null;
+  readonly bottomPx: number | null;
+}
+
+const OS_CALLOUT_CLEARANCE_ABOVE_PX = 76;
+const OS_HANDLES_CLEARANCE_BELOW_PX = 40;
+const MOBILE_BOTTOM_CHROME_SAFE_PX = 84;
+
+/**
+ * Picks a full-width mobile docked position for the text-selection action bar that is
+ * disjoint from Android/iOS OS floating selection callouts (above selection),
+ * touch teardrop handles (below selection), Chrome Touch-to-Search (bottom 76px),
+ * and the sticky top header. Prefers top-docked directly below the sticky header.
+ */
+export function resolveMobileDockedSelectionPlacement(
+  selectionRect: PopoverRectLike,
+  viewport: DiscussionViewportSize,
+  stickyHeaderBottom: number,
+  barHeight = 96
+): MobileDockedPlacement {
+  const topDockTop = Math.max(4, Math.ceil(stickyHeaderBottom) + 4);
+  const topDockBottom = topDockTop + barHeight;
+  const selTop = selectionRect.top;
+  const selBottom = selectionRect.top + selectionRect.height;
+
+  // Prefer top dock directly below the sticky header whenever OS callout above selection stays clear.
+  if (selTop - OS_CALLOUT_CLEARANCE_ABOVE_PX >= topDockBottom) {
+    return { dock: 'top', topPx: topDockTop, bottomPx: null };
+  }
+
+  // When selection is high in the viewport, dock cleanly above the 76px mobile bottom browser bar.
+  const bottomDockBottom = viewport.height - MOBILE_BOTTOM_CHROME_SAFE_PX;
+  const bottomDockTop = bottomDockBottom - barHeight;
+  if (selBottom + OS_HANDLES_CLEARANCE_BELOW_PX <= bottomDockTop) {
+    return { dock: 'bottom', topPx: null, bottomPx: MOBILE_BOTTOM_CHROME_SAFE_PX };
+  }
+
+  // Fallback for tall multi-line selections spanning most of the viewport: dock where clearance is larger.
+  const topSpace = selTop - topDockTop;
+  const bottomSpace = bottomDockBottom - selBottom;
+  if (bottomSpace >= topSpace) {
+    return { dock: 'bottom', topPx: null, bottomPx: MOBILE_BOTTOM_CHROME_SAFE_PX };
+  }
+  return { dock: 'top', topPx: topDockTop, bottomPx: null };
+}
+
 export function extractSnapshotFieldText(
   data: Readonly<Record<string, unknown>>,
   field: string,

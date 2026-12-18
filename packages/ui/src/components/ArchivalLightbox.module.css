@@ -741,7 +741,8 @@
 
   .archival-lightbox-btn-quiet,
   .archival-lightbox-btn-reset,
-  .archival-lightbox-btn-details {
+  .archival-lightbox-btn-details,
+  .archival-lightbox-nav {
     display: none;
   }
 
@@ -763,18 +764,28 @@
   }
 
   .archival-lightbox-mobile-handle {
+    position: sticky;
+    top: 0;
+    z-index: 2;
+    flex: 0 0 auto;
     display: flex;
     flex-direction: column;
     align-items: center;
-    gap: 4px;
+    justify-content: center;
+    gap: 5px;
     inline-size: 100%;
-    min-block-size: var(--control-height-touch);
-    padding: 6px 14px;
+    min-block-size: 48px;
+    padding: 10px 14px;
     border: none;
+    border-bottom: 1px solid transparent;
     background: var(--surface-linen);
     color: var(--surface-header);
     cursor: pointer;
     touch-action: manipulation;
+  }
+
+  .archival-lightbox-mobile-handle[aria-expanded="true"] {
+    border-bottom-color: var(--border-decorative);
   }
 
   .archival-lightbox-handle-pill {
@@ -782,6 +793,7 @@
     block-size: 4px;
     border-radius: var(--radius-pill);
     background: var(--border-strong);
+    pointer-events: none;
   }
 
   .archival-lightbox-handle-row {
@@ -791,6 +803,7 @@
     gap: 10px;
     inline-size: 100%;
     min-inline-size: 0;
+    pointer-events: none;
   }
 
   .archival-lightbox-handle-title {
@@ -833,6 +846,12 @@
     min-block-size: var(--control-height-touch);
     inline-size: var(--control-height-touch);
     block-size: var(--control-height-touch);
+  }
+}
+
+@media (hover: none) and (pointer: coarse) {
+  .archival-lightbox-nav {
+    display: none;
   }
 }
 

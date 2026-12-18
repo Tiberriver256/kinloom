@@ -1,4 +1,5 @@
 import type React from 'react';
+import { useEffect, useRef } from 'react';
 import { buildAccessibleName } from '../../lib/accessibleName.js';
 import { cx } from '../../lib/cx.js';
 import {
@@ -254,6 +255,7 @@ export const LightboxHeader: React.FC<{
   readonly isDefaultView: boolean;
   readonly drawerOpen: boolean;
   readonly quietMode: boolean;
+  readonly headerExtra?: React.ReactNode | undefined;
   readonly closeButtonRef: React.RefObject<HTMLButtonElement | null>;
   readonly onZoomOut: () => void;
   readonly onZoomIn: () => void;
@@ -272,6 +274,7 @@ export const LightboxHeader: React.FC<{
   isDefaultView,
   drawerOpen,
   quietMode,
+  headerExtra,
   closeButtonRef,
   onZoomOut,
   onZoomIn,
@@ -375,6 +378,7 @@ export const LightboxHeader: React.FC<{
         >
           {quietMode ? 'Chrome' : 'Quiet'}
         </button>
+        {headerExtra}
         <button
           ref={closeButtonRef}
           type="button"
@@ -636,6 +640,7 @@ export const LightboxStage: React.FC<{
             alt={imageAlt}
             loading="eager"
             allowOverflow
+            hideLoadingGlyph
             draggable={false}
             fallbackCaption={headerTitle}
             frameClassName={cx(styles, 'archival-lightbox-image-frame')}
@@ -657,6 +662,7 @@ export const LightboxStage: React.FC<{
           alt={imageAlt}
           loading="eager"
           allowOverflow
+          hideLoadingGlyph
           draggable={false}
           fallbackCaption={headerTitle}
           className={cx(
@@ -705,6 +711,46 @@ export const LightboxFooter: React.FC<{
   thumbnailsAriaLabel,
   onChangeIndex,
 }) => {
+  const navRef = useRef<HTMLElement | null>(null);
+  const thumbRefs = useRef<Map<number, HTMLButtonElement>>(new Map());
+
+  useEffect(() => {
+    if (items.length <= 1) {
+      return;
+    }
+    const nav = navRef.current;
+    const activeThumb = thumbRefs.current.get(activeIndex);
+    if (!nav || !activeThumb) {
+      return;
+    }
+    // Clear stale focus ring from previously focused non-active thumbnail when navigating via swipe/keyboard.
+    const focused = typeof document !== 'undefined' ? document.activeElement : null;
+    if (focused instanceof HTMLElement && focused !== activeThumb && nav.contains(focused)) {
+      focused.blur();
+    }
+    if (nav.scrollWidth <= nav.clientWidth) {
+      return;
+    }
+    const navRect = nav.getBoundingClientRect();
+    const thumbRect = activeThumb.getBoundingClientRect();
+    const hasLayoutRects = thumbRect.width > 0 && navRect.width > 0;
+    const thumbLeftInContent = hasLayoutRects
+      ? thumbRect.left - navRect.left + nav.scrollLeft
+      : activeThumb.offsetLeft;
+    const thumbWidth = hasLayoutRects ? thumbRect.width : activeThumb.offsetWidth;
+    const maxScrollLeft = Math.max(0, nav.scrollWidth - nav.clientWidth);
+    const targetLeft = Math.max(
+      0,
+      Math.min(Math.round(thumbLeftInContent - (nav.clientWidth - thumbWidth) / 2), maxScrollLeft)
+    );
+    if (Math.abs(nav.scrollLeft - targetLeft) <= 2) {
+      return;
+    }
+    // Sync filmstrip scroll immediately with the active slide so rapid touch taps
+    // after a swipe are never swallowed by a lingering compositor smooth-scroll animation.
+    nav.scrollLeft = targetLeft;
+  }, [activeIndex, items.length]);
+
   if (!distinctFooterCaption && !footerMetaLine && !footerAction && items.length <= 1) {
     return null;
   }
@@ -724,10 +770,17 @@ export const LightboxFooter: React.FC<{
         </div>
       )}
       {items.length > 1 && (
-        <nav className={cx(styles, 'archival-lightbox-thumbs')} aria-label={thumbnailsAriaLabel}>
+        <nav ref={navRef} className={cx(styles, 'archival-lightbox-thumbs')} aria-label={thumbnailsAriaLabel}>
           {items.map((item, idx) => (
             <button
               key={item.id}
+              ref={(el) => {
+                if (el) {
+                  thumbRefs.current.set(idx, el);
+                } else {
+                  thumbRefs.current.delete(idx);
+                }
+              }}
               type="button"
               aria-label={`View photo ${idx + 1}: ${formatTombstoneCaption(item.caption || item.alt)}`}
               aria-current={idx === activeIndex ? 'true' : undefined}

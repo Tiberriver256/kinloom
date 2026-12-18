@@ -916,4 +916,76 @@ describe('ArchivalLightbox behavioral interactions', () => {
       false
     );
   });
+
+  it('supports renderHeaderExtra, drawerOpenSignal, and filmstrip active-sync scroll with stale focus blur', () => {
+    container = document.createElement('div');
+    document.body.appendChild(container);
+    root = createRoot(container);
+
+    const manyItems: readonly ArchivalLightboxItem[] = Array.from({ length: 8 }, (_, idx) => ({
+      id: `item-${idx + 1}`,
+      url: `/media/item-${idx + 1}.jpg`,
+      thumbUrl: `/media/thumbs/item-${idx + 1}.jpg`,
+      alt: `Archive photo ${idx + 1}`,
+      caption: `Archive photo ${idx + 1}`,
+      kind: 'portrait',
+    }));
+
+    const onAnnotate = vi.fn();
+    act(() => {
+      root?.render(
+        <ArchivalLightbox
+          items={manyItems}
+          activeIndex={0}
+          onClose={vi.fn()}
+          onChangeIndex={vi.fn()}
+          drawerOpenSignal={{ id: 1, open: true }}
+          renderHeaderExtra={(item) => (
+            <button type="button" data-testid="extra-header-btn" onClick={() => onAnnotate(item.id)}>
+              Annotate
+            </button>
+          )}
+        />
+      );
+    });
+
+    const dialog = container.querySelector('dialog') as HTMLDialogElement;
+    const extraBtn = dialog.querySelector<HTMLButtonElement>('[data-testid="extra-header-btn"]')!;
+    expect(extraBtn).not.toBeNull();
+    act(() => {
+      extraBtn.click();
+    });
+    expect(onAnnotate).toHaveBeenCalledWith('item-1');
+
+    // Filmstrip scroll sync & stale focus blur when activeIndex jumps from 0 to 7
+    const nav = dialog.querySelector<HTMLElement>('nav')!;
+    const thumbs = [...nav.querySelectorAll<HTMLButtonElement>('button')];
+    Object.defineProperty(nav, 'scrollWidth', { configurable: true, value: 600 });
+    Object.defineProperty(nav, 'clientWidth', { configurable: true, value: 240 });
+    Object.defineProperty(thumbs[7]!, 'offsetLeft', { configurable: true, value: 480 });
+    Object.defineProperty(thumbs[7]!, 'offsetWidth', { configurable: true, value: 54 });
+    thumbs[0]!.focus();
+    expect(document.activeElement).toBe(thumbs[0]);
+
+    act(() => {
+      root?.render(
+        <ArchivalLightbox
+          items={manyItems}
+          activeIndex={7}
+          onClose={vi.fn()}
+          onChangeIndex={vi.fn()}
+          drawerOpenSignal={{ id: 2, open: false }}
+          renderHeaderExtra={(item) => (
+            <button type="button" data-testid="extra-header-btn" onClick={() => onAnnotate(item.id)}>
+              Annotate
+            </button>
+          )}
+        />
+      );
+    });
+
+    expect(document.activeElement).not.toBe(thumbs[0]);
+    expect(nav.scrollLeft).toBeGreaterThan(200);
+    expect(thumbs[7]!.getAttribute('aria-current')).toBe('true');
+  });
 });

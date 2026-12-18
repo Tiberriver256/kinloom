@@ -6,6 +6,7 @@ export {
 } from './AnnotatedTextRegion.js';
 export { DiscussionCalloutBar } from './DiscussionCalloutBar.js';
 export { DiscussionMarginRail } from './DiscussionMarginRail.js';
+export { DiscussionMobileSheet, type DiscussionMobileSheetProps } from './DiscussionMobileSheet.js';
 export {
   AnnotatedFieldContext,
   type AnnotatedFieldContextValue,

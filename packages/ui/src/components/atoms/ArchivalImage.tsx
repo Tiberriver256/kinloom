@@ -90,6 +90,7 @@ export interface ArchivalImageProps {
   readonly height?: number | string;
   readonly sizes?: string;
   readonly allowOverflow?: boolean;
+  readonly hideLoadingGlyph?: boolean;
   readonly fallbackCaption?: string;
   readonly fallbackCompact?: boolean;
   readonly fallback?: React.ReactNode;
@@ -188,6 +189,7 @@ export const ArchivalImage: React.FC<ArchivalImageProps> = ({
   height,
   sizes,
   allowOverflow = false,
+  hideLoadingGlyph = false,
   fallbackCaption,
   fallbackCompact = false,
   fallback,
@@ -213,10 +215,14 @@ export const ArchivalImage: React.FC<ArchivalImageProps> = ({
 
   // Never combine fetchPriority="high" with loading="lazy".
   const effectiveLoading: 'eager' | 'lazy' = fetchPriority === 'high' ? 'eager' : loading;
-  const frameClass = joinClasses(
-    cx(imageStyles, allowOverflow ? 'archival-image-frame is-overflow-visible' : 'archival-image-frame'),
-    frameClassName
-  );
+  const frameModifiers = [
+    'archival-image-frame',
+    allowOverflow ? 'is-overflow-visible' : '',
+    hideLoadingGlyph ? 'is-seamless-load' : '',
+  ]
+    .filter(Boolean)
+    .join(' ');
+  const frameClass = joinClasses(cx(imageStyles, frameModifiers), frameClassName);
   const imgClass = joinClasses(
     cx(imageStyles, status.kind === 'loaded' ? 'archival-image-el is-loaded' : 'archival-image-el'),
     className
@@ -224,7 +230,7 @@ export const ArchivalImage: React.FC<ArchivalImageProps> = ({
 
   return (
     <span className={frameClass} style={frameStyle} data-image-status={status.kind}>
-      {status.kind === 'loading' && (
+      {status.kind === 'loading' && !hideLoadingGlyph && (
         <span className={cx(imageStyles, 'archival-image-loading-underlay')} aria-hidden="true">
           <ArchivalPlateGlyph compact={fallbackCompact} />
         </span>

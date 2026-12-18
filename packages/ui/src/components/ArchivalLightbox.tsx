@@ -42,9 +42,11 @@ export interface ArchivalLightboxProps {
   readonly onChangeIndex: (nextIndex: number) => void;
   readonly dialogAriaLabel?: string;
   readonly thumbnailsAriaLabel?: string;
+  readonly renderHeaderExtra?: ((activeItem: ArchivalLightboxItem) => React.ReactNode) | undefined;
   readonly renderStageOverlay?: ((activeItem: ArchivalLightboxItem) => React.ReactNode) | undefined;
   readonly renderDrawerExtra?: ((activeItem: ArchivalLightboxItem) => React.ReactNode) | undefined;
   readonly stageOverlayActive?: boolean | undefined;
+  readonly drawerOpenSignal?: { readonly id: number; readonly open: boolean } | undefined;
 }
 
 interface DragState {
@@ -411,6 +413,36 @@ function resolveDefaultDrawerOpen(activeItem: ArchivalLightboxItem | null): bool
   return Boolean(activeItem && activeItem.kind === 'record_scan' && isWideViewport);
 }
 
+function useLightboxDrawerState(
+  activeItem: ArchivalLightboxItem | null,
+  drawerOpenSignal: { readonly id: number; readonly open: boolean } | undefined,
+  setLiveStatus: (status: string) => void
+): { readonly drawerOpen: boolean; readonly toggleDrawer: () => void } {
+  const [drawerOverride, setDrawerOverride] = useState<{ itemId: string; open: boolean } | null>(null);
+  const [appliedDrawerSignalId, setAppliedDrawerSignalId] = useState<number>(0);
+
+  if (drawerOpenSignal && drawerOpenSignal.id !== appliedDrawerSignalId && activeItem) {
+    setAppliedDrawerSignalId(drawerOpenSignal.id);
+    setDrawerOverride({ itemId: activeItem.id, open: drawerOpenSignal.open });
+  }
+
+  const drawerOpen =
+    activeItem && drawerOverride?.itemId === activeItem.id
+      ? drawerOverride.open
+      : resolveDefaultDrawerOpen(activeItem);
+
+  const toggleDrawer = useCallback(() => {
+    if (!activeItem) {
+      return;
+    }
+    const nextOpen = !drawerOpen;
+    setDrawerOverride({ itemId: activeItem.id, open: nextOpen });
+    setLiveStatus(nextOpen ? 'Archival details opened' : 'Archival details closed');
+  }, [activeItem, drawerOpen, setLiveStatus]);
+
+  return { drawerOpen, toggleDrawer };
+}
+
 /**
  * Canonical native top-layer `<dialog>` archival viewer implementing Quiet Folio + Smart Document Mode:
  * 1×–4× zoom, 2-finger pinch & double-tap smart zoom, pointer/keyboard pan, 3×3 loupe quadrant pad,
@@ -424,9 +456,11 @@ export const ArchivalLightbox: React.FC<ArchivalLightboxProps> = ({
   onChangeIndex,
   dialogAriaLabel,
   thumbnailsAriaLabel = 'Archival photo thumbnails',
+  renderHeaderExtra,
   renderStageOverlay,
   renderDrawerExtra,
   stageOverlayActive = false,
+  drawerOpenSignal,
 }) => {
   const headingId = useId();
   const archiveUi = useOptionalArchiveUi();
@@ -435,17 +469,13 @@ export const ArchivalLightbox: React.FC<ArchivalLightboxProps> = ({
   const closeButtonRef = useRef<HTMLButtonElement | null>(null);
   const stageRef = useRef<HTMLDivElement | null>(null);
 
-  const [drawerOverride, setDrawerOverride] = useState<{ itemId: string; open: boolean } | null>(null);
   const [quietMode, setQuietMode] = useState(false);
   const [liveStatus, setLiveStatus] = useState('');
 
   const activeItem = getActiveItem(items, activeIndex);
+  const { drawerOpen, toggleDrawer } = useLightboxDrawerState(activeItem, drawerOpenSignal, setLiveStatus);
   const isOpen = activeItem !== null;
   const isZoomable = activeItem ? activeItem.zoomable !== false : false;
-  const drawerOpen =
-    activeItem && drawerOverride?.itemId === activeItem.id
-      ? drawerOverride.open
-      : resolveDefaultDrawerOpen(activeItem);
 
   const transform = useLightboxTransform(activeItem?.id ?? null, stageRef);
 
@@ -477,15 +507,6 @@ export const ArchivalLightbox: React.FC<ArchivalLightboxProps> = ({
       setLiveStatus(`Showing item ${next + 1} of ${items.length}`);
     }
   }, [activeIndex, items.length, onChangeIndex]);
-
-  const toggleDrawer = useCallback(() => {
-    if (!activeItem) {
-      return;
-    }
-    const nextOpen = !drawerOpen;
-    setDrawerOverride({ itemId: activeItem.id, open: nextOpen });
-    setLiveStatus(nextOpen ? 'Archival details opened' : 'Archival details closed');
-  }, [activeItem, drawerOpen]);
 
   const toggleQuiet = useCallback(() => {
     const next = !quietMode;
@@ -614,6 +635,7 @@ export const ArchivalLightbox: React.FC<ArchivalLightboxProps> = ({
         isDefaultView={isDefaultTransform(transform)}
         drawerOpen={drawerOpen}
         quietMode={quietMode}
+        headerExtra={renderHeaderExtra ? renderHeaderExtra(activeItem) : undefined}
         closeButtonRef={closeButtonRef}
         onZoomOut={() => {
           applyZoomWithStatus(stepLightboxZoom(transform.zoom, 'out'));

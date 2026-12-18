@@ -111,7 +111,9 @@ export interface AnnotatedTextRegionProps {
   readonly children?: React.ReactNode | undefined;
   readonly className?: string | undefined;
   /** Render inline wrapper tag when wrapping plain text (defaults to `div`). */
-  readonly as?: 'div' | 'p' | undefined;
+  readonly as?: 'div' | 'p' | 'h3' | undefined;
+  /** Suppress the built-in "Comment on section" button when a parent renders it outside a clipped preview. */
+  readonly hideSectionButton?: boolean | undefined;
 }
 
 export const AnnotatedTextRegion: React.FC<AnnotatedTextRegionProps> = ({
@@ -121,6 +123,7 @@ export const AnnotatedTextRegion: React.FC<AnnotatedTextRegionProps> = ({
   children,
   className,
   as = 'div',
+  hideSectionButton = false,
 }) => {
   const discussion = useOptionalDiscussionMode();
   const isAvailable = discussion?.isAvailable ?? false;
@@ -154,55 +157,48 @@ export const AnnotatedTextRegion: React.FC<AnnotatedTextRegionProps> = ({
       spans: fieldSpans,
       activeThreadId: discussion.activeThreadId,
       hoveredThreadId: discussion.hoveredThreadId,
-      onSelectThread: discussion.selectThread,
+      onSelectThread: (threadId: string) => {
+        discussion.selectThread(threadId, { openMobileSheet: true });
+      },
       onHoverThread: discussion.setHoveredThreadId,
     };
   }, [discussion, field, fieldSpans, isDiscussionMode]);
+
+  const Tag = as;
 
   // Reading Mode (default) or static archive: render completely untouched content with zero extra chrome.
   if (!discussion || !isDiscussionMode) {
     if (children !== undefined) {
       return <>{children}</>;
     }
-    if (as === 'p') {
-      return <p className={className}>{text}</p>;
-    }
-    return <div className={className}>{text}</div>;
+    return <Tag className={className}>{text}</Tag>;
   }
+
+  const handleSelectMarkThread = (threadId: string): void => {
+    discussion.selectThread(threadId, { openMobileSheet: true });
+  };
 
   const renderedContent =
     children !== undefined ? (
       <AnnotatedFieldContext.Provider value={fieldContextValue}>{children}</AnnotatedFieldContext.Provider>
-    ) : as === 'p' ? (
-      <p className={className} data-discussion-block="true">
-        {renderHighlightedTextNodes({
-          text,
-          spans: fieldSpans,
-          keyPrefix: field,
-          activeThreadId: discussion.activeThreadId,
-          hoveredThreadId: discussion.hoveredThreadId,
-          onSelectThread: discussion.selectThread,
-          onHoverThread: discussion.setHoveredThreadId,
-        })}
-      </p>
     ) : (
-      <div className={className} data-discussion-block="true">
+      <Tag className={className} data-discussion-block="true">
         {renderHighlightedTextNodes({
           text,
           spans: fieldSpans,
           keyPrefix: field,
           activeThreadId: discussion.activeThreadId,
           hoveredThreadId: discussion.hoveredThreadId,
-          onSelectThread: discussion.selectThread,
+          onSelectThread: handleSelectMarkThread,
           onHoverThread: discussion.setHoveredThreadId,
         })}
-      </div>
+      </Tag>
     );
 
   return (
     <div className={cx(styles, 'annotated-region')} data-discussion-field={field}>
       {renderedContent}
-      {discussion.permissions.canContribute && (
+      {!hideSectionButton && discussion.permissions.canContribute && (
         <div className={cx(styles, 'annotated-region-toolbar')} data-discussion-ignore="true">
           <button
             type="button"

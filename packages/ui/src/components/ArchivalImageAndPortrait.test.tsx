@@ -189,6 +189,14 @@ describe('ArchivalImage', () => {
     expect(onLoad).toHaveBeenCalledTimes(1);
   });
 
+  it('suppresses the loading placeholder glyph when hideLoadingGlyph is set', () => {
+    const { container } = mount(
+      <ArchivalImage src="/media/lightbox-slide.jpg" alt="Lightbox slide" hideLoadingGlyph />
+    );
+    const frame = container.querySelector<HTMLElement>('[data-image-status="loading"]');
+    expect(frame?.className).toContain('is-seamless-load');
+  });
+
   it('immediately marks already-cached images (complete && naturalWidth > 0) as loaded', () => {
     const origComplete = Object.getOwnPropertyDescriptor(HTMLImageElement.prototype, 'complete');
     const origNaturalWidth = Object.getOwnPropertyDescriptor(HTMLImageElement.prototype, 'naturalWidth');

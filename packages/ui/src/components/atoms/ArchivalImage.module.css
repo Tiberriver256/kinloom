@@ -61,6 +61,16 @@
   border-radius: var(--radius-sm);
 }
 
+.archival-image-frame.is-seamless-load[data-image-status="loading"] {
+  background: transparent;
+  min-width: 0;
+  min-height: 0;
+}
+
+.archival-image-frame.is-seamless-load[data-image-status="loading"]::after {
+  display: none;
+}
+
 .archival-image-loading-underlay {
   position: absolute;
   inset: 0;
