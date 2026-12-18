@@ -6,6 +6,17 @@ import type { VerifyDuplicateMediaHash, VerifyMediaResult, VerifyMissingMediaFil
 
 export { findDuplicateNormalizedMediaFiles };
 
+interface MediaSizeBucketEntry {
+  id: string;
+  fileUrl: string;
+  expectedPath: string;
+}
+
+interface MediaSizeBucket {
+  distinctFiles: Set<string>;
+  entries: MediaSizeBucketEntry[];
+}
+
 export function verifyMediaFilesOnDisk(repoDir: string, mediaItems: readonly MediaItem[]): VerifyMediaResult {
   const archiveMediaRoot = path.join(repoDir, 'archive-media');
   const archiveMediaStat = fs.statSync(archiveMediaRoot, { throwIfNoEntry: false });
@@ -17,8 +28,7 @@ export function verifyMediaFilesOnDisk(repoDir: string, mediaItems: readonly Med
   const rootPrefix = `${path.resolve(mediaRoot)}${path.sep}`;
 
   const missingFiles: VerifyMissingMediaFile[] = [];
-  const sha256Cache = new Map<string, string>();
-  const bySha256 = new Map<string, { byteSize: number; files: Set<string>; mediaIds: Set<string> }>();
+  const bySize = new Map<number, MediaSizeBucket>();
   let checkedCount = 0;
 
   for (let i = 0; i < mediaItems.length; i += 1) {
@@ -99,28 +109,50 @@ export function verifyMediaFilesOnDisk(repoDir: string, mediaItems: readonly Med
       continue;
     }
 
-    const sha256 = hashFileSha256(expectedPath, sha256Cache);
-    let hashGroup = bySha256.get(sha256);
-    if (!hashGroup) {
-      hashGroup = { byteSize: stat.size, files: new Set(), mediaIds: new Set() };
-      bySha256.set(sha256, hashGroup);
+    let bucket = bySize.get(stat.size);
+    if (!bucket) {
+      bucket = { distinctFiles: new Set(), entries: [] };
+      bySize.set(stat.size, bucket);
     }
-    hashGroup.files.add(fileUrl);
-    hashGroup.mediaIds.add(item.id);
+    bucket.distinctFiles.add(fileUrl);
+    bucket.entries.push({ id: item.id, fileUrl, expectedPath });
   }
 
   const duplicateHashes: VerifyDuplicateMediaHash[] = [];
-  for (const [sha256, group] of bySha256) {
-    if (group.files.size > 1) {
-      duplicateHashes.push({
-        sha256,
-        byteSize: group.byteSize,
-        files: [...group.files].toSorted(fastLocaleCompare),
-        mediaIds: [...group.mediaIds].toSorted(fastLocaleCompare),
-      });
+  let sha256Cache: Map<string, string> | undefined;
+  let bySha256: Map<string, { byteSize: number; files: Set<string>; mediaIds: Set<string> }> | undefined;
+
+  for (const [byteSize, bucket] of bySize) {
+    if (bucket.distinctFiles.size <= 1) {
+      continue;
+    }
+    sha256Cache ??= new Map();
+    bySha256 ??= new Map();
+    for (const entry of bucket.entries) {
+      const sha256 = hashFileSha256(entry.expectedPath, sha256Cache);
+      let hashGroup = bySha256.get(sha256);
+      if (!hashGroup) {
+        hashGroup = { byteSize, files: new Set(), mediaIds: new Set() };
+        bySha256.set(sha256, hashGroup);
+      }
+      hashGroup.files.add(entry.fileUrl);
+      hashGroup.mediaIds.add(entry.id);
     }
   }
-  duplicateHashes.sort((a, b) => fastLocaleCompare(a.sha256, b.sha256));
+
+  if (bySha256) {
+    for (const [sha256, group] of bySha256) {
+      if (group.files.size > 1) {
+        duplicateHashes.push({
+          sha256,
+          byteSize: group.byteSize,
+          files: [...group.files].toSorted(fastLocaleCompare),
+          mediaIds: [...group.mediaIds].toSorted(fastLocaleCompare),
+        });
+      }
+    }
+    duplicateHashes.sort((a, b) => fastLocaleCompare(a.sha256, b.sha256));
+  }
 
   const duplicateFiles = findDuplicateNormalizedMediaFiles(mediaItems);
   return {
