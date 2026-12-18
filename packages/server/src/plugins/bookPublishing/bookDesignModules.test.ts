@@ -20,8 +20,6 @@ import {
   isRenderableImageUri,
   pluralize,
   renderMarkdownBlocksWithProofs,
-  renderMarkdownParagraphsHtml,
-  splitPlateTitleAndContext,
   stripMarkdownLinksAndImages,
   stripMarkdownToPlain,
   toRomanLower,
@@ -31,7 +29,6 @@ import {
 import {
   renderAhnentafelPedigreeChartSvg,
   renderBookMigrationAtlasSvg,
-  renderBookPedigreeSpreadSvgs,
   renderBookTimelineSvg,
 } from './bookPlates.js';
 import { buildBookInteriorCss, renderBookCoverHtml } from './bookStyles.js';
@@ -546,14 +543,17 @@ describe('bookFormatting archival typography and citation utilities', () => {
     );
     expect(stripMarkdownToPlain('# Title\n\n**Bold** text')).toBe('Title\n\nBold text');
 
-    const blocks = renderMarkdownParagraphsHtml('## Heading\n\nFirst **bold** *italic* line.\nSecond line.', {
-      dropCapFirst: true,
-      citeSuperscript: '1, 2',
-    });
+    const blocks = renderMarkdownBlocksWithProofs(
+      '## Heading\n\nFirst **bold** *italic* line.\nSecond line.',
+      {
+        dropCapFirst: true,
+        citeSuperscript: '1, 2',
+      }
+    ).map((b) => b.html);
     expect(blocks[0]).toContain('<h4 class="bio-subhead">Heading</h4>');
     expect(blocks[1]).toContain('bio-para-opening');
     expect(blocks[1]).toContain('<sup class="cite-ref">1, 2</sup>');
-    expect(renderMarkdownParagraphsHtml('')).toEqual([]);
+    expect(renderMarkdownBlocksWithProofs('')).toEqual([]);
   });
 
   it('formats Evidence Explained citations, filters placeholders, and classifies badges/URIs', () => {
@@ -585,44 +585,11 @@ describe('bookFormatting archival typography and citation utilities', () => {
     expect(formatConfidenceBadge('low').tier).toBe('possible');
     expect(isRenderableImageUri('data:image/png;base64,abc')).toBe(true);
     expect(isRenderableImageUri('')).toBe(false);
-
-    // splitPlateTitleAndContext across short, colon/semicolon/dash/period/comma, paren-guard, and word/hard fallbacks
-    expect(splitPlateTitleAndContext(undefined)).toEqual({ title: '', context: '' });
-    expect(splitPlateTitleAndContext('Short Archival Plate')).toEqual({
-      title: 'Short Archival Plate',
-      context: '',
-    });
-    expect(
-      splitPlateTitleAndContext(
-        'Riverbend Homestead (note: inside paren) — south elevation taken from orchard slope across the valley in autumn 1894'
-      ).title
-    ).toBe('Riverbend Homestead (note: inside paren)');
-    expect(
-      splitPlateTitleAndContext(
-        'Riverbend Homestead Photograph; taken from the south meadow facing the timber barn and orchard in autumn 1894'
-      ).title
-    ).toBe('Riverbend Homestead Photograph');
-    expect(
-      splitPlateTitleAndContext(
-        'A. Short. Riverbend Homestead Photograph taken in 1894. Extended description of the timber barn and orchard across Kent County.'
-      ).title
-    ).toContain('Riverbend Homestead Photograph');
-    expect(
-      splitPlateTitleAndContext(
-        'Riverbend Homestead Photograph, Kent County (note, inside paren), taken from the south meadow facing the barn in 1894'
-      ).context
-    ).toContain('1894');
-    expect(
-      splitPlateTitleAndContext(
-        'Riverbend Homestead Photograph taken from the south meadow facing the timber barn and orchard during autumn harvest 1894'
-      ).context.length
-    ).toBeGreaterThan(10);
-    expect(splitPlateTitleAndContext('A'.repeat(110), 40).title.length).toBe(40);
   });
 });
 
 describe('bookPlates, bookStyles, compiler, and pdfEngine end-to-end archival coverage', () => {
-  it('renders synoptic timeline, 2-page BFS pedigree spread, and dual-viewport migration atlas SVGs', () => {
+  it('renders synoptic timeline and dual-viewport migration atlas SVGs', () => {
     const archive = makeRichArchive();
     const config = makeSiteConfig();
 
@@ -630,11 +597,6 @@ describe('bookPlates, bookStyles, compiler, and pdfEngine end-to-end archival co
     expect(tl).toContain('book-timeline-svg');
     expect(tl).toContain('Abraham Lincoln (1688)');
     expect(renderBookTimelineSvg([])).toBe('');
-
-    const pedigree = renderBookPedigreeSpreadSvgs(archive, archive.people);
-    expect(pedigree.generationCount).toBeGreaterThanOrEqual(2);
-    expect(pedigree.leftSvg).toContain('GEN. I');
-    expect(pedigree.rightSvg).toContain('book-pedigree-svg');
 
     const atlas = renderBookMigrationAtlasSvg(archive, archive.people, config);
     expect(atlas.stopCount).toBeGreaterThanOrEqual(6);
@@ -998,17 +960,6 @@ describe('bookPlates, bookStyles, compiler, and pdfEngine end-to-end archival co
       { id: 'n2', full_name: 'Bob', given_name: 'Bob', surname: '', sex: 'M', living: false, alt_names: [] },
     ] as unknown as Person[];
     expect(renderBookTimelineSvg(narrowPeople)).toContain('1850');
-    const cyclicPed = renderBookPedigreeSpreadSvgs(
-      {
-        ...makeRichArchive(),
-        kinship: [
-          { from: 'n1', to: 'n2', relation: 'parent' },
-          { from: 'n2', to: 'n1', relation: 'parent' },
-        ],
-      },
-      narrowPeople
-    );
-    expect(cyclicPed.generationCount).toBeGreaterThanOrEqual(1);
     const emptyAtlas = renderBookMigrationAtlasSvg(
       { ...makeRichArchive(), places: [], events: [] },
       [],
@@ -1024,7 +975,7 @@ describe('bookPlates, bookStyles, compiler, and pdfEngine end-to-end archival co
     expect(isRenderableImageUri('not-an-image')).toBe(false);
     expect(compressPageRanges([1, 2, 3])).toBe('1–3');
     expect(formatUniquePlateMeta('No date or prov', null, null)).toBe('');
-    expect(renderMarkdownParagraphsHtml('   \n\n   ')).toEqual([]);
+    expect(renderMarkdownBlocksWithProofs('   \n\n   ')).toEqual([]);
     const twoWordCover = renderBookCoverHtml({
       title: 'Supercalifragilistic Archive',
       subtitle: 'Two-word long title',
@@ -1105,9 +1056,9 @@ describe('bookPlates, bookStyles, compiler, and pdfEngine end-to-end archival co
     expect(formatArchivalDate(null)).toBe('');
     expect(cleanArchivalProvenance(null)).toBe('');
     expect(isRenderableImageUri(null)).toBe(false);
-    expect(renderMarkdownParagraphsHtml('## Heading Only', { citeSuperscript: '1' })).toEqual([
-      '<h4 class="bio-subhead">Heading Only</h4>',
-    ]);
+    expect(
+      renderMarkdownBlocksWithProofs('## Heading Only', { citeSuperscript: '1' }).map((b) => b.html)
+    ).toEqual(['<h4 class="bio-subhead">Heading Only</h4>']);
     expect(
       renderBookCoverHtml({
         title: 'OneWordSuperLongTitleOverTwentyFourChars',
@@ -1366,22 +1317,6 @@ describe('bookPlates, bookStyles, compiler, and pdfEngine end-to-end archival co
       expect(atlas.stopCount).toBeGreaterThanOrEqual(24);
     }
 
-    // Exercise shortInitials (empty, single-word) and splitMedallionName (single long word, over-long 2-line wrap)
-    const edgePedPeople: Person[] = [
-      { ...rich.people[0]!, id: 'ep_1', full_name: '   ', given_name: '', surname: '' },
-      { ...rich.people[0]!, id: 'ep_2', full_name: 'BartholomewMontgomeryRiverbend' },
-      {
-        ...rich.people[0]!,
-        id: 'ep_3',
-        full_name: 'AlexandrineBartholomewa MontgomeryRiverbendTownship',
-      },
-    ];
-    const edgeSpread = renderBookPedigreeSpreadSvgs(
-      { ...rich, people: edgePedPeople, kinship: [] },
-      edgePedPeople
-    );
-    expect(edgeSpread.leftSvg).toContain('<svg');
-
     // Exercise deterministic PDF renderer index dotted-leader path and long chapter-opener overflow lines
     const detPdf = createDeterministicPdfRenderer();
     const compiledForPdf = compileArchivalBook({
@@ -1511,85 +1446,6 @@ describe('bookPlates, bookStyles, compiler, and pdfEngine end-to-end archival co
     });
     expect(compiled.interiorHtml).not.toContain('canary.invalid');
     expect(compiled.coverHtml).not.toContain('canary.invalid');
-  });
-
-  it('splits plate titles and contexts across clause separators, balanced parens, space fallbacks, and hard slices', () => {
-    // Undefined / short captions return empty context
-    expect(splitPlateTitleAndContext(undefined)).toEqual({ title: '', context: '' });
-    expect(splitPlateTitleAndContext('Short Archival Plate', 92)).toEqual({
-      title: 'Short Archival Plate',
-      context: '',
-    });
-
-    // Colon separator (skips unbalanced parens before splitting on balanced colon)
-    const colonSplit = splitPlateTitleAndContext(
-      '1880 Census Record (District 4: Note): Household of Sidney Alder in Kent County, Michigan',
-      50
-    );
-    expect(colonSplit.title).toContain('1880 Census Record');
-    expect(colonSplit.context).toContain('Household of Sidney Alder');
-
-    // Em-dash and en-dash separators
-    const emDashSplit = splitPlateTitleAndContext(
-      'Township Plat Map of Kent County — Surveyed for the County Land Office in Autumn 1876',
-      45
-    );
-    expect(emDashSplit.title).toBe('Township Plat Map of Kent County');
-    expect(emDashSplit.context).toContain('Surveyed for the County Land Office');
-
-    const enDashSplit = splitPlateTitleAndContext(
-      'County Probate Ledger Folio Fourteen – Recorded Estate Inventory of Sidney Alder',
-      45
-    );
-    expect(enDashSplit.title).toBe('County Probate Ledger Folio Fourteen');
-    expect(enDashSplit.context).toContain('Recorded Estate Inventory');
-
-    // Semicolon separator
-    const semiSplit = splitPlateTitleAndContext(
-      'Federal Agricultural Schedule of 1870; enumerating forty improved acres in Kent County',
-      45
-    );
-    expect(semiSplit.title).toBe('Federal Agricultural Schedule of 1870');
-    expect(semiSplit.context).toContain('enumerating forty improved acres');
-
-    // Sentence separator (skips match < minTitleChars, skips unbalanced parens, breaks at > maxTitleChars)
-    const sentenceSplit = splitPlateTitleAndContext(
-      'Short. Parish Marriage Register of Sidney Alder. Additional provenance notes recorded in the county archive.',
-      55
-    );
-    expect(sentenceSplit.title).toContain('Parish Marriage Register of Sidney Alder');
-    expect(sentenceSplit.context).toContain('Additional provenance notes');
-
-    // Sentence separator with unbalanced parens skipped -> falls through to comma split
-    const parenSentenceToComma = splitPlateTitleAndContext(
-      'County Register (Entry One. Unclosed Clause), Recorded in Kent County, Michigan, United States of America',
-      60
-    );
-    expect(parenSentenceToComma.context.length).toBeGreaterThan(0);
-
-    // Comma separator (skips unbalanced parens, finds valid comma)
-    const commaSplit = splitPlateTitleAndContext(
-      'Homestead Patent Deed of Sidney Alder, Kent County Township Eight Range Eleven West Michigan',
-      48
-    );
-    expect(commaSplit.title).toBe('Homestead Patent Deed of Sidney Alder');
-    expect(commaSplit.context).toContain('Kent County Township Eight');
-
-    // Space fallback with trailing punctuation stripped
-    const spaceFallback = splitPlateTitleAndContext(
-      'ArchivalSurveyMapOfTownshipEightRangeElevenWest- AdditionalSurveyNotesWithoutClausePunctuation',
-      49
-    );
-    expect(spaceFallback.title).toBe('ArchivalSurveyMapOfTownshipEightRangeElevenWest');
-    expect(spaceFallback.context).toContain('AdditionalSurveyNotesWithoutClausePunctuation');
-
-    // Hard slice fallback when there are no spaces before maxTitleChars
-    const hardSlice = splitPlateTitleAndContext(
-      'UnbrokenArchivalIdentifierTokenWithoutAnySpacesOrPunctuationAtAll1234567890',
-      30
-    );
-    expect(hardSlice.title.length).toBe(30);
-    expect(hardSlice.context.length).toBeGreaterThan(0);
   });
 
   it('formats inline proof captions across empty, sentence, semicolon, short-ceiling, comma, space, and hard-cut paths', () => {
