@@ -10,6 +10,7 @@ import {
   type ListRecipesResult,
   matchesRecipeSearchQuery,
   type RecipeActorIdentity,
+  type RecipeListFacets,
   type RecipesRepository,
   type SoftDeleteRecipeCommentRepoInput,
   type SoftDeleteRecipePhotoResult,
@@ -177,24 +178,38 @@ export class InMemoryRecipesRepository implements RecipesRepository {
     return this.getRecipeBySlug(slugOrId);
   }
 
-  async listRecipes(query: ListRecipesQuery = {}): Promise<ListRecipesResult> {
-    const livingIds = query.exclude_living_person_ids;
-    const activeAll = [...this.recipes.values()]
-      .filter((r) => r.deleted_at === null)
-      .map((r) => (livingIds ? redactLivingRecipeAttribution(r, livingIds) : r));
-
+  async getCatalogFacets(): Promise<RecipeListFacets> {
     const courseSet = new Set<RecipeCourse>();
     const tagSet = new Set<string>();
-    for (const recipe of activeAll) {
+    for (const recipe of this.recipes.values()) {
+      if (recipe.deleted_at !== null) {
+        continue;
+      }
       courseSet.add(recipe.course);
       for (const tag of recipe.tags) {
         tagSet.add(tag);
       }
     }
-    const facets = {
+    return {
       courses: [...courseSet].sort((a, b) => a.localeCompare(b)),
       tags: [...tagSet].sort((a, b) => a.localeCompare(b)),
     };
+  }
+
+  async listRecipes(query: ListRecipesQuery = {}): Promise<ListRecipesResult> {
+    const livingIds = query.exclude_living_person_ids;
+    const includeFacets = query.include_facets !== false;
+    const facets: RecipeListFacets = includeFacets
+      ? await this.getCatalogFacets()
+      : { courses: [], tags: [] };
+
+    if (query.attributed_person_id !== undefined && livingIds?.has(query.attributed_person_id)) {
+      return { items: [], total: 0, facets };
+    }
+
+    const activeAll = [...this.recipes.values()]
+      .filter((r) => r.deleted_at === null)
+      .map((r) => (livingIds ? redactLivingRecipeAttribution(r, livingIds) : r));
 
     const favoritesIds = query.favorites_for_actor_key
       ? await this.getStarredRecipeIds(query.favorites_for_actor_key)

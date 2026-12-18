@@ -1,13 +1,17 @@
 import { DatabaseSync } from 'node:sqlite';
 import {
   asRevisionId,
+  type EntityLookupKey,
+  type EntityReadStore,
+  entityLookupCompositeKey,
   type PluginDatabasePort,
   type PluginSqlRunResult,
   type PluginSqlStatement,
   type PluginSqlValue,
   PrivacyViolationError,
+  type StoredEntityRecord,
 } from '@kinloom/core';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { createInMemoryServerPorts } from '../../adapters/inMemory.js';
 import {
   assertScopedPluginSql,
@@ -15,6 +19,7 @@ import {
   validatePluginMigrations,
 } from '../../http/pluginMigrations.js';
 import { createKinloomServer } from '../../http/router.js';
+import { getSessionCookieName, signSessionToken } from '../../http/session.js';
 import {
   CONTRACT_SESSION_SECRET,
   CONTRACT_TEST_ORIGIN,
@@ -34,12 +39,14 @@ import {
   RECIPES_DATABASE_NAMESPACE,
   RECIPES_PLUGIN_ID,
   type RecipeCommentRecord,
+  type RecipeCourse,
   redactLivingRecipeAttribution,
   slugifyRecipeTitle,
   toPublicRecipeComment,
   UpdateRecipeCommentSchema,
   UpdateRecipePhotoInputSchema,
 } from './schemas.js';
+import { createRecipesServerPlugin, resolveDeceasedAncestorRefs } from './serverPlugin.js';
 import { SqlRecipesRepository } from './sqlRecipesRepository.js';
 
 function createNodeSqlitePluginDb(namespace: string): {
@@ -358,5 +365,460 @@ describe('Recipes plugin migrations, schemas, privacy guard, and default-off inv
     });
     const res = await server.fetch(new Request(`${CONTRACT_TEST_ORIGIN}/api/plugins/recipes`));
     expect(res.status).toBe(404);
+  });
+
+  it('batches ancestor lookups via getEntitiesBatch when available and falls back to parallel getEntity otherwise', async () => {
+    const makePersonRecord = (
+      id: string,
+      slug: string,
+      fullName: string,
+      overrides?: { is_living?: boolean; deleted_at?: string | null }
+    ): StoredEntityRecord => ({
+      entity_type: 'person',
+      entity_id: id,
+      slug,
+      data: {
+        id,
+        slug,
+        full_name: fullName,
+        ...(overrides?.is_living !== undefined ? { is_living: overrides.is_living } : {}),
+      },
+      current_revision_id: asRevisionId(1),
+      has_primary_source: true,
+      deleted_at: overrides?.deleted_at ?? null,
+      updated_at: '2026-11-27T10:00:00.000Z',
+    });
+
+    const records = new Map<string, StoredEntityRecord>([
+      ['per_1', makePersonRecord('per_1', 'sidney-jones', 'Sidney Jones', { is_living: false })],
+      ['per_2', makePersonRecord('per_2', 'zhang-wei', 'Zhang Wei', { is_living: false })],
+      [
+        'per_flag_living',
+        makePersonRecord('per_flag_living', 'alex-garcia', 'Alex Garcia', { is_living: true }),
+      ],
+      [
+        'per_redacted_name',
+        makePersonRecord('per_redacted_name', 'living-person', 'Living', { is_living: false }),
+      ],
+      [
+        'per_deleted',
+        makePersonRecord('per_deleted', 'deleted-person', 'Deleted Ancestor', {
+          deleted_at: '2026-11-27T12:00:00.000Z',
+        }),
+      ],
+    ]);
+
+    const getEntitySpy = vi.fn(
+      async (_entityType: string, entityId: string) => records.get(entityId) ?? null
+    );
+    const getEntitiesBatchSpy = vi.fn(async (keys: readonly EntityLookupKey[]) => {
+      const out = new Map<string, StoredEntityRecord | null>();
+      for (const key of keys) {
+        out.set(entityLookupCompositeKey(key.entityType, key.entityId), records.get(key.entityId) ?? null);
+      }
+      return out;
+    });
+
+    const batchStore: Pick<EntityReadStore, 'getEntity' | 'getEntitiesBatch'> = {
+      getEntity: getEntitySpy,
+      getEntitiesBatch: getEntitiesBatchSpy,
+    };
+
+    const resolvedBatch = await resolveDeceasedAncestorRefs(
+      [
+        'per_1',
+        'per_2',
+        'per_1',
+        'per_living_set',
+        'per_flag_living',
+        'per_redacted_name',
+        'per_deleted',
+        'per_missing',
+      ],
+      batchStore,
+      new Set(['per_living_set'])
+    );
+
+    expect(getEntitiesBatchSpy).toHaveBeenCalledTimes(1);
+    expect(getEntitySpy).toHaveBeenCalledTimes(0);
+    // Living ID in livingPersonIds must never be requested from the store
+    const requestedIds = getEntitiesBatchSpy.mock.calls[0]?.[0].map((k) => k.entityId) ?? [];
+    expect(requestedIds).not.toContain('per_living_set');
+    expect(requestedIds).toEqual([
+      'per_1',
+      'per_2',
+      'per_flag_living',
+      'per_redacted_name',
+      'per_deleted',
+      'per_missing',
+    ]);
+    expect([...resolvedBatch.keys()]).toEqual(['per_1', 'per_2']);
+    expect(resolvedBatch.get('per_1')).toEqual({
+      id: 'per_1',
+      slug: 'sidney-jones',
+      full_name: 'Sidney Jones',
+    });
+    expect(resolvedBatch.get('per_2')).toEqual({ id: 'per_2', slug: 'zhang-wei', full_name: 'Zhang Wei' });
+
+    // Empty or all-living inputs skip store calls completely
+    getEntitiesBatchSpy.mockClear();
+    const emptyResolved = await resolveDeceasedAncestorRefs(
+      ['per_living_set'],
+      batchStore,
+      new Set(['per_living_set'])
+    );
+    expect(emptyResolved.size).toBe(0);
+    expect(getEntitiesBatchSpy).toHaveBeenCalledTimes(0);
+
+    // Fallback when getEntitiesBatch is omitted calls getEntity in parallel
+    let inFlight = 0;
+    let maxConcurrency = 0;
+    const fallbackGetEntity = vi.fn(async (_entityType: string, entityId: string) => {
+      inFlight += 1;
+      maxConcurrency = Math.max(maxConcurrency, inFlight);
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      inFlight -= 1;
+      return records.get(entityId) ?? null;
+    });
+    const fallbackStore: Pick<EntityReadStore, 'getEntity' | 'getEntitiesBatch'> = {
+      getEntity: fallbackGetEntity,
+    };
+    const resolvedFallback = await resolveDeceasedAncestorRefs(
+      ['per_1', 'per_2', 'per_living_set'],
+      fallbackStore,
+      new Set(['per_living_set'])
+    );
+    expect(fallbackGetEntity).toHaveBeenCalledTimes(2);
+    expect(maxConcurrency).toBe(2);
+    expect([...resolvedFallback.keys()]).toEqual(['per_1', 'per_2']);
+  });
+
+  it('executes at most 3 sequential DB waves on a 200-recipe catalog and skips unnecessary queries for by-person, anonymous favorites, and ?q= search', async () => {
+    const siteConfig = createSyntheticSiteConfig();
+    const basePorts = createInMemoryServerPorts(siteConfig, {
+      initialIso: '2026-11-27T12:00:00.000Z',
+    });
+
+    // Seed 100 unique deceased ancestors and 1 living person
+    const deceasedOperations = Array.from({ length: 100 }, (_, idx) => {
+      const id = `per_dec_${String(idx).padStart(3, '0')}`;
+      const slug = `ancestor-${String(idx).padStart(3, '0')}`;
+      const person = createSyntheticHistoricalPerson({
+        id,
+        slug,
+        full_name: `Sidney Ancestor ${idx}`,
+      });
+      return {
+        action: 'create' as const,
+        entity_type: 'person' as const,
+        entity_id: person.id,
+        slug: person.slug,
+        expected_parent_revision_id: null,
+        before_json: null,
+        after_json: person,
+        summary: `Seed deceased ancestor ${idx}`,
+        has_primary_source: true,
+      };
+    });
+    const livingPerson = createSyntheticLivingPerson({
+      id: 'per_living_bench',
+      slug: 'alex-living-bench',
+      full_name: 'Alex Garcia',
+    });
+    await basePorts.repository.commitAtomicMutations({
+      batch_id: null,
+      author: { author_id: 'system:seed', author_name: 'Seed', author_type: 'system_seed' },
+      nowIso: basePorts.clock.nowIso(),
+      operations: [
+        ...deceasedOperations,
+        {
+          action: 'create',
+          entity_type: 'person',
+          entity_id: livingPerson.id,
+          slug: livingPerson.slug,
+          expected_parent_revision_id: null,
+          before_json: null,
+          after_json: livingPerson,
+          summary: 'Seed living relative',
+          has_primary_source: true,
+        },
+      ],
+    });
+    await basePorts.repository.upsertUser({
+      email: 'steward@example.org',
+      display_name: 'Archive Steward',
+      role: 'editor',
+      added_by: 'bootstrap',
+      added_at: basePorts.clock.nowIso(),
+      last_login_at: null,
+    });
+
+    const { port: rawSqlPort, close } = createNodeSqlitePluginDb(RECIPES_DATABASE_NAMESPACE);
+    try {
+      const seedRepo = new SqlRecipesRepository(rawSqlPort);
+      const courses: readonly RecipeCourse[] = ['breakfast', 'soup_salad', 'main', 'bread', 'dessert'];
+      const actor = { id: 'steward@example.org', name: 'Archive Steward' };
+      const viewerActorKey = await deriveRecipeActorKey({
+        kind: 'user',
+        email: 'steward@example.org',
+        display_name: 'Archive Steward',
+        role: 'editor',
+      });
+      expect(viewerActorKey).not.toBeNull();
+
+      // Seed 200 active recipes.
+      // Newest 100 recipes (idx 100..199) each attribute to a distinct deceased ancestor per_dec_000..099.
+      // Older 100 recipes (idx 0..99) include living attribution on idx 0 and various tags/courses.
+      for (let idx = 0; idx < 200; idx += 1) {
+        const id = `rec_${String(idx).padStart(3, '0')}`;
+        const attributedPersonId =
+          idx >= 100
+            ? `per_dec_${String(idx - 100).padStart(3, '0')}`
+            : idx === 0
+              ? livingPerson.id
+              : `per_dec_${String(idx % 50).padStart(3, '0')}`;
+        const createdAt = new Date(Date.UTC(2026, 0, 1, 0, idx, 0)).toISOString();
+        await seedRepo.createRecipe({
+          id,
+          data: CreateRecipeInputSchema.parse({
+            title: idx >= 80 ? `Heritage Harvest Dish ${idx}` : `Archive Dish ${idx}`,
+            summary: `Family recipe summary ${idx}`,
+            ingredients: [{ id: `ing-${idx}`, quantity: '2', unit: 'cups', item: 'flour' }],
+            steps: [{ id: `step-${idx}`, instruction: 'Bake until golden.' }],
+            course: courses[idx % courses.length],
+            tags: idx % 3 === 0 ? ['autumn', 'family'] : idx % 3 === 1 ? ['holiday'] : [],
+            source_era: idx % 2 === 0 ? '1940s' : '1950s',
+            attributed_person_id: attributedPersonId,
+          }),
+          actor,
+          nowIso: createdAt,
+        });
+        if (idx % 4 === 0 && viewerActorKey) {
+          await seedRepo.starRecipe(id, viewerActorKey, createdAt);
+        }
+      }
+
+      // Instrumentation counters reset before each request
+      let activeInFlight = 0;
+      let sequentialWaves = 0;
+      let getEntitiesBatchCalls = 0;
+      let getEntityCalls = 0;
+      const executedSql: Array<{ readonly sql: string; readonly paramCount: number }> = [];
+
+      const resetMetrics = (): void => {
+        activeInFlight = 0;
+        sequentialWaves = 0;
+        getEntitiesBatchCalls = 0;
+        getEntityCalls = 0;
+        executedSql.length = 0;
+      };
+
+      const trackWave = async <T>(fn: () => Promise<T>): Promise<T> => {
+        if (activeInFlight === 0) {
+          sequentialWaves += 1;
+        }
+        activeInFlight += 1;
+        try {
+          await new Promise((resolve) => setTimeout(resolve, 2));
+          return await fn();
+        } finally {
+          activeInFlight -= 1;
+        }
+      };
+
+      const instrumentedDb: PluginDatabasePort = {
+        adapterKind: rawSqlPort.adapterKind,
+        namespace: rawSqlPort.namespace,
+        query(sql, params, parseRow) {
+          executedSql.push({ sql, paramCount: params.length });
+          return trackWave(() => rawSqlPort.query(sql, params, parseRow));
+        },
+        first(sql, params, parseRow) {
+          executedSql.push({ sql, paramCount: params.length });
+          return trackWave(() => rawSqlPort.first(sql, params, parseRow));
+        },
+        run(sql, params = []) {
+          executedSql.push({ sql, paramCount: params.length });
+          return trackWave(() => rawSqlPort.run(sql, params));
+        },
+        batch(statements) {
+          for (const stmt of statements) {
+            executedSql.push({ sql: stmt.sql, paramCount: stmt.params?.length ?? 0 });
+          }
+          return trackWave(() => rawSqlPort.batch(statements));
+        },
+      };
+
+      const baseRepo = basePorts.repository;
+      const instrumentedRepo = new Proxy(baseRepo, {
+        get(target, prop, receiver) {
+          if (prop === 'getLivingPersonIds') {
+            return () => trackWave(() => target.getLivingPersonIds());
+          }
+          if (prop === 'getEntity') {
+            return (entityType: Parameters<EntityReadStore['getEntity']>[0], entityId: string) => {
+              getEntityCalls += 1;
+              return trackWave(() => target.getEntity(entityType, entityId));
+            };
+          }
+          if (prop === 'getEntitiesBatch') {
+            return (keys: readonly EntityLookupKey[]) => {
+              getEntitiesBatchCalls += 1;
+              return trackWave(() => {
+                if (!target.getEntitiesBatch) {
+                  throw new Error('Expected in-memory repository to support getEntitiesBatch');
+                }
+                return target.getEntitiesBatch(keys);
+              });
+            };
+          }
+          const value = Reflect.get(target, prop, receiver);
+          return typeof value === 'function' ? value.bind(target) : value;
+        },
+      });
+
+      const recipesPlugin = createRecipesServerPlugin({
+        repository: new SqlRecipesRepository(instrumentedDb),
+        readMinRole: 'public',
+      });
+      const server = createKinloomServer({
+        siteConfig,
+        ports: {
+          ...basePorts,
+          repository: instrumentedRepo,
+          plugins: [recipesPlugin],
+        },
+        sessionSecret: CONTRACT_SESSION_SECRET,
+      });
+
+      const sessionToken = await signSessionToken({
+        secret: CONTRACT_SESSION_SECRET,
+        clock: basePorts.clock,
+        ttlSeconds: 3600,
+        payload: {
+          kind: 'user',
+          email: 'steward@example.org',
+          display_name: 'Archive Steward',
+          role: 'editor',
+        },
+      });
+      const authHeaders = {
+        cookie: `${getSessionCookieName(CONTRACT_TEST_ORIGIN.startsWith('https://'))}=${sessionToken}`,
+      };
+
+      // 1. Signed-in GET /api/plugins/recipes?limit=40 -> <= 3 waves, 1 getEntitiesBatch, 0 getEntity
+      resetMetrics();
+      const res40 = await server.fetch(
+        new Request(`${CONTRACT_TEST_ORIGIN}/api/plugins/recipes?limit=40`, { headers: authHeaders })
+      );
+      expect(res40.status).toBe(200);
+      const body40 = (await res40.json()) as {
+        recipes: Array<{ id: string; viewer_has_starred: boolean; attributed_person: { id: string } | null }>;
+        total: number;
+        facets: { courses: string[]; tags: string[] };
+      };
+      expect(body40.total).toBe(200);
+      expect(body40.recipes).toHaveLength(40);
+      expect(body40.facets.courses).toEqual(['bread', 'breakfast', 'dessert', 'main', 'soup_salad']);
+      expect(body40.facets.tags).toEqual(['autumn', 'family', 'holiday']);
+      expect(sequentialWaves).toBeLessThanOrEqual(3);
+      expect(getEntitiesBatchCalls).toBe(1);
+      expect(getEntityCalls).toBe(0);
+      expect(executedSql.some((q) => q.sql.includes('SELECT recipe_id FROM plugin_recipes_stars'))).toBe(
+        false
+      );
+
+      // 2. Signed-in GET /api/plugins/recipes?limit=100 (100 unique ancestors) -> <= 3 waves, 1 getEntitiesBatch, 0 getEntity
+      resetMetrics();
+      const res100 = await server.fetch(
+        new Request(`${CONTRACT_TEST_ORIGIN}/api/plugins/recipes?limit=100`, { headers: authHeaders })
+      );
+      expect(res100.status).toBe(200);
+      const body100 = (await res100.json()) as {
+        recipes: Array<{ id: string; viewer_has_starred: boolean; attributed_person: { id: string } | null }>;
+        total: number;
+      };
+      expect(body100.total).toBe(200);
+      expect(body100.recipes).toHaveLength(100);
+      const uniqueResolvedAncestors = new Set(
+        body100.recipes.map((r) => r.attributed_person?.id).filter((id): id is string => Boolean(id))
+      );
+      expect(uniqueResolvedAncestors.size).toBe(100);
+      expect(sequentialWaves).toBeLessThanOrEqual(3);
+      expect(getEntitiesBatchCalls).toBe(1);
+      expect(getEntityCalls).toBe(0);
+
+      // 3. GET /api/plugins/recipes/by-person/:personId skips facet queries
+      resetMetrics();
+      const resByPerson = await server.fetch(
+        new Request(`${CONTRACT_TEST_ORIGIN}/api/plugins/recipes/by-person/per_dec_000`, {
+          headers: authHeaders,
+        })
+      );
+      expect(resByPerson.status).toBe(200);
+      const bodyByPerson = (await resByPerson.json()) as { recipes: unknown[]; total: number };
+      expect(bodyByPerson.total).toBe(2);
+      expect(executedSql.some((q) => q.sql.includes('SELECT DISTINCT'))).toBe(false);
+
+      // 4. Anonymous favorites=1 fetches only facets (no COUNT(*), no page SELECT)
+      resetMetrics();
+      const resAnonFav = await server.fetch(
+        new Request(`${CONTRACT_TEST_ORIGIN}/api/plugins/recipes?favorites=1`)
+      );
+      expect(resAnonFav.status).toBe(200);
+      const bodyAnonFav = (await resAnonFav.json()) as {
+        recipes: unknown[];
+        total: number;
+        facets: { courses: string[]; tags: string[] };
+      };
+      expect(bodyAnonFav.recipes).toEqual([]);
+      expect(bodyAnonFav.total).toBe(0);
+      expect(bodyAnonFav.facets.courses).toEqual(['bread', 'breakfast', 'dessert', 'main', 'soup_salad']);
+      expect(executedSql.every((q) => q.sql.includes('SELECT DISTINCT'))).toBe(true);
+      expect(executedSql.some((q) => q.sql.includes('COUNT(*)'))).toBe(false);
+
+      // 5. ?q= search fetches lightweight columns for candidates and hydrates only sliced page IDs (and chunks <= 81 params at limit=100)
+      resetMetrics();
+      const resSearch = await server.fetch(
+        new Request(`${CONTRACT_TEST_ORIGIN}/api/plugins/recipes?q=Heritage+Harvest&limit=100`, {
+          headers: authHeaders,
+        })
+      );
+      expect(resSearch.status).toBe(200);
+      const bodySearch = (await resSearch.json()) as {
+        recipes: Array<{ id: string; viewer_has_starred: boolean }>;
+        total: number;
+      };
+      expect(bodySearch.total).toBe(120);
+      expect(bodySearch.recipes).toHaveLength(100);
+      // Candidate query must not select ingredients_json or steps_json
+      const candidateQuery = executedSql.find((q) => q.sql.includes('LOWER(r.title) LIKE'));
+      expect(candidateQuery).toBeDefined();
+      expect(candidateQuery?.sql).not.toContain('ingredients_json');
+      expect(candidateQuery?.sql).not.toContain('steps_json');
+      // Every hydration chunk stays well below D1's 100 bind-parameter cap
+      const hydrationQueries = executedSql.filter((q) => q.sql.includes('r.id IN ('));
+      expect(hydrationQueries.length).toBe(2);
+      for (const q of hydrationQueries) {
+        expect(q.paramCount).toBeLessThanOrEqual(81);
+      }
+
+      // 6. Living-person attribution remains redacted on offset=100..199 page (rec_000)
+      const resOlder = await server.fetch(
+        new Request(`${CONTRACT_TEST_ORIGIN}/api/plugins/recipes?limit=100&offset=100`, {
+          headers: authHeaders,
+        })
+      );
+      expect(resOlder.status).toBe(200);
+      const bodyOlder = (await resOlder.json()) as {
+        recipes: Array<{ id: string; attributed_person_id: string | null; attributed_person: unknown }>;
+      };
+      const livingAttributedRecipe = bodyOlder.recipes.find((r) => r.id === 'rec_000');
+      expect(livingAttributedRecipe).toBeDefined();
+      expect(livingAttributedRecipe?.attributed_person_id).toBeNull();
+      expect(livingAttributedRecipe?.attributed_person).toBeNull();
+    } finally {
+      close();
+    }
   });
 });

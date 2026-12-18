@@ -291,6 +291,45 @@ export function runRecipesRepositoryContractSuite(
         // JSON syntax characters must not match tags_json spuriously
         const byQuote = await repo.listRecipes({ q: '"' });
         expect(byQuote.items).toEqual([]);
+        expect(byQuote.total).toBe(0);
+
+        // Paginated search with viewer_actor_key preserves sort order and star status
+        const byAutumnPaginated = await repo.listRecipes({
+          q: 'autumn',
+          sort: 'alpha',
+          limit: 1,
+          offset: 1,
+          viewer_actor_key: 'usr_alpha',
+        });
+        expect(byAutumnPaginated.total).toBe(2);
+        expect(byAutumnPaginated.items.map((i) => i.recipe.id)).toEqual(['rec_a']);
+        expect(byAutumnPaginated.items[0]?.viewer_has_starred).toBe(true);
+
+        // getCatalogFacets() matches listRecipes().facets directly
+        expect(await repo.getCatalogFacets()).toEqual({
+          courses: ['bread', 'dessert', 'soup_salad'],
+          tags: ['autumn', 'baking', 'pie', 'winter'],
+        });
+
+        // include_facets: false skips facet population while keeping items and total accurate
+        const withoutFacets = await repo.listRecipes({
+          attributed_person_id: 'per_deceased_1',
+          include_facets: false,
+        });
+        expect(withoutFacets.total).toBe(2);
+        expect(withoutFacets.items.map((i) => i.recipe.id)).toEqual(['rec_c', 'rec_a']);
+        expect(withoutFacets.facets).toEqual({ courses: [], tags: [] });
+
+        const livingWithoutFacets = await repo.listRecipes({
+          attributed_person_id: 'per_reclassified_living',
+          exclude_living_person_ids: new Set(['per_reclassified_living']),
+          include_facets: false,
+        });
+        expect(livingWithoutFacets).toEqual({
+          items: [],
+          total: 0,
+          facets: { courses: [], tags: [] },
+        });
       } finally {
         await dispose?.();
       }
