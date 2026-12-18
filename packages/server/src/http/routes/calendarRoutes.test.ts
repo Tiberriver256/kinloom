@@ -1,5 +1,5 @@
 import { type KinloomSiteConfig, KinloomSiteConfigSchema } from '@kinloom/core';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { createInMemoryServerPorts } from '../../adapters/inMemory.js';
 import { sha256Hex } from '../../crypto.js';
 import { signCalendarToken, verifyCalendarToken } from '../../services/calendarToken.js';
@@ -600,5 +600,89 @@ describe('built-in /api/calendar routes', () => {
       })
     );
     expect(legacyRotateRes.status).toBe(200);
+  });
+
+  it('loads only person and event rows, coalesces concurrent cold calendar loads, caches across categories, recovers on error, and falls back to loadActiveSnapshot', async () => {
+    const { ports, server } = await setupArchive('public');
+    const origLoadByTypes = ports.repository.loadActiveEntitiesByTypes!.bind(ports.repository);
+    let releaseGate!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      releaseGate = resolve;
+    });
+    const loadByTypesSpy = vi
+      .spyOn(ports.repository, 'loadActiveEntitiesByTypes')
+      .mockImplementation(async (types) => {
+        await gate;
+        return origLoadByTypes(types);
+      });
+    const loadSnapshotSpy = vi.spyOn(ports.repository, 'loadActiveSnapshot');
+
+    const p1 = server.fetch(new Request(`${ORIGIN}/api/calendar/milestones.ics`));
+    const p2 = server.fetch(new Request(`${ORIGIN}/api/calendar/milestones.ics?categories=birthday`));
+    releaseGate();
+    const [res1, res2] = await Promise.all([p1, p2]);
+    expect(res1.status).toBe(200);
+    expect(res2.status).toBe(200);
+
+    const [ics1, ics2] = await Promise.all([res1.text(), res2.text()]);
+    expect(ics1).toContain('Sidney Jones');
+    expect(ics1).toContain('Marriage of Sidney Jones and Clara Jones');
+    expect(ics1).not.toContain('Alex Garcia');
+
+    expect(ics2).toContain('Sidney Jones');
+    expect(ics2).not.toContain('Marriage of Sidney Jones and Clara Jones');
+    expect(ics2).not.toContain('Alex Garcia');
+
+    expect(loadByTypesSpy).toHaveBeenCalledTimes(1);
+    expect(loadByTypesSpy).toHaveBeenCalledWith(['person', 'event']);
+    expect(loadSnapshotSpy).not.toHaveBeenCalled();
+
+    // Warm-cache non-304 request for another category performs zero entity loads
+    const warmRes = await server.fetch(
+      new Request(`${ORIGIN}/api/calendar/milestones.ics?categories=anniversary`)
+    );
+    expect(warmRes.status).toBe(200);
+    const warmIcs = await warmRes.text();
+    expect(warmIcs).toContain('Marriage of Sidney Jones and Clara Jones');
+    expect(warmIcs).not.toContain("Sidney Jones' Birthday");
+    expect(loadByTypesSpy).toHaveBeenCalledTimes(1);
+    expect(loadSnapshotSpy).not.toHaveBeenCalled();
+
+    // Transient error clears in-flight promise so subsequent request succeeds
+    const failEnv = await setupArchive('public');
+    const origFailLoad = failEnv.ports.repository.loadActiveEntitiesByTypes!.bind(failEnv.ports.repository);
+    let failOnce = true;
+    vi.spyOn(failEnv.ports.repository, 'loadActiveEntitiesByTypes').mockImplementation(async (types) => {
+      if (failOnce) {
+        failOnce = false;
+        throw new Error('transient calendar DB error');
+      }
+      return origFailLoad(types);
+    });
+    expect((await failEnv.server.fetch(new Request(`${ORIGIN}/api/calendar/milestones.ics`))).status).toBe(
+      500
+    );
+    expect((await failEnv.server.fetch(new Request(`${ORIGIN}/api/calendar/milestones.ics`))).status).toBe(
+      200
+    );
+
+    // Fallback to loadActiveSnapshot when repository omits loadActiveEntitiesByTypes
+    const fallbackEnv = await setupArchive('public');
+    const fallbackSnapshotSpy = vi.spyOn(fallbackEnv.ports.repository, 'loadActiveSnapshot');
+    const legacyRepo = Object.assign(
+      Object.create(Object.getPrototypeOf(fallbackEnv.ports.repository) as object),
+      fallbackEnv.ports.repository,
+      { loadActiveEntitiesByTypes: undefined }
+    );
+    const fallbackServer = createKinloomServer({
+      siteConfig: TEST_SITE_CONFIG,
+      ports: { ...fallbackEnv.ports, repository: legacyRepo },
+      sessionSecret: SESSION_SECRET,
+      mode: 'public',
+    });
+    const fallbackRes = await fallbackServer.fetch(new Request(`${ORIGIN}/api/calendar/milestones.ics`));
+    expect(fallbackRes.status).toBe(200);
+    expect(await fallbackRes.text()).toContain('Sidney Jones');
+    expect(fallbackSnapshotSpy).toHaveBeenCalledTimes(1);
   });
 });

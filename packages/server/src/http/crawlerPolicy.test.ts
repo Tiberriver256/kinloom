@@ -406,6 +406,7 @@ describe('mode-aware /robots.txt and X-Robots-Tag crawler policy', () => {
     });
 
     const loadSnapshotSpy = vi.spyOn(ports.repository, 'loadActiveSnapshot');
+    const loadByTypesSpy = vi.spyOn(ports.repository, 'loadActiveEntitiesByTypes');
     const server = createKinloomServer({
       siteConfig,
       ports,
@@ -436,12 +437,15 @@ describe('mode-aware /robots.txt and X-Robots-Tag crawler policy', () => {
     expect(xml).not.toContain(undated.slug);
     expect(xml).not.toContain(livingOnlyPlace.id);
     expect(xml).not.toContain(livingOnlyPlace.slug);
-    expect(loadSnapshotSpy).toHaveBeenCalledTimes(1);
+    expect(loadSnapshotSpy).not.toHaveBeenCalled();
+    expect(loadByTypesSpy).toHaveBeenCalledTimes(1);
+    expect(loadByTypesSpy).toHaveBeenCalledWith(['person', 'place', 'event', 'narrative']);
 
     // Second request at same revision hits in-memory cache
     const res2 = await server.fetch(new Request(`${origin}/sitemap.xml`));
     expect(res2.status).toBe(200);
-    expect(loadSnapshotSpy).toHaveBeenCalledTimes(1);
+    expect(loadSnapshotSpy).not.toHaveBeenCalled();
+    expect(loadByTypesSpy).toHaveBeenCalledTimes(1);
 
     // HEAD request returns empty body with headers
     const headRes = await server.fetch(new Request(`${origin}/sitemap.xml`, { method: 'HEAD' }));
@@ -456,6 +460,88 @@ describe('mode-aware /robots.txt and X-Robots-Tag crawler policy', () => {
     );
     expect(notModRes.status).toBe(304);
     expect(notModRes.headers.get('etag')).toBe(etag);
+  });
+
+  it('coalesces concurrent cold /sitemap.xml builds, recovers from transient errors, and falls back when loadActiveEntitiesByTypes is omitted', async () => {
+    const siteConfig = makeSiteConfig();
+    const ports = createInMemoryServerPorts(siteConfig);
+    const originalLoadByTypes = ports.repository.loadActiveEntitiesByTypes!.bind(ports.repository);
+
+    let releaseGate!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      releaseGate = resolve;
+    });
+    let callCount = 0;
+    const loadByTypesSpy = vi
+      .spyOn(ports.repository, 'loadActiveEntitiesByTypes')
+      .mockImplementation(async (types) => {
+        callCount += 1;
+        await gate;
+        return originalLoadByTypes(types);
+      });
+    const loadSnapshotSpy = vi.spyOn(ports.repository, 'loadActiveSnapshot');
+
+    const server = createKinloomServer({
+      siteConfig,
+      ports,
+      sessionSecret,
+      mode: 'public',
+    });
+
+    const p1 = server.fetch(new Request(`${origin}/sitemap.xml`));
+    const p2 = server.fetch(new Request(`${origin}/sitemap.xml`));
+    const p3 = server.fetch(new Request(`${origin}/sitemap.xml`));
+    releaseGate();
+    const [r1, r2, r3] = await Promise.all([p1, p2, p3]);
+    expect(r1.status).toBe(200);
+    expect(r2.status).toBe(200);
+    expect(r3.status).toBe(200);
+    const [xml1, xml2, xml3] = await Promise.all([r1.text(), r2.text(), r3.text()]);
+    expect(xml1).toBe(xml2);
+    expect(xml2).toBe(xml3);
+    expect(callCount).toBe(1);
+    expect(loadByTypesSpy).toHaveBeenCalledTimes(1);
+    expect(loadSnapshotSpy).not.toHaveBeenCalled();
+
+    // Transient failure does not poison cache or in-flight map
+    const failingPorts = createInMemoryServerPorts(siteConfig);
+    const origFailLoad = failingPorts.repository.loadActiveEntitiesByTypes!.bind(failingPorts.repository);
+    let failOnce = true;
+    vi.spyOn(failingPorts.repository, 'loadActiveEntitiesByTypes').mockImplementation(async (types) => {
+      if (failOnce) {
+        failOnce = false;
+        throw new Error('transient D1 error');
+      }
+      return origFailLoad(types);
+    });
+    const failingServer = createKinloomServer({
+      siteConfig,
+      ports: failingPorts,
+      sessionSecret,
+      mode: 'public',
+    });
+    const errRes = await failingServer.fetch(new Request(`${origin}/sitemap.xml`));
+    expect(errRes.status).toBe(500);
+    const retryRes = await failingServer.fetch(new Request(`${origin}/sitemap.xml`));
+    expect(retryRes.status).toBe(200);
+
+    // Fallback to loadActiveSnapshot when repository omits loadActiveEntitiesByTypes
+    const fallbackPorts = createInMemoryServerPorts(siteConfig);
+    const fallbackSnapshotSpy = vi.spyOn(fallbackPorts.repository, 'loadActiveSnapshot');
+    const legacyRepo = Object.assign(
+      Object.create(Object.getPrototypeOf(fallbackPorts.repository) as object),
+      fallbackPorts.repository,
+      { loadActiveEntitiesByTypes: undefined }
+    );
+    const fallbackServer = createKinloomServer({
+      siteConfig,
+      ports: { ...fallbackPorts, repository: legacyRepo },
+      sessionSecret,
+      mode: 'public',
+    });
+    const fallbackRes = await fallbackServer.fetch(new Request(`${origin}/sitemap.xml`));
+    expect(fallbackRes.status).toBe(200);
+    expect(fallbackSnapshotSpy).toHaveBeenCalledTimes(1);
   });
 
   it('preserves explicit route-level x-robots-tag headers when noIndex is enabled', () => {

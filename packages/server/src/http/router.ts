@@ -1,9 +1,10 @@
 import {
   buildSitemapXml,
   type CallerPrincipal,
-  extractCollectionsFromSnapshot,
+  extractCollectionsFromEntityRows,
   type KinloomServerPluginRoute,
   type KinloomSiteConfig,
+  type NonKinshipEntityType,
   resolveBrandSpec,
   resolveSeoCanonicalOrigin,
   validatePluginDocumentation,
@@ -565,7 +566,9 @@ export function createKinloomServer(config: KinloomServerConfig): KinloomServer 
   const brandSpec = resolveBrandSpec(config.siteConfig);
   const sitemapIncludesBooks =
     enabledServerPluginIds.includes('kinloom-book-publishing') || Boolean(config.siteConfig.book);
+  const SITEMAP_ENTITY_TYPES: readonly NonKinshipEntityType[] = ['person', 'place', 'event', 'narrative'];
   let cachedSitemap: { readonly key: string; readonly xml: string; readonly etag: string } | null = null;
+  const inFlightSitemaps = new Map<string, Promise<string>>();
 
   async function handleRequest(
     request: Request,
@@ -658,19 +661,34 @@ export function createKinloomServer(config: KinloomServerConfig): KinloomServer 
       if (cachedSitemap && cachedSitemap.key === cacheKey) {
         xml = cachedSitemap.xml;
       } else {
-        const snapshot = await config.ports.repository.loadActiveSnapshot();
-        const collections = extractCollectionsFromSnapshot(snapshot);
-        xml = buildSitemapXml({
-          siteConfig: config.siteConfig,
-          canonicalOrigin,
-          includeBooksRoute: sitemapIncludesBooks,
-          people: collections.people,
-          places: collections.places,
-          events: collections.events,
-          narratives: collections.narratives,
-          referenceYear: refYear,
-        });
-        cachedSitemap = { key: cacheKey, xml, etag };
+        let buildPromise = inFlightSitemaps.get(cacheKey);
+        if (!buildPromise) {
+          buildPromise = (async (): Promise<string> => {
+            try {
+              const loaded =
+                typeof config.ports.repository.loadActiveEntitiesByTypes === 'function'
+                  ? await config.ports.repository.loadActiveEntitiesByTypes(SITEMAP_ENTITY_TYPES)
+                  : await config.ports.repository.loadActiveSnapshot();
+              const collections = extractCollectionsFromEntityRows(loaded.entities, SITEMAP_ENTITY_TYPES);
+              const builtXml = buildSitemapXml({
+                siteConfig: config.siteConfig,
+                canonicalOrigin,
+                includeBooksRoute: sitemapIncludesBooks,
+                people: collections.people,
+                places: collections.places,
+                events: collections.events,
+                narratives: collections.narratives,
+                referenceYear: refYear,
+              });
+              cachedSitemap = { key: cacheKey, xml: builtXml, etag };
+              return builtXml;
+            } finally {
+              inFlightSitemaps.delete(cacheKey);
+            }
+          })();
+          inFlightSitemaps.set(cacheKey, buildPromise);
+        }
+        xml = await buildPromise;
       }
 
       return new Response(headOnly ? null : xml, {

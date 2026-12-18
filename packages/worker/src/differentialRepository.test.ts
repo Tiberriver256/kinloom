@@ -497,6 +497,22 @@ describe('Differential: InMemoryArchiveRepository vs Cloudflare D1 + R2 (Minifla
         expect(d1Snap.entities.length).toBe(memSnap.entities.length);
         expect(d1Snap.kinship.length).toBe(memSnap.kinship.length);
 
+        // Compare targeted loadActiveEntitiesByTypes parity across subsets, duplicates, and empty lists
+        for (const subset of [
+          ['person', 'narrative'] as const,
+          ['person', 'event'] as const,
+          ['person', 'place', 'event', 'narrative'] as const,
+          ['person', 'person'] as const,
+          [] as const,
+        ]) {
+          const memSlice = await memPorts.repository.loadActiveEntitiesByTypes?.(subset);
+          const d1Slice = await d1Repo.loadActiveEntitiesByTypes?.(subset);
+          expect(memSlice).toBeDefined();
+          expect(d1Slice).toBeDefined();
+          expect(d1Slice?.head_revision_id).toBe(memSlice?.head_revision_id);
+          expect(d1Slice?.entities).toEqual(memSlice?.entities);
+        }
+
         // Verify identical Steward Review Stamp resolution (batch inheritance + direct override) on both backends
         const seedBatchId = `seed_${runCounter}`;
         await memPorts.repository.upsertStewardReview({

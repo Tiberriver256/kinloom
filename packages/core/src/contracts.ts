@@ -1,4 +1,5 @@
 import type {
+  ActiveEntitiesByTypesResult,
   AgentTokenRecord,
   ArchiveRawSnapshot,
   AtomicMutationOp,
@@ -9,6 +10,7 @@ import type {
   EntitySlugLookupKey,
   InviteRecord,
   MagicLinkRecord,
+  NonKinshipEntityType,
   RevisionAuthor,
   RevisionBatchDigestMetadataPatch,
   RevisionBatchInput,
@@ -58,6 +60,7 @@ import type {
 } from './schemas/revisions.js';
 
 export {
+  type ActiveEntitiesByTypesResult,
   type AgentTokenRecord,
   type ArchiveRawSnapshot,
   type AtomicMutationOp,
@@ -73,6 +76,7 @@ export {
   entitySlugLookupCompositeKey,
   type InviteRecord,
   type MagicLinkRecord,
+  type NonKinshipEntityType,
   type OptimisticConflictError,
   type RevisionAuthor,
   type RevisionBatchDigestMetadataPatch,
@@ -175,6 +179,14 @@ export interface EntityReadStore {
    * via `person_id` or `person_ids[]`. Raw store output; callers must enforce living-person privacy.
    */
   listPortraitMediaForPerson?(personId: string): Promise<readonly MediaItem[]>;
+  /**
+   * Loads active (non-deleted) entity rows for a subset of non-kinship entity types alongside the
+   * current `head_revision_id`, sorted by `(entity_type, entity_id)`.
+   * Raw store output (unfiltered for living-person privacy; callers must apply living-person redaction).
+   */
+  loadActiveEntitiesByTypes?(
+    entityTypes: readonly NonKinshipEntityType[]
+  ): Promise<ActiveEntitiesByTypesResult>;
   loadActiveSnapshot(): Promise<ArchiveRawSnapshot>;
 }
 

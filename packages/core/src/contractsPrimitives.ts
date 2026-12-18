@@ -48,8 +48,10 @@ export interface Clock {
   currentYear(): number;
 }
 
+export type NonKinshipEntityType = Exclude<EntityType, 'kinship_edge'>;
+
 export interface StoredEntityRow {
-  entity_type: Exclude<EntityType, 'kinship_edge'>;
+  entity_type: NonKinshipEntityType;
   entity_id: string;
   slug: string | null;
   data: EntityPayload;
@@ -94,6 +96,11 @@ export interface EntitySlugLookupKey {
 
 export function entitySlugLookupCompositeKey(entityType: SlugLookupEntityType, slugOrId: string): string {
   return `${entityType}:${slugOrId}`;
+}
+
+export interface ActiveEntitiesByTypesResult {
+  head_revision_id: RevisionId;
+  entities: readonly StoredEntityRow[];
 }
 
 export interface ArchiveRawSnapshot {

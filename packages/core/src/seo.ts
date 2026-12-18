@@ -186,38 +186,16 @@ function addPlaceWithAncestors(
   }
 }
 
-/**
- * Filters out living-only places (places referenced exclusively by living-person events or
- * narratives, or places whose names contain a living person's name) so living-only locations
- * never leak into public sitemaps.
- *
- * @remarks
- * Living-person privacy filter: evaluates raw `people`, `events`, and `narratives` fail-closed
- * via {@link isPersonPubliclyIndexable}. Places with zero events/narratives (standalone historical
- * gazetteer records) and places shared with deceased historical events remain indexable.
- */
-export function filterPublicIndexablePlaces(options: {
+function filterPublicIndexablePlacesWithLivingPeople(options: {
   readonly places: readonly Place[];
-  readonly people?: readonly RawPerson[] | undefined;
+  readonly livingPersonIds: ReadonlySet<string>;
+  readonly effectiveLivingPeople: readonly RawPerson[];
   readonly events?: readonly RawEvent[] | undefined;
   readonly narratives?: readonly Narrative[] | undefined;
-  readonly privacyConfig?: Partial<PrivacyConfig> | null | undefined;
-  readonly referenceYear?: number | undefined;
 }): Place[] {
-  const { places, people, events, narratives, privacyConfig, referenceYear } = options;
+  const { places, livingPersonIds, effectiveLivingPeople, events, narratives } = options;
   if (places.length === 0) {
     return [];
-  }
-
-  const livingPersonIds = new Set<string>();
-  const effectiveLivingPeople: RawPerson[] = [];
-  if (people) {
-    for (const person of people) {
-      if (!isPersonPubliclyIndexable(person, privacyConfig, referenceYear)) {
-        livingPersonIds.add(person.id);
-        effectiveLivingPeople.push({ ...person, is_living: true });
-      }
-    }
   }
 
   if (livingPersonIds.size === 0) {
@@ -282,6 +260,49 @@ export function filterPublicIndexablePlaces(options: {
   });
 }
 
+/**
+ * Filters out living-only places (places referenced exclusively by living-person events or
+ * narratives, or places whose names contain a living person's name) so living-only locations
+ * never leak into public sitemaps.
+ *
+ * @remarks
+ * Living-person privacy filter: evaluates raw `people`, `events`, and `narratives` fail-closed
+ * via {@link isPersonPubliclyIndexable}. Places with zero events/narratives (standalone historical
+ * gazetteer records) and places shared with deceased historical events remain indexable.
+ */
+export function filterPublicIndexablePlaces(options: {
+  readonly places: readonly Place[];
+  readonly people?: readonly RawPerson[] | undefined;
+  readonly events?: readonly RawEvent[] | undefined;
+  readonly narratives?: readonly Narrative[] | undefined;
+  readonly privacyConfig?: Partial<PrivacyConfig> | null | undefined;
+  readonly referenceYear?: number | undefined;
+}): Place[] {
+  const { places, people, events, narratives, privacyConfig, referenceYear } = options;
+  if (places.length === 0) {
+    return [];
+  }
+
+  const livingPersonIds = new Set<string>();
+  const effectiveLivingPeople: RawPerson[] = [];
+  if (people) {
+    for (const person of people) {
+      if (!isPersonPubliclyIndexable(person, privacyConfig, referenceYear)) {
+        livingPersonIds.add(person.id);
+        effectiveLivingPeople.push({ ...person, is_living: true });
+      }
+    }
+  }
+
+  return filterPublicIndexablePlacesWithLivingPeople({
+    places,
+    livingPersonIds,
+    effectiveLivingPeople,
+    events,
+    narratives,
+  });
+}
+
 function toSchemaIsoDate(edtf: string | null | undefined): string | null {
   const trimmed = edtf?.trim();
   if (!trimmed) {
@@ -341,30 +362,36 @@ export function buildSitemapXml(options: BuildSitemapXmlOptions): string {
     }
   }
 
+  const livingPersonIds = new Set<string>();
+  const effectiveLivingPeople: RawPerson[] = [];
   if (options.people && options.people.length > 0) {
-    const indexablePeople = options.people
-      .map((person) => ({
-        person,
-        segment: person.slug?.trim() || person.id.trim(),
-      }))
-      .filter(
-        ({ person, segment }) =>
-          segment.length > 0 && isPersonPubliclyIndexable(person, privacy, referenceYear)
-      )
-      .sort((a, b) => fastLocaleCompare(a.segment, b.segment) || fastLocaleCompare(a.person.id, b.person.id));
+    const indexablePeople: { readonly person: RawPerson; readonly segment: string }[] = [];
+    for (const person of options.people) {
+      if (isPersonPubliclyIndexable(person, privacy, referenceYear)) {
+        const segment = person.slug?.trim() || person.id.trim();
+        if (segment.length > 0) {
+          indexablePeople.push({ person, segment });
+        }
+      } else {
+        livingPersonIds.add(person.id);
+        effectiveLivingPeople.push({ ...person, is_living: true });
+      }
+    }
+    indexablePeople.sort(
+      (a, b) => fastLocaleCompare(a.segment, b.segment) || fastLocaleCompare(a.person.id, b.person.id)
+    );
     for (const { segment } of indexablePeople) {
       pushUrl(`/person/${encodeURIComponent(segment)}`);
     }
   }
 
   if (options.places && options.places.length > 0) {
-    const safePlaces = filterPublicIndexablePlaces({
+    const safePlaces = filterPublicIndexablePlacesWithLivingPeople({
       places: options.places,
-      people: options.people,
+      livingPersonIds,
+      effectiveLivingPeople,
       events: options.events,
       narratives: options.narratives,
-      privacyConfig: privacy,
-      referenceYear,
     });
     const indexablePlaces = safePlaces
       .map((place) => ({
