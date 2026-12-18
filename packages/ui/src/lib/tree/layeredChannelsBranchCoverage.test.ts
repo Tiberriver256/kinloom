@@ -1,10 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import {
+  applyOrientedCouplesAndPolish,
   buildLayeredGraphWithDummyChannels,
   type LayeredGraph,
   type LayerItem,
   makeLayeredEdgeKey,
   minimizeLayeredCrossings,
+  orientCouplesTowardParents,
 } from './layeredChannels.js';
 import type { ArchivalTreeModel, TreeFamilyUnit } from './types.js';
 
@@ -760,5 +762,225 @@ describe('layeredChannels behavioral branch coverage', () => {
     }));
     expect(dummyGraph.dummyChainsByEdgeKey.size).toBe(2);
     assertMatchesReference(dummyGraph);
+  });
+
+  it('bounds siftParentWithLeaves on 24-unit layers and handles wide >80-unit layers deterministically', () => {
+    const makeEdge = (
+      sourceId: string,
+      targetId: string,
+      sourceLayer: number,
+      targetLayer: number,
+      sourcePortNorm = 0,
+      targetPortNorm = 0
+    ) => ({
+      sourceId,
+      targetId,
+      sourceLayer,
+      targetLayer,
+      sourcePortOffsetX: 10,
+      targetPortOffsetX: 10,
+      sourcePortNorm,
+      targetPortNorm,
+      isInnerSegment: false,
+      isDirect: true,
+    });
+
+    // 24-unit layers with exclusive leaf children on layer 2 (exercises siftParentWithLeaves below 32-unit cap).
+    const l0 = Array.from({ length: 24 }, (_, i) => makeDummyLayerItem(`p0_${i}`, 0));
+    const l1 = Array.from({ length: 24 }, (_, i) => makeDummyLayerItem(`p1_${i}`, 1));
+    const l2 = Array.from({ length: 24 }, (_, i) => makeDummyLayerItem(`p2_${i}`, 2));
+    const edges24 = [];
+    for (let i = 0; i < 24; i += 1) {
+      const target1 = (i * 5 + 3) % 24;
+      edges24.push(makeEdge(`p0_${i}`, `p1_${target1}`, 0, 1, 0, 0));
+      if (i % 3 === 0) {
+        edges24.push(makeEdge(`p0_${i}`, `p1_${(target1 + 7) % 24}`, 0, 1, 0.2, -0.2));
+      }
+      // Exclusive leaf child on layer 2 for each parent on layer 1 (reversed order to create crossings)
+      edges24.push(makeEdge(`p1_${i}`, `p2_${23 - i}`, 1, 2, 0, 0));
+    }
+    const graph24: LayeredGraph = {
+      layers: [l0, l1, l2],
+      edges: edges24,
+      dummyChainsByEdgeKey: new Map(),
+      portsByUnitId: new Map(),
+    };
+
+    const t0 = performance.now();
+    const min24a = minimizeLayeredCrossings(graph24);
+    const elapsedMs = performance.now() - t0;
+    const min24b = minimizeLayeredCrossings(graph24);
+
+    expect(min24a.layers.map((l) => l.map((x) => x.id))).toEqual(
+      min24b.layers.map((l) => l.map((x) => x.id))
+    );
+    expect(elapsedMs).toBeLessThan(200);
+
+    // Wide >80-unit layer graph exercises bounded-window sifting without O(k^2) matrix explosion.
+    const w0 = Array.from({ length: 84 }, (_, i) => makeDummyLayerItem(`w0_${i}`, 0));
+    const w1 = Array.from({ length: 84 }, (_, i) => makeDummyLayerItem(`w1_${i}`, 1));
+    const wEdges = [];
+    for (let i = 0; i < 84; i += 1) {
+      if (i % 15 === 0) continue; // include isolated nodes
+      wEdges.push(makeEdge(`w0_${i}`, `w1_${(i + 5) % 84}`, 0, 1));
+      if (i % 4 === 0) {
+        wEdges.push(makeEdge(`w0_${i}`, `w1_${(83 - i) % 84}`, 0, 1, 0.1, -0.1));
+      }
+    }
+    const wideGraph: LayeredGraph = {
+      layers: [w0, w1],
+      edges: wEdges,
+      dummyChainsByEdgeKey: new Map(),
+      portsByUnitId: new Map(),
+    };
+    const minWideA = minimizeLayeredCrossings(wideGraph);
+    const minWideB = minimizeLayeredCrossings(wideGraph);
+    expect(minWideA.layers.map((l) => l.map((x) => x.id))).toEqual(
+      minWideB.layers.map((l) => l.map((x) => x.id))
+    );
+  });
+
+  it('applies couple orientation flips and local polish without rebuilding the full graph', () => {
+    const pLeft = {
+      id: 'p_left',
+      orderedMemberIds: ['p_left'],
+      unionIds: ['u_left'],
+    } as unknown as TreeFamilyUnit;
+    const pRight = {
+      id: 'p_right',
+      orderedMemberIds: ['p_right'],
+      unionIds: ['u_right'],
+    } as unknown as TreeFamilyUnit;
+    // Couple [c_right, c_left] is deliberately reversed relative to upper parents [p_left, p_right].
+    const couple = {
+      id: 'u_couple_unit',
+      orderedMemberIds: ['c_right', 'c_left'],
+      unionIds: ['u_couple'],
+    } as unknown as TreeFamilyUnit;
+    const child = {
+      id: 'u_child_unit',
+      orderedMemberIds: ['gc_1'],
+      unionIds: [],
+    } as unknown as TreeFamilyUnit;
+
+    const unions = [
+      {
+        id: 'u_left',
+        primaryPartnerId: 'p_left',
+        marriageOrder: 0,
+        partnerIds: ['p_left'],
+        visibleChildIds: ['c_left'],
+        isDirect: true,
+      },
+      {
+        id: 'u_right',
+        primaryPartnerId: 'p_right',
+        marriageOrder: 0,
+        partnerIds: ['p_right'],
+        visibleChildIds: ['c_right'],
+        isDirect: true,
+      },
+      {
+        id: 'u_couple',
+        primaryPartnerId: 'c_right',
+        secondaryPartnerId: 'c_left',
+        marriageOrder: 0,
+        partnerIds: ['c_right', 'c_left'],
+        visibleChildIds: ['gc_1'],
+        isDirect: true,
+      },
+    ];
+    const units = [pLeft, pRight, couple, child];
+    const model: ArchivalTreeModel = {
+      generations: [{ units: [pLeft, pRight] }, { units: [couple] }, { units: [child] }],
+      unions,
+      directPersonIds: new Set(['c_left', 'c_right', 'gc_1']),
+      unionsById: new Map(unions.map((u) => [u.id, u])),
+      unitsById: new Map(units.map((u) => [u.id, u])),
+    } as unknown as ArchivalTreeModel;
+
+    const footprint = (_m: ArchivalTreeModel, unit: TreeFamilyUnit) => ({
+      width: unit.orderedMemberIds.length * 196,
+      memberOffsetX: 0,
+    });
+    const raw = buildLayeredGraphWithDummyChannels(model, footprint);
+    const oriented = orientCouplesTowardParents(model, raw);
+    expect(oriented.flippedCount).toBe(1);
+    expect(oriented.flippedUnitIds.has('u_couple_unit')).toBe(true);
+
+    // Empty flip set returns exact input graph without work.
+    expect(applyOrientedCouplesAndPolish(oriented.model, raw, new Set(), footprint)).toBe(raw);
+
+    const polished = applyOrientedCouplesAndPolish(oriented.model, raw, oriented.flippedUnitIds, footprint);
+    const polishedCouple = polished.layers[1]?.find((i) => i.id === 'u_couple_unit');
+    expect(polishedCouple?.kind).toBe('unit');
+    if (polishedCouple?.kind === 'unit') {
+      expect(polishedCouple.unit.orderedMemberIds).toEqual(['c_left', 'c_right']);
+    }
+    const couplePort = polished.portsByUnitId.get('u_couple_unit')?.get('u_couple');
+    expect(couplePort?.leftPartnerId).toBe('c_left');
+    expect(couplePort?.rightPartnerId).toBe('c_right');
+  });
+
+  it('counts intra-node multi-port crossings accurately during joint parent-leaf sifting', () => {
+    const makeEdge = (
+      sourceId: string,
+      targetId: string,
+      sourceLayer: number,
+      targetLayer: number,
+      sourcePortNorm = 0,
+      targetPortNorm = 0
+    ) => ({
+      sourceId,
+      targetId,
+      sourceLayer,
+      targetLayer,
+      sourcePortOffsetX: 10,
+      targetPortOffsetX: 10,
+      sourcePortNorm,
+      targetPortNorm,
+      isInnerSegment: false,
+      isDirect: true,
+    });
+
+    // Multi-marriage parent p_multi on layer 1 has two ports (-0.3 and +0.3):
+    // port -0.3 -> exclusive leaf c_excl, port +0.3 -> non-exclusive child c_branch (has grandchild gc).
+    // With gp_left -> p_other_a -> c_other and gp_right -> p_other_b -> c_branch, placing c_excl
+    // left of c_branch achieves zero crossings on band 1-2.
+    const graph: LayeredGraph = {
+      layers: [
+        [makeDummyLayerItem('gp_left', 0), makeDummyLayerItem('gp_right', 0)],
+        [
+          makeDummyLayerItem('p_other_b', 1),
+          makeDummyLayerItem('p_multi', 1),
+          makeDummyLayerItem('p_other_a', 1),
+        ],
+        [
+          makeDummyLayerItem('c_branch', 2),
+          makeDummyLayerItem('c_other', 2),
+          makeDummyLayerItem('c_excl', 2),
+        ],
+        [makeDummyLayerItem('gc_1', 3)],
+      ],
+      edges: [
+        makeEdge('gp_left', 'p_other_a', 0, 1),
+        makeEdge('gp_left', 'p_multi', 0, 1),
+        makeEdge('gp_right', 'p_other_b', 0, 1),
+        makeEdge('p_multi', 'c_excl', 1, 2, -0.3, 0),
+        makeEdge('p_multi', 'c_branch', 1, 2, 0.3, 0),
+        makeEdge('p_other_a', 'c_other', 1, 2, 0, 0),
+        makeEdge('p_other_b', 'c_branch', 1, 2, 0, 0),
+        makeEdge('c_branch', 'gc_1', 2, 3, 0, 0),
+      ],
+      dummyChainsByEdgeKey: new Map(),
+      portsByUnitId: new Map(),
+    };
+
+    const resA = minimizeLayeredCrossings(graph);
+    const resB = minimizeLayeredCrossings(graph);
+    expect(resA.layers.map((l) => l.map((i) => i.id))).toEqual(resB.layers.map((l) => l.map((i) => i.id)));
+    // Verify p_multi's left port (-0.3 -> c_excl) lands left of its right port (+0.3 -> c_branch).
+    const l2Ids = resA.layers[2]?.map((i) => i.id) ?? [];
+    expect(l2Ids.indexOf('c_excl')).toBeLessThan(l2Ids.indexOf('c_branch'));
   });
 });

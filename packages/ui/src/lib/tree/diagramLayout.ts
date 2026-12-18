@@ -5,6 +5,7 @@ import {
   type BusConstraintInput,
 } from './busConstraintRouting.js';
 import {
+  applyOrientedCouplesAndPolish,
   buildLayeredGraphWithDummyChannels,
   DUMMY_CHANNEL_WIDTH,
   type DummyChainEntry,
@@ -115,6 +116,7 @@ function resolveLateralAttachmentSide(unit: TreeFamilyUnit, marriageOrder: numbe
 interface ObstacleSpatialIndex {
   readonly all: readonly ObstacleRect[];
   readonly stripes: ObstacleRect[][];
+  readonly stripePrefixMaxRight: Float64Array[];
   readonly seenStamp: Int32Array;
   stamp: number;
 }
@@ -132,9 +134,25 @@ function buildObstacleSpatialIndex(all: readonly ObstacleRect[], maxCoordY: numb
       stripes[s]?.push(obs);
     }
   }
+  const stripePrefixMaxRight: Float64Array[] = new Array(numStripes);
+  for (let s = 0; s < numStripes; s += 1) {
+    const bucket = stripes[s] as ObstacleRect[];
+    if (bucket.length > 1) {
+      bucket.sort((a, b) => a.left - b.left || a.idx - b.idx);
+    }
+    const maxR = new Float64Array(bucket.length);
+    let running = Number.NEGATIVE_INFINITY;
+    for (let i = 0; i < bucket.length; i += 1) {
+      const r = (bucket[i] as ObstacleRect).right + OBSTACLE_PAD_X;
+      if (r > running) running = r;
+      maxR[i] = running;
+    }
+    stripePrefixMaxRight[s] = maxR;
+  }
   return {
     all,
     stripes,
+    stripePrefixMaxRight,
     seenStamp: new Int32Array(all.length),
     stamp: 0,
   };
@@ -151,16 +169,36 @@ function hasAnyVerticalBlocker(
   const minY = Math.min(y1, y2);
   const maxY = Math.max(y1, y2);
   const stripes = index.stripes;
+  const prefixMaxRights = index.stripePrefixMaxRight;
   const lastStripe = stripes.length - 1;
   const s0 = Math.max(0, Math.min(lastStripe, minY >> Y_STRIPE_SHIFT));
   const s1 = Math.max(0, Math.min(lastStripe, maxY >> Y_STRIPE_SHIFT));
 
   for (let s = s0; s <= s1; s += 1) {
     const bucket = stripes[s];
-    if (!bucket) continue;
-    for (const rect of bucket) {
+    if (!bucket || bucket.length === 0) continue;
+    const maxR = prefixMaxRights[s] as Float64Array;
+    const bLen = bucket.length;
+    if ((maxR[bLen - 1] as number) < x) {
+      continue;
+    }
+    // Binary search for the first index whose prefixMaxRight >= x.
+    let lo = 0;
+    let hi = bLen - 1;
+    while (lo < hi) {
+      const mid = (lo + hi) >>> 1;
+      if ((maxR[mid] as number) < x) {
+        lo = mid + 1;
+      } else {
+        hi = mid;
+      }
+    }
+    for (let i = lo; i < bLen; i += 1) {
+      const rect = bucket[i] as ObstacleRect;
+      if (rect.left - OBSTACLE_PAD_X > x) {
+        break;
+      }
       if (
-        x >= rect.left - OBSTACLE_PAD_X &&
         x <= rect.right + OBSTACLE_PAD_X &&
         maxY > rect.top + OBSTACLE_PAD_Y &&
         minY < rect.bottom - OBSTACLE_PAD_Y
@@ -1000,8 +1038,11 @@ export function computeArchivalDiagramLayout(model: ArchivalTreeModel): Archival
   let layeredGraph = minimizeLayeredCrossings(rawGraph);
   const oriented = orientCouplesTowardParents(model, layeredGraph);
   if (oriented.flippedCount > 0) {
-    layeredGraph = minimizeLayeredCrossings(
-      buildLayeredGraphWithDummyChannels(oriented.model, computeUnitFootprint)
+    layeredGraph = applyOrientedCouplesAndPolish(
+      oriented.model,
+      layeredGraph,
+      oriented.flippedUnitIds,
+      computeUnitFootprint
     );
   }
   const itemXById = assignBrandesKopfX(layeredGraph, leftPad);
