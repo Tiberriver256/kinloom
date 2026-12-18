@@ -26,8 +26,9 @@ import {
   renderOgCardSvg,
   resolveBrandSpec,
   resolveRouteOgMetadata,
+  tryValidateArchiveBundle,
 } from '@kinloom/core';
-import { renderRouteOgHeadTags, rewriteHtmlHeadWithOgTags } from '@kinloom/server';
+import { compileHtmlHeadOgRewriter, renderRouteOgHeadTags } from '@kinloom/server';
 import sharp from 'sharp';
 import { CliValidationError } from '../errors.js';
 import { loadArchiveDataDir } from './dataFiles.js';
@@ -61,6 +62,8 @@ export interface PrerenderStaticCommandResult {
 }
 
 const DEFAULT_CONCURRENCY = 6;
+const MAX_CONCURRENCY = 16;
+const MAX_VIGNETTE_CACHE_ENTRIES = 512;
 const VIGNETTE_WIDTH = 330;
 const VIGNETTE_HEIGHT = 454;
 const VIGNETTE_JPEG_QUALITY = 78;
@@ -155,17 +158,45 @@ export function buildStaticCanonicalUrl(
   return canonicalOrigin ? `${canonicalOrigin}${joined}` : joined;
 }
 
-async function defaultRasterizeSvgToPng(svgMarkup: string, width: number, height: number): Promise<Buffer> {
-  return sharp(Buffer.from(svgMarkup, 'utf8'), { density: 144 })
-    .resize(width, height, { fit: 'fill' })
-    .png({ compressionLevel: 9 })
-    .toBuffer();
+function svgHasExactNativeDimensions(svgMarkup: string, width: number, height: number): boolean {
+  const trimmed = svgMarkup.trimStart();
+  if (!trimmed.startsWith('<svg') || !/[\s>]/.test(trimmed.charAt(4))) {
+    return false;
+  }
+  const svgEnd = trimmed.indexOf('>', 4);
+  if (svgEnd === -1) {
+    return false;
+  }
+  const openTag = trimmed.slice(0, svgEnd + 1);
+  const widthPattern = new RegExp(`\\swidth=(?:"${width}"|'${width}')`);
+  const heightPattern = new RegExp(`\\sheight=(?:"${height}"|'${height}')`);
+  return widthPattern.test(openTag) && heightPattern.test(openTag);
 }
+
+/**
+ * Rasterizes an OG SVG card into a PNG buffer at native 72 DPI with PNG compression level 6.
+ * Skips redundant resizing when the `<svg>` root already declares exact `width` and `height`
+ * matching the requested pixel dimensions.
+ */
+export async function defaultRasterizeSvgToPng(
+  svgMarkup: string,
+  width: number,
+  height: number
+): Promise<Buffer> {
+  let pipeline = sharp(Buffer.from(svgMarkup, 'utf8'), { density: 72 });
+  if (!svgHasExactNativeDimensions(svgMarkup, width, height)) {
+    pipeline = pipeline.resize(width, height, { fit: 'fill' });
+  }
+  return pipeline.png({ compressionLevel: 6 }).toBuffer();
+}
+
+type VignettePromiseCache = Map<string, Promise<string | null>>;
 
 async function loadLocalVignetteDataUri(
   mediaPath: string | null | undefined,
   searchDirs: readonly string[],
-  position: 'north' | 'attention' = 'attention'
+  position: 'north' | 'attention',
+  cache: VignettePromiseCache
 ): Promise<string | null> {
   const trimmed = mediaPath?.trim();
   if (!trimmed || /^https?:\/\//i.test(trimmed) || trimmed.startsWith('data:')) {
@@ -180,20 +211,42 @@ async function loadLocalVignetteDataUri(
     const resolvedRoot = path.resolve(dir);
     const candidate = path.resolve(resolvedRoot, normalizedRel);
     const rel = path.relative(resolvedRoot, candidate);
-    if (rel.startsWith('..') || path.isAbsolute(rel) || !(await fileExists(candidate))) {
+    if (rel.startsWith('..') || path.isAbsolute(rel)) {
       continue;
     }
-    try {
-      const raw = await readFile(candidate);
-      const compressed = await sharp(raw)
-        .rotate()
-        .resize(VIGNETTE_WIDTH, VIGNETTE_HEIGHT, { fit: 'cover', position })
-        .jpeg({ quality: VIGNETTE_JPEG_QUALITY, mozjpeg: true })
-        .toBuffer();
-      return `data:image/jpeg;base64,${compressed.toString('base64')}`;
-    } catch {
-      return null;
+    const cacheKey = `${candidate}\0${position}`;
+    const cachedBeforeAccess = cache.get(cacheKey);
+    if (cachedBeforeAccess) {
+      return cachedBeforeAccess;
     }
+    if (!(await fileExists(candidate))) {
+      continue;
+    }
+    const cachedAfterAccess = cache.get(cacheKey);
+    if (cachedAfterAccess) {
+      return cachedAfterAccess;
+    }
+    const loadPromise = (async (): Promise<string | null> => {
+      try {
+        const raw = await readFile(candidate);
+        const compressed = await sharp(raw)
+          .rotate()
+          .resize(VIGNETTE_WIDTH, VIGNETTE_HEIGHT, { fit: 'cover', position })
+          .jpeg({ quality: VIGNETTE_JPEG_QUALITY, mozjpeg: true })
+          .toBuffer();
+        return `data:image/jpeg;base64,${compressed.toString('base64')}`;
+      } catch {
+        return null;
+      }
+    })();
+    if (cache.size >= MAX_VIGNETTE_CACHE_ENTRIES) {
+      const oldestKey = cache.keys().next().value;
+      if (oldestKey !== undefined) {
+        cache.delete(oldestKey);
+      }
+    }
+    cache.set(cacheKey, loadPromise);
+    return loadPromise;
   }
   return null;
 }
@@ -201,7 +254,8 @@ async function loadLocalVignetteDataUri(
 async function loadFirstLocalVignetteDataUri(
   candidates: readonly (string | null | undefined)[],
   searchDirs: readonly string[],
-  position: 'north' | 'attention'
+  position: 'north' | 'attention',
+  cache: VignettePromiseCache
 ): Promise<string | null> {
   const seen = new Set<string>();
   for (const raw of candidates) {
@@ -210,7 +264,7 @@ async function loadFirstLocalVignetteDataUri(
       continue;
     }
     seen.add(trimmed);
-    const loaded = await loadLocalVignetteDataUri(trimmed, searchDirs, position);
+    const loaded = await loadLocalVignetteDataUri(trimmed, searchDirs, position, cache);
     if (loaded) {
       return loaded;
     }
@@ -284,7 +338,7 @@ async function loadPublicArchiveEntities(params: {
       const msg = err instanceof Error ? err.message : String(err);
       throw new CliValidationError(`Failed to parse compiled bundle at ${bundlePath}: ${msg}`);
     }
-    const bundle = ArchiveBundleSchema.parse(parsedJson);
+    const bundle = tryValidateArchiveBundle(parsedJson) ?? ArchiveBundleSchema.parse(parsedJson);
     const filtered = applyPrivacyFilter(bundle.people, bundle.events, bundle.residence_spans, 'public', {
       privacy: siteConfig.privacy,
       referenceYear,
@@ -366,35 +420,65 @@ function formatStaticPlaceTypeBadge(placeType: Place['place_type']): string {
   }
 }
 
+function normalizeConcurrency(raw: number | undefined): number {
+  if (raw === undefined || Number.isNaN(raw)) {
+    return DEFAULT_CONCURRENCY;
+  }
+  return Math.max(1, Math.min(MAX_CONCURRENCY, Math.floor(raw)));
+}
+
 async function runWithConcurrency<T>(
   items: readonly T[],
   concurrency: number,
   worker: (item: T) => Promise<void>
 ): Promise<void> {
-  const limit = Math.max(1, Math.min(concurrency, items.length || 1));
+  const limit = Math.max(1, Math.min(normalizeConcurrency(concurrency), items.length || 1));
   let cursor = 0;
+  let hasError = false;
+  let firstError: unknown;
   const runners: Promise<void>[] = [];
   for (let i = 0; i < limit; i += 1) {
     runners.push(
       (async () => {
-        while (cursor < items.length) {
+        while (!hasError && cursor < items.length) {
           const idx = cursor;
           cursor += 1;
           const item = items[idx];
           if (item !== undefined) {
-            await worker(item);
+            try {
+              await worker(item);
+            } catch (err: unknown) {
+              if (!hasError) {
+                hasError = true;
+                firstError = err;
+              }
+              return;
+            }
           }
         }
       })()
     );
   }
   await Promise.all(runners);
+  if (hasError) {
+    throw firstError;
+  }
+}
+
+interface HtmlWriteJob {
+  readonly kind: 'html';
+  readonly targetPath: string;
+  readonly routePath: string;
+  readonly metadata: RouteOgMetadata;
 }
 
 interface OgRenderJob {
+  readonly kind: 'og';
   readonly outputPath: string;
   readonly renderSvg: () => Promise<{ svg: string; fallbackSvg: (() => string) | null }>;
 }
+
+type PrerenderWriteJob = HtmlWriteJob | OgRenderJob;
 
 /**
  * Pre-renders per-route static SPA HTML shells (using canonical slugs) and 1200x630 PNG
@@ -455,6 +539,7 @@ export async function runPrerenderStaticCommand(
   });
 
   const templateHtml = await readFile(indexHtmlPath, 'utf8');
+  const rewriteTemplateHead = compileHtmlHeadOgRewriter(templateHtml);
   const rasterizeSvg = options.rasterizeSvg ?? defaultRasterizeSvgToPng;
   const mediaSearchDirs = [
     ...(options.mediaDir?.trim() ? [path.resolve(cwd, options.mediaDir.trim())] : []),
@@ -464,35 +549,44 @@ export async function runPrerenderStaticCommand(
 
   // Wipe stale prerendered route/OG directories inside dist/ before writing fresh files
   // so deleted, renamed, or newly living entities never leave stale HTML or OG PNGs behind.
-  for (const subdir of MANAGED_PRERENDER_SUBDIRS) {
-    const safeSubdir = assertPathWithinDir(distDir, path.join(distDir, subdir));
-    await rm(safeSubdir, { recursive: true, force: true });
-  }
+  await Promise.all(
+    MANAGED_PRERENDER_SUBDIRS.map((subdir) => {
+      const safeSubdir = assertPathWithinDir(distDir, path.join(distDir, subdir));
+      return rm(safeSubdir, { recursive: true, force: true });
+    })
+  );
 
-  const writeRouteHtml = async (
-    targetPath: string,
-    routePath: string,
-    metadata: RouteOgMetadata
-  ): Promise<void> => {
-    const safeTarget = assertPathWithinDir(distDir, targetPath);
-    await mkdir(path.dirname(safeTarget), { recursive: true });
-    const headTags = renderRouteOgHeadTags({
-      metadata,
-      siteName: spec.siteName,
-      canonicalUrl: buildStaticCanonicalUrl(canonicalOrigin, baseUrl, routePath),
-      absoluteImageUrl: buildStaticCanonicalUrl(canonicalOrigin, baseUrl, metadata.imagePath),
-    });
-    const rewritten = rewriteHtmlHeadWithOgTags(templateHtml, headTags);
-    await writeFile(safeTarget, rewritten, 'utf8');
+  const ensuredDirs = new Map<string, Promise<void>>();
+  const ensureDir = (dirPath: string): Promise<void> => {
+    const existing = ensuredDirs.get(dirPath);
+    if (existing) {
+      return existing;
+    }
+    const created = mkdir(dirPath, { recursive: true }).then(() => undefined);
+    ensuredDirs.set(dirPath, created);
+    return created;
   };
 
-  let htmlFilesWritten = 0;
+  const vignetteCache: VignettePromiseCache = new Map();
+  const htmlJobsByPath = new Map<string, HtmlWriteJob>();
+  const enqueueRouteHtml = (targetPath: string, routePath: string, metadata: RouteOgMetadata): void => {
+    const safeTarget = assertPathWithinDir(distDir, targetPath);
+    htmlJobsByPath.set(safeTarget, { kind: 'html', targetPath: safeTarget, routePath, metadata });
+  };
+
   let personRoutesWritten = 0;
   let placeRoutesWritten = 0;
   let skippedLivingPeople = 0;
   let vignetteFallbacks = 0;
 
-  const ogJobs: OgRenderJob[] = [];
+  const ogJobsByPath = new Map<string, OgRenderJob>();
+  const enqueueOgJob = (
+    outputPath: string,
+    renderSvg: () => Promise<{ svg: string; fallbackSvg: (() => string) | null }>
+  ): void => {
+    const safeOutputPath = assertPathWithinDir(path.join(distDir, 'og'), outputPath);
+    ogJobsByPath.set(safeOutputPath, { kind: 'og', outputPath: safeOutputPath, renderSvg });
+  };
 
   // 1. Site root (dist/index.html & dist/404.html) + dist/og/site.png
   const siteMeta = resolveRouteOgMetadata({
@@ -500,13 +594,12 @@ export async function runPrerenderStaticCommand(
     route: { kind: 'site' },
     referenceYear,
   });
-  await writeRouteHtml(indexHtmlPath, '', siteMeta);
-  await writeRouteHtml(path.join(distDir, '404.html'), '', siteMeta);
-  htmlFilesWritten += 2;
-  ogJobs.push({
-    outputPath: path.join(distDir, 'og', 'site.png'),
-    renderSvg: async () => ({ svg: renderSiteCardSvg(spec), fallbackSvg: null }),
-  });
+  enqueueRouteHtml(indexHtmlPath, '', siteMeta);
+  enqueueRouteHtml(path.join(distDir, '404.html'), '', siteMeta);
+  enqueueOgJob(path.join(distDir, 'og', 'site.png'), async () => ({
+    svg: renderSiteCardSvg(spec),
+    fallbackSvg: null,
+  }));
 
   // 2. Top-level view routes: /tree, /map, /kinship
   const viewRoutes: ReadonlyArray<{
@@ -537,23 +630,19 @@ export async function runPrerenderStaticCommand(
       route: { kind: view.kind },
       referenceYear,
     });
-    await writeRouteHtml(path.join(distDir, view.kind, 'index.html'), view.kind, meta);
-    htmlFilesWritten += 1;
-    ogJobs.push({
-      outputPath: path.join(distDir, 'og', `${view.kind}.png`),
-      renderSvg: async () => ({
-        svg: renderOgCardSvg({
-          kicker: spec.title,
-          title: view.title,
-          subtitle: view.subtitle,
-          metadataLine: spec.metadataLine,
-          footerCredit: spec.footerCredit,
-          surface: spec.surface,
-          accent: spec.accent,
-        }),
-        fallbackSvg: null,
+    enqueueRouteHtml(path.join(distDir, view.kind, 'index.html'), view.kind, meta);
+    enqueueOgJob(path.join(distDir, 'og', `${view.kind}.png`), async () => ({
+      svg: renderOgCardSvg({
+        kicker: spec.title,
+        title: view.title,
+        subtitle: view.subtitle,
+        metadataLine: spec.metadataLine,
+        footerCredit: spec.footerCredit,
+        surface: spec.surface,
+        accent: spec.accent,
       }),
-    });
+      fallbackSvg: null,
+    }));
   }
 
   const publicPlaces = filterPublicIndexablePlaces({
@@ -642,12 +731,7 @@ export async function runPrerenderStaticCommand(
       ...rawMeta,
       imagePath: `/og/person/${encodeURIComponent(safeSegment)}.png`,
     };
-    await writeRouteHtml(
-      path.join(distDir, 'person', safeSegment, 'index.html'),
-      `person/${safeSegment}`,
-      meta
-    );
-    htmlFilesWritten += 1;
+    enqueueRouteHtml(path.join(distDir, 'person', safeSegment, 'index.html'), `person/${safeSegment}`, meta);
     personRoutesWritten += 1;
 
     const lifespan = formatDeceasedLifespan(person);
@@ -675,22 +759,20 @@ export async function runPrerenderStaticCommand(
       vignetteAlign: 'top' as const,
     };
 
-    ogJobs.push({
-      outputPath: path.join(distDir, 'og', 'person', `${safeSegment}.png`),
-      renderSvg: async () => {
-        const vignetteDataUri = await loadFirstLocalVignetteDataUri(
-          portraitCandidates,
-          mediaSearchDirs,
-          'north'
-        );
-        return {
-          svg: renderOgCardSvg({
-            ...baseCardOptions,
-            ...(vignetteDataUri ? { vignetteDataUri } : {}),
-          }),
-          fallbackSvg: vignetteDataUri ? () => renderOgCardSvg(baseCardOptions) : null,
-        };
-      },
+    enqueueOgJob(path.join(distDir, 'og', 'person', `${safeSegment}.png`), async () => {
+      const vignetteDataUri = await loadFirstLocalVignetteDataUri(
+        portraitCandidates,
+        mediaSearchDirs,
+        'north',
+        vignetteCache
+      );
+      return {
+        svg: renderOgCardSvg({
+          ...baseCardOptions,
+          ...(vignetteDataUri ? { vignetteDataUri } : {}),
+        }),
+        fallbackSvg: vignetteDataUri ? () => renderOgCardSvg(baseCardOptions) : null,
+      };
     });
   }
 
@@ -707,12 +789,7 @@ export async function runPrerenderStaticCommand(
       ...rawMeta,
       imagePath: `/og/place/${encodeURIComponent(safeSegment)}.png`,
     };
-    await writeRouteHtml(
-      path.join(distDir, 'place', safeSegment, 'index.html'),
-      `place/${safeSegment}`,
-      meta
-    );
-    htmlFilesWritten += 1;
+    enqueueRouteHtml(path.join(distDir, 'place', safeSegment, 'index.html'), `place/${safeSegment}`, meta);
     placeRoutesWritten += 1;
 
     const placeName = place.full_name.trim() || place.name.trim() || 'Historical Place';
@@ -730,33 +807,49 @@ export async function runPrerenderStaticCommand(
       vignetteAlign: 'center' as const,
     };
 
-    ogJobs.push({
-      outputPath: path.join(distDir, 'og', 'place', `${safeSegment}.png`),
-      renderSvg: async () => {
-        const vignetteDataUri = await loadLocalVignetteDataUri(photoCandidate, mediaSearchDirs, 'attention');
-        return {
-          svg: renderOgCardSvg({
-            ...baseCardOptions,
-            ...(vignetteDataUri ? { vignetteDataUri } : {}),
-          }),
-          fallbackSvg: vignetteDataUri ? () => renderOgCardSvg(baseCardOptions) : null,
-        };
-      },
+    enqueueOgJob(path.join(distDir, 'og', 'place', `${safeSegment}.png`), async () => {
+      const vignetteDataUri = await loadLocalVignetteDataUri(
+        photoCandidate,
+        mediaSearchDirs,
+        'attention',
+        vignetteCache
+      );
+      return {
+        svg: renderOgCardSvg({
+          ...baseCardOptions,
+          ...(vignetteDataUri ? { vignetteDataUri } : {}),
+        }),
+        fallbackSvg: vignetteDataUri ? () => renderOgCardSvg(baseCardOptions) : null,
+      };
     });
   }
 
-  // 5. Rasterize all 1200x630 OG PNG cards with bounded concurrency and social-crawler byte budget fallback
-  const concurrency = options.concurrency ?? DEFAULT_CONCURRENCY;
-  await runWithConcurrency(ogJobs, concurrency, async (job) => {
-    const safeOutputPath = assertPathWithinDir(path.join(distDir, 'og'), job.outputPath);
-    await mkdir(path.dirname(safeOutputPath), { recursive: true });
+  // 5. Write all HTML shells and rasterize all 1200x630 OG PNG cards within a single bounded worker pool
+  const htmlJobs = Array.from(htmlJobsByPath.values());
+  const ogJobs = Array.from(ogJobsByPath.values());
+  const writeJobs: readonly PrerenderWriteJob[] = [...htmlJobs, ...ogJobs];
+  const concurrency = normalizeConcurrency(options.concurrency);
+  await runWithConcurrency(writeJobs, concurrency, async (job) => {
+    if (job.kind === 'html') {
+      await ensureDir(path.dirname(job.targetPath));
+      const headTags = renderRouteOgHeadTags({
+        metadata: job.metadata,
+        siteName: spec.siteName,
+        canonicalUrl: buildStaticCanonicalUrl(canonicalOrigin, baseUrl, job.routePath),
+        absoluteImageUrl: buildStaticCanonicalUrl(canonicalOrigin, baseUrl, job.metadata.imagePath),
+      });
+      const rewritten = rewriteTemplateHead(headTags);
+      await writeFile(job.targetPath, rewritten, 'utf8');
+      return;
+    }
+    await ensureDir(path.dirname(job.outputPath));
     const { svg, fallbackSvg } = await job.renderSvg();
     let png = await rasterizeSvg(svg, KINLOOM_OG_DIMENSIONS.width, KINLOOM_OG_DIMENSIONS.height);
     if (png.byteLength > KINLOOM_OG_DIMENSIONS.recommendedMaxBytes && fallbackSvg) {
       png = await rasterizeSvg(fallbackSvg(), KINLOOM_OG_DIMENSIONS.width, KINLOOM_OG_DIMENSIONS.height);
       vignetteFallbacks += 1;
     }
-    await writeFile(safeOutputPath, png);
+    await writeFile(job.outputPath, png);
   });
 
   return {
@@ -764,7 +857,7 @@ export async function runPrerenderStaticCommand(
     baseUrl,
     canonicalOrigin,
     source,
-    htmlFilesWritten,
+    htmlFilesWritten: htmlJobs.length,
     ogImagesWritten: ogJobs.length,
     personRoutesWritten,
     placeRoutesWritten,

@@ -505,19 +505,34 @@ export function renderRouteOgHeadTags(params: {
   return lines.join('\n');
 }
 
-export function rewriteHtmlHeadWithOgTags(html: string, headTagsBlock: string): string {
+export type CompiledHtmlHeadRewriter = (headTagsBlock: string) => string;
+
+/**
+ * Precompiles an HTML document template by scanning `<head>...</head>` and stripping
+ * existing title, description, canonical link, OG/Twitter meta, and JSON-LD script tags once.
+ * Returns a reusable rewriter that splices per-route `headTagsBlock` strings via direct concatenation.
+ *
+ * Living-person privacy state: pure string templating helper; callers must pass already
+ * privacy-filtered `headTagsBlock` markup from `resolveRouteHeadTagsBlock` or `renderRouteOgHeadTags`.
+ */
+export function compileHtmlHeadOgRewriter(html: string): CompiledHtmlHeadRewriter {
   const section = findHeadSection(html);
   if (!section) {
-    return html;
+    return () => html;
   }
   const openTag = html.slice(section.start, section.openEnd);
   const innerHead = html.slice(section.openEnd, section.closeStart);
   const closeTag = html.slice(section.closeStart, section.end);
 
   const stripped = stripExistingOgAndTitleTags(innerHead);
+  const prefix = `${html.slice(0, section.start)}${openTag}${stripped}\n`;
+  const suffix = `\n  ${closeTag}${html.slice(section.end)}`;
 
-  const updatedHead = `${openTag}${stripped}\n${headTagsBlock}\n  ${closeTag}`;
-  return `${html.slice(0, section.start)}${updatedHead}${html.slice(section.end)}`;
+  return (headTagsBlock: string): string => `${prefix}${headTagsBlock}${suffix}`;
+}
+
+export function rewriteHtmlHeadWithOgTags(html: string, headTagsBlock: string): string {
+  return compileHtmlHeadOgRewriter(html)(headTagsBlock);
 }
 
 export function toAbsoluteOriginUrl(origin: string, pathOrUrl: string): string {

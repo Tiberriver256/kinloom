@@ -83,6 +83,8 @@ export {
   resolveCallerPrincipal,
 } from './http/authMiddleware.js';
 export {
+  type CompiledHtmlHeadRewriter,
+  compileHtmlHeadOgRewriter,
   hasPrivateArchiveViewerAccess,
   parseOgHtmlRoute,
   renderRouteOgHeadTags,

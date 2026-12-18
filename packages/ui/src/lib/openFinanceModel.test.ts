@@ -377,4 +377,111 @@ describe('openFinanceModel URL allowlist and money parsing', () => {
       expect(() => parseUiOpenFinanceAdminConfig(bad)).toThrow();
     }
   });
+
+  it('preserves optional receipt_url and incurred_date fields across UI normalization, summary building, and parsing', () => {
+    const cfg = normalizeUiOpenFinanceConfig({
+      cost_items: [
+        {
+          id: 'domain',
+          label: 'Domain Renewal',
+          category: 'domain',
+          cadence: 'annual',
+          amount_cents: 1200,
+          vendor: 'Cloudflare',
+          receipt_url: 'https://receipts.archive.example/2026-domain.pdf',
+          incurred_date: '2026-01-15',
+        },
+      ],
+    });
+    expect(cfg.cost_items[0]?.receipt_url).toBe('https://receipts.archive.example/2026-domain.pdf');
+    expect(cfg.cost_items[0]?.incurred_date).toBe('2026-01-15');
+
+    const summary = buildUiOpenFinanceSummaryFromConfig(cfg, '2026-12-01T00:00:00.000Z');
+    expect(summary.cost_items[0]?.receipt_url).toBe('https://receipts.archive.example/2026-domain.pdf');
+    expect(summary.cost_items[0]?.incurred_date).toBe('2026-01-15');
+
+    const parsedSummary = parseUiOpenFinanceSummary(summary);
+    expect(parsedSummary.cost_items[0]?.receipt_url).toBe('https://receipts.archive.example/2026-domain.pdf');
+    expect(parsedSummary.cost_items[0]?.incurred_date).toBe('2026-01-15');
+
+    const parsedAdmin = parseUiOpenFinanceAdminConfig({
+      config: cfg,
+      summary,
+      updated_at: '2026-12-01T00:00:00.000Z',
+      updated_by: 'steward@archive.example',
+      persistence_available: true,
+    });
+    expect(parsedAdmin.config.cost_items[0]?.receipt_url).toBe(
+      'https://receipts.archive.example/2026-domain.pdf'
+    );
+    expect(parsedAdmin.config.cost_items[0]?.incurred_date).toBe('2026-01-15');
+
+    // Fail-closed: unsafe receipt_url and malformed incurred_date are rejected at UI boundaries
+    for (const unsafeReceipt of [
+      'javascript:alert(1)',
+      'http://receipts.archive.example/domain.pdf',
+      'https://user:pass@receipts.archive.example/domain.pdf',
+      'https://receipts.archive.example:8443/domain.pdf',
+    ]) {
+      expect(() =>
+        normalizeUiOpenFinanceConfig({
+          cost_items: [
+            {
+              id: 'domain',
+              label: 'Domain Renewal',
+              category: 'domain',
+              cadence: 'annual',
+              amount_cents: 1200,
+              receipt_url: unsafeReceipt,
+            },
+          ],
+        })
+      ).toThrow();
+      expect(() =>
+        parseUiOpenFinanceSummary({
+          ...summary,
+          cost_items: [{ ...summary.cost_items[0], receipt_url: unsafeReceipt }],
+        })
+      ).toThrow();
+      expect(() =>
+        parseUiOpenFinanceAdminConfig({
+          config: { ...cfg, cost_items: [{ ...cfg.cost_items[0], receipt_url: unsafeReceipt }] },
+          summary,
+          updated_at: '2026-12-01T00:00:00.000Z',
+          updated_by: 'steward@archive.example',
+          persistence_available: true,
+        })
+      ).toThrow();
+    }
+
+    expect(() =>
+      normalizeUiOpenFinanceConfig({
+        cost_items: [
+          {
+            id: 'domain',
+            label: 'Domain Renewal',
+            category: 'domain',
+            cadence: 'annual',
+            amount_cents: 1200,
+            incurred_date: '01/15/2026',
+          },
+        ],
+      })
+    ).toThrow();
+    expect(() =>
+      parseUiOpenFinanceSummary({
+        ...summary,
+        cost_items: [{ ...summary.cost_items[0], incurred_date: '01/15/2026' }],
+      })
+    ).toThrow();
+    expect(() =>
+      parseUiOpenFinanceAdminConfig({
+        config: { ...cfg, cost_items: [{ ...cfg.cost_items[0], incurred_date: '01/15/2026' }] },
+        summary,
+        updated_at: '2026-12-01T00:00:00.000Z',
+        updated_by: 'steward@archive.example',
+        persistence_available: true,
+      })
+    ).toThrow();
+  });
 });

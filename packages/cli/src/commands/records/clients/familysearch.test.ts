@@ -115,6 +115,7 @@ import {
   resolveDownloadFrameIdentity,
   resolveDownloadTargetWithImage,
   resolveFamilySearchEnv,
+  resolveFamilySearchFilm,
   resolveFilmNoteOnlineAvailability,
   resolveRecordImageDownload,
   resolveSearchFilmFilters,
@@ -27516,6 +27517,217 @@ describe('Between-Wave Pass #47: film/DAS 3:1 frame ARK extraction, multi-hop do
       }),
     });
     await verifyTransport('browser', browserCmd, browserEnv);
+  });
+
+  it('resolveFamilySearchFilm propagates distinct origins, accept headers, resource labels, and transport tags', async () => {
+    const oauthRequests: Array<{ url: string; accept: string; resourceLabel: string }> = [];
+    const oauthResult = await resolveFamilySearchFilm({
+      parsedTarget: parseFilmTarget('ark:/61903/3:1:3Q9M-EXAMPLE-0002'),
+      filmOptions: { limit: 2 },
+      env: 'production',
+      transport: 'oauth',
+      imageMetaOrigin: 'https://api.familysearch.org',
+      dasOrigin: 'https://www.familysearch.org',
+      imageMetaAccept: 'application/x-gedcomx-v1+json',
+      dasAccept: 'application/json',
+      fetchJson: async (req) => {
+        oauthRequests.push(req);
+        if (req.url === 'https://api.familysearch.org/ark:/61903/3:1:3Q9M-EXAMPLE-0002') {
+          return {
+            links: {
+              'image-dist': {
+                href: 'https://www.familysearch.org/das/v2/TH-1000-00001-00001-02/dist.jpg',
+              },
+              next: {
+                href: 'https://www.familysearch.org/ark:/61903/3:1:3Q9M-EXAMPLE-0003',
+              },
+            },
+          };
+        }
+        if (req.url === 'https://www.familysearch.org/das/v2/TH-1000-00001-00001-02/parents') {
+          return {
+            parents: [
+              {
+                nameSpace: 'dgs',
+                parentApid: 'TH-1000-00001-00001-00',
+                childName: '007600001_00002',
+              },
+            ],
+          };
+        }
+        if (req.url === 'https://www.familysearch.org/das/v2/dgs%3A007600001') {
+          return {
+            apid: 'TH-1000-00001-00001-00',
+            name: '007600001',
+            childCount: 5,
+            permission: 'ThemisPrmAnyone',
+          };
+        }
+        if (req.url === 'https://www.familysearch.org/das/v2/dgs%3A007600001/children?pos=0&count=3') {
+          return {
+            children: [
+              { apid: 'TH-1000-00001-00001-01', name: '007600001_00001.jpg' },
+              { apid: 'TH-1000-00001-00001-02', name: '007600001_00002.jpg' },
+              { apid: 'TH-1000-00001-00001-03', name: '007600001_00003.jpg' },
+            ],
+          };
+        }
+        throw new Error(`Unexpected OAuth film request: ${req.url}`);
+      },
+    });
+
+    expect(oauthResult.transport).toBe('oauth');
+    expect(oauthResult.dgs_number).toBe('007600001');
+    expect(oauthResult.current_image_number).toBe(2);
+    expect(oauthResult.current_image_ark).toBe('ark:/61903/3:1:3Q9M-EXAMPLE-0002');
+    expect(oauthResult.next_image_ark).toBe('ark:/61903/3:1:3Q9M-EXAMPLE-0003');
+    expect(oauthRequests).toEqual([
+      {
+        url: 'https://api.familysearch.org/ark:/61903/3:1:3Q9M-EXAMPLE-0002',
+        accept: 'application/x-gedcomx-v1+json',
+        resourceLabel: 'ark:/61903/3:1:3Q9M-EXAMPLE-0002',
+      },
+      {
+        url: 'https://www.familysearch.org/das/v2/TH-1000-00001-00001-02/parents',
+        accept: 'application/json',
+        resourceLabel: 'ark:/61903/3:1:3Q9M-EXAMPLE-0002',
+      },
+      {
+        url: 'https://www.familysearch.org/das/v2/dgs%3A007600001',
+        accept: 'application/json',
+        resourceLabel: 'dgs:007600001',
+      },
+      {
+        url: 'https://www.familysearch.org/das/v2/dgs%3A007600001/children?pos=0&count=3',
+        accept: 'application/json',
+        resourceLabel: 'dgs:007600001',
+      },
+    ]);
+
+    const browserRequests: Array<{ url: string; accept: string; resourceLabel: string }> = [];
+    const browserResult = await resolveFamilySearchFilm({
+      parsedTarget: parseFilmTarget('TH-1000-00001-00002-01'),
+      filmOptions: { start: 2, limit: 1 },
+      env: 'production',
+      transport: 'browser',
+      imageMetaOrigin: 'https://www.familysearch.org',
+      dasOrigin: 'https://www.familysearch.org',
+      imageMetaAccept: 'application/x-gedcomx-v1+json',
+      dasAccept: 'application/json, text/plain, */*',
+      fetchJson: async (req) => {
+        browserRequests.push(req);
+        if (req.url === 'https://www.familysearch.org/das/v2/TH-1000-00001-00002-01') {
+          return {
+            apid: 'TH-1000-00001-00002-01',
+            name: 'RMS-GROUP-01',
+            childCount: 2,
+            permission: 'ThemisPrmAnyone',
+          };
+        }
+        if (req.url === 'https://www.familysearch.org/das/v2/TH-1000-00001-00002-01/children?pos=1&count=1') {
+          return {
+            children: [{ apid: 'TH-1000-00001-00002-02', name: '007600002_00002', order: 2 }],
+          };
+        }
+        throw new Error(`Unexpected browser film request: ${req.url}`);
+      },
+    });
+
+    expect(browserResult.transport).toBe('browser');
+    expect(browserResult.film_apid).toBe('TH-1000-00001-00002-01');
+    expect(browserResult.dgs_number).toBe('007600002');
+    expect(browserRequests).toEqual([
+      {
+        url: 'https://www.familysearch.org/das/v2/TH-1000-00001-00002-01',
+        accept: 'application/json, text/plain, */*',
+        resourceLabel: 'TH-1000-00001-00002-01',
+      },
+      {
+        url: 'https://www.familysearch.org/das/v2/TH-1000-00001-00002-01/children?pos=1&count=1',
+        accept: 'application/json, text/plain, */*',
+        resourceLabel: 'TH-1000-00001-00002-01',
+      },
+    ]);
+  });
+
+  it('resolveFamilySearchFilm enforces origin SSRF/path guards, pagination bounds, and target invariants before fetching', async () => {
+    let fetchCalls = 0;
+    const failFetch = async () => {
+      fetchCalls += 1;
+      throw new Error('fetchJson must not run on invalid inputs');
+    };
+
+    const baseOpts = {
+      parsedTarget: parseFilmTarget('007600001'),
+      filmOptions: { limit: 5 },
+      env: 'production' as const,
+      transport: 'oauth' as const,
+      imageMetaOrigin: 'https://api.familysearch.org',
+      dasOrigin: 'https://www.familysearch.org',
+      imageMetaAccept: 'application/x-gedcomx-v1+json',
+      dasAccept: 'application/json',
+      fetchJson: failFetch,
+    };
+
+    await expect(
+      resolveFamilySearchFilm({ ...baseOpts, imageMetaOrigin: 'https://evil.example.com' })
+    ).rejects.toMatchObject({ errorCode: 'UNSUPPORTED_HOST' });
+    await expect(
+      resolveFamilySearchFilm({ ...baseOpts, dasOrigin: 'http://127.0.0.1:8080' })
+    ).rejects.toMatchObject({ errorCode: 'UNSUPPORTED_HOST' });
+    await expect(
+      resolveFamilySearchFilm({ ...baseOpts, dasOrigin: 'https://user:pass@www.familysearch.org' })
+    ).rejects.toMatchObject({ errorCode: 'INVALID_ARGUMENT' });
+    await expect(
+      resolveFamilySearchFilm({ ...baseOpts, imageMetaOrigin: 'https://api.familysearch.org/extra' })
+    ).rejects.toMatchObject({ errorCode: 'INVALID_ARGUMENT' });
+    await expect(
+      resolveFamilySearchFilm({ ...baseOpts, dasOrigin: 'https://www.familysearch.org\n' })
+    ).rejects.toMatchObject({ errorCode: 'INVALID_ARGUMENT' });
+    await expect(
+      resolveFamilySearchFilm({ ...baseOpts, dasOrigin: 'https://www.familysearch.org\u0000' })
+    ).rejects.toMatchObject({ errorCode: 'INVALID_ARGUMENT' });
+
+    await expect(
+      resolveFamilySearchFilm({ ...baseOpts, filmOptions: { limit: 0 } })
+    ).rejects.toMatchObject({ errorCode: 'INVALID_ARGUMENT' });
+    await expect(
+      resolveFamilySearchFilm({ ...baseOpts, filmOptions: { limit: 1.5 } })
+    ).rejects.toMatchObject({ errorCode: 'INVALID_ARGUMENT' });
+    await expect(
+      resolveFamilySearchFilm({ ...baseOpts, filmOptions: { start: 0, limit: 5 } })
+    ).rejects.toMatchObject({ errorCode: 'INVALID_ARGUMENT' });
+    await expect(
+      resolveFamilySearchFilm({ ...baseOpts, filmOptions: { start: -1, limit: 5 } })
+    ).rejects.toMatchObject({ errorCode: 'INVALID_ARGUMENT' });
+
+    await expect(
+      resolveFamilySearchFilm({ ...baseOpts, parsedTarget: { kind: 'dgs', dgsNumber: '../123' } })
+    ).rejects.toMatchObject({ errorCode: 'INVALID_IDENTIFIER' });
+    await expect(
+      resolveFamilySearchFilm({
+        ...baseOpts,
+        parsedTarget: {
+          kind: 'image_ark',
+          ark: 'ark:/61903/3:1:3Q9M..TRAVERSAL',
+          imageId: '3:1:3Q9M..TRAVERSAL',
+        },
+      })
+    ).rejects.toMatchObject({ errorCode: 'INVALID_IDENTIFIER' });
+    await expect(
+      resolveFamilySearchFilm({ ...baseOpts, parsedTarget: { kind: 'das_apid', apid: '../bad' } })
+    ).rejects.toMatchObject({ errorCode: 'INVALID_IDENTIFIER' });
+
+    expect(fetchCalls).toBe(0);
+
+    expect(() => parseFilmTarget('   ')).toThrow();
+    expect(() => parseFilmTarget('007600\n001')).toThrow();
+    expect(() => parseFilmTarget('https://www.familysearch.org/search/film/007600\n001')).toThrow();
+    expect(() =>
+      parseFilmTarget('https://www.familysearch.org/ark:/61903/3:1:3Q9M..EXAMPLE')
+    ).toThrow();
+    expect(() => parseFilmTarget('https://evil.example.com/search/film/007600001')).toThrow();
+    expect(() => parseFilmTarget('dgs:not-a-number')).toThrow();
   });
 
   it('emits an actionable hint on empty catalog --place searches and omits it when items exist, --place is absent, or --wiki is used', async () => {

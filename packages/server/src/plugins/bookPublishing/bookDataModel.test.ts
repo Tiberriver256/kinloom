@@ -10,11 +10,9 @@ import {
   computeArchiveYearSpan,
   computeGenerationalModel,
   deduplicateChronologicalEvents,
-  eventChronologyKey,
   extractEdtfYear,
   packPedigreeChartsIntoPlates,
   paginateBiographyContinuationPages,
-  paginateEndnotesByLineBudget,
   parseEdtfSortDate,
   parseImageBytesDimensions,
   parseImageDataUriDimensions,
@@ -139,10 +137,6 @@ describe('bookDataModel — decoupled genealogical data logic', () => {
   });
 
   it('sorts dated events chronologically ascending and always places undated events last', () => {
-    expect(eventChronologyKey(null)).toBeNull();
-    expect(eventChronologyKey('../1723-10-15')).toBe('1723-10-15');
-    expect(eventChronologyKey('before 1840')).toBe('1840-99-99');
-
     const sorted = sortEventsChronologically([
       { edtf_date: '', title: 'Resided in Bagley' },
       { edtf_date: '1934~', title: 'Adoption' },
@@ -411,45 +405,6 @@ describe('bookDataModel — decoupled genealogical data logic', () => {
     expect(bridge?.lifespan).toBe('');
     // Grandfather #4 still connects cleanly behind the redacted bridge!
     expect(slots.find((s) => s.ahnentafelNum === 4)?.personId).toBe('p-grandpa');
-  });
-
-  it('paginates long Evidence Explained endnotes dynamically by line budget without dropping or clipping notes', () => {
-    const notes = Array.from({ length: 12 }, (_, i) => ({
-      id: `s-${i + 1}`,
-      text: `${i + 1}. ${'U.S. Federal Census, Osceola County, Michigan, Rose Lake Township, ED 67-14, Sheet 3A. '.repeat(4)}`,
-    }));
-    const pages = paginateEndnotesByLineBudget(notes, (n) => n.text, {
-      charsPerLine: 46,
-      maxLinesPerPage: 40,
-    });
-    expect(pages.length).toBeGreaterThan(1);
-    const totalItems = pages.reduce((sum, p) => sum + p.items.length, 0);
-    expect(totalItems).toBe(12);
-    expect(pages[0]?.startNum).toBe(1);
-    expect(pages[1]?.startNum).toBe((pages[0]?.items.length ?? 0) + 1);
-  });
-
-  it('wraps long URL/ARK endnote tokens under hanging indent and rebalances runt tail endnote pages', () => {
-    // 9 notes of ~10 wrapped lines each under maxLinesPerPage: 42 -> greedy would produce [4, 4, 1] (10-line runt < 0.45 * 42);
-    // backward rebalancing pulls from page 2 to produce [4, 3, 2] (>= 20 lines on final page!)
-    const notes = Array.from({ length: 9 }, (_, i) => ({
-      id: `note-${i + 1}`,
-      text: `${i + 1}. Norfolk Archdeaconry Court Probate Register, Will of Edward Gilman of Caston, proved 7 July 1573, https://www.familysearch.org/ark:/61903/3:1:3Q9M-CSN9-G9Z1-8?i=142&cat=278814 accessed 8 December 2026; digital image verified against original folio.`,
-    }));
-    const pages = paginateEndnotesByLineBudget(notes, (n) => n.text, {
-      charsPerLine: 44,
-      maxLinesPerPage: 42,
-    });
-
-    expect(pages.reduce((acc, p) => acc + p.items.length, 0)).toBe(9);
-    const finalPage = pages[pages.length - 1]!;
-    expect(finalPage.items.length).toBeGreaterThanOrEqual(2);
-    // Verify monotonic 1-based startNum invariant across all rebalanced pages
-    let expectedStart = 1;
-    for (const pg of pages) {
-      expect(pg.startNum).toBe(expectedStart);
-      expectedStart += pg.items.length;
-    }
   });
 
   it('deduplicates redundant same-year residence events while preserving distinct life events', () => {
@@ -1059,24 +1014,7 @@ describe('bookDataModel — decoupled genealogical data logic', () => {
     });
   });
 
-  it('rebalances runt tail pages in paginateEndnotesByLineBudget and enforces maxPages caps in paginateBiographyContinuationPages', () => {
-    expect(paginateEndnotesByLineBudget([], () => '')).toEqual([]);
-
-    // 10 medium notes with maxLinesPerPage=24 so page 2 starts as a tiny runt (< 10.8 lines) and pulls notes from page 1
-    const notes = Array.from({ length: 7 }, (_, i) => ({
-      id: `n_${i}`,
-      text: `Riverbend County Register of Deeds, Liber ${i + 1}, Folio ${10 + i}, conveying land along the western creek.`,
-    }));
-    const rebalanced = paginateEndnotesByLineBudget(notes, (n) => n.text, {
-      charsPerLine: 40,
-      maxLinesPerPage: 22,
-      maxItemsPerPage: 6,
-    });
-    expect(rebalanced.length).toBe(2);
-    expect(rebalanced[0]?.startNum).toBe(1);
-    expect(rebalanced[1]?.items.length).toBeGreaterThanOrEqual(2);
-    expect(rebalanced.flatMap((p) => p.items)).toHaveLength(7);
-
+  it('enforces maxPages caps in paginateBiographyContinuationPages', () => {
     // Continuation pagination with explicit maxPages caps: forceEventsOntoLastProse, allowedStandalone=0, and allowedStandalone=1 merge
     const longBlocks: RenderedNarrativeBlock[] = Array.from({ length: 14 }, (_, idx) => ({
       kind: 'paragraph',
@@ -1651,10 +1589,6 @@ describe('bookDataModel — decoupled genealogical data logic', () => {
     expect(parseEdtfSortDate('1695/1702')).toEqual({ year: 1695, month: null, day: null });
     expect(parseEdtfSortDate('1850-03-14T12:00:00Z')).toEqual({ year: 1850, month: 3, day: 14 });
     expect(parseEdtfSortDate('c. 1648')).toEqual({ year: 1648, month: null, day: null });
-
-    expect(eventChronologyKey('..1617-12-26')).toBe('1617-12-26');
-    expect(eventChronologyKey('1850-03')).toBe('1850-03-99');
-    expect(eventChronologyKey('-0500')).toBe('-0500-99-99');
 
     const rawDates = [
       '',

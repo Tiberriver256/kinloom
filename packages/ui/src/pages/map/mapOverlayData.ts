@@ -12,15 +12,6 @@ import { KINLOOM_COLOR_TOKENS } from '../../lib/tokens.js';
 export const SOURCE_ID = 'kinloom-migration';
 export const STOP_LAYER_ID = 'migration-stops';
 
-export const FALLBACK_ERA_COLORS = [
-  KINLOOM_COLOR_TOKENS.archivalIndigo,
-  KINLOOM_COLOR_TOKENS.pineMoss,
-  KINLOOM_COLOR_TOKENS.loomOchre,
-  KINLOOM_COLOR_TOKENS.sealCrimson,
-  KINLOOM_COLOR_TOKENS.cobaltInk,
-  KINLOOM_COLOR_TOKENS.warmSepia,
-] as const;
-
 export type HistoricalMapStatus = { kind: 'pending' } | { kind: 'ready' } | { kind: 'failed' };
 
 export interface MapSearchQueryState {

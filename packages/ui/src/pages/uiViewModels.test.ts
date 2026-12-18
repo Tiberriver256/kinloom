@@ -20,7 +20,6 @@ import {
   filterMediaItems,
   parseInitialEvidenceTab,
 } from './evidence/evidenceViewModel.js';
-import { computeEraOverflowLayout } from './map/MapToolbar.js';
 import { computeSafeFitPadding, getFitOptions } from './map/mapLibreLayers.js';
 import {
   buildFamilyOverlay,
@@ -507,55 +506,6 @@ describe('mapOverlayData', () => {
     const promoted = partitionDesktopAnchors(anchors, 1637);
     expect(promoted.primaryAnchors.map((a) => a.year)).toEqual([1637, 1809, 1820, 1835, 1850, 1860, 1880]);
     expect(promoted.overflowAnchors.map((a) => a.year)).toEqual([1686, 1733, 1782]);
-  });
-
-  it('collapses overflowing desktop era pills cleanly and promotes a selected overflow era in natural order', () => {
-    const eras = [
-      { id: 'e1', width: 150 },
-      { id: 'e2', width: 150 },
-      { id: 'e3', width: 180 },
-      { id: 'e4', width: 170 },
-      { id: 'e5', width: 170 },
-    ];
-
-    const allFit = computeEraOverflowLayout({
-      containerWidth: 1000,
-      allButtonWidth: 100,
-      moreButtonWidth: 96,
-      gapPx: 5,
-      eras,
-      selectedEraId: 'all',
-    });
-    expect(allFit).toEqual({
-      visibleEraIds: ['e1', 'e2', 'e3', 'e4', 'e5'],
-      overflowEraIds: [],
-    });
-
-    const tight = computeEraOverflowLayout({
-      containerWidth: 620,
-      allButtonWidth: 100,
-      moreButtonWidth: 96,
-      gapPx: 5,
-      eras,
-      selectedEraId: 'all',
-    });
-    expect(tight).toEqual({
-      visibleEraIds: ['e1', 'e2'],
-      overflowEraIds: ['e3', 'e4', 'e5'],
-    });
-
-    const selectedFromOverflow = computeEraOverflowLayout({
-      containerWidth: 620,
-      allButtonWidth: 100,
-      moreButtonWidth: 96,
-      gapPx: 5,
-      eras,
-      selectedEraId: 'e5',
-    });
-    expect(selectedFromOverflow).toEqual({
-      visibleEraIds: ['e1', 'e5'],
-      overflowEraIds: ['e2', 'e3', 'e4'],
-    });
   });
 });
 

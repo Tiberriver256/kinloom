@@ -8,7 +8,7 @@ type DraftUpdater = (updater: (prev: RecipeEditorDraft) => RecipeEditorDraft) =>
 interface RecipeIngredientsFieldsetProps {
   readonly ingredients: RecipeEditorDraft['ingredients'];
   readonly fieldErrors: Readonly<RecipeFieldErrors>;
-  readonly ingredientItemRefs: React.MutableRefObject<Map<string, HTMLInputElement | null>>;
+  readonly ingredientItemRefs: React.RefObject<Map<string, HTMLInputElement | null>>;
   readonly onUpdateDraft: DraftUpdater;
   readonly onClearFieldError: (key: string) => void;
   readonly onBlurValidate: (key: string) => void;
@@ -190,7 +190,7 @@ export const RecipeIngredientsFieldset: React.FC<RecipeIngredientsFieldsetProps>
 interface RecipeStepsFieldsetProps {
   readonly steps: RecipeEditorDraft['steps'];
   readonly fieldErrors: Readonly<RecipeFieldErrors>;
-  readonly stepTextareaRefs: React.MutableRefObject<Map<string, HTMLTextAreaElement | null>>;
+  readonly stepTextareaRefs: React.RefObject<Map<string, HTMLTextAreaElement | null>>;
   readonly onUpdateDraft: DraftUpdater;
   readonly onClearFieldError: (key: string) => void;
   readonly onBlurValidate: (key: string) => void;
