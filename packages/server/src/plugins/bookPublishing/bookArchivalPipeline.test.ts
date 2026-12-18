@@ -29,11 +29,7 @@ import {
   formatUniquePlateMeta,
   renderMarkdownBlocksWithProofs,
 } from './bookFormatting.js';
-import {
-  renderAhnentafelPedigreePlateSvg,
-  renderBookMigrationAtlasSvg,
-  renderBookPedigreeSpreadSvgs,
-} from './bookPlates.js';
+import { renderAhnentafelPedigreePlateSvg, renderBookMigrationAtlasSvg } from './bookPlates.js';
 import { compileArchivalBook } from './compiler.js';
 import { computeInsideGutterIn, computeOfflineSpineWidthIn } from './geometry.js';
 import {
@@ -1547,176 +1543,6 @@ describe('Archival Book Publishing behavioral pipeline coverage', () => {
     expect(s2.text).toContain('NARA');
   });
 
-  it('renders 2-page facing generational pedigree spreads across 4 generations with spouses and honorifics', () => {
-    const people: Person[] = [
-      {
-        id: 'g1a',
-        slug: 'g1a',
-        full_name: 'Col. Henry Rariden Sr.',
-        given_name: 'Henry',
-        surname: 'Rariden',
-        alt_names: [],
-        sex: 'M',
-        is_living: false,
-        lineage_group: 'pivot',
-        branch: 'oakwood',
-        birth_edtf: '1771',
-        death_edtf: '1824',
-        portrait_url: null,
-        birth_year: null,
-        death_year: null,
-        event_count: 0,
-        primary_place_id: null,
-      },
-      {
-        id: 'g1b',
-        slug: 'g1b',
-        full_name: 'Jane Long',
-        given_name: 'Jane',
-        surname: 'Long',
-        alt_names: [],
-        sex: 'F',
-        is_living: false,
-        lineage_group: 'pivot',
-        branch: 'oakwood',
-        birth_edtf: '1785',
-        death_edtf: '1855',
-        portrait_url: null,
-        birth_year: null,
-        death_year: null,
-        event_count: 0,
-        primary_place_id: null,
-      },
-      {
-        id: 'g2a',
-        slug: 'g2a',
-        full_name: 'Jefferson Ross Rardon',
-        given_name: 'Jefferson',
-        surname: 'Rardon',
-        alt_names: [],
-        sex: 'M',
-        is_living: false,
-        lineage_group: 'pivot',
-        branch: 'oakwood',
-        birth_edtf: '1811',
-        death_edtf: '1888',
-        portrait_url: null,
-        birth_year: null,
-        death_year: null,
-        event_count: 0,
-        primary_place_id: null,
-      },
-      {
-        id: 'g2b',
-        slug: 'g2b',
-        full_name: 'Fannie Maria Caldwell',
-        given_name: 'Fannie',
-        surname: 'Caldwell',
-        alt_names: [],
-        sex: 'F',
-        is_living: false,
-        lineage_group: 'pivot',
-        branch: 'oakwood',
-        birth_edtf: '1818',
-        death_edtf: '1892',
-        portrait_url: null,
-        birth_year: null,
-        death_year: null,
-        event_count: 0,
-        primary_place_id: null,
-      },
-      {
-        id: 'g3a',
-        slug: 'g3a',
-        full_name: 'George H. Oakwood',
-        given_name: 'George',
-        surname: 'Oakwood',
-        alt_names: [],
-        sex: 'M',
-        is_living: false,
-        lineage_group: 'adoptive',
-        branch: 'oakwood',
-        birth_edtf: '1850',
-        death_edtf: '1922',
-        portrait_url: null,
-        birth_year: null,
-        death_year: null,
-        event_count: 0,
-        primary_place_id: null,
-      },
-      {
-        id: 'g3b',
-        slug: 'g3b',
-        full_name: 'Maja',
-        given_name: 'Maja',
-        surname: '',
-        alt_names: [],
-        sex: 'F',
-        is_living: false,
-        lineage_group: 'biological',
-        branch: 'fostrom',
-        birth_edtf: '1854',
-        death_edtf: '1930',
-        portrait_url: null,
-        birth_year: null,
-        death_year: null,
-        event_count: 0,
-        primary_place_id: null,
-      },
-      {
-        id: 'g4a',
-        slug: 'g4a',
-        full_name: 'Albert Harry Oakwood',
-        given_name: 'Albert',
-        surname: 'Oakwood',
-        alt_names: [],
-        sex: 'M',
-        is_living: false,
-        lineage_group: 'pivot',
-        branch: 'oakwood',
-        birth_edtf: '1924',
-        death_edtf: '2005',
-        portrait_url: null,
-        birth_year: null,
-        death_year: null,
-        event_count: 0,
-        primary_place_id: null,
-      },
-    ];
-    const kinship: KinshipEdge[] = [
-      { from: 'g1a', to: 'g1b', relation: 'spouse' },
-      { from: 'g1a', to: 'g2a', relation: 'parent' },
-      { from: 'g1b', to: 'g2a', relation: 'parent' },
-      { from: 'g2a', to: 'g2b', relation: 'spouse' },
-      { from: 'g2a', to: 'g3a', relation: 'parent' },
-      { from: 'g2b', to: 'g3a', relation: 'parent' },
-      { from: 'g3a', to: 'g3b', relation: 'spouse' },
-      { from: 'g3a', to: 'g4a', relation: 'parent' },
-      { from: 'g3b', to: 'g4a', relation: 'parent' },
-    ];
-    const archive = {
-      people,
-      events: [],
-      places: [],
-      sources: [],
-      kinship,
-      media: [],
-      narratives: [],
-      excludedLivingPeopleCount: 0,
-      excludedLivingMediaCount: 0,
-      edition: 'public' as const,
-      colophonNotice: '',
-      residenceSpans: [],
-      dedication: '',
-      reviewFlags: [],
-      reviewFlagsAcknowledged: true,
-    };
-    const res = renderBookPedigreeSpreadSvgs(archive, people);
-    expect(res.leftSvg).toContain('<svg');
-    expect(res.rightSvg).toContain('<svg');
-    expect(res.generationCount).toBeGreaterThanOrEqual(3);
-  });
-
   it('covers large-family kinship rails, portrait crop metadata, opener rail exhibits, and malformed image headers', () => {
     // Malformed JPEG (EOI before SOF, bad segLen) and unknown WebP chunk
     const badJpeg = new Uint8Array(26);
@@ -2051,29 +1877,6 @@ describe('Archival Book Publishing behavioral pipeline coverage', () => {
       site: { title: 'The Crowded Family Archive', familyName: 'Oakwood', gedcomSourceName: 'CROWD_TEST' },
       branches: [{ id: 'oakwood', label: 'Oakwood Line', surnames: ['Oakwood'], lineageGroups: [] }],
     });
-
-    const spread = renderBookPedigreeSpreadSvgs(
-      {
-        people,
-        events,
-        places: [],
-        sources,
-        kinship,
-        media,
-        narratives: [],
-        excludedLivingPeopleCount: 0,
-        excludedLivingMediaCount: 0,
-        edition: 'public' as const,
-        colophonNotice: '',
-        residenceSpans: [],
-        dedication: '',
-        reviewFlags: [],
-        reviewFlagsAcknowledged: true,
-      },
-      people,
-      { siteConfig }
-    );
-    expect(spread.leftSvg).toContain('<svg');
 
     const compiled = compileArchivalBook({
       bundle: {

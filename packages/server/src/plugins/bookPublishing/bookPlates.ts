@@ -3,24 +3,11 @@ import {
   buildMigrationStops,
   buildPerPersonMigrationSegments,
   escapeXml,
-  formatDeceasedLifespan,
   type KinloomSiteConfig,
   type Person,
   type Place,
 } from '@kinloom/core';
-import {
-  buildBranchLegend,
-  comparePeopleChronologically,
-  computeGenerationalModel,
-  extractEdtfYear,
-  type GenerationalModel,
-} from './bookDataModel.js';
-import {
-  cleanPersonDisplayName,
-  restoreNordicPlaceDiacritics,
-  toRomanUpper,
-  typographize,
-} from './bookFormatting.js';
+import { restoreNordicPlaceDiacritics, typographize } from './bookFormatting.js';
 import type { RedactedBookArchive } from './privacyGate.js';
 import type { BookTrimPresetId } from './types.js';
 
@@ -39,10 +26,6 @@ const PARCHMENT = '#F2ECE0';
 const SEA = '#E7EEF3';
 const RULE = '#D5CCB9';
 
-/**
- * Strips honorifics (`Col.`, `Capt.`, `Dr.`, `Rev.`) and generational suffixes (`Jr.`, `Sr.`, `II`, `III`)
- * before computing two-letter medallion initials (fixes `SJ`, `CT`, `MI`, `AI`).
- */
 /**
  * Formats a lineage branch label for SVG plate legends by stripping parenthetical
  * year spans cleanly (e.g. "Lincoln Line (1622–1985)" -> "Lincoln Line") and
@@ -63,281 +46,17 @@ export function formatBranchLegendLabel(rawLabel: string, maxChars = 24): string
   return `${wordSafe.replace(/[,;:\s]+$/, '')}…`;
 }
 
-function shortInitials(fullName: string): string {
-  const clean = cleanPersonDisplayName(fullName)
-    .replace(/^(?:Col\.|Capt\.|Dr\.|Rev\.|Pres\.|Gen\.|Hon\.|Mr\.|Mrs\.|Miss)\s+/i, '')
-    .replace(/\([^)]*\)/g, '')
-    .replace(/\s+(?:Jr\.?|Sr\.?|II|III|IV|V)$/i, '')
-    .replace(/“[^”]*”/g, '')
-    .replace(/"[^"]*"/g, '')
-    .trim();
-  const parts = clean.split(/\s+/).filter(Boolean);
-  if (parts.length === 0) {
-    return 'K';
-  }
-  const firstPart = parts[0] ?? '';
-  if (parts.length === 1) {
-    return firstPart.slice(0, 2).toUpperCase();
-  }
-  const lastPart = parts[parts.length - 1] ?? '';
-  return `${firstPart[0] ?? ''}${lastPart[0] ?? ''}`.toUpperCase();
-}
-
-/**
- * Splits a person's display name into 1 or 2 crisp lines without gratuitous ellipsis truncation.
- */
-function splitMedallionName(name: string, maxCharsPerLine = 17): readonly string[] {
-  if (name.length <= maxCharsPerLine) {
-    return [name];
-  }
-  const words = name.split(/\s+/);
-  if (words.length === 1) {
-    return [name.slice(0, maxCharsPerLine)];
-  }
-  let bestIdx = 1;
-  let bestDiff = Infinity;
-  for (let i = 1; i < words.length; i += 1) {
-    const a = words.slice(0, i).join(' ');
-    const b = words.slice(i).join(' ');
-    const diff = Math.abs(a.length - b.length);
-    if (diff < bestDiff) {
-      bestDiff = diff;
-      bestIdx = i;
-    }
-  }
-  const line1 = words.slice(0, bestIdx).join(' ');
-  const line2 = words.slice(bestIdx).join(' ');
-  return [
-    line1.length > maxCharsPerLine + 4 ? `${line1.slice(0, maxCharsPerLine + 3)}…` : line1,
-    line2.length > maxCharsPerLine + 4 ? `${line2.slice(0, maxCharsPerLine + 3)}…` : line2,
-  ];
-}
-
+export {
+  type PedigreeLayoutOptions,
+  renderAhnentafelPedigreeChartSvg,
+  renderAhnentafelPedigreePlateSvg,
+} from './bookPedigreeLayout.js';
 export {
   type BookTimelineProfile,
   type BookTimelineSvgOptions,
   renderBookTimelineSvg,
   resolveOverviewMilestoneCount,
 } from './bookTimelineSvg.js';
-
-/**
- * Renders a 2-Page Facing Generational Pedigree Spread (Left Verso + Right Recto)
- * with BFS-aligned kinship generations (spouses always sit on the exact same row!),
- * stripped honorific/suffix initials, two-line wrapped names (zero ellipses!),
- * solid gold marriage clasps, orthogonal descent brackets, and full branch color legend.
- */
-export function renderBookPedigreeSpreadSvgs(
-  archive: RedactedBookArchive,
-  scopedPeople: readonly Person[],
-  options?: {
-    readonly generationalModel?: GenerationalModel;
-    readonly siteConfig?: KinloomSiteConfig;
-  }
-): { readonly leftSvg: string; readonly rightSvg: string; readonly generationCount: number } {
-  const { legend: branchLegend, colorForPerson } = buildBranchLegend(scopedPeople, options?.siteConfig);
-  const model =
-    options?.generationalModel ??
-    computeGenerationalModel({
-      fullPeople: scopedPeople,
-      fullKinship: archive.kinship,
-      scopedPeople,
-      scopedKinship: archive.kinship,
-    });
-  const byId = new Map(scopedPeople.map((p) => [p.id, p]));
-  const parentsOf = model.parentsByPersonId;
-  const spousesOf = model.spousesByPersonId;
-  const genMap = model.generationByPersonId;
-  const generationCount = Math.max(1, model.generationCount);
-  const maxGen = Math.max(0, generationCount - 1);
-  const splitGen = Math.max(1, Math.ceil(generationCount / 2));
-
-  const renderHalfPlate = (genStart: number, genEnd: number, sideLabel: string): string => {
-    const width = 920;
-    const height = 472;
-    const leftMargin = 78;
-    const rightMargin = 20;
-    const topMargin = 28;
-    const bottomMargin = 42;
-    const usableW = width - leftMargin - rightMargin;
-    const gens: number[] = [];
-    for (let g = genStart; g <= genEnd; g += 1) {
-      gens.push(g);
-    }
-    const rowCount = Math.max(1, gens.length);
-    const rowSpacing = (height - topMargin - bottomMargin) / rowCount;
-
-    const coords = new Map<string, { x: number; y: number }>();
-    const guideMarkup: string[] = [];
-    const nodeMarkup: string[] = [];
-    const spouseLines: string[] = [];
-    const descentLines: string[] = [];
-
-    gens.forEach((g, rowIdx) => {
-      const rowPeople = scopedPeople
-        .filter((p) => (genMap.get(p.id) ?? 0) === g)
-        .toSorted((a, b) => comparePeopleChronologically(a, b));
-
-      const ordered: Person[] = [];
-      const seen = new Set<string>();
-      for (const person of rowPeople) {
-        if (seen.has(person.id)) continue;
-        seen.add(person.id);
-        ordered.push(person);
-        for (const sid of spousesOf.get(person.id) ?? []) {
-          const sp = byId.get(sid);
-          if (sp && !seen.has(sp.id) && (genMap.get(sp.id) ?? 0) === g) {
-            seen.add(sp.id);
-            ordered.push(sp);
-          }
-        }
-      }
-
-      const displayRow = ordered.length > 8 ? ordered.slice(0, 8) : ordered;
-      const y = topMargin + rowIdx * rowSpacing + rowSpacing * 0.42;
-      const birthYears = displayRow
-        .map((p) => extractEdtfYear(p.birth_edtf))
-        .filter((v): v is number => v !== null);
-      const deathYears = displayRow
-        .map((p) => extractEdtfYear(p.death_edtf))
-        .filter((v): v is number => v !== null);
-      const minY = birthYears.length > 0 ? Math.min(...birthYears) : null;
-      const maxY =
-        birthYears.length > 1
-          ? Math.max(...birthYears)
-          : deathYears.length > 0
-            ? Math.max(...deathYears)
-            : minY;
-      const spanTag = minY !== null && maxY !== null ? (minY === maxY ? `${minY}` : `${minY}–${maxY}`) : '';
-      const extraCount = ordered.length - displayRow.length;
-
-      guideMarkup.push(
-        `<line x1="${leftMargin - 8}" y1="${(y - 24).toFixed(1)}" x2="${width - rightMargin}" y2="${(y - 24).toFixed(1)}" stroke="${RULE}" stroke-width="0.5" />`,
-        `<text x="6" y="${(y - 2).toFixed(1)}" font-family="${MONO_FONT}" font-size="8" font-weight="600" fill="${INK_NAVY}">GEN. ${toRomanUpper(g + 1)}</text>`,
-        spanTag
-          ? `<text x="6" y="${(y + 10).toFixed(1)}" font-family="${MONO_FONT}" font-size="6.8" fill="${INK_MUTED}">${spanTag}</text>`
-          : '',
-        extraCount > 0
-          ? `<text x="6" y="${(y + 21).toFixed(1)}" font-family="${SERIF_FONT}" font-size="6.6" font-style="italic" fill="${INK_MUTED}">+${extraCount} in dossiers</text>`
-          : ''
-      );
-
-      const n = Math.max(1, displayRow.length);
-      const stepX = usableW / n;
-      displayRow.forEach((person, idx) => {
-        const x = leftMargin + stepX * (idx + 0.5);
-        coords.set(person.id, { x, y });
-        const accent = colorForPerson(person);
-        const isDirect =
-          (person.lineage_group ?? '').toLowerCase().includes('direct') ||
-          (person.lineage_group ?? '').toLowerCase().includes('pivot') ||
-          (person.lineage_group ?? '').toLowerCase().includes('ancestor');
-        const r = isDirect ? 13.5 : 11;
-        const cleanName = cleanPersonDisplayName(person.full_name);
-        const nameLines = splitMedallionName(cleanName, n <= 4 ? 26 : 17);
-        const life = formatDeceasedLifespan(person).replace('Dates unknown', '');
-        const lifeY = y + r + 11.5 + (nameLines.length > 1 ? 9.5 : 0) + 9.5;
-
-        const nameMarkup = nameLines
-          .map(
-            (nl, li) =>
-              `<text x="${x.toFixed(1)}" y="${(y + r + 11.5 + li * 9.5).toFixed(1)}" text-anchor="middle" font-family="${SERIF_FONT}" font-size="8.2" font-weight="600" fill="${INK_DARK}">${escapeXml(nl)}</text>`
-          )
-          .join('');
-
-        nodeMarkup.push(`<g>
-          ${isDirect ? `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="${(r + 2.6).toFixed(1)}" fill="none" stroke="${GOLD}" stroke-width="0.65" />` : ''}
-          <circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="${r}" fill="${PAPER}" stroke="${accent}" stroke-width="1.15" />
-          <text x="${x.toFixed(1)}" y="${(y + 3.1).toFixed(1)}" text-anchor="middle" font-family="${SERIF_FONT}" font-size="8.3" font-weight="600" fill="${accent}">${escapeXml(shortInitials(person.full_name))}</text>
-          ${nameMarkup}
-          ${life ? `<text x="${x.toFixed(1)}" y="${lifeY.toFixed(1)}" text-anchor="middle" font-family="${MONO_FONT}" font-size="6.6" fill="${INK_MUTED}">${escapeXml(life)}</text>` : ''}
-        </g>`);
-      });
-    });
-
-    // Draw solid gold marriage clasps between adjacent spouses on the same row
-    const drawnSpouses = new Set<string>();
-    for (const [id, pos] of coords) {
-      for (const sid of spousesOf.get(id) ?? []) {
-        const other = coords.get(sid);
-        if (!other || Math.abs(pos.y - other.y) > 2) continue;
-        const key = [id, sid].toSorted().join('::');
-        if (drawnSpouses.has(key)) continue;
-        drawnSpouses.add(key);
-        const x1 = Math.min(pos.x, other.x) + 16;
-        const x2 = Math.max(pos.x, other.x) - 16;
-        if (x2 > x1 + 4) {
-          const midX = (x1 + x2) / 2;
-          spouseLines.push(
-            `<line x1="${x1.toFixed(1)}" y1="${(pos.y - 1.5).toFixed(1)}" x2="${x2.toFixed(1)}" y2="${(pos.y - 1.5).toFixed(1)}" stroke="${GOLD}" stroke-width="0.9" />`,
-            `<line x1="${x1.toFixed(1)}" y1="${(pos.y + 1.5).toFixed(1)}" x2="${x2.toFixed(1)}" y2="${(pos.y + 1.5).toFixed(1)}" stroke="${GOLD}" stroke-width="0.9" />`,
-            `<polygon points="${midX.toFixed(1)},${(pos.y - 3.5).toFixed(1)} ${(midX + 3.5).toFixed(1)},${pos.y.toFixed(1)} ${midX.toFixed(1)},${(pos.y + 3.5).toFixed(1)} ${(midX - 3.5).toFixed(1)},${pos.y.toFixed(1)}" fill="${GOLD}" />`
-          );
-        }
-      }
-    }
-
-    // Draw crisp orthogonal parent-to-child hairline brackets
-    for (const [childId, childPos] of coords) {
-      const parentPositions = (parentsOf.get(childId) ?? [])
-        .map((pid) => coords.get(pid))
-        .filter((p): p is { x: number; y: number } => p !== undefined && p.y < childPos.y - 10);
-      if (parentPositions.length === 0) continue;
-      const parentAnchorX = parentPositions.reduce((sum, p) => sum + p.x, 0) / parentPositions.length;
-      const parentAnchorY = Math.max(...parentPositions.map((p) => p.y)) + 44;
-      const childTopY = childPos.y - 18;
-      const midY = (parentAnchorY + childTopY) / 2;
-      if (childTopY > parentAnchorY + 2) {
-        descentLines.push(
-          `<path d="M ${parentAnchorX.toFixed(1)} ${parentAnchorY.toFixed(1)} V ${midY.toFixed(1)} H ${childPos.x.toFixed(1)} V ${childTopY.toFixed(1)}" fill="none" stroke="#647082" stroke-width="0.7" />`
-        );
-      }
-    }
-
-    return `<svg class="book-pedigree-svg" viewBox="0 0 ${width} ${height}" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="${escapeXml(sideLabel)}">
-      <rect x="0" y="0" width="${width}" height="${height}" fill="${PAPER}" />
-      ${guideMarkup.join('\n')}
-      ${descentLines.join('\n')}
-      ${spouseLines.join('\n')}
-      ${nodeMarkup.join('\n')}
-      <line x1="6" y1="${height - 26}" x2="${width - rightMargin}" y2="${height - 26}" stroke="${RULE}" stroke-width="0.6" />
-      <g transform="translate(6, ${height - 11})">
-        ${branchLegend
-          .slice(0, 3)
-          .map(
-            (item, idx) =>
-              `<circle cx="${idx * 92 + 5}" cy="-3" r="4" fill="${PAPER}" stroke="${item.color}" stroke-width="1" />${idx === 0 ? `<circle cx="5" cy="-3" r="5.6" fill="none" stroke="${GOLD}" stroke-width="0.55" />` : ''}<text x="${idx * 92 + 14}" y="0" font-family="${SERIF_FONT}" font-size="7.1" fill="${INK_MUTED}">${escapeXml(formatBranchLegendLabel(item.label, 20))}</text>`
-          )
-          .join('')}
-        <line x1="${Math.min(3, branchLegend.length) * 92 + 8}" y1="-4.5" x2="${Math.min(3, branchLegend.length) * 92 + 22}" y2="-4.5" stroke="${GOLD}" stroke-width="0.9" />
-        <line x1="${Math.min(3, branchLegend.length) * 92 + 8}" y1="-2" x2="${Math.min(3, branchLegend.length) * 92 + 22}" y2="-2" stroke="${GOLD}" stroke-width="0.9" />
-        <text x="${Math.min(3, branchLegend.length) * 92 + 28}" y="0" font-family="${SERIF_FONT}" font-size="7.1" fill="${INK_MUTED}">Marriage</text>
-        <line x1="${Math.min(3, branchLegend.length) * 92 + 74}" y1="-3" x2="${Math.min(3, branchLegend.length) * 92 + 90}" y2="-3" stroke="#647082" stroke-width="0.8" />
-        <text x="${Math.min(3, branchLegend.length) * 92 + 96}" y="0" font-family="${SERIF_FONT}" font-size="7.1" fill="${INK_MUTED}">Descent</text>
-        <text x="${width - 28}" y="0" text-anchor="end" font-family="${MONO_FONT}" font-size="7" fill="${INK_MUTED}">${escapeXml(sideLabel)}</text>
-      </g>
-    </svg>`;
-  };
-
-  return {
-    leftSvg: renderHalfPlate(
-      0,
-      Math.min(maxGen, splitGen - 1),
-      `Generations I–${toRomanUpper(Math.min(generationCount, splitGen))} — Continues Facing Page`
-    ),
-    rightSvg: renderHalfPlate(
-      Math.min(maxGen, splitGen),
-      maxGen,
-      `Continued from Facing Page · Generations ${toRomanUpper(Math.min(generationCount, splitGen + 1))}–${toRomanUpper(generationCount)}`
-    ),
-    generationCount,
-  };
-}
-
-export {
-  type PedigreeLayoutOptions,
-  renderAhnentafelPedigreeChartSvg,
-  renderAhnentafelPedigreePlateSvg,
-} from './bookPedigreeLayout.js';
 
 export interface MigrationAtlasPlateResult {
   readonly svg: string;

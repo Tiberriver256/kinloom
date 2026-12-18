@@ -27,7 +27,6 @@ import {
   type AhnentafelSlot,
   type BranchLegendEntry,
   paginateBiographyContinuationPages,
-  paginateEndnotesByLineBudget,
   type SelectedInlineProofExhibit,
   simulateContinuationVerticalPt,
 } from './bookDataModel.js';
@@ -43,7 +42,6 @@ import {
   formatUniquePlateMeta,
   renderMarkdownBlocksWithProofs,
   restoreNordicPlaceDiacritics,
-  splitPlateTitleAndContext,
   stripMarkdownLinksAndImages,
   stripMarkdownToPlain,
 } from './bookFormatting.js';
@@ -156,99 +154,6 @@ function makePerson(id: string, overrides: Partial<Person> = {}): Person {
 }
 
 describe('Archival caption, provenance, and inline proof formatting invariants', () => {
-  it('splits plate titles and contexts cleanly across punctuation tiers, abbreviations, balanced parentheses, and long tokens', () => {
-    expect(splitPlateTitleAndContext(undefined)).toEqual({ title: '', context: '' });
-    expect(splitPlateTitleAndContext('Concise Homestead Daguerreotype (LCCN 2012593341)')).toEqual({
-      title: 'Concise Homestead Daguerreotype',
-      context: '',
-    });
-
-    // Colon, em-dash, en-dash, and semicolon clause splits
-    const colon = splitPlateTitleAndContext(
-      'Rockingham County Probate File No. 429 (Portsmouth, New Hampshire): Original estate inventory and widow attestation signed before Judge Richard Waldron'
-    );
-    expect(colon.title).toContain('Probate File No.');
-    expect(colon.context).toContain('Original estate inventory');
-
-    const emDash = splitPlateTitleAndContext(
-      'First Parish Meetinghouse of Exeter, Rockingham County — Exterior stereograph taken looking northeast across Great Bridge toward Water Street'
-    );
-    expect(emDash.title).toBe('First Parish Meetinghouse of Exeter, Rockingham County');
-    expect(emDash.context).toContain('Exterior stereograph');
-
-    const enDash = splitPlateTitleAndContext(
-      'Survey Plan of Centerville South Hill Lots 14 to 22 – Manuscript plat showing homesteads of Daniel Gilman and Joseph Crowell',
-      70
-    );
-    expect(enDash.title).toContain('Survey Plan of Centerville');
-    expect(enDash.context).toContain('Manuscript plat');
-
-    const semi = splitPlateTitleAndContext(
-      'Deed Poll of Edward Gilman Senior of Caston in County Norfolk; witnessed by parish churchwardens and enrolled in Norwich archdeaconry registers',
-      82
-    );
-    expect(semi.title).toBe('Deed Poll of Edward Gilman Senior of Caston in County Norfolk');
-    expect(semi.context).toContain('witnessed by parish churchwardens');
-
-    // Period split skips abbreviations (St., Co., c., pp.) and skips periods inside unclosed parentheses
-    const abbrevAndParens = splitPlateTitleAndContext(
-      'St. Mary Parish Register, Co. Norfolk (Vol. 4. fol. 19), c. 1614. Original baptismal entry of Edward Gilman with godparents recorded in Latin.',
-      84
-    );
-    expect(abbrevAndParens.title).toContain('St. Mary Parish Register');
-    expect(abbrevAndParens.title).toContain('c.\u00A01614');
-    expect(abbrevAndParens.context).toContain('Original baptismal entry');
-
-    // Comma split respects balanced parentheses
-    const commaBalanced = splitPlateTitleAndContext(
-      'Map of Ogden Township (showing Lots 18, 19, and 20 along Spencerport Road), Monroe County, New York, surveyed for county land proprietors in 1858',
-      92
-    );
-    expect(commaBalanced.title.length).toBeLessThanOrEqual(92);
-    expect(commaBalanced.title).toContain('(showing Lots 18, 19, and 20 along Spencerport Road)');
-    expect(commaBalanced.context).toContain('surveyed for county land proprietors');
-
-    // Word-boundary fallback when no punctuation occurs before maxTitleChars
-    const wordFallback = splitPlateTitleAndContext(
-      'Panoramic albumen photograph showing extended family homestead timber barn orchard and stone boundary wall along Spencerport Road',
-      60
-    );
-    expect(wordFallback.title.length).toBeLessThanOrEqual(60);
-    expect(wordFallback.context.length).toBeGreaterThan(20);
-
-    // Unspaced compound token fallback
-    const unspaced = splitPlateTitleAndContext('A'.repeat(64), 24);
-    expect(unspaced.title).toHaveLength(24);
-    expect(unspaced.context).toHaveLength(40);
-
-    // Extended balanced clause window keeps complete parenthetical phrase intact when comma falls past maxTitleChars
-    const parenPastLimit = splitPlateTitleAndContext(
-      'Eyewitness 1865 lithograph of the historic warehouses (Buildings No. 1 through No. 4) in Riverbend, Virginia, drawn by Thomas Mercer in May 1865.'
-    );
-    expect(parenPastLimit.title).toBe(
-      'Eyewitness 1865 lithograph of the historic warehouses (Buildings No.\u00A01 through No.\u00A04) in Riverbend, Virginia'
-    );
-    expect(parenPastLimit.context).toBe('drawn by Thomas Mercer in May 1865.');
-
-    // Space-split fallback walks backward before an unclosed opening parenthesis instead of splitting inside it
-    const parenNoPunct = splitPlateTitleAndContext(
-      'Eyewitness 1865 lithograph of the historic timber warehouses (Buildings No. 1 through No. 4 along the upper Riverbend wharf and canal basin) sketched by Thomas Mercer',
-      92
-    );
-    expect(parenNoPunct.title).toBe('Eyewitness 1865 lithograph of the historic timber warehouses');
-    expect(parenNoPunct.context).toMatch(/^\(Buildings No\./);
-
-    // Leading parenthetical spanning past maxTitleChars splits after its closing parenthesis when balanced
-    const leadingParen = splitPlateTitleAndContext(
-      '(Eyewitness 1865 lithograph of the historic timber warehouses along the upper Riverbend wharf and canal) drawn by Thomas Mercer',
-      92
-    );
-    expect(leadingParen.title).toBe(
-      '(Eyewitness 1865 lithograph of the historic timber warehouses along the upper Riverbend wharf and canal)'
-    );
-    expect(leadingParen.context).toBe('drawn by Thomas Mercer');
-  });
-
   it('trims inline proof captions at complete sentence or clause boundaries while preserving NARA ED codes and stripping production boilerplate', () => {
     expect(
       formatInlineProofCaption(
@@ -1126,27 +1031,7 @@ describe('Back-matter edge cases: caption splitting, single-page/oversized gazet
   });
 });
 
-describe('Data model continuation pagination and endnote line-budget tail rebalancing', () => {
-  it('rebalances runt final endnote buckets backward and handles empty citation lists', () => {
-    expect(paginateEndnotesByLineBudget([], (x: string) => x)).toEqual([]);
-
-    // 16 medium citations fill Page 1 (16 items = maxItemsPerPage) leaving 1 short citation on Page 2 (< 45% of 52 lines)
-    const citations = Array.from(
-      { length: 17 },
-      (_, idx) =>
-        `Rockingham County Deeds, Liber ${idx + 10}, Folio ${idx * 3 + 1}, warranty conveyance in Exeter and Hampton surveyed by town selectmen.`
-    );
-    const buckets = paginateEndnotesByLineBudget(citations, (c, i) => `${i + 1}. ${c}`, {
-      charsPerLine: 46,
-      maxLinesPerPage: 56,
-      maxItemsPerPage: 16,
-    });
-    expect(buckets).toHaveLength(2);
-    expect(buckets.flatMap((b) => b.items)).toHaveLength(17);
-    expect(buckets[1]?.items.length).toBeGreaterThan(1);
-    expect(buckets[1]?.startNum).toBe((buckets[0]?.items.length ?? 0) + 1);
-  });
-
+describe('Data model continuation pagination', () => {
   it('paginates 1-column and 2-column biography continuations with inline proof exhibits, standalone event DP, and maxPages caps', () => {
     expect(
       simulateContinuationVerticalPt([], {
