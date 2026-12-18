@@ -1,7 +1,7 @@
 import type { ArchiveBundle, ArchiveEvent, CoPresenceItem, MediaItem, Person } from '@kinloom/core';
 import { findNearestEventForPerson } from '@kinloom/core';
 import type React from 'react';
-import { Suspense, useCallback } from 'react';
+import { Suspense, useCallback, useMemo } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { triggerPersonGedcomDownload } from '../browser/download.js';
 import { resolveAssetUrl } from '../components/Atoms.js';
@@ -86,9 +86,11 @@ function resolveHasTopBarDesktopShare(
   return isSignedInMember || bundle.meta.build_mode !== 'private';
 }
 
+const EMPTY_NAMESAKES: readonly Person[] = [];
+
 function findPersonNamesakes(bundle: ArchiveBundle, person: Person): readonly Person[] {
   if (person.is_living) {
-    return [];
+    return EMPTY_NAMESAKES;
   }
   const targetBase = normalizeNamesakeBase(person.full_name);
   return bundle.people.filter(
@@ -175,6 +177,10 @@ export const PersonPage: React.FC = () => {
     peopleById,
     placesById,
   });
+  const personNamesakes = useMemo(
+    () => (bundle && person ? findPersonNamesakes(bundle, person) : EMPTY_NAMESAKES),
+    [bundle, person]
+  );
 
   const handleOpenCitationMedia = useCallback(
     (media: MediaItem) => {
@@ -262,7 +268,7 @@ export const PersonPage: React.FC = () => {
               immediateFamily={data.immediateFamily}
               residenceSpans={data.personResidenceSpans}
               placesById={placesById}
-              namesakes={findPersonNamesakes(bundle, person)}
+              namesakes={personNamesakes}
               onOpenPortraitLightbox={() => {
                 const next = resolvePortraitLightboxState(person, data.personMedia, resolvedPortraitUrl);
                 if (next) {

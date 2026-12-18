@@ -10,8 +10,8 @@ import type {
 } from '@kinloom/core';
 import {
   buildPersonThumbMap,
+  computeCoPresenceForEvent,
   computePersonCompleteness,
-  computeRadarForEvent,
   getEventsForPerson,
   partitionPersonNarratives,
 } from '@kinloom/core';
@@ -39,14 +39,7 @@ const EMPTY_IMMEDIATE_FAMILY: ImmediateFamilySummary = {
   livingChildCount: 0,
 };
 
-const EMPTY_RADAR = {
-  coPresenceVisible: [] as readonly CoPresenceItem[],
-  coPresenceOverflow: [] as readonly CoPresenceItem[],
-  localVisible: [] as readonly ArchiveEvent[],
-  localOverflow: [] as readonly ArchiveEvent[],
-  macroVisible: [] as readonly ArchiveEvent[],
-  macroOverflow: [] as readonly ArchiveEvent[],
-};
+const EMPTY_CO_PRESENCE: readonly CoPresenceItem[] = [];
 
 function formatRecentlyViewedPersonMeta(person: Person): string {
   if (person.is_living) {
@@ -254,22 +247,13 @@ export function usePersonRadarData(options: {
 }) {
   const { bundle, person, personEvents, activeEvent, peopleById, placesById } = options;
 
-  const radar = useMemo(
-    () =>
-      bundle && person
-        ? computeRadarForEvent(bundle, activeEvent, person.id, peopleById, placesById)
-        : EMPTY_RADAR,
-    [bundle, activeEvent, person, peopleById, placesById]
-  );
-
   const alsoHereByEventId = useMemo(() => {
     const map = new Map<string, readonly CoPresenceItem[]>();
     if (!bundle || !person) {
       return map;
     }
     for (const ev of personEvents) {
-      const evRadar = computeRadarForEvent(bundle, ev, person.id, peopleById, placesById);
-      const items = [...evRadar.coPresenceVisible, ...evRadar.coPresenceOverflow];
+      const items = computeCoPresenceForEvent(bundle, ev, person.id, peopleById, placesById);
       if (items.length > 0) {
         map.set(ev.id, items);
       }
@@ -277,12 +261,11 @@ export function usePersonRadarData(options: {
     return map;
   }, [bundle, person, personEvents, peopleById, placesById]);
 
-  const alsoHere = useMemo(
-    () => [...radar.coPresenceVisible, ...radar.coPresenceOverflow],
-    [radar.coPresenceVisible, radar.coPresenceOverflow]
-  );
+  const alsoHere = activeEvent
+    ? (alsoHereByEventId.get(activeEvent.id) ?? EMPTY_CO_PRESENCE)
+    : EMPTY_CO_PRESENCE;
 
-  return { radar, alsoHereByEventId, alsoHere };
+  return { alsoHereByEventId, alsoHere };
 }
 
 export function resolveCitationMediaLightboxState(
