@@ -1,6 +1,7 @@
 import {
   type CallerPrincipal,
   type EntityReadStore,
+  entityLookupCompositeKey,
   isOgPersonRedacted,
   type KinloomServerPluginContext,
   type KinloomServerPluginReadonlySettingsContext,
@@ -9,6 +10,7 @@ import {
   type PluginSettingScalarValue,
   type PluginSettingsSchema,
   parseEntityPayload,
+  type StoredEntityRecord,
   scrubLivingNames,
   storedRecordToEntityPayload,
 } from '@kinloom/core';
@@ -415,20 +417,52 @@ const AncestorPersonDataSchema = z.object({
   is_living: z.boolean().optional(),
 });
 
-async function resolveDeceasedAncestorRefs(
+/**
+ * Resolves public deceased ancestor attribution refs for a set of person IDs.
+ * Living-person privacy filter: pre-filters `livingPersonIds` before any store lookup
+ * and strips deleted records, non-person entities, records with `is_living === true`,
+ * and records with `full_name === 'Living'`. Uses `getEntitiesBatch` in one round-trip
+ * when supported by the store, falling back to parallel `getEntity` calls otherwise.
+ */
+export async function resolveDeceasedAncestorRefs(
   personIds: Iterable<string>,
-  entityStore: Pick<EntityReadStore, 'getEntity'>,
+  entityStore: Pick<EntityReadStore, 'getEntity' | 'getEntitiesBatch'>,
   livingPersonIds: ReadonlySet<string>
 ): Promise<Map<string, PublicRecipeAncestorRef>> {
-  const uniqueIds = new Set<string>();
+  const uniqueIds: string[] = [];
+  const seen = new Set<string>();
   for (const id of personIds) {
-    if (!livingPersonIds.has(id)) {
-      uniqueIds.add(id);
+    if (id.length > 0 && !livingPersonIds.has(id) && !seen.has(id)) {
+      seen.add(id);
+      uniqueIds.push(id);
     }
   }
   const resolved = new Map<string, PublicRecipeAncestorRef>();
-  for (const personId of uniqueIds) {
-    const entity = await entityStore.getEntity('person', personId);
+  if (uniqueIds.length === 0) {
+    return resolved;
+  }
+
+  const entitiesByPersonId = new Map<string, StoredEntityRecord | null>();
+  if (entityStore.getEntitiesBatch) {
+    const batchRows = await entityStore.getEntitiesBatch(
+      uniqueIds.map((entityId) => ({ entityType: 'person' as const, entityId }))
+    );
+    for (const personId of uniqueIds) {
+      entitiesByPersonId.set(personId, batchRows.get(entityLookupCompositeKey('person', personId)) ?? null);
+    }
+  } else {
+    const fetched = await Promise.all(
+      uniqueIds.map(async (personId) => ({
+        personId,
+        entity: await entityStore.getEntity('person', personId),
+      }))
+    );
+    for (const { personId, entity } of fetched) {
+      entitiesByPersonId.set(personId, entity);
+    }
+  }
+
+  for (const [personId, entity] of entitiesByPersonId) {
     if (
       !entity ||
       entity.deleted_at !== null ||
@@ -442,7 +476,7 @@ async function resolveDeceasedAncestorRefs(
       continue;
     }
     const person = parsed.data;
-    if (person.is_living === true || person.full_name === 'Living') {
+    if (person.is_living === true || person.full_name === 'Living' || livingPersonIds.has(person.id)) {
       continue;
     }
     resolved.set(personId, {
@@ -1088,17 +1122,13 @@ export function createRecipesServerPlugin(options: RecipesServerPluginOptions = 
       };
 
       if (favoritesRequested && viewerActorKey === null) {
-        const facetOnly = await repo.listRecipes({
-          limit: 1,
-          offset: 0,
-          exclude_living_person_ids: livingIds,
-        });
+        const facets = await repo.getCatalogFacets();
         return jsonResponse({
           recipes: [],
           total: 0,
           limit: pagination.limit,
           offset: pagination.offset,
-          facets: facetOnly.facets,
+          facets,
           display: { show_home_widget: settings.show_home_widget },
           permissions: catalogPermissions,
         });
@@ -1222,6 +1252,7 @@ export function createRecipesServerPlugin(options: RecipesServerPluginOptions = 
         limit: pagination.limit,
         offset: pagination.offset,
         exclude_living_person_ids: livingIds,
+        include_facets: false,
       });
 
       const recipes = result.items.map((item) =>

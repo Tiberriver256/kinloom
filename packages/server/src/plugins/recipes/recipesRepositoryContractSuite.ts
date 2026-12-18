@@ -291,6 +291,45 @@ export function runRecipesRepositoryContractSuite(
         // JSON syntax characters must not match tags_json spuriously
         const byQuote = await repo.listRecipes({ q: '"' });
         expect(byQuote.items).toEqual([]);
+        expect(byQuote.total).toBe(0);
+
+        // Paginated search with viewer_actor_key preserves sort order and star status
+        const byAutumnPaginated = await repo.listRecipes({
+          q: 'autumn',
+          sort: 'alpha',
+          limit: 1,
+          offset: 1,
+          viewer_actor_key: 'usr_alpha',
+        });
+        expect(byAutumnPaginated.total).toBe(2);
+        expect(byAutumnPaginated.items.map((i) => i.recipe.id)).toEqual(['rec_a']);
+        expect(byAutumnPaginated.items[0]?.viewer_has_starred).toBe(true);
+
+        // getCatalogFacets() matches listRecipes().facets directly
+        expect(await repo.getCatalogFacets()).toEqual({
+          courses: ['bread', 'dessert', 'soup_salad'],
+          tags: ['autumn', 'baking', 'pie', 'winter'],
+        });
+
+        // include_facets: false skips facet population while keeping items and total accurate
+        const withoutFacets = await repo.listRecipes({
+          attributed_person_id: 'per_deceased_1',
+          include_facets: false,
+        });
+        expect(withoutFacets.total).toBe(2);
+        expect(withoutFacets.items.map((i) => i.recipe.id)).toEqual(['rec_c', 'rec_a']);
+        expect(withoutFacets.facets).toEqual({ courses: [], tags: [] });
+
+        const livingWithoutFacets = await repo.listRecipes({
+          attributed_person_id: 'per_reclassified_living',
+          exclude_living_person_ids: new Set(['per_reclassified_living']),
+          include_facets: false,
+        });
+        expect(livingWithoutFacets).toEqual({
+          items: [],
+          total: 0,
+          facets: { courses: [], tags: [] },
+        });
       } finally {
         await dispose?.();
       }
@@ -622,6 +661,85 @@ export function runRecipesRepositoryContractSuite(
             nowIso: '2026-11-27T08:01:00.000Z',
           })
         ).rejects.toBeInstanceOf(KinloomHttpError);
+      } finally {
+        await dispose?.();
+      }
+    });
+
+    it('chunks IN-clause queries safely above 120 IDs, preserves soft-delete and sort parity, and short-circuits empty matches', async () => {
+      const { repo, dispose } = await createRepo();
+      try {
+        const actor = { id: 'clara@archive.example.test', name: 'Clara Alder' };
+        const totalSeeded = 130;
+        const allIds: string[] = [];
+        for (let idx = 0; idx < totalSeeded; idx += 1) {
+          const id = `rec_bulk_${String(idx).padStart(3, '0')}`;
+          allIds.push(id);
+          const nowIso = new Date(Date.UTC(2026, 10, 1, 0, idx, 0)).toISOString();
+          await repo.createRecipe({
+            id,
+            data: CreateRecipeInputSchema.parse({
+              title: `Bulk Chunk Soup ${String(idx).padStart(3, '0')}`,
+              summary: 'Batch pagination and D1 parameter limit test',
+              course: idx % 2 === 0 ? 'soup_salad' : 'bread',
+              tags: ['bulk-chunk'],
+            }),
+            actor,
+            nowIso,
+          });
+          if (idx % 3 === 0) {
+            await repo.starRecipe(id, 'usr_bulk', nowIso);
+          }
+        }
+        // Soft-delete one recipe and confirm it disappears from search, counts, and hydration
+        await repo.softDeleteRecipe('rec_bulk_000', '2026-11-28T00:00:00.000Z', actor);
+
+        // > 120 IDs passed to getStarredRecipeIds must chunk below D1's 100-param limit
+        const starred = await repo.getStarredRecipeIds('usr_bulk', allIds);
+        expect(starred.size).toBe(44); // idx 0, 3, 6, ..., 129 (star row remains for rec_bulk_000)
+        expect(starred.has('rec_bulk_003')).toBe(true);
+        expect(starred.has('rec_bulk_129')).toBe(true);
+        expect(starred.has('rec_bulk_001')).toBe(false);
+
+        // Empty array short-circuits cleanly without invalid IN () SQL
+        expect((await repo.getStarredRecipeIds('usr_bulk', [])).size).toBe(0);
+
+        // Search > 120 matches with limit=100 exercises multi-chunk hydration + viewer star join + deterministic sort
+        const page1 = await repo.listRecipes({
+          q: 'Bulk Chunk Soup',
+          sort: 'alpha',
+          limit: 100,
+          offset: 0,
+          viewer_actor_key: 'usr_bulk',
+        });
+        expect(page1.total).toBe(129);
+        expect(page1.items).toHaveLength(100);
+        expect(page1.items[0]?.recipe.id).toBe('rec_bulk_001');
+        expect(page1.items[0]?.viewer_has_starred).toBe(false);
+        expect(page1.items[2]?.recipe.id).toBe('rec_bulk_003');
+        expect(page1.items[2]?.viewer_has_starred).toBe(true);
+        expect(page1.items[99]?.recipe.id).toBe('rec_bulk_100');
+
+        const page2 = await repo.listRecipes({
+          q: 'Bulk Chunk Soup',
+          sort: 'alpha',
+          limit: 100,
+          offset: 100,
+          viewer_actor_key: 'usr_bulk',
+        });
+        expect(page2.total).toBe(129);
+        expect(page2.items).toHaveLength(29);
+        expect(page2.items[0]?.recipe.id).toBe('rec_bulk_101');
+        expect(page2.items[28]?.recipe.id).toBe('rec_bulk_129');
+        expect(page2.items[28]?.viewer_has_starred).toBe(true);
+
+        // Zero-match search short-circuits hydration cleanly
+        const emptySearch = await repo.listRecipes({
+          q: 'no-such-bulk-recipe-xyz',
+          viewer_actor_key: 'usr_bulk',
+        });
+        expect(emptySearch.total).toBe(0);
+        expect(emptySearch.items).toEqual([]);
       } finally {
         await dispose?.();
       }

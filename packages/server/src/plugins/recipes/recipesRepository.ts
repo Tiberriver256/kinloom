@@ -42,6 +42,7 @@ export interface ListRecipesQuery {
   readonly limit?: number | undefined;
   readonly offset?: number | undefined;
   readonly exclude_living_person_ids?: ReadonlySet<string> | undefined;
+  readonly include_facets?: boolean | undefined;
 }
 
 export interface RecipeListItem {
@@ -161,6 +162,7 @@ export interface RecipesRepository {
   getRecipeBySlug(slug: string): Promise<RecipeRecord | null>;
   getRecipeBySlugOrId(slugOrId: string): Promise<RecipeRecord | null>;
   listRecipes(query?: ListRecipesQuery): Promise<ListRecipesResult>;
+  getCatalogFacets(): Promise<RecipeListFacets>;
   countActiveRecipes(): Promise<number>;
   updateRecipe(input: UpdateRecipeRepoInput): Promise<UpdateRecipeOutcome>;
   softDeleteRecipe(id: string, deletedAt: string, actor: RecipeActorIdentity): Promise<boolean>;
@@ -196,11 +198,16 @@ export interface RecipesRepository {
   softDeleteComment(input: SoftDeleteRecipeCommentRepoInput): Promise<DeleteRecipeCommentOutcome>;
 }
 
+export type SearchableRecipeFields = Pick<
+  RecipeRecord,
+  'title' | 'summary' | 'provenance_note' | 'source_era' | 'tags'
+>;
+
 /**
  * Shared search matcher used by both InMemory and SQL repositories to guarantee
  * identical substring matching semantics on title, summary, provenance_note, source_era, and tags.
  */
-export function matchesRecipeSearchQuery(recipe: RecipeRecord, rawQuery: string): boolean {
+export function matchesRecipeSearchQuery(recipe: SearchableRecipeFields, rawQuery: string): boolean {
   const needle = rawQuery.trim().toLowerCase();
   if (needle.length === 0) {
     return true;

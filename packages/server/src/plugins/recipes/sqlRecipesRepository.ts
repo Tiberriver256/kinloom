@@ -12,7 +12,10 @@ import {
   type ListRecipesResult,
   matchesRecipeSearchQuery,
   type RecipeActorIdentity,
+  type RecipeListFacets,
+  type RecipeListItem,
   type RecipesRepository,
+  type SearchableRecipeFields,
   type SoftDeleteRecipeCommentRepoInput,
   type SoftDeleteRecipePhotoResult,
   type ToggleRecipeStarOutcome,
@@ -41,14 +44,71 @@ const SlugRowSchema = z.object({ slug: z.string().min(1) });
 const IdRowSchema = z.object({ id: z.string().min(1) });
 const RecipeIdRowSchema = z.object({ recipe_id: z.string().min(1) });
 const MaxSortRowSchema = z.object({ max_sort: z.number().int().nullable() });
-const FacetRowSchema = z.object({
-  course: RecipeCourseSchema,
+const CourseFacetRowSchema = z.object({ course: RecipeCourseSchema });
+const TagsFacetRowSchema = z.object({ tags_json: z.string() });
+const ViewerStarRowSchema = z.object({
+  viewer_has_starred: z.union([z.number().int(), z.boolean()]),
+});
+const SearchCandidateRowSchema = z.object({
+  id: z.string().min(1),
+  title: z.string(),
+  summary: z.string(),
+  provenance_note: z.string(),
+  source_era: z.string(),
   tags_json: z.string(),
 });
 const CoverRowSchema = z.object({ cover_photo_id: z.string().nullable() });
 const StarCountRowSchema = z.object({ star_count: z.number().int().min(0) });
 const CommentCountRowSchema = z.object({ comment_count: z.number().int().min(0) });
 const TagsArraySchema = z.array(z.string());
+
+// Keep IN (...) queries strictly <= 75 IDs per chunk (<= 76 params with actor_key),
+// well below Cloudflare D1's 100 bind-parameter cap.
+const SQL_IN_CHUNK_SIZE = 75;
+
+function chunkUniqueIds(ids: readonly string[]): string[][] {
+  if (ids.length === 0) {
+    return [];
+  }
+  const unique: string[] = [];
+  const seen = new Set<string>();
+  for (const id of ids) {
+    if (!seen.has(id)) {
+      seen.add(id);
+      unique.push(id);
+    }
+  }
+  const chunks: string[][] = [];
+  for (let i = 0; i < unique.length; i += SQL_IN_CHUNK_SIZE) {
+    chunks.push(unique.slice(i, i + SQL_IN_CHUNK_SIZE));
+  }
+  return chunks;
+}
+
+interface SearchCandidateRecord extends SearchableRecipeFields {
+  readonly id: string;
+}
+
+function parseRecipeListItemDbRow(raw: Record<string, unknown>): RecipeListItem {
+  const recipe = parseRecipeItemDbRow(raw);
+  const { viewer_has_starred } = ViewerStarRowSchema.parse(raw);
+  return {
+    recipe,
+    viewer_has_starred: viewer_has_starred === 1 || viewer_has_starred === true,
+  };
+}
+
+function parseSearchCandidateDbRow(raw: Record<string, unknown>): SearchCandidateRecord {
+  const row = SearchCandidateRowSchema.parse(raw);
+  return {
+    id: row.id,
+    title: row.title,
+    summary: row.summary,
+    provenance_note: row.provenance_note,
+    source_era: row.source_era,
+    tags: TagsArraySchema.parse(JSON.parse(row.tags_json)),
+  };
+}
 
 function escapeSqlLikePattern(raw: string): string {
   return raw.replace(/[\\%_]/g, (ch) => `\\${ch}`);
@@ -196,30 +256,87 @@ export class SqlRecipesRepository implements RecipesRepository {
     );
   }
 
-  async listRecipes(query: ListRecipesQuery = {}): Promise<ListRecipesResult> {
-    const livingIds = query.exclude_living_person_ids;
-
-    // Collect global catalog facets across active recipes.
-    const facetRows = await this.db.query(
-      'SELECT course, tags_json FROM plugin_recipes_items WHERE deleted_at IS NULL',
-      [],
-      (raw) => FacetRowSchema.parse(raw)
-    );
-    const courseSet = new Set<RecipeCourse>();
+  async getCatalogFacets(): Promise<RecipeListFacets> {
+    const [courseRows, tagRows] = await Promise.all([
+      this.db.query(
+        'SELECT DISTINCT course FROM plugin_recipes_items WHERE deleted_at IS NULL',
+        [],
+        (raw) => CourseFacetRowSchema.parse(raw).course
+      ),
+      this.db.query(
+        "SELECT DISTINCT tags_json FROM plugin_recipes_items WHERE deleted_at IS NULL AND tags_json != '[]'",
+        [],
+        (raw) => TagsFacetRowSchema.parse(raw).tags_json
+      ),
+    ]);
+    const courseSet = new Set<RecipeCourse>(courseRows);
     const tagSet = new Set<string>();
-    for (const row of facetRows) {
-      courseSet.add(row.course);
-      for (const tag of TagsArraySchema.parse(JSON.parse(row.tags_json))) {
+    for (const tagsJson of tagRows) {
+      for (const tag of TagsArraySchema.parse(JSON.parse(tagsJson))) {
         tagSet.add(tag);
       }
     }
-    const facets = {
+    return {
       courses: [...courseSet].sort((a, b) => a.localeCompare(b)),
       tags: [...tagSet].sort((a, b) => a.localeCompare(b)),
     };
+  }
+
+  private async hydrateRecipeListItemsByIds(
+    orderedIds: readonly string[],
+    rColumns: string,
+    viewerActorKey: string | undefined
+  ): Promise<RecipeListItem[]> {
+    const chunks = chunkUniqueIds(orderedIds);
+    if (chunks.length === 0) {
+      return [];
+    }
+    const chunkResults = await Promise.all(
+      chunks.map((chunk) => {
+        const placeholders = chunk.map(() => '?').join(', ');
+        if (viewerActorKey !== undefined) {
+          return this.db.query(
+            `SELECT ${rColumns}, CASE WHEN vs.recipe_id IS NOT NULL THEN 1 ELSE 0 END AS viewer_has_starred
+             FROM plugin_recipes_items r
+             LEFT JOIN plugin_recipes_stars vs ON vs.recipe_id = r.id AND vs.actor_key = ?
+             WHERE r.deleted_at IS NULL AND r.id IN (${placeholders})`,
+            [viewerActorKey, ...chunk],
+            parseRecipeListItemDbRow
+          );
+        }
+        return this.db.query(
+          `SELECT ${rColumns}, 0 AS viewer_has_starred
+           FROM plugin_recipes_items r
+           WHERE r.deleted_at IS NULL AND r.id IN (${placeholders})`,
+          chunk,
+          parseRecipeListItemDbRow
+        );
+      })
+    );
+    const byId = new Map<string, RecipeListItem>();
+    for (const rows of chunkResults) {
+      for (const item of rows) {
+        byId.set(item.recipe.id, item);
+      }
+    }
+    const ordered: RecipeListItem[] = [];
+    for (const id of orderedIds) {
+      const item = byId.get(id);
+      if (item) {
+        ordered.push(item);
+      }
+    }
+    return ordered;
+  }
+
+  async listRecipes(query: ListRecipesQuery = {}): Promise<ListRecipesResult> {
+    const livingIds = query.exclude_living_person_ids;
+    const includeFacets = query.include_facets !== false;
+    const emptyFacets: RecipeListFacets = { courses: [], tags: [] };
 
     // Living ancestor queries must never return recipes attributed to a living person.
     if (query.attributed_person_id !== undefined && livingIds?.has(query.attributed_person_id)) {
+      const facets = includeFacets ? await this.getCatalogFacets() : emptyFacets;
       return { items: [], total: 0, facets };
     }
 
@@ -279,50 +396,80 @@ export class SqlRecipesRepository implements RecipesRepository {
       .map((col) => `r.${col.trim()}`)
       .join(', ');
 
-    let pageRows: RecipeRecord[];
+    const viewerActorKey =
+      query.viewer_actor_key !== undefined && query.viewer_actor_key.length > 0
+        ? query.viewer_actor_key
+        : undefined;
+
+    const facetsPromise: Promise<RecipeListFacets> = includeFacets
+      ? this.getCatalogFacets()
+      : Promise.resolve(emptyFacets);
+
+    let pageItems: readonly RecipeListItem[];
     let total: number;
+    let facets: RecipeListFacets;
 
     if (searchNeedle && searchNeedle.length > 0) {
-      // Refine tags search in JS so JSON punctuation inside tags_json never creates false hits.
-      const candidates = await this.db.query(
-        `SELECT ${rColumns} FROM plugin_recipes_items r${joinSql} WHERE ${whereSql} ORDER BY ${orderBy}`,
-        params,
-        parseRecipeItemDbRow
-      );
-      const matched = candidates.filter((r) => matchesRecipeSearchQuery(r, searchNeedle));
+      // Fetch lightweight searchable columns only, filter in JS so JSON punctuation
+      // inside tags_json never creates false hits, and hydrate full rows for the page slice only.
+      const [resolvedFacets, candidates] = await Promise.all([
+        facetsPromise,
+        this.db.query(
+          `SELECT r.id, r.title, r.summary, r.provenance_note, r.source_era, r.tags_json
+           FROM plugin_recipes_items r${joinSql}
+           WHERE ${whereSql}
+           ORDER BY ${orderBy}`,
+          params,
+          parseSearchCandidateDbRow
+        ),
+      ]);
+      facets = resolvedFacets;
+      const matched = candidates.filter((candidate) => matchesRecipeSearchQuery(candidate, searchNeedle));
       total = matched.length;
-      pageRows = matched.slice(offset, offset + limit);
+      const pageIds = matched.slice(offset, offset + limit).map((candidate) => candidate.id);
+      pageItems = await this.hydrateRecipeListItemsByIds(pageIds, rColumns, viewerActorKey);
     } else {
-      const countRow = await this.db.first(
-        `SELECT COUNT(*) AS count FROM plugin_recipes_items r${joinSql} WHERE ${whereSql}`,
-        params,
-        (raw) => CountRowSchema.parse(raw)
-      );
+      const pageSql =
+        viewerActorKey !== undefined
+          ? `SELECT ${rColumns}, CASE WHEN vs.recipe_id IS NOT NULL THEN 1 ELSE 0 END AS viewer_has_starred
+             FROM plugin_recipes_items r${joinSql}
+             LEFT JOIN plugin_recipes_stars vs ON vs.recipe_id = r.id AND vs.actor_key = ?
+             WHERE ${whereSql}
+             ORDER BY ${orderBy}
+             LIMIT ? OFFSET ?`
+          : `SELECT ${rColumns}, 0 AS viewer_has_starred
+             FROM plugin_recipes_items r${joinSql}
+             WHERE ${whereSql}
+             ORDER BY ${orderBy}
+             LIMIT ? OFFSET ?`;
+      const pageParams: PluginSqlValue[] =
+        viewerActorKey !== undefined
+          ? [viewerActorKey, ...params, limit, offset]
+          : [...params, limit, offset];
+
+      const [resolvedFacets, countRow, fetched] = await Promise.all([
+        facetsPromise,
+        this.db.first(
+          `SELECT COUNT(*) AS count FROM plugin_recipes_items r${joinSql} WHERE ${whereSql}`,
+          params,
+          (raw) => CountRowSchema.parse(raw)
+        ),
+        this.db.query(pageSql, pageParams, parseRecipeListItemDbRow),
+      ]);
+      facets = resolvedFacets;
       total = countRow?.count ?? 0;
-      const fetched = await this.db.query(
-        `SELECT ${rColumns} FROM plugin_recipes_items r${joinSql} WHERE ${whereSql} ORDER BY ${orderBy} LIMIT ? OFFSET ?`,
-        [...params, limit, offset],
-        parseRecipeItemDbRow
-      );
-      pageRows = [...fetched];
+      pageItems = fetched;
     }
 
-    const redacted = livingIds
-      ? pageRows.map((recipe) => redactLivingRecipeAttribution(recipe, livingIds))
-      : pageRows;
-
-    const viewerStarred = query.viewer_actor_key
-      ? await this.getStarredRecipeIds(
-          query.viewer_actor_key,
-          redacted.map((r) => r.id)
-        )
-      : new Set<string>();
+    const items: RecipeListItem[] = livingIds
+      ? pageItems.map((item) => ({
+          recipe: redactLivingRecipeAttribution(item.recipe, livingIds),
+          viewer_has_starred: item.viewer_has_starred,
+        }))
+      : [...pageItems];
 
     return {
-      items: redacted.map((recipe) => ({
-        recipe,
-        viewer_has_starred: viewerStarred.has(recipe.id),
-      })),
+      items,
       total,
       facets,
     };
@@ -691,17 +838,28 @@ export class SqlRecipesRepository implements RecipesRepository {
   }
 
   async getStarredRecipeIds(actorKey: string, recipeIds?: readonly string[]): Promise<ReadonlySet<string>> {
-    if (recipeIds && recipeIds.length === 0) {
-      return new Set();
-    }
-    if (recipeIds && recipeIds.length > 0) {
-      const placeholders = recipeIds.map(() => '?').join(', ');
-      const rows = await this.db.query(
-        `SELECT recipe_id FROM plugin_recipes_stars WHERE actor_key = ? AND recipe_id IN (${placeholders})`,
-        [actorKey, ...recipeIds],
-        (raw) => RecipeIdRowSchema.parse(raw).recipe_id
+    if (recipeIds !== undefined) {
+      const chunks = chunkUniqueIds(recipeIds);
+      if (chunks.length === 0) {
+        return new Set();
+      }
+      const chunkResults = await Promise.all(
+        chunks.map((chunk) => {
+          const placeholders = chunk.map(() => '?').join(', ');
+          return this.db.query(
+            `SELECT recipe_id FROM plugin_recipes_stars WHERE actor_key = ? AND recipe_id IN (${placeholders})`,
+            [actorKey, ...chunk],
+            (raw) => RecipeIdRowSchema.parse(raw).recipe_id
+          );
+        })
       );
-      return new Set(rows);
+      const starred = new Set<string>();
+      for (const rows of chunkResults) {
+        for (const id of rows) {
+          starred.add(id);
+        }
+      }
+      return starred;
     }
     const rows = await this.db.query(
       'SELECT recipe_id FROM plugin_recipes_stars WHERE actor_key = ?',
