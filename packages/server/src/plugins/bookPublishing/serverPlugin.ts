@@ -35,7 +35,12 @@ import { createBookBackendControlPlaneRoutes, resolveCachedBookContentHash } fro
 import { parseImageBytesDimensions } from './bookDataModel.js';
 import { compileArchivalBook } from './compiler.js';
 import { compileArchivalBookEpub } from './epubEngine.js';
-import { computeCoverDimensionsOffline, resolveLuluPodPackageId } from './geometry.js';
+import {
+  computeCoverDimensionsOffline,
+  MAX_HARDCOVER_PAGES,
+  normalizeBookPageCount,
+  resolveLuluPodPackageId,
+} from './geometry.js';
 import {
   BOOK_PUBLISHING_DATABASE_NAMESPACE,
   BOOK_PUBLISHING_PLUGIN_MIGRATIONS,
@@ -50,7 +55,7 @@ import {
   createCloudflareBrowserPdfRenderer,
   isCloudflareBrowserQuickActionBinding,
 } from './pdfEngine.js';
-import { BookPrivacyError } from './privacyGate.js';
+import { BookPrivacyError, runBookPrivacyGate } from './privacyGate.js';
 import {
   createLuluBookPublisherAdapter,
   createMockBookPublisherAdapter,
@@ -1729,31 +1734,117 @@ export function createBookPublishingServerPlugin(
     return loadArchiveBundleForBook(ports, siteConfig);
   }
 
-  function computeFastPublicReadinessCounts(bundle: ArchiveBundle, completeVolumePlan: BookVolumePlan) {
-    const livingIds = new Set<string>();
-    for (const person of bundle.people) {
-      if (person.is_living) {
-        livingIds.add(person.id);
-      }
-    }
-    let includedMedia = 0;
-    let excludedLivingMedia = 0;
-    for (const item of bundle.media ?? []) {
-      const touchesLiving =
-        Boolean(item.person_id && livingIds.has(item.person_id)) ||
-        Boolean((item.person_ids ?? []).some((pid) => livingIds.has(pid)));
-      if (touchesLiving) {
-        excludedLivingMedia += 1;
-      } else {
-        includedMedia += 1;
-      }
-    }
+  /**
+   * Computes public member readiness counts from a raw (unfiltered) ArchiveBundle.
+   * Always enforces `runBookPrivacyGate` with `edition: 'public'`, `includeLiving: false`,
+   * and `allowLivingPortraits: false` so `resolveEffectiveLiving` rules match compilation.
+   */
+  function computeFastPublicReadinessCounts(params: {
+    readonly bundle: ArchiveBundle;
+    readonly siteConfig: KinloomServerPluginContext['siteConfig'];
+    readonly referenceYear: number;
+    readonly completeVolumePlan: BookVolumePlan;
+  }) {
+    const redacted = runBookPrivacyGate({
+      bundle: params.bundle,
+      siteConfig: params.siteConfig,
+      edition: 'public',
+      includeLiving: false,
+      allowLivingPortraits: false,
+      acknowledgeReviewFlags: true,
+      referenceYear: params.referenceYear,
+    });
+    const rawEstimatedPages = params.completeVolumePlan.totalEstimatedPages;
+    const estimatedPages =
+      params.completeVolumePlan.totalPeopleCount > 0 &&
+      !params.completeVolumePlan.isMultiVolume &&
+      rawEstimatedPages <= MAX_HARDCOVER_PAGES
+        ? normalizeBookPageCount(Math.max(1, rawEstimatedPages)).finalPages
+        : rawEstimatedPages;
     return {
-      included_people: completeVolumePlan.totalPeopleCount,
-      excluded_living_people: livingIds.size,
-      included_media: includedMedia,
-      excluded_living_media: excludedLivingMedia,
-      estimated_pages: completeVolumePlan.totalEstimatedPages,
+      included_people: redacted.people.length,
+      excluded_living_people: redacted.excludedLivingPeopleCount,
+      included_media: redacted.media.length,
+      excluded_living_media: redacted.excludedLivingMediaCount,
+      estimated_pages: estimatedPages,
+    };
+  }
+
+  /**
+   * Lightweight admin readiness estimator accepting a raw (unfiltered) ArchiveBundle.
+   * Runs `runBookPrivacyGate` (`edition: 'public'`, `includeLiving: false`,
+   * `allowLivingPortraits: false`), `planArchivalBookVolumes`, and
+   * `computeCoverDimensionsOffline` without HTML/SVG typesetting.
+   * Returns `null` when estimated pages exceed `MAX_HARDCOVER_PAGES` (800).
+   */
+  function computeLightweightAdminReadiness(params: {
+    readonly bundle: ArchiveBundle;
+    readonly siteConfig: KinloomServerPluginContext['siteConfig'];
+    readonly config: BookPublishingRuntimeConfig;
+    readonly referenceYear: number;
+  }): {
+    readonly included_people: number;
+    readonly excluded_living_people: number;
+    readonly included_media: number;
+    readonly excluded_living_media: number;
+    readonly estimated_pages: number;
+    readonly spine_width_in: number;
+    readonly allow_spine_text: boolean;
+    readonly provider_sku: string;
+    readonly review_flags_detected: number;
+  } | null {
+    const redacted = runBookPrivacyGate({
+      bundle: params.bundle,
+      siteConfig: params.siteConfig,
+      edition: 'public',
+      includeLiving: false,
+      allowLivingPortraits: false,
+      acknowledgeReviewFlags: true,
+      referenceYear: params.referenceYear,
+    });
+    const redactedBundle: ArchiveBundle = {
+      ...params.bundle,
+      people: [...redacted.people],
+      events: [...redacted.events],
+      residence_spans: [...redacted.residenceSpans],
+      places: [...redacted.places],
+      kinship: [...redacted.kinship],
+      sources: [...redacted.sources],
+      media: [...redacted.media],
+      narratives: [...redacted.narratives],
+    };
+    const volumePlan = planArchivalBookVolumes({
+      bundle: redactedBundle,
+      siteConfig: params.siteConfig,
+      options: {
+        trimPreset: params.config.defaultTrimPreset,
+        binding: params.config.defaultBinding,
+        paperStock: params.config.defaultPaperStock,
+        edition: 'public',
+        includeLiving: false,
+        allowLivingPortraits: false,
+      },
+    });
+    if (volumePlan.totalEstimatedPages > MAX_HARDCOVER_PAGES) {
+      return null;
+    }
+    const pageCountNorm = normalizeBookPageCount(Math.max(1, volumePlan.totalEstimatedPages));
+    const coverDimensions = computeCoverDimensionsOffline({
+      trimPreset: params.config.defaultTrimPreset,
+      binding: params.config.defaultBinding,
+      paperStock: params.config.defaultPaperStock,
+      interiorPageCount: pageCountNorm.finalPages,
+    });
+    return {
+      included_people: redacted.people.length,
+      excluded_living_people: redacted.excludedLivingPeopleCount,
+      included_media: redacted.media.length,
+      excluded_living_media: redacted.excludedLivingMediaCount,
+      estimated_pages: pageCountNorm.finalPages,
+      spine_width_in: coverDimensions.spineWidthIn,
+      allow_spine_text: coverDimensions.allowSpineText,
+      provider_sku: coverDimensions.providerSku,
+      review_flags_detected: redacted.reviewFlags.length,
     };
   }
 
@@ -2045,26 +2136,6 @@ export function createBookPublishingServerPlugin(
           const bundle = await loadArchiveBundleForBook(serverPorts, ctx.siteConfig);
           const nowIso = serverPorts.clock.nowIso();
 
-          let previewReport: BookBuildReport | null = null;
-          try {
-            const compiled = compileArchivalBook({
-              bundle,
-              siteConfig: ctx.siteConfig,
-              options: {
-                trimPreset: config.defaultTrimPreset,
-                binding: config.defaultBinding,
-                paperStock: config.defaultPaperStock,
-                edition: 'public',
-                acknowledgeReviewFlags: true,
-                generatedAtIso: nowIso,
-                referenceYear: parseReferenceYear(nowIso),
-              },
-            });
-            previewReport = compiled.report;
-          } catch {
-            previewReport = null;
-          }
-
           const jobsStore = resolveJobsStore(ctx);
           const jobs = await jobsStore.listJobs();
           const activePdfRenderer = resolvePdfRenderer({
@@ -2084,6 +2155,38 @@ export function createBookPublishingServerPlugin(
             rendererKind,
           });
           const contentChanged = !latestCached || latestCached.contentHash !== currentContentHash;
+
+          const latestCachedMatchesDefaultPublicSpec =
+            latestCached !== null &&
+            !contentChanged &&
+            latestCached.spec.edition === 'public' &&
+            !latestCached.spec.includeLiving &&
+            !latestCached.spec.allowLivingPortraits &&
+            !latestCached.spec.branchId &&
+            !latestCached.spec.rootPersonId &&
+            latestCached.spec.volumeNumber === undefined &&
+            latestCached.spec.trimPreset === config.defaultTrimPreset &&
+            latestCached.spec.binding === config.defaultBinding &&
+            latestCached.spec.paperStock === config.defaultPaperStock;
+
+          const readinessPayload = latestCachedMatchesDefaultPublicSpec
+            ? {
+                included_people: latestCached.report.counts.includedPeople,
+                excluded_living_people: latestCached.report.counts.excludedLivingPeople,
+                included_media: latestCached.report.counts.includedMedia,
+                excluded_living_media: latestCached.report.counts.excludedLivingMedia,
+                estimated_pages: latestCached.report.counts.finalPageCount,
+                spine_width_in: latestCached.report.coverDimensions.spineWidthIn,
+                allow_spine_text: latestCached.report.coverDimensions.allowSpineText,
+                provider_sku: latestCached.report.coverDimensions.providerSku,
+                review_flags_detected: latestCached.report.privacy.reviewFlagsDetected,
+              }
+            : computeLightweightAdminReadiness({
+                bundle,
+                siteConfig: ctx.siteConfig,
+                config,
+                referenceYear: parseReferenceYear(nowIso),
+              });
 
           let cachedRenderPayload: Record<string, unknown> | null = null;
           if (latestCached) {
@@ -2134,19 +2237,7 @@ export function createBookPublishingServerPlugin(
                 contact_email: config.contactEmail,
               },
               branches: ctx.siteConfig.branches.map((b) => ({ id: b.id, label: b.label })),
-              readiness: previewReport
-                ? {
-                    included_people: previewReport.counts.includedPeople,
-                    excluded_living_people: previewReport.counts.excludedLivingPeople,
-                    included_media: previewReport.counts.includedMedia,
-                    excluded_living_media: previewReport.counts.excludedLivingMedia,
-                    estimated_pages: previewReport.counts.finalPageCount,
-                    spine_width_in: previewReport.coverDimensions.spineWidthIn,
-                    allow_spine_text: previewReport.coverDimensions.allowSpineText,
-                    provider_sku: previewReport.coverDimensions.providerSku,
-                    review_flags_detected: previewReport.privacy.reviewFlagsDetected,
-                  }
-                : null,
+              readiness: readinessPayload,
               current_content_hash: currentContentHash,
               content_changed: contentChanged,
               cached_render: cachedRenderPayload,
@@ -2472,7 +2563,12 @@ export function createBookPublishingServerPlugin(
                 pdf_available: pdfAvailable,
                 epub_available: true,
                 branches: branchesPayload,
-                readiness: computeFastPublicReadinessCounts(bundle, defaultPlan),
+                readiness: computeFastPublicReadinessCounts({
+                  bundle,
+                  siteConfig: ctx.siteConfig,
+                  referenceYear: parseReferenceYear(nowIso),
+                  completeVolumePlan: defaultPlan,
+                }),
                 content_changed: true,
                 cached_render: null,
               },
@@ -2534,32 +2630,6 @@ export function createBookPublishingServerPlugin(
             'portrait-pdf': portraitPlans.byBranch,
             'landscape-pdf': landscapePlans.byBranch,
           };
-
-          // Skip expensive full-book HTML/SVG typesetting on multi-volume archives (where volumePlanner
-          // already provides the authoritative totalEstimatedPages in <2ms).
-          let previewReport: BookBuildReport | null = null;
-          if (!completeVolumePlan.isMultiVolume) {
-            try {
-              const compiled = compileArchivalBook({
-                bundle,
-                siteConfig: ctx.siteConfig,
-                options: {
-                  trimPreset: config.defaultTrimPreset,
-                  binding: config.defaultBinding,
-                  paperStock: config.defaultPaperStock,
-                  edition: 'public',
-                  includeLiving: false,
-                  allowLivingPortraits: false,
-                  acknowledgeReviewFlags: true,
-                  generatedAtIso: nowIso,
-                  referenceYear: parseReferenceYear(nowIso),
-                },
-              });
-              previewReport = compiled.report;
-            } catch {
-              previewReport = null;
-            }
-          }
 
           const nowMs = Date.parse(nowIso) || Date.now();
           const latestCached = await loadCachedRenderManifest(serverPorts, BOOK_RENDER_CACHE_LATEST_KEY);
@@ -2774,15 +2844,21 @@ export function createBookPublishingServerPlugin(
             );
           }
 
-          const readinessPayload = previewReport
-            ? {
-                included_people: previewReport.counts.includedPeople,
-                excluded_living_people: previewReport.counts.excludedLivingPeople,
-                included_media: previewReport.counts.includedMedia,
-                excluded_living_media: previewReport.counts.excludedLivingMedia,
-                estimated_pages: previewReport.counts.finalPageCount,
-              }
-            : computeFastPublicReadinessCounts(bundle, completeVolumePlan);
+          const readinessPayload =
+            safeCached && !contentChanged
+              ? {
+                  included_people: safeCached.report.counts.includedPeople,
+                  excluded_living_people: safeCached.report.counts.excludedLivingPeople,
+                  included_media: safeCached.report.counts.includedMedia,
+                  excluded_living_media: safeCached.report.counts.excludedLivingMedia,
+                  estimated_pages: safeCached.report.counts.finalPageCount,
+                }
+              : computeFastPublicReadinessCounts({
+                  bundle,
+                  siteConfig: ctx.siteConfig,
+                  referenceYear: parseReferenceYear(nowIso),
+                  completeVolumePlan,
+                });
 
           return jsonResponse(
             {
