@@ -699,7 +699,6 @@
     font-size: var(--text-lg);
     line-height: 1.15;
     margin-bottom: 0;
-    white-space: nowrap;
   }
 
   .evidence-banner-lead {
