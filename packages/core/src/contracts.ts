@@ -1,5 +1,6 @@
 import type {
   ActiveEntitiesByTypesResult,
+  ActiveEntityCountsResult,
   AgentTokenRecord,
   ArchiveRawSnapshot,
   AtomicMutationOp,
@@ -61,6 +62,7 @@ import type {
 
 export {
   type ActiveEntitiesByTypesResult,
+  type ActiveEntityCountsResult,
   type AgentTokenRecord,
   type ArchiveRawSnapshot,
   type AtomicMutationOp,
@@ -187,6 +189,13 @@ export interface EntityReadStore {
   loadActiveEntitiesByTypes?(
     entityTypes: readonly NonKinshipEntityType[]
   ): Promise<ActiveEntitiesByTypesResult>;
+  /**
+   * Returns active (non-deleted) entity counts grouped by non-kinship `entity_type` alongside
+   * the current `head_revision_id`, without loading `data_json` or `kinship_edges`.
+   * Raw store output (unfiltered for living-person privacy; callers must apply living-person
+   * privacy rules, e.g., combining `person` with `getLivingPersonIds()`).
+   */
+  getActiveEntityCounts?(): Promise<ActiveEntityCountsResult>;
   loadActiveSnapshot(): Promise<ArchiveRawSnapshot>;
 }
 

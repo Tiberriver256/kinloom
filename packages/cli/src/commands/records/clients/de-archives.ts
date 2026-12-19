@@ -7,10 +7,17 @@ import {
   getStringOption,
   type OptionSpec,
   parseCommandArgs,
+  resolveSearchQuery,
   resolveSubcommandAlias,
 } from '../runtime/args.js';
 import { CookieJar, DEFAULT_USER_AGENT, httpRequest, type UrlSecurityPolicy } from '../runtime/http.js';
-import { collapseWhitespace, extractFormHiddenInputs, loadHtml } from '../runtime/parse.js';
+import {
+  collapseWhitespace,
+  extractFormHiddenInputs,
+  extractSectionGuideLinks,
+  loadHtml,
+  resolveSafeUrlAgainst,
+} from '../runtime/parse.js';
 import { handleRecordCommandError } from '../runtime/primitives.js';
 import {
   emitJsonStdout,
@@ -220,18 +227,6 @@ export function extractDeSydneyPlusForm(html: string): DeSydneyPlusFormState | n
   };
 }
 
-function resolveUrlAgainst(href: string | undefined, base: string): string | null {
-  const trimmed = href?.trim() ?? '';
-  if (!trimmed || trimmed.startsWith('#') || trimmed.toLowerCase().startsWith('javascript:')) {
-    return null;
-  }
-  try {
-    return new URL(trimmed, `${base}/`).toString();
-  } catch {
-    return null;
-  }
-}
-
 export function parseDeSydneyPlusHtml(
   html: string,
   limit: number
@@ -258,7 +253,7 @@ export function parseDeSydneyPlusHtml(
     }
     const container = $(el);
     const linkEl = container.find('a[href]').first();
-    const url = resolveUrlAgainst(linkEl.attr('href'), DE_SYDNEYPLUS_BASE) ?? DE_SYDNEYPLUS_PORTAL_URL;
+    const url = resolveSafeUrlAgainst(linkEl.attr('href'), DE_SYDNEYPLUS_BASE) ?? DE_SYDNEYPLUS_PORTAL_URL;
     const title =
       collapseWhitespace(
         container.find('.record-title, .lc-title, h2, h3, h4').first().text() || linkEl.text()
@@ -301,7 +296,7 @@ export function parseDeSydneyPlusHtml(
       if (!/(?:Detail|Record|View|p_)/i.test(href)) {
         return;
       }
-      const url = resolveUrlAgainst(href, DE_SYDNEYPLUS_BASE);
+      const url = resolveSafeUrlAgainst(href, DE_SYDNEYPLUS_BASE);
       const title = collapseWhitespace(anchor.text());
       if (!url || !title || seenUrls.has(url)) {
         return;
@@ -325,47 +320,12 @@ export function parseDeDigitalGuidesHtml(
   html: string,
   options: { readonly filter?: string | undefined; readonly limit: number }
 ): readonly DeDigitalGuide[] {
-  const $ = loadHtml(html);
-  const scope = $('main').length > 0 ? $('main').first() : $('body');
-  const filterLower = options.filter?.trim().toLowerCase() ?? '';
-  const results: DeDigitalGuide[] = [];
-  const seen = new Set<string>();
-  let currentSection = 'Digital Archives';
-
-  scope.find('h2, h3, a[href]').each((_idx, el) => {
-    if (results.length >= options.limit) {
-      return;
-    }
-    const tag = el.tagName.toLowerCase();
-    if (tag === 'h2' || tag === 'h3') {
-      const heading = collapseWhitespace($(el).text());
-      if (heading) {
-        currentSection = heading;
-      }
-      return;
-    }
-    const anchor = $(el);
-    const title = collapseWhitespace(anchor.text());
-    const url = resolveUrlAgainst(anchor.attr('href'), DE_ARCHIVES_BASE);
-    if (!title || !url || seen.has(url)) {
-      return;
-    }
-    if (
-      filterLower &&
-      !title.toLowerCase().includes(filterLower) &&
-      !currentSection.toLowerCase().includes(filterLower)
-    ) {
-      return;
-    }
-    seen.add(url);
-    results.push({
-      section: currentSection,
-      title,
-      url,
-    });
+  return extractSectionGuideLinks(html, {
+    baseUrl: DE_ARCHIVES_BASE,
+    defaultSection: 'Digital Archives',
+    filter: options.filter,
+    limit: options.limit,
   });
-
-  return results;
 }
 
 function buildEffectiveQuery(
@@ -373,14 +333,7 @@ function buildEffectiveQuery(
   queryOpt: string | undefined,
   county: string | undefined
 ): string {
-  const parts = positionals.map((p) => p.trim()).filter(Boolean);
-  if (queryOpt?.trim()) {
-    parts.unshift(queryOpt.trim());
-  }
-  const baseQuery = parts.join(' ').trim();
-  if (!baseQuery) {
-    throw new CliValidationError('Missing search query. Example: kinloom de-archives search "New Castle"');
-  }
+  const baseQuery = resolveSearchQuery(positionals, queryOpt, 'kinloom de-archives search "New Castle"');
   if (county && !baseQuery.toLowerCase().includes(county.toLowerCase())) {
     return `${baseQuery} ${county}`;
   }

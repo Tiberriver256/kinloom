@@ -385,6 +385,69 @@ export function resolveSubcommandAlias(token: string, aliases: Readonly<Record<s
   return aliases[normalized] ?? normalized;
 }
 
+const FOUR_DIGIT_YEAR_RE = /^\d{4}$/;
+
+export interface ValidateYearOptions {
+  /**
+   * Controls how empty or whitespace-only strings are handled.
+   * - `'ignore-empty'` (default): treats `''` as `undefined`, rejects whitespace-only strings.
+   * - `'ignore-blank'`: treats `''` and whitespace-only strings as `undefined`.
+   * - `'reject-empty'`: rejects `''` and whitespace-only strings with `CliValidationError`.
+   */
+  readonly emptyBehavior?: 'ignore-empty' | 'ignore-blank' | 'reject-empty' | undefined;
+}
+
+export function mergeSearchQuery(positionals: readonly string[], queryOpt: string | undefined): string {
+  const parts = positionals.map((p) => p.trim()).filter(Boolean);
+  if (queryOpt?.trim()) {
+    parts.unshift(queryOpt.trim());
+  }
+  return parts.join(' ').trim();
+}
+
+export function resolveSearchQuery(
+  positionals: readonly string[],
+  queryOpt: string | undefined,
+  example: string
+): string {
+  const query = mergeSearchQuery(positionals, queryOpt);
+  if (!query) {
+    throw new CliValidationError(`Missing search query. Example: ${example}`);
+  }
+  return query;
+}
+
+export function validateYearStringOption(
+  value: string | undefined,
+  flag: string,
+  options: ValidateYearOptions = {}
+): string | undefined {
+  if (value === undefined) {
+    return undefined;
+  }
+  const emptyBehavior = options.emptyBehavior ?? 'ignore-empty';
+  if (emptyBehavior === 'ignore-empty' && value.length === 0) {
+    return undefined;
+  }
+  const trimmed = value.trim();
+  if (emptyBehavior === 'ignore-blank' && trimmed.length === 0) {
+    return undefined;
+  }
+  if (!FOUR_DIGIT_YEAR_RE.test(trimmed)) {
+    throw new CliValidationError(`Invalid ${flag} value '${value}' (expected 4-digit YYYY).`);
+  }
+  return trimmed;
+}
+
+export function validateYearNumberOption(
+  value: string | undefined,
+  flag: string,
+  options: ValidateYearOptions = {}
+): number | undefined {
+  const year = validateYearStringOption(value, flag, options);
+  return year === undefined ? undefined : Number.parseInt(year, 10);
+}
+
 export function formatCommandUsage(spec: CommandUsageSpec): string {
   const lines: string[] = [`Usage: ${spec.usage}`, '', spec.summary];
 

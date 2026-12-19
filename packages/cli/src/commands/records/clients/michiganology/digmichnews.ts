@@ -7,6 +7,7 @@ import {
   getStringOption,
   type OptionSpec,
   parseCommandArgs,
+  validateYearStringOption,
 } from '../../runtime/args.js';
 import { DEFAULT_USER_AGENT, httpRequest, type UrlSecurityPolicy } from '../../runtime/http.js';
 import { collapseWhitespace, loadHtml } from '../../runtime/parse.js';
@@ -72,17 +73,6 @@ export function renderDigMichNewsHelp(): string {
   });
 }
 
-function validateYearFlag(value: string | undefined, flag: string): string | undefined {
-  if (!value) {
-    return undefined;
-  }
-  const trimmed = value.trim();
-  if (!/^\d{4}$/.test(trimmed)) {
-    throw new CliValidationError(`Invalid ${flag} value '${value}' (expected 4-digit YYYY).`);
-  }
-  return trimmed;
-}
-
 export function buildDigMichNewsUrl(options: {
   readonly query: string;
   readonly from?: string | undefined;
@@ -95,8 +85,8 @@ export function buildDigMichNewsUrl(options: {
       'Missing Digital Michigan Newspapers query. Example: kinloom michiganology digmichnews --query "Lansing"'
     );
   }
-  const fromYear = validateYearFlag(options.from, '--from');
-  const toYear = validateYearFlag(options.to, '--to');
+  const fromYear = validateYearStringOption(options.from, '--from');
+  const toYear = validateYearStringOption(options.to, '--to');
   const params = new URLSearchParams({
     a: 'q',
     hs: '1',

@@ -42,17 +42,3 @@ export function createD1ArchiveRepository(
     bindPrototypeMethods(accessAndTalk)
   );
 }
-
-/**
- * Backward-compatible class constructor over `createD1ArchiveRepository`.
- */
-export type D1ArchiveRepository = ArchiveRepository;
-
-export const D1ArchiveRepository = class D1ArchiveRepository {
-  constructor(db: D1Database, options?: D1ArchiveRepositoryOptions) {
-    Object.assign(this, createD1ArchiveRepository(db, options));
-  }
-} as new (
-  db: D1Database,
-  options?: D1ArchiveRepositoryOptions
-) => ArchiveRepository;

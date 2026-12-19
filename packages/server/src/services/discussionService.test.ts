@@ -2625,6 +2625,64 @@ describe('DiscussionService and researchCompletionEmail', () => {
       })
     ).rejects.toMatchObject({ status: 404, code: 'NOT_FOUND' });
 
+    // addReply must not call getThreadById before insertComment, while still returning 404 NOT_FOUND for missing or soft-deleted threads
+    let getThreadByIdCalls = 0;
+    const noPrecheckStore: typeof ports.discussionStore = Object.assign(
+      Object.create(Object.getPrototypeOf(ports.discussionStore)),
+      ports.discussionStore,
+      {
+        getThreadById: async (threadId: string) => {
+          getThreadByIdCalls += 1;
+          return ports.discussionStore.getThreadById(threadId);
+        },
+      }
+    );
+    const noPrecheckService = new DiscussionService({
+      repository: ports.repository,
+      discussionStore: noPrecheckStore,
+      emailSender: ports.emailSender,
+      clock: ports.clock,
+      siteConfig: SITE_CONFIG,
+      sessionSecret: TEST_SECRET,
+    });
+    const activeReplyThread = await noPrecheckService.createThread({
+      entityType: 'place',
+      entityId: 'plc_mill',
+      principal: VIEWER_PRINCIPAL,
+      input: {
+        anchor: { kind: 'whole_entity', revision_id: 1 },
+        thread_kind: 'comment',
+        body_md: 'Active thread for direct insertComment test',
+        notify_on_complete: false,
+      },
+    });
+    getThreadByIdCalls = 0;
+    const directReply = await noPrecheckService.addReply({
+      threadId: activeReplyThread.thread_id,
+      principal: EDITOR_PRINCIPAL,
+      input: { body_md: 'Direct reply without getThreadById' },
+    });
+    expect(directReply.body_md).toBe('Direct reply without getThreadById');
+    expect(getThreadByIdCalls).toBe(0);
+
+    await expect(
+      noPrecheckService.addReply({
+        threadId: 'thr_does_not_exist',
+        principal: EDITOR_PRINCIPAL,
+        input: { body_md: 'Reply to missing thread' },
+      })
+    ).rejects.toMatchObject({ status: 404, code: 'NOT_FOUND' });
+    expect(getThreadByIdCalls).toBe(0);
+
+    await expect(
+      noPrecheckService.addReply({
+        threadId: replyRaceThread.thread_id,
+        principal: EDITOR_PRINCIPAL,
+        input: { body_md: 'Reply to soft-deleted thread' },
+      })
+    ).rejects.toMatchObject({ status: 404, code: 'NOT_FOUND' });
+    expect(getThreadByIdCalls).toBe(0);
+
     // Defect 6: deterministic retry payload across >=1s delay + different retrying researcher + pre-send concurrency lock
     const capturedPayloads: TransactionalEmailMessage[] = [];
     let failFirstSend = true;
@@ -3553,5 +3611,280 @@ describe('DiscussionService and researchCompletionEmail', () => {
       principal: { kind: 'anonymous' },
     });
     expect(secondRead.threads).toEqual([]);
+  });
+
+  it('returns status counts via getResearchRequestCounts with editor/admin RBAC and batches listResearchRequests in bounded waves with zero getEntity calls', async () => {
+    const { service, ports } = await seedFixtureArchive();
+    const viewerKey = await deriveUserActorKey(VIEWER_PRINCIPAL.email);
+
+    // Seed an additional narrative, event, media, and soft-deleted entity to exercise all wave paths
+    await ports.repository.commitAtomicMutations({
+      batch_id: null,
+      author: {
+        author_id: ADMIN_PRINCIPAL.email,
+        author_name: ADMIN_PRINCIPAL.display_name,
+        author_type: 'human',
+      },
+      nowIso: '2026-06-02T12:00:00.000Z',
+      operations: [
+        {
+          action: 'create',
+          entity_type: 'event',
+          entity_id: 'evt_batch_1',
+          expected_parent_revision_id: null,
+          summary: 'Add deceased event',
+          has_primary_source: true,
+          before_json: null,
+          after_json: {
+            id: 'evt_batch_1',
+            title: 'Mill Opening',
+            scope: 'family',
+            event_kind: 'point_event',
+            edtf_date: '1892-05-01',
+            summary: 'Opened the mill.',
+            participants: [{ person_id: 'per_deceased', role: 'subject' }],
+          },
+        },
+        {
+          action: 'create',
+          entity_type: 'media',
+          entity_id: 'med_batch_public',
+          expected_parent_revision_id: null,
+          summary: 'Add public media linked to event',
+          has_primary_source: true,
+          before_json: null,
+          after_json: {
+            id: 'med_batch_public',
+            kind: 'family_photo',
+            event_id: 'evt_batch_1',
+            file: '/media/mill.jpg',
+            caption: 'Cedar Creek Mill 1892',
+          },
+        },
+        {
+          action: 'create',
+          entity_type: 'narrative',
+          entity_id: 'nar_batch_bio',
+          expected_parent_revision_id: null,
+          summary: 'Add narrative for deceased person',
+          has_primary_source: true,
+          before_json: null,
+          after_json: {
+            id: 'nar_batch_bio',
+            title: 'Arthur Biography',
+            subject_person_id: 'per_deceased',
+            body_md: 'Built the mill in 1892.',
+          },
+        },
+        {
+          action: 'create',
+          entity_type: 'source',
+          entity_id: 'src_batch_census',
+          expected_parent_revision_id: null,
+          summary: 'Add census source',
+          has_primary_source: true,
+          before_json: null,
+          after_json: {
+            id: 'src_batch_census',
+            citation: '1900 US Federal Census',
+          },
+        },
+      ],
+    });
+
+    // Create 1 plain comment (must be excluded from research request counts) + 4 research requests
+    await service.createThread({
+      entityType: 'person',
+      entityId: 'per_deceased',
+      principal: VIEWER_PRINCIPAL,
+      input: {
+        anchor: { kind: 'whole_entity', revision_id: 1 },
+        thread_kind: 'comment',
+        body_md: 'Plain comment not in queue',
+        notify_on_complete: false,
+      },
+    });
+    const openPersonReq = await service.createThread({
+      entityType: 'person',
+      entityId: 'per_deceased',
+      principal: VIEWER_PRINCIPAL,
+      input: {
+        anchor: {
+          kind: 'media_region',
+          media_id: 'med_batch_public',
+          x: 0.1,
+          y: 0.1,
+          w: 0.2,
+          h: 0.2,
+          revision_id: 1,
+        },
+        thread_kind: 'research_request',
+        body_md: 'Check mill photo',
+        notify_on_complete: false,
+      },
+    });
+    const openNarrativeReq = await service.createThread({
+      entityType: 'narrative',
+      entityId: 'nar_batch_bio',
+      principal: VIEWER_PRINCIPAL,
+      input: {
+        anchor: { kind: 'whole_entity', revision_id: 1 },
+        thread_kind: 'research_request',
+        body_md: 'Verify narrative date',
+        notify_on_complete: false,
+      },
+    });
+    const claimedLivingReq = await service.createThread({
+      entityType: 'person',
+      entityId: 'per_living',
+      principal: VIEWER_PRINCIPAL,
+      input: {
+        anchor: { kind: 'whole_entity', revision_id: 1 },
+        thread_kind: 'research_request',
+        body_md: 'Living relative question',
+        notify_on_complete: false,
+      },
+    });
+    await service.claimResearchRequest({
+      threadId: claimedLivingReq.thread_id,
+      principal: EDITOR_PRINCIPAL,
+    });
+    const answeredReq = await service.createThread({
+      entityType: 'place',
+      entityId: 'plc_mill',
+      principal: VIEWER_PRINCIPAL,
+      input: {
+        anchor: { kind: 'whole_entity', revision_id: 1 },
+        thread_kind: 'research_request',
+        body_md: 'Locate mill deed',
+        notify_on_complete: false,
+      },
+    });
+    await service.completeResearchRequest({
+      threadId: answeredReq.thread_id,
+      principal: EDITOR_PRINCIPAL,
+      requestOrigin: ORIGIN,
+      input: {
+        resolution_summary: 'Found in 1900 Census.',
+        linked_sources: [
+          { id: 'src_batch_census', title: '1900 Census' },
+          { id: 'med_batch_public', title: 'Mill photo', kind: 'media' },
+        ],
+        send_email: false,
+      },
+    });
+    // Also add a research request targeting a missing entity directly in the store to verify fail-closed
+    await ports.discussionStore.createThreadWithOpeningComment({
+      thread_id: 'thr_missing_target',
+      entity_type: 'person',
+      entity_id: 'per_nonexistent',
+      revision_id: 1,
+      anchor: { kind: 'whole_entity', revision_id: 1 },
+      thread_kind: 'research_request',
+      author_id: VIEWER_PRINCIPAL.email,
+      author_key: viewerKey,
+      author_name: VIEWER_PRINCIPAL.display_name,
+      notify_on_complete: false,
+      created_at: '2026-06-03T12:00:00.000Z',
+      opening_comment: {
+        comment_id: 'cmt_missing_target',
+        thread_id: 'thr_missing_target',
+        author_id: VIEWER_PRINCIPAL.email,
+        author_key: viewerKey,
+        author_name: VIEWER_PRINCIPAL.display_name,
+        author_role: 'viewer',
+        body_md: 'Question on deleted/missing person',
+        is_resolution: false,
+        created_at: '2026-06-03T12:00:00.000Z',
+      },
+    });
+
+    // 1. RBAC and zero-hydration check for getResearchRequestCounts
+    await expect(service.getResearchRequestCounts({ kind: 'anonymous' })).rejects.toMatchObject({
+      status: 401,
+    });
+    await expect(service.getResearchRequestCounts(VIEWER_PRINCIPAL)).rejects.toMatchObject({
+      status: 403,
+    });
+    await expect(service.getResearchRequestCounts(INVITE_PRINCIPAL)).rejects.toMatchObject({
+      status: 403,
+    });
+
+    const listStoreSpy = vi.spyOn(ports.discussionStore, 'listResearchRequests');
+    const countStoreSpy = vi.spyOn(ports.discussionStore, 'countResearchRequestsByStatus');
+    const getEntitySpy = vi.spyOn(ports.repository, 'getEntity');
+    const getEntitiesBatchSpy = vi.spyOn(ports.repository, 'getEntitiesBatch');
+
+    const countsOnly = await service.getResearchRequestCounts(EDITOR_PRINCIPAL);
+    expect(countsOnly).toEqual({ all: 5, open: 3, in_progress: 1, answered: 1 });
+    expect(await service.getResearchRequestCounts(ADMIN_PRINCIPAL)).toEqual(countsOnly);
+    expect(countStoreSpy).toHaveBeenCalledTimes(2);
+    expect(listStoreSpy).not.toHaveBeenCalled();
+    expect(getEntitySpy).not.toHaveBeenCalled();
+    expect(getEntitiesBatchSpy).not.toHaveBeenCalled();
+
+    // 2. listResearchRequests('open') passes status filter, uses countResearchRequestsByStatus,
+    //    invokes bounded getEntitiesBatch waves (<= 3), and invokes ZERO getEntity calls.
+    listStoreSpy.mockClear();
+    countStoreSpy.mockClear();
+    getEntitySpy.mockClear();
+    getEntitiesBatchSpy.mockClear();
+
+    const openResult = await service.listResearchRequests({
+      status: 'open',
+      principal: EDITOR_PRINCIPAL,
+    });
+    expect(listStoreSpy).toHaveBeenCalledWith('open');
+    expect(countStoreSpy).toHaveBeenCalledTimes(1);
+    expect(openResult.counts).toEqual({ all: 5, open: 3, in_progress: 1, answered: 1 });
+    expect(openResult.items).toHaveLength(3);
+    expect(getEntitySpy).toHaveBeenCalledTimes(0);
+    expect(getEntitiesBatchSpy.mock.calls.length).toBeGreaterThanOrEqual(1);
+    expect(getEntitiesBatchSpy.mock.calls.length).toBeLessThanOrEqual(3);
+
+    const byId = new Map(openResult.items.map((item) => [item.thread_id, item]));
+    expect(byId.get(openPersonReq.thread_id)?.is_living_linked).toBe(false);
+    expect(byId.get(openNarrativeReq.thread_id)?.entity_slug).toBe('arthur-alder');
+    expect(byId.get(openNarrativeReq.thread_id)?.is_living_linked).toBe(false);
+    expect(byId.get('thr_missing_target')?.is_living_linked).toBe(true);
+
+    // 3. listResearchRequests(all) across mixed statuses + untyped/typed linked sources: bounded waves, 0 getEntity
+    listStoreSpy.mockClear();
+    countStoreSpy.mockClear();
+    getEntitySpy.mockClear();
+    getEntitiesBatchSpy.mockClear();
+
+    const allResult = await service.listResearchRequests({ principal: ADMIN_PRINCIPAL });
+    expect(listStoreSpy).toHaveBeenCalledWith();
+    expect(countStoreSpy).not.toHaveBeenCalled();
+    expect(allResult.counts).toEqual({ all: 5, open: 3, in_progress: 1, answered: 1 });
+    expect(allResult.items).toHaveLength(5);
+    expect(getEntitySpy).toHaveBeenCalledTimes(0);
+    expect(getEntitiesBatchSpy.mock.calls.length).toBeGreaterThanOrEqual(1);
+    expect(getEntitiesBatchSpy.mock.calls.length).toBeLessThanOrEqual(3);
+
+    const allById = new Map(allResult.items.map((item) => [item.thread_id, item]));
+    expect(allById.get(claimedLivingReq.thread_id)?.is_living_linked).toBe(true);
+    expect(allById.get(claimedLivingReq.thread_id)?.entity_title).toBe('Living relative');
+    expect(allById.get(answeredReq.thread_id)?.is_living_linked).toBe(false);
+
+    // 4. Fallback when getEntitiesBatch is absent produces identical results
+    const repoWithoutBatch = Object.assign(
+      Object.create(Object.getPrototypeOf(ports.repository)),
+      ports.repository,
+      {
+        getEntitiesBatch: undefined,
+      }
+    );
+    const fallbackService = new DiscussionService({
+      repository: repoWithoutBatch,
+      discussionStore: ports.discussionStore,
+      emailSender: ports.emailSender,
+      clock: ports.clock,
+      siteConfig: SITE_CONFIG,
+      sessionSecret: TEST_SECRET,
+    });
+    const fallbackAll = await fallbackService.listResearchRequests({ principal: EDITOR_PRINCIPAL });
+    expect(fallbackAll).toEqual(allResult);
   });
 });

@@ -8,6 +8,7 @@ import {
   type OptionSpec,
   parseCommandArgs,
   resolveSubcommandAlias,
+  validateYearStringOption,
 } from '../runtime/args.js';
 import { DEFAULT_USER_AGENT, httpGetJson, type UrlSecurityPolicy } from '../runtime/http.js';
 import { collapseWhitespace } from '../runtime/parse.js';
@@ -274,17 +275,6 @@ export function normalizeDplaState(rawState: string | undefined): string | undef
   return US_STATE_NAMES[upper] ?? trimmed;
 }
 
-function validateYear(value: string | undefined, flag: string): string | undefined {
-  if (value === undefined) {
-    return undefined;
-  }
-  const trimmed = value.trim();
-  if (!/^\d{4}$/.test(trimmed)) {
-    throw new CliValidationError(`Invalid ${flag} value '${value}' (expected 4-digit YYYY).`);
-  }
-  return trimmed;
-}
-
 export function buildDplaSearchParams(options: {
   readonly query: string;
   readonly hub?: string | undefined;
@@ -294,8 +284,12 @@ export function buildDplaSearchParams(options: {
   readonly limit: number;
   readonly page: number;
 }): URLSearchParams {
-  const startYear = validateYear(options.startYear, '--start-year');
-  const endYear = validateYear(options.endYear, '--end-year');
+  const startYear = validateYearStringOption(options.startYear, '--start-year', {
+    emptyBehavior: 'reject-empty',
+  });
+  const endYear = validateYearStringOption(options.endYear, '--end-year', {
+    emptyBehavior: 'reject-empty',
+  });
   if (startYear && endYear && Number.parseInt(startYear, 10) > Number.parseInt(endYear, 10)) {
     throw new CliValidationError(
       `Invalid year range: --start-year (${startYear}) must be <= --end-year (${endYear}).`

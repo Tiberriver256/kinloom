@@ -70,19 +70,6 @@ export function createInMemoryArchiveRepository(
   );
 }
 
-/**
- * Backward-compatible class constructor over `createInMemoryArchiveRepository`.
- */
-export type InMemoryArchiveRepository = ArchiveRepository;
-
-export const InMemoryArchiveRepository = class InMemoryArchiveRepository {
-  constructor(options?: InMemoryArchiveRepositoryOptions) {
-    Object.assign(this, createInMemoryArchiveRepository(options));
-  }
-} as new (
-  options?: InMemoryArchiveRepositoryOptions
-) => ArchiveRepository;
-
 export class InMemoryOgImageCache implements OgImageCache {
   private readonly entries = new Map<string, Uint8Array>();
 
@@ -105,7 +92,7 @@ export class InMemoryOgImageCache implements OgImageCache {
 }
 
 export interface InMemoryServerPortsBundle extends KinloomServerPorts {
-  repository: InMemoryArchiveRepository;
+  repository: ArchiveRepository;
   bundleCache: InMemoryIncrementalBundleCache;
   mediaStore: InMemoryMediaStore;
   emailSender: InMemoryEmailSender;

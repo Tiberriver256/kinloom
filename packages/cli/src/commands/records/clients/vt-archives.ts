@@ -7,10 +7,11 @@ import {
   getStringOption,
   type OptionSpec,
   parseCommandArgs,
+  resolveSearchQuery,
   resolveSubcommandAlias,
 } from '../runtime/args.js';
 import { DEFAULT_USER_AGENT, httpRequest, type UrlSecurityPolicy } from '../runtime/http.js';
-import { collapseWhitespace, loadHtml } from '../runtime/parse.js';
+import { collapseWhitespace, loadHtml, resolveSafeUrlAgainst } from '../runtime/parse.js';
 import { handleRecordCommandError, hasControlChar } from '../runtime/primitives.js';
 import {
   emitJsonStdout,
@@ -124,34 +125,6 @@ export function renderVtArchivesRootHelp(): string {
       },
     ],
   });
-}
-
-function resolveQuery(positionals: readonly string[], queryOpt: string | undefined, example: string): string {
-  const parts = positionals.map((p) => p.trim()).filter(Boolean);
-  if (queryOpt?.trim()) {
-    parts.unshift(queryOpt.trim());
-  }
-  const query = parts.join(' ').trim();
-  if (!query) {
-    throw new CliValidationError(`Missing search query. Example: ${example}`);
-  }
-  return query;
-}
-
-function resolveSafeUrlAgainst(href: string | undefined, base: string): string | null {
-  const trimmed = href?.trim() ?? '';
-  if (!trimmed || trimmed.startsWith('#') || trimmed.toLowerCase().startsWith('javascript:')) {
-    return null;
-  }
-  try {
-    const resolved = new URL(trimmed, `${base}/`);
-    if (resolved.protocol !== 'https:' && resolved.protocol !== 'http:') {
-      return null;
-    }
-    return resolved.toString();
-  } catch {
-    return null;
-  }
 }
 
 export function buildVtPreservicaSearchUrl(query: string): string {
@@ -408,7 +381,7 @@ async function runVtPreservica(
     return { exitCode: 0, bytesOut: emitStdout(ctx.io, lines.join('\n')) };
   }
 
-  const query = resolveQuery(
+  const query = resolveSearchQuery(
     parsed.positionals,
     getStringOption(parsed, 'queryOpt'),
     'kinloom vt-archives preservica "Burlington"'
@@ -470,7 +443,7 @@ async function runVtVhs(argv: readonly string[], ctx: RecordCommandContext): Pro
     };
   }
 
-  const query = resolveQuery(
+  const query = resolveSearchQuery(
     parsed.positionals,
     getStringOption(parsed, 'queryOpt'),
     'kinloom vt-archives vhs "Burlington"'

@@ -37,7 +37,6 @@ export {
   createInMemoryServerPorts,
   FakeAuthProvider,
   type FakeOAuthProfile,
-  InMemoryArchiveRepository,
   type InMemoryArchiveRepositoryOptions,
   InMemoryDiscussionStore,
   InMemoryEmailSender,
@@ -200,22 +199,21 @@ export {
   type DiscussionRouteHandlerDeps,
 } from './http/routes/discussionRoutes.js';
 export {
-  computeOgBrandConfigHash,
   createDynamicOgRouteHandler,
   createOgPreviewKeyRouteHandler,
   createPrivacyAndOgRouteHandler,
   type DynamicOgRequestOptions,
   type DynamicOgRouteHandlerDeps,
   handleDynamicOgRequest,
-  MAX_OG_VIGNETTE_BYTES,
   type OgPreviewKeyRouteHandlerDeps,
   PRIVATE_OG_CACHE_CONTROL,
   type PrivacyAndOgRouteHandlerDeps,
   PUBLIC_OG_CACHE_CONTROL,
+} from './http/routes/ogRoutes.js';
+export {
   type RenderPrivacyPolicyOptions,
   renderPrivacyPolicyHtml,
-  resolveVignetteDataUri,
-} from './http/routes/privacyAndOgRoutes.js';
+} from './http/routes/privacyRoutes.js';
 export {
   buildPublicPwaFallbackResponse,
   createPublicPwaRouteHandler,
@@ -288,10 +286,6 @@ export {
   compileArchivalBook,
   renderBookCoverHtml,
 } from './plugins/bookPublishing/compiler.js';
-export {
-  type CompiledBookEpub,
-  compileArchivalBookEpub,
-} from './plugins/bookPublishing/epubEngine.js';
 export {
   buildFallbackEpubCoverPng,
   buildFallbackEpubCoverPngAsync,
@@ -832,6 +826,11 @@ export {
   parseHttpByteRange,
   parseHttpByteRangeSpec,
 } from './services/mediaService.js';
+export {
+  computeOgBrandConfigHash,
+  MAX_OG_VIGNETTE_BYTES,
+  resolveVignetteDataUri,
+} from './services/ogImageHelpers.js';
 export {
   DEFAULT_PLUGIN_IMAGE_MIMES,
   DEFAULT_PLUGIN_MEDIA_MAX_BYTES,
