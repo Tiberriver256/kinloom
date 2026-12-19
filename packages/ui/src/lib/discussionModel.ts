@@ -159,6 +159,18 @@ export function buildDiscussionUrlSearch(
   return serialized ? `?${serialized}` : '';
 }
 
+function stripOuterSlashes(value: string): string {
+  let start = 0;
+  let end = value.length;
+  while (start < end && value.charCodeAt(start) === 47) {
+    start += 1;
+  }
+  while (end > start && value.charCodeAt(end - 1) === 47) {
+    end -= 1;
+  }
+  return value.slice(start, end);
+}
+
 export function buildDiscussionThreadUrl(params: {
   readonly pathname: string;
   readonly search: string;
@@ -171,7 +183,7 @@ export function buildDiscussionThreadUrl(params: {
     threadId: params.threadId,
   });
   const trimmedBase = params.baseUrl?.trim() ?? '';
-  const strippedBase = trimmedBase.replace(/^\/+|\/+$/g, '');
+  const strippedBase = stripOuterSlashes(trimmedBase);
   const basePrefix = strippedBase ? `/${strippedBase}` : '';
   const cleanPath = params.pathname.startsWith('/') ? params.pathname : `/${params.pathname}`;
   const fullPath =

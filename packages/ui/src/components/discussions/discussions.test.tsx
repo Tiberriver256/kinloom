@@ -2769,6 +2769,24 @@ describe('Discussion Mode UI on PersonPage', () => {
     ).toBe(
       'https://alder.example.com/kinloom/person/per_living_42?from=thomas-alder&discussion=1&thread=thr_photo_1'
     );
+    expect(
+      buildDiscussionThreadUrl({
+        pathname: '/person/per_living_42',
+        search: '',
+        threadId: 'thr_photo_1',
+        baseUrl: '///',
+        origin: 'https://alder.example.com',
+      })
+    ).toBe('https://alder.example.com/person/per_living_42?discussion=1&thread=thr_photo_1');
+    expect(
+      buildDiscussionThreadUrl({
+        pathname: '/person/per_living_42',
+        search: '',
+        threadId: 'thr_photo_1',
+        baseUrl: '///kinloom/archive///',
+        origin: 'https://alder.example.com',
+      })
+    ).toBe('https://alder.example.com/kinloom/archive/person/per_living_42?discussion=1&thread=thr_photo_1');
     expect(resolveMediaRegionLightboxState(baseMedia, bundleWithExtraMedia.media, 'med_porch')).toEqual({
       kind: 'gallery',
       index: 0,
