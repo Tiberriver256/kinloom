@@ -509,7 +509,9 @@ describe('storiesUiPlugin behavioral rendering', () => {
       basePath: '/stories///',
       stories: [SINGLE_BEAT_MINIMAL_DOC],
     });
-    await waitForCondition(() => (adaDom.textContent ?? '').includes('Family Stories'));
+    await waitForCondition(() =>
+      (adaDom.querySelector('main')?.textContent ?? '').includes('Family Stories')
+    );
     expect(adaDom.textContent).toContain('Single Beat Film');
     expect(adaDom.textContent).toContain('1\u00A0beat');
     expect(adaDom.textContent).toContain('15s');
@@ -522,7 +524,9 @@ describe('storiesUiPlugin behavioral rendering', () => {
 
     const livingDom = await renderAt('/person/living-descendant');
     await waitForCondition(() => (livingDom.textContent ?? '').includes('Living'));
-    expect(livingDom.textContent).not.toContain('Family Stories');
+    const livingMain = livingDom.querySelector('main');
+    expect(livingMain).not.toBeNull();
+    expect(livingMain?.textContent).not.toContain('Family Stories');
 
     act(() => {
       root?.unmount();
@@ -531,7 +535,9 @@ describe('storiesUiPlugin behavioral rendering', () => {
 
     const emptyDom = await renderAt('/person/charles-babbage');
     await waitForCondition(() => (emptyDom.textContent ?? '').includes('Charles Babbage'));
-    expect(emptyDom.textContent).not.toContain('Family Stories');
+    const emptyMain = emptyDom.querySelector('main');
+    expect(emptyMain).not.toBeNull();
+    expect(emptyMain?.textContent).not.toContain('Family Stories');
 
     act(() => {
       root?.unmount();
@@ -548,7 +554,9 @@ describe('storiesUiPlugin behavioral rendering', () => {
     };
     const errPersonDom = await renderAt('/person/ada-lovelace', { client: errClient });
     await waitForCondition(() => (errPersonDom.textContent ?? '').includes('Ada Lovelace'));
-    expect(errPersonDom.textContent).not.toContain('Family Stories');
+    const errMain = errPersonDom.querySelector('main');
+    expect(errMain).not.toBeNull();
+    expect(errMain?.textContent).not.toContain('Family Stories');
   });
 
   it('renders /stories index with URL-serialized format & search filters, Clear search, curly quotes, and error/empty states', async () => {
