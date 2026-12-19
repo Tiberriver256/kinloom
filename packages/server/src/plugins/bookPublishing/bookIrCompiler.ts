@@ -37,21 +37,23 @@ import {
   type Narrative,
   type Person,
   type Place,
-  resolveEffectiveLiving,
   type SourceRecord,
 } from '@kinloom/core';
 import { resolveIndexCollationKey, splitArchivalPlateCaption } from './bookBackMatter.js';
 import {
   buildAhnentafelPedigreeCharts,
+  buildSafeAncestralKinshipMaps,
   comparePeopleChronologically,
   computeArchiveYearSpan,
   computeGenerationalModel,
   deduplicateChronologicalEvents,
   extractEdtfYear,
+  groupScopedPeopleIntoChapters,
   parseImageDataUriDimensions,
   type SelectedInlineProofExhibit,
   selectInlineBiographyProofMedia,
   selectPersonNarratives,
+  selectScopedPeople,
   sortEventsChronologically,
 } from './bookDataModel.js';
 import {
@@ -60,6 +62,7 @@ import {
   cleanArchivalProvenance,
   cleanPersonDisplayName,
   cleanPlateTitle,
+  createBookCitationRegistry,
   formatArchivalDate,
   formatConfidenceBadge,
   formatCoordinates,
@@ -68,12 +71,16 @@ import {
   formatLongProseDate,
   formatUniquePlateMeta,
   isDraftPlaceholderSource,
+  normalizeSingleNewlineMarkdownParagraphs,
   pluralize,
   type RenderedNarrativeBlock,
   renderMarkdownBlocksWithProofs,
   restoreNordicPlaceDiacritics,
+  sanitizePortraitRailText,
+  splitOversizedOpeningMarkdownParagraph,
   toRomanLower,
   toRomanUpper,
+  trimTextToClauseBoundary,
   typographize,
 } from './bookFormatting.js';
 import { buildDossierLineageContext, resolveFocalAnchorCouple } from './bookLineageContext.js';
@@ -97,7 +104,6 @@ import {
 } from './ngsqSequencer.js';
 import { runBookPrivacyGate } from './privacyGate.js';
 import type { BookEdition, BookTrimPresetId } from './types.js';
-import { sortPeopleOldestToYoungest } from './volumePlanner.js';
 
 export interface CompileBookIrOptions {
   readonly title?: string | undefined;
@@ -178,12 +184,6 @@ function isIrRenderableImageFile(file?: string | null): boolean {
   );
 }
 
-const CLAUSE_ABBREV_END_RE =
-  /(?:^|[\s.(])(?:(?:[A-Z]\.){1,3}[A-Z]|[A-Z]|U\.S|U\.K|D\.C|St|Mt|Ft|Ave|Rd|Blvd|Dr|Sr|Jr|Mr|Mrs|Ms|Wm|Geo|Chas|Thos|Jas|Jno|Robt|Saml|Benj|Danl|Edw|Fred|Hen|Richd|No|Nos|Ed|Vol|Lib|Rev|Dea|Capt|Col|Gen|Maj|Lt|Sgt|Corp|Pvt|Hon|Prof|Jan|Feb|Mar|Apr|Aug|Sept|Oct|Nov|Dec|ca|c|pp|p|pg|fol|fols|Co|Twp|Dist|Dept|Sec|Fig|Figs|Ch|Bk|Pt|Ser|Ln|Sh|approx|vs|etc)$/i;
-
-const CLAUSE_TRAILING_STOPWORD_RE =
-  /\s+(?:a|an|the|of|in|on|at|by|for|to|from|with|and|or|his|her|their|its|as|during|before|after|who|whom|whose|which|that|where|when|while|into|onto|upon|over|under|through|across|along|beside|between|among|within|without|against|toward|towards|around|about|near|since|until|was|were|is|are|had|has|have|being|been)$/i;
-
 const EXPLICIT_MEDIA_CROP_INSETS: Readonly<Record<string, BookIrCropInsets>> = {
   'portrait-abraham-lincoln.jpg': { top: 0.014, right: 0.018, bottom: 0.064, left: 0.016 },
   'portrait-dennis-hanks.jpg': { top: 0.005, right: 0.01, bottom: 0.076, left: 0.01 },
@@ -227,177 +227,6 @@ function resolveMediaCropInsets(
     return { top: 0.055, right: 0.055, bottom: 0.055, left: 0.055 };
   }
   return undefined;
-}
-
-function splitOversizedOpeningMarkdownParagraph(md: string, maxFirstParaChars = 1020): string {
-  const blocks = md.split(/\n\s*\n/);
-  const firstIdx = blocks.findIndex((b) => {
-    const t = b.trim();
-    return Boolean(t) && !t.startsWith('#') && !t.startsWith('>');
-  });
-  if (firstIdx < 0) return md;
-  const first = blocks[firstIdx]?.trim() ?? '';
-  if (first.length <= maxFirstParaChars) return md;
-  const minSplit = Math.floor(maxFirstParaChars * 0.48);
-  const maxSplit = Math.min(first.length - 80, maxFirstParaChars);
-  let splitAt = -1;
-  for (let i = maxSplit; i >= minSplit; i -= 1) {
-    if (first[i] === '.' && first[i + 1] === ' ' && !CLAUSE_ABBREV_END_RE.test(first.slice(0, i))) {
-      // Advance past any immediately attached footnote token like `[^src_id]`
-      let endPos = i + 1;
-      const rest = first.slice(endPos);
-      const fnMatch = /^(\[\^[^\]]+\])+/.exec(rest);
-      if (fnMatch) {
-        endPos += fnMatch[0].length;
-      }
-      splitAt = endPos;
-      break;
-    }
-  }
-  if (splitAt < 0) return md;
-  const partA = first.slice(0, splitAt).trim();
-  const partB = first.slice(splitAt).trim();
-  if (!partA || !partB) return md;
-  const nextBlocks = [...blocks];
-  nextBlocks.splice(firstIdx, 1, partA, partB);
-  return nextBlocks.join('\n\n');
-}
-
-function trimTextToClauseBoundary(raw: string, maxChars: number, ensureTrailingPeriod = false): string {
-  const trimmed = raw.trim();
-  if (!trimmed) {
-    return '';
-  }
-  if (trimmed.length <= maxChars) {
-    if (!ensureTrailingPeriod) {
-      return trimmed;
-    }
-    return /[.!?…]$/.test(trimmed) ? trimmed : `${trimmed}.`;
-  }
-  const limit = Math.max(24, maxChars);
-  const minCut = Math.floor(limit * 0.54);
-  let cutIdx = -1;
-  let usedWordFallback = false;
-
-  for (const sep of ['. ', '; ', ' — ', ' – ', ', ']) {
-    let searchFrom = limit;
-    while (searchFrom >= minCut) {
-      const idx = trimmed.lastIndexOf(sep, searchFrom);
-      if (idx < minCut) break;
-      if (sep === '. ' && CLAUSE_ABBREV_END_RE.test(trimmed.slice(0, idx))) {
-        searchFrom = idx - 1;
-        continue;
-      }
-      cutIdx = idx;
-      if (sep === ', ' && ensureTrailingPeriod) {
-        usedWordFallback = true;
-      }
-      break;
-    }
-    if (cutIdx >= minCut) break;
-  }
-
-  if (cutIdx < minCut) {
-    const spaceIdx = trimmed.lastIndexOf(' ', limit);
-    if (spaceIdx >= minCut) {
-      cutIdx = spaceIdx;
-      usedWordFallback = true;
-    }
-  }
-
-  let slice = (cutIdx > 0 ? trimmed.slice(0, cutIdx) : trimmed.slice(0, limit))
-    .replace(/[,;·:\s–—-]+$/g, '')
-    .trim();
-  const openParens = (slice.match(/\(/g) ?? []).length;
-  const closeParens = (slice.match(/\)/g) ?? []).length;
-  if (openParens > closeParens) {
-    const lastOpen = slice.lastIndexOf('(');
-    if (lastOpen >= minCut * 0.7) {
-      slice = slice
-        .slice(0, lastOpen)
-        .replace(/[,;·:\s–—-]+$/g, '')
-        .trim();
-      usedWordFallback = true;
-    }
-  }
-  while (CLAUSE_TRAILING_STOPWORD_RE.test(slice) && slice.indexOf(' ') >= 16) {
-    slice = slice
-      .replace(CLAUSE_TRAILING_STOPWORD_RE, '')
-      .replace(/[,;·:\s–—-]+$/g, '')
-      .trim();
-    usedWordFallback = true;
-  }
-  if (
-    /\s+(?:Wm|Geo|Chas|Thos|Jas|Jno|Robt|Saml|Benj|Danl|Edw|Fred|Hen|Richd|Mr|Mrs|Ms|Dr|Rev|Capt|Col|Gen|Maj|Lt|Sgt|Hon|Prof)\.?$/i.test(
-      slice
-    ) &&
-    slice.indexOf(' ') >= 16
-  ) {
-    slice = slice
-      .replace(
-        /\s+(?:Wm|Geo|Chas|Thos|Jas|Jno|Robt|Saml|Benj|Danl|Edw|Fred|Hen|Richd|Mr|Mrs|Ms|Dr|Rev|Capt|Col|Gen|Maj|Lt|Sgt|Hon|Prof)\.?$/i,
-        ''
-      )
-      .replace(/[,;·:\s–—-]+$/g, '')
-      .trim();
-    usedWordFallback = true;
-  }
-  if (!usedWordFallback) {
-    slice = slice.replace(/\.+$/g, '').trim();
-  }
-  if (!slice) {
-    return trimmed.slice(0, limit).trim();
-  }
-  if (usedWordFallback) {
-    return `${slice.replace(/\.+$/g, '')}…`;
-  }
-  return ensureTrailingPeriod ? `${slice}.` : slice;
-}
-
-function sanitizePortraitRailText(raw: string): string {
-  return raw
-    .replace(/\s*\|\s*https?:\/\/\S+/gi, '')
-    .replace(/\(\s*https?:\/\/[^\s)]+\s*\)/gi, '')
-    .replace(/\bhttps?:\/\/\S+/gi, '')
-    .replace(/,?\s*\b(?:IO_)?[0-9a-f]{24,}\b/gi, '')
-    .replace(/\s*->\s*/g, ' — ')
-    .replace(/\*+([^*]+)\*+/g, '$1')
-    .replace(/\*+/g, '')
-    .replace(/\s*[|;]+\s*$/g, '')
-    .replace(/\s{2,}/g, ' ')
-    .trim();
-}
-
-function normalizeSingleNewlineMarkdownParagraphs(md: string): string {
-  const lines = md.split('\n');
-  if (lines.length <= 1) {
-    return md;
-  }
-  const isProseLine = (ln: string): boolean => {
-    const t = ln.trim();
-    return t.length > 0 && !/^#{1,6}\s/.test(t) && !/^>\s?/.test(t) && !/^[-*+]\s/.test(t);
-  };
-  const endsCompleteParagraph = (ln: string): boolean =>
-    /[.!?]["'”’)*]*(?:\s*\[\^[^\]]+\])*\s*$/.test(ln.trim());
-  const startsNewParagraph = (ln: string): boolean => /^(?:\*{1,2}|["“‘'])?[A-ZÀ-ÖØ-Þ]/.test(ln.trim());
-
-  const out: string[] = [];
-  for (let i = 0; i < lines.length; i += 1) {
-    const cur = lines[i] ?? '';
-    out.push(cur);
-    const nxt = lines[i + 1];
-    if (
-      nxt !== undefined &&
-      isProseLine(cur) &&
-      isProseLine(nxt) &&
-      cur.trim().length >= 160 &&
-      endsCompleteParagraph(cur) &&
-      startsNewParagraph(nxt)
-    ) {
-      out.push('');
-    }
-  }
-  return out.join('\n');
 }
 
 function unescapeBasicHtmlEntities(raw: string): string {
@@ -582,174 +411,6 @@ function resolveMediaPersonIds(med: MediaItem): string[] {
     }
   }
   return out;
-}
-
-interface RawChapterGroup {
-  readonly id: string;
-  readonly title: string;
-  readonly subtitle: string;
-  readonly people: readonly Person[];
-}
-
-function groupScopedPeopleIntoChapters(
-  people: readonly Person[],
-  siteConfig: KinloomSiteConfig,
-  familyName: string
-): readonly RawChapterGroup[] {
-  const lineageSections = Array.isArray(siteConfig.lineageSections) ? siteConfig.lineageSections : [];
-  if (lineageSections.length > 0) {
-    const chapters: RawChapterGroup[] = [];
-    const assigned = new Set<string>();
-
-    for (const section of lineageSections) {
-      const sectionGroups = new Set((section.lineageGroups ?? []).map((g) => g.toLowerCase()));
-      const sectionBranch = section.branchId?.toLowerCase();
-      const members = people.filter((p) => {
-        if (assigned.has(p.id)) {
-          return false;
-        }
-        const pGroup = (p.lineage_group ?? '').toLowerCase();
-        const pBranch = p.branch?.toLowerCase();
-        if (sectionGroups.size > 0) {
-          if (!sectionGroups.has(pGroup)) {
-            return false;
-          }
-          const groupSharedAcrossBranches = Boolean(
-            sectionBranch &&
-              lineageSections.some(
-                (other) =>
-                  other.id !== section.id &&
-                  other.branchId?.toLowerCase() &&
-                  other.branchId.toLowerCase() !== sectionBranch &&
-                  (other.lineageGroups ?? []).some((g) => g.toLowerCase() === pGroup)
-              )
-          );
-          if (groupSharedAcrossBranches && pBranch && pBranch !== sectionBranch) {
-            return false;
-          }
-          return true;
-        }
-        return Boolean(sectionBranch && pBranch === sectionBranch);
-      });
-
-      if (members.length > 0) {
-        for (const member of members) {
-          assigned.add(member.id);
-        }
-        const matchingBranch = sectionBranch
-          ? (siteConfig.branches ?? []).find((b) => b.id === sectionBranch)
-          : undefined;
-        const derivedSubtitle =
-          section.subtitle ??
-          (matchingBranch?.description ? matchingBranch.description : undefined) ??
-          'Biographical dossiers and archival records';
-        chapters.push({
-          id: section.id,
-          title: typographize(section.title.replace(/\s*->\s*/g, ' → ')),
-          subtitle: typographize(derivedSubtitle),
-          people: members,
-        });
-      }
-    }
-
-    const remaining = people.filter((p) => !assigned.has(p.id));
-    if (remaining.length > 0) {
-      chapters.push({
-        id: chapters.length === 0 ? 'chronicle' : 'collateral-and-additional',
-        title: chapters.length === 0 ? 'Documented Family Lineage' : 'Additional & Collateral Relatives',
-        subtitle: 'Biographical dossiers, kinship ties, and original records',
-        people: remaining,
-      });
-    }
-    return chapters;
-  }
-
-  // Fallback for synthetic/minimal configs without explicit lineageSections
-  const branchLabelById = new Map<string, string>();
-  for (const br of siteConfig.branches ?? []) {
-    branchLabelById.set(br.id, br.label);
-  }
-  const grouped = new Map<string, Person[]>();
-  for (const person of people) {
-    const key = person.lineage_group?.trim() || 'main-lineage';
-    const list = grouped.get(key) ?? [];
-    list.push(person);
-    grouped.set(key, list);
-  }
-  const sortedGroups = Array.from(grouped.entries()).sort(
-    (a, b) => b[1].length - a[1].length || a[0].localeCompare(b[0])
-  );
-  return sortedGroups.map(([groupKey, members], idx) => ({
-    id: `chapter-${idx + 1}-${groupKey}`,
-    title:
-      sortedGroups.length === 1
-        ? `${familyName} Biographical Chronicles`
-        : typographize(branchLabelById.get(groupKey) ?? groupKey),
-    subtitle: 'Biographical dossiers and archival records',
-    people: members,
-  }));
-}
-
-function selectScopedPeople(
-  peopleInput: readonly Person[],
-  kinship: ArchiveBundle['kinship'],
-  events: ArchiveBundle['events'],
-  siteConfig: KinloomSiteConfig,
-  branchId?: string,
-  rootPersonId?: string
-): { readonly people: readonly Person[]; readonly sortYears: ReadonlyMap<string, number> } {
-  let people = [...peopleInput];
-
-  if (branchId?.trim()) {
-    const normalizedBranch = branchId.trim().toLowerCase();
-    const configuredBranch = (siteConfig.branches ?? []).find((b) => b.id.toLowerCase() === normalizedBranch);
-    const allowedGroups = new Set((configuredBranch?.lineageGroups ?? []).map((g) => g.toLowerCase()));
-    const allowedSurnames = new Set((configuredBranch?.surnames ?? []).map((s) => s.toLowerCase()));
-
-    people = people.filter((person) => {
-      if (person.branch?.toLowerCase() === normalizedBranch) {
-        return true;
-      }
-      if ((person.lineage_group ?? '').toLowerCase() === normalizedBranch) {
-        return true;
-      }
-      if (allowedGroups.has((person.lineage_group ?? '').toLowerCase())) {
-        return true;
-      }
-      if (person.surname && allowedSurnames.has(person.surname.toLowerCase())) {
-        return true;
-      }
-      return false;
-    });
-  }
-
-  if (rootPersonId?.trim()) {
-    const targetId = rootPersonId.trim();
-    const parentsByChild = new Map<string, string[]>();
-    for (const edge of kinship ?? []) {
-      if (edge.relation === 'parent') {
-        const list = parentsByChild.get(edge.to) ?? [];
-        list.push(edge.from);
-        parentsByChild.set(edge.to, list);
-      }
-    }
-    const ancestorIds = new Set<string>([targetId]);
-    const queue = [targetId];
-    while (queue.length > 0) {
-      const current = queue.shift();
-      if (!current) continue;
-      for (const parentId of parentsByChild.get(current) ?? []) {
-        if (!ancestorIds.has(parentId)) {
-          ancestorIds.add(parentId);
-          queue.push(parentId);
-        }
-      }
-    }
-    people = people.filter((p) => ancestorIds.has(p.id));
-  }
-
-  const { sorted, sortYears } = sortPeopleOldestToYoungest(people, kinship ?? [], events ?? []);
-  return { people: sorted, sortYears };
 }
 
 function areAdjacentSpouses(
@@ -1044,14 +705,14 @@ export async function compileBookIr(params: {
   });
 
   const includeLiving = edition === 'private' && opts.includeLiving === true;
-  const { people: scopedAllPeople, sortYears: scopedSortYears } = selectScopedPeople(
-    redacted.people,
-    [...redacted.kinship],
-    [...redacted.events],
-    params.siteConfig,
-    opts.branchId,
-    opts.rootPersonId
-  );
+  const { people: scopedAllPeople, sortYears: scopedSortYears } = selectScopedPeople({
+    people: redacted.people,
+    kinship: [...redacted.kinship],
+    events: [...redacted.events],
+    siteConfig: params.siteConfig,
+    branchId: opts.branchId,
+    rootPersonId: opts.rootPersonId,
+  });
   // Full biographical dossiers are compiled ONLY for deceased individuals.
   // In Private Family Editions, living relatives appear strictly via minimal Tier 2 links & livingLedger.
   const scopedPeople = scopedAllPeople.filter((p) => !p.is_living);
@@ -1081,52 +742,16 @@ export async function compileBookIr(params: {
   // Ancestral full-archive context for generation depth & pedigree roots (strictly respecting living redaction!)
   const rawFullPeople = rawBundlePeople.length > 0 ? rawBundlePeople : redacted.people;
   const rawFullKinship = Array.isArray(params.bundle.kinship) ? params.bundle.kinship : redacted.kinship;
-  const privacyCfg = params.siteConfig.privacy;
-  const redactedFullLivingIds = new Set<string>(
-    includeLiving
-      ? []
-      : rawFullPeople
-          .filter(
-            (p) => p.is_living || (privacyCfg ? resolveEffectiveLiving(p, privacyCfg, referenceYear) : false)
-          )
-          .map((p) => p.id)
-  );
-  const safeFullPersonById = new Map<string, Person>();
-  if (includeLiving) {
-    // Always populate from Tier-2-sanitized redacted.people first so unsanitized living fields never leak.
-    for (const rp of redacted.people) {
-      safeFullPersonById.set(rp.id, rp);
-    }
-    for (const fp of rawFullPeople) {
-      if (!safeFullPersonById.has(fp.id) && !fp.is_living) {
-        safeFullPersonById.set(fp.id, fp);
-      }
-    }
-  } else {
-    for (const fp of rawFullPeople) {
-      if (!redactedFullLivingIds.has(fp.id)) {
-        safeFullPersonById.set(fp.id, fp);
-      }
-    }
-  }
-  const safeFullParentsOf = new Map<string, Person[]>();
-  const safeFullChildrenOf = new Map<string, Person[]>();
-  for (const edge of rawFullKinship) {
-    if (edge.relation !== 'parent') continue;
-    const parentP = safeFullPersonById.get(edge.from);
-    const childP = safeFullPersonById.get(edge.to);
-    if (!parentP || !childP) continue;
-    const pArr = safeFullParentsOf.get(childP.id) ?? [];
-    if (!pArr.some((x) => x.id === parentP.id)) {
-      pArr.push(parentP);
-      safeFullParentsOf.set(childP.id, pArr);
-    }
-    const cArr = safeFullChildrenOf.get(parentP.id) ?? [];
-    if (!cArr.some((x) => x.id === childP.id)) {
-      cArr.push(childP);
-      safeFullChildrenOf.set(parentP.id, cArr);
-    }
-  }
+  const { redactedFullLivingIds, safeFullPersonById, safeFullParentsOf, safeFullChildrenOf } =
+    buildSafeAncestralKinshipMaps({
+      rawFullPeople,
+      rawFullKinship,
+      redactedPeople: redacted.people,
+      includeLiving,
+      preferRedactedPeopleWhenIncludingLiving: true,
+      privacyConfig: params.siteConfig.privacy,
+      referenceYear,
+    });
 
   const generationalModel = computeGenerationalModel({
     fullPeople: rawFullPeople,
@@ -1145,49 +770,10 @@ export async function compileBookIr(params: {
     formattedSourceCache.set(src.id, computed);
     return computed;
   };
-  const canonicalSourceKey = (src: SourceRecord): string => {
-    const formatted = getFormattedSource(src).text.toLowerCase().replace(/\s+/g, ' ').trim();
-    const naidImg = /naid\s+(\d+)[^;.]*image\s+(\d+)/i.exec(formatted);
-    if (naidImg?.[1] && naidImg[2]) {
-      return `naid:${naidImg[1]}:img:${naidImg[2]}`;
-    }
-    const iaLeaf = /\(([a-z0-9]{8,})\)/i.exec(formatted);
-    const leafNum = /leaf\s+(n?\d+)/i.exec(formatted);
-    if (iaLeaf?.[1] && leafNum?.[1]) {
-      return `ia:${iaLeaf[1]}:leaf:${leafNum[1]}`;
-    }
-    return formatted;
-  };
-
-  const citedSourceNumbers = new Map<string, number>();
-  const citedSourceNumByCanonicalKey = new Map<string, number>();
-  const citedSourcesOrdered: SourceRecord[] = [];
-
-  const registerSource = (sourceId: string): number | null => {
-    const src = sourceById.get(sourceId);
-    if (!src || isDraftPlaceholderSource(src)) {
-      return null;
-    }
-    const existing = citedSourceNumbers.get(sourceId);
-    if (existing !== undefined) {
-      return existing;
-    }
-    const key = canonicalSourceKey(src);
-    const dupNum = citedSourceNumByCanonicalKey.get(key);
-    if (dupNum !== undefined) {
-      citedSourceNumbers.set(sourceId, dupNum);
-      const prevSrc = citedSourcesOrdered[dupNum - 1];
-      if (prevSrc && getFormattedSource(src).text.length > getFormattedSource(prevSrc).text.length) {
-        citedSourcesOrdered[dupNum - 1] = src;
-      }
-      return dupNum;
-    }
-    const next = citedSourcesOrdered.length + 1;
-    citedSourceNumbers.set(sourceId, next);
-    citedSourceNumByCanonicalKey.set(key, next);
-    citedSourcesOrdered.push(src);
-    return next;
-  };
+  const { registerSource, citedSourcesOrdered } = createBookCitationRegistry({
+    sourceById,
+    getFormattedSource,
+  });
 
   // Pre-index events, media, narratives, and kinship
   const eventsByPersonId = new Map<string, (typeof scopedEvents)[number][]>();
@@ -1750,7 +1336,10 @@ export async function compileBookIr(params: {
         errataEntries: sec.errataEntries,
         entries: sec.entries.map((entry) => ({ kind: 'ngsq' as const, entry })),
       }))
-    : groupScopedPeopleIntoChapters(scopedPeople, params.siteConfig, familyName).map((g) => ({
+    : groupScopedPeopleIntoChapters(scopedPeople, params.siteConfig, {
+        minimalConfigFallbackFamilyName: familyName,
+        useBranchDescriptionFallback: true,
+      }).map((g) => ({
         id: g.id,
         title: g.title,
         subtitle: g.subtitle,
