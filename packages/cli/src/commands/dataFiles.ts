@@ -65,6 +65,7 @@ export interface LoadLocalArchiveRepoOptions {
   requirePeopleFile?: boolean;
   includeEnrichments?: boolean;
   includeYamlTexts?: boolean;
+  includeParsedYaml?: boolean;
 }
 
 export interface LoadedLocalArchiveRepo extends LocalArchiveData {
@@ -74,6 +75,7 @@ export interface LoadedLocalArchiveRepo extends LocalArchiveData {
   siteConfig: KinloomSiteConfig | null;
   enrichments: NarrativeEnrichment[];
   yamlTexts: Array<{ name: string; content: string }>;
+  parsedYamlCollections?: ReadonlyMap<string, unknown>;
 }
 
 interface RawLocalArchiveTexts {
@@ -171,12 +173,17 @@ function extractArchiveLoadIssues(file: string, err: unknown): ArchiveLoadIssue[
   return [{ file, kind: 'load', path: '', code: 'load', message }];
 }
 
-function parseLocalArchiveTexts(texts: RawLocalArchiveTexts): LocalArchiveData & {
+function parseLocalArchiveTexts(
+  texts: RawLocalArchiveTexts,
+  options?: { includeParsedYaml?: boolean | undefined }
+): LocalArchiveData & {
   siteConfig: KinloomSiteConfig | null;
   enrichments: NarrativeEnrichment[];
+  parsedYamlCollections?: ReadonlyMap<string, unknown>;
 } {
   const issues: ArchiveLoadIssue[] = [];
   let firstCause: unknown;
+  const parsedYamlCollections = options?.includeParsedYaml ? new Map<string, unknown>() : undefined;
 
   const parseStep = <T>(file: string, text: string | null, parseFn: (raw: string) => T, fallback: T): T => {
     if (!text) {
@@ -193,15 +200,58 @@ function parseLocalArchiveTexts(texts: RawLocalArchiveTexts): LocalArchiveData &
     }
   };
 
+  const parseCollectionStep = <T>(
+    file: string,
+    baseName: string,
+    text: string | null,
+    parseFn: (raw: string, parseOpts?: { onRawParsed?: ((raw: unknown) => void) | undefined }) => T,
+    fallback: T
+  ): T => {
+    if (text === null) {
+      return fallback;
+    }
+    if (!text) {
+      parsedYamlCollections?.set(baseName, null);
+      return fallback;
+    }
+    try {
+      return parsedYamlCollections
+        ? parseFn(text, {
+            onRawParsed: (raw) => {
+              parsedYamlCollections.set(baseName, raw);
+            },
+          })
+        : parseFn(text);
+    } catch (err: unknown) {
+      if (firstCause === undefined) {
+        firstCause = err;
+      }
+      issues.push(...extractArchiveLoadIssues(file, err));
+      return fallback;
+    }
+  };
+
   const result = {
     siteConfig: parseStep('kinloom.config.yaml', texts.configText, parseKinloomConfigYaml, null),
-    people: parseStep('data/people.yaml', texts.peopleText, parsePeopleYaml, []),
-    events: parseStep('data/events.yaml', texts.eventsText, parseEventsYaml, []),
-    places: parseStep('data/places.yaml', texts.placesText, parsePlacesYaml, []),
-    sources: parseStep('data/sources.yaml', texts.sourcesText, parseSourcesYaml, []),
+    people: parseCollectionStep('data/people.yaml', 'people.yaml', texts.peopleText, parsePeopleYaml, []),
+    events: parseCollectionStep('data/events.yaml', 'events.yaml', texts.eventsText, parseEventsYaml, []),
+    places: parseCollectionStep('data/places.yaml', 'places.yaml', texts.placesText, parsePlacesYaml, []),
+    sources: parseCollectionStep(
+      'data/sources.yaml',
+      'sources.yaml',
+      texts.sourcesText,
+      parseSourcesYaml,
+      []
+    ),
     kinship: parseStep('data/kinship.yaml', texts.kinshipText, parseKinshipYaml, []),
-    media: parseStep('data/media.yaml', texts.mediaText, parseMediaYaml, []),
-    narratives: parseStep('data/narratives.yaml', texts.narrativesText, parseNarrativesYaml, []),
+    media: parseCollectionStep('data/media.yaml', 'media.yaml', texts.mediaText, parseMediaYaml, []),
+    narratives: parseCollectionStep(
+      'data/narratives.yaml',
+      'narratives.yaml',
+      texts.narrativesText,
+      parseNarrativesYaml,
+      []
+    ),
     enrichments: parseStep(
       'data/narrative_enrichments.yaml',
       texts.enrichmentsText,
@@ -213,7 +263,10 @@ function parseLocalArchiveTexts(texts: RawLocalArchiveTexts): LocalArchiveData &
   if (issues.length > 0) {
     throw new ArchiveLoadError(issues[0]?.file ?? 'data/', issues, firstCause);
   }
-  return result;
+  return {
+    ...result,
+    ...(parsedYamlCollections ? { parsedYamlCollections } : {}),
+  };
 }
 
 function resolveLocalArchiveRepoPaths(
@@ -321,7 +374,9 @@ export function loadLocalArchiveRepoSync(
     narrativesText: readDataFile('narratives.yaml'),
     enrichmentsText: options.includeEnrichments ? readDataFile('narrative_enrichments.yaml') : null,
   };
-  const parsed = parseLocalArchiveTexts(rawTexts);
+  const parsed = parseLocalArchiveTexts(rawTexts, {
+    includeParsedYaml: options.includeParsedYaml,
+  });
 
   let yamlTexts: Array<{ name: string; content: string }> = [];
   if (options.includeYamlTexts) {

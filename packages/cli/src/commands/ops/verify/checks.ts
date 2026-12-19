@@ -168,26 +168,38 @@ function isPlainYamlRecord(value: unknown): value is Record<string, unknown> {
  * (never field values) so living-person PII is never surfaced.
  */
 export function checkUnknownYamlKeys(
-  yamlTexts: ReadonlyArray<{ name: string; content: string }>
+  yamlTexts: ReadonlyArray<{ name: string; content: string }>,
+  parsedCollections?: ReadonlyMap<string, unknown>
 ): VerifyUnknownKeysResult {
-  const textByBaseName = new Map<string, string>();
-  for (const file of yamlTexts) {
-    const slashIdx = file.name.lastIndexOf('/');
-    const baseName = slashIdx === -1 ? file.name : file.name.slice(slashIdx + 1);
-    textByBaseName.set(baseName, file.content);
-  }
+  let textByBaseName: Map<string, string> | undefined;
+  const getTextByBaseName = (baseName: string): string | undefined => {
+    if (!textByBaseName) {
+      textByBaseName = new Map<string, string>();
+      for (const file of yamlTexts) {
+        const slashIdx = file.name.lastIndexOf('/');
+        const name = slashIdx === -1 ? file.name : file.name.slice(slashIdx + 1);
+        textByBaseName.set(name, file.content);
+      }
+    }
+    return textByBaseName.get(baseName);
+  };
 
   let filesChecked = 0;
   let entriesChecked = 0;
   const hits: VerifyUnknownKeyHit[] = [];
 
   for (const spec of UNKNOWN_KEY_COLLECTION_SPECS) {
-    const content = textByBaseName.get(spec.baseName);
-    if (content === undefined) {
-      continue;
+    let parsed: unknown;
+    if (parsedCollections?.has(spec.baseName)) {
+      parsed = parsedCollections.get(spec.baseName);
+    } else {
+      const content = getTextByBaseName(spec.baseName);
+      if (content === undefined) {
+        continue;
+      }
+      parsed = parseYaml(content);
     }
     filesChecked += 1;
-    const parsed = parseYaml(content);
     if (!Array.isArray(parsed)) {
       continue;
     }

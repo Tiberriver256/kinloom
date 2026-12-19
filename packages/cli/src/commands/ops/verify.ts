@@ -111,7 +111,7 @@ export async function runVerifyCommand(options: VerifyCommandOptions = {}): Prom
 
   // 0. Reject duplicate entity IDs and unknown top-level YAML keys across all 6 entity collections.
   const duplicateIdsCheck = checkDuplicateEntityIds(archive);
-  const unknownKeysCheck = checkUnknownYamlKeys(archive.yamlTexts);
+  const unknownKeysCheck = checkUnknownYamlKeys(archive.yamlTexts, archive.parsedYamlCollections);
 
   // 1. Validate narrative inline citations against known source and media IDs.
   const sourceIds = new Set<string>();

@@ -188,4 +188,175 @@ theme:
       { numRuns: 50 }
     );
   });
+
+  it('invokes onRawParsed with pre-Zod values (including unknown keys) and null for blank input across all six collections', () => {
+    let rawPeople: unknown;
+    const people = parsePeopleYaml(
+      `- id: per_hook
+  slug: hook-person
+  full_name: Sidney Jones
+  given_name: Sidney
+  surname: Jones
+  birth_date: 1890
+`,
+      {
+        onRawParsed: (raw) => {
+          rawPeople = raw;
+        },
+      }
+    );
+    expect(people).toHaveLength(1);
+    expect('birth_date' in (people[0] ?? {})).toBe(false);
+    expect(Array.isArray(rawPeople)).toBe(true);
+    expect((rawPeople as Array<Record<string, unknown>>)[0]?.['birth_date']).toBe(1890);
+
+    let rawEvents: unknown;
+    parseEventsYaml(
+      `- id: evt_hook
+  title: Milestone
+  scope: personal
+  event_kind: point_event
+  category: life_milestone
+  edtf_date: "1900"
+  summary: Summary
+  extra_event_key: keep-in-raw
+`,
+      {
+        onRawParsed: (raw) => {
+          rawEvents = raw;
+        },
+      }
+    );
+    expect((rawEvents as Array<Record<string, unknown>>)[0]?.['extra_event_key']).toBe('keep-in-raw');
+
+    let rawPlaces: unknown;
+    parsePlacesYaml(
+      `- id: plc_hook
+  slug: oak-town
+  name: Oak Town
+  full_name: Oak Town, Ohio
+  place_type: town
+  parent_id: null
+  lat: 40.1
+  lng: -82.5
+  latitude: 40.1
+`,
+      {
+        onRawParsed: (raw) => {
+          rawPlaces = raw;
+        },
+      }
+    );
+    expect((rawPlaces as Array<Record<string, unknown>>)[0]?.['latitude']).toBe(40.1);
+
+    let rawSources: unknown;
+    parseSourcesYaml(
+      `- id: src_hook
+  citation: 1900 Census
+  source_type: census
+  link: https://archive.example.com/1900
+`,
+      {
+        onRawParsed: (raw) => {
+          rawSources = raw;
+        },
+      }
+    );
+    expect((rawSources as Array<Record<string, unknown>>)[0]?.['link']).toBe(
+      'https://archive.example.com/1900'
+    );
+
+    let rawMedia: unknown;
+    parseMediaYaml(
+      `- id: med_hook
+  kind: document_scan
+  file: /media/scan.png
+  caption: Scan
+  path: /media/old.png
+`,
+      {
+        onRawParsed: (raw) => {
+          rawMedia = raw;
+        },
+      }
+    );
+    expect((rawMedia as Array<Record<string, unknown>>)[0]?.['path']).toBe('/media/old.png');
+
+    let rawNarratives: unknown;
+    parseNarrativesYaml(
+      `- id: nar_hook
+  slug: story-hook
+  title: Story
+  body_md: Body
+  markdown: extra
+`,
+      {
+        onRawParsed: (raw) => {
+          rawNarratives = raw;
+        },
+      }
+    );
+    expect((rawNarratives as Array<Record<string, unknown>>)[0]?.['markdown']).toBe('extra');
+
+    const blankCaptures: unknown[] = [];
+    expect(parsePeopleYaml('', { onRawParsed: (raw) => blankCaptures.push(raw) })).toEqual([]);
+    expect(parseEventsYaml('   \n\t  ', { onRawParsed: (raw) => blankCaptures.push(raw) })).toEqual([]);
+    expect(
+      parseNarrativesYaml('# comment only\n', { onRawParsed: (raw) => blankCaptures.push(raw) })
+    ).toEqual([]);
+    expect(blankCaptures).toEqual([null, null, null]);
+
+    // When onRawParsed is provided, parseListYamlFast must not alias parsed output with raw input.
+    let rawClean: unknown;
+    const cleanPeople = parsePeopleYaml(
+      `- id: per_no_alias
+  slug: no-alias
+  full_name: Sidney Jones
+  given_name: Sidney
+  surname: Jones
+  alt_names:
+    - S. Jones
+  sex: U
+  is_living: false
+  lineage_group: ancestor
+  birth_edtf: "1850"
+  death_edtf: "1920"
+  portrait_url: null
+`,
+      {
+        onRawParsed: (raw) => {
+          rawClean = raw;
+        },
+      }
+    );
+    cleanPeople[0]?.alt_names.push('Mutated');
+    if (cleanPeople[0]) {
+      cleanPeople[0].full_name = 'Mutated Name';
+    }
+    const rawCleanRow = (rawClean as Array<Record<string, unknown>>)[0];
+    expect(rawCleanRow?.['full_name']).toBe('Sidney Jones');
+    expect(rawCleanRow?.['alt_names']).toEqual(['S. Jones']);
+
+    // onRawParsed still fires with the raw value before schema validation throws.
+    let rawInvalid: unknown;
+    expect(() =>
+      parsePeopleYaml('not_an_array: true\n', {
+        onRawParsed: (raw) => {
+          rawInvalid = raw;
+        },
+      })
+    ).toThrow();
+    expect(rawInvalid).toEqual({ not_an_array: true });
+
+    // Invalid YAML syntax does not invoke onRawParsed.
+    let calledOnSyntaxError = false;
+    expect(() =>
+      parsePeopleYaml(':\n  - [unclosed', {
+        onRawParsed: () => {
+          calledOnSyntaxError = true;
+        },
+      })
+    ).toThrow();
+    expect(calledOnSyntaxError).toBe(false);
+  });
 });

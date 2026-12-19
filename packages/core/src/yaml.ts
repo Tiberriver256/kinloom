@@ -65,15 +65,29 @@ export function stringifyYaml(
   return emitCanonicalYaml(value, options);
 }
 
-function parseListYamlFast<T>(text: string, parseArray: (raw: unknown, ownsInput?: boolean) => T[]): T[] {
+export interface ParseListYamlOptions {
+  /**
+   * Optional callback invoked with the raw pre-Zod parsed YAML value (still unredacted)
+   * right after YAML decoding and before schema validation, or `null` for blank input.
+   */
+  onRawParsed?: ((raw: unknown) => void) | undefined;
+}
+
+function parseListYamlFast<T>(
+  text: string,
+  parseArray: (raw: unknown, ownsInput?: boolean) => T[],
+  options?: ParseListYamlOptions
+): T[] {
   if (!text.trim()) {
+    options?.onRawParsed?.(null);
     return [];
   }
   const raw = parseYamlFast(text);
+  options?.onRawParsed?.(raw);
   if (raw === null || raw === undefined) {
     return [];
   }
-  return parseArray(raw, true);
+  return parseArray(raw, options?.onRawParsed === undefined);
 }
 
 const NarrativeEnrichmentArraySchema = z.array(NarrativeEnrichmentSchema);
@@ -240,10 +254,11 @@ function sortByEntityId<T extends { readonly id: string }>(items: readonly T[]):
  * {@link compileArchive} before exposing them to public views or exports.
  *
  * @param text - Raw YAML contents of `data/people.yaml`.
+ * @param options - Optional raw-parse hook receiving the unredacted pre-Zod value.
  * @returns Array of validated {@link RawPerson} records.
  */
-export function parsePeopleYaml(text: string): RawPerson[] {
-  return parseListYamlFast(text, parsePeopleArrayFast);
+export function parsePeopleYaml(text: string, options?: ParseListYamlOptions): RawPerson[] {
+  return parseListYamlFast(text, parsePeopleArrayFast, options);
 }
 
 /**
@@ -258,8 +273,8 @@ export function serializePeopleYaml(people: readonly RawPerson[], options?: { so
   return emitCanonicalYaml(list, { preferredKeyOrder: PERSON_KEY_ORDER });
 }
 
-export function parseEventsYaml(text: string): RawEvent[] {
-  return parseListYamlFast(text, parseEventsArrayFast);
+export function parseEventsYaml(text: string, options?: ParseListYamlOptions): RawEvent[] {
+  return parseListYamlFast(text, parseEventsArrayFast, options);
 }
 
 export function serializeEventsYaml(events: readonly RawEvent[], options?: { sortById?: boolean }): string {
@@ -267,8 +282,8 @@ export function serializeEventsYaml(events: readonly RawEvent[], options?: { sor
   return emitCanonicalYaml(list, { preferredKeyOrder: EVENT_KEY_ORDER });
 }
 
-export function parsePlacesYaml(text: string): Place[] {
-  return parseListYamlFast(text, parsePlacesArrayFast);
+export function parsePlacesYaml(text: string, options?: ParseListYamlOptions): Place[] {
+  return parseListYamlFast(text, parsePlacesArrayFast, options);
 }
 
 export function serializePlacesYaml(places: readonly Place[], options?: { sortById?: boolean }): string {
@@ -276,8 +291,8 @@ export function serializePlacesYaml(places: readonly Place[], options?: { sortBy
   return emitCanonicalYaml(list, { preferredKeyOrder: PLACE_KEY_ORDER });
 }
 
-export function parseSourcesYaml(text: string): SourceRecord[] {
-  return parseListYamlFast(text, parseSourcesArrayFast);
+export function parseSourcesYaml(text: string, options?: ParseListYamlOptions): SourceRecord[] {
+  return parseListYamlFast(text, parseSourcesArrayFast, options);
 }
 
 export function serializeSourcesYaml(
@@ -325,8 +340,8 @@ export function serializeKinshipYaml(
   return emitCanonicalYaml(list, { preferredKeyOrder: KINSHIP_KEY_ORDER });
 }
 
-export function parseMediaYaml(text: string): MediaItem[] {
-  return parseListYamlFast(text, parseMediaArrayFast);
+export function parseMediaYaml(text: string, options?: ParseListYamlOptions): MediaItem[] {
+  return parseListYamlFast(text, parseMediaArrayFast, options);
 }
 
 export function serializeMediaYaml(media: readonly MediaItem[], options?: { sortById?: boolean }): string {
@@ -334,8 +349,8 @@ export function serializeMediaYaml(media: readonly MediaItem[], options?: { sort
   return emitCanonicalYaml(list, { preferredKeyOrder: MEDIA_KEY_ORDER });
 }
 
-export function parseNarrativesYaml(text: string): Narrative[] {
-  return parseListYamlFast(text, parseNarrativesArrayFast);
+export function parseNarrativesYaml(text: string, options?: ParseListYamlOptions): Narrative[] {
+  return parseListYamlFast(text, parseNarrativesArrayFast, options);
 }
 
 export function serializeNarrativesYaml(

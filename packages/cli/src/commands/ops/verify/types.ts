@@ -238,4 +238,5 @@ export interface LoadedVerifyArchive {
   narratives: Narrative[];
   enrichments: ReturnType<typeof parseNarrativeEnrichmentsYaml>;
   yamlTexts: Array<{ name: string; content: string }>;
+  parsedYamlCollections?: ReadonlyMap<string, unknown> | undefined;
 }
