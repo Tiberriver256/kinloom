@@ -297,6 +297,34 @@ const UI_ONLY_PROSE_RULES = [
     pattern: /\b(primary\s+cta)\b/gi,
     formatMessage: (match) => `Use plain UI label 'Primary button' instead of '${match[0]}'.`,
   },
+  {
+    rule: 'kinloom/ui-ubiquitous-language',
+    severity: 'warning',
+    pattern: /\b(private\s+tokens?|feed\s+tokens?)\b/gi,
+    formatMessage: (match) =>
+      `Use canonical Kinloom term 'personal subscription link' instead of '${match[0]}' in reader-facing UI copy.`,
+  },
+  {
+    rule: 'kinloom/ui-ubiquitous-language',
+    severity: 'warning',
+    pattern: /\b(rotate\s+feed\s+links?|rotate\s+it|rotate\s+your)\b/gi,
+    formatMessage: (match) =>
+      `Use plain action phrasing ('Create New Link' or 'create a new link') instead of '${match[0]}' in reader-facing UI copy.`,
+  },
+  {
+    rule: 'kinloom/ui-ubiquitous-language',
+    severity: 'warning',
+    pattern: /\b(have\s+been\s+revoked)\b/gi,
+    formatMessage: (match) =>
+      `Use plain language ('no longer works') instead of '${match[0]}' in reader-facing UI copy.`,
+  },
+  {
+    rule: 'kinloom/ui-ubiquitous-language',
+    severity: 'warning',
+    pattern: /\b(server-hosted|static\s+sites?|no\s+server\s+requests?)\b/gi,
+    formatMessage: (match) =>
+      `Avoid hosting jargon '${match[0]}' in reader-facing UI copy; describe archive capabilities in plain language.`,
+  },
 ];
 
 const UI_PROSE_RULES = [...PROSE_RULES, ...UI_ONLY_PROSE_RULES];

@@ -120,7 +120,7 @@ export const FeedActionFooter: React.FC<{
         disabled={rotating || loadingToken}
         onClick={onRotate}
       >
-        {rotating ? 'Rotating…' : 'Rotate Feed Link'}
+        {rotating ? 'Creating new link…' : 'Create New Link'}
       </button>
     )}
   </div>

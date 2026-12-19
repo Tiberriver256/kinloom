@@ -315,6 +315,61 @@ describe('scripts/check-prose.mjs', () => {
     ].join('\n');
     expect(lintMarkdownProse(developerDoc, 'docs/developers/plugins.md')).toEqual([]);
   });
+
+  it('flags subscription token, rotation, revocation, and hosting jargon in UI copy without false positives on admin/AI token setup', () => {
+    const jargonUi = [
+      'export function BadSubscriptionModal() {',
+      '  return (',
+      '    <section>',
+      '      <p>Keep your private token safe and rotate it if shared.</p>',
+      '      <p>Invite links do not issue personal calendar feed tokens or a feed token.</p>',
+      '      <button>Rotate Feed Link</button>',
+      '      <p>Unable to rotate your calendar link. Previous links have been revoked.</p>',
+      '      <p>Available on server-hosted archives, not static sites, with no server request.</p>',
+      '    </section>',
+      '  );',
+      '}',
+    ].join('\n');
+
+    const violations = lintUiSourceProse(jargonUi, 'packages/ui/src/components/BadSubscriptionModal.tsx');
+    const matches = violations.map((v) => ({ rule: v.rule, match: v.match.toLowerCase() }));
+
+    expect(matches).toEqual(
+      expect.arrayContaining([
+        { rule: 'kinloom/ui-ubiquitous-language', match: 'private token' },
+        { rule: 'kinloom/ui-ubiquitous-language', match: 'rotate it' },
+        { rule: 'kinloom/ui-ubiquitous-language', match: 'feed tokens' },
+        { rule: 'kinloom/ui-ubiquitous-language', match: 'feed token' },
+        { rule: 'kinloom/ui-ubiquitous-language', match: 'rotate feed link' },
+        { rule: 'kinloom/ui-ubiquitous-language', match: 'rotate your' },
+        { rule: 'kinloom/ui-ubiquitous-language', match: 'have been revoked' },
+        { rule: 'kinloom/ui-ubiquitous-language', match: 'server-hosted' },
+        { rule: 'kinloom/ui-ubiquitous-language', match: 'static sites' },
+        { rule: 'kinloom/ui-ubiquitous-language', match: 'no server request' },
+      ])
+    );
+
+    const allowedAdminAndPlainUi = [
+      'export function CleanSubscriptionAndAdminCopy() {',
+      '  return (',
+      '    <section>',
+      '      <p>This archive saves calendar files directly to your device.</p>',
+      '      <p>Keep your personal subscription link private, and create a new link if you share it by mistake.</p>',
+      '      <button>Create New Link</button>',
+      '      <p>New calendar link created. Your previous calendar link no longer works.</p>',
+      '      <p>Configure scoped Agent Tokens and connect with a read-only klm_ token or Bearer token.</p>',
+      '    </section>',
+      '  );',
+      '}',
+    ].join('\n');
+
+    expect(
+      lintUiSourceProse(
+        allowedAdminAndPlainUi,
+        'packages/ui/src/components/CleanSubscriptionAndAdminCopy.tsx'
+      )
+    ).toEqual([]);
+  });
 });
 
 describe('scripts/check-docs.mjs collectCheckedDocFiles', () => {

@@ -22,6 +22,14 @@ Keep reader copy direct, warm, and free of internal developer jargon or dark eup
 | **Kinship Finder** | UI, Docs | Kinship & Life-Overlap Finder (use short canonical heading), Relationship calculator | The relationship and life-overlap view (`/kinship`) showing the shortest family path between two people. |
 | **Search** | UI, Docs | Find (in top bar), Global lookup | Global archive search modal (`/` or `Cmd+K`) covering people, places, events, and source pages. |
 
+### Subscriptions and exports
+
+| Canonical term | Where used | Avoid (deprecated synonyms) | Description |
+| --- | --- | --- | --- |
+| **Personal Subscription Link** | UI, Docs | Private token, Feed token, Personal calendar feed tokens, Personal podcast feed tokens | A signed-in family member's private calendar or podcast feed address. |
+| **Create New Link** | UI, Docs | Rotate Feed Link, Rotate it, Rotate your link | Action that replaces a personal subscription link so any previous link no longer works (avoid `revoked` in reader copy). |
+| **Archive export / subscription availability** | UI, Docs | Static archive export, Static sites, Server-hosted archives, No server request | Plain reader language explaining whether an archive saves `.ics` files directly to a device or supports live subscriptions. |
+
 ## Family tree
 
 ### Family tree views and scopes
