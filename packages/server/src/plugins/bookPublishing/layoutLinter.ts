@@ -68,6 +68,7 @@ export interface LayoutProbeEntry {
 
 export type PageLayoutRole =
   | 'front-matter'
+  | 'copyright'
   | 'quick-finder'
   | 'chapter-opener'
   | 'living-spread'
@@ -1294,6 +1295,8 @@ export function analyzeRenderedPdfLayout(input: AnalyzeRenderedPdfLayoutInput): 
         pageRoleMap.set(p.physPage, { role: 'living-spread', ownerId: p.id, cols: 2 });
       } else if (sec === 'atlas') {
         pageRoleMap.set(p.physPage, { role: 'atlas', cols: 1 });
+      } else if (sec === 'copyright') {
+        pageRoleMap.set(p.physPage, { role: 'copyright', cols: 1 });
       } else if (sec === 'colophon') {
         pageRoleMap.set(p.physPage, { role: 'colophon', cols: 1 });
       } else if (sec === 'ledger-pad') {
@@ -1558,13 +1561,12 @@ export function analyzeRenderedPdfLayout(input: AnalyzeRenderedPdfLayoutInput): 
       colBottomYs.push(inkMaxY !== null ? round4(inkMaxY) : 0);
     }
 
-    // 1. Margin bleed check (strict on dossier & back-matter text pages; exempt SVG-heavy / graphic pages)
+    // 1. Margin bleed check (strict on dossier, copyright, colophon & back-matter text pages; exempt SVG-heavy / graphic pages)
     let marginBleedCount = 0;
     const checkMargins =
       role !== 'front-matter' &&
       role !== 'atlas' &&
       role !== 'plates' &&
-      role !== 'colophon' &&
       role !== 'blank-verso' &&
       role !== 'chapter-opener';
     if (checkMargins) {

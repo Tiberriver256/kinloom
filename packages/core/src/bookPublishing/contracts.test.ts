@@ -237,7 +237,7 @@ describe('bookPublishing contracts & deterministic content hashing', () => {
       needsRebuild: true,
       reason: 'engine_updated',
     });
-    expect(BOOK_TYPST_ENGINE_VERSION).toBe('2.3.3');
+    expect(BOOK_TYPST_ENGINE_VERSION).toBe('2.3.4');
     expect(BOOK_IR_SCHEMA_VERSION).toBe('2.1.0');
   });
 

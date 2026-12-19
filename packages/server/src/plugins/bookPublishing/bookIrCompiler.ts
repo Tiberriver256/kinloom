@@ -6,6 +6,7 @@ import {
   type BookIrChapter,
   type BookIrCitationRef,
   type BookIrCropInsets,
+  type BookIrDigitalArchive,
   type BookIrEventItem,
   type BookIrExhibitionPlateCard,
   type BookIrFrontispiece,
@@ -37,6 +38,7 @@ import {
   type Narrative,
   type Person,
   type Place,
+  resolveSeoCanonicalOrigin,
   type SourceRecord,
 } from '@kinloom/core';
 import { resolveIndexCollationKey, splitArchivalPlateCaption } from './bookBackMatter.js';
@@ -103,6 +105,7 @@ import {
   sequenceNgsqBook,
 } from './ngsqSequencer.js';
 import { runBookPrivacyGate } from './privacyGate.js';
+import { QR_MAX_UTF8_BYTES } from './qrCodeSvg.js';
 import type { BookEdition, BookTrimPresetId } from './types.js';
 
 export interface CompileBookIrOptions {
@@ -138,6 +141,71 @@ export interface CompileBookIrOptions {
   readonly modernQuickFinderPersonId?: string | undefined;
   /** Minimum tail pages before greedy volume packer rebalances split boundaries. */
   readonly minContinuationPages?: number | undefined;
+  /** Optional fallback archive URL used when `siteConfig.site.canonicalUrl` is unset. */
+  readonly archiveUrl?: string | undefined;
+}
+
+// biome-ignore lint/suspicious/noControlCharactersInRegex: reject ASCII control characters in archive URLs before URL parsing
+const ARCHIVE_URL_CONTROL_CHAR_RE = /[\u0000-\u001f\u007f]/;
+const UTF8_URL_ENCODER = new TextEncoder();
+
+function validateRawBookArchiveCandidate(raw?: string | null): string | null {
+  if (typeof raw !== 'string') {
+    return null;
+  }
+  const trimmed = raw.trim();
+  if (!trimmed || ARCHIVE_URL_CONTROL_CHAR_RE.test(trimmed)) {
+    return null;
+  }
+  try {
+    const parsed = new URL(trimmed);
+    if ((parsed.protocol !== 'https:' && parsed.protocol !== 'http:') || !parsed.hostname) {
+      return null;
+    }
+    if (parsed.username.length > 0 || parsed.password.length > 0) {
+      return null;
+    }
+  } catch {
+    return null;
+  }
+  return resolveSeoCanonicalOrigin(trimmed);
+}
+
+/**
+ * Resolves the canonical digital archive link metadata for a compiled book edition.
+ *
+ * - Prefers `siteConfig.site.canonicalUrl` and falls back to `archiveUrl`.
+ * - Rejects non-`http(s)://` schemes, control characters, and embedded URL credentials.
+ * - Strips query strings and URL fragments via `resolveSeoCanonicalOrigin`.
+ * - For `private` editions, truncates the URL to the bare origin (`https://host`) so printed or
+ *   shared copies never expose private paths, query parameters, or living-person deep links.
+ * - Enforces QR UTF-8 byte capacity (`<= 666` bytes) so Typst QR rendering never overflows.
+ */
+function resolveBookDigitalArchive(params: {
+  readonly canonicalUrl?: string | null | undefined;
+  readonly archiveUrl?: string | null | undefined;
+  readonly edition: BookEdition;
+}): BookIrDigitalArchive | undefined {
+  const resolved =
+    validateRawBookArchiveCandidate(params.canonicalUrl) ??
+    validateRawBookArchiveCandidate(params.archiveUrl);
+  if (!resolved) {
+    return undefined;
+  }
+  const originOnly = new URL(resolved).origin;
+  let url = params.edition === 'private' ? originOnly : resolved;
+  if (UTF8_URL_ENCODER.encode(url).byteLength > QR_MAX_UTF8_BYTES) {
+    if (UTF8_URL_ENCODER.encode(originOnly).byteLength > QR_MAX_UTF8_BYTES) {
+      return undefined;
+    }
+    url = originOnly;
+  }
+  const displayUrl = url.replace(/^https?:\/\//i, '').replace(/\/+$/, '');
+  return {
+    url,
+    displayUrl,
+    accessScope: params.edition === 'private' ? 'private-origin' : 'public',
+  };
 }
 
 const DEFAULT_TARGET_VOLUME_PAGES = 320;
@@ -643,6 +711,11 @@ function partitionChaptersIntoVolumes(params: {
  * Feeds Portrait PDF (Typst), Landscape PDF (Typst), and EPUB 3.0 from one
  * unified, privacy-gated data model with 100% archival feature richness and
  * zero arbitrary biography length limits.
+ *
+ * @remarks
+ * Living-person privacy state: enforces {@link runBookPrivacyGate} before emitting dossiers,
+ * plates, and back matter, and truncates `digitalArchive.url` to the bare origin on `private`
+ * editions (stripping credentials, query strings, fragments, and subpaths).
  */
 export async function compileBookIr(params: {
   readonly bundle: ArchiveBundle;
@@ -651,6 +724,11 @@ export async function compileBookIr(params: {
 }): Promise<BookIntermediateRepresentation> {
   const opts = params.options ?? {};
   const edition: BookEdition = opts.edition ?? 'public';
+  const digitalArchive = resolveBookDigitalArchive({
+    canonicalUrl: params.siteConfig.site.canonicalUrl,
+    archiveUrl: opts.archiveUrl,
+    edition,
+  });
   const generatedAt = opts.generatedAtIso ?? new Date().toISOString();
   const editionYear = generatedAt.slice(0, 4) || '2026';
   const compiledDateLabel = formatArchivalDate(generatedAt) || formatLongProseDate(generatedAt);
@@ -3488,6 +3566,7 @@ export async function compileBookIr(params: {
     familyName,
     dedication: redacted.dedication || opts.dedication,
     edition,
+    ...(digitalArchive ? { digitalArchive } : {}),
     sequencingStrategy,
     numberingSystem,
     ...(quickFinder ? { quickFinder } : {}),

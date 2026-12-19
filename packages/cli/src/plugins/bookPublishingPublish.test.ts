@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import { mkdir, mkdtemp, writeFile } from 'node:fs/promises';
 import os, { tmpdir } from 'node:os';
 import path from 'node:path';
+import { inflateRawSync } from 'node:zlib';
 import { asSha256Hex, parseKinloomConfig } from '@kinloom/core';
 import {
   BOOK_PUBLISHING_ARTIFACTS_MULTIPART_ABORT_ROUTE,
@@ -2111,6 +2112,124 @@ describe('kinloom book publish (Unified Single-IR -> Typst + EPUB CI publisher)'
           { multipartThresholdBytes: 128, multipartChunkBytes: 1_000_000 }
         )
       ).rejects.toThrow(/did not return an etag/);
+    } finally {
+      fs.rmSync(workDir, { recursive: true, force: true });
+    }
+  });
+
+  it('passes resolved --site-url as archiveUrl fallback to compileBookIr when siteConfig.site.canonicalUrl is unset', async () => {
+    const workDir = await mkdtemp(path.join(tmpdir(), 'kinloom-book-siteurl-'));
+    let capturedEpubBytes: Uint8Array | null = null;
+    try {
+      const fetchImpl = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+        const url = String(input);
+        if (url.endsWith(BOOK_PUBLISHING_BUILD_CHECK_ROUTE)) {
+          return new Response(
+            JSON.stringify({
+              needsRebuild: true,
+              reason: 'no_published_release',
+              currentContentHash: 'sha256:siteurl1234',
+              engineVersion: '2.0.0',
+            }),
+            { status: 200, headers: { 'content-type': 'application/json' } }
+          );
+        }
+        if (url.endsWith(BOOK_PUBLISHING_BUNDLE_ROUTE)) {
+          return new Response(
+            JSON.stringify({
+              edition: 'public',
+              bundle: {
+                schemaVersion: 1,
+                generatedAt: '2026-12-09T00:00:00Z',
+                people: [
+                  {
+                    id: 'p-1',
+                    slug: 'alder-one',
+                    full_name: 'Alder One',
+                    given_name: 'Alder',
+                    surname: 'One',
+                    alt_names: [],
+                    sex: 'U',
+                    birth_edtf: '1850',
+                    death_edtf: '1920',
+                    is_living: false,
+                    lineage_group: 'main',
+                    primary_place_id: null,
+                  },
+                ],
+                events: [],
+                places: [],
+                sources: [],
+                media: [],
+                narratives: [],
+                kinship: [],
+                residence_spans: [],
+              },
+              siteConfig: parseKinloomConfig({
+                site: {
+                  title: 'Alder Family Archive',
+                  familyName: 'Alder Family',
+                  gedcomSourceName: 'ALDER_ARCHIVE',
+                },
+              }),
+            }),
+            { status: 200, headers: { 'content-type': 'application/json' } }
+          );
+        }
+        if (url.includes(BOOK_PUBLISHING_ARTIFACTS_UPLOAD_ROUTE)) {
+          if (init?.body instanceof Uint8Array) {
+            capturedEpubBytes = init.body;
+          } else if (init?.body) {
+            capturedEpubBytes = new Uint8Array(await new Response(init.body).arrayBuffer());
+          }
+          return new Response(JSON.stringify({ ok: true }), { status: 201 });
+        }
+        if (url.endsWith(BOOK_PUBLISHING_ARTIFACTS_PUBLISH_ROUTE)) {
+          return new Response(JSON.stringify({ ok: true }), { status: 200 });
+        }
+        throw new Error(`Unexpected fetch: ${url}`);
+      }) as unknown as typeof fetch;
+
+      const code = await runBookPublishSubcommand(
+        [
+          '--site-url',
+          'https://alder-cli.example.org/',
+          '--token',
+          'ci-tok',
+          '--formats',
+          'epub',
+          '--out',
+          workDir,
+          '--json',
+        ],
+        { cwd: workDir, io: { stdout: () => {}, stderr: () => {} }, fetchImpl }
+      );
+      expect(code).toBe(EXIT_OK);
+      expect(capturedEpubBytes).not.toBeNull();
+      const epubBytes = capturedEpubBytes!;
+      const view = new DataView(epubBytes.buffer, epubBytes.byteOffset, epubBytes.byteLength);
+      const extractedFiles = new Map<string, string>();
+      let offset = 0;
+      while (offset + 30 <= epubBytes.byteLength && view.getUint32(offset, true) === 0x04034b50) {
+        const method = view.getUint16(offset + 8, true);
+        const compSize = view.getUint32(offset + 18, true);
+        const nameLen = view.getUint16(offset + 26, true);
+        const extraLen = view.getUint16(offset + 28, true);
+        const name = new TextDecoder().decode(epubBytes.subarray(offset + 30, offset + 30 + nameLen));
+        const dataStart = offset + 30 + nameLen + extraLen;
+        const rawData = epubBytes.subarray(dataStart, dataStart + compSize);
+        if (name.endsWith('.xhtml')) {
+          const inflated = method === 8 ? inflateRawSync(rawData) : rawData;
+          extractedFiles.set(name, new TextDecoder().decode(inflated));
+        }
+        offset = dataStart + compSize;
+      }
+      expect(extractedFiles.get('OEBPS/title.xhtml')).toContain(
+        '<a href="https://alder-cli.example.org">alder-cli.example.org</a>'
+      );
+      expect(extractedFiles.get('OEBPS/colophon.xhtml')).toContain(
+        '<a href="https://alder-cli.example.org">alder-cli.example.org</a>'
+      );
     } finally {
       fs.rmSync(workDir, { recursive: true, force: true });
     }

@@ -157,6 +157,13 @@ export {
   verifyLuluWebhookHmac,
 } from './bookPublishing/publishers.js';
 export {
+  generateQrCodeMatrix,
+  QR_DEFAULT_QUIET_ZONE_MODULES,
+  type QrCodeMatrix,
+  type RenderQrCodeSvgOptions,
+  renderQrCodeSvg,
+} from './bookPublishing/qrCodeSvg.js';
+export {
   BOOK_PUBLISHING_MEDIA_ROUTE,
   type BookPublishingRuntimeConfig,
   type BookPublishingServerPluginOptions,

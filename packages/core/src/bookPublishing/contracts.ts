@@ -2,7 +2,7 @@ import { z } from 'zod';
 import type { BookLedgerV2 } from './bookLedger.js';
 
 export const BOOK_IR_SCHEMA_VERSION = '2.1.0' as const;
-export const BOOK_TYPST_ENGINE_VERSION = '2.3.3' as const;
+export const BOOK_TYPST_ENGINE_VERSION = '2.3.4' as const;
 
 export const BOOK_BACKEND_KINDS = ['static', 'github-actions', 'cloudflare-container'] as const;
 export const BookBackendKindSchema = z.enum(BOOK_BACKEND_KINDS);
@@ -817,6 +817,14 @@ export interface BookIrVolume {
   readonly personCount: number;
 }
 
+export type BookIrDigitalArchiveAccessScope = 'public' | 'private-origin';
+
+export interface BookIrDigitalArchive {
+  readonly url: string;
+  readonly displayUrl: string;
+  readonly accessScope: BookIrDigitalArchiveAccessScope;
+}
+
 export interface BookIntermediateRepresentation {
   readonly schemaVersion: typeof BOOK_IR_SCHEMA_VERSION;
   readonly engineVersion: typeof BOOK_TYPST_ENGINE_VERSION;
@@ -826,6 +834,7 @@ export interface BookIntermediateRepresentation {
   readonly familyName: string;
   readonly dedication?: string | undefined;
   readonly edition: 'public' | 'private';
+  readonly digitalArchive?: BookIrDigitalArchive | undefined;
   readonly sequencingStrategy?: 'legacy-sections' | 'progenitor' | 'hourglass' | undefined;
   readonly numberingSystem?: 'sequential' | 'ngsq-modified-register' | undefined;
   readonly quickFinder?: BookIrQuickFinder | undefined;

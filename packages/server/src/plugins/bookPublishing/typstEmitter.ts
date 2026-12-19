@@ -34,6 +34,7 @@ import {
   INTERIOR_BLEED_IN,
   roundToThousandth,
 } from './geometry.js';
+import { renderQrCodeSvg } from './qrCodeSvg.js';
 import type { BookBindingStyle, BookPaperStock, BookTrimPresetId } from './types.js';
 
 export interface TypstEmitOptions {
@@ -285,6 +286,16 @@ function preventWidowWords(raw: string): string {
 
 function bindTrailingParentheticalMarkup(escapedMarkup: string): string {
   return escapedMarkup.replace(/\s+(\([^()]+\))$/, ' #box[$1]');
+}
+
+const LIVING_REDACTED_SUFFIX = '(living redacted)';
+
+function stripLivingRedactedSuffix(label: string): string {
+  const trimmedEnd = label.trimEnd();
+  if (trimmedEnd.toLowerCase().endsWith(LIVING_REDACTED_SUFFIX)) {
+    return trimmedEnd.slice(0, trimmedEnd.length - LIVING_REDACTED_SUFFIX.length).trimEnd();
+  }
+  return label;
 }
 
 function escapeTypstPathLiteral(raw: string): string {
@@ -2691,6 +2702,7 @@ function emitFrontMatter(
 
   // p. iv (Verso): Copyright, Imprint & Privacy Notice — blind folio
   lines.push(`#metadata(none) <kinloom-blind-page>`);
+  lines.push(`#metadata((kind: "page-section", section: "copyright")) <kinloom-layout-probe>`);
   lines.push(`#align(left + bottom)[`);
   lines.push(`  #block(width: ${layout.isNarrowPortrait ? '100%' : '82%'}, below: 0.25in)[`);
   lines.push(`    #set par(justify: false, leading: 0.52em, spacing: 0.92em)`);
@@ -2709,8 +2721,15 @@ function emitFrontMatter(
   lines.push(`    #line(length: 44pt, stroke: 0.65pt + gold)`);
   lines.push(`    #v(6pt)`);
   lines.push(`    #set text(size: 8.1pt, fill: muted, hyphenate: false)`);
+  const copyrightArchiveLine = ir.digitalArchive
+    ? `\\ *Online Archive:* #link("${escapeTypstString(ir.digitalArchive.url)}")[#text(fill: navy)[${escapeTypst(ir.digitalArchive.displayUrl)}]]${
+        ir.digitalArchive.accessScope === 'private-origin'
+          ? ` ${escapeTypst('(sign-in required for private family archive access)')}`
+          : ''
+      }`
+    : '';
   lines.push(
-    `    *Archive:* ${escapeTypst(ir.familyName)}\\ *Edition:* ${escapeTypst((ir.editionLabel ?? editionDisplay).replace(/\s*\(Living Redacted\)\s*$/i, ''))}\\ *Compiled:* ${escapeTypst(compiledDate)}`
+    `    *Archive:* ${escapeTypst(ir.familyName)}\\ *Edition:* ${escapeTypst(stripLivingRedactedSuffix(ir.editionLabel ?? editionDisplay))}\\ *Compiled:* ${escapeTypst(compiledDate)}${copyrightArchiveLine}`
   );
   lines.push(`    #parbreak()`);
   const versoPrivacyClean = ir.privacyNotice.replace(
@@ -6788,6 +6807,33 @@ function emitBackMatter(
   parts.push(
     `    #par(first-line-indent: 0pt, justify: false, leading: 0.50em)[#text(size: 8.1pt, style: "italic", fill: muted, hyphenate: false)[${escapeTypst(preventWidowWords(ir.privacyNotice))}]]`
   );
+  if (ir.digitalArchive) {
+    const colophonQrSvg = renderQrCodeSvg(ir.digitalArchive.url, {
+      darkColor: '#1B2A4A',
+      lightColor: '#FFFFFF',
+    });
+    const qrSizeIn = layout.isCompactHeight ? '0.88in' : '1.04in';
+    const colophonAccessCaption =
+      ir.digitalArchive.accessScope === 'private-origin'
+        ? 'Scan or visit the archive origin to sign in for private family access.'
+        : 'Scan or visit online for archive updates, full-resolution records, and recordings.';
+    parts.push(`    #v(${layout.isCompactHeight ? '9pt' : '12pt'})`);
+    parts.push(`    #line(length: 44pt, stroke: 0.55pt + gold)`);
+    parts.push(`    #v(${layout.isCompactHeight ? '8pt' : '11pt'})`);
+    parts.push(
+      `    #align(center)[#box(stroke: 0.5pt + rule, fill: white, inset: 2pt)[#image(${encodeSvgBytesExpr(colophonQrSvg)}, format: "svg", width: ${qrSizeIn}, height: ${qrSizeIn})]]`
+    );
+    parts.push(`    #v(6pt)`);
+    parts.push(`    #text(size: 7.4pt, tracking: 0.18em, fill: kicker)[ONLINE ARCHIVE]`);
+    parts.push(`    #v(3pt)`);
+    parts.push(
+      `    #par(first-line-indent: 0pt, justify: false)[#text(size: 8.6pt, weight: "semibold", fill: navy, hyphenate: false)[#link("${escapeTypstString(ir.digitalArchive.url)}")[${escapeTypst(ir.digitalArchive.displayUrl)}]]]`
+    );
+    parts.push(`    #v(3pt)`);
+    parts.push(
+      `    #par(first-line-indent: 0pt, justify: false, leading: 0.46em)[#text(size: 7.6pt, style: "italic", fill: muted, hyphenate: false)[${escapeTypst(preventWidowWords(colophonAccessCaption))}]]`
+    );
+  }
   parts.push(`  ]`);
   parts.push(`]]`);
 
@@ -7057,6 +7103,34 @@ export function emitTypstCoverFromIr(
 
   const crestSvg = buildKinloomMarkSvg('#C9A45C', '#F5F0E6', 26);
   const smallMarkSvg = buildKinloomMarkSvg('#C9A45C', '#F5F0E6', 16);
+  const backCoverQrBlock = ir.digitalArchive
+    ? (() => {
+        const coverQrSvg = renderQrCodeSvg(ir.digitalArchive.url, {
+          darkColor: '#1D2D44',
+          lightColor: '#FFFFFF',
+        });
+        const coverQrSizeIn = isCompactPanel ? '0.78in' : '0.92in';
+        const coverAccessCaption =
+          ir.digitalArchive.accessScope === 'private-origin'
+            ? 'Scan to open the archive origin. Sign-in required for private family access.'
+            : 'Scan to explore live updates, full-resolution records, and recordings online.';
+        return `
+            #v(${isCompactPanel ? '10pt' : '13pt'})
+            #grid(
+              columns: (auto, 1fr),
+              column-gutter: ${isCompactPanel ? '10pt' : '12pt'},
+              align: (left + horizon, left + horizon),
+              box(fill: white, inset: 2pt, radius: 1pt)[#image(${encodeSvgBytesExpr(coverQrSvg)}, format: "svg", width: ${coverQrSizeIn}, height: ${coverQrSizeIn})],
+              [
+                #text(size: 6.8pt, tracking: 0.18em, fill: gold)[ONLINE ARCHIVE]
+                #v(2.5pt)
+                #par(justify: false, leading: 0.46em)[#text(size: ${isCompactPanel ? '8.2pt' : '9.0pt'}, weight: "semibold", fill: ivory)[#link("${escapeTypstString(ir.digitalArchive.url)}")[${escapeTypst(ir.digitalArchive.displayUrl)}]]]
+                #v(2.5pt)
+                #par(justify: false, leading: 0.44em)[#text(size: ${isCompactPanel ? '7.0pt' : '7.6pt'}, style: "italic", fill: parchment)[${escapeTypst(coverAccessCaption)}]]
+              ],
+            )`;
+      })()
+    : '';
 
   const statGenerations = ir.totalGenerations ?? Math.max(1, volume.chapters.length);
   const statLives = volume.personCount;
@@ -7165,7 +7239,7 @@ export function emitTypstCoverFromIr(
               ],
             )
             #v(10pt)
-            #line(length: 100%, stroke: 0.75pt + gold-muted)
+            #line(length: 100%, stroke: 0.75pt + gold-muted)${backCoverQrBlock}
           ],
           block(width: ${isCompactPanel ? '100% - 2.22in' : '100% - 2.38in'})[
             #grid(
