@@ -153,7 +153,8 @@ function deriveShareInviteCapabilities(params: {
   const isPrivate = params.buildMode === 'private';
   const effectiveTargetPath =
     params.mode === 'page'
-      ? (params.targetPath ?? (typeof window !== 'undefined' ? window.location.pathname : undefined))
+      ? (params.targetPath ??
+        (typeof window !== 'undefined' ? `${window.location.pathname}${window.location.search}` : undefined))
       : undefined;
   const canCreate =
     params.canCreateInvites ??

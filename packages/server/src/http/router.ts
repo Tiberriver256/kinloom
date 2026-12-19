@@ -490,6 +490,9 @@ export function createKinloomServer(config: KinloomServerConfig): KinloomServer 
       clock: config.ports.clock,
       mode,
       sessionSecret: config.sessionSecret,
+      assetHandler: config.ports.assetHandler,
+      plugins,
+      ports: config.ports,
     }),
     createBootstrapRouteHandler({
       authService,

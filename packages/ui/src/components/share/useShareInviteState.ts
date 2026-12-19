@@ -36,25 +36,45 @@ export function stripOgQueryParamFromPath(targetPath?: string): string | undefin
   return `${parsed.pathname}${parsed.search}${parsed.hash}`;
 }
 
+const PREVIEWABLE_STATIC_OG_PATHS = new Set([
+  '/tree',
+  '/map',
+  '/kinship',
+  '/stories',
+  '/recipes',
+  '/books',
+  '/time',
+  '/evidence',
+  '/places',
+]);
+
+const PREVIEWABLE_SEGMENT_OG_PREFIXES = new Set(['person', 'place', 'stories', 'recipes']);
+
 export function isOgPreviewablePath(targetPath?: string): boolean {
-  if (!targetPath?.startsWith('/')) {
+  if (!targetPath?.startsWith('/') || targetPath.startsWith('//') || targetPath.includes('\\')) {
+    return false;
+  }
+  const rawPathOnly = targetPath.split(/[?#]/, 1)[0] ?? '';
+  if (rawPathOnly.includes('//')) {
+    return false;
+  }
+  const rawSegments = rawPathOnly.slice(1).split('/');
+  if (rawSegments.some((segment) => segment === '.' || segment === '..')) {
     return false;
   }
   const pathname = new URL(targetPath, 'https://kinloom.local').pathname;
   let clean = pathname;
-  if (clean.length > 1) {
-    let end = clean.length;
-    while (end > 1 && clean.charCodeAt(end - 1) === 47) {
-      end -= 1;
-    }
-    clean = clean.slice(0, end);
+  if (clean.length > 1 && clean.endsWith('/')) {
+    clean = clean.slice(0, -1);
   }
-  if (clean === '/tree' || clean === '/map' || clean === '/kinship') {
+  if (PREVIEWABLE_STATIC_OG_PATHS.has(clean)) {
     return true;
   }
-  const segments = clean.split('/').filter(Boolean);
+  const segments = clean.slice(1).split('/');
   return (
-    segments.length === 2 && (segments[0] === 'person' || segments[0] === 'place') && Boolean(segments[1])
+    segments.length === 2 &&
+    Boolean(segments[0] && PREVIEWABLE_SEGMENT_OG_PREFIXES.has(segments[0])) &&
+    Boolean(segments[1] && segments[1] !== '.' && segments[1] !== '..')
   );
 }
 

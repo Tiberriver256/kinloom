@@ -11,6 +11,7 @@ import {
   type KinloomSiteConfig,
   type MediaItem,
   type MediaStore,
+  type OgStoryMetadataInput,
   type Place,
   type RawPerson,
   renderOgCardSvg,
@@ -42,11 +43,9 @@ import {
 } from '../ogContentResolvers.js';
 import { hasPrivateArchiveViewerAccess } from '../ogHeadRewrite.js';
 import {
-  isPersonLivingForOg,
   isWellFormedOgPreviewKey,
-  lookupActivePersonForOg,
-  lookupActivePlaceForOg,
   OG_PREVIEW_QUERY_PARAM,
+  ogPreviewTargetToSearchParams,
   resolveOgPreviewTargetForPath,
   signOgPreviewKey,
   verifyOgPreviewKey,
@@ -56,6 +55,7 @@ import type {
   KinloomServerPorts,
   OgImageCache,
   OgImageRasterizer,
+  ResolvedPluginOgContent,
 } from '../pluginLifecycle.js';
 import { applySecurityHeaders } from '../securityHeaders.js';
 
@@ -452,8 +452,11 @@ function computeNormalizedOgQueryHash(
   if (entries.length === 0) {
     return null;
   }
-  const canonical = entries.map(([k, v]) => `${k}=${v}`).join('&');
-  return `q-${fnv1aHex64(canonical)}`;
+  const params = new URLSearchParams();
+  for (const [k, v] of entries) {
+    params.set(k, v);
+  }
+  return `q-${fnv1aHex64(params.toString())}`;
 }
 
 export function computeOgBrandConfigHash(siteConfig: KinloomSiteConfig): string {
@@ -965,6 +968,29 @@ function renderGenericRecipesCardSvg(siteConfig: KinloomSiteConfig): string {
   });
 }
 
+function toOgTargetPathname(parsed: Exclude<ParsedDynamicOgPath, { readonly kind: 'site' }>): string {
+  switch (parsed.kind) {
+    case 'person':
+      return `/person/${encodeURIComponent(parsed.id)}`;
+    case 'place':
+      return `/place/${encodeURIComponent(parsed.id)}`;
+    case 'story':
+      return `/stories/${encodeURIComponent(parsed.slug)}`;
+    case 'recipe':
+      return `/recipes/${encodeURIComponent(parsed.slug)}`;
+    case 'tree':
+    case 'map':
+    case 'kinship':
+    case 'time':
+    case 'evidence':
+    case 'places':
+    case 'stories':
+    case 'recipes':
+    case 'books':
+      return `/${parsed.kind}`;
+  }
+}
+
 function formatOgBranchCardTitle(label: string): string {
   return /\bbranch$/i.test(label) ? label : `${label} Branch`;
 }
@@ -1040,6 +1066,9 @@ export async function handleDynamicOgRequest(options: DynamicOgRequestOptions): 
   const isPrivateModeNonSite = mode === 'private' && !isPublicSiteCard;
   let prefetchedPerson: RawPerson | null | undefined;
   let prefetchedPlace: Place | null | undefined;
+  let prefetchedStory: OgStoryMetadataInput | null | undefined;
+  let prefetchedRecipe: ResolvedPluginOgContent | null | undefined;
+  let verifiedTargetSearchParams: URLSearchParams | undefined;
   let authorizedOnlyViaSignedKey = false;
 
   if (isPrivateModeNonSite) {
@@ -1050,57 +1079,41 @@ export async function handleDynamicOgRequest(options: DynamicOgRequestOptions): 
         return buildPrivateForbiddenOgResponse(headOnly, isSecure);
       }
 
-      if (parsed.kind === 'person') {
-        const person = await lookupActivePersonForOg(repository, parsed.id);
-        if (!person || isPersonLivingForOg(person, siteConfig, clock)) {
-          return buildPrivateForbiddenOgResponse(headOnly, isSecure);
-        }
-        const valid = await verifyOgPreviewKey({
-          key: options.ogPreviewKey,
-          target: { kind: 'person', id: person.id },
-          sessionSecret: secret,
-          previousSessionSecret: options.previousSessionSecret,
-        });
-        if (!valid) {
-          return buildPrivateForbiddenOgResponse(headOnly, isSecure);
-        }
-        prefetchedPerson = person;
-        authorizedOnlyViaSignedKey = true;
-      } else if (parsed.kind === 'place') {
-        const place = await lookupActivePlaceForOg(repository, parsed.id);
-        if (!place) {
-          return buildPrivateForbiddenOgResponse(headOnly, isSecure);
-        }
-        const valid = await verifyOgPreviewKey({
-          key: options.ogPreviewKey,
-          target: { kind: 'place', id: place.id },
-          sessionSecret: secret,
-          previousSessionSecret: options.previousSessionSecret,
-        });
-        if (!valid) {
-          return buildPrivateForbiddenOgResponse(headOnly, isSecure);
-        }
-        prefetchedPlace = place;
-        authorizedOnlyViaSignedKey = true;
-      } else if (parsed.kind === 'tree' || parsed.kind === 'map' || parsed.kind === 'kinship') {
-        const valid = await verifyOgPreviewKey({
-          key: options.ogPreviewKey,
-          target: { kind: parsed.kind },
-          sessionSecret: secret,
-          previousSessionSecret: options.previousSessionSecret,
-        });
-        if (!valid) {
-          return buildPrivateForbiddenOgResponse(headOnly, isSecure);
-        }
-        authorizedOnlyViaSignedKey = true;
-      } else {
+      const resolved = await resolveOgPreviewTargetForPath({
+        pathname: toOgTargetPathname(parsed),
+        searchParams,
+        entityStore: repository,
+        siteConfig,
+        clock,
+        assetHandler,
+        origin,
+        plugins,
+        ports,
+        mode,
+      });
+      if (resolved.status !== 'eligible') {
         return buildPrivateForbiddenOgResponse(headOnly, isSecure);
       }
+      const valid = await verifyOgPreviewKey({
+        key: options.ogPreviewKey,
+        target: resolved.target,
+        sessionSecret: secret,
+        previousSessionSecret: options.previousSessionSecret,
+      });
+      if (!valid) {
+        return buildPrivateForbiddenOgResponse(headOnly, isSecure);
+      }
+      prefetchedPerson = resolved.person;
+      prefetchedPlace = resolved.place;
+      prefetchedStory = resolved.story;
+      prefetchedRecipe = resolved.pluginRecipe;
+      verifiedTargetSearchParams = ogPreviewTargetToSearchParams(resolved.target);
+      authorizedOnlyViaSignedKey = true;
     }
   }
 
-  // Signed private preview keys scope only to the signed target, never arbitrary query-param entity lookups.
-  const effectiveSearchParams = authorizedOnlyViaSignedKey ? undefined : searchParams;
+  // Signed private preview keys scope strictly to verified canonical target fields, never raw request params.
+  const effectiveSearchParams = authorizedOnlyViaSignedKey ? verifiedTargetSearchParams : searchParams;
   const cacheControl = isPrivateModeNonSite ? PRIVATE_OG_CACHE_CONTROL : PUBLIC_OG_CACHE_CONTROL;
   const canUseSharedCache = !isPrivateModeNonSite && Boolean(ogImageCache);
 
@@ -1356,19 +1369,25 @@ export async function handleDynamicOgRequest(options: DynamicOgRequestOptions): 
       accent: spec.accent,
     });
   } else if (parsed.kind === 'story') {
-    const resolvedStory = await resolveSafeStoryForOg({
-      slug: parsed.slug,
-      assetHandler,
-      origin,
-      entityStore: repository,
-      siteConfig,
-      referenceYear: refYear,
-    });
-    if (resolvedStory.status !== 'ok') {
+    const story =
+      prefetchedStory !== undefined
+        ? prefetchedStory
+        : await (async () => {
+            const resolvedStory = await resolveSafeStoryForOg({
+              slug: parsed.slug,
+              assetHandler,
+              origin,
+              entityStore: repository,
+              siteConfig,
+              referenceYear: refYear,
+            });
+            return resolvedStory.status === 'ok' ? resolvedStory.story : null;
+          })();
+    if (!story) {
       svg = renderSiteCardSvg(siteConfig);
     } else {
-      const storyTitle = resolvedStory.story.title.trim() || 'Family Story';
-      const subtitle = resolvedStory.story.summary?.trim() || 'Illustrated family narrative';
+      const storyTitle = story.title.trim() || 'Family Story';
+      const subtitle = story.summary?.trim() || 'Illustrated family narrative';
       svg = renderOgCardSvg({
         kicker: `${spec.title} · Story`,
         title: storyTitle,
@@ -1392,15 +1411,18 @@ export async function handleDynamicOgRequest(options: DynamicOgRequestOptions): 
       accent: spec.accent,
     });
   } else if (parsed.kind === 'recipe') {
-    const resolvedRecipe = await resolvePluginOgContentForRoute({
-      kind: 'recipe',
-      slug: parsed.slug,
-      plugins,
-      ports,
-      siteConfig,
-      mode,
-      clock,
-    });
+    const resolvedRecipe =
+      prefetchedRecipe !== undefined
+        ? prefetchedRecipe
+        : await resolvePluginOgContentForRoute({
+            kind: 'recipe',
+            slug: parsed.slug,
+            plugins,
+            ports,
+            siteConfig,
+            mode,
+            clock,
+          });
     if (!resolvedRecipe || resolvedRecipe.attributedPersonRedacted) {
       svg = renderGenericRecipesCardSvg(siteConfig);
     } else {
@@ -1703,19 +1725,31 @@ const OgPreviewKeyBodySchema = z.object({
 
 export interface OgPreviewKeyRouteHandlerDeps {
   readonly siteConfig: KinloomSiteConfig;
-  readonly entityStore: Pick<EntityReadStore, 'getEntity'> &
-    Partial<Pick<EntityReadStore, 'getEntityBySlug'>>;
+  readonly entityStore: OgEntityStore;
   readonly clock: Clock;
   readonly mode?: 'private' | 'public' | undefined;
   readonly sessionSecret: string;
+  readonly assetHandler?: AssetHandler | undefined;
+  readonly plugins?: readonly KinloomServerPlugin[] | undefined;
+  readonly ports?: KinloomServerPorts | undefined;
 }
 
 /**
- * Mints a signed, single-target `?og=` preview key for a non-living entity or explorer route
- * on private archives so direct share links unfurl cleanly in messaging apps without bypassing auth.
+ * Mints a signed, single-target `?og=` preview key for a non-living entity, secondary route, or
+ * filtered explorer route on private archives so direct share links unfurl cleanly in messaging
+ * apps without bypassing auth.
  */
 export function createOgPreviewKeyRouteHandler(deps: OgPreviewKeyRouteHandlerDeps): HttpRouteHandler {
-  const { siteConfig, entityStore, clock, mode = 'private', sessionSecret } = deps;
+  const {
+    siteConfig,
+    entityStore,
+    clock,
+    mode = 'private',
+    sessionSecret,
+    assetHandler,
+    plugins,
+    ports,
+  } = deps;
 
   return async ({ request, url, pathname, method, auth, telemetry }) => {
     if (pathname !== '/api/og/preview-key' || method !== 'POST') {
@@ -1738,12 +1772,18 @@ export function createOgPreviewKeyRouteHandler(deps: OgPreviewKeyRouteHandlerDep
     }
 
     const safePath = sanitizeNextPath(parsed.path);
-    const targetPathname = new URL(safePath, 'https://kinloom.local').pathname;
+    const targetUrl = new URL(safePath, 'https://kinloom.local');
     const resolved = await resolveOgPreviewTargetForPath({
-      pathname: targetPathname,
+      pathname: targetUrl.pathname,
+      searchParams: targetUrl.searchParams,
       entityStore,
       siteConfig,
       clock,
+      assetHandler,
+      origin: url.origin,
+      plugins,
+      ports,
+      mode,
     });
 
     if (resolved.status === 'living') {

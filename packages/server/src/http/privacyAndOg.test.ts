@@ -21,6 +21,7 @@ import { parseOgHtmlRoute } from './ogHeadRewrite.js';
 import {
   appendOgPreviewKeyToUrl,
   isWellFormedOgPreviewKey,
+  resolveOgPreviewTargetForPath,
   serializeOgPreviewTarget,
   signOgPreviewKey,
   verifyOgPreviewKey,
@@ -1404,7 +1405,7 @@ describe('portable /privacy, /og/*.png, and HTML head rewriting on createKinloom
 
     // Non-OG or unknown paths return { key: null }
     expect(await (await mintKey('/')).json()).toEqual({ key: null, query_param: 'og' });
-    expect(await (await mintKey('/time')).json()).toEqual({ key: null, query_param: 'og' });
+    expect(await (await mintKey('/unknown-route')).json()).toEqual({ key: null, query_param: 'og' });
     expect(await (await mintKey('/person/does-not-exist')).json()).toEqual({ key: null, query_param: 'og' });
 
     // 4. Bare URL on private archive returns generic site OG only (zero entity leak)
@@ -2250,13 +2251,21 @@ describe('portable /privacy, /og/*.png, and HTML head rewriting on createKinloom
     expect(privateTimeHtml).not.toContain('1920');
 
     const treeKey = await signOgPreviewKey({ kind: 'tree' }, sessionSecret);
-    // Valid tree key renders generic tree card only and ignores ?focus= entity param
+    // Parameter-less tree key renders generic tree card (ignoring unrecognized query params)
     const keyedTreeRes = await privateServer.fetch(
-      new Request(`${origin}/og/tree.png?focus=${deceased.slug}&og=${treeKey}`)
+      new Request(`${origin}/og/tree.png?utm_source=share&og=${treeKey}`)
     );
     expect(keyedTreeRes.status).toBe(200);
+    expect(keyedTreeRes.headers.get('cache-control')).toBe(PRIVATE_OG_CACHE_CONTROL);
     expect(privateSvgs.at(-1)).toContain('Family Tree');
     expect(privateSvgs.at(-1)).not.toContain('Arthur Alder');
+
+    // Adding an allowlisted ?focus= parameter onto a parameter-less tree key fails HMAC with 403
+    const tamperedTreeRes = await privateServer.fetch(
+      new Request(`${origin}/og/tree.png?focus=${deceased.slug}&og=${treeKey}`)
+    );
+    expect(tamperedTreeRes.status).toBe(403);
+    expect(tamperedTreeRes.headers.get('cache-control')).toBe(PRIVATE_OG_CACHE_CONTROL);
 
     for (const gatedPath of [
       '/og/story/harbor-crossing.png',
@@ -3335,5 +3344,518 @@ describe('portable /privacy, /og/*.png, and HTML head rewriting on createKinloom
       const getBytes = new Uint8Array(await getRes.arrayBuffer());
       expect(getBytes).toEqual(TINY_PNG_BYTES);
     }
+  });
+
+  it('mints, verifies, and enforces fail-closed privacy for signed ?og= keys across all 13 non-root routes and canonical filters', async () => {
+    const siteConfig = parseKinloomConfig({
+      schemaVersion: 1,
+      site: {
+        title: 'Alder Family Archive',
+        familyName: 'Alder',
+        gedcomSourceName: 'ALDER_ARCHIVE',
+        description: 'Synthetic private archive for full v1 signed OG key coverage.',
+        footerCredit: 'Built with Kinloom',
+      },
+      brand: { dynamicOg: true },
+      branches: [
+        { id: 'alder', label: 'Alder' },
+        { id: 'cedar', label: 'Cedar' },
+      ],
+      migrationEras: [
+        { id: 'migration', label: 'Great Migration', startYear: 1880, endYear: 1930 },
+        { id: 'pioneer', label: 'Pioneer Era', startYear: 1830, endYear: 1879 },
+      ],
+      privacy: { livingCutoffYears: 101, referenceYear: 2026 },
+    });
+    const ports = createInMemoryServerPorts(siteConfig);
+    await seedArchive(ports);
+
+    const martha: RawPerson = {
+      ...deceased,
+      id: 'per_martha_alder',
+      slug: 'martha-alder',
+      full_name: 'Martha Alder',
+      given_name: 'Martha',
+      sex: 'F',
+      birth_edtf: '1846',
+      death_edtf: '1924',
+    };
+    await ports.repository.commitAtomicMutations({
+      batch_id: null,
+      author: { author_id: 'seed', author_name: 'Seed', author_type: 'system_seed' },
+      nowIso: ports.clock.nowIso(),
+      operations: [
+        {
+          entity_type: 'person',
+          entity_id: martha.id,
+          slug: martha.slug,
+          action: 'create',
+          expected_parent_revision_id: null,
+          summary: 'Seed Martha Alder',
+          has_primary_source: true,
+          before_json: null,
+          after_json: toEntityPayload(martha),
+        },
+      ],
+    });
+
+    const recipesRepo = new InMemoryRecipesRepository();
+    await recipesRepo.createRecipe({
+      id: 'rec_cardamom',
+      data: {
+        slug: 'cardamom-rolls',
+        title: 'Cardamom Farmhouse Rolls',
+        summary: 'Sweet yeast rolls baked for winter holidays.',
+        story_md: '',
+        ingredients: [{ id: 'ing_1', quantity: '4', unit: 'cups', item: 'flour', note: '', group: '' }],
+        steps: [{ id: 'stp_1', instruction: 'Bake until golden', note: '' }],
+        prep_minutes: 30,
+        cook_minutes: 20,
+        servings: '12 rolls',
+        course: 'bread',
+        tags: ['holiday'],
+        provenance_note: 'Copied from Martha ledger',
+        source_era: '1910s',
+        attributed_person_id: martha.id,
+      },
+      actor: { id: 'editor@archive.example.test', name: 'Editor' },
+      nowIso: ports.clock.nowIso(),
+    });
+    await recipesRepo.createRecipe({
+      id: 'rec_living',
+      data: {
+        slug: 'living-attributed-chili',
+        title: 'Family Chili',
+        summary: 'Test recipe attributed to a living person.',
+        story_md: '',
+        ingredients: [{ id: 'ing_2', quantity: '2', unit: 'cups', item: 'beans', note: '', group: '' }],
+        steps: [{ id: 'stp_2', instruction: 'Simmer', note: '' }],
+        prep_minutes: 15,
+        cook_minutes: 45,
+        servings: '6',
+        course: 'main',
+        tags: [],
+        provenance_note: '',
+        source_era: '',
+        attributed_person_id: living.id,
+      },
+      actor: { id: 'editor@archive.example.test', name: 'Editor' },
+      nowIso: ports.clock.nowIso(),
+    });
+    const recipesPlugin = createRecipesServerPlugin({ repository: recipesRepo });
+
+    const deceasedStoryJson = JSON.stringify({
+      schemaVersion: 1,
+      id: 'story_harbor',
+      slug: 'harbor-crossing',
+      personId: deceased.id,
+      title: 'The Harbor Crossing',
+      summary: 'How Arthur Alder settled on Lake Erie.',
+      format: 'scroll',
+      citations: [],
+      beats: [
+        { id: 'b1', key: 'k1', title: 'Arrival', body: 'Arrived in 1868.', caption: '1868', citationIds: [] },
+      ],
+    });
+    const livingStoryJson = JSON.stringify({
+      schemaVersion: 1,
+      id: 'story_living',
+      slug: 'jordan-modern-story',
+      personId: living.id,
+      title: 'Jordan Alder Today',
+      summary: 'Modern living-person story.',
+      format: 'scroll',
+      citations: [],
+      beats: [{ id: 'b1', key: 'k1', title: 'Today', body: 'Living.', caption: '2026', citationIds: [] }],
+    });
+
+    const renderedSvgs: string[] = [];
+    const sessionSecret = '0123456789abcdef0123456789abcdef0123456789abcdef';
+    const origin = 'https://archive.example.test';
+    const server = createKinloomServer({
+      siteConfig,
+      ports: {
+        ...ports,
+        assetHandler: {
+          async fetch(request) {
+            const reqPath = new URL(request.url).pathname;
+            if (reqPath === '/stories/harbor-crossing.story.json') {
+              return new Response(deceasedStoryJson, {
+                status: 200,
+                headers: { 'content-type': 'application/json' },
+              });
+            }
+            if (reqPath === '/stories/jordan-modern-story.story.json') {
+              return new Response(livingStoryJson, {
+                status: 200,
+                headers: { 'content-type': 'application/json' },
+              });
+            }
+            return createStubAssetHandler().fetch(request);
+          },
+        },
+        ogImageRasterizer: {
+          async rasterizeSvgToPng(svg) {
+            renderedSvgs.push(svg);
+            return TINY_PNG_BYTES;
+          },
+        },
+        plugins: [recipesPlugin],
+      },
+      sessionSecret,
+      mode: 'private',
+    });
+
+    await ports.repository.upsertUser({
+      email: 'steward@archive.example.test',
+      display_name: 'Archive Steward',
+      role: 'editor',
+      added_by: 'bootstrap',
+      added_at: ports.clock.nowIso(),
+      last_login_at: null,
+    });
+    const editorToken = await signSessionToken({
+      secret: sessionSecret,
+      clock: ports.clock,
+      ttlSeconds: 3600,
+      payload: {
+        kind: 'user',
+        email: 'steward@archive.example.test',
+        display_name: 'Archive Steward',
+        role: 'editor',
+      },
+    });
+    const editorCookie = `${PROD_SESSION_COOKIE_NAME}=${editorToken}`;
+    const mintKey = async (path: string): Promise<Response> =>
+      server.fetch(
+        new Request(`${origin}/api/og/preview-key`, {
+          method: 'POST',
+          headers: {
+            cookie: editorCookie,
+            origin,
+            'content-type': 'application/json',
+          },
+          body: JSON.stringify({ path }),
+        })
+      );
+
+    // 1. Parameter-less v1 serialization stays byte-for-byte compatible; sorted canonical query order
+    expect(serializeOgPreviewTarget({ kind: 'person', id: 'per_1' })).toBe('person:per_1');
+    expect(serializeOgPreviewTarget({ kind: 'place', id: 'plc_1' })).toBe('place:plc_1');
+    expect(serializeOgPreviewTarget({ kind: 'tree' })).toBe('tree');
+    expect(serializeOgPreviewTarget({ kind: 'map' })).toBe('map');
+    expect(serializeOgPreviewTarget({ kind: 'kinship' })).toBe('kinship');
+    expect(serializeOgPreviewTarget({ kind: 'tree', focus: 'per_1', branch: 'alder' })).toBe(
+      'tree?branch=alder&focus=per_1'
+    );
+    expect(
+      serializeOgPreviewTarget({
+        kind: 'map',
+        year: '1900',
+        place: 'plc_1',
+        person: 'per_1',
+        era: 'migration',
+      })
+    ).toBe('map?era=migration&person=per_1&place=plc_1&year=1900');
+
+    // 2. All 13 non-root routes mint valid v1.<hmac> keys
+    const allThirteenPaths = [
+      `/person/${deceased.slug}`,
+      `/place/${harborPlace.slug}`,
+      '/tree',
+      '/map',
+      '/kinship',
+      '/stories',
+      '/stories/harbor-crossing',
+      '/recipes',
+      '/recipes/cardamom-rolls',
+      '/books',
+      '/time',
+      '/evidence',
+      '/places',
+    ];
+    const mintedKeys = new Map<string, string>();
+    for (const routePath of allThirteenPaths) {
+      const res = await mintKey(routePath);
+      expect(res.status, routePath).toBe(200);
+      const body = (await res.json()) as { key: string | null; query_param: string };
+      expect(isWellFormedOgPreviewKey(body.key), routePath).toBe(true);
+      mintedKeys.set(routePath, body.key as string);
+    }
+
+    // 3. Living-person checks fail closed with 403 on living entities, stories, recipes, and filters
+    for (const forbiddenPath of [
+      `/person/${living.slug}`,
+      '/stories/jordan-modern-story',
+      '/recipes/living-attributed-chili',
+      `/tree?focus=${living.slug}`,
+      `/tree?focus=${living.id}&branch=alder`,
+      `/map?person=${living.slug}&era=migration`,
+      `/kinship?from=${deceased.slug}&to=${living.slug}`,
+      `/kinship?from=${living.slug}&to=${deceased.slug}`,
+    ]) {
+      const res = await mintKey(forbiddenPath);
+      expect(res.status, forbiddenPath).toBe(403);
+    }
+
+    // Missing story / recipe slugs return { key: null }
+    expect(await (await mintKey('/stories/does-not-exist')).json()).toEqual({
+      key: null,
+      query_param: 'og',
+    });
+    expect(await (await mintKey('/recipes/does-not-exist')).json()).toEqual({
+      key: null,
+      query_param: 'og',
+    });
+
+    // 4. Secondary routes (/stories/:slug, /recipes/:slug, /books, /time, /evidence, /places) unfurl HTML & PNG
+    const storyKey = mintedKeys.get('/stories/harbor-crossing')!;
+    const storyHtml = await (
+      await server.fetch(new Request(`${origin}/stories/harbor-crossing?og=${storyKey}`))
+    ).text();
+    expect(storyHtml).toContain('The Harbor Crossing');
+    const storyImgMatch = storyHtml.match(/<meta property="og:image" content="([^"]+)"/);
+    expect(storyImgMatch?.[1]).toBe(`${origin}/og/story/harbor-crossing.png?og=${storyKey}`);
+    const storyPngRes = await server.fetch(new Request(storyImgMatch![1]!));
+    expect(storyPngRes.status).toBe(200);
+    expect(storyPngRes.headers.get('cache-control')).toBe(PRIVATE_OG_CACHE_CONTROL);
+    expect(renderedSvgs.at(-1)).toContain('The Harbor Crossing');
+
+    const recipeKey = mintedKeys.get('/recipes/cardamom-rolls')!;
+    const recipeHtml = await (
+      await server.fetch(new Request(`${origin}/recipes/cardamom-rolls?og=${recipeKey}`))
+    ).text();
+    expect(recipeHtml).toContain('Cardamom Farmhouse Rolls');
+    const recipeImgMatch = recipeHtml.match(/<meta property="og:image" content="([^"]+)"/);
+    expect(recipeImgMatch?.[1]).toBe(`${origin}/og/recipe/cardamom-rolls.png?og=${recipeKey}`);
+    const recipePngRes = await server.fetch(new Request(recipeImgMatch![1]!));
+    expect(recipePngRes.status).toBe(200);
+    expect(recipePngRes.headers.get('cache-control')).toBe(PRIVATE_OG_CACHE_CONTROL);
+    expect(renderedSvgs.at(-1)).toContain('Cardamom Farmhouse');
+    expect(renderedSvgs.at(-1)).toContain('Rolls');
+    expect(renderedSvgs.at(-1)).toContain('FROM MARTHA ALDER');
+
+    const booksKey = mintedKeys.get('/books')!;
+    const booksPngRes = await server.fetch(new Request(`${origin}/og/books.png?og=${booksKey}`));
+    expect(booksPngRes.status).toBe(200);
+    expect(booksPngRes.headers.get('cache-control')).toBe(PRIVATE_OG_CACHE_CONTROL);
+    expect(renderedSvgs.at(-1)).toContain('Family Book');
+
+    // 5. Filtered routes mint keys, render bound query context in HTML & PNG, ignore unknown params, and reject tampering
+    const filteredTreeMint = (await (
+      await mintKey(`/tree?focus=${deceased.slug}&branch=alder&utm_source=sms`)
+    ).json()) as { key: string };
+    expect(isWellFormedOgPreviewKey(filteredTreeMint.key)).toBe(true);
+    const filteredTreeKey = filteredTreeMint.key;
+
+    const filteredTreeHtml = await (
+      await server.fetch(
+        new Request(`${origin}/tree?focus=${deceased.slug}&branch=alder&utm_source=sms&og=${filteredTreeKey}`)
+      )
+    ).text();
+    expect(filteredTreeHtml).toContain('Arthur Alder — Family Tree');
+    const treeCanonicalMatch = filteredTreeHtml.match(/<link rel="canonical" href="([^"]+)"/);
+    expect(treeCanonicalMatch?.[1]).toBe(
+      `${origin}/tree?focus=${deceased.id}&amp;branch=alder&amp;og=${filteredTreeKey}`
+    );
+    const treeImgMatch = filteredTreeHtml.match(/<meta property="og:image" content="([^"]+)"/);
+    const treeImgUrl = treeImgMatch![1]!.replaceAll('&amp;', '&');
+    expect(treeImgUrl).toBe(`${origin}/og/tree.png?focus=${deceased.id}&branch=alder&og=${filteredTreeKey}`);
+    const treePngRes = await server.fetch(new Request(treeImgUrl));
+    expect(treePngRes.status).toBe(200);
+    expect(treePngRes.headers.get('cache-control')).toBe(PRIVATE_OG_CACHE_CONTROL);
+    expect(renderedSvgs.at(-1)).toContain('Arthur Alder');
+    expect(renderedSvgs.at(-1)).toContain('Alder branch');
+
+    // Tampering with bound query params fails HMAC -> 403 on PNG and generic site card on HTML
+    const tamperedTreePng = await server.fetch(
+      new Request(`${origin}/og/tree.png?focus=${martha.id}&branch=alder&og=${filteredTreeKey}`)
+    );
+    expect(tamperedTreePng.status).toBe(403);
+    const tamperedBranchPng = await server.fetch(
+      new Request(`${origin}/og/tree.png?focus=${deceased.id}&branch=cedar&og=${filteredTreeKey}`)
+    );
+    expect(tamperedBranchPng.status).toBe(403);
+    const tamperedTreeHtml = await (
+      await server.fetch(
+        new Request(`${origin}/tree?focus=${martha.slug}&branch=alder&og=${filteredTreeKey}`)
+      )
+    ).text();
+    expect(tamperedTreeHtml).toContain('<title>Alder Family Archive</title>');
+    expect(tamperedTreeHtml).toContain(`property="og:image" content="${origin}/og/site.png"`);
+
+    // Filtered /map, /kinship, /time, /evidence
+    const mapEraKey = ((await (await mintKey('/map?era=migration')).json()) as { key: string }).key;
+    const mapEraHtml = await (
+      await server.fetch(new Request(`${origin}/map?era=migration&og=${mapEraKey}`))
+    ).text();
+    expect(mapEraHtml).toContain('Great Migration');
+    const mapImgUrl = mapEraHtml
+      .match(/<meta property="og:image" content="([^"]+)"/)![1]!
+      .replaceAll('&amp;', '&');
+    expect(mapImgUrl).toBe(`${origin}/og/map.png?era=migration&og=${mapEraKey}`);
+    expect((await server.fetch(new Request(mapImgUrl))).status).toBe(200);
+    expect(renderedSvgs.at(-1)).toContain('Migration Map · Great');
+    expect(renderedSvgs.at(-1)).toContain('>Migration<');
+    expect((await server.fetch(new Request(`${origin}/og/map.png?era=pioneer&og=${mapEraKey}`))).status).toBe(
+      403
+    );
+
+    const kinshipPairKey = (
+      (await (await mintKey(`/kinship?from=${deceased.slug}&to=${martha.slug}`)).json()) as { key: string }
+    ).key;
+    const kinshipHtml = await (
+      await server.fetch(
+        new Request(`${origin}/kinship?from=${deceased.slug}&to=${martha.slug}&og=${kinshipPairKey}`)
+      )
+    ).text();
+    expect(kinshipHtml).toContain('Arthur Alder &amp; Martha Alder');
+    const kinshipImgUrl = kinshipHtml
+      .match(/<meta property="og:image" content="([^"]+)"/)![1]!
+      .replaceAll('&amp;', '&');
+    expect(kinshipImgUrl).toBe(
+      `${origin}/og/kinship.png?from=${deceased.id}&to=${martha.id}&og=${kinshipPairKey}`
+    );
+    expect((await server.fetch(new Request(kinshipImgUrl))).status).toBe(200);
+    expect(renderedSvgs.at(-1)).toContain('Arthur Alder &amp; Martha');
+    expect(renderedSvgs.at(-1)).toContain('>Alder<');
+
+    const timeYearKey = ((await (await mintKey('/time?year=1920')).json()) as { key: string }).key;
+    const timePngRes = await server.fetch(new Request(`${origin}/og/time.png?year=1920&og=${timeYearKey}`));
+    expect(timePngRes.status).toBe(200);
+    expect(renderedSvgs.at(-1)).toContain('Historical Snapshot');
+    expect(renderedSvgs.at(-1)).toContain('1920');
+    expect(
+      (await server.fetch(new Request(`${origin}/og/time.png?year=1925&og=${timeYearKey}`))).status
+    ).toBe(403);
+
+    const evidenceTabKey = ((await (await mintKey('/evidence?tab=sources')).json()) as { key: string }).key;
+    const evidencePngRes = await server.fetch(
+      new Request(`${origin}/og/evidence.png?tab=sources&og=${evidenceTabKey}`)
+    );
+    expect(evidencePngRes.status).toBe(200);
+    expect(renderedSvgs.at(-1)).toContain('Sources');
+    expect(
+      (await server.fetch(new Request(`${origin}/og/evidence.png?tab=conflicts&og=${evidenceTabKey}`))).status
+    ).toBe(403);
+
+    // 6. Active /invite/:token?next=... preserves filtered route context in canonicalUrl and og:image
+    const inviteRes = await server.fetch(
+      new Request(`${origin}/api/invites/personal`, {
+        method: 'POST',
+        headers: {
+          cookie: editorCookie,
+          origin,
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify({ next: `/tree?focus=${deceased.slug}&branch=alder` }),
+      })
+    );
+    expect(inviteRes.status).toBe(201);
+    const inviteJson = (await inviteRes.json()) as { invite: { token: string }; share_url: string };
+    const inviteFilteredHtml = await (
+      await server.fetch(
+        new Request(inviteJson.share_url, {
+          headers: { 'user-agent': 'Slackbot-LinkExpanding 1.0' },
+        })
+      )
+    ).text();
+    expect(inviteFilteredHtml).toContain('Arthur Alder — Family Tree');
+    const inviteCanonical = inviteFilteredHtml.match(/<link rel="canonical" href="([^"]+)"/)?.[1];
+    expect(inviteCanonical).toContain(`/tree?focus=${deceased.id}&amp;branch=alder&amp;og=v1.`);
+    const inviteImgUrl = inviteFilteredHtml
+      .match(/<meta property="og:image" content="([^"]+)"/)![1]!
+      .replaceAll('&amp;', '&');
+    expect(inviteImgUrl).toContain(`/og/tree.png?focus=${deceased.id}&branch=alder&og=v1.`);
+    expect((await server.fetch(new Request(inviteImgUrl))).status).toBe(200);
+
+    // 7. HEAD on signed filtered OG route returns 200 with exact Content-Length and empty body (#279 compatibility)
+    const headSignedRes = await server.fetch(new Request(inviteImgUrl, { method: 'HEAD' }));
+    expect(headSignedRes.status).toBe(200);
+    expect(headSignedRes.headers.get('content-type')).toBe('image/png');
+    expect(headSignedRes.headers.get('content-length')).toBe(String(TINY_PNG_BYTES.byteLength));
+    expect(headSignedRes.headers.get('cache-control')).toBe(PRIVATE_OG_CACHE_CONTROL);
+    expect((await headSignedRes.arrayBuffer()).byteLength).toBe(0);
+
+    // 8. Cross-route replay rejection (same filter values on different routes must not validate)
+    expect(
+      (await server.fetch(new Request(`${origin}/og/time.png?era=migration&og=${mapEraKey}`))).status
+    ).toBe(403);
+    expect((await server.fetch(new Request(`${origin}/og/map.png?year=1920&og=${timeYearKey}`))).status).toBe(
+      403
+    );
+
+    // 9. Delimiter-collision resistance in canonical target serialization
+    expect(serializeOgPreviewTarget({ kind: 'tree', branch: 'alder&focus=p1' })).not.toBe(
+      serializeOgPreviewTarget({ kind: 'tree', branch: 'alder', focus: 'p1' })
+    );
+    expect(serializeOgPreviewTarget({ kind: 'stories' })).not.toBe(
+      serializeOgPreviewTarget({ kind: 'story', slug: 'stories' })
+    );
+
+    // 10. Path traversal, double-slash, and encoded-slash rejection
+    for (const badPath of [
+      '//person/arthur-alder',
+      '/person//arthur-alder',
+      '/person/../arthur-alder',
+      '/recipes/..',
+      '/recipes/cardamom%2Frolls',
+      '/stories/..%2Fharbor-crossing',
+      '/tree\\..\\person\\arthur-alder',
+    ]) {
+      const badResolved = await resolveOgPreviewTargetForPath({
+        pathname: badPath,
+        entityStore: ports.repository,
+        siteConfig,
+        clock: ports.clock,
+      });
+      expect(badResolved).toEqual({ status: 'ineligible' });
+    }
+
+    // 11. Effective-living cutoff enforcement (is_living: false within cutoff without death_edtf)
+    const cutoffLiving: RawPerson = {
+      ...deceased,
+      id: 'per_cutoff_living',
+      slug: 'cutoff-living',
+      full_name: 'Jordan Alder',
+      given_name: 'Jordan',
+      is_living: false,
+      birth_edtf: '1988',
+      death_edtf: '',
+    };
+    await ports.repository.commitAtomicMutations({
+      batch_id: null,
+      author: { author_id: 'seed', author_name: 'Seed', author_type: 'system_seed' },
+      nowIso: ports.clock.nowIso(),
+      operations: [
+        {
+          entity_type: 'person',
+          entity_id: cutoffLiving.id,
+          slug: cutoffLiving.slug,
+          action: 'create',
+          expected_parent_revision_id: null,
+          summary: 'Seed cutoff-living person',
+          has_primary_source: true,
+          before_json: null,
+          after_json: toEntityPayload(cutoffLiving),
+        },
+      ],
+    });
+    for (const cutoffPath of [
+      `/person/${cutoffLiving.slug}`,
+      `/tree?focus=${cutoffLiving.slug}&branch=alder`,
+      `/map?person=${cutoffLiving.slug}&era=migration`,
+      `/kinship?from=${deceased.slug}&to=${cutoffLiving.slug}`,
+    ]) {
+      const cutoffMint = await mintKey(cutoffPath);
+      expect(cutoffMint.status).toBe(403);
+    }
+
+    // 12. Oversized/unknown query params are stripped without affecting canonical signature
+    const oversizedSuffix = `noise=${'x'.repeat(512)}&branch=${'y'.repeat(512)}`;
+    const normalizedTimeRes = await server.fetch(
+      new Request(`${origin}/og/time.png?year=1920&${oversizedSuffix}&og=${timeYearKey}`)
+    );
+    expect(normalizedTimeRes.status).toBe(200);
   });
 });

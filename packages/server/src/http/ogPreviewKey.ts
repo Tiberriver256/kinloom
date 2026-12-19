@@ -1,15 +1,28 @@
 import {
+  type AssetHandler,
   type Clock,
   type EntityReadStore,
-  edtfYear,
-  isPersonLivingPublic,
+  isOgPersonRedacted,
   type KinloomSiteConfig,
+  type OgRecipeMetadataInput,
+  type OgStoryMetadataInput,
   type Place,
   parseEntityPayload,
   type RawPerson,
   storedRecordToEntityPayload,
 } from '@kinloom/core';
 import { hmacSignBase64Url, hmacVerifyBase64Url } from '../crypto.js';
+import {
+  type OgEntityStore,
+  resolvePluginOgContentForRoute,
+  resolveSafeStoryForOg,
+  sanitizeOgBranchValue,
+  sanitizeOgEraValue,
+  sanitizeOgEvidenceTab,
+  sanitizeOgQueryValue,
+  sanitizeOgYearValue,
+} from './ogContentResolvers.js';
+import type { KinloomServerPlugin, KinloomServerPorts, ResolvedPluginOgContent } from './pluginLifecycle.js';
 
 export const OG_PREVIEW_QUERY_PARAM = 'og' as const;
 
@@ -20,9 +33,38 @@ const OG_PREVIEW_KEY_RE = /^v1\.[A-Za-z0-9_-]{43}$/;
 export type OgPreviewTarget =
   | { readonly kind: 'person'; readonly id: string }
   | { readonly kind: 'place'; readonly id: string }
-  | { readonly kind: 'tree' }
-  | { readonly kind: 'map' }
-  | { readonly kind: 'kinship' };
+  | {
+      readonly kind: 'tree';
+      readonly focus?: string | undefined;
+      readonly branch?: string | undefined;
+    }
+  | {
+      readonly kind: 'map';
+      readonly person?: string | undefined;
+      readonly place?: string | undefined;
+      readonly era?: string | undefined;
+      readonly year?: string | undefined;
+    }
+  | {
+      readonly kind: 'kinship';
+      readonly from?: string | undefined;
+      readonly to?: string | undefined;
+    }
+  | { readonly kind: 'stories' }
+  | { readonly kind: 'story'; readonly slug: string }
+  | { readonly kind: 'recipes' }
+  | { readonly kind: 'recipe'; readonly slug: string }
+  | { readonly kind: 'books' }
+  | {
+      readonly kind: 'time';
+      readonly year?: string | undefined;
+      readonly era?: string | undefined;
+    }
+  | {
+      readonly kind: 'evidence';
+      readonly tab?: string | undefined;
+    }
+  | { readonly kind: 'places' };
 
 export type ResolvedOgPreviewTarget =
   | {
@@ -30,6 +72,12 @@ export type ResolvedOgPreviewTarget =
       readonly target: OgPreviewTarget;
       readonly person?: RawPerson;
       readonly place?: Place;
+      readonly focusPerson?: RawPerson;
+      readonly fromPerson?: RawPerson;
+      readonly toPerson?: RawPerson;
+      readonly story?: OgStoryMetadataInput;
+      readonly recipe?: OgRecipeMetadataInput;
+      readonly pluginRecipe?: ResolvedPluginOgContent;
     }
   | { readonly status: 'living' }
   | { readonly status: 'ineligible' };
@@ -38,19 +86,84 @@ export function isWellFormedOgPreviewKey(raw: string | null | undefined): raw is
   return typeof raw === 'string' && OG_PREVIEW_KEY_RE.test(raw);
 }
 
+function extractCanonicalTargetQueryEntries(target: OgPreviewTarget): Array<readonly [string, string]> {
+  const entries: Array<readonly [string, string]> = [];
+  const push = (key: string, value: string | undefined): void => {
+    if (value) {
+      entries.push([key, value]);
+    }
+  };
+
+  if (target.kind === 'tree') {
+    push('branch', sanitizeOgQueryValue(target.branch));
+    push('focus', sanitizeOgQueryValue(target.focus));
+  } else if (target.kind === 'map') {
+    push('era', sanitizeOgQueryValue(target.era));
+    push('person', sanitizeOgQueryValue(target.person));
+    push('place', sanitizeOgQueryValue(target.place));
+    push('year', sanitizeOgYearValue(target.year));
+  } else if (target.kind === 'kinship') {
+    push('from', sanitizeOgQueryValue(target.from));
+    push('to', sanitizeOgQueryValue(target.to));
+  } else if (target.kind === 'time') {
+    push('era', sanitizeOgQueryValue(target.era));
+    push('year', sanitizeOgYearValue(target.year));
+  } else if (target.kind === 'evidence') {
+    push('tab', sanitizeOgEvidenceTab(target.tab));
+  }
+
+  entries.sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
+  return entries;
+}
+
+/**
+ * Builds a `URLSearchParams` strictly from the verified canonical query fields on an
+ * `OgPreviewTarget` (never from raw request parameters). Returns `undefined` when the
+ * target carries no canonical query parameters.
+ */
+export function ogPreviewTargetToSearchParams(target: OgPreviewTarget): URLSearchParams | undefined {
+  const entries = extractCanonicalTargetQueryEntries(target);
+  if (entries.length === 0) {
+    return undefined;
+  }
+  const params = new URLSearchParams();
+  for (const [key, value] of entries) {
+    params.set(key, value);
+  }
+  return params;
+}
+
 export function serializeOgPreviewTarget(target: OgPreviewTarget): string {
+  let base: string;
   switch (target.kind) {
     case 'person':
-      return `person:${target.id.trim()}`;
+      base = `person:${target.id.trim()}`;
+      break;
     case 'place':
-      return `place:${target.id.trim()}`;
+      base = `place:${target.id.trim()}`;
+      break;
+    case 'story':
+      base = `story:${target.slug.trim()}`;
+      break;
+    case 'recipe':
+      base = `recipe:${target.slug.trim()}`;
+      break;
     case 'tree':
-      return 'tree';
     case 'map':
-      return 'map';
     case 'kinship':
-      return 'kinship';
+    case 'stories':
+    case 'recipes':
+    case 'books':
+    case 'time':
+    case 'evidence':
+    case 'places':
+      base = target.kind;
+      break;
   }
+
+  const params = ogPreviewTargetToSearchParams(target);
+  const qs = params?.toString() ?? '';
+  return qs ? `${base}?${qs}` : base;
 }
 
 function buildHmacPayload(target: OgPreviewTarget): string {
@@ -100,27 +213,71 @@ export function appendOgPreviewKeyToUrl(urlOrPath: string, key: string): string 
  * and dynamic `/og/person/:id.png` image serving.
  */
 export function isPersonLivingForOg(
-  person: Pick<RawPerson, 'is_living' | 'birth_edtf' | 'death_edtf'>,
+  person: Pick<RawPerson, 'is_living' | 'birth_edtf' | 'death_edtf'> & Partial<Pick<RawPerson, 'full_name'>>,
   siteConfig: KinloomSiteConfig,
   clock?: Clock | undefined
 ): boolean {
   const refYear = siteConfig.privacy.referenceYear ?? clock?.currentYear();
-  return isPersonLivingPublic({
-    explicitLiving: person.is_living,
-    hasDeathOrBurial: Boolean(person.death_edtf?.trim()),
-    birthYear: edtfYear(person.birth_edtf),
-    earliestEventYear: null,
-    referenceYear: refYear ?? 0,
-    livingCutoffYears: siteConfig.privacy.livingCutoffYears,
-  });
+  return isOgPersonRedacted(
+    {
+      is_living: person.is_living,
+      full_name: person.full_name ?? '',
+      birth_edtf: person.birth_edtf,
+      death_edtf: person.death_edtf,
+    },
+    siteConfig.privacy,
+    refYear
+  );
 }
 
-function safeDecodePathSegment(raw: string): string {
+const MAX_OG_PATH_SEGMENT_LENGTH = 128;
+// biome-ignore lint/suspicious/noControlCharactersInRegex: reject ASCII control characters in OG route paths and decoded segments
+const OG_PATH_CONTROL_CHAR_RE = /[\u0000-\u001f\u007f]/;
+
+function safeDecodePathSegment(raw: string): string | null {
+  let decoded: string;
   try {
-    return decodeURIComponent(raw);
+    decoded = decodeURIComponent(raw);
   } catch {
-    return raw;
+    return null;
   }
+  const trimmed = decoded.trim();
+  if (
+    !trimmed ||
+    trimmed.length > MAX_OG_PATH_SEGMENT_LENGTH ||
+    trimmed === '.' ||
+    trimmed === '..' ||
+    trimmed.includes('/') ||
+    trimmed.includes('\\') ||
+    trimmed.includes('?') ||
+    trimmed.includes('#') ||
+    OG_PATH_CONTROL_CHAR_RE.test(trimmed)
+  ) {
+    return null;
+  }
+  return trimmed;
+}
+
+function normalizeSafeOgPathname(rawPathname: string): string | null {
+  if (
+    !rawPathname.startsWith('/') ||
+    rawPathname.includes('//') ||
+    rawPathname.includes('\\') ||
+    OG_PATH_CONTROL_CHAR_RE.test(rawPathname)
+  ) {
+    return null;
+  }
+  let clean = rawPathname;
+  if (clean.length > 1 && clean.endsWith('/')) {
+    clean = clean.slice(0, -1);
+  }
+  const rawSegments = clean.slice(1).split('/');
+  for (const segment of rawSegments) {
+    if (segment === '.' || segment === '..') {
+      return null;
+    }
+  }
+  return clean;
 }
 
 export async function lookupActivePersonForOg(
@@ -160,42 +317,151 @@ export async function lookupActivePlaceForOg(
 }
 
 /**
- * Resolves a route pathname to a canonical non-site OG preview target and enforces
- * fail-closed living-person refusal.
+ * Resolves a route pathname (and optional query parameters) to a canonical non-site OG preview
+ * target and enforces fail-closed living-person refusal across entity routes, stories, recipes,
+ * and person-referencing filter parameters (`focus`, `person`, `from`, `to`).
  */
 export async function resolveOgPreviewTargetForPath(params: {
   readonly pathname: string;
-  readonly entityStore: Pick<EntityReadStore, 'getEntity'> &
-    Partial<Pick<EntityReadStore, 'getEntityBySlug'>>;
+  readonly searchParams?: URLSearchParams | undefined;
+  readonly entityStore: OgEntityStore;
   readonly siteConfig: KinloomSiteConfig;
   readonly clock?: Clock | undefined;
+  readonly assetHandler?: AssetHandler | undefined;
+  readonly origin?: string | undefined;
+  readonly plugins?: readonly KinloomServerPlugin[] | undefined;
+  readonly ports?: KinloomServerPorts | undefined;
+  readonly mode?: 'private' | 'public' | undefined;
 }): Promise<ResolvedOgPreviewTarget> {
-  let clean = params.pathname;
-  if (clean.length > 1) {
-    let end = clean.length;
-    while (end > 1 && clean.charCodeAt(end - 1) === 47) {
-      end -= 1;
-    }
-    clean = clean.slice(0, end);
+  const { entityStore, siteConfig, clock, searchParams } = params;
+  const clean = normalizeSafeOgPathname(params.pathname);
+  if (!clean) {
+    return { status: 'ineligible' };
   }
 
   if (clean === '/tree') {
-    return { status: 'eligible', target: { kind: 'tree' } };
-  }
-  if (clean === '/map') {
-    return { status: 'eligible', target: { kind: 'map' } };
-  }
-  if (clean === '/kinship') {
-    return { status: 'eligible', target: { kind: 'kinship' } };
+    const focusParam = sanitizeOgQueryValue(searchParams?.get('focus'));
+    const branch = sanitizeOgBranchValue(searchParams?.get('branch'), siteConfig);
+    let focusPerson: RawPerson | undefined;
+    if (focusParam) {
+      const lookedUp = await lookupActivePersonForOg(entityStore, focusParam);
+      if (lookedUp) {
+        if (isPersonLivingForOg(lookedUp, siteConfig, clock)) {
+          return { status: 'living' };
+        }
+        focusPerson = lookedUp;
+      }
+    }
+    return {
+      status: 'eligible',
+      target: {
+        kind: 'tree',
+        ...(focusPerson ? { focus: focusPerson.id } : {}),
+        ...(branch ? { branch } : {}),
+      },
+      ...(focusPerson ? { focusPerson } : {}),
+    };
   }
 
-  const segments = clean.split('/').filter(Boolean);
+  if (clean === '/map') {
+    const personParam = sanitizeOgQueryValue(searchParams?.get('person'));
+    const placeParam = sanitizeOgQueryValue(searchParams?.get('place'));
+    const era = sanitizeOgEraValue(searchParams?.get('era'), siteConfig);
+    const year = sanitizeOgYearValue(searchParams?.get('year'));
+    const [mapPerson, mapPlace] = await Promise.all([
+      personParam ? lookupActivePersonForOg(entityStore, personParam) : Promise.resolve(null),
+      placeParam ? lookupActivePlaceForOg(entityStore, placeParam) : Promise.resolve(null),
+    ]);
+    if (mapPerson && isPersonLivingForOg(mapPerson, siteConfig, clock)) {
+      return { status: 'living' };
+    }
+    return {
+      status: 'eligible',
+      target: {
+        kind: 'map',
+        ...(mapPerson ? { person: mapPerson.id } : {}),
+        ...(mapPlace ? { place: mapPlace.id } : {}),
+        ...(era ? { era } : {}),
+        ...(year ? { year } : {}),
+      },
+      ...(mapPerson ? { person: mapPerson } : {}),
+      ...(mapPlace ? { place: mapPlace } : {}),
+    };
+  }
+
+  if (clean === '/kinship') {
+    const fromParam = sanitizeOgQueryValue(searchParams?.get('from'));
+    const toParam = sanitizeOgQueryValue(searchParams?.get('to'));
+    const [fromPerson, toPerson] = await Promise.all([
+      fromParam ? lookupActivePersonForOg(entityStore, fromParam) : Promise.resolve(null),
+      toParam ? lookupActivePersonForOg(entityStore, toParam) : Promise.resolve(null),
+    ]);
+    if (
+      (fromPerson && isPersonLivingForOg(fromPerson, siteConfig, clock)) ||
+      (toPerson && isPersonLivingForOg(toPerson, siteConfig, clock))
+    ) {
+      return { status: 'living' };
+    }
+    const bothResolved = Boolean(fromPerson && toPerson);
+    return {
+      status: 'eligible',
+      target: {
+        kind: 'kinship',
+        ...(bothResolved && fromPerson && toPerson ? { from: fromPerson.id, to: toPerson.id } : {}),
+      },
+      ...(bothResolved && fromPerson ? { fromPerson } : {}),
+      ...(bothResolved && toPerson ? { toPerson } : {}),
+    };
+  }
+
+  if (clean === '/time') {
+    const year = sanitizeOgYearValue(searchParams?.get('year'));
+    const era = sanitizeOgEraValue(searchParams?.get('era'), siteConfig);
+    return {
+      status: 'eligible',
+      target: {
+        kind: 'time',
+        ...(year ? { year } : {}),
+        ...(era ? { era } : {}),
+      },
+    };
+  }
+
+  if (clean === '/evidence') {
+    const tab = sanitizeOgEvidenceTab(searchParams?.get('tab'));
+    return {
+      status: 'eligible',
+      target: {
+        kind: 'evidence',
+        ...(tab ? { tab } : {}),
+      },
+    };
+  }
+
+  if (clean === '/stories') {
+    return { status: 'eligible', target: { kind: 'stories' } };
+  }
+  if (clean === '/recipes') {
+    return { status: 'eligible', target: { kind: 'recipes' } };
+  }
+  if (clean === '/books') {
+    return { status: 'eligible', target: { kind: 'books' } };
+  }
+  if (clean === '/places') {
+    return { status: 'eligible', target: { kind: 'places' } };
+  }
+
+  const segments = clean.slice(1).split('/');
   if (segments.length === 2 && segments[0] === 'person' && segments[1]) {
-    const person = await lookupActivePersonForOg(params.entityStore, safeDecodePathSegment(segments[1]));
+    const idOrSlug = safeDecodePathSegment(segments[1]);
+    if (!idOrSlug) {
+      return { status: 'ineligible' };
+    }
+    const person = await lookupActivePersonForOg(entityStore, idOrSlug);
     if (!person) {
       return { status: 'ineligible' };
     }
-    if (isPersonLivingForOg(person, params.siteConfig, params.clock)) {
+    if (isPersonLivingForOg(person, siteConfig, clock)) {
       return { status: 'living' };
     }
     return {
@@ -206,7 +472,11 @@ export async function resolveOgPreviewTargetForPath(params: {
   }
 
   if (segments.length === 2 && segments[0] === 'place' && segments[1]) {
-    const place = await lookupActivePlaceForOg(params.entityStore, safeDecodePathSegment(segments[1]));
+    const idOrSlug = safeDecodePathSegment(segments[1]);
+    if (!idOrSlug) {
+      return { status: 'ineligible' };
+    }
+    const place = await lookupActivePlaceForOg(entityStore, idOrSlug);
     if (!place) {
       return { status: 'ineligible' };
     }
@@ -214,6 +484,78 @@ export async function resolveOgPreviewTargetForPath(params: {
       status: 'eligible',
       target: { kind: 'place', id: place.id },
       place,
+    };
+  }
+
+  if (segments.length === 2 && segments[0] === 'stories' && segments[1]) {
+    const slug = safeDecodePathSegment(segments[1]);
+    if (!slug) {
+      return { status: 'ineligible' };
+    }
+    const refYear = siteConfig.privacy.referenceYear ?? clock?.currentYear();
+    const resolvedStory = await resolveSafeStoryForOg({
+      slug,
+      assetHandler: params.assetHandler,
+      origin: params.origin ?? 'https://kinloom.local',
+      entityStore,
+      siteConfig,
+      referenceYear: refYear,
+    });
+    if (resolvedStory.status === 'redacted') {
+      return { status: 'living' };
+    }
+    if (resolvedStory.status !== 'ok') {
+      return { status: 'ineligible' };
+    }
+    return {
+      status: 'eligible',
+      target: { kind: 'story', slug: resolvedStory.story.slug },
+      story: resolvedStory.story,
+    };
+  }
+
+  if (segments.length === 2 && segments[0] === 'recipes' && segments[1]) {
+    const slug = safeDecodePathSegment(segments[1]);
+    if (!slug) {
+      return { status: 'ineligible' };
+    }
+    const resolvedRecipe = await resolvePluginOgContentForRoute({
+      kind: 'recipe',
+      slug,
+      plugins: params.plugins,
+      ports: params.ports,
+      siteConfig,
+      mode: params.mode ?? 'private',
+      clock,
+    });
+    if (!resolvedRecipe) {
+      return { status: 'ineligible' };
+    }
+    if (resolvedRecipe.attributedPersonRedacted) {
+      return { status: 'living' };
+    }
+    let attributedPerson: RawPerson | null = resolvedRecipe.attributedPerson ?? null;
+    if (!attributedPerson && resolvedRecipe.attributedPersonId) {
+      attributedPerson = await lookupActivePersonForOg(entityStore, resolvedRecipe.attributedPersonId);
+    }
+    if (attributedPerson && isPersonLivingForOg(attributedPerson, siteConfig, clock)) {
+      return { status: 'living' };
+    }
+    const recipe: OgRecipeMetadataInput = {
+      slug,
+      title: resolvedRecipe.title,
+      summary: resolvedRecipe.summary,
+      attributedPersonName: resolvedRecipe.attributedPersonName,
+      attributedPerson,
+      attributedPersonRedacted: false,
+      sourceEra: resolvedRecipe.sourceEra,
+      course: resolvedRecipe.course,
+    };
+    return {
+      status: 'eligible',
+      target: { kind: 'recipe', slug },
+      recipe,
+      pluginRecipe: resolvedRecipe,
     };
   }
 
