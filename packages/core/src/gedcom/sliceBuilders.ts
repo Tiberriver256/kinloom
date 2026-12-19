@@ -3,13 +3,14 @@ import type {
   AlternateDate,
   EventSourceRef,
   KinshipEdge,
+  Narrative,
   Place,
   RawEvent,
   RawPerson,
   SourceRecord,
 } from '../schemas/entities.js';
 import { cleanSourceCitationTitle, inferSourceRepository, UNVERIFIED_TREE_SOURCE_ID } from './citations.js';
-import type { GedcomFam, GedcomIndi, GedcomSourMeta } from './parse.js';
+import type { GedcomFam, GedcomIndi, GedcomSnote, GedcomSourMeta } from './parse.js';
 import {
   detectLivingStatus,
   makeUniqueSlug,
@@ -186,11 +187,197 @@ export function buildSliceKinship(
   return kinship;
 }
 
+function splitSnoteTitleAndBody(rawText: string): { title: string; bodyMd: string } | null {
+  const trimmed = rawText.trim();
+  if (!trimmed) {
+    return null;
+  }
+  const newlineIdx = trimmed.indexOf('\n');
+  if (newlineIdx === -1) {
+    const title = trimmed.length > 120 ? `${trimmed.slice(0, 117).trimEnd()}...` : trimmed;
+    return { title, bodyMd: trimmed };
+  }
+  const firstLine = trimmed.slice(0, newlineIdx).trim();
+  const rest = trimmed.slice(newlineIdx + 1).trim();
+  const title = firstLine || 'Archival Note';
+  return {
+    title,
+    bodyMd: rest || title,
+  };
+}
+
+export function buildSliceNarratives(params: {
+  indis: ReadonlyMap<string, GedcomIndi>;
+  fams: ReadonlyMap<string, GedcomFam>;
+  snotes: ReadonlyMap<string, GedcomSnote>;
+  selection: GedcomLineageSelection;
+  xrefToPid: ReadonlyMap<string, string>;
+  registerGedcomSource: (sref: string) => string;
+}): Narrative[] {
+  const { indis, fams, snotes, selection, xrefToPid, registerGedcomSource } = params;
+  const personIdsBySnote = new Map<string, Set<string>>();
+
+  const linkSnoteToPerson = (snoteXref: string, pid: string): void => {
+    const set = personIdsBySnote.get(snoteXref) ?? new Set<string>();
+    set.add(pid);
+    personIdsBySnote.set(snoteXref, set);
+  };
+
+  for (const xref of selection.orderedXrefs) {
+    const ind = indis.get(xref);
+    const pid = xrefToPid.get(xref);
+    if (!ind || !pid) {
+      continue;
+    }
+    for (const snoteXref of ind.snotes) {
+      linkSnoteToPerson(snoteXref, pid);
+    }
+  }
+
+  for (const fid of selection.allFamilyIds) {
+    const fam = fams.get(fid);
+    if (!fam || fam.snotes.length === 0) {
+      continue;
+    }
+    const famPids: string[] = [];
+    for (const memberXref of [fam.husb, fam.wife, ...fam.children]) {
+      const pid = xrefToPid.get(memberXref);
+      if (pid && !famPids.includes(pid)) {
+        famPids.push(pid);
+      }
+    }
+    for (const snoteXref of fam.snotes) {
+      for (const pid of famPids) {
+        linkSnoteToPerson(snoteXref, pid);
+      }
+    }
+  }
+
+  const narratives: Narrative[] = [];
+  const usedSlugs = new Set<string>();
+  const usedIds = new Set<string>();
+
+  for (const [snoteXref, pidSet] of personIdsBySnote) {
+    const snote = snotes.get(snoteXref);
+    if (!snote) {
+      continue;
+    }
+    const parsedText = splitSnoteTitleAndBody(snote.text);
+    if (!parsedText) {
+      continue;
+    }
+    const personIds = [...pidSet];
+    const sourceIds: string[] = [];
+    for (const sref of snote.sources) {
+      const sid = registerGedcomSource(sref);
+      if (!sourceIds.includes(sid)) {
+        sourceIds.push(sid);
+      }
+    }
+    const cleanRef = snoteXref.toLowerCase().replaceAll(/[^a-z0-9]+/g, '') || 'note';
+    const id = `nar_ged_${cleanRef}`;
+    usedIds.add(id);
+    const slug = makeUniqueSlug(parsedText.title, null, usedSlugs);
+    const singleSubject = personIds.length === 1 ? personIds[0] : undefined;
+    narratives.push({
+      id,
+      slug,
+      kind: singleSubject ? 'biography' : 'family_story',
+      ...(singleSubject ? { subject_person_id: singleSubject } : {}),
+      title: parsedText.title,
+      body_md: parsedText.bodyMd,
+      person_ids: personIds,
+      place_ids: [],
+      event_ids: [],
+      source_ids: sourceIds,
+    });
+  }
+
+  let inlineCounter = 0;
+  const nextInlineId = (): string => {
+    inlineCounter += 1;
+    let cand = `nar_ged_note_${inlineCounter}`;
+    while (usedIds.has(cand)) {
+      inlineCounter += 1;
+      cand = `nar_ged_note_${inlineCounter}`;
+    }
+    usedIds.add(cand);
+    return cand;
+  };
+
+  for (const xref of selection.orderedXrefs) {
+    const ind = indis.get(xref);
+    const pid = xrefToPid.get(xref);
+    if (!ind || !pid) {
+      continue;
+    }
+    for (const rawNote of ind.notes) {
+      const parsedText = splitSnoteTitleAndBody(rawNote);
+      if (!parsedText) {
+        continue;
+      }
+      const slug = makeUniqueSlug(parsedText.title, null, usedSlugs);
+      narratives.push({
+        id: nextInlineId(),
+        slug,
+        kind: 'biography',
+        subject_person_id: pid,
+        title: parsedText.title,
+        body_md: parsedText.bodyMd,
+        person_ids: [pid],
+        place_ids: [],
+        event_ids: [],
+        source_ids: [],
+      });
+    }
+  }
+
+  for (const fid of selection.allFamilyIds) {
+    const fam = fams.get(fid);
+    if (!fam || fam.notes.length === 0) {
+      continue;
+    }
+    const famPids: string[] = [];
+    for (const memberXref of [fam.husb, fam.wife, ...fam.children]) {
+      const pid = xrefToPid.get(memberXref);
+      if (pid && !famPids.includes(pid)) {
+        famPids.push(pid);
+      }
+    }
+    if (famPids.length === 0) {
+      continue;
+    }
+    for (const rawNote of fam.notes) {
+      const parsedText = splitSnoteTitleAndBody(rawNote);
+      if (!parsedText) {
+        continue;
+      }
+      const slug = makeUniqueSlug(parsedText.title, null, usedSlugs);
+      const singleSubject = famPids.length === 1 ? famPids[0] : undefined;
+      narratives.push({
+        id: nextInlineId(),
+        slug,
+        kind: singleSubject ? 'biography' : 'family_story',
+        ...(singleSubject ? { subject_person_id: singleSubject } : {}),
+        title: parsedText.title,
+        body_md: parsedText.bodyMd,
+        person_ids: famPids,
+        place_ids: [],
+        event_ids: [],
+        source_ids: [],
+      });
+    }
+  }
+
+  return narratives;
+}
+
 export function buildSliceEventsAndSources(params: {
   indis: ReadonlyMap<string, GedcomIndi>;
   fams: ReadonlyMap<string, GedcomFam>;
   sours: ReadonlyMap<string, GedcomSourMeta>;
   repos: ReadonlyMap<string, string>;
+  snotes?: ReadonlyMap<string, GedcomSnote> | undefined;
   selection: GedcomLineageSelection;
   xrefToPid: ReadonlyMap<string, string>;
   normalizedNamesByXref: ReadonlyMap<string, NormalizedPersonName>;
@@ -199,10 +386,21 @@ export function buildSliceEventsAndSources(params: {
 }): {
   events: RawEvent[];
   sources: SourceRecord[];
+  narratives: Narrative[];
   anomalies: string[];
 } {
-  const { indis, fams, sours, repos, selection, xrefToPid, normalizedNamesByXref, placesById, rawToPlaceId } =
-    params;
+  const {
+    indis,
+    fams,
+    sours,
+    repos,
+    snotes,
+    selection,
+    xrefToPid,
+    normalizedNamesByXref,
+    placesById,
+    rawToPlaceId,
+  } = params;
 
   const sourcesById = new Map<string, SourceRecord>();
   sourcesById.set(UNVERIFIED_TREE_SOURCE_ID, {
@@ -443,9 +641,19 @@ export function buildSliceEventsAndSources(params: {
     }
   }
 
+  const narratives = buildSliceNarratives({
+    indis,
+    fams,
+    snotes: snotes ?? new Map<string, GedcomSnote>(),
+    selection,
+    xrefToPid,
+    registerGedcomSource,
+  });
+
   return {
     events,
     sources: [...sourcesById.values()],
+    narratives,
     anomalies,
   };
 }

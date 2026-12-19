@@ -35,6 +35,12 @@ export interface GedcomNameEntry {
   nameType?: string | undefined;
 }
 
+export interface GedcomSnote {
+  xref: string;
+  text: string;
+  sources: string[];
+}
+
 export interface GedcomIndi {
   xref: string;
   fullName: string;
@@ -48,6 +54,8 @@ export interface GedcomIndi {
   events: GedcomEvent[];
   sources: string[];
   objes: string[];
+  snotes: string[];
+  notes: string[];
   resn?: string | undefined;
 }
 
@@ -59,6 +67,8 @@ export interface GedcomFam {
   marr?: GedcomEvent | undefined;
   events: GedcomEvent[];
   sources: string[];
+  snotes: string[];
+  notes: string[];
 }
 
 /**
@@ -70,6 +80,7 @@ export interface GedcomParseResult {
   objes: Map<string, GedcomObje>;
   indis: Map<string, GedcomIndi>;
   fams: Map<string, GedcomFam>;
+  snotes: Map<string, GedcomSnote>;
   eventPages: Map<string, string[]>;
   indiObjes: Map<string, Set<string>>;
 }
@@ -253,16 +264,21 @@ const INDI_EVENT_TAGS = new Set([
 
 const FAM_EVENT_TAGS = new Set(['MARR', 'DIV', 'EVEN']);
 
+function isXrefPointer(value: string): boolean {
+  return /^@[^@\s]+@$/.test(value);
+}
+
 /**
- * Parses a UTF-8 GEDCOM 5.5.1 or 7.0 text stream into individuals, families, sources, and media.
+ * Parses a UTF-8 GEDCOM 5.5.1 or 7.0 text stream into individuals, families, sources, shared notes, and media.
  *
  * @remarks
  * Strips an optional leading UTF-8 BOM (`U+FEFF`), unescapes `@@` sequences, preserves
- * `RESN` restriction tags, and redacts SSN patterns found inside `PAGE` citation details.
+ * `RESN` restriction tags, parses `SNOTE` and `NOTE` records with `CONT` continuations, and
+ * redacts SSN patterns found inside `PAGE` citation details.
  * Callers reading legacy ANSEL or CP1252 GEDCOM 5.5.1 files must transcode to UTF-8 first.
  *
  * @param text - UTF-8 GEDCOM document text.
- * @returns {@link GedcomParseResult} maps for `indis`, `fams`, `sours`, `repos`, and `objes`.
+ * @returns {@link GedcomParseResult} maps for `indis`, `fams`, `sours`, `snotes`, `repos`, and `objes`.
  */
 export function parseGedcomText(text: string): GedcomParseResult {
   const cleanedText = text.startsWith('\uFEFF') ? text.slice(1) : text;
@@ -273,6 +289,7 @@ export function parseGedcomText(text: string): GedcomParseResult {
   const objes = new Map<string, GedcomObje>();
   const indis = new Map<string, GedcomIndi>();
   const fams = new Map<string, GedcomFam>();
+  const snotes = new Map<string, GedcomSnote>();
   const eventPages = new Map<string, string[]>();
   const indiObjes = new Map<string, Set<string>>();
 
@@ -282,6 +299,8 @@ export function parseGedcomText(text: string): GedcomParseResult {
   let curEvent: GedcomEvent | null = null;
   let curNameEntry: GedcomNameEntry | null = null;
   let curSourRef = '';
+  let curSnoteHasText = false;
+  let curInlineNoteTarget: string[] | null = null;
 
   for (const line of lines) {
     const m = /^(\d+)\s+(?:(@[^@]+@)\s+)?([A-Z0-9_]+)/.exec(line);
@@ -298,6 +317,7 @@ export function parseGedcomText(text: string): GedcomParseResult {
     }
     const level = Number(levelStr);
     const xref = xrefRaw || '';
+    const rawPayload = tail.startsWith(' ') ? tail.slice(1) : tail;
     const val = tail.trim();
 
     if (level === 0) {
@@ -307,6 +327,8 @@ export function parseGedcomText(text: string): GedcomParseResult {
       curEvent = null;
       curNameEntry = null;
       curSourRef = '';
+      curSnoteHasText = false;
+      curInlineNoteTarget = null;
       if (tag === 'SOUR' && xref) {
         sours.set(xref, { xref, title: '', author: '', publisher: '', repoXref: '' });
       } else if (tag === 'OBJE' && xref) {
@@ -318,6 +340,14 @@ export function parseGedcomText(text: string): GedcomParseResult {
           width: null,
           height: null,
           date: '',
+        });
+      } else if ((tag === 'SNOTE' || tag === 'NOTE') && xref) {
+        curType = 'SNOTE';
+        curSnoteHasText = rawPayload.length > 0;
+        snotes.set(xref, {
+          xref,
+          text: unescapeGedcomValue(rawPayload),
+          sources: [],
         });
       } else if (tag === 'INDI' && xref) {
         indis.set(xref, {
@@ -333,15 +363,44 @@ export function parseGedcomText(text: string): GedcomParseResult {
           events: [],
           sources: [],
           objes: [],
+          snotes: [],
+          notes: [],
         });
       } else if (tag === 'FAM' && xref) {
-        fams.set(xref, { xref, husb: '', wife: '', children: [], events: [], sources: [] });
+        fams.set(xref, {
+          xref,
+          husb: '',
+          wife: '',
+          children: [],
+          events: [],
+          sources: [],
+          snotes: [],
+          notes: [],
+        });
       }
       continue;
     }
 
     if (curType === 'REPO' && level === 1 && tag === 'NAME') {
       repos.set(curXref, unescapeGedcomValue(val));
+    } else if (curType === 'SNOTE') {
+      const sn = snotes.get(curXref);
+      if (!sn) {
+        continue;
+      }
+      if (level === 1 && tag === 'CONT') {
+        const contText = unescapeGedcomValue(rawPayload);
+        if (!curSnoteHasText) {
+          sn.text = contText;
+          curSnoteHasText = true;
+        } else {
+          sn.text = `${sn.text}\n${contText}`;
+        }
+      } else if (level === 1 && tag === 'SOUR' && val.startsWith('@')) {
+        if (!sn.sources.includes(val)) {
+          sn.sources.push(val);
+        }
+      }
     } else if (curType === 'SOUR') {
       const s = sours.get(curXref);
       if (!s) {
@@ -389,6 +448,7 @@ export function parseGedcomText(text: string): GedcomParseResult {
         curEvent = null;
         curNameEntry = null;
         curSourRef = '';
+        curInlineNoteTarget = null;
         if (tag === 'NAME') {
           curNameEntry = applyIndiName(ind, val);
         } else if (tag === 'SEX') {
@@ -402,6 +462,19 @@ export function parseGedcomText(text: string): GedcomParseResult {
         } else if (tag === 'FAMS' && val) {
           if (!ind.fams.includes(val)) {
             ind.fams.push(val);
+          }
+        } else if (tag === 'SNOTE' && isXrefPointer(val)) {
+          if (!ind.snotes.includes(val)) {
+            ind.snotes.push(val);
+          }
+        } else if (tag === 'NOTE') {
+          if (isXrefPointer(val)) {
+            if (!ind.snotes.includes(val)) {
+              ind.snotes.push(val);
+            }
+          } else {
+            ind.notes.push(unescapeGedcomValue(rawPayload));
+            curInlineNoteTarget = ind.notes;
           }
         } else if (tag === 'SOUR' && val.startsWith('@')) {
           if (!ind.sources.includes(val)) {
@@ -417,7 +490,11 @@ export function parseGedcomText(text: string): GedcomParseResult {
           indiObjes.set(curXref, set);
         }
       } else if (level === 2) {
-        if (curNameEntry && tag === 'TYPE') {
+        if (curInlineNoteTarget && tag === 'CONT' && curInlineNoteTarget.length > 0) {
+          const lastIdx = curInlineNoteTarget.length - 1;
+          curInlineNoteTarget[lastIdx] =
+            `${curInlineNoteTarget[lastIdx]}\n${unescapeGedcomValue(rawPayload)}`;
+        } else if (curNameEntry && tag === 'TYPE') {
           curNameEntry.nameType = val.toLowerCase();
         } else if (curNameEntry && tag === 'GIVN' && val) {
           curNameEntry.givenName = unescapeGedcomValue(val);
@@ -453,12 +530,26 @@ export function parseGedcomText(text: string): GedcomParseResult {
         curSubTag = tag;
         curEvent = null;
         curSourRef = '';
+        curInlineNoteTarget = null;
         if (tag === 'HUSB') {
           fam.husb = val;
         } else if (tag === 'WIFE') {
           fam.wife = val;
         } else if (tag === 'CHIL') {
           fam.children.push(val);
+        } else if (tag === 'SNOTE' && isXrefPointer(val)) {
+          if (!fam.snotes.includes(val)) {
+            fam.snotes.push(val);
+          }
+        } else if (tag === 'NOTE') {
+          if (isXrefPointer(val)) {
+            if (!fam.snotes.includes(val)) {
+              fam.snotes.push(val);
+            }
+          } else {
+            fam.notes.push(unescapeGedcomValue(rawPayload));
+            curInlineNoteTarget = fam.notes;
+          }
         } else if (tag === 'SOUR' && val.startsWith('@')) {
           if (!fam.sources.includes(val)) {
             fam.sources.push(val);
@@ -470,6 +561,9 @@ export function parseGedcomText(text: string): GedcomParseResult {
             fam.marr = curEvent;
           }
         }
+      } else if (level === 2 && curInlineNoteTarget && tag === 'CONT' && curInlineNoteTarget.length > 0) {
+        const lastIdx = curInlineNoteTarget.length - 1;
+        curInlineNoteTarget[lastIdx] = `${curInlineNoteTarget[lastIdx]}\n${unescapeGedcomValue(rawPayload)}`;
       } else if (level === 2 && curEvent) {
         if (tag === 'DATE' && !curEvent.date) {
           curEvent.date = unescapeGedcomValue(val);
@@ -493,5 +587,5 @@ export function parseGedcomText(text: string): GedcomParseResult {
     }
   }
 
-  return { repos, sours, objes, indis, fams, eventPages, indiObjes };
+  return { repos, sours, objes, indis, fams, snotes, eventPages, indiObjes };
 }

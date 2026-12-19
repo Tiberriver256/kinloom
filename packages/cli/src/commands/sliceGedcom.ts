@@ -80,7 +80,7 @@ export async function runSliceGedcomCommand(
     sources: result.sources,
     kinship: result.kinship,
     media: [],
-    narratives: [],
+    narratives: result.narratives,
   });
 
   return {

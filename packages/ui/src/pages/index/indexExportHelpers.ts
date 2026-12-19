@@ -1,4 +1,4 @@
-import type { ArchiveBundle, Place } from '@kinloom/core';
+import { type ArchiveBundle, type Place, selectGedcomExportNarratives } from '@kinloom/core';
 import type { ArchiveDataContextValue } from '../../context/ArchiveDataContext.js';
 import type { PeopleDirectoryModel, PeopleDirectoryView } from '../../lib/peopleDirectoryModel.js';
 import { trackedImport } from '../../lib/trackedImport.js';
@@ -63,6 +63,12 @@ export function exportFilteredGedcom(input: ExportFilteredGedcomInput): string |
 
   const peopleToExport = [...model.filteredPeople];
   const filterDescription = filterParts.join(' · ');
+  const { orderedNarratives } = selectGedcomExportNarratives({
+    people: peopleToExport,
+    bundle,
+    siteConfig,
+  });
+  const narrativeCount = orderedNarratives.length;
 
   void trackedImport(() => import('@kinloom/core/gedcom-export')).then(
     ({ buildFilteredGedcom7, buildGedcomExportFilename }) => {
@@ -98,5 +104,10 @@ export function exportFilteredGedcom(input: ExportFilteredGedcomInput): string |
     }
   );
 
-  return `Exported ${peopleToExport.length} relative${peopleToExport.length === 1 ? '' : 's'} to GEDCOM`;
+  const relativeLabel = `${peopleToExport.length} relative${peopleToExport.length === 1 ? '' : 's'}`;
+  if (narrativeCount > 0) {
+    const narrativeLabel = `${narrativeCount} narrative${narrativeCount === 1 ? '' : 's'}`;
+    return `Exported ${relativeLabel} and ${narrativeLabel} to GEDCOM`;
+  }
+  return `Exported ${relativeLabel} to GEDCOM`;
 }

@@ -12,12 +12,23 @@ import {
   pushTag,
 } from './exportFormat.js';
 
+import {
+  formatNarrativeSnotePayload,
+  type SelectedGedcomExportNarratives,
+  type SelectGedcomExportNarrativesOptions,
+  selectGedcomExportNarratives,
+} from './exportNarratives.js';
+
 export {
   buildGedcomExportFilename,
   escapeGedcomValue,
   formatEdtfToGedcomDate,
   formatGedcomName,
+  formatNarrativeSnotePayload,
   type GedcomFilenameParams,
+  type SelectedGedcomExportNarratives,
+  type SelectGedcomExportNarrativesOptions,
+  selectGedcomExportNarratives,
 };
 
 /**
@@ -46,9 +57,13 @@ function mustGet<K, V>(map: Map<K, V>, key: K, label: string): V {
  * Generates a UTF-8 GEDCOM 7.0 document for a selected subset of compiled people.
  *
  * @remarks
- * Omits redacted public-mode living placeholders (`full_name === 'Living'`) by default unless
- * `includeRedactedLiving` is `true`, and emits `1 RESN CONFIDENTIAL` for living individuals
- * when `siteConfig.privacy.markGedcomLivingConfidential` is enabled (default `true`).
+ * Living-person privacy-filter state: accepts either pre-filtered (`'public'`) or raw (`'private'`)
+ * {@link ArchiveBundle} inputs. Omits redacted public-mode living placeholders
+ * (`full_name === 'Living'`) by default unless `includeRedactedLiving` is `true`, emits
+ * `1 RESN CONFIDENTIAL` for living individuals when `siteConfig.privacy.markGedcomLivingConfidential`
+ * is enabled (default `true`), and gates `bundle.narratives` through
+ * {@link selectGedcomExportNarratives} so living-only or confidential biographies are omitted and
+ * shared narratives have living names scrubbed whenever privacy protections apply.
  *
  * @param options - Filtered people, compiled {@link ArchiveBundle}, place/source maps, and config.
  * @returns UTF-8 GEDCOM 7.0 string beginning with `0 HEAD` and ending with `0 TRLR`.
@@ -206,6 +221,13 @@ export function buildFilteredGedcom7(options: GedcomExportOptions): string {
     }
   }
 
+  const { orderedNarratives, narrativeXrefById, snoteXrefsByPersonId } = selectGedcomExportNarratives({
+    people: orderedPeople,
+    bundle,
+    siteConfig,
+    includeRedactedLiving,
+  });
+
   const sourceXrefById = new Map<string, string>();
   const orderedSources: SourceRecord[] = [];
   const registerSource = (sourceId: string): string | null => {
@@ -335,6 +357,9 @@ export function buildFilteredGedcom7(options: GedcomExportOptions): string {
     for (const famXref of famcByPerson.get(p.id) ?? []) {
       lines.push(`1 FAMC ${famXref}`);
     }
+    for (const snoteXref of snoteXrefsByPersonId.get(p.id) ?? []) {
+      lines.push(`1 SNOTE ${snoteXref}`);
+    }
   }
 
   for (const fam of famByKey.values()) {
@@ -383,6 +408,21 @@ export function buildFilteredGedcom7(options: GedcomExportOptions): string {
           pushTag(lines, 3, 'PAGE', sRef.citation_detail.trim());
         }
       }
+    }
+  }
+
+  for (const narrative of orderedNarratives) {
+    const xref = mustGet(narrativeXrefById, narrative.id, 'narrative xref');
+    const payload = formatNarrativeSnotePayload(narrative);
+    pushTag(lines, 0, `${xref} SNOTE`, payload);
+    const citedSources = new Set<string>();
+    for (const sourceId of narrative.source_ids) {
+      const sXref = registerSource(sourceId);
+      if (!sXref || citedSources.has(sXref)) {
+        continue;
+      }
+      citedSources.add(sXref);
+      lines.push(`1 SOUR ${sXref}`);
     }
   }
 
