@@ -1,13 +1,20 @@
-import { access, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { access, mkdir, readdir, readFile, rm, rmdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import {
   ArchiveBundleSchema,
   applyPrivacyFilter,
+  buildRouteJsonLd,
+  buildSitemapXml,
+  collectLivingNames,
   compileArchive,
+  compileLivingNamePattern,
+  DEFAULT_PUBLIC_SITEMAP_ROUTES,
   edtfYear,
   filterPublicIndexablePlaces,
   formatDeceasedLifespan,
   getMediaPersonIds,
+  isLivingOnlyNarrative,
+  isOgPersonRedacted,
   isPersonLivingPublic,
   joinPwaBasePath,
   KINLOOM_OG_DIMENSIONS,
@@ -26,6 +33,10 @@ import {
   renderOgCardSvg,
   resolveBrandSpec,
   resolveRouteOgMetadata,
+  type SeoRouteDescriptor,
+  type SpecialtyStory,
+  SpecialtyStorySchema,
+  scrubLivingNames,
   tryValidateArchiveBundle,
 } from '@kinloom/core';
 import { compileHtmlHeadOgRewriter, renderRouteOgHeadTags } from '@kinloom/server';
@@ -55,10 +66,14 @@ export interface PrerenderStaticCommandResult {
   readonly source: 'bundle' | 'yaml';
   readonly htmlFilesWritten: number;
   readonly ogImagesWritten: number;
+  readonly secondaryRoutesWritten: number;
+  readonly storyRoutesWritten: number;
   readonly personRoutesWritten: number;
   readonly placeRoutesWritten: number;
   readonly skippedLivingPeople: number;
   readonly vignetteFallbacks: number;
+  readonly sitemapWritten: boolean;
+  readonly robotsWritten: boolean;
 }
 
 const DEFAULT_CONCURRENCY = 6;
@@ -67,7 +82,18 @@ const MAX_VIGNETTE_CACHE_ENTRIES = 512;
 const VIGNETTE_WIDTH = 330;
 const VIGNETTE_HEIGHT = 454;
 const VIGNETTE_JPEG_QUALITY = 78;
-const MANAGED_PRERENDER_SUBDIRS = ['person', 'place', 'tree', 'map', 'kinship', 'og'] as const;
+const BOOK_PUBLISHING_PLUGIN_ID = 'kinloom-book-publishing';
+const MANAGED_PRERENDER_SUBDIRS = [
+  'person',
+  'place',
+  'tree',
+  'map',
+  'kinship',
+  'places',
+  'time',
+  'evidence',
+  'og',
+] as const;
 
 async function fileExists(filePath: string): Promise<boolean> {
   try {
@@ -87,10 +113,10 @@ export function normalizeStaticBaseUrl(raw?: string): string {
 }
 
 /**
- * Validates that a person or place slug/ID is safe to use as a single filesystem directory/file segment
+ * Validates that a person, place, or story slug/ID is safe to use as a single filesystem directory/file segment
  * under `dist/` without path traversal or directory escape.
  */
-export function assertSafeStaticRouteSegment(segment: string, kind: 'person' | 'place'): string {
+export function assertSafeStaticRouteSegment(segment: string, kind: 'person' | 'place' | 'story'): string {
   const trimmed = segment.trim();
   if (
     !trimmed ||
@@ -312,6 +338,7 @@ async function resolveSiteConfig(
 interface LoadedPublicEntities {
   readonly source: 'bundle' | 'yaml';
   readonly people: readonly (Person | RawPerson)[];
+  readonly privacyPeople: readonly (Person | RawPerson)[];
   readonly places: readonly Place[];
   readonly events: readonly RawEvent[];
   readonly narratives: readonly Narrative[];
@@ -346,6 +373,7 @@ async function loadPublicArchiveEntities(params: {
     return {
       source: 'bundle',
       people: filtered.people,
+      privacyPeople: bundle.people,
       places: bundle.places,
       events: bundle.events,
       narratives: bundle.narratives ?? [],
@@ -386,6 +414,7 @@ async function loadPublicArchiveEntities(params: {
   return {
     source: 'yaml',
     people: filtered.people,
+    privacyPeople: rawArchive.people,
     places: rawArchive.places,
     events: rawArchive.events,
     narratives: rawArchive.narratives,
@@ -465,11 +494,82 @@ async function runWithConcurrency<T>(
   }
 }
 
+async function cleanSharedPrerenderHtmlDir(
+  distDir: string,
+  subdirName: 'books' | 'stories',
+  cleanChildSubdirs: boolean
+): Promise<void> {
+  const dirPath = assertPathWithinDir(distDir, path.join(distDir, subdirName));
+  if (!(await fileExists(dirPath))) {
+    return;
+  }
+  const indexPath = assertPathWithinDir(dirPath, path.join(dirPath, 'index.html'));
+  await rm(indexPath, { force: true });
+  if (!cleanChildSubdirs) {
+    return;
+  }
+  const entries = await readdir(dirPath, { withFileTypes: true });
+  for (const entry of entries) {
+    if (!entry.isDirectory()) {
+      continue;
+    }
+    const childDir = assertPathWithinDir(dirPath, path.join(dirPath, entry.name));
+    const childIndex = assertPathWithinDir(childDir, path.join(childDir, 'index.html'));
+    await rm(childIndex, { force: true });
+    try {
+      await rmdir(childDir);
+    } catch {
+      // Preserve non-empty subdirectories that contain compiled data or media assets.
+    }
+  }
+}
+
+async function discoverCompiledStories(distDir: string, cwd: string): Promise<readonly SpecialtyStory[]> {
+  const candidateDirs = [path.join(distDir, 'stories'), path.resolve(cwd, 'public', 'stories')];
+  const storiesBySlug = new Map<string, SpecialtyStory>();
+  const seenDirs = new Set<string>();
+
+  for (const dir of candidateDirs) {
+    const resolvedDir = path.resolve(dir);
+    if (seenDirs.has(resolvedDir) || !(await fileExists(resolvedDir))) {
+      continue;
+    }
+    seenDirs.add(resolvedDir);
+    const entries = await readdir(resolvedDir, { withFileTypes: true });
+    const jsonFiles = entries
+      .filter((entry) => entry.isFile() && entry.name.endsWith('.story.json'))
+      .map((entry) => entry.name)
+      .sort((a, b) => a.localeCompare(b));
+
+    for (const fileName of jsonFiles) {
+      const filePath = assertPathWithinDir(resolvedDir, path.join(resolvedDir, fileName));
+      let parsedJson: unknown;
+      try {
+        parsedJson = JSON.parse(await readFile(filePath, 'utf8'));
+      } catch {
+        continue;
+      }
+      const parsed = SpecialtyStorySchema.safeParse(parsedJson);
+      if (!parsed.success) {
+        continue;
+      }
+      if (!storiesBySlug.has(parsed.data.slug)) {
+        storiesBySlug.set(parsed.data.slug, parsed.data);
+      }
+    }
+  }
+
+  return Array.from(storiesBySlug.values()).sort((a, b) => a.slug.localeCompare(b.slug));
+}
+
 interface HtmlWriteJob {
   readonly kind: 'html';
   readonly targetPath: string;
   readonly routePath: string;
+  readonly route: SeoRouteDescriptor;
   readonly metadata: RouteOgMetadata;
+  readonly person?: RawPerson | null | undefined;
+  readonly place?: Place | null | undefined;
 }
 
 interface OgRenderJob {
@@ -512,7 +612,14 @@ export async function runPrerenderStaticCommand(
   });
   const spec = resolveBrandSpec(effectiveSiteConfig);
 
-  const parsedCanonical = spec.canonicalUrl ? new URL(spec.canonicalUrl) : null;
+  let parsedCanonical: URL | null = null;
+  if (spec.canonicalUrl && normalizeCanonicalOrigin(spec.canonicalUrl, false)) {
+    try {
+      parsedCanonical = new URL(spec.canonicalUrl);
+    } catch {
+      parsedCanonical = null;
+    }
+  }
   const canonicalUrlOrigin = parsedCanonical?.origin ?? null;
   const canonicalUrlBase = parsedCanonical ? normalizeStaticBaseUrl(parsedCanonical.pathname) : null;
 
@@ -530,13 +637,14 @@ export async function runPrerenderStaticCommand(
   const referenceYear =
     options.referenceYear ?? siteConfig.privacy.referenceYear ?? new Date().getUTCFullYear();
 
-  const { source, people, places, events, narratives, media } = await loadPublicArchiveEntities({
-    cwd,
-    distDir,
-    dataDir: options.dataDir,
-    siteConfig,
-    referenceYear,
-  });
+  const { source, people, privacyPeople, places, events, narratives, media } =
+    await loadPublicArchiveEntities({
+      cwd,
+      distDir,
+      dataDir: options.dataDir,
+      siteConfig,
+      referenceYear,
+    });
 
   const templateHtml = await readFile(indexHtmlPath, 'utf8');
   const rewriteTemplateHead = compileHtmlHeadOgRewriter(templateHtml);
@@ -549,12 +657,18 @@ export async function runPrerenderStaticCommand(
 
   // Wipe stale prerendered route/OG directories inside dist/ before writing fresh files
   // so deleted, renamed, or newly living entities never leave stale HTML or OG PNGs behind.
-  await Promise.all(
-    MANAGED_PRERENDER_SUBDIRS.map((subdir) => {
+  // Shared asset directories (`books/`, `stories/`) only clean prerendered HTML files so
+  // compiled data assets (`books/manifest.json`, `stories/*.story.json`) are never deleted.
+  await Promise.all([
+    ...MANAGED_PRERENDER_SUBDIRS.map((subdir) => {
       const safeSubdir = assertPathWithinDir(distDir, path.join(distDir, subdir));
       return rm(safeSubdir, { recursive: true, force: true });
-    })
-  );
+    }),
+    cleanSharedPrerenderHtmlDir(distDir, 'books', false),
+    cleanSharedPrerenderHtmlDir(distDir, 'stories', true),
+    rm(assertPathWithinDir(distDir, path.join(distDir, 'sitemap.xml')), { force: true }),
+    rm(assertPathWithinDir(distDir, path.join(distDir, 'robots.txt')), { force: true }),
+  ]);
 
   const ensuredDirs = new Map<string, Promise<void>>();
   const ensureDir = (dirPath: string): Promise<void> => {
@@ -569,11 +683,27 @@ export async function runPrerenderStaticCommand(
 
   const vignetteCache: VignettePromiseCache = new Map();
   const htmlJobsByPath = new Map<string, HtmlWriteJob>();
-  const enqueueRouteHtml = (targetPath: string, routePath: string, metadata: RouteOgMetadata): void => {
+  const enqueueRouteHtml = (
+    targetPath: string,
+    routePath: string,
+    route: SeoRouteDescriptor,
+    metadata: RouteOgMetadata,
+    entity?: { readonly person?: RawPerson | null | undefined; readonly place?: Place | null | undefined }
+  ): void => {
     const safeTarget = assertPathWithinDir(distDir, targetPath);
-    htmlJobsByPath.set(safeTarget, { kind: 'html', targetPath: safeTarget, routePath, metadata });
+    htmlJobsByPath.set(safeTarget, {
+      kind: 'html',
+      targetPath: safeTarget,
+      routePath,
+      route,
+      metadata,
+      ...(entity?.person !== undefined ? { person: entity.person } : {}),
+      ...(entity?.place !== undefined ? { place: entity.place } : {}),
+    });
   };
 
+  let secondaryRoutesWritten = 0;
+  let storyRoutesWritten = 0;
   let personRoutesWritten = 0;
   let placeRoutesWritten = 0;
   let skippedLivingPeople = 0;
@@ -594,16 +724,21 @@ export async function runPrerenderStaticCommand(
     route: { kind: 'site' },
     referenceYear,
   });
-  enqueueRouteHtml(indexHtmlPath, '', siteMeta);
-  enqueueRouteHtml(path.join(distDir, '404.html'), '', siteMeta);
+  enqueueRouteHtml(indexHtmlPath, '', { kind: 'site' }, siteMeta);
+  enqueueRouteHtml(path.join(distDir, '404.html'), '', { kind: 'site' }, siteMeta);
   enqueueOgJob(path.join(distDir, 'og', 'site.png'), async () => ({
     svg: renderSiteCardSvg(spec),
     fallbackSvg: null,
   }));
 
-  // 2. Top-level view routes: /tree, /map, /kinship
-  const viewRoutes: ReadonlyArray<{
-    readonly kind: 'tree' | 'map' | 'kinship';
+  // 2. Top-level secondary/view routes: /tree, /map, /kinship, /places, /time, /evidence, /stories, and conditional /books
+  const shouldPrerenderBooks =
+    Boolean(siteConfig.book) ||
+    Boolean(siteConfig.plugins?.includes(BOOK_PUBLISHING_PLUGIN_ID)) ||
+    (await fileExists(path.join(distDir, 'books', 'manifest.json')));
+
+  const viewRoutes: Array<{
+    readonly kind: 'tree' | 'map' | 'kinship' | 'places' | 'time' | 'evidence' | 'stories' | 'books';
     readonly title: string;
     readonly subtitle: string;
   }> = [
@@ -622,15 +757,45 @@ export async function runPrerenderStaticCommand(
       title: 'Kinship Finder',
       subtitle: 'Explore family relationships and shared ancestry',
     },
+    {
+      kind: 'places',
+      title: 'Places',
+      subtitle: 'Geographic gazetteer and historical places',
+    },
+    {
+      kind: 'time',
+      title: 'Historical Snapshot',
+      subtitle: 'Explore family history across time',
+    },
+    {
+      kind: 'evidence',
+      title: 'Evidence Registry',
+      subtitle: 'Original sources, preserved discrepancies, and archival scans',
+    },
+    {
+      kind: 'stories',
+      title: 'Family Stories',
+      subtitle: 'Illustrated narratives and family stories',
+    },
   ];
 
+  if (shouldPrerenderBooks) {
+    viewRoutes.push({
+      kind: 'books',
+      title: 'Family Book',
+      subtitle: 'Read or download archival family book editions',
+    });
+  }
+
   for (const view of viewRoutes) {
+    const route: SeoRouteDescriptor = { kind: view.kind };
     const meta = resolveRouteOgMetadata({
       siteConfig: effectiveSiteConfig,
-      route: { kind: view.kind },
+      route,
       referenceYear,
     });
-    enqueueRouteHtml(path.join(distDir, view.kind, 'index.html'), view.kind, meta);
+    enqueueRouteHtml(path.join(distDir, view.kind, 'index.html'), view.kind, route, meta);
+    secondaryRoutesWritten += 1;
     enqueueOgJob(path.join(distDir, 'og', `${view.kind}.png`), async () => ({
       svg: renderOgCardSvg({
         kicker: spec.title,
@@ -647,7 +812,7 @@ export async function runPrerenderStaticCommand(
 
   const publicPlaces = filterPublicIndexablePlaces({
     places,
-    people,
+    people: privacyPeople,
     events,
     narratives,
     privacyConfig: siteConfig.privacy,
@@ -656,7 +821,15 @@ export async function runPrerenderStaticCommand(
   const publicPlacesById = new Map(publicPlaces.map((place) => [place.id, place]));
 
   const livingPersonIds = new Set<string>();
-  for (const person of people) {
+  const effectiveLivingPeople: RawPerson[] = [];
+  const peopleById = new Map<string, Person | RawPerson>();
+  const peopleBySlug = new Map<string, Person | RawPerson>();
+  for (const person of privacyPeople) {
+    peopleById.set(person.id, person);
+    const trimmedSlug = person.slug?.trim();
+    if (trimmedSlug) {
+      peopleBySlug.set(trimmedSlug, person);
+    }
     const isLiving = isPersonLivingPublic({
       explicitLiving: person.is_living,
       hasDeathOrBurial: Boolean(person.death_edtf),
@@ -667,8 +840,23 @@ export async function runPrerenderStaticCommand(
     });
     if (person.is_living || isLiving) {
       livingPersonIds.add(person.id);
+      if (trimmedSlug) {
+        livingPersonIds.add(trimmedSlug);
+      }
+      effectiveLivingPeople.push({ ...person, is_living: true });
     }
   }
+  const livingNames = effectiveLivingPeople.length > 0 ? collectLivingNames(effectiveLivingPeople) : [];
+  const livingNamePattern = livingNames.length > 0 ? compileLivingNamePattern(livingNames) : null;
+  const livingSlugNeedles = livingNames
+    .map((name) =>
+      name
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, ' ')
+        .trim()
+    )
+    .filter((normalized) => normalized.length >= 3)
+    .map((normalized) => ` ${normalized} `);
 
   const portraitMediaUrlsByPersonId = new Map<string, string[]>();
   for (const item of media) {
@@ -731,7 +919,13 @@ export async function runPrerenderStaticCommand(
       ...rawMeta,
       imagePath: `/og/person/${encodeURIComponent(safeSegment)}.png`,
     };
-    enqueueRouteHtml(path.join(distDir, 'person', safeSegment, 'index.html'), `person/${safeSegment}`, meta);
+    enqueueRouteHtml(
+      path.join(distDir, 'person', safeSegment, 'index.html'),
+      `person/${safeSegment}`,
+      { kind: 'person', id: person.id },
+      meta,
+      { person }
+    );
     personRoutesWritten += 1;
 
     const lifespan = formatDeceasedLifespan(person);
@@ -779,23 +973,33 @@ export async function runPrerenderStaticCommand(
   // 4. Non-living-only places emitted at canonical slugs
   for (const place of publicPlaces) {
     const safeSegment = assertSafeStaticRouteSegment(place.slug?.trim() || place.id, 'place');
+    const scrubbedSummary =
+      place.summary && livingNamePattern ? scrubLivingNames(place.summary, livingNamePattern) : place.summary;
+    const safePlace: Place =
+      scrubbedSummary === place.summary ? place : { ...place, summary: scrubbedSummary };
     const rawMeta = resolveRouteOgMetadata({
       siteConfig: effectiveSiteConfig,
       route: { kind: 'place', id: safeSegment },
-      place,
+      place: safePlace,
       referenceYear,
     });
     const meta: RouteOgMetadata = {
       ...rawMeta,
       imagePath: `/og/place/${encodeURIComponent(safeSegment)}.png`,
     };
-    enqueueRouteHtml(path.join(distDir, 'place', safeSegment, 'index.html'), `place/${safeSegment}`, meta);
+    enqueueRouteHtml(
+      path.join(distDir, 'place', safeSegment, 'index.html'),
+      `place/${safeSegment}`,
+      { kind: 'place', id: safeSegment },
+      meta,
+      { place: safePlace }
+    );
     placeRoutesWritten += 1;
 
-    const placeName = place.full_name.trim() || place.name.trim() || 'Historical Place';
-    const hasSummary = Boolean(place.summary?.trim());
-    const subtitle = place.summary?.trim() || `${place.place_type} in ${spec.title}`;
-    const photoCandidate = place.photo_url?.trim() || null;
+    const placeName = safePlace.full_name.trim() || safePlace.name.trim() || 'Historical Place';
+    const hasSummary = Boolean(safePlace.summary?.trim());
+    const subtitle = safePlace.summary?.trim() || `${safePlace.place_type} in ${spec.title}`;
+    const photoCandidate = safePlace.photo_url?.trim() || null;
     const baseCardOptions = {
       kicker: spec.title,
       title: placeName,
@@ -824,7 +1028,106 @@ export async function runPrerenderStaticCommand(
     });
   }
 
-  // 5. Write all HTML shells and rasterize all 1200x630 OG PNG cards within a single bounded worker pool
+  // 5. Public compiled stories (/stories/:slug) discovered from dist/stories/ or public/stories/
+  const narrativesById = new Map<string, Narrative>();
+  const narrativesBySlug = new Map<string, Narrative>();
+  for (const narrative of narratives) {
+    narrativesById.set(narrative.id, narrative);
+    const trimmedSlug = narrative.slug?.trim();
+    if (trimmedSlug) {
+      narrativesBySlug.set(trimmedSlug, narrative);
+    }
+  }
+
+  const discoveredStories = await discoverCompiledStories(distDir, cwd);
+  const publicStorySlugs: string[] = [];
+  for (const story of discoveredStories) {
+    const safeSegment = assertSafeStaticRouteSegment(story.slug, 'story');
+
+    const matchingNarrative = narrativesById.get(story.id) ?? narrativesBySlug.get(safeSegment) ?? null;
+    if (
+      matchingNarrative &&
+      ((matchingNarrative.subject_person_id && livingPersonIds.has(matchingNarrative.subject_person_id)) ||
+        isLivingOnlyNarrative(matchingNarrative, livingPersonIds) ||
+        matchingNarrative.person_ids.some((pid) => livingPersonIds.has(pid)))
+    ) {
+      continue;
+    }
+
+    const storyPerson = peopleById.get(story.personId) ?? peopleBySlug.get(story.personId) ?? null;
+    if (
+      livingPersonIds.has(story.personId) ||
+      (storyPerson &&
+        (livingPersonIds.has(storyPerson.id) ||
+          isOgPersonRedacted(storyPerson, siteConfig.privacy, referenceYear)))
+    ) {
+      continue;
+    }
+
+    const safeTitle = story.title.trim();
+    let safeSummary = story.summary.trim();
+    if (livingSlugNeedles.length > 0) {
+      const normalizedSlug = ` ${safeSegment
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, ' ')
+        .trim()} `;
+      if (livingSlugNeedles.some((needle) => normalizedSlug.includes(needle))) {
+        continue;
+      }
+    }
+    if (livingNamePattern) {
+      if (scrubLivingNames(safeTitle, livingNamePattern) !== safeTitle) {
+        continue;
+      }
+      safeSummary = scrubLivingNames(safeSummary, livingNamePattern).trim();
+    }
+
+    const storyRoute: SeoRouteDescriptor = { kind: 'story', slug: safeSegment };
+    const rawStoryMeta = resolveRouteOgMetadata({
+      siteConfig: effectiveSiteConfig,
+      route: storyRoute,
+      story: {
+        slug: safeSegment,
+        title: safeTitle,
+        summary: safeSummary,
+        personId: story.personId,
+        person: storyPerson,
+      },
+      referenceYear,
+    });
+    if (rawStoryMeta.redacted) {
+      continue;
+    }
+
+    const storyMeta: RouteOgMetadata = {
+      ...rawStoryMeta,
+      imagePath: `/og/story/${encodeURIComponent(safeSegment)}.png`,
+    };
+    enqueueRouteHtml(
+      path.join(distDir, 'stories', safeSegment, 'index.html'),
+      `stories/${safeSegment}`,
+      storyRoute,
+      storyMeta
+    );
+    publicStorySlugs.push(safeSegment);
+    storyRoutesWritten += 1;
+
+    const cardSubtitle = safeSummary || 'Illustrated family narrative';
+    enqueueOgJob(path.join(distDir, 'og', 'story', `${safeSegment}.png`), async () => ({
+      svg: renderOgCardSvg({
+        kicker: `${spec.title} · Story`,
+        title: safeTitle,
+        subtitle: cardSubtitle,
+        metadataLine: spec.metadataLine,
+        footerCredit: spec.footerCredit,
+        surface: spec.surface,
+        accent: spec.accent,
+      }),
+      fallbackSvg: null,
+    }));
+  }
+
+  // 6. Write all HTML shells and rasterize all 1200x630 OG PNG cards within a single bounded worker pool
   const htmlJobs = Array.from(htmlJobsByPath.values());
   const ogJobs = Array.from(ogJobsByPath.values());
   const writeJobs: readonly PrerenderWriteJob[] = [...htmlJobs, ...ogJobs];
@@ -832,11 +1135,23 @@ export async function runPrerenderStaticCommand(
   await runWithConcurrency(writeJobs, concurrency, async (job) => {
     if (job.kind === 'html') {
       await ensureDir(path.dirname(job.targetPath));
+      const canonicalUrl = buildStaticCanonicalUrl(canonicalOrigin, baseUrl, job.routePath);
+      const absoluteImageUrl = buildStaticCanonicalUrl(canonicalOrigin, baseUrl, job.metadata.imagePath);
+      const jsonLd = buildRouteJsonLd({
+        siteConfig: effectiveSiteConfig,
+        route: job.route,
+        canonicalUrl,
+        person: job.person,
+        place: job.place,
+        referenceYear,
+        imageUrl: absoluteImageUrl,
+      });
       const headTags = renderRouteOgHeadTags({
         metadata: job.metadata,
         siteName: spec.siteName,
-        canonicalUrl: buildStaticCanonicalUrl(canonicalOrigin, baseUrl, job.routePath),
-        absoluteImageUrl: buildStaticCanonicalUrl(canonicalOrigin, baseUrl, job.metadata.imagePath),
+        canonicalUrl,
+        absoluteImageUrl,
+        jsonLd,
       });
       const rewritten = rewriteTemplateHead(headTags);
       await writeFile(job.targetPath, rewritten, 'utf8');
@@ -852,6 +1167,39 @@ export async function runPrerenderStaticCommand(
     await writeFile(job.outputPath, png);
   });
 
+  // 7. Write sitemap.xml and robots.txt when a valid http(s) canonical origin is configured
+  let sitemapWritten = false;
+  let robotsWritten = false;
+  if (canonicalOrigin) {
+    const sitemapCanonicalOrigin = buildStaticCanonicalUrl(canonicalOrigin, baseUrl, '').replace(/\/+$/, '');
+    const publicRoutes = [
+      ...DEFAULT_PUBLIC_SITEMAP_ROUTES,
+      '/stories',
+      ...(shouldPrerenderBooks ? ['/books'] : []),
+      ...publicStorySlugs.map((slug) => `/stories/${encodeURIComponent(slug)}`),
+    ];
+    const sitemapXml = buildSitemapXml({
+      siteConfig: effectiveSiteConfig,
+      canonicalOrigin: sitemapCanonicalOrigin,
+      publicRoutes,
+      includeBooksRoute: shouldPrerenderBooks,
+      people: privacyPeople,
+      places,
+      events,
+      narratives,
+      privacyConfig: siteConfig.privacy,
+      referenceYear,
+    });
+    const sitemapPath = assertPathWithinDir(distDir, path.join(distDir, 'sitemap.xml'));
+    await writeFile(sitemapPath, sitemapXml, 'utf8');
+    sitemapWritten = true;
+
+    const sitemapUrl = buildStaticCanonicalUrl(canonicalOrigin, baseUrl, 'sitemap.xml');
+    const robotsPath = assertPathWithinDir(distDir, path.join(distDir, 'robots.txt'));
+    await writeFile(robotsPath, `User-agent: *\nAllow: /\nSitemap: ${sitemapUrl}\n`, 'utf8');
+    robotsWritten = true;
+  }
+
   return {
     distDir,
     baseUrl,
@@ -859,9 +1207,13 @@ export async function runPrerenderStaticCommand(
     source,
     htmlFilesWritten: htmlJobs.length,
     ogImagesWritten: ogJobs.length,
+    secondaryRoutesWritten,
+    storyRoutesWritten,
     personRoutesWritten,
     placeRoutesWritten,
     skippedLivingPeople,
     vignetteFallbacks,
+    sitemapWritten,
+    robotsWritten,
   };
 }

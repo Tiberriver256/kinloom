@@ -1,7 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import {
-  buildSitemapXml,
   buildWebManifest,
   compileArchive,
   parseEventsYaml,
@@ -13,7 +12,6 @@ import {
   parsePlacesYaml,
   parseSourcesYaml,
   renderPrivacySafeServiceWorkerScript,
-  resolveSeoCanonicalOrigin,
 } from '@kinloom/core';
 import sharp from 'sharp';
 
@@ -219,36 +217,6 @@ const { bundle, reviewFlags } = compileArchive({
 });
 
 const verifiedMediaCount = verifyAllReferencedMedia(bundle, readings);
-
-const DEFAULT_DEMO_CANONICAL_ORIGIN = 'https://tiberriver256.github.io/kinloom';
-const normalizedDemoBasePath = demoBaseUrl.endsWith('/') ? demoBaseUrl : `${demoBaseUrl}/`;
-const envCanonicalBase = process.env.VITE_CANONICAL_ORIGIN
-  ? resolveSeoCanonicalOrigin(
-      `${process.env.VITE_CANONICAL_ORIGIN.replace(/\/+$/, '')}${normalizedDemoBasePath}`
-    )
-  : null;
-const demoCanonicalBase =
-  envCanonicalBase ??
-  resolveSeoCanonicalOrigin(siteConfig.site.canonicalUrl, DEFAULT_DEMO_CANONICAL_ORIGIN) ??
-  DEFAULT_DEMO_CANONICAL_ORIGIN;
-const demoHasStaticBook = fs.existsSync(path.join(publicDir, 'books', 'manifest.json'));
-
-const sitemapXml = buildSitemapXml({
-  siteConfig,
-  canonicalOrigin: demoCanonicalBase,
-  includeBooksRoute: demoHasStaticBook,
-  people: bundle.people,
-  places: bundle.places,
-  events: bundle.events,
-  narratives: bundle.narratives,
-  referenceYear: siteConfig.privacy.referenceYear ?? new Date().getUTCFullYear(),
-});
-fs.writeFileSync(path.join(publicDir, 'sitemap.xml'), sitemapXml, 'utf8');
-fs.writeFileSync(
-  path.join(publicDir, 'robots.txt'),
-  `User-agent: *\nAllow: /\nSitemap: ${demoCanonicalBase}/sitemap.xml\n`,
-  'utf8',
-);
 
 fs.writeFileSync(
   path.join(publicDataDir, 'archive.json'),
